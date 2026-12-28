@@ -3,7 +3,7 @@
 
 import json
 from pathlib import Path
-from subprocess import CompletedProcess
+from subprocess import CompletedProcess, run
 import sys
 import unittest
 from unittest.mock import patch
@@ -55,6 +55,18 @@ class Rows(unittest.TestCase):
             value = function(*args)
         self.assertEqual(engine.answers, [], "expected Docker observations were not consumed")
         return value
+
+    def test_isolated_workflow_invocation_reaches_pin_preflight(self):
+        root = Path(__file__).resolve().parents[2]
+        # A regular file is not a git checkout, so this cannot start Docker.
+        observed = run([sys.executable, "-BI", "scripts/proof-2338/volume_rows.py",
+                        "--repo", str(Path(__file__).resolve()), "--scratch", "unused-case-V"],
+                       cwd=root, capture_output=True, text=True, timeout=15)
+        self.assertEqual(observed.returncode, 3, observed.stderr)
+        self.assertEqual(observed.stderr, "")
+        self.assertEqual(observed.stdout.splitlines(), [
+            "CASE V named-volume not-judged", "CASE V no-volume not-judged",
+            "CASE V volume-before not-judged", "CASE V not-judged"])
 
     def test_named_volume_is_healthy_on_all_boots_and_keeps_same_file(self):
         marker = self.lane.label

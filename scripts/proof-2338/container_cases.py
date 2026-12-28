@@ -142,9 +142,24 @@ def quiet_status(_label, status):
 
 
 def proof_config(data_dir, provider, model, key_ref, api_base, **_):
-    return driver.write_config(data_dir, provider, model, key_ref, api_base,
+    if not driver.write_config(data_dir, provider, model, key_ref, api_base,
                                public_url=True, account=True, mcp=True, npx_only=True,
-                               browser_account=BROWSER_ACCOUNT)
+                               browser_account=BROWSER_ACCOUNT):
+        return False
+    try:
+        path = data_dir / "config.json"
+        config = json.loads(path.read_text(encoding="utf-8"))
+        # The product logs sandbox.applied at info; its default level is warn.
+        config["gateway"]["log_level"] = "info"
+        path.write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
+        # An unfinished set-up sends every browser sign-in to onboarding.
+        (data_dir / "system").mkdir(mode=0o700)
+        (data_dir / "system" / "state.json").write_text(json.dumps({
+            "version": 1, "created_at": "2026-12-28T00:00:00Z", "onboarding_complete": True,
+        }) + "\n", encoding="utf-8")
+    except (OSError, ValueError, KeyError):
+        return False
+    return True
 
 
 def main():

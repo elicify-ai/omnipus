@@ -6,9 +6,12 @@ import json
 from pathlib import Path
 import re
 import subprocess
+import sys
 import time
 import uuid
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import build_failure
 import container_cases as cases
 import run as driver
 
@@ -154,9 +157,11 @@ class VolumeProof:
 
 
 def build(repo, dockerfile, tag, scratch, budget):
-    result = driver.docker(["build", "-q", "-f", str(dockerfile), "-t", tag, str(repo)], timeout=budget)
-    (scratch / f"{tag}.log").write_text(result.stdout + "\n" + result.stderr, encoding="utf-8")
+    result = driver.docker(["build", "--progress=plain", "-f", str(dockerfile), "-t", tag, str(repo)], timeout=budget)
+    logs = result.stdout + "\n" + result.stderr
+    (scratch / f"{tag}.log").write_text(logs, encoding="utf-8")
     if result.returncode:
+        driver.out(build_failure.diagnostic(logs))
         return None
     image = driver.docker(["image", "inspect", "--format", "{{.Id}}", tag], timeout=15)
     identity = image.stdout.strip()

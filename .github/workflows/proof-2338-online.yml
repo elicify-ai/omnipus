@@ -75,8 +75,11 @@ jobs:
           set -euo pipefail
           [ "$(git -C src rev-parse HEAD)" = "$TESTED_SHA" ] || { printf '%s\n' 'Pinned checkout FAIL'; exit 1; }
           began="$SECONDS"
-          docker build -q -f src/docker/Dockerfile.heavy -t omnipus-heavy-proof:local src \
-            > "$RUNNER_TEMP/image-build.txt" 2>&1 || { printf '%s\n' 'Image build FAIL'; exit 1; }
+          docker build --progress=plain -f src/docker/Dockerfile.heavy -t omnipus-heavy-proof:local src \
+            > "$RUNNER_TEMP/image-build.txt" 2>&1 || {
+              python3 -BI scripts/proof-2338/build_failure.py < "$RUNNER_TEMP/image-build.txt"
+              exit 1
+            }
           image_id="$(docker image inspect --format '{{.Id}}' omnipus-heavy-proof:local)"
           [[ "$image_id" =~ ^sha256:[0-9a-f]{64}$ ]] || { printf '%s\n' 'Image identity FAIL'; exit 1; }
           printf 'Image build PASS sha=%s seconds=%s\n' "$TESTED_SHA" "$((SECONDS - began))"

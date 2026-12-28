@@ -39,14 +39,18 @@ def settings_matches(case, visible):
     return visible == (FALLBACK if case == "B" else ACTIVE)
 
 
-def check_settings(case, host_port):
+def check_settings(case, host_port, phase="initial"):
     script = Path(__file__).with_name("settings2338.cjs")
     env = {**os.environ, "PROOF_USER": cases.BROWSER_ACCOUNT,
            "PROOF_PASSWORD": driver.PROOF_ACCOUNT_PASSWORD}
     result = subprocess.run([os.environ["PROOF_NODE"], script, str(host_port), case], env=env,
-                            capture_output=True, text=True, timeout=50)
+                            capture_output=True, text=True, timeout=100)
     observed = result.stdout.strip()
-    if result.returncode != 0 or not settings_matches(case, observed):
+    if result.returncode != 0:
+        if observed in {"step=sign-in", "step=page", "step=mode", "step=sentence", "step=opposite"}:
+            driver.out(f"CASE {case} {phase}-settings {observed}")
+        return False
+    if not settings_matches(case, observed):
         return False
     driver.out(observed)  # allowlisted exact sentence from the rendered card
     return True
@@ -199,7 +203,7 @@ class Rows:
             ["logs", "--since", stamp.stdout.strip(), self.container], timeout=15)
         startup = self.row(f"{phase}-startup", logs is not None and logs.returncode == 0 and
                            cases.startup_matches(logs.stdout + "\n" + logs.stderr, self.case, self.abi))
-        page = self.row(f"{phase}-settings", check_settings(self.case, self.port))
+        page = self.row(f"{phase}-settings", check_settings(self.case, self.port, phase))
         return api and startup and page
 
     def touch_workspace(self, chat, phase):

@@ -3,6 +3,8 @@
 
 import copy
 import errno
+import io
+import tempfile
 import json
 from pathlib import Path
 from subprocess import CompletedProcess
@@ -132,6 +134,29 @@ class Functionality(unittest.TestCase):
                                      "PROOF2338-COMMAND: printf first")
         cli.assert_not_called()
         self.assertEqual(chat.session, "")
+
+    def test_proof_config_shows_the_startup_line_and_skips_onboarding(self):
+        with tempfile.TemporaryDirectory() as folder:
+            home = Path(folder)
+            self.assertIs(cases.proof_config(home, "p", "m", "k", "http://127.0.0.1:1/v1"), True)
+            config = json.loads((home / "config.json").read_text())
+            self.assertEqual(config["gateway"]["log_level"], "info")
+            self.assertNotIn("mode", config["sandbox"])
+            self.assertIs(json.loads((home / "system/state.json").read_text())["onboarding_complete"], True)
+
+    def test_engine_profile_is_found_under_both_tag_names(self):
+        for prefix in ("docker-v", "v"):
+            wanted = f"/moby/{prefix}29.4.2/"
+
+            def answer(url, timeout):
+                if wanted not in url:
+                    raise OSError("not there")
+                return io.BytesIO(b"{}")
+
+            with tempfile.TemporaryDirectory() as folder, \
+                    patch.object(cases.driver.urllib.request, "urlopen", answer):
+                found = cases.driver.fetch_default_seccomp_profile("29.4.2", Path(folder) / "p.json")
+                self.assertEqual(found[0], "29.4.2")
 
     def test_settings_requires_the_right_visible_sentence(self):
         self.assertIs(rows.settings_matches("A", "The kernel sandbox is on."), True)

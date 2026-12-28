@@ -616,7 +616,9 @@ GIT_HINT_TEXT = "run one plain git command with -C <project folder>"
 GIT_VERSION = re.compile(r"^git version \d+\.\d+", re.MULTILINE)
 PROJECT_PREPARED = "proof2338-prepared"
 
-MOBY_PROFILE_BASE = "https://raw.githubusercontent.com/moby/moby/v{tag}/{path}"
+# Engine tags are named docker-v<version> since version 29, v<version> before.
+MOBY_PROFILE_BASE = "https://raw.githubusercontent.com/moby/moby/{prefix}{tag}/{path}"
+MOBY_TAG_PREFIXES = ("docker-v", "v")
 MOBY_PROFILE_PATHS = (
     "vendor/github.com/moby/profiles/seccomp/default.json",
     "profiles/seccomp/default.json",
@@ -3649,10 +3651,11 @@ def fetch_default_seccomp_profile(version, dest):
     fallback tag at both (the #2292 finding: moby moved the profile)."""
     candidates = []
     for tag in (version, MOBY_PROFILE_FALLBACK_TAG):
-        for path in MOBY_PROFILE_PATHS:
-            candidates.append((tag, path, tag == version))
-    for tag, path, exact in candidates:
-        url = MOBY_PROFILE_BASE.format(tag=tag, path=path)
+        for prefix in MOBY_TAG_PREFIXES:
+            for path in MOBY_PROFILE_PATHS:
+                candidates.append((tag, prefix, path))
+    for tag, prefix, path in candidates:
+        url = MOBY_PROFILE_BASE.format(prefix=prefix, tag=tag, path=path)
         try:
             with urllib.request.urlopen(url, timeout=30) as response:
                 body = response.read()
