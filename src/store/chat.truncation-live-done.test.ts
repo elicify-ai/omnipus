@@ -137,7 +137,9 @@ describe('chat store — live `done` frame truncation plumbing (ADR-087 D2, find
         status: 'done',
         isStreaming: false,
       },
-      // With no text frame this placeholder has no turnId yet.
+      // With no text frame this placeholder has no turnId yet. The two numbers
+      // come from the server; pkg/agent/turn_number_restart_test.go checks that
+      // they differ after a restart.
       streamingPlaceholder(''),
     ])
 
