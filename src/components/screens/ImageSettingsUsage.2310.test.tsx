@@ -756,12 +756,16 @@ describe('#2310 follow-up Usage top cards (US-6.3, before/after bae60a62bd)', ()
     gateway({ usage: PICTURES_ONLY })
     openPage('/usage')
     const hero = await screen.findByTestId('usage-hero-row')
-    const spoken = /(?:not reported|not available|no (?:reported|recorded) tokens?|no token data|unreported)/i
     for (const label of HERO_LABELS) {
       const stat = heroCard(hero, label)
-      expect(stat.getByText('—', { exact: true }), `${label} uses the visible unreported marker`).toBeVisible()
+      const dash = stat.getByText('—', { exact: true })
+      expect(dash, `${label} uses the visible unreported marker`).toBeVisible()
+      expect(dash, `${label} hides the visual dash from screen readers`).toHaveAttribute('aria-hidden', 'true')
+      const spoken = stat.getByText('not reported', { exact: true })
+      expect(spoken, `${label} gives screen readers the unreported value`).toBeInTheDocument()
+      expect(spoken, `${label} does not hide the spoken value from screen readers`).not.toHaveAttribute('aria-hidden')
+      expect(spoken.closest('[aria-hidden="true"]'), `${label} spoken value has no hidden ancestor`).toBeNull()
       expect(stat.queryByText(/^0(?:\s+(?:tokens|of total))?$/), `${label} must not present zero as reported`).not.toBeInTheDocument()
-      expect(stat.getByLabelText(spoken), `${label} has a readable accessible name for the unreported value`).toHaveAccessibleName(spoken)
     }
   })
 
@@ -783,9 +787,117 @@ describe('#2310 follow-up Usage top cards (US-6.3, before/after bae60a62bd)', ()
     } })
     openPage('/usage')
     const hero = await screen.findByTestId('usage-hero-row')
-    expect(heroCard(hero, 'Total tokens').getByText('150', { exact: true })).toBeVisible() // 97 + 53.
-    expect(heroCard(hero, 'Cached').getByText('18', { exact: true })).toBeVisible() // 11 + 7.
-    expect(heroCard(hero, 'Uncached').getByText('132', { exact: true })).toBeVisible() // 150 - 18.
-    for (const label of HERO_LABELS) expect(heroCard(hero, label).queryByText('—', { exact: true })).not.toBeInTheDocument()
+    const reported = [['Total tokens', '150'], ['Cached', '18'], ['Uncached', '132']] as const // 97 + 53, 11 + 7, 150 - 18.
+    for (const [label, value] of reported) {
+      const stat = heroCard(hero, label)
+      const number = stat.getByText(value, { exact: true })
+      expect(number, `${label} shows the reported number`).toBeVisible()
+      expect(number, `${label} reads the reported number, not a decorative value`).not.toHaveAttribute('aria-hidden')
+      expect(number.closest('[aria-hidden="true"]'), `${label} reported number has no hidden ancestor`).toBeNull()
+      expect(stat.queryByText('not reported', { exact: true }), `${label} reports a real number`).not.toBeInTheDocument()
+      expect(stat.queryByText('—', { exact: true }), `${label} does not use the unreported marker`).not.toBeInTheDocument()
+    }
+  })
+})
+
+const OPENAI_DIRECT_MODELS = [
+  'gpt-image-2.6-flare',
+  'gpt-image-2.6-sunburst',
+  'gpt-image-2.5-flare',
+  'gpt-image-2.5-sunburst',
+] as const
+const GOOGLE_DOC_ID = 'gemini-nano-banana-3'
+const ORIGIN_BADGE_WORDING = /\b(?:documentation|documented|not tried|untried|unverified|untested|origin|warning)\b/i
+
+function directProviders(): Provider[] {
+  return [
+    DEFAULT_PROVIDER,
+    provider('openai', 'OpenAI'),
+    provider('minimax', 'MiniMax'),
+    provider('google', 'Google'),
+  ]
+}
+
+function directGroups(): ImageModelList['groups'] {
+  return [
+    {
+      provider: 'openai',
+      name: 'OpenAI',
+      list_failed: false,
+      models: OPENAI_DIRECT_MODELS.map((id) => ({ id, name: id, can_change: true })),
+    },
+    {
+      provider: 'minimax',
+      name: 'MiniMax (minimax.io)',
+      list_failed: false,
+      models: [{ id: MINIMAX_ID, name: MINIMAX_ID, can_change: true }],
+    },
+    {
+      provider: 'google',
+      name: 'Google',
+      list_failed: false,
+      models: [{ id: GOOGLE_DOC_ID, name: 'Nano Banana 3', can_change: true }],
+    },
+  ]
+}
+
+function expectNoOriginBadge(root: HTMLElement): void {
+  for (const node of [root, ...Array.from(root.querySelectorAll<HTMLElement>('*'))]) {
+    const text = [
+      node.textContent,
+      node.getAttribute('aria-label'),
+      node.getAttribute('title'),
+      node.getAttribute('data-origin'),
+      node.getAttribute('data-origin-badge'),
+    ].filter(Boolean).join(' ')
+    expect(text, 'fixed-list rows carry no origin badge or warning').not.toMatch(ORIGIN_BADGE_WORDING)
+  }
+}
+
+describe('#2310 T-10/S-27/S-28 documented provider rows', () => {
+  it('S-28: connected direct OpenAI and normal MiniMax rows appear with their own list names and no origin badge', async () => {
+    gateway({ providers: directProviders(), list: { groups: directGroups() } })
+    const user = userEvent.setup()
+    openPage()
+    const picker = await openPicker(user, await startChoice(user, await card()))
+    const options = within(picker).getAllByRole('option').map((option) => option.dataset.testid)
+    expect(options.sort()).toEqual([
+      ...OPENAI_DIRECT_MODELS.map((id) => `image-model-option-${id}`),
+      `image-model-option-${MINIMAX_ID}`,
+      `image-model-option-${GOOGLE_DOC_ID}`,
+    ].sort())
+    expect(within(picker).getAllByTestId('model-selector-vendor-heading').map((heading) => heading.textContent?.trim()))
+      .toEqual(['OpenAI', 'MiniMax (minimax.io)', 'Google'])
+    expectNoOriginBadge(picker)
+  })
+
+  it('S-27: picking the direct OpenAI row saves and shows provider, model and capability with no origin badge', async () => {
+    const server = gateway({ providers: directProviders(), list: { groups: directGroups() } })
+    const user = userEvent.setup()
+    openPage()
+    const target = await card()
+    await chooseListed(user, await startChoice(user, target), 'gpt-image-2.6-flare')
+    await saveSettings(user)
+    await readPair(target, 'OpenAI', 'gpt-image-2.6-flare')
+    expect(await within(target).findByText(BOTH, { exact: true })).toBeVisible()
+    expectNoOriginBadge(target)
+    expect(server.imageWrites()).toEqual([{
+      method: 'PUT', path: IMAGE, body: { provider: 'openai', model: 'gpt-image-2.6-flare' },
+    }])
+  })
+
+  it('S-27: picking the normal MiniMax row saves and shows the short provider name, model and capability with no origin badge', async () => {
+    const server = gateway({ providers: directProviders(), list: { groups: directGroups() } })
+    const user = userEvent.setup()
+    openPage()
+    const target = await card()
+    await chooseListed(user, await startChoice(user, target), MINIMAX_ID)
+    await saveSettings(user)
+    await readPair(target, 'MiniMax', MINIMAX_ID)
+    expect(await within(target).findByText(BOTH, { exact: true })).toBeVisible()
+    expectNoOriginBadge(target)
+    expect(server.imageWrites()).toEqual([{
+      method: 'PUT', path: IMAGE, body: { provider: 'minimax', model: MINIMAX_ID },
+    }])
   })
 })

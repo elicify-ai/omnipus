@@ -59,11 +59,18 @@ const EMPTY_HISTORY = {
     context: { spans: [], duplicate_ids: [] },
   },
 }
-const EMPTY_LISTS = new Set(['/api/v1/skills', '/api/v1/commands', '/api/v1/providers', '/api/v1/workspaces'])
+const EMPTY_LISTS = new Set(['/api/v1/skills', '/api/v1/commands', '/api/v1/workspaces'])
+const FIXTURE_PROVIDERS = [{
+  id: 'openrouter', name: 'openrouter', display_name: 'OpenRouter', status: 'connected',
+  auth_method: 'api_key', dependents: [], backs_default: false, models: ['openai/gpt-4o'],
+  has_models_endpoint: true, has_api_key: true,
+}]
+const WITH_PROVIDERS = new URLSearchParams(location.search).get('providers') === '1'
 window.fetch = async (input, init) => {
   const url = new URL(String(input instanceof Request ? input.url : input), location.origin)
   const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } })
   if (url.pathname === `/api/v1/sessions/${SID}/messages`) return json(EMPTY_HISTORY)
+  if (url.pathname === '/api/v1/providers') return json(WITH_PROVIDERS ? FIXTURE_PROVIDERS : [])
   if (url.pathname.startsWith('/api/v1/media/')) {
     // A 1536 × 1024 picture: the T-40 square-frame case serves a wide picture
     // into a square frame so the layout check has a real image with larger
