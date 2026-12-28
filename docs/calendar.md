@@ -47,7 +47,29 @@ Leaving Repeat on Does not repeat, with a time set, creates a one-time task that
 3. Change the repeat rule or date/time and save. This starts a fresh occurrence count. A rule-only change to an existing series anchors it at now; a date/time change uses the date/time you selected. The editor warns about restarting the count before you save.
 4. To end a series, edit it and set the end to On date or After N occurrences.
 
-You edit a series as a whole: you cannot change one occurrence alone or drag its chip to another day.
+You edit a series as a whole: you cannot change one occurrence alone or drag its chip to another day. If a save is refused, the reason appears directly above the buttons and the panel stays open with everything you entered.
+
+## How to let a scheduled task sign in to a website
+
+When a task runs by itself, nobody is there to answer a question. It may fill a stored website login only if you approved it for this task. A website where the browser is already signed in can still work without one.
+
+1. Store the login first: ask the agent in its chat to sign in to the website. It asks you with a [secure card](security.md#website-logins).
+2. Open the task's Calendar entry: in Week or Day, click a chip of the task. For a new event, pick the agent first. **Website logins**, directly below **Agent**, lists the logins of the chosen agent in this workspace, each with its website, name and user name. None is ticked at first.
+3. Tick the logins the task may use, at most 20, and save. While a change of the logins or the agent is being saved, the ticks are locked, also if you close the task and open it again.
+
+To take an approval away, remove the tick and save. This blocks later attempts to use the login, but does not undo a fill already in progress. Only a signed-in person can approve a login. An agent cannot do it, and a request with a command-line token is refused.
+
+| What happens | The approval |
+|---|---|
+| You or an agent change something else in the task, or the next occurrence runs | Stays |
+| The task gets another agent | All approvals end. If ticks were cleared, the entry says **Approvals belong to the agent. Choose again.** Logins of the new agent that you tick in the same save are approved |
+| The login is replaced or deleted | Ends. Its line says **No longer valid: this login was replaced or deleted.** Tick the new login, which stands below it |
+| A login you ticked is replaced or deleted before you save | It is not approved yet. Its line says **Replaced or deleted since you ticked it. Tick the new login, or remove this one.** You can save after that |
+| A save includes a login that was replaced while the entry was open | Nothing is saved. Choose the current login and save again |
+| The list can't be refreshed, for example because the server does not answer | Stays. The list says **The logins can't be checked right now — this list may be out of date.** Select **Retry** before you change approvals |
+| The encrypted vault cannot be read | Does not hold until the vault can be read again. The entry shows an error with **Retry** instead of the list |
+
+Without approval, the task can't fill the stored login. The agent then normally reports that it can't go on, and the task ends **Failed**. Its **Result** shows the reason. Unless you switched it off, you get a notification that quotes the start of the agent's reason, or a short cause if it gave none. If the agent can finish the work without this login, the task can still end as done. Select the notification to open the run's chat, or the task if the run or its chat no longer exists.
 
 ## What you see on the calendar
 

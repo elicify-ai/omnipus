@@ -811,6 +811,80 @@ func (h *PathHandle) MkdirAll(perm os.FileMode) error {
 	return nil
 }
 
+// OpenAppend opens the handle's target, an existing file, to add to its end. The
+// file remains usable after h.Close(), as with Open. Files inside a skill are
+// only ever written in whole, so they are refused. Like the other methods that
+// write, it refuses a readOnly handle.
+func (h *PathHandle) OpenAppend() (*os.File, error) {
+	if h.readOnly {
+		return nil, ErrHandleReadOnly
+	}
+	if h.skillWrite != nil || h.skillsWriteAudit != nil {
+		return nil, fmt.Errorf("%w: a skill is changed only by writing whole files", ErrCarveOut)
+	}
+	const flags = os.O_WRONLY | os.O_APPEND
+	var f *os.File
+	var err error
+	if h.root == nil {
+		if err = h.recheckUnrestrictedCarveOut(); err != nil {
+			return nil, err
+		}
+		f, err = os.OpenFile(h.abs, flags, 0)
+	} else {
+		f, err = h.root.OpenFile(h.rel, flags, 0)
+	}
+	if err != nil {
+		return nil, wrapOpenErr(err)
+	}
+	return f, nil
+}
+
+// Remove removes the handle's target, a file or an empty directory. Files inside a
+// skill and a readOnly handle are refused, as in OpenAppend.
+func (h *PathHandle) Remove() error {
+	if h.readOnly {
+		return ErrHandleReadOnly
+	}
+	if h.skillWrite != nil || h.skillsWriteAudit != nil {
+		return fmt.Errorf("%w: a skill is changed only by writing whole files", ErrCarveOut)
+	}
+	var err error
+	if h.root == nil {
+		if err = h.recheckUnrestrictedCarveOut(); err != nil {
+			return err
+		}
+		err = os.Remove(h.abs)
+	} else {
+		err = h.root.Remove(h.rel)
+	}
+	if err != nil {
+		return fmt.Errorf("failed to remove: %w", err)
+	}
+	return nil
+}
+
+// OpenFolder opens the handle's target, a directory, and keeps it open: the
+// returned root stays on that very directory, whatever its path leads to later.
+// The caller closes it; it remains usable after h.Close(). A readOnly handle and
+// one that leads into a skill are refused, as in OpenAppend, and so is one without a
+// root, for example for a folder outside the working folder that is only read.
+func (h *PathHandle) OpenFolder() (*os.Root, error) {
+	if h.readOnly {
+		return nil, ErrHandleReadOnly
+	}
+	if h.skillWrite != nil || h.skillsWriteAudit != nil {
+		return nil, fmt.Errorf("%w: a skill is changed only by writing whole files", ErrCarveOut)
+	}
+	if h.root == nil {
+		return nil, fmt.Errorf("%w: this folder can't be opened to write", ErrOutsideScope)
+	}
+	folder, err := h.root.OpenRoot(h.rel)
+	if err != nil {
+		return nil, fmt.Errorf("failed to open directory: %w", err)
+	}
+	return folder, nil
+}
+
 // Stat returns the handle's target FileInfo.
 func (h *PathHandle) Stat() (os.FileInfo, error) {
 	if h.root == nil {

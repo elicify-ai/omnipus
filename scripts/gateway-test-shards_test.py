@@ -221,7 +221,7 @@ class ShardedRunnerCase(unittest.TestCase):
         (self.root / "scripts").mkdir()
         (self.root / "bin").mkdir()
         (self.root / "tmp").mkdir()
-        for package in ("agent", "gateway"):
+        for package in ("agent", "gateway", "tools/browser"):
             (self.root / "pkg" / package).mkdir(parents=True)
         source = Path(__file__).resolve().parent
         for name in ("gateway-test-shards.py", "run-gateway-sharded.sh", "run-agent-sharded.sh", "run-package-sharded.sh"):
@@ -245,8 +245,10 @@ class ShardedRunnerCase(unittest.TestCase):
         self.env.update(FAKE_AUDIT=str(audit), FAKE_MODE=mode)
         Path(self.env["FAKE_NAMES"]).write_text(json.dumps(names))
         out = self.root / f"combined-{self.run_number}.log"
+        # The browser has no wrapper: its one caller names the package itself.
+        script = ["run-package-sharded.sh", "browser"] if package == "browser" else [f"run-{package}-sharded.sh"]
         argv = [
-            "bash", str(self.root / "scripts" / f"run-{package}-sharded.sh"),
+            "bash", str(self.root / "scripts" / script[0]), *script[1:],
             "--shards", str(count), "--timeout", "17s", "--tags", "goolm,stdjson", "--out", str(out),
         ]
         if race:
@@ -509,6 +511,28 @@ class GatewayPartTests(ShardedRunnerCase):
 
 class AgentPartTests(GatewayPartTests):
     package = "agent"
+
+
+class BrowserPartTests(GatewayPartTests):
+    """The real-Chrome job: --shards 3 --part K/3, one part per machine."""
+
+    package = "browser"
+
+    def test_three_parts_run_every_name_once_and_one_program_each(self):
+        names = [f"TestThird{i:03d}" for i in range(200)]
+        ran = []
+        for k in (1, 2, 3):
+            result, calls, _ = self.run_runner(self.package, names, count=3, part=f"{k}/3")
+            self.assertEqual(result.returncode, 0, result.stderr[-2000:])
+            self.assertEqual(len(calls), 1, "one program, so one Chrome run, per machine")
+            self.assertEqual(Path(calls[0]["cwd"]), self.root / "pkg/tools/browser")
+            ran += self.executed(calls)
+        self.assertEqual(Counter(ran), Counter(names))
+
+    def test_failure_names_the_package_by_its_import_path(self):
+        result, _, _ = self.run_runner(self.package, ["TestA", "TestB"], count=1, mode="assertion")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("FAIL\tgithub.com/elicify-ai/omnipus/pkg/tools/browser\t", result.stdout)
 
 
 class RacePlanTests(unittest.TestCase):

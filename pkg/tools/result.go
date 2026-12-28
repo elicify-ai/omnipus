@@ -27,6 +27,11 @@ type ToolResult struct {
 	// Required for all results.
 	ForLLM string `json:"for_llm"`
 
+	// Hint is one line of Omnipus about the result. It stands behind ForLLM and
+	// outside the part that is marked as text from outside. Only a tool's own code
+	// sets it, never from words that came from outside.
+	Hint string `json:"-"`
+
 	// ForUser is the content sent directly to the user.
 	// If empty, no user message is sent.
 	// Silent=true overrides this field.
@@ -178,6 +183,10 @@ type ToolResult struct {
 	// replaces the result drops both together. Nil on every other tool and on
 	// every error.
 	OpenInLibrary *LibraryOpenTarget `json:"-"`
+
+	// CutText, when non-nil, says that ForLLM is text that the tool has already
+	// cut to the limit. Nil on every other result.
+	CutText *CutText `json:"-"`
 }
 
 // LibraryOpenTarget is the open request show_to_user hands the gateway. Not

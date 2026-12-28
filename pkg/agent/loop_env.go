@@ -231,10 +231,16 @@ func wireDelegationInjectors(al *AgentLoop, registry *AgentRegistry) {
 // channels-spec-r8 FR-036 adds the one always-ask exception clause.
 const omnipusGodModeNote = "God Mode is active: approvals are skipped — post the plan summary as an ordinary message and proceed without the Go question and without tool approvals — except set_channel_outbound, which always asks for approval —, including changes another agent asked for. Clarification questions for genuinely missing information still appear. You can write anywhere on this machine and use the network, and programs you start see the gateway environment, including API keys. Omnipus's internal files stay protected."
 
-// wireModeNoteInjectors installs the per-turn mode-note callback: Omnipus gets
-// the God Mode note while GodModeActive reads true for the live config, and no
-// note otherwise; every other agent gets no mode note (the spec puts the note
-// in Omnipus's context only).
+// browserOffNote is the one-line note every agent's per-turn context carries
+// while tools.browser.enabled is false (FR-019, "off means off"). It comes after
+// the agent's own instructions, some of which name browser tools, and overrules
+// them. "browser_*" leaves the tools of a connected server alone.
+const browserOffNote = "The built-in browser is switched off in Settings: no browser_* tool is available, not even one named in your instructions. If a request needs the browser, tell the person that it is switched off in Settings and that an operator can turn it on again, and do not search for browser tools."
+
+// wireModeNoteInjectors installs the per-turn mode-note callback. Every agent
+// gets the browser note while the browser is switched off in the live config;
+// only Omnipus also gets the God Mode note, while GodModeActive reads true (the
+// spec puts that note in Omnipus's context only). Otherwise there is no note.
 func wireModeNoteInjectors(al *AgentLoop, registry *AgentRegistry) {
 	for _, agentID := range registry.ListAgentIDs() {
 		agentInst, ok := registry.GetAgent(agentID)
@@ -245,15 +251,17 @@ func wireModeNoteInjectors(al *AgentLoop, registry *AgentRegistry) {
 		// watching" line, read live from the gateway's presence lookup. Wired
 		// here because this runs on every registry build and reload.
 		agentInst.ContextBuilder.WithWatchingInjector(al.isUserWatching)
-		if coreagent.CoreAgentID(agentID) != coreagent.IDOmnipus {
-			agentInst.ContextBuilder.WithModeNoteInjector(nil)
-			continue
-		}
+		isOmnipus := coreagent.CoreAgentID(agentID) == coreagent.IDOmnipus
 		agentInst.ContextBuilder.WithModeNoteInjector(func() string {
-			if GodModeActive(al.GetConfig()) {
-				return omnipusGodModeNote
+			cfg := al.GetConfig()
+			var notes []string
+			if isOmnipus && GodModeActive(cfg) {
+				notes = append(notes, omnipusGodModeNote)
 			}
-			return ""
+			if cfg != nil && !cfg.Tools.Browser.Enabled {
+				notes = append(notes, browserOffNote)
+			}
+			return strings.Join(notes, "\n")
 		})
 	}
 }

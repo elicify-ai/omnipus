@@ -616,7 +616,8 @@ func (u *packageUndoRun) undoAgent(g *packageUndoAgent) {
 	// (removeAgentGuarded, CA ruling 197).
 	stop := func(sessionID string) string { return u.a.stopBeforeDeleteFor(u.ctx, sessionID, u.actor) }
 	err := removeAgentGuarded(u.a.homePath, u.a.deleteCascadeStore(), stop, id,
-		g.approved[packageAgentPart(id, "revision")], omnpkg.AgentRemovalCheck(id, g.approved, guard))
+		g.approved[packageAgentPart(id, "revision")], omnpkg.AgentRemovalCheck(id, g.approved, guard),
+		systools.WebsiteLoginCleanup(u.a.credStore, u.a.homePath, u.a.packageAuditLogger(), u.actor, ""))
 	switch {
 	case errors.Is(err, omnpkg.ErrUndoMarksNotWritten):
 		u.stopped = true
@@ -716,7 +717,7 @@ func (u *packageUndoRun) ownsItems(ref string) bool {
 // the hold, when nothing refused; files a person added stay.
 // Lock order: see RunAgentDeleteCascadeGuarded.
 func removeAgentGuarded(home string, sessions systools.AgentSessionStore, stop func(sessionID string) string,
-	id, revision string, check func(live omnpkg.UndoParts) error,
+	id, revision string, check func(live omnpkg.UndoParts) error, more ...systools.AgentCleanup,
 ) error {
 	if sessions == nil {
 		return errors.New("session store unavailable")
@@ -729,7 +730,7 @@ func removeAgentGuarded(home string, sessions systools.AgentSessionStore, stop f
 		}
 		checked = live
 		return check(live)
-	}, sessionsUnchangedSince(id, &checked))
+	}, sessionsUnchangedSince(id, &checked), more...)
 	if res.CleanupFailed {
 		return fmt.Errorf("delete cascade cleanup failed: %s", strings.Join(res.Warnings, "; "))
 	}

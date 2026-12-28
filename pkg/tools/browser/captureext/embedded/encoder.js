@@ -1415,7 +1415,215 @@ function teardownCapture() {
   }
   currentPC = null;
   currentStream = null;
+  followVideo(null);
 }
+
+// ---- recording a video --------------------------------------------------------
+//
+// A recording takes its pictures from currentStream, beside the live view: the browser
+// allows one capture per tab, so it cannot have one of its own. The gateway calls
+// window.__omnipusVideo through CDP and receives the file in numbered pieces through a
+// CDP binding. Nothing of this goes over the ingest socket.
+
+const VIDEO_TYPE = 'video/webm;codecs=vp9';
+const VIDEO_BITS_PER_SECOND = 2500000;
+const VIDEO_PIECE_MS = 1000;
+const VIDEO_GAP_MS = 100; // 10 pictures per second
+const VIDEO_STILL_MS = 500;
+const VIDEO_AWAY_MS = 2000; // shorter gaps are normal: every resize makes one
+
+let video = null; // the running recording
+
+function videoOf(id) {
+  if (!video || video.id !== id) throw new Error('this video is not being recorded');
+  return video;
+}
+
+// startVideo resolves when the tab has delivered its first picture.
+function startVideo(id, held) {
+  if (video) throw new Error('a video of this tab is already being recorded');
+  if (!MediaRecorder.isTypeSupported(VIDEO_TYPE)) throw new Error('this browser cannot record ' + VIDEO_TYPE);
+  const track = new MediaStreamTrackGenerator({ kind: 'video' });
+  const recorder = new MediaRecorder(new MediaStream([track]), {
+    mimeType: VIDEO_TYPE, videoBitsPerSecond: VIDEO_BITS_PER_SECOND,
+  });
+  const r = {
+    id, track, recorder, writer: track.writable.getWriter(), held, ending: false,
+    reader: null, newest: null, picture: null, drawnAt: -Infinity, drawing: null, still: null,
+    pieces: 0, sent: Promise.resolve(), awaySince: Date.now(), awayFrom: 0, awayMs: 0,
+  };
+  const first = new Promise((resolve, reject) => { r.seen = resolve; r.failed = reject; });
+  r.over = new Promise((resolve) => {
+    recorder.onstop = () => {
+      if (!r.ending) loseVideo(r, new Error('the browser ended it'));
+      resolve();
+    };
+  });
+  recorder.onerror = (e) => loseVideo(r, e.error || new Error('the recorder failed'));
+  recorder.ondataavailable = (e) => {
+    if (!e.data.size) return;
+    const n = r.pieces++;
+    r.sent = r.sent.then(async () => sendVideo(r, n, await base64Of(e.data))).catch((err) => loseVideo(r, err));
+  };
+  recorder.start(VIDEO_PIECE_MS);
+  if (held) recorder.pause();
+  video = r;
+  r.still = setInterval(() => {
+    if (r.newest || performance.now() - r.drawnAt >= VIDEO_STILL_MS) drawVideo(r);
+  }, VIDEO_STILL_MS);
+  followVideo(currentStream);
+  return first;
+}
+
+function sendVideo(r, what, data) {
+  window.__omnipusVideoPiece(r.id + ':' + what + ':' + data);
+}
+
+async function base64Of(blob) {
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  let text = '';
+  for (let i = 0; i < bytes.length; i += 32768) text += String.fromCharCode.apply(null, bytes.subarray(i, i + 32768));
+  return btoa(text);
+}
+
+// followVideo moves the recording to the stream that is captured now, or to none.
+function followVideo(stream) {
+  const r = video;
+  if (!r) return;
+  if (r.reader) r.reader.cancel().catch(() => {}); // the old track is over either way
+  r.reader = null;
+  const track = stream && stream.getVideoTracks()[0];
+  if (!track) {
+    r.awaySince = r.awaySince || Date.now();
+    return;
+  }
+  try {
+    r.reader = new MediaStreamTrackProcessor({ track }).readable.getReader();
+  } catch (e) { // the live view goes on
+    loseVideo(r, e);
+    return;
+  }
+  takeVideo(r, r.reader).catch((e) => loseVideo(r, e));
+}
+
+// takeVideo keeps only the newest picture of the capture and draws it when it is time.
+async function takeVideo(r, reader) {
+  for (;;) {
+    const { value: frame, done } = await reader.read();
+    if (done || video !== r || r.reader !== reader) {
+      if (frame) frame.close();
+      if (r.reader === reader) r.awaySince = r.awaySince || Date.now();
+      return;
+    }
+    videoIsBack(r);
+    r.seen();
+    if (r.held) {
+      frame.close();
+      continue;
+    }
+    if (r.newest) r.newest.close();
+    r.newest = frame;
+    if (performance.now() - r.drawnAt >= VIDEO_GAP_MS * 0.9) drawVideo(r);
+  }
+}
+
+// videoIsBack adds up the time without a capture.
+function videoIsBack(r) {
+  const away = r.awaySince ? Date.now() - r.awaySince : 0;
+  if (away >= VIDEO_AWAY_MS && r.pieces > 0) {
+    r.awayFrom = r.awayFrom || r.awaySince;
+    r.awayMs += away;
+  }
+  r.awaySince = 0;
+}
+
+// drawVideo writes the newest picture. Without a new one it repeats the last: a page
+// that stands still sends none, and a file ends with its last picture.
+function drawVideo(r) {
+  if (!r.drawing) {
+    r.drawing = drawVideoOnce(r).catch((e) => loseVideo(r, e)).finally(() => { r.drawing = null; });
+  }
+  return r.drawing;
+}
+
+async function drawVideoOnce(r) {
+  const frame = r.newest;
+  r.newest = null;
+  if (frame) {
+    // A copy, because the capture has few buffers and the live view needs them.
+    try {
+      const bytes = new Uint8Array(frame.allocationSize());
+      const layout = await frame.copyTo(bytes);
+      r.picture = { bytes, init: {
+        format: frame.format, codedWidth: frame.visibleRect.width, codedHeight: frame.visibleRect.height, layout,
+      } };
+    } finally {
+      frame.close();
+    }
+  }
+  if (!r.picture || r.held || video !== r) return;
+  r.drawnAt = performance.now();
+  await r.writer.write(new VideoFrame(r.picture.bytes, { ...r.picture.init, timestamp: Math.round(r.drawnAt * 1000) }));
+}
+
+// holdVideo leaves out the picture and the time while held.
+function holdVideo(id, held) {
+  const r = videoOf(id);
+  if (r.held === held) return;
+  r.held = held;
+  if (held) {
+    if (r.newest) r.newest.close();
+    r.newest = null;
+    r.recorder.pause();
+    return;
+  }
+  r.recorder.resume();
+  followVideo(currentStream); // a new reader gets a picture at once, also of a still page
+}
+
+// finishVideo resolves when the last piece was sent. It says from when and how long the
+// capture was away in between.
+async function finishVideo(id) {
+  const r = videoOf(id);
+  if (r.drawing) await r.drawing;
+  await drawVideo(r);
+  if (video !== r) throw new Error('the video ended early');
+  videoIsBack(r);
+  r.ending = true;
+  if (r.recorder.state !== 'inactive') r.recorder.stop();
+  await r.over;
+  await r.sent;
+  if (video !== r) throw new Error('the video ended early');
+  dropVideo(r);
+  return { from: r.awayFrom, ms: r.awayMs };
+}
+
+// loseVideo ends a recording that cannot go on and says so after its last piece.
+function loseVideo(r, err) {
+  if (video !== r) return;
+  dropVideo(r);
+  r.failed(err);
+  record('video lost: ' + err);
+  r.sent = r.sent.then(() => sendVideo(r, 'lost', String(err))).catch((e) => record('video loss not sent: ' + e));
+}
+
+function dropVideo(r) {
+  video = null;
+  r.ending = true;
+  clearInterval(r.still);
+  if (r.reader) r.reader.cancel().catch(() => {});
+  if (r.newest) r.newest.close();
+  r.newest = null;
+  if (r.recorder.state !== 'inactive') r.recorder.stop();
+  r.track.stop();
+}
+
+window.__omnipusVideo = {
+  start: startVideo,
+  hold: holdVideo,
+  finish: finishVideo,
+  drop(id) { if (video && video.id === id) dropVideo(video); },
+};
 
 // waitIceGatheringComplete blocks until the offer is fully gathered
 // (non-trickle ICE, per wave-plan decision #6), with a safety timeout so a
@@ -1745,6 +1953,7 @@ async function runCaptureAndOfferOnce(command, initial = false) {
       // Chrome 151, H.264 VideoToolbox and Opus).
       currentStream.getTracks().forEach((track) => track.stop());
       currentStream = null;
+      followVideo(null);
       try {
         const replacement = await captureActiveTabStream(command);
         if (!replacement) return;
@@ -1753,6 +1962,7 @@ async function runCaptureAndOfferOnce(command, initial = false) {
           return;
         }
         currentStream = replacement;
+        followVideo(currentStream);
         const senders = existing.getSenders();
         for (const track of replacement.getTracks()) {
           const sender = senders.find((candidate) => candidate.track && candidate.track.kind === track.kind);
@@ -1785,6 +1995,7 @@ async function runCaptureAndOfferOnce(command, initial = false) {
       return;
     }
     currentStream = stream;
+    followVideo(currentStream);
 
     setStatus('offering');
     const pc = newPeerConnection();

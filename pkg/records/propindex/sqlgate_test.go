@@ -77,6 +77,13 @@ var allowed = []*regexp.Regexp{
 	regexp.MustCompile(`^\s*(\w+\.)?record_type\s=\s\?$`),
 	regexp.MustCompile(`^\s*(\w+\.)?kind\s=\s\?$`),
 	regexp.MustCompile(`^\s*(\w+\.)?path\sLIKE\s\?\sESCAPE\s'\\\\?'$`),
+	// #2362 (2026-12-26; the notes-only lookup): the exact path lookup behind
+	// propindex.Store.NoteAt. `path = ?`
+	// decides nothing — it picks at most one row by its key, and is narrower
+	// than the `path LIKE ?` prefix form allowed above. The bound value is a
+	// resolved path handed to NoteAt, never caller text; the caller's own
+	// exactness check stays in Go.
+	regexp.MustCompile(`^\s*(\w+\.)?path\s=\s\?$`),
 	regexp.MustCompile(`^\s*\w+\.note_id\s=\s\w+\.note_id$`),
 	regexp.MustCompile(`^\s*COUNT\(\*\)$`),
 	regexp.MustCompile(`^\s*LIMIT\s\?(\sOFFSET\s\?)?$`),
@@ -164,6 +171,27 @@ func violations(stmt string) []violation {
 	return out
 }
 
+// noteWithHeaderLink is a plant whose labels field carries a wikilink. The
+// header-field link stream reads links out of header fields that are neither
+// a relation nor a person — a link inside a declared text is its input — so
+// the corpora below must hand it one real link, or the stream runs for
+// nothing and the controls inspect a statement over empty data. It is built
+// through the same parser as every other fixture, adds one note, and changes
+// no other expected value in the three tests that use it.
+func noteWithHeaderLink(t *testing.T) NoteRows {
+	t.Helper()
+	return note(t, "garden/shelf-0001.md", plantSchema(t), `---
+type: plant
+id: PL-9001
+species: Monstera adansonii
+condition: growing
+labels: [indoor, "[[Greenhouse shelf]]"]
+---
+
+# Shelf plant
+`)
+}
+
 // TestQuery_NoComparisonIsDelegatedToSQL is spec §7 test 39a.
 func TestQuery_NoComparisonIsDelegatedToSQL(t *testing.T) {
 	rec := NewRecorder()
@@ -173,6 +201,9 @@ func TestQuery_NoComparisonIsDelegatedToSQL(t *testing.T) {
 	for i := 1; i <= 5; i++ {
 		mustUpsert(t, store, plantNote(t, i, []string{"seedling", "growing", "dormant"}[i%3]))
 	}
+	// The header-field link stream needs a link to deliver, or the statement
+	// below is inspected over nothing.
+	mustUpsert(t, store, noteWithHeaderLink(t))
 	rec.Reset()
 
 	// Exercise every read path the store has. A statement that is never emitted
@@ -199,6 +230,26 @@ func TestQuery_NoComparisonIsDelegatedToSQL(t *testing.T) {
 	}
 	if err := store.Links(ctx, sel, func(LinkHit) error { return nil }); err != nil {
 		t.Fatalf("Links: %v", err)
+	}
+	// The header-field link stream is in the corpus for the same reason every
+	// other read path is: a statement that is never emitted is never
+	// inspected, and this one reads the value columns in its select list,
+	// which makes it exactly the statement this control exists to watch. The
+	// stream must deliver the link the data carries — a query run for nothing
+	// proves nothing.
+	headerLinks := 0
+	if err := store.HeaderLinks(ctx, sel, func(LinkHit) error { headerLinks++; return nil }); err != nil {
+		t.Fatalf("HeaderLinks: %v", err)
+	}
+	if headerLinks == 0 {
+		t.Fatalf("HeaderLinks delivered 0 hits; the corpus carries a wikilink in a declared text field and the stream must see it")
+	}
+	// The notes-only point lookup is a read path like any other: a statement
+	// that is never emitted is never inspected, so the corpus must call it or
+	// the allow-list never sees the one form it is allowed to use (the exact
+	// `path = ?` placeholder lookup).
+	if _, _, err := store.NoteAt(ctx, "garden/plant-0001.md"); err != nil {
+		t.Fatalf("NoteAt: %v", err)
 	}
 
 	// The EVALUATION path, not only the store's own methods. This is the entry
@@ -344,6 +395,19 @@ var mustReject = []struct {
 	{
 		why:  "a scalar function doing the matching is a comparison SQLite evaluates, whatever it is spelled",
 		stmt: `SELECT n.path FROM notes AS n WHERE instr(n.path, ?) > 0`,
+	},
+
+	// The two shapes the new `path = ?` allowance must
+	// NOT admit. Pinned next to the allowance itself so a widening of the
+	// regex fails HERE, with the reason, rather than quietly letting a
+	// literal comparison through the exact-path form.
+	{
+		why:  "the exact-path allowance is a PLACEHOLDER form: a fixed text on the same column is a literal comparison SQLite decides, not a key lookup",
+		stmt: `SELECT n.path FROM notes AS n WHERE n.path = 'x'`,
+	},
+	{
+		why:  "column = column is still a comparison SQLite evaluates — only `path = ?` with one placeholder is the admitted key lookup",
+		stmt: `SELECT n.path FROM notes AS n WHERE n.path = n.record_id`,
 	},
 }
 
@@ -598,7 +662,7 @@ func TestSQLGate_ReadPathTouchesNoValueColumn(t *testing.T) {
 	rec := NewRecorder()
 	store, _ := openIndex(t, Options{Recorder: rec})
 	ctx := context.Background()
-	mustUpsert(t, store, plantNote(t, 1, "growing"))
+	mustUpsert(t, store, plantNote(t, 1, "growing"), noteWithHeaderLink(t))
 	rec.Reset()
 
 	sel := Selector{RecordType: "plant", PathPrefix: "garden/"}
@@ -617,6 +681,22 @@ func TestSQLGate_ReadPathTouchesNoValueColumn(t *testing.T) {
 	}
 	if err := store.Links(ctx, sel, func(LinkHit) error { return nil }); err != nil {
 		t.Fatalf("Links: %v", err)
+	}
+	// The header-field link stream's WHERE clause belongs here for the same
+	// reason: its select list reads the value columns, so a predicate that
+	// slipped into its WHERE clause would be this guard's exact miss. It must
+	// deliver the link the data carries — a query run for nothing proves
+	// nothing — and the notes-only point lookup joins it, its one predicate
+	// the `path = ?` key form.
+	headerLinks := 0
+	if err := store.HeaderLinks(ctx, sel, func(LinkHit) error { headerLinks++; return nil }); err != nil {
+		t.Fatalf("HeaderLinks: %v", err)
+	}
+	if headerLinks == 0 {
+		t.Fatalf("HeaderLinks delivered 0 hits; the corpus carries a wikilink in a declared text field and the stream must see it")
+	}
+	if _, _, err := store.NoteAt(ctx, "garden/plant-0001.md"); err != nil {
+		t.Fatalf("NoteAt: %v", err)
 	}
 
 	stmts := rec.InPhase(PhaseRead)
@@ -656,7 +736,7 @@ func TestSQLGate_NoStatementJoinsTwoChildTables(t *testing.T) {
 	rec := NewRecorder()
 	store, _ := openIndex(t, Options{Recorder: rec})
 	ctx := context.Background()
-	mustUpsert(t, store, plantNote(t, 1, "growing"))
+	mustUpsert(t, store, plantNote(t, 1, "growing"), noteWithHeaderLink(t))
 	rec.Reset()
 
 	sel := Selector{RecordType: "plant", PathPrefix: "garden/"}
@@ -675,6 +755,21 @@ func TestSQLGate_NoStatementJoinsTwoChildTables(t *testing.T) {
 	}
 	if err := store.Links(ctx, sel, func(LinkHit) error { return nil }); err != nil {
 		t.Fatalf("Links: %v", err)
+	}
+	// The header-field link stream joins note_props the way the candidate
+	// stream does, and the notes-only point lookup joins nothing; both are in
+	// this corpus so a second child table in either statement fails here. The
+	// stream must deliver the link the data carries — a query run for nothing
+	// proves nothing.
+	headerLinks := 0
+	if err := store.HeaderLinks(ctx, sel, func(LinkHit) error { headerLinks++; return nil }); err != nil {
+		t.Fatalf("HeaderLinks: %v", err)
+	}
+	if headerLinks == 0 {
+		t.Fatalf("HeaderLinks delivered 0 hits; the corpus carries a wikilink in a declared text field and the stream must see it")
+	}
+	if _, _, err := store.NoteAt(ctx, "garden/plant-0001.md"); err != nil {
+		t.Fatalf("NoteAt: %v", err)
 	}
 
 	children := []string{"note_props", "note_tags", "note_links", "note_tasks", "note_relations"}

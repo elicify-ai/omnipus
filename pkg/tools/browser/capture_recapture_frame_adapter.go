@@ -93,6 +93,16 @@ func (cs *CaptureSession) RecaptureFrameContext(ctx context.Context, frame Captu
 	return true
 }
 
+// reconnecting says whether the page that films has lost the connection that
+// CurrentIngestBinding gave, even if the next one is there already. It comes back by
+// itself, and each new connection asks for the picture that is due.
+func (cs *CaptureSession) reconnecting(connection uint64) bool {
+	cs.mu.Lock()
+	defer cs.mu.Unlock()
+	return !cs.stopped && cs.ingestContextBound &&
+		(cs.ingestBindingCtx == nil || cs.ingestBindingCtx.Err() != nil || cs.ingestEpoch != connection)
+}
+
 func sameCaptureFrameIdentity(a, b CaptureFrameState) bool {
 	return a.CaptureID == b.CaptureID && a.Generation == b.Generation && a.TargetID == b.TargetID && a.Width == b.Width && a.Height == b.Height && a.Scale == b.Scale
 }

@@ -12,6 +12,10 @@ import (
 // admitAndCheckpoint is shared by refusals and skips. A failed append or
 // checkpoint never installs the staged result in the ongoing request slice.
 func (ex *agentLoopRunTurnToolsExecute) admitAndCheckpoint(adm toolResultAdmission) error {
+	if ex.step != nil {
+		ex.step.refuse(adm.Content, adm.IsError)
+		return nil
+	}
 	rt := ex.rx.rr.rq.ri.rf.rt
 	admitted := rt.al.admitToolResult(rt.ts, adm)
 	if admitted.Err != nil {

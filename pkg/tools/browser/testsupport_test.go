@@ -186,6 +186,12 @@ func registerToolsForTestAs(
 	if err := RegisterTools(registry, makeResolver(mgr), true, t.TempDir(), true); err != nil {
 		t.Fatalf("registerToolsForTestAs: RegisterTools: %v", err)
 	}
+	// The test's temporary folders must outlive nothing: shut the browser
+	// down before the folders go, or Chrome still writes into a directory
+	// the test framework is removing. Registered after every folder of this
+	// setup exists, this cleanup runs before their removal (last registered,
+	// first run).
+	t.Cleanup(mgr.Shutdown)
 	return mgr
 }
 

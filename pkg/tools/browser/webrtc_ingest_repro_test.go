@@ -63,6 +63,7 @@ package browser
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -73,7 +74,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/chromedp/chromedp"
 	"github.com/gorilla/websocket"
 	"github.com/stretchr/testify/require"
 
@@ -145,6 +145,11 @@ type reproIngestServer struct {
 	// gets is ICE reaching `failed` roughly 30s later, which is exactly the
 	// line the incident logged.
 	recaptureAfterFirstOffer bool
+
+	// likeGateway asks for the due picture on every new connection and after an
+	// offer that came too late, as the gateway does. Without it, such an offer
+	// ends the connection.
+	likeGateway bool
 }
 
 func (s *reproIngestServer) setSession(cs *CaptureSession) {
@@ -254,6 +259,9 @@ func (s *reproIngestServer) handle(w http.ResponseWriter, r *http.Request) {
 		prevClose()
 	}
 	defer cs.UnbindIngest(epoch)
+	if s.likeGateway {
+		cs.RecaptureFrameContext(r.Context(), cs.FrameState())
+	}
 
 	for {
 		if err := conn.SetReadDeadline(time.Now().Add(45 * time.Second)); err != nil {
@@ -282,6 +290,11 @@ func (s *reproIngestServer) handle(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			answer, err := cs.HandleIngestOfferForBinding(r.Context(), epoch, uint64(*offer.OfferId), offer.Sdp, uint64(*offer.CaptureGeneration), *offer.TargetId)
+			if s.likeGateway && errors.Is(err, webrtc.ErrStaleIngestOffer) {
+				s.logf("ingest-ws: offer came too late, asking again")
+				cs.RecaptureFrameContext(r.Context(), cs.FrameState())
+				continue
+			}
 			if err != nil {
 				s.logf("ingest-ws: HandleIngestOffer failed: %v", err)
 				_ = sendJSON(reproErrorFrame{Type: "error", Message: err.Error()})
@@ -601,7 +614,7 @@ func readEncoderPageState(cs *CaptureSession, out *reproOutcome) {
 			Evt string `json:"evt"`
 		} `json:"history"`
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__omnipusState`, &state)); err != nil {
+	if err := runTab(ctx, evaluateScript(`window.__omnipusState`, &state)); err != nil {
 		out.pageLastError = "(could not read window.__omnipusState: " + err.Error() + ")"
 		return
 	}

@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
 	"github.com/elicify-ai/omnipus/pkg/security"
 	"github.com/elicify-ai/omnipus/pkg/tools/browser/captureext"
@@ -52,7 +51,7 @@ func TestCaptureInputPressureRealChrome(t *testing.T) {
 	ctx, cancel := context.WithTimeout(encoder, 30*time.Second)
 	defer cancel()
 	var original struct{ Width, Height int }
-	require.NoError(t, chromedp.Run(ctx, chromedp.Evaluate(`(() => {const s=currentPC.getSenders().find(s=>s.track&&s.track.kind==='video').track.getSettings();return {Width:s.width,Height:s.height};})()`, &original)))
+	require.NoError(t, runTab(ctx, evaluateScript(`(() => {const s=currentPC.getSenders().find(s=>s.track&&s.track.kind==='video').track.getSettings();return {Width:s.width,Height:s.height};})()`, &original)))
 	// Timing policy is covered with an injected clock in the Node harness.
 	// Here advance only its timestamps to verify actual Chrome settings quickly.
 	for _, step := range []struct {
@@ -71,12 +70,12 @@ func TestCaptureInputPressureRealChrome(t *testing.T) {
 			Diagnostics   string
 		}
 		expression := `(async()=>{` + step.action + `const s=currentPC.getSenders().find(s=>s.track&&s.track.kind==='video');const c=s.track.getSettings();return {Source:c.frameRate,Sender:s.getParameters().encodings[0].maxFramerate||0,Width:c.width,Height:c.height,Diagnostics:JSON.stringify({constraints:s.track.getConstraints(),settings:c,parameters:s.getParameters(),index:inputPressureIndex,needsApply:inputPressureNeedsApply,pressure:window.__omnipusState.inputPressure,pressureError:window.__omnipusState.inputPressureError,lastError:window.__omnipusState.lastError,history:window.__omnipusState.history.slice(-8)})};})()`
-		require.NoError(t, chromedp.Run(ctx, chromedp.Evaluate(expression, &actual, func(p *runtime.EvaluateParams) *runtime.EvaluateParams { return p.WithAwaitPromise(true) })))
+		require.NoError(t, runTab(ctx, evaluateScript(expression, &actual, chromedp.EvalAwaitPromise)))
 		t.Logf("pressure diagnostics: %s", actual.Diagnostics)
 		if actual.Source != float64(step.source) {
 			var experiments string
 			probe := `(async()=>{const t=currentPC.getSenders().find(s=>s.track&&s.track.kind==='video').track;await new Promise(r=>setTimeout(r,200));const out={after200ms:t.getSettings(),probes:[]};for(const mode of ['standard-only','legacy-updated']){const c=t.clone();const original=c.getConstraints();const constraints=mode==='standard-only'?{frameRate:{max:20}}:{...original,mandatory:{...(original.mandatory||{}),maxFrameRate:20}};try{await c.applyConstraints(constraints);await new Promise(r=>setTimeout(r,200));out.probes.push({mode,constraints:c.getConstraints(),settings:c.getSettings()});}catch(e){out.probes.push({mode,error:String(e),name:e.name,constraint:e.constraint});}finally{c.stop();}}return JSON.stringify(out);})()`
-			require.NoError(t, chromedp.Run(ctx, chromedp.Evaluate(probe, &experiments, func(p *runtime.EvaluateParams) *runtime.EvaluateParams { return p.WithAwaitPromise(true) })))
+			require.NoError(t, runTab(ctx, evaluateScript(probe, &experiments, chromedp.EvalAwaitPromise)))
 			t.Logf("capture constraint experiments: %s", experiments)
 		}
 		require.Equal(t, float64(step.source), actual.Source, "actual capture frame-rate setting")

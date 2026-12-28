@@ -4,6 +4,8 @@
 // License: MIT
 // Copyright (c) 2026 Omnipus contributors
 
+//go:build !records_no_sqlite && !mipsle && !netbsd && !(freebsd && arm)
+
 package propindex
 
 import "testing"

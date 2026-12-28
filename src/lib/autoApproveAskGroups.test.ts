@@ -54,14 +54,13 @@ const EXPECTED_ASK_LIST_TOOLS = [
   'create_skill',
   'edit_skill',
   'remove_skill',
-  // Browser
-  'browser_evaluate',
-  'browser_upload_file',
+  // Browser parity spec #2306 FR-043: browser_evaluate and
+  // browser_upload_file leave the ask-list — with Auto-approve on they run.
 ].sort()
 
-describe('AUTO_APPROVE_ASK_GROUPS — covers all 30 ADR-092/FR-021 (+ channels FR-032) always-ask tools', () => {
-  it('the hand-transcribed reference list has exactly 30 tools (FR-021 stage 1 plus channels FR-032)', () => {
-    expect(EXPECTED_ASK_LIST_TOOLS).toHaveLength(30)
+describe('AUTO_APPROVE_ASK_GROUPS — covers all 28 ADR-092/FR-021 (+ channels FR-032, browser parity FR-043) always-ask tools', () => {
+  it('the hand-transcribed reference list has exactly 28 tools (FR-021 stage 1 plus channels FR-032, minus the two browser tools FR-043 moves off the ask-list)', () => {
+    expect(EXPECTED_ASK_LIST_TOOLS).toHaveLength(28)
   })
 
   it('every group tool is unique to that group — no tool appears in two groups', () => {
@@ -84,7 +83,7 @@ describe('AUTO_APPROVE_ASK_GROUPS — covers all 30 ADR-092/FR-021 (+ channels F
     }
   })
 
-  it('the grouped tools, flattened and sorted, exactly equal the 30-tool reference list (FR-021, channels FR-032)', () => {
+  it('the grouped tools, flattened and sorted, exactly equal the 28-tool reference list (FR-021, channels FR-032, browser parity FR-043)', () => {
     const grouped = AUTO_APPROVE_ASK_GROUPS.flatMap((g) => g.tools).sort()
     expect(grouped).toEqual(EXPECTED_ASK_LIST_TOOLS)
   })

@@ -104,6 +104,10 @@ vi.mock('@/lib/api', async (importOriginal) => {
     fetchTaskRuns: vi.fn().mockResolvedValue([]),
     runTaskNow: vi.fn().mockResolvedValue(undefined),
     isApiError: vi.fn().mockReturnValue(false),
+    // Browser parity #2306 FR-051 — the panel's "Website logins" field lists
+    // the task's agent's logins. Default double: an empty list, so the tests
+    // below that don't touch the field keep passing once the fetch is wired.
+    listSecrets: vi.fn().mockResolvedValue([]),
     tasksQueryKeys: actual.tasksQueryKeys,
     taskEvidenceQueryKeys: actual.taskEvidenceQueryKeys,
     taskVerdictsQueryKeys: actual.taskVerdictsQueryKeys,
@@ -195,6 +199,7 @@ beforeEach(async () => {
   vi.mocked(api.fetchWorkspaceDelegation).mockReset().mockRejectedValue(new Error('not mocked'))
   vi.mocked(api.fetchTaskRuns).mockReset().mockResolvedValue([])
   vi.mocked(api.runTaskNow).mockReset().mockResolvedValue(undefined)
+  vi.mocked(api.listSecrets).mockReset().mockResolvedValue([])
   mockAddToast.mockReset()
 })
 

@@ -312,23 +312,14 @@ func getAtSegments(m map[string]any, path configKeyPath) any {
 // boot on error, otherwise the pending-restart diff compares persisted config
 // against an empty map and incorrectly reports every gated key as pending.
 //
-// JSON leaves out fields tagged `json:"-"`. Preserve the resolved workspace
-// limit used by the notice (#2360), plus the other three runtime booleans
-// omitted by JSON.
+// config.Config.Clone also carries the fields JSON leaves out, among them the
+// resolved workspace limit used by the notice (#2360).
 func deepCopyConfig(cfg *config.Config) (*config.Config, error) {
-	raw, err := json.Marshal(cfg)
+	snapshot, err := cfg.Clone()
 	if err != nil {
-		return nil, fmt.Errorf("pending-restart: failed to marshal boot config: %w", err)
+		return nil, fmt.Errorf("pending-restart: failed to copy boot config: %w", err)
 	}
-	var snapshot config.Config
-	if err := json.Unmarshal(raw, &snapshot); err != nil {
-		return nil, fmt.Errorf("pending-restart: failed to unmarshal boot config snapshot: %w", err)
-	}
-	snapshot.Agents.Defaults.RestrictToWorkspace = cfg.Agents.Defaults.RestrictToWorkspace
-	snapshot.Agents.Defaults.AllowReadOutsideWorkspace = cfg.Agents.Defaults.AllowReadOutsideWorkspace
-	snapshot.Agents.Defaults.MaxToolIterationsKeyMissing = cfg.Agents.Defaults.MaxToolIterationsKeyMissing
-	snapshot.Sandbox.AuditLogFromDefault = cfg.Sandbox.AuditLogFromDefault
-	return &snapshot, nil
+	return snapshot, nil
 }
 
 // mustDeepCopyConfig is the boot-time wrapper for deepCopyConfig. It panics
