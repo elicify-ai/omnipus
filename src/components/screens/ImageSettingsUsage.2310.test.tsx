@@ -85,7 +85,11 @@ class IdleFrameWorker {
 const scrolled: Element[] = []
 const scrollDescriptor = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollIntoView')
 const clients: QueryClient[] = []
+let originalCsrf: string | undefined
 beforeEach(() => {
+  // The signed-in gateway fixture does not issue browser cookies through Fetch.
+  originalCsrf = document.cookie.split('; ').find((cookie) => cookie.startsWith('csrf='))
+  document.cookie = 'csrf=image-settings-fixture; Path=/'
   scrolled.length = 0
   vi.spyOn(window, 'scrollTo').mockImplementation(() => undefined)
   vi.stubGlobal('matchMedia', (media: string) => Object.assign(new EventTarget(), {
@@ -103,6 +107,7 @@ afterEach(() => {
   clients.splice(0).forEach((client) => client.clear())
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
+  document.cookie = originalCsrf ? `${originalCsrf}; Path=/` : 'csrf=; Max-Age=0; Path=/'
   if (scrollDescriptor) Object.defineProperty(Element.prototype, 'scrollIntoView', scrollDescriptor)
   else Reflect.deleteProperty(Element.prototype, 'scrollIntoView')
 })
@@ -244,7 +249,7 @@ async function card() {
 }
 
 async function startChoice(user: User, target: HTMLElement, action: 'Choose' | 'Change' = 'Choose') {
-  await user.click(within(target).getByRole('button', { name: action }))
+  await user.click(within(target).getByRole('button', { name: `${action} image model` }))
   return within(target).findByTestId('image-model-selector-wrap')
 }
 
@@ -341,8 +346,8 @@ describe('#2310 T-10 — Image model on the real Settings page', () => {
     const target = await card()
     await readPair(target, 'OpenRouter', OPENROUTER_ID)
     expect(await within(target).findByText(text, { exact: true })).toBeVisible()
-    expect(within(target).getByRole('button', { name: 'Change' })).toBeEnabled()
-    expect(within(target).getByRole('button', { name: 'Remove' })).toBeEnabled()
+    expect(within(target).getByRole('button', { name: 'Change image model' })).toBeEnabled()
+    expect(within(target).getByRole('button', { name: 'Remove image model' })).toBeEnabled()
     expect(server.imageWrites()).toEqual([])
   })
 
@@ -396,7 +401,9 @@ describe('#2310 T-10 — Image model on the real Settings page', () => {
     const target = await card()
     await readPair(target, 'OpenRouter', OPENROUTER_ID)
     const dialog = await providerRemovalDialog(user)
-    await user.click(within(dialog).getByRole('button', { name: 'Remove' }))
+    const confirm = within(dialog).getByRole('button', { name: 'Remove' })
+    await waitFor(() => expect(confirm).toBeEnabled())
+    await user.click(confirm)
     expect(await within(target).findByText(UNSET, { exact: true })).toBeVisible()
     await waitFor(() => expect(screen.queryByTestId('provider-row-openrouter')).not.toBeInTheDocument())
     expect(server.providerWrites().map(({ method, path }) => ({ method, path }))).toEqual([{ method: 'DELETE', path: REMOVE_PROVIDER }])
@@ -440,7 +447,7 @@ async function activate(user: User, button: HTMLElement, keyboardOnly: boolean) 
 }
 
 async function removeImageModel(user: User, target: HTMLElement, hasWritten: () => boolean, keyboardOnly = false) {
-  await activate(user, within(target).getByRole('button', { name: 'Remove' }), keyboardOnly)
+  await activate(user, within(target).getByRole('button', { name: 'Remove image model' }), keyboardOnly)
   const next = await waitFor(() => {
     if (hasWritten()) return { kind: 'sent' as const }
     const confirm = screen.queryByRole('alertdialog')
@@ -536,7 +543,7 @@ describe('#2310 later Settings decisions', () => {
     const user = userEvent.setup()
     openPage()
     const target = await card()
-    await user.click(await within(target).findByRole('button', { name: 'Choose' }))
+    await user.click(await within(target).findByRole('button', { name: 'Choose image model' }))
     await user.type(await within(target).findByTestId('image-model-id-input'), TYPED_ID)
     await user.click(within(target).getByTestId('image-model-id-use'))
     await saveSettings(user)
@@ -553,7 +560,7 @@ describe('#2310 later Settings decisions', () => {
     const user = userEvent.setup()
     openPage()
     const target = await card()
-    await activate(user, await within(target).findByRole('button', { name: 'Choose' }), true)
+    await activate(user, await within(target).findByRole('button', { name: 'Choose image model' }), true)
     const input = await within(target).findByTestId('image-model-id-input')
     await tabTo(user, input)
     await user.keyboard(TYPED_ID)
@@ -563,7 +570,7 @@ describe('#2310 later Settings decisions', () => {
     await readPair(target, 'OpenRouter', TYPED_ID)
     await removeImageModel(user, target, () => server.imageWrites().some(({ method }) => method === 'DELETE'), true)
     expect(await within(target).findByText(UNSET, { exact: true })).toBeVisible()
-    await waitFor(() => expect(within(target).getByRole('button', { name: 'Choose' })).toHaveFocus())
+    await waitFor(() => expect(within(target).getByRole('button', { name: 'Choose image model' })).toHaveFocus())
     expect(server.imageWrites()).toEqual([
       { method: 'PUT', path: IMAGE, body: { provider: 'openrouter', model: TYPED_ID } },
       { method: 'DELETE', path: IMAGE, body: undefined },
