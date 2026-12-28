@@ -445,7 +445,7 @@ func TestLaneC2310ConstructorRefusesUnprovenOrIncompleteConnections(t *testing.T
 		c    Connection
 	}{
 		{"unknown row", laneCConnection("not-a-provider-row", 1)},
-		{"unproven non-plan MiniMax row", laneCConnection("minimax", 1)},
+		{"known provider without an image row", laneCConnection("anthropic", 1)},
 		{"no Recheck", Connection{Provider: "openrouter", APIKey: laneCKey, MaxPictureBytes: 1}},
 		{"no key", Connection{Provider: "openrouter", MaxPictureBytes: 1, Recheck: func() error { return nil }, SignIn: laneCConnection("openai-chatgpt", 1).SignIn}},
 		{"no sign-in", Connection{Provider: "openai-chatgpt", APIKey: laneCKey, MaxPictureBytes: 1, Recheck: func() error { return nil }}},
@@ -458,9 +458,9 @@ func TestLaneC2310ConstructorRefusesUnprovenOrIncompleteConnections(t *testing.T
 			}
 		})
 	}
-	for _, p := range laneCProbes {
-		if caller, err := NewCaller(laneCConnection(p.provider, 1)); caller == nil || err != nil {
-			t.Errorf("NewCaller(%s, one-byte cap) = %T, %v, want a caller", p.provider, caller, err)
+	for _, provider := range []string{"openrouter", "openai-chatgpt", "minimax-coding-plan", "openai", "google", "minimax"} {
+		if caller, err := NewCaller(laneCConnection(provider, 1)); caller == nil || err != nil {
+			t.Errorf("NewCaller(%s, one-byte cap) = %T, %v, want a caller", provider, caller, err)
 		}
 	}
 }
