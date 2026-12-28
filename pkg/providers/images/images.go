@@ -20,6 +20,22 @@ type Request struct {
 	CallID  string  // the tool call's id, for the log only; never sent (FR-18)
 }
 
+type pictureCheckKey struct{}
+
+// WithPictureCheck puts the caller's own full check of the picture on the
+// context of a Create call. The connection runs it once, on a picture that
+// passed its own checks, and before the line that ends the call is logged.
+// Its error makes the answer one without a usable picture; the text of the
+// error goes into that line, so it must hold nothing of the picture.
+func WithPictureCheck(ctx context.Context, check func(picture []byte) error) context.Context {
+	return context.WithValue(ctx, pictureCheckKey{}, check)
+}
+
+func pictureCheck(ctx context.Context) func([]byte) error {
+	check, _ := ctx.Value(pictureCheckKey{}).(func([]byte) error)
+	return check
+}
+
 // Input is one starting picture. It has no file name or path, so neither can
 // reach the provider.
 type Input struct {

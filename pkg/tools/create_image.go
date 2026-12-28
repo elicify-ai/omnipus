@@ -237,14 +237,24 @@ func (t *CreateImageTool) Execute(ctx context.Context, args map[string]any) *Too
 	}
 	defer folder.Close()
 
-	answer, refusal := t.request(ctx, provider, images.Request{
+	// The connection runs the full check of the picture before it logs the
+	// end of the call, and finish takes over what the check found.
+	var checked *pictureInfo
+	sending := images.WithPictureCheck(ctx, func(data []byte) error {
+		info, cerr := checkCreatedPicture(data)
+		if cerr == nil {
+			checked = &info
+		}
+		return cerr
+	})
+	answer, refusal := t.request(sending, provider, images.Request{
 		Prompt: asked.prompt, Images: inputs, Shape: asked.shape, Quality: asked.quality,
 		Model: model, CallID: ToolCallID(ctx),
 	})
 	if refusal != nil {
 		return refusal
 	}
-	return t.finish(ctx, folder, store, asked, provider, model, answer)
+	return t.finish(ctx, folder, store, checked, asked, provider, model, answer)
 }
 
 // checkFacts returns the refusal that the stored facts about provider give, or
@@ -320,11 +330,18 @@ func (t *CreateImageTool) request(ctx context.Context, provider string, r images
 	return images.Result{}, callerFailure(provider, failure)
 }
 
-// finish checks, counts and saves the picture. Stop no longer counts here: the
-// picture is paid for (FR-37).
+// checkCreatedPicture is the full check of a picture a provider sent.
+func checkCreatedPicture(data []byte) (pictureInfo, error) {
+	return checkPicture(data, "png", "jpeg", "webp")
+}
+
+// finish counts and saves the picture. checked is what the full check found
+// when the connection ran it; a connection that did not run it leaves nil, and
+// the check runs here. Stop no longer counts here: the picture is paid for
+// (FR-37).
 func (t *CreateImageTool) finish(
-	ctx context.Context, folder *PathHandle, store media.MediaStore, asked imageArgs, provider, model string,
-	answer images.Result,
+	ctx context.Context, folder *PathHandle, store media.MediaStore, checked *pictureInfo, asked imageArgs,
+	provider, model string, answer images.Result,
 ) *ToolResult {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), t.deps.FinishLimit)
 	defer cancel()
@@ -333,8 +350,11 @@ func (t *CreateImageTool) finish(
 		logger.WarnCF(createImageLog, message, map[string]any{"call_id": callID, "error": err.Error()})
 	}
 
-	picture, err := checkPicture(answer.Data, "png", "jpeg", "webp")
-	if err != nil {
+	var picture pictureInfo
+	var err error
+	if checked != nil {
+		picture = *checked
+	} else if picture, err = checkCreatedPicture(answer.Data); err != nil {
 		warn("the provider's picture can't be used", err)
 		return callerFailure(provider, images.NewError(images.CaseNoUsablePicture, 0, ""))
 	}

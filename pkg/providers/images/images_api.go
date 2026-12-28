@@ -181,7 +181,7 @@ func (c *caller) Create(ctx context.Context, r Request) (res Result, err error) 
 		}
 		return Result{}, NewError(failure, status, c.logText(e.logMessage(), r.Prompt, token, accountID))
 	}
-	return c.parsePicture(answer, r.Prompt, token, accountID)
+	return c.parsePicture(answer, pictureCheck(ctx), r.Prompt, token, accountID)
 }
 
 // stopped is the error for every end of the caller's ctx, also by a deadline:
@@ -363,8 +363,12 @@ func readImages(answer []byte) (pictureAnswer, error) {
 
 // parsePicture takes the picture and three numbers out of a complete answer and
 // drops the rest (FR-17). Every other form of an answer is an error whose log
-// line names the form. Pixel size and full decoding are the tool's check.
-func (c *caller) parsePicture(answer []byte, prompt, token, accountID string) (Result, error) {
+// line names the form. Pixel size and full decoding are check, the check of
+// the caller (WithPictureCheck, nil for none); it runs here, so that the line
+// that ends the call says what the checked picture was.
+func (c *caller) parsePicture(
+	answer []byte, check func([]byte) error, prompt, token, accountID string,
+) (Result, error) {
 	unusable := func(form string) (Result, error) {
 		return Result{}, NewError(CaseNoUsablePicture, http.StatusOK, "").withForm(form)
 	}
@@ -406,6 +410,11 @@ func (c *caller) parsePicture(answer []byte, prompt, token, accountID string) (R
 		return unusable("picture larger than allowed")
 	case !isPicture(data):
 		return unusable("picture is not PNG, JPEG or WebP")
+	}
+	if check != nil {
+		if err := check(data); err != nil {
+			return unusable("picture refused by the full check: " + c.logText(err.Error(), prompt, token, accountID))
+		}
 	}
 	return Result{Data: data, Usage: c.parseUsage(p.usage)}, nil
 }
@@ -543,6 +552,7 @@ func (c *caller) logEnd(r Request, err error, token, accountID string) {
 	switch {
 	case err == nil:
 		fields["outcome"] = "picture received"
+		fields["status"] = http.StatusOK
 		logger.InfoCF(logComponent, "picture call ended", fields)
 		return
 	case errors.As(err, &failure):
