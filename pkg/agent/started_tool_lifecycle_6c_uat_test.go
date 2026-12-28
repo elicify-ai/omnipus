@@ -9,7 +9,6 @@ import (
 	"context"
 	"encoding/json"
 	"path/filepath"
-	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -326,12 +325,7 @@ func (gate *uat6cDispatchJSONBarrier) MarshalJSON() ([]byte, error) {
 func uat6cAwaitBlockedCancellation(t *testing.T) {
 	t.Helper()
 	require.Eventually(t, func() bool {
-		buf := make([]byte, 1<<20)
-		n := runtime.Stack(buf, true)
-		if n == len(buf) {
-			return false
-		}
-		for _, stack := range bytes.Split(buf[:n], []byte("\n\n")) {
+		for _, stack := range bytes.Split([]byte(u2Stacks()), []byte("\n\n")) {
 			if bytes.Contains(stack, []byte("(*turnState).requestHardAbort(")) &&
 				bytes.Contains(stack, []byte("(*startedToolOutcome).cancel(")) &&
 				bytes.Contains(stack, []byte("sync.(*Mutex).Lock")) {
@@ -340,6 +334,21 @@ func uat6cAwaitBlockedCancellation(t *testing.T) {
 		}
 		return false
 	}, 10*time.Second, time.Millisecond, "instrument: cancellation must actually overlap the paused dispatch write")
+}
+
+// The probe must still see the blocked canceller when the all-goroutine dump is
+// larger than 1 MiB, as it can be in a whole-package run.
+func Test6cUAT_UD16_g_CancellationProbeReadsDumpOver1MiB(t *testing.T) {
+	release := make(chan struct{})
+	var parked sync.WaitGroup
+	t.Cleanup(func() { close(release); parked.Wait() })
+	for len(u2Stacks()) <= 1<<20+64<<10 {
+		for range 500 {
+			parked.Add(1)
+			go func() { defer parked.Done(); <-release }()
+		}
+	}
+	Test6cUAT_UD16_g_CancelRacingDispatchWriteKeepsOneCancelledRecord(t)
 }
 
 func Test6cUAT_UD16_g_CancelRacingDispatchWriteKeepsOneCancelledRecord(t *testing.T) {
