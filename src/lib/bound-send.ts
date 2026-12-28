@@ -37,8 +37,8 @@ import { blockSendForWorkspaceEntry } from '@/store/session/workspaceSendGate'
 import { useWorkspacesStore } from '@/store/workspacesStore'
 import { useUiStore } from '@/store/ui'
 import { useChatStore } from '@/store/chat/store'
-import type { MediaAttachment } from '@/store/chat/types'
-import { choiceOfNewChat, type SessionModelChoice } from '@/store/chat/model-choice'
+import type { ChatStore, MediaAttachment } from '@/store/chat/types'
+import { warnModelChoiceStorageFailure } from '@/store/chat/model-choice'
 import { isImageAttachment } from '@/components/chat/AttachmentCard'
 import { mediaRefURL } from '@/lib/library-attachment'
 import { registerOwningChatCapture } from '@/lib/owning-chat-capture'
@@ -69,6 +69,7 @@ import {
   openChatKey,
   openDraftKey,
   originForKey,
+  readChatChoice,
   resetDraftsForSignOut,
   restoreIntoDraft,
   setDraftText,
@@ -123,8 +124,6 @@ export interface SubmissionInputs { // not-wire-format: what a send path freezes
   navigationSensitive: boolean
   clientMessageId?: string
   model?: ModelChoice
-  /** The person's choice in the new chat at capture; the chat keeps it once it is saved. */
-  newChatChoice?: SessionModelChoice | null
   workflowStart?: MessageFrame['workflow_start']
   /** A workspace the send asserts to the server (Mark & ask: the file's
    *  workspace, founder Q3 A). When given, it is the frame's
@@ -155,13 +154,23 @@ export function captureSubmission(path: string, inputs: SubmissionInputs): Submi
   })
 }
 
+/** The choice the box shows, or the named chat's own choice when the box holds another chat's. */
+function choiceForChat(key: string): Pick<ChatStore, 'nextModel' | 'nextModelProvider' | 'nextEffort'> {
+  const shown = useChatStore.getState()
+  if (shown.nextChoiceKey === null || shown.nextChoiceKey === canonical(key)) return shown
+  const { choice, failure } = readChatChoice(key)
+  warnModelChoiceStorageFailure(failure)
+  return { nextModel: choice?.model ?? null, nextModelProvider: choice?.provider ?? null, nextEffort: choice?.effort ?? '' }
+}
+
 /**
- * The model choice the next message carries, read at capture. Without a model
- * picked in the chat it names neither model nor provider, so the agent's
- * present model answers; an effort chosen without a model goes out on its own.
+ * The model choice the next message of this chat carries, read at capture.
+ * Without a model picked in the chat it names neither model nor provider, so
+ * the agent's present model answers; an effort chosen without a model goes out
+ * on its own. The choice of another chat is never used.
  */
-export function modelChoiceNow(): ModelChoice | undefined {
-  const { nextModel, nextModelProvider, nextEffort } = useChatStore.getState()
+export function modelChoiceNow(key: string = openDraftKey()): ModelChoice | undefined {
+  const { nextModel, nextModelProvider, nextEffort } = choiceForChat(key)
   if (!nextModel && !nextEffort) return undefined
   return {
     ...(nextModel ? { model_name: nextModel, ...(nextModelProvider ? { provider: nextModelProvider } : {}) } : {}),
@@ -191,8 +200,7 @@ export function captureForOpenKey(path: string, key: string, inputs: Pick<Submis
     origin: originForKey(key),
     target: newChat ? null : key,
     navigationSensitive,
-    model: modelChoiceNow(),
-    ...(newChat ? { newChatChoice: choiceOfNewChat(key, useChatStore.getState().explicitNextModelChoice, null) } : {}),
+    model: modelChoiceNow(key),
   })
 }
 
@@ -414,7 +422,7 @@ function eligible(sub: Submission): boolean {
 }
 
 function createForKey(sub: Submission): Promise<string | null> {
-  return createForNewChat(sub.origin.new_chat_key ?? '', sub.agentId ?? '', sub.workspaceId, sub.newChatChoice)
+  return createForNewChat(sub.origin.new_chat_key ?? '', sub.agentId ?? '', sub.workspaceId)
 }
 
 function uploadReason(err: unknown): string {

@@ -5,9 +5,8 @@
 import { createSession } from '@/lib/api'
 import { logDiagnostic } from '@/lib/telemetry'
 import { useSessionStore } from '@/store/session'
-import { aliasNewChat, currentAuthGeneration } from '@/store/chat/drafts'
-import { useChatStore } from '@/store/chat/store'
-import { choiceOfNewChat, warnModelChoiceStorageFailure, writeSessionModelChoice, type SessionModelChoice } from '@/store/chat/model-choice'
+import { aliasNewChat, currentAuthGeneration, readChatChoice } from '@/store/chat/drafts'
+import { warnModelChoiceStorageFailure, writeSessionModelChoice } from '@/store/chat/model-choice'
 
 /** One creation per logical chat (4.4.2). */
 const creationByKey = new Map<string, Promise<string | null>>()
@@ -16,19 +15,17 @@ const creationByKey = new Map<string, Promise<string | null>>()
  * Creates new chat K with `new_chat_key: K`, or returns the creation already
  * under way for K. Resolves to S, or null on failure or sign-out. Activation
  * rule (4.4.1): S becomes the open chat only if K still is. S keeps the model
- * and effort the person chose in K, also when they chose while S was created;
- * `sentWith` is the choice of the message that needs S.
+ * and effort the person last chose in K, also when they chose or cleared it
+ * while S was created and then left K.
  */
 export function createForNewChat(
   key: string,
   agentId: string,
   workspaceId: string | null,
-  sentWith?: SessionModelChoice | null,
 ): Promise<string | null> {
   const existing = creationByKey.get(key)
   if (existing) return existing
   const generation = currentAuthGeneration()
-  const chosenAtStart = choiceOfNewChat(key, useChatStore.getState().explicitNextModelChoice, sentWith)
   const creation = (async () => {
     try {
       const created = await createSession({
@@ -37,9 +34,10 @@ export function createForNewChat(
         new_chat_key: key,
       })
       if (generation !== currentAuthGeneration()) return null
+      // Read while K still has its own key, saved before S opens: opening a
+      // chat restores its saved choice.
+      const { choice } = readChatChoice(key)
       aliasNewChat(key, created.id)
-      // Saved before S opens: opening a chat restores its saved choice.
-      const choice = choiceOfNewChat(key, useChatStore.getState().explicitNextModelChoice, chosenAtStart)
       if (choice) warnModelChoiceStorageFailure(writeSessionModelChoice(created.id, choice))
       if (useSessionStore.getState().newChatKey === key && useSessionStore.getState().activeSessionId === null) {
         useSessionStore.getState().setActiveSession(created.id, agentId || undefined)

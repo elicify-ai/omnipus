@@ -54,22 +54,6 @@ export function chosenInChat(
   }
 }
 
-/** The person's last choice in the open chat, with the key of the chat it was made in. */
-export interface OpenChatChoice { // not-wire-format: in-memory UI state; never sent to the gateway
-  chatKey: string | null
-  choice: SessionModelChoice | null
-}
-
-/** The choice a new chat keeps: the last one made in that same chat, else the
- *  one its message was sent with. A choice made in another chat never counts. */
-export function choiceOfNewChat(
-  newChatKey: string | null | undefined,
-  last: OpenChatChoice | null,
-  sentWith: SessionModelChoice | null | undefined,
-): SessionModelChoice | null {
-  return newChatKey && last?.chatKey === newChatKey ? last.choice : sentWith ?? null
-}
-
 type StoredPick = SessionModelChoice & { model: string }
 type StoredEffort = Required<Pick<SessionModelChoice, 'effort'>> & Pick<SessionModelChoice, 'effortByCommand'>
 

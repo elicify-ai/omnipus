@@ -25,7 +25,7 @@ import type {
 } from '@/lib/api/generated/asyncapi-types'
 import { type LLMErrorCode } from '@/lib/llm-error'
 import type { UserDeliveryState } from '@/lib/userDeliveryState'
-import type { OpenChatChoice, SessionModelChoice } from './model-choice'
+import type { SessionModelChoice } from './model-choice'
 
 /**
  * #823 catch-up redesign (BE-DESIGN.md §6.1) — the SPA's per-session
@@ -1227,9 +1227,9 @@ export interface ChatStore extends HistorySlice {
    * `metadata.provider` together with the model name.
    */
   nextModelProvider: string | null
-  /** The person's last choice in the open chat (a model, or an effort alone) and that chat's key.
-   *  null = nothing was chosen since the chat was opened; a restored choice does not count. */
-  explicitNextModelChoice: OpenChatChoice | null
+  /** The key of the chat that nextModel, nextModelProvider and nextEffort belong to.
+   *  A send for another chat reads that chat's own choice instead. null = not opened yet. */
+  nextChoiceKey: string | null
   /**
    * Set the next-turn pair. source='user' records an explicit selector action;
    * restored choices omit it. Only the explicit

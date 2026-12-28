@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from 'react'
+import { useCallback, useLayoutEffect, useRef } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { ModelSelector } from '@/components/ui/model-selector'
 import { useChatStore } from '@/store/chat'
@@ -7,8 +7,10 @@ import { useUiStore } from '@/store/ui'
 import { fetchAgents, fetchProviders } from '@/lib/api'
 import { isProviderUsable } from '@/lib/providerStatus'
 import { agentModelPair, resolveUniqueModelProvider } from '@/lib/agents/modelToProvider'
-import { readSessionModelChoice, writeSessionModelChoice, warnModelChoiceStorageFailure } from '@/store/chat/model-choice'
+import { writeSessionModelChoice, warnModelChoiceStorageFailure } from '@/store/chat/model-choice'
+import { NO_CHAT_KEY, readChatChoice } from '@/store/chat/drafts'
 import { cn } from '@/lib/utils'
+import { useOpenDraftKey } from './useSessionDraftBinding'
 import { ComposerEffortChip, useComposerEffort } from './ComposerEffortChip'
 import { saveChatChoice } from '@/lib/effort/chatEffortChoice'
 
@@ -69,34 +71,39 @@ export function ModelPicker({
   const activeAgent = agents.find((a) => a.id === activeAgentId)
   const agentPair = agentModelPair(activeAgent)
 
-  // Opening another chat restores the choice the person made there, or none.
-  // Later messages, history and agent lists never touch the choice.
-  const opened = useRef<{ key: string; pendingMessageId: string | null }>({ key: '', pendingMessageId: null })
-  useEffect(() => {
-    const current = opened.current
-    const key = `${activeSessionId ?? ''}::${activeAgentId ?? ''}`
-    if (key === current.key) return
-    const prevSession = current.key.split('::')[0]
-    current.key = key
-    if (activeSessionId === '__pending') {
-      current.pendingMessageId = useChatStore.getState().pendingFirstSend?.clientMessageId ?? null
+  // Opening another chat, saved or not, shows the choice the person made there,
+  // or none. Later messages, history and agent lists never touch the choice.
+  // A layout effect, so the box never paints the previous chat's choice.
+  const chatKey = useOpenDraftKey()
+  const opened = useRef({ chatKey: '', sessionId: null as string | null, agentId: null as string | null, pendingMessageId: null as string | null })
+  useLayoutEffect(() => {
+    // A placeholder screen without a chat of its own cannot send and has no choice.
+    if (activeSessionId === '__pending' && chatKey === NO_CHAT_KEY) return
+    const previous = opened.current
+    if (previous.chatKey === chatKey && previous.sessionId === activeSessionId && previous.agentId === activeAgentId) return
+    opened.current = {
+      chatKey, sessionId: activeSessionId, agentId: activeAgentId,
+      pendingMessageId: activeSessionId === '__pending' ? useChatStore.getState().pendingFirstSend?.clientMessageId ?? null : null,
+    }
+    if (previous.chatKey === chatKey) {
+      // A change of agent keeps the person's choice in a saved chat or under a
+      // message on its way. A new chat without a message starts afresh.
+      if (activeSessionId || previous.agentId === activeAgentId) return
+      setNextModel(null, null, 'user')
+      setNextEffort('', false)
       return
     }
-    const wasOrdinaryFirstSend = current.pendingMessageId !== null
-    current.pendingMessageId = null
-    // Only a correlated ordinary-first-send receipt saves the draft choice.
-    // Non-ordinary kickoff materialization keeps its existing in-page choice.
-    if (prevSession === '__pending' && activeSessionId && !wasOrdinaryFirstSend
-      && useSessionStore.getState().attachedSessionType === null) return
-    // A change of agent inside a saved chat keeps the person's choice. A new
-    // chat has no session id yet: there a change of agent starts it afresh.
-    if (activeSessionId && activeSessionId === prevSession) return
-    const { choice, failure } = readSessionModelChoice(activeSessionId)
-    warnModelChoiceStorageFailure(failure)
+    // A chat the server opened on its own, without the person's first message,
+    // keeps the choice made while it was opening. Nothing else is carried over.
+    const openedByServer = previous.sessionId === '__pending' && !!activeSessionId && previous.pendingMessageId === null
+      && useSessionStore.getState().attachedSessionType === null
+    const own = readChatChoice(chatKey)
+    warnModelChoiceStorageFailure(own.failure)
+    const choice = own.choice ?? (openedByServer ? readChatChoice(previous.chatKey).choice : null)
     setNextModel(choice?.model ?? null, choice?.provider ?? null)
     // A chat never inherits another chat's effort (S-41).
     setNextEffort(choice?.effort ?? '', choice?.effortByCommand === true)
-  }, [activeSessionId, activeAgentId, setNextModel, setNextEffort])
+  }, [chatKey, activeSessionId, activeAgentId, setNextModel, setNextEffort])
 
   function clearModelField() {
     setNextModel(null, null, 'user')

@@ -10,7 +10,7 @@ import type { DraftFile } from '@/store/chat/draft-state'
 import type { MessageFrame } from '@/lib/api/generated/asyncapi-types'
 import type { WsConnection } from '@/lib/ws'
 import { applyMessageArray } from './session'
-import { choiceOfNewChat, type SessionModelChoice } from './model-choice'
+import { readChatChoice } from './drafts'
 import { markAbandonedQueueItems, withoutQueuedMessage } from './queue-target'
 import type { ChatMessage, ChatStore, FirstSendStatus, MediaAttachment, PendingFirstSend, SessionChatState } from './types'
 
@@ -174,12 +174,12 @@ export function startOrdinaryFirstSend(
   queuedAt: string,
   workspaceId: string | null,
   attachments: MediaAttachment[],
-  sentWith: SessionModelChoice | null | undefined,
 ): void {
   const payload = structuredClone(outbound)
   const attemptGeneration = context.get().firstSendGeneration + 1
   const assistantPlaceholderId = generateId()
-  const choice = choiceOfNewChat(payload.origin?.new_chat_key, context.get().explicitNextModelChoice, sentWith)
+  const newChatKey = payload.origin?.new_chat_key
+  const choice = newChatKey ? readChatChoice(newChatKey).choice : null
   const pending: PendingFirstSend = {
     clientMessageId: payload.client_message_id,
     payload,
@@ -332,7 +332,7 @@ export function createFirstSendActions(context: FirstSendContext): Pick<ChatStor
         workspaceId: null,
         files,
         // A new answer now, so with what the open chat's box shows, unlike Retry.
-        model: modelChoiceNow(),
+        model: modelChoiceNow(sid),
       })
     },
   }
