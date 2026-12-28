@@ -59,8 +59,9 @@ func (ri *agentLoopRunTurnIteration) initSecretCardWriter() {
 }
 
 type secretCardNoteDelivery struct {
-	registry *secretrequest.Registry
-	note     secretrequest.ModelNote
+	registry       *secretrequest.Registry
+	note           secretrequest.ModelNote
+	finalCandidate bool // The latest real tool-free response saw the intact note.
 }
 
 func (rq *agentLoopRunTurnRequest) stageSecretCardNote() {
@@ -84,23 +85,55 @@ func (rq *agentLoopRunTurnRequest) stageSecretCardNote() {
 	rq.ri.rf.callMessages = appendVolatileNote(rq.ri.rf.callMessages, note.Text)
 }
 
-// completeSecretCardNote is called only after a real provider response. A hook
-// may have removed the note; only acknowledge an intact volatile block. Output
-// repair can reuse callMessages, so remove the delivered block there too.
-func (rq *agentLoopRunTurnRequest) completeSecretCardNote() error {
-	rq.ri.secretCardWriter = secretCardWriter{}
+// recordSecretCardResponse runs before response hooks and repairs. A tool call
+// or a synthetic answer cannot confirm delivery, and a hook can omit the note.
+func (rq *agentLoopRunTurnRequest) recordSecretCardResponse(resp *providers.LLMResponse) {
+	if resp == nil {
+		return
+	}
+	// An automatic continuation must not reuse a steering input that already
+	// reached the model. The current turn keeps its writer for tool rounds.
 	rq.ri.inTurnSteeringOrigin.secretCardWriter = secretCardWriter{}
+	if len(resp.ToolCalls) == 0 && strings.TrimSpace(resp.Content) != "" {
+		_, rq.secretCardDelivery.finalCandidate = rq.secretCardDelivery.withoutNote(rq.ri.rf.callMessages)
+	}
+}
+
+// completeSecretCardNote only runs after finalization. A response that was
+// retried, replaced by a fallback, or discarded at Stop does not spend the note.
+func (rz *agentLoopRunTurnFinalize) completeSecretCardNote() error {
+	rx := rz.rc.rx
+	rq := rx.rr.rq
 	delivery := rq.secretCardDelivery
-	rq.secretCardDelivery = secretCardNoteDelivery{}
-	messages, sent := delivery.withoutNote(rq.ri.rf.callMessages)
-	if !sent {
+	if !delivery.finalCandidate || !rx.finalIsModelAnswer {
 		return nil
 	}
-	rq.ri.rf.callMessages = messages
-	if err := delivery.registry.AcknowledgeModelNote(delivery.note); err != nil {
-		rq.secretCardNoteErr = &curatedTurnError{text: err.Error()}
+	rf := rq.ri.rf
+	ts := rf.rt.ts
+	if ts.stopRequested.Load() || ts.hardAbortRequested() || rf.response == nil || len(rf.response.ToolCalls) != 0 {
+		return nil
 	}
-	return rq.secretCardNoteErr
+	ts.mu.RLock()
+	failed := ts.turnFailed
+	ts.mu.RUnlock()
+	if failed {
+		return nil
+	}
+	if err := delivery.registry.AcknowledgeModelNote(delivery.note); err != nil {
+		// The answer may already be streamed. Report the storage fault on the
+		// error path, not only as a reply the stream deduplicator may drop.
+		curated := &curatedTurnError{text: err.Error()}
+		rq.ri.turnStatus = TurnEndStatusError
+		ts.markTurnFailed()
+		llm := TranslateTurnError(curated)
+		llm.Message = curated.Error()
+		rf.rt.al.emitEvent(EventKindError, ts.eventMeta("runTurn", "turn.error"), ErrorPayload{
+			Stage: "session_save", ChatID: ts.opts.ChatID, SessionID: string(ts.routingSessionID),
+			Code: string(llm.Code), Message: llm.Message,
+		})
+		return curated
+	}
+	return nil
 }
 
 func (delivery secretCardNoteDelivery) withoutNote(messages []providers.Message) ([]providers.Message, bool) {

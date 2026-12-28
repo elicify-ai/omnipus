@@ -1,7 +1,6 @@
 package secretrequest
 
 import (
-	"errors"
 	"sort"
 	"strings"
 
@@ -29,13 +28,15 @@ func (s modelNoteScope) matches(rec Record) bool {
 func (r *Registry) ModelNoteForChat(sessionID, agentID, owner string) (ModelNote, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.initErr != nil {
+		// The gateway logs failed recovery at startup. Do not report partial
+		// card state or let it block an ordinary chat message.
+		return ModelNote{}, nil
+	}
 	scope := modelNoteScope{sessionID, agentID, owner}
 	var records []Record
 	for _, rec := range r.entries {
 		if scope.matches(rec) && !rec.ModelNoteTold && modelNoteStatus(rec.Card.State) != "" {
-			if r.initErr != nil {
-				return ModelNote{}, errors.New(msgStateUnavailable)
-			}
 			records = append(records, rec)
 		}
 	}
@@ -57,8 +58,8 @@ func (r *Registry) ModelNoteForChat(sessionID, agentID, owner string) (ModelNote
 	return note, nil
 }
 
-// AcknowledgeModelNote marks only the endings included in a successful model
-// request. A failed write restores the unread state so a later input can retry.
+// AcknowledgeModelNote marks only the endings included in the request that
+// produced the final answer. A failed write restores their unread state.
 func (r *Registry) AcknowledgeModelNote(note ModelNote) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()

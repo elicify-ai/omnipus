@@ -190,6 +190,9 @@ func (rz *agentLoopRunTurnFinalize) finalizeTurn() (turnResult, error) {
 		rz.rc.rx.rr.rq.ri.turnStatus = TurnEndStatusError
 		return turnResult{status: TurnEndStatusError, turnFailed: true}, notSaved
 	}
+	if noteErr := rz.completeSecretCardNote(); noteErr != nil {
+		return turnResult{status: TurnEndStatusError, turnFailed: true}, noteErr
+	}
 
 	rz.rc.rx.rr.rq.ri.rf.rt.ts.setPhase(TurnPhaseCompleted)
 	return turnResult{
