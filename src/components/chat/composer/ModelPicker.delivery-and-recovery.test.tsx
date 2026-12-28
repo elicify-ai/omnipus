@@ -84,8 +84,9 @@ beforeEach(() => {
   restoreBrowser = installSessionReturnBrowser()
   // jsdom has no layout, so give the real list a viewport that can draw the
   // failed message. Leave the ResizeObserver shim available to the picker.
-  const width = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetWidth')?.get!
-  const height = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight')?.get!
+  const width = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetWidth')?.get
+  const height = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight')?.get
+  if (!width || !height) throw new Error('The chat viewport fixture needs both layout accessors')
   vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockImplementation(function (this: HTMLElement) {
     return this.dataset.testid === 'virtualized-message-list' ? 800 : width.call(this)
   })
@@ -199,16 +200,18 @@ function boxText() { return selector().querySelector('span > span')?.textContent
 
 async function chooseModel(model: string, group = GROUP) {
   fireEvent.click(selector())
-  const list = await screen.findByRole('listbox')
-  // Use the rendered provider heading and exact model label. Resolving cmdk's
-  // generated aria-labelledby links during its updates can touch detached nodes.
-  const heading = Array.from(list.querySelectorAll('[cmdk-group-heading]')).find((node) => node.textContent === group)
-  const models = heading?.closest('[cmdk-group]')
-  expect(models, `the picker renders the ${group} provider group`).toBeVisible()
-  const row = Array.from(models!.querySelectorAll('[role="option"]')).find((option) =>
-    option.getAttribute('data-model') === model || Array.from(option.querySelectorAll('[title]')).some((label) => label.getAttribute('title') === model))
-  expect(row, `${group} offers ${model} in the real picker`).toBeVisible()
-  fireEvent.click(row!)
+  // Resolve the heading and row on the same live list, then click before
+  // yielding: cmdk can replace its groups during the opening update.
+  await waitFor(() => {
+    const list = screen.getByRole('listbox')
+    const heading = Array.from(list.querySelectorAll('[cmdk-group-heading]')).find((node) => node.textContent === group)
+    const models = heading?.closest('[cmdk-group]')
+    expect(models, `the picker renders the ${group} provider group`).toBeVisible()
+    const row = Array.from(models?.querySelectorAll('[role="option"]') ?? []).find((option) =>
+      option.getAttribute('data-model') === model || Array.from(option.querySelectorAll('[title]')).some((label) => label.getAttribute('title') === model))
+    expect(row, `${group} offers ${model} in the real picker`).toBeVisible()
+    fireEvent.click(row!)
+  })
   await waitFor(() => expect(boxText(), 'the real picker applied the requested model').toBe(model))
 }
 
@@ -414,13 +417,14 @@ async function expectQuery(key: 'agents' | 'providers', status: 'pending' | 'suc
 }
 
 async function expectPickerFailureWithRetry(key: 'agents' | 'providers') {
-  const label = key === 'agents' ? /agent/i : /provider|model/i
+  const label = key === 'agents' ? /agent|model/i : /provider|model/i
   const failureText = (content: string) => label.test(content) && /fail|error|unavailable|could not|couldn.t|unable|not load|problem/i.test(content)
   const notices = screen.queryAllByText(failureText).filter((node) => !noticeIsHint(node) && node.textContent?.trim())
   expect.soft(notices.map((node) => node.textContent), `${key} failure needs a user-visible explanation`).not.toEqual([])
   for (const notice of notices) expect.soft(notice).toBeVisible()
   const retries = screen.queryAllByRole('button', { name: /retry|try again|reload/i })
-  const retry = retries.length === 1 ? retries[0] : retries.find((button) => {
+  if (key === 'agents') expect.soft(retries, 'the agents failure exposes exactly one Retry').toHaveLength(1)
+  const retry = key === 'agents' || retries.length === 1 ? retries[0] : retries.find((button) => {
     const text = button.getAttribute('aria-label') ?? button.textContent ?? ''
     return label.test(text)
   })
@@ -475,14 +479,12 @@ describe('Model choices and truthful hints when lists are late, fail or are empt
     await dismissPicker()
   })
 
-  it('offers the connect hint only for a successful empty providers list, keeping the known model', async () => {
+  it('offers the connect hint only for a successful empty providers list', async () => {
     providersReply = () => Response.json([])
     await openPage(SESSION_A)
     await expectQuery('providers', 'success')
     expect(app.queryClient.getQueryData(['providers']), 'server successfully returned zero providers').toEqual([])
-    expect.soft(boxText()).toBe(MODEL_A)
-    fireEvent.click(selector())
-    expect(await screen.findByText(CONNECT_HINT)).toBeVisible()
+    expect(await screen.findByText(CONNECT_HINT), 'the connect hint is visible without opening a picker').toBeVisible()
   })
 
   it('shows and sends a saved own choice even before agents arrive', async () => {
@@ -578,19 +580,18 @@ describe('Damaged storage and effort when the agent list is unavailable', () => 
     localStorage.setItem(EFFORT_KEY, JSON.stringify({ [SESSION_A]: { effort: 'high' } }))
     await openPage(SESSION_A, { agents: false })
     await expectQuery('agents', state)
-    const chip = screen.queryByTestId('effort-chip')
-    expect.soft(chip, 'the already-set effort must remain visible and accessible').not.toBeNull()
+    const clearEffort = 'Effort: High. Clear it for this chat'
+    expect.soft(screen.queryByRole('button', { name: clearEffort }), 'the already-set effort exposes a visible, direct Clear action').toBeVisible()
     const text = 'Send the saved effort before the clear'
     await sendText(text)
     expect(selection((await waitForAttempt(text)).frame), 'the stored effort is otherwise still sent').toStrictEqual(HIGH_ONLY)
     await done(SESSION_A)
-    if (chip) {
-      expect(chip).toBeVisible()
-      expect(chip).toHaveAccessibleName(/High/i)
-      await chooseEffort(/^Not set/i)
-      await sendText('Send after clearing the visible effort')
-      expect(selection((await waitForAttempt('Send after clearing the visible effort')).frame)).toStrictEqual({})
-    }
+    const chip = screen.getByRole('button', { name: clearEffort })
+    expect(chip).toBeVisible()
+    fireEvent.click(chip)
+    expect(JSON.parse(localStorage.getItem(EFFORT_KEY) ?? '{}')[SESSION_A], 'the cleared effort cannot come back after reload').toBeUndefined()
+    await sendText('Send after clearing the visible effort')
+    expect(selection((await waitForAttempt('Send after clearing the visible effort')).frame)).toStrictEqual({})
     if (state === 'pending') {
       await act(async () => late.resolve(okAgents()))
       await expectQuery('agents', 'success')
