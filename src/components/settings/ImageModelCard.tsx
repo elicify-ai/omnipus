@@ -219,6 +219,11 @@ export function ImageModelCard({
           </p>
         </>
       )}
+      {!imageModel && status === 'ready' && (
+        <p className="mt-[var(--space-0-5)] text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)]" data-testid="image-model-data-note">
+          {copy.IMAGE_MODEL_DATA_NOTE_UNSET}
+        </p>
+      )}
 
       {open && status === 'ready' && (
         <div className="mt-[var(--space-2-5)] space-y-[var(--space-3)]" data-testid="image-model-selector-wrap">

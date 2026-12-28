@@ -127,7 +127,7 @@ For a picture in the Library, **Change this picture** adds that picture to the m
 
 If the image provider's connection drops, **Try again** sends one new message asking for that picture. Nothing is retried automatically. If approval is denied, expires, or is cancelled, the request is not sent to the image provider. The chat shows why it did not run, without a **Try again** button.
 
-If you stop a picture while it is being made, the chat may warn that it can still be charged. A picture that was already shown stays, and a finished, saved picture may still be in the **images** folder. If you press Stop just as a picture is finished, it can still appear. It's saved and paid for in any case. If the picture was saved but could not be shown, the chat gives its saved path. Picture failures show a short explanation, not the provider's raw error or the tool's technical output, even at **Debug**.
+If you stop a picture while it is being made, the chat may warn that it can still be charged. A picture that was already shown stays, and a finished, saved picture may still be in the **images** folder. If you press Stop just as a picture is finished, it can still appear. It's saved and paid for in any case. If the picture was saved but isn't shown, for example because you pressed Stop, the chat gives its saved path. Picture failures show a short explanation, not the provider's raw error or the tool's technical output, even at **Debug**.
 
 In group chats, pictures the agent makes appear like other files, without a waiting frame or a **Change this picture** action.
 

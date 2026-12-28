@@ -254,7 +254,7 @@ Exact texts; the rest of this spec names them by their "When". `{provider}` is t
 
 Fixed lists (Google, MiniMax, OpenAI, ChatGPT) always count as loaded; otherwise the last load must have worked. Card and tool use this one source.
 
-Always: "Your descriptions and starting pictures are sent to this provider." List failure, inside the OpenRouter group: "Could not load OpenRouter's list. Enter a model id instead." A chosen model has the actions "Change" and "Remove".
+With a chosen model, always (also when the model is not ready): "Your descriptions and starting pictures are sent to this provider." While no model is chosen: "Your descriptions and starting pictures are sent to the provider you choose." List failure, inside the OpenRouter group: "Could not load OpenRouter's list. Enter a model id instead." A chosen model has the actions "Change" and "Remove".
 
 ---
 
