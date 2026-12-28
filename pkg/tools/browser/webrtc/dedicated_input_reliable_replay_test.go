@@ -84,8 +84,8 @@ func TestDedicatedReliableInputReplayDoesNotCancelRunningMouseUp(t *testing.T) {
 		q.submit(false, down)
 		q.submit(false, up)
 		synctest.Wait()
-		wantStarted := []input{{"mouse_down", 1}, {"mouse_up", 2}}
-		wantReports := []inputReport{{control: 0, seq: 1, finished: true}}
+		wantStarted := append(make([]input, 0, 3), input{"mouse_down", 1}, input{"mouse_up", 2})
+		wantReports := append(make([]inputReport, 0, 3), inputReport{control: 0, seq: 1, finished: true})
 		require.Equal(t, wantStarted, started.snapshot(), "the original release must reach Chrome before replay")
 		require.Equal(t, wantStarted[:1], completed.snapshot(), "Chrome must still be holding the release")
 		source := releaseSource.snapshot()
