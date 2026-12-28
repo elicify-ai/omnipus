@@ -118,6 +118,11 @@ func (r *stepRunner) RunStep(limit context.Context, tool string, args map[string
 		ex.prepareDispatch,
 		ex.guardAndDispatch,
 	} {
+		// The hard cut comes seconds after a Stop. Until then the turn runs on.
+		if r.whole.rx.rr.rq.ri.rf.rt.ts.cancelFired.Load() {
+			ex.releaseAsyncCallback()
+			return browser.StepResult{Stopped: true}
+		}
 		switch stage(tc) {
 		case agentLoopRunTurnToolsExecuteReturn:
 			ex.releaseAsyncCallback()
