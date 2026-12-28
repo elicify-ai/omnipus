@@ -20,6 +20,11 @@ type Offer struct {
 	Provider string  // the provider id
 	Name     string  // the fixed {provider} of the spec's "Error lines"
 	Models   []Model // nil = the list is live: OpenRouterModels
+
+	// The provider's own limits for starting pictures, in bytes of the files;
+	// 0 = none is documented.
+	MaxInputBytes     int64 // each
+	MaxAllInputsBytes int64 // all together
 }
 
 // Offers returns every connection that can be chosen, in the order of the list.
@@ -72,6 +77,12 @@ type row struct {
 	imagesField string                   // the field that carries the starting pictures
 	image       func(dataURL string) any // one entry of imagesField
 
+	// As in Offer. A provider counts the base64 text, which is a third longer
+	// than the file, and partly the whole request; so these are smaller than its
+	// own number, rounded down to whole MB.
+	maxInputBytes     int64
+	maxAllInputsBytes int64
+
 	inputTokens  string // names of the fields in the answer's "usage"
 	outputTokens string
 
@@ -81,7 +92,10 @@ type row struct {
 }
 
 func (r *row) offer() Offer {
-	return Offer{Provider: r.provider, Name: r.name, Models: slices.Clone(r.models)}
+	return Offer{
+		Provider: r.provider, Name: r.name, Models: slices.Clone(r.models),
+		MaxInputBytes: r.maxInputBytes, MaxAllInputsBytes: r.maxAllInputsBytes,
+	}
 }
 
 func rowFor(provider string) *row {
@@ -137,7 +151,7 @@ var rows = []row{
 		outputTokens: "output_tokens",
 		failure:      chatGPTFailure,
 	},
-	miniMaxRow("minimax-coding-plan"),
+	miniMaxRow("minimax-coding-plan", "MiniMax Token Plan (minimax.io)"),
 	{
 		provider: "openai",
 		name:     "OpenAI",
@@ -149,16 +163,18 @@ var rows = []row{
 		},
 		// These models always answer with picture data; OpenAI does not support
 		// response_format for them.
-		createURL:    "https://api.openai.com/v1/images/generations",
-		changeURL:    "https://api.openai.com/v1/images/edits",
-		shapeField:   "size",
-		shapes:       pixelShapes,
-		quality:      sameQuality,
-		imagesField:  "images",
-		image:        plainImage,
-		inputTokens:  "input_tokens",
-		outputTokens: "output_tokens",
-		failure:      openAIFailure,
+		createURL:   "https://api.openai.com/v1/images/generations",
+		changeURL:   "https://api.openai.com/v1/images/edits",
+		shapeField:  "size",
+		shapes:      pixelShapes,
+		quality:     sameQuality,
+		imagesField: "images",
+		image:       plainImage,
+		// 20,971,520 characters for each picture's image_url.
+		maxInputBytes: 14 << 20,
+		inputTokens:   "input_tokens",
+		outputTokens:  "output_tokens",
+		failure:       openAIFailure,
 	},
 	{
 		provider: "google",
@@ -169,40 +185,46 @@ var rows = []row{
 			{ID: "gemini-3.1-flash-lite-image", Name: "Nano Banana 2 Lite", CanChange: new(true)},
 			{ID: "gemini-3-pro-image", Name: "Nano Banana Pro", CanChange: new(true)},
 		},
-		createURL:    "https://generativelanguage.googleapis.com/v1beta/interactions",
-		changeURL:    "https://generativelanguage.googleapis.com/v1beta/interactions",
-		headers:      googleHeaders,
-		body:         googleBody,
-		read:         readGoogle,
-		shapeField:   "aspect_ratio",
-		shapes:       ratioShapes,
-		quality:      googleSize,
-		inputTokens:  "total_input_tokens",
-		outputTokens: "total_output_tokens",
-		failure:      googleFailure,
+		createURL:  "https://generativelanguage.googleapis.com/v1beta/interactions",
+		changeURL:  "https://generativelanguage.googleapis.com/v1beta/interactions",
+		headers:    googleHeaders,
+		body:       googleBody,
+		read:       readGoogle,
+		shapeField: "aspect_ratio",
+		shapes:     ratioShapes,
+		quality:    googleSize,
+		// 20 MB for the whole request, the description included.
+		maxInputBytes:     14 << 20,
+		maxAllInputsBytes: 14 << 20,
+		inputTokens:       "total_input_tokens",
+		outputTokens:      "total_output_tokens",
+		failure:           googleFailure,
 	},
-	miniMaxRow("minimax"),
+	miniMaxRow("minimax", "MiniMax (minimax.io)"),
 }
 
 // miniMaxRow is one of MiniMax's two connections. A key with and one without a
-// plan call the same addresses in the same way.
-func miniMaxRow(provider string) row {
+// plan call the same addresses in the same way. The names are those of the
+// provider list, so that a person can tell the two apart.
+func miniMaxRow(provider, name string) row {
 	return row{
 		provider:  provider,
-		name:      "MiniMax",
+		name:      name,
 		models:    []Model{{ID: "MiniMax-H3-Image", Name: "MiniMax-H3-Image", CanChange: new(true)}},
 		createURL: "https://api.minimax.io/v1/images/generations",
 		changeURL: "https://api.minimax.io/v1/images/edits",
 		// Without response_format MiniMax answers with an address, which is
 		// never opened (FR-17).
-		fixed:        map[string]any{"response_format": "b64_json", "output_format": "png"},
-		shapeField:   "size",
-		shapes:       pixelShapes,
-		imagesField:  "images",
-		image:        plainImage,
-		inputTokens:  "input_tokens",
-		outputTokens: "output_tokens",
-		failure:      miniMaxFailure,
+		fixed:       map[string]any{"response_format": "b64_json", "output_format": "png"},
+		shapeField:  "size",
+		shapes:      pixelShapes,
+		imagesField: "images",
+		image:       plainImage,
+		// 64 MiB for the whole request.
+		maxAllInputsBytes: 47 << 20,
+		inputTokens:       "input_tokens",
+		outputTokens:      "output_tokens",
+		failure:           miniMaxFailure,
 	}
 }
 

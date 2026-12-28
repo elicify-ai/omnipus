@@ -94,6 +94,7 @@ The direct connections to OpenAI, Google and MiniMax with a key follow the provi
 - **Own addresses.** A provider that you set to its own address (base URL) is not offered. If you change the address of the provider you chose, the image model can't be used any more.
 - **Quality.** Agents can ask for low, medium or high quality. Not every model has this setting. With some models, low and medium give the same picture size.
 - **When OpenRouter's list can't be loaded.** You can enter a model id for OpenRouter instead. Omnipus saves it without checking it.
+- **Size of starting pictures.** An agent can use at most 4 pictures, together at most 40 MB. For OpenAI with a key, each can be at most 14 MB. For Google, all together can be at most 14 MB.
 - **What is sent.** The descriptions and starting pictures go to the provider of the image model, which can be another one than your chat provider.
 
 Removing the provider also removes the image model, and the confirmation says so. Signing out keeps it, but it can't be used until you sign in again.

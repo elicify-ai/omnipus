@@ -195,6 +195,9 @@ func (t *CreateImageTool) Execute(ctx context.Context, args map[string]any) *Too
 	if refusal != nil {
 		return refusal
 	}
+	if refusal = t.checkStartingSizes(provider, checked); refusal != nil {
+		return refusal
+	}
 	inputs, refusal := t.readStartingPictures(ctx, checked)
 	if refusal != nil {
 		return refusal
@@ -410,30 +413,48 @@ type startingPicture struct {
 	info os.FileInfo // the file at the time of the check
 }
 
-// checkStartingPictures checks number, access and sizes. It reads no content.
+// checkStartingPictures checks number and access. It reads no content.
 // The second value is the refusal, nil if all may be read.
 func (t *CreateImageTool) checkStartingPictures(ctx context.Context, paths []string) ([]startingPicture, *ToolResult) {
 	if len(paths) > maxStartingPictures {
 		return nil, startingPicturesFailure(fmt.Sprintf("at most %d are possible", maxStartingPictures))
 	}
 	var checked []startingPicture
-	var total int64
 	for i, path := range paths {
 		file, info, refusal := t.openStartingPicture(ctx, path, i, len(paths))
 		if refusal != nil {
 			return nil, refusal
 		}
 		file.Close()
-		if info.Size() > t.deps.MaxPictureBytes {
-			return nil, startingPictureFailure(i, len(paths), "it is larger than "+megabytes(t.deps.MaxPictureBytes))
-		}
-		total += info.Size()
 		checked = append(checked, startingPicture{path: path, info: info})
 	}
-	if total > maxStartingPicturesBytes {
-		return nil, startingPicturesFailure("together they are larger than " + megabytes(maxStartingPicturesBytes))
-	}
 	return checked, nil
+}
+
+// checkStartingSizes refuses pictures above our limits or the provider's own,
+// whichever is smaller. nil = all may be read.
+func (t *CreateImageTool) checkStartingSizes(provider string, checked []startingPicture) *ToolResult {
+	each, together := t.deps.MaxPictureBytes, int64(maxStartingPicturesBytes)
+	if offer, ok := images.OfferFor(provider); ok {
+		if offer.MaxInputBytes > 0 {
+			each = min(each, offer.MaxInputBytes)
+		}
+		if offer.MaxAllInputsBytes > 0 {
+			together = min(together, offer.MaxAllInputsBytes)
+		}
+	}
+	var total int64
+	for i, picture := range checked {
+		size := picture.info.Size()
+		if size > each {
+			return startingPictureFailure(i, len(checked), "it is larger than "+megabytes(each))
+		}
+		total += size
+	}
+	if total > together {
+		return startingPicturesFailure("together they are larger than " + megabytes(together))
+	}
+	return nil
 }
 
 // readStartingPictures resolves each path again, reads it and looks at its type.
