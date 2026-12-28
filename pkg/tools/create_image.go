@@ -254,7 +254,6 @@ func (t *CreateImageTool) Execute(ctx context.Context, args map[string]any) *Too
 		}
 		return cerr
 	})
-	sending = images.WithStopAccepted(sending, StopAcceptedFunc(ctx))
 	answer, refusal := t.request(sending, provider, images.Request{
 		Prompt: asked.prompt, Images: inputs, Shape: asked.shape, Quality: asked.quality,
 		Model: model, CallID: ToolCallID(ctx),
