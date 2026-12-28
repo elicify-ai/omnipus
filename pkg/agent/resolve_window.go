@@ -217,7 +217,7 @@ func retryUnansweredWindowQuery(cfg *config.Config, provider, model string) {
 		return
 	}
 	provider, model = strings.TrimSpace(provider), strings.TrimSpace(model)
-	if row := lookupWindowRow(cfg, provider, model); row.known {
+	if row := lookupWindowRow(cfg, provider, model); row.known && !row.unusable {
 		f.Retry(provider, row.baseURL, model)
 	}
 }
@@ -230,7 +230,7 @@ func lastWindowFailure(cfg *config.Config, provider, model string) LiveWindowFai
 	}
 	provider, model = strings.TrimSpace(provider), strings.TrimSpace(model)
 	row := lookupWindowRow(cfg, provider, model)
-	if !row.known {
+	if !row.known || row.unusable {
 		return LiveWindowNoFailure
 	}
 	return f.Last(provider, row.baseURL, model)
@@ -261,6 +261,10 @@ type windowRow struct {
 	// saved is the configured row behind baseURL for a local provider and for
 	// a provider the catalog does not know; nil otherwise.
 	saved *config.ModelConfig
+	// unusable: the provider has saved connections and none of them can be
+	// used (modelresolve.Connection). Then nothing is asked anywhere, also not
+	// at the catalog's own address.
+	unusable bool
 }
 
 // LocalWindowConnection returns the saved connection of a local provider that
@@ -294,6 +298,8 @@ func lookupWindowRow(cfg *config.Config, provider, model string) windowRow {
 				if saved := strings.TrimSpace(mc.APIBase); saved != "" {
 					row.baseURL = saved
 				}
+			} else if providerSaved(cfg, provider) {
+				row.unusable = true
 			}
 		}
 		return row
@@ -319,6 +325,25 @@ func lookupWindowRow(cfg *config.Config, provider, model string) windowRow {
 
 // customWindowRow describes one configured row of a provider the catalog does
 // not know.
+// providerSaved reports whether the settings hold a connection for provider.
+func providerSaved(cfg *config.Config, provider string) bool {
+	if cfg == nil {
+		return false
+	}
+	for _, mc := range cfg.Providers {
+		if mc != nil && strings.TrimSpace(mc.Provider) == provider {
+			return true
+		}
+	}
+	return false
+}
+
+// windowConnectionUnusable reports that (provider, model) gets no question for
+// its window because none of the provider's saved connections can be used.
+func windowConnectionUnusable(cfg *config.Config, provider, model string) bool {
+	return lookupWindowRow(cfg, strings.TrimSpace(provider), strings.TrimSpace(model)).unusable
+}
+
 func customWindowRow(provider string, mc *config.ModelConfig) windowRow {
 	base := strings.TrimSpace(mc.APIBase)
 	return windowRow{
@@ -353,7 +378,7 @@ func ResolveWindow(cfg *config.Config, provider, model, agentID string) WindowRe
 	// Lookup never blocks: a cold cache answers (0, false) now and the live
 	// value applies at the next resolution (T066-10, FR-003).
 	capability, capSource := 0, WindowSource("")
-	if row.known {
+	if row.known && !row.unusable {
 		if w, ok := liveWindow(provider, row, model); ok && w > 0 {
 			capability, capSource = w, WindowSourceLive
 		}

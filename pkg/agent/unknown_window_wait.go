@@ -88,6 +88,14 @@ func (rp *agentLoopRunTurnPrepare) unknownWindowError() error {
 	cause := ErrContextWindowUnknown
 	if cfg != nil {
 		provider, model := primaryWindowPair(candidates, cfg.Agents.Defaults.DefaultModel.Provider, agentModel)
+		if windowConnectionUnusable(cfg, provider, model) {
+			// Nothing was asked: the refusal is the chat's own for a pair
+			// without a usable connection.
+			return &providers.ModelRouteUnavailableError{
+				Provider: provider, Model: model,
+				Cause: fmt.Errorf("no usable configured client for provider %q and model %q", provider, model),
+			}
+		}
 		switch lastWindowFailure(cfg, provider, model) {
 		case LiveWindowNoAnswer:
 			cause = ErrWindowProviderUnreachable
