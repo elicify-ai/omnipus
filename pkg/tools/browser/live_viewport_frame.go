@@ -418,14 +418,7 @@ func (r *LiveViewRegistry) RefreshCaptureFrameContext(caller context.Context, se
 		ready, snapshotErr = expected.BeginFrameTransition(measured.TargetID, measured.Width, measured.Height, measured.Scale)
 		return true, snapshotErr
 	}, func(operation context.Context) error {
-		if ready.Generation != 0 && ready.Width > 0 && ready.Height > 0 && !expected.RecaptureFrameContext(operation, ready) {
-			current := expected.FrameState()
-			if current.CaptureID == ready.CaptureID && current.TargetID == ready.TargetID && current.Width == 0 && current.Height == 0 {
-				return nil
-			}
-			return fmt.Errorf("browser live: measured refresh was not admitted")
-		}
-		return nil
+		return recaptureMeasured(operation, expected, ready)
 	})
 	return err
 }
