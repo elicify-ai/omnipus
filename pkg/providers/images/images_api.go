@@ -179,7 +179,7 @@ func (c *caller) Create(ctx context.Context, r Request) (res Result, err error) 
 		if !common.IsContentPolicyRejection(status, string(answer)) {
 			failure = c.row.failure(status, e)
 		}
-		return Result{}, NewError(failure, status, c.logText(e.message, r.Prompt, token, accountID))
+		return Result{}, NewError(failure, status, c.logText(e.logMessage(), r.Prompt, token, accountID))
 	}
 	return c.parsePicture(answer, r.Prompt, token, accountID)
 }
@@ -380,7 +380,7 @@ func (c *caller) parsePicture(answer []byte, prompt, token, accountID string) (R
 		case failure == CaseProviderError: // no reason that the row knows
 			failure = CaseNoUsablePicture
 		}
-		text := c.logText(e.message, prompt, token, accountID)
+		text := c.logText(e.logMessage(), prompt, token, accountID)
 		return Result{}, NewError(failure, http.StatusOK, text).withForm(p.form)
 	}
 	data, err := base64.StdEncoding.DecodeString(p.data)
@@ -432,6 +432,19 @@ type errorAnswer struct {
 	message     string
 	limitSource string // error.metadata.limit_source (OpenRouter)
 	flagged     bool   // error.metadata names flagged input (OpenRouter)
+
+	notJSON bool // the answer was not a JSON object; message is then the whole answer
+	length  int  // bytes of such an answer
+}
+
+// logMessage is the message for the log. An answer that is not JSON is not
+// quoted, because it can hold anything, also the description in another
+// spelling (FR-18): the log gets its length, beside the status it has anyway.
+func (e errorAnswer) logMessage() string {
+	if e.notJSON {
+		return fmt.Sprintf("the answer is not JSON (%d bytes)", e.length)
+	}
+	return e.message
 }
 
 // parseError reads the known fields only. The other fields of an error answer
@@ -439,7 +452,7 @@ type errorAnswer struct {
 func parseError(answer []byte) errorAnswer {
 	var top map[string]any
 	if json.Unmarshal(answer, &top) != nil {
-		return errorAnswer{message: string(answer)}
+		return errorAnswer{message: string(answer), notJSON: true, length: len(answer)}
 	}
 	switch inner := top["error"].(type) {
 	case map[string]any:
@@ -469,8 +482,12 @@ func errorFields(fields map[string]any) errorAnswer {
 	return e
 }
 
+// textNotCleaned stands in the log for a text that could not be cleaned.
+const textNotCleaned = "provider text left out: it could not be cleaned of secrets"
+
 // logText prepares foreign text for NewError: without this call's own secrets,
-// also unregistered ones, and without the description (FR-18).
+// also unregistered ones, and without the description (FR-18). A text that
+// can't be cleaned is replaced by a fixed sentence.
 func (c *caller) logText(text, prompt string, secrets ...string) string {
 	for _, s := range secrets {
 		if s != "" {
@@ -479,10 +496,14 @@ func (c *caller) logText(text, prompt string, secrets ...string) string {
 	}
 	// Secrets go first: taking out a short description could otherwise split a
 	// key so that the cleaning no longer recognizes it.
-	if masked, ok := logger.MaskSecretText(text); ok && prompt != "" {
-		text = strings.ReplaceAll(masked, prompt, "[description]")
+	masked, ok := logger.MaskSecretText(text)
+	if !ok {
+		return textNotCleaned
 	}
-	return text
+	if prompt != "" {
+		masked = strings.ReplaceAll(masked, prompt, "[description]")
+	}
+	return masked
 }
 
 // logWritten is the line that a request has left completely (FR-18).
