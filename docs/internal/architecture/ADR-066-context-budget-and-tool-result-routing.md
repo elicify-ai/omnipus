@@ -1,5 +1,11 @@
 # ADR-066: Context overflow — the sliding window extended mid-turn, tool results emptied with a recall mark, and a per-result cap at the door
 
+## Amended 2026-12-28 — a local model's unknown window (D2, D3; #2366)
+
+A turn normally never waits for the window: the ladder of D2 answers from what is already known, and the live provider query runs in the background. There is one exception. When the turn's model runs on a local provider and its window is not known yet, the turn waits for the running query, at most as long as one query may take (10 seconds), and then resolves once more (spec `docs/internal/specs/local-models-in-chat-spec.md`, FR-12). A query that nobody answered is asked again by the next message; a query the server answered without a window is not repeated for 15 minutes. D3 stands: without a window the turn is refused, never run on a guess.
+
+The query for a local provider goes to the saved connection the turn's request uses, with that connection's own key (FR-13). The connection of a (provider, model) pair is chosen in one place, `pkg/modelresolve` (`Rows`, `Connection`), for the approval of a picked model, the chat client and this query.
+
 ## Amended 2026-10-21 — supported model context minimum
 
 The founder raised the minimum supported context window from 8,192 to **16,384 tokens** because the approved 2026-10-21 harness instructions exceed an 8,192-token window. The small-window acceptance in §17.4b now uses 16,384. Smaller reported capabilities remain truthful resolver inputs, not supported-turn-readiness promises: no new minimum-window refusal, inflated window or budget formula is introduced. Historical 8k capability examples below do not define the supported minimum.
