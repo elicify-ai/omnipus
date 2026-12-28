@@ -41,8 +41,10 @@ func trustPictureTLSServers(t *testing.T, servers ...*httptest.Server) {
 	})
 }
 
-// FR-36/FR-37: a Stop before the connection is ready bars even headers;
-// when the provider already has the headers, a reply in grace still counts.
+// FR-36/FR-37: over HTTP/1.1 and HTTP/2, Stop at TLS handshake completion
+// sends no headers or body. Stop after the provider sees the headers still
+// allows one complete request and its reply during grace. These cases do not
+// exercise Stop between the internal check and claim.
 func TestPictureStopOrdersFirstWireWriteHTTP1AndHTTP2(t *testing.T) {
 	for _, protocol := range []struct {
 		name, alpn string
