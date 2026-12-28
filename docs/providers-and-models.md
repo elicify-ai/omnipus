@@ -76,13 +76,18 @@ Two things to know:
 
 ### Keeping a chat on a local model
 
-When you chat with a model on your own computer, these can still send words from the chat to another model:
+Set the local model as the agent's own model **and** as the **Default model** under **Settings → Providers**. The default model does most of the work beside the chat, so a cloud model there still receives words from it.
 
-- **A second browser.** Your pick is remembered only in the browser where you made it. In another browser the picker can show the local model from the earlier answers while the agent's own model answers. A notice then says that the model you picked isn't available. To see which model answered, reload the page and read the model name under the answer.
-- **Fallback models.** If the local model fails, the agent's fallback models are asked, and those can be cloud models. Remove them under **Fallback models** in the agent's profile.
-- **The recap.** Auto recap is on by default. After the chat has been idle, it sends recent messages to the recap model, or to the default model when no recap model is set. It does not use the model of the chat. Turn off Auto recap in **Settings → Memory & recaps**, or choose a local recap model there and remove cloud models from its fallbacks.
+These can send words from the chat to another model or service:
 
-To use a local model for all chats with an agent, set it as the agent's own model instead of picking it in each chat.
+- **The recap.** Auto recap is on by default on a new install. After the chat has been idle, it sends your recent messages to the recap model, or to the default model when no recap model is set. It does not use the model of the chat. Turn off Auto recap in **Settings → Memory & recaps**, or choose a local recap model there and remove cloud models from its fallbacks.
+- **Other agents.** A helper, a teammate in a group chat, the Judge that checks goals and the Plan Supervisor each use their own model, or the default model when they have none.
+- **Fallback models.** If the local model fails, the agent's fallback models are asked. A new agent has none; look under **Fallback models** in the agent's profile.
+- **A second browser.** A model you pick in a chat is remembered only in the browser where you picked it. In another browser the picker can show the local model from the earlier answers while the agent's own model answers. A notice then says that the model you picked isn't available. To see which model answered, reload the page and read the model name under the answer.
+- **Voice messages.** If a voice service is set up, it receives the recording. A Groq provider with a key is used for this too.
+- **Tools.** A web search sends the search words to the search service, and a page the agent opens receives what the agent types there. Connected apps and MCP servers receive what the agent sends them.
+
+Chat titles, shortening a long chat and searching the memory run without a model.
 
 ## Model requirements
 
