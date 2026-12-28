@@ -1,6 +1,6 @@
 name: 'Proof #2338 heavy container'
 
-# The push proof runs three native compatibility cases against one pinned commit.
+# The push proof runs three native compatibility cases and a volume case against one pinned commit.
 # The previous two-commit online comparison remains available by manual input.
 # No model key or uploaded artifact; verdict lines contain only checked fields.
 
@@ -107,6 +107,45 @@ jobs:
             python3 -BI scripts/proof-2338/container_cases.py \
             --case "$PROOF_CASE" --repo "$PWD/src" --image "$IMAGE_ID" \
             --scratch "$RUNNER_TEMP/proof-2338-$PROOF_CASE"
+
+  volumes:
+    name: Container case V
+    if: github.event_name == 'push' || !inputs.legacy_comparison
+    runs-on: ubuntu-latest
+    timeout-minutes: 28
+    steps:
+      - name: Checkout the proof driver
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Read and validate the product pin
+        id: pin
+        run: |
+          set -euo pipefail
+          sha="$(python3 -BI scripts/proof-2338/container_cases.py --print-commit)"
+          printf 'sha=%s\n' "$sha" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout the pinned product
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ steps.pin.outputs.sha }}
+          path: src
+          persist-credentials: false
+
+      - name: Check the volume verdicts
+        run: |
+          set -euo pipefail
+          python3 -BI scripts/proof-2338/test_volume_rows.py > "$RUNNER_TEMP/volume-driver-check.txt" 2>&1 || {
+            printf '%s\n' 'Volume driver self-test FAIL'; exit 1;
+          }
+          printf '%s\n' 'Volume driver self-test PASS'
+
+      - name: Build and verify both heavy images
+        run: |
+          set -euo pipefail
+          python3 -BI scripts/proof-2338/volume_rows.py \
+            --repo "$PWD/src" --scratch "$RUNNER_TEMP/proof-2338-V"
 
   plan:
     name: Read the previous comparison commit list
