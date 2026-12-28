@@ -21,6 +21,7 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/providers/common"
+	"github.com/elicify-ai/omnipus/pkg/testseam"
 )
 
 const (
@@ -67,7 +68,7 @@ func (c Connection) GoString() string { return c.Provider }
 // NewCaller returns the Caller of a connection. It refuses a provider that
 // cannot make pictures (FR-08) and an incomplete Connection.
 func NewCaller(c Connection) (Caller, error) {
-	return newCaller(c, "", requestTimeLimit)
+	return newCaller(c, testseam.ImageAddress(c.Provider, ""), requestTimeLimit)
 }
 
 // newCaller is NewCaller with two parts exchangeable for tests. A baseURL
