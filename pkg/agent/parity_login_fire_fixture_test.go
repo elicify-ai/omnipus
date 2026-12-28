@@ -682,6 +682,8 @@ func parityFireNotInMainLog(t *testing.T, why, secret string) {
 // The logger is one for the whole program, so a row with this must not run in parallel;
 // the row's own home folder (t.Setenv) already forbids that. Nothing is written to the
 // console meanwhile: a leak would stand in the log of the run.
+// The console comes back before the row's program shuts down: lines written during the
+// shutdown are not searched and can reach the console.
 func parityFireLogCapture(t *testing.T) *raceFreeLogBuffer {
 	t.Helper()
 	level, consoleBack := logger.GetLevel(), logger.DisableConsole()
