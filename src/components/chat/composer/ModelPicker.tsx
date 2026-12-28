@@ -188,9 +188,10 @@ export function ModelPicker({
         // read in full instead of being cut at their start.
         popoverWidth="wide"
         constrainToCatalog
-        // A connected provider without a model list still answers: show its model.
-        emptyCatalogHint={usableProviders.length > 0 ? nextModel ?? placeholder : 'Connect a provider to pick a model'}
-        keepTrigger={listFailed || providersQuery.isPending}
+        emptyCatalogHint="Connect a provider to pick a model"
+        // The hint replaces the box only when no provider is connected; in every
+        // other case, also with an empty list, the box shows the model that answers.
+        keepTrigger={listFailed || providersQuery.isPending || usableProviders.length > 0}
         catalogStatus={listFailed ? 'error' : providersQuery.isPending ? 'loading' : 'ready'}
         catalogErrorMessage={mayBeOutdated
           ? 'Could not refresh the model list. The model shown may be out of date.'
