@@ -166,3 +166,30 @@ func BeforeCheckLaunch(entryID string, generation int64) {
 		h.fn(entryID, generation)
 	}
 }
+
+// ---- #2310: created-picture save barrier ----------------------------------
+
+type pictureSaveHook struct {
+	fn func(callID string)
+}
+
+var pictureSaveBarrier atomic.Pointer[pictureSaveHook]
+
+// SetBeforePictureSave registers fn directly before create_image writes the
+// picture file (tools.CreateImageTool.finish): after the provider's picture
+// was checked and the call was counted, before the file exists. fn runs on
+// the tool call's goroutine, so blocking in it holds only that call, and the
+// wait counts against the call's finish time limit. fn gets only the tool
+// call id: no picture, prompt, key or path. restore puts back the previous
+// registration.
+func SetBeforePictureSave(fn func(callID string)) (restore func()) {
+	prev := pictureSaveBarrier.Swap(&pictureSaveHook{fn: fn})
+	return func() { pictureSaveBarrier.Store(prev) }
+}
+
+// BeforePictureSave calls the registered save barrier, if any.
+func BeforePictureSave(callID string) {
+	if h := pictureSaveBarrier.Load(); h != nil && h.fn != nil {
+		h.fn(callID)
+	}
+}

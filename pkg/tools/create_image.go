@@ -24,6 +24,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/media"
 	"github.com/elicify-ai/omnipus/pkg/pathsafe"
 	"github.com/elicify-ai/omnipus/pkg/providers/images"
+	"github.com/elicify-ai/omnipus/pkg/testseam"
 )
 
 const (
@@ -320,6 +321,7 @@ func (t *CreateImageTool) finish(
 	}
 
 	fileName, savedAs := asked.name.forFormat(picture.Format)
+	testseam.BeforePictureSave(callID)
 	fileName, err = folder.WriteNew(fileName, answer.Data)
 	if err != nil {
 		warn("the picture was not saved", err)
