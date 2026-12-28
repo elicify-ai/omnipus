@@ -178,15 +178,15 @@ const entries = rowTokens.map((r, i) => {
         return {
           id: `tc${i}_${k}`, tool: 'read_file', status: 'success', duration_ms: 5,
           parameters: { path: `folder/file-${i}-${k}.txt` },
-          // Only the sparse drive opens a card; use the server's saved text envelope there.
-          result: typeof spec.rows === 'string' && spec.rows.startsWith('@crashfew:') ? { text: output } : { output },
+          // The server saves a read_file result as { text }.
+          result: { text: output },
         }
       }),
     }
   }
   if (r[0] === 'u') return { ...base, role: 'user', content: Array.from({ length: n }, (_, k) => `line ${k + 1}`).join('\n') }
   if (r[0] === 'd') return { ...base, role: 'assistant', content: text(n), tool_calls: [{ id: `tc${i}`, tool: 'delegate', status: 'success', duration_ms: 5, parameters: { prompt: 'one line' }, result: { output: 'ok' } }] }
-  return { ...base, role: 'assistant', content: text(n) + (/^[ck]/.test(r) ? '\n\n```text\none line\n```' : ''), ...(r.endsWith('t') ? { tool_calls: [{ id: `tc${i}`, tool: 'read_file', status: 'success', duration_ms: 5, parameters: { path: 'a.txt' }, result: { output: 'ok' } }] } : {}) }
+  return { ...base, role: 'assistant', content: text(n) + (/^[ck]/.test(r) ? '\n\n```text\none line\n```' : ''), ...(r.endsWith('t') ? { tool_calls: [{ id: `tc${i}`, tool: 'read_file', status: 'success', duration_ms: 5, parameters: { path: 'a.txt' }, result: { text: 'ok' } }] } : {}) }
 })
 // Row height overrides: the shrink/reader-anchor case changes a drawn row's
 // real height mid-test (grow to 400 px, then shrink to 120 px) through the
