@@ -994,11 +994,12 @@ func renameEngine(ctx context.Context, deps AuthoringDeps, args map[string]any, 
 		return deps.refuse(op, target, []string{from}, err.Error())
 	}
 	renamer := &Renamer{
-		FS:      OSLinkFS(),
-		Root:    root,
-		AgentID: target.agentID,
-		Audit:   deps.renameAuditFunc(target),
-		Lock:    target.lock,
+		FS:                      OSLinkFS(),
+		Root:                    root,
+		WorkspaceCollectionPath: renameWorkspaceCollectionPath(deps.Home, target),
+		AgentID:                 target.agentID,
+		Audit:                   deps.renameAuditFunc(target),
+		Lock:                    target.lock,
 	}
 	res, err := renamer.Rename(RenameRequest{
 		From:           from,
@@ -1034,13 +1035,19 @@ func renameEngine(ctx context.Context, deps AuthoringDeps, args map[string]any, 
 	// this collection could not read might have held a citation this rename
 	// could never see, so files_rewritten/links_rewritten must not be read as
 	// proof the rename was complete when Skipped is non-empty.
-	if len(res.Skipped) > 0 {
+	if res.Incomplete {
 		out["incomplete"] = true
-		skipped := make([]string, 0, len(res.Skipped))
+		skipped := make([]string, 0, len(res.Skipped)+len(res.NotesWithUncertainLinks))
 		for _, s := range res.Skipped {
 			skipped = append(skipped, fmt.Sprintf("%s (%s)", s.RelPath, s.Reason))
 		}
+		for _, note := range res.NotesWithUncertainLinks {
+			skipped = append(skipped, fmt.Sprintf("%s (uncertain link)", note))
+		}
 		out["skipped"] = skipped
+		if n := len(res.NotesWithUncertainLinks); n > 0 {
+			out["warning"] = uncertainRenameWarning(n)
+		}
 	}
 	return jsonResult(out)
 }

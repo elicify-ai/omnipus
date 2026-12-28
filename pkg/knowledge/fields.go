@@ -352,18 +352,14 @@ func appendNode(out *[]string, n records.Node, depth int, truncated *bool) {
 // package's own noteScanner so the rules about fenced code blocks and
 // frontmatter are the same rules links.go and the graph use.
 //
-// It exists because ScanNote accumulates every link and heading of a whole note
-// in memory, and the indexing path is the one place in this package that has
-// promised peak memory bounded by IndexSegmentSize rather than by file size
-// (FR-034a). This drains BOTH slices after every segment, so the scanner's
-// retention is bounded by one segment's worth of headings rather than by the
-// note's.
+// It scans headings only and drains them after every segment, so this path's
+// retention is bounded by one segment's worth of headings (FR-034a).
 type headingCollector struct {
 	sc *noteScanner
 }
 
 func newHeadingCollector() *headingCollector {
-	return &headingCollector{sc: &noteScanner{line: 1, atLineStart: true}}
+	return &headingCollector{sc: &noteScanner{line: 1, atLineStart: true, headingsOnly: true}}
 }
 
 // feed processes one segment's bytes and returns the heading TEXT found in it,
@@ -397,10 +393,6 @@ func (h *headingCollector) feed(seg []byte, base int64) string {
 		}
 		b.WriteString(hd.Text)
 	}
-	// Drain both. The links are not wanted here at all, and leaving them to
-	// accumulate would make the scanner's retention a property of the note's
-	// size — the exact thing FR-034a forbids on this path.
 	h.sc.headings = h.sc.headings[:0]
-	h.sc.links = h.sc.links[:0]
 	return b.String()
 }

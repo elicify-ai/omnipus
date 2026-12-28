@@ -43,6 +43,7 @@ import (
 	"path"
 	"strings"
 
+	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/knowledge"
 	"github.com/elicify-ai/omnipus/pkg/library"
 	"github.com/elicify-ai/omnipus/pkg/logger"
@@ -301,6 +302,7 @@ func (a *restAPI) renameNoteInCollection(
 	isFolder := note.kind == libraryManagedFolder
 	renamer := &knowledge.Renamer{
 		FS: knowledge.OSLinkFS(), Root: note.root, Lock: note.lock,
+		WorkspaceCollectionPath: note.collRel,
 		Audit: func(ev knowledge.RenameAuditEvent) {
 			a.logLibraryAudit(r, "library."+op+".knowledge", workspaceID, map[string]any{
 				"from": fromRel, "to": toRel, "outcome": ev.Outcome, "reason": ev.Reason,
@@ -367,8 +369,15 @@ func (a *restAPI) renameNoteInCollection(
 		mapLibraryErr(w, op, workspaceID, statErr)
 		return false
 	}
-	jsonOK(w, library.EntryFromInfo(toRel, fi))
+	writeLibraryKnowledgeRename(w, library.EntryFromInfo(toRel, fi), res.NotesWithUncertainLinks)
 	return true
+}
+
+// writeLibraryKnowledgeRename is where the workspace-relative warning paths
+// can be attached once the Library response contract has a field for them.
+// Until then the success response stays the generated LibraryEntry.
+func writeLibraryKnowledgeRename(w http.ResponseWriter, entry gen.LibraryEntry, _ []string) {
+	jsonOK(w, entry)
 }
 
 // trashNoteInCollection performs a Library delete of a note, an attachment or
