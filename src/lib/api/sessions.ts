@@ -393,6 +393,13 @@ export interface UserMessage extends MessageBase { // not-wire-format: SPA-inter
    * lib/userDeliveryState.ts, the single source.
    */
   deliveryStatus?: UserDeliveryState
+  /**
+   * The files saved with this message (generated wire `Message.attachments` /
+   * `UserMessageFrame.attachments`), forwarded unchanged. The record names a
+   * stored path, not an address: the row that draws it derives the address,
+   * because only the row knows the chat's workspace.
+   */
+  attachments?: Attachment[]
   tool_calls?: never
 }
 
@@ -851,6 +858,9 @@ function rawToMessage(raw: RawMessage): Message {
       // unknown disposition leaves the field undefined and today's rendering
       // unchanged.
       ...(raw.input_disposition?.state === 'discarded' ? { deliveryStatus: 'discarded' as const } : {}),
+      // The saved files of a sent message. Without them a reloaded message
+      // shows its text only, although it was sent with a picture or a file.
+      ...(raw.attachments?.length ? { attachments: raw.attachments } : {}),
       // U8/F15/F17 — the server-stamped participant display record. Present
       // on server-written entries only (channel participants, peer requests):
       // the web user's own rows carry none, which is what keeps them

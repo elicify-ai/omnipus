@@ -8,6 +8,7 @@ export const IMAGE_MODEL_NOT_CHECKED = 'Not checked'
 export const IMAGE_MODEL_CREATES_AND_CHANGES = 'Can create and change pictures'
 export const IMAGE_MODEL_CREATES = 'Can create pictures'
 export const IMAGE_MODEL_DATA_NOTE = 'Your descriptions and starting pictures are sent to this provider.'
+export const IMAGE_MODEL_DATA_NOTE_UNSET = 'Your descriptions and starting pictures are sent to the provider you choose.'
 
 export const imageModelSignedOut = (provider: string) =>
   `${provider} is signed out. Sign in again, or choose another image model.`

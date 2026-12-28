@@ -88,7 +88,7 @@ export function imageOutcomes(call: ToolCall, hasPicture: boolean): ImageOutcome
 
   const lines: ImageOutcome[] = []
   if (!result.shown && !hasPicture) {
-    lines.push({ kind: 'saved-not-shown', text: `The picture is ready, but I could not show it here. It is saved as ${result.path}.`, libraryRef: result.library_ref })
+    lines.push({ kind: 'saved-not-shown', text: `The picture is saved as ${result.path}, but it isn't shown here, for example because you pressed Stop. It may be charged.`, libraryRef: result.library_ref })
   }
   if (result.saved_as) {
     const file = result.path.split('/').at(-1)

@@ -1371,6 +1371,13 @@ type ReplayErrorPayload struct {
 // ReplayMessageFrame — Server → client persisted chat entry, delivered live or during session replay. Session-scoped (registered in SESSION_SCOPED_FRAME_TYPES); live publication uses the session hub, and transcript/snapshot projections remain unsequenced. A CHAT PROJECTION of the session's single append-only archive, not a provider-message or raw-storage type (session-core C-ARCHIVE / U2; FR-004/FR-005): the archive's private model payload (model_message), its body-free same-session consumption reference (type=model_ref / model_ref), its trusted source/return-route provenance and its disk/byte/view marks are disk-only and are never emitted on this frame, and entries that belong to the model view only are not replayed.
 type ReplayMessageFrame struct {
 	AgentId *string `json:"agent_id,omitempty"`
+	// File attachments associated with this message, as persisted.
+	Attachments []struct {
+		MimeType string `json:"mime_type"`
+		Path     string `json:"path"`
+		Size     int64  `json:"size"`
+		Type     string `json:"type"`
+	} `json:"attachments,omitempty"`
 	// #823 catch-up redesign §4.7. Present on a replayed user entry persisted with a client-supplied id. Keep in sync by hand with contracts/components/schemas/ReplayMessageFrame.yaml.
 	ClientMessageId *string `json:"client_message_id,omitempty"`
 	Content         string  `json:"content"`

@@ -5,13 +5,15 @@
  *
  * The entry click attaches the main itself (src/store/omnipusChat.ts); this
  * screen attaches only on a direct load or reload of /omnipus. States:
- * resolving → "Opening Omnipus…"; main does not resolve or the attach is
- * refused → "Omnipus unavailable" + Retry, with no composer (sending blocked);
+ * resolving → "Opening Omnipus…"; live connection not up yet (or the tab is
+ * hidden) → "Connecting…", and the attach is made once it is up; main does
+ * not resolve or that attach is refused → "Omnipus unavailable" + Retry, with
+ * no composer (sending blocked);
  * attached → the ordinary chat screen, whose own connection line covers
  * "reconnecting". The header links to Settings → System agents, where
  * Omnipus's model stays fixable without a working model (FR-106).
  */
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { GearSix } from '@phosphor-icons/react'
@@ -20,6 +22,7 @@ import { activeWorkspacesQueryOptions } from '@/lib/workspaceQueries'
 import { OMNIPUS_AGENT_ID, omnipusMainSessionId } from '@/lib/omnipus'
 import { openOmnipusChat } from '@/store/omnipusChat'
 import { useSessionStore } from '@/store/session'
+import { useConnectionStore } from '@/store/connection'
 import { ScreenHeader } from '@/components/layout/ScreenHeader'
 import { AgentMark } from '@/components/agents/AgentMark'
 import { ErrorState } from '@/components/ui/error-state'
@@ -27,6 +30,11 @@ import { IconButton } from '@/components/ui/icon-button'
 import { ChatScreen } from './ChatScreen'
 import { LibraryOpenNotice } from './LibraryOpenNotice'
 import { useChatPresence } from '@/hooks/useChatPresence'
+
+function subscribeToVisibility(onChange: () => void): () => void {
+  document.addEventListener('visibilitychange', onChange)
+  return () => document.removeEventListener('visibilitychange', onChange)
+}
 
 export function OmnipusChatScreen() {
   const navigate = useNavigate()
@@ -47,12 +55,18 @@ export function OmnipusChatScreen() {
   // The id this screen last tried to attach, so a refused attach shows Retry
   // instead of retrying in a loop.
   const [attemptedId, setAttemptedId] = useState<string | null>(null)
+  // An attach cannot be sent before the socket is open or from a hidden tab.
+  // Waiting for both keeps a reload from spending its one attempt on a send
+  // that could not leave.
+  const connected = useConnectionStore((s) => s.isConnected)
+  const hidden = useSyncExternalStore(subscribeToVisibility, () => document.hidden)
+  const canAttach = connected && !hidden
 
   useEffect(() => {
-    if (!mainId || attached || attemptedId === mainId) return
+    if (!mainId || attached || attemptedId === mainId || !canAttach) return
     setAttemptedId(mainId)
     openOmnipusChat({ workspaces: workspacesQuery.data ?? [], sessions: sessionsQuery.data ?? [] })
-  }, [mainId, attached, attemptedId, workspacesQuery.data, sessionsQuery.data])
+  }, [mainId, attached, attemptedId, canAttach, workspacesQuery.data, sessionsQuery.data])
 
   const pending = workspacesQuery.isPending
   const unavailable = !attached && ((!pending && !mainId) || (!!mainId && attemptedId === mainId))
@@ -102,7 +116,7 @@ export function OmnipusChatScreen() {
               className="h-8 w-8 rounded-full border-2 border-[var(--color-accent)] border-t-transparent animate-spin"
               aria-hidden="true"
             />
-            <p className="text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)]">Opening Omnipus…</p>
+            <p className="text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)]">{mainId && !connected ? 'Connecting…' : 'Opening Omnipus…'}</p>
           </div>
         )}
       </div>
