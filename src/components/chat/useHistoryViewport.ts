@@ -378,7 +378,8 @@ function correctAnchor(scroller: HTMLElement, rows: () => HTMLElement[], offset:
     // belongs yet is corrected by the next layout pass, never re-anchored here.
     if (point?.isConnected && place) residual = offset(point) - place.offset
   }
-  if (refs.priorFocus.current && !refs.priorFocus.current.isConnected) scroller.focus({ preventScroll: true })
+  // Only a lost focus is caught here: another owner may already have placed it.
+  if (refs.priorFocus.current && !refs.priorFocus.current.isConnected && (document.activeElement ?? document.body) === document.body) scroller.focus({ preventScroll: true })
   // Re-anchor only once the held row sits where it belongs. Re-capturing the
   // first visible row at an estimated or clamped position would turn that
   // error into permanent drift.
