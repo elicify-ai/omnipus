@@ -1633,6 +1633,9 @@ func (ex *agentLoopRunTurnToolsExecute) guardAndDispatch(tc providers.ToolCall) 
 	// A file the call registers for the chat goes into the store this turn
 	// reads from (#2310).
 	execCtx = tools.WithTurnMediaStore(execCtx, ex.rx.rr.rq.ri.turnMediaStore)
+	// A tool that must not begin something new after an accepted Stop asks
+	// here; the turn's context ends only at the hard cut (#2310 FR-16).
+	execCtx = tools.WithStopAccepted(execCtx, ex.rx.rr.rq.ri.rf.rt.ts.cancelFired.Load)
 	if ex.toolName == "create_task" || ex.toolName == "create_plan" {
 		// #2181 B4 / FR-020 (CA-B4-1): a helper's new task or plan (and a
 		// task run's new plan) carries the root person chat, resolved once

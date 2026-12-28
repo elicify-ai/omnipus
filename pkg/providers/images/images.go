@@ -36,6 +36,25 @@ func pictureCheck(ctx context.Context) func([]byte) error {
 	return check
 }
 
+type stopAcceptedKey struct{}
+
+// WithStopAccepted puts on the context of a Create call how the connection
+// learns that the person's Stop was accepted. The caller's ctx ends only at
+// the hard cut, a few seconds later; a request that is already under way runs
+// until then (FR-37), but none is sent any more once accepted reports true
+// (FR-16). nil is the same as no function.
+func WithStopAccepted(ctx context.Context, accepted func() bool) context.Context {
+	if accepted == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, stopAcceptedKey{}, accepted)
+}
+
+func stopAccepted(ctx context.Context) bool {
+	accepted, _ := ctx.Value(stopAcceptedKey{}).(func() bool)
+	return accepted != nil && accepted()
+}
+
 // Input is one starting picture. It has no file name or path, so neither can
 // reach the provider.
 type Input struct {

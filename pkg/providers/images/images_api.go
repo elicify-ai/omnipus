@@ -161,6 +161,12 @@ func (c *caller) Create(ctx context.Context, r Request) (res Result, err error) 
 	if recheckErr := c.conn.Recheck(); recheckErr != nil {
 		return Result{}, recheckErr
 	}
+	if stopAccepted(ctx) {
+		// Stop was accepted, for example while the sign-in was refreshed:
+		// nothing is sent. The call ends with the hard cut that follows every
+		// accepted Stop, like a request that is under way.
+		<-ctx.Done()
+	}
 	if ctx.Err() != nil { // the refresh above does not listen to Stop
 		return Result{}, stopped(ctx)
 	}
