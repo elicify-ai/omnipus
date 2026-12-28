@@ -12,7 +12,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// #2291, architect ruling: every stop withdraws the one-time proxy login before
+// #2291: every stop withdraws the one-time proxy login before
 // the kill, the shutdown stop included. docs/security.md: Approve Once adds the
 // address for that one command, until the command ends or is stopped.
 //

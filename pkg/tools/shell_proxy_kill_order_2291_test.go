@@ -20,7 +20,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/api/generated"
 )
 
-// #2291, architect ruling: the one-time proxy login is withdrawn BEFORE the
+// #2291: the one-time proxy login is withdrawn BEFORE the
 // command is killed, so it is already refused while the kill is in progress and
 // stays refused when the kill fails. docs/security.md: Approve Once adds the
 // address for that one command, until the command ends or is stopped.
