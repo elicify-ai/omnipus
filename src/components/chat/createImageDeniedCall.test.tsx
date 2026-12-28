@@ -12,9 +12,14 @@
  * three carriers carry the saved refusal differently, as the server sends it:
  * live tool_call_result status "error" with the saved sentence; REST saved
  * tool_call status "denied" with the saved result object; replay status
- * "error" with the saved result object.
+ * "error" with the saved result object. The refusal sentences (every
+ * denialTable TranscriptText row and the unknownReasonText fallback) are read
+ * from pkg/agent/tool_denial.go when the test runs.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { dirname, resolve } from 'node:path'
 import { render, act, screen, within } from '@testing-library/react'
 import * as React from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -125,11 +130,249 @@ const USER_ID = `${SID}_user`
 const ASSISTANT_ID = `${SID}_assistant`
 const NOW = () => new Date().toISOString()
 
-const REFUSALS = [
-  { reason: 'user', label: 'denied by the person', text: 'Not run: the approval request was denied.' },
-  { reason: 'timeout', label: 'approval timed out', text: 'Not run: the approval request expired before anyone answered it.' },
-  { reason: 'cancel', label: 'skipped by Stop', text: 'Not run: the turn was cancelled while the approval request was open.' },
-] as const
+type DenialRow = {
+  label: string
+  reason: string
+  text: string
+}
+
+const here = dirname(fileURLToPath(import.meta.url))
+const DENIAL_SOURCE_PATH = resolve(here, '../../../pkg/agent/tool_denial.go')
+
+// Go comments (line AND block) are blanked first by a small lexer that
+// respects string, raw-string and rune literals, so a commented-out table row
+// or sentence can never satisfy the runtime reader.
+function stripGoComments(src: string): string {
+  let out = ''
+  let i = 0
+  while (i < src.length) {
+    const c = src[i]
+    const next = src[i + 1]
+    if (c === '/' && next === '/') {
+      while (i < src.length && src[i] !== '\n') i++
+    } else if (c === '/' && next === '*') {
+      i += 2
+      while (i < src.length && !(src[i] === '*' && src[i + 1] === '/')) {
+        out += src[i] === '\n' ? '\n' : ' '
+        i++
+      }
+      i += 2
+    } else if (c === '"' || c === "'") {
+      out += c
+      i++
+      while (i < src.length && src[i] !== c && src[i] !== '\n') {
+        if (src[i] === '\\') { out += src[i]; i++ }
+        out += src[i]
+        i++
+      }
+      if (i < src.length) { out += src[i]; i++ }
+    } else if (c === '`') {
+      out += c
+      i++
+      while (i < src.length && src[i] !== '`') { out += src[i]; i++ }
+      if (i < src.length) { out += src[i]; i++ }
+    } else {
+      out += c
+      i++
+    }
+  }
+  return out
+}
+
+function decodeGoQuoted(source: string, start: number): { value: string; end: number } {
+  const quote = source[start]
+  if (quote === '`') {
+    const close = source.indexOf('`', start + 1)
+    if (close === -1) throw new Error(`unterminated Go raw string at offset ${start} in ${DENIAL_SOURCE_PATH}`)
+    return { value: source.slice(start + 1, close), end: close + 1 }
+  }
+  if (quote !== '"') {
+    throw new Error(`expected Go string literal at offset ${start} in ${DENIAL_SOURCE_PATH}, found ${JSON.stringify(quote ?? '')}`)
+  }
+  let i = start + 1
+  while (i < source.length) {
+    const ch = source[i]
+    if (ch === '\\') {
+      i += 2
+      continue
+    }
+    if (ch === '"') {
+      const raw = source.slice(start, i + 1)
+      let value: string
+      try {
+        value = JSON.parse(raw) as string
+      } catch (error) {
+        throw new Error(`cannot decode Go string literal ${raw} at offset ${start}: ${String(error)}`)
+      }
+      return { value, end: i + 1 }
+    }
+    if (ch === '\n') break
+    i++
+  }
+  throw new Error(`unterminated Go string literal at offset ${start} in ${DENIAL_SOURCE_PATH}`)
+}
+
+function closingBrace(source: string, open: number): number {
+  if (source[open] !== '{') throw new Error(`expected { at offset ${open} in ${DENIAL_SOURCE_PATH}`)
+  let depth = 0
+  let i = open
+  while (i < source.length) {
+    const ch = source[i]
+    if (ch === '"' || ch === '`') {
+      i = decodeGoQuoted(source, i).end
+      continue
+    }
+    if (ch === "'") {
+      i++
+      while (i < source.length) {
+        if (source[i] === '\\') {
+          i += 2
+          continue
+        }
+        if (source[i] === "'") {
+          i++
+          break
+        }
+        i++
+      }
+      continue
+    }
+    if (ch === '{') depth++
+    else if (ch === '}') {
+      depth--
+      if (depth === 0) return i
+    }
+    i++
+  }
+  throw new Error(`unbalanced brace starting at offset ${open} in ${DENIAL_SOURCE_PATH}`)
+}
+
+function parseGoStringExpression(source: string, start: number): { value: string; end: number } {
+  let i = start
+  const skipSpace = () => {
+    while (i < source.length && /\s/.test(source[i] ?? '')) i++
+  }
+  skipSpace()
+  const parts: string[] = []
+  for (;;) {
+    const literal = decodeGoQuoted(source, i)
+    parts.push(literal.value)
+    const end = literal.end
+    let look = end
+    while (look < source.length && /\s/.test(source[look] ?? '')) look++
+    if (source[look] === '+') {
+      i = look + 1
+      skipSpace()
+      continue
+    }
+    return { value: parts.join(''), end }
+  }
+}
+
+function readGoConstString(source: string, name: string): string {
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const declaration = new RegExp(`^const\\s+${escaped}\\s*=\\s*`, 'm').exec(source)
+  if (!declaration) throw new Error(`Go const ${name} not found in ${DENIAL_SOURCE_PATH}`)
+  const parsed = parseGoStringExpression(source, declaration.index + declaration[0].length)
+  const lineEnd = source.indexOf('\n', parsed.end)
+  const rest = source.slice(parsed.end, lineEnd === -1 ? source.length : lineEnd).trim()
+  if (rest !== '') throw new Error(`Go const ${name} has trailing tokens after its string literal: ${rest}`)
+  return parsed.value
+}
+
+function parseDenialTable(source: string): DenialRow[] {
+  const declaration = /^var denialTable = map\[string\]DenialClass\{/m.exec(source)
+  if (!declaration) throw new Error(`denialTable declaration not found in ${DENIAL_SOURCE_PATH}`)
+  const open = declaration.index + declaration[0].length - 1
+  const close = closingBrace(source, open)
+  const rows: DenialRow[] = []
+  let i = open + 1
+  while (i < close) {
+    while (i < close && /[\s,]/.test(source[i] ?? '')) i++
+    if (i >= close) break
+    let label: string
+    let reason: string
+    const quote = source[i]
+    if (quote === '"' || quote === '`') {
+      const key = decodeGoQuoted(source, i)
+      reason = key.value
+      label = reason === '' ? '(empty reason)' : reason
+      i = key.end
+    } else {
+      const identifier = /^[A-Za-z_][A-Za-z0-9_]*/.exec(source.slice(i))?.[0]
+      if (!identifier) {
+        throw new Error(`unexpected denialTable key at offset ${i} in ${DENIAL_SOURCE_PATH}: ${JSON.stringify(source.slice(i, i + 40))}`)
+      }
+      label = identifier
+      reason = readGoConstString(source, identifier)
+      i += identifier.length
+    }
+    while (i < close && /\s/.test(source[i] ?? '')) i++
+    if (source[i] !== ':') throw new Error(`expected : after denialTable key ${label} at offset ${i}`)
+    i++
+    while (i < close && /\s/.test(source[i] ?? '')) i++
+    if (source[i] !== '{') throw new Error(`expected { for denialTable row ${label} at offset ${i}`)
+    const entryClose = closingBrace(source, i)
+    if (entryClose >= close) throw new Error(`denialTable row ${label} is not closed before the table's closing brace`)
+    const entryBody = source.slice(i + 1, entryClose)
+    const field = /^[ \t]*TranscriptText[ \t]*:/m.exec(entryBody)
+    if (!field) throw new Error(`denialTable row ${label} has no TranscriptText field`)
+    const valueStart = i + 1 + field.index + field[0].length
+    const parsed = parseGoStringExpression(source, valueStart)
+    let after = parsed.end
+    while (after < entryClose && /\s/.test(source[after] ?? '')) after++
+    if (after < entryClose && source[after] !== ',') {
+      throw new Error(`unexpected token after TranscriptText in denialTable row ${label}: ${JSON.stringify(source.slice(after, Math.min(entryClose, after + 40)))}`)
+    }
+    rows.push({ label, reason, text: parsed.value })
+    i = entryClose + 1
+  }
+  if (rows.length === 0) throw new Error(`denialTable in ${DENIAL_SOURCE_PATH} yielded no rows`)
+  return rows
+}
+
+function parseUnknownReasonText(source: string): (reason: string) => string {
+  const declaration = /^func unknownReasonText\(reason string\) string \{/m.exec(source)
+  if (!declaration) throw new Error(`unknownReasonText not found in ${DENIAL_SOURCE_PATH}`)
+  const open = declaration.index + declaration[0].length - 1
+  const close = closingBrace(source, open)
+  const body = source.slice(open + 1, close)
+  const sprintf = /fmt\.Sprintf\(/.exec(body)
+  if (!sprintf) throw new Error(`unknownReasonText has no fmt.Sprintf in ${DENIAL_SOURCE_PATH}`)
+  const formatStart = open + 1 + sprintf.index + sprintf[0].length
+  const parsed = parseGoStringExpression(source, formatStart)
+  let after = parsed.end
+  while (after < close && /\s/.test(source[after] ?? '')) after++
+  if (source[after] !== ',') throw new Error('unknownReasonText fmt.Sprintf has no second argument after the format string')
+  const args = source.slice(after + 1, close)
+  if (!/^\s*reason\s*,?\s*\)?/.test(args)) {
+    throw new Error(`unknownReasonText does not format its reason argument: ${JSON.stringify(args.trim())}`)
+  }
+  const placeholders = parsed.value.match(/%[A-Za-z]/g) ?? []
+  if (placeholders.length !== 1 || placeholders[0] !== '%s') {
+    throw new Error(`unknownReasonText format string has unsupported placeholders: ${JSON.stringify(placeholders)}`)
+  }
+  return (reason: string) => parsed.value.replace('%s', () => reason)
+}
+
+const denialSource = stripGoComments(readFileSync(DENIAL_SOURCE_PATH, 'utf8'))
+const DENIAL_ROWS = parseDenialTable(denialSource)
+const UNKNOWN_REASON = 'unclassified_reason_2310'
+const UNKNOWN_REFUSAL_TEXT = parseUnknownReasonText(denialSource)(UNKNOWN_REASON)
+const REFUSAL_CASES = [
+  ...DENIAL_ROWS.map((row, index) => ({
+    id: `table-${index}`,
+    label: row.label,
+    reason: row.reason,
+    text: row.text,
+  })),
+  {
+    id: 'unknown-reason',
+    label: 'unknown reason fallback',
+    reason: UNKNOWN_REASON,
+    text: UNKNOWN_REFUSAL_TEXT,
+  },
+]
 
 const STOPPED_TEXT = 'Stopped. The picture may still be charged. If it was finished and saved, it is in the folder "images".'
 const UNREADABLE_TEXT = "I couldn't read the picture result."
@@ -376,7 +619,9 @@ function lines(): HTMLElement[] {
 function expectPlainRefusal(text: string): void {
   const shown = lines()
   expect(shown, 'exactly one outcome line for the refused call').toHaveLength(1)
-  expect(within(shown[0]!).getByText(text, { exact: true }), 'the saved refusal sentence is shown').toBeVisible()
+  const sentence = within(shown[0]!).getByText(text, { exact: true })
+  expect(sentence, 'the saved refusal sentence is shown').toBeVisible()
+  expect(sentence.textContent, 'the visible line holds exactly the refusal sentence').toBe(text)
   expect(screen.getAllByText(text, { exact: true }), 'the refusal sentence is shown once').toHaveLength(1)
   expect(shown[0]!.querySelectorAll('button, a[href]'), 'a refusal has no action control').toHaveLength(0)
   expect(document.querySelector('[data-testid="create-image-frame"]'), 'no waiting frame for a call that never ran').toBeNull()
@@ -402,9 +647,24 @@ afterEach(() => {
 })
 
 describe('#2310 refused create_image approval shows the plain refusal once, live and reloaded', () => {
-  describe.each(REFUSALS)('$reason ($label)', ({ reason, label, text }) => {
+  it('reads at least 13 denialTable TranscriptText rows and the unknown-reason fallback from pkg/agent/tool_denial.go', () => {
+    expect(DENIAL_ROWS.length, 'denialTable rows found in Go source').toBeGreaterThanOrEqual(13)
+    expect(
+      DENIAL_ROWS.filter((row) => row.reason !== '').length,
+      'non-empty denialTable rows found in Go source',
+    ).toBeGreaterThanOrEqual(13)
+    const sentences = DENIAL_ROWS.map((row) => row.text)
+    expect(new Set(sentences).size, 'every table row has a distinct TranscriptText sentence').toBe(sentences.length)
+    for (const row of DENIAL_ROWS) {
+      expect(row.text, `row ${row.label} keeps the reader-facing "Not run: " form`).toMatch(/^Not run: /)
+    }
+    expect(UNKNOWN_REFUSAL_TEXT, 'unknown-reason fallback keeps the reader-facing "Not run: " form').toMatch(/^Not run: /)
+    expect(UNKNOWN_REFUSAL_TEXT, 'unknown-reason fallback includes the unknown reason').toContain(`(reason: ${UNKNOWN_REASON})`)
+  })
+
+  describe.each(REFUSAL_CASES)('$label', ({ id, label, reason, text }) => {
     it(`live: ${label} shows "${text}" once with no charge or saved-picture words and no action`, async () => {
-      const callId = `call-denied-live-${reason}`
+      const callId = `call-denied-live-${id}`
       seedSession(streamingTurn(), true)
       await withVirtualizerMetrics(async () => {
         await mount()
@@ -418,7 +678,7 @@ describe('#2310 refused create_image approval shows the plain refusal once, live
     })
 
     it(`REST reload: ${label} shows "${text}" once with no charge or saved-picture words and no action`, async () => {
-      const callId = `call-denied-rest-${reason}`
+      const callId = `call-denied-rest-${id}`
       seedSession([], false)
       await withVirtualizerMetrics(async () => {
         await mount()
@@ -429,7 +689,7 @@ describe('#2310 refused create_image approval shows the plain refusal once, live
     })
 
     it(`replay reload: ${label} shows "${text}" once with no charge or saved-picture words and no action`, async () => {
-      const callId = `call-denied-replay-${reason}`
+      const callId = `call-denied-replay-${id}`
       seedSession([], false)
       await withVirtualizerMetrics(async () => {
         await mount()
@@ -455,6 +715,42 @@ describe('#2310 refused create_image approval shows the plain refusal once, live
     expect(shown).toHaveLength(1)
     expect(within(shown[0]!).getByText(STOPPED_TEXT, { exact: true })).toBeVisible()
     expect(shown[0]!.textContent ?? '').toContain('may still be charged')
+    expect(shown[0]!.querySelectorAll('button, a[href]')).toHaveLength(0)
+  })
+
+  it('control: a broken picture result still shows "I couldn\'t read the picture result."', async () => {
+    const callId = 'call-broken-picture-result'
+    seedSession(streamingTurn(), true)
+    await withVirtualizerMetrics(async () => {
+      await mount()
+      sendFrames([
+        startFrame(callId),
+        resultFrame(callId, '{"truncated":', 'error'),
+      ])
+      await screen.findByText(UNREADABLE_TEXT, { exact: true })
+    })
+    const shown = lines()
+    expect(shown).toHaveLength(1)
+    expect(within(shown[0]!).getByText(UNREADABLE_TEXT, { exact: true })).toBeVisible()
+    expect(shown[0]!.querySelectorAll('button, a[href]')).toHaveLength(0)
+  })
+
+  it('control: "Not run" in the middle of a result is not a refusal sentence', async () => {
+    const callId = 'call-mid-sentence-not-run'
+    const resultText = 'The queue log says the job did Not run during this attempt.'
+    seedSession(streamingTurn(), true)
+    await withVirtualizerMetrics(async () => {
+      await mount()
+      sendFrames([
+        startFrame(callId),
+        resultFrame(callId, resultText, 'error'),
+      ])
+      await screen.findByText(UNREADABLE_TEXT, { exact: true })
+    })
+    const shown = lines()
+    expect(shown).toHaveLength(1)
+    expect(within(shown[0]!).getByText(UNREADABLE_TEXT, { exact: true })).toBeVisible()
+    expect(document.body.textContent ?? '', 'the mid-sentence result is not shown as a refusal').not.toContain(resultText)
     expect(shown[0]!.querySelectorAll('button, a[href]')).toHaveLength(0)
   })
 })
