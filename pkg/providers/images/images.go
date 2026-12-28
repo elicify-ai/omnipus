@@ -93,7 +93,7 @@ const (
 	// or connection never opened. It then wins over every case below, also at
 	// a timeout.
 	CaseNotReached FailureCase = "not_reached"
-	CaseDropped    FailureCase = "dropped" // while or after sending, unclear whether it was sent, or answer cut off
+	CaseDropped    FailureCase = "dropped" // while or after sending, or the read of the answer broke off
 	CaseTimeout    FailureCase = "timeout" // the time limit of FR-15
 
 	CaseProviderError   FailureCase = "provider_error"    // any other error answer

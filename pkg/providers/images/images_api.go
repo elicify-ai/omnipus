@@ -315,9 +315,20 @@ type pictureAnswer struct {
 	form   string          // without a picture: what is missing, for the log
 }
 
-// decodeAnswer reads the first JSON value of an answer.
+// errSecondDocument says that an answer holds something after its JSON document.
+var errSecondDocument = errors.New("the answer holds more than one JSON document")
+
+// decodeAnswer reads an answer that is one JSON document. Anything after the
+// document other than white space is errSecondDocument.
 func decodeAnswer(answer []byte, into any) error {
-	return json.NewDecoder(bytes.NewReader(answer)).Decode(into)
+	dec := json.NewDecoder(bytes.NewReader(answer))
+	if err := dec.Decode(into); err != nil {
+		return err
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return errSecondDocument
+	}
+	return nil
 }
 
 // readImages reads an answer of the Images interface.
@@ -363,8 +374,12 @@ func (c *caller) parsePicture(answer []byte, prompt, token, accountID string) (R
 	}
 	p, err := read(answer)
 	switch {
-	case errors.Is(err, io.ErrUnexpectedEOF): // the answer is cut off
-		return Result{}, NewError(CaseDropped, http.StatusOK, "").withForm("JSON cut off")
+	case errors.Is(err, io.ErrUnexpectedEOF):
+		// The answer was read to its end (send reports a read that broke off as
+		// dropped), so a document that stops early is what the provider sent.
+		return unusable("JSON cut off")
+	case errors.Is(err, errSecondDocument):
+		return unusable("more than one JSON document")
 	case errors.Is(err, io.EOF):
 		return unusable("empty answer")
 	case err != nil:
