@@ -848,7 +848,7 @@ async function errorActionTouchPoints(action: Locator) {
 test('T-42: phone 360 px and 200 % — no sideways scroll, 44 × 44 px minimum touch targets, hit-testing, keyboard order and Change this picture focus', async ({ browser }) => {
   const { page, close, pageErrors } = await openFixture(browser, { width: 360, height: 800 }, { touch: true })
   try {
-    await seed(page, pictureSeed(), false, 'for my card')
+    await seed(page, pictureSeed(), false)
     await waitForTestId(page, 'create-image-picture')
     await waitForTestId(page, 'create-image-row')
     await waitForTestId(page, 'create-image-line')
@@ -913,6 +913,11 @@ test('T-42: phone 360 px and 200 % — no sideways scroll, 44 × 44 px minimum t
     expect(openLibIndex, 'Open in Library is reachable by Tab').toBeGreaterThan(pictureIndex)
     expect(changeIndex, 'Change this picture is reachable by Tab after Open in Library').toBeGreaterThan(openLibIndex)
 
+    const draft = 'for my card'
+    const composer = page.getByTestId('chat-input')
+    await composer.pressSequentially(draft)
+    await expect(composer, 'SETUP: the message box contains the exact typed draft before opening the viewer').toHaveValue(draft)
+
     // Change the second picture in the seeded row, not the first picture or the staged attachment.
     const secondThumb = page.getByTestId('create-image-thumbnail').and(page.getByRole('button', { name: 'b.png', exact: true }))
     await secondThumb.focus()
@@ -925,7 +930,7 @@ test('T-42: phone 360 px and 200 % — no sideways scroll, 44 × 44 px minimum t
     await settleFrames(page)
     const { testId, value } = await focusInfo(page)
     expect(testId, 'after Change this picture closes the viewer, the message box itself has focus').toBe('chat-input')
-    expect(value, 'FR-31: changing the picture preserves the draft').toBe('for my card')
+    expect(value, 'FR-31: changing the picture preserves the draft').toBe(draft)
     expect((await stagedPictures(page)).sort((a, b) => a.filename.localeCompare(b.filename)), 'only the second row picture is added beside the existing attachment').toEqual([
       { filename: 'b.png', ref: 'media://workspace/ws-1/m-b' },
       { filename: 'red-boat.png', ref: 'media://workspace/ws-1/m-red' },
@@ -1733,6 +1738,9 @@ test('T-42: focus from a failing frame goes to the error action when one exists,
     await page.locator('[data-testid="create-image-frame"][data-image-call-id="call-focus-a"]').focus()
     const nextStart = await focusInfo(page)
     expect(nextStart.marker, 'SETUP: focus starts on the first frame with a later picture present').toBe('frame')
+    const laterPicture = page.locator('[data-testid="create-image-enlarge"][data-image-call-id="call-focus-b"]')
+    await expect(laterPicture, 'SETUP: the later picture is visible before the failed frame loses focus').toBeVisible()
+    await expect(laterPicture, 'SETUP: the later picture is in the viewport before focus transfers').toBeInViewport()
     await frame(page, resultFrame('call-focus-a', {
       error: 'image_failed', kind: 'refused',
       reason: 'OpenRouter declined this picture because of its content rules. Describe it differently and ask again.',
@@ -1741,10 +1749,22 @@ test('T-42: focus from a failing frame goes to the error action when one exists,
     await page.waitForFunction(() => document.querySelector('[data-testid="create-image-line"][data-image-call-id="call-focus-a"]') !== null, undefined, { timeout: 8_000 })
     await settleFrames(page)
     const nextFocus = await focusInfo(page)
-    expect(nextFocus.isBody, 'focus is not left on the page body when a frame fails with no action and another picture exists').toBe(false)
-    expect(nextFocus.marker, 'focus moves to the next picture when the failed frame has no action').toBe('picture')
-    expect(nextFocus.callId, 'focus lands on the next picture’s own call').toBe('call-focus-b')
-    expect(nextFocus.testId, 'the next picture is the single enlarged picture control').toBe('create-image-enlarge')
+    const wrongTarget = nextFocus.isBody || nextFocus.marker !== 'picture'
+      || nextFocus.callId !== 'call-focus-b' || nextFocus.testId !== 'create-image-enlarge'
+    const accessibleRoleAndName = wrongTarget && !nextFocus.isBody
+      ? await page.locator(':focus').ariaSnapshot({ timeout: 1_000 }).then(
+        snapshot => snapshot.split('\n')[0],
+        (error: unknown) => `accessibility snapshot unavailable: ${String(error)}`,
+      )
+      : undefined
+    const active = JSON.stringify({
+      tag: nextFocus.tag, role: nextFocus.role, name: nextFocus.ariaLabel || nextFocus.text,
+      callId: nextFocus.callId, testId: nextFocus.testId, accessibleRoleAndName,
+    })
+    expect(nextFocus.isBody, `focus is not left on the page body when a frame fails with no action and another picture exists; active=${active}`).toBe(false)
+    expect(nextFocus.marker, `focus moves to the next picture when the failed frame has no action; active=${active}`).toBe('picture')
+    expect(nextFocus.callId, `focus lands on the next picture’s own call; active=${active}`).toBe('call-focus-b')
+    expect(nextFocus.testId, `the next picture is the single enlarged picture control; active=${active}`).toBe('create-image-enlarge')
   } finally {
     try {
       expect(pageErrors, 'the page recorded no uncaught errors').toEqual([])
