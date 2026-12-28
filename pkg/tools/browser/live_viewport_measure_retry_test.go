@@ -41,9 +41,9 @@ func TestViewportFinalMeasurementRetriesOnlyLiveDeadline(t *testing.T) {
 									f.mgr.sessions[testSessionID].active().targetID = "replacement"
 									f.mgr.mu.Unlock()
 								case "capture replaced":
-									f.mgr.mu.Lock()
+									f.mgr.captureMu.Lock()
 									delete(f.mgr.captures, testSessionID)
-									f.mgr.mu.Unlock()
+									f.mgr.captureMu.Unlock()
 								}
 								return context.DeadlineExceeded
 							}
