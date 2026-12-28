@@ -4,6 +4,8 @@
 # this list with the code and names what is missing or too much.
 pkg/agent TestBrowserAllowedAddresses_OpenTabsStay
 pkg/agent TestBrowserSteps_HalfFilledForm_StopsTheRun
+pkg/agent TestBrowserSteps_StopLeavesTheButtonAlone
+pkg/agent TestBrowserSteps_StopStartsNoFurtherStep
 pkg/agent TestParity_S001_11_UploadCard_NoNothingReachesThePage
 pkg/agent TestParity_S001_11_UploadCard_YesAttaches
 pkg/agent TestParity_S017_20_AgentDeletedReloadKeepsPersonsBrowser
