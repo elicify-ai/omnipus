@@ -31,7 +31,7 @@ import { mergeDrainBatch, stampQueuedMessage } from '../queue-target'
 import { getPendingFirstSend, isOrphanedFirstSendMessage, refuseOrphanedFirstSendRetry, startOrdinaryFirstSend } from '../first-send'
 import { discardHistoryStaging } from '../history'
 import { settleAllCancelAcks, shownCheckpointFor } from '../stop-checkpoint'
-import { buildMessageFrame, originForTarget, refuseNoChatOpen, sendCommand, submissionForMessage, type Submission } from '@/lib/bound-send'
+import { buildMessageFrame, modelChoiceOf, originForTarget, refuseNoChatOpen, sendCommand, submissionForMessage, type ModelChoice, type Submission } from '@/lib/bound-send'
 import { useDraftStore } from '@/store/chat/drafts'
 import { noteAssertedWorkspaceSend } from '@/lib/asserted-workspace-refusal'
 
@@ -101,6 +101,7 @@ function beginSend(content: string, opts?: { clientMessageId?: string; queuedAt?
  * (review finding 17) is stored alongside the display-only `media` so a
  * later `resendMessage` call can resend the SAME attachments — `media`
  * alone carries no wire-usable ref, see ChatMessage.mediaRefs' doc comment.
+ * `sentModel` is kept for the same reason: a resend names the same model.
  * Founder ruling 2026-10-11: a /clear shows as QUEUED from the moment it is
  * sent — idle or mid-turn — and stays queued until the server's clear lands
  * and the fresh view replaces the screen (or the "/clear was not performed"
@@ -112,6 +113,7 @@ function buildQueuedUserMessage(
   queuedAt: string,
   attachments: MediaAttachment[] = [],
   mediaRefs: string[] = [],
+  sentModel?: ModelChoice,
 ): ChatMessage {
   const isClear = isClearCommandText(content)
   return {
@@ -124,6 +126,7 @@ function buildQueuedUserMessage(
     deliveryStatus: isClear ? 'queued' : 'sending',
     ...(attachments.length > 0 ? { media: attachments } : {}),
     ...(mediaRefs.length > 0 ? { mediaRefs } : {}),
+    ...(sentModel ? { sentModel } : {}),
   }
 }
 
@@ -382,7 +385,8 @@ function performResendMessage(
     session_id: targetSid === '__pending' ? undefined : targetSid,
     client_message_id: messageId,
     agent_id: targetAgentId,
-    ...(workspaceId ? { metadata: { workspace_id: workspaceId } } : {}),
+    // The choice this message was first sent with, never the open chat's.
+    ...buildMetadataFrame(existing.sentModel?.model_name ?? '', existing.sentModel, workspaceId),
     ...(mediaRefs.length > 0 ? { media: mediaRefs } : {}),
     // Recipient re-derived from the kept content at resend time; a '__pending'
     // target has no session for the pair to ride on (the
@@ -669,7 +673,7 @@ export function createOutboundLifecycleSlice({ set, get, getActiveSid, withBucke
         return
       }
       if (activeSessionId !== null) {
-        const userMsg: ChatMessage = buildQueuedUserMessage(activeSessionId, content, clientMessageId, queuedAt, attachments, mediaRefs)
+        const userMsg: ChatMessage = buildQueuedUserMessage(activeSessionId, content, clientMessageId, queuedAt, attachments, mediaRefs, modelChoiceOf(metadataFrame.metadata))
 
         // Mid-turn steering send: a turn is already streaming, so this
         // message does NOT start a new turn — the gateway injects it into

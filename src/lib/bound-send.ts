@@ -169,6 +169,17 @@ export function modelChoiceNow(): ModelChoice | undefined {
   }
 }
 
+/** The model choice a message frame carries, for sending that same message again. */
+export function modelChoiceOf(metadata: MessageFrame['metadata']): ModelChoice | undefined {
+  const { model_name, provider, reasoning_effort } = metadata ?? {}
+  if (!model_name && !reasoning_effort) return undefined
+  return {
+    ...(model_name ? { model_name } : {}),
+    ...(provider ? { provider } : {}),
+    ...(reasoning_effort ? { reasoning_effort } : {}),
+  }
+}
+
 /** Capture of the open chat for a composer path: the open key's own inputs. */
 export function captureForOpenKey(path: string, key: string, inputs: Pick<SubmissionInputs, 'text' | 'files' | 'libraryPicks' | 'assertedWorkspaceId'>, navigationSensitive = true): Submission {
   const newChat = isNewChatKey(key) && canonical(key) === key ? useDraftStore.getState().newChats[key] : undefined

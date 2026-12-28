@@ -3,7 +3,7 @@
 import type { Message, ToolCall } from '@/lib/api'
 import type { StoreApi } from 'zustand'
 import type { DraftState } from './draft-state'
-import type { Submission } from '@/lib/bound-send'
+import type { ModelChoice, Submission } from '@/lib/bound-send'
 import type { SessionHistoryQuery, SessionHistoryMetadata, SessionHistoryEntry, HistoryPosition } from '@/lib/api/history-types'
 import type { WsConnection } from '@/lib/ws'
 import type {
@@ -247,6 +247,12 @@ export type ChatMessage = Message & {
    * silently dropping them.
    */
   mediaRefs?: string[]
+  /**
+   * The model and effort this user message was first sent with; absent when it
+   * named neither. In-memory only: Retry sends the same choice again, whatever
+   * is chosen in the open chat by then.
+   */
+  sentModel?: ModelChoice
   spans?: SubagentSpan[]
   /** Agent that produced this message (assistant messages only). */
   agentId?: string
@@ -1366,7 +1372,7 @@ export interface ChatStore extends HistorySlice {
    * only `content` (a plain string) was threaded through, silently dropped
    * any attachments the original message carried. `resendMessage` instead
    * looks the existing message up BY ID, resends its exact original content
-   * AND `mediaRefs` under the SAME client_message_id, and flips its
+   * AND `mediaRefs` and model choice under the SAME client_message_id, and flips its
    * deliveryStatus back to 'sending' IN PLACE — no second bubble, no
    * dropped attachments. A no-op if messageId does not resolve to an
    * existing, resend-eligible (role:'user') message.

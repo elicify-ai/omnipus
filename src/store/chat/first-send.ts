@@ -4,7 +4,7 @@ import { useConnectionStore } from '@/store/connection'
 import { useSessionStore } from '@/store/session'
 import { useUiStore } from '@/store/ui'
 import { generateId } from '@/lib/constants'
-import { sendToChat } from '@/lib/bound-send'
+import { modelChoiceOf, sendToChat } from '@/lib/bound-send'
 import { mediaRefURL } from '@/lib/library-attachment'
 import type { DraftFile } from '@/store/chat/draft-state'
 import type { MessageFrame } from '@/lib/api/generated/asyncapi-types'
@@ -192,6 +192,7 @@ export function startOrdinaryFirstSend(
     // may update it without changing payload or borrowing another chat's choice.
     ...(choice ? { modelChoice: { ...choice } } : {}),
   }
+  const sentModel = modelChoiceOf(payload.metadata)
   const user: ChatMessage = {
     id: pending.clientMessageId,
     clientMessageId: pending.clientMessageId,
@@ -203,6 +204,7 @@ export function startOrdinaryFirstSend(
     deliveryStatus: 'sending',
     firstSendStatus: 'sending',
     ...(payload.media?.length ? { mediaRefs: [...payload.media] } : {}),
+    ...(sentModel ? { sentModel } : {}),
     ...(attachments.length ? { media: structuredClone(attachments) } : {}),
   }
   const assistant: ChatMessage = {
