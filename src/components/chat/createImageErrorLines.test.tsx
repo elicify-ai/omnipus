@@ -198,7 +198,7 @@ const STOPPED_TEXT =
   'Stopped. The picture may still be charged. If it was finished and saved, it is in the folder "images".'
 const SAVED_NOT_SHOWN_PATH = 'images/red-boat.png'
 const SAVED_NOT_SHOWN_TEXT =
-  `The picture is ready, but I could not show it here. It is saved as ${SAVED_NOT_SHOWN_PATH}.`
+  `The picture is saved as ${SAVED_NOT_SHOWN_PATH}, but it isn't shown here, for example because you pressed Stop. It may be charged.`
 const SAVED_AS_TYPE = 'JPEG'
 const SAVED_AS_FILE = 'red-boat.jpg'
 const SAVED_AS_TEXT = `The provider sent a ${SAVED_AS_TYPE}, so I saved it as ${SAVED_AS_FILE}.`
@@ -800,7 +800,7 @@ describe('#2310 T-36 — picture error lines and outcome lines', () => {
           callId,
           expected: {
             kind: 'saved-not-shown',
-            text: `The picture is ready, but I could not show it here. It is saved as ${String(example.line.path)}.`,
+            text: `The picture is saved as ${String(example.line.path)}, but it isn't shown here, for example because you pressed Stop. It may be charged.`,
             ...(example.line.library_ref ? { action: 'Open in Library' } : {}),
           },
         })
