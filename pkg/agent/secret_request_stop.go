@@ -6,6 +6,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/elicify-ai/omnipus/pkg/secretrequest"
@@ -58,17 +59,40 @@ func (al *AgentLoop) persistSecretStopIntent(sessionID string, firstStop bool) e
 // that stand in it as their chat. In a first Stop the cards of another task's
 // run are left alone, as its sign-in card is (stopSignInCards): the person can
 // still answer. Stop all ends them, and so does a Stop of the task's own run.
+//
+// When the stopped session is itself a task's run, the cards of the helpers
+// inside that run end with it. They stand in another chat, so the registry
+// does not find them by their root.
 func (al *AgentLoop) stopSecretCards(registry *secretrequest.Registry, sessionID string, firstStop bool) error {
-	if !firstStop {
-		return registry.Stop(sessionID)
-	}
 	var leave []string
-	for _, owner := range registry.OwnersInChat(sessionID) {
-		if al.inOtherTaskRun(owner, sessionID) {
-			leave = append(leave, owner)
+	if firstStop {
+		for _, owner := range registry.OwnersInChat(sessionID) {
+			if al.inOtherTaskRun(owner, sessionID) {
+				leave = append(leave, owner)
+			}
 		}
 	}
-	return registry.StopLeaving(sessionID, leave)
+	err := registry.StopLeaving(sessionID, leave)
+	for _, helper := range al.helpersOfRun(registry.CardOwners(), sessionID) {
+		err = errors.Join(err, registry.Stop(helper))
+	}
+	return err
+}
+
+// helpersOfRun returns those of sessions that are helpers inside the task run
+// whose own chat is runChat. A session whose chain of parents cannot be read
+// is left out: the answer to its card is then decided by the stop marks.
+func (al *AgentLoop) helpersOfRun(sessions []string, runChat string) []string {
+	var helpers []string
+	for _, id := range sessions {
+		if id == runChat {
+			continue
+		}
+		if _, chat, err := al.taskRunChatOfSession(id); err == nil && chat == runChat {
+			helpers = append(helpers, id)
+		}
+	}
+	return helpers
 }
 
 func observeSecretStopIntent(ctx context.Context, sessionID string) error {

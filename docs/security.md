@@ -52,7 +52,7 @@ Below the switch, **Always asks when set to Ask** is a collapsed list. Click it 
 
 The note underneath says:
 
-> Shell commands ask before they throw away git work. Deleting files outside the workspace and its connected folders is refused; without operating system protection it asks first. Actions of connected services ask if the service marks them as destructive. Without a mark they run.
+> Shell commands ask before they throw away git work. Deleting files outside the workspace and its connected folders is refused or asks first. Actions of connected services ask if the service marks them as destructive. Without a mark they run.
 <!-- verify-ui-string -->
 
 Tasks don't follow the Auto-approve switch. Each task has its own setting. Turning Auto-approve off does not stop a task: the box **Ask me before steps that need approval** on the task does, or a Deny. See "Tasks, plans and scheduled runs" below.
@@ -83,7 +83,7 @@ Every external-worker run writes one audit entry with the program, the flags the
 
 **Auto-approve does not need a kernel sandbox to work.** A kernel sandbox is protection enforced by the operating system itself: Landlock on Linux, Seatbelt on macOS, with the Process Sandbox set to **Enforce**. Auto-approve also works on Windows, which has no Omnipus kernel sandbox, and when the sandbox is unavailable or set to Permissive or Off.
 
-**What that means for the shell (`bash`).** With a kernel sandbox active, the operating system limits what a command can touch. Without one, only Omnipus's own checks of the command remain. They still refuse some commands, and they still ask before a command that throws away git work or deletes outside the workspace. Every other shell command runs without a card. The **Auto** button says so in its tooltip: *"No operating system protection here. Shell commands run without a question."*
+**What that means for the shell (`bash`).** With a kernel sandbox active, the operating system limits what a command can touch. Without one, only Omnipus's own checks of the command remain. They still refuse some commands, and they still ask before a command that throws away git work or deletes outside the workspace. Every other shell command runs without a card. The **Auto** button says so in its tooltip: *"No operating system protection here. Most shell commands run without a question."*
 <!-- verify-ui-string -->
 
 If you don't want that, keep the Process Sandbox set to **Enforce** where your platform supports it, or turn Auto-approve off.
@@ -352,7 +352,7 @@ What holds with the box on or off:
 
 A helper started inside a task run follows that run, however many levels down it is: its card appears where the run's card appears.
 
-**The first Stop in a chat leaves the task's card alone.** A card of a task can stand in your chat with an agent, also in the agent's main chat. Pressing **Stop** once there stops your chat's turn; the task keeps waiting. Answer the card, or stop the task itself. **Stop all** (pressing Stop a second time) in the agent's main chat stops a task that runs there and withdraws its card. Stopping the task itself withdraws it too. A task's sign-in card follows the same rule: the first Stop leaves the card and the task's turn alone, so you can still sign in; Stop all in the agent's main chat, or Stop on the task, ends both.
+**The first Stop in a chat leaves the task's card alone.** A card of a task can stand in your chat with an agent, also in the agent's main chat. Pressing **Stop** once there stops your chat's turn; the task keeps waiting. Answer the card, or stop the task itself. **Stop all** (pressing Stop a second time) in the agent's main chat stops a task that runs there and withdraws its card. Stopping the task itself withdraws it too. A task's sign-in card follows the same rule: the first Stop leaves the card and the task's turn alone, so you can still sign in; Stop all in the agent's main chat, or Stop on the task, ends both. After that first Stop you can still answer the task's card, and the task goes on; once the task itself has been stopped, its card closes. A question is different: when a task or a helper has a question, it goes to the agent that gave it the work, and only the agent you are talking to asks you.
 
 **A task nobody is watching can wait for an approval, not for a question or a secret.** Where nobody is there in a run (the Calendar, the queue or an automatic start began it, or an agent with no chat with a person behind it), a question to you (`AskUserQuestion`) and a request for a secret (`request_secret`) are refused. The agent goes on by its own judgment, or notes the open question in its result.
 

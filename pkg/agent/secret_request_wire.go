@@ -52,6 +52,7 @@ func (al *AgentLoop) SecretRequests() *secretrequest.Registry {
 		Credentials:         al.secretCredentialStore,
 		RecoveryCredentials: al.secretRecoveryCredentialStore,
 		Stopped:             al.secretSessionStopped,
+		StopChat:            al.secretCardStopChat,
 		Resume:              al.dispatchSecretResume,
 		Audit: func(rec secretrequest.Record, event string) {
 			audit.Emit(context.Background(), al.AuditLogger(), "secret.request."+event, audit.SeverityInfo, map[string]any{

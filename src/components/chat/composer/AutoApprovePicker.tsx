@@ -122,7 +122,7 @@ export function AutoApprovePicker({
   // shell command except its text. The caution is appended to the same tooltip
   // rather than shown as a second element.
   const autoTooltipContent = resolved && !kernelSandboxActive
-    ? `${baseTooltipContent}. No operating system protection here. Shell commands run without a question.`
+    ? `${baseTooltipContent}. No operating system protection here. Most shell commands run without a question.`
     : baseTooltipContent
 
   // God Mode is a stronger floor than this chat's own Auto choice — it runs

@@ -55,7 +55,10 @@ func (al *AgentLoop) stopSignInCards(sessionID string, reached []string, stopAll
 		return
 	}
 	for _, stopped := range append(slices.Clone(reached), sessionID) {
-		for _, id := range cards.SignInWaits(stopped) {
+		// The helpers inside a stopped task run stand in another chat.
+		waits := append(cards.SignInWaits(stopped), al.helpersOfRun(cards.SignInOwners(), stopped)...)
+		slices.Sort(waits)
+		for _, id := range slices.Compact(waits) {
 			if !stopAll && id != stopped && al.inOtherTaskRun(id, stopped) {
 				continue
 			}
@@ -75,21 +78,50 @@ func (al *AgentLoop) stopSignInCards(sessionID string, reached []string, stopAll
 // stopped does not belong to. A chain of parents that cannot be read counts as
 // no task run, so that a Stop ends the card rather than leaving it open.
 func (al *AgentLoop) inOtherTaskRun(sessionID, stopped string) bool {
-	taskID, err := al.taskRunOfSession(sessionID)
-	if err != nil || taskID == "" {
-		if err != nil {
-			logger.WarnCF("agent", "Stop could not read whose run a card belongs to; the card is ended",
-				map[string]any{"session_id": sessionID, "stopped_session_id": stopped, "error": err.Error()})
-		}
-		return false
-	}
-	own, err := al.taskRunOfSession(stopped)
+	runChat, err := al.otherTaskRunChat(sessionID, stopped)
 	if err != nil {
-		logger.WarnCF("agent", "Stop could not read whether the stopped chat is a task's run; the task's card is ended",
+		logger.WarnCF("agent", "Stop could not read whose run a card belongs to; the card is ended",
 			map[string]any{"session_id": sessionID, "stopped_session_id": stopped, "error": err.Error()})
 		return false
 	}
-	return own != taskID
+	return runChat != ""
+}
+
+// otherTaskRunChat is the one rule for a card that stands in the chat `chat`
+// and belongs to sessionID: when sessionID belongs to the run of a task that
+// chat does not belong to, it returns that run's own chat, and "" otherwise.
+// A first Stop of chat leaves such a card alone (inOtherTaskRun), and an answer
+// to it asks the stop mark of the run instead of that of chat
+// (secretCardStopChat). An error means that a chain of parents could not be read.
+func (al *AgentLoop) otherTaskRunChat(sessionID, chat string) (string, error) {
+	taskID, runChat, err := al.taskRunChatOfSession(sessionID)
+	if err != nil || taskID == "" {
+		return "", err
+	}
+	own, err := al.taskRunOfSession(chat)
+	if err != nil || own == taskID {
+		return "", err
+	}
+	return runChat, nil
+}
+
+// secretCardStopChat names the chat whose stop mark decides, beside the mark of
+// the card's own session, whether a card of owner that stands in the chat root
+// can still be answered and continued: root itself, or for a card of another
+// task's run the run's own chat. A first Stop of root leaves that card open,
+// so root's mark must not refuse its answer; every other Stop ends the card
+// itself. A chain that cannot be read keeps root, as before.
+func (al *AgentLoop) secretCardStopChat(owner, root string) string {
+	runChat, err := al.otherTaskRunChat(owner, root)
+	if err != nil {
+		logger.WarnCF("agent", "an answer to a card could not read whose run the card belongs to; the stop mark of its chat decides",
+			map[string]any{"session_id": owner, "root_session_id": root, "error": err.Error()})
+		return root
+	}
+	if runChat == "" {
+		return root
+	}
+	return runChat
 }
 
 // tellSignInCards ends the open sign-in card of the agent that a person's message

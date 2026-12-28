@@ -345,7 +345,6 @@ func (nal *newAgentLoop) initializeSecurity() {
 	if nal.al.browserAddresses == nil {
 		nal.al.browserAddresses = security.NewSSRFChecker(allowedInternalAddresses(nal.cfg))
 	}
-
 }
 
 // initializeRuntime installs runtime limiters and finishes shared tool wiring.

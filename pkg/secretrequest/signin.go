@@ -222,6 +222,17 @@ func (r *Registry) SignInWaits(sessionID string) []string {
 	return waits
 }
 
+// SignInOwners lists the sessions with an open sign-in card.
+func (r *Registry) SignInOwners() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	owners := make([]string, 0, len(r.signIns))
+	for id := range r.signIns {
+		owners = append(owners, r.entries[id].Card.SessionId)
+	}
+	return owners
+}
+
 // StopSignIn ends the open card of a session whose turn is stopped. The waiting
 // call goes on at once, so call it when the turn knows of the Stop.
 func (r *Registry) StopSignIn(sessionID string) {
