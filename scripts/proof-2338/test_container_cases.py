@@ -242,6 +242,22 @@ class Functionality(unittest.TestCase):
             with self.subTest(text=text, absent=absent):
                 self.assertEqual(rows.program_outside_verdict(text, absent), expected)
 
+    def test_control_run_needs_the_file_written_by_the_same_program(self):
+        for text, before, after, expected in (("done", True, False, "PASS"), ("done", True, True, "FAIL"),
+                                              ("done", False, False, "not-judged"), (None, True, False, "not-judged"),
+                                              ("done", None, False, "not-judged"), ("done", True, None, "not-judged")):
+            with self.subTest(text=text, before=before, after=after):
+                self.assertEqual(rows.program_control_verdict(text, before, after), expected)
+        lane = rows.Rows("A", 6, MagicMock())
+        lane.container = "fixture"
+        chat = MagicMock()
+        chat.bash.return_value = ""
+        with patch.object(rows.driver, "absent_in_container", side_effect=[True, False]), \
+                patch.object(rows.driver, "out"):
+            lane.check_outside_control(chat)
+        chat.bash.assert_called_once_with("python3 proof2338-program.py")
+        self.assertEqual(lane.results, {"outside-write-permissive": "PASS"})
+
     def test_proxy_wrong_answer_and_missing_page_are_red(self):
         for kind in ("listed", "unlisted"):
             page = proxy_page(kind)
@@ -292,7 +308,7 @@ class Functionality(unittest.TestCase):
                       for row in ("api", "startup", "settings", "shell", "file-tools", "listed", "unlisted", "npx"))
         for case, abi in (("A", 6), ("B", "none"), ("C", 6)):
             lane = rows.Rows(case, abi, Path("/fixture"))
-            required = shared if case == "B" else shared | {"outside-write"}
+            required = shared if case == "B" else shared | {"outside-write", "outside-write-permissive"}
             self.assertEqual(rows.expected_rows(case), required)
             all_green = dict.fromkeys(required, "PASS")
             lane.results = all_green.copy()

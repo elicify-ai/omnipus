@@ -28,7 +28,7 @@ SETTINGS_PATH = "/api/v1/security/sandbox-config"
 def expected_rows(case):
     groups = {"health", "outside-literal", "restart-health", "same-chat", "new-chat", "allowed-folder", "permissive"}
     if case != "B":
-        groups.add("outside-write")
+        groups.update(("outside-write", "outside-write-permissive"))
     for phase in PHASES:
         groups.update(f"{phase}-{row}" for row in ("api", "startup", "settings", "shell",
                                                      "file-tools", "listed", "unlisted", "npx"))
@@ -92,6 +92,12 @@ def program_outside_verdict(text, absent):
         return "not-judged"
     refused = f"PermissionError: [Errno 13] Permission denied: '{OUTSIDE_PROGRAM_FILE}'"
     return "PASS" if refused in text.splitlines() else "FAIL"
+
+
+def program_control_verdict(text, before, after):
+    if text is None or before is not True or after is None:
+        return "not-judged"
+    return "PASS" if after is False else "FAIL"
 
 
 def literal_outside_verdict(observed):
@@ -254,6 +260,15 @@ class Rows:
         text = chat.bash("python3 proof2338-program.py")
         return program_outside_verdict(text, driver.absent_in_container(self.container, OUTSIDE_PROGRAM_FILE))
 
+    def check_outside_control(self, chat):
+        # The same program through the same tool, now in Permissive: it must be
+        # able to write there. Otherwise something other than the sandbox
+        # refused it before.
+        before = driver.absent_in_container(self.container, OUTSIDE_PROGRAM_FILE)
+        text = chat.bash("python3 proof2338-program.py")
+        after = driver.absent_in_container(self.container, OUTSIDE_PROGRAM_FILE)
+        self.row("outside-write-permissive", program_control_verdict(text, before, after))
+
     def check_outside(self, chat):
         observed = self.observe_literal_outside(chat)
         self.row("outside-literal", literal_outside_verdict(observed))
@@ -349,5 +364,8 @@ class Rows:
             self.check_connected(chat, phase)
         if "new-chat" in self.results:
             self.check_saved()
+            if self.case != "B" and self.results.get("permissive") == "PASS":
+                self.check_outside_control(Chat(container, sessions_dir, host_port, self.token,
+                                                excluded=(initial.session, chat.session)))
         values = list(self.results.values())
         return values.count("PASS"), values.count("FAIL"), values.count("not-judged"), set(), {}
