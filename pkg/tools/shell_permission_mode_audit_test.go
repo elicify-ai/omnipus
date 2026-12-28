@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -70,8 +71,8 @@ func requireAutoOutsideWriteAudit2305(t *testing.T, approve bool) {
 	if runtime.GOOS == "windows" {
 		quoted = "'" + strings.ReplaceAll(target, "'", "''") + "'"
 	}
-	command := "echo " + marker + " > " + quoted
-	requireAutoShellActionRan2305(t, tool, ctx, command)
+	call := autoShellAuditCall2305{id: "outside-write-call", command: "echo " + marker + " > " + quoted}
+	requireAutoShellActionRan2305(t, tool, WithToolCallID(ctx, call.id), call.command)
 	data, err := os.ReadFile(outsideFile)
 	require.NoError(t, err)
 	text := string(data)
@@ -82,8 +83,8 @@ func requireAutoOutsideWriteAudit2305(t *testing.T, approve bool) {
 	require.Equal(t, marker, strings.TrimSpace(text), "the child wrote the existing outside file")
 	require.Zero(t, requester.callCount())
 	require.Empty(t, tool.approvalGrants.AllPathGrants())
-	require.False(t, tool.approvalGrants.IsAllowed("session-1", "agent-1", "bash", map[string]any{"command": command}))
-	requireAutoShellAudit2305(t, readAuditRows(t, tool.auditLogger, dir), command)
+	require.False(t, tool.approvalGrants.IsAllowed("session-1", "agent-1", "bash", map[string]any{"command": call.command}))
+	requireAutoShellAudit2305(t, readAuditRows(t, tool.auditLogger, dir), call)
 }
 
 func TestExecTool_AutoNetworkCallAuditsActionWithoutAsking(t *testing.T) {
@@ -92,6 +93,15 @@ func TestExecTool_AutoNetworkCallAuditsActionWithoutAsking(t *testing.T) {
 
 func TestExecTool_AutoRepeatedNetworkCallsAuditEachActionWithoutAStoredGrant(t *testing.T) {
 	requireAutoNetworkAudit2305(t, "/", "/other")
+}
+
+func TestExecTool_AutoIdenticalCommandsAuditTheirOwnCallIDs(t *testing.T) {
+	requireAutoNetworkAudit2305(t, "/", "/")
+}
+
+type autoShellAuditCall2305 struct {
+	id      string
+	command string
 }
 
 func requireAutoNetworkAudit2305(t *testing.T, paths ...string) {
@@ -103,16 +113,19 @@ func requireAutoNetworkAudit2305(t *testing.T, paths ...string) {
 	if runtime.GOOS == "windows" {
 		binary = "curl.exe"
 	}
-	var commands []string
-	for _, path := range paths {
+	calls := make([]autoShellAuditCall2305, 0, len(paths))
+	for i, path := range paths {
 		// Do not bypass the real proxy for the local stand-in for an internet peer.
-		command := binary + " --fail --silent --show-error --max-time 5 --noproxy none http://" + upstream + path
-		commands = append(commands, command)
-		output := requireAutoShellActionRan2305(t, tool, ctx, command)
+		call := autoShellAuditCall2305{
+			id:      "network-call-" + strconv.Itoa(i+1),
+			command: binary + " --fail --silent --show-error --max-time 5 --noproxy none http://" + upstream + path,
+		}
+		calls = append(calls, call)
+		output := requireAutoShellActionRan2305(t, tool, WithToolCallID(ctx, call.id), call.command)
 		require.Equal(t, "upstream-ok", output, "the named peer was actually reached")
 		require.Zero(t, requester.callCount(), "neither the first nor a later request asks")
 	}
-	requireAutoShellAudit2305(t, readAuditRows(t, tool.auditLogger, dir), commands...)
+	requireAutoShellAudit2305(t, readAuditRows(t, tool.auditLogger, dir), calls...)
 }
 
 func requireAutoShellActionRan2305(t *testing.T, tool *ExecTool, ctx context.Context, command string) string {
@@ -124,7 +137,7 @@ func requireAutoShellActionRan2305(t *testing.T, tool *ExecTool, ctx context.Con
 	return strings.TrimSpace(result.ForLLM)
 }
 
-func requireAutoShellAudit2305(t *testing.T, rows []auditRow, commands ...string) []auditRow {
+func requireAutoShellAudit2305(t *testing.T, rows []auditRow, calls ...autoShellAuditCall2305) []auditRow {
 	t.Helper()
 	for _, event := range []string{
 		audit.EventShellPreflightEscalation, audit.EventShellApprovalDecision, audit.EventShellGrantRecorded,
@@ -133,13 +146,14 @@ func requireAutoShellAudit2305(t *testing.T, rows []auditRow, commands ...string
 		require.Empty(t, rowsForEventType(rows, event), "automatic actions must not emit %s", event)
 	}
 	actions := rowsForEventType(rows, audit.EventExec)
-	require.Len(t, actions, len(commands), "FR-027: exactly one exec audit entry per action that ran")
-	require.Len(t, rows, len(commands), "FR-027: no extra entries for these automatic actions")
-	for i, command := range commands {
+	require.Len(t, actions, len(calls), "FR-027: exactly one exec audit entry per action that ran")
+	require.Len(t, rows, len(calls), "FR-027: no extra entries for these automatic actions")
+	for i, call := range calls {
 		require.Equal(t, audit.DecisionAllow, actions[i].Decision)
 		require.Equal(t, "bash", actions[i].Tool)
 		require.Equal(t, "agent-1", actions[i].AgentID)
-		require.Equal(t, command, actions[i].Command, "the entry must name the executed action")
+		require.Equal(t, call.command, actions[i].Command, "the entry must name the executed action")
+		require.Equal(t, call.id, actions[i].detail("tool_call_id"), "persisted exec entry %d must identify its caller's invocation", i)
 		require.Equal(t, string(ShellModeAuto), actions[i].detail("mode"))
 	}
 	return actions

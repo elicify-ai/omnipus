@@ -3,10 +3,15 @@
 package tools
 
 import (
+	"os"
+	"os/exec"
+	"path/filepath"
 	"slices"
 	"testing"
 
+	"github.com/elicify-ai/omnipus/pkg/audit"
 	"github.com/elicify-ai/omnipus/pkg/environmentsetup"
+	"github.com/elicify-ai/omnipus/pkg/shellrule"
 	"github.com/stretchr/testify/require"
 )
 
@@ -38,4 +43,63 @@ func TestP8BlindReachSentenceMatchesNativeBoundary(t *testing.T) {
 		require.NotNil(t, perm)
 		require.Empty(t, human.requests)
 	})
+}
+
+// FR-009 / T-BC-1–3: successful permission is not evidence that the unchanged
+// command ran. Observe the actual child argument at the process boundary.
+func TestP8BlindAutoExecutesExactCommandWithoutCardOrGrant(t *testing.T) {
+	tool, ctx, human := p8BlindFixture(t, 0)
+	const command = `$(printf '%s' printf)  '%s'  'literal  value'`
+	verdict := tool.evaluateCommandRules(command)
+	var blind bool
+	for _, segment := range verdict.Segments {
+		blind = blind || segment.BlindReason != ""
+	}
+	require.True(t, blind, "fixture: substitution in the command head is unreadable")
+
+	auditDir := t.TempDir()
+	logger, err := audit.NewLogger(audit.LoggerConfig{Dir: auditDir, RetentionDays: 1})
+	require.NoError(t, err)
+	tool.SetAuditLogger(logger)
+	received := installP8CommandObserver(t, tool.workingDir)
+	result := tool.Execute(ctx, map[string]any{"command": command})
+	require.NotNil(t, result)
+	require.False(t, result.IsError, "the unreadable command must run under Auto: %s", result.ForLLM)
+	require.NotNil(t, result.ExitCode, "the real child must finish")
+	require.Zero(t, *result.ExitCode)
+	raw, err := os.ReadFile(received)
+	require.NoError(t, err, "preflight without a child leaves no argument receipt")
+	require.Equal(t, []byte(command), raw, "the child must see the command byte for byte")
+	require.Equal(t, "literal  value", result.ForLLM, "the real shell evaluated the command")
+	require.Empty(t, human.requests, "Auto must not ask about the unreadable command")
+	store := tool.approvalGrants
+	require.NotNil(t, store)
+	require.Empty(t, store.AllPathGrants(), "there must be no saved path authority")
+	require.False(t, store.IsAllowed("session-1", "agent-1", "bash", map[string]any{"command": command}),
+		"there must be no saved exact-command authority")
+	printfBinary, err := shellrule.ResolveBinary("printf", os.Getenv("PATH"))
+	require.NoError(t, err)
+	require.False(t, store.IsPrefixAllowed("session-1", "agent-1", "bash", printfBinary, []string{"%s", "literal  value"}, false),
+		"there must be no saved prefix authority")
+	require.Empty(t, rowsForEventType(readAuditRows(t, logger, auditDir), audit.EventShellGrantRecorded),
+		"no authority was recorded even temporarily in the grant store")
+}
+
+func installP8CommandObserver(t *testing.T, workingDir string) string {
+	t.Helper()
+	realShell, err := exec.LookPath("sh")
+	require.NoError(t, err)
+	require.True(t, filepath.IsAbs(realShell), "fixture needs an absolute real shell before replacing PATH")
+	const receipt = "p8-child-command.bin"
+	bin := filepath.Join(workingDir, "p8-observer-bin")
+	require.NoError(t, os.Mkdir(bin, 0o700))
+	// This child records raw argv, then really runs the same argv with the
+	// system shell. No shell decision or execution result is stubbed out.
+	observer := "#!/bin/sh\n" +
+		"[ \"$#\" -eq 2 ] && [ \"$1\" = -c ] || exit 91\n" +
+		"printf '%s' \"$2\" > " + receipt + " || exit 92\n" +
+		"exec " + wu23Quote(realShell) + " \"$@\"\n"
+	require.NoError(t, os.WriteFile(filepath.Join(bin, "sh"), []byte(observer), 0o700))
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return filepath.Join(workingDir, receipt)
 }
