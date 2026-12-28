@@ -587,7 +587,7 @@ func runCardCancelClearFlow(t *testing.T, withNarration bool) {
 	probeIndex := env.log.frameIndexAtOrAfter(clearBaseline, func(f clearStallFrame) bool {
 		return f.Type == "token" && f.Content == probe
 	})
-	require.GreaterEqual(t, probeIndex, clearBaseline)
+	require.GreaterOrEqual(t, probeIndex, clearBaseline)
 
 	clearTokens := env.log.countBetween(clearBaseline, probeIndex, func(f clearStallFrame) bool {
 		return f.Type == "token" && f.Content == clearStallClearReply
