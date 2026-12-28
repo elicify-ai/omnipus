@@ -36,6 +36,7 @@ import { extname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { deflateSync } from 'node:zlib'
 import { expect, test, type Browser, type Locator, type Page } from '@playwright/test'
+import { FIXTURE_MODEL_ID } from './fixtures/create-image-chat-harness/fixture-model'
 
 const SID = 'sess_create_image_browser'
 const BUILD_ID_PREFIX = 'create-image-chat'
@@ -1998,12 +1999,12 @@ test('T-42: keyboard at 200 % reaches the picture, its actions, the row, the mod
         modelList = true
         expect(info.role, 'the model control is a combobox').toBe('combobox')
         await page.keyboard.press('Enter')
-        await page.waitForFunction(() => {
+        await page.waitForFunction((modelId) => {
           const trigger = document.querySelector('[data-testid="composer-model-selector"]')
           const items = Array.from(document.querySelectorAll<HTMLElement>('[cmdk-item]'))
           return trigger?.getAttribute('aria-expanded') === 'true'
-            && items.some((item) => (item.textContent ?? '').includes('openai/gpt-4o'))
-        }, undefined, { timeout: 8_000 })
+            && items.some((item) => (item.textContent ?? '').includes(modelId))
+        }, FIXTURE_MODEL_ID, { timeout: 8_000 })
         await page.waitForFunction(() => {
           const list = document.querySelector('[aria-label="Select model"]')
           return !!list && !!document.activeElement && list.contains(document.activeElement)
@@ -2017,7 +2018,7 @@ test('T-42: keyboard at 200 % reaches the picture, its actions, the row, the mod
           }
         })
         expect(opened.expanded, 'Enter on the model control opens the model list').toBe('true')
-        expect(opened.items.some((text) => text.includes('openai/gpt-4o')), 'the model list shows the connected model').toBe(true)
+        expect(opened.items.some((text) => text.includes(FIXTURE_MODEL_ID)), 'the model list shows the connected model').toBe(true)
         expect(opened.focusInside, 'opening the model list moves focus into it for keyboard use').toBe(true)
         const modelFit = await page.evaluate(() => {
           const iw = window.innerWidth
