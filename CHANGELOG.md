@@ -49,6 +49,7 @@ Pre-1.0 versions are tracked by the active release branch rather than by tagged 
 
 ### Fixed
 
+- **The skills list opens quickly again on an installation with a long history.** It read the whole audit log once for every skill; now it reads it once.
 - **Removing a tool server also removes its agent assignments and saved permissions.** Before, they stayed, and a server added later under the same name got them at once. If you add a server again, assign it and set its permissions again. The same applies to undoing a package import that added the server; Omnipus then also deletes that server's downloads, unless a server with the same name has been added again. If downloads or stored secrets cannot be deleted, Omnipus says so. **Retry** in that message tries once more, but leaves a server alone that has been added again under the same name; an unfinished undo goes on at the next start.
 - **The agent's browser now follows the "Internal network addresses" list in Settings.** Addresses already on the list now open there too. (#2306)
 - **Settings shows a stored sandbox change as saved.** When a change was stored but not in use yet, the page kept saying "1 unsaved change".
