@@ -18,8 +18,8 @@ const step52CodeLetters = "4U15L6"
 
 // step52KeepWhenRed keeps what a red row has searched: the installation's files, the
 // program log, the requests to the model and the audit log. The test's own folders
-// are gone after it. The log of the run says where the copy is and what stands around
-// every hit, for a machine that is gone after the run too.
+// are gone after it. The log of the run says where the copy is and where every hit is,
+// but quotes nothing.
 func step52KeepWhenRed(t *testing.T, e *step52World, code string) {
 	t.Helper()
 	home := os.Getenv("HOME")
@@ -50,7 +50,7 @@ func step52KeepWhenRed(t *testing.T, e *step52World, code string) {
 				}
 				at += from
 				from = at + len(code)
-				t.Logf("HIT %s at %d of %d: %q", name, at, len(content), content[max(0, at-60):min(len(content), from+60)])
+				t.Logf("HIT %s at %d of %d", name, at, len(content))
 			}
 		}
 		keep("program.log", []byte(e.logBuf.String()))
