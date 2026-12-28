@@ -654,7 +654,7 @@ var blockedConfigKeys = []blockedConfigKey{
 			"messages and to whom — changing it would let an agent grant itself or another agent new " +
 			"recipients without the operator's approval — change it in Connectors > Configure " +
 			"(\"Starting messages\"), with PUT /api/v1/channels/{id}/outbound, or, for Omnipus, " +
-			"with set_channel_outbound, which always asks for approval",
+			"with set_channel_outbound",
 		ReadOKReason: "the posting list is enforcement configuration, not credential material — an " +
 			"agent must be able to see which targets a channel may start messages to (list_channels " +
 			"shows the same list), as with the ownership record above. The write stays blocked",

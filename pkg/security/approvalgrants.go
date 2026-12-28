@@ -269,10 +269,10 @@ func (s *ApprovalGrantStore) allowancesFor(agentID string) *agentAllowances {
 	return a
 }
 
-// exactActionTools are the five tools whose answer covers one exact action
+// exactActionTools are the six tools whose answer covers one exact action
 // only (C-26 point 9, founder Q5 A): they are never covered whole, never get
 // a timed allowance, and a legacy record keeps their argument fingerprint.
-var exactActionTools = []string{"browser_evaluate", "environment_setup", "request_mount", "send_email", "set_config"}
+var exactActionTools = []string{"browser_evaluate", "environment_setup", "request_mount", "send_email", "set_channel_outbound", "set_config"}
 
 // ExactActionToolNames returns a copy of the exact-action tool list.
 func ExactActionToolNames() []string {

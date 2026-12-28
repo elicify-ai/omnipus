@@ -9,9 +9,9 @@
 // grant consultation used to be reachable ONLY from the classic "ask"
 // tool-policy branch (pkg/agent/loop_run_turn_tools.go::resolveAskPolicy),
 // so an "allow" ceiling (which is exactly what Auto mode presents as,
-// ADR-092 D1/FR-001) never touched the grant store at all. The two NEW call
-// sites this ADR requires (FR-039) are enforceShellPermissionMode's D3
-// ask-rule branch and its D7/D8 pre-flight-escalation branches, both of
+// ADR-092 D1/FR-001) never touched the grant store at all. The two call
+// sites are enforceShellPermissionMode's D3 ask-rule branch and the card for a
+// command that visibly destroys something (askDestructive), both of
 // which call through ExecToolDeps.ApprovalRequester into
 // AgentLoop.CheckGrantOrRequestApproval via the pkg/agent-side adapter
 // (ShellPermissionGate, loop_policy.go) — the SAME consultation function the
@@ -45,9 +45,7 @@ import (
 	"time"
 
 	"github.com/elicify-ai/omnipus/pkg/audit"
-	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/fspolicy"
-	"github.com/elicify-ai/omnipus/pkg/preview/component"
 	"github.com/elicify-ai/omnipus/pkg/sandbox"
 	"github.com/elicify-ai/omnipus/pkg/security"
 	"github.com/elicify-ai/omnipus/pkg/shellrule"
@@ -55,8 +53,8 @@ import (
 )
 
 // emitPreflightEscalation writes the FR-032(b)/FR-046 shell.preflight_
-// escalation audit event at the exact moment a D7 (filesystem) or D8
-// (network) escalation is TRIGGERED — before the approval outcome is known.
+// escalation audit event at the exact moment a card is TRIGGERED — before the
+// approval outcome is known.
 // emitApprovalDecision records that outcome separately (FR-032(d)). No-op
 // when t.auditLogger is nil, matching every other audit call site in this
 // package — never a reason to fail or delay the escalation itself.
@@ -69,14 +67,10 @@ func (t *ExecTool) emitPreflightEscalation(ctx context.Context, sessionID, agent
 
 // emitApprovalDecision writes the FR-032(d)/FR-046 shell.approval_decision
 // audit event for one ADR-092 approval consultation. kind identifies which
-// decision point this call came from ("rule_ask", "fs_preflight",
-// "fs_preflight_blind", "network_preflight"). willRecordGrant distinguishes
-// the "allow-with-grant" outcome (the caller records an ApprovalGrantStore
-// entry immediately after this returns approved — the D7/D8 escalations)
-// from "allow-once" (a single-call approval with no persisted grant — the
-// FR-020 blind-spot path, and requestRuleApproval's D3 rule-ask branch,
-// which records no grant of its own today). No-op when t.auditLogger is
-// nil.
+// decision point this call came from ("rule_ask", "destructive").
+// willRecordGrant distinguishes the "allow-with-grant" outcome (the caller
+// stores an allowance after this returns approved) from "allow-once", which is
+// what both kinds record today. No-op when t.auditLogger is nil.
 func (t *ExecTool) emitApprovalDecision(ctx context.Context, sessionID, agentID, command, kind string, approved bool, reason string, willRecordGrant bool) {
 	if t.auditLogger == nil {
 		return
@@ -99,12 +93,11 @@ type ShellMode string
 const (
 	// ShellModeAsk is the tightest mode: every shell command needs approval.
 	ShellModeAsk ShellMode = "ask"
-	// ShellModeAuto runs a command whose D7 filesystem and D8 network
-	// pre-flights clear; anything they flag asks first. When a kernel
-	// sandbox is enforcing, it confines whatever the pre-flights and the
-	// text-based guards miss. [2026-09-24, founder decision] Auto no longer
-	// requires an enforcing kernel sandbox — without one, the pre-flights and
-	// guards are the only checks (see resolveShellMode's doc comment).
+	// ShellModeAuto runs a command without a card, with the access it visibly
+	// needs, for this one call. Only a command that visibly destroys something
+	// or that an operator rule marks with ask shows a card. When a kernel
+	// sandbox is enforcing, it confines whatever the checks of the command
+	// text miss; without one, those checks are the only ones.
 	ShellModeAuto ShellMode = "auto"
 	// ShellModeGod is the loosest mode: no approvals, no kernel sandbox.
 	// D3 deny rules are the one thing that still applies (D1).
@@ -128,15 +121,15 @@ const (
 // sandbox.TurnPolicyBaseInstalled() as a fourth condition (folding to Ask
 // when no kernel sandbox was enforcing); that fold is gone. Auto now applies
 // on Windows, when a sandbox failed to start, and in permissive mode, same
-// as everywhere else — governed only by the D7/D8 pre-flights and the
-// text-based guards where no kernel sandbox exists to confine the child.
+// as everywhere else — governed only by the checks of the command text
+// where no kernel sandbox exists to confine the child.
 type ShellModeResolver interface {
 	ResolveShellMode(ctx context.Context, agentID, sessionID string) ShellMode
 }
 
 // ShellApprovalRequester is the interactive escalation fallback for the two
-// NEW ADR-092 FR-039 call sites (D3 ask-rule verdict, D7/D8 pre-flight
-// escalation). Deliberately the SAME shape as
+// ADR-092 call sites (D3 ask-rule verdict, destructive command).
+// Deliberately the SAME shape as
 // AgentLoop.CheckGrantOrRequestApproval (pkg/agent/loop_policy.go), so
 // pkg/agent's adapter is a one-line forward: pkg/tools does its OWN grant
 // consultation first (via the directly-injected ApprovalGrantStore, for the
@@ -146,12 +139,8 @@ type ShellModeResolver interface {
 // interactive dialog machinery pkg/tools has no other way to invoke.
 //
 // allowFor (Skills & Tools C-26) is the time the person chose with "Allow
-// for …" on the card; zero for "Approve once" and for every refusal. The
-// D7/D8 pre-flight escalation call sites (enforceFSPreflight/
-// enforceNetworkPreflight) record their narrow allowance (one path with its
-// access, the named addresses) for the agent for exactly that long, and
-// record nothing for "Approve once" (review finding #5: an approval for one
-// call never leaves a standing allowance behind).
+// for …" on the card; zero for "Approve once" and for every refusal. Both
+// call sites count an approval for the one call and store nothing.
 type ShellApprovalRequester interface {
 	RequestShellApproval(ctx context.Context, sessionID, agentID, toolName, toolCallID, turnID string, args map[string]any) (approved bool, denialReason string, allowFor time.Duration)
 }
@@ -190,9 +179,9 @@ func (r *shellPermissionResult) grants() []fspolicy.PathGrant {
 // t.shellMode.ResolveShellMode's own verdict (ShellPermissionGate.liveMode,
 // which reads the single shared autoApproveActive predicate in
 // pkg/agent/auto_approve_gate.go) is returned as-is. Whether or not a kernel
-// sandbox is actually enforcing, Auto mode still runs the D7 filesystem and
-// D8 network pre-flights below (enforceShellPermissionMode) — without a
-// kernel sandbox those pre-flights, plus the text-based guards
+// sandbox is actually enforcing, Auto mode still checks the command text
+// before it runs (planAutoCommand) — without a
+// kernel sandbox those checks, plus the text-based guards
 // (guardCommand, substitutionGuard, D3 rules), are the ONLY checks on what
 // the command touches; see ADR-092's 2026-09-24 revision note for the
 // accepted risk the founder was told and chose.
@@ -332,6 +321,21 @@ func segmentArgWords(seg string) []string {
 	return args
 }
 
+// ruleAskCovered reports whether running allowances for the command families
+// answer every operator ask rule the command matches.
+func (t *ExecTool) ruleAskCovered(sessionID, agentID string, verdict shellrule.CommandVerdict) bool {
+	for _, seg := range verdict.Segments {
+		if seg.Action != shellrule.ActionAsk {
+			continue
+		}
+		if seg.ResolvedPath == "" || !t.approvalGrants.IsPrefixAllowed(
+			sessionID, agentID, t.Name(), seg.ResolvedPath, segmentArgWords(seg.Segment), false) {
+			return false
+		}
+	}
+	return true
+}
+
 // requestRuleApproval is FR-039's second new CheckGrantOrRequestApproval
 // call site: a D3 "ask" rule verdict fired under Auto mode (where the
 // upstream tool-policy ceiling is "allow" and would otherwise never
@@ -344,21 +348,7 @@ func (t *ExecTool) requestRuleApproval(
 	sessionID, agentID, toolCallID, command string,
 	verdict shellrule.CommandVerdict,
 ) (bool, string) {
-	allCovered := true
-	for _, seg := range verdict.Segments {
-		if seg.Action != shellrule.ActionAsk {
-			continue
-		}
-		if seg.ResolvedPath == "" {
-			allCovered = false
-			continue
-		}
-		args := segmentArgWords(seg.Segment)
-		if !t.approvalGrants.IsPrefixAllowed(sessionID, agentID, t.Name(), seg.ResolvedPath, args, false) {
-			allCovered = false
-		}
-	}
-	if allCovered {
+	if t.ruleAskCovered(sessionID, agentID, verdict) {
 		return true, ""
 	}
 	if ToolAutoDenyAsk(ctx) {
@@ -382,8 +372,7 @@ func (t *ExecTool) requestRuleApproval(
 	}
 	// The third return (recordGrant) is unused here: this branch never
 	// records a grant of its own regardless of what the human clicked (see
-	// the comment below) — the D7/D8 call sites below are the ones that
-	// consume it.
+	// the comment below).
 	approved, reason, _ := t.approvalRequester.RequestShellApproval(ctx, sessionID, agentID, t.Name(), toolCallID, ToolTurnID(ctx), args)
 	// willRecordGrant=false: an approved D3 ask-rule verdict records no
 	// grant from THIS call site. RecordPrefixGrant does have a live caller
@@ -394,36 +383,14 @@ func (t *ExecTool) requestRuleApproval(
 	// this is always "allow-once" from this call site's own point of view,
 	// even though a fresh D3 rule evaluation may separately match an
 	// EXISTING prefix grant (recorded via that other path) on a later call
-	// (requestRuleApproval's allCovered branch above, which never reaches
+	// (requestRuleApproval's ruleAskCovered branch above, which never reaches
 	// this line).
 	t.emitApprovalDecision(ctx, sessionID, agentID, command, "rule_ask", approved, reason, false)
 	return approved, reason
 }
 
-// accessLabel renders a fspolicy.PathGrantAccess* bitmask as an
-// operator/agent-readable word for an escalation's explanation text.
-func accessLabel(access uint64) string {
-	switch {
-	case access&fspolicy.PathGrantAccessWrite != 0 && access&fspolicy.PathGrantAccessRead != 0:
-		return "read+write"
-	case access&fspolicy.PathGrantAccessWrite != 0:
-		return "write"
-	default:
-		return "read"
-	}
-}
-
-// preflightDenialMessage explains a refused D7/D8 escalation.
-func preflightDenialMessage(kind, reason string) string {
-	return fmt.Sprintf(
-		"Command blocked: the ADR-092 Auto %s pre-flight escalation was not approved (%s). "+
-			"The command did not run — Auto never runs a command un-widened after a denied escalation.",
-		kind, reason)
-}
-
 // headlessShellDenyReason is finding #7's headless auto-deny reason for the
-// ADR-092 D3/D7/D8 approval-request call sites (requestRuleApproval,
-// requestPreflightApproval) — the counterpart, inside pkg/tools, of
+// ADR-092 approval-request call sites (requestRuleApproval, askDestructive) — the counterpart, inside pkg/tools, of
 // loop_run_turn_tools.go's own AutoDenyAsk short-circuit for the classic
 // ask-policy path. A scheduled/headless run has no operator to answer an
 // interactive dialog, so any decision that would otherwise need one is
@@ -454,34 +421,6 @@ func shellDenialResult(ctx context.Context, reason, message string) *ToolResult 
 		result.Err = ErrUnattendedAskRefused
 	}
 	return result
-}
-
-// requestPreflightApproval is FR-039's third new CheckGrantOrRequestApproval
-// call site: a D7 or D8 pre-flight verdict needs more than the sandbox's
-// current grant already covers.
-// hosts (D-13 fix, 2026-09-24 security review) is the D8 network preflight's
-// extracted host list (ExtractNetworkHosts) — carried onto the card as its
-// own "hosts" field, alongside note's human-readable sentence, so the SPA
-// can render it as a real list rather than parsing prose (founder decision
-// B, point 1: "puts them on the approval card: args note + field"). Always
-// nil for the D7 (filesystem) call sites — hosts is a network-only concept.
-func (t *ExecTool) requestPreflightApproval(ctx context.Context, sessionID, agentID, toolCallID, command, kind, note string, hosts []string) (approved bool, reason string, allowFor time.Duration) {
-	if ToolAutoDenyAsk(ctx) {
-		// Finding #7: see headlessShellDenyReason's doc comment.
-		return false, unattendedShellDenyReason(ctx), 0
-	}
-	if t.approvalRequester == nil {
-		return false, "no_approver_configured", 0
-	}
-	args := map[string]any{
-		"command":     command,
-		"adr092_kind": kind,
-		"note":        note,
-	}
-	if len(hosts) > 0 {
-		args["hosts"] = hosts
-	}
-	return t.approvalRequester.RequestShellApproval(ctx, sessionID, agentID, t.Name(), toolCallID, ToolTurnID(ctx), args)
 }
 
 // resolvePreflightPath resolves a D7 classifier candidate (raw command text,
@@ -515,116 +454,6 @@ func resolvePreflightPath(raw string) string {
 		return resolved
 	}
 	return clean
-}
-
-// enforceFSPreflight is ADR-092 D7's Auto-mode orchestration: classify the
-// command's {path, operation} references (FR-038), evaluate each against
-// the session's already-known grants plus WorkDir/AllowedRoots (FR-009),
-// and escalate exactly the references that need it — refusing outright for
-// anything landing in the secret set (FR-037), never running un-widened
-// after a denied escalation (FR-048).
-//
-// Returns the FULL grant set to render for this call (existing plus any
-// newly approved this call) so the caller can feed it to guardCommand and
-// the kernel policy without a second store read racing a concurrent grant
-// from another in-flight command in the same session.
-func (t *ExecTool) enforceFSPreflight(ctx context.Context, command, sessionID, agentID, toolCallID string) ([]fspolicy.PathGrant, *ToolResult) {
-	ops, ok := ClassifyPathOperations(command)
-	if !ok {
-		// FR-020's blind-spot posture, applied to D7: a command this
-		// classifier cannot parse (unbalanced quote, a $()/backtick
-		// substitution) must escalate, never silently proceed as though it
-		// touched nothing.
-		t.emitPreflightEscalation(ctx, sessionID, agentID, command, audit.ShellPreflightFilesystem,
-			"the command could not be parsed for filesystem references (FR-020 blind spot)",
-			"unknown — classifier could not extract path/operation references")
-		approved, reason, _ := t.requestPreflightApproval(ctx, sessionID, agentID, toolCallID, command,
-			"fs_preflight_blind", "the command could not be parsed for filesystem references", nil)
-		// willRecordGrant=false: a blind-spot approval is single-call only —
-		// no PathGrant is recorded (there is no resolved {path, access} to
-		// record one for), so the next call re-evaluates from scratch. This
-		// is independent of the human's actual "allow"/"allow_once" choice
-		// (the third requestPreflightApproval return, discarded above) —
-		// there is nothing to persist either way here.
-		t.emitApprovalDecision(ctx, sessionID, agentID, command, "fs_preflight_blind", approved, reason, false)
-		if !approved {
-			return nil, shellDenialResult(ctx, reason, preflightDenialMessage("filesystem", reason))
-		}
-		return t.approvalGrants.PathGrantsFor(sessionID, agentID), nil
-	}
-	if len(ops) == 0 {
-		return t.approvalGrants.PathGrantsFor(sessionID, agentID), nil
-	}
-
-	readConfined := ReadConfined(ctx)
-	existing := t.approvalGrants.PathGrantsFor(sessionID, agentID)
-	policy, ferr := ResolveTurnFSPolicy(ctx, t.workingDir, t.restrictToWorkspace, existing)
-	if ferr != nil {
-		return nil, ErrorResult(fmt.Sprintf("resolve turn filesystem policy: %v", ferr))
-	}
-
-	for _, op := range ops {
-		resolved := resolvePreflightPath(op.Path)
-		verdict := EvaluateFSPreflight(policy, resolved, op.Access, readConfined)
-		if verdict.Refused {
-			return nil, ErrorResult(fmt.Sprintf(
-				"Command blocked by safety guard (secret set, ADR-092 FR-037): %s — %s", resolved, verdict.PolicyRule))
-		}
-		if verdict.Contained {
-			continue
-		}
-		// Office preview spec §3.2: write access to a preview program folder is
-		// never offered, so neither "Allow" nor "Allow once" can reach it.
-		if op.Access&fspolicy.PathGrantAccessWrite != 0 {
-			folders := component.ProtectedFolders(config.OmnipusHomeDir())
-			if hit := component.FirstProtectedOverlap(folders, resolved); hit != nil {
-				return nil, ErrorResult(fmt.Sprintf(
-					"Command blocked by safety guard (preview program folder): %s — agents can never get write access to the %s program folder %s.",
-					resolved, hit.Name, hit.Path))
-			}
-		}
-		t.emitPreflightEscalation(ctx, sessionID, agentID, command, audit.ShellPreflightFilesystem,
-			verdict.PolicyRule, fmt.Sprintf("%s access to %s", accessLabel(op.Access), resolved))
-		approved, reason, allowFor := t.requestPreflightApproval(ctx, sessionID, agentID, toolCallID, command, "fs_preflight",
-			fmt.Sprintf("%s needs %s access the sandbox does not currently grant: %s", resolved, accessLabel(op.Access), verdict.PolicyRule), nil)
-		// willRecordGrant reflects the person's actual choice (review
-		// finding #5): "Approve once" (allowFor=0) widens the policy for
-		// THIS call only — the PathGrant below is still applied to the
-		// in-flight `policy` value (so later {path,op} pairs in the SAME
-		// command see it), but is never stored in approvalGrants, so the
-		// next command re-prompts. "Allow for …" (C-26) stores it for the
-		// agent until the chosen time ends, via RecordPathGrantFor, which
-		// itself emits the FR-032(c) shell.grant_recorded event.
-		t.emitApprovalDecision(ctx, sessionID, agentID, command, "fs_preflight", approved, reason, allowFor > 0)
-		if !approved {
-			return nil, shellDenialResult(ctx, reason, preflightDenialMessage("filesystem", reason))
-		}
-		grant := fspolicy.PathGrant{Path: resolved, Access: op.Access}
-		if allowFor > 0 {
-			t.approvalGrants.RecordPathGrantFor(agentID, grant, allowFor)
-		}
-		policy.PathGrants = append(policy.PathGrants, grant)
-	}
-	// Return policy.PathGrants (persisted existing + everything approved
-	// THIS call, allow-once included), not a fresh store read: an
-	// "allow once" grant is never written into approvalGrants, so
-	// re-querying the store here would silently drop it from the set the
-	// caller renders into guardCommand/the kernel policy for THIS spawn —
-	// the exact command that was just approved would then still get
-	// blocked by its own containment check.
-	return policy.PathGrants, nil
-}
-
-// networkEscalationNote is the D8/D-13 approval card's human-readable
-// sentence (founder decision B, point 1: "Allows network access to:
-// example.com"). A BLIND network need (no host extracted at all) says so
-// explicitly rather than implying a host that was never identified (point
-// 3: "If no host can be extracted... the card must say so").
-func networkEscalationNote(hosts []string) string {
-	if len(hosts) == 0 {
-		return "this command needs outbound network access the sandbox does not currently grant — no specific host could be identified from the command text, so approving widens network access generally (kernel ports only), not to any named host"
-	}
-	return "Allows network access to: " + strings.Join(hosts, ", ")
 }
 
 // onceEgressTokenPrefix marks a token minted by newOnceEgressToken so
@@ -678,28 +507,25 @@ func (t *ExecTool) grantEgressHosts(sessionID, agentID string, hosts []string, s
 	return token
 }
 
-// enforceNetworkPreflight is ADR-092 D8's Auto-mode orchestration: classify
-// whether the command needs outbound network (FR-043) and, if so, escalate
-// unless the session already holds the D8 network grant AND (D-13 fix) every
-// host the command names is already approved for this session (FR-044).
-// Returns whether the session's per-turn kernel policy should render
-// DefaultConnectPorts plus the egress proxy's port (true) or stay empty
-// (false) — the caller (turnKernelPolicy) passes this through turnNetwork to
-// sandbox.KernelPolicyForTurnWithNetwork — and the D-13
-// egress-proxy token (see grantEgressHosts) this call's child should present,
-// "" when there is none to present.
-//
-// Connected programs (FR-015): a segment whose visible program word belongs
-// to an eligible switched-on entry is a known-host need. The union of those
-// entries' sites is granted for this run without a prompt; only the other
-// segments are classified as today (deny rules ran before this, FR-015).
-func (t *ExecTool) enforceNetworkPreflight(ctx context.Context, command, sessionID, agentID, toolCallID string) (granted bool, egressToken string, result *ToolResult) {
+// networkForCall decides the internet access of one command under
+// Auto-approve; it asks nothing and stores nothing. A command that looks as if
+// it needs the internet (FR-043) gets it for this call: the usual ports, and
+// at the proxy the addresses it names. A running allowance and the sites of a
+// connected program (FR-015) apply as well. It returns whether the per-turn
+// kernel policy opens DefaultConnectPorts and the egress proxy's port
+// (turnNetwork), and the proxy token the child presents, "" for none.
+func (t *ExecTool) networkForCall(ctx context.Context, command, sessionID, agentID string) (granted bool, egressToken string) {
 	sites, residual := programSiteSplit(turnProgramsFrom(ctx), command)
-	granted, egressToken, result = t.networkPreflightFor(ctx, residual, command, sessionID, agentID, toolCallID)
-	if result != nil || len(sites) == 0 {
-		return granted, egressToken, result
+	need := t.evaluateNetworkNeed(residual, sessionID, agentID)
+	if need.verdict.NeedsEscalation() {
+		granted, egressToken = true, t.grantEgressHosts(sessionID, agentID, need.verdict.Hosts, false)
+	} else {
+		granted, egressToken = t.coveredNetwork(need, sessionID, agentID)
 	}
-	return true, t.grantProgramSites(egressToken, sites, sessionID, agentID), nil
+	if len(sites) == 0 {
+		return granted, egressToken
+	}
+	return true, t.grantProgramSites(egressToken, sites, sessionID, agentID)
 }
 
 // grantProgramSites adds the program sites to this run's egress token. A
@@ -725,9 +551,7 @@ func (t *ExecTool) grantProgramSites(token string, sites []string, sessionID, ag
 
 // networkNeed is the evaluate half of the D8 network pre-flight: the
 // verdict over the classified text and whether a running allowance existed
-// when it was read. networkPreflightFor and the P8 combined blind card
-// (enforceBlindPreflight) both decide from it, so the timed-grant code below
-// exists once.
+// when it was read.
 type networkNeed struct {
 	verdict  NetworkPreflightVerdict
 	hasGrant bool
@@ -752,56 +576,15 @@ func (t *ExecTool) coveredNetwork(need networkNeed, sessionID, agentID string) (
 	return widened, t.grantEgressHosts(sessionID, agentID, need.verdict.Hosts, true)
 }
 
-// grantApprovedNetwork is the grant half of an APPROVED network escalation.
-// "Approve once" (allowFor=0) widens THIS command's network posture without
-// storing an allowance (single-use proxy token); "Allow for …" (C-26) stores
-// the named addresses (or, none named, the usual ports to any address) for
-// the agent until the chosen time ends via RecordNetworkGrantFor — in memory
-// only, never written to the global config (D-13, founder decision B,
-// point 2), and never the no-expiry RecordNetworkGrantWithHosts.
-func (t *ExecTool) grantApprovedNetwork(sessionID, agentID string, hosts []string, allowFor time.Duration) (bool, string) {
-	recordGrant := allowFor > 0
-	if recordGrant {
-		t.approvalGrants.RecordNetworkGrantFor(agentID, hosts, allowFor)
-	}
-	return true, t.grantEgressHosts(sessionID, agentID, hosts, recordGrant)
-}
-
-// networkPreflightFor is the D8 orchestration over classify (the command, or
-// its segments that name no connected program); command is what the approval
-// and audit show.
-func (t *ExecTool) networkPreflightFor(ctx context.Context, classify, command, sessionID, agentID, toolCallID string) (granted bool, egressToken string, result *ToolResult) {
-	need := t.evaluateNetworkNeed(classify, sessionID, agentID)
-	verdict := need.verdict
-	if !verdict.NeedsEscalation() {
-		granted, egressToken = t.coveredNetwork(need, sessionID, agentID)
-		return granted, egressToken, nil
-	}
-	t.emitPreflightEscalation(ctx, sessionID, agentID, command, audit.ShellPreflightNetwork,
-		verdict.PolicyRule, networkEscalationNote(verdict.Hosts))
-	approved, reason, allowFor := t.requestPreflightApproval(ctx, sessionID, agentID, toolCallID, command, "network_preflight",
-		networkEscalationNote(verdict.Hosts), verdict.Hosts)
-	// willRecordGrant reflects the person's actual choice (review finding
-	// #5); RecordNetworkGrantFor itself emits exactly ONE FR-032(c)
-	// shell.grant_recorded event for this one approval (D-13).
-	t.emitApprovalDecision(ctx, sessionID, agentID, command, "network_preflight", approved, reason, allowFor > 0)
-	if !approved {
-		return false, "", shellDenialResult(ctx, reason, preflightDenialMessage("network", reason))
-	}
-	granted, egressToken = t.grantApprovedNetwork(sessionID, agentID, verdict.Hosts, allowFor)
-	return granted, egressToken, nil
-}
-
 // enforceShellPermissionMode is ADR-092's entry point, called once per
 // executeRun before guardCommand and turnKernelPolicy (shell.go): resolves
 // the effective mode (D1), evaluates the D3 rule engine unconditionally
-// (every mode — deny beats ask beats allow), and — Auto mode only, and only
-// once resolveShellMode has confirmed a kernel sandbox is actually
-// enforcing (FR-008) — runs the D7 filesystem and D8 network pre-flights.
+// (every mode — deny beats ask beats allow), and — Auto mode only — refuses
+// what is known to be refused (planAutoCommand), shows at most one card, and
+// gives the command its access for this one call.
 //
-// Returns (nil, non-nil ToolResult) on any hard refusal — the caller MUST
-// return that result immediately and never spawn the command (FR-048: a
-// denied escalation refuses outright, never runs un-widened).
+// Returns (nil, non-nil ToolResult) on any refusal — the caller MUST return
+// that result immediately and never spawn the command.
 func (t *ExecTool) enforceShellPermissionMode(ctx context.Context, command string) (*shellPermissionResult, *ToolResult) {
 	// FR-032(c)/FR-046: wire this call's audit logger into the shared grant
 	// store so RecordPathGrant/RecordNetworkGrant/RecordPrefixGrant/Record
@@ -850,16 +633,35 @@ func (t *ExecTool) enforceShellPermissionMode(ctx context.Context, command strin
 	// unwired/default ExecTool (which resolves the nil-ShellMode fallback
 	// to ShellModeAsk), breaking ordinary bash usage with zero rules
 	// configured. A genuinely blind segment is a DIFFERENT, unrelated
-	// concern (already handled by D7's own "blind spots route to ask"
-	// posture inside enforceFSPreflight, and by the classic ask-policy gate
-	// for real Ask-mode calls) — this branch exists only for an operator's
+	// concern (such a command gets no extra folder under Auto, and the
+	// classic ask-policy gate handles real Ask-mode calls) — this branch exists only for an operator's
 	// EXPLICIT {action: ask} rule.
 	//
 	// RuleAskSettled (§5.7): the agent loop's single upfront prompt already
 	// carried this rule's context and a human approved it, so asking again
 	// here would show a second dialog for the same call. A deny rule was
-	// refused above regardless, and D7/D8 below still run.
-	if mode != ShellModeGod && VerdictHasGenuineAskRuleMatch(verdict) && !RuleAskSettled(ctx) {
+	// refused above regardless, and the Auto checks still run.
+	ruleAsks := mode != ShellModeGod && VerdictHasGenuineAskRuleMatch(verdict) && !RuleAskSettled(ctx)
+
+	// Under Auto everything that is known to be refused is refused before any
+	// card is shown.
+	var plan autoPlan
+	if mode == ShellModeAuto {
+		var refused *ToolResult
+		if plan, refused = t.planAutoCommand(ctx, command); refused != nil {
+			return nil, refused
+		}
+	}
+	// A command whose every part an operator allow rule covers shows no card.
+	if plan.question != "" && !verdict.FullyAllowed() {
+		// One card per command: it also answers an operator ask rule.
+		ruleAsks = ruleAsks && !t.ruleAskCovered(sessionID, agentID, verdict)
+		if refused := t.askDestructive(ctx, command, plan.question, ruleAsks); refused != nil {
+			return nil, refused
+		}
+		ruleAsks = false
+	}
+	if ruleAsks {
 		approved, reason := t.requestRuleApproval(ctx, sessionID, agentID, toolCallID, command, verdict)
 		if !approved {
 			return nil, shellDenialResult(ctx, reason, fmt.Sprintf(
@@ -872,79 +674,8 @@ func (t *ExecTool) enforceShellPermissionMode(ctx context.Context, command strin
 		return result, nil
 	}
 
-	// Founder decision A (2026-09-24, "like Claude Code default"): with NO
-	// kernel sandbox enforcing, Auto must not auto-run an arbitrary command
-	// just because the tool-policy ceiling resolved to "allow". With a
-	// kernel sandbox enforcing, this whole block is skipped — behaviour is
-	// byte-for-byte unchanged (D7/D8 below run exactly as before).
-	//
-	// (a) A command entirely made of segments on the fixed read-only
-	// allowlist (commandIsNoSandboxReadOnly) bypasses BOTH this gate AND
-	// the D7/D8 pre-flights below outright: the allowlist's own membership
-	// criterion (a binary with no flag that writes a path on its command
-	// line — shell_path_guard.go's readOnlyShellCommands — plus git's
-	// network-free read subcommands) makes both pre-flights structurally
-	// inapplicable, so there is nothing left for them to check.
-	//
-	// (b) A command that defeats D7's tokenizer entirely (ClassifyPathOperations
-	// returns ok=false — an unbalanced quote, a `$()`/backtick substitution)
-	// is asked through THIS gate alone, once, rather than falling through to
-	// D7/D8 below: D7's and D8's own blind-spot postures (fs_preflight_blind,
-	// the network blind-need branch) both independently fail closed on the
-	// exact same underlying parse failure (both classifiers are built on
-	// tokenizeShellWords), so letting them run for real after this check
-	// would ask twice for one unparseable command — violating "ask exactly
-	// once" (founder decision A's invariant, proven by
-	// TestEnforceShellPermissionMode_NoKernelSandbox_BlindCommandEscalates).
-	// With a kernel sandbox enforcing this branch is never reached; D7/D8's
-	// own independent (here, doubled) blind-spot asks are unchanged.
-	//
-	// (c) Otherwise, unless the command is fully covered by an operator D3
-	// allow rule (verdict.FullyAllowed() — an allow rule does NOT bypass
-	// D7/D8, matching TestAllowRule_DoesNotSuppressFSPreflightUnderAuto's
-	// existing precedent) AND commandTriggersExistingPreflight reports that
-	// D7 or D8 will ALSO need to ask (or refuse) on their own, this new
-	// no_sandbox_ask gate is mutually exclusive with them (see that
-	// function's own doc comment for why) — it fires only for the gap they
-	// do not cover (a write via a relative path, or a command with no
-	// filesystem/network signature at all), so a qualifying command asks
-	// exactly once, never twice.
-	if !sandbox.TurnPolicyBaseInstalled() {
-		if commandIsNoSandboxReadOnlyFor(command, t.noSandboxSkillFolders(ctx)) {
-			return result, nil
-		}
-		if _, ok := ClassifyPathOperations(command); !ok {
-			approved, reason := t.requestNoSandboxApproval(ctx, sessionID, agentID, toolCallID, command)
-			if !approved {
-				return nil, shellDenialResult(ctx, reason, noSandboxDenialMessage(reason))
-			}
-			return result, nil
-		}
-		if !verdict.FullyAllowed() && !t.commandTriggersExistingPreflight(ctx, command, sessionID, agentID) {
-			approved, reason := t.requestNoSandboxApproval(ctx, sessionID, agentID, toolCallID, command)
-			if !approved {
-				return nil, shellDenialResult(ctx, reason, noSandboxDenialMessage(reason))
-			}
-		}
-	}
-
-	// P8 §5 (Q3=A): an unreadable command asks ONE card for both blind
-	// checks, as the last app-level gate.
-	if _, ok := ClassifyPathOperations(command); !ok {
-		return t.enforceBlindPreflight(ctx, command, result)
-	}
-	pathGrants, fsErr := t.enforceFSPreflight(ctx, command, sessionID, agentID, toolCallID)
-	if fsErr != nil {
-		return nil, fsErr
-	}
-	result.pathGrants = pathGrants
-
-	networkGranted, egressToken, netErr := t.enforceNetworkPreflight(ctx, command, sessionID, agentID, toolCallID)
-	if netErr != nil {
-		return nil, netErr
-	}
-	result.networkGranted = networkGranted
-	result.egressToken = egressToken
+	result.pathGrants = plan.pathGrants
+	result.networkGranted, result.egressToken = t.networkForCall(ctx, command, sessionID, agentID)
 	return result, nil
 }
 

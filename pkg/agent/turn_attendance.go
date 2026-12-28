@@ -5,6 +5,7 @@
 package agent
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -13,7 +14,16 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/plan"
 	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/elicify-ai/omnipus/pkg/task"
+	"github.com/elicify-ai/omnipus/pkg/tools"
 )
+
+// asTaskRun marks ctx for a run of a task that is about to start: nobody is
+// there, but its approvals wait for a person. A refusal that ctx brings along
+// from the turn that starts the run does not count for the run.
+// applyTurnAttendance decides both facts again from what is stored.
+func asTaskRun(ctx context.Context) context.Context {
+	return tools.WithScheduledRun(tools.WithAutoDenyAsk(ctx, false), true)
+}
 
 // attendanceMaxHops bounds the ParentSessionID walk (#1263 R1: the same
 // 16-hop, cycle-guarded walk the gateway's approval workspace derivation
@@ -29,9 +39,10 @@ const originUnresolved session.OriginKind = ""
 
 // turnAttendance is the #1263 classification of one turn's session chain.
 type turnAttendance struct {
-	// Unattended is true when nobody is on the other end of the chain: an
-	// Ask-policy call that Auto, an operator rule or a standing grant does
-	// not settle is refused at once, never raised as an approval.
+	// Unattended is true when nobody is on the other end of the chain: no
+	// question, no secure card and no handover reaches a person. An Ask-policy
+	// call that Auto, an operator rule or a standing grant does not settle is
+	// refused at once, unless RunSessionID names a run that can wait for it.
 	Unattended bool
 	// RootKind is the origin kind that decided the class (originUnresolved
 	// when the walk failed). Only meaningful when Unattended is true.
@@ -39,20 +50,23 @@ type turnAttendance struct {
 	// Cause explains an unresolved walk: the ancestor that failed and why
 	// (gate round 1, SF-05). Empty for every resolved class.
 	Cause string
-	// ApprovalSessionID is set only for an ATTENDED task root (#2181 B4):
-	// the session whose chat shows the approval — the run's own session
-	// when a person started the root (case (a)), or the person chat the
-	// task or plan was created from when an agent started it (case (b)).
-	// Empty for every other class: an ordinary chat asks in the calling
-	// turn's own session, exactly as before.
+	// RunSessionID is the chat of the task run at the root of the chain, set
+	// when the run and its task (and plan) can be read. Its approvals, and
+	// those of its helpers, wait there for a person, whoever started the run.
+	RunSessionID string
+	// ApprovalSessionID is set only for an ATTENDED task root (#2181 B4): the
+	// chat of the person who is there — the run's own session when a person
+	// started the root (case (a)), or the person chat the task or plan was
+	// created from when an agent started it (case (b)). Empty for every other
+	// class. It says who is there, not where a card is shown.
 	ApprovalSessionID string
 	// RootSessionID names the attended ordinary root (a chat a person
 	// reads) the walk ended at (#2181 B4, FR-020 carry-forward). Empty for
 	// every other class.
 	RootSessionID string
-	// RootFinished is set with ApprovalSessionID when the attended task
-	// root's task has already ended (#2181 B4, CA U3 13:58Z): a person's
-	// re-entry still asks there, a system re-entry is refused (case (c)).
+	// RootFinished is set when the task root has already ended (#2181
+	// B4): a person's re-entry still asks there, a system re-entry is
+	// refused (case (c)).
 	RootFinished bool
 	// RootStoppedByPerson is set with RootFinished when that task ended by
 	// a person's Stop (CancelReason stopped_by_user): the finished-task
@@ -75,8 +89,8 @@ func unattendedOrigin(kind session.OriginKind) bool {
 
 // classifySessionChain walks sessionID's chain upward and classifies it by
 // its root origin (#1263 R1). A helper (delegate origin) is a link, never a
-// root: the walk continues to its parent, so a helper of a chat asks and a
-// helper of a task does not (R3). The first non-delegate session decides —
+// root: the walk continues to its parent, so a helper has the class of the chat
+// or the run it works for (R3). The first non-delegate session decides —
 // which also makes a task run started as a child of its assignee's main
 // session (MAIN mode) a task root, not an interactive one (R5). A peer, room
 // or channel message is not a child of its sender: the receiver's own main
@@ -174,40 +188,47 @@ func (al *AgentLoop) classifySessionChain(sessionID string, declared session.Ori
 	return unresolved(sid, fmt.Sprintf("parent chain longer than %d hops", attendanceMaxHops), nil)
 }
 
-// applyTurnAttendance stamps the chain's class onto a turn's options before
-// the turn is built (#1263 R1, R5). It only ever tightens: an engine
-// dispatcher's AutoDenyAsk (schedule fire, queued drain, plan member, Judge)
-// is never cleared, and a persisted root origin makes every re-entry —
-// system wake, a person's message into a task session, revival after a
-// restart — unattended whatever the entry point stamped. It also picks the
-// refusal wording (R4): task and plan chains, and chains whose root could
-// not be read, get the task/plan reason; scheduled, heartbeat and Judge
-// (verifier) runs, and a dispatcher-stamped run with no persisted unattended
-// root, keep the headless scheduled wording.
+// applyTurnAttendance works out the two facts of a turn before it is built
+// (#1263 R1, R5), from what is stored about its chain:
+//
+//   - ScheduledRun: nobody is there. A task root a person started, or an agent
+//     started from a person's chat, is attended, whatever the entry point
+//     stamped (#2181 B4, "who started the root decides"). Every other task,
+//     plan, scheduled, heartbeat and Judge root is not, on every re-entry:
+//     system wake, a person's message into a task session, revival after a
+//     restart.
+//   - AutoDenyAsk: an approval is refused at once. That holds for every turn
+//     where nobody is there, except in the run of a task and its helpers:
+//     there it waits in the chat of the run. A finished run that is woken by
+//     the system, or by a helper whose own record refuses, has nothing left to
+//     wait for and refuses, and so does a run that cannot be read.
+//
+// It also picks the refusal wording (R4): task and plan chains, and chains
+// whose root could not be read, get the task/plan reason; scheduled, heartbeat
+// and Judge (verifier) runs, and a dispatcher-stamped run with no persisted
+// unattended root, keep the headless scheduled wording.
 func (al *AgentLoop) applyTurnAttendance(opts *processOptions) {
 	if opts == nil {
 		return
 	}
+	stampedRefusal := opts.AutoDenyAsk
 	att := al.classifySessionChain(attendanceSessionID(opts), opts.OriginKind)
-	if opts.systemWake && att.ApprovalSessionID != "" && att.RootFinished {
-		// #2181 B4 (CA U3 13:58Z, spec L27 rule (c)): a system wake into a
+	if att.RootFinished && (opts.systemWake || att.Unattended && stampedRefusal) {
+		// #2181 B4 (spec L27 rule (c)): a system wake into a
 		// finished task or plan root has nobody driving it — the person who
 		// started the root is not on this turn. Refused at once, no prompt.
+		opts.rootFinishedRefusal = att.ApprovalSessionID != ""
 		att = turnAttendance{Unattended: true, RootKind: session.OriginKindTask}
-		opts.rootFinishedRefusal = true
 	}
-	if att.Unattended {
-		opts.AutoDenyAsk = true
-	} else if att.ApprovalSessionID != "" {
-		// #2181 B4 (founder B4 answer A, 10 Dec 2026, superseding #1263 R5
-		// for person-started runs): a task root a person started, or an
-		// agent started from a person chat, is attended — "who started the
-		// root decides". The task executor's entry points still stamp every
-		// run unattended; the stored facts read here override that stamp
-		// for these roots only. Scheduled runs and agent starts with no
-		// person chat stay refused (classified Unattended above).
-		opts.AutoDenyAsk = false
+	switch {
+	case att.Unattended:
+		opts.ScheduledRun = true
+	case att.ApprovalSessionID != "":
+		opts.ScheduledRun = false
+	default:
+		opts.ScheduledRun = opts.ScheduledRun || stampedRefusal
 	}
+	opts.AutoDenyAsk = opts.ScheduledRun && att.RunSessionID == ""
 	if !opts.AutoDenyAsk {
 		return
 	}
@@ -270,19 +291,20 @@ func (al *AgentLoop) planOwningSession(sessionID string) (*plan.Plan, bool) {
 }
 
 // taskRootAttendance decides a task run's attendance from stored facts
-// (#2181 B4, spec §4 US-4 attendance table; Chief Architect spec check
-// 19:53Z 10 Dec 2026): never from a nil initiator alone.
+// (#2181 B4, spec §4 US-4 attendance table): never from a nil initiator alone.
 //
-//	T1 run kind scheduled                                    → (c) refuse
+//	T1 run kind scheduled                                    → (c) nobody is there
 //	T2 run kind manual, no agent initiator on the run record → (a) its own run chat
 //	T3 run kind manual, agent initiator, task has a person-chat
 //	   OriginSessionID                                        → (b) that chat
-//	T4 run kind manual, agent initiator, no person chat       → (c) refuse
+//	T4 run kind manual, agent initiator, no person chat       → (c) nobody is there
 //	P* a plan member: the plan's InitiatedBy decides (planMemberAttendance)
 //
+// In all of them the run's approvals wait in its own chat (RunSessionID).
 // Every fact that cannot be read refuses (#1263 R1: fail toward the visible
-// refusal). runSessionID is the task run's own session; rec its lifecycle
-// record (origin task).
+// refusal), and so does a session of a task that has no run record.
+// runSessionID is the task run's own session; rec its lifecycle record (origin
+// task).
 func (al *AgentLoop) taskRootAttendance(runSessionID, taskID string, rec *session.LifecycleRecord) turnAttendance {
 	refuse := turnAttendance{Unattended: true, RootKind: session.OriginKindTask}
 	store := GetTaskStore(al)
@@ -295,29 +317,49 @@ func (al *AgentLoop) taskRootAttendance(runSessionID, taskID string, rec *sessio
 	}
 	finished := task.IsTerminal(t.Status)
 	stoppedByPerson := finished && t.CancelReason == task.CancelReasonStoppedByUser
+	run, hasRun := taskRunForSession(store, taskID, runSessionID)
+	// unwatched is a run nobody is there for. The task can be in its next run
+	// already, so the run's own record also says that it has ended.
+	unwatched := refuse
+	if hasRun {
+		unwatched.RunSessionID = runSessionID
+		unwatched.RootFinished = finished || !run.IsOpen()
+	}
 	if t.PlanID != "" {
-		att := al.planMemberAttendance(runSessionID, t.PlanID)
-		att.RootFinished = att.ApprovalSessionID != "" && finished
-		att.RootStoppedByPerson = att.RootFinished && stoppedByPerson
+		att, planRead := al.planMemberAttendance(runSessionID, t.PlanID)
+		switch {
+		case att.ApprovalSessionID != "":
+			att.RunSessionID = runSessionID
+			att.RootFinished = finished
+			att.RootStoppedByPerson = stoppedByPerson
+		case planRead:
+			unwatched.RootKind = att.RootKind
+			return unwatched
+		}
 		return att
 	}
-	run, ok := taskRunForSession(store, taskID, runSessionID)
-	if !ok || run.Kind != task.RunKindManual {
-		return refuse
+	if !hasRun || run.Kind != task.RunKindManual {
+		return unwatched
+	}
+	attended := func(chat string) turnAttendance {
+		return turnAttendance{
+			ApprovalSessionID: chat, RunSessionID: runSessionID,
+			RootFinished: finished, RootStoppedByPerson: stoppedByPerson,
+		}
 	}
 	if rec.InitiatedBy == nil {
-		return turnAttendance{ApprovalSessionID: runSessionID, RootFinished: finished, RootStoppedByPerson: stoppedByPerson}
+		return attended(runSessionID)
 	}
 	if origin := strings.TrimSpace(t.OriginSessionID); origin != "" && al.isPersonChatSession(origin) {
-		return turnAttendance{ApprovalSessionID: origin, RootFinished: finished, RootStoppedByPerson: stoppedByPerson}
+		return attended(origin)
 	}
 	// T3 (spec L199, rule (b)): an agent's run_task from a person's chat
 	// turn — the initiating turn's session, or the person chat its helper
 	// chain hangs from — is the chat that started the run.
 	if origin := al.initiatorPersonChat(rec.InitiatedBy.SessionID); origin != "" {
-		return turnAttendance{ApprovalSessionID: origin, RootFinished: finished, RootStoppedByPerson: stoppedByPerson}
+		return attended(origin)
 	}
-	return refuse
+	return unwatched
 }
 
 // initiatorPersonChat names the person chat an agent's run_task was called
@@ -343,7 +385,7 @@ func (al *AgentLoop) initiatorPersonChat(sessionID string) string {
 		if err != nil {
 			fields["error"] = err.Error()
 		}
-		logger.InfoCF("agent", "run_task chat origin not found; the run is refused (no person chat proven)", fields)
+		logger.InfoCF("agent", "run_task chat origin not found; the run counts as one nobody watches (no person chat proven)", fields)
 		return ""
 	}
 	seen := make(map[string]struct{}, 4)
@@ -363,8 +405,7 @@ func (al *AgentLoop) initiatorPersonChat(sessionID string) string {
 		if err != nil || rec == nil || rec.Origin == nil {
 			// Fail closed: a missing or unreadable record proves no person
 			// chat (plan owner, plan supervision and Judge sessions have
-			// none), so the run is refused, never asked in a session nobody
-			// watches.
+			// none), so the run counts as one nobody watches.
 			if errors.Is(err, session.ErrLifecycleNotFound) {
 				return refused(sid, "session has no lifecycle record", nil)
 			}
@@ -390,33 +431,33 @@ func (al *AgentLoop) initiatorPersonChat(sessionID string) string {
 // (pkg/plan/plan.go, Plan.InitiatedBy) → (a) the member run's own chat. An
 // agent initiator → (b) when the plan's chat origin (Plan.OriginSessionID,
 // or a web-chat SourceChatID that is itself a session) names a person chat
-// session, else (c).
-func (al *AgentLoop) planMemberAttendance(runSessionID, planID string) turnAttendance {
+// session, else (c). planRead is false when the plan could not be read.
+func (al *AgentLoop) planMemberAttendance(runSessionID, planID string) (att turnAttendance, planRead bool) {
 	refuse := turnAttendance{Unattended: true, RootKind: session.OriginKindPlan}
 	store := al.GetPlanStore()
 	if store == nil {
-		return refuse
+		return refuse, false
 	}
 	p, err := store.Get(planID)
 	if err != nil || p == nil {
-		return refuse
+		return refuse, false
 	}
 	if p.InitiatedBy == nil {
-		return turnAttendance{ApprovalSessionID: runSessionID}
+		return turnAttendance{ApprovalSessionID: runSessionID}, true
 	}
 	// P2: the plan's stored origin session (set at creation, carried forward
 	// for a helper or task run). A web chat's SourceChatID is its connection
 	// id, never a session, so it alone could not name the chat (hands-on
 	// H-3b on c744c5451: every member was refused).
 	if origin := strings.TrimSpace(p.OriginSessionID); origin != "" && al.isPersonChatSession(origin) {
-		return turnAttendance{ApprovalSessionID: origin}
+		return turnAttendance{ApprovalSessionID: origin}, true
 	}
 	if p.SourceChannel == "webchat" {
 		if origin := strings.TrimSpace(p.SourceChatID); origin != "" && al.isPersonChatSession(origin) {
-			return turnAttendance{ApprovalSessionID: origin}
+			return turnAttendance{ApprovalSessionID: origin}, true
 		}
 	}
-	return refuse
+	return refuse, true
 }
 
 // taskRunForSession returns the run of taskID bound to sessionID: the open
@@ -473,20 +514,6 @@ func (al *AgentLoop) isPersonChatSession(sessionID string) bool {
 	return kind != session.OriginKindDelegate && !unattendedOrigin(kind)
 }
 
-// askApprovalSessionFor is the session an attended task root's approval is
-// raised in (#2181 B4): the run's own chat (a) or the person chat it came
-// from (b). Empty means the calling turn's own session, as before.
-func (al *AgentLoop) askApprovalSessionFor(ts *turnState) string {
-	if ts == nil {
-		return ""
-	}
-	att := al.classifySessionChain(attendanceSessionID(&ts.opts), ts.opts.OriginKind)
-	if att.Unattended {
-		return ""
-	}
-	return att.ApprovalSessionID
-}
-
 // chatOriginCarry is the person chat a helper's new task or plan records
 // (#2181 B4, FR-020, CA-B4-1): the session, and that session's own stable
 // reply address. All empty means "no person chat" (case (c)).
@@ -498,7 +525,7 @@ type chatOriginCarry struct {
 
 // chatOriginCarryFor resolves, for a HELPER turn (lifecycle origin
 // delegate), the person chat its new task or plan must name: the chat an
-// attended task root asks in (a)/(b), or the ordinary chat at the root of the
+// attended task root names (a)/(b), or the ordinary chat at the root of the
 // helper chain. An unattended root (scheduled, heartbeat, plan, agent start
 // with no person chat) yields an empty carry, so the record names no chat.
 // A task run's own turn carries the same answer for create_plan only (a

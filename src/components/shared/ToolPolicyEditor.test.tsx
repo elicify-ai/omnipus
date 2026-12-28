@@ -1484,13 +1484,13 @@ describe('ToolPolicyEditor — ADR-092 J14 "Under Auto" marker', () => {
     expect(within(row).getByTestId('auto-approve-marker-send_message')).toHaveTextContent('Auto: runs')
   })
 
-  it('shows "Auto: runs inside workspace" for a tool classified runs_if_args', async () => {
+  it('shows exactly "Auto: runs" for a file tool classified runs', async () => {
     const user = userEvent.setup()
-    const tool = makeTool({ name: 'write_file', category: 'file', auto_approve: 'runs_if_args' })
+    const tool = makeTool({ name: 'write_file', category: 'file', auto_approve: 'runs' })
     renderEditor([tool], { policies: { write_file: 'ask' } })
     await user.click(within(screen.getByTestId('category-grid')).getByRole('button', { name: /file/i }))
     const row = screen.getByTestId('tool-row-write_file')
-    expect(within(row).getByTestId('auto-approve-marker-write_file')).toHaveTextContent('Auto: runs inside workspace')
+    expect(within(row).getByTestId('auto-approve-marker-write_file')).toHaveTextContent(/^Auto: runs$/)
   })
 
   it('shows "Auto: asks" for a tool classified asks', async () => {

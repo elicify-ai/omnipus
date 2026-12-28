@@ -419,6 +419,7 @@ func DeriveKernelPolicy(authored fspolicy.FSPolicy, in TurnPolicyInput) SandboxP
 			continue
 		}
 		policy.FilesystemRules = append(policy.FilesystemRules, PathRule{Path: grantPath, Access: g.Access})
+		policy.CallPaths = append(policy.CallPaths, grantPath)
 	}
 
 	// DeniedPathPrefixes is NOT set here. It is turn-independent — a backup

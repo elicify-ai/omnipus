@@ -4031,11 +4031,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Agent'
         '400':
-          description: >
-            Bad request — missing or invalid field. Also refused, nothing
-            saved: a tool policy of allow for an always-ask tool —
-            "set_channel_outbound always asks for approval; it can be set to
-            ask or deny, not allow" (channels spec FR-037, T-10 rows 15-16).
+          description: Bad request — missing or invalid field.
           content:
             application/json:
               schema:
@@ -4053,11 +4049,10 @@ paths:
             Spec omnipus-system-agent K12, §6.2 (FR-022; landing 1, WU-2): a
             per-agent tool policy of `ask` for Omnipus is refused — "Omnipus
             takes no per-agent Ask; set Ask globally or use Deny". `deny` is
-            accepted. No writes occurred. To return Omnipus to an always-ask
-            tool such as set_channel_outbound, clear the per-agent entry:
-            inheritance restores always-ask only while the global policy is
-            not deny (with a global deny the tool stays off; channels spec
-            FR-037, T-10 rows 8-9).
+            accepted. No writes occurred. To give Omnipus back a tool such as
+            set_channel_outbound, clear the per-agent entry: Omnipus then
+            inherits the global policy, and the tool works again only while
+            that policy is not deny.
           content:
             application/json:
               schema:
@@ -4330,11 +4325,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/AgentToolsResponse'
         '400':
-          description: >
-            Bad request — missing or invalid field. Also refused, nothing
-            saved: a tool policy of allow for an always-ask tool —
-            "set_channel_outbound always asks for approval; it can be set to
-            ask or deny, not allow" (channels spec FR-037, T-10 rows 15-16).
+          description: Bad request — missing or invalid field.
           content:
             application/json:
               schema:
@@ -4352,11 +4343,10 @@ paths:
             Spec omnipus-system-agent K13, §6.2 (FR-022; landing 1, WU-2): a
             per-agent tool policy of `ask` for Omnipus is refused — "Omnipus
             takes no per-agent Ask; set Ask globally or use Deny". `deny` is
-            accepted. No writes occurred. To return Omnipus to an always-ask
-            tool such as set_channel_outbound, clear the per-agent entry:
-            inheritance restores always-ask only while the global policy is
-            not deny (with a global deny the tool stays off; channels spec
-            FR-037, T-10 rows 8-9).
+            accepted. No writes occurred. To give Omnipus back a tool such as
+            set_channel_outbound, clear the per-agent entry: Omnipus then
+            inherits the global policy, and the tool works again only while
+            that policy is not deny.
           content:
             application/json:
               schema:
@@ -4750,13 +4740,10 @@ paths:
         server accepts only an action listed in the card's offered_actions.
         Effects run in order: (1) trust approval, (2) timed allowance, (3)
         release of the waiting call; the response reports what was stored
-        (applied, expires_at). For an always-ask tool (today exactly
-        set_channel_outbound; channels spec FR-038) allow_for is refused with
-        400 (today's text) before the offered-actions rule and nothing is
-        recorded; no approval of such a tool is ever remembered. An
+        (applied, expires_at). An
         exact-action tool (environment_setup, request_mount, send_email,
-        browser_evaluate, set_config) never offers allow_for; answering
-        allow_for gets 409 and nothing is stored.
+        browser_evaluate, set_config, set_channel_outbound) never offers
+        allow_for; answering allow_for gets 409 and nothing is stored.
       tags:
       - Tools
       parameters:
@@ -4788,15 +4775,25 @@ paths:
             allow_for or approve_version_allow_for without duration or with
             another value → "Choose 1 hour, 3 hours or 1 day."; duration
             with any other action → "A time limit applies only to Allow
-            for."; allow_for for an always-ask tool →
-            "set_channel_outbound always asks for approval; it can be set
-            to ask or deny, not allow".
+            for."
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         '401':
           description: Missing or invalid bearer token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: >
+            The card asks whether a task may use a website login, and the
+            caller approved it without being a signed-in person (CLI token,
+            or development-bypass mode). The ErrorResponse `code` is
+            "person_session_required". Nothing is stored or typed, and the
+            card stays open. Only approving is refused: deny and cancel stay
+            open to every caller who may answer cards.
           content:
             application/json:
               schema:
@@ -4829,9 +4826,11 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         '500':
           description: >
-            The trust approval could not be stored (C-24 step 1): "Could not
+            The trust approval (C-24 step 1), or the approval of a website
+            login for a task, could not be stored: "Could not
             save the approval. Nothing was changed." The card stays open for
-            another answer until the approval times out.
+            another answer until the approval times out, if it has a time
+            limit.
           content:
             application/json:
               schema:
@@ -4891,8 +4890,8 @@ paths:
             named), a null member or value (naming the key), "`<key>` is not
             a known skill.", "`<key>` is listed twice.", "Use allow, ask or
             deny." (skill_trust), "`<tool>` has no permission of its own."
-            (ToolSearch, Skill), a locked level, allow for an always-ask
-            tool, and today's tool-key validation errors.
+            (ToolSearch, Skill), a locked level, and today's tool-key
+            validation errors.
           content:
             application/json:
               schema:

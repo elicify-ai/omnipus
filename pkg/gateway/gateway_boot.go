@@ -379,7 +379,10 @@ func setupAndStartServices(
 	//   3. classify the trigger scheduler's interrupted fires. startSchedulers
 	//      starts its engine later, with the decisions made here.
 	tools.HoldTaskGoalEndedUntilReplay()
-	agent.ReconcileInterruptedTasks(agent.GetTaskStore(stg.agentLoop))
+	// The lifecycle store of this process is created later (setupPlans); this
+	// one only reads which helpers the dead process's runs had.
+	agent.ReconcileInterruptedTasksAtBoot(stg.agentLoop,
+		session.NewLifecycleStore(filepath.Join(stg.homePath, "session_lifecycle")))
 	if err := stg.prepareTaskTrigger(); err != nil {
 		return nil, err
 	}
