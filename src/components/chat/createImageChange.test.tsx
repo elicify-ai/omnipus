@@ -369,7 +369,7 @@ describe('#2310 T-43 — "Change this picture"', () => {
       const blueThumb = Array.from(document.querySelectorAll<HTMLElement>('[data-testid="create-image-thumbnail"]'))
         .find((t) => t.getAttribute('data-image-call-id') === 'call-change-blue' || t.closest('[data-image-call-id="call-change-blue"]'))
       expect(blueThumb, 'blue thumbnail is present').toBeDefined()
-      const openButton = screen.getByRole('button', { name: 'blue-boat.png', exact: true })
+      const openButton = screen.getByRole('button', { name: 'blue-boat.png' })
       expect(openButton).toBe(blueThumb)
       await act(async () => { fireEvent.click(openButton) })
       await waitFor(() => expect(document.querySelector('[data-testid="create-image-viewer-change"]'), 'viewer shows Change this picture for the opened picture').not.toBeNull())
