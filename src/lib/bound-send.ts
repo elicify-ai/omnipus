@@ -360,7 +360,7 @@ function boundToSavedChat(sub: Submission): Submission {
  * Sends one frozen submission. The local check and, when nothing has to be
  * awaited, the whole pipeline run synchronously in the caller's step.
  */
-export function sendBound(submission: Submission): Promise<void> {
+export function sendBound(submission: Submission, drained = false): Promise<void> {
   const sub = boundToSavedChat(submission)
   // A new send to a chat ends any earlier asserted send's claim on a refusal.
   if (sub.target) forgetAssertedWorkspaceSend(sub.target)
@@ -373,6 +373,11 @@ export function sendBound(submission: Submission): Promise<void> {
   const chat = keyOfOrigin(sub.origin)
   const key = useDraftStore.getState().keyBySession[chat] ?? chat
   const previous = chains.get(key)
+  // While a file uploads and no answer runs, a new message goes behind the older ones in the queue.
+  if (previous && !drained && !useChatStore.getState().sessionsById[chat]?.isStreaming && hasWaitingMessage(chat)) {
+    queueSubmission(sub)
+    return Promise.resolve()
+  }
   const needsAwait = sub.files.some((file) => file.kind === 'local')
   if (!previous && !needsAwait) {
     runPipelineSync(sub)
@@ -418,6 +423,19 @@ function runPipelineSync(sub: Submission): void {
   deliver(sub, sub.target, [...sub.files])
 }
 
+function hasWaitingMessage(chat: string): boolean {
+  const { outboundQueue, pendingDrainQueue } = useChatStore.getState()
+  return [...outboundQueue, ...pendingDrainQueue].some((item) => typeof item !== 'string' && !!item.submission && keyOfOrigin(item.submission.origin) === chat)
+}
+
+/** Puts the message into the queue, or back into the box when the queue is full. */
+function queueSubmission(sub: Submission, firstSendOwner?: string): void {
+  const message = { id: sub.clientMessageId, content: sub.text, timestamp: new Date().toISOString(), submission: sub }
+  if (useChatStore.getState().enqueueOutboundMessage(sub.text, stampQueuedMessage(message, sub.target, firstSendOwner))) return
+  restoreSubmission(sub, null)
+  useConnectionStore.getState().setConnectionError('Queue full (5 messages max) — confirm delivery or start a new chat.')
+}
+
 /**
  * While the first message of a new chat is unconfirmed, a message with new
  * files waits in the queue like a plain one: creating a chat for its files
@@ -426,11 +444,7 @@ function runPipelineSync(sub: Submission): void {
 function heldForFirstSend(sub: Submission): boolean {
   const pending = getPendingFirstSend(useChatStore.getState())
   if (sub.target !== null || !pending || pending.payload.origin?.new_chat_key !== sub.origin.new_chat_key) return false
-  const message = { id: sub.clientMessageId, content: sub.text, timestamp: new Date().toISOString(), submission: sub }
-  if (!useChatStore.getState().enqueueOutboundMessage(sub.text, stampQueuedMessage(message, null, pending.clientMessageId))) {
-    restoreSubmission(sub, null)
-    useConnectionStore.getState().setConnectionError('Queue full (5 messages max) — confirm delivery or start a new chat.')
-  }
+  queueSubmission(sub, pending.clientMessageId)
   return true
 }
 
@@ -547,7 +561,7 @@ export function submissionForMessage(clientMessageId: string): Submission | unde
 
 /** A queued submission drains through the same pipeline (4.6.1 queue drain). */
 export function drainSubmission(sub: Submission): void {
-  void sendBound(sub)
+  void sendBound(sub, true)
 }
 
 /** Whether a queued submission belongs to the chat that is open now. */
