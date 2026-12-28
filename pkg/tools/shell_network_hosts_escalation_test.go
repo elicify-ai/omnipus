@@ -79,9 +79,8 @@ func TestEnforceShellPermissionMode_D13_ApprovedHostReachesRealProxy(t *testing.
 	assert.Equal(t, "upstream-ok", string(body), "the approved host must actually be reachable through the proxy (status %d)", resp.StatusCode)
 }
 
-// TestEnforceShellPermissionMode_D13_FirstDifferentAndRepeatedHostsDoNotAskOrPersist
-// checks that ordinary network calls neither ask nor remember the host.
-func TestEnforceShellPermissionMode_D13_FirstDifferentAndRepeatedHostsDoNotAskOrPersist(t *testing.T) {
+// First, different and repeated hosts all pass the Auto decision without a card.
+func TestEnforceShellPermissionMode_D13_FirstDifferentAndRepeatedHostsDoNotAsk(t *testing.T) {
 	tool, ctx, requester, _ := permTestFixture(t, ShellModeAuto, true)
 
 	_, result1 := tool.enforceShellPermissionMode(ctx, "curl https://example.com")
