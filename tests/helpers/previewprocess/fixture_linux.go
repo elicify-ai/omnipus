@@ -147,9 +147,8 @@ func serve(dir, port, body string, listening chan<- struct{}) error {
 	return srv.Serve(ln)
 }
 
-// exitLeavingHolder starts a child that keeps the parent output open, then
-// exits at once with status 3. The child waits for the finish gate so cleanup
-// ends it.
+// exitLeavingHolder starts a child in the same process group that keeps the
+// output open. The parent exits with status 3 after the test releases it.
 func exitLeavingHolder(dir, port, output string) error {
 	exe, err := os.Executable()
 	if err != nil {
@@ -161,15 +160,12 @@ func exitLeavingHolder(dir, port, output string) error {
 		return err
 	}
 	if err := writeNumber(filepath.Join(dir, "child.spawn"), child.Process.Pid); err != nil {
-		_ = child.Process.Kill()
+		killErr := child.Process.Kill()
+		return errors.Join(err, killErr, child.Wait())
+	}
+	if err := waitGate(dir, "exit"); err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), SetupLimit)
-	defer cancel()
-	_ = Until(ctx, func() bool {
-		_, err := os.Stat(filepath.Join(dir, "child.pid"))
-		return err == nil
-	})
 	os.Exit(3)
 	return nil
 }

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"golang.org/x/sys/unix"
 
 	"github.com/elicify-ai/omnipus/tests/helpers/previewprocess"
 )
@@ -80,7 +81,16 @@ func TestPreviewStartup_DiscardedOutputWithHolderReportsEndPromptly(t *testing.T
 
 	const holderOutput = "holder keeps the output open"
 	p := startPreviewStartupCall(t, work, agentHome, "holder-exit", "exit-holder", "", holderOutput)
+	parent := p.fixture.Ready("parent")
+	holder := p.fixture.Ready("child")
+	pgid, err := unix.Getpgid(holder.PID)
+	require.NoError(t, err, "read output holder's process group")
+	require.Equal(t, parent.PID, pgid, "the output holder must inherit the preview group")
+	require.False(t, holder.Exited(), "the holder must be live before the parent exits")
+	p.fixture.Release("exit")
+
 	result := p.await(t, 3*time.Second)
+	require.True(t, holder.Exited(), "the output holder must be gone when startup failure is reported")
 	require.True(t, result.IsError, "the command ended before binding")
 	require.Contains(t, result.ForLLM,
 		fmt.Sprintf("the dev server command ended before port %d answered (exit code 3).", p.port),
@@ -89,6 +99,4 @@ func TestPreviewStartup_DiscardedOutputWithHolderReportsEndPromptly(t *testing.T
 	require.NotContains(t, result.ForLLM, "did not answer within")
 	require.NotContains(t, result.ForLLM, "still running")
 	require.NoError(t, previewprocess.BindError(p.port), "port must be free after the command ended")
-	holder := p.fixture.Ready("child")
-	require.False(t, holder.Exited(), "the child left behind must still hold its output after the report")
 }
