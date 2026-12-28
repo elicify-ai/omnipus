@@ -34,7 +34,8 @@ const move = async (reader: Reader, top: number) => {
   expect(reader.region.scrollTop, 'fixture: the browser reached the intended position before notifying').toBe(top)
   await reader.notifyScroll()
 }
-const wheel = (target: HTMLElement, deltaY = wheelNotch, deltaX = 0) => input(() => { fireEvent.wheel(target, { deltaX, deltaY, buttons: 0 }) })
+const wheel = (target: HTMLElement, deltaY = wheelNotch, deltaX = 0, { buttons = 0 } = {}) =>
+  input(() => { fireEvent.wheel(target, { deltaX, deltaY, buttons }) })
 const key = (target: HTMLElement, name: string, repeat = false) => input(() => { fireEvent.keyDown(target, { key: name, repeat }) })
 
 function stillReading(reader: Reader, reason: string, older = 0) {
@@ -133,6 +134,54 @@ it('follows after a downward release even when the final scroll notification is 
   await expectFollow(reader, 'the release and its delayed scroll notification together start exactly one latest read')
 })
 
+it('follows when the chat reaches the end only after a downward thumb release', async () => {
+  const reader = await open()
+  const start = reader.end - nearEndGap
+  await move(reader, start)
+  await pointer(reader, 'pointerdown')
+  const before = reader.events().scroll
+  await pointer(reader, 'pointerup', lowerY)
+  expect(reader.region.scrollTop, 'fixture: the released list is still above the end').toBe(start)
+  expect(reader.events().scroll, 'fixture: no final scroll notification has been delivered at release').toBe(before)
+  stillReading(reader, 'releasing downward above the end does not yet start a latest read')
+  await move(reader, reader.end)
+  expect(reader.events().scroll, 'fixture: the late move delivered exactly one notification').toBe(before + 1)
+  await expectFollow(reader, 'the late arrival at the end after downward release starts exactly one latest read')
+})
+
+for (const atEnd of [true, false]) {
+  it(atEnd ? 'does not follow a downward wheel turn at the end while the thumb is held' :
+    'does not follow when a held thumb reaches the end after a downward wheel turn', async () => {
+    const reader = await open()
+    if (atEnd) await readingAtEnd(reader)
+    else await move(reader, reader.end - nearEndGap)
+    await pointer(reader, 'pointerdown')
+    try {
+      const before = reader.events()
+      await wheel(reader.region, wheelNotch, 0, { buttons: 1 }) // A pressed-button wheel cannot end the hold itself.
+      expect(reader.events(), 'fixture: the wheel arrived with no outer scroll notification')
+        .toStrictEqual({ wheel: before.wheel + 1, scroll: before.scroll })
+      stillReading(reader, 'a downward wheel turn alone cannot start a latest read while the thumb is held')
+      if (!atEnd) {
+        await move(reader, reader.end)
+        stillReading(reader, 'armed downward input cannot start a latest read when the still-held thumb reaches the end')
+      }
+    } finally { await pointer(reader, 'pointerup', pressY - 3) }
+  })
+}
+
+it('discards the earlier downward wheel turn when the thumb is pressed and then cancelled', async () => {
+  const reader = await open()
+  await move(reader, reader.end - nearEndGap)
+  await wheel(reader.region)
+  stillReading(reader, 'a downward wheel turn above the end does not read before movement')
+  await pointer(reader, 'pointerdown')
+  await pointer(reader, 'pointercancel')
+  stillReading(reader, 'press and cancellation start no latest read')
+  await move(reader, reader.end)
+  stillReading(reader, 'arrival after cancellation cannot use the earlier wheel turn to start a latest read')
+})
+
 const downwardInputs = [
   { name: 'a downward wheel turn', first: 'the first downward wheel turn', send: (el: HTMLElement) => wheel(el) },
   { name: 'the End key', first: 'the first End key press', send: (el: HTMLElement, repeat = false) => key(el, 'End', repeat) },
@@ -146,6 +195,18 @@ for (const { name, send } of downwardInputs) {
     await send(reader.region)
     expect(reader.events().scroll, 'fixture: the list could not scroll any further').toBe(before)
     await expectFollow(reader, `${name} at the end starts exactly one latest read without scrolling`)
+  })
+
+  it(`does not follow after ${name} at the loaded end of a chat opened in history`, async () => {
+    // The fixture enters reading before mounting the viewport, with no transition out of follow mode.
+    const reader = await startReaderJump({ atEnd: true, following: false })
+    reader.region.focus()
+    stillReading(reader, 'fixture: the viewport initially renders in history')
+    expect(reader.region.scrollTop, 'fixture: the saved reading position is already at the loaded end').toBe(reader.end)
+    const before = reader.events().scroll
+    await send(reader.region)
+    expect(reader.events().scroll, 'fixture: this input sent no scroll notification').toBe(before)
+    stillReading(reader, `${name} cannot resume following when the viewport has never followed`)
   })
 }
 
@@ -238,6 +299,43 @@ for (const { name, send, followAfter } of staleHoldSignals) {
       await wheel(reader.region)
       await expectFollow(reader, 'a later intentional downward wheel turn is no longer blocked by the old hold')
     }
+  })
+}
+
+for (const { name, endHold } of [
+  { name: 'pointer cancellation', endHold: (reader: Reader) => pointer(reader, 'pointercancel') },
+  { name: 'window blur', endHold: () => input(() => { fireEvent.blur(window) }) },
+]) {
+  it(`follows a downward wheel with the mouse button pressed after ${name}`, async () => {
+    const reader = await open()
+    await readingAtEnd(reader)
+    await pointer(reader, 'pointerdown')
+    const before = reader.events()
+    await endHold(reader)
+    stillReading(reader, `${name} itself starts no latest read`)
+    // Do not let an unpressed wheel recover the hold and hide a broken ending signal.
+    await wheel(reader.region, wheelNotch, 0, { buttons: 1 })
+    expect(reader.events(), 'fixture: one wheel turn arrived without a scroll notification')
+      .toStrictEqual({ wheel: before.wheel + 1, scroll: before.scroll })
+    await expectFollow(reader, `${name} ended the hold before the still-pressed wheel arrived`)
+  })
+}
+
+for (const { name, offset, follows } of [
+  { name: 'follows an upward finger swipe at the end without a scroll notification', offset: -rowHeight / 2, follows: true },
+  { name: 'keeps reading after a downward finger swipe at the end', offset: rowHeight / 2, follows: false },
+]) {
+  it(name, async () => {
+    const reader = await open()
+    await readingAtEnd(reader)
+    const before = reader.events()
+    await input(() => { fireEvent.touchStart(reader.region, { touches: [{ clientY: pressY }] }) })
+    stillReading(reader, 'touching the viewport without a swipe does not start a latest read')
+    await input(() => { fireEvent.touchMove(reader.region, { touches: [{ clientY: pressY + offset }] }) })
+    expect(reader.events(), 'fixture: the touch swipe sent neither a wheel nor a scroll notification').toStrictEqual(before)
+    expect(reader.region.scrollTop, 'fixture: the viewport cannot move below the chat end').toBe(reader.end)
+    if (follows) await expectFollow(reader, 'one upward finger swipe at the end starts exactly one latest read')
+    else stillReading(reader, 'a downward finger swipe is not input to follow the latest messages')
   })
 }
 
