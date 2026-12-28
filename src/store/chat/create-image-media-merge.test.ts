@@ -41,6 +41,7 @@ import {
 
 const BOOT = 'ci-merge-boot'
 const WS = 'ws-1'
+const PAGE_LIMIT = 20 // SessionHistoryPageInfo: minimum effective page limit.
 const SESSION_STATE: SessionStateFrame = {
   type: 'session_state', session_id: SID, user_id: 'history-reader',
   pending_approvals: [], emitted_at: STAMP, history_state: { status: 'available' },
@@ -176,8 +177,11 @@ function expectedImage(picture: Picture) {
   }
 }
 
-function expectPicturesOnce(rows: ChatMessage[], expected: Picture[]): void {
-  const calls = rows.flatMap(row => (row.tool_calls ?? []).filter(call => call.tool === 'create_image'))
+function expectPicturesOnce(rows: ChatMessage[], expected: Picture[], phase: 'live' | 'baked' = 'baked'): void {
+  const current = bucket()
+  const calls = phase === 'live'
+    ? current.toolCallOrder.map(id => current.toolCalls[id]).filter(call => call?.tool === 'create_image')
+    : rows.flatMap(row => (row.tool_calls ?? []).filter(call => call.tool === 'create_image'))
   expect(calls.map(call => call.id).sort(), 'each create_image call appears exactly once').toEqual(
     expected.map(picture => picture.callId).sort(),
   )
@@ -195,7 +199,6 @@ function expectPicturesOnce(rows: ChatMessage[], expected: Picture[]): void {
     expect(media.filter(item => item.url === mediaUrl(picture.callId)), `link for ${picture.callId} appears once`).toHaveLength(1)
   }
 
-  const current = bucket()
   const projection = projectCreatedImages(rows, current.toolCalls, current.toolCallOwnerMessageId)
   const slots = rows.flatMap(row => [...(projection.byMessage.get(row.id)?.values() ?? [])])
   expect(slots.map(slot => slot.call.id).sort(), 'each call joins one created-image slot').toEqual(
@@ -208,21 +211,21 @@ function expectPicturesOnce(rows: ChatMessage[], expected: Picture[]): void {
   }
 }
 
-function latestPage(sources: WireMessage[], limit: number, earlier = false) {
+function latestPage(sources: WireMessage[], earlier = false) {
   const rows = rowsOf(sources)
   const selected = page(sources, {
     sessionId: SID, earlier, rows,
-    info: { limit, min_rows: 1 },
+    info: { limit: PAGE_LIMIT, min_rows: 1 },
   })
   expectValidPage(selected, sources.map(source => originOf(source).position), rows)
   return selected
 }
 
-function olderPage(sources: WireMessage[], limit: number) {
+function olderPage(sources: WireMessage[]) {
   const rows = rowsOf(sources)
   const selected = page(sources, {
     sessionId: SID, later: true, rows,
-    info: { mode: 'older', limit, min_rows: 1 },
+    info: { mode: 'older', limit: PAGE_LIMIT, min_rows: 1 },
   })
   expectValidPage(selected, sources.map(source => originOf(source).position), rows)
   return selected
@@ -258,10 +261,9 @@ function installFetch(options: { latest: unknown; older?: unknown; full?: Record
 
 function openSnapshot(sources: WireMessage[], options: { earlier?: boolean } = {}): void {
   const rows = rowsOf(sources)
-  const limit = Math.max(1, rows)
   const selected = page(sources, {
     sessionId: SID, earlier: options.earlier ?? false, rows,
-    info: { limit, min_rows: 1 },
+    info: { limit: PAGE_LIMIT, min_rows: 1 },
   })
   expectValidPage(selected, sources.map(source => originOf(source).position), rows)
   const done: DoneFrame = { type: 'done', session_id: SID, stats: { frames_emitted: 0 } }
@@ -344,9 +346,9 @@ describe('#2310 T-41 created pictures through catch-up, reopen and page merge', 
     const picture = pictureSource(12, 'entry-reopen', 'call-reopen', {
       turnId: 'turn-reopen', filename: 'reopen.png', path: 'images/reopen.png',
     })
-    const selected = latestPage([picture.source], 20)
+    const selected = latestPage([picture.source])
     const { mock } = installFetch({ latest: selected })
-    await useChatStore.getState().loadLatestHistory(SID, { limit: 20, min_rows: 1 })
+    await useChatStore.getState().loadLatestHistory(SID, { limit: PAGE_LIMIT, min_rows: 1 })
     expect(mock, 'instrument: one real REST history read').toHaveBeenCalledTimes(1)
     expect(bucket().history.historyLoaded).toBe(true)
     expectPicturesOnce(allRows(), [picture])
@@ -356,9 +358,9 @@ describe('#2310 T-41 created pictures through catch-up, reopen and page merge', 
     const picture = pictureSource(13, 'entry-replay-overlap', 'call-replay-overlap', {
       turnId: 'turn-replay-overlap', filename: 'overlap.png', path: 'images/overlap.png',
     })
-    const selected = latestPage([picture.source], 20)
+    const selected = latestPage([picture.source])
     installFetch({ latest: selected })
-    await useChatStore.getState().loadLatestHistory(SID, { limit: 20, min_rows: 1 })
+    await useChatStore.getState().loadLatestHistory(SID, { limit: PAGE_LIMIT, min_rows: 1 })
     expectPicturesOnce(allRows(), [picture])
 
     // Reconnect replay carries the same saved source again, with the history
@@ -378,11 +380,14 @@ describe('#2310 T-41 created pictures through catch-up, reopen and page merge', 
     const livePath = 'images/live.png'
     const liveFilename = 'live.png'
     const livePicture: Picture = { callId: liveCallId, path: livePath, filename: liveFilename }
-    const latest = latestPage([paddingUser(10, 'latest-pad'), replayPicture.source], 2, true)
-    const older = olderPage([oldPicture.source], 1)
+    // A row_target page needs 20 actual rows before it can advertise earlier history.
+    const padding = Array.from({ length: PAGE_LIMIT - 2 }, (_, index) => paddingUser(12 + index, `later-pad-${index}`))
+    const latestSources = [paddingUser(10, 'latest-pad'), replayPicture.source, ...padding]
+    const latest = latestPage(latestSources, true)
+    const older = olderPage([oldPicture.source])
     const { mock, requests } = installFetch({ latest, older })
 
-    openSnapshot([paddingUser(10, 'latest-pad'), replayPicture.source], { earlier: true })
+    openSnapshot(latestSources, { earlier: true })
     useChatStore.getState().enterHistoryReading(SID)
     expect(bucket().history.viewMode, 'instrument: reader is in the historical view').toBe('historical')
 
@@ -405,7 +410,7 @@ describe('#2310 T-41 created pictures through catch-up, reopen and page merge', 
     const liveDone: DoneFrame = { type: 'done', session_id: SID, turn_id: 'turn-live' }
     deliver(liveToken, liveStart, liveResult, liveMedia, liveDone)
 
-    await useChatStore.getState().loadOlderHistory(SID, { limit: 1, min_rows: 1 })
+    await useChatStore.getState().loadOlderHistory(SID, { limit: PAGE_LIMIT, min_rows: 1 })
     expect(mock, 'instrument: latest snapshot plus one older REST page read').toHaveBeenCalledTimes(1)
     expect(requests, 'instrument: older page asked from the held older edge').toHaveLength(1)
     expect(requests[0]).toContain('before=')
@@ -413,7 +418,7 @@ describe('#2310 T-41 created pictures through catch-up, reopen and page merge', 
 
     expectPicturesOnce(allRows(), [oldPicture, replayPicture, livePicture])
     expect(bucket().messageOrder, 'older page stands before the latest page rows in their original order').toEqual([
-      'entry-old', 'latest-pad', 'entry-replay',
+      'entry-old', 'latest-pad', 'entry-replay', ...padding.map(row => row.id),
     ])
     expect(bucket().historyLiveOrder, 'only the live picture is kept in the hidden live tail').toEqual(['live-bubble'])
     const liveRow = bucket().messagesById['live-bubble']
@@ -425,14 +430,14 @@ describe('#2310 T-41 created pictures through catch-up, reopen and page merge', 
     const picture = pictureSource(14, 'entry-full', 'call-full', {
       turnId: 'turn-full', filename: 'full.png', path: 'images/full.png',
     })
-    const selected = latestPage([picture.source], 20)
+    const selected = latestPage([picture.source])
     const { tool_calls: calls, ...rest } = picture.source
     const fullEntry = {
       ...rest,
       tool_calls: calls?.map(({ media: _media, ...call }) => call),
     }
     installFetch({ latest: selected, full: { [pos(14)]: fullEntry } })
-    await useChatStore.getState().loadLatestHistory(SID, { limit: 20, min_rows: 1 })
+    await useChatStore.getState().loadLatestHistory(SID, { limit: PAGE_LIMIT, min_rows: 1 })
     const pageRow = bucket().messagesById['entry-full']
     expect(pageRow?.media, 'instrument: the page carried the picture media').toEqual([expectedImage(picture)])
     const before = structuredClone(pageRow)
@@ -449,7 +454,9 @@ describe('#2310 T-41 created pictures through catch-up, reopen and page merge', 
     expectPicturesOnce([merged], [picture])
     expect(bucket().messagesById['entry-full'], 'the full-entry read leaves the stored row unchanged').toEqual(before)
   })
+})
 
+describe('#2310 T-41 created pictures and steering', () => {
   it('a message typed before the picture keeps the picture on an assistant bubble once', () => {
     const sent = captureSocketSends()
     const callId = 'call-typed'
@@ -537,7 +544,10 @@ describe('#2310 T-41 created pictures through catch-up, reopen and page merge', 
         type: 'media', session_id: SID, parts: [imagePart(callId, filename, path)], tool_call_id: callId,
       },
     )
-    expectPicturesOnce(allRows(), [picture])
+    // Before steering, the still-open reply owns the call via the live map.
+    expect(bucket().toolCallOwnerMessageId?.[callId]).toBe(assistantId)
+    expect(bucket().messagesById[assistantId].media).toEqual([expectedImage(picture)])
+    expectPicturesOnce(allRows(), [picture], 'live')
 
     const text = 'also make it blue'
     useChatStore.getState().sendMessage(text)
@@ -555,7 +565,9 @@ describe('#2310 T-41 created pictures through catch-up, reopen and page merge', 
     deliver({ type: 'done', session_id: SID, turn_id: turnId } satisfies DoneFrame)
     expectPicturesOnce(allRows(), [picture])
   })
+})
 
+describe('#2310 T-41 created-picture identity across saved rows', () => {
   it('reopening after a separate send_file of the same file with another reference keeps one created picture', async () => {
     const callId = 'call-shared-created'
     const sentCallId = 'call-shared-sent'
@@ -653,9 +665,9 @@ describe('#2310 T-41 created pictures through catch-up, reopen and page merge', 
       ],
     })
     expect(savedSource.tool_calls?.[1]?.media, 'instrument: the saved send_file call has no duplicate media').toBeUndefined()
-    const selected = latestPage([savedSource], 20)
+    const selected = latestPage([savedSource])
     const { mock } = installFetch({ latest: selected })
-    await useChatStore.getState().loadLatestHistory(SID, { limit: 20, min_rows: 1 })
+    await useChatStore.getState().loadLatestHistory(SID, { limit: PAGE_LIMIT, min_rows: 1 })
     expect(mock, 'instrument: one real REST history read after reopening').toHaveBeenCalledTimes(1)
 
     const reopenedRows = allRows()
@@ -685,13 +697,14 @@ describe('#2310 T-41 created pictures through catch-up, reopen and page merge', 
     const nextPicture = pictureSource(24, 'entry-border-next', 'call-border-next', {
       turnId: 'turn-border-next', filename: 'next.png', path: 'images/next.png',
     })
-    const latest = latestPage([newerPicture.source, nextPicture.source], 2, true)
-    const older = olderPage([olderPicture.source], 1)
+    const padding = Array.from({ length: PAGE_LIMIT - 2 }, (_, index) => paddingUser(25 + index, `border-pad-${index}`))
+    const latest = latestPage([newerPicture.source, nextPicture.source, ...padding], true)
+    const older = olderPage([olderPicture.source])
     installFetch({ latest, older })
 
-    await useChatStore.getState().loadLatestHistory(SID, { limit: 2, min_rows: 1 })
+    await useChatStore.getState().loadLatestHistory(SID, { limit: PAGE_LIMIT, min_rows: 1 })
     expect(bucket().history.hasEarlier, 'instrument: latest page offers the earlier page').toBe(true)
-    await useChatStore.getState().loadOlderHistory(SID, { limit: 1, min_rows: 1 })
+    await useChatStore.getState().loadOlderHistory(SID, { limit: PAGE_LIMIT, min_rows: 1 })
     expect(bucket().history.requests.older.status, 'instrument: older page committed').toBe('idle')
 
     expectPicturesOnce(allRows(), [olderPicture, newerPicture, nextPicture])

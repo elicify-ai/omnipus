@@ -69,9 +69,11 @@ vi.mock('@/lib/memory-observer', () => ({
 
 vi.mock('@tanstack/react-router', async (importOriginal) => {
   const original = await importOriginal<typeof import('@tanstack/react-router')>()
+  const { createImageRouterFixture } = await import('../../../tests/fixtures/create-image-router')
+  const router = createImageRouterFixture(original.createHashHistory, vi.fn())
   return {
     ...original,
-    useRouter: () => ({ navigate: vi.fn() }),
+    useRouter: () => router,
     useSearch: () => ({}),
     Link: ({ to, params, search, children, ...rest }: {
       to?: unknown
@@ -651,12 +653,19 @@ function onlyOutcomeLine(message = 'exactly one picture outcome line'): HTMLElem
   return line
 }
 
-function expectPlainRefusal(text: string): void {
+function expectPlainRefusal(text: string, live: boolean): void {
   const line = onlyOutcomeLine('exactly one outcome line for the refused call')
   const sentence = within(line).getByText(text, { exact: true })
-  expect(sentence, 'the saved refusal sentence is shown').toBeVisible()
+  expect(sentence, 'the refusal sentence is shown').toBeVisible()
   expect(sentence.textContent, 'the visible line holds exactly the refusal sentence').toBe(text)
-  expect(screen.getAllByText(text, { exact: true }), 'the refusal sentence is shown once').toHaveLength(1)
+  // #2310: announce a live outcome once, without speaking it again on reload.
+  const announcement = screen.getByTestId('create-image-announcement')
+  expect(announcement).toHaveClass('sr-only')
+  expect(announcement).toHaveAttribute('role', 'status')
+  expect(announcement).toHaveAttribute('aria-live', 'polite')
+  const matches = screen.getAllByText(text, { exact: true })
+  expect(matches.filter(node => !announcement.contains(node)), 'one refusal outside the screen-reader announcement').toEqual([sentence])
+  expect(matches.filter(node => announcement.contains(node)), 'one live announcement, none on reload').toHaveLength(live ? 1 : 0)
   expect(line.querySelectorAll('button, a[href]'), 'a refusal has no action control').toHaveLength(0)
   expect(document.querySelector('[data-testid="create-image-frame"]'), 'no waiting frame for a call that never ran').toBeNull()
   expect(document.querySelector('[data-testid="create-image-picture"]'), 'no picture for a call that never ran').toBeNull()
@@ -701,8 +710,8 @@ it('the server refusal table has exactly the pinned reasons and sentences', () =
   expect(unknownText, 'the raw fallback includes the unknown reason').toContain(`(reason: ${UNKNOWN_REASON})`)
 })
 
-function expectRefusalForCase(reason: string, expectedText: string): void {
-  expectPlainRefusal(expectedText)
+function expectRefusalForCase(reason: string, expectedText: string, live: boolean): void {
+  expectPlainRefusal(expectedText, live)
   if (reason === UNKNOWN_REASON) {
     const body = document.body.textContent ?? ''
     expect(body, 'the unknown refusal does not expose the internal reason').not.toContain(UNKNOWN_REASON)
@@ -721,9 +730,10 @@ describe('#2310 refused create_image approval shows the plain refusal once, live
           startFrame(callId),
           resultFrame(callId, resultText, 'error'),
         ])
-        await screen.findByText(expectedText, { exact: true })
+        const line = await screen.findByTestId('create-image-line')
+        await within(line).findByText(expectedText, { exact: true })
+        expectRefusalForCase(reason, expectedText, true)
       })
-      expectRefusalForCase(reason, expectedText)
     })
 
     it('REST reload shows the refusal once without charge or saved-picture wording or an action', async () => {
@@ -732,9 +742,10 @@ describe('#2310 refused create_image approval shows the plain refusal once, live
       await withVirtualizerMetrics(async () => {
         await mount()
         await restReopen(callId, reason, resultText)
-        await screen.findByText(expectedText, { exact: true })
+        const line = await screen.findByTestId('create-image-line')
+        await within(line).findByText(expectedText, { exact: true })
+        expectRefusalForCase(reason, expectedText, false)
       })
-      expectRefusalForCase(reason, expectedText)
     })
 
     it('replay reload shows the refusal once without charge or saved-picture wording or an action', async () => {
@@ -743,9 +754,10 @@ describe('#2310 refused create_image approval shows the plain refusal once, live
       await withVirtualizerMetrics(async () => {
         await mount()
         wsReopen(callId, reason, resultText)
-        await screen.findByText(expectedText, { exact: true })
+        const line = await screen.findByTestId('create-image-line')
+        await within(line).findByText(expectedText, { exact: true })
+        expectRefusalForCase(reason, expectedText, false)
       })
-      expectRefusalForCase(reason, expectedText)
     })
   })
 

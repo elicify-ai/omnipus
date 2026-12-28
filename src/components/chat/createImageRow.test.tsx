@@ -98,9 +98,11 @@ const navigateMock = vi.hoisted(() => vi.fn())
 
 vi.mock('@tanstack/react-router', async (importOriginal) => {
   const original = await importOriginal<typeof import('@tanstack/react-router')>()
+  const { createImageRouterFixture } = await import('../../../tests/fixtures/create-image-router')
+  const router = createImageRouterFixture(original.createHashHistory, navigateMock)
   return {
     ...original,
-    useRouter: () => ({ navigate: navigateMock }),
+    useRouter: () => router,
     useNavigate: () => navigateMock,
     useSearch: () => ({}),
     Link: ({ to, params, search, children, ...rest }: {
@@ -348,8 +350,8 @@ describe('#2310 T-41 — the created-picture row', () => {
       const rowThumbs = within(row).getAllByTestId('create-image-thumbnail')
       expect(rowThumbs).toHaveLength(3)
       expect(rowThumbs.map(callIdOf), 'each thumbnail carries its own call id in order').toEqual(calls)
-      expect(within(rowThumbs[0]).getByRole('button', { name: 'first.png' }), 'thumbnail button is named by its file name').toBeTruthy()
-      expect(within(rowThumbs[2]).getByRole('button', { name: 'third.png' })).toBeTruthy()
+      expect(within(row).getByRole('button', { name: 'first.png', exact: true }), 'thumbnail button is named by its file name').toBe(rowThumbs[0])
+      expect(within(row).getByRole('button', { name: 'third.png', exact: true })).toBe(rowThumbs[2])
       expect(within(row).queryByTestId('create-image-row-open-library'), 'the row has the folder "Open in Library"').not.toBeNull()
       expect(largePictures(), 'pictures inside a row are not also large').toHaveLength(0)
       view.unmount()
@@ -470,7 +472,8 @@ describe('#2310 T-41 — the created-picture row', () => {
       await waitFor(() => expect(rows().length).toBe(1))
       const blueThumb = thumbs().find((t) => callIdOf(t) === blue)
       expect(blueThumb, 'blue thumbnail exists').toBeDefined()
-      const button = within(blueThumb!).getByRole('button', { name: 'blue.png' })
+      const button = within(rows()[0]).getByRole('button', { name: 'blue.png', exact: true })
+      expect(button).toBe(blueThumb)
       await act(async () => {
         fireEvent.click(button)
       })
@@ -484,38 +487,40 @@ describe('#2310 T-41 — the created-picture row', () => {
   })
 
   it('T-41 live: one row forms live and stays after the turn ends (done), error line below', async () => {
-    seedSession([
-      { id: `${SID}_user`, role: 'user', content: 'Make two pictures', timestamp: NOW(), status: 'done' },
-      {
-        id: `${SID}_assistant`,
-        role: 'assistant',
-        content: '',
-        timestamp: NOW(),
-        status: 'streaming',
-        isStreaming: true,
-        agentId: 'agent-1',
-        turnId: 'turn-row-live',
-      },
-    ], true)
-    await mountScreen()
-    const ok1 = 'call-live-row-1'
-    const fail2 = 'call-live-row-2'
-    const ok3 = 'call-live-row-3'
-    sendFrames([
-      startFrame(ok1),
-      startFrame(fail2),
-      startFrame(ok3),
-      mediaFrame(ok1, [part(mediaUrl('m-l1'), 'l1.png', lib('images/l1.png'))]),
-      mediaFrame(ok3, [part(mediaUrl('m-l3'), 'l3.png', lib('images/l3.png'))]),
-      resultFrame(ok1, successText('images/l1.png'), 'success'),
-      resultFrame(fail2, failure(), 'error'),
-      resultFrame(ok3, successText('images/l3.png'), 'success'),
-    ])
-    await waitFor(() => expect(rows().length, 'live row forms').toBe(1))
-    expect(within(rows()[0]).getAllByTestId('create-image-thumbnail').map(callIdOf)).toEqual([ok1, ok3])
-    expect(lines().find((l) => l.getAttribute('data-image-line') === 'failure')?.getAttribute('data-image-call-id')).toBe(fail2)
-    sendFrames([{ type: 'done', session_id: SID, turn_id: 'turn-row-live' } as DoneFrame])
-    await waitFor(() => expect(rows().length, 'row stays after done').toBe(1))
-    expect(within(rows()[0]).getAllByTestId('create-image-thumbnail').map(callIdOf)).toEqual([ok1, ok3])
+    await withVirtualizerMetrics(async () => {
+      seedSession([
+        { id: `${SID}_user`, role: 'user', content: 'Make two pictures', timestamp: NOW(), status: 'done' },
+        {
+          id: `${SID}_assistant`,
+          role: 'assistant',
+          content: '',
+          timestamp: NOW(),
+          status: 'streaming',
+          isStreaming: true,
+          agentId: 'agent-1',
+          turnId: 'turn-row-live',
+        },
+      ], true)
+      await mountScreen()
+      const ok1 = 'call-live-row-1'
+      const fail2 = 'call-live-row-2'
+      const ok3 = 'call-live-row-3'
+      sendFrames([
+        startFrame(ok1),
+        startFrame(fail2),
+        startFrame(ok3),
+        mediaFrame(ok1, [part(mediaUrl('m-l1'), 'l1.png', lib('images/l1.png'))]),
+        mediaFrame(ok3, [part(mediaUrl('m-l3'), 'l3.png', lib('images/l3.png'))]),
+        resultFrame(ok1, successText('images/l1.png'), 'success'),
+        resultFrame(fail2, failure(), 'error'),
+        resultFrame(ok3, successText('images/l3.png'), 'success'),
+      ])
+      await waitFor(() => expect(rows().length, 'live row forms').toBe(1))
+      expect(within(rows()[0]).getAllByTestId('create-image-thumbnail').map(callIdOf)).toEqual([ok1, ok3])
+      expect(lines().find((l) => l.getAttribute('data-image-line') === 'failure')?.getAttribute('data-image-call-id')).toBe(fail2)
+      sendFrames([{ type: 'done', session_id: SID, turn_id: 'turn-row-live' } as DoneFrame])
+      await waitFor(() => expect(rows().length, 'row stays after done').toBe(1))
+      expect(within(rows()[0]).getAllByTestId('create-image-thumbnail').map(callIdOf)).toEqual([ok1, ok3])
+    })
   })
 })
