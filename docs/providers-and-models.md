@@ -87,6 +87,8 @@ These can send words from the chat to another model or service:
 - **Voice messages.** If a voice service is set up, it receives the recording. A Groq provider with a key is used for this too.
 - **Tools.** A web search sends the search words to the search service, and a page the agent opens receives what the agent types there. Connected apps and MCP servers receive what the agent sends them.
 
+**Ollama cloud models are not local.** Ollama can also offer models that run [on Ollama's own servers](https://docs.ollama.com/cloud). You use them through the Ollama program on your computer, but your messages go to Ollama. Omnipus does not mark these models yet. To allow only models that run on your computer, [turn off Ollama's cloud features](https://docs.ollama.com/faq) in Ollama.
+
 Chat titles, shortening a long chat and searching the memory run without a model.
 
 ## Model requirements
