@@ -48,9 +48,26 @@ Task tags are shown in the info panel and List, not on Board cards or Graph node
 
 To start a saved task later, press **Run** on its card (a play symbol), drag it into **In Progress**, or press **Start Task** in the panel. The engine then drives it: the agent works toward the goal, each run is judged against your criteria, and the card's status follows.
 
-### Task runs ask for approval only when someone can answer
+### Tasks run by themselves
 
-Tool calls that Auto-approve, an operator `command_rules` rule or a running time allowance for that agent cover run as usual. Any other call that needs approval goes to whoever started the run. If you started it (**Run**, **Start Task**, **Create & Run now**, dragging it into **In Progress**, or the Calendar's **Run now**), the approval card appears in the task's own conversation. If an agent started it with `run_task` from a chat with you, the card appears in that chat. If nobody can be asked — the task's own Calendar trigger, the queue, an auto-advance, or an agent with no chat behind it — the call is refused at once: the task's conversation shows "Not run: needs approval, and nobody can be asked in this run.", the agent reports what was blocked, and the task ends **Failed** with that explanation. Helpers the agent starts follow the same rule, and writing into the task's conversation does not change it. While a task waits for your approval, other tasks can run. An approved step waits for a free place if all are in use. The conversation then says so. To let a task use such a tool, turn Auto-approve on, add a rule, or set the tool to Allow — see [security](security.md#task-plan-scheduled-and-other-unattended-runs). On a host without an enforcing kernel sandbox, Auto-approve runs only read-only shell commands and rule-covered ones, so more runs end blocked there.
+A task runs by itself. Tasks don't follow this switch. Each task has its own setting: the Auto-approve switch in Settings and the **Auto** button of a chat do not count for a task, and nothing is inherited from a chat.
+
+The setting is the box **Ask me before steps that need approval** in the task detail panel. It is the one switch per task.
+
+| Box | What the task does |
+|---|---|
+| Off (the default) | It runs by itself, also with Auto-approve off. It waits only before deleting an agent, a workspace or a task, and before a shell command that deletes or throws away git work |
+| On | It waits before every step set to **Ask**, as in a chat with Auto-approve off |
+
+An existing task follows its own box; a task saved before this setting existed has it off. A task that a run creates takes the box over when the task of that run has it on; only a person can turn it off. A **Deny** refuses the step in a task too, and a shell command that matches an `ask` command rule makes the task wait.
+
+**A waiting task has no time limit.** It shows an approval card and a notification, and nothing happens before your answer. While a task waits for your approval, other tasks can run. An approved step waits for a free place if all are in use. The conversation then says so.
+
+**Where the card appears.** If an agent started the task: in the chat where the task was created; if it wasn't created in a chat, in the chat where the agent started it. If you or the Calendar started it: in the task's own conversation. If that chat was deleted: in the task's own conversation. Helpers the agent starts follow the same rule. **Stop** in your chat does not answer the task's card.
+
+**After a restart.** A task that waits when Omnipus restarts ends **Failed**: "Omnipus restarted before this task was finished, so the task was stopped. Start it again to run it from the beginning." Start it again; the new run asks again.
+
+See [security](security.md#tasks-plans-and-scheduled-runs).
 
 ### If the task conversation cannot be created
 

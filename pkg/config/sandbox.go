@@ -194,14 +194,12 @@ type OmnipusSandboxConfig struct {
 	// zero.
 	DevServerPortRange PortRange `json:"dev_server_port_range,omitempty"`
 
-	// EgressAllowList is the operator-controlled host allow-list for the
-	// egress proxy used by Tier 2 (build_static) and Tier 3 (web_serve dev
-	// mode) child processes, plus "bash" (ADR-036 unified the retired
-	// "exec"/"workspace_shell"/"workspace_shell_bg" tools into it) for its
-	// background-session mode's proxied egress. Entries may be exact
-	// hostnames or "*.x" wildcard patterns. Default: ["registry.npmjs.org",
-	// "github.com", "raw.githubusercontent.com"] applied by the boot
-	// validator when empty.
+	// EgressAllowList is the list of hosts the egress proxy always admits, on
+	// every port. For bash the list only adds: a command that may run also
+	// reaches public hosts on the web ports. environment_setup and web_serve
+	// dev servers reach only these hosts through the proxy. Entries may be
+	// exact hostnames or "*.x" wildcard patterns. Empty means the built-in
+	// list (applyServiceDefaults); an operator's list replaces it.
 	EgressAllowList []string `json:"egress_allow_list,omitempty"`
 
 	// Tier3Commands extends the baseline Tier 3 dev-server command allow-list

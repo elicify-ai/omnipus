@@ -7,8 +7,9 @@
 // features. The proxy is one of several controls (alongside per-agent
 // workspace + npm cache) that limit damage from a hostile build script.
 // - The proxy enforces an operator-controlled allow-list (cfg.Sandbox.
-// EgressAllowList) on the HTTP/HTTPS host. Hosts not on the list get
-// a 403 with a structured audit log entry (path.network_denied).
+// EgressAllowList) on the HTTP/HTTPS host. Without a run token, hosts
+// not on the list get a 403 with a structured audit log entry
+// (path.network_denied); a token can admit more (see admit).
 // - Wildcard convention follows the prevailing one: "*.x"
 // matches one-or-more leading labels (e.g. "*.npmjs.org" matches both
 // "registry.npmjs.org" and "foo.bar.npmjs.org") but NOT the apex
