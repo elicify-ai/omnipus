@@ -91,7 +91,8 @@ func testPictureWriteBarrier(t *testing.T, point string, stop bool) {
 	case "body encoding":
 		// Pause at the first starting picture's JSON encoding. The row copy
 		// delegates to the original encoder and leaves the wire value intact.
-		impl := c.(*caller)
+		impl, ok := c.(*caller)
+		require.True(t, ok, "the connection is the real caller")
 		row := *impl.row
 		encode := row.image
 		require.NotNil(t, encode, "fixture row has an image field encoder")
