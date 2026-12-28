@@ -142,6 +142,40 @@ func (w folderWords) connectedAt(slash int) (value, name string, wordStart int, 
 	})
 }
 
+// connectedNamePath returns the full path that a candidate names when the scan
+// stopped at end inside the workspace name of a connected folder; raw is the
+// candidate as far as the scan read it. The name counts however the command
+// quotes it. What follows the name is read as the scan reads a path. ok is
+// false for every other candidate, and for a name with nothing below it.
+func connectedNamePath(ctx context.Context, cmd string, end int, raw, home string) (full string, ok bool) {
+	workspaceID := turnMountWorkspaceID(ctx, home)
+	work, err := workspace.SafeWorkDir(home, workspaceID)
+	cut, below := strings.CutPrefix(raw, work+"/")
+	if err != nil || !below || strings.Contains(cut, "/") {
+		return "", false
+	}
+	mounts, _ := workspace.LoadMounts(home, workspaceID) // logs an unreadable list itself
+	for _, mount := range mounts {
+		i, matched := end, len(cut)
+		if len(mount.Name) <= matched || !strings.HasPrefix(mount.Name, cut) {
+			continue
+		}
+		for ; i < len(cmd) && matched < len(mount.Name); i++ {
+			if cmd[i] == mount.Name[matched] {
+				matched++
+			} else if strings.IndexByte(`'"\`, cmd[i]) < 0 {
+				break
+			}
+		}
+		rest := strings.TrimLeft(cmd[i:], `'"\`)
+		loc := absolutePathPattern.FindStringSubmatchIndex(rest)
+		if matched == len(mount.Name) && loc != nil && loc[2] == 0 {
+			return filepath.Join(work, mount.Name, rest[:loc[3]]), true
+		}
+	}
+	return "", false
+}
+
 // leavesWork reports whether a cd before offset end can lead out of the
 // workspace folder itself.
 func (w folderWords) leavesWork(end int) bool {

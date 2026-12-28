@@ -532,6 +532,12 @@ func (t *ExecTool) guardProtectedOperands(ctx context.Context, command string) (
 				raw = filepath.Join(prefix, raw)
 			}
 		}
+		// A path through the workspace name of a connected folder is judged
+		// by its full name, in addition to the part the scan read.
+		if full, named := connectedNamePath(ctx, cmd, end, raw, home); named &&
+			t.operandIsProtected(full, turnPolicy, policyOK, home) {
+			return ProtectedInternalFileMessage(full), true
+		}
 		p, err := filepath.Abs(raw)
 		if err != nil {
 			continue
