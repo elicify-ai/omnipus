@@ -380,7 +380,7 @@ func (g *steerAdmission) tryAdmitRunDetail(entry steerQueueEntry) (admitted bool
 		}
 		return false, len(g.queue), effectiveCap, false, 0
 	}
-	g.active[sessionID] = entry
+	g.active[entry.sessionID] = entry
 	return true, 0, effectiveCap, false, 0
 }
 
