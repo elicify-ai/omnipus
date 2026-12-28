@@ -737,6 +737,13 @@ func restrictCurrentThreadIfNeeded(kernelPolicy *SandboxPolicy) error {
 	return lb.RestrictCurrentThreadWithPolicy(kernelPolicy)
 }
 
+// StartLockedConfines reports whether a child started with StartLocked gets
+// Landlock rules: true once the boot policy is applied in enforce mode, false
+// in permissive mode, with the sandbox off and without Landlock.
+func StartLockedConfines() bool {
+	return CurrentLinuxBackend().EnforcingChildren()
+}
+
 // RestrictCurrentThread applies the SAVED BOOT policy to the calling OS thread.
 // Equivalent to RestrictCurrentThreadWithPolicy(nil); retained as the name the
 // rest of the codebase and its documentation already use for the boot case.

@@ -254,7 +254,9 @@ To connect one:
 3. Choose **A network address** (an https address, for hosted services) or **A local program** (a command that runs on your server). A local program first asks "This runs a program on your server", with **Use a network address instead** as the main button.
 4. Save. The service appears as its own group on the tab, and every tool it has, now or later, starts at Ask unless a broader global rule already covers it.
 
-Each service's group header has an on/off switch that acts at once, **Test** (connects and counts its tools), **Edit** and **Remove**. Remove asks "Remove this service? Agents that use it lose its tools." first. A service that cannot connect shows the reason inside its group, with **Retry** and **Edit**.
+Each service's group header has an on/off switch that acts at once, **Test** (checks whether the service answers and counts its tools; a service that is switched off stays off), **Edit** and **Remove**. Remove asks "Remove this service? Agents that use it lose its tools." first. A service that cannot connect shows the reason inside its group, with **Retry** and **Edit**.
+
+When you use **Test** or **Retry** on a local program, its group says it is starting and that the first download can take up to 2 minutes. The message stays visible if you close the group and disappears when the test ends.
 
 While `gateway.dev_mode_bypass` is on, the **External tools (MCP)** tab disables **Add service**, the on/off switch, **Test**, **Edit**, **Remove**, and **Retry**. The tab explains why and still lists services and their tools. The REST API also refuses direct requests to add, edit, delete, or test an MCP server, including turning one on or off. See [troubleshooting](troubleshooting.md#every-request-returns-401-unauthorized).
 

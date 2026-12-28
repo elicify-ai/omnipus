@@ -20,6 +20,9 @@ func probeLandlockABIPlatform() int {
 // applied to. Enforcement here is application-level only (FallbackBackend).
 func restrictCurrentThreadIfNeeded(_ *SandboxPolicy) error { return nil }
 
+// StartLockedConfines is always false: no kernel rules exist on this platform.
+func StartLockedConfines() bool { return false }
+
 // MarkStartLockedCalled is a no-op on non-Linux platforms: there is no
 // Landlock domain to track, so the StartLocked contract marker has no effect.
 // See the linux implementation in sandbox_linux.go for the full description.

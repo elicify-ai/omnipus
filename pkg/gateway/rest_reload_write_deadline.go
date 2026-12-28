@@ -1,7 +1,6 @@
 package gateway
 
 import (
-	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -27,16 +26,20 @@ const reloadWaitResponseSlack = 30 * time.Second
 func reloadWaitWriteDeadlineMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if waitsForReload(r) {
-			deadline := time.Now().Add(reloadWaitTimeout + reloadWaitResponseSlack)
-			if err := http.NewResponseController(w).SetWriteDeadline(deadline); err != nil {
-				// The server default stays in force, so a save whose reload
-				// runs past 30 seconds would be dropped again: say so.
-				slog.Warn("rest: could not extend write deadline for reload wait",
-					"path", redactRequestPath(r.URL.Path), "error", err)
-			}
+			extendWriteDeadline(w, r, reloadWaitTimeout+reloadWaitResponseSlack)
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// extendWriteDeadline lets the answer to r be written until wait from now.
+func extendWriteDeadline(w http.ResponseWriter, r *http.Request, wait time.Duration) {
+	if err := http.NewResponseController(w).SetWriteDeadline(time.Now().Add(wait)); err != nil {
+		// The earlier deadline stays in force, so an answer that comes after
+		// it would be dropped again: say so.
+		logsafeWarn("rest: could not extend write deadline for reload wait",
+			"path", redactRequestPath(r.URL.Path), "error", err)
+	}
 }
 
 // waitsForReload reports whether r is a request that can block on a config
