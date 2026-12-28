@@ -35,6 +35,7 @@ import (
 	"sync"
 
 	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
+	"github.com/elicify-ai/omnipus/pkg/channels"
 	"github.com/elicify-ai/omnipus/pkg/config"
 )
 
@@ -322,6 +323,14 @@ func (a *restAPI) safeUpdateConfigJSONRecorded(
 	store := a.pairingOrderStore()
 	a.configMu.Lock()
 	defer a.configMu.Unlock()
+	return a.updateConfigJSONRecordedLocked(store, source, mutate, changedKeys)
+}
+
+// updateConfigJSONRecordedLocked is safeUpdateConfigJSONRecorded's body for a
+// caller that already holds configMu.
+func (a *restAPI) updateConfigJSONRecordedLocked(
+	store *channels.PairingAttempts, source applyFailedSource, mutate func(m map[string]any) error, changedKeys func() []configKeyPath,
+) (applyFailedTicket, error) {
 	err := a.orderedConfigJSONLocked(store, nil, nil, mutate)
 	var refreshErr *configRefreshError
 	if err != nil && !errors.As(err, &refreshErr) {

@@ -108,6 +108,10 @@ properties:
       id), browser_session_is_current (409: the caller's own sign-in; use
       POST /auth/logout) and browser_session_required (409: sign-out-others
       called without a browser sign-in, e.g. with a bearer token).
+      DELETE /mcp-servers/{id} uses mcp_server_removal_unfinished (500: the
+      server is removed, but part of the clean-up is left) and
+      mcp_server_configured (409: with cleanup_only, a server with this name is
+      configured, so nothing was changed).
     example: "csrf_missing"
   field:
     type: string

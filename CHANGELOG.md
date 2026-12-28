@@ -12,6 +12,7 @@ Pre-1.0 versions are tracked by the active release branch rather than by tagged 
 
 ### Changed
 
+- **Scripts can no longer remove a tool server by leaving it out of `PUT /api/v1/config`.** Omnipus refuses such a save with HTTP 400, names the missing server and saves nothing. Use `DELETE /api/v1/mcp-servers/{id}` or **Remove** in the web app, which also clears the assignments and permissions. A save without the `tools.mcp` section works as before.
 - **A changed defense level counts at once.** After **Save changes** in Settings → Protection, the new level is used for the next tool result, also in chats that are running. No restart is needed. Text that is already hidden stays hidden.
 - **A changed "Internal network addresses" list counts at once.** The checks that use the list read the new one right after the save, without a restart. Pages and connections that are already open stay open. The agent's browser always uses the list; the other checks use it only while `sandbox.ssrf.enabled` is on.
 - **Programs agents installed for one workspace must be installed again.** Omnipus now keeps these programs in its data folder instead of among the workspace's files. Programs installed before this release are no longer used; when an agent needs one, it installs it again with `environment_setup`. The old folders (`.omnipus/env` and `.omnipus-document-cache`) stay in the workspace's files and are no longer used. Programs installed for all workspaces are not affected. (#2295)
@@ -47,6 +48,7 @@ Pre-1.0 versions are tracked by the active release branch rather than by tagged 
 
 ### Fixed
 
+- **Removing a tool server also removes its agent assignments and saved permissions.** Before, they stayed, and a server added later under the same name got them at once. If you add a server again, assign it and set its permissions again. The same applies to undoing a package import that added the server; Omnipus then also deletes that server's downloads, unless a server with the same name has been added again. If downloads or stored secrets cannot be deleted, Omnipus says so. **Retry** in that message tries once more, but leaves a server alone that has been added again under the same name; an unfinished undo goes on at the next start.
 - **The agent's browser now follows the "Internal network addresses" list in Settings.** Addresses already on the list now open there too. (#2306)
 - **Settings shows a stored sandbox change as saved.** When a change was stored but not in use yet, the page kept saying "1 unsaved change".
 - **"Shell workspace limit" stays on the screen after a save.** Its choices could be replaced for a moment by a note that the limit cannot be changed there.

@@ -510,6 +510,16 @@ export function invalidateAfterPackageImportChange(client: QueryClient): void {
 }
 
 /**
+ * The refresh after an undo: the same lists, and every workspace record,
+ * because an undo takes agents off teams and can remove whole workspaces.
+ * After an import the Result step refreshes the workspaces.
+ */
+export function invalidateAfterPackageImportUndo(client: QueryClient): void {
+  invalidateAfterPackageImportChange(client)
+  void client.invalidateQueries({ queryKey: ['workspaces'] })
+}
+
+/**
  * The plain download link of a reviewed plan, GET /packages/export/plan/{plan_id}/file
  * (BASE-24, K27, B7U-09): the page opens it as a link and never fetches the file itself.
  */

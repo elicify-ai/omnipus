@@ -234,3 +234,32 @@ describe('A lost undo answer is read back, never resent (B8R-16, B8R-22)', () =>
     expect(mockUndo).toHaveBeenCalledTimes(1)
   })
 })
+
+describe('What the undo could not finish is said on its outcome', () => {
+  const RELOAD = 'The undo finished, but Omnipus could not refresh its agent list. Restart Omnipus to see the final state.'
+  const GRANT = "The undo removed these skills, but an agent it kept may still list them. Remove them from that agent's skills."
+
+  it('shows every warning of the answer with the items it names', async () => {
+    mockUndo.mockResolvedValue({
+      ...undone(),
+      warnings: [
+        { code: 'reload_failed', message: RELOAD },
+        { code: 'skill_grant_not_removed', message: GRANT, items: ['pdf-tools'] },
+      ],
+    })
+    renderIt()
+    startUndo()
+    expect(await screen.findByRole('heading', { name: 'Import undone' })).toBeInTheDocument()
+    expect(screen.getByText(RELOAD)).toBeInTheDocument()
+    expect(screen.getByText(GRANT)).toBeInTheDocument()
+    expect(screen.getByText('pdf-tools')).toBeInTheDocument()
+  })
+
+  it.each([['no list', undefined], ['an empty list', []]])('shows no warning when the answer has %s', async (_name, warnings) => {
+    mockUndo.mockResolvedValue({ ...undone(), warnings })
+    renderIt()
+    startUndo()
+    expect(await screen.findByRole('heading', { name: 'Import undone' })).toBeInTheDocument()
+    expect(screen.queryByTestId('import-undo-warnings')).not.toBeInTheDocument()
+  })
+})
