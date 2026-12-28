@@ -11,6 +11,7 @@ import { useUiStore } from "@/store/ui";
 import { startMemoryObserver, addMemoryObserver } from "@/lib/memory-observer";
 import { enterBlockedNoChat } from "@/store/session/newChatKey";
 import { useSessionStore, attachSessionCursorFields, attachAlreadyInFlight, noteAttachSent } from "@/store/session";
+import { trackAttachAnswer } from "@/store/attachRefusal";
 import { WsConnection } from "@/lib/ws";
 import { queryClient } from "@/lib/queryClient";
 import type { Session, SessionDetail } from "@/lib/api";
@@ -223,7 +224,10 @@ function WsLifecycle() {
     const stopOutageReporting = startConnectionOutageReporting();
     const conn = new WsConnection({
       onFrames: (frames) => {
-        for (const frame of frames) handleFrame(frame)
+        for (const frame of frames) {
+          trackAttachAnswer(frame)
+          handleFrame(frame)
+        }
       },
       onConnected: async () => {
         setConnected(true);

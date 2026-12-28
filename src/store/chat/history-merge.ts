@@ -405,12 +405,13 @@ export function bindHistoryEntries(bucket: SessionChatState, entries: readonly S
       : (bySource.get(entry.id) ?? []).flatMap(id => value(id) ? [value(id)] : []).filter(row => compatibleSource(row, entry))
     const merged = owners.length === 1 ? bindToRow(owners[0], entry, bucket.messagesById[owners[0].id], baseline[owners[0].id], live) : undefined
     if (merged) { work.set(merged.id, merged); return merged }
-    let row: ChatMessage = entry
+    const saved = withSentFiles(entry, bucket)
+    let row = saved
     // S3: two claimants of one occurrence both stay, diagnosed, nothing dropped.
     const occupied = !!value(entry.id)
     if (occupied || owners.length > 1) reportDuplicateMessageId(entry.id)
     if (occupied) {
-      row = { ...entry, id: localHistoryKey(entry.historyPosition), historyParts: singlePart(entry.id, entry.historyPosition) }
+      row = { ...saved, id: localHistoryKey(entry.historyPosition), historyParts: singlePart(entry.id, entry.historyPosition) }
     }
     work.set(row.id, row)
     index(row)
@@ -419,6 +420,19 @@ export function bindHistoryEntries(bucket: SessionChatState, entries: readonly S
   // A combined row bound at several positions shows its final value at each.
   const final = rows.map(row => row.historyParts ? { ...work.get(row.id)!, historyPosition: row.historyPosition } : row)
   return keepLiveSettlements(final, bucket)
+}
+
+/**
+ * The saved copy of a message this tab sent has a new id, and an answer without
+ * its files is not a removal (see mergeHistoryEntry). It takes them from the
+ * tab's own row of the same client message, which it replaces.
+ */
+function withSentFiles(entry: SessionHistoryEntry, bucket: SessionChatState): ChatMessage {
+  const saved: ChatMessage = entry
+  if (saved.role !== 'user' || !saved.clientMessageId || saved.attachments?.length || saved.media?.length) return saved
+  const sent = Object.values(bucket.messagesById).find(row => row.role === 'user' && (row.clientMessageId ?? row.id) === saved.clientMessageId)
+  if (sent?.role !== 'user' || !(sent.attachments?.length || sent.media?.length)) return saved
+  return { ...saved, attachments: sent.attachments, media: sent.media }
 }
 
 type SavedToolCall = NonNullable<ChatMessage['tool_calls']>[number] // not-wire-format: alias of the SPA tool-call shape

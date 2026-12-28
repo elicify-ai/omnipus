@@ -827,7 +827,8 @@ function directProviders(): Provider[] {
   return [
     DEFAULT_PROVIDER,
     provider('openai', 'OpenAI'),
-    provider('minimax', 'MiniMax'),
+    // A known provider row carries its full catalog label as display_name.
+    provider('minimax', 'minimax', { display_name: 'MiniMax (minimax.io)' }),
     provider('google', 'Google'),
   ]
 }

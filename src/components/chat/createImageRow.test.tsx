@@ -22,7 +22,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { act, render, waitFor, within, fireEvent } from '@testing-library/react'
+import { act, render, screen, waitFor, within, fireEvent } from '@testing-library/react'
 import * as React from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { useMessagePartText } from '@assistant-ui/react'
@@ -33,6 +33,7 @@ import { useSessionStore } from '@/store/session'
 import { useConnectionStore } from '@/store/connection'
 import { useChatPreferencesStore } from '@/store/chatPreferences'
 import { useToolApprovalStore } from '@/store/toolApproval'
+import { useUiStore } from '@/store/ui'
 import type {
   DoneFrame,
   ImageFailed,
@@ -44,6 +45,7 @@ import type {
 import { emptyHistoryPage, type HistoryReadPort } from '../../../tests/chat-history-paging/legacy-fixtures'
 import { OmnipusRuntimeProvider } from './OmnipusRuntimeProvider'
 import { ChatScreen } from './ChatScreen'
+import { MediaLightbox } from './MediaLightbox'
 
 const SID = 'sess_create_image_row'
 
@@ -149,12 +151,15 @@ function Providers({ children }: { children: React.ReactNode }) {
 
 function seedSession(messages: ChatMessage[], streaming = false): void {
   const bucket = makeBucketMessages(messages)
+  const empty = emptySessionState()
+  const history = { ...empty.history, historyLoaded: true }
   useChatStore.setState((s) => ({
     ...s,
     sessionsById: {
       [SID]: {
-        ...emptySessionState(),
+        ...empty,
         ...bucket,
+        history,
         isStreaming: streaming,
         isReplaying: false,
         replayCompletedForSession: SID,
@@ -174,6 +179,7 @@ function seedSession(messages: ChatMessage[], streaming = false): void {
       },
     },
     messages,
+    history,
     isStreaming: streaming,
     isReplaying: false,
     replayCompletedForSession: SID,
@@ -267,6 +273,7 @@ async function mountScreen(): Promise<{ unmount: () => void }> {
     view = render(
       <Providers>
         <ChatScreen />
+        <MediaLightbox />
       </Providers>,
     )
   })
@@ -314,6 +321,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  useUiStore.getState().closeMediaLightbox()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
   vi.stubGlobal('ResizeObserver', ResizeObserverStub)
@@ -477,11 +485,10 @@ describe('#2310 T-41 — the created-picture row', () => {
       await act(async () => {
         fireEvent.click(button)
       })
-      await waitFor(() => {
-        expect(document.querySelector('[data-testid="create-image-viewer-open-library"]'), 'viewer Open in Library for the clicked picture').not.toBeNull()
-        expect(document.querySelector('[data-testid="create-image-viewer-change"]'), 'viewer Change this picture for the clicked picture').not.toBeNull()
-      })
-      expect(document.body.textContent ?? '', 'the viewer shows the clicked picture, blue').toContain('blue.png')
+      const viewer = within(await screen.findByRole('dialog', { name: 'blue.png' }))
+      expect(viewer.getByRole('button', { name: 'Open in Library' })).toBeVisible()
+      expect(viewer.getByRole('button', { name: 'Change this picture' })).toBeVisible()
+      expect(viewer.getByRole('img', { name: 'blue.png' })).toHaveAttribute('src', mediaUrl('m-open-blue'))
       view.unmount()
     })
   })
