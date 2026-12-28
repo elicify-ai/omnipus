@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -199,7 +200,15 @@ func TestLaneB22310RegisteredImageModelSaveReadRemoveWithoutReload(t *testing.T)
 	for _, path := range []string{laneB2ImageModelPath, laneB2ImageModelsPath} {
 		require.Equal(t, "method not allowed", laneB2ImageError(t, f.request(http.MethodPost, path, "{}"), 405).Error)
 	}
-	for _, body := range []string{`{}`, `{"provider":"openrouter"}`, `{"provider":"openrouter","model":7}`, `{"provider":"openrouter","model":"typed/example-image","state":"ready"}`, `{"provider":`} {
+	for _, tc := range []struct{ body, field, message string }{
+		{`{}`, "provider", "provider is required"},
+		{`{"provider":"openrouter"}`, "model", "model is required"},
+	} {
+		e := laneB2ImageError(t, f.request(http.MethodPut, laneB2ImageModelPath, tc.body), http.StatusBadRequest)
+		require.Equal(t, new(tc.field), e.Field, tc.body)
+		require.Equal(t, tc.message, e.Error, tc.body)
+	}
+	for _, body := range []string{`{"provider":"openrouter","model":7}`, `{"provider":"openrouter","model":"typed/example-image","state":"ready"}`, `{"provider":`} {
 		e := laneB2ImageError(t, f.request(http.MethodPut, laneB2ImageModelPath, body), 400)
 		require.True(t, strings.HasPrefix(e.Error, "request body does not match ImageModelUpdateRequest:"), e.Error)
 		require.Nil(t, e.Field)
@@ -257,6 +266,23 @@ func laneB2RequireSavedNotRefreshed(t *testing.T, w *httptest.ResponseRecorder, 
 	require.ElementsMatch(t, keys, got, "only the changed keys are named")
 }
 
+func blockImageModelRosterRefresh(t *testing.T, api *restAPI) func() {
+	t.Helper()
+	roster := filepath.Join(api.homePath, "entities", "agents")
+	backup := filepath.Join(t.TempDir(), "agents")
+	require.DirExists(t, roster)
+	require.NoError(t, os.Rename(roster, backup))
+	require.NoError(t, os.WriteFile(roster, []byte("not a directory"), 0o600))
+	_, err := os.ReadDir(roster)
+	require.Error(t, err, "the refresh must be unable to list the roster, not just skip a bad record")
+	require.NotErrorIs(t, err, os.ErrNotExist, "the roster is inaccessible, not absent")
+	return sync.OnceFunc(func() {
+		t.Helper()
+		require.NoError(t, os.Rename(roster, filepath.Join(filepath.Dir(backup), "blocked-roster")))
+		require.NoError(t, os.Rename(backup, roster))
+	})
+}
+
 // T-04: force a real late refresh failure, without
 // sabotaging provider eligibility or the disk write. Retrying while the fault
 // persists reports the same keys; after repair the exact same request applies
@@ -285,9 +311,8 @@ func TestLaneB22310ImageModelApplyFailureRetriesSameSavedPairWithoutSecondAudit(
 			first := []string{"", "", "openrouter", old}
 			changed := []string{"openrouter", old, tc.provider, tc.model}
 			f.expectAudit(t, first)
-			breakInMemoryRefresh(t, f.api)
-			fault := filepath.Join(f.api.homePath, "entities", "agents", "broken.json")
-			require.FileExists(t, fault)
+			restoreRoster := blockImageModelRosterRefresh(t, f.api)
+			defer restoreRoster()
 			body := ""
 			if tc.method == http.MethodPut {
 				body = laneB2ImagePutBody(t, tc.provider, tc.model)
@@ -301,7 +326,7 @@ func TestLaneB22310ImageModelApplyFailureRetriesSameSavedPairWithoutSecondAudit(
 			laneB2RequireSavedNotRefreshed(t, request(), tc.keys)
 			f.expectPending(t, tc.pending)
 			f.expectAudit(t, first, changed)
-			require.NoError(t, os.Rename(fault, filepath.Join(f.api.homePath, "b2-preserved-broken-agent.json")))
+			restoreRoster()
 			w := request()
 			if tc.method == http.MethodPut {
 				laneB2ImageExpectModel(t, w, tc.provider, tc.model, "ready", "")
@@ -335,11 +360,11 @@ func TestLaneB22310ImageModelFailedPersistenceKeepsLiveAndDurablePair(t *testing
 		if method == http.MethodPut {
 			body = laneB2ImagePutBody(t, "openrouter", "typed/not-written")
 		}
-		e := laneB2ImageError(t, f.request(method, laneB2ImageModelPath, body), 500)
-		require.Equal(t, "could not persist image model", e.Error)
-		if e.Code != nil {
-			require.NotEqual(t, "saved_not_refreshed", *e.Code)
-		}
+		e := laneB2ImageError(t, f.request(method, laneB2ImageModelPath, body), http.StatusInternalServerError)
+		require.Equal(t, gen.ErrorResponse{
+			Error: "could not persist image model: server storage or configuration failed. " +
+				"Check disk space and permissions, then retry. Details are in the server log.",
+		}, e, "%s must report a storage failure, not a saved change", method)
 		_, err := os.Stat(path)
 		require.ErrorIs(t, err, os.ErrNotExist)
 	}

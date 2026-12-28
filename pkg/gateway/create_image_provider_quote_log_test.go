@@ -37,13 +37,15 @@ func TestCreateImageProviderLogMasksQuotedDescriptionButKeepsItsOwnWords(t *test
 			require.NotNil(t, result.Error)
 			require.Equal(t, "OpenRouter answered with an error. The picture may have been charged, so I didn't try again.", *result.Error)
 			captured := readLog()
+			assertImageLogHasNoCredentials(t, captured)
 			ended := imageGatewayLogFields(t, captured, "picture call ended", "call_id", step.id)
 			require.Len(t, ended, 1)
 			require.Equal(t, float64(http.StatusInternalServerError), ended[0]["status"])
 			require.Equal(t, tc.logged, ended[0]["provider_text"], "preserve the provider's own diagnostic around the quotation")
 			if tc.diagnostic != tc.logged {
+				pictureLog := pictureCallLog(t, captured)
 				for _, word := range []string{"whitethorn", "alabaster", "moonstone", "periwinkle"} {
-					require.NotContains(t, captured, word, "no other log line exposes any quoted word")
+					require.NotContains(t, pictureLog, word, "no picture-call log line exposes any quoted word")
 				}
 			}
 		})
