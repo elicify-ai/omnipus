@@ -704,6 +704,9 @@ func (t *WebServeTool) executeDev(ctx context.Context, rawPath, command string, 
 		if errors.Is(reserveErr, sandbox.ErrPerAgentCap) {
 			return ErrorResult("dev server already running on this agent")
 		}
+		if errors.Is(reserveErr, sandbox.ErrRegistryClosed) {
+			return ErrorResult(devStartClosingText)
+		}
 		return ErrorResult(fmt.Sprintf("web_serve: %v", reserveErr))
 	}
 	startedAt := time.Now()
@@ -729,18 +732,28 @@ func (t *WebServeTool) executeDev(ctx context.Context, rawPath, command string, 
 		"HOST=127.0.0.1",
 	}, tempEnv...)
 
-	// Only what this start writes to the log is shown when it fails.
-	logFrom := devLogSize(absDir)
-
 	// Spawn the background child. Release the reservation if the spawn fails.
-	cmd, spawnErr := t.spawnDevChild(command, absDir, envSlice, exposePort, kernelPolicy)
+	// devLog reads back only what this start writes to the log, through the
+	// handle the log was opened with.
+	cmd, devLog, spawnErr := t.spawnDevChildWithLog(command, absDir, envSlice, exposePort, kernelPolicy)
 	if spawnErr != nil {
 		t.devReg.Unregister(token)
 		return ErrorResult(fmt.Sprintf("web_serve: failed to start dev server: %v", spawnErr))
 	}
+	defer devLog.Close()
 
-	// Attach the child PID to the reservation.
-	t.devReg.ConfirmReservation(token, cmd.Process.Pid, command)
+	// Attach the child PID to the reservation. When the reservation has ended
+	// meanwhile (its agent was removed, or the registry is closed), nothing
+	// tracks the program, so it is stopped here and the start is an error.
+	if !t.devReg.ConfirmReservation(token, cmd.Process.Pid, command) {
+		go func() {
+			_ = cmd.Wait() // collects the stopped program; its exit status says nothing new
+		}()
+		t.devReg.StopUntracked(cmd.Process.Pid)
+		slog.Warn("web_serve: dev server stopped, its reservation ended during the start",
+			"agent_id", agentID, "pid", cmd.Process.Pid)
+		return &ToolResult{IsError: true, ForLLM: devStartUntrackedText}
+	}
 
 	// Reap goroutine: log exit outcome and clean up registration.
 	bgPid := cmd.Process.Pid
@@ -774,13 +787,13 @@ func (t *WebServeTool) executeDev(ctx context.Context, rawPath, command string, 
 	case devStartUp:
 	case devStartEnded:
 		t.devReg.Unregister(token)
-		return &ToolResult{IsError: true, ForLLM: devStartEndedText(exposePort, exitCode, devLogSince(absDir, logFrom))}
+		return &ToolResult{IsError: true, ForLLM: devStartEndedText(exposePort, exitCode, devLogSince(devLog))}
 	case devStartStopped:
 		t.devReg.Unregister(token)
 		return &ToolResult{IsError: true, ForLLM: devStartStoppedText}
 	default:
 		t.devReg.Unregister(token)
-		return &ToolResult{IsError: true, ForLLM: devStartTimeoutText(exposePort, devLogSince(absDir, logFrom))}
+		return &ToolResult{IsError: true, ForLLM: devStartTimeoutText(exposePort, devLogSince(devLog))}
 	}
 
 	// ADR-094 FR-022: the dev result carries the same dual-URL contract as
@@ -885,9 +898,23 @@ func (t *WebServeTool) spawnDevChild(
 	port int32,
 	kernelPolicy *sandbox.SandboxPolicy,
 ) (*exec.Cmd, error) {
+	cmd, devLog, err := t.spawnDevChildWithLog(command, workDir, env, port, kernelPolicy)
+	devLog.Close()
+	return cmd, err
+}
+
+// spawnDevChildWithLog is spawnDevChild that also returns the reading side of
+// the child's log (sandbox.BackgroundLog). The caller closes it.
+func (t *WebServeTool) spawnDevChildWithLog(
+	command string,
+	workDir string,
+	env []string,
+	port int32,
+	kernelPolicy *sandbox.SandboxPolicy,
+) (*exec.Cmd, *sandbox.BackgroundLog, error) {
 	parts := strings.Fields(command)
 	if len(parts) == 0 {
-		return nil, fmt.Errorf("empty command")
+		return nil, nil, fmt.Errorf("empty command")
 	}
 
 	limits := sandbox.Limits{
@@ -898,7 +925,7 @@ func (t *WebServeTool) spawnDevChild(
 		KernelPolicy:     kernelPolicy,
 	}
 
-	return sandbox.SpawnBackgroundChild(parts, workDir, env, port, limits)
+	return sandbox.SpawnBackgroundChildWithLog(parts, workDir, env, port, limits)
 }
 
 // auditDevNilOnce gates the sticky boot warning for a nil auditLogger on the

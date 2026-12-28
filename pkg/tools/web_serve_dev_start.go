@@ -7,12 +7,11 @@ package tools
 import (
 	"context"
 	"fmt"
-	"io"
 	"net"
-	"os"
-	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/elicify-ai/omnipus/pkg/sandbox"
 )
 
 // webServeDevServerStartupWait is how long a started dev server that is still
@@ -68,42 +67,19 @@ func awaitDevServer(ctx context.Context, port int32, exited <-chan struct{}) dev
 	}
 }
 
-// devLogSize is the size of the dev-server log in dir before a start, so that
-// only this start's output is shown afterwards. 0 when there is none yet.
-func devLogSize(dir string) int64 {
-	info, err := os.Stat(filepath.Join(dir, webServeDevLogName))
-	if err != nil {
-		return 0
+// devLogSince returns the end of what the program wrote to its log since its
+// start, as the middle part of an error text: it starts with a space and ends
+// ready for the closing sentence. It reads through log only, never through the
+// log's path.
+func devLogSince(log *sandbox.BackgroundLog) string {
+	tail, ok := log.Tail(webServeDevLogTail)
+	if !ok {
+		return " Its output could not be read back from " + webServeDevLogName + " in the served folder. " +
+			"If that is not an ordinary file, remove it. "
 	}
-	return info.Size()
-}
-
-// devLogSince returns the end of what the program wrote to its log since from,
-// as the middle part of an error text: it starts with a space and ends ready
-// for the closing sentence.
-func devLogSince(dir string, from int64) string {
-	const none = " It wrote no output. "
-	f, err := os.Open(filepath.Join(dir, webServeDevLogName))
-	if err != nil {
-		return none
-	}
-	defer f.Close()
-	info, err := f.Stat()
-	if err != nil || info.Size() <= from {
-		return none
-	}
-	start := from
-	if info.Size()-start > webServeDevLogTail {
-		start = info.Size() - webServeDevLogTail
-	}
-	buf := make([]byte, info.Size()-start)
-	n, err := f.ReadAt(buf, start)
-	if err != nil && err != io.EOF {
-		return none
-	}
-	out := strings.TrimSpace(strings.ToValidUTF8(string(buf[:n]), ""))
+	out := strings.TrimSpace(strings.ToValidUTF8(string(tail), ""))
 	if out == "" {
-		return none
+		return " It wrote no output. "
 	}
 	return " Its last output:\n" + out + "\n"
 }
@@ -121,6 +97,13 @@ func devStartTimeoutText(port int32, output string) string {
 		"Check that the command listens on the PORT and HOST it is given, then start the dev server again.",
 		port, int(webServeDevServerStartupWait.Seconds()), output)
 }
+
+// devStartUntrackedText: the reservation ended while the program was starting.
+const devStartUntrackedText = "web_serve: the dev server was stopped right after its start, " +
+	"because its agent was removed or Omnipus is shutting down. " +
+	"Start the dev server again if it is still needed."
+
+const devStartClosingText = "web_serve: Omnipus is shutting down, so no dev server was started."
 
 const devStartStoppedText = "web_serve: the turn was stopped while the dev server was starting, so the server was stopped too. " +
 	"Start the dev server again when it is needed."

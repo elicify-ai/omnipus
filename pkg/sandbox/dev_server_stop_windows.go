@@ -14,9 +14,9 @@ import (
 
 // stopDevServerProcess ends the dev server's own process. Windows has no
 // process groups of the Unix kind; what the process started is not followed
-// here.
+// here. Only a process id above 1 is a dev server.
 func stopDevServerProcess(pid int) {
-	if pid <= 0 {
+	if pid <= 1 {
 		return
 	}
 	proc, err := os.FindProcess(pid)

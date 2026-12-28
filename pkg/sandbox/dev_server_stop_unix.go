@@ -20,27 +20,27 @@ var (
 	devServerKillWait  = 2 * time.Second
 )
 
-// stopDevServerProcess ends a dev server and everything it started: SIGTERM to
-// its process group, a short wait, then SIGKILL to what is left. The child is
-// started as the leader of its own group (ApplyChildHardening sets Setpgid), so
-// the group id is its process id. A child that leads no group of its own (the
-// start without limits) is signalled alone.
+// stopDevServerProcess ends a dev server and the processes of its group:
+// SIGTERM to the process group, a short wait, then SIGKILL to what is left. The
+// child is started as the leader of its own group (ApplyChildHardening sets
+// Setpgid), so the group id is its process id. A child that leads no group of
+// its own (the start without limits) is signalled alone. A process that has
+// left the group (its own session or group) is not reached.
 //
 // The group is still addressed when its leader has ended: the id stays taken
 // as long as one member lives, so children a crashed parent left behind are
 // ended too. "No such process" is the normal answer for a server that is gone.
+//
+// Only a process id above 1 is a dev server: 0 is a reservation without a
+// process yet, and 1 as a group would address every process.
 func stopDevServerProcess(pid int) {
-	if pid <= 0 {
+	if pid <= 1 {
 		return
 	}
 	target := pid
 	if pgid, err := syscall.Getpgid(pid); (err == nil && pgid == pid) || (err != nil && syscall.Kill(-pid, 0) == nil) {
 		target = -pid
 	} else if err != nil {
-		slog.Debug("dev_servers: stop target already exited", "pid", pid)
-		return
-	}
-	if devServerOnlyEnded(target) {
 		slog.Debug("dev_servers: stop target already exited", "pid", pid)
 		return
 	}

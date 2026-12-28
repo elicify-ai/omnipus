@@ -85,8 +85,24 @@ func SpawnBackgroundChild(
 	port int32,
 	limits Limits,
 ) (*exec.Cmd, error) {
+	cmd, readBack, err := SpawnBackgroundChildWithLog(parts, workspaceDir, env, port, limits)
+	readBack.Close()
+	return cmd, err
+}
+
+// SpawnBackgroundChildWithLog is SpawnBackgroundChild for a caller that shows
+// the child's output: it also returns the reading side of the child's log
+// file (BackgroundLog), which starts at the file's size before the child was
+// started. The caller closes it. It is nil when there is no log to read back.
+func SpawnBackgroundChildWithLog(
+	parts []string,
+	workspaceDir string,
+	env []string,
+	port int32,
+	limits Limits,
+) (*exec.Cmd, *BackgroundLog, error) {
 	if len(parts) == 0 {
-		return nil, fmt.Errorf("SpawnBackgroundChild: empty command parts")
+		return nil, nil, fmt.Errorf("SpawnBackgroundChild: empty command parts")
 	}
 
 	// #nosec G204 -- parts is the sandboxed dev-server tool's command-line
@@ -128,6 +144,9 @@ func SpawnBackgroundChild(
 		cmd.Stdin = bytes.NewReader(nil)
 	}
 	var logFile *os.File // closed after Start; child retains its own fd
+	// readBack is the reading side of the same open file, taken from logFile
+	// before the child starts. It is not passed to the child.
+	var readBack *BackgroundLog
 	if cmd.Stdout == nil || cmd.Stderr == nil {
 		var logSink = io.Discard
 		if workspaceDir != "" {
@@ -140,6 +159,7 @@ func SpawnBackgroundChild(
 			if f, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600); err == nil {
 				logSink = f
 				logFile = f
+				readBack = openBackgroundLog(f)
 			} else {
 				slog.Warn("spawn_bg: dev-server log file could not be opened — output will be discarded",
 					"path", logPath, "error", err)
@@ -157,7 +177,8 @@ func SpawnBackgroundChild(
 	isZero := (limits == Limits{})
 	if !isZero {
 		if err := ApplyChildHardening(cmd, limits); err != nil {
-			return nil, fmt.Errorf("SpawnBackgroundChild: apply hardening: %w", err)
+			readBack.Close()
+			return nil, nil, fmt.Errorf("SpawnBackgroundChild: apply hardening: %w", err)
 		}
 		// Background dev servers must outlive the goroutine that forked
 		// them. PR_SET_PDEATHSIG fires when the parent OS *thread* exits
@@ -183,7 +204,8 @@ func SpawnBackgroundChild(
 				_ = closeErr
 			}
 		}
-		return nil, fmt.Errorf("SpawnBackgroundChild: start %s: %w", strings.Join(parts, " "), err)
+		readBack.Close()
+		return nil, nil, fmt.Errorf("SpawnBackgroundChild: start %s: %w", strings.Join(parts, " "), err)
 	}
 
 	// B1.4-e: close the parent-side log fd now that the child has been forked
@@ -200,6 +222,7 @@ func SpawnBackgroundChild(
 	// Post-start hardening (Windows Job Object assignment, prlimit on Linux).
 	if !isZero {
 		if hardeningErr := ApplyChildPostStartHardening(cmd, limits); hardeningErr != nil {
+			readBack.Close()
 			// H1-BK: capture the kill error so a loose child is never silently
 			// swallowed. A partially-sandboxed child that we cannot kill is a
 			// security event — log at Error so operators can investigate.
@@ -214,17 +237,17 @@ func SpawnBackgroundChild(
 					"hardening_err",
 					hardeningErr,
 				)
-				return nil, fmt.Errorf(
+				return nil, nil, fmt.Errorf(
 					"SpawnBackgroundChild: post-start hardening: %w; kill also failed: %w",
 					hardeningErr,
 					killErr,
 				)
 			}
-			return nil, fmt.Errorf("SpawnBackgroundChild: post-start hardening: %w", hardeningErr)
+			return nil, nil, fmt.Errorf("SpawnBackgroundChild: post-start hardening: %w", hardeningErr)
 		}
 	}
 
-	return cmd, nil
+	return cmd, readBack, nil
 }
 
 // bgPortHostAdditions names the two pins a background dev-server child gets on

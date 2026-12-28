@@ -84,6 +84,14 @@ const devServerTokenBytes = 32
 // active dev-server registration. Tier 3 is per-agent capped to 1.
 var ErrPerAgentCap = errors.New("dev_servers: agent already has an active dev server")
 
+// ErrRegistryClosed is returned by Register and ReservePort after Close: a
+// closed registry tracks no new dev server.
+var ErrRegistryClosed = errors.New("dev_servers: the registry is closed")
+
+// devServerCloseWait is how long Close waits for stops that other callers
+// have in progress. It is longer than the two waits of one stop together.
+const devServerCloseWait = 6 * time.Second
+
 // GatewayCapError is returned by Register when the gateway-wide concurrency
 // cap (cfg.Sandbox.MaxConcurrentDevServers) is reached. The error message
 // uses the wording specified in spec v4.
@@ -120,6 +128,12 @@ type DevServerRegistry struct {
 	stop      chan struct{}
 	stopped   chan struct{}
 	closeOnce sync.Once
+
+	// closed is set by Close: from then on no registration is taken.
+	closed bool
+	// stopping counts the stops in progress (a removed registration whose
+	// server is being ended). Close waits until it is 0.
+	stopping int
 
 	// onEvict is called (outside mu) after each token is removed from the
 	// registry (idle/TTL expiry, manual Unregister, Close). Wired at boot
@@ -174,6 +188,9 @@ func (r *DevServerRegistry) Register(
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
+	if r.closed {
+		return nil, ErrRegistryClosed
+	}
 	// Per-agent cap: 1 active.
 	for _, e := range r.entries {
 		if e.AgentID == agentID {
@@ -217,7 +234,8 @@ func (r *DevServerRegistry) Register(
 // inserting a placeholder registration (PID 0) under the registry lock so that
 // concurrent callers cannot pick the same port. The caller MUST follow up with
 // ConfirmReservation(token, pid, command) once the child has spawned, or
-// Unregister(token) if the spawn (or bind probe) fails.
+// Unregister(token) if the spawn (or bind probe) fails. After Close it returns
+// ErrRegistryClosed.
 //
 // wantPort > 0 reserves that exact port if it is free; wantPort == 0
 // auto-selects the lowest free port in [lo, hi], skipping ports already held by
@@ -240,6 +258,9 @@ func (r *DevServerRegistry) ReservePort(
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
+	if r.closed {
+		return "", 0, ErrRegistryClosed
+	}
 	// Per-agent cap: 1 active.
 	for _, e := range r.entries {
 		if e.AgentID == agentID {
@@ -300,25 +321,30 @@ func (r *DevServerRegistry) ReservePort(
 }
 
 // ConfirmReservation attaches the spawned child's PID and command to a prior
-// ReservePort reservation. It is a no-op if the token is unknown — e.g. the
-// reservation was already released via Unregister after a spawn failure.
-func (r *DevServerRegistry) ConfirmReservation(token string, pid int, command string) {
+// ReservePort reservation and reports whether the reservation was still there.
+// false means the reservation has ended in the meantime (Unregister,
+// UnregisterByAgent or Close removed it): the registry does not track the
+// child, and the caller stops it (StopUntracked) and fails the start.
+func (r *DevServerRegistry) ConfirmReservation(token string, pid int, command string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	e, ok := r.entries[token]
 	if !ok {
-		// The reservation is gone (released after a spawn failure, or evicted by
-		// the janitor between ReservePort and here). The child this pid belongs
-		// to is now untracked by the registry — surface it so a leaked dev-server
-		// process is at least visible. The caller (web_serve) only confirms a
-		// token it just reserved and has not released, so in practice this fires
-		// only on the rare expiry race.
-		slog.Warn("dev_servers: ConfirmReservation for unknown token; child PID is now untracked",
-			"pid", pid)
-		return
+		return false
 	}
 	e.PID = pid
 	e.Command = command
+	return true
+}
+
+// StopUntracked ends a started dev server that has no registration: the one
+// whose reservation ConfirmReservation no longer found. It returns when the
+// stop is over, and Close waits for it like for every other stop.
+func (r *DevServerRegistry) StopUntracked(pid int) {
+	r.mu.Lock()
+	r.stopping++
+	r.mu.Unlock()
+	r.stopCounted(&DevServerRegistration{PID: pid})
 }
 
 // portAvailable reports whether a loopback TCP port can currently be bound. The
@@ -411,13 +437,14 @@ func (r *DevServerRegistry) Unregister(token string) bool {
 		return false
 	}
 	delete(r.entries, token)
+	r.stopping++ // counted under the lock that removed the entry; stopCounted ends it
 	cb := r.onEvict
 	r.mu.Unlock()
 
 	// SIGTERM outside the lock so the kernel call can't deadlock the
 	// registry. Best-effort: if the process has already exited (PID
 	// recycled or never existed), the error is logged but not surfaced.
-	r.signalProcess(reg)
+	r.stopCounted(reg)
 	slog.Info("dev_servers: unregistered",
 		"agent_id", reg.AgentID,
 		"port", reg.Port,
@@ -448,9 +475,10 @@ func (r *DevServerRegistry) UnregisterByAgent(agentID string) bool {
 		return false
 	}
 	delete(r.entries, foundToken)
+	r.stopping++ // counted under the lock that removed the entry; stopCounted ends it
 	cb := r.onEvict
 	r.mu.Unlock()
-	r.signalProcess(found)
+	r.stopCounted(found)
 	slog.Info("dev_servers: unregistered with its agent",
 		"agent_id", found.AgentID,
 		"port", found.Port,
@@ -469,14 +497,17 @@ func (r *DevServerRegistry) Count() int {
 	return len(r.entries)
 }
 
-// Close stops the janitor goroutine and unregisters every active server.
-// Safe to call multiple times via sync.Once.
+// Close stops the janitor goroutine and unregisters every active server. From
+// then on the registry takes no registration (ErrRegistryClosed). Before it
+// returns it also waits, at most devServerCloseWait, for the stops other
+// callers have in progress. Safe to call multiple times via sync.Once.
 func (r *DevServerRegistry) Close() {
 	r.closeOnce.Do(func() {
 		// Snapshot active tokens under the lock, then signal the
 		// janitor and run the per-token cleanup outside the lock so
 		// signalProcess (called by Unregister) doesn't reacquire mu.
 		r.mu.Lock()
+		r.closed = true
 		tokens := make([]string, 0, len(r.entries))
 		for tok := range r.entries {
 			tokens = append(tokens, tok)
@@ -503,7 +534,24 @@ func (r *DevServerRegistry) Close() {
 			}(tok)
 		}
 		stops.Wait()
+		r.awaitStops(devServerCloseWait)
 	})
+}
+
+// awaitStops waits until no stop is in progress, at most wait.
+func (r *DevServerRegistry) awaitStops(wait time.Duration) {
+	for end := time.Now().Add(wait); ; time.Sleep(20 * time.Millisecond) {
+		r.mu.Lock()
+		stopping := r.stopping
+		r.mu.Unlock()
+		if stopping == 0 {
+			return
+		}
+		if !time.Now().Before(end) {
+			slog.Warn("dev_servers: close ended while stops were still in progress", "stops", stopping)
+			return
+		}
+	}
 }
 
 // runJanitor sweeps expired registrations every JanitorInterval. Exits
@@ -568,7 +616,18 @@ func (r *DevServerRegistry) earliestExpiryLocked() time.Time {
 	return earliest
 }
 
-// signalProcess stops the registered dev server and everything it started
+// stopCounted runs a stop that its caller has counted in r.stopping, and ends
+// the count when the stop is over.
+func (r *DevServerRegistry) stopCounted(reg *DevServerRegistration) {
+	defer func() {
+		r.mu.Lock()
+		r.stopping--
+		r.mu.Unlock()
+	}()
+	r.signalProcess(reg)
+}
+
+// signalProcess stops the registered dev server and the processes of its group
 // (stopDevServerProcess, one file per platform). Best-effort: a server that
 // has already ended, or a signal that is refused, is logged and not surfaced.
 // Tier 3 is gated to Linux at the tool level, so in practice this runs there.
