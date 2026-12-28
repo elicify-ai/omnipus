@@ -820,7 +820,7 @@ You can be signed in on several browsers at once: a laptop, a phone and a tablet
 | Up to 10 browsers | Up to 10 browsers stay signed in at once. Signing in on an 11th ends the one used longest ago. Omnipus remembers the last use only while the server runs, so after the server restarts, browsers not used since then are ended first, earliest sign-in first. |
 | 24 hours | A sign-in lasts exactly 24 hours from the moment you signed in. Using it does not extend it. |
 | Sign out ends this browser only | **Sign out** in the account menu ends the browser you are using. Your other browsers stay signed in. |
-| App tokens are separate | Ending a browser never touches app tokens. A sign-in through the API (`POST /auth/login`) still makes an app token; up to 10 are kept and the oldest is dropped. |
+| App tokens are separate | Ending a browser session from the account menu leaves app tokens alone. Signing in makes no app token, in the browser or through the API (`POST /api/v1/auth/login`); a sign-in with a local account (username and password on this server) removes the ones that earlier versions made for that account at sign-in. The token `omnipus onboard` showed for your account and the one in the file `cli.token` keep working. |
 | After an update | A browser that was signed in before this release signs in once more. Old sign-ins are not carried over. |
 
 ### End a browser you no longer use
