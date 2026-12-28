@@ -391,3 +391,97 @@ describe('ChatScreen replay wiring — serve_web branch (WebServeBlock)', () => 
     expectPreviewCardWithMode1Link('web_serve')
   })
 })
+
+// A development preview can have a successful tool result before the
+// browser's same-origin readiness probe succeeds.
+const DEV_ARGS = { path: '.', command: 'npm run dev', port: 4321 }
+const DEV_RESULT = {
+  ...DEV_ARGS,
+  kind: 'dev',
+  url: MODE2_URL,
+  path: '/preview/mia/tok-abc123/',
+  expires_at: EXPIRES(),
+}
+
+const TERMINAL_STARTS = [
+  { status: 'error', badge: 'Failed', text: 'The project could not read its settings.' },
+  { status: 'cancelled', badge: 'Cancelled', text: 'The turn was stopped before the dev server was ready.' },
+] as const
+
+function savedDevStart(outcome: Pick<PositionedToolCall, 'status' | 'result' | 'error'>): void {
+  seedBucket([{
+    id: 'preview-setup-reply',
+    role: 'assistant',
+    content: '',
+    timestamp: new Date().toISOString(),
+    status: 'done',
+    tool_calls: [{
+      id: 'preview-setup-call',
+      tool: 'serve_web',
+      params: DEV_ARGS,
+      ...outcome,
+    }],
+  }])
+}
+
+function previewProbeNetwork() {
+  const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 503 }))
+  vi.stubGlobal('fetch', fetchMock)
+  return () => fetchMock.mock.calls.filter(([, options]) => options?.method === 'HEAD')
+}
+
+function expectDevStartProblem(text: string, badge: string): void {
+  expect(screen.getByText(text, { exact: true })).toBeVisible()
+  expect(screen.getByText(badge, { exact: true })).toBeVisible()
+  expect(screen.queryByText(/malformed result|waiting for|preview URL unavailable/i)).not.toBeInTheDocument()
+  expect(screen.queryByText('Starting dev server…')).not.toBeInTheDocument()
+  expect(screen.queryByRole('link', { name: MODE2_URL })).not.toBeInTheDocument()
+  expect(screen.queryByTestId('preview-link')).not.toBeInTheDocument()
+}
+
+function expectDevStartWarmup(): void {
+  expect(screen.getByText('Starting dev server…')).toBeVisible()
+  expect(screen.queryByText(/malformed result|waiting for|preview URL unavailable/i)).not.toBeInTheDocument()
+}
+
+describe('serve_web startup outcomes in live and reloaded chat', () => {
+  it.each(TERMINAL_STARTS)('shows a live $status start with its own text and no preview probe', ({ status, badge, text }) => {
+    const probes = previewProbeNetwork()
+    render(captured['serve_web']!({
+      args: DEV_ARGS,
+      result: text,
+      status: status === 'cancelled' ? { type: 'incomplete', reason: 'cancelled' } : { type: 'complete' },
+      isError: status === 'error',
+    }) as React.ReactElement)
+    expectDevStartProblem(text, badge)
+    expect(probes()).toEqual([])
+  })
+
+  it.each(TERMINAL_STARTS)('shows a reloaded $status start with its saved text and no preview probe', async ({ status, badge, text }) => {
+    const probes = previewProbeNetwork()
+    savedDevStart({ status, error: text })
+    await renderChatScreen()
+    expectDevStartProblem(text, badge)
+    expect(probes()).toEqual([])
+  })
+
+  it('probes a successful live start while the preview is warming up', () => {
+    const probes = previewProbeNetwork()
+    render(captured['serve_web']!({
+      args: DEV_ARGS,
+      result: DEV_RESULT,
+      status: { type: 'complete' },
+      isError: false,
+    }) as React.ReactElement)
+    expectDevStartWarmup()
+    expect(probes()).toEqual([[MODE2_URL, { method: 'HEAD' }]])
+  })
+
+  it('probes a successful reloaded start while the preview is warming up', async () => {
+    const probes = previewProbeNetwork()
+    savedDevStart({ status: 'success', result: DEV_RESULT })
+    await renderChatScreen()
+    expectDevStartWarmup()
+    expect(probes()).toEqual([[MODE2_URL, { method: 'HEAD' }]])
+  })
+})
