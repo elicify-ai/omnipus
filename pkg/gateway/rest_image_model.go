@@ -94,12 +94,14 @@ func (a *restAPI) deleteImageModel(w http.ResponseWriter, r *http.Request) {
 // save itself puts the change in use. It returns true when next is stored and in
 // use; otherwise it has answered.
 func (a *restAPI) writeImageModel(w http.ResponseWriter, r *http.Request, next *config.ImageCreationModel) bool {
-	// Read before the write: the lock of the running config is never taken
-	// inside the lock of config.json.
-	running := a.agentLoop.GetConfig().Agents.Defaults.ImageCreationModel
-	var old *config.ImageCreationModel
+	// The pair in use is read under the lock that orders the writers, so no
+	// other save can put another pair in use between this read and the
+	// write. It is read before config.json is locked: the lock of the
+	// running config is never taken inside the lock of config.json.
+	var running, old *config.ImageCreationModel
 	var keys []configKeyPath
-	_, err := a.safeUpdateConfigJSONRecorded(applyFailedSourceRefresh, func(m map[string]any) error {
+	readRunning := func() { running = a.agentLoop.GetConfig().Agents.Defaults.ImageCreationModel }
+	_, err := a.safeUpdateConfigJSONRecordedAfter(applyFailedSourceRefresh, readRunning, func(m map[string]any) error {
 		stored, err := config.DecodeDocument(m)
 		if err != nil {
 			return err
