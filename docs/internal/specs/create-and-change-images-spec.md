@@ -211,7 +211,7 @@ Exact texts; the rest of this spec names them by their "When". `{provider}` is t
 | `plan_used_up` | Plan used up: the connection is a plan (ChatGPT, MiniMax) and the answer says so | Your {provider} plan has no pictures left for now. Wait, or choose another image model. | Choose an image model |
 | `refused` | Content rules | {provider} declined this picture because of its content rules. Describe it differently and ask again. | none |
 | `connection_dropped` | Not reached: certain that nothing was sent | I can't reach {provider}, so no picture was made. Check your network or proxy. | Try again |
-| `connection_dropped` | Dropped: while or after sending, unclear whether it was sent, or the answer is cut off | The connection to {provider} dropped before the picture arrived. It may have been charged, so I didn't try again. | Try again |
+| `connection_dropped` | Dropped: while or after sending, unclear whether it was sent, or the transfer breaks off before the answer is complete | The connection to {provider} dropped before the picture arrived. It may have been charged, so I didn't try again. | Try again |
 | `connection_dropped` | Timeout | The complete picture from {provider} did not arrive within 11 minutes. It may have been charged, so I didn't try again. | Try again |
 | `other` | Too many requests | {provider} is getting too many requests right now. Wait a moment, then ask again. | none |
 | `other` | Provider error | {provider} answered with an error. The picture may have been charged, so I didn't try again. | none |
@@ -696,7 +696,7 @@ US-1.2 = User Story 1, Acceptance Scenario 2. "Stand-in" is a local server in th
 - **FR-19**: Name, folder and starting pictures MUST be checked before anything is sent. A starting picture for a model known to only create MUST be refused there; if unknown, it is sent. "Known" means: the last load of the list worked and says so ("Settings card"). No request is made just to find out.
 - **FR-20**: The ending MUST come from the content (PNG, JPEG, WebP).
 - **FR-21**: A file MUST never be replaced; a taken name gets a number, whatever the case of its letters (accepted limit for two such names at the same moment: ADR).
-- **FR-22**: Refuse an over-limit or unusable answer without saving. For an unexpected success answer say it may have been charged and do not try again automatically. Use a known failure kind only when the answer supplies its documented or recorded reason; otherwise use the general error, or "Dropped" if the answer was cut off.
+- **FR-22**: Refuse an over-limit or unusable answer without saving. For an unexpected success answer say it may have been charged and do not try again automatically. Use a known failure kind only when the answer supplies its documented or recorded reason; otherwise use the general error. Use "Dropped" only if the transfer breaks off before the answer is complete; a complete answer whose JSON is broken or followed by more data gets the general error.
 - **FR-23**: The file MUST be saved in "images" of the turn's working folder. If that is not in a Library, the agent is told so.
 
 **Showing**
@@ -883,7 +883,7 @@ These are stand-in cases from official documentation, not measurements. See the 
 | `google` | 401 `authentication` | 402 `payment_required` | A documented content code, such as `image_safety`; the real status and answer location are not measured |
 | `minimax` | 401 | 402 or code 1008 or 2053 | code 1026 or 1027 |
 
-An unknown error goes to `other`. For an unexpected success answer, try empty, wrong type, no picture, an address instead of data, and an unreadable picture. Check one request, no address fetched, a possible-charge warning and one safe end log. An answer cut off in transit is "Dropped".
+An unknown error goes to `other`. For an unexpected success answer, try empty, wrong type, no picture, an address instead of data, and an unreadable picture. Check one request, no address fetched, a possible-charge warning and one safe end log. A transfer that breaks off before the answer is complete is "Dropped"; a complete answer whose JSON is broken or followed by more data is `other`.
 
 #### Dataset: Created picture (T-25)
 
