@@ -74,12 +74,15 @@ func recordingAuditFixture(t *testing.T) (*BrowserManager, turnScope, context.Co
 	agentHome := filepath.Join(home, "agent-home")
 	require.NoError(t, os.MkdirAll(agentHome, 0o755))
 	m := newTestManagerWithFakeTabs(t)
-	t.Cleanup(m.Shutdown)
 	scope := turnScope{
 		mgr: m, key: testKey, home: testOwner, owner: testOwner, sid: testSessionID,
 		files: fileAccess{agentHome: agentHome, restrict: true},
 	}
-	return m, scope, tools.WithTurnID(auditToolCtx("recorder"), "turn-1"), newAuditHarness(t)
+	ctx := tools.WithTurnID(auditToolCtx("recorder"), "turn-1")
+	// Runs after the shutdown, which can leave a note for this agent's next result.
+	t.Cleanup(func() { recordingNotes(ctx, scope) })
+	t.Cleanup(m.Shutdown)
+	return m, scope, ctx, newAuditHarness(t)
 }
 
 // showAddress lets the active tab of a tab set show address.

@@ -19,17 +19,17 @@ import (
 // and may refuse it.
 func otherDisk(t *testing.T, inFolder func(step, to string) error) {
 	t.Helper()
-	link, rename := linkFile, renameFile
-	t.Cleanup(func() { linkFile, renameFile = link, rename })
-	act := func(step string, inside func(from, to string) error) func(from, to string) error {
-		return func(from, to string) error {
-			if filepath.Dir(from) != filepath.Dir(to) {
-				return &os.LinkError{Op: step, Old: from, New: to, Err: errors.New("another disk")}
-			}
-			if err := inFolder(step, to); err != nil {
+	staged, link, rename := linkStaged, linkFile, renameFile
+	t.Cleanup(func() { linkStaged, linkFile, renameFile = staged, link, rename })
+	linkStaged = func(from string, folder *os.Root, to string) error {
+		return &os.LinkError{Op: "link", Old: from, New: to, Err: errors.New("another disk")}
+	}
+	act := func(step string, inside func(folder *os.Root, from, to string) error) func(folder *os.Root, from, to string) error {
+		return func(folder *os.Root, from, to string) error {
+			if err := inFolder(step, filepath.Join(folder.Name(), to)); err != nil {
 				return err
 			}
-			return inside(from, to)
+			return inside(folder, from, to)
 		}
 	}
 	linkFile, renameFile = act("link", link), act("rename", rename)

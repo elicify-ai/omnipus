@@ -79,8 +79,13 @@ import (
 // home and registers the shipped tools against it.
 func parityDownloadRegistry(t *testing.T) (*tools.ToolRegistry, *BrowserManager, string) {
 	t.Helper()
+	return parityDownloadRegistryCfg(t, parityCfg(t))
+}
+
+func parityDownloadRegistryCfg(t *testing.T, cfg BrowserConfig) (*tools.ToolRegistry, *BrowserManager, string) {
+	t.Helper()
 	ssrf := securityCheckerForParity()
-	mgr, err := NewBrowserManager(parityCfg(t), ssrf)
+	mgr, err := NewBrowserManager(cfg, ssrf)
 	require.NoError(t, err)
 	mgr.key = testKey
 	t.Cleanup(mgr.Shutdown)
@@ -549,7 +554,10 @@ func TestParity_S002_13_TwoBigFiles_SpaceForOne_M09ForSecond(t *testing.T) {
 // empty; the working folder and everything beside it are unchanged (spec
 // S-002.14).
 func TestParity_S002_14_KillAndRestart_StagingEmpty_HomeUnchanged(t *testing.T) {
-	registry, mgr, home := parityDownloadRegistry(t)
+	// The profile lies where the program keeps those of its workspaces.
+	installed := t.TempDir()
+	cfg := parityCfgProfile(t, filepath.Join(installed, "browser", "profiles", testKey.ProfileSegment()))
+	registry, mgr, home := parityDownloadRegistryCfg(t, cfg)
 	srv := parityPages(t)
 
 	needParam(t, registry, "browser_wait", "state", "FR-002/S-002.14")
@@ -567,8 +575,25 @@ func TestParity_S002_14_KillAndRestart_StagingEmpty_HomeUnchanged(t *testing.T) 
 	t.Cleanup(func() { _ = os.Remove(sibling) })
 
 	// Kill the browser, then start again (a fresh manager on the same
-	// profile and the same home).
+	// profile and the same home). A killed program doesn't tidy up, so what the
+	// browser had written by then is put back after the shutdown.
+	staging := downloadsOf(mgr).staging
+	left := map[string][]byte{}
+	require.Eventually(t, func() bool {
+		for _, name := range parityListDir(t, staging) {
+			if content, err := os.ReadFile(filepath.Join(staging, name)); err == nil {
+				left[name] = content
+			}
+		}
+		return len(left) > 0
+	}, 10*time.Second, 50*time.Millisecond, "the browser has begun to write the file")
 	mgr.Shutdown()
+	require.NoError(t, os.MkdirAll(staging, 0o700))
+	for name, content := range left {
+		require.NoError(t, os.WriteFile(filepath.Join(staging, name), content, 0o600))
+	}
+	require.Empty(t, NewBrowserPool(installed, cfg).ReconcileMarkers())
+	require.Empty(t, parityListDir(t, staging), "the staging folder is empty after the start (spec S-002.14)")
 	ssrf := securityCheckerForParity()
 	mgr2, err := NewBrowserManager(parityCfgProfile(t, parityProfileOf(t, mgr)), ssrf)
 	require.NoError(t, err)
@@ -577,9 +602,8 @@ func TestParity_S002_14_KillAndRestart_StagingEmpty_HomeUnchanged(t *testing.T) 
 	registry2 := tools.NewToolRegistry()
 	require.NoError(t, RegisterTools(registry2, newFixedResolver(mgr2), true, home, true))
 
-	// The staging folder is empty (wherever it lives, nothing of the dead
-	// download survives) and the working folder holds only what was there
-	// before: downloads (now empty of files) and the marker.
+	// The working folder holds only what was there before: downloads (now empty of
+	// files) and the marker.
 	time.Sleep(2 * time.Second)
 	require.NoFileExists(t, filepath.Join(home, "downloads", "slow.csv"),
 		"the running download left nothing in downloads")

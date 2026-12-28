@@ -362,6 +362,7 @@ type pointer struct {
 	finger bool                          // the finger may be down
 	at     spot
 	drag   *input.DragData // set while the page drags something
+	pulled bool            // the page may drag something that is not reported yet
 }
 
 // newPointer returns the pointer for the page of page in the tab of tab.
@@ -478,6 +479,7 @@ func (p *pointer) move(ctx context.Context, to spot) error {
 		return err
 	}
 	p.at = to
+	p.pulled = p.button != "" // remembered first, as for a press
 	return p.mouse(chromedp.MouseMoved, p.button).Do(ctx, p.page)
 }
 
@@ -538,6 +540,14 @@ func (p *pointer) stillDown() []lastEvent {
 	}
 	if p.button != "" {
 		add(p.release(), p.page)
+	}
+	if p.pulled {
+		// While a page drags something it gets no mouse and no keys, also not a
+		// person's. The cancel comes after the release: with the answer to that, the
+		// page has seen every move, and a drag has begun if there is one.
+		p.drag = &input.DragData{Items: []*input.DragDataItem{}}
+		add(p.dragCommand(input.DispatchDragEventTypeDragCancel), p.tab)
+		p.drag, p.pulled = nil, false
 	}
 	if p.finger {
 		kind := input.DispatchTouchEventTypeTouchCancel // lifting it could still click
@@ -668,6 +678,7 @@ func (p *pointer) dragTo(ctx, tab context.Context, from, to spot, draggable bool
 			if p.drag == nil {
 				continue
 			}
+			p.pulled = false
 			if err := p.dragEvent(ctx, input.DispatchDragEventTypeDragEnter); err != nil {
 				return err
 			}
@@ -676,7 +687,7 @@ func (p *pointer) dragTo(ctx, tab context.Context, from, to spot, draggable bool
 			return err
 		}
 	}
-	return deliver(dropEvents, func() error {
+	ended := deliver(dropEvents, func() error {
 		if err := p.mayGoOn(ctx); err != nil {
 			return err
 		}
@@ -690,6 +701,10 @@ func (p *pointer) dragTo(ctx, tab context.Context, from, to spot, draggable bool
 		}
 		return p.lift(ctx)
 	})
+	if ended == nil {
+		p.pulled = false // the page saw the end, so it drags nothing
+	}
+	return ended
 }
 
 // awaitDrag notes the drag that the page started, if it did. After the last

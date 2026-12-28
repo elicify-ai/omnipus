@@ -24,7 +24,9 @@ import {
 import type { Task, TaskUpdateRequest, AcceptanceCriterion } from '@/lib/api'
 import { TagInput } from '@/components/workspaces/TagInput'
 import { TaskWebsiteLogins } from '@/components/workspaces/TaskWebsiteLogins'
-import { useTaskWebsiteLogins } from '@/components/workspaces/useTaskWebsiteLogins'
+import {
+  TASK_SAVE_KEY, showSavedTask, touchesWebsiteLogins, useTaskLoginsBeingSaved, useTaskWebsiteLogins, type TaskSave,
+} from '@/components/workspaces/useTaskWebsiteLogins'
 import { JoinMemberCheckbox, WriteSetField } from '@/components/workspaces/PlanMemberFields'
 import { AcceptanceCriteriaEditor } from '@/components/workspaces/AcceptanceCriteriaEditor'
 import { DefinitionOfDoneEditor } from '@/components/workspaces/DefinitionOfDoneEditor'
@@ -400,10 +402,9 @@ export function TaskDetailPanel({ task, onClose, onTaskSelect }: TaskDetailPanel
   const loginSavesInFlight = useRef(0)
   // Every tick sends the complete list, so a second save next to the first could
   // be overwritten by it. The boxes are locked until the running save is through.
+  // That save may also come from before this panel was opened.
   const [loginsLocked, setLoginsLocked] = useState(false)
-  function touchesWebsiteLogins(data: TaskUpdateRequest): boolean {
-    return 'approved_login_references' in data || 'agent_id' in data
-  }
+  const loginsBeingSaved = useTaskLoginsBeingSaved(task?.id)
   useEffect(() => { websiteLogins.reset() }, [task?.id])
   // The server's own approvals take over once they change and none of our
   // saves is still on its way.
@@ -412,12 +413,14 @@ export function TaskDetailPanel({ task, onClose, onTaskSelect }: TaskDetailPanel
     if (loginSavesInFlight.current === 0) websiteLogins.adoptSaved()
   }, [approvedOnServer])
 
-  const { mutate: doUpdate } = useMutation({
-    mutationFn: (data: TaskUpdateRequest) => {
-      if (!task) return Promise.reject(new Error('No task selected'))
-      return updateTask(task.id, data)
+  const doUpdate = (data: TaskUpdateRequest) => saveTask({ id: task?.id ?? '', data })
+  const { mutate: saveTask } = useMutation({
+    mutationKey: TASK_SAVE_KEY,
+    mutationFn: ({ id, data }: TaskSave) => {
+      if (!id) return Promise.reject(new Error('No task selected'))
+      return updateTask(id, data)
     },
-    onMutate: (variables) => {
+    onMutate: ({ data: variables }) => {
       if (savedFadeRef.current) clearTimeout(savedFadeRef.current)
       setSaveError(undefined)
       setSaveStatus('saving')
@@ -427,13 +430,14 @@ export function TaskDetailPanel({ task, onClose, onTaskSelect }: TaskDetailPanel
         setLoginsLocked(true)
       }
     },
-    onSuccess: () => {
+    onSuccess: (saved, { data }) => {
+      if (touchesWebsiteLogins(data)) showSavedTask(queryClient, saved)
       queryClient.invalidateQueries({ queryKey: tasksQueryKeys.list() })
       queryClient.invalidateQueries({ queryKey: ['workspaces'] })
       setSaveStatus('saved')
       savedFadeRef.current = setTimeout(() => setSaveStatus((s) => (s === 'saved' ? 'idle' : s)), 2000)
     },
-    onError: (err: unknown, variables) => {
+    onError: (err: unknown, { data: variables }) => {
       const msg = isApiError(err) ? err.userMessage : err instanceof Error ? err.message : 'Failed to update task'
       setSaveStatus('error')
       setSaveError(msg)
@@ -451,7 +455,7 @@ export function TaskDetailPanel({ task, onClose, onTaskSelect }: TaskDetailPanel
       if ('agent_id' in variables) setAgentOnItsWay(null)
       if (variables.approved_login_references) void websiteLogins.reload()
     },
-    onSettled: (_data, _err, variables) => {
+    onSettled: (_saved, _err, { data: variables }) => {
       if (isPlanMemberPatch(variables)) {
         planMemberInFlight.current = Math.max(0, planMemberInFlight.current - 1)
       }
@@ -1070,7 +1074,7 @@ export function TaskDetailPanel({ task, onClose, onTaskSelect }: TaskDetailPanel
           logins={websiteLogins}
           onToggle={(reference, tick) => doUpdate({ approved_login_references: websiteLogins.toggle(reference, tick) })}
           disabled={agentOnItsWay !== null}
-          locked={loginsLocked}
+          locked={loginsLocked || loginsBeingSaved}
           labelStyle="section"
         />
       )}

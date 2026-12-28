@@ -11,14 +11,19 @@ import (
 // ?boxes and ?plain variants, and /approve with ?stays. Their elements and
 // what they record follow the parity spec's page table for the second step
 // of a sign-in: /two-pages asks for the user name and then the password at
-// the same address; /code asks for the code 481516, offers "Remember this
-// device" and records the code, the tick and how often the page was loaded;
+// the same address; /code asks for a code, 481516 or 4U15L6, offers "Remember
+// this device" and records the code, the tick and how often the page was loaded;
 // /approve shows "Approve on your phone. Number: 47" and moves on to the
 // signed-in page when the test approves on the server — with ?stays only
 // when it is loaded again.
 
-// signinCode is the code /code accepts, per the page table.
-const signinCode = "481516"
+// signinCode and signinCodeLetters are the codes /code accepts, per the page
+// table. The one with letters is for tests that look for it in saved files: six
+// digits can stand there by chance, in a number of a file or a time.
+const (
+	signinCode        = "481516"
+	signinCodeLetters = "4U15L6"
+)
 
 // serveSignin routes the second-step pages; it is part of the main-site
 // router chain.
@@ -174,7 +179,7 @@ func (s *Server) pageCode(w http.ResponseWriter, r *http.Request, site string) {
 			digits = strings.Join(parts, ",")
 		}
 		tick := r.FormValue("remember") == "on"
-		ok := code == signinCode
+		ok := code == signinCode || code == signinCodeLetters
 		det := map[string]any{
 			"code": code, "tick": tick, "ok": ok, "variant": variant,
 		}

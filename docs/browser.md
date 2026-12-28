@@ -14,7 +14,7 @@ If the video cannot connect, you get an error with a reason and a Retry button �
 
 On a fresh install, Mia, Jim and the shipped workers have browser tools. Omnipus does not. Operators can change supported capability settings — see [agents](agents.md) and [tools](tools.md).
 
-An operator can also switch the whole browser off in the server settings (`tools.browser.enabled: false`). When it is off, no agent is offered browser tools and the managed browser used for browsing is closed. An open live browser panel stays open with "The browser is switched off in the settings (tools.browser.enabled) — an operator can turn it back on." and a Retry button. After an operator sets the switch back to `true` and the change has been applied, select Retry to reconnect. Retry does not change the setting; while browsing is off, it shows the same notice again. Setting it back to `true` brings the browser back with the same tool rules as before. While the browser is off, **Skills & Tools** and an agent's **Tools** tab still list the browser tools with their saved permission; that is the permission kept for later, not a sign that agents can use them. Agents' Word, Excel and PowerPoint previews keep working — they use their own hidden Chrome (see [previewing documents](documents.md)).
+An operator can also switch the whole browser off in the server settings (`tools.browser.enabled: false`). When it is off, no agent is offered browser tools and the managed browser used for browsing is closed. From its next turn on, every agent is told that the browser is switched off, so it can tell you instead of looking for it. An open live browser panel stays open with "The browser is switched off in the settings (tools.browser.enabled) — an operator can turn it back on." and a Retry button. After an operator sets the switch back to `true` and the change has been applied, select Retry to reconnect. Retry does not change the setting; while browsing is off, it shows the same notice again. Setting it back to `true` brings the browser back with the same tool rules as before. While the browser is off, **Skills & Tools** and an agent's **Tools** tab still list the browser tools with their saved permission; that is the permission kept for later, not a sign that agents can use them. Agents' Word, Excel and PowerPoint previews keep working — they use their own hidden Chrome (see [previewing documents](documents.md)).
 
 **Saving settings while tabs are open:** tabs stay open while the browser setup stays the same and the workspace still has an agent allowed to browse. Changing the server port or browser setup can close them. Closing the browser keeps its profile, but a website can expire a sign-in. A changed profile folder takes effect after a restart and may already hold sign-ins.
 
@@ -30,7 +30,7 @@ An operator can also switch the whole browser off in the server settings (`tools
 ## How to open and watch
 
 1. In a workspace chat, click **Open browser** in the top bar. The panel docks on the right with a blank tab if browsing has not started.
-2. Alternatively, click **Watch live** on a browser action in the thread.
+2. Alternatively, click **Watch live** on a browser action in the thread. When browser actions are shown there, each line says what the agent was asked to do, for example **Click "Continue"** or **Picture of the visible part**. What was typed or chosen is not in the line; click the line for the details.
 3. Wait for the picture. A spinner shows until the first frame arrives. When the server confirms the same page and capture settings during startup, Omnipus keeps the capture already in progress rather than starting it again. A later recovery request can still restart capture, even if the page and settings have not changed.
 4. Read the status chip in the toolbar: "<Agent> is browsing…" while the agent drives, "Click to drive" when idle, "Also viewing" when someone else is driving.
 5. Select **Expand Browser panel** in the panel heading. In a normal browser tab, it opens the full-screen Browser in a new tab or switches to a recognised existing tab for that Browser session and agent. In an installed app or standalone Chrome window, it opens full screen in that same window; **Back to chat** returns there with Browser re-docked. Use the heading's **Close** control to dismiss the docked panel; closing it does not stop the agent's run. The full-screen view has **Back to chat**; [panels beside chat](using-omnipus-ui.md#panels-beside-chat) explains how it returns.
@@ -81,7 +81,7 @@ An agent can also use a stored login when you write to it from a chat channel, s
 
 ### When the website asks for a second step
 
-Many websites ask for more after the password: a code from a text message, an email or an app, or an approval on your phone. The agent can ask you for it with a card, for example "Mia needs your help to sign in". It names the website and says what it needs. The agent waits, and the page stays open. If no card appears, ask the agent to look at the page.
+Many websites ask for more after the password: a code from a text message, an email or an app, or an approval on your phone. The agent can ask you for it with a card, for example "Mia needs your help to sign in". A card for an approval on your phone reads "Mia needs your help". The card names the website and says what the agent needs. The agent waits, and the page stays open. If no card appears, ask the agent to look at the page.
 
 The card is part of the chat, not a window on top of it. It appears under the last message, directly above the message box.
 
@@ -94,11 +94,11 @@ For a code, **Sent to the page.** confirms sending, not that the website signed 
 
 - **The card waits as long as a question for approval does:** 10 minutes, unless your installation says otherwise. After that nothing is entered. Write to the agent to try again.
 - **Don't want to answer?** Cancel the card, or write a message to the agent that asks. Nothing is entered. A helper's card stays open when you write to the main agent.
-- **Stop** closes pending sign-in cards for the stopped turn and any helpers it reaches. After a restart, an interrupted card cannot be reused; ask for a new one.
+- **Stop** closes pending sign-in cards for the stopped turn and any helpers it reaches. A card for a code then says **Stopped. If you had already sent the code, part of it may be on the page.** A card for an approval on your phone says **Stopped — nothing was entered.** After a restart, an interrupted card cannot be reused; ask for a new one.
 - **Taking over the browser** closes the card too, if it is for one of the tabs you see. Nothing is entered.
 - **Omnipus does not save the code.** It passes the code on to the page and writes it into no vault, log or audit entry. The agent does not get the code back; it is told what happened, for example that the field is filled, or how much was entered before the page changed. While the code stands on the page, the agent can read it there, and page text, a screenshot or a recording made at that moment can contain it.
 - **The code goes only to the page that asked.** If the page has changed before the code goes in, nothing is typed, and the agent is told to look at the page. If it changes while Omnipus fills several boxes, part of the code can already be there. A page with [imitated](#test-a-website) content gets no card.
-- **The page has to keep the code as you entered it.** If it cuts or changes the code, the card says that the page did not take the answer. For this check, spaces, hyphens and capital letters make no difference. Omnipus leaves out spaces and hyphens if the code only fits without them. A code that fits as entered stays as it is.
+- **The page has to keep the code as you entered it.** If it cuts or changes the code, the card says that the page did not take the answer. It may add or remove spaces and hyphens, or change capital letters. You can enter a code with spaces or hyphens, as your app shows it. If it only fits without them, Omnipus leaves them out. Otherwise it goes in as you entered it.
 - **Fewer codes:** if the website offers to remember this device, Omnipus tells the agent to tick that without asking you. If you still need a code every time, ask the agent to tick it. It can also [keep the signed-in state](#keep-a-signed-in-website-for-later).
 - **Several boxes on the page?** There is one card for the whole code, not one for each box. Enter the whole code in its one field. If Omnipus recognises one box for each character, it fills them all. Otherwise it types the code into the box the agent chose, and the website has to spread it.
 - **Omnipus makes no codes itself.** If the website wants a code from an authenticator app, read it in the app and enter it on the card.
@@ -120,7 +120,7 @@ With `browser_login`, an agent can keep the signed-in state of the open website 
 
 | What the agent can do | What happens |
 |---|---|
-| Save | Keeps the state of the open website, encrypted, for this agent in this workspace. The same name again replaces the copy. At most 5 MB |
+| Save | Keeps the state of the open website, encrypted, for this agent in this workspace. The same name again replaces the copy of the same website. For another website, choose another name. At most 5 MB |
 | Load | Replaces that website's state in this workspace's browser. Cookies may also cover related sub-sites. Open the page to see whether the website still accepts it |
 | List | Names, websites and the date each one was saved. The user names and passwords you stored are not in this list |
 | Clear | Signs this workspace's browser out of the open website by removing its cookies and stored data. Load the page again to check. The kept copy stays |
@@ -156,8 +156,8 @@ Ask in your own words; the agent picks the tool.
 
 | You want | What happens |
 |---|---|
-| Upload a file | The agent attaches files it can read, up to 20 at once and 500 MB each. The website may receive them as soon as they are chosen, before anything is sent. Check the page to confirm acceptance |
-| Download a file | With a working folder, the agent's completed download lands in its `downloads` folder. Ask the agent to wait until it is complete: a download still running when the answer ends is cancelled. An existing file is never overwritten: the new one is called `report (1).csv`. At most 500 MB per file and 5 downloads at the same time. With less than 1 GB free on the browser's disk, a download is refused or cancelled |
+| Upload a file | The agent attaches files it can read, up to 20 at once and 500 MB each. The website may receive them as soon as they are chosen, before anything is sent. If the page's file field then lacks one of the files, the agent is told which one. Check the page to confirm acceptance |
+| Download a file | With a working folder, the agent's completed download lands in its `downloads` folder. An agent that may run commands can move it to another folder it has access to. Ask the agent to wait until it is complete: a download still running when the answer ends is cancelled. An existing file is never overwritten: the new one is called `report (1).csv`. At most 500 MB per file and 5 downloads at the same time. With less than 1 GB free on the browser's disk, a download is refused or cancelled |
 | Fill in a form | The result lists each field as filled, failed or not tried. A dialog can leave it partly filled; check the field list before trying again |
 | Fill in a payment or booking form inside another website | Works like the rest of the page, if the agent can read the embedded page. It looks into at most 50 of them, five levels deep |
 | Drag, right-click, double-click, use a shortcut, scroll | Works, also for boards and sliders |
@@ -240,7 +240,7 @@ Other things to watch:
 - Sound starts muted. Click the mute button to hear the page.
 - Before the address bar opens an address, Omnipus checks where it leads, which needs a name lookup. It waits up to about 5 seconds for that check. The page is not opened, and the panel shows the reason as an error, when the lookup takes longer than that, when the address leads to a private or internal network address that an operator has not allowed, or when it is not an `http://` or `https://` address. While that check is running, pressing Enter on a new address replaces the one being checked, and if the browser switches to another tab before the check finishes, the address is not opened on the new tab; enter it again if you still want it there.
 - Your input pauses while the picture is not safe to click on — while the panel reconnects, resizes, or waits for the page to settle. A notice at the bottom says so, and input has its own Retry button when its connection drops.
-- Watching or closing the panel never stops the agent's run. To stop it, press **Stop** in the chat or send `/stop`.
+- Watching or closing the panel never stops the agent's run. To stop it, press **Stop** in the chat or send `/stop`. An action that is already running may still finish.
 
 ## What the agent's browser tools say when a step fails
 
@@ -255,7 +255,7 @@ The agent's browser tools (read an element's text, wait for an element, type int
 | `did not become visible ... the check measured it hidden` | The element exists but is hidden right now | Try the wait again when it should be visible. Reading its text while it stays hidden can come back empty |
 | `was not seen, but ... could not be looked into` | The agent waited for something to go away, but a page embedded in this one did not answer. It may still be there | Look at the page first, then try the same wait again |
 | `on the page and visible right now` | The wait ended without finishing, although the element is there and visible | Try the same wait again. If it keeps failing, the browser may be using out-of-date page information |
-| a dialog is named, with `browser_handle_dialog` | A dialog can block actions on the tab | The agent can dismiss it, or accept it in a run where someone can answer. A scheduled run may accept only a leave-page question caused by its own action. Check the original result before repeating the step that opened it. If that result says `finished: false`, the dialog came before all of it was done (a form, typed text, a double click or a drag); the result names what is missing |
+| a dialog is named, with `browser_handle_dialog` | A dialog can block actions on the tab | The agent can dismiss it, or accept it in a run where someone can answer. A scheduled run may accept only a leave-page question caused by its own action. Check the original result before repeating the step that opened it. If that result says `finished: false`, the dialog came before all of it was done (a form, typed text, a double click or a drag); the result names what is missing. For a click or typed text, the step in the chat reads **Not finished**; open it to see what is missing |
 | `the tab stopped answering` | The tab did not answer even a small, freshly-started check | Handle the dialog if there is one; if there is none, open the page again |
 | `the final check ... failed: (reason)` | The final check failed; the message gives the reason | Retry the step. The page may have changed |
 | `the tab went away (closed or crashed)` | Nothing is left to check | Re-open the page and retry |

@@ -155,7 +155,7 @@ describe('Sign-in step with a code', () => {
 describe('Sign-in step without a field', () => {
   it('shows the approval texts, no field, and the focus on "I\'ve confirmed it"', () => {
     open(step([]))
-    expect(screen.getByTestId('secret-request-asker')).toHaveTextContent('Mia needs your help to sign in')
+    expect(screen.getByTestId('secret-request-asker')).toHaveTextContent(/^Mia needs your help$/)
     expect(screen.getByTestId('secret-request-recipient')).toHaveTextContent(/^Sign-in step/)
     expect(screen.getByTestId('secret-request-promise').textContent).toBe('This closes by itself when the website goes on.')
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
@@ -194,12 +194,15 @@ describe('Focus when the card appears', () => {
     return box
   }
 
-  it.each([['a code', CODE_FIELD], ['an approval', []]])('stays in a message that has been begun; the card is announced (%s)', async (_name, fields) => {
+  it.each([
+    ['a code', CODE_FIELD, 'Mia needs your help to sign in. '],
+    ['an approval', [], 'Mia needs your help. '],
+  ])('stays in a message that has been begun; the card is announced (%s)', async (_name, fields, heading) => {
     const box = withMessageBox('no SMS')
     try {
       open(step(fields))
       expect(box).toHaveFocus()
-      expect(screen.getAllByRole('status').map((status) => status.textContent).join('')).toContain('Mia needs your help to sign in')
+      expect(screen.getAllByRole('status').map((status) => status.textContent).join('')).toContain(heading)
       await userEvent.setup().keyboard(' came{Enter}')
       expect(box.value).toContain('no SMS came')
       expect(document.querySelector('input')?.value ?? '').toBe('')
@@ -207,11 +210,36 @@ describe('Focus when the card appears', () => {
     } finally { box.remove() }
   })
 
-  it('a login card takes the focus as before, also when a message has been begun', () => {
+  // Every other kind of card, with the label of its first field.
+  const KINDS = [
+    ['provider_key', 'API key'], ['mcp_env', 'Token'], ['channel_credential', 'Bot token'], ['mailbox_password', 'Mailbox password'],
+    ['agent_private', 'Variable value'], ['program', 'Program token'], ['website_login', 'User name'], ['unbound', 'Value'],
+  ] as const
+  const cardOf = (kind: (typeof KINDS)[number][0], label: string) => step(
+    [{ key: 'first', label, plain: true }, { key: 'second', label: 'Second field' }],
+    { recipient: { kind, lines: ['Where it is used'] } },
+  )
+
+  it.each(KINDS)('%s: a begun message keeps the focus, its rest stays out of the card, and the card is announced', async (kind, label) => {
     const box = withMessageBox('no SMS')
     try {
-      open(step([{ key: 'username', label: 'User name', plain: true }, { key: 'password', label: 'Password' }], { recipient: { kind: 'website_login', lines: ['Site: https://shop.example'] } }))
-      expect(screen.getByLabelText(/^User name/)).toHaveFocus()
+      open(cardOf(kind, label))
+      expect(box).toHaveFocus()
+      expect(cardStatus().textContent).toBe('Mia needs a secret. The website sent a code to your phone.')
+      await userEvent.setup().keyboard(' came')
+      expect(box).toHaveValue('no SMS came')
+      expect(screen.getByLabelText(new RegExp(`^${label}`))).toHaveValue('')
+      expect(screen.getByLabelText(/^Second field/)).toHaveValue('')
+      expect(api.submit).not.toHaveBeenCalled()
+    } finally { box.remove() }
+  })
+
+  it.each(KINDS)('%s: with an empty message box the focus goes to the first field, without a second announcement', (kind, label) => {
+    const box = withMessageBox('')
+    try {
+      open(cardOf(kind, label))
+      expect(screen.getByLabelText(new RegExp(`^${label}`))).toHaveFocus()
+      expect(cardStatus().textContent).toBe('')
     } finally { box.remove() }
   })
 
@@ -264,7 +292,7 @@ describe('Focus while the person is in another card', () => {
     appear(step([], jim))
     expect(code).toHaveFocus()
     expect(code).toHaveValue('4815')
-    expect(announced()).toContain('Jim needs your help to sign in')
+    expect(announced()).toContain('Jim needs your help. ')
     await user.keyboard('16{Enter}')
     await waitFor(() => expect(screen.getByTestId('secret-request-result').textContent).toBe('Sent to the page.'))
     expect(api.submit.mock.calls).toEqual([['step-1', { values: { code: CODE } }]])
@@ -366,7 +394,6 @@ describe('How a sign-in step ends', () => {
     ['cancelled', 'Closed — nothing was entered.'],
     ['refused', 'Closed — the page has changed or did not take the answer. The agent looks at it.'],
     ['expired', 'Time is up — nothing was entered. Write to the agent to try again.'],
-    ['stopped', 'Stopped — nothing was entered.'],
     ['interrupted', 'Request unavailable — Omnipus was restarted. The agent can ask again.'],
   ]
   it.each(ends)('%s, with and without a field', (state, text) => {
@@ -378,6 +405,28 @@ describe('How a sign-in step ends', () => {
       expect(screen.queryByTestId('secret-request-submit')).not.toBeInTheDocument()
       unmount()
     }
+  })
+
+  // Stop can come while the code is being typed: the state is the same, so the
+  // sentence has to be true whether the code had been sent or not.
+  it.each([
+    ['with a field', CODE_FIELD, 'Stopped. If you had already sent the code, part of it may be on the page.'],
+    ['without a field', [], 'Stopped — nothing was entered.'],
+  ] as const)('stopped, %s: live and loaded again', (_name, fields, text) => {
+    const { unmount } = open(step([...fields]))
+    closeFromServer('stopped')
+    expect(screen.getByTestId('secret-request-result').textContent).toBe(text)
+    expect(screen.queryByTestId('secret-request-submit')).not.toBeInTheDocument()
+    unmount()
+    const { type: _type, ...request } = step([...fields])
+    void _type
+    act(() => {
+      useSecretRequestStore.getState().reset()
+      useSessionStore.setState({ activeSessionId: SESSION })
+      useSecretRequestStore.getState().reconcileSession(SESSION, [{ ...request, state: 'stopped', updated_at: AT }])
+    })
+    render(<SecretRequestThreadTail />)
+    expect(screen.getByTestId('secret-request-result').textContent).toBe(text)
   })
 
   it('a chat that is loaded again shows the same end from the state alone', () => {
@@ -402,7 +451,7 @@ describe('How a sign-in step ends', () => {
   it('cards of several agents stand below each other, each with its agent', () => {
     open(step(CODE_FIELD), step([], { request_id: 'step-2', acting_agent_id: 'jim', acting_agent_name: 'Jim' }))
     expect(screen.getAllByTestId('secret-request-asker').map((line) => line.textContent))
-      .toEqual(['Mia needs your help to sign in', 'Jim needs your help to sign in'])
+      .toEqual(['Mia needs your help to sign in', 'Jim needs your help'])
   })
 })
 

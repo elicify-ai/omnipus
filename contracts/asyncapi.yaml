@@ -4081,7 +4081,7 @@ components:
           message: "This agent’s working folder could not be opened. Check that the disk has space and the folder is writable."
           attribution: config
         model_unavailable:
-          message: "The model you picked isn’t available for this turn, so this reply used the previous model. Check the model in Settings."
+          message: "The model you picked isn't available. Any reply here came from the agent's own model. Check the model in Settings."
           attribution: config
         model_retired:
           # provider-messages spec D9/D11: a provider retired or refused the configured
@@ -4466,7 +4466,7 @@ components:
           message: "This agent’s working folder could not be opened. Check that the disk has space and the folder is writable."
           attribution: config
         model_unavailable:
-          message: "The model you picked isn’t available for this turn, so this reply used the previous model. Check the model in Settings."
+          message: "The model you picked isn't available. Any reply here came from the agent's own model. Check the model in Settings."
           attribution: config
         model_retired:
           # provider-messages spec D9/D11: a provider retired or refused the configured

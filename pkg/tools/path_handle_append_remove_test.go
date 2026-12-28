@@ -106,7 +106,57 @@ func TestPathHandle_AppendAndRemoveRefuseReadersAndSkills(t *testing.T) {
 			_, err := handle.OpenAppend()
 			require.ErrorIs(t, err, tc.want)
 			require.ErrorIs(t, handle.Remove(), tc.want)
+			_, err = handle.OpenFolder()
+			require.ErrorIs(t, err, tc.want)
 			require.FileExists(t, notes)
 		})
 	}
+}
+
+// The folder is opened once and stays that folder when its path leads elsewhere.
+func TestPathHandle_OpenFolderStaysOnTheFolder(t *testing.T) {
+	policy, notes := madeFolder(t)
+	handle := writeHandle(t, policy, "made")
+	folder, err := handle.OpenFolder()
+	require.NoError(t, err)
+	defer folder.Close()
+	require.NoError(t, handle.Close(), "the folder stays usable without the handle")
+	content, err := folder.ReadFile("notes")
+	require.NoError(t, err)
+	require.Equal(t, "one", string(content))
+	if runtime.GOOS == "windows" {
+		return // an open folder can't be renamed there
+	}
+	aside := filepath.Dir(notes) + "-before"
+	require.NoError(t, os.Rename(filepath.Dir(notes), aside))
+	require.NoError(t, os.Mkdir(filepath.Dir(notes), 0o755))
+	require.NoError(t, folder.WriteFile("new", nil, 0o600))
+	require.FileExists(t, filepath.Join(aside, "new"))
+	require.NoFileExists(t, filepath.Join(filepath.Dir(notes), "new"))
+}
+
+// The folder became a link to somewhere else before it was opened.
+func TestPathHandle_OpenFolderRefusesASwappedFolder(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("links need a special right on Windows")
+	}
+	policy, notes := madeFolder(t)
+	handle := writeHandle(t, policy, "made")
+	require.NoError(t, os.RemoveAll(filepath.Dir(notes)))
+	require.NoError(t, os.Symlink(t.TempDir(), filepath.Dir(notes)))
+	_, err := handle.OpenFolder()
+	require.Error(t, err)
+}
+
+// Reading is possible outside the working folder too, but such a folder is not opened.
+func TestPathHandle_OpenFolderRefusesAFolderFoundForReading(t *testing.T) {
+	policy, _ := madeFolder(t)
+	handle, err := ResolvePath(context.Background(), policy, "test", "", FSOpRead, t.TempDir())
+	require.NoError(t, err)
+	defer handle.Close()
+	folder, err := handle.OpenFolder()
+	if err == nil {
+		require.NoError(t, folder.Close())
+	}
+	require.ErrorIs(t, err, ErrOutsideScope)
 }

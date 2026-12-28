@@ -20,7 +20,7 @@ const (
 	hintLogin    = hintLine + "this page has a password field for %s. If your task needs this sign-in, do it now: "
 	hintNoCard   = hintLine + "this page has a password field for %s. If your task needs this sign-in, fill the form with "
 	hintCode     = hintLine + "this page asks for a one-time code. "
-	hintApproval = hintLine + "there is little to do on this page. "
+	hintApproval = hintLine + "if the page says that nobody is signed in and doesn't show what the person asked for, "
 	hintCodeDone = hintLine + "the code is in the page. Boxes not ticked yet are listed in \"unticked\". "
 	endOfPage    = "[/UNTRUSTED_CONTENT]"
 )

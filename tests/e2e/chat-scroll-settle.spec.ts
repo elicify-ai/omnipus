@@ -438,8 +438,8 @@ async function holdHighlightTheme(page: Page) {
   return { requests, release, dispose: async () => { release(); await page.unroute(pattern, handler) } }
 }
 
-async function readLastCodeRow(page: Page, position?: string) {
-  return page.evaluate(({ sel, position }) => {
+async function readLastCodeRow(page: Page, position?: string, measureNatural = false) {
+  return page.evaluate(({ sel, position, measureNatural }) => {
     const pos = position ?? window.__store.getState().messages.at(-1)?.historyPosition
     if (!pos) return null
     const row = document.querySelector<HTMLElement>(`${sel} [data-index][data-history-position="${pos}"]`)
@@ -448,20 +448,47 @@ async function readLastCodeRow(page: Page, position?: string) {
     const pre = row.querySelector('pre.shiki')
     const code = pre ?? row.querySelector('[data-testid="shiki-container"]')
     const codeBox = code?.getBoundingClientRect()
-    const fallback = !pre && code ? getComputedStyle(code, '::before') : null
-    return {
-      position: pos, index: Number(row.dataset.index), height: box.height, scrollHeight: row.scrollHeight,
-      highlighted: !!pre, visible: getComputedStyle(row).visibility === 'visible',
-      plainSource: fallback?.display === 'block' && fallback.visibility === 'visible' ? fallback.content : '',
-      codeInsideRow: !!codeBox && codeBox.height > 0 && codeBox.top >= box.top - 1 && codeBox.bottom <= box.bottom + 1,
+    const codeContainer = row.querySelector('[data-testid="shiki-container"]')
+    const fallback = codeContainer ? getComputedStyle(codeContainer, '::before') : null
+    const scrollHeight = row.scrollHeight
+    const plainSource = fallback?.display === 'block' && fallback.visibility === 'visible' ? fallback.content : ''
+    const viewport = row.closest(sel)!.getBoundingClientRect()
+    let naturalHeight: number | null = null
+    if (measureNatural) {
+      // Measure a copy at the same width and in the same CSS context, but
+      // without the outer height pin. A drawn row's scrollHeight alone cannot
+      // detect a too-tall pin: it includes the extra blank space.
+      const reference = row.cloneNode(true) as HTMLElement
+      reference.removeAttribute('data-history-anchor')
+      reference.removeAttribute('data-history-position')
+      Object.assign(reference.style, {
+        position: 'absolute', top: '0', left: '-10000px', visibility: 'hidden',
+        boxSizing: 'border-box', width: `${box.width}px`,
+      })
+      reference.style.setProperty('height', 'auto', 'important')
+      reference.style.setProperty('min-height', '0', 'important')
+      reference.style.setProperty('max-height', 'none', 'important')
+      row.parentElement!.append(reference)
+      try { naturalHeight = reference.getBoundingClientRect().height }
+      finally { reference.remove() }
     }
-  }, { sel: LIST_SEL, position })
+    return {
+      position: pos, index: Number(row.dataset.index), height: box.height, scrollHeight, naturalHeight,
+      highlighted: !!pre, visible: getComputedStyle(row).visibility === 'visible', plainSource,
+      codeInsideRow: !!codeBox && codeBox.height > 0 && codeBox.top >= box.top - 1 && codeBox.bottom <= box.bottom + 1,
+      codeInsideViewport: !!codeBox && codeBox.top >= viewport.top - 1 && codeBox.bottom <= viewport.bottom + 1,
+    }
+  }, { sel: LIST_SEL, position, measureNatural })
 }
 
 function expectNaturalLastCodeRow(row: NonNullable<Awaited<ReturnType<typeof readLastCodeRow>>>, phase: string) {
   expect(row.height, `${phase}: the last code row must be at least 180 px, not another entry's 24 px pin (measured ${row.height} px)`).toBeGreaterThanOrEqual(180)
   expect(row.height, `${phase}: the last code row must show its whole content, not clip it with overflow:hidden`).toBeGreaterThanOrEqual(row.scrollHeight - 2)
   expect(row.codeInsideRow, `${phase}: the whole code body must sit inside the last row's own box`).toBe(true)
+  if (row.naturalHeight === null) throw new Error(`${phase}: the reference height was not measured`)
+  // One CSS pixel is the existing browser geometry envelope, not extra room
+  // for a fixed-height row to be either shorter or taller than its own content.
+  expect(Math.abs(row.height - row.naturalHeight), `${phase}: ${row.height}px drawn height must match ${row.naturalHeight}px natural height`).toBeLessThanOrEqual(1)
 }
 
 /**
@@ -494,9 +521,14 @@ async function runVerboseCase(page: Page, oneCase: { rows: string; codeIndex: nu
       await expect.poll(async () => (await readLastCodeRow(page))?.index, {
         message: 'setup: the latest page draws its last code row at index 99 before the older fills',
       }).toBe(99)
-      const latest = await readLastCodeRow(page)
+      const latest = await readLastCodeRow(page, undefined, true)
       expect(latest, 'setup: the last code row remains drawn before the older fills').not.toBeNull()
       expect(latest!.highlighted, 'setup: the latest code row must start before colouring').toBe(false)
+      expect(latest!.index, 'the geometry is sampled at index 99 before fills move the row').toBe(99)
+      expect(latest!.visible, 'the original saved code row is visible at index 99').toBe(true)
+      expect(latest!.codeInsideViewport, 'the pending code body fits in the viewport at index 99').toBe(true)
+      expectNaturalLastCodeRow(latest!, 'latest page at index 99')
+      expect(latest!.plainSource, 'at index 99 the pending code shows the original source').toContain('one line')
       lastCodePosition = latest!.position
     }
     await page.waitForTimeout(400)
@@ -537,7 +569,7 @@ async function runVerboseCase(page: Page, oneCase: { rows: string; codeIndex: nu
         const row = await readLastCodeRow(page, lastCodePosition!)
         return row?.visible ? row.index : null
       }, { message: 'setup: the same last code row is visible at its new window index' }).toBe(oneCase.codeIndex)
-      pendingCodeRow = await readLastCodeRow(page, lastCodePosition!)
+      pendingCodeRow = await readLastCodeRow(page, lastCodePosition!, true)
       expect(pendingCodeRow, 'setup: the last code row is drawn after the window moves').not.toBeNull()
       expect(pendingCodeRow!.highlighted, 'setup: the row must still be awaiting colouring for the first height measurement').toBe(false)
       expect(themeGate.requests.length, 'setup: the actual highlight theme request is held').toBeGreaterThan(0)
@@ -575,11 +607,12 @@ async function runVerboseCase(page: Page, oneCase: { rows: string; codeIndex: nu
     // The last-row case checks its own natural geometry on both sides of
     // colouring. The 11th-last case mounts mid-fill and checks its coloured shape.
     if (themeGate) {
-      const after = await readLastCodeRow(page, lastCodePosition!)
+      const after = await readLastCodeRow(page, lastCodePosition!, true)
       expect(after, 'the same last code row stays drawn after colouring').not.toBeNull()
       expect(after!.index, 'the same last code row is still at its shifted window index').toBe(oneCase.codeIndex)
       expect(after!.highlighted, 'the last code row really finished colouring').toBe(true)
       expectNaturalLastCodeRow(after!, 'after colouring')
+      expect(after!.plainSource, 'highlighting no longer paints a second copy of the plain source').toBe('')
       const before = pendingCodeRow!.height
       console.log(`last code row at shifted window index ${after!.index}: ${before} → ${after!.height} px across colouring`)
       expect(Math.abs(after!.height - before), 'the last code row keeps its own natural height across colouring (within 1 px)').toBeLessThanOrEqual(1)
@@ -745,6 +778,107 @@ async function openShortRows(page: Page, mixed: boolean) {
   expect(end.distance, 'precondition: the chat opens at its recent end').toBeLessThanOrEqual(1)
   return { errors, heights, openedAt }
 }
+
+test('two native clamps at the loaded end keep the saved text in place', async ({ browser }) => {
+  const context = await browser.newContext({ viewport: VIEWPORT })
+  const page = await context.newPage()
+  try {
+    const errors: string[] = []
+    page.on('console', message => { if (message.type() === 'error') errors.push(message.text()) })
+    page.on('pageerror', error => errors.push(error.stack || String(error)))
+    // Use the real normal-flow fallback so the browser clamps directly when
+    // content shrinks, without a virtualizer first moving the scroll position.
+    await page.addInitScript(() => { Reflect.set(window, 'ResizeObserver', undefined) })
+    const count = 40
+    const height = 80
+    const rows = Array.from({ length: count }, () => 'a80')
+    await page.goto(`${harnessUrl}#${encodeURIComponent(JSON.stringify({ rows, h: LIST_H, w: LIST_W }))}`)
+    const list = page.locator(LIST_SEL)
+    const selector = '[data-history-content] > [data-history-position]'
+    await expect(list.locator(selector), 'setup: all saved rows draw in normal flow').toHaveCount(count)
+    expect(await page.locator('[data-harness-fatal]').count(), 'no startup error').toBe(0)
+    expect(await page.evaluate(() => window.__buildId), 'the clamp test drives its own build').toBe(runBuildId)
+    expect(await list.evaluate(node => getComputedStyle(node).overflowAnchor), 'only the native end clamp, not native scroll anchoring').toBe('none')
+    await list.evaluate((node, { selector, height }) => {
+      for (const row of node.querySelectorAll<HTMLElement>(selector)) {
+        Object.assign(row.style, { boxSizing: "border-box", height: `${height}px`, overflow: "hidden" })
+      }
+    }, { selector, height })
+    await page.evaluate(sid => window.__store.getState().enterHistoryReading(sid), SID)
+    const nativeEnd = await list.evaluate(async node => {
+      const nextPaint = () => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+      await nextPaint()
+      // scrollHeight and clientHeight are independently rounded. Ask the
+      // browser to clamp a write beyond the end and keep that exact position
+      // as the setup witness instead of subtracting the two rounded sizes.
+      node.scrollTop = 2 * node.scrollHeight
+      const maximum = node.scrollTop
+      await nextPaint()
+      return maximum
+    })
+    expect(await page.evaluate(() => window.__store.getState().history.viewMode), 'setup: an already historical reader').toBe('historical')
+
+    const passes = await list.evaluate(async (node, selector) => {
+      const rows = [...node.querySelectorAll<HTMLElement>(selector)]
+      const first = rows[0]!
+      const view = node.getBoundingClientRect()
+      const held = rows.find(row => row.getBoundingClientRect().top >= view.top && row.getBoundingClientRect().bottom <= view.top + node.clientHeight)
+      if (!held?.dataset.historyPosition || !held.textContent?.trim()) throw new Error("setup: no complete saved text in the viewport at the loaded end")
+      const snapshot = () => ({
+        top: node.scrollTop,
+        extent: node.scrollHeight,
+        gap: node.scrollHeight - node.clientHeight - node.scrollTop,
+        source: held.dataset.historyPosition,
+        text: held.textContent,
+        offset: held.getBoundingClientRect().top - node.getBoundingClientRect().top,
+        rows: [...node.querySelectorAll<HTMLElement>(selector)].map(row => row.dataset.historyPosition),
+        mode: window.__store.getState().history.viewMode,
+      })
+      const nextPaint = () => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+      const scrolls: Array<{ top: number; native: boolean }> = []
+      const observe = (event: Event) => scrolls.push({ top: node.scrollTop, native: event.isTrusted })
+      node.addEventListener('scroll', observe)
+      try {
+        const initial = snapshot()
+        const firstIsAbove = first.getBoundingClientRect().bottom <= view.top
+        const steps = []
+        for (const [index, shrink] of [16, 24].entries()) {
+          const before = snapshot()
+          const previousHeight = first.getBoundingClientRect().height
+          first.style.height = `${previousHeight - shrink}px`
+          // Forced layout reads the native clamp in the same JavaScript turn.
+          // There was no scroll write or synthetic scroll event after setup.
+          const clamped = snapshot()
+          const eventsBeforeDelivery = scrolls.length
+          await nextPaint()
+          window.dispatchEvent(new Event('resize'))
+          await nextPaint()
+          const settled = snapshot()
+          steps.push({ index, shrink, before, clamped, eventsBeforeDelivery, settled, previousHeight })
+        }
+        return { initial, firstIsAbove, steps, scrolls }
+      } finally { node.removeEventListener('scroll', observe) }
+    }, selector)
+    console.log(`native end ${nativeEnd}px; clamps ${passes.steps.map(step => `${step.before.top} → ${step.clamped.top} → ${step.settled.top}px`).join(', ')}`)
+    expect(passes.initial.rows, 'setup: the scrollable range contains all saved rows').toHaveLength(count)
+    expect(nativeEnd, 'setup: the normal-flow conversation overflows').toBeGreaterThan(0)
+    expect(passes.initial.top, 'setup: the reader starts exactly at the native scroll maximum').toBe(nativeEnd)
+    expect(passes.firstIsAbove, 'both shrinks take place wholly above the visible text').toBe(true)
+    expect(passes.initial.source, 'setup: the held text has a saved identity').toBeDefined()
+    expect(passes.initial.text, 'setup: the held row contains text').not.toBe('')
+    for (const step of passes.steps) {
+      const phase = `native clamp ${step.index + 1}`
+      expect(step.previousHeight, `${phase}: it starts at the independently dimensioned row height`).toBe(height - (step.index === 0 ? 0 : 16))
+      expect(step.eventsBeforeDelivery, `${phase}: the position already changed before its native scroll notification`).toBe(step.index)
+      expect(step.clamped, `${phase}: shrinking content clamps exactly once and preserves the same text and saved range`).toStrictEqual({
+        ...passes.initial, top: step.before.top - step.shrink, extent: step.before.extent - step.shrink,
+      })
+      expect(step.settled, `${phase}: neither the scroll notification nor a neutral redraw applies the shrink again`).toStrictEqual(step.clamped)
+    }
+    expect(passes.scrolls, 'one native scroll notification per shrink and no extra correction movement').toStrictEqual(passes.steps.map(step => ({ top: step.clamped.top, native: true })))
+    expect(errors, 'the two clamps do not crash the chat').toStrictEqual([])
+  } finally { await context.close() }
+})
 
 for (const shape of ['70 short rows then30 tall rows', '100 short rows'] as const) {
   for (const phase of ['opening', 'one second at rest', 'scrollbar jump'] as const) {

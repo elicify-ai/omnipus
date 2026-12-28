@@ -129,7 +129,7 @@ function focusComposer(): void {
   composer?.focus()
 }
 
-/** The person has begun a message: a sign-in step that appears now must not take the next keystrokes. */
+/** The person has begun a message: a card that appears now must not take the next keystrokes. */
 function messageBegun(): boolean {
   const composer = document.querySelector<HTMLTextAreaElement>('[data-testid="chat-input"]')
   return Boolean(composer?.value)
@@ -222,7 +222,10 @@ function PendingStatus({ entry, announced }: { entry: SecretRequestEntry; announ
 }
 
 function askerLine(request: SessionStateSecretRequest): string {
-  return `${request.acting_agent_name} needs ${isSignInStep(request) ? 'your help to sign in' : 'a secret'}`
+  const name = request.acting_agent_name
+  if (!isSignInStep(request)) return `${name} needs a secret`
+  // Without a field the step is not always a sign-in; a purchase can wait for the phone too.
+  return request.fields.length > 0 ? `${name} needs your help to sign in` : `${name} needs your help`
 }
 
 /** What is read out where the focus starts: for a website its site and promise, for a sign-in step also what to do. */
@@ -376,14 +379,14 @@ function PendingForm({ entry, describedBy, onFocusLeft }: { entry: SecretRequest
   const malformed = (request.fields.length < 1 && !signInStep) || request.fields.length > 8
 
   // Focus starts on the first field (FR-109), without a field on the button.
-  // A sign-in step comes while the agent works, so it leaves a message that has
-  // been begun alone: its rest would land in the card. No card takes the focus
-  // from another card.
+  // A card comes while the agent works, so it leaves a message that has been
+  // begun alone: its rest would land in the card. No card takes the focus from
+  // another card.
   useEffect(() => {
     const own = form.current?.closest('[data-testid="secret-request-card"]')
-    if (focusIsInAnotherCard(own) || (signInStep && messageBegun())) onFocusLeft()
+    if (focusIsInAnotherCard(own) || messageBegun()) onFocusLeft()
     else (inputs.current[0] ?? submitButton.current)?.focus()
-  }, [onFocusLeft, signInStep])
+  }, [onFocusLeft])
   // Sending disabled the control that had the focus. After a refusal it comes
   // back to the start, unless the person has gone elsewhere.
   useEffect(() => {
@@ -507,7 +510,7 @@ const TERMINAL_TEXT: Record<Exclude<SessionStateSecretRequest['state'], 'pending
   expired: 'Time is up — nothing was stored.',
 }
 
-/** FR-052: a chat that is loaded again knows only the state, so each state has one text; `submitted` has two. */
+/** FR-052: a chat that is loaded again knows only the state, so each state has one text; `submitted` and `stopped` have two. */
 const STEP_END_TEXT: Record<Exclude<SessionStateSecretRequest['state'], 'pending' | 'submitted'>, string> = {
   cancelled: 'Closed — nothing was entered.',
   refused: 'Closed — the page has changed or did not take the answer. The agent looks at it.',
@@ -519,6 +522,8 @@ const STEP_END_TEXT: Record<Exclude<SessionStateSecretRequest['state'], 'pending
 function endTextFor(request: SessionStateSecretRequest, state: Exclude<SessionStateSecretRequest['state'], 'pending'>): string {
   if (!isSignInStep(request)) return TERMINAL_TEXT[state]
   if (state === 'submitted') return request.fields.length > 0 ? 'Sent to the page.' : 'Done.'
+  // Stop can come while the code is being typed, and the state doesn't say so.
+  if (state === 'stopped' && request.fields.length > 0) return 'Stopped. If you had already sent the code, part of it may be on the page.'
   return STEP_END_TEXT[state]
 }
 

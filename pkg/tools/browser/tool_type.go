@@ -77,6 +77,17 @@ func (t *TypeTool) Parameters() map[string]any {
 	}
 }
 
+// NormalizeArgs drops timeout_ms next to ask_person, where agents add it by habit:
+// the card has its own time.
+func (t *TypeTool) NormalizeArgs(args map[string]any) map[string]any {
+	if args["ask_person"] == nil {
+		return args
+	}
+	args = maps.Clone(args)
+	delete(args, "timeout_ms")
+	return args
+}
+
 // parse reads the options of a call: the fields, and whether it is the single
 // one that the options themselves name.
 func (t *TypeTool) parse(args map[string]any) (fields []*formField, single bool, refused *tools.ToolResult) {

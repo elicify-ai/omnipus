@@ -30,6 +30,9 @@ func answerVersionAfter(t *testing.T, delay func(program string) time.Duration) 
 		case <-time.After(delay(program)):
 			return "Google Chrome for Testing 151.0.7922.77\n", nil
 		case <-ctx.Done():
+			// On the simulated clock the limit of the whole search can end at the
+			// same instant. Let everything due now run before the answer.
+			synctest.Wait()
 			return "", ctx.Err()
 		}
 	}

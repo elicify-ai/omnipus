@@ -6,6 +6,7 @@ package browser
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -45,12 +46,11 @@ const (
 		"boxes the first one. The person enters the code on a card, and Omnipus puts it into the page. If the page has " +
 		"just refused a code, do the same again at once and say so on the card. Never ask for a code in the chat, with " +
 		"AskUserQuestion or with request_secret." + loadHint
-	shortPageHint = "there is little to do on this page. If it waits for the person, for example for an approval on their " +
-		"phone, do that step with them now: tick a box about remembering this device, if there is one, then call " +
-		"browser_wait with ask_person (say what to do, with any number shown), a text from the page and state \"gone\". " +
-		"They see a card, and you go on when the page does. If it asks for a code: browser_type with ask_person. If it " +
-		"says that nobody is signed in and your task needs it: open the website's sign-in page and sign in, without " +
-		"asking first." + loadHint
+	shortPageHint = "if the page says that nobody is signed in and doesn't show what the person asked for, open the " +
+		"website's sign-in page and sign in, without asking first; otherwise don't sign in. If it waits for the person, for " +
+		"example for an approval on their phone: tick a box about remembering this device, if there is one, then call " +
+		"browser_wait with ask_person (say what to do, with any number shown), a text from the page and state \"gone\". They " +
+		"see a card, and you go on when the page does. If it asks for a code: browser_type with ask_person." + loadHint
 
 	keepSignInHint = " Once you are signed in, offer to keep the sign-in with browser_login."
 	codeDoneHint   = "the code is in the page."
@@ -202,7 +202,7 @@ func (p *pageFrames) askEmbedded(limit context.Context, f *pageFrame, asked *ato
 	if err != nil {
 		p.failed(f, err, limit)
 		f.children = nil
-		if limit.Err() != nil {
+		if limit.Err() != nil || errors.Is(err, context.DeadlineExceeded) { // the question has a timer of its own
 			f.awaitAnswer()
 			f.session = nil // the end of the call has nothing to ask it
 		}
@@ -231,7 +231,7 @@ func (f *pageFrame) asksForSignIn(limit context.Context) (signInAsks, error) {
 	if err := callOn(ctx, f.doc, signInFieldsJS, &found, minCodeBoxes, maxShortPage); err != nil {
 		return signInAsks{}, err
 	}
-	asks := signInAsks{code: found.Code || found.Boxes, fields: found.Fields, chars: found.Chars}
+	asks := signInAsks{code: found.asksForCode(), fields: found.Fields, chars: found.Chars}
 	if site, ok := asSite(found.At); ok && found.Password {
 		asks.passwordAt = site
 	}
@@ -250,8 +250,11 @@ type signInFields struct {
 	At    string `json:"at"`
 }
 
+func (f signInFields) asksForCode() bool { return f.Code || f.Boxes }
+
 // signInFieldsJS runs on the document of a page. A field for a one-time code is not
-// one for a password, whatever its type.
+// one for a password, whatever its type. The boxes of a code are empty or show one
+// sign each. Fields with a longer placeholder, such as "City" or "MM/YY", are a form.
 const signInFieldsJS = `function(minBoxes, maxChars) {` + domHelpersJS + boxRunJS + `
   var found = {password: false, code: false, boxes: false, fields: 0, chars: 0, at: (` + pageSiteJS + `)()};
   var inRun = new Set();
@@ -265,7 +268,8 @@ const signInFieldsJS = `function(minBoxes, maxChars) {` + domHelpersJS + boxRunJ
       if (el.localName === 'input' && !inRun.has(el)) {
         var run = boxRun(el);
         run.forEach(function(box) { inRun.add(box); });
-        found.boxes = found.boxes || run.length >= minBoxes;
+        var form = run.some(function(box) { return (box.getAttribute('placeholder') || '').trim().length > 1; });
+        found.boxes = found.boxes || run.length >= minBoxes && !form;
       }
       return;
     }

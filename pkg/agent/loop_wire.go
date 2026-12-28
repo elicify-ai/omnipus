@@ -1179,15 +1179,8 @@ func (rw *registerSharedToolsWire3) registerBrowserTools(agentID string, agent *
 			// localhost:<gateway.port> there too — the blanket-loopback
 			// widening the ADR rejected. CloneWithGatewayOrigin returns an
 			// independent checker sharing the singleton's block-lists/allowlist
-			// but carrying its own exception. The SSRF-disabled branch already
-			// mints a fresh per-agent checker, so it takes the exception directly.
-			var browserSSRF *security.SSRFChecker
-			if bw.rw.rs.al.ssrfChecker != nil {
-				browserSSRF = bw.rw.rs.al.ssrfChecker.CloneWithGatewayOrigin("localhost", bw.rw.cfg.Gateway.Port)
-			} else {
-				browserSSRF = security.NewSSRFChecker(nil)
-				browserSSRF.AllowGatewayOrigin("localhost", bw.rw.cfg.Gateway.Port)
-			}
+			// but carrying its own exception.
+			browserSSRF := bw.rw.rs.al.browserAddresses.CloneWithGatewayOrigin("localhost", bw.rw.cfg.Gateway.Port)
 
 			// browser_evaluate registration: the tool is ALWAYS registered,
 			// on every agent, regardless of this flag — registration has
@@ -1377,7 +1370,7 @@ func (bw *registerSharedToolsWire3RegisterBrowserTools) createBrowserManager(key
 		return nil, err
 	}
 	m.AttachPool(bw.pool, key)
-	m.SetAddressRules(bw.rw.rs.al.ssrfChecker, bw.portSnapshot)
+	m.SetAddressRules(bw.rw.rs.al.browserAddresses, bw.portSnapshot)
 	return m, nil
 }
 

@@ -232,6 +232,8 @@ A person wants the participant list out of the way until needed (R4, D6): a smal
 6. **Given** costs include an unpriced model call, **When** the panel shows the cost, **Then** it says the cost is incomplete.
 7. **Given** the panel is open, **When** the person leaves the group, **Then** the panel closes.
 
+**Founder decision 27 Dec 2026: group chats show no money.** In US-7, the cost display in acceptance scenario 3 and the incomplete marker in acceptance scenario 6 are superseded. The other panel content and controls stay.
+
 ### User Story 8 - Start a group from a chat, with an invisible summary (Priority: P1)
 
 A person in an agent's main chat wants to add another agent; this starts a new group in a new session, and the invited agent gets a short background summary that is never posted in the chat (R6, D9, D10, D18, D20).
@@ -249,6 +251,7 @@ A person in an agent's main chat wants to add another agent; this starts a new g
 5. **Given** the model provider is down, **When** a group is started, **Then** the group opens, the first message goes out at once and the panel says "Invitation context: unavailable".
 6. **Given** the origin chat contains a recognised key or credential, **When** the summary is made, **Then** the recognised value is not in the summary.
 7. **Given** a summary was made, **When** the panel shows "Cost so far", **Then** it includes the summary's cost once.
+   **Founder decision 27 Dec 2026: group chats show no money.** This changes only what is shown; server accounting stays unchanged.
 8. **Given** the summary is still being made, **When** the person sends the first message, **Then** the message is never held; the invited agent simply goes without the summary.
 9. **Given** the first request to a member could not be stored and is retried, or another request reaches the member meanwhile, **When** the requests are delivered, **Then** the member receives the summary exactly once and a request that went out without it never gets it later.
 
@@ -392,7 +395,7 @@ Frames refer to the approved wireframe (`docs/internal/design/1449/`): 1 normal 
 | Attention avatar + "Open <Agent>'s main chat" | - | - | link target unknown: line without link (as the existing "Open main chat" rule: shown when Omnipus can find that main chat) | - | animation while waiting; stops when resolved |
 | Group message box (shared composer, group profile) | disabled with reason "waiting for the group" until the first live view | placeholder "Message the group - type @ to address someone" | blocked reasons (reconnecting, read-only, snapshot pending) in the notice area; upload error on the chip; nothing-to-send refusal | attachments chips with some failed: failed chips marked, others kept | message posted, box cleared |
 | Header Participants button, frame 3 | rendered once the group is known | n/a (a group has at least two agents; the team room may be hidden below two) | - | members unknown: button hidden | avatar stack (3 + "+N") and count; pressed state while the panel is open |
-| Participants panel, frame 4 | skeleton rows while the group record loads | - | group record failed: error line with Retry | cost unpriced: "incomplete" marker; invitation context "generating..." | status per member, links, menu, Add participant, cost, invitation context |
+| Participants panel, frame 4 | skeleton rows while the group record loads | - | group record failed: error line with Retry | cost unpriced: "incomplete" marker; invitation context "generating..." | status per member, links, menu, Add participant, cost, invitation context<br>**Founder decision 27 Dec 2026: group chats show no money.** This changes only what is shown; server accounting stays unchanged. |
 | Invitation context disclosure | "Invitation context: generating..." | n/a | "Invitation context: unavailable" | - | summary text rendered through the shared markdown pipeline |
 | Approval / question cards in the group | as in the normal chat | none | as in the normal chat (expired, cancelled) | several pending: shown one at a time with "+N more" as in the normal chat | card shown with "for group <name>" origin; resolved card closes |
 | Library panel delete confirmation (existing panel, D26) | "Deleting..." on the confirm button, as today | - | partial failure: error naming the file, the file stays listed, Delete can be repeated | - | file without a chat copy: today's dialog; file with a chat copy: the dialog adds that the copy used in chats is deleted too and chats will show the file as unavailable |
@@ -1202,6 +1205,8 @@ Expected values come from this spec, the cited contract schemas and the ADR; nev
 - **When** the panel is open
 - **Then** each member row shows its status and a link to the member's own chat with a menu, and the panel shows Add participant, "Cost so far" and "Invitation context"
 
+**Founder decision 27 Dec 2026: group chats show no money.** In S-52, the panel shows no cost line. The unpriced case in S-57 shows neither an amount nor an incomplete marker.
+
 #### Scenario: S-53 Ask again fills the message box with that member addressed
 **Traces to**: User Story 7, Acceptance Scenario 4
 **Category**: Alternate Path
@@ -1245,6 +1250,8 @@ Expected values come from this spec, the cited contract schemas and the ADR; nev
 - **Given** the group's allocated cost is flagged unpriced
 - **When** the panel shows "Cost so far"
 - **Then** it shows the amount and an "incomplete" marker
+
+**Founder decision 27 Dec 2026: group chats show no money.** This changes only what is shown; server accounting stays unchanged.
 
 #### Scenario: S-58 The panel closes when the person leaves the group
 **Traces to**: User Story 7, Acceptance Scenario 7
@@ -1365,6 +1372,8 @@ Expected values come from this spec, the cited contract schemas and the ADR; nev
 - **Given** the summary call cost 0.02 dollars
 - **When** the panel shows "Cost so far", also after a reload and after a repeated cost-line write
 - **Then** the group's cost includes 0.02 once
+
+**Founder decision 27 Dec 2026: group chats show no money.** This changes only what is shown; server accounting stays unchanged.
 
 #### Scenario: S-69 The first message sent while the summary is generating is never held
 **Traces to**: User Story 8, Acceptance Scenario 8
@@ -1853,6 +1862,8 @@ Procedure and independence rules: root `CLAUDE.md` ("Hands-on pipeline"), `.clau
 | UAT-35 (D27) | US-2 AS 2.3, US-4 AS 4.6; S-150 | Set `session_messaging.steer_body` to 1,000 and send a group message of 1,001 characters; then set it to 131,072 and send 70,000 characters | First: refused naming the 1,000-byte limit; then refused naming the 65,536-byte limit; a 1,000-character message is accepted at the first setting; nothing refused is posted | message size, operator setting | Change the setting, send both sizes, compare each error text with the limit in force | Stable: T-65 |
 | UAT-36 (AE, D28) | US-9 AS 9.10; S-151 | Address Jarvis in two groups at once so one step answers both requests, with work that needs a tool approval | The card is shown only in Jarvis's own chat; both groups show Jarvis's attention animation with "Open Jarvis's main chat"; after approving there, both animations stop | approvals, origin rule, live view | Open both groups in a second browser; confirm no card in either; follow one link; approve; confirm both animations stop | Not yet: needs a real model that batches both requests |
 
+**Founder decision 27 Dec 2026: group chats show no money.** For UAT-17, verify that the Participants panel shows no amount or incomplete marker, even for an unpriced call. Keep the other panel and layout checks.
+
 ### Test Implementation Order
 
 Names are placeholders; qa-lead names the real tests in RED. Order follows the ADR's corrected order (BE-0, QA-R1, FE-0, FE-C, FE-1, QA-R3, BE-1..BE-4, QA-R4, FE-2, FE-3, QA-M).
@@ -2218,6 +2229,7 @@ Retired by D21 (stop request and stop outcome datasets); ids are not reused.
 - **FR-033**: System MUST show in the header slot one Participants button containing up to three avatars, an overflow marker for more, and the member count, with `aria-pressed` reflecting the panel.
 - **FR-034**: System MUST open the Participants panel only on demand, MUST NOT list it as a strip entry, and MUST close it when the person leaves the group.
 - **FR-035**: System MUST show in the panel per member the status, a link to its main chat and a mute/unmute/remove menu, plus Add participant (disabled with the existing explanation in the team room), delete for squads and ad-hoc groups, "Cost so far" with an incomplete marker when unpriced, and "Invitation context".
+  - **Founder decision 27 Dec 2026: group chats show no money.** In FR-035, omit the cost line and the unpriced marker; keep the other panel content.
 - **FR-036**: System MUST fill the message box with the member addressed when the person chooses Ask again on an interrupted request, and MUST NOT send it.
 - **FR-037**: System MUST keep the chat column unchanged when the panel opens.
 
@@ -2231,6 +2243,7 @@ Retired by D21 (stop request and stop outcome datasets); ids are not reused.
 - **FR-044**: System MUST expose the summary text only through the group read used by the panel, and MUST NOT put it into any entry, live update or mirrored chat.
 - **FR-045**: System MUST publish summary status changes (not text) on the group's live metadata, and the open panel MUST refetch the group record on a `ready` change and after every reconnect while its detail may be stale (FR-079), showing "generating", the text, or "Invitation context: unavailable".
 - **FR-046**: System MUST count the summary's cost once into the group's allocated cost ("Cost so far") and record it once in the call-accounting log attributed to the origin agent and its model, only when the call ran. It MUST NOT write any entry, visible or hidden, into the origin chat to carry this cost (D9: the original chat stays unchanged), so per-agent usage totals that are summed from chat sessions do not include it (TD-9, 2026-10-29).
+  **Founder decision 27 Dec 2026: group chats show no money.** This changes only what is shown; server accounting stays unchanged.
 - **FR-047**: System MUST NOT state in the UI, documentation or tests that passwords written in plain prose are removed from the summary (D18).
 
 **Approvals and questions**
@@ -2328,7 +2341,7 @@ Existing pages read before naming destinations: `docs/group-chats.md` (current t
 | TODO | UI / behaviour change | User-facing page | Matching update |
 |---|---|---|---|
 | DOC-001 | The group is the normal chat: formatting, images and files both ways, same message box without session-only controls, 16 attachments, files kept after deletion, agent text is display-only | `docs/group-chats.md` (intro, "Who receives your message", "How agents answer", new "Images and files", "Deleting a group", "Limits in this version") | Describe the screen and message box; replace the statement that a deleted group's files are removed with the D19 rule (journal only; library files stay); remove "Secret requests are not handled" or restate it as "a link to the agent's chat" |
-| DOC-002 | Participants button and panel; Add participant moved to the right end; starting a group; invitation context | `docs/group-chats.md` ("Add participant", "Member states", new "Participants panel" and "Invitation context") | Replace "top-left"; document panel contents, Ask again, cost; "Cost so far" includes the summary's cost, which is not added to the origin agent's chat usage (TD-9); invitation context: what it is, never posted, readable in the panel, shown as generating or "Invitation context: unavailable", **and the plain statement that anything written in the original chat except recognised keys may appear in it (D18, #1467)** |
+| DOC-002 | Participants button and panel; Add participant moved to the right end; starting a group; invitation context | `docs/group-chats.md` ("Add participant", "Member states", new "Participants panel" and "Invitation context") | Replace "top-left"; document panel contents, Ask again, cost; "Cost so far" includes the summary's cost, which is not added to the origin agent's chat usage (TD-9); invitation context: what it is, never posted, readable in the panel, shown as generating or "Invitation context: unavailable", **and the plain statement that anything written in the original chat except recognised keys may appear in it (D18, #1467)**<br>**Founder decision 27 Dec 2026: group chats show no money.** The guide describes no cost in the panel. |
 | DOC-003 | Cards for this group's work appear in the group, only for work that answers the group; helper, unrelated, mixed-input and two-group cards stay in the agent's chat; attention avatar; stopping happens in the agent's own chat | `docs/group-chats.md` ("Approvals and questions", "How agents answer") | Replace "belong to its main chat, not to the group" with the D8/D15/D23/D28 rule (when one step of an agent answers two groups, the card is in the agent's own chat and both groups show the attention cue and link); say there is no Stop in the group and point to the agent's own chat; document Ask again |
 | DOC-004 | A card can be answered in a group, only for work that answers the group | `docs/security.md` ("Approve a request") | Same decision and grant scope wherever answered; one decision wins; a step that also handles other input keeps its cards in the agent's chat |
 | DOC-005 | Minimal header: no bar or border; controls at the right end; helper breadcrumb; group Participants control; shared history behaviour; **file cards in every chat** | `docs/using-omnipus-ui.md` ("The chat area", "Who each message is from", "Reading earlier messages", "Sessions", and the existing Retry guidance) | Describe the header controls per chat kind; state that groups use the same list, history, Return to latest and message box; **add: a file card (yours or an agent's, any file type) downloads by mouse or keyboard (Enter); if the file cannot be fetched the card shows an error with Retry, which repeats the same file fetch and is not a message resend or a repeat of the agent's work** |
@@ -2449,7 +2462,7 @@ Recorded 2026-10-28 on the coordinator's instruction; none needs the founder. TD
 | TD-4 (A-4, A-9) | The same file listed twice in a message or answer | Accepted as listed and shown once per listed reference; retention counted once per (entry, reference) | Default, owner may refine during RED with evidence (backend-lead) | DS-1 row 32, DS-12 row 16, T-03, T-06 |
 | TD-6 (A-6) | Participants tooltip wording | "Participants" | Default, owner may refine during RED with evidence (frontend-lead) | S-100, T-37 |
 | TD-8 (Q-BE-1, 2026-10-29) | Size bound on stored group entries (`RoomEntry.text`) | No 65,536 maximum on the entry schema; today's read bound of 5,242,880 stays; the 65,536-byte limit (D27) applies to writes only (`RoomMessageRequest`, the server check, `answer_request`) | Architect decision on contract shape. Rationale: a read schema tighter than what was once accepted makes old groups unreadable; D24's "one limit" governs what may be submitted | Contract table (`RoomEntry`), S-152, T-30, T-55, SC-012, FR-074 |
-| TD-9 (Q-BE-2, 2026-10-29) | Where the summary's cost is counted | The group's "Cost so far" plus one call-accounting record for the origin agent; no hidden usage entry in the origin chat; per-agent usage totals summed from chat sessions therefore leave it out | Architect decision. Rationale: D9 and FR-038 keep the original chat unchanged; the cost is small (one call per started group) and stays visible in the group | FR-046, T-21, DOC-002 |
+| TD-9 (Q-BE-2, 2026-10-29) | Where the summary's cost is counted | The group's "Cost so far" plus one call-accounting record for the origin agent; no hidden usage entry in the origin chat; per-agent usage totals summed from chat sessions therefore leave it out | Architect decision. Rationale: D9 and FR-038 keep the original chat unchanged; the cost is small (one call per started group) and stays visible in the group<br>**Founder decision 27 Dec 2026: group chats show no money.** This changes only what is shown; server accounting stays unchanged. | FR-046, T-21, DOC-002 |
 | TD-7 (A-7) | Participants panel on narrow widths | Same as the other registered side panels; no new behaviour | Default, owner may refine during RED with evidence (frontend-lead) | S-49, T-35 |
 
 ## Grill Round 1 Dispositions

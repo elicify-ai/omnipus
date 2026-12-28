@@ -9,6 +9,7 @@ import { leaveGateThen } from '@/components/panel-shell/leaveGate'
 import type { MessagePartStatus } from '@assistant-ui/react'
 import { isClientTruncatedResult, isToolResultRef } from '@/store/chat'
 import { humanizeToolName } from '@/lib/humanizeToolName'
+import { browserActivityLine } from '@/lib/browserActivityLine'
 import { useChatPreferencesStore } from '@/store/chatPreferences'
 import { shouldRenderToolCall } from '@/lib/toolVisibility'
 import {
@@ -241,10 +242,10 @@ export function GenericToolCall({
           data-testid="tool-call-toggle"
         >
           {statusConfig.indicator}
-          <span className="text-[var(--color-secondary)] font-medium">
-            {humanizeToolName(toolName)}
+          <span className="min-w-0 truncate text-[var(--color-secondary)] font-medium">
+            {browserActivityLine(toolName, args) ?? humanizeToolName(toolName)}
           </span>
-          <span className={cn('text-[var(--color-muted)]')}>
+          <span className={cn('shrink-0 text-[var(--color-muted)]')}>
             {statusConfig.label}
           </span>
         </DisclosureRow>

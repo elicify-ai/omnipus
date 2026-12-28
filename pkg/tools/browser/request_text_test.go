@@ -143,11 +143,11 @@ func TestRequestText_TabClosedMeanwhile(t *testing.T) {
 			}
 			parityNavigate(t, registry, pages.url+"/gone")
 			_, tab := onlyTab(t, mgr)
-			log, err := logOfTab("test", tab)
-			require.NoError(t, err)
 
-			// The call stops at the list of requests while the tab is closed.
-			log.mu.Lock()
+			// The call stops on its way to the list of requests while the tab is
+			// closed. The list itself stays free: the browser's events write into it,
+			// and while one of them waits, no call gets any further.
+			pageLogs.mu.Lock()
 			ended := make(chan *tools.ToolResult, 1)
 			go func() { ended <- requestText(t, registry, 1) }()
 			reached := false
@@ -158,12 +158,12 @@ func TestRequestText_TabClosedMeanwhile(t *testing.T) {
 				reached = strings.Contains(stacks.String(), "browser.requestDetails+")
 			}
 			c := chromedp.FromContext(tab)
-			_, err = cdp.Call(context.Background(), c.Browser, target.CloseTarget, target.CloseTargetParams{TargetID: c.Target.TargetID})
+			_, err := cdp.Call(context.Background(), c.Browser, target.CloseTarget, target.CloseTargetParams{TargetID: c.Target.TargetID})
 			closed := false
 			for limit := time.Now().Add(5 * time.Second); !closed && time.Now().Before(limit); time.Sleep(10 * time.Millisecond) {
 				closed = closedInChrome(context.Background(), tab)
 			}
-			log.mu.Unlock()
+			pageLogs.mu.Unlock()
 			require.True(t, reached, "the call came to the list of requests")
 			require.NoError(t, err)
 			require.True(t, closed, "the tab was closed during the call")

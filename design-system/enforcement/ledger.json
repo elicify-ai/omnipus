@@ -9093,6 +9093,11 @@
       "path": "src/components/ui/popupHost.test.tsx",
       "kind": "test",
       "reason": "Exact test-only boundary for Notifications #1604: mounts the existing application-classified ToastContainer to drive the \u00a710.1 pop-up host oracles (durations, cap, removal, D70 suppression, D68 stop_notice never pops) through the production frame path. This host depends on application state and has no public library export; no production import, public export, scanner rule, or QA assertion is changed."
+    },
+    {
+      "path": "src/components/screens/taskLoginsReopened.test.tsx",
+      "kind": "test",
+      "reason": "Exact test-only boundary for #2306: mounts the existing application-classified ToastContainer beside the real task panel so a failed save shows the real visible message. The application-only import is confined to this test; no production consumer, public export, scanner rule, or assertion is changed."
     }
   ]
 }

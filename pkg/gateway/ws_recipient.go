@@ -125,7 +125,11 @@ func (hcm *wsHandlerHandleChatMessage) admitRecipientRequest() {
 			if hcm.transcriptPersisted {
 				hcm.sendMessageStatus("received")
 			}
-			return nil
+			// The request itself runs on the recipient's own model. The choice
+			// is for this chat's agent when the answer comes back.
+			var choice map[string]string
+			hcm.applyModelChoice(&choice)
+			return hcm.h.agentLoop.SavePersonModelPick(hcm.sessionID, choice)
 		},
 	})
 	if errors.Is(err, errRecipientSourceRefused) {
