@@ -333,7 +333,7 @@ var allApprovalDenialReasons = []string{
 }
 
 // approvalRegistryV2 is the central in-process approval registry (FR-016, FR-070).
-// It enforces the saturation cap (default 64) and the full Approval State Table.
+// It enforces the saturation cap, when one is set, and the full Approval State Table.
 //
 // The V2 suffix is historical: it originally distinguished this registry from
 // the legacy wsApprovalRegistry / exec_approval_request/response WS protocol
