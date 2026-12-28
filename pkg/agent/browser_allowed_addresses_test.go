@@ -142,8 +142,8 @@ func TestBrowserAllowedAddresses_OpenTabsStay(t *testing.T) {
 	stays := func() {
 		t.Helper()
 		require.Contains(t, loop.BrowserManagers(), mgr)
-		res := call("browser_evaluate", map[string]any{"js": "window.stays"})
-		require.Contains(t, res.ForLLM, "typed by a person", "the open page is still the same one")
+		page := call("browser_evaluate", map[string]any{"js": "window.stays"})
+		require.Contains(t, page.ForLLM, "typed by a person", "the open page is still the same one")
 	}
 	stays()
 
