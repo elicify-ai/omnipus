@@ -26,8 +26,12 @@ type attachedFilePath func(hostPath string) (path string, ok bool)
 //     from a chat app): as before, buildUploadAnnouncement.
 //   - A file in a Library that this turn can read: its real path, the one
 //     read_file opens.
-//   - A file in a Library that this turn cannot read (gone, a folder, another
-//     workspace, not allowed): no path, and the request to attach it again.
+//   - A file in the Library of the turn's own workspace that this turn cannot
+//     read (a folder, not allowed): no path, and the request to attach it
+//     again.
+//   - A file in the Library of another workspace that this turn cannot read:
+//     no path, and the same text a missing file there gets (S-12), so the
+//     text does not say whether the file exists.
 func announceAttachedFile(
 	ref, localPath string, meta media.MediaMeta, workspaceID string, readable attachedFilePath,
 ) string {
@@ -37,7 +41,8 @@ func announceAttachedFile(
 	if _, recorded := LookupUploadWorkPath(ref); recorded {
 		return buildUploadAnnouncement(ref, meta)
 	}
-	if !inSomeLibrary(localPath, workspaceID) {
+	place := libraryOf(localPath, workspaceID)
+	if place == noLibrary {
 		return buildUploadAnnouncement(ref, meta)
 	}
 	// The path is not shortened: the agent passes it on as it is. A name with
@@ -45,37 +50,73 @@ func announceAttachedFile(
 	if path, ok := readable(localPath); ok && !strings.ContainsFunc(path, unicode.IsControl) {
 		return "\n\n[user uploaded: " + path + "]"
 	}
+	if place == otherLibrary {
+		// The name comes from the reference, as for a missing file, never
+		// from the path in the other workspace.
+		return unavailableText(sanitizeInjectedName(fallbackName(meta.Filename, ref)))
+	}
 	return "\n\n" + attachAgainText(sanitizeInjectedName(fallbackName(meta.Filename, localPath)))
 }
 
-// attachAgainText is the sentence for a Library file the agent gets no path
-// for. name is already cleaned.
+// attachAgainText is the sentence for a file in the turn's own Library that
+// the agent gets no path for. name is already cleaned.
 func attachAgainText(name string) string {
 	return "[attached file can't be used: " + name + ". Ask the user to attach it again.]"
 }
 
-// inSomeLibrary reports whether hostPath lies in a workspace Library, the
-// turn's own first. A file that is gone counts through its folder.
-func inSomeLibrary(hostPath, workspaceID string) bool {
-	return library.ResolveHostPath(library.ResolveScope{
+// unavailableText is the text for every other attached file that can't be
+// used. name is already cleaned.
+func unavailableText(name string) string {
+	return "[attachment unavailable: " + name + "]"
+}
+
+// libraryPlace says where a host path lies.
+type libraryPlace uint8
+
+const (
+	noLibrary    libraryPlace = iota // in no workspace Library
+	ownLibrary                       // in the Library of the turn's workspace
+	otherLibrary                     // in the Library of another workspace
+)
+
+// libraryOf reports where hostPath lies. The turn's own workspace is tried
+// first, so a folder shared by two workspaces counts as the turn's own. A
+// file that is gone counts through its folder. A turn without a workspace has
+// no Library of its own.
+func libraryOf(hostPath, workspaceID string) libraryPlace {
+	found := library.ResolveHostPath(library.ResolveScope{
 		Home: config.OmnipusHomeDir(), WorkspaceID: workspaceID, AllWorkspaces: true,
-	}, hostPath).InLibrary()
+	}, hostPath)
+	switch {
+	case !found.InLibrary():
+		return noLibrary
+	case workspaceID != "" && found.WorkspaceID == workspaceID:
+		return ownLibrary
+	default:
+		return otherLibrary
+	}
 }
 
 // missingAttachedFile is the text for an attached file that is gone (#2310
-// S-12). For a Library file the agent is told to have it attached again; for
-// everything else the earlier text stays. localPath is "" when the reference
-// itself could not be resolved: then only a workspace Library reference whose
-// entry is gone counts, not a refused or broken reference.
+// S-12). Only for a file in the Library of the turn's own workspace is the
+// agent told to have it attached again. A file in another workspace's Library
+// and a file in no Library get the earlier text, the same one an existing
+// file in another workspace gets (Chief Architect, 28 Dec 04:52Z).
+//
+// A workspace reference that got this far is the turn's own: the media store
+// checks the caller's workspace before it looks for the entry, so a reference
+// to another workspace ends as a refusal, never as "not found". localPath is
+// "" when the reference itself could not be resolved: then only an own entry
+// that is gone or set aside counts, not a refused or broken reference.
 func missingAttachedFile(ref, localPath, workspaceID, name string, cause error) string {
-	gone := localPath != "" && (media.IsWorkspaceRef(ref) || inSomeLibrary(localPath, workspaceID))
+	gone := localPath != "" && (media.IsWorkspaceRef(ref) || libraryOf(localPath, workspaceID) == ownLibrary)
 	if localPath == "" && media.IsWorkspaceRef(ref) {
 		gone = errors.Is(cause, medialibrary.ErrNotFound) || errors.Is(cause, medialibrary.ErrEntryStranded)
 	}
 	if gone {
 		return attachAgainText(name)
 	}
-	return "[attachment unavailable: " + name + "]"
+	return unavailableText(name)
 }
 
 // turnAttachedFilePath gives the resolver of attached files the read rules of

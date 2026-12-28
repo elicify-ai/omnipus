@@ -356,7 +356,7 @@ C-1 to C-4 and C-6 are decided.
 | # | What's ambiguous | Likely assumption | Question to resolve |
 |---|---|---|---|
 | C-5 | Error kinds and answer forms not verified in real calls **[U]** | A known case must match a recorded or documented answer; unknown errors are `other` | Confirm the unmeasured refusal, credit and plan cases in the follow-up. For an unexpected success answer, follow FR-22; never retry automatically |
-| FR-32 | A foreign Library reference may be refused before the file is identified | Never announce a path | Confirm whether that early refusal should also ask for a new attachment, or keep the existing unavailable notice |
+| FR-32 | A foreign Library reference may be refused before the file is identified | Never announce a path | Settled, Chief Architect, 28 Dec 04:52Z: keep the existing unavailable notice (S-12) |
 | FR-29 | The same file can appear under two references on two history pages | Dedupe on each page; join a matching live or replay item rather than appending it | Confirm how the client treats different references to the same file when both pages are open |
 
 ---
@@ -452,7 +452,7 @@ US-1.2 = User Story 1, Acceptance Scenario 2. "Stand-in" is a local server in th
 **S-12 A file that can't be used** — US-2.4, Error
 - **Given** an attached Library file that is deleted, a folder, not readable for this turn, or in another workspace
 - **When** the message is sent
-- **Then** no path is announced. For a recognized Library file that is gone, stranded or cannot be read, use `[attached file can't be used: <name>. Ask the user to attach it again.]`. The handling of a reference refused before the file can be identified is open (see "Ambiguity Warnings").
+- **Then** no path is announced. A file in the Library of this chat's workspace that is gone, stranded or cannot be read gets `[attached file can't be used: <name>. Ask the user to attach it again.]`. A file in another workspace's Library always gets `[attachment unavailable: <name>]`, whether it exists there or not, so the text gives nothing away. A reference to another workspace is refused before the file is looked up and gets the same text. If this turn may really read a file in another workspace, S-11 applies (Chief Architect, 28 Dec 04:52Z)
 
 **S-13 No link where it does not belong** — US-2.5, Edge
 - **Given** document preview pages, a browser screenshot, a file sent with `send_file`, or a created picture outside a Library
@@ -1105,6 +1105,7 @@ The owner of a lane writes its pages; `docs-verifier` checks them.
 | 04:27Z | founder | Finish the first landing; plan real OpenAI, Google and MiniMax normal-key trials as follow-up |
 | 04:32Z | Chief Architect | Ordinary media belongs on history pages, without duplicates or page thumbnails, and counts toward the byte limit |
 | 04:32Z | Chief Architect | In group chats, a picture is an ordinary attachment: no waiting frame or change link |
+| 04:52Z | Chief Architect | A file in another workspace's Library always gets `[attachment unavailable: <name>]`, existing or not. "Ask the user to attach it again" is only for a file in the turn's own workspace |
 
 **Assembly details.** The 03:35Z chat handoff fixes the retry text, the live end announcement and the unreadable-result line. The assembly list also requires a dash for unreported tokens on the top Usage cards.
 
