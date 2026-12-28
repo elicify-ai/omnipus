@@ -6,9 +6,7 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/config"
-	"github.com/elicify-ai/omnipus/pkg/constants"
 	"github.com/elicify-ai/omnipus/pkg/logger"
-	"github.com/elicify-ai/omnipus/pkg/steer"
 )
 
 // This file holds what the loop does with a result that carries a created
@@ -47,36 +45,57 @@ func (ex *agentLoopRunTurnToolsExecute) createdPictureCallID() string {
 	return ex.toolCallID
 }
 
-// writeCreatedPictureLine fills in shown and puts the object as one JSON line,
-// ended by a line break, on top of the text for the agent. It runs after the
-// handing over. Nothing happens for a result without CreatedPicture.
+// pictureHandedOver marks a created picture as shown: it was handed over for
+// sending without an error. The apps of neverShows stay at no (FR-30).
+func (ex *agentLoopRunTurnToolsExecute) pictureHandedOver() {
+	if ex.toolResult == nil || ex.toolResult.CreatedPicture == nil {
+		return
+	}
+	ex.toolResult.CreatedPicture.Shown = !neverShows(ex.rx.rr.rq.ri.rf.rt.ts.channel)
+}
+
+// mediaPublished takes the outcome of handing a result's media to the bus. A
+// failure is logged for every tool; a created picture is then not shown, and
+// shown otherwise.
+func (ex *agentLoopRunTurnToolsExecute) mediaPublished(err error) {
+	if err == nil {
+		ex.pictureHandedOver()
+		return
+	}
+	ts := ex.rx.rr.rq.ri.rf.rt.ts
+	logger.WarnCF("agent", "Failed to hand tool media to the bus",
+		map[string]any{"agent_id": ts.agent.ID, "tool": ex.toolName, "channel": ts.channel, "error": err.Error()})
+	ex.pictureNotShown()
+}
+
+// writeCreatedPictureLine puts the object as one JSON line, ended by a line
+// break, on top of the text for the agent, and a last line that says whether
+// the user sees the picture. It runs after the handing over, which has set
+// shown. Nothing happens for a result without CreatedPicture.
 func (ex *agentLoopRunTurnToolsExecute) writeCreatedPictureLine() {
 	result := ex.toolResult
 	if result == nil || result.CreatedPicture == nil {
 		return
 	}
-	ts := ex.rx.rr.rq.ri.rf.rt.ts
-	al := ex.rx.rr.rq.ri.rf.rt.al
+	channel := ex.rx.rr.rq.ri.rf.rt.ts.channel
 
 	closing := pictureNotShownText
 	switch {
+	case result.CreatedPicture.Shown:
+		closing = pictureShownText
 	case len(result.Media) == 0:
 		// Not registered for the chat, Stop was accepted, or sending failed.
-	case !al.mediaAudienceIsUser(ex, ts.transcriptSessionID):
-		// A steered session keeps its media in its own chat record.
-	case al.mainConnectorTurn(ts.channel, ts.transcriptSessionID):
-		closing = pictureMainText // the note of that branch is already in the text
-	case neverShows(ts.channel):
+	case strings.HasSuffix(result.ForLLM, mainConnectorMediaNote(channel)):
+		// The branch for a Main conversation fed by an app has just put its
+		// note at the end of the text; this sentence follows it.
+		closing = pictureMainText
+	case neverShows(channel):
 		closing = pictureMayNotShowText
-	case ex.rx.turnChannelManager != nil && ts.channel != "" && !constants.IsInternalChannel(ts.channel),
-		al.bus != nil:
-		result.CreatedPicture.Shown = true
-		closing = pictureShownText
 	}
 
 	line, err := json.Marshal(result.CreatedPicture)
 	if err != nil {
-		// The object holds only strings and one flag; keep the tool's text.
+		// The object holds only strings and one flag; keep the text of the tool.
 		logger.ErrorCF("agent", "created picture: result line not written",
 			map[string]any{"tool": ex.toolName, "error": err.Error()})
 		return
@@ -86,18 +105,6 @@ func (ex *agentLoopRunTurnToolsExecute) writeCreatedPictureLine() {
 		text = append(text, result.ForLLM)
 	}
 	result.ForLLM = strings.Join(append(text, closing), "\n")
-}
-
-// mediaAudienceIsUser reports whether this session's media goes to the user.
-// It asks the same resolver as audienceFor, without a second boundary
-// observation: deliverToolOutput has already recorded this boundary.
-func (al *AgentLoop) mediaAudienceIsUser(ex *agentLoopRunTurnToolsExecute, sessionID string) bool {
-	resolver := al.getSteerAudienceResolver()
-	if resolver == nil {
-		return true
-	}
-	audience, _, err := resolver.Audience(ex.rx.ctx, sessionID)
-	return err == nil && audience == steer.AudienceUser
 }
 
 // neverShows reports the chat apps that take a picture without an error but

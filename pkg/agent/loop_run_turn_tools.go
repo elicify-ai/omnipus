@@ -1882,9 +1882,11 @@ func (ex *agentLoopRunTurnToolsExecute) deliverToolOutput() {
 				if !ex.pictureNotShown() {
 					ex.toolResult = tools.ErrorResult(fmt.Sprintf("failed to deliver attachment: %v", err)).WithError(err)
 				}
+			} else {
+				ex.pictureHandedOver()
 			}
 		} else if ex.rx.rr.rq.ri.rf.rt.al.bus != nil {
-			ex.rx.rr.rq.ri.rf.rt.al.bus.PublishOutboundMedia(ex.rx.ctx, outboundMedia)
+			ex.mediaPublished(ex.rx.rr.rq.ri.rf.rt.al.bus.PublishOutboundMedia(ex.rx.ctx, outboundMedia))
 		}
 		if ex.toolResult.CreatedPicture == nil {
 			ex.toolResult.ArtifactTags = buildArtifactTags(ex.rx.rr.rq.ri.turnMediaStore, ex.toolResult.Media)
