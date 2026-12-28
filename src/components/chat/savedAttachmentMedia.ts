@@ -46,6 +46,19 @@ export function savedAttachmentMedia(
   })
 }
 
+/**
+ * The one list of files a message shows. Files this tab sent are shown as sent,
+ * unless each of them is also in the saved list under the same address: then
+ * the saved list is the complete one, and the sent items only lend it their
+ * names. The address decides, never the file name.
+ */
+export function messageFiles(sent: readonly MediaAttachment[] | undefined, saved: readonly MediaAttachment[]): readonly MediaAttachment[] {
+  if (!sent?.length) return saved
+  const savedUrls = new Set(saved.map((file) => file.url))
+  if (!sent.every((file) => savedUrls.has(file.url))) return sent
+  return saved.map((file) => sent.find((item) => item.url === file.url) ?? file)
+}
+
 /** The chat's workspace comes from loaded chat metadata, which lives in the query cache. */
 function subscribeToChatMetadata(onChange: () => void): () => void {
   return queryClient.getQueryCache().subscribe(onChange)

@@ -1,7 +1,6 @@
 import type { HistoryActionKind } from './types'
-import type { Attachment } from '@/lib/api/generated/openapi-types'
 import type { SessionHistoryPage, SessionHistoryEntry } from '@/lib/api/history-types'
-import type { ChatMessage, MediaAttachment, SessionChatState } from './types'
+import type { ChatMessage, SessionChatState } from './types'
 import { historyMetadata, historyRowsPatch, mergeHistoryEntry, retainedPending } from './history-state'
 import { isClearContextMarker } from '@/lib/clearMarker'
 import { mediaRefURL } from '@/lib/library-attachment'
@@ -428,30 +427,19 @@ export function bindHistoryEntries(bucket: SessionChatState, entries: readonly S
  * The saved copy of a message this tab sent has a new id, and an answer without
  * its files is not a removal (see mergeHistoryEntry). It takes them from the
  * tab's own row of the same client message, which it replaces. A saved list
- * stays the list that counts, but a media reference in it has no file name.
+ * stays the list that counts, but a media reference in it has no file name: the
+ * sent items it names by that exact reference come along to name them. A file
+ * saved under a path is never paired by its name, which two files can share.
  */
 function withSentFiles(entry: SessionHistoryEntry, bucket: SessionChatState): ChatMessage {
   const saved: ChatMessage = entry
   if (saved.role !== 'user' || !saved.clientMessageId || saved.media?.length) return saved
   const sent = Object.values(bucket.messagesById).find(row => row.role === 'user' && (row.clientMessageId ?? row.id) === saved.clientMessageId)
   if (sent?.role !== 'user' || !(sent.attachments?.length || sent.media?.length)) return saved
-  if (saved.attachments?.length) return { ...saved, media: namedMedia(saved.attachments, sent.media ?? []) }
-  return { ...saved, attachments: sent.attachments, media: sent.media }
-}
-
-/**
- * The sent items for a saved list, in the saved order, so the names survive.
- * Undefined when a file of the list was not sent from here (the row then draws
- * the saved list), or when every path in it already ends in the file's name.
- */
-function namedMedia(saved: readonly Attachment[], sent: readonly MediaAttachment[]): MediaAttachment[] | undefined {
-  if (!saved.some(file => file.path.startsWith('media://'))) return undefined
-  const left = [...sent]
-  const named = saved.flatMap(({ path }) => {
-    const at = left.findIndex(item => path.startsWith('media://') ? item.url === mediaRefURL(path) : item.filename === path.slice(path.lastIndexOf('/') + 1))
-    return at < 0 ? [] : left.splice(at, 1)
-  })
-  return named.length === saved.length ? named : undefined
+  if (!saved.attachments?.length) return { ...saved, attachments: sent.attachments, media: sent.media }
+  const savedRefs = new Set(saved.attachments.filter(file => file.path.startsWith('media://')).map(file => mediaRefURL(file.path)))
+  const named = sent.media?.filter(item => savedRefs.has(item.url))
+  return named?.length ? { ...saved, media: named } : saved
 }
 
 type SavedToolCall = NonNullable<ChatMessage['tool_calls']>[number] // not-wire-format: alias of the SPA tool-call shape
