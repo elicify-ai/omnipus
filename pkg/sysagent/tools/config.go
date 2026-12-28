@@ -98,7 +98,7 @@ func NewConfigSetTool(d *Deps) *ConfigSetTool   { return &ConfigSetTool{deps: d}
 func (t *ConfigSetTool) Name() string           { return "set_config" }
 func (t *ConfigSetTool) Scope() tools.ToolScope { return tools.ScopeCore }
 func (t *ConfigSetTool) Description() string {
-	return "Update a setting (port, timeout, host, feature flag, or similar) in config.json by dot-notation key, e.g. 'gateway.port'. Only updates settings that already exist — it never creates a new one, and a key naming nothing that exists is refused rather than silently dropped. It changes ordinary existing settings under gateway., agents., channels., tools. and providers — everything else is refused, including the whole sandbox.* namespace and the reserved workspace_path. Within those sections, several security-critical subtrees are refused too: gateway.dev_mode_bypass/users/token/cli_token/public_url/trust_xff, tools.exec/mcp/browser/allow_read_paths/allow_write_paths, and the channel ownership fields channels.*.identity/workspace_id. Refusals explain why the key cannot be changed through this tool. The Performance value agents.defaults.max_tool_iterations is refused too: it is changed only in Settings → Limits. tools.manifest (and its tools.manifest.compressed and tools.manifest.preview_all_lazy) and an MCP server's deferred are refused: they were replaced by levels in Skills & Tools. Keys containing api_key, secret, token or password are normally refused — use configure_provider or configure_channel instead, which route secrets into the encrypted credential store. The non-secret recap settings agents.defaults.recap_max_output_tokens, agents.defaults.recap_input_tokens and agents.defaults.recap_chars_per_token are exceptions. The result includes a requires_restart field: when true, the change was saved but has no effect until the operator restarts the gateway — check it and relay that to the user rather than assuming the change is already live.\nParameters: key (required), value (required)."
+	return "Update a setting (port, timeout, host, feature flag, or similar) in config.json by dot-notation key, e.g. 'gateway.port'. Only updates settings that already exist — it never creates a new one, and a key naming nothing that exists is refused rather than silently dropped. It changes ordinary existing settings under gateway., agents., channels., tools. and providers — everything else is refused, including the whole sandbox.* namespace and the reserved workspace_path. Within those sections, several security-critical subtrees are refused too: gateway.dev_mode_bypass/users/token/cli_token/public_url/trust_xff, tools.exec/mcp/browser/allow_read_paths/allow_write_paths, and the channel ownership fields channels.*.identity/workspace_id. Refusals explain why the key cannot be changed through this tool. The Performance value agents.defaults.max_tool_iterations is refused too: it is changed only in Settings → Limits. tools.manifest (and its tools.manifest.compressed and tools.manifest.preview_all_lazy) and an MCP server's deferred are refused: they were replaced by levels in Skills & Tools. Keys containing api_key, secret, token or password are normally refused — use configure_provider or configure_channel instead, which route secrets into the encrypted credential store. The non-secret recap settings agents.defaults.recap_max_output_tokens, agents.defaults.recap_input_tokens and agents.defaults.recap_chars_per_token are exceptions. The image model for all agents is agents.defaults.image_creation_model, an object with provider and model; null removes it, and list_models shows what can be chosen. The result includes a requires_restart field: when true, the change was saved but has no effect until the operator restarts the gateway — check it and relay that to the user rather than assuming the change is already live.\nParameters: key (required), value (required)."
 }
 
 func (t *ConfigSetTool) Parameters() map[string]any {
@@ -144,7 +144,7 @@ func (t *ConfigSetTool) Execute(_ context.Context, args map[string]any) *tools.T
 	// window the lock exists to close: an instance created between the two
 	// reads could flip the deny-list verdict. Both checks now read the SAME
 	// locked cfg.
-	var denyErr, schemaErr, setErr, landErr, inputErr, envErr error
+	var denyErr, schemaErr, setErr, landErr, inputErr, envErr, imageErr error
 	var prevValue, storedValue any
 	var normalised []string
 	// Skills & Tools C-19 named operation: today's checks and dotSet run on
@@ -202,6 +202,7 @@ func (t *ConfigSetTool) Execute(_ context.Context, args map[string]any) *tools.T
 		}
 		prevValue, _ = dotGet(cfg, key)
 		logLevelBefore := cfg.Gateway.LogLevel
+		imageModelBefore := copyImageModel(cfg.Agents.Defaults.ImageCreationModel)
 		if err := dotSet(cfg, key, value); err != nil {
 			setErr = err
 			return fmt.Errorf("SET_FAILED: %w", err)
@@ -219,6 +220,9 @@ func (t *ConfigSetTool) Execute(_ context.Context, args map[string]any) *tools.T
 		if err := checkLogLevelWritable(key, logLevelBefore, cfg); err != nil {
 			envErr = err
 			return fmt.Errorf("SET_BY_ENVIRONMENT: %w", err)
+		}
+		if imageErr = t.checkImageModel(imageModelBefore, cfg); imageErr != nil {
+			return fmt.Errorf("INVALID_INPUT: %w", imageErr)
 		}
 		// Truth gate, after the mutation. The schema walk above is a static
 		// check against the config TYPE; this one reads the live config back and
@@ -244,6 +248,10 @@ func (t *ConfigSetTool) Execute(_ context.Context, args map[string]any) *tools.T
 	if envErr != nil {
 		return tools.ErrorResult(errorJSON("SET_BY_ENVIRONMENT", envErr.Error(),
 			"Nothing was changed. Tell the user the log level is set by OMNIPUS_LOG_LEVEL"))
+	}
+	if imageErr != nil {
+		return tools.ErrorResult(errorJSON("INVALID_INPUT", imageErr.Error(),
+			"Nothing was changed. list_models shows in image_models what can be chosen"))
 	}
 	if inputErr != nil {
 		return tools.ErrorResult(errorJSON("INVALID_INPUT", inputErr.Error(),

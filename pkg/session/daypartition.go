@@ -303,6 +303,8 @@ type ModelTokens struct {
 	CacheRead  int `json:"cache_read"`
 	CacheWrite int `json:"cache_write"`
 	Total      int `json:"total"`
+	// Pictures counts the pictures made with this model (never per provider).
+	Pictures int `json:"pictures,omitempty"`
 	// Reasoning is the sum of the reported reasoning-token counts of the
 	// entries in this cell (effort-levels spec FR-024/FR-036): a subset of
 	// Out, never added to Total; nil when no entry reported a count.
@@ -904,6 +906,7 @@ func (ps *PartitionStore) UpdateStats(sessionID string, delta SessionStats) erro
 			mt.CacheRead += d.CacheRead
 			mt.CacheWrite += d.CacheWrite
 			mt.Total += d.Total
+			mt.Pictures += d.Pictures
 			meta.Stats.ByModel[model] = mt
 		}
 	}

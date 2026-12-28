@@ -914,7 +914,7 @@ export interface paths {
         get: operations["getPromptGuard"];
         /**
          * Update prompt injection guard level
-         * @description Persists the new prompt injection level to config and hot-reloads. Changes take effect immediately — requires_restart is false on successful hot-reload.
+         * @description Persists the new prompt injection level. The save puts it in use, without a reload or restart; requires_restart is true only when that failed after the level was saved.
          */
         put: operations["updatePromptGuard"];
         post?: never;
@@ -962,7 +962,7 @@ export interface paths {
         get: operations["getSandboxConfig"];
         /**
          * Update sandbox configuration
-         * @description Partial update — any subset of mode, allow_network_outbound, allowed_paths, ssrf_enabled, ssrf_allow_internal, ssrf.allow_internal, auto_approve. At least one field required. mode and allowed_paths are restart-gated (requires_restart=true). SSRF and auto_approve are hot-reloaded. Protected by RequireNotBypass middleware (returns 503 when dev_mode_bypass is active).
+         * @description Partial update — any subset of mode, allow_network_outbound, allowed_paths, ssrf_enabled, ssrf_allow_internal, ssrf.allow_internal, auto_approve. At least one field required. mode and allowed_paths are restart-gated (requires_restart=true). SSRF and auto_approve are hot-reloaded. A 500 with code saved_not_refreshed means the change was saved but is not in use yet (details.keys names the changed keys). Protected by RequireNotBypass middleware (returns 503 when dev_mode_bypass is active).
          */
         put: operations["updateSandboxConfig"];
         post?: never;
@@ -2169,13 +2169,13 @@ export interface paths {
         get: operations["getImageModel"];
         /**
          * Choose the image model
-         * @description Checks the pair from stored facts only, without asking the provider, and only when it differs from the stored one. Refusals are 400 with `field`: provider — "provider is required", "provider not configured", "provider cannot make pictures", "provider not connected", "provider uses its own address"; model — "model is required", "model must be at most 256 characters". The model id is not checked against a list. PUT /config and the set_config tool use the same check and texts. Persists agents.defaults.image_creation_model under the config lock, emits audit provider.image_model.changed, triggers a reload and waits for it (500 `image model saved but config reload failed: <reason>` when it does not confirm). Any other 500 means that nothing was changed. Used from the next picture on. adminWrap: 401 / 503 under bypass.
+         * @description Checks the pair from stored facts only, without asking the provider, and only when it differs from the stored one. Refusals are 400 with `field`: provider — "provider is required", "provider not configured", "provider cannot make pictures", "provider not connected", "provider uses its own address"; model — "model is required", "model must be at most 256 characters". The model id is not checked against a list. PUT /config and the set_config tool use the same check and texts. Persists agents.defaults.image_creation_model under the config lock and emits audit provider.image_model.changed. The save puts it in use, without a reload, from the next picture on. A 500 with code saved_not_refreshed means that the change was saved but is not in use yet (details.keys names the changed keys). Any other 500 means that nothing was changed. adminWrap: 401 / 503 under bypass.
          */
         put: operations["updateImageModel"];
         post?: never;
         /**
          * Remove the image model
-         * @description Clears agents.defaults.image_creation_model, also when its provider is signed out. Agents then can't make pictures. Emits audit provider.image_model.changed, triggers a reload and waits for it (500 `image model removed but config reload failed: <reason>` when it does not confirm). Any other 500 means that nothing was changed. When none is chosen, it answers 204 and changes nothing. adminWrap: 401 / 503 under bypass.
+         * @description Clears agents.defaults.image_creation_model, also when its provider is signed out. Agents then can't make pictures. Emits audit provider.image_model.changed. A 500 with code saved_not_refreshed means that it was removed from the file but is still in use (details.keys names the changed keys). Any other 500 means that nothing was changed. When none is chosen, it answers 204 and changes nothing. adminWrap: 401 / 503 under bypass.
          */
         delete: operations["deleteImageModel"];
         options?: never;
@@ -4866,7 +4866,7 @@ export interface components {
              */
             error: string;
             /**
-             * @description Machine-readable error code for programmatic branching (e.g. "csrf_missing", "rate_limited"). PUT /settings/third-party-agents uses "cli_path_invalid" (field clis.<cli>.path; details.cli, details.check one of not_absolute, not_found, not_regular_file, not_executable, agent_writable_location, location_unverifiable, windows_extension, windows_short_name, windows_stream; the response never carries the path, which goes to the server log only; location_unverifiable means the list of folders agents can write to (the Omnipus home, agent homes, workspace folders, workspace mounts, the extra folders the sandbox lets agents write and the per-user temporary folder) could not be read in full, so the location cannot be checked) and "cli_preset_invalid" (field clis.<cli>.preset_args; details.cli, details.check one of too_long, contains_nul, contains_line_break). "saved_not_refreshed" is a 500 whose write reached disk but whose running settings could not be refreshed; the settings endpoint that answers it is named here: PUT /settings/third-party-agents (existing), PUT /config, PUT /settings/context and PUT /settings/retention (Settings redesign #1519, C-6 outcome table). A 500 with this code means saved, not in use — never "not saved". The package routes (/packages/export, /packages/import, /packages/import/{staging_id}/apply) use: export_selection_invalid (no ID, more than 500 or a repeated ID), agent_not_found, core_agent_not_exportable, agent_prompt_missing, agent_file_unreadable (details.file, details.check one of link, not_regular, unreadable, too_large); a refusal about one agent of the selection names it in details.agent_id; export_too_large (the bundle would be over the bundle size limit, details.limit_bytes), audit_failed, not_a_package, package_too_new, element_schema_too_new, package_too_large (details.limit one of window, decoded, entries, manifest, agent_file, body), checksum_mismatch (details.file), manifest_mismatch (details.file or details.element), unsafe_path (details.file), unsafe_entry_type (details.file), no_supported_element, too_many_agents (more than 500 agents; details.count, details.limit "500"), element_type_not_supported, invalid_element, element_not_creatable (field, details.reason), external_worker_not_supported_yet, too_many_staged_imports, import_mode_not_available, staging_not_found, import_in_progress, workspace_not_found, default_workspace_missing, name_suffix_exhausted, import_rolled_back and import_rollback_incomplete (details as PackageImportUndoneDetails: details.staging_id, details.removed_with_work, details.failed_step, details.leftovers, details.agent_id, details.removed_items, details.failed_ref, details.reason). Export and import of every kind (epic #1094 landing 1) add: export_selection_invalid details.reason no_roots, too_many_agents, duplicate_root, too_many_roots, scope_roots_mismatch, root_type_not_exportable, exclude_not_in_selection, owner_missing, built_in_skill (400); skill_not_found (404, details.skill); connector_not_found (404, details.connector); workspace_not_found (404); skill_not_exportable (422, details.skill, details.file, details.reason one of link, special_file, file_name, too_large); workspace_not_exportable (422, details.reason one of instructions_too_large, instructions_unreadable (a link or not a regular file; never followed), record_unreadable, delegation_unreadable, file_name, file_changed; details.file); too_many_connectors (422, details.count, details.limit); too_many_elements (422, details.type, details.count, details.limit); export_too_large (422, details.limit size or entries, details.count, details.limit_bytes); invalid_element (details.element_type, details.element, details.file; details.reason may be builtin_claim, delegation_cycle, owner_prefix or marker; the workspace kinds name the element in details.ref with details.reason and a details.detail text; details.reason overwrite_path_too_long with details.ref: a Replace item whose colliding path is over 512 characters, refused before any write, at preview and at apply, never naming the path); element_not_creatable (details.type, details.element; details.reason may be name_not_rewritable; a kind's write that answers this code wrote nothing); manifest_mismatch details.reason ref_mismatch, duplicate_ref, dangling_owner, dangling_requires, owner_not_allowed, owner_mismatch; memory_not_exportable (422, details.owner, details.file, details.reason one of changed_while_reading, folder_unreadable); element_type_not_supported (details.type, details.element); name_suffix_exhausted (409, details.type, details.name); target_ambiguous (422, details.ref, details.reason no_pick or picked_twice); target_not_allowed (422, details.ref, details.target_id); target_changed (409, undone details and details.target); plan_digest_required (400); plan_digest_mismatch (409); plan_stale (409, the export no longer matches its review); payload_changed (422, details.file: a staged file no longer matches its manifest size or checksum); import_not_found (404, POST /packages/import/{staging_id}/undo: no committed import with this ID); import_already_undone (409); insufficient_disk (507, details.needed_bytes, details.free_bytes; on review, export, upload and apply); import_rollback_incomplete with details.deferred true (the journal could not be written when the undo had to start, so nothing was undone yet: the import did not finish and Omnipus undoes it the next time it starts); staging_not_found (404) also on GET /packages/import/{staging_id}; not_built (501, an operation of this build that is not built yet). The signed-in browsers routes (/auth/browser-sessions, #1096) use browser_session_not_found (404: unknown, malformed, removed or expired id), browser_session_is_current (409: the caller's own sign-in; use POST /auth/logout) and browser_session_required (409: sign-out-others called without a browser sign-in, e.g. with a bearer token).
+             * @description Machine-readable error code for programmatic branching (e.g. "csrf_missing", "rate_limited"). PUT /settings/third-party-agents uses "cli_path_invalid" (field clis.<cli>.path; details.cli, details.check one of not_absolute, not_found, not_regular_file, not_executable, agent_writable_location, location_unverifiable, windows_extension, windows_short_name, windows_stream; the response never carries the path, which goes to the server log only; location_unverifiable means the list of folders agents can write to (the Omnipus home, agent homes, workspace folders, workspace mounts, the extra folders the sandbox lets agents write and the per-user temporary folder) could not be read in full, so the location cannot be checked) and "cli_preset_invalid" (field clis.<cli>.preset_args; details.cli, details.check one of too_long, contains_nul, contains_line_break). "saved_not_refreshed" is a 500 whose write reached disk but whose running settings could not be refreshed; the settings endpoint that answers it is named here: PUT /settings/third-party-agents (existing), PUT /config, PUT /settings/context, PUT /settings/retention, PUT /security/sandbox-config (Settings redesign #1519, C-6 outcome table), PUT and DELETE /providers/image-model. A 500 with this code means saved, not in use — never "not saved". The package routes (/packages/export, /packages/import, /packages/import/{staging_id}/apply) use: export_selection_invalid (no ID, more than 500 or a repeated ID), agent_not_found, core_agent_not_exportable, agent_prompt_missing, agent_file_unreadable (details.file, details.check one of link, not_regular, unreadable, too_large); a refusal about one agent of the selection names it in details.agent_id; export_too_large (the bundle would be over the bundle size limit, details.limit_bytes), audit_failed, not_a_package, package_too_new, element_schema_too_new, package_too_large (details.limit one of window, decoded, entries, manifest, agent_file, body), checksum_mismatch (details.file), manifest_mismatch (details.file or details.element), unsafe_path (details.file), unsafe_entry_type (details.file), no_supported_element, too_many_agents (more than 500 agents; details.count, details.limit "500"), element_type_not_supported, invalid_element, element_not_creatable (field, details.reason), external_worker_not_supported_yet, too_many_staged_imports, import_mode_not_available, staging_not_found, import_in_progress, workspace_not_found, default_workspace_missing, name_suffix_exhausted, import_rolled_back and import_rollback_incomplete (details as PackageImportUndoneDetails: details.staging_id, details.removed_with_work, details.failed_step, details.leftovers, details.agent_id, details.removed_items, details.failed_ref, details.reason). Export and import of every kind (epic #1094 landing 1) add: export_selection_invalid details.reason no_roots, too_many_agents, duplicate_root, too_many_roots, scope_roots_mismatch, root_type_not_exportable, exclude_not_in_selection, owner_missing, built_in_skill (400); skill_not_found (404, details.skill); connector_not_found (404, details.connector); workspace_not_found (404); skill_not_exportable (422, details.skill, details.file, details.reason one of link, special_file, file_name, too_large); workspace_not_exportable (422, details.reason one of instructions_too_large, instructions_unreadable (a link or not a regular file; never followed), record_unreadable, delegation_unreadable, file_name, file_changed; details.file); too_many_connectors (422, details.count, details.limit); too_many_elements (422, details.type, details.count, details.limit); export_too_large (422, details.limit size or entries, details.count, details.limit_bytes); invalid_element (details.element_type, details.element, details.file; details.reason may be builtin_claim, delegation_cycle, owner_prefix or marker; the workspace kinds name the element in details.ref with details.reason and a details.detail text; details.reason overwrite_path_too_long with details.ref: a Replace item whose colliding path is over 512 characters, refused before any write, at preview and at apply, never naming the path); element_not_creatable (details.type, details.element; details.reason may be name_not_rewritable; a kind's write that answers this code wrote nothing); manifest_mismatch details.reason ref_mismatch, duplicate_ref, dangling_owner, dangling_requires, owner_not_allowed, owner_mismatch; memory_not_exportable (422, details.owner, details.file, details.reason one of changed_while_reading, folder_unreadable); element_type_not_supported (details.type, details.element); name_suffix_exhausted (409, details.type, details.name); target_ambiguous (422, details.ref, details.reason no_pick or picked_twice); target_not_allowed (422, details.ref, details.target_id); target_changed (409, undone details and details.target); plan_digest_required (400); plan_digest_mismatch (409); plan_stale (409, the export no longer matches its review); payload_changed (422, details.file: a staged file no longer matches its manifest size or checksum); import_not_found (404, POST /packages/import/{staging_id}/undo: no committed import with this ID); import_already_undone (409); insufficient_disk (507, details.needed_bytes, details.free_bytes; on review, export, upload and apply); import_rollback_incomplete with details.deferred true (the journal could not be written when the undo had to start, so nothing was undone yet: the import did not finish and Omnipus undoes it the next time it starts); staging_not_found (404) also on GET /packages/import/{staging_id}; not_built (501, an operation of this build that is not built yet). The signed-in browsers routes (/auth/browser-sessions, #1096) use browser_session_not_found (404: unknown, malformed, removed or expired id), browser_session_is_current (409: the caller's own sign-in; use POST /auth/logout) and browser_session_required (409: sign-out-others called without a browser sign-in, e.g. with a bearer token).
              * @example csrf_missing
              */
             code?: string;
@@ -5909,6 +5909,8 @@ export interface components {
              * @enum {string}
              */
             content_state: "full" | "capped" | "emptied";
+            /** @description Pictures and other files that this call showed in the chat, for every tool: the parts a replayed MediaFrame of the call carries. Set on the history pages of getSessionMessages and getSession, which send no MediaFrame. Omitted when the call has none, and by getSessionHistoryEntry. Page previews (presentation "page_thumbnails") are never listed here. A file that several calls on one page show is listed once, on the earliest of them. */
+            media?: components["schemas"]["MediaPart"][];
         };
         /** @description File attachment associated with a transcript entry. */
         Attachment: {
@@ -14070,7 +14072,7 @@ export interface components {
         };
         /**
          * PromptGuardUpdateResponse
-         * @description Response from PUT /api/v1/security/prompt-guard. Returns save status and the currently active level.
+         * @description Response from PUT /api/v1/security/prompt-guard. Returns save status and the level that is in use as of this save. A later save is not reflected; GET returns the current level.
          */
         PromptGuardUpdateResponse: {
             /**
@@ -14079,19 +14081,19 @@ export interface components {
              */
             saved: boolean;
             /**
-             * @description False when hot-reload succeeded. True when hot-reload failed (warning will be present).
+             * @description As of this save. False when it put the saved level in use. True when it saved the level but could not put it in use (warning will be present).
              * @example false
              */
             requires_restart: boolean;
             /**
-             * @description The prompt guard level now active.
+             * @description The prompt guard level in use as of this save. After a save that could not be put in use this is still the previous level.
              * @example medium
              * @enum {string}
              */
             applied_level: "low" | "medium" | "high";
             /**
-             * @description Present when hot-reload failed — config is saved but restart is required.
-             * @example config saved to disk but hot-reload failed; restart the gateway to apply
+             * @description Present when the level was saved but is not in use yet.
+             * @example the change was saved, but it is not in use yet; save again or restart the gateway to apply it
              */
             warning?: string;
         };
@@ -21519,6 +21521,39 @@ export interface components {
             preview: string;
         };
         /**
+         * LibraryRef
+         * @description Address of a file in a workspace Library (chat-links spec, Contract section). Navigation data only: it never grants access; opening the file still goes through the viewer's own Library access. Mirrored inline in contracts/asyncapi.yaml (components.schemas.LibraryRef), which is the copy the generated Go and Zod types come from — keep both copies in sync by hand.
+         */
+        LibraryRef: {
+            /** @description Workspace whose Library holds the file. */
+            workspace_id: string;
+            /** @description Library path of the file, relative to the workspace Library root. For a file in a mounted folder the mount name comes first. Never empty: the Library root is not a valid target. */
+            path: string;
+        };
+        /**
+         * MediaPart
+         * @description One media attachment within a MediaFrame. Each part maps to a single file stored in the media registry and accessible via /api/v1/media/{ref}.
+         */
+        MediaPart: {
+            /**
+             * @description Media category.
+             * @enum {string}
+             */
+            type: "image" | "audio" | "video" | "file";
+            /** @description Relative URL of the form /api/v1/media/{ref}. The SPA prefixes this with the gateway origin to construct the full URL for <img>, <video>, etc. */
+            url: string;
+            /** @description Original filename as stored in the media registry. */
+            filename: string;
+            /** @description MIME type of the file (e.g., "image/png"). */
+            content_type: string;
+            /** @description Optional human-readable caption for display below the media. Display text only — clients never parse it (for page thumbnails it reads like "report.docx · page 3 of 12"; the page number travels in page_number). */
+            caption?: string;
+            /** @description 1-based page number of the source document this part shows. Present on parts of a MediaFrame whose presentation is "page_thumbnails"; absent otherwise. */
+            page_number?: number;
+            /** @description Library address of the sent file (chat-links spec, R5 and FR-021). Present for a file in a workspace Library or one of its mounted folders, for every media type; the web chat shows "Open in Library" on non-image file cards only. Omitted for a file outside every Library and when the session's workspace is unknown. */
+            library_ref?: components["schemas"]["LibraryRef"];
+        };
+        /**
          * AgentAddress
          * @description A {workspace_id, agent_id} pair addressing one agent within one workspace (session-core C-ADDRESS, FR-045). The server resolves the pair to that agent's computed, eligible main session; a client never builds a main session id. Both parts are required and bounded at the existing 128 characters.
          */
@@ -22093,39 +22128,6 @@ export interface components {
             kind: "user" | "agent";
             /** @description Present iff kind is `agent`. */
             agent_id?: string;
-        };
-        /**
-         * LibraryRef
-         * @description Address of a file in a workspace Library (chat-links spec, Contract section). Navigation data only: it never grants access; opening the file still goes through the viewer's own Library access. Mirrored inline in contracts/asyncapi.yaml (components.schemas.LibraryRef), which is the copy the generated Go and Zod types come from — keep both copies in sync by hand.
-         */
-        LibraryRef: {
-            /** @description Workspace whose Library holds the file. */
-            workspace_id: string;
-            /** @description Library path of the file, relative to the workspace Library root. For a file in a mounted folder the mount name comes first. Never empty: the Library root is not a valid target. */
-            path: string;
-        };
-        /**
-         * MediaPart
-         * @description One media attachment within a MediaFrame. Each part maps to a single file stored in the media registry and accessible via /api/v1/media/{ref}.
-         */
-        MediaPart: {
-            /**
-             * @description Media category.
-             * @enum {string}
-             */
-            type: "image" | "audio" | "video" | "file";
-            /** @description Relative URL of the form /api/v1/media/{ref}. The SPA prefixes this with the gateway origin to construct the full URL for <img>, <video>, etc. */
-            url: string;
-            /** @description Original filename as stored in the media registry. */
-            filename: string;
-            /** @description MIME type of the file (e.g., "image/png"). */
-            content_type: string;
-            /** @description Optional human-readable caption for display below the media. Display text only — clients never parse it (for page thumbnails it reads like "report.docx · page 3 of 12"; the page number travels in page_number). */
-            caption?: string;
-            /** @description 1-based page number of the source document this part shows. Present on parts of a MediaFrame whose presentation is "page_thumbnails"; absent otherwise. */
-            page_number?: number;
-            /** @description Library address of the sent file (chat-links spec, R5 and FR-021). Present for a file in a workspace Library or one of its mounted folders, for every media type; the web chat shows "Open in Library" on non-image file cards only. Omitted for a file outside every Library and when the session's workspace is unknown. */
-            library_ref?: components["schemas"]["LibraryRef"];
         };
         /**
          * RoomDeliveryState

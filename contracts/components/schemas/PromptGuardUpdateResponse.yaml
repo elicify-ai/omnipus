@@ -1,7 +1,8 @@
 title: PromptGuardUpdateResponse
 description: >
   Response from PUT /api/v1/security/prompt-guard.
-  Returns save status and the currently active level.
+  Returns save status and the level that is in use as of this save. A later
+  save is not reflected; GET returns the current level.
 type: object
 required:
   - saved
@@ -16,12 +17,14 @@ properties:
   requires_restart:
     type: boolean
     description: >
-      False when hot-reload succeeded.
-      True when hot-reload failed (warning will be present).
+      As of this save. False when it put the saved level in use. True when it
+      saved the level but could not put it in use (warning will be present).
     example: false
   applied_level:
     type: string
-    description: The prompt guard level now active.
+    description: >
+      The prompt guard level in use as of this save. After a save that could not
+      be put in use this is still the previous level.
     enum:
       - low
       - medium
@@ -29,5 +32,5 @@ properties:
     example: medium
   warning:
     type: string
-    description: Present when hot-reload failed — config is saved but restart is required.
-    example: config saved to disk but hot-reload failed; restart the gateway to apply
+    description: Present when the level was saved but is not in use yet.
+    example: the change was saved, but it is not in use yet; save again or restart the gateway to apply it

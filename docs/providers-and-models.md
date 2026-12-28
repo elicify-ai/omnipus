@@ -74,6 +74,29 @@ Two things to know:
 - Some older saved values have no provider record, including recap models saved before Omnipus recorded `recap_provider`. New selections in **Settings → Memory & recaps** save the provider with the model. The model a conversation was last answered with can also be providerless. For an older or providerless value, when exactly one provider offers that model, its row is marked; when several providers offer it, no row is marked, because the UI cannot know which one served it. A restored default that was saved together with a provider does carry it, and that provider's row is marked.
 - When you pick a model from the list in the chat, your message carries both the model and its provider, and Omnipus uses that provider. If Omnipus can't set up that provider, for example because it was removed, it shows an error, stops before asking a model and keeps your message in the chat. Pick a working model and provider so the next reply can use it. If the provider rejects the request, a configured backup model may still answer. If you typed a name without a provider and Omnipus can't switch to it, it shows an error and tries the agent's configured models. A model it can match to one provider can be used directly. A request the provider rejects is a different error. The agent profile, the **Default model** card, and fallback entries also save the chosen provider. There is no create form in the app: new agents are created by asking Omnipus or through the REST API (see [agents](agents.md)).
 
+## Choosing an image model
+
+Agents make and change pictures with one image model that all of them share. It is separate from the models agents chat with. Choose it in **Settings → Providers**, on the **Image model** card below **Default model**. Until you choose one, agents can't make pictures.
+
+The list shows only providers that are connected and that Omnipus can make pictures with:
+
+| Provider | What you can choose | What to expect |
+|---|---|---|
+| OpenRouter | The image models OpenRouter lists right now that let Omnipus ask for a shape | Some models can only create pictures, not change them. The card says which |
+| ChatGPT (subscription) | One entry, **ChatGPT images** | Creates and changes pictures. Uses your ChatGPT plan. ChatGPT may choose another shape or quality than the agent asked for |
+| MiniMax (coding plan) | `MiniMax-H3-Image` | Creates and changes pictures |
+
+- **Own addresses.** A provider that you set to its own address (base URL) is not offered. If you change the address of the provider you chose, the image model can't be used any more.
+- **Quality.** Agents can ask for low, medium or high quality. Not every model has this setting. With some models, low and medium give the same picture size.
+- **When OpenRouter's list can't be loaded.** You can enter a model id for OpenRouter instead. Omnipus saves it without checking it.
+- **What is sent.** The descriptions and starting pictures go to the provider of the image model, which can be another one than your chat provider.
+
+Removing the provider also removes the image model, and the confirmation says so. Signing out keeps it, but it can't be used until you sign in again.
+
+**With an agent.** An agent can do the same if you give it two tools on its **Tools** tab. `set_config` sets `agents.defaults.image_creation_model` to an object with `provider` and `model`, or to null to remove it. `list_models` shows the chosen image model, whether it can be used, and what can be chosen.
+
+**With a script.** `GET`, `PUT` and `DELETE /api/v1/providers/image-model` read, choose and remove it, and `GET /api/v1/providers/image-models` lists what can be chosen. `PUT /api/v1/config` works too, but it replaces the whole `agents.defaults` block: leaving out `image_creation_model` removes the image model.
+
 ## Model requirements
 
 - **Minimum:** a model with a context window of at least **16,384 tokens (16k)**. Omnipus's built-in instructions need this much room.

@@ -4976,7 +4976,7 @@ paths:
     put:
       operationId: updatePromptGuard
       summary: Update prompt injection guard level
-      description: "Persists the new prompt injection level to config and hot-reloads. Changes take effect immediately \u2014 requires_restart is false on successful hot-reload.\n"
+      description: "Persists the new prompt injection level. The save puts it in use, without a reload or restart; requires_restart is true only when that failed after the level was saved.\n"
       tags:
       - Security
       requestBody:
@@ -5082,7 +5082,7 @@ paths:
     put:
       operationId: updateSandboxConfig
       summary: Update sandbox configuration
-      description: "Partial update \u2014 any subset of mode, allow_network_outbound, allowed_paths, ssrf_enabled, ssrf_allow_internal, ssrf.allow_internal, auto_approve. At least one field required. mode and allowed_paths are restart-gated (requires_restart=true). SSRF and auto_approve are hot-reloaded. Protected by RequireNotBypass middleware (returns 503 when dev_mode_bypass is active).\n"
+      description: "Partial update \u2014 any subset of mode, allow_network_outbound, allowed_paths, ssrf_enabled, ssrf_allow_internal, ssrf.allow_internal, auto_approve. At least one field required. mode and allowed_paths are restart-gated (requires_restart=true). SSRF and auto_approve are hot-reloaded. A 500 with code saved_not_refreshed means the change was saved but is not in use yet (details.keys names the changed keys). Protected by RequireNotBypass middleware (returns 503 when dev_mode_bypass is active).\n"
       tags:
       - Security
       requestBody:
@@ -8550,10 +8550,12 @@ paths:
         address"; model — "model is required", "model must be at most 256
         characters". The model id is not checked against a list. PUT /config and
         the set_config tool use the same check and texts. Persists
-        agents.defaults.image_creation_model under the config lock, emits audit provider.image_model.changed, triggers a reload and
-        waits for it (500 `image model saved but config reload failed: <reason>`
-        when it does not confirm). Any other 500 means that nothing was changed.
-        Used from the next picture on. adminWrap: 401 / 503 under bypass.
+        agents.defaults.image_creation_model under the config lock and emits
+        audit provider.image_model.changed. The save puts it in use, without a
+        reload, from the next picture on. A 500 with code saved_not_refreshed
+        means that the change was saved but is not in use yet (details.keys
+        names the changed keys). Any other 500 means that nothing was changed.
+        adminWrap: 401 / 503 under bypass.
       tags:
       - Providers
       security:
@@ -8585,11 +8587,11 @@ paths:
       description: >
         Clears agents.defaults.image_creation_model, also when its provider is
         signed out. Agents then can't make pictures. Emits audit
-        provider.image_model.changed, triggers a reload and waits for it (500
-        `image model removed but config reload failed: <reason>` when it does not
-        confirm). Any other 500 means that nothing was changed. When none is
-        chosen, it answers 204 and changes nothing. adminWrap: 401 / 503 under
-        bypass.
+        provider.image_model.changed. A 500 with code saved_not_refreshed means
+        that it was removed from the file but is still in use (details.keys
+        names the changed keys). Any other 500 means that nothing was changed.
+        When none is chosen, it answers 204 and changes nothing. adminWrap: 401 /
+        503 under bypass.
       tags:
       - Providers
       security:

@@ -489,6 +489,22 @@ type ToolCall = {
   result?: {} | undefined;
   parent_tool_call_id?: string | undefined;
   content_state?: ("full" | "capped" | "emptied") | undefined;
+  media?:
+    | Array<{
+        type: "image" | "audio" | "video" | "file";
+        url: string;
+        filename: string;
+        content_type: string;
+        caption?: string | undefined;
+        page_number?: number | undefined;
+        library_ref?:
+          | {
+              workspace_id: string;
+              path: string;
+            }
+          | undefined;
+      }>
+    | undefined;
 };
 type participant = {
   kind: "human" | "agent";
@@ -4346,6 +4362,58 @@ type RoomInvitationContext = {
   cost_micro_usd?: number | undefined;
   cost_unpriced?: boolean | undefined;
 };
+type RoomHistoryResponse = {
+  entries: Array<{
+    id: string;
+    room_id: string;
+    seq: number;
+    client_message_id?: string | undefined;
+    author: {
+      kind: "user" | "agent";
+      agent_id?: string | undefined;
+    };
+    text: string;
+    attachments?: Array<items> | undefined;
+    addressees: Array<string>;
+    after_pause: boolean;
+    deliveries: Array<{
+      agent_id: string;
+      request_id: string;
+      state:
+        | "recorded"
+        | "awaiting_approval"
+        | "admitted"
+        | "held"
+        | "working"
+        | "waiting_on_user"
+        | "answered"
+        | "refused"
+        | "failed"
+        | "interrupted"
+        | "unavailable"
+        | "cancelled"
+        | "unknown";
+      reason?: string | undefined;
+    }>;
+    timestamp: string;
+  }>;
+  has_older: boolean;
+  next_before_seq?: number | undefined;
+};
+type items = {
+  type: "image" | "audio" | "video" | "file";
+  url: string;
+  filename: string;
+  content_type: string;
+  caption?: string | undefined;
+  page_number?: number | undefined;
+  library_ref?:
+    | {
+        workspace_id: string;
+        path: string;
+      }
+    | undefined;
+};
 type AgentDependencyList = {
   agent_id: string;
   dependencies: Array<AgentDependency>;
@@ -4708,6 +4776,22 @@ export const ToolCall: z.ZodType<ToolCall> = z.object({
     .enum(["full", "capped", "emptied"])
     .optional()
     .default("full"),
+  media: z
+    .array(
+      z.object({
+        type: z.enum(["image", "audio", "video", "file"]),
+        url: z.string().min(1),
+        filename: z.string().min(1),
+        content_type: z.string().min(1),
+        caption: z.string().optional(),
+        page_number: z.number().int().gte(1).optional(),
+        library_ref: z
+          .object({ workspace_id: z.string().min(1), path: z.string().min(1) })
+          .optional(),
+      })
+    )
+    .min(1)
+    .optional(),
 });
 export const participant: z.ZodType<participant> = z.object({
   kind: z.enum(["human", "agent"]),
@@ -9406,7 +9490,18 @@ export const RoomMembersUpdateRequest = z.object({
   action: z.enum(["add", "remove", "mute", "unmute"]),
   agent_ids: z.array(z.string().min(1).max(128)).min(1).max(256),
 });
-export const RoomHistoryResponse = z.object({
+export const items: z.ZodType<items> = z.object({
+  type: z.enum(["image", "audio", "video", "file"]),
+  url: z.string().min(1),
+  filename: z.string().min(1),
+  content_type: z.string().min(1),
+  caption: z.string().optional(),
+  page_number: z.number().int().gte(1).optional(),
+  library_ref: z
+    .object({ workspace_id: z.string().min(1), path: z.string().min(1) })
+    .optional(),
+});
+export const RoomHistoryResponse: z.ZodType<RoomHistoryResponse> = z.object({
   entries: z
     .array(
       z.lazy(() => RoomEntry)
@@ -16984,7 +17079,7 @@ An anonymous response inside that window is REDUCED: &#x60;account_label&#x60; i
     method: "put",
     path: "/providers/image-model",
     alias: "updateImageModel",
-    description: `Checks the pair from stored facts only, without asking the provider, and only when it differs from the stored one. Refusals are 400 with &#x60;field&#x60;: provider — &quot;provider is required&quot;, &quot;provider not configured&quot;, &quot;provider cannot make pictures&quot;, &quot;provider not connected&quot;, &quot;provider uses its own address&quot;; model — &quot;model is required&quot;, &quot;model must be at most 256 characters&quot;. The model id is not checked against a list. PUT /config and the set_config tool use the same check and texts. Persists agents.defaults.image_creation_model under the config lock, emits audit provider.image_model.changed, triggers a reload and waits for it (500 &#x60;image model saved but config reload failed: &lt;reason&gt;&#x60; when it does not confirm). Any other 500 means that nothing was changed. Used from the next picture on. adminWrap: 401 / 503 under bypass.
+    description: `Checks the pair from stored facts only, without asking the provider, and only when it differs from the stored one. Refusals are 400 with &#x60;field&#x60;: provider — &quot;provider is required&quot;, &quot;provider not configured&quot;, &quot;provider cannot make pictures&quot;, &quot;provider not connected&quot;, &quot;provider uses its own address&quot;; model — &quot;model is required&quot;, &quot;model must be at most 256 characters&quot;. The model id is not checked against a list. PUT /config and the set_config tool use the same check and texts. Persists agents.defaults.image_creation_model under the config lock and emits audit provider.image_model.changed. The save puts it in use, without a reload, from the next picture on. A 500 with code saved_not_refreshed means that the change was saved but is not in use yet (details.keys names the changed keys). Any other 500 means that nothing was changed. adminWrap: 401 / 503 under bypass.
 `,
     requestFormat: "json",
     parameters: [
@@ -17022,7 +17117,7 @@ An anonymous response inside that window is REDUCED: &#x60;account_label&#x60; i
     method: "delete",
     path: "/providers/image-model",
     alias: "deleteImageModel",
-    description: `Clears agents.defaults.image_creation_model, also when its provider is signed out. Agents then can&#x27;t make pictures. Emits audit provider.image_model.changed, triggers a reload and waits for it (500 &#x60;image model removed but config reload failed: &lt;reason&gt;&#x60; when it does not confirm). Any other 500 means that nothing was changed. When none is chosen, it answers 204 and changes nothing. adminWrap: 401 / 503 under bypass.
+    description: `Clears agents.defaults.image_creation_model, also when its provider is signed out. Agents then can&#x27;t make pictures. Emits audit provider.image_model.changed. A 500 with code saved_not_refreshed means that it was removed from the file but is still in use (details.keys names the changed keys). Any other 500 means that nothing was changed. When none is chosen, it answers 204 and changes nothing. adminWrap: 401 / 503 under bypass.
 `,
     requestFormat: "json",
     response: z.void(),
@@ -17830,7 +17925,7 @@ Invalid, empty, duplicated, overflowing or out-of-range limit returns exactly 40
     method: "put",
     path: "/security/prompt-guard",
     alias: "updatePromptGuard",
-    description: `Persists the new prompt injection level to config and hot-reloads. Changes take effect immediately — requires_restart is false on successful hot-reload.
+    description: `Persists the new prompt injection level. The save puts it in use, without a reload or restart; requires_restart is true only when that failed after the level was saved.
 `,
     requestFormat: "json",
     parameters: [
@@ -17964,7 +18059,7 @@ Invalid, empty, duplicated, overflowing or out-of-range limit returns exactly 40
     method: "put",
     path: "/security/sandbox-config",
     alias: "updateSandboxConfig",
-    description: `Partial update — any subset of mode, allow_network_outbound, allowed_paths, ssrf_enabled, ssrf_allow_internal, ssrf.allow_internal, auto_approve. At least one field required. mode and allowed_paths are restart-gated (requires_restart&#x3D;true). SSRF and auto_approve are hot-reloaded. Protected by RequireNotBypass middleware (returns 503 when dev_mode_bypass is active).
+    description: `Partial update — any subset of mode, allow_network_outbound, allowed_paths, ssrf_enabled, ssrf_allow_internal, ssrf.allow_internal, auto_approve. At least one field required. mode and allowed_paths are restart-gated (requires_restart&#x3D;true). SSRF and auto_approve are hot-reloaded. A 500 with code saved_not_refreshed means the change was saved but is not in use yet (details.keys names the changed keys). Protected by RequireNotBypass middleware (returns 503 when dev_mode_bypass is active).
 `,
     requestFormat: "json",
     parameters: [

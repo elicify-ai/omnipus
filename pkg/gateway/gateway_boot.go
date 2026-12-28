@@ -53,7 +53,9 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/plan"
 	"github.com/elicify-ai/omnipus/pkg/policy"
 	"github.com/elicify-ai/omnipus/pkg/preview"
+	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/providers/catalog"
+	"github.com/elicify-ai/omnipus/pkg/providers/images"
 	"github.com/elicify-ai/omnipus/pkg/sandbox"
 	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/elicify-ai/omnipus/pkg/skills"
@@ -1400,6 +1402,7 @@ func (stg *setupAndStartServicesState) buildRESTAPI() {
 	stg.api = &restAPI{
 		agentLoop:       stg.agentLoop,
 		providerCatalog: stg.providerCatalog, // ADR-067: the booted catalog (nil in non-boot tests)
+		imageModels:     providers.NewImageModels(images.OpenRouterModels),
 		allowedOrigin:   stg.allowedOrigin,
 		onboardingMgr:   stg.onboardingMgr,
 		// M3: "unknown" is not "fresh install" — see the field's doc comment.

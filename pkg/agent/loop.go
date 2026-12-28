@@ -294,7 +294,8 @@ type AgentLoop struct {
 	// ssrfChecker is the singleton SSRFChecker built from cfg.Sandbox.SSRF at
 	// startup (SEC-24). It is nil when SSRF protection is disabled. All outbound
 	// HTTP tool surfaces (web_search, skills installer, browser, exec proxy)
-	// receive this instance so the allow_internal policy is honored uniformly.
+	// receive this instance so the allow_internal policy is honored uniformly;
+	// setConfigLocked replaces the list inside it when the configuration changes.
 	ssrfChecker *security.SSRFChecker
 
 	// browserMgrs holds one BrowserManager per BROWSING KEY — one browser, one
