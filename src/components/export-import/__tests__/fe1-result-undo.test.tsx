@@ -11,7 +11,7 @@
 //   item-count sentence and the button "Undo {n} items"; Cancel sends nothing.
 // - Date form "10 Dec 2026" (wireframe v2.1 07, FE2's Earlier imports box).
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import { ApiError } from '@/lib/api-error'
@@ -40,6 +40,7 @@ import { undoConfirmText, undoUntilText } from '../itemRowsText'
 import { importErrorText } from '../importErrors'
 import { packageErrorText, type PackageImportResult, type PackageImportUndoResult } from '@/lib/api/packages'
 import type { components } from '@/lib/api/generated/openapi-types'
+import warningFixture from '../../../../pkg/gateway/testdata/removal-undo-warnings.json'
 
 type PackageItemRow = components['schemas']['PackageItemRow']
 
@@ -236,23 +237,19 @@ describe('A lost undo answer is read back, never resent (B8R-16, B8R-22)', () =>
 })
 
 describe('What the undo could not finish is said on its outcome', () => {
-  const RELOAD = 'The undo finished, but Omnipus could not refresh its agent list. Restart Omnipus to see the final state.'
-  const GRANT = "The undo removed these skills, but an agent it kept may still list them. Remove them from that agent's skills."
-
   it('shows every warning of the answer with the items it names', async () => {
+    const { undoNotRefreshed, undoGrantNotRemoved } = warningFixture
     mockUndo.mockResolvedValue({
       ...undone(),
-      warnings: [
-        { code: 'reload_failed', message: RELOAD },
-        { code: 'skill_grant_not_removed', message: GRANT, items: ['pdf-tools'] },
-      ],
-    })
+      warnings: [undoNotRefreshed, undoGrantNotRemoved],
+    } satisfies PackageImportUndoResult)
     renderIt()
     startUndo()
     expect(await screen.findByRole('heading', { name: 'Import undone' })).toBeInTheDocument()
-    expect(screen.getByText(RELOAD)).toBeInTheDocument()
-    expect(screen.getByText(GRANT)).toBeInTheDocument()
-    expect(screen.getByText('pdf-tools')).toBeInTheDocument()
+    const warnings = within(screen.getByTestId('import-undo-warnings'))
+    expect(warnings.getByText(undoNotRefreshed.message)).toBeVisible()
+    expect(warnings.getByText(undoGrantNotRemoved.message)).toBeVisible()
+    expect(warnings.getByText(undoGrantNotRemoved.items[0])).toBeVisible()
   })
 
   it.each([['no list', undefined], ['an empty list', []]])('shows no warning when the answer has %s', async (_name, warnings) => {

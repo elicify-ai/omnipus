@@ -220,6 +220,7 @@ func TestPutConfig_FailedSaveKeepsAssignments(t *testing.T) {
 
 	w := putRemovalConfig(api, putConfigEditsMail)
 	require.Equal(t, http.StatusInternalServerError, w.Code, w.Body.String())
+	require.True(t, hook.failed(), "the injected settings write failure must actually fire")
 	require.Equal(t, servers, serversOf(t, readConfigDocument(t, api.configPath())))
 	require.Equal(t, before, recordOf(t, store, "agent-a"))
 }
@@ -235,6 +236,7 @@ func TestDeleteMCPServer_AgentsNotReloadedIsAnError(t *testing.T) {
 	serveMCPServersWithSnapshot(api, w, httptest.NewRequest(http.MethodDelete, "/api/v1/mcp-servers/mail", nil))
 	require.Equal(t, http.StatusInternalServerError, w.Code, w.Body.String())
 	require.Contains(t, w.Body.String(), "the server was removed")
+	requireWarningFixture(t, "removalNotRefreshed", w.Body.Bytes())
 	requireOnlyServer(t, api, store, "mail2")
 }
 

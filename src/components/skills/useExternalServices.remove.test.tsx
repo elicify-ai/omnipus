@@ -8,16 +8,20 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClientProvider } from '@tanstack/react-query'
+import { createMemoryHistory, createRootRoute, createRouter, RouterProvider } from '@tanstack/react-router'
+import { ToastContainer } from '@/components/ui/toast-container'
 import type { McpServer } from '@/lib/api'
+import type { ErrorResponse } from '@/lib/api/generated/openapi-types'
 import { queryClient } from '@/lib/queryClient'
 import { useUiStore } from '@/store/ui'
+import warningFixture from '../../../pkg/gateway/testdata/removal-undo-warnings.json'
 import { serviceGroupId, useExternalServices } from './useExternalServices'
 
 const SERVERS = '/api/v1/mcp-servers'
 const NOTION: McpServer = {
   id: 'notion', name: 'Notion', transport: 'sse', status: 'connected', enabled: true, tool_count: 0, tools: [],
 }
-const NOT_REFRESHED = 'the server was removed, but the running agents could not be refreshed; restart the gateway to finish'
+const NOT_REFRESHED = warningFixture.removalNotRefreshed satisfies ErrorResponse
 
 let onServer: McpServer[]
 /** Every request to delete; `finishes` are those that only finish a removal. */
@@ -38,9 +42,13 @@ function Page() {
   return <>{services.addButton}{services.controls(serviceGroupId('notion'))}{services.dialogs}</>
 }
 
-async function removeNotion() {
+async function removeNotion({ showToasts = false } = {}) {
   const user = userEvent.setup()
-  render(<QueryClientProvider client={queryClient}><Page /></QueryClientProvider>)
+  const page = showToasts ? <RouterProvider router={createRouter({
+    routeTree: createRootRoute({ component: () => <><Page /><ToastContainer /></> }),
+    history: createMemoryHistory({ initialEntries: ['/'] }),
+  })} /> : <Page />
+  render(<QueryClientProvider client={queryClient}>{page}</QueryClientProvider>)
   await user.click(await screen.findByRole('button', { name: 'Remove Notion' }))
   await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Remove' }))
   await waitFor(() => expect(useUiStore.getState().toasts).toHaveLength(1), { timeout: 3_000 })
@@ -102,11 +110,13 @@ describe('removing a service', () => {
   it('a service that is gone while the agents were not refreshed: says so, sends nothing again and drops the row', async () => {
     answerRemove = () => {
       onServer = []
-      return unfinished(NOT_REFRESHED)
+      return json(NOT_REFRESHED, 500)
     }
-    const toast = await removeNotion()
+    const toast = await removeNotion({ showToasts: true })
+    const message = `Removing Notion did not finish: ${NOT_REFRESHED.error}.`
     expect(toast.variant).toBe('error')
-    expect(toast.message).toBe(`Removing Notion did not finish: ${NOT_REFRESHED}.`)
+    expect(toast.message).toBe(message)
+    expect(await screen.findByText(message)).toBeVisible()
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Remove Notion' })).not.toBeInTheDocument())
     expect({ removals, listReads }).toEqual({ removals: 1, listReads: 2 })
   })
