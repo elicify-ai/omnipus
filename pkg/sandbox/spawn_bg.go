@@ -85,18 +85,26 @@ func SpawnBackgroundChild(
 	port int32,
 	limits Limits,
 ) (*exec.Cmd, error) {
-	cmd, readBack, err := SpawnBackgroundChildWithLog(parts, workspaceDir, env, port, limits)
-	readBack.Close()
+	// No wider root is known here: the log's folder is its own root.
+	cmd, childLog, err := SpawnBackgroundChildWithLog(parts, workspaceDir, workspaceDir, env, port, limits)
+	childLog.Close()
 	return cmd, err
 }
 
 // SpawnBackgroundChildWithLog is SpawnBackgroundChild for a caller that shows
-// the child's output: it also returns the reading side of the child's log
-// file (BackgroundLog), which starts at the file's size before the child was
-// started. The caller closes it. It is nil when there is no log to read back.
+// the child's output: it also returns the child's open log file
+// (BackgroundLog), which reads back from the file's size before the child was
+// started. The caller closes it. It is nil when there is no log: the output is
+// then discarded.
+//
+// logRoot is the allowed folder that contains workspaceDir (it can be
+// workspaceDir itself). It is opened by its path; from there down to the log
+// in workspaceDir no link is followed. When logRoot is empty or does not
+// contain workspaceDir there is no log.
 func SpawnBackgroundChildWithLog(
 	parts []string,
 	workspaceDir string,
+	logRoot string,
 	env []string,
 	port int32,
 	limits Limits,
@@ -126,43 +134,55 @@ func SpawnBackgroundChildWithLog(
 
 	// Stdio: bind stdin to an empty reader, and route stdout/stderr to a
 	// log file inside the workspace so operators can debug a silently-dying
-	// dev server. os/exec opens /dev/null for nil streams on the thread that
-	// starts the child, which already carries the child's Landlock rules, so
-	// leaving them nil would depend on those rules allowing it. Falls back to
-	// io.Discard when the workspace is unwritable (god-mode without a workspaceDir).
+	// dev server. Without a log (no workspaceDir, or the log can't be opened)
+	// the output goes to the null device, opened here as a file: the child
+	// then writes to a file either way, and its end does not depend on who
+	// else holds its output. os/exec would open the null device itself for nil
+	// streams, on the thread that starts the child, which already carries the
+	// child's Landlock rules; opening it here does not depend on those rules.
 	//
-	// B1.4-e: Open with O_APPEND only (no O_TRUNC) so that successive spawns
-	// accumulate log output rather than silently discarding the previous run's
-	// lines. This matches standard daemon log behavior and is critical for
-	// post-mortem debugging when a dev server exits and is restarted.
-	//
-	// The parent-side file handle is stored in logFile so it can be closed
-	// after cmd.Start() returns. The kernel duplicates the fd into the child
-	// at fork time; the parent no longer needs its copy and holding it open
-	// would leak an fd for the lifetime of the gateway process (B1.4-e).
+	// The log is appended to (no truncation), so successive spawns accumulate
+	// their output. It is opened once, here, as an ordinary file with a single
+	// name and without following a link below logRoot (openChildLog). That one
+	// handle is the child's output and, in childLog, what the caller reads
+	// back; the caller closes it, and the child keeps its own copy from the
+	// start on.
 	if cmd.Stdin == nil {
 		cmd.Stdin = bytes.NewReader(nil)
 	}
-	var logFile *os.File // closed after Start; child retains its own fd
-	// readBack is the reading side of the same open file, taken from logFile
-	// before the child starts. It is not passed to the child.
-	var readBack *BackgroundLog
+	var childLog *BackgroundLog
+	var nullOut *os.File // the null device as output; closed here, the child keeps its copy
+	closeNullOut := func() {
+		if nullOut != nil {
+			_ = nullOut.Close() // write-only handle on the null device: nothing to lose
+			nullOut = nil
+		}
+	}
 	if cmd.Stdout == nil || cmd.Stderr == nil {
-		var logSink = io.Discard
+		var logSink io.Writer
 		if workspaceDir != "" {
-			logPath := filepath.Join(workspaceDir, ".dev-server.log")
-			// #nosec G304 -- workspaceDir is the dev-server tool's own
-			// sandboxed workspace directory (SpawnBackgroundChild's
-			// workspaceDir param, sourced from web_serve.go's spawnDevChild
-			// workDir), not an arbitrary external path; ".dev-server.log" is
-			// a hardcoded literal.
-			if f, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600); err == nil {
+			f, err := openChildLog(logRoot, workspaceDir, backgroundLogName)
+			if err == nil {
+				if childLog, err = newBackgroundLog(f); err != nil {
+					_ = f.Close() // nothing was written through it
+				}
+			}
+			if err == nil {
 				logSink = f
-				logFile = f
-				readBack = openBackgroundLog(f)
 			} else {
 				slog.Warn("spawn_bg: dev-server log file could not be opened — output will be discarded",
-					"path", logPath, "error", err)
+					"path", filepath.Join(workspaceDir, backgroundLogName), "error", err)
+			}
+		}
+		if logSink == nil {
+			null, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
+			if err != nil {
+				// Without the null device the output is read and dropped here.
+				slog.Warn("spawn_bg: the null device could not be opened for discarded output", "error", err)
+				logSink = io.Discard
+			} else {
+				nullOut = null
+				logSink = null
 			}
 		}
 		if cmd.Stdout == nil {
@@ -177,7 +197,8 @@ func SpawnBackgroundChildWithLog(
 	isZero := (limits == Limits{})
 	if !isZero {
 		if err := ApplyChildHardening(cmd, limits); err != nil {
-			readBack.Close()
+			childLog.Close()
+			closeNullOut()
 			return nil, nil, fmt.Errorf("SpawnBackgroundChild: apply hardening: %w", err)
 		}
 		// Background dev servers must outlive the goroutine that forked
@@ -199,30 +220,16 @@ func SpawnBackgroundChildWithLog(
 	// turn's, not the boot-global one — matching what ApplyChildHardening
 	// above already did for the macOS Seatbelt profile.
 	if err := StartLockedWithPolicy(cmd, limits.KernelPolicy); err != nil {
-		if logFile != nil {
-			if closeErr := logFile.Close(); closeErr != nil {
-				_ = closeErr
-			}
-		}
-		readBack.Close()
+		childLog.Close()
+		closeNullOut()
 		return nil, nil, fmt.Errorf("SpawnBackgroundChild: start %s: %w", strings.Join(parts, " "), err)
 	}
-
-	// B1.4-e: close the parent-side log fd now that the child has been forked
-	// and holds its own copy. The kernel duplicated the fd at fork time; the
-	// parent's copy is redundant and leaks an open fd until the gateway exits.
-	if logFile != nil {
-		if err := logFile.Close(); err != nil {
-			slog.Warn("SpawnBackgroundChild: failed to close parent log fd after fork",
-				"path", filepath.Join(workspaceDir, ".dev-server.log"),
-				"error", err)
-		}
-	}
+	closeNullOut()
 
 	// Post-start hardening (Windows Job Object assignment, prlimit on Linux).
 	if !isZero {
 		if hardeningErr := ApplyChildPostStartHardening(cmd, limits); hardeningErr != nil {
-			readBack.Close()
+			childLog.Close()
 			// H1-BK: capture the kill error so a loose child is never silently
 			// swallowed. A partially-sandboxed child that we cannot kill is a
 			// security event — log at Error so operators can investigate.
@@ -247,7 +254,7 @@ func SpawnBackgroundChildWithLog(
 		}
 	}
 
-	return cmd, readBack, nil
+	return cmd, childLog, nil
 }
 
 // bgPortHostAdditions names the two pins a background dev-server child gets on

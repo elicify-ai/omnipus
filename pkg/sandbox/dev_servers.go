@@ -134,6 +134,9 @@ type DevServerRegistry struct {
 	// stopping counts the stops in progress (a removed registration whose
 	// server is being ended). Close waits until it is 0.
 	stopping int
+	// starting holds the reservations of ReserveStart whose start is still
+	// under way. Close waits until it is empty.
+	starting map[string]struct{}
 
 	// onEvict is called (outside mu) after each token is removed from the
 	// registry (idle/TTL expiry, manual Unregister, Close). Wired at boot
@@ -251,6 +254,28 @@ func (r *DevServerRegistry) ReservePort(
 	wantPort, lo, hi int32,
 	maxConcurrent int,
 ) (string, int32, error) {
+	return r.reserve(agentID, wantPort, lo, hi, maxConcurrent, false)
+}
+
+// ReserveStart is ReservePort for a start that is under way. Until that start
+// ends, Close waits for it (bounded). The start ends with exactly one of:
+// ConfirmReservation that returns true, StopUntracked after one that returned
+// false, or ReleaseReservation when no process was started.
+func (r *DevServerRegistry) ReserveStart(
+	agentID string,
+	wantPort, lo, hi int32,
+	maxConcurrent int,
+) (string, int32, error) {
+	return r.reserve(agentID, wantPort, lo, hi, maxConcurrent, true)
+}
+
+// reserve is ReservePort; start also notes the reservation as a start under way.
+func (r *DevServerRegistry) reserve(
+	agentID string,
+	wantPort, lo, hi int32,
+	maxConcurrent int,
+	start bool,
+) (string, int32, error) {
 	if agentID == "" {
 		return "", 0, errors.New("dev_servers: agentID is required")
 	}
@@ -316,6 +341,12 @@ func (r *DevServerRegistry) ReservePort(
 		CreatedAt:    now,
 		LastActivity: now,
 	}
+	if start {
+		if r.starting == nil {
+			r.starting = make(map[string]struct{})
+		}
+		r.starting[token] = struct{}{}
+	}
 	slog.Info("dev_servers: reserved", "agent_id", agentID, "port", port)
 	return token, port, nil
 }
@@ -334,17 +365,29 @@ func (r *DevServerRegistry) ConfirmReservation(token string, pid int, command st
 	}
 	e.PID = pid
 	e.Command = command
+	delete(r.starting, token) // the start is over: the server is registered
 	return true
 }
 
 // StopUntracked ends a started dev server that has no registration: the one
-// whose reservation ConfirmReservation no longer found. It returns when the
-// stop is over, and Close waits for it like for every other stop.
-func (r *DevServerRegistry) StopUntracked(pid int) {
+// whose reservation (token) ConfirmReservation no longer found. It returns
+// when the stop is over, and Close waits for it like for every other stop. It
+// ends a start that ReserveStart noted.
+func (r *DevServerRegistry) StopUntracked(token string, pid int) {
 	r.mu.Lock()
-	r.stopping++
+	delete(r.starting, token)
+	r.stopping++ // under the same lock, so Close sees the start or the stop
 	r.mu.Unlock()
 	r.stopCounted(&DevServerRegistration{PID: pid})
+}
+
+// ReleaseReservation gives a reservation back when its start failed before a
+// process existed. It ends a start that ReserveStart noted.
+func (r *DevServerRegistry) ReleaseReservation(token string) {
+	r.Unregister(token)
+	r.mu.Lock()
+	delete(r.starting, token)
+	r.mu.Unlock()
 }
 
 // portAvailable reports whether a loopback TCP port can currently be bound. The
@@ -500,7 +543,9 @@ func (r *DevServerRegistry) Count() int {
 // Close stops the janitor goroutine and unregisters every active server. From
 // then on the registry takes no registration (ErrRegistryClosed). Before it
 // returns it also waits, at most devServerCloseWait, for the stops other
-// callers have in progress. Safe to call multiple times via sync.Once.
+// callers have in progress and for the starts under way (ReserveStart): such
+// a start finds its reservation gone and stops what it started. Safe to call
+// multiple times via sync.Once.
 func (r *DevServerRegistry) Close() {
 	r.closeOnce.Do(func() {
 		// Snapshot active tokens under the lock, then signal the
@@ -538,17 +583,19 @@ func (r *DevServerRegistry) Close() {
 	})
 }
 
-// awaitStops waits until no stop is in progress, at most wait.
+// awaitStops waits until no stop is in progress and no start is under way, at
+// most wait.
 func (r *DevServerRegistry) awaitStops(wait time.Duration) {
 	for end := time.Now().Add(wait); ; time.Sleep(20 * time.Millisecond) {
 		r.mu.Lock()
-		stopping := r.stopping
+		stopping, starting := r.stopping, len(r.starting)
 		r.mu.Unlock()
-		if stopping == 0 {
+		if stopping == 0 && starting == 0 {
 			return
 		}
 		if !time.Now().Before(end) {
-			slog.Warn("dev_servers: close ended while stops were still in progress", "stops", stopping)
+			slog.Warn("dev_servers: close ended while stops or starts were still in progress",
+				"stops", stopping, "starts", starting)
 			return
 		}
 	}

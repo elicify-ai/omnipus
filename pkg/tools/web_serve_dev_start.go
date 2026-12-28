@@ -67,6 +67,16 @@ func awaitDevServer(ctx context.Context, port int32, exited <-chan struct{}) dev
 	}
 }
 
+// devLogRoot is the allowed root the served folder was resolved in: the
+// working folder or an attached folder, as ResolvePath matched it. Empty when
+// the handle carries no root.
+func devLogRoot(h *PathHandle) string {
+	if h == nil || h.root == nil {
+		return ""
+	}
+	return h.root.Name()
+}
+
 // devLogSince returns the end of what the program wrote to its log since its
 // start, as the middle part of an error text: it starts with a space and ends
 // ready for the closing sentence. It reads through log only, never through the

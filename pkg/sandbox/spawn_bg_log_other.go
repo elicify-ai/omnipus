@@ -6,8 +6,47 @@
 
 package sandbox
 
-import "os"
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+)
 
-// openBackgroundLog has no way here to get a reading handle from the open one:
-// the log is not read back.
-func openBackgroundLog(*os.File) *BackgroundLog { return nil }
+// openChildLog opens the log file name in the folder dir for appending and
+// reading, creating it when it is missing. It opens through an os.Root on the
+// folder childLogBase names, so no link leads out of that folder, and it
+// returns only an ordinary file that is not a link at its name. Compared with
+// Linux: a link on the way that stays inside the root is followed, the number
+// of names is not checked, and the open has no no-wait flag (the kind is
+// looked at before it instead). A dir that does not lie in root is an error
+// (childLogBase).
+func openChildLog(root, dir, name string) (*os.File, error) {
+	base, rel, err := childLogBase(root, dir)
+	if err != nil {
+		return nil, err
+	}
+	r, err := os.OpenRoot(base)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = r.Close() }() // a folder handle used for looking up only
+	p := filepath.Join(rel, name)
+	if before, statErr := r.Lstat(p); statErr == nil && !before.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s: %w", name, errChildLogNotOrdinary)
+	}
+	f, err := r.OpenFile(p, os.O_RDWR|os.O_CREATE|os.O_APPEND, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	opened, err := f.Stat()
+	if err != nil {
+		_ = f.Close() // nothing was written through it
+		return nil, err
+	}
+	atName, err := r.Lstat(p)
+	if err != nil || !opened.Mode().IsRegular() || !atName.Mode().IsRegular() || !os.SameFile(opened, atName) {
+		_ = f.Close() // nothing was written through it
+		return nil, fmt.Errorf("%s: %w", name, errChildLogNotOrdinary)
+	}
+	return f, nil
+}
