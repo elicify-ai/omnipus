@@ -41,7 +41,7 @@ func TestL11263B_PerChatAutoOff_PersonRun_AsksOnce_InRunChat(t *testing.T) {
 	// session that lands the card on the run chat trivially.
 	h.api.taskExecutor.SetMainSessionResolver(taskMainResolver{api: h.api})
 	t.Cleanup(gate.release)
-	id := h.startRoute(t, "board")
+	id := h.startCheckedRoute2305(t, "board")
 	created, err := h.api.taskStore.Get(id)
 	require.NoError(t, err)
 	require.NotEmpty(t, created.SessionID)
@@ -58,14 +58,14 @@ func TestL11263B_PerChatAutoOff_PersonRun_AsksOnce_InRunChat(t *testing.T) {
 	h.requireOneApprovalEntryTotal(t)
 }
 
-// With the box off, a live plan member still asks when Auto is off in its run chat.
+// #2305 §3/FR-012: only the box on the task counts. Box on, Auto off in its run chat: one card in the run chat.
 func TestL11263B_PerChatAutoOffPlanRunAsksInRunChat(t *testing.T) {
 	gate := newL11263Latch()
 	worker := l11263Script(l11263Write(), l11263Claim())
 	worker.steps[0].wait = gate.ch // model-edge barrier, not a policy stub
 	h := newL11263Harness(t, true, config.ToolPolicyAsk, map[string]*l11263Provider{l11263Agent: worker})
 	t.Cleanup(gate.release)
-	id := h.startRoute(t, "plan")
+	id := h.startCheckedRoute2305(t, "plan")
 	created, err := h.api.taskStore.Get(id)
 	require.NoError(t, err)
 	require.NotEmpty(t, created.SessionID)
