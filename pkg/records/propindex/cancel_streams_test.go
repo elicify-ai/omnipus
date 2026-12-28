@@ -22,8 +22,9 @@ const (
 )
 
 // cancelStreamCorpus indexes notes that carry a checkbox pair, a relation, two
-// tags and two links each, so Tasks, Relations, Tags, Links and AllPaths all
-// have rows to stream.
+// tags, two links and one wikilink in an undeclared header field each, so
+// Tasks, Relations, Tags, Links, HeaderLinks and AllPaths all have rows to
+// stream.
 func cancelStreamCorpus(t *testing.T, store Store) {
 	t.Helper()
 	sc := plantSchema(t)
@@ -34,13 +35,14 @@ id: PL-%04d
 species: Fern
 bed: "[[Bed %d]]"
 tags: [greenhouse, care/watering]
+related: "[[Ledger %d]]"
 ---
 
 Tagged #indoor here, linked to [[Bed %d]] and [[Rosa]].
 
 - [ ] mist
 - [x] feed
-`, 7000+i, i, i)
+`, 7000+i, i, i, i)
 		mustUpsert(t, store, note(t, fmt.Sprintf("garden/cancel-%02d.md", i), sc, src))
 	}
 }
@@ -77,6 +79,14 @@ func TestStreams_CancellationIsObservedByEveryRowLoop(t *testing.T) {
 		}},
 		{"Links", func(ctx context.Context, visit func()) error {
 			return store.Links(ctx, Selector{}, func(LinkHit) error { visit(); return nil })
+		}},
+		// The header-field link stream is driven exactly like Links — one
+		// visit per link found — so its row loop needs the same per-row
+		// cancellation discipline. The corpus above now carries one wikilink
+		// in an undeclared header field per note, which is the data this
+		// stream reads.
+		{"HeaderLinks", func(ctx context.Context, visit func()) error {
+			return store.HeaderLinks(ctx, Selector{}, func(LinkHit) error { visit(); return nil })
 		}},
 	}
 
