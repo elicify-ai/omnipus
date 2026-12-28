@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/chromedp/cdproto/cdp"
+	"github.com/elicify-ai/omnipus/pkg/tools/browser/webrtc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -232,14 +233,51 @@ func TestDocumentRecoveryFindsLatePictureWithoutRetry(t *testing.T) {
 				advanceDocumentRecovery(tc.arrival)
 				requireDocumentRequests(t, encoder, due, 1+tc.attempt)
 				assert.Zero(t, health.count(VideoHealthUnrecoverable), "the 15 s paint deadline must not spend an in-progress encoder budget")
+				priorRepeats := health.count(VideoHealthRecovering)
+				publishDocumentFeedPacket(t, f.cs, due, 1)
 				requireDocumentRecoveryBoundary(t, f, health, due, 103)
-				advanceDocumentRecovery(documentRecoveryObservation)
+				// Run the watchdog's real capture-session progress entry on six
+				// successive polls, beyond the entire old repeat series.
+				for packet := uint64(2); packet <= 7; packet++ {
+					advanceDocumentRecovery(10 * time.Second)
+					publishDocumentFeedPacket(t, f.cs, due, packet)
+					f.cs.RecordVideoProgress()
+					synctest.Wait()
+				}
 				requireDocumentRequests(t, encoder, due, 1+tc.attempt)
+				require.Equal(t, priorRepeats, health.count(VideoHealthRecovering), "watchdog progress must not restart the old series")
 				require.Zero(t, health.count(VideoHealthUnrecoverable))
-				require.Equal(t, 1, health.count(VideoHealthRecovered))
+				require.Equal(t, 1, health.count(VideoHealthRecovered), "watchdog progress must not announce the same recovery again")
 			})
 		})
 	}
+}
+
+// Supply a packet at the relay edge, with the same frame and binding as the
+// first boundary. Later packets advance counters, not the boundary callback.
+func publishDocumentFeedPacket(t *testing.T, cs *CaptureSession, due CaptureFrameState, serial uint64) {
+	t.Helper()
+	relay, ok := cs.relay.(*adapterRelay)
+	require.True(t, ok, "the fixture must expose relay observations")
+	epoch, token := cs.CurrentIngestBinding()
+	require.Positive(t, token)
+	receipt := webrtc.VideoReceipt{BindingToken: token, Generation: due.Generation, TargetID: due.TargetID, Serial: serial}
+	relay.mu.Lock()
+	relay.stats = webrtc.Stats{
+		HasVideo: true, VideoGeneration: due.Generation, VideoTargetID: due.TargetID,
+		VideoPackets: int64(serial), VideoReceivedPackets: int64(serial), VideoReceipt: receipt,
+	}
+	relay.mu.Unlock()
+	require.True(t, cs.RecordIngestHeartbeat(epoch, &CaptureHealthObservation{
+		CaptureGeneration: due.Generation, TargetID: due.TargetID, Generation: 1,
+		TrackState: "live", PeerState: "connected", SampleTimestampMS: float64(time.Now().UnixMilli()),
+		HasSourceFrames: true, SourceFrames: int64(serial), HasEncodedFrames: true, EncodedFrames: int64(serial),
+		HasPacketsSent: true, PacketsSent: int64(serial),
+	}), "the heartbeat must be from the active encoder")
+	snapshot := cs.WatchdogSnapshot()
+	require.True(t, snapshot.ReceiptCurrent, "each watchdog poll must have current packet proof")
+	require.Equal(t, receipt, snapshot.VideoReceipt)
+	require.Equal(t, due.Generation, snapshot.Health.CaptureGeneration, "the live sample must be admitted for this frame")
 }
 
 func TestDocumentRecoveryRetryJoinsRunningAttempt(t *testing.T) {
@@ -373,10 +411,7 @@ func TestDocumentRecoveryFirstPictureRearmsIngestLoss(t *testing.T) {
 		due := startDocumentRecoveryFromIngestLoss(t, f, encoder, "picture-before-watchdog")
 		requireDocumentRequests(t, encoder, due, 2)
 		requireDocumentRecoveryBoundary(t, f, health, due, 113)
-		// Re-delivery of that exact boundary is not a second recovery.
-		f.cs.CommitFrameBoundary(due.Generation, due.TargetID, 113)
-		synctest.Wait()
-		assert.Equal(t, 1, health.count(VideoHealthRecovered), "a repeated boundary announced recovery twice")
+		assert.Equal(t, 1, health.count(VideoHealthRecovered), "the first picture must announce exactly one recovery")
 		assert.Zero(t, health.count(VideoHealthUnrecoverable))
 		afterFirst := health.count(VideoHealthRecovering)
 		lostBefore := health.count(VideoHealthLost)
@@ -394,5 +429,6 @@ func TestDocumentRecoveryFirstPictureRearmsIngestLoss(t *testing.T) {
 		advanceDocumentRecovery(documentRecoveryObservation)
 		require.Len(t, encoder.snapshot(), 2+documentAutomaticRepeats, "only the new episode may spend its complete fresh budget")
 		require.Equal(t, 1, health.count(VideoHealthUnrecoverable), "only the second loss remained unrecovered")
+		require.Equal(t, 1, health.count(VideoHealthRecovered), "the second loss did not produce another picture")
 	})
 }
