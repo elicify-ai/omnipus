@@ -110,7 +110,8 @@ func TestLocalModelRouting_Row21_UnlistedPickRequiresFirstUsableConnectionToBeLo
 			} else {
 				assert.False(t, ok, "an unlisted pick is refused when the first usable row is public")
 				firstKeepInput(t, f, &msg, "unlisted-model-input")
-				checkLocalSizeRefusal(t, f, msg, firstRead(t, firstStart(t, f, msg).done, "refusal for the unlisted model"), "model_unavailable", localChatNoReply)
+				const wantRefusal = "cold-local-model from cold-window-fixture isn't available, so I didn't answer. Pick a new model in the agent's settings and send your message again."
+				checkLocalSizeRefusal(t, f, msg, firstRead(t, firstStart(t, f, msg).done, "refusal for the unlisted model"), "model_unavailable", wantRefusal)
 				ll.Wait()
 				metadata, _ := size.requests()
 				assert.Empty(t, metadata)

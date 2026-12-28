@@ -4,6 +4,7 @@ import { getLLMErrorDisplay } from './llm-error'
 
 // FR-9 supplies the short refusal. Defaults and other variants are literal
 // fixtures from contracts/components/schemas/LLMError.yaml, not generated maps.
+const namedRefusal = "gpt-4.1 from OpenAI isn't available, so I didn't answer. Pick a new model in the agent's settings and send your message again."
 const noReply = "The model you picked isn't available. Check the model in Settings."
 const standard = "The model you picked isn't available. Any reply here came from the agent's own model. Check the model in Settings."
 // The two unflagged CLI defaults contain {cli}; the existing #1857 D-A rule
@@ -18,10 +19,12 @@ type DisplayCase = {
   input: string
   expected: string
   hidden?: string
+  assembled?: true
 }
 
 const cases: DisplayCase[] = [
-  { name: 'row 1: accepts the exact no_reply sentence', code: 'model_unavailable', input: noReply, expected: noReply },
+  { name: 'row 1: preserves the filled refusal sent by the server', code: 'model_unavailable', input: namedRefusal, expected: namedRefusal, assembled: true },
+  { name: 'row 1: accepts the exact no_reply sentence when facts are unknown', code: 'model_unavailable', input: noReply, expected: noReply },
   { name: 'row 2: one changed letter falls back', code: 'model_unavailable', input: noReply.replace('model', 'modem'), expected: standard },
   { name: 'row 2: appended text falls back', code: 'model_unavailable', input: `${noReply} Extra text.`, expected: standard },
   { name: 'row 2: different letter case falls back', code: 'model_unavailable', input: noReply.toUpperCase(), expected: standard },
@@ -58,8 +61,8 @@ describe.each([
   { path: 'live with verbose on', replay: false, verbose: true },
   { path: 'replay with verbose on', replay: true, verbose: true },
 ])('$path', ({ replay, verbose }) => {
-  it.each(cases)('$name', ({ code, input, expected, hidden }) => {
-    const saved: LLMErrorReplay = { code, message: input, retryable: false }
+  it.each(cases)('$name', ({ code, input, expected, hidden, assembled }) => {
+    const saved: LLMErrorReplay = { code, message: input, retryable: false, ...(assembled ? { message_assembled: true } : {}) }
     const live: LLMError = { ...saved, detail }
     const visible = getLLMErrorDisplay(replay ? saved : live, verbose)
 

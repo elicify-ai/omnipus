@@ -22,8 +22,8 @@ const (
 	localChatB = "local-fixture-model-b"
 
 	// local-models-in-chat-spec.md FR-9 and FR-10: independent of the catalogue.
-	localChatNoReply  = "The model you picked isn't available. Check the model in Settings."
-	localChatOwnReply = "The model you picked isn't available. Any reply here came from the agent's own model. Check the model in Settings."
+	localChatPublicRefusal = "local-fixture-model-b from local-fixture-public isn't available, so I didn't answer. Pick a new model in the agent's settings and send your message again."
+	localChatOwnReply      = "The model you picked isn't available. Any reply here came from the agent's own model. Check the model in Settings."
 )
 
 type localChatRequest struct {
@@ -286,7 +286,7 @@ func TestLocalModelsInChat_RefusedTurnKeepsInputAndShowsNoReplyCopy(t *testing.T
 	accepted := session.TranscriptEntry{ID: msg.TranscriptEntryID, Role: "user", AgentID: choiceAgent, Content: msg.Content}
 	require.NoError(t, f.store.AppendTranscriptWithProvenance(msg.SessionID, accepted, msg.GatewayUserID))
 	visible := localChatRefuse(t, f, p, msg)
-	assert.Equal(t, []string{localChatNoReply}, localChatLiveCopy(visible, "model_unavailable"), "live refusal copy")
+	assert.Equal(t, []string{localChatPublicRefusal}, localChatLiveCopy(visible, "model_unavailable"), "live refusal copy")
 	var wireMessages []string
 	for _, event := range visible {
 		if event.Code == "model_unavailable" {
@@ -295,7 +295,7 @@ func TestLocalModelsInChat_RefusedTurnKeepsInputAndShowsNoReplyCopy(t *testing.T
 			wireMessages = append(wireMessages, wire.Message)
 		}
 	}
-	assert.Equal(t, []string{localChatNoReply}, wireMessages, "the live wire projection preserves the refusal sentence")
+	assert.Equal(t, []string{localChatPublicRefusal}, wireMessages, "the live wire projection preserves the refusal sentence")
 	entries, err := f.store.ReadTranscript(msg.SessionID)
 	require.NoError(t, err, "read the durable transcript")
 	type savedUser struct{ id, content string }
@@ -312,7 +312,7 @@ func TestLocalModelsInChat_RefusedTurnKeepsInputAndShowsNoReplyCopy(t *testing.T
 			savedReplies = append(savedReplies, entry.Content)
 		}
 	}
-	assert.Equal(t, []string{localChatNoReply}, savedErrors, "durable refusal copy under the same code")
+	assert.Equal(t, []string{localChatPublicRefusal}, savedErrors, "durable refusal copy under the same code")
 	assert.Equal(t, []savedUser{{accepted.ID, msg.Content}}, savedUsers, "the original chat entry remains exactly once")
 	assert.Empty(t, savedReplies, "the transcript must not claim there was a reply")
 	archive, err := session.NewArchiveDayStore(f.store.BaseDir(), msg.SessionID)
