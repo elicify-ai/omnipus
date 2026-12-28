@@ -129,6 +129,15 @@ type Error struct {
 	// providerText is unexported so that it leaves only through
 	// ProviderTextForLog.
 	providerText string
+
+	// form says how a complete answer differed from the expected form. It is for
+	// the log and holds only our own words, never content of the answer.
+	form string
+}
+
+func (e *Error) withForm(form string) *Error {
+	e.form = form
+	return e
 }
 
 // NewError builds an Error. providerText is the provider's own error text, or

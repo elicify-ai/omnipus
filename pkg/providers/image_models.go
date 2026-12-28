@@ -77,7 +77,7 @@ func (m *ImageModels) List(ctx context.Context, cfg *config.Config, store *crede
 		}
 
 		group := appendZero(&out.Groups)
-		group.Provider, group.Name, group.ListFailed = offer.Provider, offer.Name, failed
+		group.Provider, group.Name, group.ListFailed = offer.Provider, offer.ListName, failed
 		setEmpty(&group.Models)
 		for _, model := range models {
 			item := appendZero(&group.Models)

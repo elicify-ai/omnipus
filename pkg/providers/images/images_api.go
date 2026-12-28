@@ -131,7 +131,8 @@ func newHTTPClient(proxy string) (*http.Client, error) {
 	return client, nil
 }
 
-// caller speaks the Images interface: JSON out, base64 picture data in.
+// caller makes the one request of a connection: JSON out, base64 picture data
+// in. Without functions of its own in the row it speaks the Images interface.
 type caller struct {
 	conn      Connection
 	row       *row
@@ -225,7 +226,11 @@ func (c *caller) send(ctx context.Context, r Request, token, accountID string) (
 		return 0, nil, unsent("request", err)
 	}
 	req.GetBody = nil // Go can't send the body a second time (FR-14)
-	req.Header.Set("Authorization", "Bearer "+token)
+	if c.row.headers != nil {
+		c.row.headers(req.Header, token)
+	} else {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", "omnipus")
@@ -261,7 +266,7 @@ func (c *caller) send(ctx context.Context, r Request, token, accountID string) (
 	}
 	if int64(len(answer)) > most {
 		if resp.StatusCode == http.StatusOK {
-			return 0, nil, NewError(CaseNoUsablePicture, resp.StatusCode, "")
+			return 0, nil, NewError(CaseNoUsablePicture, resp.StatusCode, "").withForm("answer larger than allowed")
 		}
 		answer = nil // the status alone names the case
 	}
@@ -269,6 +274,9 @@ func (c *caller) send(ctx context.Context, r Request, token, accountID string) (
 }
 
 func (c *caller) requestBody(r Request) map[string]any {
+	if c.row.body != nil {
+		return c.row.body(c.row, r)
+	}
 	body := map[string]any{
 		"model":          r.Model,
 		"prompt":         r.Prompt,
@@ -298,41 +306,93 @@ func (c *caller) requestBody(r Request) map[string]any {
 	return body
 }
 
-// parsePicture takes the picture and three numbers out of a complete answer and
-// drops the rest (FR-17). Pixel size and full decoding are the tool's check.
-func (c *caller) parsePicture(answer []byte, prompt, token, accountID string) (Result, error) {
+// pictureAnswer is what is taken out of a complete answer; the rest is dropped
+// (FR-17).
+type pictureAnswer struct {
+	data   string          // the picture in base64; "" = there is none
+	usage  json.RawMessage // the object with the token numbers
+	reason []byte          // without a picture: the answer's error, for parseError
+	form   string          // without a picture: what is missing, for the log
+}
+
+// decodeAnswer reads the first JSON value of an answer.
+func decodeAnswer(answer []byte, into any) error {
+	return json.NewDecoder(bytes.NewReader(answer)).Decode(into)
+}
+
+// readImages reads an answer of the Images interface.
+func readImages(answer []byte) (pictureAnswer, error) {
 	var a struct {
 		Data []struct {
 			B64JSON string           `json:"b64_json"`
+			URL     *json.RawMessage `json:"url"`
 			Error   *json.RawMessage `json:"error"`
 		} `json:"data"`
 		Usage json.RawMessage `json:"usage"`
 	}
-	if err := json.NewDecoder(bytes.NewReader(answer)).Decode(&a); errors.Is(err, io.ErrUnexpectedEOF) {
-		return Result{}, NewError(CaseDropped, http.StatusOK, "") // the answer is cut off
-	} else if err != nil {
-		return Result{}, NewError(CaseNoUsablePicture, http.StatusOK, "")
+	if err := decodeAnswer(answer, &a); err != nil {
+		return pictureAnswer{}, err
 	}
-	if len(a.Data) == 0 || a.Data[0].B64JSON == "" {
-		if len(a.Data) > 0 && a.Data[0].Error != nil {
-			answer = slices.Concat([]byte(`{"error":`), *a.Data[0].Error, []byte(`}`))
-		}
-		e := parseError(answer)
+	out := pictureAnswer{usage: a.Usage, reason: answer}
+	switch {
+	case len(a.Data) == 0:
+		out.form = "data missing or empty"
+	case a.Data[0].B64JSON != "":
+		out.data = a.Data[0].B64JSON
+	case a.Data[0].Error != nil:
+		out.reason = slices.Concat([]byte(`{"error":`), *a.Data[0].Error, []byte(`}`))
+		out.form = "data[0] has an error instead of b64_json"
+	case a.Data[0].URL != nil:
+		out.form = "data[0] has an address (url) instead of b64_json"
+	default:
+		out.form = "data[0].b64_json missing or empty"
+	}
+	return out, nil
+}
+
+// parsePicture takes the picture and three numbers out of a complete answer and
+// drops the rest (FR-17). Every other form of an answer is an error whose log
+// line names the form. Pixel size and full decoding are the tool's check.
+func (c *caller) parsePicture(answer []byte, prompt, token, accountID string) (Result, error) {
+	unusable := func(form string) (Result, error) {
+		return Result{}, NewError(CaseNoUsablePicture, http.StatusOK, "").withForm(form)
+	}
+	read := readImages
+	if c.row.read != nil {
+		read = c.row.read
+	}
+	p, err := read(answer)
+	switch {
+	case errors.Is(err, io.ErrUnexpectedEOF): // the answer is cut off
+		return Result{}, NewError(CaseDropped, http.StatusOK, "").withForm("JSON cut off")
+	case errors.Is(err, io.EOF):
+		return unusable("empty answer")
+	case err != nil:
+		return unusable("not JSON, or a field has another type")
+	}
+	if p.data == "" {
+		e := parseError(p.reason)
 		failure := c.row.failure(http.StatusOK, e)
 		switch {
 		// Not IsContentPolicyRejection: with status 200 it always says no.
-		case common.IsContentPolicyRefusal(string(answer)):
+		case common.IsContentPolicyRefusal(string(p.reason)):
 			failure = CaseContentRules
 		case failure == CaseProviderError: // no reason that the row knows
 			failure = CaseNoUsablePicture
 		}
-		return Result{}, NewError(failure, http.StatusOK, c.logText(e.message, prompt, token, accountID))
+		text := c.logText(e.message, prompt, token, accountID)
+		return Result{}, NewError(failure, http.StatusOK, text).withForm(p.form)
 	}
-	data, err := base64.StdEncoding.DecodeString(a.Data[0].B64JSON)
-	if err != nil || int64(len(data)) > c.conn.MaxPictureBytes || !isPicture(data) {
-		return Result{}, NewError(CaseNoUsablePicture, http.StatusOK, "")
+	data, err := base64.StdEncoding.DecodeString(p.data)
+	switch {
+	case err != nil:
+		return unusable("picture data is not base64")
+	case int64(len(data)) > c.conn.MaxPictureBytes:
+		return unusable("picture larger than allowed")
+	case !isPicture(data):
+		return unusable("picture is not PNG, JPEG or WebP")
 	}
-	return Result{Data: data, Usage: c.parseUsage(a.Usage)}, nil
+	return Result{Data: data, Usage: c.parseUsage(p.usage)}, nil
 }
 
 func isPicture(data []byte) bool {
@@ -442,7 +502,7 @@ func (c *caller) logWritten(r Request) {
 
 // logEnd is the one line at the end of every call (FR-18).
 func (c *caller) logEnd(r Request, err error, token, accountID string) {
-	fields := map[string]any{"call_id": r.CallID, "connection": c.conn.Provider}
+	fields := map[string]any{"call_id": r.CallID, "connection": c.conn.Provider, "model": r.Model}
 	var failure *Error
 	switch {
 	case err == nil:
@@ -454,6 +514,9 @@ func (c *caller) logEnd(r Request, err error, token, accountID string) {
 		fields["kind"] = string(failure.Kind())
 		fields["status"] = failure.Status
 		fields["provider_text"] = failure.ProviderTextForLog()
+		if failure.form != "" {
+			fields["answer_form"] = failure.form
+		}
 	case errors.Is(err, context.Canceled):
 		fields["outcome"] = "stopped"
 	default: // only an error of Recheck

@@ -1,6 +1,8 @@
 package images
 
 import (
+	"cmp"
+	"net/http"
 	"regexp"
 	"slices"
 	"strings"
@@ -18,7 +20,13 @@ type Model struct {
 type Offer struct {
 	Provider string  // the provider id
 	Name     string  // the fixed {provider} of the spec's "Error lines"
+	ListName string  // the name where people choose; tells two connections with one Name apart
 	Models   []Model // nil = the list is live: OpenRouterModels
+
+	// The provider's own limits for starting pictures, in bytes of the files;
+	// 0 = none is documented.
+	MaxInputBytes     int64 // each
+	MaxAllInputsBytes int64 // all together
 }
 
 // Offers returns every connection that can be chosen, in the order of the list.
@@ -39,16 +47,23 @@ func OfferFor(provider string) (Offer, bool) {
 	return Offer{}, false
 }
 
-// row describes one connection. A row exists only if a real create with exactly
-// this connection is recorded and its change was measured (FR-08).
+// row describes one connection. It holds only what a real answer or the
+// provider's own documentation shows (FR-08).
 type row struct {
 	provider string
 	name     string
+	listName string // "" = name
 	models   []Model
 
 	createURL string
 	changeURL string
 	signIn    bool // a sign-in instead of a key
+
+	// A connection that doesn't speak the Images interface has these three; nil
+	// = the Images interface with "Authorization: Bearer".
+	headers func(h http.Header, key string)
+	body    func(w *row, r Request) map[string]any
+	read    func(answer []byte) (pictureAnswer, error)
 
 	fixed      map[string]any    // sent with every request
 	shapeField string            // the field that carries the shape
@@ -65,6 +80,12 @@ type row struct {
 	imagesField string                   // the field that carries the starting pictures
 	image       func(dataURL string) any // one entry of imagesField
 
+	// As in Offer. A provider counts the base64 text, which is a third longer
+	// than the file, and partly the whole request; so these are smaller than its
+	// own number, rounded down to whole MB.
+	maxInputBytes     int64
+	maxAllInputsBytes int64
+
 	inputTokens  string // names of the fields in the answer's "usage"
 	outputTokens string
 
@@ -74,7 +95,10 @@ type row struct {
 }
 
 func (r *row) offer() Offer {
-	return Offer{Provider: r.provider, Name: r.name, Models: slices.Clone(r.models)}
+	return Offer{
+		Provider: r.provider, Name: r.name, ListName: cmp.Or(r.listName, r.name), Models: slices.Clone(r.models),
+		MaxInputBytes: r.maxInputBytes, MaxAllInputsBytes: r.maxAllInputsBytes,
+	}
 }
 
 func rowFor(provider string) *row {
@@ -92,6 +116,12 @@ var pixelShapes = map[string]string{
 	"portrait":  "1024x1536",
 }
 
+var ratioShapes = map[string]string{
+	"square":    "1:1",
+	"landscape": "3:2",
+	"portrait":  "2:3",
+}
+
 var rows = []row{
 	{
 		provider:     "openrouter",
@@ -99,7 +129,7 @@ var rows = []row{
 		createURL:    "https://openrouter.ai/api/v1/images",
 		changeURL:    "https://openrouter.ai/api/v1/images",
 		shapeField:   "aspect_ratio",
-		shapes:       map[string]string{"square": "1:1", "landscape": "3:2", "portrait": "2:3"},
+		shapes:       ratioShapes,
 		quality:      openRouterQuality,
 		count:        openRouterCount,
 		imagesField:  "input_references",
@@ -124,23 +154,82 @@ var rows = []row{
 		outputTokens: "output_tokens",
 		failure:      chatGPTFailure,
 	},
+	miniMaxRow("minimax-coding-plan", "MiniMax Token Plan (minimax.io)"),
 	{
-		provider:  "minimax-coding-plan",
+		provider: "openai",
+		name:     "OpenAI",
+		models: []Model{
+			{ID: "gpt-image-2.6-flare", Name: "gpt-image-2.6-flare", CanChange: new(true)},
+			{ID: "gpt-image-2.6-sunburst", Name: "gpt-image-2.6-sunburst", CanChange: new(true)},
+			{ID: "gpt-image-2.5-flare", Name: "gpt-image-2.5-flare", CanChange: new(true)},
+			{ID: "gpt-image-2.5-sunburst", Name: "gpt-image-2.5-sunburst", CanChange: new(true)},
+		},
+		// These models always answer with picture data; OpenAI does not support
+		// response_format for them.
+		createURL:   "https://api.openai.com/v1/images/generations",
+		changeURL:   "https://api.openai.com/v1/images/edits",
+		shapeField:  "size",
+		shapes:      pixelShapes,
+		quality:     sameQuality,
+		imagesField: "images",
+		image:       plainImage,
+		// 20,971,520 characters for each picture's image_url.
+		maxInputBytes: 14 << 20,
+		inputTokens:   "input_tokens",
+		outputTokens:  "output_tokens",
+		failure:       openAIFailure,
+	},
+	{
+		provider: "google",
+		name:     "Google",
+		models: []Model{
+			{ID: "gemini-nano-banana-3", Name: "Nano Banana 3", CanChange: new(true)},
+			{ID: "gemini-nano-banana-2.1", Name: "Nano Banana 2.1", CanChange: new(true)},
+			{ID: "gemini-3.1-flash-lite-image", Name: "Nano Banana 2 Lite", CanChange: new(true)},
+			{ID: "gemini-3-pro-image", Name: "Nano Banana Pro", CanChange: new(true)},
+		},
+		createURL:  "https://generativelanguage.googleapis.com/v1beta/interactions",
+		changeURL:  "https://generativelanguage.googleapis.com/v1beta/interactions",
+		headers:    googleHeaders,
+		body:       googleBody,
+		read:       readGoogle,
+		shapeField: "aspect_ratio",
+		shapes:     ratioShapes,
+		quality:    googleSize,
+		// 20 MB for the whole request, the description included.
+		maxInputBytes:     14 << 20,
+		maxAllInputsBytes: 14 << 20,
+		inputTokens:       "total_input_tokens",
+		outputTokens:      "total_output_tokens",
+		failure:           googleFailure,
+	},
+	miniMaxRow("minimax", "MiniMax (minimax.io)"),
+}
+
+// miniMaxRow is one of MiniMax's two connections. A key with and one without a
+// plan call the same addresses in the same way. The list names are those
+// of the provider list.
+func miniMaxRow(provider, listName string) row {
+	return row{
+		provider:  provider,
 		name:      "MiniMax",
+		listName:  listName,
 		models:    []Model{{ID: "MiniMax-H3-Image", Name: "MiniMax-H3-Image", CanChange: new(true)}},
 		createURL: "https://api.minimax.io/v1/images/generations",
 		changeURL: "https://api.minimax.io/v1/images/edits",
 		// Without response_format MiniMax answers with an address, which is
 		// never opened (FR-17).
-		fixed:        map[string]any{"response_format": "b64_json", "output_format": "png"},
-		shapeField:   "size",
-		shapes:       pixelShapes,
-		imagesField:  "images",
-		image:        plainImage,
-		inputTokens:  "input_tokens",
-		outputTokens: "output_tokens",
-		failure:      miniMaxFailure,
-	},
+		fixed:       map[string]any{"response_format": "b64_json", "output_format": "png"},
+		shapeField:  "size",
+		shapes:      pixelShapes,
+		imagesField: "images",
+		image:       plainImage,
+		// 64 MiB for the whole request.
+		maxAllInputsBytes: 47 << 20,
+		inputTokens:       "input_tokens",
+		outputTokens:      "output_tokens",
+		failure:           miniMaxFailure,
+	}
 }
 
 func sameQuality(_, quality string) (field, value string) { return "quality", quality }
@@ -196,6 +285,27 @@ func openRouterFailure(status int, e errorAnswer) FailureCase {
 		return CaseOutOfCredit
 	case status == 403 && e.flagged:
 		return CaseContentRules
+	case status == 429:
+		return CaseTooManyRequests
+	default:
+		return CaseProviderError
+	}
+}
+
+// openAIFailure follows https://developers.openai.com/api/docs/guides/error-codes.md.
+func openAIFailure(status int, e errorAnswer) FailureCase {
+	switch e.code {
+	case "credit_balance_exhausted":
+		return CaseOutOfCredit
+	case "organization_spend_limit_exceeded", "project_spend_limit_exceeded",
+		"api_key_spend_limit_exceeded", "organization_usage_limit_exceeded":
+		return CaseProviderError // a limit of the account: neither credit nor waiting a moment helps
+	}
+	switch {
+	case status == 401:
+		return CaseKeyRejected
+	case status == 429 && e.kind == "insufficient_quota": // a billing error without a known cause
+		return CaseProviderError
 	case status == 429:
 		return CaseTooManyRequests
 	default:
