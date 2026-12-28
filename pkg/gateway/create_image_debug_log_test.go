@@ -19,6 +19,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/logger"
+	"github.com/elicify-ai/omnipus/pkg/testseam"
 	"github.com/elicify-ai/omnipus/tests/imagefixture"
 )
 
@@ -155,9 +156,71 @@ func TestA2CreateImageDescriptionNeverAppearsInGatewayDebugLog(t *testing.T) {
 			}
 		})
 	}
-	t.Run("masking-failure", func(t *testing.T) {
-		t.Fatal("BLOCKED: gateway picture error masking failure fixture not implemented — required by #2310 FR-18 and row 1")
+	t.Run("masking-failure", testImageGatewayMaskingFailure)
+}
+
+func testImageGatewayMaskingFailure(t *testing.T) {
+	t.Helper()
+	const marker = "fixture-mask-trigger-67f2"
+	const prefix, suffix = "rendertrace-alder", "rendertrace-hawthorn"
+	const description = "Paint a periwinkle heron beside the reeds."
+	const reason = "OpenRouter answered with an error. The picture may have been charged, so I didn't try again."
+	assertNoDiagnostic := func(surface, text string) {
+		t.Helper()
+		for i, part := range []string{prefix, marker, suffix} {
+			assert.False(t, strings.Contains(text, part), "%s contains provider diagnostic fragment %d", surface, i+1)
+		}
+	}
+	readLog := captureImageGatewayDebugLog(t)
+	const debugWitness = "image masking failure debug sink control"
+	logger.DebugCF("gateway", debugWitness, nil)
+	body, err := json.Marshal(map[string]any{"error": map[string]any{
+		"message": prefix + " " + marker + " " + description + " " + suffix,
+	}})
+	require.NoError(t, err)
+	peer := imagefixture.NewServer(t, func(imagefixture.Request) imagefixture.Reply {
+		return imagefixture.Reply{Status: http.StatusInternalServerError, Body: body}
 	})
+	imagefixture.WithAddress(t, func(_, _ string) string { return peer.URL })
+	followUp := make(chan []byte, 1)
+	step := imageSocketStep{id: "image-log-masking-failure", tool: "create_image", name: "heron.png",
+		prompt: description, description: description, followUpMessages: followUp}
+	f := newImageSocketFixture(t, step)
+	t.Cleanup(testseam.SetMaskFailureFor(marker))
+	_, _, result := f.turn(step, "", "", func(_ string, raw []byte) {
+		assertNoDiagnostic("live chat", string(raw))
+	})
+	require.Equal(t, "error", result.Status)
+	require.NotNil(t, result.Error)
+	require.Equal(t, reason, *result.Error, "the user gets the ordinary provider failure reason")
+	require.Equal(t, int32(2), f.model.calls.Load(), "the model requested a picture and then finished normally")
+	modelRequest := string(imageHistoryAwait(t, followUp, "model request carrying the failed picture result"))
+	assertNoDiagnostic("model request", modelRequest)
+	assert.True(t, strings.Contains(modelRequest, reason), "the model gets the safe reason")
+
+	entries, err := f.store.ReadTranscript(f.sid)
+	require.NoError(t, err)
+	saved, err := json.Marshal(entries)
+	require.NoError(t, err)
+	assertNoDiagnostic("saved chat", string(saved))
+	assert.True(t, strings.Contains(string(saved), reason), "the ordinary reason is saved")
+
+	requests := peer.Requests()
+	require.Len(t, requests, 1, "the failed picture is not retried")
+	require.Equal(t, description, requests[0].Fields["prompt"], "only the log omits the description")
+	captured := readLog()
+	require.Equal(t, 1, strings.Count(captured, debugWitness), "debug log capture was active")
+	assertNoDiagnostic("debug log", captured)
+	assert.False(t, strings.Contains(captured, description), "the log omits the quoted description")
+	ended := imageGatewayLogFields(t, captured, "picture call ended", "call_id", step.id)
+	require.Len(t, ended, 1, "even when masking fails the picture call has one end line")
+	assert.Equal(t, imagefixture.Provider, ended[0]["connection"])
+	assert.Equal(t, imagefixture.Model, ended[0]["model"])
+	assert.Equal(t, float64(http.StatusInternalServerError), ended[0]["status"])
+	assert.Equal(t, "other", ended[0]["kind"])
+	assert.Equal(t, "provider_error", ended[0]["outcome"])
+	assert.True(t, ended[0]["provider_text"] == "provider text left out: it could not be cleaned of secrets",
+		"the end line uses the fixed masking-failure diagnostic")
 }
 
 // #2310 row 1: hiding a description from the log does not change it in the

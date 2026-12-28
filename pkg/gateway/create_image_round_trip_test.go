@@ -42,6 +42,7 @@ type imageSocketStep struct {
 	path                   string // send_file only; edit/read derive their path from the latest turn's input.
 	edit                   bool
 	missingAttachment      bool
+	followUpMessages       chan<- []byte // Optional snapshot of the request carrying the tool result.
 }
 
 type imageSocketObservation struct {
@@ -69,6 +70,17 @@ func (m *imageSocketModel) Chat(_ context.Context, messages []providers.Message,
 	if idx%2 == 1 {
 		for _, msg := range messages {
 			if msg.Role == "tool" && msg.ToolCallID == step.id {
+				if step.followUpMessages != nil {
+					raw, err := json.Marshal(messages)
+					if err != nil {
+						return nil, fmt.Errorf("image socket script: capture follow-up: %w", err)
+					}
+					select {
+					case step.followUpMessages <- raw:
+					default:
+						return nil, fmt.Errorf("image socket script: follow-up capture is full")
+					}
+				}
 				return &providers.LLMResponse{FinishReason: "stop", Content: "I handled the fixture request.", Usage: usage}, nil
 			}
 		}
