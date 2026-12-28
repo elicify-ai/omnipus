@@ -306,7 +306,7 @@ The **context-window compression/retry notice** described above — not a failed
 
 ### "This endpoint did not report a context length for this model"
 
-A local or self-hosted model's endpoint did not report how much it can read at once, and no operator override exists. Omnipus refuses to run on a guessed window rather than risk silent overflow. Set the context length explicitly at **Settings → Limits → Model overrides**, then retry.
+A local or self-hosted model's endpoint did not report how much it can read at once, and no operator override exists. Omnipus refuses to run on a guessed window rather than risk silent overflow. The first time a chat uses such a model, Omnipus asks the endpoint and waits up to 10 seconds for the answer before it refuses. After an endpoint gives no usable answer, Omnipus does not ask it again about that model for 15 minutes. Set the context length explicitly at **Settings → Limits → Model overrides**, then retry.
 
 ### 404 "No endpoints found that support tool use"
 
