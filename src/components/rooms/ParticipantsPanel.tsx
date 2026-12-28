@@ -150,24 +150,22 @@ function ParticipantsContent({ roomId, workspaceId }: { roomId: string; workspac
   const room = view.room
   const membership = useMembership({ id: roomId, workspace_id: workspaceId })
 
-  // FR-045 / FR-079: the live status wins over the record's. A ready status
-  // can already be present on open, before the cached record has the text.
+  // FR-045 / FR-079: the live status wins over the record's. Wait for the
+  // first record before checking it; joining an older read can miss the text.
+  const hasRoom = !!room
   const status: InvitationStatus | undefined = view.live?.invitationContextStatus ?? room?.invitation_context_status
   const snapshots = view.live?.snapshotCount ?? 0
   const seen = useRef<{ status?: InvitationStatus; snapshots: number } | null>(null)
   const refetch = view.roomQuery.refetch
   const hasText = !!room?.invitation_context?.text
   useEffect(() => {
+    if (!hasRoom) return
     const previous = seen.current
     seen.current = { status, snapshots }
-    if (!previous) {
-      if (status === 'ready' && !hasText) void refetch({ cancelRefetch: false })
-      return
-    }
-    const turnedReady = status === 'ready' && previous.status !== 'ready'
-    const reattached = snapshots !== previous.snapshots && (status === 'generating' || (status === 'ready' && !hasText))
+    const turnedReady = status === 'ready' && previous?.status !== 'ready'
+    const reattached = previous !== null && snapshots !== previous.snapshots && (status === 'generating' || (status === 'ready' && !hasText))
     if ((turnedReady && !hasText) || reattached) void refetch()
-  }, [status, snapshots, hasText, refetch])
+  }, [hasRoom, status, snapshots, hasText, refetch])
 
   if (!room) {
     if (view.roomQuery.isError) {

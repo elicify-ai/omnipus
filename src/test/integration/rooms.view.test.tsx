@@ -167,6 +167,65 @@ describe('RoomScreen header and request states — FR-171/175/201; §6.11', () =
     expect(roomReads(), 'One initial group read and one late-open read').toBe(2)
   })
 
+  it.each([
+    { scenario: 'refresh with a cached record', hasCache: true, readsBeforeOpen: 2 },
+    { scenario: 'first load without a cached record', hasCache: false, readsBeforeOpen: 1 },
+  ])('[#2310; FR-045] G3 in-flight $scenario', async ({ hasCache, readsBeforeOpen }) => {
+    const testDefaults = queryClient.getDefaultOptions()
+    queryClient.setDefaultOptions({ ...testDefaults, queries: { ...testDefaults.queries, staleTime: roomQueryStaleTime } })
+    const detailKey = roomsQueryKeys.detail(ROOM_ID)
+    const roomPath = `/api/v1/rooms/${ROOM_ID}`
+    const roomReads = () => net.requests.filter(({ method, path }) => method === 'GET' && path === roomPath).length
+    const generating = room({ invitation_context_status: 'generating' })
+    const text = 'The launch plan needs a second reviewer.'
+    const ready = room({
+      invitation_context_status: 'ready',
+      invitation_context: { status: 'ready', author_agent_id: 'mia', text },
+    })
+    let releaseOlderRead!: () => void
+    const olderRead = new Promise<Response>((resolve) => { releaseOlderRead = () => resolve(json(generating)) })
+    let holdNextRead = !hasCache
+    let refresh: Promise<void> | undefined
+    net.currentRoom = generating
+    net.respond('GET', roomPath, () => {
+      if (!holdNextRead) return json(net.currentRoom)
+      holdNextRead = false
+      return olderRead
+    })
+
+    try {
+      const harness = await open(snapshot({ complete: hasCache }))
+      if (hasCache) {
+        await waitFor(() => expect(queryClient.getQueryData(detailKey)).toEqual(generating))
+        holdNextRead = true
+        refresh = queryClient.refetchQueries({ queryKey: detailKey, exact: true })
+      }
+      await waitFor(() => expect(roomReads()).toBe(readsBeforeOpen))
+      expect(queryClient.getQueryState(detailKey)).toMatchObject({ fetchStatus: 'fetching' })
+      expect(queryClient.getQueryData(detailKey)).toEqual(hasCache ? generating : undefined)
+      await harness.emit(meta({ invitation_context_status: 'generating' }))
+      net.currentRoom = ready
+      await harness.emit(meta({ seq: 3, invitation_context_status: 'ready' }))
+      expect(screen.queryByTestId('participants-panel')).not.toBeInTheDocument()
+      expect(roomReads()).toBe(readsBeforeOpen)
+
+      await showParticipants()
+      if (!hasCache) expect(screen.getByTestId('participants-loading')).toBeVisible()
+      await act(async () => { releaseOlderRead(); await refresh })
+      const context = await screen.findByTestId('invitation-context')
+      expect(context).toHaveAttribute('data-status', 'ready')
+      await userEvent.setup().click(within(context).getByRole('button', { name: 'Invitation context' }))
+      await waitFor(() => {
+        const loadingBar = context.querySelector('[aria-hidden="true"][data-visible="true"]')
+        expect(roomReads(), `Group reads after the older answer; loading bar visible: ${!!loadingBar}`).toBe(readsBeforeOpen + 1)
+      })
+      expect(await within(context).findByText(text, { exact: true })).toBeVisible()
+      expect(roomReads()).toBe(readsBeforeOpen + 1)
+    } finally {
+      releaseOlderRead()
+    }
+  })
+
   const labels: Array<{ state: RoomDeliveryState['state']; reason?: string; label: string }> = [
     { state: 'recorded', label: 'sending…' },
     { state: 'awaiting_approval', label: "awaiting your approval — in Jim's main chat" },
