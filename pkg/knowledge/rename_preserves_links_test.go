@@ -304,58 +304,180 @@ func TestRename_EscapedLinkAndLinksInCodeStayUntouched(t *testing.T) {
 	assert.Equal(t, src, a2Read(t, dir, "untouched.md"))
 }
 
-// TestRename_UncertainTableSpellingIsLeftAndNamedInTheAnswer covers an
-// ambiguous spelling: a wikilink written inside a table cell with an
-// unescaped bar cannot be recognised as a link with certainty, so the file
-// stays byte for byte as it was, and the answer names the note that may still
-// use the old name.
-func TestRename_UncertainTableSpellingIsLeftAndNamedInTheAnswer(t *testing.T) {
-	const subject = "# Name\n"
-	const uncertain = "| note | shown as |\n" +
-		"| --- | --- |\n" +
-		"| [[Name|shown]] | row |\n"
+// uncertainLinkSpellings are the spellings that point at Seed but cannot be
+// recognised as a link with certainty.
+var uncertainLinkSpellings = []struct {
+	name  string
+	spell string
+}{
+	{"unclosed wikilink", "[[Seed\n"},
+	{"nested opener", "[[Other [[Seed]]\n"},
+	{"unclosed markdown link", "[label](Folder/Seed.md\n"},
+}
 
-	t.Run("renamer leaves the uncertain note unchanged", func(t *testing.T) {
+// TestRename_UncertainSpellingLeavesTheFileAndNamesTheNote covers a note whose
+// only link is an uncertain spelling of the renamed note: the file stays byte
+// for byte as it was, the note itself is renamed, and the answer names the
+// note that may still use the old name.
+func TestRename_UncertainSpellingLeavesTheFileAndNamesTheNote(t *testing.T) {
+	const subject = "# Seed\n\n## Part\n"
+
+	for _, tc := range uncertainLinkSpellings {
+		t.Run(tc.name+"/renamer leaves the note unchanged", func(t *testing.T) {
+			dir, root := a2Collection(t, map[string]string{
+				"Folder/Seed.md": subject,
+				"links.md":       tc.spell,
+			})
+			r := a2Renamer(t, root)
+			_, err := r.Rename(RenameRequest{From: "Folder/Seed.md", To: "Folder/New.md"})
+			require.NoError(t, err)
+			assert.Equal(t, tc.spell, a2Read(t, dir, "links.md"))
+			assert.FileExists(t, filepath.Join(dir, "Folder", "New.md"))
+		})
+
+		t.Run(tc.name+"/knowledge_rename names the note", func(t *testing.T) {
+			home, ws, root := a4Fixture(t, "KB")
+			a4Note(t, root, "Folder/Seed.md", subject)
+			a4Note(t, root, "links.md", tc.spell)
+			deps, _ := a4Deps(home)
+
+			res := a4Tool(t, deps, "knowledge_rename").Execute(a4Ctx("jim", ws), map[string]any{
+				"collection": "KB", "path": "Folder/Seed.md", "new_name": "New",
+			})
+			require.False(t, res.IsError, res.ForLLM)
+			assert.Equal(t, tc.spell, a4Read(t, root, "links.md"))
+			assert.FileExists(t, filepath.Join(root, "Folder", "New.md"))
+			assert.Contains(t, res.ForLLM, "1 note may still use the old name")
+			assert.Contains(t, res.ForLLM, "links.md")
+		})
+
+		t.Run(tc.name+"/knowledge_restructure names the note", func(t *testing.T) {
+			home, ws, root := a4Fixture(t, "KB")
+			a4Note(t, root, "Folder/Seed.md", subject)
+			a4Note(t, root, "links.md", tc.spell)
+			deps, _ := a4Deps(home)
+
+			res := NewRestructureTool(deps).Execute(a4Ctx("mia", ws), map[string]any{
+				"op": "rename", "collection": "KB", "path": "Folder/Seed.md", "new_name": "New",
+			})
+			require.False(t, res.IsError, res.ForLLM)
+			assert.Equal(t, tc.spell, a4Read(t, root, "links.md"))
+			assert.FileExists(t, filepath.Join(root, "Folder", "New.md"))
+			assert.Contains(t, res.ForLLM, "1 note may still use the old name")
+			assert.Contains(t, res.ForLLM, "links.md")
+		})
+	}
+}
+
+// TestRename_ClearLinksRenameWhileUncertainLinkStays covers a note that holds
+// several clear links and one uncertain one: every clear link gets the new
+// name, the uncertain link stays byte for byte, and the answer names the note
+// once.
+func TestRename_ClearLinksRenameWhileUncertainLinkStays(t *testing.T) {
+	const subject = "# Seed\n\n## Part\n"
+	const src = "Clear [[Seed]], [[Seed|shown]], [[Seed#Part]], ![[Seed]], [label](Seed.md).\n" +
+		"Uncertain [[Seed\n"
+	const want = "Clear [[New]], [[New|shown]], [[New#Part]], ![[New]], [label](New.md).\n" +
+		"Uncertain [[Seed\n"
+
+	t.Run("renamer rewrites only the clear links", func(t *testing.T) {
 		dir, root := a2Collection(t, map[string]string{
-			"Name.md":  subject,
-			"table.md": uncertain,
+			"Seed.md":  subject,
+			"links.md": src,
 		})
 		r := a2Renamer(t, root)
-		_, err := r.Rename(RenameRequest{From: "Name.md", To: "New.md"})
+		_, err := r.Rename(RenameRequest{From: "Seed.md", To: "New.md"})
 		require.NoError(t, err)
-		assert.Equal(t, uncertain, a2Read(t, dir, "table.md"))
+		assert.Equal(t, want, a2Read(t, dir, "links.md"))
 		assert.FileExists(t, filepath.Join(dir, "New.md"))
+	})
+
+	t.Run("knowledge_rename names the note once", func(t *testing.T) {
+		home, ws, root := a4Fixture(t, "KB")
+		a4Note(t, root, "Seed.md", subject)
+		a4Note(t, root, "links.md", src)
+		deps, _ := a4Deps(home)
+
+		res := a4Tool(t, deps, "knowledge_rename").Execute(a4Ctx("jim", ws), map[string]any{
+			"collection": "KB", "path": "Seed.md", "new_name": "New",
+		})
+		require.False(t, res.IsError, res.ForLLM)
+		assert.Equal(t, want, a4Read(t, root, "links.md"))
+		assert.Equal(t, 1, strings.Count(res.ForLLM, "1 note may still use the old name"))
+		assert.Contains(t, res.ForLLM, "links.md")
+	})
+
+	t.Run("knowledge_restructure names the note once", func(t *testing.T) {
+		home, ws, root := a4Fixture(t, "KB")
+		a4Note(t, root, "Seed.md", subject)
+		a4Note(t, root, "links.md", src)
+		deps, _ := a4Deps(home)
+
+		res := NewRestructureTool(deps).Execute(a4Ctx("mia", ws), map[string]any{
+			"op": "rename", "collection": "KB", "path": "Seed.md", "new_name": "New",
+		})
+		require.False(t, res.IsError, res.ForLLM)
+		assert.Equal(t, want, a4Read(t, root, "links.md"))
+		assert.Equal(t, 1, strings.Count(res.ForLLM, "1 note may still use the old name"))
+		assert.Contains(t, res.ForLLM, "links.md")
+	})
+}
+
+// TestRename_SameNameInTwoFoldersLeavesNameOnlyLinkAndRenamesFolderLink
+// covers two notes with the same name in different folders: a link with only
+// the name is ambiguous, so it stays unchanged and the note is named, while a
+// link that includes the folder is clear and gets the new name.
+func TestRename_SameNameInTwoFoldersLeavesNameOnlyLinkAndRenamesFolderLink(t *testing.T) {
+	const subject = "# Seed\n\n## Part\n"
+	const other = "# Other seed\n"
+	const src = "ByName: [[Seed]]\n" +
+		"ByFolder: [[Folder/Seed]]\n"
+	const want = "ByName: [[Seed]]\n" +
+		"ByFolder: [[Folder/New]]\n"
+
+	t.Run("renamer rewrites only the folder link", func(t *testing.T) {
+		dir, root := a2Collection(t, map[string]string{
+			"Folder/Seed.md": subject,
+			"Other/Seed.md":  other,
+			"links.md":       src,
+		})
+		r := a2Renamer(t, root)
+		_, err := r.Rename(RenameRequest{From: "Folder/Seed.md", To: "Folder/New.md"})
+		require.NoError(t, err)
+		assert.Equal(t, want, a2Read(t, dir, "links.md"))
+		assert.FileExists(t, filepath.Join(dir, "Folder", "New.md"))
+		assert.Equal(t, other, a2Read(t, dir, "Other/Seed.md"))
 	})
 
 	t.Run("knowledge_rename names the note", func(t *testing.T) {
 		home, ws, root := a4Fixture(t, "KB")
-		a4Note(t, root, "Name.md", subject)
-		a4Note(t, root, "table.md", uncertain)
+		a4Note(t, root, "Folder/Seed.md", subject)
+		a4Note(t, root, "Other/Seed.md", other)
+		a4Note(t, root, "links.md", src)
 		deps, _ := a4Deps(home)
 
 		res := a4Tool(t, deps, "knowledge_rename").Execute(a4Ctx("jim", ws), map[string]any{
-			"collection": "KB", "path": "Name.md", "new_name": "New",
+			"collection": "KB", "path": "Folder/Seed.md", "new_name": "New",
 		})
 		require.False(t, res.IsError, res.ForLLM)
-		assert.Equal(t, uncertain, a4Read(t, root, "table.md"))
-		assert.FileExists(t, filepath.Join(root, "New.md"))
+		assert.Equal(t, want, a4Read(t, root, "links.md"))
 		assert.Contains(t, res.ForLLM, "1 note may still use the old name")
-		assert.Contains(t, res.ForLLM, "table.md")
+		assert.Contains(t, res.ForLLM, "links.md")
 	})
 
 	t.Run("knowledge_restructure names the note", func(t *testing.T) {
 		home, ws, root := a4Fixture(t, "KB")
-		a4Note(t, root, "Name.md", subject)
-		a4Note(t, root, "table.md", uncertain)
+		a4Note(t, root, "Folder/Seed.md", subject)
+		a4Note(t, root, "Other/Seed.md", other)
+		a4Note(t, root, "links.md", src)
 		deps, _ := a4Deps(home)
 
 		res := NewRestructureTool(deps).Execute(a4Ctx("mia", ws), map[string]any{
-			"op": "rename", "collection": "KB", "path": "Name.md", "new_name": "New",
+			"op": "rename", "collection": "KB", "path": "Folder/Seed.md", "new_name": "New",
 		})
 		require.False(t, res.IsError, res.ForLLM)
-		assert.Equal(t, uncertain, a4Read(t, root, "table.md"))
-		assert.FileExists(t, filepath.Join(root, "New.md"))
+		assert.Equal(t, want, a4Read(t, root, "links.md"))
 		assert.Contains(t, res.ForLLM, "1 note may still use the old name")
-		assert.Contains(t, res.ForLLM, "table.md")
+		assert.Contains(t, res.ForLLM, "links.md")
 	})
 }
