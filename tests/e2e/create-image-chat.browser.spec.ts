@@ -211,14 +211,124 @@ function pictureSeed(): Array<Record<string, unknown>> {
   ]
 }
 
+const HISTORY_PICTURE_A = 'call-history-old-a'
+const HISTORY_PICTURE_B = 'call-history-old-b'
+const HISTORY_FAILURE_CALL = 'call-history-old-fail'
+const HISTORY_FAILURE_REASON = "I can't make pictures yet: no image model is chosen."
+const RETRY_FAILURE_REASON = "The connection to OpenRouter dropped before the picture arrived. It may have been charged, so I didn't try again."
+const RETRY_TEXT = [
+  'Make this picture again:',
+  'a red boat',
+  'Shape: landscape',
+  'Quality: high',
+  'Name: boat.png',
+  'Starting picture: images/start.png',
+].join('\n')
+
+function droppedCall(callId: string) {
+  const failure = {
+    error: 'image_failed',
+    kind: 'connection_dropped',
+    reason: RETRY_FAILURE_REASON,
+    message: 'The picture may have been charged. Do not try again unless the user asks.',
+    tool: 'create_image',
+  }
+  return {
+    id: callId,
+    tool: 'create_image',
+    params: { prompt: 'a red boat', shape: 'landscape', quality: 'high', name: 'boat.png', images: ['images/start.png'] },
+    status: 'error',
+    result: { error: true, text: JSON.stringify(failure) },
+  }
+}
+
+function droppedSeed(): Array<Record<string, unknown>> {
+  return [
+    { id: 'seed-user-dropped', role: 'user', content: 'Make a red boat', timestamp: NOW, status: 'done' },
+    {
+      id: 'seed-assistant-dropped', role: 'assistant', content: '', timestamp: NOW, status: 'done', agentId: 'agent-1', turnId: 'turn-seed-dropped',
+      tool_calls: [droppedCall('call-seed-dropped')],
+    },
+  ]
+}
+
+function historyPos(rank: number): string {
+  return `hp1_browser${String(rank).padStart(35, '0')}A`
+}
+
+/** A valid REST history page with two old pictures in a row and an old refusal. */
+function oldPictureHistoryPage() {
+  const entries = [
+    {
+      id: 'history-user-1', type: 'message', role: 'user', agent_id: 'agent-1',
+      content: 'Make two old pictures', timestamp: NOW, history_position: historyPos(0),
+    },
+    {
+      id: 'history-assistant-1', type: 'tool_call', role: 'assistant', agent_id: 'agent-1',
+      content: '', timestamp: NOW, history_position: historyPos(1),
+      tool_calls: [
+        {
+          id: HISTORY_PICTURE_A, tool: 'create_image', status: 'success', content_state: 'full',
+          parameters: { prompt: 'old boat' }, result: { text: successText('images/old-boat.png') },
+          media: [part(mediaUrl('m-history-old-a'), 'old-boat.png', lib('images/old-boat.png'))],
+        },
+        {
+          id: HISTORY_PICTURE_B, tool: 'create_image', status: 'success', content_state: 'full',
+          parameters: { prompt: 'old lake' }, result: { text: successText('images/old-lake.png') },
+          media: [part(mediaUrl('m-history-old-b'), 'old-lake.png', lib('images/old-lake.png'))],
+        },
+      ],
+    },
+    {
+      id: 'history-user-2', type: 'message', role: 'user', agent_id: 'agent-1',
+      content: 'One more old ask', timestamp: NOW, history_position: historyPos(2),
+    },
+    {
+      id: 'history-assistant-2', type: 'tool_call', role: 'assistant', agent_id: 'agent-1',
+      content: '', timestamp: NOW, history_position: historyPos(3),
+      tool_calls: [{
+        id: HISTORY_FAILURE_CALL, tool: 'create_image', status: 'error', content_state: 'full',
+        parameters: { prompt: 'a failed old boat' },
+        result: {
+          error: true,
+          text: JSON.stringify({
+            error: 'image_failed', kind: 'not_set_up', reason: HISTORY_FAILURE_REASON,
+            message: 'Do not try again unless the user asks.', tool: 'create_image',
+          }),
+        },
+      }],
+    },
+  ]
+  const positions = entries.map(entry => entry.history_position)
+  return {
+    session_id: SID,
+    entries,
+    has_earlier: false,
+    has_later: false,
+    page_info: {
+      mode: 'latest', limit: 40, min_rows: 20, row_count: 5,
+      source_group_count: entries.length, soft_byte_budget: 4194304, byte_ceiling: 8388608,
+      projected_bytes: 4096, byte_budget_exceeded: false, stop_reason: 'end',
+      retention_generation: 'fixture-history-1', context: { spans: [], duplicate_ids: [] },
+      first_position: positions[0], last_position: positions[positions.length - 1],
+    },
+  }
+}
+
 // ── page helpers ────────────────────────────────────────────────────────────
-async function openFixture(browser: Browser, viewport: { width: number; height: number }, opts: { touch?: boolean; zoom?: number } = {}): Promise<{ page: Page; close: () => Promise<void>; pageErrors: string[] }> {
+async function openFixture(browser: Browser, viewport: { width: number; height: number }, opts: { touch?: boolean; zoom?: number; historyPage?: unknown } = {}): Promise<{ page: Page; close: () => Promise<void>; pageErrors: string[] }> {
   const context = await browser.newContext({
     viewport,
     hasTouch: opts.touch ?? false,
     isMobile: opts.touch ?? false,
     storageState: { cookies: [], origins: [] },
   })
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin })
+  if (opts.historyPage !== undefined) {
+    await context.addInitScript((historyPage) => {
+      ;(window as unknown as { __INITIAL_HISTORY_PAGE?: unknown }).__INITIAL_HISTORY_PAGE = historyPage
+    }, opts.historyPage)
+  }
   const page = await context.newPage()
   const pageErrors: string[] = []
   page.on('pageerror', (error) => pageErrors.push(String(error)))
@@ -390,13 +500,13 @@ async function waitForPictureCall(page: Page, callId: string): Promise<void> {
   await page.waitForFunction((id) => document.querySelector(`[data-created-image-focus="picture"][data-image-call-id="${id}"]`) !== null, callId, { timeout: 8_000 })
 }
 
-async function waitForLoadedPicture(page: Page, callId: string): Promise<{ complete: boolean; naturalWidth: number; naturalHeight: number; src: string }> {
-  await page.waitForFunction((id) => {
-    const picture = document.querySelector<HTMLImageElement>(`img[data-testid="create-image-enlarge"][data-image-call-id="${id}"]`)
+async function waitForLoadedPicture(page: Page, callId: string, testId = 'create-image-enlarge'): Promise<{ complete: boolean; naturalWidth: number; naturalHeight: number; src: string }> {
+  await page.waitForFunction(({ id, tid }) => {
+    const picture = document.querySelector<HTMLImageElement>(`img[data-testid="${tid}"][data-image-call-id="${id}"]`)
     return !!picture && picture.complete && picture.naturalWidth === 1536 && picture.naturalHeight === 1024
-  }, callId, { timeout: 8_000 })
-  const state = await page.evaluate((id) => {
-    const picture = document.querySelector<HTMLImageElement>(`img[data-testid="create-image-enlarge"][data-image-call-id="${id}"]`)
+  }, { id: callId, tid: testId }, { timeout: 8_000 })
+  const state = await page.evaluate(({ id, tid }) => {
+    const picture = document.querySelector<HTMLImageElement>(`img[data-testid="${tid}"][data-image-call-id="${id}"]`)
     if (!picture) return null
     return {
       complete: picture.complete,
@@ -404,7 +514,7 @@ async function waitForLoadedPicture(page: Page, callId: string): Promise<{ compl
       naturalHeight: picture.naturalHeight,
       src: picture.getAttribute('src') ?? '',
     }
-  }, callId)
+  }, { id: callId, tid: testId })
   expect(state, `the picture for ${callId} is an <img> element`).not.toBeNull()
   expect(state!.complete, `the picture for ${callId} finished loading`).toBe(true)
   expect(state!.naturalWidth, `the picture for ${callId} loaded at its 1536 px intrinsic width`).toBe(WIDE_PICTURE_WIDTH)
@@ -424,6 +534,7 @@ async function openFixtureAt(
     isMobile: opts.touch ?? false,
     storageState: { cookies: [], origins: [] },
   })
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin })
   const page = await context.newPage()
   const pageErrors: string[] = []
   page.on('pageerror', (error) => pageErrors.push(String(error)))
@@ -544,6 +655,41 @@ function announcementState(page: Page): Promise<AnnouncementState> {
       regionText: regions.map((el) => el.textContent ?? '').join(' '),
     }
   })
+}
+
+async function uiState(page: Page): Promise<{ activePanel: unknown; mediaLightbox: unknown }> {
+  return page.evaluate(() => (window as unknown as { __uiState: () => { activePanel: unknown; mediaLightbox: unknown } }).__uiState())
+}
+
+async function sentFrames(page: Page): Promise<unknown[]> {
+  return page.evaluate(() => (window as unknown as { __sentFrames: () => unknown[] }).__sentFrames())
+}
+
+async function expectSettingsRoute(page: Page): Promise<void> {
+  await waitForTestId(page, 'fixture-settings-route')
+  const route = await page.evaluate(() => {
+    const el = document.querySelector<HTMLElement>('[data-testid="fixture-settings-route"]')
+    if (!el) return null
+    return {
+      pathname: el.dataset.pathname ?? '',
+      href: el.dataset.href ?? '',
+      search: el.dataset.search ?? '{}',
+      tab: el.dataset.tab ?? '',
+      row: el.dataset.row ?? '',
+      heading: el.querySelector('h1')?.textContent ?? '',
+    }
+  })
+  expect(route, 'the Settings fixture route is rendered').not.toBeNull()
+  expect(route!.heading, 'the Settings route shows its heading').toBe('Settings')
+  expect(route!.pathname, 'pressing the image-model action opens /settings').toBe('/settings')
+  expect(route!.tab, 'the Settings route receives the providers tab').toBe('providers')
+  expect(route!.row, 'the Settings route receives the image-model row').toBe('image-model')
+  expect(route!.href, 'the route address includes /settings').toContain('/settings')
+  expect(route!.href, 'the route address includes tab=providers').toContain('tab=providers')
+  expect(route!.href, 'the route address includes row=image-model').toContain('row=image-model')
+  expect(JSON.parse(route!.search), 'the route query is exactly the providers tab and image-model row').toEqual({ tab: 'providers', row: 'image-model' })
+  expect(await page.locator('[data-testid="fixture-settings-tab"]').textContent(), 'the Settings page renders the tab query').toBe('providers')
+  expect(await page.locator('[data-testid="fixture-settings-row"]').textContent(), 'the Settings page renders the row query').toBe('image-model')
 }
 
 // ── T-40 reading place ──────────────────────────────────────────────────────
@@ -771,8 +917,10 @@ test('T-42: phone 360 px and 200 % — no sideways scroll, touch targets at leas
 })
 
 test('T-42: one start announcement and one end announcement live; old pictures after reopening are not announced', async ({ browser }) => {
-  const { page, close, pageErrors } = await openFixture(browser, { width: 390, height: 844 }, { touch: true })
+  const first = await openFixture(browser, { width: 390, height: 844 }, { touch: true })
+  let reopened: { page: Page; close: () => Promise<void>; pageErrors: string[] } | undefined
   try {
+    const page = first.page
     await seed(page, streamingTurn(), true)
     await frame(page, startFrame('call-announce', 'square'))
     await waitForTestId(page, 'create-image-frame')
@@ -794,22 +942,64 @@ test('T-42: one start announcement and one end announcement live; old pictures a
     })
     expect(endCount, 'exactly one end announcement "Picture ready." for the live picture').toBe(1)
 
-    // Reopening the chat: a saved picture is not announced again.
-    await seed(page, pictureSeed(), false)
-    await waitForTestId(page, 'create-image-picture')
-    await page.waitForTimeout(250)
-    const oldAnnouncements = await page.evaluate(() => {
-      const all = Array.from(document.querySelectorAll('[data-testid="create-image-announcement"]'))
-      const text = all.map((el) => el.textContent ?? '').join(' ')
-      return { ready: text.split('Picture ready.').length - 1, making: text.split('Making the picture…').length - 1 }
-    })
-    expect(oldAnnouncements.ready, 'no "Picture ready." announcement for an old reopened picture').toBe(0)
-    expect(oldAnnouncements.making, 'no "Making the picture…" announcement for an old reopened picture').toBe(0)
+    // The live-region watcher sees real announcements, so its silence after
+    // reopening below is evidence, not a missing instrument.
+    const liveWatcher = await page.evaluate(() => ({
+      mutations: (window as unknown as { __liveAnnouncementMutations: () => number }).__liveAnnouncementMutations(),
+      log: (window as unknown as { __liveAnnouncementLog: () => Array<{ kind: string; text: string; added: string }> }).__liveAnnouncementLog(),
+    }))
+    expect(liveWatcher.mutations, 'the live-region watcher observed live region changes on the live chat').toBeGreaterThan(0)
+    const liveAnnounced = liveWatcher.log.map(entry => `${entry.text} ${entry.added}`).join(' ')
+    expect(liveAnnounced, 'the live-region watcher saw the start announcement').toContain('Making the picture…')
+    expect(liveAnnounced, 'the live-region watcher saw the end announcement').toContain('Picture ready.')
+
+    // Reopen the saved chat: a cold page loads its messages through the real
+    // REST history path (no seeded live rows, no server frames).
+    reopened = await openFixture(browser, { width: 390, height: 844 }, { touch: true, historyPage: oldPictureHistoryPage() })
+    const again = reopened.page
+    await waitForLoadedPicture(again, HISTORY_PICTURE_A, 'create-image-thumbnail')
+    await waitForLoadedPicture(again, HISTORY_PICTURE_B, 'create-image-thumbnail')
+    const oldRow = again.locator('[data-testid="create-image-row"]')
+    await expect(oldRow, 'the saved two-picture row is drawn after history loads').toBeVisible()
+    await expect(oldRow, 'the saved row names its two pictures').toContainText('2 pictures')
+    const oldFailure = again.locator(`[data-testid="create-image-line"][data-image-call-id="${HISTORY_FAILURE_CALL}"]`)
+    await expect(oldFailure, 'the saved failure line is drawn after history loads').toBeVisible()
+    await expect(oldFailure, 'the saved failure keeps its refusal sentence').toContainText(HISTORY_FAILURE_REASON)
+    await expect.poll(
+      () => again.evaluate(() => (window as unknown as { __historyRequests: () => number }).__historyRequests()),
+      { message: 'the reopened chat fetched its history through the REST endpoint' },
+    ).toBeGreaterThanOrEqual(1)
+    await again.waitForTimeout(250)
+    const historyRequests = await again.evaluate(() => (window as unknown as { __historyRequests: () => number }).__historyRequests())
+    expect(historyRequests, 'the reopened chat read the history endpoint once').toBe(1)
+    const watched = await again.evaluate(() => ({
+      mutations: (window as unknown as { __liveAnnouncementMutations: () => number }).__liveAnnouncementMutations(),
+      log: (window as unknown as { __liveAnnouncementLog: () => Array<{ kind: string; text: string; added: string }> }).__liveAnnouncementLog(),
+    }))
+    expect(watched.mutations, 'the live-region watcher was observing the reopened page from its first render').toBeGreaterThan(0)
+    const watcherText = watched.log.map(entry => `${entry.text} ${entry.added}`).join(' ')
+    expect(watcherText, 'the reopened chat announces no old picture start').not.toContain('Making the picture…')
+    expect(watcherText, 'the reopened chat announces no old picture ready').not.toContain('Picture ready.')
+    expect(watcherText, 'the reopened chat announces no old failure line').not.toContain(HISTORY_FAILURE_REASON)
+    const finalState = await announcementState(again)
+    expect(finalState.regionCount, 'the one image announcement region is mounted for the reopened chat').toBe(1)
+    expect(finalState.starts, 'the reopened chat shows no "Making the picture…" announcement').toBe(0)
+    expect(finalState.readies, 'the reopened chat shows no "Picture ready." announcement').toBe(0)
+    expect(finalState.regionText, 'the reopened chat announcement region carries no old start text').not.toContain('Making the picture…')
+    expect(finalState.regionText, 'the reopened chat announcement region carries no old failure text').not.toContain(HISTORY_FAILURE_REASON)
+    const liveRootText = await again.evaluate(() => Array.from(document.querySelectorAll<HTMLElement>(
+      '[role="status"], [role="alert"], [aria-live]:not([aria-live="off"])',
+    )).map(el => el.textContent ?? '').join(' '))
+    expect(liveRootText, 'no live region mentions the old failure reason').not.toContain(HISTORY_FAILURE_REASON)
+    expect(liveRootText, 'no live region mentions the old start announcement').not.toContain('Making the picture…')
+    expect(liveRootText, 'no live region mentions the old end announcement').not.toContain('Picture ready.')
   } finally {
     try {
-      expect(pageErrors, 'the page recorded no uncaught errors').toEqual([])
+      expect(first.pageErrors, 'the first page recorded no uncaught errors').toEqual([])
+      if (reopened) expect(reopened.pageErrors, 'the reopened history page recorded no uncaught errors').toEqual([])
     } finally {
-      await close()
+      await reopened?.close()
+      await first.close()
     }
   }
 })
@@ -851,8 +1041,154 @@ test('T-42: keyboard focus when a lone picture fails without a link goes to the 
     }
     expect(reached, 'the error-line action is reachable by Tab').toBe(true)
     await page.keyboard.press('Enter')
-    // Activating the action must not throw (the router handles the navigation).
+    await expectSettingsRoute(page)
     expect(await page.evaluate(() => (window as unknown as { __fatal: string | null }).__fatal), 'Enter on the error action leaves the app healthy').toBeNull()
+  } finally {
+    try {
+      expect(pageErrors, 'the page recorded no uncaught errors').toEqual([])
+    } finally {
+      await close()
+    }
+  }
+})
+
+test('T-42: pressing Choose an image model opens the Settings fixture route at its providers tab and image-model row', async ({ browser }) => {
+  const { page, close, pageErrors } = await openFixture(browser, { width: 390, height: 844 }, { touch: true })
+  try {
+    await seed(page, pictureSeed(), false)
+    await waitForTestId(page, 'create-image-line')
+    const link = page.locator('[data-testid="create-image-line"][data-image-call-id="call-seed-fail"] a')
+    await expect(link, 'the old refusal line shows its image-model link').toBeVisible()
+    await expect(link, 'the image-model link is named Choose an image model').toHaveText('Choose an image model')
+    await link.click()
+    await expectSettingsRoute(page)
+    expect(await page.locator('[data-testid="chat-input"]').count(), 'the chat screen is replaced by the Settings fixture page').toBe(0)
+    expect(await page.evaluate(() => (window as unknown as { __fatal: string | null }).__fatal), 'opening Settings leaves the fixture healthy').toBeNull()
+  } finally {
+    try {
+      expect(pageErrors, 'the page recorded no uncaught errors').toEqual([])
+    } finally {
+      await close()
+    }
+  }
+})
+
+test('T-42: pressing Open in Library for a single picture, a row and its viewer opens Library at that file or folder', async ({ browser }) => {
+  const { page, close, pageErrors } = await openFixture(browser, { width: 390, height: 844 }, { touch: true })
+  try {
+    await seed(page, pictureSeed(), false)
+    await waitForTestId(page, 'create-image-picture')
+    await waitForTestId(page, 'create-image-row')
+
+    const singleLibrary = page.locator('[data-testid="create-image-open-library"]')
+    await expect(singleLibrary, 'the single picture shows its Open in Library control').toBeVisible()
+    await expect(singleLibrary, 'the single picture control is named Open in Library').toHaveText('Open in Library')
+    await singleLibrary.click()
+    await expect.poll(
+      async () => (await uiState(page)).activePanel,
+      { message: 'single picture Open in Library opens the Library at the saved image file' },
+    ).toEqual({ id: 'library', context: { workspaceId: 'ws-1', path: 'images/red-boat.png' } })
+
+    const rowLibrary = page.locator('[data-testid="create-image-row-open-library"]')
+    await expect(rowLibrary, 'the row shows its Open in Library control').toBeVisible()
+    await expect(rowLibrary, 'the row control is named Open in Library').toHaveText('Open in Library')
+    await rowLibrary.click()
+    await expect.poll(
+      async () => (await uiState(page)).activePanel,
+      { message: 'row Open in Library opens the Library at the folder holding its pictures' },
+    ).toEqual({ id: 'library', context: { workspaceId: 'ws-1', path: 'images' } })
+
+    const rowPicture = page.locator(`[data-created-image-focus="picture"][data-image-call-id="call-row-a"]`)
+    await rowPicture.click()
+    await waitForDialog(page, 'a.png')
+    const viewerLibrary = page.locator('[data-testid="create-image-viewer-open-library"]')
+    await expect(viewerLibrary, 'the viewer shows its Open in Library control').toBeVisible()
+    await expect(viewerLibrary, 'the viewer control is named Open in Library').toHaveText('Open in Library')
+    await viewerLibrary.click()
+    await page.waitForFunction(() => document.querySelector('[role="dialog"]') === null, undefined, { timeout: 8_000 })
+    await expect.poll(
+      async () => (await uiState(page)).activePanel,
+      { message: 'viewer Open in Library closes the viewer and opens the Library at the picture file' },
+    ).toEqual({ id: 'library', context: { workspaceId: 'ws-1', path: 'images/a.png' } })
+    expect((await uiState(page)).mediaLightbox, 'the viewer is closed after its Open in Library action').toBeNull()
+  } finally {
+    try {
+      expect(pageErrors, 'the page recorded no uncaught errors').toEqual([])
+    } finally {
+      await close()
+    }
+  }
+})
+
+test('T-42: pressing Try again sends the exact retry message for the failed picture', async ({ browser }) => {
+  const { page, close, pageErrors } = await openFixture(browser, { width: 390, height: 844 }, { touch: true })
+  try {
+    await seed(page, droppedSeed(), false)
+    await waitForTestId(page, 'create-image-line')
+    await page.evaluate(() => (window as unknown as { __supportConnection: () => void }).__supportConnection())
+    const line = page.locator('[data-testid="create-image-line"][data-image-call-id="call-seed-dropped"]')
+    await expect(line, 'the dropped-connection failure line is shown').toBeVisible()
+    await expect(line, 'the dropped-connection line shows the saved reason').toContainText(RETRY_FAILURE_REASON)
+    const tryAgain = line.locator('button')
+    await expect(tryAgain, 'the dropped-connection line shows its Try again control').toBeVisible()
+    await expect(tryAgain, 'the retry control is named Try again').toHaveText('Try again')
+    await tryAgain.click()
+    await expect.poll(
+      async () => (await sentFrames(page)).length,
+      { message: 'Try again sends one message frame to the connection' },
+    ).toBe(1)
+    const frames = await sentFrames(page)
+    expect(frames.length, 'Try again sends exactly one message frame').toBe(1)
+    const sent = frames[0] as Record<string, unknown>
+    expect(sent.type, 'the retry frame is a message').toBe('message')
+    expect(sent.session_id, 'the retry frame targets the current chat').toBe(SID)
+    expect(sent.origin, 'the retry frame carries the chat origin').toEqual({ kind: 'chat', session_id: SID })
+    expect(sent.content, 'the retry frame carries the exact retry message with the saved picture parameters').toBe(RETRY_TEXT)
+    expect(typeof sent.client_message_id, 'the retry frame carries a client message id').toBe('string')
+    expect((sent.client_message_id as string).length, 'the retry frame carries a non-empty client message id').toBeGreaterThan(0)
+    await waitForText(page, 'Make this picture again:')
+    await settleFrames(page)
+    expect((await sentFrames(page)).length, 'Try again sends the retry message once').toBe(1)
+    expect(await page.evaluate(() => (window as unknown as { __fatal: string | null }).__fatal), 'Try again leaves the fixture healthy').toBeNull()
+  } finally {
+    try {
+      expect(pageErrors, 'the page recorded no uncaught errors').toEqual([])
+    } finally {
+      await close()
+    }
+  }
+})
+
+test('T-42: pressing Copy image in the picture viewer puts the 1536 × 1024 PNG on the clipboard', async ({ browser }) => {
+  const { page, close, pageErrors } = await openFixture(browser, { width: 390, height: 844 }, { touch: true })
+  try {
+    await seed(page, pictureSeed(), false)
+    await waitForLoadedPicture(page, 'call-seed-red')
+    await page.locator('img[data-testid="create-image-enlarge"][data-image-call-id="call-seed-red"]').click()
+    await waitForDialog(page, 'red-boat.png')
+    const copy = page.locator('[role="dialog"][aria-label="red-boat.png"] button[aria-label="Copy image"]')
+    await expect(copy, 'the viewer shows its Copy image control').toBeVisible()
+    await copy.click()
+    await page.waitForFunction(() => {
+      const button = document.querySelector('[role="dialog"][aria-label="red-boat.png"] button[aria-label="Copied"]')
+      return !!button
+    }, undefined, { timeout: 8_000 })
+    const clipboard = await page.evaluate(async () => {
+      const items = await navigator.clipboard.read()
+      if (items.length === 0) return { count: 0, types: [] as string[], type: '', size: 0, width: 0, height: 0 }
+      const item = items[0]
+      const types = item.types.slice().sort()
+      if (!types.includes('image/png')) return { count: items.length, types, type: '', size: 0, width: 0, height: 0 }
+      const blob = await item.getType('image/png')
+      const bitmap = await createImageBitmap(blob)
+      return { count: items.length, types, type: blob.type, size: blob.size, width: bitmap.width, height: bitmap.height }
+    })
+    expect(clipboard.count, 'the clipboard holds exactly one item after Copy image').toBe(1)
+    expect(clipboard.types, 'the clipboard item is a PNG').toEqual(['image/png'])
+    expect(clipboard.type, 'the copied blob has the image/png type').toBe('image/png')
+    expect(clipboard.size, 'the copied PNG has bytes').toBeGreaterThan(0)
+    expect(clipboard.width, 'the copied PNG decodes at the picture’s 1536 px width').toBe(WIDE_PICTURE_WIDTH)
+    expect(clipboard.height, 'the copied PNG decodes at the picture’s 1024 px height').toBe(WIDE_PICTURE_HEIGHT)
   } finally {
     try {
       expect(pageErrors, 'the page recorded no uncaught errors').toEqual([])
@@ -1578,6 +1914,7 @@ test('T-42: keyboard at 200 % reaches the picture, its actions, the row, the mod
     expect(beforeError.sw, 'nothing scrolls sideways after the keyboard journey at 200 %').toBeLessThanOrEqual(beforeError.iw + 1.5)
     await tabUntil(page, 'the error action after Change this picture', (info) => info.isLineAction && info.lineCallId === 'call-seed-fail')
     await page.keyboard.press('Enter')
+    await expectSettingsRoute(page)
     await settleFrames(page)
     expect(await page.evaluate(() => (window as unknown as { __fatal: string | null }).__fatal), 'Enter on the error action leaves the app healthy').toBeNull()
   } finally {
