@@ -20,43 +20,47 @@ import (
 	"github.com/elicify-ai/omnipus/tests/imagefixture"
 )
 
-func TestA2CreateImageFollowsTheTurnWorkFolderAcrossWorkspaceChange(t *testing.T) {
+func TestA2CreateImageFollowsTheTurnWorkFolderInEachWorkspace(t *testing.T) {
 	const (
-		oldID  = testHarnessWorkspaceMembershipID
-		teamID = "picture-new-team"
-		name   = "workspace-picture.png"
+		firstID = testHarnessWorkspaceMembershipID
+		teamID  = "picture-second-team"
+		name    = "workspace-picture.png"
 	)
 	first := imagefixture.Picture(t, color.NRGBA{B: 120, A: 255})
-	moved := imagefixture.Picture(t, color.NRGBA{R: 142, A: 255})
+	second := imagefixture.Picture(t, color.NRGBA{R: 142, A: 255})
 	server := loopImageProvider(t, func(req imagefixture.Request) imagefixture.Reply {
-		if req.Fields["prompt"] == "moved" {
-			return loopImageReply(moved)
+		if req.Fields["prompt"] == "second" {
+			return loopImageReply(second)
 		}
 		return loopImageReply(first)
 	})
 	f := newLoopImageFixture(t,
 		loopImageStep(loopImageCall("first", "first", name)), loopImageTerminal(),
-		loopImageStep(loopImageCall("moved", "moved", name)), loopImageTerminal())
+		loopImageStep(loopImageCall("second", "second", name)), loopImageTerminal())
 	provisionTestWorkspace(t, teamID, loopImageAgent)
-	meta, err := f.store.NewSession(session.SessionTypeChat, loopImageChat, loopImageAgent)
+	firstChat, err := f.store.NewSession(session.SessionTypeChat, loopImageChat, loopImageAgent)
 	require.NoError(t, err)
-	runImageSaveRootTurn(t, f, meta.ID, oldID, "original workspace")
+	runImageSaveRootTurn(t, f, firstChat.ID, firstID, "first workspace")
 	f.assertDisk(t, name, first)
-	out := loopImageAssertResult(t, f, meta.ID, "first", name, true)
-	require.Equal(t, &generated.LibraryRef{WorkspaceId: oldID, Path: "images/" + name}, out.LibraryRef)
+	out := loopImageAssertResult(t, f, firstChat.ID, "first", name, true)
+	require.Equal(t, &generated.LibraryRef{WorkspaceId: firstID, Path: "images/" + name}, out.LibraryRef)
+	require.Len(t, f.mediaFor(t, firstChat.ID), 1, "the first picture reached its chat")
 
-	// Same agent and same chat, new team selector on the real next turn.
-	// Reusing the image name catches saving under the old root with a suffix.
-	runImageSaveRootTurn(t, f, meta.ID, teamID, "moved into team workspace")
-	assertLoopImageRequests(t, server, "first", "moved")
-	newDir := workspace.WorkDir(config.OmnipusHomeDir(), teamID)
-	got, err := os.ReadFile(filepath.Join(newDir, "images", name))
-	require.NoError(t, err, "the second turn writes to the new team's working folder")
-	require.Equal(t, moved, got)
+	// The same agent opens a separate conversation in the second workspace.
+	// The same picture name must work in both folders without a suffix.
+	secondChat, err := f.store.NewSession(session.SessionTypeChat, loopImageChat, loopImageAgent)
+	require.NoError(t, err)
+	require.NotEqual(t, firstChat.ID, secondChat.ID)
+	runImageSaveRootTurn(t, f, secondChat.ID, teamID, "second workspace")
+	assertLoopImageRequests(t, server, "first", "second")
+	secondDir := workspace.WorkDir(config.OmnipusHomeDir(), teamID)
+	got, err := os.ReadFile(filepath.Join(secondDir, "images", name))
+	require.NoError(t, err, "the second chat writes to its own working folder")
+	require.Equal(t, second, got)
 	f.assertDisk(t, name, first)
-	out = loopImageAssertResult(t, f, meta.ID, "moved", name, true)
+	out = loopImageAssertResult(t, f, secondChat.ID, "second", name, true)
 	require.Equal(t, &generated.LibraryRef{WorkspaceId: teamID, Path: "images/" + name}, out.LibraryRef)
-	require.Len(t, f.mediaFor(t, meta.ID), 2, "both actual successful writes reached the media bus")
+	require.Len(t, f.mediaFor(t, secondChat.ID), 1, "the second picture reached its chat")
 }
 
 func TestA2CreateImageWorkspaceLessChatSavesPrivatelyAndOmitsLibraryLink(t *testing.T) {

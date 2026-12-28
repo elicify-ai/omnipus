@@ -86,5 +86,5 @@ func TestA2CreateImageStopRefusesWaitingAutoApprovedToolWithoutAuditRow(t *testi
 	assertLoopImageRequests(t, server, "hold")
 	rows := auditRowsFor(readAudit(), audit.EventToolAutoApproved, "read_file")
 	require.Len(t, rows, 1, "the two eligible reads produce only the control's Auto approval, never the one refused after Stop")
-	assert.Equal(t, controlID, rows[0]["session_id"], "the remaining approval belongs to the turn that really ran read_file")
+	assert.Equal(t, "agent:"+loopImageAgent+":session:"+controlID, rows[0]["session_id"], "the remaining approval belongs to the turn that really ran read_file")
 }
