@@ -102,16 +102,24 @@ func TestP8BlindPreflight(t *testing.T) {
 		proxy, _ := s1BashProxy(t)
 		tool.proxy = proxy
 		upstream := startLoopbackHTTPServer(t)
-		command := `printf '%s\n' "$HTTPS_PROXY"; : http://` + upstream + `/`
+		// #2291 masks the built-in proxy login in command output, so the child
+		// also records its proxy address in a file for this test to read.
+		command := `printf '%s' "$HTTPS_PROXY" > address.txt; printf '%s\n' "$HTTPS_PROXY"; : http://` + upstream + `/`
 		result := tool.Execute(ctx, map[string]any{"command": command})
 		require.False(t, result.IsError, "approved foreground command must run")
 		require.NotNil(t, result.ExitCode)
 		require.Equal(t, 0, *result.ExitCode)
 		p8OnlyCard(t, human, command, "blind_preflight")
-		proxyURL, err := url.Parse(strings.TrimSpace(result.ForLLM))
+		address, err := os.ReadFile(filepath.Join(tool.workingDir, "address.txt"))
+		require.NoError(t, err, "the child must have recorded its proxy address")
+		require.NotContains(t, string(address), "[FILTERED]", "the recorded address must carry the real login, not the masked form")
+		proxyURL, err := url.Parse(strings.TrimSpace(string(address)))
 		require.NoError(t, err)
 		require.NotNil(t, proxyURL.User)
 		require.True(t, strings.HasPrefix(proxyURL.User.Username(), "once-"), "foreground child must get an opaque once- token")
+		require.Regexp(t, `^once-[0-9a-f]+$`, proxyURL.User.Username(), "the 403 check below needs a real once- login")
+		require.Contains(t, result.ForLLM, "[FILTERED]", "#2291: the printed proxy address must show the masked login")
+		require.NotContains(t, result.ForLLM, proxyURL.User.Username(), "#2291: command output must not carry the once- token")
 		require.False(t, tool.approvalGrants.HasNetworkGrant("session-1", "agent-1"))
 		p8NoFileOrCommandGrant(t, tool, command)
 		transport := &http.Transport{Proxy: http.ProxyURL(proxyURL)}
