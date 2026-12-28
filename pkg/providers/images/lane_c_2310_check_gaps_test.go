@@ -40,26 +40,56 @@ func TestLaneC2310Gap04aPublicCallerHasNoCompetingClientTimeout(t *testing.T) {
 	}
 }
 
-// FR-08 and the measured three rows; a separately proven new connection
-// should grow this exact list, not change it to a subset assertion.
+// FR-08: the inventory has exactly these rows, and lookup and construction
+// agree on which connections are available.
 func TestLaneC2310Gap25OffersAndCallerAcceptExactlyTheProvenRows(t *testing.T) {
-	want := []Offer{
-		{Provider: "openrouter", Name: "OpenRouter"},
-		{Provider: "openai-chatgpt", Name: "ChatGPT", Models: []Model{{ID: "gpt-image-2", Name: "ChatGPT images", CanChange: new(true)}}},
-		{Provider: "minimax-coding-plan", Name: "MiniMax", Models: []Model{{ID: "MiniMax-H3-Image", Name: "MiniMax-H3-Image", CanChange: new(true)}}},
+	fixed := []Offer{
+		{Provider: "openrouter", Name: "OpenRouter", ListName: "OpenRouter"},
+		{Provider: "openai-chatgpt", Name: "ChatGPT", ListName: "ChatGPT", Models: []Model{{ID: "gpt-image-2", Name: "ChatGPT images", CanChange: new(true)}}},
+		{Provider: "minimax-coding-plan", Name: "MiniMax", ListName: "MiniMax Token Plan (minimax.io)", MaxAllInputsBytes: 47 * laneCMiB, Models: []Model{{ID: "MiniMax-H3-Image", Name: "MiniMax-H3-Image", CanChange: new(true)}}},
+		{Provider: "minimax", Name: "MiniMax", ListName: "MiniMax (minimax.io)", MaxAllInputsBytes: 47 * laneCMiB, Models: []Model{{ID: "MiniMax-H3-Image", Name: "MiniMax-H3-Image", CanChange: new(true)}}},
 	}
-	if got := Offers(); !reflect.DeepEqual(got, want) {
-		t.Errorf("Offers = %+v, want exactly %+v in this order", got, want)
+	wantProviders := []string{"openrouter", "openai-chatgpt", "minimax-coding-plan", "openai", "google", "minimax"}
+	var gotProviders []string
+	for _, row := range Offers() {
+		gotProviders = append(gotProviders, row.Provider)
+		if got, ok := OfferFor(row.Provider); !ok || !reflect.DeepEqual(got, row) {
+			t.Errorf("OfferFor(%q) = %+v/%t, want inventory row %+v/true", row.Provider, got, ok, row)
+		}
 	}
-	for _, row := range want {
+	if !slices.Equal(gotProviders, wantProviders) {
+		t.Errorf("Offers provider ids = %q, want exactly %q in order", gotProviders, wantProviders)
+	}
+	for _, row := range fixed {
 		if got, ok := OfferFor(row.Provider); !ok || !reflect.DeepEqual(got, row) {
 			t.Errorf("OfferFor(%q) = %+v/%t, want %+v/true", row.Provider, got, ok, row)
 		}
-		if c, err := NewCaller(laneCConnection(row.Provider, 1024)); err != nil || c == nil {
-			t.Errorf("NewCaller(%q) did not accept proven row: %v", row.Provider, err)
+	}
+	for _, row := range []struct {
+		provider string
+		models   []string
+	}{
+		{"openai", []string{"gpt-image-2.6-flare", "gpt-image-2.6-sunburst", "gpt-image-2.5-flare", "gpt-image-2.5-sunburst"}},
+		{"google", []string{"gemini-nano-banana-3", "gemini-nano-banana-2.1", "gemini-3.1-flash-lite-image", "gemini-3-pro-image"}},
+	} {
+		offer, _ := OfferFor(row.provider)
+		var ids []string
+		for _, m := range offer.Models {
+			ids = append(ids, m.ID)
+			if m.CanChange == nil || !*m.CanChange {
+				t.Errorf("%s/%s must explicitly support editing", row.provider, m.ID)
+			}
+		}
+		if !slices.Equal(ids, row.models) {
+			t.Errorf("%s models = %q, want %q", row.provider, ids, row.models)
 		}
 	}
-	for _, provider := range []string{"openai", "google", "minimax", "not-a-provider-row"} {
+	for _, provider := range wantProviders {
+		if c, err := NewCaller(laneCConnection(provider, 1024)); err != nil || c == nil {
+			t.Errorf("NewCaller(%q) did not accept offered row: %v", provider, err)
+		}
+	}
+	for _, provider := range []string{"anthropic", "not-a-provider-row"} {
 		if got, ok := OfferFor(provider); ok || !reflect.DeepEqual(got, Offer{}) {
 			t.Errorf("unproven OfferFor(%q) = %+v/%t, want empty/false", provider, got, ok)
 		}

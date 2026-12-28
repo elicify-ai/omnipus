@@ -28,7 +28,7 @@ var laneB1Causes = []laneB1Cause{
 		p.Model = strings.Repeat("界", laneB1MaxModelRunes+1)
 	}},
 	{"not configured", "provider", "provider not configured", true, func(_ *config.ImageCreationModel, f *ProviderFacts) { f.Configured = false }},
-	{"unproven offer", "provider", "provider cannot make pictures", true, func(p *config.ImageCreationModel, _ *ProviderFacts) { p.Provider = "openai" }},
+	{"unproven offer", "provider", "provider cannot make pictures", true, func(p *config.ImageCreationModel, _ *ProviderFacts) { p.Provider = "anthropic" }},
 	{"not connected", "provider", "provider not connected", true, func(_ *config.ImageCreationModel, f *ProviderFacts) { f.Connected = false }},
 	{"own address", "provider", "provider uses its own address", true, func(_ *config.ImageCreationModel, f *ProviderFacts) { f.OwnAddress = true }},
 }
@@ -159,14 +159,14 @@ func TestLaneB12310CheckSettingRejectsNewIncompletePairsWithoutFacts(t *testing.
 	}
 }
 
-// S-44 and §8: all three measured offers accept an unknown nonempty model
-// id, while a connection with no image offer refuses even with good facts.
+// S-44: an offered connection accepts an unknown nonempty model id,
+// while a connection with no image offer refuses even with good facts.
 func TestLaneB12310CheckSettingAcceptsOnlyProvenProviderRows(t *testing.T) {
-	for _, provider := range []string{"openrouter", "openai-chatgpt", "minimax-coding-plan", "openai", "google", "minimax"} {
+	for _, provider := range []string{"openrouter", "openai-chatgpt", "minimax-coding-plan", "openai", "google", "minimax", "anthropic"} {
 		t.Run(provider, func(t *testing.T) {
 			next := config.ImageCreationModel{Provider: provider, Model: "fixture/uncatalogued-image-id"}
 			field, message := "", ""
-			if provider == "openai" || provider == "google" || provider == "minimax" {
+			if provider == "anthropic" {
 				field, message = "provider", "provider cannot make pictures"
 			}
 			laneB1AssertCheck(t, nil, &next, laneB1ReadyFacts(), field, message, true)
