@@ -23,7 +23,7 @@
 #   nogodmode  compiles out the sandbox-off ("god mode") toggle; for hosted
 # =============================================================================
 
-.PHONY: all build install uninstall clean help test vet vet-windows gen-contracts verify-contracts docs-reference lint-wire-types lint-tool-error-status lint-no-jpeg-screencast lint-no-duplicate-renderer lint-no-removed-providers lint-no-orphan-turn-watchdog lint-guards sync-agents-md spa-embed release-snapshot release-build golangci-lint-version-check
+.PHONY: all build install uninstall clean help test vet vet-windows gen-contracts verify-contracts docs-reference lint-wire-types lint-tool-error-status lint-no-jpeg-screencast lint-no-duplicate-renderer lint-no-removed-providers lint-no-orphan-turn-watchdog lint-guards sync-agents-md spa-embed spa-placeholder release-snapshot release-build golangci-lint-version-check
 
 # Build variables
 BINARY_NAME=omnipus
@@ -159,8 +159,25 @@ spa-embed:
 	@cp -r dist/spa pkg/gateway/spa
 	@echo "SPA embed complete"
 
+## spa-placeholder: Supply an embed file for Go-only builds and tests.
+spa-placeholder:
+	@set -e; dir=pkg/gateway/spa; \
+		mkdir -p "$$dir"; \
+		for entry in "$$dir"/* "$$dir"/.[!.]* "$$dir"/..?*; do \
+			if [ -e "$$entry" ] || [ -L "$$entry" ]; then exit 0; fi; \
+		done; \
+		(set -C; printf '%s\n' '<!doctype html><title>Omnipus</title><p>The web interface is not included in this server build.</p>' > "$$dir/index.html")
+
+# Keep the real web build as the default; Go-only builds need no Node.js.
+ifeq ($(SERVER_ONLY),1)
+BUILD_SPA = spa-placeholder
+else
+BUILD_SPA = spa-embed
+endif
+
 ## build: Build the omnipus binary for current platform
-build: spa-embed generate
+build: $(BUILD_SPA)
+	@$(MAKE) generate
 	@echo "Building $(BINARY_NAME) for $(PLATFORM)/$(ARCH)..."
 	@mkdir -p $(BUILD_DIR)
 	@$(GO) build $(GOFLAGS) -ldflags "$(LDFLAGS)" -o $(BINARY_PATH) ./$(CMD_DIR)
@@ -313,7 +330,8 @@ vet-windows: generate
 # defect). 30m gives real headroom above the measured 19min baseline for a
 # loaded machine. See deploy/ci-worker/runci.sh's run_gotest/run_gorace for
 # the same fix applied to the CI worker's own gates.
-test: generate
+test: spa-placeholder
+	@$(MAKE) generate
 	@$(GO) test $(GOFLAGS) -timeout 30m ./...
 
 ## golangci-lint-version-check: Fail loudly if $(GOLANGCI_LINT) isn't the version CI gates with.
