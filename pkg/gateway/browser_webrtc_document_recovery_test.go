@@ -16,12 +16,14 @@ import (
 	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/chromedp"
 	"github.com/gorilla/websocket"
+	pion "github.com/pion/webrtc/v4"
 	"github.com/stretchr/testify/require"
 
 	"github.com/elicify-ai/omnipus/pkg/agent"
 	"github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/tools/browser"
+	"github.com/elicify-ai/omnipus/pkg/tools/browser/webrtc"
 )
 
 const offerDocumentWait = 5 * time.Second
@@ -116,6 +118,11 @@ type documentVideoOfferFixture struct {
 
 func newDocumentVideoOfferFixture(t *testing.T, discovery <-chan struct{}) documentVideoOfferFixture {
 	t.Helper()
+	return newDocumentVideoOfferFixtureWithInput(t, discovery, nil)
+}
+
+func newDocumentVideoOfferFixtureWithInput(t *testing.T, discovery <-chan struct{}, inputMode *string) documentVideoOfferFixture {
+	t.Helper()
 	logs := enableGatewayLogFile(t)
 	d := &offerDocumentCDP{loader: "fixture-loader", discovery: discovery, paintChecks: make(chan string, 16)}
 	clicks := make(chan string, 4)
@@ -150,7 +157,7 @@ func newDocumentVideoOfferFixture(t *testing.T, discovery <-chan struct{}) docum
 	t.Cleanup(func() { _ = viewer.Close() })
 	writeBrowserAuthFrame(t, viewer, "dev-token")
 	require.NoError(t, viewer.WriteJSON(generated.BrowserAttachFrame{
-		Type: string(generated.WsFrameTypeBrowserAttach), AgentId: agentID, SessionId: offerDocumentPanel,
+		Type: string(generated.WsFrameTypeBrowserAttach), AgentId: agentID, SessionId: offerDocumentPanel, InputMode: inputMode,
 	}))
 	require.Equal(t, "attached", readBrowserStatusFrame(t, viewer, offerDocumentWait).State)
 	select {
@@ -187,7 +194,7 @@ func newDocumentVideoOfferFixture(t *testing.T, discovery <-chan struct{}) docum
 
 func TestBrowserVideoOfferFollowsPageAfterDocumentWatchOverflow(t *testing.T) {
 	t.Run("replaces_stopped_video", func(t *testing.T) {
-		f := newDocumentVideoOfferFixture(t, nil)
+		f := newDocumentVideoOfferFixtureWithInput(t, nil, strPtr("dedicated"))
 		old, _ := f.registerFreshVideo(t)
 		f.sendOffer(t, 16)
 		f.confirmAnswer(t, old, 16)
@@ -220,25 +227,23 @@ func TestBrowserVideoOfferFollowsPageAfterDocumentWatchOverflow(t *testing.T) {
 		}
 		fresh, recaptures := f.registerFreshVideo(t)
 		require.NotEqual(t, before.CaptureID, fresh.FrameState().CaptureID)
-		f.sendOffer(t, 17)
-		f.confirmAnswer(t, fresh, 17)
-		f.requirePageFollowed(t, fresh, recaptures)
+		offerPicture := f.confirmRecoveryOfferPicture(t, fresh, recaptures, 17)
+		f.requirePageFollowed(t, fresh, recaptures, offerPicture)
 	})
 
 	t.Run("before_first_video", func(t *testing.T) {
 		discovery := make(chan struct{})
 		release := sync.OnceFunc(func() { close(discovery) })
 		defer release()
-		f := newDocumentVideoOfferFixture(t, discovery)
+		f := newDocumentVideoOfferFixtureWithInput(t, discovery, strPtr("dedicated"))
 		require.Nil(t, f.manager.CaptureSessionForPanel(f.panel()), "fixture must overflow before any video capture exists")
 		f.floodAndWaitAtReader(t)
 		release()
 		f.requireOverflow(t)
 		require.Nil(t, f.manager.CaptureSessionForPanel(f.panel()), "giving up before video must not create a capture behind the offer")
 		first, recaptures := f.registerFreshVideo(t)
-		f.sendOffer(t, 17)
-		f.confirmAnswer(t, first, 17)
-		f.requirePageFollowed(t, first, recaptures)
+		offerPicture := f.confirmRecoveryOfferPicture(t, first, recaptures, 17)
+		f.requirePageFollowed(t, first, recaptures, offerPicture)
 	})
 }
 
@@ -492,26 +497,115 @@ func (f documentVideoOfferFixture) requireViewerPicture(t *testing.T, confirmed 
 	}
 }
 
-func (f documentVideoOfferFixture) requirePageFollowed(t *testing.T, cs *browser.CaptureSession, recaptures <-chan browser.CaptureFrameState) {
+func (f documentVideoOfferFixture) confirmRecoveryOfferPicture(t *testing.T, cs *browser.CaptureSession, recaptures <-chan browser.CaptureFrameState, offerID int) browser.CaptureFrameState {
+	t.Helper()
+	before := cs.FrameState()
+	loader := f.cdp.currentLoader()
+	require.Empty(t, recaptures, "no new picture may be requested before the recovery offer")
+	f.sendOffer(t, offerID)
+	f.requirePaint(t, loader)
+	// The offer must restore the current page before we send any navigation.
+	// Keep its media timestamp distinct from the next page's boundary.
+	const offerTimestamp = 61
+	var requested browser.CaptureFrameState
+	select {
+	case requested = <-recaptures:
+	case <-time.After(offerDocumentWait):
+		t.Fatal("the recovery offer did not request the current page's picture")
+	}
+	require.Greater(t, requested.Generation, before.Generation, "the offer must request a fresh picture")
+	require.Equal(t, before.CaptureID, requested.CaptureID)
+	require.Equal(t, before.TargetID, requested.TargetID)
+	require.Equal(t, before.Width, requested.Width)
+	require.Equal(t, before.Height, requested.Height)
+	require.True(t, cs.CommitFrameBoundary(requested.Generation, requested.TargetID, offerTimestamp), "the offer's picture must confirm before navigating")
+	confirmed := cs.FrameState()
+	require.True(t, confirmed.Ready)
+	require.Equal(t, requested.Generation, confirmed.Generation)
+	require.Equal(t, uint32(offerTimestamp), confirmed.Timestamp)
+	answer := f.confirmAnswer(t, cs, offerID)
+	require.NotNil(t, answer.CaptureGeneration)
+	require.Equal(t, int(confirmed.Generation), *answer.CaptureGeneration, "the offer must answer for its own picture")
+	require.Empty(t, recaptures, "an offer without a new navigation must request exactly one picture")
+	return confirmed
+}
+
+func (f documentVideoOfferFixture) requirePageFollowed(t *testing.T, cs *browser.CaptureSession, recaptures <-chan browser.CaptureFrameState, offerPicture browser.CaptureFrameState) {
 	t.Helper()
 	const loader = "after-video-offer"
-	initial := cs.FrameState()
 	f.cdp.start(t, loader)
 	f.cdp.commit(t, loader)
 	f.requirePaint(t, loader)
-	picture := f.finishPagePicture(t, cs, recaptures, initial, 800, 600)
+	picture := f.finishPagePicture(t, cs, recaptures, offerPicture, 800, 600)
 	f.requireViewerPicture(t, picture)
 	x, y, button := 40.0, 40.0, "left"
 	w, h := float64(picture.Width), float64(picture.Height)
-	for _, kind := range []string{"mouse_down", "mouse_up"} {
-		require.NoError(t, f.viewer.WriteJSON(generated.BrowserInputFrame{Type: "browser_input", Kind: kind, Button: &button, X: &x, Y: &y, CaptureWidth: &w, CaptureHeight: &h}))
-	}
-	for _, want := range []string{"mousePressed", "mouseReleased"} {
+	const inputEpoch, controlEpoch = 1, 0 // This viewer's first dedicated input connection.
+	reliable := f.openRecoveryInput(t, inputEpoch, controlEpoch)
+	for i, gesture := range []struct{ kind, cdp string }{{"mouse_down", "mousePressed"}, {"mouse_up", "mouseReleased"}} {
+		seq := i + 1
+		packet, err := webrtc.EncodeInputPacket(generated.BrowserInputFrame{
+			Type: "browser_input", Kind: gesture.kind, Button: &button, X: &x, Y: &y, CaptureWidth: &w, CaptureHeight: &h,
+			InputEpoch: payloadInt(inputEpoch), ControlEpoch: payloadInt(controlEpoch), ReliableSeq: &seq, GestureBarrier: &seq,
+		})
+		require.NoError(t, err)
+		require.NoError(t, reliable.Send(packet))
 		select {
 		case got := <-f.clicks:
-			require.Equal(t, want, got)
+			require.Equal(t, gesture.cdp, got)
 		case <-time.After(offerDocumentWait):
-			t.Fatalf("confirmed page did not receive %s", want)
+			t.Fatalf("confirmed page did not receive %s", gesture.cdp)
 		}
 	}
+	require.Empty(t, recaptures, "the next page must request exactly one picture through the confirmed click")
+}
+
+// Negotiate input on the same viewer's socket, then send gestures on its
+// dedicated peer; the signaling socket does not accept clicks.
+func (f documentVideoOfferFixture) openRecoveryInput(t *testing.T, inputEpoch, controlEpoch int) *pion.DataChannel {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), offerDocumentWait)
+	defer cancel()
+	pc, reliable, opened, _ := newGatewayInputOfferPeer(t, ctx)
+	const offerID = 1 // Input and video have independent offer numbers.
+	require.NoError(t, f.viewer.WriteJSON(generated.BrowserInputOfferFrame{
+		Type: "browser_input_offer", SessionId: offerDocumentPanel, AgentId: f.agentID,
+		OfferId: offerID, InputEpoch: inputEpoch, ControlEpoch: controlEpoch, Sdp: pc.LocalDescription().SDP,
+	}))
+	answered, ready := false, false
+	for !ready {
+		select {
+		case raw, ok := <-f.frames:
+			require.True(t, ok, "viewer disconnected before dedicated input was ready")
+			var state generated.BrowserInputStateFrame
+			require.NoError(t, json.Unmarshal(raw, &state))
+			switch state.Type {
+			case string(generated.WsFrameTypeBrowserInputAnswer):
+				var answer generated.BrowserInputAnswerFrame
+				require.NoError(t, json.Unmarshal(raw, &answer))
+				require.False(t, answered, "the input offer must be answered only once")
+				require.Equal(t, offerDocumentPanel, answer.SessionId)
+				require.Equal(t, inputEpoch, answer.InputEpoch)
+				require.Equal(t, controlEpoch, answer.ControlEpoch)
+				require.Equal(t, offerID, answer.OfferId)
+				require.NoError(t, pc.SetRemoteDescription(pion.SessionDescription{Type: pion.SDPTypeAnswer, SDP: answer.Sdp}))
+				answered = true
+			case string(generated.WsFrameTypeBrowserInputState):
+				require.Equal(t, generated.BrowserInputStateFrame{
+					Type: "browser_input_state", SessionId: offerDocumentPanel, OfferId: offerID,
+					InputEpoch: inputEpoch, ControlEpoch: controlEpoch, State: "ready",
+				}, state, "dedicated input for the confirmed picture was not ready")
+				require.True(t, answered, "the input answer must arrive before ready")
+				ready = true
+			}
+		case <-ctx.Done():
+			t.Fatalf("dedicated input did not become ready (answer received: %t)", answered)
+		}
+	}
+	select {
+	case <-opened:
+	case <-ctx.Done():
+		t.Fatal("the viewer's reliable input channel did not open")
+	}
+	return reliable
 }

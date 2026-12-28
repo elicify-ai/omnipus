@@ -31,10 +31,8 @@ func openGatewayInputClient(t *testing.T, hook fixtureCDPInputHook) *gatewayInpu
 	return offerGatewayInputClient(t, f, 1, 1)
 }
 
-func offerGatewayInputClient(t *testing.T, f handlerContextFixture, inputEpoch, offerID int) *gatewayInputClient {
+func newGatewayInputOfferPeer(t *testing.T, ctx context.Context) (*pion.PeerConnection, *pion.DataChannel, <-chan struct{}, chan pion.DataChannelMessage) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(f.original, 8*time.Second)
-	t.Cleanup(cancel)
 	settings := pion.SettingEngine{}
 	settings.SetIncludeLoopbackCandidate(true)
 	pc, err := pion.NewAPI(pion.WithSettingEngine(settings)).NewPeerConnection(pion.Configuration{})
@@ -59,6 +57,14 @@ func offerGatewayInputClient(t *testing.T, f handlerContextFixture, inputEpoch, 
 	case <-ctx.Done():
 		t.Fatal("local input offer did not gather")
 	}
+	return pc, reliable, opened, feedback
+}
+
+func offerGatewayInputClient(t *testing.T, f handlerContextFixture, inputEpoch, offerID int) *gatewayInputClient {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(f.original, 8*time.Second)
+	t.Cleanup(cancel)
+	pc, reliable, opened, feedback := newGatewayInputOfferPeer(t, ctx)
 	raw, err := json.Marshal(generated.BrowserInputOfferFrame{Type: "browser_input_offer", SessionId: "chat", AgentId: f.agentID, OfferId: offerID, InputEpoch: inputEpoch, ControlEpoch: 0, Sdp: pc.LocalDescription().SDP})
 	require.NoError(t, err)
 	f.handler.dispatchDedicatedInputOffer(f.conn, f.state, "fixture-viewer", raw, f.cfg)

@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -228,12 +229,11 @@ func TestLiveDocumentRetriesWhenFreshTabHasNoSize(t *testing.T) {
 		require.NoError(t, err)
 		close(f.paint)
 		previous := f.lv.runCDP
-		measurements := 0
+		var measurements atomic.Int32
 		f.lv.runCDP = func(ctx context.Context, timeout time.Duration, actions ...tabAction) error {
 			for _, action := range actions {
 				if geometry, ok := action.(viewportFrameGeometryAction); ok {
-					measurements++
-					if measurements == 1 {
+					if measurements.Add(1) == 1 {
 						*geometry.width, *geometry.height, *geometry.scale = 0, 0, 1
 						continue
 					}
@@ -246,12 +246,12 @@ func TestLiveDocumentRetriesWhenFreshTabHasNoSize(t *testing.T) {
 		}
 		startRecoveryDocument(f, "new-tab-document")
 		synctest.Wait()
-		if measurements == 1 {
+		if measurements.Load() == 1 {
 			// Use the original paint deadline only to give a deferred retry a chance.
 			<-time.After(pagePicturePaintWindow)
 			synctest.Wait()
 		}
-		require.Equal(t, 2, measurements, "a newly opened tab with no usable size must get exactly one automatic remeasurement")
+		require.Equal(t, int32(2), measurements.Load(), "a newly opened tab with no usable size must get exactly one automatic remeasurement")
 		confirmOneRecoveryPicture(t, f)
 		requireNoObsoleteDocumentStatus(t, statuses, obsoletePagePictureError)
 		require.Equal(t, 1, countDocumentDiagnostics(t, logs, documentDiagnosticContains("invalid measured viewport")), "the missing size must reach the native log")
