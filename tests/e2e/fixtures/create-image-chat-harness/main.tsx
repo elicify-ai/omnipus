@@ -146,8 +146,12 @@ window.fetch = async (input, init) => {
   return json({})
 }
 
-function seed(messages: ChatMessage[], streaming: boolean, draft = ''): void {
+function seed(messages: ChatMessage[], streaming: boolean, draft = '', opening: 'attached' | 'cold' = 'attached'): void {
   const bucket = makeBucketMessages(messages)
+  const empty = emptySessionState()
+  // Direct seeding represents an attached chat whose latest history is already in memory.
+  // A cold reopen must still load history through the screen's REST fallback.
+  const history = opening === 'attached' ? { ...empty.history, historyLoaded: true } : empty.history
   clearLibraryAttachments()
   sentFrames = []
   historyRequests = 0
@@ -156,8 +160,9 @@ function seed(messages: ChatMessage[], streaming: boolean, draft = ''): void {
     ...s,
     sessionsById: {
       [SID]: {
-        ...emptySessionState(),
+        ...empty,
         ...bucket,
+        history,
         isStreaming: streaming,
         isReplaying: false,
         replayCompletedForSession: SID,
@@ -177,6 +182,7 @@ function seed(messages: ChatMessage[], streaming: boolean, draft = ''): void {
       },
     },
     messages,
+    history,
     isStreaming: streaming,
     isReplaying: false,
     replayCompletedForSession: SID,
@@ -190,7 +196,7 @@ function seed(messages: ChatMessage[], streaming: boolean, draft = ''): void {
   }))
   useSessionStore.setState({ activeSessionId: SID, activeAgentId: 'agent-1' })
   useConnectionStore.setState({
-    connection: null, isConnected: true, liteMode: false, connectionError: null,
+    connection: null, isConnected: opening === 'attached', liteMode: false, connectionError: null,
     reconnectPhase: null, reconnectAttempt: 0,
   })
   useChatPreferencesStore.getState().setDetailLevel('verbose')
@@ -308,8 +314,7 @@ const router = createRouter({ routeTree, history: createMemoryHistory({ initialE
 const initialHistoryPage = (window as unknown as { __INITIAL_HISTORY_PAGE?: unknown }).__INITIAL_HISTORY_PAGE
 if (initialHistoryPage && typeof initialHistoryPage === 'object') {
   currentHistory = initialHistoryPage
-  seed([], false, '')
-  useConnectionStore.setState({ connection: null, isConnected: false })
+  seed([], false, '', 'cold')
 }
 observeLiveRegions()
 

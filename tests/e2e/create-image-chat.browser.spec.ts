@@ -347,6 +347,8 @@ async function seed(page: Page, messages: unknown[], streaming: boolean, draft =
   }, { messages, streaming, draft })
   await page.waitForSelector('[data-testid="chat-input"]', { timeout: 15_000 })
   expect(await page.evaluate(() => (window as unknown as { __fatal: string | null }).__fatal), 'no fixture error').toBeNull()
+  // The composer can mount before the measured conversation is revealed.
+  await waitForTestId(page, 'virtualized-message-list')
 }
 
 async function frame(page: Page, value: unknown): Promise<void> {
