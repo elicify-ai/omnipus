@@ -1,6 +1,11 @@
 package gateway
 
-import "context"
+import (
+	"context"
+
+	"github.com/elicify-ai/omnipus/pkg/api/generated"
+	"github.com/elicify-ai/omnipus/pkg/tools/browser"
+)
 
 // browserWebRTCOfferRequest is an immutable server-dispatched operation; the
 // attachment lifetime remains separate from its temporary negotiation context.
@@ -56,6 +61,35 @@ func (s *browserConnState) webRTCOfferDiscardReportable(r *browserWebRTCOfferReq
 	defer s.webrtcMu.Unlock()
 	return s.attachmentCtx == r.attachment.ctx && r.attachment.ctx.Err() == nil &&
 		(s.webrtcEpoch == r.epoch || s.webrtcRequest != nil)
+}
+
+// reportDiscardedWebRTCOffer runs deferred when an offer ends. answered is read
+// then, not when the call is deferred.
+func (s *browserConnState) reportDiscardedWebRTCOffer(
+	wc *browserWSConn, r *browserWebRTCOfferRequest, viewerID, sessID string, offerID *int, answered *bool,
+) {
+	if *answered {
+		return
+	}
+	reason := "offer_superseded"
+	wc.sendCriticalScopedGen(generated.BrowserWebRTCStateFrame{
+		Type: string(generated.WsFrameTypeBrowserWebrtcState), SessionId: &sessID, Available: true, Reason: &reason, OfferId: offerID,
+	}, dropContext(sessID, viewerID, "webrtc-state:"+reason), r.attachment.ctx, func() bool { return s.webRTCOfferDiscardReportable(r) })
+}
+
+func captureRunning(cs *browser.CaptureSession) bool {
+	select {
+	case <-cs.Done():
+		return false
+	default:
+		return true
+	}
+}
+
+// sameMeasuredFrame reports whether current is still the confirmed picture and
+// has a measured size.
+func sameMeasuredFrame(current, confirmed browser.CaptureFrameState) bool {
+	return current.CaptureID == confirmed.CaptureID && current.Generation == confirmed.Generation && current.Width > 0 && current.Height > 0
 }
 
 func (s *browserConnState) commitWebRTCAttachmentForRequest(r *browserWebRTCOfferRequest, att *webrtcAttachment) bool {

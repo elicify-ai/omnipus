@@ -280,15 +280,7 @@ func (h *BrowserWSHandler) handleWebRTCOffer(
 	}
 	// An offer that ends any other way was discarded before it became the live
 	// connection. Without a word the panel would wait for its answer.
-	defer func() {
-		if answered {
-			return
-		}
-		reason := "offer_superseded"
-		wc.sendCriticalScopedGen(generated.BrowserWebRTCStateFrame{
-			Type: string(generated.WsFrameTypeBrowserWebrtcState), SessionId: &sessID, Available: true, Reason: &reason, OfferId: frame.OfferId,
-		}, dropContext(sessID, viewerID, "webrtc-state:"+reason), request.attachment.ctx, func() bool { return state.webRTCOfferDiscardReportable(request) })
-	}()
+	defer state.reportDiscardedWebRTCOffer(wc, request, viewerID, sessID, frame.OfferId, &answered)
 	sendState := func(available, active, audio bool, reason string, cause error) {
 		status := generated.BrowserWebRTCStateFrame{Type: string(generated.WsFrameTypeBrowserWebrtcState), SessionId: &sessID, Available: available}
 		if active {
@@ -425,21 +417,7 @@ func (h *BrowserWSHandler) handleWebRTCOffer(
 		sendState(true, false, false, reason, offerErr)
 		return
 	}
-	captureRunning := func() bool {
-		select {
-		case <-cs.Done():
-			return false
-		default:
-			return true
-		}
-	}
-	frameCurrent := func() bool {
-		if !captureRunning() {
-			return false
-		}
-		current := cs.FrameState()
-		return current.CaptureID == confirmed.CaptureID && current.Generation == confirmed.Generation && current.Width > 0 && current.Height > 0
-	}
+	frameCurrent := func() bool { return captureRunning(cs) && sameMeasuredFrame(cs.FrameState(), confirmed) }
 	att := &webrtcAttachment{agentID: frame.AgentId, capture: cs, handle: viewerHandle}
 	if negotiation.Err() != nil || !frameCurrent() || !state.commitWebRTCAttachmentForRequest(request, att) ||
 		!h.registerWebRTCViewerConnForCapture(state, epoch, snapshot.ctx, viewerID, wc, sessID, cs) {
@@ -453,7 +431,7 @@ func (h *BrowserWSHandler) handleWebRTCOffer(
 	// A new page does not retire the answer: the connection stays the same, and
 	// the panel hears the newer picture number itself. None of these conditions
 	// can become true again, so a refused answer is never written later.
-	answerCurrent := func() bool { return captureRunning() && state.webRTCAttachmentCurrent(request, att) }
+	answerCurrent := func() bool { return captureRunning(cs) && state.webRTCAttachmentCurrent(request, att) }
 	id, gen, offerID := confirmed.CaptureID, int(confirmed.Generation), *frame.OfferId
 	if !wc.sendCriticalScopedGen(generated.BrowserWebRTCAnswerFrame{
 		Type: string(generated.WsFrameTypeBrowserWebrtcAnswer), Sdp: answer, SessionId: &sessID,
