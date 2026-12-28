@@ -224,13 +224,13 @@ var errInputRateLimited = errors.New("browser live: input rate limit exceeded")
 func IsInputRateLimited(err error) bool { return errors.Is(err, errInputRateLimited) }
 
 // SetInputRateClockForTest replaces the clock of one view's one-second input
-// rate window. ok is false when there is no such view; stop puts time.Now back
-// and may be called twice. The rate limits, deadlines and timestamps are not
+// rate window. stop puts time.Now back and may be called twice; it is nil when
+// there is no such view. The rate limits, deadlines and timestamps are not
 // affected. Test only: no production path calls it.
-func (r *LiveViewRegistry) SetInputRateClockForTest(sessionID string, now func() time.Time) (stop func(), ok bool) {
+func (r *LiveViewRegistry) SetInputRateClockForTest(sessionID string, now func() time.Time) (stop func()) {
 	lv, ok := r.lookup(r.resolveSessionID(sessionID))
 	if !ok {
-		return nil, false
+		return nil
 	}
 	set := func(clock func() time.Time) {
 		lv.mu.Lock()
@@ -238,7 +238,7 @@ func (r *LiveViewRegistry) SetInputRateClockForTest(sessionID string, now func()
 		lv.inputRateClock = clock
 	}
 	set(now)
-	return func() { set(nil) }, true
+	return func() { set(nil) }
 }
 
 func acquireInputGate(ctx context.Context, gate chan struct{}) error {

@@ -98,7 +98,7 @@ func checkDedicatedReliableInputReplay(t *testing.T, throughPeer bool, originals
 	q.send = func(report inputReport) error { reports.add(report); return nil }
 	q.mu.Unlock()
 
-	var wantInputs []input
+	wantInputs := make([]input, 0, len(originals)+1)
 	var wantReports []inputReport
 	for _, original := range originals {
 		id := identify(original)
