@@ -62,9 +62,10 @@ func TestCreateImageAutoApprovalIsAuditedOnlyAfterStartAdmission(t *testing.T) {
 	}))
 	require.Equal(t, []string{stopSkipMessage}, paired)
 	// Reading the audit closes its writer. Wait until both turns have exited.
-	var approvedSessions []any
-	for _, row := range auditRowsFor(readAudit(), audit.EventToolAutoApproved, "create_image") {
-		approvedSessions = append(approvedSessions, row["session_id"])
+	approved := auditRowsFor(readAudit(), audit.EventToolAutoApproved, "create_image")
+	approvedSessions := make([]any, len(approved))
+	for i, row := range approved {
+		approvedSessions[i] = row["session_id"]
 	}
 	require.Equal(t, []any{"agent:" + loopImageAgent + ":session:" + controlID}, approvedSessions,
 		"exactly one Auto approval, for the call admitted to start")

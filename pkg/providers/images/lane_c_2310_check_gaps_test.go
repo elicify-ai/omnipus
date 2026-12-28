@@ -74,9 +74,9 @@ func TestLaneC2310Gap25OffersAndCallerAcceptExactlyTheProvenRows(t *testing.T) {
 		{"google", []string{"gemini-nano-banana-3", "gemini-nano-banana-2.1", "gemini-3.1-flash-lite-image", "gemini-3-pro-image"}},
 	} {
 		offer, _ := OfferFor(row.provider)
-		var ids []string
-		for _, m := range offer.Models {
-			ids = append(ids, m.ID)
+		ids := make([]string, len(offer.Models))
+		for i, m := range offer.Models {
+			ids[i] = m.ID
 			if m.CanChange == nil || !*m.CanChange {
 				t.Errorf("%s/%s must explicitly support editing", row.provider, m.ID)
 			}
