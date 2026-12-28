@@ -1231,9 +1231,10 @@ export interface ChatStore extends HistorySlice {
    *  A send for another chat reads that chat's own choice instead. null = not opened yet. */
   nextChoiceKey: string | null
   /**
-   * Set the next-turn pair. source='user' records an explicit selector action;
-   * restored choices omit it. Only the explicit
-   * choice is eligible to travel with a new chat's pending first message.
+   * Set the pair for the open chat's next message and note whose it is
+   * (nextChoiceKey). source='user' marks the person's own pick or clear: in a
+   * new chat it is also kept with that chat and with its first message on the
+   * way. A restored choice omits it.
    */
   setNextModel: (model: string | null, provider?: string | null, source?: 'user') => void
   /**
@@ -1246,7 +1247,7 @@ export interface ChatStore extends HistorySlice {
   nextEffort: string
   /** The value was set by `/effort` in this conversation (gold dot, "set for this conversation", S-41). */
   nextEffortByCommand: boolean
-  /** Set the chat's effort. source='user' records it with the explicit choice so a new chat's first send keeps it. */
+  /** Set the chat's effort. source='user' marks the person's own choice, kept as for setNextModel. */
   setNextEffort: (effort: string, byCommand: boolean, source?: 'user') => void
 
   // ── Actions that operate on the foreground session ───────────────────────────

@@ -156,10 +156,11 @@ export function captureSubmission(path: string, inputs: SubmissionInputs): Submi
   })
 }
 
-/** The choice the box shows, or the named chat's own choice when the box holds another chat's. */
+/** The choice the box shows, or the named chat's own choice when the box holds another chat's or was never opened. */
 function choiceForChat(key: string): Pick<ChatStore, 'nextModel' | 'nextModelProvider' | 'nextEffort'> {
   const shown = useChatStore.getState()
-  if (shown.nextChoiceKey === null || shown.nextChoiceKey === canonical(key)) return shown
+  const unopened = shown.nextChoiceKey === null && !shown.nextModel && !shown.nextEffort
+  if (!unopened && (shown.nextChoiceKey === null || shown.nextChoiceKey === canonical(key))) return shown
   const { choice, failure } = readChatChoice(key)
   warnModelChoiceStorageFailure(failure)
   return { nextModel: choice?.model ?? null, nextModelProvider: choice?.provider ?? null, nextEffort: choice?.effort ?? '' }

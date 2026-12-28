@@ -258,7 +258,7 @@ const CATALOG_ROW_HEIGHT = 32
 const CATALOG_TOUCH_ROW_HEIGHT = 44
 
 /** The hand-typed model: per letter without `entryKey`, else kept here until it is confirmed. */
-function useTypedModel(entryKey: string | undefined, value: string, onChange: (model: string) => void) {
+function useTypedModel(entryKey: string | undefined, value: string, tabIndex: number, onChange: (model: string) => void) {
   const [draft, setDraft] = React.useState<{ key: string; text: string } | null>(null)
   if (entryKey === undefined) {
     return { drop: () => {}, area: {}, field: { value, onChange: (event: React.ChangeEvent<HTMLInputElement>) => onChange(event.target.value) } }
@@ -281,6 +281,8 @@ function useTypedModel(entryKey: string | undefined, value: string, onChange: (m
     field: {
       value: text ?? value,
       autoFocus: true,
+      // The same tab slot as "Back to catalogue picker", so Tab goes there next.
+      tabIndex,
       onChange: (event: React.ChangeEvent<HTMLInputElement>) => setDraft({ key: entryKey, text: event.target.value }),
       onKeyDown: (event: React.KeyboardEvent) => {
         if (event.nativeEvent.isComposing || (event.key !== 'Enter' && (event.key !== 'Escape' || text === null))) return
@@ -295,11 +297,13 @@ function useTypedModel(entryKey: string | undefined, value: string, onChange: (m
 
 /** Puts the focus on what replaced a pressed control: the box after going back,
  *  the search field after Retry, or the box when Retry ends without a list. */
-function useFocusAfterSwap(catalogStatus: 'loading' | 'error' | 'ready') {
+function useFocusAfterSwap(catalogStatus: 'loading' | 'error' | 'ready', open: boolean) {
   const box = React.useRef<HTMLButtonElement | null>(null)
   const search = React.useRef<HTMLInputElement | null>(null)
   const next = React.useRef<'box' | 'list' | null>(null)
   React.useEffect(() => {
+    // The person closed the list before Retry ended: the focus stays where they went.
+    if (next.current === 'list' && !open) next.current = null
     if (next.current === null || (next.current === 'list' && catalogStatus !== 'ready')) return
     const lost = document.activeElement === null || document.activeElement === document.body
     if (next.current === 'box' || (lost && !search.current)) box.current?.focus()
@@ -350,9 +354,17 @@ export function ModelSelector({ models, value, valueProvider, onChange, placehol
   // free-for-all. It is reachable ONLY from the two states where the
   // catalogue could not be produced; a picker whose catalogue loaded fine
   // still refuses free text exactly as before.
-  const [manualOverride, setManualOverride] = React.useState(false)
-  const typedModel = useTypedModel(typedModelFor, value, onChange)
-  const focusAfter = useFocusAfterSwap(catalogStatus)
+  const [manualEntry, setManualEntry] = React.useState<{ key: string | undefined } | null>(null)
+  const manualOverride = manualEntry !== null
+  const setManualOverride = (on: boolean) => setManualEntry(on ? { key: typedModelFor } : null)
+  const typedModel = useTypedModel(typedModelFor, value, tabIndex, onChange)
+  const endManualEntry = () => {
+    typedModel.drop()
+    setManualOverride(false)
+  }
+  // Another chat never gets the field, or the unfinished text, of this one.
+  if (manualEntry !== null && manualEntry.key !== typedModelFor) endManualEntry()
+  const focusAfter = useFocusAfterSwap(catalogStatus, open)
 
   // ---------------------------------------------------------------------
   // ADR-068 FR-030 / FR-019 — catalog mode.
@@ -618,6 +630,9 @@ export function ModelSelector({ models, value, valueProvider, onChange, placehol
     (!effectiveProviderGroups || effectiveProviderGroups.every((g) => g.models.length === 0)) &&
     catalogModelCount === 0
 
+  // The list has arrived and replaces the field: typing for a live setting ends here.
+  if (manualOverride && typedModelFor !== undefined && !catalogEmpty) endManualEntry()
+
   // Constrained empty-catalogue state. The operator decision is that a
   // non-catalogue model must not be selectable, so when there is nothing to
   // pick we render a disabled, non-editable placeholder rather than a
@@ -756,9 +771,8 @@ export function ModelSelector({ models, value, valueProvider, onChange, placehol
             // Pressing it must not take the text by leaving the field first.
             onMouseDown={typedModelFor === undefined ? undefined : (event) => event.preventDefault()}
             onClick={() => {
-              typedModel.drop()
               if (typedModelFor !== undefined) focusAfter.toBox()
-              setManualOverride(false)
+              endManualEntry()
             }}
             tabIndex={tabIndex}
             data-testid={triggerTestId ? `${triggerTestId}-use-catalog` : undefined}
