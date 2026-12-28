@@ -1,4 +1,5 @@
 import type { HistoryActionKind } from './types'
+import type { Attachment } from '@/lib/api/generated/openapi-types'
 import type { SessionHistoryPage, SessionHistoryEntry } from '@/lib/api/history-types'
 import type { ChatMessage, MediaAttachment, SessionChatState } from './types'
 import { historyMetadata, historyRowsPatch, mergeHistoryEntry, retainedPending } from './history-state'
@@ -443,7 +444,7 @@ function withSentFiles(entry: SessionHistoryEntry, bucket: SessionChatState): Ch
  * Undefined when a file of the list was not sent from here (the row then draws
  * the saved list), or when every path in it already ends in the file's name.
  */
-function namedMedia(saved: NonNullable<ChatMessage['attachments']>, sent: readonly MediaAttachment[]): MediaAttachment[] | undefined {
+function namedMedia(saved: readonly Attachment[], sent: readonly MediaAttachment[]): MediaAttachment[] | undefined {
   if (!saved.some(file => file.path.startsWith('media://'))) return undefined
   const left = [...sent]
   const named = saved.flatMap(({ path }) => {
