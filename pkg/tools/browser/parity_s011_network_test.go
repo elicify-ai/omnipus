@@ -56,13 +56,27 @@ func networkListWait(t *testing.T, registry *tools.ToolRegistry, extra map[strin
 	}
 }
 
+// networkFinished returns the line of one request in the network list, or ""
+// while the request is not listed or not finished. Until then the browser has no
+// text of its answer. The address is the whole one, as the list shows it.
+func networkFinished(t *testing.T, list, method, address string) string {
+	t.Helper()
+	text, _ := decodeJSON(t, list)["text"].(string)
+	for _, line := range strings.Split(text, "\n") {
+		if strings.Contains(line, " "+method+" "+address+" ") && !strings.Contains(line, ", not finished") {
+			return line
+		}
+	}
+	return ""
+}
+
 // networkListWaitBasket waits until the /api/basket request stands with its
-// 404.
+// 404 and is finished.
 func networkListWaitBasket(t *testing.T, registry *tools.ToolRegistry) string {
 	t.Helper()
 	return networkListWait(t, registry, nil, func(list string) bool {
-		return strings.Contains(list, "/api/basket") && strings.Contains(list, "404")
-	}, "the /api/basket request with its 404")
+		return strings.Contains(networkFinished(t, list, "GET", "/api/basket"), " 404 ")
+	}, "the /api/basket request finished with its 404")
 }
 
 // networkListWaitLineFinished waits until the named request's line stands
@@ -73,12 +87,7 @@ func networkListWaitBasket(t *testing.T, registry *tools.ToolRegistry) string {
 func networkListWaitLineFinished(t *testing.T, registry *tools.ToolRegistry, address string) string {
 	t.Helper()
 	return networkListWait(t, registry, map[string]any{"level": "all"}, func(list string) bool {
-		for _, line := range strings.Split(list, "\n") {
-			if strings.Contains(line, address) && !strings.Contains(line, "not finished") {
-				return true
-			}
-		}
-		return false
+		return networkFinished(t, list, "GET", address) != ""
 	}, "the "+address+" request finished")
 }
 
