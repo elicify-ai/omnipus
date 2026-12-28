@@ -23,11 +23,13 @@ Three places use three rules today:
 - **FR-4** A local provider that is not set up stays refused.
 - **FR-5** A model named without a provider resolves as today. It does not match a local provider that doesn't list it. `ProviderOffers` is unchanged.
 - **FR-6** Cloud providers and self-added providers on the internet are unchanged: an unknown model is refused before any call.
-- **FR-7** Omnipus asks the local program no extra question per message. If the program doesn't have the model, the person reads an understandable error. No other model answers in its place without a word.
+- **FR-7** Omnipus asks the local program no extra question per message. If the program doesn't have the model, the person gets an error, and no other model answers in its place without a word. The sentence is today's general one ("This turn didn't finish, and we can't tell why. ..."), because Omnipus treats a plain 404 as an unknown cause. A sentence of its own for this case isn't part of this landing (Chief Architect, 28 Dec 2026, 02:39Z); it is on the list of side findings.
 - **FR-8** `get_agent` reports a local model of a provider that is set up as offered, because the agent can use it. A model name without a provider is reported as today.
 - **FR-9** When the turn is refused and there is no reply, the person reads exactly: "The model you picked isn't available. Check the model in Settings." The code stays `model_unavailable`. The sentence is a variant `no_reply` of that code in `contracts/components/schemas/LLMError.yaml`.
 - **FR-10** When the turn goes on with the agent's own model, the sentence of today stays: "The model you picked isn't available. Any reply here came from the agent's own model. Check the model in Settings."
 - **FR-11** The person sees the sentence of FR-9 in the chat live and after a reload, and their message is kept.
+- **FR-12** The first message to a local model is not refused only because the answer about its context length is still on its way. Where a turn is refused today for an unknown context length, it first waits if a lookup for that model is running, at most until that lookup's own time limit, and then calculates once more. It ends at once when the person stops the turn, and it starts no second lookup. This holds for a picked model and for a model set on the agent. If no lookup is running, there is no wait. If the lookup brings no context length, or an earlier one failed a short while ago, the refusal of today follows (`context_window_unknown`). Other places that show or use the context length do not wait.
+- **FR-13** For a local provider of the catalog (Ollama, LM Studio, vLLM) the context length is asked at the address saved in Settings, the same address the chat request goes to; without a saved address, at the catalog's address. If the provider is set up twice, the size comes from the connection the turn uses. The question carries only the key of the connection it goes to, or none; never the key of another connection. This also holds for a model set on the agent. Cloud providers stay as they are.
 
 ## Tests
 
@@ -40,11 +42,17 @@ Three places use three rules today:
 | 5 | Model B without a provider: not resolved. `TestResolveModelCfg_LocalRowUsesItsManualList` unchanged and green | FR-5 |
 | 6 | Cloud provider with an unknown model: refused, no call | FR-6 |
 | 7 | Self-added provider on the internet, model not in its list: refused, no call | FR-6 |
-| 8 | The local program answers "model not found": the person gets an error, no call to any other provider or model without a visible note | FR-7 |
+| 8 | The local program answers "model not found": the person gets exactly one error, today's general one, without raw text from the program; no call to any other provider or model without a visible note | FR-7 |
 | 9 | `get_agent` reports the local model as offered, without a warning | FR-8 |
-| 10 | Refused turn: exact sentence of FR-9 in the live event and in the stored entry, no reply, the message is kept | FR-9, FR-11 |
+| 10 | Refused turn, with a picked model that names its provider and is **not** local (a local one is let through by FR-1): exact sentence of FR-9 in the live event and in the stored entry, no request to any model, no reply, the message is kept | FR-6, FR-9, FR-11 |
 | 11 | The screen shows the sentence of FR-9 live and after a reload | FR-11 |
 | 12 | A failed switch without a named provider keeps the sentence of FR-10 | FR-10 |
+| 13 | Cold cache, local provider reports a context length: the FIRST message is answered by the model, for a picked model and for a model set on the agent; the size is asked once, not twice; a history too long for the new size is shortened before the request | FR-12 |
+| 14 | Two chats pick the same new local model at the same time: both are answered, one lookup | FR-12 |
+| 15 | The lookup brings no context length, or fails: one refusal `context_window_unknown`, no chat request, the message is kept; within the back-off the next message is refused without waiting | FR-12 |
+| 16 | The person stops the turn while it waits for the lookup: the turn ends at once, no chat request; closing the app while a turn waits does not hang | FR-12 |
+| 17 | Ollama saved with an address other than the catalog's: size and chat request both go to the saved address, nothing goes to the catalog's; for a picked model and for a model set on the agent; provider set up twice with different addresses and keys: the size is asked at the connection the turn uses, with that connection's key; without a key of its own, no key is sent | FR-13 |
+| 18 | Control: a cloud provider's lookup address is unchanged, also when its row has an `api_base` of its own | FR-13 |
 
 By hand: a real local program with two installed models, only one of them in the settings. First on a version without this change (fault visible), then with it. Pick each model in the chat, reload once. Then pick a model that has been removed from the program.
 
