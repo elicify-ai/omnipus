@@ -18,7 +18,7 @@ import {
 import { OMNIPUS_MARK_URL as OmnipusAvatar } from '@/lib/brandAssets'
 import { Wordmark } from '@/components/shared/Wordmark'
 import { GenericToolCall } from './tools/GenericToolCall'
-import { resolvedToolPartStatus } from '@/lib/assistant-tool-status'
+import { resolvedToolPartError, resolvedToolPartStatus } from '@/lib/assistant-tool-status'
 import { detectToolResultSentinels } from './tools/toolResultSentinels'
 import { renderHistoricalToolCall } from './tools/HistoricalToolCallBlock'
 import { classifySetGoalCall } from './tools/SetGoalToolUI'
@@ -83,6 +83,8 @@ import { useChatAgents } from './useChatAgents'
 import { HistoricalMessageMarkdown } from './historical-markdown'
 import { ChatImage } from './ChatImage'
 import { AssistantMediaList } from './AssistantMediaList'
+import { CREATE_IMAGE_TOOL, useOrdinaryAssistantMedia } from './createdImageProjection'
+import { CreateImageToolBlock } from './tools/CreateImageToolUI'
 import { PreviewAnnouncer } from './PreviewAnnouncer'
 import {
   AssistantMessageConnectionStatus,
@@ -588,6 +590,20 @@ function FallbackToolUI(props: {
   const goalId = messageGoalIdFromAssistantUi(message)
   const liveCall = storeToolCalls[props.toolCallId]
   const isError = props.isError ?? liveCall?.status === 'error'
+  if (props.toolName === CREATE_IMAGE_TOOL) {
+    const status = resolvedToolPartStatus(props.status, props.artifact)
+    const call = liveCall ?? {
+      id: props.toolCallId,
+      tool: props.toolName,
+      params: (props.args ?? {}) as Record<string, unknown>,
+      result: props.result,
+      error: resolvedToolPartError(props.artifact),
+      status: status.type === 'running' ? 'running' as const
+        : status.type === 'incomplete' && status.reason === 'cancelled' ? 'cancelled' as const
+          : isError || (status.type === 'incomplete' && status.reason === 'error') ? 'error' as const : 'success' as const,
+    }
+    return <CreateImageToolBlock call={call} messageId={message.id} running={status.type === 'running'} />
+  }
 
   // Narrow override: a FAILED call that would otherwise render visibly
   // (respects toolVisibility.ts's hidden-tool contract — a failed
@@ -634,13 +650,13 @@ function InlineMedia() {
   const message = useMessage()
   const messages = useChatStore((s) => s.messages)
   const storeMsg = messages.find((m) => m.id === message.id)
-
-  if (!storeMsg?.media?.length) return null
+  const media = useOrdinaryAssistantMedia(storeMsg?.media)
+  if (!media?.length) return null
 
   // Inline media plus office-preview thumbnail groups (AssistantMediaList).
   return (
     <div className="mt-[var(--space-2)]">
-      <AssistantMediaList media={storeMsg.media} />
+      <AssistantMediaList media={media} />
     </div>
   )
 }
@@ -1022,7 +1038,7 @@ export const VirtualAssistantMessageRow = React.memo(function VirtualAssistantMe
   const afterPause = message.roomMarks?.afterPause === true
 
   // Render media attachments.
-  const mediaItems = message.media ?? []
+  const mediaItems = useOrdinaryAssistantMedia(message.media) ?? []
 
   // PlainMessageList receives raw messages, bypassing the AssistantUI live
   // projection. Pending calls live separately until turn-end bake: project
@@ -1195,6 +1211,7 @@ export const VirtualAssistantMessageRow = React.memo(function VirtualAssistantMe
               goalRecordEmpty,
               liteMode,
               historyPosition: historyCallPosition(message, callId),
+              messageId: message.id,
               // A running call is live only when the live store holds it or
               // its row belongs to the active turn; another turn's saved
               // pending call never borrows that turn's Running label.

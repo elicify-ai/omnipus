@@ -34,6 +34,7 @@ import { RunInWorkspaceUI } from "./tools/RunInWorkspaceUI";
 import { SetGoalToolUI } from "./tools/SetGoalToolUI";
 import { CreateTaskToolUI, UpdateTaskToolUI, RunTaskToolUI, DeleteTaskToolUI } from "./tools/TaskToolUI";
 import { ConnectChannelToolUI } from "./tools/ConnectChannelToolUI";
+import { CreateImageToolUI } from "./tools/CreateImageToolUI";
 import { startConnectionOutageReporting } from "@/lib/connection-outage-report";
 import {
   BrowserClickUI, BrowserClickUnderscoreUI,
@@ -388,6 +389,7 @@ export function OmnipusRuntimeProvider({ children }: { children: React.ReactNode
       <RunTaskToolUI />
       <DeleteTaskToolUI />
       <ConnectChannelToolUI />
+      <CreateImageToolUI />
       <Suspense fallback={null}>
         <LazyDraftLinkToolUIs />
       </Suspense>
