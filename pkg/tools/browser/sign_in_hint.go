@@ -253,7 +253,8 @@ type signInFields struct {
 func (f signInFields) asksForCode() bool { return f.Code || f.Boxes }
 
 // signInFieldsJS runs on the document of a page. A field for a one-time code is not
-// one for a password, whatever its type.
+// one for a password, whatever its type. The boxes of a code are empty or show one
+// sign each. Fields with a longer placeholder, such as "City" or "MM/YY", are a form.
 const signInFieldsJS = `function(minBoxes, maxChars) {` + domHelpersJS + boxRunJS + `
   var found = {password: false, code: false, boxes: false, fields: 0, chars: 0, at: (` + pageSiteJS + `)()};
   var inRun = new Set();
@@ -267,7 +268,8 @@ const signInFieldsJS = `function(minBoxes, maxChars) {` + domHelpersJS + boxRunJ
       if (el.localName === 'input' && !inRun.has(el)) {
         var run = boxRun(el);
         run.forEach(function(box) { inRun.add(box); });
-        found.boxes = found.boxes || run.length >= minBoxes;
+        var form = run.some(function(box) { return (box.getAttribute('placeholder') || '').trim().length > 1; });
+        found.boxes = found.boxes || run.length >= minBoxes && !form;
       }
       return;
     }

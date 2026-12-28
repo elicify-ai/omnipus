@@ -1,6 +1,8 @@
 package browser
 
 import (
+	"context"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -38,16 +40,63 @@ func TestHandover_BoxesForACode(t *testing.T) {
 	}
 }
 
-// An ordinary form can look like the boxes of a code. The refusal says how to go on, and
-// the next call hands over.
-func TestHandover_FormThatLooksLikeCodeBoxes(t *testing.T) {
-	s := newSignInTest(t, `<input placeholder="First name"><input placeholder="Last name"><input placeholder="Street"><input placeholder="City">`)
-	res := parityExec(t, s.registry, "browser_handover", nil)
-	require.True(t, res.IsError, res.ForLLM)
-	require.Contains(t, res.ForLLM, "Only if the person wants to do it in the browser: call this again with person_asked: true.")
-	require.False(t, s.mgr.Live().IsStoodDown(testSessionID))
+// shown makes one field for each placeholder.
+func shown(placeholders ...string) (html string) {
+	for _, p := range placeholders {
+		html += `<input placeholder="` + p + `">`
+	}
+	return html
+}
 
-	res = parityExec(t, s.registry, "browser_handover", map[string]any{"person_asked": true})
-	require.False(t, res.IsError, res.ForLLM)
-	require.True(t, s.mgr.Live().IsStoodDown(testSessionID))
+// Fields that say what belongs in them are a form, also without a word between them.
+func TestHandover_AFormIsNoCode(t *testing.T) {
+	stacked := `<title>Checkout</title><style>input { display: block; width: 300px; }</style>`
+	for name, html := range map[string]string{
+		"an address":              `<title>Address</title>` + shown("First name", "Last name", "Street", "City"),
+		"a checkout, stacked":     stacked + shown("First name", "Last name", "Street", "City", "Postcode", "Phone"),
+		"a card":                  `<title>Pay</title>` + shown("1234 1234 1234 1234", "MM/YY", "CVC", "ZIP"),
+		"a card without a letter": `<title>Pay</title>` + shown("1234 1234 1234 1234", "12/34", "123", "12345"),
+		"only one says it":        shown("", "", "", "City"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newSignInTest(t, html)
+			for tool, args := range pageCalls {
+				res := s.chat(t, context.Background(), tool, args)
+				require.False(t, res.IsError, res.ForLLM)
+				require.Empty(t, res.Hint, tool)
+			}
+			res := parityExec(t, s.registry, "browser_handover", nil)
+			require.False(t, res.IsError, "the first call hands over; got: %s", res.ForLLM)
+			require.True(t, s.mgr.Live().IsStoodDown(testSessionID))
+		})
+	}
+}
+
+func TestHandover_BoxesStayACode(t *testing.T) {
+	read := ""
+	for i := range 6 {
+		read += fmt.Sprintf(`<input aria-label="Digit %d">`, i+1)
+	}
+	for name, html := range map[string]string{
+		"no placeholder":                strings.Repeat(`<input>`, 6),
+		"a zero":                        shown("0", "0", "0", "0", "0", "0"),
+		"a hyphen":                      shown("-", "-", "-", "-"),
+		"a dot":                         shown("•", "•", "•", "•", "•", "•"),
+		"a sign with spaces around it":  shown(" 0 ", " 0 ", " 0 ", " 0 "),
+		"words for screen readers only": read,
+		"the mark, next to a form":      shown("First name", "Last name", "Street", "City") + codeField,
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newSignInTest(t, html)
+			for tool, args := range pageCalls {
+				res := s.chat(t, context.Background(), tool, args)
+				require.False(t, res.IsError, res.ForLLM)
+				require.Equal(t, lineCode, res.Hint, tool)
+			}
+			res := parityExec(t, s.registry, "browser_handover", nil)
+			require.True(t, res.IsError, res.ForLLM)
+			require.Contains(t, res.ForLLM, "this page asks for a code")
+			require.False(t, s.mgr.Live().IsStoodDown(testSessionID))
+		})
+	}
 }
