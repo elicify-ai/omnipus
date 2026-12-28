@@ -195,6 +195,45 @@ func BeforePictureSave(callID string) {
 	}
 }
 
+// ---- #2310: new-file write and cleanup failure -----------------------------
+
+type newFileFailureHook struct {
+	fn func(operation string) error
+}
+
+var newFileFailure atomic.Pointer[newFileFailureHook]
+
+// New-file operations reported to NewFileFailure.
+const (
+	// NewFileWrite is asked after the new file is open, before its content is
+	// written.
+	NewFileWrite = "write"
+	// NewFileCleanup is asked before an unfinished new file is removed.
+	NewFileCleanup = "cleanup"
+)
+
+// SetNewFileFailure registers fn for the writing of a new file
+// (tools.PathHandle.WriteNew). fn is asked with NewFileWrite after the new
+// file is open, and with NewFileCleanup when that file is to be removed after
+// a failure. An error from fn takes the place of the operation: the content is
+// not written, or the file is not removed, and the operation fails with that
+// error. nil lets the operation run. fn runs on the writer's goroutine and
+// gets only the operation: no name, path or content. restore puts back the
+// previous registration.
+func SetNewFileFailure(fn func(operation string) error) (restore func()) {
+	prev := newFileFailure.Swap(&newFileFailureHook{fn: fn})
+	return func() { newFileFailure.Store(prev) }
+}
+
+// NewFileFailure returns the failure the registered function gives for
+// operation, nil if none is registered.
+func NewFileFailure(operation string) error {
+	if h := newFileFailure.Load(); h != nil && h.fn != nil {
+		return h.fn(operation)
+	}
+	return nil
+}
+
 // ---- #2310: tool start barrier ---------------------------------------------
 
 type toolStartHook struct {

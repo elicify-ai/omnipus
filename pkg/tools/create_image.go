@@ -390,7 +390,7 @@ func (t *CreateImageTool) finish(
 	testseam.BeforePictureSave(callID)
 	fileName, err = folder.WriteNew(fileName, answer.Data)
 	if err != nil {
-		warnFile("the picture was not saved", err)
+		logPictureNotSaved(callID, asked.name.fromPrompt, err)
 		return imageFailure(images.KindOther,
 			"The picture was made and may be charged, but I couldn't save it.", messageSent)
 	}
@@ -413,6 +413,32 @@ func (t *CreateImageTool) finish(
 	result.CreatedPicture = created
 	result.Media = refs
 	return result
+}
+
+// logPictureNotSaved writes the line for a picture that could not be saved. A
+// failed write whose unfinished file could not be removed either is named as
+// two outcomes, so that the line shows that a file was left in the folder.
+// kindsOnly is set when the file name was made from the description: the line
+// then says only what kind each error was, never its text, which can name the
+// path.
+func logPictureNotSaved(callID string, kindsOnly bool, err error) {
+	message, fields := "the picture was not saved", map[string]any{"call_id": callID}
+	writeErr := err
+	var left *UnfinishedFileError
+	if errors.As(err, &left) {
+		message = "the picture was not saved, and the unfinished file could not be removed"
+		writeErr = left.Write
+		fields["cleanup_cause"] = fileFailureKind(left.Cleanup)
+		if !kindsOnly {
+			fields["cleanup_error"] = left.Cleanup.Error()
+		}
+	}
+	if kindsOnly {
+		fields["cause"] = fileFailureKind(writeErr)
+	} else {
+		fields["error"] = writeErr.Error()
+	}
+	logger.WarnCF(createImageLog, message, fields)
 }
 
 // registerPicture registers the saved file for the chat in store, the store the
