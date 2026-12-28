@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/chromedp/cdproto/browser"
+	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/network"
 	"github.com/chromedp/chromedp"
 	"github.com/stretchr/testify/require"
@@ -152,14 +153,14 @@ func TestCoordinator_Reload_ReAdoptsContext_CookieSurvives(t *testing.T) {
 	}
 	sctx, cancel := context.WithTimeout(tabCtx, 30*time.Second)
 	defer cancel()
-	if navErr := chromedp.Run(sctx, chromedp.Navigate(srv.URL)); navErr != nil {
+	if navErr := runTab(sctx, tabStep(chromedp.Navigate(srv.URL))); navErr != nil {
 		t.Fatalf("navigate 1: %v", navErr)
 	}
-	if cookieErr := chromedp.Run(sctx, chromedp.ActionFunc(func(ctx context.Context) error {
-		if serr := network.SetCookie("reload_marker", "AdoptedSurvives").WithURL(srv.URL).Do(ctx); serr != nil {
-			return serr
-		}
-		return nil
+	if cookieErr := runTab(sctx, tabActionFunc(func(ctx context.Context, s cdp.Session) error {
+		_, serr := cdp.Call(ctx, s, network.SetCookie, network.SetCookieParams{
+			Name: "reload_marker", Value: "AdoptedSurvives", URL: srv.URL,
+		})
+		return serr
 	})); cookieErr != nil {
 		t.Fatalf("set cookie before reload: %v", cookieErr)
 	}
@@ -198,22 +199,22 @@ func TestCoordinator_Reload_ReAdoptsContext_CookieSurvives(t *testing.T) {
 	}
 	sctx2, cancel2 := context.WithTimeout(tabCtx2, 30*time.Second)
 	defer cancel2()
-	if err := chromedp.Run(sctx2, chromedp.Navigate(srv.URL)); err != nil {
+	if err := runTab(sctx2, tabStep(chromedp.Navigate(srv.URL))); err != nil {
 		t.Fatalf("navigate 2: %v", err)
 	}
-	if err := chromedp.Run(sctx2, chromedp.ActionFunc(func(ctx context.Context) error {
-		cookies, gerr := network.GetCookies().Do(ctx)
+	if err := runTab(sctx2, tabActionFunc(func(ctx context.Context, s cdp.Session) error {
+		jar, gerr := cdp.Call(ctx, s, network.GetCookies, network.GetCookiesParams{})
 		if gerr != nil {
 			return gerr
 		}
-		for _, c := range cookies {
+		for _, c := range jar.Cookies {
 			if c.Name == "reload_marker" && c.Value == "AdoptedSurvives" {
 				return nil
 			}
 		}
 		return fmt.Errorf(
 			"cookie reload_marker=AdoptedSurvives not found in re-adopted context (got %d cookies)",
-			len(cookies),
+			len(jar.Cookies),
 		)
 	})); err != nil {
 		t.Fatalf("cookie did not survive reload (context not re-adopted): %v", err)

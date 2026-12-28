@@ -1634,6 +1634,14 @@ func (t *WorkspaceDeleteTool) Execute(ctx context.Context, args map[string]any) 
 		cleanupFailures = append(cleanupFailures, "delegation store")
 	}
 
+	// Step 3c: the website logins agents kept for this workspace, in the
+	// encrypted credential store.
+	if err := RemoveWebsiteLogins(t.deps.CredStore, id, ""); err != nil {
+		slog.Error("sysagent: workspace cascade delete: failed to delete saved website logins",
+			"workspace_id", id, "error", err)
+		cleanupFailures = append(cleanupFailures, "saved website logins")
+	}
+
 	// Step 4: best-effort cascade of per-workspace directory (AGENT.md / memory room).
 	// The JSON removal above is the authoritative delete; a stale directory is not fatal.
 	wsDir := workspacepkg.WorkspaceDir(t.deps.Home, id)

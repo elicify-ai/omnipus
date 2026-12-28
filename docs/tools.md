@@ -66,7 +66,7 @@ Auto-approve and God Mode are not set here: the **Open Settings** link at the to
 
 ### What the model sees
 
-Each tool and skill also has a level: **Hidden** (never sent up front; search can still find it), **Name only** (the name, no description), **Name and short description** (the name and one line) or **Full** (the whole definition, every turn). A few tools an agent needs to work are always loaded; their row says so instead of offering a level. The levels replace the old **Load tools on demand** switch, which is gone from Settings → Limits.
+Each tool and skill also has a level: **Hidden** (never sent up front; search can still find it), **Name only** (the name, no description), **Name and short description** (the name and one line) or **Full** (the whole definition, every turn). A few tools an agent needs to work are always loaded; their row says so instead of offering a level. On a new installation `request_secret`, the card for a login or another secret, starts at **Full**; an update leaves a level that is already saved as it is. The levels replace the old **Load tools on demand** switch, which is gone from Settings → Limits.
 
 ## Default tool sets for main agents and workers
 
@@ -94,8 +94,9 @@ Both `list_secrets` and `request_secret` are implemented built-in tools. Main ag
 | Find, read and load skills and tools: `Skill`, `ToolSearch`, `find_skills`, `list_skills`, `get_skill` | Allow | Allow |
 | Change a skill: `edit_skill` (copy, delete a file, delete, restore). A new or edited skill file is written with `write_file`, `edit_file` or `append_file`, which inside a skill folder follows the stricter of its own setting and `edit_skill`; Auto-approve always asks there | Ask | Ask |
 | Search and open the web: `search_web`, `fetch_url` | Allow | Allow |
-| Browser tools, except file upload | Allow | Allow |
+| Browser tools, except the two below | Allow | Allow |
 | Upload a file to a website: `browser_upload_file` | Ask | Ask |
+| Save, load, sign out or delete a website sign-in: `browser_login` | Ask | Ask |
 | Read and find files: `read_file`, `list_directory`, `grep`, `list_mounts`, `library_list`, `library_read` | Allow | Allow |
 | Write and send files: `write_file`, `edit_file`, `append_file`, `send_file` | Allow | Allow |
 | Open the Library beside this chat: `show_to_user` (Main Allow, Worker Off) | Allow | Off |
@@ -107,6 +108,10 @@ Both `list_secrets` and `request_secret` are implemented built-in tools. Main ag
 | Ask you for a secret: `request_secret` | Allow | Off — the main agent requests it on the worker's behalf |
 | List and read workspace details: `list_workspaces`, `get_workspace` | Allow | Allow |
 | Set up an execution environment: `environment_setup` | Ask | Ask |
+
+`browser_steps` runs up to 25 browser steps in one call. Each step needs its own tool permission. The call is refused before it starts if a step is denied, or if it still needs your approval because neither Auto-approve nor an earlier approval covers it. Permissions are checked again before each step; sending a message can interrupt the batch. A step that fails or is only half done, such as a form that a dialog interrupts, stops the rest. A batch has 3 minutes in total. If it stops early, look at its result before you let the agent repeat anything: it says which steps are done, not finished or not run.
+
+On a new installation, uploads and saved browser sessions are set to Ask; page scripts (`browser_evaluate`) are set to Allow for agents allowed to browse. Auto-approve lets those Ask calls run without a card. Turning it off does not change Allow or Deny.
 
 **Skill installs ask by default.** On a new installation the global policy for `install_skill` is Ask, so a person approves each install (it still asks under Auto-approve). An installation that already saved Allow keeps it.
 
@@ -177,7 +182,7 @@ On the approval card, **Approve Once** runs the call and remembers nothing. **Al
 
 **Auto-approve** sits on top of Ask. It never changes a tool set to Allow or Deny. When it is on, a tool set to Ask skips the card for calls Omnipus can judge safe and still shows it for the rest — this now works with or without a kernel sandbox (changed 2026-09-24). Without a kernel sandbox, shell commands ask first, except read-only ones and commands an operator rule allows; see [security](security.md#auto-approve-and-the-kernel-sandbox) for what that means in practice. It is on by default, and you can turn it off globally, for one agent, or for one chat.
 
-Under Auto-approve, most tools run without a card. Reading, listing and searching files (`read_file`, `list_directory`, `grep`) run anywhere outside Omnipus's protected files, so `read_file` of `/etc/hosts` runs. Writing keeps the workspace rule: `write_file`, `edit_file` and `append_file` run only when every path is inside the workspace or a mounted folder, so `write_file` to `notes/plan.md` runs while `write_file` to your Desktop asks. The registered tools on the always-ask list keep asking when their effective policy is Ask, even with Auto-approve on, including `set_agent_permissions`, `delete_task`, `send_email`, `set_config`, `browser_evaluate` and `install_skill`. God Mode removes global Ask; a per-agent Ask or Deny still applies. `send_message` and `send_file` are **not** on that list: messages, and files from inside the workspace, go out to chat channels with no card. show_to_user is allowed by default and Omnipus does not have it. The shell has its own checks: it asks for writes outside the workspace and for network access. See [security](security.md) for the full list and the shell details.
+Under Auto-approve, most tools run without a card. Reading, listing and searching files (`read_file`, `list_directory`, `grep`) run anywhere outside Omnipus's protected files, so `read_file` of `/etc/hosts` runs. Writing keeps the workspace rule: `write_file`, `edit_file` and `append_file` run only when every path is inside the workspace or a mounted folder, so `write_file` to `notes/plan.md` runs while `write_file` to your Desktop asks. The registered tools on the always-ask list keep asking when their effective policy is Ask, even with Auto-approve on, including `set_agent_permissions`, `delete_task`, `send_email`, `set_config` and `install_skill`. God Mode removes global Ask; a per-agent Ask or Deny still applies. `send_message` and `send_file` are **not** on that list: messages, and files from inside the workspace, go out to chat channels with no card. show_to_user is allowed by default and Omnipus does not have it. The shell has its own checks: it asks for writes outside the workspace and for network access. See [security](security.md) for the full list and the shell details.
 
 The **Under Auto** column in the [built-in tool catalog](reference/built-in-tools.md) shows, for every built-in tool, **Runs**, **Runs if inside workspace** or **Asks**. The same answer appears as a small marker — **Auto: runs**, **Auto: runs inside workspace** or **Auto: asks** — next to each tool set to Ask in an agent's **Tools & Permissions** panel. `bash` has no marker, because it has its own checks.
 
@@ -249,7 +254,9 @@ To connect one:
 3. Choose **A network address** (an https address, for hosted services) or **A local program** (a command that runs on your server). A local program first asks "This runs a program on your server", with **Use a network address instead** as the main button.
 4. Save. The service appears as its own group on the tab, and every tool it has, now or later, starts at Ask unless a broader global rule already covers it.
 
-Each service's group header has an on/off switch that acts at once, **Test** (connects and counts its tools), **Edit** and **Remove**. Remove asks "Remove this service? Agents that use it lose its tools." first. A service that cannot connect shows the reason inside its group, with **Retry** and **Edit**.
+Each service's group header has an on/off switch that acts at once, **Test** (checks whether the service answers and counts its tools; a service that is switched off stays off), **Edit** and **Remove**. Remove asks "Remove this service? Agents that use it lose its tools." first. A service that cannot connect shows the reason inside its group, with **Retry** and **Edit**.
+
+When you use **Test** or **Retry** on a local program, its group says it is starting and that the first download can take up to 2 minutes. The message stays visible if you close the group and disappears when the test ends.
 
 While `gateway.dev_mode_bypass` is on, the **External tools (MCP)** tab disables **Add service**, the on/off switch, **Test**, **Edit**, **Remove**, and **Retry**. The tab explains why and still lists services and their tools. The REST API also refuses direct requests to add, edit, delete, or test an MCP server, including turning one on or off. See [troubleshooting](troubleshooting.md#every-request-returns-401-unauthorized).
 

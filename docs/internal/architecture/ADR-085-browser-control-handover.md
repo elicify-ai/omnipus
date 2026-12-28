@@ -62,6 +62,13 @@ Three changes to the existing gate, and nothing else:
 
 ### D3 — Resume is the operator's next prompt; the agent re-orients by looking
 
+> **Amended 2026-12-25 (founder decision, #2306).** A person's message now gives
+> the wheel back **during a running turn** too, not only when it starts the next
+> one ([browser agent parity spec](../specs/browser-agent-parity-spec.md), FR-017). The later
+> corrections in this document stay: only a person's message counts, never the
+> result of a helper, a timer or another agent; answering a question card does
+> not give the wheel back; and a held wheel still runs out.
+
 No hand-back control is added; ADR-040 D1 stands. The operator's next message is an **ordinary turn** — there is no resume dispatcher, no injected page state, and no memory of the handover beyond the conversation itself. Revision 1's "the resume dispatch carries the current page state" named an artefact with no writer and no reader; it is deleted.
 
 The agent re-orients by calling `browser_screenshot`, whose description already states that it reports the tab's current URL and title "including a page the user navigated to themselves via the live browser panel (the tab is shared)" and instructs the model to read the URL from the tool rather than infer it.
@@ -94,6 +101,13 @@ That is not sufficient on its own, because the deferred tool call may be hidden 
 ### D7 — Agent-initiated handover is a new tool with its own policy entry
 
 `browser_handover(reason)`, used when the agent reaches a sign-in or anything it should not do on the operator's behalf. It passes the lock to the operator, emits the D6 surface, and returns a result instructing the agent to conclude its turn with an explanation. It does **not** park.
+
+> **Amended 2026-12-26 (founder decision, #2306).** A sign-in is no longer a reason to
+> hand over where a card in the chat does it: the password (FR-024) and the second step,
+> a code or an approval on the phone (FR-052). On a page with a password field or a field
+> for a one-time code, `browser_handover` refuses and names the card. The exceptions, among
+> them that the person wants to do it in the browser, are in FR-052 of
+> [the browser parity spec](../specs/browser-agent-parity-spec.md).
 
 Revision 1 claimed this needed "no new policy entry". That was wrong: every browser verb in this codebase is a distinct `tools.Tool` with its own name and its own entry in `pkg/config/defaults.go`. Per Constraint #6 / ADR-077 the new tool requires an entry in `coreagent::allStaticToolNames`, a seeded default in `defaults.go` (`allow`, matching the family), and per-agent seeding — otherwise `ReconcileToolPolicyCeiling` has nothing to reconcile and `ValidateToolPolicyCoverage` fires as genuine internal drift.
 

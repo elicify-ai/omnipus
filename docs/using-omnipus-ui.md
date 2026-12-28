@@ -268,7 +268,7 @@ While the full content loads, the preview stays visible. If loading fails for a 
 
 Full content you load is kept only while you stay in the chat. Leaving the chat releases it, and opening the item again reads it afresh. When the chat's history is refreshed or reloaded, an open item is read again so you always see the current saved version.
 
-If a result shows the label **Hidden** or the sentence **This text is hidden because Protection is set to High.**, loading did not fail and nothing needs a retry. With the **Defense level** at **High**, text from files, web pages and searches is hidden from you and from the agent. Opening the row does not bring it back. To read such text again, an admin chooses **Low** or **Medium** under **Settings → Protection**, clicks **Save changes**, and restarts the gateway. The agent then repeats the step to create a new result. Results that are already hidden stay hidden.
+If a result shows the label **Hidden** or the sentence **This text is hidden because Protection is set to High.**, loading did not fail and nothing needs a retry. With the **Defense level** at **High**, text from files, web pages and searches is hidden from you and from the agent. Opening the row does not bring it back. To read such text again, an admin chooses **Low** or **Medium** under **Settings → Protection** and clicks **Save changes**. The new level is in use as soon as the save is confirmed, without a restart. The agent then repeats the step to create a new result. Results that are already hidden stay hidden.
 
 ### Answering a question card
 
@@ -276,16 +276,16 @@ When an agent asks you questions, a card docks above the message box with one ta
 
 - **↑** and **↓** move between the options and the free-text field; **Space** selects or clears an option.
 - **Enter** confirms the question and moves to the next unanswered one. Choosing an option — by click or **Space** — never moves on by itself; on a question with nothing chosen yet, **Enter** on an option picks it and moves on in one step.
-- Each question except the last shows **Next**; the last is confirmed with **Answer**, which sends every answer at once and is available only when every question is answered. **Cancel** sends nothing.
+- Each question except the last shows **Next**; the last is confirmed with **Answer**, which sends every answer at once and is available only when every question is answered. **Cancel** sends no answers: the agent is told that you cancelled, that it must not do what it asked about or choose an option for you, and that it should ask what you want instead.
 - No option is chosen for you in advance — the recommended one is only listed first and marked.
 
 ### Providing a secret
 
-When an agent needs a key, token or password, its secret card appears above the message box in the chat the request belongs to. A helper's card appears in the original chat that started its helper chain. The card names the asking agent, explains why the value is needed, and shows the exact destination. Check that destination before entering anything; use the card's masked fields, never the chat message box.
+When an agent needs a key, token or password, its secret card appears above the message box in the chat the request belongs to. A helper's card appears in the original chat that started its helper chain. The card names the asking agent, explains why the value is needed, and shows the exact destination. Check that destination before entering anything; use the card's fields, never the chat message box. A website user name and a sign-in code are visible while you type; the password is hidden. A card for the second step of a website sign-in works a little differently: see [the second step](browser.md#when-the-website-asks-for-a-second-step). A secret card that appears while a chat message has been begun leaves the cursor in the message box. If you are in one secret card when another appears, the cursor stays in the first.
 
 | Action or state | What happens |
 |---|---|
-| **Save secret** | Sends the values only to the request's authenticated submit endpoint. The fields clear immediately and the card says **Submitting…** until the server answers. **Saved** shows any stored reference names supplied by the server, never the values. |
+| **Save secret** | Sends the values only to the request's authenticated submit endpoint. The fields clear immediately and the card says **Submitting…** until the server answers. **Saved** shows any stored reference names supplied by the server, never the values. For a website login it shows only **Saved**, below the website and the login's name. |
 | **Cancel** | Cancels the request without storing a value. |
 | A refused submit | Shows the reason without claiming success. The fields are cleared; enter fresh values for another deliberate attempt. |
 | A lost submit response | Says **Submission unknown** and checks the request's state. It never automatically sends the values again. **Check again** retries only that state check. |
@@ -296,7 +296,7 @@ When an agent needs a key, token or password, its secret card appears above the 
 
 The saved-but-unconfirmed warning is restored after a page reload or in a fresh tab while the server still reports the follow-up as unconfirmed, and clears when delivery is confirmed, you stop the follow-up, or the request reaches another final state; reopen the chat to retry without re-entering or resending the secret.
 
-Secret cards are available independently of the agent profile's **Private secrets** list. For a non-worker, non-system agent, open its profile's **Tools** tab to review its private-variable versions, grouped by workspace. The list shows names, versions and use state, never values. **Available in channel conversations** controls whether that variable is added to commands in turns that consumed a channel person's message; it is off by default. To add or replace a value, ask the agent in chat and use its secure card. To remove one, ask Omnipus. See [security](security.md) for the limits of secret storage and use.
+Secret cards are available independently of the agent profile's **Private secrets** list. For a non-worker, non-system agent, open its profile's **Tools** tab to review its private variables and its **Website logins**, grouped by workspace. The list shows names, versions and use state, and for a website login the website, name and user name; never a secret value. **Available in channel conversations** controls whether that variable is added to commands in turns that consumed a channel person's message; it is off by default. Website logins have no such switch; the agent may use them there too. To add or replace a value, ask the agent in chat and use its secure card. To remove one, ask Omnipus. See [security](security.md) for the limits of secret storage and use.
 
 ### Where an approval came from
 

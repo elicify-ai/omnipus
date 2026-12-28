@@ -98,6 +98,15 @@ func TestDefaultConfig_SeedsDestructiveToolPoliciesAsAsk(t *testing.T) {
 		// Listing it here rather than under `destructive` is deliberate: it
 		// destroys nothing. It is consent-gated on the direction of travel.
 		"browser_upload_file": "ask",
+		// browser_login (browser parity #2306 FR-043) joins this class as
+		// the FR-036 browser family's second shipped "ask": it moves the
+		// signed-in state of a site the operator is logged into out to
+		// encrypted storage and back into a workspace browser — the same
+		// consent-gated direction of travel as upload_file, and the same
+		// refusal in an unattended run (FR-043: AutoRuns under Auto-approve,
+		// asked and refused when nothing can settle). browser_steps ships
+		// "allow": it only replays calls of tools the agent may already run.
+		"browser_login": "ask",
 		// environment_setup (ADR-090 §6.5) is the fourth member of this class:
 		// the generic self-service installer an agent drives with its OWN
 		// supplied command, so the approval is exactly where the operator sees

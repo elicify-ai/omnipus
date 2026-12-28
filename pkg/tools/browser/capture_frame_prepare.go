@@ -4,8 +4,6 @@ import (
 	"context"
 	"fmt"
 	"math"
-
-	"github.com/chromedp/chromedp"
 )
 
 // captureGeometryReader measures the selected target at the browser boundary.
@@ -120,9 +118,9 @@ func (cs *CaptureSession) measureEncoderFrameWithGate(ctx context.Context, panel
 func measureCaptureGeometry(ctx context.Context) (int, int, float64, error) {
 	var width, height int64
 	var scale float64
-	err := chromedp.Run(ctx,
+	err := runTab(ctx,
 		layoutMetricsAction{w: &width, h: &height},
-		chromedp.Evaluate("window.devicePixelRatio", &scale),
+		evaluateScript("window.devicePixelRatio", &scale),
 	)
 	return int(width), int(height), scale, err
 }

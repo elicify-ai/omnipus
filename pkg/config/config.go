@@ -19,6 +19,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -285,7 +286,25 @@ func (c *Config) Clone() (*Config, error) {
 		clone.RegisterSensitiveValues(registered)
 	}
 	clone.CopyChannelOrderFrom(c)
+	clone.carryUnsavedFieldsFrom(c)
 	return clone, nil
+}
+
+// carryUnsavedFieldsFrom copies the fields that are never written to
+// config.json, which Clone's JSON round-trip therefore leaves out.
+// TestConfigClone_CarriesEveryField names one that is missing here.
+func (c *Config) carryUnsavedFieldsFrom(source *Config) {
+	c.Agents.Defaults.RestrictToWorkspace = source.Agents.Defaults.RestrictToWorkspace
+	c.Agents.Defaults.AllowReadOutsideWorkspace = source.Agents.Defaults.AllowReadOutsideWorkspace
+	c.Agents.Defaults.MaxToolIterationsKeyMissing = source.Agents.Defaults.MaxToolIterationsKeyMissing
+	c.Sandbox.AuditLogFromDefault = source.Sandbox.AuditLogFromDefault
+	c.SkippedAgentIDs = slices.Clone(source.SkippedAgentIDs)
+	if source.UnknownFields != nil {
+		c.UnknownFields = make(map[string]json.RawMessage, len(source.UnknownFields))
+		for key, raw := range source.UnknownFields {
+			c.UnknownFields[key] = bytes.Clone(raw)
+		}
+	}
 }
 
 // MergeChannelPoliciesIntoBindings converts OmnipusChannelPolicy routing rules
@@ -1579,7 +1598,7 @@ type GatewayConfig struct {
 	// Tool approval configuration (FR-016, SC-006).
 	// ToolApprovalTimeout is the seconds to wait for a user to approve/deny a
 	// tool call before auto-denying. 0 or negative uses the default (600 s —
-	// gateway.go::defaultToolApprovalTimeout, raised from 300 s per #594).
+	// DefaultToolApprovalTimeout, raised from 300 s per #594).
 	// Expiry always fails CLOSED: the call is denied with reason "timeout",
 	// never approved.
 	ToolApprovalTimeout int `json:"tool_approval_timeout,omitempty" env:"OMNIPUS_TOOL_APPROVAL_TIMEOUT"`

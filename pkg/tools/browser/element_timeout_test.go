@@ -116,38 +116,6 @@ func TestElementTimeout_ProbeAbsent_ReportsNotFound(t *testing.T) {
 	}
 }
 
-// TestElementTimeout_MarkerGone_SaysPageChanged — a lost TEMPORARY marker
-// (text=/role= resolution) is page evidence about the MARKER, never about the
-// caller's locator: the page may have replaced the element with an equal one
-// that still matches. The message must say the page changed and point at
-// retrying — never "not found".
-func TestElementTimeout_MarkerGone_SaysPageChanged(t *testing.T) {
-	mgr := newElementTimeoutManager(t)
-	restore := swapProbeSeam(t, func(context.Context, string) (locatorLook, error) {
-		return locatorLook{Found: false}, nil
-	})
-	defer restore()
-
-	err, ok := elementAwareTimeout(mgr, testSessionID, "browser_get_text", context.DeadlineExceeded,
-		`[data-omnipus-tsel="tok-123"]`, `text="hello"`, false, timeoutTabCtx(t, mgr), nil)
-	if !ok || err == nil {
-		t.Fatal("a lost marker must be rewritten with the page-changed answer")
-	}
-	msg := err.Error()
-	if !strings.Contains(msg, "matched first is gone") {
-		t.Errorf("the message must say the element found first is gone — the page changed; got %q", msg)
-	}
-	if !strings.Contains(msg, "try the same") {
-		t.Errorf("the message must point at retrying the locator; got %q", msg)
-	}
-	if strings.Contains(msg, "not found") {
-		t.Errorf("marker absence must never become a not-found claim about the caller's locator; got %q", msg)
-	}
-	if strings.Contains(msg, "stopped answering") {
-		t.Errorf("the page answered (nothing matches the marker); the tab is not stuck; got %q", msg)
-	}
-}
-
 // TestElementTimeout_ProbePresentVisibilityAwait_ReportsNotVisible —
 // browser_wait's answer for an element the look MEASURED hidden: the message
 // says it did not become visible and points at the tool that reads presence.

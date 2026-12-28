@@ -478,6 +478,26 @@ var upsertAgentFastTestHook func(attempt int)
 // function's own unsynchronized field reads during the wiring pass. Flagged
 // for follow-up, out of scope for this fix.
 func (al *AgentLoop) UpsertAgentFast(cfg *config.Config, agentID string) (*AgentInstance, error) {
+	// See fastUpsertMu's doc comment: this closes a genuine data race on
+	// shared pre-existing agents' tool objects, not merely a lost-update risk.
+	fastUpsertMu.Lock()
+	defer fastUpsertMu.Unlock()
+	return al.upsertAgentFastLocked(cfg, al.configGen.Load(), agentID)
+}
+
+// UpsertLiveAgentFast is UpsertAgentFast with the configuration that is running
+// when this save gets its turn. A caller that fetched it before waiting for
+// another agent save would put back settings that were changed meanwhile.
+func (al *AgentLoop) UpsertLiveAgentFast(agentID string) (*AgentInstance, error) {
+	fastUpsertMu.Lock()
+	defer fastUpsertMu.Unlock()
+	gen := al.configGen.Load() // before the configuration, so a change in between is noticed
+	return al.upsertAgentFastLocked(al.GetConfig(), gen, agentID)
+}
+
+// upsertAgentFastLocked does the work of UpsertAgentFast. cfg was read at
+// configGen oldGen. The caller holds fastUpsertMu.
+func (al *AgentLoop) upsertAgentFastLocked(cfg *config.Config, oldGen uint64, agentID string) (*AgentInstance, error) {
 	if cfg == nil {
 		return nil, fmt.Errorf("upsert agent fast: config is nil")
 	}
@@ -502,15 +522,9 @@ func (al *AgentLoop) UpsertAgentFast(cfg *config.Config, agentID string) (*Agent
 	// rather than trusting that the fresher config already contains it.
 	wantAC := *ac
 
-	// See fastUpsertMu's doc comment: this closes a genuine data race on
-	// shared pre-existing agents' tool objects, not merely a lost-update risk.
-	fastUpsertMu.Lock()
-	defer fastUpsertMu.Unlock()
-
 	for attempt := 0; attempt < maxFastUpsertAttempts; attempt++ {
 		al.mu.RLock()
 		oldRegistry := al.registry
-		oldGen := al.configGen.Load()
 		al.mu.RUnlock()
 		if oldRegistry == nil {
 			return nil, fmt.Errorf("upsert agent fast: registry not initialized")
@@ -557,6 +571,7 @@ func (al *AgentLoop) UpsertAgentFast(cfg *config.Config, agentID string) (*Agent
 			// the retry below can rebase onto it (BUG 1 fix) instead of
 			// continuing to build off our now-superseded snapshot.
 			liveCfg := al.cfg
+			oldGen = al.configGen.Load()
 			al.mu.Unlock()
 			if closeErr := instance.Close(); closeErr != nil {
 				logger.WarnCF("agent", "upsert agent fast: failed to close discarded instance after a lost publish race",
@@ -630,7 +645,7 @@ func (al *AgentLoop) UpsertAgentFast(cfg *config.Config, agentID string) (*Agent
 		// r17 SR-2: the published roster (this agent's new env values, or
 		// their removal) re-derives the masking set before it goes live.
 		al.bindAgentEnvSensitive(cfg)
-		al.cfg = cfg
+		al.setConfigLocked(cfg)
 		al.registry = newRegistry
 		al.mu.Unlock()
 		// #1296: the rebuilt instance starts with no MCP tools. A full reload

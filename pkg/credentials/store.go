@@ -184,6 +184,8 @@ type storeFile struct {
 	// (invariant I-3, FR-043). Only CommitProgramCredential and
 	// RemoveProgramCredential change it.
 	ProgramEntries map[string]programMeta `json:"program_entries,omitempty"`
+	// SavedLoginKey is the key of the saved browser logins (SavedLogins).
+	SavedLoginKey *encEntry `json:"saved_login_key,omitempty"`
 }
 
 type encEntry struct {
@@ -645,6 +647,17 @@ func (s *Store) rotateFull(newKey, newSalt []byte) error {
 				return fmt.Errorf("credentials: rotate encrypt %q: %w", name, err)
 			}
 			newCredentials[name] = newEntry
+		}
+		if sf.SavedLoginKey != nil {
+			plain, err := decrypt(oldKey, savedLoginKeyName, *sf.SavedLoginKey)
+			if err != nil {
+				return fmt.Errorf("credentials: rotate: %w", err)
+			}
+			newEntry, err := encrypt(newKey, savedLoginKeyName, []byte(plain))
+			if err != nil {
+				return fmt.Errorf("credentials: rotate encrypt %q: %w", savedLoginKeyName, err)
+			}
+			sf.SavedLoginKey = &newEntry
 		}
 		sf.Salt = base64.StdEncoding.EncodeToString(newSalt)
 		sf.Credentials = newCredentials

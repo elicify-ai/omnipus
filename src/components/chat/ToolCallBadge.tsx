@@ -4,7 +4,9 @@ import type { MarshalErrorResult } from '@/lib/ws'
 import { cn } from '@/lib/utils'
 import { DisclosureRow } from '@/components/ui/disclosure-row'
 import { humanizeToolName } from '@/lib/humanizeToolName'
+import { browserActivityLine } from '@/lib/browserActivityLine'
 import { savedResultText } from '@/lib/savedToolResult'
+import { withoutOmnipusNote } from '@/lib/untrustedToolContent'
 import { useChatPreferencesStore } from '@/store/chatPreferences'
 import { shouldRenderToolCall } from '@/lib/toolVisibility'
 import { getToolBadgeStatusConfig, type ToolBadgeStatusConfig } from '@/lib/toolStatusConfig'
@@ -60,7 +62,8 @@ export function ToolCallBadge({ toolCall }: ToolCallBadgeProps) {
   // live/replay path does, instead of a generic red "Failed".
   const sentinels = detectToolResultSentinels(toolCall.result)
   // A reloaded result is the saved { text } envelope; the Result pane shows its text, as live (#2059).
-  const resultText = savedResultText(toolCall.result)
+  const shownResult = withoutOmnipusNote(toolCall.tool, toolCall.result)
+  const resultText = savedResultText(shownResult)
   // ADR-082 D9 review S11: a `set_goal` call in this historical list used to
   // fall into shouldRenderToolCall's hide-by-default `set_goal` case and
   // vanish. Route it to the same dedicated UI the top-level thread uses: the
@@ -138,10 +141,10 @@ export function ToolCallBadge({ toolCall }: ToolCallBadgeProps) {
           data-testid="tool-call-toggle"
         >
           {config.indicator}
-          <span className="text-[var(--color-secondary)] font-medium">
-            {humanizeToolName(toolCall.tool)}
+          <span className="min-w-0 truncate text-[var(--color-secondary)] font-medium">
+            {browserActivityLine(toolCall.tool, toolCall.params) ?? humanizeToolName(toolCall.tool)}
           </span>
-          <span className={cn('text-[var(--color-muted)]')}>{config.label}</span>
+          <span className={cn('shrink-0 text-[var(--color-muted)]')}>{config.label}</span>
         </DisclosureRow>
       </div>
 
@@ -181,7 +184,7 @@ export function ToolCallBadge({ toolCall }: ToolCallBadgeProps) {
               >
                 {typeof resultText === 'string'
                   ? resultText
-                  : JSON.stringify(toolCall.result, null, 2)}
+                  : JSON.stringify(shownResult, null, 2)}
               </pre>
             </div>
           )}

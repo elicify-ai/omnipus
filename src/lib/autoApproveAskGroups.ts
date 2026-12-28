@@ -11,20 +11,21 @@
  * to find `environment_setup`, `run_doctor`, `test_provider`/`test_channel`,
  * or `request_mount` under — "Files outside your workspace" read as the file
  * *content* rule (already covered by the summary sentence above the list),
- * not as "asking to mount a new folder". These EIGHT groups are the
- * corrected, coordinator-specified wording (2026-09-24) — every kind must be
+ * not as "asking to mount a new folder". These groups are the
+ * wording for the remaining categories — page scripts and uploads run
+ * under normal tool permissions. Every kind that still asks must be
  * findable by a reader scanning the list, even though it stays short. Still
  * deliberately coarser than the 11-row detailed table in docs/security.md
  * (which stays as the full-detail reference for a reader who wants every
  * tool named).
  *
- * Source of truth for MEMBERSHIP (which 30 tools ask) is
+ * Source of truth for MEMBERSHIP (which 28 tools ask) is
  * `pkg/tools/auto_approve.go`'s `AutoApproveClassTable()` — every
  * `AutoAsks`-classified entry except `bash` (its own `AutoShellMode` class,
  * governed by the separate shell-permission mode UI, not this list) and,
  * in L1 stage 1, except the not-yet-shipped connect_channel, connect_mailbox,
  * remove_secret and select_secret_version. This
- * file's own test (`autoApproveAskGroups.test.ts`) pins the count at 30 and
+ * file's own test (`autoApproveAskGroups.test.ts`) pins the count at 28 and
  * asserts every group's tools are disjoint and cover exactly that set, so a
  * future addition to the Go table that isn't mirrored here fails loudly
  * instead of silently under-reporting what Auto-approve still asks about.
@@ -79,10 +80,6 @@ export const AUTO_APPROVE_ASK_GROUPS: AutoApproveAskGroup[] = [
   {
     label: 'Adding or removing connected (MCP) servers, and MCP tools not marked safe',
     tools: ['add_mcp_server', 'remove_mcp_server'],
-  },
-  {
-    label: 'Browser scripts and uploads',
-    tools: ['browser_evaluate', 'browser_upload_file'],
   },
   {
     // #920 D3: "writing" — reading, listing and searching outside the

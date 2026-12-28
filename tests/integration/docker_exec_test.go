@@ -1,18 +1,10 @@
-// docker_exec_test.go — regression test for Bug-4: Docker exec works in default
-// config.
+// docker_exec_test.go — a saved sandbox mode decides inside Docker too.
 //
-// Bug: default sandbox mode inside a Docker container was "enforce" (the
-// normal fresh-install default). Docker's default unprivileged seccomp profile
-// blocks several syscalls the hardened-exec path requires (RLIMIT_NPROC
-// manipulation, prctl, Landlock prctl), so every exec tool call fails with
-// "fork/exec /bin/sh: permission denied" when sandbox=enforce is active inside
-// the container.
-//
-// Fix: when running inside a Docker container, the default sandbox mode must
-// NOT be "enforce". The expected default is "permissive" (audit-only) so exec
-// still works while kernel audit logging captures policy events.
-//
-// Traces to: Bug-4 (Docker exec works in default config)
+// These tests once guarded a separate, permissive default for Docker (Bug-4).
+// Since #2338 the default is "enforce" in Docker and outside it. This harness
+// always saves sandbox.mode="off", so what the tests can show is that the
+// saved mode is what runs. The default itself is covered in
+// pkg/gateway/sandbox_apply_mode_2338_test.go.
 
 package integration
 
@@ -25,27 +17,20 @@ import (
 	"testing"
 )
 
-// TestDockerDefault_SandboxMode_IsNotEnforce verifies that when the binary
-// detects it is running inside a Docker container AND no explicit sandbox.mode
-// is set, the effective sandbox mode is NOT "enforce".
-//
-// The implementation is expected to detect Docker via either:
-//   - OMNIPUS_IN_DOCKER=1 environment variable
-//   - Presence of /.dockerenv at boot
+// TestDockerDefault_SavedOffIsKept verifies that the enforce default
+// does not replace a saved sandbox.mode="off" inside Docker.
 //
 // We simulate Docker by setting OMNIPUS_IN_DOCKER=1 before starting the gateway.
 //
 // BDD: Given the binary is running inside a Docker container (OMNIPUS_IN_DOCKER=1)
 //
-//	And sandbox.mode is not explicitly set in config.json
+//	And sandbox.mode = "off" is saved (the harness default)
 //	When the gateway boots
-//	Then the resolved sandbox mode is NOT "enforce"
-//	So that exec tool calls do not fail with "fork/exec /bin/sh: permission denied"
+//	Then the resolved sandbox mode is "off"
 //
-// Traces to: Bug-4 (Docker default sandbox mode)
-func TestDockerDefault_SandboxMode_IsNotEnforce(t *testing.T) {
+// Traces to: #2338
+func TestDockerDefault_SavedOffIsKept(t *testing.T) {
 	// Signal Docker environment to the gateway via env var.
-	// The implementation should check this at the resolveMode() level.
 	t.Setenv("OMNIPUS_IN_DOCKER", "1")
 
 	// Start gateway with a mock LLM.
@@ -75,15 +60,9 @@ func TestDockerDefault_SandboxMode_IsNotEnforce(t *testing.T) {
 	mode := extractSandboxMode(t, rawBody)
 	t.Logf("resolved sandbox mode inside Docker (OMNIPUS_IN_DOCKER=1): %q", mode)
 
-	// Key assertion: "enforce" must NOT be the default inside Docker.
-	// That is the behavior that causes "fork/exec /bin/sh: permission denied".
-	if strings.EqualFold(mode, "enforce") {
-		t.Fatalf(
-			"BUG-4: sandbox mode inside Docker with no explicit config is %q — "+
-				"must NOT be 'enforce' because it causes fork/exec permission denied. "+
-				"Expected 'permissive' or 'off'.",
-			mode,
-		)
+	// Key assertion: the saved mode runs, not the enforce default.
+	if !strings.EqualFold(mode, "off") {
+		t.Fatalf("sandbox mode inside Docker with sandbox.mode=off saved is %q, want off", mode)
 	}
 }
 
@@ -139,43 +118,22 @@ func TestDockerDefault_ExplicitModeNotOverridden(t *testing.T) {
 	}
 }
 
-// ─── isRunningInDocker coverage ───────────────────────────────────────────────
+// ─── OMNIPUS_IN_DOCKER and the saved mode ─────────────────────────────────────
 //
-// isRunningInDocker (pkg/gateway/sandbox_apply.go) detects Docker via two signals:
-//  1. OMNIPUS_IN_DOCKER=1 env var
-//  2. /.dockerenv file presence
-//
-// Signal 1 is exercised end-to-end by the gateway boot tests above.
-// Signal 2 requires running inside actual Docker or a testable probe hook.
-//
-// Track B coordination comment: to unit-test the /.dockerenv path without
-// a real Docker container, pkg/gateway/sandbox_apply.go should expose a
-// probeDockerenv injection point:
-//
-//	var dockerenvProbe func() bool = func() bool {
-//	    _, err := os.Stat("/.dockerenv")
-//	    return err == nil
-//	}
-//
-// Then tests can override: dockerenvProbe = func() bool { return true }.
-// Until that hook exists, only integration-level testing (via full gateway boot)
-// is possible for signal 2. See review-pr-test-analyzer.md §Bug4.
+// The gateway does not look for Docker when it picks the sandbox mode, so
+// neither OMNIPUS_IN_DOCKER nor /.dockerenv may change the saved mode.
 
-// TestIsRunningInDocker_EnvVarSignal exercises the OMNIPUS_IN_DOCKER=1 path
-// through a full gateway boot and verifies the sandbox mode is not enforce.
-//
-// This is the integration-level equivalent of "TestIsRunningInDocker_EnvSignal"
-// requested in the pr-test-analyzer review. The unit-level test would need the
-// probeDockerenv hook described above.
+// TestDockerEnvSignal_SavedOffIsKept boots a full gateway with
+// OMNIPUS_IN_DOCKER=1 and verifies the signal does not change the saved mode.
 //
 // BDD: Given OMNIPUS_IN_DOCKER=1 is set in the environment
 //
-//	When the gateway boots with no explicit sandbox.mode
-//	Then the resolved mode is NOT "enforce" (env-var signal is honored)
+//	And sandbox.mode = "off" is saved (the harness default)
+//	When the gateway boots
+//	Then the resolved mode is "off"
 //
-// Traces to: pkg/gateway/sandbox_apply.go — isRunningInDocker env-var branch
-// Traces to: review-pr-test-analyzer.md — "No unit test for isRunningInDocker"
-func TestIsRunningInDocker_EnvVarSignal(t *testing.T) {
+// Traces to: #2338
+func TestDockerEnvSignal_SavedOffIsKept(t *testing.T) {
 	t.Setenv("OMNIPUS_IN_DOCKER", "1")
 	gw := startIntegrationGateway(t)
 
@@ -199,17 +157,13 @@ func TestIsRunningInDocker_EnvVarSignal(t *testing.T) {
 	mode := extractSandboxMode(t, rawBody)
 	t.Logf("OMNIPUS_IN_DOCKER=1 → resolved mode = %q", mode)
 
-	if strings.EqualFold(mode, "enforce") {
-		t.Fatalf(
-			"isRunningInDocker env-var signal: OMNIPUS_IN_DOCKER=1 should prevent enforce, got %q. "+
-				"The env-var detection path is not being honored.",
-			mode,
-		)
+	if !strings.EqualFold(mode, "off") {
+		t.Fatalf("OMNIPUS_IN_DOCKER=1 with sandbox.mode=off saved: got %q, want off", mode)
 	}
 }
 
-// TestIsRunningInDocker_NeitherSignal documents the "neither signal" path of
-// isRunningInDocker and the testability gap that prevents full assertion here.
+// TestIsRunningInDocker_NeitherSignal documents the start without any Docker
+// signal and the testability gap that prevents full assertion here.
 //
 // TESTABILITY GAP: startIntegrationGateway always sets sandbox.Mode = "off"
 // explicitly via testutil.buildConfig (so sandbox.configTouched = true). This
@@ -229,8 +183,7 @@ func TestIsRunningInDocker_EnvVarSignal(t *testing.T) {
 //	When the gateway boots
 //	Then the resolved mode is "off" (explicit config is not overridden by non-detection)
 //
-// Traces to: pkg/gateway/sandbox_apply.go — isRunningInDocker neither-signal path
-// Traces to: review-pr-test-analyzer.md — "No unit test for isRunningInDocker"
+// Traces to: pkg/gateway/sandbox_apply.go — resolveMode, saved mode
 // TODO (Track B): expose a testutil.WithNoSandboxConfig() option that sets
 // configTouched=false so we can test the fresh-install default path here.
 func TestIsRunningInDocker_NeitherSignal(t *testing.T) {

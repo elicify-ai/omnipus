@@ -1340,6 +1340,8 @@ not Obsidian Bases, not Notion, not Tana, not mdbase. Each has text search *or* 
 traversal; none composes them. *(Claim scope: this is a statement about the corpus §1 surveyed,
 not a universal claim about every tool that exists.)*
 
+*(26 December 2026, #2362:)* `near` follows relations and ordinary links, by note path.
+
 **3. `knowledge_read` (READ).** A full note or one named section: parsed typed frontmatter, body,
 version token, and links + backlinks inline.
 

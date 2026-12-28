@@ -914,7 +914,7 @@ export interface paths {
         get: operations["getPromptGuard"];
         /**
          * Update prompt injection guard level
-         * @description Persists the new prompt injection level to config and hot-reloads. Changes take effect immediately — requires_restart is false on successful hot-reload.
+         * @description Persists the new prompt injection level. The save puts it in use, without a reload or restart; requires_restart is true only when that failed after the level was saved.
          */
         put: operations["updatePromptGuard"];
         post?: never;
@@ -962,7 +962,7 @@ export interface paths {
         get: operations["getSandboxConfig"];
         /**
          * Update sandbox configuration
-         * @description Partial update — any subset of mode, allow_network_outbound, allowed_paths, ssrf_enabled, ssrf_allow_internal, ssrf.allow_internal, auto_approve. At least one field required. mode and allowed_paths are restart-gated (requires_restart=true). SSRF and auto_approve are hot-reloaded. Protected by RequireNotBypass middleware (returns 503 when dev_mode_bypass is active).
+         * @description Partial update — any subset of mode, allow_network_outbound, allowed_paths, ssrf_enabled, ssrf_allow_internal, ssrf.allow_internal, auto_approve. At least one field required. mode and allowed_paths are restart-gated (requires_restart=true). SSRF and auto_approve are hot-reloaded. A 500 with code saved_not_refreshed means the change was saved but is not in use yet (details.keys names the changed keys). Protected by RequireNotBypass middleware (returns 503 when dev_mode_bypass is active).
          */
         put: operations["updateSandboxConfig"];
         post?: never;
@@ -2662,7 +2662,7 @@ export interface paths {
         put?: never;
         /**
          * Create a task
-         * @description Creates a new task. Lands in `inbox` regardless of input (Detail #8 landing rule). Workspace-scoped (workspace_id required in the body).
+         * @description Creates a new task. Lands in `inbox` regardless of input (Detail #8 landing rule). Workspace-scoped (workspace_id required in the body). Website logins (`approved_login_references`) that were replaced or deleted, or that do not belong to the task's agent and workspace, are refused with 400 "The login you chose was replaced or deleted, or does not belong to this agent and workspace. Nothing was saved. Choose again."
          */
         post: operations["createTask"];
         delete?: never;
@@ -2714,7 +2714,7 @@ export interface paths {
         head?: never;
         /**
          * Update a task
-         * @description Partially updates task fields (PATCH semantics — only provided fields change). Dragging a card to `in_progress` / Run is a status PATCH; there is no separate /start endpoint.
+         * @description Partially updates task fields (PATCH semantics — only provided fields change). Dragging a card to `in_progress` / Run is a status PATCH; there is no separate /start endpoint. Website logins (`approved_login_references`) that were replaced or deleted, or that do not belong to the task's agent and workspace, are refused with 400 "The login you chose was replaced or deleted, or does not belong to this agent and workspace. Nothing was saved. Choose again."
          */
         patch: operations["updateTask"];
         trace?: never;
@@ -4575,7 +4575,7 @@ export interface paths {
         put?: never;
         /**
          * Submit (or cancel) a secret card
-         * @description Spec K5, §6.2, §6.7 (FR-062, FR-063). Landing 1 of the Omnipus system agent spec (omnipus-system-agent-spec.md); handler arrives with WU-4. Authenticated web user only. Body is exactly one of `values` or `cancel: true`. All trust and payload checks run before the atomic store publication; a refusal or failed save writes no values. After publication, a metadata or continuation-dispatch failure returns 503 with state submitted and the committed references. The submission IS saved; boot or chat attach retries an undelivered continuation. If the request service or its saved state is unavailable before this attempt reaches publication, 503 instead carries an ErrorResponse: this attempt stored no values and returns no authoritative state. It does not prove that no request or earlier submission exists; read the state, or retry the same request id once available, and never resend values automatically. A repeated submit is idempotent and returns 409 with the same committed state, without storing another version. Malformed bodies (both values and cancel, missing or extra field, null, value outside limits, NUL) are 400 with a value-free message; a body over 65,536 bytes is 413; a request not pending is 409 with its current state.
+         * @description Spec K5, §6.2, §6.7 (FR-062, FR-063). Landing 1 of the Omnipus system agent spec (omnipus-system-agent-spec.md); handler arrives with WU-4. Authenticated web user only. Body is exactly one of `values` or `cancel: true`. All trust and payload checks run before the atomic store publication; a refusal or failed save writes no values. After publication, a metadata or continuation-dispatch failure returns 503 with state submitted and the committed references. The submission IS saved; boot or chat attach retries an undelivered continuation. If the request service or its saved state is unavailable before this attempt reaches publication, 503 instead carries an ErrorResponse: this attempt stored no values and returns no authoritative state. It does not prove that no request or earlier submission exists; read the state, or retry the same request id once available, and never resend values automatically. A repeated submit is idempotent and returns 409 with the same committed state, without storing another version. Malformed bodies (both values and cancel, missing or extra field, null, value outside limits, NUL) are 400 with a value-free message; a body over 65,536 bytes is 413; a request not pending is 409 with its current state. A card of kind website_step (spec browser-agent-parity FR-052) stores nothing and starts no turn. It is answered after the attempt to put the value into the page: 200 `submitted` when it is there, 409 `refused` when it is not.
          */
         post: operations["submitSecretRequest"];
         delete?: never;
@@ -4593,7 +4593,7 @@ export interface paths {
         };
         /**
          * List stored secret names
-         * @description Spec K6 (FR-073, FR-086, FR-241). Landing 1 of the Omnipus system agent spec (omnipus-system-agent-spec.md); handler arrives with WU-6. Names and metadata only, never a value.
+         * @description Spec K6 (FR-073, FR-086, FR-241). Landing 1 of the Omnipus system agent spec (omnipus-system-agent-spec.md); handler arrives with WU-6. Names and metadata only, never a value. Website logins (kind `website_login`) carry their owner and user name; the task screens offer those of the task's agent and workspace whose state is `selected` (spec browser-agent-parity FR-051).
          */
         get: operations["listSecrets"];
         put?: never;
@@ -4798,7 +4798,7 @@ export interface components {
              */
             error: string;
             /**
-             * @description Machine-readable error code for programmatic branching (e.g. "csrf_missing", "rate_limited"). PUT /settings/third-party-agents uses "cli_path_invalid" (field clis.<cli>.path; details.cli, details.check one of not_absolute, not_found, not_regular_file, not_executable, agent_writable_location, location_unverifiable, windows_extension, windows_short_name, windows_stream; the response never carries the path, which goes to the server log only; location_unverifiable means the list of folders agents can write to (the Omnipus home, agent homes, workspace folders, workspace mounts, the extra folders the sandbox lets agents write and the per-user temporary folder) could not be read in full, so the location cannot be checked) and "cli_preset_invalid" (field clis.<cli>.preset_args; details.cli, details.check one of too_long, contains_nul, contains_line_break). "saved_not_refreshed" is a 500 whose write reached disk but whose running settings could not be refreshed; the settings endpoint that answers it is named here: PUT /settings/third-party-agents (existing), PUT /config, PUT /settings/context and PUT /settings/retention (Settings redesign #1519, C-6 outcome table). A 500 with this code means saved, not in use — never "not saved". The package routes (/packages/export, /packages/import, /packages/import/{staging_id}/apply) use: export_selection_invalid (no ID, more than 500 or a repeated ID), agent_not_found, core_agent_not_exportable, agent_prompt_missing, agent_file_unreadable (details.file, details.check one of link, not_regular, unreadable, too_large); a refusal about one agent of the selection names it in details.agent_id; export_too_large (the bundle would be over the bundle size limit, details.limit_bytes), audit_failed, not_a_package, package_too_new, element_schema_too_new, package_too_large (details.limit one of window, decoded, entries, manifest, agent_file, body), checksum_mismatch (details.file), manifest_mismatch (details.file or details.element), unsafe_path (details.file), unsafe_entry_type (details.file), no_supported_element, too_many_agents (more than 500 agents; details.count, details.limit "500"), element_type_not_supported, invalid_element, element_not_creatable (field, details.reason), external_worker_not_supported_yet, too_many_staged_imports, import_mode_not_available, staging_not_found, import_in_progress, workspace_not_found, default_workspace_missing, name_suffix_exhausted, import_rolled_back and import_rollback_incomplete (details as PackageImportUndoneDetails: details.staging_id, details.removed_with_work, details.failed_step, details.leftovers, details.agent_id, details.removed_items, details.failed_ref, details.reason). Export and import of every kind (epic #1094 landing 1) add: export_selection_invalid details.reason no_roots, too_many_agents, duplicate_root, too_many_roots, scope_roots_mismatch, root_type_not_exportable, exclude_not_in_selection, owner_missing, built_in_skill (400); skill_not_found (404, details.skill); connector_not_found (404, details.connector); workspace_not_found (404); skill_not_exportable (422, details.skill, details.file, details.reason one of link, special_file, file_name, too_large); workspace_not_exportable (422, details.reason one of instructions_too_large, instructions_unreadable (a link or not a regular file; never followed), record_unreadable, delegation_unreadable, file_name, file_changed; details.file); too_many_connectors (422, details.count, details.limit); too_many_elements (422, details.type, details.count, details.limit); export_too_large (422, details.limit size or entries, details.count, details.limit_bytes); invalid_element (details.element_type, details.element, details.file; details.reason may be builtin_claim, delegation_cycle, owner_prefix or marker; the workspace kinds name the element in details.ref with details.reason and a details.detail text; details.reason overwrite_path_too_long with details.ref: a Replace item whose colliding path is over 512 characters, refused before any write, at preview and at apply, never naming the path); element_not_creatable (details.type, details.element; details.reason may be name_not_rewritable; a kind's write that answers this code wrote nothing); manifest_mismatch details.reason ref_mismatch, duplicate_ref, dangling_owner, dangling_requires, owner_not_allowed, owner_mismatch; memory_not_exportable (422, details.owner, details.file, details.reason one of changed_while_reading, folder_unreadable); element_type_not_supported (details.type, details.element); name_suffix_exhausted (409, details.type, details.name); target_ambiguous (422, details.ref, details.reason no_pick or picked_twice); target_not_allowed (422, details.ref, details.target_id); target_changed (409, undone details and details.target); plan_digest_required (400); plan_digest_mismatch (409); plan_stale (409, the export no longer matches its review); payload_changed (422, details.file: a staged file no longer matches its manifest size or checksum); import_not_found (404, POST /packages/import/{staging_id}/undo: no committed import with this ID); import_already_undone (409); insufficient_disk (507, details.needed_bytes, details.free_bytes; on review, export, upload and apply); import_rollback_incomplete with details.deferred true (the journal could not be written when the undo had to start, so nothing was undone yet: the import did not finish and Omnipus undoes it the next time it starts); staging_not_found (404) also on GET /packages/import/{staging_id}; not_built (501, an operation of this build that is not built yet). The signed-in browsers routes (/auth/browser-sessions, #1096) use browser_session_not_found (404: unknown, malformed, removed or expired id), browser_session_is_current (409: the caller's own sign-in; use POST /auth/logout) and browser_session_required (409: sign-out-others called without a browser sign-in, e.g. with a bearer token).
+             * @description Machine-readable error code for programmatic branching (e.g. "csrf_missing", "rate_limited"). PUT /settings/third-party-agents uses "cli_path_invalid" (field clis.<cli>.path; details.cli, details.check one of not_absolute, not_found, not_regular_file, not_executable, agent_writable_location, location_unverifiable, windows_extension, windows_short_name, windows_stream; the response never carries the path, which goes to the server log only; location_unverifiable means the list of folders agents can write to (the Omnipus home, agent homes, workspace folders, workspace mounts, the extra folders the sandbox lets agents write and the per-user temporary folder) could not be read in full, so the location cannot be checked) and "cli_preset_invalid" (field clis.<cli>.preset_args; details.cli, details.check one of too_long, contains_nul, contains_line_break). "saved_not_refreshed" is a 500 whose write reached disk but whose running settings could not be refreshed; the settings endpoint that answers it is named here: PUT /settings/third-party-agents (existing), PUT /config, PUT /settings/context, PUT /settings/retention and PUT /security/sandbox-config (Settings redesign #1519, C-6 outcome table). A 500 with this code means saved, not in use — never "not saved". The package routes (/packages/export, /packages/import, /packages/import/{staging_id}/apply) use: export_selection_invalid (no ID, more than 500 or a repeated ID), agent_not_found, core_agent_not_exportable, agent_prompt_missing, agent_file_unreadable (details.file, details.check one of link, not_regular, unreadable, too_large); a refusal about one agent of the selection names it in details.agent_id; export_too_large (the bundle would be over the bundle size limit, details.limit_bytes), audit_failed, not_a_package, package_too_new, element_schema_too_new, package_too_large (details.limit one of window, decoded, entries, manifest, agent_file, body), checksum_mismatch (details.file), manifest_mismatch (details.file or details.element), unsafe_path (details.file), unsafe_entry_type (details.file), no_supported_element, too_many_agents (more than 500 agents; details.count, details.limit "500"), element_type_not_supported, invalid_element, element_not_creatable (field, details.reason), external_worker_not_supported_yet, too_many_staged_imports, import_mode_not_available, staging_not_found, import_in_progress, workspace_not_found, default_workspace_missing, name_suffix_exhausted, import_rolled_back and import_rollback_incomplete (details as PackageImportUndoneDetails: details.staging_id, details.removed_with_work, details.failed_step, details.leftovers, details.agent_id, details.removed_items, details.failed_ref, details.reason). Export and import of every kind (epic #1094 landing 1) add: export_selection_invalid details.reason no_roots, too_many_agents, duplicate_root, too_many_roots, scope_roots_mismatch, root_type_not_exportable, exclude_not_in_selection, owner_missing, built_in_skill (400); skill_not_found (404, details.skill); connector_not_found (404, details.connector); workspace_not_found (404); skill_not_exportable (422, details.skill, details.file, details.reason one of link, special_file, file_name, too_large); workspace_not_exportable (422, details.reason one of instructions_too_large, instructions_unreadable (a link or not a regular file; never followed), record_unreadable, delegation_unreadable, file_name, file_changed; details.file); too_many_connectors (422, details.count, details.limit); too_many_elements (422, details.type, details.count, details.limit); export_too_large (422, details.limit size or entries, details.count, details.limit_bytes); invalid_element (details.element_type, details.element, details.file; details.reason may be builtin_claim, delegation_cycle, owner_prefix or marker; the workspace kinds name the element in details.ref with details.reason and a details.detail text; details.reason overwrite_path_too_long with details.ref: a Replace item whose colliding path is over 512 characters, refused before any write, at preview and at apply, never naming the path); element_not_creatable (details.type, details.element; details.reason may be name_not_rewritable; a kind's write that answers this code wrote nothing); manifest_mismatch details.reason ref_mismatch, duplicate_ref, dangling_owner, dangling_requires, owner_not_allowed, owner_mismatch; memory_not_exportable (422, details.owner, details.file, details.reason one of changed_while_reading, folder_unreadable); element_type_not_supported (details.type, details.element); name_suffix_exhausted (409, details.type, details.name); target_ambiguous (422, details.ref, details.reason no_pick or picked_twice); target_not_allowed (422, details.ref, details.target_id); target_changed (409, undone details and details.target); plan_digest_required (400); plan_digest_mismatch (409); plan_stale (409, the export no longer matches its review); payload_changed (422, details.file: a staged file no longer matches its manifest size or checksum); import_not_found (404, POST /packages/import/{staging_id}/undo: no committed import with this ID); import_already_undone (409); insufficient_disk (507, details.needed_bytes, details.free_bytes; on review, export, upload and apply); import_rollback_incomplete with details.deferred true (the journal could not be written when the undo had to start, so nothing was undone yet: the import did not finish and Omnipus undoes it the next time it starts); staging_not_found (404) also on GET /packages/import/{staging_id}; not_built (501, an operation of this build that is not built yet). The signed-in browsers routes (/auth/browser-sessions, #1096) use browser_session_not_found (404: unknown, malformed, removed or expired id), browser_session_is_current (409: the caller's own sign-in; use POST /auth/logout) and browser_session_required (409: sign-out-others called without a browser sign-in, e.g. with a bearer token).
              * @example csrf_missing
              */
             code?: string;
@@ -7581,7 +7581,7 @@ export interface components {
          */
         RecordProblem: {
             /**
-             * @description Machine-readable cause, so a caller can branch without parsing prose. "missing_schema_version" — a schema file lacking schema_version; no records of that type are validated against it (FR-002). "duplicate_type_declaration" — two schema files declare the same record type; both paths are named in `paths` (FR-003). "unknown_property" / "unknown_enum_value" — a query named something the schema does not declare. The query is REJECTED with the valid names listed; it never returns an empty result set (FR-024). "missing_required" — a required property is absent from a record. "arity_violation" — a list where a scalar was declared, or the reverse (FR-006). "enum_violation" — a value outside the declared, closed set (FR-011). "type_mismatch" — the stored value cannot be read as its declared type. "dangling_relation" — the relation target does not exist (FR-033). "relation_type_mismatch" — the target exists but is not of the declared target type (FR-034). "cardinality_violation" — more values than the declared cardinality permits (FR-035). "duplicate_id" — two records share an identifier; both paths are named (FR-039). "integer_not_whole" — a fractional value in an "integer" property. It is a DIFFERENT cause from "type_mismatch" because the value parses perfectly well as a number: the fault is the declared type, and the remedy is to declare the property "decimal", not to fix the digits (FR-013). "integer_out_of_range" — a whole number outside signed 64-bit range in an "integer" property. REFUSED naming the bound, never saturated to the maximum and never widened to a binary float (FR-013). "candidate_cap_exceeded" — the candidate set exceeded the 10,000-record materialisation bound; the query is refused with a narrowing instruction and NO partial answer is returned (FR-064). "hop_limit_exceeded" — more than two relation hops were requested (FR-065). "hop_traversal_bound_exceeded" — building the relation graph `near`/`hops` walks (undirected, every resolved edge in workspace scope, because a path between two record types crosses the query's own `type`/`kind` narrowing by definition) visited more than 50,000 relation-edge rows before the scan that assembles it finished. A DIFFERENT cause from "evaluation_bound_exceeded" and "candidate_cap_exceeded", which both count RECORDS; this counts EDGES, and the store exposes no pre-scan count over them (ruling R-A keeps every aggregate off the SQL path), so it is a streaming abort in FR-064's B2 pattern that borrows FR-065a's B1-sized ceiling of 50,000 — "the same ceiling ... so there is one number to reason about". No partial neighbourhood is ever returned; the remedy narrows `near` or drops a hop level, never "add a filter", which does not shrink the graph scan at all (FR-076). "page_size_clamped" — the requested page size exceeded the cap and was reduced; the clamp is REPORTED, never silent (FR-063). "scope_truncated" — workspace scope resolution was itself incomplete (ADR-067 Scope.Truncated), so a whole mounted folder may be missing. The answer MUST NOT claim success (FR-062a). "text_search_truncated" — code review A, F6. `words` is answered by the text index FIRST and intersected with the typed filter SECOND (the typed half cannot run until it knows which paths the text half kept), so the text index is asked for more candidates than the page size — a fanout — to leave room for the typed filter to narrow afterward. When the corpus holds more matching documents than the fanout, the text half is cut off before the typed filter ever sees the rest, and a record that would have matched everything, ranked outside the fanout, is silently absent — indistinguishable from "nothing in the vault matches". Reported, with Complete: false, whenever the fanout was exhausted; the zero-hit path (NearestTerms, "did you mean") is refused to a truncated query for the same reason — it would suggest vocabulary as though the search had actually seen the whole corpus. The remedy is real: a typed `filter` (unlike `words`) is evaluated by the properties index over the FULL narrowed candidate population (bounded by candidate_cap_exceeded / evaluation_bound_exceeded, not by this fanout), so replacing or narrowing `words` with an equivalent typed condition on a declared property is not answered by this same bound. "text_search_relaxed" — UAT 2026-09-13, D-07 / D-01. The text index answers `words` in two tiers: strict first (every word present somewhere in the file), and only when that finds nothing an OR-ranked, typo- tolerant fallback where a hit may satisfy only SOME of the words, or a near spelling of one. The fallback used to be silent at this door: `words: "Collision zzqqxx"` (one word absent from the whole vault) answered "COMPLETE: yes — 1 of 1 shown", and a single misspelled word returned its edit-distance-1 neighbour as an exact hit. Reported, with Complete: false, whenever the fallback tier answered; where the searcher can count per word the reason carries the breakdown ("Collision: 1, zzqqxx: 0") so the caller sees which word was not found. The rows are still returned — a near match is often the useful answer — but they can no longer be mistaken for files containing every word. "frontmatter_malformed" — UAT 2026-09-13, D-06. The note's frontmatter could not be read (typically an opening `---` fence that never closes), so the note declares NOTHING it appears to declare: no type, no properties. The row is still returned — it is a real note at a real path — but it is named here so a reader never takes it for a healthy ordinary note. The indexer had always detected this and thrown the detection away as a log line. Non-fatal; the reason carries the parser's own message. "near_unresolved" — UAT 2026-09-13, D-58. `near` names a NOTE (a path or a [[wikilink]]) and walks the link graph out from it; it is not a free-text search. A `near` that resolves to no note in the knowledge base is refused by name rather than answered with a confident zero, and the remedy points at `words` for text and at `knowledge_describe` for the note names that exist. "aggregate_refused" — no aggregate is returned over a refused candidate set; it is never partial (FR-066). "index_unavailable" — the index predates record support and cannot hold the properties queried. A silent no-op returning complete:true over zero properties is impossible (FR-020a). "evaluation_bound_exceeded" — FR-064's B1. The narrowed CANDIDATE population exceeded 50,000 before anything was retrieved. It is a DIFFERENT cause from "candidate_cap_exceeded", which is B2 and counts SURVIVORS during evaluation, and the two must stay distinct because they name different remedies: B1 is reduced by narrowing the scope or the kind, and NOT by adding a filter, which does not change the number that fired. B1's count is exact and is quoted; B2's is not, because the count aborts at the cap and never reaches a true total — quoting one would state a number nobody computed. "unsupported_operator" — a SQL construct the filter does not implement (JOIN, BETWEEN, COALESCE, CASE, a subquery, a function call). REFUSED naming the ten supported operators and the parameter that does the job instead (FR-022c) — never parsed, never silently dropped. "unsupported_parameter" — an argument name the request does not declare, refused with the accepted names listed rather than ignored (FR-022c). "empty_like_pattern" — a LIKE pattern of '' or '%', which matches every record; refused naming IS NOT NULL as the operator that means it (FR-022a). "empty_in_list" — IN was given an empty list, which can match nothing (FR-022d). "literal_type_mismatch" — a literal that cannot be read in the property's declared type (FR-022e). Never coerced. "ordering_on_many_property" — an ordering comparison against a list- valued property, which section 8 R-13 leaves undefined; refused naming =, IN and LIKE as the operators that are defined there. "comparison_undefined" — the comparison oracle could not decide this pair: a non-conforming value (R-4), an unresolved relation (R-8), or an operator no rule defines for the declared type. The record is EXCLUDED and NAMED, and it is not re-admitted by negation — counting a corrupt value as "not done" by double negation would be a silent wrong answer. "date_format_ambiguous" — a date whose format cannot be read without guessing, or whose month or day is not zero-padded (FR-021d). It is never guessed. "decimal_scale_exceeded" — more decimal places than a decimal property carries. The value is NOT rounded to fit (FR-013). "stale_record" — this row's source_hash and the text index's disagree, or one side holds none (FR-020c). Reported as a DISAGREEMENT, never as "the properties index is stale": the comparison establishes that the two differ, not which is behind. "orphan_row" — the properties index holds a row for a path where no indexed note exists (D16.5). "stale_cursor" — the cursor was issued against a different index epoch. An ERROR, never a silent restart from page one. "unknown_view" — a saved view name the vault does not define, refused with the views in scope listed. "unknown_record_type" — a record type the schema set does not declare, refused with the declared types listed (FR-024). "view_part_ineligible" — a saved view declares a part whose BINDINGS do not satisfy what that part requires: a `figures` or `chart` part with no number, a `chart` whose `date` names something the record type does not declare as a date, a `tiles` part bound to a property that is not image-capable, a `columns` part bound to something that is not a small enum. The part draws NOTHING, and this is the renderer saying so (view-kinds-design-2026-09-03 D6). The composer (op=create_view) refuses to write such a part; this code exists because a parts-bearing file can reach the renderer by other routes — a hand-edited file, an import, or a binary written before D6 closed op=write_view — and a part that computes nothing because its bindings are absent must never be served as an empty but clean rendering.
+             * @description Machine-readable cause, so a caller can branch without parsing prose. "missing_schema_version" — a schema file lacking schema_version; no records of that type are validated against it (FR-002). "duplicate_type_declaration" — two schema files declare the same record type; both paths are named in `paths` (FR-003). "unknown_property" / "unknown_enum_value" — a query named something the schema does not declare. The query is REJECTED with the valid names listed; it never returns an empty result set (FR-024). "missing_required" — a required property is absent from a record. "arity_violation" — a list where a scalar was declared, or the reverse (FR-006). "enum_violation" — a value outside the declared, closed set (FR-011). "type_mismatch" — the stored value cannot be read as its declared type. "dangling_relation" — the relation target does not exist (FR-033). "relation_type_mismatch" — the target exists but is not of the declared target type (FR-034). "cardinality_violation" — more values than the declared cardinality permits (FR-035). "duplicate_id" — two records share an identifier; both paths are named (FR-039). "integer_not_whole" — a fractional value in an "integer" property. It is a DIFFERENT cause from "type_mismatch" because the value parses perfectly well as a number: the fault is the declared type, and the remedy is to declare the property "decimal", not to fix the digits (FR-013). "integer_out_of_range" — a whole number outside signed 64-bit range in an "integer" property. REFUSED naming the bound, never saturated to the maximum and never widened to a binary float (FR-013). "candidate_cap_exceeded" — the candidate set exceeded the 10,000-record materialisation bound; the query is refused with a narrowing instruction and NO partial answer is returned (FR-064). "hop_limit_exceeded" — more than two relation hops were requested (FR-065). "hop_traversal_bound_exceeded" — building the link graph `near`/`hops` walks (undirected, every resolved link in workspace scope, because a path between two record types crosses the query's own `type`/`kind` narrowing by definition) visited more than 50,000 links — relations, links in the text and links in header fields, counted together — before the scan that assembles it finished. A DIFFERENT cause from "evaluation_bound_exceeded" and "candidate_cap_exceeded", which both count RECORDS; this counts EDGES, and the store exposes no pre-scan count over them (ruling R-A keeps every aggregate off the SQL path), so it is a streaming abort in FR-064's B2 pattern that borrows FR-065a's B1-sized ceiling of 50,000 — "the same ceiling ... so there is one number to reason about". No partial neighbourhood is ever returned. Another `near`, fewer `hops` or an added filter does not help: none of them shrinks the graph scan (FR-076). The remedy is to mount a smaller knowledge base into the workspace, or to read the neighbourhood a few knowledge_read calls at a time. "page_size_clamped" — the requested page size exceeded the cap and was reduced; the clamp is REPORTED, never silent (FR-063). "scope_truncated" — workspace scope resolution was itself incomplete (ADR-067 Scope.Truncated), so a whole mounted folder may be missing. The answer MUST NOT claim success (FR-062a). "text_search_truncated" — code review A, F6. `words` is answered by the text index FIRST and intersected with the typed filter SECOND (the typed half cannot run until it knows which paths the text half kept), so the text index is asked for more candidates than the page size — a fanout — to leave room for the typed filter to narrow afterward. When the corpus holds more matching documents than the fanout, the text half is cut off before the typed filter ever sees the rest, and a record that would have matched everything, ranked outside the fanout, is silently absent — indistinguishable from "nothing in the vault matches". Reported, with Complete: false, whenever the fanout was exhausted; the zero-hit path (NearestTerms, "did you mean") is refused to a truncated query for the same reason — it would suggest vocabulary as though the search had actually seen the whole corpus. The remedy is real: a typed `filter` (unlike `words`) is evaluated by the properties index over the FULL narrowed candidate population (bounded by candidate_cap_exceeded / evaluation_bound_exceeded, not by this fanout), so replacing or narrowing `words` with an equivalent typed condition on a declared property is not answered by this same bound. "text_search_relaxed" — UAT 2026-09-13, D-07 / D-01. The text index answers `words` in two tiers: strict first (every word present somewhere in the file), and only when that finds nothing an OR-ranked, typo- tolerant fallback where a hit may satisfy only SOME of the words, or a near spelling of one. The fallback used to be silent at this door: `words: "Collision zzqqxx"` (one word absent from the whole vault) answered "COMPLETE: yes — 1 of 1 shown", and a single misspelled word returned its edit-distance-1 neighbour as an exact hit. Reported, with Complete: false, whenever the fallback tier answered; where the searcher can count per word the reason carries the breakdown ("Collision: 1, zzqqxx: 0") so the caller sees which word was not found. The rows are still returned — a near match is often the useful answer — but they can no longer be mistaken for files containing every word. "frontmatter_malformed" — UAT 2026-09-13, D-06. The note's frontmatter could not be read (typically an opening `---` fence that never closes), so the note declares NOTHING it appears to declare: no type, no properties. The row is still returned — it is a real note at a real path — but it is named here so a reader never takes it for a healthy ordinary note. The indexer had always detected this and thrown the detection away as a log line. Non-fatal; the reason carries the parser's own message. "near_unresolved" — UAT 2026-09-13, D-58. `near` names a NOTE (a path or a [[wikilink]]) and walks the link graph out from it; it is not a free-text search. A `near` that resolves to no note in the knowledge base is refused by name rather than answered with a confident zero, and the remedy points at `words` for text and at `knowledge_describe` for the note names that exist. "aggregate_refused" — no aggregate is returned over a refused candidate set; it is never partial (FR-066). "index_unavailable" — the index predates record support and cannot hold the properties queried. A silent no-op returning complete:true over zero properties is impossible (FR-020a). "evaluation_bound_exceeded" — FR-064's B1. The narrowed CANDIDATE population exceeded 50,000 before anything was retrieved. It is a DIFFERENT cause from "candidate_cap_exceeded", which is B2 and counts SURVIVORS during evaluation, and the two must stay distinct because they name different remedies: B1 is reduced by narrowing the scope or the kind, and NOT by adding a filter, which does not change the number that fired. B1's count is exact and is quoted; B2's is not, because the count aborts at the cap and never reaches a true total — quoting one would state a number nobody computed. "unsupported_operator" — a SQL construct the filter does not implement (JOIN, BETWEEN, COALESCE, CASE, a subquery, a function call). REFUSED naming the ten supported operators and the parameter that does the job instead (FR-022c) — never parsed, never silently dropped. "unsupported_parameter" — an argument name the request does not declare, refused with the accepted names listed rather than ignored (FR-022c). "empty_like_pattern" — a LIKE pattern of '' or '%', which matches every record; refused naming IS NOT NULL as the operator that means it (FR-022a). "empty_in_list" — IN was given an empty list, which can match nothing (FR-022d). "literal_type_mismatch" — a literal that cannot be read in the property's declared type (FR-022e). Never coerced. "ordering_on_many_property" — an ordering comparison against a list- valued property, which section 8 R-13 leaves undefined; refused naming =, IN and LIKE as the operators that are defined there. "comparison_undefined" — the comparison oracle could not decide this pair: a non-conforming value (R-4), an unresolved relation (R-8), or an operator no rule defines for the declared type. The record is EXCLUDED and NAMED, and it is not re-admitted by negation — counting a corrupt value as "not done" by double negation would be a silent wrong answer. "date_format_ambiguous" — a date whose format cannot be read without guessing, or whose month or day is not zero-padded (FR-021d). It is never guessed. "decimal_scale_exceeded" — more decimal places than a decimal property carries. The value is NOT rounded to fit (FR-013). "stale_record" — this row's source_hash and the text index's disagree, or one side holds none (FR-020c). Reported as a DISAGREEMENT, never as "the properties index is stale": the comparison establishes that the two differ, not which is behind. "orphan_row" — the properties index holds a row for a path where no indexed note exists (D16.5). "stale_cursor" — the cursor was issued against a different index epoch. An ERROR, never a silent restart from page one. "unknown_view" — a saved view name the vault does not define, refused with the views in scope listed. "unknown_record_type" — a record type the schema set does not declare, refused with the declared types listed (FR-024). "view_part_ineligible" — a saved view declares a part whose BINDINGS do not satisfy what that part requires: a `figures` or `chart` part with no number, a `chart` whose `date` names something the record type does not declare as a date, a `tiles` part bound to a property that is not image-capable, a `columns` part bound to something that is not a small enum. The part draws NOTHING, and this is the renderer saying so (view-kinds-design-2026-09-03 D6). The composer (op=create_view) refuses to write such a part; this code exists because a parts-bearing file can reach the renderer by other routes — a hand-edited file, an import, or a binary written before D6 closed op=write_view — and a part that computes nothing because its bindings are absent must never be served as an empty but clean rendering.
              *     THE EIGHT `schema_*` CODES (ADR-083 review H2/F9) report a schema FILE that could not be loaded. They exist because a knowledge base whose schemas fail to load used to answer `{types: [], problems: []}` — byte for byte the SAME answer a healthy vault that declares no record types returns. Those two are not the same fact and must not share a rendering: in the first, every record editor in every view silently declines to appear and nothing on screen says why; the operator's only evidence was a WARN line in a server log they cannot reach from a browser. Seven of them mirror pkg/records' SchemaRejectionCode one-for-one, so no rejection is ever dropped or reported under a code that means something else: "schema_unreadable" — the schema file could not be read from disk. "schema_invalid_yaml" — the file is not parseable YAML (the common case: an indentation slip while adding a property). "schema_unsupported_version" — the file declares a schema_version this build does not implement. "schema_missing_type" — the file declares no `type`, so it describes nothing. "schema_no_properties" — the file declares a type with no properties. "schema_bad_property" — one property declaration is malformed (a bad type name, a bad enum member, a bad `group`). "schema_unknown_key" — the file mentions a key a schema file is not entitled to mention. "schema_load_failed" — the schema DIRECTORY itself could not be enumerated, so this knowledge base contributed no types at all. This is the one with no SchemaRejection behind it: there is no single file to blame, so `paths` is absent and `reason` names the collection.
              *     `paths` names the offending file(s) for the seven file-level codes. File names in `paths` and `reason` are relative to the knowledge base that owns the files. If the schema directory could not be read, `paths` is absent and `reason` names the knowledge base instead.
              * @example type_mismatch
@@ -13248,6 +13248,8 @@ export interface components {
              * @example 3
              */
             readonly effective_max_attempts?: number;
+            /** @description Website logins a person approved for this task's unattended runs (spec browser-agent-parity FR-051). Changed only through `approved_login_references` in the create and update requests, by a signed-in person. All approvals end when the task gets another agent. Absent when there are none. */
+            approved_logins?: components["schemas"]["TaskApprovedLogin"][];
             trigger?: components["schemas"]["TaskTrigger"];
             /**
              * Format: date-time
@@ -13914,7 +13916,7 @@ export interface components {
         };
         /**
          * PromptGuardUpdateResponse
-         * @description Response from PUT /api/v1/security/prompt-guard. Returns save status and the currently active level.
+         * @description Response from PUT /api/v1/security/prompt-guard. Returns save status and the level that is in use as of this save. A later save is not reflected; GET returns the current level.
          */
         PromptGuardUpdateResponse: {
             /**
@@ -13923,19 +13925,19 @@ export interface components {
              */
             saved: boolean;
             /**
-             * @description False when hot-reload succeeded. True when hot-reload failed (warning will be present).
+             * @description As of this save. False when it put the saved level in use. True when it saved the level but could not put it in use (warning will be present).
              * @example false
              */
             requires_restart: boolean;
             /**
-             * @description The prompt guard level now active.
+             * @description The prompt guard level in use as of this save. After a save that could not be put in use this is still the previous level.
              * @example medium
              * @enum {string}
              */
             applied_level: "low" | "medium" | "high";
             /**
-             * @description Present when hot-reload failed — config is saved but restart is required.
-             * @example config saved to disk but hot-reload failed; restart the gateway to apply
+             * @description Present when the level was saved but is not in use yet.
+             * @example the change was saved, but it is not in use yet; save again or restart the gateway to apply it
              */
             warning?: string;
         };
@@ -16767,6 +16769,13 @@ export interface components {
              * @example 3
              */
             priority: number;
+            /**
+             * @description Website logins this task may use when it runs by itself, by reference name (spec browser-agent-parity FR-051). Omitted or empty: none. Only a signed-in person may send this field: with the CLI token or in development-bypass mode the request is refused with 403 `person_session_required`. Each name must be a current login of the task's agent in the task's workspace, otherwise 400. A refused request changes nothing, not even its other fields. The answer carries `approved_logins`.
+             * @example [
+             *       "website_login_3f9a1c2b7d10.v1"
+             *     ]
+             */
+            approved_login_references?: string[];
             trigger?: components["schemas"]["TaskTrigger"];
             /**
              * @description Task IDs this task depends on (depends-on / blocked_by). Each must exist and must not create a cycle (validated at creation).
@@ -16898,6 +16907,13 @@ export interface components {
             blocked_by?: string[];
             /** @description Replacement checklist (replaces the current `todos` atomically). */
             todos?: components["schemas"]["Todo"][];
+            /**
+             * @description Replacement list of website logins this task may use when it runs by itself, by reference name (spec browser-agent-parity FR-051). Omitted: unchanged, unless the task gets another agent, which ends all earlier approvals. A list replaces the whole list; an empty one removes all. When `agent_id` changes in the same request, the names are checked against the new agent. Only a signed-in person may send this field: with the CLI token or in development-bypass mode the request is refused with 403 `person_session_required`. Each name must be a current login of the task's agent in the task's workspace, otherwise 400. A refused request changes nothing, not even its other fields. The answer carries `approved_logins`.
+             * @example [
+             *       "website_login_3f9a1c2b7d10.v1"
+             *     ]
+             */
+            approved_login_references?: string[];
             trigger?: components["schemas"]["TaskTrigger"];
             /**
              * Format: date-time
@@ -16978,6 +16994,38 @@ export interface components {
              * @example 2026-06-20T10:05:00Z
              */
             completed_at?: string;
+        };
+        /**
+         * TaskApprovedLogin
+         * @description One website login a person approved for a task, so that an unattended run of that task may type it (spec browser-agent-parity FR-051). It names exactly one stored version of the login: replacing or deleting that login ends the approval, and it never passes to the new version. Never carries a password.
+         */
+        TaskApprovedLogin: {
+            /**
+             * @description Reference name of the approved version (SecretNameEntry.reference).
+             * @example website_login_3f9a1c2b7d10.v1
+             */
+            reference: string;
+            /**
+             * @description Scheme, host and, if not the usual one, port of the website.
+             * @example https://shop.example
+             */
+            site: string;
+            /**
+             * @description The login's name.
+             * @example Main account
+             */
+            label: string;
+            /**
+             * Format: date-time
+             * @description When the person approved it (RFC 3339 UTC).
+             * @example 2026-12-25T17:00:00Z
+             */
+            approved_at: string;
+            /**
+             * @description False when that login was replaced or deleted since: the approval has ended. Also false while the encrypted store can't be read; the approval holds again once it can. Nothing is typed while it is false. Worked out on read, never stored.
+             * @example true
+             */
+            valid: boolean;
         };
         /**
          * Todo
@@ -21052,10 +21100,10 @@ export interface components {
         };
         /**
          * SecretSubmitRequest
-         * @description Body of POST /api/v1/secret-requests/{id}/submit (spec omnipus-system-agent K5; FR-062, FR-063). Exactly one of `values` or `cancel: true`. The only place secret values ever travel. Semantic rules enforced by the handler with inbound validation on AND off (§7.2): the keys of `values` must equal the request's field keys; each value is 4–16,384 bytes of UTF-8 without NUL; the whole body is at most 65,536 bytes (413). The schema's character limits are deliberately no stricter than those byte rules. Errors never echo a value.
+         * @description Body of POST /api/v1/secret-requests/{id}/submit (spec omnipus-system-agent K5; FR-062, FR-063). Exactly one of `values` or `cancel: true`. The only place secret values ever travel. Semantic rules enforced by the handler with inbound validation on AND off (§7.2): the keys of `values` must equal the request's field keys; each value is 4–16,384 bytes of UTF-8 without NUL, or 1–200 characters without NUL for a field the card marks `plain` (4–200 for kind website_step); the whole body is at most 65,536 bytes (413). The schema's character limits are deliberately no stricter than those byte rules. Errors never echo a value.
          */
         SecretSubmitRequest: {
-            /** @description Field key → typed value. Keys are the card's field keys (`^[a-z][a-z0-9_]{0,31}$`); the handler refuses any other key. */
+            /** @description Field key → typed value. Keys are the card's field keys (`^[a-z][a-z0-9_]{0,31}$`); the handler refuses any other key. Empty only for a card of kind website_step without a field, where it means that the person has confirmed; for any other card 400. */
             values?: {
                 [key: string]: string;
             };
@@ -21072,8 +21120,8 @@ export interface components {
         SecretRequestState: {
             request_id: string;
             /** @enum {string} */
-            state: "pending" | "submitted" | "cancelled" | "stopped" | "interrupted" | "refused";
-            /** @description Reference names the values were stored under. Present only when state is `submitted`. */
+            state: "pending" | "submitted" | "cancelled" | "stopped" | "interrupted" | "refused" | "expired";
+            /** @description Reference names the values were stored under. Present only when state is `submitted`. A card of kind website_step stores nothing, so it has none. */
             reference_names?: string[];
             /** Format: date-time */
             updated_at: string;
@@ -21094,15 +21142,30 @@ export interface components {
              * @description Recorded recipient kind. `unbound` is a stored value with no recipient recorded (stored via Settings or boot configuration); it never carries `owner` or `available_in_channel_turns`, its version is 1, and where it is used is stated only by `consumers`. Not the retired unbound-channel routing mode.
              * @enum {string}
              */
-            kind: "provider_key" | "mcp_env" | "channel_credential" | "mailbox_password" | "agent_private" | "program" | "unbound";
+            kind: "provider_key" | "mcp_env" | "channel_credential" | "mailbox_password" | "agent_private" | "program" | "website_login" | "unbound";
             /** Format: int64 */
             version: number;
             recipient: components["schemas"]["SecretRecipientDisplay"];
-            /** @description The owning (workspace, agent) pair — agent_private kind only. */
+            /** @description The owning (workspace, agent) pair — agent_private and website_login kinds only. */
             owner?: components["schemas"]["AgentAddress"];
+            /**
+             * @description website_login kind only: scheme, host and, if not the usual one, port of the website. Set in every state, also for a replaced (superseded) login.
+             * @example https://shop.example
+             */
+            site?: string;
+            /**
+             * @description website_login kind only: the login's name. Set in every state, also for a replaced (superseded) login.
+             * @example Main account
+             */
+            label?: string;
+            /** @description website_login kind only: the user name of the login, shown so a person or an agent can tell two logins apart. Not a secret. The password is never returned (spec browser-agent-parity FR-024). */
+            username?: string;
             /** @description What uses this version (display labels). Never null. */
             consumers: string[];
-            /** @enum {string} */
+            /**
+             * @description For website_login, `selected` is the login that is typed now and `superseded` is one that a newer login replaced.
+             * @enum {string}
+             */
             state: "stored" | "selected" | "superseded";
             /** @description agent_private kind only (FR-241): whether the variable is injected into turns triggered by a channel person. Default false. */
             available_in_channel_turns?: boolean;
@@ -21847,14 +21910,14 @@ export interface components {
         };
         /**
          * SecretRecipientDisplay
-         * @description Server-composed, value-free description of where a secret will be used (spec omnipus-system-agent K2; FR-065). Built by the server from the recorded recipient descriptor; a client never supplies it. `lines` are the display lines for the kind: endpoint (provider_key); transport + command or URL (mcp_env); channel instance + field (channel_credential); hosts + username + mailbox id (mailbox_password); workspace + agent + variable (agent_private); for unbound (a stored value with no recipient recorded) exactly the single fixed line "Stored in Settings; no recipient recorded". Mirrored inline in contracts/asyncapi.yaml (components.schemas.SecretRecipientDisplay) — keep both copies in sync by hand.
+         * @description Server-composed, value-free description of where a secret will be used (spec omnipus-system-agent K2; FR-065). Built by the server from the recorded recipient descriptor; a client never supplies it. `lines` are the display lines for the kind: endpoint (provider_key); transport + command or URL (mcp_env); channel instance + field (channel_credential); hosts + username + mailbox id (mailbox_password); workspace + agent + variable (agent_private); for unbound (a stored value with no recipient recorded) exactly the single fixed line "Stored in Settings; no recipient recorded". website_login lines are exactly three, in this order: "Site: <scheme, host and port>", "Agent: <agent name>, workspace <workspace name>", "Name: <label>" (spec browser-agent-parity FR-024). website_step is the second step of a sign-in: exactly two lines, the "Site:" line and the "Agent:" line of a website_login (FR-052). Mirrored inline in contracts/asyncapi.yaml (components.schemas.SecretRecipientDisplay) — keep both copies in sync by hand.
          */
         SecretRecipientDisplay: {
             /**
              * @description Recipient kind.
              * @enum {string}
              */
-            kind: "provider_key" | "mcp_env" | "channel_credential" | "mailbox_password" | "agent_private" | "program" | "unbound";
+            kind: "provider_key" | "mcp_env" | "channel_credential" | "mailbox_password" | "agent_private" | "program" | "website_login" | "website_step" | "unbound";
             /** @description Display lines, in order. Never null, never empty. */
             lines: string[];
             /** @description Id of the program the card stores a token for. Present when `kind` is `program`, absent otherwise (spec cli-credentials FR-051). */
@@ -28653,6 +28716,15 @@ export interface operations {
             };
             400: components["responses"]["400BadRequest"];
             401: components["responses"]["401Unauthorized"];
+            /** @description The body carries `approved_login_references` and the caller is not a signed-in person (CLI token, or development-bypass mode). The ErrorResponse `code` is "person_session_required". Nothing was changed. A body without that field is never refused for this reason (spec browser-agent-parity FR-051). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
         };
     };
     listTaskOccurrences: {
@@ -28771,6 +28843,15 @@ export interface operations {
             };
             400: components["responses"]["400BadRequest"];
             401: components["responses"]["401Unauthorized"];
+            /** @description The body carries `approved_login_references` and the caller is not a signed-in person (CLI token, or development-bypass mode). The ErrorResponse `code` is "person_session_required". Nothing was changed. A body without that field is never refused for this reason (spec browser-agent-parity FR-051). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             404: components["responses"]["404NotFound"];
             409: components["responses"]["409Conflict"];
         };
@@ -32882,7 +32963,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Stored (or cancelled). Returns the resulting state. */
+            /** @description Stored, put into the page (website_step), or cancelled. Returns the resulting state. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -33624,6 +33705,7 @@ export type WorkspaceInstructionsRequest = components["schemas"]["WorkspaceInstr
 export type WorkspaceInstructionsResponse = components["schemas"]["WorkspaceInstructionsResponse"];
 export type TaskCreateRequest = components["schemas"]["TaskCreateRequest"];
 export type TaskUpdateRequest = components["schemas"]["TaskUpdateRequest"];
+export type TaskApprovedLogin = components["schemas"]["TaskApprovedLogin"];
 export type Todo = components["schemas"]["Todo"];
 export type TaskTrigger = components["schemas"]["TaskTrigger"];
 export type TaskOccurrenceSet = components["schemas"]["TaskOccurrenceSet"];

@@ -9,11 +9,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"testing"
 	"time"
 
-	cdpruntime "github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -57,7 +55,12 @@ var macOSChromeAppPaths = []string{
 	"/Applications/Chromium.app/Contents/MacOS/Chromium",
 }
 
-func skipIfNoBrowser(t *testing.T) {
+// skipBrowserInCI skips in CI unless OMNIPUS_BROWSER_E2E is set: real-Chrome
+// tests run in the browser-e2e job, which sets it and fails on this skip. Test
+// helpers that open a browser call this first and then requireBrowserOrFail,
+// so a missing Chrome still fails outside CI. scripts/check-browser-tests-gated.sh
+// checks that no test reaches a browser without a check like this one.
+func skipBrowserInCI(t *testing.T) {
 	t.Helper()
 	// CI environments often have Chrome installed but the sandbox fails in
 	// containers (Zygote initialization crash). Skip in CI unless the operator
@@ -69,6 +72,11 @@ func skipIfNoBrowser(t *testing.T) {
 	if os.Getenv("CI") != "" && os.Getenv("OMNIPUS_BROWSER_E2E") == "" {
 		t.Skip("skipping browser E2E test in CI — set OMNIPUS_BROWSER_E2E=1 to enable")
 	}
+}
+
+func skipIfNoBrowser(t *testing.T) {
+	t.Helper()
+	skipBrowserInCI(t)
 	// LookPath finds candidate executables, but Ubuntu ships a snap stub at
 	// /usr/bin/chromium-browser that exits 1 on launch (it only prints a
 	// "please install via snap" message). Probe each candidate with --version
@@ -146,15 +154,32 @@ func skipIfNoBrowser(t *testing.T) {
 //     os.TempDir()/omnipus-shared-test-chromium), so a run that has already
 //     paid for a managed Chrome download reuses it and costs nothing extra.
 //
-// Note for scripts/check-browser-tests-gated.sh: that guard requires every
-// test calling newCoordinatorTestConfig / resolveTestBinary /
-// resolveTestBinaryHeadlessShell to also call skipIfNoBrowser. Gate tests
-// using this helper must call NONE of those three (build the BrowserConfig
-// literal inline instead) — not to evade the guard, but because a gate must
-// not be gated by a skip. The guard's purpose (no undeclared ~100 MB
-// download from an ordinary test) is preserved here: this helper prefers an
-// already-installed browser and only downloads as its last resort, in a
-// test whose whole job is to launch real Chrome.
+// scripts/check-browser-tests-gated.sh requires a check before this helper:
+// skipBrowserInCI, or the test's own switch. That keeps real-Chrome tests, and
+// the ~100 MB download, in the one CI job that provides a browser. That job
+// fails on such a skip, so a gate cannot go green there without running.
+
+// chromeProbeTimeout bounds every --version probe. On a loaded machine a
+// Chrome binary can take minutes to answer, and an unbounded probe holds up
+// the whole run. A probe that does not answer within the limit fails the test
+// naming the path — never a skip.
+const chromeProbeTimeout = 30 * time.Second
+
+// probeChromeVersion runs `path --version` under chromeProbeTimeout. It
+// reports whether the binary answered successfully before the limit; hitting
+// the limit is itself a failure, naming the path.
+func probeChromeVersion(t *testing.T, path string) bool {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), chromeProbeTimeout)
+	defer cancel()
+	err := exec.CommandContext(ctx, path, "--version").Run()
+	if ctx.Err() == context.DeadlineExceeded {
+		t.Fatalf("requireBrowserOrFail: %q did not answer --version within %s — refusing to "+
+			"hold the run for an unresponsive browser", path, chromeProbeTimeout)
+	}
+	return err == nil
+}
+
 func requireBrowserOrFail(t *testing.T) string {
 	t.Helper()
 
@@ -165,7 +190,14 @@ func requireBrowserOrFail(t *testing.T) string {
 		if path == "" || !filepath.IsAbs(path) {
 			t.Fatal("requireBrowserOrFail: OMNIPUS_BROWSER_TEST_CHROME must be a non-empty absolute path; refusing browser fallback")
 		}
-		if output, err := exec.Command(path, "--version").CombinedOutput(); err != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), chromeProbeTimeout)
+		output, err := exec.CommandContext(ctx, path, "--version").CombinedOutput()
+		cancel()
+		if ctx.Err() == context.DeadlineExceeded {
+			t.Fatalf("requireBrowserOrFail: declared Chrome at %q did not answer --version within %s — "+
+				"refusing to hold the run for an unresponsive browser", path, chromeProbeTimeout)
+		}
+		if err != nil {
 			t.Fatalf("requireBrowserOrFail: declared Chrome --version failed at %q: %v\n%s\nRefusing browser fallback.", path, err, output)
 		}
 		return path
@@ -178,7 +210,7 @@ func requireBrowserOrFail(t *testing.T) string {
 		if err != nil {
 			continue
 		}
-		if exec.Command(path, "--version").Run() == nil {
+		if probeChromeVersion(t, path) {
 			return path
 		}
 	}
@@ -186,7 +218,7 @@ func requireBrowserOrFail(t *testing.T) string {
 	// Source 2: macOS .app bundles, which LookPath never finds.
 	if runtime.GOOS == "darwin" {
 		for _, path := range macOSChromeAppPaths {
-			if exec.Command(path, "--version").Run() == nil {
+			if probeChromeVersion(t, path) {
 				return path
 			}
 		}
@@ -284,10 +316,10 @@ func TestBrowserTools_E2E_DirectChromedp(t *testing.T) {
 
 	// 1. Navigate
 	var title string
-	err = chromedp.Run(
+	err = runTab(
 		tabCtx,
-		chromedp.Navigate(srv.URL),
-		chromedp.Title(&title),
+		tabStep(chromedp.Navigate(srv.URL)),
+		tabRead(chromedp.Title(), &title),
 	)
 	require.NoError(t, err, "navigate must succeed")
 	assert.Equal(t, "Omnipus E2E Test Page", title)
@@ -295,62 +327,62 @@ func TestBrowserTools_E2E_DirectChromedp(t *testing.T) {
 
 	// 2. Get text from heading
 	var headingText string
-	err = chromedp.Run(
+	err = runTab(
 		tabCtx,
-		chromedp.Text("#heading", &headingText, chromedp.ByQuery),
+		tabRead(chromedp.Text(chromedp.CSS("#heading")), &headingText),
 	)
 	require.NoError(t, err, "get_text heading must succeed")
 	assert.Equal(t, "Hello from Omnipus", headingText)
 	t.Log("2. get_text(heading): OK")
 
 	// 3. Click toggle button
-	err = chromedp.Run(
+	err = runTab(
 		tabCtx,
-		chromedp.Click("#toggle", chromedp.ByQuery),
+		tabStep(chromedp.Click(chromedp.CSS("#toggle"))),
 	)
 	require.NoError(t, err, "click toggle must succeed")
 	t.Log("3. click(toggle): OK")
 
 	// 4. Wait for revealed element
-	err = chromedp.Run(
+	err = runTab(
 		tabCtx,
-		chromedp.WaitVisible("#result", chromedp.ByQuery),
+		tabStep(chromedp.WaitVisible(chromedp.CSS("#result"))),
 	)
 	require.NoError(t, err, "wait for #result must succeed")
 	t.Log("4. wait(result): OK")
 
 	// 5. Read revealed content
 	var resultText string
-	err = chromedp.Run(
+	err = runTab(
 		tabCtx,
-		chromedp.Text("#result", &resultText, chromedp.ByQuery),
+		tabRead(chromedp.Text(chromedp.CSS("#result")), &resultText),
 	)
 	require.NoError(t, err, "get_text result must succeed")
 	assert.Equal(t, "Toggle worked!", resultText)
 	t.Log("5. get_text(result): OK")
 
 	// 6. Type into form input
-	err = chromedp.Run(
+	err = runTab(
 		tabCtx,
-		chromedp.SendKeys("#name", "Omnipus", chromedp.ByQuery),
+		tabStep(chromedp.SendKeys(chromedp.CSS("#name"), "Omnipus")),
 	)
 	require.NoError(t, err, "type into #name must succeed")
 	t.Log("6. type(name): OK")
 
 	// 7. Submit form
-	err = chromedp.Run(
+	err = runTab(
 		tabCtx,
-		chromedp.Click("#submit", chromedp.ByQuery),
-		chromedp.WaitReady("body", chromedp.ByQuery),
+		tabStep(chromedp.Click(chromedp.CSS("#submit"))),
+		tabStep(chromedp.WaitReady(chromedp.CSS("body"))),
 	)
 	require.NoError(t, err, "click submit must succeed")
 	t.Log("7. click(submit): OK")
 
 	// 8. Read greeting after form submission
 	var greeting string
-	err = chromedp.Run(
+	err = runTab(
 		tabCtx,
-		chromedp.Text("#greeting", &greeting, chromedp.ByQuery),
+		tabRead(chromedp.Text(chromedp.CSS("#greeting")), &greeting),
 	)
 	require.NoError(t, err, "get_text greeting must succeed")
 	assert.Equal(t, "Hello, Omnipus", greeting)
@@ -358,9 +390,9 @@ func TestBrowserTools_E2E_DirectChromedp(t *testing.T) {
 
 	// 9. Screenshot
 	var screenshotBuf []byte
-	err = chromedp.Run(
+	err = runTab(
 		tabCtx,
-		chromedp.FullScreenshot(&screenshotBuf, 90),
+		tabRead(chromedp.FullScreenshot(90), &screenshotBuf),
 	)
 	require.NoError(t, err, "screenshot must succeed")
 	assert.Greater(t, len(screenshotBuf), 100, "screenshot must produce non-trivial PNG data")
@@ -368,9 +400,9 @@ func TestBrowserTools_E2E_DirectChromedp(t *testing.T) {
 
 	// 10. Evaluate JS
 	var evalTitle string
-	err = chromedp.Run(
+	err = runTab(
 		tabCtx,
-		chromedp.Evaluate("document.title", &evalTitle),
+		evaluateScript("document.title", &evalTitle),
 	)
 	require.NoError(t, err, "evaluate must succeed")
 	assert.Equal(t, "Submitted", evalTitle)
@@ -463,11 +495,11 @@ func TestSSRFBlocksPrivateNavigation(t *testing.T) {
 	})
 	require.NotNil(t, result)
 	assert.True(t, result.IsError, "navigating to a private IP must be blocked by SSRF checker")
-	msg := result.ForLLM
-	ssrfBlocked := strings.Contains(msg, "SSRF") ||
-		strings.Contains(msg, "blocked") ||
-		strings.Contains(msg, "private")
-	assert.True(t, ssrfBlocked, "error should mention SSRF/blocked/private, got: %s", msg)
+	// M-50, the spec's exact text (browser-agent-parity-spec §Messages):
+	// a refused address is reported as refused, in these words only.
+	assert.Contains(t, result.ForLLM,
+		"the address 192.168.1.1 is refused by the address protection.",
+		"the refusal must be M-50's exact text; got: %s", result.ForLLM)
 }
 
 // ---------------------------------------------------------------------------
@@ -709,7 +741,7 @@ func TestSpike_CaptureAgainstSecondChrome(t *testing.T) {
 	defer cancelNav1()
 	require.NoError(
 		t,
-		chromedp.Run(nav1Ctx, chromedp.Navigate(oneURL), chromedp.WaitReady("#heading", chromedp.ByQuery)),
+		runTab(nav1Ctx, tabStep(chromedp.Navigate(oneURL)), tabStep(chromedp.WaitReady(chromedp.CSS("#heading")))),
 		"navigate the FIRST Chrome's tab",
 	)
 
@@ -721,7 +753,7 @@ func TestSpike_CaptureAgainstSecondChrome(t *testing.T) {
 	defer cancelNav2()
 	require.NoError(
 		t,
-		chromedp.Run(nav2Ctx, chromedp.Navigate(twoURL), chromedp.WaitReady("#heading", chromedp.ByQuery)),
+		runTab(nav2Ctx, tabStep(chromedp.Navigate(twoURL)), tabStep(chromedp.WaitReady(chromedp.CSS("#heading")))),
 		"navigate the SECOND Chrome's tab",
 	)
 
@@ -732,7 +764,7 @@ func TestSpike_CaptureAgainstSecondChrome(t *testing.T) {
 	loadEncCtx, cancelLoadEnc := context.WithTimeout(encCtx, 60*time.Second)
 	defer cancelLoadEnc()
 	require.NoError(
-		t, chromedp.Run(loadEncCtx, chromedp.Navigate(encURL)),
+		t, runTab(loadEncCtx, tabStep(chromedp.Navigate(encURL))),
 		"open the capture extension's own page in the SECOND Chrome (%s)", encURL,
 	)
 
@@ -769,9 +801,7 @@ func TestSpike_CaptureAgainstSecondChrome(t *testing.T) {
 	defer cancelEval()
 	require.NoError(
 		t,
-		chromedp.Run(evalCtx, chromedp.Evaluate(probe, &res, func(p *cdpruntime.EvaluateParams) *cdpruntime.EvaluateParams {
-			return p.WithAwaitPromise(true)
-		})),
+		runTab(evalCtx, evaluateScript(probe, &res, chromedp.EvalAwaitPromise)),
 		"the in-page tabCapture probe must complete (a transport/eval failure is not an answer to the gate's question)",
 	)
 	t.Logf("G-2 spike: probe result %+v", res)
