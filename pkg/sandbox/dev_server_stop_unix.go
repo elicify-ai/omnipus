@@ -40,6 +40,10 @@ func stopDevServerProcess(pid int) {
 		slog.Debug("dev_servers: stop target already exited", "pid", pid)
 		return
 	}
+	if devServerOnlyEnded(target) {
+		slog.Debug("dev_servers: stop target already exited", "pid", pid)
+		return
+	}
 	if err := syscall.Kill(target, syscall.SIGTERM); err != nil {
 		if errors.Is(err, syscall.ESRCH) {
 			slog.Debug("dev_servers: stop target already exited", "pid", pid)
@@ -56,15 +60,16 @@ func stopDevServerProcess(pid int) {
 		return
 	}
 	if !devServerGone(target, devServerKillWait) {
-		// Ended processes nobody has collected yet still count as members.
-		slog.Debug("dev_servers: process group still listed after SIGKILL", "pid", pid)
+		slog.Warn("dev_servers: process group still listed after SIGKILL", "pid", pid)
 	}
 }
 
-// devServerGone waits until nothing answers for target any more, at most wait.
+// devServerGone waits until nothing of target runs any more, at most wait.
+// Processes that have ended and that nobody has collected yet don't count as
+// running where that can be seen (devServerOnlyEnded).
 func devServerGone(target int, wait time.Duration) bool {
 	for end := time.Now().Add(wait); ; time.Sleep(50 * time.Millisecond) {
-		if errors.Is(syscall.Kill(target, 0), syscall.ESRCH) {
+		if errors.Is(syscall.Kill(target, 0), syscall.ESRCH) || devServerOnlyEnded(target) {
 			return true
 		}
 		if !time.Now().Before(end) {
