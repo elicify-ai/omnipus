@@ -3,6 +3,7 @@
 package sandbox
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -34,10 +35,22 @@ func spawnPreviewWithLog(parts []string, workspaceDir, logRoot string, env []str
 	}
 	args = append(args, reflect.ValueOf(env), reflect.ValueOf(port), reflect.ValueOf(limits))
 	out := fn.Call(args)
-	cmd, _ := out[0].Interface().(*exec.Cmd)
-	log, _ := out[1].Interface().(*BackgroundLog)
-	err, _ := out[2].Interface().(error)
-	return cmd, log, err
+	cmd, ok := out[0].Interface().(*exec.Cmd)
+	if !ok {
+		return nil, nil, fmt.Errorf("background spawn returned an unexpected command type %s", out[0].Type())
+	}
+	log, ok := out[1].Interface().(*BackgroundLog)
+	if !ok {
+		return nil, nil, fmt.Errorf("background spawn returned an unexpected log type %s", out[1].Type())
+	}
+	if value := out[2].Interface(); value != nil {
+		err, ok := value.(error)
+		if !ok {
+			return nil, nil, fmt.Errorf("background spawn returned an unexpected error type %T", value)
+		}
+		return cmd, log, err
+	}
+	return cmd, log, nil
 }
 
 func startPreviewSpawnWithTimeout(t *testing.T, parts []string, workspaceDir, logRoot string, bound time.Duration) previewSpawnResult {
@@ -71,10 +84,16 @@ func finishPreviewSpawn(t *testing.T, cmd *exec.Cmd, bound time.Duration) {
 	case err := <-done:
 		require.NoError(t, err, "the preview program must end successfully")
 	case <-timer.C:
-		_ = cmd.Process.Kill()
+		if err := cmd.Process.Kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
+			t.Errorf("stop preview fixture after deadline: %v", err)
+		}
 		select {
-		case <-done:
+		case err := <-done:
+			if err != nil {
+				t.Logf("preview fixture exit after deadline: %v", err)
+			}
 		case <-time.After(time.Second):
+			t.Error("preview fixture was not collected after the stop")
 		}
 		t.Fatal("the preview program did not end within the bound")
 	}

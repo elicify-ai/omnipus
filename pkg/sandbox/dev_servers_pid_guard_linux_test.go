@@ -35,12 +35,13 @@ func TestPreviewRegistry_PIDOneNeverSignals(t *testing.T) {
 			pid = os.Getpid()
 		}
 		require.NoError(t, installPreviewSignalInterlock(pid))
-		fmt.Fprintln(os.Stdout, ready)
+		_, err := fmt.Fprintln(os.Stdout, ready)
+		require.NoError(t, err, "announce that the interlock is installed")
 		if mode == "control" {
 			// Prove the interlock detects an attempted syscall using our own PID.
 			// Signal zero would have no effect even if the interlock were broken.
-			_ = unix.Kill(pid, 0)
-			t.Fatal("the interlock allowed its own control syscall")
+			err := unix.Kill(pid, 0)
+			t.Fatalf("the interlock allowed its own control syscall to return: %v", err)
 		}
 		require.Equal(t, "registry", mode)
 		r := NewDevServerRegistry()
@@ -65,7 +66,9 @@ func TestPreviewRegistry_PIDOneNeverSignals(t *testing.T) {
 	require.Contains(t, string(out), ready, "control interlock did not initialize: %v", err)
 	var killed *exec.ExitError
 	require.ErrorAs(t, err, &killed)
-	require.Equal(t, syscall.SIGSYS, killed.ProcessState.Sys().(syscall.WaitStatus).Signal(), "the attempted syscall must be trapped before delivery")
+	status, ok := killed.ProcessState.Sys().(syscall.WaitStatus)
+	require.True(t, ok, "the interlock control must report a process wait status")
+	require.Equal(t, syscall.SIGSYS, status.Signal(), "the attempted syscall must be trapped before delivery")
 
 	// Process numbers 1, 0 and a negative number are not signalled.
 	for _, tc := range []struct {
@@ -92,12 +95,14 @@ func installPreviewSignalInterlock(pid int) error {
 		syscallNumber = 0
 		firstArgLow   = 16 // low word of seccomp_data.args[0] on amd64 and arm64
 	)
-	filter := []unix.SockFilter{
-		{Code: unix.BPF_LD | unix.BPF_W | unix.BPF_ABS, K: syscallNumber},
-		{Code: unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K, K: unix.SYS_PIDFD_SEND_SIGNAL, Jf: 1},
-		{Code: unix.BPF_RET | unix.BPF_K, K: unix.SECCOMP_RET_KILL_PROCESS},
-	}
-	for _, nr := range []uint32{unix.SYS_KILL, unix.SYS_TKILL, unix.SYS_TGKILL, unix.SYS_RT_SIGQUEUEINFO, unix.SYS_RT_TGSIGQUEUEINFO} {
+	signalSyscalls := [...]uint32{unix.SYS_KILL, unix.SYS_TKILL, unix.SYS_TGKILL, unix.SYS_RT_SIGQUEUEINFO, unix.SYS_RT_TGSIGQUEUEINFO}
+	filter := make([]unix.SockFilter, 0, 3+6*len(signalSyscalls)+1)
+	filter = append(filter,
+		unix.SockFilter{Code: unix.BPF_LD | unix.BPF_W | unix.BPF_ABS, K: syscallNumber},
+		unix.SockFilter{Code: unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K, K: unix.SYS_PIDFD_SEND_SIGNAL, Jf: 1},
+		unix.SockFilter{Code: unix.BPF_RET | unix.BPF_K, K: unix.SECCOMP_RET_KILL_PROCESS},
+	)
+	for _, nr := range signalSyscalls {
 		filter = append(filter,
 			unix.SockFilter{Code: unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K, K: nr, Jf: 5},
 			unix.SockFilter{Code: unix.BPF_LD | unix.BPF_W | unix.BPF_ABS, K: firstArgLow},

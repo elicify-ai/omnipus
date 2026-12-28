@@ -118,7 +118,7 @@ func startPreviewReservationCall(t *testing.T, work, agentHome string, reg *sand
 	fixture := previewprocess.New(t, dir)
 	fixture.TrackLauncher(p.done)
 	cmd := fixture.Command(mode, "PORT", "", output)
-	var quoted []string
+	quoted := make([]string, 0, len(cmd.Args))
 	for _, arg := range cmd.Args {
 		quoted = append(quoted, "'"+strings.ReplaceAll(arg, "'", "'\"'\"'")+"'")
 	}

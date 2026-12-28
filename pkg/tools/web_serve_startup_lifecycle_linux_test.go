@@ -46,7 +46,7 @@ func startPreviewStartupCall(t *testing.T, work, agentHome, invocation, mode, ga
 	p.fixture = previewprocess.New(t, filepath.Join(work, invocation))
 	p.fixture.TrackLauncher(p.done)
 	cmd := p.fixture.Command(mode, "PORT", gate, output)
-	var quoted []string
+	quoted := make([]string, 0, len(cmd.Args))
 	for _, arg := range cmd.Args {
 		quoted = append(quoted, "'"+strings.ReplaceAll(arg, "'", "'\"'\"'")+"'")
 	}
@@ -118,7 +118,9 @@ func (p *previewStartupCall) assertServed(t *testing.T, bound time.Duration) {
 	t.Helper()
 	result := p.await(t, bound)
 	require.False(t, result.IsError, "serve_web reported failure: %s", result.ForLLM)
-	var published struct{ Port int32 }
+	var published struct {
+		Port int32 `json:"port"`
+	}
 	require.NoError(t, json.Unmarshal([]byte(result.ForLLM), &published), "decode the published preview")
 	require.Equal(t, p.port, published.Port, "result must name the fixture's port")
 	body, err := previewprocess.HTTPBody(p.port)

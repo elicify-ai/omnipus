@@ -5,6 +5,7 @@ package sandbox
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -138,8 +139,9 @@ func TestPreviewRegistry_CloseStopsThreeStubbornGroupsTogether(t *testing.T) {
 			r.Close()
 		}
 	})
-	var groups []previewLifecycleGroup
-	for _, agentID := range []string{"first", "second", "third"} {
+	agentIDs := [...]string{"first", "second", "third"}
+	groups := make([]previewLifecycleGroup, 0, len(agentIDs))
+	for _, agentID := range agentIDs {
 		groups = append(groups, startPreviewLifecycleGroup(t, r, agentID, true))
 	}
 	start := time.Now()
@@ -194,9 +196,12 @@ func TestPreviewRegistry_UnreapedMemberDoesNotUseStopGrace(t *testing.T) {
 	pid := zombie.Process.Pid
 	t.Cleanup(func() {
 		// If setup failed before the process reached Z, still stop only our PID.
-		_ = zombie.Process.Kill()
+		if err := zombie.Process.Kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
+			t.Errorf("stop fixture PID %d: %v", pid, err)
+		}
 		if err := zombie.Wait(); err != nil {
-			if _, wasSignalled := err.(*exec.ExitError); !wasSignalled {
+			var exitErr *exec.ExitError
+			if !errors.As(err, &exitErr) {
 				t.Errorf("collect fixture PID %d: %v", pid, err)
 			}
 		}

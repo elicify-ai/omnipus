@@ -23,10 +23,22 @@ func reserveStartCompat(reg *DevServerRegistry, agentID string, port int32) (str
 	out := m.Call([]reflect.Value{
 		reflect.ValueOf(agentID), reflect.ValueOf(port), reflect.ValueOf(port), reflect.ValueOf(port), reflect.ValueOf(1),
 	})
-	token, _ := out[0].Interface().(string)
-	assigned, _ := out[1].Interface().(int32)
-	err, _ := out[2].Interface().(error)
-	return token, assigned, err
+	token, ok := out[0].Interface().(string)
+	if !ok {
+		return "", 0, fmt.Errorf("ReserveStart returned an unexpected token type %s", out[0].Type())
+	}
+	assigned, ok := out[1].Interface().(int32)
+	if !ok {
+		return "", 0, fmt.Errorf("ReserveStart returned an unexpected port type %s", out[1].Type())
+	}
+	if value := out[2].Interface(); value != nil {
+		err, ok := value.(error)
+		if !ok {
+			return "", 0, fmt.Errorf("ReserveStart returned an unexpected error type %T", value)
+		}
+		return token, assigned, err
+	}
+	return token, assigned, nil
 }
 
 func stopUntrackedCompat(reg *DevServerRegistry, token string, pid int) error {

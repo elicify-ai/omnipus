@@ -23,12 +23,12 @@ func TestPreviewDiagnosticReader_KeepsOriginalFileAndCurrentBytes(t *testing.T) 
 	require.NoError(t, os.WriteFile(other, []byte(marker), 0o600))
 	file, err := os.OpenFile(path, os.O_APPEND|os.O_RDWR, 0)
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = file.Close() })
+	reader := &BackgroundLog{f: file}
+	t.Cleanup(reader.Close)
 	info, err := file.Stat()
 	require.NoError(t, err)
-	reader := &BackgroundLog{f: file, from: info.Size()}
+	reader.from = info.Size()
 	require.NotNil(t, reader, "the ordinary diagnostic file handle must be readable")
-	t.Cleanup(reader.Close)
 
 	require.NoError(t, os.Rename(path, filepath.Join(dir, "original.txt")))
 	require.NoError(t, os.Symlink(other, path))
