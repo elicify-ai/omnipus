@@ -151,6 +151,19 @@ identity:
 properties:
   name: { type: text, required: true }
 `,
+		// A record type with a declared text field and a declared list field,
+		// for the guard that nested groups of declared fields stay invalid.
+		"htext.yaml": `
+schema_version: 1
+type: htext
+label: Harbour Text
+identity:
+  prefix: HX
+properties:
+  name:    { type: text, required: true }
+  summary: { type: text }
+  labels:  { type: text, many: true }
+`,
 		// The timing corpus' record type.
 		"tdoc.yaml": `
 schema_version: 1
