@@ -50,12 +50,14 @@ function partMarker(root: ParentNode, position: string, held?: HTMLElement): HTM
 /** Less of a text block than this in view is not a line somebody reads. */
 const READABLE_LINE = 16
 /**
- * The text blocks of a live reply that can hold the reader's place. Saved rows
- * have source part markers instead. A tool's own box is never a place: it is
- * what changes size, or goes away, while the text below it is read.
+ * The text blocks of a live reply that can hold the reader's place. A tool's own
+ * box is never a place: it is what changes size, or goes away, while the text
+ * below it is read. The plain list draws a live reply as a saved row, whose
+ * source part marker can start above such a tool, so its text counts as well.
+ * Finished rows have only the part markers.
  */
 function liveTextBlocks(row: HTMLElement): HTMLElement[] {
-  return [...row.querySelectorAll<HTMLElement>('[data-live-text] > * > *')]
+  return [...row.querySelectorAll<HTMLElement>('[data-live-text] > * > *, [data-live-parts] > :not([data-history-tool-row])')]
 }
 /** Move a held place by a scroll that is already applied. */
 function moveHeld(held: Anchor, by: number): void {
@@ -231,7 +233,7 @@ function captureAnchor(scroller: HTMLElement, rows: HTMLElement[], offset: (elem
   // Inside a row that combines several sources, the reader's point is the
   // topmost visible source part, not the row's own (first) position.
   const part = kept ?? partMarkers(first).find(item => within(item, scroller.clientHeight))
-  const blocks = part ? [] : liveTextBlocks(first)
+  const blocks = liveTextBlocks(first)
   const from = keptLine ? blocks.indexOf(keptLine) : blocks.findIndex(block => within(block, scroller.clientHeight) && rect(block).bottom - top >= READABLE_LINE)
   const lines = from < 0 ? [] : blocks.slice(from).filter(block => within(block, scroller.clientHeight)).map(element => ({ element, offset: offset(element) }))
   refs.anchor.current = { position: first.dataset.historyAnchor!, offset: offset(first), ...(part ? { part: { position: part.dataset.historyPart!, offset: offset(part), element: part } } : {}),
