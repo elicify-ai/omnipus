@@ -2,6 +2,7 @@ import { afterEach, expect, it } from 'vitest'
 import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ErrorFrame, ReplayErrorFrame } from '@/lib/api/generated/asyncapi-types'
+import { llmErrorUserMessages } from '@/lib/api/generated/llm-error-messages'
 import { getMessages, useChatStore } from '@/store/chat'
 import { useConnectionStore } from '@/store/connection'
 import { MAIN_ID } from '../../../tests/l1-room-ui/harness'
@@ -9,9 +10,9 @@ import { entry, page, pos, replay, snapshot, STAMP } from '../../../tests/chat-h
 import { openHistory, sendFrames, sentMessages, stopHistory } from '../../../tests/chat-history-paging/application'
 
 const input = 'Keep this message when the local provider cannot answer.'
-const general = 'This turn didn’t finish, and we can’t tell why. Retry — if it keeps happening, open Verbose chat for details, or try a different model.'
-const unreachable = 'We couldn’t reach the model provider. Check your internet connection and retry.'
-const contextLength = 'This endpoint did not report a context length for this model. Set it under Settings → Limits → Model overrides → Context length.'
+const general = llmErrorUserMessages.provider_error
+const unreachable = llmErrorUserMessages.network
+const contextLength = llmErrorUserMessages.context_window_unknown
 let app: Awaited<ReturnType<typeof openHistory>> | undefined
 
 afterEach(async () => { await stopHistory(app); app = undefined })
@@ -20,10 +21,14 @@ it.each([
   { code: 'provider_error', sentence: general, retryable: false },
   { code: 'network', sentence: unreachable, retryable: true },
 ] as const)('shows $code once and retains the submitted text in the composer', async ({ code, sentence, retryable }) => {
-  app = await openHistory(page([], { sessionId: MAIN_ID }))
+  app = await openHistory(page([], { sessionId: MAIN_ID }), { sendOrigin: true })
+  expect(useConnectionStore.getState().connection?.sendCapability, 'the gateway supports sending from this chat').toBe('supported')
   const user = userEvent.setup()
   const composer = screen.getByRole('combobox', { name: 'Message input' })
+  await waitFor(() => expect(composer, 'the composer is ready after opening history').toBeEnabled())
   await user.type(composer, input)
+  expect(composer).toHaveValue(input)
+  expect(composer, 'plain text leaves suggestions closed').toHaveAttribute('aria-expanded', 'false')
   await user.keyboard('{Enter}')
   const sends = sentMessages(app.socket)
   expect(sends.map(frame => frame.content), 'the real composer submitted the exact text once').toEqual([input])

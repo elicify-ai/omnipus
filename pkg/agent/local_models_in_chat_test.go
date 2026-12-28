@@ -9,6 +9,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/modelresolve"
@@ -20,11 +21,19 @@ import (
 const (
 	localChatA = "local-fixture-model-a"
 	localChatB = "local-fixture-model-b"
-
-	// local-models-in-chat-spec.md FR-9 and FR-10: independent of the catalogue.
-	localChatNoReply  = "The model you picked isn't available. Check the model in Settings."
-	localChatOwnReply = "The model you picked isn't available. Any reply here came from the agent's own model. Check the model in Settings."
 )
+
+// FR-9/FR-10: a refused turn must use the variant, not the code's default.
+func localChatNoReply(t *testing.T) string {
+	t.Helper()
+	refusal := generated.LLMErrorMessageVariants["model_unavailable"]["no_reply"]
+	ordinary := generated.LLMErrorUserMessages["model_unavailable"]
+	require.NotEmpty(t, refusal)
+	require.NotEmpty(t, ordinary)
+	require.NotEqual(t, ordinary, refusal, "the refusal must be distinguishable from the ordinary copy")
+	require.NotRegexp(t, `(?i)\b(reply|answer)\b`, refusal, "the refusal must not describe a reply")
+	return refusal
+}
 
 type localChatRequest struct {
 	method, host, path, model string
@@ -218,6 +227,14 @@ func TestLocalModelsInChat_RefusesUnconfiguredLocalProviderWithoutCalling(t *tes
 func TestLocalModelsInChat_BareModelDoesNotMatchUnlistedLocalModel(t *testing.T) {
 	p := &localChatPeer{}
 	local := localChatRow("local-fixture-bare", p.serve(t, false), localChatA, true)
+	oneProvider := &config.Config{Providers: []*config.ModelConfig{local}}
+	listed, listedOK := modelresolve.Pair(oneProvider, "", localChatA)
+	require.True(t, listedOK, "a bare model listed by the sole provider resolves")
+	require.Same(t, local, listed)
+	unlisted, unlistedOK := modelresolve.Pair(oneProvider, "", localChatB)
+	assert.False(t, unlistedOK, "a bare unlisted model does not resolve even without competing providers")
+	assert.Nil(t, unlisted)
+
 	f, own := newLocalChatFixture(t, p, local)
 	row, ok := modelresolve.Pair(f.cfg, "", localChatB)
 	assert.False(t, ok, "a bare unlisted model must not resolve")
@@ -261,8 +278,7 @@ func TestLocalModelsInChat_ReportsMissingModelFromLocalServer(t *testing.T) {
 	assert.Equal(t, []localChatRequest{localChatExpected(t, row, localChatB)}, p.requests(), "the missing model must be asked for exactly once, with no discovery or alternate request")
 	assert.Error(t, err, "the stand-in returned model_not_found")
 	assert.Empty(t, answer, "the unbacked failed request cannot produce an answer")
-	// a plain 404 is an unknown cause
-	const want = "This turn didn’t finish, and we can’t tell why. Retry — if it keeps happening, open Verbose chat for details, or try a different model."
+	want := UserMessageForCode(CodeProviderError)
 	type shownError struct{ code, message string }
 	shown := make([]shownError, 0, len(visible))
 	for _, e := range visible {
@@ -274,6 +290,7 @@ func TestLocalModelsInChat_ReportsMissingModelFromLocalServer(t *testing.T) {
 
 // Row 10 (FR-9/FR-11).
 func TestLocalModelsInChat_RefusedTurnKeepsInputAndShowsNoReplyCopy(t *testing.T) {
+	want := localChatNoReply(t)
 	p := &localChatPeer{}
 	row := localChatRow("local-fixture-public", "http://models.example.test", localChatA, true)
 	row.Proxy = p.serve(t, false)
@@ -286,7 +303,7 @@ func TestLocalModelsInChat_RefusedTurnKeepsInputAndShowsNoReplyCopy(t *testing.T
 	accepted := session.TranscriptEntry{ID: msg.TranscriptEntryID, Role: "user", AgentID: choiceAgent, Content: msg.Content}
 	require.NoError(t, f.store.AppendTranscriptWithProvenance(msg.SessionID, accepted, msg.GatewayUserID))
 	visible := localChatRefuse(t, f, p, msg)
-	assert.Equal(t, []string{localChatNoReply}, localChatLiveCopy(visible, "model_unavailable"), "live refusal copy")
+	assert.Equal(t, []string{want}, localChatLiveCopy(visible, "model_unavailable"), "live refusal copy")
 	var wireMessages []string
 	for _, event := range visible {
 		if event.Code == "model_unavailable" {
@@ -295,7 +312,7 @@ func TestLocalModelsInChat_RefusedTurnKeepsInputAndShowsNoReplyCopy(t *testing.T
 			wireMessages = append(wireMessages, wire.Message)
 		}
 	}
-	assert.Equal(t, []string{localChatNoReply}, wireMessages, "the live wire projection preserves the refusal sentence")
+	assert.Equal(t, []string{want}, wireMessages, "the live wire projection preserves the refusal sentence")
 	entries, err := f.store.ReadTranscript(msg.SessionID)
 	require.NoError(t, err, "read the durable transcript")
 	type savedUser struct{ id, content string }
@@ -312,7 +329,7 @@ func TestLocalModelsInChat_RefusedTurnKeepsInputAndShowsNoReplyCopy(t *testing.T
 			savedReplies = append(savedReplies, entry.Content)
 		}
 	}
-	assert.Equal(t, []string{localChatNoReply}, savedErrors, "durable refusal copy under the same code")
+	assert.Equal(t, []string{want}, savedErrors, "durable refusal copy under the same code")
 	assert.Equal(t, []savedUser{{accepted.ID, msg.Content}}, savedUsers, "the original chat entry remains exactly once")
 	assert.Empty(t, savedReplies, "the transcript must not claim there was a reply")
 	archive, err := session.NewArchiveDayStore(f.store.BaseDir(), msg.SessionID)
@@ -329,6 +346,7 @@ func TestLocalModelsInChat_RefusedTurnKeepsInputAndShowsNoReplyCopy(t *testing.T
 
 // Row 12 (FR-10).
 func TestLocalModelsInChat_FailedBareSwitchKeepsAgentReplyCopy(t *testing.T) {
+	want := UserMessageForCode(CodeModelUnavailable)
 	p := &localChatPeer{}
 	f, own := newLocalChatFixture(t, p)
 	msg := choiceChat(f.chatSession(t), "bare-switch-fails", "", localChatB)
@@ -336,7 +354,7 @@ func TestLocalModelsInChat_FailedBareSwitchKeepsAgentReplyCopy(t *testing.T) {
 	assert.NoError(t, err, "a failed bare switch does not refuse the turn")
 	assert.Equal(t, choiceAnswer, answer, "the turn answers using the agent's own model")
 	assert.Equal(t, []localChatRequest{localChatExpected(t, own, choiceDefault)}, p.requests(), "only the agent's own configured address and model are called")
-	assert.Equal(t, []string{localChatOwnReply}, localChatLiveCopy(visible, "model_unavailable"), "live fallback copy")
+	assert.Equal(t, []string{want}, localChatLiveCopy(visible, "model_unavailable"), "live fallback copy")
 	entries, err := f.store.ReadTranscript(msg.SessionID)
 	require.NoError(t, err)
 	var saved []string
@@ -345,5 +363,5 @@ func TestLocalModelsInChat_FailedBareSwitchKeepsAgentReplyCopy(t *testing.T) {
 			saved = append(saved, entry.Content)
 		}
 	}
-	assert.Equal(t, []string{localChatOwnReply}, saved, "durable fallback copy")
+	assert.Equal(t, []string{want}, saved, "durable fallback copy")
 }

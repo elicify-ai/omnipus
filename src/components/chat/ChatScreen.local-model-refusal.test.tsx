@@ -5,15 +5,18 @@ import { entry, page, pos, replay, snapshot } from '../../../tests/chat-history-
 import { getMessages } from '@/store/chat'
 import { useChatPreferencesStore } from '@/store/chatPreferences'
 import type { CatchUpCompleteFrame, DoneFrame, ErrorFrame, ReplayErrorFrame, SessionStateFrame, UserMessageFrame } from '@/lib/api/generated/asyncapi-types'
+import { llmErrorMessageVariants, llmErrorUserMessages } from '@/lib/api/generated/llm-error-messages'
 
-// local-models-in-chat-spec.md row 11 (FR-9/FR-11). Do not use the generated
-// catalogue as the oracle: a code-only lookup is the bug these cases expose.
-const refusal = "The model you picked isn't available. Check the model in Settings."
+// Row 11 (FR-9/FR-11): the server selects the variant, not the code's default.
+const refusal = llmErrorMessageVariants.model_unavailable!.no_reply
 const input = 'Keep this message when a picked model cannot answer.'
 const userMessage: UserMessageFrame = { type: 'user_message', session_id: SID, id: 'local-refused-user', content: input, timestamp: AT }
 const typedError = { code: 'model_unavailable', message: refusal, retryable: false } as const
 
 beforeEach(() => {
+  expect(refusal, 'the no_reply catalogue variant exists').toMatch(/\S/)
+  expect(refusal).not.toBe(llmErrorUserMessages.model_unavailable)
+  expect(refusal).not.toMatch(/\b(?:reply|answer)\b/i)
   reset()
   useChatPreferencesStore.setState({ verboseChatEnabled: false })
 })
