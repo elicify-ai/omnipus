@@ -485,7 +485,9 @@ describe('Leaving a manual entry unconfirmed does not change the chat choice', (
 
     // Clicking an actual focusable navigation control generates blur before
     // navigation; directly changing the store would not model this action.
-    await user.click(screen.getByRole('button', { name: 'Open chat B' }))
+    const openB = screen.getByRole('button', { name: 'Open chat B' })
+    await user.pointer({ keys: '[MouseLeft>]', target: openB })
+    await user.pointer({ keys: '[/MouseLeft]', target: openB })
     expect(app.useSessionStore.getState().activeSessionId).toBe(SESSION_B)
     expect.soft(manualField(), 'B does not inherit the open manual field').not.toBeInTheDocument()
     expect.soft(screen.getByTestId('composer-model-selector')).not.toHaveTextContent(UNFINISHED)
@@ -495,6 +497,59 @@ describe('Leaving a manual entry unconfirmed does not change the chat choice', (
     expect(app.useSessionStore.getState().activeSessionId).toBe(SESSION_A)
     expect.soft(manualField(), 'A shows no resurrected editing field on return').not.toBeInTheDocument()
     expect(stored()[SESSION_B], 'neither navigation saved a choice for B').toBeUndefined()
+  })
+})
+
+describe('The waiting-message list opens the conversation that owns the message', () => {
+  it('uses the saved chat name and opens that chat after its first message was confirmed while away', async () => {
+    startDraft()
+    const firstText = 'First message for a newly named chat'
+    const followText = 'Waiting message shown in the recovery list'
+    const laterText = 'New message after opening that named chat'
+    submit(firstText)
+    const first = await waitForFrame(firstText)
+    submit(followText)
+    visit(SESSION_B)
+    accept(first, SESSION_A)
+    finish(SESSION_A)
+    expect(app.useSessionStore.getState().activeSessionId).toBe(SESSION_B)
+    await letSubmissionReachTheBoundary()
+    expect(sent.map((frame) => frame.content), 'the waiting message has not been sent behind the person’s back').toStrictEqual([firstText])
+
+    const recovery = await openRecoveryList()
+    await waitFor(() => expect(app.queryClient.getQueryState(['sessions'])?.status, 'the real session list loaded the saved title').toBe('success'))
+    const preview = await recovery.findByText(followText, { exact: true })
+    const row = within(preview.closest('[data-slot="callout"]') as HTMLElement)
+    expect.soft(row.queryByText(session(SESSION_A).title!, { exact: true }), 'the waiting row names the saved chat').toBeVisible()
+    expect.soft(row.queryByText(/New chat with .* not saved yet/i), 'a saved conversation is not labelled as a new draft').not.toBeInTheDocument()
+    await userEvent.setup().click(row.getByRole('button', { name: 'Open and send' }))
+    expect(app.useSessionStore.getState().activeSessionId, 'the recovery action opens the saved chat, not another draft').toBe(SESSION_A)
+    expect((await waitForFrame(followText)).session_id).toBe(SESSION_A)
+    finish(SESSION_A)
+    submit(laterText)
+    expect((await waitForFrame(laterText)).session_id).toBe(SESSION_A)
+    expect(sent.map((frame) => [frame.content, frame.session_id ?? null])).toStrictEqual([
+      [firstText, null], [followText, SESSION_A], [laterText, SESSION_A],
+    ])
+    expect(creations, 'recovering a saved chat does not create another one').toStrictEqual([])
+  })
+
+  it('keeps the not-saved label and reopens the original draft while the first message is unconfirmed', async () => {
+    const key = startDraft()
+    const firstText = 'First message whose confirmation is still pending'
+    const followText = 'Waiting follow-up for the original draft'
+    submit(firstText)
+    await waitForFrame(firstText)
+    submit(followText)
+    visit(SESSION_B)
+    const recovery = await openRecoveryList()
+    const preview = await recovery.findByText(followText, { exact: true })
+    const row = within(preview.closest('[data-slot="callout"]') as HTMLElement)
+    expect(row.getByText(`New chat with ${agent.name}, not saved yet`, { exact: true })).toBeVisible()
+    await userEvent.setup().click(row.getByRole('button', { name: 'Open and send' }))
+    expect(app.openDraftKey(), 'the action returned to the original unconfirmed draft key').toBe(key)
+    expect(sent.map((frame) => frame.content), 'the waiting message is not a second first message').toStrictEqual([firstText])
+    expect(creations).toStrictEqual([])
   })
 })
 
