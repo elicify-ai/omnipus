@@ -76,11 +76,11 @@ func TestA2CreateImageCallIdentitySurvivesReopeningAndOlderHistory(t *testing.T)
 	// the MediaFrames for that exact older range. Neither shape is seeded here
 	// with a created-picture call id.
 	for i := 0; i < 20; i++ {
-		_, err := f.store.AppendTranscriptAddressed(f.sid, session.TranscriptEntry{
+		_, appendErr := f.store.AppendTranscriptAddressed(f.sid, session.TranscriptEntry{
 			ID: fmt.Sprintf("picture-id-newer-%02d", i), Role: "user", Content: "newer history boundary control",
 			Timestamp: time.Now().UTC().Add(time.Duration(i+1) * time.Second), ViewMembership: session.ViewMembershipChat,
 		})
-		require.NoError(t, err)
+		require.NoError(t, appendErr)
 	}
 	latest := f.page(f.sid, "?limit=20")
 	require.True(t, latest.HasEarlier)

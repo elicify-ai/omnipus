@@ -81,6 +81,7 @@ func newLoopImageFixtureWithProvider(t *testing.T, configure func(*config.Config
 			Provider: imagefixture.Provider, Model: imagefixture.Model,
 			AuthMethod: config.AuthMethodAPIKey, APIKeyRef: loopImageCredRef,
 		}},
+		Sandbox: config.OmnipusSandboxConfig{ToolPolicies: map[string]string{"create_image": "allow"}},
 	}
 	// These turns exercise execution rather than ToolSearch. The fresh-install
 	// first-list test uses untouched shipped levels, not this helper.

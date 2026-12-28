@@ -67,12 +67,12 @@ func TestA2CreateImageOtherLibraryAnnouncementDoesNotDiscloseWhetherAFileExists(
 	require.NoError(t, os.WriteFile(path, payload, 0o600))
 	ref := loopImageAttachmentRef(t, f, path, recorded, "image/png")
 
-	t.Run("8-readable-plain-ref-announces-the-real-path", func(t *testing.T) {
+	t.Run("8-foreign-plain-ref-stays-unavailable-without-read-restriction", func(t *testing.T) {
 		got := scopedImageAttachmentAnnouncement(t, f, own, ref, false)
-		real, err := filepath.EvalSymlinks(path)
-		require.NoError(t, err)
-		require.Equal(t, scopedImageAnnouncement{text: "\n\n[user uploaded: " + real + "]", checks: []string{path}}, got,
-			"S-11 applies when the real read rules allow the specific file")
+		require.Equal(t, "[attachment unavailable: person-supplied.png]", got.text,
+			"S-12: the foreign Library announcement does not depend on the turn's read restriction")
+		assertScopedUnavailableAnnouncement(t, got.text, recorded, otherDir)
+		require.Equal(t, []string{path}, got.checks)
 	})
 	t.Run("9-no-workspace-and-no-announced-path", func(t *testing.T) {
 		got := scopedImageAttachmentAnnouncement(t, f, "", ref, true)
