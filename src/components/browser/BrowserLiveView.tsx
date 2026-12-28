@@ -752,13 +752,16 @@ export function BrowserLiveView({
     pictureShown,
     connected: liveOk,
   })
-  // Keep the control refusal in its status strip; it must not take Retry away.
-  const showConnectionFirst = displayError === OTHER_VIEWER_RELEASE_REFUSAL && candidateNotice === 'not-connected'
+  const opening = attached && !videoReady && !pictureShown
+  // Keep the control refusal in its status strip: while the view opens it must
+  // not replace the connecting line, and later it must not take Retry away.
+  const showConnectionFirst = displayError === OTHER_VIEWER_RELEASE_REFUSAL && (opening || candidateNotice === 'opening' || candidateNotice === 'not-connected')
   const liveNotice = displayError && !showConnectionFirst ? null : candidateNotice
   const liveNoticeText = liveNotice ? BROWSER_LIVE_NOTICE_TEXT[liveNotice] : null
   // One message with Retry: a kept error, "not connected" or "reload".
-  const blockingMessage = liveNotice === 'not-connected' || liveNotice === 'reload' ? liveNoticeText : displayError
-  const showWaitingOverlay = attached && ((!videoReady && !pictureShown) || liveNotice === 'not-connected' || liveNotice === 'reload')
+  const keptError = showConnectionFirst ? null : displayError
+  const blockingMessage = liveNotice === 'not-connected' || liveNotice === 'reload' ? liveNoticeText : keptError
+  const showWaitingOverlay = opening || (attached && (liveNotice === 'not-connected' || liveNotice === 'reload'))
   const overlayRetryVisible = showWaitingOverlay && !!blockingMessage && liveNotice !== 'reload'
 
   const agentWorking = useChatStore((s) => s.sessionsById[sessionId]?.isStreaming ?? false)

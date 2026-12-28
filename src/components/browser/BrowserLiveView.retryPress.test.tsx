@@ -6,13 +6,14 @@
 // Retry must still start exactly one new connection attempt, send no input to
 // the web page, ask for no control, and leave focus out of the picture text
 // field. The controls that must keep working are checked too.
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import type { BrowserConnectionEvent, BrowserPeerIdentity } from '@/lib/browserWebRTC'
 import type { BrowserLiveWsCallbacks } from '@/lib/browserLiveWs'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useChatStore, type SessionChatState } from '@/store/chat'
 import { emptyHistoryFixture } from '../../../tests/chat-history-paging/empty-history'
 import { confirmBrowserFrame, installBrowserFrameCallbacks } from './browserFrameTestUtils'
+import { RELOAD_REASON } from './browserLiveNotice'
 
 const { mockState } = vi.hoisted(() => ({
   mockState: {
@@ -614,5 +615,130 @@ describe('BrowserLiveView — second viewer before the first picture (#2334)', (
     expect(screen.queryAllByText(P3), 'the not-connected message 15 seconds after opening').toHaveLength(1)
     refuseSecondViewer()
     expectRefusalAndLostMessageOnce()
+  })
+})
+
+const OPENING_NOTICE = 'Connecting to the live browser…'
+const WAITING_OVERLAY = 'browser-live-waiting-overlay'
+
+function attachStreamBeforeFirstPicture() {
+  const onStream = mockState.machineCallbacks.onStream
+  if (!onStream) throw new Error('no live video stream callback')
+  act(() => onStream(fakeMediaStream('stream-1'), { captureId: CAPTURE, generation: 1, offerId: 1 }))
+  const video = currentVideo()
+  fireEvent.loadedMetadata(video)
+  return video
+}
+
+function expectRefusalInLineBelow(anchor: HTMLElement, stage: string) {
+  const refusal = screen.getByText(REFUSAL)
+  expect(refusal, `${stage}: the one refusal is visible`).toBeVisible()
+  expect(screen.getByRole('alert'), `${stage}: the refusal is in the status line`).toContainElement(refusal)
+  expect(anchor, `${stage}: the refusal is not inside the main display`).not.toContainElement(refusal)
+  expect(
+    anchor.compareDocumentPosition(refusal) & Node.DOCUMENT_POSITION_FOLLOWING,
+    `${stage}: the status line follows the main display`,
+  ).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+}
+
+describe('BrowserLiveView — opening overlay and status line (#2334)', () => {
+  it('keeps the refusal below the connecting overlay without Retry, and keeps the refusal after the first picture', () => {
+    const { ws } = openWithoutPicture()
+    refuseSecondViewer()
+    const opening = screen.getByText(OPENING_NOTICE)
+    expect(opening, 'connecting as soon as the refusal arrives').toBeVisible()
+    expect(screen.queryAllByRole('button', { name: /^Retry\b/ }), 'no Retry as soon as the refusal arrives').toEqual([])
+    expectRefusalInLineBelow(opening, 'when the refusal arrives')
+
+    const video = attachStreamBeforeFirstPicture()
+    const overlay = screen.getByTestId(WAITING_OVERLAY)
+    expect(within(overlay).getByText(OPENING_NOTICE), 'still connecting without a presented picture').toBeVisible()
+    expect(screen.queryAllByRole('button', { name: /^Retry\b/ }), 'no Retry anywhere before the first picture').toEqual([])
+    expectRefusalInLineBelow(overlay, 'before the first picture')
+
+    confirmBrowserFrame(ws.callbacks, video)
+
+    expect(screen.queryByTestId(WAITING_OVERLAY), 'the first picture removes the overlay').not.toBeInTheDocument()
+    expect(screen.queryByText(OPENING_NOTICE), 'the connecting text is gone').not.toBeInTheDocument()
+    expect(video, 'the first picture is visible').toBeVisible()
+    expectRefusalInLineBelow(video, 'after the first picture')
+  })
+
+  it('puts the not-connected message and the only Retry in the overlay at 15 seconds, with the refusal below', () => {
+    const openingDeadlineMs = 15_000
+    const refusalAtMs = 1_000
+    openWithoutPicture()
+    tick(refusalAtMs)
+    refuseSecondViewer()
+    attachStreamBeforeFirstPicture()
+    tick(openingDeadlineMs - refusalAtMs - 1)
+    const beforeDeadline = screen.getByTestId(WAITING_OVERLAY)
+    expect(within(beforeDeadline).getByText(OPENING_NOTICE), 'still connecting just before the deadline').toBeVisible()
+    expect(screen.queryAllByText(P3), 'no not-connected message before the deadline').toEqual([])
+    expect(screen.queryAllByRole('button', { name: /^Retry\b/ }), 'no Retry before the deadline').toEqual([])
+    tick(1)
+
+    const overlay = screen.getByTestId(WAITING_OVERLAY)
+    const message = screen.getByText(P3)
+    const retry = within(overlay).getByRole('button', { name: 'Retry' })
+    expect(overlay, 'the one not-connected message is in the overlay').toContainElement(message)
+    expect(message, 'the not-connected message is visible').toBeVisible()
+    expect(screen.getAllByRole('button', { name: /^Retry\b/ }), 'only the overlay Retry').toEqual([retry])
+    expect(screen.queryByText(OPENING_NOTICE), 'no connecting text at the deadline').not.toBeInTheDocument()
+    expectRefusalInLineBelow(overlay, 'at the deadline')
+  })
+
+  it('immediately replaces the connecting text with an explaining status error and one Retry in the overlay', () => {
+    const { ws } = openWithoutPicture()
+    attachStreamBeforeFirstPicture()
+    expect(within(screen.getByTestId(WAITING_OVERLAY)).getByText(OPENING_NOTICE), 'connecting before the error').toBeVisible()
+
+    act(() => ws.callbacks?.onStatus?.({ type: 'browser_status', state: 'error', message: EXPLAINS }))
+
+    const overlay = screen.getByTestId(WAITING_OVERLAY)
+    const message = screen.getByText(EXPLAINS)
+    const retry = within(overlay).getByRole('button', { name: 'Retry' })
+    expect(overlay, 'the explaining error is in the overlay without waiting for the deadline').toContainElement(message)
+    expect(message, 'the error is visible immediately').toBeVisible()
+    expect(screen.getAllByRole('button', { name: /^Retry\b/ }), 'only the overlay Retry').toEqual([retry])
+    expect(screen.queryByText(OPENING_NOTICE), 'the error replaces the connecting text').not.toBeInTheDocument()
+  })
+})
+
+describe('BrowserLiveView — status errors during opening (#2334)', () => {
+  it('shows the explaining status error and one Retry in the middle before any stream attaches', () => {
+    const { ws } = openWithoutPicture()
+    expect(screen.getByText(OPENING_NOTICE), 'connecting before the error').toBeVisible()
+
+    act(() => ws.callbacks?.onStatus?.({ type: 'browser_status', state: 'error', message: EXPLAINS }))
+
+    const message = screen.getByText(EXPLAINS)
+    expect(message, 'the exact error is visible without a stream').toBeVisible()
+    const retry = screen.getByTestId('browser-live-retry')
+    const middle = retry.closest('[role="status"]')
+    expect(middle, 'the error is in the middle with Retry, not just in the line below').toContainElement(message)
+    expect(screen.getAllByRole('button', { name: /^Retry\b/ }), 'exactly one Retry, in the middle').toEqual([retry])
+    expect(screen.queryByText(OPENING_NOTICE), 'the connecting text is gone').not.toBeInTheDocument()
+    expect(screen.queryByTestId('browser-live-video'), 'the error did not wait for a stream').not.toBeInTheDocument()
+  })
+
+  it('keeps the reload notice in the middle and puts a later refusal only in the line below', () => {
+    const { ws } = openWithoutPicture()
+    act(() => ws.callbacks?.onInputState?.({
+      type: 'browser_input_state', session_id: 's1', input_epoch: 1, control_epoch: 0, offer_id: 1,
+      state: 'failed', reason: RELOAD_REASON,
+    }))
+    expect(screen.getByText(RELOAD_REASON), 'reload notice before the stream attaches').toBeVisible()
+    attachStreamBeforeFirstPicture()
+    expect(within(screen.getByTestId(WAITING_OVERLAY)).getByText(RELOAD_REASON), 'reload notice before the refusal and the first picture').toBeVisible()
+
+    refuseSecondViewer()
+
+    const overlay = screen.getByTestId(WAITING_OVERLAY)
+    const reload = screen.getByText(RELOAD_REASON)
+    expect(overlay, 'the reload notice stays in the middle after the refusal').toContainElement(reload)
+    expect(reload, 'the reload notice stays visible').toBeVisible()
+    expectRefusalInLineBelow(overlay, 'while the reload notice is up')
+    expect(within(overlay).queryAllByRole('button', { name: /^Retry\b/ }), 'no Retry in the reload overlay').toEqual([])
   })
 })
