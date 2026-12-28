@@ -880,9 +880,9 @@ export function createOutboundLifecycleSlice({ set, get, getActiveSid, withBucke
         // composer selector snapped back to the agent default and the pick had
         // to be re-made every message). Keeping it means the composer keeps
         // showing the chosen model and the NEXT message defaults to the same
-        // one — matching ChatControls' re-seed-from-last-used-model intent. A
-        // failed send already kept it (for Retry); switching session/agent
-        // re-seeds it from that session's last-used model.
+        // one. A failed send keeps it too. The pick belongs to its chat: opening
+        // another chat restores that chat's own saved pick, and a chat without
+        // one follows its agent's present model.
 
         if (!sent) {
           // #253 (P0 data loss): the user turn must NEVER be silently dropped.
