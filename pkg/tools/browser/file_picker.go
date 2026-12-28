@@ -6,6 +6,8 @@ package browser
 import (
 	"context"
 	"fmt"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/chromedp/cdproto/dom"
@@ -13,6 +15,7 @@ import (
 	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
+	"golang.org/x/text/unicode/norm"
 
 	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/tools"
@@ -24,6 +27,8 @@ var (
 	maxUploadBytes int64 = 500 << 20
 	// filePickerTimeout is how long a clicked button has to open its picker.
 	filePickerTimeout = 5 * time.Second
+	// handOverCheckTimeout is how long a page has to say which files its field holds.
+	handOverCheckTimeout = 2 * time.Second
 )
 
 // ---------------------------------------------------------------------------
@@ -199,16 +204,17 @@ type fileField struct {
 }
 
 // putFiles puts files into the element, or into the field whose picker a click
-// on it opens. It returns the name of the field. taken reports that a person took
+// on it opens. It returns the name of the field and, if nobody can know that the
+// page got all of them, a sentence that says so. taken reports that a person took
 // the wheel; the action then ends before its next step.
-func putFiles(el *foundElement, tool string, files []uploadFile, taken func() bool) (field string, err error) {
+func putFiles(el *foundElement, tool string, files []uploadFile, taken func() bool) (field, unsure string, err error) {
 	var in fileField
 	if fieldErr := el.call(fileFieldJS, &in); fieldErr != nil {
-		return "", fieldErr
+		return "", "", fieldErr
 	}
 	if in.Is {
 		if stopErr := goOn(el.ctx, taken); stopErr != nil {
-			return "", stopErr
+			return "", "", stopErr
 		}
 		return fillFileField(el, tool, el.id, in, files)
 	}
@@ -216,55 +222,110 @@ func putFiles(el *foundElement, tool string, files []uploadFile, taken func() bo
 	outcome, err := waitElementActionable(el, tool)
 	el.hitTest = outcome.HitTest
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	if el.page.parent != nil {
 		if _, _, pointErr := el.restingPoint(); pointErr != nil {
-			return "", pointErr
+			return "", "", pointErr
 		}
 	}
 	picker, release, err := catchFilePicker(el)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	defer release()
 	if stopErr := goOn(el.ctx, taken); stopErr != nil {
-		return "", stopErr
+		return "", "", stopErr
 	}
 	el.sent = true
 	if clickErr := chromedp.Do(el.ctx, chromedp.Click(el.name(), el.byObject())); clickErr != nil {
-		return "", clickErr
+		return "", "", clickErr
 	}
 	opened, err := picker.wait(el.ctx, filePickerTimeout)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	if opened == nil || opened.BackendNodeID == 0 {
-		return "", fmt.Errorf("%s: %s was clicked, but no file picker opened within %d seconds. No file was attached. "+
+		return "", "", fmt.Errorf("%s: %s was clicked, but no file picker opened within %d seconds. No file was attached. "+
 			"Look at what the click did, then name the file field itself, or use drop: true for a drop area.",
 			tool, el.loc, int(filePickerTimeout/time.Second))
 	}
 	if taken() {
-		return "", &wheelTakenError{done: "The button was clicked, no file was attached."}
+		return "", "", &wheelTakenError{done: "The button was clicked, no file was attached."}
 	}
 	id, err := resolveNode(el.ctx, el.ctx, opened.BackendNodeID, el.page.group)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	if err := callOn(el.ctx, id, fileFieldJS, &in); err != nil {
-		return "", err
+		return "", "", err
 	}
 	in.Multiple = opened.Mode == page.FileChooserOpenedModeSelectMultiple
 	return fillFileField(el, tool, id, in, files)
 }
 
-func fillFileField(el *foundElement, tool string, id runtime.RemoteObjectID, in fileField, files []uploadFile) (string, error) {
+func fillFileField(
+	el *foundElement, tool string, id runtime.RemoteObjectID, in fileField, files []uploadFile,
+) (field, unsure string, err error) {
 	if len(files) > 1 && !in.Multiple {
-		return "", fmt.Errorf("%s: this field takes one file, %d were given. No file was attached.", tool, len(files))
+		return "", "", fmt.Errorf("%s: this field takes one file, %d were given. No file was attached.", tool, len(files))
 	}
 	el.sent = true
-	_, err := ask(el.ctx, dom.SetFileInputFiles, dom.SetFileInputFilesParams{Files: resolvedPaths(files), ObjectID: id})
-	return in.Name, err
+	_, err = ask(el.ctx, dom.SetFileInputFiles, dom.SetFileInputFilesParams{Files: resolvedPaths(files), ObjectID: id})
+	if err != nil {
+		return in.Name, "", err
+	}
+	unsure, err = checkHandOver(el.ctx, tool, id, files)
+	return in.Name, unsure, err
+}
+
+// notInFieldError says which files the field of the page does not hold. All of
+// them were handed to the page, so it may have received any of them.
+type notInFieldError struct{ text string }
+
+func (e *notInFieldError) Error() string { return e.text }
+
+// checkHandOver compares the files that the field holds with those that were put
+// into it. Many pages take the files at once and empty the field: then, and when
+// the field doesn't answer, nothing is known to be missing, and unsure says so.
+func checkHandOver(
+	ctx context.Context, tool string, id runtime.RemoteObjectID, files []uploadFile,
+) (unsure string, err error) {
+	ctx, cancel := context.WithTimeout(ctx, handOverCheckTimeout)
+	defer cancel()
+	var names []string
+	if askErr := callOn(ctx, id, `function() { return Array.from(this.files, function(f) { return f.name; }); }`, &names); askErr != nil {
+		return "The field did not answer afterwards, so whether all of them arrived can't be checked.", nil // The files were handed over, see above.
+	}
+	if len(names) == 0 {
+		return "The page has already taken the files over and emptied the field, so whether all of them arrived can't be checked.", nil
+	}
+	held := map[string]int{}
+	for _, name := range names {
+		held[norm.NFC.String(name)]++
+	}
+	var there, missing []string
+	for _, f := range files {
+		name := norm.NFC.String(filepath.Base(f.resolved))
+		if held[name] == 0 {
+			missing = append(missing, quoted(f.given))
+			continue
+		}
+		held[name]--
+		there = append(there, quoted(f.given))
+	}
+	if len(missing) == 0 {
+		return "", nil
+	}
+	verb, holds := "is", "none of the files"
+	if len(missing) > 1 {
+		verb = "are"
+	}
+	if len(there) > 0 {
+		holds = strings.Join(there, ", ")
+	}
+	return "", &notInFieldError{text: fmt.Sprintf("%s: %s %s not in the file field of the page. The field holds %s. "+
+		"The site may already have received what was handed to it.", tool, strings.Join(missing, ", "), verb, holds)}
 }
 
 // dropFiles drops files on the element, as if dragged from a folder.

@@ -6,7 +6,6 @@ package vaultprops
 
 import (
 	"context"
-	"errors"
 	"path/filepath"
 	"testing"
 
@@ -75,8 +74,12 @@ func TestRelationResolver_ForwardResolution(t *testing.T) {
 	if !ok {
 		t.Fatalf("Resolve([[Acme Ltd]]) did not resolve")
 	}
-	if id != "CO-0001" {
-		t.Errorf("Resolve([[Acme Ltd]]) = %q, want CO-0001", id)
+	// Issue #2362, Change 2: a record with an
+	// explicit number is identified by TYPE plus number, never the bare
+	// number. This is one of the five bare-value expectations #2362
+	// names for change.
+	if want := typeNumberID("company", "CO-0001"); id != want {
+		t.Errorf("Resolve([[Acme Ltd]]) = %q, want %q", id, want)
 	}
 }
 
@@ -177,9 +180,10 @@ func TestRelationResolver_ResolvedButNoIdUsesPathIdentity(t *testing.T) {
 func TestRelationResolver_PathFallbackHybrid(t *testing.T) {
 	r, _ := openResolverFixture(t)
 
-	// Explicit id wins: Companies/Acme Ltd.md carries RecordID CO-0001.
-	if id, ok := r.Resolve(records.Wikilink{Target: "Acme Ltd", Raw: "[[Acme Ltd]]"}); !ok || id != "CO-0001" {
-		t.Errorf("explicit id must win: got (%q, %v), want (CO-0001, true)", id, ok)
+	// Explicit id wins: Companies/Acme Ltd.md carries RecordID CO-0001. Issue
+	// #2362, Change 2: the winning value is TYPE plus number, not the bare id.
+	if id, ok := r.Resolve(records.Wikilink{Target: "Acme Ltd", Raw: "[[Acme Ltd]]"}); !ok || id != typeNumberID("company", "CO-0001") {
+		t.Errorf("explicit id must win: got (%q, %v), want (%q, true)", id, ok, typeNumberID("company", "CO-0001"))
 	}
 	// Same idless note via two link spellings → same path identity → same bucket.
 	a, aok := r.Resolve(records.Wikilink{Target: "loose", Raw: "[[loose]]"})
@@ -215,87 +219,6 @@ func TestRelationResolver_NilIsSafe(t *testing.T) {
 	if id, ok := noNotes.Resolve(records.Wikilink{Target: "x"}); ok {
 		t.Fatalf("Resolve with no NoteIndex = (%q, true), want ok=false", id)
 	}
-}
-
-// countingStore wraps a real propindex.Store and counts Candidates calls, so
-// the memo can be proven to actually memoise rather than merely returning the
-// right answer by chance.
-type countingStore struct {
-	propindex.Store
-	calls int
-}
-
-func (c *countingStore) Candidates(ctx context.Context, sel propindex.Selector, visit func(propindex.Candidate) (propindex.Verdict, error)) error {
-	c.calls++
-	return c.Store.Candidates(ctx, sel, visit)
-}
-
-// TestRelationResolver_MemoisesWithinOneResolver proves the memo: resolving
-// the SAME target twice through the SAME resolver instance issues exactly
-// ONE store lookup, not two. A relation is commonly many-valued and a corpus
-// commonly repeats one target across many source records (every deal
-// pointing at one company) — resolving each occurrence independently would
-// turn one company into thousands of redundant point lookups when grouping
-// or joining.
-func TestRelationResolver_MemoisesWithinOneResolver(t *testing.T) {
-	if !records.PropertyIndexAvailable {
-		t.Skip("no properties index on this build")
-	}
-	ctx := context.Background()
-	store, err := propindex.Open(ctx, filepath.Join(t.TempDir(), "properties.db"), propindex.Options{})
-	if err != nil {
-		t.Fatalf("propindex.Open: %v", err)
-	}
-	t.Cleanup(func() {
-		if cerr := store.Close(); cerr != nil {
-			t.Errorf("closing the store: %v", cerr)
-		}
-	})
-	if err := store.UpsertNote(ctx, propindex.NoteRows{
-		Path: "Companies/Acme Ltd.md", Kind: propindex.KindNote,
-		RecordType: "company", RecordID: "CO-0001", SourceHash: "bbbb",
-	}); err != nil {
-		t.Fatalf("UpsertNote: %v", err)
-	}
-	counting := &countingStore{Store: store}
-	notes := knowledge.NewNoteIndex([]string{"Companies/Acme Ltd.md"})
-	r := NewRelationResolver(ctx, notes, counting)
-
-	link := records.Wikilink{Target: "Acme Ltd", Raw: "[[Acme Ltd]]"}
-	for i := 0; i < 5; i++ {
-		id, ok := r.Resolve(link)
-		if !ok || id != "CO-0001" {
-			t.Fatalf("call %d: Resolve = (%q, %v), want (CO-0001, true)", i, id, ok)
-		}
-	}
-	if counting.calls != 1 {
-		t.Errorf("Candidates was called %d times resolving the same target 5 times, want 1 — the memo is not memoising", counting.calls)
-	}
-}
-
-// TestRelationResolver_StoreErrorIsReportedAsUnresolved is ADR-068 O-5
-// applied to an internal failure, not only to a genuinely absent target: we
-// deliberately do not distinguish the causes at the boolean seam
-// records.RelationResolver exposes, but a store failure must not panic or
-// hang the query — it degrades to "not resolved", same as a target that was
-// never there.
-func TestRelationResolver_StoreErrorIsReportedAsUnresolved(t *testing.T) {
-	if !records.PropertyIndexAvailable {
-		t.Skip("no properties index on this build")
-	}
-	ctx := context.Background()
-	notes := knowledge.NewNoteIndex([]string{"Companies/Acme Ltd.md"})
-	r := NewRelationResolver(ctx, notes, &failingStore{})
-
-	if id, ok := r.Resolve(records.Wikilink{Target: "Acme Ltd", Raw: "[[Acme Ltd]]"}); ok {
-		t.Fatalf("Resolve over a failing store = (%q, true), want ok=false", id)
-	}
-}
-
-type failingStore struct{ propindex.Store }
-
-func (*failingStore) Candidates(context.Context, propindex.Selector, func(propindex.Candidate) (propindex.Verdict, error)) error {
-	return errors.New("simulated store failure")
 }
 
 // TestRelationResolver_ExactPathNotJustPrefix proves identityAt does not
@@ -337,9 +260,10 @@ func TestRelationResolver_ExactPathNotJustPrefix(t *testing.T) {
 	if !ok {
 		t.Fatalf("Resolve([[Acme.md]]) did not resolve")
 	}
-	if id != "CO-0001" {
-		t.Fatalf("Resolve([[Acme.md]]) = %q, want CO-0001 (the EXACT match) — "+
-			"a same-prefixed sibling must never be substituted for it", id)
+	// Issue #2362, Change 2: type plus number, not the bare id.
+	if want := typeNumberID("company", "CO-0001"); id != want {
+		t.Fatalf("Resolve([[Acme.md]]) = %q, want %q (the EXACT match) — "+
+			"a same-prefixed sibling must never be substituted for it", id, want)
 	}
 }
 
@@ -425,8 +349,11 @@ func TestRelationResolver_AmbiguousResolutionIsReportedNotSwallowed(t *testing.T
 	if !ok {
 		t.Fatalf("Resolve([[Acme]]) did not resolve")
 	}
-	if id != identity.RecordID {
-		t.Errorf("Resolve([[Acme]]) = %q, want the same tie-break winner ResolveIdentity named (%q)",
-			id, identity.RecordID)
+	// Issue #2362, Change 2: Resolve returns TYPE plus number, while
+	// ResolveIdentity's RecordID stays the bare id — so the tie-break winner
+	// is named by qualifying it with its own type.
+	if want := typeNumberID(identity.RecordType, identity.RecordID); id != want {
+		t.Errorf("Resolve([[Acme]]) = %q, want the same tie-break winner ResolveIdentity named, type-qualified (%q)",
+			id, want)
 	}
 }

@@ -63,12 +63,14 @@ import {
   tasksQueryKeys,
   getErrorMessage,
 } from '@/lib/api'
-import type { Task, TaskTrigger, TaskCreateRequest, TaskUpdateRequest, TaskRun, Todo, AcceptanceCriterion } from '@/lib/api'
+import type { Task, TaskTrigger, TaskCreateRequest, TaskRun, Todo, AcceptanceCriterion } from '@/lib/api'
 import { useUiStore } from '@/store/ui'
 import { useAuthStore } from '@/store/auth'
 import { useWorkspaceTeamIds } from '@/hooks/useWorkspaceTeamIds'
 import { TaskWebsiteLogins } from '@/components/workspaces/TaskWebsiteLogins'
-import { useTaskWebsiteLogins } from '@/components/workspaces/useTaskWebsiteLogins'
+import {
+  TASK_SAVE_KEY, showSavedTask, touchesWebsiteLogins, useTaskLoginsBeingSaved, useTaskWebsiteLogins, type TaskSave,
+} from '@/components/workspaces/useTaskWebsiteLogins'
 import { AcceptanceCriteriaEditor } from '@/components/workspaces/AcceptanceCriteriaEditor'
 import { DefinitionOfDoneEditor } from '@/components/workspaces/DefinitionOfDoneEditor'
 import {
@@ -356,19 +358,23 @@ export function CalendarEventSlideOver({
   })
 
   const updateMutation = useMutation({
-    mutationFn: (data: TaskUpdateRequest) => updateTask(task!.id, data),
-    onSuccess: () => {
+    mutationKey: TASK_SAVE_KEY,
+    mutationFn: ({ id, data }: TaskSave) => updateTask(id, data),
+    onSuccess: (saved, { data }) => {
+      if (touchesWebsiteLogins(data)) showSavedTask(queryClient, saved)
       invalidateCalendarQueries()
       addToast({ message: 'Event updated', variant: 'success' })
       onOpenChange(false)
     },
-    onError: (err, data) => {
+    onError: (err, { data }) => {
       setSaveError(getErrorMessage(err, 'Failed to update event'))
       if (data.approved_login_references) void websiteLogins.reload()
     },
   })
 
   const isPending = createMutation.isPending || updateMutation.isPending
+  // A save of the same task that the task panel started.
+  const loginsBeingSaved = useTaskLoginsBeingSaved(task?.id)
 
   function handleAgentChange(next: string) {
     if (next === agentId) return
@@ -463,7 +469,7 @@ export function CalendarEventSlideOver({
       : {}
 
     if (task) {
-      updateMutation.mutate({
+      updateMutation.mutate({ id: task.id, data: {
         title: trimmed,
         agent_id: agentId,
         prompt: trimmedPrompt,
@@ -472,7 +478,7 @@ export function CalendarEventSlideOver({
         trigger,
         run_isolated: runIsolated,
         ...approvedLogins,
-      })
+      } })
     } else {
       createMutation.mutate({
         title: trimmed,
@@ -579,6 +585,7 @@ export function CalendarEventSlideOver({
             logins={websiteLogins}
             onToggle={(reference, tick) => { websiteLogins.toggle(reference, tick) }}
             disabled={isPending}
+            locked={loginsBeingSaved}
           />
 
           {/* Instruction (prompt) — required: the agent's only execution

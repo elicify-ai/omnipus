@@ -15,7 +15,7 @@ package browser
 // done on the page" is proven against a real page server whose request count
 // must not move. The names, types and allowed values come from the spec's
 // tool table and the accepted final parameter objects
-// (texts/TEXTS-DRAFT-2-accepted.md), never from the code.
+// (the accepted texts), never from the code.
 //
 // All calls go through registry.ExecuteWithContext, as an agent's call does.
 
@@ -88,7 +88,7 @@ func newTestsBaseOptionsFixture(t *testing.T) *testsBaseOptionsFixture {
 // and nothing reaches the page.
 //
 // The exact possible-lists of the value rows are the accepted final enums
-// (TEXTS-DRAFT-2-accepted.md): browser_wait state [visible gone download],
+// (the accepted texts): browser_wait state [visible gone download],
 // browser_navigate view.preset [phone tablet desktop], browser_click
 // modifiers [Shift Ctrl Alt Cmd] and button [right]. Rows whose schema the
 // named option has not reached yet (state, view, modifiers, button, format,

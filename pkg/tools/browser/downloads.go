@@ -14,7 +14,6 @@ import (
 	"fmt"
 	"net"
 	"net/url"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -917,59 +916,6 @@ func downloadOfAddress(ctx context.Context, m *BrowserManager, tab target.ID, si
 			return "", false
 		}
 	}
-}
-
-// ---------------------------------------------------------------------------
-// Into the working folder
-// ---------------------------------------------------------------------------
-
-// moveToDownloads moves a complete file into downloads/ of the owner's working
-// folder, through the same path check as the agent's file tools. It never
-// overwrites a file. path is relative to the working folder, as read_file takes
-// it.
-func moveToDownloads(owner *downloadOwner, staged, name string) (path string, size int64, err error) {
-	info, err := os.Stat(staged)
-	if err != nil {
-		return "", 0, fmt.Errorf("the browser did not leave the file where it was told to: %w", err)
-	}
-	policy, err := tools.ResolveTurnFSPolicy(owner.ctx, owner.scope.files.agentHome, owner.scope.files.restrict)
-	if err != nil {
-		return "", 0, err
-	}
-	resolve := func(path string) (*tools.PathHandle, error) {
-		return tools.ResolvePath(owner.ctx, policy, audit.EventBrowserDownload, "", tools.FSOpWrite, path)
-	}
-	folder, err := resolve(downloadsFolder)
-	if err != nil {
-		return "", 0, err
-	}
-	defer folder.Close()
-	if mkdirErr := folder.MkdirAll(0o755); mkdirErr != nil {
-		return "", 0, mkdirErr
-	}
-	place, err := folder.RealPath()
-	if err != nil {
-		return "", 0, err
-	}
-	file, err := publish(staged, place, name)
-	if err != nil {
-		return "", 0, err
-	}
-	path = downloadsFolder + "/" + file
-	// First the name in the browser profile goes: the path check refuses a file
-	// that has a second name elsewhere in the data folder.
-	if err = removeStagedFile(staged); err == nil {
-		// The folder may have been replaced by a link in the meantime.
-		var check *tools.PathHandle
-		if check, err = resolve(path); err == nil {
-			_, err = check.Stat()
-			_ = check.Close()
-		}
-	}
-	if err != nil {
-		return "", 0, errors.Join(err, unpublish(place, file))
-	}
-	return path, info.Size(), nil
 }
 
 // ---------------------------------------------------------------------------

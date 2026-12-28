@@ -63,6 +63,7 @@ package browser
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -144,6 +145,11 @@ type reproIngestServer struct {
 	// gets is ICE reaching `failed` roughly 30s later, which is exactly the
 	// line the incident logged.
 	recaptureAfterFirstOffer bool
+
+	// likeGateway asks for the due picture on every new connection and after an
+	// offer that came too late, as the gateway does. Without it, such an offer
+	// ends the connection.
+	likeGateway bool
 }
 
 func (s *reproIngestServer) setSession(cs *CaptureSession) {
@@ -170,6 +176,13 @@ func (s *reproIngestServer) lookup(token string) *CaptureSession {
 		return nil
 	}
 	return cs
+}
+
+// hasCaptureIdentity reports whether an offer names itself, its capture and its tab.
+func hasCaptureIdentity(offer generated.BrowserCaptureOfferFrame) bool {
+	return offer.OfferId != nil && *offer.OfferId >= 1 &&
+		offer.CaptureGeneration != nil && *offer.CaptureGeneration >= 1 &&
+		offer.TargetId != nil && *offer.TargetId != ""
 }
 
 func (s *reproIngestServer) handle(w http.ResponseWriter, r *http.Request) {
@@ -253,6 +266,9 @@ func (s *reproIngestServer) handle(w http.ResponseWriter, r *http.Request) {
 		prevClose()
 	}
 	defer cs.UnbindIngest(epoch)
+	if s.likeGateway {
+		cs.RecaptureFrameContext(r.Context(), cs.FrameState())
+	}
 
 	for {
 		if err := conn.SetReadDeadline(time.Now().Add(45 * time.Second)); err != nil {
@@ -276,11 +292,16 @@ func (s *reproIngestServer) handle(w http.ResponseWriter, r *http.Request) {
 			if err := json.Unmarshal(raw, &offer); err != nil {
 				continue
 			}
-			if offer.OfferId == nil || *offer.OfferId < 1 || offer.CaptureGeneration == nil || *offer.CaptureGeneration < 1 || offer.TargetId == nil || *offer.TargetId == "" {
+			if !hasCaptureIdentity(offer) {
 				s.logf("ingest-ws: offer lacks required capture identity")
 				return
 			}
 			answer, err := cs.HandleIngestOfferForBinding(r.Context(), epoch, uint64(*offer.OfferId), offer.Sdp, uint64(*offer.CaptureGeneration), *offer.TargetId)
+			if s.likeGateway && errors.Is(err, webrtc.ErrStaleIngestOffer) {
+				s.logf("ingest-ws: offer came too late, asking again")
+				cs.RecaptureFrameContext(r.Context(), cs.FrameState())
+				continue
+			}
 			if err != nil {
 				s.logf("ingest-ws: HandleIngestOffer failed: %v", err)
 				_ = sendJSON(reproErrorFrame{Type: "error", Message: err.Error()})

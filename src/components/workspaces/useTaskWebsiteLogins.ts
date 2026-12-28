@@ -8,15 +8,48 @@
 // encrypted store can't be read. A login that has ended is never sent, because
 // the server would refuse the whole save.
 import { useState } from 'react'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useIsMutating, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import type { TaskApprovedLogin } from '@/lib/api/generated/openapi-types'
-import { listSecrets, secretsQueryKeys } from '@/lib/api'
+import { listSecrets, secretsQueryKeys, type Task, type TaskUpdateRequest } from '@/lib/api'
 import { useQueryRefreshFailed } from '@/hooks/useQueryRefreshFailed'
 
 const NO_APPROVALS: TaskApprovedLogin[] = []
 
 /** The contract's limit for approved_login_references. */
 export const MAX_TASK_LOGINS = 20
+
+/** What a task screen hands to a save, under one key: the task can be closed and
+    opened again, also on another screen, while the save still runs. */
+export interface TaskSave { // not-wire-format: a running save on the screen; data alone is sent
+  id: string
+  data: TaskUpdateRequest
+}
+export const TASK_SAVE_KEY = ['task-save'] as const
+
+/** Every save of the logins sends the complete list, and a new agent ends it. */
+export function touchesWebsiteLogins(data: TaskUpdateRequest): boolean {
+  return 'approved_login_references' in data || 'agent_id' in data
+}
+
+/** True while a save that touches this task's logins runs, whoever started it. */
+export function useTaskLoginsBeingSaved(taskId: string | undefined): boolean {
+  return useIsMutating({
+    mutationKey: TASK_SAVE_KEY,
+    predicate: ({ state }) => {
+      const save = state.variables as TaskSave | undefined
+      return save !== undefined && save.id === taskId && touchesWebsiteLogins(save.data)
+    },
+  }) > 0
+}
+
+/** Puts the saved task into the loaded lists, so that no screen starts from the old one. */
+export function showSavedTask(client: QueryClient, saved: Task): void {
+  client.setQueriesData<Task[]>(
+    // The lists only: a task's runs and sub-tasks have its ID in second place.
+    { queryKey: ['tasks'], predicate: ({ queryKey }) => queryKey.length === 2 && typeof queryKey[1] === 'object' },
+    (list) => list?.map((task) => (task.id === saved.id ? saved : task)),
+  )
+}
 
 export interface TaskWebsiteLoginsSource {
   /** The agent chosen now; empty when none is. */

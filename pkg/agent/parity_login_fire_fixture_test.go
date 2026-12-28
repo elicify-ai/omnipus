@@ -45,6 +45,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/coreagent"
 	"github.com/elicify-ai/omnipus/pkg/credentials"
+	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/secretrequest"
 	"github.com/elicify-ai/omnipus/pkg/security"
@@ -656,15 +657,43 @@ func (w *parityFireWorld) sweepPassword(t *testing.T, logBuf *raceFreeLogBuffer,
 	// The program log — the capture must hold output, or the leg proves nothing.
 	require.NotEmpty(t, logBuf.String(), "instrument: the log capture must hold program output for its sweep to mean anything")
 	parityFireNoSecretIn(t, why+": the program log", logBuf.String(), pw)
+	parityFireNotInMainLog(t, why, pw)
 	// The audit log.
 	raw, err := json.Marshal(auditRows)
 	require.NoError(t, err)
 	parityFireNoSecretIn(t, why+": the audit log", string(raw), pw)
 }
 
-// parityFireLogCapture captures the program's log for a row's sweep leg.
+// parityFireMainLog is where the program's main log is, in the row's own home folder.
+func parityFireMainLog() string { return filepath.Join(os.Getenv("HOME"), "logs", "gateway.log") }
+
+// parityFireNotInMainLog looks for a secret in the program's main log.
+func parityFireNotInMainLog(t *testing.T, why, secret string) {
+	t.Helper()
+	raw, err := os.ReadFile(parityFireMainLog())
+	require.NoError(t, err)
+	require.True(t, strings.Contains(string(raw), `"level":"debug"`),
+		"instrument: the main log must hold records of its most detailed level")
+	parityFireNoSecretIn(t, why+": the program's main log", string(raw), secret)
+}
+
+// parityFireLogCapture captures both logs for a row's sweep leg, on the most detailed
+// level: the program's main log in its file, and in the buffer what goes through slog.
+// The logger is one for the whole program, so a row with this must not run in parallel;
+// the row's own home folder (t.Setenv) already forbids that. Nothing is written to the
+// console meanwhile: a leak would stand in the log of the run.
+// The console comes back before the row's program shuts down: lines written during the
+// shutdown are not searched and can reach the console.
 func parityFireLogCapture(t *testing.T) *raceFreeLogBuffer {
 	t.Helper()
+	level, consoleBack := logger.GetLevel(), logger.DisableConsole()
+	t.Cleanup(func() {
+		logger.DisableFileLogging()
+		logger.SetLevel(level)
+		consoleBack()
+	})
+	logger.SetLevel(logger.DEBUG)
+	require.NoError(t, logger.EnableFileLogging(parityFireMainLog()))
 	return captureDefaultSlog(t, slog.LevelDebug)
 }
 

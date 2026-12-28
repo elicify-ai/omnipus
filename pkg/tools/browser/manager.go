@@ -1783,6 +1783,10 @@ func (m *BrowserManager) dropConnection() {
 // completes, then returns a fresh connection + a fresh browserCtxID (CRIT-001:
 // fresh empty context — prior cookies/login are lost by definition on crash).
 func (m *BrowserManager) invalidateConnection() {
+	// What the running turns had open went with this Chrome. It ends before the next
+	// call finds a new one, as in Shutdown.
+	m.endOpenTurns()
+
 	// Fix-wave CRIT: same orphaned-CaptureSession hazard Shutdown() guards
 	// against (see its doc comment above) — invalidateConnection is a
 	// SEPARATE teardown path (coordinator-detected crash recovery) that does

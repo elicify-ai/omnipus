@@ -16,6 +16,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/knowledge"
 	"github.com/elicify-ai/omnipus/pkg/records"
 	"github.com/elicify-ai/omnipus/pkg/records/knowledgefind"
+	"github.com/elicify-ai/omnipus/pkg/records/propindex"
 )
 
 // FindEnv is everything one evaluation over one collection needs, opened
@@ -138,61 +139,65 @@ func OpenFindEnv(ctx context.Context, home string, col knowledge.ScopedCollectio
 		closers = append(closers, closeStore)
 	}
 
-	var resolve records.RelationResolver
-	var resolveNear func(near string) (string, bool)
+	deps := knowledgefind.Deps{
+		Schemas:    schemas,
+		Store:      store,
+		PathPrefix: "", // the whole mounted collection — knowledge_find has no per-call folder narrowing argument
+		Text:       &findTextSearcher{ix: ix},
+		Views:      records.NewViewFindLoader(views),
+		Epoch:      epoch,
+
+		StoreUnavailableReason: storeReason,
+		// StoreCoverageCaveat (Codex review 2026-09-14, finding 6): the
+		// store above is USABLE — queries run against it — but the
+		// recovery that produced it could not read every file, and an
+		// answer drawn from it must say so instead of reporting
+		// complete:true over a silently narrower corpus. Empty when the
+		// recovery evaluated everything.
+		StoreCoverageCaveat: storeCaveat,
+	}
 	if store != nil {
 		walk, werr := knowledge.WalkContained(knowledge.OSLinkFS(), root)
 		if werr != nil {
 			slog.Warn("vaultprops: knowledge_find: could not walk collection for relation resolution; "+
 				"relation comparisons will report unresolved", "root", col.Root, "error", werr)
 		} else {
-			notes := knowledge.NewNoteIndex(walk.Files)
-			rr := NewRelationResolver(ctx, notes, store)
-			resolve = rr.AsFunc()
-			// ResolveNear resolves `near` to the anchor NOTE's own path — the
-			// hop-0 origin — through the SAME wikilink->file resolution the
-			// record path uses (ResolveIdentity's first step), but WITHOUT the
-			// identity requirement AsFunc/Resolve impose. That is the whole
-			// point: an ordinary note with no record id must still be placeable
-			// as `near`'s anchor, and AsFunc collapses "exists but not a record"
-			// onto "did not resolve", which is exactly the note it must not drop.
-			resolveNear = func(near string) (string, bool) {
-				wl, ok := records.ParseWikilink(near)
-				if !ok {
-					wl = records.Wikilink{Target: near, Raw: "[[" + near + "]]"}
-				}
-				id, ok := rr.ResolveIdentity(wl)
-				if !ok || id.Path == "" {
-					return "", false
-				}
-				return id.Path, true
-			}
+			wireLinkResolver(ctx, &deps, knowledge.NewNoteIndex(walk.Files), store)
 		}
 	}
 
 	return FindEnv{
-		Deps: knowledgefind.Deps{
-			Schemas:     schemas,
-			Store:       store,
-			PathPrefix:  "", // the whole mounted collection — knowledge_find has no per-call folder narrowing argument
-			Text:        &findTextSearcher{ix: ix},
-			Views:       records.NewViewFindLoader(views),
-			Resolve:     resolve,
-			ResolveNear: resolveNear,
-			Epoch:       epoch,
-
-			StoreUnavailableReason: storeReason,
-			// StoreCoverageCaveat (Codex review 2026-09-14, finding 6): the
-			// store above is USABLE — queries run against it — but the
-			// recovery that produced it could not read every file, and an
-			// answer drawn from it must say so instead of reporting
-			// complete:true over a silently narrower corpus. Empty when the
-			// recovery evaluated everything.
-			StoreCoverageCaveat: storeCaveat,
-		},
+		Deps:         deps,
 		Schemas:      schemas,
 		SchemaReport: schemaReport,
 		Views:        views,
 		ViewReport:   viewReport,
 	}, closeAll, nil
+}
+
+// wireLinkResolver sets deps.Resolve, deps.ResolveNear, deps.ResolveErr and
+// deps.OnLinkWalk, all from one new resolver over notes and store.
+func wireLinkResolver(ctx context.Context, deps *knowledgefind.Deps, notes *knowledge.NoteIndex, store propindex.Store) {
+	rr := NewRelationResolver(ctx, notes, store)
+	deps.Resolve = rr.AsFunc()
+	deps.ResolveErr = rr.Err
+	deps.OnLinkWalk = rr.gatherAmbiguous
+	// ResolveNear resolves `near` to the anchor NOTE's own path — the
+	// hop-0 origin — through the SAME wikilink->file resolution the
+	// record path uses (ResolveIdentity's first step), but WITHOUT the
+	// identity requirement AsFunc/Resolve impose. That is the whole
+	// point: an ordinary note with no record id must still be placeable
+	// as `near`'s anchor, and AsFunc collapses "exists but not a record"
+	// onto "did not resolve", which is exactly the note it must not drop.
+	deps.ResolveNear = func(near string) (string, bool) {
+		wl, ok := records.ParseWikilink(near)
+		if !ok {
+			wl = records.Wikilink{Target: near, Raw: "[[" + near + "]]"}
+		}
+		id, ok := rr.ResolveIdentity(wl)
+		if !ok || id.Path == "" {
+			return "", false
+		}
+		return id.Path, true
+	}
 }

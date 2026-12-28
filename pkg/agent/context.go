@@ -157,11 +157,12 @@ type ContextBuilder struct {
 	// the one actually applied.
 	workingDirInjector func(workspaceID, sessionID string) string
 
-	// modeNoteInjector is an optional per-turn callback returning a one-line
-	// mode note (or "" for none). It runs in buildDynamicContext (the
-	// UN-CACHED path) because God Mode can be switched at any time: Omnipus's
-	// per-turn context carries the God Mode note exactly while God Mode is
-	// active (omnipus-system-agent FR-015). Set via WithModeNoteInjector;
+	// modeNoteInjector is an optional per-turn callback returning the mode
+	// notes, one per line (or "" for none). It runs in buildDynamicContext (the
+	// UN-CACHED path) because God Mode and the browser can be switched at any
+	// time: Omnipus's per-turn context carries the God Mode note exactly while
+	// God Mode is active (omnipus-system-agent FR-015), and every agent's the
+	// browser note while the browser is off. Set via WithModeNoteInjector;
 	// wired by wireModeNoteInjectors in loop_env.go.
 	modeNoteInjector func() string
 
@@ -223,7 +224,7 @@ func (cb *ContextBuilder) WithWorkingDirInjector(fn func(workspaceID, sessionID 
 }
 
 // WithModeNoteInjector installs the per-turn mode-note callback. fn returns
-// the one-line note to render under "## Mode", or "" to omit the block.
+// the notes to render under "## Mode", or "" to omit the block.
 // Passing nil disables it.
 func (cb *ContextBuilder) WithModeNoteInjector(fn func() string) *ContextBuilder {
 	cb.modeNoteInjector = fn
@@ -1541,8 +1542,8 @@ func (cb *ContextBuilder) buildDynamicContextFor(sessionID string, delegationDep
 		}
 	}
 
-	// Mode note (FR-015): read live every turn, so switching God Mode on or
-	// off takes effect on the very next turn.
+	// Mode notes (FR-015): read live every turn, so switching God Mode or the
+	// browser on or off takes effect on the very next turn.
 	if cb.modeNoteInjector != nil {
 		if note := cb.modeNoteInjector(); note != "" {
 			fmt.Fprintf(&sb, "\n\n## Mode\n%s", note)

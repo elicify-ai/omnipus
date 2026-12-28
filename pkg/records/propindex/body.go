@@ -201,9 +201,16 @@ func normaliseTag(s string) string {
 // already stored, once, in note_relations (D5) — reading it here as well would
 // put the same edge in two tables with two different meanings, and a caller
 // assembling both would count it twice.
-func ExtractLinks(src []byte) []LinkRow {
+//
+// The links in a note's OTHER header fields are read by Index.HeaderLinks, from
+// the note_props rows that already hold their text.
+func ExtractLinks(src []byte) []LinkRow { return wikilinksIn(maskedBody(src)) }
+
+// wikilinksIn takes every `[[link]]` and `![[embed]]` out of a piece of text.
+// Elem is the link's position within that text.
+func wikilinksIn(text string) []LinkRow {
 	var out []LinkRow
-	for _, m := range wikilink.FindAllStringSubmatch(maskedBody(src), -1) {
+	for _, m := range wikilink.FindAllStringSubmatch(text, -1) {
 		link, ok := records.ParseWikilink("[[" + m[2] + "]]")
 		if !ok {
 			continue

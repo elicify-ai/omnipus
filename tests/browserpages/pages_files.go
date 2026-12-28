@@ -9,6 +9,7 @@ package browserpages
 //   Broken    announces 5 MB, cuts the connection after 1 MB
 //   Huge      announces 600 MB
 //   Odd name  suggested name "../../x:y?.csv" (the tool sanitises it, S-002.3)
+//   Umlaut    suggested name "Überblick mit Leerzeichen.txt"
 //   Many      starts six slow downloads with one click (S-002.12)
 //   BigA/BigB announce 400 MB each and really complete (S-002.13)
 
@@ -175,6 +176,7 @@ func (s *Server) pageDownloads(w http.ResponseWriter, r *http.Request, site stri
 <p><a id="broken" href="/dl/broken.csv">Broken</a></p>
 <p><a id="huge" href="/dl/huge.csv">Huge</a></p>
 <p><a id="odd" href="/dl/odd.csv">Odd name</a></p>
+<p><a id="umlaut" href="/dl/umlaut.txt">Umlaut</a></p>
 <p><button type="button" id="many" onclick="startMany()">Many</button></p>
 <p><button type="button" id="burst" onclick="burstGroup(1)">Burst</button></p>
 <p><a id="big-a" href="/dl/big-a.csv">Big A</a></p>
@@ -256,6 +258,10 @@ func (s *Server) serveDownload(w http.ResponseWriter, r *http.Request, site stri
 		// name carries them to the download manager.
 		attachment(w, `filename*=UTF-8''%2E%2E%2F%2E%2E%2Fx%3Ay%3F.csv`)
 		http.ServeContent(w, r, "odd.csv", time.Now(), strings.NewReader("odd\n"))
+	case "umlaut.txt":
+		s.record(site, r.URL.Path, "download", map[string]any{"name": "umlaut.txt"})
+		attachment(w, `filename*=UTF-8''%C3%9Cberblick%20mit%20Leerzeichen.txt`)
+		http.ServeContent(w, r, "umlaut.txt", time.Now(), strings.NewReader("umlaut\n"))
 	case "big-a.csv", "big-b.csv":
 		s.record(site, r.URL.Path, "download", map[string]any{"name": name, "announced": float64(BigAnnouncedBytes)})
 		attachment(w, `filename="`+name+`"`)

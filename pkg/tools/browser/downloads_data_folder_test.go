@@ -92,10 +92,18 @@ func (f *finishedDownload) requireRefused(t *testing.T) {
 // folder, while the name in the staging folder is still there.
 func afterNaming(t *testing.T, do func(staged string)) {
 	t.Helper()
-	link := linkFile
-	t.Cleanup(func() { linkFile = link })
-	linkFile = func(from, to string) error {
-		if err := link(from, to); err != nil {
+	staged, copied, from := linkStaged, linkFile, ""
+	t.Cleanup(func() { linkStaged, linkFile = staged, copied })
+	linkStaged = func(path string, folder *os.Root, to string) error {
+		from = path
+		if err := staged(path, folder, to); err != nil {
+			return err // Windows: named by linkFile
+		}
+		do(from)
+		return nil
+	}
+	linkFile = func(folder *os.Root, hidden, to string) error {
+		if err := copied(folder, hidden, to); err != nil {
 			return err
 		}
 		do(from)

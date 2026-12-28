@@ -25,11 +25,11 @@ const (
 		"several boxes the first one. The person enters the code on a card, and Omnipus puts it into the page. If the page " +
 		"has just refused a code, do the same again at once and say so on the card. Never ask for a code in the chat, with " +
 		"AskUserQuestion or with request_secret." + lineLoad
-	lineShortPage = lineStart + "there is little to do on this page. If it waits for the person, for example for an approval on " +
-		"their phone, do that step with them now: tick a box about remembering this device, if there is one, then call " +
+	lineShortPage = lineStart + "if the page says that nobody is signed in and doesn't show what the person asked for, open the " +
+		"website's sign-in page and sign in, without asking first; otherwise don't sign in. If it waits for the person, for " +
+		"example for an approval on their phone: tick a box about remembering this device, if there is one, then call " +
 		"browser_wait with ask_person (say what to do, with any number shown), a text from the page and state \"gone\". They " +
-		"see a card, and you go on when the page does. If it asks for a code: browser_type with ask_person. If it says that " +
-		"nobody is signed in and your task needs it: open the website's sign-in page and sign in, without asking first." + lineLoad
+		"see a card, and you go on when the page does. If it asks for a code: browser_type with ask_person." + lineLoad
 	lineLoad = " Load a tool you don't have yet with ToolSearch."
 
 	lineCodeDone     = lineStart + "the code is in the page. Then press the page's button. " + lineCodeRest

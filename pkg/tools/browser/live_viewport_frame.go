@@ -350,12 +350,21 @@ func (lv *LiveView) applyWindowViewport(caller, tabCtx context.Context, width, h
 
 // recaptureMeasured starts the picture of a tab whose new size was measured.
 func recaptureMeasured(operation context.Context, cs *CaptureSession, ready CaptureFrameState) error {
-	if cs == nil || ready.Generation == 0 || ready.Width <= 0 || ready.Height <= 0 || cs.RecaptureFrameContext(operation, ready) {
+	if cs == nil || ready.Generation == 0 || ready.Width <= 0 || ready.Height <= 0 {
+		return nil
+	}
+	connection, _ := cs.CurrentIngestBinding()
+	if cs.RecaptureFrameContext(operation, ready) {
 		return nil
 	}
 	current := cs.FrameState()
 	if current.CaptureID == ready.CaptureID && current.TargetID == ready.TargetID && current.Width == 0 && current.Height == 0 {
 		return nil // A newer document owns completion of the measured resize.
+	}
+	if cs.reconnecting(connection) {
+		// The size is set, and the next connection asks for its picture.
+		logger.InfoCF("browser", "live view: the picture of the new size waits for the capture to reconnect", map[string]any{"width": ready.Width, "height": ready.Height})
+		return nil
 	}
 	return fmt.Errorf("browser live: measured recapture was not admitted")
 }
@@ -402,14 +411,7 @@ func (r *LiveViewRegistry) RefreshCaptureFrameContext(caller context.Context, se
 		ready, snapshotErr = expected.BeginFrameTransition(measured.TargetID, measured.Width, measured.Height, measured.Scale)
 		return true, snapshotErr
 	}, func(operation context.Context) error {
-		if ready.Generation != 0 && ready.Width > 0 && ready.Height > 0 && !expected.RecaptureFrameContext(operation, ready) {
-			current := expected.FrameState()
-			if current.CaptureID == ready.CaptureID && current.TargetID == ready.TargetID && current.Width == 0 && current.Height == 0 {
-				return nil
-			}
-			return fmt.Errorf("browser live: measured refresh was not admitted")
-		}
-		return nil
+		return recaptureMeasured(operation, expected, ready)
 	})
 	return err
 }

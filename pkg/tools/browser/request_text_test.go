@@ -50,7 +50,9 @@ func TestRequestText_DialogOpen_NamesTheDialog(t *testing.T) {
 	parityNavigate(t, registry, pages.serveAt(t, "/held", dialogOpenHTML+
 		`<script>fetch('/words'); fetch('http://127.0.0.1:1/nobody').catch(() => {})</script>`))
 	list := networkListWait(t, registry, nil, func(list string) bool {
-		return strings.Contains(list, "/words 200") && strings.Contains(list, "9 bytes") && strings.Contains(list, "failed:")
+		words := networkFinished(t, list, "GET", "/words")
+		return strings.Contains(words, " 200 ") && strings.Contains(words, ", 9 bytes,") &&
+			strings.Contains(networkFinished(t, list, "GET", "http://127.0.0.1:1/nobody"), ", failed: ")
 	}, "both requests as ended")
 	held := networkRequestNumber(t, list, "GET", "/words")
 	numbers := map[string]int{
@@ -90,8 +92,10 @@ func TestRequestText_NoLongerAvailable_OnlyWhenThatIsTrue(t *testing.T) {
 	do(map[string]any{"js": "fetch('/large').then(r => r.text()).then(t => t.length)"})
 	do(map[string]any{"js": "fetch('" + other + "/words?asked', {headers: {'x-own': '1'}}).then(r => r.text())"})
 	list := networkListWait(t, registry, nil, func(list string) bool {
-		return strings.Contains(list, "OPTIONS") && strings.Contains(list, "/words?inner 200") && strings.Contains(list, "/large 200")
-	}, "all requests")
+		return networkFinished(t, list, "OPTIONS", other+"/words?asked") != "" &&
+			strings.Contains(networkFinished(t, list, "GET", other+"/words?inner"), " 200 ") &&
+			strings.Contains(networkFinished(t, list, "GET", "/large"), " 200 ")
+	}, "all requests as ended")
 	inner := networkRequestNumber(t, list, "GET", other+"/words?inner")
 	res := requestText(t, registry, inner)
 	require.Equal(t, "the words", decodeJSON(t, res.ForLLM)["text"], "the embedded page has the answer")
@@ -143,11 +147,11 @@ func TestRequestText_TabClosedMeanwhile(t *testing.T) {
 			}
 			parityNavigate(t, registry, pages.url+"/gone")
 			_, tab := onlyTab(t, mgr)
-			log, err := logOfTab("test", tab)
-			require.NoError(t, err)
 
-			// The call stops at the list of requests while the tab is closed.
-			log.mu.Lock()
+			// The call stops on its way to the list of requests while the tab is
+			// closed. The list itself stays free: the browser's events write into it,
+			// and while one of them waits, no call gets any further.
+			pageLogs.mu.Lock()
 			ended := make(chan *tools.ToolResult, 1)
 			go func() { ended <- requestText(t, registry, 1) }()
 			reached := false
@@ -158,12 +162,12 @@ func TestRequestText_TabClosedMeanwhile(t *testing.T) {
 				reached = strings.Contains(stacks.String(), "browser.requestDetails+")
 			}
 			c := chromedp.FromContext(tab)
-			_, err = cdp.Call(context.Background(), c.Browser, target.CloseTarget, target.CloseTargetParams{TargetID: c.Target.TargetID})
+			_, err := cdp.Call(context.Background(), c.Browser, target.CloseTarget, target.CloseTargetParams{TargetID: c.Target.TargetID})
 			closed := false
 			for limit := time.Now().Add(5 * time.Second); !closed && time.Now().Before(limit); time.Sleep(10 * time.Millisecond) {
 				closed = closedInChrome(context.Background(), tab)
 			}
-			log.mu.Unlock()
+			pageLogs.mu.Unlock()
 			require.True(t, reached, "the call came to the list of requests")
 			require.NoError(t, err)
 			require.True(t, closed, "the tab was closed during the call")

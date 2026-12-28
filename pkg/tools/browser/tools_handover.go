@@ -205,7 +205,7 @@ func (t *HandoverTool) wayInChat(ctx context.Context, mgr *BrowserManager, sid s
 		if site, ok := asSite(found.At); ok && found.Password && mayAsk {
 			password = site
 		}
-		code = code || found.Code
+		code = code || found.asksForCode()
 		return password != ""
 	})
 	switch {

@@ -276,12 +276,12 @@ When an agent asks you questions, a card docks above the message box with one ta
 
 - **↑** and **↓** move between the options and the free-text field; **Space** selects or clears an option.
 - **Enter** confirms the question and moves to the next unanswered one. Choosing an option — by click or **Space** — never moves on by itself; on a question with nothing chosen yet, **Enter** on an option picks it and moves on in one step.
-- Each question except the last shows **Next**; the last is confirmed with **Answer**, which sends every answer at once and is available only when every question is answered. **Cancel** sends nothing.
+- Each question except the last shows **Next**; the last is confirmed with **Answer**, which sends every answer at once and is available only when every question is answered. **Cancel** sends no answers: the agent is told that you cancelled, that it must not do what it asked about or choose an option for you, and that it should ask what you want instead.
 - No option is chosen for you in advance — the recommended one is only listed first and marked.
 
 ### Providing a secret
 
-When an agent needs a key, token or password, its secret card appears above the message box in the chat the request belongs to. A helper's card appears in the original chat that started its helper chain. The card names the asking agent, explains why the value is needed, and shows the exact destination. Check that destination before entering anything; use the card's fields, never the chat message box. A website user name and a sign-in code are visible while you type; the password is hidden. A card for the second step of a website sign-in works a little differently: see [the second step](browser.md#when-the-website-asks-for-a-second-step). It appears while the agent works, so it leaves the cursor in the message box if you have already begun a message. If you are in one secret card when another appears, the cursor stays in the first.
+When an agent needs a key, token or password, its secret card appears above the message box in the chat the request belongs to. A helper's card appears in the original chat that started its helper chain. The card names the asking agent, explains why the value is needed, and shows the exact destination. Check that destination before entering anything; use the card's fields, never the chat message box. A website user name and a sign-in code are visible while you type; the password is hidden. A card for the second step of a website sign-in works a little differently: see [the second step](browser.md#when-the-website-asks-for-a-second-step). A secret card that appears while a chat message has been begun leaves the cursor in the message box. If you are in one secret card when another appears, the cursor stays in the first.
 
 | Action or state | What happens |
 |---|---|

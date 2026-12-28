@@ -12,6 +12,7 @@ import (
 	"runtime/debug"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/elicify-ai/omnipus/pkg/audit"
 	"github.com/elicify-ai/omnipus/pkg/logger"
@@ -153,9 +154,9 @@ func guardWatcher(toolName string, watch func()) {
 }
 
 // withNotes puts the notes in front of the fields of a JSON object, where a
-// later cut of a long result does not reach them, and behind any other text. An
-// image at the end of a text stays last: the text right behind its data URL would
-// be taken for a part of the image.
+// later cut of a long result does not reach them, and behind any other text, unless
+// that is so long that browser_steps cuts it. An image at the end of a text stays
+// last: the text right behind its data URL would be taken for a part of the image.
 func withNotes(text string, notes []resultNote) string {
 	fields := make([]string, 0, len(notes))
 	lines := make([]string, 0, len(notes))
@@ -173,7 +174,11 @@ func withNotes(text string, notes []resultNote) string {
 		if i := strings.LastIndex(text, "\ndata:image/"); i >= 0 {
 			text, image = text[:i], text[i:]
 		}
-		return text + "\n" + strings.Join(lines, "\n") + image
+		all := strings.Join(lines, "\n")
+		if utf8.RuneCountInString(text+"\n"+all) > middleResultChars {
+			return all + "\n" + text + image
+		}
+		return text + "\n" + all + image
 	}
 	if strings.TrimSpace(rest) != "}" {
 		fields = append(fields, rest)

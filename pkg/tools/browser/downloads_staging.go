@@ -66,6 +66,11 @@ func (d *downloads) removeStaged(it *download) {
 	}
 }
 
+// openStaged opens one file that the browser wrote, to read it.
+func openStaged(staged string) (*os.File, error) {
+	return os.Open(staged)
+}
+
 // removeStagedFile removes one file that the browser wrote.
 func removeStagedFile(staged string) error {
 	return os.Remove(staged)

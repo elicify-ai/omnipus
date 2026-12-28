@@ -193,8 +193,8 @@ func TestCssQuery_EmptyText_NoChromiumNeeded(t *testing.T) {
 }
 
 // TestCssQuery_OversizedText_NoChromiumNeeded — the maxTextSelectorInputLen
-// cap on the searched text fires before any chromedp/CDP call (7-reviewer
-// finding #10). The cap is now one combined check for text and scope, so the
+// cap on the searched text fires before any chromedp/CDP call.
+// The cap is now one combined check for text and scope, so the
 // message names the locator's limit.
 func TestCssQuery_OversizedText_NoChromiumNeeded(t *testing.T) {
 	oversized := strings.Repeat("a", maxTextSelectorInputLen+1)

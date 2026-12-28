@@ -41,7 +41,8 @@ func (ex *agentLoopRunTurnToolsExecute) withOtherTools(ctx context.Context, tc p
 	}
 	ctx = browser.WithToolPermission(ctx, ex.permissionInside)
 	if ex.toolName == browser.StepsToolName {
-		ctx = browser.WithStepRunner(ctx, &stepRunner{whole: ex, tc: tc})
+		r := &stepRunner{whole: ex, tc: tc}
+		ctx = browser.WithStepRunner(ctx, stepFuncs{check: r.CheckStep, run: r.RunStep, personWrote: r.PersonWrote})
 	}
 	return ctx
 }
@@ -70,6 +71,24 @@ func (ex *agentLoopRunTurnToolsExecute) callInside(tool string, args map[string]
 	call.recordArgs = call.toolArgs
 	return call
 }
+
+// stepFuncs exists so that the context carries only what a step needs, not the
+// whole turn.
+type stepFuncs struct {
+	check       func(tool string, args map[string]any) (browser.ToolPermission, string)
+	run         func(limit context.Context, tool string, args map[string]any) browser.StepResult
+	personWrote func() bool
+}
+
+func (f stepFuncs) CheckStep(tool string, args map[string]any) (browser.ToolPermission, string) {
+	return f.check(tool, args)
+}
+
+func (f stepFuncs) RunStep(limit context.Context, tool string, args map[string]any) browser.StepResult {
+	return f.run(limit, tool, args)
+}
+
+func (f stepFuncs) PersonWrote() bool { return f.personWrote() }
 
 // stepRunner runs the steps of one browser_steps call.
 type stepRunner struct {
@@ -118,6 +137,11 @@ func (r *stepRunner) RunStep(limit context.Context, tool string, args map[string
 		ex.prepareDispatch,
 		ex.guardAndDispatch,
 	} {
+		// The hard cut comes seconds after a Stop. Until then the turn runs on.
+		if r.whole.rx.rr.rq.ri.rf.rt.ts.cancelFired.Load() {
+			ex.releaseAsyncCallback()
+			return browser.StepResult{Stopped: true}
+		}
 		switch stage(tc) {
 		case agentLoopRunTurnToolsExecuteReturn:
 			ex.releaseAsyncCallback()
