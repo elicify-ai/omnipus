@@ -95,7 +95,8 @@ func TestConnection_HostedKeepsAllowListedAddresses(t *testing.T) {
 }
 
 func TestConnection_OtherEditionsKeepEveryAddress(t *testing.T) {
-	bases := []string{"http://host1.example:1234/v1", "http://example.com/v1"}
+	bases := make([]string, 0, 2+len(unusualLocalAddresses))
+	bases = append(bases, "http://host1.example:1234/v1", "http://example.com/v1")
 	for _, tc := range unusualLocalAddresses {
 		bases = append(bases, tc.base)
 	}
