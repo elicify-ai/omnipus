@@ -802,7 +802,7 @@ test('T-40: waiting frames have the three shapes, frame→picture and frame→fa
 })
 
 // ── T-42 phone and keyboard ────────────────────────────────────────────────
-test('T-42: phone 360 px and 200 % — no sideways scroll, touch targets at least 44 × 44 px, tap hits its own target, keyboard order and Change this picture focus', async ({ browser }) => {
+test('T-42: phone 360 px and 200 % — no sideways scroll, 44 × 44 px minimum touch targets, hit-testing, keyboard order and Change this picture focus', async ({ browser }) => {
   const { page, close, pageErrors } = await openFixture(browser, { width: 360, height: 800 }, { touch: true })
   try {
     await seed(page, pictureSeed(), false, 'for my card')
@@ -846,7 +846,7 @@ test('T-42: phone 360 px and 200 % — no sideways scroll, touch targets at leas
       expect(Math.min(t.w, t.h), `${t.id} "${t.label}" touch area ${t.w}×${t.h} must be at least 44×44 px`).toBeGreaterThanOrEqual(44)
     }
 
-    // A tap in the middle and near each edge hits its own target (thumbnail and error action).
+    // Hit-test the thumbnail at its center and edges and the error action at its center.
     const thumb = page.locator('[data-testid="create-image-thumbnail"]').first()
     const tb = await thumb.boundingBox()
     expect(tb, 'first thumbnail box').not.toBeNull()
@@ -856,7 +856,7 @@ test('T-42: phone 360 px and 200 % — no sideways scroll, touch targets at leas
           const el = document.elementFromPoint(x, y)
           return !!(el && (el.closest(`[data-testid="${testId}"]`) || el.closest('[data-testid="create-image-thumbnail"]')))
         }, { x: tb.x + tb.width * fx, y: tb.y + tb.height * fy, testId: 'create-image-thumbnail' })
-        expect(hit, `tap at ${fx * 100}%/${fy * 100}% of the thumbnail hits a thumbnail`).toBe(true)
+        expect(hit, `hit-testing at ${fx * 100}%/${fy * 100}% of the thumbnail finds a thumbnail`).toBe(true)
       }
     }
     const errAction = page.locator('[data-testid="create-image-line"] a, [data-testid="create-image-line"] button').first()
@@ -867,7 +867,7 @@ test('T-42: phone 360 px and 200 % — no sideways scroll, touch targets at leas
       const el = document.elementFromPoint(x, y)
       return !!(el && el.closest('[data-testid="create-image-line"] a, [data-testid="create-image-line"] button'))
     }, { x: eb!.x + eb!.width / 2, y: eb!.y + eb!.height / 2 })
-    expect(errHit, 'tap in the middle of the error action hits the error action').toBe(true)
+    expect(errHit, 'hit-testing at the center finds the error action').toBe(true)
 
     // Keyboard order for the single picture: picture, "Open in Library", "Change this picture".
     await page.evaluate(() => { (document.activeElement as HTMLElement | null)?.blur?.() })
@@ -1964,6 +1964,9 @@ test('T-42: keyboard change after reopening attaches only the second saved thumb
     expect(await page.evaluate(() => (window as unknown as { __historyRequests: () => number }).__historyRequests()), 'the cold chat loaded its REST history').toBeGreaterThanOrEqual(1)
     expect(await stagedPictures(page), 'the reopened draft starts without pictures').toEqual([])
 
+    await page.evaluate(() => (window as unknown as { __supportConnection: () => void }).__supportConnection())
+    const composer = page.getByTestId('chat-input')
+    await expect(composer, 'the message box is enabled after connecting the reopened chat').toBeEnabled()
     await tabUntil(page, 'the second saved thumbnail', info => info.testId === 'create-image-thumbnail' && info.callId === HISTORY_PICTURE_B)
     await page.keyboard.press('Enter')
     await waitForDialog(page, 'old-lake.png')
@@ -1972,7 +1975,7 @@ test('T-42: keyboard change after reopening attaches only the second saved thumb
     await page.keyboard.press('Enter')
 
     await expect(page.getByRole('dialog', { name: 'old-lake.png', exact: true })).toHaveCount(0)
-    await expect(page.getByTestId('chat-input')).toBeFocused()
+    await expect(composer).toBeFocused()
     await expect(page.getByRole('button', { name: 'Remove old-lake.png', exact: true })).toHaveCount(1)
     expect(await stagedPictures(page), 'only the second saved picture is attached').toEqual([
       { filename: 'old-lake.png', ref: 'media://workspace/ws-1/m-history-old-b' },
