@@ -19,7 +19,11 @@ func ImageModelInUse(cfg *config.Config, store *credentials.Store) (generated.Im
 	if cfg == nil || cfg.Agents.Defaults.ImageCreationModel.IsZero() {
 		return generated.ImageModel{}, false
 	}
-	pair := *cfg.Agents.Defaults.ImageCreationModel
+	return ImageModelWithState(*cfg.Agents.Defaults.ImageCreationModel, cfg, store), true
+}
+
+// ImageModelWithState returns pair with its state, from stored facts only.
+func ImageModelWithState(pair config.ImageCreationModel, cfg *config.Config, store *credentials.Store) generated.ImageModel {
 	state, reason := images.SettingState(pair.Provider, ImageProviderFacts(cfg, store, pair.Provider))
 	out := generated.ImageModel{
 		Provider: pair.Provider,
@@ -29,7 +33,7 @@ func ImageModelInUse(cfg *config.Config, store *credentials.Store) (generated.Im
 	if reason != "" {
 		out.Reason = new(generated.ImageModelReason(reason))
 	}
-	return out, true
+	return out
 }
 
 // OpenRouterImageModels loads OpenRouter's live list.
@@ -89,6 +93,9 @@ func (m *ImageModels) loadOpenRouter(ctx context.Context, proxy string) ([]image
 	}
 	models, err := m.load(ctx, proxy)
 	if err != nil {
+		if ctx.Err() != nil {
+			return nil, err // stopped by the caller: says nothing about the list
+		}
 		models = nil
 	}
 	m.mu.Lock()

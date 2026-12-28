@@ -70,9 +70,11 @@ func (a *restAPI) putImageModel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	next := config.ImageCreationModel{Provider: strings.TrimSpace(req.Provider), Model: strings.TrimSpace(req.Model)}
-	if a.writeImageModel(w, r, &next) {
-		a.getImageModel(w)
+	if !a.writeImageModel(w, r, &next) {
+		return
 	}
+	// The answer is what this save stored, whatever another save did since.
+	jsonOK(w, providers.ImageModelWithState(next, a.agentLoop.GetConfig(), a.credStore))
 }
 
 func (a *restAPI) deleteImageModel(w http.ResponseWriter, r *http.Request) {
