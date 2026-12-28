@@ -22,6 +22,7 @@ import { activeWorkspacesQueryOptions } from '@/lib/workspaceQueries'
 import { OMNIPUS_AGENT_ID, omnipusMainSessionId } from '@/lib/omnipus'
 import { openOmnipusChat } from '@/store/omnipusChat'
 import { useSessionStore } from '@/store/session'
+import { useAttachRefusalStore, type AttachRefusal } from '@/store/attachRefusal'
 import { useConnectionStore } from '@/store/connection'
 import { ScreenHeader } from '@/components/layout/ScreenHeader'
 import { AgentMark } from '@/components/agents/AgentMark'
@@ -48,13 +49,19 @@ export function OmnipusChatScreen() {
 
   const mainId = omnipusMainSessionId(workspacesQuery.data ?? [])
   const activeSessionId = useSessionStore((s) => s.activeSessionId)
-  const attached = !!mainId && activeSessionId === mainId
+  // Sending the attach makes the main the active chat, so the chat shows at
+  // once. A refusal comes later and takes that back.
+  const refusal = useAttachRefusalStore((s) => (s.refusal && s.refusal.sessionId === activeSessionId && activeSessionId === mainId ? s.refusal : null))
+  const attached = !!mainId && activeSessionId === mainId && !refusal
   // chat-links "Watching": Omnipus's chat reports presence too, and records no
   // workspace for bare links (Omnipus works across every workspace).
   useChatPresence(attached ? mainId : null, null)
   // The id this screen last tried to attach, so a refused attach shows Retry
   // instead of retrying in a loop.
   const [attemptedId, setAttemptedId] = useState<string | null>(null)
+  // The refusal Retry was pressed for: only that one may be tried again.
+  const [retriedRefusal, setRetriedRefusal] = useState<AttachRefusal | null>(null)
+  const refused = !!refusal && refusal !== retriedRefusal
   // An attach cannot be sent before the socket is open or from a hidden tab.
   // Waiting for both keeps a reload from spending its one attempt on a send
   // that could not leave.
@@ -63,16 +70,17 @@ export function OmnipusChatScreen() {
   const canAttach = connected && !hidden
 
   useEffect(() => {
-    if (!mainId || attached || attemptedId === mainId || !canAttach) return
+    if (!mainId || attached || refused || attemptedId === mainId || !canAttach) return
     setAttemptedId(mainId)
     openOmnipusChat({ workspaces: workspacesQuery.data ?? [], sessions: sessionsQuery.data ?? [] })
-  }, [mainId, attached, attemptedId, canAttach, workspacesQuery.data, sessionsQuery.data])
+  }, [mainId, attached, refused, attemptedId, canAttach, workspacesQuery.data, sessionsQuery.data])
 
   const pending = workspacesQuery.isPending
-  const unavailable = !attached && ((!pending && !mainId) || (!!mainId && attemptedId === mainId))
+  const unavailable = !attached && ((!pending && !mainId) || (!!mainId && (refused || attemptedId === mainId)))
 
   const retry = () => {
     setAttemptedId(null)
+    setRetriedRefusal(refusal)
     void workspacesQuery.refetch()
     void sessionsQuery.refetch()
   }

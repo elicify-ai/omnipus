@@ -35,6 +35,8 @@ export interface ImageModelCardProps { // not-wire-format: React props
   catalog?: ProvidersCatalog | null
   onChoose: (choice: ImageModelUpdateRequest) => void
   onRemove: () => void
+  /** How many removals were saved. */
+  removals?: number
   /** Reads the image model and the list again. */
   onRetry: () => void
   retrying?: boolean
@@ -68,6 +70,7 @@ export function ImageModelCard({
   catalog,
   onChoose,
   onRemove,
+  removals = 0,
   onRetry,
   retrying = false,
 }: ImageModelCardProps) {
@@ -82,6 +85,14 @@ export function ImageModelCard({
   useEffect(() => {
     if (choices > 0) card.current?.scrollIntoView?.({ block: 'center' })
   }, [choices])
+
+  // The Save bar loses its buttons once the removal is saved, and the focus
+  // with them. Someone who moved on meanwhile keeps their place.
+  useEffect(() => {
+    const focused = document.activeElement
+    const left = focused && focused !== document.body && !focused.closest('[data-testid="settings-save-bar"]')
+    if (removals > 0 && !left) changeButton.current?.focus()
+  }, [removals])
 
   const groups = useMemo(() => list?.groups ?? [], [list])
   const nameOf = useMemo(() => {
@@ -118,7 +129,7 @@ export function ImageModelCard({
   }
 
   const listedModel = imageModel ? modelIn(imageModel.provider, imageModel.model) : undefined
-  const providerName = imageModel ? nameOf(imageModel.provider) : ''
+  const providerName = imageModel ? copy.imageModelProviderName(imageModel.provider, nameOf(imageModel.provider)) : ''
   const line = imageModel
     ? statusLine(imageModel, providerName, groups.find((g) => g.provider === imageModel.provider), listStatus)
     : null

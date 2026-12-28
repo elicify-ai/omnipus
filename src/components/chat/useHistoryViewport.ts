@@ -33,7 +33,9 @@ export function historyLayoutHeight(element: HTMLElement): number {
 }
 type FillDirection = 'older' | 'newer'
 type FillOwner = { frame: number | null; finishLayout: (() => void) | null } // not-wire-format
-type Anchor = { position: string; offset: number; part?: { position: string; offset: number; element?: HTMLElement }; alternatives: { position: string; screenTop: number }[] } // not-wire-format
+type Anchor = { position: string; offset: number; part?: { position: string; offset: number; element?: HTMLElement }; alternatives: { position: string; screenTop: number }[]
+  /** A live reply's text blocks from the reader's own down, best first; only set for a reply still being written. */
+  lines?: { element: HTMLElement; offset: number }[] } // not-wire-format
 
 /** A row's drawn source parts (#1452 S11 reading position): the `data-history-part` markers that name a position. */
 function partMarkers(root: ParentNode): HTMLElement[] {
@@ -43,6 +45,34 @@ function partMarkers(root: ParentNode): HTMLElement[] {
 function partMarker(root: ParentNode, position: string, held?: HTMLElement): HTMLElement | undefined {
   if (held?.isConnected && held.dataset.historyPart === position) return held
   return root.querySelector<HTMLElement>(`[data-history-part="${position.replace(/["\\]/g, '\\$&')}"]`) ?? undefined
+}
+
+/** Less of a text block than this in view is not a line somebody reads. */
+const READABLE_LINE = 16
+/**
+ * The text blocks of a live reply that can hold the reader's place. Saved rows
+ * have source part markers instead. A tool's own box is never a place: it is
+ * what changes size, or goes away, while the text below it is read.
+ */
+function liveTextBlocks(row: HTMLElement): HTMLElement[] {
+  return [...row.querySelectorAll<HTMLElement>('[data-live-text] > * > *')]
+}
+/** Move a held place by a scroll that is already applied. */
+function moveHeld(held: Anchor, by: number): void {
+  held.offset += by
+  if (held.part) held.part.offset += by
+  for (const line of held.lines ?? []) line.offset += by
+}
+
+// Empty room above the first row. Near the start of a chat, content above the
+// held line can shrink by more than the list can still scroll back; only room
+// above it keeps the line in place then. A measured height, not a design space.
+function readingRoom(scroller: HTMLElement): number {
+  return Number.parseFloat(scroller.querySelector<HTMLElement>('[data-history-content]')?.style.marginTop ?? '') || 0
+}
+function setReadingRoom(scroller: HTMLElement, height: number): void {
+  const content = scroller.querySelector<HTMLElement>('[data-history-content]')
+  if (content && readingRoom(scroller) !== height) content.style.marginTop = height > 0 ? `${height}px` : ''
 }
 
 /**
@@ -143,7 +173,10 @@ function captureAnchor(scroller: HTMLElement, rows: HTMLElement[], offset: (elem
   // list shows first.
   const heldPart = refs.anchor.current?.part ? partMarker(scroller, refs.anchor.current.part.position, refs.anchor.current.part.element) : undefined
   const kept = heldPart && within(heldPart, scroller.clientHeight) ? heldPart : undefined
-  const keptRow = kept?.closest<HTMLElement>('[data-history-anchor]') ?? undefined
+  // The same for a held line of a live reply: a shorter picture above it
+  // brings earlier text into view that the reader is not reading.
+  const keptLine = refs.anchor.current?.lines?.find(line => line.element.isConnected && within(line.element, scroller.clientHeight))?.element
+  const keptRow = (kept ?? keptLine)?.closest<HTMLElement>('[data-history-anchor]') ?? undefined
   const first = keptRow ?? visible[0]
   if (!first) return
   const alternatives = [...visible, ...mounted.filter(row => rect(row).bottom <= top).reverse()]
@@ -151,7 +184,11 @@ function captureAnchor(scroller: HTMLElement, rows: HTMLElement[], offset: (elem
   // Inside a row that combines several sources, the reader's point is the
   // topmost visible source part, not the row's own (first) position.
   const part = kept ?? partMarkers(first).find(item => within(item, scroller.clientHeight))
+  const blocks = part ? [] : liveTextBlocks(first)
+  const from = keptLine ? blocks.indexOf(keptLine) : blocks.findIndex(block => within(block, scroller.clientHeight) && rect(block).bottom - top >= READABLE_LINE)
+  const lines = from < 0 ? [] : blocks.slice(from).filter(block => within(block, scroller.clientHeight)).map(element => ({ element, offset: offset(element) }))
   refs.anchor.current = { position: first.dataset.historyAnchor!, offset: offset(first), ...(part ? { part: { position: part.dataset.historyPart!, offset: offset(part), element: part } } : {}),
+    ...(lines.length ? { lines } : {}),
     alternatives: alternatives.map(row => ({ position: row.dataset.historyAnchor!, screenTop: rect(row).top - top })) }
   const protectedPositions = new Set(visible.filter(row => rect(row).top < top + 2 * scroller.clientHeight).flatMap(row => {
     const parts = partMarkers(row)
@@ -181,7 +218,7 @@ function rememberPlace(sid: string, refs: AnchorRefs, reading: boolean): void {
   const held = refs.anchor.current
   const top = refs.settledTop.current
   if (!reading || !held || top === null) return
-  leftPlaces.set(sid, { top, anchor: { ...held, part: held.part && { ...held.part, element: undefined } } })
+  leftPlaces.set(sid, { top, anchor: { ...held, lines: undefined, part: held.part && { ...held.part, element: undefined } } })
   if (leftPlaces.size > LEFT_PLACES) leftPlaces.delete(leftPlaces.keys().next().value!)
 }
 
@@ -223,8 +260,7 @@ function correctAnchor(scroller: HTMLElement, rows: () => HTMLElement[], offset:
   if (refs.settledTop.current !== null) {
     const moved = scroller.scrollTop - refs.settledTop.current
     if (moved < 0 && scroller.scrollTop >= scroller.scrollHeight - scroller.clientHeight - 1) {
-      held.offset += moved
-      if (held.part) held.part.offset += moved
+      moveHeld(held, moved)
       refs.settledTop.current = scroller.scrollTop
     } else if (Math.abs(moved) > scroller.clientHeight) {
       // The reader jumped and the scroll event is still to come. The old row is
@@ -246,8 +282,22 @@ function correctAnchor(scroller: HTMLElement, rows: () => HTMLElement[], offset:
   // fold re-keyed or re-slotted the row around it.
   const part = held.part ? partMarker(scroller, held.part.position, held.part.element) : undefined
   if (part && held.part) held.part.element = part
-  let row = part?.closest<HTMLElement>('[data-history-anchor]') ?? mounted().find(item => item.dataset.historyAnchor === held.position)
-  if (part) { delta = offset(part) - held.part!.offset; if (row) held.position = row.dataset.historyAnchor!; held.offset = row ? offset(row) - delta : held.offset }
+  // A live reply is held at the line being read, not at its top: a tool above
+  // that line can change its height at any time.
+  const line = held.lines?.find(item => item.element.isConnected)
+  const point = line?.element ?? part
+  const place = line ?? held.part
+  let row = point?.closest<HTMLElement>('[data-history-anchor]') ?? mounted().find(item => item.dataset.historyAnchor === held.position)
+  if (point && place) {
+    delta = offset(point) - place.offset
+    const missing = -(scroller.scrollTop + delta)
+    if (line && missing >= 1) {
+      setReadingRoom(scroller, readingRoom(scroller) + missing)
+      delta = offset(point) - place.offset
+    }
+    if (row) held.position = row.dataset.historyAnchor!
+    held.offset = row ? offset(row) - delta : held.offset
+  }
   else if (row) delta = offset(row) - held.offset
   else {
     // A prepend can move the retained anchor outside the mounted range before
@@ -284,15 +334,14 @@ function correctAnchor(scroller: HTMLElement, rows: () => HTMLElement[], offset:
     // pass neither applies this delta twice nor forgets the part a scroll
     // edge clamp or device-pixel snapping held back.
     const applied = scroller.scrollTop - before
-    held.offset += applied
-    if (held.part) held.part.offset += applied
+    moveHeld(held, applied)
     residual = delta - applied
     refs.settledTop.current = scroller.scrollTop
     queueMicrotask(() => { refs.compensating.current = false })
     // The scroll can re-lay out the list synchronously (a virtual range
     // re-render with new estimates above). A held part that is not where it
     // belongs yet is corrected by the next layout pass, never re-anchored here.
-    if (part?.isConnected && held.part) residual = offset(part) - held.part.offset
+    if (point?.isConnected && place) residual = offset(point) - place.offset
   }
   if (refs.priorFocus.current && !refs.priorFocus.current.isConnected) scroller.focus({ preventScroll: true })
   // Re-anchor only once the held row sits where it belongs. Re-capturing the
@@ -563,7 +612,11 @@ export function useHistoryViewport(scrollRef: RefObject<HTMLDivElement | null>, 
   }, [anchorRefs, offset, rows, scrollRef])
   const correct = useCallback(() => {
     const scroller = scrollRef.current
-    if (!scroller || current.current.history.viewMode !== 'historical') return
+    if (!scroller) return
+    if (current.current.history.viewMode !== 'historical') { setReadingRoom(scroller, 0); return }
+    // Room the reader has scrolled past goes away unseen: the correction below
+    // takes the same distance off the scroll position.
+    if (anchor.current && scroller.scrollTop >= readingRoom(scroller)) setReadingRoom(scroller, 0)
     correctAnchor(scroller, rows, offset, anchorRefs, current.current.anchorOffset, capture, position => {
       const row = current.current.messages.find(message => message.historyPosition === position || message.historyParts?.some(part => part.position === position))
       return row ? row.historyPosition ?? `live:${row.id}` : undefined
@@ -669,13 +722,14 @@ export function useHistoryViewport(scrollRef: RefObject<HTMLDivElement | null>, 
   useLayoutEffect(() => {
     samples.current.reset(); heights.current.clear(); drawn.current.disconnect(); anchor.current = null; settledTop.current = null; ownedTop.current = null; opening.current = true
     priorFocus.current = null; priorWidth.current = 0; lastTop.current = 0; leftFollowLatest.current = false; downward.current = false; setPrefix(0)
+    if (scrollRef.current) setReadingRoom(scrollRef.current, 0)
     const opened = sourceRef.current
     return () => {
       cancelFill(); samples.current.reset(); heights.current.clear(); drawn.current.disconnect(); anchor.current = null; priorFocus.current = null
       current.current = { sid: null, history: emptyHistoryState(), messages: [], verbose, anchorOffset: undefined, source: null }
       if (sid) { opened.forgetGeometry(); opened.releaseProtection() }
     }
-  }, [sid, verbose, cancelFill])
+  }, [sid, verbose, cancelFill, scrollRef])
   useLayoutEffect(() => {
     const scroller = scrollRef.current
     if (!scroller || !sid) return
