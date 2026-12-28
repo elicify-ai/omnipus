@@ -59,7 +59,9 @@
  * g alone still uses the shared live-model gateway and its real 31-minute wait.
  */
 
-import { expect, type Page } from '@playwright/test'
+import { expect, type Page, type WebSocketRoute } from '@playwright/test'
+import { WsFrame } from '../../src/lib/api/generated/ws-schemas'
+import { startScriptedReplyProvider } from './fixtures/scripted-reply-provider'
 import type { AttachSessionFrame, CatchUpCompleteFrame, ClientFrame, ServerFrame } from '@/lib/api/generated/asyncapi-types'
 import type { SessionDetail } from '@/lib/api/generated/openapi-types'
 import { test } from './fixtures/console-errors'
@@ -75,6 +77,135 @@ import {
   startHeldStreamProvider,
   type HeldStreamProvider,
 } from './fixtures/held-stream-provider'
+
+test.describe('Omnipus two-tab history recovery', () => {
+  test.use({ storageState: { cookies: [], origins: [] } })
+  test.describe.configure({ retries: 0 })
+
+  test('P3: two socket replacements after a failed history read recover only the affected Omnipus tab', async ({ context }) => {
+    test.setTimeout(120_000) // Isolated gateway startup and the client's native reconnect backoff.
+    const prompt = 'Keep this current planning note.'
+    const answer = 'The current planning note is saved.'
+    const draft = 'This is still my unsent note in the other tab.'
+    const provider = await startScriptedReplyProvider(() => answer)
+    let gateway: GatewayProcess | undefined
+    try {
+      gateway = await GatewayProcess.start({ apiBase: provider.url })
+      const { baseURL } = gateway
+      await context.addCookies((await gateway.browserStorageState()).cookies)
+      const peer = await context.newPage()
+      const peerSockets: string[] = []
+      const peerCloses: string[] = []
+      peer.on('websocket', socket => {
+        if (new URL(socket.url()).pathname !== '/api/v1/chat/ws') return
+        peerSockets.push(socket.url())
+        socket.on('close', () => peerCloses.push(socket.url()))
+      })
+      const url = `${baseURL}/#/omnipus`
+      const screen = (page: Page) => page.getByTestId('omnipus-chat-screen')
+      const history = (page: Page) => screen(page).getByRole('region', { name: 'Conversation history', exact: true })
+      await peer.goto(url)
+      await expect(screen(peer)).toBeVisible()
+      await expect(chatInput(peer)).toBeEnabled()
+      await waitForConnected(peer)
+      await chatInput(peer).fill(prompt)
+      await chatInput(peer).press('Enter')
+      await expect(history(peer).getByText(answer, { exact: true })).toBeVisible()
+      await expect(stopButton(peer)).toHaveCount(0)
+      await chatInput(peer).fill(draft)
+      expect(provider.state().calls, 'the current saved conversation was produced by one real request').toBe(1)
+      expect(peerSockets, 'the peer has an actual chat socket').toHaveLength(1)
+      const transcript = await history(peer).innerText()
+      const peerChanges = await history(peer).evaluateHandle(thread => {
+        const baseline = thread.textContent
+        const changes: Array<string | null> = []
+        const observer = new MutationObserver(() => {
+          if (thread.textContent !== baseline) changes.push(thread.textContent)
+        })
+        observer.observe(thread, { subtree: true, childList: true, characterData: true })
+        return { changes, disconnect: () => observer.disconnect() }
+      })
+      const expectPeerUnchanged = async (stage: string) => {
+        expect(await history(peer).innerText(), `${stage}: the other tab's conversation has not changed`).toBe(transcript)
+        expect(await peerChanges.evaluate(evidence => evidence.changes), `${stage}: the other tab never changed text between checkpoints`).toEqual([])
+        await expect(chatInput(peer), `${stage}: the other tab retains its unsent draft`).toHaveValue(draft)
+        await expect(chatInput(peer), stage).toBeEnabled()
+        await expect(screen(peer).getByRole('alert'), stage).toHaveCount(0)
+        expect(peerCloses, `${stage}: the other tab has not disconnected`).toEqual([])
+        expect(peerSockets, `${stage}: the other tab has not opened a replacement socket`).toHaveLength(1)
+      }
+
+      const reader = await context.newPage()
+      const sockets: WebSocketRoute[] = []
+      const attaches: Array<{ generation: number; session: string }> = []
+      const sends: string[] = []
+      const held: number[] = []
+      const delivered: number[] = []
+      await reader.routeWebSocket(/\/api\/v1\/chat\/ws(?:\?|$)/, socket => {
+        sockets.push(socket)
+        const generation = sockets.length
+        const upstream = socket.connectToServer()
+        let session: string | undefined
+        socket.onMessage(raw => {
+          const outbound = WsFrame.parse(JSON.parse(raw.toString()))
+          if (outbound.type === 'attach_session') {
+            session = outbound.session_id
+            attaches.push({ generation, session })
+          }
+          if (outbound.type === 'message') sends.push(outbound.content)
+          upstream.send(raw)
+        })
+        upstream.onMessage(raw => {
+          const incoming = WsFrame.parse(JSON.parse(raw.toString()))
+          if (!session || !('session_id' in incoming) || incoming.session_id !== session) { socket.send(raw); return }
+          if (generation === 1) {
+            // Fail the addressed replay after its header, using the gateway's actual rejected-read frame pair.
+            if (incoming.type === 'session_snapshot') socket.send(raw)
+            if (incoming.type === 'catch_up_complete' && held.length === 0) {
+              held.push(generation)
+              socket.send(JSON.stringify(WsFrame.parse({ type: 'error', session_id: session, message: 'replay aborted: history read failed' })))
+              socket.send(JSON.stringify(WsFrame.parse({ type: 'done', session_id: session, stats: { replay_error: true } })))
+            }
+            return
+          }
+          if (generation === 2) {
+            if (incoming.type === 'catch_up_complete') held.push(generation)
+            return // Real response reached the relay, but this socket is about to be retired.
+          }
+          socket.send(raw)
+          if (incoming.type === 'catch_up_complete') delivered.push(generation)
+        })
+      })
+      await reader.goto(url)
+      await expect(screen(reader).getByText('Could not load messages.', { exact: true })).toBeVisible()
+      await expect(history(reader).getByText(answer, { exact: true }), 'the failed read has not already shown the latest answer').toHaveCount(0)
+      expect(held, 'the first real response was replaced with a failed history read').toEqual([1])
+      await expectPeerUnchanged('after the first tab fails to read history')
+      await sockets[0].close({ code: 1001, reason: 'replace failed Omnipus connection' })
+      await expect.poll(() => held, { message: 'the first replacement attaches and has a real answer awaiting delivery' }).toEqual([1, 2])
+      await sockets[1].close({ code: 1001, reason: 'replace the pending Omnipus connection' })
+      await expect.poll(() => delivered, { message: 'the second replacement alone completes in the reader' }).toEqual([3])
+      expect([...new Set(attaches.map(attempt => attempt.generation))]).toEqual([1, 2, 3])
+      expect(new Set(attaches.map(attempt => attempt.session)).size, 'both replacements address the same Omnipus conversation').toBe(1)
+      await expect(history(reader).getByText(prompt, { exact: true })).toHaveCount(1)
+      await expect(history(reader).getByText(answer, { exact: true })).toBeInViewport()
+      await expect(history(reader).getByText(prompt, { exact: true })).toBeInViewport()
+      expect(await history(reader).getByTestId(/^(user|assistant)-message$/).allTextContents()).toEqual([
+        expect.stringContaining(prompt), expect.stringContaining(answer),
+      ])
+      await expect(screen(reader).getByText('Could not load messages.', { exact: true })).toHaveCount(0)
+      await expect(chatInput(reader)).toBeEnabled()
+      await expectPeerUnchanged('after both replacements recover the first tab')
+      await peerChanges.evaluate(evidence => evidence.disconnect())
+      await peerChanges.dispose()
+      expect(sends, 'socket recovery never sends any user message').toEqual([])
+      expect(provider.state().calls, 'recovering the reader does not run the model again').toBe(1)
+      expect(provider.failures()).toEqual([])
+    } finally {
+      try { await gateway?.stop() } finally { await provider.close() }
+    }
+  })
+})
 
 const stopButton = (page: Page) => page.locator('[data-testid="stop-btn"]')
 // An assistant reply row in ANY status, including the running one (the shared

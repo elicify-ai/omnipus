@@ -38,6 +38,9 @@ import { deflateSync } from 'node:zlib'
 import { expect, test, type Browser, type Locator, type Page } from '@playwright/test'
 import { FIXTURE_MODEL_ID } from './fixtures/create-image-chat-harness/fixture-model'
 import { checkDisplayContentsNoticeVisibility } from './fixtures/helper-notices-instrument'
+import { SessionHistoryResponse } from '../../src/lib/api/generated/schemas'
+import { WsFrame } from '../../src/lib/api/generated/ws-schemas'
+import type { SessionHistoryResponse as HistoryPage } from '../../src/lib/api/generated/openapi-types'
 
 const SID = 'sess_create_image_browser'
 const BUILD_ID_PREFIX = 'create-image-chat'
@@ -1726,6 +1729,178 @@ for (const kind of ['picture', 'ordinary answer'] as const) {
     })
   }
 }
+
+function savedAnswerPage(prompt: string, text: string, calls: NonNullable<HistoryPage['entries'][number]['tool_calls']>) {
+  const entries: HistoryPage['entries'] = [
+    { id: 'live-user', type: 'message', role: 'user', content: prompt, timestamp: NOW, agent_id: 'agent-1', history_position: historyPos(0) },
+    { id: 'saved-tool', type: 'tool_call', role: 'assistant', content: '', timestamp: NOW, agent_id: 'agent-1', turn_id: 'turn-browser', history_position: historyPos(1), tool_calls: calls },
+    { id: 'live-assistant', type: 'message', role: 'assistant', content: text, timestamp: NOW, agent_id: 'agent-1', turn_id: 'turn-browser', history_position: historyPos(2) },
+  ]
+  return SessionHistoryResponse.parse({
+    session_id: SID, entries, has_earlier: false, has_later: false,
+    page_info: { ...oldPictureHistoryPage().page_info, row_count: 2 + calls.length, source_group_count: entries.length,
+      first_position: historyPos(0), last_position: historyPos(2) },
+  } satisfies HistoryPage)
+}
+
+function savedAnswerText(page: Page, text: string) {
+  const position = historyPos(2)
+  // The narration can own the whole row or a part of a row shared with its tool.
+  return page.getByText(text, { exact: true }).and(page.locator(`[data-history-part="${position}"] *, [data-history-position="${position}"] *`))
+}
+
+test('P1: without ResizeObserver the reading line holds through an upper picture failure and its saved replay', async ({ browser }) => {
+  const { page, close, pageErrors } = await openFixture(browser, { width: 1280, height: 900 }, { plainList: true })
+  try {
+    expect(await page.evaluate(() => typeof ResizeObserver), 'the plain-list prerequisite').toBe('undefined')
+    await seed(page, streamingTurn(), true)
+    const id = 'p1-failed-picture'
+    const marker = 'I am reading this same sentence below the picture.'
+    const text = `${marker}\n\n${trailingText('plain')}`
+    const savedOnly = 'This last sentence is from saved history.'
+    const params = { prompt: 'A boat', shape: 'square' }
+    const refusal = 'The picture provider declined this picture because of its content rules.'
+    const failure = { error: 'image_failed', kind: 'refused', reason: refusal,
+      message: 'Do not try again unless the user asks.', tool: 'create_image' }
+    const waiting = page.locator(`[data-testid="create-image-frame"][data-image-call-id="${id}"]`)
+    const failed = page.locator(`[data-testid="create-image-line"][data-image-call-id="${id}"]`)
+    const deliver = (value: unknown) => frame(page, WsFrame.parse(value))
+    await deliver({ ...startFrame(id, 'square'), params })
+    await expect(waiting).toBeVisible()
+    await frame(page, tokenFrame('live-assistant', text))
+    await waitForText(page, 'plain28')
+    const held = await scrollReaderToLine(page, marker)
+    expect(held.maxScroll - held.scrollTop, 'the reader is away from the latest end').toBeGreaterThan(1)
+    const before = await readingPlace(page, marker)
+    expectReadingPlace(before, marker, 'before the upper frame fails')
+    const upperBox = await waiting.boundingBox()
+    if (!upperBox) throw new Error('SETUP: there is no upper picture frame')
+    expect(before.top).toBeGreaterThanOrEqual(upperBox.y + upperBox.height - 1)
+
+    const result = { text: JSON.stringify(failure), error: true }
+    await deliver(resultFrame(id, result, 'error'))
+    await expect(waiting).toHaveCount(0)
+    await expect(failed.getByText(refusal, { exact: true })).toBeVisible()
+    await settleFrames(page)
+    const failedBox = await failed.boundingBox()
+    if (!failedBox) throw new Error('SETUP: there is no failed picture line')
+    expect(upperBox.height - failedBox.height, 'the upper picture actually shrank').toBeGreaterThan(1)
+    const afterFailure = await readingPlace(page, marker)
+    expectReadingPlace(afterFailure, marker, 'after the upper frame fails')
+    expect.soft(Math.abs(afterFailure.top - before.top), 'failure moves the marked text by at most 1 px').toBeLessThanOrEqual(1)
+    await expect(page.getByText(savedOnly, { exact: true })).toHaveCount(0)
+    const liveLine = page.locator('[data-history-anchor="live:live-assistant"]').getByText(marker, { exact: true })
+    await expect(liveLine, 'the marked text is still live before replay').toHaveCount(1)
+
+    const latest = savedAnswerPage('Make pictures for me', `${text}\n\n${savedOnly}`, [
+      { id, tool: 'create_image', status: 'error', content_state: 'full', parameters: params, result },
+    ])
+    const original = (i: number) => ({ position: latest.entries[i].history_position, entry_id: latest.entries[i].id,
+      ...(latest.entries[i].turn_id ? { turn_id: latest.entries[i].turn_id } : {}) })
+    const { entries, ...metadata } = latest
+    await page.evaluate(value => window.__setHistoryPage(value), latest)
+    await deliver({ type: 'session_snapshot', ...metadata, seq: 100, boot_id: 'p1-saved', reason: 'unknown_position' })
+    await deliver({ type: 'session_state', session_id: SID, user_id: 'fixture-reader', emitted_at: NOW, pending_approvals: [], history_state: { status: 'available' } })
+    await deliver({ type: 'replay_message', session_id: SID, id: entries[0].id, role: 'user', agent_id: 'agent-1',
+      timestamp: NOW, content: 'Make pictures for me', history_origin: original(0) })
+    await deliver({ ...startFrame(id, 'square'), params, history_origin: original(1) })
+    await deliver({ ...resultFrame(id, result, 'error'), history_origin: original(1) })
+    await deliver({ type: 'replay_message', session_id: SID, id: entries[2].id, role: 'assistant', agent_id: 'agent-1',
+      timestamp: NOW, turn_id: 'turn-browser', content: `${text}\n\n${savedOnly}`, history_origin: original(2) })
+    await deliver({ type: 'done', session_id: SID, stats: { frames_emitted: 4 } })
+    await deliver({ type: 'catch_up_complete', session_id: SID, mode: 'snapshot', seq: 100, boot_id: 'p1-saved' })
+
+    await expect(liveLine, 'saved history replaces rather than duplicates the live text').toHaveCount(0)
+    await expect(savedAnswerText(page, marker)).toHaveCount(1)
+    await expect(savedAnswerText(page, savedOnly)).toHaveCount(1)
+    await expect(failed, 'the failed picture survives once').toHaveCount(1)
+    await settleFrames(page)
+    const saved = await readingPlace(page, marker)
+    expectReadingPlace(saved, marker, 'after saved history replaces the live answer')
+    expect.soft(Math.abs(saved.top - afterFailure.top), 'replay moves the same text by at most 1 px').toBeLessThanOrEqual(1)
+    expect(Math.abs(saved.top - before.top), 'the same line remains within 1 px of its original location').toBeLessThanOrEqual(1)
+    expect(pageErrors).toEqual([])
+  } finally { await close() }
+})
+
+async function latestGap(list: Locator) {
+  return list.evaluate(el => {
+    const content = el.querySelector<HTMLElement>('[data-history-content]')
+    const last = content?.querySelector<HTMLElement>('[data-history-position]:last-child')
+    if (!last || !content) throw new Error('The saved latest row is not drawn')
+    const rect = el.getBoundingClientRect()
+    const style = getComputedStyle(el)
+    return {
+      top: content.getBoundingClientRect().top - rect.top + el.scrollTop - el.clientTop - parseFloat(style.paddingTop),
+      bottom: rect.top + el.clientTop + el.clientHeight - last.getBoundingClientRect().bottom - parseFloat(style.paddingBottom),
+      distance: el.scrollHeight - el.clientHeight - el.scrollTop,
+    }
+  })
+}
+
+test('P2: finishing an ordinary answer and returning to latest clears both gaps, including after reload', async ({ browser }) => {
+  const prompt = 'List the entries for me'
+  const marker = 'The first paragraph below the tool output.'
+  const last = 'This is the latest paragraph after the tool has finished.'
+  const streamed = `${marker}\n\n${trailingText('ordinary')}\n\n${trailingText('tail')}`
+  const text = `${streamed}\n\n${last}`
+  const latest = savedAnswerPage(prompt, text, [{ id: 'call-reader-gap', tool: 'bash', status: 'success', content_state: 'full',
+    parameters: { command: 'List fixture entries' }, result: { text: Array.from({ length: 64 }, (_, i) => `Fixture entry ${i + 1}`).join('\n') } }])
+  const { page, close, pageErrors } = await openFixture(browser, { width: 1280, height: 900 })
+  try {
+    const [user, assistant] = streamingTurn()
+    await seed(page, [{ ...user, content: prompt }, assistant], true)
+    await page.evaluate(value => window.__setHistoryPage(value), latest)
+    const list = page.getByTestId('virtualized-message-list')
+    const first = list.locator('[data-index="0"]').filter({ has: page.getByText(prompt, { exact: true }) })
+    const inset = () => first.evaluate(row => {
+      const viewport = row.closest<HTMLElement>('[data-testid="virtualized-message-list"]')!
+      return row.getBoundingClientRect().top - viewport.getBoundingClientRect().top + viewport.scrollTop
+    })
+    const restingInset = await inset()
+    const shrink = await openToolBox(page, list, 'ordinary answer')
+    await frame(page, tokenFrame('live-assistant', streamed))
+    await waitForText(page, 'tail28')
+    const placed = await scrollReaderToLine(page, marker)
+    expect(placed.maxScroll - placed.scrollTop, 'detached with ordinary text still streaming').toBeGreaterThan(1)
+    const returnButton = page.getByRole('button', { name: 'Return to latest', exact: true })
+    await expect(returnButton).toBeVisible()
+    await shrink()
+    await settleFrames(page)
+    expect(await inset() - restingInset, 'shrinking the tool left real temporary space before the first row').toBeGreaterThan(1)
+    await frame(page, tokenFrame('live-assistant', `\n\n${last}`))
+    await frame(page, WsFrame.parse({ type: 'done', session_id: SID, turn_id: 'turn-browser', message_id: 'live-assistant', stats: { tokens: 10, cost: 0 } }))
+    await expect(page.getByTestId('streaming-message-anchor'), 'the ordinary answer has finished before returning').toHaveCount(0)
+    expect(await page.evaluate(() => window.__historyRequests()), 'Return to latest has not read saved history yet').toBe(0)
+    await returnButton.click()
+
+    const expectCleanLatest = async (stage: string) => {
+      await expect(returnButton, stage).toHaveCount(0)
+      await expect(savedAnswerText(page, last), stage).toBeInViewport()
+      await settleFrames(page)
+      const gap = await latestGap(list)
+      expect.soft(Math.abs(gap.top), `${stage}: no extra space above the first row`).toBeLessThanOrEqual(1)
+      expect.soft(Math.abs(gap.bottom), `${stage}: no extra space below the latest row`).toBeLessThanOrEqual(1)
+      expect.soft(Math.abs(gap.distance), `${stage}: at the latest end`).toBeLessThanOrEqual(1)
+      expectReadingPlace(await readingPlace(page, last), last, stage)
+    }
+    await expectCleanLatest('after Return to latest')
+    expect(await page.evaluate(() => window.__historyRequests()), 'one latest read when returning').toBe(1)
+    const bounds = await list.boundingBox()
+    if (!bounds) throw new Error('SETUP: the conversation has no scrollport')
+    await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2)
+    await page.mouse.wheel(0, -bounds.height)
+    await expect(returnButton, 'the reader leaves the latest end again before reload').toBeVisible()
+    await expect(page.getByText(last, { exact: true }), 'the latest text is no longer in view').not.toBeInViewport()
+    await page.addInitScript(historyPage => {
+      ;(window as unknown as { __INITIAL_HISTORY_PAGE?: unknown }).__INITIAL_HISTORY_PAGE = historyPage
+    }, latest)
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await expectCleanLatest('after cold reload')
+    expect(await page.evaluate(() => window.__historyRequests()), 'the reloaded document read real REST fixture history once').toBe(1)
+    expect(pageErrors).toEqual([])
+  } finally { await close() }
+})
 
 test('T-40 negative control: direct sizing detects a wrong-height frame and the 1 px oracle detects movement without the live-text hold', async ({ browser }) => {
   const { page, close, pageErrors } = await openFixture(browser, { width: 1280, height: 900 })
