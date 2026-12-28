@@ -562,17 +562,6 @@ export function BrowserLiveView({
   const flushWheelBeforeResize = useCallback(() => {
     if (captureRef.current.id) flushWheelBeforeActionRef.current()
   }, [])
-  // A sent resize waits for its picture: a newer picture, or one of another
-  // size. Input keeps working. Until it comes the panel does not count as
-  // working, so the one 15 s clock runs from when the resize was noticed and
-  // ends in the not-connected message (architect row, #2334).
-  const [viewportWait, setViewportWait] = useState<{ since: number } | null>(null)
-  const viewportWaitRef = useRef<{ since: number; id: string | null; generation: number; css: { width: number; height: number } | null } | null>(null)
-  const endViewportWait = useCallback(() => {
-    if (!viewportWaitRef.current) return
-    viewportWaitRef.current = null
-    setViewportWait(null)
-  }, [])
 
   const framePresentationTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const suppliedStreamRef = useRef(mediaStreamProp)
@@ -580,10 +569,6 @@ export function BrowserLiveView({
   const refreshFrameGate = useCallback((): void => {
     const gate = captureRef.current.gate
     const state = gate.read(performance.now())
-    const wait = viewportWaitRef.current
-    const capture = captureRef.current
-    if (wait && state.status === 'ready' && (capture.id !== wait.id || state.generation > wait.generation ||
-      (capture.css !== null && (capture.css.width !== wait.css?.width || capture.css.height !== wait.css?.height)))) endViewportWait()
     if (framePresentationTimerRef.current !== null) clearTimeout(framePresentationTimerRef.current)
     framePresentationTimerRef.current = null
     if (state.status === 'presenting') {
@@ -605,7 +590,7 @@ export function BrowserLiveView({
       requiresFreshViewerRef.current = true
       requestFreshViewerRef.current()
     }
-  }, [endViewportWait])
+  }, [])
   const acceptCapture = useCallback((id: string, generation: number): boolean => {
     const current = captureRef.current
     if (current.retired.has(id)) return false
@@ -691,7 +676,7 @@ export function BrowserLiveView({
   const frameProofUnavailable = frameCallbacksUnavailable || (frameGateState.status === 'locked' && frameGateState.reason === 'presentation-time-unavailable')
   const pictureCurrent = frameProofUnavailable || frameGateState.status === 'ready'
   const pictureOk = pictureWorks && pictureCurrent && !trackMuted
-  const liveOk = connected && pictureOk && inputState === 'ready' && viewportWait === null
+  const liveOk = connected && pictureOk && inputState === 'ready'
   useEffect(() => {
     // Any missing picture after one was shown is a first sign (page change,
     // refused new picture, stopped feed, muted track, dropped connection).
@@ -709,10 +694,6 @@ export function BrowserLiveView({
     // be pending from the commit where everything worked and would erase it.
     if (inputState === 'failed') markDropped()
   }, [inputState, markDropped])
-  useEffect(() => {
-    // Same reason as above: an effect, so a late clear cannot erase it.
-    if (viewportWait) markDropped(viewportWait.since)
-  }, [viewportWait, markDropped])
   useEffect(() => {
     if (videoReady) setPictureShown(true)
   }, [videoReady])
@@ -1159,8 +1140,6 @@ export function BrowserLiveView({
     setPictureMissingSince(null)
     videoUnsteadyRef.current = false
     setVideoUnsteady(false)
-    viewportWaitRef.current = null
-    setViewportWait(null)
     // The clock starts with the opening itself, and again with Retry: the
     // message comes 15 s after opening if picture and input are not both
     // working by then (architect, 27 Dec, Mac review point 3).
@@ -1326,7 +1305,6 @@ export function BrowserLiveView({
         inputMachine?.resetAttachment()
         browserAttachedRef.current = false
         captureRef.current = { id: null, generation: 0, marker: null, css: null, gate: new BrowserFrameGate(), retired: new Set() }
-        endViewportWait()
         streamIdentityRef.current = null
         captureViewerNeededRef.current = false
         currentStreamRef.current = null
@@ -1652,13 +1630,9 @@ export function BrowserLiveView({
     if (!el) return undefined
     let timer: ReturnType<typeof setTimeout> | null = null
     let deferredForInput = false
-    // When this size change was first noticed: the first sign for the clock.
-    // A deferred or unchanged size forgets it; the next notice starts again.
-    let resizeNoticedAt: number | null = null
     const inputDefersResize = () => {
       if (!resizeInputBusyRef.current()) return false
       deferredForInput = true
-      resizeNoticedAt = null
       return true
     }
 
@@ -1701,10 +1675,7 @@ export function BrowserLiveView({
       // resize follows to replay it. The focusout listener registered below is
       // what closes that hole: it re-runs this same path once focus leaves, at
       // which point the size is real and either commits or dedups.
-      if (textFieldHasFocus(el)) {
-        resizeNoticedAt = null
-        return
-      }
+      if (textFieldHasFocus(el)) return
 
       const box = el.getBoundingClientRect()
       const w = Math.round(box.width)
@@ -1715,10 +1686,7 @@ export function BrowserLiveView({
       // A rebuild costs a visible blip, so ignore sub-threshold jitter (a
       // scrollbar appearing, a 1px layout settle). 8px is below what a user
       // would notice as wrong aspect but well above incidental churn.
-      if (prev && Math.abs(prev.w - w) < 8 && Math.abs(prev.h - h) < 8 && prev.dpr === dpr) {
-        resizeNoticedAt = null
-        return
-      }
+      if (prev && Math.abs(prev.w - w) < 8 && Math.abs(prev.h - h) < 8 && prev.dpr === dpr) return
 
       if (inputDefersResize()) return
 
@@ -1768,10 +1736,7 @@ export function BrowserLiveView({
           // through a 250ms window. Bailing without re-arming is safe ONLY
           // because the focusout listener below re-runs push() on blur; that
           // is what makes this a DEFERRAL rather than a drop.
-          if (textFieldHasFocus(el)) {
-            resizeNoticedAt = null
-            return
-          }
+          if (textFieldHasFocus(el)) return
 
           // Re-read the DPR instead of reusing push()'s: the chase can span a
           // window being dragged between displays with different pixel ratios.
@@ -1791,23 +1756,13 @@ export function BrowserLiveView({
             Math.abs(settled.h - nh) < 8 &&
             settled.dpr === settleDpr
           ) {
-            resizeNoticedAt = null
             return
           }
           if (inputDefersResize()) return
           const css = captureRef.current.css
-          const changesPicture = !css || css.width !== nw || css.height !== nh || (settled !== null && settled.dpr !== settleDpr)
-          if (changesPicture) flushWheelBeforeResize()
-          const noticedAt = resizeNoticedAt ?? Date.now()
-          resizeNoticedAt = null
+          if (!css || css.width !== nw || css.height !== nh || (settled && settled.dpr !== settleDpr)) flushWheelBeforeResize()
           if (wsRef.current?.sendViewport(nw, nh, settleDpr)) {
             lastSentViewportRef.current = { w: nw, h: nh, dpr: settleDpr }
-            const capture = captureRef.current
-            if (!changesPicture) endViewportWait()
-            else if (capture.id && capture.css && !viewportWaitRef.current) {
-              viewportWaitRef.current = { since: noticedAt, id: capture.id, generation: capture.generation, css: capture.css }
-              setViewportWait({ since: noticedAt })
-            }
           } else {
             // Log only (#2334): the next resize or Retry sends the size again.
             // A picture that then does not come is the normal 15 s clock.
@@ -1820,7 +1775,6 @@ export function BrowserLiveView({
     }
 
     const schedule = () => {
-      if (resizeNoticedAt === null) resizeNoticedAt = Date.now()
       if (timer !== null) clearTimeout(timer)
       timer = setTimeout(() => {
         timer = null
@@ -1907,7 +1861,7 @@ export function BrowserLiveView({
     // fresh open and the capture stayed at its hardcoded default. Same
     // dependency shape the wheel listener below already uses, for the same
     // reason.
-  }, [connected, attached, flushWheelBeforeResize, endViewportWait])
+  }, [connected, attached, flushWheelBeforeResize])
 
   const flushPendingMove = useCallback(() => {
     const pending = pendingMoveRef.current
