@@ -57,7 +57,7 @@ func resolveMediaRefsWithOffload(
 	rc workspaceRefcounter,
 	callerWorkspace string,
 ) []providers.Message {
-	return resolveMediaRefsForTurn(messages, store, maxSize, provider, model, sink, cat, rc, callerWorkspace, nil)
+	return resolveMediaRefsForTurn(messages, store, maxSize, provider, model, sink, cat, rc, callerWorkspace, nil, nil)
 }
 
 // resolveMediaRefsForTurn is resolveMediaRefsWithOffload with the turn's
@@ -75,6 +75,7 @@ func resolveMediaRefsForTurn(
 	rc workspaceRefcounter,
 	callerWorkspace string,
 	pdfs *chatPDFRegistry,
+	attached attachedFilePath,
 ) []providers.Message {
 	if store == nil {
 		return messages
@@ -193,7 +194,7 @@ func resolveMediaRefsForTurn(
 			// attachments) has no "workspace-relative path" to announce, so
 			// buildUploadAnnouncement returns "" for those and nothing is
 			// injected.
-			if announcement := buildUploadAnnouncement(ref, meta); announcement != "" {
+			if announcement := announceAttachedFile(ref, localPath, meta, callerWorkspace, attached); announcement != "" {
 				contentInjections = append(contentInjections, announcement)
 			}
 

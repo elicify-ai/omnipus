@@ -65,6 +65,8 @@ A sent file does not expire, so its card and download keep working after a reloa
 
 A picture an agent makes with `create_image` is saved in the folder `images` of the agent's working folder, as a new file each time. When that folder is in a workspace Library, the picture in the chat can be opened in the Library, like a sent file. When the working folder is not in any Library, the picture is still saved and the agent is told so, but it has no Library link.
 
+When you attach a file from a Library to a message, the agent is told the real path of that file, so it can open and change that same file. If the agent cannot read the file, for example because it is in another workspace, the agent gets no path and is told to ask you to attach it again.
+
 ## How to add files
 
 1. Open the Library and navigate into the workspace and folder you want the files in.
