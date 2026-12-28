@@ -109,9 +109,14 @@ func TestApprovedPictureStoppedBeforeStartSettlesReloadedReceipt(t *testing.T) {
 		}
 	}
 	require.Len(t, matching, 1, "one settled receipt for the prior approval")
-	assert.Contains(t, []string{"cancelled", "error"}, matching[0].Status,
-		"an approved-but-unstarted call must have a terminal refusal on reload, never a pending/running chip")
-	assert.Empty(t, matching[0].Result, "a refused call carries no picture")
+	assert.Equal(t, "denied", matching[0].Status,
+		"the settled receipt reloads as a refusal, never as pending/running")
+	assert.Equal(t, map[string]any{
+		"error":     true,
+		"permanent": true,
+		"reason":    "stop accepted",
+		"text":      "Not run: the turn was stopped before this tool call could start.",
+	}, matching[0].Result, "only the refusal fields are saved: no picture, media, path or Library data")
 }
 
 func runPictureRecheckChat(ctx context.Context, f *loopImageFixture, sid string) error {
