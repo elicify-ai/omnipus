@@ -398,6 +398,52 @@ describe('ModelSelector — constrainToCatalog (UAT model-catalog fix)', () => {
     expect(screen.getByText(/connect a provider to pick a model/i)).toBeInTheDocument()
   })
 
+  // The empty row in the chat composer is shown as ghost; its hint can be
+  // longer than the narrow row and is cut with ellipsis. Sources of the
+  // expected values: docs/providers-and-models.md ("The full name. With a
+  // mouse, point at a row to see the whole name"; "Long model names"), and
+  // the screen requirement that the empty model row keeps the full hint as
+  // hover text and that the chat row is not marked disabled.
+  it('in the chat, the empty model row keeps the full hint as its hover text', () => {
+    const hint = 'Connect a provider to pick a model — no models were returned by the connected providers'
+    render(
+      <ModelSelector
+        models={[]}
+        value=""
+        onChange={vi.fn()}
+        constrainToCatalog
+        variant="ghost"
+        triggerTestId="composer-model-selector"
+        emptyCatalogHint={hint}
+      />,
+    )
+    const row = screen.getByTestId('composer-model-selector')
+    expect(row, 'the chat row is not marked disabled so Enter manually stays usable').not.toHaveAttribute('aria-disabled', 'true')
+    expect(screen.getByText(hint), 'the hint text is rendered in the row').toHaveAttribute('title', hint)
+  })
+
+  // Outside the chat (default variant: settings, onboarding, wizard) the
+  // empty row stays marked disabled for assistive technology. Sources:
+  // docs/providers-and-models.md ("If the list of models can't be loaded or
+  // is empty, choose Enter manually to type a model name instead") and the
+  // screen requirement that the empty row outside the chat stays disabled.
+  it('outside the chat, the empty model row stays marked disabled', () => {
+    const hint = 'Connect a provider to pick a model'
+    render(
+      <ModelSelector
+        models={[]}
+        value=""
+        onChange={vi.fn()}
+        constrainToCatalog
+        triggerTestId="wizard-model-selector"
+        emptyCatalogHint={hint}
+      />,
+    )
+    const row = screen.getByTestId('wizard-model-selector')
+    expect(row).toHaveAttribute('aria-disabled', 'true')
+    expect(screen.getByText(hint)).toBeInTheDocument()
+  })
+
   // Catalogue-fetch-failure dead-end fix: a provider can be `status:
   // "connected"` (credentials resolvable) while its live models fetch
   // itself failed — e.g. Ollama configured with no local server reachable.

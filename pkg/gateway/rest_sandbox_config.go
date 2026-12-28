@@ -5,6 +5,7 @@
 package gateway
 
 import (
+	"errors"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -202,7 +203,12 @@ func (a *restAPI) putSandboxConfig(w http.ResponseWriter, r *http.Request) {
 		oldAutoApprove = true
 	)
 
-	if err := ps.a.safeUpdateConfigJSON(func(m map[string]any) error {
+	var written []configKeyPath
+	_, writeErr := ps.a.safeUpdateConfigJSONRecorded(applyFailedSourceRefresh, func(m map[string]any) error {
+		before, err := deepCopyJSONMap(m)
+		if err != nil {
+			return err
+		}
 		sandbox := ensureMap(m, "sandbox")
 
 		// Snapshot old values from the just-read map so the audit diff is
@@ -271,9 +277,12 @@ func (a *restAPI) putSandboxConfig(w http.ResponseWriter, r *http.Request) {
 			}
 			sandbox["workspace_path_guard"] = *ps.body.WorkspacePathGuard
 		}
+		written = changedConfigKeys(before, m)
 		return nil
-	}); err != nil {
-		writeSandboxSaveError(ps.w, err)
+	}, func() []configKeyPath { return written })
+	var refreshErr *configRefreshError
+	if writeErr != nil && !errors.As(writeErr, &refreshErr) {
+		writeSandboxSaveError(ps.w, writeErr)
 		return
 	}
 
@@ -335,19 +344,35 @@ func (a *restAPI) putSandboxConfig(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Wildcard SSRF entries (0.0.0.0/0, ::/0) validate successfully but
-	// effectively disable internal-block protection. Log each one with
-	// the actor username so security review catches the divergence.
-	if len(ps.ssrfWarnings) > 0 {
-		actor := actorUsername(ps.r)
-		for _, warn := range ps.ssrfWarnings {
-			slog.Warn("ssrf: wildcard allow_internal accepted",
-				"event", "ssrf_wildcard_accepted",
-				"entry", warn,
-				"actor", actor)
-		}
-	}
+	ps.logWildcardEntries()
+	ps.finish(writeErr, written)
+}
 
+// logWildcardEntries logs each wildcard SSRF entry (0.0.0.0/0, ::/0) of the
+// request. They validate successfully but effectively disable internal-block
+// protection; the actor username lets a security review catch the divergence.
+func (ps *restAPIPutSandboxConfig) logWildcardEntries() {
+	if len(ps.ssrfWarnings) == 0 {
+		return
+	}
+	actor := actorUsername(ps.r)
+	for _, warn := range ps.ssrfWarnings {
+		slog.Warn("ssrf: wildcard allow_internal accepted",
+			"event", "ssrf_wildcard_accepted",
+			"entry", warn,
+			"actor", actor)
+	}
+}
+
+// finish answers a save that reached the file. A non-nil refreshErr means the
+// running settings are still the previous ones; the changed keys were recorded
+// as apply_failed inside the write lock.
+func (ps *restAPIPutSandboxConfig) finish(refreshErr error, written []configKeyPath) {
+	if refreshErr != nil {
+		logsafeError("rest: sandbox config saved but not refreshed", "cause", configWriteFailureKind(refreshErr))
+		writeSavedNotRefreshed(ps.w, savedNotRefreshedText, written)
+		return
+	}
 	ps.respond()
 }
 
@@ -458,8 +483,8 @@ func (ps *restAPIPutSandboxConfig) resolveAndValidate() bool {
 func (ps *restAPIPutSandboxConfig) respond() {
 	// mode, allowed_paths, workspace_path_guard and filesystem_model are
 	// restart-gated (each is consumed at boot or agent-wiring time).
-	// ssrf.allow_internal and auto_approve are hot-reload via the config-poll
-	// loop.
+	// ssrf.allow_internal and auto_approve are in use as soon as the save has
+	// published the new configuration.
 	// S-15 F8: a restart-gated value saved back to the one running needs no
 	// restart, so only keys that still differ from the running gateway count.
 	var gatedKeys []config.ConfigKey

@@ -87,6 +87,7 @@ type u5IdentityFile struct {
 	Owner                 string             `json:"owner,omitempty"`
 	NewChatKey            string             `json:"new_chat_key,omitempty"`
 	AutoApproveOff        bool               `json:"auto_approve_off,omitempty"`
+	ModelPick             ModelPick          `json:"model_pick,omitzero"`
 	AgentIDs              []string           `json:"agent_ids,omitempty"`
 	CompactionSummaries   map[string]string  `json:"compaction_summaries,omitempty"`
 	Type                  UnifiedSessionType `json:"type"`
@@ -158,6 +159,7 @@ func u5IdentityFromMeta(meta *UnifiedMeta) u5IdentityFile {
 		Owner:                 meta.Owner,
 		NewChatKey:            meta.NewChatKey,
 		AutoApproveOff:        meta.AutoApproveOff,
+		ModelPick:             meta.ModelPick,
 		AgentIDs:              meta.AgentIDs,
 		CompactionSummaries:   meta.CompactionSummaries,
 		Type:                  meta.Type,
@@ -223,6 +225,7 @@ func u5ComposeUnifiedMeta(identity u5IdentityFile, stats u5StatsFile, loop u5Loo
 			Owner:                 identity.Owner,
 			NewChatKey:            identity.NewChatKey,
 			AutoApproveOff:        identity.AutoApproveOff,
+			ModelPick:             identity.ModelPick,
 			AgentIDs:              identity.AgentIDs,
 			CompactionSummaries:   identity.CompactionSummaries,
 			ParentSessionID:       identity.ParentSessionID,
@@ -387,6 +390,7 @@ func (us *UnifiedStore) u5WriteIdentityLocked(sessionID string, meta *UnifiedMet
 		cached.Owner = meta.Owner
 		cached.NewChatKey = meta.NewChatKey
 		cached.AutoApproveOff = meta.AutoApproveOff
+		cached.ModelPick = meta.ModelPick
 		cached.AgentIDs = slices.Clone(meta.AgentIDs)
 		cached.CompactionSummaries = maps.Clone(meta.CompactionSummaries)
 		cached.ParentSessionID = meta.ParentSessionID

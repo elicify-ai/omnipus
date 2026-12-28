@@ -483,7 +483,11 @@ func (rp *agentLoopRunTurnPrepare) resolveWorkspaceAndModel() (agentLoopRunTurnC
 		return tools.BashChildPATH(ctx, turnTools)
 	})
 
-	// FR-011, FR-012: detect a per-thread model switch via the inbound message
+	if pickErr := loadContinuedModelPick(rp.rc.rx.rr.rq.ri.rf.rt.ts); pickErr != nil {
+		return rp.refuseModelPick(pickErr)
+	}
+
+	// FR-011, FR-012: detect a per-turn model choice via the inbound message
 	// metadata. When the user-selected model differs from the agent's currently
 	// loaded model, run handleModelSwitch BEFORE the first LLM call so the next
 	// request sees the compressed, annotated history. handleModelSwitch is a
@@ -494,6 +498,12 @@ func (rp *agentLoopRunTurnPrepare) resolveWorkspaceAndModel() (agentLoopRunTurnC
 	// S-15: a frame naming only the provider asks for the loaded model on
 	// that provider.
 	pairProvider := frameProvider(rp.rc.rx.rr.rq.ri.rf.rt.ts.opts.Metadata)
+	if requested != "" || pairProvider != "" {
+		// A picked model holds for the whole turn, also when it is the loaded one:
+		// the turn runs on its own copy, which a later change of the shared agent
+		// does not reach. The copy keeps the open provider connections.
+		rp.rc.rx.rr.rq.ri.rf.rt.ts.agent = rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.snapshotForExternalDispatch()
+	}
 	if requested == "" && pairProvider != "" {
 		requested = rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.Model
 	}
@@ -570,8 +580,9 @@ func (rp *agentLoopRunTurnPrepare) resolveWorkspaceAndModel() (agentLoopRunTurnC
 				// pick now resolves, so this branch only fires for a genuinely
 				// unroutable model (no passthrough provider configured).
 			} else if switchedAgent != nil {
-				// Re-point the turn at the (possibly mutated) agent so
-				// subsequent reads of ts.agent.Model reflect the switch.
+				// Re-point the turn at its private copy so subsequent reads
+				// of ts.agent.Model reflect the switch. The shared agent is
+				// unchanged.
 				rp.rc.rx.rr.rq.ri.rf.rt.ts.agent = switchedAgent
 			}
 		}
@@ -755,6 +766,9 @@ func (rp *agentLoopRunTurnPrepare) assembleInitialContext() (agentLoopRunTurnCon
 		windowProvider, windowModel := rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.primaryModelPair()
 		windowErr := withErrorFacts(fmt.Errorf("%w: agent_id=%s model=%s", ErrContextWindowUnknown, rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.ID, rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.Model),
 			rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.Name, windowProvider, windowModel)
+		if flow, stop := rp.saveTurnInput(); stop {
+			return flow, true
+		}
 		llm := TranslateTurnError(windowErr)
 		rp.rc.rx.rr.rq.ri.rf.rt.al.emitEvent(
 			EventKindError,
@@ -842,29 +856,15 @@ func (rp *agentLoopRunTurnPrepare) selectTurnProvider() agentLoopRunTurnConducto
 		}
 	}
 
-	// Save user message to session
-	if !rp.rc.rx.rr.rq.ri.rf.rt.ts.opts.NoHistory && !rp.rc.rx.rr.rq.ri.rf.rt.ts.userInputInWindow && (strings.TrimSpace(rp.rc.rx.rr.rq.ri.rf.rt.ts.userMessage) != "" || len(rp.rc.rx.rr.rq.ri.rf.rt.ts.media) > 0) {
-		rootMsg := providers.Message{
-			Role:    "user",
-			Content: rp.rc.rx.rr.rq.ri.rf.rt.ts.userMessage,
-			Media:   append([]string(nil), rp.rc.rx.rr.rq.ri.rf.rt.ts.media...),
-		}
-		if _, err := rp.rc.rx.rr.rq.ri.rf.rt.ts.appendWindowMessage(rootMsg, rp.rc.rx.rr.rq.ri.rf.rt.al.inputProducer(rp.rc.rx.rr.rq.ri.rf.rt.ts)); err != nil {
-			rt := rp.rc.rx.rr.rq.ri.rf.rt
-			// §13.8.5 B7 root: this append runs before any model call or
-			// tool of the turn, so the message was not sent and nothing ran.
-			err = markNotSavedStage(err, notSavedRootAdmission)
-			var status TurnEndStatus
-			rp.rc.ret0, status, rp.rc.ret1 = rt.al.contextWindowTurnExit(rt.ts, rt.iteration, rt.llmModel, err)
-			rp.rc.rx.rr.rq.ri.turnStatus = status
-			return agentLoopRunTurnConductorReturn
-		}
+	if flow, stop := rp.saveTurnInput(); stop {
+		return flow
 	}
 
 	rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.mu.RLock()
 
 	var usedLight bool
-	rp.rc.rx.rr.rq.ri.rf.rt.activeCandidates, rp.rc.rx.rr.rq.ri.activeModel, usedLight = rp.rc.rx.rr.rq.ri.rf.rt.al.selectCandidates(rp.rc.rx.rr.rq.ri.rf.rt.ts.agent, rp.rc.rx.rr.rq.ri.rf.rt.ts.userMessage, rp.rc.rx.rr.rq.ri.messages)
+	rp.rc.rx.rr.rq.ri.rf.rt.activeCandidates, rp.rc.rx.rr.rq.ri.activeModel, usedLight = rp.rc.rx.rr.rq.ri.rf.rt.al.selectCandidates(rp.rc.rx.rr.rq.ri.rf.rt.ts.agent, rp.rc.rx.rr.rq.ri.rf.rt.ts.userMessage, rp.rc.rx.rr.rq.ri.messages,
+		turnModelPicked(rp.rc.rx.rr.rq.ri.rf.rt.ts.opts.Metadata))
 	rt := rp.rc.rx.rr.rq.ri.rf.rt
 	rt.activeProvider = rt.ts.agent.Provider
 	rt.providerSelectionErr = nil

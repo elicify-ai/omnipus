@@ -210,7 +210,7 @@ x-user-messages:
     neutral_variants:
       path: "{agent}'s working folder ({path}) could not be opened: {reason}."
   model_unavailable:
-    message: "The model you picked isn’t available for this turn, so this reply used the previous model. Check the model in Settings."
+    message: "The model you picked isn't available. Any reply here came from the agent's own model. Check the model in Settings."
     attribution: config
     # Notifications spec §13.2 and §13.7: the line filled from facts known where the error arose; without them the plain message.
     variants:
