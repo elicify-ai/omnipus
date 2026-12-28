@@ -25,3 +25,15 @@ func BeforeCheckLaunch(string, int64) {}
 
 // BeforePictureSave does nothing in a normal build.
 func BeforePictureSave(string) {}
+
+// BeforeToolStart does nothing in a normal build.
+func BeforeToolStart(string) {}
+
+// ImageCallWriteBegun does nothing in a normal build.
+func ImageCallWriteBegun(string) {}
+
+// ImageCallWriteEnded does nothing in a normal build.
+func ImageCallWriteEnded(string, bool, error) {}
+
+// BeforeImageModelWrite does nothing in a normal build.
+func BeforeImageModelWrite(string, string) {}

@@ -193,3 +193,99 @@ func BeforePictureSave(callID string) {
 		h.fn(callID)
 	}
 }
+
+// ---- #2310: tool start barrier ---------------------------------------------
+
+type toolStartHook struct {
+	fn func(toolCallID string)
+}
+
+var toolStartBarrier atomic.Pointer[toolStartHook]
+
+// SetBeforeToolStart registers fn directly before a tool call is made the
+// started call of its turn (agent startCall): after the loop's last check for
+// an accepted Stop, before the reservation that is decided against Stop. fn
+// runs on the turn's goroutine, so blocking in it holds only that turn, and no
+// lock is held. A step of browser_steps does not pass here. fn gets only the
+// tool call id. restore puts back the previous registration.
+func SetBeforeToolStart(fn func(toolCallID string)) (restore func()) {
+	prev := toolStartBarrier.Swap(&toolStartHook{fn: fn})
+	return func() { toolStartBarrier.Store(prev) }
+}
+
+// BeforeToolStart calls the registered start barrier, if any.
+func BeforeToolStart(toolCallID string) {
+	if h := toolStartBarrier.Load(); h != nil && h.fn != nil {
+		h.fn(toolCallID)
+	}
+}
+
+// ---- #2310: picture count write barrier -------------------------------------
+
+type imageCallWriteHook struct {
+	begun func(sessionID string)
+	ended func(sessionID string, late bool, err error)
+}
+
+var imageCallWriteBarrier atomic.Pointer[imageCallWriteHook]
+
+// SetImageCallWrite registers two functions on the write of a picture count
+// (session.UnifiedStore.AppendImageCall); either may be nil.
+//
+// begun is called when the write has begun: it was admitted under the lock of
+// the session, and the entry is not written yet. It runs on the goroutine of
+// the write and holds the lock of the session while it blocks, so the caller
+// of AppendImageCall can stop waiting in that time.
+//
+// ended is called once for every write that began, after it returned and
+// after its outcome was logged. late says that the caller had stopped waiting
+// before the write returned, and err is the outcome of the write.
+//
+// Both get only the session id. restore puts back the previous registration.
+func SetImageCallWrite(
+	begun func(sessionID string), ended func(sessionID string, late bool, err error),
+) (restore func()) {
+	prev := imageCallWriteBarrier.Swap(&imageCallWriteHook{begun: begun, ended: ended})
+	return func() { imageCallWriteBarrier.Store(prev) }
+}
+
+// ImageCallWriteBegun calls the registered begun function, if any.
+func ImageCallWriteBegun(sessionID string) {
+	if h := imageCallWriteBarrier.Load(); h != nil && h.begun != nil {
+		h.begun(sessionID)
+	}
+}
+
+// ImageCallWriteEnded calls the registered ended function, if any.
+func ImageCallWriteEnded(sessionID string, late bool, err error) {
+	if h := imageCallWriteBarrier.Load(); h != nil && h.ended != nil {
+		h.ended(sessionID, late, err)
+	}
+}
+
+// ---- #2310: image model write barrier ---------------------------------------
+
+type imageModelWriteHook struct {
+	fn func(provider, model string)
+}
+
+var imageModelWriteBarrier atomic.Pointer[imageModelWriteHook]
+
+// SetBeforeImageModelWrite registers fn at the start of the gateway's write of
+// the image model (writeImageModel, behind PUT and DELETE
+// /api/v1/providers/image-model): before the write waits for the lock that
+// orders the config writers, so before it reads the pair in use. fn runs on
+// the goroutine of the request, so blocking in it holds only that request.
+// provider and model are the asked pair, both "" when the pair is removed.
+// restore puts back the previous registration.
+func SetBeforeImageModelWrite(fn func(provider, model string)) (restore func()) {
+	prev := imageModelWriteBarrier.Swap(&imageModelWriteHook{fn: fn})
+	return func() { imageModelWriteBarrier.Store(prev) }
+}
+
+// BeforeImageModelWrite calls the registered write barrier, if any.
+func BeforeImageModelWrite(provider, model string) {
+	if h := imageModelWriteBarrier.Load(); h != nil && h.fn != nil {
+		h.fn(provider, model)
+	}
+}

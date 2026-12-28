@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/elicify-ai/omnipus/pkg/providers/images"
+	"github.com/elicify-ai/omnipus/pkg/testseam"
 )
 
 // EntryTypeImageCall marks the entry that counts one paid picture. No reader
@@ -66,9 +67,19 @@ func (us *UnifiedStore) AppendImageCall(ctx context.Context, sessionID string, c
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		_, err := us.appendTranscriptAdmitted(sessionID, entry, "append image call", nil, wait.start)
-		if wait.end(err) {
+		begun := false
+		_, err := us.appendTranscriptAdmitted(sessionID, entry, "append image call", nil, func() bool {
+			if begun = wait.start(); begun {
+				testseam.ImageCallWriteBegun(sessionID)
+			}
+			return begun
+		})
+		late := wait.end(err)
+		if late {
 			logLateImageCall(sessionID, call, err)
+		}
+		if begun {
+			testseam.ImageCallWriteEnded(sessionID, late, err)
 		}
 	}()
 	select {

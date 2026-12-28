@@ -18,6 +18,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/providers/images"
+	"github.com/elicify-ai/omnipus/pkg/testseam"
 )
 
 // EventProviderImageModelChanged is the audit event of every change through
@@ -98,6 +99,11 @@ func (a *restAPI) writeImageModel(w http.ResponseWriter, r *http.Request, next *
 	// other save can put another pair in use between this read and the
 	// write. It is read before config.json is locked: the lock of the
 	// running config is never taken inside the lock of config.json.
+	if next == nil {
+		testseam.BeforeImageModelWrite("", "")
+	} else {
+		testseam.BeforeImageModelWrite(next.Provider, next.Model)
+	}
 	var running, old *config.ImageCreationModel
 	var keys []configKeyPath
 	readRunning := func() { running = a.agentLoop.GetConfig().Agents.Defaults.ImageCreationModel }

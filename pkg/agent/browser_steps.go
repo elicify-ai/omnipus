@@ -12,6 +12,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/programs"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/session"
+	"github.com/elicify-ai/omnipus/pkg/testseam"
 	"github.com/elicify-ai/omnipus/pkg/tools"
 	"github.com/elicify-ai/omnipus/pkg/tools/browser"
 )
@@ -254,6 +255,7 @@ func (ex *agentLoopRunTurnToolsExecute) startCall(tc providers.ToolCall, at time
 	// A call becomes the started call only while Stop is not accepted
 	// (#2310 FR-36). The reservation is made in memory under the Stop
 	// decision; its record is written after that decision is released.
+	testseam.BeforeToolStart(tc.ID)
 	var o *startedToolOutcome
 	if !ts.admitUnlessStopped(func() { o = ex.reserveStartedTool(tc, at) }) {
 		return false, true
