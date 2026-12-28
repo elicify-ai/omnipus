@@ -8,7 +8,9 @@ import (
 	"io"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
+	"unicode"
 )
 
 const (
@@ -16,6 +18,10 @@ const (
 
 	modelListTimeLimit = 20 * time.Second
 	maxModelListBytes  = 8 << 20 // about 90 times the list of December 2026
+
+	// The longest id in the list of December 2026 has well under 100 bytes.
+	maxModelIDBytes   = 200
+	maxModelNameRunes = 100
 )
 
 // OpenRouterModels loads OpenRouter's live list of image models (FR-08). It
@@ -80,10 +86,10 @@ func parseOpenRouterModels(answer []byte) ([]Model, error) {
 	var models []Model
 	for _, m := range list.Data {
 		// Every request names a shape, so a model has to know that field.
-		if _, hasShape := m.SupportedParameters["aspect_ratio"]; !hasShape || m.ID == "" {
+		if _, hasShape := m.SupportedParameters["aspect_ratio"]; !hasShape || !usableModelID(m.ID) {
 			continue
 		}
-		name := m.Name
+		name := modelName(m.Name)
 		if name == "" {
 			name = m.ID
 		}
@@ -94,6 +100,28 @@ func parseOpenRouterModels(answer []byte) ([]Model, error) {
 		return nil, errors.New("image model list not loaded: it names no usable model")
 	}
 	return models, nil
+}
+
+// usableModelID refuses an id that is empty, too long or holds a control
+// character. Such an id is not shortened or cleaned: a changed id would name
+// another model, or none.
+func usableModelID(id string) bool {
+	return id != "" && len(id) <= maxModelIDBytes && !strings.ContainsFunc(id, unicode.IsControl)
+}
+
+// modelName is the list's display name without control characters, cut to
+// maxModelNameRunes.
+func modelName(name string) string {
+	name = strings.TrimSpace(strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, name))
+	if r := []rune(name); len(r) > maxModelNameRunes {
+		name = strings.TrimSpace(string(r[:maxModelNameRunes]))
+	}
+	return name
 }
 
 // canChangeOpenRouter returns nil where the list does not clearly say yes or no.

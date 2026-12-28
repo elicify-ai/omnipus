@@ -45,9 +45,9 @@ func announceAttachedFile(
 	if place == noLibrary {
 		return buildUploadAnnouncement(ref, meta)
 	}
-	// The path is not shortened: the agent passes it on as it is. A name with
-	// a control character could break out of the line, so it gets no path.
-	if path, ok := readable(localPath); ok && !strings.ContainsFunc(path, unicode.IsControl) {
+	// The path is not shortened: the agent passes it on as it is. A name that
+	// could break out of the line or turn its reading order gets no path.
+	if path, ok := readable(localPath); ok && !strings.ContainsFunc(path, breaksAnnouncement) {
 		return "\n\n[user uploaded: " + path + "]"
 	}
 	if place == otherLibrary {
@@ -56,6 +56,15 @@ func announceAttachedFile(
 		return unavailableText(sanitizeInjectedName(fallbackName(meta.Filename, ref)))
 	}
 	return "\n\n" + attachAgainText(sanitizeInjectedName(fallbackName(meta.Filename, localPath)))
+}
+
+// breaksAnnouncement reports a character that must not stand in an announced
+// path: control characters, the Unicode line and paragraph separators, and
+// the characters that set the writing direction. The other format
+// characters stay allowed, because the joiners among them are part of
+// ordinary names (emoji made of several signs, Persian and Indic scripts).
+func breaksAnnouncement(r rune) bool {
+	return unicode.IsControl(r) || unicode.In(r, unicode.Zl, unicode.Zp, unicode.Bidi_Control)
 }
 
 // attachAgainText is the sentence for a file in the turn's own Library that
