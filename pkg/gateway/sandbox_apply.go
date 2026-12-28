@@ -746,6 +746,10 @@ func onDiscardedThread(fn func()) {
 
 // applyLinuxSandbox applies Landlock before seccomp and records the final Linux state.
 func (as *applySandboxState) applyLinuxSandbox() (*SandboxApplyResult, error) {
+	if refused := as.dataFolderRefusedUnderLandlock(); refused != nil {
+		return as.degradeAfterLandlockFailure(refused)
+	}
+
 	// Step 6 — Apply Landlock. Seccomp Install MUST run after this
 	// (FR-J-002) because seccomp filters all syscalls including
 	// landlock_*; reversing the order would cause Install to block
@@ -856,7 +860,59 @@ func (as *applySandboxState) applyLinuxSandbox() (*SandboxApplyResult, error) {
 	return as.result, nil
 }
 
+// folderUsabilityChecker is implemented by a backend that can try, before its
+// rules are applied, whether programs can use a folder under them. The Linux
+// backend does. A backend without it means "no check".
+type folderUsabilityChecker interface {
+	CheckFolderUsable(dir string) error
+}
+
+// dataFolderRefusedUnderLandlock tries the data folder under Landlock before
+// the rules are applied, in Enforce only. It returns the error wrapping
+// sandbox.ErrLandlockFolderRefused when the folder works without Landlock and
+// is refused with it (a folder shared into a container can behave this way);
+// the caller then degrades. In every other case it returns nil: the folder is
+// usable, there is nothing to check, or the check could not be made, which is
+// logged and changes nothing.
+//
+// It must run before ApplyWithMode: that call registers the backend for all
+// child programs, so falling back afterwards would leave commands restricted.
+// And the try needs a rule set of its own: under the full rules it could be
+// refused on a healthy system, because the data folder's secrets are left out
+// of them.
+func (as *applySandboxState) dataFolderRefusedUnderLandlock() error {
+	if as.mode != sandbox.ModeEnforce {
+		return nil
+	}
+	checker, ok := as.linuxBE.(folderUsabilityChecker)
+	if !ok {
+		return nil
+	}
+	err := checker.CheckFolderUsable(as.opts.HomePath)
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, sandbox.ErrLandlockFolderRefused) {
+		return err
+	}
+	logsafeWarn("sandbox.data_folder_check_failed",
+		"reason", err,
+		"data_folder", as.opts.HomePath,
+		"effect", "the check whether programs can open the data folder under the kernel protection "+
+			"could not be made; the protection stays as chosen")
+	return nil
+}
+
+// dataFolderNotSupportedNote is the note Settings and sandbox-status show
+// when the kernel protection is not used because of the data folder.
+const dataFolderNotSupportedNote = "The kernel protection is not active, because programs could not open " +
+	"the data folder under it. Omnipus's own checks still apply, but a program an agent starts can read " +
+	"Omnipus's secret files. Remedy: in Docker, use a Docker volume " +
+	"for the data folder instead of a folder shared from the computer."
+
 // degradeAfterLandlockFailure swaps the selected backend to FallbackBackend
+// after the data folder was refused under Landlock
+// (sandbox.ErrLandlockFolderRefused, found before ApplyWithMode), or
 // after LinuxBackend.ApplyWithMode returned an error wrapping
 // sandbox.ErrLandlockRulesetRejected — a kernel that advertised Landlock but
 // rejected the requested rights mask on landlock_create_ruleset. The
@@ -867,7 +923,7 @@ func (as *applySandboxState) applyLinuxSandbox() (*SandboxApplyResult, error) {
 // kernels — and the parallel non-LinuxSandbox path above are the reasons
 // this exists.
 //
-// Scope: exactly the ruleset-creation rejection, identified via errors.Is
+// Scope: exactly these two causes, each identified via errors.Is
 // at the call site — not a net-port rule rejection (B1.4-c) or a
 // restrict_self failure, both of which indicate a capable kernel behaving
 // inconsistently rather than a genuinely unsupported feature, and both of
@@ -908,7 +964,7 @@ func (as *applySandboxState) degradeAfterLandlockFailure(applyErr error) (*Sandb
 		// FallbackBackend failure must be able to find it with errors.Is.
 		// Formatting the second one with %v discarded the fallback cause's
 		// identity and left only its text.
-		return as.result, fmt.Errorf("sandbox: Landlock rejected ruleset (%w) and FallbackBackend.Apply failed: %w", applyErr, fbErr)
+		return as.result, fmt.Errorf("sandbox: Landlock cannot be used (%w) and FallbackBackend.Apply failed: %w", applyErr, fbErr)
 	}
 
 	as.backend = fallback
@@ -919,13 +975,36 @@ func (as *applySandboxState) degradeAfterLandlockFailure(applyErr error) (*Sandb
 	as.confinesChildren = false
 	as.abiVersion = 0
 
-	slog.Warn("sandbox.degraded",
-		"reason", "kernel_rejected_ruleset",
+	reason := "kernel_rejected_ruleset"
+	note := fmt.Sprintf(
+		"kernel rejected the Landlock ruleset on %s (ABI v%d reported, %s); "+
+			"falling back to application-level enforcement. No kernel confinement is active "+
+			"for this boot — secret set, port allow-list, and per-turn confinement are NOT "+
+			"enforced at the kernel layer. See the sandbox.degraded WARN above for the "+
+			"kernel-side error.",
+		originalBackend, originalABI, string(as.mode))
+	warnArgs := []any{
 		"requested_backend", originalBackend,
 		"requested_abi", originalABI,
 		"requested_mode", string(as.mode),
 		"fallback_backend", as.backendName,
-		"error", applyErr)
+		"error", applyErr,
+	}
+	if errors.Is(applyErr, sandbox.ErrLandlockFolderRefused) {
+		reason = "data_folder_not_supported"
+		note = dataFolderNotSupportedNote
+		warnArgs = append(warnArgs, "note", note, "data_folder", as.opts.HomePath)
+	}
+	logsafeWarn("sandbox.degraded", append([]any{"reason", reason}, warnArgs...)...)
+	// buildPolicy has already logged the secret files as protected, before
+	// anything was applied. That no longer holds.
+	slog.Warn("sandbox.secret_set.UNPROTECTED",
+		"platform", runtime.GOOS,
+		"backend", as.backendName,
+		"mode", string(as.mode),
+		"entries", sandbox.SecretEntriesRelative,
+		"detail", "the kernel sandbox is not used for this start; master.key and the credential vault are "+
+			"protected by file permissions alone. Do not run untrusted agents here.")
 	warnSkillFoldersUnprotected()
 
 	// Spawn sites use the registered base to derive kernel policies at
@@ -940,16 +1019,8 @@ func (as *applySandboxState) degradeAfterLandlockFailure(applyErr error) (*Sandb
 	as.result.BackendName = as.backendName
 	as.result.Mode = as.mode
 	as.result.ApplyState = sandbox.ApplyState{
-		Mode: as.mode,
-		ExtraNotes: []string{
-			fmt.Sprintf(
-				"kernel rejected the Landlock ruleset on %s (ABI v%d reported, %s); "+
-					"falling back to application-level enforcement. No kernel confinement is active "+
-					"for this boot — secret set, port allow-list, and per-turn confinement are NOT "+
-					"enforced at the kernel layer. See the sandbox.degraded WARN above for the "+
-					"kernel-side error.",
-				originalBackend, originalABI, string(as.mode)),
-		},
+		Mode:       as.mode,
+		ExtraNotes: []string{note},
 	}
 	return as.result, nil
 }
