@@ -175,6 +175,10 @@ RUN set -eux; \
     useradd -u 1000 -g omnipus -m -d /home/omnipus -s /usr/sbin/nologin omnipus; \
     id omnipus
 
+# The data folder must exist and belong to omnipus before VOLUME: Docker copies
+# its owner into a new named or unnamed volume, and would create it as root.
+RUN install -d -o omnipus -g omnipus -m 0700 /home/omnipus/.omnipus
+
 USER omnipus
 
 VOLUME /home/omnipus/.omnipus
