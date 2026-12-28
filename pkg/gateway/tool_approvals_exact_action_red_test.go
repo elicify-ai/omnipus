@@ -5,9 +5,9 @@ package gateway
 // Order 64 / CHECK F15: C-26 point 9, S-129, D17#21–25.
 // Drive real model calls through AgentLoop.Run -> resolveAskPolicy -> the
 // production policyApproverAdapter -> approval registry -> HTTP answer.
-// Never insert a pending approval from this test. Auto is ON and the global
-// policy is Ask; a second variant plants a real standing grant to prove the
-// exact-action exclusion wins over both early-release paths.
+// Never insert a pending approval from this test. The global policy is Ask;
+// the card rows use Auto on except for browser_evaluate (FR-043). A second
+// variant tests the exact-action exclusion against a real standing-grant attempt.
 // Only the paid model and tool side effects (email, installer, browser,
 // config mutation and mount) are replaced. Ask resolution, classification,
 // offered-action construction, registry, handler and grant store are real.
@@ -110,9 +110,10 @@ type exactActionHarness struct {
 	session string
 	events  agent.EventSubscription
 	script  *exactActionScript
+	auto    bool
 }
 
-func newExactActionHarness(t *testing.T, row exactActionRow) *exactActionHarness {
+func newExactActionHarness(t *testing.T, row exactActionRow, auto bool) *exactActionHarness {
 	t.Helper()
 	home := t.TempDir()
 	t.Setenv("OMNIPUS_HOME", home)
@@ -122,7 +123,7 @@ func newExactActionHarness(t *testing.T, row exactActionRow) *exactActionHarness
 	cfg.Agents.Defaults.DefaultModel = config.DefaultModel{Model: "exact-action-script"}
 	cfg.Agents.Defaults.MaxToolIterations = 3
 	cfg.Agents.List = []config.AgentConfig{{ID: "mia", Name: "Mia"}}
-	cfg.Sandbox.AutoApprove = true
+	cfg.Sandbox.AutoApprove = auto
 	cfg.Sandbox.GodMode = false
 	cfg.Sandbox.ToolPolicies[row.tool] = "ask"
 	// Make the five scripted calls callable before exercising Ask; discovery
@@ -150,7 +151,7 @@ func newExactActionHarness(t *testing.T, row exactActionRow) *exactActionHarness
 	al.SetToolApprover(newPolicyApproverAdapter(reg, handler))
 	meta, err := al.GetSessionStore().NewSession(session.SessionTypeChat, "web", "mia")
 	require.NoError(t, err)
-	require.True(t, al.SessionAutoApprove(meta.ID), "fixture: Auto is ON")
+	require.Equal(t, auto, al.SessionAutoApprove(meta.ID), "fixture: effective Auto mode")
 	events := al.SubscribeEvents(128)
 	t.Cleanup(func() { al.UnsubscribeEvents(events.ID) })
 	runCtx, cancel := context.WithCancel(context.Background())
@@ -167,7 +168,7 @@ func newExactActionHarness(t *testing.T, row exactActionRow) *exactActionHarness
 	})
 	return &exactActionHarness{
 		api:     &restAPI{agentLoop: al, approvalReg: reg, homePath: home},
-		handler: handler, reg: reg, sink: sink, session: meta.ID, events: events, script: script,
+		handler: handler, reg: reg, sink: sink, session: meta.ID, events: events, script: script, auto: auto,
 	}
 }
 
@@ -175,7 +176,7 @@ func (h *exactActionHarness) call(t *testing.T, callID string) {
 	t.Helper()
 	h.script.armed.Store(true)
 	h.handler.handleChatMessageWithClientID(context.Background(), "exact-chat", h.session,
-		"perform the exact action", "mia", nil, "", "", callID, boolPtr(true), makeTestConn())
+		"perform the exact action", "mia", nil, "", "", callID, boolPtr(h.auto), makeTestConn())
 }
 
 // Poll only for admission (not for an expected verdict). A bypass is
@@ -251,8 +252,13 @@ func TestToolApprovals_ExactActionNoTimeChoice(t *testing.T) {
 		{"set_config", "1d", "key", "gateway.preview_enabled", map[string]any{"key": "gateway.preview_enabled", "value": true}},
 	}
 	for _, row := range rows {
-		t.Run(row.tool+"/Auto on, rejected time choice writes no allowance, Once releases only one call", func(t *testing.T) {
-			h := newExactActionHarness(t, row)
+		auto := row.tool != "browser_evaluate"
+		mode := "Auto on"
+		if !auto {
+			mode = "Auto off"
+		}
+		t.Run(row.tool+"/"+mode+", rejected time choice writes no allowance, Once releases only one call", func(t *testing.T) {
+			h := newExactActionHarness(t, row, auto)
 			h.call(t, "first")
 			entry := h.pending(t)
 			assertExactActionCard(t, h, entry, row)
@@ -275,7 +281,7 @@ func TestToolApprovals_ExactActionNoTimeChoice(t *testing.T) {
 			h.finish(t, again)
 		})
 		t.Run(row.tool+"/a standing-grant attempt cannot release the call", func(t *testing.T) {
-			h := newExactActionHarness(t, row)
+			h := newExactActionHarness(t, row, auto)
 			grants := h.api.agentLoop.ApprovalGrants()
 			// Exercise the real legacy writer without requiring the new store
 			// to accept a forbidden grant. Whether rejected at creation or
@@ -287,5 +293,39 @@ func TestToolApprovals_ExactActionNoTimeChoice(t *testing.T) {
 			assertExactActionCard(t, h, entry, row)
 			h.finish(t, entry)
 		})
+		if row.tool == "browser_evaluate" {
+			t.Run(row.tool+"/Auto on, Ask runs once without a card", func(t *testing.T) {
+				h := newExactActionHarness(t, row, true)
+				h.call(t, "auto-approved")
+
+				timer := time.NewTimer(5 * time.Second)
+				defer timer.Stop()
+				var end agent.TurnEndPayload
+			waitForTurn:
+				for {
+					select {
+					case e, open := <-h.events.C:
+						require.True(t, open, "fixture: event subscription closed before turn completion")
+						if payload, ok := e.Payload.(agent.TurnEndPayload); ok && payload.SessionID == h.session {
+							end = payload
+							break waitForTurn
+						}
+					case <-timer.C:
+						break waitForTurn
+					}
+				}
+
+				// The fresh registry retains terminal entries past this deadline.
+				// Check all entries, including a card blocking turn completion.
+				h.reg.mu.Lock()
+				raised := len(h.reg.entries)
+				h.reg.mu.Unlock()
+				require.Zero(t, raised, "FR-043: Auto on must not raise a browser_evaluate approval card")
+				require.Equal(t, h.session, end.SessionID, "fixture: no turn completion event")
+				require.Equal(t, agent.TurnEndStatusCompleted, end.Status, "FR-043: the turn completed")
+				require.Len(t, h.sink.ran, 1, "FR-043: exactly one browser_evaluate execution")
+				require.Equal(t, row.args, <-h.sink.ran, "FR-043: the script reached the tool")
+			})
+		}
 	}
 }

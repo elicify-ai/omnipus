@@ -573,7 +573,7 @@ func runOnCurrentThread(ctx context.Context, argv []string, env []string, lim Li
 	}
 	// After the program variables, which add their own git settings: the
 	// run's proxy login is not given to a credential helper to keep.
-	addProxyLoginNotStored(cmd, lim)
+	AddProxyLoginNotStored(cmd, lim)
 
 	// Apply platform-specific hardening (Setpgid+Pdeathsig+prlimit on
 	// Linux, rlimit on darwin, Job Object on windows). Failure to apply
@@ -757,11 +757,16 @@ func withProxyLoginNotStored(env []string, lim Limits) []string {
 	return append(env, proxyLoginNotStoredEnv(count, lim.EgressProxyAddr)...)
 }
 
-// addProxyLoginNotStored appends the proxyLoginNotStoredEnv entries to cmd's
+// AddProxyLoginNotStored appends the proxyLoginNotStoredEnv entries to cmd's
 // finished environment when lim has a proxy and a token. It only appends: the
-// environment cmd already has stays as it is, and it never starts cmd.
-func addProxyLoginNotStored(cmd *exec.Cmd, lim Limits) {
-	if lim.EgressProxyAddr == "" || lim.EgressProxyToken == "" {
+// environment cmd already has stays as it is, and it never starts cmd. A cmd
+// with no environment of its own (nil Env, which inherits the gateway's) is
+// left alone: appending would replace the whole inherited environment, and
+// such a child is not given the proxy login in the first place. Run calls it
+// for foreground commands; pkg/tools' background start calls it too, after
+// its own program variables.
+func AddProxyLoginNotStored(cmd *exec.Cmd, lim Limits) {
+	if lim.EgressProxyAddr == "" || lim.EgressProxyToken == "" || cmd.Env == nil {
 		return
 	}
 	count, ok := gitSettingCount(cmd.Env)

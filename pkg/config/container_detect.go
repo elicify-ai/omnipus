@@ -25,11 +25,11 @@ import (
 // TestContainerDetect_DoesNotConsultTheLimit makes those readers panic if it
 // tries.
 //
-// isRunningInDocker (pkg/gateway/sandbox_apply.go) is EXPLICITLY REJECTED as
-// the implementation here even though it looks like the same question. It
-// answers a narrower one — "is this Docker specifically" — for a different
-// purpose, and a Kubernetes pod on containerd is not Docker. Reusing it would
-// silently exclude the deployment this warning exists for.
+// A Docker-only check (/.dockerenv alone) is EXPLICITLY REJECTED as the
+// implementation here even though it looks like the same question. It answers
+// a narrower one — "is this Docker specifically" — and a Kubernetes pod on
+// containerd is not Docker. Using it would silently exclude the deployment
+// this warning exists for.
 
 // Detection seams. Package-level vars, following the same pattern as
 // procMeminfoPath and cgroupRoot, purely so tests can point them at fixtures.

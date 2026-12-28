@@ -1106,19 +1106,6 @@ func (h *BrowserWSHandler) writePump(wc *browserWSConn) {
 		if !wc.canSendFrame(pending) {
 			continue
 		}
-		// A terminal envelope (the #1302 off notice's closer): everything
-		// queued ahead of it is already on the wire, so end the connection
-		// with a real close frame — the panel's Retry then makes a fresh
-		// connection instead of reusing a retired attachment.
-		if pending.closeAfterWrite {
-			if err := wc.conn.SetWriteDeadline(time.Now().Add(wsWriteWait)); err != nil {
-				slog.Debug("browser-ws: SetWriteDeadline failed", "error", err)
-				return
-			}
-			_ = wc.conn.WriteMessage(websocket.CloseMessage,
-				websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""))
-			return
-		}
 		msg := pending.data
 		if msg == nil {
 			if err := wc.conn.WriteMessage(websocket.PingMessage, nil); err != nil {
@@ -1129,6 +1116,18 @@ func (h *BrowserWSHandler) writePump(wc *browserWSConn) {
 		}
 		if err := wc.conn.WriteMessage(websocket.TextMessage, msg); err != nil {
 			slog.Debug("browser-ws: write error", "error", err)
+			return
+		}
+		// The connection's last message (the #1302 off notice) is on the wire:
+		// close now, so nothing still waiting can follow it. An attachment
+		// replaced during the write must not close its successor's connection.
+		if pending.closeAfterWrite && wc.canSendFrame(pending) {
+			if err := wc.conn.SetWriteDeadline(time.Now().Add(wsWriteWait)); err != nil {
+				slog.Debug("browser-ws: SetWriteDeadline failed", "error", err)
+				return
+			}
+			_ = wc.conn.WriteMessage(websocket.CloseMessage,
+				websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""))
 			return
 		}
 	}
@@ -2227,8 +2226,8 @@ func errorStatus(message string) generated.BrowserStatusFrame {
 }
 
 // sendBrowserOffRefusal ends a failed attach with the terminal off notice:
-// the exact refusal sentence, scoped to this attachment attempt, followed by
-// a close scoped to the same attempt (#1302). A superseded attempt therefore
+// the exact refusal sentence and the close as one last message, scoped to
+// this attachment attempt (#1302). A superseded attempt therefore
 // neither speaks nor closes over its replacement's connection, and the panel
 // sees the same refusal a fresh connection gets — with a Retry that works
 // once browsing is on again.
@@ -2236,12 +2235,9 @@ func sendBrowserOffRefusal(wc *browserWSConn, state *browserConnState, request b
 	if !state.finishAttachmentFailure(request) {
 		return
 	}
-	accepted := wc.sendCriticalScopedGen(
+	wc.sendFinalScopedGen(
 		sessionErrorStatus(sessionID, browser.ErrBrowsingDisabled.Error()),
-		dropCtx, request.ctx, nil)
-	if accepted {
-		wc.enqueueCloseAfterWriteFor(request.ctx)
-	}
+		dropCtx, request.ctx)
 }
 
 // browserAttachFailureMessage is the fixed, classified browser_status text for

@@ -17,6 +17,10 @@ import (
 
 const documentPaintTimeout = 15 * time.Second
 
+// errCaptureReconnecting says that nobody could be asked for the picture of the new
+// document, because the capture was reconnecting.
+var errCaptureReconnecting = errors.New("browser live: document recapture was not admitted while the capture was reconnecting")
+
 // Each watch belongs to one attachment and target. Its work retains the exact
 // capture/token; late browser events cannot discover and modify a replacement.
 type liveDocumentWatch struct {
@@ -70,7 +74,7 @@ func (lv *LiveView) installDocumentWatchLocked(listenCtx, targetCtx context.Cont
 	ctx, cancel := context.WithCancel(listenCtx)
 	w := &liveDocumentWatch{lv: lv, ctx: ctx, target: targetCtx, cancel: cancel, events: make(chan liveDocumentEvent, 128)}
 	lv.documentWatch = w
-	chromedp.ListenTarget(ctx, w.enqueue)
+	listenTab(ctx, w.enqueue)
 	go func() {
 		w.initialize(initializePicture)
 		w.processEvents()
@@ -144,9 +148,9 @@ func (w *liveDocumentWatch) initialize(initializePicture bool) {
 		return
 	}
 	var tree *page.FrameTree
-	err := w.lv.runCDP(ctx, documentPaintTimeout, chromedp.ActionFunc(func(ctx context.Context) error {
+	err := w.lv.runCDP(ctx, documentPaintTimeout, tabActionFunc(func(ctx context.Context, s cdp.Session) error {
 		var err error
-		tree, err = page.GetFrameTree().Do(ctx)
+		tree, err = readFrameTree(ctx, s)
 		return err
 	}))
 	if err != nil {
@@ -395,9 +399,9 @@ func (w *liveDocumentWatch) resumeUnchangedWithoutFrame(work *liveDocumentWork) 
 	defer cancel()
 	defer stop()
 	var tree *page.FrameTree
-	err := w.lv.runCDP(ctx, documentPaintTimeout, chromedp.ActionFunc(func(ctx context.Context) error {
+	err := w.lv.runCDP(ctx, documentPaintTimeout, tabActionFunc(func(ctx context.Context, s cdp.Session) error {
 		var err error
-		tree, err = page.GetFrameTree().Do(ctx)
+		tree, err = readFrameTree(ctx, s)
 		return err
 	}))
 	if err != nil {
@@ -447,6 +451,9 @@ func (w *liveDocumentWatch) settle(work *liveDocumentWork, frame cdp.FrameID, lo
 			if measured.Generation != 0 && w.active() && w.lv.mgr.CaptureSessionForPanel(w.lv.sessionID) == work.cs {
 				current := work.cs.FrameState()
 				if current.CaptureID == measured.CaptureID && current.Generation == measured.Generation {
+					if errors.Is(err, errCaptureReconnecting) && !w.pictureMissing(ctx, work.cs, measured) {
+						return
+					}
 					w.reportFailure(nil, err)
 				}
 			} else {
@@ -454,6 +461,28 @@ func (w *liveDocumentWatch) settle(work *liveDocumentWork, frame cdp.FrameID, lo
 			}
 		}
 		return
+	}
+}
+
+// pictureMissing waits for the picture that the next connection of the capture asks
+// for. It is missing only when the time of the page change is over. A newer picture or
+// another capture takes its place, and a watch that ends has nothing to tell.
+func (w *liveDocumentWatch) pictureMissing(ctx context.Context, cs *CaptureSession, due CaptureFrameState) bool {
+	ticker := time.NewTicker(viewportSettlePollInterval)
+	defer ticker.Stop()
+	for {
+		ended := ctx.Err() // read first, so that a change just before the end still counts
+		current := cs.FrameState()
+		if current.Ready || current.Generation != due.Generation || w.lv.mgr.CaptureSessionForPanel(w.lv.sessionID) != cs {
+			return false
+		}
+		if ended != nil {
+			return errors.Is(ended, context.DeadlineExceeded)
+		}
+		select {
+		case <-ctx.Done():
+		case <-ticker.C:
+		}
 	}
 }
 
@@ -472,7 +501,7 @@ func (w *liveDocumentWatch) paintAndCaptureDocument(ctx context.Context, work *l
 		if measureErr != nil {
 			return false, measureErr
 		}
-		if verifyErr := w.lv.runCDP(operation, viewportScaleTimeout, chromedp.ActionFunc(paint.checkDocument)); verifyErr != nil {
+		if verifyErr := w.lv.runCDP(operation, viewportScaleTimeout, tabActionFunc(paint.checkDocument)); verifyErr != nil {
 			return false, verifyErr
 		}
 		if convergenceErr := w.lv.acceptViewportConvergence(operation, w.target, geometry, false); convergenceErr != nil {
@@ -486,7 +515,11 @@ func (w *liveDocumentWatch) paintAndCaptureDocument(ctx context.Context, work *l
 		measured, measureErr = work.cs.completeDocumentTransition(work.token, geometry.Width, geometry.Height, geometry.Scale)
 		return measureErr == nil, measureErr
 	}, func(operation context.Context) error {
+		connection, _ := work.cs.CurrentIngestBinding()
 		if !work.cs.RecaptureFrameContext(operation, measured) {
+			if work.cs.reconnecting(connection) {
+				return errCaptureReconnecting
+			}
 			return fmt.Errorf("browser live: document recapture was not admitted")
 		}
 		return nil
@@ -514,9 +547,9 @@ func (w *liveDocumentWatch) reconcileDocument(ctx context.Context, work *liveDoc
 	work.reconciled = true
 	w.mu.Unlock()
 	var tree *page.FrameTree
-	err := w.lv.runCDP(ctx, time.Until(work.deadline), chromedp.ActionFunc(func(ctx context.Context) error {
+	err := w.lv.runCDP(ctx, time.Until(work.deadline), tabActionFunc(func(ctx context.Context, s cdp.Session) error {
 		var err error
-		tree, err = page.GetFrameTree().Do(ctx)
+		tree, err = readFrameTree(ctx, s)
 		return err
 	}))
 	w.mu.Lock()

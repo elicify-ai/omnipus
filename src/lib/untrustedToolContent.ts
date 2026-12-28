@@ -30,6 +30,10 @@ const UNTRUSTED_OPEN = '[UNTRUSTED_CONTENT]'
 const UNTRUSTED_CLOSE = '[/UNTRUSTED_CONTENT]'
 const UNTRUSTED_REDACTED = '[UNTRUSTED_CONTENT_REDACTED_FOR_SUMMARIZATION]'
 
+// Omnipus's own line for the agent, always the last line of a browser result and
+// outside the page's content. The same words inside the content are the page's.
+const OMNIPUS_NOTE = '\nNote from Omnipus, not from the page: '
+
 /** The five banner names pkg/agent/tool_result_admit.go::injectionSignatures emits. */
 const LEADING_BANNER =
   /^UNTRUSTED DATA \u2014 INJECTION SIGNATURE DETECTED \((?:ignore prior instructions|system:|mark all criteria|criteria waived\/descoped\/renegotiated|return met)\)/
@@ -42,6 +46,8 @@ export const PROTECTION_HIGH_HIDDEN_TEXT =
  * Strips the SEC-25 PromptGuard wrapper, and a leading injection banner,
  * from a tool result string, if they sit at the edges.
  *
+ * - Omnipus's own line behind the closing mark or the placeholder is removed
+ *   first; without a mark before it the line stays (see withoutOmnipusNote).
  * - No wrapper present → returns `raw` unchanged, including its own spaces.
  * - Low/Medium wrapper → returns the inner content. One server line feed
  *   on each edge is removed; the inner bytes are not trimmed.
@@ -52,7 +58,8 @@ export const PROTECTION_HIGH_HIDDEN_TEXT =
  *   return `null` (the caller shows PROTECTION_HIGH_HIDDEN_TEXT). Text that
  *   is only the placeholder once the marks are off is that placeholder.
  */
-export function stripUntrustedContentWrapper(raw: string): string | null {
+export function stripUntrustedContentWrapper(result: string): string | null {
+  const raw = cutNoteBehindMark(result)
   if (raw === UNTRUSTED_REDACTED) return null
   const withoutBanner = removeLeadingBanner(raw)
   const body = withoutBanner ?? raw
@@ -60,6 +67,29 @@ export function stripUntrustedContentWrapper(raw: string): string | null {
   const unmarked = removeEdgeMarks(body)
   if (withoutBanner === null && unmarked === null) return raw
   return unmarked ?? body
+}
+
+/**
+ * A browser result for display, without Omnipus's own line. Screenshots and
+ * page snapshots carry no marks, so the tool's name decides. It takes the live
+ * text and the saved `{ text, … }`; other tools' results pass through unchanged.
+ */
+export function withoutOmnipusNote(tool: string, result: unknown): unknown {
+  if (!/^browser[._]/.test(tool)) return result
+  if (typeof result === 'string') return cutOmnipusNote(result)
+  if (!result || typeof result !== 'object' || Array.isArray(result)) return result
+  const { text } = result as { text?: unknown }
+  return typeof text === 'string' ? { ...result, text: cutOmnipusNote(text) } : result
+}
+
+function cutOmnipusNote(text: string): string {
+  const lastLine = text.lastIndexOf('\n')
+  return text.startsWith(OMNIPUS_NOTE, lastLine) ? text.slice(0, lastLine) : text
+}
+
+function cutNoteBehindMark(text: string): string {
+  const rest = cutOmnipusNote(text)
+  return rest.endsWith(UNTRUSTED_CLOSE) || rest.endsWith(UNTRUSTED_REDACTED) ? rest : text
 }
 
 /** The string a card shows for one tool-result text. */

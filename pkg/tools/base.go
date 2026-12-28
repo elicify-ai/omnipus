@@ -130,6 +130,7 @@ var (
 	ctxKeyAutoDenyAsk           = &toolCtxKey{"autoDenyAsk"}
 	ctxKeyAskRefusalReason      = &toolCtxKey{"askRefusalReason"}
 	ctxKeyToolRootChatSessionID = &toolCtxKey{"toolRootChatSessionID"}
+	ctxKeyTextLimits            = &toolCtxKey{"textLimits"}
 )
 
 // WithAutoDenyAsk marks a tool context as belonging to a turn with NOBODY to

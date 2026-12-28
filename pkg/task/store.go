@@ -935,6 +935,9 @@ type Patch struct {
 	// itself a legal target value, not a "no clear" sentinel).
 	CancelReason *CancelReason
 	AgentID      *string
+	// ApprovedLogins, when non-nil, replaces Task.ApprovedLogins; an empty
+	// list removes all. Only the REST surface sets it, for a signed-in person.
+	ApprovedLogins *LoginApprovals
 	// Initiator sets Task.Initiator (double pointer): outer nil = unchanged,
 	// *outer nil = clear, *outer non-nil = set.
 	Initiator   **Initiator
@@ -1365,8 +1368,8 @@ func (su *storeUpdateLocked) applyRemainingFields() (*Task, bool, error) {
 	if su.patch.Initiator != nil {
 		su.t.Initiator = *su.patch.Initiator
 	}
-	if su.patch.AgentID != nil {
-		su.t.AgentID = *su.patch.AgentID
+	if err := su.applyAgentAndLogins(); err != nil {
+		return nil, true, err
 	}
 	if su.patch.Priority != nil {
 		// Patch.Priority is already a *int, so presence is never ambiguous here:

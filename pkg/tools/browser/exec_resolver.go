@@ -22,6 +22,7 @@ package browser
 // launch through launchManagedPipe, so the two never diverge (MAJ-001).
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -100,8 +101,8 @@ type managedChromeCmdline struct {
 // cdppipe can pass them straight to exec.Command. The set mirrors
 // chromedp.DefaultExecAllocatorOptions (the Puppeteer hardening defaults
 // chromedp applies automatically under NewExecAllocator) plus the pre-video
-// omnipus additions (crash-reporter/breakpad off, stealth pair, window size,
-// forced software/SwiftShader rendering) and the conditional --no-sandbox —
+// omnipus additions (crash-reporter/breakpad off, automation flag off, window and
+// screen size, forced software/SwiftShader rendering) and the conditional --no-sandbox —
 // i.e. the exact effective flag set the pre-pipe managedExecAllocatorOpts
 // produced via chromedp.DefaultExecAllocatorOptions[:] + its own appends,
 // now hand-rendered because the pipe transport drives Chrome by argv, not
@@ -155,7 +156,10 @@ func chromeHardeningBaseFlags() []string {
 		"--disable-client-side-phishing-detection",
 		"--disable-default-apps",
 		"--disable-dev-shm-usage",
-		"--disable-features=site-per-process,Translate,BlinkGenPropertyTrees",
+		"--disable-features=Translate,BlinkGenPropertyTrees",
+		// Test builds enable experiments that can delay opening the first tab.
+		// Disable them at launch; regular builds ignore this flag.
+		"--disable-field-trial-config",
 		"--disable-hang-monitor",
 		"--disable-ipc-flooding-protection",
 		"--disable-popup-blocking",
@@ -171,22 +175,23 @@ func chromeHardeningBaseFlags() []string {
 		"--disable-crash-reporter",
 		"--disable-blink-features=AutomationControlled",
 		"--lang=en-US",
-		// Launch geometry doubles as headless Chrome's virtual SCREEN size,
-		// and a window can never exceed it. At 1280x720 a panel asking for a
+		// The window starts large. At 1280x720 a panel asking for a
 		// 512-CSS-px-tall viewport at deviceScaleFactor 2 needs 1024 device
-		// px of screen — more than 720 — so Chrome silently clamped it and
-		// the live panel visibly shrank moments after opening and stayed
-		// shrunk (operator report + gateway log "window resize not fully
-		// reflected in the tab's CSS viewport", requested_height 512 ->
-		// actual_height 425, device_scale_factor 2, 2026-08-03). The existing
-		// chrome-delta compensation could not converge because the ceiling is
-		// the screen, not a constant chrome offset.
+		// px, more than 720: the live panel visibly shrank moments after
+		// opening and stayed shrunk (operator report + gateway log "window
+		// resize not fully reflected in the tab's CSS viewport",
+		// requested_height 512 -> actual_height 425, device_scale_factor 2,
+		// observed during viewport resize).
 		//
 		// 2560x1440 leaves headroom for a full-height panel on a 2x display
 		// without pre-allocating an absurd framebuffer; the per-request
 		// physical-pixel ceiling (maxViewportPhysicalPixels, live.go) still
 		// bounds what any single viewport may ask for.
-		"--window-size=2560,1440",
+		fmt.Sprintf("--window-size=%d,%d", agentWindowWidth, agentWindowHeight),
+		// The window size doesn't set the screen. Measured on browser version 159 in new
+		// headless: without this flag a page sees a screen of 800x600, and the
+		// window of 2560x1440 doesn't fit on it.
+		fmt.Sprintf("--screen-info={%dx%d}", agentWindowWidth, agentWindowHeight),
 	}
 
 	// GPU: software-only on Linux (chromedp.DisableGPU convention; the
@@ -250,8 +255,10 @@ var chromeMajorCache sync.Map // path -> string
 // or "" if it cannot be determined. Never fatal: callers degrade to no
 // launch-level User-Agent override.
 //
-// Bounded by chromiumProbeTimeout for the same reason probeChromiumBinary is —
-// a hung binary must not stall a launch.
+// Bounded by managedChromiumProbeTimeout: for an exec_path or packaged browser
+// this is the first start of the binary, which can be slow (see that
+// constant). An answer cut off by the limit or by the caller says nothing about
+// the binary, so it is not remembered and the next launch asks again.
 func chromeMajorVersion(ctx context.Context, path string) string {
 	if path == "" {
 		return ""
@@ -265,19 +272,43 @@ func chromeMajorVersion(ctx context.Context, path string) string {
 		// miss rather than panicking, matching this function's documented
 		// "never fatal" contract.
 	}
-	probeCtx, cancel := context.WithTimeout(ctx, chromiumProbeTimeout)
+	probeCtx, cancel := context.WithTimeout(ctx, managedChromiumProbeTimeout)
 	defer cancel()
 	// FR-239: the version probe child starts from the closed child allowlist.
 	versionCmd := exec.CommandContext(probeCtx, path, "--version")
 	versionCmd.Env = sandbox.ScrubGatewayEnv()
-	out, err := versionCmd.Output()
+	var out bytes.Buffer
+	versionCmd.Stdout = &out
+	// A child of a wrapper script can keep the output open after the script
+	// itself was stopped; do not wait for it.
+	versionCmd.WaitDelay = time.Second
+	var err error
+	if answerVersionQuestion != nil {
+		var answer string
+		answer, err = answerVersionQuestion(probeCtx, path)
+		out.WriteString(answer)
+	} else {
+		err = versionCmd.Run()
+	}
+	if err != nil && probeCtx.Err() != nil {
+		if ctx.Err() == nil {
+			logger.WarnCF("browser", "Chrome did not answer the version question in time — starting it without a User-Agent override",
+				map[string]any{"path": path, "timeout": managedChromiumProbeTimeout.String()})
+		}
+		return ""
+	}
 	major := ""
-	if err == nil {
-		major = chromeMajorFromVersionOutput(string(out))
+	if err == nil || errors.Is(err, exec.ErrWaitDelay) {
+		major = chromeMajorFromVersionOutput(out.String())
 	}
 	chromeMajorCache.Store(path, major)
 	return major
 }
+
+// answerVersionQuestion is test-only (nil in production): it answers for the
+// Chrome at path instead of starting it, so a test can be late on a simulated
+// clock. It never gets the command itself.
+var answerVersionQuestion func(ctx context.Context, path string) (output string, err error)
 
 // chromeMajorFromVersionOutput extracts the major version from `chrome
 // --version` output ("Google Chrome for Testing 151.0.7922.71" → "151").
@@ -302,27 +333,30 @@ func chromeMajorFromVersionOutput(out string) string {
 	return ""
 }
 
-// desktopUserAgent renders the User-Agent a normal desktop Chrome on Linux
-// sends, for the given major version.
+// desktopUserAgent renders the User-Agent that a normal desktop browser of the
+// given major version sends on the given system (a runtime.GOOS value).
 //
-// Why this is set at LAUNCH rather than only per-tab: Chrome's built-in
-// headless User-Agent literally contains the token "HeadlessChrome", which is
-// the single most obvious bot signal a site can read — Google gates on it
-// directly. applyStealth (manager.go) already rewrites it per tab via
-// Emulation.setUserAgentOverride, but that has two gaps measured live on UAT
-// v46 (`navigator.userAgent` still reported "HeadlessChrome/151.0.0.0"):
+// It names the system the program runs on, because the browser reports that system
+// itself in navigator.platform and in the sec-ch-ua-platform header. The three
+// must agree. The version numbers of the systems are the fixed ones that every
+// desktop build of this browser sends, whatever the real version or processor is.
 //
-//  1. COVERAGE — applyStealth runs from createTab only. The coordinator builds
-//     each agent's FIRST window through its own CreateTarget path, so the tab
-//     the user actually browses in never received the override.
-//  2. RACE — even where it does run, it lands after the target is bound, so a
-//     page that reads navigator.userAgent early can still see the headless
-//     string.
-//
-// A launch flag closes both: no tab can ever start with the headless token, on
-// any creation path. applyStealth stays as the belt-and-braces layer.
-func desktopUserAgent(major string) string {
-	return "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) " +
+// Why this is set at LAUNCH rather than only per-tab: the browser's built-in
+// headless User-Agent literally contains the token "HeadlessChrome", and sites
+// can check for it directly. removeHeadlessToken (manager_tabs.go) rewrites it per
+// tab via Emulation.setUserAgentOverride, but it lands after the target is
+// bound, so a page that reads navigator.userAgent early could still see the
+// headless string. With the launch flag no tab starts with it, on any creation
+// path.
+func desktopUserAgent(major, goos string) string {
+	system := "X11; Linux x86_64"
+	switch goos {
+	case "darwin":
+		system = "Macintosh; Intel Mac OS X 10_15_7"
+	case "windows":
+		system = "Windows NT 10.0; Win64; x64"
+	}
+	return "Mozilla/5.0 (" + system + ") AppleWebKit/537.36 (KHTML, like Gecko) " +
 		"Chrome/" + major + ".0.0.0 Safari/537.36"
 }
 
@@ -337,10 +371,9 @@ func managedExecAllocatorOpts(cfg BrowserConfig, chromeMajor string) managedChro
 		// --headless=new, NOT bare --headless (which Chrome still resolves to
 		// OLD headless). Old headless is a separate, cut-down engine: it is
 		// the single strongest automation fingerprint a detector can read, it
-		// sets navigator.webdriver non-overridably (so stealthInitScript and
-		// --disable-blink-features=AutomationControlled cannot mask it — see
-		// stealthInitScript's own "effectiveness caveat"), and it lacks the
-		// full rendering/media stack.
+		// reports navigator.webdriver as true even with
+		// --disable-blink-features=AutomationControlled, and it lacks the full
+		// rendering/media stack.
 		//
 		// The rest of this package already ASSUMED new headless — live.go's
 		// screencast attach path documents it as "the WebRTC-capable build
@@ -358,7 +391,7 @@ func managedExecAllocatorOpts(cfg BrowserConfig, chromeMajor string) managedChro
 		// version the binary does not have), so "unknown" degrades to Chrome's
 		// own UA plus the existing per-tab rewrite rather than guessing.
 		if chromeMajor != "" {
-			args = append(args, "--user-agent="+desktopUserAgent(chromeMajor))
+			args = append(args, "--user-agent="+desktopUserAgent(chromeMajor, runtime.GOOS))
 		}
 	}
 	if cfg.ExtensionID != "" {
@@ -734,6 +767,9 @@ func (ep *execPathCachesResolve) discoverPathChrome() {
 	forceManaged := os.Getenv("OMNIPUS_BROWSER_FORCE_MANAGED") == "1"
 	ep.pathResolved = ""
 	if !forceManaged {
+		// One limit for the whole search: candidates that hang must not add up.
+		searchCtx, cancel := context.WithTimeout(ep.ctx, managedChromiumProbeTimeout)
+		defer cancel()
 		for _, name := range []string{"google-chrome", "google-chrome-stable", "chromium", "chromium-browser"} {
 			path, err := exec.LookPath(name)
 			if err != nil {
@@ -749,13 +785,16 @@ func (ep *execPathCachesResolve) discoverPathChrome() {
 				ep.refused = err
 				return
 			}
-			if ok, reason := probeChromiumBinary(ep.ctx, path); !ok {
+			if ok, reason := probeChromiumBinary(searchCtx, path); !ok {
 				logger.WarnCF("browser", "chromium candidate on PATH did not execute successfully — skipping",
 					map[string]any{
 						"name":   name,
 						"path":   path,
 						"reason": reason,
 					})
+				if searchCtx.Err() != nil {
+					break
+				}
 				continue
 			}
 			ep.pathResolved = path
@@ -826,14 +865,12 @@ func (ep *execPathCachesResolve) resolveManagedChrome() (string, error) {
 	// this step, so a broken managed binary must surface as a clear,
 	// actionable error rather than being handed to chromedp to fail later
 	// with an opaque exec error.
-	// managedChromiumProbeTimeout, not the short PATH-candidate budget: this
-	// is the single, no-fallback managed binary, and on macOS its first
-	// execution after download pays Gatekeeper's whole-bundle signature
-	// verification (see that constant's doc comment).
+	// On macOS the first execution after download pays Gatekeeper's
+	// whole-bundle signature verification (see managedChromiumProbeTimeout).
 	if err := ep.checkStart(managedPath); err != nil {
 		return "", err
 	}
-	if ok, reason := probeChromiumBinaryWithTimeout(ep.ctx, managedPath, managedChromiumProbeTimeout); !ok {
+	if ok, reason := probeChromiumBinary(ep.ctx, managedPath); !ok {
 		probeErr := fmt.Errorf(
 			"managed chromium binary %s did not execute successfully (--version probe failed: %s); the install may be corrupt — remove %s and retry",
 			managedPath,

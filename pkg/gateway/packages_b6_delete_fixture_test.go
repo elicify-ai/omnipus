@@ -73,6 +73,11 @@ func newB6DeleteFixture(t *testing.T, count int) *b6DeleteFixture {
 		Agents: config.AgentsConfig{Defaults: config.AgentDefaults{
 			Home: filepath.Join(home, "workspace"), DefaultModel: config.DefaultModel{Model: "test-model"}, MaxTokens: 4096,
 		}, List: u1Roster()},
+		// The delete's browser stage reads the running loop's browser pool,
+		// and the loop builds that pool only with the browser family on —
+		// "off means off" builds none. This fixture runs with it on; no
+		// Chrome is started, the pool only resolves the profile directory.
+		Tools: config.ToolsConfig{Browser: config.BrowserToolConfig{ToolConfig: config.ToolConfig{Enabled: true}}},
 	}
 	seedAgentEntities(t, home, initialCfg.Agents.List)
 	al := mustAgentLoop(t, initialCfg, bus.NewMessageBus(), &restMockProvider{})

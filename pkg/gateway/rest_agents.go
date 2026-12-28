@@ -1146,8 +1146,7 @@ func (a *restAPI) fastAgentUpsert(agentID string) string {
 	}
 	err := a.testForceFastUpsertErr
 	if err == nil {
-		cfg := a.agentLoop.GetConfig()
-		_, err = a.agentLoop.UpsertAgentFast(cfg, agentID)
+		_, err = a.agentLoop.UpsertLiveAgentFast(agentID)
 	}
 	if err != nil {
 		logsafeError("rest: fast agent upsert failed; falling back to full reload",
@@ -1379,7 +1378,7 @@ func (a *restAPI) deleteAgent(w http.ResponseWriter, r *http.Request, id string)
 	cascade := systools.RunAgentDeleteCascade(a.homePath, id, revision, a.deleteCascadeStore(),
 		func(sessionID string) string {
 			return a.stopBeforeDeleteFor(r.Context(), sessionID, actorUsername(r))
-		})
+		}, systools.WebsiteLoginCleanup(a.credStore, a.homePath, a.auditor, requestUsername(r), ""))
 	if cascade.CleanupFailed {
 		writeAgentDeletePartial(w, id, "cleanup", cascade.Warnings)
 		return

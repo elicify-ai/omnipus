@@ -175,7 +175,7 @@ This applies to **reads and writes alike**. No grant overlay is passed, so a pat
 | `browser_select_option` | RUNS | Founder choice |
 | `browser_press_key` | RUNS | Founder choice |
 | `browser_hover` | RUNS | Founder choice |
-| `browser_handle_dialog` | RUNS | The tool still refuses `accept:true` itself in unattended runs (`WithAutoDenyAsk`) |
+| `browser_handle_dialog` | RUNS | The tool still refuses `accept:true` itself in unattended runs (`WithAutoDenyAsk`). **Update 2026-12-26 (issue #2306):** except for a "leave this page?" that the agent's own step raised, see `browser-agent-parity-spec.md`, FR-050 |
 | `browser_wait` | RUNS | Observation only |
 | `browser_get_text` | RUNS | Observation only |
 | `browser_snapshot` | RUNS | Observation only |

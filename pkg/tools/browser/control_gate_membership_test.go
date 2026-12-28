@@ -62,6 +62,9 @@ var declaredControlGateExemptions = map[string]string{
 		"read-only ones. The click that raised the dialog is still blocked on CDP and still holds " +
 		"the lease, and a human staring at a wedged tab has no button either, so gating it behind " +
 		"the mechanisms the fault itself disables is a deadlock, not a safety property",
+	"browser_steps": "FR-036 — it does nothing itself; every step goes through its own gate " +
+		"(audit.go's wording for the runner shape), so a control check here would be checked " +
+		"twice and the step's own verdict would not be the one the audit saw",
 }
 
 // declaredCaptureClass is the ADR-085 D5/FR-035 CAPTURE roster: gated by

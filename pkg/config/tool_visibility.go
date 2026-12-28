@@ -6,12 +6,13 @@ package config
 
 // Starting levels of tools (Skills & Tools C-6, Dataset D7). A fresh install,
 // and the self-heal for a tool or server with no stored level, start from
-// these rows: the 36 tools below Full, serve_web Name and short description,
+// these rows: the 37 tools below Full, serve_web Name and short description,
 // every other static tool and every MCP server Hidden.
 
 // fullStartingLevelTools start at the full level. It is the list the old
 // manifest sent in full (ADR-071/ADR-090, pkg/tools/manifest.go at
-// 4e34afa416).
+// 4e34afa416), plus request_secret, so that an agent always sees the card for
+// a login.
 var fullStartingLevelTools = map[string]struct{}{
 	"AskUserQuestion": {}, "Skill": {}, "append_file": {}, "bash": {},
 	"create_plan": {}, "create_task": {}, "delegate": {}, "edit_file": {},
@@ -19,7 +20,7 @@ var fullStartingLevelTools = map[string]struct{}{
 	"grep": {}, "inspect_session": {}, "library_list": {}, "library_read": {},
 	"list_agents": {}, "list_directory": {}, "list_jobs": {}, "list_mounts": {},
 	"list_tasks": {}, "message_parent": {}, "plan_correct": {}, "read_file": {},
-	"recall_conversation": {}, "recall_memory": {}, "remember": {}, "search_web": {},
+	"recall_conversation": {}, "recall_memory": {}, "remember": {}, "request_secret": {}, "search_web": {},
 	"answer_request": {}, "send_file": {}, "send_message": {}, "set_goal": {}, "set_todos": {},
 	"stop_plan": {}, "update_task": {}, "write_file": {},
 }
@@ -74,7 +75,7 @@ func SkillLoadKey(slug string, grantedInstalled bool, projectWorkspace string) s
 }
 
 // FreshInstallToolLevel is the starting level of a static tool with no
-// stored level (D7 row 18): Full for the 36 tools above and the locked
+// stored level (D7 row 18): Full for the 37 tools above and the locked
 // tools, Name and short description for serve_web, Hidden for the rest.
 func FreshInstallToolLevel(name string) string {
 	return staticToolStartingLevel(name)
