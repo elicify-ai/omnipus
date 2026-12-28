@@ -6,7 +6,7 @@
 import { createRoot } from 'react-dom/client'
 import { Component, type ReactNode } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { createMemoryHistory, createRootRoute, createRouter, RouterProvider } from '@tanstack/react-router'
+import { createMemoryHistory, createRootRoute, createRoute, createRouter, Outlet, RouterProvider, useLocation } from '@tanstack/react-router'
 import { makeBucketMessages, useChatStore } from '@/store/chat'
 import type { ChatMessage } from '@/store/chat'
 import { emptySessionState } from '@/store/chat/session'
@@ -14,6 +14,7 @@ import { useSessionStore } from '@/store/session'
 import { useConnectionStore } from '@/store/connection'
 import { useChatPreferencesStore } from '@/store/chatPreferences'
 import { useToolApprovalStore } from '@/store/toolApproval'
+import { useUiStore } from '@/store/ui'
 import { addLibraryAttachment, clearLibraryAttachments } from '@/lib/library-attachment'
 import { setDraftText } from '@/store/chat/drafts'
 import { OmnipusRuntimeProvider } from '@/components/chat/OmnipusRuntimeProvider'
@@ -60,25 +61,81 @@ const EMPTY_HISTORY = {
   },
 }
 const EMPTY_LISTS = new Set(['/api/v1/skills', '/api/v1/commands', '/api/v1/workspaces'])
+let currentHistory: unknown = EMPTY_HISTORY
+let historyRequests = 0
+let sentFrames: unknown[] = []
+
+interface LiveRegionObservation {
+  kind: string
+  text: string
+  added: string
+}
+const liveObservations: LiveRegionObservation[] = []
+let liveObservationCount = 0
+const LIVE_REGION_SELECTOR = '[role="status"], [role="alert"], [aria-live]:not([aria-live="off"])'
+
+function liveRootsFor(node: Node): HTMLElement[] {
+  const roots = new Set<HTMLElement>()
+  const consider = (el: Element) => {
+    if (el.matches(LIVE_REGION_SELECTOR)) roots.add(el as HTMLElement)
+    el.querySelectorAll?.(LIVE_REGION_SELECTOR).forEach(item => roots.add(item as HTMLElement))
+  }
+  if (node.nodeType === Node.ELEMENT_NODE) consider(node as Element)
+  const parent = node.parentElement
+  if (parent) {
+    const closest = parent.closest(LIVE_REGION_SELECTOR)
+    if (closest) roots.add(closest as HTMLElement)
+  }
+  return [...roots]
+}
+
+function noteLiveRegion(kind: string, node: Node, added = ''): void {
+  const roots = liveRootsFor(node)
+  if (!roots.length) return
+  liveObservationCount += 1
+  for (const root of roots) {
+    liveObservations.push({
+      kind,
+      text: (root.textContent ?? '').slice(0, 1000),
+      added: added.slice(0, 1000),
+    })
+  }
+}
+
+function observeLiveRegions(): void {
+  const observer = new MutationObserver((mutations) => {
+    for (const mutation of mutations) {
+      if (mutation.type === 'characterData') {
+        noteLiveRegion('characterData', mutation.target, mutation.target.textContent ?? '')
+        continue
+      }
+      if (mutation.type !== 'childList') continue
+      for (const node of Array.from(mutation.addedNodes)) noteLiveRegion('added', node, node.textContent ?? '')
+      for (const node of Array.from(mutation.removedNodes)) noteLiveRegion('removed', node, node.textContent ?? '')
+      noteLiveRegion('target', mutation.target, mutation.target.textContent ?? '')
+    }
+  })
+  observer.observe(document.documentElement, { subtree: true, childList: true, characterData: true })
+}
 const FIXTURE_PROVIDERS = [{
   id: 'openrouter', name: 'openrouter', display_name: 'OpenRouter', status: 'connected',
   auth_method: 'api_key', dependents: [], backs_default: false, models: ['openai/gpt-4o'],
   has_models_endpoint: true, has_api_key: true,
 }]
 const WITH_PROVIDERS = new URLSearchParams(location.search).get('providers') === '1'
+const nativeFetch = window.fetch.bind(window)
 window.fetch = async (input, init) => {
   const url = new URL(String(input instanceof Request ? input.url : input), location.origin)
   const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } })
-  if (url.pathname === `/api/v1/sessions/${SID}/messages`) return json(EMPTY_HISTORY)
+  if (url.pathname === `/api/v1/sessions/${SID}/messages`) {
+    historyRequests += 1
+    return json(currentHistory)
+  }
   if (url.pathname === '/api/v1/providers') return json(WITH_PROVIDERS ? FIXTURE_PROVIDERS : [])
   if (url.pathname.startsWith('/api/v1/media/')) {
-    // A 1536 × 1024 picture: the T-40 square-frame case serves a wide picture
-    // into a square frame so the layout check has a real image with larger
-    // intrinsic dimensions than its frame.
-    return new Response(
-      '<svg xmlns="http://www.w3.org/2000/svg" width="1536" height="1024" viewBox="0 0 1536 1024"><rect width="1536" height="1024" fill="#b33"/></svg>',
-      { status: 200, headers: { 'Content-Type': 'image/svg+xml' } },
-    )
+    // The fixture HTTP server serves a real 1536 × 1024 PNG at this address;
+    // let the browser fetch it as it would in the product (also for Copy).
+    return nativeFetch(input, init)
   }
   if (url.pathname === '/api/v1/agents') {
     return json([{ id: 'agent-1', name: 'Mia', color: '#6E8BA8', icon: 'lightbulb', figure: 'Omnipus', role: 'general' }])
@@ -91,6 +148,9 @@ window.fetch = async (input, init) => {
 function seed(messages: ChatMessage[], streaming: boolean, draft = ''): void {
   const bucket = makeBucketMessages(messages)
   clearLibraryAttachments()
+  sentFrames = []
+  historyRequests = 0
+  useUiStore.setState({ activePanel: null, mediaLightbox: null, guardPending: false, historyPushed: false })
   useChatStore.setState((s) => ({
     ...s,
     sessionsById: {
@@ -147,12 +207,42 @@ declare global {
     __ready: boolean
     __fatal: string | null
     __buildId: string
+    __supportConnection: () => void
+    __sentFrames: () => unknown[]
+    __uiState: () => { activePanel: unknown; mediaLightbox: unknown }
+    __historyRequests: () => number
+    __liveAnnouncementLog: () => LiveRegionObservation[]
+    __liveAnnouncementMutations: () => number
   }
 }
 window.__seed = seed
 window.__frame = (frame) => { useChatStore.getState().handleFrame(frame as never) }
 window.__setDraft = (text) => { setDraftText(SID, text) }
 window.__addPick = (pick) => { addLibraryAttachment(pick) }
+window.__supportConnection = () => {
+  sentFrames = []
+  const connection = {
+    send(frame: unknown): boolean {
+      sentFrames.push(JSON.parse(JSON.stringify(frame)) as unknown)
+      return true
+    },
+  }
+  useConnectionStore.setState({ connection: connection as never, isConnected: true, connectionError: null })
+}
+window.__sentFrames = () => sentFrames.slice()
+window.__uiState = () => {
+  const state = useUiStore.getState()
+  const lightbox = state.mediaLightbox
+  return {
+    activePanel: state.activePanel ? { id: state.activePanel.id, context: state.activePanel.context ?? null } : null,
+    mediaLightbox: lightbox === null ? null
+      : lightbox.kind === 'image' ? { kind: 'image', src: lightbox.src, filename: lightbox.filename ?? '', alt: lightbox.alt ?? '', createdPicture: !!lightbox.createdPicture }
+        : { kind: lightbox.kind },
+  }
+}
+window.__historyRequests = () => historyRequests
+window.__liveAnnouncementLog = () => liveObservations.slice()
+window.__liveAnnouncementMutations = () => liveObservationCount
 window.__fatal = null
 window.__buildId = __HARNESS_BUILD_ID__
 
@@ -169,15 +259,51 @@ class Boundary extends Component<{ children: ReactNode }, { failed: boolean }> {
 function App() {
   return (
     <>
-      <ChatScreen />
+      <Outlet />
       <MediaLightbox />
     </>
   )
 }
 
+function ChatRoute() {
+  return <ChatScreen />
+}
+
+function SettingsRoute() {
+  const location = useLocation()
+  const search = location.search as { tab?: unknown; row?: unknown }
+  const tab = typeof search.tab === 'string' ? search.tab : ''
+  const row = typeof search.row === 'string' ? search.row : ''
+  return (
+    <main
+      data-testid="fixture-settings-route"
+      data-pathname={location.pathname}
+      data-href={location.href}
+      data-search={JSON.stringify(search)}
+      data-tab={tab}
+      data-row={row}
+    >
+      <h1>Settings</h1>
+      <p data-testid="fixture-settings-tab">{tab}</p>
+      <p data-testid="fixture-settings-row">{row}</p>
+    </main>
+  )
+}
+
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
 const rootRoute = createRootRoute({ component: App })
-const router = createRouter({ routeTree: rootRoute, history: createMemoryHistory({ initialEntries: ['/'] }) })
+const indexRoute = createRoute({ getParentRoute: () => rootRoute, path: '/', component: ChatRoute })
+const settingsRoute = createRoute({ getParentRoute: () => rootRoute, path: '/settings', component: SettingsRoute })
+const routeTree = rootRoute.addChildren([indexRoute, settingsRoute])
+const router = createRouter({ routeTree, history: createMemoryHistory({ initialEntries: [location.pathname + location.search || '/'] }) })
+
+const initialHistoryPage = (window as unknown as { __INITIAL_HISTORY_PAGE?: unknown }).__INITIAL_HISTORY_PAGE
+if (initialHistoryPage && typeof initialHistoryPage === 'object') {
+  currentHistory = initialHistoryPage
+  seed([], false, '')
+  useConnectionStore.setState({ connection: null, isConnected: false })
+}
+observeLiveRegions()
 
 try {
   createRoot(document.getElementById('root')!).render(

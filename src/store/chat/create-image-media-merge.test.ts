@@ -292,7 +292,7 @@ function clearRuntimeState(): void {
   }
 }
 
-beforeEach(() => {
+function resetSessionForTest(): void {
   resetRealStores()
   abortHistoryReads(SID)
   releaseHistoryEntryReads(SID)
@@ -300,6 +300,10 @@ beforeEach(() => {
   useConnectionStore.setState({ connection: null, isConnected: true } as never)
   __resetFinishedTurnIdsForTests()
   clearRuntimeState()
+}
+
+beforeEach(() => {
+  resetSessionForTest()
 })
 
 afterEach(() => {
@@ -395,12 +399,10 @@ describe('#2310 T-41 created pictures through catch-up, reopen and page merge', 
     expect(bucket().history.requests.older.status, 'instrument: older page committed').toBe('idle')
 
     expectPicturesOnce(allRows(), [oldPicture, replayPicture, livePicture])
-    expect(bucket().messageOrder, 'older page stands before the latest page rows').toEqual(
-      expect.arrayContaining(['entry-old', 'entry-replay']),
-    )
-    expect(bucket().historyLiveOrder, 'the live picture is kept in the hidden live tail').toEqual(
-      expect.arrayContaining(['live-bubble']),
-    )
+    expect(bucket().messageOrder, 'older page stands before the latest page rows in their original order').toEqual([
+      'entry-old', 'latest-pad', 'entry-replay',
+    ])
+    expect(bucket().historyLiveOrder, 'only the live picture is kept in the hidden live tail').toEqual(['live-bubble'])
     const liveRow = bucket().messagesById['live-bubble']
     expect(liveRow?.tool_calls?.map(call => call.id), 'live picture keeps its own bubble').toEqual([liveCallId])
     expect(liveRow?.media?.map(item => item.toolCallId), 'live picture media stays on the live bubble').toEqual([liveCallId])
@@ -432,7 +434,7 @@ describe('#2310 T-41 created pictures through catch-up, reopen and page merge', 
     expect(bucket().messagesById['entry-full'], 'the full-entry read leaves the stored row unchanged').toEqual(before)
   })
 
-  it('a message typed during the picture turn keeps the picture on its own bubble once', () => {
+  it('a message typed before the picture keeps the picture on an assistant bubble once', () => {
     const sent: unknown[] = []
     useConnectionStore.setState({
       connection: { send: (frame: unknown) => { sent.push(frame); return true }, close() {} } as never,
@@ -441,14 +443,32 @@ describe('#2310 T-41 created pictures through catch-up, reopen and page merge', 
     const callId = 'call-typed'
     const path = 'images/typed.png'
     const filename = 'typed.png'
+    const picture: Picture = { callId, path, filename }
+    deliver({
+      type: 'token', session_id: SID, agent_id: 'mia', turn_id: 'turn-typed',
+      message_id: 'assistant-typed', content: 'Making the picture.',
+    } satisfies ServerFrame)
+
+    // The person types while the reply is streaming, before any picture
+    // frame arrives. The steer row must already exist when start/result/media
+    // land so none of them can attach to that user row.
+    useChatStore.getState().sendMessage('also make it blue')
+    expect(sent, 'instrument: the mid-turn message was sent as one steer').toHaveLength(1)
+    const sentFrame = sent[0] as { client_message_id?: string }
+    expect(sentFrame.client_message_id, 'instrument: the steer carries its own row id').toBeTruthy()
+    const userId = sentFrame.client_message_id!
+    const beforePicture = allRows()
+    const typedBefore = beforePicture.find(row => row.id === userId)
+    expect(typedBefore?.role, 'the typed message row exists before any picture frame arrives').toBe('user')
+    expect(typedBefore?.content, 'the typed row keeps the typed text').toBe('also make it blue')
+    expect(typedBefore?.tool_calls, 'the typed row carries no tool call before the picture').toBeUndefined()
+    expect(typedBefore?.media, 'the typed row carries no picture before the picture').toBeUndefined()
+    expect(beforePicture.some(row => row.media?.length), 'instrument: no picture frame has arrived yet').toBe(false)
+
     deliver(
       {
-        type: 'token', session_id: SID, agent_id: 'mia', turn_id: 'turn-typed',
-        message_id: 'assistant-typed', content: 'Making the picture.',
-      },
-      {
         type: 'tool_call_start', session_id: SID, call_id: callId, tool: 'create_image',
-        params: { prompt: 'a picture before a steer' }, agent_id: 'mia',
+        params: { prompt: 'a picture after a steer' }, agent_id: 'mia',
       } satisfies ToolCallStartFrame,
       {
         type: 'tool_call_result', session_id: SID, call_id: callId, tool: 'create_image',
@@ -459,22 +479,142 @@ describe('#2310 T-41 created pictures through catch-up, reopen and page merge', 
         tool_call_id: callId,
       } satisfies MediaFrame,
     )
-    const picture: Picture = { callId, path, filename }
 
-    useChatStore.getState().sendMessage('also make it blue')
-    expect(sent, 'instrument: the mid-turn message was sent as one steer').toHaveLength(1)
-    const afterSteer = allRows()
-    expect(afterSteer.some(row => row.role === 'user' && row.content === 'also make it blue'), 'the typed message is a user row').toBe(true)
-    const userRow = afterSteer.find(row => row.role === 'user' && row.content === 'also make it blue')
-    expect(userRow?.tool_calls, 'the typed message carries no tool call').toBeUndefined()
-    expect(userRow?.media, 'the typed message carries no picture').toBeUndefined()
-    expectPicturesOnce(afterSteer, [picture])
-    const pictureRow = afterSteer.find(row => row.tool_calls?.some(call => call.id === callId))
-    expect(pictureRow?.role, 'the picture stays on its assistant bubble').toBe('assistant')
-    expect(pictureRow?.id, 'the picture is not attached to the typed user row').not.toBe(userRow?.id)
+    const afterFrames = allRows()
+    const mediaRow = afterFrames.find(row => row.media?.some(item => item.toolCallId === callId))
+    expect(mediaRow?.role, 'the picture lands on an assistant bubble, never the typed user row').toBe('assistant')
+    expect(mediaRow?.id, 'the picture is not attached to the typed user row').not.toBe(userId)
+    expect(afterFrames.filter(row => row.id === userId), 'picture frames do not duplicate the typed row').toHaveLength(1)
 
     deliver({ type: 'done', session_id: SID, turn_id: 'turn-typed' } satisfies DoneFrame)
-    expectPicturesOnce(allRows(), [picture])
+    const afterDone = allRows()
+    const userRow = afterDone.find(row => row.id === userId)
+    expect(userRow?.content, 'the typed message stays one user row after the picture finishes').toBe('also make it blue')
+    expect(userRow?.tool_calls, 'the typed message carries no tool call').toBeUndefined()
+    expect(userRow?.media, 'the typed message carries no picture').toBeUndefined()
+    expectPicturesOnce(afterDone, [picture])
+    const pictureRow = afterDone.find(row => row.tool_calls?.some(call => call.id === callId))
+    expect(pictureRow?.role, 'the picture stays on its assistant bubble').toBe('assistant')
+    expect(pictureRow?.id, 'the picture is not attached to the typed user row after done').not.toBe(userId)
+  })
+
+  it('reopening after a separate send_file of the same file with another reference keeps one created picture', async () => {
+    const callId = 'call-shared-created'
+    const sentCallId = 'call-shared-sent'
+    const path = 'images/shared.png'
+    const filename = 'shared.png'
+    const createdPicture: Picture = { callId, path, filename }
+    const sentRef = 'sent-file-other-reference'
+    const sentUrl = mediaUrl(sentRef)
+    expect(sentUrl, 'instrument: the send_file reference differs from the created picture URL').not.toBe(mediaUrl(callId))
+    const sentPart = imagePart(sentRef, filename, path)
+
+    // Live turn: create_image makes the file, and a separate send_file call
+    // sends the same Library file through a different media reference. The
+    // accepted live double stays until reopening (ADR-20261227).
+    deliver(
+      {
+        type: 'token', session_id: SID, agent_id: 'mia', turn_id: 'turn-shared',
+        message_id: 'shared-bubble', content: 'Here is the picture.',
+      } satisfies ServerFrame,
+      {
+        type: 'tool_call_start', session_id: SID, call_id: callId, tool: 'create_image',
+        params: { prompt: 'shared picture' }, agent_id: 'mia',
+      } satisfies ToolCallStartFrame,
+      {
+        type: 'tool_call_result', session_id: SID, call_id: callId, tool: 'create_image',
+        status: 'success', result: { text: successText(path) }, agent_id: 'mia',
+      } satisfies ToolCallResultFrame,
+      {
+        type: 'media', session_id: SID, parts: [imagePart(callId, filename, path)],
+        tool_call_id: callId,
+      } satisfies MediaFrame,
+      {
+        type: 'tool_call_start', session_id: SID, call_id: sentCallId, tool: 'send_file',
+        params: { path }, agent_id: 'mia',
+      } satisfies ToolCallStartFrame,
+      {
+        type: 'tool_call_result', session_id: SID, call_id: sentCallId, tool: 'send_file',
+        status: 'success', result: { text: `Sent ${filename}.` }, agent_id: 'mia',
+      } satisfies ToolCallResultFrame,
+      {
+        type: 'media', session_id: SID, parts: [sentPart],
+      } satisfies MediaFrame,
+      { type: 'done', session_id: SID, turn_id: 'turn-shared' } satisfies DoneFrame,
+    )
+
+    const liveRows = allRows()
+    const liveRow = liveRows.find(row => row.tool_calls?.some(call => call.id === callId))
+    expect(liveRow?.tool_calls?.map(call => call.id), 'instrument: live row holds both separate calls').toEqual([
+      callId, sentCallId,
+    ])
+    expect(liveRow?.tool_calls?.map(call => call.tool), 'instrument: the second call is send_file').toEqual([
+      'create_image', 'send_file',
+    ])
+    expect(liveRow?.media, 'instrument: the two different references are both present live').toEqual([
+      expectedImage(createdPicture),
+      { type: 'image', url: sentUrl, filename, contentType: 'image/png', libraryRef: lib(path) },
+    ])
+    const liveBucket = bucket()
+    const liveProjection = projectCreatedImages(liveRows, liveBucket.toolCalls, liveBucket.toolCallOwnerMessageId)
+    const liveSlots = liveRows.flatMap(row => [...(liveProjection.byMessage.get(row.id)?.values() ?? [])])
+    expect(liveSlots.map(slot => slot.call.id), 'instrument: only create_image is a created slot live').toEqual([callId])
+    expect(liveSlots[0].media, 'instrument: the created slot uses the create_image media reference').toEqual(
+      expectedImage(createdPicture),
+    )
+
+    // Reopen: a fresh store reads the saved REST history page. The gateway's
+    // page ownership keeps the file media on the earliest call (create_image)
+    // and omits the duplicate reference from the later send_file call.
+    resetSessionForTest()
+    const savedSource = entry(15, {
+      id: 'entry-shared',
+      role: 'assistant',
+      agent_id: 'mia',
+      content: 'Here is the picture.',
+      type: 'tool_call',
+      turn_id: 'turn-shared',
+      tool_calls: [
+        {
+          id: callId,
+          tool: 'create_image',
+          status: 'success',
+          content_state: 'full',
+          parameters: { prompt: 'shared picture' },
+          result: { text: successText(path) },
+          media: [imagePart(callId, filename, path)],
+        },
+        {
+          id: sentCallId,
+          tool: 'send_file',
+          status: 'success',
+          content_state: 'full',
+          parameters: { path },
+          result: { text: `Sent ${filename}.` },
+        },
+      ],
+    })
+    expect(savedSource.tool_calls?.[1]?.media, 'instrument: the saved send_file call has no duplicate media').toBeUndefined()
+    const selected = latestPage([savedSource], 20)
+    const { mock } = installFetch({ latest: selected })
+    await useChatStore.getState().loadLatestHistory(SID, { limit: 20, min_rows: 1 })
+    expect(mock, 'instrument: one real REST history read after reopening').toHaveBeenCalledTimes(1)
+
+    const reopenedRows = allRows()
+    expectPicturesOnce(reopenedRows, [createdPicture])
+    const savedRow = reopenedRows.find(row => row.tool_calls?.some(call => call.id === callId))
+    expect(savedRow?.tool_calls?.map(call => call.id), 'both saved calls remain on the reopened row').toEqual([
+      callId, sentCallId,
+    ])
+    expect(savedRow?.tool_calls?.[1]?.media, 'the later send_file call still carries no duplicate media').toBeUndefined()
+    const reopenedBucket = bucket()
+    const projection = projectCreatedImages(reopenedRows, reopenedBucket.toolCalls, reopenedBucket.toolCallOwnerMessageId)
+    const slots = reopenedRows.flatMap(row => [...(projection.byMessage.get(row.id)?.values() ?? [])])
+    expect(slots, 'the reopened file is one created picture slot').toHaveLength(1)
+    expect(slots[0].media?.libraryRef, 'the created picture keeps its Library link for Change this picture').toEqual(lib(path))
+    expect(slots[0].media, 'the created picture keeps the create_image media reference after reopening').toEqual(
+      expectedImage(createdPicture),
+    )
   })
 
   it('a turn crossing the older-page border folds into one row with both pictures and the next turn separate', async () => {
