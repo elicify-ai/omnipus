@@ -4,8 +4,8 @@
 //
 // Boundary: a small server in memory behind fetchTasks and updateTask, which
 // replaces the whole list as the real one does; a request can be held back. The
-// Tasks tab, its panel and the query client are real. Only the board is a
-// stand-in (no layout in jsdom).
+// Tasks tab, the calendar screen, both slide-overs and the query client are
+// real. Only the board and the calendar grid are stand-ins (no layout in jsdom).
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -27,6 +27,7 @@ beforeAll(() => {
 })
 
 const AT = '2026-12-26T10:00:00Z'
+const SLOT = Date.UTC(2026, 11, 28, 9)
 const site = (reference: string) => `https://${reference}.example`
 
 const server = vi.hoisted(() => ({
@@ -47,11 +48,14 @@ function hold(kind: 'save' | 'list') {
   })
 }
 
+const listed = (text: string) => ({ kind: 'prose', judgment: 'boolean', text, author: { kind: 'user', id: 'alice' }, status: 'pending' })
 const task = (): Task => ({
   id: 'task-1', title: 'Weekly report', action: 'llm', priority: 3, status: 'next', workspace_id: 'ws-1', surface: 'user',
   owner: 'alice', created_by: 'alice', created_at: AT, updated_at: AT, agent_id: 'mia', prompt: 'Write it.',
   due: '2026-12-29T00:00:00Z',
-  criteria: [], dod: [],
+  // The calendar refuses to save a task without both.
+  criteria: [listed('The report names every open order')], dod: [listed('The report is in the Library')],
+  trigger: { type: 'recurring', config: { rrule: 'FREQ=DAILY;COUNT=5', dtstart_ms: SLOT, tz: 'UTC' } },
   approved_logins: server.logins.map((reference) => ({
     reference, site: site(reference), label: 'Main', approved_at: AT, valid: true,
   })),
@@ -97,15 +101,36 @@ vi.mock('@tanstack/react-router', () => ({
 vi.mock('@/components/notifications/NotificationPopups', () => ({ NotificationPopups: () => null }))
 vi.mock('@/components/workspaces/PlansFilterBand', () => ({ PlansFilterBand: () => null }))
 vi.mock('@/components/workspaces/BoardView', async (importOriginal) => ({
-  // The rule which status may follow which stays the real one: the panel asks it.
+  // The rule which status may follow which stays the real one: both slide-overs ask it.
   ...(await importOriginal<typeof import('@/components/workspaces/BoardView')>()),
   BoardView: ({ tasks, onTaskClick }: { tasks: Task[]; onTaskClick: (task: Task) => void }) =>
     tasks.map((entry) => <span key={entry.id} data-testid="card" onClick={() => onTaskClick(entry)}>{entry.title}</span>),
+}))
+vi.mock('@/components/calendar/CalendarToolbar', () => ({ CalendarToolbar: () => null }))
+vi.mock('@/lib/calendar/useOccurrences', () => ({
+  useOccurrences: () => ({ data: [], isError: false, isLoading: false }),
+}))
+vi.mock('@/components/calendar/FullCalendarView', () => ({
+  FullCalendarView: ({ onEventClick }: { onEventClick: (arg: unknown) => void }) => (
+    ['task-occurrence', 'task-due'].map((kind) => (
+      <span
+        key={kind}
+        data-testid={kind}
+        onClick={(event) => onEventClick({
+          event: { extendedProps: { kind, taskId: 'task-1', status: 'scheduled', icon: 'Clock', occurrenceMs: SLOT } },
+          jsEvent: { target: event.currentTarget },
+        })}
+      >
+        {kind}
+      </span>
+    ))
+  ),
 }))
 
 import { ToastContainer } from '@/components/ui/toast-container'
 import { WorkspaceTasksTab } from '@/components/workspaces/WorkspaceTasksTab'
 import { useUiStore } from '@/store/ui'
+import { CalendarScreen } from './CalendarScreen'
 
 const user = userEvent.setup({ pointerEventsCheck: 0 })
 
@@ -211,5 +236,42 @@ describe('Tasks tab: the panel saves each tick at once', () => {
     await free('b')
     expect(await box('b')).toBeChecked()
     expect(await box('a')).not.toBeChecked()
+  })
+})
+
+describe('Calendar: the entry saves with its button', () => {
+  const save = () => user.click(screen.getByRole('button', { name: 'Save' }))
+
+  it('opened again after a save, while the task list is still the old one: both logins stand', async () => {
+    await show(<CalendarScreen workspaceId="ws-1" />, 'task-occurrence')
+    await openFrom('task-occurrence')
+    const listAnswers = hold('list')
+    await user.click(await box('a'))
+    await save()
+    await waitFor(() => expect(server.logins).toEqual(['a']))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    await openFrom('task-occurrence')
+    await user.click(await box('b'))
+    await save()
+    await waitFor(() => expect(server.sent).toHaveLength(2))
+    await listAnswers()
+    await waitFor(() => expect([...server.logins].sort()).toEqual(['a', 'b']))
+  })
+
+  it('a tick from the task panel that is still being saved: the calendar entry does not take it away', async () => {
+    await show(<CalendarScreen workspaceId="ws-1" />, 'task-due')
+    await openFrom('task-due')
+    const answer = hold('save')
+    await user.click(await box('a'))
+    await waitFor(() => expect(server.sent).toHaveLength(1))
+    await close()
+    await openFrom('task-occurrence')
+    const untilTicked = await wants('b')
+    await answer()
+    await waitFor(() => expect(server.logins).toContain('a'))
+    await untilTicked()
+    await save()
+    await waitFor(() => expect(server.sent).toHaveLength(2))
+    await waitFor(() => expect([...server.logins].sort()).toEqual(['a', 'b']))
   })
 })
