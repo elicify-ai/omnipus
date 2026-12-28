@@ -147,3 +147,24 @@ func TestCodexUnrelatedFailureKeepsGeneralText1969(t *testing.T) {
 	assert.Equal(t, []string{"[external-cli error] " + general}, shown.assistantLines, "saved assistant line")
 	assert.Equal(t, []string{general}, shown.savedErrorTexts, "saved error entry")
 }
+
+// Counter row: a Codex error that only mentions a sandbox, here a config error
+// with a normal exit, is not the cause of spec §3 and keeps the general
+// external_cli_failed sentence.
+func TestCodexOtherErrorMentioningSandboxKeepsGeneralText1969(t *testing.T) {
+	general := strings.ReplaceAll(generated.LLMErrorUserMessages["external_cli_failed"], "{cli}", "Codex")
+	require.Contains(t, general, unidentifiedErrorPhrase1969, "SETUP: the general sentence")
+
+	recordingFile := filepath.Join(t.TempDir(), "recording.jsonl")
+	require.NoError(t, os.WriteFile(recordingFile, []byte(
+		`{"type":"thread.started","thread_id":"thread-fixture"}`+"\n"+
+			`{"type":"turn.started"}`+"\n"+
+			`{"type":"turn.failed","error":{"message":"config error: the sandbox setting of this profile is not valid"}}`+"\n",
+	), 0o600))
+
+	shown := runRecordedCodexFailure1969(t, "cat '"+recordingFile+"'\nexit 0\n")
+
+	assert.Equal(t, []string{general}, shown.liveFrames, "text the chat is shown")
+	assert.Equal(t, []string{"[external-cli error] " + general}, shown.assistantLines, "saved assistant line")
+	assert.Equal(t, []string{general}, shown.savedErrorTexts, "saved error entry")
+}

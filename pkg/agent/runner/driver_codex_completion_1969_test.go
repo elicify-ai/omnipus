@@ -17,9 +17,26 @@ func TestCodexSandboxStartFailuresEndFatally1969(t *testing.T) {
 		{1, "bwrap: creating the sandbox failed"},
 		{1, "bwrap: cannot create namespace"},
 	})
-	want := []codexTerminal1969{{EventKindError, "Codex couldn't run any command, because its own sandbox can't start on this computer."}}
-	if got := codexTerminals1969(events); !slices.Equal(got, want) {
-		t.Errorf("terminal events: got %+v; want %+v", got, want)
+	checkCodexOwnSandboxCause1969(t, events)
+}
+
+// checkCodexOwnSandboxCause1969 checks that the run ends with one fatal error
+// that reports the cause of spec section 3 and carries text for the log. The
+// sentence a person sees comes from the error catalogue, not from the driver.
+func checkCodexOwnSandboxCause1969(t *testing.T, events []RunEvent) {
+	t.Helper()
+	got := codexTerminals1969(events)
+	if len(got) != 1 || got[0].kind != EventKindError {
+		t.Fatalf("terminal events: got %+v; want one fatal error", got)
+	}
+	// Spec section 3 names the cause: "Codex's own sandbox".
+	if !strings.Contains(got[0].message, "Codex's own sandbox") {
+		t.Errorf("log text: got %q; want it to name Codex's own sandbox", got[0].message)
+	}
+	for _, event := range events {
+		if event.Kind == EventKindError && event.Err != nil && event.Err.Fatal && event.Err.Type != ErrorTypeCodexOwnSandboxStart {
+			t.Errorf("error cause: got %q; want %q", event.Err.Type, ErrorTypeCodexOwnSandboxStart)
+		}
 	}
 }
 

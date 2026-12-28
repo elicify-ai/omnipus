@@ -25,10 +25,7 @@ func TestCodexBwrapFailureIsFatalWithOwnSandboxOn1969(t *testing.T) {
 	events := playCodexCommandRecording1969(t, []codexRecordedCommand1969{
 		{1, "bwrap: cannot create namespace"},
 	})
-	want := []codexTerminal1969{{EventKindError, "Codex couldn't run any command, because its own sandbox can't start on this computer."}}
-	if got := codexTerminals1969(events); !slices.Equal(got, want) {
-		t.Errorf("terminal events: got %+v; want %+v", got, want)
-	}
+	checkCodexOwnSandboxCause1969(t, events)
 }
 
 // Own sandbox off: "bwrap:" output is the output of the command itself, so the
