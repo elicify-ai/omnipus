@@ -3,6 +3,7 @@ package providers
 import (
 	"errors"
 	"strings"
+	"sync"
 
 	"github.com/elicify-ai/omnipus/pkg/auth"
 	"github.com/elicify-ai/omnipus/pkg/config"
@@ -37,6 +38,7 @@ func NewImageCaller(
 		return nil, failure
 	}
 
+	used := &imageSignInUsed{}
 	conn := images.Connection{
 		Provider:        provider,
 		Proxy:           built.proxy,
@@ -48,7 +50,14 @@ func NewImageCaller(
 			return nil, images.NewError(images.CaseSignedOut, 0, "")
 		}
 		// One call returns token and account from one read of the key store.
-		conn.SignIn = NewStoreOAuthTokenSource(provider, store, oauthCfg)
+		// The connection notes whose token it is: the last check compares it
+		// with the stored sign-in.
+		source := NewStoreOAuthTokenSource(provider, store, oauthCfg)
+		conn.SignIn = func() (string, string, error) {
+			token, accountID, err := source()
+			used.note(accountID, err == nil)
+			return token, accountID, err
+		}
 	} else {
 		conn.APIKey = built.key
 	}
@@ -67,9 +76,47 @@ func NewImageCaller(
 			// stored data no longer names.
 			return images.NewError(images.CaseSignedOut, 0, "")
 		}
+		if accountID, signedIn := used.read(); signedIn && !imageSignInStillOf(provider, nowStore, accountID) {
+			// Signed out, or signed in as someone else, since the token was
+			// read: the request would go out as the earlier account.
+			return images.NewError(images.CaseSignedOut, 0, "")
+		}
 		return nil
 	}
 	return images.NewCaller(conn)
+}
+
+// imageSignInUsed is the account of the token one request is about to send.
+// A Caller serves one request; the lock only keeps a shared use from racing.
+type imageSignInUsed struct {
+	mu        sync.Mutex
+	accountID string
+	signedIn  bool // the sign-in gave a token
+}
+
+func (u *imageSignInUsed) note(accountID string, signedIn bool) {
+	u.mu.Lock()
+	u.accountID, u.signedIn = accountID, signedIn
+	u.mu.Unlock()
+}
+
+func (u *imageSignInUsed) read() (accountID string, signedIn bool) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return u.accountID, u.signedIn
+}
+
+// imageSignInStillOf reports whether the stored sign-in of provider is still
+// the one of accountID. Only the account is compared, so a token that was
+// merely renewed is the same sign-in, and an account that is empty on both
+// sides is the same one. A sign-in that is gone or cannot be read is not. The
+// account id goes into no log line.
+func imageSignInStillOf(provider string, store *credentials.Store, accountID string) bool {
+	if store == nil {
+		return false
+	}
+	cred, err := PeekStoreOAuthCred(provider, store)
+	return err == nil && cred != nil && cred.AccountID == accountID
 }
 
 // imageSending is what one row gives a connection. Comparable, so that the
