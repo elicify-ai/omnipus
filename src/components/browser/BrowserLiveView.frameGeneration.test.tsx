@@ -9,7 +9,7 @@ import { installBrowserFrameCallbacks, emitBrowserFrame } from './browserFrameTe
 
 const { callbacksRef, sendInput, inputSends, streamRef } = vi.hoisted(() => ({
   callbacksRef: { current: null as BrowserLiveWsCallbacks | null },
-  sendInput: vi.fn((_input: Omit<BrowserInputFrame, 'type'>) => true),
+  sendInput: vi.fn<(input: Omit<BrowserInputFrame, 'type'>) => boolean>(() => true),
   inputSends: [] as Array<ReturnType<typeof vi.fn<(input: Omit<BrowserInputFrame, 'type'>) => boolean>>>,
   streamRef: { current: null as ((stream: MediaStream, identity: BrowserPeerIdentity) => void) | null },
 }))
