@@ -1967,7 +1967,8 @@ func (ex *agentLoopRunTurnToolsExecute) sanitizeUntrustedToolResult() {
 		return
 	}
 	original := ex.contentForLLM
-	ex.contentForLLM = ex.rx.rr.rq.ri.rf.rt.al.promptGuard.Sanitize(ex.contentForLLM, false)
+	var level security.Strictness
+	ex.contentForLLM, level = ex.rx.rr.rq.ri.rf.rt.al.promptGuard.SanitizeWithLevel(ex.contentForLLM, false)
 	// Log every actual mutation to the operator stream AND to the
 	// audit log (when enabled). Mutation is the signal the security
 	// team cares about; logging no-op passes would drown real
@@ -1976,7 +1977,7 @@ func (ex *agentLoopRunTurnToolsExecute) sanitizeUntrustedToolResult() {
 	if ex.contentForLLM != original {
 		details := map[string]any{
 			"action":          "prompt_guard_sanitize",
-			"strictness":      string(ex.rx.rr.rq.ri.rf.rt.al.promptGuard.Strictness()),
+			"strictness":      string(level),
 			"original_bytes":  len(original),
 			"sanitized_bytes": len(ex.contentForLLM),
 			"tool":            ex.toolName,

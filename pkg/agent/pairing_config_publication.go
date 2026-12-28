@@ -14,7 +14,7 @@ func (al *AgentLoop) SwapWrittenConfig(candidate *config.Config) {
 	al.bindAgentEnvSensitive(candidate)
 	al.mu.Lock()
 	candidate.MergeUnchangedChannelOrders(al.cfg)
-	al.cfg = candidate
+	al.setConfigLocked(candidate)
 	al.configGen.Add(1)
 	al.mu.Unlock()
 }
