@@ -96,8 +96,13 @@ func TestBash_EgressProxy_InjectsEnvVarsIntoChild(t *testing.T) {
 		t.Fatalf("NewExecToolWithDeps() error = %v", err)
 	}
 
+	// The tool's output filter masks the proxy login in result.ForLLM
+	// ("[FILTERED]"), so the child writes its raw environment to a file in
+	// its own workspace and the test reads that file directly. The filter
+	// stays on.
+	const envFile = "proxy-env-2305.txt"
 	result := tool.Execute(t.Context(), map[string]any{
-		"command": "env | grep -E '^(HTTP_PROXY|HTTPS_PROXY|http_proxy|https_proxy)=' | sort",
+		"command": "env | grep -E '^(HTTP_PROXY|HTTPS_PROXY|http_proxy|https_proxy)=' | sort > " + envFile,
 	})
 	if result == nil {
 		t.Fatal("Execute returned nil result")
@@ -105,30 +110,33 @@ func TestBash_EgressProxy_InjectsEnvVarsIntoChild(t *testing.T) {
 	if result.IsError {
 		t.Fatalf("Execute returned error result: %s", result.ForLLM)
 	}
-
-	var proxyURL string
-	for _, line := range strings.Split(result.ForLLM, "\n") {
-		if strings.HasPrefix(line, "HTTP_PROXY=") {
-			proxyURL = strings.TrimPrefix(line, "HTTP_PROXY=")
-			break
+	raw, err := os.ReadFile(filepath.Join(tmpDir, envFile))
+	if err != nil {
+		t.Fatalf("read child-written proxy env file: %v", err)
+	}
+	got := map[string]string{}
+	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+		key, value, ok := strings.Cut(line, "=")
+		if ok && key != "" {
+			got[key] = value
 		}
 	}
-	if proxyURL == "" {
-		t.Fatalf("child env missing HTTP_PROXY; got:\n%s", result.ForLLM)
-	}
-	u, err := url.Parse(proxyURL)
-	if err != nil {
-		t.Fatalf("child HTTP_PROXY is not a URL (%q): %v", proxyURL, err)
-	}
-	if u.Scheme != "http" || u.Host != proxy.Addr() {
-		t.Errorf("child HTTP_PROXY = %q, want http://<user>@%s", proxyURL, proxy.Addr())
-	}
-	if u.User == nil || u.User.Username() == "" {
-		t.Errorf("child HTTP_PROXY carries no login user: %q", proxyURL)
-	}
-	for _, v := range []string{"HTTP_PROXY=", "HTTPS_PROXY=", "http_proxy=", "https_proxy="} {
-		if !strings.Contains(result.ForLLM, v) {
-			t.Errorf("child env missing %q; got:\n%s", v, result.ForLLM)
+	for _, name := range []string{"HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"} {
+		proxyURL, ok := got[name]
+		if !ok {
+			t.Errorf("child env missing %s; got keys %v", name, got)
+			continue
+		}
+		u, err := url.Parse(proxyURL)
+		if err != nil {
+			t.Errorf("child %s is not a URL (parse failed)", name)
+			continue
+		}
+		if u.Scheme != "http" || u.Host != proxy.Addr() {
+			t.Errorf("child %s scheme=%q host=%q, want scheme http host %s", name, u.Scheme, u.Host, proxy.Addr())
+		}
+		if u.User == nil || u.User.Username() == "" {
+			t.Errorf("child %s carries no login user", name)
 		}
 	}
 }

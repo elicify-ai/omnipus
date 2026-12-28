@@ -61,6 +61,10 @@ type taskCard2305World struct {
 	root     string
 	owner    string
 	signIn   *taskCardSignInTool
+
+	turnMu   sync.Mutex
+	turnKeys map[string]string
+	tracked  []string
 }
 
 func newTaskCard2305World(t *testing.T) *taskCard2305World {
@@ -105,8 +109,86 @@ func newTaskCard2305World(t *testing.T) *taskCard2305World {
 	require.NoError(t, err)
 	owner := taskCard2305Owner
 	require.NoError(t, al.GetSessionStore().SetMeta(main.ID, session.MetaPatch{Owner: &owner}))
-	return &taskCard2305World{
+	w := &taskCard2305World{
 		al: al, bus: msgBus, store: store, provider: provider, root: main.ID, owner: owner,
+		turnKeys: make(map[string]string),
+	}
+	w.trackSession(main.ID)
+	t.Cleanup(w.endRowWork)
+	return w
+}
+
+func (w *taskCard2305World) trackSession(sid string) {
+	if sid == "" {
+		return
+	}
+	w.turnMu.Lock()
+	defer w.turnMu.Unlock()
+	for _, have := range w.tracked {
+		if have == sid {
+			return
+		}
+	}
+	w.tracked = append(w.tracked, sid)
+}
+
+func (w *taskCard2305World) trackedSessionIDs() []string {
+	w.turnMu.Lock()
+	defer w.turnMu.Unlock()
+	return append([]string(nil), w.tracked...)
+}
+
+// rememberTaskTurn records the active-turn key a task's MAIN-mode run uses:
+// taskTurnSessionKey(agentID, taskID), not the transcript session id.
+func (w *taskCard2305World) rememberTaskTurn(sid, taskID string) {
+	key := taskTurnSessionKey("omnipus", taskID)
+	w.turnMu.Lock()
+	w.turnKeys[sid] = key
+	w.turnMu.Unlock()
+}
+
+// turnStateFor looks a session's live turn up by the key it is registered
+// under: the task-run key for a task's sid, the session id otherwise.
+func (w *taskCard2305World) turnStateFor(sid string) *turnState {
+	w.turnMu.Lock()
+	key := w.turnKeys[sid]
+	w.turnMu.Unlock()
+	if key != "" {
+		return w.al.getActiveTurnState(key)
+	}
+	return w.al.getActiveTurnState(sid)
+}
+
+// endRowWork ends any cards and turns a row left open, so a failed row does
+// not make al.Close wait out its drain budgets or disturb the next row. It
+// never fails the test.
+func (w *taskCard2305World) endRowWork() {
+	if sr := w.al.SecretRequests(); sr != nil {
+		sr.InterruptSignIns()
+		for _, sid := range w.trackedSessionIDs() {
+			_ = sr.Stop(sid)
+		}
+		_ = sr.Stop(w.root)
+	}
+	for _, sid := range w.trackedSessionIDs() {
+		if ts := w.turnStateFor(sid); ts != nil {
+			ts.requestHardAbort()
+		}
+		_, _, _ = w.al.RequestCancelForSession(context.Background(), sid, w.owner, "web")
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		live := false
+		for _, sid := range w.trackedSessionIDs() {
+			if ts := w.turnStateFor(sid); ts != nil && ts.IsAlive() {
+				live = true
+				break
+			}
+		}
+		if !live {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
 
@@ -210,6 +292,8 @@ func (w *taskCard2305World) startTask(t *testing.T) string {
 	sid, err := w.al.taskExecutor.StartTaskNow(context.Background(), tk.ID)
 	require.NoError(t, err, "the task's real MAIN run must start")
 	require.NotEmpty(t, sid)
+	w.trackSession(sid)
+	w.rememberTaskTurn(sid, tk.ID)
 	require.Eventually(t, func() bool { return w.provider.callCount(sid) >= 1 }, 15*time.Second, 10*time.Millisecond,
 		"the task run's first model call must start")
 	return sid
@@ -222,6 +306,7 @@ func (w *taskCard2305World) launchHelper(t *testing.T, parentID, label string) s
 		Origin: steer.Origin{Kind: steer.OriginKindDelegate, CallID: label},
 	})
 	require.NoError(t, err, "launching helper %q under %s", label, parentID)
+	w.trackSession(child.SessionID)
 	return child
 }
 
@@ -311,8 +396,9 @@ func (w *taskCard2305World) startSignInTask(t *testing.T) (string, *taskCardSign
 }
 
 // requireSignInCardStays asserts a first Stop in the main chat left the
-// task's sign-in card and turn alone.
-func (w *taskCard2305World) requireSignInCardStays(t *testing.T, sid string, call *taskCardSignInCall) {
+// task's sign-in card and turn alone, and that the turn after the Stop is the
+// same turn as before.
+func (w *taskCard2305World) requireSignInCardStays(t *testing.T, sid string, call *taskCardSignInCall, before *turnState) {
 	t.Helper()
 	require.Equal(t, []string{sid}, w.al.SecretRequests().SignInWaits(w.root),
 		"the task's sign-in card must stay open in the main chat after a first Stop there")
@@ -321,12 +407,25 @@ func (w *taskCard2305World) requireSignInCardStays(t *testing.T, sid string, cal
 		t.Fatalf("the first Stop ended the task's sign-in card as %q; the card must stay open so the person can sign in", end)
 	case <-time.After(300 * time.Millisecond):
 	}
-	ts := w.al.getActiveTurnState(sid)
+	ts := w.turnStateFor(sid)
 	require.NotNil(t, ts, "the task's turn must stay registered after the first Stop")
+	require.Same(t, before, ts, "the task's turn after the first Stop must be the same turn as before")
+	require.Same(t, call.turn, ts, "the waiting sign-in tool must run in the same turn that stays registered")
 	require.True(t, ts.IsAlive(), "the task's turn must stay alive after the first Stop")
 	require.False(t, ts.cancelFired.Load(), "the first Stop must not cancel the task's turn")
 	require.False(t, ts.hardAbortRequested(), "the first Stop must not hard-abort the task's turn")
 	require.Equal(t, 1, w.provider.callCount(sid), "the first Stop must not ask the model again")
+}
+
+// requireClosedCardRefusesAnswer proves a card whose run was stopped is
+// closed (state stopped), not left open and refusing answers.
+func (w *taskCard2305World) requireClosedCardRefusesAnswer(t *testing.T, cardID string) {
+	t.Helper()
+	require.Equal(t, "stopped", w.cardState(t, cardID), "a stopped run's card must be closed")
+	values := map[string]string{"code": taskCard2305Code, "api_key": taskCard2305SecretValue}
+	_, err := w.al.SecretRequests().Submit(cardID, w.owner, gen.SecretSubmitRequest{Values: &values})
+	require.Error(t, err, "a closed card of a stopped run must refuse answers, not stay open")
+	require.Equal(t, "stopped", w.cardState(t, cardID), "the stopped run's card must stay closed after a refused answer")
 }
 
 // submitSignInCode enters the fake code on the kept sign-in card, as the
@@ -374,10 +473,14 @@ func TestTaskSignInCard2305_FirstStopInMainKeepsCardAndSignInWorks(t *testing.T)
 	require.NotNil(t, call.turn, "fixture: the sign-in tool ran inside a real turn")
 	cardID := w.singleCardID(t, sid)
 	require.Equal(t, 1, w.provider.callCount(sid), "fixture: the task run waits in its first model call")
+	before := w.turnStateFor(sid)
+	require.NotNil(t, before, "the task's turn must be registered before the first Stop")
+	require.True(t, before.IsAlive(), "the task's turn must be alive before the first Stop")
+	require.Same(t, call.turn, before, "fixture: the sign-in tool ran inside the task's live turn")
 
 	res := w.stopMain(t, false)
 	require.NotContains(t, res.Report.Reached, sid, "a first Stop in the main chat must not reach the task's run")
-	w.requireSignInCardStays(t, sid, call)
+	w.requireSignInCardStays(t, sid, call, before)
 	require.False(t, w.stopped(t, sid), "the task's run is not stopped by a first Stop in the main chat")
 
 	w.submitSignInCode(t, call, cardID)
@@ -403,10 +506,14 @@ func TestTaskSignInCard2305_FirstStopInMainKeepsHelperOfTaskRun(t *testing.T) {
 	require.Equal(t, []string{child.SessionID}, w.al.SecretRequests().SignInWaits(w.root))
 	require.Equal(t, 1, w.provider.callCount(taskSid), "fixture: the task run holds its own model call")
 	require.Equal(t, 1, w.provider.callCount(child.SessionID), "fixture: the helper waits in its sign-in call")
+	before := w.turnStateFor(child.SessionID)
+	require.NotNil(t, before, "the helper's turn must be registered before the first Stop")
+	require.True(t, before.IsAlive(), "the helper's turn must be alive before the first Stop")
+	require.Same(t, call.turn, before, "fixture: the sign-in tool ran inside the helper's live turn")
 
 	res := w.stopMain(t, false)
 	require.NotContains(t, res.Report.Reached, child.SessionID, "a first Stop in the main chat must not reach the task's helper")
-	w.requireSignInCardStays(t, child.SessionID, call)
+	w.requireSignInCardStays(t, child.SessionID, call, before)
 	require.False(t, w.stopped(t, taskSid), "the task's run is not stopped by a first Stop in the main chat")
 
 	w.submitSignInCode(t, call, cardID)
@@ -432,16 +539,28 @@ func TestTaskSignInCard2305_StopAllInMainEndsTaskCardsAndTurns(t *testing.T) {
 	w.dispatchHelper(t, child)
 	helperCall := awaitSignInCard2305(t, w.signIn, child.SessionID)
 	require.ElementsMatch(t, []string{taskSid, child.SessionID}, w.al.SecretRequests().SignInWaits(w.root))
+	taskBefore := w.turnStateFor(taskSid)
+	require.NotNil(t, taskBefore, "the task's turn must be registered before Stop all")
+	require.True(t, taskBefore.IsAlive(), "the task's turn must be alive before Stop all")
+	require.Same(t, taskCall.turn, taskBefore, "fixture: the task's sign-in tool ran inside its live turn")
+	helperBefore := w.turnStateFor(child.SessionID)
+	require.NotNil(t, helperBefore, "the helper's turn must be registered before Stop all")
+	require.True(t, helperBefore.IsAlive(), "the helper's turn must be alive before Stop all")
+	require.Same(t, helperCall.turn, helperBefore, "fixture: the helper's sign-in tool ran inside its live turn")
+	taskCardID := w.singleCardID(t, taskSid)
+	helperCardID := w.singleCardID(t, child.SessionID)
 
 	w.stopMain(t, true)
 	receiveSignIn(t, taskCall.ended, tools.SignInStopped)
 	receiveSignIn(t, helperCall.ended, tools.SignInStopped)
 	require.Empty(t, w.al.SecretRequests().SignInWaits(w.root), "Stop all leaves no sign-in card open in the main chat")
 	require.Eventually(t, func() bool {
-		return w.al.getActiveTurnState(taskSid) == nil && w.al.getActiveTurnState(child.SessionID) == nil
+		return w.turnStateFor(taskSid) == nil && w.turnStateFor(child.SessionID) == nil
 	}, 15*time.Second, 25*time.Millisecond, "Stop all must end both the task's turn and its helper's turn")
 	require.Equal(t, 1, w.provider.callCount(taskSid), "the task run is not asked again after Stop all")
 	require.Equal(t, 1, w.provider.callCount(child.SessionID), "the helper is not asked again after Stop all")
+	w.requireClosedCardRefusesAnswer(t, taskCardID)
+	w.requireClosedCardRefusesAnswer(t, helperCardID)
 }
 
 // Row 4 (order-legacy-23 item 5): Stop on the task ends both card and turn of
@@ -462,16 +581,28 @@ func TestTaskSignInCard2305_StopOnTaskEndsBothCardsAndTurns(t *testing.T) {
 	w.dispatchHelper(t, child)
 	helperCall := awaitSignInCard2305(t, w.signIn, child.SessionID)
 	require.ElementsMatch(t, []string{taskSid, child.SessionID}, w.al.SecretRequests().SignInWaits(w.root))
+	taskBefore := w.turnStateFor(taskSid)
+	require.NotNil(t, taskBefore, "the task's turn must be registered before Stop on the task")
+	require.True(t, taskBefore.IsAlive(), "the task's turn must be alive before Stop on the task")
+	require.Same(t, taskCall.turn, taskBefore, "fixture: the task's sign-in tool ran inside its live turn")
+	helperBefore := w.turnStateFor(child.SessionID)
+	require.NotNil(t, helperBefore, "the helper's turn must be registered before Stop on the task")
+	require.True(t, helperBefore.IsAlive(), "the helper's turn must be alive before Stop on the task")
+	require.Same(t, helperCall.turn, helperBefore, "fixture: the helper's sign-in tool ran inside its live turn")
+	taskCardID := w.singleCardID(t, taskSid)
+	helperCardID := w.singleCardID(t, child.SessionID)
 
 	w.stopTask(t, taskSid)
 	receiveSignIn(t, taskCall.ended, tools.SignInStopped)
 	receiveSignIn(t, helperCall.ended, tools.SignInStopped)
 	require.Empty(t, w.al.SecretRequests().SignInWaits(w.root), "Stop on the task ends its sign-in cards")
 	require.Eventually(t, func() bool {
-		return w.al.getActiveTurnState(taskSid) == nil && w.al.getActiveTurnState(child.SessionID) == nil
+		return w.turnStateFor(taskSid) == nil && w.turnStateFor(child.SessionID) == nil
 	}, 15*time.Second, 25*time.Millisecond, "Stop on the task must end both the task's turn and its helper's turn")
 	require.Equal(t, 1, w.provider.callCount(taskSid), "the task run is not asked again after Stop on the task")
 	require.Equal(t, 1, w.provider.callCount(child.SessionID), "the helper is not asked again after Stop on the task")
+	w.requireClosedCardRefusesAnswer(t, taskCardID)
+	w.requireClosedCardRefusesAnswer(t, helperCardID)
 }
 
 // Row 5 (order-legacy-23 item 5): a helper of the chat itself, with no task,
@@ -488,11 +619,15 @@ func TestTaskSignInCard2305_HelperOfChatWithoutTaskEndsOnFirstStop(t *testing.T)
 	w.dispatchHelper(t, child)
 	call := awaitSignInCard2305(t, w.signIn, child.SessionID)
 	require.Equal(t, []string{child.SessionID}, w.al.SecretRequests().SignInWaits(w.root))
+	before := w.turnStateFor(child.SessionID)
+	require.NotNil(t, before, "the chat helper's turn must be registered before the first Stop")
+	require.True(t, before.IsAlive(), "the chat helper's turn must be alive before the first Stop")
+	require.Same(t, call.turn, before, "fixture: the sign-in tool ran inside the chat helper's live turn")
 
 	w.stopMain(t, false)
 	receiveSignIn(t, call.ended, tools.SignInStopped)
 	require.Empty(t, w.al.SecretRequests().SignInWaits(w.root), "a helper of the chat itself ends as before")
-	require.Eventually(t, func() bool { return w.al.getActiveTurnState(child.SessionID) == nil },
+	require.Eventually(t, func() bool { return w.turnStateFor(child.SessionID) == nil },
 		10*time.Second, 25*time.Millisecond, "the chat helper's turn must end on the first Stop")
 	require.Equal(t, 1, w.provider.callCount(child.SessionID), "the model is not asked again after the Stop")
 }
@@ -506,12 +641,18 @@ func TestTaskSignInCard2305_HelperOfChatWithoutTaskEndsOnFirstStop(t *testing.T)
 func TestTaskSignInCard2305_ContinuedStopEndsCard(t *testing.T) {
 	w := newTaskCard2305World(t)
 	sid, call := w.startSignInTask(t)
+	cardID := w.singleCardID(t, sid)
+	before := w.turnStateFor(sid)
+	require.NotNil(t, before, "the task's turn must be registered before the continued Stop")
+	require.True(t, before.IsAlive(), "the task's turn must be alive before the continued Stop")
+	require.Same(t, call.turn, before, "fixture: the sign-in tool ran inside the task's live turn")
 
 	res := w.continueStopMain(t)
 	require.NotContains(t, res.Report.Reached, sid, "a continued Stop of the main chat does not sweep the task's run")
 	receiveSignIn(t, call.ended, tools.SignInStopped)
 	require.Empty(t, w.al.SecretRequests().SignInWaits(w.root),
 		"a continued Stop is not a first Stop: the task's sign-in card ends")
-	require.Eventually(t, func() bool { return w.al.getActiveTurnState(sid) == nil },
+	require.Eventually(t, func() bool { return w.turnStateFor(sid) == nil },
 		15*time.Second, 25*time.Millisecond, "the task's turn must end with its card on a continued Stop")
+	w.requireClosedCardRefusesAnswer(t, cardID)
 }

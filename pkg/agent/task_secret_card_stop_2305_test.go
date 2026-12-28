@@ -33,6 +33,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
+	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/secretrequest"
 	"github.com/elicify-ai/omnipus/pkg/session"
 )
@@ -71,17 +72,18 @@ func (w *taskCard2305World) submitSecret(t *testing.T, cardID string) {
 	require.Equal(t, "submitted", submitted.Card.State, "the answer to the kept secret card must be accepted")
 }
 
-func (w *taskCard2305World) takeWake(t *testing.T, cardID string) {
+func (w *taskCard2305World) takeWake(t *testing.T, cardID string) bus.InboundMessage {
 	t.Helper()
 	deadline := time.After(10 * time.Second)
 	for {
 		select {
 		case msg := <-w.bus.InboundChan():
 			if msg.Metadata[secretResumeMetadataKey] == cardID {
-				return
+				return msg
 			}
 		case <-deadline:
 			t.Fatalf("answering the secret card %s did not publish its continuation", cardID)
+			return bus.InboundMessage{}
 		}
 	}
 }
@@ -98,6 +100,9 @@ func TestTaskSecretCard2305_FirstStopInMainKeepsCardAndItCanBeAnswered(t *testin
 	w := newTaskCard2305World(t)
 	sid := w.startTask(t)
 	rec := w.raiseRootSecretCard(t, sid)
+	before := w.turnStateFor(sid)
+	require.NotNil(t, before, "the task's turn must be registered before the first Stop")
+	require.True(t, before.IsAlive(), "the task's turn must be alive before the first Stop")
 
 	res := w.stopMain(t, false)
 	require.NotContains(t, res.Report.Reached, sid, "a first Stop in the main chat must not reach the task's run")
@@ -105,14 +110,27 @@ func TestTaskSecretCard2305_FirstStopInMainKeepsCardAndItCanBeAnswered(t *testin
 	require.NoError(t, err)
 	require.Equal(t, "pending", got.Card.State, "the first Stop in the main chat keeps the task's secret card pending")
 	require.False(t, w.stopped(t, sid), "the task's run is not stopped by a first Stop in the main chat")
-	ts := w.al.getActiveTurnState(sid)
+	ts := w.turnStateFor(sid)
 	require.NotNil(t, ts, "the task's turn must stay registered after the first Stop")
+	require.Same(t, before, ts, "the task's turn after the first Stop must be the same turn as before")
 	require.True(t, ts.IsAlive(), "the task's turn must stay alive after the first Stop")
 	require.False(t, ts.cancelFired.Load(), "the first Stop must not cancel the task's turn")
+	require.False(t, ts.hardAbortRequested(), "the first Stop must not hard-abort the task's turn")
 	require.Equal(t, 1, w.provider.callCount(sid), "the first Stop must not ask the model again")
 
 	w.submitSecret(t, rec.Card.RequestId)
 	require.Equal(t, "submitted", w.cardState(t, rec.Card.RequestId), "the kept card must accept the answer")
+	wake := w.takeWake(t, rec.Card.RequestId)
+	answered, err := w.al.SecretRequests().Get(rec.Card.RequestId, w.owner)
+	require.NoError(t, err)
+	require.False(t, answered.ResumeStopped, "the first Stop must not veto the answered card's continuation")
+	require.Equal(t, "system", wake.Channel, "the answered card's continuation must be a steered task-run wake")
+	require.Equal(t, sid, wake.AsyncTranscriptSessionID, "the answered card's continuation must be dispatched to the task's run")
+	require.Equal(t, sid, wake.SessionID)
+	require.Equal(t, rec.Card.RequestId, wake.Metadata[secretResumeMetadataKey])
+	require.Equal(t, secretrequest.ResumeEntryID(rec.Card.RequestId), wake.Metadata["steer_message_id"])
+	require.Equal(t, secretrequest.ResumeMessage(answered), wake.Content,
+		"the task's run receives the secret-submitted continuation so it can go on")
 }
 
 // Row 2 (order-legacy-23 item 6): the same card already submitted, its
@@ -125,7 +143,8 @@ func TestTaskSecretCard2305_FirstStopInMainDoesNotVetoSubmittedContinuation(t *t
 	sid := w.startTask(t)
 	rec := w.raiseRootSecretCard(t, sid)
 	w.submitSecret(t, rec.Card.RequestId)
-	w.takeWake(t, rec.Card.RequestId) // the continuation waits before the Stop
+	wake := w.takeWake(t, rec.Card.RequestId) // the continuation waits before the Stop
+	require.Equal(t, sid, wake.AsyncTranscriptSessionID, "the continuation must be dispatched to the task's run")
 
 	w.stopMain(t, false)
 	got, err := w.al.SecretRequests().Get(rec.Card.RequestId, w.owner)
@@ -146,13 +165,17 @@ func TestTaskSecretCard2305_StopAllInMainEndsCardAndTurn(t *testing.T) {
 	w := newTaskCard2305World(t)
 	sid := w.startTask(t)
 	rec := w.raiseRootSecretCard(t, sid)
+	before := w.turnStateFor(sid)
+	require.NotNil(t, before, "the task's turn must be registered before Stop all")
+	require.True(t, before.IsAlive(), "the task's turn must be alive before Stop all")
 
 	w.stopMain(t, true)
 	require.Equal(t, "stopped", w.cardState(t, rec.Card.RequestId),
 		"Stop all in the main chat must end the task's secret card")
 	require.True(t, w.stopped(t, sid), "Stop all must stop the task's run")
-	require.Eventually(t, func() bool { return w.al.getActiveTurnState(sid) == nil },
+	require.Eventually(t, func() bool { return w.turnStateFor(sid) == nil },
 		15*time.Second, 25*time.Millisecond, "Stop all must end the task's turn")
+	w.requireClosedCardRefusesAnswer(t, rec.Card.RequestId)
 }
 
 // Row 4 (order-legacy-23 item 6): Stop on the task ends both its secret card
@@ -165,13 +188,17 @@ func TestTaskSecretCard2305_StopOnTaskEndsCardAndTurn(t *testing.T) {
 	w := newTaskCard2305World(t)
 	sid := w.startTask(t)
 	rec := w.raiseRootSecretCard(t, sid)
+	before := w.turnStateFor(sid)
+	require.NotNil(t, before, "the task's turn must be registered before Stop on the task")
+	require.True(t, before.IsAlive(), "the task's turn must be alive before Stop on the task")
 
 	w.stopTask(t, sid)
 	require.Equal(t, "stopped", w.cardState(t, rec.Card.RequestId),
 		"Stop on the task must end its secret card")
 	require.True(t, w.stopped(t, sid), "Stop on the task must stop the task's run")
-	require.Eventually(t, func() bool { return w.al.getActiveTurnState(sid) == nil },
+	require.Eventually(t, func() bool { return w.turnStateFor(sid) == nil },
 		15*time.Second, 25*time.Millisecond, "Stop on the task must end its turn")
+	w.requireClosedCardRefusesAnswer(t, rec.Card.RequestId)
 }
 
 // Row 5 (order-legacy-23 item 6; order-5 step 1): a helper of the chat itself

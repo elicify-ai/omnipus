@@ -4,33 +4,25 @@
 
 package agent
 
-// Order-legacy-23 item 8: one row for the open question (report-5.md, "What a
-// first Stop in a chat can still take away from a task's run", table no. 1):
+// Order-legacy-24 addition 12:06Z (replaces item 4; ADR-053 D2): AskUserQuestion
+// stays as it is in the release — a task's run asks the agent that gave it the
+// work, and only the agent the person talks to asks the person.
 //
-// "a task's run waits on AskUserQuestion and its card stands in the agent's
-// main chat. The first Stop there must leave it, and it can still be
-// answered; Stop all and Stop on the task end it."
+// The three stop rows therefore test the release routing:
+//   - the run's question arrives at the parent (the main chat) with its full
+//     text and is not lost;
+//   - no card of the run appears;
+//   - the first Stop, Stop all and Stop on the task leave no question behind
+//     that waits forever;
+//   - first Stop still leaves the run's same turn alive; Stop all and Stop on
+//     the task stop the run and end its turn.
 //
-// The row is written from the order, not from the code. On 825045b508ca a
-// task run is a steered child of the main session, so AskUserQuestion refuses
-// it as delegated (CreatePending relays the question upward and emits no
-// card); the test below does not adapt the row. It fails with a named FINDING
-// at startAskUserTask, and the three rows under it run unchanged once a card
-// exists.
-//
-// Faults that must turn each row red once the card exists:
-//   - first Stop keeps it: CancelOnSessionStop matching the pending set by the
-//     main chat's session (its standing chat) instead of the run's own session
-//     or routing key cancels it on the first Stop;
-//   - Stop all ends it: a Stop all that only cancels the main chat's own key
-//     and never the run's key leaves the card pending;
-//   - Stop on the task ends it: cancelling only by routing key, without the
-//     transcript-session fallback, leaves the run's card pending.
+// One more row: the parent CAN pass the question on — its own AskUserQuestion
+// with that text gives the person a card the person can answer.
 
 import (
 	"context"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -39,80 +31,121 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/askuser"
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/providers"
-	"github.com/elicify-ai/omnipus/pkg/steer"
+	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/elicify-ai/omnipus/pkg/tools"
 )
 
 const (
 	taskAskUserCallID = "call-askuser"
 	taskAskUserJSON   = `{"questions":[{"header":"Scope","question":"Single or multiplayer?","recommended":"Single","options":[{"label":"Single"},{"label":"Multi"}]}]}`
+
+	// What the parent receives from relaySteeredQuestions for taskAskUserJSON.
+	taskAskUserRelayedText = "Scope: Single or multiplayer? Options: Single; Multi"
+
+	// The tool result a delegated run gets when its question was relayed
+	// upward instead of becoming its own card (pkg/tools/ask_user_question.go).
+	taskAskUserRelayedResult = "AskUserQuestion is owner-session-only: the validated question was relayed to this delegated session's parent; no human-facing card was emitted (EC-9)."
 )
 
+// taskAskUserScript returns only the tool call: after the relayed error result
+// the run asks the model again (second call) and holds there, so its turn
+// stays the same live turn until the Stop under test.
 func taskAskUserScript() []providers.LLMResponse {
 	return []providers.LLMResponse{
 		{ToolCalls: []providers.ToolCall{autoToolCall(taskAskUserCallID, tools.AskUserQuestionToolName, taskAskUserJSON)}},
-		{Content: "I will carry on with what I know.", FinishReason: "stop"},
 	}
 }
 
-// taskAskUserDeliverer2305 stands in for the gateway's upward deliverer: a
-// delegated question is relayed to the parent as an ordinary message, never a
-// card (production's SetSteerAudienceResolver wiring).
-type taskAskUserDeliverer2305 struct {
-	mu     sync.Mutex
-	events []steer.UpwardEvent
-}
-
-func (d *taskAskUserDeliverer2305) Deliver(_ context.Context, event steer.UpwardEvent) (steer.Delivery, error) {
-	d.mu.Lock()
-	d.events = append(d.events, event)
-	d.mu.Unlock()
-	return steer.Delivery{MessageID: event.ChildSessionID + ":question", Outcome: steer.DeliveryWoke}, nil
-}
-
-func (d *taskAskUserDeliverer2305) count() int {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	return len(d.events)
-}
-
-func (w *taskCard2305World) useAskUserRegistry(t *testing.T) (*askuser.Registry, *taskAskUserDeliverer2305) {
+func (w *taskCard2305World) useAskUserRegistry(t *testing.T) *askuser.Registry {
 	t.Helper()
-	deliverer := &taskAskUserDeliverer2305{}
+	// The relayed question wakes the main chat as an ordinary root, so the
+	// main session's workspace/agent pair must be eligible for a wake.
+	w.al.SetAddressDeps(&fakeAddressDeps{eligible: map[string]bool{
+		testHarnessWorkspaceMembershipID + "/omnipus": true,
+	}})
 	reg := askuser.NewRegistry(w.al.GetSessionStore(), &throughBusResumeDispatcher{msgBus: w.bus}, askuser.Options{})
-	reg.SetSteerAudienceResolver(nil, nil, deliverer)
+	// Production wiring (wireSteerCompletionDeps installed the real resolver
+	// and upward deliverer): a delegated question reaches the parent as an
+	// ordinary inbox message, never a card of the run.
+	reg.SetSteerAudienceResolver(w.al.getSteerAudienceResolver(), w.al.getBoundaryObserver(), w.al.getUpwardDeliverer())
 	w.al.SetAskUserRegistry(reg)
 	t.Cleanup(reg.Quiesce)
-	return reg, deliverer
+	t.Cleanup(func() {
+		for _, sid := range w.trackedSessionIDs() {
+			reg.CancelOnSessionStop(sid)
+		}
+		for _, p := range reg.PendingAll() {
+			reg.CancelOnSessionStop(p.TranscriptSessionID)
+			_ = reg.CancelByUser(p.CardID, "")
+		}
+	})
+	return reg
 }
 
-// startAskUserTask starts a real task run whose first model call asks a
-// question, and waits for its pending card in the registry. When no card
-// exists (today's delegated refusal) it fails with the named FINDING.
-func (w *taskCard2305World) startAskUserTask(
-	t *testing.T, reg *askuser.Registry, deliverer *taskAskUserDeliverer2305,
-) (string, *askuser.PendingSet) {
+func (w *taskCard2305World) parentQuestion(t *testing.T, sid string) (text, correlationID string, ok bool) {
 	t.Helper()
-	sid := w.startTask(t)
-	w.provider.setScript(sid, taskAskUserScript())
-	deadline := time.Now().Add(20 * time.Second)
-	for time.Now().Before(deadline) {
-		if pending, ok := reg.PendingForSession(sid); ok {
-			return sid, pending
+	entries, err := w.al.GetMessageInboxStore().Entries(w.root)
+	if err != nil {
+		t.Fatalf("read the parent's inbox: %v", err)
+	}
+	for _, entry := range entries {
+		if entry.Kind != session.InboxEntryMessage || entry.Message == nil {
+			continue
 		}
-		if w.provider.callCount(sid) >= 2 {
-			break
+		q, qerr := entry.Message.AsSessionMessageQuestion()
+		if qerr == nil && q.SessionId == sid {
+			return q.Text, q.CorrelationId, true
+		}
+	}
+	return "", "", false
+}
+
+func (w *taskCard2305World) awaitParentQuestion(t *testing.T, sid string) (string, string) {
+	t.Helper()
+	deadline := time.Now().Add(15 * time.Second)
+	for time.Now().Before(deadline) {
+		if text, corr, ok := w.parentQuestion(t, sid); ok {
+			return text, corr
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	result := w.provider.resultForCall(sid, taskAskUserCallID)
-	runState := "no lifecycle record"
-	if rec, err := w.al.GetSessionLifecycleStore().Load(sid); err == nil {
-		runState = string(rec.State)
-	}
-	t.Fatalf("FINDING (order-legacy-23 #8; report-5 step 1 table, open question no. 1): a task's run waiting on AskUserQuestion produced no pending card in the agent's main chat — %d model call(s) were made, the tool answered %q, relayed upward question(s): %d, the run's lifecycle state: %s. A task run is a steered child of the main session, so CreatePending relaying the question upward and emitting no card leaves the card out of the main chat; the order's row requires the first Stop there to leave the card, the card to be answerable, and Stop all / Stop on the task to end it. The row is not adapted.",
-		w.provider.callCount(sid), result, deliverer.count(), runState)
-	return sid, nil
+	t.Fatalf("the task run's AskUserQuestion (%s) did not arrive at the parent's inbox", sid)
+	return "", ""
+}
+
+func (w *taskCard2305World) requireParentQuestion(t *testing.T, sid, wantText, wantCorr string) {
+	t.Helper()
+	text, corr, ok := w.parentQuestion(t, sid)
+	require.True(t, ok, "the task run's question must not be lost: missing from the parent's inbox")
+	require.Equal(t, wantText, text, "the parent must receive the task run's question with its full text")
+	require.Equal(t, wantCorr, corr)
+}
+
+// startAskingTask starts a real task run whose first model call asks a
+// question, and returns once the relayed question is at the parent, the run's
+// tool result says it was relayed (no card), and the run carries on into its
+// second model call on the same live turn.
+func (w *taskCard2305World) startAskingTask(t *testing.T, reg *askuser.Registry) (sid, text, corr string) {
+	t.Helper()
+	sid = w.startTask(t)
+	w.provider.setScript(sid, taskAskUserScript())
+	text, corr = w.awaitParentQuestion(t, sid)
+	require.Equal(t, taskAskUserRelayedText, text,
+		"the task run's question must arrive at the parent with its full text")
+	require.NotEmpty(t, corr, "the relayed question must carry its correlation id")
+	require.Eventually(t, func() bool { return w.provider.callCount(sid) >= 2 },
+		15*time.Second, 20*time.Millisecond,
+		"the task's run must carry on after the relay: its question is not left waiting for an answer")
+	require.Equal(t, taskAskUserRelayedResult, w.provider.resultForCall(sid, taskAskUserCallID),
+		"the task's run must be told its question was relayed to the parent, not given a card of its own")
+	_, hasCard := reg.PendingForSession(sid)
+	require.False(t, hasCard, "no card of the task's run may appear")
+	require.Equal(t, 0, reg.PendingCount(), "no card of the task's run may appear")
+	require.Eventually(t, func() bool {
+		ts := w.turnStateFor(sid)
+		return ts != nil && ts.IsAlive()
+	}, 15*time.Second, 20*time.Millisecond, "the task's run must hold a live turn after carrying on")
+	return sid, text, corr
 }
 
 func (w *taskCard2305World) takeAskResume(t *testing.T, sid, cardID string) bus.InboundMessage {
@@ -131,50 +164,117 @@ func (w *taskCard2305World) takeAskResume(t *testing.T, sid, cardID string) bus.
 	}
 }
 
-// Row 1 (order-legacy-23 item 8): a task's run waits on AskUserQuestion and
-// its card stands in the agent's main chat. The first Stop there must leave
-// the card, and it must still be answerable.
-func TestTaskAskUserCard2305_FirstStopInMainKeepsCardAndItCanBeAnswered(t *testing.T) {
+// Row 1: first Stop in the main chat leaves the run and its same turn alone;
+// the question stays at the parent and no card of the run waits behind.
+func TestTaskAskUserQuestion2305_FirstStopInMainLeavesRelayedQuestionAtParentNotCard(t *testing.T) {
 	w := newTaskCard2305World(t)
-	reg, deliverer := w.useAskUserRegistry(t)
-	sid, pending := w.startAskUserTask(t, reg, deliverer)
-	callsBefore := w.provider.callCount(sid)
+	reg := w.useAskUserRegistry(t)
+	sid, text, corr := w.startAskingTask(t, reg)
+	before := w.turnStateFor(sid)
+	require.NotNil(t, before, "the task's turn must be registered before the first Stop")
+	require.True(t, before.IsAlive(), "the task's turn must be alive before the first Stop")
+	require.Equal(t, 2, w.provider.callCount(sid), "fixture: the run holds its second model call on the same turn")
 
-	w.stopMain(t, false)
-	kept, ok := reg.PendingForSession(sid)
-	require.True(t, ok, "the first Stop in the main chat must leave the task's AskUserQuestion card pending")
-	require.Equal(t, pending.CardID, kept.CardID)
+	res := w.stopMain(t, false)
+	require.NotContains(t, res.Report.Reached, sid, "a first Stop in the main chat must not reach the task's run")
 	require.False(t, w.stopped(t, sid), "the task's run is not stopped by a first Stop in the main chat")
-
-	err := reg.Submit(kept.CardID, sid, kept.Owner, []askuser.SubmittedAnswer{{Header: "Scope", Selected: []string{"Single"}}})
-	require.NoError(t, err, "the question kept by the first Stop must still accept an answer")
-	msg := w.takeAskResume(t, sid, kept.CardID)
-	require.Contains(t, msg.Content, "Answers to your questions (card_id="+kept.CardID+")")
-	require.Equal(t, callsBefore, w.provider.callCount(sid), "answering the parked question dispatches a resume, not a direct model call")
-	_, ok = reg.PendingForSession(sid)
-	require.False(t, ok, "the answered card is consumed")
+	after := w.turnStateFor(sid)
+	require.NotNil(t, after, "the task's turn must stay registered after the first Stop")
+	require.Same(t, before, after, "the task's turn after the first Stop must be the same turn as before")
+	require.True(t, after.IsAlive(), "the task's turn must stay alive after the first Stop")
+	require.False(t, after.cancelFired.Load(), "the first Stop must not cancel the task's turn")
+	require.False(t, after.hardAbortRequested(), "the first Stop must not hard-abort the task's turn")
+	require.Equal(t, 2, w.provider.callCount(sid), "the first Stop must not ask the model again")
+	w.requireParentQuestion(t, sid, text, corr)
+	require.Equal(t, 0, reg.PendingCount(), "the first Stop must leave no question card waiting")
+	_, hasCard := reg.PendingForSession(w.root)
+	require.False(t, hasCard, "the parent holds the question as a message, not a card")
 }
 
-// Row 2 (order-legacy-23 item 8): Stop all in the main chat ends the task's
-// AskUserQuestion card.
-func TestTaskAskUserCard2305_StopAllInMainEndsCard(t *testing.T) {
+// Row 2: Stop all in the main chat stops the run and its turn, keeps the
+// relayed question at the parent, and leaves no question card waiting.
+func TestTaskAskUserQuestion2305_StopAllInMainStopsRunAndLeavesNoWaitingQuestion(t *testing.T) {
 	w := newTaskCard2305World(t)
-	reg, deliverer := w.useAskUserRegistry(t)
-	sid, _ := w.startAskUserTask(t, reg, deliverer)
+	reg := w.useAskUserRegistry(t)
+	sid, text, corr := w.startAskingTask(t, reg)
+	before := w.turnStateFor(sid)
+	require.NotNil(t, before, "the task's turn must be registered before Stop all")
+	require.True(t, before.IsAlive(), "the task's turn must be alive before Stop all")
 
 	w.stopMain(t, true)
-	_, ok := reg.PendingForSession(sid)
-	require.False(t, ok, "Stop all in the main chat must end the task's AskUserQuestion card")
+	require.True(t, w.stopped(t, sid), "Stop all in the main chat must stop the task's run")
+	require.Eventually(t, func() bool { return w.turnStateFor(sid) == nil },
+		15*time.Second, 25*time.Millisecond, "Stop all must end the task's turn")
+	w.requireParentQuestion(t, sid, text, corr)
+	require.Equal(t, 0, reg.PendingCount(), "Stop all must leave no question card waiting")
+	_, hasCard := reg.PendingForSession(sid)
+	require.False(t, hasCard, "no card of the task's run may appear")
+	_, hasCard = reg.PendingForSession(w.root)
+	require.False(t, hasCard, "the parent holds the question as a message, not a card")
 }
 
-// Row 3 (order-legacy-23 item 8): Stop on the task ends its AskUserQuestion
-// card.
-func TestTaskAskUserCard2305_StopOnTaskEndsCard(t *testing.T) {
+// Row 3: Stop on the task stops the run and its turn, keeps the relayed
+// question at the parent, and leaves no question card waiting.
+func TestTaskAskUserQuestion2305_StopOnTaskStopsRunAndLeavesNoWaitingQuestion(t *testing.T) {
 	w := newTaskCard2305World(t)
-	reg, deliverer := w.useAskUserRegistry(t)
-	sid, _ := w.startAskUserTask(t, reg, deliverer)
+	reg := w.useAskUserRegistry(t)
+	sid, text, corr := w.startAskingTask(t, reg)
+	before := w.turnStateFor(sid)
+	require.NotNil(t, before, "the task's turn must be registered before Stop on the task")
+	require.True(t, before.IsAlive(), "the task's turn must be alive before Stop on the task")
 
 	w.stopTask(t, sid)
-	_, ok := reg.PendingForSession(sid)
-	require.False(t, ok, "Stop on the task must end its AskUserQuestion card")
+	require.True(t, w.stopped(t, sid), "Stop on the task must stop the task's run")
+	require.Eventually(t, func() bool { return w.turnStateFor(sid) == nil },
+		15*time.Second, 25*time.Millisecond, "Stop on the task must end the task's turn")
+	w.requireParentQuestion(t, sid, text, corr)
+	require.Equal(t, 0, reg.PendingCount(), "Stop on the task must leave no question card waiting")
+	_, hasCard := reg.PendingForSession(sid)
+	require.False(t, hasCard, "no card of the task's run may appear")
+	_, hasCard = reg.PendingForSession(w.root)
+	require.False(t, hasCard, "the parent holds the question as a message, not a card")
+}
+
+// Row 4: the parent CAN pass the question on — after receiving the run's
+// relayed question, its own AskUserQuestion with that text gives the person a
+// card the person can answer.
+func TestTaskAskUserQuestion2305_ParentPassesQuestionOnGivesAnswerableCard(t *testing.T) {
+	w := newTaskCard2305World(t)
+	reg := w.useAskUserRegistry(t)
+	runSid, text, _ := w.startAskingTask(t, reg)
+	require.Equal(t, taskAskUserRelayedText, text, "the parent received the run's question")
+
+	w.provider.setScript(w.root, taskAskUserScript())
+	_, _, err := w.al.processMessage(context.Background(), bus.InboundMessage{
+		Channel: "webchat", ChatID: "chat", SessionID: w.root,
+		Content: "Ask me what the task asked.", GatewayUserID: w.owner, OperatorPrompt: true,
+		Metadata: map[string]string{"agent_id": "omnipus"},
+	})
+	require.NoError(t, err, "the parent's own AskUserQuestion turn must park on a card")
+	var card *askuser.PendingSet
+	require.Eventually(t, func() bool {
+		p, ok := reg.PendingForSession(w.root)
+		if ok {
+			card = p
+		}
+		return ok
+	}, 15*time.Second, 20*time.Millisecond, "the parent's own AskUserQuestion must give the person a card")
+	require.Len(t, card.Questions, 1)
+	require.Equal(t, "Scope", card.Questions[0].Header)
+	require.Equal(t, "Single or multiplayer?", card.Questions[0].Question)
+	require.Len(t, card.Questions[0].Options, 2)
+	require.Equal(t, "Single", card.Questions[0].Options[0].Label)
+	require.Equal(t, "Multi", card.Questions[0].Options[1].Label)
+	_, runHasCard := reg.PendingForSession(runSid)
+	require.False(t, runHasCard, "the task's run still has no card of its own")
+	require.Equal(t, 1, reg.PendingCount(), "only the parent's card exists")
+
+	require.NoError(t, reg.Submit(card.CardID, w.root, card.Owner,
+		[]askuser.SubmittedAnswer{{Header: "Scope", Selected: []string{"Single"}}}),
+		"the person must be able to answer the parent's card")
+	msg := w.takeAskResume(t, w.root, card.CardID)
+	require.Contains(t, msg.Content, "Answers to your questions (card_id="+card.CardID+")")
+	_, stillPending := reg.PendingForSession(w.root)
+	require.False(t, stillPending, "the answered parent card is consumed")
+	require.Equal(t, 0, reg.PendingCount())
 }
