@@ -442,8 +442,8 @@ func TestLocalModelSettings_HostedAllowsNamedSavedConnection(t *testing.T) {
 				questions = append(questions, localChatRequest{r.Method, r.URL.Host, r.URL.Path, ""})
 				return localSettingsHTTPResponse(http.StatusOK, localSettingsModelList(firstModel)), nil
 			})
-			pair, ok := modelresolve.Pair(f.al.GetConfig(), row.Provider, row.Model)
-			assert.Equal(t, tc.allowAddress, ok, "approval depends on the saved address, not just its proxy")
+			connection, usable := modelresolve.Connection(f.al.GetConfig(), row.Provider, row.Model)
+			assert.Equal(t, tc.allowAddress, usable, "connection usability depends on the saved address, not just its proxy")
 			msg := firstMessage(t, f, row, false, "use the named local connection")
 			result := firstRead(t, firstStart(t, f, msg).done, "outcome from the named connection")
 			ll.Wait()
@@ -456,8 +456,8 @@ func TestLocalModelSettings_HostedAllowsNamedSavedConnection(t *testing.T) {
 				assert.Empty(t, peer.requests(), "the allowed proxy is not used to complete the turn")
 				return
 			}
-			require.NotNil(t, pair)
-			assert.Equal(t, row.APIBase, pair.APIBase, "approval selects the named address")
+			require.NotNil(t, connection)
+			assert.Equal(t, row.APIBase, connection.APIBase, "the usable connection has the saved address")
 			firstCheckAnswered(t, result)
 			assert.Equal(t, []localChatRequest{{http.MethodGet, host + ":1234", "/v1/models", ""}}, questions)
 			assert.Equal(t, []localChatRequest{localChatExpected(t, row, firstModel)}, peer.requests())
