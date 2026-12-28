@@ -1,0 +1,283 @@
+// #1772: real viewport hook and store. The browser edge moves scrollTop and
+// delivers its notification separately; the HTTP edge records request starts.
+import { act, fireEvent, screen } from '@testing-library/react'
+import { afterEach, expect, it } from 'vitest'
+import { growth, rowHeight, startReaderJump, stopReaderJump } from '../../../tests/chat-history-paging/reader-jump'
+
+afterEach(stopReaderJump)
+
+type Reader = Awaited<ReturnType<typeof startReaderJump>>
+const pressY = 180 // Within the fixture's right-hand scrollbar track.
+const wheelNotch = 120 // A downward pixel-mode wheel turn; negative is upward.
+const away = 2 * rowHeight // A real move away, but not near the older-page edge.
+const lowerY = pressY + 32 // A downward release still within the modeled track.
+
+const open = (options?: { controls?: boolean; hasOlder?: boolean }) => startReaderJump({ atEnd: true, following: true, ...options })
+const input = async (send: () => void) => { await act(async () => { send() }) }
+
+function pointer(reader: Reader, type: 'pointerdown' | 'pointerup' | 'pointercancel', y = pressY, target: HTMLElement = reader.region) {
+  const right = reader.region.getBoundingClientRect().right
+  const x = target === reader.region ? right - (reader.region.offsetWidth - reader.region.clientWidth) / 2 : right + 12
+  return input(() => {
+    fireEvent(target, new PointerEvent(type, {
+      bubbles: true, cancelable: true, isPrimary: true, pointerId: 1, pointerType: 'mouse', button: 0,
+      buttons: type === 'pointerdown' ? 1 : 0, clientX: x, clientY: y,
+    }))
+  })
+}
+
+const move = async (reader: Reader, top: number) => {
+  reader.region.scrollTop = top
+  expect(reader.region.scrollTop, 'fixture: the browser reached the intended position before notifying').toBe(top)
+  await reader.notifyScroll()
+}
+const wheel = (target: HTMLElement, deltaY = wheelNotch, deltaX = 0) => input(() => { fireEvent.wheel(target, { deltaX, deltaY, buttons: 0 }) })
+const key = (target: HTMLElement, name: string, repeat = false) => input(() => { fireEvent.keyDown(target, { key: name, repeat }) })
+
+function stillReading(reader: Reader, reason: string, older = 0) {
+  reader.expectReads({ latest: 0, older, reason })
+  expect(reader.history().viewMode, reason).toBe('historical')
+}
+
+async function readingAtMiddle(reader: Reader) {
+  await move(reader, Math.floor(reader.end / 2))
+  expect(reader.history().viewMode, 'fixture: scrolling away pauses a chat that was following').toBe('historical')
+}
+
+async function readingAtEnd(reader: Reader) {
+  await readingAtMiddle(reader)
+  await move(reader, reader.end) // No wheel, key or thumb drag owns this movement.
+  stillReading(reader, 'fixture: reaching the end without input still leaves the chat paused')
+  reader.region.focus()
+}
+
+async function expectFollow(reader: Reader, reason: string) {
+  reader.expectReads({ latest: 1, reason })
+  expect(reader.history().requests.latest.status, `${reason}: the successful answer settled`).toBe('idle')
+  expect(reader.history().viewMode, `${reason}: follow resumes after the fresh page`).toBe('latest')
+}
+
+async function shrinkUnderHeldThumb(reader: Reader) {
+  const before = reader.end
+  const drag = growth / 2 // The initial upward move is smaller than the shrink.
+  await pointer(reader, 'pointerdown')
+  await move(reader, before - drag)
+  stillReading(reader, 'the first upward move pauses the chat without refreshing the newest page')
+  const scrolls = reader.events().scroll
+
+  reader.shrinkAndClamp(0) // The first row is above the view; native clamp has no event yet.
+  expect(reader.end, 'fixture: the end moved up by exactly the shrink').toBe(before - growth)
+  expect(reader.region.scrollTop, 'fixture: the new limit clamps the old scroll position').toBe(reader.end)
+  await reader.redraw()
+  expect(reader.region.scrollTop, 'redraw must preserve the reading anchor above the new end').toBe(before - drag - growth)
+  expect(reader.events().scroll, 'fixture: redraw corrected the position before notification').toBe(scrolls)
+  await reader.notifyScroll() // Deliver the correction's event first.
+  expect(reader.region.scrollTop, 'the correction event does not apply the shrink again').toBe(before - drag - growth)
+
+  await move(reader, reader.end) // Now the browser puts the still-held viewport on the end.
+  expect(reader.events().scroll, 'fixture: correction and end each delivered exactly one scroll event').toBe(scrolls + 2)
+  stillReading(reader, 'the browser reached the new end while the scrollbar was still held')
+  await pointer(reader, 'pointerup', pressY - 3)
+  stillReading(reader, 'an upward release after the browser reached the end does not resume following')
+}
+
+it('keeps reading when a redraw correction is followed by the browser reaching the end during a drag', async () => {
+  await shrinkUnderHeldThumb(await open())
+})
+
+it('never carries an earlier downward wheel turn into a held drag through a redraw', async () => {
+  const reader = await open()
+  await wheel(reader.region)
+  reader.expectReads({ latest: 0, reason: 'fixture: the pre-press wheel starts no read while already following' })
+  await shrinkUnderHeldThumb(reader)
+})
+
+for (const { above, resumes } of [{ above: 2, resumes: true }, { above: 3, resumes: false }]) {
+  it(resumes ? 'resumes on release two pixels above the press after dragging back to the end' :
+    'keeps reading on release three pixels above the press even at the end', async () => {
+    const reader = await open()
+    await pointer(reader, 'pointerdown')
+    await move(reader, reader.end - away)
+    await move(reader, reader.end)
+    stillReading(reader, 'dragging up and back to the end must not start a latest read while held')
+    await pointer(reader, 'pointerup', pressY - above)
+    if (resumes) await expectFollow(reader, 'release two pixels above the press permits exactly one latest read')
+    else stillReading(reader, 'release three pixels above the press is not a return to the newest messages')
+  })
+}
+
+it('starts exactly one fresh read on release after dragging down from the middle to the end', async () => {
+  const reader = await open()
+  await readingAtMiddle(reader)
+  await pointer(reader, 'pointerdown')
+  await move(reader, reader.end)
+  stillReading(reader, 'reaching the end from the middle cannot read before release')
+  await pointer(reader, 'pointerup', lowerY)
+  await expectFollow(reader, 'downward release at the end requests exactly one latest page')
+})
+
+it('follows after a downward release even when the final scroll notification is late', async () => {
+  const reader = await open()
+  await readingAtMiddle(reader)
+  await pointer(reader, 'pointerdown')
+  await move(reader, reader.end - away / 2)
+  const scrolls = reader.events().scroll
+  reader.region.scrollTop = reader.end
+  stillReading(reader, 'the final physical movement has yet to deliver either a release or a scroll notification')
+  await pointer(reader, 'pointerup', lowerY)
+  expect(reader.events().scroll, 'fixture: the release precedes the final scroll notification').toBe(scrolls)
+  await reader.notifyScroll()
+  await expectFollow(reader, 'the release and its delayed scroll notification together start exactly one latest read')
+})
+
+const downwardInputs = [
+  { name: 'a downward wheel turn', first: 'the first downward wheel turn', send: (el: HTMLElement) => wheel(el) },
+  { name: 'the End key', first: 'the first End key press', send: (el: HTMLElement, repeat = false) => key(el, 'End', repeat) },
+]
+
+for (const { name, send } of downwardInputs) {
+  it(`follows after ${name} at the very end even without a scroll notification`, async () => {
+    const reader = await open()
+    await readingAtEnd(reader)
+    const before = reader.events().scroll
+    await send(reader.region)
+    expect(reader.events().scroll, 'fixture: the list could not scroll any further').toBe(before)
+    await expectFollow(reader, `${name} at the end starts exactly one latest read without scrolling`)
+  })
+}
+
+it('keeps the latest-read error and Retry available through repeated downward wheel turns', async () => {
+  const reader = await open({ controls: true })
+  await readingAtEnd(reader)
+  const answer = reader.holdLatestAnswer()
+  await input(() => { fireEvent.click(screen.getByRole('button', { name: 'Return to latest' })) })
+  expect(reader.history().requests.latest.status, 'fixture: the explicit return started the read').toBe('loading')
+  await answer(false)
+  const failure = reader.history().requests.latest
+  expect(failure.status, 'fixture: the existing latest read failed').toBe('error')
+  const error = screen.getByRole('group', { name: 'Latest messages read' })
+  expect(error).toHaveTextContent('Could not load latest messages.')
+  expect(screen.getByRole('button', { name: 'Retry' })).toBeVisible()
+  for (let turn = 0; turn < 3; turn++) await wheel(reader.region)
+  reader.expectReads({ latest: 1, reason: 'three wheel turns leave the failed read for explicit Retry' })
+  expect(reader.history().requests.latest, 'automatic input cannot replace the failure state').toStrictEqual(failure)
+  expect(reader.history().viewMode, 'the failed request leaves the reader paused').toBe('historical')
+  expect(error).toHaveTextContent('Could not load latest messages.')
+  expect(screen.getByRole('button', { name: 'Retry' })).toBeEnabled()
+})
+
+for (const { role, label } of [{ role: 'button', label: 'Read more' }, { role: 'link', label: 'Read details' }]) {
+  it(`does not follow when Space is pressed on a ${role} inside the chat`, async () => {
+    const reader = await open()
+    await readingAtEnd(reader)
+    const control = screen.getByRole(role, { name: label })
+    control.focus()
+    expect(control, 'fixture: Space is aimed at the interactive child, not the list').toHaveFocus()
+    await key(control, ' ')
+    stillReading(reader, 'Space on an interactive child is not a request to return to the newest messages')
+  })
+}
+
+for (const { first, send } of downwardInputs) {
+  it(`ends a stale hold and follows on ${first} at the end`, async () => {
+    const reader = await open()
+    await readingAtEnd(reader)
+    await pointer(reader, 'pointerdown') // The browser never delivers the corresponding release.
+    stillReading(reader, 'the press at the end starts no latest read')
+    const before = reader.events().scroll
+    await send(reader.region)
+    expect(reader.events().scroll, 'fixture: the recovery input produced no scroll notification').toBe(before)
+    await expectFollow(reader, 'the very first downward input clears the missed release and still counts at the end')
+  })
+}
+
+const staleHoldSignals: { name: string; send: (reader: Reader) => Promise<void>; followAfter?: boolean }[] = [
+  { name: 'an upward wheel turn', send: reader => wheel(reader.region, -wheelNotch), followAfter: true },
+  { name: 'a non-scrolling key', send: reader => key(reader.region, 'Escape'), followAfter: true },
+  { name: 'a fresh press outside the list', send: reader => pointer(reader, 'pointerdown', pressY, document.body), followAfter: true },
+  { name: 'a cancelled pointer', send: reader => pointer(reader, 'pointercancel') },
+  { name: 'loss of focus', send: () => input(() => { fireEvent.blur(window) }) },
+]
+
+for (const { name, send, followAfter } of staleHoldSignals) {
+  it(`ends a stale hold without reading after ${name}`, async () => {
+    const reader = await open()
+    await readingAtEnd(reader)
+    await pointer(reader, 'pointerdown')
+    await send(reader)
+    stillReading(reader, `${name} clears the hold but cannot start a latest read`)
+    await move(reader, reader.end - away)
+    await move(reader, reader.end)
+    stillReading(reader, 'later scrolling without input cannot be mistaken for the stale drag')
+    if (followAfter) {
+      await wheel(reader.region)
+      await expectFollow(reader, 'a later intentional downward wheel turn is no longer blocked by the old hold')
+    }
+  })
+}
+
+it('keeps reading on a thumb press and release with no movement at the end', async () => {
+  const reader = await open()
+  await readingAtEnd(reader)
+  const before = reader.events().scroll
+  await pointer(reader, 'pointerdown')
+  await pointer(reader, 'pointerup')
+  expect(reader.events().scroll, 'fixture: the click did not move the list').toBe(before)
+  stillReading(reader, 'clicking the thumb without scrolling cannot resume following')
+})
+
+it('does not reload an already following chat on a downward wheel turn at the end', async () => {
+  const reader = await open()
+  expect(reader.region.scrollTop, 'fixture: the following chat is at the end').toBe(reader.end)
+  await wheel(reader.region)
+  reader.expectReads({ latest: 0, reason: 'an already following chat does not need another latest read' })
+  expect(reader.history().viewMode).toBe('latest')
+})
+
+it('ignores sideways wheel input and wheel input in a scrollable code block or table', async () => {
+  const reader = await open()
+  await readingAtEnd(reader)
+  await wheel(reader.region, 0, wheelNotch)
+  stillReading(reader, 'a purely sideways wheel turn is not downward reader intent')
+  for (const id of ['scrolling-code', 'scrolling-table']) {
+    const nested = screen.getByTestId(id)
+    expect(nested.scrollHeight - nested.clientHeight, `${id} has a vertical range of its own`).toBe(120)
+    expect(nested.scrollWidth - nested.clientWidth, `${id} has a horizontal range of its own`).toBe(360)
+    await wheel(nested.querySelector('code, td')!)
+    stillReading(reader, `downward input in the nested ${id} is not input on the message list itself`)
+  }
+})
+
+for (const { name, send } of downwardInputs) {
+  it(`starts only one latest read for repeated events from ${name}`, async () => {
+    const reader = await open()
+    await readingAtEnd(reader)
+    const answer = reader.holdLatestAnswer()
+    const before = reader.events().scroll
+    await send(reader.region)
+    reader.expectReads({ latest: 1, reason: 'the first event at the end starts the latest read' })
+    expect(reader.history().requests.latest.status, 'the response remains pending across the input burst').toBe('loading')
+    for (let repeats = 0; repeats < 4; repeats++) await send(reader.region, true)
+    expect(reader.events().scroll, 'fixture: no event in the burst moved the list').toBe(before)
+    reader.expectReads({ latest: 1, reason: 'repeat inputs cannot start a second still-pending latest read' })
+    await answer()
+    await expectFollow(reader, 'exactly one successful reply completes the burst')
+  })
+}
+
+it('loads earlier messages near the top while the thumb is held without pulling the reader to the end', async () => {
+  const reader = await open({ hasOlder: true })
+  await pointer(reader, 'pointerdown')
+  await readingAtMiddle(reader)
+  reader.showDocument() // Let the real near-edge paging work; no opening/visibility event is sent.
+  await move(reader, rowHeight)
+  stillReading(reader, 'the held thumb near the top starts an older read, not a latest read', 1)
+  expect(reader.history().requests.older.status, 'the first older answer is still withheld').toBe('loading')
+  await reader.answerOlder()
+  reader.expectPrependedPage()
+  expect(reader.history().requests.older.status, 'the older read settled successfully').toBe('idle')
+  expect(reader.end - reader.region.scrollTop, 'the older page never pulls the reader to the end').toBeGreaterThan(rowHeight)
+  stillReading(reader, 'older messages joined the list while the thumb remained held', 1)
+  await pointer(reader, 'pointerup', pressY - away / 2)
+  stillReading(reader, 'upward release after earlier messages arrive cannot request latest', 1)
+})
