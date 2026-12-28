@@ -479,6 +479,7 @@ func (m *BrowserManager) createFirstTab(ctx context.Context, sessionID string) e
 				newActiveCtx = tab.ctx
 			}
 		}
+		m.endOpeningLocked(sessionID, nil)
 		m.mu.Unlock()
 		close(done)
 		if notify {
