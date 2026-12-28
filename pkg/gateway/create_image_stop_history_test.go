@@ -72,7 +72,7 @@ func imageHistoryFixture(t *testing.T) *attachFixture {
 		},
 		Providers: []*config.ModelConfig{{Provider: imagefixture.Provider, Model: imagefixture.Model,
 			APIKeyRef: credName, AuthMethod: config.AuthMethodAPIKey}},
-		Sandbox: config.SandboxConfig{ToolPolicies: map[string]string{"create_image": "allow"}},
+		Sandbox: config.OmnipusSandboxConfig{ToolPolicies: map[string]string{"create_image": "allow"}},
 	}
 	offerToolLevels(cfg, "create_image")
 	b := bus.NewMessageBus()

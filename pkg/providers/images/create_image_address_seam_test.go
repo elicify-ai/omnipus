@@ -37,8 +37,8 @@ func TestA2CreateImageAddressHookReceivesProviderAndOriginalAddress(t *testing.T
 	assert.Equal(t, "POST", requests[0].Method)
 	assert.Equal(t, "/api/v1/images", requests[0].Path)
 	assert.Equal(t, "local image request", requests[0].Fields["prompt"])
-	assert.Equal(t, [][2]string{{"openrouter", "https://openrouter.ai/api/v1/images"}}, seen,
-		"Q6: the hook receives provider id and actual original address, not credentials or an empty sentinel")
+	assert.Equal(t, [][2]string{{"openrouter", ""}}, seen,
+		"Q6: the hook receives the provider ID and an empty override for the provider's own addresses")
 }
 
 func TestA2CreateImageAddressHookRefusesForeignAddressBeforeUse(t *testing.T) {

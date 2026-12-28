@@ -68,10 +68,11 @@ func TestA2CreateImageChatGPTFailureDoesNotTryStoredOpenAIKey(t *testing.T) {
 	if _, present := images.OfferFor(openAI); !present {
 		t.Fatal("BLOCKED: OpenAI direct-key image connection not registered — required for T-14's positive control")
 	}
-	f.loop.mu.Lock()
-	cfg := *f.loop.cfg
+	cfg, err := f.loop.GetConfig().Clone()
+	require.NoError(t, err)
 	cfg.Agents.Defaults.ImageCreationModel = &config.ImageCreationModel{Provider: openAI, Model: model}
-	f.loop.cfg = &cfg
+	f.loop.mu.Lock()
+	f.loop.cfg = cfg
 	f.loop.mu.Unlock()
 	sid, turn = f.start(t, loopImageChat)
 	require.NoError(t, loopImageAwait(t, turn, "direct OpenAI key control"))

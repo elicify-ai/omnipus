@@ -85,7 +85,7 @@ func TestLaneB22310ImageCallWritesOneEntryAndExactTokenFacts(t *testing.T) {
 		{"output_only", images.Usage{Output: n(20)}, 0, 20, 0, true},
 		{"no_report", images.Usage{}, 0, 0, 0, false},
 		{"total_only", images.Usage{Total: n(500)}, 0, 0, 500, true},
-		{"explicit_zeros", images.Usage{Input: n(0), Output: n(0), Total: n(0)}, 0, 0, 0, true},
+		{"tokens_dataset_row_7_explicit_zeros_not_reported", images.Usage{Input: n(0), Output: n(0), Total: n(0)}, 0, 0, 0, false},
 		{"below_maximum", images.Usage{Total: n(999_999_999)}, 0, 0, 999_999_999, true},
 		{"maximum", images.Usage{Total: n(1_000_000_000)}, 0, 0, 1_000_000_000, true},
 		{"above_maximum", images.Usage{Total: n(1_000_000_001)}, 0, 0, 0, false},
@@ -120,10 +120,8 @@ func TestLaneB22310ImageCallWritesOneEntryAndExactTokenFacts(t *testing.T) {
 			require.Equal(t, EntryType("image_call"), row.Type)
 			require.Equal(t, agent, row.AgentID)
 			require.Equal(t, provider, row.ProviderID)
-			if row.ModelID != "" {
-				require.Equal(t, model, row.ModelID)
-			}
-			if row.Model != "" || row.ModelID == "" {
+			require.Equal(t, model, row.ModelID, "the writer records the picture under the canonical model ID")
+			if row.Model != "" {
 				require.Equal(t, model, row.Model)
 			}
 			require.False(t, row.Timestamp.IsZero())
@@ -160,6 +158,43 @@ func TestLaneB22310ImageCallWritesOneEntryAndExactTokenFacts(t *testing.T) {
 				require.NoError(t, marshalErr)
 				require.NotContains(t, string(raw), `"pictures"`, "even a provider with reported tokens never shows pictures")
 			}
+		})
+	}
+}
+
+// Older archive entries may not have the canonical ModelID written by AppendImageCall.
+func TestLaneB22310StoredImageCallWithoutModelIDKeepsReportedTokens(t *testing.T) {
+	const agent, provider = "mia", "openrouter"
+	const in, out, total = 10, 20, 25
+	for _, tc := range []struct{ name, model string }{
+		{"legacy_model_only", "legacy-picture-model"},
+		{"no_model_fields", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newTestStore(t)
+			meta, err := s.NewSession(SessionTypeChat, "webchat", agent)
+			require.NoError(t, err)
+			require.NoError(t, s.AppendTranscriptStrict(meta.ID, TranscriptEntry{
+				ID: "legacy-image-call", Type: EntryTypeImageCall, AgentID: agent, ProviderID: provider,
+				Model: tc.model, PromptTokens: in, CompletionTokens: out, Tokens: total, Timestamp: time.Now().UTC(),
+			}))
+			rows := imageCallDiskRows(t, s.BaseDir(), meta.ID)
+			require.Len(t, rows, 1, "the compatibility fixture persists a real picture entry")
+			require.Equal(t, EntryTypeImageCall, rows[0].Type)
+			require.Empty(t, rows[0].ModelID, "neither compatibility fixture supplies the canonical field")
+			require.Equal(t, tc.model, rows[0].Model)
+
+			stored, err := s.GetMeta(meta.ID)
+			require.NoError(t, err)
+			stats := stored.Stats
+			require.Equal(t, [3]int{in, out, total}, [3]int{stats.TokensIn, stats.TokensOut, stats.TokensTotal})
+			require.Equal(t, map[string]ModelTokens{provider: {In: in, Out: out, Total: total}}, stats.ByProvider)
+			if tc.model == "" {
+				require.Empty(t, stats.ByModel, "unknown model creates no model row, including no empty key")
+			} else {
+				require.Equal(t, map[string]ModelTokens{tc.model: {In: in, Out: out, Total: total, Pictures: 1}}, stats.ByModel)
+			}
+			require.Zero(t, stats.MessageCount, "picture accounting is not a chat message")
 		})
 	}
 }

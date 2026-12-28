@@ -31,7 +31,7 @@ func TestLaneB22310ImageCallDoesNotEnterInspectSessionPaging(t *testing.T) {
 			if tc.kind == session.EntryTypeMessage {
 				middle.Content = "ordinary middle answer"
 			} else {
-				middle.ProviderID, middle.Model, middle.Tokens = "openrouter", "picture-history", 25
+				middle.ProviderID, middle.ModelID, middle.Tokens = "openrouter", "picture-history", 25
 			}
 			for _, row := range []session.TranscriptEntry{
 				{ID: "first", Role: "user", Content: "show a picture"}, middle,

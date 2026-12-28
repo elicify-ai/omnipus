@@ -134,14 +134,11 @@ func TestA2CreateImageOwnAddressAndSignedOutMakeNoRequest(t *testing.T) {
 			if row.name == "signed out" {
 				require.NoError(t, f.cred.Set(loopImageCredRef, ""))
 			} else {
-				old := f.loop.GetConfig()
-				next := *old
-				next.Providers = append([]*config.ModelConfig(nil), old.Providers...)
-				row := *next.Providers[0]
-				row.APIBase = server.URL
-				next.Providers[0] = &row
+				next, err := f.loop.GetConfig().Clone()
+				require.NoError(t, err)
+				next.Providers[0].APIBase = server.URL
 				f.loop.mu.Lock()
-				f.loop.cfg = &next
+				f.loop.cfg = next
 				f.loop.mu.Unlock()
 			}
 			sid, turn := f.start(t, loopImageChat)

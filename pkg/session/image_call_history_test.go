@@ -1,8 +1,10 @@
 package session
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -13,19 +15,24 @@ import (
 // relying on the image recorder. An ordinary inserted row is the positive
 // control for both the page boundary and the target of cancellation.
 func TestLaneB22310ImageCallDoesNotChangeHistoryOrCancelTarget(t *testing.T) {
+	const pageSize = 20 // Smallest supported history page.
+	olderIDs := []string{"before"}
+	for i := 1; i < pageSize-1; i++ {
+		olderIDs = append(olderIDs, fmt.Sprintf("older-%02d", i))
+	}
+	olderIDs = append(olderIDs, "assistant-before")
+	latestIDs := []string{"after"}
+	for i := 1; i < pageSize; i++ {
+		latestIDs = append(latestIDs, fmt.Sprintf("later-%02d", i))
+	}
 	for _, tc := range []struct {
-		name          string
-		insertType    EntryType
-		latest, older []string
-		visible       []string
-		truncated     string
+		name       string
+		insertType EntryType
+		truncated  string
 	}{
-		{"no_insertion", "", []string{"assistant-before", "after"}, []string{"before"},
-			[]string{"before", "assistant-before", "after"}, "assistant-before"},
-		{"image_call", "image_call", []string{"assistant-before", "after"}, []string{"before"},
-			[]string{"before", "assistant-before", "after"}, "assistant-before"},
-		{"ordinary_control", EntryTypeMessage, []string{"inserted", "after"}, []string{"before", "assistant-before"},
-			[]string{"before", "assistant-before", "inserted", "after"}, "inserted"},
+		{"no_insertion", "", "assistant-before"},
+		{"image_call", EntryTypeImageCall, "assistant-before"},
+		{"ordinary_control", EntryTypeMessage, "inserted"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := newTestStore(t)
@@ -40,6 +47,9 @@ func TestLaneB22310ImageCallDoesNotChangeHistoryOrCancelTarget(t *testing.T) {
 				require.NoError(t, appendErr, "fixture row %s", entry.ID)
 			}
 			appendRow(TranscriptEntry{ID: "before", Role: "user", TurnID: "turn", Content: "show a picture"})
+			for _, id := range olderIDs[1 : pageSize-1] {
+				appendRow(TranscriptEntry{ID: id, Role: "user", Content: "earlier history row"})
+			}
 			appendRow(TranscriptEntry{ID: "assistant-before", Role: "assistant", TurnID: "turn", Content: "ordinary answer"})
 			if tc.insertType != "" {
 				row := TranscriptEntry{ID: "inserted", Type: tc.insertType, Role: "assistant", TurnID: "turn"}
@@ -48,38 +58,57 @@ func TestLaneB22310ImageCallDoesNotChangeHistoryOrCancelTarget(t *testing.T) {
 				} else {
 					// Role and turn make this a potential cancel target unless
 					// image_call is hidden as a type, not merely as empty text.
-					row.ProviderID, row.Model, row.Tokens = "openrouter", "picture-history", 25
+					row.ProviderID, row.ModelID, row.Tokens = "openrouter", "picture-history", 25
 				}
 				appendRow(row)
 			}
 			appendRow(TranscriptEntry{ID: "after", Role: "user", TurnID: "next-turn", Content: "hello again"})
-			if tc.insertType == EntryType("image_call") {
+			for _, id := range latestIDs[1:] {
+				appendRow(TranscriptEntry{ID: id, Role: "user", Content: "later history row"})
+			}
+			if tc.insertType == EntryTypeImageCall {
 				rows := imageCallDiskRows(t, s.BaseDir(), m.ID)
-				require.Len(t, rows, 4)
-				require.Equal(t, EntryType("image_call"), rows[2].Type, "hidden row must be present in the real canonical file")
+				require.Len(t, rows, 2*pageSize+1)
+				require.Equal(t, EntryTypeImageCall, rows[pageSize].Type, "hidden row sits at the real archive page border")
+				require.Equal(t, []string{"assistant-before", "inserted", "after"},
+					[]string{rows[pageSize-1].ID, rows[pageSize].ID, rows[pageSize+1].ID})
+			}
+			ordinary := tc.insertType == EntryTypeMessage
+			wantVisible, wantOlder := slices.Concat(olderIDs, latestIDs), olderIDs
+			if ordinary {
+				// An ordinary middle row fills the preceding page and pushes its oldest row to a third page.
+				wantVisible = slices.Concat(olderIDs, []string{"inserted"}, latestIDs)
+				wantOlder = slices.Concat(olderIDs[1:], []string{"inserted"})
 			}
 			assertProjection := func(reader *UnifiedStore) {
 				entries, readErr := reader.ReadTranscript(m.ID)
 				require.NoError(t, readErr)
-				require.Equal(t, tc.visible, historyEntryIDs(entries))
+				require.Equal(t, wantVisible, historyEntryIDs(entries))
 				meta, metaErr := reader.GetMeta(m.ID)
 				require.NoError(t, metaErr)
-				require.Equal(t, len(tc.visible), meta.Stats.MessageCount)
-				opts := historyOptions(2)
-				opts.MinRows = 1
+				require.Equal(t, len(wantVisible), meta.Stats.MessageCount)
+				opts := historyOptions(pageSize)
 				latest := historyRead(t, reader, m.ID, opts)
-				require.Equal(t, tc.latest, historyIDs(latest))
+				require.Equal(t, latestIDs, historyIDs(latest))
 				require.True(t, latest.HasEarlier)
 				require.NotEmpty(t, latest.NextBefore)
 				opts.Before = latest.NextBefore
 				previous := historyRead(t, reader, m.ID, opts)
-				require.Equal(t, tc.older, historyIDs(previous))
-				require.False(t, previous.HasEarlier)
+				require.Equal(t, wantOlder, historyIDs(previous))
+				require.Equal(t, ordinary, previous.HasEarlier)
+				if ordinary {
+					require.NotEmpty(t, previous.NextBefore)
+					opts.Before = previous.NextBefore
+					oldest := historyRead(t, reader, m.ID, opts)
+					require.Equal(t, []string{"before"}, historyIDs(oldest))
+					require.False(t, oldest.HasEarlier)
+				}
 			}
 			assertProjection(s)
 
-			// Rebuild from a distinct copy containing canonical files only;
-			// no files are removed from the live store or the test fixture.
+			// Rebuild from canonical files with the current message count on disk,
+			// independent of when the background stats flusher runs.
+			require.NoError(t, s.FlushSessionStats(m.ID))
 			copyRoot := t.TempDir()
 			copyDir := filepath.Join(copyRoot, m.ID)
 			require.NoError(t, os.Mkdir(copyDir, 0700))

@@ -23,7 +23,7 @@ func laneB2ImageCallProjectionRow(t *testing.T, store *session.UnifiedStore, sid
 	row := session.TranscriptEntry{ID: "middle-projection-row", Type: typ, AgentID: agentID, Role: "user",
 		Content: laneB2ImageCallProjectionMarker, Timestamp: time.Now().UTC()}
 	if typ == "image_call" {
-		row.ProviderID, row.Model, row.Tokens = "openrouter", "projection-picture-fixture", 25
+		row.ProviderID, row.ModelID, row.Tokens = "openrouter", "projection-picture-fixture", 25
 	}
 	addr, err := store.AppendTranscriptAddressed(sid, row)
 	require.NoError(t, err)
