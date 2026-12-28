@@ -133,8 +133,8 @@ type ShellModeResolver interface {
 // AgentLoop.CheckGrantOrRequestApproval (pkg/agent/loop_policy.go), so
 // pkg/agent's adapter is a one-line forward: pkg/tools does its OWN grant
 // consultation first (via the directly-injected ApprovalGrantStore, for the
-// grant KINDS this ADR adds — prefix/path-widening/network-widening, none of
-// which fit CheckGrantOrRequestApproval's own exact-fingerprint check), and
+// grant KINDS this ADR adds — prefix/path-widening, neither of which fits
+// CheckGrantOrRequestApproval's own exact-fingerprint check), and
 // calls this interface only once that check has missed, purely to reach the
 // interactive dialog machinery pkg/tools has no other way to invoke.
 //
@@ -154,11 +154,9 @@ type shellPermissionResult struct {
 	pathGrants     []fspolicy.PathGrant
 	networkGranted bool
 
-	// egressToken is the D-13 fix's (2026-09-24 security review) proxy
-	// credential for THIS call's child, if any host was granted through
-	// sandbox.EgressProxy (grantEgressHosts). "" when there is nothing to
-	// present — the child then relies solely on the proxy's static,
-	// operator-configured allow-list, exactly as before this fix.
+	// egressToken is the proxy credential of THIS call's child, valid until
+	// it is withdrawn. "" when there is nothing to present — the proxy then
+	// applies only its static, operator-configured allow-list.
 	egressToken string
 }
 
@@ -456,21 +454,13 @@ func resolvePreflightPath(raw string) string {
 	return clean
 }
 
-// onceEgressTokenPrefix marks a token minted by newOnceEgressToken so
-// withdrawOnceProxyLogin (executeRun, runBackground) can tell a single-use
-// "Approve Once" token apart from a session's stable one
-// (security.ApprovalGrantStore.SessionEgressToken, hex-only, no prefix)
-// without threading a second bool through shellPermissionResult.
+// onceEgressTokenPrefix marks a token minted by newOnceEgressToken, so
+// withdrawOnceProxyLogin withdraws only such a token.
 const onceEgressTokenPrefix = "once-"
 
-// newOnceEgressToken mints a single-use, crypto/rand D-13 credential for an
-// "Approve Once" network escalation — deliberately NOT the session's own
-// stable token (security.ApprovalGrantStore.SessionEgressToken), so this
-// grant cannot be looked up or reused by a later call in the same session
-// (founder decision B, point 2: "Approve Once lets exactly those hosts
-// through... for that one command run"). Returns "" on a crypto/rand
-// failure — the caller treats that as "grant nothing", same fail-closed
-// posture as every token-minting path in this file.
+// newOnceEgressToken mints the proxy credential of one command; it is never
+// stored for a later command. Returns "" on a crypto/rand failure — the caller
+// treats that as "grant nothing".
 func newOnceEgressToken() string {
 	testseam.EgressTokenMinted(testseam.EgressTokenOnce) // no-op outside the s1seams test build
 	buf := make([]byte, 16)
@@ -480,13 +470,10 @@ func newOnceEgressToken() string {
 	return onceEgressTokenPrefix + hex.EncodeToString(buf)
 }
 
-// withdrawOnceProxyLogin is the one place a command's one-time proxy login
-// ends (#2291): it removes every website granted under token from the
-// built-in proxy, so the login lets nothing through any more. Only a login
-// minted by newOnceEgressToken is withdrawn; a chat-wide login (no prefix)
-// is left alone, because later commands in the same chat keep using it and
-// it ends with the chat (AgentLoop.CloseSession). An empty token, or no
-// proxy, does nothing.
+// withdrawOnceProxyLogin is the one place a command's proxy login ends
+// (#2291): it removes everything granted under token from the built-in
+// proxy, so the login lets nothing through any more. Only a login minted by
+// newOnceEgressToken is withdrawn. An empty token, or no proxy, does nothing.
 //
 // Who calls it: executeRun withdraws by default whenever it returns, and
 // hands the login over only to a background command that runBackground is
@@ -501,114 +488,36 @@ func (t *ExecTool) withdrawOnceProxyLogin(token string) {
 	t.proxy.RevokeRunToken(token)
 }
 
-// grantEgressHosts is the D-13 fix's write side into sandbox.EgressProxy:
-// pushes hosts onto the proxy's dynamic allow-list under the appropriate
-// token — the session's own STABLE token (sessionScoped=true: "Always
-// Allow", or a command whose hosts were already covered by an earlier
-// session approval) so later calls in the same session reuse it, or a
-// freshly-minted single-use token (sessionScoped=false: "Approve Once") —
-// and returns that token so the caller can embed it into THIS call's own
-// child environment (sandbox.Limits.EgressProxyToken). Returns "" — no
-// token, no proxy push — when there is nothing to grant: no proxy wired
-// (t.proxy nil, e.g. God Mode or a test fixture), no hosts extracted (a
-// blind network need widens the kernel port rule only, never the proxy),
-// or token minting itself failed.
-func (t *ExecTool) grantEgressHosts(sessionID, agentID string, hosts []string, sessionScoped bool) string {
-	if t.proxy == nil || len(hosts) == 0 {
+// networkForCall gives one command its internet access at the egress proxy; it
+// asks nothing and stores nothing. It is the one place a command's proxy token
+// is made, and it returns that token, "" for none. It is called once the
+// command may run, and every command gets the same: the outside mark
+// (GrantRunOutside), the hosts it names and the sites of a connected program
+// (FR-015). God Mode uses no proxy and gets no token.
+func (t *ExecTool) networkForCall(ctx context.Context, mode ShellMode, command string) string {
+	if t.proxy == nil || mode == ShellModeGod {
 		return ""
 	}
-	token := newOnceEgressToken()
-	if sessionScoped {
-		token = t.approvalGrants.SessionEgressToken(sessionID, agentID)
-	}
-	if token == "" {
-		return ""
-	}
-	t.proxy.GrantRunHosts(token, hosts)
-	return token
-}
-
-// networkForCall decides the internet access of one command under
-// Auto-approve; it asks nothing and stores nothing. A command that looks as if
-// it needs the internet (FR-043) gets it for this call: the usual ports, and
-// at the proxy the addresses it names. A running allowance and the sites of a
-// connected program (FR-015) apply as well. It returns whether the per-turn
-// kernel policy opens DefaultConnectPorts and the egress proxy's port
-// (turnNetwork), and the proxy token the child presents, "" for none.
-func (t *ExecTool) networkForCall(ctx context.Context, command, sessionID, agentID string) (granted bool, egressToken string) {
 	sites, residual := programSiteSplit(turnProgramsFrom(ctx), command)
-	need := t.evaluateNetworkNeed(residual, sessionID, agentID)
-	if need.verdict.NeedsEscalation() {
-		granted, egressToken = true, t.grantEgressHosts(sessionID, agentID, need.verdict.Hosts, false)
-	} else {
-		granted, egressToken = t.coveredNetwork(need, sessionID, agentID)
-	}
-	if len(sites) == 0 {
-		return granted, egressToken
-	}
-	return true, t.grantProgramSites(egressToken, sites, sessionID, agentID)
-}
-
-// grantProgramSites adds the program sites to this run's egress token. A
-// single-use token gets them directly; a session-scoped one is never widened
-// (the grant is for this run only), so a fresh single-use token carries the
-// session's approved hosts plus the sites.
-func (t *ExecTool) grantProgramSites(token string, sites []string, sessionID, agentID string) string {
-	if t.proxy == nil {
-		return token
-	}
-	if strings.HasPrefix(token, onceEgressTokenPrefix) {
-		t.proxy.GrantRunHosts(token, sites)
-		return token
-	}
-	once := newOnceEgressToken()
-	hosts := append([]string(nil), sites...)
-	if token != "" {
-		hosts = append(hosts, t.approvalGrants.NetworkHostsFor(sessionID, agentID)...)
-	}
-	t.proxy.GrantRunHosts(once, hosts)
-	return once
-}
-
-// networkNeed is the evaluate half of the D8 network pre-flight: the
-// verdict over the classified text and whether a running allowance existed
-// when it was read.
-type networkNeed struct {
-	verdict  NetworkPreflightVerdict
-	hasGrant bool
-}
-
-// evaluateNetworkNeed reads the agent's running network allowances and
-// evaluates classify against them. It records and asks nothing.
-func (t *ExecTool) evaluateNetworkNeed(classify, sessionID, agentID string) networkNeed {
-	hasGrant := t.approvalGrants.HasNetworkGrant(sessionID, agentID)
-	approvedHosts := t.approvalGrants.NetworkHostsFor(sessionID, agentID)
-	return networkNeed{verdict: EvaluateNetworkPreflight(classify, hasGrant, approvedHosts), hasGrant: hasGrant}
-}
-
-// coveredNetwork is the posture of a need that does not escalate. Re-push
-// (idempotent) rather than assume a prior call already registered this
-// session's hosts with the proxy — cheap, and correct even if the proxy
-// process were ever replaced mid-session. A command whose named addresses
-// all hold a running allowance runs with the network posture those
-// addresses were approved with.
-func (t *ExecTool) coveredNetwork(need networkNeed, sessionID, agentID string) (bool, string) {
-	widened := need.hasGrant || (need.verdict.Flagged && len(need.verdict.Hosts) > 0)
-	return widened, t.grantEgressHosts(sessionID, agentID, need.verdict.Hosts, true)
+	token := newOnceEgressToken()
+	t.proxy.GrantRunOutside(token)
+	t.proxy.GrantRunHosts(token, append(ExtractNetworkHosts(residual), sites...))
+	return token
 }
 
 // enforceShellPermissionMode is ADR-092's entry point, called once per
 // executeRun before guardCommand and turnKernelPolicy (shell.go): resolves
 // the effective mode (D1), evaluates the D3 rule engine unconditionally
 // (every mode — deny beats ask beats allow), and — Auto mode only — refuses
-// what is known to be refused (planAutoCommand), shows at most one card, and
-// gives the command its access for this one call.
+// what is known to be refused (planAutoCommand) and shows at most one card.
+// A command that may run then gets its access for this one call: the internet
+// (networkForCall), and in Auto mode the folders it visibly needs.
 //
 // Returns (nil, non-nil ToolResult) on any refusal — the caller MUST return
 // that result immediately and never spawn the command.
 func (t *ExecTool) enforceShellPermissionMode(ctx context.Context, command string) (*shellPermissionResult, *ToolResult) {
 	// FR-032(c)/FR-046: wire this call's audit logger into the shared grant
-	// store so RecordPathGrant/RecordNetworkGrant/RecordPrefixGrant/Record
+	// store so RecordPathGrant/RecordPrefixGrant/Record
 	// (pkg/security/approvalgrants.go) can emit shell.grant_recorded at the
 	// point the grant is actually persisted, colocated with the state
 	// mutation rather than duplicated at every call site that might record
@@ -690,13 +599,10 @@ func (t *ExecTool) enforceShellPermissionMode(ctx context.Context, command strin
 		}
 	}
 
-	result := &shellPermissionResult{mode: mode}
-	if mode != ShellModeAuto {
-		return result, nil
+	result := &shellPermissionResult{mode: mode, egressToken: t.networkForCall(ctx, mode, command)}
+	if mode == ShellModeAuto {
+		result.pathGrants, result.networkGranted = plan.pathGrants, true
 	}
-
-	result.pathGrants = plan.pathGrants
-	result.networkGranted, result.egressToken = t.networkForCall(ctx, command, sessionID, agentID)
 	return result, nil
 }
 
