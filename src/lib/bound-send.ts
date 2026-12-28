@@ -403,7 +403,7 @@ function eligible(sub: Submission): boolean {
 }
 
 function createForKey(sub: Submission): Promise<string | null> {
-  return createForNewChat(sub.origin.new_chat_key ?? '', sub.agentId ?? '', sub.workspaceId)
+  return createForNewChat(sub.origin.new_chat_key ?? '', sub.agentId ?? '', sub.workspaceId, sub.newChatChoice)
 }
 
 function uploadReason(err: unknown): string {
