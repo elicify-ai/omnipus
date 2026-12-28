@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -116,6 +117,8 @@ func imageFailure(kind images.FailureKind, reason, message string) *ToolResult {
 type CreateImageTool struct {
 	BaseTool
 	deps CreateImageDeps
+	// storeMu guards deps.MediaStore, which SetMediaStore replaces while calls run.
+	storeMu sync.RWMutex
 }
 
 func NewCreateImageTool(deps CreateImageDeps) *CreateImageTool {
@@ -170,12 +173,27 @@ func (t *CreateImageTool) Parameters() map[string]any {
 
 // SetMediaStore gives the tool the store that chat files are registered in.
 func (t *CreateImageTool) SetMediaStore(store media.MediaStore) {
+	t.storeMu.Lock()
+	defer t.storeMu.Unlock()
 	t.deps.MediaStore = store
+}
+
+// chatStore returns the store this call registers its picture in: the store of
+// the turn when the call runs in one (WithTurnMediaStore), otherwise the store
+// the tool was given. It is asked once, at the start of a call.
+func (t *CreateImageTool) chatStore(ctx context.Context) media.MediaStore {
+	if store := TurnMediaStore(ctx); store != nil {
+		return store
+	}
+	t.storeMu.RLock()
+	defer t.storeMu.RUnlock()
+	return t.deps.MediaStore
 }
 
 // Execute checks everything that can be checked, sends at most one request and
 // saves the picture.
 func (t *CreateImageTool) Execute(ctx context.Context, args map[string]any) *ToolResult {
+	store := t.chatStore(ctx)
 	asked, err := parseImageArgs(args)
 	if err != nil {
 		return ErrorResult(err.Error())
@@ -225,7 +243,7 @@ func (t *CreateImageTool) Execute(ctx context.Context, args map[string]any) *Too
 	if refusal != nil {
 		return refusal
 	}
-	return t.finish(ctx, folder, asked, provider, model, answer)
+	return t.finish(ctx, folder, store, asked, provider, model, answer)
 }
 
 // checkFacts returns the refusal that the stored facts about provider give, or
@@ -304,7 +322,8 @@ func (t *CreateImageTool) request(ctx context.Context, provider string, r images
 // finish checks, counts and saves the picture. Stop no longer counts here: the
 // picture is paid for (FR-37).
 func (t *CreateImageTool) finish(
-	ctx context.Context, folder *PathHandle, asked imageArgs, provider, model string, answer images.Result,
+	ctx context.Context, folder *PathHandle, store media.MediaStore, asked imageArgs, provider, model string,
+	answer images.Result,
 ) *ToolResult {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), t.deps.FinishLimit)
 	defer cancel()
@@ -340,7 +359,7 @@ func (t *CreateImageTool) finish(
 	} else {
 		realPath := filepath.Join(realFolder, fileName)
 		created.LibraryRef = pictureLibraryRef(ctx, realPath)
-		if ref, merr := t.registerPicture(ctx, realPath, fileName); merr != nil {
+		if ref, merr := registerPicture(ctx, store, realPath, fileName); merr != nil {
 			warn("the saved picture can't be shown", merr)
 		} else {
 			refs = []string{ref}
@@ -353,13 +372,14 @@ func (t *CreateImageTool) finish(
 	return result
 }
 
-// registerPicture registers the saved file for the chat.
-func (t *CreateImageTool) registerPicture(ctx context.Context, realPath, fileName string) (string, error) {
+// registerPicture registers the saved file for the chat in store, the store the
+// call took at its start.
+func registerPicture(ctx context.Context, store media.MediaStore, realPath, fileName string) (string, error) {
 	channel, chatID := ToolChannel(ctx), ToolChatID(ctx)
-	if t.deps.MediaStore == nil || channel == "" || chatID == "" {
+	if store == nil || channel == "" || chatID == "" {
 		return "", errors.New("this turn has no chat to show a file in")
 	}
-	return registerChatFile(t.deps.MediaStore, chatFile{
+	return registerChatFile(store, chatFile{
 		Path: realPath, Filename: fileName, Source: "tool:create_image", Channel: channel, ChatID: chatID,
 	})
 }
