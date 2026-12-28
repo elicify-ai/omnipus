@@ -82,6 +82,9 @@ import {
 import { useChatAgents } from './useChatAgents'
 import { HistoricalMessageMarkdown } from './historical-markdown'
 import { ChatImage } from './ChatImage'
+import { AttachmentCard } from './AttachmentCard'
+import { savedAttachmentMedia } from './savedAttachmentMedia'
+import { loadedSessionWorkspaceId } from '@/store/chat/slices/outbound-lifecycle'
 import { AssistantMediaList } from './AssistantMediaList'
 import { CREATE_IMAGE_TOOL, useOrdinaryAssistantMedia } from './createdImageProjection'
 import { CreateImageToolBlock } from './tools/CreateImageToolUI'
@@ -828,6 +831,12 @@ export function VirtualUserMessageRow({
   const userSessionId = useSessionStore((state) => (sessionRow ? state.activeSessionId : null)) ?? ''
   const userText = useHistoryUserText(message, userSessionId) // #1452 D2: a shortened saved message
 
+  // One set of files per message: the set the message was sent with while
+  // this tab still holds it, otherwise the set saved with the message.
+  const sentMedia = message.media?.length
+    ? message.media
+    : savedAttachmentMedia(message.role === 'user' ? message.attachments : undefined, loadedSessionWorkspaceId(userSessionId))
+
   // U8/F15/F17: a user entry carrying a server-stamped participant is a
   // LEFT-side message from another participant (channel input, peer request) —
   // never the web user's own bubble, which is exactly why the backend stamps
@@ -850,10 +859,14 @@ export function VirtualUserMessageRow({
         {setsGoal && <GoalCommandMarker />}
         {/* Attachments the user sent — image thumbnails + colour-coded file
             cards, shown above the text like ChatGPT. */}
-        {message.media && message.media.length > 0 && (
+        {sentMedia.length > 0 && (
           <div className="flex flex-wrap gap-[var(--space-2)] justify-end">
-            {message.media.map((m, i) =>
-              m.type === 'image' ? (
+            {sentMedia.map((m, i) =>
+              !m.url ? (
+                // No address can be derived for this saved file: its line with
+                // the name, never an empty picture or a download that fails.
+                <AttachmentCard key={`${m.filename}-${i}`} filename={m.filename} contentType={m.contentType} isImage={false} />
+              ) : m.type === 'image' ? (
                 // Sent images (screenshots) get the full ChatImage treatment — hover
                 // toolbar (copy/share/download/enlarge) + click-to-enlarge lightbox.
                 <ChatImage key={`${m.url}-${i}`} src={m.url} alt={m.filename} filename={m.filename} className="max-w-[240px]" />
