@@ -1,6 +1,7 @@
 package images
 
 import (
+	"cmp"
 	"net/http"
 	"regexp"
 	"slices"
@@ -19,6 +20,7 @@ type Model struct {
 type Offer struct {
 	Provider string  // the provider id
 	Name     string  // the fixed {provider} of the spec's "Error lines"
+	ListName string  // the name where people choose; tells two connections with one Name apart
 	Models   []Model // nil = the list is live: OpenRouterModels
 
 	// The provider's own limits for starting pictures, in bytes of the files;
@@ -50,6 +52,7 @@ func OfferFor(provider string) (Offer, bool) {
 type row struct {
 	provider string
 	name     string
+	listName string // "" = name
 	models   []Model
 
 	createURL string
@@ -93,7 +96,7 @@ type row struct {
 
 func (r *row) offer() Offer {
 	return Offer{
-		Provider: r.provider, Name: r.name, Models: slices.Clone(r.models),
+		Provider: r.provider, Name: r.name, ListName: cmp.Or(r.listName, r.name), Models: slices.Clone(r.models),
 		MaxInputBytes: r.maxInputBytes, MaxAllInputsBytes: r.maxAllInputsBytes,
 	}
 }
@@ -204,12 +207,13 @@ var rows = []row{
 }
 
 // miniMaxRow is one of MiniMax's two connections. A key with and one without a
-// plan call the same addresses in the same way. The names are those of the
-// provider list, so that a person can tell the two apart.
-func miniMaxRow(provider, name string) row {
+// plan call the same addresses in the same way. The list names are those
+// of the provider list.
+func miniMaxRow(provider, listName string) row {
 	return row{
 		provider:  provider,
-		name:      name,
+		name:      "MiniMax",
+		listName:  listName,
 		models:    []Model{{ID: "MiniMax-H3-Image", Name: "MiniMax-H3-Image", CanChange: new(true)}},
 		createURL: "https://api.minimax.io/v1/images/generations",
 		changeURL: "https://api.minimax.io/v1/images/edits",
