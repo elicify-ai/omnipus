@@ -60,14 +60,15 @@ describe('lists after an import is undone', () => {
     render(<QueryClientProvider client={client}><OpenLists />{place}</QueryClientProvider>)
     const button = await screen.findByRole('button', { name: 'Undo this import' })
     await waitFor(() => expect(client.isFetching()).toBe(0))
+    expect(reads).toEqual({ agents: 1, active: 1, archived: 1 })
     const before = { ...reads }
 
     fireEvent.click(button)
     fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Undo 1 item' }))
-    await waitFor(() => expect(reads).toEqual({
-      agents: before.agents + 1, active: before.active + 1, archived: before.archived + 1,
-    }))
-    await new Promise((resolve) => setTimeout(resolve, 20))
-    expect(reads.active).toBe(before.active + 1)
+    const expected = { agents: before.agents + 1, active: before.active + 1, archived: before.archived + 1 }
+    await waitFor(() => expect(reads).toEqual(expected))
+    // Include work scheduled 100 ms after undo, not just the first refresh.
+    await new Promise((resolve) => setTimeout(resolve, 150))
+    expect(reads, 'list reads after the page settles').toEqual(expected)
   })
 })

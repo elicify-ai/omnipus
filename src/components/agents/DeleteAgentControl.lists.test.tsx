@@ -56,5 +56,8 @@ describe('DeleteAgentControl: lists after a delete', () => {
     }
     await waitFor(() => expect(useUiStore.getState().toasts.map((toast) => toast.message)).toEqual([expect.stringContaining(message)]))
     await waitFor(() => expect(reads).toEqual({ agents: 2, teams: 2 }))
+    // Include work scheduled 100 ms after deletion, not just the first refresh.
+    await new Promise((resolve) => setTimeout(resolve, 150))
+    expect(reads, 'list reads after the page settles').toEqual({ agents: 2, teams: 2 })
   })
 })
