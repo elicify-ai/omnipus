@@ -2208,10 +2208,10 @@ func (ex *agentLoopRunTurnToolsExecute) recordToolResult(tc providers.ToolCall) 
 		// here) and today's unchanged live behavior for the outer
 		// badge.
 		tcStatus = "interrupted"
+	case ex.toolResult.StoppedByTurn, ex.toolResult.Deferred != nil && !ex.toolResult.IsError:
+		tcStatus = "cancelled"
 	case ex.toolResult.IsError:
 		tcStatus = "error"
-	case ex.toolResult.Deferred != nil:
-		tcStatus = "cancelled"
 	}
 	ex.tcRecord = session.ToolCall{
 		ID:               session.ToolCallID(ex.toolCallID),

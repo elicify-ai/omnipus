@@ -170,7 +170,9 @@ func (s *signInStep) withoutCard(answer tools.SignInAnswer) *tools.ToolResult {
 	default:
 		text = fmt.Sprintf("the card in the chat ended without an answer (%s), so nothing was entered.", answer.End)
 	}
-	return tools.ErrorResult(s.tool + ": " + text)
+	result := tools.ErrorResult(s.tool + ": " + text)
+	result.StoppedByTurn = answer.StoppedByTurn()
+	return result
 }
 
 // ---------------------------------------------------------------------------

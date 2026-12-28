@@ -97,6 +97,11 @@ type ToolResult struct {
 	// not change the outer badge.
 	Interrupted bool `json:"interrupted,omitempty"`
 
+	// StoppedByTurn marks an outcome that the producer knows resulted from a
+	// turn Stop, not just a cancelled context. It changes the display status,
+	// not result admission or browser-control deferral accounting.
+	StoppedByTurn bool `json:"-"`
+
 	// ParksTurn signals that this tool call requires the ENCLOSING turn to
 	// stop immediately, without being treated as an error or an abort. Its
 	// only remaining producer is the owner-session clarification card
