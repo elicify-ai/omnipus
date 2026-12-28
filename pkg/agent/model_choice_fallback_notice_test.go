@@ -6,8 +6,24 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/session"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+// The tests below compare the transcript with the generated catalogue, so they
+// pass with any wording. This one states what the person has to be told. It
+// checks parts of the text because a written-out copy of a whole catalogue
+// message is not allowed outside the catalogue.
+func TestModelUnavailableNoticeSaysWhatHappened(t *testing.T) {
+	notice := generated.LLMErrorUserMessages["model_unavailable"]
+	for _, fact := range []string{
+		"model you picked isn't available",
+		"reply here came from the agent's own model",
+		"Check the model in Settings",
+	} {
+		assert.Contains(t, notice, fact, "the notice for an unavailable chosen model")
+	}
+}
 
 func TestUnresolvableBareModelAnswersWithAgentModelAndRecordsNotice(t *testing.T) {
 	const noticeCode = "model_unavailable"

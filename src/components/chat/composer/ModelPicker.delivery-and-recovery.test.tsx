@@ -4,13 +4,13 @@
 import { AssistantRuntimeProvider } from '@assistant-ui/react'
 import { QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, createRootRoute, createRouter, RouterProvider } from '@tanstack/react-router'
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ClientFrame, WsConnection } from '@/lib/ws'
 import { deferred, page } from '../../../../tests/chat-history-paging/fixtures'
 import {
-  agent, DEFAULT_MODEL, LATEST_CHOICE, SESSION_A, SESSION_B, WORKSPACE_ID,
+  agent, DEFAULT_MODEL, FIRST_CHOICE, LATEST_CHOICE, SESSION_A, SESSION_B, WORKSPACE_ID,
   installSessionReturnBrowser, installSessionReturnNetwork, providers, session,
 } from '../../../../tests/session-return/fixtures'
 
@@ -915,5 +915,104 @@ describe('Keyboard focus follows the active picker control', () => {
     await expectQuery('providers', 'success')
     expect(listRequests.providers, 'the successful response was caused by Retry').toBe(requestsBefore + 1)
     expect(await screen.findByPlaceholderText('Search models...'), 'the recovered list puts the cursor in search').toHaveFocus()
+  })
+})
+
+describe('Choosing Default for a chat whose agent model its own provider does not list', () => {
+  const REVERTED = 'Reverted to agent default for next message'
+  type Saved = 'effort' | 'model' | 'nothing'
+
+  function offer(otherProviderListsIt: boolean) {
+    providersReply = () => Response.json([
+      { ...providers[0], models: [FIRST_CHOICE, MODEL_B] },
+      { ...providers[1], models: [otherProviderListsIt ? MODEL_A : FIRST_CHOICE] },
+    ])
+  }
+
+  async function openWith(saved: Saved) {
+    if (saved === 'effort') localStorage.setItem(EFFORT_KEY, JSON.stringify({ [SESSION_A]: { effort: 'high' } }))
+    if (saved === 'model') localStorage.setItem(PICK_KEY, JSON.stringify({ [SESSION_A]: { model: MODEL_B, provider: 'openrouter', effort: 'high' } }))
+    await openPage(SESSION_A)
+    await waitFor(() => expect(boxText()).toBe(saved === 'model' ? MODEL_B : MODEL_A))
+    expect(app.useChatStore.getState().nextEffort, 'the saved effort is in force before the choice').toBe(saved === 'nothing' ? '' : 'high')
+  }
+
+  async function openList() {
+    selector().focus()
+    fireEvent.click(selector())
+    const search = await screen.findByPlaceholderText('Search models...')
+    await waitFor(() => expect(search).toHaveFocus())
+    return { search, list: screen.getByRole('listbox') }
+  }
+
+  async function chooseFirstDefault(how: 'click' | 'Enter') {
+    const { list, search } = await openList()
+    if (how === 'Enter') fireEvent.change(search, { target: { value: 'glm-5' } })
+    const first = within(list).getAllByRole('option')[0]
+    expect(within(first).getByText('Default', { exact: true })).toBeVisible()
+    await act(async () => {
+      if (how === 'click') fireEvent.click(first)
+      else {
+        fireEvent.keyDown(search, { key: 'Home' })
+        fireEvent.keyDown(search, { key: 'Enter' })
+      }
+    })
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+  }
+
+  function stored(key: string) { return JSON.parse(localStorage.getItem(key) ?? '{}') }
+
+  async function expectNoOverrideLeft() {
+    const { nextModel, nextModelProvider, nextEffort } = app.useChatStore.getState()
+    expect({ nextModel, nextModelProvider, nextEffort }).toEqual({ nextModel: null, nextModelProvider: null, nextEffort: '' })
+    expect(stored(EFFORT_KEY)).not.toHaveProperty(SESSION_A)
+    expect(stored(PICK_KEY)).not.toHaveProperty(SESSION_A)
+    await sendText('Follow the agent')
+    const attempt = await waitForAttempt('Follow the agent')
+    expect(selection(attempt.frame), 'the next message names no model, provider or effort').toStrictEqual({})
+  }
+
+  const resets: { saved: Saved; how: 'click' | 'Enter' }[] = [
+    { saved: 'effort', how: 'click' }, { saved: 'effort', how: 'Enter' },
+    { saved: 'model', how: 'click' }, { saved: 'model', how: 'Enter' },
+  ]
+  it.each(resets)('a saved $saved is cleared by $how with one visible notice', async ({ saved, how }) => {
+    offer(false)
+    await openWith(saved)
+    expect(screen.queryByText(REVERTED, { exact: true })).not.toBeInTheDocument()
+    await chooseFirstDefault(how)
+    const notices = screen.getAllByText(REVERTED, { exact: true })
+    expect(notices, 'one visible reset notice, not zero or two').toHaveLength(1)
+    expect(notices[0]).toBeVisible()
+    await expectNoOverrideLeft()
+  })
+
+  it('a saved effort is cleared by the first row when another provider offers the same name', async () => {
+    offer(true)
+    await openWith('effort')
+    await chooseFirstDefault('click')
+    expect(screen.getAllByText(REVERTED, { exact: true })).toHaveLength(1)
+    await expectNoOverrideLeft()
+  })
+
+  it('the other provider’s row of the same name keeps the effort and is not a reset', async () => {
+    offer(true)
+    await openWith('effort')
+    const { list } = await openList()
+    const group = within(list).getByRole('group', { name: 'Backup' })
+    await act(async () => { fireEvent.click(within(group).getByRole('option')) })
+    await waitFor(() => expect(stored(PICK_KEY)[SESSION_A]).toMatchObject({ model: MODEL_A, provider: 'backup', effort: 'high' }))
+    expect(screen.queryByText(REVERTED, { exact: true })).not.toBeInTheDocument()
+    await sendText('Use the other provider')
+    const attempt = await waitForAttempt('Use the other provider')
+    expect(selection(attempt.frame)).toStrictEqual({ model_name: MODEL_A, provider: 'backup', reasoning_effort: 'high' })
+  })
+
+  it('nothing saved: choosing Default raises no notice and stores nothing', async () => {
+    offer(false)
+    await openWith('nothing')
+    await chooseFirstDefault('click')
+    expect(screen.queryByText(REVERTED, { exact: true })).not.toBeInTheDocument()
+    await expectNoOverrideLeft()
   })
 })

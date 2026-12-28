@@ -42,6 +42,7 @@ let unexpected: string[]
 let offered: Provider[]
 let recordedProvider: string | undefined
 let catalogue: ProvidersCatalog
+let toastMessages: () => string[]
 
 beforeEach(() => {
   offered = [{ ...PROVIDER, models: [PREVIOUS, LISTED] }]
@@ -77,7 +78,6 @@ async function openSavedChat(own: 'model' | 'effort' | 'none') {
   if (own === 'model') localStorage.setItem(MODEL_KEY, JSON.stringify({ [SESSION_A]: PREVIOUS_PICK }))
   if (own === 'effort') localStorage.setItem(EFFORT_KEY, JSON.stringify({ [SESSION_A]: { effort: 'high' } }))
   const { ModelPicker } = await import('./ModelPicker')
-  const { ToastContainer } = await import('@/components/ui/toast-container')
   const { useUiStore } = await import('@/store/ui')
   const { useChatStore } = await import('@/store/chat')
   const { useSessionStore } = await import('@/store/session')
@@ -96,7 +96,7 @@ async function openSavedChat(own: 'model' | 'effort' | 'none') {
     queryClient.fetchQuery({ queryKey: ['providers'], queryFn: fetchProviders }),
     queryClient.fetchQuery({ queryKey: ['providers', 'catalog'], queryFn: fetchProvidersCatalog }),
   ])
-  const root = createRootRoute({ component: () => <QueryClientProvider client={queryClient}><ModelPicker /><ToastContainer /></QueryClientProvider> })
+  const root = createRootRoute({ component: () => <QueryClientProvider client={queryClient}><ModelPicker /></QueryClientProvider> })
   const router = createRouter({ routeTree: root, history: createMemoryHistory({ initialEntries: ['/'] }) })
   await act(async () => { await router.load(); render(<RouterProvider router={router} />) })
   expect(box()).toHaveTextContent(own === 'model' ? PREVIOUS : DEFAULT)
@@ -122,7 +122,8 @@ async function openSavedChat(own: 'model' | 'effort' | 'none') {
     expect(messages[0]).toMatchObject({ content, session_id: SESSION_A, agent_id: agent.id })
     return messages[0]
   }
-  return { send, store: useChatStore, notices: () => useUiStore.getState().toasts.map(({ message }) => message) }
+  toastMessages = () => useUiStore.getState().toasts.map(({ message }) => message)
+  return { send, store: useChatStore, notices: toastMessages }
 }
 
 function box() { return screen.getByTestId('composer-model-selector') }
@@ -162,7 +163,9 @@ async function activateDefault(how: 'click' | 'Enter') {
   expect(screen.queryByRole('listbox'), 'activating Default closes the picker').not.toBeInTheDocument()
 }
 
-function revertNotices() { return screen.queryAllByText(REVERTED, { exact: true }) }
+// The notices the app has raised. That they are drawn on screen is asserted in
+// ModelPicker.delivery-and-recovery.test.tsx, which mounts the notice host.
+function revertNotices() { return toastMessages().filter((message) => message === REVERTED) }
 
 function providerRow(list: HTMLElement, provider: string, model = DEFAULT) {
   const group = within(list).getByRole('group', { name: provider })
@@ -194,22 +197,29 @@ describe('What the person sees when choosing the agent’s Default', () => {
       expect(revertNotices()).toEqual([])
       await activateDefault(how)
       const notices = revertNotices()
-      expect(notices, 'one visible revert notice, not zero or two').toHaveLength(1)
-      expect(notices[0]).toBeVisible()
+      expect(notices, 'one revert notice, not zero or two').toHaveLength(1)
       expect(box()).toHaveTextContent(DEFAULT)
     })
   }
 
-  for (const [choice, title] of [['none', 'no saved effort'], ['effort', 'saved effort only']] as const) {
-    it(`shows no revert notice when Default is already in use with ${title}`, async () => {
-      const page = await openSavedChat(choice)
-      expect(page.notices()).toEqual([])
-      await activateDefault('click')
-      expect(page.notices(), 'a no-op does not produce any notice').toEqual([])
-      expect(revertNotices()).toEqual([])
-      expect(box()).toHaveTextContent(DEFAULT)
-    })
-  }
+  it('shows no revert notice when Default is already in use with no saved effort', async () => {
+    const page = await openSavedChat('none')
+    expect(page.notices()).toEqual([])
+    await activateDefault('click')
+    expect(page.notices(), 'a no-op does not produce any notice').toEqual([])
+    expect(box()).toHaveTextContent(DEFAULT)
+  })
+
+  // The person had chosen only an effort: choosing Default now drops it and says so once.
+  it('clears a saved effort and says so once when Default is chosen with saved effort only', async () => {
+    const page = await openSavedChat('effort')
+    expect(page.notices()).toEqual([])
+    await activateDefault('click')
+    expect(page.notices(), 'exactly one reset notice and nothing else').toEqual([REVERTED])
+    expect(page.store.getState().nextEffort, 'no effort stays chosen').toBe('')
+    expect(JSON.parse(localStorage.getItem(EFFORT_KEY) ?? '{}'), 'the saved effort is gone').not.toHaveProperty(SESSION_A)
+    expect(box()).toHaveTextContent(DEFAULT)
+  })
 
   it('returns to Default without an effort question or intermediate explicit choice', async () => {
     const { store } = await openSavedChat('model')
