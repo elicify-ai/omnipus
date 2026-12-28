@@ -2,8 +2,17 @@ package cdppipe
 
 import (
 	"cmp"
+	"runtime"
 	"strings"
 )
+
+// withUTF8FileNames returns env, on Linux with what utf8FileNames adds.
+func withUTF8FileNames(env []string) []string {
+	if runtime.GOOS != "linux" {
+		return env
+	}
+	return append(env, utf8FileNames(env)...)
+}
 
 // utf8FileNames returns what to add to the environment of Chrome on Linux so
 // that it can use every file name. It is nil when env already names UTF-8.
@@ -20,7 +29,9 @@ import (
 func utf8FileNames(env []string) []string {
 	var all, ctype, lang string
 	for _, entry := range env {
-		switch name, value, _ := strings.Cut(entry, "="); name {
+		name, _, _ := strings.Cut(entry, "=")
+		value := strings.TrimPrefix(entry[len(name):], "=")
+		switch name {
 		case "LC_ALL":
 			all = value
 		case "LC_CTYPE":
