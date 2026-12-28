@@ -1794,6 +1794,7 @@ func (ex *agentLoopRunTurnToolsExecute) deliverToolOutput() {
 	// follow-up call. The follow-up call itself is now unconditional —
 	// the model decides whether to add a caption, emit empty content,
 	// or run more tools.
+	ex.closeDoorAfterStop()
 	if len(ex.toolResult.Media) > 0 {
 		parts := make([]bus.MediaPart, 0, len(ex.toolResult.Media))
 		for _, ref := range ex.toolResult.Media {
