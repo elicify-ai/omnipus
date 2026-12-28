@@ -29,11 +29,6 @@ export function memberMainSessionId(workspace: Workspace | undefined, agentId: s
   return mainSessionIdOfMember(workspace?.member_configs?.[agentId])
 }
 
-/** §6.14: micro-dollars shown rounded to the cent. */
-export function formatAllocatedCost(microUsd: number): string {
-  return `$${(microUsd / 1_000_000).toFixed(2)}`
-}
-
 /** "rate_limit" → "rate limit": a server reason code read as words. */
 function readableReason(reason: string): string {
   return reason.replace(/_/g, ' ')
@@ -59,11 +54,6 @@ export function deliveryLabel(delivery: RoomDeliveryState, agentName: string): s
     case 'cancelled': return delivery.reason === 'removed' ? 'cancelled — removed' : 'cancelled'
     case 'unknown': return 'unknown'
   }
-}
-
-/** States whose label points at the member's main chat (§6.11 "(link)"). */
-export function deliveryNeedsMainChatLink(delivery: RoomDeliveryState): boolean {
-  return delivery.state === 'awaiting_approval' || delivery.state === 'waiting_on_user'
 }
 
 /** Ask again (#1449 FR-036): the Participants panel asks the open group's box to address a member. */

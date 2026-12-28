@@ -1632,7 +1632,7 @@ Write BEFORE implementation. Unit → Integration → E2E; within a level, by de
 | 22 | `TestPlanJudge_20RoundBound` | Unit | (D7 symmetric bound) | plan judge rounds symmetric with /goal |
 | 23 | `TestGoal_Set_StoresConditionOnMeta` | Unit | User sets a goal | extended `MetaPatch` write |
 | 24 | `TestGoal_RoundBoundary` (19/20/21) | Unit | Round boundary outline | stops at 20; 21 unreachable |
-| 25 | `TestGoal_Status_ShowsVisibleSpend` | Unit | /goal status | condition/elapsed/rounds/spend/reason/active-loops |
+| 25 | `TestGoal_Status_ShowsVisibleSpend` | Unit | /goal status | condition/elapsed/rounds/spend/reason/active-loops. Founder decision 27 Dec 2026: the reply shows tokens, no money |
 | 26 | `TestGoal_ReplaceOnSet_OnePerSession` | Unit | Replace-on-set | rounds reset |
 | 27 | `TestGoal_ClearAliases` (table) | Unit | /goal clear aliases | clear/stop/cancel + card button |
 | 28 | `TestLoop_IntervalMode_ContinueSession` | Integration (fake clock) | Interval-mode loop | `EveryMS` + `continue` |

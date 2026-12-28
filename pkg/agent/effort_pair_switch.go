@@ -73,6 +73,9 @@ func (rp *agentLoopRunTurnPrepare) refuseUnresolvedPair(provider, model string, 
 			"model":      model,
 			"error":      cause.Error(),
 		})
+	if flow, stop := rp.saveRefusedInput(); stop {
+		return flow, true
+	}
 	llm := LLMError{
 		Code:      CodeModelUnavailable,
 		Message:   defaultUserMessage(CodeModelUnavailable),
