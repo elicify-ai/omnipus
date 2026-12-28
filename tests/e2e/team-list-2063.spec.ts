@@ -2072,9 +2072,10 @@ test.describe('#2063 US-7 AS-7 — faded node returns to faded after the Delegat
         ).toBeGreaterThanOrEqual(2);
         const lastId = ids[ids.length - 1]!;
         expect(lastId, `PREREQUISITE (${mode}): every menu item carries its test id`).not.toBeNull();
-        // A keypress may return before the menu has moved focus. Send the
-        // next key only after observing that move, within the original
-        // final-focus time budget and with the same cap on presses.
+        // The menu library moves focus a moment after each key press. Presses
+        // that arrive before focus moves start from the same item, so one can seem to do nothing.
+        // This test waits for each move before pressing again. Faster presses
+        // on a busy page are a known open issue and are not covered here.
         const focusedId = async (): Promise<string | null> =>
           page.evaluate(() => document.activeElement?.getAttribute('data-testid') ?? null);
         let current = await focusedId();
