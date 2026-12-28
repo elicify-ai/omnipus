@@ -171,7 +171,7 @@ func (s *signInStep) withoutCard(answer tools.SignInAnswer) *tools.ToolResult {
 		text = fmt.Sprintf("the card in the chat ended without an answer (%s), so nothing was entered.", answer.End)
 	}
 	result := tools.ErrorResult(s.tool + ": " + text)
-	result.StoppedByTurn = answer.StoppedByTurn()
+	result.DisplayCancelled = answer.StoppedByTurn()
 	return result
 }
 

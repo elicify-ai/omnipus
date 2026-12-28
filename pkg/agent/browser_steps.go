@@ -161,7 +161,7 @@ func (r *stepRunner) RunStep(limit context.Context, tool string, args map[string
 	return browser.StepResult{
 		Result: ex.toolResult,
 		Text:   ex.stepText,
-		Held:   ex.toolResult.Deferred != nil && ex.toolResult.Deferred.Gate == browserControlDeferralGate,
+		Held:   ex.toolResult.Deferred != nil && !ex.toolResult.IsError,
 	}
 }
 
