@@ -156,7 +156,7 @@ Ask in your own words; the agent picks the tool.
 
 | You want | What happens |
 |---|---|
-| Upload a file | The agent attaches files it can read, up to 20 at once and 500 MB each. The website may receive them as soon as they are chosen, before anything is sent. Check the page to confirm acceptance |
+| Upload a file | The agent attaches files it can read, up to 20 at once and 500 MB each. The website may receive them as soon as they are chosen, before anything is sent. If the page's file field then lacks one of the files, the agent is told which one. Check the page to confirm acceptance |
 | Download a file | With a working folder, the agent's completed download lands in its `downloads` folder. An agent that may run commands can move it to another folder it has access to. Ask the agent to wait until it is complete: a download still running when the answer ends is cancelled. An existing file is never overwritten: the new one is called `report (1).csv`. At most 500 MB per file and 5 downloads at the same time. With less than 1 GB free on the browser's disk, a download is refused or cancelled |
 | Fill in a form | The result lists each field as filled, failed or not tried. A dialog can leave it partly filled; check the field list before trying again |
 | Fill in a payment or booking form inside another website | Works like the rest of the page, if the agent can read the embedded page. It looks into at most 50 of them, five levels deep |
