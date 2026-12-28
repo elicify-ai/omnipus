@@ -54,7 +54,10 @@ func TestLaneB22310ProviderListNamesTheImageModelDependent(t *testing.T) {
 
 func laneB2RequireDeletePair(t *testing.T, api *restAPI, home string, exists bool) {
 	t.Helper()
-	defaults := diskConfig(t, home)["agents"].(map[string]any)["defaults"].(map[string]any)
+	agents, ok := diskConfig(t, home)["agents"].(map[string]any)
+	require.True(t, ok, "config.json must hold an agents object")
+	defaults, ok := agents["defaults"].(map[string]any)
+	require.True(t, ok, "config.json must hold an agents.defaults object")
 	live := api.agentLoop.GetConfig().Agents.Defaults.ImageCreationModel
 	if exists {
 		require.Equal(t, map[string]any{"provider": "openrouter", "model": laneB2DeletePictureID}, defaults["image_creation_model"])

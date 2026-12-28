@@ -21,9 +21,20 @@ func laneB2ReservedProviderCall(t *testing.T, f *laneB2ImageRESTFixture, method,
 	r.Header.Set("Content-Type", "application/json")
 	r.Header.Set("Authorization", "Bearer "+laneB2Bearer)
 	r = r.WithContext(context.WithValue(r.Context(), ctxkey.ConfigContextKey{}, f.api.agentLoop.GetConfig()))
+	r = withReAuthAdmin(t, f.api, r)
 	w := httptest.NewRecorder()
 	// Use the generic dispatcher: the exact /providers/image-model route is
 	// allowed to handle its own PUT/DELETE and is tested separately in T-04.
+	f.api.HandleProviders(w, isolateRateLimit(t, r))
+	return w
+}
+
+func laneB2ReservedProviderCallUnsigned(t *testing.T, f *laneB2ImageRESTFixture, method, subpath, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	r := httptest.NewRequest(method, "/api/v1/providers/"+subpath, strings.NewReader(body))
+	r.Header.Set("Content-Type", "application/json")
+	r = r.WithContext(context.WithValue(r.Context(), ctxkey.ConfigContextKey{}, f.api.agentLoop.GetConfig()))
+	w := httptest.NewRecorder()
 	f.api.HandleProviders(w, isolateRateLimit(t, r))
 	return w
 }
@@ -40,7 +51,8 @@ func laneB2ExpectReservedID(t *testing.T, w *httptest.ResponseRecorder, id strin
 func TestLaneB22310ImagePathsAreNotProviderIDsInGenericSettings(t *testing.T) {
 	allowLoopbackProviderEndpoints(t)
 	up := startProbeUpstream(t)
-	rows := []*config.ModelConfig{deleteTestAnthropicRow()}
+	rows := make([]*config.ModelConfig, 0, 3)
+	rows = append(rows, deleteTestAnthropicRow())
 	const fixtureRef = "B2_RESERVED_IMAGE_ID_FIXTURE"
 	for _, id := range []string{"image-model", "image-models"} {
 		row := laneB2ImageProvider(id, "fixture-chat", fixtureRef)
@@ -49,6 +61,12 @@ func TestLaneB22310ImagePathsAreNotProviderIDsInGenericSettings(t *testing.T) {
 	}
 	f := newLaneB2ImageREST(t, rows, fixtureRef)
 	before := f.raw(t)
+	t.Run("unsigned delete is refused", func(t *testing.T) {
+		removed := laneB2ReservedProviderCallUnsigned(t, f, http.MethodDelete, "anthropic", "")
+		require.Equal(t, http.StatusUnauthorized, removed.Code, removed.Body.String())
+		require.Equal(t, "authentication required", laneB2ImageError(t, removed, http.StatusUnauthorized).Error)
+		require.Equal(t, before, f.raw(t), "an unsigned delete must not change provider rows")
+	})
 	body := fmt.Sprintf(`{"api_base":%q,"protocol":"openai-compatible","model":"fixture-chat","api_key":"fixture-only"}`, up.URL)
 	for _, id := range []string{"image-model", "image-models"} {
 		t.Run(id, func(t *testing.T) {
