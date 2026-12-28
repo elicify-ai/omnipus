@@ -366,7 +366,6 @@ describe('How a sign-in step ends', () => {
     ['cancelled', 'Closed — nothing was entered.'],
     ['refused', 'Closed — the page has changed or did not take the answer. The agent looks at it.'],
     ['expired', 'Time is up — nothing was entered. Write to the agent to try again.'],
-    ['stopped', 'Stopped — nothing was entered.'],
     ['interrupted', 'Request unavailable — Omnipus was restarted. The agent can ask again.'],
   ]
   it.each(ends)('%s, with and without a field', (state, text) => {
@@ -378,6 +377,28 @@ describe('How a sign-in step ends', () => {
       expect(screen.queryByTestId('secret-request-submit')).not.toBeInTheDocument()
       unmount()
     }
+  })
+
+  // Stop can come while the code is being typed: the state is the same, so the
+  // sentence has to be true whether the code had been sent or not.
+  it.each([
+    ['with a field', CODE_FIELD, 'Stopped. If you had already sent the code, part of it may be on the page.'],
+    ['without a field', [], 'Stopped — nothing was entered.'],
+  ] as const)('stopped, %s: live and loaded again', (_name, fields, text) => {
+    const { unmount } = open(step([...fields]))
+    closeFromServer('stopped')
+    expect(screen.getByTestId('secret-request-result').textContent).toBe(text)
+    expect(screen.queryByTestId('secret-request-submit')).not.toBeInTheDocument()
+    unmount()
+    const { type: _type, ...request } = step([...fields])
+    void _type
+    act(() => {
+      useSecretRequestStore.getState().reset()
+      useSessionStore.setState({ activeSessionId: SESSION })
+      useSecretRequestStore.getState().reconcileSession(SESSION, [{ ...request, state: 'stopped', updated_at: AT }])
+    })
+    render(<SecretRequestThreadTail />)
+    expect(screen.getByTestId('secret-request-result').textContent).toBe(text)
   })
 
   it('a chat that is loaded again shows the same end from the state alone', () => {

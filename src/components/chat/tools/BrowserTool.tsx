@@ -28,6 +28,9 @@ interface GenericBrowserResult {
   text?: string       // browser.get_text
   result?: unknown    // browser.evaluate JS result
   error?: string
+  finished?: boolean  // false: a dialog came before all of it was done
+  dialog?: string     // the dialog that is open, and what is missing because of it
+  note?: string       // what the agent has to know besides, e.g. an unknown new tab
   [key: string]: unknown
 }
 
@@ -139,6 +142,7 @@ export function BrowserToolBlock({
   const hasDetail = !isRunning && hasResult
 
   const parsed = parseResult(result, toolName)
+  const notes = [parsed.dialog, parsed.note].filter((note) => typeof note === 'string' && note !== '')
 
   // Always resolves to a real config — a terminal state (completed, no
   // error/cancellation) with no result is still a real outcome and must
@@ -149,6 +153,8 @@ export function BrowserToolBlock({
     ? getToolBadgeStatusConfig('cancelled', { size: 12, cancelledVariant: 'muted' })
     : isError
     ? getToolBadgeStatusConfig('error', { size: 12 })
+    : parsed.finished === false
+    ? getToolBadgeStatusConfig('unfinished')
     : getToolBadgeStatusConfig('success', { size: 12 })
 
   // ADR-038: "Watch live" opens the app-root BrowserLivePanel overlay onto the
@@ -269,10 +275,12 @@ export function BrowserToolBlock({
             <div className="text-[var(--color-error)] text-[length:var(--type-caption-size)]">{parsed.error}</div>
           )}
 
-          {/* Simple OK for click/type/wait when no rich payload */}
+          {/* click/type/wait without a rich payload: the notes of the result, else a simple OK */}
           {!parsed.screenshot && !parsed.text && parsed.result === undefined && !parsed.error && (
             <div className="text-[length:var(--type-caption-size)] text-[var(--color-muted)]">
-              {isCancelled ? 'Cancelled' : isError ? 'Failed' : 'OK'}
+              {isCancelled ? 'Cancelled' : isError ? 'Failed'
+                : notes.length > 0 ? notes.map((note) => <p key={note}>{note}</p>)
+                : parsed.finished === false ? 'Not finished' : 'OK'}
             </div>
           )}
         </div>

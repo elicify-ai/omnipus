@@ -507,7 +507,7 @@ const TERMINAL_TEXT: Record<Exclude<SessionStateSecretRequest['state'], 'pending
   expired: 'Time is up — nothing was stored.',
 }
 
-/** FR-052: a chat that is loaded again knows only the state, so each state has one text; `submitted` has two. */
+/** FR-052: a chat that is loaded again knows only the state, so each state has one text; `submitted` and `stopped` have two. */
 const STEP_END_TEXT: Record<Exclude<SessionStateSecretRequest['state'], 'pending' | 'submitted'>, string> = {
   cancelled: 'Closed — nothing was entered.',
   refused: 'Closed — the page has changed or did not take the answer. The agent looks at it.',
@@ -519,6 +519,8 @@ const STEP_END_TEXT: Record<Exclude<SessionStateSecretRequest['state'], 'pending
 function endTextFor(request: SessionStateSecretRequest, state: Exclude<SessionStateSecretRequest['state'], 'pending'>): string {
   if (!isSignInStep(request)) return TERMINAL_TEXT[state]
   if (state === 'submitted') return request.fields.length > 0 ? 'Sent to the page.' : 'Done.'
+  // Stop can come while the code is being typed, and the state doesn't say so.
+  if (state === 'stopped' && request.fields.length > 0) return 'Stopped. If you had already sent the code, part of it may be on the page.'
   return STEP_END_TEXT[state]
 }
 
