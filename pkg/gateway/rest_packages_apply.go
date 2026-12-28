@@ -961,6 +961,10 @@ func (p *packageApplyRun) undoAgents(u *packageUndo, failed int, leave *systools
 			}
 			if err != nil {
 				u.fail(packageUndoStepRemove, g.id(), fmt.Errorf("remove agent %s: %w", g.id(), err), omnpkg.LeftoverAgentRecord)
+			} else {
+				// The normal delete's step for what a removed agent may have
+				// left running (allowances, preview servers).
+				p.a.agentLoop.EndAgentAllowances(g.id())
 			}
 		case i == failed:
 			p.compensate(u, g, leave)
