@@ -2,7 +2,8 @@ import { redirect } from '@tanstack/react-router'
 import type { AppState } from '@/lib/api/generated/openapi-types'
 import { isRequestCancelledError } from '@/lib/api-error'
 import { endManualSignOut, forceLogout, manualSignOutTicket } from '@/lib/authLogout'
-import { IdentityCheckError } from '@/lib/accountEpoch'
+import { getAccountEpoch, IdentityCheckError } from '@/lib/accountEpoch'
+import { queryClient } from '@/lib/queryClient'
 import { hasStoredSession, useAuthStore } from '@/store/auth'
 import { checkTokenValidity, resetTokenValidationCache } from './authValidation'
 import { captureLoginReturn } from './-loginReturn'
@@ -16,6 +17,27 @@ import { captureLoginReturn } from './-loginReturn'
 // (src/components/shared/RouteErrorFallback.tsx).
 let identityRecorded = false
 let identityCheckRetryDelayMs = 1_000
+
+const APP_STATE_KEY = ['app-state']
+const SIGNED_IN_REUSE_MS = 30_000
+
+/**
+ * True when the server's last answer still lets the person in without asking
+ * again: the first check of this page load is done, the answer is under 30
+ * seconds old and not invalidated, onboarding is complete and the person is
+ * signed in. Any other answer is asked again on every navigation, because a
+ * reused "no" would send the person back and forth between the app and
+ * onboarding. Every sign-out clears the cache, and with it this answer.
+ */
+function signedInAnswerIsRecent(): boolean {
+  if (!identityRecorded) return false
+  const cached = queryClient.getQueryState<AppState>(APP_STATE_KEY)
+  if (!cached?.data || cached.isInvalidated) return false
+  const age = Date.now() - cached.dataUpdatedAt
+  // A negative age means the computer's clock was set back: age unknown, so ask.
+  if (age < 0 || age >= SIGNED_IN_REUSE_MS) return false
+  return cached.data.onboarding_complete && cached.data.identity?.signed_in === true
+}
 
 type AuthenticatedRouteContext = {
   location?: { href?: string }
@@ -34,11 +56,15 @@ export async function authenticatedBeforeLoad(routeContext: AuthenticatedRouteCo
 }
 
 async function checkSignedIn(routeContext: AuthenticatedRouteContext): Promise<void> {
+  if (signedInAnswerIsRecent()) return
   // Module-load failures belong to the router error UI, not the state-fetch fallback.
   const { fetchAppState, validateToken } = await import('@/lib/api')
   const rememberCurrentLocation = () => captureLoginReturn(routeContext.location?.href)
   let state: AppState | undefined
+  const account = getAccountEpoch()
   try {
+    // Asked directly, not through the query client: offline, a query pauses
+    // instead of failing, and the navigation would never finish.
     state = await fetchAppState()
   } catch (error) {
     // A fetch the page itself cancelled (unloading/reloading, or the caller's
@@ -55,6 +81,9 @@ async function checkSignedIn(routeContext: AuthenticatedRouteContext): Promise<v
       else console.error('[app] Failed to fetch app state:', error)
     }
   }
+  // Shared with the app shell, so it does not ask again. Not after a sign-out:
+  // the answer then belongs to an account that is gone.
+  if (state && getAccountEpoch() === account) queryClient.setQueryData(APP_STATE_KEY, state)
 
   if (state && !state.onboarding_complete) throw redirect({ to: '/onboarding' })
   if (state?.identity) {
