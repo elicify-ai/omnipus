@@ -62,6 +62,7 @@ import (
 	"log/slog"
 	"os/exec"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -574,6 +575,9 @@ func runOnCurrentThread(ctx context.Context, argv []string, env []string, lim Li
 	// After the program variables, which add their own git settings: the
 	// run's proxy login is not given to a credential helper to keep.
 	addProxyLoginNotStored(cmd, lim)
+	// The environment is final here. Without CDPATH a relative cd starts in
+	// the working directory, the folder the git guard judged it from.
+	cmd.Env = slices.DeleteFunc(cmd.Env, func(kv string) bool { return strings.HasPrefix(kv, "CDPATH=") })
 
 	// Apply platform-specific hardening (Setpgid+Pdeathsig+prlimit on
 	// Linux, rlimit on darwin, Job Object on windows). Failure to apply
