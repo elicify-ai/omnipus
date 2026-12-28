@@ -103,7 +103,7 @@ func Client(row *config.ModelConfig, model string) (providers.LLMProvider, error
 }
 
 // hostedAddressRefused is the hosted edition's rule for a saved address that
-// names its machine by number, or as localhost: the endpoint guard decides, as
+// names its machine by number (in any spelling), or as localhost: the endpoint guard decides, as
 // it does when the connection is made. The factory applies the allow list to
 // the rows of the catalog; this covers the self-added ones too. An address
 // with a name is not looked up here (that would be a request) and is checked
@@ -118,9 +118,16 @@ func hostedAddressRefused(row *config.ModelConfig) error {
 	if err != nil {
 		return nil // RowUsable has refused it
 	}
-	ip := net.ParseIP(u.Hostname())
-	if ip == nil && strings.EqualFold(u.Hostname(), "localhost") {
+	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	ip := net.ParseIP(host)
+	if ip == nil && host == "localhost" {
 		ip = net.IPv4(127, 0, 0, 1)
+	}
+	if ip == nil && endsInNumber(host) {
+		// A number in a short or unusual spelling (127.1, 2130706433,
+		// 0x7f000001): programs read it as a machine's number, and it is not
+		// worked out here.
+		return fmt.Errorf("provider %q API endpoint is not allowed on this edition", row.Provider)
 	}
 	if ip == nil {
 		return nil
@@ -129,6 +136,23 @@ func hostedAddressRefused(row *config.ModelConfig) error {
 		return fmt.Errorf("provider %q API endpoint is not allowed on this edition", row.Provider)
 	}
 	return nil
+}
+
+// endsInNumber reports whether the last part of host is a number, decimal or
+// 0x-hexadecimal. Such a host is never a name.
+func endsInNumber(host string) bool {
+	last := host[strings.LastIndexByte(host, '.')+1:]
+	digits := "0123456789"
+	if rest, hex := strings.CutPrefix(last, "0x"); hex {
+		last, digits = rest, "0123456789abcdef"
+		if last == "" {
+			return true
+		}
+	}
+	if last == "" {
+		return false
+	}
+	return strings.Trim(last, digits) == ""
 }
 
 // Connection returns the saved row a turn on (provider, model) uses: the first

@@ -682,7 +682,14 @@ func (ll *LiveLimits) do(ctx context.Context, method, rawURL string, payload []b
 	}
 	resp, err := ll.client.Do(req)
 	if err != nil {
-		return nil, err
+		// The client's error names the address as it was asked. It is named in
+		// the safe form instead; the cause stays wrapped, so a time limit or a
+		// refused connection is still recognised.
+		var asked *url.Error
+		if errors.As(err, &asked) {
+			return nil, &url.Error{Op: asked.Op, URL: liveSafeURL(rawURL), Err: asked.Err}
+		}
+		return nil, fmt.Errorf("live limits: %s %s: the request could not be sent", method, liveSafeURL(rawURL))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
@@ -745,8 +752,8 @@ func liveLimitsKey(provider, baseURL, model string) string {
 }
 
 // liveSafeURL is a saved address as it may be written to the log, to an error
-// text and to the cache file: user name, password, the values of the query and
-// the part after "#" are replaced. An address without any of them comes back
+// text and to the cache file: user name, password, the query and the part
+// after "#" are replaced. An address without any of them comes back
 // unchanged.
 func liveSafeURL(raw string) string {
 	u, err := url.Parse(raw)
@@ -761,11 +768,8 @@ func liveSafeURL(raw string) string {
 		safe.User = url.User("xxxxx")
 	}
 	if u.RawQuery != "" {
-		query := u.Query()
-		for name := range query {
-			query[name] = []string{"xxxxx"}
-		}
-		safe.RawQuery = query.Encode()
+		// The whole query, names included: a key can stand there alone.
+		safe.RawQuery = "xxxxx"
 	}
 	safe.Fragment, safe.RawFragment = "", ""
 	return safe.String()
