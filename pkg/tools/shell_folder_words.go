@@ -150,7 +150,8 @@ func (w folderWords) connectedAt(slash int) (value, name string, wordStart int, 
 func connectedNamePath(ctx context.Context, cmd string, end int, raw, home string) (full string, ok bool) {
 	workspaceID := turnMountWorkspaceID(ctx, home)
 	work, err := workspace.SafeWorkDir(home, workspaceID)
-	cut, below := strings.CutPrefix(raw, work+"/")
+	// On Windows the scan reads a path written with "/" from behind its drive letter.
+	cut, below := strings.CutPrefix(raw, filepath.ToSlash(work[len(filepath.VolumeName(work)):])+"/")
 	if err != nil || !below || strings.Contains(cut, "/") {
 		return "", false
 	}
