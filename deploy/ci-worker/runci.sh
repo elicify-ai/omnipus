@@ -1009,12 +1009,11 @@ _e2e_build() {
   export OMNIPUS_CHAT_HISTORY_MEASUREMENT_RECEIPT="$REPO_DIR/build/tools/chat-history-measurements.log"
   python3 -I deploy/ci-worker/chat-history-ci.py measurement --receipt "$OMNIPUS_CHAT_HISTORY_MEASUREMENT_RECEIPT" || return 1
 
-  # Force the chromium revision the installed @playwright/test expects (the caret range in
-  # package.json may resolve past the image-baked revision). Cached after the first run;
-  # shared by all shards via the image-level $PLAYWRIGHT_BROWSERS_PATH.
+  # An older worker image can hold different browser revisions than the checkout needs.
+  # Install the checkout's exact revisions in $PLAYWRIGHT_BROWSERS_PATH, shared by all shards.
   #
   # Use the REPO-LOCAL playwright, never bare `npx` — the image bakes a pinned GLOBAL
-  # playwright at /usr/bin/playwright (Dockerfile: npm install -g @playwright/test@1.49.0).
+  # playwright at /usr/bin/playwright (see the Dockerfile).
   # `npx playwright` can resolve that global binary, which installs the revision IT wants
   # and exits 0, leaving the revision the test runner actually needs absent. That is not
   # hypothetical: on 2026-07-26 the image held chromium 1148 (global 1.49.0) + 1228 while

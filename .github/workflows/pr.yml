@@ -915,10 +915,10 @@ jobs:
       # this job no longer runs `playwright install --with-deps` (apt on a slow mirror).
       # The tag must equal @playwright/test in package-lock.json: the first step after
       # unpacking node_modules fails if not.
-      image: mcr.microsoft.com/playwright:v1.61.1-noble
+      image: mcr.microsoft.com/playwright:v1.66.1-noble
       options: --user 1001
     env:
-      PLAYWRIGHT_IMAGE_VERSION: "1.61.1"
+      PLAYWRIGHT_IMAGE_VERSION: "1.66.1"
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -1014,10 +1014,10 @@ jobs:
       # this job no longer runs `playwright install --with-deps` (apt on a slow mirror).
       # The tag must equal @playwright/test in package-lock.json: the first step after
       # unpacking node_modules fails if not.
-      image: mcr.microsoft.com/playwright:v1.61.1-noble
+      image: mcr.microsoft.com/playwright:v1.66.1-noble
       options: --user 1001
     env:
-      PLAYWRIGHT_IMAGE_VERSION: "1.61.1"
+      PLAYWRIGHT_IMAGE_VERSION: "1.66.1"
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -1067,10 +1067,10 @@ jobs:
       # this job no longer runs `playwright install --with-deps` (apt on a slow mirror).
       # The tag must equal @playwright/test in package-lock.json: the first step after
       # unpacking node_modules fails if not.
-      image: mcr.microsoft.com/playwright:v1.61.1-noble
+      image: mcr.microsoft.com/playwright:v1.66.1-noble
       options: --user 1001
     env:
-      PLAYWRIGHT_IMAGE_VERSION: "1.61.1"
+      PLAYWRIGHT_IMAGE_VERSION: "1.66.1"
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -1155,7 +1155,7 @@ jobs:
       # #1426: same image as the jobs whose reports this job reads. The audit compares
       # test reports by full path, and the container's work folder (/__w/...) differs
       # from the host's (/home/runner/work/...), so all of them must run in the same place.
-      image: mcr.microsoft.com/playwright:v1.61.1-noble
+      image: mcr.microsoft.com/playwright:v1.66.1-noble
       options: --user 1001
     steps:
       - uses: actions/checkout@v7
@@ -4002,7 +4002,7 @@ jobs:
         # Defensive check on top of the conditional install above: the original
         # defect (run 35346106208, E2E — preview-isolation) was 60
         # `browserType.launch: Executable doesn't exist at
-        # /home/runner/.cache/ms-playwright/firefox-1532/...` failures surfacing
+        # /home/runner/.cache/ms-playwright/firefox-<revision>/...` failures surfacing
         # at TEST launch time, because the install step at that commit was a
         # one-liner that installed chromium only. `npx playwright install`
         # exits 0 when the requested browsers install, so a future regression
@@ -4011,8 +4011,8 @@ jobs:
         # the run step. This assertion closes that gap at the only point
         # where the cause is still locally diagnosable.
         #
-        # Paths are the build numbers Playwright 1.61.1 publishes (frozen by
-        # package-lock.json's exact `"playwright": "1.61.1"` pin). If the
+        # Paths use the Linux build numbers in playwright-core/browsers.json
+        # for `"playwright": "1.66.1"` in package-lock.json. If the
         # version ever bumps, change here too — a stale expected path is the
         # exact "test ran but assertion proved nothing" false green this
         # step is designed against.
@@ -4021,8 +4021,8 @@ jobs:
           set -euo pipefail
           missing=()
           for p in \
-            /home/runner/.cache/ms-playwright/firefox-1532/firefox/firefox \
-            /home/runner/.cache/ms-playwright/webkit-2311/pw_run.sh; do
+            /home/runner/.cache/ms-playwright/firefox-1589/firefox/firefox \
+            /home/runner/.cache/ms-playwright/webkit-2413/pw_run.sh; do
             if [ ! -e "$p" ]; then
               missing+=("$p")
             fi
@@ -4032,12 +4032,12 @@ jobs:
             for m in "${missing[@]}"; do
               echo "  $m" >&2
             done
-            echo "Expected (per Playwright @1.61.1 pinned in package-lock.json):" >&2
-            echo "  firefox-1532 -> /home/runner/.cache/ms-playwright/firefox-1532/firefox/firefox" >&2
-            echo "  webkit-2311  -> /home/runner/.cache/ms-playwright/webkit-2311/pw_run.sh" >&2
+            echo "Expected (per Playwright @1.66.1 pinned in package-lock.json):" >&2
+            echo "  firefox-1589 -> /home/runner/.cache/ms-playwright/firefox-1589/firefox/firefox" >&2
+            echo "  webkit-2413  -> /home/runner/.cache/ms-playwright/webkit-2413/pw_run.sh" >&2
             exit 1
           fi
-          echo "preview-isolation Playwright binaries verified: firefox-1532, webkit-2311"
+          echo "preview-isolation Playwright binaries verified: firefox-1589, webkit-2413"
 
       - name: Run Playwright tests
         # MINIMAX_API_KEY_CI and OPENROUTER_API_KEY_CI are inherited per-shard from
