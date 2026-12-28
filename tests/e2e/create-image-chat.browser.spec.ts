@@ -37,6 +37,7 @@ import { fileURLToPath } from 'node:url'
 import { deflateSync } from 'node:zlib'
 import { expect, test, type Browser, type Locator, type Page } from '@playwright/test'
 import { FIXTURE_MODEL_ID } from './fixtures/create-image-chat-harness/fixture-model'
+import { checkDisplayContentsNoticeVisibility } from './fixtures/helper-notices-instrument'
 
 const SID = 'sess_create_image_browser'
 const BUILD_ID_PREFIX = 'create-image-chat'
@@ -317,7 +318,7 @@ function oldPictureHistoryPage() {
 }
 
 // ── page helpers ────────────────────────────────────────────────────────────
-async function openFixture(browser: Browser, viewport: { width: number; height: number }, opts: { touch?: boolean; zoom?: number; historyPage?: unknown } = {}): Promise<{ page: Page; close: () => Promise<void>; pageErrors: string[] }> {
+async function openFixture(browser: Browser, viewport: { width: number; height: number }, opts: { touch?: boolean; zoom?: number; historyPage?: unknown; plainList?: boolean } = {}): Promise<{ page: Page; close: () => Promise<void>; pageErrors: string[] }> {
   const context = await browser.newContext({
     viewport,
     hasTouch: opts.touch ?? false,
@@ -325,6 +326,9 @@ async function openFixture(browser: Browser, viewport: { width: number; height: 
     storageState: { cookies: [], origins: [] },
   })
   await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin })
+  if (opts.plainList) {
+    await context.addInitScript(() => { Reflect.set(window, 'ResizeObserver', undefined) })
+  }
   if (opts.historyPage !== undefined) {
     await context.addInitScript((historyPage) => {
       ;(window as unknown as { __INITIAL_HISTORY_PAGE?: unknown }).__INITIAL_HISTORY_PAGE = historyPage
@@ -1431,6 +1435,61 @@ test('T-40: a marked reading line between an upper and a lower waiting frame kee
   }
 })
 
+test('browser13 notice: painted text crosses a display-contents wrapper without bypassing hidden and clipped text', async ({ page }) => {
+  await checkDisplayContentsNoticeVisibility(page)
+})
+
+for (const plainList of [true, false]) {
+  test(`browser13 P1 ${plainList ? 'plain list' : 'virtual list control'}: a picture becomes a thumbnail without moving the marked line over 1 px`, async ({ browser }) => {
+    const { page, close, pageErrors } = await openFixture(browser, { width: 1280, height: 900 }, { plainList })
+    try {
+      await seed(page, streamingTurn(), true)
+      const list = page.getByTestId('virtualized-message-list')
+      expect(await page.evaluate(() => typeof ResizeObserver), 'SETUP: use the requested browser list capability').toBe(plainList ? 'undefined' : 'function')
+      expect(await list.locator('[data-index="0"]').count(), 'SETUP: the first row is virtualized only in the control').toBe(plainList ? 0 : 1)
+      const marker = 'Marked reading line below the first finished picture.'
+      await frame(page, startFrame('call-plain-a', 'square'))
+      await frame(page, mediaFrame('call-plain-a', [part(mediaUrl('m-plain-a'), 'plain-a.png')]))
+      await frame(page, resultFrame('call-plain-a', successText('images/plain-a.png'), 'success'))
+      await waitForLoadedPicture(page, 'call-plain-a')
+      await frame(page, tokenFrame('live-assistant', marker))
+      await frame(page, startFrame('call-plain-b', 'square'))
+      await frame(page, tokenFrame('live-assistant', `\n\n${trailingText('plain')}\n\n${trailingText('after')}`))
+      await waitForText(page, 'after28')
+      const waiting = list.locator('[data-testid="create-image-frame"][data-image-call-id="call-plain-b"]')
+      await expect(waiting).toBeVisible()
+      const placed = await scrollReaderToLine(page, marker)
+      expect(placed.scrollTop, 'SETUP: the reader is away from the latest end').toBeLessThan(placed.maxScroll - 1)
+      await expect(page.getByRole('button', { name: 'Return to latest', exact: true })).toBeVisible()
+      const before = await readingPlace(page, marker)
+      expectReadingPlace(before, marker, 'below the large first picture')
+      const large = await box(page, 'call-plain-a', 'create-image-enlarge')
+      if (!large) throw new Error('SETUP: the first picture is still large before the second finishes')
+      expect(before.top, 'SETUP: the large picture is above the reading line').toBeGreaterThanOrEqual(large.y + large.height - 1)
+
+      await frame(page, mediaFrame('call-plain-b', [part(mediaUrl('m-plain-b'), 'plain-b.png')]))
+      await frame(page, resultFrame('call-plain-b', successText('images/plain-b.png'), 'success'))
+      const row = list.getByTestId('create-image-row')
+      const thumbnails = row.getByTestId('create-image-thumbnail')
+      await expect(thumbnails).toHaveCount(2)
+      expect(await thumbnails.evaluateAll(thumbs => thumbs.map(el => el.getAttribute('data-image-call-id')))).toEqual(['call-plain-a', 'call-plain-b'])
+      await settleFrames(page)
+      const small = await box(page, 'call-plain-a', 'create-image-thumbnail')
+      if (!small) throw new Error('SETUP: the first picture is now a thumbnail')
+      expect(large.height - small.height, 'SETUP: the picture above actually shrank').toBeGreaterThan(1)
+      const after = await readingPlace(page, marker)
+      expect(Math.abs(after.top - before.top), 'FR-24 / SC-03: row formation moves the marked line by at most 1 px').toBeLessThanOrEqual(1)
+      expectReadingPlace(after, marker, 'after the second picture joins the row')
+    } finally {
+      try {
+        expect(pageErrors, 'the page recorded no uncaught errors').toEqual([])
+      } finally {
+        await close()
+      }
+    }
+  })
+}
+
 test('T-40: a failure above a marked reading line keeps that line within 1 px', async ({ browser }) => {
   const { page, close, pageErrors } = await openFixture(browser, { width: 1280, height: 900 })
   try {
@@ -1567,6 +1626,106 @@ test('T-40: scrolling back to the start after a picture fails leaves no gap abov
     }
   }
 })
+
+async function openToolBox(page: Page, list: Locator, kind: 'picture' | 'ordinary answer') {
+  const id = 'call-reader-gap'
+  if (kind === 'picture') {
+    await frame(page, startFrame(id, 'square'))
+    const waiting = list.locator(`[data-testid="create-image-frame"][data-image-call-id="${id}"]`)
+    await expect(waiting).toBeVisible()
+    return async () => {
+      await frame(page, resultFrame(id, {
+        error: 'image_failed', kind: 'refused',
+        reason: 'OpenRouter declined this picture because of its content rules. Describe it differently and ask again.',
+        message: 'Do not try again unless the user asks.', tool: 'create_image',
+      }, 'error'))
+      await expect(waiting).toHaveCount(0)
+      await expect(list.locator(`[data-testid="create-image-line"][data-image-call-id="${id}"]`)).toBeVisible()
+    }
+  }
+  const output = Array.from({ length: 64 }, (_, i) => `Fixture entry ${i + 1}`).join('\n')
+  await frame(page, { ...startFrame(id), tool: 'bash', params: { command: 'List fixture entries' } })
+  await frame(page, { ...resultFrame(id, { text: output }, 'success'), tool: 'bash' })
+  const toggle = list.getByTestId('bash-output-toggle')
+  await toggle.click()
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+  await expect(list.getByText('Fixture entry 64', { exact: false })).toBeVisible()
+  return async () => {
+    // Use the real disclosure handler without scrolling its button back into view.
+    await toggle.evaluate(el => (el as HTMLButtonElement).click())
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    await expect(list.getByText('Fixture entry 64', { exact: false })).toHaveCount(0)
+  }
+}
+
+for (const kind of ['picture', 'ordinary answer'] as const) {
+  for (const action of ['Home at the top', 'partial wheel control'] as const) {
+    test(`browser13 P2 ${kind}: ${action} ${action === 'Home at the top' ? 'removes the gap before the first row' : 'moves the reading line only by the wheel distance'}`, async ({ browser }) => {
+      const { page, close, pageErrors } = await openFixture(browser, { width: 1280, height: 900 })
+      try {
+        const prompt = kind === 'picture' ? 'Make pictures for me' : 'List the entries for me'
+        const [user, assistant] = streamingTurn()
+        await seed(page, [{ ...user, content: prompt }, assistant], true)
+        const marker = 'Marked reading line below the shrinking tool box.'
+        const list = page.getByTestId('virtualized-message-list')
+        const first = list.locator('[data-index="0"]').filter({ has: page.getByText(prompt, { exact: true }) })
+        const firstRowInset = () => first.evaluate(row => {
+          const viewport = row.closest<HTMLElement>('[data-testid="virtualized-message-list"]')!
+          return row.getBoundingClientRect().top - viewport.getBoundingClientRect().top + viewport.scrollTop
+        })
+        const scrollTop = () => list.evaluate(el => el.scrollTop)
+        const inset = await firstRowInset()
+        const shrink = await openToolBox(page, list, kind)
+        await frame(page, tokenFrame('live-assistant', `${marker}\n\n${trailingText('room')}\n\n${trailingText('more')}`))
+        await waitForText(page, 'more28')
+        const placed = await scrollReaderToLine(page, marker)
+        expect(placed.scrollTop, 'SETUP: the reader is away from the latest end').toBeLessThan(placed.maxScroll - 1)
+        const latest = page.getByRole('button', { name: 'Return to latest', exact: true })
+        await expect(latest).toBeVisible()
+        const before = await readingPlace(page, marker)
+        expectReadingPlace(before, marker, 'before the upper tool box shrinks')
+
+        await shrink()
+        await settleFrames(page)
+        const held = await readingPlace(page, marker)
+        expectReadingPlace(held, marker, 'while the reading line needs temporary room')
+        expect(Math.abs(held.top - before.top), 'SETUP: shrinking the upper box held the marked line to within 1 px').toBeLessThanOrEqual(1)
+        expect(await scrollTop(), 'SETUP: the reader is already at the top before taking over').toBe(0)
+        const gap = (await firstRowInset()) - inset
+        expect(gap, 'SETUP: the held line created measurable room above the first row').toBeGreaterThan(2)
+
+        if (action === 'Home at the top') {
+          await list.press('Home')
+          await settleFrames(page)
+          expect(await scrollTop(), 'Home at the top does not move the scroll offset').toBe(0)
+          expect(Math.abs((await firstRowInset()) - inset), 'P2: Home at the top removes the entire temporary gap').toBeLessThanOrEqual(1)
+          expectReadingPlace(await readingPlace(page, prompt), prompt, 'at the start after Home')
+        } else {
+          const bounds = await list.boundingBox()
+          if (!bounds) throw new Error('SETUP: the conversation viewport has a real box')
+          const partial = Math.floor(gap / 2)
+          await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2)
+          await page.mouse.wheel(0, partial)
+          await expect.poll(scrollTop, { message: 'the partial wheel actually scrolled' }).toBeGreaterThan(0)
+          await settleFrames(page)
+          expect(Math.abs((await scrollTop()) - partial), 'partial wheel does not skip past the requested distance').toBeLessThanOrEqual(1)
+          const after = await readingPlace(page, marker)
+          expectReadingPlace(after, marker, 'after the partial wheel')
+          expect(Math.abs(held.top - after.top - partial), 'partial wheel moves the reading line only by the user scroll').toBeLessThanOrEqual(1)
+          expect(Math.abs((await firstRowInset()) - inset - gap), 'the partial scroll does not prematurely remove reading room').toBeLessThanOrEqual(1)
+        }
+        await expect(latest).toBeVisible()
+        expect(await page.evaluate(() => (window as unknown as { __historyRequests: () => number }).__historyRequests()), 'neither action leaves reading mode or fetches a different page').toBe(0)
+      } finally {
+        try {
+          expect(pageErrors, 'the page recorded no uncaught errors').toEqual([])
+        } finally {
+          await close()
+        }
+      }
+    })
+  }
+}
 
 test('T-40 negative control: direct sizing detects a wrong-height frame and the 1 px oracle detects movement without the live-text hold', async ({ browser }) => {
   const { page, close, pageErrors } = await openFixture(browser, { width: 1280, height: 900 })
