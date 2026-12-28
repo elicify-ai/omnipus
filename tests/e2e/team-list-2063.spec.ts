@@ -371,19 +371,46 @@ test.describe('#2063 US-5 — the List layout at real panel widths', () => {
   function expectedColumns(containerWidth: number): 1 | 2 | 3 {
     return containerWidth < 560 ? 1 : containerWidth < 900 ? 2 : 3;
   }
-  async function measureColumns(page: Page): Promise<{ containerW: number; distinctLefts: number }> {
-    return page.getByTestId('workspace-team-tab').evaluate((tab) => {
+  async function measureColumns(tab: Locator): Promise<{ containerW: number; distinctLefts: number }> {
+    return tab.evaluate((tab) => {
       // Round 11 (T1): the bare [data-testid^="team-card-"] prefix also
       // matched the cards' INNER ids (team-card-kind-, -model-, -workspaces-,
       // -actions-) and inflated the distinct-left count (saw 3 / saw 6 in
       // the developer's e2e logs). The card element is the direct child of
       // the list item (TeamListView.tsx: li > Card), the inner ids live
       // deeper, so selecting at the list-item level returns cards only.
-      const cards = Array.from(tab.querySelectorAll('li > [data-testid^="team-card-"]'));
-      const grid = cards[0]?.closest('ul') ?? tab;
-      const lefts = new Set(cards.map((c) => Math.round(c.getBoundingClientRect().left)));
-      return { containerW: (grid as HTMLElement).clientWidth, distinctLefts: lefts.size };
+      const cards = Array.from(tab.querySelectorAll(
+        '[data-testid="team-group-conversation"] li > [data-testid^="team-card-"]',
+      ));
+      const grid = cards[0]?.closest('ul');
+      const lefts = new Set<number>();
+      for (const card of cards) {
+        const { width, height, left } = card.getBoundingClientRect();
+        if (width > 0 && height > 0) lefts.add(Math.round(left));
+      }
+      return { containerW: grid?.clientWidth ?? 0, distinctLefts: lefts.size };
     });
+  }
+
+  function dockedTeamTab(page: Page): Locator {
+    return page.getByTestId('side-panel').getByTestId('workspace-team-tab');
+  }
+
+  async function expandGroupAndWaitForCards(tab: Locator, message: string) {
+    const conversation = tab.getByTestId('team-group-conversation');
+    const group = conversation.getByRole('button', { name: /^Agents you chat with/ });
+    const expanded = await group.getAttribute('aria-expanded');
+    if (expanded === null ? (await conversation.locator('li > [data-testid^="team-card-"]').count()) === 0 : expanded !== 'true') {
+      await group.click();
+    }
+
+    let settled = { containerW: 0, distinctLefts: 0 };
+    await expect.poll(async () => {
+      settled = await measureColumns(tab);
+      return settled.containerW > 0 && settled.distinctLefts > 0;
+    }, { timeout: 15000, message }).toBe(true);
+    // Use the exact sample that proved the list was laid out.
+    return settled;
   }
 
   // Round 12: the requested panel width does NOT translate 1:1 into the
@@ -401,43 +428,21 @@ test.describe('#2063 US-5 — the List layout at real panel widths', () => {
     await openTeamPanel(page, workspaceId);
     const trace: string[] = [];
     const measureAt = async (dock: number): Promise<number> => {
-      // A dock step = set the override (the last init script wins), reload
-      // so it applies, open the group, and wait for CARDS before reading
-      // anything. The poll clicks only when the group is really closed
-      // (round 15, R14-F2: the aria-expanded attribute when present,
-      // otherwise the card-presence rule) — never a double-toggle. The
-      // width read is guarded: the list cannot be wider than its own dock
-      // (the r12 gate's 591 px reading); a violating read is re-measured
-      // once before it is used.
+      // A dock step = set the override, reload, open the group and wait
+      // for real layout. As before, a width above its own dock is
+      // re-measured once before being used.
+      let width = 0;
       for (let attempt = 1; attempt <= 2; attempt += 1) {
         await dockPanelAt(page, dock);
         await page.reload();
-        const group = page.getByRole('button', { name: /^Agents you chat with/ });
-        await expect
-          .poll(
-            async () => {
-              // Round 15 (CHECK r14 Sonnet R14-F2): never toggle an open
-              // group closed. Click only when the group is really closed —
-              // the component's aria-expanded when it exposes one (the fix
-              // branch's ListGroup does), otherwise a tree without the
-              // attribute gets the card-presence rule: click only while no
-              // team-card- element exists.
-              const expanded = await group.getAttribute('aria-expanded');
-              const cards = await page.locator('li > [data-testid^="team-card-"]').count();
-              if (expanded === null ? cards === 0 : expanded !== 'true') await group.click();
-              return (await measureColumns(page)).distinctLefts;
-            },
-            {
-              timeout: 15000,
-              message: `PREREQUISITE (${rowName}): the group is expanded and its cards are laid out at dock ${dock} (url ${page.url()})`,
-            },
-          )
-          .toBeGreaterThan(0);
-        const width = (await measureColumns(page)).containerW;
+        ({ containerW: width } = await expandGroupAndWaitForCards(
+          dockedTeamTab(page),
+          `PREREQUISITE (${rowName}): the group is expanded and its cards are laid out at dock ${dock} (url ${page.url()})`,
+        ));
         if (width <= dock) return width;
         trace.push(`dock ${dock} attempt ${attempt}: list ${width} px is wider than its dock, re-measuring`);
       }
-      return (await measureColumns(page)).containerW;
+      return width;
     };
     let low = 320; // Dataset C row 1: the panel minimum
     let high = 1200;
@@ -486,14 +491,14 @@ test.describe('#2063 US-5 — the List layout at real panel widths', () => {
       const narrow = await openAtListWidth(page, wsId, 'row 2 @ 559', 559);
       expect(narrow, `PREREQUISITE: the measured list width is below 560 (saw ${narrow})`).toBeLessThan(560);
       expect(
-        (await measureColumns(page)).distinctLefts,
+        (await measureColumns(dockedTeamTab(page))).distinctLefts,
         `Dataset C row 2: a ${narrow} px container renders 1 column`,
       ).toBe(expectedColumns(narrow));
       const wide = await openAtListWidth(page, wsId, 'row 2 @ 560', 560);
       expect(wide, `PREREQUISITE: the measured list width is 560 or above (saw ${wide})`).toBeGreaterThanOrEqual(560);
       expect(wide, `PREREQUISITE: the measured list width is below 900 — inside the 2-column band (saw ${wide})`).toBeLessThan(900);
       expect(
-        (await measureColumns(page)).distinctLefts,
+        (await measureColumns(dockedTeamTab(page))).distinctLefts,
         `Dataset C row 2: a ${wide} px container renders 2 columns`,
       ).toBe(expectedColumns(wide));
     } finally {
@@ -517,47 +522,13 @@ test.describe('#2063 US-5 — the List layout at real panel widths', () => {
       suffix,
     );
     let wsId: string | undefined;
-    // Round 12 (lead 21:53Z): on the old build this test measured a list
-    // width of 0 three of three times while the list code is identical on
-    // both builds — a timing race right after the panel/group open, not a
-    // width defect. Round 14 (gate r12 snapshot): the r12 failure state had
-    // the group COLLAPSED — the click was lost at the full-screen face and
-    // the width-only poll passed on the empty container. Wait for CARDS:
-    // the poll clicks only when the group is really closed (round 15,
-    // R14-F2: the aria-expanded attribute when present, otherwise the
-    // card-presence rule) — never a double-toggle — and counts only
-    // laid-out cards.
-    // The measurement that passes the poll is RETURNED and used for the width
-    // and the column count alike (#1125: a second, later measurement saw 0
-    // cards twice in CI after the first one had passed).
-    let settled: { containerW: number; distinctLefts: number } = { containerW: 0, distinctLefts: 0 };
-    const expandGroupAndWaitForCards = async () => {
-      await expect
-        .poll(
-          async () => {
-            // Round 15 (CHECK r14 Sonnet R14-F2): never toggle an open group
-            // closed — the aria-expanded attribute when the component
-            // exposes it, otherwise the card-presence rule (click only
-            // while no team-card- element exists).
-            const group = page.getByRole('button', { name: /^Agents you chat with/ });
-            const expanded = await group.getAttribute('aria-expanded');
-            const cards = await page.locator('li > [data-testid^="team-card-"]').count();
-            if (expanded === null ? cards === 0 : expanded !== 'true') await group.click();
-            settled = await measureColumns(page);
-            return settled.distinctLefts;
-          },
-          { timeout: 15000, message: 'PREREQUISITE: the group is expanded and its cards are laid out' },
-        )
-        .toBeGreaterThan(0);
-      return settled;
-    };
+    const readyMessage = 'PREREQUISITE: the group is expanded and its cards are laid out';
     try {
       wsId = await seedWorkspace(`2063-cols-900-${suffix}`, agents.map((a) => a.id));
       await page.setViewportSize({ width: 1440, height: 900 });
       await dockPanelAt(page, 700);
       await openTeamPanel(page, wsId);
-      await page.getByRole('button', { name: /^Agents you chat with/ }).click();
-      const two = await expandGroupAndWaitForCards();
+      const two = await expandGroupAndWaitForCards(dockedTeamTab(page), readyMessage);
       expect(two.containerW, `PREREQUISITE: the measured list width is 560 or above (saw ${two.containerW})`).toBeGreaterThanOrEqual(560);
       expect(two.containerW, `PREREQUISITE: the measured list width is below 900 — inside the 2-column band (saw ${two.containerW})`).toBeLessThan(900);
       expect(
@@ -568,9 +539,11 @@ test.describe('#2063 US-5 — the List layout at real panel widths', () => {
       // container reaches the ≥ 900 band → 3 columns.
       await page.setViewportSize({ width: 1240, height: 900 });
       await page.goto(`/#/panel/team?workspace=${wsId}`);
-      await expect(page.getByTestId('workspace-team-tab')).toBeVisible();
-      await page.getByRole('button', { name: /^Agents you chat with/ }).click();
-      const three = await expandGroupAndWaitForCards();
+      // The docked tab can still be mounted when the hash has changed.
+      // Open and measure only the tab owned by the new route.
+      const fullscreenTab = page.getByTestId('fullscreen-panel').getByTestId('workspace-team-tab');
+      await expect(fullscreenTab).toBeVisible();
+      const three = await expandGroupAndWaitForCards(fullscreenTab, readyMessage);
       expect(three.containerW, `PREREQUISITE: the measured list width is 900 or above (saw ${three.containerW})`).toBeGreaterThanOrEqual(900);
       expect(
         three.distinctLefts,
@@ -2099,24 +2072,29 @@ test.describe('#2063 US-7 AS-7 — faded node returns to faded after the Delegat
         ).toBeGreaterThanOrEqual(2);
         const lastId = ids[ids.length - 1]!;
         expect(lastId, `PREREQUISITE (${mode}): every menu item carries its test id`).not.toBeNull();
-        // Round 14 (harness ta-r14): a fixed-count ArrowDown loop failed on
-        // the r14 tree — one press swallowed by a re-render left the LAST
-        // item unfocused while the first-item focus held. Press-and-verify
-        // instead: read the actually focused item's test id after each
-        // ArrowDown and stop on the target (budget N + 2 presses), so a
-        // swallowed press is retried inside the loop while a dead keyboard
-        // still fails the assert below with the measured active item named.
+        // A keypress may return before the menu has moved focus. Send the
+        // next key only after observing that move, within the original
+        // final-focus time budget and with the same cap on presses.
         const focusedId = async (): Promise<string | null> =>
           page.evaluate(() => document.activeElement?.getAttribute('data-testid') ?? null);
         let current = await focusedId();
+        const focusDeadline = performance.now() + 15_000;
+        const remainingFocusTime = () => Math.max(1, Math.floor(focusDeadline - performance.now()));
         for (let step = 0; step < ids.length + 2 && current !== lastId; step += 1) {
+          const previous = current;
           await page.keyboard.press('ArrowDown');
-          current = await focusedId();
+          await expect.poll(async () => {
+            current = await focusedId();
+            return current !== null && current !== previous && ids.includes(current);
+          }, {
+            timeout: remainingFocusTime(),
+            message: `US-7 AS-6 (${mode}): ArrowDown moved focus from ${previous ?? 'nothing'} to another menu item`,
+          }).toBe(true);
         }
         await expect(
           page.getByTestId(lastId),
           `US-7 AS-6 (${mode}): the arrow keys moved the highlight to the last item (active after the loop: ${current ?? 'nothing'})`,
-        ).toBeFocused();
+        ).toBeFocused({ timeout: remainingFocusTime() });
         await expect(menuItems.first(), `US-7 AS-6 (${mode}): the highlighted item changed with the arrow keys before Enter`).not.toBeFocused();
         await page.keyboard.press('Enter');
         // The chosen target, measured from the focused item's test id
