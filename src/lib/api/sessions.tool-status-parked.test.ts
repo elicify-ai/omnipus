@@ -1,11 +1,11 @@
-// #1229 (REST carrier half): a stored tool call with wire status "parked" —
-// what an AskUserQuestion park persists (contracts ToolCall.yaml enum member) —
-// must map to the SAME SPA state as "pending": "running", the waiting spinner.
-// It must never present as error/failed. Oracle: the #1229 target behaviour
-// (a parked card is waiting, not failed) and ToolCall.yaml, which admits
-// "parked" as a stored status the history carrier legitimately carries; the
-// #1229 contract fix itself is the replay carrier's "withhold the result
-// frame" ruling, which leaves this mapper as the REST-side presenter.
+// A stored tool call with wire status "parked" — what an AskUserQuestion park
+// persists (contracts ToolCall.yaml enum member) — has finished the tool's own
+// work (asking), so it maps to "success", the same finished chip as live;
+// whether the person answered is shown by the card beside it. "pending" stays
+// "running", the waiting spinner. Neither presents as error/failed. Oracle:
+// ToolCall.yaml admits "parked" as a stored status the history carrier
+// legitimately carries, and the replay carrier presents the same parked call
+// as success.
 // REAL request/validation/adapters; only global fetch/cookie are controlled.
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { entry, expectValidPage, page, pos, STAMP } from '../../../tests/chat-history-paging/fixtures'
@@ -20,10 +20,11 @@ afterEach(() => {
   vi.unstubAllGlobals(); sessionStorage.clear(); Reflect.deleteProperty(document, 'cookie'); vi.resetModules()
 })
 
-// parked must land in exactly the state pending lands in ("running" — a call
-// with no outcome yet), and the call row must be retained with its parameters.
+// A parked call arrived as success (the tool's work is done); pending has no
+// outcome yet and stays running. The call row must be retained with its
+// parameters.
 it.each([
-  { saved: 'parked', displayed: 'running' },
+  { saved: 'parked', displayed: 'success' },
   { saved: 'pending', displayed: 'running' },
 ] as const)('GET /sessions/{id}/messages maps $saved to $displayed without dropping the call', async ({ saved, displayed }) => {
   const fixture = page([entry(1, {
@@ -35,7 +36,7 @@ it.each([
   const { fetchSessionMessages } = await import('./sessions')
   const result = await fetchSessionMessages(SID)
   expect(result.entries.map(row => row.id), 'the validated page retains exactly the saved tool row').toEqual(['call_parked'])
-  expect(result.entries.flatMap(row => row.tool_calls ?? []), 'parked must present as the same waiting state as pending — never error').toEqual([
+  expect(result.entries.flatMap(row => row.tool_calls ?? []), 'a parked call is finished (success) and pending stays running — never error').toEqual([
     { id: 'call_parked', tool: 'AskUserQuestion', status: displayed, params: { questions: [] }, result: undefined, duration_ms: undefined, error: undefined,
       // Released saved-call provenance (R4): every call saved on this history
       // record carries the record's OWN write time — here the fixture entry's
