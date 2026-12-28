@@ -1,8 +1,9 @@
 import type { HistoryActionKind } from './types'
 import type { SessionHistoryPage, SessionHistoryEntry } from '@/lib/api/history-types'
-import type { ChatMessage, SessionChatState } from './types'
+import type { ChatMessage, MediaAttachment, SessionChatState } from './types'
 import { historyMetadata, historyRowsPatch, mergeHistoryEntry, retainedPending } from './history-state'
 import { isClearContextMarker } from '@/lib/clearMarker'
+import { mediaRefURL } from '@/lib/library-attachment'
 import { mergeRecordedSessionTokens } from './session-usage'
 import { applySpanFrame } from './slices/span-frames'
 import { emptySessionState } from './session'
@@ -425,14 +426,31 @@ export function bindHistoryEntries(bucket: SessionChatState, entries: readonly S
 /**
  * The saved copy of a message this tab sent has a new id, and an answer without
  * its files is not a removal (see mergeHistoryEntry). It takes them from the
- * tab's own row of the same client message, which it replaces.
+ * tab's own row of the same client message, which it replaces. A saved list
+ * stays the list that counts, but a media reference in it has no file name.
  */
 function withSentFiles(entry: SessionHistoryEntry, bucket: SessionChatState): ChatMessage {
   const saved: ChatMessage = entry
-  if (saved.role !== 'user' || !saved.clientMessageId || saved.attachments?.length || saved.media?.length) return saved
+  if (saved.role !== 'user' || !saved.clientMessageId || saved.media?.length) return saved
   const sent = Object.values(bucket.messagesById).find(row => row.role === 'user' && (row.clientMessageId ?? row.id) === saved.clientMessageId)
   if (sent?.role !== 'user' || !(sent.attachments?.length || sent.media?.length)) return saved
+  if (saved.attachments?.length) return { ...saved, media: namedMedia(saved.attachments, sent.media ?? []) }
   return { ...saved, attachments: sent.attachments, media: sent.media }
+}
+
+/**
+ * The sent items for a saved list, in the saved order, so the names survive.
+ * Undefined when a file of the list was not sent from here (the row then draws
+ * the saved list), or when every path in it already ends in the file's name.
+ */
+function namedMedia(saved: NonNullable<ChatMessage['attachments']>, sent: readonly MediaAttachment[]): MediaAttachment[] | undefined {
+  if (!saved.some(file => file.path.startsWith('media://'))) return undefined
+  const left = [...sent]
+  const named = saved.flatMap(({ path }) => {
+    const at = left.findIndex(item => path.startsWith('media://') ? item.url === mediaRefURL(path) : item.filename === path.slice(path.lastIndexOf('/') + 1))
+    return at < 0 ? [] : left.splice(at, 1)
+  })
+  return named.length === saved.length ? named : undefined
 }
 
 type SavedToolCall = NonNullable<ChatMessage['tool_calls']>[number] // not-wire-format: alias of the SPA tool-call shape
