@@ -37,11 +37,11 @@ func devServerOnlyEnded(target int) bool {
 			return false
 		}
 		// "pid (name) state parent group ...", and the name can contain anything.
-		close := bytes.LastIndexByte(data, ')')
-		if close < 0 {
+		end := bytes.LastIndexByte(data, ')')
+		if end < 0 {
 			return false
 		}
-		fields := strings.Fields(string(data[close+1:]))
+		fields := strings.Fields(string(data[end+1:]))
 		if len(fields) < 3 {
 			return false
 		}
