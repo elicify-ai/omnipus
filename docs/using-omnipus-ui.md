@@ -125,7 +125,9 @@ When you ask an agent to make a picture, the chat shows **Making the picture…*
 
 For a picture in the Library, **Change this picture** adds that picture to the message box without replacing your draft. Select the action below a large picture or in the viewer for the picture you want. Describe the change and send the message. The original picture stays as it was.
 
-If the image provider's connection drops, **Try again** sends one new message asking for that picture. Nothing is retried automatically. If you stop the request, an unfinished picture disappears from the chat. A picture that was already shown stays, and a finished, saved picture may still be in the **images** folder. If the picture was saved but could not be shown, the chat gives its saved path. Picture failures show a short explanation, not the provider's raw error or the tool's technical output, even at **Debug**.
+If the image provider's connection drops, **Try again** sends one new message asking for that picture. Nothing is retried automatically. If approval is denied, expires, or is cancelled, the request is not sent to the image provider. The chat shows why it did not run, without a **Try again** button.
+
+If you stop a picture while it is being made, the chat may warn that it can still be charged. A picture that was already shown stays, and a finished, saved picture may still be in the **images** folder. If the picture was saved but could not be shown, the chat gives its saved path. Picture failures show a short explanation, not the provider's raw error or the tool's technical output, even at **Debug**.
 
 In group chats, pictures the agent makes appear like other files, without a waiting frame or a **Change this picture** action.
 
