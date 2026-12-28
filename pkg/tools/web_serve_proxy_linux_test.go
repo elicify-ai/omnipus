@@ -3,6 +3,7 @@
 package tools
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -73,7 +74,7 @@ func init() {
 }
 
 func runPreviewNetworkProgram(args []string) error {
-	listener, err := net.Listen("tcp4", net.JoinHostPort(previewNetworkListed, os.Getenv("PORT")))
+	listener, err := previewNetworkListenTCP(net.JoinHostPort(previewNetworkListed, os.Getenv("PORT")))
 	if err != nil {
 		return err
 	}
@@ -126,8 +127,15 @@ func previewNetworkConnect(addr string) string {
 	return previewNetworkOutcome(conn.Close())
 }
 
+func previewNetworkListenTCP(addr string) (net.Listener, error) {
+	// Plain TCP on every machine, like the connections of this fixture.
+	var cfg net.ListenConfig
+	cfg.SetMultipathTCP(false)
+	return cfg.Listen(context.Background(), "tcp4", addr)
+}
+
 func previewNetworkBind(addr string) string {
-	listener, err := net.Listen("tcp4", addr)
+	listener, err := previewNetworkListenTCP(addr)
 	if err != nil {
 		return previewNetworkOutcome(err)
 	}
