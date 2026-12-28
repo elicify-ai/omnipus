@@ -52,13 +52,13 @@ type turnAttendance struct {
 	Cause string
 	// RunSessionID is the chat of the task run at the root of the chain, set
 	// when the run and its task (and plan) can be read. Its approvals, and
-	// those of its helpers, wait there for a person, whoever started the run.
+	// those of its helpers, wait for a person, whoever started the run.
 	RunSessionID string
 	// ApprovalSessionID is set only for an ATTENDED task root (#2181 B4): the
 	// chat of the person who is there — the run's own session when a person
 	// started the root (case (a)), or the person chat the task or plan was
 	// created from when an agent started it (case (b)). Empty for every other
-	// class. It says who is there, not where a card is shown.
+	// class. Approval cards of the run are shown there (AskApprovalSessionFor).
 	ApprovalSessionID string
 	// RootSessionID names the attended ordinary root (a chat a person
 	// reads) the walk ended at (#2181 B4, FR-020 carry-forward). Empty for
@@ -199,7 +199,7 @@ func (al *AgentLoop) classifySessionChain(sessionID string, declared session.Ori
 //     restart.
 //   - AutoDenyAsk: an approval is refused at once. That holds for every turn
 //     where nobody is there, except in the run of a task and its helpers:
-//     there it waits in the chat of the run. A finished run that is woken by
+//     there it waits for a person. A finished run that is woken by
 //     the system, or by a helper whose own record refuses, has nothing left to
 //     wait for and refuses, and so does a run that cannot be read.
 //
@@ -300,7 +300,8 @@ func (al *AgentLoop) planOwningSession(sessionID string) (*plan.Plan, bool) {
 //	T4 run kind manual, agent initiator, no person chat       → (c) nobody is there
 //	P* a plan member: the plan's InitiatedBy decides (planMemberAttendance)
 //
-// In all of them the run's approvals wait in its own chat (RunSessionID).
+// In all of them the run's approvals wait for a person (RunSessionID). In (a)
+// and (b) the card is shown in the chat named here, in (c) in the run's chat.
 // Every fact that cannot be read refuses (#1263 R1: fail toward the visible
 // refusal), and so does a session of a task that has no run record.
 // runSessionID is the task run's own session; rec its lifecycle record (origin
@@ -512,6 +513,25 @@ func (al *AgentLoop) isPersonChatSession(sessionID string) bool {
 	}
 	kind := rec.Origin.Kind
 	return kind != session.OriginKindDelegate && !unattendedOrigin(kind)
+}
+
+// AskApprovalSessionFor names the chat in which an approval card of sessionID
+// is shown when sessionID is a task run or one of its helpers: the person's
+// chat an agent started the task or plan from, or the run's own chat when a
+// person started it. It is worked out from what is stored on every call, so a
+// person's chat that has been deleted is no longer named. "" means that no
+// person's chat belongs to the run, or that sessionID is in no task run: the
+// caller then keeps the chat it would use anyway. Only the place of the card
+// follows this; the approval itself stays with the session that asks.
+func (al *AgentLoop) AskApprovalSessionFor(sessionID string) string {
+	if al == nil {
+		return ""
+	}
+	att := al.classifySessionChain(sessionID, "")
+	if att.Unattended {
+		return ""
+	}
+	return att.ApprovalSessionID
 }
 
 // chatOriginCarry is the person chat a helper's new task or plan records

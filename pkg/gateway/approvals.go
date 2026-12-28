@@ -116,8 +116,8 @@ type approvalEntry struct {
 	// session_id from this field, so the wire `session_id` is the acting
 	// (child) session id, never the chat's. The chat the inline approval
 	// renders in is carried separately by the optional `root_session_id`
-	// (server-derived root of the ParentSessionID chain, omitted when equal
-	// to session_id; ws_tool_approval.go::approvalSessionContext).
+	// (server-derived, omitted when equal to session_id;
+	// ws_tool_approval.go::approvalCardContext).
 	//
 	// What is load-bearing: this field is read in-process (never round-tripped through
 	// the wire frame) by cancelAllPendingForSessions and by the approve/deny
