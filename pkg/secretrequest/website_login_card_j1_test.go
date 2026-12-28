@@ -74,6 +74,7 @@ func j2CardNewEnv(t *testing.T) j2CardEnv {
 	t.Setenv("OMNIPUS_HOME", cardEnv.env.home)
 	sessions, err := session.NewUnifiedStore(filepath.Join(cardEnv.env.home, "sessions"))
 	require.NoError(t, err, "fixture: the session store exists")
+	t.Cleanup(func() { require.NoError(t, sessions.Close()) })
 	cardEnv.sessions = sessions
 	cardEnv.registry = NewRegistry(Options{
 		Sessions:            sessions,
@@ -179,6 +180,7 @@ func TestWebsiteLogin_Card_RequestSecretWithWebsiteAndLoginLabel(t *testing.T) {
 	otherStore := j1ListingStore(t)
 	otherSessions, sessErr := session.NewUnifiedStore(filepath.Join(otherHome.home, "sessions"))
 	require.NoError(t, sessErr)
+	t.Cleanup(func() { require.NoError(t, otherSessions.Close()) })
 	// The second agent asks on a real session of its own in its own home.
 	otherMeta, otherSessErr := otherSessions.NewSession(session.SessionTypeChat, "webchat", "other-agent")
 	require.NoError(t, otherSessErr, "fixture: the second agent's card session exists")
