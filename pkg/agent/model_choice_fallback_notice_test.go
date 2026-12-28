@@ -88,7 +88,7 @@ func TestAmbiguousSavedModelWarnsOnEveryAnswerIncludingAfterReopening(t *testing
 	type displayed struct{ code, content, model string }
 	warning := displayed{code: noticeCode, content: notice}
 	answer := displayed{content: choiceAnswer, model: choiceDefault}
-	var want []displayed
+	want := make([]displayed, 0, 6) // three answers, each with its notice
 	wantRequests := make(map[string][]choiceRequest)
 	readChat := func(stage string) {
 		t.Helper()
