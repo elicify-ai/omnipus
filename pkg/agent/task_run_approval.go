@@ -25,50 +25,58 @@ import (
 // task id too, do not. The walk is that of classifySessionChain and has the
 // same bound on its length; an error names why the chain could not be read.
 func (al *AgentLoop) taskRunOfSession(sessionID string) (string, error) {
+	taskID, _, err := al.taskRunChatOfSession(sessionID)
+	return taskID, err
+}
+
+// taskRunChatOfSession is taskRunOfSession that also returns the run's own
+// chat: sessionID itself, or the chat at the end of a helper's chain of
+// parents. Both are "" when the chat belongs to no task run.
+func (al *AgentLoop) taskRunChatOfSession(sessionID string) (taskID, runChat string, err error) {
 	sessions, lifecycle := al.GetSessionStore(), al.GetSessionLifecycleStore()
 	if sessionID == "" || sessions == nil || lifecycle == nil {
-		return "", nil
+		return "", "", nil
 	}
 	seen := make(map[string]struct{}, 4)
 	sid := sessionID
 	for hop := 0; hop < attendanceMaxHops; hop++ {
 		if _, dup := seen[sid]; dup {
-			return "", fmt.Errorf("chat %s: the chain of parents has a cycle", sid)
+			return "", "", fmt.Errorf("chat %s: the chain of parents has a cycle", sid)
 		}
 		seen[sid] = struct{}{}
 		meta, err := sessions.GetMeta(sid)
 		if err != nil {
 			if hop == 0 && errors.Is(err, os.ErrNotExist) {
-				return "", nil // a chat that is not stored has no chain
+				return "", "", nil // a chat that is not stored has no chain
 			}
-			return "", fmt.Errorf("chat %s: read its data: %w", sid, err)
+			return "", "", fmt.Errorf("chat %s: read its data: %w", sid, err)
 		}
 		rec, err := lifecycle.Load(sid)
 		if err != nil {
 			if errors.Is(err, session.ErrLifecycleNotFound) {
-				return "", nil // no record: neither a task run nor a helper
+				return "", "", nil // no record: neither a task run nor a helper
 			}
-			return "", fmt.Errorf("chat %s: read its lifecycle record: %w", sid, err)
+			return "", "", fmt.Errorf("chat %s: read its lifecycle record: %w", sid, err)
 		}
 		if rec.Origin == nil {
-			return "", nil
+			return "", "", nil
 		}
 		switch rec.Origin.Kind {
 		case session.OriginKindTask:
 			if meta.TaskID != "" {
-				return meta.TaskID, nil
+				return meta.TaskID, sid, nil
 			}
-			return rec.Origin.TaskID, nil
+			return rec.Origin.TaskID, sid, nil
 		case session.OriginKindDelegate:
 			if meta.ParentSessionID == "" {
-				return "", fmt.Errorf("chat %s: a helper without a parent chat", sid)
+				return "", "", fmt.Errorf("chat %s: a helper without a parent chat", sid)
 			}
 			sid = meta.ParentSessionID
 		default:
-			return "", nil
+			return "", "", nil
 		}
 	}
-	return "", fmt.Errorf("chat %s: the chain of parents is longer than %d", sessionID, attendanceMaxHops)
+	return "", "", fmt.Errorf("chat %s: the chain of parents is longer than %d", sessionID, attendanceMaxHops)
 }
 
 // taskAsksBeforeApproval reads the stored "Ask me before steps that need

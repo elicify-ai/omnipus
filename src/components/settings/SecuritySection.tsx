@@ -183,8 +183,7 @@ export function AutoApproveControl({ draft }: { draft: AutoApproveDraft }) {
       >
         <span>Shell commands ask before they throw away git work.</span>{' '}
         <span className={noSandboxCaution ? 'text-[var(--color-warning)]' : 'text-[var(--color-muted)]'}>
-          Deleting files outside the workspace and its connected folders is refused; without operating system
-          protection it asks first.
+          Deleting files outside the workspace and its connected folders is refused or asks first.
         </span>{' '}
         <span>
           Actions of connected services ask if the service marks them as destructive. Without a mark they run.
