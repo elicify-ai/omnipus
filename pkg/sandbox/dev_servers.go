@@ -30,9 +30,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
-	"os"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/elicify-ai/omnipus/pkg/gateway/middleware"
@@ -485,9 +483,17 @@ func (r *DevServerRegistry) Close() {
 		// to the same PID (which may have been recycled by the OS).
 		<-r.stopped
 
+		// Side by side: each stop may wait for its server to end, and shutdown
+		// must not add those waits up.
+		var stops sync.WaitGroup
 		for _, tok := range tokens {
-			r.Unregister(tok)
+			stops.Add(1)
+			go func(tok string) {
+				defer stops.Done()
+				r.Unregister(tok)
+			}(tok)
 		}
+		stops.Wait()
 	})
 }
 
@@ -553,38 +559,12 @@ func (r *DevServerRegistry) earliestExpiryLocked() time.Time {
 	return earliest
 }
 
-// signalProcess sends SIGTERM to the registered PID. Best-effort: errors
-// (process already exited, PID recycled, permission denied) are logged
-// but not surfaced. Linux-only — Tier 3 is gated to Linux at the tool
-// level so this code only runs on Linux in practice. The build is still
-// cross-platform via the syscall.SIGTERM constant being defined on all
-// targets we support.
+// signalProcess stops the registered dev server and everything it started
+// (stopDevServerProcess, one file per platform). Best-effort: a server that
+// has already ended, or a signal that is refused, is logged and not surfaced.
+// Tier 3 is gated to Linux at the tool level, so in practice this runs there.
 func (r *DevServerRegistry) signalProcess(reg *DevServerRegistration) {
-	if reg.PID <= 0 {
-		return
-	}
-	proc, err := os.FindProcess(reg.PID)
-	if err != nil {
-		slog.Debug("dev_servers: FindProcess failed (may have exited)",
-			"pid", reg.PID, "error", err)
-		return
-	}
-	if err := proc.Signal(syscall.SIGTERM); err != nil {
-		// On unix, ESRCH / os.ErrProcessDone means the process is already
-		// gone — that's fine and stays at Debug. Other errors (EPERM,
-		// surprise EINVAL) are worth logging at Warn so operators can
-		// investigate; the file-level comment already promises Warn here.
-		// HIGH-4 (silent-failure-hunter): a chronic SIGTERM-permission
-		// failure means dev servers leak past their expiry, which is a
-		// resource issue operators must see.
-		if errors.Is(err, os.ErrProcessDone) {
-			slog.Debug("dev_servers: SIGTERM target already exited",
-				"pid", reg.PID, "error", err)
-		} else {
-			slog.Warn("dev_servers: SIGTERM failed",
-				"pid", reg.PID, "error", err)
-		}
-	}
+	stopDevServerProcess(reg.PID)
 }
 
 // generateDevServerToken creates a fresh 32-byte cryptographically-random
