@@ -35,6 +35,8 @@ An operator can also switch the whole browser off in the server settings (`tools
 4. Read the status chip in the toolbar: “<Agent> is browsing…” while the agent drives, “Click to drive” when idle, “Also viewing” when someone else is driving.
 5. Select **Expand Browser panel** in the panel heading. In a normal browser tab, it opens the full-screen Browser in a new tab or switches to a recognised existing tab for that Browser session and agent. In an installed app or standalone Chrome window, it opens full screen in that same window; **Back to chat** returns there with Browser re-docked. Use the heading's **Close** control to dismiss the docked panel; closing it does not stop the agent's run. The full-screen view has **Back to chat**; [panels beside chat](using-omnipus-ui.md#panels-beside-chat) explains how it returns.
 
+While the live browser is open beside the chat, an agent's request to show a file leaves it open and puts a notice in the chat where you can choose [**Open**](library.md#when-an-agent-opens-the-library-for-you).
+
 ## How to take over from the agent
 
 1. Click anywhere in the picture, or click the **Take over** button while the agent is working.
@@ -146,7 +148,7 @@ The panel has two rows of controls above the live picture.
 | Mute | Turn page sound on or off; it starts muted |
 | Expand Browser panel | Show the full-screen Browser for the current session and agent: a new or recognised tab in a normal browser, or the same window in an installed app |
 | Take over | Shown while the agent works; click to hold the browser |
-| Retry | Shown with “The live view isn’t connected.” and errors that can be retried; restarts both the picture and the input connection |
+| Retry | Shown with “The live view isn’t connected.” and errors that can be retried; restarts both the picture and the input connection. Use Tab to reach it, then Enter or Space to retry |
 
 To annotate, click the button, mark a region, write your comment, and click **Send**. The crop and comment enter the chat. Annotation works only in the docked panel.
 

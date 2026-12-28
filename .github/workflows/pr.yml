@@ -1040,6 +1040,24 @@ jobs:
             }
           '
 
+      - name: Run live view Retry button test in Playwright
+        # #2334: real mouse and key presses on Retry in the live browser view.
+        # The spec builds and serves its own harness page and has its own
+        # config; it is not collected by the shared playwright.config.ts.
+        # Chromium is already installed by the step above.
+        if: matrix.group == 'lib-store'
+        env:
+          PLAYWRIGHT_JSON_OUTPUT_NAME: ${{ github.workspace }}/retry-press-results.json
+        run: |
+          npx playwright test --config=tests/browser-acceptance/retry-press.config.ts --reporter=list,json
+          node --input-type=module -e '
+            import { readFileSync } from "node:fs";
+            const { stats } = JSON.parse(readFileSync("retry-press-results.json", "utf8"));
+            if (stats.expected !== 3 || stats.unexpected !== 0 || stats.skipped !== 0 || stats.flaky !== 0) {
+              throw new Error("Expected three passing Retry button tests: " + JSON.stringify(stats));
+            }
+          '
+
       - name: Upload local input fixture failure evidence
         if: failure() && matrix.group == 'lib-store'
         uses: actions/upload-artifact@v7
@@ -1048,6 +1066,7 @@ jobs:
           path: |
             input-fixture-results.json
             agent-profile-sheet-results.json
+            retry-press-results.json
             test-results/
           retention-days: 7
 

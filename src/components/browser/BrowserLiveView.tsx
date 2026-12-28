@@ -74,6 +74,13 @@ import type {
 const BROWSER_DISABLED_NOTICE =
   'The browser is switched off in the settings (tools.browser.enabled) — an operator can turn it back on.'
 
+// The release refusal has no typed reason on the wire and says nothing about the picture.
+const OTHER_VIEWER_RELEASE_REFUSAL = 'another viewer is driving — only they can release control'
+
+function isFrameButton(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest('button') !== null
+}
+
 export interface BrowserLiveViewProps {
   sessionId: string
   agentId: string
@@ -678,16 +685,19 @@ export function BrowserLiveView({
   const pictureOk = pictureWorks && pictureCurrent && !trackMuted
   const liveOk = connected && pictureOk && inputState === 'ready'
   useEffect(() => {
-    // Any missing picture after one was shown is a first sign (page change,
-    // refused new picture, stopped feed, muted track, dropped connection).
-    if (pictureShown && !pictureOk) {
+    if (pictureOk) {
+      // A frame can arrive in the same update that marks the picture missing.
+      if (pictureMissingSince !== null) {
+        setPictureMissingSince(null)
+        setPictureDimmed(false)
+      }
+    } else if (pictureShown) {
+      // Any missing picture after one was shown is a first sign (page change,
+      // refused new picture, stopped feed, muted track, dropped connection).
       markDropped()
       markPictureMissing()
-    } else if (pictureOk) {
-      setPictureMissingSince(null)
-      setPictureDimmed(false)
     }
-  }, [pictureShown, pictureOk, markDropped, markPictureMissing])
+  }, [pictureShown, pictureOk, pictureMissingSince, markDropped, markPictureMissing])
   useEffect(() => {
     // Failed input always starts the 15 s clock, like a missing picture above.
     // The input callback marks it too, but the clearing effect below can still
@@ -735,16 +745,21 @@ export function BrowserLiveView({
   useEffect(() => {
     if (frameProofUnavailable) console.warn('[browser-live] this browser cannot confirm displayed video frames')
   }, [frameProofUnavailable])
-  const liveNotice = displayError ? null : pickBrowserLiveNotice({
+  const candidateNotice = pickBrowserLiveNotice({
     reloadNeeded,
     notConnected,
     inputsDropped: inputsDroppedAt !== null,
     pictureShown,
     connected: liveOk,
   })
+  // Keep the control refusal in its status strip; it must not take Retry away.
+  const showConnectionFirst = displayError === OTHER_VIEWER_RELEASE_REFUSAL && candidateNotice === 'not-connected'
+  const liveNotice = displayError && !showConnectionFirst ? null : candidateNotice
   const liveNoticeText = liveNotice ? BROWSER_LIVE_NOTICE_TEXT[liveNotice] : null
   // One message with Retry: a kept error, "not connected" or "reload".
-  const blockingMessage = displayError ?? (liveNotice === 'not-connected' || liveNotice === 'reload' ? liveNoticeText : null)
+  const blockingMessage = liveNotice === 'not-connected' || liveNotice === 'reload' ? liveNoticeText : displayError
+  const showWaitingOverlay = attached && ((!videoReady && !pictureShown) || liveNotice === 'not-connected' || liveNotice === 'reload')
+  const overlayRetryVisible = showWaitingOverlay && !!blockingMessage && liveNotice !== 'reload'
 
   const agentWorking = useChatStore((s) => s.sessionsById[sessionId]?.isStreaming ?? false)
 
@@ -2189,6 +2204,7 @@ export function BrowserLiveView({
   }, [canIssueCommands, releasePressedInputs, takeWheelIfNeeded])
 
   const handlePointerMove = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    if (isFrameButton(e.target)) return
     if (annotateMode) {
       if (!annotateDraggingRef.current || !containerRef.current) return
       const rect = containerRef.current.getBoundingClientRect()
@@ -2252,6 +2268,8 @@ export function BrowserLiveView({
   }, [annotateMode, textInputRef, textComposition])
 
   const handlePointerDown = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    // Capturing the pointer here would redirect the Retry click to the frame.
+    if (isFrameButton(e.target)) return
     if (annotateMode) {
       // pendingAnnotationRef (not state) — a selection popover already open
       // must be Cancelled or Sent before starting a new drag; reading the
@@ -2447,14 +2465,20 @@ export function BrowserLiveView({
     // releases the wheel and returns focus to the address bar — a real,
     // advertised exit that satisfies 2.1.2 on its own, independent of
     // whatever container happens to host this component.
-    // Composition first: an IME's keys are its own, Escape included (it cancels
-    // the composition, it does not hand back the wheel). Hoisted from both branches.
-    if (textComposition.nativeKey(e)) return
+    // Tab can leave the remote input sink while the picture has a local Retry.
+    if (overlayRetryVisible && e.key === 'Tab' && !e.ctrlKey && !e.altKey && !e.metaKey) {
+      releasePressedInputs()
+      return
+    }
+    const fromButton = isFrameButton(e.target)
+    // The picture's input method owns Escape only during text composition.
+    if (!fromButton && textComposition.nativeKey(e)) return
     if (e.key === 'Escape') {
       e.preventDefault()
       releaseWheel()
       return
     }
+    if (fromButton) return // Leave native button activation to the browser.
     if (!canDispatchInput()) { e.preventDefault(); return }
     e.preventDefault()
     const modifiers = computeModifiers(e)
@@ -2462,7 +2486,7 @@ export function BrowserLiveView({
     // browser-composed character on keydown for text fields and layout keys.
     dispatchInput({ kind: 'key_down', key: e.key, code: e.code, key_code: e.keyCode, modifiers,
       ...(isPrintableKey(e, navigator.platform) ? { text: e.key } : {}) })
-  }, [canDispatchInput, releaseWheel, dispatchInput, textComposition.nativeKey])
+  }, [canDispatchInput, releaseWheel, dispatchInput, textComposition.nativeKey, overlayRetryVisible, releasePressedInputs])
 
   const handleKeyUp = useCallback((e: React.KeyboardEvent<HTMLDivElement>) => {
     if (!canDispatchInput()) return
@@ -2471,8 +2495,8 @@ export function BrowserLiveView({
     // forward for its key_up half (and driveMode may still read stale
     // 'you-driving' for the brief async gap before the release ack lands).
     if (e.key === 'Escape') return
-    e.preventDefault()
-    // Only release a physical key whose press was admitted by this viewer.
+    // Space activates a focused button on keyup; still release any held remote key.
+    if (!isFrameButton(e.target)) e.preventDefault()
     if (pressedInputsRef.current.has(`key:${e.code || e.key}`)) {
       dispatchInput({ kind: 'key_up', key: e.key, code: e.code, key_code: e.keyCode, modifiers: computeModifiers(e) })
     }
@@ -2618,7 +2642,7 @@ export function BrowserLiveView({
         {attached && (
           <div
             ref={containerRef}
-            tabIndex={0}
+            tabIndex={overlayRetryVisible ? -1 : 0}
             role="application"
             aria-label="Live browser view"
             data-testid="browser-live-frame"
@@ -2711,8 +2735,8 @@ export function BrowserLiveView({
                 same honest, actionable error + Retry the top-level empty
                 state uses once FIRST_FRAME_TIMEOUT_MS elapses with nothing
                 decoded. */}
-            {((!videoReady && !pictureShown) || liveNotice === 'not-connected' || liveNotice === 'reload') && (
-              <BrowserLiveWaitingOverlay message={blockingMessage} onRetry={liveNotice === 'reload' ? undefined : retryLive} />
+            {showWaitingOverlay && (
+              <BrowserLiveWaitingOverlay message={blockingMessage} onRetry={overlayRetryVisible ? retryLive : undefined} />
             )}
             {/* Synthetic cursor removed — the native cursor is used directly
                 when driving (more accurate, no double-cursor). The agent's
@@ -2784,9 +2808,10 @@ export function BrowserLiveView({
           browser-off notice arriving after a picture was shown. Before the
           first picture, the empty state and the opening overlay above show
           them, with Retry. Picture and input recovery have no strip: the
-          picture dims, and "not connected" shows in the overlay. */}
+          picture dims, and "not connected" shows in the overlay. The control
+          refusal keeps its own strip whenever the connection notice takes its place. */}
       {attached && liveNotice === 'inputs-dropped' && <BrowserLiveInputsDroppedNotice />}
-      {attached && pictureShown && displayError && (
+      {(showConnectionFirst || (attached && pictureShown)) && displayError && (
         <div role="alert" className="pointer-events-none absolute inset-x-0 bottom-0 z-40 min-w-0 [overflow-wrap:anywhere] bg-[color-mix(in_srgb,var(--color-primary)_80%,transparent)] px-[var(--space-3)] py-[var(--space-2)] text-[length:var(--type-utility-xs-size)] text-[var(--color-error)]">
           {displayError}
         </div>
