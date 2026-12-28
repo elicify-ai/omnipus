@@ -120,7 +120,7 @@ With `browser_login`, an agent can keep the signed-in state of the open website 
 
 | What the agent can do | What happens |
 |---|---|
-| Save | Keeps the state of the open website, encrypted, for this agent in this workspace. The same name again replaces the copy. At most 5 MB |
+| Save | Keeps the state of the open website, encrypted, for this agent in this workspace. The same name again replaces the copy of the same website. For another website, choose another name. At most 5 MB |
 | Load | Replaces that website's state in this workspace's browser. Cookies may also cover related sub-sites. Open the page to see whether the website still accepts it |
 | List | Names, websites and the date each one was saved. The user names and passwords you stored are not in this list |
 | Clear | Signs this workspace's browser out of the open website by removing its cookies and stored data. Load the page again to check. The kept copy stays |
@@ -157,7 +157,7 @@ Ask in your own words; the agent picks the tool.
 | You want | What happens |
 |---|---|
 | Upload a file | The agent attaches files it can read, up to 20 at once and 500 MB each. The website may receive them as soon as they are chosen, before anything is sent. Check the page to confirm acceptance |
-| Download a file | With a working folder, the agent's completed download lands in its `downloads` folder. Ask the agent to wait until it is complete: a download still running when the answer ends is cancelled. An existing file is never overwritten: the new one is called `report (1).csv`. At most 500 MB per file and 5 downloads at the same time. With less than 1 GB free on the browser's disk, a download is refused or cancelled |
+| Download a file | With a working folder, the agent's completed download lands in its `downloads` folder. An agent that may run commands can move it to another folder it has access to. Ask the agent to wait until it is complete: a download still running when the answer ends is cancelled. An existing file is never overwritten: the new one is called `report (1).csv`. At most 500 MB per file and 5 downloads at the same time. With less than 1 GB free on the browser's disk, a download is refused or cancelled |
 | Fill in a form | The result lists each field as filled, failed or not tried. A dialog can leave it partly filled; check the field list before trying again |
 | Fill in a payment or booking form inside another website | Works like the rest of the page, if the agent can read the embedded page. It looks into at most 50 of them, five levels deep |
 | Drag, right-click, double-click, use a shortcut, scroll | Works, also for boards and sliders |
