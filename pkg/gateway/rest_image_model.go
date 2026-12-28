@@ -62,11 +62,18 @@ func (a *restAPI) getImageModel(w http.ResponseWriter) {
 
 func (a *restAPI) putImageModel(w http.ResponseWriter, r *http.Request) {
 	var req gen.ImageModelUpdateRequest
-	dec := json.NewDecoder(io.LimitReader(r.Body, 1<<20))
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&req); err != nil {
 		jsonErr(w, http.StatusBadRequest,
 			fmt.Sprintf("request body does not match ImageModelUpdateRequest: %v", err))
+		return
+	}
+	// The body is one JSON document. Anything after it, also a body that
+	// is longer than the limit, refuses the whole request.
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		jsonErr(w, http.StatusBadRequest,
+			"request body does not match ImageModelUpdateRequest: more than one JSON document")
 		return
 	}
 	next := config.ImageCreationModel{Provider: strings.TrimSpace(req.Provider), Model: strings.TrimSpace(req.Model)}
