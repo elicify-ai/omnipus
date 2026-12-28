@@ -191,7 +191,7 @@ func TestRetryOccurrence1604_NewerOpenRunOfAnotherDateStaysOpenAfterAutomaticRet
 		defer mu.Unlock()
 		runs, listErr := GetTaskStore(al).ListRuns(tk.ID)
 		if listErr != nil || len(runs) != 1 {
-			hookErr = fmt.Errorf("want one run during the first attempt, got %d (error %v)", len(runs), listErr)
+			hookErr = fmt.Errorf("want one run during the first attempt, got %d (error %w)", len(runs), listErr)
 			return
 		}
 		firstRun = runs[0]
@@ -206,7 +206,7 @@ func TestRetryOccurrence1604_NewerOpenRunOfAnotherDateStaysOpenAfterAutomaticRet
 		opened, created, openErr := GetTaskStore(al).OpenRun(
 			tk.ID, &other, task.RunKindScheduled, otherSession, nil)
 		if openErr != nil || !created {
-			hookErr = fmt.Errorf("open the other date's run: created %v, error %v", created, openErr)
+			hookErr = fmt.Errorf("open the other date's run: created %v, error %w", created, openErr)
 			return
 		}
 		decoy = *opened

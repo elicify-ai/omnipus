@@ -22,6 +22,9 @@ func (rp *agentLoopRunTurnPrepare) saveTurnInput() (flow agentLoopRunTurnConduct
 		Media:   append([]string(nil), ts.media...),
 	}
 	if _, err := ts.appendWindowMessage(msg, rt.al.inputProducer(ts)); err != nil {
+		// §13.8.5 B7 root: this append runs before any model call or
+		// tool of the turn, so the message was not sent and nothing ran.
+		err = markNotSavedStage(err, notSavedRootAdmission)
 		var status TurnEndStatus
 		rp.rc.ret0, status, rp.rc.ret1 = rt.al.contextWindowTurnExit(ts, rt.iteration, rt.llmModel, err)
 		rp.rc.rx.rr.rq.ri.turnStatus = status
