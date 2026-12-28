@@ -167,6 +167,13 @@ interface ModelSelectorProps {
   /** Retry action for the `catalogStatus === 'error'` state. Omit to render the error with no retry control. */
   onRetryCatalog?: () => void
   /**
+   * Keeps the trigger, with the current model or `placeholder`, when the list
+   * failed to load or is empty. The reason, Retry and Enter manually are then
+   * inside the opened list instead of in place of the trigger, and a mark on
+   * the trigger tells that the list failed. For narrow places such as the chat composer.
+   */
+  keepTrigger?: boolean
+  /**
    * Visual style of the trigger button.
    * - `'default'` (the default) — bordered form-field look: solid border, filled
    *   background, h-10, full-width. Preserves the existing appearance for all
@@ -242,7 +249,7 @@ const CATALOG_ROW_HEIGHT = 32
  */
 const CATALOG_TOUCH_ROW_HEIGHT = 44
 
-export function ModelSelector({ models, value, valueProvider, onChange, placeholder, disabled, providerGroups, triggerTestId, tabIndex = 0, itemTestIdPrefix, onUnknownModel, onPairChange, showUnresolvedIndicator = true, constrainToCatalog = false, allowFreeTextWhenEmpty = false, emptyCatalogHint, catalogStatus = 'ready', catalogErrorMessage, onRetryCatalog, variant = 'default', open: controlledOpen, onOpenChange: controlledOnOpenChange, label, catalogGroups, filterProviders, defaultModel, defaultProvider, popoverWidth = 'default' }: ModelSelectorProps) {
+export function ModelSelector({ models, value, valueProvider, onChange, placeholder, disabled, providerGroups, triggerTestId, tabIndex = 0, itemTestIdPrefix, onUnknownModel, onPairChange, showUnresolvedIndicator = true, constrainToCatalog = false, allowFreeTextWhenEmpty = false, emptyCatalogHint, catalogStatus = 'ready', catalogErrorMessage, onRetryCatalog, keepTrigger = false, variant = 'default', open: controlledOpen, onOpenChange: controlledOnOpenChange, label, catalogGroups, filterProviders, defaultModel, defaultProvider, popoverWidth = 'default' }: ModelSelectorProps) {
   const [internalOpen, setInternalOpen] = React.useState(false)
   const isControlled = controlledOpen !== undefined
   const open = isControlled ? controlledOpen : internalOpen
@@ -475,7 +482,7 @@ export function ModelSelector({ models, value, valueProvider, onChange, placehol
   // fixed the lie and left the swallowed click untouched. Rendering one
   // trigger in every state is what actually fixes it.
 
-  if (catalogStatus === 'error' && !manualOverride) {
+  if (catalogStatus === 'error' && !manualOverride && !keepTrigger) {
     const isGhost = variant === 'ghost'
     return (
       <div
@@ -573,7 +580,7 @@ export function ModelSelector({ models, value, valueProvider, onChange, placehol
   // visible without leaving this screen. This does not reopen the no-free-
   // text rule: retrying can only ever populate the catalogue with real
   // entries, never make an arbitrary slug selectable.
-  if (catalogEmpty && constrainToCatalog && !allowFreeTextWhenEmpty && !manualOverride && catalogStatus !== 'loading') {
+  if (catalogEmpty && constrainToCatalog && !allowFreeTextWhenEmpty && !manualOverride && !keepTrigger && catalogStatus !== 'loading') {
     const isGhost = variant === 'ghost'
     const hint = emptyCatalogHint ?? 'No models available — connect a provider first'
     return (
@@ -642,7 +649,7 @@ export function ModelSelector({ models, value, valueProvider, onChange, placehol
   // `models` during the fetch means "not here YET", and falling into free-text
   // entry mid-load would swap the control out from under a user who is
   // waiting for a list — a second way to lose their interaction.
-  if (catalogEmpty && catalogStatus !== 'loading') {
+  if (catalogEmpty && (!keepTrigger || manualOverride) && catalogStatus !== 'loading') {
     // W6-C4 / G12: in text-input mode the trigger is just an <input>; we
     // surface the unresolved state via a small inline note beneath the
     // input when a non-empty value isn't in the supplied flat list (which
@@ -910,6 +917,10 @@ export function ModelSelector({ models, value, valueProvider, onChange, placehol
   )
 
   const isGhost = variant === 'ghost'
+  const listFailed = catalogStatus === 'error' && keepTrigger
+  const listFailedText = catalogErrorMessage ?? 'Failed to load providers'
+  // The list picks its marked row on every Enter inside it; on a button Enter presses the button.
+  const keepEnterOnButton = (event: React.KeyboardEvent) => { if (event.key === 'Enter') event.stopPropagation() }
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -932,7 +943,7 @@ export function ModelSelector({ models, value, valueProvider, onChange, placehol
                 : `Model selector, ${displayValue}`
           }
           aria-invalid={valueUnresolved || undefined}
-          aria-describedby={valueUnresolved ? `${descriptionId}-unresolved` : undefined}
+          aria-describedby={valueUnresolved ? `${descriptionId}-unresolved` : listFailed ? `${descriptionId}-list-failed` : undefined}
           disabled={disabled}
           tabIndex={tabIndex}
           data-testid={triggerTestId}
@@ -968,6 +979,12 @@ export function ModelSelector({ models, value, valueProvider, onChange, placehol
               >
                 <WarningCircle size={10} weight="fill" aria-hidden="true" />
                 Unresolved
+              </span>
+            )}
+            {listFailed && (
+              <span id={`${descriptionId}-list-failed`} title={listFailedText} className="inline-flex shrink-0" style={{ color: 'var(--color-warning)' }}>
+                <WarningCircle size={12} weight="fill" aria-hidden="true" />
+                <span className="sr-only">{listFailedText}</span>
               </span>
             )}
           </span>
@@ -1035,8 +1052,43 @@ export function ModelSelector({ models, value, valueProvider, onChange, placehol
                 <CircleNotch size={14} className="animate-spin shrink-0" aria-hidden="true" />
                 <span>Loading models…</span>
               </div>
+            ) : listFailed ? (
+              <div
+                role="alert"
+                className="flex items-center gap-[var(--space-2)] px-[var(--space-2-5)] py-[var(--space-2)] text-[length:var(--type-body-compact-size)]"
+                style={{ color: 'var(--color-warning)' }}
+              >
+                <WarningCircle size={14} weight="fill" className="shrink-0" aria-hidden="true" />
+                <span className="min-w-0 flex-1">{listFailedText}</span>
+                {onRetryCatalog && (
+                  <Button
+                    type="button"
+                    variant="link"
+                    size="sm"
+                    onClick={onRetryCatalog}
+                    onKeyDown={keepEnterOnButton}
+                    tabIndex={tabIndex}
+                    data-testid={triggerTestId ? `${triggerTestId}-retry` : undefined}
+                  >
+                    Retry
+                  </Button>
+                )}
+              </div>
             ) : (
               <CommandEmpty>No models found.</CommandEmpty>
+            )}
+            {keepTrigger && catalogEmpty && catalogStatus !== 'loading' && (
+              <Button
+                type="button"
+                variant="link"
+                size="sm"
+                onClick={() => { setOpen(false); setManualOverride(true) }}
+                onKeyDown={keepEnterOnButton}
+                tabIndex={tabIndex}
+                data-testid={triggerTestId ? `${triggerTestId}-enter-manually` : undefined}
+              >
+                Enter manually
+              </Button>
             )}
             {catalogMode ? (
               catalogList

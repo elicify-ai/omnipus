@@ -44,9 +44,11 @@ export function ModelPicker({
   const modelSelectorOpen = useUiStore((s) => s.modelSelectorOpen)
   const setModelSelectorOpen = useUiStore((s) => s.setModelSelectorOpen)
 
-  const { data: agents = [] } = useQuery({ queryKey: ['agents'], queryFn: fetchAgents })
+  const agentsQuery = useQuery({ queryKey: ['agents'], queryFn: fetchAgents })
+  const { data: agents = [] } = agentsQuery
 
-  const { data: providers = [] } = useQuery({ queryKey: ['providers'], queryFn: fetchProviders })
+  const providersQuery = useQuery({ queryKey: ['providers'], queryFn: fetchProviders })
+  const { data: providers = [] } = providersQuery
   // Subscription providers (openai-chatgpt et al.) are `signed_in`, never
   // `connected` (ADR-068 FR-034) — filter on USABILITY (connected OR
   // signed_in, via the one predicate in providerStatus.ts), not on a key
@@ -136,6 +138,17 @@ export function ModelPicker({
     },
   })
 
+  // Without a known model the box says why. A list that failed to load, or to
+  // refresh, keeps the known model on screen and offers Retry in the list.
+  const placeholder = agentPair.model
+    ?? (agentsQuery.isPending ? 'Loading model…' : agentsQuery.isError ? 'Could not load models' : 'Select a model…')
+  const listFailed = agentsQuery.isError || providersQuery.isError
+  const mayBeOutdated = agentsQuery.isError && !nextModel && !!agentPair.model
+  function retryLists() {
+    if (agentsQuery.isError) void agentsQuery.refetch()
+    if (providersQuery.isError) void providersQuery.refetch()
+  }
+
   function onSelectorChange(model: string) {
     // An empty pick hands the chat back to the agent's model (no switch to map).
     if (model === '') {
@@ -168,14 +181,21 @@ export function ModelPicker({
         // the (provider, model) pair, not the bare slug.
         defaultModel={agentPair.model}
         defaultProvider={agentPair.provider}
-        placeholder={agentPair.model ?? 'Select a model…'}
+        placeholder={placeholder}
         providerGroups={providerGroups}
         triggerTestId="composer-model-selector"
         // #2062 (visual audit F14): a 28rem list so long vendor/model ids
         // read in full instead of being cut at their start.
         popoverWidth="wide"
         constrainToCatalog
-        emptyCatalogHint="Connect a provider to pick a model"
+        // A connected provider without a model list still answers: show its model.
+        emptyCatalogHint={usableProviders.length > 0 ? nextModel ?? placeholder : 'Connect a provider to pick a model'}
+        keepTrigger={listFailed || providersQuery.isPending}
+        catalogStatus={listFailed ? 'error' : providersQuery.isPending ? 'loading' : 'ready'}
+        catalogErrorMessage={mayBeOutdated
+          ? 'Could not refresh the model list. The model shown may be out of date.'
+          : 'Could not load the model list.'}
+        onRetryCatalog={listFailed ? retryLists : undefined}
         open={modelSelectorOpen}
         onOpenChange={setModelSelectorOpen}
         disabled={disabled}
