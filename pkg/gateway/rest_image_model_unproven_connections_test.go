@@ -39,13 +39,13 @@ func TestLaneB22310UnprovenImageConnectionIsMissingAndRefused(t *testing.T) {
 	require.NoError(t, probe.Body.Close())
 	require.EqualValues(t, 1, requests.Load(), "instrument: requests to the configured endpoint are observable")
 	row := laneB2ImageProvider(provider, model, ref)
-	row.APIBase, row.Protocol = edge.URL, "anthropic"
+	row.APIBase, row.Protocol = edge.URL, string(catalog.ProtocolOllama)
 	f := newLaneB2ImageREST(t, []*config.ModelConfig{row,
 		laneB2ImageProvider("openrouter", "router-chat-fixture", laneB2OpenRouterRef),
 	}, ref, laneB2OpenRouterRef)
-	// Use the observable loopback as the original address in this test's
-	// catalog. Otherwise the rejection might only be an own-address check.
-	document := fmt.Sprintf(`{"schema_version":"2.0.0","version":"v2026.12.28","updated_at":"2026-12-28T00:00:00Z","source":"models.dev@0123456789abcdef0123456789abcdef01234567","default_resize_limits":{"long_edge_px":7680,"max_bytes":10485760},"providers":[{"id":"anthropic","name":"Anthropic","company":"Anthropic","api":%q,"protocol":"anthropic","tier":"standard","env":["ANTHROPIC_API_KEY"],"auth_methods":["api_key"],"models":[]}]}`, edge.URL)
+	// Use the local catalogue protocol so the measured loopback endpoint is
+	// the original address, not an override that would itself cause refusal.
+	document := fmt.Sprintf(`{"schema_version":"2.0.0","version":"v2026.12.28","updated_at":"2026-12-28T00:00:00Z","source":"models.dev@0123456789abcdef0123456789abcdef01234567","default_resize_limits":{"long_edge_px":7680,"max_bytes":10485760},"providers":[{"id":"anthropic","name":"Anthropic","company":"Anthropic","api":%q,"protocol":%q,"tier":"standard","env":["ANTHROPIC_API_KEY"],"auth_methods":["api_key"],"models":[]}]}`, edge.URL, row.Protocol)
 	localCatalog, err := catalog.NewCatalog([]byte(document))
 	require.NoError(t, err)
 	installProbeCatalog(t, localCatalog)

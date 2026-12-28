@@ -84,10 +84,14 @@ func (f *laneB2ImageRESTFixture) do(method, path, body string, authenticated, by
 	if authenticated {
 		req.Header.Set("Authorization", "Bearer "+laneB2Bearer)
 	}
-	snapshot := *f.api.agentLoop.GetConfig()
-	snapshot.Gateway.DevModeBypass = bypass
+	snapshot := f.api.agentLoop.GetConfig()
+	if bypass {
+		// The bypass guard only reads this bit. Give it a fresh request
+		// snapshot rather than copying the live config (which owns a mutex).
+		snapshot = &config.Config{Gateway: config.GatewayConfig{DevModeBypass: true}}
+	}
 	w := httptest.NewRecorder()
-	f.reg.mux.ServeHTTP(w, req.WithContext(context.WithValue(req.Context(), ctxkey.ConfigContextKey{}, &snapshot)))
+	f.reg.mux.ServeHTTP(w, req.WithContext(context.WithValue(req.Context(), ctxkey.ConfigContextKey{}, snapshot)))
 	return w
 }
 

@@ -40,6 +40,7 @@ type imageSocketStep struct {
 	id, prompt, tool, name string
 	path                   string // send_file only; edit/read derive their path from the latest turn's input.
 	edit                   bool
+	missingAttachment      bool
 }
 
 type imageSocketObservation struct {
@@ -84,7 +85,11 @@ func (m *imageSocketModel) request(step imageSocketStep, messages []providers.Me
 	obs := imageSocketObservation{id: step.id}
 	for i := len(messages) - 1; i >= 0; i-- {
 		msg := messages[i]
-		if msg.Role == "user" && !msg.Volatile && (msg.Content == step.prompt || strings.HasPrefix(msg.Content, step.prompt+"\n")) {
+		// S-12 requires the notice and no path, but no particular separator.
+		// The missing-file notice can be appended directly after the prompt.
+		matchesPrompt := msg.Content == step.prompt || strings.HasPrefix(msg.Content, step.prompt+"\n") ||
+			step.missingAttachment && strings.HasPrefix(msg.Content, step.prompt+"[")
+		if msg.Role == "user" && !msg.Volatile && matchesPrompt {
 			obs.prompt = msg.Content
 			for _, line := range strings.Split(msg.Content, "\n") {
 				if path, found := strings.CutPrefix(line, "[user uploaded: "); found {
@@ -292,7 +297,7 @@ func TestA2CreateImageSocketChangesOnlyThePictureSelectedByThePerson(t *testing.
 	send := imageSocketStep{id: "send-ordinary", prompt: "Show the ordinary photo in the chat.", tool: "send_file", path: "sent-photo.png"}
 	editSent := imageSocketStep{id: "change-sent", prompt: "Change the ordinary photo I attached.", tool: "create_image", name: "changed-sent.png", edit: true}
 	editLibrary := imageSocketStep{id: "change-library", prompt: "Change the Library file I attached.", tool: "create_image", name: "changed-library.png", edit: true}
-	dead := imageSocketStep{id: "change-missing", prompt: "The attachment is no longer available.", tool: "create_image", name: "should-not-exist.png", edit: true}
+	dead := imageSocketStep{id: "change-missing", prompt: "The attachment is no longer available.", tool: "create_image", name: "should-not-exist.png", edit: true, missingAttachment: true}
 	red := imagefixture.Picture(t, color.NRGBA{R: 220, A: 255})
 	blue := imagefixture.Picture(t, color.NRGBA{B: 185, A: 255})
 	finished := imagefixture.Picture(t, color.NRGBA{G: 155, A: 255})
@@ -355,7 +360,9 @@ func TestA2CreateImageSocketChangesOnlyThePictureSelectedByThePerson(t *testing.
 	obs, _, outcome = f.turn(dead, r2, "")
 	require.Equal(t, "error", outcome.Status)
 	assert.Empty(t, obs.allAnnouncements, "this same genuine ref announced a path while its file existed")
-	assert.Contains(t, obs.prompt, "[attached file can't be used: second.png. Ask the user to attach it again.]")
+	notice, originalPresent := strings.CutPrefix(obs.prompt, dead.prompt)
+	require.True(t, originalPresent, "the person's original text reached the model intact")
+	assert.Equal(t, "[attached file can't be used: second.png. Ask the user to attach it again.]", strings.TrimSpace(notice), "S-12: the missing file in this workspace gets the attach-again notice")
 	assert.Len(t, server.Requests(), 5, "a dead ref contributes zero requests to the same working provider")
 	assert.NoFileExists(t, filepath.Join(f.work, "images", dead.name))
 }

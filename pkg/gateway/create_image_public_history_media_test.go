@@ -23,6 +23,7 @@ import (
 
 func TestA2CreateImagePublicHistoryMediaKeepsOrderedOrdinaryPartsAndDeduplicatesWithinPage(t *testing.T) {
 	f := newImageSocketFixture(t)
+	require.NoError(t, os.MkdirAll(f.work, 0o700), "history-only fixture has no turn to create the working folder")
 	const previewID, screenshotID, sentID = "preview-owner", "screenshot-owner", "sent-owner"
 	const screenshotName, firstName, secondName = "photo.png", "summary.txt", "notes.txt"
 	screenshotPath := filepath.Join(f.work, screenshotName)
@@ -86,6 +87,7 @@ func TestA2CreateImagePublicHistoryMediaKeepsOrderedOrdinaryPartsAndDeduplicates
 
 func TestA2CreateImageHistoryPageBudgetCountsPublicMediaBytes(t *testing.T) {
 	f := newImageSocketFixture(t)
+	require.NoError(t, os.MkdirAll(f.work, 0o700), "history-only fixture has no turn to create the working folder")
 	first := a2OrdinaryHistoryFile(t, f, "older.txt", strings.Repeat("older ", 40))
 	second := a2OrdinaryHistoryFile(t, f, "newer.txt", strings.Repeat("newer ", 40))
 	a2AppendMediaHistoryCall(t, f, a2SavedHistoryMediaCall(t, "older", "send_file", first))

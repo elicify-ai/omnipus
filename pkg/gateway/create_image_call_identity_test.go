@@ -107,12 +107,7 @@ func (f *imageSocketFixture) deliverScreenshotAtGateway(name string) generated.M
 	ref, err := f.loop.GetMediaStore().Store(path, media.MediaMeta{Filename: name, ContentType: "image/png", CleanupPolicy: media.CleanupPolicyForgetOnly},
 		media.SessionInlineScopePrefix+f.sid)
 	require.NoError(f.t, err)
-	require.NoError(f.t, f.store.AppendTranscriptStrict(f.sid, session.TranscriptEntry{ID: "screenshot-control-entry",
-		Type: session.EntryTypeToolCall, Role: "assistant", AgentID: "mia", Timestamp: time.Now().UTC(), ViewMembership: session.ViewMembershipChat,
-		ToolCalls: []session.ToolCall{{ID: "screenshot-control-call", Tool: "browser_screenshot", Status: "success", Parameters: map[string]any{},
-			Result: map[string]any{"media": []any{map[string]any{"ref": ref, "filename": name, "content_type": "image/png", "type": "image"}}}}},
-	}))
-	require.NoError(f.t, f.handler.webchatCh.SendMedia(context.Background(), bus.OutboundMediaMessage{SessionID: f.sid, WorkspaceID: f.ws,
+	require.NoError(f.t, f.handler.webchatCh.SendMedia(f.t.Context(), bus.OutboundMediaMessage{SessionID: f.sid, WorkspaceID: f.ws,
 		Parts: []bus.MediaPart{{Ref: ref, Filename: name, ContentType: "image/png", Type: "image"}},
 	}))
 	var frame generated.MediaFrame
@@ -125,6 +120,22 @@ func (f *imageSocketFixture) deliverScreenshotAtGateway(name string) generated.M
 	})
 	require.Equal(f.t, f.sid, frame.SessionId)
 	require.Equal(f.t, "image/png", frame.Parts[0].ContentType)
+	// Model the normal handoff: publish live, save the tool call, then end
+	// the turn. SendMedia alone leaves an active item for a snapshot to replay.
+	require.NoError(f.t, f.store.AppendTranscriptStrict(f.sid, session.TranscriptEntry{ID: "screenshot-control-entry",
+		Type: session.EntryTypeToolCall, Role: "assistant", AgentID: "mia", Timestamp: time.Now().UTC(), ViewMembership: session.ViewMembershipChat,
+		ToolCalls: []session.ToolCall{{ID: "screenshot-control-call", Tool: "browser_screenshot", Status: "success", Parameters: map[string]any{},
+			Result: map[string]any{"media": []any{map[string]any{"ref": ref, "filename": name, "content_type": "image/png", "type": "image"}}}}},
+	}))
+	require.NoError(f.t, f.handler.webchatCh.Send(f.t.Context(), bus.OutboundMessage{SessionID: f.sid}))
+	f.readUntil(f.peer, func(raw []byte) bool {
+		if historyD16Type(f.t, raw) != "done" {
+			return false
+		}
+		var done generated.DoneFrame
+		require.NoError(f.t, json.Unmarshal(raw, &done))
+		return done.SessionId == f.sid
+	})
 	return frame
 }
 
