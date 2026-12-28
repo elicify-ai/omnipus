@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -80,8 +81,12 @@ func run(dir, role, mode, port, gate, output string) error {
 	case "idle":
 		return waitGate(dir, "finish")
 	case "serve":
-		return serve(dir, port, output)
-	case "tree-serve", "tree-serve-ignore-child", "tree-idle":
+		return serve(dir, port, output, nil)
+	case "serve-hold-term":
+		return serveHoldingTERM(dir, port, output)
+	case "serve-exit-leader":
+		return serveAfterLeaderThreadEnds(dir, port, output)
+	case "tree-serve", "tree-serve-ignore-child", "tree-idle", "tree-serve-own-session":
 		return runChild(dir, mode, port, output)
 	}
 	return fmt.Errorf("unknown preview fixture mode %q", mode)
@@ -100,6 +105,9 @@ func runChild(dir, mode, port, output string) error {
 		return err
 	}
 	cmd := exec.Command(exe, flag, dir, "child", childMode, port, "", output)
+	if mode == "tree-serve-own-session" {
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	}
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	if err := cmd.Start(); err != nil {
 		return err
@@ -111,7 +119,7 @@ func runChild(dir, mode, port, output string) error {
 	return cmd.Wait()
 }
 
-func serve(dir, port, body string) error {
+func serve(dir, port, body string, listening chan<- struct{}) error {
 	ln, err := net.Listen("tcp4", "127.0.0.1:"+port)
 	if err != nil {
 		return err
@@ -120,10 +128,50 @@ func serve(dir, port, body string) error {
 	if err := writeNumber(filepath.Join(dir, "port"), ln.Addr().(*net.TCPAddr).Port); err != nil {
 		return err
 	}
+	if listening != nil {
+		close(listening)
+	}
 	srv := &http.Server{ReadHeaderTimeout: time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = io.WriteString(w, body)
 	})}
 	return srv.Serve(ln)
+}
+
+func serveHoldingTERM(dir, port, body string) error {
+	terms := make(chan os.Signal, 1)
+	signal.Notify(terms, syscall.SIGTERM)
+	defer signal.Stop(terms)
+	go func() {
+		<-terms
+		if err := writeNumber(filepath.Join(dir, "term.pid"), os.Getpid()); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(99)
+		}
+	}()
+	return serve(dir, port, body, nil)
+}
+
+func serveAfterLeaderThreadEnds(dir, port, body string) error {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	if tid := unix.Gettid(); tid != os.Getpid() {
+		return fmt.Errorf("fixture init is on thread %d, not leader %d", tid, os.Getpid())
+	}
+	listening := make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		runtime.LockOSThread()
+		defer runtime.UnlockOSThread()
+		done <- serve(dir, port, body, listening)
+	}()
+	select {
+	case err := <-done:
+		return err
+	case <-listening:
+		// Linux exit ends this thread, not the process or its listening thread.
+		unix.RawSyscall(unix.SYS_EXIT, 0, 0, 0)
+		return errors.New("thread exit returned")
+	}
 }
 
 func writeNumber(path string, value int) error {
@@ -262,6 +310,12 @@ func (f *Fixture) Ready(role string) *Process {
 func (f *Fixture) Port() int32 {
 	f.t.Helper()
 	return int32(f.awaitNumber("port"))
+}
+
+// TERMPID identifies the fixture process that observed the polite stop signal.
+func (f *Fixture) TERMPID() int {
+	f.t.Helper()
+	return f.awaitNumber("term.pid")
 }
 
 func (f *Fixture) awaitNumber(name string) int {
