@@ -161,7 +161,7 @@ const ask: AskCard = {
 
 beforeEach(() => {
   useToolApprovalStore.setState({ queue: [], resolvedIds: [] })
-  useChatPreferencesStore.getState().setVerboseChatEnabled(false)
+  useChatPreferencesStore.getState().setDetailLevel('normal')
 })
 
 afterEach(() => {

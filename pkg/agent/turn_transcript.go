@@ -69,8 +69,13 @@ func outcomeRelabelApplies(current, relabel LLMErrorCode) bool {
 // name it. A reply that started and then failed was not a refusal of the
 // request, so the image stamp is dropped here, before the live error and the
 // saved entry both read it (issue #2333).
+//
+// A last call the provider answered with a 408 or 5xx (an overload or a
+// server fault) was not a refusal of the request either: since notifications
+// spec §7.4 that answer is provider_error, which the stamp could otherwise
+// rename, so the stamp is dropped for it too.
 func (ts *turnState) translateFinalFailure(err error) LLMError {
-	if lastReplyFailed(err) {
+	if lastReplyFailed(err) || lastCallServerFault(err) {
 		ts.outcomeRelabel = ""
 	}
 	llm := TranslateTurnError(err)
@@ -88,6 +93,14 @@ func lastReplyFailed(err error) bool {
 	failed, _ := lastCalledFailure(err)
 	var streamErr *common.StreamProviderError
 	return errors.As(failed, &streamErr)
+}
+
+// lastCallServerFault reports whether the last provider call was answered
+// with a 408 or 5xx status. After a fallback chain only the last model that
+// was called counts.
+func lastCallServerFault(err error) bool {
+	failed, _ := lastCalledFailure(err)
+	return transientProviderAnswer(errorToProviderError(failed))
 }
 
 // endsAsTypedExit reports whether the turn ends on a stop or a time limit
@@ -517,6 +530,37 @@ func isTrustedInternalStage(stage, kind string) bool {
 	return ok
 }
 
+// serverWrittenStageSet is the part of trustedInternalStageSet whose text
+// is never a catalogue sentence: a hook's own reason (HookInterceptor
+// decision.Reason, through hookAbortError and abortTurn) and the agent's own
+// request limiter. The persisted record keeps that text as written instead
+// of running the catalogue assembly check over it, which would replace it
+// once the code it is filed under has a sentence with slots.
+var serverWrittenStageSet = map[internalStage]struct{}{
+	{"rate_limit", "rate_limit"}: {},
+	{"hooks", "error"}:           {},
+	{"before_llm", "error"}:      {},
+	{"after_llm", "error"}:       {},
+	{"before_tool", "error"}:     {},
+	{"after_tool", "error"}:      {},
+}
+
+func isServerWrittenStage(stage, kind string) bool {
+	_, ok := serverWrittenStageSet[internalStage{stage: stage, kind: kind}]
+	return ok
+}
+
+// keepsServerWrittenText reports whether the record keeps content as written:
+// text from a server-written stage, or the fixed reply sent when the
+// sender's own message could not be saved (messageNotSavedReply, filed as
+// unknown), which a reload must show exactly as the live notice did.
+func keepsServerWrittenText(stage, kind string, code LLMErrorCode, content string) bool {
+	if isServerWrittenStage(stage, kind) {
+		return true
+	}
+	return code == CodeUnknown && content == messageNotSavedReply
+}
+
 func (ts *turnState) appendErrorTranscript(kind, stage, message string, pe ...*ProviderError) {
 	ts.writeErrorTranscript(kind, stage, message, "", pe...)
 }
@@ -527,6 +571,15 @@ func (ts *turnState) appendErrorTranscript(kind, stage, message string, pe ...*P
 // fix then vanishes on reload. Pass the live LLMError instead.
 func (ts *turnState) appendClassifiedError(kind, stage string, llm LLMError) {
 	ts.writeErrorTranscriptFlagged(kind, stage, llm.Message, llm.Code, llm.ProviderMessage)
+}
+
+// appendFinalFailureError persists the provider failure that ends the turn
+// (translateFinalFailure) through the provider stage, with the agent's own
+// retryable verdict, so a reload offers Retry exactly when the live line
+// did (ErrorPayload.Retryable).
+func (ts *turnState) appendFinalFailureError(llm LLMError) {
+	providerMessage, retryable := llm.ProviderMessage, llm.Retryable
+	ts.writeErrorTranscriptVerdict(EventKindError.String(), "provider", llm.Message, llm.Code, false, &providerMessage, &retryable, llm.ProviderSays)
 }
 
 // writeErrorTranscriptFlagged persists an already-classified error whose
@@ -556,6 +609,23 @@ func (ts *turnState) writeErrorTranscriptCore(
 	providerMessageOverride *bool,
 	pe ...*ProviderError,
 ) {
+	ts.writeErrorTranscriptVerdict(kind, stage, message, code, allowAbandoned, providerMessageOverride, nil, "", pe...)
+}
+
+// writeErrorTranscriptVerdict is writeErrorTranscriptCore with the
+// caller's retryable verdict for a coded entry: nil works it out from the
+// code and status, non-nil is the agent's own verdict and wins.
+// providerSays is the provider's words the live frame showed; non-empty
+// wins over a fresh extraction, so a reload shows the same bytes.
+func (ts *turnState) writeErrorTranscriptVerdict(
+	kind, stage, message string,
+	code LLMErrorCode,
+	allowAbandoned bool,
+	providerMessageOverride *bool,
+	retryableOverride *bool,
+	providerSays string,
+	pe ...*ProviderError,
+) {
 	if !ts.canWriteErrorTranscript(kind, stage, message, allowAbandoned) {
 		return
 	}
@@ -578,6 +648,9 @@ func (ts *turnState) writeErrorTranscriptCore(
 	// classifier still stamps a typed code on the entry for replay routing,
 	// but the user-visible text is the caller-provided copy verbatim.
 	llm := TranslateLLMError(providerErr, message)
+	if providerSays != "" {
+		llm.ProviderSays = providerSays
+	}
 	trustedMessage := isTrustedInternalStage(stage, kind)
 
 	// Prefer the caller's already-classified code. Catalogue sentences do
@@ -585,7 +658,10 @@ func (ts *turnState) writeErrorTranscriptCore(
 	// would stamp unknown and reload would say we cannot tell why.
 	if code != "" {
 		llm.Code = code
-		llm.Retryable = isRetryable(code)
+		llm.Retryable = retryableFor(code, providerErr)
+		if retryableOverride != nil {
+			llm.Retryable = *retryableOverride
+		}
 		if allowAbandoned || trustedMessage {
 			llm.Message = message
 		} else {
@@ -664,9 +740,14 @@ func (ts *turnState) persistErrorTranscript(kind, stage string, llm LLMError, co
 	// #1857 design note D-A option 1 (server layer, persisted record): the
 	// same trust decision as the live frame (WireLLMError), so a reload
 	// shows the same text and flag. A slotted code keeps only its filled
-	// catalogue sentence; anything else becomes the generic sentence.
-	content, assembled := assembledCatalogueSentence(llm.Code, content)
-	providerMessage = providerMessage || assembled
+	// catalogue sentence; anything else becomes the generic sentence. A hook
+	// reason, the own limiter's text and the not-saved reply are not
+	// catalogue text and are kept.
+	if !keepsServerWrittenText(stage, kind, llm.Code, content) {
+		var assembled bool
+		content, assembled = assembledCatalogueSentence(llm.Code, content)
+		providerMessage = providerMessage || assembled
+	}
 	entry := session.TranscriptEntry{
 		ID:             uuid.New().String(),
 		Type:           session.EntryTypeSystem,
@@ -674,6 +755,7 @@ func (ts *turnState) persistErrorTranscript(kind, stage string, llm LLMError, co
 		Content:        content,
 		Timestamp:      time.Now().UTC(),
 		GoalID:         ts.goalID,
+		TurnID:         ts.turnID, // S-64: history and replay name the failed turn
 		ErrorCode:      string(llm.Code),
 		ErrorRetryable: llm.Retryable,
 		// MAJ-104/C-14: the persisted entry carries the provider_message
@@ -682,7 +764,10 @@ func (ts *turnState) persistErrorTranscript(kind, stage string, llm LLMError, co
 		// MEANS "this message is the assembled provider sentence", never
 		// "the write happened to use the provider stage". The replay path
 		// round-trips it.
-		ProviderMessage: providerMessage,
+		ProviderMessage:   providerMessage,
+		ErrorHost:         llm.Host,
+		ErrorFailureClass: llm.FailureClass,
+		ErrorProviderSays: llm.ProviderSays,
 		// Status="error" lets the replay path distinguish error entries from
 		// informational system entries (e.g. compaction summaries) without
 		// parsing the free-text Content.

@@ -1694,7 +1694,25 @@ func buildReplayErrorFrame(sessionID string, entry session.TranscriptEntry) gene
 			// MAJ-104/C-14: round-trip the persisted assembled-sentence
 			// marker so the SPA renders the reloaded error exactly like
 			// the live frame did.
-			ProviderMessage: llmErrorReplayFlag(entry.ProviderMessage),
+			MessageAssembled: llmErrorReplayFlag(entry.ProviderMessage),
+		}
+		if entry.ErrorProviderSays != "" {
+			// Notifications spec §11.4 item 5: the provider's words are
+			// persisted and replayed, the same bytes as the live frame.
+			says := entry.ErrorProviderSays
+			replay.ProviderSays = &says
+		}
+		if entry.ErrorFailureClass != "" {
+			class := entry.ErrorFailureClass
+			replay.FailureClass = &class
+		}
+		if entry.ErrorHost != "" {
+			// Notifications spec §11.4 item 5: the host is persisted and
+			// replayed; status and request id stay live-only.
+			host := entry.ErrorHost
+			replay.Facts = &struct {
+				Host *string `json:"host,omitempty"`
+			}{Host: &host}
 		}
 		frame.Payload = &generated.ReplayErrorPayload{
 			LlmError: replay,
@@ -1720,6 +1738,9 @@ func buildReplayFallbackNote(sessionID string, entry session.TranscriptEntry) ge
 		AnsweredModel:    strPtr(entry.Model),
 		UnavailableModel: strPtr(entry.UnavailableModel),
 		UnavailableCode:  strPtr(entry.UnavailableCode),
+		// The turn the note belongs to; a note saved without one leaves
+		// the field off the wire.
+		TurnId: strPtr(entry.TurnID),
 	}
 	return note
 }

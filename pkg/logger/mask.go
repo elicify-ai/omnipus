@@ -83,14 +83,21 @@ func maskPairsCap(n int) int {
 	return 2 * n
 }
 
-// splitValuePattern matches v with any run of whitespace (a line break
-// included) between any two of its characters — rule M2.
+// splitValueGap is what may stand between two characters of a registered
+// value under rule M2: whitespace (a line break included), or a line break
+// or tab written as an escape — \n, \r, \t or \u000a, \u000d, \u0009 —
+// behind one or more backslashes, as text nested in JSON writes it
+// (notifications spec §15.1 M2, §13.3 row 15).
+const splitValueGap = `(?:\s|\\+(?:[nrt]|u000[9aAdD]))*`
+
+// splitValuePattern matches v with any run of whitespace or written line
+// break between any two of its characters — rule M2.
 func splitValuePattern(v string) *regexp.Regexp {
 	var b strings.Builder
 	first := true
 	for _, r := range v {
 		if !first {
-			b.WriteString(`\s*`)
+			b.WriteString(splitValueGap)
 		}
 		first = false
 		b.WriteString(regexp.QuoteMeta(string(r)))
@@ -184,7 +191,10 @@ func MaskSecretTextOrFailure(s string) (masked string, failure *MaskError) {
 	}
 	if set := sensitiveMaskValues.Load(); set != nil {
 		s = set.exact.Replace(s)
-		if strings.IndexFunc(s, unicode.IsSpace) >= 0 {
+		// A split value is joined by whitespace or by a written escape
+		// (splitValueGap), so either one makes the split patterns worth
+		// running.
+		if strings.IndexFunc(s, unicode.IsSpace) >= 0 || strings.IndexByte(s, '\\') >= 0 {
 			for _, re := range set.split {
 				s = re.ReplaceAllString(s, maskReplacement)
 			}
@@ -606,4 +616,21 @@ func hasLetterAndDigit(s string) bool {
 		}
 	}
 	return false
+}
+
+// MaskIngressText masks a whole provider answer where it comes in, before
+// any message is picked out of it, logged or forwarded (notifications spec
+// §15.1 M1–M6, D81, FR-070): a registered value split across two lines is
+// masked because both halves reach the masker together. It is
+// MaskSecretTextOrFailure; when masking fails the text is dropped ("") and
+// one ERROR names what was being masked (source) with the panic type and
+// stack, never the text itself.
+func MaskIngressText(source, text string) string {
+	masked, failure := MaskSecretTextOrFailure(text)
+	if failure != nil {
+		ErrorCF("mask", "provider text could not be masked and was dropped",
+			map[string]any{"source": source, "panic_type": failure.PanicType, "stack": failure.Stack})
+		return ""
+	}
+	return masked
 }

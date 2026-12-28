@@ -7,7 +7,7 @@ import { mergeRecordedSessionTokens } from './session-usage'
 import { applySpanFrame } from './slices/span-frames'
 import { emptySessionState } from './session'
 import type { HistorySpanFrame } from '@/lib/api/sessions'
-import { fallbackPairKey } from './slices/provider-frames'
+import { fallbackNoteKey } from './slices/provider-frames'
 import { compatibleSource, currentCallOffsets, joinParts, localHistoryKey, partTexts, recordPartAnchors, rowSourceIds, singlePart, stampPartAnchors } from './history-parts'
 import { reportDuplicateMessageId } from './messages'
 import { boundDisplaySlots, foldTurnSegments, rekeyBucketIndexes, rekeyToolOwners } from './history-fold'
@@ -552,11 +552,12 @@ export function applyHistoryPageToBucket(bucket: SessionChatState, page: Session
   patch.historySourceAliases = Object.fromEntries(rows.flatMap(row => row.historyPosition && patch.messagesById?.[row.id] ? [[row.historyPosition, row.id]] : []))
   const hasEarlier = action === 'older' || action === 'latest' ? page.has_earlier : (trimmed || history.hasEarlier === true)
   const hasLater = action === 'newer' || action === 'latest' ? page.has_later : (trimmed || history.hasLater === true)
-  // PF=A / seams Q4: a REST-loaded fallback note seeds the existing D17
-  // once-per-chat pair guard, exactly as its replay carrier does, but only
-  // when BOTH recorded models are known. Never inferred from the note text.
-  const knownPairs = incoming.flatMap(row => row.providerFallbackNote?.answeredModel && row.providerFallbackNote.unavailableModel
-    ? [fallbackPairKey(row.providerFallbackNote.unavailableModel, row.providerFallbackNote.answeredModel)] : [])
+  // PF=A / seams Q4: a REST-loaded fallback note seeds the once-per-turn-and-
+  // pair guard (§11.4 item 5, S-107), exactly as its replay carrier does, but
+  // only when its turn and BOTH recorded models are known. Never inferred
+  // from the note text; a note without a turn seeds nothing.
+  const knownPairs = incoming.flatMap(row => row.turnId && row.providerFallbackNote?.answeredModel && row.providerFallbackNote.unavailableModel
+    ? [fallbackNoteKey(row.turnId, row.providerFallbackNote.unavailableModel, row.providerFallbackNote.answeredModel)] : [])
   return {
     ...patch, historyNotice: undefined, historyNeedsSnapshot: false, hasEarlierMessages: hasEarlier,
     ...(knownPairs.length ? { providerFallbackPairsSeen: new Set([...(bucket.providerFallbackPairsSeen ?? []), ...knownPairs]) } : {}),

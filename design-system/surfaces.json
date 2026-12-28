@@ -7123,10 +7123,6 @@
       "lane": 3
     },
     {
-      "source": "src/components/chat/ClearContextDivider.tsx",
-      "lane": 3
-    },
-    {
       "source": "src/components/chat/ComposerMediaLibrary.tsx",
       "lane": 4
     },
@@ -7241,6 +7237,10 @@
     {
       "source": "src/components/chat/SubagentQuestionMessage.tsx",
       "lane": 5
+    },
+    {
+      "source": "src/components/chat/SystemLine.tsx",
+      "lane": 3
     },
     {
       "source": "src/components/chat/SystemMessageRows.tsx",

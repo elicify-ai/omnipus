@@ -297,6 +297,7 @@ func runExternalCLISubTurn(
 	//    outside their root, not merely guarded against.
 	workDir, workWsID, wsErr := resolveTurnWorkDirAndWorkspaceOrRefuse(ctx, ed.agent.ID, ed.agent.Home, ed.childTS.opts.WorkspaceID)
 	if wsErr != nil {
+		wsErr = withAgentNameFact(wsErr, ed.agent.Name)
 		return nil, ed.reportWorkspaceRefusal(wsErr)
 	}
 
@@ -504,7 +505,14 @@ func (ed *runExternalCLISubTurnState) startAndDrain(
 			// VISIBLE failure, never a silent fresh conversation. The driver's
 			// own Resume refusal is the truthful cause and is surfaced here
 			// unchanged (BDD-05.6).
-			return nil, fmt.Errorf("external-cli dispatch: resume native conversation (%s): %w", cli, err)
+			wrapped := fmt.Errorf("external-cli dispatch: resume native conversation (%s): %w", cli, err)
+			if errors.Is(err, runner.ErrNoNativeConversation) {
+				// §13.8.5 B16a: no native conversation to continue is the
+				// resume-unavailable refusal (delegation_not_resumable),
+				// selected by identity; the driver's text stays the cause.
+				return resumeUnavailableResult(cli, fmt.Errorf("%w: %w", errExternalResumeUnavailable, wrapped))
+			}
+			return nil, wrapped
 		}
 	} else {
 		evCh, err = driver.Run(runCtx, runOpts)

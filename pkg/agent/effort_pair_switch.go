@@ -78,7 +78,7 @@ func (rp *agentLoopRunTurnPrepare) refuseUnresolvedPair(provider, model string, 
 	}
 	llm := LLMError{
 		Code:      CodeModelUnavailable,
-		Message:   defaultUserMessage(CodeModelUnavailable),
+		Message:   modelNotSentMessage(provider, model),
 		Retryable: isRetryable(CodeModelUnavailable),
 		Detail:    buildDetail(nil, err.Error()),
 	}

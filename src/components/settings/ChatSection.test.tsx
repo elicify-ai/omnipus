@@ -1,42 +1,55 @@
 /**
  * ChatSection tests.
  *
- * Covers the Settings → Chat tab's single "Verbose chat" toggle: it reflects
- * the real useChatPreferencesStore state on render, and toggling it calls the
- * store setter and updates the rendered checked state.
+ * Covers the Settings → Chat tab's "Detail level" control: it reflects the
+ * real useChatPreferencesStore state on render, and choosing a level calls the
+ * store setter and updates the pressed option.
+ *
+ * Notifications spec §12.1 (S-61): the "Verbose chat"
+ * switch is replaced by a Normal · Verbose · Debug segmented control, default
+ * Normal, keyboard-operable like the switch it replaces.
  */
 
 import { describe, it, expect, beforeEach } from 'vitest'
-import { render, screen, act, fireEvent } from '@testing-library/react'
+import { render, screen, act, fireEvent, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { useChatPreferencesStore } from '@/store/chatPreferences'
 import { ChatSection } from './ChatSection'
 
 beforeEach(() => {
   act(() => {
-    useChatPreferencesStore.setState({ verboseChatEnabled: false })
+    useChatPreferencesStore.setState({ detailLevel: 'normal' })
   })
 })
 
+function expectPressed(label: 'Normal' | 'Verbose' | 'Debug') {
+  const group = screen.getByRole('group', { name: 'Detail level' })
+  const buttons = within(group).getAllByRole('button')
+  expect(buttons.map((button) => button.textContent)).toStrictEqual(['Normal', 'Verbose', 'Debug'])
+  for (const button of buttons) {
+    expect(button).toHaveAttribute('aria-pressed', String(button.textContent === label))
+  }
+}
+
 describe('ChatSection — renders current store state', () => {
-  it('renders the switch unchecked when verboseChatEnabled is false', () => {
+  it('renders Normal pressed when the level is normal', () => {
     render(<ChatSection />)
-    const toggle = screen.getByRole('switch', { name: 'Verbose chat' })
-    expect(toggle).toHaveAttribute('aria-checked', 'false')
+    expectPressed('Normal')
   })
 
-  it('renders the switch checked when verboseChatEnabled is true', () => {
+  it('renders Verbose pressed when the level is verbose', () => {
     act(() => {
-      useChatPreferencesStore.setState({ verboseChatEnabled: true })
+      useChatPreferencesStore.setState({ detailLevel: 'verbose' })
     })
     render(<ChatSection />)
-    const toggle = screen.getByRole('switch', { name: 'Verbose chat' })
-    expect(toggle).toHaveAttribute('aria-checked', 'true')
+    expectPressed('Verbose')
   })
 
-  it('renders the label and description text', () => {
+  it('renders the Detail level label and no "Verbose chat" switch', () => {
     render(<ChatSection />)
-    expect(screen.getByText('Verbose chat')).toBeInTheDocument()
-    expect(screen.getByText(/Show every tool call in the transcript/)).toBeInTheDocument()
+    expect(screen.getByText('Detail level')).toBeInTheDocument()
+    expect(screen.queryByRole('switch')).not.toBeInTheDocument()
+    expect(screen.queryByText('Verbose chat')).not.toBeInTheDocument()
   })
 
   it('renders the local-preference helper text', () => {
@@ -45,29 +58,42 @@ describe('ChatSection — renders current store state', () => {
   })
 })
 
-describe('ChatSection — toggling calls the store setter and updates rendered state', () => {
-  it('clicking the switch flips verboseChatEnabled from false to true and re-renders checked', () => {
+describe('ChatSection — choosing a level calls the store setter and updates rendered state', () => {
+  it('clicking Verbose sets the level to verbose and shows it pressed', () => {
     render(<ChatSection />)
-    const toggle = screen.getByRole('switch', { name: 'Verbose chat' })
+    expectPressed('Normal')
+    fireEvent.click(screen.getByRole('button', { name: 'Verbose' }))
 
-    expect(toggle).toHaveAttribute('aria-checked', 'false')
-    fireEvent.click(toggle)
-
-    expect(useChatPreferencesStore.getState().verboseChatEnabled).toBe(true)
-    expect(screen.getByRole('switch', { name: 'Verbose chat' })).toHaveAttribute('aria-checked', 'true')
+    expect(useChatPreferencesStore.getState().detailLevel).toBe('verbose')
+    expectPressed('Verbose')
   })
 
-  it('clicking the switch flips verboseChatEnabled from true to false and re-renders unchecked', () => {
+  it('clicking Normal sets the level back to normal and shows it pressed', () => {
     act(() => {
-      useChatPreferencesStore.setState({ verboseChatEnabled: true })
+      useChatPreferencesStore.setState({ detailLevel: 'verbose' })
     })
     render(<ChatSection />)
-    const toggle = screen.getByRole('switch', { name: 'Verbose chat' })
+    expectPressed('Verbose')
+    fireEvent.click(screen.getByRole('button', { name: 'Normal' }))
 
-    expect(toggle).toHaveAttribute('aria-checked', 'true')
-    fireEvent.click(toggle)
+    expect(useChatPreferencesStore.getState().detailLevel).toBe('normal')
+    expectPressed('Normal')
+  })
 
-    expect(useChatPreferencesStore.getState().verboseChatEnabled).toBe(false)
-    expect(screen.getByRole('switch', { name: 'Verbose chat' })).toHaveAttribute('aria-checked', 'false')
+  // Notifications spec §12.1: keyboard-operable as the existing control is.
+  it('every level is reachable by Tab and chosen with Enter or Space', async () => {
+    const user = userEvent.setup()
+    render(<ChatSection />)
+    await user.tab()
+    expect(screen.getByRole('button', { name: 'Normal' })).toHaveFocus()
+    await user.tab()
+    expect(screen.getByRole('button', { name: 'Verbose' })).toHaveFocus()
+    await user.keyboard('{Enter}')
+    expectPressed('Verbose')
+    await user.tab()
+    expect(screen.getByRole('button', { name: 'Debug' })).toHaveFocus()
+    await user.keyboard(' ')
+    expectPressed('Debug')
+    expect(useChatPreferencesStore.getState().detailLevel).toBe('debug')
   })
 })

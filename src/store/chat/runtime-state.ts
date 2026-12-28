@@ -144,6 +144,8 @@ export const SESSION_SCOPED_FRAME_TYPES = new Set([
   'task_status_changed',
   'tool_approval_required', 'rate_limit', 'media', 'session_started',
   'system_overload', 'cancel_stage',
+  // Notifications spec §7.5: SystemLineFrame.session_id is required.
+  'system_line',
   'message_status',
   // #1428 UAT-15 option A: TurnStartedFrame.session_id is required.
   'turn_started',

@@ -2,6 +2,7 @@ package agent
 
 import (
 	"errors"
+	"strings"
 	"sync"
 
 	generated "github.com/elicify-ai/omnipus/pkg/api/generated"
@@ -137,6 +138,17 @@ func (te *TaskExecutor) captureTaskOrigin(t *task.Task, sessionID string, kind t
 // agentReason is optional: the reason the agent gave when it reported itself
 // that it could not go on (§13.6). Any further values are ignored.
 func (te *TaskExecutor) publishTaskOutcome(final *task.Task, result string, agentReason ...string) {
+	te.publishTaskOutcomeForRun(final, result, nil, agentReason...)
+}
+
+// publishTaskOutcomeForRun is publishTaskOutcome for the run that ended the
+// task: a failed outcome's cause is the catalogue sentence of the typed turn
+// error the run kept (taskOutcomeCause), so the centre entry names the same
+// failure kind as the task card (#2358). agentReason is as in
+// publishTaskOutcome.
+func (te *TaskExecutor) publishTaskOutcomeForRun(
+	final *task.Task, result string, run *activeRun, agentReason ...string,
+) {
 	if te == nil || final == nil {
 		return
 	}
@@ -159,9 +171,9 @@ func (te *TaskExecutor) publishTaskOutcome(final *task.Task, result string, agen
 	case final.Status == task.StatusDone:
 		kind = generated.NotificationKindTaskFinished
 	case final.Status == task.StatusFailed && o.calendar():
-		kind, cause = generated.NotificationKindScheduleFailed, NotificationCauseSentence(errors.New(result))
+		kind, cause = generated.NotificationKindScheduleFailed, taskOutcomeCause(result, run)
 	case final.Status == task.StatusFailed:
-		kind, cause = generated.NotificationKindTaskFailed, NotificationCauseSentence(errors.New(result))
+		kind, cause = generated.NotificationKindTaskFailed, taskOutcomeCause(result, run)
 	default:
 		return
 	}
@@ -170,6 +182,17 @@ func (te *TaskExecutor) publishTaskOutcome(final *task.Task, result string, agen
 		ev.AgentReason = agentReason[0]
 	}
 	te.agentLoop.notifyTask(ev)
+}
+
+// taskOutcomeCause is the cause sentence of a failed task's centre entry: the
+// catalogue sentence of the typed turn error the run kept, or, when no turn
+// error ended the run (no run tracked, another writer, a verdict), the
+// sentence read from the result text as before.
+func taskOutcomeCause(result string, run *activeRun) string {
+	if run != nil && run.failureErr != nil {
+		return NotificationCauseSentence(run.failureErr)
+	}
+	return NotificationCauseSentence(errors.New(result))
 }
 
 // publishOtherWriterOutcome is the one call for a run that finds another
@@ -204,6 +227,50 @@ func (al *AgentLoop) NotifyCalendarDispatchFailure(t *task.Task, err error) {
 		WorkspaceID: t.WorkspaceID, PlanID: t.PlanID, AgentID: t.AgentID,
 		Cause: NotificationCauseSentence(err),
 	})
+}
+
+// missedRunBody is the frozen §13.6 missed-run body (FR-L2-8); {value} is
+// the missed local days (missedDaysValue).
+const missedRunBody = "It did not run on {value} because the server was not running then. Missed runs are not run later; use Run now in the task if it is still needed."
+
+// NotifyMissedRuns publishes one schedule_failed centre entry for a Calendar
+// routine whose run times the boot sweep newly recorded as missed (FR-L2-8):
+// target the task without a run id, coalesce key schedule:<task_id> (both
+// set by the receiver from the task id, as for a Calendar dispatch failure),
+// the §13.6 title and the frozen §13.6 missed-run body. The caller calls it
+// once per routine per boot, only with instants this boot newly recorded, so
+// a later boot never raises it again for the same run times. The next
+// successful run of the routine resolves it (schedule:<task_id>).
+func (al *AgentLoop) NotifyMissedRuns(t *task.Task, instants []int64) {
+	if al == nil || t == nil || len(instants) == 0 {
+		return
+	}
+	days := missedLocalDays(t, instants)
+	if len(days) == 0 {
+		return
+	}
+	al.notifyTask(TaskNotificationEvent{
+		Kind: generated.NotificationKindScheduleFailed, TaskID: t.ID, TaskTitle: t.Title,
+		WorkspaceID: t.WorkspaceID, PlanID: t.PlanID, AgentID: t.AgentID,
+		Cause: strings.Replace(missedRunBody, "{value}", missedDaysValue(days), 1),
+	})
+}
+
+// missedDaysValue writes the §13.6 {value} of the missed-run body from the
+// distinct missed local days, in order: one day alone; two or three listed,
+// the last joined with "and"; more than three as "{first day} to {last
+// day}".
+func missedDaysValue(days []string) string {
+	switch n := len(days); {
+	case n == 0:
+		return ""
+	case n == 1:
+		return days[0]
+	case n <= 3:
+		return strings.Join(days[:n-1], ", ") + " and " + days[n-1]
+	default:
+		return days[0] + " to " + days[n-1]
+	}
 }
 
 func logTaskNotifyNoOrigin(taskID string) {

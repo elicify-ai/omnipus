@@ -138,7 +138,7 @@ func (rz *agentLoopRunTurnFinalize) finalizeTurn() (turnResult, error) {
 			// The strict chat-only write failed. Do not offer its synthetic
 			// prose to the deferred assistant finalizer; keep real narration.
 			rz.rc.rx.rr.rq.ri.rf.rt.ts.SetFinalContent("")
-			notSaved := &messageNotSavedError{role: "system", cause: noticeErr}
+			notSaved := &messageNotSavedError{role: "system", cause: noticeErr, stage: notSavedNoFinalReply}
 			rz.rc.rx.rr.rq.ri.rf.rt.al.reportSessionSaveFailure(rz.rc.rx.rr.rq.ri.rf.rt.ts, notSaved)
 			rz.rc.rx.rr.rq.ri.turnStatus = TurnEndStatusError
 			return turnResult{}, notSaved
@@ -457,6 +457,8 @@ func (rp *agentLoopRunTurnPrepare) resolveWorkspaceAndModel() (agentLoopRunTurnC
 	rp.rc.rx.rr.rq.ri.wsDir, wsErr = resolveTurnWorkDirOrRefuse(rp.rc.rx.rr.rq.ri.rf.rt.turnCtx, rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.ID, rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.Home, rp.rc.rx.rr.rq.ri.rf.rt.ts.opts.WorkspaceID)
 	if wsErr != nil {
 		rp.rc.rx.rr.rq.ri.turnStatus = TurnEndStatusError
+		// §13.7: the refusal names the agent.
+		wsErr = withAgentNameFact(wsErr, rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.Name)
 		llm := TranslateTurnError(wsErr)
 		rp.rc.rx.rr.rq.ri.rf.rt.al.emitEvent(
 			EventKindError,
@@ -481,11 +483,7 @@ func (rp *agentLoopRunTurnPrepare) resolveWorkspaceAndModel() (agentLoopRunTurnC
 		return tools.BashChildPATH(ctx, turnTools)
 	})
 
-	if pickErr := loadContinuedModelPick(rp.rc.rx.rr.rq.ri.rf.rt.ts); pickErr != nil {
-		return rp.refuseModelPick(pickErr)
-	}
-
-	// FR-011, FR-012: detect a per-turn model choice via the inbound message
+	// FR-011, FR-012: detect a per-thread model switch via the inbound message
 	// metadata. When the user-selected model differs from the agent's currently
 	// loaded model, run handleModelSwitch BEFORE the first LLM call so the next
 	// request sees the compressed, annotated history. handleModelSwitch is a
@@ -496,12 +494,6 @@ func (rp *agentLoopRunTurnPrepare) resolveWorkspaceAndModel() (agentLoopRunTurnC
 	// S-15: a frame naming only the provider asks for the loaded model on
 	// that provider.
 	pairProvider := frameProvider(rp.rc.rx.rr.rq.ri.rf.rt.ts.opts.Metadata)
-	if requested != "" || pairProvider != "" {
-		// A picked model holds for the whole turn, also when it is the loaded one:
-		// the turn runs on its own copy, which a later change of the shared agent
-		// does not reach. The copy keeps the open provider connections.
-		rp.rc.rx.rr.rq.ri.rf.rt.ts.agent = rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.snapshotForExternalDispatch()
-	}
 	if requested == "" && pairProvider != "" {
 		requested = rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.Model
 	}
@@ -554,7 +546,7 @@ func (rp *agentLoopRunTurnPrepare) resolveWorkspaceAndModel() (agentLoopRunTurnC
 				)
 				switchLLM := LLMError{
 					Code:      CodeModelUnavailable,
-					Message:   defaultUserMessage(CodeModelUnavailable),
+					Message:   modelSwitchedMessage(requested, rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.Model),
 					Retryable: isRetryable(CodeModelUnavailable),
 					Detail:    buildDetail(nil, switchFailMsg),
 				}
@@ -578,9 +570,8 @@ func (rp *agentLoopRunTurnPrepare) resolveWorkspaceAndModel() (agentLoopRunTurnC
 				// pick now resolves, so this branch only fires for a genuinely
 				// unroutable model (no passthrough provider configured).
 			} else if switchedAgent != nil {
-				// Re-point the turn at its private copy so subsequent reads
-				// of ts.agent.Model reflect the switch. The shared agent is
-				// unchanged.
+				// Re-point the turn at the (possibly mutated) agent so
+				// subsequent reads of ts.agent.Model reflect the switch.
 				rp.rc.rx.rr.rq.ri.rf.rt.ts.agent = switchedAgent
 			}
 		}
@@ -694,8 +685,9 @@ func (rp *agentLoopRunTurnPrepare) assembleInitialContext() (agentLoopRunTurnCon
 	// (SC-010).
 	if needsProvider, unknownProviderID := rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.needsProviderSnapshot(); needsProvider {
 		rp.rc.rx.rr.rq.ri.turnStatus = TurnEndStatusError
-		providerErr := fmt.Errorf("%w: agent_id=%s provider=%s",
-			ErrAgentNeedsProvider, rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.ID, unknownProviderID)
+		providerErr := withErrorFacts(fmt.Errorf("%w: agent_id=%s provider=%s",
+			ErrAgentNeedsProvider, rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.ID, unknownProviderID),
+			rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.Name, unknownProviderID, "")
 		llm := TranslateTurnError(providerErr)
 		logger.WarnCF("agent", "Turn refused: the agent's provider is unknown",
 			map[string]any{"agent_id": rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.ID, "provider": unknownProviderID})
@@ -727,7 +719,8 @@ func (rp *agentLoopRunTurnPrepare) assembleInitialContext() (agentLoopRunTurnCon
 	// (US-3.AC4).
 	if rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.needsModelSnapshot() {
 		rp.rc.rx.rr.rq.ri.turnStatus = TurnEndStatusError
-		modelErr := fmt.Errorf("%w: agent_id=%s", ErrAgentModelUnassigned, rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.ID)
+		modelErr := withErrorFacts(fmt.Errorf("%w: agent_id=%s", ErrAgentModelUnassigned, rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.ID),
+			rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.Name, "", "")
 		llm := TranslateTurnError(modelErr)
 		logger.WarnCF("agent", "Turn refused: the agent has no model assigned",
 			map[string]any{"agent_id": rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.ID})
@@ -759,10 +752,9 @@ func (rp *agentLoopRunTurnPrepare) assembleInitialContext() (agentLoopRunTurnCon
 	// EventKindError is what the SPA renders.
 	if _, windowExempt, windowUnknown := rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.windowSnapshot(); windowUnknown && !windowExempt {
 		rp.rc.rx.rr.rq.ri.turnStatus = TurnEndStatusError
-		windowErr := fmt.Errorf("%w: agent_id=%s model=%s", ErrContextWindowUnknown, rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.ID, rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.Model)
-		if flow, stop := rp.saveTurnInput(); stop {
-			return flow, true
-		}
+		windowProvider, windowModel := rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.primaryModelPair()
+		windowErr := withErrorFacts(fmt.Errorf("%w: agent_id=%s model=%s", ErrContextWindowUnknown, rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.ID, rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.Model),
+			rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.Name, windowProvider, windowModel)
 		llm := TranslateTurnError(windowErr)
 		rp.rc.rx.rr.rq.ri.rf.rt.al.emitEvent(
 			EventKindError,
@@ -850,15 +842,29 @@ func (rp *agentLoopRunTurnPrepare) selectTurnProvider() agentLoopRunTurnConducto
 		}
 	}
 
-	if flow, stop := rp.saveTurnInput(); stop {
-		return flow
+	// Save user message to session
+	if !rp.rc.rx.rr.rq.ri.rf.rt.ts.opts.NoHistory && !rp.rc.rx.rr.rq.ri.rf.rt.ts.userInputInWindow && (strings.TrimSpace(rp.rc.rx.rr.rq.ri.rf.rt.ts.userMessage) != "" || len(rp.rc.rx.rr.rq.ri.rf.rt.ts.media) > 0) {
+		rootMsg := providers.Message{
+			Role:    "user",
+			Content: rp.rc.rx.rr.rq.ri.rf.rt.ts.userMessage,
+			Media:   append([]string(nil), rp.rc.rx.rr.rq.ri.rf.rt.ts.media...),
+		}
+		if _, err := rp.rc.rx.rr.rq.ri.rf.rt.ts.appendWindowMessage(rootMsg, rp.rc.rx.rr.rq.ri.rf.rt.al.inputProducer(rp.rc.rx.rr.rq.ri.rf.rt.ts)); err != nil {
+			rt := rp.rc.rx.rr.rq.ri.rf.rt
+			// §13.8.5 B7 root: this append runs before any model call or
+			// tool of the turn, so the message was not sent and nothing ran.
+			err = markNotSavedStage(err, notSavedRootAdmission)
+			var status TurnEndStatus
+			rp.rc.ret0, status, rp.rc.ret1 = rt.al.contextWindowTurnExit(rt.ts, rt.iteration, rt.llmModel, err)
+			rp.rc.rx.rr.rq.ri.turnStatus = status
+			return agentLoopRunTurnConductorReturn
+		}
 	}
 
 	rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.mu.RLock()
 
 	var usedLight bool
-	rp.rc.rx.rr.rq.ri.rf.rt.activeCandidates, rp.rc.rx.rr.rq.ri.activeModel, usedLight = rp.rc.rx.rr.rq.ri.rf.rt.al.selectCandidates(rp.rc.rx.rr.rq.ri.rf.rt.ts.agent, rp.rc.rx.rr.rq.ri.rf.rt.ts.userMessage, rp.rc.rx.rr.rq.ri.messages,
-		turnModelPicked(rp.rc.rx.rr.rq.ri.rf.rt.ts.opts.Metadata))
+	rp.rc.rx.rr.rq.ri.rf.rt.activeCandidates, rp.rc.rx.rr.rq.ri.activeModel, usedLight = rp.rc.rx.rr.rq.ri.rf.rt.al.selectCandidates(rp.rc.rx.rr.rq.ri.rf.rt.ts.agent, rp.rc.rx.rr.rq.ri.rf.rt.ts.userMessage, rp.rc.rx.rr.rq.ri.messages)
 	rt := rp.rc.rx.rr.rq.ri.rf.rt
 	rt.activeProvider = rt.ts.agent.Provider
 	rt.providerSelectionErr = nil
@@ -1601,6 +1607,7 @@ func (rt *agentLoopRunTurn) callProviderOnce(messagesForCall []providers.Message
 	// request holding a PDF is refused before any provider call when no model
 	// list is loaded to decide whether a model reads PDFs (FR-3).
 	rt.pdfAttempts = nil
+	rt.providerFirstFailedAt.Store(0) // a new provider round waits afresh
 	if refusal := rt.refuseUncheckablePDFs(messagesForCall); refusal != nil {
 		return nil, refusal
 	}

@@ -5,13 +5,19 @@
 // producer (pkg/tools/fserrors.go::ProtectedInternalFileResult: the same
 // PermissionDenied shape, permanent:true, code protected_internal_file).
 // The marker decides; the prose fallback stays until S1 assembly.
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, afterEach } from 'vitest'
 import { render, screen, fireEvent } from '@testing-library/react'
 import type { MessagePartStatus } from '@assistant-ui/react'
 import type { PermissionDenied } from '@/lib/api/generated/asyncapi-types'
 import { GenericToolCall } from './GenericToolCall'
 import { resolveToolResult } from './toolResultDisplay'
 import { isProtectedInternalFileDenial } from './toolResultSentinels'
+import { useChatPreferencesStore } from '@/store/chatPreferences'
+
+// Each test starts at the default level again; a test that needs Verbose sets it.
+afterEach(() => {
+  useChatPreferencesStore.setState(useChatPreferencesStore.getInitialState(), true)
+})
 
 // A reason with NONE of the fallback phrases: only the code can classify it.
 const NEUTRAL_REASON = 'access denied for /home/u/.omnipus/sessions/a.jsonl'
@@ -43,6 +49,9 @@ describe('#1284 structured marker', () => {
   })
 
   it('the tool row shows the protected-file block, not the ordinary permission-denied block', () => {
+    // Notifications spec §12.2 row L6 (D75 a): at Normal this call is one
+    // name-only line, so the check of the full row runs at Verbose.
+    useChatPreferencesStore.setState({ detailLevel: 'verbose' })
     render(<GenericToolCall toolName="exec" result={marked} status={DONE} isError />)
     fireEvent.click(screen.getByRole('button'))
     const block = screen.getByTestId('result-protected-file')

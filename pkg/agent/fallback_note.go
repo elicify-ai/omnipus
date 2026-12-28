@@ -35,11 +35,20 @@ var fallbackNoteSuppressed atomic.Uint64
 // plainly, instead of the generic "was unavailable" that hides the
 // misconfiguration. The D12 hint appears ONLY when unavailable_code is
 // model_retired.
+//
+// Notifications spec §11.4 item 3 and S-107 (FR-051): when the first model's
+// answer carried the provider's own words, the note quotes them, extracted
+// and masked (§13.3, §15.1), before its closing period: `… was unavailable:
+// "overloaded".` Without them the note is unchanged.
 func fallbackNoteText(answeredModel, unavailableModel, unavailableCode string, attemptErr error) string {
-	if fallbackAttemptBadModel(attemptErr) {
-		return fmt.Sprintf("Answered by the Fallback model (%s) because %s was not found or is not offered by its provider.", answeredModel, unavailableModel)
+	quote := ""
+	if says := attemptProviderSays(attemptErr); says != "" {
+		quote = `: "` + says + `"`
 	}
-	text := fmt.Sprintf("Answered by the Fallback model (%s) because %s was unavailable.", answeredModel, unavailableModel)
+	if fallbackAttemptBadModel(attemptErr) {
+		return fmt.Sprintf("Answered by the Fallback model (%s) because %s was not found or is not offered by its provider%s.", answeredModel, unavailableModel, quote)
+	}
+	text := fmt.Sprintf("Answered by the Fallback model (%s) because %s was unavailable%s.", answeredModel, unavailableModel, quote)
 	if unavailableCode == string(CodeModelRetired) {
 		text += " Pick a new model in the agent's settings."
 	}
@@ -158,9 +167,9 @@ func safeProviderErrorCode(err error) string {
 // queueProviderFallbackNote is the §7.4 fallback-success hook, called from
 // callProviderOnce on every fallback success. Always emits the
 // EventKindProviderFallback frame (§7.4: a later iteration re-frames); queues
-// the transcript note only when the (unavailable, answered) pair is fresh —
-// checked against this turn's queued set (MIN-102) and the session transcript
-// (restart-safe once-per-pair, C-17/C-18).
+// the transcript note only when the (unavailable, answered) pair is fresh
+// for this turn — checked against this turn's queued set (MIN-102) and the
+// session transcript (restart-safe once per turn and pair, §11.4 item 5).
 func (ts *turnState) queueProviderFallbackNote(answeredModel string, attempts []providers.FallbackAttempt) {
 	if ts.transcriptStore == nil || ts.transcriptSessionID == "" {
 		fallbackNoteSuppressed.Add(1)
@@ -173,6 +182,8 @@ func (ts *turnState) queueProviderFallbackNote(answeredModel string, attempts []
 		return
 	}
 	code := fallbackUnavailableCode(attemptErr)
+	// §11.4 item 3: the frame's text is byte-identical to the saved note.
+	noteText := fallbackNoteText(answeredModel, unavailableModel, code, attemptErr)
 	ts.al.emitEvent(
 		EventKindProviderFallback,
 		ts.eventMeta("runTurn", "turn.llm.fallback"),
@@ -184,6 +195,7 @@ func (ts *turnState) queueProviderFallbackNote(answeredModel string, attempts []
 			AnsweredModel:    answeredModel,
 			UnavailableModel: unavailableModel,
 			UnavailableCode:  code,
+			Text:             noteText,
 		},
 	)
 
@@ -198,9 +210,9 @@ func (ts *turnState) queueProviderFallbackNote(answeredModel string, attempts []
 	}
 	ts.mu.Unlock()
 
-	// Session-level check (restart-safe once-per-pair): the transcript is
-	// the authority.
-	noted, err := sessionTranscriptHasFallbackNote(ts.transcriptStore, ts.transcriptSessionID, unavailableModel, answeredModel)
+	// Session-level check (restart-safe once per turn and pair, §11.4 item
+	// 5): the transcript is the authority.
+	noted, err := sessionTranscriptHasFallbackNote(ts.transcriptStore, ts.transcriptSessionID, ts.turnID, unavailableModel, answeredModel)
 	if err != nil {
 		// Read failure: suppress the note (fail toward silence, never toward
 		// duplicate notes — a chat must not fill with notes, C-17).
@@ -215,7 +227,7 @@ func (ts *turnState) queueProviderFallbackNote(answeredModel string, attempts []
 		ID:               uuid.New().String(),
 		Type:             session.EntryTypeProviderFallback,
 		Role:             "system",
-		Content:          fallbackNoteText(answeredModel, unavailableModel, code, attemptErr),
+		Content:          noteText,
 		Timestamp:        time.Now().UTC(),
 		AgentID:          ts.resolveActiveAgentID(),
 		TurnID:           ts.turnID,
@@ -261,14 +273,17 @@ func (ts *turnState) writePendingFallbackNotes() {
 }
 
 // sessionTranscriptHasFallbackNote reports whether the session transcript
-// already holds a provider_fallback note for the pair.
-func sessionTranscriptHasFallbackNote(store *session.UnifiedStore, sessionID, unavailableModel, answeredModel string) (bool, error) {
+// already holds a provider_fallback note for the pair in this turn
+// (notifications spec §11.4 item 5: once per turn, unavailable model and
+// answering model, so a later reply saves and quotes its own cause).
+func sessionTranscriptHasFallbackNote(store *session.UnifiedStore, sessionID, turnID, unavailableModel, answeredModel string) (bool, error) {
 	entries, err := store.ReadTranscript(sessionID)
 	if err != nil {
 		return false, err
 	}
 	for _, e := range entries {
 		if e.Type == session.EntryTypeProviderFallback &&
+			e.TurnID == turnID &&
 			e.UnavailableModel == unavailableModel &&
 			e.Model == answeredModel {
 			return true, nil
@@ -283,7 +298,13 @@ func (ts *turnState) turnWaitBudgetForChain() *providers.WaitBudget {
 	ts.mu.Lock()
 	defer ts.mu.Unlock()
 	if ts.turnWaitBudget == nil {
-		ts.turnWaitBudget = providers.NewWaitBudget(providers.MaxWaitBudgetPerTurn)
+		budget := providers.MaxWaitBudgetPerTurn
+		if ts.al != nil {
+			if d := time.Duration(ts.al.turnWaitBudgetOverride.Load()); d > 0 {
+				budget = d
+			}
+		}
+		ts.turnWaitBudget = providers.NewWaitBudget(budget)
 	}
 	return ts.turnWaitBudget
 }

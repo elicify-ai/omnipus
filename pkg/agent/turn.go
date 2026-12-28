@@ -506,7 +506,7 @@ type turnState struct {
 
 	// pendingFallbackNotes holds this turn's queued fallback-note transcript
 	// entries (provider-messages §7.4): queued by
-	// queueProviderFallbackNote (once per (session, pair)), written at turn
+	// queueProviderFallbackNote (once per turn and pair), written at turn
 	// end AFTER the assistant answer entry (MIN-103/FB-2) by
 	// writePendingFallbackNotes, whose defer registration in runTurn sits
 	// before finalizeStreamer's so LIFO runs it after the streamer's write.

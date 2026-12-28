@@ -73,6 +73,13 @@ type agentLoopRunTurn struct {
 	// prevents retrying a 429 after partial output without optional streamer
 	// methods.
 	providerCallStreamedBytes atomic.Int64
+	// providerAttemptSeq numbers the turn's dispatched provider attempts
+	// across every layer (1, 2, 3 …) for the per-attempt log line, and
+	// providerFirstFailedAt (Unix nanoseconds, 0 for none) is when this
+	// provider round's first attempt failed, for the recovery record line
+	// (provider_attempt_log.go).
+	providerAttemptSeq    atomic.Int64
+	providerFirstFailedAt atomic.Int64
 	// providerCallAttachCache scopes ONE provider round (one callProviderOnce):
 	// candidate key → the attempt stage with this candidate's inspection
 	// IMAGES, upload page images and preview_document forms attached and

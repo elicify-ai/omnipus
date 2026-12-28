@@ -311,7 +311,9 @@ export const useChatStore = create<ChatStore>((set, get) => {
         return applyHistoryPageToBucket(b, page, 'latest', baseline)
       })
       // #1452 D2 A2.4: an authoritative commit voids older full-content reads.
-      if (committed) advanceHistoryEntryGenerations(sid, page.entries.map(entry => entry.historyPosition))
+      if (committed) {
+        advanceHistoryEntryGenerations(sid, page.entries.map(entry => entry.historyPosition))
+      }
     },
 
     // Foreground selectors — derived from sessionsById[activeSessionId].
