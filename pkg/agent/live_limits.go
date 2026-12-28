@@ -209,6 +209,12 @@ func NewLiveLimits(opts LiveLimitsOptions) *LiveLimits {
 	if ll.now == nil {
 		ll.now = time.Now
 	}
+	// The question follows no redirect, whichever client asks: the answer is
+	// at the saved address or there is none, and neither the key nor the
+	// model name is sent on to another address.
+	client := *ll.client
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	ll.client = &client
 	return ll
 }
 
