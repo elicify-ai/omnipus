@@ -600,7 +600,6 @@ const WITNESS_KINDS: Record<string, WitnessKind> = {
   'signed-in-browsers': 'name-line', // spec line 466: the search entry's own name as the row's name line
   // heading rows — the map/ruling names the row by its heading
   'model-providers': 'heading', // The row's own "Model providers" block heading.
-  'image-model': 'heading',
   'connected-programs': 'heading', // S1: Connected programs
   'security-health': 'heading', // row 34: "Security health"
   'god-mode': 'heading', // row 59; D-9 row 8: "God Mode" (the action button carries "…")
@@ -610,6 +609,7 @@ const WITNESS_KINDS: Record<string, WitnessKind> = {
   storage: 'heading', // §2 read-only displays (line 170): the "Storage" heading
   // name-line rows — the row's/group's own name line or a read-only value;
   // the ONLY rows the own-text leg may witness (CHECK R10-01)
+  'image-model': 'name-line', // Create and change pictures, US-5.1: the named card.
   'shell-workspace-limit': 'name-line', // row 44: the row's own name line
   'allowed-folders': 'name-line', // row 45: the row's own name line
   'internal-network-addresses': 'name-line', // row 46: the row's own name line

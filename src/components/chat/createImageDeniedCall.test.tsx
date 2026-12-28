@@ -198,7 +198,7 @@ function decodeGoQuoted(source: string, start: number): { value: string; end: nu
       try {
         value = JSON.parse(raw) as string
       } catch (error) {
-        throw new Error(`cannot decode Go string literal ${raw} at offset ${start}: ${String(error)}`)
+        throw new Error(`cannot decode Go string literal ${raw} at offset ${start}: ${String(error)}`, { cause: error })
       }
       return { value, end: i + 1 }
     }
