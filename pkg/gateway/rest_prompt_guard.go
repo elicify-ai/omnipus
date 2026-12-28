@@ -11,6 +11,7 @@ import (
 
 	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/audit"
+	"github.com/elicify-ai/omnipus/pkg/config"
 )
 
 // HandlePromptGuard handles GET/PUT /api/v1/security/prompt-guard.
@@ -20,20 +21,17 @@ import (
 //	{"level": "low"|"medium"|"high", "requires_restart": false}
 //
 // PUT accepts {"level": "low"|"medium"|"high"} (case-sensitive), persists to
-// config.sandbox.prompt_injection_level via safeUpdateConfigJSON, triggers a
-// hot-reload via triggerReloadAndWait, and emits a security_setting_change audit entry.
-// Changes take effect immediately — requires_restart is false on successful reload.
+// config.sandbox.prompt_injection_level and emits a security_setting_change
+// audit entry. The save itself puts the level in use (publishing the new
+// configuration sets the running guard), so no reload follows; requires_restart
+// is true only when that failed, and applied_level is the level in use at the
+// moment of the save.
 // PUT is gated by adminWrap (withAuth → RequireNotBypass); dev_mode_bypass returns 503.
 func (a *restAPI) HandlePromptGuard(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
-		cfg := a.agentLoop.GetConfig()
-		level := cfg.Sandbox.PromptInjectionLevel
-		if level == "" {
-			level = "medium"
-		}
 		jsonOK(w, gen.PromptGuardResponse{
-			Level:           gen.PromptGuardResponseLevel(level),
+			Level:           gen.PromptGuardResponseLevel(promptGuardLevel(a.agentLoop.GetConfig())),
 			RequiresRestart: false,
 		})
 
@@ -69,16 +67,21 @@ func (a *restAPI) putPromptGuard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	oldLevel := a.agentLoop.GetConfig().Sandbox.PromptInjectionLevel
-	if oldLevel == "" {
-		oldLevel = "medium"
-	}
+	oldLevel := promptGuardLevel(a.agentLoop.GetConfig())
 
+	// Both parts of the answer describe the moment of this save: a save that
+	// went through put its level in use. Reading the level after the write lock
+	// is released could mix in a later save.
 	keys := canonicalConfigKeys("sandbox.prompt_injection_level")
-	ticket, writeErr := a.safeUpdateConfigJSONRecorded(applyFailedSourcePromptGuard, func(m map[string]any) error {
+	applied := string(body.Level)
+	_, writeErr := a.safeUpdateConfigJSONRecorded(applyFailedSourcePromptGuard, func(m map[string]any) error {
 		ensureMap(m, "sandbox")["prompt_injection_level"] = string(body.Level)
 		return nil
-	}, func() []configKeyPath { return keys })
+	}, func() []configKeyPath {
+		// Saved but not refreshed, the write lock is still held.
+		applied = promptGuardLevel(a.agentLoop.GetConfig())
+		return keys
+	})
 	var refreshErr *configRefreshError
 	if writeErr != nil && !errors.As(writeErr, &refreshErr) {
 		logsafeError("rest: update prompt_injection_level", "cause", configWriteFailureKind(writeErr))
@@ -96,51 +99,32 @@ func (a *restAPI) putPromptGuard(w http.ResponseWriter, r *http.Request) {
 
 	if refreshErr != nil {
 		// B3 (SFH-03): config.json holds the new level but the live refresh
-		// failed before the reload stage. The key was recorded as
-		// apply_failed inside the write lock; the answer is the C-6
+		// failed, so the previous level is still in use. The key was recorded
+		// as apply_failed inside the write lock; the answer is the C-6
 		// saved-but-not-applied 200.
 		logsafeError("rest: prompt guard level saved but the live refresh failed", "cause", configWriteFailureKind(writeErr))
-		warnMsg := "config saved to disk but the live refresh failed; restart the gateway to apply"
+		warnMsg := savedNotRefreshedText
 		jsonOK(w, gen.PromptGuardUpdateResponse{
 			Saved:           true,
 			RequiresRestart: true,
-			AppliedLevel:    gen.PromptGuardUpdateResponseAppliedLevel(body.Level),
+			AppliedLevel:    gen.PromptGuardUpdateResponseAppliedLevel(applied),
 			Warning:         &warnMsg,
 		})
 		return
-	}
-
-	confirmed, reloadErr := a.triggerReloadAndWaitOutcome()
-	if reloadErr != nil {
-		// Saved, not in use: listed as apply_failed before the answer (C-6).
-		// Dropped only when a successful apply already covers this write
-		// (B5, M-8, G2-B1).
-		a.applyFailed.recordAt(applyFailedSourcePromptGuard, ticket, keys)
-		slog.Info("rest: prompt guard level updated (restart required)", "level", logLevel)
-		warnMsg := "config saved to disk but hot-reload failed; restart the gateway to apply"
-		jsonOK(w, gen.PromptGuardUpdateResponse{
-			Saved:           true,
-			RequiresRestart: true,
-			AppliedLevel:    gen.PromptGuardUpdateResponseAppliedLevel(body.Level),
-			Warning:         &warnMsg,
-		})
-		return
-	}
-	if !confirmed {
-		slog.Warn("rest: hot-reload after prompt guard level update did not confirm within the poll window; "+
-			"running agents may still be enforcing the previous prompt-injection level",
-			"level", logLevel)
-	}
-
-	if confirmed {
-		// G2-B1: only a confirmed reload proves this write is in use.
-		a.applyFailed.appliedAt(applyFailedSourcePromptGuard, ticket.seq)
 	}
 	slog.Info("rest: prompt guard level updated", "level", logLevel)
 
 	jsonOK(w, gen.PromptGuardUpdateResponse{
 		Saved:           true,
 		RequiresRestart: false,
-		AppliedLevel:    gen.PromptGuardUpdateResponseAppliedLevel(body.Level),
+		AppliedLevel:    gen.PromptGuardUpdateResponseAppliedLevel(applied),
 	})
+}
+
+// promptGuardLevel is the level cfg puts in use; an unset level means medium.
+func promptGuardLevel(cfg *config.Config) string {
+	if cfg.Sandbox.PromptInjectionLevel == "" {
+		return "medium"
+	}
+	return string(cfg.Sandbox.PromptInjectionLevel)
 }

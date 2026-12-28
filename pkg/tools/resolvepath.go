@@ -863,6 +863,28 @@ func (h *PathHandle) Remove() error {
 	return nil
 }
 
+// OpenFolder opens the handle's target, a directory, and keeps it open: the
+// returned root stays on that very directory, whatever its path leads to later.
+// The caller closes it; it remains usable after h.Close(). A readOnly handle and
+// one that leads into a skill are refused, as in OpenAppend, and so is one without a
+// root, for example for a folder outside the working folder that is only read.
+func (h *PathHandle) OpenFolder() (*os.Root, error) {
+	if h.readOnly {
+		return nil, ErrHandleReadOnly
+	}
+	if h.skillWrite != nil || h.skillsWriteAudit != nil {
+		return nil, fmt.Errorf("%w: a skill is changed only by writing whole files", ErrCarveOut)
+	}
+	if h.root == nil {
+		return nil, fmt.Errorf("%w: this folder can't be opened to write", ErrOutsideScope)
+	}
+	folder, err := h.root.OpenRoot(h.rel)
+	if err != nil {
+		return nil, fmt.Errorf("failed to open directory: %w", err)
+	}
+	return folder, nil
+}
+
 // Stat returns the handle's target FileInfo.
 func (h *PathHandle) Stat() (os.FileInfo, error) {
 	if h.root == nil {

@@ -16,8 +16,8 @@
 //	           task really gets another agent ... All gone".
 //
 // The tools are real, the task store they write is real. The option name is
-// the contract's (`approved_login_references`); the refusal wording is the
-// developer's to choose — the tests pin only that it names the option.
+// the contract's (`approved_login_references`); the refusal wording is
+// free — the tests pin only that it names the option.
 package tools
 
 import (

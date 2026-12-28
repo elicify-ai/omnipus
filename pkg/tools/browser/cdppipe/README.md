@@ -57,7 +57,7 @@ spawn the process); get the PID/crash handle from the `*exec.Cmd` captured via
 ## Tests
 
 - `TestPipeConn_FramingRoundTrip`, `TestPipeConn_ConcurrentRequests`,
-  `TestFrame_RoundTripAndNULRejection` — framing, id-matching, event dispatch,
+  `TestPipeConn_MessageBoundaries` — framing, id-matching, event dispatch,
   concurrency; **no real Chrome** (`os.Pipe` fakes).
 - `smoke_test.go` (`//go:build cdppipesmoke`) — real-Chrome end-to-end drive of
   the epic's CDP calls + a no-TCP-listener assertion. Excluded from normal CI.

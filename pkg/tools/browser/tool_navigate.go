@@ -827,7 +827,7 @@ func watchRedirectHops(tabCtx context.Context) *redirectHopRecorder {
 		defer r.mu.Unlock()
 		switch e := ev.(type) {
 		case *network.EventRequestWillBeSent:
-			if e.Type != network.ResourceTypeDocument || e.FrameID != mainFrame {
+			if e.Request == nil || e.Type != network.ResourceTypeDocument || e.FrameID != mainFrame {
 				return
 			}
 			r.seen = append(r.seen, e.Request.URL)
@@ -836,6 +836,9 @@ func watchRedirectHops(tabCtx context.Context) *redirectHopRecorder {
 				r.pages[e.LoaderID] = &pageOnTheWay{first: e.Request.URL}
 			}
 		case *network.EventResponseReceived:
+			if e.Response == nil {
+				return
+			}
 			if r.request != "" && e.RequestID == r.request {
 				r.code = e.Response.Status
 			}

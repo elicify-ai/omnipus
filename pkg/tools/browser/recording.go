@@ -440,6 +440,8 @@ func recordAction(ctx context.Context, call browserCall, result *tools.ToolResul
 		outcome = "the tool crashed"
 	case result.IsError:
 		outcome = withoutSent(result.ContentForLLM(), sent)
+	case errors.Is(result.Err, errHalfDone):
+		outcome = "not finished"
 	}
 
 	picture, missing := rec.pictureAfter(ctx, call.scope)

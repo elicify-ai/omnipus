@@ -131,16 +131,6 @@ var allowlistedRawFSFilesBrowser = map[string]string{
 		"Chrome gave the download. The name that a website suggests is never part of these " +
 		"paths, nor is a caller-supplied \"path\" tool argument. Same " +
 		"profile-directory category as manager.go and trim.go.",
-	"downloads_publish.go": "names a complete download in downloads/ of the " +
-		"working folder (not a Tool, never a caller-supplied \"path\" tool " +
-		"argument). The last step moves the staged file by path, which includes " +
-		"os.CreateTemp, os.Link and os.Rename, calls this scan does not look for. " +
-		"The folder is resolved through ResolvePath before, and the name is " +
-		"cleaned to a single plain one. No file that was there before is " +
-		"overwritten: a taken name gets a number, and os.Rename only replaces the " +
-		"empty file just made for it. Afterwards the finished file is checked " +
-		"through ResolvePath again and removed when that refuses it " +
-		"(moveToDownloads in downloads.go, which stays scanned).",
 	"trim.go": "ADR-075 FR-072..074 profile cache trimming (not a Tool). Its " +
 		"RemoveAll targets are computed by trimAllowListPaths as " +
 		"<profile dir> joined with entries from the fixed trimAllowList " +

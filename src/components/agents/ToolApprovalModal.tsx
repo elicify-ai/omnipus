@@ -98,6 +98,7 @@ import { useUiStore } from '@/store/ui'
 import { useSessionStore } from '@/store/session'
 import { forceLogout } from '@/lib/authLogout'
 import { humanizeToolName } from '@/lib/humanizeToolName'
+import { browserActivityLine } from '@/lib/browserActivityLine'
 import { queryClient } from '@/lib/queryClient'
 import { TOOL_APPROVAL_PREVIEWS } from './approvalPreviews/registry'
 import type { ToolApprovalPreviewContext } from './approvalPreviews/types'
@@ -497,7 +498,7 @@ function ToolApprovalCard({
             <div>
               <p className="text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)] mb-[var(--space-1)]">Tool</p>
               <p className="font-mono text-[length:var(--type-body-compact-size)] text-[var(--color-accent)] font-semibold">
-                {humanizeToolName(toolName)}
+                {(toolName === 'browser_hover' && browserActivityLine(toolName, args)) || humanizeToolName(toolName)}
               </p>
             </div>
 

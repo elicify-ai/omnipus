@@ -1,7 +1,7 @@
 package agent
 
 // parity_s024_login_card_test.go — the whole-program rows of FR-024/FR-041
-// this run owns (S-024.12, S-024.15, S-024.16) in pkg/agent: the real loop,
+// covered here (S-024.12, S-024.15, S-024.16) in pkg/agent: the real loop,
 // the real browser (Chrome), the real page server, the real card machinery;
 // the model is a script (parity_login_fire_fixture_test.go).
 //

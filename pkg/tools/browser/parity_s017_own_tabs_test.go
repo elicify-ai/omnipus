@@ -161,12 +161,12 @@ func (w *parityWheel) personCaptureReady(t *testing.T) {
 	// (personInput's frame-state loop), which crashed there on a nil
 	// capture because only mgr.captures was set. Store it.
 	w.capture = cs
-	w.mgr.mu.Lock()
+	w.mgr.captureMu.Lock()
 	if w.mgr.captures == nil {
 		w.mgr.captures = map[string]*CaptureSession{}
 	}
 	w.mgr.captures[sid] = cs
-	w.mgr.mu.Unlock()
+	w.mgr.captureMu.Unlock()
 	_, first, err := w.mgr.activeTargetSnapshot(sid)
 	require.NoError(t, err, "the active tab is known")
 	_, err = cs.BeginFrameTransition(string(first), 800, 600, 1)

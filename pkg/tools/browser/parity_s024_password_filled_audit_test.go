@@ -61,8 +61,8 @@ func (r *j4LoginResolver) LoginUse(context.Context, string) tools.LoginUse {
 
 func (r *j4LoginResolver) MayAskForLogin(context.Context) bool { return true }
 
-// j4FieldServer serves ALL four field behaviours from ONE server, by path
-// (the developer's correction): empty, locked and div must run on the same
+// j4FieldServer serves ALL four field behaviours from ONE server, by path:
+// empty, locked and div must run on the same
 // site the login is stored for — a second port is another website, and the
 // right answer there is M-41, not the row-2 refusals. Any path not naming a
 // behaviour serves the honest field.

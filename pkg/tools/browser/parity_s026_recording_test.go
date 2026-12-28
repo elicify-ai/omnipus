@@ -114,6 +114,8 @@ func parityS026VideoRegistry(t *testing.T) (*tools.ToolRegistry, *BrowserManager
 	t.Cleanup(func() {
 		captureStarter.Store(nil)
 		mgr.Shutdown()
+		// The shutdown can leave a note for the next result of the same chat and agent.
+		recordingNotes(context.Background(), turnScope{mgr: mgr, key: testKey, home: testOwner})
 	})
 	return registry, mgr, home
 }

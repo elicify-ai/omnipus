@@ -875,6 +875,11 @@ test.describe('order 32 — S-4.4 planted-cookie recovery in a real browser', ()
     await waitForConnected(page, { timeout: 15_000 })
     const usernameBefore = await page.evaluate(() => localStorage.getItem('omnipus_auth_username'))
     expect(usernameBefore, 'baseline: the browser is signed in').toBeTruthy()
+    const genuineBefore = (await page.context().cookies(`${BASE_URL}/api/`)).filter((c) => c.name === 'omnipus-session')
+    expect(genuineBefore.length, 'baseline: exactly one genuine session before planting').toBe(1)
+    expect(genuineBefore[0].path, 'baseline: the genuine session is at Path=/').toBe('/')
+    const genuineValueBefore = genuineBefore[0].value
+    expect(genuineValueBefore !== '', 'baseline: the genuine session is nonempty').toBe(true)
 
     // Record which SPA GET met the planted-cookie 401, so the Retry can be
     // checked against that exact request.
@@ -940,14 +945,26 @@ test.describe('order 32 — S-4.4 planted-cookie recovery in a real browser', ()
     // fails, print the SHAPE of each listed entry (path, domain flag, expiry
     // past/session/future, empty value yes/no, never the value) so the next
     // failure shows whether the extra entries are expired empty leftovers.
-    // The assertion itself is unchanged; the error is re-thrown.
+    // Only expired AND empty clear remnants are ignored; session cookies and
+    // expired entries with a value still count. Compare identity without ever
+    // handing a cookie value to a matcher (which would print it on failure).
     try {
       await expect
-        .poll(async () => (await page.context().cookies(`${BASE_URL}/api/`)).filter((c) => c.name === 'omnipus-session').length, {
+        .poll(async () => {
+          const listed = await page.context().cookies(`${BASE_URL}/api/`)
+          const now = Date.now() / 1000
+          const remaining = listed.filter((c) => c.name === 'omnipus-session' &&
+            !(c.expires !== -1 && c.expires < now && c.value === ''))
+          return {
+            count: remaining.length,
+            genuine: remaining.length === 1 && remaining[0].path === '/' &&
+              remaining[0].value !== '' && remaining[0].value === genuineValueBefore,
+          }
+        }, {
           message: 'exactly one omnipus-session must remain for /api/ after the clear (the plant is gone, the genuine one stays)',
           timeout: 15_000,
         })
-        .toBe(1)
+        .toEqual({ count: 1, genuine: true })
     } catch (err) {
       // Best effort and bounded (5 s): a failed or stalled read must never replace
       // the original assertion error, which is re-thrown on every path below.

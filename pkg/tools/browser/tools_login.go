@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -238,6 +239,9 @@ func (c *loginCall) save(tab, call context.Context) *tools.ToolResult {
 		return c.fail("%s. Nothing was saved.", stayedErr)
 	}
 
+	if other := c.otherSiteOf(site); other != "" {
+		return c.fail("the name %q is already used for a saved login of %s. Nothing was saved. Use another name.", c.name, other)
+	}
 	login := credentials.SavedLogin{Name: c.name, Sites: []string{site}, SavedAt: time.Now().UTC()}
 	replaced, err := c.logins.Save(c.key.WorkspaceID(), c.agentID, login, contents)
 	if err != nil {
@@ -256,6 +260,24 @@ func (c *loginCall) save(tab, call context.Context) *tools.ToolResult {
 		result["note"] = "This site also uses the browser's built-in database (IndexedDB). That part is not saved, so the login may not work after loading."
 	}
 	return jsonResult(result)
+}
+
+// otherSiteOf returns the website of the saved login that has the name already, ""
+// when there is none or when it is the one of site: only that may be replaced. A
+// website is scheme, host and port.
+func (c *loginCall) otherSiteOf(site string) string {
+	logins, err := c.logins.List(c.key.WorkspaceID(), c.agentID)
+	if err != nil {
+		logger.WarnCF("browser", "Not every saved login could be read before a save", map[string]any{
+			"agent_id": c.agentID, "workspace_id": c.key.WorkspaceID(), "error": err.Error(),
+		})
+	}
+	for _, login := range logins {
+		if login.Name == c.name && !slices.Contains(login.Sites, site) {
+			return strings.Join(login.Sites, ", ")
+		}
+	}
+	return ""
 }
 
 func (c *loginCall) load(tab, call context.Context) *tools.ToolResult {

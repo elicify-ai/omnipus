@@ -21,11 +21,13 @@ type driveTest struct {
 
 	mu   sync.Mutex
 	seen map[string]int
+	// slow lets the answer to /slow go.
+	slow chan struct{}
 }
 
 func newDriveTest(t *testing.T, body string) *driveTest {
 	t.Helper()
-	d := &driveTest{parityWheel: newParityWheel(t), seen: map[string]int{}}
+	d := &driveTest{parityWheel: newParityWheel(t), seen: map[string]int{}, slow: make(chan struct{})}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		d.mu.Lock()
 		d.seen[r.URL.Path]++
@@ -40,6 +42,11 @@ func newDriveTest(t *testing.T, body string) *driveTest {
 console.error('frame before');
 setTimeout(() => { console.error('frame of the person'); fetch('/framedone'); }, 2500);
 </script>`)
+		case r.URL.Path == "/slow":
+			<-d.slow
+			http.Redirect(w, r, "/slowtarget", http.StatusFound)
+		case r.URL.Path == "/quick":
+			http.Redirect(w, r, "/quicktarget", http.StatusFound)
 		default:
 			fmt.Fprintf(w, "answer to %s", r.URL.Path)
 		}
@@ -89,6 +96,17 @@ func (d *driveTest) read(t *testing.T, source string) (text, note string) {
 	text, _ = got["text"].(string)
 	note, _ = got["note"].(string)
 	return text, note
+}
+
+// log is the log of the only tab.
+func (d *driveTest) log(t *testing.T) *pageLog {
+	t.Helper()
+	sets, _ := d.mgr.tabSetsByTarget()
+	require.Len(t, sets, 1)
+	for tab := range sets {
+		return pageLogOf(tab)
+	}
+	return nil
 }
 
 func requestNumber(t *testing.T, list, path string) int {
@@ -177,4 +195,52 @@ func TestPageLog_EmbeddedPageConnectedAfterTheDrive(t *testing.T) {
 	messages, _ := d.read(t, "messages")
 	require.Contains(t, messages, "frame before")
 	require.NotContains(t, messages, "frame of the person")
+}
+
+// A page that asks its server all the time while a person drives.
+func TestPageLog_ManyRequestsOfAPerson(t *testing.T) {
+	d := newDriveTest(t, `<script>
+async function poll(n) {
+  for (let i = 0; i < n; i += 50) {
+    await Promise.all(Array.from({length: 50}, (_, k) => fetch('/poll' + (i + k)).then(r => r.text())));
+  }
+  await fetch('/polled' + location.pathname.slice(1));
+}
+setTimeout(() => poll(`+strconv.Itoa(2*maxPageRequests)+`), 2500);
+</script>`)
+	for _, page := range []string{"page1", "page2"} {
+		d.agent(t, "browser_navigate", map[string]any{"url": d.url + "/" + page})
+		d.drives(t, "/polled"+page)
+
+		list, _ := d.read(t, "network")
+		require.NotContains(t, list, "/poll")
+		l := d.log(t)
+		l.mu.Lock()
+		kept, numbers, last := len(l.byID), len(l.personal), l.lastNumber
+		l.mu.Unlock()
+		require.Greater(t, last, 2*maxPageRequests, "the browser told us about the requests")
+		require.LessOrEqual(t, kept, 1, "only the page itself is kept after %s", page)
+		require.LessOrEqual(t, numbers, maxPageRequests, "after %s", page)
+	}
+}
+
+// A request of the person is answered after they gave the browser back, and the
+// answer sends it on to another address.
+func TestPageLog_RequestOfAPersonIsSentOnLater(t *testing.T) {
+	d := newDriveTest(t, drivePage)
+	answer := sync.OnceFunc(func() { close(d.slow) })
+	t.Cleanup(answer)
+	d.agent(t, "browser_navigate", map[string]any{"url": d.url + "/page"})
+	d.agent(t, "browser_evaluate", map[string]any{"js": "setTimeout(() => say('slow'), 2000); 'x'"})
+	d.drives(t, "/slow")
+	answer()
+	d.waitFor(t, "/slowtarget")
+	d.agent(t, "browser_evaluate", map[string]any{"js": "say('quick'); 'x'"})
+	d.waitFor(t, "/quicktarget")
+
+	list, note := d.read(t, "network")
+	require.NotContains(t, list, "/slow")
+	require.Contains(t, list, "/quick ", "the agent's own requests are listed")
+	require.Contains(t, list, "/quicktarget ")
+	require.Contains(t, note, personDroveNote)
 }

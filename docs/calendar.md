@@ -55,7 +55,7 @@ When a task runs by itself, nobody is there to answer a question. It may fill a 
 
 1. Store the login first: ask the agent in its chat to sign in to the website. It asks you with a [secure card](security.md#website-logins).
 2. Open the task's Calendar entry: in Week or Day, click a chip of the task. For a new event, pick the agent first. **Website logins**, directly below **Agent**, lists the logins of the chosen agent in this workspace, each with its website, name and user name. None is ticked at first.
-3. Tick the logins the task may use, at most 20, and save.
+3. Tick the logins the task may use, at most 20, and save. While a change of the logins or the agent is being saved, the ticks are locked, also if you close the task and open it again.
 
 To take an approval away, remove the tick and save. This blocks later attempts to use the login, but does not undo a fill already in progress. Only a signed-in person can approve a login. An agent cannot do it, and a request with a command-line token is refused.
 

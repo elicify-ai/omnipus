@@ -5,7 +5,7 @@
 // kept; then gone, without loading the calendar again."
 //
 // The panel half lives in TaskDetailPanel.websiteLogins.test.tsx. This file
-// owns the screen-side contract the developer's change introduces: the OPEN
+// owns the screen-side contract: the OPEN
 // entry follows the task BY ID, so when the task's agent changes while the
 // entry is open, the open entry shows the newest state. "Without loading
 // the calendar again" is about the person: they reload nothing — the change

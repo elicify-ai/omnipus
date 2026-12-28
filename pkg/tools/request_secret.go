@@ -78,7 +78,8 @@ func (t *RequestSecretTool) Execute(ctx context.Context, args map[string]any) *T
 		auditRefusal("request_refused")
 		return ErrorResult(err.Error())
 	}
-	result := NewToolResult("Secret request pending (request_id=" + rec.Card.RequestId + "). Wait for the person to submit or cancel the secure card.")
+	result := NewToolResult("Secret request pending (request_id=" + rec.Card.RequestId + "). Wait for the person to submit or cancel the secure card. " +
+		"You are told only when they submit it. If they write to you instead, the card may be closed already, so don't say that it is still open.")
 	result.ParksTurn = true
 	return result
 }

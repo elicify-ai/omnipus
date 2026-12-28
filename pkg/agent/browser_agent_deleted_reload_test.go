@@ -88,7 +88,7 @@ func TestParity_S017_20_AgentDeletedReloadKeepsPersonsBrowser(t *testing.T) {
 	// The row's browser comes from the loop's own configuration section —
 	// the same settings a reload compares (BrowserManager.SameSetup), so the
 	// reload below that changes only Agents.List keeps the running browser
-	// with its tabs and the person's wheel (A24). Run 7's lesson, the other
+	// with its tabs and the person's wheel (A24). The other
 	// direction: a test-installed factory does not survive the reload — the
 	// loop re-mints its factory on every reload, and SameSetup then rightly
 	// replaces a manager whose settings differ from the configuration's.
