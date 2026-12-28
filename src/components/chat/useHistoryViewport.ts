@@ -90,6 +90,19 @@ function setRoomBelow(scroller: HTMLElement, height: number): void {
   const slot = roomSlot(scroller)
   if (slot && roomBelow(scroller) !== height) slot.style.paddingTop = height > 0 ? `${height}px` : ''
 }
+/**
+ * Take away the room above the first row once the reader has scrolled past it,
+ * by the same distance on the page and in the scroll position, so nothing on the
+ * screen moves. Waiting for the next layout is too late: a reader who is back
+ * at the start by then sees the empty space.
+ */
+function dropPassedReadingRoom(scroller: HTMLElement): void {
+  const room = readingRoom(scroller)
+  const top = scroller.scrollTop
+  if (!room || top < room) return
+  setReadingRoom(scroller, 0)
+  scroller.scrollTop = top - room
+}
 /** Make the list just long enough to scroll to `top`. */
 function reachWithRoomBelow(scroller: HTMLElement, top: number): void {
   const content = roomSlot(scroller)?.parentElement
@@ -735,13 +748,13 @@ export function useHistoryViewport(scrollRef: RefObject<HTMLDivElement | null>, 
       void state.source?.returnToLatest(size).catch(error => logViewportReadRejection('latest', error))
     }
     arrived.current = true
+    if (!own) { dropPassedReadingRoom(scroller); trimRoomBelow(scroller) }
     lastTop.current = scroller.scrollTop
     if (own && state.history.viewMode === 'historical') correct()
     else {
       // Reader movement replaces the anchor. If no row is drawn at the new
       // position yet, hold none rather than keep correcting toward the old one.
       anchor.current = null
-      trimRoomBelow(scroller)
       capture()
     }
     if (state.history.requests.refresh.status !== 'idle') return
