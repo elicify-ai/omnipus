@@ -66,6 +66,9 @@ func (m *BrowserManager) OperatorSessionID() string {
 //	panel (here):           this chat's set HAS tabs -> drive that;
 //	                        otherwise the operator's.
 //
+// A view that is about to attach uses ClaimPanelTabSet, which also counts a set
+// that is just getting its first tab.
+//
 // Walk the two states they produce together and they never diverge. Operator
 // set EMPTY: the agent's first browse stays in its own set (focusedTabSet has
 // nothing to divert onto), so the chat HAS tabs and the panel follows it here.
@@ -86,16 +89,18 @@ func (m *BrowserManager) OperatorSessionID() string {
 // Holds m.mu only across the map lookup (hasTabsLocked), never across I/O, and
 // takes no other lock while holding it.
 func (m *BrowserManager) PanelTabSetID(chatSessionID string) string {
-	owner, err := TabOwnerSession(chatSessionID)
-	if err != nil {
-		return m.OperatorSessionID()
-	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.hasTabsLocked(owner) {
-		return sessionKey(m.key, owner)
+	return sessionKey(m.key, m.panelTabSetLocked(chatSessionID, m.hasTabsLocked))
+}
+
+// panelTabSetLocked is the panel's rule; there says whether a set counts. Caller
+// must hold m.mu.
+func (m *BrowserManager) panelTabSetLocked(chatSessionID string, there func(TabOwner) bool) TabOwner {
+	if owner, err := TabOwnerSession(chatSessionID); err == nil && there(owner) {
+		return owner
 	}
-	return sessionKey(m.key, TabOwnerWorkspace())
+	return TabOwnerWorkspace()
 }
 
 // BrowsingKey reports which browser this manager IS.
@@ -114,12 +119,21 @@ func (m *BrowserManager) BrowsingKey() BrowsingKey { return m.key }
 // dead key, and the next call LAZILY RECREATES a workspace-owned set with a
 // blank tab in it — an agent silently browsing in the operator's name, in a
 // window the operator is not looking at.
+//
+// A call that will open a first tab uses claimFocusedTabSet, which also counts a
+// set that is just getting its first tab.
 func (m *BrowserManager) focusedTabSet(home TabOwner) TabOwner {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.focusedTabSetLocked(home, m.hasTabsLocked)
+}
+
+// focusedTabSetLocked is the agent's rule; there says whether a set counts.
+// Caller must hold m.mu.
+func (m *BrowserManager) focusedTabSetLocked(home TabOwner, there func(TabOwner) bool) TabOwner {
 	if home.IsZero() {
 		return home
 	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
 	focused, ok := m.tabFocus[home.String()]
 	if !ok || focused.IsZero() || focused == home {
 		// No explicit take-over recorded. If this session has NO tabs of its
@@ -144,7 +158,7 @@ func (m *BrowserManager) focusedTabSet(home TabOwner) TabOwner {
 		// mid-task, and it grants no new reach: the human-control lock still
 		// runs on the resolved owner, so an agent still stands down while a
 		// human is actually driving.
-		if home != TabOwnerWorkspace() && !m.hasTabsLocked(home) && m.hasTabsLocked(TabOwnerWorkspace()) {
+		if home != TabOwnerWorkspace() && !there(home) && there(TabOwnerWorkspace()) {
 			return TabOwnerWorkspace()
 		}
 		return home

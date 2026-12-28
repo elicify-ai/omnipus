@@ -94,7 +94,34 @@ func resolveTurnScope(
 	return scope, nil
 }
 
-// callTabSet picks the tab set one call acts on. It is worked out anew for every
+// callTabSet picks the tab set one call acts on. A call that will open the first
+// tab of its set marks that set, or waits for the shared tab when that one is
+// being opened. A call that opens no tab, or that is refused because a person
+// drives, does neither.
+func callTabSet(
+	ctx context.Context, mgr *BrowserManager, key BrowsingKey, home TabOwner, toolName string,
+) (TabOwner, *tools.ToolResult) {
+	owner, failure := pickTabSet(ctx, mgr, key, home, toolName)
+	if failure != nil || owner.IsTurn() || !opensFirstTab(ctx, toolName) {
+		return owner, failure
+	}
+	if _, held := heldTabSet(ctx, mgr, key, owner); held {
+		return owner, nil
+	}
+	owner, release, err := mgr.claimFocusedTabSet(ctx, home)
+	if err != nil {
+		return TabOwner{}, tools.ErrorResult(toolName + ": " + err.Error())
+	}
+	// A person may have taken the wheel during the wait.
+	if _, held := heldTabSet(ctx, mgr, key, owner); held {
+		release()
+		return pickTabSet(ctx, mgr, key, home, toolName)
+	}
+	atCallEnd(ctx, release)
+	return owner, nil
+}
+
+// pickTabSet is the choice itself. It is worked out anew for every
 // call, because a person can take the browser or give it back at any moment:
 //
 //   - nobody drives: the turn's normal set (focusedTabSet), unless the agent
@@ -102,7 +129,7 @@ func resolveTurnScope(
 //   - a person drives: the turn's own extra tabs, if it has any. browser_open_tab
 //     opens the first one. Every other call stays on the normal set, where
 //     controlledResult refuses it.
-func callTabSet(
+func pickTabSet(
 	ctx context.Context, mgr *BrowserManager, key BrowsingKey, home TabOwner, toolName string,
 ) (TabOwner, *tools.ToolResult) {
 	normal := mgr.focusedTabSet(home)

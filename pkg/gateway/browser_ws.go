@@ -1548,7 +1548,14 @@ func (h *BrowserWSHandler) handleAttach(
 	chatSessionID := frame.SessionId // context/logging + wire echo ONLY — see doc comment above.
 	// Issue #671: resolved ONCE, here, and used for every live-view call this
 	// connection makes from now on (pinned via bindAttachment below).
-	panelSessionID := mgr.PanelTabSetID(chatSessionID)
+	// A tab the chat's agent is just opening counts, and the view waits for it.
+	panelSessionID, opened, err := mgr.ClaimPanelTabSet(workCtx, chatSessionID)
+	if err != nil {
+		sendFailure(sessionErrorStatus(chatSessionID, browserAttachFailureMessage(err)),
+			dropContext(chatSessionID, viewerID, "attach-failed"))
+		return
+	}
+	defer opened()
 	onStatus, onControl, onTabs := browserAttachCallbacks(wc, request.ctx, chatSessionID, viewerID)
 	controlledByOther, err := mgr.Live().AttachContext(workCtx, panelSessionID, viewerID, onStatus, onControl, onTabs)
 	if err != nil {
@@ -2252,6 +2259,9 @@ func browserAttachFailureMessage(err error) string {
 	slog.Error("browser: attach failed", "error", err)
 	if errors.Is(err, context.DeadlineExceeded) || strings.Contains(strings.ToLower(err.Error()), "timed out") {
 		return "browser_attach failed: the browser did not respond in time. Try again; details are in the server log."
+	}
+	if errors.Is(err, browser.ErrBrowserRestarting) {
+		return "browser_attach failed: the browser was restarting. Try again; details are in the server log."
 	}
 	return "browser_attach failed: the browser could not be started or attached. " +
 		"Check disk space and permissions; details are in the server log."
