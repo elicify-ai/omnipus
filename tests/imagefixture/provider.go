@@ -42,6 +42,9 @@ type Reply struct {
 	Release <-chan struct{}
 	Flushed chan<- error
 	Exited  chan<- bool
+
+	// CutShort advertises the full Body length and closes before its last byte.
+	CutShort bool
 }
 
 type Server struct {
@@ -80,6 +83,12 @@ func NewServer(t *testing.T, reply func(Request) Reply) *Server {
 func writeReply(w http.ResponseWriter, r *http.Request, reply Reply) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Content-Length", strconv.Itoa(len(reply.Body)))
+	if reply.CutShort {
+		w.Header().Set("Connection", "close")
+		w.WriteHeader(reply.Status)
+		_, _ = w.Write(reply.Body[:len(reply.Body)-1])
+		return
+	}
 	w.WriteHeader(reply.Status)
 	if reply.Release == nil {
 		_, _ = w.Write(reply.Body)

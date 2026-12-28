@@ -79,6 +79,7 @@ func TestLaneB22310ProviderDeleteOnlyClearsTheMatchingPairInItsConfigWrite(t *te
 	require.Equal(t, true, deleteRespBody(t, other)["deleted"])
 	require.NotContains(t, diskProviderIDs(t, home), "minimax-coding-plan")
 	laneB2RequireDeletePair(t, api, home, true)
+	expectImageWriterAudit(t, auditDir)
 
 	// Existing write-boundary seam: it fires before step 2 can change the
 	// file. Both the provider and the matching image pair must survive.
@@ -92,6 +93,7 @@ func TestLaneB22310ProviderDeleteOnlyClearsTheMatchingPairInItsConfigWrite(t *te
 	require.Equal(t, before, diskConfig(t, home), "a failed delete must not clear the pair in a separate write")
 	laneB2RequireDeletePair(t, api, home, true)
 	require.Equal(t, 1, countAuditEvents(t, auditDir, "provider.deleted"))
+	expectImageWriterAudit(t, auditDir)
 
 	testHookProviderDeleteConfigWrite = previousHook
 	removed := doProviderDelete(t, api, "openrouter", "", nil, true)
@@ -100,5 +102,7 @@ func TestLaneB22310ProviderDeleteOnlyClearsTheMatchingPairInItsConfigWrite(t *te
 	require.Equal(t, []string{"anthropic"}, diskProviderIDs(t, home))
 	laneB2RequireDeletePair(t, api, home, false)
 	require.Equal(t, 2, countAuditEvents(t, auditDir, "provider.deleted"))
-	require.Zero(t, countAuditEvents(t, auditDir, laneB2ImageAuditEvent), "provider removal is not a dedicated image-setting request")
+	expectImageWriterAudit(t, auditDir,
+		imageWriterAudit{[2]string{"openrouter", laneB2DeletePictureID}, [2]string{}, testClientIP(t)},
+	)
 }
