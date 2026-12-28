@@ -20,11 +20,11 @@ There is no per-token revocation endpoint in the current release. To invalidate 
 
 ## Kernel-enforced bind-port allow-list
 
-On Linux kernels with Landlock ABI v4 (kernel 6.8 and later; see
-`pkg/sandbox/sandbox_linux.go:67` — "Landlock ABI v4 network access rights
-(kernel 6.8+)"), programs started through the sandbox may bind TCP ports only
-inside `cfg.Sandbox.DevServerPortRange` (default
-`[18000, 18999]`) plus the gateway listener on port `5000`. Any `bind(2)` to a
+When Landlock TCP rules are active (Landlock ABI v4; see
+`pkg/sandbox/sandbox_linux.go:67`), allowed listening ports depend on the
+program's policy. The startup policy permits the configured preview range
+(`cfg.Sandbox.DevServerPortRange`, default `[18000, 18999]`) and service ports;
+Auto shell does not inherit that list. Any `bind(2)` to a
 port outside that allow-list returns `EACCES` from the kernel — including
 `bind(0.0.0.0:5173)` from a shell-spawned dev server.
 Shell commands and `environment_setup` runs in [God Mode](../security.md#god-mode)
@@ -38,11 +38,12 @@ through `/preview/<agent>/<token>/` with the bearer-token contract above.
 
 **Graceful degradation:** on kernels with Landlock ABI < 4 (no `NET_BIND_TCP`),
 this enforcement is silently inactive. The gateway probes runtime capability
-at boot via `probeLandlockABIPlatform()` (`pkg/sandbox/sandbox_linux.go:132`)
-and reports `landlock_enforced: false` on the `/health` endpoint when the
-feature is absent. Operators on such kernels still get tool-layer port-range
-validation (the `serve_web` tool refuses out-of-range ports), but a
-shell-spawned process can technically bind anywhere. Plan to upgrade to kernel
+at boot via `probeLandlockABIPlatform()` (`pkg/sandbox/sandbox_linux.go:132`).
+In `/health`, `landlock_enforced` describes the file rules, not the port rules:
+an older kernel can enforce files without enforcing ports. Operators on such
+kernels still get tool-layer port-range validation (the `serve_web` tool
+refuses out-of-range ports), but a shell-spawned process can technically bind
+anywhere. Plan to upgrade to kernel
 6.8+ for the full enforcement story.
 
 ---
@@ -53,7 +54,8 @@ On Linux kernels with Landlock ABI v4 (kernel 6.8 and later for the gateway's te
 
 - **`{53, 80, 443}`** — DNS, HTTP, HTTPS. Defined as `sandbox.DefaultConnectPorts` in `pkg/sandbox/sandbox.go`.
 - **`cfg.Sandbox.DevServerPortRange`** — every port in the configured range (default `[18000, 18999]`). Lets children connect back to gateway-owned dev servers and other agents' running web_serve sessions.
-- **The egress proxy's own port** — the proxy listens on `127.0.0.1:0`, so the operating system assigns its loopback port when the gateway starts (`pkg/sandbox/egress_proxy.go::NewEgressProxy`; on Linux in enforce mode the listener is reserved at boot, before Landlock restricts binds, in `pkg/sandbox/egress_reserve_linux.go`). That port is not inside the dev-server range, and only a `bash` command's per-turn policy adds it. In Ask mode it is always added. Under Auto-approve it is added for every command that may run, and that command gets exactly `{53, 80, 443}` plus the proxy port, not the dev-server range. A command that is refused does not start, so it gets no ports at all. Like every rule here it is port-level, so it also matches that port number on other hosts; because the port is random and usually high, the extra exposure is negligible (ADR-092 D8 correction, 2026-11-29).
+- **Omnipus's own service ports** — the gateway port and, if configured, the port for browser video and the one for the sign-in through the platform (`pkg/gateway/sandbox_apply.go::sandboxExtraPorts`).
+- **The egress proxy's own port** — the proxy listens on `127.0.0.1:0`, so the operating system assigns its loopback port when the gateway starts (`pkg/sandbox/egress_proxy.go::NewEgressProxy`; on Linux in enforce mode the listener is reserved at boot, before Landlock restricts binds, in `pkg/sandbox/egress_reserve_linux.go`). That port is not inside the dev-server range, and it is added for `bash` commands, `environment_setup` runs and development servers started by `serve_web`. For a `bash` command in Ask mode it is always added. Under Auto-approve it is added for every command that may run, and that command gets exactly `{53, 80, 443}` plus the proxy port, not the dev-server range. A command that is refused does not start, so it gets no ports at all. Like every rule here it is port-level, so it also matches that port number on other hosts; because the port is random and usually high, the extra exposure is negligible (ADR-092 D8 correction, 2026-11-29).
 
 Any `connect(2)` to a destination port outside that union returns `EACCES` from the kernel. This closes the raw-TCP-egress hole documented as threat **C4** in the insider-pentest report: a child issuing `socket() + connect()` directly (bypassing `HTTP_PROXY` env vars) can no longer reach unauthorised ports — including SSH (22), MySQL (3306), Redis (6379), or arbitrary backdoor channels on uncommon ports such as the redteam test target `127.0.0.1:1`.
 

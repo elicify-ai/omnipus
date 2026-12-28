@@ -310,11 +310,15 @@ func DeriveKernelPolicy(authored fspolicy.FSPolicy, in TurnPolicyInput) SandboxP
 	// `echo > /tmp/x` succeeded.
 	//
 	// Narrowed rather than removed, and only here. /tmp stays READABLE (things
-	// legitimately read from it) and EXECUTABLE, and the per-user $TMPDIR keeps
-	// its own write grant — that is the directory os.TempDir() returns and
-	// hardened_exec forwards to every child, so mktemp/npm/pip/git/go build are
-	// unaffected. What breaks is a tool writing to the SHARED /tmp specifically,
-	// which is precisely the write the authored policy says a turn may not make.
+	// legitimately read from it) and EXECUTABLE. mktemp, npm, pip, git and
+	// go build in a shell command keep working because TMPDIR is set for each
+	// command, to a folder that belongs to its work folder
+	// (pkg/tools/shell_env.go::composeExecutionEnv, as long as the document
+	// runtime is ready); it does not come from the gateway. A preview gets the
+	// same folder (pkg/tools/own_places.go::previewTempFolder). A per-user temp
+	// directory of the gateway itself, as on macOS, keeps its own write grant.
+	// What breaks is a tool writing to the SHARED /tmp specifically, which is
+	// precisely the write the authored policy says a turn may not make.
 	//
 	// The boot profile is deliberately left alone: this fixes the divergence
 	// where a divergence can exist, without changing gateway startup. The God

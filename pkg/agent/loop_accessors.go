@@ -38,16 +38,6 @@ func (al *AgentLoop) AuditLogger() *audit.Logger {
 	return al.auditLogger
 }
 
-// ExecProxy returns the SEC-28 SSRF proxy for exec child processes, or nil
-// when the proxy is disabled or failed to bind. Used by gateway handlers that
-// report the proxy status and by tests that exercise the proxy lifecycle.
-func (al *AgentLoop) ExecProxy() *security.ExecProxy {
-	if al == nil {
-		return nil
-	}
-	return al.execProxy
-}
-
 // PromptGuard returns the SEC-25 prompt-injection guard. Always non-nil after
 // NewAgentLoop — even when no config field is set, the factory returns a
 // medium-strictness guard. Used by runTurn and by gateway status handlers.

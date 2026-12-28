@@ -1822,10 +1822,6 @@ type CronToolsConfig struct {
 
 type ExecConfig struct {
 	ToolConfig `envPrefix:"OMNIPUS_TOOLS_EXEC_"`
-
-	// US-14: Route exec child process HTTP traffic through the local SSRF proxy.
-	// When true (default), HTTP_PROXY and HTTPS_PROXY are set on child processes.
-	EnableProxy bool `json:"enable_proxy,omitempty" env:"OMNIPUS_TOOLS_EXEC_ENABLE_PROXY"`
 }
 
 type SkillsToolsConfig struct {

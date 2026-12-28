@@ -19965,18 +19965,6 @@ type EvidenceRecord struct {
 	Truncated bool `json:"truncated"`
 }
 
-// ExecProxyStatus Runtime state of the exec SSRF proxy returned by GET /api/v1/security/exec-proxy-status (SEC-28).
-type ExecProxyStatus struct {
-	// Address Bound address in "host:port" format. Present only when running is true. Backend handler enforces this invariant; OpenAPI 3.0.3 cannot express conditional required fields.
-	Address *string `json:"address,omitempty"`
-
-	// Enabled Whether the exec proxy is configured to run (cfg.Tools.Exec.EnableProxy).
-	Enabled bool `json:"enabled"`
-
-	// Running Whether the proxy listener is currently bound and running.
-	Running bool `json:"running"`
-}
-
 // ExecutorCommandPreviewRequest Stateless request to preview the REAL command line Omnipus would spawn for a subagent_3p external-CLI worker with these settings — computed by calling the same buildArgs() logic each driver uses at real dispatch time (pkg/agent/runner/driver_{claude,codex,opencode}.go via the BuildClaudeArgs/BuildCodexArgs/BuildOpencodeArgs cross-package export), not a hand-maintained approximation. Body-driven and agent-agnostic (mirrors POST /system/cli-validate), so it needs no existing agent id. The web app uses it for the command preview on an existing external worker's Runtime tab. There is no cli_path member (T11 C-B1): the program for the CLI is the path a person saved in Settings -> Third-party agents, and a request that carries cli_path is refused with 400 in every inbound-validation mode.
 type ExecutorCommandPreviewRequest struct {
 	// Cli The three external CLI executors Omnipus can drive for a subagent_3p worker (kind="external-cli"): "claude-code" (pkg/agent/runner/driver_claude.go), "codex" (driver_codex.go), and "opencode" (driver_opencode.go). Shared by ExecutorConfig.cli (the agent's configured executor), ExecutorDefaults.cli (GET /api/v1/agents/executor-defaults' per-CLI reference row), and CliValidateRequest.cli (POST /api/v1/system/cli-validate) so the three stay a single generated type instead of three independently-declared enums that can drift apart (see the earlier oapi-codegen collision this schema resolves: before extraction, the symbol clash across the three inline enums forced generated constant names like "ExecutorConfigCliClaudeCode" instead of a clean shared "ExternalCliToolClaudeCode"). Titled "ExternalCliTool" rather than the shorter "ExternalCli" because ExecutorConfig.kind's "external-cli" enum VALUE (a completely different field, the execution- runtime selector) already generates an unprefixed Go constant literally named `ExternalCli` (of type ExecutorConfigKind) — reusing that identifier here would collide at compile time.
@@ -25601,7 +25589,7 @@ type PendingRestartEntry struct {
 	// AppliedValue Value currently in force. For "restart_required", the boot-time snapshot value; for "apply_failed", the value still in force, or null when unknown.
 	AppliedValue interface{} `json:"applied_value"`
 
-	// Key Dotted config key path (e.g. "sandbox.mode", "gateway.port"). Restart-gated keys: sandbox.mode, sandbox.audit_log, sandbox.allowed_paths, sandbox.workspace_path_guard, session.dm_scope, gateway.host, gateway.port, gateway.public_url, tools.run_in_workspace.warmup_timeout_seconds, sandbox.filesystem_model, tools.exec.enable_proxy, security.platform_auth.issuer, security.platform_auth.client_id, security.platform_auth.instance_id, security.platform_auth.keys. For reason "apply_failed", the key is a hot-reloaded key whose last save did not apply since boot (for example sandbox.prompt_injection_level, a rate limit, or a key named in a saved_not_refreshed answer). God Mode keys never appear.
+	// Key Dotted config key path (e.g. "sandbox.mode", "gateway.port"). Restart-gated keys: sandbox.mode, sandbox.audit_log, sandbox.allowed_paths, sandbox.workspace_path_guard, session.dm_scope, gateway.host, gateway.port, gateway.public_url, tools.run_in_workspace.warmup_timeout_seconds, sandbox.filesystem_model, security.platform_auth.issuer, security.platform_auth.client_id, security.platform_auth.instance_id, security.platform_auth.keys. For reason "apply_failed", the key is a hot-reloaded key whose last save did not apply since boot (for example sandbox.prompt_injection_level, a rate limit, or a key named in a saved_not_refreshed answer). God Mode keys never appear.
 	Key string `json:"key"`
 
 	// PersistedValue Value currently on disk (what will be applied after restart). Read from config.json at request time.
@@ -28048,9 +28036,6 @@ type RunnerTestResponseReason string
 
 // SandboxConfig Sandbox configuration returned by GET /api/v1/security/sandbox-config and as part of PUT /api/v1/security/sandbox-config responses.
 type SandboxConfig struct {
-	// AllowNetworkOutbound Whether outbound network access is permitted from the sandbox.
-	AllowNetworkOutbound *bool `json:"allow_network_outbound,omitempty"`
-
 	// AllowedPaths File system paths the sandboxed process may access. Empty array means use only default allowed paths.
 	AllowedPaths *[]string `json:"allowed_paths,omitempty"`
 
@@ -28109,9 +28094,6 @@ type SandboxConfigMode string
 
 // SandboxConfigUpdate Partial-update body for PUT /security/sandbox-config. All fields are optional — only fields present in the request are updated. At least one field must be supplied (the server returns 400 otherwise). Flat fields take precedence over nested equivalents when both are present in the same request body. mode and allowed_paths are restart-gated (the response includes requires_restart=true when either changes). ssrf.allow_internal and auto_approve are hot-reloaded. This endpoint is the routing target for ADR-092's global Auto-approve default write (auto_approve below) specifically because it already gates every write behind requireReAuth (see putSandboxConfig -> authenticateAndDecode in pkg/gateway/rest_sandbox_config.go) — the same password step-up God Mode and credential writes use. No new auth mechanism; the requirement is routing the write through this handler rather than a bespoke endpoint that bypasses it.
 type SandboxConfigUpdate struct {
-	// AllowNetworkOutbound Allow agent tool calls to make outbound network connections.
-	AllowNetworkOutbound *bool `json:"allow_network_outbound,omitempty"`
-
 	// AllowedPaths List of host filesystem paths the agent is allowed to read/write. Restart-gated. Must be absolute paths; empty list clears all exceptions.
 	AllowedPaths *[]string `json:"allowed_paths,omitempty"`
 

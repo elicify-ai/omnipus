@@ -325,9 +325,7 @@ a copy yourself.
     list)** opens to show that box. Text in an add box is not sent by the next
     **Save changes** unless you press **Add** again.
 
-    Other changes sent with the refused sandbox request stay unsaved. The
-    network proxy has a separate write on the same Save and can still save
-    successfully.
+    Other changes sent with the refused sandbox request stay unsaved.
 
     An entry returned to its add box is no longer part of the list. If the
     list is back to its saved value, it no longer counts as an unsaved or

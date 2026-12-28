@@ -8167,10 +8167,6 @@
       "lane": 6
     },
     {
-      "source": "src/components/settings/ExecProxyStatusCard.tsx",
-      "lane": 6
-    },
-    {
       "source": "src/components/settings/GatewayRestartModal.tsx",
       "lane": 6
     },

@@ -443,9 +443,11 @@ func (p *EgressProxy) handleConnect(w http.ResponseWriter, r *http.Request) {
 		upstream, err = net.DialTimeout("tcp", hostPort, 10*time.Second)
 	}
 	if err != nil {
-		// #nosec G706 -- host/err are discrete slog fields; escaped by both
-		// log sinks (see the sink detail noted on execproxy.go's SSRF-blocked
-		// log lines), no forgery surface.
+		// #nosec G706 -- host/err are passed as discrete slog key/value
+		// fields, never concatenated into the message string. Both log sinks
+		// (pkg/logger's JSON file writer and zerolog ConsoleWriter's
+		// needsQuote/strconv.Quote path for values containing control bytes)
+		// escape embedded newlines, so a crafted host cannot forge a log line.
 		slog.Warn("egress_proxy: connect dial failed",
 			"host", host, "error", err)
 		if p.audit != nil {
@@ -550,8 +552,8 @@ const (
 // always visible in logs even in tests/development.
 func (p *EgressProxy) deny(w http.ResponseWriter, host, reason string) {
 	// #nosec G706 -- host/p.allowList are discrete slog fields; escaped by
-	// both log sinks (see the sink detail noted on execproxy.go's
-	// SSRF-blocked log lines), no forgery surface.
+	// both log sinks (see the sink detail in handleConnect), no forgery
+	// surface.
 	slog.Info("egress_proxy: denied", "host", host, "reason", reason, "allow_list", p.allowList)
 	if p.audit != nil {
 		p.audit(&audit.Entry{
@@ -590,8 +592,7 @@ func (p *EgressProxy) denyInternal(w http.ResponseWriter, host string, err error
 // when no audit hook is wired.
 func (p *EgressProxy) denySSRF(w http.ResponseWriter, host string, err error) {
 	// #nosec G706 -- host/err are discrete slog fields; escaped by both log
-	// sinks (see the sink detail noted on execproxy.go's SSRF-blocked log
-	// lines), no forgery surface.
+	// sinks (see the sink detail in handleConnect), no forgery surface.
 	slog.Info("egress_proxy: SSRF blocked", "host", host, "error", err)
 	if p.audit != nil {
 		p.audit(&audit.Entry{

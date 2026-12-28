@@ -275,18 +275,9 @@ type AgentLoop struct {
 	// sanitized so the LLM sees verbatim user and internal output.
 	promptGuard *security.PromptGuard
 
-	// SSRF proxy for exec child processes (SEC-28). Only started when
-	// cfg.Tools.Exec.EnableProxy is true. The proxy is idle-stop: it exits
-	// after DefaultIdleTimeout (30s) when no commands are active, and is
-	// automatically restarted by PrepareCmd() on the next exec command so
-	// long-lived agent loops continue to enforce SSRF protection. On initial
-	// bind failure this field is nil and exec children run without proxy env
-	// vars (degraded mode — LIM-02).
-	execProxy *security.ExecProxy
-
 	// ssrfChecker is the singleton SSRFChecker built from cfg.Sandbox.SSRF at
 	// startup (SEC-24). It is nil when SSRF protection is disabled. All outbound
-	// HTTP tool surfaces (web_search, skills installer, browser, exec proxy)
+	// HTTP tool surfaces (web_search, skills installer, browser)
 	// receive this instance so the allow_internal policy is honored uniformly;
 	// setConfigLocked replaces the list inside it when the configuration changes.
 	ssrfChecker *security.SSRFChecker
@@ -1202,7 +1193,7 @@ func (al *AgentLoop) Close() {
 	// the shared SessionManager is reached via a package boundary this
 	// method does not otherwise control, so a panic inside it must not skip
 	// the teardown steps that follow (MCP manager close, agent memory
-	// stores, registry close, hooks, event bus, exec proxy, idle tickers,
+	// stores, registry close, hooks, event bus, idle tickers,
 	// orphan watches) — a torn-down AgentLoop that leaked those would be
 	// worse than a background-kill step that failed loudly and moved on.
 	func() {
@@ -1270,12 +1261,6 @@ func (al *AgentLoop) Close() {
 	}
 	if al.eventBus != nil {
 		al.eventBus.Close()
-	}
-
-	// SEC-28: Stop the exec SSRF proxy (idle auto-stop may have already
-	// stopped it, but Stop() is idempotent and safe to call either way).
-	if al.execProxy != nil {
-		al.execProxy.Stop()
 	}
 
 	// Lane S (FR-025): cancel all outstanding idle tickers on shutdown.

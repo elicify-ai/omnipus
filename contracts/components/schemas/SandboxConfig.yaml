@@ -36,10 +36,6 @@ properties:
       The mode the gateway is currently enforcing. Differs from `mode` when
       the operator saved a change but has not restarted yet.
     example: permissive
-  allow_network_outbound:
-    type: boolean
-    description: Whether outbound network access is permitted from the sandbox.
-    example: false
   allowed_paths:
     type: array
     items:
