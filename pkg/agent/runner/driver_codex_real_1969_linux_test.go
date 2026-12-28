@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/elicify-ai/omnipus/pkg/gitevidence"
@@ -14,8 +15,12 @@ import (
 // Spec section 6, T7: a real Codex workspace commit, fresh and resumed.
 func TestRealCodexCommitsOnFirstAndResume1969(t *testing.T) {
 	const childMode = "OMNIPUS_TEST_CODEX_REAL_MODE"
+	child := os.Getenv(childMode)
+	if child == "" {
+		findCodexFixtureBinary1969(t)
+	}
 	for _, mode := range []sandbox.Mode{sandbox.ModeOff, sandbox.ModePermissive, sandbox.ModeEnforce} {
-		if child := os.Getenv(childMode); child != "" {
+		if child != "" {
 			if child == string(mode) {
 				if mode != sandbox.ModeOff {
 					if err := sandbox.BuildSeccompProgramWithMode(mode).Install(); err != nil {
@@ -34,11 +39,17 @@ func TestRealCodexCommitsOnFirstAndResume1969(t *testing.T) {
 			if err != nil {
 				t.Fatalf("%s child: %v\n%s", mode, err, out)
 			}
+			// A skipped child exits zero, but Codex was found at preflight.
+			for _, line := range strings.Split(string(out), "\n") {
+				if strings.HasPrefix(strings.TrimLeft(line, " \t"), "--- SKIP: ") {
+					t.Fatalf("%s child skipped after Codex preflight:\n%s", mode, out)
+				}
+			}
 			t.Logf("%s child:\n%s", mode, out)
 		})
 	}
-	if mode := os.Getenv(childMode); mode != "" {
-		t.Fatalf("invalid fixture mode %q", mode)
+	if child != "" {
+		t.Fatalf("invalid fixture mode %q", child)
 	}
 }
 

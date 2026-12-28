@@ -22,16 +22,26 @@ func codexFixtureDirectory1969(t *testing.T) string {
 	return dir
 }
 
-func newCodexFixture1969(t *testing.T, workspace string) (*fakeModel1979, *CodexDriver, RunOptions) {
+func findCodexFixtureBinary1969(t *testing.T) string {
 	t.Helper()
-	binary := os.Getenv("OMNIPUS_TEST_CODEX")
+	override := os.Getenv("OMNIPUS_TEST_CODEX")
+	binary := override
 	if binary == "" {
 		binary = codexBinName
 	}
 	binary, err := exec.LookPath(binary)
 	if err != nil {
-		t.Fatalf("fixture requires a real Codex program (on PATH or OMNIPUS_TEST_CODEX): %v", err)
+		if override != "" {
+			t.Fatalf("fixture requires a real Codex program (on PATH or OMNIPUS_TEST_CODEX): %v", err)
+		}
+		t.Skipf("NOT A PROOF: codex is not installed here (%v)", err)
 	}
+	return binary
+}
+
+func newCodexFixture1969(t *testing.T, workspace string) (*fakeModel1979, *CodexDriver, RunOptions) {
+	t.Helper()
+	binary := findCodexFixtureBinary1969(t)
 	standin := &fakeModel1979{}
 	server := httptest.NewServer(standin)
 	t.Cleanup(server.Close)
