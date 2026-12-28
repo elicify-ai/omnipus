@@ -263,7 +263,12 @@ func (ex *agentLoopRunTurnToolsExecute) startCall(tc providers.ToolCall, at time
 	if o == nil {
 		return false, false
 	}
+	// The call is shown as started only now that its start is admitted. The
+	// start event goes out before the running record releases the outcome, so
+	// a Stop that settles this call can't show its end before its start.
+	ex.announceStart(tc)
 	o.writeStartedReceipt()
+	ex.sendToolFeedback(tc)
 	return true, false
 }
 

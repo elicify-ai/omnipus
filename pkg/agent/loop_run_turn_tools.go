@@ -75,7 +75,10 @@ type agentLoopRunTurnToolsExecute struct {
 	// before its card (Channels Q2-B); guardAndDispatch puts it on the
 	// tool's context (tools.WithApprovalPin), never in the arguments. Reset
 	// for every call.
-	approvalPin       any
+	approvalPin any
+	// callArgsJSON is the call's recorded arguments as JSON, kept by
+	// prepareDispatch for the feedback line of announceCall. Set for every call.
+	callArgsJSON      []byte
 	toolCallID        string
 	asyncCallback     func(_ context.Context, result *tools.ToolResult)
 	asyncCallbackGate *asyncToolCallbackGate
@@ -1227,13 +1230,22 @@ func (ex *agentLoopRunTurnToolsExecute) denyAskedCall(tc providers.ToolCall, den
 	return agentLoopRunTurnToolsExecuteContinue
 }
 
-// announceCall shows the starting call in the chat.
-func (ex *agentLoopRunTurnToolsExecute) announceCall(tc providers.ToolCall, argsJSON []byte) {
-	ts := ex.rx.rr.rq.ri.rf.rt.ts
-	feedbackReachesUser := ex.rx.rr.rq.ri.rf.rt.al.toolFeedbackReachesUser(
-		ex.rx.ctx, steer.BoundarySyncToolText, ts,
-	)
+// announceCall shows the call in the chat: the start event and, in a chat
+// app, the tool line. A call that starts is announced by startCall, once its
+// start is admitted, so a call that Stop skips is never shown as started
+// (#2310 FR-36). The refusals that end a prepared call before its start (the
+// rate limit and the repeated-failure breaker) announce it here, as before.
+// A step of browser_steps is not announced: its whole call was.
+func (ex *agentLoopRunTurnToolsExecute) announceCall(tc providers.ToolCall) {
+	if ex.step != nil {
+		return
+	}
+	ex.announceStart(tc)
+	ex.sendToolFeedback(tc)
+}
 
+// announceStart emits the start event of the call.
+func (ex *agentLoopRunTurnToolsExecute) announceStart(tc providers.ToolCall) {
 	toolExecSID := u9ToolExecSessionIDs(ex.rx.rr.rq.ri.rf.rt.ts)
 	ex.rx.rr.rq.ri.rf.rt.al.emitEvent(
 		EventKindToolExecStart,
@@ -1252,6 +1264,14 @@ func (ex *agentLoopRunTurnToolsExecute) announceCall(tc providers.ToolCall, args
 			AgentID:           ex.rx.rr.rq.ri.rf.rt.ts.resolveActiveAgentID(), // Bug 1: runtime-current agent
 		},
 	)
+}
+
+// sendToolFeedback sends the tool line of the call to a chat app.
+func (ex *agentLoopRunTurnToolsExecute) sendToolFeedback(tc providers.ToolCall) {
+	ts := ex.rx.rr.rq.ri.rf.rt.ts
+	feedbackReachesUser := ex.rx.rr.rq.ri.rf.rt.al.toolFeedbackReachesUser(
+		ex.rx.ctx, steer.BoundarySyncToolText, ts,
+	)
 
 	// Per-channel tool feedback routing (agent-form spec §3.3 / F-01):
 	// only messaging channels emit standalone tool-call messages; webchat,
@@ -1263,7 +1283,7 @@ func (ex *agentLoopRunTurnToolsExecute) announceCall(tc providers.ToolCall, args
 		isMessagingChannel(ts.channel) &&
 		!ex.refuseMainConnectorText(tc.Name) {
 		feedbackPreview := utils.Truncate(
-			string(argsJSON),
+			string(ex.callArgsJSON),
 			ex.rx.rr.rq.ri.cfg.Agents.Defaults.GetToolFeedbackMaxArgsLength(),
 		)
 		feedbackMsg := fmt.Sprintf("[tool] `%s`\n```\n%s\n```", tc.Name, feedbackPreview)
@@ -1294,9 +1314,7 @@ func (ex *agentLoopRunTurnToolsExecute) prepareDispatch(tc providers.ToolCall) a
 			"tool":      ex.toolName,
 			"iteration": ex.rx.rr.rq.ri.rf.rt.iteration,
 		})
-	if ex.step == nil {
-		ex.announceCall(tc, argsJSON)
-	}
+	ex.callArgsJSON = argsJSON
 
 	ex.toolCallID = tc.ID
 	toolIteration := ex.rx.rr.rq.ri.rf.rt.iteration
@@ -1325,6 +1343,7 @@ func (ex *agentLoopRunTurnToolsExecute) prepareDispatch(tc providers.ToolCall) a
 			"tool_call",
 		)
 		if toolRLResult := toolWindow.Allow(); !toolRLResult.Allowed {
+			ex.announceCall(tc)
 			ex.rx.rr.rq.ri.rf.rt.al.recordRateLimitDenial(
 				ex.rx.rr.rq.ri.rf.rt.ts,
 				"agent_tool_calls_per_minute",
@@ -1524,6 +1543,7 @@ func (ex *agentLoopRunTurnToolsExecute) handleAsyncResult(
 func (ex *agentLoopRunTurnToolsExecute) guardAndDispatch(tc providers.ToolCall) agentLoopRunTurnToolsExecuteFlow {
 	ex.toolCBSig = toolCallSignature(ex.toolName, ex.toolArgs)
 	if cbReason, tripped := ex.rx.rr.rq.ri.rf.rt.ts.toolCircuitBreakerTripped(ex.toolCBSig); tripped {
+		ex.announceCall(tc)
 		errMsg := toolCircuitBreakerDenialMessage(ex.toolName, cbReason)
 		if err := ex.admitAndCheckpoint(toolResultAdmission{
 			Tool: tc.Name, ToolCallID: tc.ID, Content: errMsg, IsError: true, ParallelN: len(ex.rx.rr.normalizedToolCalls),
