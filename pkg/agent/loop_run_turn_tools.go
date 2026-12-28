@@ -1287,7 +1287,7 @@ func (ex *agentLoopRunTurnToolsExecute) prepareDispatch(tc providers.ToolCall) a
 		logger.WarnCF("agent", "failed to marshal tool args for preview", map[string]any{"tool": ex.toolName, "error": marshalErr.Error()})
 		argsJSON = []byte("{}")
 	}
-	argsPreview := utils.Truncate(string(argsJSON), 200)
+	argsPreview := ex.toolCallLogPreview(argsJSON)
 	logger.InfoCF("agent", fmt.Sprintf("Tool call: %s(%s)", ex.toolName, argsPreview),
 		map[string]any{
 			"agent_id":  ex.rx.rr.rq.ri.rf.rt.ts.agent.ID,
