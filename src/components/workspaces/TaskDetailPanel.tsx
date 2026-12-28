@@ -23,6 +23,7 @@ import {
 } from '@/lib/api'
 import type { Task, TaskUpdateRequest, AcceptanceCriterion } from '@/lib/api'
 import { TagInput } from '@/components/workspaces/TagInput'
+import { AskBeforeStepsField } from '@/components/workspaces/AskBeforeStepsField'
 import { TaskWebsiteLogins } from '@/components/workspaces/TaskWebsiteLogins'
 import { useTaskWebsiteLogins } from '@/components/workspaces/useTaskWebsiteLogins'
 import { JoinMemberCheckbox, WriteSetField } from '@/components/workspaces/PlanMemberFields'
@@ -412,6 +413,18 @@ export function TaskDetailPanel({ task, onClose, onTaskSelect }: TaskDetailPanel
     if (loginSavesInFlight.current === 0) websiteLogins.adoptSaved()
   }, [approvedOnServer])
 
+  // The box "Ask me before steps that need approval" shows the new value at
+  // once and is locked while it is saved. After a refused save it shows the
+  // stored value again. Null: nothing of ours, show what the task holds.
+  const [askDraft, setAskDraft] = useState<boolean | null>(null)
+  const [askSaving, setAskSaving] = useState(false)
+  useEffect(() => { setAskSaving(false) }, [task?.id])
+  useEffect(() => { setAskDraft(null) }, [task?.id, task?.ask_before_approval_steps])
+  function handleAskBeforeStepsChange(next: boolean) {
+    setAskDraft(next)
+    doUpdate({ ask_before_approval_steps: next })
+  }
+
   const { mutate: doUpdate } = useMutation({
     mutationFn: (data: TaskUpdateRequest) => {
       if (!task) return Promise.reject(new Error('No task selected'))
@@ -422,6 +435,7 @@ export function TaskDetailPanel({ task, onClose, onTaskSelect }: TaskDetailPanel
       setSaveError(undefined)
       setSaveStatus('saving')
       if (isPlanMemberPatch(variables)) planMemberInFlight.current += 1
+      if ('ask_before_approval_steps' in variables) setAskSaving(true)
       if (touchesWebsiteLogins(variables)) {
         loginSavesInFlight.current += 1
         setLoginsLocked(true)
@@ -447,11 +461,13 @@ export function TaskDetailPanel({ task, onClose, onTaskSelect }: TaskDetailPanel
         setWriteSetDraft(planMemberServerRef.current.writeSet)
         setIsJoinDraft(planMemberServerRef.current.isJoin)
       }
+      if ('ask_before_approval_steps' in variables) setAskDraft(null)
       if (touchesWebsiteLogins(variables)) websiteLogins.reset()
       if ('agent_id' in variables) setAgentOnItsWay(null)
       if (variables.approved_login_references) void websiteLogins.reload()
     },
     onSettled: (_data, _err, variables) => {
+      if ('ask_before_approval_steps' in variables) setAskSaving(false)
       if (isPlanMemberPatch(variables)) {
         planMemberInFlight.current = Math.max(0, planMemberInFlight.current - 1)
       }
@@ -1072,6 +1088,16 @@ export function TaskDetailPanel({ task, onClose, onTaskSelect }: TaskDetailPanel
           disabled={agentOnItsWay !== null}
           locked={loginsLocked}
           labelStyle="section"
+        />
+      )}
+
+      {/* A heartbeat never waits for a person, so the box has no meaning there. */}
+      {task.surface !== 'heartbeat' && (
+        <AskBeforeStepsField
+          id="td-ask-before-steps"
+          checked={askDraft ?? task.ask_before_approval_steps === true}
+          onCheckedChange={handleAskBeforeStepsChange}
+          disabled={askSaving}
         />
       )}
 
