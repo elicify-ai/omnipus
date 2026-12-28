@@ -1245,12 +1245,11 @@ func (ex *agentLoopRunTurnToolsExecute) deniedAskResult(tc providers.ToolCall, t
 // returns nil for a call that never waited for approval, and for a step, whose
 // refusal stands in the list of the whole call.
 func (ex *agentLoopRunTurnToolsExecute) settleWaitingCall(tc providers.ToolCall, reason string) *DeniedAskResult {
-	ts := ex.rx.rr.rq.ri.rf.rt.ts
-	callID := session.ToolCallID(tc.ID)
-	if _, waited := ts.askPendingToolCalls.Load(callID); !waited || ex.step != nil {
+	if ex.step != nil {
 		return nil
 	}
-	return ex.deniedAskResult(tc, settleAskToolCallTranscript(ts, callID, ex.toolName, ex.recordArgs, reason))
+	cls, _ := ClassifyDenial(reason)
+	return ex.settleWaitingRecord(tc, askDenialText(reason), reason, cls.Permanent)
 }
 
 // announceCall shows the call in the chat: the start event and, in a chat

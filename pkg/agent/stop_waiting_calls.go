@@ -58,6 +58,15 @@ func (ex *agentLoopRunTurnToolsExecute) skipAfterStop(tc providers.ToolCall) age
 // without a reload. A call that never waited has no record, gets none, and
 // returns nil.
 func (ex *agentLoopRunTurnToolsExecute) settleApprovedCall(tc providers.ToolCall) *DeniedAskResult {
+	return ex.settleWaitingRecord(tc, stopSkipRecordText, stopSkipReason, true)
+}
+
+// settleWaitingRecord writes a refusal into the record a call left while it
+// waited for approval, with the same fields as a call that was not approved
+// (settleAskToolCallTranscript). A save that fails is shown to the person and
+// leaves that one record as it was: a second record with the same id is never
+// added.
+func (ex *agentLoopRunTurnToolsExecute) settleWaitingRecord(tc providers.ToolCall, text, reason string, permanent bool) *DeniedAskResult {
 	rt := ex.rx.rr.rq.ri.rf.rt
 	callID := session.ToolCallID(tc.ID)
 	if _, waited := rt.ts.askPendingToolCalls.Load(callID); !waited {
@@ -66,13 +75,11 @@ func (ex *agentLoopRunTurnToolsExecute) settleApprovedCall(tc providers.ToolCall
 	if err := rt.ts.appendToolCallTranscript(session.ToolCall{
 		ID: callID, Tool: ex.toolName, Status: toolCallStatusDenied,
 		Parameters: cloneEventArguments(ex.recordArgs),
-		// The same fields as a call that was not approved
-		// (settleAskToolCallTranscript).
 		Result: map[string]any{
-			"error": true, "text": stopSkipRecordText, "reason": stopSkipReason, "permanent": true,
+			"error": true, "text": text, "reason": reason, "permanent": permanent,
 		},
 	}); err != nil {
 		rt.al.reportSessionSaveFailure(rt.ts, &messageNotSavedError{role: "tool", cause: err})
 	}
-	return ex.deniedAskResult(tc, stopSkipRecordText)
+	return ex.deniedAskResult(tc, text)
 }
