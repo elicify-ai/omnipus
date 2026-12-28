@@ -220,7 +220,7 @@ func TestOfficePreview_UploadOverRequestBudgetFallsBackToText(t *testing.T) {
 		ref := officeUpload(t, data, "over-budget.pdf", store)
 		resolved := resolveMediaRefsForTurn(
 			[]providers.Message{{Role: "user", Content: gatefixCurrentTurn, Media: []string{ref}}},
-			store, 50<<20, "gatefix-provider", "gatefix-model", &offloadSink{workDir: t.TempDir()}, cat, nil, "", rt.chatPDFs,
+			store, 50<<20, "gatefix-provider", "gatefix-model", &offloadSink{workDir: t.TempDir()}, cat, nil, "", rt.chatPDFs, nil,
 		)
 		return officeUnifiedSend(t, rt, "gatefix-provider", "gatefix-model", resolved)
 	}
@@ -397,7 +397,7 @@ func TestOfficePreview_ThisTurnsNewestUploadStaysNativeWhenBytesOverflow(t *test
 	newerRef := officeUpload(t, newer, "gatefix-newer.pdf", store)
 	resolved := resolveMediaRefsForTurn(
 		[]providers.Message{{Role: "user", Content: gatefixCurrentTurn, Media: []string{olderRef, newerRef}}},
-		store, 50<<20, "gatefix-provider", "gatefix-model", &offloadSink{workDir: t.TempDir()}, cat, nil, "", rt.chatPDFs,
+		store, 50<<20, "gatefix-provider", "gatefix-model", &offloadSink{workDir: t.TempDir()}, cat, nil, "", rt.chatPDFs, nil,
 	)
 	got := officeUnifiedSend(t, rt, "gatefix-provider", "gatefix-model", resolved)
 	count, decoded := gatefixNativePDFTotals(t, got)
