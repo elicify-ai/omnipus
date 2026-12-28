@@ -659,6 +659,10 @@ While a secure card is waiting, the sidebar marks a main chat as needing attenti
 | Saving fails before anything is stored | The card says the request is still pending and what to check: that the credential store is unlocked, readable and writable, and that there is free disk space. Fix that, then submit again. The gateway log records the request, the failed step and a safe cause, never the value. |
 | Saving succeeds but the follow-up is not confirmed | The card says the secret is saved. Do not enter it again; reopen the chat to retry the continuation. |
 
+Cancel does not start a reply. When you write again from the account that owns the card, in the same chat with the agent that asked, Omnipus tells the agent whether the card is still open or how it closed without saving. The agent keeps that update while it uses tools and writes its answer. If the reply fails before the agent finishes answering, the card's ending can be included again the next time you write. The update adds no message to your chat and includes nothing you typed into the card. Saving still lets the agent continue without waiting for another message.
+
+If saved card state cannot be recovered, you can still chat. The agent does not receive a card update from that saved state, and the gateway logs the problem at startup.
+
 Each card transition is recorded in the audit log without the values. If the gateway stopped after saving a submission but before recording it, the restart finds the saved submission and records it as `secret.request.recovered_submitted`.
 
 The card does **not** ask you to re-type your account password: submitting that exact destination-bound card is consent for that write only. It cannot choose an arbitrary vault entry or delete one. Raw Credential Vault changes in Settings still require password confirmation where applicable.

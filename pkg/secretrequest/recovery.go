@@ -33,15 +33,22 @@ func (r *Registry) persistLocked(sessionID string) error {
 	return nil
 }
 
-// persistStateLocked publishes the bounded session state without deleting
-// credential receipts. Recovery defers receipt cleanup until its full scan succeeds.
+// persistStateLocked bounds visible history and preserves unread model endings
+// separately from it. Recovery defers receipt cleanup until its full scan succeeds.
 func (r *Registry) persistStateLocked(sessionID string) ([]string, error) {
-	var pending, terminal []Record
-	for _, rec := range r.entries {
+	var pending, terminal, notes []Record
+	var oldNotes, pruned []string
+	for id, rec := range r.entries {
 		if rec.Card.SessionId != sessionID {
 			continue
 		}
-		if rec.Card.State == "pending" {
+		if rec.ModelNoteOnly {
+			if unreadModelEnding(rec) {
+				notes = append(notes, rec)
+			} else {
+				oldNotes = append(oldNotes, id)
+			}
+		} else if rec.Card.State == "pending" {
 			pending = append(pending, rec)
 		} else {
 			terminal = append(terminal, rec)
@@ -53,14 +60,16 @@ func (r *Registry) persistStateLocked(sessionID string) ([]string, error) {
 		}
 		return terminal[i].Card.UpdatedAt < terminal[j].Card.UpdatedAt
 	})
-	var pruned []string
 	if excess := len(terminal) - MaxTerminalPerSession; excess > 0 {
 		for _, rec := range terminal[:excess] {
 			pruned = append(pruned, rec.Card.RequestId)
+			if unreadModelEnding(rec) {
+				notes = append(notes, modelNoteOnlyRecord(rec))
+			}
 		}
 		terminal = terminal[excess:]
 	}
-	all := append(append([]Record{}, terminal...), pending...)
+	all := append(append(append([]Record{}, terminal...), pending...), notes...)
 	raw, err := json.Marshal(all)
 	if err != nil {
 		return nil, err
@@ -71,6 +80,12 @@ func (r *Registry) persistStateLocked(sessionID string) ([]string, error) {
 	for _, id := range pruned {
 		delete(r.entries, id)
 		delete(r.inFlight, id)
+	}
+	for _, id := range oldNotes {
+		delete(r.entries, id)
+	}
+	for _, rec := range notes {
+		r.entries[rec.Card.RequestId] = rec
 	}
 	return pruned, nil
 }
@@ -157,7 +172,7 @@ func (r *Registry) Snapshot(owner, sessionID string) []gen.SessionStateSecretReq
 	defer r.mu.Unlock()
 	out := make([]gen.SessionStateSecretRequest, 0)
 	for _, rec := range r.entries {
-		if rec.Owner != "" && rec.Owner != owner {
+		if rec.ModelNoteOnly || (rec.Owner != "" && rec.Owner != owner) {
 			continue
 		}
 		if sessionID != "" && rec.Card.SessionId != sessionID && (rec.Card.RootSessionId == nil || *rec.Card.RootSessionId != sessionID) {

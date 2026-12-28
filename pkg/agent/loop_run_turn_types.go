@@ -139,6 +139,8 @@ type agentLoopRunTurnIteration struct {
 	// exhausts this turn. Its one post-ceiling continuation carries no text.
 	inTurnSteering               bool
 	inTurnSteeringOrigin         inputOrigin
+	secretCardWriter             secretCardWriter
+	secretCardWriterInitialized  bool
 	toolCallTruncationRepairUsed bool
 	gracefulTerminal             bool
 	ret0                         turnResult
@@ -153,6 +155,8 @@ type agentLoopRunTurnRequest struct {
 	goalForce           goalForcingDecision
 	useNativeSearch     bool
 	offeredTools        offeredToolSet
+	secretCardDelivery  secretCardNoteDelivery
+	secretCardNoteErr   error
 	ret0                turnResult
 	ret1                error
 }
