@@ -349,10 +349,10 @@ export function UserMessageDeliveryStatus({
 
 export function AssistantConnectionStatus({
   state,
-  agentName,
   onGenerateAgain,
 }: {
   state: AssistantConnectionState
+  /** Not shown: no line claims what the agent is doing while the page is offline (§11.3, D84). */
   agentName: string
   onGenerateAgain?: () => void
 }) {
@@ -365,12 +365,12 @@ export function AssistantConnectionStatus({
         className="flex items-center gap-[var(--space-1)] text-[length:var(--type-caption-size)] text-[var(--color-secondary)]"
       >
         <StatusTooltip
-          label={`${agentName} is still working. The rest appears when the connection is back.`}
-          tooltip={`Your connection dropped. ${agentName} keeps working in the background; nothing is lost.`}
+          label="Connection lost. The rest of the answer appears when you're connected again."
+          tooltip="This page reconnects on its own. The chat then shows what happened in the meantime."
         >
           <PauseCircle size={15} aria-hidden="true" />
         </StatusTooltip>
-        <span>{agentName} is still working on this — the rest appears when you're connected again.</span>
+        <span>Connection lost. The rest of the answer appears when you're connected again.</span>
       </div>
     )
   }

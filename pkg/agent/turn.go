@@ -101,6 +101,9 @@ type turnState struct {
 	approvalOrigin   approvalOrigin
 
 	mu sync.RWMutex
+	// toolLimitLines names the tools whose limit line this turn has saved;
+	// guarded by mu (saveToolCallLimitLine).
+	toolLimitLines map[string]struct{}
 	// startedTool is installed only at actual dispatch; guarded by mu.
 	startedTool *startedToolOutcome
 

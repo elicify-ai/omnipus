@@ -89,3 +89,55 @@ func (rt *agentLoopRunTurn) publishSystemLine(line generated.SystemLine) {
 	rt.al.emitEvent(EventKindSystemLine, rt.ts.eventMeta("runTurn", "turn.system_line"),
 		SystemLinePayload{SessionID: sessionID, Line: line})
 }
+
+// toolCallLimitResource is the rate_limit frame's resource for the agent's
+// own tool-call limit (SEC-26).
+const toolCallLimitResource = "tool_call"
+
+// ToolCallLimitLineIDPrefix starts the line_id of a saved tool-call limit
+// line. The page hides that line while its live notice for the same denial
+// is still up.
+const ToolCallLimitLineIDPrefix = "tool-limit:"
+
+// toolCallLimitText is the sentence of the tool-call limit. The page builds
+// the live one from the rate_limit frame with the same words
+// (src/lib/system-line-adapter.ts::rateLimitLabel).
+func toolCallLimitText(tool string) string {
+	if tool == "" {
+		return "Tool call rate limited"
+	}
+	return "Tool call rate limited (" + tool + ")"
+}
+
+// saveToolCallLimitLine saves the tool-call limit warning to the turn's own
+// chat, once per turn and tool: an agent often repeats a denied call, and the
+// live notice is one line too. It sends nothing live; the rate_limit frame
+// already did.
+func (ts *turnState) saveToolCallLimitLine(tool string) {
+	if !ts.canWriteErrorTranscript(EventKindRateLimit.String(), "rate_limit", "", false) {
+		return
+	}
+	ts.mu.Lock()
+	_, saved := ts.toolLimitLines[tool]
+	if !saved {
+		if ts.toolLimitLines == nil {
+			ts.toolLimitLines = make(map[string]struct{})
+		}
+		ts.toolLimitLines[tool] = struct{}{}
+	}
+	ts.mu.Unlock()
+	if saved {
+		return
+	}
+	line := NewSystemLine("warning", "normal", toolCallLimitText(tool))
+	line.LineId = ToolCallLimitLineIDPrefix + line.LineId
+	if err := SaveSystemLine(ts.transcriptStore, ts.transcriptSessionID, line); err != nil {
+		logger.ErrorCF("agent", "system line not saved to the chat transcript",
+			map[string]any{
+				"session_id": ts.transcriptSessionID,
+				"line_id":    line.LineId,
+				"line_type":  line.LineType,
+				"error":      err.Error(),
+			})
+	}
+}

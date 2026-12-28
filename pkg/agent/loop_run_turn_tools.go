@@ -1329,7 +1329,7 @@ func (ex *agentLoopRunTurnToolsExecute) prepareDispatch(tc providers.ToolCall) a
 				"agent_tool_calls_per_minute",
 				RateLimitPayload{
 					Scope:             string(security.ScopeAgent),
-					Resource:          "tool_call",
+					Resource:          toolCallLimitResource,
 					PolicyRule:        toolRLResult.PolicyRule,
 					RetryAfterSeconds: toolRLResult.RetryAfterSeconds,
 					AgentID:           ex.rx.rr.rq.ri.rf.rt.ts.agent.ID,

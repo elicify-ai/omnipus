@@ -462,6 +462,8 @@ export interface RateLimitEventData {
   tool?: string
   /** Browser time (ms) when the event arrived; the store sets it. Lets the line show the wait that is left after the chat is opened again. */
   receivedAt?: number
+  /** Id of the saved limit line that tells an EARLIER denial with the same sentence; the store sets it. That line stays visible beside this one. */
+  earlierLineId?: string
 }
 
 /**

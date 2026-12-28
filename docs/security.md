@@ -955,7 +955,8 @@ Notification titles and bodies are masked before they are saved and before they 
 - authentication carriers: the rest of an `Authorization:` or `Proxy-Authorization:` header line; the whole word after `Bearer`, however short; the word after `Basic` when it looks like a credential (it decodes to a `user:password` pair, contains a digit, `+`, `/` or `=`, or mixes lower case with a capital after its first letter), so ordinary phrases such as "Basic settings" stay as written; and the value of a secret-named field such as `"api_key": "…"` or `token=…` — a text value (escaped quotes inside it included), a number, another plain value, or a whole list or object, also when the JSON is quoted inside other text;
 - key-shaped tokens such as `sk-…` keys and JSON Web Tokens;
 - partial key echoes that start with a known key prefix (`sk-`, `sk-ant-`, `sk-proj-`, `sk-or-`, `xai-`, `gsk_`, `AIza`, `ghp_`, `github_pat_`, `hf_`);
-- long opaque values: 24 or more letters, digits, `-` or `_` that mix letters and digits.
+- long opaque values: 24 or more letters, digits, `-` or `_` that mix letters and digits;
+- the name and password in a web address written in the usual way, as in `https://name:password@example.com:8443`; the host and the port stay visible, unless the host name itself holds one of the long values above.
 
 Text that is shortened for a notification, such as a long command in an approval or a long goal, is masked whole before it is shortened, so a cut never leaves part of a secret behind. If masking fails, the text is left out rather than shown unmasked: the title falls back to the kind's plain label and the body is dropped.
 

@@ -438,7 +438,7 @@ func TestStopClearChecklist_CloseFailureStopStillSucceeds(t *testing.T) {
 	sccAwaitEntered(t, prov)
 	sccRequireRequestCarriesExactNote(t, prov.requestNumber(t, 1), noteBefore, "turn before the Stop")
 
-	sink := sccCaptureWarnings(t)
+	sink := sccCaptureWarnings(t, env.root, sid)
 	res, err := env.al.StopSession(context.Background(), sccHumanStop(sid, false))
 	require.NoError(t, err, "the person's Stop itself must still succeed when closing the checklist fails")
 	require.NoError(t, res.RootErr, "the Stop must not report a root error because closing the checklist failed")
@@ -484,7 +484,7 @@ func TestStopClearChecklist_CloseFailureClearStillSucceeds(t *testing.T) {
 	sccRequireRequestCarriesExactNote(t, reqBefore, noteBefore, "turn before /clear")
 	tracker := sccInstallCloseFailure(t, card.ID)
 
-	sink := sccCaptureWarnings(t)
+	sink := sccCaptureWarnings(t, env.root, sid)
 	reply, clearErr := sccSendExpectNoModelRequest(t, env.al, prov, sid, "/clear", "/clear with a failing close")
 	require.NoError(t, clearErr)
 	require.Contains(t, reply, "Context cleared", "/clear itself must still succeed when closing the checklist fails")

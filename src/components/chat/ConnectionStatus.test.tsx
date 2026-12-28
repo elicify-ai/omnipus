@@ -108,18 +108,23 @@ describe('UserMessageDeliveryStatus', () => {
 
 describe('AssistantConnectionStatus', () => {
   it('shows the exact quiet continuation state after a long drop', () => {
+    const sentence = "Connection lost. The rest of the answer appears when you're connected again."
+    const help = 'This page reconnects on its own. The chat then shows what happened in the meantime.'
     render(<AssistantConnectionStatus state="paused" agentName="Mia" />)
 
-    expect(screen.getByTestId('assistant-connection-status')).toHaveTextContent(
-      'Mia is still working on this — the rest appears when you\'re connected again.',
-    )
-    const icon = screen.getByRole('button', {
-      name: 'Mia is still working. The rest appears when the connection is back.',
-    })
+    const status = screen.getByTestId('assistant-connection-status')
+    const visible = within(status).getByText(sentence, { exact: true })
+    expect(visible).toBeVisible()
+    expect(status.textContent).toBe(sentence)
+    const icon = within(status).getByRole('button', { name: sentence })
+    expect(icon).toHaveAccessibleName(sentence)
     fireEvent.focus(icon)
-    expect(screen.getByRole('tooltip')).toHaveTextContent(
-      'Your connection dropped. Mia keeps working in the background; nothing is lost.',
-    )
+    const tooltip = screen.getByRole('tooltip')
+    expect(tooltip).toBeVisible()
+    expect(tooltip.textContent).toBe(help)
+    const labels = Array.from(status.querySelectorAll('[aria-label], [title]'), (element) =>
+      [element.getAttribute('aria-label'), element.getAttribute('title')].join(' '))
+    expect([status.textContent, tooltip.textContent, ...labels].join(' ')).not.toMatch(/still working|keeps working|\bMia\b/i)
   })
 
   it('shows Generate again when the answer can no longer resume', () => {

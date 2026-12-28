@@ -1889,8 +1889,7 @@ export function createFrameSlice({ set, get, getActiveSid, bucketToForeground, w
             // presence to decide whether to mount the "Technical details"
             // disclosure.
             const { message: translatedMessage, detail: errorDetail } = llmError
-              // FR-040 (§11.1/§12.1): keep the detail at every level; the
-              // Technical details row decides at render time whether to show it.
+              // FR-040 (§11.1/§12.1): keep the detail at every level; the row decides at render time.
               ? getLLMErrorDisplay(llmError, true)
               : { message: safeMessage, detail: undefined }
             // ADR-051 — live→replay dedup. If an error bubble carrying the
@@ -2102,8 +2101,7 @@ export function createFrameSlice({ set, get, getActiveSid, bucketToForeground, w
                       if (errorEntryId) msg.errorEntryId = errorEntryId
                       if (llmError.facts) msg.errorFacts = llmError.facts
                     }
-                    // S-64: the failed reply keeps the turn the browser
-                    // knows, read before endTurnState clears it below.
+                    // S-64: keep the turn the browser knows, before endTurnState clears it below.
                     if (resolvedStatus === 'error' && !msg.turnId && draft.activeTurnId) msg.turnId = draft.activeTurnId
                   }
                   draft.isStreaming = false
@@ -2150,8 +2148,7 @@ export function createFrameSlice({ set, get, getActiveSid, bucketToForeground, w
                 timestamp: new Date().toISOString(),
                 status: isCancelAck ? 'interrupted' : 'error',
                 isStreaming: false,
-                // S-64: a reply that failed before its first word keeps the
-                // turn the browser knows (cleared just below); unknown: none.
+                // S-64: a reply that failed before its first word keeps the known turn (cleared just below).
                 ...(!isCancelAck && b.activeTurnId ? { turnId: b.activeTurnId } : {}),
                 ...(!isCancelAck && llmError
                   ? {

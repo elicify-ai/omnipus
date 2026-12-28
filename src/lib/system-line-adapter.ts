@@ -140,6 +140,21 @@ export function rateLimitLabel(resource: string, tool?: string): string {
   return isToolCall ? `Tool call rate limited${tool ? ` (${tool})` : ''}` : 'LLM call rate limited'
 }
 
+/** Start of a saved tool-call limit line's id (pkg/agent/system_line.go::ToolCallLimitLineIDPrefix). */
+export const TOOL_LIMIT_LINE_PREFIX = 'tool-limit:'
+
+/** The place in `messages` of the newest saved tool-call limit line with this sentence, or -1. */
+export function newestToolLimitLineIndex(
+  messages: readonly { systemLine?: { line_id: string; text: string } | null }[],
+  text: string,
+): number {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const line = messages[i].systemLine
+    if (line?.line_id.startsWith(TOOL_LIMIT_LINE_PREFIX) && line.text === text) return i
+  }
+  return -1
+}
+
 /**
  * §12.2 L8/L9: the technical facts of a retry attempt — the failure class
  * derived from the cause code, the observed reason and the HTTP status. Never

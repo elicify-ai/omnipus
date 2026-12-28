@@ -124,7 +124,13 @@ export function ToolCallBadge({ toolCall }: ToolCallBadgeProps) {
   // §12.2 L6 at Normal: one compact line naming the tool, without the
   // duration (timings are row L10, Verbose and Debug only).
   if (rendersCompactToolLine(toolCall.tool, detailLevel, toolCall.params as Record<string, unknown> | undefined)) {
-    return <ToolCallCompactLine toolName={toolCall.tool} label={humanizeToolName(toolCall.tool)} />
+    return (
+      <ToolCallCompactLine
+        toolName={toolCall.tool}
+        label={humanizeToolName(toolCall.tool)}
+        isCancelled={toolCall.status === 'cancelled'}
+      />
+    )
   }
 
   return (
