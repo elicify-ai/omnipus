@@ -39,8 +39,17 @@ func a1Failure(t *testing.T, res *ToolResult, kind, reason, instruction string) 
 	if string(failure.Kind) != kind || failure.Reason != reason || failure.Message != instruction || failure.Error() != reason {
 		t.Fatalf("failure kind/reason/message = %q / %q / %q; want %q / %q / %q", failure.Kind, failure.Reason, failure.Message, kind, reason, instruction)
 	}
-	if want := reason + " " + instruction; res.ForLLM != want {
-		t.Fatalf("agent failure text = %q, want %q", res.ForLLM, want)
+	var got generated.ImageFailed
+	if err := json.Unmarshal([]byte(res.ForLLM), &got); err != nil {
+		t.Fatalf("agent failure is not ImageFailed JSON: %v", err)
+	}
+	want := generated.ImageFailed{Error: "image_failed", Kind: kind, Reason: reason, Message: instruction, Tool: "create_image"}
+	if got != want {
+		t.Fatalf("agent failure = %+v, want %+v", got, want)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(res.ForLLM), &fields); err != nil || len(fields) != 5 {
+		t.Fatalf("agent failure must have exactly the five contract fields: %v; keys=%d", err, len(fields))
 	}
 }
 
