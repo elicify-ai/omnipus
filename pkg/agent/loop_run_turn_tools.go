@@ -1838,6 +1838,7 @@ func (ex *agentLoopRunTurnToolsExecute) deliverToolOutput() {
 			WorkspaceID: ex.rx.rr.rq.ri.rf.rt.ts.opts.WorkspaceID,
 			SessionID:   ex.rx.rr.rq.ri.rf.rt.ts.transcriptSessionID,
 			Parts:       parts,
+			ToolCallID:  ex.createdPictureCallID(),
 		}
 		// ADR-091 boundary 4 (FR-B-001): a steered
 		// session's media is persisted to its own transcript (untouched
@@ -1874,14 +1875,19 @@ func (ex *agentLoopRunTurnToolsExecute) deliverToolOutput() {
 						"chat_id":  ex.rx.rr.rq.ri.rf.rt.ts.chatID,
 						"error":    err.Error(),
 					})
-				ex.toolResult = tools.ErrorResult(fmt.Sprintf("failed to deliver attachment: %v", err)).WithError(err)
+				if !ex.pictureNotShown() {
+					ex.toolResult = tools.ErrorResult(fmt.Sprintf("failed to deliver attachment: %v", err)).WithError(err)
+				}
 			}
 		} else if ex.rx.rr.rq.ri.rf.rt.al.bus != nil {
 			ex.rx.rr.rq.ri.rf.rt.al.bus.PublishOutboundMedia(ex.rx.ctx, outboundMedia)
 		}
-		ex.toolResult.ArtifactTags = buildArtifactTags(ex.rx.rr.rq.ri.turnMediaStore, ex.toolResult.Media)
+		if ex.toolResult.CreatedPicture == nil {
+			ex.toolResult.ArtifactTags = buildArtifactTags(ex.rx.rr.rq.ri.turnMediaStore, ex.toolResult.Media)
+		}
 	}
 	ex.deliverPreviewThumbnails()
+	ex.writeCreatedPictureLine()
 
 	userContent := toolResultUserContent(
 		ex.toolName,
