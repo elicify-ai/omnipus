@@ -82,12 +82,19 @@ func run(dir, role, mode, port, gate, output string) error {
 		return waitGate(dir, "finish")
 	case "serve":
 		return serve(dir, port, output, nil)
+	case "serve-report":
+		if _, err := fmt.Fprint(os.Stdout, output); err != nil {
+			return err
+		}
+		return serve(dir, port, output, nil)
 	case "serve-hold-term":
 		return serveHoldingTERM(dir, port, output)
 	case "serve-exit-leader":
 		return serveAfterLeaderThreadEnds(dir, port, output)
-	case "tree-serve", "tree-serve-ignore-child", "tree-idle", "tree-serve-own-session":
+	case "tree-serve", "tree-serve-ignore-child", "tree-idle", "tree-serve-own-session", "tree-serve-own-group":
 		return runChild(dir, mode, port, output)
+	case "exit-holder":
+		return exitLeavingHolder(dir, port, output)
 	}
 	return fmt.Errorf("unknown preview fixture mode %q", mode)
 }
@@ -105,8 +112,11 @@ func runChild(dir, mode, port, output string) error {
 		return err
 	}
 	cmd := exec.Command(exe, flag, dir, "child", childMode, port, "", output)
-	if mode == "tree-serve-own-session" {
+	switch mode {
+	case "tree-serve-own-session":
 		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	case "tree-serve-own-group":
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	}
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	if err := cmd.Start(); err != nil {
@@ -135,6 +145,33 @@ func serve(dir, port, body string, listening chan<- struct{}) error {
 		_, _ = io.WriteString(w, body)
 	})}
 	return srv.Serve(ln)
+}
+
+// exitLeavingHolder starts a child that keeps the parent output open, then
+// exits at once with status 3. The child waits for the finish gate so cleanup
+// ends it.
+func exitLeavingHolder(dir, port, output string) error {
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	child := exec.Command(exe, flag, dir, "child", "idle", port, "", output)
+	child.Stdout, child.Stderr = os.Stdout, os.Stderr
+	if err := child.Start(); err != nil {
+		return err
+	}
+	if err := writeNumber(filepath.Join(dir, "child.spawn"), child.Process.Pid); err != nil {
+		_ = child.Process.Kill()
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), SetupLimit)
+	defer cancel()
+	_ = Until(ctx, func() bool {
+		_, err := os.Stat(filepath.Join(dir, "child.pid"))
+		return err == nil
+	})
+	os.Exit(3)
+	return nil
 }
 
 func serveHoldingTERM(dir, port, body string) error {

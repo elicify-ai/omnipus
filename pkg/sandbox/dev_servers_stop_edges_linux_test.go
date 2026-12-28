@@ -27,7 +27,7 @@ func TestPreviewRegistry_EndOfReservationStopsUntrackedGroup(t *testing.T) {
 				}
 			})
 			port := previewprocess.FreePort(t)
-			token, reservedPort, err := reg.ReservePort(reason, port, port, port, 1)
+			token, reservedPort, err := reserveStartCompat(reg, reason, port)
 			require.NoError(t, err)
 			require.Equal(t, port, reservedPort)
 			f := previewprocess.New(t, t.TempDir())
@@ -41,8 +41,21 @@ func TestPreviewRegistry_EndOfReservationStopsUntrackedGroup(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, leader.PID, pgid, "the real listener must be in the unconfirmed group")
 
+			var closeDone chan struct{}
 			if reason == "registry_closed" {
-				reg.Close()
+				closeDone = make(chan struct{})
+				go func() {
+					reg.Close()
+					close(closeDone)
+				}()
+				ctx, cancel := context.WithTimeout(t.Context(), previewprocess.SetupLimit)
+				require.NoError(t, previewprocess.Until(ctx, func() bool {
+					reg.mu.Lock()
+					defer reg.mu.Unlock()
+					_, still := reg.entries[token]
+					return reg.closed && !still
+				}), "Close must retire the pending reservation")
+				cancel()
 				closed = true
 			} else {
 				require.True(t, reg.UnregisterByAgent(reason), "agent removal must retire its reservation")
@@ -54,7 +67,14 @@ func TestPreviewRegistry_EndOfReservationStopsUntrackedGroup(t *testing.T) {
 				t.Cleanup(func() { reg.ConfirmReservation(token, 0, command) })
 			}
 			require.False(t, confirmed, "a late confirmation must not revive the reservation")
-			reg.StopUntracked(leader.PID)
+			require.NoError(t, stopUntrackedCompat(reg, token, leader.PID))
+			if closeDone != nil {
+				select {
+				case <-closeDone:
+				case <-time.After(2 * time.Second):
+					t.Fatal("Close did not return after the untracked stop")
+				}
+			}
 			require.True(t, leader.Exited(), "untracked group leader survived")
 			require.True(t, child.Exited(), "untracked listening child survived")
 			require.NoError(t, previewprocess.BindError(port), "untracked preview port must be reusable")
@@ -71,6 +91,10 @@ func TestPreviewRegistry_RejectsReservationAfterClose(t *testing.T) {
 	require.ErrorIs(t, err, ErrRegistryClosed)
 	require.Empty(t, token, "closed registry must not publish a reservation token")
 	require.Zero(t, assigned, "closed registry must not assign a port")
+	startToken, startAssigned, startErr := reserveStartCompat(reg, "late", port)
+	require.ErrorIs(t, startErr, ErrRegistryClosed)
+	require.Empty(t, startToken, "closed registry must not publish a start reservation token")
+	require.Zero(t, startAssigned, "closed registry must not assign a port to a start")
 	require.Zero(t, reg.Count())
 }
 
@@ -79,7 +103,7 @@ func TestPreviewRegistry_StopEndsListenerWithExitedLeaderThread(t *testing.T) {
 	t.Cleanup(reg.Close)
 	fixture := previewprocess.New(t, t.TempDir())
 	const body = "served by a live thread"
-	process, _ := fixture.Start("serve-exit-leader", "0", "", body)
+	process, _ := fixture.Start("serve-exit-leader-ignore", "0", "", body)
 	port := fixture.Port()
 	ctx, cancel := context.WithTimeout(t.Context(), previewprocess.SetupLimit)
 	defer cancel()
@@ -118,6 +142,40 @@ func TestPreviewRegistry_StopLeavesChildInItsOwnSession(t *testing.T) {
 	require.True(t, reg.Unregister(entry.Token))
 	require.True(t, parent.Exited(), "the original group leader must not survive the stop")
 	require.False(t, child.Exited(), "a listener in its own session must survive the group stop")
+	requirePreviewListener(t, port, body)
+	require.ErrorIs(t, previewprocess.BindError(port), unix.EADDRINUSE, "the surviving listener still owns the port")
+}
+
+func TestPreviewRegistry_StopLeavesChildInItsOwnProcessGroup(t *testing.T) {
+	previewprocess.AdoptOrphans(t)
+	reg := NewDevServerRegistry()
+	t.Cleanup(reg.Close)
+	f := previewprocess.New(t, t.TempDir())
+	const body = "served by a separate process group"
+	parent, _ := f.Start("tree-serve-own-group", "0", "spawn", body)
+	f.Ready("parent")
+	f.Release("spawn")
+	// Ready checks the child argv and saves its own process handle. Cleanup
+	// ends this surviving child by that handle, not by its process group.
+	child := f.Ready("child")
+	require.Greater(t, child.PID, 1)
+	require.NotEqual(t, os.Getpid(), child.PID)
+	pgid, err := unix.Getpgid(child.PID)
+	require.NoError(t, err)
+	require.Equal(t, child.PID, pgid, "the child must lead its own process group")
+	require.NotEqual(t, parent.PID, pgid)
+	parentSid, err := unix.Getsid(parent.PID)
+	require.NoError(t, err)
+	childSid, err := unix.Getsid(child.PID)
+	require.NoError(t, err)
+	require.Equal(t, parentSid, childSid, "the child changed its process group only, not its session")
+	port := f.Port()
+	requirePreviewListener(t, port, body)
+	entry := registerStopEdgeFixture(t, reg, port, parent, "separate-group")
+
+	require.True(t, reg.Unregister(entry.Token))
+	require.True(t, parent.Exited(), "the original group leader must not survive the stop")
+	require.False(t, child.Exited(), "a program in its own process group must survive the stop")
 	requirePreviewListener(t, port, body)
 	require.ErrorIs(t, previewprocess.BindError(port), unix.EADDRINUSE, "the surviving listener still owns the port")
 }

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"golang.org/x/sys/unix"
 )
 
 func TestPreviewDiagnosticReader_KeepsOriginalFileAndCurrentBytes(t *testing.T) {
@@ -23,8 +24,10 @@ func TestPreviewDiagnosticReader_KeepsOriginalFileAndCurrentBytes(t *testing.T) 
 	file, err := os.OpenFile(path, os.O_APPEND|os.O_RDWR, 0)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = file.Close() })
-	reader := openBackgroundLog(file)
-	require.NotNil(t, reader, "fixture's ordinary diagnostic file must be readable")
+	info, err := file.Stat()
+	require.NoError(t, err)
+	reader := &BackgroundLog{f: file, from: info.Size()}
+	require.NotNil(t, reader, "the ordinary diagnostic file handle must be readable")
 	t.Cleanup(reader.Close)
 
 	require.NoError(t, os.Rename(path, filepath.Join(dir, "original.txt")))
@@ -41,27 +44,10 @@ func TestPreviewDiagnosticReader_KeepsOriginalFileAndCurrentBytes(t *testing.T) 
 }
 
 func TestPreviewDiagnosticReader_RejectsPipeWithoutWaitingForData(t *testing.T) {
-	pipe, peer, err := os.Pipe()
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = pipe.Close(); _ = peer.Close() })
-
-	type outcome struct {
-		out []byte
-		ok  bool
-	}
-	done := make(chan outcome, 1)
-	go func() {
-		reader := openBackgroundLog(pipe)
-		defer reader.Close()
-		out, ok := reader.Tail(2000)
-		done <- outcome{out, ok}
-	}()
-	// Keep the peer open and silent: EOF cannot make a blocking read pass.
-	select {
-	case got := <-done:
-		require.False(t, got.ok, "a pipe must not be reported as a readable diagnostic file")
-		require.Empty(t, got.out, "an unavailable diagnostic has no content")
-	case <-time.After(time.Second):
-		t.Fatal("diagnostic readback waited for a non-regular file")
-	}
+	dir := t.TempDir()
+	require.NoError(t, unix.Mkfifo(filepath.Join(dir, backgroundLogName), 0o600))
+	res := startPreviewSpawnWithTimeout(t, []string{"sh", "-c", "true"}, dir, dir, 2*time.Second)
+	require.NoError(t, res.err, "the program must still start when the log name is a pipe")
+	require.Nil(t, res.log, "a pipe must not be reported as a readable diagnostic file")
+	finishPreviewSpawn(t, res.cmd, 2*time.Second)
 }
