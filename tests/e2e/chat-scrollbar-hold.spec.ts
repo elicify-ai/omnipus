@@ -14,6 +14,9 @@ const LIST = '[data-testid="virtualized-message-list"]'
 const TRACK_HEIGHT = 753 // The scroller height used in the original browser probe.
 const VIEWPORT = { width: 1280, height: 900 }
 const ROW_HEIGHTS = [60, 90, 60, 850] as const
+// Preserve the measured probe's last 14 short rows and 8 medium rows;
+// the first rows of our 100-row page are tall, inflating the initial estimate.
+const shrinkingRowHeight = (i: number, total: number) => i >= total - 8 ? 200 : i >= total - 22 ? 60 : 500
 const STEPS = 25
 const STEP_WAIT_MS = 30 // Give each native mouse movement a chance to lay out and paint.
 const HOLD_MS = 1500
@@ -71,7 +74,7 @@ function historyPage({ start, end, total, limit, minRows, older, withToolOutput 
       content: `Saved chat line ${i}.`,
       ...(withToolOutput && i === total - 1 ? { tool_calls: [{
         id: 'scrollbar-saved-output', tool: 'read_file', status: 'success' as const,
-        parameters: { path: 'example.txt' }, result: { text: toolOutput },
+        content_state: 'full' as const, parameters: { path: 'example.txt' }, result: { text: toolOutput },
       }] } : {}),
     }
   })
@@ -90,9 +93,11 @@ function historyPage({ start, end, total, limit, minRows, older, withToolOutput 
   }
 }
 
-async function openChat(page: Page, total: number, { holdOlderAnswer = false, realToolOutput = false } = {}) {
+async function openChat(page: Page, total: number, { holdOlderAnswer = false, realToolOutput = false, shrinkingLayout = false } = {}) {
   let releaseOlder!: () => void
   const pendingOlder = new Promise<void>(done => { releaseOlder = done })
+  let releaseFirstPage!: () => void
+  const styleReady = new Promise<void>(done => { releaseFirstPage = done })
   const requests: { before: string | null; limit: number }[] = []
   const invalid: string[] = []
   const pageErrors: string[] = []
@@ -108,6 +113,8 @@ async function openChat(page: Page, total: number, { holdOlderAnswer = false, re
       await route.fulfill({ status: 400, body: 'Invalid scrollbar fixture page request' })
       return
     }
+    // B1 needs the rows styled before the virtualizer measures its first page.
+    if (shrinkingLayout && before === null) await styleReady
     if (before !== null && holdOlderAnswer) await pendingOlder
     // A saved answer with an attached tool counts as two drawn rows, not two sources.
     const withToolOutput = realToolOutput && end === total
@@ -115,11 +122,15 @@ async function openChat(page: Page, total: number, { holdOlderAnswer = false, re
     await route.fulfill({ json: historyPage({ start: Math.max(0, end - sourceLimit), end, total, limit, minRows, older: before !== null, withToolOutput }) })
   })
   const shape = { rows: ['Sfixture:0:1:0'], h: TRACK_HEIGHT, w: 1200, routeHistory: true }
-  await page.goto(`${origin}/#${encodeURIComponent(JSON.stringify(shape))}`, { waitUntil: 'domcontentloaded' })
-  if (!realToolOutput) {
-    await page.addStyleTag({ content: Array.from({ length: total }, (_, i) =>
-      `${LIST} [data-index][data-history-position="${position(i)}"]{box-sizing:border-box;height:${ROW_HEIGHTS[i % ROW_HEIGHTS.length]}px;overflow:hidden}`).join('\n') })
-  }
+  try {
+    await page.goto(`${origin}/#${encodeURIComponent(JSON.stringify(shape))}`, { waitUntil: 'domcontentloaded' })
+    if (!realToolOutput) {
+      await page.addStyleTag({ content: Array.from({ length: total }, (_, i) => {
+        const height = shrinkingLayout ? shrinkingRowHeight(i, total) : ROW_HEIGHTS[i % ROW_HEIGHTS.length]
+        return `${LIST} [data-index][data-history-position="${position(i)}"]{box-sizing:border-box;height:${height}px;overflow:hidden}`
+      }).join('\n') })
+    }
+  } finally { releaseFirstPage() }
   await page.waitForSelector(`${LIST} [data-index], [data-harness-fatal]`, { state: 'attached' })
   expect(await page.locator('[data-harness-fatal]').allTextContents(), 'fixture mounted without an app error').toEqual([])
   expect(await page.evaluate(() => window.__buildId), 'fixture runs the source built for this test invocation').toBe(buildId)
@@ -175,15 +186,24 @@ async function pressThumb(page: Page) {
 // only after the hold would miss a snap followed by a move back to history.
 async function startTrace(page: Page, armWhenMoved = false) {
   await page.locator(LIST).evaluate((list, armWhenMoved) => {
-    const state = { checks: 0, movedAway: false, returnsToEnd: [] as { source: string; top: number; height: number }[] }
-    Object.defineProperty(list, 'readThumbTrace', { value: () => state })
+    const trace = {
+      checks: 0, movedAway: false, minMovedHeight: Infinity, sawReading: false, returnedToFollowing: false,
+      returnsToEnd: [] as { source: string; top: number; height: number }[],
+    }
+    const loaded = window.__store.getState().history.readerPositions.length
+    Object.defineProperty(list, 'readThumbTrace', { value: () => trace })
     // The test sets this marker at the specified step; it never drives scrollTop.
     const note = (source: string) => {
       const gap = list.scrollHeight - list.clientHeight - list.scrollTop
-      if (gap > 1) state.movedAway = true
-      if (!(armWhenMoved && state.movedAway) && !list.hasAttribute('data-test-check-end')) return
-      state.checks++
-      if (gap <= 1) state.returnsToEnd.push({ source, top: list.scrollTop, height: list.scrollHeight })
+      if (gap > 1) trace.movedAway = true
+      if (!(armWhenMoved && trace.movedAway) && !list.hasAttribute('data-test-check-end')) return
+      trace.checks++
+      const history = window.__store.getState().history
+      // Measure the redraw of the same window, not a smaller replacement page.
+      if (history.readerPositions.length === loaded) trace.minMovedHeight = Math.min(trace.minMovedHeight, list.scrollHeight)
+      if (history.viewMode === 'historical') trace.sawReading = true
+      else if (trace.sawReading) trace.returnedToFollowing = true
+      if (gap <= 1) trace.returnsToEnd.push({ source, top: list.scrollTop, height: list.scrollHeight })
     }
     list.addEventListener('scroll', () => note('scroll'))
     const frame = () => { if (list.isConnected) { note('frame'); requestAnimationFrame(frame) } }
@@ -201,37 +221,51 @@ async function dragUp(page: Page, allTheWay: boolean) {
       await page.waitForTimeout(STEP_WAIT_MS)
     }
     await page.waitForTimeout(HOLD_MS)
+    return track
   } catch (error) {
     await page.mouse.up()
     throw error
   }
 }
 
-async function expectNoSnap(page: Page) {
-  const trace = await page.locator(LIST).evaluate(list => {
+function thumbTrace(page: Page) {
+  return page.locator(LIST).evaluate(list => {
     const read = Reflect.get(list, 'readThumbTrace') as () => {
-      checks: number; movedAway: boolean; returnsToEnd: { source: string; top: number; height: number }[]
+      checks: number; movedAway: boolean; minMovedHeight: number; sawReading: boolean; returnedToFollowing: boolean
+      returnsToEnd: { source: string; top: number; height: number }[]
     }
     return read()
   })
+}
+
+async function expectNoSnap(page: Page) {
+  const trace = await thumbTrace(page)
   expect(trace.movedAway, 'the held thumb really moved the native viewport away from the end').toBe(true)
   expect(trace.checks, 'at least one frame or scroll notification was sampled after recording started').toBeGreaterThan(0)
   expect(trace.returnsToEnd, 'no observed frame or scroll notification returned to the end during the recorded gesture').toEqual([])
 }
 
 test('keeps the reader away from the end with the scrollbar held upward', async ({ page }) => {
-  const fixture = await openChat(page, 80)
-  await startTrace(page)
-  await dragUp(page, false)
-  const held = await state(page)
-  const heldRequests = fixture.latest()
-  await page.mouse.up()
+  const fixture = await openChat(page, 160, { shrinkingLayout: true })
+  await startTrace(page, true)
+  const pressed = await dragUp(page, false)
+  try {
+    const trace = await thumbTrace(page)
+    expect(trace.movedAway, 'the held thumb really moved the native viewport away from the end').toBe(true)
+    expect(trace.minMovedHeight, 'fixture: the same history window got shorter during the held upward drag').toBeLessThan(pressed.range)
+    expect(fixture.latest(), 'no latest read started while the upward drag was held').toEqual([])
+    // The browser may touch the new end briefly while rows shrink. That is not following.
+    expect(trace.sawReading, 'the held thumb put the chat into reading mode').toBe(true)
+    expect(trace.returnedToFollowing, 'the chat never resumed following during the held drag').toBe(false)
+    const held = await state(page)
+    expect(held.mode, 'the held upward drag ends with the chat paused').toBe('historical')
+    expect(held.gap, 'the reader is above the end before releasing the thumb').toBeGreaterThan(END_SLACK_PX)
+  } finally { await page.mouse.up() }
   await page.waitForTimeout(AFTER_RELEASE_MS)
-  expect(heldRequests, 'no latest read started while the upward drag was held').toEqual([])
-  expect(held.mode, 'the held upward drag leaves the chat paused').toBe('historical')
-  await expectNoSnap(page)
   expect(fixture.latest(), 'no latest read started after releasing above the press').toEqual([])
-  expect((await state(page)).mode, 'the upward release leaves the chat paused').toBe('historical')
+  const released = await state(page)
+  expect(released.mode, 'the upward release leaves the chat paused').toBe('historical')
+  expect(released.gap, 'the reader is still above the end after releasing the thumb').toBeGreaterThan(END_SLACK_PX)
   await expect(page.getByRole('button', { name: 'Return to latest' })).toBeVisible()
   fixture.check()
 })
@@ -261,6 +295,7 @@ test('follows only after releasing the native scrollbar at the end', async ({ pa
 })
 
 test('loads earlier messages near the top without snapping to the end while the scrollbar is held', async ({ page }) => {
+  // This guard checks that older messages still load while the thumb is held.
   // The initial request loads the last 100 of 108; eight older sources remain.
   const fixture = await openChat(page, 108, { holdOlderAnswer: true })
   await startTrace(page, true)
