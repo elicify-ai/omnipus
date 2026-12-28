@@ -139,15 +139,18 @@ func (al *AgentLoop) emitEvent(kind EventKind, meta EventMeta, payload any) {
 }
 
 // emitEventLogLater is emitEvent for a caller that holds a lock: the event
-// goes out now, and the returned function writes its log line, which can wait
+// goes out now, and the returned function writes its log lines, which can wait
 // for the disk, once the lock is released. Call it exactly once.
 func (al *AgentLoop) emitEventLogLater(kind EventKind, meta EventMeta, payload any) (writeLog func()) {
 	if al == nil || al.eventBus == nil {
 		return func() { al.emitEvent(kind, meta, payload) } // only logs that the event is suppressed
 	}
 	evt := Event{Kind: kind, Meta: meta, Payload: payload}
-	al.eventBus.Emit(evt)
-	return func() { al.logEvent(evt) }
+	recordDrops := al.eventBus.emitLogLater(evt)
+	return func() {
+		al.logEvent(evt)
+		recordDrops()
+	}
 }
 
 // EmitNotification publishes a user-facing notification onto the event bus so
