@@ -333,8 +333,6 @@ func (a *restAPI) runProviderDelete(
 		// slots are cleared, never re-pointed.
 		if agents, ok := m["agents"].(map[string]any); ok {
 			if defaults, ok := agents["defaults"].(map[string]any); ok {
-				pruneSlugList(defaults, "image_model_fallbacks", resolvesToProvider)
-				clearSlugValue(defaults, "image_model", resolvesToProvider)
 				clearImageCreationModel(defaults, rd.providerID)
 				clearSlugValue(defaults, "recap_model", resolvesToProvider)
 				pruneFallbackEntries(defaults, "recap_fallback_models", rd.providerID, resolvesToProvider)
@@ -563,27 +561,6 @@ func clearAgentProviderRefs(cfg *config.Config, rec *config.AgentConfig, provide
 			rec.FallbackModels = nil
 		}
 	}
-}
-
-// pruneSlugList filters a raw JSON []string value at m[key], dropping every
-// slug for which drop returns true. An emptied list is removed entirely.
-func pruneSlugList(m map[string]any, key string, drop func(string) bool) {
-	list, ok := m[key].([]any)
-	if !ok {
-		return
-	}
-	kept := make([]any, 0, len(list))
-	for _, item := range list {
-		if s, isStr := item.(string); isStr && drop(s) {
-			continue
-		}
-		kept = append(kept, item)
-	}
-	if len(kept) == 0 {
-		delete(m, key)
-		return
-	}
-	m[key] = kept
 }
 
 // clearImageCreationModel removes the image model when it names the provider.

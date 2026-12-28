@@ -1012,7 +1012,10 @@ type AgentDefaults struct {
 	// 2026-10-19): an agent's chain is exactly its own configured pairs. A
 	// stale key in config.json is ignored with one load-time WARN
 	// (migration.go::warnRemovedModelFallbacks).
-	ImageModel          string   `json:"image_model,omitempty"           env:"OMNIPUS_AGENTS_DEFAULTS_IMAGE_MODEL"`
+	// ImageModel and ImageModelFallbacks are retired (#2310 FR-06): a saved
+	// file that holds them still loads, and nothing reads them. The image
+	// model is ImageCreationModel.
+	ImageModel          string   `json:"image_model,omitempty"`
 	ImageModelFallbacks []string `json:"image_model_fallbacks,omitempty"`
 	// ImageCreationModel is the image model all agents use; nil = none chosen
 	// (#2310). A pointer, so that null clears it.
