@@ -108,7 +108,7 @@ func TestReplayUserAttachments(t *testing.T) {
 		prepared, err := request.Read(t.Context(), f.store)
 		require.NoError(t, err)
 		require.Equal(t, []string{entry.ID}, pagingIDs(prepared.Response))
-		var olderFrames []wireFrame
+		olderFrames := make([]wireFrame, 0, len(prepared.ReplayFrames))
 		for _, raw := range prepared.ReplayFrames {
 			olderFrames = append(olderFrames, decodeWire(t, raw))
 		}
