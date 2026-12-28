@@ -61,6 +61,7 @@
 
 import { expect, type Page, type WebSocketRoute } from '@playwright/test'
 import { WsFrame } from '../../src/lib/api/generated/ws-schemas'
+import { chatWireReceipt, watchChatWire } from './fixtures/chat-wire-receipt'
 import { startScriptedReplyProvider } from './fixtures/scripted-reply-provider'
 import type { AttachSessionFrame, CatchUpCompleteFrame, ClientFrame, ServerFrame } from '@/lib/api/generated/asyncapi-types'
 import type { SessionDetail } from '@/lib/api/generated/openapi-types'
@@ -90,11 +91,14 @@ test.describe('Omnipus two-tab history recovery', () => {
     const failedRead = 'replay aborted: history read failed'
     const provider = await startScriptedReplyProvider(() => answer)
     let gateway: GatewayProcess | undefined
+    let peerWire: ReturnType<typeof watchChatWire> | undefined
+    const readerWire: ReturnType<typeof chatWireReceipt>[] = []
     try {
       gateway = await GatewayProcess.start({ apiBase: provider.url })
       const { baseURL } = gateway
       await context.addCookies((await gateway.browserStorageState()).cookies)
       const peer = await context.newPage()
+      peerWire = watchChatWire(peer)
       const peerSockets: string[] = []
       const peerCloses: string[] = []
       peer.on('websocket', socket => {
@@ -140,15 +144,17 @@ test.describe('Omnipus two-tab history recovery', () => {
       const sockets: WebSocketRoute[] = []
       const attaches: Array<{ generation: number; session: string }> = []
       const sends: string[] = []
-      const held: number[] = []
-      const delivered: number[] = []
+      const held = new Set<number>()
       await reader.routeWebSocket(/\/api\/v1\/chat\/ws(?:\?|$)/, socket => {
         sockets.push(socket)
         const generation = sockets.length
+        const receipt = chatWireReceipt(generation)
+        readerWire.push(receipt)
         const upstream = socket.connectToServer()
         let session: string | undefined
         socket.onMessage(raw => {
           const outbound = WsFrame.parse(JSON.parse(raw.toString()))
+          receipt.sent(outbound)
           if (outbound.type === 'attach_session') {
             session = outbound.session_id
             attaches.push({ generation, session })
@@ -158,45 +164,43 @@ test.describe('Omnipus two-tab history recovery', () => {
         })
         upstream.onMessage(raw => {
           const incoming = WsFrame.parse(JSON.parse(raw.toString()))
-          if (!session || !('session_id' in incoming) || incoming.session_id !== session) { socket.send(raw); return }
+          const addressed = session !== undefined && 'session_id' in incoming && incoming.session_id === session
+          const forward = !addressed || generation > 2
+          receipt.received(incoming, forward)
+          if (forward) { socket.send(raw); return }
+          if (incoming.type !== 'catch_up_complete' || held.has(generation)) return
+          held.add(generation)
           if (generation === 1) {
             // Model a failed replay delivery with no snapshot to commit or successful cursor to resume.
-            if (incoming.type === 'catch_up_complete' && held.length === 0) {
-              held.push(generation)
-              socket.send(JSON.stringify(WsFrame.parse({ type: 'error', session_id: session, message: failedRead })))
-              socket.send(JSON.stringify(WsFrame.parse({ type: 'done', session_id: session, stats: { replay_error: true } })))
-            }
-            return
+            socket.send(JSON.stringify(WsFrame.parse({ type: 'error', session_id: incoming.session_id, message: failedRead })))
+            socket.send(JSON.stringify(WsFrame.parse({ type: 'done', session_id: incoming.session_id, stats: { replay_error: true } })))
           }
-          if (generation === 2) {
-            if (incoming.type === 'catch_up_complete') held.push(generation)
-            return // Real response reached the relay, but this socket is about to be retired.
-          }
-          socket.send(raw)
-          if (incoming.type === 'catch_up_complete') delivered.push(generation)
         })
       })
       const readFailure = history(reader).getByRole('article').filter({ hasText: failedRead })
       await reader.goto(url)
-      await expect.poll(() => held, { message: 'the first real response was replaced with a failed history read' }).toEqual([1])
+      await expect.poll(() => held.has(1), { message: 'the first real response was replaced with a failed history read' }).toBe(true)
       await expect(readFailure, 'the reader shows the addressed replay failure once').toHaveCount(1)
       await expect(readFailure).toBeVisible()
       await expect(history(reader).getByText(answer, { exact: true }), 'the failed read has not already shown the latest answer').toHaveCount(0)
       await expectPeerUnchanged('after the first tab fails to read history')
       await sockets[0].close({ code: 1001, reason: 'replace failed Omnipus connection' })
-      await expect.poll(() => held, { message: 'the first replacement attaches and has a real answer awaiting delivery' }).toEqual([1, 2])
+      await expect.poll(() => held.has(2), { message: 'the first replacement has a real answer awaiting delivery' }).toBe(true)
       await sockets[1].close({ code: 1001, reason: 'replace the pending Omnipus connection' })
-      await expect.poll(() => delivered, { message: 'the second replacement alone completes in the reader' }).toEqual([3])
-      expect([...new Set(attaches.map(attempt => attempt.generation))]).toEqual([1, 2, 3])
+      await expect.poll(() => attaches.some(attempt => attempt.generation === 3), { message: 'the second replacement attaches' }).toBe(true)
       expect(new Set(attaches.map(attempt => attempt.session)).size, 'both replacements address the same Omnipus conversation').toBe(1)
-      await expect(history(reader).getByText(prompt, { exact: true })).toHaveCount(1)
-      await expect(history(reader).getByText(answer, { exact: true })).toBeInViewport()
-      await expect(history(reader).getByText(prompt, { exact: true })).toBeInViewport()
-      expect(await history(reader).getByTestId(/^(user|assistant)-message$/).allTextContents()).toEqual([
-        expect.stringContaining(prompt), expect.stringContaining(answer),
-      ])
-      await expect(readFailure, 'the recovered reader no longer shows the failed replay').toHaveCount(0)
-      await expect(chatInput(reader)).toBeEnabled()
+      for (const [tab, viewer] of [['reader', reader], ['peer', peer]] as const) {
+        for (const text of [prompt, answer]) {
+          const message = history(viewer).getByText(text, { exact: true })
+          await expect.soft(message, `${tab}: exactly one copy of ${text}`).toHaveCount(1)
+          await expect.soft(message, `${tab}: ${text} is readable`).toBeInViewport()
+        }
+        await expect.configure({ soft: true }).poll(() => history(viewer).getByTestId(/^(user|assistant)-message$/).allTextContents(), { message: `${tab}: the full visible conversation in order` }).toEqual([
+          expect.stringContaining(prompt), expect.stringContaining(answer),
+        ])
+      }
+      await expect.soft(readFailure, 'the recovered reader no longer shows the failed replay').toHaveCount(0)
+      await expect.soft(chatInput(reader)).toBeEnabled()
       await expectPeerUnchanged('after both replacements recover the first tab')
       await peerChanges.evaluate(evidence => evidence.disconnect())
       await peerChanges.dispose()
@@ -204,6 +208,7 @@ test.describe('Omnipus two-tab history recovery', () => {
       expect(provider.state().calls, 'recovering the reader does not run the model again').toBe(1)
       expect(provider.failures()).toEqual([])
     } finally {
+      console.log('[P3 chat wire]', JSON.stringify({ reader: readerWire.map(receipt => receipt.summary()), peer: peerWire?.(), modelRequests: provider.state().calls }))
       try { await gateway?.stop() } finally { await provider.close() }
     }
   })

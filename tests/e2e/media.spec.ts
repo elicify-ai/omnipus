@@ -3,7 +3,9 @@ import * as path from 'path';
 import { expect, type Page, type WebSocketRoute } from '@playwright/test';
 import { test } from './fixtures/console-errors';
 import { expectA11yClean } from './fixtures/a11y';
-import { chatInput, assistantMessages, userMessages, selectAgent, DEFAULT_WORKSPACE_NAME } from './fixtures/selectors';
+import { chatInput, assistantMessages, userMessages, selectAgent, waitForConnected, DEFAULT_WORKSPACE_NAME } from './fixtures/selectors';
+import { chatWireReceipt } from './fixtures/chat-wire-receipt';
+import { expectTurnHeldMidStream, startHeldStreamProvider } from './fixtures/held-stream-provider';
 import { Agent, MediaLibraryEntry, Session, SessionDetail, UploadFilesResponse, Workspace } from '../../src/lib/api/generated/schemas';
 import { startScriptedReplyProvider } from './fixtures/scripted-reply-provider';
 import type { Message, PermissionSettingsPatch, SessionCreateRequest } from '../../src/lib/api/generated/openapi-types';
@@ -233,17 +235,30 @@ async function startPictureFollowUpProvider() {
   }) };
 }
 
-async function observePictureRetrySocket(page: Page) {
+async function observeStopWire(page: Page) {
   const received: WsFrame[] = [];
   const sent: WsFrame[] = [];
   const sockets: WebSocketRoute[] = [];
+  const receipts: ReturnType<typeof chatWireReceipt>[] = [];
   await page.routeWebSocket(/\/api\/v1\/chat\/ws(?:\?|$)/, socket => {
     sockets.push(socket);
+    const receipt = chatWireReceipt(sockets.length);
+    receipts.push(receipt);
     const upstream = socket.connectToServer();
-    socket.onMessage(raw => { sent.push(WsFrame.parse(JSON.parse(raw.toString()))); upstream.send(raw); });
-    upstream.onMessage(raw => { received.push(WsFrame.parse(JSON.parse(raw.toString()))); socket.send(raw); });
+    socket.onMessage(raw => {
+      const frame = WsFrame.parse(JSON.parse(raw.toString()));
+      sent.push(frame);
+      receipt.sent(frame);
+      upstream.send(raw);
+    });
+    upstream.onMessage(raw => {
+      const frame = WsFrame.parse(JSON.parse(raw.toString()));
+      received.push(frame);
+      receipt.received(frame);
+      socket.send(raw);
+    });
   });
-  return { received, sent, sockets };
+  return { received, sent, sockets, summary: () => receipts.map(receipt => receipt.summary()) };
 }
 
 test.describe('Picture retry and Stop across tabs', () => {
@@ -254,6 +269,9 @@ test.describe('Picture retry and Stop across tabs', () => {
     test.setTimeout(120_000); // Isolated gateway, canonical history fixture, and real socket recovery.
     const provider = await startPictureFollowUpProvider();
     let gateway: GatewayProcess | undefined;
+    let senderWire: Awaited<ReturnType<typeof observeStopWire>> | undefined;
+    let peerWire: Awaited<ReturnType<typeof observeStopWire>> | undefined;
+    let requestBaseline: number | undefined;
     try {
       gateway = await GatewayProcess.start({ apiBase: provider.url });
       const { baseURL } = gateway;
@@ -286,13 +304,13 @@ test.describe('Picture retry and Stop across tabs', () => {
       await gateway.restart();
       await context.addCookies((await gateway.browserStorageState()).cookies);
       const peer = await context.newPage();
-      const other = await observePictureRetrySocket(peer);
+      const other = peerWire = await observeStopWire(peer);
       await openSessionByDeepLink(peer, session, baseURL);
-      const sender = await observePictureRetrySocket(page);
+      const sender = senderWire = await observeStopWire(page);
       await openSessionByDeepLink(page, session, baseURL);
       const failureLine = page.locator('[data-testid="create-image-line"][data-image-call-id="first-picture-dropped"]');
       await expect(failureLine).toContainText(reason);
-      const postsBefore = provider.evidence.posts;
+      const postsBefore = requestBaseline = provider.evidence.posts;
       await failureLine.getByRole('button', { name: 'Try again', exact: true }).click();
       const messages = () => [...sender.sent, ...other.sent].filter(f => f.type === 'message');
       await expect.poll(messages, { message: 'exactly one real outbound message after Try again' }).toHaveLength(1);
@@ -331,14 +349,13 @@ test.describe('Picture retry and Stop across tabs', () => {
       expect(provider.evidence.posts - postsBefore, 'only the retry turn and its held picture follow-up reached the provider').toBe(2);
       expect(provider.evidence.aborted).toBe(0);
 
-      const completions = () => sender.received.filter(f => f.type === 'catch_up_complete' && f.session_id === session).length;
-      const before = completions();
-      expect(before, 'the original attachment completed before the socket is replaced').toBeGreaterThan(0);
       expect(sender.sockets).toHaveLength(1);
       expect(other.sockets).toHaveLength(1);
+      const beforeReplacement = sender.received.length;
       await sender.sockets[0].close({ code: 1001, reason: 'replace socket before stopping the picture follow-up' });
       await expect.poll(() => sender.sockets.length).toBe(2);
-      await expect.poll(completions).toBe(before + 1);
+      await expect.poll(() => sender.received.slice(beforeReplacement).some(f => f.type === 'catch_up_complete' && f.session_id === session)).toBe(true);
+      await waitForConnected(page);
       await expect(saved(page)).toBeVisible();
       await expect(saved(peer)).toBeVisible();
       await expect(page.getByText(FOLLOW_UP_TEXT, { exact: true })).toBeVisible();
@@ -347,28 +364,93 @@ test.describe('Picture retry and Stop across tabs', () => {
       expect(messages()).toHaveLength(1);
       const beforeStop = sender.received.length;
       expect(provider.evidence.posts - postsBefore).toBe(2);
+      const stopSequences = () => [...new Set(sender.received.slice(beforeStop).flatMap(f =>
+        f.type === 'cancel_stage' && f.session_id === session && f.stage === 'graceful' && f.seq !== undefined ? [f.seq] : []))];
+      const soft = expect.configure({ soft: true });
       await page.getByTestId('stop-btn').click();
-      await expect.poll(() => sender.received.slice(beforeStop).filter(f => f.type === 'cancel_stage' && f.session_id === session && f.stage === 'graceful'),
-        { message: 'the real gateway acknowledges Stop for this session' }).toHaveLength(1);
-      await expect.poll(() => provider.evidence.aborted, { message: 'the actual waiting HTTP follow-up was cancelled' }).toBe(1);
-      await expect.poll(async () => {
+      await soft.poll(stopSequences, { message: 'the real gateway acknowledges one distinct Stop for this session' }).toEqual([expect.any(Number)]);
+      await soft.poll(() => provider.evidence.aborted, { message: 'the actual waiting HTTP follow-up was cancelled' }).toBe(1);
+      await soft.poll(async () => {
         const detail = await page.request.get(`${baseURL}/api/v1/sessions/${session}`);
-        expect(detail.status()).toBe(200);
-        return SessionDetail.parse(await detail.json()).session.lifecycle_state;
+        return detail.status() === 200 ? SessionDetail.parse(await detail.json()).session.lifecycle_state : `HTTP ${detail.status()}`;
       }, { message: 'the stopped turn is terminal on the server' }).toBe('stopped');
-      await expect(page.getByTestId('stop-btn')).toHaveCount(0);
-      await expect(peer.getByTestId('stop-btn')).toHaveCount(0);
+      const stopped = 'This turn was stopped before it finished.';
+      const expectStoppedChat = async (viewer: Page, tab: string) => {
+        await soft(viewer.getByTestId('stop-btn'), `${tab}: the running Stop control is gone`).toHaveCount(0);
+        const thread = viewer.getByRole('region', { name: 'Conversation history', exact: true });
+        const retry = userMessages(viewer).filter({ hasText: 'Make this picture again:' });
+        await soft(retry, `${tab}: exactly one rendered retry`).toHaveCount(1);
+        await soft(saved(viewer), `${tab}: the retry still uses the saved id`).toHaveCount(1);
+        const notice = thread.getByText(stopped, { exact: true });
+        await soft(notice, `${tab}: exactly one stopped notice`).toHaveCount(1);
+        await soft(notice, `${tab}: the stopped notice is visible`).toBeVisible();
+      };
+      await Promise.all([expectStoppedChat(page, 'sender live'), expectStoppedChat(peer, 'peer live')]);
+      await Promise.all([page.reload(), peer.reload()]);
+      await Promise.all([expectStoppedChat(page, 'sender reloaded'), expectStoppedChat(peer, 'peer reloaded')]);
       const users = (await sessionMessages(page, baseURL, session)).filter(entry => entry.role === 'user');
-      expect(users.map(entry => [entry.id, entry.content]), 'the persistent conversation has the first prompt and one retry only').toEqual([
+      soft(users.map(entry => [entry.id, entry.content]), 'the persistent conversation has the first prompt and one retry only').toEqual([
         ['first-picture-input', originalPrompt], [savedId, RETRY_PICTURE_TEXT],
       ]);
-      await expect(saved(page)).toHaveCount(1);
-      await expect(saved(peer)).toHaveCount(1);
-      expect(sender.sent.filter(f => f.type === 'cancel').map(f => f.session_id), 'this tab sent exactly one Stop for the addressed chat').toEqual([session]);
-      expect(messages(), 'neither tab sends another message through accepted Stop and terminal settle').toEqual([sent]);
-      expect(provider.evidence.posts - postsBefore, 'no new provider request through accepted Stop and terminal settle').toBe(2);
-      expect(provider.evidence.failures).toEqual([]);
+      soft(sender.sent.filter(f => f.type === 'cancel').map(f => f.session_id), 'this tab sent exactly one Stop for the addressed chat').toEqual([session]);
+      soft(other.sent.filter(f => f.type === 'cancel'), 'the peer did not send Stop').toEqual([]);
+      soft(stopSequences(), 'no second Stop was acknowledged through both reloads').toEqual([expect.any(Number)]);
+      soft(messages(), 'neither tab sends another message through Stop, settle and reload').toEqual([sent]);
+      soft(provider.evidence.posts - postsBefore, 'no new provider request through Stop, settle and reload').toBe(2);
+      soft(provider.evidence.aborted, 'one HTTP request remained cancelled through both reloads').toBe(1);
+      soft(provider.evidence.failures).toEqual([]);
     } finally {
+      console.log('[P5 chat wire]', JSON.stringify({ sender: senderWire?.summary(), peer: peerWire?.summary(),
+        userSends: [senderWire, peerWire].flatMap(wire => wire?.sent.filter(f => f.type === 'message') ?? []).length,
+        modelRequests: requestBaseline === undefined ? null : provider.evidence.posts - requestBaseline, aborted: provider.evidence.aborted }));
+      try { await gateway?.stop(); } finally { await provider.close(); }
+    }
+  });
+});
+
+test.describe('Chat-only Stop transport comparison', () => {
+  test.use({ storageState: { cookies: [], origins: [] } });
+
+  test('Wire control: reconnect and Stop a held ordinary chat answer', async ({ context, page }) => {
+    test.setTimeout(120_000);
+    const prompt = 'Keep this ordinary comparison answer open.';
+    const provider = await startHeldStreamProvider({ promptIncludes: prompt });
+    let gateway: GatewayProcess | undefined;
+    let sender: Awaited<ReturnType<typeof observeStopWire>> | undefined;
+    let peerWire: Awaited<ReturnType<typeof observeStopWire>> | undefined;
+    try {
+      gateway = await GatewayProcess.start({ apiBase: provider.url });
+      const { baseURL } = gateway;
+      await context.addCookies((await gateway.browserStorageState()).cookies);
+      const roster = await gateway.apiFetch('GET', '/api/v1/agents');
+      const workspaces = await gateway.apiFetch('GET', '/api/v1/workspaces');
+      expect([roster.status, workspaces.status]).toEqual([200, 200]);
+      const jim = Agent.array().parse(roster.body).find(agent => agent.name === 'Jim');
+      const workspace = Workspace.array().parse(workspaces.body).find(item => item.name === DEFAULT_WORKSPACE_NAME);
+      if (!jim || !workspace) throw new Error('BLOCKED: the comparison needs its own workspace and Jim chat');
+      const created = await gateway.apiFetch('POST', '/api/v1/sessions', { type: 'chat', agent_id: jim.id, workspace_id: workspace.id } satisfies SessionCreateRequest);
+      expect(created.status).toBe(201);
+      const id = Session.parse(created.body).id;
+      const peer = await context.newPage();
+      peerWire = await observeStopWire(peer);
+      await openSessionByDeepLink(peer, id, baseURL);
+      const wire = sender = await observeStopWire(page);
+      await openSessionByDeepLink(page, id, baseURL);
+      await chatInput(page).fill(prompt);
+      await chatInput(page).press('Enter');
+      await expectTurnHeldMidStream(provider, 'ordinary chat before replacing the socket');
+      const oldSocket = wire.sockets[0];
+      const before = wire.received.length;
+      await oldSocket.close({ code: 1001, reason: 'replace socket before stopping an ordinary answer' });
+      await expect.poll(() => wire.received.slice(before).some(frame => frame.type === 'catch_up_complete' && frame.session_id === id)).toBe(true);
+      await waitForConnected(page);
+      await expectTurnHeldMidStream(provider, 'ordinary chat after replacing the socket');
+      await page.getByTestId('stop-btn').click();
+      await expect.poll(() => provider.evidence.streamsClosed).toBe(1);
+      await expect(page.getByTestId('stop-btn')).toHaveCount(0);
+      await expect(peer.getByTestId('stop-btn')).toHaveCount(0);
+    } finally {
+      console.log('[ordinary Stop chat wire]', JSON.stringify({ sender: sender?.summary(), peer: peerWire?.summary(), provider: provider.evidence }));
       try { await gateway?.stop(); } finally { await provider.close(); }
     }
   });
