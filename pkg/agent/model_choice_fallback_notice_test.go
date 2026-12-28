@@ -3,13 +3,16 @@ package agent
 import (
 	"testing"
 
+	"github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/stretchr/testify/require"
 )
 
 func TestUnresolvableBareModelAnswersWithAgentModelAndRecordsNotice(t *testing.T) {
-	const notice = "The model you picked isn't available. Any reply here came from the agent's own model. Check the model in Settings."
+	const noticeCode = "model_unavailable"
+	notice := generated.LLMErrorUserMessages[noticeCode]
+	require.NotEmpty(t, notice, "the generated catalogue has a model_unavailable message")
 	cases := []struct {
 		name      string
 		providers int
@@ -37,17 +40,20 @@ func TestUnresolvableBareModelAnswersWithAgentModelAndRecordsNotice(t *testing.T
 
 			entries, err := f.store.ReadTranscript(sid)
 			require.NoError(t, err)
-			var answerModels, notices []string
+			var answerModels []string
+			var notices []session.TranscriptEntry
 			for _, entry := range entries {
 				if entry.Role == "assistant" && entry.Content == choiceAnswer {
 					answerModels = append(answerModels, entry.Model)
 				}
-				if entry.Type == session.EntryTypeSystem && entry.Status == "error" && entry.ErrorCode == "model_unavailable" {
-					notices = append(notices, entry.Content)
+				if entry.Type == session.EntryTypeSystem && entry.Status == "error" {
+					notices = append(notices, entry)
 				}
 			}
 			require.Equal(t, []string{choiceDefault}, answerModels, "the transcript records which model answered")
-			require.Equal(t, []string{notice}, notices, "the transcript records one model_unavailable explanation for the fallback")
+			require.Len(t, notices, 1, "the transcript records exactly one fallback notice")
+			require.Equal(t, noticeCode, notices[0].ErrorCode, "the fallback notice has the model_unavailable code")
+			require.Equal(t, notice, notices[0].Content, "the fallback notice is the full catalogue message with nothing added")
 		})
 	}
 }
