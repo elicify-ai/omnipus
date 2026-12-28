@@ -30,7 +30,8 @@ import { useToolApprovalStore } from '@/store/toolApproval'
 import { useUiStore } from '@/store/ui'
 import { useWorkspacesStore } from '@/store/workspacesStore'
 import type { Attachment, Message as WireMessage, SessionHistoryResponse } from '@/lib/api/generated/openapi-types'
-import type { CatchUpCompleteFrame, DoneFrame, MediaFrame, ServerFrame, UserMessageFrame } from '@/lib/api/generated/asyncapi-types'
+import type { CatchUpCompleteFrame, DoneFrame, MediaFrame, ReplayMessageFrame, ServerFrame, UserMessageFrame } from '@/lib/api/generated/asyncapi-types'
+import { ReplayMessageFrame as ReplayMessageSchema } from '@/lib/api/generated/ws-schemas'
 import { emptyHistoryPage, type HistoryReadPort } from '../../../tests/chat-history-paging/legacy-fixtures'
 import {
   STAMP, entry, expectValidPage, page, pos, snapshot,
@@ -482,6 +483,61 @@ async function deliverUserEcho(content: string, clientMessageId: string): Promis
   act(() => useChatStore.getState().handleFrame(decoded))
 }
 
+async function withConnectedReplayThread(observe: () => Promise<void>): Promise<void> {
+  const { requests } = installFetch({ latest: page([], { sessionId: SID }) })
+  await withVirtualizerMetrics(async () => {
+    useSessionStore.setState({ activeSessionId: SID, activeAgentId: 'agent-1' })
+    useConnectionStore.setState({ isConnected: true })
+    const view = await mountScreen()
+    try {
+      await observe()
+      expect(requests.filter(request => request === `/api/v1/sessions/${SID}/messages` ||
+        request.startsWith(`/api/v1/sessions/${SID}/messages?`)), 'the replay did not use REST history').toEqual([])
+    } finally {
+      view.unmount()
+    }
+  })
+}
+
+// ReplayMessageFrame.yaml — persisted identity, client_message_id, history_origin.
+// The optional replay attachments use UserMessageFrame.yaml — attachments.
+async function deliverOwnReplay(saved: WireMessage): Promise<void> {
+  const { parseFrameSafe } = await vi.importActual<typeof import('@/lib/ws')>('@/lib/ws')
+  const origin = originOf(saved)
+  const base: ReplayMessageFrame = {
+    type: 'replay_message', session_id: SID, id: saved.id, role: 'user',
+    content: saved.content ?? '', timestamp: saved.timestamp, history_origin: origin,
+    ...(saved.client_message_id ? { client_message_id: saved.client_message_id } : {}),
+  }
+  const attachments: UserMessageFrame['attachments'] = saved.attachments
+  const replay = attachments === undefined ? base : { ...base, attachments }
+  const start = { ...snapshot(page([saved], { sessionId: SID })), boot_id: BOOT }
+  const frames: ServerFrame[] = [
+    start,
+    { type: 'session_state', session_id: SID, user_id: 'history-reader',
+      pending_approvals: [], emitted_at: STAMP, history_state: { status: 'available' } },
+    replay,
+    { type: 'done', session_id: SID, stats: { frames_emitted: 1 } },
+    { type: 'catch_up_complete', session_id: SID, seq: start.seq, boot_id: BOOT, mode: 'snapshot' },
+  ]
+  const decoded = frames.map(frame => {
+    const result = parseFrameSafe(JSON.stringify(frame))
+    if (frame.type === 'replay_message' && attachments !== undefined && !('attachments' in ReplayMessageSchema.shape)) {
+      expect(parseFrameSafe(JSON.stringify(base)), 'the same replay fixture is valid without attachments').toEqual(base)
+      throw new Error('BLOCKED: replay_message.attachments is missing from the generated schema — required by #2310 connected reload.')
+    }
+    if (!result) throw new Error(`The ${frame.type} fixture did not pass contract validation.`)
+    expect(result, `the parser preserves the ${frame.type} payload`).toEqual(frame)
+    return result
+  })
+  act(() => {
+    for (const frame of decoded) useChatStore.getState().handleFrame(frame)
+  })
+  const history = useChatStore.getState().sessionsById[SID]?.history
+  expect(history?.historyLoaded, 'the replay snapshot was committed').toBe(true)
+  expect(history?.readerPositions, 'the reader presents the replayed saved occurrence').toEqual([origin.position])
+}
+
 describe('Own attachments in the chat transcript', () => {
   it('shows the picture and message text from the latest REST history page', async () => {
     const content = 'Use this harbor as a starting point.'
@@ -557,6 +613,52 @@ describe('Own attachments in the chat transcript', () => {
       await deliverUserEcho(content, clientMessageId)
       await expectOwnPicture(await ownBubble(content))
       expect(screen.getAllByTestId('user-message'), 'the echo did not append a second person’s bubble').toHaveLength(1)
+    })
+  })
+
+  it('shows the picture and PDF in one saved user message after connected reload', async () => {
+    const content = 'Use my harbor picture and notes together.'
+    const saved = entry(10, { content, attachments: [OWN_PHOTO, OWN_PDF] })
+    await withConnectedReplayThread(async () => {
+      expect(screen.queryAllByTestId('user-message'), 'the reloaded tab has no cached user bubble').toHaveLength(0)
+      await deliverOwnReplay(saved)
+      const row = await ownBubble(content)
+      await expectOwnPicture(row)
+      const file = within(row).getByTestId('chat-file-attachment')
+      expect(within(file).getByText(OWN_PDF_NAME, { exact: true }), 'the file line names the replayed PDF').toBeVisible()
+    })
+  })
+
+  it('keeps the sender’s visible picture once when replay omits attachments', async () => {
+    const content = 'Keep the harbor picture I sent in this tab.'
+    const clientMessageId = 'client-message-before-replay'
+    const ref = 'media://harbor-upload'
+    const url = mediaUrl('harbor-upload')
+    const saved = entry(10, { id: 'saved-user-message-after-replay', content, client_message_id: clientMessageId })
+    await withConnectedReplayThread(async () => {
+      const connection = new WsConnection({ onConnected() {}, onDisconnected() {}, onError() {} })
+      const send = vi.spyOn(connection, 'send').mockReturnValue(true)
+      act(() => {
+        useConnectionStore.setState({ connection, isConnected: true })
+        useChatStore.getState().sendMessage(content, {
+          clientMessageId, mediaRefs: [ref], attachments: [{
+            type: 'image', url, filename: OWN_PHOTO_NAME, contentType: OWN_PHOTO.mime_type,
+          }],
+        })
+      })
+      expect(send.mock.calls.map(([frame]) => frame).filter(frame => frame.type === 'message'), 'this tab sent the picture with the replay’s client id').toEqual([
+        expect.objectContaining({ type: 'message', session_id: SID, client_message_id: clientMessageId, content, media: [ref] }),
+      ])
+      const pending = await ownBubble(content)
+      expect(pending, 'the visible bubble is still the send-time copy').toHaveAttribute('data-message-id', clientMessageId)
+      expect(await expectOwnPicture(pending)).toHaveAttribute('src', url)
+
+      await deliverOwnReplay(saved)
+      const reconciled = await ownBubble(content)
+      const stored = useChatStore.getState().sessionsById[SID]?.messagesById[reconciled.getAttribute('data-message-id') ?? '']
+      expect(stored?.historyPosition, 'the visible bubble represents the saved occurrence, not an untouched send').toBe(saved.history_position)
+      expect(await expectOwnPicture(reconciled), 'replay kept the same picture source').toHaveAttribute('src', url)
+      expect(screen.getAllByTestId('user-message'), 'replay did not append a second user bubble').toHaveLength(1)
     })
   })
 

@@ -429,7 +429,11 @@ describe('#2310 T-41 created pictures through catch-up, reopen and page merge', 
     const { tool_calls: calls, ...rest } = picture.source
     const fullEntry = {
       ...rest,
-      tool_calls: calls?.map(({ media: _media, ...call }) => call),
+      tool_calls: calls?.map(call => {
+        const fullCall = { ...call }
+        delete fullCall.media
+        return fullCall
+      }),
     }
     installFetch({ latest: selected, full: { [pos(14)]: fullEntry } })
     await useChatStore.getState().loadLatestHistory(SID, { limit: 20, min_rows: 1 })
