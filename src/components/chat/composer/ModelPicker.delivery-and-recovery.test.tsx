@@ -822,7 +822,7 @@ describe('Manual typing changes the committed choice only once', () => {
     expect.soft(ownPicks()[SESSION_A], 'a completed but unconfirmed name is not saved').toStrictEqual(existing)
     expect.soft(app.useChatStore.getState().nextEffort, 'typing does not disturb the current effort').toBe('high')
     if (leave === 'Back') await user.click(backToCatalogue())
-    else if (leave === 'blur') { field.focus(); await user.tab() }
+    else if (leave === 'blur') { field.focus(); await user.tab(); await user.tab() }
     else { field.focus(); await user.keyboard(`{${leave}}`) }
     const expectedModel = leave === 'Enter' || leave === 'blur' ? MODEL_B : MODEL_A
     expect.soft(ownPicks()[SESSION_A], 'only Enter or leaving the edit field commits the full model with High').toMatchObject({ model: expectedModel, effort: 'high' })
