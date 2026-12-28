@@ -6,7 +6,27 @@ import type { ToolCall } from '@/lib/api'
 import { logDiagnostic } from '@/lib/telemetry'
 import { MAX_MESSAGES_PER_SESSION } from './messages'
 import { evictSpanIndexEntries } from './types'
-import type { ChatMessage, PositionedToolCall, SessionChatState } from './types'
+import type { ChatMessage, PositionedToolCall, RateLimitEventData, SessionChatState } from './types'
+
+/**
+ * The model-request limit has no line above the message box: its failed
+ * reply is the one line. Every other rate-limit event draws a line there.
+ */
+export function rateLimitEventDrawsNoLine(event: RateLimitEventData): boolean {
+  return event.resource === 'llm_call' && !event.tool
+}
+
+/**
+ * The bucket change for an arriving rate-limit event, stamped with the time
+ * it arrived. An event that draws no line never takes the place of one that
+ * does: a line stays until it is dismissed, a newer event that draws a line
+ * replaces it, or the chat is reset.
+ */
+export function rateLimitEventPatch(bucket: SessionChatState, event: RateLimitEventData): Partial<SessionChatState> {
+  const shown = bucket.rateLimitEvent
+  if (shown && !rateLimitEventDrawsNoLine(shown) && rateLimitEventDrawsNoLine(event)) return {}
+  return { rateLimitEvent: { ...event, receivedAt: event.receivedAt ?? Date.now() } }
+}
 
 export function emptySessionState(): SessionChatState {
   return {

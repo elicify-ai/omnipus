@@ -460,6 +460,8 @@ export interface RateLimitEventData {
   retryAfterSeconds: number
   agentId?: string
   tool?: string
+  /** Browser time (ms) when the event arrived; the store sets it. Lets the line show the wait that is left after the chat is opened again. */
+  receivedAt?: number
 }
 
 /**

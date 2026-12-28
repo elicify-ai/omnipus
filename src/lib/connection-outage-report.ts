@@ -30,6 +30,7 @@ import type { ConnectionOutageReport } from '@/lib/api/generated/openapi-types'
 import { ConnectionOutageReport as ConnectionOutageReportSchema } from '@/lib/api/generated/schemas'
 import { request } from '@/lib/api/http'
 import { isApiError } from '@/lib/api-error'
+import { generateUuidV4 } from '@/lib/constants'
 import { subscribeConnectionEvents, type ConnectionEvent } from '@/lib/ws'
 import { useConnectionStore } from '@/store/connection'
 import { isForceLoggingOut } from '@/lib/authLogout'
@@ -239,7 +240,7 @@ function onUnexpectedClose(event: ConnectionEvent, unloading: boolean): void {
   writeState({
     ...state,
     active: {
-      report_id: crypto.randomUUID(),
+      report_id: generateUuidV4(),
       kind: typeof navigator !== 'undefined' && navigator.onLine === false ? 'offline' : 'server_unreachable',
       started_at: iso(now),
       last_confirmed_at: iso(Math.min(lastConfirmed, now)),

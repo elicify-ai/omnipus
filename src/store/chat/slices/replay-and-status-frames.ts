@@ -48,7 +48,8 @@ import {
 import { noteServerAttentionFrame } from '@/store/session/foregroundAck'
 import { mergeRecordedSessionTokens } from '../session-usage'
 import { buildBrowserHandoverInsertion, buildGoalAckInsertion, evictGoalPillsOverCap, mergeGoalPillFrame } from '../goals'
-import { MAX_MESSAGES_PER_SESSION, busyFlagIsUnbacked, evictMessageFromBucket, findAssistantMessageIdByTurnId, findLastAssistantMessageId, findOpenAssistantMessageId, getMessages } from '../messages'
+import { MAX_MESSAGES_PER_SESSION, busyFlagIsUnbacked, endTurnState, evictMessageFromBucket, findAssistantMessageIdByTurnId, findLastAssistantMessageId, findOpenAssistantMessageId, getMessages } from '../messages'
+import { withLiveHistoryBucket } from '../history-live'
 import { schedulePlanStatusInvalidate } from '../routing'
 import { applyAnnouncedTurn } from './turn-started-frames'
 import { sawReplayMessageThisTurn } from '../runtime-state'
@@ -67,7 +68,7 @@ interface ReplayAndStatusFrameContext {
   targetSid: string | null
   get: StoreApi<ChatStore>['getState']
   withBucket: (sid: string | null, updater: (bucket: SessionChatState) => Partial<SessionChatState>) => void
-  armRateLimitClear: (sid: string, event: RateLimitEventData) => void
+  showRateLimitEvent: (sid: string, event: RateLimitEventData) => void
 }
 
 // #823 Opus review round 2 item 2: a role:'user' replay_message can name the
@@ -225,7 +226,29 @@ function handleSessionStateFrame(
     // the live turn_started frame (turn-started-frames.ts).
     applyAnnouncedTurn(targetSid, activeTurn, withBucket)
   } else {
-    // CR3: this snapshot says NO turn is in flight for this
+    const existing = get().sessionsById[targetSid]
+    if (frame.session_id && frame.history_state && (existing?.activeTurnId || existing?.providerRetryEvent)) {
+      // An addressed attach says the cached foreground turn has ended. Its
+      // live terminal frame may have arrived while this socket was on another
+      // chat. A cached working row is not evidence against that snapshot.
+      withLiveHistoryBucket(withBucket, targetSid, (b) => produce(b, (draft) => {
+        endTurnState(draft)
+        draft.isStreaming = false
+        draft.cancelStage = null
+        // Drop the optimistic send bubble, not a partial reply. History
+        // still needs any real output to reconcile it with the saved outcome.
+        const toolOwners = new Set(Object.values(draft.toolCallOwnerMessageId ?? {}))
+        for (const id of [...draft.messageOrder]) {
+          const row = draft.messagesById[id]
+          if (row?.role === 'assistant' && row.isStreaming && !row.historyPosition && !row.turnId && !row.agentId &&
+              !row.content && !row.tool_calls?.length && !row.spans?.length && !row.media?.length && !toolOwners.has(id)) {
+            evictMessageFromBucket(draft, id)
+          }
+        }
+      }))
+      return
+    }
+    // Legacy or unscoped state: no turn is announced for this
     // session. If a PRIOR snapshot (or the token case) had
     // announced one and it is still unresolved, clear it so a
     // stale announcement can never wedge the composer — but only
@@ -244,8 +267,7 @@ function handleSessionStateFrame(
     // exactly like it was before this fix (chat.reconnect.test.ts's
     // "session_state WITHOUT active_turn leaves current behaviour
     // unchanged").
-    const existing = get().sessionsById[targetSid]
-    // An authoritative "no turn in flight" also releases a busy flag with
+    // A snapshot without an announced turn also releases a busy flag with
     // nothing behind it (a straggler tool call re-armed it; see busyFlagIsUnbacked).
     if (existing && !existing.activeTurnId && busyFlagIsUnbacked(existing)) {
       withBucket(targetSid, () => ({ isStreaming: false }))
@@ -1036,7 +1058,7 @@ function isSameMoment(a: string | undefined, b: string | undefined): boolean {
   return Number.isFinite(ta) && Number.isFinite(tb) && Math.abs(ta - tb) <= SAME_EVENT_WINDOW_MS
 }
 
-export function handleReplayAndStatusFrame({ frame, targetSid, get, withBucket, armRateLimitClear }: ReplayAndStatusFrameContext): boolean {
+export function handleReplayAndStatusFrame({ frame, targetSid, get, withBucket, showRateLimitEvent }: ReplayAndStatusFrameContext): boolean {
   switch (frame.type) {
         case 'replay_error': {
           // ADR-051 — historical (replay) error frame. Mirrors the live
@@ -1178,7 +1200,7 @@ export function handleReplayAndStatusFrame({ frame, targetSid, get, withBucket, 
             agentId: rlFrame.agent_id,
             tool: rlFrame.tool,
           }
-          armRateLimitClear(targetSid, event)
+          showRateLimitEvent(targetSid, event)
           break
         }
 

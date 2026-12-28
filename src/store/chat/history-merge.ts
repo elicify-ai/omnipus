@@ -386,7 +386,14 @@ export function bindHistoryEntries(bucket: SessionChatState, entries: readonly S
     // the record contributes only its saved position and never relabels or
     // replaces it. Identity is exact (the entry id is unique), so only the
     // same event ever matches; with no live row the normal path below applies.
-    const errorOwner = entry.role === 'system' && entry.status === 'error'
+    //
+    // The role is not part of that identity. A history page carries a failed
+    // reply's record without a role and without its failure code, so the page
+    // reader files it as an assistant row; the row already drawn for it (from
+    // the live frame or the reopened chat) is the only holder of the code and
+    // with it of the line's action. Binding by role alone let a later page
+    // read put a code-less copy in its place.
+    const errorOwner = entry.status === 'error' && entry.role !== 'user'
       ? [...work.values(), ...Object.values(bucket.messagesById)].find(row => row.errorEntryId === entry.id)
       : undefined
     if (errorOwner) {
