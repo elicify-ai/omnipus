@@ -233,6 +233,8 @@ func historyD16EngineCancellation(t *testing.T, mode historyD16CancelMode) {
 	} else {
 		historyD16NativeStop(t, h, tool, sid, started.Meta.TurnID, mode)
 	}
+	live = append(live, stopBodyParityReadToDone(t, h, peer)...)
+	assertToolLifecycleFrames(t, sid, live, historyD16CompletedID, historyD16CancelledID)
 	historyD16EngineCancellationReadback(t, h, tool, provider, sid, other, started.Meta.TurnID, started.Meta.SessionKey, otherWant, otherBefore, overlap)
 }
 

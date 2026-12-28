@@ -362,13 +362,7 @@ func (a *restAPI) runProviderDelete(
 		}
 		return nil
 	}); err != nil {
-		// config.json was written and only the refresh failed: the image
-		// model is gone from the file, so its entry is due now. A retry finds
-		// no pair and writes none.
-		var refreshErr *configRefreshError
-		if errors.As(err, &refreshErr) {
-			rd.auditImageModelCleared()
-		}
+		rd.auditImageModelClearedIfWritten(err)
 		logsafeError("rest: provider delete: config write failed",
 			"provider_id", rd.providerID, "error", err)
 		return rd.writeFailed(err, failed)
@@ -596,6 +590,17 @@ func (rd *restAPIRunProviderDelete) auditImageModelCleared() {
 		return
 	}
 	rd.a.auditImageModelChange(imageModelChangeByRequest(rd.r), rd.imageModelCleared, nil)
+}
+
+// auditImageModelClearedIfWritten writes that audit entry after a failed
+// config write, but only if config.json was written and just the refresh
+// failed: the image model is then gone from the file, so its entry is due
+// now. A retry finds no pair and writes none.
+func (rd *restAPIRunProviderDelete) auditImageModelClearedIfWritten(writeErr error) {
+	var refreshErr *configRefreshError
+	if errors.As(writeErr, &refreshErr) {
+		rd.auditImageModelCleared()
+	}
 }
 
 // clearSlugValue deletes m[key] when it is a string the drop predicate

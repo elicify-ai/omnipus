@@ -53,7 +53,8 @@ func TestDocumentedDirectImageRequestsTranslateEveryShapeAndQuality(t *testing.T
 // shipping row. Exact equality also excludes unsupported or invented fields.
 func wantDocumentedDirectImageBody(c documentedKeyConnection, req Request, pixels, ratio, googleSize string) map[string]any {
 	if c.provider == "google" {
-		parts := []any{map[string]any{"type": "text", "text": req.Prompt}}
+		parts := make([]any, 1, 1+len(req.Images))
+		parts[0] = map[string]any{"type": "text", "text": req.Prompt}
 		for _, source := range req.Images {
 			parts = append(parts, map[string]any{"type": "image", "mime_type": source.MIMEType, "data": base64.StdEncoding.EncodeToString(source.Data)})
 		}

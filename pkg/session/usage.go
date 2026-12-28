@@ -348,10 +348,7 @@ func AggregateUsage(metas []*UnifiedMeta, opts UsageOptions) UsageReport {
 		report.Total.CacheRead += s.TokensCacheRead
 		report.Total.CacheWrite += s.TokensCacheWrite
 		report.Total.Total += s.TokensTotal
-		pictures := 0
-		for _, mt := range s.ByModel {
-			pictures += mt.Pictures
-		}
+		pictures := picturesMade(s.ByModel)
 		report.Total.Pictures += pictures
 
 		// Accumulate into the requested dimension.
@@ -434,4 +431,13 @@ func AggregateUsage(metas []*UnifiedMeta, opts UsageOptions) UsageReport {
 	}
 	report.Buckets = buckets
 	return report
+}
+
+// picturesMade is the number of pictures a session made, over all its models.
+func picturesMade(byModel map[string]ModelTokens) int {
+	pictures := 0
+	for _, mt := range byModel {
+		pictures += mt.Pictures
+	}
+	return pictures
 }

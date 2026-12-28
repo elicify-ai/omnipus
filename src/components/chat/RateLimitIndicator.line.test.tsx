@@ -3,7 +3,7 @@
 // failed reply with the server's sentence is the one line); the tool-call
 // limit is always a warning line with its countdown and X; its sign turns
 // grey once the wait is over (LK-7); each state is announced once, the countdown never.
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { llmErrorUserMessages } from '@/lib/api/generated/llm-error-messages'
 import { RateLimitIndicator } from './RateLimitIndicator'
@@ -64,6 +64,34 @@ describe('RateLimitIndicator', () => {
     expect(container.querySelector('[data-phosphor-icon]')).toHaveAttribute('data-phosphor-icon', 'Warning')
     expect(container.querySelector('[data-phosphor-icon]')?.getAttribute('class')).toContain('text-[var(--color-muted)]')
     expect(screen.getByRole('button', { name: 'Dismiss rate limit notice' })).toBeInTheDocument()
+  })
+
+  it('keeps the same dismiss button focused at zero and announces the cleared state once', () => {
+    const { container } = render(<RateLimitIndicator {...props} resource="tool_call" retryAfterSeconds={2} />)
+    const notice = within(screen.getByTestId('rate-limit-indicator'))
+    const dismiss = notice.getByRole('button', { name: 'Dismiss rate limit notice' })
+    const waiting = notice.getByRole('status')
+    dismiss.focus()
+    expect(dismiss).toHaveFocus()
+    expect(liveRegions(container)).toEqual(['Warning: Tool call rate limited'])
+
+    act(() => vi.advanceTimersByTime(1000))
+    expect(screen.getByTestId('rate-limit-line')).toHaveTextContent('Retry in 1s')
+    expect(notice.getByRole('status')).toBe(waiting)
+    expect(liveRegions(container)).toEqual(['Warning: Tool call rate limited'])
+
+    act(() => vi.advanceTimersByTime(1000))
+    expect(screen.getByTestId('rate-limit-line')).toHaveTextContent('Retry available — rate limit cleared')
+    const cleared = notice.getByRole('status')
+    expect(cleared).not.toBe(waiting)
+    expect(waiting).not.toBeInTheDocument()
+    expect(liveRegions(container)).toEqual(['Warning: Retry available — rate limit cleared'])
+    expect(dismiss, 'dismiss remains focused after the countdown reaches zero').toHaveFocus()
+    expect(notice.getByRole('button', { name: 'Dismiss rate limit notice' })).toBe(dismiss)
+
+    act(() => vi.advanceTimersByTime(2000))
+    expect(notice.getByRole('status')).toBe(cleared)
+    expect(liveRegions(container)).toEqual(['Warning: Retry available — rate limit cleared'])
   })
 
   it('keeps the X, which dismisses the notice', () => {

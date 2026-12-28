@@ -1,6 +1,4 @@
 import { useEffect, useState } from 'react'
-import { X } from '@phosphor-icons/react'
-import { IconButton } from '@/components/ui/icon-button'
 import { carrierToSystemLine, type SystemLineContent } from '@/lib/system-line-adapter'
 import { SystemLine, systemLineAnnouncement } from './SystemLine'
 
@@ -35,8 +33,8 @@ export const RATE_LIMIT_CLEARED_TEXT = 'Retry available — rate limit cleared'
  * Omnipus's own tool-call limit (SEC-26) as one amber SystemLine with the
  * countdown, then a grey line once the wait is over, until dismissed. The
  * model-request limit draws nothing here: the reply fails with the server's
- * sentence, and that failed reply is the only line. Each state is a new line
- * (key), so a screen reader hears it once and never the countdown.
+ * sentence, and that failed reply is the only line. Each state gets a new
+ * live region, so a screen reader hears it once and never the countdown.
  */
 export function RateLimitIndicator({
   scope,
@@ -85,28 +83,17 @@ export function RateLimitIndicator({
     : { ...waiting, text: `${waiting.text} — Retry in ${formatSeconds(remaining)}` }
 
   return (
-    <div className="flex min-w-0 items-center" data-testid="rate-limit-indicator">
-      <div className="min-w-0 flex-1">
-        {/* Announced once per state, without the countdown: a number frozen at
-            first render would be wrong a second later. */}
-        <SystemLine
-          key={canRetry ? 'cleared' : 'waiting'}
-          line={line}
-          provenance="live"
-          announcement={systemLineAnnouncement(canRetry ? line : waiting)}
-          settled={canRetry}
-          testId="rate-limit-line"
-        />
-      </div>
-      <IconButton
-        size="sm"
-        variant="ghost"
-        onClick={onDismiss}
-        className="shrink-0"
-        aria-label="Dismiss rate limit notice"
-      >
-        <X size={12} />
-      </IconButton>
+    <div className="min-w-0" data-testid="rate-limit-indicator">
+      {/* Replace only the announcement on clearing, keeping dismiss focus. */}
+      <SystemLine
+        line={line}
+        provenance="live"
+        announcement={systemLineAnnouncement(canRetry ? line : waiting)}
+        announcementKey={canRetry ? 'cleared' : 'waiting'}
+        settled={canRetry}
+        testId="rate-limit-line"
+        dismiss={{ label: 'Dismiss rate limit notice', onClick: onDismiss }}
+      />
     </div>
   )
 }

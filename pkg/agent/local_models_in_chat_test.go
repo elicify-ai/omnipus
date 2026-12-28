@@ -299,7 +299,7 @@ func TestLocalModelsInChat_ReportsMissingModelFromLocalServer(t *testing.T) {
 	assert.Equal(t, []localChatRequest{localChatExpected(t, row, localChatB)}, p.requests(), "the missing model must be asked for exactly once, with no discovery or alternate request")
 	assert.Error(t, err, "the stand-in returned model_not_found")
 	assert.Empty(t, answer, "the unbacked failed request cannot produce an answer")
-	want := UserMessageForCode(CodeProviderError)
+	want := `Ollama (127.0.0.1) answered with an error: "model not found". Fix: retry in a moment; if it repeats, switch model.`
 	type shownError struct{ code, message string }
 	shown := make([]shownError, 0, len(visible))
 	for _, e := range visible {
@@ -367,7 +367,7 @@ func TestLocalModelsInChat_RefusedTurnKeepsInputAndShowsNoReplyCopy(t *testing.T
 
 // Row 12 (FR-10).
 func TestLocalModelsInChat_FailedBareSwitchKeepsAgentReplyCopy(t *testing.T) {
-	want := UserMessageForCode(CodeModelUnavailable)
+	want := "local-fixture-model-b isn't available right now, so this reply used configured-model. Check the model in the agent's settings."
 	p := &localChatPeer{}
 	f, own := newLocalChatFixture(t, p)
 	msg := choiceChat(f.chatSession(t), "bare-switch-fails", "", localChatB)

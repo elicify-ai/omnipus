@@ -72,7 +72,7 @@ func TestA2CreateImageRechecksHandEditedProviderButLetsItRefuseUnknownModel(t *t
 	const unknownModel = "fixture/absent-image-model"
 	const vendorDiagnostic = "fixture model id does not exist"
 	for _, tc := range []struct{ test, kind, reason, message string }{
-		{"non-image-provider", "not_set_up", "I can't make pictures with anthropic: it is no longer connected.", loopImageFixSetup},
+		{"non-image-provider", "not_set_up", "I can't make pictures with anthropic: it doesn't offer image models.", loopImageFixSetup},
 		{"disconnected-provider", "sign_in_again", "OpenRouter is signed out in Omnipus, so no picture was made. Sign in or enter the key again.", loopImageNoRequest},
 		{"unknown-model", "other", "OpenRouter answered with an error. The picture may have been charged, so I didn't try again.", loopImageMayCharge},
 	} {

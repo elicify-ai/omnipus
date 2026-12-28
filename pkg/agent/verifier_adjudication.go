@@ -1984,8 +1984,8 @@ func truncatedVerdictIsComplete(partial string, proseCriteria []task.AcceptanceC
 // turnState.turnID — see verifier_budget.go's package doc comment for the
 // (sound) reasons turnID rather than a context.Context value: the byte-cap
 // consumer is admitToolResult, which is handed a *turnState and no ctx. But
-// turnID is minted INSIDE runAgentLoop (al.newTurnEventScope, "<agentID>-turn
-// -<seq>" off a process-wide atomic), so processTaskDirect's caller cannot
+// turnID is minted INSIDE runAgentLoop (al.newTurnEventScope: the saved boot
+// counter plus a process-wide atomic, see verifier_budget.go), so processTaskDirect's caller cannot
 // know it, cannot predict it, and has nowhere to register anything. The
 // result was that RegisterVerifierBudget and RegisterVerifierCapture had no
 // production call site at all: verifierBudgetForTurn returned nil on every

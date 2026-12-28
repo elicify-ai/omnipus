@@ -45,9 +45,9 @@ import { AgentReplyLabel, ParticipantMessageRow, useParticipantLabelParts } from
 import { assistantRowCorrelationAttributes } from './assistantRowAttributes'
 import { isSendChipHiddenByReply, replyHeaderParts } from './participantLabel'
 import { useChatStore } from '@/store/chat'
-import { stampToolCallOffset } from '@/store/chat/session'
+import { rateLimitEventDrawsNoLine, stampToolCallOffset } from '@/store/chat/session'
 import { selectQueuedRows } from '@/store/chat/queue-target'
-import type { ChatMessage, PositionedToolCall } from '@/store/chat'
+import type { ChatMessage, PositionedToolCall, RateLimitEventData } from '@/store/chat'
 import type { DelegationEvent } from '@/lib/delegationEvents.types'
 import { HistoryShowRest, historyCallPosition, useHistoryPartGroups, useHistoryUserText, type DisplayPart } from './historyTextOverlay'
 import { useConnectionStore } from '@/store/connection'
@@ -1614,6 +1614,17 @@ function WelcomeState({ hasAgent }: { hasAgent: boolean }) {
   )
 }
 
+/**
+ * The wait still left on a rate-limit event. The line stays until dismissed,
+ * so it can be drawn again long after the event came (after a visit to
+ * another chat); the countdown then starts from what is left, not from the
+ * full wait.
+ */
+function rateLimitSecondsLeft(event: RateLimitEventData): number {
+  if (event.receivedAt === undefined) return event.retryAfterSeconds
+  return Math.max(0, event.retryAfterSeconds - (Date.now() - event.receivedAt) / 1000)
+}
+
 // ── Main screen ───────────────────────────────────────────────────────────────
 
 export function ChatScreen({ agentRemoved = false }: { agentRemoved?: boolean }) {
@@ -1621,6 +1632,7 @@ export function ChatScreen({ agentRemoved = false }: { agentRemoved?: boolean })
   const activeAgentId = useSessionStore((s) => s.activeAgentId)
   const rateLimitEvent = useChatStore((s) => s.rateLimitEvent)
   const clearRateLimitEvent = useChatStore((s) => s.clearRateLimitEvent)
+  const rateLimitSeconds = useMemo(() => (rateLimitEvent ? rateLimitSecondsLeft(rateLimitEvent) : 0), [rateLimitEvent])
   const providerRetryEvent = useChatStore((s) => s.providerRetryEvent)
   // Issues #1478/#1280 — the provider_status "waiting" notice slot (the
   // model has gone quiet). Cleared by the frame handler on responding/
@@ -1793,13 +1805,17 @@ export function ChatScreen({ agentRemoved = false }: { agentRemoved?: boolean })
           {/* Rate-limit indicator — shown above composer. Tool-approval requests
               (including `bash`) are handled by the app-wide ToolApprovalModal
               in L1 stage 1, the inline ToolApprovalPanel later (ADR-036 §3.4 retired the dedicated exec-only approval flow). */}
-          {rateLimitEvent && (
+          {/* A model-request limit draws no line here, so no empty column either. */}
+          {rateLimitEvent && !rateLimitEventDrawsNoLine(rateLimitEvent) && (
             <ChatColumn spacing="stack">
+              {/* One line per event: a new event with the same wait must start
+                  its own countdown, not carry on with the old one. */}
               <RateLimitIndicator
+                key={rateLimitEvent.receivedAt}
                 scope={rateLimitEvent.scope}
                 resource={rateLimitEvent.resource}
                 policyRule={rateLimitEvent.policyRule}
-                retryAfterSeconds={rateLimitEvent.retryAfterSeconds}
+                retryAfterSeconds={rateLimitSeconds}
                 tool={rateLimitEvent.tool}
                 onDismiss={clearRateLimitEvent}
               />

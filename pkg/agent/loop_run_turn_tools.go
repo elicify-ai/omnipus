@@ -19,6 +19,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/media"
 	"github.com/elicify-ai/omnipus/pkg/programs"
 	"github.com/elicify-ai/omnipus/pkg/providers"
+	"github.com/elicify-ai/omnipus/pkg/providers/images"
 	"github.com/elicify-ai/omnipus/pkg/security"
 	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/elicify-ai/omnipus/pkg/steer"
@@ -1244,7 +1245,12 @@ func (ex *agentLoopRunTurnToolsExecute) announceCall(tc providers.ToolCall) {
 	ex.sendToolFeedback(tc)
 }
 
-// announceStart emits the start event of the call.
+// announceStart emits the start event of the call. startCall calls it with
+// the lock of the started call held, so it must never wait: it reads the turn
+// in memory, writes one log line, runs the numbering tap of the gateway
+// (memory and short locks only) and offers the event to each subscriber
+// without waiting (a full subscriber misses it). Keep it so: nothing here may
+// send to a browser, publish on the bus or run a hook.
 func (ex *agentLoopRunTurnToolsExecute) announceStart(tc providers.ToolCall) {
 	toolExecSID := u9ToolExecSessionIDs(ex.rx.rr.rq.ri.rf.rt.ts)
 	ex.rx.rr.rq.ri.rf.rt.al.emitEvent(
@@ -1266,7 +1272,8 @@ func (ex *agentLoopRunTurnToolsExecute) announceStart(tc providers.ToolCall) {
 	)
 }
 
-// sendToolFeedback sends the tool line of the call to a chat app.
+// sendToolFeedback sends the tool line of the call to a chat app. It waits up
+// to 3 seconds for the bus, so it is never called with a lock held.
 func (ex *agentLoopRunTurnToolsExecute) sendToolFeedback(tc providers.ToolCall) {
 	ts := ex.rx.rr.rq.ri.rf.rt.ts
 	feedbackReachesUser := ex.rx.rr.rq.ri.rf.rt.al.toolFeedbackReachesUser(
@@ -1633,9 +1640,10 @@ func (ex *agentLoopRunTurnToolsExecute) guardAndDispatch(tc providers.ToolCall) 
 	// A file the call registers for the chat goes into the store this turn
 	// reads from (#2310).
 	execCtx = tools.WithTurnMediaStore(execCtx, ex.rx.rr.rq.ri.turnMediaStore)
-	// A tool that must not begin something new after an accepted Stop asks
-	// here; the turn's context ends only at the hard cut (#2310 FR-16).
-	execCtx = tools.WithStopAccepted(execCtx, ex.rx.rr.rq.ri.rf.rt.ts.cancelFired.Load)
+	// The picture connection must not send a request after an accepted Stop;
+	// the turn's context ends only at the hard cut (#2310 FR-16). create_image
+	// builds its sending context from this one, so the value gets through.
+	execCtx = images.WithStopAccepted(execCtx, ex.rx.rr.rq.ri.rf.rt.ts.cancelFired.Load)
 	if ex.toolName == "create_task" || ex.toolName == "create_plan" {
 		// #2181 B4 / FR-020 (CA-B4-1): a helper's new task or plan (and a
 		// task run's new plan) carries the root person chat, resolved once

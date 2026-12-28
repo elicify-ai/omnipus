@@ -1023,7 +1023,7 @@ interface FrameContext {
   bucketToForeground: (bucket: SessionChatState) => Omit<SessionChatState, 'messageOrder' | 'trimmedCount' | 'spanBySpanId' | 'pendingSpanUpdatesBySpanId' | 'toolCallOwnerMessageId'> & { messages: ChatMessage[]; lastAssistantMessageId: string | null }
   withBucket: (sid: string | null, updater: (bucket: SessionChatState) => Partial<SessionChatState>) => void
   syncForeground: () => void
-  armRateLimitClear: (sid: string, event: RateLimitEventData) => void
+  showRateLimitEvent: (sid: string, event: RateLimitEventData) => void
   maybeDrainNext: () => void
   runtime: { unknownFrameCount: number; agentIdAtLastMintSend: string | null }
 }
@@ -1057,7 +1057,7 @@ function applyMessageStatusCase(
   }
 }
 
-export function createFrameSlice({ set, get, getActiveSid, bucketToForeground, withBucket, syncForeground, armRateLimitClear, maybeDrainNext, runtime }: FrameContext): FrameSlice {
+export function createFrameSlice({ set, get, getActiveSid, bucketToForeground, withBucket, syncForeground, showRateLimitEvent, maybeDrainNext, runtime }: FrameContext): FrameSlice {
   return {
     handleFrame: (frame) => {
       if (handleRoomFrame(frame)) return // group-chat frames never touch session routing (room-frames.ts)
@@ -1157,7 +1157,7 @@ export function createFrameSlice({ set, get, getActiveSid, bucketToForeground, w
         syncForeground()
         return
       }
-      if (handleReplayAndStatusFrame({ frame, targetSid, get, withBucket, armRateLimitClear })) {
+      if (handleReplayAndStatusFrame({ frame, targetSid, get, withBucket, showRateLimitEvent })) {
         syncForeground()
         return
       }

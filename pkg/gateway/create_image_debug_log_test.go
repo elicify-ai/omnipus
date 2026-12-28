@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -27,8 +28,13 @@ func captureImageGatewayDebugLog(t *testing.T) func() string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "image-gateway-debug.jsonl")
 	prior := logger.GetLevel()
+	priorSkip := zerolog.CallerSkipFrameCount
+	zerolog.CallerSkipFrameCount = priorSkip + 1
 	logger.SetLevel(logger.DEBUG)
-	t.Cleanup(func() { logger.SetLevel(prior) })
+	t.Cleanup(func() {
+		logger.SetLevel(prior)
+		zerolog.CallerSkipFrameCount = priorSkip
+	})
 	require.NoError(t, logger.EnableFileLogging(path))
 	t.Cleanup(logger.DisableFileLogging)
 	return func() string {
@@ -52,16 +58,77 @@ func imageGatewayLogFields(t *testing.T, captured, message, key, value string) [
 	return matches
 }
 
-// FR-18 / S-45: check every line at debug level, including tool dispatch and
-// execution and not just the provider's end receipt.
+// These two lines belong to every chat message, not to the picture call.
+func pictureCallLog(t *testing.T, captured string) string {
+	t.Helper()
+	var kept strings.Builder
+	for line := range strings.SplitSeq(strings.TrimSpace(captured), "\n") {
+		var entry struct {
+			Caller  string `json:"caller"`
+			Message string `json:"message"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(line), &entry), "the log sink must contain JSON lines")
+		caller := filepath.ToSlash(entry.Caller)
+		if i := strings.LastIndexByte(caller, ':'); i >= 0 {
+			if n, err := strconv.Atoi(caller[i+1:]); err == nil && n > 0 {
+				caller = caller[:i]
+			}
+		}
+		from := func(file string) bool { return caller == file || strings.HasSuffix(caller, "/"+file) }
+		if (from("pkg/agent/loop_process_message.go") && strings.HasPrefix(entry.Message, "Processing message from ")) ||
+			(from("pkg/agent/loop_run_turn.go") && entry.Message == "Full LLM request") {
+			continue
+		}
+		kept.WriteString(line)
+		kept.WriteByte('\n')
+	}
+	return kept.String()
+}
+
+const (
+	imageLogEchoedKey    = "sk-proj-image-log-fixture-only"
+	imageLogEchoedSignIn = "fixture-sign-in-token-for-picture-log"
+)
+
+func assertImageLogHasNoCredentials(t *testing.T, captured string) {
+	t.Helper()
+	for _, tc := range []struct{ name, value string }{
+		{"provider key", imageSocketFixtureAPIKey},
+		{"echoed key", imageLogEchoedKey},
+		{"echoed sign-in token", imageLogEchoedSignIn},
+	} {
+		assert.False(t, strings.Contains(captured, tc.value), "whole gateway log contains the %s", tc.name)
+	}
+}
+
+// FR-18 / S-45: picture-call diagnostics include tool dispatch and execution,
+// not just the provider's end receipt.
 func TestA2CreateImageDescriptionNeverAppearsInGatewayDebugLog(t *testing.T) {
 	const description = `A "dappled narwhal" beside misty lanterns.`
 	const diagnostic = "fixture rendering diagnostic café: "
 	const debugWitness = "image gateway debug sink control"
+	t.Run("description filter keeps lookalikes", func(t *testing.T) {
+		mkLine := func(source, message, value string) string {
+			t.Helper()
+			line, err := json.Marshal(map[string]string{"caller": source + ":17", "message": message, "text": value})
+			require.NoError(t, err)
+			return string(line) + "\n"
+		}
+		const inbound = "Processing message from webchat:fixture: "
+		const request = "Full LLM request"
+		const inboundSource = "pkg/agent/loop_process_message.go"
+		const requestSource = "pkg/agent/loop_run_turn.go"
+		const otherSource = "pkg/agent/loop_run_turn_tools.go"
+		excluded := mkLine(inboundSource, inbound, description) + mkLine(requestSource, request, description)
+		kept := mkLine(otherSource, "Tool execution started", description) +
+			mkLine(otherSource, inbound, description) + mkLine(otherSource, request, description) +
+			mkLine(requestSource, request+" failed", description)
+		require.Equal(t, kept, pictureCallLog(t, excluded+kept), "every lookalike or picture-specific log record must remain visible")
+	})
 	picture := imagefixture.Picture(t, color.NRGBA{B: 120, A: 255})
 	jsonFailure := func(t *testing.T, text string, refused bool) []byte {
 		t.Helper()
-		inner := map[string]any{"message": diagnostic + text}
+		inner := map[string]any{"message": diagnostic + text + "; key=" + imageLogEchoedKey + "; Bearer " + imageLogEchoedSignIn}
 		if refused {
 			inner["metadata"] = map[string]any{"flagged_input": true}
 		}
@@ -147,10 +214,12 @@ func TestA2CreateImageDescriptionNeverAppearsInGatewayDebugLog(t *testing.T) {
 				args, _ := started[0]["args"].(map[string]any)
 				assert.True(t, args["prompt"] == "[redacted]", "the execution start log must redact the description")
 			}
+			assertImageLogHasNoCredentials(t, captured)
+			pictureLog := pictureCallLog(t, captured)
 			// These phrases survive JSON escaping and the short echo still contains
 			// the first one. A full-literal-only search would miss both cases.
 			for i, phrase := range []string{"dappled narwhal", "misty lanterns"} {
-				if strings.Contains(captured, phrase) {
+				if strings.Contains(pictureLog, phrase) {
 					t.Errorf("gateway log contains picture description marker %d", i+1)
 				}
 			}
@@ -211,7 +280,8 @@ func testImageGatewayMaskingFailure(t *testing.T) {
 	captured := readLog()
 	require.Equal(t, 1, strings.Count(captured, debugWitness), "debug log capture was active")
 	assertNoDiagnostic("debug log", captured)
-	assert.False(t, strings.Contains(captured, description), "the log omits the quoted description")
+	assertImageLogHasNoCredentials(t, captured)
+	assert.False(t, strings.Contains(pictureCallLog(t, captured), description), "the picture-call log omits the quoted description")
 	ended := imageGatewayLogFields(t, captured, "picture call ended", "call_id", step.id)
 	require.Len(t, ended, 1, "even when masking fails the picture call has one end line")
 	assert.Equal(t, imagefixture.Provider, ended[0]["connection"])

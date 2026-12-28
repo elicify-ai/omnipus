@@ -161,7 +161,7 @@ func checkMissingOllamaModelRecovery(t *testing.T, failedSwitch bool) {
 		if assert.Len(t, got.errors, 1, "only the failed switch is reported") {
 			wire := WireLLMError(got.errors[0])
 			assert.Equal(t, "model_unavailable", wire.Code)
-			assert.Equal(t, UserMessageForCode(CodeModelUnavailable), wire.Message)
+			assert.Equal(t, "unlisted-size-fixture-model isn't available right now, so this reply used cold-local-model. Check the model in the agent's settings.", wire.Message)
 		}
 	} else {
 		next := firstMessage(t, f, target, false, "use the model that is now installed")
@@ -174,8 +174,11 @@ func checkMissingOllamaModelRecovery(t *testing.T, failedSwitch bool) {
 }
 
 func TestLocalModelTurn_Row15_ModelListWithoutRequestedModelKeepsContextLengthCopy(t *testing.T) {
-	for _, provider := range []string{"lmstudio", "vllm"} {
-		t.Run(provider, func(t *testing.T) {
+	for _, row := range []struct{ provider, want string }{
+		{"lmstudio", "LM Studio didn't report how much context cold-local-model can hold. Set it under Settings → Limits → Model overrides → Context length."},
+		{"vllm", "vLLM didn't report how much context cold-local-model can hold. Set it under Settings → Limits → Model overrides → Context length."},
+	} {
+		t.Run(row.provider, func(t *testing.T) {
 			var calls atomic.Int32
 			peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				calls.Add(1)
@@ -183,12 +186,12 @@ func TestLocalModelTurn_Row15_ModelListWithoutRequestedModelKeepsContextLengthCo
 				_, _ = fmt.Fprintf(w, `{"data":[{"id":%q,"context_length":%d}]}`, firstOtherModel, firstWindow)
 			}))
 			t.Cleanup(peer.Close)
-			target := firstTarget(&firstPeer{address: peer.URL}, provider)
+			target := firstTarget(&firstPeer{address: peer.URL}, row.provider)
 			f, ll := newFirstFixture(t, target, false, nil)
 			for _, marker := range []string{"size list missing model", "size list during backoff"} {
 				msg := firstMessage(t, f, target, false, marker)
 				firstKeepInput(t, f, &msg, marker)
-				firstCheckRefused(t, f, msg, firstRead(t, firstStart(t, f, msg).done, "answered without a size for the requested model"))
+				firstCheckRefused(t, f, msg, firstRead(t, firstStart(t, f, msg).done, "answered without a size for the requested model"), row.want)
 			}
 			ll.Wait()
 			assert.Equal(t, int32(1), calls.Load(), "an answered list stays in backoff with no completion")
@@ -284,7 +287,7 @@ func TestLocalModelTurn_Row15_AssignedModelKeepsAnsweredMissInBackoff(t *testing
 	for _, id := range []string{"assigned-answer-no-size", "assigned-answer-backoff"} {
 		msg := firstMessage(t, f, target, true, id)
 		firstKeepInput(t, f, &msg, id)
-		firstCheckRefused(t, f, msg, firstRead(t, firstStart(t, f, msg).done, "assigned model refusal"))
+		firstCheckRefused(t, f, msg, firstRead(t, firstStart(t, f, msg).done, "assigned model refusal"), firstCustomContextCopy)
 	}
 	ll.Wait()
 	metadata, calls := p.requests()

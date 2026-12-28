@@ -264,8 +264,11 @@ func (ex *agentLoopRunTurnToolsExecute) startCall(tc providers.ToolCall, at time
 		return false, false
 	}
 	// The call is shown as started only now that its start is admitted. The
-	// start event goes out before the running record releases the outcome, so
-	// a Stop that settles this call can't show its end before its start.
+	// start event goes out while the outcome is still locked, so a Stop that
+	// settles this call can't show its end before its start. Nothing that can
+	// wait may run before writeStartedReceipt releases that lock (see
+	// announceStart); the tool line of a chat app can wait for the bus, so it
+	// is sent after the release.
 	ex.announceStart(tc)
 	o.writeStartedReceipt()
 	ex.sendToolFeedback(tc)

@@ -132,7 +132,7 @@ func NewCreateImageTool(deps CreateImageDeps) *CreateImageTool {
 
 func (t *CreateImageTool) Name() string { return "create_image" }
 func (t *CreateImageTool) Description() string {
-	return "Create a picture from a description, or change up to 4 existing pictures into a new one.\nThe picture is saved as a new file in the folder \"images\"; no file is replaced. Each call can cost the user money, so make one call per picture and do not repeat a call on your own."
+	return "Create a picture from a description, or change up to 4 existing pictures into a new one. To create or change a picture, use this tool, not a shell command.\nThe picture is saved as a new file in the folder \"images\"; no file is replaced. Each call can cost the user money, so make one call per picture and do not repeat a call on your own."
 }
 
 // LogHiddenArguments keeps the description out of the gateway log (FR-18).
@@ -206,6 +206,9 @@ func (t *CreateImageTool) Execute(ctx context.Context, args map[string]any) *Too
 		return imageFailure(images.KindNotSetUp, "I can't make pictures yet: no image model is chosen.", messageNotSet)
 	}
 	provider, model := choice.Provider, choice.Model
+	if refusal := t.refuseUnsupported(provider); refusal != nil {
+		return refusal
+	}
 	if ferr := t.checkFacts(provider); ferr != nil {
 		return callerFailure(provider, ferr)
 	}
@@ -251,7 +254,6 @@ func (t *CreateImageTool) Execute(ctx context.Context, args map[string]any) *Too
 		}
 		return cerr
 	})
-	sending = images.WithStopAccepted(sending, StopAcceptedFunc(ctx))
 	answer, refusal := t.request(sending, provider, images.Request{
 		Prompt: asked.prompt, Images: inputs, Shape: asked.shape, Quality: asked.quality,
 		Model: model, CallID: ToolCallID(ctx),
@@ -260,6 +262,21 @@ func (t *CreateImageTool) Execute(ctx context.Context, args map[string]any) *Too
 		return refusal
 	}
 	return t.finish(ctx, folder, store, made, limit, asked, provider, model, answer)
+}
+
+// refuseUnsupported refuses a stored connection whose provider has no picture
+// support (S-44): a pair written by hand past the checks of the setting. In
+// the order of images.CheckSetting, a provider that is not set up any more
+// comes first and keeps the sentence of checkFacts. The stored facts are read
+// here only for a provider without picture support. The provider is named as
+// in callerFailure: by its sentence name if it has one, else by its stored id,
+// which is all a provider without an offer has.
+func (t *CreateImageTool) refuseUnsupported(provider string) *ToolResult {
+	if _, offered := images.OfferFor(provider); offered || !t.deps.Facts(provider).Configured {
+		return nil
+	}
+	return imageFailure(images.KindNotSetUp,
+		"I can't make pictures with "+provider+": it doesn't offer image models.", messageNotSet)
 }
 
 // checkFacts returns the refusal that the stored facts about provider give, or

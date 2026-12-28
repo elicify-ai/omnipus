@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -142,8 +141,7 @@ func laneB2ExpectNoImageForManuallyWrittenPair(t *testing.T, f *laneB2ImageRESTF
 	require.Equal(t, "create_image", failure.Tool)
 	require.Equal(t, "not_set_up", failure.Kind)
 	require.Equal(t, "No picture was requested. Tell the user what to do. Settings, Providers, Image model.", failure.Message)
-	reason := strings.ToLower(failure.Reason)
-	require.Contains(t, reason, provider, "the refusal names the actual unsupported connection")
-	require.Contains(t, reason, "cannot make pictures", "S-44: explain unsupported picture capability")
+	require.Equal(t, "I can't make pictures with "+provider+": it doesn't offer image models.", failure.Reason,
+		"S-44: exact refusal for a connected provider without image models")
 	require.Equal(t, before, f.raw(t), "refusing a hand-edited pair must not rewrite the file")
 }

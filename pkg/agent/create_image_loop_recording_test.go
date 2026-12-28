@@ -157,9 +157,19 @@ func TestA2CreateImageRecordingWriteFailureStillSavesAndShowsPicture(t *testing.
 	require.NoError(t, loopImageAwait(t, restored, "archive restored before result persistence"))
 	require.NoError(t, loopImageAwait(t, turn, "picture survives recorder write failure"))
 	assertLoopImageRequests(t, server, "control", "archive-fault")
-	log := readLog()
-	assert.Equal(t, 1, strings.Count(log, "the picture was not counted"))
-	assert.Contains(t, log, "append transcript strict")
+	var warnings []string
+	for line := range strings.SplitSeq(strings.TrimSpace(readLog()), "\n") {
+		var record map[string]any
+		require.NoError(t, json.Unmarshal([]byte(line), &record), "read the structured warning log")
+		if record["message"] == "the picture was not counted" {
+			assert.Equal(t, "warn", record["level"], "the count failure is a warning")
+			assert.Equal(t, "create_image", record["component"], "the picture tool reports the failure")
+			id, ok := record["call_id"].(string)
+			require.True(t, ok, "the warning carries a call ID")
+			warnings = append(warnings, id)
+		}
+	}
+	assert.Equal(t, []string{"archive-fault"}, warnings, "exactly one warning for the failed count")
 	f.assertCount(t, sid, 0)
 	f.assertDisk(t, "archive-fault.png", picture)
 	loopImageAssertResult(t, f, sid, "archive-fault", "archive-fault.png", true)
