@@ -73,9 +73,17 @@ func run(dir, role, mode, port, gate, output string) error {
 		}
 	}
 	switch mode {
-	case "exit3":
+	case "exit3", "write-then-exit3":
 		if _, err := fmt.Fprint(os.Stdout, output); err != nil {
 			return err
+		}
+		if mode == "write-then-exit3" {
+			if err := writeNumber(filepath.Join(dir, "output.pid"), os.Getpid()); err != nil {
+				return err
+			}
+			if err := waitGate(dir, "exit"); err != nil {
+				return err
+			}
 		}
 		os.Exit(3)
 	case "idle":
@@ -351,6 +359,12 @@ func (f *Fixture) Ready(role string) *Process {
 func (f *Fixture) Port() int32 {
 	f.t.Helper()
 	return int32(f.awaitNumber("port"))
+}
+
+// OutputPID identifies the fixture process after it writes its diagnostic text.
+func (f *Fixture) OutputPID() int {
+	f.t.Helper()
+	return f.awaitNumber("output.pid")
 }
 
 // TERMPID identifies the fixture process that observed the polite stop signal.
