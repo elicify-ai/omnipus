@@ -63,6 +63,57 @@ func TestLiveDocumentOverflowOpensPageChangeWithoutRenewingWatch(t *testing.T) {
 	})
 }
 
+func TestLiveDocumentGiveUpOpensPageChangeBeforePublishingFailure(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newDocumentEventFixture(t)
+		establishDocumentAttachmentFixture(t, f)
+		attachToEstablishedDocumentView(t, f, "overflow-viewer")
+		// The production target lookup checks Err while holding the manager
+		// lock, before giveUp can open the change on the capture.
+		f.mgr.mu.Lock()
+		tab := f.mgr.sessions[testSessionID].active()
+		original := tab.ctx
+		held := &documentSampledContext{Context: original, sampled: make(chan struct{}), resume: make(chan struct{})}
+		tab.ctx = held
+		f.mgr.mu.Unlock()
+		f.watch.target = held
+		t.Cleanup(func() {
+			f.mgr.mu.Lock()
+			tab.ctx = original
+			f.mgr.mu.Unlock()
+		})
+
+		// Overflow cancels only the watch before handing off to giveUp.
+		// The separate overflow row exercises the actual full queue.
+		f.watch.cancel()
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			f.watch.giveUp()
+		}()
+		resume := sync.OnceFunc(func() { close(held.resume) })
+		defer func() { resume(); <-done }()
+		select {
+		case <-held.sampled:
+		case <-done:
+			t.Fatal("give-up returned before sampling the active target")
+		case <-time.After(pagePicturePaintWindow):
+			t.Fatal("give-up did not reach active target lookup")
+		}
+		require.False(t, f.watch.failed.Load(), "a replacement must not be allowed while give-up is held before opening the page change")
+		require.False(t, documentChangeOpen(f.cs), "the held target lookup must precede the page change")
+		require.Equal(t, f.before, f.cs.FrameState(), "the picture changed before give-up opened its page change")
+
+		resume()
+		<-done
+		require.True(t, documentChangeOpen(f.cs), "give-up must leave an open page change")
+		frame := f.cs.FrameState()
+		require.Greater(t, frame.Generation, f.before.Generation)
+		require.False(t, frame.Ready, "the previously confirmed picture is no longer current")
+		require.True(t, f.watch.failed.Load(), "only after the page change is opened may the next attachment replace this watch")
+	})
+}
+
 func TestLiveDocumentOverflowCauseStaysInLog(t *testing.T) {
 	logs := recordDocumentDiagnostics(t)
 	synctest.Test(t, func(t *testing.T) {
