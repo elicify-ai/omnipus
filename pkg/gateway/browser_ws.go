@@ -2329,8 +2329,13 @@ func (h *BrowserWSHandler) handleViewportContext(ctx context.Context, wc *browse
 		wc.sendCriticalScopedGen(operationErrorStatus(sessionID, message), dropContext(sessionID, viewerID, reason), attachment.ctx, nil)
 	}
 	if controller := mgr.Live().Controller(panelSessionID); controller != "" && controller != viewerID {
-		const message = "another viewer is driving this browser, so the shared tab keeps their window size — " +
-			"your clicks and typing still work, and the picture will fit your panel once they release control"
+		const message = "Another viewer is driving this browser, so the shared tab keeps their window size. " +
+			"The picture will fit your panel once they release control."
+		// Only the window size is refused, so the input connection must stay
+		// open (#2334). Today the control lock still drops this viewer's
+		// clicks and typing; ADR-085 says it should not. The message must not
+		// promise that they work.
+		markBrowserInputControlSuccess(ctx)
 		if state.shouldSendViewportRefusal(message, time.Now()) {
 			sendFailure(message, "viewport-not-controller")
 		}

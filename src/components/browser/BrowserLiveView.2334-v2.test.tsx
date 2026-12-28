@@ -894,8 +894,8 @@ it('clears the connection message and Retry when the new page picture arrives on
 // #2334 §2 kept messages / architect 23:19Z: this status is not a lost live view.
 it('shows the other-viewer status error without P3 while the picture is running', async () => {
   const s = await setup()
-  const message = 'another viewer is driving this browser, so the shared tab keeps their window size — ' +
-    'your clicks and typing still work, and the picture will fit your panel once they release control'
+  const message = 'Another viewer is driving this browser, so the shared tab keeps their window size. ' +
+    'The picture will fit your panel once they release control.'
   expect(screen.queryAllByText(message)).toEqual([])
   const errorAt = Date.now()
   s.socket.publish({ type: 'browser_status', state: 'error', session_id: 's1', message })
