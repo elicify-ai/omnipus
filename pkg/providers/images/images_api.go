@@ -162,10 +162,8 @@ func (c *caller) Create(ctx context.Context, r Request) (res Result, err error) 
 		return Result{}, recheckErr
 	}
 	if stopAccepted(ctx) {
-		// Stop was accepted, for example while the sign-in was refreshed:
-		// nothing is sent. The call ends with the hard cut that follows every
-		// accepted Stop, like a request that is under way.
-		<-ctx.Done()
+		// Stop was accepted, for example while the sign-in was refreshed.
+		return Result{}, stoppedUnsent(ctx)
 	}
 	if ctx.Err() != nil { // the refresh above does not listen to Stop
 		return Result{}, stopped(ctx)
@@ -197,6 +195,14 @@ func stopped(ctx context.Context) error {
 	return fmt.Errorf("image request stopped (%s): %w", ctx.Err().Error(), context.Canceled)
 }
 
+// stoppedUnsent is stopped for a request that an accepted Stop kept from being
+// sent. The call ends with the hard cut that follows every accepted Stop, like
+// a request that is under way.
+func stoppedUnsent(ctx context.Context) error {
+	<-ctx.Done()
+	return stopped(ctx)
+}
+
 // send makes the one request and reads the complete answer. Its error is final.
 // Every error is an *Error or stopped; logEnd relies on it.
 func (c *caller) send(ctx context.Context, r Request, token, accountID string) (int, []byte, error) {
@@ -219,20 +225,27 @@ func (c *caller) send(ctx context.Context, r Request, token, accountID string) (
 
 	limited, cancel := context.WithTimeout(ctx, c.limit)
 	defer cancel()
+	gate := &sendGate{
+		body: bytes.NewReader(body), stop: func() bool { return stopAccepted(ctx) }, cancel: cancel,
+	}
 	var connected atomic.Bool
 	traced := httptrace.WithClientTrace(limited, &httptrace.ClientTrace{
-		GotConn: func(httptrace.GotConnInfo) { connected.Store(true) },
+		GotConn: func(httptrace.GotConnInfo) {
+			connected.Store(true)
+			gate.stoppedFirst() // before HTTP/2 sends the head
+		},
 		WroteRequest: func(info httptrace.WroteRequestInfo) {
 			if info.Err == nil {
 				c.logWritten(r)
 			}
 		},
 	})
-	req, err := http.NewRequestWithContext(traced, http.MethodPost, address, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(traced, http.MethodPost, address, gate)
 	if err != nil {
 		return 0, nil, unsent("request", err)
 	}
-	req.GetBody = nil // Go can't send the body a second time (FR-14)
+	req.ContentLength = int64(len(body)) // Go knows the length of its own readers only
+	req.GetBody = nil                    // Go can't send the body a second time (FR-14)
 	if c.row.headers != nil {
 		c.row.headers(req.Header, token)
 	} else {
@@ -250,6 +263,8 @@ func (c *caller) send(ctx context.Context, r Request, token, accountID string) (
 		switch {
 		case ctx.Err() != nil:
 			return stopped(ctx)
+		case gate.stoppedFirst():
+			return stoppedUnsent(ctx)
 		case !connected.Load():
 			failure = CaseNotReached
 		case limited.Err() != nil:
@@ -257,6 +272,10 @@ func (c *caller) send(ctx context.Context, r Request, token, accountID string) (
 		}
 		return NewError(failure, 0, c.logText(err.Error(), r.Prompt, token, accountID))
 	}
+	if gate.stoppedFirst() { // while the pictures were encoded
+		return 0, nil, stoppedUnsent(ctx)
+	}
+	go gate.watch(limited)
 	resp, err := client.Do(req)
 	if err != nil {
 		return 0, nil, broken(err)
