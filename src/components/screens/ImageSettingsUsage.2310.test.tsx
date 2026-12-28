@@ -756,12 +756,16 @@ describe('#2310 follow-up Usage top cards (US-6.3, before/after bae60a62bd)', ()
     gateway({ usage: PICTURES_ONLY })
     openPage('/usage')
     const hero = await screen.findByTestId('usage-hero-row')
-    const spoken = /(?:not reported|not available|no (?:reported|recorded) tokens?|no token data|unreported)/i
     for (const label of HERO_LABELS) {
       const stat = heroCard(hero, label)
-      expect(stat.getByText('—', { exact: true }), `${label} uses the visible unreported marker`).toBeVisible()
+      const dash = stat.getByText('—', { exact: true })
+      expect(dash, `${label} uses the visible unreported marker`).toBeVisible()
+      expect(dash, `${label} hides the visual dash from screen readers`).toHaveAttribute('aria-hidden', 'true')
+      const spoken = stat.getByText('not reported', { exact: true })
+      expect(spoken, `${label} gives screen readers the unreported value`).toBeInTheDocument()
+      expect(spoken, `${label} does not hide the spoken value from screen readers`).not.toHaveAttribute('aria-hidden')
+      expect(spoken.closest('[aria-hidden="true"]'), `${label} spoken value has no hidden ancestor`).toBeNull()
       expect(stat.queryByText(/^0(?:\s+(?:tokens|of total))?$/), `${label} must not present zero as reported`).not.toBeInTheDocument()
-      expect(stat.getByLabelText(spoken), `${label} has a readable accessible name for the unreported value`).toHaveAccessibleName(spoken)
     }
   })
 
@@ -783,9 +787,15 @@ describe('#2310 follow-up Usage top cards (US-6.3, before/after bae60a62bd)', ()
     } })
     openPage('/usage')
     const hero = await screen.findByTestId('usage-hero-row')
-    expect(heroCard(hero, 'Total tokens').getByText('150', { exact: true })).toBeVisible() // 97 + 53.
-    expect(heroCard(hero, 'Cached').getByText('18', { exact: true })).toBeVisible() // 11 + 7.
-    expect(heroCard(hero, 'Uncached').getByText('132', { exact: true })).toBeVisible() // 150 - 18.
-    for (const label of HERO_LABELS) expect(heroCard(hero, label).queryByText('—', { exact: true })).not.toBeInTheDocument()
+    const reported = [['Total tokens', '150'], ['Cached', '18'], ['Uncached', '132']] as const // 97 + 53, 11 + 7, 150 - 18.
+    for (const [label, value] of reported) {
+      const stat = heroCard(hero, label)
+      const number = stat.getByText(value, { exact: true })
+      expect(number, `${label} shows the reported number`).toBeVisible()
+      expect(number, `${label} reads the reported number, not a decorative value`).not.toHaveAttribute('aria-hidden')
+      expect(number.closest('[aria-hidden="true"]'), `${label} reported number has no hidden ancestor`).toBeNull()
+      expect(stat.queryByText('not reported', { exact: true }), `${label} reports a real number`).not.toBeInTheDocument()
+      expect(stat.queryByText('—', { exact: true }), `${label} does not use the unreported marker`).not.toBeInTheDocument()
+    }
   })
 })
