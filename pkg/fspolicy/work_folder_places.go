@@ -11,3 +11,8 @@ const (
 	InstalledProgramsRoot = "toolchains/environment/local"
 	DocumentCacheRoot     = "cache/documents"
 )
+
+// ServerCacheRoot holds one cache folder per connected (MCP) server, for what
+// npx and uvx download. It belongs to no work folder, so no tool of an agent
+// may write below it. Relative to the data folder, slash-separated.
+const ServerCacheRoot = "cache/mcp"

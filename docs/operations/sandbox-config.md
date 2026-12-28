@@ -48,7 +48,7 @@ Field reference (defaults applied by the boot validator when the field is omitte
 
 | Field | Default | Notes |
 |---|---|---|
-| `mode` | `enforce` on a fresh install, otherwise the operator's last saved value | See "Modes" below. |
+| `mode` | `enforce` | An omitted or empty value means `enforce`, also in a container. See "Modes" below. |
 | `allowed_paths` | `[]` | Extra filesystem paths granted RW (read-write strip applied to `SystemRestrictedPaths`). |
 | `ssrf.enabled` | `false` | Activates SSRF protection on gateway-controlled HTTP clients. When on, a provider address is checked on every save, with or without an API key, and a refused address now returns the plain-words 422 texts listed in [Providers and models](../providers-and-models.md). A local provider (Ollama, vLLM, LM Studio, or a custom row on a loopback or private host) is not refused on a local install. |
 | `ssrf.allow_internal` | `[]` | Exact IPs, CIDRs, or hostnames exempted from SSRF blocking (`pkg/security/ssrf.go::NewSSRFChecker`). A change needs no restart: from Settings it is in use as soon as the save is confirmed, and an edit of the file counts once the running gateway has picked it up. Browser pages and connections that are already open stay open; the new list counts for the next ones. A removed address stays reachable if another entry still allows it, for example a range or `egress_allow_cidrs`. An entry that is no address, range or host name is not used, and the log names it. The list applies to the checks that read it, and those need `ssrf.enabled` to be on, which is read when the gateway starts. With `ssrf.enabled` off, the built-in browser does not read the list and refuses internal addresses regardless. On the hosted edition only the operator sets this list: it is not editable in Settings, and a `PUT` to the sandbox-config endpoint that changes it returns 403 ("The list of allowed internal addresses is set by the hosting service and cannot be changed here."). Provider address checks are always on there, even with `ssrf.enabled` off. |
@@ -66,12 +66,16 @@ Note: there is no `experimental.workspace_shell_enabled` feature flag. `bash` (A
 | Mode | Boot behavior | Runtime behavior |
 |---|---|---|
 | `enforce` | On Linux 6.7+ (Landlock ABI 4+) first reserve the gateway's loopback egress-proxy port (`127.0.0.1`, port chosen by the OS) so the proxy still has its listener after the bind-port rules apply; then build Landlock ruleset, add rules, `PR_SET_NO_NEW_PRIVS`, `landlock_restrict_self`, install seccomp BPF with `SECCOMP_RET_ERRNO(EPERM)`. | Filesystem violations return `EACCES`; blocked syscalls return `EPERM`. Production default on capable kernels. |
-| `permissive` | Build ruleset and add rules. Set `NNP`. **Skip** `landlock_restrict_self` on kernels < 6.12 (no native permissive Landlock). Install seccomp with `SECCOMP_RET_LOG`. | Policy is computed and audit-logged; nothing is blocked. `permissiveNagBanner` repeats every 60s. |
+| `permissive` | Build ruleset and add rules. Set `NNP`. **Skip** `landlock_restrict_self` on every kernel, because it would enforce the rules. Install seccomp with `SECCOMP_RET_LOG`. | Policy is computed and audit-logged; nothing is blocked. `permissiveNagBanner` repeats every 60s. |
 | `off` | No Apply, no Install. Logs `sandbox.disabled` at WARN. | No kernel enforcement. If `OMNIPUS_ENV=production`, `productionNagBanner` repeats every 60s. |
+
+On Linux, in every mode including `off`, a program without administrator rights under the same account cannot attach to the main Omnipus process as a debugger, and that process writes no core dump if it crashes; if this can't be set, Omnipus starts all the same and logs a warning (`sandbox.harden_gateway_self_failed`). With the sandbox off, this does not protect files that the same account can read.
 
 Source: `pkg/sandbox/sandbox.go:83-102`, `pkg/sandbox/sandbox_linux.go:367-407`, `pkg/gateway/sandbox_apply.go:247-263`.
 
-A fresh install with no `sandbox.mode` written to disk and an empty `allowed_paths` is treated by `resolveMode` (`pkg/gateway/sandbox_apply.go:134-158`) as `enforce` on capable kernels. Once the operator saves any sandbox field, an empty `mode` is treated as the operator's explicit `off`.
+An empty or missing `sandbox.mode` means `enforce` (`pkg/gateway/sandbox_apply.go::resolveMode`). That is the same on a fresh install and after you saved other sandbox fields, such as an allowed folder, and the same in a container and outside one. Only three things change it: a saved `mode`, the environment variable `OMNIPUS_SANDBOX_MODE`, which outranks the saved one, and `--sandbox`, which outranks both. To turn the sandbox off, save `off`; leaving the field empty does not do it. The mode is what you chose; **Settings → Sandbox & network** shows whether the protection is active.
+
+Omnipus never switches from `enforce` to `permissive` by itself. If the kernel or the container does not offer Landlock, it starts with its own checks only and reports that (see [Boot failure modes](#boot-failure-modes)). If the sandbox is active but the container blocks the system call `openat2`, a shell command that needs it is not started and says why (see [the Docker guide](../docker.md#commands-are-not-started-in-the-container)).
 
 ## CLI override
 

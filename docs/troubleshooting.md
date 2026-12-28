@@ -494,8 +494,6 @@ The shell guard reads the command's text and refuses anything that looks like a 
 
 The likely cause is a custom seccomp profile: a list of the system calls a container may make. Docker's own profile has allowed `openat2` since version 20.10.0, but a custom profile, or one copied from an older version, can miss it.
 
-In Docker, Omnipus normally starts in Permissive, where this message does not appear. It can appear once the sandbox is set to Enforce, or after you saved an allowed folder without choosing a mode.
-
 **Fix:**
 
 1. Look for a custom profile: `--security-opt seccomp=...` in your `docker run` command, `security_opt` in your Compose file, or `seccomp-profile` in the Docker daemon's settings.
@@ -505,7 +503,7 @@ In Docker, Omnipus normally starts in Permissive, where this message does not ap
 
 If something other than Docker limits the system calls, allow `openat2` there.
 
-If you cannot change the profile, you can set **Sandbox mode** to **Permissive** in **Settings → Sandbox & network** and restart the gateway. If the mode comes from `OMNIPUS_SANDBOX_MODE` or `--sandbox`, change it there instead. Commands then run, but the operating system no longer limits which files they can read or change, and more shell commands ask for your approval first. Use this only as a last resort.
+If you cannot change the profile, you can set **Sandbox mode** to **Permissive** in **Settings → Sandbox & network** and restart the gateway. If the mode comes from `OMNIPUS_SANDBOX_MODE` or `--sandbox`, change it there instead. Commands then run. Permissive does not enforce Omnipus's kernel file or TCP limits. Omnipus's application checks and the container's own restrictions still apply. More shell commands ask for your approval first. Use this only as a last resort. [What you lose with Permissive](docker.md#commands-are-not-started-in-the-container) is in the Docker guide.
 
 **Two similar messages** say that a folder was being moved, or that a folder could not be checked. The command did not run in either case. Run it again. If the second one keeps coming back, check that the account running Omnipus can open the working folder, the connected projects and every folder above them.
 

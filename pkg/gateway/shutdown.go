@@ -13,6 +13,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/agent"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/daemon"
+	"github.com/elicify-ai/omnipus/pkg/mcp"
 	"github.com/elicify-ai/omnipus/pkg/media"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 )
@@ -69,6 +70,10 @@ func runGracefulShutdown(
 	defer stopCancel()
 	if runningServices.ChannelManager != nil {
 		runningServices.ChannelManager.StopAll(stopCtx)
+	}
+	// No new request can start a connection test now; end the running ones.
+	if err := mcp.EndRetries(runningServices.homePath); err != nil {
+		slog.Warn("shutdown: a connection test of an mcp server did not end in time", "error", err)
 	}
 
 	// #265: stop the turn-triggering background services (cron, task
