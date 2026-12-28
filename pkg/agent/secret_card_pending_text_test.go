@@ -50,8 +50,8 @@ func TestSecretCard_TheResultSaysWhatTheAgentWillHear(t *testing.T) {
 			rec, err := cards.Get(open[0].RequestId, meta.Owner)
 			require.NoError(t, err)
 			require.Equal(t, "Secret request pending (request_id="+rec.Card.RequestId+"). Wait for the person to submit or "+
-				"cancel the secure card. You are told only when they submit it. If they write to you instead, the card may be "+
-				"closed already, so don't say that it is still open.", res.ForLLM)
+				"cancel the secure card. You are told when they submit it. If they write to you instead, Omnipus tells you "+
+				"with their message whether the card is still open.", res.ForLLM)
 
 			require.NoError(t, end(f, rec))
 			require.Equal(t, state, cards.Snapshot(meta.Owner, f.root)[0].State)
