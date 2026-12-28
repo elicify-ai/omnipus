@@ -34,7 +34,7 @@ func TestA2CreateImageGatewayPreservesResultLineAcrossLiveAndHistoryVariants(t *
 	meta, err := f.store.GetMeta(f.sid)
 	require.NoError(t, err)
 	savedAs := "png"
-	const normalLimit = 64_000
+	const gatewayResultLimit = 51_200 // T-30 gateway boundary, measured in encoded result bytes.
 	const warning = "UNTRUSTED DATA — INJECTION SIGNATURE DETECTED (return met)\n"
 	fixtures := []struct {
 		id, name, prefix, suffix string
@@ -58,16 +58,26 @@ func TestA2CreateImageGatewayPreservesResultLineAcrossLiveAndHistoryVariants(t *
 		line, err := json.Marshal(want)
 		require.NoError(t, err)
 		text := row.prefix + string(line) + row.suffix
-		if row.id == "at-normal-limit" {
-			// The gateway receives the admitted result at the normal cap.
-			// The agent-loop fixture drives the longer source text through admission.
-			text += "\n" + strings.Repeat("q", normalLimit-len(text)-1)
-			require.Len(t, text, normalLimit)
-		}
-		wants[row.id] = want
 		// These are gateway input fixtures: real agent-loop registration and
 		// delivery are exercised separately. Store the same text emitted live.
 		stored := map[string]any{"text": text}
+		if row.id == "at-normal-limit" {
+			// Measure the saved text envelope, including the escaped line break.
+			text += "\n"
+			stored["text"] = text
+			encoded, err := json.Marshal(stored)
+			require.NoError(t, err)
+			require.Less(t, len(encoded), gatewayResultLimit-1)
+			text += strings.Repeat("q", gatewayResultLimit-1-len(encoded))
+			stored["text"] = text
+			encoded, err = json.Marshal(stored)
+			require.NoError(t, err)
+			require.Len(t, encoded, gatewayResultLimit-1, "saved result is one byte below the gateway limit")
+			liveEncoded, err := json.Marshal(text)
+			require.NoError(t, err)
+			require.Less(t, len(liveEncoded), gatewayResultLimit, "live result also fits inline")
+		}
+		wants[row.id] = want
 		if row.shown {
 			local := filepath.Join(t.TempDir(), row.name)
 			historyCrossGroupPNG(t, local)
