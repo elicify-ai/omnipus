@@ -525,6 +525,39 @@ func TestParity_S051_10_MissingFieldAndEmptyListSemantics(t *testing.T) {
 		"an empty list removes all approvals (FR-051: a list replaces the whole list); stored: %v", wire["approved_logins"])
 }
 
+// parityS051ReadAuditRows reads the audit log under home and returns its
+// JSON rows. A missing file reads as zero rows. A non-empty line that is not
+// JSON is an error naming the file and the line number: dropping it silently
+// would let a "no new entry" count hold for the wrong reason.
+func parityS051ReadAuditRows(home string) ([]map[string]any, error) {
+	var rows []map[string]any
+	err := filepath.WalkDir(home, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || d.Name() != "audit.jsonl" {
+			return nil //nolint:nilerr // ignore errors: a missing file is a legitimate zero
+		}
+		data, rerr := os.ReadFile(path)
+		if rerr != nil {
+			return rerr
+		}
+		for i, line := range strings.Split(string(data), "\n") {
+			line = strings.TrimSpace(line)
+			if line == "" {
+				continue
+			}
+			var row map[string]any
+			if jerr := json.Unmarshal([]byte(line), &row); jerr != nil {
+				return fmt.Errorf("%s:%d: audit line is not JSON: %w", path, i+1, jerr)
+			}
+			rows = append(rows, row)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return rows, nil
+}
+
 // parityS051AuditRows walks api.homePath, where the program's audit log
 // lives WITH the production-shaped fixture: the audit directory is
 // dir(agents.defaults.home)/system (loop_construct.go), so with
@@ -536,29 +569,37 @@ func TestParity_S051_10_MissingFieldAndEmptyListSemantics(t *testing.T) {
 // wrong folder fails at once.
 func parityS051AuditRows(t *testing.T, api *restAPI) []map[string]any {
 	t.Helper()
-	var rows []map[string]any
-	err := filepath.WalkDir(api.homePath, func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || d.Name() != "audit.jsonl" {
-			return nil //nolint:nilerr // ignore errors: a missing file is a legitimate zero
-		}
-		data, rerr := os.ReadFile(path)
-		if rerr != nil {
-			return rerr
-		}
-		for _, line := range strings.Split(string(data), "\n") {
-			line = strings.TrimSpace(line)
-			if line == "" {
-				continue
-			}
-			var row map[string]any
-			if jerr := json.Unmarshal([]byte(line), &row); jerr == nil {
-				rows = append(rows, row)
-			}
-		}
-		return nil
-	})
-	require.NoError(t, err)
+	rows, err := parityS051ReadAuditRows(api.homePath)
+	require.NoError(t, err, "the audit log under the test home must read as JSON")
 	return rows
+}
+
+// TestParity_S051_AuditRows_DamagedLineFailsNamingFileAndLine — the audit
+// reader returns the good rows and refuses a non-empty line it cannot read
+// as JSON, naming the file and the line number of the damaged record.
+func TestParity_S051_AuditRows_DamagedLineFailsNamingFileAndLine(t *testing.T) {
+	home := t.TempDir()
+	auditDir := filepath.Join(home, "system")
+	require.NoError(t, os.MkdirAll(auditDir, 0o700))
+	path := filepath.Join(auditDir, "audit.jsonl")
+
+	t.Run("a good line is read", func(t *testing.T) {
+		require.NoError(t, os.WriteFile(path, []byte("\n{\"event\":\"task_login_approved\",\"n\":1}\n\n"), 0o600))
+		rows, err := parityS051ReadAuditRows(home)
+		require.NoError(t, err)
+		require.Len(t, rows, 1)
+		assert.Equal(t, "task_login_approved", rows[0]["event"])
+		assert.Equal(t, float64(1), rows[0]["n"])
+	})
+
+	t.Run("a damaged line fails with file and line number", func(t *testing.T) {
+		content := "{\"event\":\"task_login_approved\"}\nnot json at all\n"
+		require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+		_, err := parityS051ReadAuditRows(home)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), path, "the error names the file with the damaged line")
+		assert.Contains(t, err.Error(), path+":2:", "the error names the line number of the damaged record")
+	})
 }
 
 func parityS051CountAudit(rows []map[string]any, event string) int {
