@@ -15292,9 +15292,8 @@ paths:
         target that is broad but not refused (the operator's own home
         directory, the filesystem root, or a location that CONTAINS
         $OMNIPUS_HOME) still succeeds (201) but returns a non-empty `warning`
-        (FR-7.4/FR-7.6) — the secret set is subtracted from every grant
-        regardless of where it came from, so a broad mount is allowed, but the
-        operator must be told what it covers. Takes effect immediately for
+        (FR-7.4/FR-7.6) that names the folder and says that agents in this
+        workspace can change files in all of it. Takes effect immediately for
         every agent on the workspace — no restart (FR-8.1).
       tags:
       - Workspaces

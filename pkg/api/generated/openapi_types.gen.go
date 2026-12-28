@@ -33195,7 +33195,7 @@ type WorkspaceMountCreateResponse struct {
 	// Status Server-computed liveness of the mount target at creation time (FR-8.2). Always "ok" immediately after a successful create — included for shape symmetry with WorkspaceMount.yaml.
 	Status WorkspaceMountCreateResponseStatus `json:"status"`
 
-	// Warning Present only when the resolved target is broad but not refused (FR-7.4/ FR-7.6) — e.g. the operator's home directory, the filesystem root, or a folder that CONTAINS $OMNIPUS_HOME. Names exactly what the grant covers. Absent (not an empty string) when the target warranted no warning.
+	// Warning Present only when the resolved target is broad but not refused (FR-7.4/ FR-7.6) — e.g. the operator's home directory, the filesystem root, or a folder that CONTAINS $OMNIPUS_HOME. Names the folder and says that agents in this workspace can change files in all of it. Absent (not an empty string) when the target warranted no warning.
 	Warning *string `json:"warning,omitempty"`
 }
 

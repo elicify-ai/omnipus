@@ -152,7 +152,7 @@ func TestR7_F3_BroadMountWarningDoesNotPrintServerHome(t *testing.T) {
 	var resp gen.WorkspaceMountCreateResponse
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
 	require.NotNil(t, resp.Warning, "the broad-mount risk warning stays")
-	assert.Contains(t, *resp.Warning, "writable by any agent on this workspace")
+	assert.Contains(t, *resp.Warning, "Agents in this workspace can change files in this whole folder.")
 	resolvedHome, err := filepath.EvalSymlinks(api.homePath)
 	require.NoError(t, err)
 	assert.NotContains(t, *resp.Warning, api.homePath)
