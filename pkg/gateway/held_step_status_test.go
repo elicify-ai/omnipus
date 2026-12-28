@@ -718,8 +718,8 @@ func heldWireRequireGroup(t *testing.T, where, text, by string, held int) {
 
 func TestHeldStepWire_BrowserStepsHeldStepRunsNothingAfterIt(t *testing.T) {
 	for _, by := range []string{"person", "other agent"} {
-		for held, position := range []string{"first", "middle", "last"} {
-			held := held + 1
+		for index, position := range []string{"first", "middle", "last"} {
+			held := index + 1
 			t.Run(by+" holds the "+position+" step", func(t *testing.T) {
 				page := newHeldWirePage(t)
 				provider := testutil.NewScenario().
