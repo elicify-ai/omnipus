@@ -838,9 +838,13 @@ describe('Keyboard focus follows the active picker control', () => {
     const user = userEvent.setup()
     providersReply = emptyModelLists
     await openPage(SESSION_A)
+    // The composer gives its textarea focus on the next animation frame.
+    // Let that real handoff happen before moving the keyboard to the picker.
+    await waitFor(() => expect(screen.getByTestId('chat-input'), 'the composer has completed its mount focus handoff').toHaveFocus())
     const name = { name: 'Enter manually', exact: true } as const
     if (!screen.queryByRole('button', name)) {
       selector().focus()
+      expect(selector(), 'keyboard opening starts with focus on the model picker').toHaveFocus()
       await user.keyboard('{Enter}')
     }
     const manual = await screen.findByRole('button', name)
