@@ -161,7 +161,7 @@ func checkMissingOllamaModelRecovery(t *testing.T, failedSwitch bool) {
 		if assert.Len(t, got.errors, 1, "only the failed switch is reported") {
 			wire := WireLLMError(got.errors[0])
 			assert.Equal(t, "model_unavailable", wire.Code)
-			assert.Equal(t, UserMessageForCode(CodeModelUnavailable), wire.Message)
+			assert.Equal(t, "unlisted-size-fixture-model isn't available right now, so this reply used cold-local-model. Check the model in the agent's settings.", wire.Message)
 		}
 	} else {
 		next := firstMessage(t, f, target, false, "use the model that is now installed")
