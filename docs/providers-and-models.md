@@ -85,6 +85,11 @@ The list shows only providers that are connected and that Omnipus can make pictu
 | OpenRouter | The image models OpenRouter lists right now that let Omnipus ask for a shape | Some models can only create pictures, not change them. The card says which |
 | ChatGPT (subscription) | One entry, **ChatGPT images** | Creates and changes pictures. Uses your ChatGPT plan. ChatGPT may choose another shape or quality than the agent asked for |
 | MiniMax (coding plan) | `MiniMax-H3-Image` | Creates and changes pictures |
+| MiniMax (key without a plan) | `MiniMax-H3-Image` | Creates and changes pictures |
+| OpenAI (key) | `gpt-image-2.6-flare`, `gpt-image-2.6-sunburst`, `gpt-image-2.5-flare` or `gpt-image-2.5-sunburst` | Creates and changes pictures. OpenAI may ask you to verify your organization first |
+| Google (key) | Nano Banana 3, Nano Banana 2.1, Nano Banana 2 Lite or Nano Banana Pro | Creates and changes pictures |
+
+The direct connections to OpenAI, Google and MiniMax with a key follow the providers' documentation and haven't been tried with a real account yet.
 
 - **Own addresses.** A provider that you set to its own address (base URL) is not offered. If you change the address of the provider you chose, the image model can't be used any more.
 - **Quality.** Agents can ask for low, medium or high quality. Not every model has this setting. With some models, low and medium give the same picture size.
