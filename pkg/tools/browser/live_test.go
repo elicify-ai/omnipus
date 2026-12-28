@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/chromedp/cdproto/input"
-	"github.com/chromedp/chromedp"
 	"github.com/elicify-ai/omnipus/pkg/security"
 	"github.com/stretchr/testify/require"
 )
@@ -93,7 +92,7 @@ func TestLiveView_DispatchInput_RateLimited(t *testing.T) {
 // with a stub runCDP so no real chromedp/Chromium connection is needed.
 func newNavigateTestLiveView(
 	t *testing.T,
-	runCDP func(ctx context.Context, timeout time.Duration, actions ...chromedp.Action) error,
+	runCDP func(ctx context.Context, timeout time.Duration, actions ...tabAction) error,
 ) *LiveView {
 	t.Helper()
 	mgr, err := NewBrowserManager(BrowserConfig{PageTimeout: 5 * time.Second}, security.NewSSRFChecker(nil))
@@ -110,7 +109,7 @@ func newNavigateTestLiveView(
 
 func TestLiveView_DispatchInput_Navigate_SSRFBlocked_PrivateIPNotDispatched(t *testing.T) {
 	var dispatched bool
-	lv := newNavigateTestLiveView(t, func(context.Context, time.Duration, ...chromedp.Action) error {
+	lv := newNavigateTestLiveView(t, func(context.Context, time.Duration, ...tabAction) error {
 		dispatched = true
 		return nil
 	})
@@ -129,7 +128,7 @@ func TestLiveView_DispatchInput_Navigate_SSRFBlocked_PrivateIPNotDispatched(t *t
 
 func TestLiveView_DispatchInput_Navigate_BlockedSchemeNotDispatched(t *testing.T) {
 	var dispatched bool
-	lv := newNavigateTestLiveView(t, func(context.Context, time.Duration, ...chromedp.Action) error {
+	lv := newNavigateTestLiveView(t, func(context.Context, time.Duration, ...tabAction) error {
 		dispatched = true
 		return nil
 	})
@@ -150,7 +149,7 @@ func TestLiveView_DispatchInput_Navigate_BlockedSchemeNotDispatched(t *testing.T
 // (7-reviewer MEDIUM finding: test coverage).
 func TestLiveView_DispatchInput_Navigate_DataSchemeNotDispatched(t *testing.T) {
 	var dispatched bool
-	lv := newNavigateTestLiveView(t, func(context.Context, time.Duration, ...chromedp.Action) error {
+	lv := newNavigateTestLiveView(t, func(context.Context, time.Duration, ...tabAction) error {
 		dispatched = true
 		return nil
 	})
@@ -199,7 +198,7 @@ func TestLiveView_DispatchInput_Navigate_DNSResolutionIsBounded(t *testing.T) {
 		sessionID: "s1",
 		viewers:   make(map[string]struct{}),
 		tabCtx:    context.Background(), // deliberately never-expiring — see doc comment
-		runCDP: func(context.Context, time.Duration, ...chromedp.Action) error {
+		runCDP: func(context.Context, time.Duration, ...tabAction) error {
 			dispatched = true
 			return nil
 		},
@@ -226,7 +225,7 @@ func TestLiveView_DispatchInput_Navigate_DNSResolutionIsBounded(t *testing.T) {
 
 func TestLiveView_DispatchInput_Navigate_MalformedURLNotDispatched(t *testing.T) {
 	var dispatched bool
-	lv := newNavigateTestLiveView(t, func(context.Context, time.Duration, ...chromedp.Action) error {
+	lv := newNavigateTestLiveView(t, func(context.Context, time.Duration, ...tabAction) error {
 		dispatched = true
 		return nil
 	})
@@ -241,7 +240,7 @@ func TestLiveView_DispatchInput_Navigate_MalformedURLNotDispatched(t *testing.T)
 
 func TestLiveView_DispatchInput_Navigate_EmptyURLNotDispatched(t *testing.T) {
 	var dispatched bool
-	lv := newNavigateTestLiveView(t, func(context.Context, time.Duration, ...chromedp.Action) error {
+	lv := newNavigateTestLiveView(t, func(context.Context, time.Duration, ...tabAction) error {
 		dispatched = true
 		return nil
 	})
@@ -256,8 +255,8 @@ func TestLiveView_DispatchInput_Navigate_EmptyURLNotDispatched(t *testing.T) {
 
 func TestLiveView_DispatchInput_Navigate_ValidURLPassesSSRFAndDispatches(t *testing.T) {
 	var dispatched bool
-	var gotActions []chromedp.Action
-	lv := newNavigateTestLiveView(t, func(_ context.Context, _ time.Duration, actions ...chromedp.Action) error {
+	var gotActions []tabAction
+	lv := newNavigateTestLiveView(t, func(_ context.Context, _ time.Duration, actions ...tabAction) error {
 		dispatched = true
 		gotActions = actions
 		return nil
@@ -279,7 +278,7 @@ func TestLiveView_DispatchInput_Navigate_ValidURLPassesSSRFAndDispatches(t *test
 // navigate never even reaches ValidateURL or CDP.
 func TestLiveView_DispatchInput_Navigate_NeverRequiresControl(t *testing.T) {
 	var dispatched bool
-	lv := newNavigateTestLiveView(t, func(context.Context, time.Duration, ...chromedp.Action) error {
+	lv := newNavigateTestLiveView(t, func(context.Context, time.Duration, ...tabAction) error {
 		dispatched = true
 		return nil
 	})
@@ -747,7 +746,7 @@ func TestControlledResult(t *testing.T) {
 	require.NotNil(t, result, "a controlled session must defer the interactive tool")
 	require.False(t, result.IsError, "deferral is not a tool failure")
 	require.Contains(t, result.ForLLM, "browser_click")
-	require.Contains(t, result.ForLLM, "human is currently controlling")
+	require.Contains(t, result.ForLLM, humanControlDeferralMarker)
 	require.NotNil(t, result.Deferred, "BROWSER-FR-012a: a deferral must carry the structural discriminator")
 	require.Equal(t, "browser_control", result.Deferred.Gate)
 
@@ -855,11 +854,11 @@ func TestLiveView_OnTabsChanged_ActiveTabSwitch_TriggersCaptureSessionRecapture(
 // findMouseEvent locates the *input.DispatchMouseEventParams among the
 // actions captured by a scripted runCDP stub, failing the test if none (or
 // more than one) is found.
-func findMouseEvent(t *testing.T, actions []chromedp.Action) *input.DispatchMouseEventParams {
+func findMouseEvent(t *testing.T, actions []tabAction) *input.DispatchMouseEventParams {
 	t.Helper()
 	var found *input.DispatchMouseEventParams
 	for _, a := range actions {
-		if p, ok := a.(*input.DispatchMouseEventParams); ok {
+		if p, ok := commandParams[input.DispatchMouseEventParams](a); ok {
 			require.Nil(t, found, "expected exactly one dispatched mouse event action")
 			found = p
 		}
@@ -890,7 +889,7 @@ func TestLiveView_DispatchInput_RescaleGate(t *testing.T) {
 	tests := []struct {
 		name  string
 		in    LiveInput
-		check func(t *testing.T, actions []chromedp.Action)
+		check func(t *testing.T, actions []tabAction)
 	}{
 		{
 			name: "wheel rescales X/Y but leaves DeltaX/DeltaY untouched",
@@ -899,7 +898,7 @@ func TestLiveView_DispatchInput_RescaleGate(t *testing.T) {
 				DeltaX: 3, DeltaY: -4,
 				CaptureWidth: 320, CaptureHeight: 180,
 			},
-			check: func(t *testing.T, actions []chromedp.Action) {
+			check: func(t *testing.T, actions []tabAction) {
 				require.Len(t, actions, 1, "a cache hit must never trigger an extra rescale fetch")
 				p := findMouseEvent(t, actions)
 				require.InDelta(t, 100*cssW/320.0, p.X, 0.0001, "X must be rescaled")
@@ -920,7 +919,7 @@ func TestLiveView_DispatchInput_RescaleGate(t *testing.T) {
 				Kind: "mouse_move", HasXY: true, X: 100, Y: 79,
 				CaptureWidth: 320, CaptureHeight: 180,
 			},
-			check: func(t *testing.T, actions []chromedp.Action) {
+			check: func(t *testing.T, actions []tabAction) {
 				require.Len(t, actions, 1)
 				p := findMouseEvent(t, actions)
 				require.InDelta(t, 100*cssW/320.0, p.X, 0.0001)
@@ -930,21 +929,21 @@ func TestLiveView_DispatchInput_RescaleGate(t *testing.T) {
 		{
 			name: "key_down never rescales (no coordinates to rescale)",
 			in:   LiveInput{Kind: "key_down", Key: "a", Code: "KeyA", CaptureWidth: 320, CaptureHeight: 180},
-			check: func(t *testing.T, actions []chromedp.Action) {
+			check: func(t *testing.T, actions []tabAction) {
 				require.Len(t, actions, 1, "key_down must never trigger a layout-metrics rescale fetch")
 			},
 		},
 		{
 			name: "text never rescales (no coordinates to rescale)",
 			in:   LiveInput{Kind: "text", Text: "hi", CaptureWidth: 320, CaptureHeight: 180},
-			check: func(t *testing.T, actions []chromedp.Action) {
+			check: func(t *testing.T, actions []tabAction) {
 				require.Len(t, actions, 1, "text must never trigger a layout-metrics rescale fetch")
 			},
 		},
 		{
 			name: "navigate never rescales (no coordinates to rescale)",
 			in:   LiveInput{Kind: "navigate", URL: "http://8.8.8.8/", CaptureWidth: 320, CaptureHeight: 180},
-			check: func(t *testing.T, actions []chromedp.Action) {
+			check: func(t *testing.T, actions []tabAction) {
 				require.Len(t, actions, 1, "navigate must never trigger a layout-metrics rescale fetch")
 			},
 		},
@@ -954,7 +953,7 @@ func TestLiveView_DispatchInput_RescaleGate(t *testing.T) {
 				Kind: "mouse_move", HasXY: true, X: 42, Y: 17,
 				CaptureWidth: 0, CaptureHeight: 0,
 			},
-			check: func(t *testing.T, actions []chromedp.Action) {
+			check: func(t *testing.T, actions []tabAction) {
 				require.Len(t, actions, 1, "zero capture dims must never trigger a rescale fetch")
 				p := findMouseEvent(t, actions)
 				require.InDelta(t, 42.0, p.X, 0.0001, "zero capture dims must dispatch the raw X unscaled")
@@ -967,7 +966,7 @@ func TestLiveView_DispatchInput_RescaleGate(t *testing.T) {
 				Kind: "mouse_down", HasXY: true, X: 42, Y: 17, Button: "left",
 				CaptureWidth: 319, CaptureHeight: 0,
 			},
-			check: func(t *testing.T, actions []chromedp.Action) {
+			check: func(t *testing.T, actions []tabAction) {
 				require.Len(t, actions, 1, "one-dim-present must never trigger a rescale fetch")
 				p := findMouseEvent(t, actions)
 				require.InDelta(t, 42.0, p.X, 0.0001)
@@ -980,7 +979,7 @@ func TestLiveView_DispatchInput_RescaleGate(t *testing.T) {
 				Kind: "mouse_up", HasXY: true, X: 42, Y: 17, Button: "left",
 				CaptureWidth: 0, CaptureHeight: 158,
 			},
-			check: func(t *testing.T, actions []chromedp.Action) {
+			check: func(t *testing.T, actions []tabAction) {
 				require.Len(t, actions, 1, "one-dim-present must never trigger a rescale fetch")
 				p := findMouseEvent(t, actions)
 				require.InDelta(t, 42.0, p.X, 0.0001)
@@ -992,8 +991,8 @@ func TestLiveView_DispatchInput_RescaleGate(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			var mu sync.Mutex
-			var actions []chromedp.Action
-			lv := newNavigateTestLiveView(t, func(_ context.Context, _ time.Duration, acts ...chromedp.Action) error {
+			var actions []tabAction
+			lv := newNavigateTestLiveView(t, func(_ context.Context, _ time.Duration, acts ...tabAction) error {
 				mu.Lock()
 				actions = append(actions, acts...)
 				mu.Unlock()
@@ -1032,7 +1031,7 @@ func TestLiveView_DispatchInput_RescaleGate(t *testing.T) {
 // call, and every CDP call itself goes through the scripted runCDP stub, so
 // no real chromedp/Chromium connection is needed).
 func newViewportTestLiveView(
-	runCDP func(ctx context.Context, timeout time.Duration, actions ...chromedp.Action) error,
+	runCDP func(ctx context.Context, timeout time.Duration, actions ...tabAction) error,
 ) (*LiveViewRegistry, *LiveView) {
 	lv := &LiveView{
 		sessionID: "s1",
@@ -1062,7 +1061,7 @@ func TestLiveViewRegistry_SetViewport_Orchestration(t *testing.T) {
 	t.Run("happy path: cache equals the actual read-back, no compensation", func(t *testing.T) {
 		var bounds []windowBoundsAction
 		var readBacks int
-		runCDP := func(_ context.Context, timeout time.Duration, actions ...chromedp.Action) error {
+		runCDP := func(_ context.Context, timeout time.Duration, actions ...tabAction) error {
 			switch a := actions[0].(type) {
 			case windowBoundsAction:
 				require.Equal(t, viewportSetTimeout, timeout)
@@ -1092,7 +1091,7 @@ func TestLiveViewRegistry_SetViewport_Orchestration(t *testing.T) {
 
 	t.Run("shortfall over tolerance triggers exactly one compensation and caches the final read-back", func(t *testing.T) {
 		var bounds []windowBoundsAction
-		runCDP := func(_ context.Context, _ time.Duration, actions ...chromedp.Action) error {
+		runCDP := func(_ context.Context, _ time.Duration, actions ...tabAction) error {
 			switch a := actions[0].(type) {
 			case windowBoundsAction:
 				bounds = append(bounds, a)
@@ -1128,7 +1127,7 @@ func TestLiveViewRegistry_SetViewport_Orchestration(t *testing.T) {
 
 	t.Run("read-back failure invalidates a stale cache instead of leaving it", func(t *testing.T) {
 		simulatedErr := fmt.Errorf("simulated GetLayoutMetrics failure")
-		runCDP := func(_ context.Context, _ time.Duration, actions ...chromedp.Action) error {
+		runCDP := func(_ context.Context, _ time.Duration, actions ...tabAction) error {
 			if _, ok := actions[0].(layoutMetricsAction); ok {
 				return simulatedErr
 			}
@@ -1148,7 +1147,7 @@ func TestLiveViewRegistry_SetViewport_Orchestration(t *testing.T) {
 	})
 
 	t.Run("zero-valued read-back invalidates a stale cache", func(t *testing.T) {
-		runCDP := func(_ context.Context, _ time.Duration, actions ...chromedp.Action) error {
+		runCDP := func(_ context.Context, _ time.Duration, actions ...tabAction) error {
 			if lm, ok := actions[0].(layoutMetricsAction); ok {
 				*lm.w, *lm.h = 0, 0 // degenerate — e.g. cssLayoutViewport was nil
 			}
@@ -1179,7 +1178,7 @@ func TestLiveView_RescaleToCSSViewport(t *testing.T) {
 			sessionID:    "s1",
 			cssViewportW: 1280,
 			cssViewportH: 720,
-			runCDP: func(context.Context, time.Duration, ...chromedp.Action) error {
+			runCDP: func(context.Context, time.Duration, ...tabAction) error {
 				calls++
 				return nil
 			},
@@ -1204,7 +1203,7 @@ func TestLiveView_RescaleToCSSViewport(t *testing.T) {
 		var calls int
 		lv := &LiveView{
 			sessionID: "s1",
-			runCDP: func(_ context.Context, timeout time.Duration, actions ...chromedp.Action) error {
+			runCDP: func(_ context.Context, timeout time.Duration, actions ...tabAction) error {
 				calls++
 				require.Equal(t, viewportInputFetchTimeout, timeout,
 					"the input-path fetch must use the short viewportInputFetchTimeout, not viewportSetTimeout")
@@ -1237,7 +1236,7 @@ func TestLiveView_RescaleToCSSViewport(t *testing.T) {
 		var calls int
 		lv := &LiveView{
 			sessionID: "s1",
-			runCDP: func(context.Context, time.Duration, ...chromedp.Action) error {
+			runCDP: func(context.Context, time.Duration, ...tabAction) error {
 				calls++
 				return fmt.Errorf("simulated CDP hiccup")
 			},

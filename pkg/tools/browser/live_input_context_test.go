@@ -11,10 +11,11 @@ import (
 	"time"
 
 	"github.com/chromedp/cdproto"
-	"github.com/chromedp/cdproto/cdp"
+	"github.com/chromedp/cdproto/cdp/jsonv2"
 	"github.com/chromedp/cdproto/input"
 	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/chromedp"
+	"github.com/chromedp/chromedp/kb"
 	"github.com/stretchr/testify/require"
 )
 
@@ -22,7 +23,7 @@ import (
 // departing viewer releases its own held state without releasing another's.
 func TestLiveInputCallerCancellationStopsDispatch(t *testing.T) {
 	entered := make(chan struct{})
-	lv := newNavigateTestLiveView(t, func(ctx context.Context, timeout time.Duration, _ ...chromedp.Action) error {
+	lv := newNavigateTestLiveView(t, func(ctx context.Context, timeout time.Duration, _ ...tabAction) error {
 		close(entered)
 		bounded, cancel := context.WithTimeout(ctx, timeout)
 		defer cancel()
@@ -50,9 +51,9 @@ func TestLiveInputCallerCancellationStopsDispatch(t *testing.T) {
 
 func TestLiveInputDetachReleasesOnlyFinalKeyOwner(t *testing.T) {
 	var keys []*input.DispatchKeyEventParams
-	lv := newNavigateTestLiveView(t, func(_ context.Context, _ time.Duration, actions ...chromedp.Action) error {
+	lv := newNavigateTestLiveView(t, func(_ context.Context, _ time.Duration, actions ...tabAction) error {
 		for _, a := range actions {
-			if key, ok := a.(*input.DispatchKeyEventParams); ok {
+			if key, ok := commandParams[input.DispatchKeyEventParams](a); ok {
 				keys = append(keys, key)
 			}
 		}
@@ -70,16 +71,16 @@ func TestLiveInputDetachReleasesOnlyFinalKeyOwner(t *testing.T) {
 		t.Fatalf("detach released another viewer's hold: %#v", keys)
 	}
 	lv.detach("b")
-	if len(keys) != 3 || keys[2].Type != input.KeyUp || keys[2].Code != "ShiftLeft" {
+	if len(keys) != 3 || keys[2].Type != kb.KeyUp || keys[2].Code != "ShiftLeft" {
 		t.Fatalf("last owner did not release ShiftLeft: %#v", keys)
 	}
 }
 
 func TestLiveInputExplicitReleasePreservesOtherOwner(t *testing.T) {
-	var types []input.KeyType
-	lv := newNavigateTestLiveView(t, func(_ context.Context, _ time.Duration, actions ...chromedp.Action) error {
+	var types []input.DispatchKeyEventType
+	lv := newNavigateTestLiveView(t, func(_ context.Context, _ time.Duration, actions ...tabAction) error {
 		for _, a := range actions {
-			if key, ok := a.(*input.DispatchKeyEventParams); ok {
+			if key, ok := commandParams[input.DispatchKeyEventParams](a); ok {
 				types = append(types, key.Type)
 			}
 		}
@@ -103,14 +104,14 @@ func TestLiveInputExplicitReleasePreservesOtherOwner(t *testing.T) {
 	if err := lv.dispatchInput("b", inputWithTestPicture(picture, up)); err != nil {
 		t.Fatal(err)
 	}
-	if len(types) != 3 || types[2] != input.KeyUp {
+	if len(types) != 3 || types[2] != kb.KeyUp {
 		t.Fatalf("last release sequence: %v", types)
 	}
 }
 
 func TestLiveInputDetachedViewerCannotReplay(t *testing.T) {
 	calls := 0
-	lv := newNavigateTestLiveView(t, func(context.Context, time.Duration, ...chromedp.Action) error { calls++; return nil })
+	lv := newNavigateTestLiveView(t, func(context.Context, time.Duration, ...tabAction) error { calls++; return nil })
 	lv.detach("a")
 	reg := &LiveViewRegistry{mgr: lv.mgr, views: map[string]*LiveView{"s1": lv}}
 	err := reg.InputContext(context.Background(), "s1", "a", LiveInput{Kind: "text", Text: "stale"})
@@ -121,7 +122,7 @@ func TestLiveInputDetachedViewerCannotReplay(t *testing.T) {
 
 func TestLiveInputViewportReadUsesRemainingSettleBudget(t *testing.T) {
 	var requested time.Duration
-	lv := newNavigateTestLiveView(t, func(_ context.Context, timeout time.Duration, actions ...chromedp.Action) error {
+	lv := newNavigateTestLiveView(t, func(_ context.Context, timeout time.Duration, actions ...tabAction) error {
 		requested = timeout
 		a := fixtureValue[layoutMetricsAction](actions[0])
 		*a.w = 800
@@ -139,9 +140,9 @@ func TestLiveInputViewportReadUsesRemainingSettleBudget(t *testing.T) {
 
 func TestLiveInputMouseDragCarriesHeldButtons(t *testing.T) {
 	var buttons []int64
-	lv := newNavigateTestLiveView(t, func(_ context.Context, _ time.Duration, actions ...chromedp.Action) error {
+	lv := newNavigateTestLiveView(t, func(_ context.Context, _ time.Duration, actions ...tabAction) error {
 		for _, a := range actions {
-			if mouse, ok := a.(*input.DispatchMouseEventParams); ok {
+			if mouse, ok := commandParams[input.DispatchMouseEventParams](a); ok {
 				buttons = append(buttons, mouse.Buttons)
 			}
 		}
@@ -164,8 +165,8 @@ func TestLiveInputMouseDragCarriesHeldButtons(t *testing.T) {
 
 func TestLiveInputUncertainPressIsReleasedOnDetach(t *testing.T) {
 	var keys []*input.DispatchKeyEventParams
-	lv := newNavigateTestLiveView(t, func(_ context.Context, _ time.Duration, actions ...chromedp.Action) error {
-		keys = append(keys, fixtureValue[*input.DispatchKeyEventParams](actions[0]))
+	lv := newNavigateTestLiveView(t, func(_ context.Context, _ time.Duration, actions ...tabAction) error {
+		keys = append(keys, fixtureCommand[input.DispatchKeyEventParams](actions[0]))
 		if len(keys) == 1 {
 			return context.DeadlineExceeded
 		}
@@ -176,7 +177,7 @@ func TestLiveInputUncertainPressIsReleasedOnDetach(t *testing.T) {
 		t.Fatalf("want ambiguous timeout, got %v", err)
 	}
 	lv.detach("a")
-	if len(keys) != 2 || keys[1].Type != input.KeyUp || keys[1].Code != "ControlLeft" {
+	if len(keys) != 2 || keys[1].Type != kb.KeyUp || keys[1].Code != "ControlLeft" {
 		t.Fatalf("uncertain press was not conservatively released: %#v", keys)
 	}
 }
@@ -184,7 +185,7 @@ func TestLiveInputUncertainPressIsReleasedOnDetach(t *testing.T) {
 func TestLiveInputRejectedPressDoesNotCreateHeldState(t *testing.T) {
 	calls := 0
 	rejection := &cdproto.Error{Code: -32602, Message: "invalid key parameter"}
-	lv := newNavigateTestLiveView(t, func(context.Context, time.Duration, ...chromedp.Action) error { calls++; return rejection })
+	lv := newNavigateTestLiveView(t, func(context.Context, time.Duration, ...tabAction) error { calls++; return rejection })
 	picture := installInputTestPicture(t, lv)
 	if err := lv.dispatchInput("a", inputWithTestPicture(picture, LiveInput{Kind: "key_down", Key: "Control", Code: "ControlLeft"})); !errors.Is(err, rejection) {
 		t.Fatalf("want rejection, got %v", err)
@@ -197,8 +198,8 @@ func TestLiveInputRejectedPressDoesNotCreateHeldState(t *testing.T) {
 
 func TestLiveInputHeldReleaseSurvivesRatePressure(t *testing.T) {
 	releases := 0
-	lv := newNavigateTestLiveView(t, func(_ context.Context, _ time.Duration, actions ...chromedp.Action) error {
-		if a, ok := actions[0].(*input.DispatchKeyEventParams); ok && a.Type == input.KeyUp {
+	lv := newNavigateTestLiveView(t, func(_ context.Context, _ time.Duration, actions ...tabAction) error {
+		if a, ok := commandParams[input.DispatchKeyEventParams](actions[0]); ok && a.Type == kb.KeyUp {
 			releases++
 		}
 		return nil
@@ -221,10 +222,10 @@ func TestLiveInputHeldReleaseSurvivesRatePressure(t *testing.T) {
 
 func TestLiveInputFailedReleaseRetriesBeforeNextCommand(t *testing.T) {
 	var sequence []string
-	lv := newNavigateTestLiveView(t, func(_ context.Context, _ time.Duration, actions ...chromedp.Action) error {
+	lv := newNavigateTestLiveView(t, func(_ context.Context, _ time.Duration, actions ...tabAction) error {
 		switch a := actions[0].(type) {
-		case *input.DispatchKeyEventParams:
-			sequence = append(sequence, string(a.Type))
+		case *tabCommand[input.DispatchKeyEventParams]:
+			sequence = append(sequence, string(a.params.Type))
 		default:
 			sequence = append(sequence, "text")
 		}
@@ -250,10 +251,10 @@ func TestLiveInputFailedReleaseRetriesBeforeNextCommand(t *testing.T) {
 }
 
 func TestLiveInputTransportFailurePressIsReleased(t *testing.T) {
-	var sequence []input.KeyType
+	var sequence []input.DispatchKeyEventType
 	disconnected := errors.New("CDP connection closed after send")
-	lv := newNavigateTestLiveView(t, func(_ context.Context, _ time.Duration, actions ...chromedp.Action) error {
-		sequence = append(sequence, fixtureValue[*input.DispatchKeyEventParams](actions[0]).Type)
+	lv := newNavigateTestLiveView(t, func(_ context.Context, _ time.Duration, actions ...tabAction) error {
+		sequence = append(sequence, fixtureCommand[input.DispatchKeyEventParams](actions[0]).Type)
 		if len(sequence) == 1 {
 			return disconnected
 		}
@@ -264,14 +265,14 @@ func TestLiveInputTransportFailurePressIsReleased(t *testing.T) {
 		t.Fatalf("error: %v", err)
 	}
 	lv.detach("a")
-	if len(sequence) != 2 || sequence[1] != input.KeyUp {
+	if len(sequence) != 2 || sequence[1] != kb.KeyUp {
 		t.Fatalf("ambiguous transport failure left hold: %v", sequence)
 	}
 }
 
 func TestLiveInputCanceledViewportDoesNotPoisonNextInput(t *testing.T) {
 	entered := make(chan struct{})
-	lv := newNavigateTestLiveView(t, func(ctx context.Context, _ time.Duration, _ ...chromedp.Action) error {
+	lv := newNavigateTestLiveView(t, func(ctx context.Context, _ time.Duration, _ ...tabAction) error {
 		close(entered)
 		<-ctx.Done()
 		return ctx.Err()
@@ -299,30 +300,32 @@ func TestLiveInputCanceledViewportDoesNotPoisonNextInput(t *testing.T) {
 // production action must finish on the acknowledgment; no load event is sent.
 type liveInputExecutor func(context.Context, string, any, any) error
 
-func (f liveInputExecutor) Execute(ctx context.Context, method string, params, res any) error {
+func (f liveInputExecutor) Call(ctx context.Context, method string, params, res any) error {
 	return f(ctx, method, params, res)
 }
+
+func (liveInputExecutor) Subscribe(string) (<-chan jsonv2.Value, func()) { return nil, func() {} }
 
 func TestLiveInputNavigationAcknowledgesWithoutLoadEvent(t *testing.T) {
 	for _, destinationError := range []string{"", "net::ERR_NAME_NOT_RESOLVED"} {
 		t.Run(destinationError, func(t *testing.T) {
 			calls := 0
-			ctx := cdp.WithExecutor(context.Background(), liveInputExecutor(func(_ context.Context, method string, params, result any) error {
+			executor := liveInputExecutor(func(_ context.Context, method string, params, result any) error {
 				calls++
 				if method != "Page.navigate" {
 					t.Fatalf("unexpected protocol command %s", method)
 				}
-				if fixtureValue[*page.NavigateParams](params).URL != "https://example.com/destination" {
+				if fixtureValue[page.NavigateParams](params).URL != "https://example.com/destination" {
 					t.Fatalf("wrong destination: %+v", params)
 				}
-				fixtureValue[*page.NavigateReturns](result).ErrorText = destinationError
+				fixtureValue[*page.NavigateResult](result).ErrorText = destinationError
 				return nil
-			}))
+			})
 			action, err := buildInputAction(LiveInput{Kind: "navigate", URL: "https://example.com/destination"})
 			if err != nil {
 				t.Fatal(err)
 			}
-			err = action.Do(ctx)
+			err = action.Do(context.Background(), executor)
 			if destinationError == "" && err != nil {
 				t.Fatal(err)
 			}
@@ -338,7 +341,7 @@ func TestLiveInputNavigationAcknowledgesWithoutLoadEvent(t *testing.T) {
 
 func TestLiveInputQueuedCancellationNeverDispatches(t *testing.T) {
 	calls := 0
-	lv := newNavigateTestLiveView(t, func(context.Context, time.Duration, ...chromedp.Action) error { calls++; return nil })
+	lv := newNavigateTestLiveView(t, func(context.Context, time.Duration, ...tabAction) error { calls++; return nil })
 	picture := installInputTestPicture(t, lv)
 	lv.mu.Lock()
 	gate := lv.inputStateLocked().gate
@@ -381,9 +384,9 @@ func TestLiveInputQueuedCancellationNeverDispatches(t *testing.T) {
 
 func TestLiveInputDetachCancelsInFlightPressThenReleases(t *testing.T) {
 	entered := make(chan struct{})
-	var sequence []input.KeyType
-	lv := newNavigateTestLiveView(t, func(ctx context.Context, _ time.Duration, actions ...chromedp.Action) error {
-		sequence = append(sequence, fixtureValue[*input.DispatchKeyEventParams](actions[0]).Type)
+	var sequence []input.DispatchKeyEventType
+	lv := newNavigateTestLiveView(t, func(ctx context.Context, _ time.Duration, actions ...tabAction) error {
+		sequence = append(sequence, fixtureCommand[input.DispatchKeyEventParams](actions[0]).Type)
 		if len(sequence) == 1 {
 			close(entered)
 			<-ctx.Done()
@@ -401,7 +404,7 @@ func TestLiveInputDetachCancelsInFlightPressThenReleases(t *testing.T) {
 	if err := <-result; !errors.Is(err, context.Canceled) {
 		t.Fatalf("inflight cancellation: %v", err)
 	}
-	if len(sequence) != 2 || sequence[1] != input.KeyUp {
+	if len(sequence) != 2 || sequence[1] != kb.KeyUp {
 		t.Fatalf("detach raced past accepted press: %v", sequence)
 	}
 }
@@ -411,8 +414,8 @@ func TestLiveInputTabRetirementReleasesOriginalTarget(t *testing.T) {
 	oldTarget := context.WithValue(context.Background(), targetKey{}, "old")
 	newTarget := context.WithValue(context.Background(), targetKey{}, "new")
 	released := make(chan string, 1)
-	lv := newNavigateTestLiveView(t, func(ctx context.Context, _ time.Duration, actions ...chromedp.Action) error {
-		if key, ok := actions[0].(*input.DispatchKeyEventParams); ok && key.Type == input.KeyUp {
+	lv := newNavigateTestLiveView(t, func(ctx context.Context, _ time.Duration, actions ...tabAction) error {
+		if key, ok := commandParams[input.DispatchKeyEventParams](actions[0]); ok && key.Type == kb.KeyUp {
 			released <- fixtureValue[string](ctx.Value(targetKey{}))
 		}
 		return nil
@@ -443,10 +446,10 @@ func TestLiveInputTabRetirementReleasesOriginalTarget(t *testing.T) {
 
 func TestLiveInputUnmappedMouseReleaseRetriesBeforeNextCommand(t *testing.T) {
 	var sequence []string
-	lv := newNavigateTestLiveView(t, func(_ context.Context, _ time.Duration, actions ...chromedp.Action) error {
+	lv := newNavigateTestLiveView(t, func(_ context.Context, _ time.Duration, actions ...tabAction) error {
 		switch a := actions[0].(type) {
-		case *input.DispatchMouseEventParams:
-			sequence = append(sequence, string(a.Type))
+		case *tabCommand[input.DispatchMouseEventParams]:
+			sequence = append(sequence, string(a.params.Type))
 		case layoutMetricsAction:
 			return errors.New("layout unavailable")
 		default:
@@ -472,7 +475,7 @@ func TestLiveInputUnmappedMouseReleaseRetriesBeforeNextCommand(t *testing.T) {
 
 func TestLiveInputKeyCodeIdentitySurvivesKeyCaseChange(t *testing.T) {
 	calls := 0
-	lv := newNavigateTestLiveView(t, func(context.Context, time.Duration, ...chromedp.Action) error { calls++; return nil })
+	lv := newNavigateTestLiveView(t, func(context.Context, time.Duration, ...tabAction) error { calls++; return nil })
 	picture := installInputTestPicture(t, lv)
 	if err := lv.dispatchInput("a", inputWithTestPicture(picture, LiveInput{Kind: "key_down", Key: "A", KeyCode: 65})); err != nil {
 		t.Fatal(err)
@@ -488,7 +491,7 @@ func TestLiveInputKeyCodeIdentitySurvivesKeyCaseChange(t *testing.T) {
 
 func TestLiveInputUnownedReleaseNeverReachesBrowser(t *testing.T) {
 	calls := 0
-	lv := newNavigateTestLiveView(t, func(context.Context, time.Duration, ...chromedp.Action) error { calls++; return nil })
+	lv := newNavigateTestLiveView(t, func(context.Context, time.Duration, ...tabAction) error { calls++; return nil })
 	picture := installInputTestPicture(t, lv)
 	for _, in := range []LiveInput{{Kind: "key_up", Key: "Shift", Code: "ShiftLeft"}, {Kind: "mouse_up", Button: "left", HasXY: true, X: 10, Y: 20}} {
 		if err := lv.dispatchInput("never-pressed", inputWithTestPicture(picture, in)); err != nil {
@@ -501,9 +504,9 @@ func TestLiveInputUnownedReleaseNeverReachesBrowser(t *testing.T) {
 }
 
 func TestLiveInputRepeatedDetachDoesNotRepeatSuccessfulRelease(t *testing.T) {
-	var sequence []input.MouseType
-	lv := newNavigateTestLiveView(t, func(_ context.Context, _ time.Duration, actions ...chromedp.Action) error {
-		sequence = append(sequence, fixtureValue[*input.DispatchMouseEventParams](actions[0]).Type)
+	var sequence []input.DispatchMouseEventType
+	lv := newNavigateTestLiveView(t, func(_ context.Context, _ time.Duration, actions ...tabAction) error {
+		sequence = append(sequence, fixtureCommand[input.DispatchMouseEventParams](actions[0]).Type)
 		return nil
 	})
 	picture := installInputTestPicture(t, lv)
@@ -512,15 +515,15 @@ func TestLiveInputRepeatedDetachDoesNotRepeatSuccessfulRelease(t *testing.T) {
 	}
 	lv.detach("a")
 	lv.detach("a")
-	if len(sequence) != 2 || sequence[1] != input.MouseReleased {
+	if len(sequence) != 2 || sequence[1] != chromedp.MouseReleased {
 		t.Fatalf("repeated successful cleanup: %v", sequence)
 	}
 }
 
 func TestLiveInputCleanupUsesSharedPointersLatestPosition(t *testing.T) {
 	var release *input.DispatchMouseEventParams
-	lv := newNavigateTestLiveView(t, func(_ context.Context, _ time.Duration, actions ...chromedp.Action) error {
-		if a, ok := actions[0].(*input.DispatchMouseEventParams); ok && a.Type == input.MouseReleased {
+	lv := newNavigateTestLiveView(t, func(_ context.Context, _ time.Duration, actions ...tabAction) error {
+		if a, ok := commandParams[input.DispatchMouseEventParams](actions[0]); ok && a.Type == chromedp.MouseReleased {
 			release = a
 		}
 		return nil
@@ -565,7 +568,7 @@ func TestDispatchInput_TransientViewportMiss_StaysBenign(t *testing.T) {
 		sessionID: "s1",
 		viewers:   make(map[string]struct{}),
 		tabCtx:    context.Background(),
-		runCDP: func(context.Context, time.Duration, ...chromedp.Action) error {
+		runCDP: func(context.Context, time.Duration, ...tabAction) error {
 			return errors.New("simulated one-off CDP hiccup")
 		},
 	}
@@ -585,7 +588,7 @@ func TestDispatchInput_SustainedViewportFailure_EscalatesToRealError(t *testing.
 		sessionID: "s1",
 		viewers:   make(map[string]struct{}),
 		tabCtx:    context.Background(),
-		runCDP: func(context.Context, time.Duration, ...chromedp.Action) error {
+		runCDP: func(context.Context, time.Duration, ...tabAction) error {
 			return errors.New("simulated wedged CDP transport")
 		},
 	}
@@ -617,7 +620,7 @@ func TestDispatchInput_ViewportRecovery_ResetsTheFailureStreak(t *testing.T) {
 		sessionID: "s1",
 		viewers:   make(map[string]struct{}),
 		tabCtx:    context.Background(),
-		runCDP: func(_ context.Context, _ time.Duration, actions ...chromedp.Action) error {
+		runCDP: func(_ context.Context, _ time.Duration, actions ...tabAction) error {
 			if fail.Load() {
 				return errors.New("simulated CDP hiccup")
 			}

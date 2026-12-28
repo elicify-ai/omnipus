@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/chromedp/cdproto/input"
-	"github.com/chromedp/chromedp"
 	"github.com/stretchr/testify/require"
 )
 
@@ -23,7 +22,7 @@ func TestLiveInputTimingStages(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			expectedError := errors.New("controlled CDP failure")
 			commands := 0
-			lv := newNavigateTestLiveView(t, func(context.Context, time.Duration, ...chromedp.Action) error {
+			lv := newNavigateTestLiveView(t, func(context.Context, time.Duration, ...tabAction) error {
 				commands++
 				if failCDP {
 					return expectedError
@@ -55,7 +54,7 @@ func TestLiveInputTimingStages(t *testing.T) {
 
 func TestLiveInputTimingStopsAtCanceledGate(t *testing.T) {
 	commands := 0
-	lv := newNavigateTestLiveView(t, func(context.Context, time.Duration, ...chromedp.Action) error { commands++; return nil })
+	lv := newNavigateTestLiveView(t, func(context.Context, time.Duration, ...tabAction) error { commands++; return nil })
 	release, err := lv.mgr.acquireLiveTabCommand(context.Background(), lv.sessionID)
 	require.NoError(t, err)
 	defer release()
@@ -76,9 +75,9 @@ func TestLiveInputTimingStopsAtCanceledGate(t *testing.T) {
 
 func TestLiveInputTimingIncludesCachedPointerMapping(t *testing.T) {
 	var commands []*input.DispatchMouseEventParams
-	lv := newNavigateTestLiveView(t, func(_ context.Context, _ time.Duration, actions ...chromedp.Action) error {
+	lv := newNavigateTestLiveView(t, func(_ context.Context, _ time.Duration, actions ...tabAction) error {
 		for _, action := range actions {
-			mouse, ok := action.(*input.DispatchMouseEventParams)
+			mouse, ok := commandParams[input.DispatchMouseEventParams](action)
 			require.True(t, ok, "cached mapping adds no metrics command")
 			commands = append(commands, mouse)
 		}

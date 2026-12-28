@@ -5,7 +5,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/chromedp/chromedp"
 	"github.com/stretchr/testify/require"
 )
 
@@ -32,7 +31,7 @@ func TestDedicatedInputHandoverAdmission(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var lv *LiveView
 			commands := 0
-			lv = newNavigateTestLiveView(t, func(context.Context, time.Duration, ...chromedp.Action) error {
+			lv = newNavigateTestLiveView(t, func(context.Context, time.Duration, ...tabAction) error {
 				commands++
 				lv.mu.Lock()
 				held := lv.controller == "human" && lv.isStoodDownLocked()
@@ -88,7 +87,7 @@ func TestDedicatedInputHandoverAdmission(t *testing.T) {
 }
 
 func TestDedicatedInputHandoverNotifiesOwnViewerAcrossRelease(t *testing.T) {
-	lv := newNavigateTestLiveView(t, func(context.Context, time.Duration, ...chromedp.Action) error { return nil })
+	lv := newNavigateTestLiveView(t, func(context.Context, time.Duration, ...tabAction) error { return nil })
 	picture := installInputTestPicture(t, lv)
 	lv.mgr.cfg.TakeControlEnabled = true
 	lv.viewers["human"] = struct{}{}

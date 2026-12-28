@@ -238,6 +238,33 @@ describe('ToolApprovalPanel — registry fallback (Deliverable 1)', () => {
     expect(screen.getByText(/omnipus release notes/)).toBeInTheDocument()
   })
 
+  it.each([
+    [{ scroll: 'down' }, 'Scroll down'],
+    [{ text: 'Menu' }, 'Point at "Menu"'],
+  ])('browser_hover %j asks about what it does: %s (#2306)', (args, label) => {
+    act(() => useSessionStore.setState({ activeSessionId: 'sess-001' }))
+    act(() => {
+      useToolApprovalStore.setState({
+        queue: [
+          {
+            approvalId: 'appr-hover',
+            toolCallId: 'call-hover',
+            toolName: 'browser_hover',
+            args,
+            agentId: 'agent-main',
+            sessionId: 'sess-001',
+            turnId: 'turn-001',
+            expiresAt: Date.now() + 300_000,
+            ...ORDINARY_TOOL_ANSWERS,
+          },
+        ],
+      })
+    })
+    render(<ToolApprovalPanel />)
+    expect(screen.getByText(label)).toBeInTheDocument()
+    expect(screen.queryByText('Browser hover')).not.toBeInTheDocument()
+  })
+
   it('L1 §1.2 R6: shows the humanized Tool label for an ordinary tool, not the raw identifier', () => {
     act(() => useSessionStore.setState({ activeSessionId: 'sess-001' }))
     act(() => {

@@ -53,7 +53,7 @@ export function useExternalServices(disabled: boolean) {
   const [modalOpen, setModalOpen] = useState(false)
   const [editing, setEditing] = useState<McpServer | null>(null)
   const [removing, setRemoving] = useState<McpServer | null>(null)
-  const [testing, setTesting] = useState<string | null>(null)
+  const [testing, setTesting] = useState<ReadonlySet<string>>(() => new Set())
 
   const servers = serversQuery.data ?? []
   const byGroup = new Map(servers.map((server) => [serviceGroupId(server.id), server]))
@@ -87,7 +87,7 @@ export function useExternalServices(disabled: boolean) {
   })
 
   const test = async (server: McpServer) => {
-    setTesting(server.id)
+    setTesting((current) => new Set(current).add(server.id))
     try {
       const result = await testMcpServer(server.id)
       refresh()
@@ -100,7 +100,11 @@ export function useExternalServices(disabled: boolean) {
     } catch (err) {
       addToast({ message: `Could not test ${server.name}: ${reasonOf(err).replace(/\.+$/, '')}.`, variant: 'error' })
     } finally {
-      setTesting(null)
+      setTesting((current) => {
+        const next = new Set(current)
+        next.delete(server.id)
+        return next
+      })
     }
   }
 
@@ -115,36 +119,49 @@ export function useExternalServices(disabled: boolean) {
     const server = byGroup.get(groupId)
     if (!server) return null
     const on = server.enabled !== false
+    const isTesting = testing.has(server.id)
     return (
-      <div className="flex shrink-0 items-center gap-[var(--space-1)]">
-        {/* UI states, External tools Partial: said in the header, so it shows while the group is closed. */}
-        {server.status !== 'connected' && (
-          <span className="text-[length:var(--type-caption-size)] text-[var(--color-warning)]">Not connected</span>
+      <div className="flex min-w-0 max-w-full flex-col items-end">
+        <div className="flex shrink-0 items-center gap-[var(--space-1)]">
+          {/* UI states, External tools Partial: said in the header, so it shows while the group is closed. */}
+          {server.status !== 'connected' && (
+            <span className="text-[length:var(--type-caption-size)] text-[var(--color-warning)]">Not connected</span>
+          )}
+          <Switch
+            checked={on}
+            disabled={writesDisabled || toggle.isPending}
+            onCheckedChange={(checked) => toggle.mutate({ id: server.id, enabled: checked })}
+            aria-label={`${server.name} on`}
+            aria-describedby={describedBy}
+            data-testid={`service-switch-${server.id}`}
+            className={SWITCH_CLASS}
+          />
+          <IconButton
+            aria-label={`Test ${server.name}`}
+            aria-describedby={describedBy}
+            disabled={writesDisabled || isTesting}
+            onClick={() => void test(server)}
+            className={ICON_CLASS}
+          >
+            {isTesting ? <CircleNotch size={14} className="animate-spin" /> : <PlugsConnected size={14} />}
+          </IconButton>
+          <IconButton aria-label={`Edit ${server.name}`} aria-describedby={describedBy} disabled={writesDisabled} onClick={() => edit(server)} className={ICON_CLASS}>
+            <PencilSimple size={14} />
+          </IconButton>
+          <IconButton aria-label={`Remove ${server.name}`} aria-describedby={describedBy} disabled={writesDisabled} onClick={() => setRemoving(server)} className={ICON_CLASS}>
+            <Trash size={14} />
+          </IconButton>
+        </div>
+        {server.command && !server.url && (
+          // Keep the live region mounted before testing. Wrap under the controls without widening their row.
+          <p
+            role="status"
+            data-testid={isTesting ? `service-starting-${server.id}` : undefined}
+            className="w-0 min-w-full empty:absolute text-right text-[length:var(--type-caption-size)] text-[var(--color-muted)]"
+          >
+            {isTesting ? 'Starting. The first download can take up to 2 minutes.' : ''}
+          </p>
         )}
-        <Switch
-          checked={on}
-          disabled={writesDisabled || toggle.isPending}
-          onCheckedChange={(checked) => toggle.mutate({ id: server.id, enabled: checked })}
-          aria-label={`${server.name} on`}
-          aria-describedby={describedBy}
-          data-testid={`service-switch-${server.id}`}
-          className={SWITCH_CLASS}
-        />
-        <IconButton
-          aria-label={`Test ${server.name}`}
-          aria-describedby={describedBy}
-          disabled={writesDisabled || testing === server.id}
-          onClick={() => void test(server)}
-          className={ICON_CLASS}
-        >
-          {testing === server.id ? <CircleNotch size={14} className="animate-spin" /> : <PlugsConnected size={14} />}
-        </IconButton>
-        <IconButton aria-label={`Edit ${server.name}`} aria-describedby={describedBy} disabled={writesDisabled} onClick={() => edit(server)} className={ICON_CLASS}>
-          <PencilSimple size={14} />
-        </IconButton>
-        <IconButton aria-label={`Remove ${server.name}`} aria-describedby={describedBy} disabled={writesDisabled} onClick={() => setRemoving(server)} className={ICON_CLASS}>
-          <Trash size={14} />
-        </IconButton>
       </div>
     )
   }
@@ -156,7 +173,7 @@ export function useExternalServices(disabled: boolean) {
       <Callout variant="error" className="my-[var(--space-2)]">
         <CalloutDescription className={PROSE_MEASURE}>{server.status_reason ?? `${server.name} cannot connect.`}</CalloutDescription>
         <CalloutActions>
-          <Button size="sm" variant="outline" aria-describedby={describedBy} disabled={writesDisabled || testing === server.id} onClick={() => void test(server)}>Retry</Button>
+          <Button size="sm" variant="outline" aria-describedby={describedBy} disabled={writesDisabled || testing.has(server.id)} onClick={() => void test(server)}>Retry</Button>
           <Button size="sm" variant="ghost" aria-describedby={describedBy} disabled={writesDisabled} onClick={() => edit(server)}>Edit</Button>
         </CalloutActions>
       </Callout>

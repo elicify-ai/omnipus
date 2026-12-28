@@ -297,6 +297,10 @@ type AgentLoop struct {
 	// receive this instance so the allow_internal policy is honored uniformly;
 	// setConfigLocked replaces the list inside it when the configuration changes.
 	ssrfChecker *security.SSRFChecker
+	// browserAddresses is the address check that the browser's checks are cloned
+	// from: ssrfChecker itself, or one with the same list when that is nil. The
+	// browser is always protected, so the allowed addresses must always count for it.
+	browserAddresses *security.SSRFChecker
 
 	// browserMgrs holds one BrowserManager per BROWSING KEY — one browser, one
 	// Chrome, one profile directory, one workspace (ADR-075 FR-001). The map
@@ -1914,6 +1918,8 @@ func (al *AgentLoop) runTurn(ctx context.Context, ts *turnState) (turnResult, er
 		return rz.rc.ret0, rz.rc.ret1
 	}
 
+	// Runs right after turnCancel: a browser tab that was still opening is gone too.
+	defer al.closeTurnBrowserTabs(ts.turnID)
 	defer rz.rc.turnCancel()
 	// SFH-02: a turn that exits with a dequeued batch still uninjected (a rate
 	// limit, an error, a cancel) gives back those saved inputs' claims. Their

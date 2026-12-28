@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/chromedp/cdproto/input"
-	"github.com/chromedp/chromedp"
+	"github.com/chromedp/chromedp/kb"
 )
 
 // ADR-081 R3: returning success means the retired source's release completed,
@@ -16,9 +16,9 @@ import (
 // independent of the existing asynchronous cancellation callback's scheduling.
 func TestReleaseInputSourceContextCompletesOwnedRelease(t *testing.T) {
 	var released []string
-	lv := newNavigateTestLiveView(t, func(_ context.Context, _ time.Duration, actions ...chromedp.Action) error {
+	lv := newNavigateTestLiveView(t, func(_ context.Context, _ time.Duration, actions ...tabAction) error {
 		for _, action := range actions {
-			if key, ok := action.(*input.DispatchKeyEventParams); ok && key.Type == input.KeyUp {
+			if key, ok := commandParams[input.DispatchKeyEventParams](action); ok && key.Type == kb.KeyUp {
 				released = append(released, key.Code)
 			}
 		}
@@ -58,7 +58,7 @@ func TestReleaseInputSourceContextRequiresEndedSource(t *testing.T) {
 func TestReleaseInputSourceContextWaitsForBothCommandGates(t *testing.T) {
 	for _, gate := range []string{"tab", "input"} {
 		t.Run(gate, func(t *testing.T) {
-			lv := newNavigateTestLiveView(t, func(context.Context, time.Duration, ...chromedp.Action) error { return nil })
+			lv := newNavigateTestLiveView(t, func(context.Context, time.Duration, ...tabAction) error { return nil })
 			source, cancel := context.WithCancel(context.Background())
 			cancel()
 			if gate == "tab" {
@@ -84,7 +84,7 @@ func TestReleaseInputSourceContextWaitsForBothCommandGates(t *testing.T) {
 
 func TestReleaseInputSourceContextSurfacesCleanupFailure(t *testing.T) {
 	failure := errors.New("release transport failed")
-	lv := newNavigateTestLiveView(t, func(context.Context, time.Duration, ...chromedp.Action) error { return failure })
+	lv := newNavigateTestLiveView(t, func(context.Context, time.Duration, ...tabAction) error { return failure })
 	source, cancel := context.WithCancel(context.Background())
 	cancel()
 	held := LiveInput{SourceContext: source, Kind: "key_down", Key: "a", Code: "KeyA"}

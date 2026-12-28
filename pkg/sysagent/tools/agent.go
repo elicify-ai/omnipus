@@ -1027,7 +1027,10 @@ func (t *AgentUpdateTool) Execute(ctx context.Context, args map[string]any) (res
 // ---- system.agent.delete ----
 
 // AgentDeleteTool implements system.agent.delete per BRD §D.4.2.
-type AgentDeleteTool struct{ deps *Deps }
+type AgentDeleteTool struct {
+	deps *Deps
+	secretSelectionAudit
+}
 
 func NewAgentDeleteTool(d *Deps) *AgentDeleteTool { return &AgentDeleteTool{deps: d} }
 
@@ -1091,6 +1094,7 @@ func agentOwnsActivePlan(store *plan.Store, agentID string) (bool, error) {
 // agentDeleteToolExecute carries the shared state of Execute across its stages.
 type agentDeleteToolExecute struct {
 	t                       *AgentDeleteTool
+	callerID                string
 	args                    map[string]any
 	id                      string
 	revision                string
@@ -1108,7 +1112,7 @@ type agentDeleteToolExecute struct {
 
 func (t *AgentDeleteTool) Execute(ctx context.Context, args map[string]any) (res *tools.ToolResult) {
 	defer func() { res = finalizeChangeResult(t.Name(), res) }()
-	ad := &agentDeleteToolExecute{t: t, args: args}
+	ad := &agentDeleteToolExecute{t: t, args: args, callerID: tools.ToolAgentID(ctx)}
 
 	if r0, stop := ad.validateAndLoad(); stop {
 		return r0
@@ -1304,8 +1308,11 @@ func CheckAgentDeleteRevision(omnipusHome, agentID, revision string) error {
 //
 // omnipusHome is the resolved $OMNIPUS_HOME (see resolveOmnipusHome) and
 // revision the caller's expected record revision. The agent store is built here
-// so both callers pass identical inputs.
-func RunAgentDeleteCascade(omnipusHome, agentID, revision string, sessions AgentSessionStore, stopSession func(sessionID string) string) AgentDeleteCascadeResult {
+// so both callers pass identical inputs. more are the cleanup steps for data
+// that is not under omnipusHome's own files (WebsiteLoginCleanup).
+func RunAgentDeleteCascade(omnipusHome, agentID, revision string, sessions AgentSessionStore, stopSession func(sessionID string) string,
+	more ...AgentCleanup,
+) AgentDeleteCascadeResult {
 	res := AgentDeleteCascadeResult{Warnings: make([]string, 0, 3)}
 
 	// Final-gate H1: a stale revision refuses BEFORE any destructive step. The
@@ -1318,7 +1325,7 @@ func RunAgentDeleteCascade(omnipusHome, agentID, revision string, sessions Agent
 		return res
 	}
 
-	_ = runAgentDeleteCleanup(omnipusHome, agentID, sessions, stopSession, nil, &res) // nil verify: never an error
+	_ = runAgentDeleteCleanup(omnipusHome, agentID, sessions, stopSession, nil, more, &res) // nil verify: never an error
 
 	// FR-037: if any owned-data cleanup step failed, STOP — the record must
 	// remain VISIBLE so the same Delete can retry, and the result must say the
@@ -1337,16 +1344,17 @@ func RunAgentDeleteCascade(omnipusHome, agentID, revision string, sessions Agent
 }
 
 // runAgentDeleteCleanup runs the cleanup steps of the delete cascade, in
-// order, into res: the agent's own sessions (stopped first), its task
-// assignments, its workspace references, its end-of-chat summary files and its
-// installed programs with their document cache.
+// order, into res: the agent's own sessions (stopped first), the steps the
+// caller added, its task assignments, its workspace references, its
+// end-of-chat summary files and its installed programs with their document
+// cache.
 // A failed step is a warning in res.Warnings; it never touches the record.
 // RunAgentDeleteCascade and RunAgentDeleteCascadeGuarded share it, so the two
 // cannot drift on the order. verifySessions (guarded cascade only) checks the
 // listed sessions before the first one is stopped or deleted; its error stops
 // the cleanup at once, before any later step, and is returned.
 func runAgentDeleteCleanup(omnipusHome, agentID string, sessions AgentSessionStore, stopSession func(sessionID string) string,
-	verifySessions func([]*session.UnifiedMeta) error, res *AgentDeleteCascadeResult,
+	verifySessions func([]*session.UnifiedMeta) error, more []AgentCleanup, res *AgentDeleteCascadeResult,
 ) error {
 	// Step 1a: delete every session in the SHARED session store
 	// ($OMNIPUS_HOME/sessions/) that belongs SOLELY to this agent, together
@@ -1361,7 +1369,15 @@ func runAgentDeleteCleanup(omnipusHome, agentID string, sessions AgentSessionSto
 	}
 	res.Warnings = append(res.Warnings, w...)
 
-	// Step 1b: unassign (never delete) every GTD task currently assigned to
+	// Step 1b: the caller's own steps, while the tasks still name the agent. A
+	// failure keeps the record, too.
+	for _, cleanup := range more {
+		if err := cleanup(agentID); err != nil {
+			res.Warnings = append(res.Warnings, err.Error())
+		}
+	}
+
+	// Step 1c: unassign (never delete) every GTD task currently assigned to
 	// this agent, using the same task.Store.Update primitive (and per-task
 	// locking) the ordinary task-update tools use. See
 	// cascadeUnassignAgentTasks's doc comment for why CreatedByAgentID is
@@ -1433,7 +1449,7 @@ var errAgentDeleteCleanupFailed = errors.New("agent delete cleanup failed")
 // this agent's store lock meanwhile is reported still running, the cleanup
 // fails, the record stays, and the turn goes on once the hold ends.
 func RunAgentDeleteCascadeGuarded(omnipusHome, agentID, revision string, sessions AgentSessionStore, stopSession func(sessionID string) string,
-	check func() error, verifySessions func([]*session.UnifiedMeta) error,
+	check func() error, verifySessions func([]*session.UnifiedMeta) error, more ...AgentCleanup,
 ) AgentDeleteCascadeResult {
 	res := AgentDeleteCascadeResult{Warnings: make([]string, 0, 3)}
 	deletion, err := agentstore.New(omnipusHome).DeleteStateGuarded(agentID, revision, func() error {
@@ -1442,7 +1458,7 @@ func RunAgentDeleteCascadeGuarded(omnipusHome, agentID, revision string, session
 				return err
 			}
 		}
-		if err := runAgentDeleteCleanup(omnipusHome, agentID, sessions, stopSession, verifySessions, &res); err != nil {
+		if err := runAgentDeleteCleanup(omnipusHome, agentID, sessions, stopSession, verifySessions, more, &res); err != nil {
 			return err
 		}
 		if len(res.Warnings) > 0 {
@@ -1523,7 +1539,8 @@ func cascadeDeleteAgentCarryForwardFiles(omnipusHome, agentID string) []string {
 // revision), a stale revision becomes a REVISION_CONFLICT error, and a clean
 // run returns stop=false so Execute proceeds to reload/respond.
 func (ad *agentDeleteToolExecute) deleteAndCascade() (*tools.ToolResult, bool) {
-	res := RunAgentDeleteCascade(ad.omnipusHome, ad.id, ad.revision, ad.t.sessionStoreForDelete(), ad.t.deps.StopSessionForDelete)
+	res := RunAgentDeleteCascade(ad.omnipusHome, ad.id, ad.revision, ad.t.sessionStoreForDelete(), ad.t.deps.StopSessionForDelete,
+		WebsiteLoginCleanup(ad.t.deps.CredStore, ad.omnipusHome, ad.t.logger.Load(), "", ad.callerID))
 	ad.cascadeWarnings = res.Warnings
 	ad.sessionsDeleted = res.SessionsDeleted
 	ad.sessionsPreservedShared = res.SessionsPreservedShared

@@ -259,9 +259,9 @@ func (al *AgentLoop) setConfigLocked(cfg *config.Config) {
 				map[string]any{"from": string(before), "to": string(after)})
 		}
 	}
-	if al.ssrfChecker != nil {
+	if al.browserAddresses != nil { // it is ssrfChecker, when there is one
 		list := allowedInternalAddresses(cfg)
-		if before, changed := al.ssrfChecker.SetAllowInternal(list); changed {
+		if before, changed := al.browserAddresses.SetAllowInternal(list); changed {
 			logAllowListChange(before, list)
 		}
 	}

@@ -44,6 +44,9 @@ type TaskExtras struct {
 	LastActivityAt *time.Time
 	// Rollup lists the live child runs, nil when there are none.
 	Rollup *RollupItems
+	// CurrentLogins names the website logins the task's agent may use now. An
+	// approved login that is not in it is shown as no longer valid.
+	CurrentLogins map[string]bool
 }
 
 // Task converts t to the generated wire type. g is the task's paired goal
@@ -85,6 +88,7 @@ func Task(t task.Task, g *goal.Goal, x TaskExtras) gen.Task {
 		}
 	}
 	wireListFields(&out, t)
+	setApprovedLogins(&out, t, x.CurrentLogins)
 	if t.ParentTaskID != "" {
 		out.ParentTaskId = ptr(t.ParentTaskID)
 	}
@@ -152,6 +156,35 @@ func setJudgedLists(out *gen.Task, t task.Task, g *goal.Goal) {
 	if g != nil && len(g.DoD) > 0 {
 		out.Dod = Dod(g.DoD)
 	}
+}
+
+// approvedLoginItem is the gen.Task.ApprovedLogins element.
+// not-wire-format: an alias for the generated inline type, not a parallel one.
+type approvedLoginItem = struct {
+	ApprovedAt time.Time `json:"approved_at"`
+	Label      string    `json:"label"`
+	Reference  string    `json:"reference"`
+	Site       string    `json:"site"`
+	Valid      bool      `json:"valid"`
+}
+
+// setApprovedLogins sets the website logins a person approved for the task,
+// each with whether it still holds.
+func setApprovedLogins(out *gen.Task, t task.Task, current map[string]bool) {
+	if len(t.ApprovedLogins) == 0 {
+		return
+	}
+	logins := make([]approvedLoginItem, 0, len(t.ApprovedLogins))
+	for _, login := range t.ApprovedLogins {
+		logins = append(logins, approvedLoginItem{
+			Reference:  login.Reference,
+			Site:       login.Site,
+			Label:      login.Label,
+			ApprovedAt: login.ApprovedAt.UTC(),
+			Valid:      current[login.Reference],
+		})
+	}
+	out.ApprovedLogins = &logins
 }
 
 // setScheduleAndOrigin sets the trigger, due date, chat origin, session,

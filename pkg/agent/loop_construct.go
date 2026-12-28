@@ -341,6 +341,10 @@ func (nal *newAgentLoop) initializeSecurity() {
 				"egress_allow_cidrs_count": len(nal.cfg.Sandbox.EgressAllowCIDRs),
 			})
 	}
+	nal.al.browserAddresses = nal.al.ssrfChecker
+	if nal.al.browserAddresses == nil {
+		nal.al.browserAddresses = security.NewSSRFChecker(allowedInternalAddresses(nal.cfg))
+	}
 
 	// SEC-28: Start the loopback SSRF proxy for exec child processes when
 	// enabled. On bind failure we log and fall back to degraded mode (child

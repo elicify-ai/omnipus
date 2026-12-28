@@ -27,7 +27,6 @@ import (
 
 	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/page"
-	"github.com/chromedp/chromedp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -138,7 +137,7 @@ func TestOnTabsChanged_BurstOfTabChangesStillReachesTheLastTab(t *testing.T) {
 		lastRequestedH:     686,
 		lastRequestedScale: 2,
 	}
-	lv.runCDP = func(ctx context.Context, _ time.Duration, actions ...chromedp.Action) error {
+	lv.runCDP = func(ctx context.Context, _ time.Duration, actions ...tabAction) error {
 		switch a := actions[0].(type) {
 		case windowBoundsAction:
 			mu.Lock()
@@ -223,9 +222,9 @@ func newAttachedLiveManager(t *testing.T) (*BrowserManager, *LiveView, *CaptureS
 	}
 	lv := m.live.view(testSessionID)
 	order := &orderLog{}
-	m.tabFocusFn = func(_ context.Context, actions ...chromedp.Action) error {
+	m.tabFocusFn = func(_ context.Context, actions ...tabAction) error {
 		for _, action := range actions {
-			if _, ok := action.(*page.BringToFrontParams); ok {
+			if isPlainCommand(action, page.BringToFront.Method) {
 				order.add("focus")
 			}
 		}
@@ -234,16 +233,16 @@ func newAttachedLiveManager(t *testing.T) (*BrowserManager, *LiveView, *CaptureS
 	executor := liveInputExecutor(func(_ context.Context, method string, _, result any) error {
 		switch method {
 		case "Page.getFrameTree":
-			fixtureValue[*page.GetFrameTreeReturns](result).FrameTree = &page.FrameTree{Frame: &cdp.Frame{ID: "main", LoaderID: "loaded"}}
+			fixtureValue[*page.GetFrameTreeResult](result).FrameTree = &page.FrameTree{Frame: &cdp.Frame{ID: "main", LoaderID: "loaded"}}
 		case "Page.createIsolatedWorld":
-			fixtureValue[*page.CreateIsolatedWorldReturns](result).ExecutionContextID = 71
+			fixtureValue[*page.CreateIsolatedWorldResult](result).ExecutionContextID = 71
 		case "Runtime.evaluate":
 		default:
 			return fmt.Errorf("unexpected tab fixture protocol command %s", method)
 		}
 		return nil
 	})
-	lv.runCDP = func(ctx context.Context, _ time.Duration, actions ...chromedp.Action) error {
+	lv.runCDP = func(ctx context.Context, _ time.Duration, actions ...tabAction) error {
 		for _, action := range actions {
 			switch a := action.(type) {
 			case viewportFrameGeometryAction:
@@ -251,8 +250,8 @@ func newAttachedLiveManager(t *testing.T) (*BrowserManager, *LiveView, *CaptureS
 				order.add("measure")
 			case layoutMetricsAction:
 				*a.w, *a.h = 800, 600
-			case documentPaintAction, chromedp.ActionFunc:
-				if runErr := action.Do(cdp.WithExecutor(ctx, executor)); runErr != nil {
+			case documentPaintAction, tabActionFunc:
+				if runErr := action.Do(ctx, executor); runErr != nil {
 					return runErr
 				}
 			}

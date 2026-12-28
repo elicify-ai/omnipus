@@ -2026,6 +2026,8 @@ components:
       $ref: ./components/schemas/TaskCreateRequest.yaml
     TaskUpdateRequest:
       $ref: ./components/schemas/TaskUpdateRequest.yaml
+    TaskApprovedLogin:
+      $ref: ./components/schemas/TaskApprovedLogin.yaml
     Todo:
       $ref: ./components/schemas/Todo.yaml
     TaskTrigger:
@@ -9947,6 +9949,11 @@ paths:
       description: >
         Creates a new task. Lands in `inbox` regardless of input (Detail #8 landing
         rule). Workspace-scoped (workspace_id required in the body).
+        Website logins (`approved_login_references`) that were replaced or
+        deleted, or that do not belong to the task's agent and workspace, are
+        refused with 400 "The login you chose was replaced or deleted, or does
+        not belong to this agent and workspace. Nothing was saved. Choose
+        again."
       tags:
       - Tasks
       security:
@@ -9968,6 +9975,17 @@ paths:
           $ref: '#/components/responses/400BadRequest'
         '401':
           $ref: '#/components/responses/401Unauthorized'
+        '403':
+          description: >
+            The body carries `approved_login_references` and the caller is not
+            a signed-in person (CLI token, or development-bypass mode). The
+            ErrorResponse `code` is "person_session_required". Nothing was
+            changed. A body without that field is never refused for this
+            reason (spec browser-agent-parity FR-051).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   /tasks/occurrences:
     get:
       operationId: listTaskOccurrences
@@ -10088,6 +10106,11 @@ paths:
         Partially updates task fields (PATCH semantics — only provided fields
         change). Dragging a card to `in_progress` / Run is a status PATCH; there
         is no separate /start endpoint.
+        Website logins (`approved_login_references`) that were replaced or
+        deleted, or that do not belong to the task's agent and workspace, are
+        refused with 400 "The login you chose was replaced or deleted, or does
+        not belong to this agent and workspace. Nothing was saved. Choose
+        again."
       tags:
       - Tasks
       security:
@@ -10116,6 +10139,17 @@ paths:
           $ref: '#/components/responses/400BadRequest'
         '401':
           $ref: '#/components/responses/401Unauthorized'
+        '403':
+          description: >
+            The body carries `approved_login_references` and the caller is not
+            a signed-in person (CLI token, or development-bypass mode). The
+            ErrorResponse `code` is "person_session_required". Nothing was
+            changed. A body without that field is never refused for this
+            reason (spec browser-agent-parity FR-051).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '404':
           $ref: '#/components/responses/404NotFound'
         '409':
@@ -15961,6 +15995,10 @@ paths:
         field, null, value outside limits, NUL) are 400 with a value-free
         message; a body over 65,536 bytes is 413; a request not pending is
         409 with its current state.
+        A card of kind website_step (spec browser-agent-parity FR-052) stores
+        nothing and starts no turn. It is answered after the attempt to put
+        the value into the page: 200 `submitted` when it is there, 409
+        `refused` when it is not.
       tags:
       - Secrets
       security:
@@ -15980,7 +16018,7 @@ paths:
               $ref: '#/components/schemas/SecretSubmitRequest'
       responses:
         '200':
-          description: Stored (or cancelled). Returns the resulting state.
+          description: Stored, put into the page (website_step), or cancelled. Returns the resulting state.
           content:
             application/json:
               schema:
@@ -16043,7 +16081,10 @@ paths:
       summary: List stored secret names
       description: >
         Spec K6 (FR-073, FR-086, FR-241). Landing 1 of the Omnipus system agent spec (omnipus-system-agent-spec.md); handler arrives with WU-6.
-        Names and metadata only, never a value.
+        Names and metadata only, never a value. Website logins (kind
+        `website_login`) carry their owner and user name; the task screens
+        offer those of the task's agent and workspace whose state is
+        `selected` (spec browser-agent-parity FR-051).
       tags:
       - Secrets
       security:

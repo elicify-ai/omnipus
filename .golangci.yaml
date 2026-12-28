@@ -255,6 +255,12 @@ linters:
           - staticcheck
         path: ^pkg/(providers/azure/provider|tools/web)\.go$
         text: 'ST1005'
+      # ST1005 — the browser tools' error texts are complete sentences for the
+      # agent, with their wording and full stop fixed by the spec.
+      - linters:
+          - staticcheck
+        path: ^pkg/tools/browser/[^/]+\.go$
+        text: 'ST1005: error strings should not end with punctuation or newlines'
       # ST1005 — BuiltinRemovalMessage is the founder-fixed, user-facing refusal
       # sentence ("Built-in agents can't be removed from this workspace"), pinned
       # verbatim by builtin_roster_test.go and shown to end users by the REST and

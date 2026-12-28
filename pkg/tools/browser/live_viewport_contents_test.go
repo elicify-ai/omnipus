@@ -7,8 +7,6 @@ import (
 	"time"
 
 	"github.com/chromedp/cdproto/browser"
-	"github.com/chromedp/cdproto/cdp"
-	"github.com/chromedp/chromedp"
 	"github.com/stretchr/testify/require"
 )
 
@@ -20,9 +18,9 @@ func TestNewTargetViewportUsesContentsSizeWhenOuterBoundsDoNotConverge(t *testin
 		executor := liveInputExecutor(func(ctx context.Context, method string, params, result any) error {
 			switch method {
 			case "Browser.getWindowForTarget":
-				fixtureValue[*browser.GetWindowForTargetReturns](result).WindowID = 42
+				fixtureValue[*browser.GetWindowForTargetResult](result).WindowID = 42
 			case "Browser.setContentsSize":
-				got, ok := params.(*browser.SetContentsSizeParams)
+				got, ok := params.(browser.SetContentsSizeParams)
 				require.True(t, ok, "contents-size parameters have unexpected type %T", params)
 				require.Equal(t, browser.WindowID(42), got.WindowID)
 				require.Equal(t, int64(1426), got.Width)
@@ -36,7 +34,7 @@ func TestNewTargetViewportUsesContentsSizeWhenOuterBoundsDoNotConverge(t *testin
 			return nil
 		})
 		previous := f.lv.runCDP
-		f.lv.runCDP = func(ctx context.Context, timeout time.Duration, actions ...chromedp.Action) error {
+		f.lv.runCDP = func(ctx context.Context, timeout time.Duration, actions ...tabAction) error {
 			for _, action := range actions {
 				switch a := action.(type) {
 				case viewportContentGeometryAction:
@@ -52,7 +50,7 @@ func TestNewTargetViewportUsesContentsSizeWhenOuterBoundsDoNotConverge(t *testin
 				if isScaleAction(action) {
 					continue
 				}
-				if err := action.Do(cdp.WithExecutor(ctx, executor)); err != nil {
+				if err := action.Do(ctx, executor); err != nil {
 					return err
 				}
 			}
@@ -79,7 +77,7 @@ func TestViewportRequestUsesFreshInnerDimensionsForScrollbar(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newViewportFrameFixture(t)
-			f.lv.runCDP = func(ctx context.Context, timeout time.Duration, actions ...chromedp.Action) error {
+			f.lv.runCDP = func(ctx context.Context, timeout time.Duration, actions ...tabAction) error {
 				for _, action := range actions {
 					a, ok := action.(viewportContentGeometryAction)
 					require.True(t, ok, "postcondition must freshly measure inner and CSS geometry")

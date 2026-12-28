@@ -57,6 +57,25 @@ Shutdown has several wait budgets, not one 30-second limit. The gateway waits up
 
 When a wait runs out, cleanup continues and the log shows a warning such as `Close: steered-turn drain budget exceeded; proceeding with teardown`. Some work or its final writes may be left unfinished.
 
+## An agent cannot sign in to a website
+
+| The agent says | What to do |
+|---|---|
+| The open page is one address, the login is for another | The page is not the website the login was saved for. If it is a website you trust, let the agent ask for a login for that address; otherwise do not go on there |
+| No login is saved, and it cannot ask for one | Store it in a web-app chat with this agent, if it may request a login. Or ask an agent that may, or sign in yourself in the browser |
+| No login is saved, and nobody can be asked in this run | Store the login first in a web-app chat with that agent, then [approve it for the task](calendar.md#how-to-let-a-scheduled-task-sign-in-to-a-website) |
+| The login is not approved for this task | Tick the login under **Website logins** in the task's Calendar entry |
+| It could not be checked whether the login is approved | Omnipus could not read the task or its chat at that moment. This says nothing about your approval. Let the agent try again; if that doesn't help, check the gateway log |
+| The page, or a part of it, comes from its own network rule, not from the real website | The agent imitated an answer of the website, for example for a test. Let it remove the rule and open the page again |
+| Another tab connected to this page shows, or showed, a page from its own network rule | Let the agent close that tab, or remove the rule and open the real page there. Then it opens this page again |
+| The website asks for a second step, and nobody can be asked | A scheduled run or a message from a chat channel can't show the card for a code or an approval. Sign in once with the agent in a chat of the web app, and let it [keep the signed-in state](browser.md#keep-a-signed-in-website-for-later) |
+| Nobody answered the card in time, or the card was closed | Nothing was entered. Ask the agent for a new card |
+| The page changed the code that was entered | The field cut or changed it, for example because it is too short. The agent looks at the page before it asks again |
+| The page has changed since the card was shown | The code was not typed. The agent looks at the page and asks again if the website still needs a code |
+| The login can only be used by the task's own agent | A helper tried to sign in during a scheduled run. The task's own agent has to do it |
+| The card says that its workspace no longer exists | The workspace was deleted while the card was open. Cancel the card and ask again in a chat of a workspace that exists |
+| The store for saved logins is unavailable | Check the reason in the gateway log before trying again; see the next section on credential errors |
+
 ## A connection shows a credential error (degraded)
 
 A connector, provider, mailbox, MCP server, or assistant-connector whose stored secret is missing, was deleted, or can no longer be read is shown as degraded — the row's or card's error names the exact credential reference to fix, for example `secret reference MY_BOT_TOKEN is missing from the credential store`. Missing credential references are handled as integration-specific errors. An individual authentication failure is handled the same way when another stored entry decrypts. Every integration using that reference can be affected. Other credential failures—including malformed entry encodings—can stop startup or reject reloads and settings refreshes even if another entry decrypts. More than one integration can depend on the same credential reference. A whole-vault failure is different, as described below. The reason shows where the integration lives: a chat-channel or mailbox row on the **Connectors** screen shows it under its status badge, a provider's row under **Settings → Providers** shows it as the row's error line, and an MCP server's card under **Skills & Tools → MCP Servers** shows it under the status badge. **Doctor** (Settings → Protection, Security health) flags degraded chat channels only; for providers, mailboxes and MCP servers, read the reason on their own row or card.
@@ -261,6 +280,20 @@ Before the reply starts, the waiting notice shows an end time for **this attempt
 ## The model ended its answer without sending anything
 
 On a connection that uses the OpenAI-compatible streaming format, the provider can close a streamed answer without sending any text, any tool call or any signal that the answer is finished. Omnipus does not treat that as a valid empty reply. It follows the same rule as a call that never answered: when the agent has a fallback model, the fallback is tried; otherwise the call is tried again, 3 attempts in total, with a retry line in between that names the model, for example "model-a sent an empty reply. Retrying automatically in 0:02 (attempt 2 of 3)." If every attempt ends empty, the turn ends with the error `provider_empty_reply`: "The model provider ended its answer without sending anything." Retry. If it keeps happening, set the detail level to **Verbose** or **Debug** (**Profile → Chat display → Detail level**) before retrying again, then inspect any **Technical details** shown with the new failure. Raising the level after a failure or reopening the chat does not recover details that were not kept.
+
+## The agent can't go on in the browser
+
+Look for these phrases in the browser tool's result. Messages about website logins are under [an agent cannot sign in to a website](#an-agent-cannot-sign-in-to-a-website).
+
+| The result contains | What it means | What you can do |
+|---|---|---|
+| "… does not exist (name not found)" | No website has this address, often a typing error | Check the address |
+| "the name lookup for … failed" | The address could not be checked; it may still exist | Check the internet connection of the computer Omnipus runs on, then try again |
+| "… is refused by the address protection" | Omnipus does not open this address, for example one in your private network | An operator can allow it; see [security](security.md) |
+| "this page asks to prove that a person is there" | A captcha. The agent doesn't solve it | Take over if live control is available; otherwise ask for the page's address. Solve the check, then send a message |
+| "… elements match …, nothing was done" | Several things fit, for example three **Delete** buttons | Ask the agent to check the list and identify the right one |
+| "a person is driving the browser" | You, or someone else in this workspace, took over the browser | Send the agent a message to hand it back |
+| "video needs the live view" | A recording with video needs the live view, which is off or not available, for example on Windows | Start a new recording without video for steps and pictures |
 
 ## The provider rejects your model requests
 
@@ -494,8 +527,6 @@ The shell guard reads the command's text and refuses anything that looks like a 
 
 The likely cause is a custom seccomp profile: a list of the system calls a container may make. Docker's own profile has allowed `openat2` since version 20.10.0, but a custom profile, or one copied from an older version, can miss it.
 
-In Docker, Omnipus normally starts in Permissive, where this message does not appear. It can appear once the sandbox is set to Enforce, or after you saved an allowed folder without choosing a mode.
-
 **Fix:**
 
 1. Look for a custom profile: `--security-opt seccomp=...` in your `docker run` command, `security_opt` in your Compose file, or `seccomp-profile` in the Docker daemon's settings.
@@ -505,7 +536,7 @@ In Docker, Omnipus normally starts in Permissive, where this message does not ap
 
 If something other than Docker limits the system calls, allow `openat2` there.
 
-If you cannot change the profile, you can set **Sandbox mode** to **Permissive** in **Settings → Sandbox & network** and restart the gateway. If the mode comes from `OMNIPUS_SANDBOX_MODE` or `--sandbox`, change it there instead. Commands then run, but the operating system no longer limits which files they can read or change, and more shell commands ask for your approval first. Use this only as a last resort.
+If you cannot change the profile, you can set **Sandbox mode** to **Permissive** in **Settings → Sandbox & network** and restart the gateway. If the mode comes from `OMNIPUS_SANDBOX_MODE` or `--sandbox`, change it there instead. Commands then run. Permissive does not enforce Omnipus's kernel file or TCP limits. Omnipus's application checks and the container's own restrictions still apply. More shell commands ask for your approval first. Use this only as a last resort. [What you lose with Permissive](docker.md#commands-are-not-started-in-the-container) is in the Docker guide.
 
 **Two similar messages** say that a folder was being moved, or that a folder could not be checked. The command did not run in either case. Run it again. If the second one keeps coming back, check that the account running Omnipus can open the working folder, the connected projects and every folder above them.
 

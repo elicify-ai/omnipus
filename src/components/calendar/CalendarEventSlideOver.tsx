@@ -63,10 +63,14 @@ import {
   tasksQueryKeys,
   getErrorMessage,
 } from '@/lib/api'
-import type { Task, TaskTrigger, TaskCreateRequest, TaskUpdateRequest, TaskRun, Todo, AcceptanceCriterion } from '@/lib/api'
+import type { Task, TaskTrigger, TaskCreateRequest, TaskRun, Todo, AcceptanceCriterion } from '@/lib/api'
 import { useUiStore } from '@/store/ui'
 import { useAuthStore } from '@/store/auth'
 import { useWorkspaceTeamIds } from '@/hooks/useWorkspaceTeamIds'
+import { TaskWebsiteLogins } from '@/components/workspaces/TaskWebsiteLogins'
+import {
+  TASK_SAVE_KEY, showSavedTask, touchesWebsiteLogins, useTaskLoginsBeingSaved, useTaskWebsiteLogins, type TaskSave,
+} from '@/components/workspaces/useTaskWebsiteLogins'
 import { AcceptanceCriteriaEditor } from '@/components/workspaces/AcceptanceCriteriaEditor'
 import { DefinitionOfDoneEditor } from '@/components/workspaces/DefinitionOfDoneEditor'
 import {
@@ -198,6 +202,14 @@ export function CalendarEventSlideOver({
   // persisted per-edit like the EDIT slide-over does). Folded into the create
   // request on Save. Unused in EDIT mode, where TaskChecklistField is task-bound.
   const [draftTodos, setDraftTodos] = useState<Todo[]>([])
+  // browser-agent-parity FR-051: the logins this task may use unattended.
+  const websiteLogins = useTaskWebsiteLogins({
+    agentId,
+    savedAgentId: task?.agent_id ?? '',
+    workspaceId,
+    approved: task?.approved_logins,
+    enabled: open,
+  })
 
   const scheduleTouched = anchorFieldTouched || recurrenceFieldTouched
 
@@ -210,6 +222,7 @@ export function CalendarEventSlideOver({
     setDodError('')
     setAnchorFieldTouched(false)
     setRecurrenceFieldTouched(false)
+    websiteLogins.reset()
 
     if (task) {
       setTitle(task.title)
@@ -338,24 +351,36 @@ export function CalendarEventSlideOver({
       addToast({ message: 'Event created', variant: 'success' })
       onOpenChange(false)
     },
-    onError: (err) => {
+    onError: (err, body) => {
       setSaveError(getErrorMessage(err, 'Failed to create event'))
+      if (body.approved_login_references) void websiteLogins.reload()
     },
   })
 
   const updateMutation = useMutation({
-    mutationFn: (data: TaskUpdateRequest) => updateTask(task!.id, data),
-    onSuccess: () => {
+    mutationKey: TASK_SAVE_KEY,
+    mutationFn: ({ id, data }: TaskSave) => updateTask(id, data),
+    onSuccess: (saved, { data }) => {
+      if (touchesWebsiteLogins(data)) showSavedTask(queryClient, saved)
       invalidateCalendarQueries()
       addToast({ message: 'Event updated', variant: 'success' })
       onOpenChange(false)
     },
-    onError: (err) => {
+    onError: (err, { data }) => {
       setSaveError(getErrorMessage(err, 'Failed to update event'))
+      if (data.approved_login_references) void websiteLogins.reload()
     },
   })
 
   const isPending = createMutation.isPending || updateMutation.isPending
+  // A save of the same task that the task panel started.
+  const loginsBeingSaved = useTaskLoginsBeingSaved(task?.id)
+
+  function handleAgentChange(next: string) {
+    if (next === agentId) return
+    websiteLogins.agentChanged()
+    setAgentId(next)
+  }
 
   function handleAnchorChange(d: Date | null) {
     setAnchorDate(d)
@@ -421,6 +446,10 @@ export function CalendarEventSlideOver({
       setSaveError('Pick a date and time for this event.')
       return
     }
+    if (websiteLogins.mustChooseAgain) {
+      setSaveError('A website login you ticked was replaced or deleted. Tick the new one, or remove it from the list.')
+      return
+    }
     setSaveError(null)
 
     // F-SFH6: buildTriggerForSave reaches the rrule lib's optionsToString —
@@ -434,8 +463,13 @@ export function CalendarEventSlideOver({
       return
     }
 
+    // Sent only when the ticks changed: without the field the approvals stay.
+    const approvedLogins = websiteLogins.changedReferences
+      ? { approved_login_references: websiteLogins.changedReferences }
+      : {}
+
     if (task) {
-      updateMutation.mutate({
+      updateMutation.mutate({ id: task.id, data: {
         title: trimmed,
         agent_id: agentId,
         prompt: trimmedPrompt,
@@ -443,7 +477,8 @@ export function CalendarEventSlideOver({
         dod,
         trigger,
         run_isolated: runIsolated,
-      })
+        ...approvedLogins,
+      } })
     } else {
       createMutation.mutate({
         title: trimmed,
@@ -457,6 +492,7 @@ export function CalendarEventSlideOver({
         dod,
         trigger,
         run_isolated: runIsolated,
+        ...approvedLogins,
         // Fold the buffered create-mode checklist into the new task; omit when
         // empty to keep the request minimal.
         ...(draftTodos.length > 0 ? { todos: draftTodos } : {}),
@@ -499,7 +535,7 @@ export function CalendarEventSlideOver({
             </Label>
             <SmartSelect
               value={agentId}
-              onValueChange={setAgentId}
+              onValueChange={handleAgentChange}
               placeholder={teamLoading ? 'Loading team…' : 'Select an agent'}
               disabled={teamLoading}
               triggerClassName="h-9 text-sm"
@@ -544,6 +580,13 @@ export function CalendarEventSlideOver({
               error={agentSelected ? null : 'Select an agent to run this task.'}
             />
           </div>
+
+          <TaskWebsiteLogins
+            logins={websiteLogins}
+            onToggle={(reference, tick) => { websiteLogins.toggle(reference, tick) }}
+            disabled={isPending}
+            locked={loginsBeingSaved}
+          />
 
           {/* Instruction (prompt) — required: the agent's only execution
               instruction each time this task fires (Task.Prompt,
@@ -631,7 +674,6 @@ export function CalendarEventSlideOver({
                 Changing the schedule restarts the occurrence count, starting from now.
               </p>
             )}
-            <FormError id="ces-repeat-error" error={saveError} />
           </div>
 
           {/* session-core FR-017: the only run-mode control. Unchecked, the run
@@ -728,6 +770,8 @@ export function CalendarEventSlideOver({
           )}
         </div>
 
+        {/* Directly above the buttons, so that it can't be scrolled out of view. */}
+        <FormError id="ces-save-error" error={saveError} className="mt-0 flex-shrink-0 px-[var(--space-4)] pt-[var(--space-2-5)]" />
         <SheetFooter className="flex-row gap-[var(--space-2)] px-[var(--space-4)] py-[var(--space-3)] flex-shrink-0">
           <Button
             type="button"

@@ -150,6 +150,13 @@ jobs:
         shell: bash
         run: go test -tags goolm,stdjson,s1seams -count=1 -short -timeout 65m ./...
 
+      - name: Name the real-Chrome tests this machine skips
+        # Without -v the step above does not show a skip. The same tests have to
+        # pass in pr.yml's job "Real-Chrome tests outside pkg/tools/browser".
+        if: ${{ !cancelled() && matrix.arch == 'arm64' }}
+        shell: bash
+        run: python3 scripts/chrome-tests-outside-browser.py may-skip
+
       - name: Smoke boot + /health
         # Run the compiled binary once with --allow-empty on the local runner
         # to catch any platform-specific boot path (ARM64 assembly, etc.) that

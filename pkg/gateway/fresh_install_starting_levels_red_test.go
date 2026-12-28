@@ -9,7 +9,7 @@ package gateway
 // with no stored level for <item>", when "Omnipus first starts", then "<item> shows <level> on Skills
 // & Tools and is presented at that level in Mia's next request", and "a second start writes nothing".
 // Dataset D7 ("Starting levels of a fresh install") lists the items and the levels; C-1 says what each
-// level means in a request and C-6 names the 36 tools of the full list.
+// level means in a request and C-6 names the tools of the full list.
 //
 // What runs. Four real starts of one empty data folder (nsBootWith: logging and data model, config,
 // roster, skill permissions, agent loop) with a recording model transport, the only fake:
@@ -98,7 +98,7 @@ import (
 const (
 	slvAgent      = "mia"
 	slvPrompt     = "SLV-HELLO"
-	slvFullTool   = "read_file"        // D7 row 1: one of the 36 tools of the full list
+	slvFullTool   = "read_file"        // D7 row 1: one of the tools of the full list
 	slvPreviewed  = "serve_web"        // D7 row 2
 	slvHiddenTool = "browser_evaluate" // D7 row 3, the example the spec names
 	slvInfraTool  = "ToolSearch"       // D7 row 6
@@ -211,22 +211,28 @@ func slvContinuesName(rest string) bool {
 // definitions, in order. script is what the model answers to its first requests.
 func slvAskMia(t *testing.T, st *nsStart, model *slvModel, script ...*providers.LLMResponse) []slvRequest {
 	t.Helper()
+	return slvAsk(t, st, model, slvAgent, script...)
+}
+
+// slvAsk is slvAskMia for any agent a person can chat with.
+func slvAsk(t *testing.T, st *nsStart, model *slvModel, agentID string, script ...*providers.LLMResponse) []slvRequest {
+	t.Helper()
 	loop := st.rc.agentLoop
 	model.mu.Lock()
 	first := len(model.reqs)
 	model.queue = script
 	model.mu.Unlock()
-	meta, err := loop.GetSessionStore().NewSession(session.SessionTypeChat, "webchat", slvAgent)
-	require.NoError(t, err, "instrument: a new chat of Mia")
+	meta, err := loop.GetSessionStore().NewSession(session.SessionTypeChat, "webchat", agentID)
+	require.NoError(t, err, "instrument: a new chat of %s", agentID)
 	require.NoError(t, loop.GetSessionLifecycleStore().Persist(&session.LifecycleRecord{
 		SessionID: meta.ID, Generation: 1, State: session.LifecycleRunning,
-		AgentID: slvAgent, OwnerScopeKind: session.OwnerScopeHuman,
+		AgentID: agentID, OwnerScopeKind: session.OwnerScopeHuman,
 		Origin: &session.Origin{Kind: session.OriginKindChat},
 	}), "instrument: the native record of the chat")
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
-	_, err = loop.ProcessDirectWithChannelAs(ctx, slvAgent, slvPrompt, "agent:"+slvAgent+":session:"+meta.ID, "webchat", meta.ID)
-	require.NoError(t, err, "the real turn of Mia failed\nstart log:\n%s", st.logs)
+	_, err = loop.ProcessDirectWithChannelAs(ctx, agentID, slvPrompt, "agent:"+agentID+":session:"+meta.ID, "webchat", meta.ID)
+	require.NoError(t, err, "the real turn of %s failed\nstart log:\n%s", agentID, st.logs)
 	model.mu.Lock()
 	defer model.mu.Unlock()
 	var out []slvRequest
@@ -366,7 +372,7 @@ func slvMismatches(levels map[string]gen.ModelVisibility, names []string, want g
 	return out
 }
 
-// slvOtherStaticTools is every registered builtin outside the 36 of the full list, serve_web and
+// slvOtherStaticTools is every registered builtin outside the full list, serve_web and
 // ToolSearch: D7 row 3's every other static tool.
 func slvOtherStaticTools() []string {
 	except := map[string]bool{slvPreviewed: true, slvInfraTool: true}
@@ -511,7 +517,7 @@ func TestVisibilityStartingLevels_FreshInstall(t *testing.T) {
 
 func slvRowFull(t *testing.T, first slvFirstStart, req slvRequest) {
 	assert.Empty(t, slvMismatches(first.screen.Visibility, d7Row18FullTools, gen.ModelVisibilityFull),
-		"D7 row 1: each of the 36 tools of the full list shows full on the screen")
+		"D7 row 1: each of the tools of the full list shows full on the screen")
 	def, ok := req.defNamed(slvFullTool)
 	require.True(t, ok)
 	assert.NotEmpty(t, def.Function.Description, "C-1: the complete definition of %s is sent, its description included", slvFullTool)

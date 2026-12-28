@@ -12,6 +12,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/elicify-ai/omnipus/pkg/security"
+	"github.com/stretchr/testify/require"
 )
 
 func TestLocator_ConflictNamesBothFields(t *testing.T) {
@@ -66,51 +69,48 @@ func TestLocator_ConflictNamesBothFields(t *testing.T) {
 // ROW. The matrix is the whole justification for the Locator struct, so it is
 // checked directly rather than inferred from a tool passing.
 func TestLocator_PerToolMatrix_Table(t *testing.T) {
-	type row struct {
-		tool     string
-		css      bool
-		text     bool
-		roleName bool
+	// The shared check accepts every locator kind (FR-015). The tool table
+	// gives browser_press_key L (including text), and browser_type L2: type's
+	// text is the payload, so it still needs a field named another way.
+	rows := []string{
+		"browser_click", "browser_get_text", "browser_wait", "browser_hover",
+		"browser_select_option", "browser_upload_file", "browser_type", "browser_press_key",
 	}
-	rows := []row{
-		{"browser_click", true, true, true},
-		{"browser_get_text", true, true, true},
-		{"browser_wait", true, true, true},
-		{"browser_hover", true, true, true},
-		{"browser_select_option", true, true, true},
-		{"browser_upload_file", true, true, true},
-		// `text` is the VALUE typed / the key dispatched on these two.
-		{"browser_type", true, false, true},
-		{"browser_press_key", true, false, true},
+	kinds := []Locator{
+		{Selector: "#a"},
+		{Text: "Submit"},
+		{Role: "button", Name: "Submit"},
 	}
-
-	for _, r := range rows {
-		t.Run(r.tool, func(t *testing.T) {
-			// CSS
-			_, err := validateLocator(r.tool, Locator{Selector: "#a"})
-			if (err == nil) != r.css {
-				t.Errorf("%s: css accepted=%v, want %v (err=%v)", r.tool, err == nil, r.css, err)
-			}
-			// Text alone
-			_, err = validateLocator(r.tool, Locator{Text: "Submit"})
-			if (err == nil) != r.text {
-				t.Errorf("%s: text accepted=%v, want %v (err=%v)", r.tool, err == nil, r.text, err)
-			}
-			if !r.text && err != nil {
-				var conflict *ErrLocatorConflict
-				if !errors.As(err, &conflict) {
-					t.Errorf("%s: a rejected text locator must be an *ErrLocatorConflict naming the field, got %T", r.tool, err)
-				} else if !strings.Contains(conflict.Error(), "text") {
-					t.Errorf("%s: the rejection must name `text`; got %q", r.tool, conflict.Error())
+	for _, tool := range rows {
+		t.Run(tool, func(t *testing.T) {
+			for _, kind := range kinds {
+				if _, err := validateLocator(tool, kind); err != nil {
+					t.Errorf("%s: the shared check must accept %v; got %v", tool, kind, err)
 				}
-			}
-			// Role+name
-			_, err = validateLocator(r.tool, Locator{Role: "button", Name: "Submit"})
-			if (err == nil) != r.roleName {
-				t.Errorf("%s: role+name accepted=%v, want %v (err=%v)", r.tool, err == nil, r.roleName, err)
 			}
 		})
 	}
+
+	t.Run("type text is a payload beside its selector", func(t *testing.T) {
+		loc, err := parseLocatorArgs("browser_type", map[string]any{"text": "hello", "selector": "#field"}, false)
+		require.NoError(t, err)
+		require.Equal(t, Locator{Selector: "#field"}, loc,
+			"the payload must not be treated as a second locator")
+	})
+	t.Run("press_key accepts text as its locator", func(t *testing.T) {
+		loc, err := parseLocatorArgs("browser_press_key", map[string]any{"text": "Submit", "key": "Enter"}, true)
+		require.NoError(t, err)
+		require.Equal(t, Locator{Text: "Submit"}, loc,
+			"the separate key payload must not consume the text locator")
+	})
+	t.Run("type without a field is refused by the tool before browser access", func(t *testing.T) {
+		// No resolver: a missing-field call must be rejected at the tool's
+		// entry, without ever resolving a browser or typing into a field.
+		res := (&TypeTool{}).Execute(context.Background(), map[string]any{"text": "hello"})
+		require.NotNil(t, res)
+		require.True(t, res.IsError, "M-73 must be a refusal; got: %s", res.ForLLM)
+		require.Equal(t, "browser_type: text is what gets typed. Name the field with selector, or role with name. Nothing was typed.", res.ForLLM)
+	})
 }
 
 func TestLocator_NoLocatorIsAnError(t *testing.T) {
@@ -129,11 +129,11 @@ func TestLocator_IndexValidatedBeforeAnyCDPCall(t *testing.T) {
 		t.Errorf("the error must name the field; got %q", err.Error())
 	}
 
-	// `index` on a CSS/text locator is rejected rather than silently
-	// ignored: an agent that passed it believes it disambiguated a
-	// multi-match, and a silent drop leaves that belief intact.
-	if _, err := validateLocator("browser_click", Locator{Selector: "button", Index: &zero}); err == nil {
-		t.Error("index on a CSS locator must be rejected, not silently ignored")
+	// FR-015 (spec line 270): "`index` MUST then pick one, for every kind of
+	// locator." A CSS locator with an index is legal — the old refusal is the
+	// opposite of the spec.
+	if _, err := validateLocator("browser_click", Locator{Selector: "button", Index: &zero}); err != nil {
+		t.Errorf("index 0 with a CSS selector is legal (FR-015); got %v", err)
 	}
 
 	if _, err := validateLocator("browser_click", Locator{Role: "button", Name: "Go", Index: &zero}); err != nil {
@@ -141,16 +141,21 @@ func TestLocator_IndexValidatedBeforeAnyCDPCall(t *testing.T) {
 	}
 }
 
-// resolveTarget must reject an invalid locator without touching CDP. A
-// cancelled context stands in for "there is no browser here": if resolveTarget
-// tried to talk to one, this would fail with a context error instead of the
-// validation error.
-func TestResolveTarget_ValidationHappensBeforeCDP(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
+// findElements must reject an invalid locator without touching CDP. A
+// cancelled turn stands in for "there is no browser here": if the search tried
+// to talk to one, this would fail with a context error instead of the
+// validation error. Moved from resolveTarget to the new search; the expected value is unchanged.
+func TestFindElements_ValidationHappensBeforeCDP(t *testing.T) {
+	mgr, err := NewBrowserManager(BrowserConfig{}, security.NewSSRFChecker(nil))
+	require.NoError(t, err)
 
-	_, cleanup, err := resolveTarget(ctx, "browser_click", Locator{Selector: "#a", Role: "button"}, time.Second)
-	cleanup()
+	turn, cancel := context.WithCancel(context.Background())
+	cancel()
+	c, stop := startTabCall(mgr, turn, context.Background(), time.Second)
+	defer stop()
+
+	_, done, err := findElements(c, "browser_click", Locator{Selector: "#a", Role: "button"}, lookToAct, time.Second)
+	done()
 	var conflict *ErrLocatorConflict
 	if !errors.As(err, &conflict) {
 		t.Fatalf("want a locator conflict before any CDP work, got %T: %v", err, err)
@@ -164,23 +169,14 @@ func TestDisplayRoleName_RendersRoleAndName(t *testing.T) {
 	}
 }
 
-func TestDescribeFirstCandidates_NamesAtMostThree(t *testing.T) {
-	cands := []axCandidate{
-		{name: "One", role: "button"},
-		{name: "Two", role: "button"},
-		{name: "Three", role: "button"},
-		{name: "Four", role: "button"},
-	}
-	got := describeFirstCandidates(cands, 3)
-	for _, want := range []string{"One", "Two", "Three"} {
-		if !strings.Contains(got, want) {
-			t.Errorf("the ambiguity error must name the first three candidates; %q missing from %q", want, got)
-		}
-	}
-	if strings.Contains(got, "Four") {
-		t.Errorf("only the first three candidates are named; got %q", got)
-	}
-}
+// TestDescribeFirstCandidates_NamesAtMostThree is gone: it pinned the OLD
+// "at most three named matches" answer of describeFirstCandidates, a function
+// the new search removed. The spec now says otherwise and is the oracle
+// (browser-agent-parity-spec.md line 270, FR-015: "a tool that acts on one
+// element MUST refuse when more than one visible element matches, do nothing,
+// and list the matches (M-29): number, role, name, nearby text, embedded page;
+// at most 10, then the count."). Its replacement, against a real page, is
+// TestMultiMatch_NamesAtMostTen in target_e2e_test.go.
 
 // readSourceForTest reads a source file relative to this package directory.
 // Used by the handful of assertions whose subject is a wiring fact that cannot
