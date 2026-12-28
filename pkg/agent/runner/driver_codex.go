@@ -83,6 +83,7 @@ const codexNoCommandRanMessage = "codex: no command ran: every command failed be
 type codexCommandTally struct {
 	completed    int
 	startFailure int
+	firstLine    string // first "bwrap:" output line, for the log only
 }
 
 // noCommandRan reports whether at least one command completed and every one
@@ -96,6 +97,8 @@ func (t codexCommandTally) noCommandRan() bool {
 // cleanly: the normal End, or a fatal error when no command could run.
 func codexCompletionEvent(runID string, tally codexCommandTally) RunEvent {
 	if tally.noCommandRan() {
+		line := []rune(tally.firstLine)
+		slog.Warn("runner/codex: Codex's own sandbox could not start", "run_id", runID, "output", fmt.Sprintf("%q", string(line[:min(len(line), 200)])))
 		return RunEvent{
 			Kind:      EventKindError,
 			RunID:     runID,
@@ -557,6 +560,9 @@ func (d *CodexDriver) recordCommand(item *codexStreamItem) {
 	d.commands.completed++
 	if startFailure {
 		d.commands.startFailure++
+		if d.commands.firstLine == "" {
+			d.commands.firstLine, _, _ = strings.Cut(item.AggregatedOutput, "\n")
+		}
 	}
 }
 
