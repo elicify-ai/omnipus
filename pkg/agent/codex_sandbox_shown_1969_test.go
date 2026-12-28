@@ -98,8 +98,8 @@ drain:
 	for {
 		select {
 		case ev := <-sub.C:
-			payload, err := json.Marshal(ev.Payload)
-			require.NoError(t, err)
+			payload, marshalErr := json.Marshal(ev.Payload)
+			require.NoError(t, marshalErr)
 			shown.everyEvent += string(payload) + "\n"
 			if p, ok := ev.Payload.(ErrorPayload); ok && ev.Kind == EventKindError && p.Stage == "external_cli" {
 				shown.liveFrames = append(shown.liveFrames, p.Message)
