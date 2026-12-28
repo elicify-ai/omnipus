@@ -10,7 +10,11 @@ package browser
 // frame the person's open live view is given (its width), after the next page.
 
 import (
+	"context"
 	"math"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -66,4 +70,58 @@ func TestParity_S012_9_LivePictureShowsTheFullPhoneWidth(t *testing.T) {
 	require.InDelta(t, times*phoneWidthCSS, w, 4,
 		"S-012.9: the live picture shows the full phone width (FR-012: 390, or a whole device-pixel multiple of it); got %d px",
 		frame.Width)
+}
+
+// TestParity_S012_9_PhoneViewWithTheLivePictureOpenReportsNoFailure — a person
+// watches while the agent opens a page in the phone view. The picture follows,
+// and the person is not told that it failed. The size change and the page change
+// follow each other at once, so the page that films is interrupted.
+func TestParity_S012_9_PhoneViewWithTheLivePictureOpenReportsNoFailure(t *testing.T) {
+	registry, mgr, _ := parityS026VideoRegistry(t)
+	srv := parityPages(t)
+	parityNavigate(t, registry, srv.MainURL("/a"))
+
+	told := make(chan string, 16)
+	_, err := mgr.Live().Attach(testSessionID, "person", func(message string) { told <- message }, nil, nil)
+	require.NoError(t, err, "the person's live view attaches")
+	cs, err := mgr.EnsureCaptureSessionForPanel(testSessionID, func() (*CaptureSession, error) {
+		return NewCaptureSession(mgr, "s012-9-phone", testSessionID, webrtc.Config{}, func(string, []byte) {}, t.Logf)
+	})
+	require.NoError(t, err)
+	t.Cleanup(cs.Stop)
+	ingest := &reproIngestServer{logf: t.Logf, likeGateway: true}
+	ingest.setSession(cs)
+	in := httptest.NewServer(http.HandlerFunc(ingest.handle))
+	t.Cleanup(in.Close)
+	_, err = cs.Start(context.Background(), "ws"+strings.TrimPrefix(in.URL, "http"))
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		var out reproOutcome
+		readEncoderPageState(cs, &out)
+		t.Logf("encoder page: %s\n%s", out.pageLastError, strings.Join(out.pageHistory, "\n"))
+	})
+	pictureShows := func(after uint64, phone bool) CaptureFrameState {
+		t.Helper()
+		var frame CaptureFrameState
+		require.Eventually(t, func() bool {
+			frame = cs.FrameState()
+			return frame.Ready && frame.Generation > after && (frame.Width == phoneWidthCSS) == phone
+		}, 45*time.Second, 20*time.Millisecond, "the live picture follows the page")
+		return frame
+	}
+	frame := pictureShows(0, false)
+
+	for range 3 {
+		opened := time.Now()
+		res := parityExec(t, registry, "browser_navigate", map[string]any{
+			"url": srv.MainURL("/scripted"), "view": map[string]any{"preset": "phone", "scheme": "dark"}})
+		require.False(t, res.IsError, "the page opens in the phone view; got: %s", res.ForLLM)
+		frame = pictureShows(frame.Generation, true)
+		t.Logf("phone picture %d ready %s after the call; told so far: %d", frame.Generation, time.Since(opened).Round(time.Millisecond), len(told))
+		res = parityExec(t, registry, "browser_navigate", map[string]any{
+			"url": srv.MainURL("/a"), "view": map[string]any{"off": true}})
+		require.False(t, res.IsError, "the phone view ends; got: %s", res.ForLLM)
+		frame = pictureShows(frame.Generation, false)
+	}
+	require.Empty(t, told, "the picture came each time, but the person was told of a failure")
 }
