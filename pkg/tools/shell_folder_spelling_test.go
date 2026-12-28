@@ -16,6 +16,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -923,15 +924,15 @@ func spellingLongPath(t *testing.T, sandboxOn bool) {
 			parts[i] = "a"
 		}
 		target := filepath.Join(w.outside, strings.Join(parts, string(filepath.Separator)), "x")
-		spellingLongPathBound(t, w, target)
+		spellingLongPathBound(t, w, target, filepath.Join(w.outside, parts[0]))
 	})
 	t.Run("existing-dot-parts", func(t *testing.T) {
 		target := w.outside + strings.Repeat(string(filepath.Separator)+"."+string(filepath.Separator)+".", 950) + string(filepath.Separator) + "x"
-		spellingLongPathBound(t, w, target)
+		spellingLongPathBound(t, w, target, "")
 	})
 }
 
-func spellingLongPathBound(t *testing.T, w spellingWorld, target string) {
+func spellingLongPathBound(t *testing.T, w spellingWorld, target, firstMissingDir string) {
 	t.Helper()
 	start := time.Now()
 	res := w.tool.ExecuteAsync(w.ctx, map[string]any{
@@ -942,7 +943,15 @@ func spellingLongPathBound(t *testing.T, w spellingWorld, target string) {
 	require.LessOrEqual(t, elapsed, 10*time.Second, "long path answer took %s, want within 10s hang guard", elapsed)
 	require.True(t, res.IsError, "long outside path must be refused: %s", res.ForLLM)
 	_, statErr := os.Lstat(filepath.Clean(target))
-	require.True(t, errors.Is(statErr, os.ErrNotExist), "long path target must not exist: %v", statErr)
+	if firstMissingDir == "" {
+		require.ErrorIs(t, statErr, os.ErrNotExist, "cleaned target must not exist")
+	} else {
+		// A length error says nothing about creation of a shorter prefix.
+		require.True(t, errors.Is(statErr, os.ErrNotExist) || errors.Is(statErr, syscall.ENAMETOOLONG),
+			"long path target must be absent or too long to check: %v", statErr)
+		_, prefixErr := os.Lstat(firstMissingDir)
+		require.ErrorIs(t, prefixErr, os.ErrNotExist, "first missing directory must not have been created")
+	}
 	spellingMarkRowRan()
 	ok := filepath.Join(w.mount, "allowed-control.txt")
 	spellingAllowed(t, w.exec(t, "touch "+spellingQuote(ok)), "allowed control touch")
