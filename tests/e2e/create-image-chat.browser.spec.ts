@@ -1948,50 +1948,35 @@ test('T-42: keyboard at 200 % reaches the picture, its actions, the row, the mod
   }
 })
 
-test('T-42: taps in the middle and near each edge hit the error action, the single picture, its two actions, the row link and a row thumbnail', async ({ browser }) => {
-  const { page, close, pageErrors } = await openFixture(browser, { width: 360, height: 800 }, { touch: true })
+function stagedPictures(page: Page): Promise<Array<{ filename: string; ref: string }>> {
+  return page.evaluate(() => (window as unknown as { __stagedPictures: () => Array<{ filename: string; ref: string }> }).__stagedPictures())
+}
+
+test('T-42: keyboard change after reopening attaches only the second saved thumbnail', async ({ browser }) => {
+  const { page, close, pageErrors } = await openFixture(browser, { width: 360, height: 800 }, { touch: true, historyPage: oldPictureHistoryPage() })
   try {
-    await seed(page, pictureSeed(), false)
-    await waitForTestId(page, 'create-image-picture')
-    await waitForTestId(page, 'create-image-row')
-    await waitForTestId(page, 'create-image-line')
-    const result = await page.evaluate(async () => {
-      const targets: Array<{ id: string; selector: string }> = [
-        { id: 'error-action', selector: '[data-testid="create-image-line"] a, [data-testid="create-image-line"] button' },
-        { id: 'single-picture', selector: '[data-created-image-focus="picture"][data-image-call-id="call-seed-red"]' },
-        { id: 'single-open-library', selector: '[data-testid="create-image-open-library"]' },
-        { id: 'single-change', selector: '[data-testid="create-image-change"]' },
-        { id: 'row-open-library', selector: '[data-testid="create-image-row-open-library"]' },
-        { id: 'row-thumbnail-a', selector: '[data-created-image-focus="picture"][data-image-call-id="call-row-a"]' },
-      ]
-      const failures: string[] = []
-      const boxes: Array<{ id: string; w: number; h: number }> = []
-      for (const target of targets) {
-        const first = document.querySelector(target.selector)
-        if (!first) { failures.push(`${target.id}: missing`); continue }
-        first.scrollIntoView({ block: 'center', inline: 'center' })
-        await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
-        const el = document.querySelector(target.selector)
-        if (!el) { failures.push(`${target.id}: missing after scrolling`); continue }
-        const rect = el.getBoundingClientRect()
-        boxes.push({ id: target.id, w: rect.width, h: rect.height })
-        for (const [fx, fy] of [[0.5, 0.5], [0.12, 0.5], [0.88, 0.5], [0.5, 0.12], [0.5, 0.88]] as const) {
-          const x = rect.left + rect.width * fx
-          const y = rect.top + rect.height * fy
-          const hit = document.elementFromPoint(x, y)
-          const own = !!hit && (hit === el || el.contains(hit) || hit.closest('a,button') === el)
-          if (!own) {
-            failures.push(`${target.id} at ${fx * 100}%/${fy * 100}%: hit ${hit?.tagName ?? 'nothing'} ${(hit?.textContent ?? '').trim().slice(0, 30)}`)
-          }
-        }
-      }
-      return { failures, boxes }
-    })
-    expect(result.boxes.length, 'SETUP: all six tap targets are present').toBe(6)
-    expect(result.failures, `every tap point hits its own target: ${result.failures.join('; ')}`).toEqual([])
-    for (const b of result.boxes) {
-      expect(Math.min(b.w, b.h), `${b.id} touch area ${b.w}×${b.h} must be at least 44×44 px`).toBeGreaterThanOrEqual(44)
-    }
+    await waitForLoadedPicture(page, HISTORY_PICTURE_A, 'create-image-thumbnail')
+    await waitForLoadedPicture(page, HISTORY_PICTURE_B, 'create-image-thumbnail')
+    const thumbs = page.getByTestId('create-image-row').getByTestId('create-image-thumbnail')
+    await expect(thumbs).toHaveCount(2)
+    await expect(thumbs.nth(0)).toHaveAttribute('data-image-call-id', HISTORY_PICTURE_A)
+    await expect(thumbs.nth(1)).toHaveAttribute('data-image-call-id', HISTORY_PICTURE_B)
+    expect(await page.evaluate(() => (window as unknown as { __historyRequests: () => number }).__historyRequests()), 'the cold chat loaded its REST history').toBeGreaterThanOrEqual(1)
+    expect(await stagedPictures(page), 'the reopened draft starts without pictures').toEqual([])
+
+    await tabUntil(page, 'the second saved thumbnail', info => info.testId === 'create-image-thumbnail' && info.callId === HISTORY_PICTURE_B)
+    await page.keyboard.press('Enter')
+    await waitForDialog(page, 'old-lake.png')
+    const action = await tabUntil(page, 'Change this picture in the viewer', info => info.testId === 'create-image-viewer-change', 40)
+    expect(action.text).toBe('Change this picture')
+    await page.keyboard.press('Enter')
+
+    await expect(page.getByRole('dialog', { name: 'old-lake.png', exact: true })).toHaveCount(0)
+    await expect(page.getByTestId('chat-input')).toBeFocused()
+    await expect(page.getByRole('button', { name: 'Remove old-lake.png', exact: true })).toHaveCount(1)
+    expect(await stagedPictures(page), 'only the second saved picture is attached').toEqual([
+      { filename: 'old-lake.png', ref: 'media://workspace/ws-1/m-history-old-b' },
+    ])
   } finally {
     try {
       expect(pageErrors, 'the page recorded no uncaught errors').toEqual([])
@@ -2000,3 +1985,78 @@ test('T-42: taps in the middle and near each edge hit the error action, the sing
     }
   }
 })
+
+const touchTargets = [
+  { name: 'the error action', selector: '[data-testid="create-image-line"] a, [data-testid="create-image-line"] button', outcome: { kind: 'settings' } },
+  { name: 'the single picture', selector: '[data-created-image-focus="picture"][data-image-call-id="call-seed-red"]', outcome: { kind: 'viewer', filename: 'red-boat.png' } },
+  { name: 'the single picture Library action', selector: '[data-testid="create-image-open-library"]', outcome: { kind: 'library', path: 'images/red-boat.png' } },
+  { name: 'the single picture change action', selector: '[data-testid="create-image-change"]', outcome: { kind: 'change' } },
+  { name: 'the row Library action', selector: '[data-testid="create-image-row-open-library"]', outcome: { kind: 'library', path: 'images' } },
+  { name: 'the first row thumbnail', selector: '[data-created-image-focus="picture"][data-image-call-id="call-row-a"]', outcome: { kind: 'viewer', filename: 'a.png' } },
+] as const
+
+const touchPoints = [
+  ['center', 0.5, 0.5],
+  ['left edge', 0.12, 0.5],
+  ['right edge', 0.88, 0.5],
+  ['top edge', 0.5, 0.12],
+  ['bottom edge', 0.5, 0.88],
+] as const
+
+for (const { name, selector, outcome } of touchTargets) {
+  test(`T-42: center and edge taps activate ${name}`, async ({ browser }) => {
+    const { page, close, pageErrors } = await openFixture(browser, { width: 360, height: 800 }, { touch: true })
+    try {
+      for (const [edge, fx, fy] of touchPoints) {
+        await test.step(edge, async () => {
+          if (outcome.kind === 'settings' && edge !== 'center') {
+            // Return to the chat after the preceding tap opened Settings.
+            await page.reload({ waitUntil: 'domcontentloaded' })
+            await page.waitForFunction(() => (window as unknown as { __ready?: boolean }).__ready === true, undefined, { timeout: 20_000 })
+          }
+          await seed(page, pictureSeed(), false)
+          if (outcome.kind === 'viewer') {
+            await expect(page.getByRole('dialog', { name: outcome.filename, exact: true })).toHaveCount(0)
+          } else if (outcome.kind === 'library') {
+            expect((await uiState(page)).activePanel, 'the Library is closed before each tap').toBeNull()
+          } else if (outcome.kind === 'change') {
+            expect(await stagedPictures(page), 'the draft is empty before each tap').toEqual([])
+          }
+          const target = page.locator(selector)
+          await expect(target, `${name} is visible`).toBeVisible()
+          await target.evaluate(el => el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' }))
+          await settleFrames(page)
+          const rect = await target.boundingBox()
+          if (!rect) throw new Error(`${name} has no tap bounds`)
+          expect(Math.min(rect.width, rect.height), `${name} has at least a 44 × 44 px touch area`).toBeGreaterThanOrEqual(44)
+          await page.touchscreen.tap(rect.x + rect.width * fx, rect.y + rect.height * fy)
+
+          switch (outcome.kind) {
+            case 'settings':
+              await expectSettingsRoute(page)
+              break
+            case 'viewer':
+              await waitForDialog(page, outcome.filename)
+              break
+            case 'library':
+              await expect.poll(async () => (await uiState(page)).activePanel, { message: `${name} opens the exact Library target` })
+                .toEqual({ id: 'library', context: { workspaceId: 'ws-1', path: outcome.path } })
+              break
+            case 'change':
+              await expect(page.getByRole('button', { name: 'Remove red-boat.png', exact: true })).toHaveCount(1)
+              expect(await stagedPictures(page), 'only the tapped picture is attached').toEqual([
+                { filename: 'red-boat.png', ref: 'media://workspace/ws-1/m-red' },
+              ])
+              break
+          }
+        })
+      }
+    } finally {
+      try {
+        expect(pageErrors, 'the page recorded no uncaught errors').toEqual([])
+      } finally {
+        await close()
+      }
+    }
+  })
+}

@@ -15,7 +15,7 @@ import { useConnectionStore } from '@/store/connection'
 import { useChatPreferencesStore } from '@/store/chatPreferences'
 import { useToolApprovalStore } from '@/store/toolApproval'
 import { useUiStore } from '@/store/ui'
-import { addLibraryAttachment, clearLibraryAttachments } from '@/lib/library-attachment'
+import { addLibraryAttachment, clearLibraryAttachments, getLibraryAttachments } from '@/lib/library-attachment'
 import { setDraftText } from '@/store/chat/drafts'
 import { OmnipusRuntimeProvider } from '@/components/chat/OmnipusRuntimeProvider'
 import { ChatScreen } from '@/components/chat/ChatScreen'
@@ -211,6 +211,7 @@ declare global {
     __sentFrames: () => unknown[]
     __uiState: () => { activePanel: unknown; mediaLightbox: unknown }
     __historyRequests: () => number
+    __stagedPictures: () => Array<{ filename: string; ref: string }>
     __liveAnnouncementLog: () => LiveRegionObservation[]
     __liveAnnouncementMutations: () => number
   }
@@ -241,6 +242,7 @@ window.__uiState = () => {
   }
 }
 window.__historyRequests = () => historyRequests
+window.__stagedPictures = () => getLibraryAttachments().map(({ filename, ref }) => ({ filename, ref }))
 window.__liveAnnouncementLog = () => liveObservations.slice()
 window.__liveAnnouncementMutations = () => liveObservationCount
 window.__fatal = null
