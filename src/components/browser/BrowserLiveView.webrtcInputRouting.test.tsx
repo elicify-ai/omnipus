@@ -13,12 +13,13 @@ import { installBrowserFrameCallbacks, confirmBrowserFrame, emitBrowserFrame } f
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent } from '@testing-library/react'
 import { act } from 'react'
-import type { BrowserPeerIdentity } from '@/lib/browserWebRTC'
+import type { BrowserConnectionEvent, BrowserPeerIdentity } from '@/lib/browserWebRTC'
 import type { BrowserLiveWsCallbacks } from '@/lib/browserLiveWs'
 import { useUiStore } from '@/store/ui'
 
 const {
   mockSendInput,
+  mockInputStart,
   mockSocketSendInput,
   mockSendControl,
   mockSendTabAction,
@@ -34,6 +35,7 @@ const {
   machineHasConnectedOnceRef,
   machineStateRef,
 } = vi.hoisted(() => ({
+  mockInputStart: vi.fn(),
   mockSocketSendInput: vi.fn<(input: Record<string, unknown>) => boolean>(() => true),
   mockSendInput: vi.fn<(input: Record<string, unknown>) => boolean>(() => true),
   mockSendControl: vi.fn(() => true),
@@ -54,6 +56,7 @@ const {
       onInputChannelOpen: null as (() => void) | null,
       onInputChannelClose: null as (() => void) | null,
       onFallback: null as ((r: string) => void) | null,
+      onConnectionEvent: null as ((event: BrowserConnectionEvent) => void) | null,
     },
   },
   machineRetryAttemptsRef: { current: 0 },
@@ -78,9 +81,14 @@ const {
 // D5: importOriginal so the real translateBrowserErrorMessage (now imported
 // by BrowserLiveView for the D5 fix) stays live under this mock — only
 // BrowserLiveWsConnection itself is replaced.
-vi.mock('@/lib/browserInputWebRTC', async () => {
+vi.mock('@/lib/browserInputWebRTC', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/browserInputWebRTC')>()
   const { dedicatedInputSessionStub } = await import('./dedicatedInputTestUtils')
-  return { BrowserInputWebRTCSession: dedicatedInputSessionStub(mockSendInput) }
+  const NegotiatedInput = dedicatedInputSessionStub(mockSendInput)
+  return { ...actual, BrowserInputWebRTCSession: class extends NegotiatedInput {
+    constructor(private options: ConstructorParameters<typeof actual.BrowserInputWebRTCSession>[0]) { super() }
+    override start() { super.start(); mockInputStart(); this.options.onState('ready') }
+  } }
 })
 
 vi.mock('@/lib/browserLiveWs', async (importOriginal) => {
@@ -145,6 +153,9 @@ vi.mock('@/lib/browserWebRTC', async (importOriginal) => {
       onInputChannelClose: (cb: () => void) => {
         machineCallbacksRef.current.onInputChannelClose = cb
       },
+      onConnectionEvent: (cb: (event: BrowserConnectionEvent) => void) => {
+        machineCallbacksRef.current.onConnectionEvent = cb
+      },
       onFallback: (cb: (r: string) => void) => {
         machineCallbacksRef.current.onFallback = cb
       },
@@ -189,7 +200,7 @@ function stubVideoDims() {
 beforeEach(() => {
   vi.clearAllMocks()
   wsCallbacksRef.current = null
-  machineCallbacksRef.current = { onStream: null, onInputChannelOpen: null, onInputChannelClose: null, onFallback: null }
+  machineCallbacksRef.current = { onStream: null, onInputChannelOpen: null, onInputChannelClose: null, onFallback: null, onConnectionEvent: null }
   machineHasConnectedOnceRef.current = false
   machineStateRef.current = 'idle'
   useUiStore.setState({ toasts: [] })
@@ -224,7 +235,7 @@ describe('BrowserLiveView — input routing: dedicated input during media connec
     fireEvent.compositionEnd(sink, { data: '日本é🙂' })
     fireEvent.input(sink, { target: { value: '日本é🙂' }, data: '日本é🙂', inputType: 'insertFromComposition' })
     await act(async () => { await Promise.resolve() })
-    expect(mockSendInput.mock.calls.map(([input]) => input)).toEqual([{ kind: 'text', text: '日本é🙂', modifiers: 0, capture_id: 'capture-test', capture_generation: 1 }])
+    expect(mockSendInput.mock.calls.map(([input]) => input)).toEqual([{ kind: 'text', text: '日本é🙂', modifiers: 0 }])
     fireEvent.compositionStart(sink)
     fireEvent.compositionEnd(sink, { data: '日本é🙂' })
     await act(async () => { await Promise.resolve() })
@@ -245,9 +256,9 @@ describe('BrowserLiveView — input routing: dedicated input during media connec
     fireEvent.input(sink, { target: { value: '後🙂' }, data: '後🙂', inputType: 'insertText' })
     await act(async () => { await Promise.resolve() })
     expect(mockSendInput.mock.calls.map(([input]) => input)).toEqual([
-      { kind: 'text', text: '🙂e\u0301', modifiers: 0, capture_id: 'capture-test', capture_generation: 1 },
-      { kind: 'text', text: '日本\nمرحبا🙂', modifiers: 0, capture_id: 'capture-test', capture_generation: 1 },
-      { kind: 'text', text: '後🙂', modifiers: 0, capture_id: 'capture-test', capture_generation: 1 },
+      { kind: 'text', text: '🙂e\u0301', modifiers: 0 },
+      { kind: 'text', text: '日本\nمرحبا🙂', modifiers: 0 },
+      { kind: 'text', text: '後🙂', modifiers: 0 },
     ])
   })
 
@@ -265,8 +276,8 @@ describe('BrowserLiveView — input routing: dedicated input during media connec
     fireEvent.keyUp(sink, { key: 'é', code: 'KeyE', keyCode: 69 })
     await act(async () => { await Promise.resolve() })
     expect(mockSendInput.mock.calls.map(([input]) => input)).toEqual([
-      { kind: 'text', text: '🙂', modifiers: 0, capture_id: 'capture-test', capture_generation: 1 },
-      { kind: 'text', text: 'é', modifiers: 0, capture_id: 'capture-test', capture_generation: 1 },
+      { kind: 'text', text: '🙂', modifiers: 0 },
+      { kind: 'text', text: 'é', modifiers: 0 },
     ])
   })
 
@@ -313,7 +324,7 @@ describe('BrowserLiveView — input routing: dedicated input during media connec
     expect(useUiStore.getState().toasts.at(-1)?.message).toContain('8,192')
   })
 
-  it.each(['disconnect', 'frame change'])('native commit cannot survive %s', async (change) => {
+  it.each(['disconnect', 'frame change'])('native commit is fenced by disconnect, not by picture change (%s)', async (change) => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
     connectAndFrame(); const container = stubFrameRect(); stubVideoDims(); ackDriving(container)
     const sink = screen.getByRole('textbox', { name: 'Remote browser text input' })
@@ -325,7 +336,7 @@ describe('BrowserLiveView — input routing: dedicated input during media connec
       else wsCallbacksRef.current?.onVideoHealth({ type: 'browser_video_health', session_id: 's1', state: 'transitioning', capture_id: 'capture-test', capture_generation: 2 })
     })
     await act(async () => { await Promise.resolve() })
-    expect(mockSendInput).not.toHaveBeenCalled()
+    expect(mockSendInput.mock.calls).toEqual(change === 'disconnect' ? [] : [[{ kind: 'text', text: 'discard', modifiers: 0 }]])
   })
 
   it('composition cancellation on true blur cannot commit late text or release driving on IME Escape', async () => {
@@ -355,10 +366,9 @@ describe('BrowserLiveView — input routing: dedicated input during media connec
       ackDriving(container)
       fireEvent.keyDown(container, { key, code, keyCode, altKey })
       fireEvent.keyUp(container, { key, code, keyCode, altKey })
-      const identity = { capture_id: 'capture-test', capture_generation: 1 }
       expect(mockSendInput.mock.calls.map(([input]) => input)).toEqual([
-        { kind: 'key_down', key, code, key_code: keyCode, text: key, modifiers, ...identity },
-        { kind: 'key_up', key, code, key_code: keyCode, modifiers, ...identity },
+        { kind: 'key_down', key, code, key_code: keyCode, text: key, modifiers },
+        { kind: 'key_up', key, code, key_code: keyCode, modifiers },
       ])
       expect(mockMachineSendInput).not.toHaveBeenCalled()
       fireEvent.blur(window)
@@ -388,18 +398,17 @@ describe('BrowserLiveView — input routing: dedicated input during media connec
     fireEvent.keyDown(container, { key: 'a', code: 'KeyA', keyCode: 65, [flag]: true })
     fireEvent.keyUp(container, { key, code, keyCode })
     fireEvent.keyUp(container, { key: 'a', code: 'KeyA', keyCode: 65 })
-    const identity = { capture_id: 'capture-test', capture_generation: 1 }
     expect(mockSendInput.mock.calls.map(([input]) => input)).toEqual([
-      { kind: 'key_down', key, code, key_code: keyCode, modifiers, ...identity },
-      { kind: 'key_down', key: 'a', code: 'KeyA', key_code: 65, modifiers, ...identity },
-      { kind: 'key_up', key, code, key_code: keyCode, modifiers: 0, ...identity },
-      { kind: 'key_up', key: 'a', code: 'KeyA', key_code: 65, modifiers: 0, ...identity },
+      { kind: 'key_down', key, code, key_code: keyCode, modifiers },
+      { kind: 'key_down', key: 'a', code: 'KeyA', key_code: 65, modifiers },
+      { kind: 'key_up', key, code, key_code: keyCode, modifiers: 0 },
+      { kind: 'key_up', key: 'a', code: 'KeyA', key_code: 65, modifiers: 0 },
     ])
     fireEvent.blur(window)
     expect(mockSendInput).toHaveBeenCalledTimes(4)
   })
 
-  it('releases held keys and buttons over the surviving input peer when video fails', () => {
+  it('sends actual key and button releases over the surviving input peer during video loss', () => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
     connectAndFrame()
     const container = stubFrameRect()
@@ -408,14 +417,17 @@ describe('BrowserLiveView — input routing: dedicated input during media connec
     fireEvent.keyDown(container, { key: 'Shift', code: 'ShiftLeft', keyCode: 16, shiftKey: true })
     fireEvent.pointerDown(container, { clientX: 10, clientY: 10 })
     mockSendInput.mockClear()
-    act(() => machineCallbacksRef.current.onFallback?.('ice-failed'))
-    const identity = { capture_id: 'capture-test', capture_generation: 1 }
-    expect(mockSendInput.mock.calls.map(([input]) => input)).toEqual([
-      { kind: 'key_up', key: 'Shift', code: 'ShiftLeft', key_code: 16, modifiers: 0, ...identity },
-      { kind: 'mouse_up', x: 10, y: 10, button: 'left', modifiers: 0, capture_width: 1280, capture_height: 720, ...identity },
-    ])
+    mediaDrop('ice-failed', 'network_lost')
+    fireEvent.keyUp(container, { key: 'Shift', code: 'ShiftLeft', keyCode: 16 })
+    fireEvent.pointerUp(container, { clientX: 10, clientY: 10 })
+    const releases = [
+      [{ kind: 'key_up', key: 'Shift', code: 'ShiftLeft', key_code: 16, modifiers: 0 }],
+      [{ kind: 'mouse_up', x: 10, y: 10, button: 'left', modifiers: 0, capture_width: 1280, capture_height: 720 }],
+    ]
+    expect(mockSendInput.mock.calls).toEqual(releases)
     fireEvent.blur(window)
-    expect(mockSendInput).toHaveBeenCalledTimes(2)
+    expect(mockSendInput.mock.calls).toEqual(releases)
+    expect(mockMachineSendInput).not.toHaveBeenCalled()
   })
 
   it('pointer input uses the dedicated peer before the media data channel opens', () => {
@@ -587,7 +599,7 @@ describe('BrowserLiveView — confirmed CSS coordinates on input', () => {
     // capture_width/height name the CSS space x/y were mapped into — without
     // them the gateway dispatches raw capture coordinates (2026-09-07 regression).
     expect(payload).toEqual(
-      { kind: 'mouse_down', x: 10, y: 10, button: 'left', modifiers: 0, capture_width: 1280, capture_height: 720, capture_id: 'capture-test', capture_generation: 1 },
+      { kind: 'mouse_down', x: 10, y: 10, button: 'left', modifiers: 0, capture_width: 1280, capture_height: 720 },
     )
   })
 
@@ -623,7 +635,7 @@ describe('BrowserLiveView — confirmed CSS coordinates on input', () => {
         .filter((p) => p.kind === 'wheel')
       expect(wheels).toHaveLength(1)
       expect(wheels[0]).toEqual(
-        { kind: 'wheel', x: 10, y: 10, delta_x: 0, delta_y: 120, modifiers: 0, capture_width: 1280, capture_height: 720, capture_id: 'capture-test', capture_generation: 1 },
+        { kind: 'wheel', x: 10, y: 10, delta_x: 0, delta_y: 120, modifiers: 0, capture_width: 1280, capture_height: 720 },
       )
     } finally {
       vi.useRealTimers()
@@ -680,8 +692,8 @@ describe('BrowserLiveView — confirmed CSS coordinates on input', () => {
       await vi.advanceTimersByTimeAsync(60)
       const wheels = mockSendInput.mock.calls.map(c => c[0]).filter(p => p.kind === 'wheel')
       expect(wheels).toEqual([
-        { kind: 'wheel', x: 10, y: 10, modifiers: 0, delta_x: 0, delta_y: 100, capture_width: 1280, capture_height: 720, capture_id: 'capture-test', capture_generation: 1 },
-        { kind: 'wheel', ...secondPoint, delta_x: 0, delta_y: 1, capture_width: 1280, capture_height: 720, capture_id: 'capture-test', capture_generation: 1 },
+        { kind: 'wheel', x: 10, y: 10, modifiers: 0, delta_x: 0, delta_y: 100, capture_width: 1280, capture_height: 720 },
+        { kind: 'wheel', ...secondPoint, delta_x: 0, delta_y: 1, capture_width: 1280, capture_height: 720 },
       ])
     } finally {
       vi.useRealTimers()
@@ -741,7 +753,7 @@ describe('BrowserLiveView — confirmed CSS coordinates on input', () => {
       // Dims still describe the event-time css space (1280x720), not the
       // rebuilt stream's 320x160 — carried, never re-derived at flush.
       expect(payload).toEqual(
-        { kind: 'mouse_move', x: 10, y: 10, modifiers: 0, capture_width: 1280, capture_height: 720, capture_id: 'capture-test', capture_generation: 1 },
+        { kind: 'mouse_move', x: 10, y: 10, modifiers: 0, capture_width: 1280, capture_height: 720 },
       )
     } finally {
       vi.useRealTimers()
@@ -802,19 +814,17 @@ describe('BrowserLiveView — WebRTC signaling wiring (WebRTC build W2-B)', () =
   // silently sat on "Connecting…" until an unrelated timeout eventually fired
   // a wrong "stale tab" message. See BrowserLiveView.tsx's `onWebRTCState`
   // doc comment for the full trace.
-  it('surfaces the real reason immediately when available:false arrives while the machine is still idle (never started)', () => {
-    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    render(<BrowserLiveView sessionId="s1" agentId="a1" />)
-    connectAndFrame()
-    machineStateRef.current = 'idle' // never started — the exact gap applyState leaves uncovered
-
-    act(() => {
-      wsCallbacksRef.current?.onWebRTCState?.({ type: 'browser_webrtc_state', available: false, reason: 'disabled' })
+  it('logs the disabled reason from the real idle available:false path and shows only timed P3', () => {
+    withNoticeClock(() => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      render(<BrowserLiveView sessionId="s1" agentId="a1" />)
+      connectAndFrame()
+      expect(mockMachineStart.mock.calls).toEqual([])
+      act(() => wsCallbacksRef.current?.onWebRTCState?.({ type: 'browser_webrtc_state', available: false, reason: 'disabled' }))
+      expect(warn.mock.calls.filter(args => args.includes('disabled'))).toHaveLength(1)
+      expect(screen.queryByText(/turned off for this installation/i)).not.toBeInTheDocument()
+      noticeDeadline()
     })
-
-    expect(warnSpy).toHaveBeenCalledWith('[browser-live] WebRTC failed:', 'disabled')
-    expect(screen.getByText(/turned off for this installation/i)).toBeInTheDocument()
-    warnSpy.mockRestore()
   })
 
   it("does NOT double-report when the machine is already offering/connected — applyState's own fallback already covers that case", () => {
@@ -856,161 +866,190 @@ describe('BrowserLiveView — WebRTC signaling wiring (WebRTC build W2-B)', () =
     expect(screen.getByTestId('browser-live-video')).toBeInTheDocument()
   })
 
-  // Operator directive (JPEG-fallback removal) — WebRTC is the ONLY live-video
-  // path now. A fallback no longer swaps to a second sink; it tears the
-  // interactive surface down ENTIRELY (no silent degrade, no blank panel) and
-  // the panel's empty state shows the honest error instead.
-  it('on fallback, unmounts the interactive surface entirely and stops routing input (nothing left to click)', () => {
-    render(<BrowserLiveView sessionId="s1" agentId="a1" />)
-    connectAndFrame()
-    act(() => machineCallbacksRef.current.onStream?.(fakeMediaStream(), { captureId: 'capture-test', generation: 1, offerId: 1 }))
-    act(() => machineCallbacksRef.current.onInputChannelOpen?.())
-    expect(screen.getByTestId('browser-live-video')).toBeInTheDocument()
-
-    act(() => machineCallbacksRef.current.onFallback?.('ice-failed'))
-
-    expect(screen.queryByTestId('browser-live-video')).not.toBeInTheDocument()
-    expect(screen.queryByTestId('browser-live-frame')).not.toBeInTheDocument()
-    // The honest failure reason is what's shown instead.
-    expect(screen.getByText(/live video connection failed \(ice-failed\)/i)).toBeInTheDocument()
-
-    expect(mockMachineSendInput).not.toHaveBeenCalled()
-    expect(mockSendInput).not.toHaveBeenCalledWith(expect.objectContaining({ kind: 'mouse_down' }))
+  it('retains the last video and routes exact clicks during media-only failure', () => {
+    withNoticeClock(() => {
+      render(<BrowserLiveView sessionId="s1" agentId="a1" />)
+      const { video, stream } = presentedPeer()
+      const container = stubFrameRect()
+      ackDriving(container)
+      mediaDrop('ice-failed', 'network_lost')
+      fireEvent.pointerDown(container, { clientX: 40, clientY: 50 })
+      fireEvent.pointerUp(container, { clientX: 40, clientY: 50 })
+      expect(mockSendInput.mock.calls).toEqual([
+        [{ kind: 'mouse_down', button: 'left', x: 40, y: 50, modifiers: 0, capture_width: 1280, capture_height: 720 }],
+        [{ kind: 'mouse_up', button: 'left', x: 40, y: 50, modifiers: 0, capture_width: 1280, capture_height: 720 }],
+      ])
+      expect(mockMachineSendInput).not.toHaveBeenCalled()
+      noticeTick(1_999)
+      expect(video).not.toHaveAttribute('data-dimmed')
+      noticeTick(1)
+      expect(video).toHaveAttribute('data-dimmed', 'true')
+      expect(screen.getAllByTestId('browser-live-video')).toEqual([video])
+      expect(video.srcObject).toBe(stream)
+      noticeDeadline(13_000)
+      expect(screen.queryByText(/ice-failed/i)).not.toBeInTheDocument()
+    })
   })
 
-  it('on WS disconnect, stops the machine and unmounts the interactive surface', () => {
-    render(<BrowserLiveView sessionId="s1" agentId="a1" />)
-    connectAndFrame()
-    act(() => machineCallbacksRef.current.onStream?.(fakeMediaStream(), { captureId: 'capture-test', generation: 1, offerId: 1 }))
-    expect(screen.getByTestId('browser-live-video')).toBeInTheDocument()
-
-    act(() => wsCallbacksRef.current?.onDisconnected?.())
-
-    expect(mockMachineStop).toHaveBeenCalledTimes(1)
-    expect(screen.queryByTestId('browser-live-video')).not.toBeInTheDocument()
+  it('on socket disconnect stops the media machine but keeps its last picture and starts the clock', () => {
+    withNoticeClock(() => {
+      render(<BrowserLiveView sessionId="s1" agentId="a1" />)
+      const { video, stream } = presentedPeer()
+      act(() => wsCallbacksRef.current?.onDisconnected?.())
+      expect(mockMachineStop.mock.calls).toEqual([[]])
+      noticeTick(2_000)
+      expect(screen.getAllByTestId('browser-live-video')).toEqual([video])
+      expect(video.srcObject).toBe(stream)
+      expect(video).toHaveAttribute('data-dimmed', 'true')
+      noticeDeadline(13_000)
+    })
   })
 })
 
-// Operator directive (JPEG-fallback removal) — every `onFallback` reason,
-// including the three that used to be silently suppressed as "capability
-// gates" (JPEG carried on underneath, so there was nothing to tell the user),
-// now surfaces as a persistent, honest, actionable error in the panel body —
-// never a toast (which can auto-dismiss unnoticed), and never silence.
-describe('BrowserLiveView — surfacing WebRTC fallback reasons (honest failure, no silent degrade)', () => {
-  it.each(['ice-failed', 'ice-disconnected-timeout', 'offer-send-failed', 'stream-stopped', 'error', 'unavailable'])(
-    'logs console.warn and shows a persistent, actionable error for the reason "%s"',
-    (reason) => {
-      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+const P3 = "The live view isn't connected."
+function noticeTick(ms: number) { act(() => vi.advanceTimersByTime(ms)) }
+function withNoticeClock(body: () => void) {
+  vi.useFakeTimers()
+  try { body() } finally { vi.restoreAllMocks(); vi.useRealTimers() }
+}
+function noticeDeadline(remaining = 15_000) {
+  noticeTick(remaining - 1)
+  expect(screen.queryAllByText(P3)).toEqual([])
+  expect(screen.queryAllByRole('button', { name: 'Retry' })).toEqual([])
+  noticeTick(1)
+  expect(screen.getAllByText(P3)).toHaveLength(1)
+  expect(screen.getAllByRole('button', { name: 'Retry' })).toHaveLength(1)
+}
+function mediaDrop(reason: string, cause: Extract<BrowserConnectionEvent, { kind: 'dropped' }>['cause'] = 'other') {
+  act(() => machineCallbacksRef.current.onConnectionEvent!({ kind: 'dropped', reason, cause, retrying: true }))
+}
+function mediaAvailable(active: boolean) {
+  act(() => wsCallbacksRef.current!.onWebRTCState!({ type: 'browser_webrtc_state', available: true, active }))
+}
+function presentedPeer() {
+  connectAndFrame()
+  mediaAvailable(false)
+  const stream = fakeMediaStream()
+  act(() => machineCallbacksRef.current.onStream!(stream, { captureId: 'capture-test', generation: 1, offerId: 1 }))
+  const video = stubVideoDims()
+  fireEvent.loadedMetadata(video)
+  confirmBrowserFrame(wsCallbacksRef.current, video)
+  expect(screen.queryByTestId('browser-live-waiting-overlay')).not.toBeInTheDocument()
+  noticeTick(16_000) // The next P3 originates in the failure, not the opening.
+  expect(screen.queryAllByText(P3)).toEqual([])
+  return { video, stream }
+}
+
+describe('BrowserLiveView — media failure reasons and the unified notice', () => {
+  const cases = [
+    ['ice-failed', 'network_lost'], ['ice-disconnected-timeout', 'network_lost'],
+    ['offer-send-failed', 'other'], ['stream-stopped', 'server_closed'],
+    ['error', 'other'], ['unavailable', 'other'],
+  ] as const
+  it.each(cases)('logs reason "%s" and shows a persistent actionable P3 only at the deadline', (reason, cause) => {
+    withNoticeClock(() => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
       render(<BrowserLiveView sessionId="s1" agentId="a1" />)
       connectAndFrame()
-
-      act(() => machineCallbacksRef.current.onFallback?.(reason))
-
-      expect(warnSpy).toHaveBeenCalledWith('[browser-live] WebRTC failed:', reason)
-      // No toast — the failure is the panel's PRIMARY content, not an
-      // ephemeral notification that could go unnoticed.
+      if (reason === 'ice-disconnected-timeout') {
+        act(() => machineCallbacksRef.current.onConnectionEvent!({ kind: 'unsteady' }))
+        noticeTick(1_000)
+      }
+      mediaDrop(reason, cause)
+      expect(warn.mock.calls.filter(args => args.includes(reason))).toHaveLength(1)
       expect(useUiStore.getState().toasts).toHaveLength(0)
-      expect(screen.getByRole('button', { name: /retry/i })).toBeInTheDocument()
-      warnSpy.mockRestore()
-    },
-  )
+      noticeDeadline(reason === 'ice-disconnected-timeout' ? 14_000 : 15_000)
+      expect(screen.queryByText(new RegExp(reason))).not.toBeInTheDocument()
+      expect(useUiStore.getState().toasts).toHaveLength(0)
+    })
+  })
 
-  it.each(['disabled', 'not_capable', 'lite_build'])(
-    'surfaces a specific, non-retry-inviting explanation for the CAPABILITY-GATE reason "%s" (this mode genuinely is not available here)',
-    (reason) => {
-      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  it.each(['disabled', 'not_capable', 'lite_build'] as const)('logs capability reason "%s" and offers only timed P3, not separate wording', (reason) => {
+    withNoticeClock(() => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
       render(<BrowserLiveView sessionId="s1" agentId="a1" />)
       connectAndFrame()
-
-      act(() => machineCallbacksRef.current.onFallback?.(reason))
-
-      // Still logged and still visible — the old "stay silent, JPEG carries
-      // on" behavior is gone; there is no second sink left to carry on with.
-      expect(warnSpy).toHaveBeenCalledWith('[browser-live] WebRTC failed:', reason)
+      act(() => wsCallbacksRef.current!.onWebRTCState!({ type: 'browser_webrtc_state', available: false, reason }))
+      expect(warn.mock.calls.filter(args => args.includes(reason))).toHaveLength(1)
       expect(screen.queryByTestId('browser-live-video')).not.toBeInTheDocument()
-      warnSpy.mockRestore()
-    },
-  )
-
-  it('unmounts the video sink for a capability-gate reason exactly like any other fallback reason', () => {
-    render(<BrowserLiveView sessionId="s1" agentId="a1" />)
-    connectAndFrame()
-    act(() => machineCallbacksRef.current.onStream?.(fakeMediaStream(), { captureId: 'capture-test', generation: 1, offerId: 1 }))
-    expect(screen.getByTestId('browser-live-video')).toBeInTheDocument()
-
-    act(() => machineCallbacksRef.current.onFallback?.('lite_build'))
-
-    expect(screen.queryByTestId('browser-live-video')).not.toBeInTheDocument()
-    expect(screen.getByText(/lite build/i)).toBeInTheDocument()
+      noticeDeadline()
+      expect(screen.queryByText(/turned off for this installation|lite build|not capable/i)).not.toBeInTheDocument()
+    })
   })
 
-  it('maps each known reason to its own distinct, honest message', () => {
-    render(<BrowserLiveView sessionId="s1" agentId="a1" />)
-    connectAndFrame()
-
-    act(() => machineCallbacksRef.current.onFallback?.('disabled'))
-    expect(screen.getByText(/turned off for this installation/i)).toBeInTheDocument()
+  it('keeps the last picture and emits only generic P3 for a capability refusal', () => {
+    withNoticeClock(() => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      render(<BrowserLiveView sessionId="s1" agentId="a1" />)
+      const { video, stream } = presentedPeer()
+      act(() => wsCallbacksRef.current!.onWebRTCState!({ type: 'browser_webrtc_state', available: false, reason: 'lite_build' }))
+      expect(warn.mock.calls.filter(args => args.includes('lite_build'))).toHaveLength(1)
+      noticeTick(2_000)
+      expect(screen.getAllByTestId('browser-live-video')).toEqual([video])
+      expect(video.srcObject).toBe(stream)
+      expect(video).toHaveAttribute('data-dimmed', 'true')
+      noticeDeadline(13_000)
+      expect(screen.queryByText(/lite build/i)).not.toBeInTheDocument()
+    })
   })
 
-  it('clears the error and re-attempts signaling when the Retry button is clicked', () => {
-    render(<BrowserLiveView sessionId="s1" agentId="a1" />)
-    connectAndFrame()
-    act(() => wsCallbacksRef.current?.onStatus({ type: 'browser_status', state: 'attached' }))
-    act(() => machineCallbacksRef.current.onFallback?.('ice-failed'))
-    expect(screen.getByText(/live video connection failed/i)).toBeInTheDocument()
-
-    fireEvent.click(screen.getByRole('button', { name: /retry/i }))
-
-    // F7 fix (external review, 2026-08-13): a genuine retry must tear the
-    // stale session down FIRST — `start()` alone silently no-ops once the
-    // machine is already past 'idle' (see the dedicated firstFrameTimedOut
-    // coverage below for the case this actually mattered for in practice).
-    expect(mockMachineStop).toHaveBeenCalled()
-    expect(mockMachineStart).toHaveBeenCalled()
-    expect(screen.queryByText(/live video connection failed/i)).not.toBeInTheDocument()
-  })
-})
-
-// F7 fix (external review, 2026-08-13): the Retry button rendered for a
-// `firstFrameTimedOut` failure (connected, stream attached, no frame ever
-// decoded) used to be inert. `machine.start()` — the old retry body — is a
-// documented no-op once the machine is already 'offering'/'connected', which
-// is EXACTLY the state that failure leaves it in, so the click did nothing
-// observable: no fresh negotiation attempt, and neither `firstFrameTimedOut`
-// nor `webrtcError` was ever cleared.
-describe('BrowserLiveView — Retry must actually retry for a firstFrameTimedOut failure, not just no-op (external review F7)', () => {
-  it('stops the stale session before restarting, and clears the "No video received" message', () => {
-    vi.useFakeTimers()
-    try {
+  it('uses the same P3 for distinct failures while logging distinct reasons', () => {
+    withNoticeClock(() => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
       render(<BrowserLiveView sessionId="s1" agentId="a1" />)
       connectAndFrame()
-      act(() => machineCallbacksRef.current.onStream?.(fakeMediaStream(), { captureId: 'capture-test', generation: 1, offerId: 1 }))
-      // Deliberately never fire `loadedmetadata` — this is the
-      // firstFrameTimedOut path (the machine reports a live stream via
-      // onStream, i.e. NOT an onFallback reason), not a machine-level
-      // failure.
-      act(() => {
-        vi.advanceTimersByTime(120_000)
-      })
-      expect(screen.getByText(/No video received/i)).toBeInTheDocument()
+      mediaDrop('disabled')
+      mediaDrop('ice-failed', 'network_lost')
+      expect(warn.mock.calls.filter(args => args.includes('disabled'))).toHaveLength(1)
+      expect(warn.mock.calls.filter(args => args.includes('ice-failed'))).toHaveLength(1)
+      noticeDeadline()
+      expect(screen.queryByText(/turned off for this installation|ice-failed/i)).not.toBeInTheDocument()
+    })
+  })
 
-      fireEvent.click(screen.getByRole('button', { name: /retry/i }))
+  it('Retry resets the P3 clock and starts both connections after a media failure', () => {
+    withNoticeClock(() => {
+      render(<BrowserLiveView sessionId="s1" agentId="a1" />)
+      connectAndFrame()
+      mediaAvailable(true)
+      act(() => wsCallbacksRef.current!.onStatus({ type: 'browser_status', state: 'attached' }))
+      mediaDrop('ice-failed', 'network_lost')
+      noticeDeadline()
+      const oldCallbacks = wsCallbacksRef.current
+      mockMachineStop.mockClear(); mockMachineStart.mockClear(); mockInputStart.mockClear()
+      fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+      expect(wsCallbacksRef.current).not.toBe(oldCallbacks)
+      expect(screen.getAllByText('Connecting to the live browser…')).toHaveLength(1)
+      connectAndFrame()
+      mediaAvailable(true)
+      expect(mockMachineStop.mock.calls).toEqual([[]])
+      expect(mockMachineStart.mock.calls).toEqual([[expect.any(Function)]])
+      expect(mockInputStart.mock.calls).toEqual([[]])
+      noticeDeadline()
+    })
+  })
 
-      // A genuine retry tears down the stale (already-connected-but-dead)
-      // session before asking for a fresh one.
-      expect(mockMachineStop).toHaveBeenCalled()
-      expect(mockMachineStart).toHaveBeenCalled()
-      const stopOrder = mockMachineStop.mock.invocationCallOrder[0]
-      const startOrder = mockMachineStart.mock.invocationCallOrder[mockMachineStart.mock.invocationCallOrder.length - 1]
-      expect(stopOrder).toBeLessThan(startOrder)
-      expect(screen.queryByText(/No video received/i)).not.toBeInTheDocument()
-      expect(screen.getByText('Waiting for the first frame…')).toBeInTheDocument()
-    } finally {
-      vi.useRealTimers()
-    }
+  it('Retry after no first picture stops the stale peer before a fresh media and input start', () => {
+    withNoticeClock(() => {
+      render(<BrowserLiveView sessionId="s1" agentId="a1" />)
+      connectAndFrame()
+      mediaAvailable(true)
+      act(() => machineCallbacksRef.current.onStream!(fakeMediaStream(), { captureId: 'capture-test', generation: 1, offerId: 1 }))
+      // Neither loadedmetadata nor a compositor frame is delivered.
+      noticeDeadline()
+      mockMachineStop.mockClear(); mockMachineStart.mockClear(); mockInputStart.mockClear()
+      fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+      expect(screen.getAllByText('Connecting to the live browser…')).toHaveLength(1)
+      expect(screen.queryAllByText(P3)).toEqual([])
+      connectAndFrame()
+      mediaAvailable(true)
+      expect(mockMachineStop.mock.calls).toEqual([[]])
+      expect(mockMachineStart.mock.calls).toEqual([[expect.any(Function)]])
+      expect(mockInputStart.mock.calls).toEqual([[]])
+      expect(mockMachineStop.mock.invocationCallOrder[0]).toBeLessThan(mockMachineStart.mock.invocationCallOrder[0])
+    })
   })
 })
-
 
 describe('BrowserLiveView fresh viewer fallback for missing received timestamps', () => {
   function boundary(generation: number, rtpTimestamp: number) {
@@ -1025,6 +1064,12 @@ describe('BrowserLiveView fresh viewer fallback for missing received timestamps'
     act(() => emitBrowserFrame(video, { expectedDisplayTime: performance.now() - 1 }))
   }
   function typeA() { fireEvent.keyDown(screen.getByTestId('browser-live-frame'), { key: 'a' }) }
+  const a = [{ kind: 'key_down', key: 'a', code: '', key_code: 0, text: 'a', modifiers: 0 }]
+  function freshKeys() {
+    const prior = [...mockSendInput.mock.calls]
+    typeA()
+    expect(mockSendInput.mock.calls).toEqual([...prior, a])
+  }
 
   it('restarts for a replacement capture even before the old peer publishes a stream', () => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" />)
@@ -1032,69 +1077,83 @@ describe('BrowserLiveView fresh viewer fallback for missing received timestamps'
     boundary(1, 100)
     mockMachineStart.mockClear()
     act(() => wsCallbacksRef.current!.onVideoHealth({ type: 'browser_video_health', session_id: 's1', state: 'recovered', capture_id: 'capture-replacement', capture_generation: 1, rtp_timestamp: 200 }))
-    expect(mockMachineStart.mock.calls).toEqual([[expect.any(Function), { captureId: 'capture-replacement', generation: 1 }]])
+    expect(mockMachineStart.mock.calls).toEqual([[expect.any(Function)]]) // Q10: no capture pin
     expect(mockMachineStop).toHaveBeenCalledTimes(1)
   })
 
-  it('cannot replace current health identity with an unknown old answer capture', () => {
+  it('adopts the current offer answer on a different capture without another media start', () => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" />)
-    connectAndFrame()
+    connectAndFrame(); mediaAvailable(true)
     boundary(1, 100)
-    mockMachineStart.mockClear()
-    mockMachineApplyAnswer.mockClear()
-    act(() => wsCallbacksRef.current!.onWebRTCAnswer({ type: 'browser_webrtc_answer', sdp: 'old-answer', offer_id: 1, capture_id: 'capture-never-observed', capture_generation: 1 }))
-    expect(mockMachineApplyAnswer.mock.calls).toEqual([])
-    expect(mockMachineStart.mock.calls).toEqual([[expect.any(Function), { captureId: 'capture-test', generation: 1 }]])
+    const answer = { type: 'browser_webrtc_answer', sdp: 'current-answer', offer_id: 1, capture_id: 'capture-never-observed', capture_generation: 1 } as const
+    mockMachineApplyAnswer.mockReturnValueOnce(true)
+    act(() => wsCallbacksRef.current!.onWebRTCAnswer!(answer))
+    expect(mockMachineApplyAnswer.mock.calls).toEqual([[answer]])
+    expect(mockMachineStart.mock.calls).toEqual([[expect.any(Function)]])
+    const stream = fakeMediaStream('capture-never-observed')
+    act(() => machineCallbacksRef.current.onStream!(stream, { captureId: answer.capture_id, generation: 1, offerId: 1 }))
+    expect((screen.getByTestId('browser-live-video') as HTMLVideoElement).srcObject).toBe(stream)
   })
 
-  it('waits for a committed boundary before replacing a mismatched pending viewer', () => {
+  it('adopts the current answer before a committed boundary without a second offer', () => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" />)
-    connectAndFrame()
+    connectAndFrame(); mediaAvailable(true)
     act(() => wsCallbacksRef.current!.onVideoHealth({ type: 'browser_video_health', session_id: 's1', state: 'transitioning', capture_id: 'capture-test', capture_generation: 1 }))
-    mockMachineStart.mockClear()
-    act(() => wsCallbacksRef.current!.onWebRTCAnswer({ type: 'browser_webrtc_answer', sdp: 'old-answer', offer_id: 1, capture_id: 'capture-never-observed', capture_generation: 1 }))
-    expect(mockMachineApplyAnswer.mock.calls).toEqual([])
-    expect(mockMachineStart.mock.calls).toEqual([])
-    boundary(1, 100)
-    expect(mockMachineStart.mock.calls).toEqual([[expect.any(Function), { captureId: 'capture-test', generation: 1 }]])
+    const answer = { type: 'browser_webrtc_answer', sdp: 'current-answer', offer_id: 1, capture_id: 'capture-never-observed', capture_generation: 1 } as const
+    mockMachineApplyAnswer.mockReturnValueOnce(true)
+    act(() => wsCallbacksRef.current!.onWebRTCAnswer!(answer))
+    expect(mockMachineApplyAnswer.mock.calls).toEqual([[answer]])
+    const stream = fakeMediaStream('changed-capture')
+    act(() => machineCallbacksRef.current.onStream!(stream, { captureId: answer.capture_id, generation: 1, offerId: 1 }))
+    expect((screen.getByTestId('browser-live-video') as HTMLVideoElement).srcObject).toBe(stream)
+    expect(screen.getByTestId('browser-live-waiting-overlay')).toBeInTheDocument()
+    act(() => wsCallbacksRef.current!.onVideoHealth({ type: 'browser_video_health', session_id: 's1', state: 'recovered', capture_id: answer.capture_id, capture_generation: 1, rtp_timestamp: 101 }))
+    expect(mockMachineStart.mock.calls).toEqual([[expect.any(Function)]])
   })
 
-  it('negotiates a fresh peer for the committed generation before allowing timestamp-free input', () => {
-    render(<BrowserLiveView sessionId="s1" agentId="a1" />)
-    connectAndFrame()
-    const original = incoming(1)
-    boundary(1, 100)
-    presentWithoutRtp(original)
-    typeA()
-    expect(mockSendInput.mock.calls).toEqual([])
-    expect(mockMachineStop).toHaveBeenCalledTimes(1)
-    expect(mockMachineStart).toHaveBeenCalledWith(expect.any(Function), { captureId: 'capture-test', generation: 1 })
-    const fresh = incoming(2)
-    typeA()
-    expect(mockSendInput.mock.calls).toEqual([])
-    presentWithoutRtp(fresh)
-    typeA()
-    expect(mockSendInput.mock.calls).toEqual([[{ kind: 'key_down', key: 'a', code: '', key_code: 0, text: 'a', modifiers: 0, capture_id: 'capture-test', capture_generation: 1 }]])
-    expect(mockMachineStart).toHaveBeenCalledTimes(1)
+  it('requires a fresh media peer for timestamp-free pictures while the input peer keeps working', () => {
+    withNoticeClock(() => {
+      render(<BrowserLiveView sessionId="s1" agentId="a1" />)
+      connectAndFrame(); mediaAvailable(false); noticeTick(10)
+      const original = incoming(1)
+      boundary(1, 100)
+      presentWithoutRtp(original)
+      freshKeys()
+      expect(mockMachineStop.mock.calls).toEqual([[]])
+      expect(mockMachineStart.mock.calls).toEqual([[expect.any(Function)]])
+      noticeTick(2_000)
+      expect(original).toHaveAttribute('data-dimmed', 'true')
+      const fresh = incoming(2)
+      freshKeys()
+      expect(fresh).toHaveAttribute('data-dimmed', 'true')
+      presentWithoutRtp(fresh)
+      expect(fresh).not.toHaveAttribute('data-dimmed')
+      freshKeys()
+      expect(mockMachineStart.mock.calls).toEqual([[expect.any(Function)]])
+    })
   })
 
-  it('requires a new fresh peer when a recovery changes the marker within the same generation', () => {
-    render(<BrowserLiveView sessionId="s1" agentId="a1" />)
-    connectAndFrame()
-    const original = incoming(1)
-    boundary(1, 100)
-    presentWithoutRtp(original)
-    const firstFresh = incoming(2)
-    presentWithoutRtp(firstFresh)
-    mockMachineStart.mockClear()
-    boundary(1, 200)
-    typeA()
-    expect(mockSendInput.mock.calls).toEqual([])
-    expect(mockMachineStart).toHaveBeenCalledWith(expect.any(Function), { captureId: 'capture-test', generation: 1 })
-    const secondFresh = incoming(3)
-    presentWithoutRtp(secondFresh)
-    typeA()
-    expect(mockSendInput.mock.calls).toEqual([[{ kind: 'key_down', key: 'a', code: '', key_code: 0, text: 'a', modifiers: 0, capture_id: 'capture-test', capture_generation: 1 }]])
+  it('requires new picture proof after a same-generation marker changes, without holding input', () => {
+    withNoticeClock(() => {
+      render(<BrowserLiveView sessionId="s1" agentId="a1" />)
+      connectAndFrame(); mediaAvailable(false); noticeTick(10)
+      const original = incoming(1)
+      boundary(1, 100)
+      presentWithoutRtp(original)
+      const firstFresh = incoming(2)
+      presentWithoutRtp(firstFresh)
+      expect(firstFresh).not.toHaveAttribute('data-dimmed')
+      mockMachineStart.mockClear()
+      boundary(1, 200)
+      freshKeys()
+      expect(mockMachineStart.mock.calls).toEqual([[expect.any(Function)]])
+      noticeTick(2_000)
+      expect(firstFresh).toHaveAttribute('data-dimmed', 'true')
+      const secondFresh = incoming(3)
+      presentWithoutRtp(secondFresh)
+      expect(secondFresh).not.toHaveAttribute('data-dimmed')
+      freshKeys()
+    })
   })
 
   // The satisfied fresh-viewer requirement must not linger. requiresFreshViewerRef
@@ -1117,7 +1176,7 @@ describe('BrowserLiveView fresh viewer fallback for missing received timestamps'
     const fresh = incoming(2)
     presentWithoutRtp(fresh)
     typeA()
-    expect(mockSendInput.mock.calls).toEqual([[{ kind: 'key_down', key: 'a', code: '', key_code: 0, text: 'a', modifiers: 0, capture_id: 'capture-test', capture_generation: 1 }]])
+    expect(mockSendInput.mock.calls).toEqual([[{ kind: 'key_down', key: 'a', code: '', key_code: 0, text: 'a', modifiers: 0 }]])
     mockSendInput.mockClear()
     // The fresh viewer now carries real RTP timestamps: a newer boundary on
     // the same generation is provable in place, without another peer.
@@ -1125,27 +1184,31 @@ describe('BrowserLiveView fresh viewer fallback for missing received timestamps'
     boundary(1, 200)
     act(() => emitBrowserFrame(fresh, { rtpTimestamp: 200, expectedDisplayTime: performance.now() - 1 }))
     typeA()
-    expect(mockSendInput.mock.calls).toEqual([[{ kind: 'key_down', key: 'a', code: '', key_code: 0, text: 'a', modifiers: 0, capture_id: 'capture-test', capture_generation: 1 }]])
+    expect(mockSendInput.mock.calls).toEqual([[{ kind: 'key_down', key: 'a', code: '', key_code: 0, text: 'a', modifiers: 0 }]])
     expect(mockMachineStop).toHaveBeenCalledTimes(1)
     expect(mockMachineStart).toHaveBeenCalledTimes(1)
   })
 
-  it('cannot authorize an old fallback peer when another generation commits during negotiation', () => {
-    render(<BrowserLiveView sessionId="s1" agentId="a1" />)
-    connectAndFrame()
-    const original = incoming(1)
-    boundary(1, 100)
-    presentWithoutRtp(original)
-    act(() => wsCallbacksRef.current!.onVideoHealth({ type: 'browser_video_health', session_id: 's1', state: 'transitioning', capture_id: 'capture-test', capture_generation: 2 }))
-    incoming(2, 1)
-    mockMachineStart.mockClear()
-    boundary(2, 200)
-    typeA()
-    expect(mockSendInput.mock.calls).toEqual([])
-    expect(mockMachineStart).toHaveBeenCalledWith(expect.any(Function), { captureId: 'capture-test', generation: 2 })
-    const current = incoming(3, 2)
-    presentWithoutRtp(current)
-    typeA()
-    expect(mockSendInput.mock.calls).toEqual([[{ kind: 'key_down', key: 'a', code: '', key_code: 0, text: 'a', modifiers: 0, capture_id: 'capture-test', capture_generation: 2 }]])
+  it('does not let an old fallback peer prove a newer generation while input stays open', () => {
+    withNoticeClock(() => {
+      render(<BrowserLiveView sessionId="s1" agentId="a1" />)
+      connectAndFrame(); mediaAvailable(false); noticeTick(10)
+      const original = incoming(1)
+      boundary(1, 100)
+      presentWithoutRtp(original)
+      act(() => wsCallbacksRef.current!.onVideoHealth({ type: 'browser_video_health', session_id: 's1', state: 'transitioning', capture_id: 'capture-test', capture_generation: 2 }))
+      const old = incoming(2, 1)
+      mockMachineStart.mockClear()
+      boundary(2, 200)
+      presentWithoutRtp(old)
+      noticeTick(2_000)
+      expect(old).toHaveAttribute('data-dimmed', 'true')
+      freshKeys()
+      expect(mockMachineStart.mock.calls).toEqual([[expect.any(Function)]])
+      const current = incoming(3, 2)
+      presentWithoutRtp(current)
+      expect(current).not.toHaveAttribute('data-dimmed')
+      freshKeys()
+    })
   })
 })

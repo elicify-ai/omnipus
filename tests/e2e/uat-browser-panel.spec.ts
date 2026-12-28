@@ -500,12 +500,12 @@ async function clickRemotePoint(page: Page, remote: { x: number; y: number }): P
   await page.mouse.click(offX + remote.x * scale, offY + remote.y * scale);
 }
 
-/** Wait until the panel's explicit viewport handoff says input has resumed. */
-async function waitForViewportInput(page: Page): Promise<void> {
-  await expect(
-    page.getByText('Resizing browser. Input will resume when the new picture is ready.'),
-    'the viewport handoff never finished, so measuring remote input would only measure rejected input',
-  ).toBeHidden({ timeout: 45_000 });
+/** Check input admission independently of picture or resize state (#2334 B1/Q5). */
+async function waitForLiveInput(page: Page): Promise<void> {
+  const readyFrame = browserLivePanel(page)
+    .locator('[data-input-mode="dedicated"][data-input-state="ready"]:not([data-input-blocked-by])')
+    .getByTestId('browser-live-frame');
+  await expect(readyFrame, 'the live panel must admit input before measuring remote actions').toBeVisible({ timeout: 45_000 });
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -621,9 +621,9 @@ test.describe('UAT Group C — the live browser panel', () => {
     // never actually loaded. Same confirmation UAT-14 already uses at its own
     // navigation, a few lines below.
     await expect(addressBar(page)).toHaveValue(/herokuapp\.com\/large\/?$/, { timeout: 45_000 });
-    await waitForViewportInput(page);
-    // The viewport handoff text clearing means input resumed — it says
-    // nothing about the decode pipeline. UAT-13 flaked on CI (job
+    await waitForLiveInput(page);
+    // Input readiness says nothing about the decode pipeline. UAT-13
+    // flaked on CI (job
     // 107857384754, run 36066315713): the connection verdict was already
     // 'video' and the WebRTC debug dump showed a healthy, connected peer
     // with RTP already arriving (bytesReceived=160, packetsReceived=4) but
@@ -633,7 +633,7 @@ test.describe('UAT Group C — the live browser panel', () => {
     // attempt decoded frames immediately and passed with mean luminance
     // 243.8). Wait on the real, already-available signal
     // (HTMLVideoElement.getVideoPlaybackQuality — see decodedFrames() below)
-    // instead of sampling blind the instant the handoff text disappears.
+    // instead of sampling blind as soon as input is ready.
     await expect
       .poll(() => decodedFrames(video), {
         message: 'no frame was ever decoded before the luminance sample — see decodedFrames()',
@@ -736,7 +736,7 @@ test.describe('UAT Group C — the live browser panel', () => {
     await navigateLiveBrowser(page, `${HEROKU}/`);
     await expect(addressBar(page)).toHaveValue(/herokuapp\.com\/?$/, { timeout: 45_000 });
     await page.waitForTimeout(2_000);
-    await waitForViewportInput(page);
+    await waitForLiveInput(page);
 
     const media = await video.evaluate((el) => {
       const v = el as HTMLVideoElement;
@@ -889,7 +889,7 @@ test.describe('UAT Group C — the live browser panel', () => {
     // already done so without clicking anything in the picture.
     await navigateLiveBrowser(page, `${HEROKU}/login`);
     await expect(addressBar(page)).toHaveValue(/\/login$/, { timeout: 45_000 });
-    await waitForViewportInput(page);
+    await waitForLiveInput(page);
     const afterOmniboxLabel = (await chip.innerText()).trim();
 
     // Hand it back with the advertised escape (Esc — named on screen, which is

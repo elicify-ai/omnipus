@@ -1,0 +1,59 @@
+{
+  "about": "Expected bytes of the browser input protocol omnipus.input.v2, calculated by hand from the packet layout. Server and panel tests read this file. Never regenerate it from an encoder.",
+  "layout": "'OBI', version 02, kind byte, 32-bit little-endian field mask, then the present fields in bit order. Numbers are 64-bit little-endian floats, text is a 16-bit little-endian byte length plus UTF-8, lost_unstarted is one byte 00 or 01.",
+  "packets": [
+    {
+      "name": "finished",
+      "length": 33,
+      "hex": "4f4249020800801100000000000000f03f00000000000010400000000000003140",
+      "message": {
+        "type": "browser_input_finished",
+        "input_epoch": 1,
+        "control_epoch": 4,
+        "finished_through_seq": 17
+      }
+    },
+    {
+      "name": "dropped_unstarted_lost",
+      "length": 34,
+      "hex": "4f4249020900806100000000000000f03f0000000000001040000000000000374001",
+      "message": {
+        "type": "browser_input_dropped",
+        "input_epoch": 1,
+        "control_epoch": 4,
+        "through_seq": 23,
+        "lost_unstarted": true
+      }
+    },
+    {
+      "name": "dropped_nothing_unstarted_lost",
+      "length": 34,
+      "hex": "4f4249020900806100000000000000f03f0000000000001040000000000000374000",
+      "message": {
+        "type": "browser_input_dropped",
+        "input_epoch": 1,
+        "control_epoch": 4,
+        "through_seq": 23,
+        "lost_unstarted": false
+      }
+    },
+    {
+      "name": "mouse_down",
+      "length": 79,
+      "hex": "4f424902021f800b000000000000c0794000000000000058400000000000009440000000000080864004006c656674000000000000f03f000000000000104000000000000032400000000000000040",
+      "message": {
+        "type": "browser_input",
+        "kind": "mouse_down",
+        "x": 412,
+        "y": 96,
+        "capture_width": 1280,
+        "capture_height": 720,
+        "button": "left",
+        "input_epoch": 1,
+        "control_epoch": 4,
+        "reliable_seq": 18,
+        "gesture_barrier": 2
+      }
+    }
+  ]
+}

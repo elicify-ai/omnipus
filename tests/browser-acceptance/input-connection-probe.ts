@@ -1,14 +1,47 @@
+import { readFileSync } from 'node:fs';
 import { expect, type Page } from '@playwright/test';
+import { decodeBrowserInput } from '../../src/lib/browserInputCodec';
 import { browserLiveVideo } from '../e2e/fixtures/selectors';
 
+// #2334 §3a: accept captured bytes, using the same v2 reader as the codec tests.
+export function readV2InputPacket(bytes: readonly number[]) {
+  return decodeBrowserInput(Uint8Array.from(bytes));
+}
+
 export type InputState = { nonce: number; clicks: number; downs: number; ups: number; held: number; scroll: number; drags: number; errors: number; text: string };
-export type RouteEvent = { route: string; kind: string; at: number; encoding: 'json' | 'binary-v1'; bytes: number };
+export type RouteEvent = { route: string; kind: string; at: number; encoding: 'binary-v1' | 'binary-v2' | 'invalid-input'; bytes: number; validV2Layout?: boolean };
+
+export function isV2InputRoute(row: RouteEvent) {
+  return row.encoding === 'binary-v2' && row.validV2Layout === true;
+}
+
+// #2334 §3a: run the same codec in the viewer. Only the validation result
+// leaves the viewer; key/text bytes never enter the evidence or reach Node.
+export async function instrumentV2Routes(page: Page, audioInactive = false) {
+  const { default: ts } = await import('typescript');
+  const codec = new URL('../../src/lib/browserInputCodec.ts', import.meta.url);
+  const compiled = ts.transpileModule(readFileSync(codec, 'utf8'), {
+    fileName: 'browserInputCodec.ts',
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+    reportDiagnostics: true,
+  });
+  if (compiled.diagnostics?.length) throw Error('Could not transpile the shared v2 input codec');
+  await page.addInitScript({ content: `(() => {
+    const exports = {};
+    ${compiled.outputText}
+    Object.defineProperty(window, '__inputSmokeReadV2', { value: exports.decodeBrowserInput });
+  })();` });
+  await instrumentRoutes(page, audioInactive);
+}
+type WheelPacket = { route: string; ordered: boolean; bytes: number[] };
 type Geometry = { left: number; top: number; width: number; height: number; canvasWidth: number; canvasHeight: number };
 type Observation = { state: InputState; geometry: Geometry };
 type RuntimeProbe = {
   sample(): Observation | null;
   sameMedia(): boolean;
   routes: RouteEvent[];
+  wheelPackets: WheelPacket[];
+  browserSocketSends(): number;
   closeInput(): void;
   closeSocket(): void;
   openedSockets(): number;
@@ -16,26 +49,41 @@ type RuntimeProbe = {
   mediaStats(): Promise<Array<Record<string, unknown>>>;
   frameTiming(): Array<Record<string, number>>;
 };
-type ProbeWindow = Window & { __inputSmoke: RuntimeProbe };
+type ProbeWindow = Window & { __inputSmoke: RuntimeProbe; __inputSmokeReadV2?: typeof decodeBrowserInput };
 
 export async function instrumentRoutes(page: Page, audioInactive = false) {
   await page.addInitScript(({ audioInactive }) => {
-    const routes: RouteEvent[] = [], peers: Array<{ pc: RTCPeerConnection; labels: string[] }> = [], sockets: WebSocket[] = [];
-    function record(route: string, data: unknown) {
+    const routes: RouteEvent[] = [], wheelPackets: WheelPacket[] = [];
+    const peers: Array<{ pc: RTCPeerConnection; labels: string[] }> = [], sockets: WebSocket[] = [];
+    function record(route: string, data: unknown, ordered?: boolean) {
       const kinds = ['mouse_move', 'mouse_down', 'mouse_up', 'wheel', 'key_down', 'key_up', 'text'];
-      if (typeof data === 'string') {
-        let frame; try { frame = JSON.parse(data); } catch { return; }
-        if (frame.type === 'browser_input' && kinds.includes(frame.kind)) routes.push({ route, kind: frame.kind, at: performance.now(), encoding: 'json', bytes: new TextEncoder().encode(data).length });
-        return;
-      }
-      // Observe the versioned packet header without retaining user payloads.
-      // Full framing/schema admission is independently tested at the server.
       const bytes = data instanceof ArrayBuffer ? new Uint8Array(data) : ArrayBuffer.isView(data) ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength) : null;
-      if (bytes && bytes.length >= 9 && bytes.length <= 65536 && bytes[0] === 79 && bytes[1] === 66 && bytes[2] === 73 && bytes[3] === 1 && kinds[bytes[4] - 1]) {
-        routes.push({ route, kind: kinds[bytes[4] - 1], at: performance.now(), encoding: 'binary-v1', bytes: bytes.length });
+      const readV2 = (window as unknown as ProbeWindow).__inputSmokeReadV2;
+      const recordInvalidInput = () => {
+        if (readV2 && (route === 'input-reliable' || route === 'input-hover')) {
+          routes.push({ route, kind: 'invalid', at: performance.now(), encoding: 'invalid-input', bytes: bytes?.length ?? 0 });
+        }
+      };
+      if (!bytes || bytes.length < 9 || bytes.length > 65536 || bytes[0] !== 79 || bytes[1] !== 66 || bytes[2] !== 73) return recordInvalidInput();
+      const kind = kinds[bytes[4] - 1];
+      // #2334 §3a: keep v1 header-only evidence for older acceptance runs.
+      const encoding = bytes[3] === 2 ? 'binary-v2' : bytes[3] === 1 ? 'binary-v1' : null;
+      if (!kind || !encoding) return recordInvalidInput();
+      const row: RouteEvent = { route, kind, at: performance.now(), encoding, bytes: bytes.length };
+      if (encoding === 'binary-v2' && readV2) {
+        try { row.validV2Layout = readV2(bytes).kind === kind; }
+        catch { row.validV2Layout = false; }
       }
+      routes.push(row);
+      if (encoding !== 'binary-v2' || kind !== 'wheel' || ordered === undefined) return;
+      // Keep only numeric wheel payloads. Do not retain text, keys or trailing bytes.
+      const mask = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(5, true);
+      if (mask & ~0x000f886f) return;
+      let fields = 0;
+      for (let bits = mask; bits; bits &= bits - 1) fields++;
+      if (bytes.length === 9 + fields * 8) wheelPackets.push({ route, ordered, bytes: Array.from(bytes) });
     }
-    let openedSockets = 0;
+    let openedSockets = 0, browserSocketSends = 0;
     const NativePeer = window.RTCPeerConnection;
     window.RTCPeerConnection = class extends NativePeer {
       constructor(...args: ConstructorParameters<typeof NativePeer>) { super(...args); peers.push({ pc: this, labels: [] }); }
@@ -48,7 +96,7 @@ export async function instrumentRoutes(page: Page, audioInactive = false) {
         const channel = super.createDataChannel(label, options);
         peers.find(row => row.pc === this)!.labels.push(label);
         const send = channel.send.bind(channel);
-        channel.send = ((data: Parameters<RTCDataChannel['send']>[0]) => { send(data); record(label, data); }) as typeof channel.send;
+        channel.send = ((data: Parameters<RTCDataChannel['send']>[0]) => { send(data); record(channel.label, data, channel.ordered); }) as typeof channel.send;
         return channel;
       }
     };
@@ -58,10 +106,16 @@ export async function instrumentRoutes(page: Page, audioInactive = false) {
         super(...args);
         if (new URL(String(args[0]), location.href).pathname === '/api/v1/browser/ws') { sockets.push(this); this.addEventListener('open', () => { openedSockets++; }); }
       }
-      send(data: Parameters<WebSocket['send']>[0]) { super.send(data); if (sockets.includes(this)) record('websocket', data); }
+      send(data: Parameters<WebSocket['send']>[0]) {
+        const browserSocket = sockets.includes(this);
+        if (browserSocket) browserSocketSends++; // Independent of payload type or decoding.
+        super.send(data);
+        if (browserSocket) record('websocket', data);
+      }
     };
     (window as unknown as ProbeWindow).__inputSmoke = {
-      openedSockets: () => openedSockets, routes, sample: () => null, sameMedia: () => false, frameTiming: () => [],
+      openedSockets: () => openedSockets, routes, wheelPackets, browserSocketSends: () => browserSocketSends,
+      sample: () => null, sameMedia: () => false, frameTiming: () => [],
       closeInput() {
         const active = peers.filter(row => row.labels.includes('input-reliable') && row.pc.connectionState !== 'closed');
         if (active.length !== 1 || active[0].pc.getTransceivers().length !== 0) throw Error('Expected exactly one data-only input peer');
@@ -182,8 +236,44 @@ export async function point(page: Page, x: number, y: number) {
 }
 
 export async function routeEvidence(page: Page) {
-  return page.evaluate(() => { const p = (window as unknown as ProbeWindow).__inputSmoke; return { routes: p.routes, peers: p.peers(), sameMedia: p.sameMedia(), openedSockets: p.openedSockets() }; });
+  return page.evaluate(() => {
+    const p = (window as unknown as ProbeWindow).__inputSmoke;
+    return { routes: p.routes, wheelPackets: p.wheelPackets, browserSocketSends: p.browserSocketSends(), peers: p.peers(), sameMedia: p.sameMedia(), openedSockets: p.openedSockets() };
+  });
 }
+// #2334: count every raw browser-socket send between caller-supplied input marks.
+// This neither identifies nor excludes frames by payload.
+export function inputSocketWindows(page: Page) {
+  const read = () => page.evaluate(() => ({
+    documentStart: performance.timeOrigin,
+    sends: (window as unknown as ProbeWindow).__inputSmoke.browserSocketSends(),
+  }));
+  let begin: { label: string; documentStart: number; sends: number } | undefined;
+  let completed = 0;
+  const unexpected: Array<{ window: string; sends: number }> = [];
+  return {
+    async start(label: string) {
+      if (begin) throw Error(`Unclosed browser input window: ${begin.label}`);
+      begin = { label, ...await read() };
+    },
+    async end() {
+      if (!begin) throw Error('Cannot end an unopened browser input window');
+      const after = await read();
+      if (after.documentStart !== begin.documentStart || after.sends < begin.sends) {
+        throw Error(`Browser socket count reset during input window: ${begin.label}`);
+      }
+      if (after.sends !== begin.sends) unexpected.push({ window: begin.label, sends: after.sends - begin.sends });
+      begin = undefined;
+      completed++;
+    },
+    unexpectedSends() {
+      if (begin) throw Error(`Unclosed browser input window: ${begin.label}`);
+      if (!completed) throw Error('No completed browser input window');
+      return [...unexpected];
+    },
+  };
+}
+
 export async function disconnect(page: Page, mode: string) {
   await page.evaluate(dedicated => { const p = (window as unknown as ProbeWindow).__inputSmoke; if (dedicated) p.closeInput(); else p.closeSocket(); }, mode === 'dedicated');
 }

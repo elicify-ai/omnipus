@@ -30,9 +30,10 @@ const { mockSendControl, mockSendInput, callbacksRef } = vi.hoisted(() => ({
 // D5: importOriginal so the real translateBrowserErrorMessage (now imported
 // by BrowserLiveView for the D5 fix) stays live under this mock — only
 // BrowserLiveWsConnection itself is replaced.
-vi.mock('@/lib/browserInputWebRTC', async () => {
+vi.mock('@/lib/browserInputWebRTC', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/browserInputWebRTC')>()
   const { dedicatedInputSessionStub } = await import('./dedicatedInputTestUtils')
-  return { BrowserInputWebRTCSession: dedicatedInputSessionStub(mockSendInput) }
+  return { ...actual, BrowserInputWebRTCSession: dedicatedInputSessionStub(mockSendInput) }
 })
 
 vi.mock('@/lib/browserLiveWs', async (importOriginal) => {
@@ -167,12 +168,14 @@ describe('BrowserLiveView — video sink mount gating (attached vs. not)', () =>
     expect(screen.getByTestId('browser-live-video').className).toContain('object-contain')
   })
 
-  it('shows the "waiting for first frame" overlay until the video decodes real dimensions, then clears it', () => {
+  it('shows P1 until a real frame presents with decoded dimensions', () => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
     connectAndFrame()
 
     expect(screen.getByTestId('browser-live-waiting-overlay')).toBeInTheDocument()
-    expect(screen.getByText('Waiting for the first frame…')).toBeInTheDocument()
+    expect(screen.getAllByText('Connecting to the live browser…')).toHaveLength(1)
+    fireEvent.loadedMetadata(screen.getByTestId('browser-live-video'))
+    expect(screen.getAllByText('Connecting to the live browser…')).toHaveLength(1)
 
     act(() => {
       decodeFrame()

@@ -9,7 +9,7 @@ Decisions applied: architect check 72230dc59, early review ac1139f8b, architect 
 Merged 27 December 2026 from three parts. Each part keeps its own text; nothing was reworded in the merge.
 - Part A, the connection: connection section v4 (sha256 a67e5e49011b…). Files: `src/lib/browserWebRTC.ts` and its test.
 - Part B, the panel and input: panel section (sha256 9d1c879fb238…). Files: `src/components/browser/BrowserLiveView.tsx`, `src/lib/browserInputWebRTC.ts` and helpers, their tests, `docs/browser.md`.
-- Part C, the server: server lane, after #2306.
+- Part C, the server: Team C, after #2306 (contract, generated files and server code). Rows S11 to S17 and the changes marked 18:10Z or 18:14Z were added on 27 December 2026, after the merge.
 - Part D, the ADR-081 amendment written by the architect.
 
 Decided and not up for review: the four messages (product owner 07:26Z), inputs drop after 3 s, clicks allowed while the picture is interrupted (product owner 07:22Z). The seven points of the early review and their status are in Part B, section 4a.
@@ -322,11 +322,116 @@ Today the server sends nothing to the panel on the input channels, so the panel 
 | # | Message | Direction, path | Fields |
 |---|---|---|---|
 | M1 | Inputs finished | server → panel, on the ordered input channel; protocol becomes `omnipus.input.v2`, server-to-panel kinds added | `input_epoch`, `control_epoch`, `finished_through_seq` (highest ordered sequence that ended: carried out, or refused for a reason other than too many at once; early-review point 4) |
-| M2 | Inputs dropped | same path | `input_epoch`, `control_epoch`, `through_seq`, `waited_ms`, `lost_unstarted` (true when at least one dropped input had not started; no per-kind counts), `released_held: true` (server released every held button and key). Sent in two cases: waiting inputs have waited 3 s (also when a running input reaches its 3 s), or the queue is full |
+| M2 | Inputs dropped | same path | `input_epoch`, `control_epoch`, `through_seq` (everything up to here is settled), `lost_unstarted` (true when at least one dropped input had not started; no per-kind counts). Everything held is released before a later input runs. Sent when waiting inputs have waited 3 s, when a running input reaches its 3 s (`lost_unstarted` is false if nothing was waiting), when the queue is full, when a command such as "Back" discards older waiting inputs (then with the OLD `control_epoch`), when an input's command does not come within 3 s (then with the input's own `control_epoch`), and when an input is refused for too many at once. The waited time goes to the server log only (18:10Z) |
 | M3 | Input frame | panel → server | `capture_generation` and `capture_id` are removed from the input frame at once. `x`, `y` are always sent with `capture_width`, `capture_height` taken from the same measurement; the server places the click by that size. |
 | M4 | Input state | server → panel (socket) | Reason `reliable input queue expired` is no longer sent; M2 replaces it. No pause, so no "take control again" after a drop. M4 may take a reason out, but no field of `browser_input_state` may be renamed or become required (an old page reads P4 only in the shape it knows). |
 | M6 | Old protocol | server → old page | A channel opened with `omnipus.input.v1` is refused, and the server sends the input state `failed` with P4 as its reason. Never a silent failure |
-| M5 | Video connection closed by the server | server → panel | Decided: existing `browser_webrtc_state`, reason `offer_superseded`, field `offer_id`. This lane writes the contract change, with the server work. The panel shows no text from it; cause and attempt numbers go to the log |
+| M5 | Video connection closed by the server | server → panel | Decided: existing `browser_webrtc_state`, reason `offer_superseded`, field `offer_id`. Team C writes the contract change, with the server work. It is sent with `available: true` and never names an offer that is already the live connection (Part C S13). The panel shows no text from it; cause and attempt numbers go to the log |
+
+#### 3a. Packet layout `omnipus.input.v2` for M1, M2 and M3
+
+The example bytes were worked out by hand from these tables, not with an encoder.
+
+##### Common rules
+
+| Rule | Value |
+|---|---|
+| Channels | M1 and M2: server to panel, only on `input-reliable`. M3: panel to server, on `input-reliable` and `input-hover` |
+| Numbers | 64-bit float, little-endian, 8 bytes |
+| Text | Length in bytes as a 16-bit whole number, little-endian, then UTF-8 |
+| `lost_unstarted` | One byte: `00` = false, `01` = true. Any other value is refused |
+| Order | Present fields follow each other in bit order, without gaps |
+| Refused | Any version byte other than `02`, unknown kind, a set bit that the kind does not have, missing or extra bytes, more than 65536 bytes |
+
+The kind byte replaces the field `type` for M1 and M2, and `kind` for M3.
+
+##### Header (all packets, 9 bytes)
+
+| Offset | Length | Content |
+|---|---|---|
+| 0 | 3 | `4f 42 49` ("OBI") |
+| 3 | 1 | Version `02` |
+| 4 | 1 | Kind: 1 `mouse_move`, 2 `mouse_down`, 3 `mouse_up`, 4 `wheel`, 5 `key_down`, 6 `key_up`, 7 `text`, 8 = M1 finished, 9 = M2 dropped |
+| 5 | 4 | Field mask, 32 bits, little-endian |
+
+##### M1 `browser_input_finished`: 33 bytes, kind 8, mask always `0x00118000`
+
+| Offset | Length | Field | Bit |
+|---|---|---|---|
+| 9 | 8 | `input_epoch` | 15 |
+| 17 | 8 | `control_epoch` | 16 |
+| 25 | 8 | `finished_through_seq` | 20 |
+
+Example: `input_epoch` 1, `control_epoch` 4, `finished_through_seq` 17
+
+```
+4f4249 02 08 00801100 000000000000f03f 0000000000001040 0000000000003140
+```
+
+##### M2 `browser_input_dropped`: 34 bytes, kind 9, mask always `0x00618000`
+
+| Offset | Length | Field | Bit |
+|---|---|---|---|
+| 9 | 8 | `input_epoch` | 15 |
+| 17 | 8 | `control_epoch` | 16 |
+| 25 | 8 | `through_seq` | 21 |
+| 33 | 1 | `lost_unstarted` | 22 |
+
+Example: `input_epoch` 1, `control_epoch` 4, `through_seq` 23, `lost_unstarted` true. With false only the last byte changes to `00`.
+
+```
+4f4249 02 09 00806100 000000000000f03f 0000000000001040 0000000000003740 01
+```
+
+##### M3 `browser_input`: kinds 1 to 7, length depends on the fields
+
+| Bit | Field | Type |
+|---|---|---|
+| 0 | `x` | number |
+| 1 | `y` | number |
+| 2 | `capture_width` | number |
+| 3 | `capture_height` | number |
+| 4 | `button` | text |
+| 5 | `delta_x` | number |
+| 6 | `delta_y` | number |
+| 7 | `key` | text |
+| 8 | `code` | text |
+| 9 | `key_code` | number |
+| 10 | `text` | text |
+| 11 | `modifiers` | number |
+| 12 | `url` | text |
+| 13 | was `capture_generation` | refused when set |
+| 14 | was `capture_id` | refused when set |
+| 15 | `input_epoch` | number |
+| 16 | `control_epoch` | number |
+| 17 | `reliable_seq` | number |
+| 18 | `hover_seq` | number |
+| 19 | `gesture_barrier` | number |
+| 20 to 31 | not in M3 | refused when set |
+
+Bits 0 to 12 and 15 to 19 are the same as in v1.
+
+Example: a left mouse press, 79 bytes, mask `0x000b801f`
+
+| Offset | Length | Field | Value | Bytes |
+|---|---|---|---|---|
+| 9 | 8 | `x` | 412 | `0000000000c07940` |
+| 17 | 8 | `y` | 96 | `0000000000005840` |
+| 25 | 8 | `capture_width` | 1280 | `0000000000009440` |
+| 33 | 8 | `capture_height` | 720 | `0000000000808640` |
+| 41 | 6 | `button` | "left" | `0400 6c656674` |
+| 47 | 8 | `input_epoch` | 1 | `000000000000f03f` |
+| 55 | 8 | `control_epoch` | 4 | `0000000000001040` |
+| 63 | 8 | `reliable_seq` | 18 | `0000000000003240` |
+| 71 | 8 | `gesture_barrier` | 2 | `0000000000000040` |
+
+```
+4f4249 02 02 1f800b00 0000000000c07940 0000000000005840 0000000000009440 0000000000808640 04006c656674 000000000000f03f 0000000000001040 0000000000003240 0000000000000040
+```
+
+##### Shared golden file
+
+`contracts/testdata/browser-input-v2-packets.json` holds these examples (M2 with true and with false). The server test and the panel test both read it. It is never regenerated from an encoder.
 
 ### 4. The video connection's four reports (architect: B, 07:40Z)
 
@@ -354,10 +459,10 @@ Source: the early review of 27 Dec 2026 (07:45Z) in the coordination folder of t
 |---|---|---|---|---|
 | 1 | The 15 s start at the first sign, not after the connection's own 15 s | Yes; one clock, dim at 2 s, P3 at 15 s; first sign as a separate `unsteady` report (B) | Built: one clock with a start time from any source (section 2); listener for `unsteady`, `dropped` (with `downMs`), `trying-again`, `back` | Video connection file: send `unsteady` and `downMs` (open, connection lane) |
 | 2 | Connected is not "picture there" | Dimming and P3 also follow `browser_video_health` | Built: a stopped feed is a first sign and counts as picture missing | None |
-| 3 | A refused new picture leaves the old page | Server asks again through the existing limited repeat for a stopped picture; until the new page's picture is there, the picture counts as not back | Built: a picture not proven for the current page counts as missing (dim at 2 s, P3 at 15 s); the old picture is never shown as live without a message past 15 s | Server: ask again (open, server lane after #2306) |
-| 4 | Inputs the server refuses | "Finished with up to X", moving on for refused ones; only too many at once counts as dropped | Today no panel rule waits on answers, so a refusal cannot break a healthy connection; the 10 s rule is built with M1 and counts "finished", not "done" | Server: finished-with report (open, server lane after #2306); contract M1 (open) |
-| 5 | Server's 2 s single-input limit vs 2 s hang | One limit, 3 s: what has not got through after 3 s ends, everything waiting is dropped with it at the same moment, held buttons are released; the next input the person makes starts normally; a started input is never repeated and never reported as not carried out | Nothing to build: P2 only on `lost_unstarted` | Server: 3 s limit (open, server lane after #2306) |
-| 6 | A new picture cancels a running input on the server | A new picture does not cancel an input | Built: the panel no longer sends a picture number and no longer releases held input on a picture change | Server (open, server lane after #2306) |
+| 3 | A refused new picture leaves the old page | Server asks again through the existing limited repeat for a stopped picture; until the new page's picture is there, the picture counts as not back | Built: a picture not proven for the current page counts as missing (dim at 2 s, P3 at 15 s); the old picture is never shown as live without a message past 15 s | Server: ask again (open, Team C after #2306) |
+| 4 | Inputs the server refuses | "Finished with up to X", moving on for refused ones; only too many at once counts as dropped | Today no panel rule waits on answers, so a refusal cannot break a healthy connection; the 10 s rule is built with M1 and counts "finished", not "done" | Server: finished-with report (open, Team C after #2306); contract M1 (open) |
+| 5 | Server's 2 s single-input limit vs 2 s hang | One limit, 3 s: what has not got through after 3 s ends, everything waiting is dropped with it at the same moment, held buttons are released; the next input the person makes starts normally; a started input is never repeated and never reported as not carried out | Nothing to build: P2 only on `lost_unstarted` | Server: 3 s limit (open, Team C after #2306) |
+| 6 | A new picture cancels a running input on the server | A new picture does not cancel an input | Built: the panel no longer sends a picture number and no longer releases held input on a picture change | Server (open, Team C after #2306) |
 | 7 | "Back" cannot turn red on Linux | Recorded order of events as a test, plus the 30 runs on macOS | None | Test with the recorded order (open, test author; row S4r); the 30 runs on macOS (early reviewer) |
 
 Smaller points: the input gate keeps only "allowed to act" and "input connection ready" (built; a test demands it, test author). The resize text and its timer go (built). Clicking after hard scrolling: measure once afterwards, no rule now.
@@ -366,9 +471,9 @@ Smaller points: the input gate keeps only "allowed to act" and "input connection
 
 | Trap | Covered by |
 |---|---|
-| Mouse release always gets through | B9; held buttons are tracked in the panel and released on input failure; M2 `released_held`; scenario S6 |
+| Mouse release always gets through | B9; held buttons are tracked in the panel and released on input failure; the server releases everything held before a later input runs (M2, Part C S15); scenario S6 |
 | Position and panel size together | M3; one measurement gives x, y, width and height; scenario S7 |
-| The agent's own tools unchanged | B10; no file of the agent's browser tool is in this lane; the server lane carries the regression test |
+| The agent's own tools unchanged | B10; no file of the agent's browser tool is in this lane; the server part (Team C) carries the regression test |
 | Test row "input during pause" (`BrowserLiveView.dedicatedInput.test.tsx`, `it.each(... 'input during pause')`) demands today's pause | That row and the whole "automatically recovers pressure" set are replaced by S1 to S3, reason: the #2334 decision of 27 Dec 2026 and this spec. The new rows are written by the test author, not the developer. |
 | Never send an offer without a usable address | Input connection keeps the shared wait; S9 checks no offer without a candidate |
 | No media server, relay or new connection | M1 and M2 use the existing input channel |
@@ -566,24 +671,53 @@ Not changed by the connection rules: the first-picture deadline rows (`BrowserLi
 | `src/lib/browserInputWebRTC.test.ts:559` | permits only one automatic pressure recovery per peer even when both pauses are eligible | 559: `it('permits only one automatic pressure recovery per peer even when both pauses are eligible', async () => {`<br>561: `const s = setup(() => { s.machine.beginControl(); return true }, { automaticRecoveryIdentity: () => 'focused-c`<br>563: `s.machine.applyState(pressureFailure); s.machine.applyControlAck(pressureAck)`<br>565: `s.machine.applyState({ ...pressureFailure, control_epoch: 1 })`<br>566: `s.machine.applyControlAck({ ...pressureAck, control_epoch: 2 })`<br>567: `expect(s.machine.state).toBe('paused')` | no paused state; drop report -> P2, release, next input sent at once | B7, B8 |
 
 
-# Part C. The server (#2334, server lane, after #2306)
+# Part C. The server (#2334, Team C, after #2306)
 
-Owner: server lane. Starts after #2306 has landed and after the final review of this spec. Sources: the architect's decisions of 27 December 2026 (07:14Z check, 07:38Z on the seven review points, 07:40Z on the four reports, 08:01Z on the contract, 09:01Z on the review of the merged spec) and the message table in Part B, section 3.
+Owner: Team C, for the contract, the generated files and the server code. Starts after #2306 has landed and after the final review of this spec. Sources: the architect's decisions of 27 December 2026 (07:14Z check, 07:38Z on the seven review points, 07:40Z on the four reports, 08:01Z on the contract, 09:01Z on the review of the merged spec, 18:10Z on contract and server plan, 18:14Z on the old Go tests) and the message table in Part B, section 3.
 
 | # | Server change | Decided | Observable result |
 |---|---|---|---|
 | S1 | Input channel protocol `omnipus.input.v2`; the input frame carries no picture number | Q3, 07:14Z | Input never waits for or is refused because of a picture number |
-| S2 | "Finished with up to X" (message M1): moves on for every ended input, also a refused one (reason to the log) | Early-review point 4, 07:38Z | A refused input never makes the panel count a healthy connection as broken |
-| S3 | "Inputs dropped" (message M2), sent in two cases: waiting inputs have waited 3 s, or the queue is full. A full queue drops the waiting ones and goes on; it no longer fails the connection. ("Only too many at once counts as dropped" applies to *refused* inputs, not to the 3 s rule.) The message says whether anything not yet started was lost; every held button and key is released | Q2, early-review point 4; architect check point 1 | Message P2 only when something not started was really lost |
-| S4 | One limit of 3 s for a single input on the two input channels ("Back", reload and opening an address keep their own limits): what has not got through after 3 s ends. When a running input reaches its 3 s, everything waiting is dropped with it, at the same moment. If something was waiting, M2 is sent (message P2), once. Held buttons and keys are released. The next input the person makes starts normally. A started input is never repeated and never reported as not carried out | Early-review point 5, 07:38Z; 09:01Z | A hang of 2 s gets through; nothing waits longer than 3 s |
-| S5 | A new picture does not cancel a running input | Early-review point 6 | A click during a page change is carried out |
-| S6 | A refused new picture: the server asks again through the existing limited repeat for a stopped picture (`browser_video_health`), no second mechanism | Early-review point 3, 07:38Z | The old page's picture is never shown as live past 15 s; the panel shows P3 if the new picture does not come |
+| S2 | "Finished with up to X" (message M1): moves on for every ended input, also a refused one (reason to the log). When a running input is cut off, M1 goes up to that input first; M2 for the rest follows | Early-review point 4, 07:38Z; 18:10Z | A refused input never makes the panel count a healthy connection as broken |
+| S3 | "Inputs dropped" (message M2), sent in the cases listed in Part B, section 3. A full queue drops the waiting ones, and the input that no longer fitted counts as dropped too; the queue goes on and no longer fails the connection. If a waiting input reaches 3 s while the running one is younger, the waiting ones are dropped, the running one may finish, and then everything held is released. ("Only too many at once counts as dropped" applies to *refused* inputs, not to the 3 s rule.) The message says whether anything not yet started was lost; every held button and key is released | Q2, early-review point 4; architect check point 1; 18:10Z | Message P2 only when something not started was really lost |
+| S4 | One limit of 3 s for a single input on the two input channels ("Back", reload and opening an address keep their own limits): what has not got through after 3 s ends. When a running input reaches its 3 s, everything waiting is dropped with it, at the same moment. M2 is sent once: with `lost_unstarted: true` if something was waiting (message P2), with `false` if only the running input was cut off (no message). Held buttons and keys are released. The next input the person makes starts normally. A started input is never repeated and never reported as not carried out | Early-review point 5, 07:38Z; 09:01Z; 18:10Z. The one 3 s rule replaces the exceptions for a matching release and for scroll steps that only served the old 1 s limit (18:14Z) | A hang of 2 s gets through; nothing waits longer than 3 s |
+| S5 | A new picture does not cancel a running input. `capture_input_frame.go` has no user left and is removed in the same change | Early-review point 6; 18:10Z | A click during a page change is carried out |
+| S6 | A refused new picture: the server asks again through the existing limited repeat for a stopped picture (`browser_video_health`), no second mechanism. The repeat starts at once after a refusal | Early-review point 3, 07:38Z; 18:10Z | The old page's picture is never shown as live past 15 s; the panel shows P3 if the new picture does not come |
 | S7 | A video offer the server throws away is reported with the existing `browser_webrtc_state`, reason `offer_superseded`, field `offer_id` (message M5) | 07:14Z | The panel starts again at once instead of waiting 30 s |
 | S8 | An old page (protocol v1) gets the input state `failed` with the reason text P4 "The live browser was updated. Reload the page to use it again." (message M6) | Product owner 07:26Z | Never a silent failure after an update |
-| S9 | Remove the reason `reliable input queue expired` from the input state (message M4) | 07:14Z | No pause and no "take control again" after a drop |
-| S10 | Repair for "Back" (repair 4 of the brief, `live_document_frame.go`): first prove the cause (record the number at the start as well), then repair. A page that Chrome takes back out of its memory (`BackForwardCacheRestore`) counts as a finished page change; the picture is confirmed like after a followed link | Review of the merged spec, point 1; 09:01Z | After "Back" a correct picture is not dimmed, no P3 shows, and a click arrives (S4b) |
+| S9 | Remove the reason `reliable input queue expired` from the input state (message M4). The server log keeps its line for an expired queue | 07:14Z; 18:14Z | No pause and no "take control again" after a drop |
+| S10 | Repair for "Back" (repair 4 of the brief, `live_document_frame.go`): first prove the cause (record the number at the start as well), then repair. Two causes are in view: the start and the end carry different numbers, or the start is reported after the end. A page that Chrome takes back out of its memory (`BackForwardCacheRestore`) counts as a finished page change; the picture is confirmed like after a followed link | Review of the merged spec, point 1; 09:01Z; 18:10Z | After "Back" a correct picture is not dimmed, no P3 shows, and a click arrives (S4b) |
+| S11 | Input around "Back", reload, opening an address, tab change and resize. The command and the inputs travel on different connections, so an input can arrive before its command. An input with any higher `control_epoch` of the same connection waits, under the 3 s rule, and runs after its own command; there is no separate limit, because the 3 s and the full queue already limit it. If its command does not come within 3 s, the input is dropped and reported (M2) with its own `control_epoch`; the connection stays open. Inputs run in the order they arrived on the ordered channel. If a command discards older waiting inputs, M2 is sent with the OLD `control_epoch`. An input that is dropped while the queue is held still counts in the numbering, so it never leaves a gap. A gap inside one `control_epoch` still fails the connection; a lower `control_epoch` is refused as today | 18:10Z, 18:14Z, 18:24Z, 18:25Z | A click made right after "Back" is carried out (B/S4), and the connection stays up |
+| S12 | An input on the ordered channel (click, key, text, scroll step, movement with a held button) refused by the limit on inputs per second counts as "too many at once": it is reported as dropped (M2), not as finished | 18:14Z | The person is told that it was not carried out |
+| S13 | M5 never names an offer that is already the live connection | 18:10Z | A working picture is never closed by a late report |
+| S14 | A new picture that is always refused stays inside the existing limit for repeats and does not loop | 18:10Z | The repeats end; P3 shows |
+| S15 | After a drop or a cut-off, everything held is released before a later input runs. If the release fails, no later input runs until it has worked. If it keeps failing, the connection fails as today | 18:10Z | Nothing stays held down and nothing is pressed again |
+| S16 | An input that runs out of its 3 s on the current connection is reported (M1, M2). A late answer for a replaced connection or an earlier command is still not sent | 18:14Z | No report is missing on a healthy connection, and none reaches the wrong one |
+| S17 | Damaged counters or a gap in the numbering fail the connection, as today. A pointer input without position or picture size is refused alone, and "finished" moves on | 18:10Z, 18:14Z | One bad click never costs the connection |
 
-Contract first: this lane writes the contract changes for M1, M2, M3, M4, M5 and M6 in `contracts/asyncapi.yaml` before the server code, and regenerates the generated types. In M3 the picture number leaves the input frame; in M4 the reason `reliable input queue expired` goes. The `browser_input_state` message keeps the shape old pages know: no field is renamed or becomes required.
+Server acceptance (added 27 December 2026; the numbers K1 to K14 are only for this table):
+
+| # | Given | When | Then | Row |
+|---|---|---|---|---|
+| K1 | A click was sent, then a new picture starts | The click is carried out | It reaches the page once, with one ending | S1, S5 |
+| K2 | Inputs 1 to 3 were sent; 2 is refused by the page | All three have ended | M1 reaches 3; the connection stays up | S2 |
+| K3 | An input runs; two wait | The running one reaches 3 s | M1 up to the running one, then one M2 with `through_seq` 3 and `lost_unstarted: true` | S3, S4 |
+| K4 | An input runs; nothing waits | It reaches 3 s | One M2 with `lost_unstarted: false` | S4 |
+| K5 | A waiting input reaches 3 s; the running one is younger | The running one ends | The waiting one is not carried out; the running one is; then the release | S3 |
+| K6 | The queue is full | One more input arrives | M2 with `through_seq` = that input; the next input runs; same connection | S3 |
+| K7 | A button and a key are held; an input is dropped | The next input runs | Both are released before it; nothing was pressed again | S15 |
+| K8 | As K7, but the release fails | The next input arrives | It does not run before a release has worked | S15 |
+| K9a | "Back" was applied | A click of the new round arrives after it | The click runs; the connection stays up | S11 |
+| K9b | "Back" has not arrived yet | The click of the new round arrives first, "Back" within 3 s | The click runs after "Back"; the next click runs too; the connection stays up | S11 |
+| K9c | The command never comes | A click with a higher `control_epoch` waits 3 s | It is not carried out; M2 names its own `control_epoch`; the connection stays open and the next valid input runs | S11 |
+| K9d | "Back" was pressed twice quickly | A click arrives before both commands, two rounds ahead | It runs once, after the second "Back" | S11 |
+| K10 | Two older inputs wait | "Back" discards them | M2 with the old `control_epoch` | S11 |
+| K11 | More than 100 clicks or keys within one second | The limit refuses one | It is reported as dropped, never as finished | S12 |
+| K12 | An offer has become the live connection | The server throws away another offer | M5 names only the other one | S7, S13 |
+| K13 | Every new picture is refused | Time passes | The number of repeats stays inside the existing limit | S6, S14 |
+| K14 | A mouse press without a picture size, then a complete one | Both arrive | Only the first is refused; M1 reaches the second | S17 |
+
+Contract first: Team C writes the contract changes for M1 to M6 in `contracts/asyncapi.yaml` before the server code and regenerates the generated types. The contract was approved at 18:10Z. In M3 the picture number leaves the input frame; in M4 the reason `reliable input queue expired` goes. The `browser_input_state` message keeps the shape old pages know: no field is renamed or becomes required. The contract and the panel's change for it land together, because the removed fields break the panel's type check.
 
 Timing goal on Linux: the 3 s first-picture goal needs S7 (an offer the server throws away costs about 32 s today; connection part, section 2, "What it can notice").
 
