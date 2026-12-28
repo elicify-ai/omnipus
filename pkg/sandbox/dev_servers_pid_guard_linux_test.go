@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"strconv"
 	"syscall"
 	"testing"
 	"time"
@@ -20,9 +21,16 @@ import (
 
 func TestPreviewRegistry_PIDOneNeverSignals(t *testing.T) {
 	const probeEnv = "PREVIEW_PID_GUARD_PROBE"
+	const probePIDEnv = "PREVIEW_PID_GUARD_PID"
 	const ready = "preview signal interlock installed"
+	const testName = "TestPreviewRegistry_PIDOneNeverSignals"
 	if mode := os.Getenv(probeEnv); mode != "" {
 		pid := 1
+		if raw := os.Getenv(probePIDEnv); raw != "" {
+			parsed, err := strconv.Atoi(raw)
+			require.NoError(t, err, "read configured process number")
+			pid = parsed
+		}
 		if mode == "control" {
 			pid = os.Getpid()
 		}
@@ -46,22 +54,35 @@ func TestPreviewRegistry_PIDOneNeverSignals(t *testing.T) {
 
 	exe, err := os.Executable()
 	require.NoError(t, err)
-	run := func(mode string) ([]byte, error) {
-		ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	run := func(ctx context.Context, mode string, pid int) ([]byte, error) {
+		ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 		defer cancel()
-		cmd := exec.CommandContext(ctx, exe, "-test.run", "^"+t.Name()+"$", "-test.v")
-		cmd.Env = append(os.Environ(), probeEnv+"="+mode)
+		cmd := exec.CommandContext(ctx, exe, "-test.run", "^"+testName+"$", "-test.v")
+		cmd.Env = append(os.Environ(), probeEnv+"="+mode, probePIDEnv+"="+strconv.Itoa(pid))
 		return cmd.CombinedOutput()
 	}
-	out, err := run("control")
+	out, err := run(t.Context(), "control", 0)
 	require.Contains(t, string(out), ready, "control interlock did not initialize: %v", err)
 	var killed *exec.ExitError
 	require.ErrorAs(t, err, &killed)
 	require.Equal(t, syscall.SIGSYS, killed.ProcessState.Sys().(syscall.WaitStatus).Signal(), "the attempted syscall must be trapped before delivery")
-	out, err = run("registry")
-	require.Contains(t, string(out), ready, "registry interlock did not initialize: %v", err)
-	require.NoError(t, err, "registry attempted to signal a protected process number: %s", out)
-	require.Contains(t, string(out), "--- PASS: "+t.Name())
+
+	// Process numbers 1, 0 and a negative number are not signalled.
+	for _, tc := range []struct {
+		name string
+		pid  int
+	}{
+		{name: "process_1", pid: 1},
+		{name: "process_0", pid: 0},
+		{name: "negative_process", pid: -7},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out, err := run(t.Context(), "registry", tc.pid)
+			require.Contains(t, string(out), ready, "registry interlock did not initialize: %v", err)
+			require.NoError(t, err, "registry attempted to signal process number %d: %s", tc.pid, out)
+			require.Contains(t, string(out), "--- PASS: "+testName)
+		})
+	}
 }
 
 // The kernel interlock is armed on every thread before the registry is used.
