@@ -414,7 +414,7 @@ class Inputs(unittest.TestCase):
     def test_workflow_runs_only_here_and_hands_nothing_out(self):
         text = WORKFLOW.read_text(encoding="utf-8")
         code = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
-        self.assertIn("on:\n  push:\n    branches:\n      - teama/2338-docker-proof-2\n  workflow_dispatch:\n", code)
+        self.assertIn("on:\n  push:\n    branches:\n      - teama/2338-docker-proof\n  workflow_dispatch:\n", code)
         for word in ("pull_request", "upload-artifact", "actions/cache", "secrets.", "OMNIPUS_SANDBOX_MODE",
                      "continue-on-error"):
             self.assertNotIn(word, code)

@@ -17,7 +17,7 @@ name: "Proof #2338 development servers online"
 on:
   push:
     branches:
-      - teama/2338-docker-proof-2
+      - teama/2338-docker-proof
   workflow_dispatch:
 
 permissions:
@@ -71,9 +71,17 @@ jobs:
       - name: Checkout the commit under test
         uses: actions/checkout@v7
         with:
-          ref: ${{ matrix.sha }}
+          ref: teama/2338-docker-enforce
           path: src
           fetch-depth: 0
+
+      - name: Take the commit under test, from the bundle if it is not on the server yet
+        env:
+          SHA: ${{ matrix.sha }}
+        run: |
+          set -euo pipefail
+          git -C src cat-file -e "$SHA^{commit}" 2>/dev/null || git -C src fetch -q "$PWD/scripts/proof-2338/fixed.bundle" HEAD
+          git -C src checkout -q --detach "$SHA"
 
       - name: Build the heavy image
         env:

@@ -63,7 +63,7 @@ name: Proof 2338 docker
 on:
   push:
     branches:
-      - teama/2338-docker-proof
+      - teama/2338-docker-proof-full
   workflow_dispatch:
     inputs:
       ports_only:
