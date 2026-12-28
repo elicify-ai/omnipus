@@ -23,7 +23,8 @@ export { formatTokens }
 
 interface StatCardProps {
   label: string
-  value: string
+  /** undefined = not reported: shown as a dash, read out as "not reported". */
+  value: string | undefined
   hero?: boolean
   unit?: string
 }
@@ -42,8 +43,13 @@ function StatCard({ label, value, hero = false, unit }: StatCardProps) {
             : 'text-[length:var(--type-body-size)] leading-[var(--type-body-line-height)] text-[var(--color-secondary)]',
         )}
       >
-        {value}
-        {unit && (
+        {value ?? (
+          <>
+            <span aria-hidden="true">—</span>
+            <span className="sr-only">not reported</span>
+          </>
+        )}
+        {unit && value !== undefined && (
           <span
             className={cn(
               'ml-[var(--space-1)] font-body font-[var(--font-weight-regular)] text-[var(--color-muted)]',
@@ -468,6 +474,9 @@ export function UsageScreen() {
     .sort((a, b) => b.tokens - a.tokens)
     .slice(0, 50)
 
+  // Pictures were made and no provider reported tokens: 0 would claim a number
+  // nobody reported (US-6.3).
+  const tokensUnreported = totalTokens === 0 && modelItems.some((m) => (m.pictures ?? 0) > 0)
   const isEmpty = !isLoading && totalTokens === 0 && modelItems.length === 0
 
   return (
@@ -565,18 +574,18 @@ export function UsageScreen() {
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-[var(--space-3)]" data-testid="usage-hero-row">
                 <StatCard
                   label="Total tokens"
-                  value={formatTokens(totalTokens)}
+                  value={tokensUnreported ? undefined : formatTokens(totalTokens)}
                   unit="tokens"
                   hero
                 />
                 <StatCard
                   label="Cached"
-                  value={formatTokens(totalCached)}
+                  value={tokensUnreported ? undefined : formatTokens(totalCached)}
                   unit="of total"
                 />
                 <StatCard
                   label="Uncached"
-                  value={formatTokens(totalUncached)}
+                  value={tokensUnreported ? undefined : formatTokens(totalUncached)}
                   unit="of total"
                 />
                 <StatCard

@@ -49,8 +49,34 @@ export function useImageModelSetting() {
     void queryClient.invalidateQueries({ queryKey: LIST_KEY })
   }, [queryClient])
 
-  // What the last Save sent and what was saved before it.
+  // What the last Save sent and what was saved before it; null once it is
+  // known what the server holds.
   const sent = useRef<{ choice: Choice; before: Choice } | null>(null)
+
+  const choose = (choice: Choice) => {
+    // The saved choice again is no change, so nothing is kept: a kept draft
+    // would come back as an unsaved change when the saved one changes. While
+    // a Save is open it is kept, because the saved one may be about to change.
+    if (!sent.current && sameChoice(choice, saved)) {
+      setDraft(undefined)
+      // Nothing is sent then; read the state of the saved model afresh.
+      void queryClient.invalidateQueries({ queryKey: MODEL_KEY })
+      return
+    }
+    setDraft(choice)
+  }
+
+  /** The Save is over and the server holds `value`: a different draft stays. */
+  const settle = (value: Choice) => {
+    sent.current = null
+    setDraft((d) => (d !== undefined && !sameChoice(d, value) ? d : undefined))
+  }
+
+  /** Stores what the server holds; a read still running could be older. */
+  const store = (value: ImageModel | null) => {
+    void queryClient.cancelQueries({ queryKey: MODEL_KEY })
+    queryClient.setQueryData<ImageModel | null>(MODEL_KEY, value)
+  }
 
   const part: FormSavePart = {
     id: 'image-model',
@@ -66,34 +92,44 @@ export function useImageModelSetting() {
     check: async (): Promise<PartCheck> => {
       if (!sent.current) return { kind: 'unknown' }
       const { choice, before } = sent.current
-      let fresh: ImageModel | null = null
+      // Stays empty when the check did not need to read the model itself.
+      const read: { model?: ImageModel | null } = {}
       const result = await checkFormPart(
         [{ key: 'agents.defaults.image_creation_model', label: IMAGE_MODEL_TITLE, draft: choiceText(choice), before: choiceText(before), recorded: false }],
         async () => {
-          fresh = await readImageModel()
-          return choiceText(fresh)
+          read.model = await readImageModel()
+          return choiceText(read.model)
         },
       )
-      if (result.kind === 'changed-elsewhere') queryClient.setQueryData(MODEL_KEY, fresh)
+      if (result.kind === 'changed-elsewhere' && read.model !== undefined) {
+        store(read.model)
+        settle(read.model)
+      }
       return result
     },
     onOutcome: (outcome) => {
-      if (outcome.kind !== 'saved' && outcome.kind !== 'saved-not-in-use') return
-      const choice = sent.current?.choice ?? null
+      if (!sent.current || outcome.kind === 'unknown') return
+      const { choice, before } = sent.current
+      if (outcome.kind === 'not-saved') {
+        settle(before)
+        return
+      }
       // The answer to PUT carries the state: a provider that was signed out
       // meanwhile shows as signed out at once. Without such an answer the card
       // shows what was sent.
       const answer = outcome.kind === 'saved' ? (outcome.body as ImageModel | undefined) : undefined
-      queryClient.setQueryData<ImageModel | null>(MODEL_KEY, choice && (answer ?? { ...choice, state: 'ready' }))
-      // A choice made while the Save was running stays a draft.
-      setDraft((d) => (d !== undefined && !sameChoice(d, choice) ? d : undefined))
+      store(choice && (answer ?? { ...choice, state: 'ready' }))
+      settle(choice)
       // Saved but not in use: a read could still answer with the old model.
       if (outcome.kind === 'saved') void queryClient.invalidateQueries({ queryKey: MODEL_KEY })
       void queryClient.invalidateQueries({ queryKey: ['config'] })
       // The removal dialog reads from the provider rows what uses a provider.
       void queryClient.invalidateQueries({ queryKey: ['providers'] })
     },
-    discard: () => setDraft(undefined),
+    discard: () => {
+      sent.current = null
+      setDraft(undefined)
+    },
   }
   const { outcome, ownBar } = useSectionSavePart(part)
 
@@ -105,12 +141,8 @@ export function useImageModelSetting() {
       listStatus: listQuery.isError ? 'error' : listQuery.data ? 'ready' : 'loading',
       retrying: modelQuery.isFetching || listQuery.isFetching,
       onRetry: refresh,
-      onChoose: (choice: ImageModelUpdateRequest) => {
-        setDraft(choice)
-        // Choosing the saved pair again sends nothing; read its state afresh.
-        if (sameChoice(choice, saved)) void queryClient.invalidateQueries({ queryKey: MODEL_KEY })
-      },
-      onRemove: () => setDraft(null),
+      onChoose: (choice: ImageModelUpdateRequest) => choose(choice),
+      onRemove: () => choose(null),
     },
     refresh,
     outcome,
