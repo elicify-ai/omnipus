@@ -8,8 +8,67 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/elicify-ai/omnipus/pkg/media"
 	"github.com/stretchr/testify/require"
 )
+
+// FR-29–30: a failed registration is not a failed save, and its diagnostic
+// must not reveal the description through the name of the saved file.
+func TestCreateImageRegistrationFailureKeepsTheDescriptionOutOfTheLog(t *testing.T) {
+	const description = "Ultramarine Quokka Xylophone"
+	const derivedName = "ultramarine-quokka-xylophone.png"
+	for _, tc := range []struct{ label, suppliedName, savedName string }{
+		{"description-derived name", "", derivedName},
+		{"separately chosen name", "chosen-filename.png", "chosen-filename.png"},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			a := a1NewRig(t)
+			a.ctx = WithToolContext(a.ctx, "webchat", "a1-chat")
+			pathErr := &os.PathError{Op: "register", Path: filepath.Join(a.outputDir(), tc.savedName), Err: os.ErrPermission}
+			store := &a1FailMedia{FileMediaStore: media.NewFileMediaStore(), err: pathErr}
+			t.Cleanup(store.Stop)
+			a.deps.MediaStore = store
+			logPath := a1Log(t)
+			args := map[string]any{"prompt": description}
+			if tc.suppliedName != "" {
+				args["name"] = tc.suppliedName
+			}
+
+			res := a.run(args)
+			saved := "images/" + tc.savedName
+			a.success(res, saved, "", "Saved as "+saved+".\nlink: omnipus://file/alpha/"+saved)
+			a.record(a.usage)
+			require.Empty(t, res.Media, "registration failed; the saved file is not sent inline")
+			require.Equal(t, 1, store.stores, "exactly one registration was attempted")
+
+			log, err := os.ReadFile(logPath)
+			require.NoError(t, err)
+			var warnings []map[string]any
+			for line := range strings.SplitSeq(strings.TrimSpace(string(log)), "\n") {
+				var lineFields map[string]any
+				require.NoError(t, json.Unmarshal([]byte(line), &lineFields))
+				if lineFields["message"] == "the saved picture can't be shown" {
+					warnings = append(warnings, lineFields)
+				}
+			}
+			require.Len(t, warnings, 1)
+			warning := warnings[0]
+			require.Equal(t, "warn", warning["level"])
+			require.Equal(t, a1CallID, warning["call_id"])
+			if tc.suppliedName == "" {
+				require.Equal(t, "no permission", warning["cause"], "the derived-name warning records only the category of the error")
+				require.NotContains(t, warning, "error", "do not print the path-bearing diagnostic")
+			} else {
+				require.Equal(t, "failed to register media: "+pathErr.Error(), warning["error"])
+			}
+			lower := strings.ToLower(string(log))
+			for _, word := range strings.Fields(strings.ToLower(description)) {
+				require.NotContains(t, lower, word, "no log line may contain a description word")
+			}
+			require.NotContains(t, lower, derivedName)
+		})
+	}
+}
 
 func TestCreateImageSaveFailureKeepsTheDescriptionOutOfTheLog(t *testing.T) {
 	const description = "Ultramarine Quokka Xylophone"
