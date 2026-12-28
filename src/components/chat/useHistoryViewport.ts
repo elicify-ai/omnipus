@@ -60,10 +60,17 @@ type BarHold = { pointerId: number; pressedY: number; scrolled: boolean } // not
 /** How far above the press a release still counts as back at the end: 1 px of mouse can be 20 px of text. */
 const RELEASE_SLACK = 2
 
-/** Whether the input belongs to a box inside the list that scrolls on its own (a long code block or table). */
-function insideOwnScroller(target: EventTarget | null, scroller: HTMLElement): boolean {
+/**
+ * Whether the input belongs to a box inside the list that scrolls on its own (a
+ * long code block or table). A wide box counts only while it can still move
+ * sideways the way `deltaX` turns.
+ */
+function insideOwnScroller(target: EventTarget | null, scroller: HTMLElement, deltaX = 0): boolean {
+  const scrolls = (overflow: string) => overflow === 'auto' || overflow === 'scroll'
   for (let element = target instanceof Element ? target : null; element && element !== scroller; element = element.parentElement) {
-    if (element.scrollHeight > element.clientHeight + 1 && ['auto', 'scroll'].includes(getComputedStyle(element).overflowY)) return true
+    if (element.scrollHeight > element.clientHeight + 1 && scrolls(getComputedStyle(element).overflowY)) return true
+    const room = deltaX > 0 ? element.scrollWidth - element.clientWidth - element.scrollLeft : deltaX < 0 ? element.scrollLeft : 0
+    if (room >= 1 && scrolls(getComputedStyle(element).overflowX)) return true
   }
   return false
 }
@@ -92,17 +99,15 @@ function bindReaderIntent(scroller: HTMLElement, enterReading: () => void, follo
   const wheel = (event: WheelEvent) => {
     if (event.ctrlKey) return
     if (event.deltaY < 0) up()
-    else if (event.deltaY > 0) down(event.deltaY > Math.abs(event.deltaX) && !insideOwnScroller(event.target, scroller))
+    else if (event.deltaY > 0) down(event.deltaY > Math.abs(event.deltaX) && !insideOwnScroller(event.target, scroller, event.deltaX))
   }
   const key = (event: KeyboardEvent) => {
     if (event.defaultPrevented || (event.target instanceof Element && event.target.closest('input, textarea, [contenteditable="true"], [role="combobox"]'))) return
     if (['ArrowUp', 'PageUp', 'Home'].includes(event.key)) up()
     else if (event.key === ' ' && event.shiftKey) downward.current = false
-    else if (['ArrowDown', 'PageDown', 'End', ' '].includes(event.key)) {
-      // Space on a control uses that control.
-      const control = event.key === ' ' && event.target instanceof Element && !!event.target.closest('a, button, select, summary, [role="button"]')
-      down(!control && !insideOwnScroller(event.target, scroller))
-    }
+    // Space on a control uses that control: no wish to go down.
+    else if (event.key === ' ' && event.target instanceof Element && event.target.closest('a, button, select, summary, [role="button"]')) downward.current = false
+    else if (['ArrowDown', 'PageDown', 'End', ' '].includes(event.key)) down(!insideOwnScroller(event.target, scroller))
   }
   const touchStart = (event: TouchEvent) => { touchY = event.touches.length === 1 ? event.touches[0].clientY : null }
   const touchMove = (event: TouchEvent) => {
