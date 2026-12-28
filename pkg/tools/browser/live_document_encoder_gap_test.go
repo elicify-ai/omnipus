@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/chromedp/cdproto/page"
+	"github.com/elicify-ai/omnipus/pkg/tools"
 	"github.com/stretchr/testify/require"
 )
 
@@ -153,4 +154,44 @@ func TestLiveDocumentEncoderGapIsSilentWhenThePictureIsNoLongerDue(t *testing.T)
 			})
 		})
 	}
+}
+
+// phoneView sets the phone view, as the agent does before it opens a page.
+func phoneView(f *documentEventFixture) *tools.ToolResult {
+	phone := viewPresets["phone"]
+	f.measuredW, f.measuredH, f.measuredScale = phone.width, phone.height, 1
+	turn := parityAgentCtx(context.Background(), paritySessionKey, parityOwner, parityTurnID)
+	return (&NavigateTool{}).applySetup(turn, f.mgr, testSessionID, f.lv.tabCtx, tabSetup{view: &viewRequest{view: phone}})
+}
+
+// The agent sets the phone view while no encoder is connected. The page has its
+// new size then, so the call must not answer that no page was opened.
+func TestLiveDocumentEncoderGapDoesNotRefuseTheView(t *testing.T) {
+	f := newDocumentEventFixture(t)
+	epoch, _ := f.cs.CurrentIngestBinding()
+	f.cs.UnbindIngest(epoch)
+
+	failure := phoneView(f)
+
+	frame, phone := f.cs.FrameState(), viewPresets["phone"]
+	require.Equal(t, phone.width, frame.Width, "premise: the page has the width of the phone")
+	require.Equal(t, phone.height, frame.Height, "premise: the page has the height of the phone")
+	if failure != nil {
+		t.Fatalf("the view holds, but the call was refused: %s", failure.ForLLM)
+	}
+	encoderReturns(t, f)
+}
+
+// A connected encoder that refuses the picture is a failure of the call.
+func TestLiveDocumentRefusedPictureRefusesTheViewWhileConnected(t *testing.T) {
+	f := newDocumentEventFixture(t)
+	_, _, err := f.cs.BindIngestRecaptureContext(context.Background(),
+		func(string, *string, int, int, int) error { return nil },
+		func(context.Context, CaptureFrameState, func() bool) error { return errors.New("refused") }, func() {})
+	require.NoError(t, err)
+
+	failure := phoneView(f)
+
+	require.NotNil(t, failure, "the refusal was hidden")
+	require.Contains(t, failure.ForLLM, "the view could not be set, so no page was opened: browser live: measured recapture was not admitted")
 }
