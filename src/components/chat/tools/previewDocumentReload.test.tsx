@@ -5,11 +5,16 @@
 // The Result pane must show the saved result text, not the saved record as
 // raw JSON.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { ToolCall } from '@/lib/api'
+import { queryClient } from '@/lib/queryClient'
+import { releaseHistoryEntryReads, useHistoryEntryReadStore } from '@/lib/historyEntryReads'
 import { useChatPreferencesStore } from '@/store/chatPreferences'
+import { entry, pos } from '../../../../tests/chat-history-paging/fixtures'
 import { renderHistoricalToolCall } from './HistoricalToolCallBlock'
 import { GenericToolCall } from './GenericToolCall'
+import { ToolCallBadge } from '../ToolCallBadge'
+import { HistoryPreviewToolCall } from './HistoryPreviewToolCall'
 
 vi.mock('@tanstack/react-router', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@tanstack/react-router')>()
@@ -74,8 +79,10 @@ function openAll(container: HTMLElement): void {
 
 function resultPane(): HTMLElement {
   const panes = screen.getAllByRole('region', { name: 'Tool output' })
-  expect(panes, 'an arguments pane and a Result pane').toHaveLength(2)
-  return panes[1]
+  if (panes.length === 1) return panes[0]
+  const results = panes.filter((pane) => pane.previousElementSibling?.textContent?.trim() === 'Result')
+  expect(results, 'exactly one pane sits under the Result label').toHaveLength(1)
+  return results[0]
 }
 
 function liveCard(result: unknown) {
@@ -117,6 +124,9 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  queryClient.clear()
+  useHistoryEntryReadStore.setState({ generations: {}, refused: {} })
+  vi.unstubAllGlobals()
 })
 
 describe('preview_document reload result', () => {
@@ -134,6 +144,57 @@ describe('preview_document reload result', () => {
     expect(reloadedText, 'the saved record is not printed as raw JSON').not.toContain('"presentation"')
     expect(reloadedText).not.toContain('"media"')
     expect(reloadedText).not.toContain('"preview"')
+  })
+
+  it('an expanded ToolCallBadge shows the readable preview text, not the saved record as JSON', () => {
+    const tc: ToolCall & { call_id: string } = {
+      id: 'call-badge-preview', call_id: 'call-badge-preview', tool: 'preview_document',
+      params: args, status: 'success', result: previewRecord, duration_ms: 12,
+    }
+    const { container } = render(<ToolCallBadge toolCall={tc} />)
+    openAll(container)
+    const text = resultPane().textContent
+    expect(text, 'the expanded badge shows the same readable result as live').toBe(resultText)
+    expect(text, 'the saved record is not printed as raw JSON').not.toContain('"presentation"')
+    expect(text).not.toContain('"media"')
+    expect(text).not.toContain('"preview"')
+  })
+
+  it('a shortened history row loads the full record and shows the readable preview text', async () => {
+    const sid = 'sess-preview-history'
+    const position = pos(1)
+    const marker = {
+      _history_preview: true as const,
+      original_size_bytes: 51201,
+      preview: 'report.pdf preview shortened by history paging',
+    }
+    const tc: ToolCall = {
+      id: 'call-history-preview', tool: 'preview_document', params: args,
+      status: 'success', result: marker, duration_ms: 12,
+    }
+    const full = entry(1, {
+      id: 'preview-owner', role: 'assistant', content: '',
+      tool_calls: [{
+        id: tc.id, tool: tc.tool, status: 'success', content_state: 'full',
+        parameters: args, result: previewRecord,
+      }],
+    })
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      expect(String(input), 'the shortened row reads the occurrence it belongs to').toBe(
+        `/api/v1/sessions/${sid}/messages/${position}`,
+      )
+      return new Response(JSON.stringify(full), {
+        status: 200, headers: { 'Content-Type': 'application/json' },
+      })
+    }))
+    render(<HistoryPreviewToolCall tc={tc} marker={marker} sessionId={sid} historyPosition={position} />)
+    fireEvent.click(screen.getByTestId('tool-call-toggle'))
+    const region = await screen.findByRole('region', { name: 'Tool output' })
+    await waitFor(() => expect(region.textContent).toBe(resultText))
+    expect(region.textContent, 'the loaded full record shows readable text, not raw JSON').not.toContain('"presentation"')
+    expect(region.textContent).not.toContain('"media"')
+    expect(region.textContent).not.toContain('"preview"')
+    releaseHistoryEntryReads(sid)
   })
 
   it('control: a reloaded plain text result keeps showing its text', () => {
