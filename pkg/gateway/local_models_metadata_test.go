@@ -77,12 +77,12 @@ func TestLocalModelMetadata_Row17_OpenAICompatibleConnectionsUseTheirOwnStoredKe
 			t.Cleanup(ll.Close)
 			for _, row := range rows {
 				assert.Empty(t, row.APIKey(), "the configured key is only in the credential store")
-				_, found := ll.Lookup(provider, row.APIBase, row.Model)
+				_, found := ll.LookupConnection(provider, row.APIBase, row.Model, row)
 				assert.False(t, found, "a cold connection has no size yet")
 			}
 			ll.Wait()
 			for i, row := range rows {
-				size, found := ll.Lookup(provider, row.APIBase, row.Model)
+				size, found := ll.LookupConnection(provider, row.APIBase, row.Model, row)
 				assert.True(t, found)
 				assert.Equal(t, 32768*(i+1), size)
 				log := logs[i]
@@ -138,9 +138,7 @@ func TestLocalModelMetadata_Row21_SizeAndChatUseTheAvailableConnectionsKey(t *te
 func checkSavedLocalConnection(t *testing.T, keepUnusableFirst bool) {
 	t.Helper()
 	useLocalMetadataCatalog(t)
-	agent.SetLiveWindowLookup(nil)
-	agent.SetLiveWindowInFlight(nil)
-	t.Cleanup(func() { agent.SetLiveWindowLookup(nil); agent.SetLiveWindowInFlight(nil) })
+	agent.InstallLiveLimits(nil)
 	const model, owner = "fixture-reload-local", "fixture-owner"
 	const key, ref, reply = "fixture-reloaded-connection", "OMNIPUS_TEST_LOCAL_RELOAD_KEY", "Answer from the new connection."
 	t.Setenv(ref, key)
@@ -187,8 +185,8 @@ func checkSavedLocalConnection(t *testing.T, keepUnusableFirst bool) {
 	loop := mustAgentLoop(t, cfg, messages, client)
 	ll := newLiveLimitsForBoot(home, nil, loop, nil)
 	t.Cleanup(ll.Close)
-	agent.SetLiveWindowLookup(ll.Lookup)
-	agent.SetLiveWindowInFlight(ll.InFlight)
+	agent.InstallLiveLimits(ll)
+	t.Cleanup(func() { agent.InstallLiveLimits(nil) })
 	updated, err := cfg.Clone()
 	require.NoError(t, err)
 	selected := updated.Providers[0]

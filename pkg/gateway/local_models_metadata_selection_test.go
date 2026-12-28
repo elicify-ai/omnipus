@@ -44,8 +44,8 @@ func TestLocalModelMetadata_ListedConnectionSuppliesItsOwnKey(t *testing.T) {
 	var calls []liveConnectionProbe
 	ll := agent.NewLiveLimits(agent.LiveLimitsOptions{
 		CachePath: filepath.Join(t.TempDir(), "limits.json"),
-		LocalCredential: func(provider, base, model string) string {
-			return localConnectionCredential(staticConfigSource{cfg: cfg}, nil, provider, base, model)
+		ConnectionCredential: func(saved *config.ModelConfig) string {
+			return connectionCredential(nil, saved)
 		},
 		Client: &http.Client{Transport: modelMetadataTransport(func(r *http.Request) (*http.Response, error) {
 			mu.Lock()
@@ -55,8 +55,8 @@ func TestLocalModelMetadata_ListedConnectionSuppliesItsOwnKey(t *testing.T) {
 		})},
 	})
 	t.Cleanup(ll.Close)
-	agent.SetLiveWindowLookup(ll.Lookup)
-	t.Cleanup(func() { agent.SetLiveWindowLookup(nil) })
+	agent.InstallLiveLimits(ll)
+	t.Cleanup(func() { agent.InstallLiveLimits(nil) })
 	agent.ResolveWindow(cfg, provider, model, "")
 	ll.Wait()
 	got := agent.ResolveWindow(cfg, provider, model, "")
@@ -105,8 +105,8 @@ func TestLocalModelMetadata_ReloadAppliesCurrentAllowedAddresses(t *testing.T) {
 		})},
 	})
 	t.Cleanup(ll.Close)
-	agent.SetLiveWindowLookup(ll.Lookup)
-	t.Cleanup(func() { agent.SetLiveWindowLookup(nil) })
+	agent.InstallLiveLimits(ll)
+	t.Cleanup(func() { agent.InstallLiveLimits(nil) })
 	resolve := func(cfg *config.Config, provider, model string) agent.WindowResolution {
 		t.Helper()
 		agent.ResolveWindow(cfg, provider, model, "")

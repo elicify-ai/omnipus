@@ -5,9 +5,11 @@
 package agent
 
 import (
+	"context"
 	"encoding/base64"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -15,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -76,8 +79,6 @@ func TestLocalModelSettings_UnusableConnectionsDoNotAskForSize(t *testing.T) {
 
 func TestLocalModelSettings_NoSavedConnectionsAskTheCatalog(t *testing.T) {
 	localSettingsCatalog(t)
-	before := liveWindowLookup()
-	t.Cleanup(func() { SetLiveWindowLookup(before) })
 	var calls []string
 	ll := NewLiveLimits(LiveLimitsOptions{
 		CachePath: filepath.Join(t.TempDir(), "limits.json"),
@@ -87,7 +88,8 @@ func TestLocalModelSettings_NoSavedConnectionsAskTheCatalog(t *testing.T) {
 		})},
 	})
 	t.Cleanup(ll.Close)
-	SetLiveWindowLookup(ll.Lookup)
+	InstallLiveLimits(ll)
+	t.Cleanup(func() { InstallLiveLimits(nil) })
 	cfg := &config.Config{}
 	ResolveWindow(cfg, "lmstudio", firstModel, "")
 	ll.Wait()
@@ -175,14 +177,145 @@ func TestLocalModelSettings_RequestAddressDetailsStayOutOfLocalRecords(t *testin
 	require.Len(t, requests, 2, "both actual size requests reached the HTTP boundary")
 	for _, request := range requests {
 		assert.Equal(t, saved.Host, request.Host)
-		assert.Equal(t, "/v1/models", request.Path)
 		require.NotNil(t, request.User)
 		assert.Equal(t, owner, request.User.Username())
 		pw, ok := request.User.Password()
 		assert.True(t, ok)
 		assert.Equal(t, password, pw)
-		assert.Equal(t, query, request.Query().Get("selection"))
 	}
+}
+
+func TestLocalModelSettings_UnansweredSizeKeepsAddressDetailsOutOfLocalRecords(t *testing.T) {
+	failures := []struct {
+		name string
+		err  error
+	}{
+		{"connection_refused", &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}},
+		{"timeout", context.DeadlineExceeded},
+	}
+	questions := []struct{ name, provider string }{
+		{"models", "lmstudio"},
+		{"ollama_ps", "ollama"},
+		{"ollama_show", "ollama"},
+	}
+	for _, question := range questions {
+		for _, failure := range failures {
+			for _, field := range []string{"username", "query_value"} {
+				t.Run(question.name+"/"+failure.name+"/"+field, func(t *testing.T) {
+					checkLocalSettingsTransportFailure(t, question.provider, question.name == "ollama_show", field, failure.err)
+				})
+			}
+		}
+	}
+}
+
+func TestLocalModelSettings_BareQueryStaysOutOfLocalRecords(t *testing.T) {
+	checkLocalSettingsTransportFailure(t, "lmstudio", false, "bare_query", &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED})
+}
+
+func checkLocalSettingsTransportFailure(t *testing.T, provider string, show bool, field string, failure error) {
+	t.Helper()
+	const marker = "fixture-address-component-stays-private"
+	const debugWitness = "fixture debug log capture is active"
+	peer := &localChatPeer{}
+	target := firstTarget(&firstPeer{address: peer.serve(t, false)}, provider)
+	saved, err := url.Parse(target.APIBase)
+	require.NoError(t, err)
+	switch field {
+	case "username":
+		saved.User = url.User(marker)
+	case "query_value":
+		saved.RawQuery = "selection=" + url.QueryEscape(marker)
+	case "bare_query":
+		saved.RawQuery = url.QueryEscape(marker)
+	default:
+		t.Fatalf("unknown saved address field: %s", field)
+	}
+	target.APIBase = saved.String()
+	target.Models = append(target.Models, firstOtherModel)
+
+	logPath := filepath.Join(t.TempDir(), "provider.log")
+	level := logger.GetLevel()
+	logger.SetLevel(logger.DEBUG)
+	t.Cleanup(func() { logger.SetLevel(level) })
+	t.Cleanup(logger.DisableConsole())
+	require.NoError(t, logger.EnableFileLogging(logPath))
+	t.Cleanup(logger.DisableFileLogging)
+	logger.Debug(debugWitness)
+	f, ll := newFirstFixture(t, target, false, nil)
+
+	var mu sync.Mutex
+	var calls []string
+	seeding := true
+	ll.client.Transport = localSizeTransportFunc(func(r *http.Request) (*http.Response, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		assert.Equal(t, saved.Host, r.URL.Host, "size uses the saved connection")
+		if field == "username" {
+			wantPath := "/v1/models"
+			if provider == "ollama" {
+				wantPath = "/api/ps"
+				if r.Method == http.MethodPost {
+					wantPath = "/api/show"
+				}
+			}
+			assert.Equal(t, wantPath, r.URL.Path)
+		}
+		if seeding {
+			assert.Equal(t, http.MethodGet, r.Method, "seed the cache with a reported size")
+			if provider == "ollama" {
+				return localSettingsHTTPResponse(http.StatusOK, fmt.Sprintf(`{"models":[{"name":%q,"context_length":%d}]}`, firstModel, firstWindow)), nil
+			}
+			return localSettingsHTTPResponse(http.StatusOK, localSettingsModelList(firstModel)), nil
+		}
+		calls = append(calls, r.Method)
+		if show && r.Method == http.MethodGet {
+			return localSettingsHTTPResponse(http.StatusOK, `{"models":[]}`), nil
+		}
+		return nil, failure
+	})
+	ResolveWindow(f.al.GetConfig(), target.Provider, firstModel, "")
+	ll.Wait()
+	mu.Lock()
+	seeding = false
+	mu.Unlock()
+
+	other := *target
+	other.Model = firstOtherModel
+	msg := firstMessage(t, f, &other, false, "keep this message after the size request")
+	firstKeepInput(t, f, &msg, "unanswered-size-input")
+	result := firstRead(t, firstStart(t, f, msg).done, "refusal when the size question has no answer")
+	ll.Wait()
+	checkLocalSizeRefusal(t, f, msg, result, "network", localConnectionCopy)
+	assert.Empty(t, peer.requests(), "a refused size lookup does not start a completion")
+
+	require.NotEmpty(t, calls, "the failure reached the HTTP transport")
+	switch {
+	case show:
+		assert.Equal(t, []string{http.MethodGet, http.MethodPost}, calls, "the model details question follows an empty running model list")
+	case provider == "ollama":
+		assert.Equal(t, http.MethodGet, calls[0], "the running models question is the failed lookup's first request")
+	default:
+		assert.Equal(t, []string{http.MethodGet}, calls, "one model list request failed")
+	}
+
+	require.Error(t, result.err)
+	assert.NotContains(t, result.err.Error(), marker, "returned error")
+	require.Len(t, result.errors, 1)
+	wire := WireLLMError(result.errors[0])
+	assert.NotContains(t, wire.Message, marker, "live error message")
+	if wire.Detail != nil {
+		assert.NotContains(t, *wire.Detail, marker, "live error detail")
+	}
+	// checkLocalSizeRefusal checks the exact stored sentence against the reopened transcript.
+	logBytes, err := os.ReadFile(logPath)
+	require.NoError(t, err)
+	require.Contains(t, string(logBytes), debugWitness)
+	assert.NotContains(t, string(logBytes), marker, "debug log")
+	cache, err := os.ReadFile(ll.CachePath())
+	require.NoError(t, err)
+	require.Contains(t, string(cache), firstModel, "a successful lookup populated the cache file")
+	assert.NotContains(t, string(cache), marker, "cache file")
 }
 
 func TestLocalModelSettings_CredentialChangeReasksAfterUnauthorized(t *testing.T) {
@@ -272,4 +405,35 @@ func TestLocalModelSettings_HostedTurnUsesAllowedSavedConnection(t *testing.T) {
 	metadata, _ := peer.requests()
 	assert.Equal(t, []localChatRequest{{http.MethodGet, peer.host(), "/v1/models", ""}}, metadata)
 	firstCheckCalls(t, peer, firstModel, []string{msg.Content})
+}
+
+func TestLocalModelSettings_HostedAllowsNamedSavedConnection(t *testing.T) {
+	t.Cleanup(config.SetEdition(config.EditionHosted))
+	const host = "host1.example"
+	common.SetEndpointAllowlist([]string{host})
+	t.Cleanup(func() { common.SetEndpointAllowlist(nil) })
+	peer := &localChatPeer{}
+	row := localChatRow("lmstudio", "http://"+host+":1234", firstModel, false)
+	row.Proxy = peer.serve(t, false)
+	require.True(t, common.EndpointExplicitlyAllowed(row.APIBase))
+	f, ll := newFirstFixture(t, row, false, nil)
+	var mu sync.Mutex
+	var questions []localChatRequest
+	ll.client.Transport = localSizeTransportFunc(func(r *http.Request) (*http.Response, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		questions = append(questions, localChatRequest{r.Method, r.URL.Host, r.URL.Path, ""})
+		return localSettingsHTTPResponse(http.StatusOK, localSettingsModelList(firstModel)), nil
+	})
+	pair, ok := modelresolve.Pair(f.al.GetConfig(), row.Provider, row.Model)
+	require.True(t, ok)
+	require.NotNil(t, pair)
+	assert.Equal(t, row.APIBase, pair.APIBase, "approval selects the named address")
+	msg := firstMessage(t, f, row, false, "use the named local connection")
+	firstCheckAnswered(t, firstRead(t, firstStart(t, f, msg).done, "answer from the named connection"))
+	ll.Wait()
+	assert.Equal(t, []localChatRequest{localChatExpected(t, row, firstModel)}, peer.requests())
+	mu.Lock()
+	defer mu.Unlock()
+	assert.Equal(t, []localChatRequest{{http.MethodGet, host + ":1234", "/v1/models", ""}}, questions)
 }

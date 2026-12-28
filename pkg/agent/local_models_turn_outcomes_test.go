@@ -38,17 +38,17 @@ type localSizeTransportFunc func(*http.Request) (*http.Response, error)
 
 func (fn localSizeTransportFunc) RoundTrip(r *http.Request) (*http.Response, error) { return fn(r) }
 
-func checkLocalSizeRefusal(t *testing.T, f *choiceExtFixture, msg bus.InboundMessage, result firstTurnResult, code, copy string) {
+func checkLocalSizeRefusal(t *testing.T, f *choiceExtFixture, msg bus.InboundMessage, result firstTurnResult, code, wantMessage string) {
 	t.Helper()
 	assert.Error(t, result.err)
 	assert.Empty(t, result.answer, "refused turn has no answer")
 	type refusal struct{ code, message string }
-	var live []refusal
+	live := make([]refusal, 0, len(result.errors))
 	for _, e := range result.errors {
 		wire := WireLLMError(e)
 		live = append(live, refusal{wire.Code, wire.Message})
 	}
-	assert.Equal(t, []refusal{{code, copy}}, live, "one live error with the intended copy")
+	assert.Equal(t, []refusal{{code, wantMessage}}, live, "one live error with the intended copy")
 	if code == "network" {
 		assert.Empty(t, localChatLiveCopy(result.errors, "context_window_unknown"), "a request with no response is not a missing-size answer")
 	}
@@ -68,7 +68,7 @@ func checkLocalSizeRefusal(t *testing.T, f *choiceExtFixture, msg bus.InboundMes
 		}
 		assert.NotEqual(t, "assistant", e.Role, "reopened chat has no substitute reply")
 	}
-	assert.Equal(t, []refusal{{code, copy}}, saved, "one error after reopening the transcript")
+	assert.Equal(t, []refusal{{code, wantMessage}}, saved, "one error after reopening the transcript")
 	assert.Equal(t, []string{msg.Content}, input, "reopened chat retains the exact input")
 }
 

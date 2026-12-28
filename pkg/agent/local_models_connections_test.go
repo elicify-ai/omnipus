@@ -25,6 +25,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/providers/catalog"
 	"github.com/elicify-ai/omnipus/pkg/providers/common"
+	"github.com/elicify-ai/omnipus/pkg/session"
 )
 
 func TestLocalModelRouting_Row17_NoSavedAddressUsesCatalog(t *testing.T) {
@@ -284,9 +285,8 @@ func TestLocalModelRouting_Row23_HostedAdmissionPrecedesSizePlanning(t *testing.
 		})},
 	})
 	t.Cleanup(ll.Close)
-	lookupBefore := liveWindowLookup()
-	SetLiveWindowLookup(ll.Lookup)
-	t.Cleanup(func() { SetLiveWindowLookup(lookupBefore) })
+	InstallLiveLimits(ll)
+	t.Cleanup(func() { InstallLiveLimits(nil) })
 	cfg := &config.Config{Providers: []*config.ModelConfig{row}}
 	assert.True(t, ResolveWindow(cfg, row.Provider, row.Model, "").Unknown)
 	ll.Wait()
@@ -294,24 +294,60 @@ func TestLocalModelRouting_Row23_HostedAdmissionPrecedesSizePlanning(t *testing.
 	assert.Zero(t, requests.Load(), "an unapproved connection never reaches the transport")
 }
 
-func TestLocalModelRouting_Row8_MissingCompletionDoesNotSilentlyUseBackup(t *testing.T) {
-	primary, backup, own := &localChatPeer{}, &localChatPeer{}, &localChatPeer{}
+func TestLocalModelRouting_Row8_ConfiguredFallbackAnswersWithOneNotice(t *testing.T) {
+	primary, fallback, own := &localChatPeer{}, &localChatPeer{}, &localChatPeer{}
 	row := localChatRow("ollama", primary.serve(t, true), localChatA, false)
 	row.Protocol = "ollama"
-	alternate := localChatRow("alternate-local", backup.serve(t, false), localChatA, true)
+	alternate := localChatRow("alternate-local", fallback.serve(t, false), localChatA, true)
 	f, _ := newLocalChatFixture(t, own, row, alternate)
 	f.stopLoop()
 	f.cfg.Agents.List[0].FallbackModels = config.FallbackModelSlice{{Provider: alternate.Provider, Model: alternate.Model}}
 	f.open(t)
 	inst, ok := f.al.GetRegistry().GetAgent(choiceAgent)
 	require.True(t, ok)
-	require.Equal(t, []config.FallbackModel{{Provider: alternate.Provider, Model: alternate.Model}}, inst.FallbackModels, "the agent has a configured backup")
-	a, visible, err := localChatTurn(t, f, choiceChat(f.chatSession(t), "pick the missing local model", row.Provider, localChatB))
-	assert.Error(t, err)
-	assert.Empty(t, a)
-	assert.Len(t, visible, 1)
-	assert.Equal(t, []string{localGeneralCopy}, localChatLiveCopy(visible, "provider_error"))
+	require.Equal(t, []config.FallbackModel{{Provider: alternate.Provider, Model: alternate.Model}}, inst.FallbackModels)
+
+	msg := choiceChat(f.chatSession(t), "pick the missing local model", row.Provider, localChatB)
+	firstKeepInput(t, f, &msg, "fallback-notice-input")
+	ctx, cancel := context.WithTimeout(t.Context(), choiceWait)
+	defer cancel()
+	sub := f.al.SubscribeEvents(256)
+	defer f.al.UnsubscribeEvents(sub.ID)
+	answer, _, err := f.al.processMessage(ctx, msg)
+	require.NoError(t, err)
+	assert.Equal(t, choiceAnswer, answer)
 	assert.Equal(t, []localChatRequest{localChatExpected(t, row, localChatB)}, primary.requests())
+	assert.Equal(t, []localChatRequest{localChatExpected(t, alternate, alternate.Model)}, fallback.requests())
 	assert.Empty(t, own.requests())
-	assert.Empty(t, backup.requests())
+
+	type models struct{ answered, unavailable, code string }
+	wantModels := models{alternate.Model, localChatB, "model_not_found"}
+	var notices []models
+	for _, ev := range drainEvents(sub.C) {
+		if ev.Kind == EventKindProviderFallback {
+			payload, ok := ev.Payload.(ProviderFallbackPayload)
+			require.True(t, ok)
+			if payload.SessionID == msg.SessionID {
+				notices = append(notices, models{payload.AnsweredModel, payload.UnavailableModel, payload.UnavailableCode})
+			}
+		}
+	}
+	assert.Equal(t, []models{wantModels}, notices, "one live fallback notice names both models")
+
+	reader, err := session.NewUnifiedStoreWithHome(f.store.BaseDir(), f.home)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, reader.Close()) })
+	entries, err := reader.ReadTranscript(msg.SessionID)
+	require.NoError(t, err)
+	var saved []models
+	var text []string
+	for _, entry := range entries {
+		if entry.Type == session.EntryTypeProviderFallback {
+			saved = append(saved, models{entry.Model, entry.UnavailableModel, entry.UnavailableCode})
+			text = append(text, entry.Content)
+		}
+	}
+	assert.Equal(t, []models{wantModels}, saved, "one recorded fallback notice names both models")
+	wantText := fmt.Sprintf("Answered by the Fallback model (%s) because %s was not found or is not offered by its provider.", alternate.Model, localChatB)
+	assert.Equal(t, []string{wantText}, text, "reopening shows the exact fallback sentence once")
 }

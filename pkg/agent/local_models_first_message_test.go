@@ -219,12 +219,10 @@ func newFirstFixture(t *testing.T, target *config.ModelConfig, assigned bool, ca
 	t.Helper()
 	c, err := catalog.NewCatalog(catalog.EmbeddedSnapshot)
 	require.NoError(t, err)
-	catalogBefore, lookupBefore := windowCatalog(), liveWindowLookup()
-	t.Cleanup(func() { SetWindowCatalog(catalogBefore); SetLiveWindowLookup(lookupBefore) })
-	t.Cleanup(func() { SetLiveWindowInFlight(nil) })
+	catalogBefore := windowCatalog()
+	t.Cleanup(func() { SetWindowCatalog(catalogBefore) })
 	SetWindowCatalog(c)
-	SetLiveWindowLookup(nil) // The gateway installs the rung after building the instances.
-	SetLiveWindowInFlight(nil)
+	InstallLiveLimits(nil) // The gateway installs the rung after building the instances.
 
 	home := t.TempDir()
 	t.Setenv(config.EnvHome, home)
@@ -259,8 +257,8 @@ func newFirstFixture(t *testing.T, target *config.ModelConfig, assigned bool, ca
 	ll := NewLiveLimits(LiveLimitsOptions{CachePath: filepath.Join(t.TempDir(), "cache", "model_limits.json"), Client: &http.Client{Transport: tr}})
 	t.Cleanup(transport.CloseIdleConnections)
 	t.Cleanup(ll.Close)
-	SetLiveWindowLookup(ll.Lookup)
-	SetLiveWindowInFlight(ll.InFlight)
+	InstallLiveLimits(ll)
+	t.Cleanup(func() { InstallLiveLimits(nil) })
 	if assigned {
 		// Same prime as the gateway boot path for agents built with Unknown.
 		resolution := ResolveWindow(f.al.GetConfig(), target.Provider, target.Model, choiceAgent)
