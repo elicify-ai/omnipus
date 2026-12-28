@@ -69,9 +69,17 @@ func TestLaneB22310ImagePathsAreNotProviderIDsInGenericSettings(t *testing.T) {
 			require.NoError(t, json.Unmarshal(put.Body.Bytes(), &saved))
 			require.Equal(t, id, saved.Id)
 			require.Contains(t, diskProviderIDs(t, f.api.homePath), id)
+			// With no catalogue loaded, admission does not mark the row custom.
+			// FR-021 lists this row live over its saved OpenAI-compatible endpoint.
+			require.Nil(t, saved.Custom)
+			beforeListing := up.requests()
 			entitlement := laneB2ReservedProviderCall(t, f, http.MethodPost, id+"/entitlement", "")
-			require.Equal(t, "entitlement not supported for this protocol", laneB2ImageError(t, entitlement, http.StatusConflict).Error,
-				"similar name reached ordinary custom row validation, not the reserved-name refusal")
+			require.NotContains(t, entitlement.Body.String(), fmt.Sprintf("unknown provider %q", id))
+			got := entitlementBody(t, entitlement)
+			require.False(t, got.Cached)
+			require.False(t, got.CheckedAt.IsZero())
+			require.Equal(t, []gen.EntitlementModel{{Id: "live-model", Entitled: true, Limits: gen.EntitlementModelLimitsUnknown}}, got.Models)
+			require.Equal(t, beforeListing+1, up.requests(), "entitlement used the ordinary live listing once")
 			removed := laneB2ReservedProviderCall(t, f, http.MethodDelete, id, "")
 			require.Equal(t, http.StatusOK, removed.Code, removed.Body.String())
 			require.Equal(t, true, deleteRespBody(t, removed)["deleted"])

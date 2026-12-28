@@ -21,7 +21,7 @@ import (
 
 const (
 	laneB2ListChatGPT = `{"provider":"openai-chatgpt","name":"ChatGPT","list_failed":false,"models":[{"id":"gpt-image-2","name":"ChatGPT images","can_change":true}]}`
-	laneB2ListMiniMax = `{"provider":"minimax-coding-plan","name":"MiniMax","list_failed":false,"models":[{"id":"MiniMax-H3-Image","name":"MiniMax-H3-Image","can_change":true}]}`
+	laneB2ListMiniMax = `{"provider":"minimax-coding-plan","name":"MiniMax Token Plan (minimax.io)","list_failed":false,"models":[{"id":"MiniMax-H3-Image","name":"MiniMax-H3-Image","can_change":true}]}`
 )
 
 func laneB2ImageModelListJSON(routerList string, failed bool, fixed ...string) string {

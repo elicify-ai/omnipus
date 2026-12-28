@@ -74,11 +74,13 @@ type laneB2ImageParity struct {
 func newLaneB2ImageParity(t *testing.T) *laneB2ImageParity {
 	t.Helper()
 	withEdition(t, config.EditionCore)
-	// The legacy *text* list inside list_models also makes a request. Supply
-	// a local catalog so that branch reaches only a loopback stand-in. The
-	// picture list uses the same injected loader for REST and agent.
-	endpoint := startFakeProviderUpstream(t)
-	document := fmt.Sprintf(`{"schema_version":"2.0.0","version":"v2026.12.28","updated_at":"2026-12-28T00:00:00Z","source":"models.dev@0123456789abcdef0123456789abcdef01234567","default_resize_limits":{"long_edge_px":7680,"max_bytes":10485760},"providers":[{"id":"openrouter","name":"OpenRouter","company":"OpenRouter","api":%q,"protocol":"openai-compatible","tier":"standard","env":["OPENROUTER_API_KEY"],"auth_methods":["api_key"],"models":[]},{"id":"minimax-coding-plan","name":"MiniMax","company":"MiniMax","api":%q,"protocol":"openai-compatible","tier":"standard","env":["MINIMAX_API_KEY"],"auth_methods":["api_key"],"models":[]}]}`, endpoint, endpoint)
+	// The legacy text listing uses the fixture catalogue's local Ollama
+	// protocol and the same loopback /api/tags stub as the entitlement tests.
+	// Keep the picture provider IDs and inject the shared picture list itself;
+	// overriding api_base on a hosted row would make it ineligible for pictures.
+	upstream := newEntitlementStub(t, "parity-text-fixture")
+	endpoint := upstream.srv.URL
+	document := fmt.Sprintf(`{"schema_version":"2.0.0","version":"v2026.12.28","updated_at":"2026-12-28T00:00:00Z","source":"models.dev@0123456789abcdef0123456789abcdef01234567","default_resize_limits":{"long_edge_px":7680,"max_bytes":10485760},"providers":[{"id":"openrouter","name":"OpenRouter","company":"OpenRouter","api":%q,"protocol":"ollama","tier":"standard","env":["OPENROUTER_API_KEY"],"auth_methods":["api_key"],"models":[]},{"id":"minimax-coding-plan","name":"MiniMax","company":"MiniMax","api":%q,"protocol":"ollama","tier":"standard","env":["MINIMAX_API_KEY"],"auth_methods":["api_key"],"models":[]}]}`, endpoint, endpoint)
 	localCatalog, err := catalog.NewCatalog([]byte(document))
 	require.NoError(t, err)
 	installProbeCatalog(t, localCatalog)

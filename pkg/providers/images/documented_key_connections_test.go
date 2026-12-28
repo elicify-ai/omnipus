@@ -58,7 +58,8 @@ func checkDocumentedKeyHeaders(t *testing.T, c documentedKeyConnection, r *http.
 func documentedKeyWire(c documentedKeyConnection, request Request, googleSize string) map[string]any {
 	body := map[string]any{"model": c.model}
 	if c.provider == "google" {
-		parts := []any{map[string]any{"type": "text", "text": laneCPrompt}}
+		parts := make([]any, 0, 1+len(request.Images))
+		parts = append(parts, map[string]any{"type": "text", "text": laneCPrompt})
 		for _, in := range request.Images {
 			parts = append(parts, map[string]any{"type": "image", "mime_type": in.MIMEType, "data": base64.StdEncoding.EncodeToString(in.Data)})
 		}

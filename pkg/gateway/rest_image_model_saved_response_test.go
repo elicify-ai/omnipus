@@ -2,11 +2,14 @@ package gateway
 
 import (
 	"context"
+	"io"
+	"log"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/stretchr/testify/require"
@@ -42,21 +45,46 @@ func TestLaneB22310ImageModelPutAnswersItsSavedPairAfterLaterDelete(t *testing.T
 	// best-effort audit; it must not change the setting or its reply.
 	require.NoError(t, f.api.auditor.Close())
 	savedDefault := slog.Default()
-	t.Cleanup(func() { slog.SetDefault(savedDefault) })
+	savedWriter, savedFlags, savedPrefix := log.Writer(), log.Flags(), log.Prefix()
+	t.Cleanup(func() {
+		slog.SetDefault(savedDefault)
+		log.SetOutput(savedWriter)
+		log.SetFlags(savedFlags)
+		log.SetPrefix(savedPrefix)
+	})
 	var encountered atomic.Bool
 	var beforeDelete, deleted *httptest.ResponseRecorder
-	slog.SetDefault(slog.New(laneB2ImageBeforeReply{Handler: savedDefault.Handler(), atAuditWarning: func() {
+	// The old default handler can write via package log, which SetDefault
+	// redirects to this wrapper. Use an independent sink to avoid re-entry.
+	slog.SetDefault(slog.New(laneB2ImageBeforeReply{Handler: slog.NewTextHandler(io.Discard, nil), atAuditWarning: func() {
 		if encountered.CompareAndSwap(false, true) {
 			beforeDelete = f.request(http.MethodGet, laneB2ImageModelPath, "")
 			deleted = f.request(http.MethodDelete, laneB2ImageModelPath, "")
 		}
 	}}))
-	put := f.request(http.MethodPut, laneB2ImageModelPath, laneB2ImagePutBody(t, provider, model))
+	body := laneB2ImagePutBody(t, provider, model)
+	type responses struct{ put, afterDelete *httptest.ResponseRecorder }
+	done := make(chan responses, 1)
+	go func() {
+		put := f.request(http.MethodPut, laneB2ImageModelPath, body)
+		done <- responses{put: put, afterDelete: f.request(http.MethodGet, laneB2ImageModelPath, "")}
+	}()
+	// Bound the entire request sequence, including the nested DELETE. If
+	// the warning ever moves inside the write lock, fail rather than hang.
+	const waitLimit = 5 * time.Second
+	deadline := time.NewTimer(waitLimit)
+	defer deadline.Stop()
+	var got responses
+	select {
+	case got = <-done:
+	case <-deadline.C:
+		t.Fatalf("PUT → audit warning → GET → DELETE → PUT reply → GET did not finish in %s", waitLimit)
+	}
 	require.True(t, encountered.Load(), "instrument: the DELETE must run after the PUT applies but before it replies")
 	laneB2ImageExpectModel(t, beforeDelete, provider, model, "ready", "")
 	require.Equal(t, http.StatusNoContent, deleted.Code, deleted.Body.String())
 	f.expectDisk(t, "", "")
-	require.Equal(t, "no image model", laneB2ImageError(t, f.request(http.MethodGet, laneB2ImageModelPath, ""), http.StatusNotFound).Error)
+	require.Equal(t, "no image model", laneB2ImageError(t, got.afterDelete, http.StatusNotFound).Error)
 	require.Zero(t, f.reloads.Load())
-	laneB2ImageExpectModel(t, put, provider, model, "ready", "")
+	laneB2ImageExpectModel(t, got.put, provider, model, "ready", "")
 }

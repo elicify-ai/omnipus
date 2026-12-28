@@ -50,8 +50,9 @@ func TestLaneC2310Gap25OffersAndCallerAcceptExactlyTheProvenRows(t *testing.T) {
 		{Provider: "minimax", Name: "MiniMax", ListName: "MiniMax (minimax.io)", MaxAllInputsBytes: 47 * laneCMiB, Models: []Model{{ID: "MiniMax-H3-Image", Name: "MiniMax-H3-Image", CanChange: new(true)}}},
 	}
 	wantProviders := []string{"openrouter", "openai-chatgpt", "minimax-coding-plan", "openai", "google", "minimax"}
-	var gotProviders []string
-	for _, row := range Offers() {
+	offers := Offers()
+	gotProviders := make([]string, 0, len(offers))
+	for _, row := range offers {
 		gotProviders = append(gotProviders, row.Provider)
 		if got, ok := OfferFor(row.Provider); !ok || !reflect.DeepEqual(got, row) {
 			t.Errorf("OfferFor(%q) = %+v/%t, want inventory row %+v/true", row.Provider, got, ok, row)
