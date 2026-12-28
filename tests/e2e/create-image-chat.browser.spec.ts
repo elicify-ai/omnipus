@@ -463,8 +463,32 @@ async function waitForText(page: Page, text: string): Promise<void> {
 async function scrollReaderToLine(page: Page, marker: string, topOffset = 220): Promise<{ scrollTop: number; maxScroll: number }> {
   const placed = await page.evaluate(async ({ text, margin }) => {
     const list = document.querySelector<HTMLElement>('[data-testid="virtualized-message-list"]')
-    if (!list) return null
-    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
+    if (!list) throw new Error('The reading viewport was not found')
+    const viewport = list
+    const position = () => ({
+      scrollTop: viewport.scrollTop,
+      maxScroll: Math.max(0, viewport.scrollHeight - viewport.clientHeight),
+    })
+    async function waitForStablePosition(atEnd: boolean) {
+      let previous = position()
+      let unchanged = 0
+      // Require matching offsets and extents across paint frames; the list can remeasure after scrolling.
+      for (let frame = 0; frame < 60; frame++) {
+        await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+        const current = position()
+        const atRequiredPosition = !atEnd || Math.abs(current.scrollTop - current.maxScroll) <= 1
+        unchanged = atRequiredPosition && current.scrollTop === previous.scrollTop && current.maxScroll === previous.maxScroll
+          ? unchanged + 1 : 0
+        if (unchanged === 3) return current
+        previous = current
+      }
+      throw new Error(`The reading viewport did not settle${atEnd ? ' at the live end' : ''}: ${JSON.stringify(previous)}`)
+    }
+
+    // Move upward from the live end to leave follow-latest mode.
+    list.scrollTop = list.scrollHeight
+    const initial = await waitForStablePosition(true)
+    const walker = document.createTreeWalker(list, NodeFilter.SHOW_TEXT)
     let node: Node | null
     let lineY: number | null = null
     while ((node = walker.nextNode())) {
@@ -477,18 +501,16 @@ async function scrollReaderToLine(page: Page, marker: string, topOffset = 220): 
       lineY = range.getBoundingClientRect().top
       break
     }
-    if (lineY === null) return null
-    // Start at the live end, then move upward like a reader, so the viewport
-    // sees the upward movement and leaves follow-latest.
-    list.scrollTop = list.scrollHeight
-    await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+    if (lineY === null || !Number.isFinite(lineY)) throw new Error(`Marked reading line "${text}" has no measurable position`)
     const listY = list.getBoundingClientRect().top
-    list.scrollTop = Math.max(0, list.scrollTop + (lineY - listY) - margin)
-    await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
-    return { scrollTop: list.scrollTop, maxScroll: Math.max(0, list.scrollHeight - list.clientHeight) }
+    const target = Math.min(initial.maxScroll, Math.max(0, initial.scrollTop + lineY - listY - margin))
+    list.scrollTop = target
+    const final = await waitForStablePosition(false)
+    if (Math.abs(final.scrollTop - target) > 1) {
+      throw new Error(`Reading viewport settled at ${final.scrollTop} instead of ${target} for "${text}"`)
+    }
+    return final
   }, { text: marker, margin: topOffset })
-  if (!placed) throw new Error(`SETUP: marked reading line "${marker}" was not found`)
-  await page.waitForTimeout(120)
   return placed
 }
 
