@@ -6,7 +6,7 @@ import { QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, createRootRoute, createRouter, RouterProvider } from '@tanstack/react-router'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { Button } from '@/components/ui/button'
 import type { ClientFrame, WsConnection } from '@/lib/ws'
 import type { DraftFile } from '@/store/chat/draft-state'
@@ -28,6 +28,10 @@ const FILE_RESPONSE = { files: [{
 }] }
 const EXPECTED_UPLOAD = { session: SESSION_A, workspace: WORKSPACE_ID,
   files: [{ name: FILE_NAME, size: FILE_TEXT.length, type: 'text/plain' }] }
+const SECOND_CHAT_FILE_REF = `media://workspace/${WORKSPACE_ID}/second-chat-note`
+const SECOND_CHAT_FILE_RESPONSE = { files: [{ ...FILE_RESPONSE.files[0],
+  path: `uploads/${SESSION_B}/${FILE_NAME}`, ref: SECOND_CHAT_FILE_REF,
+}] }
 
 type MessageFrame = Extract<ClientFrame, { type: 'message' }>
 
@@ -59,6 +63,7 @@ let creations: unknown[]
 let uploads: unknown[]
 let creationId: string
 let uploadReply: ReturnType<typeof deferred<Response>> | undefined
+let secondChatUploadReply: ReturnType<typeof deferred<Response>> | undefined
 let browserListeners: ReturnType<typeof watchBrowserListeners>
 
 function watchBrowserListeners() {
@@ -96,6 +101,7 @@ beforeEach(async () => {
   uploads = []
   creationId = EXTRA_CHAT
   uploadReply = undefined
+  secondChatUploadReply = undefined
   document.cookie = 'csrf=queued-draft-fixture; path=/'
   restoreBrowser = installSessionReturnBrowser()
   browserListeners = watchBrowserListeners()
@@ -106,8 +112,9 @@ beforeEach(async () => {
     if (url.pathname === '/api/v1/providers' && providersEmpty) {
       return Response.json([])
     }
-    if (fullComposerMounted && (!init?.method || init.method === 'GET') && url.pathname === `/api/v1/sessions/${SESSION_A}/messages`) {
-      return Response.json(page([], { sessionId: SESSION_A }))
+    if (fullComposerMounted && (!init?.method || init.method === 'GET')) {
+      const historyChat = [SESSION_A, SESSION_B].find((id) => url.pathname === `/api/v1/sessions/${id}/messages`)
+      if (historyChat) return Response.json(page([], { sessionId: historyChat }))
     }
     if (init?.method === 'POST' && url.pathname === '/api/v1/sessions') {
       creations.push(JSON.parse(String(init.body)))
@@ -117,6 +124,7 @@ beforeEach(async () => {
       const data = init.body as FormData
       uploads.push({ session: data.get('session_id'), workspace: data.get('workspace_id'), files: data.getAll('files').map((file) =>
         typeof file === 'string' ? file : { name: file.name, size: file.size, type: file.type }) })
+      if (data.get('session_id') === SESSION_B && secondChatUploadReply) return secondChatUploadReply.promise
       return uploadReply?.promise ?? Response.json(FILE_RESPONSE)
     }
     return fetchFixture(input, init)
@@ -126,6 +134,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   if (uploadReply) await act(async () => uploadReply?.resolve(Response.json(FILE_RESPONSE)))
+  if (secondChatUploadReply) await act(async () => secondChatUploadReply?.resolve(Response.json(SECOND_CHAT_FILE_RESPONSE)))
   cleanup()
   app?.queryClient.clear()
   for (const [type, listener] of browserListeners.mock.calls) {
@@ -438,6 +447,87 @@ describe('An in-flight queued upload owns its place until it settles', () => {
     expectNoUnsubmittedInput()
     expect(beforeUnloadWasPrevented(), 'nothing remains to lose after the attachment is handed over').toBe(false)
   })
+})
+
+function waitingChipFor(text: string) {
+  const row = screen.queryAllByTestId('user-message').find((message) => within(message).queryByText(text, { exact: true }))
+  return row ? within(row).queryByLabelText('Not sent yet, will be sent automatically') : null
+}
+
+it.each([
+  { scenario: 'after an upload settles in another chat', otherUpload: true },
+  { scenario: 'with no upload in another chat', otherUpload: false },
+])('holds the next waiting message until its own chat finishes answering $scenario', async ({ otherUpload }) => {
+  // jsdom gives the history viewport zero area; the real virtual list needs
+  // a viewport to mount the waiting bubbles and their delivery chips.
+  const viewportGeometry = (dimension: 'offsetHeight' | 'offsetWidth') => {
+    const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, dimension)?.get
+    if (!original) throw new Error(`Missing browser geometry getter: ${dimension}`)
+    return vi.spyOn(HTMLElement.prototype, dimension, 'get').mockImplementation(function (this: HTMLElement) {
+      return this.dataset.testid === 'virtualized-message-list' ? 800 : original.call(this)
+    })
+  }
+  const height = viewportGeometry('offsetHeight')
+  const width = viewportGeometry('offsetWidth')
+  onTestFinished(() => { height.mockRestore(); width.mockRestore() })
+
+  const otherText = 'Saved conversation message with a device file'
+  const firstText = 'Start the new conversation answer'
+  const attachedText = 'File follow-up waiting for the first answer'
+  const waitingText = 'Text follow-up behind the file'
+  const otherReply = otherUpload ? deferred<Response>() : undefined
+  const attachedReply = deferred<Response>()
+  uploadReply = otherReply
+  secondChatUploadReply = attachedReply
+  const wireOrder = () => sent.map((frame) => [frame.content, frame.session_id ?? null])
+
+  if (otherReply) {
+    visit(SESSION_A)
+    submit(otherText, [localFile()])
+    await waitFor(() => expect(uploads, 'the first conversation is already uploading').toStrictEqual([EXPECTED_UPLOAD]))
+  }
+  startDraft()
+  await mountFullComposer()
+  submit(firstText)
+  const first = await waitForFrame(firstText)
+  // Before the new chat's first receipt, these are waiting follow-ups, not
+  // steering messages injected mid-turn into an already-established chat.
+  submit(attachedText, [localFile()])
+  submit(waitingText)
+  await waitFor(() => {
+    expect(waitingChipFor(attachedText), 'the file follow-up visibly waits before the first receipt').toBeVisible()
+    expect(waitingChipFor(waitingText), 'the text follow-up visibly waits behind the file').toBeVisible()
+  })
+  expect(wireOrder()).toStrictEqual([[firstText, null]])
+  accept(first, SESSION_B)
+  finish(SESSION_B)
+  const expectedRequests = [...(otherReply ? [EXPECTED_UPLOAD] : []), { ...EXPECTED_UPLOAD, session: SESSION_B }]
+  await waitFor(() => expect(uploads, 'the file has left the waiting queue and is uploading to the second chat').toStrictEqual(expectedRequests))
+  await waitFor(() => expect(waitingChipFor(waitingText), 'the text waits while its own upload starts').toBeVisible())
+  expect(wireOrder()).toStrictEqual([[firstText, null]])
+
+  if (otherReply) {
+    await act(async () => otherReply.resolve(Response.json(FILE_RESPONSE)))
+    const notice = screen.getByTestId('unsent-notice')
+    const toggle = within(notice).queryByRole('button', { name: /not sent/i })
+    if (toggle && toggle.getAttribute('aria-expanded') !== 'true') fireEvent.click(toggle)
+    expect(await within(notice).findByText(otherText, { exact: true }), 'the other upload has settled and its message was recovered after the switch').toBeVisible()
+    expect.soft(wireOrder(), 'settling the other upload does not send the waiting text').toStrictEqual([[firstText, null]])
+    expect.soft(waitingChipFor(waitingText), 'the text still visibly waits after the other upload settles').toBeVisible()
+  }
+
+  await act(async () => attachedReply.resolve(Response.json(SECOND_CHAT_FILE_RESPONSE)))
+  expect(await waitForFrame(attachedText)).toMatchObject({ session_id: SESSION_B, media: [SECOND_CHAT_FILE_REF] })
+  expect(await screen.findByRole('button', { name: 'Stop generation' }), 'the file message has started an answer').toBeVisible()
+  expect.soft(wireOrder(), 'only the file follow-up is sent before its answer ends').toStrictEqual([[firstText, null], [attachedText, SESSION_B]])
+  expect.soft(waitingChipFor(waitingText), 'the text remains visibly waiting through the file answer').toBeVisible()
+  finish(SESSION_B)
+  expect((await waitForFrame(waitingText)).session_id).toBe(SESSION_B)
+  expect(wireOrder(), 'the text sends exactly once, in its original chat').toStrictEqual([
+    [firstText, null], [attachedText, SESSION_B], [waitingText, SESSION_B],
+  ])
+  expect(uploads).toStrictEqual(expectedRequests)
+  expect(creations, 'the socket receipt is the only chat creation').toStrictEqual([])
 })
 
 function beforeUnloadWasPrevented() {
