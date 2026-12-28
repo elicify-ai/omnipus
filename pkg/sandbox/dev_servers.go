@@ -448,8 +448,17 @@ func (r *DevServerRegistry) UnregisterByAgent(agentID string) bool {
 		return false
 	}
 	delete(r.entries, foundToken)
+	cb := r.onEvict
 	r.mu.Unlock()
 	r.signalProcess(found)
+	slog.Info("dev_servers: unregistered with its agent",
+		"agent_id", found.AgentID,
+		"port", found.Port,
+		"pid", found.PID,
+	)
+	if cb != nil {
+		cb(foundToken)
+	}
 	return true
 }
 
