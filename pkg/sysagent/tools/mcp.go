@@ -718,7 +718,7 @@ func (t *MCPRemoveTool) cleanup(name string) mcp.RemovalCleanup {
 // names the kinds, "env" and "header", of which one could not be deleted.
 // That does not undo the removal.
 func deleteSecrets(cleanup mcp.RemovalCleanup, name string, removed config.MCPServerConfig) (left []string) {
-	refs := make(map[string]string, len(removed.EnvRefs)+len(removed.HeaderRefs))
+	refs := make(map[string]string)
 	for _, ref := range removed.EnvRefs {
 		refs[ref] = "env"
 	}
