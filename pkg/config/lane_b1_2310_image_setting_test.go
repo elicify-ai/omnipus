@@ -131,8 +131,8 @@ func laneB1WriteAndReload(t *testing.T, path string, cfg *Config, want *ImageCre
 	laneB1Pair(t, "reload", loaded, want, zero)
 }
 
-// FR-06/S-31 as narrowed for B1: old fields continue to exist, but do not
-// choose or override the new setting. Compare all other serialized settings.
+// FR-06/S-31: retired file and environment inputs have no effect on the
+// loaded settings, with or without a new pair.
 func TestLaneB12310LegacyImageValuesDoNotChooseOrReplaceTheNewPair(t *testing.T) {
 	const oldEnv = "OMNIPUS_AGENTS_DEFAULTS_IMAGE_MODEL"
 	for _, next := range []struct {
@@ -160,8 +160,15 @@ func TestLaneB12310LegacyImageValuesDoNotChooseOrReplaceTheNewPair(t *testing.T)
 					if got.Agents.Defaults.MaxTokens != 3371 || got.Gateway.Port != 17310 {
 						t.Errorf("unrelated sentinels = (%d, %d), want (3371, 17310)", got.Agents.Defaults.MaxTokens, got.Gateway.Port)
 					}
-					if !reflect.DeepEqual(laneB1ComparableConfig(t, got), laneB1ComparableConfig(t, control)) {
-						t.Error("legacy inputs changed a serialized setting outside the two legacy fields and tools.web.roles_migrated_at")
+					loaded := laneB1ComparableConfig(t, got)
+					defaults := laneB1NestedObject(t, loaded, "agents", "defaults")
+					for _, key := range []string{"image_model", "image_model_fallbacks"} {
+						if _, present := defaults[key]; present {
+							t.Errorf("retired %s became an active setting", key)
+						}
+					}
+					if !reflect.DeepEqual(loaded, laneB1ComparableConfig(t, control)) {
+						t.Error("retired inputs changed the loaded settings")
 					}
 				})
 			}
@@ -172,9 +179,6 @@ func TestLaneB12310LegacyImageValuesDoNotChooseOrReplaceTheNewPair(t *testing.T)
 func laneB1ComparableConfig(t *testing.T, cfg *Config) map[string]any {
 	t.Helper()
 	doc := laneB1Object(t, cfg)
-	defaults := laneB1NestedObject(t, doc, "agents", "defaults")
-	delete(defaults, "image_model")
-	delete(defaults, "image_model_fallbacks")
 
 	// Fresh defaults generate a timestamp on every load. Check the key and
 	// format on each side, then omit only its value from the comparison.
