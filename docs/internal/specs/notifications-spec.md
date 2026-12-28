@@ -951,7 +951,7 @@ One frontend component, **`SystemLine`** (a chat domain component in `src/compon
 | Line type | Icon (Phosphor) | Colour token | Text weight | Accessible prefix (visually hidden) | Example |
 |---|---|---|---|---|---|
 | info | `Info` | `--color-info` | regular | "Info:" | "Working — reading the CRM export" (in progress) |
-| warning | `Warning` | `--color-warning` | medium | "Warning:" | "I can't reach OpenRouter: connection refused. Retrying in 8 s (attempt 2 of 5)…" (in progress) |
+| warning | `Warning` | `--color-warning` | medium | "Warning:" | "I can't reach OpenRouter: connection refused. Retrying in 0:08 (attempt 2 of 5)…" (in progress) |
 | error | `XCircle` | `--color-error` | semibold | "Error:" | `OpenRouter says your account is out of credit: "Insufficient balance". Top up your OpenRouter account, or switch to another provider.` |
 | resolved | `Check` (**25 Dec 2026:** was ~~`CheckCircle`~~; the plain check mark, muted) | `--color-muted` (**25 Dec 2026:** was ~~`--color-success`~~) | regular | "Resolved:" | "Connection to OpenRouter restored after 2 retries (14 s)." (Verbose record line) |
 | needs_you | `HandPalm` | `--color-accent` | semibold | "Needs you:" | "Waiting for your approval to run `git push`." |
@@ -1126,7 +1126,7 @@ N2 lines (D64; replaces the round-0 network split table). Retry rows show the se
 - Fix sentences (**2026-12-24:** fixed text in the templates above, no longer `{fix}` values; same words): network `dns_failure` (`final_dns`) → "check your network or the provider's address in Settings → Providers."; network `tls_failure` (`final_tls`) → "check your proxy or certificate settings."; every other network reason (`final`) → "check your network or proxy."; API final → "retry in a moment; if it repeats, switch model."; stalled final → "retry; if it happens again, switch model." What a person reads is unchanged; the server only picks the variant by reason.
 - `{host}` is the host name of the provider's address only: never its port, and never a user name or password the address carries (`https://user:secret@p.example:8443/v1` → `p.example`).
 - A network failure with no known host uses the no-facts sentence (`message`), with no extra variants. This is for the final line only; a retry line without a known provider uses its own retry sentence (table above). In chat: `I couldn't reach the model provider. Check your network or proxy, then retry.` Outside chat: `The model provider can't be reached. Check your network or proxy, then retry.`
-- The countdown is rendered only by the retry clause, from `retry_at` and `sent_at` (whole seconds, "8 s"); the clause ticks with the existing indicator, and the server sentence never goes stale.
+- The countdown is rendered only by the retry clause, from `retry_at` and `sent_at` (whole seconds as minutes and seconds: "0:08", "2:00"; no unit letter); the clause ticks with the existing indicator, and the server sentence never goes stale.
 
 **Stop-line sentences (2026-12-02, landing-2 spec check; written with the `omnipus-voice` skill; frozen).** The Stop outcome line of §11.2 uses exactly one of these `text` values, one per outcome class. They are new chat sentences, not today's centre notice texts, and have no outside-chat form (the line exists only in the chat where Stop was pressed, D68).
 
@@ -2180,7 +2180,7 @@ Motion: every animation (pop-up slide, in-progress pulse, ellipsis) is static un
 **Traces to**: US-6 AC-2 · **Category**: Edge Case
 - **Given** a retry frame with `text` "I can't reach P: connection refused.", `retry_at` 8 s after `sent_at`, attempt 2 of 5
 - **When** 3 s pass
-- **Then** the line reads `I can't reach P: connection refused. Retrying in 5 s (attempt 2 of 5)…`; the server sentence is unchanged and only the clause's number moved
+- **Then** the line reads `I can't reach P: connection refused. Retrying in 0:05 (attempt 2 of 5)…`; the server sentence is unchanged and only the clause's number moved
 
 #### S-132: An assembled sentence is shown, unassembled text is not
 **Traces to**: US-8 AC-1, US-6 AC-6 · **Category**: Error Path
@@ -3136,7 +3136,7 @@ Setup for every row: the exact candidate commit built and installed per the stan
 | U2 | Approve from chat A in tab 2 | Pop-up gone and entry "Handled" in tab 1 within ~2 s | screenshot pair with timestamps |
 | U3 | Agent asks a question (ask-user card) in chat C; answer it from the centre's **Open** | Card answered, entry handled, pop-up gone | screenshots |
 | U4 | Calendar task due in the next minute that succeeds; then a Calendar task whose agent has an invalid model; then **Run now** on the failing one | `schedule_finished` pop-up (5 s) and entry; `schedule_failed` sticky pop-up and entry; **Open** opens the task on its run; body has no raw error text; Run now gives a `task_failed` entry, not a schedule entry | screenshots + centre |
-| U5 | Add a custom OpenAI-compatible provider with base URL `http://127.0.0.1:9/v1`; send a message with it | Animated amber line "I can't reach …: connection refused. Retrying in … s (attempt 2 of …)…"; one `provider_unreachable` entry + pop-up; after retries an Error line naming the host `127.0.0.1` and "Fix: check your network or proxy." with **Switch model**; **25 Dec 2026:** pressing **Switch model** opens this chat's model picker | screenshots (including the open picker); gateway log lines with `failure_class=network`, one per attempt |
+| U5 | Add a custom OpenAI-compatible provider with base URL `http://127.0.0.1:9/v1`; send a message with it | Animated amber line "I can't reach …: connection refused. Retrying in 0:… (attempt 2 of …)…"; one `provider_unreachable` entry + pop-up; after retries an Error line naming the host `127.0.0.1` and "Fix: check your network or proxy." with **Switch model**; **25 Dec 2026:** pressing **Switch model** opens this chat's model picker | screenshots (including the open picker); gateway log lines with `failure_class=network`, one per attempt |
 | U6 | Edit that same custom provider's base URL to OpenRouter's API address with a valid key; send again in the same chat | "reachable again" entry for that provider (pop-up 5 s); the unreachable entry shows Handled; at Normal the old retry line is gone; at Verbose one resolved record line | screenshots at Normal and Verbose |
 | U7 | Copy the OpenRouter provider with an invalid key `sk-or-v1-0000000000000000invalid`; send | Error line `OpenRouter rejected the API key: "…"` with the key masked; **Open provider settings** (chat code `provider_auth_failed`); one `provider_error` centre entry for OpenRouter (the account-level incident kind, §14.1); Debug shows ids and details with the key masked | screenshots at Normal/Verbose/Debug; log line `failure_class=api` with masked text |
 | U8 | Profile → Notifications: turn **Task or plan failed** Notify off; make a task fail | No entry, no pop-up; the task chat still shows the failure | screenshots |

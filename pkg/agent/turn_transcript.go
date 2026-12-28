@@ -742,7 +742,11 @@ func (ts *turnState) persistErrorTranscript(kind, stage string, llm LLMError, co
 	// shows the same text and flag. A slotted code keeps only its filled
 	// catalogue sentence; anything else becomes the generic sentence. A hook
 	// reason, the own limiter's text and the not-saved reply are not
-	// catalogue text and are kept.
+	// catalogue text and are kept. Kept text is never compared with the
+	// catalogue: it carries the mark only when its producer passed it in
+	// (the own request limiter, for the sentence it filled itself:
+	// savedAgentRequestLimitLLMError), so a hook reason that reads like a
+	// catalogue sentence stays unmarked.
 	if !keepsServerWrittenText(stage, kind, llm.Code, content) {
 		var assembled bool
 		content, assembled = assembledCatalogueSentence(llm.Code, content)

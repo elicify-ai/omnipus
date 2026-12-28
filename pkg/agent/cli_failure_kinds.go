@@ -574,6 +574,20 @@ func agentRequestLimitLLMError(minutes int) LLMError {
 	}
 }
 
+// savedAgentRequestLimitLLMError is agentRequestLimitLLMError for the saved
+// record of a limiter denial (loop.go::recordRateLimitDenial). The limiter
+// fills {minutes} itself here, so this is where the record is marked as an
+// assembled sentence: the mark is set exactly when the wait gave a fact to
+// fill in. With no wait the sentence is the generic one and stays unmarked.
+// The record writer keeps this text as written and takes the mark from this
+// value only; it never works it out from the text.
+func savedAgentRequestLimitLLMError(retryAfterSeconds float64) LLMError {
+	minutes := waitMinutesFor(retryAfterSeconds)
+	llm := agentRequestLimitLLMError(minutes)
+	llm.ProviderMessage = minutes > 0
+	return llm
+}
+
 // toolDedupLLMErrorFor is tool_assembly_duplicate's LLMError in both voices:
 // the MCP variant (W20) when an MCP tool is among the colliding pair,
 // otherwise the code's own no-MCP sentence (W21).
