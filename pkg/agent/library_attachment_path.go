@@ -6,6 +6,7 @@ import (
 	"unicode"
 
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/docextract"
 	"github.com/elicify-ai/omnipus/pkg/library"
 	"github.com/elicify-ai/omnipus/pkg/media"
 	medialibrary "github.com/elicify-ai/omnipus/pkg/media/library"
@@ -61,12 +62,17 @@ func announceAttachedFile(
 	return "\n\n" + attachAgainText(sanitizeInjectedName(fallbackName(meta.Filename, localPath))), true
 }
 
+// documentNotExtracted stands before the reason in the line for a document
+// without text (buildDocumentInjection).
+const documentNotExtracted = "content could not be extracted: "
+
 // repeatsAttachAgain reports a line that would follow the attach-again
 // request for the same file and only say that it is unavailable: nothing of
 // the file reached the model, and the request already tells the agent what to
 // do (#2310 S-12: one notice for a file that can't be used).
 func repeatsAttachAgain(askedAgain bool, shown, line string) bool {
-	return askedAgain && shown == "" && strings.HasPrefix(line, "[attachment unavailable: ")
+	return askedAgain && shown == "" && (strings.HasPrefix(line, "[attachment unavailable: ") ||
+		strings.HasSuffix(line, documentNotExtracted+docextract.ReasonUnreadable+"]"))
 }
 
 // breaksAnnouncement reports a character that must not stand in an announced

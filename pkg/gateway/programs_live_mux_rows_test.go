@@ -128,6 +128,10 @@ func pgLiveMuxRows() []pgLiveMuxRow {
 	for _, pattern := range strings.Fields(generic) {
 		rows = append(rows, pgLiveMuxRow{pattern, "generic", "Generic S113 refusal/state probe; program ownership protected separately by I3/S127 and the typed writer allowlist."})
 	}
+	rows = append(rows,
+		pgLiveMuxRow{"/api/v1/providers/image-model", "generic", "Admin-only GET/PUT/DELETE for the saved provider/model pair; no program credential writer or exemption."},
+		pgLiveMuxRow{"/api/v1/providers/image-models", "generic", "Admin-only GET for the eligible image model list; no program credential writer or exemption."},
+	)
 	// Notification centre (#1604 line): GET/PATCH of the signed-in user's own
 	// notification switches (HandleNotificationPreferences, behind withAuth).
 	// It stores per-kind notify/popup booleans and never reads, writes or

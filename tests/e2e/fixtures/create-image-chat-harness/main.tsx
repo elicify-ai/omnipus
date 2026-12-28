@@ -69,7 +69,6 @@ let sentFrames: unknown[] = []
 interface LiveRegionObservation {
   kind: string
   text: string
-  added: string
 }
 const liveObservations: LiveRegionObservation[] = []
 let liveObservationCount = 0
@@ -90,33 +89,32 @@ function liveRootsFor(node: Node): HTMLElement[] {
   return [...roots]
 }
 
-function noteLiveRegion(kind: string, node: Node, added = ''): void {
+function noteLiveRegion(kind: string, node: Node): void {
   const roots = liveRootsFor(node)
   if (!roots.length) return
   liveObservationCount += 1
   for (const root of roots) {
-    liveObservations.push({
-      kind,
-      text: (root.textContent ?? '').slice(0, 1000),
-      added: added.slice(0, 1000),
-    })
+    // An inserted ancestor can contain a live region alongside ordinary chat text.
+    liveObservations.push({ kind, text: root.textContent ?? '' })
   }
 }
 
 function observeLiveRegions(): void {
   const observer = new MutationObserver((mutations) => {
     for (const mutation of mutations) {
-      if (mutation.type === 'characterData') {
-        noteLiveRegion('characterData', mutation.target, mutation.target.textContent ?? '')
+      if (mutation.type === 'characterData' || mutation.type === 'attributes') {
+        noteLiveRegion(mutation.type, mutation.target)
         continue
       }
       if (mutation.type !== 'childList') continue
-      for (const node of Array.from(mutation.addedNodes)) noteLiveRegion('added', node, node.textContent ?? '')
-      for (const node of Array.from(mutation.removedNodes)) noteLiveRegion('removed', node, node.textContent ?? '')
-      noteLiveRegion('target', mutation.target, mutation.target.textContent ?? '')
+      for (const node of Array.from(mutation.addedNodes)) noteLiveRegion('added', node)
+      for (const node of Array.from(mutation.removedNodes)) noteLiveRegion('removed', node)
+      noteLiveRegion('target', mutation.target)
     }
   })
-  observer.observe(document.documentElement, { subtree: true, childList: true, characterData: true })
+  observer.observe(document.documentElement, {
+    subtree: true, childList: true, characterData: true, attributeFilter: ['role', 'aria-live'],
+  })
 }
 const FIXTURE_PROVIDERS = [{
   id: 'openrouter', name: 'openrouter', display_name: 'OpenRouter', status: 'connected',
@@ -218,6 +216,7 @@ declare global {
     __sentFrames: () => unknown[]
     __uiState: () => { activePanel: unknown; mediaLightbox: unknown }
     __historyRequests: () => number
+    __setHistoryPage: (page: unknown) => void
     __stagedPictures: () => Array<{ filename: string; ref: string }>
     __liveAnnouncementLog: () => LiveRegionObservation[]
     __liveAnnouncementMutations: () => number
@@ -254,6 +253,7 @@ window.__uiState = () => {
   }
 }
 window.__historyRequests = () => historyRequests
+window.__setHistoryPage = page => { currentHistory = page }
 window.__stagedPictures = () => getLibraryAttachments().map(({ filename, ref }) => ({ filename, ref }))
 window.__liveAnnouncementLog = () => liveObservations.slice()
 window.__liveAnnouncementMutations = () => liveObservationCount

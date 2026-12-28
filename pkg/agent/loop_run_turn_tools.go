@@ -1241,19 +1241,20 @@ func (ex *agentLoopRunTurnToolsExecute) announceCall(tc providers.ToolCall) {
 	if ex.step != nil {
 		return
 	}
-	ex.announceStart(tc)
+	ex.announceStart(tc)()
 	ex.sendToolFeedback(tc)
 }
 
 // announceStart emits the start event of the call. startCall calls it with
 // the lock of the started call held, so it must never wait: it reads the turn
-// in memory, writes one log line, runs the numbering tap of the gateway
-// (memory and short locks only) and offers the event to each subscriber
-// without waiting (a full subscriber misses it). Keep it so: nothing here may
-// send to a browser, publish on the bus or run a hook.
-func (ex *agentLoopRunTurnToolsExecute) announceStart(tc providers.ToolCall) {
+// in memory, runs the numbering tap of the gateway (memory and short locks
+// only) and offers the event to each subscriber without waiting (a full
+// subscriber misses it). Keep it so: nothing here may send to a browser,
+// publish on the bus or run a hook. The log line of the event can wait for the
+// disk: the caller writes it with writeLog after the lock is released.
+func (ex *agentLoopRunTurnToolsExecute) announceStart(tc providers.ToolCall) (writeLog func()) {
 	toolExecSID := u9ToolExecSessionIDs(ex.rx.rr.rq.ri.rf.rt.ts)
-	ex.rx.rr.rq.ri.rf.rt.al.emitEvent(
+	return ex.rx.rr.rq.ri.rf.rt.al.emitEventLogLater(
 		EventKindToolExecStart,
 		ex.rx.rr.rq.ri.rf.rt.ts.eventMeta("runTurn", "turn.tool.start"),
 		ToolExecStartPayload{

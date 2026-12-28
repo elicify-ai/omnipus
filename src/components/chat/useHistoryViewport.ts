@@ -75,6 +75,38 @@ function setReadingRoom(scroller: HTMLElement, height: number): void {
   if (content && readingRoom(scroller) !== height) content.style.marginTop = height > 0 ? `${height}px` : ''
 }
 
+// The same below the last row. When the content under the reader gets shorter
+// than the view (a large picture becomes a row of small ones), the browser moves
+// the text down; only room below keeps it in place. The room sits in the last
+// child, the floating slot, whose padding never merges with a neighbour's margin.
+function roomSlot(scroller: HTMLElement): HTMLElement | null {
+  const last = scroller.querySelector('[data-history-content]')?.parentElement?.lastElementChild
+  return last instanceof HTMLElement && !last.hasAttribute('data-history-content') ? last : null
+}
+function roomBelow(scroller: HTMLElement): number {
+  return Number.parseFloat(roomSlot(scroller)?.style.paddingTop ?? '') || 0
+}
+function setRoomBelow(scroller: HTMLElement, height: number): void {
+  const slot = roomSlot(scroller)
+  if (slot && roomBelow(scroller) !== height) slot.style.paddingTop = height > 0 ? `${height}px` : ''
+}
+/** Make the list just long enough to scroll to `top`. */
+function reachWithRoomBelow(scroller: HTMLElement, top: number): void {
+  const content = roomSlot(scroller)?.parentElement
+  if (!content || top - (scroller.scrollHeight - scroller.clientHeight) < 1) return
+  const end = content.getBoundingClientRect().bottom - scroller.getBoundingClientRect().top + scroller.scrollTop
+    - roomBelow(scroller) + (Number.parseFloat(getComputedStyle(scroller).paddingBottom) || 0)
+  setRoomBelow(scroller, Math.max(0, Math.ceil(top + scroller.clientHeight - end)))
+}
+/** Take away the room that is out of view, so nothing on the screen moves. */
+function trimRoomBelow(scroller: HTMLElement): void {
+  const room = roomBelow(scroller)
+  if (!room) return
+  const unseen = scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop
+  if (scroller.scrollTop <= 0) setRoomBelow(scroller, 0)
+  else if (unseen >= 1) setRoomBelow(scroller, Math.max(0, room - unseen))
+}
+
 /**
  * A discarded history read must never become an unhandled rejection. The
  * store's read shows its own action-specific error and Retry first and then
@@ -247,7 +279,7 @@ const newListName = () => `conversation-${namedSince}-${++names}`
 
 /** Signed compensation: put the held anchor back where the reader saw it. */
 function correctAnchor(scroller: HTMLElement, rows: () => HTMLElement[], offset: (element: Element) => number, refs: AnchorRefs,
-  anchorOffset: ((position: string) => number | undefined) | undefined, capture: () => void, partRow?: (position: string) => string | undefined): void {
+  anchorOffset: ((position: string) => number | undefined) | undefined, capture: () => void, live: boolean, partRow?: (position: string) => string | undefined): void {
   const held = refs.anchor.current
   if (correcting.has(scroller)) return
   // A genuine reader move dropped the old anchor; adopt the first row that
@@ -321,6 +353,9 @@ function correctAnchor(scroller: HTMLElement, rows: () => HTMLElement[], offset:
   if (!estimatedOnly || delta !== 0) refs.settledTop.current = observedTop
   const exact = row !== undefined && row.dataset.historyAnchor === held.position
   let residual = delta
+  // Only a reply being written changes under the reader by itself. Room once
+  // given stays right while that reply is finished.
+  if (!estimatedOnly && Number.isFinite(delta) && (live || roomBelow(scroller) > 0)) reachWithRoomBelow(scroller, scroller.scrollTop + delta)
   if (Number.isFinite(delta) && delta !== 0) {
     refs.compensating.current = true
     const before = scroller.scrollTop
@@ -343,7 +378,8 @@ function correctAnchor(scroller: HTMLElement, rows: () => HTMLElement[], offset:
     // belongs yet is corrected by the next layout pass, never re-anchored here.
     if (point?.isConnected && place) residual = offset(point) - place.offset
   }
-  if (refs.priorFocus.current && !refs.priorFocus.current.isConnected) scroller.focus({ preventScroll: true })
+  // Only a lost focus is caught here: another owner may already have placed it.
+  if (refs.priorFocus.current && !refs.priorFocus.current.isConnected && (document.activeElement ?? document.body) === document.body) scroller.focus({ preventScroll: true })
   // Re-anchor only once the held row sits where it belongs. Re-capturing the
   // first visible row at an estimated or clamped position would turn that
   // error into permanent drift.
@@ -613,11 +649,13 @@ export function useHistoryViewport(scrollRef: RefObject<HTMLDivElement | null>, 
   const correct = useCallback(() => {
     const scroller = scrollRef.current
     if (!scroller) return
-    if (current.current.history.viewMode !== 'historical') { setReadingRoom(scroller, 0); return }
+    if (current.current.history.viewMode !== 'historical') { setReadingRoom(scroller, 0); setRoomBelow(scroller, 0); return }
     // Room the reader has scrolled past goes away unseen: the correction below
     // takes the same distance off the scroll position.
     if (anchor.current && scroller.scrollTop >= readingRoom(scroller)) setReadingRoom(scroller, 0)
-    correctAnchor(scroller, rows, offset, anchorRefs, current.current.anchorOffset, capture, position => {
+    trimRoomBelow(scroller)
+    const live = !!current.current.messages.at(-1)?.isStreaming
+    correctAnchor(scroller, rows, offset, anchorRefs, current.current.anchorOffset, capture, live, position => {
       const row = current.current.messages.find(message => message.historyPosition === position || message.historyParts?.some(part => part.position === position))
       return row ? row.historyPosition ?? `live:${row.id}` : undefined
     })
@@ -703,6 +741,7 @@ export function useHistoryViewport(scrollRef: RefObject<HTMLDivElement | null>, 
       // Reader movement replaces the anchor. If no row is drawn at the new
       // position yet, hold none rather than keep correcting toward the old one.
       anchor.current = null
+      trimRoomBelow(scroller)
       capture()
     }
     if (state.history.requests.refresh.status !== 'idle') return
@@ -722,7 +761,7 @@ export function useHistoryViewport(scrollRef: RefObject<HTMLDivElement | null>, 
   useLayoutEffect(() => {
     samples.current.reset(); heights.current.clear(); drawn.current.disconnect(); anchor.current = null; settledTop.current = null; ownedTop.current = null; opening.current = true
     priorFocus.current = null; priorWidth.current = 0; lastTop.current = 0; leftFollowLatest.current = false; downward.current = false; setPrefix(0)
-    if (scrollRef.current) setReadingRoom(scrollRef.current, 0)
+    if (scrollRef.current) { setReadingRoom(scrollRef.current, 0); setRoomBelow(scrollRef.current, 0) }
     const opened = sourceRef.current
     return () => {
       cancelFill(); samples.current.reset(); heights.current.clear(); drawn.current.disconnect(); anchor.current = null; priorFocus.current = null

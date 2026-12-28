@@ -35,7 +35,7 @@ import { tmpdir } from 'node:os'
 import { extname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { deflateSync } from 'node:zlib'
-import { expect, test, type Browser, type Page } from '@playwright/test'
+import { expect, test, type Browser, type Locator, type Page } from '@playwright/test'
 
 const SID = 'sess_create_image_browser'
 const BUILD_ID_PREFIX = 'create-image-chat'
@@ -776,7 +776,7 @@ test('T-40: waiting frames have the three shapes, frame→picture and frame→fa
     expect(Math.abs(afterFailure.top - beforeFailure.top), 'the marked line moves by at most 1 px when a frame becomes an error line').toBeLessThanOrEqual(1)
     expect(await page.locator('[data-testid="create-image-frame"][data-image-call-id="call-browser-landscape"]').count(), 'no waiting frame remains after the failure').toBe(0)
 
-    // Portrait call + a second call (both pictures) form one row; the line stays still.
+    // FR-26: both new successes join the earlier square in the same turn; the refusal is not a thumbnail.
     const beforeRow = await readingPlace(page, anchor)
     expectReadingPlace(beforeRow, anchor, 'before the row forms')
     await frame(page, startFrame('call-browser-row-2', 'portrait'))
@@ -785,9 +785,15 @@ test('T-40: waiting frames have the three shapes, frame→picture and frame→fa
     await frame(page, mediaFrame('call-browser-row-2', [part(mediaUrl('m-p2'), 'p2.png')]))
     await frame(page, resultFrame('call-browser-row-2', successText('images/p2.png'), 'success'))
     await waitForTestId(page, 'create-image-row')
-    const rowThumbs = await page.locator('[data-testid="create-image-thumbnail"]').count()
-    expect(rowThumbs, 'two finished pictures form one row of two thumbnails').toBe(2)
-    const thumbBox = await page.locator('[data-testid="create-image-thumbnail"]').first().boundingBox()
+    const row = page.getByTestId('create-image-row')
+    expect(await row.count(), 'FR-26: the turn shows exactly one picture row').toBe(1)
+    const rowThumbs = row.getByTestId('create-image-thumbnail')
+    expect(await rowThumbs.evaluateAll(thumbs => thumbs.map(thumb => thumb.getAttribute('data-image-call-id'))),
+      'FR-26: all three successful calls in this turn appear once, in order').toEqual([
+      'call-browser-square', 'call-browser-portrait', 'call-browser-row-2',
+    ])
+    expect(await page.getByTestId('create-image-thumbnail').count(), 'no duplicate thumbnail outside the turn row').toBe(3)
+    const thumbBox = await rowThumbs.first().boundingBox()
     expect(thumbBox, 'thumbnail slot measured').not.toBeNull()
     expect(Math.abs((thumbBox as { width: number }).width - 92), 'thumbnail slot is 92 px wide (names/T-41)').toBeLessThanOrEqual(1)
     expect(Math.abs((thumbBox as { height: number }).height - 92), 'thumbnail slot is 92 px tall').toBeLessThanOrEqual(1)
@@ -804,10 +810,45 @@ test('T-40: waiting frames have the three shapes, frame→picture and frame→fa
 })
 
 // ── T-42 phone and keyboard ────────────────────────────────────────────────
+async function exposeTouchTarget(page: Page, target: Locator): Promise<void> {
+  await target.evaluate(el => el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' }))
+  await settleFrames(page)
+}
+
+async function errorActionTouchPoints(action: Locator) {
+  const minimum = 44 // S-05: minimum physical touch target in CSS pixels.
+  const probe = await action.evaluate((el, size) => {
+    const rect = el.getBoundingClientRect()
+    const x = rect.left + rect.width / 2
+    const y = rect.top + rect.height / 2
+    // Half a CSS pixel inside the required edges, not inside the visible text box.
+    const edge = size / 2 - 0.5
+    const points = {
+      center: { x, y },
+      'left edge': { x: x - edge, y },
+      'right edge': { x: x + edge, y },
+      'top edge': { x, y: y - edge },
+      'bottom edge': { x, y: y + edge },
+      'top-left corner': { x: x - edge, y: y - edge },
+      'top-right corner': { x: x + edge, y: y - edge },
+      'bottom-left corner': { x: x - edge, y: y + edge },
+      'bottom-right corner': { x: x + edge, y: y + edge },
+    }
+    const misses = Object.entries(points).flatMap(([name, point]) => {
+      const hit = document.elementFromPoint(point.x, point.y)
+      return hit && el.contains(hit) ? [] : [`${name}: ${hit?.tagName ?? 'outside viewport'}`]
+    })
+    return { points, misses, coarse: matchMedia('(pointer: coarse)').matches }
+  }, minimum)
+  expect(probe.coarse, 'S-05: Chromium is using a touch pointer').toBe(true)
+  expect(probe.misses, 'S-05: the same error action owns the center, edges and corners of a 44 × 44 px touch target').toEqual([])
+  return probe.points
+}
+
 test('T-42: phone 360 px and 200 % — no sideways scroll, 44 × 44 px minimum touch targets, hit-testing, keyboard order and Change this picture focus', async ({ browser }) => {
   const { page, close, pageErrors } = await openFixture(browser, { width: 360, height: 800 }, { touch: true })
   try {
-    await seed(page, pictureSeed(), false, 'for my card')
+    await seed(page, pictureSeed(), false)
     await waitForTestId(page, 'create-image-picture')
     await waitForTestId(page, 'create-image-row')
     await waitForTestId(page, 'create-image-line')
@@ -830,91 +871,70 @@ test('T-42: phone 360 px and 200 % — no sideways scroll, 44 × 44 px minimum t
       for (const id of ids) {
         for (const el of Array.from(document.querySelectorAll<HTMLElement>(`[data-testid="${id}"]`))) {
           const r = el.getBoundingClientRect()
-          if (r.width === 0 && r.height === 0) continue
           out.push({ id, w: r.width, h: r.height, label: el.getAttribute('aria-label') ?? (el.textContent ?? '').trim().slice(0, 30) })
-        }
-      }
-      const line = document.querySelector<HTMLElement>('[data-testid="create-image-line"]')
-      if (line) {
-        for (const el of Array.from(line.querySelectorAll<HTMLElement>('a,button'))) {
-          const r = el.getBoundingClientRect()
-          out.push({ id: 'error-action', w: r.width, h: r.height, label: (el.textContent ?? '').trim() })
         }
       }
       return out
     })
-    expect(targets.length, 'SETUP: picture, links, thumbnails and the error action are present').toBeGreaterThanOrEqual(4)
+    expect(targets.map(target => target.id), 'SETUP: all six picture, link and thumbnail targets are present').toEqual([
+      'create-image-picture', 'create-image-open-library', 'create-image-change',
+      'create-image-thumbnail', 'create-image-thumbnail', 'create-image-row-open-library',
+    ])
     for (const t of targets) {
       expect(Math.min(t.w, t.h), `${t.id} "${t.label}" touch area ${t.w}×${t.h} must be at least 44×44 px`).toBeGreaterThanOrEqual(44)
     }
 
-    // Hit-test the thumbnail at its center and edges and the error action at its center.
-    const thumb = page.locator('[data-testid="create-image-thumbnail"]').first()
+    const thumb = page.getByTestId('create-image-thumbnail').and(page.getByRole('button', { name: 'a.png', exact: true }))
+    await exposeTouchTarget(page, thumb)
     const tb = await thumb.boundingBox()
-    expect(tb, 'first thumbnail box').not.toBeNull()
-    if (tb) {
-      for (const [fx, fy] of [[0.5, 0.5], [0.12, 0.5], [0.88, 0.5], [0.5, 0.12], [0.5, 0.88]] as const) {
-        const hit = await page.evaluate(({ x, y, testId }) => {
-          const el = document.elementFromPoint(x, y)
-          return !!(el && (el.closest(`[data-testid="${testId}"]`) || el.closest('[data-testid="create-image-thumbnail"]')))
-        }, { x: tb.x + tb.width * fx, y: tb.y + tb.height * fy, testId: 'create-image-thumbnail' })
-        expect(hit, `hit-testing at ${fx * 100}%/${fy * 100}% of the thumbnail finds a thumbnail`).toBe(true)
-      }
+    if (tb === null) throw new Error('the first thumbnail has a measured box')
+    for (const [fx, fy] of [[0.5, 0.5], [0.12, 0.5], [0.88, 0.5], [0.5, 0.12], [0.5, 0.88]] as const) {
+      const hit = await thumb.evaluate((el, point) => el.contains(document.elementFromPoint(point.x, point.y)),
+        { x: tb.x + tb.width * fx, y: tb.y + tb.height * fy })
+      expect(hit, `hit-testing at ${fx * 100}%/${fy * 100}% finds the exact first thumbnail`).toBe(true)
     }
-    const errAction = page.locator('[data-testid="create-image-line"] a, [data-testid="create-image-line"] button').first()
+    const errAction = page.getByTestId('create-image-line').getByRole('link', { name: 'Choose an image model', exact: true })
     await expect(errAction, 'the error action is present and visible').toBeVisible()
-    const eb = await errAction.boundingBox()
-    if (eb === null) throw new Error('the error action has a measured box')
-    const errHit = await page.evaluate(({ x, y }) => {
-      const el = document.elementFromPoint(x, y)
-      return !!(el && el.closest('[data-testid="create-image-line"] a, [data-testid="create-image-line"] button'))
-    }, { x: eb.x + eb.width / 2, y: eb.y + eb.height / 2 })
-    expect(errHit, 'hit-testing at the center finds the error action').toBe(true)
+    await exposeTouchTarget(page, errAction)
+    await errorActionTouchPoints(errAction)
 
     // Keyboard order for the single picture: picture, "Open in Library", "Change this picture".
     await page.evaluate(() => { (document.activeElement as HTMLElement | null)?.blur?.() })
-    const sequence: string[] = []
+    const sequence: FocusInfo[] = []
     for (let i = 0; i < 60; i++) {
       await page.keyboard.press('Tab')
-      const info = await page.evaluate(() => {
-        const el = document.activeElement as HTMLElement | null
-        if (!el) return null
-        return {
-          name: el.getAttribute('aria-label') ?? (el.textContent ?? '').trim(),
-          testId: el.getAttribute('data-testid') ?? el.closest('[data-testid]')?.getAttribute('data-testid') ?? '',
-          role: el.getAttribute('role') ?? el.tagName.toLowerCase(),
-        }
-      })
-      if (!info) continue
-      sequence.push(`${info.role}:${info.name}:${info.testId}`)
-      if (sequence.length > 25 && sequence.filter((s) => s.includes('Change this picture')).length >= 1) break
+      sequence.push(await focusInfo(page))
+      if (sequence.length > 25 && sequence.some(info => info.testId === 'create-image-change')) break
     }
-    const pictureIndex = sequence.findIndex((s) => s.includes('red-boat.png'))
-    const openLibIndex = sequence.findIndex((s) => s.includes('Open in Library'))
-    const changeIndex = sequence.findIndex((s) => s.includes('Change this picture'))
-    expect(pictureIndex, `the picture (named by its file name) is reachable by Tab; sequence=${sequence.join(' | ')}`).toBeGreaterThanOrEqual(0)
+    const pictureIndex = sequence.findIndex(info => info.marker === 'picture' && info.callId === 'call-seed-red')
+    const openLibIndex = sequence.findIndex(info => info.testId === 'create-image-open-library' && info.text === 'Open in Library')
+    const changeIndex = sequence.findIndex(info => info.testId === 'create-image-change' && info.text === 'Change this picture')
+    expect(pictureIndex, `the single picture, not its Remove chip, is reachable by Tab; sequence=${sequence.map(info => info.testId || info.ariaLabel).join(' | ')}`).toBeGreaterThanOrEqual(0)
     expect(openLibIndex, 'Open in Library is reachable by Tab').toBeGreaterThan(pictureIndex)
     expect(changeIndex, 'Change this picture is reachable by Tab after Open in Library').toBeGreaterThan(openLibIndex)
 
-    // In the row after reopening, "Change this picture" for the SECOND picture
-    // goes through the viewer and ends with focus in the message box.
-    const secondThumb = page.locator('[data-testid="create-image-thumbnail"]').nth(1)
+    const draft = 'for my card'
+    const composer = page.getByTestId('chat-input')
+    await composer.pressSequentially(draft)
+    await expect(composer, 'SETUP: the message box contains the exact typed draft before opening the viewer').toHaveValue(draft)
+
+    // Change the second picture in the seeded row, not the first picture or the staged attachment.
+    const secondThumb = page.getByTestId('create-image-thumbnail').and(page.getByRole('button', { name: 'b.png', exact: true }))
     await secondThumb.focus()
+    expect((await focusInfo(page)).callId, 'SETUP: focus is on the second picture in the row').toBe('call-row-b')
     await page.keyboard.press('Enter')
-    await waitForTestId(page, 'create-image-viewer-change')
-    await page.locator('[data-testid="create-image-viewer-change"]').focus()
+    await waitForDialog(page, 'b.png')
+    await page.getByRole('dialog', { name: 'b.png', exact: true }).getByTestId('create-image-viewer-change').focus()
     await page.keyboard.press('Enter')
     await page.waitForFunction(() => document.querySelector('[data-testid="create-image-viewer-change"]') === null, undefined, { timeout: 8_000 })
-    const focusedInput = await page.evaluate(() => {
-      const el = document.activeElement as HTMLElement | null
-      return !!el && (el.getAttribute('data-testid') === 'chat-input' || el.closest('[data-testid="chat-input"]') !== null || el.closest('form')?.contains(document.querySelector('[data-testid="chat-input"]')) === true)
-    })
-    expect(focusedInput, 'after Change this picture closes the viewer, the message box has the focus').toBe(true)
-    const picks = await page.evaluate(() => {
-      const el = document.querySelector('[data-testid="chat-input"]')
-      return !!el
-    })
-    expect(picks).toBe(true)
+    await settleFrames(page)
+    const { testId, value } = await focusInfo(page)
+    expect(testId, 'after Change this picture closes the viewer, the message box itself has focus').toBe('chat-input')
+    expect(value, 'FR-31: changing the picture preserves the draft').toBe(draft)
+    expect((await stagedPictures(page)).sort((a, b) => a.filename.localeCompare(b.filename)), 'only the second row picture is added beside the existing attachment').toEqual([
+      { filename: 'b.png', ref: 'media://workspace/ws-1/m-b' },
+      { filename: 'red-boat.png', ref: 'media://workspace/ws-1/m-red' },
+    ])
   } finally {
     try {
       expect(pageErrors, 'the page recorded no uncaught errors').toEqual([])
@@ -939,6 +959,19 @@ test('T-42: phone 360 px and 200 % — no sideways scroll, 44 × 44 px minimum t
     }
   }
 })
+
+function watchedAnnouncements(page: Page): Promise<{ mutations: number; text: string }> {
+  return page.evaluate(() => {
+    const watcher = window as unknown as {
+      __liveAnnouncementMutations: () => number
+      __liveAnnouncementLog: () => Array<{ text: string }>
+    }
+    return {
+      mutations: watcher.__liveAnnouncementMutations(),
+      text: watcher.__liveAnnouncementLog().map(entry => entry.text).join(' '),
+    }
+  })
+}
 
 test('T-42: one start announcement and one end announcement live; old pictures after reopening are not announced', async ({ browser }) => {
   const first = await openFixture(browser, { width: 390, height: 844 }, { touch: true })
@@ -968,14 +1001,10 @@ test('T-42: one start announcement and one end announcement live; old pictures a
 
     // The live-region watcher sees real announcements, so its silence after
     // reopening below is evidence, not a missing instrument.
-    const liveWatcher = await page.evaluate(() => ({
-      mutations: (window as unknown as { __liveAnnouncementMutations: () => number }).__liveAnnouncementMutations(),
-      log: (window as unknown as { __liveAnnouncementLog: () => Array<{ kind: string; text: string; added: string }> }).__liveAnnouncementLog(),
-    }))
+    const liveWatcher = await watchedAnnouncements(page)
     expect(liveWatcher.mutations, 'the live-region watcher observed live region changes on the live chat').toBeGreaterThan(0)
-    const liveAnnounced = liveWatcher.log.map(entry => `${entry.text} ${entry.added}`).join(' ')
-    expect(liveAnnounced, 'the live-region watcher saw the start announcement').toContain('Making the picture…')
-    expect(liveAnnounced, 'the live-region watcher saw the end announcement').toContain('Picture ready.')
+    expect(liveWatcher.text, 'the live-region watcher saw the start announcement').toContain('Making the picture…')
+    expect(liveWatcher.text, 'the live-region watcher saw the end announcement').toContain('Picture ready.')
 
     // Reopen the saved chat: a cold page loads its messages through the real
     // REST history path (no seeded live rows, no server frames).
@@ -996,15 +1025,11 @@ test('T-42: one start announcement and one end announcement live; old pictures a
     await again.waitForTimeout(250)
     const historyRequests = await again.evaluate(() => (window as unknown as { __historyRequests: () => number }).__historyRequests())
     expect(historyRequests, 'the reopened chat read the history endpoint once').toBe(1)
-    const watched = await again.evaluate(() => ({
-      mutations: (window as unknown as { __liveAnnouncementMutations: () => number }).__liveAnnouncementMutations(),
-      log: (window as unknown as { __liveAnnouncementLog: () => Array<{ kind: string; text: string; added: string }> }).__liveAnnouncementLog(),
-    }))
+    const watched = await watchedAnnouncements(again)
     expect(watched.mutations, 'the live-region watcher was observing the reopened page from its first render').toBeGreaterThan(0)
-    const watcherText = watched.log.map(entry => `${entry.text} ${entry.added}`).join(' ')
-    expect(watcherText, 'the reopened chat announces no old picture start').not.toContain('Making the picture…')
-    expect(watcherText, 'the reopened chat announces no old picture ready').not.toContain('Picture ready.')
-    expect(watcherText, 'the reopened chat announces no old failure line').not.toContain(HISTORY_FAILURE_REASON)
+    expect(watched.text, 'the reopened chat announces no old picture start').not.toContain('Making the picture…')
+    expect(watched.text, 'the reopened chat announces no old picture ready').not.toContain('Picture ready.')
+    expect(watched.text, 'the reopened chat announces no old failure line').not.toContain(HISTORY_FAILURE_REASON)
     const finalState = await announcementState(again)
     expect(finalState.regionCount, 'the one image announcement region is mounted for the reopened chat').toBe(1)
     expect(finalState.starts, 'the reopened chat shows no "Making the picture…" announcement').toBe(0)
@@ -1017,6 +1042,18 @@ test('T-42: one start announcement and one end announcement live; old pictures a
     expect(liveRootText, 'no live region mentions the old failure reason').not.toContain(HISTORY_FAILURE_REASON)
     expect(liveRootText, 'no live region mentions the old start announcement').not.toContain('Making the picture…')
     expect(liveRootText, 'no live region mentions the old end announcement').not.toContain('Picture ready.')
+
+    // Positive control: broadcasting the saved refusal now must dirty the same log that was checked for silence.
+    await again.evaluate(() => {
+      const probe = document.createElement('div')
+      probe.dataset.testid = 'fixture-live-region-probe'
+      probe.setAttribute('role', 'status')
+      document.body.append(probe)
+    })
+    await again.getByTestId('fixture-live-region-probe').evaluate((probe, refusal) => {
+      probe.textContent = refusal
+    }, HISTORY_FAILURE_REASON)
+    expect((await watchedAnnouncements(again)).text, 'the same watcher catches the exact old refusal if a live region announces it').toContain(HISTORY_FAILURE_REASON)
   } finally {
     try {
       expect(first.pageErrors, 'the first page recorded no uncaught errors').toEqual([])
@@ -1437,7 +1474,100 @@ test('T-40: a failure above a marked reading line keeps that line within 1 px', 
   }
 })
 
-test('T-40 negative control: a waiting frame of wrong height moves the marked line by more than 1 px, so the measurement catches it', async ({ browser }) => {
+test('T-40: scrolling back to the start after a picture fails leaves no gap above the first row and Return to latest works', async ({ browser }) => {
+  const { page, close, pageErrors } = await openFixture(browser, { width: 1280, height: 900 })
+  try {
+    const prompt = 'Make pictures for me'
+    const marker = 'Marked reading line near the start of the chat.'
+    const lastLine = 'Latest line after the picture failed.'
+    await seed(page, streamingTurn(), true)
+    await page.evaluate(({ session, text, timestamp, position }) => {
+      (window as unknown as { __setHistoryPage: (value: unknown) => void }).__setHistoryPage({
+        session_id: session,
+        entries: [{ id: 'live-user', type: 'message', role: 'user', agent_id: 'agent-1', content: text, timestamp, history_position: position }],
+        has_earlier: false,
+        has_later: false,
+        page_info: {
+          mode: 'latest', limit: 40, min_rows: 20, row_count: 1, source_group_count: 1,
+          soft_byte_budget: 4194304, byte_ceiling: 8388608, projected_bytes: 4096,
+          byte_budget_exceeded: false, stop_reason: 'end', retention_generation: 'fixture-gap-1',
+          context: { spans: [], duplicate_ids: [] }, first_position: position, last_position: position,
+        },
+      })
+    }, { session: SID, text: prompt, timestamp: NOW, position: historyPos(0) })
+    const requests = () => page.evaluate(() => (window as unknown as { __historyRequests: () => number }).__historyRequests())
+    const list = page.getByTestId('virtualized-message-list')
+    const first = list.locator('[data-index="0"]').filter({ has: page.getByText(prompt, { exact: true }) })
+    const latest = page.getByRole('button', { name: 'Return to latest', exact: true })
+    const firstRowInset = () => first.evaluate(row => {
+      const viewport = row.closest<HTMLElement>('[data-testid="virtualized-message-list"]')!
+      return row.getBoundingClientRect().top - viewport.getBoundingClientRect().top + viewport.scrollTop
+    })
+    const scrollPosition = () => list.evaluate(el => ({ top: el.scrollTop, end: el.scrollHeight - el.clientHeight }))
+    expect(await first.count(), 'SETUP: the first row is the seeded user prompt').toBe(1)
+    const inset = await firstRowInset()
+
+    await frame(page, startFrame('call-fail-near-start', 'square'))
+    await waitForTestId(page, 'create-image-frame')
+    await frame(page, tokenFrame('live-assistant', `${marker}\n\n${trailingText('gap')}\n\n${trailingText('tail')}\n\n${lastLine}`))
+    await waitForText(page, lastLine)
+    const placed = await scrollReaderToLine(page, marker)
+    expect(placed.scrollTop, 'SETUP: the reader is away from the latest end').toBeLessThan(placed.maxScroll - 1)
+    await expect(latest).toBeVisible()
+    const before = await readingPlace(page, marker)
+    expectReadingPlace(before, marker, 'before the upper picture fails')
+
+    await frame(page, resultFrame('call-fail-near-start', {
+      error: 'image_failed', kind: 'refused',
+      reason: 'OpenRouter declined this picture because of its content rules. Describe it differently and ask again.',
+      message: 'Do not try again unless the user asks.', tool: 'create_image',
+    }, 'error'))
+    await expect(list.locator('[data-testid="create-image-line"][data-image-call-id="call-fail-near-start"]')).toBeVisible()
+    await settleFrames(page)
+    const after = await readingPlace(page, marker)
+    expectReadingPlace(after, marker, 'after the upper picture fails')
+    expect(Math.abs(after.top - before.top), 'S-02: the held line moves by at most 1 px').toBeLessThanOrEqual(1)
+    const gap = (await firstRowInset()) - inset
+    expect(gap, 'SETUP: holding the line near the start actually created space above the first row').toBeGreaterThan(1)
+
+    const bounds = await list.boundingBox()
+    if (!bounds) throw new Error('SETUP: the reader scrolls inside a visible conversation viewport')
+    const held = await scrollPosition()
+    // Pass the temporary space without reaching the bottom and triggering automatic return.
+    const down = Math.ceil(gap) + 80
+    expect(held.end - held.top, 'SETUP: a downward wheel past the gap will stay above the latest end').toBeGreaterThan(down + 1)
+    await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2)
+    await page.mouse.wheel(0, down)
+    await expect.poll(async () => (await scrollPosition()).top, { message: 'the reader scrolled down' }).toBeGreaterThan(held.top + 1)
+    await settleFrames(page)
+    const scrolled = await scrollPosition()
+    expect(scrolled.end - scrolled.top, 'the reader is still above the latest end before scrolling back').toBeGreaterThan(1)
+    await page.mouse.wheel(0, -Math.ceil(scrolled.end + bounds.height))
+    await expect.poll(async () => (await scrollPosition()).top, { message: 'the reader reached the top again' }).toBeLessThanOrEqual(1)
+    await settleFrames(page)
+    await expect(first.getByText(prompt, { exact: true })).toBeVisible()
+    expect.soft(Math.abs((await firstRowInset()) - inset), 'no extra space remains above the first row').toBeLessThanOrEqual(1)
+
+    expect(await requests(), 'scrolling back to the start did not return to latest').toBe(0)
+    await expect(latest).toBeVisible()
+    await latest.click()
+    await expect(latest, 'the chat resumes following latest after the read').toHaveCount(0)
+    expect(await requests(), 'Return to latest makes one real history request').toBe(1)
+    await expect.poll(async () => {
+      const { top, end } = await scrollPosition()
+      return Math.abs(end - top)
+    }, { message: 'Return to latest reaches the end within 1 px' }).toBeLessThanOrEqual(1)
+    expectReadingPlace(await readingPlace(page, lastLine), lastLine, 'after returning to latest')
+  } finally {
+    try {
+      expect(pageErrors, 'the page recorded no uncaught errors').toEqual([])
+    } finally {
+      await close()
+    }
+  }
+})
+
+test('T-40 negative control: direct sizing detects a wrong-height frame and the 1 px oracle detects movement without the live-text hold', async ({ browser }) => {
   const { page, close, pageErrors } = await openFixture(browser, { width: 1280, height: 900 })
   try {
     await page.addStyleTag({
@@ -1456,20 +1586,34 @@ test('T-40 negative control: a waiting frame of wrong height moves the marked li
     const lineBeforeFrame = await readingPlace(page, marker)
     expect(lineBeforeFrame.top, 'SETUP: the marked line sits below the wrong-height frame').toBeGreaterThanOrEqual(wrongFrame.y + wrongFrame.height - 1)
 
+    // The real anchor now masks bad geometry. Remove its marker before the reader's place is captured.
+    const markedText = page.getByText(marker, { exact: true })
+    const foundHold = await markedText.evaluate(el => {
+      const hold = el.closest('[data-live-text]')
+      if (!hold) return false
+      hold.removeAttribute('data-live-text')
+      return true
+    })
+    expect(foundHold, 'the negative control removed the hold for the measured text').toBe(true)
     const placed = await scrollReaderToLine(page, marker, 220)
     expect(placed.maxScroll, 'SETUP: the conversation overflows so the reader can be scrolled up').toBeGreaterThan(0)
     expect(placed.scrollTop, 'SETUP: the reader is away from the live end, not following the newest content').toBeLessThan(placed.maxScroll - 1)
     const before = await readingPlace(page, marker)
     expectReadingPlace(before, marker, 'before the wrong-height picture arrives')
+    expect(await markedText.evaluate(el => el.closest('[data-live-text]') === null), 'the measured text has no hold before replacement').toBe(true)
 
     await frame(page, mediaFrame('call-wrong-height', [part(mediaUrl('m-wrong'), 'wrong-height.png', lib('images/wrong-height.png'))]))
     await frame(page, resultFrame('call-wrong-height', successText('images/wrong-height.png'), 'success'))
-    await waitForPictureCall(page, 'call-wrong-height')
+    await waitForLoadedPicture(page, 'call-wrong-height')
     await settleFrames(page)
+    const picture = await box(page, 'call-wrong-height', 'create-image-enlarge')
+    if (picture === null) throw new Error('SETUP: the square picture was measured')
+    expect(Math.abs(picture.height - 300), 'S-01: the square picture is 300 px high').toBeLessThanOrEqual(1)
+    expect(Math.abs(wrongFrame.height - picture.height), 'the deliberately wrong frame fails the frame-to-picture size tolerance').toBeGreaterThan(1)
     const after = await readingPlace(page, marker)
     expectReadingPlace(after, marker, 'after the wrong-height picture arrives')
     const movement = Math.abs(after.top - before.top)
-    expect(movement, `negative control: a 420 px frame becoming a 300 px picture must move the marked line by more than 1 px (measured ${movement} px)`).toBeGreaterThan(1)
+    expect(movement, `without the live-text hold the wrong-sized transition must move the line by more than 1 px (measured ${movement} px)`).toBeGreaterThan(1)
   } finally {
     try {
       expect(pageErrors, 'the page recorded no uncaught errors').toEqual([])
@@ -1594,6 +1738,9 @@ test('T-42: focus from a failing frame goes to the error action when one exists,
     await page.locator('[data-testid="create-image-frame"][data-image-call-id="call-focus-a"]').focus()
     const nextStart = await focusInfo(page)
     expect(nextStart.marker, 'SETUP: focus starts on the first frame with a later picture present').toBe('frame')
+    const laterPicture = page.locator('[data-testid="create-image-enlarge"][data-image-call-id="call-focus-b"]')
+    await expect(laterPicture, 'SETUP: the later picture is visible before the failed frame loses focus').toBeVisible()
+    await expect(laterPicture, 'SETUP: the later picture is in the viewport before focus transfers').toBeInViewport()
     await frame(page, resultFrame('call-focus-a', {
       error: 'image_failed', kind: 'refused',
       reason: 'OpenRouter declined this picture because of its content rules. Describe it differently and ask again.',
@@ -1602,10 +1749,22 @@ test('T-42: focus from a failing frame goes to the error action when one exists,
     await page.waitForFunction(() => document.querySelector('[data-testid="create-image-line"][data-image-call-id="call-focus-a"]') !== null, undefined, { timeout: 8_000 })
     await settleFrames(page)
     const nextFocus = await focusInfo(page)
-    expect(nextFocus.isBody, 'focus is not left on the page body when a frame fails with no action and another picture exists').toBe(false)
-    expect(nextFocus.marker, 'focus moves to the next picture when the failed frame has no action').toBe('picture')
-    expect(nextFocus.callId, 'focus lands on the next picture’s own call').toBe('call-focus-b')
-    expect(nextFocus.testId, 'the next picture is the single enlarged picture control').toBe('create-image-enlarge')
+    const wrongTarget = nextFocus.isBody || nextFocus.marker !== 'picture'
+      || nextFocus.callId !== 'call-focus-b' || nextFocus.testId !== 'create-image-enlarge'
+    const accessibleRoleAndName = wrongTarget && !nextFocus.isBody
+      ? await page.locator(':focus').ariaSnapshot({ timeout: 1_000 }).then(
+        snapshot => snapshot.split('\n')[0],
+        (error: unknown) => `accessibility snapshot unavailable: ${String(error)}`,
+      )
+      : undefined
+    const active = JSON.stringify({
+      tag: nextFocus.tag, role: nextFocus.role, name: nextFocus.ariaLabel || nextFocus.text,
+      callId: nextFocus.callId, testId: nextFocus.testId, accessibleRoleAndName,
+    })
+    expect(nextFocus.isBody, `focus is not left on the page body when a frame fails with no action and another picture exists; active=${active}`).toBe(false)
+    expect(nextFocus.marker, `focus moves to the next picture when the failed frame has no action; active=${active}`).toBe('picture')
+    expect(nextFocus.callId, `focus lands on the next picture’s own call; active=${active}`).toBe('call-focus-b')
+    expect(nextFocus.testId, `the next picture is the single enlarged picture control; active=${active}`).toBe('create-image-enlarge')
   } finally {
     try {
       expect(pageErrors, 'the page recorded no uncaught errors').toEqual([])
@@ -1766,7 +1925,8 @@ test('T-42: keyboard at 200 % reaches the picture, its actions, the row, the mod
     })
     expect(fits.found, 'SETUP: all seven key controls are present').toBe(7)
     expect(fits.sw, 'nothing scrolls sideways at 200 % with a picture, a row, an error action, an attachment and a connected provider').toBeLessThanOrEqual(fits.iw + 1.5)
-    expect(fits.cuts, `at 200 % every key control stays inside the viewport: ${fits.cuts.join('; ')}`).toEqual([])
+    // Clipping still fails the row; keep running so it cannot hide broken keyboard behavior.
+    expect.soft(fits.cuts, `at 200 % every key control stays inside the viewport: ${fits.cuts.join('; ')}`).toEqual([])
 
     await blurFocus(page)
     const order: string[] = []
@@ -1936,6 +2096,10 @@ test('T-42: keyboard at 200 % reaches the picture, its actions, the row, the mod
     expect(afterChange.isBody, 'Change this picture does not leave focus on the page body').toBe(false)
     expect(afterChange.exactInput, `Change this picture puts focus exactly on the message box (got ${afterChange.tag} ${afterChange.testId})`).toBe(true)
     await page.waitForFunction(() => document.querySelectorAll('button[aria-label="Remove b.png"]').length === 1, undefined, { timeout: 8_000 })
+    expect(await stagedPictures(page), 'only the exact second row picture remains attached').toEqual([
+      { filename: 'b.png', ref: 'media://workspace/ws-1/m-b' },
+    ])
+    expect((await focusInfo(page)).value, 'changing the picture keeps the keyboard-entered draft').toBe('k')
 
     const beforeError = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth, iw: window.innerWidth }))
     expect(beforeError.sw, 'nothing scrolls sideways after the keyboard journey at 200 %').toBeLessThanOrEqual(beforeError.iw + 1.5)
@@ -2032,12 +2196,16 @@ for (const { name, selector, outcome } of touchTargets) {
           }
           const target = page.locator(selector)
           await expect(target, `${name} is visible`).toBeVisible()
-          await target.evaluate(el => el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' }))
-          await settleFrames(page)
-          const rect = await target.boundingBox()
-          if (!rect) throw new Error(`${name} has no tap bounds`)
-          expect(Math.min(rect.width, rect.height), `${name} has at least a 44 × 44 px touch area`).toBeGreaterThanOrEqual(44)
-          await page.touchscreen.tap(rect.x + rect.width * fx, rect.y + rect.height * fy)
+          await exposeTouchTarget(page, target)
+          if (outcome.kind === 'settings') {
+            const point = (await errorActionTouchPoints(target))[edge]
+            await page.touchscreen.tap(point.x, point.y)
+          } else {
+            const rect = await target.boundingBox()
+            if (!rect) throw new Error(`${name} has no tap bounds`)
+            expect(Math.min(rect.width, rect.height), `${name} has at least a 44 × 44 px touch area`).toBeGreaterThanOrEqual(44)
+            await page.touchscreen.tap(rect.x + rect.width * fx, rect.y + rect.height * fy)
+          }
 
           switch (outcome.kind) {
             case 'settings':

@@ -12,6 +12,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"reflect"
 	"strings"
 
 	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
@@ -185,10 +186,14 @@ func (a *restAPI) checkImageModel(old, next *config.ImageCreationModel, cfg *con
 
 // checkImageModelInDocument checks the pair of a changed config document
 // against the stored one. It returns both pairs for the audit entry of the
-// write.
+// write. A change that leaves the pair as it is stored gets no check, so it is
+// saved or refused by its own rules only.
 func (a *restAPI) checkImageModelInDocument(
 	stored, changed map[string]any,
 ) (old, next *config.ImageCreationModel, err error) {
+	if reflect.DeepEqual(storedImageModelValues(stored), storedImageModelValues(changed)) {
+		return nil, nil, nil
+	}
 	before, err := config.DecodeDocument(stored)
 	if err != nil {
 		return nil, nil, fmt.Errorf("stored config does not decode: %w", err)
@@ -199,6 +204,29 @@ func (a *restAPI) checkImageModelInDocument(
 	}
 	old, next = before.Agents.Defaults.ImageCreationModel, after.Agents.Defaults.ImageCreationModel
 	return old, next, a.checkImageModel(old, next, after)
+}
+
+// storedImageModelValues collects the raw values of
+// agents.defaults.image_creation_model in a config document, by the path they
+// stand under. It finds every spelling of the keys that the load binds to the
+// setting.
+func storedImageModelValues(doc map[string]any) map[string]any {
+	found := map[string]any{}
+	var walk func(at map[string]any, path string, names []string)
+	walk = func(at map[string]any, path string, names []string) {
+		for key, value := range at {
+			if jsonFoldKey(key) != jsonFoldKey(names[0]) {
+				continue
+			}
+			if len(names) == 1 {
+				found[path+key] = value
+			} else if section, ok := value.(map[string]any); ok {
+				walk(section, path+key+".", names[1:])
+			}
+		}
+	}
+	walk(doc, "", []string{"agents", "defaults", "image_creation_model"})
+	return found
 }
 
 // imageModelChange says who changed the image model, as far as the way of the
