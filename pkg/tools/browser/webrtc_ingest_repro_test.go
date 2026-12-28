@@ -178,6 +178,13 @@ func (s *reproIngestServer) lookup(token string) *CaptureSession {
 	return cs
 }
 
+// hasCaptureIdentity reports whether an offer names itself, its capture and its tab.
+func hasCaptureIdentity(offer generated.BrowserCaptureOfferFrame) bool {
+	return offer.OfferId != nil && *offer.OfferId >= 1 &&
+		offer.CaptureGeneration != nil && *offer.CaptureGeneration >= 1 &&
+		offer.TargetId != nil && *offer.TargetId != ""
+}
+
 func (s *reproIngestServer) handle(w http.ResponseWriter, r *http.Request) {
 	up := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
 	conn, err := up.Upgrade(w, r, nil)
@@ -285,7 +292,7 @@ func (s *reproIngestServer) handle(w http.ResponseWriter, r *http.Request) {
 			if err := json.Unmarshal(raw, &offer); err != nil {
 				continue
 			}
-			if offer.OfferId == nil || *offer.OfferId < 1 || offer.CaptureGeneration == nil || *offer.CaptureGeneration < 1 || offer.TargetId == nil || *offer.TargetId == "" {
+			if !hasCaptureIdentity(offer) {
 				s.logf("ingest-ws: offer lacks required capture identity")
 				return
 			}
