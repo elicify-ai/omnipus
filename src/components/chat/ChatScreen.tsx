@@ -1206,7 +1206,7 @@ export const VirtualAssistantMessageRow = React.memo(function VirtualAssistantMe
               text-segment boundary — so the finished view now matches what
               was on screen while it was still streaming, instead of
               (incorrectly) rendering the paragraph as one unbroken block. */}
-          {partGroups.map(group => <div key={group.key} data-history-part={group.position}>{group.parts.map((part: DisplayPart, idx) => {
+          {partGroups.map(group => <div key={group.key} data-history-part={group.position} data-live-parts={replyStreaming || undefined}>{group.parts.map((part: DisplayPart, idx) => {
             if (part.type === 'text') {
               if (failedReply) return null
               return <HistoricalMessageMarkdown key={`text-${idx}`} content={part.text} chatLinks />

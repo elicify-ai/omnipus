@@ -50,12 +50,14 @@ function partMarker(root: ParentNode, position: string, held?: HTMLElement): HTM
 /** Less of a text block than this in view is not a line somebody reads. */
 const READABLE_LINE = 16
 /**
- * The text blocks of a live reply that can hold the reader's place. Saved rows
- * have source part markers instead. A tool's own box is never a place: it is
- * what changes size, or goes away, while the text below it is read.
+ * The text blocks of a live reply that can hold the reader's place. A tool's own
+ * box is never a place: it is what changes size, or goes away, while the text
+ * below it is read. The plain list draws a live reply as a saved row, whose
+ * source part marker can start above such a tool, so its text counts as well.
+ * Finished rows have only the part markers.
  */
 function liveTextBlocks(row: HTMLElement): HTMLElement[] {
-  return [...row.querySelectorAll<HTMLElement>('[data-live-text] > * > *')]
+  return [...row.querySelectorAll<HTMLElement>('[data-live-text] > * > *, [data-live-parts] > :not([data-history-tool-row])')]
 }
 /** Move a held place by a scroll that is already applied. */
 function moveHeld(held: Anchor, by: number): void {
@@ -89,6 +91,21 @@ function roomBelow(scroller: HTMLElement): number {
 function setRoomBelow(scroller: HTMLElement, height: number): void {
   const slot = roomSlot(scroller)
   if (slot && roomBelow(scroller) !== height) slot.style.paddingTop = height > 0 ? `${height}px` : ''
+}
+/**
+ * Take away the room above the first row once the reader has scrolled past it,
+ * by the same distance on the page and in the scroll position, so nothing on the
+ * screen moves. Waiting for the next layout is too late: a reader who is back
+ * at the start by then sees the empty space. A reader who scrolled only part of
+ * it keeps the rest until they come back to the start: taking it away sooner
+ * would move the text they are reading.
+ */
+function dropPassedReadingRoom(scroller: HTMLElement): void {
+  const room = readingRoom(scroller)
+  const top = scroller.scrollTop
+  if (!room || (top > 0 && top < room)) return
+  setReadingRoom(scroller, 0)
+  scroller.scrollTop = Math.max(0, top - room)
 }
 /** Make the list just long enough to scroll to `top`. */
 function reachWithRoomBelow(scroller: HTMLElement, top: number): void {
@@ -126,12 +143,12 @@ function logViewportReadRejection(action: FillDirection | 'latest', error: unkno
  * it (the list's own placement, a measurement re-anchor, a restore) never
  * counts as the reader returning to the bottom.
  */
-function bindReaderIntent(scroller: HTMLElement, enterReading: () => void, dragging: { current: boolean }, downward: { current: boolean }): () => void {
+function bindReaderIntent(scroller: HTMLElement, enterReading: () => void, upAtTop: () => void, dragging: { current: boolean }, downward: { current: boolean }): () => void {
   // Intent to read earlier content means something only when there is earlier
   // content to scroll to: a conversation that fits never leaves the live end,
   // so it must not show Return to latest (final-gate architect item A).
   const enter = () => { if (scroller.scrollHeight > scroller.clientHeight) enterReading() }
-  const up = () => { downward.current = false; enter() }
+  const up = () => { downward.current = false; if (scroller.scrollTop <= 0) upAtTop(); enter() }
   let touchY: number | null = null
   const wheel = (event: WheelEvent) => {
     if (event.ctrlKey) return
@@ -216,7 +233,7 @@ function captureAnchor(scroller: HTMLElement, rows: HTMLElement[], offset: (elem
   // Inside a row that combines several sources, the reader's point is the
   // topmost visible source part, not the row's own (first) position.
   const part = kept ?? partMarkers(first).find(item => within(item, scroller.clientHeight))
-  const blocks = part ? [] : liveTextBlocks(first)
+  const blocks = liveTextBlocks(first)
   const from = keptLine ? blocks.indexOf(keptLine) : blocks.findIndex(block => within(block, scroller.clientHeight) && rect(block).bottom - top >= READABLE_LINE)
   const lines = from < 0 ? [] : blocks.slice(from).filter(block => within(block, scroller.clientHeight)).map(element => ({ element, offset: offset(element) }))
   refs.anchor.current = { position: first.dataset.historyAnchor!, offset: offset(first), ...(part ? { part: { position: part.dataset.historyPart!, offset: offset(part), element: part } } : {}),
@@ -652,7 +669,8 @@ export function useHistoryViewport(scrollRef: RefObject<HTMLDivElement | null>, 
     if (current.current.history.viewMode !== 'historical') { setReadingRoom(scroller, 0); setRoomBelow(scroller, 0); return }
     // Room the reader has scrolled past goes away unseen: the correction below
     // takes the same distance off the scroll position.
-    if (anchor.current && scroller.scrollTop >= readingRoom(scroller)) setReadingRoom(scroller, 0)
+    if (!anchor.current) dropPassedReadingRoom(scroller)
+    else if (scroller.scrollTop >= readingRoom(scroller)) setReadingRoom(scroller, 0)
     trimRoomBelow(scroller)
     const live = !!current.current.messages.at(-1)?.isStreaming
     correctAnchor(scroller, rows, offset, anchorRefs, current.current.anchorOffset, capture, live, position => {
@@ -735,13 +753,13 @@ export function useHistoryViewport(scrollRef: RefObject<HTMLDivElement | null>, 
       void state.source?.returnToLatest(size).catch(error => logViewportReadRejection('latest', error))
     }
     arrived.current = true
+    if (!own) { dropPassedReadingRoom(scroller); trimRoomBelow(scroller) }
     lastTop.current = scroller.scrollTop
     if (own && state.history.viewMode === 'historical') correct()
     else {
       // Reader movement replaces the anchor. If no row is drawn at the new
       // position yet, hold none rather than keep correcting toward the old one.
       anchor.current = null
-      trimRoomBelow(scroller)
       capture()
     }
     if (state.history.requests.refresh.status !== 'idle') return
@@ -773,8 +791,16 @@ export function useHistoryViewport(scrollRef: RefObject<HTMLDivElement | null>, 
     const scroller = scrollRef.current
     if (!scroller || !sid) return
     const opened = sourceRef.current
-    return bindReaderIntent(scroller, () => opened.enterReading(), dragging, downward)
-  }, [sid, scrollRef])
+    // A list that cannot scroll further up sends no scroll event, so the reader
+    // who asks for the start is only seen here.
+    const upAtTop = () => {
+      if (!readingRoom(scroller)) return
+      setReadingRoom(scroller, 0)
+      anchor.current = null
+      capture()
+    }
+    return bindReaderIntent(scroller, () => opened.enterReading(), upAtTop, dragging, downward)
+  }, [sid, scrollRef, capture])
   useLayoutEffect(() => {
     const visibility = () => {
       if (document.hidden) cancelFill()

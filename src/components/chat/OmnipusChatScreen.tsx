@@ -59,6 +59,8 @@ export function OmnipusChatScreen() {
   // The id this screen last tried to attach, so a refused attach shows Retry
   // instead of retrying in a loop.
   const [attemptedId, setAttemptedId] = useState<string | null>(null)
+  // The last attach never left this browser: the gateway has refused nothing.
+  const [sendFailed, setSendFailed] = useState(false)
   // The refusal Retry was pressed for: only that one may be tried again.
   const [retriedRefusal, setRetriedRefusal] = useState<AttachRefusal | null>(null)
   const refused = !!refusal && refusal !== retriedRefusal
@@ -69,10 +71,19 @@ export function OmnipusChatScreen() {
   const hidden = useSyncExternalStore(subscribeToVisibility, () => document.hidden)
   const canAttach = connected && !hidden
 
+  // The connection that could not send is gone, so the next one gets one
+  // attempt of its own.
+  useEffect(() => {
+    if (connected || !sendFailed) return
+    setSendFailed(false)
+    setAttemptedId(null)
+  }, [connected, sendFailed])
+
   useEffect(() => {
     if (!mainId || attached || refused || attemptedId === mainId || !canAttach) return
     setAttemptedId(mainId)
-    openOmnipusChat({ workspaces: workspacesQuery.data ?? [], sessions: sessionsQuery.data ?? [] })
+    const outcome = openOmnipusChat({ workspaces: workspacesQuery.data ?? [], sessions: sessionsQuery.data ?? [] })
+    setSendFailed(outcome === 'attach-failed')
   }, [mainId, attached, refused, attemptedId, canAttach, workspacesQuery.data, sessionsQuery.data])
 
   const pending = workspacesQuery.isPending
