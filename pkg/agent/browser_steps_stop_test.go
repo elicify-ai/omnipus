@@ -212,7 +212,9 @@ func assertSavedBrowserStepsStop(t *testing.T, store *session.UnifiedStore, sid 
 	assert.Equal(t, "success", calls[0].Status)
 	text, ok := calls[0].Result["text"].(string)
 	require.True(t, ok, "the parent has a saved result to display")
-	assert.Contains(t, text, "\n1. browser_navigate: done\n2. browser_click: not run\n3. browser_hover: not run")
+	// The page text of a finished step is marked as untrusted, so it stands between the two.
+	assert.Contains(t, text, "1 of 3 steps are done. The turn was stopped.\n1. browser_navigate: done\n")
+	assert.Contains(t, text, "\n2. browser_click: not run\n3. browser_hover: not run")
 }
 
 // On a real page: the button of the last step is not clicked after a Stop.
