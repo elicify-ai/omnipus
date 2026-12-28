@@ -449,6 +449,12 @@ func (l *lookup) pick(all []match) (*foundElements, error) {
 	if len(all) == 0 {
 		return nil, nil //nolint:nilnil // No match yet is no error: the caller looks again.
 	}
+	if len(all) == 2 && l.loc.Index == nil {
+		var err error
+		if all, err = l.fieldOfLabel(all); err != nil {
+			return nil, err
+		}
+	}
 	res := &foundElements{total: len(all)}
 	if i := l.loc.Index; i != nil {
 		if *i >= len(all) {
@@ -474,6 +480,28 @@ func (l *lookup) pick(all []match) (*foundElements, error) {
 	}
 	atOnce(at, func(i int) { res.els[i], errs[i] = l.element(all[i]) })
 	return res, errors.Join(errs...)
+}
+
+// fieldOfLabel leaves out a label next to the field that it belongs to, for the
+// tools that fill in fields: the browser finds both by the name of the field.
+func (l *lookup) fieldOfLabel(two []match) ([]match, error) {
+	if l.tool != "browser_type" && l.tool != "browser_select_option" ||
+		l.loc.Name == "" || two[0].in != two[1].in {
+		return two, nil
+	}
+	in, at := two[0].in, -1
+	err := callOn(in.page.ctx, in.found, `function(...two) {
+  var els = this.els;
+  return two.findIndex(function(at, i) {
+    var el = els[at], other = els[two[1 - i]];
+    return el.matches('input,select,textarea') &&
+      Array.prototype.some.call(el.labels || [], function(l) { return l.contains(other); });
+  });
+}`, &at, two[0].at, two[1].at)
+	if err != nil || at < 0 {
+		return two, err
+	}
+	return two[at : at+1], nil
 }
 
 func (l *lookup) element(m match) (*foundElement, error) {
