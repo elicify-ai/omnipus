@@ -3,12 +3,14 @@ package openai_compat
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -364,7 +366,7 @@ func (p *Provider) ChatStream(
 		return acceptNonStreamedJSONReply(ctx, resp, onChunk, watch, p.apiBase, p.providerID)
 	}
 
-	return parseStreamResponse(ctx, resp.Body, onChunk, onProgress, watch, p.providerID)
+	return parseStreamResponse(ctx, resp.Body, onChunk, onProgress, watch, p.providerID, model)
 }
 
 // contentTypeIsJSON reports whether Content-Type is a JSON body
@@ -501,23 +503,34 @@ func (p *Provider) connectionGuardTimeout() time.Duration {
 // non-nil, is re-armed after EVERY consumed event (data line, comment,
 // [DONE], even a malformed one) so the caller's stall monitor restarts its
 // silence clock — any byte of any kind counts as the provider still
-// responding.
+// responding. providerAndModel optionally carries the provider ID for usage
+// normalization followed by the requested model for diagnostics.
 func parseStreamResponse(
 	ctx context.Context,
 	reader io.Reader,
 	onChunk func(accumulated string),
 	onProgress protocoltypes.OnToolCallProgress,
 	watch *common.StreamStallWatch,
-	providerID ...string,
+	providerAndModel ...string,
 ) (*LLMResponse, error) {
+	var providerID, model string
+	if len(providerAndModel) > 0 {
+		providerID = providerAndModel[0]
+	}
+	if len(providerAndModel) > 1 {
+		model = providerAndModel[1]
+	}
 	var textContent strings.Builder
 	var finishReason string
 	var usage *UsageInfo
 	var totalArgsBytes int
 	var totalReasoningBytes int
 
-	// Tool call assembly: OpenAI streams tool calls as incremental deltas
+	// Track the latest call at each index, and retain every call for assembly.
 	activeTools := map[int]*toolAccum{}
+	var startedTools []*toolAccum
+	var ambiguousToolCalls bool
+	var loggedToolCallIDChange bool
 	var details reasoningDetailsAccum
 
 	var malformedChunks int
@@ -589,7 +602,7 @@ func parseStreamResponse(
 
 		if chunk.Usage != nil {
 			var err error
-			usage, err = chunk.Usage.ToUsageInfo(providerID...)
+			usage, err = chunk.Usage.ToUsageInfo(providerID)
 			if err != nil {
 				return nil, fmt.Errorf("stream usage: %w", err)
 			}
@@ -651,18 +664,30 @@ func parseStreamResponse(
 		// hung generation, which has caused healthy delegated workers to be
 		// killed mid-write. See protocoltypes.ToolCallProgress.
 		for _, tc := range choice.Delta.ToolCalls {
-			acc, ok := activeTools[tc.Index]
-			if !ok {
-				acc = &toolAccum{}
+			var name string
+			if tc.Function != nil {
+				name = tc.Function.Name
+			}
+			acc := activeTools[tc.Index]
+			start, ambiguous, joinedIDs := classifyToolCallDelta(acc, tc.ID, name)
+			if joinedIDs && !loggedToolCallIDChange {
+				logger.InfoCF("openai_compat", "provider changed the identifier during a streamed tool call",
+					map[string]any{"model": model, "tool_name": name, "provider": providerID})
+				loggedToolCallIDChange = true
+			}
+			ambiguousToolCalls = ambiguousToolCalls || ambiguous
+			if start || ambiguous {
+				acc = &toolAccum{index: tc.Index}
 				activeTools[tc.Index] = acc
+				startedTools = append(startedTools, acc)
 			}
 			if tc.ID != "" {
 				acc.id = tc.ID
 			}
+			if name != "" {
+				acc.name = name
+			}
 			if tc.Function != nil {
-				if tc.Function.Name != "" {
-					acc.name = tc.Function.Name
-				}
 				if tc.Function.Arguments != "" {
 					acc.argsJSON.WriteString(tc.Function.Arguments)
 					totalArgsBytes += len(tc.Function.Arguments)
@@ -705,19 +730,23 @@ func parseStreamResponse(
 		logger.WarnCF("openai_compat", "provider ended the stream with an error; the partial response is discarded",
 			map[string]any{
 				"code": streamErr.Code, "message": streamErr.Message,
-				"content_chars": textContent.Len(), "tool_calls_started": len(activeTools),
+				"content_chars": textContent.Len(), "tool_calls_started": len(startedTools),
 				"reasoning_bytes": totalReasoningBytes, "completion_tokens": completionTokens(usage),
 			})
 		return nil, streamErr
 	}
 
-	toolCalls, err := assembleStreamToolCalls(activeTools, finishReason, usage)
+	if ambiguousToolCalls {
+		common.WarnIncompleteToolCalls("openai_compat", finishReason, len(startedTools), 0, usage)
+		return nil, common.NewIncompleteToolCallsError(usage)
+	}
+	toolCalls, err := assembleStreamToolCalls(startedTools, finishReason, usage)
 	if err != nil {
 		return nil, err
 	}
 
 	if finishReason == "" {
-		if textContent.Len() == 0 && len(activeTools) == 0 {
+		if textContent.Len() == 0 && len(startedTools) == 0 {
 			// A Stop that closed the body is a cancel, not an empty answer.
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return nil, ctxErr
@@ -740,6 +769,10 @@ func parseStreamResponse(
 		return nil, fmt.Errorf("stream %w", err)
 	}
 
+	if finishReason == "stop" && len(toolCalls) == 0 {
+		warnUnexplainedOutputTokens(finishReason, model, textContent.Len(), totalReasoningBytes, usage)
+	}
+
 	return &LLMResponse{
 		Content:          textContent.String(),
 		ToolCalls:        toolCalls,
@@ -751,39 +784,56 @@ func parseStreamResponse(
 
 // toolAccum is one tool call being assembled from streamed deltas.
 type toolAccum struct {
+	index    int
 	id       string
 	name     string
 	argsJSON strings.Builder
 }
 
-// assembleStreamToolCalls decodes the tool calls accumulated off an SSE stream,
-// in index order. finishReason and usage are already captured off the stream
-// when it runs, so a refusal can carry them as evidence.
-func assembleStreamToolCalls(activeTools map[int]*toolAccum, finishReason string, usage *UsageInfo) ([]ToolCall, error) {
+// classifyToolCallDelta decides whether a delta opens a call at its index.
+// A delta without a name continues the open call. With a different non-empty
+// ID, a different name starts a new call; a repeated name does so only after
+// complete JSON arguments, allowing ID changes mid-call. With the same ID or
+// no ID, a repeated or first name continues the call; conflicting names are
+// ambiguous unless the same ID extends the previous name.
+func classifyToolCallDelta(acc *toolAccum, id, name string) (start, ambiguous, joinedIDs bool) {
+	if acc == nil {
+		return true, false, false
+	}
+	if name == "" {
+		return false, false, false
+	}
+	if id != "" && id != acc.id {
+		start = name != acc.name || json.Valid([]byte(strings.TrimSpace(acc.argsJSON.String())))
+		return start, false, !start && acc.id != ""
+	}
+	if acc.name == "" || name == acc.name || (id != "" && strings.HasPrefix(name, acc.name)) {
+		return false, false, false
+	}
+	return false, true, false
+}
+
+// assembleStreamToolCalls decodes calls in index order, preserving arrival
+// order within an index. A started tool call can no longer be lost without a trace:
+// refuse the whole reply if a call lacks its name.
+func assembleStreamToolCalls(startedTools []*toolAccum, finishReason string, usage *UsageInfo) ([]ToolCall, error) {
+	slices.SortStableFunc(startedTools, func(a, b *toolAccum) int { return cmp.Compare(a.index, b.index) })
 	var toolCalls []ToolCall
-	for i := 0; i < len(activeTools); i++ {
-		acc, ok := activeTools[i]
-		if !ok {
+	var argsErr error
+	var missingName bool
+	for _, acc := range startedTools {
+		missingName = missingName || acc.name == ""
+		// Decode even if the name is missing, to preserve the existing typed
+		// argument error and truncation evidence for an undecodable payload.
+		args, err := common.DecodeToolCallArguments(json.RawMessage(acc.argsJSON.String()), acc.name)
+		if err != nil {
+			if argsErr == nil {
+				argsErr = err
+			}
 			continue
 		}
-		// The streaming path is where truncation actually lands: the arguments
-		// arrive as a run of deltas appended into acc.argsJSON, and a
-		// generation that hits the output-token cap simply stops mid-run,
-		// leaving a fragment. Decoding it is the check that catches that —
-		// finish_reason cannot be relied on here (see
-		// common.ErrToolArgumentsUndecodable).
-		args, err := common.DecodeToolCallArguments(
-			json.RawMessage(acc.argsJSON.String()), acc.name,
-		)
-		if err != nil {
-			// finishReason and usage are both already captured off the
-			// stream at this point (the loop above collects every chunk
-			// before tool-call assembly runs) — attach them to the refusal
-			// so the caller's classifier can tell truncation from a
-			// well-formed wrong-shaped payload, and so the refused
-			// attempt's billed usage isn't silently discarded (ADR-087
-			// D3.9 / D5).
-			return nil, common.AttachToolArgumentsEvidence(err, finishReason, usage)
+		if acc.name == "" {
+			continue
 		}
 		toolCalls = append(toolCalls, ToolCall{
 			ID:        acc.id,
@@ -791,7 +841,36 @@ func assembleStreamToolCalls(activeTools map[int]*toolAccum, finishReason string
 			Arguments: args,
 		})
 	}
+
+	if missingName || (finishReason == "tool_calls" && len(startedTools) == 0) {
+		common.WarnIncompleteToolCalls("openai_compat", finishReason, len(startedTools), len(toolCalls), usage)
+		if argsErr == nil {
+			return nil, common.NewIncompleteToolCallsError(usage)
+		}
+	}
+	if argsErr != nil {
+		return nil, common.AttachToolArgumentsEvidence(argsErr, finishReason, usage)
+	}
 	return toolCalls, nil
+}
+
+func warnUnexplainedOutputTokens(finishReason, model string, textBytes, reasoningBytes int, usage *UsageInfo) {
+	if usage == nil {
+		return
+	}
+	tokens := usage.CompletionTokens
+	accountedBytes := textBytes + reasoningBytes
+	if usage.ReasoningTokens != nil {
+		tokens -= *usage.ReasoningTokens
+		accountedBytes = textBytes
+	}
+	if tokens > accountedBytes/3+24 {
+		logger.WarnCF("openai_compat", "answer has more output tokens than its text and reasoning explain; a tool call may have been lost before it reached us",
+			map[string]any{
+				"finish_reason": finishReason, "completion_tokens": usage.CompletionTokens,
+				"text_bytes": textBytes, "reasoning_bytes": reasoningBytes, "model": model,
+			})
+	}
 }
 
 // streamScanError turns a failed SSE scan into the error the caller should see.
