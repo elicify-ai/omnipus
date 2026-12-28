@@ -421,6 +421,10 @@ async function runScrollCase(page: Page, oneCase: { rows: string; anchorRow: num
   return { errors, settle }
 }
 
+// A clean-up fault must neither hang the test nor replace the check's own error;
+// waiting for the held theme request and route removal is capped at this limit.
+const THEME_CLEANUP_LIMIT_MS = 2_000
+
 // Hold only the real theme asset at the browser transport edge. The production
 // highlighter still loads/tokenizes/renders normally after the first height read.
 async function holdHighlightTheme(page: Page) {
@@ -443,14 +447,42 @@ async function holdHighlightTheme(page: Page) {
   await page.route(pattern, handler)
   return {
     requests, release,
-    dispose: async () => {
+    // Reports a clean-up fault instead of throwing it, so the caller can report
+    // it beside the check's own failure and never in place of it.
+    dispose: async (): Promise<Error | null> => {
       release()
-      // Let the running handler finish before removing the route; otherwise its
-      // "Route is already handled!" error hides the check that ended the test.
-      while (running.size > 0) await Promise.allSettled([...running])
-      await page.unroute(pattern, handler)
+      const cleanup = (async () => {
+        // Let the running handler finish before removing the route; otherwise its
+        // "Route is already handled!" error hides the check that ended the test.
+        while (running.size > 0) await Promise.allSettled([...running])
+        await page.unroute(pattern, handler)
+      })()
+      const outcome = cleanup.then<Error | null, Error | null>(
+        () => null,
+        (error: unknown) => (error instanceof Error ? error : new Error(String(error))),
+      )
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const limit = new Promise<Error>(resolveLimit => {
+        timer = setTimeout(
+          () => resolveLimit(new Error(`did not finish within ${THEME_CLEANUP_LIMIT_MS} ms`)),
+          THEME_CLEANUP_LIMIT_MS,
+        )
+      })
+      void outcome.finally(() => clearTimeout(timer))
+      const fault = await Promise.race([outcome, limit])
+      return fault === null ? null : new Error(`held theme route clean-up: ${fault.message}`)
     },
   }
+}
+
+// Attach a clean-up fault to a failed check as a secondary error, so the check's
+// own error stays first and the clean-up fault is reported in addition.
+function withCleanupError(checkError: unknown, cleanupError: Error | null): unknown {
+  if (!cleanupError) return checkError
+  const primary = checkError instanceof Error ? checkError : new Error(String(checkError))
+  const existing = (primary as Error & { errors?: unknown[] }).errors
+  ;(primary as Error & { errors?: unknown[] }).errors = [...(Array.isArray(existing) ? existing : []), cleanupError]
+  return primary
 }
 
 async function readLastCodeRow(page: Page, position?: string, measureNatural = false) {
@@ -512,8 +544,14 @@ function expectNaturalLastCodeRow(row: NonNullable<Awaited<ReturnType<typeof rea
  * verbose preference, then run the same rest check. The scroll and every tail
  * precondition fail HERE — never as a settle verdict.
  */
-async function runVerboseCase(page: Page, oneCase: { rows: string; codeIndex: number; growthProof: 'highlight' | 'unclipped' }) {
+async function runVerboseCase(
+  page: Page,
+  oneCase: { rows: string; codeIndex: number; growthProof: 'highlight' | 'unclipped' },
+): Promise<{ errors: string[]; settle: SettleResult }> {
   const themeGate = oneCase.growthProof === 'highlight' ? await holdHighlightTheme(page) : null
+  let result: { errors: string[]; settle: SettleResult } | null = null
+  let checkError: unknown
+  let failed = false
   try {
     const errors: string[] = []
     page.on('console', m => { if (m.type() === 'error') errors.push(m.text()) })
@@ -661,8 +699,17 @@ async function runVerboseCase(page: Page, oneCase: { rows: string; codeIndex: nu
       intervalsMs: 1_000,
       intervals: 3,
     })
-    return { errors, settle }
-  } finally { await themeGate?.dispose() }
+    result = { errors, settle }
+  } catch (error) {
+    failed = true
+    checkError = error
+  }
+  const cleanupError = themeGate
+    ? await themeGate.dispose().catch((error: unknown) => (error instanceof Error ? error : new Error(String(error))))
+    : null
+  if (failed) throw withCleanupError(checkError, cleanupError)
+  if (cleanupError) throw cleanupError
+  return result!
 }
 
 // Console errors and page errors that reach the page during a healthy run.
