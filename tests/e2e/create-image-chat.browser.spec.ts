@@ -537,11 +537,11 @@ async function waitForLoadedPicture(page: Page, callId: string, testId = 'create
       src: picture.getAttribute('src') ?? '',
     }
   }, { id: callId, tid: testId })
-  expect(state, `the picture for ${callId} is an <img> element`).not.toBeNull()
-  expect(state!.complete, `the picture for ${callId} finished loading`).toBe(true)
-  expect(state!.naturalWidth, `the picture for ${callId} loaded at its 1536 px intrinsic width`).toBe(WIDE_PICTURE_WIDTH)
-  expect(state!.naturalHeight, `the picture for ${callId} loaded at its 1024 px intrinsic height`).toBe(WIDE_PICTURE_HEIGHT)
-  return state!
+  if (state === null) throw new Error(`the picture for ${callId} is an <img> element`)
+  expect(state.complete, `the picture for ${callId} finished loading`).toBe(true)
+  expect(state.naturalWidth, `the picture for ${callId} loaded at its 1536 px intrinsic width`).toBe(WIDE_PICTURE_WIDTH)
+  expect(state.naturalHeight, `the picture for ${callId} loaded at its 1024 px intrinsic height`).toBe(WIDE_PICTURE_HEIGHT)
+  return state
 }
 
 async function openFixtureAt(
@@ -701,15 +701,15 @@ async function expectSettingsRoute(page: Page): Promise<void> {
       heading: el.querySelector('h1')?.textContent ?? '',
     }
   })
-  expect(route, 'the Settings fixture route is rendered').not.toBeNull()
-  expect(route!.heading, 'the Settings route shows its heading').toBe('Settings')
-  expect(route!.pathname, 'pressing the image-model action opens /settings').toBe('/settings')
-  expect(route!.tab, 'the Settings route receives the providers tab').toBe('providers')
-  expect(route!.row, 'the Settings route receives the image-model row').toBe('image-model')
-  expect(route!.href, 'the route address includes /settings').toContain('/settings')
-  expect(route!.href, 'the route address includes tab=providers').toContain('tab=providers')
-  expect(route!.href, 'the route address includes row=image-model').toContain('row=image-model')
-  expect(JSON.parse(route!.search), 'the route query is exactly the providers tab and image-model row').toEqual({ tab: 'providers', row: 'image-model' })
+  if (route === null) throw new Error('the Settings fixture route is rendered')
+  expect(route.heading, 'the Settings route shows its heading').toBe('Settings')
+  expect(route.pathname, 'pressing the image-model action opens /settings').toBe('/settings')
+  expect(route.tab, 'the Settings route receives the providers tab').toBe('providers')
+  expect(route.row, 'the Settings route receives the image-model row').toBe('image-model')
+  expect(route.href, 'the route address includes /settings').toContain('/settings')
+  expect(route.href, 'the route address includes tab=providers').toContain('tab=providers')
+  expect(route.href, 'the route address includes row=image-model').toContain('row=image-model')
+  expect(JSON.parse(route.search), 'the route query is exactly the providers tab and image-model row').toEqual({ tab: 'providers', row: 'image-model' })
   expect(await page.locator('[data-testid="fixture-settings-tab"]').textContent(), 'the Settings page renders the tab query').toBe('providers')
   expect(await page.locator('[data-testid="fixture-settings-row"]').textContent(), 'the Settings page renders the row query').toBe('image-model')
 }
@@ -756,9 +756,9 @@ test('T-40: waiting frames have the three shapes, frame→picture and frame→fa
     expectReadingPlace(afterPicture, anchor, 'after the square picture loads')
     expect(Math.abs(afterPicture.top - before.top), 'the marked line moves by at most 1 px when the square frame shows a 1536 × 1024 picture').toBeLessThanOrEqual(1)
     const pictureBox = await box(page, 'call-browser-square', 'create-image-enlarge')
-    expect(pictureBox, 'the square picture itself takes the frame’s place').not.toBeNull()
-    expect(Math.abs((pictureBox as { width: number }).width - 300), 'square picture itself is 300 px wide').toBeLessThanOrEqual(1)
-    expect(Math.abs((pictureBox as { height: number }).height - 300), 'square picture itself is 300 px tall (a wrong height fails the reading-line check)').toBeLessThanOrEqual(1)
+    if (pictureBox === null) throw new Error('the square picture itself takes the frame’s place')
+    expect(Math.abs(pictureBox.width - 300), 'square picture itself is 300 px wide').toBeLessThanOrEqual(1)
+    expect(Math.abs(pictureBox.height - 300), 'square picture itself is 300 px tall (a wrong height fails the reading-line check)').toBeLessThanOrEqual(1)
 
     // Landscape call: failure replaces its frame with the error line; the line stays still.
     const beforeFailure = await readingPlace(page, anchor)
@@ -862,11 +862,11 @@ test('T-42: phone 360 px and 200 % — no sideways scroll, 44 × 44 px minimum t
     const errAction = page.locator('[data-testid="create-image-line"] a, [data-testid="create-image-line"] button').first()
     await expect(errAction, 'the error action is present and visible').toBeVisible()
     const eb = await errAction.boundingBox()
-    expect(eb, 'the error action has a measured box').not.toBeNull()
+    if (eb === null) throw new Error('the error action has a measured box')
     const errHit = await page.evaluate(({ x, y }) => {
       const el = document.elementFromPoint(x, y)
       return !!(el && el.closest('[data-testid="create-image-line"] a, [data-testid="create-image-line"] button'))
-    }, { x: eb!.x + eb!.width / 2, y: eb!.y + eb!.height / 2 })
+    }, { x: eb.x + eb.width / 2, y: eb.y + eb.height / 2 })
     expect(errHit, 'hit-testing at the center finds the error action').toBe(true)
 
     // Keyboard order for the single picture: picture, "Open in Library", "Change this picture".
@@ -1161,13 +1161,16 @@ test('T-42: pressing Try again sends the exact retry message for the failed pict
     ).toBe(1)
     const frames = await sentFrames(page)
     expect(frames.length, 'Try again sends exactly one message frame').toBe(1)
-    const sent = frames[0] as Record<string, unknown>
-    expect(sent.type, 'the retry frame is a message').toBe('message')
-    expect(sent.session_id, 'the retry frame targets the current chat').toBe(SID)
-    expect(sent.origin, 'the retry frame carries the chat origin').toEqual({ kind: 'chat', session_id: SID })
-    expect(sent.content, 'the retry frame carries the exact retry message with the saved picture parameters').toBe(RETRY_TEXT)
-    expect(typeof sent.client_message_id, 'the retry frame carries a client message id').toBe('string')
-    expect((sent.client_message_id as string).length, 'the retry frame carries a non-empty client message id').toBeGreaterThan(0)
+    const [sent] = frames
+    if (!sent || typeof sent !== 'object' || !('type' in sent) || sent.type !== 'message') {
+      throw new Error('The retry frame must be a message.')
+    }
+    expect('session_id' in sent ? sent.session_id : undefined, 'the retry frame targets the current chat').toBe(SID)
+    expect('origin' in sent ? sent.origin : undefined, 'the retry frame carries the chat origin').toEqual({ kind: 'chat', session_id: SID })
+    expect('content' in sent ? sent.content : undefined, 'the retry frame carries the exact retry message with the saved picture parameters').toBe(RETRY_TEXT)
+    const clientMessageId = 'client_message_id' in sent ? sent.client_message_id : undefined
+    if (typeof clientMessageId !== 'string') throw new Error('The retry frame must carry a string client message id.')
+    expect(clientMessageId.length, 'the retry frame carries a non-empty client message id').toBeGreaterThan(0)
     await waitForText(page, 'Make this picture again:')
     await settleFrames(page)
     expect((await sentFrames(page)).length, 'Try again sends the retry message once').toBe(1)
@@ -1233,12 +1236,12 @@ test('T-40: a picture below a marked reading line keeps that line within 1 px an
     await frame(page, tokenFrame('live-assistant', trailingText('bt')))
     await waitForText(page, 'bt28')
     const frameBox = await box(page, 'call-below-line', 'create-image-frame')
-    expect(frameBox, 'SETUP: the waiting frame is drawn below the marked line').not.toBeNull()
-    expect(Math.abs((frameBox as { width: number }).width - 300), 'S-01: square waiting frame is 300 px wide').toBeLessThanOrEqual(1)
-    expect(Math.abs((frameBox as { height: number }).height - 300), 'S-01: square waiting frame is 300 px tall').toBeLessThanOrEqual(1)
+    if (frameBox === null) throw new Error('SETUP: the waiting frame is drawn below the marked line')
+    expect(Math.abs(frameBox.width - 300), 'S-01: square waiting frame is 300 px wide').toBeLessThanOrEqual(1)
+    expect(Math.abs(frameBox.height - 300), 'S-01: square waiting frame is 300 px tall').toBeLessThanOrEqual(1)
     const lineBefore = await readingPlace(page, marker)
     expect(Number.isFinite(lineBefore.top), 'SETUP: the marked line is measurable').toBe(true)
-    expect(lineBefore.top, 'SETUP: the marked line sits above the waiting frame').toBeLessThan((frameBox as { y: number }).y)
+    expect(lineBefore.top, 'SETUP: the marked line sits above the waiting frame').toBeLessThan(frameBox.y)
 
     const placed = await scrollReaderToLine(page, marker, 220)
     expect(placed.maxScroll, 'SETUP: the conversation overflows so the reader can be scrolled up').toBeGreaterThan(0)
@@ -1255,10 +1258,10 @@ test('T-40: a picture below a marked reading line keeps that line within 1 px an
     expect(Math.abs(after.top - before.top), 'S-02: a picture below the marked line moves the line by at most 1 px').toBeLessThanOrEqual(1)
 
     const picture = await box(page, 'call-below-line', 'create-image-enlarge')
-    expect(picture, 'the square picture control is drawn').not.toBeNull()
-    expect(Math.abs((picture as { width: number }).width - 300), 'square picture is 300 px wide').toBeLessThanOrEqual(1)
-    expect(Math.abs((picture as { height: number }).height - 300), 'square picture is 300 px tall').toBeLessThanOrEqual(1)
-    expect(after.top, 'the reading line stays above the picture that arrived below it').toBeLessThan((picture as { y: number }).y)
+    if (picture === null) throw new Error('the square picture control is drawn')
+    expect(Math.abs(picture.width - 300), 'square picture is 300 px wide').toBeLessThanOrEqual(1)
+    expect(Math.abs(picture.height - 300), 'square picture is 300 px tall').toBeLessThanOrEqual(1)
+    expect(after.top, 'the reading line stays above the picture that arrived below it').toBeLessThan(picture.y)
     const belowPicture = await page.evaluate(() => {
       const control = document.querySelector<HTMLElement>('[data-created-image-focus="picture"][data-image-call-id="call-below-line"]')
       if (!control) return null
@@ -1295,10 +1298,10 @@ test('T-40: a picture above a marked reading line keeps that line within 1 px', 
     await waitForText(page, marker)
     await waitForText(page, 'at28')
     const frameBox = await box(page, 'call-above-line', 'create-image-frame')
-    expect(frameBox, 'SETUP: the waiting frame is drawn above the marked line').not.toBeNull()
-    expect(Math.abs((frameBox as { height: number }).height - 300), 'S-01: square waiting frame is 300 px tall').toBeLessThanOrEqual(1)
+    if (frameBox === null) throw new Error('SETUP: the waiting frame is drawn above the marked line')
+    expect(Math.abs(frameBox.height - 300), 'S-01: square waiting frame is 300 px tall').toBeLessThanOrEqual(1)
     const lineBefore = await readingPlace(page, marker)
-    expect(lineBefore.top, 'SETUP: the marked line sits below the waiting frame').toBeGreaterThanOrEqual((frameBox as { y: number }).y + (frameBox as { height: number }).height - 1)
+    expect(lineBefore.top, 'SETUP: the marked line sits below the waiting frame').toBeGreaterThanOrEqual(frameBox.y + frameBox.height - 1)
 
     const placed = await scrollReaderToLine(page, marker, 220)
     expect(placed.maxScroll, 'SETUP: the conversation overflows so the reader can be scrolled up').toBeGreaterThan(0)
@@ -1315,10 +1318,10 @@ test('T-40: a picture above a marked reading line keeps that line within 1 px', 
     expect(Math.abs(after.top - before.top), 'S-02: a picture above the marked line keeps the frame’s height and moves the line by at most 1 px').toBeLessThanOrEqual(1)
 
     const picture = await box(page, 'call-above-line', 'create-image-enlarge')
-    expect(picture, 'the square picture control is drawn').not.toBeNull()
-    expect(Math.abs((picture as { width: number }).width - 300), 'square picture is 300 px wide').toBeLessThanOrEqual(1)
-    expect(Math.abs((picture as { height: number }).height - 300), 'square picture is 300 px tall').toBeLessThanOrEqual(1)
-    expect(after.top, 'the reading line stays below the picture that arrived above it').toBeGreaterThanOrEqual((picture as { y: number }).y + (picture as { height: number }).height - 1)
+    if (picture === null) throw new Error('the square picture control is drawn')
+    expect(Math.abs(picture.width - 300), 'square picture is 300 px wide').toBeLessThanOrEqual(1)
+    expect(Math.abs(picture.height - 300), 'square picture is 300 px tall').toBeLessThanOrEqual(1)
+    expect(after.top, 'the reading line stays below the picture that arrived above it').toBeGreaterThanOrEqual(picture.y + picture.height - 1)
   } finally {
     try {
       expect(pageErrors, 'the page recorded no uncaught errors').toEqual([])
@@ -1342,11 +1345,11 @@ test('T-40: a marked reading line between an upper and a lower waiting frame kee
     await page.waitForFunction(() => document.querySelectorAll('[data-testid="create-image-frame"]').length === 2, undefined, { timeout: 8_000 })
     const frameA = await box(page, 'call-between-a', 'create-image-frame')
     const frameB = await box(page, 'call-between-b', 'create-image-frame')
-    expect(frameA, 'SETUP: upper waiting frame is drawn').not.toBeNull()
-    expect(frameB, 'SETUP: lower waiting frame is drawn').not.toBeNull()
+    if (frameA === null) throw new Error('SETUP: upper waiting frame is drawn')
+    if (frameB === null) throw new Error('SETUP: lower waiting frame is drawn')
     const lineBefore = await readingPlace(page, marker)
-    expect(lineBefore.top, 'SETUP: the marked line sits below the upper frame').toBeGreaterThanOrEqual((frameA as { y: number }).y + (frameA as { height: number }).height - 1)
-    expect(lineBefore.top, 'SETUP: the marked line sits above the lower frame').toBeLessThanOrEqual((frameB as { y: number }).y)
+    expect(lineBefore.top, 'SETUP: the marked line sits below the upper frame').toBeGreaterThanOrEqual(frameA.y + frameA.height - 1)
+    expect(lineBefore.top, 'SETUP: the marked line sits above the lower frame').toBeLessThanOrEqual(frameB.y)
 
     const placed = await scrollReaderToLine(page, marker, 220)
     expect(placed.maxScroll, 'SETUP: the conversation overflows so the reader can be scrolled up').toBeGreaterThan(0)
@@ -1362,8 +1365,8 @@ test('T-40: a marked reading line between an upper and a lower waiting frame kee
     expectReadingPlace(afterUpper, marker, 'after the upper picture arrives')
     expect(Math.abs(afterUpper.top - before.top), 'S-02: the picture above the marked line moves it by at most 1 px').toBeLessThanOrEqual(1)
     const frameBAfterUpper = await box(page, 'call-between-b', 'create-image-frame')
-    expect(frameBAfterUpper, 'SETUP: the lower waiting frame is still drawn').not.toBeNull()
-    expect(afterUpper.top, 'the marked line still sits above the lower waiting frame').toBeLessThan((frameBAfterUpper as { y: number }).y)
+    if (frameBAfterUpper === null) throw new Error('SETUP: the lower waiting frame is still drawn')
+    expect(afterUpper.top, 'the marked line still sits above the lower waiting frame').toBeLessThan(frameBAfterUpper.y)
 
     await frame(page, mediaFrame('call-between-b', [part(mediaUrl('m-between-b'), 'between-b.png', lib('images/between-b.png'))]))
     await frame(page, resultFrame('call-between-b', successText('images/between-b.png'), 'success'))
@@ -1377,8 +1380,8 @@ test('T-40: a marked reading line between an upper and a lower waiting frame kee
     expectReadingPlace(afterRow, marker, 'after the second picture joins the row')
     expect(Math.abs(afterRow.top - before.top), 'S-02: the marked line moves by at most 1 px when the second picture joins the row').toBeLessThanOrEqual(1)
     const rowBox = await page.locator('[data-testid="create-image-row"]').boundingBox()
-    expect(rowBox, 'SETUP: the row is drawn').not.toBeNull()
-    expect(afterRow.top, 'the marked reading line follows the row and is not covered by it').toBeGreaterThanOrEqual((rowBox as { y: number; height: number }).y + (rowBox as { height: number }).height - 1)
+    if (rowBox === null) throw new Error('SETUP: the row is drawn')
+    expect(afterRow.top, 'the marked reading line follows the row and is not covered by it').toBeGreaterThanOrEqual(rowBox.y + rowBox.height - 1)
   } finally {
     try {
       expect(pageErrors, 'the page recorded no uncaught errors').toEqual([])
@@ -1399,10 +1402,10 @@ test('T-40: a failure above a marked reading line keeps that line within 1 px', 
     await waitForText(page, marker)
     await waitForText(page, 'fa28')
     const frameBox = await box(page, 'call-fail-above', 'create-image-frame')
-    expect(frameBox, 'SETUP: the waiting frame is drawn above the marked line').not.toBeNull()
-    expect(Math.abs((frameBox as { height: number }).height - 300), 'SETUP: the frame is 300 px tall').toBeLessThanOrEqual(1)
+    if (frameBox === null) throw new Error('SETUP: the waiting frame is drawn above the marked line')
+    expect(Math.abs(frameBox.height - 300), 'SETUP: the frame is 300 px tall').toBeLessThanOrEqual(1)
     const lineBefore = await readingPlace(page, marker)
-    expect(lineBefore.top, 'SETUP: the marked line sits below the waiting frame').toBeGreaterThanOrEqual((frameBox as { y: number; height: number }).y + (frameBox as { height: number }).height - 1)
+    expect(lineBefore.top, 'SETUP: the marked line sits below the waiting frame').toBeGreaterThanOrEqual(frameBox.y + frameBox.height - 1)
 
     const placed = await scrollReaderToLine(page, marker, 220)
     expect(placed.maxScroll, 'SETUP: the conversation overflows so the reader can be scrolled up').toBeGreaterThan(0)
@@ -1421,8 +1424,8 @@ test('T-40: a failure above a marked reading line keeps that line within 1 px', 
     expectReadingPlace(after, marker, 'after the failure appears above it')
     expect(Math.abs(after.top - before.top), 'S-02: a failure above the marked line moves the line by at most 1 px').toBeLessThanOrEqual(1)
     const failedLine = await box(page, 'call-fail-above', 'create-image-line')
-    expect(failedLine, 'SETUP: the failure line is drawn above the marked line').not.toBeNull()
-    expect(after.top, 'the marked line stays below the failure line that appeared above it').toBeGreaterThanOrEqual((failedLine as { y: number; height: number }).y + (failedLine as { height: number }).height - 1)
+    if (failedLine === null) throw new Error('SETUP: the failure line is drawn above the marked line')
+    expect(after.top, 'the marked line stays below the failure line that appeared above it').toBeGreaterThanOrEqual(failedLine.y + failedLine.height - 1)
   } finally {
     try {
       expect(pageErrors, 'the page recorded no uncaught errors').toEqual([])
@@ -1446,10 +1449,10 @@ test('T-40 negative control: a waiting frame of wrong height moves the marked li
     await waitForText(page, marker)
     await waitForText(page, 'wh28')
     const wrongFrame = await box(page, 'call-wrong-height', 'create-image-frame')
-    expect(wrongFrame, 'SETUP: the waiting frame is drawn').not.toBeNull()
-    expect(Math.abs((wrongFrame as { height: number }).height - 420), 'SETUP: the frame is deliberately 420 px tall instead of 300 px').toBeLessThanOrEqual(1)
+    if (wrongFrame === null) throw new Error('SETUP: the waiting frame is drawn')
+    expect(Math.abs(wrongFrame.height - 420), 'SETUP: the frame is deliberately 420 px tall instead of 300 px').toBeLessThanOrEqual(1)
     const lineBeforeFrame = await readingPlace(page, marker)
-    expect(lineBeforeFrame.top, 'SETUP: the marked line sits below the wrong-height frame').toBeGreaterThanOrEqual((wrongFrame as { y: number }).y + (wrongFrame as { height: number }).height - 1)
+    expect(lineBeforeFrame.top, 'SETUP: the marked line sits below the wrong-height frame').toBeGreaterThanOrEqual(wrongFrame.y + wrongFrame.height - 1)
 
     const placed = await scrollReaderToLine(page, marker, 220)
     expect(placed.maxScroll, 'SETUP: the conversation overflows so the reader can be scrolled up').toBeGreaterThan(0)

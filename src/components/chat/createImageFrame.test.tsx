@@ -246,7 +246,7 @@ function mediaFrame(toolCallId: string | undefined, parts: MediaFrame['parts'], 
   }
 }
 
-function successResult(callId: string, path: string, shown = true): string {
+function successResult(path: string, shown = true): string {
   return `${JSON.stringify({ path, shown, ...(shown ? { library_ref: LIB_RED } : {}) })}\nSaved as ${path}.`
 }
 
@@ -404,7 +404,7 @@ describe('#2310 T-39 — waiting frame and picture', () => {
     }
     sendFrames([
       mediaFrame(okId, [imagePart(MEDIA_RED, 'red-boat.png', LIB_RED)]),
-      resultFrame(okId, successResult(okId, LIB_RED.path), 'success'),
+      resultFrame(okId, successResult(LIB_RED.path), 'success'),
       resultFrame(failId, failure, 'error'),
       resultFrame(stopId, null, 'cancelled'),
     ])
@@ -491,8 +491,8 @@ describe('#2310 T-39 — waiting frame and picture', () => {
     const callB = 'call-pic-b'
     seedSession(savedTurn(
       [
-        savedCall(callA, 'create_image', { text: successResult(callA, LIB_RED.path) }, 'success'),
-        savedCall(callB, 'create_image', { text: successResult(callB, LIB_BLUE.path) }, 'success'),
+        savedCall(callA, 'create_image', { text: successResult(LIB_RED.path) }, 'success'),
+        savedCall(callB, 'create_image', { text: successResult(LIB_BLUE.path) }, 'success'),
       ],
       [
         mediaAttachment(MEDIA_RED, 'red-boat.png', callA, LIB_RED),
@@ -523,7 +523,7 @@ describe('#2310 T-39 — waiting frame and picture', () => {
       startFrame(callId, { prompt: 'a red boat' }),
       mediaFrame(undefined, [imagePart('/api/v1/media/shot-2', 'screenshot.png')]),
       mediaFrame(callId, [imagePart(MEDIA_RED, 'red-boat.png', LIB_RED)]),
-      resultFrame(callId, successResult(callId, LIB_RED.path), 'success'),
+      resultFrame(callId, successResult(LIB_RED.path), 'success'),
     ])
     await waitFor(() => expect(pictureOf(callId), 'created picture carries data-image-call-id = call id').not.toBeNull())
     const created = pictureOf(callId)!
@@ -538,7 +538,7 @@ describe('#2310 T-39 — waiting frame and picture', () => {
   it('T-33 chat half saved: a replayed created picture keeps its call id and a screenshot stays uncounted', async () => {
     const callId = 'call-t33-saved'
     const savedTurnOk = savedTurn(
-      [savedCall(callId, 'create_image', { text: successResult(callId, LIB_RED.path) }, 'success')],
+      [savedCall(callId, 'create_image', { text: successResult(LIB_RED.path) }, 'success')],
       [mediaAttachment('/api/v1/media/shot-3', 'screenshot.png'), mediaAttachment(MEDIA_RED, 'red-boat.png', callId, LIB_RED)],
     )
     seedSession(savedTurnOk, false)
