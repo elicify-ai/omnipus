@@ -55,7 +55,7 @@ The note underneath says:
 > Shell commands ask before they throw away git work. Deleting files outside the workspace and its connected folders is refused; without operating system protection it asks first. Actions of connected services ask if the service marks them as destructive. Without a mark they run.
 <!-- verify-ui-string -->
 
-Tasks don't follow this switch. Each task has its own setting. Turning Auto-approve off does not stop a task: the box **Ask me before steps that need approval** on the task does, or a Deny. See "Tasks, plans and scheduled runs" below.
+Tasks don't follow the Auto-approve switch. Each task has its own setting. Turning Auto-approve off does not stop a task: the box **Ask me before steps that need approval** on the task does, or a Deny. See "Tasks, plans and scheduled runs" below.
 
 The chat switch is the one place that can turn Auto-approve **on** when the global default has it off, because you are present in that conversation. When the chat's agent hands work to another agent (a delegate), the delegate follows the chat's switch exactly as the agent you are talking to does: if Auto-approve is on for the chat, the delegate's Ask tools run under it too.
 
@@ -304,7 +304,7 @@ Each `grep` search that runs is recorded in the audit log — see "How to review
 
 ### Tasks, plans and scheduled runs
 
-**Tasks run by themselves.** Tasks don't follow this switch. Each task has its own setting. A task follows neither the Auto-approve switch nor the **Auto** button of a chat, and nothing is inherited from a chat: a task that an agent starts from a chat with Auto-approve off still follows its own setting.
+**Tasks run by themselves.** Tasks don't follow the Auto-approve switch. Each task has its own setting. A task doesn't follow the **Auto** button of a chat either, and nothing is inherited from a chat: a task that an agent starts from a chat with Auto-approve off still follows its own setting.
 
 That setting is the box **Ask me before steps that need approval** on the task. It is the one switch per task:
 
@@ -326,19 +326,22 @@ What still holds with the box off:
 
 | Who started the run | Where the card appears |
 |---|---|
-| An agent | in the chat where the task was created; if it wasn't created in a chat, in the chat where the agent started it |
-| You, or the Calendar | in the task's own conversation |
-| An agent, and that chat was deleted | in the task's own conversation |
+| An agent, from a chat with you | in the chat where the task was created; if it wasn't created in a chat, in the chat where the agent started it. If that chat was deleted: in the task's own conversation |
+| An agent with no chat with a person behind it, for example an agent working from a schedule | in the task's own conversation |
+| You | in the task's own conversation |
+| The Calendar, the queue, or an automatic start after another task | in the task's own conversation |
 
 A helper started inside a task run follows that run, however many levels down it is: its card appears where the run's card appears.
 
 **Stop in your chat does not answer the task's card.** A card of a task can stand in your chat with an agent. Pressing **Stop** there stops your chat's turn; the task keeps waiting. Answer the card, or stop the task itself.
 
+**A task can wait for an approval, not for a question or a secret.** Where nobody is there in a run (the Calendar, the queue or an automatic start began it, or an agent with no chat with a person behind it), a question to you (`AskUserQuestion`) and a request for a secret (`request_secret`) are refused. The agent goes on by its own judgment, or notes the open question in its result.
+
 **Runs that still refuse instead of waiting.** The Judge, per-agent heartbeats, `/loop` and schedules made only through the API have nobody to ask. A step that needs approval is refused there straight away and no card appears.
 
 ### Approve a request
 
-When a tool needs your decision, an approval card appears in the chat the request belongs to, above the message box. A helper's request appears in the chat that started the helper, for example an Omnipus helper's in Omnipus's chat. Requests in one chat are shown one at a time; **+N more** indicates when more are queued. Cards with a time limit come first: a card of a task has none, so it can wait, and it comes back into view when the last card with a limit is answered. After the card changes, the buttons rest for a second. While a request waits, that main chat needs your attention: its agent's row in the sidebar shows the attention halo, and a collapsed workspace counts it among the main chats that need you (see [the sidebar](using-omnipus-ui.md#the-sidebar)). There is no separate notice; open that chat to answer. Read the named agent, tool and arguments before you answer. A card shows only the answers that fit the request, usually **Approve Once**, **Allow for 1 hour**, **3 hours** or **1 day**, **Deny** and **Cancel**. Some tool-specific requests use more specific button labels.
+When a tool needs your decision, an approval card appears in the chat the request belongs to, above the message box. A helper's request appears in the chat that started the helper, for example an Omnipus helper's in Omnipus's chat. Requests in one chat are shown one at a time; **+N more** indicates when more are queued. Cards with a time limit come first: a card of a task has none, so it can wait, and it comes back into view when the last card with a limit is answered. After the card changes, the buttons rest for a second, so that a click meant for the old card doesn't answer the new one. While a request waits, that main chat needs your attention: its agent's row in the sidebar shows the attention halo, and a collapsed workspace counts it among the main chats that need you (see [the sidebar](using-omnipus-ui.md#the-sidebar)). There is no separate notice; open that chat to answer. Read the named agent, tool and arguments before you answer. A card shows only the answers that fit the request, usually **Approve Once**, **Allow for 1 hour**, **3 hours** or **1 day**, **Deny** and **Cancel**. Some tool-specific requests use more specific button labels.
 
 | Button | What it does |
 |---|---|
@@ -347,7 +350,7 @@ When a tool needs your decision, an approval card appears in the chat the reques
 | **Deny** | Refuses the call. |
 | **Cancel** | Closes the request without running it. |
 
-The card never takes focus. Typing in the message box or pressing Escape does not count as approving or denying a request. Selecting **Stop** in the owning chat cancels that chat's pending approvals, including requests from its helpers and their helpers. The cards resolve as cancelled, the waiting helper executions stop, and the unapproved actions do not run. Another chat's pending approvals stay pending. Stop in your chat does not answer a task's card that is shown there: the task keeps waiting until you answer the card or stop the task itself. This does not turn an ordinary Stop into Stop all for helpers that are already working without a pending approval. Work already performed is not undone. Cleanup selects requests present when Stop is received; a fresh request raised by a later resumed execution is not withdrawn by that older Stop. If Approve wins before a selected request is cancelled, its action is not revoked, and Stop reports the already-approved request. If saved helper data cannot be read, Stop reports incomplete cleanup instead of claiming that every request was cancelled. These operational Stop outcomes appear in **Notifications**. In the sidebar, select your username at the bottom, then choose **Notifications**. These notices are not failed replies and do not end or replace a reply that is still running.
+A card that appears takes no focus. When one card takes the place of another and the focus was in the old card, it moves to the new card's frame, never to a button, so Enter or Space answers nothing. Typing in the message box or pressing Escape does not count as approving or denying a request. Selecting **Stop** in the owning chat cancels that chat's pending approvals, including requests from its helpers and their helpers. The cards resolve as cancelled, the waiting helper executions stop, and the unapproved actions do not run. Another chat's pending approvals stay pending. Stop in your chat does not answer a task's card that is shown there: the task keeps waiting until you answer the card or stop the task itself. This does not turn an ordinary Stop into Stop all for helpers that are already working without a pending approval. Work already performed is not undone. Cleanup selects requests present when Stop is received; a fresh request raised by a later resumed execution is not withdrawn by that older Stop. If Approve wins before a selected request is cancelled, its action is not revoked, and Stop reports the already-approved request. If saved helper data cannot be read, Stop reports incomplete cleanup instead of claiming that every request was cancelled. These operational Stop outcomes appear in **Notifications**. In the sidebar, select your username at the bottom, then choose **Notifications**. These notices are not failed replies and do not end or replace a reply that is still running.
 
 An unanswered request expires without running the action. By default the wait is ten minutes; an operator can change it with the `gateway.tool_approval_timeout` setting. This time limit is for chats only: the card of a task run has none. Expiry is a timeout, not a denial by you. When the server confirms that a request has resolved, its card closes. If an expiry notice remains visible, select **Dismiss**. After a page reload or reconnect, a request that is still pending returns as a complete card with the same answers as before.
 
