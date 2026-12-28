@@ -488,7 +488,11 @@ func (rp *agentLoopRunTurnPrepare) resolveWorkspaceAndModel() (agentLoopRunTurnC
 		return tools.BashChildPATH(ctx, turnTools)
 	})
 
-	// FR-011, FR-012: detect a per-thread model switch via the inbound message
+	if pickErr := loadContinuedModelPick(rp.rc.rx.rr.rq.ri.rf.rt.ts); pickErr != nil {
+		return rp.refuseModelPick(pickErr)
+	}
+
+	// FR-011, FR-012: detect a per-turn model choice via the inbound message
 	// metadata. When the user-selected model differs from the agent's currently
 	// loaded model, run handleModelSwitch BEFORE the first LLM call so the next
 	// request sees the compressed, annotated history. handleModelSwitch is a
@@ -871,7 +875,8 @@ func (rp *agentLoopRunTurnPrepare) selectTurnProvider() agentLoopRunTurnConducto
 	rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.mu.RLock()
 
 	var usedLight bool
-	rp.rc.rx.rr.rq.ri.rf.rt.activeCandidates, rp.rc.rx.rr.rq.ri.activeModel, usedLight = rp.rc.rx.rr.rq.ri.rf.rt.al.selectCandidates(rp.rc.rx.rr.rq.ri.rf.rt.ts.agent, rp.rc.rx.rr.rq.ri.rf.rt.ts.userMessage, rp.rc.rx.rr.rq.ri.messages)
+	rp.rc.rx.rr.rq.ri.rf.rt.activeCandidates, rp.rc.rx.rr.rq.ri.activeModel, usedLight = rp.rc.rx.rr.rq.ri.rf.rt.al.selectCandidates(rp.rc.rx.rr.rq.ri.rf.rt.ts.agent, rp.rc.rx.rr.rq.ri.rf.rt.ts.userMessage, rp.rc.rx.rr.rq.ri.messages,
+		turnModelPicked(rp.rc.rx.rr.rq.ri.rf.rt.ts.opts.Metadata))
 	rt := rp.rc.rx.rr.rq.ri.rf.rt
 	rt.activeProvider = rt.ts.agent.Provider
 	rt.providerSelectionErr = nil
