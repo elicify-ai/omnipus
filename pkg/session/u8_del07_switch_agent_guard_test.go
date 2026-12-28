@@ -30,6 +30,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/elicify-ai/omnipus/tests/testutil/sourcewalk"
 )
 
 // u8Del07RetiredIdents are the identifiers DEL-07 deletes:
@@ -111,10 +113,7 @@ func u8ScanPkg(t *testing.T) (idents, names map[string][]string, files int) {
 	names = map[string][]string{}
 	fset := token.NewFileSet()
 
-	walkErr := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
+	walkErr := sourcewalk.WalkDir(root, func(path string, d os.DirEntry) error {
 		if d.IsDir() {
 			switch filepath.Base(path) {
 			case "generated", "testdata":

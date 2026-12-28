@@ -48,6 +48,10 @@ func probeLandlockABIPlatform() int {
 // on this platform where a child can be confined at all.
 func restrictCurrentThreadIfNeeded(_ *SandboxPolicy) error { return nil }
 
+// StartLockedConfines is always false on macOS: StartLocked adds no rules here.
+// A child is confined only when applyPlatformHardening wraps it.
+func StartLockedConfines() bool { return false }
+
 // MarkStartLockedCalled is a no-op on macOS: there is no Landlock domain whose
 // inheritance needs tracking. See the linux implementation in sandbox_linux.go.
 func MarkStartLockedCalled() {}
