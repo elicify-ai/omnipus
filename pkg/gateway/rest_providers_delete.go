@@ -335,6 +335,7 @@ func (a *restAPI) runProviderDelete(
 			if defaults, ok := agents["defaults"].(map[string]any); ok {
 				pruneSlugList(defaults, "image_model_fallbacks", resolvesToProvider)
 				clearSlugValue(defaults, "image_model", resolvesToProvider)
+				clearImageCreationModel(defaults, rd.providerID)
 				clearSlugValue(defaults, "recap_model", resolvesToProvider)
 				pruneFallbackEntries(defaults, "recap_fallback_models", rd.providerID, resolvesToProvider)
 			}
@@ -583,6 +584,14 @@ func pruneSlugList(m map[string]any, key string, drop func(string) bool) {
 		return
 	}
 	m[key] = kept
+}
+
+// clearImageCreationModel removes the image model when it names the provider.
+func clearImageCreationModel(defaults map[string]any, providerID string) {
+	pair, _ := defaults["image_creation_model"].(map[string]any)
+	if provider, _ := pair["provider"].(string); strings.TrimSpace(provider) == providerID {
+		delete(defaults, "image_creation_model")
+	}
 }
 
 // clearSlugValue deletes m[key] when it is a string the drop predicate

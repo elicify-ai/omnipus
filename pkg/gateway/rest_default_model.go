@@ -46,13 +46,14 @@ const EventProviderDefaultModelChanged = "provider.default_model.changed"
 // isReservedProviderPathSegment reports whether id is one of the reserved
 // /api/v1/providers/ path segments that are never provider ids (MAJ-002):
 // "catalog" (the served catalog GET), "default-model" (this file's route),
+// "image-model" and "image-models" (rest_image_model.go),
 // and "model-capabilities" (retired by ADR-067; reserved until S67 removes
 // the last consumer). Every handler that accepts a provider id — PUT
 // /providers/{id}, DELETE /providers/{id}, POST /onboarding/probe-provider,
 // POST /onboarding/complete — must reject these before doing anything else.
 func isReservedProviderPathSegment(id string) bool {
 	switch id {
-	case "catalog", "default-model", "model-capabilities":
+	case "catalog", "default-model", "image-model", "image-models", "model-capabilities":
 		return true
 	}
 	return false

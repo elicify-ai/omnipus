@@ -1517,6 +1517,15 @@ func sysagentFastUpsert(al *agent.AgentLoop, home string, reloadTrigger func() e
 	}
 }
 
+// imageModels is the one list the gateway and the agent tools share; nil only
+// without started services.
+func (rc *runContextWithOptions) imageModels() *providers.ImageModels {
+	if rc.runningServices == nil || rc.runningServices.restAPIRef == nil {
+		return nil
+	}
+	return rc.runningServices.restAPIRef.imageModels
+}
+
 // wireSystemTools wires system-tool dependencies and refreshes the central builtin registry.
 func (rc *runContextWithOptions) wireSystemTools() {
 	sysAgentDeps := &systools.Deps{
@@ -1535,6 +1544,7 @@ func (rc *runContextWithOptions) wireSystemTools() {
 		// (config lock -> agent-loop lock, the Settings order).
 		LockConfigWrites: func() func() { return lockConfigWrites(rc.runningServices) },
 		CredStore:        rc.credStore,
+		ImageModels:      rc.imageModels(),
 		ReloadFunc:       rc.reloadTrigger,
 		// channels-spec-r8 FR-020/FR-030: set_channel_outbound calls the same
 		// writer as PUT /api/v1/channels/{id}/outbound, resolved at call

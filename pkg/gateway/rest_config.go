@@ -1239,12 +1239,13 @@ func (a *restAPI) updateConfig(w http.ResponseWriter, r *http.Request) {
 		if err := checkConfigEffectUnchanged(effectBefore, m, typedBody); err != nil {
 			return err
 		}
+		if err := a.checkImageModelInDocument(stored, m); err != nil {
+			return err
+		}
 		changed = changedConfigKeys(stored, m)
 		return nil
 	}), func() []configKeyPath { return changed }); err != nil {
-		var refusal *requestRefusalError
-		if errors.As(err, &refusal) {
-			jsonErr(w, http.StatusBadRequest, refusal.Error())
+		if writeRequestRefusal(w, err) {
 			return
 		}
 		// #995 / FR-102: config.json was written, the live refresh failed —

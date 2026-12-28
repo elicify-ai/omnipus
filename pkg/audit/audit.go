@@ -335,6 +335,9 @@ var validEventNames = map[EventName]struct{}{
 	// the global default (provider, model) pair (ADR-068 FR-018, T068-11);
 	// details carry the old and new pairs.
 	"provider.default_model.changed": {},
+	// "provider.image_model.changed" is emitted by PUT and DELETE
+	// /providers/image-model; details carry the old and new pairs.
+	"provider.image_model.changed": {},
 	// "provider.deleted" is emitted once per COMPLETED
 	// DELETE /providers/{id} run (ADR-068 FR-010 step 4, T068-09);
 	// details carry the credential REF NAME (never the value), the

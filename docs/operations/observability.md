@@ -25,6 +25,7 @@ Each session has a folder at `$OMNIPUS_HOME/sessions/<session-id>/` (`~/.omnipus
 | `judge_verdict` | The Judge agent's verdict on a task's completion claim |
 | `context_window_notice` | A context-window diagnostic shown only in Verbose chat; never part of the model's history |
 | `saved_input` | A private, deferred continuation input. Retained for model delivery and recovery, but excluded from REST chat history and WebSocket snapshot replay. |
+| `image_call` | One picture that a provider delivered: agent, provider, model and the token numbers the provider reported. Used only to count usage. It is not a message and is not shown in chat |
 | `model_ref`, `tool_call_effect` | Internal records that point at, or correct, an earlier entry. They are written into the same files and are not shown in chat |
 
 ### What's on every entry (`pkg/session/daypartition.go::TranscriptEntry`)

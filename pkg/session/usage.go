@@ -107,6 +107,8 @@ type UsageBucket struct {
 	// produced the underlying entry (see CacheRead's comment) — Total itself
 	// is correct either way; the components are the ones that vary.
 	Total int
+	// Pictures counts created and changed pictures. Not set in ByProvider.
+	Pictures int
 }
 
 // UsageOptions controls the behavior of AggregateUsage.
@@ -268,12 +270,13 @@ func AggregateUsage(metas []*UnifiedMeta, opts UsageOptions) UsageReport {
 		cacheRead  int
 		cacheWrite int
 		total      int
+		pictures   int
 	}
 	accumByKey := make(map[string]*accumEntry)
 
 	// addToKey upserts token counts into accumByKey under key. total is the
 	// authoritative recorded total (NOT derived from in/out/cache).
-	addToKey := func(key, label string, in, out, cr, cw, total int) {
+	addToKey := func(key, label string, in, out, cr, cw, total, pictures int) {
 		e, ok := accumByKey[key]
 		if !ok {
 			e = &accumEntry{label: label}
@@ -288,6 +291,7 @@ func AggregateUsage(metas []*UnifiedMeta, opts UsageOptions) UsageReport {
 		e.cacheRead += cr
 		e.cacheWrite += cw
 		e.total += total
+		e.pictures += pictures
 	}
 
 	for _, sm := range metas {
@@ -344,12 +348,17 @@ func AggregateUsage(metas []*UnifiedMeta, opts UsageOptions) UsageReport {
 		report.Total.CacheRead += s.TokensCacheRead
 		report.Total.CacheWrite += s.TokensCacheWrite
 		report.Total.Total += s.TokensTotal
+		pictures := 0
+		for _, mt := range s.ByModel {
+			pictures += mt.Pictures
+		}
+		report.Total.Pictures += pictures
 
 		// Accumulate into the requested dimension.
 		switch opts.Dimension {
 		case UsageDimensionAgent:
 			label := resolveLabel(agentID, opts)
-			addToKey(agentID, label, s.TokensIn, s.TokensOut, s.TokensCacheRead, s.TokensCacheWrite, s.TokensTotal)
+			addToKey(agentID, label, s.TokensIn, s.TokensOut, s.TokensCacheRead, s.TokensCacheWrite, s.TokensTotal, pictures)
 
 		case UsageDimensionModel:
 			// ByModel now records In/Out per model too (the provider
@@ -372,13 +381,13 @@ func AggregateUsage(metas []*UnifiedMeta, opts UsageOptions) UsageReport {
 				if key == "" {
 					key = unknownKey
 				}
-				addToKey(key, key, mt.In, mt.Out, mt.CacheRead, mt.CacheWrite, mt.Total)
+				addToKey(key, key, mt.In, mt.Out, mt.CacheRead, mt.CacheWrite, mt.Total, mt.Pictures)
 				modeled += mt.Total
 			}
 			if rem := s.TokensTotal - modeled; rem > 0 {
 				// Unmodeled remainder (typically session input tokens). Carries
 				// Total only; In/Out/cache stay 0 (informational fields).
-				addToKey(unknownKey, unknownKey, 0, 0, 0, 0, rem)
+				addToKey(unknownKey, unknownKey, 0, 0, 0, 0, rem, 0)
 			}
 
 		case UsageDimensionSession:
@@ -386,7 +395,7 @@ func AggregateUsage(metas []*UnifiedMeta, opts UsageOptions) UsageReport {
 			if label == "" {
 				label = sm.ID
 			}
-			addToKey(sm.ID, label, s.TokensIn, s.TokensOut, s.TokensCacheRead, s.TokensCacheWrite, s.TokensTotal)
+			addToKey(sm.ID, label, s.TokensIn, s.TokensOut, s.TokensCacheRead, s.TokensCacheWrite, s.TokensTotal, pictures)
 		}
 	}
 
@@ -405,6 +414,7 @@ func AggregateUsage(metas []*UnifiedMeta, opts UsageOptions) UsageReport {
 			CacheRead:     e.cacheRead,
 			CacheWrite:    e.cacheWrite,
 			Total:         e.total,
+			Pictures:      e.pictures,
 			CacheHitRatio: CacheHitRatio(e.in, e.cacheRead, e.cacheWrite),
 		})
 	}
