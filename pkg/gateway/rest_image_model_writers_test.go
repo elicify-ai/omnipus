@@ -198,9 +198,8 @@ func TestLaneB22310ImageModelOtherWritersMergeOrClearWhileSignedOut(t *testing.T
 	)
 }
 
-// FR-06: the bound counts characters, not UTF-8 bytes. The dedicated
-// route rejects an overlong request at the contract boundary; the other
-// writers give the exact semantic error because they accept generic config.
+// FR-05: all three writers apply the same bound in characters, not UTF-8
+// bytes, and reject an overlong model without changing the saved pair.
 func TestLaneB22310ImageModelWritersEnforceThe256CharacterLimit(t *testing.T) {
 	f := newLaneB2ImageREST(t, []*config.ModelConfig{laneB2ImageProvider("openrouter", "chat-route", laneB2OpenRouterRef)}, laneB2OpenRouterRef)
 	f.requireRoute(t, laneB2ImageModelPath)
@@ -219,8 +218,8 @@ func TestLaneB22310ImageModelWritersEnforceThe256CharacterLimit(t *testing.T) {
 	f.expectDisk(t, provider, model256)
 	before := f.raw(t)
 	err := laneB2ImageError(t, f.request(http.MethodPut, laneB2ImageModelPath, laneB2ImagePutBody(t, provider, model257)), http.StatusBadRequest)
-	require.Nil(t, err.Field)
-	require.True(t, strings.HasPrefix(err.Error, "request body does not match ImageModelUpdateRequest: "), err.Error)
+	require.Equal(t, new("model"), err.Field)
+	require.Equal(t, message, err.Error)
 	require.Equal(t, before, f.raw(t), "typed request refusal")
 	err = laneB2ImageError(t, f.request(http.MethodPut, "/api/v1/config", body(model257)), http.StatusBadRequest)
 	require.NotNil(t, err.Field)

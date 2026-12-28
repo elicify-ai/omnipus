@@ -116,7 +116,12 @@ func newLaneB2ImageParity(t *testing.T) *laneB2ImageParity {
 		return []images.Model{{ID: "fixture/router-image", Name: "Router fixture"}}, nil
 	})
 	p.wireTools()
-	loop.SetReloadFunc(func() error { return api.refreshConfigAndRewireServices(api.configPath()) })
+	loop.SetReloadFunc(func() error {
+		if err := api.refreshConfigAndRewireServices(api.configPath()); err != nil {
+			return err
+		}
+		return loop.ReloadProviderAndConfig(t.Context(), script, loop.GetConfig())
+	})
 	meta, err := loop.GetSessionStore().NewSession(session.SessionTypeChat, "webchat", laneB2ImageParityAgent)
 	require.NoError(t, err)
 	p.sessionID = meta.ID

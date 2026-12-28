@@ -16,6 +16,7 @@ func TestProviderRemovalIgnoresRetiredImageSettings(t *testing.T) {
 	for _, name := range []string{"old settings only", "new pair alongside old settings"} {
 		t.Run(name, func(t *testing.T) {
 			cfg := laneB2ImageProviderDeleteConfig()
+			cfg.Version = config.CurrentVersion
 			var want []gen.ProviderDependent
 			if name == "old settings only" {
 				cfg.Agents.Defaults.ImageCreationModel = nil

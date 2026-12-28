@@ -58,7 +58,7 @@ func TestImageModelSaveChecksThePairInUseAfterEarlierWrites(t *testing.T) {
 	laneB2ImageExpectModel(t, imageHistoryAwait(t, startPut(bodyB), "save of B while A is parked"), provider, b, "ready", "")
 	laneB2ImageExpectModel(t, get(), provider, b, "ready", "")
 	f.expectDisk(t, provider, b)
-	breakInMemoryRefresh(t, f.api)
+	restoreRoster := blockImageModelRosterRefresh(t, f.api)
 	keys := []any{laneB2ImageModelKey}
 	laneB2RequireSavedNotRefreshed(t, put(bodyA), keys)
 	f.expectDisk(t, provider, a)
@@ -71,4 +71,5 @@ func TestImageModelSaveChecksThePairInUseAfterEarlierWrites(t *testing.T) {
 	laneB2ImageExpectModel(t, get(), provider, b, "ready", "")
 	f.expectDisk(t, provider, a)
 	require.EqualValues(t, 2, visits.Load(), "both requests to save A crossed the writer boundary")
+	restoreRoster()
 }
