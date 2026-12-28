@@ -51,8 +51,8 @@ func TestUpdateConfig_RetiredToolLoadingKeys_ByNameOnly(t *testing.T) {
 		tools, ok := stored["tools"].(map[string]any)
 		require.True(t, ok, "stored tools must remain an object")
 		if rawManifest, present := tools["manifest"]; present {
-			manifest, ok := rawManifest.(map[string]any)
-			require.True(t, ok, "stored manifest, if present, must be an object")
+			manifest, isObject := rawManifest.(map[string]any)
+			require.True(t, isObject, "stored manifest, if present, must be an object")
 			require.NotContains(t, manifest, "compressed")
 			require.NotContains(t, manifest, "preview_all_lazy")
 		}
