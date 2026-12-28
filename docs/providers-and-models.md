@@ -74,6 +74,16 @@ Two things to know:
 - Some older saved values have no provider record, including recap models saved before Omnipus recorded `recap_provider`. New selections in **Settings → Memory & recaps** save the provider with the model. The model a conversation was last answered with can also be providerless. For an older or providerless value, when exactly one provider offers that model, its row is marked; when several providers offer it, no row is marked, because the UI cannot know which one served it. A restored default that was saved together with a provider does carry it, and that provider's row is marked.
 - When you pick a model from the list in the chat, your message carries both the model and its provider, and Omnipus uses that provider. With a provider that runs on your own computer or private network, such as Ollama or LM Studio, you can pick any model the list shows, even one that isn't written in the provider's settings. If Omnipus can't set up that provider, for example because it was removed, it shows an error, stops before asking a model and keeps your message in the chat. Pick a working model and provider so the next reply can use it. If the provider rejects the request, a configured backup model may still answer. If you typed a name without a provider and Omnipus can't switch to it, it shows an error and tries the agent's configured models. A model it can match to one provider can be used directly. A request the provider rejects is a different error. The agent profile, the **Default model** card, and fallback entries also save the chosen provider. There is no create form in the app: new agents are created by asking Omnipus or through the REST API (see [agents](agents.md)).
 
+### Keeping a chat on a local model
+
+When you chat with a model on your own computer, these can still send words from the chat to another model:
+
+- **A second browser.** Your pick is remembered only in the browser where you made it. In another browser the picker can show the local model from the earlier answers while the agent's own model answers. A notice then says that the model you picked isn't available. To see which model answered, reload the page and read the model name under the answer.
+- **Fallback models.** If the local model fails, the agent's fallback models are asked, and those can be cloud models. Remove them under **Fallback models** in the agent's profile.
+- **The recap.** Auto recap is on by default. After the chat has been idle, it sends recent messages to the recap model, or to the default model when no recap model is set. It does not use the model of the chat. Turn off Auto recap in **Settings → Memory & recaps**, or choose a local recap model there and remove cloud models from its fallbacks.
+
+To use a local model for all chats with an agent, set it as the agent's own model instead of picking it in each chat.
+
 ## Model requirements
 
 - **Minimum:** a model with a context window of at least **16,384 tokens (16k)**. Omnipus's built-in instructions need this much room.
