@@ -410,6 +410,17 @@ func (p *Process) Exited() bool {
 	return err == nil && n == 1 && d[0].Revents&(unix.POLLIN|unix.POLLHUP) != 0
 }
 
+// CollectExited collects a test-owned child by handle if its usual waiter
+// left it behind. Call only during cleanup, after the exit assertion.
+func (p *Process) CollectExited() error {
+	var state unix.Siginfo
+	err := unix.Waitid(unix.P_PIDFD, p.fd, &state, unix.WEXITED|unix.WNOHANG, nil)
+	if errors.Is(err, unix.ECHILD) {
+		return nil
+	}
+	return err
+}
+
 func (f *Fixture) cleanup() {
 	// Recover handles even when an assertion failed before the test read the
 	// PID files. A unique argv value proves ownership before using a handle.
