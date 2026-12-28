@@ -1738,7 +1738,8 @@ function savedAnswerPage(prompt: string, text: string, calls: NonNullable<Histor
   ]
   return SessionHistoryResponse.parse({
     session_id: SID, entries, has_earlier: false, has_later: false,
-    page_info: { ...oldPictureHistoryPage().page_info, row_count: 2 + calls.length, source_group_count: entries.length,
+    page_info: { ...oldPictureHistoryPage().page_info, mode: 'latest', stop_reason: 'end',
+      row_count: 2 + calls.length, source_group_count: entries.length,
       first_position: historyPos(0), last_position: historyPos(2) },
   } satisfies HistoryPage)
 }

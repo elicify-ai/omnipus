@@ -271,8 +271,9 @@ test.describe('Picture retry and Stop across tabs', () => {
       const reason = 'The connection dropped before the picture arrived.';
       const failure = ImageFailed.parse({ error: 'image_failed', kind: 'connection_dropped', reason,
         message: 'Do not try again unless the user asks.', tool: 'create_image' });
+      const originalPrompt = ['Make a small red boat.', ...Array.from({ length: 36 }, (_, i) => `Picture note ${i + 1}.`)].join('\n\n');
       const initial: Message[] = [
-        { id: 'first-picture-input', role: 'user', type: 'message', timestamp, content: 'Make a small red boat.', agent_id: jim.id },
+        { id: 'first-picture-input', role: 'user', type: 'message', timestamp, content: originalPrompt, agent_id: jim.id },
         { id: 'first-picture-call', role: 'assistant', type: 'tool_call', timestamp, content: '', agent_id: jim.id, turn_id: 'first-picture-turn',
           tool_calls: [{ id: 'first-picture-dropped', tool: 'create_image', status: 'error', content_state: 'full',
             parameters: { prompt: RETRY_PICTURE_PROMPT }, result: { text: JSON.stringify(failure), error: true } }] },
@@ -302,11 +303,25 @@ test.describe('Picture retry and Stop across tabs', () => {
       const savedId = savedEchoes()[0].id;
       expect(savedId).not.toBe(clientId);
       const saved = (viewer: Page) => viewer.locator(`[data-testid="user-message"][data-message-id="${savedId}"]`);
-      await expect(saved(page)).toContainText(RETRY_PICTURE_TEXT);
       await expect(saved(peer)).toContainText(RETRY_PICTURE_TEXT);
-      await expect(page.locator(`[data-testid="user-message"][data-message-id="${clientId}"]`), 'the saved id replaced rather than duplicated the client row').toHaveCount(0);
       await expect.poll(() => provider.evidence.streamSteps).toEqual(['retry turn called create_image', 'picture follow-up is held']);
       await expect(page.getByText(FOLLOW_UP_TEXT, { exact: true })).toBeVisible();
+      // The sender's live echo keeps the optimistic row. Apply saved history
+      // through the reader before the deliberate socket replacement below.
+      const history = page.getByRole('region', { name: 'Conversation history', exact: true });
+      const bounds = await history.boundingBox();
+      if (!bounds) throw new Error('SETUP: the picture retry has no conversation scrollport');
+      await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+      await page.mouse.wheel(0, -bounds.height);
+      const goLatest = page.getByRole('button', { name: 'Return to latest', exact: true });
+      await expect(goLatest).toBeVisible();
+      const [historyRead] = await Promise.all([
+        page.waitForResponse(response => new URL(response.url()).pathname === `/api/v1/sessions/${session}/messages` && response.request().method() === 'GET'),
+        goLatest.click(),
+      ]);
+      expect(historyRead.status(), 'Return to latest read the saved retry while the follow-up was waiting').toBe(200);
+      await expect(saved(page)).toContainText(RETRY_PICTURE_TEXT);
+      await expect(page.locator(`[data-testid="user-message"][data-message-id="${clientId}"]`), 'the saved id replaced rather than duplicated the client row').toHaveCount(0);
       expect(provider.evidence.posts - postsBefore, 'only the retry turn and its held picture follow-up reached the provider').toBe(2);
       expect(provider.evidence.aborted).toBe(0);
 
@@ -339,7 +354,7 @@ test.describe('Picture retry and Stop across tabs', () => {
       await expect(peer.getByTestId('stop-btn')).toHaveCount(0);
       const users = (await sessionMessages(page, baseURL, session)).filter(entry => entry.role === 'user');
       expect(users.map(entry => [entry.id, entry.content]), 'the persistent conversation has the first prompt and one retry only').toEqual([
-        ['first-picture-input', 'Make a small red boat.'], [savedId, RETRY_PICTURE_TEXT],
+        ['first-picture-input', originalPrompt], [savedId, RETRY_PICTURE_TEXT],
       ]);
       await expect(saved(page)).toHaveCount(1);
       await expect(saved(peer)).toHaveCount(1);
