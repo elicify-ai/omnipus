@@ -694,6 +694,7 @@ function rawToToolCall(raw: RawToolCall): ToolCall {
   //   sends a denied call as 'error' with the reason as its result
   //   (pkg/gateway/replay.go::toolCallResultStatus), so 'error' keeps both
   //   carriers in agreement for the task card.
+  const parkedCardRequest = raw.status === 'parked' && (raw.tool === 'AskUserQuestion' || raw.tool === 'request_secret')
   let status: ToolCall['status']
   switch (raw.status) {
     case 'success':
@@ -708,22 +709,23 @@ function rawToToolCall(raw: RawToolCall): ToolCall {
     case 'interrupted':
       status = 'error'
       break
-    // Match replay: the call sent its request; the card tracks the response.
+    // Match replay: only the card tools are done when they send a request.
     case 'parked':
-      status = 'success'
+      status = parkedCardRequest ? 'success' : 'running'
       break
     case 'pending':
     default:
       status = 'running'
       break
   }
+  const omitDuration = parkedCardRequest && (raw.duration_ms === 0 || raw.duration_ms === undefined)
   return {
     id: raw.id,
     tool: raw.tool,
     status,
     params: raw.parameters ?? {},
     result: raw.result,
-    duration_ms: raw.duration_ms,
+    ...(omitDuration ? {} : { duration_ms: raw.duration_ms }),
     error: typeof raw.error === 'string' ? displayToolResultText(raw.error) : raw.error,
   }
 }
