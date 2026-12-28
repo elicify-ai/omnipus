@@ -421,10 +421,11 @@ func (t *CreateImageTool) finish(
 	} else {
 		realPath := filepath.Join(realFolder, fileName)
 		created.LibraryRef = pictureLibraryRef(ctx, realPath)
-		if created.LibraryRef != nil {
+		if ref := created.LibraryRef; ref != nil {
 			// The ready-made link line of every file tool, so that the agent
-			// writes no link of its own for the picture.
-			link = LinkLine(ctx, config.OmnipusHomeDir(), realPath)
+			// writes no link of its own for the picture. It is made from the
+			// reference: a second lookup could use another workspace.
+			link = linkLineAt(ctx, ref.WorkspaceId, ref.Path)
 		}
 		if ref, merr := registerPicture(ctx, store, realPath, fileName); merr != nil {
 			warnFile("the saved picture can't be shown", merr)
