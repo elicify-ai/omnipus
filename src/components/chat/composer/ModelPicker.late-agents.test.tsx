@@ -1812,6 +1812,16 @@ describe('ModelPicker — opening another agent\'s chat after clearing the model
     expect(useChatStore.getState().nextModel).not.toBe(A_CHOICE)
     expect(useChatStore.getState().nextModel).not.toBe(A_DEFAULT)
 
+    // B's manual entry, opened as a person opens it: empty, with B's own default.
+    const bField = await openManualModelField(user)
+    expect(bField, 'the manual field of B is empty').toHaveValue('')
+    expect(bField).toHaveAttribute('placeholder', B_DEFAULT)
+    expect(bField).not.toHaveAttribute('placeholder', A_CHOICE)
+    expect(bField).not.toHaveAttribute('placeholder', A_DEFAULT)
+    await user.click(screen.getByRole('button', { name: /Back to catalogue picker/ }))
+    await settleWithinAct()
+    expect(screen.queryByRole('textbox', { name: 'Model slug' }), 'manual entry is left without a choice').not.toBeInTheDocument()
+
     // A's saved choice stays cleared; B has no saved choice of its own.
     const stored = JSON.parse(localStorage.getItem('omnipus.sessionModelChoice.v1') ?? '{}') as Record<string, unknown>
     expect(stored[A_SID], 'A saved choice stays cleared').toBeUndefined()

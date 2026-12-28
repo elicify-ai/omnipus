@@ -415,6 +415,9 @@ describe('ModelPicker — activeAgentId-only change (same session, mid-conversat
     // must follow the new agent's (absent) default, not stay pinned.
     await vi.waitFor(() => expect(useChatStore.getState().nextModel).toBeNull())
     expect(screen.getByTestId('composer-model-selector')).toHaveAttribute('aria-label', 'Model selector, Select a model…')
+    // The text a sighted person reads follows too, not only the accessible name.
+    expect(screen.getByTestId('composer-model-selector').textContent).toMatch(/select a model/i)
+    expect(screen.getByTestId('composer-model-selector').textContent, 'nothing of the previous agent model stays visible').not.toContain('z-ai/glm-5.2')
 
     // WIRE PROOF: no override reaches the wire either — the server falls
     // back to jim's own configured model, matching what the UI shows.

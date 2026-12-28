@@ -14,15 +14,19 @@ import (
 // The tests below compare the transcript with the generated catalogue, so they
 // pass with any wording. This one states the whole message the person reads:
 // three sentences, in this order, and nothing else. The first sentence is
-// checked by its ending and its number of words, because a written-out copy of
-// the opening of a catalogue message is not allowed outside the catalogue.
+// checked by its first word, its ending, its number of words and its single
+// spaces, because a written-out copy of the opening of a catalogue message is
+// not allowed outside the catalogue.
 func TestModelUnavailableNoticeSaysWhatHappened(t *testing.T) {
 	sentences := strings.SplitAfter(generated.LLMErrorUserMessages["model_unavailable"], ". ")
 	require.Len(t, sentences, 3, "the notice has three sentences: %q", sentences)
 
 	assert.True(t, strings.HasSuffix(sentences[0], "model you picked isn't available. "),
 		"the first sentence says the picked model is not available: %q", sentences[0])
-	assert.Len(t, strings.Fields(sentences[0]), 6, "the first sentence adds nothing: %q", sentences[0])
+	words := strings.Fields(sentences[0])
+	require.Len(t, words, 6, "the first sentence adds nothing: %q", sentences[0])
+	assert.Equal(t, "The", words[0], "the first word of the first sentence: %q", sentences[0])
+	assert.Equal(t, strings.Join(words, " ")+" ", sentences[0], "single spaces between the words")
 	assert.Equal(t, "Any reply here came from the agent's own model. ", sentences[1])
 	assert.Equal(t, "Check the model in Settings.", sentences[2])
 }

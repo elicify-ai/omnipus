@@ -108,8 +108,18 @@ func j1SubmitWebsiteCard(t *testing.T, f *secretWakeAcceptanceFixture, rec secre
 // model call. The steered-turn wait group does not own this direct call.
 func j1RunPersonTurn(t *testing.T, f *secretWakeAcceptanceFixture, message string) {
 	t.Helper()
-	_, _, err := f.al.processMessageAsPrimaryForTest(context.Background(), adr093HumanMessage(message, f.root))
-	require.NoError(t, err, "the person's turn completes")
+	inbound := adr093HumanMessage(message, f.root)
+	returned := make(chan error, 1)
+	go func() {
+		_, _, err := f.al.processMessageAsPrimaryForTest(context.Background(), inbound)
+		returned <- err
+	}()
+	select {
+	case err := <-returned:
+		require.NoError(t, err, "the person's turn completes")
+	case <-time.After(60 * time.Second):
+		t.Fatalf("the person's turn %q did not return within 60 seconds", message)
+	}
 }
 
 // TestWebsiteLogin_Card_SaveContinuesOnce_LearnsOnlySaved — FR-024 flow
