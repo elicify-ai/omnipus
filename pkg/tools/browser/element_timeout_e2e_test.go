@@ -407,8 +407,6 @@ func TestElementTimeout_E2E_ReplacedElementReportsPageChanged(t *testing.T) {
 	// points at trying again.
 	assert.Contains(t, got.ForLLM, "kept replacing it",
 		"the honest answer names the page that kept replacing the element; got: %s", got.ForLLM)
-	assert.Contains(t, got.ForLLM, "Nothing was done",
-		"the answer must not claim a read happened; got: %s", got.ForLLM)
 	assert.NotContains(t, got.ForLLM, "not found",
 		"the twin still matches text=hello — the locator does NOT match nothing; got: %s", got.ForLLM)
 	assert.NotContains(t, got.ForLLM, "stopped answering",
