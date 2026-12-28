@@ -416,14 +416,15 @@ export function ModelSelector({ models, value, valueProvider, onChange, placehol
   // Runs after every render while open until it has scrolled, because the
   // rows can arrive after the list element mounts (catalogue still loading).
   // A virtualised catalogue keeps only a window of rows in the DOM, so there
-  // the virtualiser scrolls to the row's index instead.
+  // the virtualiser scrolls to the row's index instead. With nothing chosen the
+  // plain list opens on the agent's default row, which then carries no tick.
   const scrolledToChosenRef = React.useRef(false)
   React.useEffect(() => {
     if (!open) {
       scrolledToChosenRef.current = false
       return
     }
-    if (scrolledToChosenRef.current || !catalogListElement || value === '') return
+    if (scrolledToChosenRef.current || !catalogListElement || (value === '' && !defaultModel)) return
     if (virtualiseCatalog) {
       const index = visibleCatalogRows.findIndex((row) =>
         row.kind === 'model'
@@ -435,7 +436,8 @@ export function ModelSelector({ models, value, valueProvider, onChange, placehol
       }
       return
     }
-    const chosenRow = catalogListElement.querySelector<HTMLElement>('[cmdk-item][data-chosen]')
+    const chosenRow = catalogListElement.querySelector<HTMLElement>(
+      value === '' ? '[cmdk-item][data-agent-default]' : '[cmdk-item][data-chosen]')
     if (chosenRow) {
       chosenRow.scrollIntoView({ block: 'center' })
       scrolledToChosenRef.current = true
@@ -1067,6 +1069,7 @@ export function ModelSelector({ models, value, valueProvider, onChange, placehol
                           value={`${group.providerId ?? group.providerName}:${model}`}
                           onSelect={() => handleSelect(model, group.providerId)}
                           data-chosen={chosen || undefined}
+                          data-agent-default={isAgentDefaultRow(model, group.providerId) || undefined}
                           {...(itemTestIdPrefix ? { 'data-testid': `${itemTestIdPrefix}${model}` } : {})}
                         >
                           <Check
@@ -1108,6 +1111,7 @@ export function ModelSelector({ models, value, valueProvider, onChange, placehol
                         value={model}
                         onSelect={() => handleSelect(model)}
                         data-chosen={chosen || undefined}
+                        data-agent-default={isAgentDefaultRow(model, undefined) || undefined}
                         {...(itemTestIdPrefix ? { 'data-testid': `${itemTestIdPrefix}${model}` } : {})}
                       >
                         <Check

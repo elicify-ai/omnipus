@@ -9,22 +9,17 @@ import { PROVIDERS_CATALOG_QUERY_KEY } from '@/lib/providersCatalogQuery'
 import type { Agent, Config, ProvidersCatalog } from '@/lib/api'
 import { chatInheritedEffort, decideWebEffort } from '@/lib/effort/chatEffort'
 import { findServedRow } from '@/lib/effort/servedReasoning'
+import { agentModelPair } from '@/lib/agents/modelToProvider'
 import { useChatStore } from '@/store/chat'
 import { useSessionStore } from '@/store/session'
-import { warnModelChoiceStorageFailure, writeSessionModelChoice } from '@/store/chat/model-choice'
+import { chosenInChat, endEffortOnlyChoice, warnModelChoiceStorageFailure, writeSessionModelChoice } from '@/store/chat/model-choice'
 import type { ChatMessage } from '@/store/chat/types'
 
-/** Saves the session's current pair together with its effort (same lifetime as the model choice). */
+/** Saves the person's choice in this session: the picked pair, its effort, or an effort alone. */
 export function saveChatChoice(sessionId: string | null | undefined): void {
   const { nextModel, nextModelProvider, nextEffort, nextEffortByCommand } = useChatStore.getState()
-  if (!nextModel) return
-  warnModelChoiceStorageFailure(
-    writeSessionModelChoice(sessionId, {
-      model: nextModel,
-      provider: nextModelProvider,
-      ...(nextEffort ? { effort: nextEffort, ...(nextEffortByCommand ? { effortByCommand: true } : {}) } : {}),
-    }),
-  )
+  const choice = chosenInChat(nextModel, nextModelProvider, nextEffort, nextEffortByCommand)
+  warnModelChoiceStorageFailure(choice ? writeSessionModelChoice(sessionId, choice) : endEffortOnlyChoice(sessionId))
 }
 
 /** The agent setting a Not set chat inherits, from the cached agents and configuration. */
@@ -42,13 +37,16 @@ function reply(appendMessage: (message: ChatMessage) => void, content: string): 
 /**
  * `/effort [level|on|off|default|reset]` typed in the web composer. Replies
  * locally; a valid value becomes this conversation's effort ("set for this
- * conversation", gold dot). Nothing goes to the server.
+ * conversation", gold dot). Nothing goes to the server. Without a picked model
+ * the level list of the agent's present model decides.
  */
 export function runWebEffortCommand(argument: string, appendMessage: (message: ChatMessage) => void): void {
   const loadingReply = "This model's effort options are still loading. Try again in a moment."
   const { nextModel, nextModelProvider, nextEffort, setNextEffort } = useChatStore.getState()
   const { activeAgentId, activeSessionId } = useSessionStore.getState()
-  if (!nextModel) {
+  const agent = queryClient.getQueryData<Agent[]>(['agents'])?.find((a) => a.id === activeAgentId)
+  const { model, provider } = nextModel ? { model: nextModel, provider: nextModelProvider } : agentModelPair(agent)
+  if (!model) {
     const agentsState = queryClient.getQueryState(['agents'])
     const agentsLoading = agentsState?.status === 'pending' && agentsState.fetchStatus === 'fetching'
     reply(appendMessage, agentsLoading ? loadingReply : 'Pick a model for this chat first; effort belongs to a model.')
@@ -61,8 +59,8 @@ export function runWebEffortCommand(argument: string, appendMessage: (message: C
   }
   const decision = decideWebEffort(
     {
-      model: nextModel,
-      row: findServedRow(catalog, nextModelProvider ?? '', nextModel),
+      model,
+      row: findServedRow(catalog, provider ?? '', model),
       current: nextEffort,
       agentSetting: cachedChatInheritedEffort(activeAgentId),
     },

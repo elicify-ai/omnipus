@@ -188,7 +188,7 @@ export function startOrdinaryFirstSend(
     status: 'sending',
     // Initialize a separate message-owned preference. Later same-chat picks
     // may update it without changing payload or borrowing another chat's pair.
-    ...(choice && choice.model === payload.metadata?.model_name ? { modelChoice: { ...choice } } : {}),
+    ...(choice && choice.model === (payload.metadata?.model_name ?? null) ? { modelChoice: { ...choice } } : {}),
   }
   const user: ChatMessage = {
     id: pending.clientMessageId,

@@ -152,13 +152,16 @@ export function captureSubmission(path: string, inputs: SubmissionInputs): Submi
   })
 }
 
-/** The model choice the next message carries, read at capture. */
+/**
+ * The model choice the next message carries, read at capture. Without a model
+ * picked in the chat it names neither model nor provider, so the agent's
+ * present model answers; an effort chosen without a model goes out on its own.
+ */
 export function modelChoiceNow(): ModelChoice | undefined {
   const { nextModel, nextModelProvider, nextEffort } = useChatStore.getState()
-  if (!nextModel) return undefined
+  if (!nextModel && !nextEffort) return undefined
   return {
-    model_name: nextModel,
-    ...(nextModelProvider ? { provider: nextModelProvider } : {}),
+    ...(nextModel ? { model_name: nextModel, ...(nextModelProvider ? { provider: nextModelProvider } : {}) } : {}),
     ...(nextEffort ? { reasoning_effort: nextEffort } : {}),
   }
 }

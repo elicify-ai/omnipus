@@ -2,10 +2,11 @@
 //
 // The latest model the user explicitly picked in a session's composer is kept
 // here so returning to the session — by navigation or by a full reload —
-// restores it instead of re-seeding from the transcript or the agent default.
-// The agent default applies only to a session with NO explicit choice, and an
-// explicit choice of the default itself is stored like any other choice (the
-// session keeps it until the user picks something else).
+// restores it. A session with NO explicit choice stores nothing and follows its
+// agent's present model. An explicit choice of the default itself is stored
+// like any other choice (the session keeps it until the user picks something
+// else). An effort chosen without a model has a key of its own, so the entries
+// of STORAGE_KEY keep the shape that an already open older page can read.
 //
 // Chief ruling 2026-10-24: this applies to EVERY chat — workspace chats and
 // unfiled chats (no bound workspace) alike; the key is the session id alone.
@@ -19,12 +20,14 @@ import { useUiStore } from '@/store/ui'
 import { logDiagnostic } from '@/lib/telemetry'
 
 const STORAGE_KEY = 'omnipus.sessionModelChoice.v1'
+const EFFORT_ONLY_KEY = 'omnipus.sessionEffortChoice.v1'
 
 /** An explicit user pick: the (provider, model) pair the row was chosen under.
  *  provider null = recorded from a pick with no provider context (rare — the
- *  chat picker is catalogue-constrained and always emits a pair). */
+ *  chat picker is catalogue-constrained and always emits a pair).
+ *  model null = only an effort was chosen; the chat follows its agent's model. */
 export interface SessionModelChoice { // not-wire-format: browser-local UI preference; never sent to the gateway
-  model: string
+  model: string | null
   provider: string | null
   /**
    * Effort levels FR-055: the chat's effort for this pair, kept with the
@@ -35,7 +38,24 @@ export interface SessionModelChoice { // not-wire-format: browser-local UI prefe
   effortByCommand?: boolean
 }
 
-type ChoiceMap = Record<string, SessionModelChoice>
+/** The person's choice in one chat; null when neither a model nor an effort was chosen. */
+export function chosenInChat(
+  model: string | null,
+  provider: string | null | undefined,
+  effort: string,
+  effortByCommand: boolean,
+): SessionModelChoice | null {
+  if (!model && !effort) return null
+  return {
+    model: model || null,
+    provider: (model && provider) || null,
+    // Not set stores nothing extra: a choice without effort keeps its pre-effort shape.
+    ...(effort ? { effort, ...(effortByCommand ? { effortByCommand: true } : {}) } : {}),
+  }
+}
+
+type StoredPick = SessionModelChoice & { model: string }
+type StoredEffort = Required<Pick<SessionModelChoice, 'effort'>> & Pick<SessionModelChoice, 'effortByCommand'>
 
 export interface ModelChoiceStorageFailure { // not-wire-format: browser persistence outcome only
   operation: 'read' | 'write'
@@ -61,77 +81,125 @@ export function warnModelChoiceStorageFailure(failure: ModelChoiceStorageFailure
 
 // Saved choices are cached for failed reads; unsaved choices also outrank stale
 // storage during ordinary navigation. Healthy reads still see other tabs' writes.
-const pageChoices = new Map<string, SessionModelChoice | null>()
-const unsavedChoices = new Set<string>()
+interface ChoiceStore<T> { // not-wire-format: one browser storage key with its page cache
+  key: string
+  isEntry: (value: unknown) => value is T
+  page: Map<string, T | null>
+  unsaved: Set<string>
+}
+const picks: ChoiceStore<StoredPick> = { key: STORAGE_KEY, isEntry: isChoice, page: new Map(), unsaved: new Set() }
+const efforts: ChoiceStore<StoredEffort> = { key: EFFORT_ONLY_KEY, isEntry: isEffortOnly, page: new Map(), unsaved: new Set() }
 
-type ChoiceRead = { choices: ChoiceMap; failure?: ModelChoiceStorageFailure }
+type ChoiceRead<T> = { choices: Record<string, T>; failure?: ModelChoiceStorageFailure }
 
 function storageFailure(operation: 'read' | 'write', reason: ModelChoiceStorageFailure['reason'], error: unknown): ModelChoiceStorageFailure {
   return { operation, reason, errorName: error instanceof Error ? error.name : 'UnknownError' }
 }
 
-function isChoice(value: unknown): value is SessionModelChoice {
+function isChoice(value: unknown): value is StoredPick {
   if (!value || typeof value !== 'object') return false
   const choice = value as Partial<SessionModelChoice>
   return typeof choice.model === 'string' && choice.model.trim() !== ''
     && (choice.provider === null || (typeof choice.provider === 'string' && choice.provider.trim() !== ''))
-    && (choice.effort === undefined || (typeof choice.effort === 'string' && choice.effort.length <= 32))
+    && (choice.effort === undefined || isEffort(choice))
     && (choice.effortByCommand === undefined || typeof choice.effortByCommand === 'boolean')
 }
 
-function readAll(): ChoiceRead {
+function isEffort(choice: Partial<SessionModelChoice>): boolean {
+  return typeof choice.effort === 'string' && choice.effort.length <= 32
+}
+
+function isEffortOnly(value: unknown): value is StoredEffort {
+  if (!value || typeof value !== 'object') return false
+  const choice = value as Partial<StoredEffort>
+  return isEffort(choice) && choice.effort !== ''
+    && (choice.effortByCommand === undefined || typeof choice.effortByCommand === 'boolean')
+}
+
+function readAll<T>(store: ChoiceStore<T>): ChoiceRead<T> {
   let raw: string | null
   try {
-    raw = localStorage.getItem(STORAGE_KEY)
+    raw = localStorage.getItem(store.key)
   } catch (error) {
     return { choices: {}, failure: storageFailure('read', 'unavailable', error) }
   }
   if (raw === null) return { choices: {} }
   try {
     const parsed: unknown = JSON.parse(raw)
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || !Object.values(parsed).every(isChoice)) {
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || !Object.values(parsed).every(store.isEntry)) {
       throw new TypeError('Invalid saved model choices')
     }
-    return { choices: parsed as ChoiceMap }
+    return { choices: parsed as Record<string, T> }
   } catch (error) {
     return { choices: {}, failure: storageFailure('read', 'invalid', error) }
   }
 }
 
+function readEntry<T>(store: ChoiceStore<T>, sessionId: string): { choice: T | null; failure?: ModelChoiceStorageFailure } {
+  const loaded = readAll(store)
+  const choice = loaded.failure || store.unsaved.has(sessionId)
+    ? store.page.get(sessionId) ?? null
+    : Object.hasOwn(loaded.choices, sessionId) ? loaded.choices[sessionId] : null
+  store.page.set(sessionId, choice)
+  return { choice, failure: loaded.failure }
+}
+
 /** A missing choice and an unreadable preference are different outcomes.
- *  The current page's cache preserves choices if persistence fails. */
+ *  The current page's cache preserves choices if persistence fails.
+ *  A picked model always wins over an effort chosen without one. */
 export function readSessionModelChoice(sessionId: string | null | undefined): {
   choice: SessionModelChoice | null
   failure?: ModelChoiceStorageFailure
 } {
   if (!sessionId || sessionId === '__pending') return { choice: null }
-  const loaded = readAll()
-  const choice = loaded.failure || unsavedChoices.has(sessionId)
-    ? pageChoices.get(sessionId) ?? null
-    : Object.hasOwn(loaded.choices, sessionId) ? loaded.choices[sessionId] : null
-  pageChoices.set(sessionId, choice)
-  return { choice, failure: loaded.failure }
+  const pick = readEntry(picks, sessionId)
+  if (pick.choice) return pick
+  const effort = readEntry(efforts, sessionId)
+  return {
+    choice: effort.choice && { model: null, provider: null, ...effort.choice },
+    failure: pick.failure ?? effort.failure,
+  }
 }
 
-/** Cache before saving so a failed write cannot discard the choice on A→B→A.
+/** Saves a chat's choice under the key it belongs to. A picked model or a
+ *  cleared choice also ends the chat's effort-only entry.
  *  A new chat's choice is saved by its correlated first-message receipt. */
 export function writeSessionModelChoice(
   sessionId: string | null | undefined,
   choice: SessionModelChoice | null,
 ): ModelChoiceStorageFailure | null {
   if (!sessionId || sessionId === '__pending') return null
-  pageChoices.set(sessionId, choice)
-  unsavedChoices.add(sessionId)
-  const loaded = readAll()
+  if (choice && !choice.model && choice.effort) {
+    const { effort, effortByCommand } = choice
+    return writeEntry(efforts, sessionId, { effort, ...(effortByCommand ? { effortByCommand } : {}) })
+  }
+  const saved = writeEntry(picks, sessionId, choice?.model ? { ...choice, model: choice.model } : null)
+  const ended = endEffortOnlyChoice(sessionId)
+  return saved ?? ended
+}
+
+/** Ends a chat's effort-only entry and never touches a picked model, which
+ *  another tab may have saved. Writes only when there is something to end or repair. */
+export function endEffortOnlyChoice(sessionId: string | null | undefined): ModelChoiceStorageFailure | null {
+  if (!sessionId || sessionId === '__pending') return null
+  const { choice, failure } = readEntry(efforts, sessionId)
+  return choice || failure ? writeEntry(efforts, sessionId, null) : null
+}
+
+/** Cache before saving so a failed write cannot discard the choice on A→B→A. */
+function writeEntry<T>(store: ChoiceStore<T>, sessionId: string, choice: T | null): ModelChoiceStorageFailure | null {
+  store.page.set(sessionId, choice)
+  store.unsaved.add(sessionId)
+  const loaded = readAll(store)
   const all = { ...loaded.choices }
-  for (const [id, cached] of pageChoices) {
-    if (!loaded.failure && !unsavedChoices.has(id)) continue
+  for (const [id, cached] of store.page) {
+    if (!loaded.failure && !store.unsaved.has(id)) continue
     if (cached) all[id] = cached
     else delete all[id]
   }
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(all))
-    unsavedChoices.clear()
+    localStorage.setItem(store.key, JSON.stringify(all))
+    store.unsaved.clear()
     return loaded.failure ?? null
   } catch (error) {
     return storageFailure('write', 'unavailable', error)

@@ -1101,6 +1101,8 @@ export function ProvidersSection() {
       setRemoveTarget(null)
       setSheetOpen(false)
       queryClient.invalidateQueries({ queryKey: ['providers'] })
+      // An agent on the default model or on the removed provider reads differently now.
+      queryClient.invalidateQueries({ queryKey: ['agents'] })
       if (result.default_changed) {
         queryClient.invalidateQueries({ queryKey: ['default-model'] })
         queryClient.invalidateQueries({ queryKey: ['config'] })
@@ -1198,6 +1200,8 @@ export function ProvidersSection() {
       queryClient.invalidateQueries({ queryKey: ['default-model'] })
       // Effort levels: chats and agents riding the default read its effort from the config.
       queryClient.invalidateQueries({ queryKey: ['config'] })
+      // An agent without its own model is listed with the default one: the chat's model box shows it.
+      queryClient.invalidateQueries({ queryKey: ['agents'] })
       // backs_default moves with it, so the rows are stale too.
       queryClient.invalidateQueries({ queryKey: ['providers'] })
     },

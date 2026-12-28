@@ -1205,38 +1205,35 @@ export interface ChatStore extends HistorySlice {
    * `metadata.model_name` in the WS frame). Never cleared after a send —
    * a pick stays sticky for the conversation's page life; on navigating
    * away and back (or a reload), the picker restores the session's latest
-   * explicit choice (#1436, src/store/chat/model-choice.ts) or, when the
-   * session has none, re-derives the seed from transcript history or the
-   * agent's `model` config (per spec §18 Q3).
+   * explicit choice (#1436, src/store/chat/model-choice.ts). null = nothing
+   * picked: the picker shows the agent's present model and the message names
+   * no model (spec phase-1-chat-model-and-errors, FR-009 and Q3).
    */
   nextModel: string | null
   /**
    * H6 (provider hotfix 2026-10-13): the provider id `nextModel` was picked
    * under — the ModelSelector's (provider, model) selection identity, so the
    * picker shows the check on ONLY the picked provider's row when two
-   * providers serve the same model slug. null = the value was seeded from
-   * transcript/agent-default, not picked; the picker then derives the
-   * display provider via `resolveUniqueModelProvider` — a row only when
-   * exactly ONE usable provider serves the slug, no row when several do
-   * (H6 R2: the old first-provider lookup presented list order as if it
-   * were a recorded choice). Today this is consumed
-   * by the DISPLAY only — `MessageFrame.metadata` has no provider sibling
-   * for `model_name` on the wire; if the contract gains one
-   * (`metadata.provider`), this is the value to send with it.
+   * providers serve the same model slug. null = no model is picked, or the
+   * name was typed without a provider; the picker then derives the display
+   * provider via `resolveUniqueModelProvider` — a row only when exactly ONE
+   * usable provider serves the slug, no row when several do. Sent as
+   * `metadata.provider` together with the model name.
    */
   nextModelProvider: string | null
-  /** The current user pick, not a restored/derived seed. Snapshotted into an ordinary first send. */
+  /** The current user pick (a model, or an effort alone), not a restored one. Snapshotted into an ordinary first send. */
   explicitNextModelChoice: SessionModelChoice | null
   /**
    * Set the next-turn pair. source='user' records an explicit selector action;
-   * restored choices and transcript/agent seeds omit it. Only the explicit
+   * restored choices omit it. Only the explicit
    * choice is eligible to travel with a new chat's pending first message.
    */
   setNextModel: (model: string | null, provider?: string | null, source?: 'user') => void
   /**
    * Effort levels FR-055: the chat's effort for the next message, kept with
    * the per-chat model choice (same lifetime, SessionModelChoice.effort).
-   * '' = Not set (the agent's setting applies). Sent as
+   * '' = Not set (the agent's setting applies). Kept and sent without a
+   * picked model too; the agent's present model then uses it. Sent as
    * `metadata.reasoning_effort` when set.
    */
   nextEffort: string

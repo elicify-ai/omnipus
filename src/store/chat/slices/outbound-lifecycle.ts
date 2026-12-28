@@ -71,8 +71,9 @@ function refuseAgentlessNewChat(agentId: string | null | undefined, where: strin
  * two payload build sites of sendMessage stay in sync. The frame omits
  * `metadata` entirely when no field is present (an empty object would be
  * sent otherwise, which the server treats the same but is noise on the
- * wire). Effort levels FR-045/FR-055: the picked pair's provider and the
- * chat's effort travel with the model name. */
+ * wire). Effort levels FR-045/FR-055: the picked pair's provider travels
+ * with the model name; the chat's effort also goes out without one, for the
+ * agent's own model. */
 function buildMetadataFrame(
   modelName: string,
   opts: { provider?: string; reasoning_effort?: string } | undefined,
@@ -81,7 +82,7 @@ function buildMetadataFrame(
   const metadata: NonNullable<MessageFrame['metadata']> = {}
   if (modelName.length > 0) metadata.model_name = modelName
   if (modelName.length > 0 && opts?.provider) metadata.provider = opts.provider
-  if (modelName.length > 0 && opts?.reasoning_effort) metadata.reasoning_effort = opts.reasoning_effort
+  if (opts?.reasoning_effort) metadata.reasoning_effort = opts.reasoning_effort
   if (workspaceId.length > 0) metadata.workspace_id = workspaceId
   return Object.keys(metadata).length > 0 ? { metadata } : {}
 }

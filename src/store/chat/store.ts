@@ -16,7 +16,7 @@ import { EMPTY_BUCKET, RATE_LIMIT_CLEAR_MS, rateLimitClearTimers, replayingClear
 import { applyMessageArray, emptySessionState, omitKeys } from './session'
 import { flushHeldClearProjection, retryClearTranscriptRead } from './clear-refetch'
 import type { ChatMessage, ChatStore, OutboundQueueItem, RateLimitEventData, SessionChatState } from './types'
-import type { SessionModelChoice } from './model-choice'
+import { chosenInChat, type SessionModelChoice } from './model-choice'
 import { createOutboundResponseSlice } from './slices/outbound-responses'
 import { createOutboundLifecycleSlice } from './slices/outbound-lifecycle'
 import { createFirstSendActions, firstSendBlocksQueue, getPendingFirstSend } from './first-send'
@@ -41,9 +41,7 @@ const chatRuntime = { unknownFrameCount: 0, agentIdAtLastMintSend: null as strin
  *  A choice made in another chat/workspace must not affect this message. */
 function pendingModelChoicePatch(
   state: ChatStore,
-  model: string | null,
-  provider: string | null | undefined,
-  effort?: Pick<SessionModelChoice, 'effort' | 'effortByCommand'>,
+  choice: SessionModelChoice | null,
 ): Partial<Pick<ChatStore, 'pendingFirstSend'>> {
   const pending = getPendingFirstSend(state)
   if (!pending || pending.sessionId !== null
@@ -52,7 +50,7 @@ function pendingModelChoicePatch(
   return {
     pendingFirstSend: {
       ...pending,
-      modelChoice: model ? { model, provider: provider ?? null, ...(effort?.effort ? { effort: effort.effort, ...(effort.effortByCommand ? { effortByCommand: true } : {}) } : {}) } : undefined,
+      modelChoice: choice ?? undefined,
     },
   }
 }
@@ -344,28 +342,29 @@ export const useChatStore = create<ChatStore>((set, get) => {
     pendingAutoApproveChoice: null,
     setPendingAutoApproveChoice: (choice) => set({ pendingAutoApproveChoice: choice }),
     // Explicit picks update the same pending chat's latest preference;
-    // restored/derived seeds never change that message-owned preference.
+    // restored choices never change that message-owned preference.
     nextModel: null,
     nextModelProvider: null,
     explicitNextModelChoice: null,
-    setNextModel: (model, provider, source) => set((state) => ({
-      nextModel: model, nextModelProvider: provider ?? null,
-      explicitNextModelChoice: source === 'user' && model
-        ? { model, provider: provider ?? null, ...(state.nextEffort ? { effort: state.nextEffort, ...(state.nextEffortByCommand ? { effortByCommand: true } : {}) } : {}) }
-        : null,
-      ...(source === 'user' ? pendingModelChoicePatch(state, model, provider, { effort: state.nextEffort, effortByCommand: state.nextEffortByCommand }) : {}),
-    })),
+    setNextModel: (model, provider, source) => set((state) => {
+      // Clearing the model clears the whole choice, its effort included.
+      const choice = source === 'user' && model ? chosenInChat(model, provider, state.nextEffort, state.nextEffortByCommand) : null
+      return {
+        nextModel: model, nextModelProvider: provider ?? null,
+        explicitNextModelChoice: choice,
+        ...(source === 'user' ? pendingModelChoicePatch(state, choice) : {}),
+      }
+    }),
     nextEffort: '',
     nextEffortByCommand: false,
     setNextEffort: (effort, byCommand, source) => set((state) => {
-      // Not set stores nothing extra: a choice without effort keeps its pre-effort shape.
-      const effortFields = effort ? { effort, ...(byCommand ? { effortByCommand: true } : {}) } : {}
-      if (source !== 'user' || !state.nextModel) return { nextEffort: effort, nextEffortByCommand: byCommand }
+      if (source !== 'user') return { nextEffort: effort, nextEffortByCommand: byCommand }
+      const choice = chosenInChat(state.nextModel, state.nextModelProvider, effort, byCommand)
       return {
         nextEffort: effort,
         nextEffortByCommand: byCommand,
-        explicitNextModelChoice: { model: state.nextModel, provider: state.nextModelProvider, ...effortFields },
-        ...pendingModelChoicePatch(state, state.nextModel, state.nextModelProvider, effortFields),
+        explicitNextModelChoice: choice,
+        ...pendingModelChoicePatch(state, choice),
       }
     }),
 
