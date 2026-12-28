@@ -1190,9 +1190,9 @@ export function createOutboundLifecycleSlice({ set, get, getActiveSid, withBucke
       })
       // The stream was just force-terminated (WS close/terminal error) — if a
       // drained message is waiting, try it now. If the connection is in fact
-      // down, sendMessage's own disconnected-WS branch will put it back on
-      // outboundQueue (visible in the UI) rather than leaving it stranded and
-      // invisible in pendingDrainQueue.
+      // down, maybeDrainNext leaves it in pendingDrainQueue, in its place and
+      // still shown as waiting; it goes out when the connection reports that
+      // it takes messages again.
       maybeDrainNext()
     },
 

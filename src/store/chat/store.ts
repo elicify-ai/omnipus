@@ -264,11 +264,12 @@ export const useChatStore = create<ChatStore>((set, get) => {
   function maybeDrainNext(): void {
     const { pendingDrainQueue, isStreaming } = get()
     if (pendingDrainQueue.length === 0 || isStreaming || firstSendBlocksQueue(get())) return
-    // #1428 (spec 4.10): no drain while the connection is unconfirmed or
-    // unsupported; items stay queued. bound-send.ts drains again when the
-    // connection reports `supported`. Checked BEFORE the pop, so nothing is lost.
-    const capability = currentSendCapability()
-    if (capability === 'unconfirmed' || capability === 'unsupported') return
+    // #1428 (spec 4.10): no drain while the connection cannot send, which
+    // includes no connection at all. Taken out then, the message would only
+    // come back into the held queue behind newer ones. It keeps its place
+    // here; bound-send.ts drains again when the connection reports
+    // `supported`. Checked BEFORE the pop, so nothing is lost.
+    if (currentSendCapability() !== 'supported') return
     // Gate BEFORE the pop: sendMessage may refuse an unresolved destination.
     if (blockSendForWorkspaceEntry('drain')) return
     // @-recipient hold (founder 2026-10-11 Q1 B) — also BEFORE the pop: a
