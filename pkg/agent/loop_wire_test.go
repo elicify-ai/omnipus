@@ -44,6 +44,11 @@ func a24HotReloadRow(t *testing.T) (*AgentLoop, *config.Config, string, *browser
 	cfg.Tools.Browser.CDPURL = "ws://127.0.0.1:1/unreachable-by-design"
 
 	al := mustNewAgentLoop(t, cfg, bus.NewMessageBus(), &mockProvider{})
+	t.Cleanup(func() {
+		if err := releaseSharedSessionStore(al.GetSessionStore()); err != nil {
+			t.Errorf("close shared session store: %v", err)
+		}
+	})
 	defaultAgent := al.GetRegistry().primaryChatAgentForTest()
 	require.NotNil(t, defaultAgent, "test fixture must seed at least one agent")
 
