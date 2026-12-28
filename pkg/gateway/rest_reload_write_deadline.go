@@ -1,7 +1,6 @@
 package gateway
 
 import (
-	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -38,7 +37,7 @@ func extendWriteDeadline(w http.ResponseWriter, r *http.Request, wait time.Durat
 	if err := http.NewResponseController(w).SetWriteDeadline(time.Now().Add(wait)); err != nil {
 		// The earlier deadline stays in force, so an answer that comes after
 		// it would be dropped again: say so.
-		slog.Warn("rest: could not extend write deadline for reload wait",
+		logsafeWarn("rest: could not extend write deadline for reload wait",
 			"path", redactRequestPath(r.URL.Path), "error", err)
 	}
 }

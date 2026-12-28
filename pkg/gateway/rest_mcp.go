@@ -877,7 +877,7 @@ func (a *restAPI) testMCPServer(w http.ResponseWriter, r *http.Request, id strin
 	extendWriteDeadline(w, r, limit+mcpTestAnswerSlack)
 	toolNames, err := a.tryMCPServer(id, resolvedSrv, limit)
 	if errors.Is(err, mcp.ErrInstallNotCleared) {
-		slog.Warn("rest: mcp server test failed", "id", id, "error", err)
+		logsafeWarn("rest: mcp server test failed", "id", id, "error", err)
 		jsonOK(w, gen.McpServerTestResponse{
 			Success: false,
 			Message: "The server did not start, and Omnipus could not clear its unfinished installation. The log has the details.",
@@ -898,7 +898,7 @@ func (a *restAPI) testMCPServer(w http.ResponseWriter, r *http.Request, id strin
 
 	note, err := a.connectTestedMCPServer(r.Context(), id)
 	if err != nil {
-		slog.Warn("rest: mcp server answered its test but is not connected", "id", id, "error", err)
+		logsafeWarn("rest: mcp server answered its test but is not connected", "id", id, "error", err)
 		text := "The server answered the test, but Omnipus could not connect it afterwards."
 		if errors.Is(err, mcp.ErrServerRemoved) {
 			text = "The server answered the test, but it was removed in the meantime."
@@ -990,7 +990,7 @@ func (a *restAPI) connectTestedMCPServer(ctx context.Context, id string) (string
 		return "", errors.Join(reconcileErr, fmt.Errorf("status %s: %s", status, reason))
 	}
 	if reconcileErr != nil {
-		slog.Warn("rest: test mcp server: connecting pass failed", "id", id, "error", reconcileErr)
+		logsafeWarn("rest: test mcp server: connecting pass failed", "id", id, "error", reconcileErr)
 	}
 	return "", nil
 }

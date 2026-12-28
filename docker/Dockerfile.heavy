@@ -112,7 +112,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # Layout is FLAT (<root>/chrome), which is binaryLayoutsForRoot's layout #3 and
 # accepted by findPackageChrome. Do NOT add a chrome-linux64/ subdir to satisfy
 # a doctor regression — that masks drift instead of fixing it.
-ARG TARGETARCH=amd64
+ARG TARGETARCH
 RUN set -eux; \
     case "$TARGETARCH" in \
       amd64) CFT_PLATFORM=linux64 ;; \
@@ -174,6 +174,10 @@ RUN set -eux; \
     groupadd -g 1000 omnipus; \
     useradd -u 1000 -g omnipus -m -d /home/omnipus -s /usr/sbin/nologin omnipus; \
     id omnipus
+
+# The data folder must exist and belong to omnipus before VOLUME: Docker copies
+# its owner into a new named or unnamed volume, and would create it as root.
+RUN install -d -o omnipus -g omnipus -m 0700 /home/omnipus/.omnipus
 
 USER omnipus
 
