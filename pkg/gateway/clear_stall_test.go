@@ -4,7 +4,7 @@
 
 package gateway
 
-// Behaviour under test (order: /workspace/scratch/prompt-clear-stall-tests-20261228.txt):
+// Behaviour under test:
 // after the agent narrates and opens a login card, cancelling the card and
 // sending /clear must still deliver the /clear reply and the frame that ends
 // "working" to the real browser connection. A slow outbound queue must not
