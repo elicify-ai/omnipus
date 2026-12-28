@@ -23,12 +23,10 @@
 //     filled password field's value IS in the output. §2.3 of the spec records
 //     the accepted risk; do not add a suppression here without reopening it.
 //
-//  3. The cap is a NODE-BOUNDARY cut, not capGetText's prefix cut (FR-017).
-//     capGetText is `text[:n] + suffix`, which splits mid-node and can split a
-//     UTF-8 rune mid-sequence. This builds the outline node by node and stops
-//     BEFORE the first node that would carry the running byte total past the
-//     cap, so the output is always valid UTF-8, always whole nodes, and always
-//     retains the top of the tree — which is the part worth keeping.
+//  3. A long outline comes in PARTS, not cut off at the end: the parts read in
+//     a row give the whole outline, so a cut may fall inside a line. It counts
+//     characters and never splits one. "from" goes on, "find" jumps to words
+//     (page_outline.go, text_parts.go).
 
 package browser
 
@@ -40,22 +38,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/chromedp/cdproto/accessibility"
-	"github.com/chromedp/chromedp"
-
 	"github.com/elicify-ai/omnipus/pkg/audit"
-	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/tools"
 )
-
-// snapshotByteCap is the output ceiling, in BYTES.
-//
-// It MIRRORS the constant rather than restating a number: the alignment with
-// the ADR-066 D4 builtin-success cap is the property, and a literal 64000 here
-// would go stale silently the day that constant moves. Bytes, not characters —
-// revision 1's "exactly 64,000 characters" is false for any accessible name
-// carrying a non-ASCII glyph, which is most of the non-English web.
-const snapshotByteCap = config.DefaultBuiltinSuccessCap
 
 // snapshotIndent is one level of outline indentation.
 const snapshotIndent = "  "
@@ -99,23 +84,21 @@ func (t *SnapshotTool) Name() string                 { return "browser_snapshot"
 func (t *SnapshotTool) Scope() tools.ToolScope       { return tools.ScopeCore }
 func (t *SnapshotTool) Category() tools.ToolCategory { return tools.CategoryBrowser }
 
-func (t *SnapshotTool) Description() string {
-	return "Read the page's structure as an outline of what is actually on it: every element's ARIA " +
-		"role, its accessible name, and the value it currently holds. Use this INSTEAD of a screenshot " +
-		"when you need to act on the page rather than look at it — it is text, so you can quote it, and " +
-		"every line names an element you can pass straight back as `role` + `name` (plus `index` when " +
-		"the line shows one) to browser_click, browser_type, browser_select_option, browser_hover or " +
-		"browser_press_key. It takes no arguments and never changes the page. Large pages are cut at " +
-		"64,000 bytes on a whole-element boundary, keeping the top of the page and saying how many " +
-		"elements were left out. INTERIM: this reads the workspace browser, which is shared with the " +
-		"operator and carries their live logins — values you read here may be theirs." + deferredIsNotAnError
-}
-
-// Parameters is deliberately EMPTY. In particular there is no include_values:
-// FR-018 makes values unconditional, and a parameter that exists but must
-// always be true is a control an operator would reasonably believe in.
+// Parameters has no include_values: FR-018 makes values unconditional, and a
+// parameter that exists but must always be true is a control an operator would
+// reasonably believe in.
 func (t *SnapshotTool) Parameters() map[string]any {
-	return map[string]any{"type": "object", "properties": map[string]any{}}
+	return map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"frame": map[string]any{
+				"type":        "string",
+				"description": "Part of an embedded page's title, name or url; \"top\" = main page.",
+			},
+			"find": map[string]any{"type": "string"},
+			"from": map[string]any{"type": "integer"},
+		},
+	}
 }
 
 // snapshotRender is the outcome of one render: the text plus the metadata the
@@ -139,104 +122,9 @@ type snapshotRender struct {
 	// plaintext it replaces, so a pre-replacer figure would not describe the
 	// result.
 	OutputBytes int
-}
-
-// renderSnapshot walks the AX tree and produces the outline.
-//
-// ORDERING IS THE WHOLE OF FR-016. The `index` handle rendered on a line is
-// the 0-based occurrence of that (role, name) pair in DOCUMENT ORDER — NOT a
-// global line number. That is the only reading under which a handle read from
-// a snapshot resolves in the very next call, because the action tools' `index`
-// disambiguates among the elements matching a given role+name
-// (selectAXCandidate, target.go), not among all elements on the page. A global
-// index would render a handle that looks usable and resolves to the wrong
-// element or to nothing.
-func renderSnapshot(nodes []*accessibility.Node) snapshotRender {
-	byID := make(map[accessibility.NodeID]*accessibility.Node, len(nodes))
-	hasParent := make(map[accessibility.NodeID]bool, len(nodes))
-	for _, n := range nodes {
-		if n == nil {
-			continue
-		}
-		byID[n.NodeID] = n
-	}
-	for _, n := range nodes {
-		if n == nil {
-			continue
-		}
-		for _, c := range n.ChildIDs {
-			if _, ok := byID[c]; ok {
-				hasParent[c] = true
-			}
-		}
-	}
-
-	var out strings.Builder
-	res := snapshotRender{}
-	occurrence := make(map[string]int)
-	// surviving counts every non-ignored node the walk reaches, so the
-	// omitted-node figure in the truncation marker is the number actually left
-	// out rather than "all remaining nodes including ignored ones".
-	surviving := 0
-	capped := false
-
-	var walk func(n *accessibility.Node, depth int)
-	walk = func(n *accessibility.Node, depth int) {
-		if n == nil {
-			return
-		}
-		childDepth := depth
-		if !n.Ignored {
-			surviving++
-			role := axValueString(n.Role)
-			name := axValueString(n.Name)
-			value := axValueString(n.Value)
-			line := renderSnapshotLine(depth, role, name, value, occurrence)
-			// FR-027: the replacer runs BEFORE the cap, per line, so the cap
-			// measures what is actually returned and a substitution can never
-			// push the output over it after the fact.
-			line = applySensitiveReplacer(line)
-			if !capped && out.Len()+len(line) > snapshotByteCap {
-				capped = true
-			}
-			if !capped {
-				out.WriteString(line)
-				res.NodeCount++
-				if value != "" {
-					res.ValueNodes++
-				}
-			}
-			childDepth = depth + 1
-		}
-		// An IGNORED node's children are walked at the SAME depth the ignored
-		// node occupied, not one deeper. Chrome marks wrapper elements ignored
-		// constantly; indenting under an invisible parent produces an outline
-		// whose nesting describes nothing on the page.
-		for _, cid := range n.ChildIDs {
-			walk(byID[cid], childDepth)
-		}
-	}
-
-	for _, n := range nodes {
-		if n == nil || hasParent[n.NodeID] {
-			continue
-		}
-		walk(n, 0)
-	}
-
-	res.Truncated = capped
-	res.OmittedCount = surviving - res.NodeCount
-	res.Text = out.String()
-	if capped {
-		// The marker names BOTH facts the spec fixes: the byte cap and the
-		// omitted-node count. It is appended after the cap check on purpose —
-		// a marker that had to fit inside the budget could itself be truncated,
-		// which is the one line that must never be.
-		res.Text += fmt.Sprintf("\n[truncated at %d bytes; %d further nodes omitted]",
-			snapshotByteCap, res.OmittedCount)
-	}
-	res.OutputBytes = len(res.Text)
-	return res
+	// chars is how many characters of the outline Text holds. The rest of Text
+	// says where they are.
+	chars int
 }
 
 // renderSnapshotLine formats one node and advances its (role, name) occurrence
@@ -272,7 +160,15 @@ func renderSnapshotLine(depth int, role, name, value string, occurrence map[stri
 }
 
 func (t *SnapshotTool) Execute(ctx context.Context, args map[string]any) *tools.ToolResult {
-	_ = args // takes no arguments — see Parameters.
+	if refused := onlyOneOf(t.Name(), args, "find", "from"); refused != nil {
+		return refused
+	}
+	from, _, err := wholeNumber(t.Name(), args, "from")
+	if err != nil {
+		return tools.ErrorResult(err.Error())
+	}
+	words, search := args["find"].(string)
+	frame, _ := args["frame"].(string)
 
 	mgr, key, _, owner, sid, failure := resolveTurn(ctx, t.res, &t.browserAudit, t.Name())
 	if failure != nil {
@@ -295,33 +191,48 @@ func (t *SnapshotTool) Execute(ctx context.Context, args map[string]any) *tools.
 		return result
 	}
 
-	sessionCtx, err := mgr.Session(sid)
+	sessionCtx, err := mgr.SessionContext(ctx, sid)
 	if err != nil {
 		return tools.ErrorResult(fmt.Sprintf("%s: %s", t.Name(), err))
 	}
-	tabCtx, cancelTimeout := context.WithTimeout(sessionCtx, mgr.PageTimeout())
+	c, cancelTimeout := startTabCall(mgr, ctx, sessionCtx, mgr.PageTimeout())
 	defer cancelTimeout()
 
-	var nodes []*accessibility.Node
-	err = chromedp.Run(tabCtx, chromedp.ActionFunc(func(c context.Context) error {
-		var ferr error
-		nodes, ferr = accessibility.GetFullAXTree().Do(c)
-		return ferr
-	}))
+	pages := newPageFrames(c)
+	defer pages.close()
+	var lines []outlineLine
+	if err = pages.lookWhenLoaded(); err == nil {
+		lines, err = outlineOf(pages, t.Name(), frame)
+	}
+	// A person may have taken the browser meanwhile, and what they type is not
+	// for the agent.
+	if result := controlledResult(ctx, mgr, key, owner, t.Name(), &t.browserAudit); result != nil {
+		return result
+	}
 	if err != nil {
-		return tools.ErrorResult(fmt.Sprintf("%s: could not read the page's accessibility tree: %s",
-			t.Name(), err))
+		return tools.ErrorResult(c.pageError(sid, t.Name(), err))
 	}
 
-	render := renderSnapshot(nodes)
+	var render snapshotRender
+	result, err := fitText(ctx, func(limit int) (*tools.ToolResult, int, error) {
+		var renderErr error
+		if search {
+			render, renderErr = outlineSearch(t.Name(), lines, words, limit)
+		} else {
+			render, renderErr = outlinePart(t.Name(), lines, from, limit)
+		}
+		return markCut(tools.SilentResult(render.Text), render.Truncated), render.chars, renderErr
+	})
+	if err != nil && len(lines) > 0 {
+		return tools.ErrorResult(err.Error())
+	}
 	t.recordSnapshot(ctx, key, owner, hostOfActiveTab(mgr, sid), render)
-
-	if render.NodeCount == 0 {
+	if len(lines) == 0 {
 		return tools.ErrorResult(fmt.Sprintf(
 			"%s: the page exposes no accessible elements. It is probably blank or still loading — "+
 				"navigate first, or wait for content and retry.", t.Name()))
 	}
-	return tools.SilentResult(render.Text)
+	return result
 }
 
 // recordSnapshot writes FR-028's metadata-only audit event.

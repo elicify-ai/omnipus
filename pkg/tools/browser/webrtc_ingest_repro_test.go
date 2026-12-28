@@ -73,7 +73,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/chromedp/chromedp"
 	"github.com/gorilla/websocket"
 	"github.com/stretchr/testify/require"
 
@@ -601,7 +600,7 @@ func readEncoderPageState(cs *CaptureSession, out *reproOutcome) {
 			Evt string `json:"evt"`
 		} `json:"history"`
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__omnipusState`, &state)); err != nil {
+	if err := runTab(ctx, evaluateScript(`window.__omnipusState`, &state)); err != nil {
 		out.pageLastError = "(could not read window.__omnipusState: " + err.Error() + ")"
 		return
 	}

@@ -277,6 +277,13 @@ var validEventNames = map[EventName]struct{}{
 	// ADR-075 D2 — the two per-call browser events with their own shapes.
 	EventBrowserUploadFile:          {},
 	EventBrowserSnapshot:            {},
+	EventBrowserDownload:            {},
+	EventBrowserRecording:           {},
+	EventBrowserLoginSaved:          {},
+	EventBrowserLoginLoaded:         {},
+	EventBrowserLoginCleared:        {},
+	EventBrowserLoginDeleted:        {},
+	EventBrowserPasswordFilled:      {},
 	EventBrowserLiveControlTaken:    {},
 	EventBrowserLiveControlReleased: {},
 	// ADR-085 browser control handover vocabulary (events.go's
@@ -406,6 +413,9 @@ var validEventNames = map[EventName]struct{}{
 	EventRoomChanged: {},
 	// 6b U2b: a held scheduled task fire that could not start. See events.go.
 	EventTaskTriggerFireNotStarted: {},
+	// Website logins approved for a task. See task_login_events.go.
+	EventTaskLoginApproved: {},
+	EventTaskLoginRemoved:  {},
 	// Settings -> Third-party agents: a changed program path or standard
 	// parameters for one external command-line tool. See events.go. The
 	// gateway passes these names through a helper parameter, so the

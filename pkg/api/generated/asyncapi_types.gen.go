@@ -1501,7 +1501,7 @@ type RoomSnapshotFrame struct {
 	Type string `json:"type"`
 }
 
-// SecretRecipientDisplay — Server-composed, value-free description of where a secret will be used (spec omnipus-system-agent K2; FR-065). Built by the server from the recorded recipient descriptor; a client never supplies it. `lines` are the display lines for the kind: endpoint (provider_key); transport + command or URL (mcp_env); channel instance + field (channel_credential); hosts + username + mailbox id (mailbox_password); workspace + agent + variable (agent_private); for unbound (a stored value with no recipient recorded) exactly the single fixed line "Stored in Settings; no recipient recorded". Mirrored inline in contracts/asyncapi.yaml (components.schemas.SecretRecipientDisplay) — keep both copies in sync by hand.
+// SecretRecipientDisplay — Server-composed, value-free description of where a secret will be used (spec omnipus-system-agent K2; FR-065). Built by the server from the recorded recipient descriptor; a client never supplies it. `lines` are the display lines for the kind: endpoint (provider_key); transport + command or URL (mcp_env); channel instance + field (channel_credential); hosts + username + mailbox id (mailbox_password); workspace + agent + variable (agent_private); for unbound (a stored value with no recipient recorded) exactly the single fixed line "Stored in Settings; no recipient recorded". website_login lines are exactly three, in this order: "Site: <scheme, host and port>", "Agent: <agent name>, workspace <workspace name>", "Name: <label>" (spec browser-agent-parity FR-024). website_step is the second step of a sign-in: exactly two lines, the "Site:" line and the "Agent:" line of a website_login (FR-052). Mirrored inline in contracts/asyncapi.yaml (components.schemas.SecretRecipientDisplay) — keep both copies in sync by hand.
 type SecretRecipientDisplay struct {
 	// Recipient kind.
 	Kind string `json:"kind"`
@@ -1517,6 +1517,8 @@ type SecretRequestField struct {
 	Key string `json:"key"`
 	// Field label shown on the card.
 	Label string `json:"label"`
+	// True for a field that is not a secret, such as a user name: the card shows what is typed, and the field accepts 1 to 200 characters (Unicode code points) instead of 4 to 16,384 bytes. Absent or false: an ordinary secret field (spec browser-agent-parity FR-024). On a card of kind `website_step` (the code of a sign-in, FR-052) it accepts 4 to 200 characters.
+	Plain *bool `json:"plain,omitempty"`
 }
 
 // SecretRequestFrame — Server → client (spec omnipus-system-agent K1; FR-061, FR-078, FR-240). A secure secret card: an agent asks the person to type one or more secret values. The frame is value-free; values travel only in the authenticated REST submit (POST /api/v1/secret-requests/{id}/submit). Every field is server-derived from the request record — the request id is never authority by itself (§6.7). The card renders in the chat whose session id is `root_session_id` (or `session_id` when omitted), the same root-origin rule as approvals (L1-AMENDMENTS-20261013 §1.3, R7). THIS FILE EXISTS for the Constraint #8 5-step process and the pkg/gateway/inboundschemas/ sync — the GENERATING copy is the inline schema in contracts/asyncapi.yaml. Keep both copies in sync by hand. Landing 1, WU-4 produces it.
@@ -1525,7 +1527,7 @@ type SecretRequestFrame struct {
 	ActingAgentId string `json:"acting_agent_id"`
 	// Display name of the agent that asked.
 	ActingAgentName string `json:"acting_agent_name"`
-	// The fields to fill, in order. Never null, never empty.
+	// The fields to fill, in order. Never null. Empty only for kind website_step, when the person only confirms (spec browser-agent-parity FR-052).
 	Fields []SecretRequestField `json:"fields"`
 	// Server-derived turn origin label (§6.18), e.g. "for group <name>" when the work came from a room. Omitted for a plain web turn.
 	OriginLabel *string `json:"origin_label,omitempty"`
@@ -1556,7 +1558,7 @@ type SecretRequestResolvedFrame struct {
 	RootSessionId *string `json:"root_session_id,omitempty"`
 	// The acting session the request belonged to.
 	SessionId *string `json:"session_id,omitempty"`
-	// The terminal state the request reached.
+	// The terminal state the request reached. For kind website_step (spec browser-agent-parity FR-052) `submitted` means that the code is in the page, or the approval is done; `refused` that it did not get there; only this kind can become `expired`, when nobody answered in time.
 	State string `json:"state"`
 	Type  string `json:"type"`
 }

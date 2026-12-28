@@ -1025,6 +1025,7 @@ type registerSharedToolsWire3RegisterBrowserTools struct {
 	pool         *browser.BrowserPool
 	cfgSnapshot  browser.BrowserConfig
 	ssrfSnapshot *security.SSRFChecker
+	portSnapshot int
 	factory      func(key browser.BrowsingKey) (*browser.BrowserManager, error)
 	key          browser.BrowsingKey
 	keyErr       error
@@ -1032,7 +1033,7 @@ type registerSharedToolsWire3RegisterBrowserTools struct {
 
 // registerBrowserTools registers browser tools and manages browser lifecycle.
 func (rw *registerSharedToolsWire3) registerBrowserTools(agentID string, agent *AgentInstance) {
-	bw := &registerSharedToolsWire3RegisterBrowserTools{rw: rw, agentID: agentID}
+	bw := &registerSharedToolsWire3RegisterBrowserTools{rw: rw, agentID: agentID, portSnapshot: rw.cfg.Gateway.Port}
 
 	{
 		browserCfg, cfgErr := browser.DefaultConfig()
@@ -1094,6 +1095,7 @@ func (rw *registerSharedToolsWire3) registerBrowserTools(agentID string, agent *
 				bw.rw.cfg.Tools.Browser.EffectiveControlIdleReleaseSec(),
 			) * time.Second
 			browserCfg.TakeControlEnabled = bw.rw.cfg.Tools.Browser.TakeControlEnabled
+			browserCfg.LiveViewEnabled = bw.rw.cfg.Tools.Browser.LiveViewEnabled
 			// Start page: an operator override wins; otherwise default to
 			// the gateway's own served start page so a fresh tab lands
 			// somewhere branded and legible instead of about:blank (a blank
@@ -1375,6 +1377,7 @@ func (bw *registerSharedToolsWire3RegisterBrowserTools) createBrowserManager(key
 		return nil, err
 	}
 	m.AttachPool(bw.pool, key)
+	m.SetAddressRules(bw.rw.rs.al.ssrfChecker, bw.portSnapshot)
 	return m, nil
 }
 

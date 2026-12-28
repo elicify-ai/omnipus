@@ -395,7 +395,8 @@ func defaultToolPoliciesBrowser() map[string]string {
 		// blocked tab is useless if reaching it needs an approval the
 		// wedged turn may have nobody to ask for.
 		"browser_handle_dialog": "allow",
-		// FR-021 — ask, and it is the only browser verb that is.
+		// FR-021 — ask, like browser_login below; every other browser
+		// verb is allow.
 		// Attaching a host file to a page on the operator's signed-in
 		// session is the one browser action that moves their data
 		// outward, so it is consent-gated at the ceiling as well as per agent.
@@ -410,6 +411,11 @@ func defaultToolPoliciesBrowser() map[string]string {
 		// between the agent and its own stand-down. Main/Worker defaults and
 		// every ordinary built-in role allow browser_handover (2026-10-22).
 		"browser_handover": "allow",
+		// browser_login — ask: it signs the agent in with a stored website
+		// login. browser_steps — allow: it grants nothing by itself, since
+		// each step follows its own tool's permission.
+		"browser_login": "ask",
+		"browser_steps": "allow",
 	}
 }
 

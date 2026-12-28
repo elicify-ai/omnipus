@@ -314,6 +314,17 @@ properties:
       otherwise the global `planning.task_max_attempts` config value
       (default 3). Not writable. Always present in responses.
     example: 3
+  approved_logins:
+    type: array
+    maxItems: 20
+    items:
+      $ref: ./TaskApprovedLogin.yaml
+    description: >
+      Website logins a person approved for this task's unattended runs (spec
+      browser-agent-parity FR-051). Changed only through
+      `approved_login_references` in the create and update requests, by a
+      signed-in person. All approvals end when the task gets another agent.
+      Absent when there are none.
   trigger:
     $ref: ./TaskTrigger.yaml
   due:

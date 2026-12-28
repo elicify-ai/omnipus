@@ -53,7 +53,7 @@ export const WorkflowStart = z
 
 export const SecretRecipientDisplay = z
   .object({
-    kind: z.enum(["provider_key", "mcp_env", "channel_credential", "mailbox_password", "agent_private", "program", "unbound"]),
+    kind: z.enum(["provider_key", "mcp_env", "channel_credential", "mailbox_password", "agent_private", "program", "website_login", "website_step", "unbound"]),
     lines: z.array(z.string().min(1).max(500)).min(1).max(8),
     program_id: z.string().min(1).max(64).optional(),
   })
@@ -63,6 +63,7 @@ export const SecretRequestField = z
   .object({
     key: z.string().regex(/^[a-z][a-z0-9_]{0,31}$/),
     label: z.string().min(1).max(80),
+    plain: z.boolean().optional(),
   })
   .strict();
 
@@ -84,7 +85,7 @@ export const SecretRequestFrame = z
     .strict().optional(),
     purpose: z.string().min(1).max(500),
     recipient: SecretRecipientDisplay,
-    fields: z.array(SecretRequestField).min(1).max(8),
+    fields: z.array(SecretRequestField).min(0).max(8),
   })
   .strict();
 
@@ -92,7 +93,7 @@ export const SecretRequestResolvedFrame = z
   .object({
     type: z.literal("secret_request_resolved"),
     request_id: z.string().min(1).max(128),
-    state: z.enum(["submitted", "cancelled", "stopped", "interrupted", "refused"]),
+    state: z.enum(["submitted", "cancelled", "stopped", "interrupted", "refused", "expired"]),
     session_id: z.string().min(1).max(255).optional(),
     root_session_id: z.string().min(1).max(255).optional(),
   })
@@ -103,7 +104,7 @@ export const SessionStateSecretRequest = z
     request_id: z.string().min(1).max(128),
     session_id: z.string().min(1).max(255),
     root_session_id: z.string().min(1).max(255).optional(),
-    state: z.enum(["pending", "submitted", "cancelled", "stopped", "interrupted", "refused"]),
+    state: z.enum(["pending", "submitted", "cancelled", "stopped", "interrupted", "refused", "expired"]),
     program_generation: z.number().int().min(1).optional(),
     continuation_unconfirmed: z.boolean().optional(),
     acting_agent_id: z.string().min(1).max(128),
@@ -118,7 +119,7 @@ export const SessionStateSecretRequest = z
     .strict().optional(),
     purpose: z.string().min(1).max(500),
     recipient: SecretRecipientDisplay,
-    fields: z.array(SecretRequestField).min(1).max(8),
+    fields: z.array(SecretRequestField).min(0).max(8),
     reference_names: z.array(z.string().min(1).max(256)).max(8).optional(),
     updated_at: z.string(),
   })

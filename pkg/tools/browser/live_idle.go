@@ -473,6 +473,7 @@ func (r *LiveViewRegistry) SetHandoverPending(sessionID, reason string) (transit
 	lv.lastControlActivity = time.Now()
 	holdStartedAtUnixNano = lv.holdStartedAtUnixNano
 	notice := lv.noticeFor(StandDownByHandover, reason, holdStartedAtUnixNano)
+	lv.announceWheelLocked()
 	lv.mu.Unlock()
 
 	// FR-041/FR-048: the waiting surface IS the operator's only signal that
@@ -599,6 +600,7 @@ func (r *LiveViewRegistry) releaseStoodDown(sessionID, viewerID string) (formerH
 		return "", false, false
 	}
 	formerHolder, cleared = lv.clearStandDownLocked()
+	lv.announceWheelLocked()
 	var notify ReleaseNotifySink
 	var otherSinks []ControlSink
 	if formerHolder != "" {

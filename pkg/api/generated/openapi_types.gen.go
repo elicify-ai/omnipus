@@ -11732,6 +11732,7 @@ const (
 	SecretNameEntryKindProgram           SecretNameEntryKind = "program"
 	SecretNameEntryKindProviderKey       SecretNameEntryKind = "provider_key"
 	SecretNameEntryKindUnbound           SecretNameEntryKind = "unbound"
+	SecretNameEntryKindWebsiteLogin      SecretNameEntryKind = "website_login"
 )
 
 // Valid indicates whether the value is a known member of the SecretNameEntryKind enum.
@@ -11751,6 +11752,8 @@ func (e SecretNameEntryKind) Valid() bool {
 		return true
 	case SecretNameEntryKindUnbound:
 		return true
+	case SecretNameEntryKindWebsiteLogin:
+		return true
 	default:
 		return false
 	}
@@ -11765,6 +11768,8 @@ const (
 	SecretNameEntryRecipientKindProgram           SecretNameEntryRecipientKind = "program"
 	SecretNameEntryRecipientKindProviderKey       SecretNameEntryRecipientKind = "provider_key"
 	SecretNameEntryRecipientKindUnbound           SecretNameEntryRecipientKind = "unbound"
+	SecretNameEntryRecipientKindWebsiteLogin      SecretNameEntryRecipientKind = "website_login"
+	SecretNameEntryRecipientKindWebsiteStep       SecretNameEntryRecipientKind = "website_step"
 )
 
 // Valid indicates whether the value is a known member of the SecretNameEntryRecipientKind enum.
@@ -11783,6 +11788,10 @@ func (e SecretNameEntryRecipientKind) Valid() bool {
 	case SecretNameEntryRecipientKindProviderKey:
 		return true
 	case SecretNameEntryRecipientKindUnbound:
+		return true
+	case SecretNameEntryRecipientKindWebsiteLogin:
+		return true
+	case SecretNameEntryRecipientKindWebsiteStep:
 		return true
 	default:
 		return false
@@ -11813,6 +11822,7 @@ func (e SecretNameEntryState) Valid() bool {
 // Defines values for SecretRequestStateState.
 const (
 	SecretRequestStateStateCancelled   SecretRequestStateState = "cancelled"
+	SecretRequestStateStateExpired     SecretRequestStateState = "expired"
 	SecretRequestStateStateInterrupted SecretRequestStateState = "interrupted"
 	SecretRequestStateStatePending     SecretRequestStateState = "pending"
 	SecretRequestStateStateRefused     SecretRequestStateState = "refused"
@@ -11824,6 +11834,8 @@ const (
 func (e SecretRequestStateState) Valid() bool {
 	switch e {
 	case SecretRequestStateStateCancelled:
+		return true
+	case SecretRequestStateStateExpired:
 		return true
 	case SecretRequestStateStateInterrupted:
 		return true
@@ -28639,6 +28651,9 @@ type SecretNameEntry struct {
 	// Kind Recorded recipient kind. `unbound` is a stored value with no recipient recorded (stored via Settings or boot configuration); it never carries `owner` or `available_in_channel_turns`, its version is 1, and where it is used is stated only by `consumers`. Not the retired unbound-channel routing mode.
 	Kind SecretNameEntryKind `json:"kind"`
 
+	// Label website_login kind only: the login's name. Set in every state, also for a replaced (superseded) login.
+	Label *string `json:"label,omitempty"`
+
 	// Owner A {workspace_id, agent_id} pair addressing one agent within one workspace (session-core C-ADDRESS, FR-045). The server resolves the pair to that agent's computed, eligible main session; a client never builds a main session id. Both parts are required and bounded at the existing 128 characters.
 	Owner *struct {
 		// AgentId The addressed (recipient) agent. Never the author.
@@ -28648,7 +28663,7 @@ type SecretNameEntry struct {
 		WorkspaceId string `json:"workspace_id"`
 	} `json:"owner,omitempty"`
 
-	// Recipient Server-composed, value-free description of where a secret will be used (spec omnipus-system-agent K2; FR-065). Built by the server from the recorded recipient descriptor; a client never supplies it. `lines` are the display lines for the kind: endpoint (provider_key); transport + command or URL (mcp_env); channel instance + field (channel_credential); hosts + username + mailbox id (mailbox_password); workspace + agent + variable (agent_private); for unbound (a stored value with no recipient recorded) exactly the single fixed line "Stored in Settings; no recipient recorded". Mirrored inline in contracts/asyncapi.yaml (components.schemas.SecretRecipientDisplay) — keep both copies in sync by hand.
+	// Recipient Server-composed, value-free description of where a secret will be used (spec omnipus-system-agent K2; FR-065). Built by the server from the recorded recipient descriptor; a client never supplies it. `lines` are the display lines for the kind: endpoint (provider_key); transport + command or URL (mcp_env); channel instance + field (channel_credential); hosts + username + mailbox id (mailbox_password); workspace + agent + variable (agent_private); for unbound (a stored value with no recipient recorded) exactly the single fixed line "Stored in Settings; no recipient recorded". website_login lines are exactly three, in this order: "Site: <scheme, host and port>", "Agent: <agent name>, workspace <workspace name>", "Name: <label>" (spec browser-agent-parity FR-024). website_step is the second step of a sign-in: exactly two lines, the "Site:" line and the "Agent:" line of a website_login (FR-052). Mirrored inline in contracts/asyncapi.yaml (components.schemas.SecretRecipientDisplay) — keep both copies in sync by hand.
 	Recipient struct {
 		// Kind Recipient kind.
 		Kind SecretNameEntryRecipientKind `json:"kind"`
@@ -28661,9 +28676,17 @@ type SecretNameEntry struct {
 	} `json:"recipient"`
 
 	// Reference Reference name of this version.
-	Reference string               `json:"reference"`
-	State     SecretNameEntryState `json:"state"`
-	Version   int64                `json:"version"`
+	Reference string `json:"reference"`
+
+	// Site website_login kind only: scheme, host and, if not the usual one, port of the website. Set in every state, also for a replaced (superseded) login.
+	Site *string `json:"site,omitempty"`
+
+	// State For website_login, `selected` is the login that is typed now and `superseded` is one that a newer login replaced.
+	State SecretNameEntryState `json:"state"`
+
+	// Username website_login kind only: the user name of the login, shown so a person or an agent can tell two logins apart. Not a secret. The password is never returned (spec browser-agent-parity FR-024).
+	Username *string `json:"username,omitempty"`
+	Version  int64   `json:"version"`
 }
 
 // SecretNameEntryKind Recorded recipient kind. `unbound` is a stored value with no recipient recorded (stored via Settings or boot configuration); it never carries `owner` or `available_in_channel_turns`, its version is 1, and where it is used is stated only by `consumers`. Not the retired unbound-channel routing mode.
@@ -28672,7 +28695,7 @@ type SecretNameEntryKind string
 // SecretNameEntryRecipientKind Recipient kind.
 type SecretNameEntryRecipientKind string
 
-// SecretNameEntryState defines model for SecretNameEntry.State.
+// SecretNameEntryState For website_login, `selected` is the login that is typed now and `superseded` is one that a newer login replaced.
 type SecretNameEntryState string
 
 // SecretOptionsUpdateRequest Body of PATCH /api/v1/secrets/{reference}/options (spec omnipus-system-agent K49; FR-241). Private kind only; authenticated web user only; audited.
@@ -28686,7 +28709,7 @@ type SecretRequestState struct {
 	// ProgramGeneration Present when the request is `submitted` and its recipient kind is `program`: the program credential generation the submission committed (spec cli-credentials FR-051).
 	ProgramGeneration *int64 `json:"program_generation,omitempty"`
 
-	// ReferenceNames Reference names the values were stored under. Present only when state is `submitted`.
+	// ReferenceNames Reference names the values were stored under. Present only when state is `submitted`. A card of kind website_step stores nothing, so it has none.
 	ReferenceNames *[]string               `json:"reference_names,omitempty"`
 	RequestId      string                  `json:"request_id"`
 	State          SecretRequestStateState `json:"state"`
@@ -28696,12 +28719,12 @@ type SecretRequestState struct {
 // SecretRequestStateState defines model for SecretRequestState.State.
 type SecretRequestStateState string
 
-// SecretSubmitRequest Body of POST /api/v1/secret-requests/{id}/submit (spec omnipus-system-agent K5; FR-062, FR-063). Exactly one of `values` or `cancel: true`. The only place secret values ever travel. Semantic rules enforced by the handler with inbound validation on AND off (§7.2): the keys of `values` must equal the request's field keys; each value is 4–16,384 bytes of UTF-8 without NUL; the whole body is at most 65,536 bytes (413). The schema's character limits are deliberately no stricter than those byte rules. Errors never echo a value.
+// SecretSubmitRequest Body of POST /api/v1/secret-requests/{id}/submit (spec omnipus-system-agent K5; FR-062, FR-063). Exactly one of `values` or `cancel: true`. The only place secret values ever travel. Semantic rules enforced by the handler with inbound validation on AND off (§7.2): the keys of `values` must equal the request's field keys; each value is 4–16,384 bytes of UTF-8 without NUL, or 1–200 characters without NUL for a field the card marks `plain` (4–200 for kind website_step); the whole body is at most 65,536 bytes (413). The schema's character limits are deliberately no stricter than those byte rules. Errors never echo a value.
 type SecretSubmitRequest struct {
 	// Cancel The person cancelled the card; nothing is stored.
 	Cancel *SecretSubmitRequestCancel `json:"cancel,omitempty"`
 
-	// Values Field key → typed value. Keys are the card's field keys (`^[a-z][a-z0-9_]{0,31}$`); the handler refuses any other key.
+	// Values Field key → typed value. Keys are the card's field keys (`^[a-z][a-z0-9_]{0,31}$`); the handler refuses any other key. Empty only for a card of kind website_step without a field, where it means that the person has confirmed; for any other card 400.
 	Values *map[string]string `json:"values,omitempty"`
 	union  json.RawMessage
 }
@@ -30296,6 +30319,24 @@ type Task struct {
 	// AgentName Display name of the assigned agent. Read-time only (resolved from the agent registry; never authoritative storage).
 	AgentName *string `json:"agent_name,omitempty"`
 
+	// ApprovedLogins Website logins a person approved for this task's unattended runs (spec browser-agent-parity FR-051). Changed only through `approved_login_references` in the create and update requests, by a signed-in person. All approvals end when the task gets another agent. Absent when there are none.
+	ApprovedLogins *[]struct {
+		// ApprovedAt When the person approved it (RFC 3339 UTC).
+		ApprovedAt time.Time `json:"approved_at"`
+
+		// Label The login's name.
+		Label string `json:"label"`
+
+		// Reference Reference name of the approved version (SecretNameEntry.reference).
+		Reference string `json:"reference"`
+
+		// Site Scheme, host and, if not the usual one, port of the website.
+		Site string `json:"site"`
+
+		// Valid False when that login was replaced or deleted since: the approval has ended. Also false while the encrypted store can't be read; the approval holds again once it can. Nothing is typed while it is false. Worked out on read, never stored.
+		Valid bool `json:"valid"`
+	} `json:"approved_logins,omitempty"`
+
 	// Artifacts Paths to output files / artifact references produced by the task.
 	Artifacts *[]string `json:"artifacts,omitempty"`
 
@@ -30648,6 +30689,24 @@ type Task_Trigger_Config struct {
 // TaskTriggerType The trigger kind (discriminator). Tier 2 ships time-only kinds; future growth adds event kinds (`on_task`/`on_agent`/`on_message`/`webhook`/`on_condition`) additively.
 type TaskTriggerType string
 
+// TaskApprovedLogin One website login a person approved for a task, so that an unattended run of that task may type it (spec browser-agent-parity FR-051). It names exactly one stored version of the login: replacing or deleting that login ends the approval, and it never passes to the new version. Never carries a password.
+type TaskApprovedLogin struct {
+	// ApprovedAt When the person approved it (RFC 3339 UTC).
+	ApprovedAt time.Time `json:"approved_at"`
+
+	// Label The login's name.
+	Label string `json:"label"`
+
+	// Reference Reference name of the approved version (SecretNameEntry.reference).
+	Reference string `json:"reference"`
+
+	// Site Scheme, host and, if not the usual one, port of the website.
+	Site string `json:"site"`
+
+	// Valid False when that login was replaced or deleted since: the approval has ended. Also false while the encrypted store can't be read; the approval holds again once it can. Nothing is typed while it is false. Worked out on read, never stored.
+	Valid bool `json:"valid"`
+}
+
 // TaskCreateRequest Request body for POST /tasks — the ONE unified create form (Detail #8) that replaces the two legacy create bodies (`TaskCreateRequest` and `BoardTaskCreateRequest`). No back-compat aliases.
 // Landing rule (Detail #8): every created task lands in `inbox`. Nothing auto-lands in `next`; only a fully-captured task can be manually triaged to `next` via PATCH. `status` is therefore NOT a create-time field — the server always seeds `inbox`.
 // Start semantics (Detail #8): a task with no trigger (`manual`) starts when dragged to `in_progress` / Run; a task with a time trigger fires itself. The "Create & Run now" UX (create + start immediately) is a client action layered on top of this create + a subsequent start, not a distinct request field.
@@ -30657,6 +30716,9 @@ type TaskCreateRequest struct {
 
 	// AgentId Optional agent to assign the task to.
 	AgentId *string `json:"agent_id,omitempty"`
+
+	// ApprovedLoginReferences Website logins this task may use when it runs by itself, by reference name (spec browser-agent-parity FR-051). Omitted or empty: none. Only a signed-in person may send this field: with the CLI token or in development-bypass mode the request is refused with 403 `person_session_required`. Each name must be a current login of the task's agent in the task's workspace, otherwise 400. A refused request changes nothing, not even its other fields. The answer carries `approved_logins`.
+	ApprovedLoginReferences *[]string `json:"approved_login_references,omitempty"`
 
 	// BlockedBy Task IDs this task depends on (depends-on / blocked_by). Each must exist and must not create a cycle (validated at creation).
 	BlockedBy *[]string `json:"blocked_by,omitempty"`
@@ -31073,6 +31135,9 @@ type TaskTrigger_Config struct {
 type TaskUpdateRequest struct {
 	// AgentId Re-assign the task to this agent.
 	AgentId *string `json:"agent_id,omitempty"`
+
+	// ApprovedLoginReferences Replacement list of website logins this task may use when it runs by itself, by reference name (spec browser-agent-parity FR-051). Omitted: unchanged, unless the task gets another agent, which ends all earlier approvals. A list replaces the whole list; an empty one removes all. When `agent_id` changes in the same request, the names are checked against the new agent. Only a signed-in person may send this field: with the CLI token or in development-bypass mode the request is refused with 403 `person_session_required`. Each name must be a current login of the task's agent in the task's workspace, otherwise 400. A refused request changes nothing, not even its other fields. The answer carries `approved_logins`.
+	ApprovedLoginReferences *[]string `json:"approved_login_references,omitempty"`
 
 	// Artifacts Replacement list of artifact paths produced by the task.
 	Artifacts *[]string `json:"artifacts,omitempty"`

@@ -34,6 +34,9 @@ func (r *Registry) reconcilePendingLocked() error {
 			delete(r.inFlight, id)
 			rec.Card.State, rec.Card.UpdatedAt, rec.ReasonCode = "stopped", time.Now().UTC().Format(time.RFC3339Nano), "session_deleted"
 			r.notifyLocked(rec, "stopped")
+			if card := r.signIns[id]; card != nil {
+				r.releaseSignInLocked(card, rec, SignInStopped)
+			}
 			continue
 		}
 		reason := ""

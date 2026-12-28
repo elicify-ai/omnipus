@@ -65,6 +65,13 @@ silence *was* the bug.
 
 ### D1 — The server activates the tab in Chrome on every switch
 
+> **Amended 2026-12-25 (founder decision, #2306).** One case differs. While a
+> person holds the wheel, an agent may open extra tabs of its own
+> ([browser agent parity spec](../specs/browser-agent-parity-spec.md), FR-017). When such a tab
+> has come to the front, the person's tab is put back in front, so the live view
+> keeps showing what the person is working on. Every other switch follows the
+> rule below unchanged.
+
 `SwitchTab` calls `activateTabInChrome` (CDP `Page.bringToFront`) on the
 newly-active tab's context, **before** `notifyTabsChanged`.
 

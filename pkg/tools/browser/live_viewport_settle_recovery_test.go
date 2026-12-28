@@ -5,7 +5,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/chromedp/chromedp"
 	"github.com/stretchr/testify/require"
 )
 
@@ -34,7 +33,7 @@ func TestViewportRecoversSkippedInitialCompensation(t *testing.T) {
 			}
 			original := f.lv.runCDP
 			reads, contents := 0, 0
-			f.lv.runCDP = func(ctx context.Context, budget time.Duration, actions ...chromedp.Action) error {
+			f.lv.runCDP = func(ctx context.Context, budget time.Duration, actions ...tabAction) error {
 				for _, action := range actions {
 					switch a := action.(type) {
 					case layoutMetricsAction:

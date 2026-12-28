@@ -27,7 +27,7 @@ func historyReduceArchive(t *chatHistoryIndexTree, cp *historyCheckpoint, a Arch
 		return errors.New("history position binding collision")
 	}
 	r := historyRecord{Position: pos, Rank: rank, Address: a, Length: int64(len(b)), Digest: historyDigest(b), Role: rec.Role, Turn: rec.TurnID}
-	r.Eligible = !isHiddenFromChat(rec) && rec.Type != EntryTypeToolCallEffect && !isSavedChatInput(rec.TranscriptEntry)
+	r.Eligible = !isHiddenFromChat(rec) && rec.Type != EntryTypeToolCallEffect && !isInternalInput(rec.TranscriptEntry)
 	r.Clear = IsClearMarker(rec.TranscriptEntry)
 	for _, call := range rec.ToolCalls {
 		if call.ID != "" {

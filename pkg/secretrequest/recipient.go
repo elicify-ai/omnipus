@@ -40,6 +40,14 @@ type Input struct {
 	// Program selects the program kind: the id of an entry in Settings →
 	// Programs whose token the card stores (connected-programs FR-051).
 	Program string `json:"program,omitempty"`
+	// Website selects the website login kind: user name and password for one
+	// website. LoginLabel names the login when the agent keeps several there.
+	Website    string `json:"website,omitempty"`
+	LoginLabel string `json:"login_label,omitempty"`
+	// SignInSite selects the card for the second step of a sign-in on that
+	// website, with a field for a code or without. OpenSignInCard sets them.
+	SignInSite  string `json:"sign_in_site,omitempty"`
+	SignInField bool   `json:"sign_in_field,omitempty"`
 }
 
 var envKeyPattern = regexp.MustCompile(`^[A-Z][A-Z0-9_]{0,63}$`)
@@ -65,10 +73,20 @@ func ResolveRecipient(cfg *config.Config, in Input) ([]credentials.CardRecipient
 	if in.Program != "" {
 		forms++
 	}
+	if in.Website != "" || in.LoginLabel != "" {
+		forms++
+	}
+	if in.SignInSite != "" {
+		forms++
+	}
 	if cfg == nil || forms != 1 || (in.Endpoint != "" && in.Provider != "") {
-		return nil, nil, gen.SecretRecipientDisplay{}, errors.New("request_secret needs exactly one recipient: endpoint or provider, server + env_key, instance + field, a private variable, or a program")
+		return nil, nil, gen.SecretRecipientDisplay{}, errors.New("request_secret needs exactly one recipient: endpoint or provider, server + env_key, instance + field, a private variable, a program, or a website")
 	}
 	switch {
+	case in.SignInSite != "":
+		return resolveSignIn(in)
+	case in.Website != "" || in.LoginLabel != "":
+		return resolveWebsite(in)
 	case in.Program != "":
 		return resolveProgram(cfg, in.Program)
 	case in.Variable != "":
@@ -230,6 +248,8 @@ func recipientLines(r credentials.CardRecipient) []string {
 		return []string{r.AgentID + " in " + r.WorkspaceID, "Variable: " + r.Field}
 	case credentials.KindProgram:
 		return []string{"Program token: " + r.Field}
+	case credentials.KindWebsiteLogin:
+		return websiteLines(r.AgentID, r.WorkspaceID, r)
 	}
 	return []string{r.Endpoint, "Field: " + r.Field}
 }
@@ -293,6 +313,8 @@ func channelCredentialField(field string) bool {
 func ReferenceBase(r credentials.CardRecipient) string {
 	base := r.Provider + "_api_key"
 	switch r.Kind {
+	case credentials.KindWebsiteLogin:
+		base = websiteReferenceBase(r)
 	case "provider_key":
 		if r.Provider == "" {
 			h := sha256.Sum256([]byte(r.Endpoint))

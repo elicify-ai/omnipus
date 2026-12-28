@@ -40,8 +40,9 @@ type CardInventoryEntry struct {
 	Secret    CardSecret
 	// Plain marks an entry stored outside a secret card (Settings, boot
 	// migration): it has no recorded recipient and Secret.Version is 1.
-	// Selected is meaningful for the private kind only: whether this version
-	// is the one injected into its owner pair's children.
+	// Selected is meaningful for two kinds. Private: whether this version is
+	// the one injected into its owner pair's children. Website login: whether
+	// it is the current version, the one that is typed.
 	Selected bool
 	// Options is set for the private kind only.
 	Options PrivateOptions
@@ -68,6 +69,9 @@ func (s *Store) CardInventory() ([]CardInventoryEntry, error) {
 			key := privateKey(secret.Recipient)
 			entry.Selected = sf.PrivateSelected[key] == ref
 			entry.Options = sf.PrivateOptions[key]
+		}
+		if secret.Recipient.Kind == KindWebsiteLogin {
+			entry.Selected = currentWebsiteLogin(sf, ref, secret)
 		}
 		out = append(out, entry)
 	}

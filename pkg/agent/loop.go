@@ -1907,6 +1907,8 @@ func (al *AgentLoop) runTurn(ctx context.Context, ts *turnState) (turnResult, er
 		return rz.rc.ret0, rz.rc.ret1
 	}
 
+	// Runs right after turnCancel: a browser tab that was still opening is gone too.
+	defer al.closeTurnBrowserTabs(ts.turnID)
 	defer rz.rc.turnCancel()
 	// SFH-02: a turn that exits with a dequeued batch still uninjected (a rate
 	// limit, an error, a cancel) gives back those saved inputs' claims. Their

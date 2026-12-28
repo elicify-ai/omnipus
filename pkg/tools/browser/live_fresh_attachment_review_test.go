@@ -36,16 +36,16 @@ func TestFreshLiveAttachmentFirstSwitchRecapturesMeasuredTarget(t *testing.T) {
 	executor := liveInputExecutor(func(_ context.Context, method string, _, result any) error {
 		switch method {
 		case "Page.getFrameTree":
-			fixtureValue[*page.GetFrameTreeReturns](result).FrameTree = &page.FrameTree{Frame: &cdp.Frame{ID: "main", LoaderID: "loaded"}}
+			fixtureValue[*page.GetFrameTreeResult](result).FrameTree = &page.FrameTree{Frame: &cdp.Frame{ID: "main", LoaderID: "loaded"}}
 		case "Page.createIsolatedWorld":
-			fixtureValue[*page.CreateIsolatedWorldReturns](result).ExecutionContextID = 71
+			fixtureValue[*page.CreateIsolatedWorldResult](result).ExecutionContextID = 71
 		case "Runtime.evaluate":
 		default:
 			return fmt.Errorf("unexpected browser protocol command %s", method)
 		}
 		return nil
 	})
-	lv.runCDP = func(ctx context.Context, _ time.Duration, actions ...chromedp.Action) error {
+	lv.runCDP = func(ctx context.Context, _ time.Duration, actions ...tabAction) error {
 		for _, action := range actions {
 			switch measured := action.(type) {
 			case viewportFrameGeometryAction:
@@ -53,8 +53,8 @@ func TestFreshLiveAttachmentFirstSwitchRecapturesMeasuredTarget(t *testing.T) {
 					return fmt.Errorf("measurement reached a different target")
 				}
 				*measured.width, *measured.height, *measured.scale = 913, 617, 1.25
-			case documentPaintAction, chromedp.ActionFunc:
-				if runErr := action.Do(cdp.WithExecutor(ctx, executor)); runErr != nil {
+			case documentPaintAction, tabActionFunc:
+				if runErr := action.Do(ctx, executor); runErr != nil {
 					return runErr
 				}
 			default:

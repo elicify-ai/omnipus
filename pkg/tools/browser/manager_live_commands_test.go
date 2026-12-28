@@ -36,7 +36,7 @@ func TestLiveTabCommandCancellationStopsFocus(t *testing.T) {
 	_, err = m.OpenTab(testSessionID)
 	require.NoError(t, err)
 	entered, release := make(chan struct{}), make(chan struct{})
-	m.tabFocusFn = func(ctx context.Context, _ ...chromedp.Action) error {
+	m.tabFocusFn = func(ctx context.Context, _ ...tabAction) error {
 		select {
 		case <-entered:
 		default:
@@ -155,7 +155,7 @@ func TestLiveTabCommandSerializesConcurrentSwitches(t *testing.T) {
 	require.NoError(t, err)
 	entered, release := make(chan struct{}), make(chan struct{})
 	var once sync.Once
-	m.tabFocusFn = func(ctx context.Context, _ ...chromedp.Action) error {
+	m.tabFocusFn = func(ctx context.Context, _ ...tabAction) error {
 		once.Do(func() { close(entered) })
 		select {
 		case <-ctx.Done():
@@ -197,7 +197,7 @@ func TestLiveTabCommandFocusFailureIsReportedAfterCommittedSwitch(t *testing.T) 
 	_, err = m.OpenTab(testSessionID)
 	require.NoError(t, err)
 	failure := errors.New("Chrome rejected foreground request")
-	m.tabFocusFn = func(context.Context, ...chromedp.Action) error { return failure }
+	m.tabFocusFn = func(context.Context, ...tabAction) error { return failure }
 	_, err = m.SwitchTabContext(context.Background(), testSessionID, 0)
 	require.ErrorIs(t, err, failure, "foreground failure must not be reported as command success")
 	_, active, err := m.ListTabs(testSessionID)

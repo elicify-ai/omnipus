@@ -7,7 +7,7 @@
 // fixed manifest tier lists of pkg/tools (FullManifestToolNames, PreviewedLazyToolNames,
 // ToolManifestTier, ToolManifestVisibility), which C-15 deletes: what a tool shows a model is now
 // a stored level, and the only tier-like fact left is the starting level a fresh install gives
-// each tool (Dataset D7 row 18: the 36 tools of the old full tier Full, `serve_web` Name and short
+// each tool (Dataset D7 row 18: the 36 tools of the old full tier and request_secret Full, `serve_web` Name and short
 // description, every other static tool Hidden; ToolSearch is locked Full, C-6).
 //
 // The two directions that CAN disagree are kept from the tests this replaces:
@@ -41,14 +41,15 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/config"
 )
 
-// d7Row18FullTools are the 36 tools of the old fixed full tier, which Dataset D7 row 18 names as
-// the tools a fresh install starts at Full ("the 36 tools in fullManifestToolNames", spec C-6).
+// d7Row18FullTools are the tools a fresh install starts at Full: the 36 tools of the old fixed full
+// tier, which Dataset D7 row 18 names ("the 36 tools in fullManifestToolNames", spec C-6), and
+// request_secret, so that an agent always sees the card for a login.
 var d7Row18FullTools = []string{
 	"AskUserQuestion", "Skill", "append_file", "bash", "create_plan", "create_task", "delegate",
 	"edit_file", "execute_plan", "fetch_url", "get_workspace", "goal_claim", "grep",
 	"inspect_session", "library_list", "library_read", "list_agents", "list_directory",
 	"list_jobs", "list_mounts", "list_tasks", "message_parent", "plan_correct", "read_file",
-	"recall_conversation", "recall_memory", "remember", "search_web", "answer_request",
+	"recall_conversation", "recall_memory", "remember", "request_secret", "search_web", "answer_request",
 	"send_file", "send_message", "set_goal", "set_todos", "stop_plan", "update_task", "write_file",
 }
 
@@ -62,7 +63,7 @@ var d7Row18BrowserTools = []string{
 func TestToolLevels_EveryCatalogToolHasADecidedStartingLevel(t *testing.T) {
 	catalog := buildKnownBuiltinToolNames()
 	require.NotEmpty(t, catalog, "buildKnownBuiltinToolNames() is empty: every assertion below would be vacuous")
-	require.Len(t, d7Row18FullTools, 36, "instrument: Dataset D7 row 18 names 36 tools as Full")
+	require.Len(t, d7Row18FullTools, 37, "instrument: Dataset D7 row 18 names 36 tools as Full, and request_secret joins them")
 
 	// list -> catalog: no entry of the oracle outlives its tool, and no name is misspelled.
 	var unregistered []string

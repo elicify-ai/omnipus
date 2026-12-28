@@ -333,25 +333,26 @@ func officeRenderIsolationFlags() []string {
 }
 
 func (r *OfficeRenderer) render(ctx context.Context, tab context.Context, req preview.OfficeRenderRequest, format string) (*preview.OfficeRenderResult, error) {
-	chromedp.ListenTarget(tab, func(ev any) {
+	// The tab must exist before it can be watched.
+	if err := chromedp.Do(tab); err != nil {
+		return nil, fmt.Errorf("the render page did not open: %w", err)
+	}
+	listenTab(tab, func(ev any) {
 		if paused, ok := ev.(*fetch.EventRequestPaused); ok {
 			go r.answer(tab, paused)
 		}
 	})
-	if err := chromedp.Run(tab,
-		fetch.Enable().WithPatterns([]*fetch.RequestPattern{{URLPattern: "*", RequestStage: fetch.RequestStageRequest}}),
-		chromedp.EmulateViewport(officeRenderViewportW, officeRenderViewportH),
+	if err := runTab(tab,
+		newTabCommand(fetch.Enable, fetch.EnableParams{
+			Patterns: []*fetch.RequestPattern{{URLPattern: "*", RequestStage: fetch.RequestStageRequest}},
+		}),
+		tabStep(chromedp.EmulateViewport(officeRenderViewportW, officeRenderViewportH)),
 		// A tab opened in headless Chrome is hidden (visibilityState "hidden"), so
 		// requestAnimationFrame never fires and the viewers never finish drawing.
 		// Activate it so the page runs as a shown page.
-		chromedp.ActionFunc(func(c context.Context) error {
-			return page.BringToFront().Do(c)
-		}),
-		chromedp.ActionFunc(func(c context.Context) error {
-			_, err := page.AddScriptToEvaluateOnNewDocument(officeRenderRecorder).Do(c)
-			return err
-		}),
-		chromedp.Navigate(officeRenderOrigin+"/"+OfficeRenderHostFile),
+		newTabCommand(page.BringToFront, cdp.Empty{}),
+		newTabCommand(page.AddScriptToEvaluateOnNewDocument, page.AddScriptToEvaluateOnNewDocumentParams{Source: officeRenderRecorder}),
+		tabStep(chromedp.Navigate(officeRenderOrigin+"/"+OfficeRenderHostFile)),
 	); err != nil {
 		return nil, fmt.Errorf("the render page did not open: %w", err)
 	}
@@ -392,12 +393,13 @@ func (r *OfficeRenderer) render(ctx context.Context, tab context.Context, req pr
 	for n := first; n <= last; n++ {
 		shot := shots[n-1]
 		clip := shot.clip
-		png, err := page.CaptureScreenshot().
-			WithFormat(page.CaptureScreenshotFormatPng).
-			WithClip(&clip).
-			WithCaptureBeyondViewport(true).
-			WithFromSurface(true).
-			Do(cdp.WithExecutor(tab, chromedp.FromContext(tab).Target))
+		whole := true
+		picture, err := chromedp.Call(tab, page.CaptureScreenshot, page.CaptureScreenshotParams{
+			Format:                page.CaptureScreenshotFormatPng,
+			Clip:                  &clip,
+			CaptureBeyondViewport: &whole,
+			FromSurface:           &whole,
+		})
 		if err != nil {
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
@@ -408,7 +410,7 @@ func (r *OfficeRenderer) render(ctx context.Context, tab context.Context, req pr
 			Number: n,
 			Width:  int(math.Round(clip.Width * clip.Scale)),
 			Height: int(math.Round(clip.Height * clip.Scale)),
-			PNG:    png,
+			PNG:    picture.Data,
 		})
 		if shot.note != "" {
 			out.Notes = append(out.Notes, shot.note)
@@ -421,10 +423,13 @@ func (r *OfficeRenderer) render(ctx context.Context, tab context.Context, req pr
 // GET requests to the render origin are answered; everything else (another
 // origin, data the page tries to send) fails as blocked.
 func (r *OfficeRenderer) answer(tab context.Context, ev *fetch.EventRequestPaused) {
-	exec := cdp.WithExecutor(tab, chromedp.FromContext(tab).Target)
 	u, err := url.Parse(ev.Request.URL)
 	if err != nil || ev.Request.Method != http.MethodGet || u.Scheme+"://"+u.Host != officeRenderOrigin {
-		if failErr := fetch.FailRequest(ev.RequestID, network.ErrorReasonBlockedByClient).Do(exec); failErr != nil && tab.Err() == nil {
+		_, failErr := chromedp.Call(tab, fetch.FailRequest, fetch.FailRequestParams{
+			RequestID:   ev.RequestID,
+			ErrorReason: network.ErrorReasonBlockedByClient,
+		})
+		if failErr != nil && tab.Err() == nil {
 			logger.DebugCF("browser", "Office render: refusing a request failed", map[string]any{"error": failErr.Error()})
 		}
 		return
@@ -442,10 +447,13 @@ func (r *OfficeRenderer) answer(tab context.Context, ev *fetch.EventRequestPause
 			headers = append(headers, &fetch.HeaderEntry{Name: name, Value: v})
 		}
 	}
-	if err := fetch.FulfillRequest(ev.RequestID, int64(rec.status)).
-		WithResponseHeaders(headers).
-		WithBody(base64.StdEncoding.EncodeToString(rec.body.Bytes())).
-		Do(exec); err != nil && tab.Err() == nil {
+	_, err = chromedp.Call(tab, fetch.FulfillRequest, fetch.FulfillRequestParams{
+		RequestID:       ev.RequestID,
+		ResponseCode:    int64(rec.status),
+		ResponseHeaders: headers,
+		Body:            rec.body.Bytes(),
+	})
+	if err != nil && tab.Err() == nil {
 		logger.DebugCF("browser", "Office render: answering a request failed",
 			map[string]any{"path": u.Path, "error": err.Error()})
 	}
@@ -493,7 +501,7 @@ func pollOfficeState(ctx context.Context, outcome bool) (noCache bool, err error
 		var state []string
 		// A third field is the "rendered" report's noCache flag; a state
 		// without it reports no flag, which is the page's own default.
-		if err := chromedp.Run(ctx, chromedp.Evaluate(expr, &state)); err == nil && len(state) >= 2 {
+		if err := runTab(ctx, evaluateScript(expr, &state)); err == nil && len(state) >= 2 {
 			switch {
 			case state[1] == "failed":
 				return false, errors.New("the render page could not draw the file")
@@ -518,14 +526,14 @@ const officeChunkBytes = 3 << 20
 // transferred ArrayBuffer, the same message shape the Library frame gets.
 func postOfficeBytes(tab context.Context, req preview.OfficeRenderRequest, format string) error {
 	const slot = "__omnipusOfficeRenderBytes"
-	if err := chromedp.Run(tab, chromedp.Evaluate(fmt.Sprintf("window.%s = new Uint8Array(%d); 0", slot, len(req.Data)), nil)); err != nil {
+	if err := runTab(tab, evaluateScript(fmt.Sprintf("window.%s = new Uint8Array(%d); 0", slot, len(req.Data)), nil)); err != nil {
 		return err
 	}
 	for off := 0; off < len(req.Data); off += officeChunkBytes {
 		end := min(off+officeChunkBytes, len(req.Data))
 		expr := fmt.Sprintf(`(() => { const s = atob(%q); const b = window.%s; for (let i = 0; i < s.length; i++) b[%d + i] = s.charCodeAt(i); return 0; })()`,
 			base64.StdEncoding.EncodeToString(req.Data[off:end]), slot, off)
-		if err := chromedp.Run(tab, chromedp.Evaluate(expr, nil)); err != nil {
+		if err := runTab(tab, evaluateScript(expr, nil)); err != nil {
 			return err
 		}
 	}
@@ -539,7 +547,7 @@ func postOfficeBytes(tab context.Context, req preview.OfficeRenderRequest, forma
 	}
 	post := fmt.Sprintf(`(() => { const b = window.%s; delete window.%s; const m = Object.assign(%s, {bytes: b.buffer}); window.postMessage(m, "*", [b.buffer]); return 0; })()`,
 		slot, slot, meta)
-	return chromedp.Run(tab, chromedp.Evaluate(post, nil))
+	return runTab(tab, evaluateScript(post, nil))
 }
 
 // readOfficeBoxes reads every page element's position (document
@@ -567,7 +575,7 @@ func readOfficeBoxes(tab context.Context, format string) ([]officePageBox, error
   });
 })()`, fallback)
 	var raw [][]string
-	if err := chromedp.Run(tab, chromedp.Evaluate(expr, &raw)); err != nil {
+	if err := runTab(tab, evaluateScript(expr, &raw)); err != nil {
 		return nil, fmt.Errorf("the page layout could not be read: %w", err)
 	}
 	boxes := make([]officePageBox, 0, len(raw))

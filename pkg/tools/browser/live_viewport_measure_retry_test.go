@@ -7,7 +7,6 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/chromedp/chromedp"
 	"github.com/stretchr/testify/require"
 )
 
@@ -21,7 +20,7 @@ func TestViewportFinalMeasurementRetriesOnlyLiveDeadline(t *testing.T) {
 				calls := 0
 				original := f.lv.runCDP
 				fault := errors.New("geometry rejected")
-				f.lv.runCDP = func(ctx context.Context, timeout time.Duration, actions ...chromedp.Action) error {
+				f.lv.runCDP = func(ctx context.Context, timeout time.Duration, actions ...tabAction) error {
 					for _, a := range actions {
 						if _, ok := a.(viewportFrameGeometryAction); ok {
 							calls++
@@ -96,7 +95,7 @@ func TestViewportFinalMeasurementSharesRetryAcrossConvergencePasses(t *testing.T
 		f.measuredW, f.measuredH, f.measuredScale = 1426, 575, 2
 		reads, corrections := 0, 0
 		original := f.lv.runCDP
-		f.lv.runCDP = func(ctx context.Context, timeout time.Duration, actions ...chromedp.Action) error {
+		f.lv.runCDP = func(ctx context.Context, timeout time.Duration, actions ...tabAction) error {
 			for _, action := range actions {
 				switch a := action.(type) {
 				case viewportFrameGeometryAction:

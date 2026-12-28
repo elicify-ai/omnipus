@@ -109,10 +109,14 @@ func TestDialog_RecoversWhileHumanControls(t *testing.T) {
 	if result == nil {
 		t.Fatal("no result")
 	}
-	if strings.Contains(result.ForLLM, "human is currently controlling") {
+	if strings.Contains(result.ForLLM, humanControlDeferralMarker) {
 		t.Fatalf("browser_handle_dialog must NOT be gated by controlledResult — it is the verb that "+
 			"unwedges a tab, and a human holding the live view is exactly when it is needed. Got: %s",
 			result.ForLLM)
+	}
+	if result.Deferred != nil {
+		t.Fatalf("browser_handle_dialog must carry no structural deferral either; got gate %q",
+			result.Deferred.Gate)
 	}
 }
 
@@ -698,7 +702,7 @@ func TestChromedpEnablesPageDomainPerTarget(t *testing.T) {
 	}
 
 	seen := make(chan *page.EventJavascriptDialogOpening, 1)
-	chromedp.ListenTarget(tabCtx, func(ev any) {
+	listenTab(tabCtx, func(ev any) {
 		if e, ok := ev.(*page.EventJavascriptDialogOpening); ok {
 			select {
 			case seen <- e:
@@ -711,7 +715,7 @@ func TestChromedpEnablesPageDomainPerTarget(t *testing.T) {
 	// blocks the tab, so the click never completes. That blocking IS the
 	// wedge; observing the event is the point.
 	go func() {
-		_ = chromedp.Run(tabCtx, chromedp.Click("#go", chromedp.ByQuery))
+		_ = runTab(tabCtx, tabStep(chromedp.Click(chromedp.CSS("#go"))))
 	}()
 
 	select {
@@ -726,7 +730,7 @@ func TestChromedpEnablesPageDomainPerTarget(t *testing.T) {
 	}
 
 	// Unwedge, so the deferred cleanups are not fighting a blocked renderer.
-	_ = chromedp.Run(tabCtx, page.HandleJavaScriptDialog(false))
+	_ = runTab(tabCtx, newTabCommand(page.HandleJavaScriptDialog, page.HandleJavaScriptDialogParams{Accept: false}))
 }
 
 // TestDialog_IsActuallyRegistered — green tests on an unreachable tool are

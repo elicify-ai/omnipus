@@ -102,7 +102,7 @@ func TestHandoverTool_SetsHandoverPendingNotAViewerLock(t *testing.T) {
 	deferral := controlledResult(ctx, mgr, testKey, testOwner, "browser_navigate", &tool.browserAudit)
 	require.NotNil(t, deferral, "a browser call after a handover must defer")
 	assert.False(t, deferral.IsError)
-	assert.Contains(t, deferral.ForLLM, "human is currently controlling")
+	assert.Contains(t, deferral.ForLLM, humanControlDeferralMarker)
 }
 
 // TestHandoverPending_IsNotAffectedByRepeatedCalls proves SetHandoverPending

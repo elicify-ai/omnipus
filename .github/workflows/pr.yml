@@ -431,7 +431,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Verify pkg/tools/browser real-Chrome tests are skipIfNoBrowser-gated
+      - name: Verify real-Chrome tests are gated, or named for their own job
         run: bash scripts/check-browser-tests-gated.sh
 
   browser-e2e:
@@ -581,7 +581,10 @@ jobs:
         #    gated tests silently vanish.
         run: |
           set -euo pipefail
-          go test -v -tags goolm,stdjson -count=1 -timeout 900s ./pkg/tools/browser 2>&1 | tee /tmp/browser-e2e.log
+          # -timeout 60m: the package took 375s here on run 52101984665. #2306 adds
+          # 542 tests, most of them with a real Chrome; the 446 with a measured time
+          # take 16 minutes on Linux.
+          go test -v -tags goolm,stdjson -count=1 -timeout 60m ./pkg/tools/browser 2>&1 | tee /tmp/browser-e2e.log
 
           if grep -qE 'skipping browser E2E test|no managed Chrome for' /tmp/browser-e2e.log; then
             echo "::error::skipIfNoBrowser skipped — real-Chrome coverage is NOT running despite OMNIPUS_BROWSER_E2E=1" >&2
@@ -672,6 +675,42 @@ jobs:
             echo "::error::Only $passes of the 4 known browserWSSkipIfNoBrowser-gated pkg/gateway tests passed. Coverage has silently shrunk (or one of the four was renamed/removed without updating this step)." >&2
             exit 1
           fi
+
+  browser-e2e-outside:
+    name: "Real-Chrome tests outside pkg/tools/browser"
+    # tests/browserpages and pkg/agent have real-Chrome tests of their own. On
+    # linux/arm64 there is no Chrome and they skip; this job is where each of
+    # them has to pass by name (scripts/chrome-tests-outside-browser.txt).
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    needs: [changes, fast-tier]
+    # Same shape as browser-e2e, for the reason given there.
+    if: >-
+      !cancelled() &&
+      needs.changes.outputs.code == 'true' &&
+      needs.changes.result == 'success' &&
+      needs.fast-tier.result == 'success'
+    env:
+      CGO_ENABLED: "0"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: Install Chrome (declared dependency, not an in-test download)
+        id: chrome
+        uses: browser-actions/setup-chrome@v2
+        with:
+          chrome-version: stable
+
+      - name: Run them and require a pass from each
+        env:
+          OMNIPUS_BROWSER_TEST_CHROME: ${{ steps.chrome.outputs.chrome-path }}
+        run: python3 scripts/chrome-tests-outside-browser.py must-pass
 
   typecheck:
     name: TypeScript Type Check
@@ -4317,6 +4356,7 @@ jobs:
       - e2e-plan
       - playwright
       - browser-tests-gated
+      - browser-e2e-outside
       - browser-e2e
     runs-on: ubuntu-latest
     permissions:
