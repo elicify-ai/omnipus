@@ -29,16 +29,15 @@ package agent
 
 import (
 	"context"
-	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/elicify-ai/omnipus/pkg/bus"
-	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/secretrequest"
 	"github.com/elicify-ai/omnipus/pkg/session"
@@ -99,14 +98,12 @@ func (w *taskCard2305World) startHelperSecret2305(t *testing.T, parentID, label 
 // restartLoopSameHome2305 builds a second real AgentLoop on the same data
 // folder without closing the old one: the old loop's held model call stands
 // for the stopped gateway, while the new loop loads every durable record from
-// disk (boot recovery + a fresh registry). Production config is copied through
-// JSON so the new loop cannot mutate the old loop's config.
+// disk (boot recovery + a fresh registry). Config.Clone keeps the loaded agent
+// roster, which is not stored in config.json, without sharing it with the old loop.
 func (w *taskCard2305World) restartLoopSameHome2305(t *testing.T) *taskCard2305World {
 	t.Helper()
-	raw, err := json.Marshal(w.al.GetConfig())
-	require.NoError(t, err, "fixture: copy the config for the new start")
-	var cfg config.Config
-	require.NoError(t, json.Unmarshal(raw, &cfg), "fixture: copy the config for the new start")
+	cfg, err := w.al.GetConfig().Clone()
+	require.NoError(t, err, "fixture: clone the config and loaded agents for the new start")
 	home := os.Getenv("OMNIPUS_HOME")
 	require.NotEmpty(t, home, "the restart keeps the same data folder")
 	workspaceDir := cfg.Agents.Defaults.Home
@@ -116,8 +113,12 @@ func (w *taskCard2305World) restartLoopSameHome2305(t *testing.T) *taskCard2305W
 	msgBus := bus.NewMessageBus()
 	t.Cleanup(msgBus.Close)
 	provider := newParityFireScripted()
-	al := mustNewAgentLoop(t, &cfg, msgBus, provider)
+	al := mustNewAgentLoop(t, cfg, msgBus, provider)
 	t.Cleanup(func() { al.Close() })
+	beforeIDs, afterIDs := w.al.GetRegistry().ListAgentIDs(), al.GetRegistry().ListAgentIDs()
+	slices.Sort(beforeIDs)
+	slices.Sort(afterIDs)
+	require.Equal(t, beforeIDs, afterIDs, "fixture: the new loop registers the same agents as the old one")
 	installTestSessionLauncher(t, al)
 	al.SetSteerSessionLauncher(NewSteerLauncher(al))
 	wireSteerCompletionDeps(t, al)
@@ -382,6 +383,8 @@ func TestTaskSecretCard2305_RestartAfterFirstStopContinuesRun(t *testing.T) {
 	// new Registry, and retries delivery.
 	wB := w.restartLoopSameHome2305(t)
 	wB.bootRecovery2305(t)
+	_, agentKnown := wB.al.GetRegistry().GetAgent(rec.Card.ActingAgentId)
+	require.True(t, agentKnown, "fixture: the new loop knows the saved card's agent %q", rec.Card.ActingAgentId)
 	regB := wB.recoverNewRegistry2305(t)
 	require.NoError(t, regB.RetryResumes(), "the new start must retry the saved continuation")
 	require.True(t, wB.stopped(t, wB.root), "the main chat's first Stop mark persists across the restart")
@@ -440,12 +443,15 @@ func TestTaskSecretCard2305_RestartAfterRunStopDoesNotContinue(t *testing.T) {
 
 	wB := w.restartLoopSameHome2305(t)
 	wB.bootRecovery2305(t)
+	_, agentKnown := wB.al.GetRegistry().GetAgent(rec.Card.ActingAgentId)
+	require.True(t, agentKnown, "fixture: the new loop knows the saved card's agent %q", rec.Card.ActingAgentId)
 	regB := wB.recoverNewRegistry2305(t)
 	require.NoError(t, regB.RetryResumes(), "the new start must not fail while skipping the stopped run")
 	wB.requireNoWakeFor(t, rec.Card.RequestId)
 
 	_, claimed, claimErr := regB.ClaimResume(rec.Card.RequestId, sid)
-	require.Error(t, claimErr, "ClaimResume must refuse a continuation whose run was stopped before the restart")
+	require.EqualError(t, claimErr, "secret continuation was explicitly stopped; saved references are unchanged",
+		"ClaimResume must refuse because of the persisted Stop, not missing fixture state")
 	require.False(t, claimed)
 
 	_, _, _ = wB.al.processMessage(context.Background(), staleWake)
