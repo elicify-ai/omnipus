@@ -20,6 +20,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/fileutil"
 	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/providers/catalog"
@@ -103,6 +104,10 @@ type LiveLimitsOptions struct {
 	// that connection has none. It must never return another connection's key
 	// (#2366). nil sends no key to any local provider.
 	LocalCredential func(provider, baseURL, model string) string
+	// ConnectionCredential returns the own key of one saved connection, or "".
+	// LookupConnection uses it for a local provider, with the connection its
+	// caller names; nil sends no key there.
+	ConnectionCredential func(saved *config.ModelConfig) string
 	// Client performs the upstream requests. nil uses a plain client with
 	// liveLimitsRequestTimeout.
 	Client *http.Client
@@ -134,6 +139,7 @@ type LiveLimits struct {
 	cachePath  string
 	credential func(string) string
 	localKey   func(provider, baseURL, model string) string
+	connKey    func(saved *config.ModelConfig) string
 	client     *http.Client
 	now        func() time.Time
 	onLanded   func(provider, baseURL, model string, window int)
@@ -182,6 +188,7 @@ func NewLiveLimits(opts LiveLimitsOptions) *LiveLimits {
 		cachePath:  opts.CachePath,
 		credential: opts.Credential,
 		localKey:   opts.LocalCredential,
+		connKey:    opts.ConnectionCredential,
 		client:     opts.Client,
 		now:        opts.Now,
 		onLanded:   opts.OnWindowLanded,
@@ -211,6 +218,26 @@ func NewLiveLimits(opts LiveLimitsOptions) *LiveLimits {
 // off, credential present when required).
 func (ll *LiveLimits) Lookup(provider, baseURL, model string) (int, bool) {
 	provider, baseURL, model = strings.TrimSpace(provider), strings.TrimSpace(baseURL), strings.TrimSpace(model)
+	return ll.lookup(provider, baseURL, model, func() string { return ll.localKey(provider, baseURL, model) })
+}
+
+// LookupConnection is Lookup for a caller that knows the saved connection the
+// address came from (LiveWindowConnectionLookup). A local provider's question
+// carries that connection's own key, read from the settings the caller
+// resolved the address with, or no key when saved is nil.
+func (ll *LiveLimits) LookupConnection(provider, baseURL, model string, saved *config.ModelConfig) (int, bool) {
+	provider, baseURL, model = strings.TrimSpace(provider), strings.TrimSpace(baseURL), strings.TrimSpace(model)
+	return ll.lookup(provider, baseURL, model, func() string {
+		if saved == nil || ll.connKey == nil {
+			return ""
+		}
+		return ll.connKey(saved)
+	})
+}
+
+// lookup is the body of Lookup and LookupConnection. localKey supplies the key
+// of a local provider's connection and is called only when a query is planned.
+func (ll *LiveLimits) lookup(provider, baseURL, model string, localKey func() string) (int, bool) {
 	if provider == "" || model == "" {
 		return 0, false
 	}
@@ -231,7 +258,7 @@ func (ll *LiveLimits) Lookup(provider, baseURL, model string) (int, bool) {
 		return 0, false
 	}
 
-	target, ok := ll.planLocked(provider, baseURL, model)
+	target, ok := ll.planWithKeyLocked(provider, baseURL, model, localKey)
 	if !ok {
 		return 0, false
 	}
@@ -292,6 +319,11 @@ type liveTarget struct {
 // protocol (catalog first, then inferred for a custom row) and whether a
 // credential is required and present. ll.mu must be held.
 func (ll *LiveLimits) planLocked(provider, baseURL, model string) (liveTarget, bool) {
+	return ll.planWithKeyLocked(provider, baseURL, model, func() string { return ll.localKey(provider, baseURL, model) })
+}
+
+// planWithKeyLocked is planLocked with the source of a local connection's key.
+func (ll *LiveLimits) planWithKeyLocked(provider, baseURL, model string, localKey func() string) (liveTarget, bool) {
 	t := liveTarget{provider: provider, baseURL: baseURL, model: model}
 	var locality catalog.Locality
 	if row, ok := windowCatalog().Provider(provider); ok {
@@ -312,7 +344,7 @@ func (ll *LiveLimits) planLocked(provider, baseURL, model string) (liveTarget, b
 	}
 	if locality == catalog.LocalityLocal {
 		// Sent when that connection has one, never required.
-		t.apiKey = strings.TrimSpace(ll.localKey(provider, baseURL, model))
+		t.apiKey = strings.TrimSpace(localKey())
 		return t, true
 	}
 	if liveNeedsCredential(provider) {

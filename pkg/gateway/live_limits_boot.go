@@ -45,7 +45,8 @@ func newLiveLimitsForBoot(
 		LocalCredential: func(provider, baseURL, model string) string {
 			return localConnectionCredential(src, store, provider, baseURL, model)
 		},
-		OnWindowLanded: onLanded,
+		ConnectionCredential: func(saved *config.ModelConfig) string { return connectionCredential(store, saved) },
+		OnWindowLanded:       onLanded,
 	})
 }
 

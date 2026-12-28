@@ -95,6 +95,12 @@ type WindowResolution struct {
 // yields a new key. nil means the rung is skipped.
 type LiveWindowLookup func(provider, baseURL, model string) (int, bool)
 
+// LiveWindowConnectionLookup is LiveWindowLookup with the saved connection the
+// address came from, so that the key of a local provider is taken from the
+// same settings as the address, also while new settings are being applied
+// (#2366). saved is nil when no saved connection supplies the address.
+type LiveWindowConnectionLookup func(provider, baseURL, model string, saved *config.ModelConfig) (int, bool)
+
 // LiveWindowInFlight reports the rung 4 query now running for a key: a channel
 // closed when it ends, or nil when none is running (LiveLimits.InFlight).
 type LiveWindowInFlight func(provider, baseURL, model string) <-chan struct{}
@@ -107,6 +113,9 @@ var (
 	windowCatalogPtr atomic.Pointer[catalog.Catalog]
 	// liveWindowLookupPtr holds rung 4's lookup; nil = skipped.
 	liveWindowLookupPtr atomic.Pointer[LiveWindowLookup]
+	// liveWindowConnectionLookupPtr holds rung 4's lookup that knows the saved
+	// connection; when set it is used instead of liveWindowLookupPtr.
+	liveWindowConnectionLookupPtr atomic.Pointer[LiveWindowConnectionLookup]
 	// liveWindowInFlightPtr holds the running-query report; nil = no turn waits.
 	liveWindowInFlightPtr atomic.Pointer[LiveWindowInFlight]
 )
@@ -144,6 +153,28 @@ func liveWindowLookup() LiveWindowLookup {
 		return *p
 	}
 	return nil
+}
+
+// SetLiveWindowConnectionLookup installs rung 4's lookup that is told the saved
+// connection. nil goes back to the lookup of SetLiveWindowLookup.
+func SetLiveWindowConnectionLookup(fn LiveWindowConnectionLookup) {
+	if fn == nil {
+		liveWindowConnectionLookupPtr.Store(nil)
+		return
+	}
+	liveWindowConnectionLookupPtr.Store(&fn)
+}
+
+// liveWindow asks rung 4 for the row's window, or reports that the rung is
+// skipped.
+func liveWindow(provider string, row windowRow, model string) (int, bool) {
+	if p := liveWindowConnectionLookupPtr.Load(); p != nil {
+		return (*p)(provider, row.baseURL, model, row.saved)
+	}
+	if fn := liveWindowLookup(); fn != nil {
+		return fn(provider, row.baseURL, model)
+	}
+	return 0, false
 }
 
 // SetLiveWindowInFlight installs the report of running rung 4 queries. nil
@@ -273,8 +304,8 @@ func ResolveWindow(cfg *config.Config, provider, model, agentID string) WindowRe
 	// Lookup never blocks: a cold cache answers (0, false) now and the live
 	// value applies at the next resolution (T066-10, FR-003).
 	capability, capSource := 0, WindowSource("")
-	if fn := liveWindowLookup(); fn != nil && row.known {
-		if w, ok := fn(provider, row.baseURL, model); ok && w > 0 {
+	if row.known {
+		if w, ok := liveWindow(provider, row, model); ok && w > 0 {
 			capability, capSource = w, WindowSourceLive
 		}
 	}
