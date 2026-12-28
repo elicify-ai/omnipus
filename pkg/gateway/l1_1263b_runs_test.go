@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"net/http"
 	"os"
 	"path/filepath"
 	"testing"
@@ -88,31 +89,21 @@ func toolsContextL11263(ws string) context.Context {
 	return tools.WithWorkspaceID(tools.WithAgentID(context.Background(), "mia"), ws)
 }
 
-// RE-AIMED to B4 (b) (CA 13:58Z; founder B4 answer A 10 Dec 2026; spec
-// L27/L40/L199: a run started from a chat asks in THAT chat; run_task loses
-// its forced-unattended stamp for a chat-started run): mia's webchat chat
-// turn executes run_task — it must really dispatch — and the run's write_file
-// ask surfaces as exactly ONE approval in the chat origin (the person's
-// chat), never a refusal; the person's approve lets the real write execute
-// and the run settles.
+// A task started in a chat asks there once; answering lets its run finish.
 func TestL11263B_ChatRunTask_AsksOnce_InChatOrigin(t *testing.T) {
 	worker := l11263Script(l11263Write(), l11263Claim())
 	h := newL11263Harness(t, false, config.ToolPolicyAsk, map[string]*l11263Provider{l11263Agent: worker})
-	// The gateway's REAL main resolver — the (b) card-target oracle must be
-	// exercised with the live parent chain present, not a parentless run
-	// session that would land the card trivially.
+	// Use the normal parent chat for the run.
 	h.api.taskExecutor.SetMainSessionResolver(taskMainResolver{api: h.api})
 	created := h.createTask(t, "")
+	setting := patchTask(t, h.api, created.Id, `{"ask_before_approval_steps":true}`)
+	require.Equal(t, http.StatusOK, setting.Code, "turn on approvals for this task: %s", setting.Body.String())
 	caller := l11263Script(l11263Call("start-task", "run_task", map[string]any{"task_id": created.Id}))
 	inst, ok := h.api.agentLoop.GetRegistry().GetAgent("mia")
 	require.True(t, ok)
 	inst.Provider = caller
 	h.startPump(t)
-	// A real person's chat: a webchat session of mia with a chat origin, a
-	// human owner scope, and the workspace stamped on the session meta (the
-	// production chat fixture shape — the chat intake resolves the turn's
-	// workspace from the session meta, run A evidence: without the stamp the
-	// message never reached mia's turn at all).
+	// Open a person's chat in the task's workspace.
 	chatMeta, err := h.api.agentLoop.GetSessionStore().NewSession(session.SessionTypeChat, "webchat", "mia")
 	require.NoError(t, err)
 	wsID := testHarnessWorkspaceMembershipID
@@ -138,8 +129,8 @@ func TestL11263B_ChatRunTask_AsksOnce_InChatOrigin(t *testing.T) {
 	require.NotEmpty(t, receipt["session_id"], "run_task must dispatch, not merely return a policy refusal")
 	runSession, _ := receipt["session_id"].(string)
 	entry := h.awaitOneAskApproval(t)
-	h.requireApprovalFrameTargets(t, entry, chatMeta.ID,
-		"B4 rule (b): the approval is answerable in the chat that started the run")
+	require.Equal(t, runSession, entry.SessionID, "the request belongs to the task run")
+	h.requireApprovalFrameTargets(t, entry, chatMeta.ID, "the card is shown in the chat that started the task")
 	h.awaitApprovalWaits(t, entry)
 	h.answerApproval(t, entry, ApprovalActionApprove)
 	final := h.awaitTaskAnswered(t, created.Id)

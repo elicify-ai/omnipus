@@ -58,10 +58,8 @@ func TestL11263B_PerChatAutoOff_PersonRun_AsksOnce_InRunChat(t *testing.T) {
 	h.requireOneApprovalEntryTotal(t)
 }
 
-// The plan half of the old PerChatAutoOffTaskAndPlanDenied: an agent-started
-// plan (c) stays refused even with Auto ON and the chat's Auto off — the ask
-// is never settleable, so it is refused naming the call (CA 10:42Z option B).
-func TestL11263B_PerChatAutoOffPlanRunNeverPrompts(t *testing.T) {
+// With the box off, a live plan member still asks when Auto is off in its run chat.
+func TestL11263B_PerChatAutoOffPlanRunAsksInRunChat(t *testing.T) {
 	gate := newL11263Latch()
 	worker := l11263Script(l11263Write(), l11263Claim())
 	worker.steps[0].wait = gate.ch // model-edge barrier, not a policy stub
@@ -73,9 +71,10 @@ func TestL11263B_PerChatAutoOffPlanRunNeverPrompts(t *testing.T) {
 	require.NotEmpty(t, created.SessionID)
 	require.True(t, h.api.agentLoop.SessionModes().Set(created.SessionID, false))
 	gate.release()
-	final := h.awaitTask(t, id)
-	h.requireRefusal(t, final.SessionID, worker, l11263UnattendedRefusalMessage("write_file",
-		map[string]any{"path": l11263File, "content": l11263Content}))
+	entry := h.approveTaskWrite2305(t, id, created.SessionID)
+	final := h.awaitTaskAnswered(t, id)
+	h.requireTaskOrigin(t, final.SessionID)
+	h.requireWrittenTaskProbe2305(t, worker, entry)
 }
 
 // RE-AIMED to B4 (a) (CA 13:58Z; founder B4 answer A 10 Dec 2026; spec
@@ -100,7 +99,7 @@ func TestL11263B_TaskNestedHelpers_PersonRoot_AsksOnce_InRunChat(t *testing.T) {
 	// session that lands the card on the run chat trivially.
 	h.api.taskExecutor.SetMainSessionResolver(taskMainResolver{api: h.api})
 	t.Cleanup(gate.release)
-	created := h.createTask(t, "")
+	created := h.createCheckedTask2305(t)
 	h.startBoard(t, created)
 	runSession := h.awaitTaskRunSession(t, created.Id)
 	entry := h.awaitOneAskApproval(t)
@@ -137,26 +136,28 @@ func TestL11263B_TaskNestedHelpers_PersonRoot_AsksOnce_InRunChat(t *testing.T) {
 	h.requireOneApprovalEntryTotal(t)
 }
 
-func TestL11263B_PlanHelperNeverPrompts(t *testing.T) {
+func TestL11263B_PlanHelperAsksInRunChat(t *testing.T) {
 	gate := newL11263Latch()
 	root := l11263Script(l11263Delegate(l11263Leaf), l11263Claim())
 	root.steps[1].wait = gate.ch
 	leaf := l11263Script(l11263Write())
 	h := newL11263Harness(t, false, config.ToolPolicyAsk, map[string]*l11263Provider{l11263Agent: root, l11263Leaf: leaf})
 	t.Cleanup(gate.release)
-	created := h.startPlan(t)
-	h.awaitObservedWithoutPrompt(t, leaf)
+	created := h.startCheckedPlanForReentry2305(t)
+	run := h.awaitTaskRunSession(t, created.Id)
+	awaitL11263Receipt2305(t, root, "delegate-"+l11263Leaf)
 	rootTask, err := h.api.taskStore.Get(created.Id)
 	require.NoError(t, err)
 	h.requireTaskOrigin(t, rootTask.SessionID)
 	leafID := l11263DelegateSession(t, root, l11263Leaf)
 	h.requireParent(t, leafID, rootTask.SessionID)
-	h.requireRefusal(t, leafID, leaf, l11263UnattendedRefusalMessage("write_file",
-		map[string]any{"path": l11263File, "content": l11263Content}))
+	entry := h.approveTaskWrite2305(t, created.Id, run)
+	require.Equal(t, leafID, entry.SessionID)
+	h.requireWrittenTaskProbe2305(t, leaf, entry)
 	h.awaitHelperTerminal(t, leafID)
 	gate.release()
-	h.awaitTask(t, created.Id)
-	h.requireNoApprovals(t)
+	final := h.awaitTaskAnswered(t, created.Id)
+	require.Equal(t, run, final.SessionID)
 }
 
 func (h *l11263Harness) awaitObservedWithoutPrompt(t *testing.T, p *l11263Provider) {

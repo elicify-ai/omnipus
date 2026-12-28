@@ -25,7 +25,6 @@ type mockProvider struct {
 	platformErr    error
 	sandboxMode    string
 	sandboxErr     error
-	networkPolicy  envcontext.NetworkPolicy
 	workspacePath  string
 	omnipusHome    string
 	activeWarnings []string
@@ -40,9 +39,6 @@ func (m *mockProvider) SandboxMode() (string, error) {
 	return m.sandboxMode, m.sandboxErr
 }
 
-func (m *mockProvider) NetworkPolicy() envcontext.NetworkPolicy {
-	return m.networkPolicy
-}
 func (m *mockProvider) WorkspacePath() string { return m.workspacePath }
 func (m *mockProvider) OmnipusHome() string   { return m.omnipusHome }
 func (m *mockProvider) ActiveWarnings() []string {
@@ -123,51 +119,42 @@ func TestEnvironmentProvider_SandboxModeFromBackend(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// #51 — TestEnvironmentProvider_NetworkPolicyComputation
-// Traces to: env-awareness-and-memory-spec.md FR-045
+// #51 — TestEnvironmentProvider_PromptOmitsNetworkLine
+// Traces to: env-awareness-and-memory-spec.md FR-045 (removed 2026-12-27)
+// The preamble no longer has a network line. With the setting
+// sandbox.allow_network_outbound off or on, the prompt contains neither
+// outbound-denied nor outbound-allowed.
 // ---------------------------------------------------------------------------
 
-func TestEnvironmentProvider_NetworkPolicyComputation(t *testing.T) {
+func TestEnvironmentProvider_PromptOmitsNetworkLine(t *testing.T) {
 	tests := []struct {
-		name            string
-		outboundAllowed bool
-		wantInPreamble  string
+		name                 string
+		allowNetworkOutbound bool
 	}{
 		{
-			name:            "outbound allowed → outbound-allowed in preamble",
-			outboundAllowed: true,
-			wantInPreamble:  "outbound-allowed",
+			name:                 "setting off",
+			allowNetworkOutbound: false,
 		},
 		{
-			name:            "outbound denied → outbound-denied in preamble",
-			outboundAllowed: false,
-			wantInPreamble:  "outbound-denied",
+			name:                 "setting on",
+			allowNetworkOutbound: true,
 		},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			p := &mockProvider{
-				sandboxMode:   "fallback",
-				networkPolicy: envcontext.NetworkPolicy{OutboundAllowed: tc.outboundAllowed},
-				workspacePath: "/workspace",
-				omnipusHome:   "/home/.omnipus",
-			}
+			cfg := minimalConfig()
+			cfg.Sandbox.AllowNetworkOutbound = tc.allowNetworkOutbound
+			p := envcontext.NewDefaultProvider(cfg, nil, "/workspace")
 			out := envcontext.Render(p, "")
-			if !strings.Contains(out, tc.wantInPreamble) {
-				t.Errorf("Render() output does not contain %q;\ngot:\n%s", tc.wantInPreamble, out)
+			if out == "" {
+				t.Fatal("Render() returned empty preamble — must contain the environment prompt")
 			}
-			// Differentiation: make sure allowed and denied produce different output.
-			otherAllowed := !tc.outboundAllowed
-			otherP := &mockProvider{
-				sandboxMode:   "fallback",
-				networkPolicy: envcontext.NetworkPolicy{OutboundAllowed: otherAllowed},
-				workspacePath: "/workspace",
-				omnipusHome:   "/home/.omnipus",
-			}
-			otherOut := envcontext.Render(otherP, "")
-			if out == otherOut {
-				t.Error("Render() returns identical output for allowed and denied outbound — should differ")
+			for _, forbidden := range []string{"outbound-denied", "outbound-allowed", "Network:", "outbound-"} {
+				if strings.Contains(out, forbidden) {
+					t.Errorf("preamble contains %q with sandbox.allow_network_outbound=%t; got:\n%s",
+						forbidden, tc.allowNetworkOutbound, out)
+				}
 			}
 		})
 	}
@@ -182,7 +169,6 @@ func TestEnvironmentProvider_ActiveWarnings_DevModeBypass(t *testing.T) {
 	// Inject via mockProvider — tests the renderer's warning section directly.
 	p := &mockProvider{
 		sandboxMode:    "fallback",
-		networkPolicy:  envcontext.NetworkPolicy{OutboundAllowed: false},
 		workspacePath:  "/workspace",
 		omnipusHome:    "/home/.omnipus",
 		activeWarnings: []string{"dev_mode_bypass is ACTIVE — auth checks are relaxed. Do not assume strict auth."},
@@ -199,7 +185,6 @@ func TestEnvironmentProvider_ActiveWarnings_DevModeBypass(t *testing.T) {
 	// Without the warning, section should be absent.
 	pNoWarn := &mockProvider{
 		sandboxMode:   "fallback",
-		networkPolicy: envcontext.NetworkPolicy{OutboundAllowed: false},
 		workspacePath: "/workspace",
 		omnipusHome:   "/home/.omnipus",
 	}
@@ -218,7 +203,6 @@ func TestEnvironmentProvider_ActiveWarnings_WindowsFlockNoop(t *testing.T) {
 	// Inject the Windows warning directly via mock — the renderer must include it.
 	p := &mockProvider{
 		sandboxMode:   "fallback",
-		networkPolicy: envcontext.NetworkPolicy{OutboundAllowed: false},
 		workspacePath: "/workspace",
 		omnipusHome:   "/home/.omnipus",
 		activeWarnings: []string{
@@ -257,7 +241,6 @@ func TestEnvironmentProvider_ActiveWarnings_WindowsNoSandboxBackend(t *testing.T
 	// Inject the warning directly via mock — the renderer must include it.
 	p := &mockProvider{
 		sandboxMode:   "fallback",
-		networkPolicy: envcontext.NetworkPolicy{OutboundAllowed: false},
 		workspacePath: "/workspace",
 		omnipusHome:   "/home/.omnipus",
 		activeWarnings: []string{
@@ -419,7 +402,6 @@ func TestEnvironmentProvider_NoSecretLeakage(t *testing.T) {
 			for _, injectVia := range []string{"sandboxMode", "workspace", "warning"} {
 				p := &mockProvider{
 					sandboxMode:   "fallback",
-					networkPolicy: envcontext.NetworkPolicy{OutboundAllowed: false},
 					workspacePath: "/workspace",
 					omnipusHome:   "/home/.omnipus",
 				}
@@ -455,7 +437,6 @@ func TestEnvironmentProvider_LegitimatePathsNotOverRedacted(t *testing.T) {
 	for _, p := range cases {
 		mp := &mockProvider{
 			sandboxMode:   "fallback",
-			networkPolicy: envcontext.NetworkPolicy{OutboundAllowed: false},
 			workspacePath: p,
 			omnipusHome:   "/home/.omnipus",
 		}
@@ -482,7 +463,6 @@ func TestEnvironmentProvider_NoHostnameLeakage(t *testing.T) {
 	// /Users/<hostname>/…), so we test with controlled, obviously non-hostname paths.
 	p := &mockProvider{
 		sandboxMode:   "fallback",
-		networkPolicy: envcontext.NetworkPolicy{OutboundAllowed: true},
 		workspacePath: "/workspace/agent",
 		omnipusHome:   "/home/omnipus",
 	}
@@ -504,7 +484,6 @@ func TestEnvironmentProvider_GracefulFieldFailure(t *testing.T) {
 	p := &mockProvider{
 		sandboxMode:   "", // will be overridden by the error path
 		sandboxErr:    errors.New("backend unavailable"),
-		networkPolicy: envcontext.NetworkPolicy{OutboundAllowed: false},
 		workspacePath: "/workspace",
 		omnipusHome:   "/home/.omnipus",
 	}
@@ -535,7 +514,6 @@ func TestEnvironmentProvider_GetEnvironmentContext_Below2000Runes(t *testing.T) 
 
 	p := &mockProvider{
 		sandboxMode:    "fallback",
-		networkPolicy:  envcontext.NetworkPolicy{OutboundAllowed: false},
 		workspacePath:  "/workspace",
 		omnipusHome:    "/home/.omnipus",
 		activeWarnings: bigWarnings,
@@ -596,7 +574,6 @@ func TestRenderSandboxMode_AllStatusShapes(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			p := &mockProvider{
 				sandboxMode:   tc.sandboxStr,
-				networkPolicy: envcontext.NetworkPolicy{OutboundAllowed: false},
 				workspacePath: "/workspace",
 				omnipusHome:   "/home/.omnipus",
 			}
@@ -610,13 +587,11 @@ func TestRenderSandboxMode_AllStatusShapes(t *testing.T) {
 	// Differentiation: two different modes produce two different preambles.
 	p1 := &mockProvider{
 		sandboxMode:   "off",
-		networkPolicy: envcontext.NetworkPolicy{},
 		workspacePath: "/ws",
 		omnipusHome:   "/h",
 	}
 	p2 := &mockProvider{
 		sandboxMode:   "fallback",
-		networkPolicy: envcontext.NetworkPolicy{},
 		workspacePath: "/ws",
 		omnipusHome:   "/h",
 	}
@@ -645,7 +620,6 @@ func TestRender_NilProvider(t *testing.T) {
 func TestRender_WorkspaceOverrideWins(t *testing.T) {
 	p := &mockProvider{
 		sandboxMode:   "fallback",
-		networkPolicy: envcontext.NetworkPolicy{OutboundAllowed: false},
 		workspacePath: "/original/workspace",
 		omnipusHome:   "/home/.omnipus",
 	}
@@ -669,7 +643,6 @@ func TestRender_WorkspaceOverrideWins(t *testing.T) {
 func TestRender_ContainsRequiredSections(t *testing.T) {
 	p := &mockProvider{
 		sandboxMode:   "fallback",
-		networkPolicy: envcontext.NetworkPolicy{OutboundAllowed: true},
 		workspacePath: "/workspace/agent",
 		omnipusHome:   "/home/.omnipus",
 	}
@@ -679,11 +652,18 @@ func TestRender_ContainsRequiredSections(t *testing.T) {
 		"## Environment",
 		"### Paths you can use",
 		"### Paths you cannot use",
-		"### Sandbox & network",
+		"### Sandbox",
 	}
 	for _, section := range required {
-		if !strings.Contains(out, section) {
-			t.Errorf("preamble missing required section %q; got:\n%s", section, out)
+		found := false
+		for _, line := range strings.Split(out, "\n") {
+			if line == section {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("preamble missing required section %q as a whole line; got:\n%s", section, out)
 		}
 	}
 }
@@ -702,7 +682,6 @@ func TestRender_PublicURL(t *testing.T) {
 	t.Run("non-empty PublicURL is rendered", func(t *testing.T) {
 		p := &mockProvider{
 			sandboxMode:   "fallback",
-			networkPolicy: envcontext.NetworkPolicy{OutboundAllowed: true},
 			workspacePath: "/workspace/agent",
 			omnipusHome:   "/home/.omnipus",
 			publicURL:     "https://pod-omnipus.fly.dev",
@@ -720,7 +699,6 @@ func TestRender_PublicURL(t *testing.T) {
 	t.Run("empty PublicURL omits the line", func(t *testing.T) {
 		p := &mockProvider{
 			sandboxMode:   "fallback",
-			networkPolicy: envcontext.NetworkPolicy{OutboundAllowed: true},
 			workspacePath: "/workspace/agent",
 			omnipusHome:   "/home/.omnipus",
 			publicURL:     "",
