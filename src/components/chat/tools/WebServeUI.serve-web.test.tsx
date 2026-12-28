@@ -408,7 +408,11 @@ const TERMINAL_STARTS = [
   { status: 'cancelled', badge: 'Cancelled', text: 'The turn was stopped before the dev server was ready.' },
 ] as const
 
-function savedDevStart(outcome: Pick<PositionedToolCall, 'status' | 'result' | 'error'>): void {
+function savedDevStart(
+  outcome: Pick<PositionedToolCall, 'status' | 'result' | 'error'>,
+  tool = 'serve_web',
+  params: PositionedToolCall['params'] = DEV_ARGS,
+): void {
   seedBucket([{
     id: 'preview-setup-reply',
     role: 'assistant',
@@ -417,8 +421,8 @@ function savedDevStart(outcome: Pick<PositionedToolCall, 'status' | 'result' | '
     status: 'done',
     tool_calls: [{
       id: 'preview-setup-call',
-      tool: 'serve_web',
-      params: DEV_ARGS,
+      tool,
+      params,
       ...outcome,
     }],
   }])
@@ -427,7 +431,10 @@ function savedDevStart(outcome: Pick<PositionedToolCall, 'status' | 'result' | '
 function previewProbeNetwork() {
   const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 503 }))
   vi.stubGlobal('fetch', fetchMock)
-  return () => fetchMock.mock.calls.filter(([, options]) => options?.method === 'HEAD')
+  return () => fetchMock.mock.calls.filter(([input, options]) => {
+    const address = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+    return options?.method === 'HEAD' || address === MODE2_URL || address === ISOLATED_URL
+  })
 }
 
 function expectDevStartProblem(text: string, badge: string): void {
@@ -483,5 +490,130 @@ describe('serve_web startup outcomes in live and reloaded chat', () => {
     await renderChatScreen()
     expectDevStartWarmup()
     expect(probes()).toEqual([[MODE2_URL, { method: 'HEAD' }]])
+  })
+})
+
+const STATIC_ARGS = { path: 'dist' }
+const LEGACY_STARTS = [
+  { tool: 'web_serve', args: DEV_ARGS },
+  { tool: 'serve_workspace', args: STATIC_ARGS },
+  { tool: 'run_in_workspace', args: DEV_ARGS },
+].flatMap((call) => TERMINAL_STARTS.map((outcome) => ({ ...call, ...outcome })))
+
+function renderLiveStart(
+  tool: string,
+  status: 'error' | 'cancelled' | 'success',
+  result: unknown,
+  args: PositionedToolCall['params'] = DEV_ARGS,
+): void {
+  const renderTool = captured[tool]
+  expect(renderTool, `live preview renderer for ${tool}`).toBeDefined()
+  render(renderTool!({
+    args,
+    result,
+    status: status === 'success' ? { type: 'complete' } : { type: 'incomplete', reason: status },
+    isError: status === 'error',
+  }) as React.ReactElement)
+}
+
+function expectTerminalPreview(tool: string, badge: string): void {
+  expect(screen.queryByText(/malformed result|waiting for|preview URL unavailable/i),
+    'a terminal start must not show a result diagnostic or say it is waiting').not.toBeInTheDocument()
+  const header = screen.getByTestId('webserve-tool-header')
+  expect(header).toHaveTextContent(tool)
+  expect(header).toContainElement(screen.getByText(badge, { exact: true }))
+  expect(screen.queryByTestId('preview-warmup')).not.toBeInTheDocument()
+  expect(screen.queryByTestId('preview-link')).not.toBeInTheDocument()
+  expect(screen.queryByTestId('preview-link-fallback')).not.toBeInTheDocument()
+}
+
+function expectExactStartProblem(text: string): void {
+  const problem = screen.getByTestId('webserve-start-problem')
+  expect(problem).toBeVisible()
+  // Match DOM text without Testing Library's whitespace normalization.
+  expect(problem.textContent).toBe(text)
+}
+
+const RESULT_ONLY_STARTS = TERMINAL_STARTS.flatMap((outcome) => [
+  { ...outcome, shape: 'text envelope', result: { text: outcome.text } },
+  { ...outcome, shape: 'plain string', result: outcome.text },
+])
+
+describe('preview startup terminal rendering', () => {
+  it.each(LEGACY_STARTS)('shows exact live $tool $status text without a preview', ({ tool, args, status, badge, text }) => {
+    const requests = previewProbeNetwork()
+    renderLiveStart(tool, status, text, args)
+    expectTerminalPreview(tool, badge)
+    expectExactStartProblem(text)
+    expect(requests(), 'no preview address request').toEqual([])
+  })
+
+  it.each(LEGACY_STARTS)('shows exact reloaded $tool $status text without a preview', async ({ tool, args, status, badge, text }) => {
+    const requests = previewProbeNetwork()
+    savedDevStart({ status, error: text }, tool, args)
+    await renderChatScreen()
+    expectTerminalPreview(tool, badge)
+    expectExactStartProblem(text)
+    expect(requests(), 'no preview address request').toEqual([])
+  })
+
+  it.each(RESULT_ONLY_STARTS)('shows exact reloaded $status text from a $shape with no saved error', async ({ status, badge, result, text }) => {
+    const requests = previewProbeNetwork()
+    savedDevStart({ status, result })
+    await renderChatScreen()
+    expectTerminalPreview('serve_web', badge)
+    expectExactStartProblem(text)
+    expect(requests(), 'no preview address request').toEqual([])
+  })
+
+  it.each(TERMINAL_STARTS)('shows only the terminal card header for a live $status start with no text', ({ status, badge }) => {
+    const requests = previewProbeNetwork()
+    // The live gateway sends null for cancellation with no admitted text.
+    renderLiveStart('serve_web', status, status === 'cancelled' ? null : '')
+    expectTerminalPreview('serve_web', badge)
+    expect(screen.queryByTestId('webserve-start-problem')).not.toBeInTheDocument()
+    expect(requests(), 'no preview address request').toEqual([])
+  })
+
+  it.each(TERMINAL_STARTS)('shows only the terminal card header for a reloaded $status start with no text', async ({ status, badge }) => {
+    const requests = previewProbeNetwork()
+    savedDevStart({ status })
+    await renderChatScreen()
+    expectTerminalPreview('serve_web', badge)
+    expect(screen.queryByTestId('webserve-start-problem')).not.toBeInTheDocument()
+    expect(requests(), 'no preview address request').toEqual([])
+  })
+
+  it('does not request the address or offer a link when a failed start has a valid preview result', () => {
+    const requests = previewProbeNetwork()
+    renderLiveStart('serve_web', 'error', JSON.stringify(DEV_RESULT))
+    expect(requests(), 'failed starts must not probe even a valid preview address').toEqual([])
+    expectTerminalPreview('serve_web', 'Failed')
+  })
+
+  it('keeps the dedicated malformed result message for a successful start', () => {
+    const requests = previewProbeNetwork()
+    renderLiveStart('serve_web', 'success', '{"kind":"dev"}')
+    expect(screen.getByText('web_serve tool returned a malformed result — cannot render preview.', { exact: true })).toBeVisible()
+    expect(requests(), 'malformed success has no address to request').toEqual([])
+  })
+
+  it('preserves line breaks and edge spaces in live startup failure text', () => {
+    const text = '  Could not start the server.\n  Address already in use.  '
+    const requests = previewProbeNetwork()
+    renderLiveStart('serve_web', 'error', text)
+    expectTerminalPreview('serve_web', 'Failed')
+    expectExactStartProblem(text)
+    expect(requests(), 'no preview address request').toEqual([])
+  })
+
+  it('shows a reloaded static startup failure without a command or preview', async () => {
+    const text = 'The published files could not be opened.'
+    const requests = previewProbeNetwork()
+    savedDevStart({ status: 'error', error: text }, 'serve_web', STATIC_ARGS)
+    await renderChatScreen()
+    expectTerminalPreview('serve_web', 'Failed')
+    expectExactStartProblem(text)
+    expect(requests(), 'no preview address request').toEqual([])
   })
 })
