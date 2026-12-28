@@ -8,6 +8,8 @@ package agent
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -150,6 +152,7 @@ type LiveLimits struct {
 	inflight  map[string]chan struct{}  // key → closed when its fetch has ended
 	failedAt  map[string]time.Time
 	failedHow map[string]LiveWindowFailure // key → how the query marked in failedAt ended
+	failedOn  map[string]string            // key → liveConnectionMark of the connection that query used
 	saveMu    sync.Mutex                   // one cache file write at a time; never held with mu
 	wg        sync.WaitGroup
 
@@ -198,6 +201,7 @@ func NewLiveLimits(opts LiveLimitsOptions) *LiveLimits {
 		inflight:   map[string]chan struct{}{},
 		failedAt:   map[string]time.Time{},
 		failedHow:  map[string]LiveWindowFailure{},
+		failedOn:   map[string]string{},
 	}
 	ll.lifetime, ll.cancel = context.WithCancel(context.Background())
 	if ll.credential == nil {
@@ -263,12 +267,14 @@ func (ll *LiveLimits) lookup(provider, baseURL, model string, localKey func() st
 	if _, busy := ll.inflight[key]; busy {
 		return 0, false
 	}
-	if at, failed := ll.failedAt[key]; failed && now.Sub(at) < liveLimitsFailureBackoff {
-		return 0, false
-	}
-
 	target, ok := ll.planLocked(provider, baseURL, model, localKey)
 	if !ok {
+		return 0, false
+	}
+	// The pause after a failure belongs to the connection as it was saved
+	// then: the same address with a corrected key or password is asked.
+	if at, failed := ll.failedAt[key]; failed && now.Sub(at) < liveLimitsFailureBackoff &&
+		ll.failedOn[key] == liveConnectionMark(target) {
 		return 0, false
 	}
 	if ll.lifetime.Err() != nil {
@@ -437,6 +443,7 @@ func (ll *LiveLimits) RetryUnanswered(provider, baseURL, model string) {
 	if how := ll.failedHow[key]; how == LiveWindowNoAnswer || how == LiveWindowModelMissing {
 		delete(ll.failedAt, key)
 		delete(ll.failedHow, key)
+		delete(ll.failedOn, key)
 	}
 }
 
@@ -484,6 +491,7 @@ func (ll *LiveLimits) recordOutcome(key string, t liveTarget, window int, err er
 	if err != nil || window <= 0 || window > liveLimitsMaxWindow {
 		ll.failedAt[key] = now
 		ll.failedHow[key] = liveFailureOf(err)
+		ll.failedOn[key] = liveConnectionMark(t)
 		fields := map[string]any{"provider": t.provider, "model": t.model, "base_url": liveSafeURL(t.baseURL)}
 		if err != nil {
 			fields["error"] = err.Error()
@@ -495,6 +503,7 @@ func (ll *LiveLimits) recordOutcome(key string, t liveTarget, window int, err er
 	}
 	delete(ll.failedAt, key)
 	delete(ll.failedHow, key)
+	delete(ll.failedOn, key)
 	changed := true
 	if prev, ok := ll.entries[key]; ok && prev.Window == window {
 		changed = false
@@ -729,18 +738,40 @@ func liveLimitsKey(provider, baseURL, model string) string {
 	return provider + "\x1f" + liveSafeURL(baseURL) + "\x1f" + model
 }
 
-// liveSafeURL is a saved address as it may be written to the log and to the
-// cache file: a password inside it is replaced (url.URL.Redacted). An address
-// without one comes back unchanged.
+// liveSafeURL is a saved address as it may be written to the log, to an error
+// text and to the cache file: user name, password, the values of the query and
+// the part after "#" are replaced. An address without any of them comes back
+// unchanged.
 func liveSafeURL(raw string) string {
 	u, err := url.Parse(raw)
 	if err != nil {
 		return "(address not readable)"
 	}
-	if _, has := u.User.Password(); !has {
+	if u.User == nil && u.RawQuery == "" && u.Fragment == "" {
 		return raw
 	}
-	return u.Redacted()
+	safe := *u
+	if u.User != nil {
+		safe.User = url.User("xxxxx")
+	}
+	if u.RawQuery != "" {
+		query := u.Query()
+		for name := range query {
+			query[name] = []string{"xxxxx"}
+		}
+		safe.RawQuery = query.Encode()
+	}
+	safe.Fragment, safe.RawFragment = "", ""
+	return safe.String()
+}
+
+// liveConnectionMark tells one saved connection from the same address saved
+// with another secret: a short hash of the address as saved and the key sent
+// with it. It is kept in memory only, beside a remembered failure, so that a
+// corrected key or password is asked at once.
+func liveConnectionMark(t liveTarget) string {
+	sum := sha256.Sum256([]byte(t.baseURL + "\x00" + t.apiKey))
+	return hex.EncodeToString(sum[:8])
 }
 
 func liveEntryFresh(e liveLimitEntry, now time.Time) bool {
