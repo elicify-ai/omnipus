@@ -462,7 +462,8 @@ function AssistantTextPart() {
   const revealed = useContext(ThreadRevealContext)
   return (
     <TextPartErrorBoundary>
-      <div>
+      {/* Marks the text of a live reply for the reading place (useHistoryViewport). */}
+      <div data-live-text>
         <MarkdownText smooth={revealed ? true : CATCH_UP_SMOOTH} />
       </div>
     </TextPartErrorBoundary>

@@ -30,7 +30,7 @@ import { useToolApprovalStore } from '@/store/toolApproval'
 import { useUiStore } from '@/store/ui'
 import { useWorkspacesStore } from '@/store/workspacesStore'
 import type { Attachment, Message as WireMessage, SessionHistoryResponse } from '@/lib/api/generated/openapi-types'
-import type { CatchUpCompleteFrame, DoneFrame, MediaFrame, ReplayMessageFrame, ServerFrame, UserMessageFrame } from '@/lib/api/generated/asyncapi-types'
+import type { CatchUpCompleteFrame, DoneFrame, MediaFrame, ReplayMessageFrame, ServerFrame, UserMessageFrame, WsFrame } from '@/lib/api/generated/asyncapi-types'
 import { ReplayMessageFrame as ReplayMessageSchema } from '@/lib/api/generated/ws-schemas'
 import { emptyHistoryPage, type HistoryReadPort } from '../../../tests/chat-history-paging/legacy-fixtures'
 import {
@@ -507,6 +507,10 @@ async function withConnectedReplayThread(observe: () => Promise<void>): Promise<
   })
 }
 
+function expectParsedServerFrame(result: WsFrame, frame: ServerFrame): asserts result is ServerFrame {
+  expect(result, `the parser preserves the ${frame.type} payload`).toEqual(frame)
+}
+
 // ReplayMessageFrame.yaml — persisted identity, client_message_id, history_origin.
 // The optional replay attachments use UserMessageFrame.yaml — attachments.
 async function deliverOwnReplay(saved: WireMessage): Promise<void> {
@@ -535,7 +539,7 @@ async function deliverOwnReplay(saved: WireMessage): Promise<void> {
       throw new Error('BLOCKED: replay_message.attachments is missing from the generated schema — required by #2310 connected reload.')
     }
     if (!result) throw new Error(`The ${frame.type} fixture did not pass contract validation.`)
-    expect(result, `the parser preserves the ${frame.type} payload`).toEqual(frame)
+    expectParsedServerFrame(result, frame)
     return result
   })
   act(() => {
