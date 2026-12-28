@@ -66,8 +66,9 @@ function Reader({ range, revision, prefix, scrollbar, controls }: ReaderProps) {
           {scrollbar && indexOf(message.historyPosition) === nearEndRow && <>
             <Button>Read more</Button>
             <a href="#saved-details">Read details</a>
-            <pre data-testid="scrolling-code" style={{ overflow: 'auto' }}><code>Saved code</code></pre>
-            <div data-testid="scrolling-table" style={{ overflow: 'auto' }}><table><tbody><tr><td>Saved table</td></tr></tbody></table></div>
+            {/* jsdom does not expose the overflow shorthand through computed overflowX/overflowY. */}
+            <pre data-testid="scrolling-code" style={{ overflowX: 'auto', overflowY: 'auto' }}><code>Saved code</code></pre>
+            <div data-testid="scrolling-table" style={{ overflowX: 'auto', overflowY: 'auto' }}><table><tbody><tr><td>Saved table</td></tr></tbody></table></div>
           </>}
         </article>)}
     </div>
