@@ -444,9 +444,13 @@ async function waitForLoadedTrigger(): Promise<HTMLElement> {
   return screen.getByTestId('composer-model-selector')
 }
 
-/** Opens the free-text model field from the empty-catalogue state the way a
- *  person does: click "Enter manually", then find the "Model slug" box. */
+/** A connected provider with no model rows offers manual entry inside the
+ *  open picker. With no provider the same action is already shown inline. */
 async function openManualModelField(user: ReturnType<typeof userEvent.setup>): Promise<HTMLElement> {
+  if (!screen.queryByRole('button', { name: 'Enter manually' })) {
+    const trigger = await screen.findByRole('combobox', { name: /^Model selector/ })
+    if (trigger.getAttribute('aria-expanded') !== 'true') await user.click(trigger)
+  }
   await user.click(await screen.findByRole('button', { name: 'Enter manually' }))
   return screen.getByRole('textbox', { name: 'Model slug' })
 }
@@ -498,6 +502,21 @@ afterEach(() => {
 // ── Effort control appears once agents land — RED on pre-change code ─────────
 
 describe('ModelPicker — the agents answer arrives last', () => {
+  it('shows that the agent model is loading, then shows the model without a click', async () => {
+    const client = makeClient()
+    const lateAgents = await stageLateAgents(client)
+    openChat('sess-waiting-for-agent-model')
+    renderPicker(client)
+    await vi.waitFor(() => expect(client.getQueryState(['agents'])?.fetchStatus).toBe('fetching'))
+    expect.soft(screen.getByTestId('composer-model-selector'), 'the model is not known while the agents response is held').toHaveTextContent(/^Loading model…$/)
+
+    await act(async () => { lateAgents.resolve(DEFAULT_AGENTS) })
+    await vi.waitFor(() => expect(client.getQueryState(['agents'])?.status).toBe('success'))
+    await vi.waitFor(() => expect(screen.getByTestId('composer-model-selector')).toHaveAttribute('aria-label', 'Model selector, z-ai/glm-5.2'))
+    expect(useChatStore.getState().nextModel, 'the arriving list is not a user pick').toBeNull()
+    expect(useChatStore.getState().nextModelProvider).toBeNull()
+  })
+
   it('the effort control appears with the agent\'s model and its provider once the list lands', async () => {
     const client = makeClient()
     const lateAgents = await stageLateAgents(client)

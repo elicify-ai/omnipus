@@ -503,20 +503,15 @@ describe('ModelPicker — modelSelectorOpen/setModelSelectorOpen ui-store wiring
 
 // ── activeAgentModel placeholder fallback ────────────────────────────────────────
 
-// Waits until ModelSelector has left its transient "catalogEmpty" loading
-// state — the providers query starts empty on first render, so the trigger
-// briefly renders as a disabled placeholder <div> (no role, "Connect a
-// provider…" text) at the SAME testid before switching to the real
-// interactive <button role="combobox"> once fetchProviders resolves. That
-// switch is a different DOM element (div → button), so any reference
-// captured before this settles is stale — callers must re-query
-// screen.getByTestId(...) fresh after this resolves, not reuse an earlier
-// handle.
+// The combobox can already be present while its agent model is still loading.
+// Wait for that transient label to leave, not for any specific model or default.
 async function waitForLoadedTrigger(): Promise<HTMLElement> {
-  await vi.waitFor(() => {
-    expect(screen.getByTestId('composer-model-selector').getAttribute('role')).toBe('combobox')
+  return vi.waitFor(() => {
+    const trigger = screen.getByTestId('composer-model-selector')
+    expect(trigger.getAttribute('role')).toBe('combobox')
+    expect(trigger, 'the model box must not stay on "Loading model…"').not.toHaveTextContent('Loading model…')
+    return trigger
   })
-  return screen.getByTestId('composer-model-selector')
 }
 
 describe('ModelPicker — activeAgentModel fallback', () => {
