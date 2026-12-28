@@ -940,11 +940,11 @@ The Examples table in "Each published usage shape" is the dataset. Each row trac
 |---|---|---|---|
 | 1 | Clock plus 5 seconds | identical | Volatile notes |
 | 2 | Scratchpad text | identical | Volatile notes |
-| 3 | One newly loaded tool | different at the tool list, identical after the tool list only if the new tool is appended and the previous prefix matches up to the insertion point | Loaded tool |
+| 3 | One newly loaded tool | **Changed 2026-12-28.** ChatGPT sign-in: identical, tool list included; the tool appears at its place in the conversation. Native Claude: identical, except that the tool is appended at the end of the tool list marked as deferred, which must not cost a miss. Every other provider: as before (different at the tool list, identical after the tool list only if the new tool is appended and the previous prefix matches up to the insertion point) | Loaded tool |
 | 4 | Goal-setting narrowing | different, allowed | Goal narrowing |
 | 5 | History trimmed | different, allowed | Edge case, not a failure |
 
-Row 3's expected bytes are identical for the prefix that precedes the new tool, and different from the new tool onward. That is one miss at load time, then hits on later turns. The test fails if the clock change alone changes the prefix.
+Row 3 (changed 2026-12-28, see `loaded-tools-keep-the-start-spec.md`): for native Claude and the ChatGPT sign-in the expected bytes through prior history are identical, so the load itself causes no miss. For every other provider the expected bytes are identical for the prefix that precedes the new tool, and different from the new tool onward: one miss at load time, then hits on later turns. The test fails if the clock change alone changes the prefix.
 
 ### Regression test requirements
 
@@ -1159,11 +1159,13 @@ These are for a person checking the landed build. They are not part of the test 
 - **Expected outcome**: Both calls succeed. Cache read may be zero. The product does not show an error.
 - **Category**: Error
 
-### Scenario: Loading a tool misses once
+### Scenario: Loading a tool does not miss on Claude and ChatGPT
+
+Changed 2026-12-28 (was "Loading a tool misses once"); rules in `loaded-tools-keep-the-start-spec.md`.
 
 - **Setup**: A session that has already had a cache hit.
 - **Action**: Load one new tool, then send two more ordinary turns without loading another.
-- **Expected outcome**: The load turn may miss. A later turn can hit again. The tool is still listed on those later turns.
+- **Expected outcome**: On native Claude and on the ChatGPT sign-in the request after the load hits the cache like the one before it, and the tool can be called on that request and on the later turns. On every other provider the load turn may miss, a later turn can hit again, and the tool is still listed on those later turns.
 - **Category**: Edge Case
 
 ### Scenario: The goal note is still followed from the tail
@@ -1186,6 +1188,16 @@ These are for a person checking the landed build. They are not part of the test 
 - GitNexus was not available. Caller impact is inferred from search.
 
 ## Clarifications
+
+### 2026-12-28: loaded tools keep the start (#654)
+
+Measured reason and all rules: `loaded-tools-keep-the-start-spec.md`. This dated change wins over the older sentences it names; nothing else in this spec changes.
+
+- **D5, changed.** "They stay for the session" becomes: what stands before the conversation is fixed when the conversation starts, and a tool loaded later is added at its place in the conversation. It stays usable while that place is still part of the conversation and the tool is still allowed. On the ChatGPT sign-in the tool list no longer grows on a load. On native Claude a loaded tool is appended at the end of the tool list, marked as deferred, in load order, and nothing before it changes. On every other provider the list grows as before. This replaces "its definition is still advertised" in User Story 3, scenario 2, and the Behavioral Contract line "keeps it in the tool list until the session ends" for those two providers. Still true everywhere: the order is deterministic, a second session does not inherit the tool, and a Deny or a removed assignment removes it at once, even though the request then changes.
+- **D5, one more change.** A connected server that is only unreachable no longer changes the request: its tools stay where they are and a call returns the existing error. Only a Deny or a removed assignment removes them.
+- **D4, narrowed.** The tool-summary note stays behind the conversation, but its text no longer changes when a tool is loaded. Tools of a server that connects in the middle of a conversation are named in a short note at the end, not in that text.
+- **D4, extended.** A skill a person starts with `/name` no longer puts its text in front. The text follows the person's message, for the model only, and stays there.
+- **Unchanged:** the prohibition to send every allowed tool from the first turn. A tool that is not loaded is not sent, on any provider.
 
 ### 2026-10-15
 

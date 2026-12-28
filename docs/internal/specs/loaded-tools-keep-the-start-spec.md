@@ -1,0 +1,140 @@
+# Loaded tools and skills keep the start of the request (#654)
+
+Status: draft for review. Part of the epic "thinking and caching" (#2079, #2309). Built after the agent-loop half of the append-only work (`append-only-request-assembly-spec.md`), which it needs for notes that stay in place. Changes `prompt-caching-spec.md` (dated change of 2026-12-28 there).
+
+**Why.** A provider reuses a request only while its beginning is identical. Counted on one live instance over 16 days: right after a tool search, 76 % of the ChatGPT requests and 19 of 19 Claude requests reused nothing (normal: about 5 %); together about 55 million tokens not reused. Cause read in the code: a loaded tool is sorted into the tool list, which stands before everything else. The count shows the link, not a recorded request.
+
+**The rule.** What stands before the conversation is fixed when the conversation starts. Everything loaded later is added at its place in the conversation.
+
+**One mechanism for tools, skills and tools of connected servers:** each is an entry stored at the place in the conversation where it was loaded and sent again at that place on every later request. They differ only in what the entry holds: for a tool the name (its definition is taken from the tool registry at send time and each adapter writes it in its provider's form), for a skill the text itself as it was when loaded.
+
+## 1. What a person notices
+
+Nothing new on the screen; no setting. After the agent finds a tool or a skill is started, the next step should start faster and cost less on Claude and on the ChatGPT sign-in, because the provider can reuse the conversation so far.
+
+| Claim | How sure |
+|---|---|
+| A load changes the start of the request today | Verified in the code |
+| The missed requests come from that | Counted link, cause inferred |
+| Claude keeps its thinking after a load in the new form | Documented (section 3) |
+| Claude reuses the start after a load in the new form | Unknown: documented for a tool that was in the list from the start, not for one appended later. The hands-on test decides (section 5) |
+| ChatGPT does the same | Documented for the public API only; unknown for the ChatGPT sign-in. The hands-on test decides (section 5) |
+| How many of the 55 million tokens come back | Unknown until measured after the landing |
+
+## 2. Rules
+
+**The start**
+
+- **R1 Fixed start.** For one conversation the instructions, the skill menu, the list of tools sent as callable from the first request (levels "full" and the search tools), and the "More tools" text are fixed at its first request. Loading a tool, a skill or a server's tool changes none of them.
+- **R2 "More tools" text.** It lists every tool the agent may find, loaded or not, and its text does not change on a load. It is kept for the conversation like the skill menu.
+- **R3 A server that connects later.** Its tool names come once as a short note at the end of the conversation ("New tools can be found: …", wording per the product voice guide), not into the "More tools" text.
+
+**Tools (also tools of connected servers)**
+
+- **R4 The entry.** When our tool search loads tools, the stored result message of that search carries their names (`Message.LoadedTools`, saved with the message in the private archive). A tool is loaded exactly while such an entry is part of the conversation as sent and the agent is still allowed the tool. There is no second list in memory.
+- **R5 Claude (native Anthropic address, models the provider lists for tool search).** `tools` holds the fixed callable tools, unchanged, then only the loaded tools, each with `"defer_loading": true`, in the order they were loaded (order of the entries in the conversation, then order inside an entry; a tool loaded twice stands at its first place). A tool that is not loaded is not sent. The cache mark sits on the last tool that is not deferred. In the request that first carries a loaded tool, the tool is both appended and referred to. The search result with an entry is sent as
+  `{"type":"tool_result","tool_use_id":ID,"content":[{"type":"tool_reference","tool_name":NAME},…]}`, one reference per loaded name, in stored order. Tools of a server that connects later are handled the same way, with nothing special.
+- **R6 ChatGPT sign-in.** `tools` holds only the fixed callable tools and never grows. Directly after the `function_call_output` of the search with an entry comes
+  `{"type":"additional_tools","role":"developer","tools":[{"type":"function","name":…,"description":…,"parameters":…},…]}` with the loaded tools in stored order.
+- **R7 Every other provider and model.** As today: loaded tools are sorted into `tools`; the one miss at load time stays.
+- **R8 Calling.** Unchanged: only a loaded tool can be run; permission and approval are checked at every call.
+- **R9** (not used).
+
+**Skills**
+
+- **R10 Loaded by the agent.** Unchanged: the text is the result of the Skill tool call and stays there.
+- **R11 Started by a person with `/name`.** After the existing permission check, the skill text is stored as an entry for the model only, directly after the person's message, and stays for the rest of the conversation. Its heading keeps the words "active for this request". The chat shows what it shows today. The text is no longer written into the instructions; that code path is deleted, with no second way.
+- **R12 Later changes to a skill.** A stored entry keeps the text as it was. Editing or removing the skill changes nothing already in a conversation; the next `/name` or load stores the new text, or gets today's "not found" answer.
+
+**The three allowed changes to earlier content** (each may cost one missed request; for Claude the kept thinking before it is left out once and counted, as #2079 rules for a rewritten request)
+
+- **R13 Forbidden.** When a tool is denied or its assignment removed, it disappears from the next request: its definition, and its name in every entry (Claude: the reference; ChatGPT: the tool in the `additional_tools` item; an emptied item or result falls back to the plain result text). Never is a reference sent without its definition. The remaining loaded tools keep their order among themselves.
+- **R14 Shortened chat.** Entries inside the removed part go with it: such a tool is no longer loaded and can be found again; such a skill text is gone and can be started again. Nothing is copied forward.
+- **R15 Settings changed by the person** (levels, policy, skills, instructions): the start is fixed again at the next request.
+
+**Other situations**
+
+- **R16 Restart.** Entries are stored, so the request after a restart is built the same way and loaded tools stay loaded, in the same order, because the order is read from the stored entries and from nothing else. The "More tools" text and the fixed tool list are taken again from the then-current state.
+- **R17 Helper agent.** Its run is its own conversation with its own start and its own entries; nothing is inherited either way.
+- **R18 Change of model or provider, and fallback.** Entries are neutral. Each request is written in the form of the provider it goes to (R5, R6 or R7), so a tool loaded under one provider is loaded under the next. A tool loaded in an earlier turn is handled like one loaded in this turn.
+- **R19 Limit.** Claude needs at least one tool that is not deferred. Our own search tool is one whenever something can be loaded, so no code is needed beyond a test.
+- **R20 Unreachable server:** its tools stay in the request; a call returns the existing error. Only R13 removes them.
+
+## 3. Answers the design depends on
+
+| Question | Answer | Source |
+|---|---|---|
+| Does Claude's kept thinking survive a newly added tool? | Yes in this form. "A tool with `defer_loading: true` stays out of Claude's context and the prefix check until a message or tool search result refers to it. Until then, adding, updating, or removing it isn't a change. Afterward it is." A plain addition to `tools` "makes the thinking already in the conversation invalid". For a tool learned later: "Add the tool to the end of `tools` with `defer_loading: true`, which isn't a change, then offer it by name." | Anthropic, change tools or instructions |
+| Does the cache also survive a tool appended as deferred? | **Unknown.** That page speaks only about kept thinking and has no word on caching. The caching page says "Deferred tools are not included in the system-prompt prefix. … The prefix is untouched, so prompt caching is preserved", written for a tool that was in the list from the first request. The cache order is tools, then instructions, then messages, so a counted appended tool would cost everything. Step 2 of the hands-on test decides; if it misses, Claude stays under R7. | Anthropic, tool use with prompt caching |
+| Can a forbidden tool that was referred to earlier break the request? | Yes, if only the definition is removed: HTTP 400 "Tool reference 'unknown_tool' not found in available tools". Hence R13 removes both. | Anthropic, tool search tool |
+| Limits | "At least one tool must have defer_loading=false." "A tool with `defer_loading: true` can't also carry `cache_control`: the API returns a 400." | same |
+| Works with our own search? | Yes: "return a standard `tool_result` with `tool_reference` blocks in the content array"; "Every tool referenced must have a corresponding tool definition in the top-level `tools` parameter". | same |
+| ChatGPT form | "Tools in an `additional_tools` item become available only after that item appears in the input. … preserve the item's position". To take a tool away: "remove it from the … item you supplied. Changing the list invalidates the model's cache from that point on." `additional_tools` items take no cache breakpoint. | OpenAI, tool search; prompt caching |
+
+**Unknown:** whether the ChatGPT sign-in accepts `additional_tools`; whether Claude accepts a text block beside the references in one result (this spec sends references only). The sentence on appending a deferred tool stands in a list item that also names a beta header for offering the tool by a system message; this spec offers it through the search result, for which the tool search page names no header. Step 2 of the hands-on test confirms that none is needed.
+
+## 4. Where the code changes
+
+| File::function | Change | Lines (about) |
+|---|---|---|
+| `pkg/providers/protocoltypes/types.go::Message`, `ToolDefinition` | `LoadedTools []string`; `Deferred bool` (never serialized) | 8 |
+| `pkg/session/model_payload.go::EncodeModelPayload`, `DecodeModelPayload` | store `loaded_tools` | 8 |
+| `pkg/agent/loop_wire.go::registerToolSearch`, `loop_run_turn_tools.go::recordToolResult` | put accepted names on the result message (R4) | 30 |
+| `pkg/agent/loop_search.go`, `prompt_cache_sessions.go::pruneLoadedTools`, `restoreLoadedToolRetention`, `cacheToolSurface` | loaded set read from the conversation; fixed start (R1, R4, R13, R14) | 60 |
+| `pkg/agent/tool_manifest.go::buildCompressedToolDefs`, `buildToolManifestNote`; `tool_surface.go::manifestLoadedTools` | three forms by provider, load order from the entries; fixed "More tools" text; late-server note (R2, R3, R5 to R7) | 45 |
+| `pkg/providers/anthropic/provider.go::translateTools`, `anthropicToolResult`; `cache_marks.go::markCache` | R5 | 35 |
+| `pkg/providers/openai_responses_common/responses_common.go::TranslateMessages`, `TranslateTools` | R6 | 35 |
+| `pkg/agent/context.go::buildActiveSkillsContext` (deleted), `loop_slash.go::activeSkillNames`, `loop_run_turn.go` (two callers) | R11 | 45 |
+
+About 265 lines. No contract file, no screen. The stored format gains one private field.
+
+## 5. Tests
+
+Expected values come from the provider documentation quoted above and this spec. A red test with a local stand-in, "a tool search does not change what stands before the conversation", is written separately on the release line. **It covers** R1 for tools: instructions and tool list identical before and after a load. **It does not cover** the rows below.
+
+| Rule | Test | Proves | Planted fault that must turn it red |
+|---|---|---|---|
+| R1, R2 | `TestStart_UnchangedAfterLoad` (table: tool, server tool, skill by agent, skill by `/name`) | Bytes of instructions, tool list and "More tools" text equal on the requests before and after | Remove the loaded tool's line from "More tools"; sort the tool into `tools` |
+| R3 | `TestLateServer_NoteAtEnd` | Names appear once in a note after the conversation; "More tools" bytes equal | Rebuild "More tools" from the registry |
+| R4 | `TestLoadEntry_StoredAndOnlySource` | Entry survives the archive round trip; with the entry removed from the history the tool is not loaded | Keep a second list in memory |
+| R5 | `TestClaudeRequest_DeferredAndReferenced` | Before a load `tools` holds no deferred tool; after loads of z then a: fixed tools byte-identical, then z, a, both deferred; mark on the last non-deferred tool; result holds exactly the references; a server tool the same | Sort the loaded tools by name; send every findable tool; send the definition without `defer_loading`; reference a tool missing from `tools` |
+| R6 | `TestChatGPTRequest_AdditionalTools` | `tools` equal to the first request; item with exact shape directly after the search output; second load makes a second item | Append to `tools`; put the item at the end of the input |
+| R7 | `TestOtherProviders_AsToday` | Request for an OpenAI-compatible provider and for a non-native Anthropic address equals today's | Send `defer_loading` to them |
+| R10, R11 | `TestSlashSkill_TextFollowsMessage` | Instructions equal before, during and after the turn; text with "active for this request" directly after the person's message, also on the next turn; absent from the chat projection; not stored when the permission check refuses | Write the text into the instructions; drop it after the turn |
+| R11 | (names of the existing tests that expect the old place: supplied by the author of the red test) | | |
+| R12 | `TestSkillEntry_KeepsLoadedText` | After edit and after removal the stored text is unchanged; a new `/name` stores the new text | Re-read the skill at send time |
+| R13 | `TestForbiddenTool_GoneEverywhere` | Next request: no definition, no reference, no `additional_tools` entry; call refused; other loaded tools in their old order | Remove only the definition; re-sort the rest |
+| R14 | `TestShortenedChat_EntriesGoWithIt` | After shortening: tool not loaded, findable again; skill text absent | Copy entries forward |
+| R15 | `TestSettingsChange_NewStart` | Level change: the next request has the new start, later requests are stable again | Keep the old start |
+| R16 | `TestRestart_SameRequest` | Fresh process, same archive: request bytes equal, `tools` in the same load order; tool callable | Keep entries or their order only in memory |
+| R17 | `TestHelper_OwnStartOwnEntries` | Helper request holds none of the parent's entries and the reverse | Share the loaded set by agent |
+| R18 | `TestProviderSwitch_SameEntriesOtherForm` | Same history sent to Claude, ChatGPT and a third provider gives R5, R6 and R7; a tool loaded in an earlier turn included | Decide the form once per conversation |
+| R19 | `TestClaudeRequest_SearchToolNotDeferred` | With loaded tools present, our search tool is in `tools` without `defer_loading` | Defer every tool |
+| R20 | `TestUnreachableServer_ToolsStay` | Server down between two requests: request bytes equal; a call returns the existing error | Drop the tools of a server that does not answer |
+| Scenario | `TestLoadedTool_NoMissOnClaudeAndChatGPT` (stand-in that reports reuse by comparing the beginning with the request before) | The changed scenario in `prompt-caching-spec.md`: no miss for Claude and ChatGPT, one miss elsewhere | Any change before the conversation on a load |
+
+## 6. Hands-on test with real models
+
+Run on a build that holds the append-only work. Same steps on both providers; log level info, reading the existing per-call usage line.
+
+1. One agent with at least 20 findable tools and one connected tool server. Start a chat; send two short messages (the second must show reuse).
+2. Ask for something that needs a tool not yet loaded. The request right after the search must show reuse like the one before, and the tool must run.
+3. Start a skill with `/name`; the next request must show reuse. Send another message; the skill text is still followed.
+4. Connect a second tool server; send a message; reuse must hold. Ask for one of its tools.
+5. Deny a loaded tool; the next request may miss once, must not fail, and the tool is refused.
+
+- **Claude, own key:** step 2 is the open point of section 3: it is answered before the build, by two short made-up conversations sent directly to Claude. The first form that keeps the reuse is built, and only that one: (1) only the loaded tools, added at the end as deferred (R5 as written); (2) every findable tool deferred from the first request, the form the caching page documents; then R5 is rewritten before the build; (3) today's form with its one miss (R7). The steps above then confirm it in the product. Direct test and steps together at most 1 USD.
+- **ChatGPT sign-in** (a test instance signed in under "ChatGPT (subscription)"; an API key cannot stand in): if step 2 is refused or shows no reuse, R6 is switched off and ChatGPT stays under R7; that is a result, not a failure of the landing. No extra bill; the plan reports tokens.
+
+## 7. Not included, and docs
+
+- A change for providers without such a form. Sending every allowed tool from the first turn (that prohibition stays as it is). The provider's own search tools. The goal-setting step that narrows the tool list (stays as specified). Rereading of workspace instructions at every request. Any change to permissions.
+- **User docs:** `docs/skills.md`: one sentence that a skill started with `/name` applies from that message on and can be started again in a long chat. `docs/tools.md`: one sentence that a found tool may have to be found again after a long chat was shortened. `docs/operations/observability.md`: nothing new. No screen changes.
+
+## Sources (read in full 2026-12-28)
+
+- Anthropic, Tool search tool: <https://platform.claude.com/docs/en/agents-and-tools/tool-use/tool-search-tool>
+- Anthropic, Tool use with prompt caching: <https://platform.claude.com/docs/en/agents-and-tools/tool-use/tool-use-with-prompt-caching>
+- Anthropic, Change tools or instructions (sections on tools and `defer_loading`): <https://platform.claude.com/docs/en/build-with-claude/preserved-thinking/change-tools-or-instructions>
+- OpenAI, Prompt caching: <https://developers.openai.com/api/docs/guides/prompt-caching>
+- OpenAI, Tool search (sections "Advanced usage"): <https://developers.openai.com/api/docs/guides/tools-tool-search>
