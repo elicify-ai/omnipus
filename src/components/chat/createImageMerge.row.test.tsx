@@ -17,6 +17,7 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { act, render, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import * as React from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { useMessagePartText } from '@assistant-ui/react'
@@ -25,6 +26,8 @@ import { useSessionStore } from '@/store/session'
 import { useConnectionStore } from '@/store/connection'
 import { useChatPreferencesStore } from '@/store/chatPreferences'
 import { useToolApprovalStore } from '@/store/toolApproval'
+import { useUiStore } from '@/store/ui'
+import { useWorkspacesStore } from '@/store/workspacesStore'
 import type { Message as WireMessage } from '@/lib/api/generated/openapi-types'
 import type { CatchUpCompleteFrame, DoneFrame, MediaFrame, ServerFrame } from '@/lib/api/generated/asyncapi-types'
 import { emptyHistoryPage, type HistoryReadPort } from '../../../tests/chat-history-paging/legacy-fixtures'
@@ -292,9 +295,13 @@ beforeEach(() => {
   useChatStore.setState(useChatStore.getInitialState(), true)
   useSessionStore.setState(useSessionStore.getInitialState(), true)
   useConnectionStore.setState(useConnectionStore.getInitialState(), true)
+  useUiStore.getState().closePanel()
+  useWorkspacesStore.getState().setActiveWorkspaceId(WS)
 })
 
 afterEach(() => {
+  useUiStore.getState().closePanel()
+  useWorkspacesStore.getState().setActiveWorkspaceId(useWorkspacesStore.getInitialState().activeWorkspaceId)
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
   vi.stubGlobal('ResizeObserver', ResizeObserverStub)
@@ -375,7 +382,8 @@ describe('#2310 T-41 — rendered created-picture row after a real page merge', 
       ])
       expect(within(row).getByRole('button', { name: 'merge-a.png' }), 'first thumbnail is named by its file name').toBeTruthy()
       expect(within(row).getByRole('button', { name: 'merge-b.png' }), 'second thumbnail is named by its file name').toBeTruthy()
-      expect(within(row).queryByTestId('create-image-row-open-library'), 'the row has the folder Open in Library').not.toBeNull()
+      const folder = within(row).getByRole('button', { name: 'Open in Library', exact: true })
+      expect(folder, 'the merged row shows its folder control').toHaveAttribute('data-testid', 'create-image-row-open-library')
       expect(largePictures(), 'pictures inside the row are not also drawn large').toHaveLength(1)
       const nextPic = largePictures().find(pic => callIdOf(pic) === next.callId)
       expect(nextPic, 'the next turn keeps its own large picture').toBeDefined()
@@ -387,6 +395,12 @@ describe('#2310 T-41 — rendered created-picture row after a real page merge', 
         mediaUrl(older.callId), mediaUrl(newer.callId), mediaUrl(next.callId),
       ])
       expect(thumbs().length, 'no duplicate thumbnail is rendered').toBe(2)
+
+      expect(useUiStore.getState().activePanel, 'the Library is closed before the folder button is pressed').toBeNull()
+      await userEvent.setup().click(folder)
+      await waitFor(() => expect(useUiStore.getState().activePanel, 'the merged row opens the Library at the images folder').toEqual({
+        id: 'library', context: { workspaceId: WS, path: 'images' },
+      }))
       view.unmount()
     })
   })

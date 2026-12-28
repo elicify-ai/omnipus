@@ -498,6 +498,54 @@ describe('#2310 T-41 created pictures through catch-up, reopen and page merge', 
     expect(pictureRow?.id, 'the picture is not attached to the typed user row after done').not.toBe(userId)
   })
 
+  it('a message typed after the picture keeps the picture and link on the assistant bubble before the turn ends', () => {
+    const sent: unknown[] = []
+    useConnectionStore.setState({
+      connection: { send: (frame: unknown) => { sent.push(frame); return true }, close() {} } as never,
+      isConnected: true,
+    } as never)
+    const callId = 'call-before-typing'
+    const path = 'images/before-typing.png'
+    const filename = 'before-typing.png'
+    const picture: Picture = { callId, path, filename }
+    const turnId = 'turn-before-typing'
+    const assistantId = 'assistant-before-typing'
+    deliver(
+      {
+        type: 'token', session_id: SID, agent_id: 'mia', turn_id: turnId,
+        message_id: assistantId, content: 'Making the picture.',
+      },
+      {
+        type: 'tool_call_start', session_id: SID, call_id: callId, tool: 'create_image',
+        params: { prompt: 'a picture before a steer' }, agent_id: 'mia',
+      },
+      {
+        type: 'tool_call_result', session_id: SID, call_id: callId, tool: 'create_image',
+        status: 'success', result: { text: successText(path) }, agent_id: 'mia',
+      },
+      {
+        type: 'media', session_id: SID, parts: [imagePart(callId, filename, path)], tool_call_id: callId,
+      },
+    )
+    expectPicturesOnce(allRows(), [picture])
+
+    const text = 'also make it blue'
+    useChatStore.getState().sendMessage(text)
+    expect(sent, 'the mid-turn message is sent as one steer').toHaveLength(1)
+    const afterSteer = allRows()
+    const typedRows = afterSteer.filter(row => row.role === 'user' && row.content === text)
+    expect(typedRows, 'the typed message has one user row before the turn ends').toHaveLength(1)
+    expect(typedRows[0]?.tool_calls, 'the typed message carries no tool call').toBeUndefined()
+    expect(typedRows[0]?.media, 'the typed message carries no picture').toBeUndefined()
+    expectPicturesOnce(afterSteer, [picture])
+    const pictureRow = afterSteer.find(row => row.tool_calls?.some(call => call.id === callId))
+    expect(pictureRow?.role, 'the picture stays on an assistant bubble').toBe('assistant')
+    expect(pictureRow?.id, 'the picture stays on the original assistant bubble').toBe(assistantId)
+
+    deliver({ type: 'done', session_id: SID, turn_id: turnId } satisfies DoneFrame)
+    expectPicturesOnce(allRows(), [picture])
+  })
+
   it('reopening after a separate send_file of the same file with another reference keeps one created picture', async () => {
     const callId = 'call-shared-created'
     const sentCallId = 'call-shared-sent'

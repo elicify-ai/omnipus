@@ -2,19 +2,10 @@
  * #2310 — a create_image call that was refused for approval, timed out, or
  * skipped because the turn was stopped.
  *
- * Oracle: docs/internal/specs/create-and-change-images-spec.md (a refusal or
- * failure says plainly what happened; only a stopped picture may say it may
- * be charged), ADR-058 D2 denialTable wording, and the saved transcript shape
- * from pkg/agent/approval_transcript.go::settleAskToolCallTranscript plus
- * pkg/gateway/replay.go::toolCallResultStatus.
- *
- * Live, REST reload and replay reload use the real ChatScreen and stores. The
- * three carriers carry the saved refusal differently, as the server sends it:
- * live tool_call_result status "error" with the saved sentence; REST saved
- * tool_call status "denied" with the saved result object; replay status
- * "error" with the saved result object. The refusal sentences (every
- * denialTable TranscriptText row and the unknownReasonText fallback) are read
- * from pkg/agent/tool_denial.go when the test runs.
+ * Live, REST reload and replay reload use the real ChatScreen and stores.
+ * Live carries the refusal as error text; REST and replay carry a saved result
+ * object. Literal expectations keep the screen cases independent of changes
+ * to the server's wording.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { readFileSync } from 'node:fs'
@@ -355,22 +346,50 @@ function parseUnknownReasonText(source: string): (reason: string) => string {
   return (reason: string) => parsed.value.replace('%s', () => reason)
 }
 
-const denialSource = stripGoComments(readFileSync(DENIAL_SOURCE_PATH, 'utf8'))
-const DENIAL_ROWS = parseDenialTable(denialSource)
+const DENIAL_ROWS = [
+  // The approval transcript preserves these sentences verbatim.
+  { reason: 'user', text: 'Not run: the approval request was denied.' },
+  { reason: 'timeout', text: 'Not run: the approval request expired before anyone answered it.' },
+  { reason: 'cancel', text: 'Not run: the turn was cancelled while the approval request was open.' },
+  { reason: 'saturated', text: 'Not run: too many approval requests were already pending.' },
+  { reason: '', text: 'Not run: the approval request was not granted.' },
+  // The security guide gives the sentences for unattended runs.
+  {
+    reason: 'auto-denied: ask-policy tool not allowed in a headless scheduled run',
+    text: 'Not run: this is a headless scheduled run with no operator available to approve ask-policy tools.',
+  },
+  {
+    reason: 'auto-denied: approval needed and nobody can be asked in this run',
+    text: 'Not run: needs approval, and nobody can be asked in this run.',
+  },
+  // Characterization tests pin wording that is not specified verbatim.
+  { reason: 'session canceled', text: 'Not run: the session was cancelled, which auto-denied this pending approval request.' },
+  { reason: 'restart', text: 'Not run: the gateway was shutting down when the approval request was cancelled.' },
+  { reason: 'batch_short_circuit', text: 'Not run: a prior call in the same batch was denied or canceled.' },
+  { reason: 'internal_error', text: 'Not run: an internal error prevented the approval request from being processed.' },
+  { reason: 'no_approver_configured', text: 'Not run: no approval mechanism is configured on this gateway.' },
+  { reason: 'missing_turn_id', text: 'Not run: an internal error (missing turn id) prevented the approval request from being processed.' },
+  { reason: 'policy_denied', text: 'Not run: tool execution was denied by policy.' },
+]
+
 const UNKNOWN_REASON = 'unclassified_reason_2310'
-const UNKNOWN_REFUSAL_TEXT = parseUnknownReasonText(denialSource)(UNKNOWN_REASON)
+const UNKNOWN_REFUSAL_TEXT = 'Not run: the tool call was refused (reason: unclassified_reason_2310). Treat this as permanent; do not retry — stop and report the blocker.'
+// Characterization test for the short screen sentence; the raw fallback is not for display.
+const UNKNOWN_SCREEN_TEXT = 'Not run: the picture request was refused.'
 const REFUSAL_CASES = [
-  ...DENIAL_ROWS.map((row, index) => ({
+  ...DENIAL_ROWS.map(({ reason, text }, index) => ({
     id: `table-${index}`,
-    label: row.label,
-    reason: row.reason,
-    text: row.text,
+    label: reason || '(empty reason)',
+    reason,
+    resultText: text,
+    expectedText: text,
   })),
   {
     id: 'unknown-reason',
     label: 'unknown reason fallback',
     reason: UNKNOWN_REASON,
-    text: UNKNOWN_REFUSAL_TEXT,
+    resultText: UNKNOWN_REFUSAL_TEXT,
+    expectedText: UNKNOWN_SCREEN_TEXT,
   },
 ]
 
@@ -646,57 +665,72 @@ afterEach(() => {
   vi.stubGlobal('ResizeObserver', ResizeObserverStub)
 })
 
-describe('#2310 refused create_image approval shows the plain refusal once, live and reloaded', () => {
-  it('reads at least 13 denialTable TranscriptText rows and the unknown-reason fallback from pkg/agent/tool_denial.go', () => {
-    expect(DENIAL_ROWS.length, 'denialTable rows found in Go source').toBeGreaterThanOrEqual(13)
-    expect(
-      DENIAL_ROWS.filter((row) => row.reason !== '').length,
-      'non-empty denialTable rows found in Go source',
-    ).toBeGreaterThanOrEqual(13)
-    const sentences = DENIAL_ROWS.map((row) => row.text)
-    expect(new Set(sentences).size, 'every table row has a distinct TranscriptText sentence').toBe(sentences.length)
-    for (const row of DENIAL_ROWS) {
-      expect(row.text, `row ${row.label} keeps the reader-facing "Not run: " form`).toMatch(/^Not run: /)
-    }
-    expect(UNKNOWN_REFUSAL_TEXT, 'unknown-reason fallback keeps the reader-facing "Not run: " form').toMatch(/^Not run: /)
-    expect(UNKNOWN_REFUSAL_TEXT, 'unknown-reason fallback includes the unknown reason').toContain(`(reason: ${UNKNOWN_REASON})`)
-  })
+it('the server refusal table has exactly the pinned reasons and sentences', () => {
+  const source = stripGoComments(readFileSync(DENIAL_SOURCE_PATH, 'utf8'))
+  const actual = parseDenialTable(source)
+  const entries = (rows: Array<Pick<DenialRow, 'reason' | 'text'>>) => rows
+    .map(({ reason, text }) => [reason, text] as const)
+    .sort(([a], [b]) => a.localeCompare(b))
+  expect(entries(actual), 'every server reason and its exact sentence is pinned').toEqual(entries(DENIAL_ROWS))
+  expect(actual.length, 'denialTable rows found in Go source').toBeGreaterThanOrEqual(13)
+  expect(actual.filter(row => row.reason !== '').length, 'non-empty denialTable rows found in Go source').toBeGreaterThanOrEqual(13)
+  const sentences = actual.map(row => row.text)
+  expect(new Set(sentences).size, 'every table row has a distinct TranscriptText sentence').toBe(sentences.length)
+  for (const row of actual) {
+    expect(row.text, `row ${row.label} keeps the reader-facing "Not run: " form`).toMatch(/^Not run: /)
+  }
+  expect(actual.map(row => row.reason), 'the unknown reason is not a classified reason').not.toContain(UNKNOWN_REASON)
+  const unknownText = parseUnknownReasonText(source)(UNKNOWN_REASON)
+  expect(unknownText, 'the raw fallback keeps its pinned sentence').toBe(UNKNOWN_REFUSAL_TEXT)
+  expect(unknownText, 'the raw fallback starts with "Not run: "').toMatch(/^Not run: /)
+  expect(unknownText, 'the raw fallback includes the unknown reason').toContain(`(reason: ${UNKNOWN_REASON})`)
+})
 
-  describe.each(REFUSAL_CASES)('$label', ({ id, label, reason, text }) => {
-    it(`live: ${label} shows "${text}" once with no charge or saved-picture words and no action`, async () => {
+function expectRefusalForCase(reason: string, expectedText: string): void {
+  expectPlainRefusal(expectedText)
+  if (reason === UNKNOWN_REASON) {
+    const body = document.body.textContent ?? ''
+    expect(body, 'the unknown refusal does not expose the internal reason').not.toContain(UNKNOWN_REASON)
+    expect(body, 'the unknown refusal does not expose instructions for the agent').not.toContain('Treat this as permanent; do not retry')
+  }
+}
+
+describe('#2310 refused create_image approval shows the plain refusal once, live and reloaded', () => {
+  describe.each(REFUSAL_CASES)('$label', ({ id, reason, resultText, expectedText }) => {
+    it('live shows the refusal once without charge or saved-picture wording or an action', async () => {
       const callId = `call-denied-live-${id}`
       seedSession(streamingTurn(), true)
       await withVirtualizerMetrics(async () => {
         await mount()
         sendFrames([
           startFrame(callId),
-          resultFrame(callId, text, 'error'),
+          resultFrame(callId, resultText, 'error'),
         ])
-        await screen.findByText(text, { exact: true })
+        await screen.findByText(expectedText, { exact: true })
       })
-      expectPlainRefusal(text)
+      expectRefusalForCase(reason, expectedText)
     })
 
-    it(`REST reload: ${label} shows "${text}" once with no charge or saved-picture words and no action`, async () => {
+    it('REST reload shows the refusal once without charge or saved-picture wording or an action', async () => {
       const callId = `call-denied-rest-${id}`
       seedSession([], false)
       await withVirtualizerMetrics(async () => {
         await mount()
-        await restReopen(callId, reason, text)
-        await screen.findByText(text, { exact: true })
+        await restReopen(callId, reason, resultText)
+        await screen.findByText(expectedText, { exact: true })
       })
-      expectPlainRefusal(text)
+      expectRefusalForCase(reason, expectedText)
     })
 
-    it(`replay reload: ${label} shows "${text}" once with no charge or saved-picture words and no action`, async () => {
+    it('replay reload shows the refusal once without charge or saved-picture wording or an action', async () => {
       const callId = `call-denied-replay-${id}`
       seedSession([], false)
       await withVirtualizerMetrics(async () => {
         await mount()
-        wsReopen(callId, reason, text)
-        await screen.findByText(text, { exact: true })
+        wsReopen(callId, reason, resultText)
+        await screen.findByText(expectedText, { exact: true })
       })
-      expectPlainRefusal(text)
+      expectRefusalForCase(reason, expectedText)
     })
   })
 
