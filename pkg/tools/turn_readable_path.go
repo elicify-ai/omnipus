@@ -2,6 +2,8 @@ package tools
 
 import (
 	"context"
+	"errors"
+	"io/fs"
 	"log/slog"
 	"path/filepath"
 	"regexp"
@@ -15,9 +17,9 @@ import (
 // It applies the rules read_file itself applies, in the same order: the turn's
 // filesystem policy (ResolveTurnFSPolicy), the guard for an agent's own
 // metadata files, then the path check for a read with the operator's allowed
-// patterns. restrict and patterns are the values read_file was built with. It
-// reads no content and records nothing: a "no" only means that the path is not
-// named to the agent.
+// patterns. restrict and patterns are the values read_file was built with. Then
+// it opens the file as read_file does and closes it. It reads no content and
+// records nothing: a "no" only means that the path is not named to the agent.
 func TurnReadablePath(
 	ctx context.Context, agentHome string, restrict bool, patterns []*regexp.Regexp, hostPath string,
 ) (string, bool) {
@@ -40,9 +42,15 @@ func TurnReadablePath(
 			slog.Warn("attached file: closing the path handle failed", "error", closeErr)
 		}
 	}()
-	info, err := handle.Stat()
-	if err != nil || !info.Mode().IsRegular() {
+	// The file is opened the way read_file opens it, and closed again: a file
+	// that is there and cannot be opened is not named to the agent.
+	file, err := handle.OpenRegularNonBlocking()
+	if err != nil {
+		slog.Warn("attached file: not named to the agent, it cannot be opened", "cause", openFailureKind(err))
 		return "", false
+	}
+	if closeErr := file.Close(); closeErr != nil {
+		slog.Warn("attached file: closing the file failed", "error", closeErr)
 	}
 	realPath, err := handle.RealPath()
 	if err != nil {
@@ -53,4 +61,18 @@ func TurnReadablePath(
 		return filepath.ToSlash(rel), true
 	}
 	return realPath, true
+}
+
+// openFailureKind names why an open failed, without the path.
+func openFailureKind(err error) string {
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return "missing"
+	case errors.Is(err, fs.ErrPermission):
+		return "no permission"
+	case errors.Is(err, ErrImageSourceNotRegular):
+		return "not a regular file"
+	default:
+		return "other"
+	}
 }
