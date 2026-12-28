@@ -111,6 +111,8 @@ func (t *PressKeyTool) Execute(ctx context.Context, args map[string]any) *tools.
 	switch {
 	case result["dialog"] != nil:
 		// The page can't say what has the focus while its dialog is open.
+	case !run.focusRead:
+		// Unknown.
 	case run.focused == nil:
 		// Explicit null, not an omitted field. "absent" and
 		// "nothing was focused" must not look the same to the model.
@@ -137,8 +139,9 @@ type keyRun struct {
 	// sent is set with the first input: from then on something was done.
 	sent bool
 	// focused describes the element that holds the focus afterwards, nil when
-	// none does.
-	focused *string
+	// none does. focusRead is false when it could not be found out.
+	focused   *string
+	focusRead bool
 }
 
 func (k *keyRun) run() error {
@@ -158,7 +161,8 @@ func (k *keyRun) run() error {
 		}
 		el.addPlace(k.result)
 		err := k.press(el.ctx, el, func(el *foundElement, call context.Context) {
-			if el.call(focusedElementScript, &k.focused) != nil && el.page.parent == nil {
+			k.focusRead = el.call(focusedElementScript, &k.focused) == nil
+			if !k.focusRead && el.page.parent == nil {
 				k.readFocus(call) // the key opened another page
 			}
 		})
@@ -234,7 +238,5 @@ func (k *keyRun) press(ctx context.Context, target *foundElement,
 func (k *keyRun) readFocus(call context.Context) {
 	limit, cancel := context.WithTimeout(call, checkTimeout)
 	defer cancel()
-	if err := runTab(limit, evaluateScript("("+focusedElementScript+").call(document)", &k.focused)); err != nil {
-		k.focused = nil
-	}
+	k.focusRead = runTab(limit, evaluateScript("("+focusedElementScript+").call(document)", &k.focused)) == nil
 }
