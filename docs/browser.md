@@ -143,7 +143,7 @@ The panel has two rows of controls above the live picture.
 | Agent chip | Which agent's browser you are watching |
 | Status chip | Who is driving, or the connection state |
 | Annotate | Draw a region and send a comment to the chat |
-| Mute | Turn page sound on or off; shown when the page has sound |
+| Mute | Turn page sound on or off; it starts muted |
 | Expand Browser panel | Show the full-screen Browser for the current session and agent: a new or recognised tab in a normal browser, or the same window in an installed app |
 | Take over | Shown while the agent works; click to hold the browser |
 | Retry | Shown with “The live view isn’t connected.” and errors that can be retried; restarts both the picture and the input connection |
