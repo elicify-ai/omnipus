@@ -724,7 +724,7 @@ func (t *WebServeTool) executeDev(ctx context.Context, rawPath, command string, 
 	// from the same authored FSPolicy that ResolvePath used to validate rawPath
 	// above — so the served directory and the child's kernel write grant come
 	// from one decision rather than two.
-	tempEnv, kernelPolicy, prepErr := prepareDevServer(policy)
+	tempEnv, kernelPolicy, prepErr := prepareDevServer(policy, t.proxy)
 	if prepErr != nil {
 		t.devReg.Unregister(token)
 		return ErrorResult(fmt.Sprintf("web_serve: %v", prepErr))

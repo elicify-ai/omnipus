@@ -188,13 +188,14 @@ func commandWriteTargets(command string) []string {
 // prepareDevServer makes everything ready that a preview's dev server needs
 // from its work folder: the folder for temporary files, with the environment
 // entry that names it, and then the kernel policy, which grants that folder
-// only when it exists.
-func prepareDevServer(policy fspolicy.FSPolicy) ([]string, *sandbox.SandboxPolicy, error) {
+// only when it exists. proxy is the egress proxy the dev server is pointed at
+// (see devServerKernelPolicy).
+func prepareDevServer(policy fspolicy.FSPolicy, proxy ...*sandbox.EgressProxy) ([]string, *sandbox.SandboxPolicy, error) {
 	tempEnv, err := previewTempFolder(policy.WorkDir)
 	if err != nil {
 		return nil, nil, fmt.Errorf("the preview was not started: its folder for temporary files could not be prepared: %w", err)
 	}
-	kernelPolicy, err := devServerKernelPolicy(policy)
+	kernelPolicy, err := devServerKernelPolicy(policy, proxy...)
 	if err != nil {
 		return nil, nil, fmt.Errorf("sandbox policy error: %w", err)
 	}
@@ -230,7 +231,11 @@ func previewTempFolder(workDir string) ([]string, error) {
 // preview starts; the preview process itself never creates it. A document cache
 // that does not exist is left out. The result is nil where no per-turn policy
 // is in force (sandbox.KernelPolicyForTurn).
-func devServerKernelPolicy(policy fspolicy.FSPolicy) (*sandbox.SandboxPolicy, error) {
+//
+// proxy is the egress proxy the dev server's environment points at; its
+// listener port joins the ports the server may connect to, as for a bash
+// command. Without a proxy, left out or nil, no port is added.
+func devServerKernelPolicy(policy fspolicy.FSPolicy, proxy ...*sandbox.EgressProxy) (*sandbox.SandboxPolicy, error) {
 	if _, enforced := sandbox.RegisteredTurnPolicyBase(); !enforced {
 		return sandbox.KernelPolicyForTurn(policy)
 	}
@@ -259,7 +264,13 @@ func devServerKernelPolicy(policy fspolicy.FSPolicy) (*sandbox.SandboxPolicy, er
 			roots = append(roots, fspolicy.AllowRoot{Path: places.DocumentCache, Writable: true})
 		}
 	}
-	derived, err := sandbox.KernelPolicyForTurn(policy, roots...)
+	var network sandbox.TurnNetwork
+	for _, p := range proxy {
+		if network.EgressProxyPort, err = egressProxyListenerPort(p); err != nil {
+			return nil, err
+		}
+	}
+	derived, err := sandbox.KernelPolicyForTurnWithNetwork(policy, network, roots...)
 	if err != nil || derived == nil {
 		return nil, err
 	}
