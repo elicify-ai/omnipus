@@ -438,6 +438,8 @@ func TestLocalModelFirstMessage_Row13_WaitsAndTrims(t *testing.T) {
 				require.NoError(t, f.store.AddMessage(msg.SessionID, h.role, h.content))
 			}
 			require.Len(t, f.store.GetHistory(msg.SessionID), 4, "fixture: both historical turns are present before admission")
+			sub := f.al.SubscribeEvents(256)
+			t.Cleanup(func() { f.al.UnsubscribeEvents(sub.ID) })
 			turn := firstStart(t, f, msg)
 			want := localChatRequest{http.MethodGet, p.host(), "/v1/models", ""}
 			assert.Equal(t, want, firstRead(t, p.metadataStarted, "cold metadata request"))
@@ -448,9 +450,36 @@ func TestLocalModelFirstMessage_Row13_WaitsAndTrims(t *testing.T) {
 			metadata, _ := p.requests()
 			assert.Equal(t, []localChatRequest{want}, metadata, "one cold lookup, not a second query")
 			firstCheckCalls(t, p, firstModel, []string{recent, msg.Content})
+			firstProactiveTrim(t, drainEvents(sub.C), msg.SessionID)
 		})
 	}
 	t.Run("model_changes_while_sizing", firstCheckModelChangeDuringSizing)
+}
+
+func firstProactiveTrim(t *testing.T, events []Event, sessionID string) {
+	t.Helper()
+	var turnID string
+	var trace []any
+	for _, ev := range events {
+		if start, ok := ev.Payload.(TurnStartPayload); ok && ev.Kind == EventKindTurnStart && start.SessionID == sessionID {
+			turnID = ev.Meta.TurnID
+		}
+		if turnID == "" || ev.Meta.TurnID != turnID {
+			continue
+		}
+		switch ev.Kind {
+		case EventKindContextCompress:
+			trace = append(trace, ev.Payload)
+		case EventKindLLMRequest:
+			trace = append(trace, ev.Kind)
+		}
+	}
+	require.NotEmpty(t, turnID, "the event subscription saw this chat's turn start")
+	// The old user/assistant pair is dropped; the recent pair remains.
+	assert.Equal(t, []any{
+		ContextCompressPayload{Reason: ContextCompressReasonProactive, DroppedMessages: 2, RemainingMessages: 2},
+		EventKindLLMRequest,
+	}, trace, "one proactive trim precedes the first provider request")
 }
 
 func firstCheckModelChangeDuringSizing(t *testing.T) {
