@@ -104,21 +104,54 @@ func j1SubmitWebsiteCard(t *testing.T, f *secretWakeAcceptanceFixture, rec secre
 	return submitted, wake
 }
 
-// j1RunPersonTurn waits for the ordinary turn's final writes, not just its
-// model call. The steered-turn wait group does not own this direct call.
-func j1RunPersonTurn(t *testing.T, f *secretWakeAcceptanceFixture, message string) {
+// j1RunPersonTurn starts the person's turn, waits up to 10 seconds for the
+// provider to have been called modelCalls times, and then waits up to 60
+// seconds for the turn to return: its final writes come after the model call,
+// and the steered-turn wait group does not own this direct call.
+func j1RunPersonTurn(t *testing.T, f *secretWakeAcceptanceFixture, message string, modelCalls int, noCall string) {
 	t.Helper()
 	inbound := adr093HumanMessage(message, f.root)
-	returned := make(chan error, 1)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	returned := make(chan struct{})
+	var turnErr error
 	go func() {
-		_, _, err := f.al.processMessageAsPrimaryForTest(context.Background(), inbound)
-		returned <- err
+		defer close(returned)
+		_, _, turnErr = f.al.processMessageAsPrimaryForTest(ctx, inbound)
 	}()
+	// A turn that overran a limit is cancelled and waited for, so that it does
+	// not run on while the test removes its store and folder.
+	giveUp := func(limit string) {
+		t.Helper()
+		cancel()
+		select {
+		case <-returned:
+			t.Fatalf("person's turn %q: %s; the turn returned after the cancel (error: %v)", message, limit, turnErr)
+		case <-time.After(10 * time.Second):
+			t.Fatalf("person's turn %q: %s; the turn did not return within 10 seconds of the cancel", message, limit)
+		}
+	}
+
+	callLimit := time.After(10 * time.Second)
+	poll := time.NewTicker(50 * time.Millisecond)
+	defer poll.Stop()
+	early := returned
+	for len(f.provider.calls(f.root)) != modelCalls {
+		select {
+		case <-early:
+			require.NoError(t, turnErr, "the person's turn completes")
+			early = nil // it returned without an error: keep waiting for the call
+		case <-poll.C:
+		case <-callLimit:
+			giveUp(noCall + ": not within 10 seconds")
+		}
+	}
+
 	select {
-	case err := <-returned:
-		require.NoError(t, err, "the person's turn completes")
+	case <-returned:
+		require.NoError(t, turnErr, "the person's turn completes")
 	case <-time.After(60 * time.Second):
-		t.Fatalf("the person's turn %q did not return within 60 seconds", message)
+		giveUp("the turn did not return within 60 seconds after its model call")
 	}
 }
 
@@ -232,7 +265,7 @@ func TestWebsiteLogin_Card_Cancel_StoresNothingAndOneTurnOnMessage(t *testing.T)
 	require.Empty(t, all, "the cancelled card stored no login")
 
 	// The person writes "go on": exactly ONE normal turn starts.
-	j1RunPersonTurn(t, f, "go on")
+	j1RunPersonTurn(t, f, "go on", 1, "the person's message starts one normal turn")
 	require.Eventually(t, func() bool { return len(f.provider.calls(f.root)) == 1 },
 		10*time.Second, 50*time.Millisecond, "the person's message starts one normal turn")
 	joinGoalFixtureRuns(t, f.al)
@@ -272,7 +305,7 @@ func TestWebsiteLogin_Card_ConversationOrder_S049Comparator(t *testing.T) {
 	f := newSecretWakeAcceptanceFixture(t, false, false)
 
 	// A real conversation grows first: the person writes, the agent answers.
-	j1RunPersonTurn(t, f, "please prepare the shop sign-in")
+	j1RunPersonTurn(t, f, "please prepare the shop sign-in", 1, "the first person turn runs")
 	require.Eventually(t, func() bool { return len(f.provider.calls(f.root)) == 1 },
 		10*time.Second, 50*time.Millisecond, "the first person turn runs")
 	joinGoalFixtureRuns(t, f.al)
@@ -322,7 +355,7 @@ func TestWebsiteLogin_Card_ConversationOrder_S049Comparator(t *testing.T) {
 
 	// The person writes again: the comparator still holds, now at a prefix
 	// that includes the continuation.
-	j1RunPersonTurn(t, f, "and now sign in")
+	j1RunPersonTurn(t, f, "and now sign in", 3, "the second person turn runs")
 	require.Eventually(t, func() bool { return len(f.provider.calls(f.root)) == 3 },
 		10*time.Second, 50*time.Millisecond, "the second person turn runs")
 	joinGoalFixtureRuns(t, f.al)
