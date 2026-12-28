@@ -60,6 +60,8 @@ Selecting a note opens it in the preview pane as a rendered document, not raw ma
 
 The search bar searches whatever folder you are in. Inside a knowledge base it runs the indexed engine and groups results by **All**, **Notes**, **Records**, **Views**, and **Attachments**; elsewhere it runs a live file search by name and content, with **Type**, **Modified**, **Created** and **Size** filters under the box ([how to search](library.md#how-to-search)). Inside a knowledge base those filters are not shown. Results still indexing say plainly that they are incomplete. Name search matches any file; content search skips binaries. Agents search the same engines through the knowledge tools and a grep tool.
 
+**Notes around a note.** You can ask an agent for the notes around one note, one or two steps away. It follows relations and `[[wikilinks]]`, both in the text and in the header fields, and in both directions: the notes a note links to and the notes that link to it. Pictures and other attachments do not connect notes: two notes that show the same picture are not neighbours because of it. If the knowledge base holds more than 50,000 such links, the question is refused instead of answered in part, and adding filters does not help; ask the agent to read the note and follow its links and backlinks one note at a time, or keep the notes in a smaller knowledge base of their own.
+
 **From chat.** When an agent reads a note for you, its reply can link to the note. Selecting the link opens the note in the Library with its side rail; a link to a `.base` file opens the base preview. [Links from chat](library.md#links-from-chat) explains how these links behave.
 
 ## Embedding rich content in a note
