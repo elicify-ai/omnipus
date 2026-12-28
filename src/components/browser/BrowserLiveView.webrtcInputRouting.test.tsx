@@ -378,6 +378,10 @@ describe('BrowserLiveView — input routing: dedicated input during media connec
   // US-1.4 and US-4.1: cleanup must survive media loss and navigation must
   // remain available without a presented frame. The component and gate are
   // real; only the socket and media boundary are controlled by this fixture.
+  registerTransportDuringMediaChangeTests()
+})
+
+function registerTransportDuringMediaChangeTests() {
   it('allows Back while the current video frame is unavailable', () => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" />)
     connectAndFrame()
@@ -533,7 +537,7 @@ describe('BrowserLiveView — input routing: dedicated input during media connec
       expect.objectContaining({ kind: 'mouse_down' }),
     )
   })
-})
+}
 
 describe('BrowserLiveView — control/navigate/tab-action always ride WS, even in video mode with the DC open (WebRTC build W2-B)', () => {
   it('the omnibox submit (navigate) never touches the data channel', () => {

@@ -1720,26 +1720,7 @@ function closeInputChannel(peer: GatheringPeer) {
   peer.dataChannel.dispatchEvent(new Event('close'))
 }
 
-describe('live browser connection', () => {
-  const sessions: BrowserWebRTCSession[] = []
-
-  beforeEach(() => {
-    vi.useFakeTimers()
-    vi.setSystemTime(new Date('2026-01-01T00:00:00Z'))
-    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
-  })
-
-  afterEach(() => {
-    try {
-      sessions.forEach(session => session.stop())
-      expect(vi.getTimerCount(), 'timers still running after stop').toBe(0)
-    } finally {
-      sessions.length = 0
-      vi.restoreAllMocks()
-      vi.useRealTimers()
-    }
-  })
-
+function makeLiveBrowserConnectionHarness(sessions: BrowserWebRTCSession[]) {
   function harness({ config = {}, ...options }: { config?: RTCConfiguration; retryDelayMs?: number } = {}) {
     const peers: GatheringPeer[] = []
     const createPeer = vi.fn(() => {
@@ -1796,7 +1777,41 @@ describe('live browser connection', () => {
       onEvent: (callback: (event: ConnectionEvent) => void) => { onEvent = callback },
     }
   }
+  return harness
+}
 
+type LiveBrowserConnectionHarness = ReturnType<typeof makeLiveBrowserConnectionHarness>
+
+describe('live browser connection', () => {
+  const sessions: BrowserWebRTCSession[] = []
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-01-01T00:00:00Z'))
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+  })
+
+  afterEach(() => {
+    try {
+      sessions.forEach(session => session.stop())
+      expect(vi.getTimerCount(), 'timers still running after stop').toBe(0)
+    } finally {
+      sessions.length = 0
+      vi.restoreAllMocks()
+      vi.useRealTimers()
+    }
+  })
+
+  const harness = makeLiveBrowserConnectionHarness(sessions)
+  registerAddressGraceTests(harness)
+  registerRelayAndRetryGatheringTests(harness)
+  registerRetryAndControlReportTests(harness)
+  registerPeerInterruptionTests(harness)
+  registerMediaSectionTests(harness)
+  registerAnswerDeadlineTests(harness)
+})
+
+function registerAddressGraceTests(harness: LiveBrowserConnectionHarness) {
   it('sends one offer at one second when the first address arrives at half a second and gathering never ends', async () => {
     const h = harness()
     const peer = await h.start()
@@ -1952,7 +1967,9 @@ describe('live browser connection', () => {
     h.expectOffers(candidateSdp(address))
     expect(h.peers).toHaveLength(1)
   })
+}
 
+function registerRelayAndRetryGatheringTests(harness: LiveBrowserConnectionHarness) {
   it('sends at three seconds when the configured relay address arrives after the grace period', async () => {
     const h = harness({ config: relayConfig })
     const peer = await h.start()
@@ -2062,7 +2079,9 @@ describe('live browser connection', () => {
     h.expectEvents([...started, back(1, firstRetryMs + 250)])
     h.expectOffers(fakeMediaOfferSdp, fakeMediaOfferSdp)
   })
+}
 
+function registerRetryAndControlReportTests(harness: LiveBrowserConnectionHarness) {
   it('reports nothing on a successful first connection', async () => {
     const h = harness()
     const peer = await h.start()
@@ -2239,7 +2258,9 @@ describe('live browser connection', () => {
       expect(vi.getTimerCount()).toBe(0)
     }
   })
+}
 
+function registerPeerInterruptionTests(harness: LiveBrowserConnectionHarness) {
   it.each(['169.254.1.2', 'fe80::a'])('uses a lone link-local address %s only at the end of gathering', async address => {
     const candidate = fakeHostCandidate.replace('192.0.2.10', address)
     for (const ends of ['signal', 'deadline'] as const) {
@@ -2339,7 +2360,9 @@ describe('live browser connection', () => {
     h.expectEvents([...planned, retry(1, 0), back(1, disconnectedGraceMs + firstRetryMs)])
     h.expectOffers(fakeMediaOfferSdp, fakeMediaOfferSdp)
   })
+}
 
+function registerMediaSectionTests(harness: LiveBrowserConnectionHarness) {
   describe('addresses in the offered media sections', () => {
     const audioHost = 'a=candidate:4 1 UDP 2122260223 192.0.2.20 12346 typ host'
     const audioRelay = 'a=candidate:5 1 UDP 16777215 203.0.113.20 12346 typ relay raddr 198.51.100.20 rport 12346'
@@ -2441,7 +2464,9 @@ describe('live browser connection', () => {
       expect(h.peers).toHaveLength(1)
     })
   })
+}
 
+function registerAnswerDeadlineTests(harness: LiveBrowserConnectionHarness) {
   describe('connection deadline after accepting an answer', () => {
     const limitMs = 15_000
     const videoOffer = mediaOffer({ video: [fakeHostCandidate] })
@@ -2644,7 +2669,7 @@ describe('live browser connection', () => {
       h.expectOffers(videoOffer, videoOffer)
     })
   })
-})
+}
 
 function mediaOffer({ bundle = 'v a d', video = [], audio = [] }: {
   bundle?: string | null
