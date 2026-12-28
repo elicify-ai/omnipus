@@ -5,6 +5,7 @@
 package gateway
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,6 +20,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/providers/images"
 	"github.com/elicify-ai/omnipus/pkg/testseam"
+	"github.com/elicify-ai/omnipus/pkg/tools"
 )
 
 // EventProviderImageModelChanged is the audit event of every change through
@@ -143,9 +145,7 @@ func (a *restAPI) writeImageModel(w http.ResponseWriter, r *http.Request, next *
 		}
 		return false
 	}
-	if len(changedImageModelKeys(old, next)) > 0 {
-		a.auditImageModelChange(r, old, next)
-	}
+	a.auditImageModelChange(imageModelChangeByRequest(r), old, next)
 	if refreshErr != nil {
 		logsafeError("rest: image model saved but not refreshed", "cause", configWriteFailureKind(err))
 		writeSavedNotRefreshed(w, savedNotRefreshedText, keys)
@@ -184,22 +184,52 @@ func (a *restAPI) checkImageModel(old, next *config.ImageCreationModel, cfg *con
 }
 
 // checkImageModelInDocument checks the pair of a changed config document
-// against the stored one.
-func (a *restAPI) checkImageModelInDocument(stored, changed map[string]any) error {
+// against the stored one. It returns both pairs for the audit entry of the
+// write.
+func (a *restAPI) checkImageModelInDocument(
+	stored, changed map[string]any,
+) (old, next *config.ImageCreationModel, err error) {
 	before, err := config.DecodeDocument(stored)
 	if err != nil {
-		return fmt.Errorf("stored config does not decode: %w", err)
+		return nil, nil, fmt.Errorf("stored config does not decode: %w", err)
 	}
 	after, err := config.DecodeDocument(changed)
 	if err != nil {
-		return fmt.Errorf("changed config does not decode: %w", err)
+		return nil, nil, fmt.Errorf("changed config does not decode: %w", err)
 	}
-	return a.checkImageModel(before.Agents.Defaults.ImageCreationModel, after.Agents.Defaults.ImageCreationModel, after)
+	old, next = before.Agents.Defaults.ImageCreationModel, after.Agents.Defaults.ImageCreationModel
+	return old, next, a.checkImageModel(old, next, after)
 }
 
-// auditImageModelChange never fails the request, as for the default model.
-func (a *restAPI) auditImageModelChange(r *http.Request, old, next *config.ImageCreationModel) {
-	if a.auditor == nil {
+// imageModelChange says who changed the image model, as far as the way of the
+// change knows it: a request of the web app or the API, or a tool call of an
+// agent.
+type imageModelChange struct {
+	request   *http.Request // nil for a tool call
+	agentID   string
+	sessionID string
+}
+
+func imageModelChangeByRequest(r *http.Request) imageModelChange {
+	return imageModelChange{request: r}
+}
+
+// auditImageModelChangeByAgent writes the audit entry for a change of the image
+// model that an agent made with set_config. ctx is the context of the tool
+// call.
+func (a *restAPI) auditImageModelChangeByAgent(ctx context.Context, old, next *config.ImageCreationModel) {
+	a.auditImageModelChange(imageModelChange{
+		agentID: tools.ToolAgentID(ctx), sessionID: tools.ToolTranscriptSessionID(ctx),
+	}, old, next)
+}
+
+// auditImageModelChange writes provider.image_model.changed. It is the one
+// place for every way of changing the image model (the settings route, PUT
+// /api/v1/config and set_config), called once after config.json was written.
+// It writes nothing when old and next are the same pair. It never fails the
+// change, as for the default model.
+func (a *restAPI) auditImageModelChange(by imageModelChange, old, next *config.ImageCreationModel) {
+	if a.auditor == nil || len(changedImageModelKeys(old, next)) == 0 {
 		return
 	}
 	var before, after config.ImageCreationModel // empty = none chosen
@@ -209,18 +239,24 @@ func (a *restAPI) auditImageModelChange(r *http.Request, old, next *config.Image
 	if next != nil {
 		after = *next
 	}
-	if err := a.auditor.Log(&audit.Entry{
-		Event:    EventProviderImageModelChanged,
-		Decision: audit.DecisionAllow,
-		User:     auditActor(r),
-		Details: map[string]any{
-			"old_provider": before.Provider,
-			"old_model":    before.Model,
-			"new_provider": after.Provider,
-			"new_model":    after.Model,
-			"source_ip":    a.clientIPWithLiveFallback(r),
-		},
-	}); err != nil {
+	details := map[string]any{
+		"old_provider": before.Provider,
+		"old_model":    before.Model,
+		"new_provider": after.Provider,
+		"new_model":    after.Model,
+	}
+	entry := &audit.Entry{
+		Event:     EventProviderImageModelChanged,
+		Decision:  audit.DecisionAllow,
+		AgentID:   by.agentID,
+		SessionID: by.sessionID,
+		Details:   details,
+	}
+	if by.request != nil {
+		entry.User = auditActor(by.request)
+		details["source_ip"] = a.clientIPWithLiveFallback(by.request)
+	}
+	if err := a.auditor.Log(entry); err != nil {
 		slog.Warn("audit write failed", "event", EventProviderImageModelChanged, "error", err)
 	}
 }

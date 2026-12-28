@@ -112,7 +112,7 @@ func (t *ConfigSetTool) Parameters() map[string]any {
 	}
 }
 
-func (t *ConfigSetTool) Execute(_ context.Context, args map[string]any) *tools.ToolResult {
+func (t *ConfigSetTool) Execute(ctx context.Context, args map[string]any) *tools.ToolResult {
 	key, _ := args["key"].(string)
 	if key == "" {
 		return tools.ErrorResult(errorJSON("INVALID_INPUT", "key is required", ""))
@@ -147,6 +147,7 @@ func (t *ConfigSetTool) Execute(_ context.Context, args map[string]any) *tools.T
 	var denyErr, schemaErr, setErr, landErr, inputErr, envErr, imageErr error
 	var prevValue, storedValue any
 	var normalised []string
+	var imageModelOld, imageModelNew *config.ImageCreationModel
 	// Skills & Tools C-19 named operation: today's checks and dotSet run on
 	// a typed copy of the document read inside the config.json lock; only
 	// the key's subtree is written back, rebuilt member by member.
@@ -224,6 +225,7 @@ func (t *ConfigSetTool) Execute(_ context.Context, args map[string]any) *tools.T
 		if imageErr = t.checkImageModel(imageModelBefore, cfg); imageErr != nil {
 			return fmt.Errorf("INVALID_INPUT: %w", imageErr)
 		}
+		imageModelOld, imageModelNew = imageModelBefore, copyImageModel(cfg.Agents.Defaults.ImageCreationModel)
 		// Truth gate, after the mutation. The schema walk above is a static
 		// check against the config TYPE; this one reads the live config back and
 		// is what catches a drop no type walk can predict — a custom
@@ -271,6 +273,9 @@ func (t *ConfigSetTool) Execute(_ context.Context, args map[string]any) *tools.T
 	}
 	if err != nil {
 		return tools.ErrorResult(errorJSON("SAVE_FAILED", err.Error(), ""))
+	}
+	if t.deps.AuditImageModelChange != nil {
+		t.deps.AuditImageModelChange(ctx, imageModelOld, imageModelNew)
 	}
 	payload := map[string]any{
 		"key":              key,
