@@ -19,18 +19,27 @@ const backgroundLogName = ".dev-server.log"
 // file with a single name.
 var errChildLogNotOrdinary = errors.New("not an ordinary file with a single name")
 
-// childLogBase says where the walk to the log's folder dir starts: at root
-// (with its own links resolved) when dir lies in it, with dir's path below it;
-// otherwise at dir itself.
-func childLogBase(root, dir string) (base, rel string) {
-	if root != "" {
-		if realRoot, err := filepath.EvalSymlinks(root); err == nil {
-			if below, relErr := filepath.Rel(realRoot, dir); relErr == nil && filepath.IsLocal(below) {
-				return realRoot, below
-			}
-		}
+// errChildLogNoRoot: no root was named for the log's folder, or the folder
+// does not lie in the root that was named.
+var errChildLogNoRoot = errors.New("the folder lies in no named root")
+
+// childLogBase says where the walk to the log's folder dir starts: at root,
+// with root's own links resolved, and with dir's path below it. root is the
+// allowed folder that contains dir; it can be dir itself. There is no base
+// when root is empty or dir does not lie in it: the log is then not opened.
+func childLogBase(root, dir string) (base, rel string, err error) {
+	if root == "" {
+		return "", "", errChildLogNoRoot
 	}
-	return dir, "."
+	realRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return "", "", err
+	}
+	below, err := filepath.Rel(realRoot, dir)
+	if err != nil || !filepath.IsLocal(below) {
+		return "", "", errChildLogNoRoot
+	}
+	return realRoot, below, nil
 }
 
 // BackgroundLog is the open log file of a background child: the handle

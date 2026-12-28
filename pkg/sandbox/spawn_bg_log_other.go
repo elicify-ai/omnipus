@@ -18,9 +18,13 @@ import (
 // returns only an ordinary file that is not a link at its name. Compared with
 // Linux: a link on the way that stays inside the root is followed, the number
 // of names is not checked, and the open has no no-wait flag (the kind is
-// looked at before it instead).
+// looked at before it instead). A dir that does not lie in root is an error
+// (childLogBase).
 func openChildLog(root, dir, name string) (*os.File, error) {
-	base, rel := childLogBase(root, dir)
+	base, rel, err := childLogBase(root, dir)
+	if err != nil {
+		return nil, err
+	}
 	r, err := os.OpenRoot(base)
 	if err != nil {
 		return nil, err

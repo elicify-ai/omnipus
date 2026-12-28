@@ -85,7 +85,8 @@ func SpawnBackgroundChild(
 	port int32,
 	limits Limits,
 ) (*exec.Cmd, error) {
-	cmd, childLog, err := SpawnBackgroundChildWithLog(parts, workspaceDir, "", env, port, limits)
+	// No wider root is known here: the log's folder is its own root.
+	cmd, childLog, err := SpawnBackgroundChildWithLog(parts, workspaceDir, workspaceDir, env, port, limits)
 	childLog.Close()
 	return cmd, err
 }
@@ -96,9 +97,10 @@ func SpawnBackgroundChild(
 // started. The caller closes it. It is nil when there is no log: the output is
 // then discarded.
 //
-// logRoot is the folder below which no link is followed on the way to the log
-// in workspaceDir (the agent's working folder, with workspaceDir in it). Empty
-// means workspaceDir itself.
+// logRoot is the allowed folder that contains workspaceDir (it can be
+// workspaceDir itself). It is opened by its path; from there down to the log
+// in workspaceDir no link is followed. When logRoot is empty or does not
+// contain workspaceDir there is no log.
 func SpawnBackgroundChildWithLog(
 	parts []string,
 	workspaceDir string,
@@ -132,23 +134,32 @@ func SpawnBackgroundChildWithLog(
 
 	// Stdio: bind stdin to an empty reader, and route stdout/stderr to a
 	// log file inside the workspace so operators can debug a silently-dying
-	// dev server. os/exec opens /dev/null for nil streams on the thread that
-	// starts the child, which already carries the child's Landlock rules, so
-	// leaving them nil would depend on those rules allowing it. Falls back to
-	// io.Discard when there is no workspaceDir (god-mode) or the log can't be
-	// opened.
+	// dev server. Without a log (no workspaceDir, or the log can't be opened)
+	// the output goes to the null device, opened here as a file: the child
+	// then writes to a file either way, and its end does not depend on who
+	// else holds its output. os/exec would open the null device itself for nil
+	// streams, on the thread that starts the child, which already carries the
+	// child's Landlock rules; opening it here does not depend on those rules.
 	//
 	// The log is appended to (no truncation), so successive spawns accumulate
 	// their output. It is opened once, here, as an ordinary file with a single
-	// name and without following a link (openChildLog). That one handle is the
-	// child's output and, in childLog, what the caller reads back; the caller
-	// closes it, and the child keeps its own copy from the start on.
+	// name and without following a link below logRoot (openChildLog). That one
+	// handle is the child's output and, in childLog, what the caller reads
+	// back; the caller closes it, and the child keeps its own copy from the
+	// start on.
 	if cmd.Stdin == nil {
 		cmd.Stdin = bytes.NewReader(nil)
 	}
 	var childLog *BackgroundLog
+	var nullOut *os.File // the null device as output; closed here, the child keeps its copy
+	closeNullOut := func() {
+		if nullOut != nil {
+			_ = nullOut.Close() // write-only handle on the null device: nothing to lose
+			nullOut = nil
+		}
+	}
 	if cmd.Stdout == nil || cmd.Stderr == nil {
-		var logSink = io.Discard
+		var logSink io.Writer
 		if workspaceDir != "" {
 			f, err := openChildLog(logRoot, workspaceDir, backgroundLogName)
 			if err == nil {
@@ -161,6 +172,17 @@ func SpawnBackgroundChildWithLog(
 			} else {
 				slog.Warn("spawn_bg: dev-server log file could not be opened — output will be discarded",
 					"path", filepath.Join(workspaceDir, backgroundLogName), "error", err)
+			}
+		}
+		if logSink == nil {
+			null, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
+			if err != nil {
+				// Without the null device the output is read and dropped here.
+				slog.Warn("spawn_bg: the null device could not be opened for discarded output", "error", err)
+				logSink = io.Discard
+			} else {
+				nullOut = null
+				logSink = null
 			}
 		}
 		if cmd.Stdout == nil {
@@ -176,6 +198,7 @@ func SpawnBackgroundChildWithLog(
 	if !isZero {
 		if err := ApplyChildHardening(cmd, limits); err != nil {
 			childLog.Close()
+			closeNullOut()
 			return nil, nil, fmt.Errorf("SpawnBackgroundChild: apply hardening: %w", err)
 		}
 		// Background dev servers must outlive the goroutine that forked
@@ -198,8 +221,10 @@ func SpawnBackgroundChildWithLog(
 	// above already did for the macOS Seatbelt profile.
 	if err := StartLockedWithPolicy(cmd, limits.KernelPolicy); err != nil {
 		childLog.Close()
+		closeNullOut()
 		return nil, nil, fmt.Errorf("SpawnBackgroundChild: start %s: %w", strings.Join(parts, " "), err)
 	}
+	closeNullOut()
 
 	// Post-start hardening (Windows Job Object assignment, prlimit on Linux).
 	if !isZero {

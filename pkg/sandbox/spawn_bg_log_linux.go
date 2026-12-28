@@ -16,13 +16,17 @@ import (
 )
 
 // openChildLog opens the log file name in the folder dir for appending and
-// reading, creating it when it is missing. No link is followed: every folder
-// from root down to dir is opened relative to the folder before it with
-// O_NOFOLLOW (childLogBase says where that walk starts), and so is the file.
-// The open does not wait (O_NONBLOCK), and only an ordinary file with a single
-// name is returned; anything else at the name is an error.
+// reading, creating it when it is missing. root is opened by its path; below
+// it no link is followed: every folder from root down to dir is opened
+// relative to the folder before it with O_NOFOLLOW, and so is the file. The
+// open does not wait (O_NONBLOCK), and only an ordinary file with a single
+// name is returned; anything else at the name is an error, and so is a dir
+// that does not lie in root (childLogBase).
 func openChildLog(root, dir, name string) (*os.File, error) {
-	base, rel := childLogBase(root, dir)
+	base, rel, err := childLogBase(root, dir)
+	if err != nil {
+		return nil, err
+	}
 	fd, err := unix.Open(base, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return nil, &os.PathError{Op: "open", Path: base, Err: err}

@@ -690,7 +690,7 @@ func (t *WebServeTool) executeDev(ctx context.Context, rawPath, command string, 
 	// concurrent dev servers can never collide on one port (#255 — the old code
 	// always auto-picked PortRange[0]). The reservation is confirmed with the
 	// child PID on success, or released via Unregister on any failure below.
-	token, exposePort, reserveErr := t.devReg.ReservePort(
+	token, exposePort, reserveErr := t.devReg.ReserveStart(
 		agentID, wantPort, t.devCfg.PortRange[0], t.devCfg.PortRange[1], int(t.devCfg.MaxConcurrent),
 	)
 	if reserveErr != nil {
@@ -713,7 +713,7 @@ func (t *WebServeTool) executeDev(ctx context.Context, rawPath, command string, 
 
 	// HIGH-6: audit BEFORE spawning (fail-closed option).
 	if auditErr := t.auditDevStart(ctx, agentID, command, exposePort); auditErr != nil {
-		t.devReg.Unregister(token)
+		t.devReg.ReleaseReservation(token)
 		return auditErr
 	}
 
@@ -723,7 +723,7 @@ func (t *WebServeTool) executeDev(ctx context.Context, rawPath, command string, 
 	// from one decision rather than two.
 	tempEnv, kernelPolicy, prepErr := prepareDevServer(policy, t.proxy)
 	if prepErr != nil {
-		t.devReg.Unregister(token)
+		t.devReg.ReleaseReservation(token)
 		return ErrorResult(fmt.Sprintf("web_serve: %v", prepErr))
 	}
 	// Build env: PORT + HOST force the dev server to bind loopback only.
@@ -734,11 +734,13 @@ func (t *WebServeTool) executeDev(ctx context.Context, rawPath, command string, 
 
 	// Spawn the background child. Release the reservation if the spawn fails.
 	// devLog reads back only what this start writes to the log, through the
-	// handle the log was opened with. The log is opened below the working
-	// folder without following a link.
-	cmd, devLog, spawnErr := t.spawnDevChildWithLog(command, absDir, policy.WorkDir, envSlice, exposePort, kernelPolicy)
+	// handle the log was opened with. The log is opened below the allowed
+	// root the served folder was resolved in (devLogRoot) without following a
+	// link; without such a root there is no log.
+	cmd, devLog, spawnErr := t.spawnDevChildWithLog(
+		command, absDir, devLogRoot(handle), envSlice, exposePort, kernelPolicy)
 	if spawnErr != nil {
-		t.devReg.Unregister(token)
+		t.devReg.ReleaseReservation(token)
 		return ErrorResult(fmt.Sprintf("web_serve: failed to start dev server: %v", spawnErr))
 	}
 	defer devLog.Close()
@@ -750,7 +752,7 @@ func (t *WebServeTool) executeDev(ctx context.Context, rawPath, command string, 
 		go func() {
 			_ = cmd.Wait() // collects the stopped program; its exit status says nothing new
 		}()
-		t.devReg.StopUntracked(cmd.Process.Pid)
+		t.devReg.StopUntracked(token, cmd.Process.Pid)
 		slog.Warn("web_serve: dev server stopped, its reservation ended during the start",
 			"agent_id", agentID, "pid", cmd.Process.Pid)
 		return &ToolResult{IsError: true, ForLLM: devStartUntrackedText}
@@ -899,15 +901,16 @@ func (t *WebServeTool) spawnDevChild(
 	port int32,
 	kernelPolicy *sandbox.SandboxPolicy,
 ) (*exec.Cmd, error) {
-	cmd, devLog, err := t.spawnDevChildWithLog(command, workDir, "", env, port, kernelPolicy)
+	// No wider root is known here: the folder is its own root for the log.
+	cmd, devLog, err := t.spawnDevChildWithLog(command, workDir, workDir, env, port, kernelPolicy)
 	devLog.Close()
 	return cmd, err
 }
 
 // spawnDevChildWithLog is spawnDevChild that also returns the child's open log
-// (sandbox.BackgroundLog). The caller closes it. logRoot is the folder below
-// which no link is followed on the way to the log in workDir; empty means
-// workDir itself.
+// (sandbox.BackgroundLog). The caller closes it. logRoot is the allowed
+// folder that contains workDir; below it no link is followed on the way to
+// the log. Empty means no log.
 func (t *WebServeTool) spawnDevChildWithLog(
 	command string,
 	workDir string,
