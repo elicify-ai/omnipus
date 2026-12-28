@@ -46,7 +46,7 @@ func TurnReadablePath(
 	// that is there and cannot be opened is not named to the agent.
 	file, err := handle.OpenRegularNonBlocking()
 	if err != nil {
-		slog.Warn("attached file: not named to the agent, it cannot be opened", "cause", openFailureKind(err))
+		slog.Warn("attached file: not named to the agent, it cannot be opened", "cause", fileFailureKind(err))
 		return "", false
 	}
 	if closeErr := file.Close(); closeErr != nil {
@@ -63,9 +63,12 @@ func TurnReadablePath(
 	return realPath, true
 }
 
-// openFailureKind names why an open failed, without the path.
-func openFailureKind(err error) string {
+// fileFailureKind names why an open or a write of a file failed, without the
+// path.
+func fileFailureKind(err error) string {
 	switch {
+	case errors.Is(err, fs.ErrExist):
+		return "name taken"
 	case errors.Is(err, fs.ErrNotExist):
 		return "missing"
 	case errors.Is(err, fs.ErrPermission):

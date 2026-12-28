@@ -18,6 +18,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+	"unicode"
 
 	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/providers/common"
@@ -525,9 +526,92 @@ func (c *caller) logText(text, prompt string, secrets ...string) string {
 		return textNotCleaned
 	}
 	if prompt != "" {
-		masked = strings.ReplaceAll(masked, prompt, "[description]")
+		masked = strings.ReplaceAll(masked, prompt, descriptionMark)
+		masked = withoutQuotedWords(masked, prompt)
 	}
 	return masked
+}
+
+// descriptionMark stands in a log text for the description or a part of it.
+const descriptionMark = "[description]"
+
+// quotedWords is the shortest run of words that counts as a quote of the
+// description.
+const quotedWords = 3
+
+// withoutQuotedWords replaces every run of at least quotedWords words of text
+// that stand in the same order, one after the other, in prompt. Words are
+// compared without their case and without the signs around them. Shorter
+// quotes stay: one or two words of a description are also ordinary words of an
+// error text.
+func withoutQuotedWords(text, prompt string) string {
+	prompted := strings.Fields(prompt)
+	for i := range prompted {
+		prompted[i] = bareWord(prompted[i])
+	}
+	runs := make(map[string]bool)
+	for i := 0; i+quotedWords <= len(prompted); i++ {
+		if run := prompted[i : i+quotedWords]; !slices.Contains(run, "") {
+			runs[strings.Join(run, " ")] = true
+		}
+	}
+	if len(runs) == 0 {
+		return text
+	}
+
+	// The words of text with their places, so that the rest stays as it is.
+	type word struct{ start, end int }
+	var words []word
+	start := -1
+	for i, r := range text {
+		switch {
+		case unicode.IsSpace(r) && start >= 0:
+			words = append(words, word{start, i})
+			start = -1
+		case !unicode.IsSpace(r) && start < 0:
+			start = i
+		}
+	}
+	if start >= 0 {
+		words = append(words, word{start, len(text)})
+	}
+	bare := make([]string, len(words))
+	for i, w := range words {
+		bare[i] = bareWord(text[w.start:w.end])
+	}
+	quoted := make([]bool, len(words))
+	for i := 0; i+quotedWords <= len(words); i++ {
+		if runs[strings.Join(bare[i:i+quotedWords], " ")] {
+			for j := i; j < i+quotedWords; j++ {
+				quoted[j] = true
+			}
+		}
+	}
+
+	var out strings.Builder
+	kept := 0
+	for i := 0; i < len(words); i++ {
+		if !quoted[i] {
+			continue
+		}
+		last := i
+		for last+1 < len(words) && quoted[last+1] {
+			last++
+		}
+		out.WriteString(text[kept:words[i].start])
+		out.WriteString(descriptionMark)
+		kept = words[last].end
+		i = last
+	}
+	out.WriteString(text[kept:])
+	return out.String()
+}
+
+// bareWord is a word in lower case without the signs before and after it.
+func bareWord(word string) string {
+	return strings.ToLower(strings.TrimFunc(word, func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+	}))
 }
 
 // logWritten is the line that a request has left completely (FR-18).

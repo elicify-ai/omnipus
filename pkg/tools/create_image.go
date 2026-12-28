@@ -369,11 +369,19 @@ func (t *CreateImageTool) finish(
 		warn("the picture was not counted", err)
 	}
 
+	// An error about the file can name its path. When the name was made from
+	// the description, the line says only what kind of error it was.
+	warnFile := warn
+	if asked.name.fromPrompt {
+		warnFile = func(message string, err error) {
+			logger.WarnCF(createImageLog, message, map[string]any{"call_id": callID, "cause": fileFailureKind(err)})
+		}
+	}
 	fileName, savedAs := asked.name.forFormat(picture.Format)
 	testseam.BeforePictureSave(callID)
 	fileName, err = folder.WriteNew(fileName, answer.Data)
 	if err != nil {
-		warn("the picture was not saved", err)
+		warnFile("the picture was not saved", err)
 		return imageFailure(images.KindOther,
 			"The picture was made and may be charged, but I couldn't save it.", messageSent)
 	}
@@ -381,12 +389,12 @@ func (t *CreateImageTool) finish(
 	created := &generated.CreateImageResult{Path: createImageFolder + "/" + fileName, SavedAs: savedAs}
 	var refs []string
 	if realFolder, rerr := folder.RealPath(); rerr != nil {
-		warn("the saved picture can't be shown", rerr)
+		warnFile("the saved picture can't be shown", rerr)
 	} else {
 		realPath := filepath.Join(realFolder, fileName)
 		created.LibraryRef = pictureLibraryRef(ctx, realPath)
 		if ref, merr := registerPicture(ctx, store, realPath, fileName); merr != nil {
-			warn("the saved picture can't be shown", merr)
+			warnFile("the saved picture can't be shown", merr)
 		} else {
 			refs = []string{ref}
 		}
@@ -744,6 +752,9 @@ func pathsArg(args map[string]any, key string) ([]string, error) {
 type pictureName struct {
 	stem   string
 	ending string // as written, e.g. ".PNG"; "" = none asked
+	// fromPrompt says that stem was made from the description, so the name
+	// holds words of the person and goes into no log line (FR-18).
+	fromPrompt bool
 }
 
 // pictureEndings are the endings that count as one, by the format they fit. The
@@ -758,7 +769,7 @@ var pictureFormatNames = map[string]string{"png": "PNG", "jpeg": "JPEG", "webp":
 
 func parsePictureName(name, prompt string) (pictureName, error) {
 	if strings.TrimSpace(name) == "" {
-		return pictureName{stem: nameFromPrompt(prompt)}, nil
+		return pictureName{stem: nameFromPrompt(prompt), fromPrompt: true}, nil
 	}
 	if err := validateNewFileName(name); err != nil {
 		return pictureName{}, err
