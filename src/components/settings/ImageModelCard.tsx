@@ -279,6 +279,7 @@ export function ImageModelCard({
                 <ImageModelIdField
                   key={g.provider}
                   providerName={nameOf(g.provider)}
+                  shortName={copy.imageModelProviderName(g.provider, nameOf(g.provider))}
                   onUse={(model) => choose({ provider: g.provider, model })}
                 />
               ))}

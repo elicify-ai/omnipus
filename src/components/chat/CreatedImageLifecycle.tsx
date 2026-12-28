@@ -17,7 +17,7 @@ export function CreatedImageLifecycle({ catchingUp, children }: { catchingUp: bo
   const announced = useRef(new Map<string, 'making' | 'done'>())
   const [updates, setUpdates] = useState<{ key: string; text: string }[]>([])
   const list = useRef<HTMLDivElement>(null)
-  const focused = useRef<{ element: HTMLElement; marker: HTMLElement } | null>(null)
+  const focused = useRef<{ element: HTMLElement; marker: HTMLElement; standIn?: HTMLElement } | null>(null)
 
   useEffect(() => {
     const states = announced.current
@@ -50,7 +50,7 @@ export function CreatedImageLifecycle({ catchingUp, children }: { catchingUp: bo
     const previous = focused.current
     if (!previous || previous.element.isConnected || !list.current) return
     focused.current = null
-    if (document.activeElement !== document.body) return
+    if (document.activeElement !== document.body && document.activeElement !== previous.standIn) return
     const { imageMessageId, imageCallId } = previous.marker.dataset
     const slot = byMessage.get(imageMessageId ?? '')?.get(imageCallId ?? '')
     const target = slot && focusAfterChange(list.current, slot, [...byMessage.values()].flatMap(calls => [...calls.values()]), previous.marker.dataset.imageLine)
@@ -59,8 +59,15 @@ export function CreatedImageLifecycle({ catchingUp, children }: { catchingUp: bo
 
   function rememberFocus(event: FocusEvent<HTMLDivElement>) {
     const element = event.target
+    const previous = focused.current
     focused.current = null
     if (!(element instanceof HTMLElement)) return
+    // The list itself takes the focus when the focused control is gone. That is
+    // not the person moving on, so the picture's own next place still counts.
+    if (previous && !previous.element.isConnected && element.querySelector('[data-history-content]')) {
+      focused.current = { ...previous, standIn: element }
+      return
+    }
     const marker = element.closest<HTMLElement>('[data-created-image-focus], [data-image-line]')
     if (marker) focused.current = { element, marker }
   }

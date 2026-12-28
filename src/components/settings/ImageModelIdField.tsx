@@ -12,11 +12,14 @@ import { imageModelListFailed } from './imageModelCopy'
 const MODEL_ID_MAX_LENGTH = 256
 
 export interface ImageModelIdFieldProps { // not-wire-format: React props
+  /** The provider's name as the lists show it, for the heading. */
   providerName: string
+  /** The name used in a sentence. */
+  shortName: string
   onUse: (modelId: string) => void
 }
 
-export function ImageModelIdField({ providerName, onUse }: ImageModelIdFieldProps) {
+export function ImageModelIdField({ providerName, shortName, onUse }: ImageModelIdFieldProps) {
   const [value, setValue] = useState('')
   const id = useId()
   const modelId = value.trim()
@@ -37,7 +40,7 @@ export function ImageModelIdField({ providerName, onUse }: ImageModelIdFieldProp
           {providerName}
         </p>
         <p id={`${id}-reason`} className="text-[length:var(--type-utility-xs-size)] text-[var(--color-warning)]" data-testid="image-model-list-failed">
-          {imageModelListFailed(providerName)}
+          {imageModelListFailed(shortName)}
         </p>
       </div>
       <Label htmlFor={id}>Model id</Label>
