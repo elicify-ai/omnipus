@@ -63,8 +63,10 @@ type StepResult struct {
 	Held bool
 	// TurnOver: the turn has ended, for example with Stop. Nobody reads a result.
 	TurnOver bool
-	// Stopped: a person pressed Stop, so the step was not started.
+	// Stopped: the turn is ending, so the step was not started.
 	Stopped bool
+	// StoppedByTurn: an accepted Stop, not a generic cancellation, prevented the step.
+	StoppedByTurn bool
 }
 
 type stepRunnerKey struct{}
@@ -236,7 +238,9 @@ func runSteps(ctx context.Context, runner StepRunner, scope turnScope, steps []*
 			return tools.ErrorResult(StepsToolName + ": the turn has ended.")
 		}
 		if result.Stopped {
-			return stepsResult(steps, "The turn was stopped.", false)
+			out := stepsResult(steps, "The turn was stopped.", false)
+			out.StoppedByTurn = result.StoppedByTurn
+			return out
 		}
 		step.result = &result
 		isDriving := driving()

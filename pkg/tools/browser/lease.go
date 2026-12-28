@@ -264,5 +264,7 @@ func leaseWrite(
 	if err != nil {
 		body = []byte(fmt.Sprintf(`{"deferred":true,"reason":%q}`, reason))
 	}
-	return tools.NewToolResult(fmt.Sprintf("%s: %s", toolName, string(body))), rel
+	result := tools.NewToolResult(fmt.Sprintf("%s: %s", toolName, string(body)))
+	result.Deferred = &tools.ToolDeferral{Gate: "browser_write_lease", Reason: reason}
+	return result, rel
 }
