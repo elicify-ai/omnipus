@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/base64"
 	"image/color"
+	"image/jpeg"
 	"os"
 	"path/filepath"
 	"strings"
@@ -48,9 +49,9 @@ func TestA2CreateImageAnnouncedPictureAndPDFPathsOpenInTheSameTurn(t *testing.T)
 						continue
 					}
 					for _, line := range strings.Split(m.Content, "\n") {
-						if path, found := strings.CutPrefix(line, "[user uploaded: "); found {
-							if path, valid := strings.CutSuffix(path, "]"); valid {
-								paths = append(paths, path)
+						if payload, found := strings.CutPrefix(line, "[user uploaded: "); found {
+							if announcedPath, valid := strings.CutSuffix(payload, "]"); valid {
+								paths = append(paths, announcedPath)
 							}
 						}
 					}
@@ -66,6 +67,11 @@ func TestA2CreateImageAnnouncedPictureAndPDFPathsOpenInTheSameTurn(t *testing.T)
 				offerToolLevels(cfg, "read_file")
 				cfg.Sandbox.ToolPolicies = map[string]string{"create_image": "allow", "read_file": "allow"}
 			}, step, loopImageTerminal())
+			if row.mime == "application/pdf" {
+				f.loop.SetCapabilityCatalog(pdf1968Catalog(t, []pdf1968ProviderRow{
+					pdf1968CapableRow("fx/attachment-reader", "scripted-model", nil),
+				}))
+			}
 			reads := make(chan attachedReadEvidence, 1)
 			require.NoError(t, f.loop.MountHook(NamedHook("observe-real-attachment-read", loopImageToolGate{
 				after: func(_ context.Context, call *ToolResultHookResponse) {
@@ -164,8 +170,18 @@ func TestA2CreateImageTelegramPhotoStaysInlineWithoutInventingALibraryPath(t *te
 		}
 	}
 	require.Len(t, matching, 1)
-	require.Equal(t, []string{"data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(photo)}, matching[0].Media,
-		"positive control: the attached photo is present on the same model input")
+	require.Len(t, matching[0].Media, 1, "the attached photo is on the same model input")
+	// ADR-051 normalizes decodable images to PNG at this size. Compare the
+	// actual pixels with the downloaded JPEG, not its compressed encoding.
+	want, err := jpeg.Decode(bytes.NewReader(photo))
+	require.NoError(t, err)
+	got := decodePNGDataURL(t, matching[0].Media[0])
+	require.Equal(t, want.Bounds(), got.Bounds())
+	for y := want.Bounds().Min.Y; y < want.Bounds().Max.Y; y++ {
+		for x := want.Bounds().Min.X; x < want.Bounds().Max.X; x++ {
+			require.Equal(t, color.NRGBAModel.Convert(want.At(x, y)), color.NRGBAModel.Convert(got.At(x, y)), "photo pixel (%d, %d)", x, y)
+		}
+	}
 	require.Equal(t, human, matching[0].Content, "the as-before chat-app photo is not given a made-up Library path")
 }
 

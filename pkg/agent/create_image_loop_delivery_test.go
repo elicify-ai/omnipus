@@ -194,15 +194,15 @@ func TestA2CreateImageHookCopyCannotAlterSavedPicture(t *testing.T) {
 			if call.Tool != "create_image" || call.Result == nil || call.Result.CreatedPicture == nil {
 				return
 			}
-			copy := call.Result.CreatedPicture
-			copy.Path = "hook must not change this path"
-			if copy.LibraryRef != nil {
-				copy.LibraryRef.Path = "hook must not change the library path"
+			hookPicture := call.Result.CreatedPicture
+			hookPicture.Path = "hook must not change this path"
+			if hookPicture.LibraryRef != nil {
+				hookPicture.LibraryRef.Path = "hook must not change the library path"
 			}
-			if copy.SavedAs != nil {
-				*copy.SavedAs = "WebP"
+			if hookPicture.SavedAs != nil {
+				*hookPicture.SavedAs = "WebP"
 			}
-			view <- *copy
+			view <- *hookPicture
 		},
 	})))
 	sid, turn := f.start(t, loopImageChat)
