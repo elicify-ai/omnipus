@@ -233,7 +233,7 @@ Exact texts; the rest of this spec names them by their "When". `{provider}` is t
 | When | Text | Link |
 |---|---|---|
 | Stopped: every call that Stop has ended | Stopped. The picture may still be charged. If it was finished and saved, it is in the folder "images". | none |
-| Saved, not shown: `shown` is no and this chat shows no picture of the call | The picture is ready, but I could not show it here. It is saved as {path}. | Open in Library, if it is in one |
+| Saved, not shown: `shown` is no and this chat shows no picture of the call, whether a technical reason or Stop kept it from being shown (one sentence for both, no field tells them apart) | The picture is saved as {path}, but it isn't shown here, for example because you pressed Stop. It may be charged. | Open in Library, if it is in one |
 | Other file type | The provider sent a {type}, so I saved it as {file}. | none |
 
 **Unreadable picture result.** For a recognized `image_failed` result with an unknown kind and a readable `reason`, show that reason without a link. If the screen cannot read a result and has no safe reason, show "I couldn't read the picture result." with no link. Never show the raw result or the agent's `message`.
