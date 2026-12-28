@@ -134,6 +134,10 @@ type DevServerRegistry struct {
 	// stopping counts the stops in progress (a removed registration whose
 	// server is being ended). Close waits until it is 0.
 	stopping int
+	// stops holds, by token, the stops in progress of removed registrations.
+	// A caller that finds its registration gone waits for the stop that
+	// removed it (awaitRunning) and sends no signal of its own.
+	stops map[string]*devServerStop
 	// starting holds the reservations of ReserveStart whose start is still
 	// under way. Close waits until it is empty.
 	starting map[string]struct{}
@@ -145,11 +149,19 @@ type DevServerRegistry struct {
 	onEvict func(token string)
 }
 
+// devServerStop is one stop in progress: whose server it ends, and done,
+// closed when the stop is over.
+type devServerStop struct {
+	agentID string
+	done    chan struct{}
+}
+
 // NewDevServerRegistry constructs an empty registry and starts its janitor.
 // Callers MUST invoke Close on shutdown to terminate the janitor goroutine.
 func NewDevServerRegistry() *DevServerRegistry {
 	r := &DevServerRegistry{
 		entries: make(map[string]*DevServerRegistration),
+		stops:   make(map[string]*devServerStop),
 		stop:    make(chan struct{}),
 		stopped: make(chan struct{}),
 	}
@@ -378,7 +390,7 @@ func (r *DevServerRegistry) StopUntracked(token string, pid int) {
 	delete(r.starting, token)
 	r.stopping++ // under the same lock, so Close sees the start or the stop
 	r.mu.Unlock()
-	r.stopCounted(&DevServerRegistration{PID: pid})
+	r.stopCounted(nil, &DevServerRegistration{PID: pid})
 }
 
 // ReleaseReservation gives a reservation back when its start failed before a
@@ -465,7 +477,10 @@ func (r *DevServerRegistry) LookupByLabel(label string) *DevServerRegistration {
 }
 
 // Unregister removes the registration matching token and SIGTERMs its
-// child process. Returns true when an entry was removed.
+// child process. Returns true when an entry was removed. When another caller
+// has removed it and is still stopping the server, it waits for that stop
+// (awaitRunning) and returns false: either way the server's processes are
+// gone, or the stop's own limit has passed, when Unregister returns.
 //
 // Used by:
 // - The agent-deletion handler (/B6 — kill any active dev server
@@ -476,18 +491,23 @@ func (r *DevServerRegistry) Unregister(token string) bool {
 	r.mu.Lock()
 	reg, ok := r.entries[token]
 	if !ok {
+		var running []*devServerStop
+		if s := r.stops[token]; s != nil {
+			running = append(running, s)
+		}
 		r.mu.Unlock()
+		r.awaitRunning(running)
 		return false
 	}
 	delete(r.entries, token)
-	r.stopping++ // counted under the lock that removed the entry; stopCounted ends it
+	stop := r.beginStopLocked(token, reg)
 	cb := r.onEvict
 	r.mu.Unlock()
 
 	// SIGTERM outside the lock so the kernel call can't deadlock the
 	// registry. Best-effort: if the process has already exited (PID
 	// recycled or never existed), the error is logged but not surfaced.
-	r.stopCounted(reg)
+	r.stopCounted(stop, reg)
 	slog.Info("dev_servers: unregistered",
 		"agent_id", reg.AgentID,
 		"port", reg.Port,
@@ -501,7 +521,9 @@ func (r *DevServerRegistry) Unregister(token string) bool {
 }
 
 // UnregisterByAgent removes any registration owned by agentID and signals
-// its child. Returns true when an entry was removed. Idempotent.
+// its child. Returns true when an entry was removed. Idempotent. When none is
+// left it waits for the stops in progress of that agent's servers, like
+// Unregister, and returns false.
 func (r *DevServerRegistry) UnregisterByAgent(agentID string) bool {
 	r.mu.Lock()
 	var found *DevServerRegistration
@@ -514,14 +536,21 @@ func (r *DevServerRegistry) UnregisterByAgent(agentID string) bool {
 		}
 	}
 	if found == nil {
+		var running []*devServerStop
+		for _, s := range r.stops {
+			if s.agentID == agentID {
+				running = append(running, s)
+			}
+		}
 		r.mu.Unlock()
+		r.awaitRunning(running)
 		return false
 	}
 	delete(r.entries, foundToken)
-	r.stopping++ // counted under the lock that removed the entry; stopCounted ends it
+	stop := r.beginStopLocked(foundToken, found)
 	cb := r.onEvict
 	r.mu.Unlock()
-	r.stopCounted(found)
+	r.stopCounted(stop, found)
 	slog.Info("dev_servers: unregistered with its agent",
 		"agent_id", found.AgentID,
 		"port", found.Port,
@@ -663,15 +692,55 @@ func (r *DevServerRegistry) earliestExpiryLocked() time.Time {
 	return earliest
 }
 
+// beginStopLocked counts the stop of reg, whose entry the caller has just
+// removed under r.mu, and notes it under its token for callers that come
+// while it runs. Caller MUST hold r.mu; stopCounted ends it.
+func (r *DevServerRegistry) beginStopLocked(token string, reg *DevServerRegistration) *devServerStop {
+	r.stopping++
+	stop := &devServerStop{agentID: reg.AgentID, done: make(chan struct{})}
+	r.stops[token] = stop
+	return stop
+}
+
 // stopCounted runs a stop that its caller has counted in r.stopping, and ends
-// the count when the stop is over.
-func (r *DevServerRegistry) stopCounted(reg *DevServerRegistration) {
+// the count when the stop is over. stop is what beginStopLocked returned, or
+// nil for a stop without a registration (StopUntracked).
+func (r *DevServerRegistry) stopCounted(stop *devServerStop, reg *DevServerRegistration) {
 	defer func() {
 		r.mu.Lock()
 		r.stopping--
+		if stop != nil {
+			for token, s := range r.stops {
+				if s == stop {
+					delete(r.stops, token)
+				}
+			}
+		}
 		r.mu.Unlock()
+		if stop != nil {
+			close(stop.done)
+		}
 	}()
 	r.signalProcess(reg)
+}
+
+// awaitRunning waits, without r.mu and without a signal of its own, until
+// the stops in running are over, at most devServerCloseWait in all: longer
+// than a stop takes by its own limits.
+func (r *DevServerRegistry) awaitRunning(running []*devServerStop) {
+	if len(running) == 0 {
+		return
+	}
+	limit := time.NewTimer(devServerCloseWait)
+	defer limit.Stop()
+	for _, s := range running {
+		select {
+		case <-s.done:
+		case <-limit.C:
+			slog.Warn("dev_servers: a stop in progress did not end in time", "agent_id", s.agentID)
+			return
+		}
+	}
 }
 
 // signalProcess stops the registered dev server and the processes of its group
