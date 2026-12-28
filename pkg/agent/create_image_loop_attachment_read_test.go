@@ -31,6 +31,7 @@ func TestA2CreateImageAnnouncedPictureAndPDFPathsOpenInTheSameTurn(t *testing.T)
 		workspaceRef     bool
 	}{
 		{"picture-plain-ref", "images/boat.png", "image/png", png, false},
+		{"picture-workspace-ref", ".library/uploaded-boat.png", "image/png", png, true},
 		{"PDF-plain-ref", "documents/offer.pdf", "application/pdf", pdf, false},
 		{"PDF-workspace-ref", ".library/uploaded-offer.pdf", "application/pdf", pdf, true},
 	} {
@@ -102,6 +103,30 @@ func TestA2CreateImageAnnouncedPictureAndPDFPathsOpenInTheSameTurn(t *testing.T)
 			require.Equal(t, want, loopImageAwait(t, reads, "the real read_file result and captured bytes"),
 				"exact announced path must open the original PNG/PDF, not the attachment's display derivative")
 			require.Equal(t, "success", f.savedCall(t, meta.ID, "read-announced-binary").Status)
+		})
+	}
+}
+
+func TestA2CreateImageResolverWithoutTurnKeepsOrdinaryUploadAnnouncement(t *testing.T) {
+	const human, rel = "Look at the photo.", ".library/uploaded-boat.png"
+	f := newLoopImageFixture(t)
+	png := imagefixture.Picture(t, color.NRGBA{G: 112, A: 255})
+	for _, row := range []struct {
+		name         string
+		workspaceRef bool
+		wantText     string
+	}{
+		{"recorded workspace upload", true, human + "\n\n[user uploaded: " + rel + "]"},
+		{"legacy reference", false, human},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			ref := makeA2BinaryAttachment(t, f, rel, "image/png", png, row.workspaceRef)
+			input := []providers.Message{{Role: "user", Content: human, Media: []string{ref}}}
+			got := resolveMediaRefsWithOffload(input, f.media, 1<<20, "", "scripted-model", nil, nil, nil, testHarnessWorkspaceMembershipID)
+			require.Len(t, got, 1)
+			require.Equal(t, row.wantText, got[0].Content)
+			require.Equal(t, []string{"data:image/png;base64," + base64.StdEncoding.EncodeToString(png)}, got[0].Media,
+				"without a turn both references still deliver the original PNG")
 		})
 	}
 }
