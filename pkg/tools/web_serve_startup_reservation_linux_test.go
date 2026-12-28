@@ -224,6 +224,14 @@ func TestPreviewStartup_ReservationEndedDuringStartStopsProgram(t *testing.T) {
 				waitCancel()
 			}
 			require.Zero(t, reg.Count())
+			if closeDone != nil {
+				// The gate still holds the start under way, so Close must wait.
+				select {
+				case <-closeDone:
+					t.Fatal("Close returned before the start under way ended")
+				case <-time.After(100 * time.Millisecond):
+				}
+			}
 			gate.release()
 			result := p.await(t, 8*time.Second)
 			if closeDone != nil {
