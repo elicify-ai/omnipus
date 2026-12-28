@@ -85,7 +85,7 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach, beforeAll } from 'vitest'
 import * as React from 'react'
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { PerformanceSection } from './PerformanceSection'
@@ -615,7 +615,7 @@ describe('F01 — Context, third-party agents and Providers after a lost write a
     await userEvent.click(screen.getByRole('button', { name: /save changes/i }))
     await waitForWrite(api.putDefaultModel)
     expect(await screen.findByText(/1 change may not have been saved/i)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /retry/i })).toBeInTheDocument()
+    expect(within(screen.getByTestId('settings-save-bar')).getByRole('button', { name: /retry/i })).toBeInTheDocument()
     // The draft pick is kept; the provider label's exact rendering follows
     // the catalog (catalogLabel appends the region), so the pair's identity
     // is asserted, not one presentation of it.

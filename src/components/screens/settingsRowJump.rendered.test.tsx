@@ -420,6 +420,7 @@ async function portRow(): Promise<HTMLElement> {
 const WITNESS_PHRASES: Record<string, string[]> = {
   'model-providers': ['Model providers'], // The row is witnessed by its own "Model providers" block heading.
   'default-model': ['Change'],
+  'image-model': ['Image model'],
   'active-transcriber': ['Active transcriber'],
   'voice-input': ['Voice input'],
   'auto-recap': ['Auto recap'],
@@ -599,6 +600,7 @@ const WITNESS_KINDS: Record<string, WitnessKind> = {
   'signed-in-browsers': 'name-line', // spec line 466: the search entry's own name as the row's name line
   // heading rows — the map/ruling names the row by its heading
   'model-providers': 'heading', // The row's own "Model providers" block heading.
+  'image-model': 'heading',
   'connected-programs': 'heading', // S1: Connected programs
   'security-health': 'heading', // row 34: "Security health"
   'god-mode': 'heading', // row 59; D-9 row 8: "God Mode" (the action button carries "…")
