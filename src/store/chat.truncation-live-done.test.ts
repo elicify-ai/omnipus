@@ -128,6 +128,35 @@ describe('chat store — live `done` frame truncation plumbing (ADR-087 D2, find
     expect(getMessageStatusSuffix(msg)).toBe(CUT_OFF_SUFFIX_TEXT)
   })
 
+  it('marks only the new reply when the first turn after a restart reaches the output limit before sending text', () => {
+    seedBucket([
+      {
+        ...streamingPlaceholder('A complete reply from the previous start.'),
+        id: 'saved-assistant-reply',
+        turnId: 'sample-agent-turn-1-1',
+        status: 'done',
+        isStreaming: false,
+      },
+      // With no text frame this placeholder has no turnId yet.
+      streamingPlaceholder(''),
+    ])
+
+    act(() => {
+      useChatStore.getState().handleFrame({
+        type: 'done',
+        session_id: SID,
+        turn_id: 'sample-agent-turn-2-1',
+        stats: { tokens: 0, cost: 0, truncated: true, truncation_reason: 'max_output_tokens' },
+      })
+    })
+
+    expect(getMessages(useChatStore.getState().sessionsById[SID]!).map((msg) => [msg.id, getMessageStatusSuffix(msg)]))
+      .toEqual([
+        ['saved-assistant-reply', null],
+        ['live-assistant-bubble', CUT_OFF_SUFFIX_TEXT],
+      ])
+  })
+
   it('a done frame with stats.truncated + cancelled renders "(interrupted)" only (D1 precedence)', () => {
     seedBucket([streamingPlaceholder('Working on it and then')])
 

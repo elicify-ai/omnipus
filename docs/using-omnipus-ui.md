@@ -395,6 +395,8 @@ A gateway restart ends an in-flight answer; losing only your browser connection 
 
 Omnipus does not automatically rerun the interrupted instruction. Send a new chat or channel message to continue the same conversation and round of work with a fresh execution; the agent can delegate again. A standing heartbeat or scheduled conversation can continue on its next normal tick or trigger after a restart stop; this is the schedule continuing, not boot replay. After a physical gateway restart, the next heartbeat interval starts from gateway startup, rather than immediately catching up on the cut turn. An automatic trigger does not override a human Stop of live work. Pressing Stop on a conversation already marked Interrupted leaves its restart reason unchanged, so a later message or normal trigger can still continue it. If the chat offers **Generate again** for an unanswered message, that is also an explicit new answer request, not an automatic replay, and it may repeat earlier work or tool actions. Another restart does not add another interruption to an already-stopped execution. Idle conversations and completed answers keep their previous state.
 
+If a reply started after the restart is cut off at the output limit, the note belongs to that reply, even if no text arrived. Stopping that new reply before it has text does not mark a previous answer as interrupted.
+
 ### Stop and redirect commands
 
 Three slash commands in the message box control the current chat directly:
