@@ -19,7 +19,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -45,10 +44,6 @@ const (
 // cannot exhaust memory.
 const MaxDocBytes = 25 << 20 // 25 MiB
 
-// ReasonUnreadable is the reason Extract gives when the file can't be opened
-// or read. The cause is in the log.
-const ReasonUnreadable = "the file could not be read"
-
 // Extract attempts to read the plain-text content of the file at path.
 //
 //   - mime is the MIME type (may be empty).
@@ -59,19 +54,15 @@ const ReasonUnreadable = "the file could not be read"
 //   - ok — true when text extraction succeeded and produced non-empty output.
 //   - reason — a short human-readable note for ok=false cases, empty when ok=true.
 func Extract(path string, mime string, filename string) (text string, ok bool, reason string) {
-	unreadable := func(step string, err error) (string, bool, string) {
-		slog.Warn("docextract: document can't be read", "step", step, "path", path, "error", err)
-		return "", false, ReasonUnreadable
-	}
 	f, err := os.Open(path)
 	if err != nil {
-		return unreadable("open", err)
+		return "", false, fmt.Sprintf("open failed: %v", err)
 	}
 	defer f.Close()
 
 	info, err := f.Stat()
 	if err != nil {
-		return unreadable("stat", err)
+		return "", false, fmt.Sprintf("stat failed: %v", err)
 	}
 	if info.Size() > MaxDocBytes {
 		return "", false, fmt.Sprintf("document too large to extract (limit %d bytes)", MaxDocBytes)
@@ -79,7 +70,7 @@ func Extract(path string, mime string, filename string) (text string, ok bool, r
 
 	data, err := io.ReadAll(io.LimitReader(f, MaxDocBytes+1))
 	if err != nil {
-		return unreadable("read", err)
+		return "", false, fmt.Sprintf("read failed: %v", err)
 	}
 	if int64(len(data)) > MaxDocBytes {
 		return "", false, fmt.Sprintf("document too large to extract (limit %d bytes)", MaxDocBytes)

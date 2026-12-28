@@ -235,9 +235,7 @@ func resolveMediaRefsForTurn(
 
 			// All other non-image files: extract text and inject into Content.
 			inj := buildDocumentInjection(localPath, mime, meta.Filename, info.Size())
-			if !repeatsAttachAgain(askedAgain, "", inj) {
-				contentInjections = append(contentInjections, inj)
-			}
+			contentInjections = append(contentInjections, inj)
 		}
 
 		result[i].Media = resolved
@@ -441,7 +439,7 @@ func buildDocumentInjection(localPath, mime, filename string, size int64) string
 	text, ok, reason := docextract.Extract(localPath, mime, filename)
 	if !ok {
 		return fmt.Sprintf(
-			"\n\n[Attached file %q (%s, %d bytes) — "+documentNotExtracted+"%s]",
+			"\n\n[Attached file %q (%s, %d bytes) — content could not be extracted: %s]",
 			filename, mime, size, reason,
 		)
 	}
