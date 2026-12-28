@@ -9098,6 +9098,11 @@
       "path": "src/components/screens/taskLoginsReopened.test.tsx",
       "kind": "test",
       "reason": "Exact test-only boundary for #2306: mounts the existing application-classified ToastContainer beside the real task panel so a failed save shows the real visible message. The application-only import is confined to this test; no production consumer, public export, scanner rule, or assertion is changed."
+    },
+    {
+      "path": "src/components/skills/useExternalServices.remove.test.tsx",
+      "kind": "test",
+      "reason": "Exact test-only boundary: mounts the existing application-classified ToastContainer beside the real removal flow so an unfinished removal shows the real visible message. The application-only import is confined to this test; no production consumer, public export, scanner rule, or assertion is changed."
     }
   ]
 }
