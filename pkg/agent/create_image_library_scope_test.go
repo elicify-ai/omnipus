@@ -96,7 +96,8 @@ func TestA2CreateImageOtherLibraryAnnouncementDoesNotDiscloseWhetherAFileExists(
 }
 
 func TestA2CreateImageOtherWorkspaceRefAnnouncementIsIndependentOfEntryLookup(t *testing.T) {
-	const own, other = testHarnessWorkspaceMembershipID, "scope-foreign-library"
+	const own = testHarnessWorkspaceMembershipID
+	other := "scope-foreign-library"
 	f := newLoopImageFixture(t)
 	home := config.OmnipusHomeDir()
 	provisionTestWorkspace(t, other)
@@ -145,7 +146,7 @@ func TestA2CreateImageOtherWorkspaceRefAnnouncementIsIndependentOfEntryLookup(t 
 }
 
 func TestA2CreateImageOwnLibraryMissingAndUnreadableAnnouncementsAskToReattach(t *testing.T) {
-	const own = testHarnessWorkspaceMembershipID
+	own := testHarnessWorkspaceMembershipID
 	f := newLoopImageFixture(t)
 	png := imagefixture.Picture(t, color.NRGBA{G: 165, A: 255})
 	plainPath := filepath.Join(f.workDir, "own.png")

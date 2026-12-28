@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -104,7 +105,7 @@ func TestA2CreateImageHistoryPageBudgetCountsPublicMediaBytes(t *testing.T) {
 	without := both.Response
 	without.Entries = append([]generated.Message(nil), both.Response.Entries...)
 	for i := range without.Entries {
-		calls := append([]generated.ToolCall(nil), (*without.Entries[i].ToolCalls)...)
+		calls := slices.Clone(*without.Entries[i].ToolCalls)
 		for j := range calls {
 			calls[j].Media = nil
 		}
