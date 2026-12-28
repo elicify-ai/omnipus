@@ -140,7 +140,7 @@ func (al *AgentLoop) StopSession(ctx context.Context, req StopRequest) (StopResu
 	res, err := al.stopSessionAccepted(ctx, req)
 	accepted = err == nil && res.rootStopAccepted(req.SessionID)
 	if accepted {
-		al.stopSignInCards(req.SessionID, res.Report.Reached)
+		al.stopSignInCards(req.SessionID, res.Report.Reached, req.Tree && req.Continue == nil)
 	}
 	if !req.fromRedirect {
 		if accepted {

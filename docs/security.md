@@ -352,7 +352,7 @@ What holds with the box on or off:
 
 A helper started inside a task run follows that run, however many levels down it is: its card appears where the run's card appears.
 
-**The first Stop in a chat leaves the task's card alone.** A card of a task can stand in your chat with an agent, also in the agent's main chat. Pressing **Stop** once there stops your chat's turn; the task keeps waiting. Answer the card, or stop the task itself. **Stop all** (pressing Stop a second time) in the agent's main chat stops a task that runs there and withdraws its card. Stopping the task itself withdraws it too.
+**The first Stop in a chat leaves the task's card alone.** A card of a task can stand in your chat with an agent, also in the agent's main chat. Pressing **Stop** once there stops your chat's turn; the task keeps waiting. Answer the card, or stop the task itself. **Stop all** (pressing Stop a second time) in the agent's main chat stops a task that runs there and withdraws its card. Stopping the task itself withdraws it too. A task's sign-in card follows the same rule: the first Stop leaves the card and the task's turn alone, so you can still sign in; Stop all in the agent's main chat, or Stop on the task, ends both.
 
 **A task nobody is watching can wait for an approval, not for a question or a secret.** Where nobody is there in a run (the Calendar, the queue or an automatic start began it, or an agent with no chat with a person behind it), a question to you (`AskUserQuestion`) and a request for a secret (`request_secret`) are refused. The agent goes on by its own judgment, or notes the open question in its result.
 

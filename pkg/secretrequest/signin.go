@@ -207,8 +207,9 @@ func (r *Registry) PersonWrote(sessionID string) {
 	}
 }
 
-// SignInWaits lists the sessions with an open card that a Stop of sessionID ends:
-// that session, and the helpers in its chat.
+// SignInWaits lists the sessions with an open card that a Stop of sessionID can
+// end: that session, and every session whose card stands in its chat. Among the
+// latter the caller leaves the run of a task alone when the Stop does not mean it.
 func (r *Registry) SignInWaits(sessionID string) []string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
