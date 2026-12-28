@@ -38,6 +38,7 @@ import (
 
 type imageSocketStep struct {
 	id, prompt, tool, name string
+	description            string // Optional picture description distinct from the call ID.
 	path                   string // send_file only; edit/read derive their path from the latest turn's input.
 	edit                   bool
 	missingAttachment      bool
@@ -92,10 +93,10 @@ func (m *imageSocketModel) request(step imageSocketStep, messages []providers.Me
 		if msg.Role == "user" && !msg.Volatile && matchesPrompt {
 			obs.prompt = msg.Content
 			for _, line := range strings.Split(msg.Content, "\n") {
-				if path, found := strings.CutPrefix(line, "[user uploaded: "); found {
-					if path, ok := strings.CutSuffix(path, "]"); ok {
-						obs.allAnnouncements = append(obs.allAnnouncements, path)
-						obs.announced = path
+				if announcement, found := strings.CutPrefix(line, "[user uploaded: "); found {
+					if announcedPath, ok := strings.CutSuffix(announcement, "]"); ok {
+						obs.allAnnouncements = append(obs.allAnnouncements, announcedPath)
+						obs.announced = announcedPath
 					}
 				}
 			}
@@ -110,6 +111,9 @@ func (m *imageSocketModel) request(step imageSocketStep, messages []providers.Me
 	switch step.tool {
 	case "create_image":
 		args["prompt"], args["name"] = step.id, step.name
+		if step.description != "" {
+			args["prompt"] = step.description
+		}
 		if step.edit {
 			p := obs.announced
 			if p == "" {
@@ -146,6 +150,11 @@ type imageSocketFixture struct {
 
 func newImageSocketFixture(t *testing.T, steps ...imageSocketStep) *imageSocketFixture {
 	t.Helper()
+	return newImageSocketFixtureWithConfig(t, nil, steps...)
+}
+
+func newImageSocketFixtureWithConfig(t *testing.T, configure func(*config.Config), steps ...imageSocketStep) *imageSocketFixture {
+	t.Helper()
 	const credName = "IMAGE_SOCKET_FIXTURE"
 	home, cfg := historyD16Config(t)
 	cfg.Agents.Defaults.DefaultModel = config.DefaultModel{Model: "picture-socket-script"}
@@ -156,6 +165,9 @@ func newImageSocketFixture(t *testing.T, steps ...imageSocketStep) *imageSocketF
 	cfg.Sandbox.ToolPolicies["create_image"] = "allow"
 	cfg.Sandbox.ToolPolicies["send_file"] = "allow"
 	cfg.Sandbox.ToolPolicies["read_file"] = "allow"
+	if configure != nil {
+		configure(cfg)
+	}
 	cred := credentials.NewStore(filepath.Join(home, "image-socket-fixture-credentials.json"))
 	require.NoError(t, cred.UnlockWithKey(make([]byte, 32)))
 	t.Cleanup(cred.Close)
@@ -202,7 +214,7 @@ func newImageSocketFixture(t *testing.T, steps ...imageSocketStep) *imageSocketF
 	return &imageSocketFixture{historyD16Harness: h, model: model, peer: peer, sid: sid, ws: ws, work: workspace.WorkDir(home, ws)}
 }
 
-func (f *imageSocketFixture) turn(step imageSocketStep, ref, wantMedia string) (imageSocketObservation, generated.MediaFrame, generated.ToolCallResultFrame) {
+func (f *imageSocketFixture) turn(step imageSocketStep, ref, wantMedia string, observers ...func(string, []byte)) (imageSocketObservation, generated.MediaFrame, generated.ToolCallResultFrame) {
 	f.t.Helper()
 	var mediaFrame generated.MediaFrame
 	var result generated.ToolCallResultFrame
@@ -215,7 +227,11 @@ func (f *imageSocketFixture) turn(step imageSocketStep, ref, wantMedia string) (
 		SessionId: &f.sid, Origin: soChatOrigin(f.sid), ClientMessageId: &client, Content: step.prompt, Media: attachments}))
 	var done bool
 	f.readUntil(f.peer, func(raw []byte) bool {
-		switch historyD16Type(f.t, raw) {
+		kind := historyD16Type(f.t, raw)
+		for _, observe := range observers {
+			observe(kind, raw)
+		}
+		switch kind {
 		case "media":
 			var maybe generated.MediaFrame
 			require.NoError(f.t, json.Unmarshal(raw, &maybe))

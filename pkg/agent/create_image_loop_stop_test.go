@@ -375,6 +375,7 @@ func TestA2CreateImageStopKeepsSendFileMediaFinishingInGrace(t *testing.T) {
 	call := loopFixtureCall("grace-file", "send_file", map[string]any{"path": "sent.png"})
 	f := newLoopImageFixtureWithConfig(t, func(cfg *config.Config) {
 		offerToolLevels(cfg, "send_file")
+		cfg.Sandbox.ToolPolicies["send_file"] = "allow"
 	}, loopImageStep(call), loopImageTerminal())
 	require.NoError(t, os.WriteFile(filepath.Join(f.workDir, "sent.png"), picture, 0o600))
 	g := newLoopImageGate()
