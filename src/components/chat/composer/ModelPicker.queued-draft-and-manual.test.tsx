@@ -361,6 +361,7 @@ const UPLOAD_QUEUE = {
   first: 'Plain first submission of this draft',
   attached: 'Held message with the local note',
   third: 'Plain text already waiting behind the attachment',
+  fourth: 'New text submitted during the held upload',
 } as const
 
 async function pauseQueuedUpload(withTrailing: boolean) {
@@ -400,6 +401,27 @@ describe('An in-flight queued upload owns its place until it settles', () => {
     await waitFor(() => expect(sent.map((frame) => [frame.content, frame.session_id ?? null]),
       'the next held plain text sends once to A without a reconnection, click, route change or manual drain',
     ).toStrictEqual([[first, null], [third, SESSION_A]]))
+    expect(creations).toStrictEqual([])
+  })
+
+  it('sends an older held text before a fresh fourth message captured during upload', async () => {
+    startDraft()
+    const { first, attached, third, fourth } = UPLOAD_QUEUE
+    const upload = await pauseQueuedUpload(true)
+    submit(fourth)
+    await letSubmissionReachTheBoundary()
+    await act(async () => upload.resolve(Response.json(FILE_RESPONSE)))
+    await expectAttachedFrame(attached)
+
+    // Finish actual turns only if the next frame is not out yet. Do not time
+    // one message as a proxy for order: read the complete socket sequence.
+    for (const count of [3, 4]) {
+      if (sent.length < count) finish(SESSION_A)
+      await waitFor(() => expect(sent.length, `message ${count} reached the socket`).toBeGreaterThanOrEqual(count))
+    }
+    expect(sent.map((frame) => [frame.content, frame.session_id ?? null])).toStrictEqual([
+      [first, null], [attached, SESSION_A], [third, SESSION_A], [fourth, SESSION_A],
+    ])
     expect(creations).toStrictEqual([])
   })
 
