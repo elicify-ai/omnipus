@@ -80,8 +80,13 @@ func TestRunTurn_ToolFailureCircuitBreaker_CapsIdenticalRetries(t *testing.T) {
 	const toolName = "always_failing_tool"
 	const totalScripted = toolFailureCircuitBreakThreshold + 2 // past the trip point
 
+	calls := distinctToolCalls(toolName, totalScripted)
+	wantStarts := make([]string, 0, len(calls))
+	for _, call := range calls {
+		wantStarts = append(wantStarts, call.ID)
+	}
 	provider := testutil.NewScenario().
-		WithToolCalls(distinctToolCalls(toolName, totalScripted)).
+		WithToolCalls(calls).
 		WithText("acknowledged — I will stop retrying that call")
 
 	cfg := &config.Config{
@@ -135,12 +140,19 @@ func TestRunTurn_ToolFailureCircuitBreaker_CapsIdenticalRetries(t *testing.T) {
 			"identical, persistently-failing call — the circuit breaker is not refusing attempt %d",
 		toolFailureCircuitBreakThreshold)
 
-	// (2) Every call past the threshold must be denied without dispatch: a
-	// ToolExecSkipped event whose reason names the circuit breaker, never a
-	// ToolExecStart/Result pair for that call.
+	// (2) Every call past the threshold must be denied without dispatch, but
+	// must still announce its start in live chat before the breaker skip.
 	events := collectEventStream(sub.C)
+	var starts []string
 	var breakerDenials int
 	for _, evt := range events {
+		if evt.Kind == EventKindToolExecStart {
+			payload, ok := evt.Payload.(ToolExecStartPayload)
+			require.True(t, ok, "expected ToolExecStartPayload, got %T", evt.Payload)
+			if payload.Tool == toolName {
+				starts = append(starts, string(payload.ToolCallID))
+			}
+		}
 		if evt.Kind != EventKindToolExecSkipped {
 			continue
 		}
@@ -161,8 +173,13 @@ func TestRunTurn_ToolFailureCircuitBreaker_CapsIdenticalRetries(t *testing.T) {
 		assert.Contains(t, payload.Reason,
 			fmt.Sprintf("failed identically %d times in a row", toolFailureCircuitBreakThreshold-1),
 			"the pre-dispatch denial must name the exact streak it refused at")
+		attempt := toolFailureCircuitBreakThreshold - 1 + breakerDenials
+		require.Less(t, attempt, len(wantStarts), "more breaker skips than scripted calls")
+		require.Len(t, starts, attempt+1, "the refused call announces its start before the skip")
+		assert.Equal(t, wantStarts[attempt], starts[attempt], "the start identifies this breaker refusal")
 		breakerDenials++
 	}
+	assert.Equal(t, wantStarts, starts, "each attempted call has exactly one start, including breaker refusals")
 	assert.Equal(t, totalScripted-(toolFailureCircuitBreakThreshold-1), breakerDenials,
 		"expected exactly the calls from attempt %d onward to be denied pre-dispatch",
 		toolFailureCircuitBreakThreshold)

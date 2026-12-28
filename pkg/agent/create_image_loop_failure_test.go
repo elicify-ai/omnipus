@@ -47,13 +47,8 @@ func assertLoopImageFailure(t *testing.T, f *loopImageFixture, sid, id, kind, re
 	assert.False(t, live.Cancelled, "a failure is not a user Stop")
 	saved := f.savedCall(t, sid, id)
 	assert.Equal(t, "error", saved.Status)
-	b, err := json.Marshal(saved.Result)
-	require.NoError(t, err)
-	savedText := string(b)
-	if text, ok := saved.Result["text"].(string); ok {
-		savedText = text
-	}
-	texts := []string{live.Result, savedText, loopImageModelText(t, f, id)}
+	require.Nil(t, saved.Result, "a picture failure has no saved success result")
+	texts := []string{live.Result, saved.Error, loopImageModelText(t, f, id)}
 	want := generated.ImageFailed{Error: "image_failed", Tool: "create_image", Kind: kind, Reason: reason, Message: message}
 	for i, text := range texts {
 		got := loopImageFailure(t, text)
