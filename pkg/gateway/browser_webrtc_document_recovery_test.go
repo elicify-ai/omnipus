@@ -227,8 +227,8 @@ func TestBrowserVideoOfferFollowsPageAfterDocumentWatchOverflow(t *testing.T) {
 		}
 		fresh, recaptures := f.registerFreshVideo(t)
 		require.NotEqual(t, before.CaptureID, fresh.FrameState().CaptureID)
-		offerPicture := f.confirmRecoveryOfferPicture(t, fresh, recaptures, 17)
-		f.requirePageFollowed(t, fresh, recaptures, offerPicture)
+		offerPicture, wire := f.confirmRecoveryOfferPicture(t, fresh, recaptures, 17)
+		f.requirePageFollowed(t, fresh, recaptures, offerPicture, wire)
 	})
 
 	t.Run("before_first_video", func(t *testing.T) {
@@ -242,8 +242,8 @@ func TestBrowserVideoOfferFollowsPageAfterDocumentWatchOverflow(t *testing.T) {
 		f.requireOverflow(t)
 		require.Nil(t, f.manager.CaptureSessionForPanel(f.panel()), "giving up before video must not create a capture behind the offer")
 		first, recaptures := f.registerFreshVideo(t)
-		offerPicture := f.confirmRecoveryOfferPicture(t, first, recaptures, 17)
-		f.requirePageFollowed(t, first, recaptures, offerPicture)
+		offerPicture, wire := f.confirmRecoveryOfferPicture(t, first, recaptures, 17)
+		f.requirePageFollowed(t, first, recaptures, offerPicture, wire)
 	})
 }
 
@@ -298,9 +298,11 @@ func TestBrowserVideoOfferConfirmsNewPageDuringMeasuredRecovery(t *testing.T) {
 				initial = measured
 			}
 			picture := f.finishPagePicture(t, cs, recaptures, initial, width, height)
-			answer := f.confirmAnswer(t, cs, offerID)
-			require.NotNil(t, answer.CaptureGeneration)
-			require.Equal(t, int(picture.Generation), *answer.CaptureGeneration, "offer must be answered for the newest page's confirmed picture")
+			wire := newDocumentOfferExchange(offerID)
+			wire.watchPicture(picture)
+			wire.requireAnswerOrRetry(t, f, picture, offerID)
+			f.requireViewerPicture(t, picture, wire)
+			wire.checkThroughWriterFence(t, f)
 		})
 	}
 }
@@ -475,29 +477,19 @@ func (f documentVideoOfferFixture) finishPagePicture(t *testing.T, cs *browser.C
 	}
 }
 
-func (f documentVideoOfferFixture) requireViewerPicture(t *testing.T, confirmed browser.CaptureFrameState) {
+func (f documentVideoOfferFixture) requireViewerPicture(t *testing.T, confirmed browser.CaptureFrameState, wire *documentOfferExchange) {
 	t.Helper()
+	wire.watchPicture(confirmed)
 	deadline := time.After(offerDocumentWait)
-	for {
-		select {
-		case raw, ok := <-f.frames:
-			require.True(t, ok, "viewer disconnected before the confirmed picture notification")
-			var health generated.BrowserVideoHealthFrame
-			require.NoError(t, json.Unmarshal(raw, &health))
-			if health.Type != string(generated.WsFrameTypeBrowserVideoHealth) || health.CaptureGeneration == nil || *health.CaptureGeneration != int(confirmed.Generation) || health.RtpTimestamp == nil {
-				continue
-			}
-			require.NotNil(t, health.CaptureId)
-			require.Equal(t, confirmed.CaptureID, *health.CaptureId)
-			require.Equal(t, int(confirmed.Timestamp), *health.RtpTimestamp)
-			return
-		case <-deadline:
-			t.Fatal("viewer did not receive confirmation of the newest page's picture")
-		}
+	for wire.picture == nil {
+		wire.read(t, f.frames, deadline, "viewer did not receive confirmation of the newest page's picture")
 	}
+	require.NotNil(t, wire.picture.CaptureId)
+	require.Equal(t, confirmed.CaptureID, *wire.picture.CaptureId)
+	require.Equal(t, int(confirmed.Timestamp), *wire.picture.RtpTimestamp)
 }
 
-func (f documentVideoOfferFixture) confirmRecoveryOfferPicture(t *testing.T, cs *browser.CaptureSession, recaptures <-chan browser.CaptureFrameState, offerID int) browser.CaptureFrameState {
+func (f documentVideoOfferFixture) confirmRecoveryOfferPicture(t *testing.T, cs *browser.CaptureSession, recaptures <-chan browser.CaptureFrameState, offerID int) (browser.CaptureFrameState, *documentOfferExchange) {
 	t.Helper()
 	before := cs.FrameState()
 	loader := f.cdp.currentLoader()
@@ -523,21 +515,22 @@ func (f documentVideoOfferFixture) confirmRecoveryOfferPicture(t *testing.T, cs 
 	require.True(t, confirmed.Ready)
 	require.Equal(t, requested.Generation, confirmed.Generation)
 	require.Equal(t, uint32(offerTimestamp), confirmed.Timestamp)
-	answer := f.confirmAnswer(t, cs, offerID)
-	require.NotNil(t, answer.CaptureGeneration)
-	require.Equal(t, int(confirmed.Generation), *answer.CaptureGeneration, "the offer must answer for its own picture")
+	wire := newDocumentOfferExchange(offerID)
+	answer := wire.requireAnswerOrRetry(t, f, confirmed, offerID)
+	require.Equal(t, int(confirmed.Generation), *answer.CaptureGeneration, "without a page change the answer must name the offer's picture")
 	require.Empty(t, recaptures, "an offer without a new navigation must request exactly one picture")
-	return confirmed
+	return confirmed, wire
 }
 
-func (f documentVideoOfferFixture) requirePageFollowed(t *testing.T, cs *browser.CaptureSession, recaptures <-chan browser.CaptureFrameState, offerPicture browser.CaptureFrameState) {
+func (f documentVideoOfferFixture) requirePageFollowed(t *testing.T, cs *browser.CaptureSession, recaptures <-chan browser.CaptureFrameState, offerPicture browser.CaptureFrameState, wire *documentOfferExchange) {
 	t.Helper()
 	const loader = "after-video-offer"
 	f.cdp.start(t, loader)
 	f.cdp.commit(t, loader)
 	f.requirePaint(t, loader)
 	picture := f.finishPagePicture(t, cs, recaptures, offerPicture, 800, 600)
-	f.requireViewerPicture(t, picture)
+	f.requireViewerPicture(t, picture, wire)
+	wire.checkThroughWriterFence(t, f)
 	x, y, button := 40.0, 40.0, "left"
 	w, h := float64(picture.Width), float64(picture.Height)
 	const inputEpoch, controlEpoch = 1, 0 // This viewer's first dedicated input connection.
