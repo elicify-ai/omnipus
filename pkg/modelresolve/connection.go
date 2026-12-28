@@ -6,11 +6,13 @@ package modelresolve
 
 import (
 	"fmt"
+	"net"
 	"net/url"
 	"strings"
 
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/providers"
+	"github.com/elicify-ai/omnipus/pkg/providers/common"
 )
 
 // One saved connection per (provider, model) pair (#2366 FR-3, FR-13).
@@ -84,16 +86,49 @@ func RowUsable(row *config.ModelConfig) error {
 // the row passes RowUsable and the factory builds a client for it
 // (providers.CreateProviderFromConfig, which keeps the requirements of each
 // protocol and, on the hosted edition, refuses a saved address the operator's
-// allow list does not name). No request is sent. The chat's route builder keeps
+// allow list does not name), and hostedAddressRefused accepts its address. No
+// request is sent. The chat's route builder keeps
 // the client; Connection only needs to know that there is one.
 func Client(row *config.ModelConfig, model string) (providers.LLMProvider, error) {
 	if err := RowUsable(row); err != nil {
+		return nil, err
+	}
+	if err := hostedAddressRefused(row); err != nil {
 		return nil, err
 	}
 	clone := *row
 	clone.Model = model
 	p, _, err := providers.CreateProviderFromConfig(&clone)
 	return p, err
+}
+
+// hostedAddressRefused is the hosted edition's rule for a saved address that
+// names its machine by number, or as localhost: the endpoint guard decides, as
+// it does when the connection is made. The factory applies the allow list to
+// the rows of the catalog; this covers the self-added ones too. An address
+// with a name is not looked up here (that would be a request) and is checked
+// when the connection is made. nil on every other edition.
+func hostedAddressRefused(row *config.ModelConfig) error {
+	guard := common.EndpointGuard()
+	base := strings.TrimSpace(row.APIBase)
+	if guard == nil || base == "" || common.EndpointExplicitlyAllowed(base) {
+		return nil
+	}
+	u, err := url.Parse(base)
+	if err != nil {
+		return nil // RowUsable has refused it
+	}
+	ip := net.ParseIP(u.Hostname())
+	if ip == nil && strings.EqualFold(u.Hostname(), "localhost") {
+		ip = net.IPv4(127, 0, 0, 1)
+	}
+	if ip == nil {
+		return nil
+	}
+	if err := guard.CheckIP(ip); err != nil {
+		return fmt.Errorf("provider %q API endpoint is not allowed on this edition", row.Provider)
+	}
+	return nil
 }
 
 // Connection returns the saved row a turn on (provider, model) uses: the first
