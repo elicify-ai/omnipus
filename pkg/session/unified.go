@@ -97,7 +97,10 @@ type MetaPatch struct {
 	// AutoApproveOff patches the kept per-chat Auto-approve OFF (#1604 Q2):
 	// &true stores OFF, &false removes the key. Only OFF is ever kept.
 	AutoApproveOff *bool
-	TaskID         *string
+	// ModelPick replaces the model picked on the person's latest message; the
+	// zero value clears it.
+	ModelPick *ModelPick
+	TaskID    *string
 	// Owner stamps the authenticated user who created the session.
 	// Only written when non-nil; empty string is a valid value (clears ownership).
 	Owner *string

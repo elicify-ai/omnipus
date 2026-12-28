@@ -10,12 +10,11 @@
 //     (fills the message box, sends nothing), and the mute/unmute/remove menu;
 //   - Add participant (disabled with its explanation in the team room);
 //   - Delete group (squads and ad-hoc groups);
-//   - "Cost so far", marked incomplete when a model call was unpriced;
 //   - "Invitation context": generating, the summary text, or
 //     "Invitation context: unavailable" (D20). The text is read only through
-//     the group record (getRoom): the panel refetches it when the live status
-//     turns ready and after every re-attach while the text may be stale; a
-//     failed fetch shows an error with Retry.
+//     the group record (getRoom): the panel refetches it when ready without
+//     text on open or on a status change, and after every re-attach while the
+//     text may be stale. A failed fetch shows an error with Retry.
 
 import { useEffect, useRef, useState } from 'react'
 import type { PanelContentProps } from '@/components/panel-shell/types'
@@ -32,7 +31,7 @@ import { ErrorState } from '@/components/ui/error-state'
 import { Skeleton } from '@/components/ui/skeleton'
 import { mutationFailureMessage } from '@/lib/mutationOutcome'
 import { useUiStore } from '@/store/ui'
-import { ROOM_ASK_AGAIN_EVENT, deliveryLabel, formatAllocatedCost, type RoomAskAgainDetail } from './roomModel'
+import { ROOM_ASK_AGAIN_EVENT, deliveryLabel, type RoomAskAgainDetail } from './roomModel'
 import { DeleteGroup, MainChatLink, MemberMenu, useMembership } from './roomMembership'
 import { needsAttention, useRoomCardRequestIds, useRoomView, type RoomView } from './useRoomView'
 
@@ -151,21 +150,22 @@ function ParticipantsContent({ roomId, workspaceId }: { roomId: string; workspac
   const room = view.room
   const membership = useMembership({ id: roomId, workspace_id: workspaceId })
 
-  // FR-045 / FR-079: the live status wins over the record's; the text is
-  // refetched through getRoom when the status turns ready, and after every
-  // re-attach while it was generating or the text was never loaded.
+  // FR-045 / FR-079: the live status wins over the record's. Wait for the
+  // first record before checking it; joining an older read can miss the text.
+  const hasRoom = !!room
   const status: InvitationStatus | undefined = view.live?.invitationContextStatus ?? room?.invitation_context_status
   const snapshots = view.live?.snapshotCount ?? 0
-  const seen = useRef<{ status?: InvitationStatus; snapshots: number }>({ status, snapshots })
+  const seen = useRef<{ status?: InvitationStatus; snapshots: number } | null>(null)
   const refetch = view.roomQuery.refetch
   const hasText = !!room?.invitation_context?.text
   useEffect(() => {
+    if (!hasRoom) return
     const previous = seen.current
     seen.current = { status, snapshots }
-    const turnedReady = status === 'ready' && previous.status !== 'ready'
-    const reattached = snapshots !== previous.snapshots && (status === 'generating' || (status === 'ready' && !hasText))
+    const turnedReady = status === 'ready' && previous?.status !== 'ready'
+    const reattached = previous !== null && snapshots !== previous.snapshots && (status === 'generating' || (status === 'ready' && !hasText))
     if ((turnedReady && !hasText) || reattached) void refetch()
-  }, [status, snapshots, hasText, refetch])
+  }, [hasRoom, status, snapshots, hasText, refetch])
 
   if (!room) {
     if (view.roomQuery.isError) {
@@ -207,15 +207,6 @@ function ParticipantsContent({ roomId, workspaceId }: { roomId: string; workspac
       <div className="flex flex-wrap items-center gap-[var(--space-2)]">
         <AddParticipant target={{ kind: 'room', room }} />
         <DeleteGroup room={room} />
-      </div>
-      <div data-testid="participants-cost" className="flex items-baseline justify-between gap-[var(--space-2)]">
-        <span className="text-[length:var(--type-caption-size)] text-[var(--color-muted)]">Cost so far</span>
-        <span className="flex items-baseline gap-[var(--space-1)]">
-          <span className="text-[length:var(--type-body-compact-size)] text-[var(--color-secondary)]">{formatAllocatedCost(room.allocated_cost_micro_usd)}</span>
-          {room.allocated_cost_unpriced && (
-            <span className="text-[length:var(--type-caption-size)] text-[var(--color-warning)]">incomplete — includes unpriced model calls</span>
-          )}
-        </span>
       </div>
       <InvitationContext view={view} status={status} />
     </div>

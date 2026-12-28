@@ -1146,8 +1146,7 @@ func (a *restAPI) fastAgentUpsert(agentID string) string {
 	}
 	err := a.testForceFastUpsertErr
 	if err == nil {
-		cfg := a.agentLoop.GetConfig()
-		_, err = a.agentLoop.UpsertAgentFast(cfg, agentID)
+		_, err = a.agentLoop.UpsertLiveAgentFast(agentID)
 	}
 	if err != nil {
 		logsafeError("rest: fast agent upsert failed; falling back to full reload",

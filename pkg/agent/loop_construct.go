@@ -6,7 +6,6 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	"github.com/elicify-ai/omnipus/pkg/audit"
@@ -335,8 +334,7 @@ func (nal *newAgentLoop) initializeSecurity() {
 	// both — the more specific exact-IP entry takes O(1) precedence in
 	// CheckIP's lookup map.
 	if nal.cfg.Sandbox.SSRF.Enabled {
-		merged := slices.Concat(nal.cfg.Sandbox.SSRF.AllowInternal, nal.cfg.Sandbox.EgressAllowCIDRs)
-		nal.al.ssrfChecker = security.NewSSRFChecker(merged)
+		nal.al.ssrfChecker = security.NewSSRFChecker(allowedInternalAddresses(nal.cfg))
 		logger.InfoCF("agent", "SSRF protection enabled",
 			map[string]any{
 				"allow_internal_count":     len(nal.cfg.Sandbox.SSRF.AllowInternal),

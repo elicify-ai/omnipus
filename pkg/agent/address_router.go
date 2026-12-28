@@ -773,7 +773,9 @@ func ownerWakeInbound(c addressing.Capture, ownerAgentID, workspaceID string, an
 		// context exactly once (peer text is untrusted data, labelled as such).
 		Content:   fmt.Sprintf("%s answered your request %s:\n\n%s", answer.AgentID, c.RequestID, answer.Content),
 		SessionID: c.Source.SessionID,
-		Metadata:  map[string]string{"agent_id": ownerAgentID, "workspace_id": workspaceID, ownerWakeMetadataKey: "1"},
+		// The owner carries on the work it asked about.
+		ContinuesChat: true,
+		Metadata:      map[string]string{"agent_id": ownerAgentID, "workspace_id": workspaceID, ownerWakeMetadataKey: "1"},
 		// The request's recorded provenance (I-2: peer request row) continues
 		// into the owner's wake; an answer adds no origin of its own.
 		Provenance: storedProvenance(c.Provenance),

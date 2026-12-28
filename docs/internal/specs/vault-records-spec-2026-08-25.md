@@ -2923,6 +2923,7 @@ naive join → **300**, truth **200**.
   |---|---|
   | `record_type = ?` | selects the candidate population by record type; no property value is compared |
   | `path LIKE ? ESCAPE '\'` with a caller-independent, escaped prefix | workspace/collection scope (FR-060); the pattern is built by us from a resolved root, never from caller text |
+  | `path = ?` *(added 26 December 2026, #2362)* | only in `Store.NoteAt`, the lookup of one note by its key: it decides nothing, it picks at most one row and is narrower than the `path LIKE ?` above, which reads the whole table. `Selector` keeps its three fields |
   | `kind = ?` | note-kind narrowing, same argument as `record_type` |
   | **a CHILD-TABLE join predicate of the form `<child>.note_id = <parent>.note_id`** — an equality between the `note_id` column of a parent row and the `note_id` column of one of its child tables, and **no other operand shape** | assembles a record's `many` values into one row set; the fan-out is de-duplicated in Go (SC-002a). **The reason is a property of a CHILD TABLE, not of relations** — see the generalisation note below |
   | **`COUNT(*)`** over the narrowing predicates only — **the one aggregate this design emits** | it counts rows of `notes`: a **population**, not an answer. It totals nothing the operator asked about. Required in as many words by FR-064's B1 row — see the exception note below |

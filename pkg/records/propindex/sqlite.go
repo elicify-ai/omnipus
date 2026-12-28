@@ -1077,6 +1077,26 @@ const candidateColumns = `n.note_id, n.path, n.record_type, n.record_id, n.sourc
 	`n.mtime, n.ctime, n.size, n.parse_error, ` +
 	`p.prop, p.elem, p.state, p.vtype, p.v_text, p.v_num, p.v_time, p.v_link, p.v_raw, p.quoted`
 
+// NoteAt looks up one note by exact path. notes(path) is unique, so there is at
+// most one row and nothing to bound with a COUNT first.
+func (ix *Index) NoteAt(ctx context.Context, path string) (NoteIdentity, bool, error) {
+	var (
+		note     NoteIdentity
+		recordID []byte
+	)
+	err := ix.queryRow(ctx, PhaseRead,
+		`SELECT n.path, n.record_type, n.record_id, n.kind FROM notes AS n WHERE n.path = ?`, path,
+	).Scan(&note.Path, &note.RecordType, &recordID, &note.Kind)
+	if errors.Is(err, sql.ErrNoRows) {
+		return NoteIdentity{}, false, nil
+	}
+	if err != nil {
+		return NoteIdentity{}, false, fmt.Errorf("propindex: looking up the note at %q: %w", path, err)
+	}
+	note.RecordID = string(recordID)
+	return note, true, nil
+}
+
 // Candidates streams the narrowed population, one record at a time.
 func (ix *Index) Candidates(ctx context.Context, sel Selector, visit func(Candidate) (Verdict, error)) error {
 	n, err := ix.CountCandidates(ctx, sel)
@@ -1432,6 +1452,60 @@ func (ix *Index) Links(ctx context.Context, sel Selector, visit func(LinkHit) er
 	}
 	if err := rows.Err(); err != nil {
 		return fmt.Errorf("propindex: the link stream ended early: %w", err)
+	}
+	return nil
+}
+
+// HeaderLinks streams the wikilinks written in header fields, one hit per link.
+//
+// Links covers a note's BODY and Relations its DECLARED relation and person
+// fields. A link in any other header field (`related: "[[Lantern]]"` on an
+// ordinary note, a link inside a declared text) is in neither table; its text is
+// in note_props, and this reads it from there. Which rows count is decided in Go
+// and not in the statement: `vtype` and `v_raw` are value columns (ruling R-A).
+//
+// A relation field whose value is not a valid relation, such as "see [[X]]", is
+// left out on purpose: the field is wrong, and following it would hide that.
+//
+// Link.Elem is the link's position within its own field value.
+func (ix *Index) HeaderLinks(ctx context.Context, sel Selector, visit func(LinkHit) error) (err error) {
+	where, args := narrowing("n", sel)
+	q := `SELECT n.path, n.source_hash, p.vtype, p.v_raw ` +
+		`FROM notes AS n JOIN note_props AS p ON p.note_id = n.note_id` + where
+
+	rows, err := ix.query(ctx, PhaseRead, q, args...)
+	if err != nil {
+		return fmt.Errorf("propindex: streaming header links: %w", err)
+	}
+	defer func() {
+		if cerr := rows.Close(); cerr != nil && err == nil {
+			err = fmt.Errorf("propindex: closing the header link stream: %w", cerr)
+		}
+	}()
+
+	for rows.Next() {
+		if err := observeCancellation(ctx, "header link stream"); err != nil {
+			return err
+		}
+		var (
+			path, sourceHash, vtype string
+			raw                     []byte
+		)
+		if err := rows.Scan(&path, &sourceHash, &vtype, &raw); err != nil {
+			return fmt.Errorf("propindex: reading a header field row: %w", err)
+		}
+		switch records.PropertyType(vtype) {
+		case records.TypeRelation, records.TypePerson:
+			continue
+		}
+		for _, link := range wikilinksIn(string(raw)) {
+			if err := visit(LinkHit{Path: path, SourceHash: sourceHash, Link: link}); err != nil {
+				return err
+			}
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("propindex: the header link stream ended early: %w", err)
 	}
 	return nil
 }
