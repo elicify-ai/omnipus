@@ -41,7 +41,8 @@ type ImageCall struct {
 // came:
 //
 //   - still waiting for the lock of the session: the entry is not written any
-//     more, and the error wraps the one of ctx;
+//     more, and the error wraps the one of ctx. This also holds when the lock
+//     comes free after ctx has ended and before the caller has noticed it;
 //   - started: the error wraps ErrImageCallOutcomeUnknown and the one of ctx,
 //     and the outcome is logged when the write ends;
 //   - ended: the outcome of the write.
@@ -69,7 +70,7 @@ func (us *UnifiedStore) AppendImageCall(ctx context.Context, sessionID string, c
 		defer close(done)
 		begun := false
 		_, err := us.appendTranscriptAdmitted(sessionID, entry, "append image call", nil, func() bool {
-			if begun = wait.start(); begun {
+			if begun = wait.start(ctx.Err()); begun {
 				testseam.ImageCallWriteBegun(sessionID)
 			}
 			return begun
@@ -98,11 +99,13 @@ type imageCallWait struct {
 	err     error
 }
 
-// start admits the write unless the caller has left.
-func (w *imageCallWait) start() bool {
+// start admits the write unless the caller has left or its waiting has ended.
+// ctxErr is the error of the caller's context at this moment: the caller may
+// not have run yet to notice that its time is up (FR-37).
+func (w *imageCallWait) start(ctxErr error) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.started = !w.left
+	w.started = !w.left && ctxErr == nil
 	return w.started
 }
 
@@ -120,7 +123,9 @@ func (w *imageCallWait) end(err error) (late bool) {
 func (w *imageCallWait) leave(ctxErr error) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.ended {
+	// A write refused because the waiting had ended is answered like one
+	// that is still waiting: with the error of the context.
+	if w.ended && !(ctxErr != nil && errors.Is(w.err, errAppendNotAdmitted)) {
 		return w.err
 	}
 	w.left = true

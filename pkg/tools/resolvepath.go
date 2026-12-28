@@ -53,6 +53,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/media"
 	"github.com/elicify-ai/omnipus/pkg/pathsafe"
 	"github.com/elicify-ai/omnipus/pkg/skills"
+	"github.com/elicify-ai/omnipus/pkg/testseam"
 	"github.com/elicify-ai/omnipus/pkg/workspace"
 )
 
@@ -704,8 +705,22 @@ func (h *PathHandle) WriteNew(name string, data []byte) (finalName string, err e
 	})
 }
 
+// UnfinishedFileError is what WriteNew returns when writing the new file
+// failed and removing that unfinished file failed too: the file is still in
+// the folder. Both errors can name the path.
+type UnfinishedFileError struct {
+	Write   error // why the file was not written
+	Cleanup error // why it was not removed
+}
+
+func (e *UnfinishedFileError) Error() string { return errors.Join(e.Write, e.Cleanup).Error() }
+
+// Unwrap gives both errors to errors.Is and errors.As.
+func (e *UnfinishedFileError) Unwrap() []error { return []error{e.Write, e.Cleanup} }
+
 // writeNew is WriteNew with the writing left to write, which gets the file just
-// created. If write or closing fails, only that file is removed.
+// created. If write or closing fails, only that file is removed; if that fails
+// as well, the error is an *UnfinishedFileError.
 func (h *PathHandle) writeNew(name string, write func(*os.File) error) (string, error) {
 	if err := h.checkNewFilesAllowed(); err != nil {
 		return "", err
@@ -723,15 +738,24 @@ func (h *PathHandle) writeNew(name string, write func(*os.File) error) (string, 
 	if err != nil {
 		return "", err
 	}
-	err = write(f)
+	// Both gates fail nothing in a normal build.
+	if err = testseam.NewFileFailure(testseam.NewFileWrite); err == nil {
+		err = write(f)
+	}
 	if cerr := f.Close(); err == nil && cerr != nil {
 		err = fmt.Errorf("failed to close the new file: %w", cerr)
 	}
 	if err == nil {
 		return finalName, nil
 	}
-	if rerr := folder.Remove(finalName); rerr != nil {
-		err = errors.Join(err, fmt.Errorf("failed to remove the unfinished file: %w", rerr))
+	rerr := testseam.NewFileFailure(testseam.NewFileCleanup)
+	if rerr == nil {
+		rerr = folder.Remove(finalName)
+	}
+	if rerr != nil {
+		return "", &UnfinishedFileError{
+			Write: err, Cleanup: fmt.Errorf("failed to remove the unfinished file: %w", rerr),
+		}
 	}
 	return "", err
 }

@@ -84,9 +84,9 @@ You can change the setting of `create_image` for one agent or for everyone. What
 
 - **Deny:** the agent can't make pictures.
 - **Ask, with Auto-approve on:** the agent still makes pictures without an approval card. Auto-approve runs `create_image` whatever the description is.
-- **Ask, with Auto-approve off:** every picture needs your approval on a card. A scheduled task or another run that nobody watches has no one to approve the card, so the call is refused there.
+- **Ask, with Auto-approve off:** the normal approval rules apply. A picture needs your approval on a card, unless a time choice you made on an earlier `create_image` card is still running. After **Allow for 1 hour**, **3 hours** or **1 day**, that agent makes pictures without a card until the time choice ends, and each of them can cost money. A scheduled task or another run that nobody watches has no one to approve a card, so a call that needs one is refused there.
 
-To stop pictures you did not ask for, use Deny, or use Ask and turn Auto-approve off.
+To stop pictures you did not ask for, use Deny, or use Ask and turn Auto-approve off. Turning Auto-approve off does not end a time choice that is still running. It ends when its time is up or when Omnipus restarts. To end it at once, set `create_image` to Deny for that agent or for everyone: a change of the tool's stored permission ends it. Then set the tool back to Ask if you want cards again. See [What a time choice covers](security.md#what-a-time-choice-covers).
 
 | Tool or group | Main | Worker |
 |---|---|---|

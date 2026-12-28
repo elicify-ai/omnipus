@@ -26,6 +26,15 @@ func BeforeCheckLaunch(string, int64) {}
 // BeforePictureSave does nothing in a normal build.
 func BeforePictureSave(string) {}
 
+// New-file operations named to NewFileFailure.
+const (
+	NewFileWrite   = "write"
+	NewFileCleanup = "cleanup"
+)
+
+// NewFileFailure never fails an operation in a normal build.
+func NewFileFailure(string) error { return nil }
+
 // BeforeToolStart does nothing in a normal build.
 func BeforeToolStart(string) {}
 
