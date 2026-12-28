@@ -225,6 +225,14 @@ function correctAnchor(scroller: HTMLElement, rows: () => HTMLElement[], offset:
     if (moved < 0 && scroller.scrollTop >= scroller.scrollHeight - scroller.clientHeight - 1) {
       held.offset += moved
       if (held.part) held.part.offset += moved
+      refs.settledTop.current = scroller.scrollTop
+    } else if (Math.abs(moved) > scroller.clientHeight) {
+      // The reader jumped and the scroll event is still to come. The old row is
+      // out of view: height changes around it would move the reader, so hold
+      // the row that is visible now, as the scroll event would (#1772).
+      refs.anchor.current = null
+      capture()
+      return
     }
   }
   const observedTop = scroller.scrollTop

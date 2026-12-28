@@ -1603,7 +1603,7 @@ export interface paths {
         get: operations["getConfig"];
         /**
          * Update the generic configuration (deep merge, one level)
-         * @description Deep-merges the body into config.json (maps merge one level deep; scalars and arrays replace). Refusals, in order, before anything is written: 503 for a write that touches tools.mcp while dev_mode_bypass is active or the request has no configuration snapshot; 403 for a credential-like field (providers, or a key whose folded name contains api_key, secret or password — a raw GET /config echo is refused here); 403 for a blocked path (sandbox, security, credentials, gateway.users, agents.list, gateway.dev_mode_bypass, …); 400 for a merged result that changes any effective retention value — "retention settings can only be changed through PUT /api/v1/settings/retention" (Settings redesign #1519, FR-044) — or any effective Performance value — "performance settings can only be changed through PUT /api/v1/performance" (FR-100) — or that does not decode into the configuration ("this write does not decode: …"), or that would change the protected agent defaults (#904), or that changes the saved gateway.log_level while OMNIPUS_LOG_LEVEL is set ("the log level is set by the OMNIPUS_LOG_LEVEL environment variable …", Settings redesign #1519, S-01). The read-only gateway.log_level_env_override is dropped from the body before the merge; it is never stored. A write that stored config.json and then failed to refresh the live settings answers 500 ErrorResponse with code "saved_not_refreshed" and details.keys naming the dotted keys the body changed — saved, not in use — with the keys recorded as apply_failed entries in GET /config/pending-restart inside the write lock, before the response is sent (FR-102). A failure before the write answers 500 without that code. A successful write answers 200 with the configuration map (the GET shape).
+         * @description Deep-merges the body into config.json (maps merge one level deep; scalars and arrays replace). Refusals, in order, before anything is written: 503 for a write that touches tools.mcp while dev_mode_bypass is active or the request has no configuration snapshot; 403 for a credential-like field (providers, or a key whose folded name contains api_key, secret or password — a raw GET /config echo is refused here); 403 for a blocked path (sandbox, security, credentials, gateway.users, agents.list, gateway.dev_mode_bypass, …); 400 for a merged result that changes any effective retention value — "retention settings can only be changed through PUT /api/v1/settings/retention" (Settings redesign #1519, FR-044) — or any effective Performance value — "performance settings can only be changed through PUT /api/v1/performance" (FR-100) — or that does not decode into the configuration ("this write does not decode: …"), or that would change the protected agent defaults (#904), or that changes the saved gateway.log_level while OMNIPUS_LOG_LEVEL is set ("the log level is set by the OMNIPUS_LOG_LEVEL environment variable …", Settings redesign #1519, S-01). A changed agents.defaults.image_creation_model that fails the check of PUT /providers/image-model is a 400 with the same text and `field`. Sending agents.defaults replaces that whole block, so a missing image_creation_model counts as cleared. The read-only gateway.log_level_env_override is dropped from the body before the merge; it is never stored. A write that stored config.json and then failed to refresh the live settings answers 500 ErrorResponse with code "saved_not_refreshed" and details.keys naming the dotted keys the body changed — saved, not in use — with the keys recorded as apply_failed entries in GET /config/pending-restart inside the write lock, before the response is sent (FR-102). A failure before the write answers 500 without that code. A successful write answers 200 with the configuration map (the GET shape).
          */
         put: operations["updateConfig"];
         post?: never;
@@ -2155,6 +2155,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/providers/image-model": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the image model
+         * @description Returns agents.defaults.image_creation_model as a (provider, model) pair with its state, worked out from stored facts without asking the provider. Registered as its own route with adminWrap (withAuth → RequireNotBypass): 401 unauthenticated, 503 under dev-mode bypass. DISPATCH ORDER: "image-model" is a reserved path segment — this route MUST be matched before the /providers/{id} handler, and "image-model" is never a valid provider id.
+         */
+        get: operations["getImageModel"];
+        /**
+         * Choose the image model
+         * @description Checks the pair from stored facts only, without asking the provider, and only when it differs from the stored one. Refusals are 400 with `field`: provider — "provider is required", "provider not configured", "provider cannot make pictures", "provider not connected", "provider uses its own address"; model — "model is required", "model must be at most 256 characters". The model id is not checked against a list. PUT /config and the set_config tool use the same check and texts. Persists agents.defaults.image_creation_model under the config lock, emits audit provider.image_model.changed, triggers a reload and waits for it (500 `image model saved but config reload failed: <reason>` when it does not confirm). Any other 500 means that nothing was changed. Used from the next picture on. adminWrap: 401 / 503 under bypass.
+         */
+        put: operations["updateImageModel"];
+        post?: never;
+        /**
+         * Remove the image model
+         * @description Clears agents.defaults.image_creation_model, also when its provider is signed out. Agents then can't make pictures. Emits audit provider.image_model.changed, triggers a reload and waits for it (500 `image model removed but config reload failed: <reason>` when it does not confirm). Any other 500 means that nothing was changed. When none is chosen, it answers 204 and changes nothing. adminWrap: 401 / 503 under bypass.
+         */
+        delete: operations["deleteImageModel"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/providers/image-models": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the image models that can be chosen
+         * @description Returns the image models of every provider that is connected, uses its original address and can make pictures. OpenRouter's list is loaded live; the others are fixed. A live list that fails is list_failed in its group, not an error, and does not affect the other groups. adminWrap: 401 / 503 under bypass, both before any provider is asked. DISPATCH ORDER: "image-models" is a reserved path segment, matched before the /providers/{id} handler and never a valid provider id.
+         */
+        get: operations["listImageModels"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/providers/{id}": {
         parameters: {
             query?: never;
@@ -2165,13 +2213,13 @@ export interface paths {
         get?: never;
         /**
          * Add or update an LLM provider configuration
-         * @description Adds or updates an LLM provider entry. On new providers, api_key is required. On existing providers, api_key may be omitted to keep the current key. The API key is stored encrypted (AES-256-GCM) in credentials.json. Available before and after onboarding — while onboarding is incomplete and the instance has no authentication authority the route is reachable without a credential, so the wizard can configure a provider before an admin account exists. Rate-limited: 60 requests per minute per IP -> 429. The call is synchronous through a full agent-registry rebuild. The id must be a catalog id (ADR-067 registry identity) or, when the body carries api_base + protocol (openai-compatible | anthropic), an operator-named custom row (Provider.custom: true); any other id → 400 `unknown provider "<id>"`. A tier "unsupported" catalog provider → 400 with its unsupported_reason. The reserved path segments "catalog" and "default-model" are dispatched to their own routes before this one and are never valid provider ids.
+         * @description Adds or updates an LLM provider entry. On new providers, api_key is required. On existing providers, api_key may be omitted to keep the current key. The API key is stored encrypted (AES-256-GCM) in credentials.json. Available before and after onboarding — while onboarding is incomplete and the instance has no authentication authority the route is reachable without a credential, so the wizard can configure a provider before an admin account exists. Rate-limited: 60 requests per minute per IP -> 429. The call is synchronous through a full agent-registry rebuild. The id must be a catalog id (ADR-067 registry identity) or, when the body carries api_base + protocol (openai-compatible | anthropic), an operator-named custom row (Provider.custom: true); any other id → 400 `unknown provider "<id>"`. A tier "unsupported" catalog provider → 400 with its unsupported_reason. The reserved path segments "catalog", "default-model", "image-model" and "image-models" are dispatched to their own routes before this one and are never valid provider ids.
          */
         put: operations["updateProvider"];
         post?: never;
         /**
          * Remove a configured provider and its stored key (ADR-068 FR-010)
-         * @description Under the config lock and after recomputing dependents / backs_default (the response, not the dialog, is authoritative), runs in order: (1) clear dependents in the agent entity store (primaries cleared, fallback entries removed — never re-pointed); (2) remove the provider row; (2b) remove ContextSettings.model_overrides rows for the provider; (3) delete the `<id>_API_KEY` credential (not-found counts as success); (3b) evict the provider's entitlement cache entry; (4) audit `provider.deleted`; (5) trigger a reload and wait. 404 when the id is not configured (the reserved literals "catalog" and "default-model" are never provider ids); 503 when the credential store is locked (before any change) or under dev-mode bypass (RequireNotBypass via the inline requireAdminAuthz wrapper); 401 with no authenticated user (no pre-onboarding exception); 409 when the provider backs the default model and no valid new_default is supplied; 400 when new_default names the same id or a provider that is not connected | signed_in. A provider that backs the default is never deleted while it backs it, so the last connected provider can never be removed. On a failed step: 500 with deleted false and a retryable state. There is no Undo and no dry run.
+         * @description Under the config lock and after recomputing dependents / backs_default (the response, not the dialog, is authoritative), runs in order: (1) clear dependents in the agent entity store (primaries cleared, fallback entries removed — never re-pointed); (2) remove the provider row; (2b) remove ContextSettings.model_overrides rows for the provider; (2c) clear agents.defaults.image_creation_model when it names the provider (dependent role `image`); (3) delete the `<id>_API_KEY` credential (not-found counts as success); (3b) evict the provider's entitlement cache entry; (4) audit `provider.deleted`; (5) trigger a reload and wait. 404 when the id is not configured (the reserved literals "catalog", "default-model", "image-model" and "image-models" are never provider ids); 503 when the credential store is locked (before any change) or under dev-mode bypass (RequireNotBypass via the inline requireAdminAuthz wrapper); 401 with no authenticated user (no pre-onboarding exception); 409 when the provider backs the default model and no valid new_default is supplied; 400 when new_default names the same id or a provider that is not connected | signed_in. A provider that backs the default is never deleted while it backs it, so the last connected provider can never be removed. On a failed step: 500 with deleted false and a retryable state. There is no Undo and no dry run.
          */
         delete: operations["deleteProvider"];
         options?: never;
@@ -5212,7 +5260,7 @@ export interface components {
              */
             warning?: string;
         };
-        /** @description Body for POST /onboarding/probe-provider. Validates credentials against a provider and returns the probed model. Non-persistent — nothing is written to disk. CSRF-exempt. Returns 409 once onboarding is complete. ONE shape, owned by ADR-067 (id, api_base, protocol) and ADR-068 (auth, api_key, model) — see ADR-067 FR-023 / ADR-068 FR-036. Runtime rules the schema cannot express: id must be in the served catalog OR be accompanied by both api_base and protocol (a custom row) — otherwise 400 naming the field id with the message 'unknown provider "<id>"' and never a list of accepted ids; the reserved literals "catalog" and "default-model" are never valid ids; api_key is required iff auth is api_key (400 naming api_key) and must be absent with auth sign_in; a tier "unsupported" provider → 400 with its unsupported_reason; any api_base passes the SSRF gate (422 when blocked). */
+        /** @description Body for POST /onboarding/probe-provider. Validates credentials against a provider and returns the probed model. Non-persistent — nothing is written to disk. CSRF-exempt. Returns 409 once onboarding is complete. ONE shape, owned by ADR-067 (id, api_base, protocol) and ADR-068 (auth, api_key, model) — see ADR-067 FR-023 / ADR-068 FR-036. Runtime rules the schema cannot express: id must be in the served catalog OR be accompanied by both api_base and protocol (a custom row) — otherwise 400 naming the field id with the message 'unknown provider "<id>"' and never a list of accepted ids; the reserved literals "catalog", "default-model", "image-model" and "image-models" are never valid ids; api_key is required iff auth is api_key (400 naming api_key) and must be absent with auth sign_in; a tier "unsupported" provider → 400 with its unsupported_reason; any api_base passes the SSRF gate (422 when blocked). */
         ProbeProviderRequest: {
             /**
              * @description Provider id — a catalog id (ADR-067 registry identity, e.g. "zai", "openrouter") or an operator-named custom row id (then api_base and protocol are required). Free string validated at runtime against the served catalog; there is no enum and no pattern.
@@ -12250,6 +12298,86 @@ export interface components {
             model: string;
             /** @description Stored effort for the default model (effort-levels spec FR-067): "" (Not set), "provider_default", a catalog level name, "on" or "off". Agents riding the default model with no effort of their own use it. Omitted keeps the stored value; null is refused. */
             reasoning_effort?: string;
+        };
+        /**
+         * ImageModel
+         * @description The image model all agents use, as a (provider, model) pair, with whether it can be used now. Body of GET and PUT /api/v1/providers/image-model. The pair is stored as agents.defaults.image_creation_model; state and reason are worked out on every read from stored facts, without asking the provider, and are never stored. When none is chosen the GET answers 404 `{"error":"no image model"}`.
+         */
+        ImageModel: {
+            /**
+             * @description Provider id.
+             * @example openrouter
+             */
+            provider: string;
+            /**
+             * @description Image model id, as chosen or typed. Never checked against a list.
+             * @example openai/gpt-image-2
+             */
+            model: string;
+            /**
+             * @description "ready" when the provider is configured, connected, uses its original address and can make pictures; otherwise "unavailable". A model missing from the provider's list does not change the state.
+             * @example ready
+             * @enum {string}
+             */
+            state: "ready" | "unavailable";
+            /**
+             * @description Present exactly when state is "unavailable" (the server guarantees this cross-field rule). "provider_missing": not configured, or it cannot make pictures. "not_connected": no key or sign-in is stored. "address_changed": it uses its own address instead of the original one. If several apply, the first in this order.
+             * @example not_connected
+             * @enum {string}
+             */
+            reason?: "provider_missing" | "not_connected" | "address_changed";
+        };
+        /**
+         * ImageModelUpdateRequest
+         * @description Body for PUT /api/v1/providers/image-model: exactly the (provider, model) pair. The provider must be configured, connected, able to make pictures and on its original address (400 naming the field otherwise). The model id is not checked against a list, so an id typed while the list could not be loaded is accepted.
+         */
+        ImageModelUpdateRequest: {
+            /** @example openrouter */
+            provider: string;
+            /** @example openai/gpt-image-2 */
+            model: string;
+        };
+        /**
+         * ImageModelList
+         * @description The image models that can be chosen, grouped by provider. Body of GET /api/v1/providers/image-models. Holds only providers that are connected, use their original address and can make pictures, so groups may be empty.
+         */
+        ImageModelList: {
+            /** @description One group per provider. Never null. */
+            groups: {
+                /**
+                 * @description Provider id, as sent in ImageModelUpdateRequest.
+                 * @example openrouter
+                 */
+                provider: string;
+                /**
+                 * @description Provider name for display.
+                 * @example OpenRouter
+                 */
+                name: string;
+                /**
+                 * @description True when the list was not loaded or loading failed. False when models is the complete list, even if it is empty.
+                 * @example false
+                 */
+                list_failed: boolean;
+                /** @description Never null. */
+                models: {
+                    /**
+                     * @description Image model id, as sent in ImageModelUpdateRequest.
+                     * @example openai/gpt-image-2
+                     */
+                    id: string;
+                    /**
+                     * @description Model name for display.
+                     * @example GPT Image 2
+                     */
+                    name: string;
+                    /**
+                     * @description True when the model can change a picture, false when it is known to only create. Absent means unknown, never "no".
+                     * @example true
+                     */
+                    can_change?: boolean;
+                }[];
+            }[];
         };
         /**
          * EntitlementModel
@@ -19401,7 +19529,12 @@ export interface components {
              */
             reasoning?: number;
             /**
-             * @description Authoritative total tokens recorded for this model, as reported by the provider. Additive: total = in + out + cache_read + cache_write once the provider's input/output split has been recorded on an entry (a non-zero in and/or out). Entries predating that split carry 0 in both in and out while total still reflects the full turn (out was not yet split from cache/completion), so always read total directly rather than reconstructing it from the other fields.
+             * @description Pictures created or changed with this model. Absent when there are none. Never present in by_provider. pictures above 0 with total 0 means that the provider reported no tokens.
+             * @example 3
+             */
+            pictures?: number;
+            /**
+             * @description Authoritative total tokens recorded for this model, as reported by the provider. Additive: total = in + out + cache_read + cache_write once the provider's input/output split has been recorded on an entry (a non-zero in and/or out). Entries predating that split carry 0 in both in and out while total still reflects the full turn (out was not yet split from cache/completion). With pictures, total need not be the sum of the parts: an image provider may report a total without a split, or only one part, which then does not enter total. So always read total directly rather than reconstructing it from the other fields.
              * @example 1000
              */
             total: number;
@@ -25931,7 +26064,7 @@ export interface operations {
                     "application/json": components["schemas"]["ConfigView"];
                 };
             };
-            /** @description Retention or Performance guard, protected agent defaults, a log level change while OMNIPUS_LOG_LEVEL is set, or a merged result that does not decode. Nothing was written. */
+            /** @description Retention or Performance guard, protected agent defaults, a log level change while OMNIPUS_LOG_LEVEL is set, a merged result that does not decode, or a refused image model. Nothing was written. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -27587,6 +27720,108 @@ export interface operations {
             400: components["responses"]["400BadRequest"];
             401: components["responses"]["401Unauthorized"];
             500: components["responses"]["500InternalServerError"];
+            503: components["responses"]["503BypassActive"];
+        };
+    };
+    getImageModel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The chosen image model and whether it can be used now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImageModel"];
+                };
+            };
+            401: components["responses"]["401Unauthorized"];
+            /** @description No image model is chosen: `{"error":"no image model"}`. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            503: components["responses"]["503BypassActive"];
+        };
+    };
+    updateImageModel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ImageModelUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description The stored image model. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImageModel"];
+                };
+            };
+            400: components["responses"]["400BadRequest"];
+            401: components["responses"]["401Unauthorized"];
+            500: components["responses"]["500InternalServerError"];
+            503: components["responses"]["503BypassActive"];
+        };
+    };
+    deleteImageModel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No image model is chosen any more. No response body. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["401Unauthorized"];
+            500: components["responses"]["500InternalServerError"];
+            503: components["responses"]["503BypassActive"];
+        };
+    };
+    listImageModels: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The image models, grouped by provider. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImageModelList"];
+                };
+            };
+            401: components["responses"]["401Unauthorized"];
             503: components["responses"]["503BypassActive"];
         };
     };
@@ -33605,6 +33840,9 @@ export type ProviderDeleteRequest = components["schemas"]["ProviderDeleteRequest
 export type ProviderDeleteResponse = components["schemas"]["ProviderDeleteResponse"];
 export type DefaultModel = components["schemas"]["DefaultModel"];
 export type DefaultModelUpdateRequest = components["schemas"]["DefaultModelUpdateRequest"];
+export type ImageModel = components["schemas"]["ImageModel"];
+export type ImageModelUpdateRequest = components["schemas"]["ImageModelUpdateRequest"];
+export type ImageModelList = components["schemas"]["ImageModelList"];
 export type EntitlementModel = components["schemas"]["EntitlementModel"];
 export type EntitlementResponse = components["schemas"]["EntitlementResponse"];
 export type ProvidersCatalog = components["schemas"]["ProvidersCatalog"];

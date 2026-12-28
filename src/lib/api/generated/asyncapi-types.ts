@@ -548,6 +548,13 @@ export interface BashSessionResult {
   startedAt?: number;
 }
 
+export interface CreateImageResult {
+  path: string;
+  shown: boolean;
+  library_ref?: LibraryRef;
+  saved_as?: "PNG" | "JPEG" | "WebP";
+}
+
 export interface DelegationFailure {
   error: "delegation_denied";
   reason: string;
@@ -583,6 +590,14 @@ export interface ToolArgumentRefusal {
   tool: string;
   size_chars: number;
   cap_chars: number;
+}
+
+export interface ImageFailed {
+  error: "image_failed";
+  kind: "not_set_up" | "sign_in_again" | "no_credit" | "plan_used_up" | "refused" | "connection_dropped" | "other";
+  reason: string;
+  message: string;
+  tool: string;
 }
 
 export interface ToolResultRecallMark {

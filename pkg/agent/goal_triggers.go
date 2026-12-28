@@ -2124,7 +2124,8 @@ func (al *AgentLoop) handleBareGoalClaim(
 				Sender:    bus.SenderInfo{CanonicalID: goalLoopFollowUpSenderID},
 				Content:   goalStatusBareClaimSteer,
 				SessionID: sessionID, SessionKey: opts.SessionKey,
-				Provenance: tools.ToolTurnProvenance(ctx),
+				ContinuesChat: true,
+				Provenance:    tools.ToolTurnProvenance(ctx),
 			})
 		}
 		al.emitGoalStatusFrame(sessionID, rec.GoalID, rec.Prompt, rec.Round, rec.MaxRounds,
@@ -2205,7 +2206,8 @@ func (al *AgentLoop) handleBareGoalClaim(
 					"A second bare completion claim cost a round (%d/%d). Provide [goal:evidence] before GOAL_STATUS: met, or keep working.\n",
 				rec.Prompt, newRound, maxRounds),
 			SessionID: sessionID, SessionKey: opts.SessionKey,
-			Provenance: tools.ToolTurnProvenance(ctx),
+			ContinuesChat: true,
+			Provenance:    tools.ToolTurnProvenance(ctx),
 		})
 	}
 	return true

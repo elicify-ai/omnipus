@@ -173,6 +173,11 @@ func (al *AgentLoop) processMessage(ctx context.Context, msg bus.InboundMessage)
 		return response, agent, nil
 	}
 
+	// Saved only for a message that reaches the model (a command that answered
+	// above is none). A message that joins this turn while the steps above still
+	// run saves first, and this older pick then replaces its pick.
+	pm.opts.modelPickErr = savePersonModelPick(pm.msg, pm.transcriptStore, pm.transcriptSessionID)
+
 	// ADR-088 D1/D9: the ADR-074 D4a pending-goal reply-routing hook
 	// (applyGoalPendingReply) is retired — goals activate instantly now, so
 	// there is no more pending/clarification state for a bare chat message to

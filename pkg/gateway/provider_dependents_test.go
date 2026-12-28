@@ -261,6 +261,7 @@ func TestProviderDependents_EnumeratesEveryModelField(t *testing.T) {
 		"DefaultModel":        "providerBacksDefault (backs_default; DELETE requires new_default)",
 		"ImageModel":          "settings row agents.defaults.image_model, role image",
 		"ImageModelFallbacks": "settings row agents.defaults.image_model_fallbacks, role image",
+		"ImageCreationModel":  "settings row agents.defaults.image_creation_model, role image",
 		"RecapModel":          "settings row agents.defaults.recap_model, role recap",
 		"RecapFallbackModels": "settings row agents.defaults.recap_fallback_models, role recap",
 		// VoiceConfig

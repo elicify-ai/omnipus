@@ -52,7 +52,7 @@ For a quick answer, plain chat is the right tool. A goal adds verification, and 
 4. Answer the question card if one appears.
 5. To change direction, send a normal message such as "make it dark-themed only". The agent updates the record and shows what changed. Nothing asks you to confirm.
 6. To restate the goal outright, type `/goal` with the new wording; the new intent replaces the working prompt.
-7. To check on progress, type `/goal` alone (or `/goal status`) for elapsed time, tries used, the latest goal or Judge reason and the record.
+7. To check on progress, type `/goal` alone (or `/goal status`) for elapsed time, tries used, the latest goal or Judge reason and the record. The reply shows the session’s visible token count, not a dollar amount.
 8. To stop it, type `/goal clear`; the words `stop`, `off`, `reset`, `cancel` and `none` do the same.
 
 A goal runs as a loop:
