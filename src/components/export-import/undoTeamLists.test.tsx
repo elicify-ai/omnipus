@@ -50,17 +50,21 @@ beforeEach(() => {
 afterEach(cleanup)
 
 describe('lists after an import is undone', () => {
+  // The lists read once when opened. ImportResultStep refreshes them once more;
+  // Earlier imports does not refresh these lists until undo succeeds.
   it.each([
-    ['on the result', onResult, false],
-    ['on the result, with its answer lost', onResult, true],
-    ['under Earlier imports', onEarlierImports, false],
-  ])('undo %s reads agents and workspaces once more', async (_name, place, answerLost) => {
+    ['on the result', onResult, false, 2],
+    ['on the result, with its answer lost', onResult, true, 2],
+    ['under Earlier imports', onEarlierImports, false, 1],
+  ])('undo %s reads agents and workspaces once more', async (_name, place, answerLost, initialReads) => {
     if (answerLost) undo.mockRejectedValue(new TypeError('Failed to fetch'))
     const client = new QueryClient({ defaultOptions: { queries: { staleTime: 30_000, retry: false }, mutations: { retry: false } } })
     render(<QueryClientProvider client={client}><OpenLists />{place}</QueryClientProvider>)
     const button = await screen.findByRole('button', { name: 'Undo this import' })
-    await waitFor(() => expect(client.isFetching()).toBe(0))
-    expect(reads).toEqual({ agents: 1, active: 1, archived: 1 })
+    await waitFor(() => {
+      expect(client.isFetching()).toBe(0)
+      expect(reads).toEqual({ agents: initialReads, active: initialReads, archived: initialReads })
+    })
     const before = { ...reads }
 
     fireEvent.click(button)
