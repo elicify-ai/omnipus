@@ -104,6 +104,14 @@ func j1SubmitWebsiteCard(t *testing.T, f *secretWakeAcceptanceFixture, rec secre
 	return submitted, wake
 }
 
+// j1RunPersonTurn waits for the ordinary turn's final writes, not just its
+// model call. The steered-turn wait group does not own this direct call.
+func j1RunPersonTurn(t *testing.T, f *secretWakeAcceptanceFixture, message string) {
+	t.Helper()
+	_, _, err := f.al.processMessageAsPrimaryForTest(context.Background(), adr093HumanMessage(message, f.root))
+	require.NoError(t, err, "the person's turn completes")
+}
+
 // TestWebsiteLogin_Card_SaveContinuesOnce_LearnsOnlySaved — FR-024 flow
 // table step 3: "The person saves. The agent goes on by itself, once. It
 // learns only that the login is saved." And FR-024's own rule: "The agent
@@ -214,9 +222,7 @@ func TestWebsiteLogin_Card_Cancel_StoresNothingAndOneTurnOnMessage(t *testing.T)
 	require.Empty(t, all, "the cancelled card stored no login")
 
 	// The person writes "go on": exactly ONE normal turn starts.
-	go func() {
-		_, _, _ = f.al.processMessageAsPrimaryForTest(context.Background(), adr093HumanMessage("go on", f.root))
-	}()
+	j1RunPersonTurn(t, f, "go on")
 	require.Eventually(t, func() bool { return len(f.provider.calls(f.root)) == 1 },
 		10*time.Second, 50*time.Millisecond, "the person's message starts one normal turn")
 	joinGoalFixtureRuns(t, f.al)
@@ -256,9 +262,7 @@ func TestWebsiteLogin_Card_ConversationOrder_S049Comparator(t *testing.T) {
 	f := newSecretWakeAcceptanceFixture(t, false, false)
 
 	// A real conversation grows first: the person writes, the agent answers.
-	go func() {
-		_, _, _ = f.al.processMessageAsPrimaryForTest(context.Background(), adr093HumanMessage("please prepare the shop sign-in", f.root))
-	}()
+	j1RunPersonTurn(t, f, "please prepare the shop sign-in")
 	require.Eventually(t, func() bool { return len(f.provider.calls(f.root)) == 1 },
 		10*time.Second, 50*time.Millisecond, "the first person turn runs")
 	joinGoalFixtureRuns(t, f.al)
@@ -308,9 +312,7 @@ func TestWebsiteLogin_Card_ConversationOrder_S049Comparator(t *testing.T) {
 
 	// The person writes again: the comparator still holds, now at a prefix
 	// that includes the continuation.
-	go func() {
-		_, _, _ = f.al.processMessageAsPrimaryForTest(context.Background(), adr093HumanMessage("and now sign in", f.root))
-	}()
+	j1RunPersonTurn(t, f, "and now sign in")
 	require.Eventually(t, func() bool { return len(f.provider.calls(f.root)) == 3 },
 		10*time.Second, 50*time.Millisecond, "the second person turn runs")
 	joinGoalFixtureRuns(t, f.al)
