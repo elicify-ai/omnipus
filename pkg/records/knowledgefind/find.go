@@ -265,19 +265,28 @@ type Deps struct {
 	// relation comparisons report "unresolved" rather than silently comparing
 	// link text, which is the honest degradation.
 	Resolve records.RelationResolver
-	// ResolveNear turns `near`'s note reference (a bare path/name or a
-	// [[wikilink]]) into the anchor note's own collection-relative PATH, so the
-	// anchor counts as hop 0 EVEN WHEN IT IS AN ORDINARY NOTE with no record
-	// identity — the case Resolve cannot serve, because Resolve returns !ok for
-	// a note that is not a record (relation_resolver.go's Resolve collapses
-	// "exists but has no identity" onto "did not resolve"). near/hops still
-	// walks only the TYPED relation graph for hops >= 1; ResolveNear is purely
-	// how the origin note itself re-enters the answer at hop 0.
+	// ResolveNear turns a note reference (a bare path/name or a [[wikilink]])
+	// into that note's own collection-relative PATH, whether or not the note is
+	// a record. `near` uses it for its anchor and for the target of every link
+	// and relation it walks (near.go), `join` and `file.backlinks` for their
+	// targets. Resolve cannot serve them: it returns an identity, not a path.
 	//
-	// Optional: when nil, near falls back to record-graph membership only — the
-	// anchor is hop 0 only if it is itself a record — which is the pre-existing
-	// behaviour every test that does not wire this relies on.
+	// Wired together with Resolve, from the same resolver. When it is nil,
+	// `near` cannot walk and says so (nearReachable).
 	ResolveNear func(near string) (path string, ok bool)
+	// ResolveErr returns the first index read that failed inside Resolve or
+	// ResolveNear, nil when none did; a cancelled question is not one. Those two
+	// can only say "not resolved", so `near` asks here when its start note is not
+	// found, or else once its link graph is built, and refuses rather than call a
+	// note absent or answer with links missing. Optional: nil means no failure
+	// is reported.
+	ResolveErr func() error
+	// OnLinkWalk is called when `near` starts to walk the links, and the function
+	// it returns when the walk ends. Between the two the host may gather what it
+	// would otherwise log for every link target. The lookup of the start note comes
+	// before the walk, so an ambiguous start note is still logged on its own.
+	// Optional.
+	OnLinkWalk func() (done func())
 	// Epoch is the properties index's generation counter, which a cursor is
 	// issued against.
 	Epoch int64
@@ -1049,7 +1058,6 @@ type findRecordsState struct {
 	wordsTruncated bool
 	relaxedProblem *generated.RecordProblem
 	nearSet        map[string]bool
-	nearAnchorPath string
 	err            error
 	ev             *evaluation
 }
@@ -1198,30 +1206,28 @@ func (fd *findRecordsState) searchWords() (generated.VaultFindResponse, error, b
 	return *new(generated.VaultFindResponse), nil, false
 }
 
-// narrowNear intersects the query with records reachable from the near anchor.
+// narrowNear intersects the query with notes reachable from the near anchor.
 func (fd *findRecordsState) narrowNear() (generated.VaultFindResponse, error, bool) {
 	// `near`/`hops` runs AFTER words for the same reason B1/B2 run after both:
 	// it is the most expensive narrowing input (a graph walk, not an index
 	// lookup), so a query already known to be zero-hit from the cheaper words
-	// check never pays for it. It produces a RECORD-IDENTITY set the candidate
+	// check never pays for it. It produces a set of note PATHS the candidate
 	// stream then intersects — the same shape wordPaths already is, so `visit`
 	// composes the two with one extra membership test rather than a second
 	// mechanism (FR-076: near MUST NOT bypass, weaken or replace any filter
 	// supplied alongside it, in either direction — AC-F2).
 
 	if fd.q.near != "" {
-		reached, anchorPath, r := nearReachable(fd.ctx, fd.d, fd.q)
+		reached, r := nearReachable(fd.ctx, fd.d, fd.q)
 		if r != nil {
 			return refusalResponse(generated.VaultFindRequest{}, fd.echo, r), r, true
 		}
-		// Zero ONLY when neither the graph nor the anchor placed anything: an
-		// anchor that resolved to an ordinary note (empty graph, non-empty
-		// anchorPath) is NOT a zero-hit query — it still has hop 0 to return.
-		if len(reached) == 0 && anchorPath == "" {
+		// Empty only when no note resolver is wired; otherwise the anchor
+		// itself is always in the set.
+		if len(reached) == 0 {
 			return zeroHitResponse(fd.ctx, fd.d, fd.q, fd.echo), nil, true
 		}
 		fd.nearSet = reached
-		fd.nearAnchorPath = anchorPath
 	}
 	return *new(generated.VaultFindResponse), nil, false
 }
@@ -1292,7 +1298,7 @@ func (fd *findRecordsState) prepareEvaluation() (generated.VaultFindResponse, er
 	}
 
 	cmp := records.Comparator{ResolveRelation: fd.d.Resolve}
-	fd.ev = &evaluation{q: fd.q, cmp: cmp, words: fd.wordPaths, near: fd.nearSet, nearAnchorPath: fd.nearAnchorPath, files: files,
+	fd.ev = &evaluation{q: fd.q, cmp: cmp, words: fd.wordPaths, near: fd.nearSet, files: files,
 		plainNotesOnly: fd.d.PlainNotesOnly}
 
 	// THE STORE'S COVERAGE CAVEAT, BEFORE ANY ROW IS EVALUATED (Codex review
@@ -1722,19 +1728,13 @@ type evaluation struct {
 	q     *query
 	cmp   records.Comparator
 	words map[string]TextHit
-	// near is the reachable-record-identity set nearReachable computed, nil
+	// near is the set of reachable note paths nearReachable computed, nil
 	// when the query carried no `near`. It narrows exactly the way words does
 	// — a candidate outside it is never selected at all, not "selected and
 	// excluded" — so near and words compose as an intersection with each
 	// other and with the typed filter (FR-076, AC-F2), never as a filter one
 	// of them could weaken.
 	near map[string]bool
-	// nearAnchorPath is the `near` origin note's own path (hop 0), admitted
-	// regardless of record identity so an ORDINARY-note anchor re-enters the
-	// answer even though it is not a node in the record graph `near` holds.
-	// Empty when the query carried no `near`, or when ResolveNear could not
-	// place the anchor on disk.
-	nearAnchorPath string
 	// plainNotesOnly is Deps.PlainNotesOnly for this evaluation (D-130).
 	plainNotesOnly bool
 
@@ -1795,23 +1795,10 @@ func (e *evaluation) visit(c propindex.Candidate) (propindex.Verdict, error) {
 		return propindex.Rejected, nil
 	}
 
-	// The near/hops half is the SECOND intersection, same shape as words: an
-	// ordinary note (no declared type, RecordID empty) can never be a graph
-	// node — relation edges only connect record identities (D7) — so it is
-	// correctly excluded here whenever `near` narrowed at all, without a
-	// special case.
-	if e.near != nil {
-		// The anchor note itself is hop 0 and is admitted by PATH, so an
-		// ordinary-note anchor (RecordID == "") re-enters the answer even
-		// though it is not a node in the record graph. Every OTHER row must be
-		// a record within the traversed radius — a plain note that is not the
-		// anchor is still correctly excluded, because it can never be a graph
-		// node (relation edges connect record identities only, D7).
-		isAnchor := e.nearAnchorPath != "" && c.Path == e.nearAnchorPath
-		inRadius := c.RecordID != "" && e.near[c.RecordID]
-		if !isAnchor && !inRadius {
-			return propindex.Rejected, nil
-		}
+	// The near/hops half is the SECOND intersection, same shape as words: by
+	// path, for a record and an ordinary note alike. The anchor is in the set.
+	if e.near != nil && !e.near[c.Path] {
+		return propindex.Rejected, nil
 	}
 
 	e.selected++

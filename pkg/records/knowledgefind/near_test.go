@@ -92,6 +92,14 @@ type nearFixture struct {
 	set     *records.SchemaSet
 	text    *stubText
 	targets map[string]string // wikilink Target text -> record identity
+	// paths maps a wikilink target name to the path write() wrote for it;
+	// bed()/plant() register it from the same path value they hand to write().
+	// ResolveNear answers ONLY out of this map, and only when write()'s own
+	// record (written) holds the path — so a stale registration cannot make
+	// the stub return a path nothing on disk backs (#2362: an
+	// unknown name gives ("", false); the stub never invents a path).
+	paths   map[string]string
+	written map[string]bool // every path write() actually wrote
 }
 
 func newNearFixture(t *testing.T) *nearFixture {
@@ -110,9 +118,16 @@ func newNearFixture(t *testing.T) *nearFixture {
 		t: t, store: store, set: nearSchemaSet(t),
 		text:    &stubText{hits: map[string]TextHit{}},
 		targets: map[string]string{},
+		paths:   map[string]string{},
+		written: map[string]bool{},
 	}
 }
 
+// write indexes one note. It is the ONE place that declares a path real: it
+// records every path it wrote in f.written, and ResolveNear (deps) will not
+// return a path this record does not hold. The paths ResolveNear hands out are
+// therefore taken from write() itself, not from a second list that could drift
+// away from what is really on disk (#2362).
 func (f *nearFixture) write(path, src string) {
 	f.t.Helper()
 	b := []byte(src)
@@ -123,6 +138,7 @@ func (f *nearFixture) write(path, src string) {
 		f.t.Fatalf("UpsertNote(%s): %v", path, err)
 	}
 	f.text.hits[path] = TextHit{Path: path, SourceHash: rows.SourceHash, Score: 1}
+	f.written[path] = true
 }
 
 // bed writes a bed record and registers its display name as a resolvable
@@ -130,7 +146,8 @@ func (f *nearFixture) write(path, src string) {
 // both spell.
 func (f *nearFixture) bed(id, name, zone string) {
 	f.t.Helper()
-	f.write(fmt.Sprintf("garden/beds/%s.md", id), fmt.Sprintf(`---
+	path := fmt.Sprintf("garden/beds/%s.md", id)
+	f.write(path, fmt.Sprintf(`---
 type: bed
 id: %s
 name: %s
@@ -138,6 +155,7 @@ zone: %s
 ---
 `, id, name, zone))
 	f.targets[name] = id
+	f.paths[name] = path
 }
 
 // plant writes a plant record whose `bed` and (optionally) `companion`
@@ -150,7 +168,8 @@ func (f *nearFixture) plant(id, species, bedName, companionID string) {
 	if companionID != "" {
 		companion = fmt.Sprintf("companion: \"[[%s]]\"\n", companionID)
 	}
-	f.write(fmt.Sprintf("garden/plants/%s.md", id), fmt.Sprintf(`---
+	path := fmt.Sprintf("garden/plants/%s.md", id)
+	f.write(path, fmt.Sprintf(`---
 type: plant
 id: %s
 species: %s
@@ -161,6 +180,7 @@ bed: "[[%s]]"
 	// its ID directly) — the identity mapping is trivial because the target
 	// text and the record identity are chosen to be the same string.
 	f.targets[id] = id
+	f.paths[id] = path
 }
 
 func (f *nearFixture) resolve(w records.Wikilink) (string, bool) {
@@ -168,8 +188,32 @@ func (f *nearFixture) resolve(w records.Wikilink) (string, bool) {
 	return id, ok
 }
 
+// deps wires Resolve AND ResolveNear together, the way the real program always
+// does (pkg/vaultprops/find_env.go: both are set, or neither): the same fixture
+// state answers "which record is this name?" (the graph walk's seed) and "which
+// path is this name?" (the anchor note's own hop-0 path, and the join
+// borrower's link-target resolution). Issue #2362: the fixture used to set
+// Resolve only — a half-wired resolver the real program can never produce.
 func (f *nearFixture) deps() Deps {
-	return Deps{Schemas: f.set, Store: f.store, Text: f.text, Resolve: f.resolve, Epoch: 8814}
+	return Deps{
+		Schemas: f.set, Store: f.store, Text: f.text, Resolve: f.resolve, Epoch: 8814,
+		ResolveNear: func(near string) (string, bool) {
+			// The production resolver unwraps the [[wikilink]] form before it
+			// resolves (find_env.go's resolveNear), so a join borrow handing it
+			// `[[Greenhouse]]` and a bare `near=Greenhouse` take the same road.
+			// An unknown name — or a name whose registered path write() never
+			// wrote — answers ("", false): this stub never invents a path.
+			wl, ok := records.ParseWikilink(near)
+			if !ok {
+				wl = records.Wikilink{Target: near, Raw: "[[" + near + "]]"}
+			}
+			p, ok := f.paths[wl.Target]
+			if !ok || !f.written[p] {
+				return "", false
+			}
+			return p, true
+		},
+	}
 }
 
 // ---------------------------------------------------------------------------
@@ -350,7 +394,13 @@ func TestNear_ComposesWithWordsAndFilterTogether(t *testing.T) {
 
 func TestNear_UnresolvedSeedIsZeroHitNotRefusal(t *testing.T) {
 	f := gardenCorpus(t)
-	resp := mustFind(t, f.deps(), req(withType("plant"), withNear("Nonexistent Note", 1)))
+	d := f.deps()
+	// ResolveNear is unwired HERE ON PURPOSE: "zero hits, no refusal" is the
+	// contract only without a note resolver — with one wired, an unresolved
+	// near is a named refusal, which TestUAT_D58_FreeTextNearIsRefusedByName
+	// pins on the resolver side (#2362).
+	d.ResolveNear = nil
+	resp := mustFind(t, d, req(withType("plant"), withNear("Nonexistent Note", 1)))
 	if len(resp.Rows) != 0 {
 		t.Fatalf("got %d rows for an unresolved near target, want 0", len(resp.Rows))
 	}
@@ -372,6 +422,38 @@ func TestNear_NoResolverIsARefusalNotASilentEmptyNeighbourhood(t *testing.T) {
 	resp := mustRefuse(t, d, req(withType("plant"), withNear("Greenhouse", 1)))
 	if resp.Problems[0].Code != generated.RecordProblemCodeIndexUnavailable {
 		t.Errorf("code = %s, want index_unavailable", resp.Problems[0].Code)
+	}
+}
+
+// TestNear_SeedFoundByRecordNumberButNoPathLookupRefuses is the other half of
+// the resolver pair, beside the row above: the start note IS found, through its
+// record number (Resolve resolves "PL-0001"), but Deps.ResolveNear — the
+// note-path lookup that places the anchor — is missing. The real program wires
+// Resolve and ResolveNear together or not at all (pkg/vaultprops/find_env.go:
+// both are set, or neither), so this is the half-wired state; like the
+// missing-Resolve case it must be REFUSED, with code index_unavailable and the
+// same wording as the missing-Resolve refusal (#2362),
+// never answered as a "complete" neighbourhood of the start note alone.
+func TestNear_SeedFoundByRecordNumberButNoPathLookupRefuses(t *testing.T) {
+	f := gardenCorpus(t)
+	d := f.deps()
+	d.ResolveNear = nil
+	resp := mustRefuse(t, d, req(withType("plant"), withNear("PL-0001", 1)))
+	if resp.Problems[0].Code != generated.RecordProblemCodeIndexUnavailable {
+		t.Errorf("code = %s, want index_unavailable", resp.Problems[0].Code)
+	}
+	// Same wording as the missing-Resolve refusal: the same
+	// problem, not a second prose variant of it.
+	bothMissing := f.deps()
+	bothMissing.Resolve = nil
+	bothMissing.ResolveNear = nil
+	want := mustRefuse(t, bothMissing, req(withType("plant"), withNear("PL-0001", 1)))
+	if resp.Problems[0].Reason != want.Problems[0].Reason {
+		t.Errorf("the no-path-lookup refusal must carry the missing-Resolve wording verbatim:\n got: %s\nwant: %s",
+			resp.Problems[0].Reason, want.Problems[0].Reason)
+	}
+	if resp.Complete {
+		t.Errorf("a half-wired resolver must refuse, never answer complete with only the start note")
 	}
 }
 
@@ -472,10 +554,74 @@ func TestNear_ExceedingTheBoundRefusesNamingTheRemedy(t *testing.T) {
 		t.Fatalf("the remedy names a filter, which does not shrink a scan `type`/`kind` cannot "+
 			"narrow in the first place: %q", *p.Fix)
 	}
+	// The advice on what helps above the link limit (docs/knowledge.md,
+	// "Notes around a note"; the hop_traversal_bound_exceeded contract text):
+	// a smaller knowledge base, or reading the neighbourhood a few
+	// knowledge_read calls at a time.
+	if !containsFold(*p.Fix, "smaller knowledge base") || !containsFold(*p.Fix, "knowledge_read") {
+		t.Fatalf("the remedy must say what helps above the link limit — a smaller knowledge "+
+			"base, or reading the neighbourhood a few knowledge_read calls at a time: %q", *p.Fix)
+	}
+}
+
+// bulkAttachments writes n attachment rows (indexed non-note files) directly,
+// batched — the same direct-rows shape propindex's own bounds_test.go uses for
+// its 50,001-row B1/B2 proofs. Attachments are neither relation rows nor link
+// rows, so the hop traversal never reads them; the fixture exists so a file
+// count over the edge bound is really in the store while the query runs.
+func bulkAttachments(t *testing.T, store propindex.Store, n int) {
+	t.Helper()
+	const batchSize = 2000
+	batch := make([]propindex.NoteRows, 0, batchSize)
+	idx, ok := store.(*propindex.Index)
+	if !ok {
+		t.Fatalf("bulkAttachments: store is %T, not *propindex.Index", store)
+	}
+	for i := 0; i < n; i++ {
+		batch = append(batch, propindex.NoteRows{
+			Path:       fmt.Sprintf("att/bulk-%06d.png", i),
+			Kind:       propindex.KindAttachment,
+			SourceHash: "att-hash",
+		})
+		if len(batch) == batchSize {
+			if err := idx.UpsertNotes(context.Background(), batch); err != nil {
+				t.Fatalf("UpsertNotes: %v", err)
+			}
+			batch = batch[:0]
+		}
+	}
+	if len(batch) > 0 {
+		if err := idx.UpsertNotes(context.Background(), batch); err != nil {
+			t.Fatalf("UpsertNotes: %v", err)
+		}
+	}
+}
+
+// TestNear_FiftyThousandAttachmentsDoNotTripTheEdgeBound — the attachment
+// row: the hop bound counts STORED EDGE ROWS
+// the walk reads — relations and ordinary links in bodies and header fields —
+// never FILES. A knowledge base holding more attachments than
+// the bound allows edges, with only a few notes and links, must answer a
+// `near` asked with a record type normally, never refuse for a file count.
+//
+// Expected rows by hand from the garden corpus (its own comment above): near
+// Greenhouse hops=1 with type=plant is exactly {PL-0001, PL-0002} — hop 1
+// reaches BED-GH's two plants; PL-0004 is a second hop away.
+func TestNear_FiftyThousandAttachmentsDoNotTripTheEdgeBound(t *testing.T) {
+	f := gardenCorpus(t) // 5 edges, far under the default bound
+	bulkAttachments(t, f.store, MaxHopTraversalEdges+1)
+
+	resp := mustFind(t, f.deps(), req(withType("plant"), withNear("Greenhouse", 1)))
+	got := rowIDs(resp)
+	want := []string{"PL-0001", "PL-0002"}
+	if !stringSliceEqual(got, want) {
+		t.Fatalf("50,001 attachments in the store must not disturb a small graph: got %v, want %v "+
+			"(the bound counts edge rows the walk reads, not files)", got, want)
+	}
 }
 
 // TestNear_NeverReturnsAPartialNeighbourhoodOnRefusal is the "worst outcome"
-// the brief names explicitly: over the bound, rows must be EMPTY, not a
+// accepted row names explicitly: over the bound, rows must be EMPTY, not a
 // silently truncated slice of the true neighbourhood presented as complete.
 func TestNear_NeverReturnsAPartialNeighbourhoodOnRefusal(t *testing.T) {
 	f := gardenCorpus(t)
