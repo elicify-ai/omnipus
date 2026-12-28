@@ -454,7 +454,7 @@ func TestTaskSecretCard2305_RestartAfterRunStopDoesNotContinue(t *testing.T) {
 		"ClaimResume must refuse because of the persisted Stop, not missing fixture state")
 	require.False(t, claimed)
 
-	_, _, _ = wB.al.processMessage(context.Background(), staleWake)
+	wB.al.processMessage(context.Background(), staleWake)
 	require.Equal(t, 0, wB.provider.callCount(sid), "a stopped run must not go on after the restart")
 	require.Equal(t, 0, secretWakeClaimCount(t, wB.al, stopped), "a stopped run's continuation must not be claimed after the restart")
 	still, err := regB.Get(rec.Card.RequestId, w.owner)
