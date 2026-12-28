@@ -1,5 +1,7 @@
 package agent
 
+import "context"
+
 // closeDoorAfterStop takes the media off a created picture's result once Stop
 // was accepted (#2310 FR-36): the picture stays saved and the call stays a
 // success, but nothing is handed over and no media is saved for the call, so
@@ -30,4 +32,16 @@ func (ex *agentLoopRunTurnToolsExecute) admitHandover() bool {
 	}
 	ex.toolResult.Media = nil
 	return false
+}
+
+// handoverContext is the context the media is handed over with. A created
+// picture that still waits for its place in the outgoing queue when a Stop
+// becomes final is given up with the turn, so it is shown neither live nor
+// after a reload (#2310 FR-36). A Stop that lets the turn finish doesn't end
+// this context. Every other result keeps the context it had.
+func (ex *agentLoopRunTurnToolsExecute) handoverContext() context.Context {
+	if ex.toolResult == nil || ex.toolResult.CreatedPicture == nil {
+		return ex.rx.ctx
+	}
+	return ex.rx.rr.rq.ri.rf.rt.turnCtx
 }

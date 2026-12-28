@@ -1886,7 +1886,7 @@ func (ex *agentLoopRunTurnToolsExecute) deliverToolOutput() {
 			logger.DebugCF("agent", "Main connector turn: media kept in the conversation (not sent)",
 				map[string]any{"tool": ex.toolName, "channel": ts.channel, "session_id": ts.transcriptSessionID})
 		} else if ex.rx.turnChannelManager != nil && ex.rx.rr.rq.ri.rf.rt.ts.channel != "" && !constants.IsInternalChannel(ex.rx.rr.rq.ri.rf.rt.ts.channel) {
-			if err := ex.rx.turnChannelManager.SendMedia(ex.rx.ctx, outboundMedia); err != nil {
+			if err := ex.rx.turnChannelManager.SendMedia(ex.handoverContext(), outboundMedia); err != nil {
 				logger.WarnCF("agent", "Failed to deliver tool media",
 					map[string]any{
 						"agent_id": ex.rx.rr.rq.ri.rf.rt.ts.agent.ID,
@@ -1902,7 +1902,7 @@ func (ex *agentLoopRunTurnToolsExecute) deliverToolOutput() {
 				ex.pictureHandedOver()
 			}
 		} else if ex.rx.rr.rq.ri.rf.rt.al.bus != nil {
-			ex.mediaPublished(ex.rx.rr.rq.ri.rf.rt.al.bus.PublishOutboundMedia(ex.rx.ctx, outboundMedia))
+			ex.mediaPublished(ex.rx.rr.rq.ri.rf.rt.al.bus.PublishOutboundMedia(ex.handoverContext(), outboundMedia))
 		}
 		if ex.toolResult.CreatedPicture == nil {
 			ex.toolResult.ArtifactTags = buildArtifactTags(ex.rx.rr.rq.ri.turnMediaStore, ex.toolResult.Media)
