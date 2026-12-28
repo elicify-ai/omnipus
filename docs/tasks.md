@@ -50,22 +50,22 @@ To start a saved task later, press **Run** on its card (a play symbol), drag it 
 
 ### Tasks run by themselves
 
-A task runs by itself. Tasks don't follow the Auto-approve switch. Each task has its own setting: the switch in Settings and the **Auto** button of a chat do not count for a task, and nothing is inherited from a chat.
+A task runs by itself. Tasks don't follow the Auto-approve switch. Each task has its own setting. The **Auto** button of the chat a task came from doesn't count either.
 
-The setting is the box **Ask me before steps that need approval** in the task detail panel. It is the one switch per task.
+The setting is the box **Ask me before steps that need approval** in the task detail panel. It says how every run of the task starts.
 
 | Box | What the task does |
 |---|---|
-| Off (the default) | It runs by itself, also with Auto-approve off. It waits only before deleting an agent, a workspace or a task, and before a shell command that deletes or throws away git work |
-| On | It waits before every step set to **Ask**, as in a chat with Auto-approve off |
+| Off (the default) | The run starts with Auto-approve on, also when the switch in Settings is off. It waits only at a step that still asks with Auto-approve on, such as deleting an agent, a workspace or a task |
+| On | The run starts with Auto-approve off, as in a chat with Auto-approve off. It waits at a step set to **Ask**, unless an approval you gave earlier still covers that step |
 
-An existing task follows its own box; a task saved before this setting existed has it off. A task that a run creates takes the box over when the task of that run has it on; only a person can turn it off. A **Deny** refuses the step in a task too, and a shell command that matches an `ask` command rule makes the task wait.
+An existing task follows its own box; a task saved before this setting existed has it off. A task that a run creates takes the box over when the task of that run has it on; only a person can turn it off. In the run's own conversation, the **Auto** button shows what counts for that run, and you can change it there for that one run. A **Deny** refuses the step in a task too; the task does not wait for you there. A shell command that matches an `ask` command rule makes the task wait. A website login is a separate yes; see [the Calendar](calendar.md#how-to-let-a-scheduled-task-sign-in-to-a-website).
 
 **A waiting task has no time limit.** It shows an approval card and a notification, and nothing happens before your answer. While a task waits for your approval, other tasks can run. An approved step waits for a free place if all are in use. The conversation then says so.
 
-**Where the card appears.** If an agent started the task from a chat with you: in the chat where the task was created; if it wasn't created in a chat, in the chat where the agent started it. If that chat was deleted: in the task's own conversation. If an agent started it with no chat with a person behind it, for example an agent working from a schedule: in the task's own conversation. If you, the Calendar, the queue or an automatic start after another task started it: in the task's own conversation. Helpers the agent starts follow the same rule. **Stop** in your chat does not answer the task's card.
+**Where the card appears.** If an agent started the task from a chat with you: in the chat where the task was created; if it wasn't created in a chat, in the chat where the agent started it. If the chat where it was created was deleted: in your chat where the agent started the run, if there is one, and otherwise in the task's own conversation. If an agent started it with no chat with a person behind it, for example an agent working from a schedule: in the task's own conversation. If you, the Calendar, the queue or an automatic start after another task started it: in the task's own conversation. Helpers the agent starts follow the same rule. A task in a plan follows who started the plan. **Stop** in your chat does not answer the task's card.
 
-**After a restart.** A task that waits when Omnipus restarts ends **Failed**: "Omnipus restarted before this task was finished, so the task was stopped. Start it again to run it from the beginning." Start it again; the new run asks again.
+**After a restart.** A task that waits when Omnipus restarts ends **Failed**: "Omnipus restarted before this task was finished, so the task was stopped. Start it again to run it from the beginning." The result can also name the tool that was waiting. A new run starts from the beginning and asks again when it reaches a step that needs your approval. A one-time Calendar task that was interrupted can start again by itself.
 
 See [security](security.md#tasks-plans-and-scheduled-runs).
 

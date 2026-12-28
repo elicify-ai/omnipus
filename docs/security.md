@@ -83,7 +83,7 @@ Every external-worker run writes one audit entry with the program, the flags the
 
 **Auto-approve does not need a kernel sandbox to work.** A kernel sandbox is protection enforced by the operating system itself: Landlock on Linux, Seatbelt on macOS, with the Process Sandbox set to **Enforce**. Auto-approve also works on Windows, which has no Omnipus kernel sandbox, and when the sandbox is unavailable or set to Permissive or Off.
 
-**What that means for the shell (`bash`).** With a kernel sandbox active, the operating system limits what a command can touch, whatever its text says. Without one, nothing checks a command except its text, and with Auto-approve on shell commands run without a question. The **Auto** button says so in its tooltip: *"No operating system protection here. Shell commands run without a question."*
+**What that means for the shell (`bash`).** With a kernel sandbox active, the operating system limits what a command can touch. Without one, only Omnipus's own checks of the command remain. They still refuse some commands, and they still ask before a command that throws away git work or deletes outside the workspace. Every other shell command runs without a card. The **Auto** button says so in its tooltip: *"No operating system protection here. Shell commands run without a question."*
 <!-- verify-ui-string -->
 
 If you don't want that, keep the Process Sandbox set to **Enforce** where your platform supports it, or turn Auto-approve off.
@@ -96,17 +96,19 @@ There is no mode badge in the chat header. The composer has one labelled **Auto*
 
 | What you see | Meaning |
 |---|---|
-| **Auto** pressed and greyed out, with the God Mode tooltip | God Mode is on. The button cannot be changed. Every tool runs without asking, except a tool that an agent has denied, which stays denied. |
+| **Auto** pressed and greyed out, with the God Mode tooltip | God Mode is on. The button cannot be changed. Tools run without asking, except a tool that an agent has denied, which stays denied. |
 | **Auto** not pressed | Auto-approve is off for this chat. Every tool set to Ask prompts. |
-| **Auto** pressed | Auto-approve is on. Everything set to Ask runs without a card; only actions that destroy something still ask. |
-| **Auto** pressed, tooltip adds the caution | Auto-approve is on, but there is no operating system protection here. Shell commands run without a question. The caution is in that same tooltip, not a second label. |
+| **Auto** pressed | Auto-approve is on. Only actions that destroy something still ask. |
+| **Auto** pressed, tooltip adds the caution | Auto-approve is on, but there is no operating system protection here. The tooltip adds the caution quoted above. It is in that same tooltip, not a second label. |
 <!-- verify-ui-string: composer Auto button tooltip, including the no-sandbox caution -->
 
 ### God Mode
 
 God Mode is Omnipus's strongest override. It is one switch for the whole gateway, not a per-agent or per-chat setting — turning it on applies to every agent and every conversation at once. Change it under **Settings → Protection**, after Approvals, with the **Turn on God Mode…** / **Turn off God Mode…** control. It carries a **Password** badge and acts on its own: with a local account it asks for your password (when you sign in through omnipus.ai, a confirmation instead), it offers its own restart, and it is never part of a **Save changes**. Settings → Gateway no longer has a God Mode control; old links to it open Protection.
 
-**God Mode asks nothing.** It lifts every Ask, the one for the whole installation and an agent's own, and it lifts a Deny for the whole installation. An agent's own Deny holds.
+**God Mode lifts every tool permission question.** It lifts every Ask, the one for the whole installation and an agent's own, and it lifts a Deny for the whole installation. An agent's own Deny holds.
+
+**One question stays in God Mode.** A task that runs with nobody there still asks before it uses a website login you have not approved for it. Skills keep two limits too: a skill that was not given to the agent stays closed, and an unverified skill stays refused while unverified skills are set to Deny.
 
 **In practice:** God Mode also removes ordinary per-command resource hardening and Omnipus's shell network filtering. It does not remove an agent's own Deny, operator deny rules, protected-path application checks or the configured shell workspace-path guard. Your account's operating-system permissions and external firewalls still apply. The programs those shell commands start — and the runs of `environment_setup` — receive your full gateway environment, including saved provider API keys and mailbox passwords. Use it only when you trust the agent with that wider access.
 
@@ -154,7 +156,7 @@ The first time you turn God Mode on through this screen, on an installation that
 
 **A helper that works in its own isolated copy.** When an agent gives a helper its own isolated copy of a project repository, that helper's God Mode shell commands are meant to have free rein in that copy, not in the project. On Linux, while the kernel sandbox enforces, the protected-file floor opens the copy for reading and writing, so the helper can change files and commit there, and the project's own work folder, the copies of other helpers and Omnipus's internal files stay closed to it. This has not yet been confirmed on macOS. With the Process Sandbox **Off**, **Permissive** or unavailable, no floor is installed, so this limit does not apply.
 
-God Mode is one flag for the whole gateway process, so a delegated or steered sub-agent inherits it automatically — there is no separate delegation setting. A scheduled run behaves the same way a live chat does: nothing asks.
+God Mode is one flag for the whole gateway process, so a delegated or steered sub-agent inherits it automatically — there is no separate delegation setting. A scheduled run behaves the same way a live chat does. Only the website login above still asks.
 
 #### Turning it on or off
 
@@ -178,13 +180,17 @@ Tools set to Allow or Deny show no marker, because Auto-approve does not affect 
 
 ### What Auto-approve runs and what still asks
 
-Auto-approve only matters for a tool set to **Ask**. With Auto-approve on, everything set to Ask runs without a card, except the few actions that destroy something for good.
+Auto-approve only matters for a tool set to **Ask**. Only actions that destroy something still ask. Three things to know beside that:
+
+- **Your own `ask` rules.** A shell command that matches one of your `ask` command rules asks, also when it destroys nothing.
+- **Connected services.** An action asks when its server marks it destructive. If the server marks the same action read-only as well, it runs.
+- **The shell.** A command that throws away git work asks. A command that deletes outside the workspace asks or is refused; see "Deleting outside the workspace" below.
 
 | Kind | Still asks with Auto-approve on | Everything else |
 |---|---|---|
 | Omnipus's own tools | `delete_agent`, `delete_workspace`, `delete_task` | Runs. This includes email, installing a skill, connecting a server, changing settings, changing an agent's permissions and connecting a folder (`request_mount`) |
 | Tools from connected servers (MCP) | An action its server labels destructive, unless the server also labels it read-only | Runs, also when the server sends no label at all |
-| The shell tool, `bash` | A command that throws away git work, such as `git reset --hard` or `git push --force`. A command that deletes files outside the workspace and its connected folders is refused; without operating system protection it asks first | Runs |
+| The shell tool, `bash` | A command that throws away git work, such as `git reset --hard` or `git push --force`, and some commands that delete outside the workspace (see "Deleting outside the workspace" below) | Runs, unless a check refuses the command |
 
 For example, with Auto-approve on, an email is sent without a card, and deleting a task asks.
 
@@ -208,9 +214,17 @@ An agent's completed downloads go under `downloads` in its working folder, when 
 
 **Shell commands that write outside the workspace.** A command can change a file outside the workspace that already exists. On Linux with operating system protection it can't create new files there until the folder is connected. With Auto-approve on, the agent can connect it itself. A command that tries anyway is refused with: *"New files can't be created in this folder. Connect the folder to the workspace first; then it works."*
 
+**Deleting outside the workspace.** This is about `rm` on a file or folder that lies outside the workspace and its connected folders.
+
+- On a computer without operating system protection, it asks.
+- With operating system protection, it is refused. The protection would stop the command anyway, so no card appears. It asks only in a place the protection leaves open for writing.
+- A wildcard outside, such as `rm /srv/data/*.txt`, is refused by the shell workspace limit. So are other delete commands outside, such as `find … -delete`.
+
+To delete there, connect the folder to the workspace first. Deleting inside the workspace or a connected folder runs.
+
 **The card for a command that deletes or throws away git work.** Its title is *"This command deletes something or throws away git work."* It offers **Approve Once**, **Deny** and **Cancel**, with no time choice: a yes covers this one call. An `allow` command rule that covers the whole command also answers this question (see "Shell command rules" below).
 
-**The check reads the command's text.** It does not judge what a script or a program does when it runs. A command that deletes files inside your workspace or a connected folder runs.
+**These checks are no substitute for operating system protection.** Keep the Process Sandbox set to **Enforce** where your platform supports it.
 
 #### Internet access for scripts
 
@@ -239,7 +253,7 @@ To your firewall, connections made by commands can look like connections made by
 
 **When you change the address list:** your own list replaces the built-in one. Keep the built-in entries you still need, such as `github.com` and `registry.npmjs.org`. The change counts after a restart.
 
-**How the proxy is used, briefly.** Outside God Mode, Omnipus points every shell command and every `environment_setup` run at its local proxy through the standard proxy environment settings. Through that proxy, a shell command that may run reaches any public website on ports 80 and 443, plus the hosts it names and the hosts on the operator's address list on every port. An `environment_setup` run reaches only the hosts on that list. The list adds addresses; it doesn't limit which public websites an agent's shell commands can reach. It does limit `environment_setup` runs and the development servers `serve_web` starts. Setup downloads from PyPI through the proxy are refused while the package hosts are not on the operator's list.
+**How the proxy is used, briefly.** Outside God Mode, Omnipus points every shell command and every `environment_setup` run at its local proxy through the standard proxy environment settings. For a shell command that may run, that proxy lets through any public website on ports 80 and 443, plus the hosts the command names and the hosts on the operator's address list on every port. Whether the connection then works also depends on your network. An `environment_setup` run reaches only the hosts on that list. The list adds addresses; it doesn't limit which public websites an agent's shell commands can reach. It does limit `environment_setup` runs and the development servers `serve_web` starts. Setup downloads from PyPI through the proxy are refused while the package hosts are not on the operator's list.
 
 #### Git commands in a project folder
 
@@ -304,44 +318,49 @@ Each `grep` search that runs is recorded in the audit log — see "How to review
 
 ### Tasks, plans and scheduled runs
 
-**Tasks run by themselves.** Tasks don't follow the Auto-approve switch. Each task has its own setting. A task doesn't follow the **Auto** button of a chat either, and nothing is inherited from a chat: a task that an agent starts from a chat with Auto-approve off still follows its own setting.
+**Tasks run by themselves.** Tasks don't follow the Auto-approve switch. Each task has its own setting. The **Auto** button of the chat a task came from doesn't count either: a task that an agent starts from a chat with Auto-approve off still follows its own setting.
 
-That setting is the box **Ask me before steps that need approval** on the task. It is the one switch per task:
+That setting is the box **Ask me before steps that need approval** on the task. It says how every run of the task starts:
 
 | Box | What the run does, with its helpers on every level |
 |---|---|
-| Off (the default) | It runs by itself, also with Auto-approve off everywhere. It waits only before the steps that still ask with Auto-approve on: deleting an agent, a workspace or a task, and a shell command that deletes or throws away git work |
-| On | It waits before every step set to **Ask** |
+| Off (the default) | The run starts with Auto-approve on, also when the switch in Settings is off. It waits only at a step that still asks with Auto-approve on |
+| On | The run starts with Auto-approve off. It waits at a step set to **Ask**, unless an approval you gave earlier still covers that step |
 
-What still holds with the box off:
+In the run's own conversation, the **Auto** button shows what counts for that run. You can change it there for that one run.
 
-- A **Deny**, for a tool or in a shell command rule, refuses the step. This is the way to forbid something to tasks as well.
-- A shell command that matches an `ask` command rule you wrote makes the task wait.
+What holds with the box on or off:
 
-**A waiting task has no time limit.** The run stops at that step and shows an approval card, and a notification tells you. The card has no countdown. Nothing happens before your answer. After a **Deny** the agent learns that you said no and goes on with what it can still do.
+- A **Deny**, for a tool or in a shell command rule, refuses the step. The task does not wait for you there. This is the way to forbid something to tasks as well.
+- A shell command that matches an `ask` command rule you wrote makes the task wait, unless you already allowed that command for a time.
+- A time choice you gave on an earlier card, such as **Allow for 1 hour**, counts in a task too.
+- A website login is a separate yes. A task that runs with nobody there asks before it uses a stored login you have not approved for it: *"If you approve, this task may use this website login now and in later runs of this task."*
 
-**After a restart the task is Failed.** A task that waits when Omnipus restarts ends **Failed** with: *"Omnipus restarted before this task was finished, so the task was stopped. Start it again to run it from the beginning."* The old card is gone. Start the task again; the new run asks again.
+**A waiting task has no time limit.** The run stops at that step and shows an approval card, and a notification tells you. The card has no countdown. Nothing happens before your answer. After a **Deny** the call is refused and the agent is told. The run goes on if it can still do the work.
+
+**After a restart the task is Failed.** A task that waits when Omnipus restarts ends **Failed** with: *"Omnipus restarted before this task was finished, so the task was stopped. Start it again to run it from the beginning."* The result can also name the tool that was waiting. The old card is gone. A new run starts from the beginning and asks again when it reaches a step that needs your approval. A one-time Calendar task that was interrupted can start again by itself; an occurrence of a repeating task is not replayed (see [calendar](calendar.md#limits-and-things-to-watch)).
 
 **Where the card appears.**
 
 | Who started the run | Where the card appears |
 |---|---|
-| An agent, from a chat with you | in the chat where the task was created; if it wasn't created in a chat, in the chat where the agent started it. If that chat was deleted: in the task's own conversation |
+| An agent, from a chat with you | in the chat where the task was created; if it wasn't created in a chat, in the chat where the agent started it. If the chat where it was created was deleted: in your chat where the agent started the run, if there is one, and otherwise in the task's own conversation |
 | An agent with no chat with a person behind it, for example an agent working from a schedule | in the task's own conversation |
 | You | in the task's own conversation |
 | The Calendar, the queue, or an automatic start after another task | in the task's own conversation |
+| A task in a plan | by who started the plan: if an agent started the plan from a chat with you, in that chat; if you started it, in the member task's own conversation |
 
 A helper started inside a task run follows that run, however many levels down it is: its card appears where the run's card appears.
 
 **Stop in your chat does not answer the task's card.** A card of a task can stand in your chat with an agent. Pressing **Stop** there stops your chat's turn; the task keeps waiting. Answer the card, or stop the task itself.
 
-**A task can wait for an approval, not for a question or a secret.** Where nobody is there in a run (the Calendar, the queue or an automatic start began it, or an agent with no chat with a person behind it), a question to you (`AskUserQuestion`) and a request for a secret (`request_secret`) are refused. The agent goes on by its own judgment, or notes the open question in its result.
+**A task nobody is watching can wait for an approval, not for a question or a secret.** Where nobody is there in a run (the Calendar, the queue or an automatic start began it, or an agent with no chat with a person behind it), a question to you (`AskUserQuestion`) and a request for a secret (`request_secret`) are refused. The agent goes on by its own judgment, or notes the open question in its result.
 
 **Runs that still refuse instead of waiting.** The Judge, per-agent heartbeats, `/loop` and schedules made only through the API have nobody to ask. A step that needs approval is refused there straight away and no card appears.
 
 ### Approve a request
 
-When a tool needs your decision, an approval card appears in the chat the request belongs to, above the message box. A helper's request appears in the chat that started the helper, for example an Omnipus helper's in Omnipus's chat. Requests in one chat are shown one at a time; **+N more** indicates when more are queued. Cards with a time limit come first: a card of a task has none, so it can wait, and it comes back into view when the last card with a limit is answered. After the card changes, the buttons rest for a second, so that a click meant for the old card doesn't answer the new one. While a request waits, that main chat needs your attention: its agent's row in the sidebar shows the attention halo, and a collapsed workspace counts it among the main chats that need you (see [the sidebar](using-omnipus-ui.md#the-sidebar)). There is no separate notice; open that chat to answer. Read the named agent, tool and arguments before you answer. A card shows only the answers that fit the request, usually **Approve Once**, **Allow for 1 hour**, **3 hours** or **1 day**, **Deny** and **Cancel**. Some tool-specific requests use more specific button labels.
+When a tool needs your decision, an approval card appears in the chat the request belongs to, above the message box. A helper's request appears in the chat that started the helper, for example an Omnipus helper's in Omnipus's chat. Requests in one chat are shown one at a time; **+N more** indicates when more are queued. Cards with a time limit come first: a card of a task has none, so it can wait, and it comes back into view when the last card with a limit is answered. When one request takes the place of another, the buttons of the new card rest for a second, so that a click meant for the old card doesn't answer the new one. The first card that appears doesn't rest. While a request waits, that main chat needs your attention: its agent's row in the sidebar shows the attention halo, and a collapsed workspace counts it among the main chats that need you (see [the sidebar](using-omnipus-ui.md#the-sidebar)). A notification is created too. Selecting it opens the chat where the card was shown when the request was raised. If that chat was deleted since, open the task's own conversation instead. Read the named agent, tool and arguments before you answer. A card shows only the answers that fit the request, usually **Approve Once**, **Allow for 1 hour**, **3 hours** or **1 day**, **Deny** and **Cancel**. Some tool-specific requests use more specific button labels.
 
 | Button | What it does |
 |---|---|
@@ -350,7 +369,7 @@ When a tool needs your decision, an approval card appears in the chat the reques
 | **Deny** | Refuses the call. |
 | **Cancel** | Closes the request without running it. |
 
-A card that appears takes no focus. When one card takes the place of another and the focus was in the old card, it moves to the new card's frame, never to a button, so Enter or Space answers nothing. Typing in the message box or pressing Escape does not count as approving or denying a request. Selecting **Stop** in the owning chat cancels that chat's pending approvals, including requests from its helpers and their helpers. The cards resolve as cancelled, the waiting helper executions stop, and the unapproved actions do not run. Another chat's pending approvals stay pending. Stop in your chat does not answer a task's card that is shown there: the task keeps waiting until you answer the card or stop the task itself. This does not turn an ordinary Stop into Stop all for helpers that are already working without a pending approval. Work already performed is not undone. Cleanup selects requests present when Stop is received; a fresh request raised by a later resumed execution is not withdrawn by that older Stop. If Approve wins before a selected request is cancelled, its action is not revoked, and Stop reports the already-approved request. If saved helper data cannot be read, Stop reports incomplete cleanup instead of claiming that every request was cancelled. These operational Stop outcomes appear in **Notifications**. In the sidebar, select your username at the bottom, then choose **Notifications**. These notices are not failed replies and do not end or replace a reply that is still running.
+A new card doesn't take the focus from what you are using. If the focus was in a card and another card takes its place, the focus moves to the new card's frame, not to a button, so Enter or Space answers nothing. Typing in the message box or pressing Escape does not count as approving or denying a request. Selecting **Stop** in the owning chat cancels that chat's pending approvals, including requests from its helpers and their helpers. The cards resolve as cancelled, the waiting helper executions stop, and the unapproved actions do not run. Another chat's pending approvals stay pending. Stop in your chat does not answer a task's card that is shown there: the task keeps waiting until you answer the card or stop the task itself. This does not turn an ordinary Stop into Stop all for helpers that are already working without a pending approval. Work already performed is not undone. Cleanup selects requests present when Stop is received; a fresh request raised by a later resumed execution is not withdrawn by that older Stop. If Approve wins before a selected request is cancelled, its action is not revoked, and Stop reports the already-approved request. If saved helper data cannot be read, Stop reports incomplete cleanup instead of claiming that every request was cancelled. These operational Stop outcomes appear in **Notifications**. In the sidebar, select your username at the bottom, then choose **Notifications**. These notices are not failed replies and do not end or replace a reply that is still running.
 
 An unanswered request expires without running the action. By default the wait is ten minutes; an operator can change it with the `gateway.tool_approval_timeout` setting. This time limit is for chats only: the card of a task run has none. Expiry is a timeout, not a denial by you. When the server confirms that a request has resolved, its card closes. If an expiry notice remains visible, select **Dismiss**. After a page reload or reconnect, a request that is still pending returns as a complete card with the same answers as before.
 
@@ -373,7 +392,7 @@ Cards no longer offer **Always Allow**. A lasting Allow is a stored setting: set
 - **It ends** when the time is up, when Omnipus restarts, or when that tool's or skill's stored permission changes (on **Skills & Tools**, on an agent's Tools tab, through a chat with Omnipus, or by editing `config.json`). Saving the same value again ends nothing. Deleting the agent ends its allowances too.
 - **Who ended it.** A permission change that ends a running allowance writes an audit entry. A screen change names the signed-in person. A change through a chat names its recorded owner, not always the person who wrote the message. For a new chat through a connected channel, this is the operator account; for a new scheduled run, the person who created the schedule. An existing conversation keeps its owner. Without a recorded owner, or for a background configuration reload, the entry names `system`. A time limit running out adds no new entry; the original approval already records its end time.
 - **Nothing is saved.** A time choice lives in memory only and is never written to `config.json`. There is no list of running allowances to review.
-- **Some cards have no time choice.** `set_channel_outbound`, `environment_setup`, `request_mount`, `send_email`, `browser_evaluate` and `set_config` offer **Approve Once** and **Deny** only. So does the card for a shell command that deletes or throws away git work. Page scripts (`browser_evaluate`) run without a card when they are set to Allow, as on a fresh install, or when they are set to Ask and Auto-approve is on.
+- **Some cards have no time choice.** `set_channel_outbound`, `environment_setup`, `request_mount`, `send_email`, `browser_evaluate` and `set_config` offer **Approve Once**, **Deny** and **Cancel**, with no time choice. So does the card for a shell command that deletes or throws away git work. Page scripts (`browser_evaluate`) run without a card when they are set to Allow, as on a fresh install, or when they are set to Ask and Auto-approve is on.
 
 #### Skill cards
 

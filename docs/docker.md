@@ -321,7 +321,7 @@ curl -fsS -H "Authorization: Bearer <token>" \
 
 It reports the active backend and mode. The gateway also logs the outcome at boot as `sandbox.applied` with `backend` and `mode` fields — but that is an informational-level line and the default log level is `warn`, so raise `gateway.log_level` to `info` if you want to see it in `gateway.log`. A degraded start is logged at warning level as `sandbox.permissive` and will appear at the default level.
 
-**Internal preview / `web_serve` ports.** Agent-generated dev servers bind temporary ports in the range `18000–18999` inside the container. You do not need to publish them — previews are served back through `/preview/` on the main port.
+**Internal preview / `serve_web` ports.** Agent-generated dev servers bind temporary ports in the range `18000–18999` inside the container. You do not need to publish them — previews are served back through `/preview/` on the main port.
 
 ---
 

@@ -32,7 +32,7 @@ have no port limit.
 
 This means an agent calling `bash` with `npx vite --host 0.0.0.0 --port 5173` will
 fail at the bind syscall, regardless of the agent's tool policy. The only
-legal way for an agent to expose a website is through the `web_serve` tool,
+legal way for an agent to expose a website is through the `serve_web` tool,
 which auto-picks a port from the allow-listed range and routes traffic
 through `/preview/<agent>/<token>/` with the bearer-token contract above.
 
@@ -41,7 +41,7 @@ this enforcement is silently inactive. The gateway probes runtime capability
 at boot via `probeLandlockABIPlatform()` (`pkg/sandbox/sandbox_linux.go:132`)
 and reports `landlock_enforced: false` on the `/health` endpoint when the
 feature is absent. Operators on such kernels still get tool-layer port-range
-validation (the `web_serve` tool refuses out-of-range ports), but a
+validation (the `serve_web` tool refuses out-of-range ports), but a
 shell-spawned process can technically bind anywhere. Plan to upgrade to kernel
 6.8+ for the full enforcement story.
 
