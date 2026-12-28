@@ -384,7 +384,14 @@ export function sendBound(submission: Submission): Promise<void> {
     restoreSubmission(sub, SEND_TEXT.pageError)
   })
   chains.set(key, settled)
-  void settled.then(() => { if (chains.get(key) === settled) chains.delete(key) })
+  void settled.then(() => {
+    if (chains.get(key) === settled) chains.delete(key)
+    // Nothing else wakes the queue when this message was not handed over. One
+    // that went back into the queue itself waits for its own release.
+    const { outboundQueue, pendingDrainQueue, drainOutboundQueue } = useChatStore.getState()
+    const waitsAgain = [...outboundQueue, ...pendingDrainQueue].some((item) => typeof item !== 'string' && item.id === sub.clientMessageId)
+    if (!waitsAgain) drainOutboundQueue()
+  })
   return settled
 }
 
@@ -860,8 +867,8 @@ subscribeConnectionEvents((event) => {
 if (typeof window !== 'undefined') {
   window.addEventListener('beforeunload', (event: BeforeUnloadEvent) => {
     const { outboundQueue, pendingDrainQueue } = useChatStore.getState()
-    // A message that waits to be sent, with its files, lives in this page only too.
-    if (!hasUnsavedInput() && outboundQueue.length === 0 && pendingDrainQueue.length === 0) return
+    // A message that waits to be sent or still uploads its files lives in this page only too.
+    if (!hasUnsavedInput() && outboundQueue.length === 0 && pendingDrainQueue.length === 0 && chains.size === 0) return
     event.preventDefault()
     event.returnValue = ''
   })
