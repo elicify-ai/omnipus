@@ -128,6 +128,19 @@ func TestA1CreateImageOrdersTheSavedTypeShapeAndLibraryLines(t *testing.T) {
 	a.request(a1WantRequest("square", "medium"))
 }
 
+// "How CreateImageResult travels": web chat still omits the link if the
+// picture is saved outside a Library.
+func TestA1CreateImageOmitsLibraryLinkOutsideLibrary(t *testing.T) {
+	f := fixture.New(t)
+	ctx := WithTurnWorkspaceDir(WithAgentID(context.Background(), "self"), f.AgentHome)
+	a := a1RigFor(t, f, WithToolContext(ctx, "webchat", "private-picture-chat"))
+	res := a.run(a.args())
+	a.success(res, "images/red-boat.png", "", "Saved as images/red-boat.png.\n"+a1OutsideLibrary)
+	if res.CreatedPicture.LibraryRef != nil {
+		t.Fatalf("a file in the agent's own folder must not have a Library address: %+v", res.CreatedPicture.LibraryRef)
+	}
+}
+
 // FR-23, T-29: the active turn directory and Library win, not the agent's
 // own folder or the workspace it used before the move.
 func TestA1CreateImageSavesInTheActiveTurnFolderAndUsesItsLibrary(t *testing.T) {
@@ -421,7 +434,13 @@ func TestA1CreateImageRegistersItsOwnMediaAndKeepsSuccessOnMediaFailure(t *testi
 				logPath = a1Log(t)
 			}
 			res := a.run(a.args())
-			a.success(res, "images/red-boat.png", "", "Saved as images/red-boat.png.")
+			wantText := "Saved as images/red-boat.png."
+			if channel == "webchat" {
+				// The save is in alpha's Library even if there is no chat ID
+				// or media registration fails.
+				wantText += "\nlink: omnipus://file/alpha/images/red-boat.png"
+			}
+			a.success(res, "images/red-boat.png", "", wantText)
 			a.record(a.usage)
 			if outcome != "registered" {
 				if len(res.Media) != 0 {
