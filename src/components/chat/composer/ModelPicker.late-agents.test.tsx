@@ -1199,7 +1199,7 @@ describe('ModelPicker — emptying the model field', () => {
 //
 // An own model pick belongs to the chat. Without one, the box follows the
 // agent; history reads, catch-ups and live frames do not create a pick.
-describe('ModelPicker — the history-load rule set', () => {
+describe('ModelPicker — model choice during the first history load', () => {
   // Guard: passes on the pre-change code and must stay green.
   it('(a) a history that loads empty keeps the agent default', async () => {
     const client = makeClient()
@@ -1351,7 +1351,9 @@ describe('ModelPicker — the history-load rule set', () => {
     expect(useChatStore.getState().nextModel).toBeNull()
     expect(useChatStore.getState().nextModelProvider).toBeNull()
   })
+})
 
+describe('ModelPicker — model choice through history retries, paging and re-entry', () => {
   // RED on the pre-change code (the provider is not cleared on the first load).
   it('both chats without picks show the agent model on navigation and on history reload', async () => {
     const client = makeClient()
