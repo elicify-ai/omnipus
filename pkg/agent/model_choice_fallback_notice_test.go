@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/elicify-ai/omnipus/pkg/api/generated"
@@ -11,18 +12,19 @@ import (
 )
 
 // The tests below compare the transcript with the generated catalogue, so they
-// pass with any wording. This one states what the person has to be told. It
-// checks parts of the text because a written-out copy of a whole catalogue
-// message is not allowed outside the catalogue.
+// pass with any wording. This one states the whole message the person reads:
+// three sentences, in this order, and nothing else. The first sentence is
+// checked by its ending and its number of words, because a written-out copy of
+// the opening of a catalogue message is not allowed outside the catalogue.
 func TestModelUnavailableNoticeSaysWhatHappened(t *testing.T) {
-	notice := generated.LLMErrorUserMessages["model_unavailable"]
-	for _, fact := range []string{
-		"model you picked isn't available",
-		"reply here came from the agent's own model",
-		"Check the model in Settings",
-	} {
-		assert.Contains(t, notice, fact, "the notice for an unavailable chosen model")
-	}
+	sentences := strings.SplitAfter(generated.LLMErrorUserMessages["model_unavailable"], ". ")
+	require.Len(t, sentences, 3, "the notice has three sentences: %q", sentences)
+
+	assert.True(t, strings.HasSuffix(sentences[0], "model you picked isn't available. "),
+		"the first sentence says the picked model is not available: %q", sentences[0])
+	assert.Len(t, strings.Fields(sentences[0]), 6, "the first sentence adds nothing: %q", sentences[0])
+	assert.Equal(t, "Any reply here came from the agent's own model. ", sentences[1])
+	assert.Equal(t, "Check the model in Settings.", sentences[2])
 }
 
 func TestUnresolvableBareModelAnswersWithAgentModelAndRecordsNotice(t *testing.T) {

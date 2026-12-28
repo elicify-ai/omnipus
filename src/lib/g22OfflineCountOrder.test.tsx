@@ -5,8 +5,9 @@
 // says 2: the first forced sign-out counts 2 correctly, the sign-out listeners
 // then empty the drafts and the waiting queues, and a SECOND forced sign-out
 // call for the same sign-out (a late 401 via the query handler, a 1008 from a
-// socket, the route guard) counts again — now 1 — and overwrites the stored
-// notice after its 2-second call guard has stepped aside.
+// socket, the route guard), after the 2-second call guard has stepped aside,
+// must not count again: with everything emptied it would replace the stored
+// notice with the one that carries no count.
 //
 // The binding rows driven here (each it() names its row):
 //   row 1  1 typed + 1 queued; two forced sign-out calls more than 2 s apart;
@@ -520,7 +521,10 @@ describe('G-22 — the offline unsent counts at a forced sign-out (spec FR-097, 
       'row 4: the new sign-out counts afresh (3 typed across three chats, spec :1058 plural rule); the back-in call with the early ticket must not reset that value — a reset would let the second call re-count the emptied drafts and fabricate a nothing-unsent notice',
     ).toBe(THREE_NOT_KEPT)
   })
+})
 
+// The same title as above, so each row keeps its full test name.
+describe('G-22 — the offline unsent counts at a forced sign-out (spec FR-097, :1055-1062)', () => {
   it('row 5a: queued only, the end before any drain — counted exactly once as 1 not kept', async () => {
     // One queued message, no typed text. The queued item is one message:
     // exactly one "not kept" (a double count through any queue/bubble record

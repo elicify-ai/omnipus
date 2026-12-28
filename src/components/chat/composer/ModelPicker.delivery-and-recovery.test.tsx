@@ -1015,4 +1015,16 @@ describe('Choosing Default for a chat whose agent model its own provider does no
     expect(screen.queryByText(REVERTED, { exact: true })).not.toBeInTheDocument()
     await expectNoOverrideLeft()
   })
+
+  it('nothing saved, another provider offers the same name: choosing Default raises no notice and writes no saved choice', async () => {
+    offer(true)
+    await openWith('nothing')
+    const written = vi.spyOn(Storage.prototype, 'setItem')
+    const removed = vi.spyOn(Storage.prototype, 'removeItem')
+    await chooseFirstDefault('click')
+    expect.soft(screen.queryByText(REVERTED, { exact: true })).not.toBeInTheDocument()
+    const touched = [...written.mock.calls, ...removed.mock.calls].map(([key]) => key)
+    expect.soft(touched.filter((key) => key === PICK_KEY || key === EFFORT_KEY), 'writes to the saved choice').toEqual([])
+    await expectNoOverrideLeft()
+  })
 })
