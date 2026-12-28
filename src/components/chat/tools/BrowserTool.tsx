@@ -10,6 +10,7 @@ import { useState } from 'react'
 import { makeAssistantToolUI } from '@/lib/assistant-tool-status'
 import { Camera, Broadcast } from '@phosphor-icons/react'
 import { cn } from '@/lib/utils'
+import { browserActivityLine } from '@/lib/browserActivityLine'
 import { Button } from '@/components/ui/button'
 import { DisclosureRow } from '@/components/ui/disclosure-row'
 import { useSessionStore } from '@/store/session'
@@ -291,71 +292,31 @@ export function BrowserToolBlock({
   )
 }
 
-// ── Per-tool arg types ────────────────────────────────────────────────────────
-
-interface BrowserClickArgs      { selector?: string }
-interface BrowserTypeArgs       { selector?: string; text?: string }
-interface BrowserScreenshotArgs { selector?: string }
-interface BrowserGetTextArgs    { selector?: string }
-interface BrowserWaitArgs       { selector?: string; timeout_ms?: number }
-interface BrowserEvaluateArgs   { expression?: string }
-
-// ── Summary builders (one per tool kind) ──────────────────────────────────────
-
-function clickSummary(args: BrowserClickArgs): string {
-  return args.selector ?? '(no selector)'
-}
-
-function typeSummary(args: BrowserTypeArgs): string {
-  if (!args.selector) return '(no selector)'
-  return args.text ? `${args.selector} — "${args.text}"` : args.selector
-}
-
-function screenshotSummary(args: BrowserScreenshotArgs): string {
-  return args.selector ?? 'full page'
-}
-
-function getTextSummary(args: BrowserGetTextArgs): string {
-  return args.selector ?? '(no selector)'
-}
-
-function waitSummary(args: BrowserWaitArgs): string {
-  if (!args.selector) return '(no selector)'
-  return args.timeout_ms != null ? `${args.selector} (${args.timeout_ms}ms)` : args.selector
-}
-
-function evaluateSummary(args: BrowserEvaluateArgs): string {
-  if (!args.expression) return '(no expression)'
-  return args.expression.length > 60 ? args.expression.slice(0, 60) + '…' : args.expression
-}
-
 // ── Factory: create dot + underscore UI pair for one tool kind ────────────────
 
-interface BrowserToolSpec<TArgs> {
+interface BrowserToolSpec {
   displayName: string   // canonical dot name shown in the UI (e.g. "browser.click")
   dotTool: string       // registered tool name with dot (e.g. "browser.click")
   underscoreTool: string // registered tool name with underscore (e.g. "browser_click")
-  summary: (args: TArgs) => string
 }
 
-function createBrowserToolUI<TArgs extends object>(
-  spec: BrowserToolSpec<TArgs>
+function createBrowserToolUI(
+  spec: BrowserToolSpec
 ): { dotUI: ReturnType<typeof makeAssistantToolUI>; underscoreUI: ReturnType<typeof makeAssistantToolUI> } {
   function renderBlock(
-    toolArgs: TArgs | undefined,
+    args: Record<string, unknown> | undefined,
     result: unknown,
     status: { type: string; reason?: string },
     isError: boolean | undefined,
   ) {
-    const args = toolArgs ?? ({} as TArgs)
     return (
       <BrowserToolBlock
         toolName={spec.displayName}
-        args={args as Record<string, unknown>}
+        args={args ?? {}}
         result={result}
         status={status}
         isError={isError}
-        summary={spec.summary(args)}
+        summary={browserActivityLine(spec.underscoreTool, args) ?? ''}
       />
     )
   }
@@ -363,12 +324,12 @@ function createBrowserToolUI<TArgs extends object>(
   // Issue #617: isError comes from the tool-call part's own `isError` field
   // (set in omnipus-runtime.ts from the store's resolved ToolCall.status),
   // not from `status.type === 'incomplete'`.
-  const dotUI = makeAssistantToolUI<TArgs, unknown>({
+  const dotUI = makeAssistantToolUI<Record<string, unknown>, unknown>({
     toolName: spec.dotTool,
     render: ({ args, result, status, isError }) => renderBlock(args, result, status, isError),
   })
 
-  const underscoreUI = makeAssistantToolUI<TArgs, unknown>({
+  const underscoreUI = makeAssistantToolUI<Record<string, unknown>, unknown>({
     toolName: spec.underscoreTool,
     render: ({ args, result, status, isError }) => renderBlock(args, result, status, isError),
   })
@@ -378,56 +339,50 @@ function createBrowserToolUI<TArgs extends object>(
 
 // ── Six exported tool UIs (dot + underscore variants) ────────────────────────
 
-const click = createBrowserToolUI<BrowserClickArgs>({
+const click = createBrowserToolUI({
   displayName: 'browser.click',
   dotTool: 'browser.click',
   underscoreTool: 'browser_click',
-  summary: clickSummary,
 })
 export const BrowserClickUI = click.dotUI
 export const BrowserClickUnderscoreUI = click.underscoreUI
 
-const type_ = createBrowserToolUI<BrowserTypeArgs>({
+const type_ = createBrowserToolUI({
   displayName: 'browser.type',
   dotTool: 'browser.type',
   underscoreTool: 'browser_type',
-  summary: typeSummary,
 })
 export const BrowserTypeUI = type_.dotUI
 export const BrowserTypeUnderscoreUI = type_.underscoreUI
 
-const screenshot = createBrowserToolUI<BrowserScreenshotArgs>({
+const screenshot = createBrowserToolUI({
   displayName: 'browser.screenshot',
   dotTool: 'browser.screenshot',
   underscoreTool: 'browser_screenshot',
-  summary: screenshotSummary,
 })
 export const BrowserScreenshotUI = screenshot.dotUI
 export const BrowserScreenshotUnderscoreUI = screenshot.underscoreUI
 
-const getText = createBrowserToolUI<BrowserGetTextArgs>({
+const getText = createBrowserToolUI({
   displayName: 'browser.get_text',
   dotTool: 'browser.get_text',
   underscoreTool: 'browser_get_text',
-  summary: getTextSummary,
 })
 export const BrowserGetTextUI = getText.dotUI
 export const BrowserGetTextUnderscoreUI = getText.underscoreUI
 
-const wait = createBrowserToolUI<BrowserWaitArgs>({
+const wait = createBrowserToolUI({
   displayName: 'browser.wait',
   dotTool: 'browser.wait',
   underscoreTool: 'browser_wait',
-  summary: waitSummary,
 })
 export const BrowserWaitUI = wait.dotUI
 export const BrowserWaitUnderscoreUI = wait.underscoreUI
 
-const evaluate = createBrowserToolUI<BrowserEvaluateArgs>({
+const evaluate = createBrowserToolUI({
   displayName: 'browser.evaluate',
   dotTool: 'browser.evaluate',
   underscoreTool: 'browser_evaluate',
-  summary: evaluateSummary,
 })
 export const BrowserEvaluateUI = evaluate.dotUI
 export const BrowserEvaluateUnderscoreUI = evaluate.underscoreUI
@@ -454,20 +409,20 @@ export const BrowserEvaluateUnderscoreUI = evaluate.underscoreUI
 // OmnipusRuntimeProvider.tsx).
 const BROWSER_TOOL_SPECS: Record<
   string,
-  { summary: (args: Record<string, unknown>) => string; displayName: string }
+  { tool: string; displayName: string }
 > = {
-  'browser.click': { summary: (a) => clickSummary(a as BrowserClickArgs), displayName: 'browser.click' },
-  'browser_click': { summary: (a) => clickSummary(a as BrowserClickArgs), displayName: 'browser.click' },
-  'browser.type': { summary: (a) => typeSummary(a as BrowserTypeArgs), displayName: 'browser.type' },
-  'browser_type': { summary: (a) => typeSummary(a as BrowserTypeArgs), displayName: 'browser.type' },
-  'browser.screenshot': { summary: (a) => screenshotSummary(a as BrowserScreenshotArgs), displayName: 'browser.screenshot' },
-  'browser_screenshot': { summary: (a) => screenshotSummary(a as BrowserScreenshotArgs), displayName: 'browser.screenshot' },
-  'browser.get_text': { summary: (a) => getTextSummary(a as BrowserGetTextArgs), displayName: 'browser.get_text' },
-  'browser_get_text': { summary: (a) => getTextSummary(a as BrowserGetTextArgs), displayName: 'browser.get_text' },
-  'browser.wait': { summary: (a) => waitSummary(a as BrowserWaitArgs), displayName: 'browser.wait' },
-  'browser_wait': { summary: (a) => waitSummary(a as BrowserWaitArgs), displayName: 'browser.wait' },
-  'browser.evaluate': { summary: (a) => evaluateSummary(a as BrowserEvaluateArgs), displayName: 'browser.evaluate' },
-  'browser_evaluate': { summary: (a) => evaluateSummary(a as BrowserEvaluateArgs), displayName: 'browser.evaluate' },
+  'browser.click': { tool: 'browser_click', displayName: 'browser.click' },
+  'browser_click': { tool: 'browser_click', displayName: 'browser.click' },
+  'browser.type': { tool: 'browser_type', displayName: 'browser.type' },
+  'browser_type': { tool: 'browser_type', displayName: 'browser.type' },
+  'browser.screenshot': { tool: 'browser_screenshot', displayName: 'browser.screenshot' },
+  'browser_screenshot': { tool: 'browser_screenshot', displayName: 'browser.screenshot' },
+  'browser.get_text': { tool: 'browser_get_text', displayName: 'browser.get_text' },
+  'browser_get_text': { tool: 'browser_get_text', displayName: 'browser.get_text' },
+  'browser.wait': { tool: 'browser_wait', displayName: 'browser.wait' },
+  'browser_wait': { tool: 'browser_wait', displayName: 'browser.wait' },
+  'browser.evaluate': { tool: 'browser_evaluate', displayName: 'browser.evaluate' },
+  'browser_evaluate': { tool: 'browser_evaluate', displayName: 'browser.evaluate' },
 }
 
 /** True when `toolName` is one of the six browser tools (dot or underscore form). */
@@ -511,7 +466,7 @@ export function BrowserToolReplayBlock({
       result={result}
       status={status}
       isError={isError}
-      summary={spec.summary(resolvedArgs)}
+      summary={browserActivityLine(spec.tool, resolvedArgs) ?? ''}
     />
   )
 }

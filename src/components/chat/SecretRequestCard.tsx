@@ -222,7 +222,10 @@ function PendingStatus({ entry, announced }: { entry: SecretRequestEntry; announ
 }
 
 function askerLine(request: SessionStateSecretRequest): string {
-  return `${request.acting_agent_name} needs ${isSignInStep(request) ? 'your help to sign in' : 'a secret'}`
+  const name = request.acting_agent_name
+  if (!isSignInStep(request)) return `${name} needs a secret`
+  // Without a field the step is not always a sign-in; a purchase can wait for the phone too.
+  return request.fields.length > 0 ? `${name} needs your help to sign in` : `${name} needs your help`
 }
 
 /** What is read out where the focus starts: for a website its site and promise, for a sign-in step also what to do. */

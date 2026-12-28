@@ -4,6 +4,7 @@ import type { MarshalErrorResult } from '@/lib/ws'
 import { cn } from '@/lib/utils'
 import { DisclosureRow } from '@/components/ui/disclosure-row'
 import { humanizeToolName } from '@/lib/humanizeToolName'
+import { browserActivityLine } from '@/lib/browserActivityLine'
 import { savedResultText } from '@/lib/savedToolResult'
 import { withoutOmnipusNote } from '@/lib/untrustedToolContent'
 import { useChatPreferencesStore } from '@/store/chatPreferences'
@@ -140,10 +141,10 @@ export function ToolCallBadge({ toolCall }: ToolCallBadgeProps) {
           data-testid="tool-call-toggle"
         >
           {config.indicator}
-          <span className="text-[var(--color-secondary)] font-medium">
-            {humanizeToolName(toolCall.tool)}
+          <span className="min-w-0 truncate text-[var(--color-secondary)] font-medium">
+            {browserActivityLine(toolCall.tool, toolCall.params) ?? humanizeToolName(toolCall.tool)}
           </span>
-          <span className={cn('text-[var(--color-muted)]')}>{config.label}</span>
+          <span className={cn('shrink-0 text-[var(--color-muted)]')}>{config.label}</span>
         </DisclosureRow>
       </div>
 

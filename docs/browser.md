@@ -30,7 +30,7 @@ An operator can also switch the whole browser off in the server settings (`tools
 ## How to open and watch
 
 1. In a workspace chat, click **Open browser** in the top bar. The panel docks on the right with a blank tab if browsing has not started.
-2. Alternatively, click **Watch live** on a browser action in the thread.
+2. Alternatively, click **Watch live** on a browser action in the thread. When browser actions are shown there, each line says what the agent was asked to do, for example **Click "Continue"** or **Picture of the visible part**. What was typed or chosen is not in the line; click the line for the details.
 3. Wait for the picture. A spinner shows until the first frame arrives. When the server confirms the same page and capture settings during startup, Omnipus keeps the capture already in progress rather than starting it again. A later recovery request can still restart capture, even if the page and settings have not changed.
 4. Read the status chip in the toolbar: "<Agent> is browsing…" while the agent drives, "Click to drive" when idle, "Also viewing" when someone else is driving.
 5. Select **Expand Browser panel** in the panel heading. In a normal browser tab, it opens the full-screen Browser in a new tab or switches to a recognised existing tab for that Browser session and agent. In an installed app or standalone Chrome window, it opens full screen in that same window; **Back to chat** returns there with Browser re-docked. Use the heading's **Close** control to dismiss the docked panel; closing it does not stop the agent's run. The full-screen view has **Back to chat**; [panels beside chat](using-omnipus-ui.md#panels-beside-chat) explains how it returns.
@@ -81,7 +81,7 @@ An agent can also use a stored login when you write to it from a chat channel, s
 
 ### When the website asks for a second step
 
-Many websites ask for more after the password: a code from a text message, an email or an app, or an approval on your phone. The agent can ask you for it with a card, for example "Mia needs your help to sign in". It names the website and says what it needs. The agent waits, and the page stays open. If no card appears, ask the agent to look at the page.
+Many websites ask for more after the password: a code from a text message, an email or an app, or an approval on your phone. The agent can ask you for it with a card, for example "Mia needs your help to sign in". A card for an approval on your phone reads "Mia needs your help". The card names the website and says what the agent needs. The agent waits, and the page stays open. If no card appears, ask the agent to look at the page.
 
 The card is part of the chat, not a window on top of it. It appears under the last message, directly above the message box.
 

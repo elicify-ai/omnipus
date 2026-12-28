@@ -155,7 +155,7 @@ describe('Sign-in step with a code', () => {
 describe('Sign-in step without a field', () => {
   it('shows the approval texts, no field, and the focus on "I\'ve confirmed it"', () => {
     open(step([]))
-    expect(screen.getByTestId('secret-request-asker')).toHaveTextContent('Mia needs your help to sign in')
+    expect(screen.getByTestId('secret-request-asker')).toHaveTextContent(/^Mia needs your help$/)
     expect(screen.getByTestId('secret-request-recipient')).toHaveTextContent(/^Sign-in step/)
     expect(screen.getByTestId('secret-request-promise').textContent).toBe('This closes by itself when the website goes on.')
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
@@ -194,12 +194,15 @@ describe('Focus when the card appears', () => {
     return box
   }
 
-  it.each([['a code', CODE_FIELD], ['an approval', []]])('stays in a message that has been begun; the card is announced (%s)', async (_name, fields) => {
+  it.each([
+    ['a code', CODE_FIELD, 'Mia needs your help to sign in. '],
+    ['an approval', [], 'Mia needs your help. '],
+  ])('stays in a message that has been begun; the card is announced (%s)', async (_name, fields, heading) => {
     const box = withMessageBox('no SMS')
     try {
       open(step(fields))
       expect(box).toHaveFocus()
-      expect(screen.getAllByRole('status').map((status) => status.textContent).join('')).toContain('Mia needs your help to sign in')
+      expect(screen.getAllByRole('status').map((status) => status.textContent).join('')).toContain(heading)
       await userEvent.setup().keyboard(' came{Enter}')
       expect(box.value).toContain('no SMS came')
       expect(document.querySelector('input')?.value ?? '').toBe('')
@@ -289,7 +292,7 @@ describe('Focus while the person is in another card', () => {
     appear(step([], jim))
     expect(code).toHaveFocus()
     expect(code).toHaveValue('4815')
-    expect(announced()).toContain('Jim needs your help to sign in')
+    expect(announced()).toContain('Jim needs your help. ')
     await user.keyboard('16{Enter}')
     await waitFor(() => expect(screen.getByTestId('secret-request-result').textContent).toBe('Sent to the page.'))
     expect(api.submit.mock.calls).toEqual([['step-1', { values: { code: CODE } }]])
@@ -448,7 +451,7 @@ describe('How a sign-in step ends', () => {
   it('cards of several agents stand below each other, each with its agent', () => {
     open(step(CODE_FIELD), step([], { request_id: 'step-2', acting_agent_id: 'jim', acting_agent_name: 'Jim' }))
     expect(screen.getAllByTestId('secret-request-asker').map((line) => line.textContent))
-      .toEqual(['Mia needs your help to sign in', 'Jim needs your help to sign in'])
+      .toEqual(['Mia needs your help to sign in', 'Jim needs your help'])
   })
 })
 
