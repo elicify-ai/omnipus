@@ -243,6 +243,10 @@ func TestSecretCardNote_LivesInVolatileTailOnly(t *testing.T) {
 	require.Len(t, calls, 1)
 	messages := calls[0]
 	require.NotEmpty(t, messages)
+	note := cardNoteCancelled(j1CardSite)
+	total := strings.Count(cardNoteRequestText(messages), note)
+	require.Equal(t, 1, total,
+		"the request carries the cancelled-card note exactly once before checking where it stands; notes: %q", cardNoteLines(cardNoteRequestText(messages)))
 	last := messages[len(messages)-1]
 	require.True(t, last.Volatile, "the request's notes stand behind the conversation in the volatile tail")
 	var volatileText strings.Builder
@@ -254,8 +258,6 @@ func TestSecretCardNote_LivesInVolatileTailOnly(t *testing.T) {
 	}
 	require.Contains(t, volatileText.String(), "## Current Time", "the volatile tail is where the clock note stands today")
 
-	note := cardNoteCancelled(j1CardSite)
-	total := strings.Count(cardNoteRequestText(messages), note)
 	inTail := strings.Count(volatileText.String(), note)
 	require.Equal(t, inTail, total,
 		"any card note stands only in the volatile tail, not in the message, a tool result or the system prompt; notes: %q", cardNoteLines(cardNoteRequestText(messages)))
@@ -333,6 +335,18 @@ func TestSecretCardNote_SubmittedCardGivesNoNoteAndHearsSaveOnce(t *testing.T) {
 	require.Len(t, calls, 2)
 	require.NotContains(t, cardNoteRequestText(calls[1]), cardNotePrefix,
 		"a later message carries no card-state note for a submitted card")
+
+	// Counterpart: the same chat does carry the exact note after a card that
+	// was cancelled, so the silence above is about the submitted card.
+	second := cardNoteCard(t, f, cardNoteSecondSite, j1CardPurpose, "")
+	cancelCardNote(t, f, second)
+	sendCardNoteMessage(t, f, f.root, "omnipus", rec.Owner, "after the second card")
+	calls = f.provider.calls(f.root)
+	require.Len(t, calls, 3)
+	got = cardNoteRequestText(calls[2])
+	require.Equal(t, 1, strings.Count(got, cardNoteCancelled(cardNoteSecondSite)),
+		"a cancelled card in the same chat is told exactly once; notes: %q", cardNoteLines(got))
+	require.NotContains(t, got, cardNoteCancelled(j1CardSite), "the submitted card is still not called cancelled")
 }
 
 // A cancel alone starts no turn.
@@ -349,6 +363,15 @@ func TestSecretCardNote_CancelAloneStartsNoTurn(t *testing.T) {
 	require.Never(t, func() bool { return len(f.provider.calls(f.root)) > 0 },
 		300*time.Millisecond, 25*time.Millisecond, "a cancel alone starts no turn")
 	require.Equal(t, before, j1TranscriptSnapshot(t, f.al, f.root), "a cancel alone adds no transcript entry")
+
+	// Counterpart: a person's message in the card's own chat carries the exact
+	// note once, so the no-turn check above is about the cancel alone.
+	sendCardNoteMessage(t, f, f.root, "omnipus", rec.Owner, "after the cancel")
+	calls := f.provider.calls(f.root)
+	require.Len(t, calls, 1, "the person's message starts one turn")
+	got := cardNoteRequestText(calls[0])
+	require.Equal(t, 1, strings.Count(got, cardNoteCancelled(j1CardSite)),
+		"the next message carries the cancelled-card note exactly once; notes: %q", cardNoteLines(got))
 }
 
 // After a gateway restart an ending not yet told is still told; an ending
@@ -398,6 +421,15 @@ func TestSecretCardNote_OtherChatAgentAndAccountGetNothing(t *testing.T) {
 		require.NotContains(t, got, cardNotePrefix, "%s gets no card note; notes: %q", name, cardNoteLines(got))
 		require.NotContains(t, got, cardNoteCancelled(j1CardSite), "%s gets no cancelled-card note", name)
 	}
+
+	// The card's own chat still gets the note exactly once after the three
+	// messages above, so the other chats did not use it up.
+	sendCardNoteMessage(t, f, f.root, "omnipus", rec.Owner, "writing in the card's own chat")
+	ownCalls := f.provider.calls(f.root)
+	require.Len(t, ownCalls, 1, "a message in the card's own chat reaches the model")
+	ownGot := cardNoteRequestText(ownCalls[0])
+	require.Equal(t, 1, strings.Count(ownGot, cardNoteCancelled(j1CardSite)),
+		"the card's own chat carries the cancelled-card note exactly once; notes: %q", cardNoteLines(ownGot))
 }
 
 // Two cards at once, one cancelled and one open: the request carries both
@@ -433,6 +465,8 @@ func TestSecretCardNote_NoteCarriesNoPurposeOrCardText(t *testing.T) {
 	require.Len(t, calls, 1)
 	got := cardNoteRequestText(calls[0])
 	expected := cardNoteCancelled(j1CardSite)
+	require.Equal(t, 1, strings.Count(got, expected),
+		"the request carries the cancelled-card note exactly once; notes: %q", cardNoteLines(got))
 	for _, line := range strings.Split(got, "\n") {
 		if !strings.Contains(line, "Note from Omnipus") {
 			continue
