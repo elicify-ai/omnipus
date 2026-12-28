@@ -191,6 +191,15 @@
       "expiryCheckpoint": "C5"
     },
     {
+      "fingerprint": "cbf795cf58bf6f133b746ebd438afbffc22b5f75913d7a22c338c1d752a6221c",
+      "ruleId": "controls/shadcn-low-level-import",
+      "path": "src/components/settings/ImageModelCard.tsx",
+      "syntax": "import { ModelSelector } from \"src/components/ui/model-selector\"",
+      "owner": "C5 Lane 6: Settings, providers, connectors and policy controls",
+      "replacement": "Relocate `import { ModelSelector } from \"src/components/ui/model-selector\"`: import the public primitive/composite from the library entry instead of the low-level shadcn/ui internal; if the required public part does not exist yet, propose it through the lead.",
+      "expiryCheckpoint": "C5"
+    },
+    {
       "fingerprint": "22d3775bbe539d7ca26cefcf0f76b689d345c84d0418bb724b715a6620772cc7",
       "ruleId": "controls/shadcn-low-level-import",
       "path": "src/components/settings/RemoveProviderDialog.tsx",

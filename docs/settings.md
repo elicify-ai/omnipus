@@ -78,6 +78,29 @@ See [tool permissions](tools.md) for what agents may do and [security](security.
 
 API keys are stored encrypted on this server, never in the main configuration file. See [security](security.md) for how the encrypted store works.
 
+## How to choose the image model
+
+The **Image model** card is right below **Default model** in **Settings → Providers**. It holds one image model for all agents. As long as none is chosen, the card says "Not chosen. Agents can't make pictures yet."
+
+1. Click **Choose**, or **Change** if a model is already chosen. The list shows only connected providers and only models that make pictures. **ChatGPT (subscription)** has one entry, **ChatGPT images**.
+2. Pick a model. If OpenRouter's list can't be loaded, the card says so and shows a **Model id** field for OpenRouter: type the id and click **Use this model**. The other providers can still be picked.
+3. Click **Save changes**. The new model is used from the next picture on. To go back to no image model, click **Remove**, then **Save changes**.
+
+Under the model, the card shows what is known about it:
+
+| The card says | What it means |
+|---|---|
+| Can create and change pictures | The model makes new pictures and changes existing ones |
+| Can create pictures | The model makes new pictures. Whether it can change one is not known, or it can't |
+| Not checked | The provider's list could not be loaded, so the model was not compared with it. It may still work |
+| Not in *provider*'s list. It may not work. | The list was loaded and doesn't hold this model |
+| *provider* is signed out. Sign in again, or choose another image model. | Pictures can't be made until you sign in or enter the key again |
+| Can't be used any more. Choose another image model. | The provider was removed, can't make pictures, or now uses its own address instead of the original one |
+
+Your descriptions and starting pictures are sent to the provider of the image model. That can be a different provider from the one that answers in the chat.
+
+If you remove the provider of the image model, the confirmation names the image model, and afterwards none is chosen.
+
 ## Web search
 
 Web search moved out of Settings: open **Skills & Tools → Omnipus tools**, find the **Web & Search** group and click its **Settings** button. Searching Settings for "web search" says it moved, with a link. The panel says: "Your agents search with the default service. If it fails, the fallback takes over." When the search roles are available, two cards appear:
@@ -166,7 +189,7 @@ Each section and neighbor screen has one job.
 | Settings, Data & retention | How long chat history and memory are kept, storage numbers, Backup and restore (self-hosted edition), clearing all chat history |
 | Settings, About | Version and build information, including the **Build commit**, or a line saying it is still loading or could not be read. **Copy** puts the system information on the clipboard, with the build commit when it has loaded |
 | Profile | Your name, timezone, font size, password, workspace context, Chat display (Verbose chat), and Notifications |
-| Usage | Token totals by period for agent, model and provider; up to 50 sessions by recorded total tokens, independent of the period; cache-hit percentage by agent and provider |
+| Usage | Token totals by period for agent, model and provider; the number of pictures by agent and model; up to 50 sessions by recorded total tokens, independent of the period; cache-hit percentage by agent and provider |
 
 Old links keep working. An old `?tab=` name opens the section that holds those settings now:
 
@@ -202,9 +225,9 @@ The three result caps count Unicode characters, not bytes or tokens. They are up
 
 For scripts, the same setting is `context.tool_result_share_fraction` in configuration and `tool_result_share_fraction` on `GET` / `PUT /api/v1/settings/context`. Send the fraction, not the percentage: `0.125` means 12.5%. An omitted field in a partial update keeps the saved value; it does not reset to 50%. Null, text, booleans, zero and values outside the interval are rejected. A successful update takes effect on the next turn without a restart.
 
-The existing Usage screen counts recorded agent-turn-loop tokens, not money. Auxiliary provider calls such as automatic recaps, fallback goal compilation and audio-model transcription are outside that per-call accounting path; see [observability](operations/observability.md#model-call-cache-accounting) for the coverage limits. Choose a period for **By agent**, **By model** and **By provider**. **By session** is different: it lists up to 50 sessions, sorted by their recorded total tokens, and is not filtered by the selected period; a note above the list says **Each total covers the whole life of the session, not only the selected period.** Do not read those session totals as usage for the chosen day, week or month. **Active agents** counts the same agents the **By agent** tab lists: agents with recorded token use in sessions active during the selected period. An agent whose chat was active in the period but used no tokens is not counted. **Cached** is cache reads plus cache writes, already included in the total; **Uncached** is the rest. **Cache reads and writes** splits that cached amount in words, for example **1.4M read, 0 written**: read is what the provider served from its cache, written is what it stored in its cache. **By agent** and **By provider** also show **Cache hit**, the share of all input tokens read from the provider's cache. For example, a ratio of `0.8` appears as **80%**. A row with no input tokens shows no percentage, not **0%**. These numbers are on Usage, not a separate caching page. A ChatGPT sign-in call still counts tokens but is not given a dollar cost. See the provider's invoice for costs.
+The existing Usage screen counts recorded agent-turn-loop tokens, not money. Auxiliary provider calls such as automatic recaps, fallback goal compilation and audio-model transcription are outside that per-call accounting path; see [observability](operations/observability.md#model-call-cache-accounting) for the coverage limits. Choose a period for **By agent**, **By model** and **By provider**. **By session** is different: it lists up to 50 sessions, sorted by their recorded total tokens, and is not filtered by the selected period; a note above the list says **Each total covers the whole life of the session, not only the selected period.** Do not read those session totals as usage for the chosen day, week or month. **Active agents** counts the same agents the **By agent** tab lists: agents with recorded token use or pictures in sessions active during the selected period. An agent whose chat was active in the period but used no tokens and made no pictures is not counted. **Cached** is cache reads plus cache writes, already included in the total; **Uncached** is the rest. **Cache reads and writes** splits that cached amount in words, for example **1.4M read, 0 written**: read is what the provider served from its cache, written is what it stored in its cache. **By agent** and **By provider** also show **Cache hit**, the share of all input tokens read from the provider's cache. For example, a ratio of `0.8` appears as **80%**. A row with no input tokens shows no percentage, not **0%**. These numbers are on Usage, not a separate caching page. A ChatGPT sign-in call still counts tokens but is not given a dollar cost. See the provider's invoice for costs.
 
-**Pictures in Usage.** Under **By model**, the row of an image model also shows how many pictures were created or changed with it, for example **3 pictures**, added up over all agents. Tokens are shown only if the provider reported them. If it didn't, the row says **tokens not reported**, not 0. A picture that the provider delivered counts even if it could not be saved, because it may be charged.
+**Pictures in Usage.** **By agent** and **By model** also show how many pictures were made, for example **3 pictures**; **By model** adds them up over all agents. A changed picture counts as one more. A picture that the provider delivered counts even if it could not be saved, because it may be charged. Tokens appear only if the image provider reports them; if it doesn't, the row says **tokens not reported**, not 0. If no tokens at all were reported in the period, **Total tokens**, **Cached** and **Uncached** show a dash instead of 0. No price is shown.
 
 For **ChatGPT (subscription)**, Omnipus uses the same conversation identifier on successive calls to help the provider reuse cached input. This routing identifier is not built from credentials or message text. Reuse is not guaranteed: **Cache hit** measures the share of input tokens actually read from cache, not the percentage of calls with any cache reuse.
 

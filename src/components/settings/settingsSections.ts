@@ -180,6 +180,7 @@ const S = (section: SettingsSectionId, label: string, description = '', row = se
 export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchEntry[] = [
   ...SETTINGS_SECTIONS.map((s): SettingsSearchEntry => ({ section: s.id, label: s.label, description: s.description })),
   S('providers', 'Default model', 'Used by every agent that has no model of its own.'),
+  S('providers', 'Image model', 'The model all agents use to make and change pictures.'),
   S('providers', 'Model providers', 'Connect a provider, API keys, sign-in.'),
   S('providers', 'Active transcriber', 'Voice input: turns your voice messages into text.'),
   S('providers', 'Voice input', 'Voice services and their keys.'),
