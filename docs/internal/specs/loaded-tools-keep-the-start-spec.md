@@ -102,6 +102,8 @@ Expected values come from the provider documentation quoted above and this spec.
 | same file | `TestOrdinaryToolCallDoesNotChangeBytesBeforeConversation` | Control: an ordinary tool call changes nothing before the conversation. Green before and after | |
 | `pkg/agent/prompt_cache_slash_skill_test.go` | `TestSlashSkillStaysAfterInitiatingMessageWithoutChangingPrefix` (native Claude, three turns) | R11 and R1 for `/name`: tool list and instructions identical on all three turns; the skill text exactly once, with "active for this request", after the person's message and before the reply; unmoved on the following turn; the chat shows the three messages of the person unchanged and no skill text | ChatGPT; the refused permission check; R12; R14 |
 
+The shared helper `decodeTurnPrefix` of these tests changes when `chatgpt-thinking-within-a-turn-spec.md` (R14, R15) is built: for ChatGPT it then compares the field `instructions` and the first developer message separately; the rule is in that spec's table of changed tests.
+
 **Existing tests that get a new expectation** (same text, new place):
 
 | Test | Expects today | Expects after |
