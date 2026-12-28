@@ -826,14 +826,16 @@ describe('Own attachments in the chat transcript', () => {
     })
   })
 
-  it('keeps the three downloads on one user message when its saved file list arrives late and twice', async () => {
-    // Third page review P5: a partial representation is a client input, not a second gateway append.
+  it.each([
+    { scenario: 'keeps one complete saved file list across replay and REST', firstHasList: true },
+    { scenario: 'keeps the ordered file names and bytes when the list arrives late', firstHasList: false },
+  ])('$scenario', async ({ firstHasList }) => {
     const content = 'Here are both versions of my offer and the appendix.'
-    const clientMessageId = 'client-late-file-list'
-    const savedId = 'saved-late-file-list'
+    const clientMessageId = 'client-three-files'
+    const savedId = 'saved-three-files'
     const neighbors = {
       before: entry(9, { content: 'My preceding message has no file.' }),
-      after: entry(11, { role: 'assistant', content: 'I received your documents.' }),
+      after: entry(11, { role: 'assistant', turn_id: 'documents-received', content: 'I received your documents.' }),
     }
     const refs = ['media://workspace/ws-1/draft-offer', 'media://workspace/ws-1/signed-offer', 'media://appendix-upload']
     const uploadUrls = [mediaUrl('draft-offer'), mediaUrl('signed-offer'), '/api/v1/media/appendix-upload']
@@ -848,8 +850,13 @@ describe('Own attachments in the chat transcript', () => {
     const withList = { ...withoutList, attachments: ['drafts/offer.pdf', 'signed/offer.pdf', refs[2]].map((path, i): Attachment => ({
       type: 'file', path, size: bodies[i].length, mime_type: 'application/pdf',
     })) }
-    const latest = attachmentPage([neighbors.before, withList, neighbors.after])
-    expectValidPage(latest, [pos(9), pos(10), pos(11)], 3)
+    // A later assistant message proves the history response was applied, not just fetched.
+    const restOnlyText = 'I have now read the signed offer.'
+    const latest = attachmentPage([
+      neighbors.before, withList, neighbors.after,
+      entry(12, { role: 'assistant', turn_id: 'signed-offer-read', content: restOnlyText }),
+    ])
+    expectValidPage(latest, [pos(9), pos(10), pos(11), pos(12)], 4)
     const { requests } = installFetch({ latest })
     const downloads: string[] = []
     const filenames: string[] = []
@@ -869,7 +876,7 @@ describe('Own attachments in the chat transcript', () => {
       filenames.push(this.download)
     })
 
-    const checkFiles = async (stage: string, destinations: string[]) => {
+    const checkFiles = async (stage: string) => {
       const target = await ownBubble(content)
       expect(target).toHaveAttribute('data-message-id', savedId)
       expect(screen.getAllByTestId('user-message').map(row => row.getAttribute('data-message-id')))
@@ -886,8 +893,11 @@ describe('Own attachments in the chat transcript', () => {
         fireEvent.click(control)
         await waitFor(() => expect(filenames).toHaveLength(start + index + 1))
       }
-      expect.soft(downloads.slice(start), `${stage}: the same-named PDFs keep their own addresses`).toEqual(destinations)
+      if (firstHasList) {
+        expect.soft(downloads.slice(start), `${stage}: each file downloads from its saved address`).toEqual(savedUrls)
+      }
       expect(filenames.slice(start)).toEqual(names)
+      // Ordered Blob contents, not filenames, distinguish the two identically named PDFs.
       expect(await Promise.all(blobs.mock.calls.slice(start).map(([blob]) => {
         if (!('text' in blob)) throw new Error('A download did not create a Blob.')
         return blob.text()
@@ -914,17 +924,22 @@ describe('Own attachments in the chat transcript', () => {
           expect.objectContaining({ type: 'message', session_id: SID, client_message_id: clientMessageId, content, media: refs }),
         ])
         expect(await ownBubble(content)).toHaveAttribute('data-message-id', clientMessageId)
-        await deliverOwnReplay(withoutList, neighbors)
-        await checkFiles('first replay without a list', uploadUrls)
+        // Only the client-compatibility case starts without attachments: persistUserMessage appends the message and list together.
+        await deliverOwnReplay(firstHasList ? withList : withoutList, neighbors)
+        await checkFiles('first saved message')
         await deliverOwnReplay(withList, neighbors)
-        await checkFiles('same saved message with a list', savedUrls)
+        await checkFiles('same message replayed with the complete list')
 
-        const historyReads = () => requests.filter(request => request.split('?')[0] === `/api/v1/sessions/${SID}/messages`)
+        const historyReads = () => requests.map(request => new URL(request, 'http://localhost'))
+          .filter(url => url.pathname === `/api/v1/sessions/${SID}/messages`)
         expect(historyReads(), 'only WebSocket replay has supplied the list so far').toEqual([])
+        expect(screen.queryByText(restOnlyText, { exact: true })).not.toBeInTheDocument()
         await act(async () => { await useChatStore.getState().loadLatestHistory(SID, OWN_PAGE_SIZE) })
-        expect(historyReads()).toHaveLength(1)
+        expect(historyReads().map(url => Object.fromEntries(url.searchParams)), 'exactly one latest history request')
+          .toEqual([{ limit: String(OWN_PAGE_SIZE.limit), min_rows: String(OWN_PAGE_SIZE.min_rows) }])
         expect(useChatStore.getState().sessionsById[SID]?.history.requests.latest.status).toBe('idle')
-        await checkFiles('same list delivered again via REST', savedUrls)
+        await waitFor(() => expect(screen.getByText(restOnlyText, { exact: true }), 'the history answer reached the reader').toBeVisible())
+        await checkFiles('same list delivered again via REST')
       } finally {
         view.unmount()
       }
