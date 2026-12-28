@@ -102,6 +102,79 @@ export function scheduleLibraryChangedInvalidate(workspaceId: string): void {
   libraryChangedInvalidateTimer = setTimeout(flushLibraryChangedInvalidation, LIBRARY_CHANGED_INVALIDATE_DEBOUNCE_MS)
 }
 
+// Chat events that change the session list (a turn ends, a helper changes
+// state, an approval opens or closes) come in bursts, and one reload of the
+// list reads every page of it. The first event reloads the list at once;
+// everything that follows within a second shares one more reload. An approval
+// that opens or closes does not wait for that shared reload: the sidebar's
+// attention mark comes from this list and belongs to the card on the screen.
+//
+// A reload that is still running is never cancelled: with an event every
+// second a long one would restart forever and never finish. It is not enough
+// either, because it may have read the list before the event, and it clears
+// the stale mark when it ends. So the list is loaded once more after it.
+const SESSION_LIST_KEY = ['sessions']
+const SESSION_LIST_REFRESH_WINDOW_MS = 1000
+
+/** From the first event of a burst until a second after the last reload brought no other. */
+let sessionListBurstRunning = false
+/** An event came after the last reload started, so that reload may have missed it. */
+let sessionListChanged = false
+let sessionListWindowTimer: ReturnType<typeof setTimeout> | undefined
+/** One more reload is due as soon as the running one ends. */
+let sessionListReloadIsWaiting = false
+
+function markSessionListStale(): void {
+  void queryClient.invalidateQueries({ queryKey: SESSION_LIST_KEY, refetchType: 'none' })
+}
+
+function sessionListIsLoading(): boolean {
+  return queryClient.isFetching({ queryKey: SESSION_LIST_KEY }) > 0
+}
+
+function reloadSessionList(): void {
+  sessionListChanged = false
+  void queryClient.invalidateQueries({ queryKey: SESSION_LIST_KEY }, { cancelRefetch: false })
+  clearTimeout(sessionListWindowTimer)
+  sessionListWindowTimer = setTimeout(() => {
+    if (sessionListChanged) reloadSessionListWhenIdle()
+    else sessionListBurstRunning = false
+  }, SESSION_LIST_REFRESH_WINDOW_MS)
+}
+
+function reloadSessionListWhenIdle(): void {
+  if (!sessionListIsLoading()) {
+    reloadSessionList()
+    return
+  }
+  if (sessionListReloadIsWaiting) return
+  sessionListReloadIsWaiting = true
+  const stopWaiting = queryClient.getQueryCache().subscribe(() => {
+    if (sessionListIsLoading()) return
+    stopWaiting()
+    // After the query has finished settling, not from inside its own update.
+    queueMicrotask(() => {
+      sessionListReloadIsWaiting = false
+      if (sessionListChanged) reloadSessionListWhenIdle()
+    })
+  })
+}
+
+/** `atOnce`: do not wait for the rest of the second, only for a reload that is still running. */
+export function scheduleSessionListRefresh({ atOnce = false } = {}): void {
+  if ((atOnce || !sessionListBurstRunning) && !sessionListIsLoading()) {
+    sessionListBurstRunning = true
+    reloadSessionList()
+    return
+  }
+  // A screen that opens before the shared reload reads fresh data.
+  markSessionListStale()
+  sessionListChanged = true
+  if (sessionListBurstRunning && !atOnce) return
+  sessionListBurstRunning = true
+  reloadSessionListWhenIdle()
+}
+
 // ADR-082 review S2: turn ids whose OWN (non-replay-terminator) `done` has
 // already been processed, keyed by session id. A `session_state.active_turn`
 // announcement racing a reconnect can name a turn that this client already

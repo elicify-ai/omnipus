@@ -50,7 +50,7 @@ import { noteServerAttentionFrame } from '@/store/session/foregroundAck'
 import { mergeRecordedSessionTokens } from '../session-usage'
 import { buildBrowserHandoverInsertion, buildGoalAckInsertion, evictGoalPillsOverCap, mergeGoalPillFrame } from '../goals'
 import { MAX_MESSAGES_PER_SESSION, busyFlagIsUnbacked, evictMessageFromBucket, findAssistantMessageIdByTurnId, findLastAssistantMessageId, findOpenAssistantMessageId, getMessages } from '../messages'
-import { schedulePlanStatusInvalidate } from '../routing'
+import { schedulePlanStatusInvalidate, scheduleSessionListRefresh } from '../routing'
 import { applyAnnouncedTurn } from './turn-started-frames'
 import { sawReplayMessageThisTurn } from '../runtime-state'
 import { applyMessageArray, bakeToolCallsByOwner, stampToolCallOffset } from '../session'
@@ -1449,7 +1449,7 @@ export function handleReplayAndStatusFrame({ frame, targetSid, get, withBucket, 
           // so the frame itself must never be matched against mains. The
           // roster refetch is what lets a main's needs_attention refresh
           // from server truth.
-          void queryClient.invalidateQueries({ queryKey: ['sessions'] })
+          scheduleSessionListRefresh({ atOnce: true })
           break
 
         case 'tool_approval_resolved':
@@ -1459,7 +1459,7 @@ export function handleReplayAndStatusFrame({ frame, targetSid, get, withBucket, 
           // U11 N2, same reasoning as tool_approval_required above: any
           // approval frame refreshes the roster; the frame's helper session
           // id is never matched against mains.
-          void queryClient.invalidateQueries({ queryKey: ['sessions'] })
+          scheduleSessionListRefresh({ atOnce: true })
           break
 
         case 'session_state': {

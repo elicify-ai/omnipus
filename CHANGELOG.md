@@ -13,6 +13,7 @@ Pre-1.0 versions are tracked by the active release branch rather than by tagged 
 ### Changed
 
 - **After this update every browser has to sign in once more.** Signing in with a local account (username and password on this server) also removes the app tokens that earlier versions made for that account at sign-in, and makes no new one. Check scripts that use such a token before you sign in. The token shown when you first set up Omnipus and the command-line token keep working.
+- **Moving around in Omnipus loads less.** Changing screens no longer asks the server each time whether you are signed in, the chat list loads once or twice instead of once per event, and returning to the tab refreshes agents and teams once. If a sign-in ends on the server without the browser being told, an open tab can show the empty frame of another page for up to 30 seconds before the sign-in screen appears.
 - **The warning when you attach a large folder is clearer.**
 - **Scripts can no longer remove a tool server by leaving it out of `PUT /api/v1/config`.** Omnipus refuses such a save with HTTP 400, names the missing server and saves nothing. Use `DELETE /api/v1/mcp-servers/{id}` or **Remove** in the web app, which also clears the assignments and permissions. A save without the `tools.mcp` section works as before.
 - **A changed defense level counts at once.** After **Save changes** in Settings → Protection, the new level is used for the next tool result, also in chats that are running. No restart is needed. Text that is already hidden stays hidden.

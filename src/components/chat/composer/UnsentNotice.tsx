@@ -19,7 +19,8 @@ import { Button } from '@/components/ui/button'
 import { CopyButton } from '@/components/ui/copy-button'
 import { DisclosureRow } from '@/components/ui/disclosure-row'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
-import { fetchAgents, fetchSessions, fetchWorkspaces, type Session } from '@/lib/api'
+import { fetchAgents, fetchWorkspaces, type Session } from '@/lib/api'
+import { sessionsQueryOptions } from '@/lib/sessionQueries'
 import { sessionDisplayTitle } from '@/lib/nav/sessionDisplayTitle'
 import { SEND_TEXT, currentSendCapability } from '@/lib/bound-send'
 import { subscribeConnectionEvents } from '@/lib/ws'
@@ -91,7 +92,7 @@ function preview(text: string): string {
 function useNames() {
   const { data: agents = [] } = useQuery({ queryKey: ['agents'], queryFn: fetchAgents, staleTime: 30_000 })
   const { data: workspaces = [] } = useQuery({ queryKey: ['workspaces'], queryFn: () => fetchWorkspaces(), staleTime: 30_000 })
-  const { data: sessions = [] } = useQuery({ queryKey: ['sessions'], queryFn: () => fetchSessions(), staleTime: 15_000 })
+  const { data: sessions = [] } = useQuery(sessionsQueryOptions)
   return {
     agent: (id: string | null) => agents.find((a) => a.id === id)?.name ?? id ?? 'the agent',
     workspace: (id: string | null) => workspaces.find((w) => w.id === id)?.name ?? id ?? 'this workspace',

@@ -20,7 +20,7 @@ import {
   sanitizeLegacyErrorMessage,
 } from '@/lib/llm-error'
 import { advanceEventTime, busyFlagIsUnbacked, clampToolResult, endTurnState, evictMessageFromBucket, findLastAssistantMessageId, findOpenAssistantMessageId, getMessages } from '../messages'
-import { markTurnFinished, scheduleLibraryChangedInvalidate } from '../routing'
+import { markTurnFinished, scheduleLibraryChangedInvalidate, scheduleSessionListRefresh } from '../routing'
 import { mergeRecordedSessionTokens } from '../session-usage'
 import { CANCEL_ACK_FRAME_TYPES, EMPTY_BUCKET, GAP_REATTACH_BASE_DELAY_MS, GAP_REATTACH_MAX_DELAY_MS, GAP_REATTACH_TOAST_THRESHOLD, REPLAY_ERROR_BASE_DELAY_MS, REPLAY_ERROR_MAX_DELAY_MS, SESSION_SCOPED_FRAME_TYPES, UNKNOWN_FRAME_TOAST_THRESHOLD, gapReattachRetryAttempts, gapReattachRetryTimers, inFlightReattachSids, pendingCancelAckSids, pendingRedirectSids, replayErrorRetryAttempts, replayErrorRetryTimers, replayingClearTimers, replayingStartedAt, sawReplayMessageThisTurn } from '../runtime-state'
 import { flushHeldClearProjection, forgetClearRefreshForSend, settleClearRefetchAfterTurn } from '../clear-refetch'
@@ -69,7 +69,7 @@ const REPLAY_DEFERRED_REFRESH_FRAMES = new Set(['subagent_start', 'subagent_stat
 function refreshSessionListForFrame(frameType: string, bucketReplaying: boolean): void {
   if (!SESSION_LIST_REFRESH_FRAMES.has(frameType)) return
   if (bucketReplaying && REPLAY_DEFERRED_REFRESH_FRAMES.has(frameType)) return
-  void queryClient.invalidateQueries({ queryKey: ['sessions'] })
+  scheduleSessionListRefresh()
 }
 
 type FrameSlice = Pick<ChatStore, 'handleFrame'>
