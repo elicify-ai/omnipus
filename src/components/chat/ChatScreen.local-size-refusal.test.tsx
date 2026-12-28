@@ -2,6 +2,7 @@ import { afterEach, expect, it } from 'vitest'
 import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ErrorFrame, ReplayErrorFrame } from '@/lib/api/generated/asyncapi-types'
+import { llmErrorUserMessages } from '@/lib/api/generated/llm-error-messages'
 import { getMessages, useChatStore } from '@/store/chat'
 import { useConnectionStore } from '@/store/connection'
 import { MAIN_ID } from '../../../tests/l1-room-ui/harness'
@@ -9,9 +10,9 @@ import { entry, page, pos, replay, snapshot, STAMP } from '../../../tests/chat-h
 import { openHistory, sendFrames, sentMessages, stopHistory } from '../../../tests/chat-history-paging/application'
 
 const input = 'Keep this message when the local provider cannot answer.'
-const general = 'This turn didn’t finish, and we can’t tell why. Retry — if it keeps happening, open Verbose chat for details, or try a different model.'
-const unreachable = 'We couldn’t reach the model provider. Check your internet connection and retry.'
-const contextLength = 'This endpoint did not report a context length for this model. Set it under Settings → Limits → Model overrides → Context length.'
+const general = llmErrorUserMessages.provider_error
+const unreachable = llmErrorUserMessages.network
+const contextLength = llmErrorUserMessages.context_window_unknown
 let app: Awaited<ReturnType<typeof openHistory>> | undefined
 
 afterEach(async () => { await stopHistory(app); app = undefined })

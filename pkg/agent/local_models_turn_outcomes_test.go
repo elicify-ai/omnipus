@@ -29,9 +29,9 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/steer"
 )
 
-const (
-	localConnectionCopy = "We couldn’t reach the model provider. Check your internet connection and retry."
-	localGeneralCopy    = "This turn didn’t finish, and we can’t tell why. Retry — if it keeps happening, open Verbose chat for details, or try a different model."
+var (
+	localConnectionCopy = UserMessageForCode(CodeNetwork)
+	localGeneralCopy    = UserMessageForCode(CodeUnknown)
 )
 
 type localSizeTransportFunc func(*http.Request) (*http.Response, error)

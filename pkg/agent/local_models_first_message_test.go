@@ -28,13 +28,12 @@ import (
 )
 
 const (
-	firstModel       = "cold-local-model"
-	firstOtherModel  = "another-local-model"
-	firstCustom      = "cold-window-fixture"
-	firstWindow      = 96 * 1024       // Leaves room for the real tool surface; deliberately smaller than row 13's seeded history.
-	firstGuard       = 5 * time.Second // Fixture failure bound, shorter than the lookup's 10 s network deadline.
-	firstObserve     = time.Second     // Observe any premature terminal result while the peer is still parked.
-	firstUnknownCopy = "This endpoint did not report a context length for this model. Set it under Settings → Limits → Model overrides → Context length."
+	firstModel      = "cold-local-model"
+	firstOtherModel = "another-local-model"
+	firstCustom     = "cold-window-fixture"
+	firstWindow     = 96 * 1024       // Leaves room for the real tool surface; deliberately smaller than row 13's seeded history.
+	firstGuard      = 5 * time.Second // Fixture failure bound, shorter than the lookup's 10 s network deadline.
+	firstObserve    = time.Second     // Observe any premature terminal result while the peer is still parked.
 )
 
 type firstCompletion struct {
@@ -465,7 +464,7 @@ func firstCheckRefused(t *testing.T, f *choiceExtFixture, msg bus.InboundMessage
 	assert.ErrorIs(t, r.err, ErrContextWindowUnknown, "refusal is about missing size, not the pick")
 	assert.Empty(t, r.answer, "there was no answer")
 	assert.Len(t, r.errors, 1, "one live refusal")
-	assert.Equal(t, []string{firstUnknownCopy}, localChatLiveCopy(r.errors, "context_window_unknown"))
+	assert.Equal(t, []string{UserMessageForCode(CodeContextWindowUnknown)}, localChatLiveCopy(r.errors, "context_window_unknown"))
 	entries, err := f.store.ReadTranscript(msg.SessionID)
 	require.NoError(t, err)
 	var users, refusals []string
