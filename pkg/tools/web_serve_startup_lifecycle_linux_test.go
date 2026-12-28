@@ -190,6 +190,10 @@ func TestPreviewStartup_ReportsOnlyTailFromCurrentStart(t *testing.T) {
 		tail := strings.Repeat("x", 1997) + "雪"
 		assertPreviewCurrentLog(t, work, agentHome, "third-start", "discard-this-current-prefix"+tail, tail)
 	})
+	t.Run("three_output_lines_stay_separate", func(t *testing.T) {
+		const output = "starting server\nmissing configuration\nstart aborted"
+		assertPreviewCurrentLog(t, work, agentHome, "multiline-start", output, output)
+	})
 }
 
 func assertPreviewCurrentLog(t *testing.T, work, agentHome, dir, output, wantTail string) {
@@ -206,5 +210,5 @@ func assertPreviewCurrentLog(t *testing.T, work, agentHome, dir, output, wantTai
 }
 
 func previewEarlyExitMessage(port int32, output string) string {
-	return fmt.Sprintf("web_serve: the dev server command ended before port %d answered (exit code 3). Its last output: %s Correct what the output names, then start the dev server again.", port, output)
+	return fmt.Sprintf("web_serve: the dev server command ended before port %d answered (exit code 3). Its last output:\n%s\nCorrect what the output names, then start the dev server again.", port, output)
 }

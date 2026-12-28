@@ -35,7 +35,7 @@ func TestPreviewStartup_TimeoutReportsOutputAndStopsWaitingGroup(t *testing.T) {
 	require.True(t, result.IsError, "a program that never binds must time out")
 	assert.GreaterOrEqual(t, p.elapsed, wait, "must wait for the startup deadline, not fail early")
 	assert.Less(t, p.elapsed, 3*time.Second, "after the shortened deadline a cooperative group must stop without a fixed 3 s startup wait")
-	assert.Equal(t, fmt.Sprintf("web_serve: the dev server was still running, but port %d did not answer within 60 s, so it was stopped. Its last output: %s Check that the command listens on the PORT and HOST it is given, then start the dev server again.", p.port, output), result.ForLLM)
+	assert.Equal(t, fmt.Sprintf("web_serve: the dev server was still running, but port %d did not answer within 60 s, so it was stopped. Its last output:\n%s\nCheck that the command listens on the PORT and HOST it is given, then start the dev server again.", p.port, output), result.ForLLM)
 	assert.True(t, parent.Exited(), "leader must be gone when timeout is reported")
 	assert.True(t, child.Exited(), "descendant must be gone when timeout is reported")
 	assert.NoError(t, previewprocess.BindError(p.port), "the timed-out preview's port must be bindable")
