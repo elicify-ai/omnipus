@@ -66,7 +66,9 @@ const REPLAY_DEFERRED_REFRESH_FRAMES = new Set(['subagent_start', 'subagent_stat
 // replaying, only the terminators (done / error / catch_up_complete) refresh —
 // once per batch. Live frames still refresh. Kept at module scope so it adds
 // nothing to handleFrame's grandfathered function budget.
-function refreshSessionListForFrame(frameType: string, bucketReplaying: boolean): void {
+function refreshListsForFrame(frameType: string, bucketReplaying: boolean): void {
+  // A task or scheduler run opened or closed: the activity list shows open runs.
+  if (frameType === 'task_run_status') void queryClient.invalidateQueries({ queryKey: ['agent-activity-runs'] })
   if (!SESSION_LIST_REFRESH_FRAMES.has(frameType)) return
   if (bucketReplaying && REPLAY_DEFERRED_REFRESH_FRAMES.has(frameType)) return
   scheduleSessionListRefresh()
@@ -1148,7 +1150,7 @@ export function createFrameSlice({ set, get, getActiveSid, bucketToForeground, w
         return
       }
 
-      refreshSessionListForFrame(frame.type, get().sessionsById[targetSid ?? '']?.isReplaying === true)
+      refreshListsForFrame(frame.type, get().sessionsById[targetSid ?? '']?.isReplaying === true)
       if (handleJudgeConclusionErrorFrame(frame, withBucket)) {
         syncForeground()
         return
