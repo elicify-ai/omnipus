@@ -228,23 +228,23 @@ func TestLaneC2310Gap28ProviderEchoCannotPutDescriptionInLog(t *testing.T) {
 	}
 }
 
-func TestLaneC2310Gap30CompleteHTTPBodyWithCutJSONIsDropped(t *testing.T) {
-	// T-25 Created picture #7: explicitly complete HTTP framing; only JSON is cut.
-	const cutJSON = `{"data":[{"b64_json":"fixture`
+func TestCompleteImageHTTPBodyWithMalformedJSONIsUnusable(t *testing.T) {
+	// Every byte promised by HTTP arrives, even though the JSON cannot be read.
+	const malformed = `{"data":[{"b64_json":"fixture`
 	var count atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		count.Add(1)
 		laneCDrain(t, r)
-		w.Header().Set("Content-Length", strconv.Itoa(len(cutJSON)))
+		w.Header().Set("Content-Length", strconv.Itoa(len(malformed)))
 		w.WriteHeader(http.StatusOK)
-		laneCWrite(t, w, []byte(cutJSON))
+		laneCWrite(t, w, []byte(malformed))
 	}))
 	t.Cleanup(srv.Close)
 	p := laneCProbes[0]
 	got, err := laneCCaller(t, laneCConnection(p.provider, 1024), srv.URL, laneCGuard).Create(laneCWithGuard(t), laneCRequest(p))
-	e := laneCFailure(t, got, err, CaseDropped, KindConnectionDropped)
+	e := laneCFailure(t, got, err, CaseNoUsablePicture, KindOther)
 	if e.Status != http.StatusOK || count.Load() != 1 {
-		t.Errorf("cut JSON status/call count = %d/%d, want 200/1", e.Status, count.Load())
+		t.Errorf("malformed JSON status/call count = %d/%d, want 200/1", e.Status, count.Load())
 	}
 }
 
