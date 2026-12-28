@@ -81,6 +81,7 @@ type agentLoopRunTurnToolsExecute struct {
 	asyncCallbackGate *asyncToolCallbackGate
 	toolCBSig         string
 	toolResult        *tools.ToolResult
+	pictureKeptInMain bool // set and read within deliverToolOutput (create_image_result.go)
 	toolDuration      time.Duration
 	contentForLLM     string
 	recallDecision    recallInjectionDecision
@@ -1867,6 +1868,7 @@ func (ex *agentLoopRunTurnToolsExecute) deliverToolOutput() {
 				note = base + "\n" + note
 			}
 			ex.toolResult.ForLLM = note
+			ex.pictureKeptInMain = ex.toolResult.CreatedPicture != nil
 			logger.DebugCF("agent", "Main connector turn: media kept in the conversation (not sent)",
 				map[string]any{"tool": ex.toolName, "channel": ts.channel, "session_id": ts.transcriptSessionID})
 		} else if ex.rx.turnChannelManager != nil && ex.rx.rr.rq.ri.rf.rt.ts.channel != "" && !constants.IsInternalChannel(ex.rx.rr.rq.ri.rf.rt.ts.channel) {

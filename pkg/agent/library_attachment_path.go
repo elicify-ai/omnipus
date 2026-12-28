@@ -1,12 +1,14 @@
 package agent
 
 import (
+	"errors"
 	"strings"
 	"unicode"
 
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/library"
 	"github.com/elicify-ai/omnipus/pkg/media"
+	medialibrary "github.com/elicify-ai/omnipus/pkg/media/library"
 	"github.com/elicify-ai/omnipus/pkg/tools"
 )
 
@@ -35,10 +37,7 @@ func announceAttachedFile(
 	if _, recorded := LookupUploadWorkPath(ref); recorded {
 		return buildUploadAnnouncement(ref, meta)
 	}
-	inLibrary := library.ResolveHostPath(library.ResolveScope{
-		Home: config.OmnipusHomeDir(), WorkspaceID: workspaceID, AllWorkspaces: true,
-	}, localPath).InLibrary()
-	if !inLibrary {
+	if !inSomeLibrary(localPath, workspaceID) {
 		return buildUploadAnnouncement(ref, meta)
 	}
 	// The path is not shortened: the agent passes it on as it is. A name with
@@ -46,8 +45,37 @@ func announceAttachedFile(
 	if path, ok := readable(localPath); ok && !strings.ContainsFunc(path, unicode.IsControl) {
 		return "\n\n[user uploaded: " + path + "]"
 	}
-	name := sanitizeInjectedName(fallbackName(meta.Filename, localPath))
-	return "\n\n[attached file can't be used: " + name + ". Ask the user to attach it again.]"
+	return "\n\n" + attachAgainText(sanitizeInjectedName(fallbackName(meta.Filename, localPath)))
+}
+
+// attachAgainText is the sentence for a Library file the agent gets no path
+// for. name is already cleaned.
+func attachAgainText(name string) string {
+	return "[attached file can't be used: " + name + ". Ask the user to attach it again.]"
+}
+
+// inSomeLibrary reports whether hostPath lies in a workspace Library, the
+// turn's own first. A file that is gone counts through its folder.
+func inSomeLibrary(hostPath, workspaceID string) bool {
+	return library.ResolveHostPath(library.ResolveScope{
+		Home: config.OmnipusHomeDir(), WorkspaceID: workspaceID, AllWorkspaces: true,
+	}, hostPath).InLibrary()
+}
+
+// missingAttachedFile is the text for an attached file that is gone (#2310
+// S-12). For a Library file the agent is told to have it attached again; for
+// everything else the earlier text stays. localPath is "" when the reference
+// itself could not be resolved: then only a workspace Library reference whose
+// entry is gone counts, not a refused or broken reference.
+func missingAttachedFile(ref, localPath, workspaceID, name string, cause error) string {
+	gone := localPath != "" && (media.IsWorkspaceRef(ref) || inSomeLibrary(localPath, workspaceID))
+	if localPath == "" && media.IsWorkspaceRef(ref) {
+		gone = errors.Is(cause, medialibrary.ErrNotFound) || errors.Is(cause, medialibrary.ErrEntryStranded)
+	}
+	if gone {
+		return attachAgainText(name)
+	}
+	return "[attachment unavailable: " + name + "]"
 }
 
 // turnAttachedFilePath gives the resolver of attached files the read rules of

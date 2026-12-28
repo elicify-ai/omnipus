@@ -139,7 +139,7 @@ func resolveMediaRefsForTurn(
 					"ref":   ref,
 					"error": err.Error(),
 				})
-				contentInjections = append(contentInjections, "[attachment unavailable: "+name+"]")
+				contentInjections = append(contentInjections, missingAttachedFile(ref, "", callerWorkspace, name, err))
 				continue
 			}
 
@@ -171,7 +171,7 @@ func resolveMediaRefsForTurn(
 					"path":  localPath,
 					"error": err.Error(),
 				})
-				contentInjections = append(contentInjections, "[attachment unavailable: "+name+"]")
+				contentInjections = append(contentInjections, missingAttachedFile(ref, localPath, callerWorkspace, name, err))
 				continue
 			}
 

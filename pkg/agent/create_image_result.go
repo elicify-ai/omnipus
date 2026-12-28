@@ -73,11 +73,12 @@ func (ex *agentLoopRunTurnToolsExecute) mediaPublished(err error) {
 // the user sees the picture. It runs after the handing over, which has set
 // shown. Nothing happens for a result without CreatedPicture.
 func (ex *agentLoopRunTurnToolsExecute) writeCreatedPictureLine() {
+	keptInMain := ex.pictureKeptInMain
+	ex.pictureKeptInMain = false // the mark of one call never reaches the next
 	result := ex.toolResult
 	if result == nil || result.CreatedPicture == nil {
 		return
 	}
-	channel := ex.rx.rr.rq.ri.rf.rt.ts.channel
 
 	closing := pictureNotShownText
 	switch {
@@ -85,11 +86,11 @@ func (ex *agentLoopRunTurnToolsExecute) writeCreatedPictureLine() {
 		closing = pictureShownText
 	case len(result.Media) == 0:
 		// Not registered for the chat, Stop was accepted, or sending failed.
-	case strings.HasSuffix(result.ForLLM, mainConnectorMediaNote(channel)):
-		// The branch for a Main conversation fed by an app has just put its
-		// note at the end of the text; this sentence follows it.
+	case keptInMain:
+		// The branch for a Main conversation fed by an app has put its note
+		// at the end of the text; this sentence follows it.
 		closing = pictureMainText
-	case neverShows(channel):
+	case neverShows(ex.rx.rr.rq.ri.rf.rt.ts.channel):
 		closing = pictureMayNotShowText
 	}
 
