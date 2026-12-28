@@ -1,4 +1,4 @@
-// C1 (CHECK round 4): a row whose measured height EQUALS its estimate at
+// A row whose measured height EQUALS its estimate at
 // measurement time must keep that measured height for as long as the width and
 // the verbose setting stay the same — including when the row has left the
 // drawn range and when the average changes afterwards. The trap is that
