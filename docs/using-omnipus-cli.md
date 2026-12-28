@@ -408,7 +408,7 @@ Most jobs can be done from either place.
 |---|---|---|
 | Start or stop the server | `omnipus start` / `omnipus stop` | — |
 | Run a one-off task | `omnipus <agent> "<prompt>"` | Chat |
-| Pick a model for one run | `--model <slug>` | The model picker in chat |
+| Pick a model | `--model <slug>`, for one run | The model picker in chat, for that chat until you change it |
 | Manage API keys | `omnipus credentials …` | Settings → Providers |
 | Review the audit log | `omnipus audit` | Settings → Protection |
 | Create and edit agents | — | Ask Omnipus (**Add agent** in the sidebar or **Team → Add agent**); edit from the workspace's **Team** |
