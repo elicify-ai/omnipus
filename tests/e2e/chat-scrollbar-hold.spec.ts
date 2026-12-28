@@ -61,17 +61,24 @@ test.afterAll(async () => {
 
 const position = (i: number) => `hp1_${String(i).padStart(42, '0')}A`
 const toolOutput = Array.from({ length: 60 }, (_, i) => `Saved file line ${i + 1}`).join('\n')
+// Enough columns to overflow the chat's 1200 px width without test CSS.
+const tableColumns = Array.from({ length: 40 }, (_, i) => `Saved column ${i + 1}`)
+const wideTable = [tableColumns, tableColumns.map(() => '---'), tableColumns.map(() => 'Value')]
+  .map(cells => `| ${cells.join(' | ')} |`).join('\n')
 
-type PageSlice = { start: number; end: number; total: number; limit: number; minRows: number; older: boolean; withToolOutput: boolean }
+type PageSlice = {
+  start: number; end: number; total: number; limit: number; minRows: number; older: boolean
+  withToolOutput: boolean; withWideTable: boolean
+}
 
-function historyPage({ start, end, total, limit, minRows, older, withToolOutput }: PageSlice): SessionHistoryResponse {
+function historyPage({ start, end, total, limit, minRows, older, withToolOutput, withWideTable }: PageSlice): SessionHistoryResponse {
   const entries = Array.from({ length: end - start }, (_, offset) => {
     const i = start + offset
     return {
       id: `scrollbar-${i}`, history_position: position(i), type: 'message' as const,
       timestamp: new Date(Date.UTC(2026, 9, 21, 10, i)).toISOString(), agent_id: 'mia',
       role: i % 2 ? 'assistant' as const : 'user' as const, turn_id: `scrollbar-turn-${i}`,
-      content: `Saved chat line ${i}.`,
+      content: withWideTable && i === total - 1 ? wideTable : `Saved chat line ${i}.`,
       ...(withToolOutput && i === total - 1 ? { tool_calls: [{
         id: 'scrollbar-saved-output', tool: 'read_file', status: 'success' as const,
         content_state: 'full' as const, parameters: { path: 'example.txt' }, result: { text: toolOutput },
@@ -93,7 +100,7 @@ function historyPage({ start, end, total, limit, minRows, older, withToolOutput 
   }
 }
 
-async function openChat(page: Page, total: number, { holdOlderAnswer = false, realToolOutput = false, shrinkingLayout = false } = {}) {
+async function openChat(page: Page, total: number, { holdOlderAnswer = false, realToolOutput = false, realWideTable = false, shrinkingLayout = false } = {}) {
   let releaseOlder!: () => void
   const pendingOlder = new Promise<void>(done => { releaseOlder = done })
   let releaseFirstPage!: () => void
@@ -119,12 +126,15 @@ async function openChat(page: Page, total: number, { holdOlderAnswer = false, re
     // A saved answer with an attached tool counts as two drawn rows, not two sources.
     const withToolOutput = realToolOutput && end === total
     const sourceLimit = withToolOutput ? Math.max(1, limit - 1) : limit
-    await route.fulfill({ json: historyPage({ start: Math.max(0, end - sourceLimit), end, total, limit, minRows, older: before !== null, withToolOutput }) })
+    await route.fulfill({ json: historyPage({
+      start: Math.max(0, end - sourceLimit), end, total, limit, minRows, older: before !== null, withToolOutput,
+      withWideTable: realWideTable,
+    }) })
   })
   const shape = { rows: ['Sfixture:0:1:0'], h: TRACK_HEIGHT, w: 1200, routeHistory: true }
   try {
     await page.goto(`${origin}/#${encodeURIComponent(JSON.stringify(shape))}`, { waitUntil: 'domcontentloaded' })
-    if (!realToolOutput) {
+    if (!realToolOutput && !realWideTable) {
       await page.addStyleTag({ content: Array.from({ length: total }, (_, i) => {
         const height = shrinkingLayout ? shrinkingRowHeight(i, total) : ROW_HEIGHTS[i % ROW_HEIGHTS.length]
         return `${LIST} [data-index][data-history-position="${position(i)}"]{box-sizing:border-box;height:${height}px;overflow:hidden}`
@@ -361,5 +371,33 @@ test('scrolls tool output without following until the wheel turns over plain cha
   await expect.poll(() => state(page), { message: 'the same downward wheel on the message list resumes following' })
     .toMatchObject({ mode: 'latest', gap: 0, latest: 'idle' })
   expect(fixture.latest().map(request => request.before), 'the plain-text wheel alone starts one latest request').toEqual([null])
+  fixture.check()
+})
+
+test('scrolls a wide table sideways without following at the end of chat', async ({ page }) => {
+  const fixture = await openChat(page, 80, { realWideTable: true })
+  const list = page.locator(LIST)
+  await list.hover()
+  await page.mouse.wheel(0, -160)
+  await expect.poll(() => state(page), { message: 'fixture: the reader scrolled up and paused' }).toMatchObject({ mode: 'historical' })
+  expect((await state(page)).gap, 'fixture: the first wheel turn moved the outer chat').toBeGreaterThan(END_SLACK_PX)
+  // Place the viewport at the end without giving the chat any downward input.
+  await list.evaluate(el => { el.scrollTop = el.scrollHeight })
+  const tableBox = list.locator('div.overflow-x-auto:has(> table)')
+  await tableBox.hover()
+  const paused = await state(page)
+  expect(paused, 'fixture: the table is under the pointer at the paused end').toMatchObject({ gap: 0, mode: 'historical', latest: 'idle' })
+  expect(fixture.latest(), 'fixture: positioning has not started a fresh read').toEqual([])
+  const box = await tableBox.evaluate(el => ({
+    left: el.scrollLeft, room: el.scrollWidth - el.clientWidth - el.scrollLeft,
+    verticalRange: el.scrollHeight - el.clientHeight, overflowX: getComputedStyle(el).overflowX,
+  }))
+  expect(box, 'fixture: the real Markdown table scrolls only sideways').toMatchObject({ verticalRange: 0, overflowX: 'auto' })
+  expect(box.room, 'fixture: the table can consume the horizontal part of the reviewed turn').toBeGreaterThanOrEqual(80)
+  await page.mouse.wheel(80, 81)
+  await expect.poll(() => tableBox.evaluate(el => el.scrollLeft), { message: 'the browser really moved the table sideways' }).toBeGreaterThan(box.left)
+  expect(fixture.latest(), 'a diagonal turn that scrolls the table sideways starts no latest read').toEqual([])
+  expect(await state(page), 'the chat stays paused at the same end position after the diagonal turn')
+    .toMatchObject({ top: paused.top, gap: 0, mode: 'historical', latest: 'idle' })
   fixture.check()
 })

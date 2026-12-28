@@ -69,6 +69,7 @@ function Reader({ range, revision, prefix, scrollbar, controls }: ReaderProps) {
             {/* jsdom does not expose the overflow shorthand through computed overflowX/overflowY. */}
             <pre data-testid="scrolling-code" style={{ overflowX: 'auto', overflowY: 'auto' }}><code>Saved code</code></pre>
             <div data-testid="scrolling-table" style={{ overflowX: 'auto', overflowY: 'auto' }}><table><tbody><tr><td>Saved table</td></tr></tbody></table></div>
+            <div data-testid="sideways-table" style={{ overflowX: 'auto', overflowY: 'hidden' }}><table><tbody><tr><td>Wide saved table</td></tr></tbody></table></div>
           </>}
         </article>)}
     </div>
@@ -154,13 +155,14 @@ export async function startReaderJump({ atEnd = false, following = false, hasOld
   const applyNativeClamp = atEnd || following ? emulateClampedScroll(region) : undefined
   Object.defineProperty(region, 'scrollTo', { value: ({ top }: ScrollToOptions) => { if (top !== undefined) region.scrollTop = top } })
   if (following) {
-    // Model a 16px native gutter on the list's right edge. Inner controls
-    // really receive bubbled events; the two nested scroll surfaces can move.
+    // Model a 16px native gutter on the list's right edge. Bubbled wheel
+    // input reaches the list from nested scrollers with known geometry.
     region.style.overflowY = 'scroll'
     Object.defineProperties(region, { clientWidth: { value: 784 }, offsetWidth: { value: 800 }, offsetHeight: { value: viewHeight }, offsetParent: { value: document.body } })
-    for (const id of ['scrolling-code', 'scrolling-table']) {
+    for (const id of ['scrolling-code', 'scrolling-table', 'sideways-table']) {
       Object.defineProperties(screen.getByTestId(id), {
-        clientWidth: { value: 120 }, scrollWidth: { value: 480 }, clientHeight: { value: 40 }, scrollHeight: { value: 160 },
+        clientWidth: { value: 120 }, scrollWidth: { value: 480 }, clientHeight: { value: 40 },
+        scrollHeight: { value: id === 'sideways-table' ? 40 : 160 },
       })
     }
   }

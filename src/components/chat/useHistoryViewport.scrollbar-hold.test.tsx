@@ -1,6 +1,7 @@
 // #1772: real viewport hook and store. The browser edge moves scrollTop and
 // delivers its notification separately; the HTTP edge records request starts.
 import { act, fireEvent, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it } from 'vitest'
 import { growth, rowHeight, startReaderJump, stopReaderJump } from '../../../tests/chat-history-paging/reader-jump'
 
@@ -11,6 +12,8 @@ const pressY = 180 // Within the fixture's right-hand scrollbar track.
 const wheelNotch = 120 // A downward pixel-mode wheel turn; negative is upward.
 const away = 2 * rowHeight // A real move away, but not near the older-page edge.
 const lowerY = pressY + 32 // A downward release still within the modeled track.
+const nearEndGap = 55 // The review's drag starts 55 px above the bottom.
+const diagonal = { x: 80, y: 81 } // The review's wheel turn, in pixels.
 
 const open = (options?: { controls?: boolean; hasOlder?: boolean }) => startReaderJump({ atEnd: true, following: true, ...options })
 const input = async (send: () => void) => { await act(async () => { send() }) }
@@ -191,6 +194,28 @@ for (const { first, send } of downwardInputs) {
   })
 }
 
+for (const { role, label } of [{ role: 'button', label: 'Read more' }, { role: 'link', label: 'Read details' }]) {
+  it(`keeps reading when Space after Tab on a chat ${role} is followed by a held drag to the end`, async () => {
+    const user = userEvent.setup()
+    const reader = await open()
+    const start = reader.end - nearEndGap
+    await move(reader, start)
+    stillReading(reader, 'fixture: the reader is paused a little above the end')
+    const tabFrom = role === 'button' ? reader.region : screen.getByRole('button', { name: 'Read more' })
+    tabFrom.focus()
+    await pointer(reader, 'pointerdown')
+    try {
+      await user.tab()
+      expect(screen.getByRole(role, { name: label }), 'fixture: Tab focused the control inside history').toHaveFocus()
+      await user.keyboard(' ')
+      expect(reader.region.scrollTop, 'fixture: Tab and Space have not moved the outer chat').toBe(start)
+      stillReading(reader, 'Tab and Space on a chat control start no latest read')
+      await move(reader, reader.end)
+      stillReading(reader, 'Space on a chat control must not start a latest read when the still-held thumb reaches the end')
+    } finally { await pointer(reader, 'pointerup', lowerY) }
+  })
+}
+
 const staleHoldSignals: { name: string; send: (reader: Reader) => Promise<void>; followAfter?: boolean }[] = [
   { name: 'an upward wheel turn', send: reader => wheel(reader.region, -wheelNotch), followAfter: true },
   { name: 'a non-scrolling key', send: reader => key(reader.region, 'Escape'), followAfter: true },
@@ -264,6 +289,56 @@ for (const { name, send } of downwardInputs) {
     await expectFollow(reader, 'exactly one successful reply completes the burst')
   })
 }
+
+function sidewaysTable() {
+  const box = screen.getByTestId('sideways-table')
+  const cell = screen.getByRole('cell', { name: 'Wide saved table' })
+  const { overflowX, overflowY } = getComputedStyle(box)
+  const horizontalRange = box.scrollWidth - box.clientWidth
+  expect({ overflowX, overflowY, horizontalRange, verticalRange: box.scrollHeight - box.clientHeight },
+    'fixture: the nested table can scroll only sideways').toStrictEqual({ overflowX: 'auto', overflowY: 'hidden', horizontalRange: 360, verticalRange: 0 })
+  expect(box.contains(cell), 'fixture: the wheel target is inside the sideways box').toBe(true)
+  return { box, cell, horizontalRange }
+}
+
+for (const { name, dx, dy, atRightEdge, follows } of [
+  { name: 'keeps reading when a diagonal turn can scroll the sideways-only table', dx: diagonal.x, dy: diagonal.y, atRightEdge: false, follows: false },
+  { name: 'follows a purely vertical turn over the sideways-only table', dx: 0, dy: wheelNotch, atRightEdge: false, follows: true },
+  { name: 'follows a diagonal turn when the sideways-only table is already at its right edge', dx: diagonal.x, dy: diagonal.y, atRightEdge: true, follows: true },
+]) {
+  it(`${name} at the end of chat`, async () => {
+    const reader = await open()
+    await readingAtEnd(reader)
+    const { box, cell, horizontalRange } = sidewaysTable()
+    box.scrollLeft = atRightEdge ? horizontalRange : 0
+    expect(horizontalRange - box.scrollLeft, 'fixture: the room on the side requested by the wheel').toBe(atRightEdge ? 0 : horizontalRange)
+    const start = reader.events()
+    await wheel(cell, dy, dx)
+    // jsdom does not apply wheel movement; model the native inner movement only.
+    box.scrollLeft = Math.min(horizontalRange, box.scrollLeft + dx)
+    expect(box.scrollLeft, 'fixture: only available sideways movement is applied').toBe(atRightEdge ? horizontalRange : dx)
+    expect(reader.events(), 'fixture: one wheel event reached chat without an outer scroll event')
+      .toStrictEqual({ scroll: start.scroll, wheel: start.wheel + 1 })
+    expect(reader.region.scrollTop, 'fixture: the outer chat remained at its end').toBe(reader.end)
+    if (follows) await expectFollow(reader, name)
+    else stillReading(reader, 'a diagonal turn that moves the table sideways must not start a latest read at an unchanged chat end')
+  })
+}
+
+it('follows a diagonal turn over the sideways-only table when the chat actually reaches its end', async () => {
+  const reader = await open()
+  const start = reader.end - nearEndGap
+  await move(reader, start)
+  const { box, cell, horizontalRange } = sidewaysTable()
+  expect(box.scrollLeft, 'fixture: the table starts at its left edge').toBe(0)
+  expect(horizontalRange, 'fixture: the table has room for the horizontal part of the turn').toBeGreaterThanOrEqual(diagonal.x)
+  await wheel(cell, diagonal.y, diagonal.x)
+  box.scrollLeft = diagonal.x
+  expect(reader.region.scrollTop, 'fixture: only the inner box has moved so far').toBe(start)
+  stillReading(reader, 'the diagonal turn alone does not read before the outer chat moves')
+  await move(reader, reader.end)
+  await expectFollow(reader, 'the outer chat reaching its end on the turn starts exactly one latest read')
+})
 
 it('loads earlier messages near the top while the thumb is held without pulling the reader to the end', async () => {
   const reader = await open({ hasOlder: true })
