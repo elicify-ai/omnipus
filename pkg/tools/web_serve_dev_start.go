@@ -6,11 +6,14 @@ package tools
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
 	"strconv"
 	"strings"
+	"sync"
+	"syscall"
 	"time"
 
 	"github.com/elicify-ai/omnipus/pkg/sandbox"
@@ -26,6 +29,9 @@ const (
 	webServeDevProbeTimeout = 200 * time.Millisecond
 	webServeDevLogName      = ".dev-server.log" // sandbox.SpawnBackgroundChild writes it
 	webServeDevLogTail      = 2000
+	// webServeDevCollectWait is how long a result waits for a program that
+	// has ended to be collected, when its stop did not end everything.
+	webServeDevCollectWait = 2 * time.Second
 )
 
 // devStart is how the wait for a started dev server ended.
@@ -90,10 +96,10 @@ func devLogRoot(h *PathHandle) (root string, release func()) {
 	}
 }
 
-// devLogSince returns the end of what the program wrote to its log since its
-// start, as the middle part of an error text: it starts with a space and ends
-// ready for the closing sentence. It reads through log only, never through the
-// log's path.
+// devLogSince returns the end of what the program wrote since its start, as
+// the middle part of an error text: it starts with a space and ends ready for
+// the closing sentence. It reads through log only, never through the log's
+// path, and log holds only this start's output.
 func devLogSince(log *sandbox.BackgroundLog) string {
 	tail, ok := log.Tail(webServeDevLogTail)
 	if !ok {
@@ -107,12 +113,179 @@ func devLogSince(log *sandbox.BackgroundLog) string {
 	return " Its last output:\n" + out + "\n"
 }
 
+// devOutput is one start's output for its error texts. The output is read
+// while the program runs; when the program has been collected, finish keeps
+// its end and closes the log, which stays open until then because the program
+// writes to it.
+type devOutput struct {
+	mu       sync.Mutex
+	log      *sandbox.BackgroundLog
+	last     string
+	closed   bool
+	finished chan struct{} // closed by finish
+}
+
+func newDevOutput(log *sandbox.BackgroundLog) *devOutput {
+	return &devOutput{log: log, finished: make(chan struct{})}
+}
+
+// text is devLogSince of the output so far, or of all of it after finish.
+func (o *devOutput) text() string {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.closed {
+		return o.last
+	}
+	return devLogSince(o.log)
+}
+
+// finish keeps the output's end and closes the log. Call it once, when the
+// program has been collected.
+func (o *devOutput) finish() {
+	o.mu.Lock()
+	o.last = devLogSince(o.log)
+	o.log.Close()
+	o.closed = true
+	o.mu.Unlock()
+	close(o.finished)
+}
+
+// devStarted is one started dev server on its way to a link.
+type devStarted struct {
+	token string
+	port  int32
+	child *sandbox.DevServerChild
+	out   *devOutput
+}
+
+// The two reasons of awaitDevStart's last look that are the tool's own.
+var (
+	errDevProgramEnded = errors.New("the program has ended")
+	errDevTurnStopped  = errors.New("the turn was stopped")
+)
+
+// awaitDevStart waits until the started dev server's port answers, as long as
+// the program is still running, and then takes the last look before the link
+// is handed out. nil means the link may be handed out. Every other end stops
+// the server and is the error result to return: it says what happened, shows
+// the program's own last output where that helps, and says whether something
+// of the server still runs.
+func (t *WebServeTool) awaitDevStart(ctx context.Context, s devStarted) *ToolResult {
+	switch awaitDevServer(ctx, s.port, s.child.Ended()) {
+	case devStartUp:
+	case devStartEnded:
+		return t.devEndedResult(s, "before")
+	case devStartStopped:
+		return t.devTurnStoppedResult(s)
+	default:
+		stopErr := t.devReg.StopPreview(s.token)
+		s.awaitCollected(stopErr)
+		if stopErr != nil {
+			return devErrorResult(devStartTimeoutNotStoppedText(s.port, s.out.text(), stopErr))
+		}
+		return devErrorResult(devStartTimeoutText(s.port, s.out.text()))
+	}
+
+	// The port answers. One more look, in one step against the registry: the
+	// reservation still exists (agent not removed, Omnipus not closing), the
+	// program still runs, and the turn was not stopped. A stop that comes
+	// after this step ends the link like any other stop.
+	if t.devBeforePublish != nil {
+		t.devBeforePublish()
+	}
+	err := t.devReg.FinishStart(s.token, func() error {
+		select {
+		case <-s.child.Ended():
+			return errDevProgramEnded
+		default:
+		}
+		if ctx.Err() != nil {
+			return errDevTurnStopped
+		}
+		return nil
+	})
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, errDevTurnStopped):
+		return t.devTurnStoppedResult(s)
+	case errors.Is(err, errDevProgramEnded), s.child.EndedByItself():
+		return t.devEndedResult(s, "right after")
+	}
+	// The reservation was taken away: whoever did that stops the server.
+	return devRevokedResult(s.port, t.devReg.StopPreview(s.token))
+}
+
+// awaitCollected waits until the program has been collected and its output
+// is complete. After a stop that ended everything that follows at once. After
+// any other stop the program may still run, so the wait is short.
+func (s devStarted) awaitCollected(stopErr error) {
+	if stopErr == nil {
+		<-s.out.finished
+		return
+	}
+	select {
+	case <-s.out.finished:
+	case <-time.After(webServeDevCollectWait):
+	}
+}
+
+// devEndedResult is the result when the program has ended. The registry ends
+// what the program left in its group and collects it; this waits for that.
+// when is "before" or "right after": the end relative to the port's answer.
+func (t *WebServeTool) devEndedResult(s devStarted, when string) *ToolResult {
+	<-s.out.finished
+	// The stop is over; this only reads its outcome.
+	stopErr := t.devReg.StopPreview(s.token)
+	if !s.child.EndedByItself() {
+		// It ended because its reservation was taken away first.
+		return devRevokedResult(s.port, stopErr)
+	}
+	text := devStartEndedText(when, s.port, devEndedHow(s.child), s.out.text())
+	if stopErr != nil {
+		text = devStartEndedNotStoppedText(when, s.port, devEndedHow(s.child), s.out.text(), stopErr)
+	}
+	return devErrorResult(text)
+}
+
+func (t *WebServeTool) devTurnStoppedResult(s devStarted) *ToolResult {
+	if stopErr := t.devReg.StopPreview(s.token); stopErr != nil {
+		return devErrorResult(devStartStoppedNotStoppedText(s.port, stopErr))
+	}
+	return devErrorResult(devStartStoppedText)
+}
+
+func devRevokedResult(port int32, stopErr error) *ToolResult {
+	if stopErr != nil {
+		return devErrorResult(devStartUntrackedNotStoppedText(port, stopErr))
+	}
+	return devErrorResult(devStartUntrackedText)
+}
+
+func devErrorResult(text string) *ToolResult { return &ToolResult{IsError: true, ForLLM: text} }
+
+// devEndedHow says how a collected program ended, for devStartEndedText: its
+// exit code, or the signal that ended it.
+func devEndedHow(child *sandbox.DevServerChild) string {
+	state, err := child.State()
+	switch {
+	case err != nil:
+		return fmt.Sprintf("its exit status could not be read: %v", err)
+	case state == nil:
+		return "its exit status could not be read"
+	}
+	if status, ok := state.Sys().(syscall.WaitStatus); ok && status.Signaled() {
+		return "it was ended by signal: " + status.Signal().String()
+	}
+	return "exit code " + strconv.Itoa(state.ExitCode())
+}
+
 // The texts an agent gets when a dev server did not come up, and often passes
 // on to a person: what happened, what the program itself said, one next step.
 
-func devStartEndedText(port int32, exitCode int, output string) string {
-	return fmt.Sprintf("web_serve: the dev server command ended before port %d answered (exit code %d).%s"+
-		"Correct what the output names, then start the dev server again.", port, exitCode, output)
+func devStartEndedText(when string, port int32, how, output string) string {
+	return fmt.Sprintf("web_serve: the dev server command ended %s port %d answered (%s).%s"+
+		"Correct what the output names, then start the dev server again.", when, port, how, output)
 }
 
 func devStartTimeoutText(port int32, output string) string {
@@ -130,3 +303,37 @@ const devStartClosingText = "web_serve: Omnipus is shutting down, so no dev serv
 
 const devStartStoppedText = "web_serve: the turn was stopped while the dev server was starting, so the server was stopped too. " +
 	"Start the dev server again when it is needed."
+
+// The same four ends when the stop did not end the server: the text never
+// says "stopped" for something that still runs.
+
+// devNotStoppedText is the closing part of such a text. stopErr is the stop's
+// outcome: something still runs after the forced stop, or the stop had not
+// ended yet.
+func devNotStoppedText(port int32, stopErr error) string {
+	state := "Something of the dev server did not end when it was stopped and is still running"
+	if errors.Is(stopErr, sandbox.ErrDevServerStopPending) {
+		state = "The stop of the dev server had not ended yet, so something of it may still be running"
+	}
+	return fmt.Sprintf("%s; it can keep port %d busy. No preview link was created. "+
+		"Tell the person that it has to be ended by hand.", state, port)
+}
+
+func devStartEndedNotStoppedText(when string, port int32, how, output string, stopErr error) string {
+	return fmt.Sprintf("web_serve: the dev server command ended %s port %d answered (%s).%s%s",
+		when, port, how, output, devNotStoppedText(port, stopErr))
+}
+
+func devStartTimeoutNotStoppedText(port int32, output string, stopErr error) string {
+	return fmt.Sprintf("web_serve: port %d did not answer within %d s.%s%s",
+		port, int(webServeDevServerStartupWait.Seconds()), output, devNotStoppedText(port, stopErr))
+}
+
+func devStartUntrackedNotStoppedText(port int32, stopErr error) string {
+	return "web_serve: the dev server's start was given up, because its agent was removed or Omnipus is shutting down. " +
+		devNotStoppedText(port, stopErr)
+}
+
+func devStartStoppedNotStoppedText(port int32, stopErr error) string {
+	return "web_serve: the turn was stopped while the dev server was starting. " + devNotStoppedText(port, stopErr)
+}

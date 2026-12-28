@@ -15,33 +15,44 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// openChildLog opens the log file name in the folder dir for appending and
-// reading, creating it when it is missing. root is opened by its path; below
-// it no link is followed: every folder from root down to dir is opened
-// relative to the folder before it with O_NOFOLLOW, and so is the file. The
-// open does not wait (O_NONBLOCK), and only an ordinary file with a single
-// name is returned; anything else at the name is an error, and so is a dir
-// that does not lie in root (childLogBase).
-func openChildLog(root, dir, name string) (*os.File, error) {
+// openChildLogFolder opens the folder dir for looking up. root is opened by
+// its path; below it no link is followed: every folder from root down to dir
+// is opened relative to the folder before it with O_NOFOLLOW. A dir that does
+// not lie in root is an error (childLogBase). The caller closes the handle.
+func openChildLogFolder(root, dir string) (int, error) {
 	base, rel, err := childLogBase(root, dir)
 	if err != nil {
-		return nil, err
+		return -1, err
 	}
 	fd, err := unix.Open(base, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 	if err != nil {
-		return nil, &os.PathError{Op: "open", Path: base, Err: err}
+		return -1, &os.PathError{Op: "open", Path: base, Err: err}
 	}
-	defer func() { closeUnwritten(fd) }() // a folder handle used for looking up only
-	if rel != "." {
-		for _, part := range strings.Split(rel, string(filepath.Separator)) {
-			next, openErr := unix.Openat(fd, part, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
-			if openErr != nil {
-				return nil, &os.PathError{Op: "openat", Path: part, Err: openErr}
-			}
-			closeUnwritten(fd) // as above; the deferred close takes next
-			fd = next
+	if rel == "." {
+		return fd, nil
+	}
+	for _, part := range strings.Split(rel, string(filepath.Separator)) {
+		next, openErr := unix.Openat(fd, part, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+		closeUnwritten(fd) // a folder handle used for looking up only
+		if openErr != nil {
+			return -1, &os.PathError{Op: "openat", Path: part, Err: openErr}
 		}
+		fd = next
 	}
+	return fd, nil
+}
+
+// openChildLog opens the log file name in the folder dir for appending and
+// reading, creating it when it is missing. The folder is reached without
+// following a link below root (openChildLogFolder), and so is the file. The
+// open does not wait (O_NONBLOCK), and only an ordinary file with a single
+// name is returned; anything else at the name is an error.
+func openChildLog(root, dir, name string) (*os.File, error) {
+	fd, err := openChildLogFolder(root, dir)
+	if err != nil {
+		return nil, err
+	}
+	defer closeUnwritten(fd) // a folder handle used for looking up only
 	flags := unix.O_RDWR | unix.O_APPEND | unix.O_CREAT | unix.O_NOFOLLOW | unix.O_NONBLOCK | unix.O_CLOEXEC
 	logFD, err := unix.Openat(fd, name, flags, 0o600)
 	if err != nil {
@@ -62,6 +73,24 @@ func openChildLog(root, dir, name string) (*os.File, error) {
 		return nil, &os.PathError{Op: "fcntl", Path: name, Err: flagErr}
 	}
 	return os.NewFile(uintptr(logFD), filepath.Join(dir, name)), nil
+}
+
+// openChildOutput makes an output file for one start in the folder dir: an
+// ordinary file for appending and reading that has no name in any folder
+// (O_TMPFILE), so nothing can be planted at it or left behind by it. Its space
+// is given back when the last handle on it is closed. The folder is reached
+// like the log's (openChildLogFolder).
+func openChildOutput(root, dir string) (*os.File, error) {
+	fd, err := openChildLogFolder(root, dir)
+	if err != nil {
+		return nil, err
+	}
+	defer closeUnwritten(fd) // a folder handle used for looking up only
+	outFD, err := unix.Openat(fd, ".", unix.O_TMPFILE|unix.O_RDWR|unix.O_APPEND|unix.O_CLOEXEC, 0o600)
+	if err != nil {
+		return nil, &os.PathError{Op: "openat", Path: dir, Err: err}
+	}
+	return os.NewFile(uintptr(outFD), filepath.Join(dir, backgroundLogName+" (this start)")), nil
 }
 
 // closeUnwritten closes a handle nothing was written through: a folder used

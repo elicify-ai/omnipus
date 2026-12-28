@@ -153,7 +153,19 @@ type WebServeTool struct {
 	// minDuration / maxDuration clamp static-mode registration lifetimes.
 	minDuration time.Duration
 	maxDuration time.Duration
+
+	// devStartChild starts the dev-server program; nil means
+	// sandbox.StartDevServerChild. devBeforePublish runs after the port has
+	// answered and before the last look that hands out the link. Both are nil
+	// unless a test build sets them.
+	devStartChild    devChildStarter
+	devBeforePublish func()
 }
+
+// devChildStarter is the signature of sandbox.StartDevServerChild.
+type devChildStarter func(
+	parts []string, workspaceDir, logRoot string, env []string, port int32, limits sandbox.Limits,
+) (*sandbox.DevServerChild, *sandbox.BackgroundLog, error)
 
 // NewWebServeTool constructs the unified web_serve tool for a given agent.
 //
@@ -732,73 +744,46 @@ func (t *WebServeTool) executeDev(ctx context.Context, rawPath, command string, 
 		"HOST=127.0.0.1",
 	}, tempEnv...)
 
-	// Spawn the background child. Release the reservation if the spawn fails.
-	// devLog reads back only what this start writes to the log, through the
-	// handle the log was opened with. The log is opened below the allowed
-	// root the served folder was resolved in (devLogRoot) without following a
-	// link; without such a root there is no log.
+	// Start the program. Release the reservation if the start fails. From
+	// its start on the program has one owner (child): nobody else waits for
+	// it or signals it. devLog reads back only what this start writes,
+	// through the handle its output was opened with. The log is opened below
+	// the allowed root the served folder was resolved in (devLogRoot) without
+	// following a link; without such a root there is no log.
 	logRoot, releaseLogRoot := devLogRoot(handle)
-	cmd, devLog, spawnErr := t.spawnDevChildWithLog(
-		command, absDir, logRoot, envSlice, exposePort, kernelPolicy)
+	child, devLog, spawnErr := t.startDevChild(command, absDir, logRoot, envSlice, exposePort, kernelPolicy)
 	releaseLogRoot()
 	if spawnErr != nil {
 		t.devReg.ReleaseReservation(token)
 		return ErrorResult(fmt.Sprintf("web_serve: failed to start dev server: %v", spawnErr))
 	}
-	defer devLog.Close()
+	started := devStarted{token: token, port: exposePort, child: child, out: newDevOutput(devLog)}
 
-	// Attach the child PID to the reservation. When the reservation has ended
-	// meanwhile (its agent was removed, or the registry is closed), nothing
-	// tracks the program, so it is stopped here and the start is an error.
-	if !t.devReg.ConfirmReservation(token, cmd.Process.Pid, command) {
-		go func() {
-			_ = cmd.Wait() // collects the stopped program; its exit status says nothing new
-		}()
-		t.devReg.StopUntracked(token, cmd.Process.Pid)
-		slog.Warn("web_serve: dev server stopped, its reservation ended during the start",
-			"agent_id", agentID, "pid", cmd.Process.Pid)
-		return &ToolResult{IsError: true, ForLLM: devStartUntrackedText}
-	}
-
-	// Reap goroutine: log exit outcome and clean up registration.
-	bgPid := cmd.Process.Pid
-	exited := make(chan struct{})
-	exitCode := -1 // read only after exited is closed
+	// When the program has been collected its output is complete: keep its
+	// end and give the log back.
 	go func() {
-		waitErr := cmd.Wait()
-		code := -1
-		if waitErr == nil {
-			code = 0
-		} else {
-			var ee *exec.ExitError
-			if errors.As(waitErr, &ee) {
-				code = ee.ExitCode()
-			}
-		}
-		exitCode = code
-		close(exited)
+		<-child.Collected()
+		started.out.finish()
+		state, waitErr := child.State()
 		// The preview token grants access to the served app; never log it (#914).
 		slog.Info("web_serve: dev server exited",
-			"agent_id", agentID, "pid", bgPid,
-			"exit_code", code, "error", waitErr)
-		t.devReg.Unregister(token)
+			"agent_id", agentID, "pid", child.PID(), "state", state, "error", waitErr)
 	}()
 
-	// Wait until the port answers, as long as the program is still running.
-	// Every other end stops the server (Unregister ends its whole process
-	// group and is idempotent with the reap's own) and shows the program's
-	// own last output.
-	switch awaitDevServer(ctx, exposePort, exited) {
-	case devStartUp:
-	case devStartEnded:
-		t.devReg.Unregister(token)
-		return &ToolResult{IsError: true, ForLLM: devStartEndedText(exposePort, exitCode, devLogSince(devLog))}
-	case devStartStopped:
-		t.devReg.Unregister(token)
-		return &ToolResult{IsError: true, ForLLM: devStartStoppedText}
-	default:
-		t.devReg.Unregister(token)
-		return &ToolResult{IsError: true, ForLLM: devStartTimeoutText(exposePort, devLogSince(devLog))}
+	// Hand the program to the registry, which stops it with its whole process
+	// group when the registration ends, and collects it. When the reservation
+	// has ended meanwhile (its agent was removed, or the registry is closed),
+	// nothing tracks the program, so it is stopped here and the start is an
+	// error.
+	if !t.devReg.ConfirmStart(token, child, command) {
+		stopErr := t.devReg.StopUntrackedChild(token, child)
+		slog.Warn("web_serve: dev server stopped, its reservation ended during the start",
+			"agent_id", agentID, "pid", child.PID(), "stop_error", stopErr)
+		return devRevokedResult(exposePort, stopErr)
+	}
+
+	if failed := t.awaitDevStart(ctx, started); failed != nil {
+		return failed
 	}
 
 	// ADR-094 FR-022: the dev result carries the same dual-URL contract as
@@ -891,7 +876,9 @@ func (t *WebServeTool) proxyAddr() string {
 	return t.proxy.Addr()
 }
 
-// spawnDevChild starts the dev-server background child.
+// spawnDevChild starts the dev-server background child and returns its
+// command; the caller waits for it. Its output goes to the served folder's
+// log and is not read back.
 //
 // kernelPolicy is the turn's per-turn kernel policy (ADR-063 FR-3.5), or nil
 // when no kernel policy is in force — in which case the child runs under the
@@ -903,38 +890,46 @@ func (t *WebServeTool) spawnDevChild(
 	port int32,
 	kernelPolicy *sandbox.SandboxPolicy,
 ) (*exec.Cmd, error) {
-	// No wider root is known here: the folder is its own root for the log.
-	cmd, devLog, err := t.spawnDevChildWithLog(command, workDir, workDir, env, port, kernelPolicy)
-	devLog.Close()
-	return cmd, err
+	parts := strings.Fields(command)
+	if len(parts) == 0 {
+		return nil, fmt.Errorf("empty command")
+	}
+	return sandbox.SpawnBackgroundChild(parts, workDir, env, port, t.devLimits(workDir, kernelPolicy))
 }
 
-// spawnDevChildWithLog is spawnDevChild that also returns the child's open log
-// (sandbox.BackgroundLog). The caller closes it. logRoot is the allowed
-// folder that contains workDir; below it no link is followed on the way to
-// the log. Empty means no log.
-func (t *WebServeTool) spawnDevChildWithLog(
+// startDevChild starts the dev-server program for executeDev and returns its
+// owner and its open output (sandbox.BackgroundLog), which the caller closes
+// when the program has ended. logRoot is the allowed folder that contains
+// workDir; below it no link is followed on the way to the log. Empty means no
+// log.
+func (t *WebServeTool) startDevChild(
 	command string,
 	workDir string,
 	logRoot string,
 	env []string,
 	port int32,
 	kernelPolicy *sandbox.SandboxPolicy,
-) (*exec.Cmd, *sandbox.BackgroundLog, error) {
+) (*sandbox.DevServerChild, *sandbox.BackgroundLog, error) {
 	parts := strings.Fields(command)
 	if len(parts) == 0 {
 		return nil, nil, fmt.Errorf("empty command")
 	}
+	start := t.devStartChild
+	if start == nil {
+		start = sandbox.StartDevServerChild
+	}
+	return start(parts, workDir, logRoot, env, port, t.devLimits(workDir, kernelPolicy))
+}
 
-	limits := sandbox.Limits{
+// devLimits are the sandbox limits of a dev-server program.
+func (t *WebServeTool) devLimits(workDir string, kernelPolicy *sandbox.SandboxPolicy) sandbox.Limits {
+	return sandbox.Limits{
 		TimeoutSeconds:   0,
 		MemoryLimitBytes: 0,
 		WorkspaceDir:     workDir,
 		EgressProxyAddr:  t.proxyAddr(),
 		KernelPolicy:     kernelPolicy,
 	}
-
-	return sandbox.SpawnBackgroundChildWithLog(parts, workDir, logRoot, env, port, limits)
 }
 
 // auditDevNilOnce gates the sticky boot warning for a nil auditLogger on the

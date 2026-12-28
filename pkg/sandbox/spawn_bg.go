@@ -26,8 +26,8 @@
 //     function does not emit audit entries; that is the caller's
 //     responsibility.
 //   - When limits is non-zero, ApplyChildHardening + ApplyChildPostStartHardening
-//     are applied in order. If post-start hardening fails, the child is killed
-//     and an error is returned.
+//     are applied in order. If post-start hardening fails, the child and its
+//     process group are ended, the child is collected, and an error is returned.
 //   - env merging follows the same rules as sandbox.Run: proxy vars and
 //     npm_config_cache are appended last and win over caller-supplied entries.
 //   - An explicit PORT=<port> var is appended after mergeEnv so it always
@@ -69,7 +69,8 @@ func isProcessDoneError(err error) bool {
 //   - cmd.Env = mergeEnv(env, limits) then appends PORT=<port> when port > 0
 //   - ApplyChildHardening pre-start  (skipped when limits is zero-value)
 //   - cmd.Start()
-//   - ApplyChildPostStartHardening; on failure, kills the child and returns err
+//   - ApplyChildPostStartHardening; on failure, ends the child's group,
+//     collects the child and returns err
 //
 // The context is NOT passed to exec.CommandContext — exec.Command is used
 // intentionally so that cancellation of the launch context does not SIGKILL
@@ -85,16 +86,16 @@ func SpawnBackgroundChild(
 	port int32,
 	limits Limits,
 ) (*exec.Cmd, error) {
-	// No wider root is known here: the log's folder is its own root.
-	cmd, childLog, err := SpawnBackgroundChildWithLog(parts, workspaceDir, workspaceDir, env, port, limits)
-	childLog.Close()
+	// No wider root is known here: the log's folder is its own root. Nobody
+	// reads the output back, so it goes straight to the folder's log.
+	cmd, _, err := spawnBackgroundChild(parts, workspaceDir, workspaceDir, env, port, limits, false, nil)
 	return cmd, err
 }
 
 // SpawnBackgroundChildWithLog is SpawnBackgroundChild for a caller that shows
-// the child's output: it also returns the child's open log file
-// (BackgroundLog), which reads back from the file's size before the child was
-// started. The caller closes it. It is nil when there is no log: the output is
+// the child's output: it also returns the child's open output (BackgroundLog),
+// which reads back what this child wrote and nothing else. The caller closes
+// it when the child has ended. It is nil when there is no log: the output is
 // then discarded.
 //
 // logRoot is the allowed folder that contains workspaceDir (it can be
@@ -108,6 +109,54 @@ func SpawnBackgroundChildWithLog(
 	env []string,
 	port int32,
 	limits Limits,
+) (*exec.Cmd, *BackgroundLog, error) {
+	return spawnBackgroundChild(parts, workspaceDir, logRoot, env, port, limits, true, nil)
+}
+
+// StartDevServerChild is SpawnBackgroundChildWithLog for a caller that hands
+// the program to the DevServerRegistry: instead of the command it returns the
+// program's owner (DevServerChild), which nobody else waits for or signals.
+func StartDevServerChild(
+	parts []string,
+	workspaceDir string,
+	logRoot string,
+	env []string,
+	port int32,
+	limits Limits,
+) (*DevServerChild, *BackgroundLog, error) {
+	return startDevServerChild(parts, workspaceDir, logRoot, env, port, limits, nil)
+}
+
+func startDevServerChild(
+	parts []string,
+	workspaceDir string,
+	logRoot string,
+	env []string,
+	port int32,
+	limits Limits,
+	postStartFault func() error,
+) (*DevServerChild, *BackgroundLog, error) {
+	cmd, childLog, err := spawnBackgroundChild(parts, workspaceDir, logRoot, env, port, limits, true, postStartFault)
+	if err != nil {
+		return nil, nil, err
+	}
+	return ownDevServerChild(cmd), childLog, nil
+}
+
+// spawnBackgroundChild is the one start of a background child. readBack says
+// whether the caller reads the output back (it then gets a BackgroundLog).
+// postStartFault, when set, runs at the step that sets the limits after the
+// start, and its error stands in for that step's; it is nil outside test
+// builds.
+func spawnBackgroundChild(
+	parts []string,
+	workspaceDir string,
+	logRoot string,
+	env []string,
+	port int32,
+	limits Limits,
+	readBack bool,
+	postStartFault func() error,
 ) (*exec.Cmd, *BackgroundLog, error) {
 	if len(parts) == 0 {
 		return nil, nil, fmt.Errorf("SpawnBackgroundChild: empty command parts")
@@ -143,41 +192,41 @@ func SpawnBackgroundChildWithLog(
 	//
 	// The log is appended to (no truncation), so successive spawns accumulate
 	// their output. It is opened once, here, as an ordinary file with a single
-	// name and without following a link below logRoot (openChildLog). That one
-	// handle is the child's output and, in childLog, what the caller reads
-	// back; the caller closes it, and the child keeps its own copy from the
-	// start on.
+	// name and without following a link below logRoot (openChildLog), and never
+	// again by its path. For a caller that reads the output back, childLog says
+	// which file the child writes to (startChildLog): the folder's log while no
+	// other running child of such a caller writes to it, otherwise a file of
+	// this start's own. The caller closes childLog; the child keeps its own
+	// copy of its output handle from the start on.
 	if cmd.Stdin == nil {
 		cmd.Stdin = bytes.NewReader(nil)
 	}
 	var childLog *BackgroundLog
-	var nullOut *os.File // the null device as output; closed here, the child keeps its copy
-	closeNullOut := func() {
-		if nullOut != nil {
-			// Write-only handle on the null device: nothing to lose.
-			if closeErr := nullOut.Close(); closeErr != nil {
+	// Output handles nobody reads back: closed here after the start, the
+	// child keeps its copies.
+	var afterStart []*os.File
+	closeAfterStart := func() {
+		for _, f := range afterStart {
+			// Nothing was written through this copy of the handle.
+			if closeErr := f.Close(); closeErr != nil {
 				_ = closeErr
 			}
-			nullOut = nil
 		}
+		afterStart = nil
 	}
 	if cmd.Stdout == nil || cmd.Stderr == nil {
 		var logSink io.Writer
 		if workspaceDir != "" {
 			f, err := openChildLog(logRoot, workspaceDir, backgroundLogName)
-			if err == nil {
-				if childLog, err = newBackgroundLog(f); err != nil {
-					// Nothing was written through it; err is reported below.
-					if closeErr := f.Close(); closeErr != nil {
-						_ = closeErr
-					}
-				}
-			}
-			if err == nil {
-				logSink = f
-			} else {
+			switch {
+			case err != nil:
 				slog.Warn("spawn_bg: dev-server log file could not be opened — output will be discarded",
 					"path", filepath.Join(workspaceDir, backgroundLogName), "error", err)
+			case readBack:
+				childLog, logSink = startChildLog(f, logRoot, workspaceDir)
+			default:
+				afterStart = append(afterStart, f)
+				logSink = f
 			}
 		}
 		if logSink == nil {
@@ -187,7 +236,7 @@ func SpawnBackgroundChildWithLog(
 				slog.Warn("spawn_bg: the null device could not be opened for discarded output", "error", err)
 				logSink = io.Discard
 			} else {
-				nullOut = null
+				afterStart = append(afterStart, null)
 				logSink = null
 			}
 		}
@@ -204,7 +253,7 @@ func SpawnBackgroundChildWithLog(
 	if !isZero {
 		if err := ApplyChildHardening(cmd, limits); err != nil {
 			childLog.Close()
-			closeNullOut()
+			closeAfterStart()
 			return nil, nil, fmt.Errorf("SpawnBackgroundChild: apply hardening: %w", err)
 		}
 		// Background dev servers must outlive the goroutine that forked
@@ -227,40 +276,51 @@ func SpawnBackgroundChildWithLog(
 	// above already did for the macOS Seatbelt profile.
 	if err := StartLockedWithPolicy(cmd, limits.KernelPolicy); err != nil {
 		childLog.Close()
-		closeNullOut()
+		closeAfterStart()
 		return nil, nil, fmt.Errorf("SpawnBackgroundChild: start %s: %w", strings.Join(parts, " "), err)
 	}
-	closeNullOut()
+	closeAfterStart()
 
 	// Post-start hardening (Windows Job Object assignment, prlimit on Linux).
 	if !isZero {
-		if hardeningErr := ApplyChildPostStartHardening(cmd, limits); hardeningErr != nil {
-			childLog.Close()
-			// H1-BK: capture the kill error so a loose child is never silently
-			// swallowed. A partially-sandboxed child that we cannot kill is a
-			// security event — log at Error so operators can investigate.
-			killErr := cmd.Process.Kill()
-			if killErr != nil && !isProcessDoneError(killErr) {
-				slog.Error(
-					"SpawnBackgroundChild: post-start hardening failed AND child kill failed; child PID may still be running",
-					"pid",
-					cmd.Process.Pid,
-					"kill_err",
-					killErr,
-					"hardening_err",
-					hardeningErr,
-				)
-				return nil, nil, fmt.Errorf(
-					"SpawnBackgroundChild: post-start hardening: %w; kill also failed: %w",
-					hardeningErr,
-					killErr,
-				)
-			}
-			return nil, nil, fmt.Errorf("SpawnBackgroundChild: post-start hardening: %w", hardeningErr)
+		var hardeningErr error
+		if postStartFault != nil {
+			hardeningErr = postStartFault()
+		}
+		if hardeningErr == nil {
+			hardeningErr = ApplyChildPostStartHardening(cmd, limits)
+		}
+		if hardeningErr != nil {
+			return nil, nil, endPartlyLimitedChild(cmd, childLog, hardeningErr)
 		}
 	}
 
 	return cmd, childLog, nil
+}
+
+// endPartlyLimitedChild is the end of a start whose limits could not be set
+// after the program had started. The program already runs, and may have
+// started others: its whole group is ended while its number is still held,
+// then it is collected, and the returned error names why the limits failed.
+// When something of it still runs after the forced stop, the error says so
+// too; that is a security event, logged as an error, and the program is then
+// collected whenever it ends.
+func endPartlyLimitedChild(cmd *exec.Cmd, childLog *BackgroundLog, hardeningErr error) error {
+	child := ownDevServerChild(cmd)
+	stopErr := stopDevServerProcess(child.pid, child, devServerStopHooks{})
+	if stopErr != nil {
+		slog.Error("SpawnBackgroundChild: post-start hardening failed AND the child could not be ended; it may still be running",
+			"pid", child.pid, "stop_err", stopErr, "hardening_err", hardeningErr)
+		go func() {
+			child.Collect()
+			childLog.Close()
+		}()
+		return fmt.Errorf("SpawnBackgroundChild: post-start hardening: %w; ending the program also failed: %w",
+			hardeningErr, stopErr)
+	}
+	child.Collect()
+	childLog.Close()
+	return fmt.Errorf("SpawnBackgroundChild: post-start hardening: %w", hardeningErr)
 }
 
 // bgPortHostAdditions names the two pins a background dev-server child gets on
