@@ -994,6 +994,7 @@ export function ModelSelector({ models, value, valueProvider, onChange, placehol
   const listFailed = catalogStatus === 'error' && keepTrigger
   const listFailedText = catalogErrorMessage ?? 'Failed to load providers'
   // The list picks its marked row on every Enter inside it; on a button Enter presses the button.
+  // Its buttons follow the search field in the normal tab order, not the trigger's place in the page.
   const keepEnterOnButton = (event: React.KeyboardEvent) => { if (event.key === 'Enter') event.stopPropagation() }
 
   return (
@@ -1116,6 +1117,30 @@ export function ModelSelector({ models, value, valueProvider, onChange, placehol
             value={query}
             onValueChange={setQuery}
           />
+          {/* Above the scrolling rows: the list opens on the marked row, which would hide it. */}
+          {listFailed && (
+            <div
+              role="alert"
+              className="flex items-center gap-[var(--space-2)] px-[var(--space-2-5)] py-[var(--space-2)] text-[length:var(--type-body-compact-size)]"
+              style={{ color: 'var(--color-warning)' }}
+            >
+              <WarningCircle size={14} weight="fill" className="shrink-0" aria-hidden="true" />
+              <span className="min-w-0 flex-1">{listFailedText}</span>
+              {onRetryCatalog && (
+                <Button
+                  type="button"
+                  variant="link"
+                  size="sm"
+                  onClick={() => { focusAfter.toList(); onRetryCatalog() }}
+                  onKeyDown={keepEnterOnButton}
+                  tabIndex={0}
+                  data-testid={triggerTestId ? `${triggerTestId}-retry` : undefined}
+                >
+                  Retry
+                </Button>
+              )}
+            </div>
+          )}
           <CommandList ref={setCatalogListElement} style={{ maxHeight: 300 }}>
             {catalogStatus === 'loading' ? (
               <div
@@ -1128,29 +1153,7 @@ export function ModelSelector({ models, value, valueProvider, onChange, placehol
                 <CircleNotch size={14} className="animate-spin shrink-0" aria-hidden="true" />
                 <span>Loading models…</span>
               </div>
-            ) : listFailed ? (
-              <div
-                role="alert"
-                className="flex items-center gap-[var(--space-2)] px-[var(--space-2-5)] py-[var(--space-2)] text-[length:var(--type-body-compact-size)]"
-                style={{ color: 'var(--color-warning)' }}
-              >
-                <WarningCircle size={14} weight="fill" className="shrink-0" aria-hidden="true" />
-                <span className="min-w-0 flex-1">{listFailedText}</span>
-                {onRetryCatalog && (
-                  <Button
-                    type="button"
-                    variant="link"
-                    size="sm"
-                    onClick={() => { focusAfter.toList(); onRetryCatalog() }}
-                    onKeyDown={keepEnterOnButton}
-                    tabIndex={tabIndex}
-                    data-testid={triggerTestId ? `${triggerTestId}-retry` : undefined}
-                  >
-                    Retry
-                  </Button>
-                )}
-              </div>
-            ) : (
+            ) : !listFailed && (
               <CommandEmpty>No models found.</CommandEmpty>
             )}
             {keepTrigger && catalogEmpty && catalogStatus !== 'loading' && (
@@ -1160,7 +1163,7 @@ export function ModelSelector({ models, value, valueProvider, onChange, placehol
                 size="sm"
                 onClick={() => { setOpen(false); setManualOverride(true) }}
                 onKeyDown={keepEnterOnButton}
-                tabIndex={tabIndex}
+                tabIndex={0}
                 data-testid={triggerTestId ? `${triggerTestId}-enter-manually` : undefined}
               >
                 Enter manually
