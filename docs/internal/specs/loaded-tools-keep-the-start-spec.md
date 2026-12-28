@@ -92,7 +92,27 @@ About 265 lines. No contract file, no screen. The stored format gains one privat
 
 ## 5. Tests
 
-Expected values come from the provider documentation quoted above and this spec. A red test with a local stand-in, "a tool search does not change what stands before the conversation", is written separately on the release line. **It covers** R1 for tools: instructions and tool list identical before and after a load. **It does not cover** the rows below.
+Expected values come from the provider documentation quoted above and this spec.
+
+**Failing-first tests that exist.** They are red on the code before this change and stay red until the repair is in; they are not changed to fit the code.
+
+| File | Test | Proves | Does not cover |
+|---|---|---|---|
+| `pkg/agent/prompt_cache_tool_search_test.go` | `TestToolSearchDoesNotChangeBytesBeforeConversation` (native Claude, ChatGPT sign-in) | R1 and R2 for a tool load in one turn: tool list, instructions and "More tools" text identical on the requests before and after the search. For Claude the comparison leaves out tools sent with `defer_loading`, so the appended loaded tool of R5 is allowed; a search result made of `tool_reference` blocks counts as a successful load. For ChatGPT the whole `tools` array is compared and further items in `input` are allowed, so the item of R6 fits | The exact shapes of R5 and R6, R3, R4, R7, R12 to R20 |
+| same file | `TestOrdinaryToolCallDoesNotChangeBytesBeforeConversation` | Control: an ordinary tool call changes nothing before the conversation. Green before and after | |
+| `pkg/agent/prompt_cache_slash_skill_test.go` | `TestSlashSkillStaysAfterInitiatingMessageWithoutChangingPrefix` (native Claude, three turns) | R11 and R1 for `/name`: tool list and instructions identical on all three turns; the skill text exactly once, with "active for this request", after the person's message and before the reply; unmoved on the following turn; the chat shows the three messages of the person unchanged and no skill text | ChatGPT; the refused permission check; R12; R14 |
+
+**Existing tests that get a new expectation** (same text, new place):
+
+| Test | Expects today | Expects after |
+|---|---|---|
+| `pkg/agent/loop_test.go::TestProcessMessage_SkillCommandLoadsRequestedSkill` | `/name` with text puts the skill into the first system message | The skill text stands exactly once in the request, directly after the person's message, with "active for this request", and not in the instructions |
+| same file `::TestProcessMessage_SkillTokenAloneRunsSkill` | `/name` alone puts the skill into the first system message | The same |
+| `pkg/agent/turn_assembly_skills_test.go::TestTurnAssembly_LoadedSkillPresentThisTurnOnly` | The instructions hold the heading and the text on the starting turn and drop both on the next | The instructions are the same before, during and after. A later message does not add the text again; the earlier one stays at its place. A chat that never used the skill has no trace of it |
+
+`pkg/gateway/full_skills_page_size_fields_red_test.go::TestFullSkills_PageSizeFields` stays untouched: it checks the always-on skills in the instructions, which this spec does not change.
+
+Tests still to write:
 
 | Rule | Test | Proves | Planted fault that must turn it red |
 |---|---|---|---|
@@ -103,7 +123,6 @@ Expected values come from the provider documentation quoted above and this spec.
 | R6 | `TestChatGPTRequest_AdditionalTools` | `tools` equal to the first request; item with exact shape directly after the search output; second load makes a second item | Append to `tools`; put the item at the end of the input |
 | R7 | `TestOtherProviders_AsToday` | Request for an OpenAI-compatible provider and for a non-native Anthropic address equals today's | Send `defer_loading` to them |
 | R10, R11 | `TestSlashSkill_TextFollowsMessage` | Instructions equal before, during and after the turn; text with "active for this request" directly after the person's message, also on the next turn; absent from the chat projection; not stored when the permission check refuses | Write the text into the instructions; drop it after the turn |
-| R11 | (names of the existing tests that expect the old place: supplied by the author of the red test) | | |
 | R12 | `TestSkillEntry_KeepsLoadedText` | After edit and after removal the stored text is unchanged; a new `/name` stores the new text | Re-read the skill at send time |
 | R13 | `TestForbiddenTool_GoneEverywhere` | Next request: no definition, no reference, no `additional_tools` entry; call refused; other loaded tools in their old order | Remove only the definition; re-sort the rest |
 | R14 | `TestShortenedChat_EntriesGoWithIt` | After shortening: tool not loaded, findable again; skill text absent | Copy entries forward |
@@ -121,7 +140,7 @@ Run on a build that holds the append-only work. Same steps on both providers; lo
 
 1. One agent with at least 20 findable tools and one connected tool server. Start a chat; send two short messages (the second must show reuse).
 2. Ask for something that needs a tool not yet loaded. The request right after the search must show reuse like the one before, and the tool must run.
-3. Start a skill with `/name`; the next request must show reuse. Send another message; the skill text is still followed.
+3. Start a skill with `/name`; the next request must show reuse and the answer follows the skill. Then send a second message about something else: the model must not go on applying the skill only because its text is still in the conversation. If it does, the heading ("active for this request") needs clearer words before the landing.
 4. Connect a second tool server; send a message; reuse must hold. Ask for one of its tools.
 5. Deny a loaded tool; the next request may miss once, must not fail, and the tool is refused.
 
