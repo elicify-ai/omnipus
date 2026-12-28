@@ -189,7 +189,13 @@ func TestLaneB22310ImageModelOtherWritersMergeOrClearWhileSignedOut(t *testing.T
 	restOK(laneB2ConfigBody(t, map[string]any{"temperature": 0.25}))
 	f.expectDisk(t, "", "")
 	require.Equal(t, "no image model", laneB2ImageError(t, f.request(http.MethodGet, laneB2ImageModelPath, ""), 404).Error)
-	f.expectAudit(t)
+	expectImageWriterAudit(t, f.audit,
+		imageWriterAudit{[2]string{}, [2]string{"openrouter", old}, laneB2Source},
+		imageWriterAudit{[2]string{"openrouter", old}, [2]string{"openrouter", newer}, ""},
+		imageWriterAudit{[2]string{"openrouter", newer}, [2]string{}, ""},
+		imageWriterAudit{[2]string{}, [2]string{"openrouter", newer}, ""},
+		imageWriterAudit{[2]string{"openrouter", newer}, [2]string{}, laneB2Source},
+	)
 }
 
 // FR-06: the bound counts characters, not UTF-8 bytes. The dedicated
@@ -224,5 +230,32 @@ func TestLaneB22310ImageModelWritersEnforceThe256CharacterLimit(t *testing.T) {
 	laneB2ExpectImageToolRefusal(t, set.Execute(t.Context(), laneB2SetConfigArgs(laneB2ImageModelKey, model257)), message)
 	require.Equal(t, before, f.raw(t), "tool refusal")
 	laneB2ImageExpectModel(t, f.request(http.MethodGet, laneB2ImageModelPath, ""), provider, model256, "ready", "")
-	f.expectAudit(t, []string{"", "", provider, model255}, []string{provider, model255, provider, model256})
+	expectImageWriterAudit(t, f.audit,
+		imageWriterAudit{[2]string{}, [2]string{provider, model255}, laneB2Source},
+		imageWriterAudit{[2]string{provider, model255}, [2]string{provider, model256}, laneB2Source},
+		imageWriterAudit{[2]string{provider, model256}, [2]string{provider, model255}, ""},
+		imageWriterAudit{[2]string{provider, model255}, [2]string{provider, model256}, laneB2Source},
+	)
+}
+
+type imageWriterAudit struct {
+	before, after [2]string
+	sourceIP      string
+}
+
+func expectImageWriterAudit(t *testing.T, dir string, want ...imageWriterAudit) {
+	t.Helper()
+	entries := readAuditEntries(t, dir, laneB2ImageAuditEvent)
+	require.Len(t, entries, len(want), "each persisted pair change emits one entry; no other operation does")
+	for i, row := range want {
+		details := map[string]any{
+			"old_provider": row.before[0], "old_model": row.before[1],
+			"new_provider": row.after[0], "new_model": row.after[1],
+		}
+		if row.sourceIP != "" {
+			details["source_ip"] = row.sourceIP
+		}
+		require.Equal(t, "allow", entries[i]["decision"], "event %d", i+1)
+		require.Equal(t, details, entries[i]["details"], "event %d", i+1)
+	}
 }
