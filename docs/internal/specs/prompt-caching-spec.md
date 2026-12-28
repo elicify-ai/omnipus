@@ -1191,7 +1191,7 @@ Changed 2026-12-28 (was "Loading a tool misses once"); rules in `loaded-tools-ke
 
 ### 2026-12-28: loaded tools keep the start (#654)
 
-Measured reason and all rules: `loaded-tools-keep-the-start-spec.md`. This dated change wins over the older sentences it names; nothing else in this spec changes.
+Measured reason and all rules: `loaded-tools-keep-the-start-spec.md`. This dated change wins over the older sentences it names, and applies once the loaded-tools part is in; nothing else in this spec changes.
 
 - **D5, changed.** "They stay for the session" becomes: what stands before the conversation is fixed when the conversation starts, and a tool loaded later is added at its place in the conversation. It stays usable while that place is still part of the conversation and the tool is still allowed. On the ChatGPT sign-in the tool list no longer grows on a load. On native Claude a loaded tool is appended at the end of the tool list, marked as deferred, in load order, and nothing before it changes. On every other provider the list grows as before. This replaces "its definition is still advertised" in User Story 3, scenario 2, and the Behavioral Contract line "keeps it in the tool list until the session ends" for those two providers. Still true everywhere: the order is deterministic, a second session does not inherit the tool, and a Deny or a removed assignment removes it at once, even though the request then changes.
 - **D5, one more change.** A connected server that is only unreachable no longer changes the request: its tools stay where they are and a call returns the existing error. Only a Deny or a removed assignment removes them.

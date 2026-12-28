@@ -2,7 +2,7 @@
 
 Status: draft for review. Part of the epic "thinking and caching" (#2079, #2309). Built after the agent-loop half of the append-only work (`append-only-request-assembly-spec.md`), which it needs for notes that stay in place. Changes `prompt-caching-spec.md` (dated change of 2026-12-28 there). Lands together with the append-only work. If this part is not ready, it lands directly after it; until then R21 and the exception in FR-017 are not in the code, the dated change in `prompt-caching-spec.md` does not yet apply, and the change of the test helper `decodeTurnPrefix` moves to this part.
 
-**Why.** A provider reuses a request only while its beginning is identical. Counted on one live instance over 16 days: right after a tool search, 76 % of the ChatGPT requests and 19 of 19 Claude requests reused nothing (normal: about 5 %); together about 55 million tokens not reused. Cause read in the code: a loaded tool is sorted into the tool list, which stands before everything else. The count shows the link, not a recorded request.
+**Why.** A provider reuses a request only while its beginning is identical. Counted on one live instance over 16 days: right after a tool search, 76 % of the ChatGPT requests and 19 of 19 Claude requests reused nothing (normal: about 5 %); together about 55 million tokens not reused (all three routes together: ChatGPT, Claude and OpenRouter). Cause read in the code: a loaded tool is sorted into the tool list, which stands before everything else. The count shows the link, not a recorded request.
 
 **The rule.** What stands before the conversation is fixed when the conversation starts. Everything loaded later is added at its place in the conversation.
 
@@ -21,7 +21,7 @@ Nothing new on the screen; no setting. After the agent finds a tool or a skill i
 | Claude keeps its thinking after a load in the new form | Documented (section 3) |
 | Claude reuses the start after a load in the new form | Inferred from the documentation (section 3), not measured before the landing: documented for a deferred tool that was in the list from the start, not for one appended later. It shows in the token counts of a live instance afterwards |
 | ChatGPT does the same | Documented for the public API only; unknown for the ChatGPT sign-in. The hands-on test decides (section 6) |
-| How many of the 55 million tokens come back | Unknown until measured after the landing |
+| How many of the 55 million tokens (all three routes together) come back | Unknown until measured after the landing |
 
 ## 2. Rules
 
