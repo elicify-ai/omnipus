@@ -918,7 +918,7 @@ export function createOutboundLifecycleSlice({ set, get, getActiveSid, withBucke
           ...(mediaRefs.length > 0 ? { media: mediaRefs } : {}),
           ...metadataFrame,
           ...(autoApproveChoice !== null ? { auto_approve: autoApproveChoice } : {}),
-        }, origin), queuedAt, workspaceId || null, attachments)
+        }, origin), queuedAt, workspaceId || null, attachments, opts?.submission?.newChatChoice)
       }
   },
 

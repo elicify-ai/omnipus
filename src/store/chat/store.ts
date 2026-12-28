@@ -22,7 +22,7 @@ import { createOutboundLifecycleSlice } from './slices/outbound-lifecycle'
 import { createFirstSendActions, firstSendBlocksQueue, getPendingFirstSend } from './first-send'
 import { createFrameSlice } from './slices/frames'
 import { initialDraftState } from './draft-state'
-import { bindDraftHost } from './drafts'
+import { bindDraftHost, openChatKey } from './drafts'
 import { currentSendCapability, drainSubmission, legacyQueueEntryToItem, observeBoundSendFrame } from '@/lib/bound-send'
 import { withdrawMessage } from './withdraw-message'
 import { createHistorySlice, emptyHistoryState } from './history'
@@ -351,7 +351,7 @@ export const useChatStore = create<ChatStore>((set, get) => {
       const choice = source === 'user' && model ? chosenInChat(model, provider, state.nextEffort, state.nextEffortByCommand) : null
       return {
         nextModel: model, nextModelProvider: provider ?? null,
-        explicitNextModelChoice: choice,
+        explicitNextModelChoice: source === 'user' ? { chatKey: openChatKey(), choice } : null,
         ...(source === 'user' ? pendingModelChoicePatch(state, choice) : {}),
       }
     }),
@@ -363,7 +363,7 @@ export const useChatStore = create<ChatStore>((set, get) => {
       return {
         nextEffort: effort,
         nextEffortByCommand: byCommand,
-        explicitNextModelChoice: choice,
+        explicitNextModelChoice: { chatKey: openChatKey(), choice },
         ...pendingModelChoicePatch(state, choice),
       }
     }),

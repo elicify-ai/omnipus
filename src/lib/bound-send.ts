@@ -38,6 +38,7 @@ import { useWorkspacesStore } from '@/store/workspacesStore'
 import { useUiStore } from '@/store/ui'
 import { useChatStore } from '@/store/chat/store'
 import type { MediaAttachment } from '@/store/chat/types'
+import { choiceOfNewChat, type SessionModelChoice } from '@/store/chat/model-choice'
 import { isImageAttachment } from '@/components/chat/AttachmentCard'
 import { mediaRefURL } from '@/lib/library-attachment'
 import { registerOwningChatCapture } from '@/lib/owning-chat-capture'
@@ -122,6 +123,8 @@ export interface SubmissionInputs { // not-wire-format: what a send path freezes
   navigationSensitive: boolean
   clientMessageId?: string
   model?: ModelChoice
+  /** The person's choice in the new chat at capture; the chat keeps it once it is saved. */
+  newChatChoice?: SessionModelChoice | null
   workflowStart?: MessageFrame['workflow_start']
   /** A workspace the send asserts to the server (Mark & ask: the file's
    *  workspace, founder Q3 A). When given, it is the frame's
@@ -178,6 +181,7 @@ export function captureForOpenKey(path: string, key: string, inputs: Pick<Submis
     target: newChat ? null : key,
     navigationSensitive,
     model: modelChoiceNow(),
+    ...(newChat ? { newChatChoice: choiceOfNewChat(key, useChatStore.getState().explicitNextModelChoice, null) } : {}),
   })
 }
 

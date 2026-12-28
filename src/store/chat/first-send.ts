@@ -10,6 +10,7 @@ import type { DraftFile } from '@/store/chat/draft-state'
 import type { MessageFrame } from '@/lib/api/generated/asyncapi-types'
 import type { WsConnection } from '@/lib/ws'
 import { applyMessageArray } from './session'
+import { choiceOfNewChat, type SessionModelChoice } from './model-choice'
 import { markAbandonedQueueItems, withoutQueuedMessage } from './queue-target'
 import type { ChatMessage, ChatStore, FirstSendStatus, MediaAttachment, PendingFirstSend, SessionChatState } from './types'
 
@@ -173,11 +174,12 @@ export function startOrdinaryFirstSend(
   queuedAt: string,
   workspaceId: string | null,
   attachments: MediaAttachment[],
+  sentWith: SessionModelChoice | null | undefined,
 ): void {
   const payload = structuredClone(outbound)
   const attemptGeneration = context.get().firstSendGeneration + 1
   const assistantPlaceholderId = generateId()
-  const choice = context.get().explicitNextModelChoice
+  const choice = choiceOfNewChat(payload.origin?.new_chat_key, context.get().explicitNextModelChoice, sentWith)
   const pending: PendingFirstSend = {
     clientMessageId: payload.client_message_id,
     payload,
@@ -187,8 +189,8 @@ export function startOrdinaryFirstSend(
     assistantPlaceholderId,
     status: 'sending',
     // Initialize a separate message-owned preference. Later same-chat picks
-    // may update it without changing payload or borrowing another chat's pair.
-    ...(choice && choice.model === (payload.metadata?.model_name ?? null) ? { modelChoice: { ...choice } } : {}),
+    // may update it without changing payload or borrowing another chat's choice.
+    ...(choice ? { modelChoice: { ...choice } } : {}),
   }
   const user: ChatMessage = {
     id: pending.clientMessageId,
