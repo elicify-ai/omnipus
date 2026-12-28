@@ -5881,6 +5881,8 @@ export interface components {
              * @enum {string}
              */
             content_state: "full" | "capped" | "emptied";
+            /** @description Pictures and other files that this call showed in the chat, for every tool: the parts a replayed MediaFrame of the call carries. Set on the history pages of getSessionMessages and getSession, which send no MediaFrame. Omitted when the call has none, and by getSessionHistoryEntry. Page previews (presentation "page_thumbnails") are never listed here. A file that several calls on one page show is listed once, on the earliest of them. */
+            media?: components["schemas"]["MediaPart"][];
         };
         /** @description File attachment associated with a transcript entry. */
         Attachment: {
@@ -21456,6 +21458,39 @@ export interface components {
             preview: string;
         };
         /**
+         * LibraryRef
+         * @description Address of a file in a workspace Library (chat-links spec, Contract section). Navigation data only: it never grants access; opening the file still goes through the viewer's own Library access. Mirrored inline in contracts/asyncapi.yaml (components.schemas.LibraryRef), which is the copy the generated Go and Zod types come from — keep both copies in sync by hand.
+         */
+        LibraryRef: {
+            /** @description Workspace whose Library holds the file. */
+            workspace_id: string;
+            /** @description Library path of the file, relative to the workspace Library root. For a file in a mounted folder the mount name comes first. Never empty: the Library root is not a valid target. */
+            path: string;
+        };
+        /**
+         * MediaPart
+         * @description One media attachment within a MediaFrame. Each part maps to a single file stored in the media registry and accessible via /api/v1/media/{ref}.
+         */
+        MediaPart: {
+            /**
+             * @description Media category.
+             * @enum {string}
+             */
+            type: "image" | "audio" | "video" | "file";
+            /** @description Relative URL of the form /api/v1/media/{ref}. The SPA prefixes this with the gateway origin to construct the full URL for <img>, <video>, etc. */
+            url: string;
+            /** @description Original filename as stored in the media registry. */
+            filename: string;
+            /** @description MIME type of the file (e.g., "image/png"). */
+            content_type: string;
+            /** @description Optional human-readable caption for display below the media. Display text only — clients never parse it (for page thumbnails it reads like "report.docx · page 3 of 12"; the page number travels in page_number). */
+            caption?: string;
+            /** @description 1-based page number of the source document this part shows. Present on parts of a MediaFrame whose presentation is "page_thumbnails"; absent otherwise. */
+            page_number?: number;
+            /** @description Library address of the sent file (chat-links spec, R5 and FR-021). Present for a file in a workspace Library or one of its mounted folders, for every media type; the web chat shows "Open in Library" on non-image file cards only. Omitted for a file outside every Library and when the session's workspace is unknown. */
+            library_ref?: components["schemas"]["LibraryRef"];
+        };
+        /**
          * AgentAddress
          * @description A {workspace_id, agent_id} pair addressing one agent within one workspace (session-core C-ADDRESS, FR-045). The server resolves the pair to that agent's computed, eligible main session; a client never builds a main session id. Both parts are required and bounded at the existing 128 characters.
          */
@@ -22002,39 +22037,6 @@ export interface components {
             kind: "user" | "agent";
             /** @description Present iff kind is `agent`. */
             agent_id?: string;
-        };
-        /**
-         * LibraryRef
-         * @description Address of a file in a workspace Library (chat-links spec, Contract section). Navigation data only: it never grants access; opening the file still goes through the viewer's own Library access. Mirrored inline in contracts/asyncapi.yaml (components.schemas.LibraryRef), which is the copy the generated Go and Zod types come from — keep both copies in sync by hand.
-         */
-        LibraryRef: {
-            /** @description Workspace whose Library holds the file. */
-            workspace_id: string;
-            /** @description Library path of the file, relative to the workspace Library root. For a file in a mounted folder the mount name comes first. Never empty: the Library root is not a valid target. */
-            path: string;
-        };
-        /**
-         * MediaPart
-         * @description One media attachment within a MediaFrame. Each part maps to a single file stored in the media registry and accessible via /api/v1/media/{ref}.
-         */
-        MediaPart: {
-            /**
-             * @description Media category.
-             * @enum {string}
-             */
-            type: "image" | "audio" | "video" | "file";
-            /** @description Relative URL of the form /api/v1/media/{ref}. The SPA prefixes this with the gateway origin to construct the full URL for <img>, <video>, etc. */
-            url: string;
-            /** @description Original filename as stored in the media registry. */
-            filename: string;
-            /** @description MIME type of the file (e.g., "image/png"). */
-            content_type: string;
-            /** @description Optional human-readable caption for display below the media. Display text only — clients never parse it (for page thumbnails it reads like "report.docx · page 3 of 12"; the page number travels in page_number). */
-            caption?: string;
-            /** @description 1-based page number of the source document this part shows. Present on parts of a MediaFrame whose presentation is "page_thumbnails"; absent otherwise. */
-            page_number?: number;
-            /** @description Library address of the sent file (chat-links spec, R5 and FR-021). Present for a file in a workspace Library or one of its mounted folders, for every media type; the web chat shows "Open in Library" on non-image file cards only. Omitted for a file outside every Library and when the session's workspace is unknown. */
-            library_ref?: components["schemas"]["LibraryRef"];
         };
         /**
          * RoomDeliveryState

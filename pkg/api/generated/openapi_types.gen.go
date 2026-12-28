@@ -7412,6 +7412,30 @@ func (e MessageToolCallsContentState) Valid() bool {
 	}
 }
 
+// Defines values for MessageToolCallsMediaType.
+const (
+	MessageToolCallsMediaTypeAudio MessageToolCallsMediaType = "audio"
+	MessageToolCallsMediaTypeFile  MessageToolCallsMediaType = "file"
+	MessageToolCallsMediaTypeImage MessageToolCallsMediaType = "image"
+	MessageToolCallsMediaTypeVideo MessageToolCallsMediaType = "video"
+)
+
+// Valid indicates whether the value is a known member of the MessageToolCallsMediaType enum.
+func (e MessageToolCallsMediaType) Valid() bool {
+	switch e {
+	case MessageToolCallsMediaTypeAudio:
+		return true
+	case MessageToolCallsMediaTypeFile:
+		return true
+	case MessageToolCallsMediaTypeImage:
+		return true
+	case MessageToolCallsMediaTypeVideo:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for MessageToolCallsStatus.
 const (
 	MessageToolCallsStatusCancelled   MessageToolCallsStatus = "cancelled"
@@ -14468,6 +14492,30 @@ func (e ToolCallContentState) Valid() bool {
 	case ToolCallContentStateEmptied:
 		return true
 	case ToolCallContentStateFull:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ToolCallMediaType.
+const (
+	ToolCallMediaTypeAudio ToolCallMediaType = "audio"
+	ToolCallMediaTypeFile  ToolCallMediaType = "file"
+	ToolCallMediaTypeImage ToolCallMediaType = "image"
+	ToolCallMediaTypeVideo ToolCallMediaType = "video"
+)
+
+// Valid indicates whether the value is a known member of the ToolCallMediaType enum.
+func (e ToolCallMediaType) Valid() bool {
+	switch e {
+	case ToolCallMediaTypeAudio:
+		return true
+	case ToolCallMediaTypeFile:
+		return true
+	case ToolCallMediaTypeImage:
+		return true
+	case ToolCallMediaTypeVideo:
 		return true
 	default:
 		return false
@@ -23951,6 +23999,36 @@ type Message struct {
 		// Id Unique tool call identifier (ToolCallID type on the Go side).
 		Id string `json:"id"`
 
+		// Media Pictures and other files that this call showed in the chat, for every tool: the parts a replayed MediaFrame of the call carries. Set on the history pages of getSessionMessages and getSession, which send no MediaFrame. Omitted when the call has none, and by getSessionHistoryEntry. Page previews (presentation "page_thumbnails") are never listed here. A file that several calls on one page show is listed once, on the earliest of them.
+		Media *[]struct {
+			// Caption Optional human-readable caption for display below the media. Display text only — clients never parse it (for page thumbnails it reads like "report.docx · page 3 of 12"; the page number travels in page_number).
+			Caption *string `json:"caption,omitempty"`
+
+			// ContentType MIME type of the file (e.g., "image/png").
+			ContentType string `json:"content_type"`
+
+			// Filename Original filename as stored in the media registry.
+			Filename string `json:"filename"`
+
+			// LibraryRef Address of a file in a workspace Library (chat-links spec, Contract section). Navigation data only: it never grants access; opening the file still goes through the viewer's own Library access. Mirrored inline in contracts/asyncapi.yaml (components.schemas.LibraryRef), which is the copy the generated Go and Zod types come from — keep both copies in sync by hand.
+			LibraryRef *struct {
+				// Path Library path of the file, relative to the workspace Library root. For a file in a mounted folder the mount name comes first. Never empty: the Library root is not a valid target.
+				Path string `json:"path"`
+
+				// WorkspaceId Workspace whose Library holds the file.
+				WorkspaceId string `json:"workspace_id"`
+			} `json:"library_ref,omitempty"`
+
+			// PageNumber 1-based page number of the source document this part shows. Present on parts of a MediaFrame whose presentation is "page_thumbnails"; absent otherwise.
+			PageNumber *int `json:"page_number,omitempty"`
+
+			// Type Media category.
+			Type MessageToolCallsMediaType `json:"type"`
+
+			// Url Relative URL of the form /api/v1/media/{ref}. The SPA prefixes this with the gateway origin to construct the full URL for <img>, <video>, etc.
+			Url string `json:"url"`
+		} `json:"media,omitempty"`
+
 		// Parameters Input parameters passed to the tool.
 		Parameters *map[string]interface{} `json:"parameters,omitempty"`
 
@@ -24136,6 +24214,9 @@ type MessageSystemSubtype string
 
 // MessageToolCallsContentState ADR-066 D4/D5 projection state of this call's result in the model's window, as persisted in window meta and returned on transcript read. "full" = the result entered unmodified; "capped" = it entered head-and-tail truncated with a mark (the archive line holds the full content); "emptied" = it was later emptied in place, leaving a recall mark. The transcript `result` is the PROJECTED content the model saw; the full content stays in the gateway tool_results/ store for Verbose chat. Absent = full.
 type MessageToolCallsContentState string
+
+// MessageToolCallsMediaType Media category.
+type MessageToolCallsMediaType string
 
 // MessageToolCallsStatus Outcome of the tool call. "interrupted" is recorded on a delegate/spawn tool call's own persisted record when the parent turn is canceled or aborted mid-flight while the sub-turn is still in progress. "parked" (ADR-057 UAT defect C2 fix) is recorded the same way when the child sub-turn instead stopped because a message_parent(kind="question", wait=true) call parked it awaiting the parent's answer. Mirrors SubagentEndFrame.yaml's status enum for the equivalent live-WS case. ToolCall carries no structured "reason" enum (that stays WS-frame-only, via SubTurnEndPayload), but it does carry a free-text "error" field describing why a failed call failed — see below.
 type MessageToolCallsStatus string
@@ -31692,6 +31773,36 @@ type ToolCall struct {
 	// Id Unique tool call identifier (ToolCallID type on the Go side).
 	Id string `json:"id"`
 
+	// Media Pictures and other files that this call showed in the chat, for every tool: the parts a replayed MediaFrame of the call carries. Set on the history pages of getSessionMessages and getSession, which send no MediaFrame. Omitted when the call has none, and by getSessionHistoryEntry. Page previews (presentation "page_thumbnails") are never listed here. A file that several calls on one page show is listed once, on the earliest of them.
+	Media *[]struct {
+		// Caption Optional human-readable caption for display below the media. Display text only — clients never parse it (for page thumbnails it reads like "report.docx · page 3 of 12"; the page number travels in page_number).
+		Caption *string `json:"caption,omitempty"`
+
+		// ContentType MIME type of the file (e.g., "image/png").
+		ContentType string `json:"content_type"`
+
+		// Filename Original filename as stored in the media registry.
+		Filename string `json:"filename"`
+
+		// LibraryRef Address of a file in a workspace Library (chat-links spec, Contract section). Navigation data only: it never grants access; opening the file still goes through the viewer's own Library access. Mirrored inline in contracts/asyncapi.yaml (components.schemas.LibraryRef), which is the copy the generated Go and Zod types come from — keep both copies in sync by hand.
+		LibraryRef *struct {
+			// Path Library path of the file, relative to the workspace Library root. For a file in a mounted folder the mount name comes first. Never empty: the Library root is not a valid target.
+			Path string `json:"path"`
+
+			// WorkspaceId Workspace whose Library holds the file.
+			WorkspaceId string `json:"workspace_id"`
+		} `json:"library_ref,omitempty"`
+
+		// PageNumber 1-based page number of the source document this part shows. Present on parts of a MediaFrame whose presentation is "page_thumbnails"; absent otherwise.
+		PageNumber *int `json:"page_number,omitempty"`
+
+		// Type Media category.
+		Type ToolCallMediaType `json:"type"`
+
+		// Url Relative URL of the form /api/v1/media/{ref}. The SPA prefixes this with the gateway origin to construct the full URL for <img>, <video>, etc.
+		Url string `json:"url"`
+	} `json:"media,omitempty"`
+
 	// Parameters Input parameters passed to the tool.
 	Parameters *map[string]interface{} `json:"parameters,omitempty"`
 
@@ -31711,6 +31822,9 @@ type ToolCall struct {
 
 // ToolCallContentState ADR-066 D4/D5 projection state of this call's result in the model's window, as persisted in window meta and returned on transcript read. "full" = the result entered unmodified; "capped" = it entered head-and-tail truncated with a mark (the archive line holds the full content); "emptied" = it was later emptied in place, leaving a recall mark. The transcript `result` is the PROJECTED content the model saw; the full content stays in the gateway tool_results/ store for Verbose chat. Absent = full.
 type ToolCallContentState string
+
+// ToolCallMediaType Media category.
+type ToolCallMediaType string
 
 // ToolCallStatus Outcome of the tool call. "interrupted" is recorded on a delegate/spawn tool call's own persisted record when the parent turn is canceled or aborted mid-flight while the sub-turn is still in progress. "parked" (ADR-057 UAT defect C2 fix) is recorded the same way when the child sub-turn instead stopped because a message_parent(kind="question", wait=true) call parked it awaiting the parent's answer. Mirrors SubagentEndFrame.yaml's status enum for the equivalent live-WS case. ToolCall carries no structured "reason" enum (that stays WS-frame-only, via SubTurnEndPayload), but it does carry a free-text "error" field describing why a failed call failed — see below.
 type ToolCallStatus string
