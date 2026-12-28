@@ -398,12 +398,3 @@ func cdelRequireAllFiles(t *testing.T, host string, expected map[string]string) 
 	require.NoErrorf(t, err, "person's folder %s must still be there", host)
 	require.Truef(t, info.IsDir(), "%s must stay a folder", host)
 }
-
-func cdelContains(names []string, want string) bool {
-	for _, name := range names {
-		if name == want {
-			return true
-		}
-	}
-	return false
-}

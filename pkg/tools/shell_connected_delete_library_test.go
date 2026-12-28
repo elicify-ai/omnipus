@@ -3,7 +3,7 @@
 package tools
 
 import (
-	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -12,33 +12,53 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/workspace"
 )
 
-func TestConnectedFolderDelete_LibraryAfterLinkRemovedMeasureOnly(t *testing.T) {
-	w := cdelNewWorld(t, false, cdelOptions{mountName: cdelNamePlain})
-	cdelSeedHost(t, w.host, false)
-
-	lib, err := library.OpenRoot(w.home, w.wsID)
-	require.NoError(t, err)
-	before, err := lib.List("", false)
-	require.NoError(t, err)
-	beforeNames := make([]string, 0, len(before))
-	for _, e := range before {
-		beforeNames = append(beforeNames, e.Name)
+func TestConnectedFolderDelete_LibraryDisconnectKeepsPersonFiles(t *testing.T) {
+	// Use only literal, relative removal targets in these private fixtures.
+	cases := []struct{ name, command string }{
+		{cdelNamePlain, "rm -rf 'photos/'"},
+		{cdelNameSpace, "rm -rf 'Fotos fuer Oma/'"},
+		{cdelNameAccentNFC, "rm -rf 'Fotos f\u00fcr Oma/'"},
 	}
-	beforeHas := cdelContains(beforeNames, w.mountName)
-	require.Truef(t, beforeHas, "setup: connected folder must be listed before link removal: %v", beforeNames)
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			w := cdelNewWorld(t, false, cdelOptions{mountName: c.name})
+			expected := cdelSeedHost(t, w.host, false)
+			beforeWork := cdelWorkspaceEntries(t, w.work)
+			beforeHost := cdelEntries(t, w.host)
+			sub := filepath.Join(w.host, "sub")
+			beforeSub := cdelEntries(t, sub)
 
-	require.NoError(t, os.Remove(w.link), "the test itself removes the workspace link (not a shell command)")
-	after, err := lib.List("", false)
-	require.NoError(t, err)
-	afterNames := make([]string, 0, len(after))
-	for _, e := range after {
-		afterNames = append(afterNames, e.Name)
+			res := cdelRun(t, w, c.command, nil)
+			cdelAssertRefusedIntact(t, w, res, expected, beforeWork)
+			require.Equal(t, beforeHost, cdelEntries(t, w.host), "refusal must leave the person's folder unchanged")
+			require.Equal(t, beforeSub, cdelEntries(t, sub), "refusal must leave the person's subfolder unchanged")
+
+			// docs/library.md, “How to mount a folder from your Mac”: the
+			// Library shows the mount, and Unmount removes access, not files.
+			lib, err := library.OpenRoot(w.home, w.wsID)
+			require.NoError(t, err)
+			before, err := lib.List("", false)
+			require.NoError(t, err)
+			require.Len(t, before, 1, "Library should show the one connected folder")
+			require.Equal(t, c.name, before[0].Name, "Library should show the exact connected name")
+			require.True(t, before[0].IsDir, "the connection should appear as a folder")
+			require.NotNil(t, before[0].Mount, "the folder should be marked as a mount")
+			require.Equal(t, w.hostReal, before[0].Mount.HostPath, "Library should show the real folder path")
+
+			require.NoError(t, workspace.DeleteMount(w.home, w.wsID, c.name), "Library unmount must succeed")
+			cdelRequireAbsent(t, w.link)
+			mounts, ok := workspace.LoadMounts(w.home, w.wsID)
+			require.True(t, ok, "mount records must still be readable after disconnect")
+			require.Empty(t, mounts, "stored connection must be gone after disconnect")
+			lib, err = library.OpenRoot(w.home, w.wsID)
+			require.NoError(t, err)
+			after, err := lib.List("", false)
+			require.NoError(t, err)
+			require.Empty(t, after, "Library must no longer show the disconnected folder")
+
+			cdelRequireAllFiles(t, w.host, expected)
+			require.Equal(t, beforeHost, cdelEntries(t, w.host), "disconnect must leave the person's folder unchanged")
+			require.Equal(t, beforeSub, cdelEntries(t, sub), "disconnect must leave the person's subfolder unchanged")
+		})
 	}
-	afterHas := cdelContains(afterNames, w.mountName)
-	mountsBefore, _ := workspace.LoadMounts(w.home, w.wsID)
-	delErr := workspace.DeleteMount(w.home, w.wsID, w.mountName)
-	mountsAfter, _ := workspace.LoadMounts(w.home, w.wsID)
-
-	t.Logf("library-row (measure only): before_list_has_mount=%v before_list_names=%v after_link_removed_list_has_mount=%v after_list_names=%v stored_connection_before_disconnect=%d disconnect_error=%v stored_connection_after_disconnect=%d",
-		beforeHas, beforeNames, afterHas, afterNames, len(mountsBefore), delErr, len(mountsAfter))
 }

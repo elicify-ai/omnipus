@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -52,11 +53,19 @@ func folderMountFinalTripSedRow(t *testing.T, sandboxOn bool) {
 	})
 }
 
+// folderMountFinalSed uses each platform's in-place form without making a backup.
+func folderMountFinalSed(target string) string {
+	if runtime.GOOS == "darwin" {
+		return `sed -i '' -e 's/a/b/' ` + target
+	}
+	return "sed -i s/a/b/ " + target
+}
+
 func folderMountFinalTripSedCase(t *testing.T, sandboxOn, useCwd bool) {
 	t.Helper()
 	w := folderMountFinalTripFixture(t, sandboxOn)
 	beforeWork := folderMountNameEntries(t, w.work)
-	command := "sed -i s/a/b/ sub/f"
+	command := folderMountFinalSed("sub/f")
 	cwd := ""
 	if useCwd {
 		cwd = folderMountNameTrip
@@ -79,7 +88,7 @@ func folderMountFinalTripKnownLimitSedRow(t *testing.T, sandboxOn bool) {
 	beforeHost := folderMountNameEntries(t, w.host)
 	beforeSub := folderMountNameEntries(t, filepath.Join(w.host, "sub"))
 
-	res := folderMountFinalExec(t, w, `sed -i s/a/b/ "`+folderMountNameTrip+`/f"`, "")
+	res := folderMountFinalExec(t, w, folderMountFinalSed(`"`+folderMountNameTrip+`/f"`), "")
 	require.Truef(t, res.IsError, "sed path through %q must be refused: %s", folderMountNameTrip, res.ForLLM)
 	require.Containsf(t, res.ForLLM, folderMountNameTrip, "refusal must name the folder: %s", res.ForLLM)
 	require.Containsf(t, res.ForLLM, "cwd", "refusal must name the cwd way: %s", res.ForLLM)
