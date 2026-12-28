@@ -24,6 +24,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -425,6 +426,83 @@ func TestHeldStepWire_AnotherAgentHasBrowser_ReadsCancelledAndIsNotCounted(t *te
 	}
 }
 
+// heldWireSameClick asks for one and the same click n times, then answers.
+func heldWireSameClick(prefix, selector string, n int) *testutil.ScenarioProvider {
+	p := testutil.NewScenario()
+	for i := 1; i <= n; i++ {
+		p.WithToolCalls(heldWireCall(fmt.Sprintf("%s-%d", prefix, i), "browser_click",
+			fmt.Sprintf(`{"selector":%q}`, selector)))
+	}
+	return p.WithText("done")
+}
+
+// heldWireNoFailureTalk says the answer carries neither the warning about a
+// repeated failure nor the refusal that follows it.
+func heldWireNoFailureTalk(t *testing.T, callID, answer string) {
+	t.Helper()
+	assert.NotContains(t, answer, "has now failed", "no repeated-failure warning on %s", callID)
+	assert.NotContains(t, answer, "circuit breaker", "%s is not refused as a failing call", callID)
+}
+
+// The very same step held again and again never counts as a failing call. Seven
+// times is past the warning and the stop for repeated failures.
+func TestHeldStepWire_SameHeldStepRepeatedIsNeverAFailedCall(t *testing.T) {
+	const times = 7
+	t.Run("a real error repeated is warned about", func(t *testing.T) {
+		// So the absences below mean something.
+		w := newHeldWire(t, heldWireSameClick("broken", "##x", 3), 0)
+		w.say(t, "click the broken thing")
+		w.waitTurnEnd(t)
+		assert.Contains(t, w.answer(t, "broken-3"), "has now failed")
+	})
+
+	t.Run("a person drives", func(t *testing.T) {
+		provider := heldWireSameClick("same", "#btn1", times)
+		w := newHeldWire(t, provider, 0)
+		w.takeWheel(t)
+		w.say(t, "click it again and again")
+		w.waitTurnEnd(t)
+
+		for i := 1; i <= times; i++ {
+			callID := fmt.Sprintf("same-%d", i)
+			answer := w.answer(t, callID)
+			heldWireNoFailureTalk(t, callID, answer)
+			w.requireStatus(t, callID, "browser_click", "cancelled")
+			switch {
+			case i < 3:
+				assert.Equal(t, heldWireFenced(heldWirePersonResult), answer)
+			case i == 3:
+				assert.Equal(t, heldWireFenced(heldWirePersonResult+heldWireThirdNote), answer)
+			default:
+				// The person's own limit, not the one for failures.
+				assert.Contains(t, answer, heldWireStopTrying)
+			}
+		}
+		assert.Equal(t, times+1, provider.CallCount(), "the turn is not stopped before the agent's last words")
+	})
+
+	t.Run("another agent holds the tab", func(t *testing.T) {
+		page := newHeldWirePage(t)
+		provider := heldWireSameClick("same", "#btn1", times)
+		w := newHeldWire(t, provider, 0)
+		t.Cleanup(page.free)
+		require.NoError(t, page.holdByOtherAgent(w), "SETUP: the other agent takes the tab")
+
+		w.say(t, "click it again and again")
+		w.waitTurnEnd(t)
+		page.free()
+
+		for i := 1; i <= times; i++ {
+			callID := fmt.Sprintf("same-%d", i)
+			answer := w.answer(t, callID)
+			heldWireNoFailureTalk(t, callID, answer)
+			assert.Contains(t, answer, heldWireLeaseResult, "%s is tried and held like the first", callID)
+			w.requireStatus(t, callID, "browser_click", "cancelled")
+		}
+		assert.Equal(t, times+1, provider.CallCount(), "the turn is not stopped before the agent's last words")
+	})
+}
+
 // heldWirePage serves three buttons; each click is reported to the server before
 // the click returns. /slow holds its first answer until free is called.
 type heldWirePage struct {
@@ -585,6 +663,59 @@ func (h *heldWireHoldStep) AfterTool(_ context.Context, result *agent.ToolResult
 	return result, agent.HookDecision{Action: agent.HookActionContinue}, nil
 }
 
+// heldWireText is the text a result frame carries: the live frame holds it as a
+// string, a reloaded one under "text".
+func heldWireText(t *testing.T, result any) string {
+	t.Helper()
+	if text, ok := result.(string); ok {
+		return text
+	}
+	saved, ok := result.(map[string]any)
+	require.True(t, ok, "the result frame must carry the text; got: %#v", result)
+	text, ok := saved["text"].(string)
+	require.True(t, ok, "the result frame must carry the text; got: %#v", result)
+	return text
+}
+
+var (
+	heldWireNumberedLine = regexp.MustCompile(`(?m)^\d+\. .*$`)
+	// The reason says, as a whole statement, that an agent already has the tab.
+	heldWireAgentHasTab = regexp.MustCompile(`(?i)^ (` +
+		`(an|another) agent is (already |currently )?(using|driving) (the|this) (tab|browser|browser tab)|` +
+		`(the|this) (tab|browser|browser tab) is (already |currently )?(in use|being used|being driven) by (an|another) agent` +
+		`)\.$`)
+)
+
+// heldWireRequireGroup checks what one browser_steps result says when step held
+// of three was held: how many are done, why, and one line for every step.
+func heldWireRequireGroup(t *testing.T, where, text, by string, held int) {
+	t.Helper()
+	header, _, _ := strings.Cut(text, "\n")
+	count := fmt.Sprintf("browser_steps: %d of 3 steps are done.", held-1)
+	assert.True(t, strings.HasPrefix(header, count), "%s, got: %s", where, text)
+
+	var lines []string
+	for i := 1; i <= 3; i++ {
+		label := "not run"
+		if i < held {
+			label = "done"
+		}
+		lines = append(lines, fmt.Sprintf("%d. browser_click: %s", i, label))
+	}
+	assert.Equal(t, lines, heldWireNumberedLine.FindAllString(text, -1),
+		"%s: exactly one line for each step, and the held one and all after it did not run; got: %s", where, text)
+
+	if by == "person" {
+		assert.Contains(t, header, "A person is driving the browser.", where)
+		assert.Contains(t, text, heldWirePersonReason, where)
+		return
+	}
+	reason := strings.TrimPrefix(header, count)
+	assert.Regexp(t, heldWireAgentHasTab, reason,
+		"%s: the reason says an agent is already using the tab; got: %s", where, header)
+	assert.NotContains(t, strings.ToLower(reason), "person", where)
+}
+
 func TestHeldStepWire_BrowserStepsHeldStepRunsNothingAfterIt(t *testing.T) {
 	for _, by := range []string{"person", "other agent"} {
 		for held, position := range []string{"first", "middle", "last"} {
@@ -639,28 +770,13 @@ func TestHeldStepWire_BrowserStepsHeldStepRunsNothingAfterIt(t *testing.T) {
 				text, ok := saved.Result["text"].(string)
 				require.True(t, ok)
 
-				header, _, _ := strings.Cut(text, "\n")
-				count := fmt.Sprintf("browser_steps: %d of 3 steps are done.", held-1)
-				assert.True(t, strings.HasPrefix(header, count), "got: %s", text)
-				for i := 1; i <= 3; i++ {
-					done := fmt.Sprintf("\n%d. browser_click: done", i)
-					switch {
-					case i < held:
-						assert.Contains(t, text, done)
-					case i == held:
-						assert.NotContains(t, text, done, "the held step is not listed as done")
-					default:
-						assert.Contains(t, text, fmt.Sprintf("\n%d. browser_click: not run", i))
-					}
-				}
-				if by == "person" {
-					assert.Contains(t, header, "A person is driving the browser.")
-					assert.Contains(t, text, heldWirePersonReason)
-				} else {
-					reason := strings.ToLower(strings.TrimPrefix(header, count))
-					assert.Contains(t, reason, "agent", "the other agent is named as the reason; got: %s", header)
-					assert.NotContains(t, reason, "person")
-				}
+				live := heldWireText(t, w.live(t, "group")["result"])
+				reload := heldWireText(t, w.reload(t, "group")["result"])
+				heldWireRequireGroup(t, "saved", text, by, held)
+				heldWireRequireGroup(t, "live", live, by, held)
+				heldWireRequireGroup(t, "after a reload", reload, by, held)
+				assert.Equal(t, text, live, "the live result carries the same group text")
+				assert.Equal(t, text, reload, "after a reload the group text is the same")
 			})
 		}
 	}
