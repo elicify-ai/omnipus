@@ -190,7 +190,11 @@ func commandWriteTargets(command string) []string {
 // only of this work folder. A document cache that does not exist yet is left
 // out; a preview never creates one. The result is nil where no per-turn policy
 // is in force (sandbox.KernelPolicyForTurn).
-func devServerKernelPolicy(policy fspolicy.FSPolicy) (*sandbox.SandboxPolicy, error) {
+//
+// proxy is the egress proxy the dev server's environment points at; its
+// listener port joins the ports the server may connect to, as for a bash
+// command. A nil proxy adds no port.
+func devServerKernelPolicy(policy fspolicy.FSPolicy, proxy *sandbox.EgressProxy) (*sandbox.SandboxPolicy, error) {
 	if _, enforced := sandbox.RegisteredTurnPolicyBase(); !enforced {
 		return sandbox.KernelPolicyForTurn(policy)
 	}
@@ -219,7 +223,11 @@ func devServerKernelPolicy(policy fspolicy.FSPolicy) (*sandbox.SandboxPolicy, er
 			roots = append(roots, fspolicy.AllowRoot{Path: places.DocumentCache, Writable: true})
 		}
 	}
-	derived, err := sandbox.KernelPolicyForTurn(policy, roots...)
+	var network sandbox.TurnNetwork
+	if network.EgressProxyPort, err = egressProxyListenerPort(proxy); err != nil {
+		return nil, err
+	}
+	derived, err := sandbox.KernelPolicyForTurnWithNetwork(policy, network, roots...)
 	if err != nil || derived == nil {
 		return nil, err
 	}
