@@ -524,3 +524,236 @@ describe('#2310 T-41 — the created-picture row', () => {
     })
   })
 })
+
+function savedPicturedAnswer(id: string, turnId: string, content: string, ...callIds: string[]): ChatMessage {
+  return {
+    id,
+    turnId,
+    role: 'assistant',
+    agentId: 'agent-1',
+    content,
+    timestamp: NOW(),
+    status: 'done',
+    tool_calls: callIds.map(callId => savedCall(callId, { text: successText(`images/${callId}.png`) }, 'success')),
+    media: callIds.map(callId => attachment(mediaUrl(callId), `${callId}.png`, callId, lib(`images/${callId}.png`))),
+  }
+}
+
+function personMessage(id: string, content: string): ChatMessage {
+  return { id, role: 'user', content, timestamp: NOW(), status: 'done' }
+}
+
+function announceTurn(turnId: string): void {
+  sendFrames([{
+    type: 'turn_started', session_id: SID,
+    active_turn: { turn_id: turnId, agent_id: 'agent-1', started_at: NOW() },
+  }])
+}
+
+function answerToken(id: string, turnId: string, content: string): ServerFrame {
+  return { type: 'token', session_id: SID, message_id: id, turn_id: turnId, agent_id: 'agent-1', content }
+}
+
+function personEcho(message: ChatMessage): ServerFrame {
+  return { type: 'user_message', session_id: SID, id: message.id, content: message.content, timestamp: message.timestamp }
+}
+
+function completePicture(callId: string): void {
+  const path = `images/${callId}.png`
+  sendFrames([
+    startFrame(callId),
+    mediaFrame(callId, [part(mediaUrl(callId), `${callId}.png`, lib(path))]),
+    resultFrame(callId, successText(path), 'success'),
+  ])
+}
+
+function expectTranscriptOrder(...ids: string[]): void {
+  const messages = document.querySelectorAll('[data-testid="assistant-message"], [data-testid="user-message"]')
+  expect(Array.from(messages, message => message.getAttribute('data-message-id')), 'answers and person messages stay in order').toEqual(ids)
+}
+
+function answerScope(id: string, turnId: string) {
+  const answer = document.querySelector<HTMLElement>(`[data-testid="assistant-message"][data-message-id="${id}"]`)
+  if (!answer) throw new Error(`Answer ${id} is not rendered`)
+  expect(answer.getAttribute('data-turn-id'), `turn ID of ${id}`).toBe(turnId)
+  return within(answer)
+}
+
+function expectLargePicture(id: string, turnId: string, callId: string): void {
+  const answer = answerScope(id, turnId)
+  const groupedCalls = answer.queryAllByTestId('create-image-thumbnail').map(callIdOf)
+  expect(groupedCalls, `no grouped pictures under ${id}`).toEqual([])
+  expect(answer.queryByTestId('create-image-row'), `no picture row under ${id}`).toBeNull()
+  const large = answer.getByTestId('create-image-picture')
+  expect(callIdOf(large), `only ${id}'s own picture is large`).toBe(callId)
+  expect(within(large).getByAltText(`${callId}.png`).getAttribute('src'), `picture source under ${id}`).toBe(mediaUrl(callId))
+}
+
+function expectPictureRow(id: string, turnId: string, callIds: readonly string[]): void {
+  const answer = answerScope(id, turnId)
+  const row = within(answer.getByTestId('create-image-row'))
+  expect(row.getByText('2 pictures', { exact: true }).textContent).toBe('2 pictures')
+  const thumbnails = row.getAllByTestId('create-image-thumbnail')
+  expect(thumbnails.map(callIdOf), `thumbnail call order under ${id}`).toEqual(callIds)
+  expect(thumbnails.map(thumb => thumb.getAttribute('src')), `thumbnail source order under ${id}`).toEqual(callIds.map(mediaUrl))
+  expect(answer.queryAllByTestId('create-image-picture'), `no duplicate large picture under ${id}`).toHaveLength(0)
+}
+
+function expectPictureOrder(...callIds: string[]): void {
+  const pictures = document.querySelectorAll('[data-testid="create-image-picture"], [data-testid="create-image-thumbnail"]')
+  expect(Array.from(pictures, callIdOf), 'created pictures appear once each, in reading order').toEqual(callIds)
+  for (const callId of callIds) {
+    expect(within(document.body).getAllByAltText(`${callId}.png`), `no ordinary-media duplicate of ${callId}`).toHaveLength(1)
+  }
+}
+
+const repeatedTurn = 'turn-repeated'
+const olderAnswerId = 'answer-older'
+const newerAnswerId = 'answer-newer'
+const betweenAnswersId = 'person-between-answers'
+const olderCall = 'call-older'
+// Use a non-alphabetical order to catch a sort by file name instead of call order.
+const newerCalls = ['call-newer-z', 'call-newer-a'] as const
+const betweenAnswersText = 'Now make two more pictures.'
+
+function expectRepeatedTurnPictures(): void {
+  expectTranscriptOrder(olderAnswerId, betweenAnswersId, newerAnswerId)
+  expectLargePicture(olderAnswerId, repeatedTurn, olderCall)
+  expectPictureRow(newerAnswerId, repeatedTurn, newerCalls)
+  expectPictureOrder(olderCall, ...newerCalls)
+}
+
+describe('#2310 T-41 — which answer owns the pictures', () => {
+  it('saved transcript: repeated turn IDs keep the large picture in the older answer and the ordered row in the newer one', async () => {
+    await withVirtualizerMetrics(async () => {
+      seedSession([
+        savedPicturedAnswer(olderAnswerId, repeatedTurn, 'Here is the first picture.', olderCall),
+        personMessage(betweenAnswersId, betweenAnswersText),
+        savedPicturedAnswer(newerAnswerId, repeatedTurn, 'Here are two more.', ...newerCalls),
+      ])
+      await mountScreen()
+      await waitFor(expectRepeatedTurnPictures)
+    })
+  })
+
+  it('saved transcript: loading only the newer answer keeps the same ordered two-picture row', async () => {
+    await withVirtualizerMetrics(async () => {
+      seedSession([savedPicturedAnswer(newerAnswerId, repeatedTurn, 'Here are two more.', ...newerCalls)])
+      await mountScreen()
+      await waitFor(() => {
+        expectTranscriptOrder(newerAnswerId)
+        expectPictureRow(newerAnswerId, repeatedTurn, newerCalls)
+        expectPictureOrder(...newerCalls)
+      })
+    })
+  })
+
+  it('a live answer reusing a saved turn ID keeps the same picture ownership and order through done and a fresh transcript mount', async () => {
+    await withVirtualizerMetrics(async () => {
+      seedSession([savedPicturedAnswer(olderAnswerId, repeatedTurn, 'Here is the first picture.', olderCall)])
+      const view = await mountScreen()
+      await waitFor(() => expectLargePicture(olderAnswerId, repeatedTurn, olderCall))
+
+      sendFrames([personEcho(personMessage(betweenAnswersId, betweenAnswersText))])
+      announceTurn(repeatedTurn)
+      sendFrames([answerToken(newerAnswerId, repeatedTurn, 'Here are two more.')])
+      for (const callId of newerCalls) completePicture(callId)
+      expect(useChatStore.getState().isStreaming, 'the newer answer is still live').toBe(true)
+      await waitFor(expectRepeatedTurnPictures)
+
+      sendFrames([{
+        type: 'done', session_id: SID, turn_id: repeatedTurn, message_id: newerAnswerId, stats: { tokens: 9, cost: 0 },
+      }])
+      expect(useChatStore.getState().isStreaming, 'done ends the live answer').toBe(false)
+      await waitFor(expectRepeatedTurnPictures)
+
+      const finalized = useChatStore.getState().messages
+      view.unmount()
+      seedSession(finalized)
+      await mountScreen()
+      await waitFor(expectRepeatedTurnPictures)
+    })
+  })
+
+  it('two sequential pictured calls in one live answer form one ordered row', async () => {
+    const turnId = 'turn-two-rounds'
+    const answerId = 'answer-two-rounds'
+    const firstCall = 'call-round-first'
+    const secondCall = 'call-round-second'
+    await withVirtualizerMetrics(async () => {
+      seedSession([])
+      await mountScreen()
+      announceTurn(turnId)
+      sendFrames([answerToken(answerId, turnId, 'Here is the first picture.')])
+      completePicture(firstCall)
+      await waitFor(() => expectLargePicture(answerId, turnId, firstCall))
+      expect(useChatStore.getState().toolCalls[firstCall]?.status, 'the first result has settled before the next start').toBe('success')
+
+      sendFrames([answerToken('second-round-token', turnId, 'Now the next picture.')])
+      completePicture(secondCall)
+      await waitFor(() => {
+        expectTranscriptOrder(answerId)
+        expectPictureRow(answerId, turnId, [firstCall, secondCall])
+        expectPictureOrder(firstCall, secondCall)
+      })
+    })
+  })
+
+  it('a person message inside a live turn leaves one large picture on each side rather than a shared row', async () => {
+    const turnId = 'turn-with-person-message'
+    const beforeId = 'answer-before-person'
+    const afterId = 'answer-after-person'
+    const beforeCall = 'call-before-person'
+    const afterCall = 'call-after-person'
+    const between = personMessage('person-mid-turn', 'Make the next picture different.')
+    await withVirtualizerMetrics(async () => {
+      seedSession([])
+      await mountScreen()
+      announceTurn(turnId)
+      sendFrames([answerToken(beforeId, turnId, 'Here is the first picture.')])
+      completePicture(beforeCall)
+      await waitFor(() => expectLargePicture(beforeId, turnId, beforeCall))
+
+      sendFrames([personEcho(between), answerToken(afterId, turnId, 'Here is the next one.')])
+      completePicture(afterCall)
+      expect(useChatStore.getState().isStreaming, 'there was no turn end between the pictures').toBe(true)
+      await waitFor(() => {
+        expectTranscriptOrder(beforeId, between.id, afterId)
+        expectLargePicture(beforeId, turnId, beforeCall)
+        expectLargePicture(afterId, turnId, afterCall)
+        expect(rows(), 'no shared row crosses the person message').toHaveLength(0)
+        expectPictureOrder(beforeCall, afterCall)
+      })
+    })
+  })
+
+  it('saved transcript: a picture with no loaded call remains ordinary media in its own answer', async () => {
+    const turnId = 'turn-with-missing-call'
+    const missingAnswer = 'answer-with-missing-call'
+    const knownAnswer = 'answer-with-known-call'
+    const filename = 'missing-call.png'
+    const url = mediaUrl('missing-call-image')
+    const knownCall = 'call-still-present'
+    await withVirtualizerMetrics(async () => {
+      seedSession([
+        {
+          ...savedPicturedAnswer(missingAnswer, turnId, 'Here is the saved picture.'),
+          media: [attachment(url, filename, 'call-not-on-page', lib(`images/${filename}`))],
+        },
+        savedPicturedAnswer(knownAnswer, turnId, 'Here is the next picture.', knownCall),
+      ])
+      await mountScreen()
+      await waitFor(() => {
+        expectTranscriptOrder(missingAnswer, knownAnswer)
+        const owner = answerScope(missingAnswer, turnId)
+        const ordinaryImage = owner.getByAltText(filename, { exact: true })
+        expect(ordinaryImage.getAttribute('src'), 'missing call does not hide the image').toBe(url)
+        expect(owner.getByRole('button', { name: `Open ${filename} in Library` }).getAttribute('data-testid')).toBe('assistant-media-open-in-library')
+        expect(within(document.body).getAllByAltText(filename, { exact: true }), 'the image is displayed only in its original answer').toEqual([ordinaryImage])
+        expectLargePicture(knownAnswer, turnId, knownCall)
+        expect(rows(), 'the unowned call does not create or join a picture row').toHaveLength(0)
+        expectPictureOrder(knownCall)
+      })
+    })
+  })
+})
