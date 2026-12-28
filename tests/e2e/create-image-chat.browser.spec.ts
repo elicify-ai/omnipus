@@ -221,6 +221,70 @@ function lineTop(page: Page, marker: string): Promise<number | null> {
   }, marker)
 }
 
+function tokenFrame(messageId: string, content: string, turnId = 'turn-browser') {
+  return { type: 'token', session_id: SID, agent_id: 'agent-1', turn_id: turnId, message_id: messageId, content }
+}
+
+function trailingText(tag: string): string {
+  return Array.from({ length: 28 }, (_, i) => `${tag}${i + 1}`).join('\n\n')
+}
+
+async function waitForText(page: Page, text: string): Promise<void> {
+  await page.waitForFunction((value) => (document.body.textContent ?? '').includes(value), text, { timeout: 8_000 })
+}
+
+/** Top of the rendered text node holding the marker, measured through a DOM Range. */
+function markedLineTop(page: Page, marker: string): Promise<number> {
+  return page.evaluate((text) => {
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
+    let node: Node | null
+    while ((node = walker.nextNode())) {
+      if ((node.textContent ?? '').includes(text)) {
+        const range = document.createRange()
+        range.selectNodeContents(node)
+        const rects = range.getClientRects()
+        const rect = rects.length > 0 ? rects[0] : range.getBoundingClientRect()
+        return rect.top
+      }
+    }
+    return Number.NaN
+  }, marker)
+}
+
+async function scrollReaderToLine(page: Page, marker: string, topOffset = 220): Promise<{ scrollTop: number; maxScroll: number }> {
+  const placed = await page.evaluate(async ({ text, margin }) => {
+    const list = document.querySelector<HTMLElement>('[data-testid="virtualized-message-list"]')
+    if (!list) return null
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
+    let node: Node | null
+    let el: HTMLElement | null = null
+    while ((node = walker.nextNode())) {
+      if ((node.textContent ?? '').includes(text)) { el = node.parentElement; break }
+    }
+    if (!el) return null
+    // Start at the live end, then move upward like a reader, so the viewport
+    // sees the upward movement and leaves follow-latest.
+    list.scrollTop = list.scrollHeight
+    await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+    const lineY = el.getBoundingClientRect().top
+    const listY = list.getBoundingClientRect().top
+    list.scrollTop = Math.max(0, list.scrollTop + (lineY - listY) - margin)
+    await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+    return { scrollTop: list.scrollTop, maxScroll: Math.max(0, list.scrollHeight - list.clientHeight) }
+  }, { text: marker, margin: topOffset })
+  if (!placed) throw new Error(`SETUP: marked reading line "${marker}" was not found`)
+  await page.waitForTimeout(120)
+  return placed
+}
+
+async function settleFrames(page: Page): Promise<void> {
+  await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
+}
+
+async function waitForPictureCall(page: Page, callId: string): Promise<void> {
+  await page.waitForFunction((id) => document.querySelector(`[data-created-image-focus="picture"][data-image-call-id="${id}"]`) !== null, callId, { timeout: 8_000 })
+}
+
 // ── T-40 reading place ──────────────────────────────────────────────────────
 test('T-40: waiting frames have the three shapes, frame→picture and frame→failure keep a marked reading line within 1 px, a square frame holds a 1536 × 1024 picture, and a row forms', async ({ browser }) => {
   const { page, close } = await openFixture(browser, { width: 1280, height: 900 })
@@ -508,6 +572,210 @@ test('T-42: keyboard focus when a lone picture fails without a link goes to the 
     await page.keyboard.press('Enter')
     // Activating the action must not throw (the router handles the navigation).
     expect(await page.evaluate(() => (window as unknown as { __fatal: string | null }).__fatal), 'Enter on the error action leaves the app healthy').toBeNull()
+  } finally {
+    await close()
+  }
+})
+
+// ── T-40 reading-place anchor variants and negative control ─────────────────
+test('T-40: a picture below a marked reading line keeps that line within 1 px and its name and actions below the picture', async ({ browser }) => {
+  const { page, close } = await openFixture(browser, { width: 1280, height: 900 })
+  try {
+    await seed(page, streamingTurn(), true)
+    const marker = 'Marked reading line above the picture.'
+    await frame(page, tokenFrame('live-assistant', marker))
+    await waitForText(page, marker)
+    await frame(page, startFrame('call-below-line', 'square'))
+    await waitForTestId(page, 'create-image-frame')
+    await frame(page, tokenFrame('live-assistant', trailingText('bt')))
+    await waitForText(page, 'bt28')
+    const frameBox = await box(page, 'call-below-line', 'create-image-frame')
+    expect(frameBox, 'SETUP: the waiting frame is drawn below the marked line').not.toBeNull()
+    expect(Math.abs((frameBox as { width: number }).width - 300), 'S-01: square waiting frame is 300 px wide').toBeLessThanOrEqual(1)
+    expect(Math.abs((frameBox as { height: number }).height - 300), 'S-01: square waiting frame is 300 px tall').toBeLessThanOrEqual(1)
+    const lineBefore = await markedLineTop(page, marker)
+    expect(Number.isFinite(lineBefore), 'SETUP: the marked line is measurable').toBe(true)
+    expect(lineBefore, 'SETUP: the marked line sits above the waiting frame').toBeLessThan((frameBox as { y: number }).y)
+
+    const placed = await scrollReaderToLine(page, marker, 220)
+    expect(placed.maxScroll, 'SETUP: the conversation overflows so the reader can be scrolled up').toBeGreaterThan(0)
+    expect(placed.scrollTop, 'SETUP: the reader is away from the live end, not following the newest content').toBeLessThan(placed.maxScroll - 1)
+    const before = await markedLineTop(page, marker)
+
+    await frame(page, mediaFrame('call-below-line', [part(mediaUrl('m-below'), 'below.png', lib('images/below.png'))]))
+    await frame(page, resultFrame('call-below-line', successText('images/below.png'), 'success'))
+    await waitForPictureCall(page, 'call-below-line')
+    await settleFrames(page)
+    const after = await markedLineTop(page, marker)
+    expect(Number.isFinite(after), 'the marked reading line is still in the DOM').toBe(true)
+    expect(Math.abs(after - before), 'S-02: a picture below the marked line moves the line by at most 1 px').toBeLessThanOrEqual(1)
+
+    const picture = await box(page, 'call-below-line', 'create-image-enlarge')
+    expect(picture, 'the square picture control is drawn').not.toBeNull()
+    expect(Math.abs((picture as { width: number }).width - 300), 'square picture is 300 px wide').toBeLessThanOrEqual(1)
+    expect(Math.abs((picture as { height: number }).height - 300), 'square picture is 300 px tall').toBeLessThanOrEqual(1)
+    expect(await markedLineTop(page, marker), 'the reading line stays above the picture that arrived below it').toBeLessThan((picture as { y: number }).y)
+    const belowPicture = await page.evaluate(() => {
+      const control = document.querySelector<HTMLElement>('[data-created-image-focus="picture"][data-image-call-id="call-below-line"]')
+      if (!control) return null
+      const bottom = control.getBoundingClientRect().bottom
+      const name = [...document.querySelectorAll<HTMLElement>('span')].find(el => (el.textContent ?? '').trim() === 'below.png')
+      const actions = [...document.querySelectorAll<HTMLElement>('[data-testid="create-image-open-library"], [data-testid="create-image-change"]')]
+        .map(el => ({ text: (el.textContent ?? '').trim(), top: el.getBoundingClientRect().top }))
+      return { bottom, nameTop: name?.getBoundingClientRect().top ?? null, actions }
+    })
+    expect(belowPicture, 'SETUP: the picture control is in the DOM').not.toBeNull()
+    expect(belowPicture!.actions.map(action => action.text), 'S-02: Open in Library and Change this picture are shown below the picture').toEqual(['Open in Library', 'Change this picture'])
+    expect(belowPicture!.nameTop, 'S-02: the file name is below the picture').not.toBeNull()
+    expect((belowPicture!.nameTop as number), 'S-02: the file name is below the picture').toBeGreaterThanOrEqual(belowPicture!.bottom - 1)
+    for (const action of belowPicture!.actions) {
+      expect(action.top, `S-02: "${action.text}" is below the picture`).toBeGreaterThanOrEqual(belowPicture!.bottom - 1)
+    }
+  } finally {
+    await close()
+  }
+})
+
+test('T-40: a picture above a marked reading line keeps that line within 1 px', async ({ browser }) => {
+  const { page, close } = await openFixture(browser, { width: 1280, height: 900 })
+  try {
+    await seed(page, streamingTurn(), true)
+    const marker = 'Marked reading line below the picture.'
+    await frame(page, startFrame('call-above-line', 'square'))
+    await waitForTestId(page, 'create-image-frame')
+    await frame(page, tokenFrame('live-assistant', `${marker}\n\n${trailingText('at')}`))
+    await waitForText(page, marker)
+    await waitForText(page, 'at28')
+    const frameBox = await box(page, 'call-above-line', 'create-image-frame')
+    expect(frameBox, 'SETUP: the waiting frame is drawn above the marked line').not.toBeNull()
+    expect(Math.abs((frameBox as { height: number }).height - 300), 'S-01: square waiting frame is 300 px tall').toBeLessThanOrEqual(1)
+    const lineBefore = await markedLineTop(page, marker)
+    expect(lineBefore, 'SETUP: the marked line sits below the waiting frame').toBeGreaterThanOrEqual((frameBox as { y: number }).y + (frameBox as { height: number }).height - 1)
+
+    const placed = await scrollReaderToLine(page, marker, 220)
+    expect(placed.maxScroll, 'SETUP: the conversation overflows so the reader can be scrolled up').toBeGreaterThan(0)
+    expect(placed.scrollTop, 'SETUP: the reader is away from the live end, not following the newest content').toBeLessThan(placed.maxScroll - 1)
+    const before = await markedLineTop(page, marker)
+
+    await frame(page, mediaFrame('call-above-line', [part(mediaUrl('m-above'), 'above.png', lib('images/above.png'))]))
+    await frame(page, resultFrame('call-above-line', successText('images/above.png'), 'success'))
+    await waitForPictureCall(page, 'call-above-line')
+    await settleFrames(page)
+    const after = await markedLineTop(page, marker)
+    expect(Number.isFinite(after), 'the marked reading line is still in the DOM').toBe(true)
+    expect(Math.abs(after - before), 'S-02: a picture above the marked line keeps the frame’s height and moves the line by at most 1 px').toBeLessThanOrEqual(1)
+
+    const picture = await box(page, 'call-above-line', 'create-image-enlarge')
+    expect(picture, 'the square picture control is drawn').not.toBeNull()
+    expect(Math.abs((picture as { width: number }).width - 300), 'square picture is 300 px wide').toBeLessThanOrEqual(1)
+    expect(Math.abs((picture as { height: number }).height - 300), 'square picture is 300 px tall').toBeLessThanOrEqual(1)
+    expect(await markedLineTop(page, marker), 'the reading line stays below the picture that arrived above it').toBeGreaterThanOrEqual((picture as { y: number }).y + (picture as { height: number }).height - 1)
+  } finally {
+    await close()
+  }
+})
+
+test('T-40: a marked reading line between an upper and a lower waiting frame keeps its place as each picture arrives and a row forms', async ({ browser }) => {
+  const { page, close } = await openFixture(browser, { width: 1280, height: 900 })
+  try {
+    await seed(page, streamingTurn(), true)
+    const marker = 'Marked reading line between two pictures.'
+    await frame(page, startFrame('call-between-a', 'square'))
+    await frame(page, tokenFrame('live-assistant', marker))
+    await frame(page, startFrame('call-between-b', 'square'))
+    await frame(page, tokenFrame('live-assistant', trailingText('mt')))
+    await waitForText(page, marker)
+    await waitForText(page, 'mt28')
+    await page.waitForFunction(() => document.querySelectorAll('[data-testid="create-image-frame"]').length === 2, undefined, { timeout: 8_000 })
+    const frameA = await box(page, 'call-between-a', 'create-image-frame')
+    const frameB = await box(page, 'call-between-b', 'create-image-frame')
+    expect(frameA, 'SETUP: upper waiting frame is drawn').not.toBeNull()
+    expect(frameB, 'SETUP: lower waiting frame is drawn').not.toBeNull()
+    const lineBefore = await markedLineTop(page, marker)
+    expect(lineBefore, 'SETUP: the marked line sits below the upper frame').toBeGreaterThanOrEqual((frameA as { y: number }).y + (frameA as { height: number }).height - 1)
+    expect(lineBefore, 'SETUP: the marked line sits above the lower frame').toBeLessThanOrEqual((frameB as { y: number }).y)
+
+    const placed = await scrollReaderToLine(page, marker, 220)
+    expect(placed.maxScroll, 'SETUP: the conversation overflows so the reader can be scrolled up').toBeGreaterThan(0)
+    expect(placed.scrollTop, 'SETUP: the reader is away from the live end, not following the newest content').toBeLessThan(placed.maxScroll - 1)
+    const before = await markedLineTop(page, marker)
+
+    await frame(page, mediaFrame('call-between-a', [part(mediaUrl('m-between-a'), 'between-a.png', lib('images/between-a.png'))]))
+    await frame(page, resultFrame('call-between-a', successText('images/between-a.png'), 'success'))
+    await waitForPictureCall(page, 'call-between-a')
+    await settleFrames(page)
+    const afterUpper = await markedLineTop(page, marker)
+    expect(Number.isFinite(afterUpper), 'the marked reading line is still in the DOM').toBe(true)
+    expect(Math.abs(afterUpper - before), 'S-02: the picture above the marked line moves it by at most 1 px').toBeLessThanOrEqual(1)
+    const lineStillBetween = await markedLineTop(page, marker)
+    const frameBAfterUpper = await box(page, 'call-between-b', 'create-image-frame')
+    expect(frameBAfterUpper, 'SETUP: the lower waiting frame is still drawn').not.toBeNull()
+    expect(lineStillBetween, 'the marked line still sits above the lower waiting frame').toBeLessThan((frameBAfterUpper as { y: number }).y)
+
+    await frame(page, mediaFrame('call-between-b', [part(mediaUrl('m-between-b'), 'between-b.png', lib('images/between-b.png'))]))
+    await frame(page, resultFrame('call-between-b', successText('images/between-b.png'), 'success'))
+    await waitForTestId(page, 'create-image-row')
+    const rowPictures = await page.evaluate(() => Array.from(document.querySelectorAll<HTMLElement>('[data-created-image-focus="picture"]'))
+      .map(el => ({ callId: el.dataset.imageCallId ?? '', testId: el.dataset.testid ?? el.getAttribute('data-testid') ?? '' })))
+    expect(rowPictures.map(item => item.callId), 'FR-26: the row holds each picture exactly once, in order').toEqual(['call-between-a', 'call-between-b'])
+    expect(rowPictures.map(item => item.testId), 'FR-26: both row pictures are thumbnails').toEqual(['create-image-thumbnail', 'create-image-thumbnail'])
+    await page.waitForFunction(() => (document.body.textContent ?? '').includes('2 pictures'), undefined, { timeout: 8_000 })
+    const afterRow = await page.evaluate((text) => {
+      const row = document.querySelector<HTMLElement>('[data-testid="create-image-row"]')
+      if (!row) return null
+      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
+      let node: Node | null
+      let lineTop: number | null = null
+      while ((node = walker.nextNode())) {
+        if ((node.textContent ?? '').includes(text)) {
+          const range = document.createRange()
+          range.selectNodeContents(node)
+          const rect = range.getClientRects()[0] ?? range.getBoundingClientRect()
+          lineTop = rect.top
+          break
+        }
+      }
+      return { rowBottom: row.getBoundingClientRect().bottom, lineTop }
+    }, marker)
+    expect(afterRow, 'SETUP: the row and marked line are in the DOM').not.toBeNull()
+    expect(afterRow!.lineTop, 'the marked reading line remains after the row forms').not.toBeNull()
+    expect(afterRow!.lineTop as number, 'the marked reading line follows the row and is not covered by it').toBeGreaterThanOrEqual(afterRow!.rowBottom - 1)
+  } finally {
+    await close()
+  }
+})
+
+test('T-40 negative control: a waiting frame of wrong height moves the marked line by more than 1 px, so the measurement catches it', async ({ browser }) => {
+  const { page, close } = await openFixture(browser, { width: 1280, height: 900 })
+  try {
+    await page.addStyleTag({
+      content: '[data-testid="create-image-frame"][data-image-call-id="call-wrong-height"] { height: 420px !important; aspect-ratio: auto !important; }',
+    })
+    await seed(page, streamingTurn(), true)
+    const marker = 'Marked reading line below the wrong-height frame.'
+    await frame(page, startFrame('call-wrong-height', 'square'))
+    await waitForTestId(page, 'create-image-frame')
+    await frame(page, tokenFrame('live-assistant', `${marker}\n\n${trailingText('wh')}`))
+    await waitForText(page, marker)
+    await waitForText(page, 'wh28')
+    const wrongFrame = await box(page, 'call-wrong-height', 'create-image-frame')
+    expect(wrongFrame, 'SETUP: the waiting frame is drawn').not.toBeNull()
+    expect(Math.abs((wrongFrame as { height: number }).height - 420), 'SETUP: the frame is deliberately 420 px tall instead of 300 px').toBeLessThanOrEqual(1)
+    const lineBeforeFrame = await markedLineTop(page, marker)
+    expect(lineBeforeFrame, 'SETUP: the marked line sits below the wrong-height frame').toBeGreaterThanOrEqual((wrongFrame as { y: number }).y + (wrongFrame as { height: number }).height - 1)
+
+    const placed = await scrollReaderToLine(page, marker, 220)
+    expect(placed.maxScroll, 'SETUP: the conversation overflows so the reader can be scrolled up').toBeGreaterThan(0)
+    expect(placed.scrollTop, 'SETUP: the reader is away from the live end, not following the newest content').toBeLessThan(placed.maxScroll - 1)
+    const before = await markedLineTop(page, marker)
+
+    await frame(page, mediaFrame('call-wrong-height', [part(mediaUrl('m-wrong'), 'wrong-height.png', lib('images/wrong-height.png'))]))
+    await frame(page, resultFrame('call-wrong-height', successText('images/wrong-height.png'), 'success'))
+    await waitForPictureCall(page, 'call-wrong-height')
+    await settleFrames(page)
+    const after = await markedLineTop(page, marker)
+    const movement = Math.abs(after - before)
+    expect(movement, `negative control: a 420 px frame becoming a 300 px picture must move the marked line by more than 1 px (measured ${movement} px)`).toBeGreaterThan(1)
   } finally {
     await close()
   }
