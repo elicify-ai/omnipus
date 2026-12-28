@@ -110,6 +110,8 @@ export function ModelPicker({
     // Clear the session's explicit choice at once; no send or response required.
     warnModelChoiceStorageFailure(writeSessionModelChoice(activeSessionId, null))
     setNextEffort('', false)
+    // The note of an earlier switch speaks of an effort that is gone now.
+    effort.setNote(null)
     addToast({ message: 'Reverted to agent default for next message', variant: 'default' })
   }
 
@@ -166,8 +168,16 @@ export function ModelPicker({
   // lists are loaded, so a list that is late or failed never looks as if the
   // model were missing from it. A listed agent model is left exactly as it is,
   // and so is an empty list: its hint and the way to type a name stay.
+  // The agent's default is a pair: with a known provider only that provider's
+  // listing counts, so the same name under another provider does not hide the
+  // row. Without a known provider the name under any provider counts.
   const listsLoaded = !listFailed && !agentsQuery.isPending && !providersQuery.isPending
-  const unlistedAgentModel = listsLoaded && availableModels.length > 0 && agentPair.model && !availableModels.includes(agentPair.model)
+  const agentModel = agentPair.model ?? ''
+  const nameListed = availableModels.includes(agentModel)
+  const agentModelListed = agentPair.provider
+    ? usableProviders.some((p) => p.id === agentPair.provider && (p.models ?? []).includes(agentModel))
+    : nameListed
+  const unlistedAgentModel = listsLoaded && availableModels.length > 0 && agentPair.model && !agentModelListed
     ? agentPair.model
     : null
   const offeredGroups = unlistedAgentModel
@@ -180,16 +190,24 @@ export function ModelPicker({
       clearModelField()
       return
     }
-    // The unlisted agent model cannot be stored as a pick of this chat: no
-    // provider offers it. Choosing its row hands the chat back to the agent.
+    // The unlisted agent model cannot be stored as a pick of this chat: its
+    // provider does not offer it. Choosing its row hands the chat back to the
+    // agent. When another provider lists the same name, only the row's
+    // provider tells the two apart, so the pair decides below.
     if (model === unlistedAgentModel) {
-      if (nextModel) clearModelField()
+      if (!nameListed && nextModel) clearModelField()
       return
     }
     effort.switcher.selectorHandlers.onChange(model)
   }
   function onSelectorPairChange(pair: { model: string; provider: string }) {
-    if (pair.model === unlistedAgentModel) return
+    if (pair.model === unlistedAgentModel) {
+      if (!nameListed) return
+      if (pair.provider === agentPair.provider) {
+        if (nextModel) clearModelField()
+        return
+      }
+    }
     effort.switcher.selectorHandlers.onPairChange(pair)
   }
 
