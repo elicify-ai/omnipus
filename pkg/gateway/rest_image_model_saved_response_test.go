@@ -1,8 +1,8 @@
 package gateway
 
 import (
+	"bytes"
 	"context"
-	"io"
 	"log"
 	"log/slog"
 	"net/http"
@@ -54,8 +54,8 @@ func TestLaneB22310ImageModelPutAnswersItsSavedPairAfterLaterDelete(t *testing.T
 	})
 	var encountered atomic.Bool
 	var beforeDelete, deleted *httptest.ResponseRecorder
-	// Use an enabled WARN sink independent of package log to avoid re-entry.
-	warnings := slog.NewTextHandler(io.Discard, &slog.HandlerOptions{Level: slog.LevelWarn})
+	// Keep WARN enabled and write to a private buffer to avoid re-entering package log.
+	warnings := slog.NewTextHandler(&bytes.Buffer{}, &slog.HandlerOptions{Level: slog.LevelWarn})
 	observer := laneB2ImageBeforeReply{Handler: warnings, atAuditWarning: func() {
 		if encountered.CompareAndSwap(false, true) {
 			beforeDelete = f.request(http.MethodGet, laneB2ImageModelPath, "")

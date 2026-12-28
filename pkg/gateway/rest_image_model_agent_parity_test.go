@@ -117,8 +117,8 @@ func newLaneB2ImageParity(t *testing.T) *laneB2ImageParity {
 	})
 	p.wireTools()
 	loop.SetReloadFunc(func() error {
-		if err := api.refreshConfigAndRewireServices(api.configPath()); err != nil {
-			return err
+		if refreshErr := api.refreshConfigAndRewireServices(api.configPath()); refreshErr != nil {
+			return refreshErr
 		}
 		return loop.ReloadProviderAndConfig(t.Context(), script, loop.GetConfig())
 	})

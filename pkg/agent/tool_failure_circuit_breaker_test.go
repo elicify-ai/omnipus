@@ -140,8 +140,9 @@ func TestRunTurn_ToolFailureCircuitBreaker_CapsIdenticalRetries(t *testing.T) {
 			"identical, persistently-failing call — the circuit breaker is not refusing attempt %d",
 		toolFailureCircuitBreakThreshold)
 
-	// (2) Every call past the threshold must be denied without dispatch, but
-	// must still announce its start in live chat before the breaker skip.
+	// (2) Every call past the threshold is refused without dispatch. It gets
+	// no start-and-result pair in live chat: announceCall publishes the start
+	// before the breaker emits the skip, and no tool result follows.
 	events := collectEventStream(sub.C)
 	var starts []string
 	var breakerDenials int

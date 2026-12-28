@@ -16,14 +16,16 @@ import (
 // control for both the page boundary and the target of cancellation.
 func TestLaneB22310ImageCallDoesNotChangeHistoryOrCancelTarget(t *testing.T) {
 	const pageSize = 20 // Smallest supported history page.
-	olderIDs := []string{"before"}
+	olderIDs := make([]string, pageSize)
+	olderIDs[0] = "before"
 	for i := 1; i < pageSize-1; i++ {
-		olderIDs = append(olderIDs, fmt.Sprintf("older-%02d", i))
+		olderIDs[i] = fmt.Sprintf("older-%02d", i)
 	}
-	olderIDs = append(olderIDs, "assistant-before")
-	latestIDs := []string{"after"}
+	olderIDs[pageSize-1] = "assistant-before"
+	latestIDs := make([]string, pageSize)
+	latestIDs[0] = "after"
 	for i := 1; i < pageSize; i++ {
-		latestIDs = append(latestIDs, fmt.Sprintf("later-%02d", i))
+		latestIDs[i] = fmt.Sprintf("later-%02d", i)
 	}
 	for _, tc := range []struct {
 		name       string

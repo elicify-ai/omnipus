@@ -381,7 +381,8 @@ func laneCTranslation(t *testing.T, body map[string]any, field, separator, shape
 	a, b, found := strings.Cut(value, separator)
 	w, errW := strconv.ParseFloat(a, 64)
 	h, errH := strconv.ParseFloat(b, 64)
-	if !ok || !found || errW != nil || errH != nil || !(w >= 1 && h >= 1) {
+	validSize := w >= 1 && h >= 1
+	if !ok || !found || errW != nil || errH != nil || !validSize {
 		t.Fatalf("%s for %s = %#v, want two positive dimensions separated by %q", field, shape, body[field], separator)
 	}
 	if (shape == "square" && w != h) || (shape == "landscape" && w <= h) || (shape == "portrait" && w >= h) {

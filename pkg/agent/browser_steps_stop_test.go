@@ -15,6 +15,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/agent/testutil"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/providers"
+	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/elicify-ai/omnipus/pkg/tools"
 )
 
@@ -38,20 +39,23 @@ func lateHardCut(t *testing.T) {
 
 // stepsRun is what a turn with one browser_steps call left behind.
 type stepsRun struct {
-	call  []ToolExecEndPayload
-	turns []TurnEndPayload
+	starts []ToolExecStartPayload
+	call   []ToolExecEndPayload
+	turns  []TurnEndPayload
 }
 
-func runTurnWithSteps(t *testing.T, al *AgentLoop) stepsRun {
+func runTurnWithSteps(t *testing.T, al *AgentLoop, drive func()) stepsRun {
 	t.Helper()
 	sub, unsubscribe := parityS022SubscribeCalls(al)
 	defer unsubscribe()
-	parityS022Turn(t, al, "three things", "steps-stop")
+	drive()
 	var run stepsRun
 	for {
 		select {
 		case evt := <-sub.C:
 			switch p := evt.Payload.(type) {
+			case ToolExecStartPayload:
+				run.starts = append(run.starts, p)
 			case ToolExecEndPayload:
 				if p.Tool == "browser_steps" {
 					run.call = append(run.call, p)
@@ -120,7 +124,14 @@ func TestBrowserSteps_StopStartsNoFurtherStep(t *testing.T) {
 				require.NoError(t, al.MountHook(NamedHook("stop-at", &stopAtHook{tool: row.hook, press: press})))
 			}
 
-			run := runTurnWithSteps(t, al)
+			var sid string
+			run := runTurnWithSteps(t, al, func() {
+				if row.hook == "" {
+					parityS022Turn(t, al, "three things", "steps-stop")
+					return
+				}
+				sid = runSavedBrowserStepsTurn(t, al)
+			})
 
 			stopped := row.during != "" || row.hook != ""
 			require.Equal(t, stopped, accepted.Load(), "the Stop is accepted")
@@ -147,8 +158,61 @@ func TestBrowserSteps_StopStartsNoFurtherStep(t *testing.T) {
 			if stopped {
 				assert.Equal(t, 1, provider.CallCount(), "the model is not asked again")
 			}
+			if row.hook != "" {
+				require.Len(t, run.starts, 1, "only the whole browser_steps call starts in live chat")
+				assert.Equal(t, "browser_steps", run.starts[0].Tool)
+				assert.Equal(t, session.ToolCallID("steps"), run.starts[0].ToolCallID)
+				assert.Equal(t, sid, run.starts[0].SessionID)
+				assertSavedBrowserStepsStop(t, al.GetSessionStore(), sid)
+			}
 		})
 	}
+}
+
+func runSavedBrowserStepsTurn(t *testing.T, al *AgentLoop) string {
+	t.Helper()
+	inst, ok := al.GetRegistry().GetAgent("mia")
+	require.True(t, ok)
+	store := al.GetSessionStore()
+	const channel = "webchat"
+	meta, err := store.NewSession(session.SessionTypeChat, channel, inst.ID)
+	require.NoError(t, err)
+	ws := testHarnessWorkspaceMembershipID
+	require.NoError(t, store.SetMeta(meta.ID, session.MetaPatch{WorkspaceID: &ws}))
+	_, err = al.runAgentLoop(context.Background(), inst, processOptions{
+		SessionKey: meta.ID, Channel: channel, ChatID: meta.ID, WorkspaceID: ws,
+		UserMessage: "three things", DefaultResponse: defaultResponse,
+		TranscriptSessionID: meta.ID, TranscriptStore: store,
+	})
+	require.NoError(t, err)
+	return meta.ID
+}
+
+func assertSavedBrowserStepsStop(t *testing.T, store *session.UnifiedStore, sid string) {
+	t.Helper()
+	reopened, err := session.NewUnifiedStore(store.BaseDir())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
+	page, err := reopened.ReadChatHistoryPage(context.Background(), sid, session.ChatHistoryPageOptions{
+		Limit: session.DefaultChatHistoryLimit,
+		// Fixture sizing only; the assertion exercises history visibility.
+		Weigh: func(_ context.Context, page session.ChatHistoryPage) (session.ChatHistoryWeight, error) {
+			n := int64(256 + len(page.Entries)*128)
+			return session.ChatHistoryWeight{RESTBytes: n, WSBytes: n, ProjectedBytes: n}, nil
+		},
+	})
+	require.NoError(t, err)
+	var calls []session.ToolCall
+	for _, group := range page.Entries {
+		calls = append(calls, group.Entry.ToolCalls...)
+	}
+	require.Len(t, calls, 1, "only the parent call has a saved display record, not the stopped step")
+	assert.Equal(t, "browser_steps", calls[0].Tool)
+	assert.Equal(t, session.ToolCallID("steps"), calls[0].ID)
+	assert.Equal(t, "success", calls[0].Status)
+	text, ok := calls[0].Result["text"].(string)
+	require.True(t, ok, "the parent has a saved result to display")
+	assert.Contains(t, text, "\n1. browser_navigate: done\n2. browser_click: not run\n3. browser_hover: not run")
 }
 
 // On a real page: the button of the last step is not clicked after a Stop.
@@ -183,7 +247,7 @@ func TestBrowserSteps_StopLeavesTheButtonAlone(t *testing.T) {
 				"browser_click": config.ToolPolicyAllow,
 			})
 
-			run := runTurnWithSteps(t, al)
+			run := runTurnWithSteps(t, al, func() { parityS022Turn(t, al, "three things", "steps-stop") })
 
 			require.Equal(t, stop, accepted.Load(), "the Stop is accepted")
 			require.Len(t, run.call, 1)
