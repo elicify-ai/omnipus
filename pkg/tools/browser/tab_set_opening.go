@@ -61,10 +61,18 @@ func (m *BrowserManager) endOpeningLocked(sessionID string, err error) {
 func (m *BrowserManager) stopOpeningsLocked(err error) {
 	for id := range m.opening {
 		m.endOpeningLocked(id, err)
-		if gate := m.tabCommands[id]; gate != nil && gate.stop != nil {
-			gate.stop(err)
-			gate.lifetime, gate.stop = nil, nil
+		if gate := m.tabCommands[id]; gate != nil {
+			gate.endLifetime(err)
 		}
+	}
+}
+
+// endLifetime cancels the operation that holds the gate now. The next one gets a
+// lifetime of its own. Caller must hold BrowserManager.mu.
+func (g *liveTabCommandGate) endLifetime(err error) {
+	if g.stop != nil {
+		g.stop(err)
+		g.lifetime, g.stop = nil, nil
 	}
 }
 
