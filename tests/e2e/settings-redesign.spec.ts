@@ -309,7 +309,7 @@ test.describe('G-07 — the split save (US-2 AS7)', () => {
     await page.getByRole('button', { name: /add override/i }).click()
     await page.getByLabel('Override 1 provider').fill('openai')
     await page.getByLabel('Override 1 model').fill('gpt-x')
-    await page.getByLabel(/Override 1 context length/i).fill('0')
+    await page.getByLabel('Override 1 context length, tokens').fill('0')
     // The screen refuses 0 itself, with the field's own minimum message.
     await expect(page.getByText('Context length must be a whole number of at least 1.'),
       'RED (G-07c/R2-MAJ-005): the screen must refuse a 0 override context length itself').toBeVisible()
