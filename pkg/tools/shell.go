@@ -37,6 +37,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -577,6 +578,20 @@ func (t *ExecTool) executeRun(ctx context.Context, args map[string]any, cb Async
 			return permErr
 		}
 	}
+	// #2291: from here on this call may hold a one-time proxy login (minted
+	// by the pre-flight above, or for Ask further down). It is withdrawn by
+	// default however this function returns — a refusal, an error, or the
+	// end of a foreground run — so a new early return cannot forget it. The
+	// one exception is a background command: the login is handed to
+	// runBackground, which withdraws it on a failed start or when the
+	// command ends (withdrawOnceProxyLogin). perm and its token are read
+	// when the function returns, so a login minted below is covered too.
+	loginHandedOver := false
+	defer func() {
+		if !loginHandedOver && perm != nil {
+			t.withdrawOnceProxyLogin(perm.egressToken)
+		}
+	}()
 
 	// FR-B4 surviving guards (the structural substitution guard) + the
 	// legacy command-text absolute-path scan, now grant-aware (ADR-092
@@ -681,21 +696,9 @@ func (t *ExecTool) executeRun(ctx context.Context, args map[string]any, cb Async
 		}
 	}
 	if perm != nil {
+		// D-13 fix: a single-use "Approve Once" token is scoped to exactly
+		// this one run; the deferred withdrawal above ends it (#2291).
 		lim.EgressProxyToken = perm.egressToken
-		if !runInBackground && strings.HasPrefix(perm.egressToken, onceEgressTokenPrefix) {
-			// D-13 fix: a single-use "Approve Once" token is scoped to
-			// exactly this one foreground run — revoke it once the
-			// command completes so it can never be reused by a later
-			// call, and so sandbox.EgressProxy's runHosts map does not
-			// grow without bound across many one-off approvals.
-			// Background/persistent runs are deliberately NOT covered
-			// here: their process outlives this function returning, so
-			// revoking on this return would cut off a still-running
-			// child. That token instead lingers harmlessly (it can never
-			// be guessed or reused by anything else) until the gateway
-			// restarts — an accepted, documented gap, not a silent one.
-			defer t.proxy.RevokeRunToken(perm.egressToken)
-		}
 	}
 
 	// ADR-063 FR-3.5: carry THIS TURN's filesystem policy to the kernel, so the
@@ -751,9 +754,18 @@ func (t *ExecTool) executeRun(ctx context.Context, args map[string]any, cb Async
 	programSet, execEnv, programNotice := programAttachment(ctx, turnPrograms, command, cwd, execEnv, lim)
 	turnNotice = joinNotice(turnNotice, programNotices(turnPrograms))
 	turnNotice = joinNotice(turnNotice, programNotice)
+	// The proxy login rides in the child's proxy address; hide it, plain and
+	// in the Basic form verbose clients print, wherever the output goes.
+	if lim.EgressProxyToken != "" {
+		programSet.Tokens = append(append([]string(nil), programSet.Tokens...),
+			proxyLoginHiddenForms(lim.EgressProxyToken)...)
+	}
 
 	if runInBackground {
 		ownerSessionID := ToolTranscriptSessionID(ctx)
+		// runBackground now owns the one-time login (see the deferred
+		// withdrawal above).
+		loginHandedOver = true
 		startedResult := t.runBackground(ctx, command, cwd, baseDir, timeoutSeconds, lim, execEnv, programSet, ownerSessionID, cb)
 		// The background START result carries the same truthful notice as the
 		// foreground path: a broken optional runtime never blocks the command,
@@ -764,6 +776,21 @@ func (t *ExecTool) executeRun(ctx context.Context, args map[string]any, cb Async
 	result := t.runForeground(ctx, command, lim, timeoutSeconds, execEnv, programSet)
 	result = t.sweepAfterRun(ctx, command, cwd, baseDir, started, result)
 	return appendRuntimeNotice(result, turnNotice)
+}
+
+// proxyLoginHiddenForms returns every form of a command's proxy login that
+// output hiding replaces (#2291): the plain token, and the Basic form verbose
+// clients print for it — with an empty password, as the proxy address sends
+// it today, and with sandbox.ProxyLoginPassword. Nil for an empty token.
+func proxyLoginHiddenForms(token string) []string {
+	if token == "" {
+		return nil
+	}
+	return []string{
+		token,
+		base64.StdEncoding.EncodeToString([]byte(token + ":")),
+		base64.StdEncoding.EncodeToString([]byte(token + ":" + sandbox.ProxyLoginPassword)),
+	}
 }
 
 // appendRuntimeNotice attaches the per-turn readiness notice to a run result.
