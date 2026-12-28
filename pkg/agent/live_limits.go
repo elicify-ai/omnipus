@@ -267,7 +267,7 @@ func (ll *LiveLimits) lookup(provider, baseURL, model string, localKey func() st
 		return 0, false
 	}
 
-	target, ok := ll.planWithKeyLocked(provider, baseURL, model, localKey)
+	target, ok := ll.planLocked(provider, baseURL, model, localKey)
 	if !ok {
 		return 0, false
 	}
@@ -326,13 +326,9 @@ type liveTarget struct {
 
 // planLocked decides whether and how the key is fetched: the row's
 // protocol (catalog first, then inferred for a custom row) and whether a
-// credential is required and present. ll.mu must be held.
-func (ll *LiveLimits) planLocked(provider, baseURL, model string) (liveTarget, bool) {
-	return ll.planWithKeyLocked(provider, baseURL, model, func() string { return ll.localKey(provider, baseURL, model) })
-}
-
-// planWithKeyLocked is planLocked with the source of a local connection's key.
-func (ll *LiveLimits) planWithKeyLocked(provider, baseURL, model string, localKey func() string) (liveTarget, bool) {
+// credential is required and present. localKey supplies the key of a local
+// provider's connection. ll.mu must be held.
+func (ll *LiveLimits) planLocked(provider, baseURL, model string, localKey func() string) (liveTarget, bool) {
 	t := liveTarget{provider: provider, baseURL: baseURL, model: model}
 	var locality catalog.Locality
 	if row, ok := windowCatalog().Provider(provider); ok {
