@@ -10,8 +10,8 @@ package middleware
 // Threat model and contract:
 //
 // 1. The cookie carries the PLAINTEXT browser sign-in value <id>.<secret>.
-// The server never keeps the secret at rest: browser_sessions.json holds a
-// bcrypt hash of it per sign-in (#1096, signed-in-browsers spec C-1), and
+// The server never keeps the secret at rest: browser_sessions.json holds its
+// SHA-256 digest per sign-in (#1096, signed-in-browsers spec C-1), and
 // ResolveBrowserSignIn (browser_signin.go) does the one comparison.
 //
 // 2. Cookie attributes:
@@ -97,7 +97,7 @@ func RequestIsSecure(r *http.Request) bool {
 // bearer token's body. Encoded length is 43 ASCII characters.
 //
 // The token is the PLAINTEXT cookie value the server sends to the client.
-// The server stores bcrypt(token) at rest; the client carries the plaintext.
+// The server stores only a hash of it at rest; the client carries the plaintext.
 // This is the same pattern as the bearer token (rest_auth.go:243).
 func generateSessionToken() (string, error) {
 	buf := make([]byte, sessionTokenBytes)
@@ -111,7 +111,7 @@ func generateSessionToken() (string, error) {
 // token and its bcrypt hash. Returns (plaintext, hash, error).
 //
 // The returned plaintext is what goes into the cookie value; the hash is what
-// the caller persists to disk (browser_sessions.json). Separating minting
+// the caller persists to disk. Separating minting
 // from I/O lets callers batch the hash write with other disk operations in a
 // single safeUpdateConfigJSON call.
 func MintSessionToken() (string, []byte, error) {
@@ -128,7 +128,7 @@ func MintSessionToken() (string, []byte, error) {
 
 // WriteSessionCookie writes the omnipus-session cookie to w carrying the
 // given plaintext token. This is header-only (no disk I/O) and cannot fail.
-// Callers MUST persist the corresponding bcrypt hash to disk BEFORE calling
+// Callers MUST persist the corresponding hash to disk BEFORE calling
 // this function so the cookie is valid on the next request.
 func WriteSessionCookie(w http.ResponseWriter, r *http.Request, plaintext string) {
 	http.SetCookie(w, &http.Cookie{

@@ -56,7 +56,7 @@ func BrowserSignInFrom(ctx context.Context) *browsersession.Entry {
 
 // ResolveBrowserSignIn resolves the omnipus-session cookie against the
 // sign-in store: the cross-site subresource refusal first (FR-094), then a
-// lookup by id and at most one bcrypt compare (FR-077). The account must
+// lookup by id and at most one digest compare (FR-077). The account must
 // still exist in users. A sign-in 24 hours old or older is refused (FR-079).
 func ResolveBrowserSignIn(
 	r *http.Request,
