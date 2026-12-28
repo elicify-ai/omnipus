@@ -20,10 +20,14 @@ it.each([
   { code: 'provider_error', sentence: general, retryable: false },
   { code: 'network', sentence: unreachable, retryable: true },
 ] as const)('shows $code once and retains the submitted text in the composer', async ({ code, sentence, retryable }) => {
-  app = await openHistory(page([], { sessionId: MAIN_ID }))
+  app = await openHistory(page([], { sessionId: MAIN_ID }), { sendOrigin: true })
+  expect(useConnectionStore.getState().connection?.sendCapability, 'the gateway supports sending from this chat').toBe('supported')
   const user = userEvent.setup()
   const composer = screen.getByRole('combobox', { name: 'Message input' })
+  await waitFor(() => expect(composer, 'the composer is ready after opening history').toBeEnabled())
   await user.type(composer, input)
+  expect(composer).toHaveValue(input)
+  expect(composer, 'plain text leaves suggestions closed').toHaveAttribute('aria-expanded', 'false')
   await user.keyboard('{Enter}')
   const sends = sentMessages(app.socket)
   expect(sends.map(frame => frame.content), 'the real composer submitted the exact text once').toEqual([input])

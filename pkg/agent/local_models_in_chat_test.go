@@ -218,6 +218,14 @@ func TestLocalModelsInChat_RefusesUnconfiguredLocalProviderWithoutCalling(t *tes
 func TestLocalModelsInChat_BareModelDoesNotMatchUnlistedLocalModel(t *testing.T) {
 	p := &localChatPeer{}
 	local := localChatRow("local-fixture-bare", p.serve(t, false), localChatA, true)
+	oneProvider := &config.Config{Providers: []*config.ModelConfig{local}}
+	listed, listedOK := modelresolve.Pair(oneProvider, "", localChatA)
+	require.True(t, listedOK, "a bare model listed by the sole provider resolves")
+	require.Same(t, local, listed)
+	unlisted, unlistedOK := modelresolve.Pair(oneProvider, "", localChatB)
+	assert.False(t, unlistedOK, "a bare unlisted model does not resolve even without competing providers")
+	assert.Nil(t, unlisted)
+
 	f, own := newLocalChatFixture(t, p, local)
 	row, ok := modelresolve.Pair(f.cfg, "", localChatB)
 	assert.False(t, ok, "a bare unlisted model must not resolve")
