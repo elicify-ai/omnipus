@@ -368,7 +368,7 @@ func (sr *streamReplayState) emitFlatToolCall(
 	if err2 := emitFrame(buildStart(tc, sr.effectiveAgentID, parentForFlat)); err2 != nil {
 		return streamReplayStateReturn, err2
 	}
-	if sr.stillActive || tc.Status == "pending" || tc.Status == "running" || tc.Status == "parked" {
+	if sr.stillActive || tc.Status == "pending" || tc.Status == "running" {
 		// A spawn/delegate call whose real sub-turn is still running but
 		// has made no (recorded) nested tool calls yet — e.g. a background
 		// delegate reloaded before its first step landed (symptom:
@@ -378,14 +378,17 @@ func (sr *streamReplayState) emitFlatToolCall(
 		// D4 likewise: any ordinary call still recorded "pending" or "running" has no
 		// completion yet. A result frame would invent one, and
 		// toolCallResultStatus would even present it as a terminal error.
-		// #1229: a "parked" call (AskUserQuestion waiting for the user's
-		// answer) is likewise not a result. The ToolCallResultFrame status enum
-		// has no "parked", and the clamp would turn it into "error" (red
-		// Failed chip after a reload or restart), so the frame is withheld
-		// and the chip stays in progress until the answer arrives.
 		return streamReplayStateContinue, nil
 	}
-	if err2 := emitFrame(buildResult(tc, sr.effectiveAgentID, parentForFlat)); err2 != nil {
+	result := buildResult(tc, sr.effectiveAgentID, parentForFlat)
+	if tc.Status == "parked" {
+		// The call sent its request. The card tracks the response separately.
+		result.Status = "success"
+		if tc.DurationMS == 0 {
+			result.DurationMs = nil
+		}
+	}
+	if err2 := emitFrame(result); err2 != nil {
 		return streamReplayStateReturn, err2
 	}
 	if mf, ok := buildMediaFrame(sr.sessionID, tc, mediaStore, sr.seenPaths, sr.libraryHome, sr.libraryWorkspaceID); ok {

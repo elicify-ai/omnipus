@@ -279,6 +279,8 @@ When an agent asks you questions, a card docks above the message box with one ta
 - Each question except the last shows **Next**; the last is confirmed with **Answer**, which sends every answer at once and is available only when every question is answered. **Cancel** sends nothing.
 - No option is chosen for you in advance — the recommended one is only listed first and marked.
 
+When you reopen a chat, a completed request in the history means the agent sent the request, not that anyone answered it. The question or secret card shows whether it still needs your response.
+
 ### Providing a secret
 
 When an agent needs a key, token or password, its secret card appears above the message box in the chat the request belongs to. A helper's card appears in the original chat that started its helper chain. The card names the asking agent, explains why the value is needed, and shows the exact destination. Check that destination before entering anything; use the card's masked fields, never the chat message box.

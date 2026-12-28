@@ -708,11 +708,11 @@ function rawToToolCall(raw: RawToolCall): ToolCall {
     case 'interrupted':
       status = 'error'
       break
-    // 'parked' → 'running' (same arm as 'pending'): the call (AskUserQuestion)
-    // is waiting for the user's answer, not finished, so it is not a result and
-    // must not show as Failed. Behaviour unchanged (#1229).
-    case 'pending':
+    // Match replay: the call sent its request; the card tracks the response.
     case 'parked':
+      status = 'success'
+      break
+    case 'pending':
     default:
       status = 'running'
       break

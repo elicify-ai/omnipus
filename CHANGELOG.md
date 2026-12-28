@@ -39,6 +39,7 @@ Pre-1.0 versions are tracked by the active release branch rather than by tagged 
 
 ### Fixed
 
+- **Reopened chats show that a request for input was sent.** The question or secure card still shows whether it needs your response.
 - **A Library address with two trailing slashes shows the containing folder.** The not-found notice stays visible. For example, `notes//` now lists the workspace’s top folder instead of the contents of `notes`.
 - **Settings shows a stored sandbox change as saved.** When a change was stored but not in use yet, the page kept saying "1 unsaved change".
 - **"Shell workspace limit" stays on the screen after a save.** Its choices could be replaced for a moment by a note that the limit cannot be changed there.
