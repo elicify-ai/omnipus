@@ -98,12 +98,13 @@
 
 import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest'
 import { render } from '@testing-library/react'
-import { act } from 'react'
+import { act, createElement } from 'react'
 import type { ReactNode } from 'react'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { useChatPreferencesStore } from '@/store/chatPreferences'
+import { ConversationKindContext } from '@/components/chat/conversationSource'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const TOOLS_DIR = join(__dirname, '..', 'components', 'chat', 'tools')
@@ -152,6 +153,7 @@ vi.mock('@assistant-ui/react', async (importOriginal) => {
   const original = await importOriginal<typeof import('@assistant-ui/react')>()
   return {
     ...original,
+    useMessage: () => ({ id: 'tool-registry-fixture-message' }),
     makeAssistantToolUI: (config: Record<string, unknown>) => {
       state.registrations.push({
         file: state.currentFile,
@@ -239,9 +241,29 @@ describe('tool-UI registration surface honours shouldRenderToolCall (#494)', () 
       return state.registrations.filter((r) => r.file === f)
     }
 
-    it('at least one of its registrations renders NOTHING when the gate reports HIDDEN', () => {
-      state.gateResult = false
+    // #2310 FR-24/FR-43: picture calls have a dedicated waiting frame, only in one-to-one chat.
+    const dedicatedPicture = file === 'CreateImageToolUI.tsx'
+
+    function renderPictureRegistration(regs: Registration[], kind: 'session' | 'room') {
+      expect(regs.map(reg => reg.toolName)).toEqual(['create_image'])
+      state.gateCallCount = 0
+      return render(createElement(ConversationKindContext.Provider, { value: kind },
+        createElement(regs[0].render, {
+          ...GENERIC_PROPS, args: { prompt: 'a red boat', shape: 'portrait' }, status: { type: 'running' },
+        }),
+      ))
+    }
+
+    it(dedicatedPicture ? 'renders no picture waiting frame in a group chat' : 'at least one of its registrations renders NOTHING when the gate reports HIDDEN', () => {
+      state.gateResult = dedicatedPicture
       const regs = registrationsFor(file)
+      if (dedicatedPicture) {
+        const { container, unmount } = renderPictureRegistration(regs, 'room')
+        expect(container).toBeEmptyDOMElement()
+        expect(state.gateCallCount, 'picture display does not consult the generic gate').toBe(0)
+        unmount()
+        return
+      }
       let gateHonoured = false
 
       for (const reg of regs) {
@@ -270,9 +292,19 @@ describe('tool-UI registration surface honours shouldRenderToolCall (#494)', () 
       ).toBe(true)
     })
 
-    it('every registration renders real content when the gate reports VISIBLE', () => {
-      state.gateResult = true
+    it(dedicatedPicture ? 'renders the requested picture waiting frame in one-to-one chat' : 'every registration renders real content when the gate reports VISIBLE', () => {
+      state.gateResult = !dedicatedPicture
       const regs = registrationsFor(file)
+      if (dedicatedPicture) {
+        const view = renderPictureRegistration(regs, 'session')
+        const frame = view.getByTestId('create-image-frame')
+        expect(frame).toHaveAttribute('data-image-call-id', GENERIC_PROPS.toolCallId)
+        expect(frame).toHaveAttribute('data-image-shape', 'portrait')
+        expect(view.getByText('Making the picture…', { exact: true })).toBeVisible()
+        expect(state.gateCallCount, 'picture display does not consult the generic gate').toBe(0)
+        view.unmount()
+        return
+      }
       expect(regs.length).toBeGreaterThan(0)
 
       for (const reg of regs) {

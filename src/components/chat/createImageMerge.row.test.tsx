@@ -32,7 +32,7 @@ import type { Message as WireMessage } from '@/lib/api/generated/openapi-types'
 import type { CatchUpCompleteFrame, DoneFrame, MediaFrame, ServerFrame } from '@/lib/api/generated/asyncapi-types'
 import { emptyHistoryPage, type HistoryReadPort } from '../../../tests/chat-history-paging/legacy-fixtures'
 import {
-  STAMP, entry, expectValidPage, page, pos, snapshot,
+  STAMP, entry, expectValidPage, page, pos, replay, snapshot,
 } from '../../../tests/chat-history-paging/fixtures'
 import { OmnipusRuntimeProvider } from './OmnipusRuntimeProvider'
 import { ChatScreen } from './ChatScreen'
@@ -40,6 +40,7 @@ import { ChatScreen } from './ChatScreen'
 const SID = 'sess_create_image_merge_row'
 const WS = 'ws-1'
 const BOOT = 'ci-merge-row-boot'
+const PAGE_LIMIT = 20 // SessionHistoryPageInfo: minimum effective page limit.
 
 class ResizeObserverStub {
   observe() {}
@@ -92,9 +93,11 @@ const navigateMock = vi.hoisted(() => vi.fn())
 
 vi.mock('@tanstack/react-router', async (importOriginal) => {
   const original = await importOriginal<typeof import('@tanstack/react-router')>()
+  const { createImageRouterFixture } = await import('../../../tests/fixtures/create-image-router')
+  const router = createImageRouterFixture(original.createHashHistory, navigateMock)
   return {
     ...original,
-    useRouter: () => ({ navigate: navigateMock }),
+    useRouter: () => router,
     useNavigate: () => navigateMock,
     useSearch: () => ({}),
     Link: ({ to, params, search, children, ...rest }: {
@@ -205,6 +208,7 @@ function originOf(source: WireMessage) {
 }
 
 function framesForSource(source: WireMessage): ServerFrame[] {
+  if (source.type !== 'tool_call') return [replay(source, SID)]
   const origin = originOf(source)
   return (source.tool_calls ?? []).flatMap(call => {
     const media: MediaFrame[] = (call.media ?? []).map(part => ({
@@ -313,16 +317,19 @@ describe('#2310 T-41 — rendered created-picture row after a real page merge', 
     const newer = pictureSource(22, 'entry-merge-b', 'call-merge-b', 'merge-b.png', 'turn-merge')
     const next = pictureSource(24, 'entry-merge-next', 'call-merge-next', 'next.png', 'turn-next')
 
-    const latestRows = rowsOf([newer.source, next.source])
-    const latest = page([newer.source, next.source], {
+    // A row_target page needs 20 actual rows before it can advertise earlier history.
+    const padding = Array.from({ length: PAGE_LIMIT - 2 }, (_, index) => entry(25 + index))
+    const latestSources = [newer.source, next.source, ...padding]
+    const latestRows = rowsOf(latestSources)
+    const latest = page(latestSources, {
       sessionId: SID, earlier: true, rows: latestRows,
-      info: { limit: latestRows, min_rows: 1 },
+      info: { limit: PAGE_LIMIT, min_rows: 1 },
     })
-    expectValidPage(latest, [pos(22), pos(24)], latestRows)
+    expectValidPage(latest, [pos(22), pos(24), ...padding.map(source => originOf(source).position)], latestRows)
     const olderRows = rowsOf([older.source])
     const olderPage = page([older.source], {
       sessionId: SID, later: true, rows: olderRows,
-      info: { mode: 'older', limit: olderRows, min_rows: 1 },
+      info: { mode: 'older', limit: PAGE_LIMIT, min_rows: 1 },
     })
     expectValidPage(olderPage, [pos(21)], olderRows)
 
@@ -349,7 +356,7 @@ describe('#2310 T-41 — rendered created-picture row after a real page merge', 
         type: 'session_state', session_id: SID, user_id: 'history-reader',
         pending_approvals: [], emitted_at: STAMP, history_state: { status: 'available' },
       })
-      for (const source of [newer.source, next.source]) {
+      for (const source of latestSources) {
         for (const frame of framesForSource(source)) useChatStore.getState().handleFrame(frame)
       }
       useChatStore.getState().handleFrame(done)
@@ -360,7 +367,7 @@ describe('#2310 T-41 — rendered created-picture row after a real page merge', 
 
     // The older page arrives as a real REST read and merges into the same turn.
     await act(async () => {
-      await useChatStore.getState().loadOlderHistory(SID, { limit: olderRows, min_rows: 1 })
+      await useChatStore.getState().loadOlderHistory(SID, { limit: PAGE_LIMIT, min_rows: 1 })
     })
     expect(requests.filter(item => item.includes('before=')), 'instrument: one older page read').toHaveLength(1)
     const mergedRows = useChatStore.getState().messages.filter(row => row.turnId === 'turn-merge')

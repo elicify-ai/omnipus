@@ -25,7 +25,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { act, render, waitFor, within, fireEvent } from '@testing-library/react'
+import { act, render, screen, waitFor, fireEvent } from '@testing-library/react'
 import * as React from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { useMessagePartText } from '@assistant-ui/react'
@@ -101,9 +101,11 @@ const navigateMock = vi.hoisted(() => vi.fn())
 
 vi.mock('@tanstack/react-router', async (importOriginal) => {
   const original = await importOriginal<typeof import('@tanstack/react-router')>()
+  const { createImageRouterFixture } = await import('../../../tests/fixtures/create-image-router')
+  const router = createImageRouterFixture(original.createHashHistory, navigateMock)
   return {
     ...original,
-    useRouter: () => ({ navigate: navigateMock }),
+    useRouter: () => router,
     useNavigate: () => navigateMock,
     useSearch: () => ({}),
     Link: ({ to, params, search, children, ...rest }: {
@@ -367,7 +369,8 @@ describe('#2310 T-43 — "Change this picture"', () => {
       const blueThumb = Array.from(document.querySelectorAll<HTMLElement>('[data-testid="create-image-thumbnail"]'))
         .find((t) => t.getAttribute('data-image-call-id') === 'call-change-blue' || t.closest('[data-image-call-id="call-change-blue"]'))
       expect(blueThumb, 'blue thumbnail is present').toBeDefined()
-      const openButton = within(blueThumb as HTMLElement).getByRole('button', { name: 'blue-boat.png' })
+      const openButton = screen.getByRole('button', { name: 'blue-boat.png', exact: true })
+      expect(openButton).toBe(blueThumb)
       await act(async () => { fireEvent.click(openButton) })
       await waitFor(() => expect(document.querySelector('[data-testid="create-image-viewer-change"]'), 'viewer shows Change this picture for the opened picture').not.toBeNull())
       await act(async () => {
