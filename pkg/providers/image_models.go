@@ -3,7 +3,6 @@ package providers
 import (
 	"context"
 	"errors"
-	"strings"
 	"sync"
 
 	"github.com/elicify-ai/omnipus/pkg/api/generated"
@@ -69,7 +68,7 @@ func (m *ImageModels) List(ctx context.Context, cfg *config.Config, store *crede
 		failed := false
 		if models == nil { // the list is live
 			var err error
-			if models, err = m.loadOpenRouter(ctx, providerProxy(cfg, offer.Provider)); err != nil {
+			if models, err = m.loadLive(ctx, cfg, store, offer.Provider); err != nil {
 				failed = true
 				logger.WarnCF("providers", "image model list could not be loaded",
 					map[string]any{"provider": offer.Provider, "error": err.Error()})
@@ -125,13 +124,17 @@ func (m *ImageModels) CanChange(provider, model string) *bool {
 	return nil
 }
 
-func providerProxy(cfg *config.Config, provider string) string {
-	for _, row := range cfg.Providers {
-		if row != nil && strings.TrimSpace(row.Provider) == provider && row.Proxy != "" {
-			return row.Proxy
-		}
+// loadLive loads the live list over the connection a picture request of
+// provider is sent with (imageSendingRow), its proxy included, so that the list
+// and the request never use different rows.
+func (m *ImageModels) loadLive(
+	ctx context.Context, cfg *config.Config, store *credentials.Store, provider string,
+) ([]images.Model, error) {
+	sending, failure := imageSendingRow(cfg, store, provider)
+	if failure != nil {
+		return nil, failure
 	}
-	return ""
+	return m.loadOpenRouter(ctx, sending.proxy)
 }
 
 // setEmpty and appendZero fill the lists of generated types whose element type
