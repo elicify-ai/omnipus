@@ -166,7 +166,7 @@ func TestExecute_OpenTab_RealChromium_OpensBlankTab(t *testing.T) {
 	tab0Ctx, err := mgr.Session(testSessionID)
 	require.NoError(t, err)
 	var heading string
-	require.NoError(t, chromedp.Run(tab0Ctx, chromedp.Text("h1", &heading, chromedp.ByQuery)))
+	require.NoError(t, runTab(tab0Ctx, tabRead(chromedp.Text(chromedp.CSS("h1")), &heading)))
 	assert.Equal(
 		t,
 		"Contact",

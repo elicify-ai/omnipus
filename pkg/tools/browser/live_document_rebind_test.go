@@ -9,7 +9,6 @@ import (
 
 	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/page"
-	"github.com/chromedp/chromedp"
 	"github.com/stretchr/testify/require"
 )
 
@@ -56,9 +55,9 @@ func TestLiveDocumentRebindStillInvalidatesRealNavigation(t *testing.T) {
 		entered, allowDiscovery := make(chan struct{}), make(chan struct{})
 		var first atomic.Bool
 		previous := f.lv.runCDP
-		f.lv.runCDP = func(ctx context.Context, timeout time.Duration, actions ...chromedp.Action) error {
+		f.lv.runCDP = func(ctx context.Context, timeout time.Duration, actions ...tabAction) error {
 			if len(actions) == 1 {
-				if _, ok := actions[0].(chromedp.ActionFunc); ok && first.CompareAndSwap(false, true) {
+				if _, ok := actions[0].(tabActionFunc); ok && first.CompareAndSwap(false, true) {
 					close(entered)
 					<-allowDiscovery
 				}

@@ -133,12 +133,9 @@ func requireNoRowLit(t *testing.T, w *wu6Fixture) {
 // be pending on that session. Returns the pending card.
 func raiseCard(t *testing.T, w *wu6Fixture, sessionID, agentID string) gen.SessionStateSecretRequest {
 	t.Helper()
-	// request_secret is an ADR-071 lazy (Tier-3) tool: callable only after
-	// ToolSearch promotes it into the offered set
-	// (pkg/agent/loop_run_turn_tools.go::toolNotOfferedRefusal). The
-	// promotion step is part of the real flow — ToolSearch's own description
-	// says "After loading, call the tool directly" — so the script drives
-	// both steps, exactly like the WU-6 fixture's issueRemove.
+	// request_secret starts at Full on a fresh install, so the load step is not
+	// needed; ToolSearch answers it all the same. The script drives both steps,
+	// exactly like the WU-6 fixture's issueRemove.
 	w.provider.setDefaultScript([]providers.LLMResponse{
 		{ToolCalls: []providers.ToolCall{{ID: "att-load-" + sessionID, Type: "function",
 			Name:      "ToolSearch",

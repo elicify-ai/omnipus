@@ -66,6 +66,10 @@ func (us *UnifiedStore) SetMeta(sessionID string, patch MetaPatch) error {
 		meta.AutoApproveOff = *patch.AutoApproveOff
 		identityTouched = true
 	}
+	if patch.ModelPick != nil {
+		meta.ModelPick = *patch.ModelPick
+		identityTouched = true
+	}
 	if patch.WorkspaceID != nil {
 		// session-core U1 / C-MAIN: a main's identity is immutable — its
 		// computed id IS the (workspace, agent) pair, so re-pointing the

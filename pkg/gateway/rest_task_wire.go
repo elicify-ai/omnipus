@@ -194,6 +194,7 @@ func (a *restAPI) toWireTask(t task.Task, idx rollupIndex, gidx taskGoalIndex) (
 		AssigneeWarning:      a.taskAssigneeWarning(t, g),
 		EffectiveMaxAttempts: tools.EffectiveTaskMaxAttempts(planning, &t),
 		Rollup:               a.computeRollup(t.ID, idx),
+		CurrentLogins:        tools.CurrentLoginReferences(a.taskCredentialStore, t),
 	}
 	if t.AgentID != "" {
 		x.AgentName = a.resolveAgentName(t.AgentID)

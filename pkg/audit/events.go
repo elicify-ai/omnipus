@@ -215,9 +215,9 @@ const (
 	// which is the whole question the event exists for.
 	//
 	// Fields: {workspace_id, browsing_key, tab_owner, resolved_path,
-	// page_origin, fs_op: "write", fs_op_reason, reason?, detail?}; the acting
+	// page_origin, fs_op: "read", reason?, detail?}; the acting
 	// agent is Entry.AgentID and Entry.Tool is "browser_upload_file".
-	// resolved_path is the path AFTER ResolvePath, because an unresolved
+	// resolved_path is the path AFTER ResolveReadablePath, because an unresolved
 	// relative path is not something an operator can act on.
 	//
 	// Same name-shape rule as EventBrowserInstanceCreated above: underscores,
@@ -236,6 +236,32 @@ const (
 	//
 	// Same name-shape rule as EventBrowserInstanceCreated above.
 	EventBrowserSnapshot = "browser_snapshot"
+
+	// EventBrowserDownload: a download of an agent ended (allow), or it was
+	// refused or did not finish (deny, with the reason). It can end after the
+	// call that started it. Details name the file, its size and the site, never
+	// the contents or the full address.
+	EventBrowserDownload = "browser_download"
+
+	// EventBrowserRecording: a recording of the browser began or ended. Details name
+	// the folder and the host of the page the tab showed at that moment, never what
+	// was on the page or its full address.
+	EventBrowserRecording = "browser_recording"
+
+	// Website logins (browser_login). Details name the site and the login's
+	// label, never the user name, the password or a cookie.
+	//
+	// EventBrowserLoginSaved: the sign-in state of a website was saved.
+	EventBrowserLoginSaved = "browser_login_saved"
+	// EventBrowserLoginLoaded: a saved sign-in state went into the browser.
+	EventBrowserLoginLoaded = "browser_login_loaded"
+	// EventBrowserLoginCleared: the browser was signed out of a website.
+	EventBrowserLoginCleared = "browser_login_cleared"
+	// EventBrowserLoginDeleted: a saved login was deleted.
+	EventBrowserLoginDeleted = "browser_login_deleted"
+	// EventBrowserPasswordFilled: Omnipus typed the password of a saved login
+	// into a page.
+	EventBrowserPasswordFilled = "browser_password_filled"
 
 	// EventBrowserLiveControlTaken — INFO (Decision=allow) or WARN
 	// (Decision=deny). A /api/v1/browser/ws viewer requested interactive

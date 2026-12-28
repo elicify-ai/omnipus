@@ -248,9 +248,13 @@ func (w *sessionWorker) enqueueOrRetry(msg bus.InboundMessage) (handled, retry b
 		return true, false
 	}
 	if w.trySteerIntoLiveTurn(msg) {
+		w.parent.releaseBrowserWheelDuringTurn(msg)
 		return true, false
 	}
 	if w.pushInbox(msg) {
+		if w.inTurn.Load() {
+			w.parent.releaseBrowserWheelDuringTurn(msg)
+		}
 		return true, false
 	}
 	if w.exiting.Load() {
@@ -364,6 +368,7 @@ func (al *AgentLoop) dispatchSessionWorker(scope string, msg bus.InboundMessage)
 	// (Steering commands C1): the helper's own execution consumes it, never
 	// a second ordinary turn on the helper's session.
 	if msg.Channel != "system" && al.deliverHumanHelperInput(msg) {
+		al.releaseBrowserWheelDuringTurn(msg)
 		return true
 	}
 	// If a worker already exists for this scope AND is not in the

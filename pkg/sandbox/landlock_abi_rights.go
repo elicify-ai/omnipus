@@ -26,6 +26,13 @@ import "errors"
 // errno keeps hard-fail behaviour.
 var ErrLandlockRulesetRejected = errors.New("landlock: kernel rejected ruleset creation")
 
+// ErrLandlockFolderRefused marks a folder that works without Landlock and is
+// refused under a Landlock rule set that grants it with full rights (the
+// Linux backend's CheckFolderUsable). Some shared-folder file systems behave
+// this way. The boot path then degrades to FallbackBackend.
+var ErrLandlockFolderRefused = errors.New(
+	"landlock: the folder is refused under the kernel protection although its rule was accepted")
+
 // Landlock ABI v1 filesystem access rights (kernel 5.13+).
 //
 // Bit numbers and the ABI version that introduced each bit are pinned to

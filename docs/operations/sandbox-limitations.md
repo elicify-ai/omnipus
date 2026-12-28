@@ -175,17 +175,17 @@ If the kernel rejects the ruleset anyway — it reports an ABI it does not actua
 
 Omnipus is tested on Linux kernels 6.x. Kernel 5.13–5.18 (Landlock ABI v1) — notably Ubuntu 22.04's original 5.15 kernel — is handled in code and covered by unit tests, but has not been exercised on a real ABI v1 kernel. Docker, Fly.io machines, and GitHub's `ubuntu-22.04` runner all provide a modern kernel (6.8–6.17) regardless of the distribution image, so no available environment reproduces ABI v1.
 
-Running Omnipus on such a kernel is not recommended. Use kernel 5.19 or newer for kernel-level file protection. On an older kernel you get application-level checks only: a program that ignores those checks is not contained by the operating system.
+Running Omnipus on such a kernel is not recommended. It gives basic file rules there, but does not cover every file operation and has no port rules. Use a newer kernel if you can. Without Landlock, Omnipus uses its own checks only: a program that ignores those checks is not contained by the operating system.
 
 To see what you have: open **Settings → Sandbox & network** and its **Show capabilities** list, and look for the `sandbox.degraded` warning in the log.
 
-## Permissive mode on kernels < 6.12
+## Permissive mode does not enforce Landlock
 
-Linux did not gain a native permissive Landlock semantic until 6.12. On older kernels (which covers most production hosts as of mid-2026), `sandbox.mode = "permissive"` follows the audit-only degradation path in `pkg/sandbox/sandbox_linux.go:367-383`.
+Where the kernel offers Landlock, `sandbox.mode = "permissive"` prepares the rules but does not apply them, on any version (`pkg/sandbox/sandbox_linux.go::ApplyWithMode`).
 
 The Landlock ruleset is built and rules are added, so any malformed rule still surfaces at boot. `PR_SET_NO_NEW_PRIVS` is set (required for the seccomp filter). `landlock_restrict_self` is **deliberately skipped** — calling it would enforce the policy, the opposite of what the operator asked for. The seccomp BPF program is installed with `SECCOMP_RET_LOG` instead of `SECCOMP_RET_ERRNO(EPERM)` (`pkg/sandbox/seccomp_linux.go:64,139,148-153`), so blocked syscalls proceed but emit a kernel audit entry.
 
-The gateway logs `sandbox.permissive.downgraded` at INFO with the kernel ABI version, and `PolicyApplied()` still returns `true` so the status endpoint correctly reports "policy was computed and logged". On kernel 6.12 and newer the path is true log-then-enforce. Plan for that kernel floor if you need permissive mode to behave as a real audit-only stepping stone before enforcement.
+The gateway logs `sandbox.permissive.downgraded` at INFO with the kernel ABI version, and `PolicyApplied()` still returns `true` so the status endpoint correctly reports "policy was computed and logged".
 
 ## SSRF allowlist limitations
 

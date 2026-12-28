@@ -13,6 +13,7 @@ package security
 import (
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"unicode/utf8"
 
 	"github.com/elicify-ai/omnipus/pkg/policy"
@@ -58,18 +59,26 @@ var injectionPhrases = []string{
 
 // PromptGuard sanitizes untrusted content before it enters the agent loop.
 type PromptGuard struct {
-	strictness Strictness
+	strictness atomic.Value // Strictness; replaced by SetStrictness
 }
 
 // NewPromptGuard creates a PromptGuard with the given strictness.
 // An empty or unrecognized value defaults to Medium.
 func NewPromptGuard(s Strictness) *PromptGuard {
+	g := &PromptGuard{}
+	g.SetStrictness(s)
+	return g
+}
+
+// SetStrictness changes the level for everything sanitized from now on. An
+// empty or unrecognized value means Medium. Safe for concurrent use.
+func (g *PromptGuard) SetStrictness(s Strictness) {
 	switch s {
 	case StrictnessLow, StrictnessMedium, StrictnessHigh:
 	default:
 		s = StrictnessMedium
 	}
-	return &PromptGuard{strictness: s}
+	g.strictness.Store(s)
 }
 
 // Sanitize applies the guard to content and returns the processed string.
@@ -80,17 +89,25 @@ func NewPromptGuard(s Strictness) *PromptGuard {
 // The returned string always preserves the untrusted tag when strictness is
 // Low or Medium so downstream code can identify the trust boundary.
 func (g *PromptGuard) Sanitize(content string, trusted bool) string {
+	content, _ = g.SanitizeWithLevel(content, trusted)
+	return content
+}
+
+// SanitizeWithLevel is Sanitize for a caller that records the level: it also
+// returns the one it applied, because the level can change at any moment.
+func (g *PromptGuard) SanitizeWithLevel(content string, trusted bool) (string, Strictness) {
+	level := g.Strictness()
 	if trusted {
-		return content
+		return content, level
 	}
 
-	switch g.strictness {
+	switch level {
 	case StrictnessLow:
-		return g.wrapUntrusted(content)
+		return g.wrapUntrusted(content), level
 	case StrictnessHigh:
-		return highPlaceholder
+		return highPlaceholder, level
 	default: // Medium
-		return g.wrapUntrusted(g.escapeInjectionPhrases(content))
+		return g.wrapUntrusted(g.escapeInjectionPhrases(content)), level
 	}
 }
 
@@ -156,7 +173,10 @@ func (g *PromptGuard) escapeInjectionPhrases(content string) string {
 
 // Strictness returns the configured strictness level.
 func (g *PromptGuard) Strictness() Strictness {
-	return g.strictness
+	if s, ok := g.strictness.Load().(Strictness); ok {
+		return s
+	}
+	return StrictnessMedium // zero value
 }
 
 // NewPromptGuardFromConfig creates a PromptGuard from a policy.PromptGuardConfig.

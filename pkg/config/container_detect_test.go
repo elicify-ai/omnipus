@@ -152,10 +152,10 @@ func TestContainerDetect_DoesNotConsultTheLimit(t *testing.T) {
 }
 
 // TestContainerDetect_UsesItsOwnPredicateNotIsRunningInDocker records the
-// EXPLICIT rejection of pkg/gateway's isRunningInDocker as the implementation
-// here.
+// EXPLICIT rejection of isRunningInDocker, a Docker-only check that pkg/gateway
+// had until #2338, as the implementation here.
 //
-// It looks like the same question and it is not. isRunningInDocker answers "is
+// It looks like the same question and it is not. isRunningInDocker answered "is
 // this Docker specifically" for a different purpose; a Kubernetes pod on
 // containerd is not Docker. Reusing it would silently exclude the single
 // deployment shape this warning exists for — a pod on a big node with no memory

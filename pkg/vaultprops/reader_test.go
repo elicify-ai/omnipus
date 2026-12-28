@@ -210,6 +210,13 @@ func (s *verdictSpy) Tags(context.Context, propindex.Selector, func(propindex.Ta
 func (s *verdictSpy) Links(context.Context, propindex.Selector, func(propindex.LinkHit) error) error {
 	return nil
 }
+func (s *verdictSpy) NoteAt(context.Context, string) (propindex.NoteIdentity, bool, error) {
+	return propindex.NoteIdentity{}, false, nil
+}
+
+func (s *verdictSpy) HeaderLinks(context.Context, propindex.Selector, func(propindex.LinkHit) error) error {
+	return nil
+}
 func (s *verdictSpy) RefreshNoteStat(context.Context, string, int64, int64, int64, bool) (bool, error) {
 	return false, nil
 }

@@ -11,6 +11,11 @@ services:
     # Uncomment to access host network; leave commented unless needed.
     #extra_hosts:
     #  - "host.docker.internal:host-gateway"
+    # On Docker Desktop (Mac, Windows) use a Docker volume instead of ./data:
+    # write "omnipus-data:/root/.omnipus" here and add a top-level
+    # "volumes:" key with "omnipus-data:" below it. With ./data
+    # Omnipus may have to use its own checks only there, without the kernel
+    # sandbox; Settings says so. On Linux both work. See docs/docker.md.
     volumes:
       - ./data:/root/.omnipus
     # The old "agent" subcommand was removed in the CLI redesign; the one-shot
@@ -47,8 +52,16 @@ services:
     environment:
       - OMNIPUS_GATEWAY_PORT=5000
       - OMNIPUS_GATEWAY_HOST=0.0.0.0
+      # The address typed into the browser, port included; previews need it.
+      # Change it if you publish another port or open Omnipus elsewhere.
+      - OMNIPUS_GATEWAY_PUBLIC_URL=http://localhost:5000
     # Uncomment to access host network; leave commented unless needed.
     #extra_hosts:
     #  - "host.docker.internal:host-gateway"
+    # On Docker Desktop (Mac, Windows) use a Docker volume instead of ./data:
+    # write "omnipus-data:/root/.omnipus" here and add a top-level
+    # "volumes:" key with "omnipus-data:" below it. With ./data
+    # Omnipus may have to use its own checks only there, without the kernel
+    # sandbox; Settings says so. On Linux both work. See docs/docker.md.
     volumes:
       - ./data:/root/.omnipus

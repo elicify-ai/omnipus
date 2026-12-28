@@ -1,8 +1,6 @@
 package cdppipe
 
 import (
-	"bufio"
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,19 +8,21 @@ import (
 	"io"
 	"os"
 	"reflect"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/chromedp/cdproto"
-	"github.com/go-json-experiment/json/jsontext"
+	"github.com/chromedp/cdproto/cdp/jsonv2"
+	"github.com/chromedp/chromedp"
 )
 
-// newLinkedPipeConns builds two PipeConns wired to each other through a pair of
+// newLinkedPipeConns builds two connections wired to each other through a pair of
 // os.Pipe channels, simulating chromedp (client) and Chrome (server) over the
 // real NUL-delimited framing without launching a browser.
-func newLinkedPipeConns(t *testing.T) (client, server *PipeConn, closeAll func()) {
+func newLinkedPipeConns(t *testing.T) (client, server *chromedp.PipeConn, closeAll func()) {
 	t.Helper()
 	aR, aW, err := os.Pipe() // client -> server
 	if err != nil {
@@ -32,8 +32,8 @@ func newLinkedPipeConns(t *testing.T) (client, server *PipeConn, closeAll func()
 	if err != nil {
 		t.Fatalf("os.Pipe: %v", err)
 	}
-	client = NewPipeConn(aW, bR, nil) // writes to server via aW, reads from server via bR
-	server = NewPipeConn(bW, aR, nil) // writes to client via bW, reads from client via aR
+	client = chromedp.NewPipeConn(bR, aW) // writes to server via aW, reads from server via bR
+	server = chromedp.NewPipeConn(aR, bW) // writes to client via bW, reads from client via aR
 	closeAll = func() {
 		client.Close()
 		server.Close()
@@ -47,15 +47,15 @@ func newLinkedPipeConns(t *testing.T) (client, server *PipeConn, closeAll func()
 // the far end, proving frame boundaries and field fidelity.
 func TestPipeConn_FramingRoundTrip(t *testing.T) {
 	msgs := []*cdproto.Message{
-		{ID: 1, Method: "Page.navigate", Params: jsontext.Value(`{"url":"https://example.com"}`)},
-		{ID: 1, Result: jsontext.Value(`{"frameId":"F1","loaderId":"L1"}`)},
+		{ID: 1, Method: "Page.navigate", Params: jsonv2.Value(`{"url":"https://example.com"}`)},
+		{ID: 1, Result: jsonv2.Value(`{"frameId":"F1","loaderId":"L1"}`)},
 		// Event: has Method, no ID — the shape a Page.screencastFrame arrives as.
-		{Method: "Page.screencastFrame", SessionID: "S1", Params: jsontext.Value(`{"data":"QUFBQQ==","sessionId":7}`)},
+		{Method: "Page.screencastFrame", SessionID: "S1", Params: jsonv2.Value(`{"data":"QUFBQQ==","sessionId":7}`)},
 		{
 			ID:        42,
 			SessionID: "S2",
 			Method:    "Input.dispatchMouseEvent",
-			Params:    jsontext.Value(`{"type":"mousePressed","x":10,"y":20}`),
+			Params:    jsonv2.Value(`{"type":"mousePressed","x":10,"y":20}`),
 		},
 		{ID: 7, Error: &cdproto.Error{Code: -32000, Message: "boom"}},
 	}
@@ -107,11 +107,11 @@ func TestPipeConn_ConcurrentRequests(t *testing.T) {
 			if req.ID == 0 {
 				continue
 			}
-			resp := &cdproto.Message{ID: req.ID, Result: jsontext.Value(fmt.Sprintf(`{"echo":%d}`, req.ID))}
+			resp := &cdproto.Message{ID: req.ID, Result: jsonv2.Value(fmt.Sprintf(`{"echo":%d}`, req.ID))}
 			if err := server.Write(context.Background(), resp); err != nil {
 				return
 			}
-			ev := &cdproto.Message{Method: "Test.tick", Params: jsontext.Value(`{}`)}
+			ev := &cdproto.Message{Method: "Test.tick", Params: jsonv2.Value(`{}`)}
 			if err := server.Write(context.Background(), ev); err != nil {
 				return
 			}
@@ -164,7 +164,7 @@ func TestPipeConn_ConcurrentRequests(t *testing.T) {
 		go func(id int64) {
 			defer reqWG.Done()
 			ch := register(id)
-			req := &cdproto.Message{ID: id, Method: "Test.echo", Params: jsontext.Value(`{}`)}
+			req := &cdproto.Message{ID: id, Method: "Test.echo", Params: jsonv2.Value(`{}`)}
 			if err := client.Write(context.Background(), req); err != nil {
 				errs <- fmt.Errorf("id %d write: %w", id, err)
 				return
@@ -207,49 +207,97 @@ func TestPipeConn_ConcurrentRequests(t *testing.T) {
 	}
 }
 
-// TestFrame_RoundTripAndNULRejection covers the low-level NUL framing directly:
-// a multi-frame round trip, a clean EOF at a boundary, a truncated final frame,
-// and rejection of a payload containing a NUL byte.
-func TestFrame_RoundTripAndNULRejection(t *testing.T) {
-	payloads := [][]byte{
-		[]byte(`{"id":1}`),
-		[]byte(`{"method":"A.b","params":{"k":"v"}}`),
-		[]byte(``), // empty payload frames cleanly
-		[]byte(`{"id":2,"result":{"x":true}}`),
-	}
-
-	var buf bytes.Buffer
-	for _, p := range payloads {
-		if err := writeFrame(&buf, p); err != nil {
-			t.Fatalf("writeFrame(%q): %v", p, err)
+// TestPipeConn_MessageBoundaries covers what ends a message: a clean end of the
+// stream after one, a stream that breaks off inside one, and a zero byte in the
+// data, which must never reach the pipe as the byte that ends a message.
+func TestPipeConn_MessageBoundaries(t *testing.T) {
+	t.Run("end of the stream after a message", func(t *testing.T) {
+		client, server, closeAll := newLinkedPipeConns(t)
+		defer closeAll()
+		want := &cdproto.Message{ID: 1}
+		if err := client.Write(context.Background(), want); err != nil {
+			t.Fatalf("write: %v", err)
 		}
-	}
+		client.Close()
+		var got cdproto.Message
+		if err := server.Read(context.Background(), &got); err != nil {
+			t.Fatalf("read: %v", err)
+		}
+		assertMessageEqual(t, 0, want, &got)
+		if err := server.Read(context.Background(), &got); !errors.Is(err, io.EOF) {
+			t.Fatalf("read at the end = %v, want io.EOF", err)
+		}
+	})
 
-	r := bufio.NewReader(bytes.NewReader(buf.Bytes()))
-	for i, want := range payloads {
-		got, err := readFrame(r)
+	t.Run("stream breaks off inside a message", func(t *testing.T) {
+		r, w, err := os.Pipe()
 		if err != nil {
-			t.Fatalf("readFrame %d: %v", i, err)
+			t.Fatal(err)
 		}
-		if !bytes.Equal(got, want) {
-			t.Fatalf("readFrame %d = %q, want %q", i, got, want)
+		if _, err = w.WriteString(`{"id":9}`); err != nil {
+			t.Fatal(err)
 		}
-	}
-	// Clean EOF at the boundary.
-	if _, err := readFrame(r); !errors.Is(err, io.EOF) {
-		t.Fatalf("readFrame at EOF = %v, want io.EOF", err)
-	}
+		w.Close()
+		_, unused, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		conn := chromedp.NewPipeConn(r, unused)
+		defer conn.Close()
+		var got cdproto.Message
+		if err := conn.Read(context.Background(), &got); !errors.Is(err, io.ErrUnexpectedEOF) {
+			t.Fatalf("read of half a message = %v, want io.ErrUnexpectedEOF", err)
+		}
+	})
 
-	// Truncated final frame (no delimiter) => ErrUnexpectedEOF.
-	tr := bufio.NewReader(bytes.NewReader([]byte(`{"id":9}`)))
-	if _, err := readFrame(tr); !errors.Is(err, io.ErrUnexpectedEOF) {
-		t.Fatalf("truncated readFrame = %v, want io.ErrUnexpectedEOF", err)
-	}
+	t.Run("zero byte in the data", func(t *testing.T) {
+		if err := sendOne(t, &cdproto.Message{Method: "A\x00b", Params: jsonv2.Value(`{"k":"\u0000"}`)}); err != nil {
+			t.Fatal(err)
+		}
+		// A raw zero byte is no JSON, so it is refused and nothing is sent.
+		if err := sendOne(t, &cdproto.Message{ID: 3, Params: jsonv2.Value("\"a\x00b\"")}); err == nil {
+			t.Fatal("a raw zero byte was sent")
+		}
+	})
+}
 
-	// A payload with an embedded NUL must be rejected, not silently corrupt framing.
-	if err := writeFrame(io.Discard, []byte("a\x00b")); !errors.Is(err, errNULInPayload) {
-		t.Fatalf("writeFrame(NUL payload) = %v, want errNULInPayload", err)
+// TestPipeConn_LargeMessage sends a message many times larger than the buffers
+// on the way, like a picture of a page.
+func TestPipeConn_LargeMessage(t *testing.T) {
+	picture := strings.Repeat("QUJD", 4<<20) // 16 MiB
+	if err := sendOne(t, &cdproto.Message{ID: 5, Result: jsonv2.Value(`{"data":"` + picture + `"}`)}); err != nil {
+		t.Fatal(err)
 	}
+}
+
+// sendOne writes the message to a linked pair, reads it on the other side and
+// checks that it is the same and that exactly one message arrived. It returns
+// the error of the write.
+func sendOne(t *testing.T, msg *cdproto.Message) error {
+	t.Helper()
+	client, server, closeAll := newLinkedPipeConns(t)
+	defer closeAll()
+	written := make(chan error, 1)
+	go func() {
+		written <- client.Write(context.Background(), msg)
+		client.Close()
+	}()
+	var got cdproto.Message
+	readErr := server.Read(context.Background(), &got)
+	if err := <-written; err != nil {
+		if !errors.Is(readErr, io.EOF) {
+			t.Errorf("a refused message still sent something: %v %+v", readErr, got)
+		}
+		return err
+	}
+	if readErr != nil {
+		t.Fatalf("read: %v", readErr)
+	}
+	assertMessageEqual(t, 0, msg, &got)
+	if err := server.Read(context.Background(), &got); !errors.Is(err, io.EOF) {
+		t.Errorf("after the message = %v, want io.EOF", err)
+	}
+	return nil
 }
 
 func assertMessageEqual(t *testing.T, idx int, want, got *cdproto.Message) {

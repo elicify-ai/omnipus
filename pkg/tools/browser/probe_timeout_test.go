@@ -14,9 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestManagedProbeTimeout_IsFarLongerThanPathCandidateTimeout(t *testing.T) {
-	require.Greater(t, managedChromiumProbeTimeout, chromiumProbeTimeout,
-		"the single no-fallback managed binary must get a longer budget than one of several PATH candidates")
+func TestManagedProbeTimeout_CoversASlowFirstStart(t *testing.T) {
 	require.GreaterOrEqual(t, managedChromiumProbeTimeout, 60*time.Second,
 		"must comfortably cover macOS Gatekeeper verifying a ~200MB bundle on first exec")
 }

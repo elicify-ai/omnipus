@@ -4,8 +4,6 @@ import (
 	"context"
 	"testing"
 	"time"
-
-	"github.com/chromedp/chromedp"
 )
 
 // The UAT install measured on 2026-08-15: a 633x686 panel produced a
@@ -28,7 +26,7 @@ func TestViewportBasisPrefersCaptureWhenLayoutViewportDisagrees(t *testing.T) {
 	lv := &LiveView{
 		sessionID: "s1",
 		viewers:   make(map[string]struct{}),
-		runCDP: func(_ context.Context, _ time.Duration, actions ...chromedp.Action) error {
+		runCDP: func(_ context.Context, _ time.Duration, actions ...tabAction) error {
 			if lm, ok := actions[0].(layoutMetricsAction); ok {
 				*lm.w, *lm.h = 633, 686 // ground truth, per the hit-test above
 			}

@@ -4,8 +4,6 @@ import (
 	"context"
 	"testing"
 	"time"
-
-	"github.com/chromedp/chromedp"
 )
 
 func newPanelPicture(t *testing.T, lv *LiveView, panel, targetID string) (*CaptureSession, *fakeRelay, CaptureFrameState) {
@@ -30,7 +28,7 @@ func TestLivePanelInputUsesOnlyOwnPicture(t *testing.T) {
 	for _, scenario := range []string{"own picture", "foreign picture", "only foreign capture", "no capture"} {
 		t.Run(scenario, func(t *testing.T) {
 			calls := 0
-			lv := newNavigateTestLiveView(t, func(context.Context, time.Duration, ...chromedp.Action) error { calls++; return nil })
+			lv := newNavigateTestLiveView(t, func(context.Context, time.Duration, ...tabAction) error { calls++; return nil })
 			lv.mgr.sessions[lv.sessionID] = &sessionEntry{tabs: []*tabEntry{{ctx: lv.tabCtx, targetID: "target-panel"}}}
 			_, _, own := newPanelPicture(t, lv, lv.sessionID, "target-panel")
 			_, _, foreign := newPanelPicture(t, lv, lv.mgr.OperatorSessionID(), "target-operator")

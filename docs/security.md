@@ -50,7 +50,7 @@ In **Settings → Protection**, the Auto-approve switch carries this description
 
 Below the switch, **Always asks when set to Ask** is a collapsed list — click it to expand. It groups the fixed list of tools that keep asking whenever they're set to Ask, even with Auto-approve on:
 
-> Sending email · Deleting tasks, agents or workspaces · Installing skills, setting up an environment or publishing a web preview · Changing or testing settings, providers, channels, agents or skills · Running diagnostics · Adding or removing connected (MCP) servers, and MCP tools not marked safe · Browser scripts and uploads · Mounting a folder, or files outside your workspace
+> Sending email · Deleting tasks, agents or workspaces · Installing skills, setting up an environment or publishing a web preview · Changing or testing settings, providers, channels, agents or skills · Running diagnostics · Adding or removing connected (MCP) servers, and MCP tools not marked safe · Mounting a folder, or files outside your workspace
 
 The note underneath says:
 
@@ -183,13 +183,17 @@ Tools set to Allow or Deny show no marker, because Auto-approve does not affect 
 
 Auto-approve only matters for a tool set to **Ask**. Omnipus judges each call on its own, not the tool as a whole.
 
-**Most tools run without a prompt.** That includes reading, listing and searching files (below), web search and opening web pages, the browser (clicking, typing, navigating, screenshots), memory and the knowledge base, tasks, plans and goals, handing work to another agent, and read-only listings of settings, agents and workspaces. For example, with Auto-approve on, Mia editing a knowledge-base note set to Ask does not show an approval card.
+**Most tools run without a prompt.** That includes reading, listing and searching files (below), web search and opening web pages, the browser (clicking, typing, opening pages, screenshots, uploads, page scripts, website logins), memory and the knowledge base, tasks, plans and goals, handing work to another agent, and read-only listings of settings, agents and workspaces. For example, with Auto-approve on, Mia editing a knowledge-base note set to Ask does not show an approval card.
 
 **Reading, listing and searching run anywhere outside Omnipus's protected files.** `read_file`, `list_directory` and `grep` run without a prompt inside the workspace, inside a mounted folder, and outside both. For example, `read_file` of `/etc/hosts` runs. What they can never reach is described under "What reading, searching and listing can reach" below.
 
 **Writing and sending run only inside the workspace or a mounted folder.** `write_file`, `edit_file` and `append_file` run without a prompt when the path they touch is inside the agent's workspace or a folder you mounted into it. Anything outside asks. For example, `write_file` to `notes/plan.md` runs; `write_file` to your Desktop asks. The same rule applies to the file `send_file` sends. `browser_screenshot` saves its picture into the workspace under a name Omnipus picks, so it normally runs. Omnipus secret files, such as the master key, are never covered.
 
 For reading, this matches the shell. Under Auto-approve, the shell command `cat /etc/hosts` runs, because the sandbox lets commands read outside the workspace, and `read_file` of `/etc/hosts` runs too. Only writing and sending keep the workspace rule above.
+
+**Uploads follow their tool permission.** `browser_upload_file` can attach any file the agent may read, also one outside the workspace. On a new installation it is set to Ask; Auto-approve lets it run without a prompt. The website may receive the file as soon as it is chosen, before anything is sent. To stop an agent uploading, set its upload permission to Deny.
+
+An agent's completed downloads go under `downloads` in its working folder, when it has one. A download never overwrites a file.
 
 **Messages and files sent to chat channels go out with no prompt.** `send_message` runs under Auto-approve, and so does `send_file` for a file inside the workspace or a mounted folder. A message, or a file from the workspace, can leave the machine to Telegram, Slack or another connected channel without anyone approving it. If that is not acceptable for an agent, turn Auto-approve off, or set those two tools to Deny for that agent. Email is different: `send_email` and `reply` keep asking whenever they're set to Ask, even with Auto-approve on.
 
@@ -201,7 +205,6 @@ For reading, this matches the shell. Under Auto-approve, the shell command `cat 
 | Installing and publishing | `install_skill`, `environment_setup`, `serve_web` |
 | Email | `send_email`, `reply` |
 | Deleting | `delete_task`, `delete_workspace`, `delete_agent` |
-| Browser scripts and uploads | `browser_evaluate`, `browser_upload_file` |
 | Settings and diagnostics | `set_config`, `run_doctor` |
 | Providers | `configure_provider`, `test_provider` |
 | Channels | `enable_channel`, `disable_channel`, `configure_channel`, `connect_channel`, `set_channel_outbound`, `test_channel` |
@@ -219,7 +222,7 @@ For reading, this matches the shell. Under Auto-approve, the shell command `cat 
 
 Under Auto-approve, a shell pre-flight that identifies a protected internal path, such as the master key, refuses it rather than offering a path grant. Other call paths can ask for general tool approval before checking the path; that approval still cannot open it. For the ordinary workspace-access prompts described above, **Approve Once** lets that one command through. **Allow for 1 hour**, **3 hours** or **1 day** on a file prompt opens that one path, for the access the command needed, to that agent until the time ends (see "What a time choice covers" below). Denying either prompt refuses the command; it never runs with less access instead.
 
-**A network prompt names the address(es) it needs, and approving adds those.** When Omnipus can read the address from the command (for example the `https://example.com` in a `curl` command, or the `example.com` in `scp file.txt user@example.com:`), the card says *"Allows network access to: example.com"* and lists it. **Approve Once** adds that address for this one command. **Allow for** a time lets that agent's shell commands reach that address without asking again until the time ends — a *different* address still asks; it is not "network access in general." Approving adds permission for the address through Omnipus's proxy; it does not limit the command to exactly that address. The operator's permanent address list stays available through the proxy, and a program that connects without the proxy is limited only by the port rules below. When Omnipus cannot read an address from the command at all (for example `npm install`, which reaches whatever registry it is configured for), the card says so — *"no specific host could be identified from the command text"* — and approving only opens the usual web and name-lookup ports (80, 443, 53) to any address, because there is no specific address to restrict to.
+**A network prompt names the address(es) it needs, and approving adds those.** When Omnipus can read the address from the command (for example the `https://example.com` in a `curl` command, or the `example.com` in `scp file.txt user@example.com:`), the card says *"Allows network access to: example.com"* and lists it. **Approve Once** adds that address for this one command, until the command ends or is stopped (also a background command, by its time limit or a chat stop). From then on, this approval no longer lets new requests through; a connection that is already open stays until it ends. **Allow for** a time lets that agent's shell commands reach that address without asking again until the time ends — a *different* address still asks; it is not "network access in general." Approving adds permission for the address through Omnipus's proxy; it does not limit the command to exactly that address. The operator's permanent address list stays available through the proxy, and a program that connects without the proxy is limited only by the port rules below. When Omnipus cannot read an address from the command at all (for example `npm install`, which reaches whatever registry it is configured for), the card says so — *"no specific host could be identified from the command text"* — and approving only opens the usual web and name-lookup ports (80, 443, 53) to any address, because there is no specific address to restrict to.
 
 Approving any network prompt also opens one more port: the port of Omnipus's own local proxy (see "How the proxy is used" below), so the command can actually reach that proxy. The kernel filters by port, not by address, so in principle the command could reach that one port number on another machine too; the operating system assigns that port when Omnipus starts, usually a random high number, so this adds practically nothing. In Ask mode, shell commands can reach the same local proxy port.
 <!-- verify-ui-string -->
@@ -376,7 +379,7 @@ Cards no longer offer **Always Allow**. A lasting Allow is a stored setting: set
 - **It ends** when the time is up, when Omnipus restarts, or when that tool's or skill's stored permission changes (on **Skills & Tools**, on an agent's Tools tab, through a chat with Omnipus, or by editing `config.json`). Saving the same value again ends nothing. Deleting the agent ends its allowances too.
 - **Who ended it.** A permission change that ends a running allowance writes an audit entry. A screen change names the signed-in person. A change through a chat names its recorded owner, not always the person who wrote the message. For a new chat through a connected channel, this is the operator account; for a new scheduled run, the person who created the schedule. An existing conversation keeps its owner. Without a recorded owner, or for a background configuration reload, the entry names `system`. A time limit running out adds no new entry; the original approval already records its end time.
 - **Nothing is saved.** A time choice lives in memory only and is never written to `config.json`. There is no list of running allowances to review.
-- **Some cards have no time choice.** `set_channel_outbound` always asks. `environment_setup`, `request_mount`, `send_email`, `browser_evaluate` and `set_config` offer **Approve Once** and **Deny** only, so you see every action they take.
+- **Some cards have no time choice.** `set_channel_outbound` always asks. `environment_setup`, `request_mount`, `send_email`, `browser_evaluate` and `set_config` offer **Approve Once** and **Deny** only. Page scripts (`browser_evaluate`) run without a card when they are set to Allow, as on a fresh install, or when they are set to Ask and Auto-approve is on.
 
 #### Skill cards
 
@@ -639,7 +642,7 @@ Agents can never get write access to the folder that holds the PDF renderer. A s
 
 ## Entering a secret from a chat
 
-When an agent needs a provider key, an MCP server environment secret, a channel credential or a program's token (see [Settings → Programs](settings.md#programs)), it can open a **secure secret card** in the web app. A program card can only be submitted from a signed-in browser session, not with an API token, and uses the program token rules (8 to 16,384 characters). Type the value into that card, not into the chat. The card names the acting agent, explains why the secret is needed, and shows its destination. An Omnipus helper's card appears in Omnipus's main chat; other helpers must ask their parent.
+When an agent needs a provider key, an MCP server environment secret, a channel credential or a program's token (see [Settings → Programs](settings.md#programs)), it can open a **secure secret card** in the web app. A program card can only be submitted from a signed-in browser session, not with an API token, and uses the program token rules (8 to 16,384 characters). Type the value into that card, not into the chat. The card names the acting agent, explains why the secret is needed, and shows its destination. An Omnipus helper's card appears in Omnipus's main chat; other helpers must ask their parent. The card for the [second step of a website's sign-in](browser.md#when-the-website-asks-for-a-second-step) is different: what you enter goes into the open page and Omnipus does not save it, but a screenshot or a recording of that page can show it. Helpers may ask for it too; the card then appears in the main chat.
 
 Each value must contain 4–16,384 bytes of UTF-8 text and no NUL character, and the complete submission is limited to 65,536 bytes. A card holds at most eight fields; the server chooses them, including Slack's required bot-token and app-token pair. Only one secret request may be pending in a chat session, and at most 64 may be pending across the installation; finish or cancel an existing request before asking for another when a limit is reached.
 
@@ -663,6 +666,14 @@ The card does **not** ask you to re-type your account password: submitting that 
 A turn that consumed a message from a channel person cannot open this card, even when that message arrived in an agent's main chat. The agent instead asks you to open the web app and ask it there. Unattended runs cannot open a card either.
 
 Submitted values are not included in card frames, the conversation, or the continuation message. Stored versions also join the sensitive-value filtering set, including versions an integration has not selected. A damaged, unrelated vault entry does not prevent a continuation from using its readable submitted references: readable versions remain in the filtering set, and previously registered values are retained when the complete scan reports damage. If the submitted references themselves cannot be read, the continuation waits for repair; do not submit their values again. Filtering remains best-effort and can be switched off; do not treat it as protection against a command you deliberately allow to reveal a secret.
+
+### The card for the second step of a sign-in
+
+A website can ask for a code or for an approval on your phone after the password. The card marked "Sign-in step" is for that ([how it works](browser.md#when-the-website-asks-for-a-second-step)). It looks like the other secure cards, but **Omnipus saves nothing you enter there**: it passes the code on to the page and writes it into no conversation, result, log or audit entry. The audit log notes only what became of the card. The code is not added to the values that are masked elsewhere, because a short number would hide unrelated text.
+
+The code is typed only into the field and on the website (same scheme, host and port) the card was opened for. While the code stands on the page, the agent can read it there, and page text, a screenshot or a recording made at that moment can contain it.
+
+In a chat of the web app, every agent that may type in the browser, or wait for a page, can raise this card, helpers too. It doesn't need the permission for `request_secret`. A helper's card appears in the main chat with the helper's name.
 
 ### Saving is separate from selecting
 
@@ -707,10 +718,32 @@ The card shows the owner as "Mia in Sales" and the variable name. Omnipus can re
 | Replacing it | Submitting a new value on the owner's card takes effect at once for the next command, with no second approval. The previous version stays stored and listed as superseded. Only Omnipus can switch an agent's variable back to an older version (`select_secret_version`), and it asks for your approval first. |
 | Turns started by a channel person | Private variables are **not** added to commands in a turn that read a message from someone on a connected channel, unless you marked that variable "available in channel conversations". This is off by default; only a signed-in web user can change it, and each change is recorded in the audit log. |
 | If it cannot be read | The command still runs without it, and the result says which private variable could not be read. Replace it on a new card. |
+| If the workspace is deleted while a card is open | The card saves nothing and says so. The same goes for a website login. |
+
+### Website logins
+
+When an agent needs to sign in to a website, it asks with a secure card for a **website login**: a user name and a password for one website. You do not type them into the chat.
+
+| What you should know | Details |
+|---|---|
+| What the card shows | **Used only for · Website login**, the website, the agent with its workspace, and the name of the login. Without another name it is called "Main account" |
+| Who it belongs to | The agent that asked, in this workspace, for this website. Another agent does not get it, also not when it works as a helper |
+| What counts as the same website | Exactly the same scheme, host and port. `https://shop.example` is not `https://www.shop.example`, `http://shop.example` or `https://shop.example:8443` |
+| What you enter | A user name of 1 to 200 characters, shown while you type, and a hidden password. The card checks their length before saving |
+| Replacing it | Fill in a new card for the same website and name. The new login replaces the old one |
+| A code or an approval as second step | A card **Sign-in step** asks for it. Omnipus puts the code straight into the open page and does not keep it: not in the vault, the chat, the logs or the audit log. While the code stands on the page, the agent could read it, and a screenshot or a recording could show it. See [the second step](browser.md#when-the-website-asks-for-a-second-step) |
+| Scheduled tasks | A task that runs by itself may use a login only if you [approved it for that task](calendar.md#how-to-let-a-scheduled-task-sign-in-to-a-website). A helper that such a task starts cannot use it |
+| Deleting the agent or the workspace | Deletes the logins with it |
+
+The passwords are kept in the encrypted vault. The user name is not treated as a secret: you and the agent can see it in the list of secrets. On profiles with [Private secrets](agents.md#private-secrets), find website logins in the **Tools** tab.
+
+Omnipus does not pass the password on itself, but an agent working on that page could see it, for example with a script. Agents using this workspace's browser share an active sign-in until someone signs out, the website expires it, or an agent loads or clears a kept sign-in for that website. How signing in works, and how an agent keeps a signed-in website for later, is under [logins in the live browser](browser.md#logins).
+
+The audit log records who did what with a login; the entries are under [how to review security activity](#how-to-review-security-activity).
 
 ### Listing and removing secrets in chat
 
-Agents see stored secrets by **reference name**, never by value. `list_secrets` shows each entry's reference name, kind, version, destination, the integrations that use it, and whether it is in use; an ordinary agent sees only its own private variables in the current workspace, while Omnipus sees every stored reference. Entries saved through Settings (or by boot configuration) are listed too, with the kind **unbound** and the destination **Stored in Settings; no recipient recorded**: no recipient was recorded for them, which says nothing about whether they are used. Their consumer list shows which integrations use them; one with no consumers is shown as stored, not in use. Omnipus sees their names, never their values, and can remove them by name.
+Agents see stored secrets by **reference name**, never by value. `list_secrets` shows each entry's reference name, kind, version, destination, the integrations that use it, and whether it is in use; an ordinary agent sees only its own private variables and website logins in the current workspace, while Omnipus sees every stored reference. A website login is listed with its website, name and user name. Entries saved through Settings (or by boot configuration) are listed too, with the kind **unbound** and the destination **Stored in Settings; no recipient recorded**: no recipient was recorded for them, which says nothing about whether they are used. Their consumer list shows which integrations use them; one with no consumers is shown as stored, not in use. Omnipus sees their names, never their values, and can remove them by name.
 
 Only Omnipus can remove a secret, with `remove_secret`, and you approve it first. The approval card lists every integration that uses the reference before anything is deleted. Removing a reference that is still in use is allowed: after removal the configuration is reloaded, the integrations that used it stop using it and show as degraded, and the next start keeps running with them degraded until you give them a new secret. The result reports three separate facts — whether the value was durably deleted, what changed for running connections, and whether the configuration still starts. Removing an older version that a replacement superseded leaves the current version working. Each removal is recorded in the audit log as `secret.removed`, without the value.
 
@@ -760,6 +793,19 @@ The viewer reads the log again each time it opens, so an entry written just befo
 An entry that carries details has an arrow; open it to see them. An external-worker run (event `external_cli.run`) shows its values in a **Fields** block: the program, the flags dropped from the agent's own flags (`agent_flags_dropped`) and, when they were used, the standard parameters (`preset_args`) and the model option dropped from them (`preset_flags_dropped`). In the audit file they are stored under `fields`. A **Send a test message** entry (event `executor.smoke_test`) shows the program and, when used, the standard parameters and any model option dropped from them, in a **Details** block; in the audit file they are stored under `details`. The audit file (by default `~/.omnipus/system/audit.jsonl`) holds one entry per line, and the web app's audit endpoint `GET /api/v1/audit-log` returns up to the newest 100 entries. In the event filter, a long event name wraps onto a second line instead of being cut off.
 
 Before an entry is written, Omnipus replaces recognised credentials with `[REDACTED]` in the command, tool parameters and event details. Recognised formats: `sk-…` and `key-…` keys, `Bearer …` tokens (in any letter case), GitHub `ghp_…`/`gho_…` tokens, Slack `xoxb-…`/`xoxp-…` tokens, AWS access-key IDs (`AKIA…`/`ASIA…`), Google `ya29.…` access tokens, JSON Web Tokens, and the password in a web address, such as `https://user:PASSWORD@host` or `redis://:PASSWORD@host` (only the password is replaced). A value is also replaced when its field is named exactly like a secret (`password`, `token`, `api_key`, `authorization` and a few similar names). This is always on and cannot be switched off. Email addresses are kept, so mail recipients and message IDs appear in full. Anything else is not caught: a plain password typed as a command argument, a raw `/` or `@` inside a web-address password, a scheme-less `user:pw@tcp(…)` connection string, an AWS secret access key, a GitHub fine-grained token (`github_pat_…`) or a Google API key (`AIza…`).
+
+The audit log records browser action attempts, not proof that each action finished. Files, recordings and website logins also have these entries:
+
+| Event | When | What it names |
+|---|---|---|
+| `browser_upload_file` | Files were attached, or refused | The files and the website |
+| `browser_download` | A download in an agent's tabs ended, was refused or broke off | The file, its size, the website and, if it failed, the reason |
+| `browser_recording` | A recording began or ended | Its folder, and the host of the page the tab showed at that moment (empty when there was none, or when a person was driving at the end) |
+| `browser_password_filled` | A password fill was sent; check the result if completion is unconfirmed | The website and the login's name |
+| `browser_login_saved`, `browser_login_loaded`, `browser_login_cleared`, `browser_login_deleted` | A saved sign-in was stored, loaded or deleted, or the browser was signed out | The website; the saved name except for Clear |
+| `task_login_approved`, `task_login_removed` | A change to a task added or removed an approval | The person who saved it, or the agent whose change ended the approval; the task, the website and the login's name |
+
+These browser entries describe the action, not password, sign-in code or cookie values.
 
 Logs written before this redaction was switched on (issue #914) are not rewritten. They may contain credentials typed into shell commands. If that matters for your installation, rotate those credentials.
 
@@ -832,7 +878,7 @@ A connected program's token (see [Settings → Programs](settings.md#programs) a
 
 - **At the source.** Each output stream (standard output and standard error) of every program that receives program tokens is filtered as it is written: `bash` in the foreground, in the background and in God Mode, `environment_setup`, the token check in Settings → Programs, and the `git --version` check. The filter runs before output is shortened, saved, read back by the agent, shown in the chat or written to logs, so no later step ever holds the token.
 - **Parts count too.** Any run of 8 or more characters that equals part of a current program token, or of a token that was replaced or disconnected since Omnipus started, is replaced by one `[FILTERED]`. A whole token, a token cut short, the end of a token and repeated copies each become a single `[FILTERED]`. Output split across many small writes is handled the same way: the filter holds back at most the last 7 characters until it knows whether they start a token.
-- **Background commands.** When a background `bash` command finishes, its result is shown in the chat and kept in the chat's history, with tokens already hidden. A result with a non-zero exit code is shown as an error. If an earlier read of the command's output already showed the `[FILTERED]` replacement, the finish message says "Output read earlier showed [FILTERED] where a connected program's token was hidden." instead of repeating that output.
+- **Background commands.** When a background `bash` command finishes, its result is shown in the chat and kept in the chat's history, with tokens already hidden. A result with a non-zero exit code is shown as an error. If an earlier read of the command's output already showed the `[FILTERED]` replacement, the finish message says "Output read earlier showed [FILTERED] where a login was hidden." instead of repeating that output.
 - **Always on.** This filter works regardless of the general secret-filter switch and its minimum length setting, and in God Mode too. The general filter still runs later as a second layer.
 - **Second pass on everything the agent and you see.** Every tool result (including a file `read_file` returns), the messages shown to you in the chat, background-command results and their notices, and the gateway log also pass through an always-on check that replaces any whole current or replaced program token, as written or in its escaped spellings inside text and JSON, with `[FILTERED]`. It runs before results are shortened, saved to the chat's history or sent to the model, and it does not depend on the general secret-filter switch. Tokens saved before a restart are known to it from the start.
 - **Separate from the credentials page.** A program token is managed only under Settings → Programs or through a program card in the chat. The general credentials page, its API and the agents' secret tools cannot change or remove it. Names that start with `program.` are reserved for program tokens: the credentials page and its API refuse to create one, and a credential with such a name that was not saved through Settings → Programs is never used as a program's token.

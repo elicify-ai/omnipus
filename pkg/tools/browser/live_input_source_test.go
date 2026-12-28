@@ -8,16 +8,16 @@ import (
 	"time"
 
 	"github.com/chromedp/cdproto/input"
-	"github.com/chromedp/chromedp"
+	"github.com/chromedp/chromedp/kb"
 )
 
 // The oracle is the sequence of browser commands: source replacement must
 // release the original hold, and an old source must never release a new hold.
 func TestLiveInputSourceCancellationReleasesWithoutNextInput(t *testing.T) {
 	released := make(chan string, 4)
-	lv := newNavigateTestLiveView(t, func(_ context.Context, _ time.Duration, actions ...chromedp.Action) error {
+	lv := newNavigateTestLiveView(t, func(_ context.Context, _ time.Duration, actions ...tabAction) error {
 		for _, action := range actions {
-			if key, ok := action.(*input.DispatchKeyEventParams); ok && key.Type == input.KeyUp {
+			if key, ok := commandParams[input.DispatchKeyEventParams](action); ok && key.Type == kb.KeyUp {
 				released <- key.Code
 			}
 		}
@@ -42,12 +42,12 @@ func TestLiveInputSourceCancellationReleasesWithoutNextInput(t *testing.T) {
 
 func TestLiveInputSourcesShareViewerWithoutSharingHoldOwnership(t *testing.T) {
 	var mu sync.Mutex
-	var sequence []input.KeyType
-	lv := newNavigateTestLiveView(t, func(_ context.Context, _ time.Duration, actions ...chromedp.Action) error {
+	var sequence []input.DispatchKeyEventType
+	lv := newNavigateTestLiveView(t, func(_ context.Context, _ time.Duration, actions ...tabAction) error {
 		mu.Lock()
 		defer mu.Unlock()
 		for _, action := range actions {
-			if key, ok := action.(*input.DispatchKeyEventParams); ok {
+			if key, ok := commandParams[input.DispatchKeyEventParams](action); ok {
 				sequence = append(sequence, key.Type)
 			}
 		}
@@ -75,14 +75,14 @@ func TestLiveInputSourcesShareViewerWithoutSharingHoldOwnership(t *testing.T) {
 	send(second, "key_up")
 	mu.Lock()
 	defer mu.Unlock()
-	if len(sequence) != 3 || sequence[2] != input.KeyUp {
+	if len(sequence) != 3 || sequence[2] != kb.KeyUp {
 		t.Fatalf("last source did not release exactly once: %v", sequence)
 	}
 }
 
 func TestLiveInputCanceledSourceCannotDispatch(t *testing.T) {
 	calls := 0
-	lv := newNavigateTestLiveView(t, func(context.Context, time.Duration, ...chromedp.Action) error { calls++; return nil })
+	lv := newNavigateTestLiveView(t, func(context.Context, time.Duration, ...tabAction) error { calls++; return nil })
 	picture := installInputTestPicture(t, lv)
 	source, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -97,7 +97,7 @@ func TestLiveInputCanceledSourceCannotDispatch(t *testing.T) {
 
 func TestLiveInputSourceCancellationStopsInFlightCommand(t *testing.T) {
 	entered := make(chan struct{})
-	lv := newNavigateTestLiveView(t, func(ctx context.Context, _ time.Duration, _ ...chromedp.Action) error {
+	lv := newNavigateTestLiveView(t, func(ctx context.Context, _ time.Duration, _ ...tabAction) error {
 		close(entered)
 		<-ctx.Done()
 		return ctx.Err()
@@ -127,12 +127,12 @@ func TestLiveInputSourceCancellationStopsInFlightCommand(t *testing.T) {
 
 func TestLiveInputReplacementFlushesOldSourceBeforeNewPress(t *testing.T) {
 	var mu sync.Mutex
-	var sequence []input.KeyType
-	lv := newNavigateTestLiveView(t, func(_ context.Context, _ time.Duration, actions ...chromedp.Action) error {
+	var sequence []input.DispatchKeyEventType
+	lv := newNavigateTestLiveView(t, func(_ context.Context, _ time.Duration, actions ...tabAction) error {
 		mu.Lock()
 		defer mu.Unlock()
 		for _, action := range actions {
-			if key, ok := action.(*input.DispatchKeyEventParams); ok {
+			if key, ok := commandParams[input.DispatchKeyEventParams](action); ok {
 				sequence = append(sequence, key.Type)
 			}
 		}
@@ -158,7 +158,7 @@ func TestLiveInputReplacementFlushesOldSourceBeforeNewPress(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	want := []input.KeyType{input.KeyRawDown, input.KeyUp, input.KeyRawDown, input.KeyUp}
+	want := []input.DispatchKeyEventType{kb.KeyRawDown, kb.KeyUp, kb.KeyRawDown, kb.KeyUp}
 	if len(sequence) != len(want) {
 		t.Fatalf("source replacement sequence %v, want %v", sequence, want)
 	}

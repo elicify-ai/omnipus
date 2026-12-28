@@ -25,7 +25,10 @@ package vaultprops
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log/slog"
+	"strconv"
 	"sync"
 
 	"github.com/elicify-ai/omnipus/pkg/knowledge"
@@ -91,6 +94,8 @@ type RelationResolver struct {
 	mu    sync.Mutex
 	cache map[string]RelatedIdentity
 	miss  map[string]bool
+	// readErr is the first index read that failed; see Err.
+	readErr error
 	// ambiguousWarned is every wikilink TARGET TEXT this resolver has already
 	// logged an ambiguity warning for. Ambiguity (like the resolved path
 	// itself) is a function of the target text alone — NoteIndex.Resolve
@@ -100,7 +105,19 @@ type RelationResolver struct {
 	// edge, the same economy this file's path cache already applies to
 	// identity lookups.
 	ambiguousWarned map[string]bool
+	// gathered is set while `near` walks the links; see gatherAmbiguous.
+	gathered *ambiguousNames
 }
+
+// ambiguousNames is what one link walk met: how many ambiguous names, and the
+// first maxAmbiguousExamples of them.
+type ambiguousNames struct {
+	count    int
+	examples []string
+}
+
+// maxAmbiguousExamples bounds the names in the one warning a link walk logs.
+const maxAmbiguousExamples = 3
 
 // NewRelationResolver builds a resolver over an already-built NoteIndex and
 // an already-open properties index. Both may be nil; every method below
@@ -127,9 +144,10 @@ func (r *RelationResolver) AsFunc() records.RelationResolver {
 	return r.Resolve
 }
 
-// relationPathIdentityPrefix namespaces a path-fallback identity so it can
-// never collide with a real record-id value (ids like "CO-0142" never begin
-// with this). See relation-identity-path-fallback-2026-09-07 (R2-A).
+// relationPathIdentityPrefix namespaces a path-fallback identity. It can never
+// collide with a record's identity, which starts with the quotation mark of its
+// quoted type, whatever the type or the id is called. See
+// relation-identity-path-fallback-2026-09-07 (R2-A).
 const relationPathIdentityPrefix = "path:"
 
 // Resolve is records.RelationResolver's own shape: a wikilink -> stable
@@ -138,8 +156,14 @@ const relationPathIdentityPrefix = "path:"
 // R2-A (path fallback, founder-ratified 2026-09-07). The identity is, in
 // order:
 //  1. ok=false — the wikilink resolves to no file at all: unresolved.
-//  2. an explicit record id (`id`/`omni_id`) on the target: that id wins.
-//  3. the target exists but carries no id: its resolved PATH, prefixed —
+//  2. an explicit record id (`id`/`omni_id`) on the target: that id wins,
+//     qualified by the record's known type (`"company":CO-0001`). A type without
+//     a prefix numbers its records 0001, 0002, ..., so the id alone would make
+//     "Partner 0002" and "Item 0002" one identity (#2362). The type is quoted
+//     with strconv.Quote, so its end is unmistakable: a type or an id may itself
+//     contain a colon or a quotation mark.
+//  3. the target exists but carries no id, or carries one without a known
+//     record type to qualify it: its resolved PATH, prefixed —
 //     the note is identified by its location, the same thing the wikilink
 //     already resolved by. This is what makes a view grouped by a relation
 //     resolve when no note carries an explicit id (the whole vault, today).
@@ -147,15 +171,15 @@ const relationPathIdentityPrefix = "path:"
 // HasIdentity() is deliberately NOT consulted here: it means "a typed record
 // with an explicit id", the signal FR-034 ("resolves, but to the wrong type")
 // depends on, and overloading it would conflate two questions. Two links to
-// the same idless note return the same path identity, so they bucket
+// the same such note return the same path identity, so they bucket
 // together; different notes differ.
 func (r *RelationResolver) Resolve(link records.Wikilink) (string, bool) {
 	id, ok := r.ResolveIdentity(link)
 	if !ok {
 		return "", false
 	}
-	if id.RecordID != "" {
-		return id.RecordID, true
+	if id.RecordType != "" && id.RecordID != "" {
+		return strconv.Quote(id.RecordType) + ":" + id.RecordID, true
 	}
 	if id.Path != "" {
 		return relationPathIdentityPrefix + id.Path, true
@@ -208,6 +232,14 @@ func (r *RelationResolver) ResolveIdentity(link records.Wikilink) (RelatedIdenti
 // surface left for it in that path.
 func (r *RelationResolver) warnAmbiguousOnce(target, resolvedTo string, candidates []string) {
 	r.mu.Lock()
+	if g := r.gathered; g != nil {
+		g.count++
+		if len(g.examples) < maxAmbiguousExamples {
+			g.examples = append(g.examples, fmt.Sprintf("%s (%d notes, used %s)", target, len(candidates), resolvedTo))
+		}
+		r.mu.Unlock()
+		return
+	}
 	if r.ambiguousWarned == nil {
 		r.ambiguousWarned = map[string]bool{}
 	}
@@ -219,6 +251,36 @@ func (r *RelationResolver) warnAmbiguousOnce(target, resolvedTo string, candidat
 	r.mu.Unlock()
 	slog.Warn("vaultprops: relation target name is ambiguous; resolved to the FR-040 tie-break winner",
 		"target", target, "resolved_to", resolvedTo, "candidates", candidates)
+}
+
+// gatherAmbiguous replaces the warning per ambiguous name by one line for a whole
+// link walk, logged by the function it returns. A walk resolves every link in the
+// knowledge base, once per distinct target, so a line for each, with all its
+// candidates, would flood the log on every question.
+func (r *RelationResolver) gatherAmbiguous() (done func()) {
+	g := &ambiguousNames{}
+	r.mu.Lock()
+	r.gathered = g
+	r.mu.Unlock()
+	return func() {
+		r.mu.Lock()
+		r.gathered = nil
+		r.mu.Unlock()
+		if g.count > 0 {
+			slog.Warn("vaultprops: link walk met ambiguous names; each resolved to the FR-040 tie-break winner",
+				"ambiguous_names", g.count, "examples", g.examples)
+		}
+	}
+}
+
+// Err returns the first index read that failed in this resolver, or nil. The
+// methods above can only answer "not resolved"; this tells a failed read apart
+// from an absent note. A cancelled or timed-out question is not an index fault
+// and is not kept.
+func (r *RelationResolver) Err() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.readErr
 }
 
 // identityAt is the second step, memoised. A path that resolved once in this
@@ -237,51 +299,32 @@ func (r *RelationResolver) identityAt(path string) (RelatedIdentity, bool) {
 	}
 	r.mu.Unlock()
 
-	// A point lookup by exact path, expressed as propindex's own narrowing
-	// primitive (Selector.PathPrefix, FR-060's scope mechanism) rather than a
-	// new query shape. It is bounded to at most one real match: paths are
-	// individual files, so no second indexed row can carry this exact path
-	// as a strict prefix of its own — and the visit callback below still
-	// checks c.Path == path exactly, rather than trusting the prefix alone,
-	// so a same-prefixed sibling (however that could arise) can never be
-	// mistaken for the note actually being resolved.
-	var found RelatedIdentity
-	var hit bool
-	err := r.store.Candidates(r.ctx, propindex.Selector{PathPrefix: path},
-		func(c propindex.Candidate) (propindex.Verdict, error) {
-			if c.Path == path {
-				found = RelatedIdentity{Path: c.Path, RecordType: c.RecordType, RecordID: c.RecordID}
-				hit = true
-			}
-			// REJECTED, always: a point lookup keeps no survivor, and
-			// propindex.BoundSurvivors (B2) is a bound on ANSWERS, not on
-			// resolution plumbing that discards everything it reads.
-			return propindex.Rejected, nil
-		})
+	// A point lookup by exact path. note.Path is still compared, so whatever a
+	// store returns, no other note can be mistaken for the one being resolved.
+	note, hit, err := r.store.NoteAt(r.ctx, path)
 
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if err != nil {
-		// A store failure resolves to "not found" (ADR-068 O-5: whatever the
-		// cause, an unresolvable target is reported as missing, and the
-		// cause is not guessed at) — but it is not swallowed silently: it is
-		// distinguishable from a genuine miss in the operator's logs, which
-		// a caller comparing two booleans could never tell apart on its own.
+		// This method can only answer yes or no, so a failed read is "not
+		// resolved" here (ADR-068 O-5) and is named in the operator's log. It is
+		// NOT remembered as a miss: the index never said the note is absent, and
+		// the next question about it must read again.
 		slog.Warn("vaultprops: relation resolver could not read the properties index",
 			"path", path, "error", err)
+		if r.readErr == nil && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+			r.readErr = err
+		}
+		return RelatedIdentity{}, false
+	}
+	if !hit || note.Path != path {
 		if r.miss == nil {
 			r.miss = map[string]bool{}
 		}
 		r.miss[path] = true
 		return RelatedIdentity{}, false
 	}
-	if !hit {
-		if r.miss == nil {
-			r.miss = map[string]bool{}
-		}
-		r.miss[path] = true
-		return RelatedIdentity{}, false
-	}
+	found := RelatedIdentity{Path: note.Path, RecordType: note.RecordType, RecordID: note.RecordID}
 	r.cache[path] = found
 	return found, true
 }

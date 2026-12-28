@@ -326,7 +326,8 @@ func effortResendFailure(provider, model string, original, resend error) error {
 }
 
 // primaryEffortChoice resolves the turn's stored setting for the primary
-// candidate: the web chat's per-message value, else the conversation's
+// candidate: the web chat's per-message value (a turn that continues the
+// message has it too, loadContinuedModelPick), else the conversation's
 // SessionMeta.reasoning_effort (/effort), else the agent primary's (or the
 // default model's when the agent rides it). "" = nothing chosen.
 func (rt *agentLoopRunTurn) primaryEffortChoice() string {

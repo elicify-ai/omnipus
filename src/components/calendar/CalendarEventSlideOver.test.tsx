@@ -67,6 +67,10 @@ vi.mock('@/lib/api', async (importOriginal) => {
     // the query is disabled anyway); per-test overrides resolve specific runs.
     fetchTaskRuns: vi.fn().mockResolvedValue([]),
     runTaskNow: vi.fn().mockResolvedValue(undefined),
+    // Browser parity #2306 FR-051 — the entry's "Website logins" field lists
+    // the agent's logins. Default double: an empty list, so the many tests
+    // below that don't touch the field keep passing once the fetch is wired.
+    listSecrets: vi.fn().mockResolvedValue([]),
     tasksQueryKeys: actual.tasksQueryKeys,
   }
 })
@@ -78,6 +82,7 @@ import {
   fetchTaskRuns,
   runTaskNow,
   fetchWorkspaceDelegation,
+  listSecrets,
   ApiError,
 } from '@/lib/api'
 import type { TaskRun } from '@/lib/api'
@@ -263,6 +268,7 @@ beforeEach(() => {
   vi.mocked(fetchWorkspaceDelegation).mockReset().mockRejectedValue(new Error('not mocked'))
   vi.mocked(fetchTaskRuns).mockReset().mockResolvedValue([])
   vi.mocked(runTaskNow).mockReset().mockResolvedValue(undefined)
+  vi.mocked(listSecrets).mockReset().mockResolvedValue([])
   mockAddToast.mockReset()
   mockNavigate.mockReset()
   mockUseOccurrences.mockReset().mockReturnValue({ data: [], isError: false, isLoading: false })

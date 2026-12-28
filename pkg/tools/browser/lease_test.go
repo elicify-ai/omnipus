@@ -163,7 +163,7 @@ func TestWriteLease_LoserDefersPastBound(t *testing.T) {
 	require.Contains(t, body.Reason, "jim", "the reason must name the holder")
 	require.Contains(t, body.Reason, "retry",
 		"a writer-vs-writer deferral means RETRY; it must not read like the human-control one, which means stop")
-	require.NotContains(t, body.Reason, "human is currently controlling",
+	require.NotContains(t, body.Reason, humanControlDeferralMarker,
 		"the two deferral reasons mean opposite things and must be distinguishable")
 }
 
@@ -214,7 +214,7 @@ func TestWriteLease_HumanControlTakesPrecedence(t *testing.T) {
 	tool := &SwitchTabTool{res: res}
 	result := tool.Execute(context.Background(), map[string]any{"index": float64(0)})
 	require.NotNil(t, result)
-	require.Contains(t, result.ForLLM, "human is currently controlling",
+	require.Contains(t, result.ForLLM, humanControlDeferralMarker,
 		"controlledResult is evaluated BEFORE the lease; a lease-contention message here means the "+
 			"gates were reordered and the human-control mitigation has quietly moved behind the lease")
 }

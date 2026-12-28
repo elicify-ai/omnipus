@@ -12,6 +12,7 @@ import userEvent from '@testing-library/user-event'
 import type { RoomDeliveryState, RoomEntryFrame, RoomMetaFrame } from '@/lib/api/generated/asyncapi-types'
 import type { PanelContentProps } from '@/components/panel-shell/types'
 import type { WsConnection } from '@/lib/ws'
+import { roomsQueryKeys } from '@/lib/api/rooms'
 import { queryClient } from '@/lib/queryClient'
 import { useConnectionStore } from '@/store/connection'
 import {
@@ -19,6 +20,7 @@ import {
   mountAt, openRoom, requiredExport, resetRealStores, ROOM_ID, room, snapshot, stopHarness, WS,
 } from '../../../tests/l1-room-ui/harness'
 
+const roomQueryStaleTime = queryClient.getDefaultOptions().queries?.staleTime
 let net: Network
 let connection: WsConnection | undefined
 let panelRoot: Root | undefined
@@ -89,35 +91,139 @@ async function compose(text: string) {
 }
 
 describe('RoomScreen header and request states — FR-171/175/201; §6.11', () => {
-  it('[US-17 AS-6; S-52] the panel shows current members and cost so far, not the whole main-turn cost', async () => {
+  it('[#2310; S-52] the panel shows current members without showing money', async () => {
     await open()
     await showParticipants()
     const panel = await screen.findByTestId('participants-panel')
     for (const name of ['Mia', 'Jim', 'Researcher2']) expect(within(panel).getByText(name, { exact: true })).toBeVisible()
-    // 10_000 micro-usd is one cent. S-52 names the line "Cost so far".
-    expect(within(panel).getByText('Cost so far', { exact: true })).toBeVisible()
-    expect(within(panel).getByText('$0.01', { exact: true })).toBeVisible()
-    expect(within(panel).queryByText('$0.03', { exact: true })).toBeNull()
-    expect(within(panel).queryByText(/incomplete/i)).toBeNull()
+    expect(panel).not.toHaveTextContent(/\$/)
+    expect(panel).not.toHaveTextContent(/cost\s+so\s+far/i)
+    expect(panel).not.toHaveTextContent(/incomplete/i)
   })
 
-  it('[S-57] an unpriced turn marks the cost incomplete without inventing a price', async () => {
+  it('[#2310; S-57] an unpriced turn leaves members visible without money or an incomplete marker', async () => {
     net.currentRoom = room({ allocated_cost_unpriced: true })
     await open(snapshot({ allocated_cost_unpriced: true }))
     await showParticipants()
     const panel = await screen.findByTestId('participants-panel')
-    expect(within(panel).getByText(/incomplete/i)).toBeVisible()
-    expect(within(panel).getByText('$0.01', { exact: true })).toBeVisible()
+    expect(within(panel).getByText('Mia', { exact: true })).toBeVisible()
+    expect(panel).not.toHaveTextContent(/\$/)
+    expect(panel).not.toHaveTextContent(/incomplete/i)
   })
 
-  it('[FR-171; K45; S-52] live metadata updates the cost and the incomplete mark without adding the old total twice', async () => {
+  it('[#2310; K45; S-52] live metadata shows the new mute without money or an incomplete marker', async () => {
     const harness = await open()
     await showParticipants()
-    await harness.emit(meta({ allocated_cost_micro_usd: 20_000, allocated_cost_unpriced: true }))
     const panel = await screen.findByTestId('participants-panel')
-    expect(await within(panel).findByText('$0.02', { exact: true })).toBeVisible()
-    expect(within(panel).getByText(/incomplete/i)).toBeVisible()
-    expect(within(panel).queryByText('$0.01', { exact: true })).toBeNull()
+    const jim = within(panel).getByTestId('participant-row-jim')
+    expect(within(jim).queryByText('muted', { exact: true })).toBeNull()
+    await harness.emit(meta({ muted: ['jim'], allocated_cost_micro_usd: 20_000, allocated_cost_unpriced: true }))
+    expect(await within(jim).findByText('muted', { exact: true })).toBeVisible()
+    expect(panel).not.toHaveTextContent(/\$/)
+    expect(panel).not.toHaveTextContent(/incomplete/i)
+  })
+
+  it.each([
+    { scenario: 'reads and displays the ready summary once', text: 'The launch plan needs a second reviewer.' },
+    { scenario: 'does not keep reading when the ready record has no text', text: undefined },
+  ])('[#2310; FR-045] G3 late-open $scenario', async ({ text }) => {
+    // The harness removes the production freshness window; keep the first room read fresh on panel mount.
+    const testDefaults = queryClient.getDefaultOptions()
+    queryClient.setDefaultOptions({ ...testDefaults, queries: { ...testDefaults.queries, staleTime: roomQueryStaleTime } })
+    const detailKey = roomsQueryKeys.detail(ROOM_ID)
+    const roomReads = () => net.requests.filter(({ method, path }) => method === 'GET' && path === `/api/v1/rooms/${ROOM_ID}`).length
+    const generating = room({ invitation_context_status: 'generating' })
+    net.currentRoom = generating
+    const harness = await open(snapshot())
+    await waitFor(() => expect(queryClient.getQueryData(detailKey)).toEqual(generating))
+    expect(roomReads()).toBe(1)
+    expect(screen.queryByTestId('participants-panel')).not.toBeInTheDocument()
+
+    const ready = room({
+      invitation_context_status: 'ready',
+      invitation_context: { status: 'ready', author_agent_id: 'mia', ...(text === undefined ? {} : { text }) },
+    })
+    net.currentRoom = ready
+    await harness.emit(meta({ invitation_context_status: 'ready' }))
+    expect(roomReads()).toBe(1)
+    expect(queryClient.getQueryData(detailKey)).toEqual(generating)
+
+    await showParticipants()
+    const context = await screen.findByTestId('invitation-context')
+    expect(context).toHaveAttribute('data-status', 'ready')
+    await userEvent.setup().click(within(context).getByRole('button', { name: 'Invitation context' }))
+    const loadingBar = () => context.querySelector('[aria-hidden="true"][data-visible="true"]')
+    await waitFor(() => expect(roomReads(), `Group reads after opening; loading bar visible: ${!!loadingBar()}`).toBe(2))
+    await waitFor(() => expect(queryClient.getQueryState(detailKey)).toMatchObject({ data: ready, fetchStatus: 'idle' }))
+
+    if (text !== undefined) {
+      expect(await within(context).findByText(text, { exact: true })).toBeVisible()
+    } else {
+      await waitFor(() => expect(loadingBar()).toBeVisible())
+      await harness.emit(meta({ seq: 3, invitation_context_status: 'ready', muted: ['jim'] }))
+      expect(await screen.findByText('muted', { exact: true })).toBeVisible()
+      expect(within(context).queryByTestId('invitation-context-text')).not.toBeInTheDocument()
+    }
+    expect(roomReads(), 'One initial group read and one late-open read').toBe(2)
+  })
+
+  it.each([
+    { scenario: 'refresh with a cached record', hasCache: true, readsBeforeOpen: 2 },
+    { scenario: 'first load without a cached record', hasCache: false, readsBeforeOpen: 1 },
+  ])('[#2310; FR-045] G3 in-flight $scenario', async ({ hasCache, readsBeforeOpen }) => {
+    const testDefaults = queryClient.getDefaultOptions()
+    queryClient.setDefaultOptions({ ...testDefaults, queries: { ...testDefaults.queries, staleTime: roomQueryStaleTime } })
+    const detailKey = roomsQueryKeys.detail(ROOM_ID)
+    const roomPath = `/api/v1/rooms/${ROOM_ID}`
+    const roomReads = () => net.requests.filter(({ method, path }) => method === 'GET' && path === roomPath).length
+    const generating = room({ invitation_context_status: 'generating' })
+    const text = 'The launch plan needs a second reviewer.'
+    const ready = room({
+      invitation_context_status: 'ready',
+      invitation_context: { status: 'ready', author_agent_id: 'mia', text },
+    })
+    let releaseOlderRead!: () => void
+    const olderRead = new Promise<Response>((resolve) => { releaseOlderRead = () => resolve(json(generating)) })
+    let holdNextRead = !hasCache
+    let refresh: Promise<void> | undefined
+    net.currentRoom = generating
+    net.respond('GET', roomPath, () => {
+      if (!holdNextRead) return json(net.currentRoom)
+      holdNextRead = false
+      return olderRead
+    })
+
+    try {
+      const harness = await open(snapshot({ complete: hasCache }))
+      if (hasCache) {
+        await waitFor(() => expect(queryClient.getQueryData(detailKey)).toEqual(generating))
+        holdNextRead = true
+        refresh = queryClient.refetchQueries({ queryKey: detailKey, exact: true })
+      }
+      await waitFor(() => expect(roomReads()).toBe(readsBeforeOpen))
+      expect(queryClient.getQueryState(detailKey)).toMatchObject({ fetchStatus: 'fetching' })
+      expect(queryClient.getQueryData(detailKey)).toEqual(hasCache ? generating : undefined)
+      await harness.emit(meta({ invitation_context_status: 'generating' }))
+      net.currentRoom = ready
+      await harness.emit(meta({ seq: 3, invitation_context_status: 'ready' }))
+      expect(screen.queryByTestId('participants-panel')).not.toBeInTheDocument()
+      expect(roomReads()).toBe(readsBeforeOpen)
+
+      await showParticipants()
+      if (!hasCache) expect(screen.getByTestId('participants-loading')).toBeVisible()
+      await act(async () => { releaseOlderRead(); await refresh })
+      const context = await screen.findByTestId('invitation-context')
+      expect(context).toHaveAttribute('data-status', 'ready')
+      await userEvent.setup().click(within(context).getByRole('button', { name: 'Invitation context' }))
+      await waitFor(() => {
+        const loadingBar = context.querySelector('[aria-hidden="true"][data-visible="true"]')
+        expect(roomReads(), `Group reads after the older answer; loading bar visible: ${!!loadingBar}`).toBe(readsBeforeOpen + 1)
+      })
+      expect(await within(context).findByText(text, { exact: true })).toBeVisible()
+      expect(roomReads()).toBe(readsBeforeOpen + 1)
+    } finally {
+      releaseOlderRead()
+    }
   })
 
   const labels: Array<{ state: RoomDeliveryState['state']; reason?: string; label: string }> = [
