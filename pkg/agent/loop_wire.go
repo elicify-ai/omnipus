@@ -653,6 +653,7 @@ func (rw *registerSharedToolsWire3) registerHandoffAndSkills(agentID string, age
 		rw.allowReadPaths,
 	)
 	agent.Tools.RegisterReplacing(sendFileTool)
+	rw.rs.al.registerCreateImage(agent, rw.cfg, rw.allowReadPaths)
 	// #1449 FR-020: answer_request's files that are not workspace references
 	// are resolved with send_file's own file-access checks.
 	if t, ok := agent.Tools.Get("answer_request"); ok {
