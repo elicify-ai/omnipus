@@ -272,10 +272,7 @@ func (l *launch) start(ctx context.Context) error {
 	// the caller's explicit PipeOptions.Env additions — never the raw gateway
 	// environment (the browser renders untrusted content and loads
 	// third-party extensions; it must not see gateway secrets).
-	cmd.Env = append(sandbox.ScrubGatewayEnv(), l.opts.Env...)
-	if runtime.GOOS == "linux" {
-		cmd.Env = append(cmd.Env, utf8FileNames(cmd.Env)...)
-	}
+	cmd.Env = withUTF8FileNames(append(sandbox.ScrubGatewayEnv(), l.opts.Env...))
 	// Caller hook first (process attrs / capture); then cdppipe asserts
 	// Stderr and the pipe fds so they are always final regardless of what
 	// ModifyCmd did — matching PipeOptions.ModifyCmd's doc ("cdppipe owns
