@@ -82,6 +82,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       jq \
       python3 \
       python3-pip \
+      python3-venv \
       unzip \
       fonts-liberation \
       fonts-noto-color-emoji \
@@ -111,7 +112,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # Layout is FLAT (<root>/chrome), which is binaryLayoutsForRoot's layout #3 and
 # accepted by findPackageChrome. Do NOT add a chrome-linux64/ subdir to satisfy
 # a doctor regression — that masks drift instead of fixing it.
-ARG TARGETARCH=amd64
+ARG TARGETARCH
 RUN set -eux; \
     case "$TARGETARCH" in \
       amd64) CFT_PLATFORM=linux64 ;; \
@@ -152,13 +153,6 @@ EXPOSE 5000
 # Dockerfile.
 ENV OMNIPUS_GATEWAY_HOST=0.0.0.0
 
-# This general-purpose image defaults to permissive and is also used by Fly UAT.
-# On Fly's guest kernel Landlock is unavailable (ENOSYS), measured 2026-09-24
-# on omnipus-uat-swimlane: backend=fallback, kernel_sandbox_active=false.
-# That measurement does not establish a Docker seccomp-profile failure;
-# kernel-sandbox availability on other Docker hosts must be checked separately.
-ENV OMNIPUS_SANDBOX_MODE=permissive
-
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
   CMD curl -fsS http://localhost:5000/health || exit 1
 
@@ -180,6 +174,10 @@ RUN set -eux; \
     groupadd -g 1000 omnipus; \
     useradd -u 1000 -g omnipus -m -d /home/omnipus -s /usr/sbin/nologin omnipus; \
     id omnipus
+
+# The data folder must exist and belong to omnipus before VOLUME: Docker copies
+# its owner into a new named or unnamed volume, and would create it as root.
+RUN install -d -o omnipus -g omnipus -m 0700 /home/omnipus/.omnipus
 
 USER omnipus
 

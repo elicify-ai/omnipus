@@ -185,12 +185,57 @@ func commandWriteTargets(command string) []string {
 	return targets
 }
 
+// prepareDevServer makes everything ready that a preview's dev server needs
+// from its work folder: the folder for temporary files, with the environment
+// entry that names it, and then the kernel policy, which grants that folder
+// only when it exists. proxy is the egress proxy the dev server is pointed at
+// (see devServerKernelPolicy).
+func prepareDevServer(policy fspolicy.FSPolicy, proxy ...*sandbox.EgressProxy) ([]string, *sandbox.SandboxPolicy, error) {
+	tempEnv, err := previewTempFolder(policy.WorkDir)
+	if err != nil {
+		return nil, nil, fmt.Errorf("the preview was not started: its folder for temporary files could not be prepared: %w", err)
+	}
+	kernelPolicy, err := devServerKernelPolicy(policy, proxy...)
+	if err != nil {
+		return nil, nil, fmt.Errorf("sandbox policy error: %w", err)
+	}
+	return tempEnv, kernelPolicy, nil
+}
+
+// previewTempFolder creates the folder for temporary files of a preview's dev
+// server and returns the environment entry that names it. It is the folder the
+// shell commands of the same work folder use, created by the same function, so
+// a symlink on the way is refused. A TMPDIR of the gateway is the person's own
+// value: the dev server inherits it, and nothing is added. A work folder that
+// does not exist has no such folder.
+func previewTempFolder(workDir string) ([]string, error) {
+	dir, err := environmentsetup.EnsureDocumentCache(config.OmnipusHomeDir(), workDir)
+	if errors.Is(err, fs.ErrNotExist) {
+		logger.WarnCF("tools", "web_serve: no folder for temporary files, the work folder does not exist",
+			map[string]any{"work_dir": workDir, "error": err.Error()})
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if os.Getenv("TMPDIR") != "" {
+		return nil, nil
+	}
+	return []string{"TMPDIR=" + dir}, nil
+}
+
 // devServerKernelPolicy derives the kernel policy of a preview's dev server:
 // the turn's own policy plus the places of its work folder that lie beside it,
-// only of this work folder. A document cache that does not exist yet is left
-// out; a preview never creates one. The result is nil where no per-turn policy
+// only of this work folder. The document cache is also the preview's folder for
+// temporary files (previewTempFolder). Omnipus creates the folder before the
+// preview starts; the preview process itself never creates it. A document cache
+// that does not exist is left out. The result is nil where no per-turn policy
 // is in force (sandbox.KernelPolicyForTurn).
-func devServerKernelPolicy(policy fspolicy.FSPolicy) (*sandbox.SandboxPolicy, error) {
+//
+// proxy is the egress proxy the dev server's environment points at; its
+// listener port joins the ports the server may connect to, as for a bash
+// command. Without a proxy, left out or nil, no port is added.
+func devServerKernelPolicy(policy fspolicy.FSPolicy, proxy ...*sandbox.EgressProxy) (*sandbox.SandboxPolicy, error) {
 	if _, enforced := sandbox.RegisteredTurnPolicyBase(); !enforced {
 		return sandbox.KernelPolicyForTurn(policy)
 	}
@@ -219,7 +264,13 @@ func devServerKernelPolicy(policy fspolicy.FSPolicy) (*sandbox.SandboxPolicy, er
 			roots = append(roots, fspolicy.AllowRoot{Path: places.DocumentCache, Writable: true})
 		}
 	}
-	derived, err := sandbox.KernelPolicyForTurn(policy, roots...)
+	var network sandbox.TurnNetwork
+	for _, p := range proxy {
+		if network.EgressProxyPort, err = egressProxyListenerPort(p); err != nil {
+			return nil, err
+		}
+	}
+	derived, err := sandbox.KernelPolicyForTurnWithNetwork(policy, network, roots...)
 	if err != nil || derived == nil {
 		return nil, err
 	}

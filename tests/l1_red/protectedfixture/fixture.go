@@ -36,6 +36,7 @@ func ProtectedRelative() []string {
 		"agents/self/.omnipus/last-session.md", "agents/self/.omnipus/private/memory.txt", "agents/self/memory/private.txt", "agents/self/sessions/private.txt",
 		"workspaces/alpha/.omnipus/carry-forward/self.md", "workspaces/alpha/.omnipus/shared-memory.txt",
 		"channels/private.txt", "notifications/private.txt", "browser/private.txt", "cache/private.txt",
+		"cache/mcp/fixture-server/npm/program",
 		"inbox/private.txt", "email-watch/private.txt", "delivery/private.txt", "cron/private.txt",
 		"agents/other/work.txt", "workspaces/beta/work/private.txt",
 	}
