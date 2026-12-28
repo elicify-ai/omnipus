@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/testseam"
 	"github.com/elicify-ai/omnipus/pkg/tools"
 	"github.com/elicify-ai/omnipus/tests/imagefixture"
 )
@@ -233,11 +234,71 @@ func assertLoopImageStoppedSave(t *testing.T, f *loopImageFixture, server *image
 }
 
 func TestA2CreateImageAnswerBeforeStopSavingPastHardCut(t *testing.T) {
-	t.Fatal("BLOCKED: a deterministic hold before the real picture file write is not available — required by #2310 T-27 (complete answer before Stop, save after the hard cut)")
+	loopImageStopWithSaveAfterHardCut(t, true)
 }
 
 func TestA2CreateImageAnswerAfterStopSavingPastHardCut(t *testing.T) {
-	t.Fatal("BLOCKED: a deterministic hold before the real picture file write is not available — required by #2310 T-27 (complete answer in grace, save after the hard cut)")
+	loopImageStopWithSaveAfterHardCut(t, false)
+}
+
+func loopImageStopWithSaveAfterHardCut(t *testing.T, answerBeforeStop bool) {
+	t.Helper()
+	const callID, filename = "late-save", "late-save.png"
+	picture := imagefixture.Picture(t, color.NRGBA{G: 145, B: 74, A: 255})
+	a := newLoopImageHeldAnswer()
+	defer a.gate.unblock()
+	server := loopImageProvider(t, func(req imagefixture.Request) imagefixture.Reply {
+		if req.Fields["prompt"] == callID && !answerBeforeStop {
+			return a.reply(picture)
+		}
+		return loopImageReply(picture)
+	})
+	f := newLoopImageFixture(t,
+		loopImageStep(loopImageCall("control", "control", "control.png")), loopImageTerminal(),
+		loopImageStep(loopImageCall(callID, callID, filename)), loopImageTerminal())
+	loopImageControl(t, f, server, picture)
+
+	save := newLoopImageGate()
+	defer save.unblock()
+	t.Cleanup(testseam.SetBeforePictureSave(func(id string) {
+		if id == callID {
+			// Stop must not release this hold; only the test releases the real write.
+			save.wait(context.Background())
+		}
+	}))
+	sid, turn := f.start(t, loopImageChat)
+	if answerBeforeStop {
+		loopImageAwait(t, save.arrived, "complete answer at the file-write barrier before Stop")
+	} else {
+		require.NoError(t, loopImageAwait(t, a.flushed, "provider answer still missing its final byte before Stop"))
+	}
+	require.Equal(t, []string{callID}, f.started(sid), "the target picture call started before Stop")
+	stage := f.stop(t, sid)
+	if !answerBeforeStop {
+		a.gate.unblock()
+		require.False(t, loopImageAwait(t, a.exited, "HTTP peer released the final byte after accepted Stop"))
+		loopImageAwait(t, save.arrived, "complete answer at the file-write barrier in grace")
+		select {
+		case got := <-stage:
+			t.Fatalf("fixture: expected the complete answer in grace before escalation; observed %q", got)
+		default:
+		}
+	}
+	require.Equal(t, "hard", loopImageAwait(t, stage, "real hard cutoff while the file write is held"))
+	f.assertDisk(t, filename, nil)
+
+	save.unblock()
+	// The picture tool runs synchronously on the scheduled turn. The join
+	// observes the real write returning even though the call is already stopped.
+	require.NoError(t, loopImageAwait(t, turn, "scheduled turn after the held picture write returned"))
+	assertLoopImageRequests(t, server, "control", callID)
+	f.assertDisk(t, filename, picture)
+	f.assertCount(t, sid, 1)
+	assert.Empty(t, f.mediaFor(t, sid), "the late picture must not reach the chat media bus")
+	assert.True(t, f.liveEnd(t, sid, callID).Cancelled, "the late live call stays Stopped after the file exists")
+	saved := f.savedCall(t, sid, callID)
+	assert.Equal(t, "cancelled", saved.Status, "the saved call stays Stopped after the file exists")
+	assert.NotContains(t, saved.Result, "media", "a late save must not create replayable media")
 }
 
 func TestA2CreateImageStopKeepsFirstPictureAndDoesNotStartThird(t *testing.T) {
