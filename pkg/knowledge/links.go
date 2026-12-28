@@ -248,6 +248,7 @@ type noteScanner struct {
 	linkOffset              int64 // resume after a token that consumed lookahead at a window seam
 	linkEscaped, nestedWiki bool
 	inline                  inlineCodeScan
+	paragraphLinkStart      int
 }
 
 // feed processes a line (possibly its final piece). complete means there is a newline.
@@ -293,7 +294,8 @@ func (s *noteScanner) finish() NoteScan {
 }
 
 func (s *noteScanner) endParagraph() {
-	s.links = s.inline.filter(s.links)
+	s.links = s.inline.filter(s.links, s.paragraphLinkStart)
+	s.paragraphLinkStart = len(s.links)
 	s.bodyParagraph = false
 }
 

@@ -78,9 +78,8 @@ type inlineCodeScan struct {
 	escaped, overflow bool
 }
 
-// A pathological paragraph with this many disjoint delimiter runs cannot
-// grow the scanner window without bound. Keep any links after its first run
-// as uncertain instead of writing through a possible code span.
+// Bound the delimiter records for one paragraph. If the budget is exceeded,
+// keep all its link candidates as uncertain rather than rewriting the paragraph.
 const maxInlineRuns = 1 << 16
 
 func (s *inlineCodeScan) feed(piece []byte, base int64) {
@@ -114,20 +113,21 @@ func (s *inlineCodeScan) endLine() {
 	s.escaped = false
 }
 
-func (s *inlineCodeScan) filter(links []Link) []Link {
+func (s *inlineCodeScan) filter(links []Link, paragraphStart int) []Link {
 	s.endLine()
 	runs, overflow := s.runs, s.overflow
 	s.runs, s.overflow = s.runs[:0], false
-	if len(runs) < 2 || len(links) == 0 || links[len(links)-1].Offset < runs[0].start {
-		return links
-	}
-	i := sort.Search(len(links), func(i int) bool { return links[i].Offset >= runs[0].start })
+	paragraph := links[paragraphStart:]
 	if overflow {
-		for k := i; k < len(links); k++ {
-			links[k].uncertain = true
+		for i := range paragraph {
+			paragraph[i].uncertain = true
 		}
 		return links
 	}
+	if len(runs) < 2 || len(paragraph) == 0 || paragraph[len(paragraph)-1].Offset < runs[0].start {
+		return links
+	}
+	i := paragraphStart + sort.Search(len(paragraph), func(i int) bool { return paragraph[i].Offset >= runs[0].start })
 	// Compute the first possible closer for each run. An unmatched run is
 	// ordinary text; it cannot swallow an independently matched later span.
 	next := make([]int, len(runs))

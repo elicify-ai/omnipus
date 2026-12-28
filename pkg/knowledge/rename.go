@@ -171,8 +171,8 @@ type RenamePlan struct {
 	// spelling prevented a safe rewrite. A nil error does not mean every
 	// citation was found and rewritten.
 	Incomplete bool
-	// NotesWithUncertainLinks names notes left byte-for-byte unchanged because
-	// a link that might need updating could not safely be rewritten. These are
+	// NotesWithUncertainLinks names notes where a link that might need updating
+	// could not safely be rewritten. These are
 	// workspace-relative when the caller supplied WorkspaceCollectionPath.
 	NotesWithUncertainLinks []string
 	// Moves is every file the rename relocates, sorted by From: the one
@@ -635,14 +635,13 @@ func (r *Renamer) Plan(req RenameRequest) (*RenamePlan, error) {
 		}
 		dirChanged := noteMoves && path.Dir(note) != path.Dir(newNote)
 
-		edits, certain := planNoteLinkEdits(graph, note, noteDir, dirChanged, moved, qualify)
-		if !certain {
+		edits, uncertain := planNoteLinkEdits(graph, note, noteDir, dirChanged, moved, qualify)
+		if uncertain {
 			resultPath := note
 			if noteMoves {
 				resultPath = newNote
 			}
 			plan.NotesWithUncertainLinks = append(plan.NotesWithUncertainLinks, path.Join(r.WorkspaceCollectionPath, resultPath))
-			continue
 		}
 		if len(edits) == 0 {
 			continue

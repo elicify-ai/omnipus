@@ -10,14 +10,15 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/library"
 )
 
-// planNoteLinkEdits is all-or-nothing for a citing note. Once an affected
-// spelling is uncertain, even the edits for its otherwise clear links are
-// discarded. The rename can still move the subject and update other notes.
+// planNoteLinkEdits returns the safe edits and whether an affected link was
+// left unchanged. Tentative links never become edits.
 func planNoteLinkEdits(graph *LinkGraph, note, noteDir string, dirChanged bool, moved map[string]string, qualify map[string]bool) ([]LinkEdit, bool) {
+	uncertain := false
 	for _, l := range graph.uncertainLinks[note] {
 		rl := graph.index.Resolve(note, l)
 		if rl.State == ResolveResolved && (linkMayPointAtMove(rl, moved) || dirChanged && rl.Kind == LinkMarkdown) {
-			return nil, false
+			uncertain = true
+			break
 		}
 	}
 
@@ -27,7 +28,8 @@ func planNoteLinkEdits(graph *LinkGraph, note, noteDir string, dirChanged bool, 
 			continue
 		}
 		if rl.Ambiguous && linkMayPointAtMove(rl, moved) {
-			return nil, false
+			uncertain = true
+			continue
 		}
 		target, moves := moved[rl.To]
 		if !moves {
@@ -40,13 +42,14 @@ func planNoteLinkEdits(graph *LinkGraph, note, noteDir string, dirChanged bool, 
 		}
 		newRaw, ok := rewriteLinkRaw(rl, target, noteDir, qualify[target])
 		if !ok {
-			return nil, false
+			uncertain = true
+			continue
 		}
 		if newRaw != rl.Raw {
 			edits = append(edits, LinkEdit{Offset: rl.Offset, Old: rl.Raw, New: newRaw})
 		}
 	}
-	return edits, true
+	return edits, uncertain
 }
 
 func linkMayPointAtMove(l ResolvedLink, moved map[string]string) bool {
