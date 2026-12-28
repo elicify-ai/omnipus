@@ -184,7 +184,7 @@ Auto-approve only matters for a tool set to **Ask**. With Auto-approve on, every
 |---|---|---|
 | Omnipus's own tools | `delete_agent`, `delete_workspace`, `delete_task` | Runs. This includes email, installing a skill, connecting a server, changing settings, changing an agent's permissions and connecting a folder (`request_mount`) |
 | Tools from connected servers (MCP) | An action its server labels destructive, unless the server also labels it read-only | Runs, also when the server sends no label at all |
-| The shell tool, `bash` | A command that deletes something outside the workspace and its connected folders, or throws away git work, such as `git reset --hard` or `git push --force` | Runs |
+| The shell tool, `bash` | A command that throws away git work, such as `git reset --hard` or `git push --force`. A command that deletes files outside the workspace and its connected folders is refused; without operating system protection it asks first | Runs |
 
 For example, with Auto-approve on, an email is sent without a card, and deleting a task asks.
 
