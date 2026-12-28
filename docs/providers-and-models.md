@@ -74,6 +74,23 @@ Two things to know:
 - Some older saved values have no provider record, including recap models saved before Omnipus recorded `recap_provider`. New selections in **Settings → Memory & recaps** save the provider with the model. The model a conversation was last answered with can also be providerless. For an older or providerless value, when exactly one provider offers that model, its row is marked; when several providers offer it, no row is marked, because the UI cannot know which one served it. A restored default that was saved together with a provider does carry it, and that provider's row is marked.
 - When you pick a model from the list in the chat, your message carries both the model and its provider, and Omnipus uses that provider. With a provider that runs on your own computer or private network, such as Ollama or LM Studio, you can pick any model the list shows, even one that isn't written in the provider's settings. If Omnipus can't set up that provider, for example because it was removed, it shows an error, stops before asking a model and keeps your message in the chat. Pick a working model and provider so the next reply can use it. If the provider rejects the request, a configured backup model may still answer. If you typed a name without a provider and Omnipus can't switch to it, it shows an error and tries the agent's configured models. A model it can match to one provider can be used directly. A request the provider rejects is a different error. The agent profile, the **Default model** card, and fallback entries also save the chosen provider. There is no create form in the app: new agents are created by asking Omnipus or through the REST API (see [agents](agents.md)).
 
+### Keeping a chat on a local model
+
+Set the local model as the agent's own model **and** as the **Default model** under **Settings → Providers**. The default model does most of the work beside the chat, so a cloud model there still receives words from it.
+
+These can send words from the chat to another model or service:
+
+- **The recap.** Auto recap is on by default on a new install. After the chat has been idle, it sends your recent messages to the recap model, or to the default model when no recap model is set. It does not use the model of the chat. Turn off Auto recap in **Settings → Memory & recaps**, or choose a local recap model there and remove cloud models from its fallbacks.
+- **Other agents.** A helper, a teammate in a group chat, the Judge that checks goals and the Plan Supervisor each use their own model, or the default model when they have none.
+- **Fallback models.** If the local model fails, the agent's fallback models are asked. A new agent has none; look under **Fallback models** in the agent's profile.
+- **A second browser.** A model you pick in a chat is remembered only in the browser where you picked it. In another browser the picker can show the local model from the earlier answers while the agent's own model answers. A notice then says that the model you picked isn't available. To see which model answered, reload the page and read the model name under the answer.
+- **Voice messages.** If a voice service is set up, it receives the recording. A Groq provider with a key is used for this too.
+- **Tools.** A web search sends the search words to the search service, and a page the agent opens receives what the agent types there. Connected apps and MCP servers receive what the agent sends them.
+
+**Ollama cloud models are not local.** Ollama can also offer models that run [on Ollama's own servers](https://docs.ollama.com/cloud). You use them through the Ollama program on your computer, but your messages go to Ollama. Omnipus does not mark these models yet. To allow only models that run on your computer, [turn off Ollama's cloud features](https://docs.ollama.com/faq) in Ollama.
+
+Chat titles, shortening a long chat and searching the memory run without a model.
+
 ## Choosing an image model
 
 Agents make and change pictures with one image model that all of them share. It is separate from the models agents chat with. Choose it in **Settings → Providers**, on the **Image model** card below **Default model**. Until you choose one, agents can't make pictures.

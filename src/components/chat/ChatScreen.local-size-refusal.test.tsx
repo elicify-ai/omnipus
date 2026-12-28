@@ -20,7 +20,7 @@ afterEach(async () => { await stopHistory(app); app = undefined })
 it.each([
   { code: 'provider_error', sentence: general, retryable: false },
   { code: 'network', sentence: unreachable, retryable: true },
-] as const)('shows $code once and retains the submitted text in the composer', async ({ code, sentence, retryable }) => {
+] as const)('shows $code once, keeps the sent message in chat, and leaves the composer ready', async ({ code, sentence, retryable }) => {
   app = await openHistory(page([], { sessionId: MAIN_ID }), { sendOrigin: true })
   expect(useConnectionStore.getState().connection?.sendCapability, 'the gateway supports sending from this chat').toBe('supported')
   const user = userEvent.setup()
@@ -40,7 +40,14 @@ it.each([
   expect(await screen.findByText(sentence, { exact: true })).toBeVisible()
   expect(screen.getAllByText(sentence, { exact: true })).toHaveLength(1)
   expect(screen.queryByText(contextLength, { exact: true })).not.toBeInTheDocument()
-  await waitFor(() => expect(composer).toHaveValue(input))
+  await waitFor(() => {
+    const sent = screen.getAllByText(input, { exact: true })
+    expect(sent).toHaveLength(1)
+    expect(sent[0]).toBeVisible()
+    expect(composer).toHaveValue('')
+    expect(composer).toBeEnabled()
+    expect(composer).not.toHaveAttribute('readonly')
+  })
   expect(getMessages(useChatStore.getState().sessionsById[MAIN_ID]).filter(m => m.role === 'assistant' && m.status !== 'error' && m.content)).toEqual([])
   expect(sentMessages(app.socket)).toEqual(sends)
 })

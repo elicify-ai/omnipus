@@ -51,10 +51,14 @@ type firstPeer struct {
 	completions      []firstCompletion
 }
 
-// The only fake is the upstream HTTP server. The first size response never
-// races its release condition: it stays parked until the test opens the channel
-// or the real HTTP client cancels. All routes, including wrong ones, are logged.
 func newFirstPeer(t *testing.T, status, window int, blocked bool) *firstPeer {
+	t.Helper()
+	return newFirstPeerForModel(t, status, window, blocked, firstModel)
+}
+
+// The upstream HTTP server parks its size response until release or client
+// cancellation and records all routes, including wrong ones.
+func newFirstPeerForModel(t *testing.T, status, window int, blocked bool, model string) *firstPeer {
 	t.Helper()
 	answer := make(chan struct{})
 	p := &firstPeer{
@@ -83,7 +87,7 @@ func newFirstPeer(t *testing.T, status, window int, blocked bool) *firstPeer {
 				http.Error(w, "scripted metadata failure", status)
 				return
 			}
-			item := map[string]any{"id": firstModel, "name": firstModel, "model": firstModel}
+			item := map[string]any{"id": model, "name": model, "model": model}
 			if window > 0 {
 				item["context_length"] = window
 			}
@@ -359,6 +363,22 @@ func firstRead[T any](t *testing.T, ch <-chan T, what string) T {
 	}
 }
 
+// Observe entry to the wait without replacing the real lookup channel.
+func firstObserveSizingWait(t *testing.T, ll *LiveLimits, target *config.ModelConfig) <-chan struct{} {
+	t.Helper()
+	waiting := make(chan struct{})
+	notify := sync.OnceFunc(func() { close(waiting) })
+	SetLiveWindowInFlight(func(provider, address, model string) <-chan struct{} {
+		done := ll.InFlight(provider, address, model)
+		if done != nil && provider == target.Provider && address == target.APIBase && model == target.Model {
+			notify()
+		}
+		return done
+	})
+	t.Cleanup(func() { SetLiveWindowInFlight(ll.InFlight) })
+	return waiting
+}
+
 func firstPending(t *testing.T, turn firstRunning) *firstTurnResult {
 	t.Helper()
 	firstRead(t, turn.started, "real turn start")
@@ -418,6 +438,8 @@ func TestLocalModelFirstMessage_Row13_WaitsAndTrims(t *testing.T) {
 				require.NoError(t, f.store.AddMessage(msg.SessionID, h.role, h.content))
 			}
 			require.Len(t, f.store.GetHistory(msg.SessionID), 4, "fixture: both historical turns are present before admission")
+			sub := f.al.SubscribeEvents(256)
+			t.Cleanup(func() { f.al.UnsubscribeEvents(sub.ID) })
 			turn := firstStart(t, f, msg)
 			want := localChatRequest{http.MethodGet, p.host(), "/v1/models", ""}
 			assert.Equal(t, want, firstRead(t, p.metadataStarted, "cold metadata request"))
@@ -428,8 +450,72 @@ func TestLocalModelFirstMessage_Row13_WaitsAndTrims(t *testing.T) {
 			metadata, _ := p.requests()
 			assert.Equal(t, []localChatRequest{want}, metadata, "one cold lookup, not a second query")
 			firstCheckCalls(t, p, firstModel, []string{recent, msg.Content})
+			firstProactiveTrim(t, drainEvents(sub.C), msg.SessionID)
 		})
 	}
+	t.Run("model_changes_while_sizing", firstCheckModelChangeDuringSizing)
+}
+
+func firstProactiveTrim(t *testing.T, events []Event, sessionID string) {
+	t.Helper()
+	var turnID string
+	var trace []any
+	for _, ev := range events {
+		if start, ok := ev.Payload.(TurnStartPayload); ok && ev.Kind == EventKindTurnStart && start.SessionID == sessionID {
+			turnID = ev.Meta.TurnID
+		}
+		if turnID == "" || ev.Meta.TurnID != turnID {
+			continue
+		}
+		switch ev.Kind {
+		case EventKindContextCompress:
+			trace = append(trace, ev.Payload)
+		case EventKindLLMRequest:
+			trace = append(trace, ev.Kind)
+		}
+	}
+	require.NotEmpty(t, turnID, "the event subscription saw this chat's turn start")
+	// The old user/assistant pair is dropped; the recent pair remains.
+	assert.Equal(t, []any{
+		ContextCompressPayload{Reason: ContextCompressReasonProactive, DroppedMessages: 2, RemainingMessages: 2},
+		EventKindLLMRequest,
+	}, trace, "one proactive trim precedes the first provider request")
+}
+
+func firstCheckModelChangeDuringSizing(t *testing.T) {
+	original := newFirstPeer(t, http.StatusOK, firstWindow, true)
+	defer original.release()
+	updated := newFirstPeerForModel(t, http.StatusOK, 2*firstWindow, false, firstOtherModel)
+	target := firstTarget(original, firstCustom)
+	next := localChatRow(firstCustom, updated.address, firstOtherModel, true)
+	f, ll := newFirstFixture(t, target, true, nil, next)
+
+	// Only the original model is cold when the person sends their message.
+	ll.LookupConnection(next.Provider, next.APIBase, next.Model, next)
+	firstRead(t, updated.metadataStarted, "new model's size request")
+	if ready := ll.InFlight(next.Provider, next.APIBase, next.Model); ready != nil {
+		firstRead(t, ready, "new model's context length")
+	}
+	size, known := ll.LookupConnection(next.Provider, next.APIBase, next.Model, next)
+	require.True(t, known, "the new model already has a context length")
+	require.Equal(t, 2*firstWindow, size)
+	waiting := firstObserveSizingWait(t, ll, target)
+	one := firstMessage(t, f, target, true, "answer on the model used when I sent this")
+	turn := firstStart(t, f, one)
+	firstRead(t, original.metadataStarted, "original model's parked size request")
+	firstRead(t, waiting, "the turn waits for the original model's size")
+	old, err := f.al.ApplyAgentModelPair(choiceAgent, next.Provider, next.Model)
+	require.NoError(t, err)
+	require.Equal(t, target.Model, old, "the live agent's original model was changed")
+	original.release()
+	firstCheckAnswered(t, firstRead(t, turn.done, "first answer after the model changes"))
+	firstCheckCalls(t, original, firstModel, []string{one.Content})
+	firstCheckCalls(t, updated, firstOtherModel)
+
+	two := firstMessage(t, f, next, true, "answer on the new model")
+	firstCheckAnswered(t, firstRead(t, firstStart(t, f, two).done, "the next turn's answer"))
+	firstCheckCalls(t, updated, firstOtherModel, []string{two.Content})
+	firstCheckCalls(t, original, firstModel, []string{one.Content})
 }
 
 // Row 14 (FR-12). Separate sessions really enter turns with a shared cold key
@@ -518,11 +604,13 @@ func TestLocalModelFirstMessage_Row16_StopAndShutdown(t *testing.T) {
 	t.Run("person_stops", func(t *testing.T) {
 		p := newFirstPeer(t, http.StatusOK, firstWindow, true)
 		target := firstTarget(p, firstCustom)
-		f, _ := newFirstFixture(t, target, false, nil)
+		f, ll := newFirstFixture(t, target, false, nil)
+		waiting := firstObserveSizingWait(t, ll, target)
 		msg := firstMessage(t, f, target, false, "stop-while-sizing")
 		firstKeepInput(t, f, &msg, "cold-stopped-input")
 		turn := firstStart(t, f, msg)
 		firstRead(t, p.metadataStarted, "parked metadata request")
+		firstRead(t, waiting, "the accepted turn waits for its model's size")
 		early := firstPending(t, turn)
 		var r firstTurnResult
 		if early != nil {
@@ -555,6 +643,16 @@ func TestLocalModelFirstMessage_Row16_StopAndShutdown(t *testing.T) {
 			assert.NotEqual(t, "context_window_unknown", e.ErrorCode, "the saved outcome is not a size refusal")
 		}
 		assert.Equal(t, []string{msg.Content}, inputs, "the stopped turn keeps the person's original input once")
+		archive, err := session.NewArchiveDayStore(f.store.BaseDir(), msg.SessionID)
+		require.NoError(t, err)
+		var modelInputs []string
+		require.NoError(t, archive.ScanAll(func(_ session.ArchiveAddress, record session.ArchiveRecord) bool {
+			if record.ModelMessage != nil && record.ModelMessage.Role == "user" {
+				modelInputs = append(modelInputs, record.ModelMessage.Content)
+			}
+			return true
+		}))
+		assert.Equal(t, []string{msg.Content}, modelInputs, "Stop keeps the current turn's input in the saved model history")
 		firstCheckCalls(t, p, firstModel)
 	})
 	t.Run("app_drains_bus_worker", func(t *testing.T) {
@@ -604,6 +702,39 @@ func TestLocalModelFirstMessage_Row16_StopAndShutdown(t *testing.T) {
 		assert.True(t, f.al.WaitForActiveRequestsContext(drainCtx), "shutdown joined active requests")
 		firstCheckCalls(t, p, firstModel)
 	})
+	t.Run("scheduled_lane_cancels", firstCheckScheduledSizingCancel)
+}
+
+// The schedule lane must drain on cancellation without waiting for another
+// service to close the shared lookup (schedules-autonomy-spec.md W-3).
+func firstCheckScheduledSizingCancel(t *testing.T) {
+	p := newFirstPeer(t, http.StatusOK, firstWindow, true)
+	target := firstTarget(p, firstCustom)
+	f, ll := newFirstFixture(t, target, true, nil)
+	waiting := firstObserveSizingWait(t, ll, target)
+	meta, err := f.store.NewScheduledSession(choiceAgent)
+	require.NoError(t, err)
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan firstTurnResult, 1)
+	joined := make(chan struct{})
+	go func() {
+		defer close(joined)
+		answer, runErr := f.al.ProcessScheduled(ctx, choiceAgent, meta.ID, "scheduled message while sizing", "scheduled", meta.ID)
+		done <- firstTurnResult{answer: answer, err: runErr}
+	}()
+	defer func() {
+		cancel()
+		p.release()
+		firstRead(t, joined, "scheduled turn cleanup")
+	}()
+	firstRead(t, p.metadataStarted, "parked size request for the scheduled model")
+	firstRead(t, waiting, "the scheduled run waits for the model's size")
+	cancel()
+	result := firstRead(t, done, "scheduled lane cancellation while the size response is still parked")
+	require.NotNil(t, ll.InFlight(target.Provider, target.APIBase, target.Model), "the shared size question was still pending when the run ended")
+	assert.Empty(t, result.answer, "the canceled scheduled run did not answer")
+	assert.NotErrorIs(t, result.err, ErrContextWindowUnknown, "a lane cancellation is not a size refusal")
+	firstCheckCalls(t, p, firstModel)
 }
 
 // Row 17 (FR-13). Intercept (not blackhole) the catalog address, so it is

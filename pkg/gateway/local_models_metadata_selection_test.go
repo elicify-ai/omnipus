@@ -8,9 +8,12 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -66,6 +69,52 @@ func TestLocalModelMetadata_ListedConnectionSuppliesItsOwnKey(t *testing.T) {
 	mu.Lock()
 	defer mu.Unlock()
 	assert.Equal(t, []liveConnectionProbe{{http.MethodGet, "192.168.10.20", "/v1/models", []string{"Bearer " + key}}}, calls)
+}
+
+// FR-13: the size question uses the selected saved address and only its key.
+func TestLocalModelMetadata_NamedInternetConnectionSuppliesItsOwnKey(t *testing.T) {
+	useLocalMetadataCatalog(t)
+	const provider, model = "office-model-service", "meeting-model"
+	const selected = "https://meetings.example.test/v1"
+	const otherRef, selectedRef = "OMNIPUS_TEST_OFFICE_OTHER_KEY", "OMNIPUS_TEST_OFFICE_SELECTED_KEY"
+	const selectedKey = "fixture-meetings-key"
+	const window = 32768 // Context length advertised by the selected fixture.
+	t.Setenv(otherRef, "fixture-office-key")
+	t.Setenv(selectedRef, selectedKey)
+	cfg := &config.Config{Providers: []*config.ModelConfig{
+		{Provider: provider, Custom: true, Protocol: "openai-compatible", APIBase: "https://office.example.test/v1", Model: "office-model", APIKeyRef: otherRef},
+		{Provider: provider, Custom: true, Protocol: "openai-compatible", APIBase: selected, Model: model, APIKeyRef: selectedRef},
+	}}
+	source := staticConfigSource{cfg: cfg}
+	type question struct {
+		method, address string
+		authorization   []string
+	}
+	var mu sync.Mutex
+	var questions []question
+	ll := agent.NewLiveLimits(agent.LiveLimitsOptions{
+		CachePath:            filepath.Join(t.TempDir(), "limits.json"),
+		Credential:           func(id string) string { return providerCredential(source, nil, id) },
+		ConnectionCredential: func(row *config.ModelConfig) string { return connectionCredential(nil, row) },
+		Client: &http.Client{Transport: modelMetadataTransport(func(r *http.Request) (*http.Response, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			questions = append(questions, question{r.Method, r.URL.String(), r.Header.Values("Authorization")})
+			return metadataSizeAnswer(model, window), nil
+		})},
+	})
+	t.Cleanup(ll.Close)
+	agent.InstallLiveLimits(ll)
+	t.Cleanup(func() { agent.InstallLiveLimits(nil) })
+
+	agent.ResolveWindow(cfg, provider, model, "")
+	ll.Wait()
+	got := agent.ResolveWindow(cfg, provider, model, "")
+	ll.Wait()
+	require.Equal(t, []question{{http.MethodGet, selected + "/models", []string{"Bearer " + selectedKey}}}, questions,
+		"exactly one size question goes to the selected address with only its saved key")
+	assert.Equal(t, agent.WindowResolution{Window: window, Source: agent.WindowSourceLive}, got,
+		"the selected connection's size is used")
 }
 
 func TestLocalModelMetadata_ReloadAppliesCurrentAllowedAddresses(t *testing.T) {
@@ -131,4 +180,59 @@ func TestLocalModelMetadata_ReloadAppliesCurrentAllowedAddresses(t *testing.T) {
 	mu.Lock()
 	defer mu.Unlock()
 	assert.Equal(t, []string{"GET http://localhost:1234/v1/models", "GET http://127.0.0.1:1234/v1/models"}, destinations)
+}
+
+func TestLocalModelMetadata_ConnectionUsesCurrentAllowedAddresses(t *testing.T) {
+	useLocalMetadataCatalog(t)
+	t.Cleanup(config.SetEdition(config.EditionHosted))
+	t.Cleanup(func() { common.SetEndpointAllowlist(nil) })
+	const provider, first, second = "lmstudio", "first-permitted-model", "next-model"
+	const window = 32768
+	var mu sync.Mutex
+	var received []string
+	peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		received = append(received, r.Method+" "+r.URL.Path)
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_, err := fmt.Fprintf(w, `{"data":[{"id":%q,"context_length":%d},{"id":%q,"context_length":%d}]}`, first, window, second, window)
+		assert.NoError(t, err)
+	}))
+	t.Cleanup(peer.Close)
+	address, err := url.Parse(peer.URL)
+	require.NoError(t, err)
+	row := &config.ModelConfig{Provider: provider, Model: first, Models: []string{first, second}, APIBase: peer.URL + "/v1"}
+	cfg := &config.Config{Providers: []*config.ModelConfig{row}}
+	common.SetEndpointAllowlist([]string{address.Hostname()})
+
+	client := sizeQuestionClient()
+	require.NotNil(t, client)
+	transport, isTransport := client.Transport.(*http.Transport)
+	require.True(t, isTransport, "the size question client uses a plain HTTP transport")
+	t.Cleanup(transport.CloseIdleConnections)
+	var dispatched atomic.Int32
+	client.Transport = modelMetadataTransport(func(r *http.Request) (*http.Response, error) {
+		if dispatched.Add(1) == 2 {
+			// Settings change after the question is prepared, before it connects.
+			common.SetEndpointAllowlist(nil)
+		}
+		return transport.RoundTrip(r)
+	})
+	ll := agent.NewLiveLimits(agent.LiveLimitsOptions{CachePath: filepath.Join(t.TempDir(), "limits.json"), Client: client})
+	t.Cleanup(ll.Close)
+	agent.InstallLiveLimits(ll)
+	t.Cleanup(func() { agent.InstallLiveLimits(nil) })
+	agent.ResolveWindow(cfg, provider, first, "")
+	ll.Wait()
+	want := agent.WindowResolution{Window: window, Source: agent.WindowSourceLive}
+	require.Equal(t, want, agent.ResolveWindow(cfg, provider, first, ""), "the first HTTP exchange completes")
+	require.True(t, common.EndpointExplicitlyAllowed(row.APIBase))
+
+	agent.ResolveWindow(cfg, provider, second, "")
+	ll.Wait()
+	require.Equal(t, int32(2), dispatched.Load(), "the second model has its own prepared question")
+	assert.Equal(t, agent.LiveWindowNoAnswer, ll.LastFailure(provider, row.APIBase, second), "the second question is refused before reaching the peer")
+	mu.Lock()
+	defer mu.Unlock()
+	assert.Equal(t, []string{"GET /v1/models"}, received)
 }
