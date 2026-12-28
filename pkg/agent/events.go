@@ -512,9 +512,10 @@ type ToolExecEndPayload struct {
 type ToolExecSkippedPayload struct {
 	Tool   string
 	Reason string
-	// DeniedAsk is set only when an asked (ask-policy) call was denied
-	// through denyAskedCall: a person's Deny, an expired or a cancelled
-	// approval. The gateway forwards it to the live chat as the call's one
+	// DeniedAsk is set only when an asked (ask-policy) call was denied: a
+	// person's Deny, an expired or a cancelled approval (denyAskedCall), or a
+	// policy that changed to deny after the approval (enforceExecutionPolicy).
+	// The gateway forwards it to the live chat as the call's one
 	// tool_call_result frame (#2084, CA ruling 2026-12-05 option 1). Nil for
 	// every other skip.
 	DeniedAsk *DeniedAskResult

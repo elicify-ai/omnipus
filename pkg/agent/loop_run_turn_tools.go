@@ -815,6 +815,7 @@ func (ex *agentLoopRunTurnToolsExecute) enforceExecutionPolicy(tc providers.Tool
 		cls, _ := ClassifyDenial(policyDeniedReason)
 		denyMsg := denialPayloadJSON(ex.toolName, policyDeniedReason, cls)
 		ex.rx.rr.rq.ri.rf.rt.al.emitPolicyDenyAudit(ex.rx.rr.rq.ri.rf.rt.ts, ex.toolName, "deny", "mid_turn_policy_change")
+		deniedAsk := ex.settleWaitingCall(tc, policyDeniedReason)
 		// ADR-066 D4: denied results enter through the choke point on the
 		// builtin-failure surface (FR-009); it persists the line itself.
 		if err := ex.admitAndCheckpoint(toolResultAdmission{
@@ -826,8 +827,9 @@ func (ex *agentLoopRunTurnToolsExecute) enforceExecutionPolicy(tc providers.Tool
 			EventKindToolExecSkipped,
 			ex.rx.rr.rq.ri.rf.rt.ts.eventMeta("runTurn", "turn.tool.skipped"),
 			ToolExecSkippedPayload{
-				Tool:   ex.toolName,
-				Reason: "permission_denied (mid-turn policy change)",
+				Tool:      ex.toolName,
+				Reason:    "permission_denied (mid-turn policy change)",
+				DeniedAsk: deniedAsk,
 			},
 		)
 		// ADR-058 fix: policy_denied must NOT quarantine, even
@@ -1207,14 +1209,7 @@ func (ex *agentLoopRunTurnToolsExecute) denyAskedCall(tc providers.ToolCall, den
 			Reason: fmt.Sprintf("permission_denied (ask denied: %s)", denialReason),
 			// #2084: the live chat gets this denial as the call's one
 			// tool_call_result frame, with the text the transcript saved.
-			DeniedAsk: &DeniedAskResult{
-				ToolCallID:        session.ToolCallID(tc.ID),
-				ChatID:            ex.rx.rr.rq.ri.rf.rt.ts.chatID,
-				SessionID:         u9ToolExecSessionIDs(ex.rx.rr.rq.ri.rf.rt.ts),
-				AgentID:           ex.rx.rr.rq.ri.rf.rt.ts.resolveActiveAgentID(),
-				ParentSpawnCallID: session.ToolCallID(ex.rx.rr.rq.ri.rf.rt.ts.parentSpawnCallID),
-				Text:              savedText,
-			},
+			DeniedAsk: ex.deniedAskResult(tc, savedText),
 		},
 	)
 	// ADR-058 §3.5 (R5, Binding Rule 4 — the positive lower
@@ -1229,6 +1224,33 @@ func (ex *agentLoopRunTurnToolsExecute) denyAskedCall(tc providers.ToolCall, den
 		return agentLoopRunTurnToolsExecuteReturn
 	}
 	return agentLoopRunTurnToolsExecuteContinue
+}
+
+// deniedAskResult names the refused call for the live chat; text is what its
+// record says.
+func (ex *agentLoopRunTurnToolsExecute) deniedAskResult(tc providers.ToolCall, text string) *DeniedAskResult {
+	ts := ex.rx.rr.rq.ri.rf.rt.ts
+	return &DeniedAskResult{
+		ToolCallID:        session.ToolCallID(tc.ID),
+		ChatID:            ts.chatID,
+		SessionID:         u9ToolExecSessionIDs(ts),
+		AgentID:           ts.resolveActiveAgentID(),
+		ParentSpawnCallID: session.ToolCallID(ts.parentSpawnCallID),
+		Text:              text,
+	}
+}
+
+// settleWaitingCall settles the record of a call that was approved and is
+// refused before it starts, and returns the refusal for the live chat. It
+// returns nil for a call that never waited for approval, and for a step, whose
+// refusal stands in the list of the whole call.
+func (ex *agentLoopRunTurnToolsExecute) settleWaitingCall(tc providers.ToolCall, reason string) *DeniedAskResult {
+	ts := ex.rx.rr.rq.ri.rf.rt.ts
+	callID := session.ToolCallID(tc.ID)
+	if _, waited := ts.askPendingToolCalls.Load(callID); !waited || ex.step != nil {
+		return nil
+	}
+	return ex.deniedAskResult(tc, settleAskToolCallTranscript(ts, callID, ex.toolName, ex.recordArgs, reason))
 }
 
 // announceCall shows the call in the chat: the start event and, in a chat
