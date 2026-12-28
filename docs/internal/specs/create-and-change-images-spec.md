@@ -202,6 +202,7 @@ Exact texts; the rest of this spec names them by their "When". `{provider}` is t
 |---|---|---|---|
 | `not_set_up` | No model chosen | I can't make pictures yet: no image model is chosen. | Choose an image model |
 | `not_set_up` | Provider removed | I can't make pictures with {provider}: it is no longer connected. | Choose an image model |
+| `not_set_up` | No picture support: the stored provider is set up but has no image row (S-44, a pair written by hand) | {provider} cannot make pictures. Choose another image model. | Choose an image model |
 | `not_set_up` | Own address | I can't make pictures with {provider}: it uses its own address, and pictures only work with the original one. | Choose an image model |
 | `not_set_up` | Can only create: starting picture, model known to only create | {model} can only create pictures, not change them. Choose another image model. | Choose an image model |
 | `sign_in_again` | ChatGPT sign-in ended | Your ChatGPT sign-in has ended, so I can't make pictures. Sign in again. | Open provider settings |

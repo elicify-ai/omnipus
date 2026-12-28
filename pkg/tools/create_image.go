@@ -206,6 +206,9 @@ func (t *CreateImageTool) Execute(ctx context.Context, args map[string]any) *Too
 		return imageFailure(images.KindNotSetUp, "I can't make pictures yet: no image model is chosen.", messageNotSet)
 	}
 	provider, model := choice.Provider, choice.Model
+	if refusal := t.refuseUnsupported(provider); refusal != nil {
+		return refusal
+	}
 	if ferr := t.checkFacts(provider); ferr != nil {
 		return callerFailure(provider, ferr)
 	}
@@ -260,6 +263,19 @@ func (t *CreateImageTool) Execute(ctx context.Context, args map[string]any) *Too
 		return refusal
 	}
 	return t.finish(ctx, folder, store, made, limit, asked, provider, model, answer)
+}
+
+// refuseUnsupported refuses a stored connection whose provider has no picture
+// support (S-44): a pair written by hand past the checks of the setting. In
+// the order of images.CheckSetting, a provider that is not set up any more
+// comes first and keeps the sentence of checkFacts. The stored facts are read
+// here only for a provider without picture support.
+func (t *CreateImageTool) refuseUnsupported(provider string) *ToolResult {
+	if _, offered := images.OfferFor(provider); offered || !t.deps.Facts(provider).Configured {
+		return nil
+	}
+	return imageFailure(images.KindNotSetUp,
+		provider+" cannot make pictures. Choose another image model.", messageNotSet)
 }
 
 // checkFacts returns the refusal that the stored facts about provider give, or
