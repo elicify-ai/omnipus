@@ -16919,7 +16919,7 @@ An anonymous response inside that window is REDUCED: &#x60;account_label&#x60; i
     method: "put",
     path: "/providers/image-model",
     alias: "updateImageModel",
-    description: `Checks the pair from stored facts only, without asking the provider, and only when it differs from the stored one. Refusals are 400 with &#x60;field&#x60;: provider — &quot;provider is required&quot;, &quot;provider not configured&quot;, &quot;provider cannot make pictures&quot;, &quot;provider not connected&quot;, &quot;provider uses its own address&quot;; model — &quot;model is required&quot;, &quot;model must be at most 256 characters&quot;. The model id is not checked against a list. PUT /config and the set_config tool use the same check and texts. Persists agents.defaults.image_creation_model under the config lock, emits audit provider.image_model.changed, triggers a reload and waits for it (500 &#x60;image model saved but config reload failed: &lt;reason&gt;&#x60; when it does not confirm). Any other 500 means that nothing was changed. Used from the next picture on. adminWrap: 401 / 503 under bypass.
+    description: `Checks the pair from stored facts only, without asking the provider, and only when it differs from the stored one. Refusals are 400 with &#x60;field&#x60;: provider — &quot;provider is required&quot;, &quot;provider not configured&quot;, &quot;provider cannot make pictures&quot;, &quot;provider not connected&quot;, &quot;provider uses its own address&quot;; model — &quot;model is required&quot;, &quot;model must be at most 256 characters&quot;. The model id is not checked against a list. PUT /config and the set_config tool use the same check and texts. Persists agents.defaults.image_creation_model under the config lock and emits audit provider.image_model.changed. The save puts it in use, without a reload, from the next picture on. A 500 with code saved_not_refreshed means that the change was saved but is not in use yet (details.keys names the changed keys). Any other 500 means that nothing was changed. adminWrap: 401 / 503 under bypass.
 `,
     requestFormat: "json",
     parameters: [
@@ -16957,7 +16957,7 @@ An anonymous response inside that window is REDUCED: &#x60;account_label&#x60; i
     method: "delete",
     path: "/providers/image-model",
     alias: "deleteImageModel",
-    description: `Clears agents.defaults.image_creation_model, also when its provider is signed out. Agents then can&#x27;t make pictures. Emits audit provider.image_model.changed, triggers a reload and waits for it (500 &#x60;image model removed but config reload failed: &lt;reason&gt;&#x60; when it does not confirm). Any other 500 means that nothing was changed. When none is chosen, it answers 204 and changes nothing. adminWrap: 401 / 503 under bypass.
+    description: `Clears agents.defaults.image_creation_model, also when its provider is signed out. Agents then can&#x27;t make pictures. Emits audit provider.image_model.changed. A 500 with code saved_not_refreshed means that it was removed from the file but is still in use (details.keys names the changed keys). Any other 500 means that nothing was changed. When none is chosen, it answers 204 and changes nothing. adminWrap: 401 / 503 under bypass.
 `,
     requestFormat: "json",
     response: z.void(),

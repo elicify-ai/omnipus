@@ -70,51 +70,87 @@ func (a *restAPI) putImageModel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	next := config.ImageCreationModel{Provider: strings.TrimSpace(req.Provider), Model: strings.TrimSpace(req.Model)}
-
-	var old config.ImageCreationModel
-	err := a.safeUpdateConfigJSON(func(m map[string]any) error {
-		stored, err := config.DecodeDocument(m)
-		if err != nil {
-			return err
-		}
-		pair := stored.Agents.Defaults.ImageCreationModel
-		if pair != nil {
-			if *pair == next {
-				return errImageModelUnchanged
-			}
-			old = *pair
-		}
-		if err := a.checkImageModel(pair, &next, stored); err != nil {
-			return err
-		}
-		ensureMap(m, "agents", "defaults")["image_creation_model"] = map[string]any{
-			"provider": next.Provider, "model": next.Model,
-		}
-		return nil
-	})
-	if a.finishImageModelWrite(w, r, err, old, next, "saved") {
+	if a.writeImageModel(w, r, &next) {
 		a.getImageModel(w)
 	}
 }
 
 func (a *restAPI) deleteImageModel(w http.ResponseWriter, r *http.Request) {
-	var old config.ImageCreationModel
-	err := a.safeUpdateConfigJSON(func(m map[string]any) error {
+	if a.writeImageModel(w, r, nil) {
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+// writeImageModel stores next, or removes the stored pair when next is nil. The
+// save itself puts the change in use. It returns true when next is stored and in
+// use; otherwise it has answered.
+func (a *restAPI) writeImageModel(w http.ResponseWriter, r *http.Request, next *config.ImageCreationModel) bool {
+	// Read before the write: the lock of the running config is never taken
+	// inside the lock of config.json.
+	running := a.agentLoop.GetConfig().Agents.Defaults.ImageCreationModel
+	var old *config.ImageCreationModel
+	var keys []configKeyPath
+	_, err := a.safeUpdateConfigJSONRecorded(applyFailedSourceRefresh, func(m map[string]any) error {
 		stored, err := config.DecodeDocument(m)
 		if err != nil {
 			return err
 		}
-		pair := stored.Agents.Defaults.ImageCreationModel
-		if pair == nil {
-			return errImageModelUnchanged
+		old = stored.Agents.Defaults.ImageCreationModel
+		keys = changedImageModelKeys(old, next)
+		if len(keys) == 0 {
+			// Stored already. If an earlier save is not in use yet, saving again
+			// has to put it in use.
+			if keys = changedImageModelKeys(running, next); len(keys) == 0 {
+				return errImageModelUnchanged
+			}
 		}
-		old = *pair
-		delete(ensureMap(m, "agents", "defaults"), "image_creation_model")
+		if err := a.checkImageModel(old, next, stored); err != nil {
+			return err
+		}
+		defaults := ensureMap(m, "agents", "defaults")
+		if next == nil {
+			delete(defaults, "image_creation_model")
+			return nil
+		}
+		defaults["image_creation_model"] = map[string]any{"provider": next.Provider, "model": next.Model}
 		return nil
-	})
-	if a.finishImageModelWrite(w, r, err, old, config.ImageCreationModel{}, "removed") {
-		w.WriteHeader(http.StatusNoContent)
+	}, func() []configKeyPath { return keys })
+
+	if errors.Is(err, errImageModelUnchanged) {
+		return true
 	}
+	var refreshErr *configRefreshError
+	if err != nil && !errors.As(err, &refreshErr) {
+		if !writeRequestRefusal(w, err) {
+			jsonServerFailure(w, http.StatusInternalServerError, "could not persist image model", err)
+		}
+		return false
+	}
+	if len(changedImageModelKeys(old, next)) > 0 {
+		a.auditImageModelChange(r, old, next)
+	}
+	if refreshErr != nil {
+		logsafeError("rest: image model saved but not refreshed", "cause", configWriteFailureKind(err))
+		writeSavedNotRefreshed(w, savedNotRefreshedText, keys)
+		return false
+	}
+	return true
+}
+
+// changedImageModelKeys names the values that differ. A pair that is there and
+// one that is not always differ.
+func changedImageModelKeys(before, after *config.ImageCreationModel) []configKeyPath {
+	if before == nil && after == nil {
+		return nil
+	}
+	var changed []string
+	if before == nil || after == nil || before.Provider != after.Provider {
+		changed = append(changed, "agents.defaults.image_creation_model.provider")
+	}
+	if before == nil || after == nil || before.Model != after.Model {
+		changed = append(changed, "agents.defaults.image_creation_model.model")
+	}
+	return canonicalConfigKeys(changed...)
 }
 
 // checkImageModel is the check of every REST writer, with the field in the
@@ -144,56 +180,27 @@ func (a *restAPI) checkImageModelInDocument(stored, changed map[string]any) erro
 	return a.checkImageModel(before.Agents.Defaults.ImageCreationModel, after.Agents.Defaults.ImageCreationModel, after)
 }
 
-// finishImageModelWrite answers every failure of a write, records the change
-// and waits for the reload. It returns true when the caller has to answer.
-// done is "saved" or "removed".
-func (a *restAPI) finishImageModelWrite(w http.ResponseWriter, r *http.Request, err error, old, next config.ImageCreationModel, done string) bool {
-	if errors.Is(err, errImageModelUnchanged) {
-		return true
-	}
-	// The file was written, but the running config was not replaced.
-	var refreshErr *configRefreshError
-	written := err == nil || errors.As(err, &refreshErr)
-	if !written {
-		if !writeRequestRefusal(w, err) {
-			jsonServerFailure(w, http.StatusInternalServerError, "could not persist image model", err)
-		}
-		return false
-	}
-
-	a.auditImageModelChange(r, old, next)
-
-	reason := ""
-	if refreshErr != nil {
-		logsafeError("rest: image model written but not applied", "error", err)
-		reason = "the running settings could not be updated"
-	} else if confirmed, reloadErr := a.triggerReloadAndWaitOutcome(); reloadErr != nil {
-		reason = reloadErr.Error()
-	} else if !confirmed {
-		reason = "reload did not confirm within the wait deadline"
-	}
-	if reason != "" {
-		jsonErr(w, http.StatusInternalServerError,
-			fmt.Sprintf("image model %s but config reload failed: %s", done, reason))
-		return false
-	}
-	return true
-}
-
 // auditImageModelChange never fails the request, as for the default model.
-func (a *restAPI) auditImageModelChange(r *http.Request, old, next config.ImageCreationModel) {
+func (a *restAPI) auditImageModelChange(r *http.Request, old, next *config.ImageCreationModel) {
 	if a.auditor == nil {
 		return
+	}
+	var before, after config.ImageCreationModel // empty = none chosen
+	if old != nil {
+		before = *old
+	}
+	if next != nil {
+		after = *next
 	}
 	if err := a.auditor.Log(&audit.Entry{
 		Event:    EventProviderImageModelChanged,
 		Decision: audit.DecisionAllow,
 		User:     auditActor(r),
 		Details: map[string]any{
-			"old_provider": old.Provider,
-			"old_model":    old.Model,
-			"new_provider": next.Provider,
-			"new_model":    next.Model,
+			"old_provider": before.Provider,
+			"old_model":    before.Model,
+			"new_provider": after.Provider,
+			"new_model":    after.Model,
 			"source_ip":    a.clientIPWithLiveFallback(r),
 		},
 	}); err != nil {

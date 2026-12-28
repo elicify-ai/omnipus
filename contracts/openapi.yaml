@@ -8548,10 +8548,12 @@ paths:
         address"; model — "model is required", "model must be at most 256
         characters". The model id is not checked against a list. PUT /config and
         the set_config tool use the same check and texts. Persists
-        agents.defaults.image_creation_model under the config lock, emits audit provider.image_model.changed, triggers a reload and
-        waits for it (500 `image model saved but config reload failed: <reason>`
-        when it does not confirm). Any other 500 means that nothing was changed.
-        Used from the next picture on. adminWrap: 401 / 503 under bypass.
+        agents.defaults.image_creation_model under the config lock and emits
+        audit provider.image_model.changed. The save puts it in use, without a
+        reload, from the next picture on. A 500 with code saved_not_refreshed
+        means that the change was saved but is not in use yet (details.keys
+        names the changed keys). Any other 500 means that nothing was changed.
+        adminWrap: 401 / 503 under bypass.
       tags:
       - Providers
       security:
@@ -8583,11 +8585,11 @@ paths:
       description: >
         Clears agents.defaults.image_creation_model, also when its provider is
         signed out. Agents then can't make pictures. Emits audit
-        provider.image_model.changed, triggers a reload and waits for it (500
-        `image model removed but config reload failed: <reason>` when it does not
-        confirm). Any other 500 means that nothing was changed. When none is
-        chosen, it answers 204 and changes nothing. adminWrap: 401 / 503 under
-        bypass.
+        provider.image_model.changed. A 500 with code saved_not_refreshed means
+        that it was removed from the file but is still in use (details.keys
+        names the changed keys). Any other 500 means that nothing was changed.
+        When none is chosen, it answers 204 and changes nothing. adminWrap: 401 /
+        503 under bypass.
       tags:
       - Providers
       security:

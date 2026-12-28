@@ -74,7 +74,7 @@ The app opens a plain text or the `text` of a saved `{media,text}` and takes the
 | Route | Answers |
 |---|---|
 | `GET /api/v1/providers/image-model` | 200 `ImageModel`; 404 `{"error":"no image model"}` when none is chosen |
-| `PUT` same address | 200 `ImageModel`; 400 with `field` (texts under "Machine-Verifiable Constraints"); 500 if it was not saved (nothing changed) or saved but not reloaded, as for the default model |
+| `PUT` same address | 200 `ImageModel`; 400 with `field` (texts under "Machine-Verifiable Constraints"); 500 if it was not saved (nothing changed) or saved but not in use yet (code `saved_not_refreshed`) |
 | `DELETE` same address | 204, also when none was chosen; 500 as above |
 | `GET /api/v1/providers/image-models` | 200 `ImageModelList`; a failed live list is `list_failed` in its group, not an error |
 
