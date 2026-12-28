@@ -12,6 +12,8 @@ import (
 	"unicode"
 	"unicode/utf16"
 	"unicode/utf8"
+
+	"github.com/elicify-ai/omnipus/pkg/testseam"
 )
 
 // MaskReplacement is the marker every §15.1 rule writes in place of the text
@@ -186,6 +188,7 @@ func MaskSecretTextOrFailure(s string) (masked string, failure *MaskError) {
 			masked, failure = "", &MaskError{PanicType: fmt.Sprintf("%T", r), Stack: string(debug.Stack())}
 		}
 	}()
+	testseam.BeforeMaskSecretText(s)
 	if !utf8.ValidString(s) {
 		s = strings.ToValidUTF8(s, "�")
 	}

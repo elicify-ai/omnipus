@@ -37,3 +37,6 @@ func ImageCallWriteEnded(string, bool, error) {}
 
 // BeforeImageModelWrite does nothing in a normal build.
 func BeforeImageModelWrite(string, string) {}
+
+// BeforeMaskSecretText does nothing in a normal build.
+func BeforeMaskSecretText(string) {}

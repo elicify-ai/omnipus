@@ -12,10 +12,12 @@
 // on. The registration API in seams_on.go exists only when the binary is built
 // with the build tag "s1seams" (go test -tags goolm,stdjson,s1seams ...).
 //
-// No seam ever receives a secret: the egress-token seam reports only that a
+// No other seam receives a secret: the egress-token seam reports only that a
 // mint started and which kind; the capture seam sees the bytes that enter the
 // foreground output buffer, which programs.Attach has already masked; the
-// pipe-read seam sees only a byte count.
+// pipe-read seam sees only a byte count. The one exception is the masker seam
+// (BeforeMaskSecretText): it sees the text before masking, which can hold a
+// secret, so a registered function must not keep, log or pass on that text.
 package testseam
 
 // Egress-token kinds reported to EgressTokenMinted.

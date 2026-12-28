@@ -289,3 +289,29 @@ func BeforeImageModelWrite(provider, model string) {
 		h.fn(provider, model)
 	}
 }
+
+type maskSecretTextHook struct {
+	fn func(text string)
+}
+
+var maskSecretTextBarrier atomic.Pointer[maskSecretTextHook]
+
+// SetBeforeMaskSecretText registers fn inside the log masker
+// (logger.MaskSecretTextOrFailure): after the check for empty text and after
+// the recovery from a panic is in place, before any masking rule runs. text is
+// the text as it was handed to the masker. A panic in fn is recovered there
+// like the panic of a rule, so the masker reports a failure for that text. fn
+// runs on the goroutine that logs, for every masked text of the process, so it
+// has to return at once for a text it does not look for. restore puts back the
+// previous registration.
+func SetBeforeMaskSecretText(fn func(text string)) (restore func()) {
+	prev := maskSecretTextBarrier.Swap(&maskSecretTextHook{fn: fn})
+	return func() { maskSecretTextBarrier.Store(prev) }
+}
+
+// BeforeMaskSecretText calls the registered masker barrier, if any.
+func BeforeMaskSecretText(text string) {
+	if h := maskSecretTextBarrier.Load(); h != nil && h.fn != nil {
+		h.fn(text)
+	}
+}
