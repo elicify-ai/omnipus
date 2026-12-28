@@ -127,6 +127,8 @@ For a picture in the Library, **Change this picture** adds that picture to the m
 
 If the image provider's connection drops, **Try again** sends one new message asking for that picture. Nothing is retried automatically. If you stop the request, an unfinished picture disappears from the chat. A picture that was already shown stays, and a finished, saved picture may still be in the **images** folder. If the picture was saved but could not be shown, the chat gives its saved path. Picture failures show a short explanation, not the provider's raw error or the tool's technical output, even at **Debug**.
 
+In group chats, pictures the agent makes appear like other files, without a waiting frame or a **Change this picture** action.
+
 ### System lines
 
 Messages from Omnipus itself, rather than from you or an agent, appear in the chat as short **system lines**: a failure that stopped a reply, a retry, a backup model answering, a result Stop could not fully reach, a connection problem. Each line starts with an icon and a colour for its kind — information, warning, error, resolved, or something that needs you — and screen readers hear the kind first (for example "Warning:"). A line that is still happening, such as a retry countdown, pulses and ends with a moving ellipsis; with reduced motion turned on, both stay still. A line wraps onto further lines on a narrow screen instead of being cut off.

@@ -116,10 +116,11 @@ function selectOccurrence(candidates: Occurrence[] | undefined, message: ChatMes
   return candidates.length === 1 ? candidates[0] : undefined
 }
 
-export function useCreatedImageProjection(messages: readonly ChatMessage[], sessionId: string | null, readsLive: boolean) {
-  const liveCalls = useChatStore(s => readsLive ? s.toolCalls : NO_CALLS)
-  const owners = useChatStore(s => readsLive && sessionId ? s.sessionsById[sessionId]?.toolCallOwnerMessageId : undefined)
-  return useMemo(() => projectCreatedImages(messages, liveCalls, owners), [messages, liveCalls, owners])
+export function useCreatedImageProjection(messages: readonly ChatMessage[], sessionId: string | null, enabled: boolean, readsLive: boolean) {
+  const liveCalls = useChatStore(s => enabled && readsLive ? s.toolCalls : NO_CALLS)
+  const owners = useChatStore(s => enabled && readsLive && sessionId ? s.sessionsById[sessionId]?.toolCallOwnerMessageId : undefined)
+  // Group chats keep ordinary media even if their source acquires tool metadata later.
+  return useMemo(() => enabled ? projectCreatedImages(messages, liveCalls, owners) : EMPTY, [enabled, messages, liveCalls, owners])
 }
 
 export function useCreatedImageSlot(messageId: string, callId: string): CreatedImageSlot | undefined {

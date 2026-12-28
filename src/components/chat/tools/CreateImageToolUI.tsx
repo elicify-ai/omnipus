@@ -18,7 +18,9 @@ export function CreateImageToolBlock({ call, messageId, running }: {
   messageId: string
   running: boolean
 }) {
+  const kind = useConversationKind()
   const slot = useCreatedImageSlot(messageId, call.id)
+  if (kind === 'room') return null
   const current = slot?.call ?? call
   if (!slot?.media && running && current.status === 'running') return <CreatedImageFrame callId={call.id} params={current.params} messageId={messageId} />
   if (slot?.inRow && !slot.row) return null

@@ -2,7 +2,9 @@ import type { SessionHistoryState } from './types'
 import type { SessionHistoryMetadata, SessionHistoryEntry, SessionHistoryPage } from '@/lib/api/history-types'
 import type { ChatMessage, MediaAttachment, SessionChatState } from './types'
 import { isPendingTailMessage } from './cursor'
-import { mediaDedupKey, replaceThumbnailGroups, thumbnailGroupItems } from './media-identity'
+import { replaceThumbnailGroups, thumbnailGroupItems, unionMedia } from './media-identity'
+
+export { unionMedia }
 
 export function emptyHistoryState(): SessionHistoryState {
   return {
@@ -16,16 +18,6 @@ export function historyMetadata(page: SessionHistoryPage): SessionHistoryMetadat
   const { session_id, entries, ...metadata } = page
   void session_id; void entries
   return metadata
-}
-
-/**
- * One card per media item, in first-seen order; a later copy replaces the
- * earlier one. Items are the same by mediaDedupKey, never by URL alone: the
- * unavailable markers of two thumbnail groups both have an empty URL and
- * must stay two cards (B06: one group's card vanished on reload).
- */
-export function unionMedia(media: readonly MediaAttachment[]): MediaAttachment[] {
-  return [...new Map(media.map(item => [mediaDedupKey(item), item])).values()]
 }
 
 /**
@@ -66,9 +58,9 @@ export function mergeHistoryEntry(entry: SessionHistoryEntry, current: ChatMessa
   // #1452 D2: the saved preview size describes the saved text only. When the
   // current text wins, the row keeps the current text's own size marker.
   if (liveWins) merged.contentOriginalSizeBytes = current.contentOriginalSizeBytes
-  // chat-links BS-5.4: a sent-file card arrives only with the snapshot's media
-  // frame. A record without media does not mean the card is gone: REST pages
-  // never carry one, and only one source of a combined row holds it.
+  // REST pages and media frames can both supply ordinary media. An absent
+  // list isn't a removal: a full-entry read has no media, and a selected page
+  // may leave a file on another source of the combined row.
   const saved: ChatMessage = entry
   if (saved.role === 'assistant' && current.role === 'assistant' && (saved.media?.length || current.media?.length)) {
     merged.media = mergeHistoryMedia(current, saved, mediaBaseline, liveWins)

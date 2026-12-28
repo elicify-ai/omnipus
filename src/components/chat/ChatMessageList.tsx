@@ -281,8 +281,8 @@ export function VirtualizedMessageList({
   /** #1449: set on a group page (with its ConversationSource provided). */
   room?: RoomListOpening
 }) {
-  const { key, sessionId, capabilities, catchingUp } = useConversationSource()
-  const pictures = useCreatedImageProjection(messages, sessionId, capabilities.liveToolCalls)
+  const { key, kind, sessionId, capabilities, catchingUp } = useConversationSource()
+  const pictures = useCreatedImageProjection(messages, sessionId, kind === 'session', capabilities.liveToolCalls)
   // Feature-detect ResizeObserver at render time (not module load) so test
   // environments that stub it in beforeEach are detected correctly.
   // iOS < 13.4 and some enterprise Android WebViews lack it — use the plain
@@ -294,11 +294,10 @@ export function VirtualizedMessageList({
     }
   }
   const List = typeof ResizeObserver === 'undefined' ? PlainMessageList : VirtualizedMessageListInner
+  const content = <List messages={messages} liteMode={liteMode} agentName={agentName} openFailed={openFailed} room={room} />
   return (
     <CreatedImageProjectionContext.Provider value={pictures}>
-      <CreatedImageLifecycle key={key} catchingUp={catchingUp}>
-        <List messages={messages} liteMode={liteMode} agentName={agentName} openFailed={openFailed} room={room} />
-      </CreatedImageLifecycle>
+      {kind === 'session' ? <CreatedImageLifecycle key={key} catchingUp={catchingUp}>{content}</CreatedImageLifecycle> : content}
     </CreatedImageProjectionContext.Provider>
   )
 }
