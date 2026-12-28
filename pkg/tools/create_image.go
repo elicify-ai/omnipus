@@ -415,11 +415,17 @@ func (t *CreateImageTool) finish(
 
 	created := &generated.CreateImageResult{Path: createImageFolder + "/" + fileName, SavedAs: savedAs}
 	var refs []string
+	link := ""
 	if realFolder, rerr := folder.RealPath(); rerr != nil {
 		warnFile("the saved picture can't be shown", rerr)
 	} else {
 		realPath := filepath.Join(realFolder, fileName)
 		created.LibraryRef = pictureLibraryRef(ctx, realPath)
+		if created.LibraryRef != nil {
+			// The ready-made link line of every file tool, so that the agent
+			// writes no link of its own for the picture.
+			link = LinkLine(ctx, config.OmnipusHomeDir(), realPath)
+		}
 		if ref, merr := registerPicture(ctx, store, realPath, fileName); merr != nil {
 			warnFile("the saved picture can't be shown", merr)
 		} else {
@@ -427,7 +433,7 @@ func (t *CreateImageTool) finish(
 		}
 	}
 
-	result := NewToolResult(savedPictureText(created, picture, asked.shape))
+	result := NewToolResult(withLinkLine(savedPictureText(created, picture, asked.shape), link))
 	result.CreatedPicture = created
 	result.Media = refs
 	return result

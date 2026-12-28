@@ -65,6 +65,8 @@ Step 0, one commit, before any other code; the Chief Architect sees it first.
 3. leaves out the "Local artifact paths" note. The text does not mention `send_file`;
 4. ends the text with one line that says whether the person sees the picture. If `shown` is yes, the line is "The picture is already shown, answer in one short sentence." (lead, 28 Dec: agents wrote too much under a finished picture). The lines for `shown` no never say that the picture arrived (FR-30) and do not ask for a short answer. The first line stays the JSON line of point 2.
 
+For a picture in a Library, in web chat, the tool's own text ends with the line `link: omnipus://file/<workspace>/<path>` that every file tool gives (chat-links spec, same function), so the agent uses this link and writes none of its own. The line is there whether the picture is shown or not, it stands before the last line of point 4, and the screen never shows it, because it reads only the JSON line.
+
 The app opens a plain text or the `text` of a saved `{media,text}` and takes the **first line that is a valid `CreateImageResult`**, so a warning above or a note below does no harm. Today's `savedResultText` can't open that object.
 
 - `shown` = yes: handed over for sending without an error, also with no tab open. Always no for LINE, WeCom, apps without media and a Main conversation fed by an app.
