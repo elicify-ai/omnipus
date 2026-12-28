@@ -116,7 +116,9 @@ func hostedAddressRefused(row *config.ModelConfig) error {
 	}
 	u, err := url.Parse(base)
 	if err != nil {
-		return nil // RowUsable has refused it
+		// RowUsable refuses such an address before this is reached; an address
+		// that can't be read is not usable here either.
+		return fmt.Errorf("provider %q API endpoint must be an absolute HTTP or HTTPS URL", row.Provider)
 	}
 	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
 	ip := net.ParseIP(host)
