@@ -107,8 +107,24 @@ func newLocalChatFixture(t *testing.T, peer *localChatPeer, targets ...*config.M
 	f.stopLoop()
 	own := localChatRow(choiceP1, peer.serve(t, false), choiceDefault, true)
 	f.cfg.Providers = append([]*config.ModelConfig{own}, targets...)
-	f.open(t)
+	openLocalModelFixture(t, f)
 	return f, own
+}
+
+func openLocalModelFixture(t *testing.T, f *choiceExtFixture) {
+	t.Helper()
+	require.NotEmpty(t, f.cfg.Agents.List)
+	agent := &f.cfg.Agents.List[0]
+	require.Equal(t, choiceAgent, agent.ID)
+	if agent.Tools == nil {
+		agent.Tools = &config.AgentToolsCfg{}
+	}
+	if agent.Tools.Builtin.Policies == nil {
+		agent.Tools.Builtin.Policies = map[string]config.ToolPolicy{}
+	}
+	// These tests check model connections, not the note listing additional tools.
+	agent.Tools.Builtin.Policies["create_image"] = config.ToolPolicyDeny
+	f.open(t)
 }
 
 func localChatExpected(t *testing.T, row *config.ModelConfig, model string) localChatRequest {

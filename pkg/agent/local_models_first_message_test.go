@@ -248,7 +248,7 @@ func newFirstFixture(t *testing.T, target *config.ModelConfig, assigned bool, ca
 	}
 	cfg.Sandbox.ToolPolicies = config.DefaultToolPolicyCeiling()
 	f := &choiceExtFixture{cfg: cfg, home: home}
-	f.open(t)
+	openLocalModelFixture(t, f)
 	t.Cleanup(func() { assert.Empty(t, own.requests(), "the default model must not answer instead") })
 
 	transport := &http.Transport{}
