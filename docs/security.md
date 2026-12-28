@@ -25,7 +25,7 @@ For example: `write_file` is set to Ask. With Auto-approve off, every file write
 
 ### Set tool policies
 
-The installation-wide tool-permission editor and the unverified-skill trust control are temporarily unavailable in the web app until the Skills & Tools update lands. Neither is in the new Settings, and Skills & Tools has no replacement controls yet. Existing configured values still apply.
+The installation-wide tool permissions and the unverified-skill setting are on **Skills & Tools**. **A Deny set there holds for every agent**; only God Mode lifts it.
 
 To tighten one agent, open that agent's **Tools & Permissions** panel. This does not change the installation-wide ceiling: an agent's setting can only be stricter, never looser. See [tools](tools.md) for how the two combine.
 
@@ -172,10 +172,9 @@ In an agent's **Tools & Permissions** panel, each tool set to Ask carries a smal
 | Marker | Meaning |
 |---|---|
 | **Auto: runs** | Runs without a prompt. |
-| **Auto: runs inside workspace** | Runs without a prompt when its file is inside the workspace or a mounted folder; otherwise asks. |
-| **Auto: asks** | Always asks. |
+| **Auto: asks** | Still asks with Auto-approve on. |
 
-Tools set to Allow or Deny show no marker, because Auto-approve does not affect them. The shell tool, `bash`, shows no marker either, because it has its own checks (below). Tools from connected servers get a marker too, based on how their server labels them.
+Tools set to Allow or Deny show no marker, because Auto-approve does not affect them. The shell tool, `bash`, shows no marker either, because it has its own check (below). Tools from connected servers get a marker too, based on how their server labels them.
 
 ### What Auto-approve runs and what still asks
 
@@ -597,7 +596,7 @@ Things to know:
 
 - **Linux kernels older than 6.2 cannot stop a program from emptying a skill file.** Landlock (the Linux feature that enforces the sandbox) can block truncation, which means cutting a file down to nothing, only from kernel 6.2 (Landlock ABI v3) on. On kernel 5.13 to 6.1, the sandbox still stops a program from creating, renaming or deleting anything under the skills folder, and still stops writes to skill files it did not already have open, but it cannot stop a program running as your user from truncating an existing skill file. A skill file can therefore be emptied even though `edit_skill` is set to Ask or Deny, and even when the sandbox status says it is enforcing. Omnipus records such a change as "changed outside Omnipus" at the next load. Use kernel 6.2 or newer if you rely on this protection, and see [Landlock rights are gated by kernel version](operations/sandbox-limitations.md#landlock-rights-are-gated-by-kernel-version).
 - **Windows has no kernel protection for skill folders.** The text check and the file-tool checks are all there is.
-- **Agents change skills only through Omnipus.** Every change by an agent goes through one checked path: permission, save check, version, audit entry. The permission is the stricter of the file tool's and `edit_skill`, and it is worked out before the approval step, so Auto-approve never lets a skill write through without a card when the permission is Ask.
+- **Agents change skills only through Omnipus.** Every change by an agent goes through one checked path: permission, save check, version, audit entry. The permission is the stricter of the file tool's and `edit_skill`, and it is worked out before the approval step. With Auto-approve on, a skill write set to Ask runs without a card.
 - **History is out of reach.** Saved versions live under Omnipus's `system` folder, which no tool or program can read.
 - **Accepted operator channels.** A mount that points inside the skills folder, a path you allow in the sandbox settings, or an approved path grant for a skill folder can let a program do more than read. These are things you do on purpose; Omnipus does not stop them. On macOS, a skill folder created after a program started can be read, not written, by that program until it ends.
 - **Built-in skills are read-only for everyone.** They are put back to the shipped version at every start.

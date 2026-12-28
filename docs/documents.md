@@ -310,8 +310,8 @@ a copy yourself.
     is offered: the agent gets this reason as the tool's result straight
     away. Only these program-folder refusals skip the card. A folder that the
     earlier Omnipus-data-folder or system-folder check refuses keeps that
-    check's own reason, and the usual approval card may appear before the
-    request is refused.
+    check's own reason, and with Auto-approve off the usual approval card may
+    appear before the request is refused.
   - **A new or changed entry** in `tools.allow_write_paths` or
     `sandbox.allowed_paths`, on a settings save or a reload. Nothing is written
     and the current settings stay in force. The text is
@@ -491,7 +491,7 @@ and no LibreOffice. Omnipus ships all of this as one component, the
 | One-line installer (Linux, macOS) | Installed by default, next to the binary: on Linux in `<install dir>/../share/omnipus/documents` (with the default `/usr/local/bin` that is `/usr/local/share/omnipus/documents`), on macOS in `<install dir>/../documents`. There is no option to skip it |
 | `.deb` / `.rpm` package | Included, in `/usr/share/omnipus/documents` |
 | Published Docker image | Included, in `/usr/local/share/omnipus/documents` |
-| Installer with `OMNIPUS_INSTALL_URL` (binary archive only), a binary you built from source, or Windows | Not installed. An agent can install the libraries through `environment_setup`, which asks for approval by default, also with Auto-approve on. It follows the normal tool policy: set to Allow, no approval is needed; set to Deny, the run is refused. They come from PyPI, which is not on the network proxy's default address list: add `pypi.org` and `files.pythonhosted.org` to `sandbox.egress_allow_list` and restart Omnipus before that install, or it is refused |
+| Installer with `OMNIPUS_INSTALL_URL` (binary archive only), a binary you built from source, or Windows | Not installed. An agent can install the libraries through `environment_setup`, which asks for approval by default while Auto-approve is off. It follows the normal tool policy: set to Allow, no approval is needed; set to Deny, the run is refused. They come from PyPI, which is not on the network proxy's default address list: add `pypi.org` and `files.pythonhosted.org` to `sandbox.egress_allow_list` and restart Omnipus before that install, or it is refused |
 
 The document runtime is a separate download in each release,
 `documents_<os>_<arch>.tar.gz` for Linux and macOS on x86-64 and ARM64,
