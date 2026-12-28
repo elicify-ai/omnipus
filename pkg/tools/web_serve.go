@@ -734,8 +734,9 @@ func (t *WebServeTool) executeDev(ctx context.Context, rawPath, command string, 
 
 	// Spawn the background child. Release the reservation if the spawn fails.
 	// devLog reads back only what this start writes to the log, through the
-	// handle the log was opened with.
-	cmd, devLog, spawnErr := t.spawnDevChildWithLog(command, absDir, envSlice, exposePort, kernelPolicy)
+	// handle the log was opened with. The log is opened below the working
+	// folder without following a link.
+	cmd, devLog, spawnErr := t.spawnDevChildWithLog(command, absDir, policy.WorkDir, envSlice, exposePort, kernelPolicy)
 	if spawnErr != nil {
 		t.devReg.Unregister(token)
 		return ErrorResult(fmt.Sprintf("web_serve: failed to start dev server: %v", spawnErr))
@@ -898,16 +899,19 @@ func (t *WebServeTool) spawnDevChild(
 	port int32,
 	kernelPolicy *sandbox.SandboxPolicy,
 ) (*exec.Cmd, error) {
-	cmd, devLog, err := t.spawnDevChildWithLog(command, workDir, env, port, kernelPolicy)
+	cmd, devLog, err := t.spawnDevChildWithLog(command, workDir, "", env, port, kernelPolicy)
 	devLog.Close()
 	return cmd, err
 }
 
-// spawnDevChildWithLog is spawnDevChild that also returns the reading side of
-// the child's log (sandbox.BackgroundLog). The caller closes it.
+// spawnDevChildWithLog is spawnDevChild that also returns the child's open log
+// (sandbox.BackgroundLog). The caller closes it. logRoot is the folder below
+// which no link is followed on the way to the log in workDir; empty means
+// workDir itself.
 func (t *WebServeTool) spawnDevChildWithLog(
 	command string,
 	workDir string,
+	logRoot string,
 	env []string,
 	port int32,
 	kernelPolicy *sandbox.SandboxPolicy,
@@ -925,7 +929,7 @@ func (t *WebServeTool) spawnDevChildWithLog(
 		KernelPolicy:     kernelPolicy,
 	}
 
-	return sandbox.SpawnBackgroundChildWithLog(parts, workDir, env, port, limits)
+	return sandbox.SpawnBackgroundChildWithLog(parts, workDir, logRoot, env, port, limits)
 }
 
 // auditDevNilOnce gates the sticky boot warning for a nil auditLogger on the

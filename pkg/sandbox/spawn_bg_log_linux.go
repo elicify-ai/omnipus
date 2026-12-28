@@ -7,32 +7,55 @@
 package sandbox
 
 import (
+	"fmt"
 	"os"
-	"strconv"
-	"syscall"
+	"path/filepath"
+	"strings"
+
+	"golang.org/x/sys/unix"
 )
 
-// openBackgroundLog returns the reading side of the log file that w is open
-// on. The second handle is taken from w itself (its entry under
-// /proc/self/fd), not from the log's path, and it is checked to be the same
-// file. It is opened without waiting. nil when w is not an ordinary file with
-// a single name, or the handle can't be had: the log is then not read back.
-func openBackgroundLog(w *os.File) *BackgroundLog {
-	info, err := w.Stat()
-	if err != nil || !info.Mode().IsRegular() {
-		return nil
-	}
-	if st, ok := info.Sys().(*syscall.Stat_t); !ok || st.Nlink != 1 {
-		return nil
-	}
-	// #nosec G304 -- the name is this process's own descriptor number.
-	r, err := os.OpenFile("/proc/self/fd/"+strconv.Itoa(int(w.Fd())), os.O_RDONLY|syscall.O_NONBLOCK, 0)
+// openChildLog opens the log file name in the folder dir for appending and
+// reading, creating it when it is missing. No link is followed: every folder
+// from root down to dir is opened relative to the folder before it with
+// O_NOFOLLOW (childLogBase says where that walk starts), and so is the file.
+// The open does not wait (O_NONBLOCK), and only an ordinary file with a single
+// name is returned; anything else at the name is an error.
+func openChildLog(root, dir, name string) (*os.File, error) {
+	base, rel := childLogBase(root, dir)
+	fd, err := unix.Open(base, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 	if err != nil {
-		return nil
+		return nil, &os.PathError{Op: "open", Path: base, Err: err}
 	}
-	if now, statErr := r.Stat(); statErr != nil || !os.SameFile(info, now) {
-		_ = r.Close()
-		return nil
+	defer func() { _ = unix.Close(fd) }() // a folder handle used for looking up only
+	if rel != "." {
+		for _, part := range strings.Split(rel, string(filepath.Separator)) {
+			next, openErr := unix.Openat(fd, part, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+			if openErr != nil {
+				return nil, &os.PathError{Op: "openat", Path: part, Err: openErr}
+			}
+			_ = unix.Close(fd) // as above; the deferred close takes next
+			fd = next
+		}
 	}
-	return &BackgroundLog{f: r, from: info.Size()}
+	flags := unix.O_RDWR | unix.O_APPEND | unix.O_CREAT | unix.O_NOFOLLOW | unix.O_NONBLOCK | unix.O_CLOEXEC
+	logFD, err := unix.Openat(fd, name, flags, 0o600)
+	if err != nil {
+		return nil, &os.PathError{Op: "openat", Path: name, Err: err}
+	}
+	var st unix.Stat_t
+	if statErr := unix.Fstat(logFD, &st); statErr != nil {
+		_ = unix.Close(logFD) // nothing was written through it
+		return nil, &os.PathError{Op: "fstat", Path: name, Err: statErr}
+	}
+	if st.Mode&unix.S_IFMT != unix.S_IFREG || st.Nlink != 1 {
+		_ = unix.Close(logFD) // nothing was written through it
+		return nil, fmt.Errorf("%s: %w", name, errChildLogNotOrdinary)
+	}
+	// The child gets this handle as its output: without the no-wait flag.
+	if _, flagErr := unix.FcntlInt(uintptr(logFD), unix.F_SETFL, unix.O_APPEND); flagErr != nil {
+		_ = unix.Close(logFD) // nothing was written through it
+		return nil, &os.PathError{Op: "fcntl", Path: name, Err: flagErr}
+	}
+	return os.NewFile(uintptr(logFD), filepath.Join(dir, name)), nil
 }
