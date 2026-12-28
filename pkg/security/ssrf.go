@@ -11,9 +11,12 @@ import (
 	"net"
 	"net/http"
 	"path"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/elicify-ai/omnipus/pkg/gateway/middleware"
@@ -59,31 +62,22 @@ var privateIPv6Ranges = []string{
 // first use via initOnce (see ensureInit). This is a deliberate fail-closed
 // property — a misconstructed checker must still enforce the full built-in
 // private/reserved-range block list, never silently permit every private IP
-// because its block-list slices happened to be nil. allowList/allowCIDRs are
-// intentionally NOT lazily populated: they hold operator-supplied config
-// that NewSSRFChecker reads from allowInternal, and correctly stay empty on
-// a zero value since there is no config to read.
+// because its block-list slices happened to be nil. The allow list of a zero
+// value is empty until SetAllowInternal fills it.
 type SSRFChecker struct {
 	initOnce sync.Once
 
-	// ipv4Nets, ipv6Nets, allowList, allowCIDRs (TDA-2): READ-ONLY after
-	// NewSSRFChecker (or ensureInit, for a zero-value checker) populates
-	// them. Do NOT add a mutator (e.g. an "AddAllowEntry"/"AppendCIDR"
-	// method) that appends or replaces these in place. CloneWithGatewayOrigin
-	// aliases these slices/map BY REFERENCE across every clone it produces
-	// AND the process-wide shared singleton (the one provider base_url and
-	// skill-installer URL validation also consult) — they are never deep-
-	// copied. An in-place mutation on any one checker would silently widen
-	// (or narrow) the SSRF allow-list for every other checker sharing these
-	// fields, including checkers the mutator's author never intended to
-	// touch. If a genuinely new allow-list needs to be built, construct a
-	// fresh SSRFChecker via NewSSRFChecker instead of mutating an existing
-	// one's fields.
-	ipv4Nets   []*net.IPNet
-	ipv6Nets   []*net.IPNet
-	allowList  map[string]bool // Allowlisted exact IPs and hostnames
-	allowCIDRs []*net.IPNet    // Allowlisted CIDR ranges
-	resolver   Resolver        // DNS resolver (injectable for testing)
+	// ipv4Nets and ipv6Nets are READ-ONLY after NewSSRFChecker (or
+	// ensureInit, for a zero-value checker) populates them:
+	// CloneWithGatewayOrigin shares them by reference.
+	ipv4Nets []*net.IPNet
+	ipv6Nets []*net.IPNet
+	// allow is the operator's allow list. A checker and all its clones share
+	// this ONE holder on purpose, so SetAllowInternal reaches everybody who
+	// was handed any of them. The list inside is never changed in place, only
+	// replaced as a whole.
+	allow    *atomic.Pointer[allowRules]
+	resolver Resolver // DNS resolver (injectable for testing)
 
 	// gwMu guards gatewayHost/gatewayPort — the FR-018 / ADR-044 D2 gateway-
 	// origin exception (see AllowGatewayOrigin). Zero value (gatewayHost=="")
@@ -95,6 +89,13 @@ type SSRFChecker struct {
 	gwMu        sync.RWMutex
 	gatewayHost string // lower-cased; "" = no gateway origin configured
 	gatewayPort int    // 0 = no gateway origin configured
+}
+
+// allowRules is one parsed allow list. Immutable once it is in use.
+type allowRules struct {
+	entries []string        // as given, to recognise an unchanged list
+	names   map[string]bool // exact IPs and hostnames
+	cidrs   []*net.IPNet    // ranges
 }
 
 // ensureInit lazily populates the built-in CIDR block-lists and default DNS
@@ -135,6 +136,10 @@ func (sc *SSRFChecker) ensureInit() {
 		if sc.resolver == nil {
 			sc.resolver = &defaultResolver{r: net.DefaultResolver}
 		}
+		if sc.allow == nil {
+			sc.allow = new(atomic.Pointer[allowRules])
+			sc.allow.Store(&allowRules{})
+		}
 	})
 }
 
@@ -163,10 +168,7 @@ func (d *defaultResolver) LookupIPAddr(ctx context.Context, host string) ([]net.
 // hostname (case-insensitive). When a CIDR or IP is provided, CheckIP permits
 // connections to addresses that fall within the range.
 func NewSSRFChecker(allowInternal []string) *SSRFChecker {
-	sc := &SSRFChecker{
-		allowList: make(map[string]bool),
-		resolver:  &defaultResolver{r: net.DefaultResolver},
-	}
+	sc := &SSRFChecker{resolver: &defaultResolver{r: net.DefaultResolver}}
 
 	for _, cidr := range privateIPv4Ranges {
 		_, ipNet, err := net.ParseCIDR(cidr)
@@ -184,9 +186,30 @@ func NewSSRFChecker(allowInternal []string) *SSRFChecker {
 		sc.ipv6Nets = append(sc.ipv6Nets, ipNet)
 	}
 
-	// Parse each allowInternal entry as a CIDR, exact IP, or hostname.
-	// CIDRs are stored for range-based IP checks; IPs and hostnames are stored
-	// in the exact allowList map for O(1) lookups.
+	sc.SetAllowInternal(allowInternal)
+	return sc
+}
+
+// SetAllowInternal replaces the allow list; the entries are those of
+// NewSSRFChecker. It takes effect at once for this checker, every clone made
+// from it and every client either of them handed out: the next check uses the
+// new list, and SafeClient opens new connections. Safe for concurrent use. It
+// returns the number of entries before and whether the list changed.
+func (sc *SSRFChecker) SetAllowInternal(allowInternal []string) (before int, changed bool) {
+	sc.ensureInit()
+	current := sc.allow.Load().entries
+	if slices.Equal(current, allowInternal) {
+		return len(current), false
+	}
+	sc.allow.Store(parseAllowRules(allowInternal))
+	return len(current), true
+}
+
+// parseAllowRules parses each entry as a CIDR, exact IP, or hostname. CIDRs
+// are stored for range-based IP checks; IPs and hostnames are stored in the
+// names map for O(1) lookups.
+func parseAllowRules(allowInternal []string) *allowRules {
+	rules := &allowRules{entries: slices.Clone(allowInternal), names: make(map[string]bool)}
 	for _, entry := range allowInternal {
 		entry = strings.TrimSpace(entry)
 		if entry == "" {
@@ -194,21 +217,45 @@ func NewSSRFChecker(allowInternal []string) *SSRFChecker {
 		}
 		// Try CIDR first (e.g. "10.0.0.0/8").
 		if _, ipNet, err := net.ParseCIDR(entry); err == nil {
-			sc.allowCIDRs = append(sc.allowCIDRs, ipNet)
+			rules.cidrs = append(rules.cidrs, ipNet)
 			continue
 		}
 		// Try exact IP (e.g. "127.0.0.1", "::1"). Normalise to canonical string
 		// so "127.001" and "127.0.0.1" both match "127.0.0.1".
 		if ip := net.ParseIP(entry); ip != nil {
-			sc.allowList[ip.String()] = true
+			rules.names[ip.String()] = true
 			continue
 		}
 		// Treat as a hostname (e.g. "localhost", "internal.corp").
 		// Store in lower-case for case-insensitive matching in CheckHost.
-		sc.allowList[strings.ToLower(entry)] = true
+		rules.names[strings.ToLower(entry)] = true
 	}
+	return rules
+}
 
-	return sc
+// hostNameRE matches a host name that can be looked up: labels of at most 63
+// letters, digits, hyphens and underscores, separated by single dots. Settings is
+// stricter about underscores and does not look at the labels; here the entry is
+// only named in a warning, so it must not name one that works.
+var hostNameRE = regexp.MustCompile(`^\w([\w-]{0,61}\w)?(\.\w([\w-]{0,61}\w)?)*\.?$`)
+
+// AllowListNotes names the entries of an allow list an operator should be
+// warned about: ranges that open every address, and entries that are no
+// address, range or host name and therefore never match.
+func AllowListNotes(allowInternal []string) (openAll, unreadable []string) {
+	for _, entry := range allowInternal {
+		name := strings.TrimSpace(entry)
+		if _, ipNet, err := net.ParseCIDR(name); err == nil {
+			if ones, _ := ipNet.Mask.Size(); ones == 0 {
+				openAll = append(openAll, entry)
+			}
+			continue
+		}
+		if net.ParseIP(name) == nil && !hostNameRE.MatchString(name) {
+			unreadable = append(unreadable, entry)
+		}
+	}
+	return openAll, unreadable
 }
 
 // SetResolver overrides the DNS resolver (for testing).
@@ -277,10 +324,10 @@ func (sc *SSRFChecker) AllowGatewayOrigin(host string, port int) {
 	sc.gatewayPort = port
 }
 
-// CloneWithGatewayOrigin returns an INDEPENDENT SSRFChecker that shares this
-// checker's immutable (post-construction) block-lists, allowlist, and resolver
-// but carries its OWN gateway-origin exception. Setting or clearing the clone's
-// exception never affects the receiver.
+// CloneWithGatewayOrigin returns an SSRFChecker that shares this checker's
+// block-lists, allow list and resolver but carries its OWN gateway-origin
+// exception. Setting or clearing the clone's exception never affects the
+// receiver; a later SetAllowInternal on either reaches both.
 //
 // Use this to grant a single tool (e.g. an agent's built-in browser) reach to
 // the gateway's own origin via AllowGatewayOrigin WITHOUT widening the shared
@@ -289,19 +336,18 @@ func (sc *SSRFChecker) AllowGatewayOrigin(host string, port int) {
 // singleton would silently allow http://localhost:<gateway.port> on those
 // unrelated CheckURL paths too — the "blanket loopback" the ADR rejected.
 //
-// The shared fields are read-only after NewSSRFChecker populates them, so
-// aliasing them by reference across the receiver and the clone is safe for
+// The shared block-lists are read-only after NewSSRFChecker populates them and
+// the shared allow list is replaced atomically, so sharing them is safe for
 // concurrent reads. The clone gets fresh sync primitives (its own initOnce and
 // gwMu); ensureInit on the clone is a no-op because the aliased block-lists are
 // already populated.
 func (sc *SSRFChecker) CloneWithGatewayOrigin(host string, port int) *SSRFChecker {
 	sc.ensureInit() // populate the shared block-lists/resolver before aliasing them
 	clone := &SSRFChecker{
-		ipv4Nets:   sc.ipv4Nets,
-		ipv6Nets:   sc.ipv6Nets,
-		allowList:  sc.allowList,
-		allowCIDRs: sc.allowCIDRs,
-		resolver:   sc.resolver,
+		ipv4Nets: sc.ipv4Nets,
+		ipv6Nets: sc.ipv6Nets,
+		allow:    sc.allow,
+		resolver: sc.resolver,
 	}
 	clone.AllowGatewayOrigin(host, port)
 	return clone
@@ -488,19 +534,24 @@ func IsBlockedAddress(err error) bool {
 // Returns an error if the IP is blocked, nil if it is safe.
 func (sc *SSRFChecker) CheckIP(ip net.IP) error {
 	sc.ensureInit()
+	return sc.checkIP(ip, sc.allow.Load())
+}
 
+// checkIP is CheckIP against one given allow list, so that a decision about
+// several addresses is made with a single list.
+func (sc *SSRFChecker) checkIP(ip net.IP, allowed *allowRules) error {
 	if ip == nil {
 		return blockedAddress("SSRF: nil IP address rejected")
 	}
 	ipStr := ip.String()
 
 	// Check exact-IP allowlist first (O(1)).
-	if sc.allowList[ipStr] {
+	if allowed.names[ipStr] {
 		return nil
 	}
 
 	// Check CIDR allowlist — caller has opted-in to these internal ranges.
-	for _, allowNet := range sc.allowCIDRs {
+	for _, allowNet := range allowed.cidrs {
 		if allowNet.Contains(ip) {
 			return nil
 		}
@@ -530,7 +581,7 @@ func (sc *SSRFChecker) CheckIP(ip net.IP) error {
 	// that e.g. 2002:7f00:0001:: (which encodes 127.0.0.1) is correctly blocked.
 	if len(ip) == net.IPv6len && ip[0] == 0x20 && ip[1] == 0x02 {
 		embedded4 := net.IPv4(ip[2], ip[3], ip[4], ip[5])
-		if err := sc.CheckIP(embedded4); err != nil {
+		if err := sc.checkIP(embedded4, allowed); err != nil {
 			return fmt.Errorf("SSRF: 6to4 address %s embeds blocked IPv4: %w", ipStr, err)
 		}
 		// embedded4 is safe; fall through to standard IPv6 checks below.
@@ -540,7 +591,7 @@ func (sc *SSRFChecker) CheckIP(ip net.IP) error {
 	// occupies bytes [12:16], XOR-inverted with 0xFF. Unwrap and re-check.
 	if len(ip) == net.IPv6len && ip[0] == 0x20 && ip[1] == 0x01 && ip[2] == 0x00 && ip[3] == 0x00 {
 		client4 := net.IPv4(ip[12]^0xff, ip[13]^0xff, ip[14]^0xff, ip[15]^0xff)
-		if err := sc.CheckIP(client4); err != nil {
+		if err := sc.checkIP(client4, allowed); err != nil {
 			return fmt.Errorf("SSRF: Teredo address %s embeds blocked client IPv4: %w", ipStr, err)
 		}
 		// client4 is safe; fall through to standard IPv6 checks below.
@@ -574,20 +625,20 @@ func (sc *SSRFChecker) CheckHost(ctx context.Context, host string) ([]net.IPAddr
 		return []net.IPAddr{{IP: ip}}, nil
 	}
 
-	// Check hostname allowlist (case-insensitive) before DNS resolution.
-	// This lets operators allowlist by name without enumerating IPs.
-	if sc.allowList[strings.ToLower(host)] {
-		addrs, err := sc.resolver.LookupIPAddr(ctx, host)
-		if err != nil {
-			return nil, fmt.Errorf("DNS resolution failed for allowlisted host %s: %w", host, err)
-		}
-		return addrs, nil
-	}
-
 	// Resolve hostname
 	addrs, err := sc.resolver.LookupIPAddr(ctx, host)
 	if err != nil {
 		return nil, fmt.Errorf("DNS resolution failed for %s: %w", host, err)
+	}
+
+	// The whole decision uses one allow list: the one in force after the
+	// lookup, which can take a while.
+	allowed := sc.allow.Load()
+
+	// Check hostname allowlist (case-insensitive).
+	// This lets operators allowlist by name without enumerating IPs.
+	if allowed.names[strings.ToLower(host)] {
+		return addrs, nil
 	}
 
 	if len(addrs) == 0 {
@@ -596,7 +647,7 @@ func (sc *SSRFChecker) CheckHost(ctx context.Context, host string) ([]net.IPAddr
 
 	// Check ALL resolved IPs
 	for _, addr := range addrs {
-		if err := sc.CheckIP(addr.IP); err != nil {
+		if err := sc.checkIP(addr.IP, allowed); err != nil {
 			return nil, fmt.Errorf("SSRF: hostname %s resolved to blocked IP %s: %w", host, addr.IP, err)
 		}
 	}
@@ -786,10 +837,48 @@ func (sc *SSRFChecker) CheckRedirect(req *http.Request, via []*http.Request) err
 	return sc.CheckURL(req.Context(), req.URL.String())
 }
 
-// SafeClient returns an http.Client configured with SSRF protection.
+// liveTransport is SafeTransport for clients that are kept: addresses are
+// checked when a connection is opened, so it starts with fresh connections
+// once the allow list was replaced instead of reusing one that was opened
+// under the previous list.
+type liveTransport struct {
+	sc *SSRFChecker
+
+	mu      sync.Mutex
+	rules   *allowRules // the list current was made under
+	current *http.Transport
+}
+
+func (t *liveTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	t.sc.ensureInit()
+	t.mu.Lock()
+	var outdated *http.Transport
+	if rules := t.sc.allow.Load(); t.current == nil || t.rules != rules {
+		outdated, t.current, t.rules = t.current, t.sc.SafeTransport(), rules
+	}
+	transport := t.current
+	t.mu.Unlock()
+	if outdated != nil {
+		outdated.CloseIdleConnections()
+	}
+	return transport.RoundTrip(req)
+}
+
+// CloseIdleConnections keeps http.Client.CloseIdleConnections working.
+func (t *liveTransport) CloseIdleConnections() {
+	t.mu.Lock()
+	transport := t.current
+	t.mu.Unlock()
+	if transport != nil {
+		transport.CloseIdleConnections()
+	}
+}
+
+// SafeClient returns an http.Client configured with SSRF protection. A client
+// that is kept follows later SetAllowInternal calls.
 func (sc *SSRFChecker) SafeClient() *http.Client {
 	return &http.Client{
-		Transport:     sc.SafeTransport(),
+		Transport:     &liveTransport{sc: sc},
 		CheckRedirect: sc.CheckRedirect,
 		Timeout:       30 * time.Second,
 	}
