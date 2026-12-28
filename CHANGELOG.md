@@ -40,6 +40,7 @@ Pre-1.0 versions are tracked by the active release branch rather than by tagged 
 
 ### Fixed
 
+- **The agent's browser now follows the "Internal network addresses" list in Settings.** Addresses already on the list now open there too. (#2306)
 - **Settings shows a stored sandbox change as saved.** When a change was stored but not in use yet, the page kept saying "1 unsaved change".
 - **"Shell workspace limit" stays on the screen after a save.** Its choices could be replaced for a moment by a note that the limit cannot be changed there.
 - **"Shell workspace limit" keeps its value while Omnipus runs.** Every agent follows the value that Settings shows. A change applies after a restart.
