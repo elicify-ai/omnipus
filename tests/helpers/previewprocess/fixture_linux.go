@@ -91,7 +91,7 @@ func run(dir, role, mode, port, gate, output string) error {
 		return serveHoldingTERM(dir, port, output)
 	case "serve-exit-leader":
 		return serveAfterLeaderThreadEnds(dir, port, output)
-	case "tree-serve", "tree-serve-ignore-child", "tree-idle", "tree-serve-own-session", "tree-serve-own-group":
+	case "tree-serve", "tree-serve-ignore-child", "tree-idle", "tree-serve-own-session", "tree-serve-own-group", "tree-serve-parent-exits":
 		return runChild(dir, mode, port, output)
 	case "exit-holder":
 		return exitLeavingHolder(dir, port, output)
@@ -106,6 +106,8 @@ func runChild(dir, mode, port, output string) error {
 		childMode = "idle"
 	case "tree-serve-ignore-child":
 		childMode = "serve-ignore"
+	case "tree-serve-parent-exits":
+		childMode = "serve-hold-term"
 	}
 	exe, err := os.Executable()
 	if err != nil {
@@ -125,6 +127,12 @@ func runChild(dir, mode, port, output string) error {
 	if err := writeNumber(filepath.Join(dir, "child.spawn"), cmd.Process.Pid); err != nil {
 		killErr := cmd.Process.Kill()
 		return errors.Join(err, killErr, cmd.Wait())
+	}
+	if mode == "tree-serve-parent-exits" {
+		if err := waitGate(dir, "exit"); err != nil {
+			return err
+		}
+		os.Exit(3)
 	}
 	return cmd.Wait()
 }
