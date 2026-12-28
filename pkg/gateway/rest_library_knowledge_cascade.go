@@ -373,11 +373,30 @@ func (a *restAPI) renameNoteInCollection(
 	return true
 }
 
-// writeLibraryKnowledgeRename is where the workspace-relative warning paths
-// can be attached once the Library response contract has a field for them.
-// Until then the success response stays the generated LibraryEntry.
-func writeLibraryKnowledgeRename(w http.ResponseWriter, entry gen.LibraryEntry, _ []string) {
-	jsonOK(w, entry)
+// writeLibraryKnowledgeRename keeps the entry flat and adds only nonempty
+// workspace-relative warning paths to the successful rename or move.
+func writeLibraryKnowledgeRename(w http.ResponseWriter, entry gen.LibraryEntry, notes []string) {
+	res := gen.LibraryRenameResponse{
+		ChatCopy:              entry.ChatCopy,
+		IsDir:                 entry.IsDir,
+		IsHidden:              entry.IsHidden,
+		IsKnowledgeBase:       entry.IsKnowledgeBase,
+		IsTextEditable:        entry.IsTextEditable,
+		IsView:                entry.IsView,
+		Mime:                  entry.Mime,
+		ModifiedAt:            entry.ModifiedAt,
+		Mount:                 entry.Mount,
+		Name:                  entry.Name,
+		Path:                  entry.Path,
+		PreviewProfile:        entry.PreviewProfile,
+		PreviewScriptsAllowed: entry.PreviewScriptsAllowed,
+		Size:                  entry.Size,
+		View:                  entry.View,
+	}
+	if len(notes) > 0 {
+		res.NotesWithUncertainLinks = &notes
+	}
+	jsonOK(w, res)
 }
 
 // trashNoteInCollection performs a Library delete of a note, an attachment or

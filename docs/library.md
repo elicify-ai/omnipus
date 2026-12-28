@@ -30,6 +30,10 @@ Files arrive three ways:
 The Library shows only the active workspace. There is no list of all workspaces and no way to move above the workspace's top folder; to see another workspace's files, switch workspace in the sidebar. **Move** and **Copy** can still send a file to another workspace; you stay where you are.
 3. Select **Expand Library panel** in the panel heading for a full-screen Library. In a normal browser tab, this opens a new tab or switches to a tab Omnipus recognises as already showing it. In an installed app or standalone Chrome window, it uses the same window instead; **Back to chat** returns there with Library re-docked. A newly opened tab carries the current workspace and the selected file, if any, in its address. With no file selected, the browsed subfolder is not carried over. The docked panel closes after the handoff. Use **Back to chat** to leave the full-screen view; [panels beside chat](using-omnipus-ui.md#panels-beside-chat) explains how the panel is restored and the same-tab fallback.
 
+## Rename or move a knowledge-base note
+
+When you rename or move a note within the same knowledge base, Omnipus updates the links it can recognize safely. If any notes may still use the old name, the Library confirms the rename or move and names the notes to check. It shows up to three paths and counts the rest. A move to another workspace does not update note links.
+
 ## Links from chat
 
 When an agent mentions a file in its reply, the file name can be a link. Select it (or press **Enter** on it) and the Library opens beside the chat on that file. Knowledge notes and bases work the same way: a note opens with its side rail and a `.base` file opens as its preview. The link works the same while the reply is still being written and after it has finished.

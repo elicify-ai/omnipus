@@ -773,6 +773,24 @@ type LibraryEntryView = {
   kind?: string | undefined;
   source?: string | undefined;
 };
+type LibraryRenameResponse = {
+  name: string;
+  path: string;
+  is_dir: boolean;
+  is_hidden: boolean;
+  size: number;
+  modified_at: string;
+  mime?: string | undefined;
+  mount?: LibraryEntryMount | undefined;
+  is_knowledge_base?: boolean | undefined;
+  is_text_editable: boolean;
+  is_view?: boolean | undefined;
+  view?: LibraryEntryView | undefined;
+  preview_profile?: ("workspace" | "mail_restricted") | undefined;
+  chat_copy?: boolean | undefined;
+  preview_scripts_allowed?: boolean | undefined;
+  notes_with_uncertain_links?: Array<string> | undefined;
+};
 type LibraryUploadResponse = {
   entries: Array<LibraryEntry>;
 };
@@ -8055,6 +8073,26 @@ export const LibraryEntryView: z.ZodType<LibraryEntryView> = z.object({
   kind: z.string().min(1).optional(),
   source: z.string().min(1).optional(),
 });
+export const LibraryRenameResponse: z.ZodType<LibraryRenameResponse> = z.object(
+  {
+    name: z.string().min(1),
+    path: z.string().min(1),
+    is_dir: z.boolean(),
+    is_hidden: z.boolean(),
+    size: z.number().int().gte(0),
+    modified_at: z.string().datetime({ offset: true }),
+    mime: z.string().optional(),
+    mount: LibraryEntryMount.optional(),
+    is_knowledge_base: z.boolean().optional(),
+    is_text_editable: z.boolean(),
+    is_view: z.boolean().optional(),
+    view: LibraryEntryView.optional(),
+    preview_profile: z.enum(["workspace", "mail_restricted"]).optional(),
+    chat_copy: z.boolean().optional(),
+    preview_scripts_allowed: z.boolean().optional(),
+    notes_with_uncertain_links: z.array(z.string().min(1)).min(1).optional(),
+  }
+);
 export const LibraryEntry: z.ZodType<LibraryEntry> = z.object({
   name: z.string().min(1),
   path: z.string().min(1),
@@ -13964,7 +14002,7 @@ The loader is the one the Library listing uses (include_views on GET .../entries
         schema: z.string(),
       },
     ],
-    response: LibraryEntry,
+    response: LibraryRenameResponse,
     errors: [
       {
         status: 400,
@@ -14166,7 +14204,7 @@ The loader is the one the Library listing uses (include_views on GET .../entries
         schema: LibraryTransferRequest,
       },
     ],
-    response: LibraryEntry,
+    response: LibraryRenameResponse,
     errors: [
       {
         status: 400,
