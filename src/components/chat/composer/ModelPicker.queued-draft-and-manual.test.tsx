@@ -1,14 +1,16 @@
 // Real queued composer submissions and receipt handling, with the actual
 // picker and unsent notice when the result is visible. Only HTTP, the socket
 // peer, and browser facilities missing from jsdom are substituted.
+import { AssistantRuntimeProvider } from '@assistant-ui/react'
 import { QueryClientProvider } from '@tanstack/react-query'
+import { createMemoryHistory, createRootRoute, createRouter, RouterProvider } from '@tanstack/react-router'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Button } from '@/components/ui/button'
 import type { ClientFrame, WsConnection } from '@/lib/ws'
 import type { DraftFile } from '@/store/chat/draft-state'
-import { deferred } from '../../../../tests/chat-history-paging/fixtures'
+import { deferred, page } from '../../../../tests/chat-history-paging/fixtures'
 import { agent, DEFAULT_MODEL, LATEST_CHOICE, SESSION_A, SESSION_B, WORKSPACE_ID,
   installSessionReturnBrowser, installSessionReturnNetwork, session } from '../../../../tests/session-return/fixtures'
 
@@ -52,6 +54,7 @@ let restoreBrowser: () => void
 let unexpected: string[]
 let sent: MessageFrame[]
 let providersEmpty: boolean
+let fullComposerMounted: boolean
 let creations: unknown[]
 let uploads: unknown[]
 let creationId: string
@@ -88,6 +91,7 @@ beforeEach(async () => {
   sessionStorage.clear()
   sent = []
   providersEmpty = false
+  fullComposerMounted = false
   creations = []
   uploads = []
   creationId = EXTRA_CHAT
@@ -101,6 +105,9 @@ beforeEach(async () => {
     const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url, 'http://localhost')
     if (url.pathname === '/api/v1/providers' && providersEmpty) {
       return Response.json([])
+    }
+    if (fullComposerMounted && (!init?.method || init.method === 'GET') && url.pathname === `/api/v1/sessions/${SESSION_A}/messages`) {
+      return Response.json(page([], { sessionId: SESSION_A }))
     }
     if (init?.method === 'POST' && url.pathname === '/api/v1/sessions') {
       creations.push(JSON.parse(String(init.body)))
@@ -331,6 +338,83 @@ describe('Queued local attachments stay in the same chat and preserve send order
     expect((await waitForFrame(plainText)).session_id, 'the plain message continues in the same saved chat').toBe(SESSION_A)
     expect(creations, 'neither success nor upload failure creates another chat').toStrictEqual([{ agent_id: agent.id, workspace_id: WORKSPACE_ID, new_chat_key: key }])
     expect(sent.map((frame) => frame.content)).toStrictEqual(failed ? [plainText] : [attachedText, plainText])
+  })
+})
+
+async function mountFullComposer() {
+  fullComposerMounted = true
+  const { ChatScreen } = await import('../ChatScreen')
+  const { useOmnipusRuntime } = await import('@/lib/omnipus-runtime')
+  function RealChat() {
+    const runtime = useOmnipusRuntime()
+    return <QueryClientProvider client={app.queryClient}>
+      <AssistantRuntimeProvider runtime={runtime}><ChatScreen /></AssistantRuntimeProvider>
+    </QueryClientProvider>
+  }
+  const root = createRootRoute({ component: RealChat })
+  const router = createRouter({ routeTree: root, history: createMemoryHistory({ initialEntries: ['/'] }) })
+  await act(async () => { await router.load(); render(<RouterProvider router={router} />) })
+  await screen.findByTestId('chat-input')
+}
+
+const UPLOAD_QUEUE = {
+  first: 'Plain first submission of this draft',
+  attached: 'Held message with the local note',
+  third: 'Plain text already waiting behind the attachment',
+} as const
+
+async function pauseQueuedUpload(withTrailing: boolean) {
+  const { first, attached, third } = UPLOAD_QUEUE
+  const response = deferred<Response>()
+  uploadReply = response
+  submit(first)
+  const firstFrame = await waitForFrame(first)
+  submit(attached, [localFile()])
+  if (withTrailing) submit(third)
+  await letSubmissionReachTheBoundary()
+  expectNoFileRequestYet()
+  expect(sent.map((frame) => frame.content), 'the initial follow-ups really waited for the receipt').toStrictEqual([first])
+  accept(firstFrame, SESSION_A)
+  finish(SESSION_A)
+  await waitFor(() => expect(uploads, 'the waiting file has started uploading to A').toStrictEqual([EXPECTED_UPLOAD]))
+  expect(app.useSessionStore.getState().activeSessionId).toBe(SESSION_A)
+  expect(sent.map((frame) => frame.content), 'the file has not reached the socket while its upload is held').toStrictEqual([first])
+  return response
+}
+
+describe('An in-flight queued upload owns its place until it settles', () => {
+  it('restores a failed queued file and sends the next waiting text in A without reopening or reconnecting', async () => {
+    startDraft()
+    await mountFullComposer()
+    const { first, attached, third } = UPLOAD_QUEUE
+    const upload = await pauseQueuedUpload(true)
+    const connection = app.useConnectionStore.getState().connection
+    await act(async () => upload.resolve(Response.json({ message: 'Fixture upload failed' }, { status: 503 })))
+
+    const notice = await screen.findByText('Upload failed. Try again.', { exact: true })
+    expect(notice).toBeVisible()
+    await waitFor(() => expect(screen.getByTestId('chat-input'), 'the composer restores the failed attachment text').toHaveValue(attached))
+    expect(screen.getByRole('button', { name: `Remove ${FILE_NAME}` }), 'the local file is still in the composer').toBeVisible()
+    expect(app.useConnectionStore.getState()).toMatchObject({ connection, isConnected: true })
+    expect(app.useSessionStore.getState().activeSessionId).toBe(SESSION_A)
+    await waitFor(() => expect(sent.map((frame) => [frame.content, frame.session_id ?? null]),
+      'the next held plain text sends once to A without a reconnection, click, route change or manual drain',
+    ).toStrictEqual([[first, null], [third, SESSION_A]]))
+    expect(creations).toStrictEqual([])
+  })
+
+  it('requests the unload warning during the last queued upload but not after file handover', async () => {
+    startDraft()
+    const { first, attached } = UPLOAD_QUEUE
+    const upload = await pauseQueuedUpload(false)
+    expectNoUnsubmittedInput()
+    expect.soft(beforeUnloadWasPrevented(), 'the in-flight attachment is still at risk even though it has left the waiting queue').toBe(true)
+    await act(async () => upload.resolve(Response.json(FILE_RESPONSE)))
+    await expectAttachedFrame(attached)
+    expect(sent.map((frame) => [frame.content, frame.session_id ?? null])).toStrictEqual([[first, null], [attached, SESSION_A]])
+    expect(app.useChatStore.getState()).toMatchObject({ outboundQueue: [], pendingDrainQueue: [] })
+    expectNoUnsubmittedInput()
+    expect(beforeUnloadWasPrevented(), 'nothing remains to lose after the attachment is handed over').toBe(false)
   })
 })
 
