@@ -279,6 +279,22 @@ Retention does not advertise every allowed tool on the first request.
 
 If `type` is omitted, transport is auto-detected: a `url` being set implies `sse`; a `command` being set implies `stdio`. Both `http` and `sse` use `url` plus optional `headers`. The `env` and `env_file` fields are only applied to `stdio` servers.
 
+### Where `npx` and `uvx` keep their downloads
+
+When the kernel protection is active on Linux (**Settings → Sandbox & network** shows it), a `stdio` server cannot write to the home folder, where `npx` and `uvx` normally keep downloaded packages. Omnipus then fills missing download settings with paths under `cache/mcp` in its data folder. The settings are the environment variables `npm_config_cache`, `UV_CACHE_DIR`, `UV_TOOL_DIR` and `UV_PYTHON_INSTALL_DIR`. Your settings in `env` or `env_file` take precedence; the server must be able to write there.
+
+An empty cache may require another download. Omnipus tries to remove its cache when the server is removed and logs cleanup failures.
+
+The first start downloads the program and can take longer than the 15 seconds Omnipus normally waits. If it fails, choose **Retry** at the server: Omnipus then waits up to 2 minutes for a server it starts itself. Ending the test and connecting the server can take a little longer. If the local program exits on its own before the deadline and its last normal start failed, Retry may clear its unfinished `npx` installation once and try again. It clears only the default npm cache's `npx` installation, not a different cache path. If the server or all MCP servers are switched off, the server is only tested, not connected. If a try fails, the page shows a general message; the details are in the server log. A server that takes longer than 15 seconds to start, even with the program installed, is not connected automatically, and Retry does not change that. If a remote address never answers, **Test** and **Retry** normally report failure after about 12 seconds. Switching it on saves the setting first. The connection attempt can then take about 17 seconds; if it fails, expand the service to see the reason. If a reverse proxy in front of Omnipus ends requests earlier than after 2 minutes, the page can show an error although the server is still starting; reload the page after a while.
+
+While a connected server that is switched on does not answer, saving other settings can take about 20 seconds; switch the server off until it works again.
+
+When the protection is not active, and on macOS and Windows, Omnipus sets none of these variables and creates no folder: `npx` and `uvx` use the home folder or the folders you set yourself.
+
+### Ports a server can reach
+
+When the kernel protection is active on Linux with kernel 6.7 or newer, a `stdio` server can connect only to TCP ports 53, 80 and 443, the preview range (`18000–18999` by default) and Omnipus's own ports: the gateway port and, if configured, those for browser video and for the sign-in through the platform. A server that talks to a database on another port, such as PostgreSQL (5432) or Redis (6379), cannot reach it. There is no port setting for a single server. God Mode lifts the port limit for commands. Connected servers keep it, also in God Mode. If a server needs another port, for example for a database, run Omnipus with the sandbox off. This turns off the sandbox for all agents and connected servers, not only for this one. See [Sandbox configuration](sandbox-config.md#modes). God Mode is one switch for the whole of Omnipus, under **Settings → Protection**; turning it on for the first time can need a restart (see [God Mode](../security.md#god-mode)). Servers with a `url` are not affected.
+
 ### Configuration Examples
 
 #### 1) Stdio MCP server

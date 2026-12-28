@@ -750,6 +750,9 @@ func (a *restAPI) deleteMCPServer(w http.ResponseWriter, r *http.Request, id str
 		jsonErr(w, http.StatusNotFound, fmt.Sprintf("mcp server %q not found", id))
 		return
 	}
+	if err := mcp.CancelRetries(a.homePath, id); err != nil {
+		logsafeWarn("rest: delete mcp server: a running test did not end", "server", id, "error", err)
+	}
 	// Config write succeeded — clean up any credential-store entries this
 	// server's env values were stored under (BUG 2 fix). Without this, every
 	// server added via add_mcp_server/addMCPServer (which only ever populate
@@ -780,6 +783,8 @@ func (a *restAPI) deleteMCPServer(w http.ResponseWriter, r *http.Request, id str
 		slog.Warn("rest: delete mcp server: live reconcile failed", "server", id, "error", err)
 	}
 	cancel()
+	// After the reconcile, so that the server no longer writes there.
+	a.removeMCPServerCache(id)
 	jsonOK(w, map[string]string{"status": "removed", "id": id})
 }
 
@@ -865,71 +870,129 @@ func (a *restAPI) testMCPServer(w http.ResponseWriter, r *http.Request, id strin
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-
-	tmpMgr := mcp.NewManager()
-	defer func() {
-		if err := tmpMgr.Close(); err != nil {
-			slog.Warn("rest: test mcp server: close temp manager", "id", id, "error", err)
-		}
-	}()
-
-	if err := tmpMgr.ConnectServer(ctx, id, resolvedSrv); err != nil {
-		resp := gen.McpServerTestResponse{
+	limit := mcpTestRemoteLimit
+	if mcp.StartsProgram(resolvedSrv) {
+		limit = mcpTestStdioLimit
+	}
+	extendWriteDeadline(w, r, limit+mcpTestAnswerSlack)
+	toolNames, err := a.tryMCPServer(id, resolvedSrv, limit)
+	if errors.Is(err, mcp.ErrInstallNotCleared) {
+		logsafeWarn("rest: mcp server test failed", "id", id, "error", err)
+		jsonOK(w, gen.McpServerTestResponse{
 			Success: false,
-			Message: mcpTestFailureText("connection failed: the server did not start or did not answer. Check its command, arguments and environment", id, err),
+			Message: "The server did not start, and Omnipus could not clear its unfinished installation. The log has the details.",
+		})
+		return
+	}
+	if err != nil {
+		text := "connection failed: the server did not start or did not answer. Check its command, arguments and environment"
+		switch {
+		case errors.Is(err, mcp.ErrServerRemoved):
+			text = "the server was removed while it was starting"
+		case errors.Is(err, mcp.ErrServerStarting):
+			text = "another start of this server is still running. Try again when it has ended"
 		}
-		jsonOK(w, resp)
+		jsonOK(w, gen.McpServerTestResponse{Success: false, Message: mcpTestFailureText(text, id, err)})
 		return
 	}
 
-	conn, ok := tmpMgr.GetServer(id)
-	if !ok {
-		resp := gen.McpServerTestResponse{
-			Success: false,
-			Message: "connected but server entry missing",
+	note, err := a.connectTestedMCPServer(r.Context(), id)
+	if err != nil {
+		logsafeWarn("rest: mcp server answered its test but is not connected", "id", id, "error", err)
+		text := "The server answered the test, but Omnipus could not connect it afterwards."
+		if errors.Is(err, mcp.ErrServerRemoved) {
+			text = "The server answered the test, but it was removed in the meantime."
 		}
-		jsonOK(w, resp)
+		jsonOK(w, gen.McpServerTestResponse{Success: false, Message: text})
 		return
 	}
-
-	toolCount := len(conn.Tools)
-	toolNames := make([]string, toolCount)
-	for i, t := range conn.Tools {
-		toolNames[i] = t.Name
-	}
-	sort.Strings(toolNames)
-
-	msg := fmt.Sprintf("connected successfully; %d tool(s) available", toolCount)
-
-	// Heal: the throwaway connection just proved the server is reachable. If
-	// config still has it enabled, the global kill-switch is on, and the LIVE
-	// manager doesn't have it up (status != "connected"), run a real reconcile
-	// so this success is not wasted — the operator's next GET reflects a
-	// genuinely connected server instead of "disconnected"/"error" despite the
-	// test that just passed. When the global flag is off, ReconcileMCP's
-	// desired set would be empty regardless of this server's own Enabled bit,
-	// so a reconcile here would be a silent no-op — skip it and say so instead.
-	if srv.Enabled {
-		if !a.agentLoop.GetConfig().Tools.MCP.Enabled {
-			msg += " (MCP is globally disabled — enable tools.mcp.enabled to connect)"
-		} else if status, _, _ := a.agentLoop.MCPServerStatus(id); status != "connected" {
-			rctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
-			if err := a.agentLoop.ReconcileMCP(rctx); err != nil {
-				slog.Warn("rest: test mcp server: heal reconcile failed", "id", id, "error", err)
-			}
-			cancel()
-		}
-	}
-
-	resp := gen.McpServerTestResponse{
+	toolCount := len(toolNames)
+	jsonOK(w, gen.McpServerTestResponse{
 		Success:   true,
-		Message:   msg,
+		Message:   fmt.Sprintf("connected successfully; %d tool(s) available", toolCount) + note,
 		ToolCount: &toolCount,
 		Tools:     &toolNames,
+	})
+}
+
+// Time limits of a connection test. Variables only so tests can shorten them.
+var (
+	// mcpTestStdioLimit: the first start of an npx or uvx server downloads it.
+	mcpTestStdioLimit = 2 * time.Minute
+	// mcpTestRemoteLimit is for a server that already runs somewhere.
+	mcpTestRemoteLimit = 10 * time.Second
+	// mcpTestAnswerSlack is the time after the test for ending the program and
+	// for the normal start that follows.
+	mcpTestAnswerSlack = 90 * time.Second
+)
+
+// mcpCacheRemoveLimit bounds the wait for a start that uses the folder.
+const mcpCacheRemoveLimit = 20 * time.Second
+
+// tryMCPServer starts or reaches the server and returns its tool names. A
+// server removed meanwhile leaves no download folder behind.
+func (a *restAPI) tryMCPServer(id string, srv config.MCPServerConfig, limit time.Duration) ([]string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), limit)
+	defer cancel()
+	exists := func() bool { return a.mcpServerExists(id) }
+	// Only a server whose normal start failed is surely not running: one that
+	// runs is not shown yet during the first connecting pass, and one that was
+	// just switched off can still be ending.
+	inUse := func() bool { status, _, _ := a.agentLoop.MCPServerStatus(id); return status != "error" }
+	toolNames, err := mcp.RetryServer(ctx, id, srv, exists, inUse)
+	if exists() {
+		return toolNames, err
 	}
-	jsonOK(w, resp)
+	a.removeMCPServerCache(id)
+	return nil, mcp.ErrServerRemoved
+}
+
+// mcpServerExists reports whether a server called id is configured now.
+func (a *restAPI) mcpServerExists(id string) bool {
+	_, ok := a.agentLoop.MCPServersSnapshot()[id]
+	return ok
+}
+
+// removeMCPServerCache deletes the download folder of a removed server, unless
+// one was added again under the same name. Best-effort: a failure is logged.
+func (a *restAPI) removeMCPServerCache(id string) {
+	ctx, cancel := context.WithTimeout(context.Background(), mcpCacheRemoveLimit)
+	defer cancel()
+	if err := mcp.RemoveServerCache(ctx, a.homePath, id, func() bool { return a.mcpServerExists(id) }); err != nil {
+		logsafeWarn("rest: failed to delete the download folder of a removed mcp server", "server", id, "error", err)
+	}
+}
+
+// connectTestedMCPServer connects a server that just passed its test, if it is
+// switched on and not connected yet. It returns a note for the answer, or an
+// error if the server is still not connected.
+func (a *restAPI) connectTestedMCPServer(ctx context.Context, id string) (string, error) {
+	srv, exists := a.agentLoop.MCPServersSnapshot()[id]
+	if !exists {
+		return "", mcp.ErrServerRemoved
+	}
+	if !srv.Enabled {
+		return "", nil
+	}
+	// With the global switch off, the pass below would connect nothing.
+	if !a.agentLoop.GetConfig().Tools.MCP.Enabled {
+		return " (MCP is globally disabled — enable tools.mcp.enabled to connect)", nil
+	}
+	if status, _, _ := a.agentLoop.MCPServerStatus(id); status == "connected" {
+		return "", nil
+	}
+	// The person may have left the page: connect the server all the same.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
+	defer cancel()
+	reconcileErr := a.agentLoop.ReconcileMCP(ctx)
+	status, _, reason := a.agentLoop.MCPServerStatus(id)
+	if status != "connected" {
+		return "", errors.Join(reconcileErr, fmt.Errorf("status %s: %s", status, reason))
+	}
+	if reconcileErr != nil {
+		logsafeWarn("rest: test mcp server: connecting pass failed", "id", id, "error", reconcileErr)
+	}
+	return "", nil
 }
 
 // errMCPNotFound is the sentinel a config-mutating closure returns when the

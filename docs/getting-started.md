@@ -55,11 +55,16 @@ mkdir -p ./data
 docker run -d \
   -p 127.0.0.1:5000:5000 \
   -e OMNIPUS_GATEWAY_HOST=0.0.0.0 \
+  -e OMNIPUS_GATEWAY_PUBLIC_URL=http://localhost:5000 \
   -v "$PWD/data:/root/.omnipus" \
   ghcr.io/elicify-ai/omnipus:latest
 ```
 
 `OMNIPUS_GATEWAY_HOST=0.0.0.0` is required in Docker. By default Omnipus listens on the loopback address of its own machine, and inside a container that is the container itself, not yours. Every Docker option, including a larger image with browser support, is in [docker.md](docker.md).
+
+`OMNIPUS_GATEWAY_PUBLIC_URL` is the address you type into the browser, port included. Agents need it to show you a preview of what they build; if you publish another port, or open Omnipus from another machine, change it to match. See [Previews in Docker](docker.md#previews-in-docker).
+
+On Docker Desktop (Mac, Windows), use a Docker volume for the data: skip `mkdir` and write `-v omnipus-data:/root/.omnipus` in place of the `-v` line. A folder shared from the computer works too, but then Omnipus may have to use its own checks only, without the kernel sandbox; Settings says so. On Linux both work. See [Data folder on Docker Desktop](docker.md#data-folder-on-docker-desktop).
 
 The local setup wizard has four numbered screens plus a closing screen: admin username; password; your name, preferred tone and level of detail; then **Select your model provider and default model**.
 

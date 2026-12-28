@@ -628,7 +628,7 @@ func networkEscalationNote(hosts []string) string {
 }
 
 // onceEgressTokenPrefix marks a token minted by newOnceEgressToken so
-// shell.go's foreground revocation path (executeRun) can tell a single-use
+// withdrawOnceProxyLogin (executeRun, runBackground) can tell a single-use
 // "Approve Once" token apart from a session's stable one
 // (security.ApprovalGrantStore.SessionEgressToken, hex-only, no prefix)
 // without threading a second bool through shellPermissionResult.
@@ -649,6 +649,27 @@ func newOnceEgressToken() string {
 		return ""
 	}
 	return onceEgressTokenPrefix + hex.EncodeToString(buf)
+}
+
+// withdrawOnceProxyLogin is the one place a command's one-time proxy login
+// ends (#2291): it removes every website granted under token from the
+// built-in proxy, so the login lets nothing through any more. Only a login
+// minted by newOnceEgressToken is withdrawn; a chat-wide login (no prefix)
+// is left alone, because later commands in the same chat keep using it and
+// it ends with the chat (AgentLoop.CloseSession). An empty token, or no
+// proxy, does nothing.
+//
+// Who calls it: executeRun withdraws by default whenever it returns, and
+// hands the login over only to a background command that runBackground is
+// starting; runBackground withdraws on every failed start and, once the
+// command is running, after cmd.Wait. Every stop of a running background
+// command (action=kill, time limit, chat stop, shutdown) also withdraws it
+// first, through ProcessSession.KillAndRelabel. Withdrawing twice is harmless.
+func (t *ExecTool) withdrawOnceProxyLogin(token string) {
+	if !strings.HasPrefix(token, onceEgressTokenPrefix) {
+		return
+	}
+	t.proxy.RevokeRunToken(token)
 }
 
 // grantEgressHosts is the D-13 fix's write side into sandbox.EgressProxy:
