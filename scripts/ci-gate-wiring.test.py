@@ -614,13 +614,13 @@ class BrowserPartsTest(unittest.TestCase):
 
     def logs(self):
         upload = 'TestWU23_BrowserUploadProtectsInternalFiles'
-        shares = {1: 400, 2: 300, 3: 200}
+        shares = {1: 1300, 2: 1000, 3: 700}
         logs = {}
         for k, share in shares.items():
             lines = [f'--- PASS: TestPart{k}No{i} (0.01s)' for i in range(share)]
             if k == 2:
                 lines[-1:] = [f'--- PASS: {upload} (0.70s)', f'    --- PASS: {upload}/workspace_positive (0.10s)']
-            lines.append(f'completeness: OK \u2014 {share}/{share} runnable listed tests of part {k}/3 (of 900 in all parts) '
+            lines.append(f'completeness: OK \u2014 {share}/{share} runnable listed tests of part {k}/3 (of 3000 in all parts) '
                          f'have top-level results ({share} distinct result names)')
             logs[k] = '\n'.join(lines) + '\n'
         return logs
@@ -671,8 +671,8 @@ class BrowserPartsTest(unittest.TestCase):
     def test_three_complete_logs_are_green(self):
         result = self.judge(self.logs())
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn('all 900 tests have a result', result.stdout)
-        self.assertIn('all parts together: 901', result.stdout)
+        self.assertIn('all 3000 tests have a result', result.stdout)
+        self.assertIn('all parts together: 3001', result.stdout)
 
     def test_table_whose_rows_all_skip_is_not_counted(self):
         rows = {'skipped': ['SKIP', 'SKIP'], 'one ran': ['SKIP', 'PASS']}
@@ -685,7 +685,7 @@ class BrowserPartsTest(unittest.TestCase):
                     result = self.judge(logs)
                     self.assertEqual(result.returncode, 0, result.stderr)
                     # The table and its one row that ran, or nothing.
-                    self.assertIn(f'all parts together: {903 if label == "one ran" else 901}\n', result.stdout)
+                    self.assertIn(f'all parts together: {3003 if label == "one ran" else 3001}\n', result.stdout)
         logs = {k: re.sub(r'(?m)^--- PASS: (TestPart\S+) .*$', r'--- PASS: \1 (0.00s)\n    --- SKIP: \1/row (0.00s)', text)
                 for k, text in self.logs().items()}
         result = self.judge(logs)
@@ -702,8 +702,8 @@ class BrowserPartsTest(unittest.TestCase):
             ('upload control missing', 2, lambda text: text.replace('/workspace_positive', '/other'), 'WU-23'),
             ('no completeness line', 1, lambda text: text.replace('completeness: OK', 'completeness: FAILED'), 'part 1'),
             ('part ran twice', 3, lambda text: text.replace('of part 3/3', 'of part 2/3'), 'part 3'),
-            ('other package size', 2, lambda text: text.replace('(of 900', '(of 901'), 'part 2'),
-            ('share too small', 1, lambda text: text.replace('400/400', '399/399'), 'ran 899 tests'),
+            ('other package size', 2, lambda text: text.replace('(of 3000', '(of 3001'), 'part 2'),
+            ('share too small', 1, lambda text: text.replace('1300/1300', '1299/1299'), 'ran 2999 tests'),
             ('too few passed', None, lambda text: re.sub(r'(?m)^--- PASS: TestPart', '--- SKIP: TestPart', text), 'Coverage has silently shrunk'),
         ]
         for label, part, change, message in cases:
@@ -712,6 +712,14 @@ class BrowserPartsTest(unittest.TestCase):
                 result = self.judge(logs)
                 self.assertEqual(result.returncode, 1, result.stdout)
                 self.assertIn(message, result.stderr)
+        for empty, share in ((1, 1300), (2, 1000), (3, 700)):
+            with self.subTest('part empty, its tests gone from every count', part=empty):
+                logs = {k: text.replace('of 3000', f'of {3000 - share}') for k, text in self.logs().items()}
+                logs[empty] = re.sub(r'(?m)^--- PASS: TestPart.*\n', '', logs[empty]).replace(f'{share}/{share}', '0/0')
+                result = self.judge(logs)
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn(f'all {3000 - share} tests have a result', result.stdout)
+                self.assertIn('Coverage has silently shrunk', result.stderr)
         for missing in (1, 2, 3):
             with self.subTest('log missing', part=missing):
                 logs = self.logs()

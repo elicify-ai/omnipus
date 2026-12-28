@@ -772,13 +772,15 @@ jobs:
               print count + 0
             }')
           echo "pkg/tools/browser passing tests, all parts together: $passes"
-          # Ratchet, not a magic number: the real count with a working browser
-          # is >=180 (verified against a live run with OMNIPUS_BROWSER_E2E=1),
-          # not the 40 this floor was previously set to — a 40-test floor lets
-          # coverage collapse by ~75% and still pass. Raise this number (never
-          # lower it without re-verifying the true count) as more tests land.
-          if [ "$passes" -lt 180 ]; then
-            echo "::error::Only $passes tests passed; expected >=180 real-Chrome-capable tests. Coverage has silently shrunk." >&2
+          # Ratchet, not a magic number: run 52179779582 passed 2885 tests here,
+          # table rows included, 1636 of them top-level. The six that skip by
+          # design are not in that number; 35 below it leaves room for a few
+          # more. One floor for all parts together, because tests move between
+          # the parts; each part holds hundreds, so an empty one is red. Raise
+          # this number (never lower it without re-verifying the true count) as
+          # more tests land.
+          if [ "$passes" -lt 2850 ]; then
+            echo "::error::Only $passes tests passed; expected >=2850, table rows included. Coverage has silently shrunk." >&2
             exit 1
           fi
 
