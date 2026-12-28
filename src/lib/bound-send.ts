@@ -922,6 +922,7 @@ export function resetBoundSendForSignOut(): void {
   resetNewChatCreations()
   sentMessages.clear()
   forgetAllAssertedWorkspaceSends()
+  useChatStore.setState({ outboundQueue: [], pendingDrainQueue: [], pendingFirstSend: null })
 }
 
 /** The open chat's typed text, written by a non-composer writer (slash adapter). */

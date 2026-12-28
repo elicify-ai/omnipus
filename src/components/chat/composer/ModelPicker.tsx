@@ -37,6 +37,7 @@ export function ModelPicker({
   const activeAgentId = useSessionStore((s) => s.activeAgentId)
   const activeSessionId = useSessionStore((s) => s.activeSessionId)
   const nextModel = useChatStore((s) => s.nextModel)
+  const nextEffort = useChatStore((s) => s.nextEffort)
   // H6 (provider hotfix 2026-10-13): the provider row an explicit pick was
   // made under — the (provider, model) selection identity. null = none recorded.
   const nextModelProvider = useChatStore((s) => s.nextModelProvider)
@@ -195,7 +196,7 @@ export function ModelPicker({
     // agent. When another provider lists the same name, only the row's
     // provider tells the two apart, so the pair decides below.
     if (model === unlistedAgentModel) {
-      if (!nameListed && nextModel) clearModelField()
+      if (!nameListed && (nextModel || nextEffort)) clearModelField()
       return
     }
     effort.switcher.selectorHandlers.onChange(model)
@@ -204,7 +205,7 @@ export function ModelPicker({
     if (pair.model === unlistedAgentModel) {
       if (!nameListed) return
       if (pair.provider === agentPair.provider) {
-        if (nextModel) clearModelField()
+        if (nextModel || nextEffort) clearModelField()
         return
       }
     }
