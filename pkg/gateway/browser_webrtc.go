@@ -425,11 +425,17 @@ func (h *BrowserWSHandler) handleWebRTCOffer(
 		sendState(true, false, false, reason, offerErr)
 		return
 	}
-	frameCurrent := func() bool {
+	captureRunning := func() bool {
 		select {
 		case <-cs.Done():
 			return false
 		default:
+			return true
+		}
+	}
+	frameCurrent := func() bool {
+		if !captureRunning() {
+			return false
 		}
 		current := cs.FrameState()
 		return current.CaptureID == confirmed.CaptureID && current.Generation == confirmed.Generation && current.Width > 0 && current.Height > 0
@@ -444,7 +450,10 @@ func (h *BrowserWSHandler) handleWebRTCOffer(
 		cs.CleanupViewerOffer(viewerHandle)
 		return
 	}
-	answerCurrent := func() bool { return frameCurrent() && state.webRTCAttachmentCurrent(request, att) }
+	// A new page does not retire the answer: the connection stays the same, and
+	// the panel hears the newer picture number itself. None of these conditions
+	// can become true again, so a refused answer is never written later.
+	answerCurrent := func() bool { return captureRunning() && state.webRTCAttachmentCurrent(request, att) }
 	id, gen, offerID := confirmed.CaptureID, int(confirmed.Generation), *frame.OfferId
 	if !wc.sendCriticalScopedGen(generated.BrowserWebRTCAnswerFrame{
 		Type: string(generated.WsFrameTypeBrowserWebrtcAnswer), Sdp: answer, SessionId: &sessID,
