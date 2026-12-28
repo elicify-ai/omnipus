@@ -150,6 +150,56 @@ test('a woken parent reply streams to both browsers without a reload', async ({ 
   }
 });
 
+test('Activity Open shows the delegated conversation', async ({ page }, testInfo) => {
+  const provider = await startParentWakeProvider();
+  let gw: GatewayProcess | undefined;
+  try {
+    gw = await GatewayProcess.start({
+      apiBase: provider.url,
+      model: E2E_FALLBACK.model,
+      adminUsername: 'activity-open',
+      env: { OMNIPUS_LOG_LEVEL: 'info', OMNIPUS_LOG_FILE: testInfo.outputPath('gateway.log') },
+    });
+    const created = await gw.apiFetch('POST', '/api/v1/agents', {
+      type: 'Main', name: 'Activity fixture',
+      tool_policy_changes: { set: { delegate: 'allow', message_parent: 'allow' } },
+      ...e2eAgentModelFields('mock'),
+    } satisfies AgentCreateRequestMain);
+    expect(created.ok, created.raw).toBe(true);
+    const { id: agentId } = Agent.parse(created.body);
+    provider.setAgentId(agentId);
+
+    const workspace = await gw.apiFetch('POST', '/api/v1/workspaces', {
+      name: 'Activity conversations', core_team: [agentId],
+    } satisfies WorkspaceCreateRequest);
+    expect(workspace.ok, workspace.raw).toBe(true);
+    const parentResult = await gw.apiFetch('POST', '/api/v1/sessions', {
+      type: 'chat', agent_id: agentId, workspace_id: Workspace.parse(workspace.body).id,
+    } satisfies SessionCreateRequest);
+    expect(parentResult.ok, parentResult.raw).toBe(true);
+    const parent = Session.parse(parentResult.body);
+
+    await login(page, gw);
+    await openTerminalSession(page, gw.baseURL, parent.id);
+    await chatInput(page).fill(`Delegate this and do not poll: ${PARENT_WAKE_TASK}`);
+    await chatInput(page).press('Enter');
+    const launchReply = assistantMessages(page).getByText('Launched', { exact: true });
+    await expect(launchReply).toBeVisible();
+    await page.getByRole('button', { name: /^Agents — /u }).click();
+    const childRow = page.getByTestId('activity-row').filter({ has: page.getByText('hello helper', { exact: true }) });
+    await childRow.getByRole('button', { name: 'Open', exact: true }).click();
+    provider.releaseHelper();
+
+    // A hand-back or Activity summary is not a message in the child conversation.
+    await expect(assistantMessages(page).getByText(PARENT_WAKE_HELPER, { exact: true })).toBeVisible({ timeout: 30_000 });
+    await expect(launchReply).toHaveCount(0);
+    expect(provider.failures()).toEqual([]);
+  } finally {
+    await provider.close();
+    await gw?.stop();
+  }
+});
+
 async function login(page: Page, gw: GatewayProcess): Promise<void> {
   await page.goto(gw.baseURL);
   await expect(page.locator('#login-username')).toBeVisible();
