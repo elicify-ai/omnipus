@@ -1630,6 +1630,9 @@ func (ex *agentLoopRunTurnToolsExecute) guardAndDispatch(tc providers.ToolCall) 
 		ex.rx.rr.rq.ri.rf.rt.al.emitToolAutoApprovedAudit(execCtx, ex.rx.rr.rq.ri.rf.rt.ts, ex.toolName, ex.autoPin)
 	}
 	execCtx = ex.withOtherTools(execCtx, tc)
+	if flow, stop := ex.refuseAfterStop(tc); stop {
+		return flow
+	}
 	if !ex.startCall(tc, toolStart) {
 		ex.rx.rr.rq.ri.turnStatus = TurnEndStatusAborted
 		ex.rx.ret0, ex.rx.ret1 = ex.rx.rr.rq.ri.rf.rt.al.abortTurn(ex.rx.rr.rq.ri.rf.rt.ts, "before_tool_exec", hardInterruptAbortReason)
