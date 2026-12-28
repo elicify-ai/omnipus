@@ -222,6 +222,7 @@ x-user-messages:
     neutral_variants:
       switched: "{model_requested} isn't available right now, so this reply used {model_used}. Check the model in the agent's settings."
       not_sent: "{model} from {provider} isn't available, so there is no reply. Pick a new model in the agent's settings and send the message again."
+      no_reply: "The model you picked isn't available. Check the model in Settings."
   model_retired:
     # Kept in lockstep with contracts/components/schemas/LLMError.yaml (D9/D11:
     # provider retired the configured model DURING a real call, C-24 trigger).

@@ -83,8 +83,7 @@ import { useChatAgents } from './useChatAgents'
 import { HistoricalMessageMarkdown } from './historical-markdown'
 import { ChatImage } from './ChatImage'
 import { AttachmentCard } from './AttachmentCard'
-import { savedAttachmentMedia } from './savedAttachmentMedia'
-import { loadedSessionWorkspaceId } from '@/store/chat/slices/outbound-lifecycle'
+import { useSavedAttachmentMedia } from './savedAttachmentMedia'
 import { AssistantMediaList } from './AssistantMediaList'
 import { CREATE_IMAGE_TOOL, useOrdinaryAssistantMedia } from './createdImageProjection'
 import { CreateImageToolBlock } from './tools/CreateImageToolUI'
@@ -833,9 +832,8 @@ export function VirtualUserMessageRow({
 
   // One set of files per message: the set the message was sent with while
   // this tab still holds it, otherwise the set saved with the message.
-  const sentMedia = message.media?.length
-    ? message.media
-    : savedAttachmentMedia(message.role === 'user' ? message.attachments : undefined, loadedSessionWorkspaceId(userSessionId))
+  const savedMedia = useSavedAttachmentMedia(message.role === 'user' ? message.attachments : undefined, userSessionId)
+  const sentMedia = message.media?.length ? message.media : savedMedia
 
   // U8/F15/F17: a user entry carrying a server-stamped participant is a
   // LEFT-side message from another participant (channel input, peer request) —

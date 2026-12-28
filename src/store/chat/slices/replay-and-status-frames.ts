@@ -626,6 +626,8 @@ interface ReplayMessageFrameFields {
   replayRoomRef: ReplayMessageFrame['room_ref']
   /** #1452 D2: present only when `text` is a display preview of a longer chat message. */
   replayContentOriginalSizeBytes: ReplayMessageFrame['content_original_size_bytes']
+  /** replay_message.attachments: the files saved with a person's message. */
+  replayAttachments: ReplayMessageFrame['attachments']
 }
 
 function parseReplayMessageFrameFields(replayFrame: ReplayMessageFrame): ReplayMessageFrameFields {
@@ -703,6 +705,7 @@ function parseReplayMessageFrameFields(replayFrame: ReplayMessageFrame): ReplayM
     replayReplyToParticipant,
     replayRoomRef: replayFrame.room_ref,
     replayContentOriginalSizeBytes: replayFrame.content_original_size_bytes,
+    replayAttachments: replayFrame.attachments,
   }
 }
 
@@ -851,6 +854,11 @@ function buildReplayChatMessage(fields: ReplayMessageFrameFields): ChatMessage {
     // (role-gated like turnId/model above): the minted bubble carries the
     // same quiet deliveryStatus the live path showed before the reload.
     ...(replayInputDiscarded && role === 'user' ? { deliveryStatus: 'discarded' as const } : {}),
+    // The saved files of a person's message, as the history page and the
+    // live echo carry them, so a rebuilt message shows the same picture or
+    // file line. A row this tab already holds is not rebuilt here (the
+    // checks before this point return first), so its files show once.
+    ...(fields.replayAttachments?.length && role === 'user' ? { attachments: fields.replayAttachments } : {}),
     // U8/F15/F17 — participant label on user entries; the reply pair on
     // assistant entries. Role-gated like the stamps above so a minted
     // bubble matches exactly what the live path would have shown for the

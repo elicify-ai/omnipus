@@ -22990,6 +22990,14 @@ export const ReplayMessageFrame = z
     reply_to_message_id: z.string().min(1).optional(),
     participant: ChatParticipant.optional(),
     reply_to_participant: ChatParticipant.optional(),
+    attachments: z.array(z
+    .object({
+      type: z.enum(["image", "audio", "video", "file"]),
+      path: z.string(),
+      size: z.number().int(),
+      mime_type: z.string(),
+    })
+    .strict()).optional(),
     timestamp: z.string().optional(),
     agent_id: z.string().optional(),
     model: z.string().max(256).optional(),

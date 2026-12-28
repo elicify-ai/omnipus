@@ -5,9 +5,12 @@
 // a path inside the chat's workspace (the copy an upload leaves in the
 // workspace's files), and a bare media reference for entries that have no
 // workspace path. Each has one existing read address; nothing new is served.
+import { useMemo, useSyncExternalStore } from 'react'
 import type { Attachment } from '@/lib/api/generated/openapi-types'
 import { libraryDownloadUrl } from '@/lib/api'
 import { mediaRefURL } from '@/lib/library-attachment'
+import { queryClient } from '@/lib/queryClient'
+import { loadedSessionWorkspaceId } from '@/store/chat/slices/outbound-lifecycle'
 import type { MediaAttachment } from '@/store/chat/types'
 
 const MEDIA_REF_PREFIX = 'media://'
@@ -41,4 +44,29 @@ export function savedAttachmentMedia(
       contentType: attachment.mime_type,
     }
   })
+}
+
+/** The chat's workspace comes from loaded chat metadata, which lives in the query cache. */
+function subscribeToChatMetadata(onChange: () => void): () => void {
+  return queryClient.getQueryCache().subscribe(onChange)
+}
+
+function noSubscription(): () => void {
+  return () => {}
+}
+
+/**
+ * The saved files of one message of the chat `sessionId`, ready to draw.
+ * After a reload the message can be on screen before the chat's metadata has
+ * arrived; the row follows the metadata, so the picture appears by itself
+ * once the workspace is known. Only a row that holds a workspace path
+ * listens: every other row has nothing to wait for.
+ */
+export function useSavedAttachmentMedia(attachments: readonly Attachment[] | undefined, sessionId: string): MediaAttachment[] {
+  const needsWorkspace = !!attachments?.some((attachment) => !attachment.path.startsWith(MEDIA_REF_PREFIX))
+  const workspaceId = useSyncExternalStore(
+    needsWorkspace ? subscribeToChatMetadata : noSubscription,
+    () => (needsWorkspace && sessionId ? loadedSessionWorkspaceId(sessionId) : undefined),
+  )
+  return useMemo(() => savedAttachmentMedia(attachments, workspaceId), [attachments, workspaceId])
 }
