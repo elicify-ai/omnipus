@@ -1622,6 +1622,9 @@ func (ex *agentLoopRunTurnToolsExecute) guardAndDispatch(tc providers.ToolCall) 
 		// skill key, checked again by PathHandle.WriteFile.
 		execCtx = tools.WithSkillWriteApproval(execCtx, ex.skillWriteKey)
 	}
+	if flow, stop := ex.refuseAfterStop(tc); stop {
+		return flow
+	}
 	if ex.autoPin.Run && ex.toctouPolicy == "ask" {
 		// ADR-092 D9 §5.3/§5.5: Auto ran this call without a prompt. Pin the
 		// decision so a RUNS-IF tool re-checks its final path against it,
@@ -1630,9 +1633,6 @@ func (ex *agentLoopRunTurnToolsExecute) guardAndDispatch(tc providers.ToolCall) 
 		ex.rx.rr.rq.ri.rf.rt.al.emitToolAutoApprovedAudit(execCtx, ex.rx.rr.rq.ri.rf.rt.ts, ex.toolName, ex.autoPin)
 	}
 	execCtx = ex.withOtherTools(execCtx, tc)
-	if flow, stop := ex.refuseAfterStop(tc); stop {
-		return flow
-	}
 	if !ex.startCall(tc, toolStart) {
 		ex.rx.rr.rq.ri.turnStatus = TurnEndStatusAborted
 		ex.rx.ret0, ex.rx.ret1 = ex.rx.rr.rq.ri.rf.rt.al.abortTurn(ex.rx.rr.rq.ri.rf.rt.ts, "before_tool_exec", hardInterruptAbortReason)
