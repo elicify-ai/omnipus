@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { randomInt } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
 import { browserLiveFrame, browserLivePanel, browserLiveVideo, selectAgent } from '../e2e/fixtures/selectors';
-import { disconnect, installPixels, instrumentRoutes, point, routeEvidence, stateIs, type InputState } from './input-connection-probe';
+import { inputSocketWindows, disconnect, installPixels, instrumentRoutes, point, routeEvidence, stateIs, type InputState } from './input-connection-probe';
 
 type Stage = 'media-close' | 'before-offer' | 'answer-pending' | 'answer-timeout';
 type FrameIdentity = { type: string; input_epoch?: number; control_epoch?: number; offer_id?: number; kind?: string; ok?: boolean; state?: string; reason?: string; atMs?: number };
@@ -171,6 +171,7 @@ for (const stage of ['media-close', 'before-offer', 'answer-pending', 'answer-ti
   let state: InputState = { nonce: randomInt(1, 65536), clicks: 0, downs: 0, ups: 0, held: 0, scroll: 0, drags: 0, errors: 0, text: '' };
   page.on('pageerror', error => errors.push(error.message));
   await instrumentFault(page, stage);
+  const socketInput = inputSocketWindows(page);
   try {
     const served = await page.request.get(fixtureURL.href, { maxRedirects: 0 });
     expect(served.status()).toBe(200); expect(await served.text()).toBe(fixture);
@@ -203,7 +204,9 @@ for (const stage of ['media-close', 'before-offer', 'answer-pending', 'answer-ti
       await stateIs(page, state);
       await browserLiveFrame(page).focus();
       const routesBefore = (await routeEvidence(page)).routes.length;
+      await socketInput.start('blocked input after answer timeout');
       await page.keyboard.press('x');
+      await socketInput.end();
       expect((await routeEvidence(page)).routes).toHaveLength(routesBefore);
       // Release the now-retired native call; the next peer is not the armed
       // fault target and must negotiate normally after explicit user Retry.
@@ -243,7 +246,9 @@ for (const stage of ['media-close', 'before-offer', 'answer-pending', 'answer-ti
       checkpoints.push('retry-startup-control-ack-and-peer-ready');
     }
     await installPixels(page); await stateIs(page, state); await ready(page);
+    await socketInput.start('first exact click');
     state = await clickFixture(page, state); checkpoints.push('first-exact-click');
+    await socketInput.end();
     if (stage === 'media-close') {
       await page.evaluate(() => (window as unknown as FinalWindow).__browserFinal.bindInput());
       const before = await routeEvidence(page);
@@ -253,7 +258,9 @@ for (const stage of ['media-close', 'before-offer', 'answer-pending', 'answer-ti
       await expect(browserLivePanel(page).getByRole('status').filter({ hasText: /Waiting for the current page|Pointer input is unavailable|Browser input is unavailable|Reconnecting video to restore browser input/ }).or(page.locator('[data-testid="browser-live-retry"], [data-testid="browser-live-retry-overlay"]')).first()).toBeVisible({ timeout: 45000 });
       expect(await page.evaluate(() => (window as unknown as FinalWindow).__browserFinal.sameInput())).toBe(true);
       const routesBefore = (await routeEvidence(page)).routes.length;
+      await socketInput.start('blocked input on unsafe picture');
       await page.keyboard.press('x');
+      await socketInput.end();
       expect((await routeEvidence(page)).routes).toHaveLength(routesBefore);
       checkpoints.push('unsafe-picture-input-blocked-same-input-peer');
       const retry = page.locator('[data-testid="browser-live-retry"], [data-testid="browser-live-retry-overlay"]').first();
@@ -263,10 +270,12 @@ for (const stage of ['media-close', 'before-offer', 'answer-pending', 'answer-ti
       await installPixels(page); await stateIs(page, state);
       expect(await page.evaluate(() => (window as unknown as FinalWindow).__browserFinal.sameInput())).toBe(true);
       expect((await routeEvidence(page)).openedSockets).toBe(before.openedSockets);
+      await socketInput.start('recovered click');
       state = await clickFixture(page, state); checkpoints.push('media-recovered-exact-click-same-input-and-socket');
+      await socketInput.end();
     }
     const evidence = await routeEvidence(page);
-    expect(evidence.routes.filter(f => f.route === 'websocket')).toEqual([]);
+    expect([...evidence.routes.filter(f => f.route === 'websocket'), ...socketInput.unexpectedSends()], 'no browser WebSocket sends in input windows').toEqual([]);
     expect(evidence.routes.filter(f => f.route === 'input-reliable' && f.kind === 'mouse_down')).toHaveLength(state.downs);
     expect(evidence.routes.filter(f => f.route === 'input-reliable' && f.kind === 'mouse_up')).toHaveLength(state.ups);
     expect(errors).toEqual([]);
