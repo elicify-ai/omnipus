@@ -93,6 +93,32 @@ func ClassifyPathOperations(command string) ([]PathOperation, bool) {
 	return all, true
 }
 
+// creatingPathOperations lists the write targets that a command creates when
+// they do not exist. It leaves out what only changes or removes something that
+// is there (rm, chmod, chown, sed), a source that mv takes away, and the whole
+// command when it cannot be read. Redirections always create their target.
+func creatingPathOperations(command string) []PathOperation {
+	var creating []PathOperation
+	for _, segment := range splitShellSegments(command) {
+		ops, ok := classifySegmentPathOperations(strings.TrimSpace(segment))
+		if !ok {
+			return nil
+		}
+		words, _ := tokenizeShellWords(strings.TrimSpace(segment))
+		head, args := resolveShellHead(words)
+		switch strings.ToLower(head) {
+		case "rm", "chmod", "chown", "sed":
+			ops, _ = classifySegmentRedirections(args)
+		}
+		for _, op := range ops {
+			if op.Access == fspolicy.PathGrantAccessWrite {
+				creating = append(creating, op)
+			}
+		}
+	}
+	return creating
+}
+
 // classifySegmentPathOperations classifies ONE already-split segment
 // (§5.4's C1-C8 dataset is entirely single-segment). Command-specific rules
 // come first — the copy-like family (cp/ln/install: sources read, last arg

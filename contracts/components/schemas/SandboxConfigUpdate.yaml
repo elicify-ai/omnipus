@@ -102,7 +102,7 @@ properties:
       Distinct from `mode`, which is the kernel sandbox — the two are separate
       boundaries and setting one has no effect on the other (UAT defect 002 was
       operators expecting otherwise). When true, a WRITE outside the agent's
-      working directory needs an approved workspace mount; reads outside it are
+      working directory needs a folder connected to the workspace; reads outside it are
       allowed either way. Restart-gated: it resolves into
       AgentDefaults.RestrictToWorkspace at boot. Ignored at runtime while
       OMNIPUS_AGENTS_DEFAULTS_RESTRICT_TO_WORKSPACE is set, which outranks it —

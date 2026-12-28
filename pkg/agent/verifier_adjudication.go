@@ -1952,6 +1952,14 @@ func truncatedVerdictIsComplete(partial string, proseCriteria []task.AcceptanceC
 
 // --- the verifier turn's own dispatch (JUDGE-FR-030/FR-051/FR-052) ---------
 
+// judgeRefusesApprovals reports whether the Judge's turn refuses an approval at
+// once instead of waiting for it. ctx is that of the work it judges: every task
+// run marks it as a scheduled run (asTaskRun), whoever started the run, and no
+// longer as one that refuses. The Judge of a goal in a chat has no mark.
+func judgeRefusesApprovals(ctx context.Context) bool {
+	return tools.ToolScheduledRun(ctx)
+}
+
 // dispatchVerifierTurn runs ONE verifier turn under the Judge's identity and
 // is the ONLY place JUDGE-FR-051's per-adjudication budget and JUDGE-FR-030's
 // tool-result capture are bound to the turn that must honour them.
@@ -2033,7 +2041,8 @@ func (al *AgentLoop) dispatchVerifierTurn(
 			"verifier: Judge is configured for an external CLI — the adjudication tool-call/byte caps "+
 				"(JUDGE-FR-051) and the injection capture (JUDGE-FR-030) cannot be enforced for this turn",
 			map[string]any{"judge_agent_id": judgeInst.ID})
-		out, cliErr := al.processTaskDirect(ctx, judgeInst.ID, prompt, sessionKey, chatID)
+		out, cliErr := al.processTaskDirect(
+			tools.WithAutoDenyAsk(ctx, judgeRefusesApprovals(ctx)), judgeInst.ID, prompt, sessionKey, chatID)
 		// FR-053 progress is unknowable on the external-CLI path (no
 		// VerifierBudget binds to it) — report zero, so a failure there keeps
 		// the D7 backoff rather than taking the FR-054 no-retry exit.
@@ -2054,15 +2063,10 @@ func (al *AgentLoop) dispatchVerifierTurn(
 		InitialDelegationDepth: delegationDepth,
 		IsTaskRun:              true,
 		WorkspaceID:            tools.ToolWorkspaceID(turnCtx),
-		// D-08/FR-057: the Judge's own adjudication turn runs inside the SAME
-		// task run it is verifying — it must inherit that run's AutoDenyAsk
-		// rather than default to attended, or a headless (Calendar-triggered)
-		// task run's judge pass could open a live approval card for an
-		// ask-policy tool the judge happens to call. turnCtx derives from
-		// va.ctx (context.WithTimeout, values preserved) which derives from
-		// the task run's own taskCtx — see processTaskDirect's identical field
-		// for the origin of the stamp.
-		AutoDenyAsk: tools.ToolAutoDenyAsk(turnCtx),
+		// The Judge never waits for an approval, also while the run it judges
+		// does.
+		AutoDenyAsk:  judgeRefusesApprovals(turnCtx),
+		ScheduledRun: tools.ToolScheduledRun(turnCtx),
 	}
 
 	ts := newTurnState(judgeInst, opts, al.newTurnEventScope(judgeInst.ID, sessionKey))

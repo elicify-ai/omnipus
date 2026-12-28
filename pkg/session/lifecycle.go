@@ -262,10 +262,12 @@ type LifecycleRecord struct {
 
 	// Unattended is the durable "no human audience" posture of a steered
 	// session: set once at launch when the launching tool's context carried
-	// AutoDenyAsk (a task/trigger/headless parent), and read whenever the
-	// session's turn is rebuilt from this record — first dispatch, a wake, a
-	// restart — so every ask-policy call in it is auto-denied instead of
-	// pending an approval nobody can answer (#891).
+	// AutoDenyAsk (a parent whose approvals are refused at once), and read
+	// whenever the session's turn is rebuilt from this record — first dispatch,
+	// a wake, a restart — so every ask-policy call in it is auto-denied instead
+	// of pending an approval nobody can answer (#891). A helper of a task run
+	// that is still going asks all the same, also with this mark, which records
+	// from before task runs waited for a person carry.
 	//
 	// not-wire-format: internal steered-launch bookkeeping, omitted from the
 	// wire SessionLifecycleRecord (it is not session status).

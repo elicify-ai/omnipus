@@ -1951,7 +1951,7 @@ type ToolRegistryEntry = {
   category: string;
   source: "builtin" | "mcp";
   server_id?: string | undefined;
-  auto_approve?: ("runs" | "runs_if_args" | "asks") | undefined;
+  auto_approve?: ("runs" | "asks") | undefined;
   visibility: ModelVisibility;
   visibility_locked: boolean;
   permission_fixed: boolean;
@@ -2413,6 +2413,7 @@ type Task = {
   cancel_reason?: ("stopped_by_user" | null) | undefined;
   agent_name?: string | undefined;
   run_isolated?: boolean | undefined;
+  ask_before_approval_steps?: boolean | undefined;
   priority?: number | undefined;
   blocked_by?: Array<string> | undefined;
   todos?: Array<Todo> | undefined;
@@ -3245,6 +3246,7 @@ type TaskCreateRequest = {
   action: "llm";
   agent_id?: string | undefined;
   run_isolated?: boolean | undefined;
+  ask_before_approval_steps?: boolean | undefined;
   priority?: number | undefined;
   approved_login_references?: Array<string> | undefined;
   trigger?: TaskTrigger | undefined;
@@ -3295,6 +3297,7 @@ type AcceptanceCriterionInput = {
 type TaskUpdateRequest = Partial<{
   title: string;
   run_isolated: boolean;
+  ask_before_approval_steps: boolean;
   description: string;
   prompt: string;
   status: "inbox" | "next" | "in_progress" | "blocked" | "done" | "failed";
@@ -5868,7 +5871,7 @@ export const ToolRegistryEntry: z.ZodType<ToolRegistryEntry> = z
     category: z.string(),
     source: z.enum(["builtin", "mcp"]),
     server_id: z.string().optional(),
-    auto_approve: z.enum(["runs", "runs_if_args", "asks"]).optional(),
+    auto_approve: z.enum(["runs", "asks"]).optional(),
     visibility: ModelVisibility,
     visibility_locked: z.boolean(),
     permission_fixed: z.boolean(),
@@ -7515,6 +7518,7 @@ export const Task: z.ZodType<Task> = z
     cancel_reason: z.literal("stopped_by_user").nullish(),
     agent_name: z.string().optional(),
     run_isolated: z.boolean().optional(),
+    ask_before_approval_steps: z.boolean().optional(),
     priority: z.number().int().gte(1).lte(5).optional().default(3),
     blocked_by: z.array(z.string()).optional(),
     todos: z.array(Todo).optional(),
@@ -7617,6 +7621,7 @@ export const TaskCreateRequest: z.ZodType<TaskCreateRequest> = z.object({
   action: z.literal("llm"),
   agent_id: z.string().optional(),
   run_isolated: z.boolean().optional().default(false),
+  ask_before_approval_steps: z.boolean().optional(),
   priority: z.number().int().gte(1).lte(5).optional().default(3),
   approved_login_references: z
     .array(z.string().min(1).max(256))
@@ -7677,6 +7682,7 @@ export const TaskUpdateRequest: z.ZodType<TaskUpdateRequest> = z
   .object({
     title: z.string().min(1).max(200),
     run_isolated: z.boolean(),
+    ask_before_approval_steps: z.boolean(),
     description: z.string().max(2000),
     prompt: z.string().max(10000),
     status: z.enum([
@@ -10669,8 +10675,7 @@ Includes session_start events from all agent stores and task lifecycle events.
     errors: [
       {
         status: 400,
-        description: `Bad request — missing or invalid field. Also refused, nothing saved: a tool policy of allow for an always-ask tool — &quot;set_channel_outbound always asks for approval; it can be set to ask or deny, not allow&quot; (channels spec FR-037, T-10 rows 15-16).
-`,
+        description: `Bad request — missing or invalid field.`,
         schema: ErrorResponse,
       },
       {
@@ -10695,7 +10700,7 @@ Includes session_start events from all agent stores and task lifecycle events.
       },
       {
         status: 422,
-        description: `Spec omnipus-system-agent K12, §6.2 (FR-022; landing 1, WU-2): a per-agent tool policy of &#x60;ask&#x60; for Omnipus is refused — &quot;Omnipus takes no per-agent Ask; set Ask globally or use Deny&quot;. &#x60;deny&#x60; is accepted. No writes occurred. To return Omnipus to an always-ask tool such as set_channel_outbound, clear the per-agent entry: inheritance restores always-ask only while the global policy is not deny (with a global deny the tool stays off; channels spec FR-037, T-10 rows 8-9).
+        description: `Spec omnipus-system-agent K12, §6.2 (FR-022; landing 1, WU-2): a per-agent tool policy of &#x60;ask&#x60; for Omnipus is refused — &quot;Omnipus takes no per-agent Ask; set Ask globally or use Deny&quot;. &#x60;deny&#x60; is accepted. No writes occurred. To give Omnipus back a tool such as set_channel_outbound, clear the per-agent entry: Omnipus then inherits the global policy, and the tool works again only while that policy is not deny.
 `,
         schema: ErrorResponse,
       },
@@ -11150,8 +11155,7 @@ Includes session_start events from all agent stores and task lifecycle events.
     errors: [
       {
         status: 400,
-        description: `Bad request — missing or invalid field. Also refused, nothing saved: a tool policy of allow for an always-ask tool — &quot;set_channel_outbound always asks for approval; it can be set to ask or deny, not allow&quot; (channels spec FR-037, T-10 rows 15-16).
-`,
+        description: `Bad request — missing or invalid field.`,
         schema: ErrorResponse,
       },
       {
@@ -11182,7 +11186,7 @@ Includes session_start events from all agent stores and task lifecycle events.
       },
       {
         status: 422,
-        description: `Spec omnipus-system-agent K13, §6.2 (FR-022; landing 1, WU-2): a per-agent tool policy of &#x60;ask&#x60; for Omnipus is refused — &quot;Omnipus takes no per-agent Ask; set Ask globally or use Deny&quot;. &#x60;deny&#x60; is accepted. No writes occurred. To return Omnipus to an always-ask tool such as set_channel_outbound, clear the per-agent entry: inheritance restores always-ask only while the global policy is not deny (with a global deny the tool stays off; channels spec FR-037, T-10 rows 8-9).
+        description: `Spec omnipus-system-agent K13, §6.2 (FR-022; landing 1, WU-2): a per-agent tool policy of &#x60;ask&#x60; for Omnipus is refused — &quot;Omnipus takes no per-agent Ask; set Ask globally or use Deny&quot;. &#x60;deny&#x60; is accepted. No writes occurred. To give Omnipus back a tool such as set_channel_outbound, clear the per-agent entry: Omnipus then inherits the global policy, and the tool works again only while that policy is not deny.
 `,
         schema: ErrorResponse,
       },
@@ -17592,7 +17596,7 @@ Invalid, empty, duplicated, overflowing or out-of-range limit returns exactly 40
     errors: [
       {
         status: 400,
-        description: `Nothing stored. Texts include &quot;Nothing to change.&quot; (no key named), a null member or value (naming the key), &quot;&#x60;&lt;key&gt;&#x60; is not a known skill.&quot;, &quot;&#x60;&lt;key&gt;&#x60; is listed twice.&quot;, &quot;Use allow, ask or deny.&quot; (skill_trust), &quot;&#x60;&lt;tool&gt;&#x60; has no permission of its own.&quot; (ToolSearch, Skill), a locked level, allow for an always-ask tool, and today&#x27;s tool-key validation errors.
+        description: `Nothing stored. Texts include &quot;Nothing to change.&quot; (no key named), a null member or value (naming the key), &quot;&#x60;&lt;key&gt;&#x60; is not a known skill.&quot;, &quot;&#x60;&lt;key&gt;&#x60; is listed twice.&quot;, &quot;Use allow, ask or deny.&quot; (skill_trust), &quot;&#x60;&lt;tool&gt;&#x60; has no permission of its own.&quot; (ToolSearch, Skill), a locked level, and today&#x27;s tool-key validation errors.
 `,
         schema: ErrorResponse,
       },
@@ -19844,7 +19848,7 @@ It exposes nothing new: post-ADR-062 reading is open, so an agent can already re
     method: "post",
     path: "/tool-approvals/:approval_id",
     alias: "postToolApproval",
-    description: `Answer a pending tool call approval (Skills &amp; Tools spec C-24, C-26): approve once, allow for a time (1h, 3h or 1d; a timed allowance for the agent named on the card, in memory only), deny, cancel, or, on a skill card, approve this version (with or without a time). The server accepts only an action listed in the card&#x27;s offered_actions. Effects run in order: (1) trust approval, (2) timed allowance, (3) release of the waiting call; the response reports what was stored (applied, expires_at). For an always-ask tool (today exactly set_channel_outbound; channels spec FR-038) allow_for is refused with 400 (today&#x27;s text) before the offered-actions rule and nothing is recorded; no approval of such a tool is ever remembered. An exact-action tool (environment_setup, request_mount, send_email, browser_evaluate, set_config) never offers allow_for; answering allow_for gets 409 and nothing is stored.
+    description: `Answer a pending tool call approval (Skills &amp; Tools spec C-24, C-26): approve once, allow for a time (1h, 3h or 1d; a timed allowance for the agent named on the card, in memory only), deny, cancel, or, on a skill card, approve this version (with or without a time). The server accepts only an action listed in the card&#x27;s offered_actions. Effects run in order: (1) trust approval, (2) timed allowance, (3) release of the waiting call; the response reports what was stored (applied, expires_at). An exact-action tool (environment_setup, request_mount, send_email, browser_evaluate, set_config, set_channel_outbound) never offers allow_for; answering allow_for gets 409 and nothing is stored.
 `,
     requestFormat: "json",
     parameters: [
@@ -19863,13 +19867,19 @@ It exposes nothing new: post-ADR-062 reading is open, so an agent can already re
     errors: [
       {
         status: 400,
-        description: `Malformed body or unknown action; nothing stored. Texts: action allow (a screen from before the upgrade) → &quot;This choice is no longer offered. Choose Approve Once or a time limit.&quot;; allow_for or approve_version_allow_for without duration or with another value → &quot;Choose 1 hour, 3 hours or 1 day.&quot;; duration with any other action → &quot;A time limit applies only to Allow for.&quot;; allow_for for an always-ask tool → &quot;set_channel_outbound always asks for approval; it can be set to ask or deny, not allow&quot;.
+        description: `Malformed body or unknown action; nothing stored. Texts: action allow (a screen from before the upgrade) → &quot;This choice is no longer offered. Choose Approve Once or a time limit.&quot;; allow_for or approve_version_allow_for without duration or with another value → &quot;Choose 1 hour, 3 hours or 1 day.&quot;; duration with any other action → &quot;A time limit applies only to Allow for.&quot;
 `,
         schema: ErrorResponse,
       },
       {
         status: 401,
         description: `Missing or invalid bearer token.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 403,
+        description: `The card asks whether a task may use a website login, and the caller approved it without being a signed-in person (CLI token, or development-bypass mode). The ErrorResponse &#x60;code&#x60; is &quot;person_session_required&quot;. Nothing is stored or typed, and the card stays open. Only approving is refused: deny and cancel stay open to every caller who may answer cards.
+`,
         schema: ErrorResponse,
       },
       {
@@ -19891,7 +19901,7 @@ It exposes nothing new: post-ADR-062 reading is open, so an agent can already re
       },
       {
         status: 500,
-        description: `The trust approval could not be stored (C-24 step 1): &quot;Could not save the approval. Nothing was changed.&quot; The card stays open for another answer until the approval times out.
+        description: `The trust approval (C-24 step 1), or the approval of a website login for a task, could not be stored: &quot;Could not save the approval. Nothing was changed.&quot; The card stays open for another answer until the approval times out, if it has a time limit.
 `,
         schema: ErrorResponse,
       },
@@ -22876,7 +22886,7 @@ export const ToolApprovalRequiredFrame = z
     agent_id: z.string().min(1),
     session_id: z.string().min(1),
     turn_id: z.string().min(1),
-    expires_in_ms: z.number().int().min(0).max(86400000),
+    expires_in_ms: z.number().int().min(0).max(86400000).optional(),
     workspace_id: z.string().min(1).max(128).optional(),
     segments: z.array(CommandSegmentInfo).optional(),
     offered_actions: z.array(z.enum(["allow_once", "allow_for", "deny", "cancel", "approve_version", "approve_version_allow_for"])).min(1).refine((items) => new Set(items).size === items.length, { message: "items must be unique" }),
@@ -22973,7 +22983,7 @@ export const SessionStatePendingApproval = z
     session_id: z.string().min(1),
     tool_name: z.string().min(1).max(128),
     agent_id: z.string().min(1),
-    expires_in_ms: z.number().int().min(0).max(86400000),
+    expires_in_ms: z.number().int().min(0).max(86400000).optional(),
     workspace_id: z.string().min(1).max(128).optional(),
     offered_actions: z.array(z.enum(["allow_once", "allow_for", "deny", "cancel", "approve_version", "approve_version_allow_for"])).min(1).refine((items) => new Set(items).size === items.length, { message: "items must be unique" }),
     allow_durations: z.array(z.enum(["1h", "3h", "1d"])).refine((items) => new Set(items).size === items.length, { message: "items must be unique" }),

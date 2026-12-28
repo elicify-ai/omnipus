@@ -340,8 +340,9 @@ func (nai *newAgentInstance) registerTools() {
 
 	// request_mount (ADR-063 FR-7.2): the agent asks the operator for write
 	// access to a real folder. Registered unconditionally like every sibling
-	// above — its protection is its tool POLICY (seeded "ask", so every call
-	// goes through the approval modal), never conditional registration.
+	// above — its protection is its tool POLICY (seeded "ask": with
+	// Auto-approve off every call asks, and Deny forbids it), never
+	// conditional registration.
 	//
 	// It was previously present ONLY in the metadata catalog, so it appeared
 	// in /api/v1/tools and in Settings while being absent from every agent's
@@ -1067,12 +1068,10 @@ func agentToolsCfgToPolicy(globalCfg *config.Config, cfg *config.AgentToolsCfg) 
 	//
 	// This used to return early with both maps left nil, on the reasoning that
 	// the override was "total". That silently defeated the fix in
-	// resolveEffectivePolicyWith: god mode floors the GLOBAL layer at "allow"
-	// and then runs the normal global×agent merge, so a per-agent "deny" is
-	// meant to survive. With the maps nil the agent side resolves to "" and
-	// `case a == "": return g` hands back the god-mode "allow" for every tool —
-	// exactly the behaviour the merge was changed to prevent, just relocated a
-	// layer up. Every system agent's deliberately narrow ceiling (the Judge's
+	// resolveEffectivePolicyWith: under god mode a per-agent "deny" is meant to
+	// survive. With the maps nil the agent side resolves to "" and every tool
+	// comes back as "allow" — exactly what that function prevents, just
+	// relocated a layer up. Every system agent's deliberately narrow ceiling (the Judge's
 	// "mcp_*": deny, PlanSupervisor's, and so on) was lost that way.
 	//
 	// Non-destructiveness is unaffected and never depended on the early return:

@@ -48,6 +48,16 @@ type LoginMasker interface {
 	MaskLogin(password string)
 }
 
+// LoginApprover asks a person to approve a login for the task of a run. The
+// resolver of the running program implements it.
+type LoginApprover interface {
+	// AskLoginApproval waits for the answer, without a time limit of its own. It
+	// ends with the turn. true means that the use of the login has to be checked
+	// again: it was approved, or replaced while the question was open. false
+	// means that it stays not approved, also because this run may not wait.
+	AskLoginApproval(ctx context.Context, ask tools.LoginApprovalAsk) bool
+}
+
 var errNoLoginAccess = errors.New("browser: the logins are not connected to this tool")
 
 func loginAccess(res ManagerResolver) (LoginAccess, error) {

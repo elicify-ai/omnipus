@@ -181,11 +181,8 @@ function resolvesExecutePlanAllow(toolId: string, p: ToolPolicy, globalPolicies?
 //
 // A tool's `auto_approve` field (ToolRegistryEntry, ADR-092 D9) reports what
 // Auto-approve does for THIS tool once its policy resolves to "ask":
-//   "runs"          — always runs with no prompt under Auto.
-//   "runs_if_args"  — runs only when the call's own arguments meet the
-//                     tool's condition (in practice: a file path resolves
-//                     inside the workspace or a mount); otherwise it asks.
-//   "asks"          — always asks under Auto too.
+//   "runs"  — always runs with no prompt under Auto.
+//   "asks"  — always asks under Auto too.
 // The field is absent for `bash` (its own per-command D3/D7/D8 mechanism)
 // and for any tool the registry hasn't classified — both cases render no
 // marker, not a fabricated "asks". Shown only on rows whose EFFECTIVE
@@ -193,7 +190,6 @@ function resolvesExecutePlanAllow(toolId: string, p: ToolPolicy, globalPolicies?
 // unaffected by Auto either way, so the marker would be noise there.
 const AUTO_APPROVE_MARKER_LABEL: Record<NonNullable<RegistryTool['auto_approve']>, string> = {
   runs: 'Auto: runs',
-  runs_if_args: 'Auto: runs inside workspace',
   asks: 'Auto: asks',
 }
 

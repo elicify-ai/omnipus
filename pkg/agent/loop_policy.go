@@ -402,12 +402,11 @@ func (al *AgentLoop) CheckGrantOrRequestApproval(
 		return true, "", false
 	}
 	approver := al.loadToolApprover()
-	approved, denialReason, recordGrant = func() (bool, string, bool) {
-		defer approvalWaits.begin(approvalWaitSession(ctx, sessionID))() // #2181 F-O1D-1: a task run's goal loop holds while this waits
-		return approver.RequestApproval(ctx, al.policyApprovalReq(ctx, sessionID, agentID, toolName, toolCallID, turnID, args))
-	}()
-	al.abortOnSessionStop(ctx, approved, denialReason, sessionID, turnID)
-	return approved, denialReason, recordGrant
+	approved, denialReason = al.askWithPlaceGivenBack(ctx, sessionID, turnID, func() (ok bool, reason string) {
+		ok, reason, recordGrant = approver.RequestApproval(ctx, al.policyApprovalReq(ctx, sessionID, agentID, toolName, toolCallID, turnID, args))
+		return ok, reason
+	})
+	return approved, denialReason, approved && recordGrant
 }
 
 // requestApprovalFor is CheckGrantOrRequestApproval for the shell file and
@@ -424,15 +423,17 @@ func (al *AgentLoop) requestApprovalFor(
 	}
 	req := al.policyApprovalReq(ctx, sessionID, agentID, toolName, toolCallID, turnID, args)
 	approver := al.loadToolApprover()
-	func() {
-		defer approvalWaits.begin(approvalWaitSession(ctx, sessionID))() // #2181 F-O1D-1: a task run's goal loop holds while this waits
-		if timed, ok := approver.(AllowanceApprover); ok {
-			approved, denialReason, allowFor = timed.RequestApprovalFor(ctx, req)
+	approved, denialReason = al.askWithPlaceGivenBack(ctx, sessionID, turnID, func() (ok bool, reason string) {
+		if timed, isTimed := approver.(AllowanceApprover); isTimed {
+			ok, reason, allowFor = timed.RequestApprovalFor(ctx, req)
 		} else {
-			approved, denialReason, _ = approver.RequestApproval(ctx, req)
+			ok, reason, _ = approver.RequestApproval(ctx, req)
 		}
-	}()
-	al.abortOnSessionStop(ctx, approved, denialReason, sessionID, turnID)
+		return ok, reason
+	})
+	if !approved {
+		allowFor = 0 // a Stop after the answer takes the chosen time back too
+	}
 	return approved, denialReason, allowFor
 }
 
@@ -496,13 +497,11 @@ func (al *AgentLoop) abortOnSessionStop(ctx context.Context, approved bool, deni
 // requestAskApproval's pre-placeholder check, and this function's own
 // interactive fallback) now shares that one rule via this function.
 //
-// An always-ask tool (tools.AlwaysAskTools; channels-spec-r8 FR-038(a), T-10
-// row 14) is never settled by a standing grant: this one guard covers every
-// grant-lookup call site, so each of its calls gets a fresh approval.
+// An exact-action tool (tools.IsExactActionTool) is never settled by a
+// standing grant: this one guard covers every grant-lookup call site, so each
+// of its calls that asks gets a fresh approval.
 func (al *AgentLoop) checkStandingGrant(sessionID, agentID, toolName string, args map[string]any) bool {
-	// Always-ask and exact-action tools (C-26 point 9) are never settled by
-	// an allowance: every call shows its card.
-	if tools.IsAlwaysAsk(toolName) || tools.IsExactActionTool(toolName) {
+	if tools.IsExactActionTool(toolName) {
 		return false
 	}
 	if al.ApprovalGrants().IsAllowed(sessionID, agentID, toolName, args) {

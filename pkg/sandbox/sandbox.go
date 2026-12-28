@@ -219,6 +219,13 @@ type SandboxPolicy struct {
 	// macOS and Windows ignore the field.
 	NoLinkRoots []string
 
+	// CallPaths are the paths outside the working folder that were opened for
+	// this turn by name (fspolicy.FSPolicy.PathGrants), cleaned. Each also has
+	// its rule in FilesystemRules; the list opens nothing. On Linux a rule for
+	// a path that does not exist is left out, and for these paths that is
+	// logged. macOS and Windows ignore the field.
+	CallPaths []string
+
 	// DataFolder is $OMNIPUS_HOME as declared and DataFolderReal the same
 	// folder with links resolved, as known at start. On Linux rules inside the
 	// data folder are opened from DataFolderReal, so a connected project that

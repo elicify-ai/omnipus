@@ -1687,6 +1687,7 @@ func (al *AgentLoop) ProcessScheduled(
 		TranscriptStore:     transcriptStore,
 		WorkspaceID:         workspaceID,
 		AutoDenyAsk:         true, // FR-009: headless — auto-deny ask-policy tools
+		ScheduledRun:        true,
 		WebchatLiveStream:   true, // #1442: answer streams live to the session's viewers
 		// I-2 / S-124: the schedule's message origin, when the fire path
 		// knows it (a heartbeat is independent); otherwise unresolved.

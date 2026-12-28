@@ -107,8 +107,8 @@ func renderTools(groups []toolGroup) string {
 		"to a call to this tool, on Ask, when Auto-approve is on. As of 2026-09-24 (founder decision), " +
 		"this no longer additionally requires an enforcing kernel sandbox for non-bash tools either — the " +
 		"kernel sandbox was never what confined them; the app-level check below always was. " +
-		"\"Runs\" never prompts. \"Runs if inside workspace\" prompts only when the call's file argument " +
-		"resolves outside the workspace and its mounts. \"Asks\" always prompts (and is auto-denied in an " +
+		"\"Runs\" never prompts; the tool still refuses a path it may not use. " +
+		"\"Asks\" always prompts (and is auto-denied in an " +
 		"unattended run). `bash` keeps its own shell-permission mechanism (D3/D7/D8) and is not on this " +
 		"scale; without a kernel sandbox, bash's Auto is governed by D7/D8 and the surviving text-based " +
 		"guards only — see docs/security.md.\n\n")
@@ -169,8 +169,6 @@ func autoApproveLabel(name string) string {
 	switch tools.AutoApproveClassOf(name) {
 	case tools.AutoRuns:
 		return "Runs"
-	case tools.AutoRunsIfArgs:
-		return "Runs if inside workspace"
 	case tools.AutoShellMode:
 		return "Own shell-permission mechanism"
 	default: // tools.AutoAsks, including any tool with no explicit entry
