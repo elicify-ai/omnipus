@@ -528,7 +528,7 @@ function expectParsedServerFrame(result: WsFrame, frame: ServerFrame): asserts r
 
 // ReplayMessageFrame.yaml — persisted identity, client_message_id, history_origin.
 // The optional replay attachments use UserMessageFrame.yaml — attachments.
-async function deliverOwnReplay(saved: WireMessage): Promise<void> {
+async function deliverOwnReplay(saved: WireMessage, neighbors?: { before: WireMessage; after: WireMessage }): Promise<void> {
   const { parseFrameSafe } = await vi.importActual<typeof import('@/lib/ws')>('@/lib/ws')
   const origin = originOf(saved)
   const base: ReplayMessageFrame = {
@@ -538,13 +538,17 @@ async function deliverOwnReplay(saved: WireMessage): Promise<void> {
   }
   const attachments: UserMessageFrame['attachments'] = saved.attachments
   const replay = attachments === undefined ? base : { ...base, attachments }
-  const start = { ...snapshot(page([saved], { sessionId: SID })), boot_id: BOOT }
+  const sources = neighbors ? [neighbors.before, saved, neighbors.after] : [saved]
+  const start = { ...snapshot(page(sources, { sessionId: SID })), boot_id: BOOT }
+  const historicalFrames = neighbors ? [
+    ...framesForSource(neighbors.before), replay, ...framesForSource(neighbors.after),
+  ] : [replay]
   const frames: ServerFrame[] = [
     start,
     { type: 'session_state', session_id: SID, user_id: 'history-reader',
       pending_approvals: [], emitted_at: STAMP, history_state: { status: 'available' } },
-    replay,
-    { type: 'done', session_id: SID, stats: { frames_emitted: 1 } },
+    ...historicalFrames,
+    { type: 'done', session_id: SID, stats: { frames_emitted: historicalFrames.length } },
     { type: 'catch_up_complete', session_id: SID, seq: start.seq, boot_id: BOOT, mode: 'snapshot' },
   ]
   const decoded = frames.map(frame => {
@@ -562,7 +566,7 @@ async function deliverOwnReplay(saved: WireMessage): Promise<void> {
   })
   const history = useChatStore.getState().sessionsById[SID]?.history
   expect(history?.historyLoaded, 'the replay snapshot was committed').toBe(true)
-  expect(history?.readerPositions, 'the reader presents the replayed saved occurrence').toEqual([origin.position])
+  expect(history?.readerPositions, 'the reader presents the replayed saved occurrences').toEqual(sources.map(source => originOf(source).position))
 }
 
 async function expectMixedFileDownloads(
@@ -819,6 +823,111 @@ describe('Own attachments in the chat transcript', () => {
       const files = within(row)
       expect(files.getAllByTestId('chat-file-attachment')).toHaveLength(2)
       await expectMixedFileDownloads(files, { draftUrl, signedUrl, appendixUrl })
+    })
+  })
+
+  it('keeps the three downloads on one user message when its saved file list arrives late and twice', async () => {
+    // Third page review P5: a partial representation is a client input, not a second gateway append.
+    const content = 'Here are both versions of my offer and the appendix.'
+    const clientMessageId = 'client-late-file-list'
+    const savedId = 'saved-late-file-list'
+    const neighbors = {
+      before: entry(9, { content: 'My preceding message has no file.' }),
+      after: entry(11, { role: 'assistant', content: 'I received your documents.' }),
+    }
+    const refs = ['media://workspace/ws-1/draft-offer', 'media://workspace/ws-1/signed-offer', 'media://appendix-upload']
+    const uploadUrls = [mediaUrl('draft-offer'), mediaUrl('signed-offer'), '/api/v1/media/appendix-upload']
+    const savedUrls = [
+      '/api/v1/library/ws-1/download?path=drafts%2Foffer.pdf',
+      '/api/v1/library/ws-1/download?path=signed%2Foffer.pdf',
+      '/api/v1/media/appendix-upload',
+    ]
+    const names = ['offer.pdf', 'offer.pdf', 'appendix.pdf']
+    const bodies = ['draft bytes', 'signed bytes', 'appendix bytes']
+    const withoutList = entry(10, { id: savedId, content, client_message_id: clientMessageId })
+    const withList = { ...withoutList, attachments: ['drafts/offer.pdf', 'signed/offer.pdf', refs[2]].map((path, i): Attachment => ({
+      type: 'file', path, size: bodies[i].length, mime_type: 'application/pdf',
+    })) }
+    const latest = attachmentPage([neighbors.before, withList, neighbors.after])
+    expectValidPage(latest, [pos(9), pos(10), pos(11)], 3)
+    const { requests } = installFetch({ latest })
+    const downloads: string[] = []
+    const filenames: string[] = []
+    const network = globalThis.fetch
+    const bytesByAddress = new Map([...uploadUrls, ...savedUrls].map((url, i) => [url, bodies[i % bodies.length]]))
+    // Replace the fetch property, not the existing vi.fn that records history reads.
+    vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => {
+      const address = String(input)
+      const bytes = bytesByAddress.get(address)
+      if (bytes === undefined) return network(input, init)
+      downloads.push(address)
+      return Promise.resolve(new Response(bytes, { headers: { 'Content-Type': 'application/pdf' } }))
+    })
+    const blobs = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:late-list-file')
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      filenames.push(this.download)
+    })
+
+    const checkFiles = async (stage: string, destinations: string[]) => {
+      const target = await ownBubble(content)
+      expect(target).toHaveAttribute('data-message-id', savedId)
+      expect(screen.getAllByTestId('user-message').map(row => row.getAttribute('data-message-id')))
+        .toEqual([neighbors.before.id, savedId])
+      await ownBubble(neighbors.before.content ?? '')
+      expect(screen.getByText(neighbors.after.content ?? '', { exact: true })).toBeVisible()
+      const cards = within(target).getAllByTestId('chat-file-attachment')
+      expect(screen.getAllByTestId('chat-file-attachment'), `${stage}: neither neighbor gets a card`).toEqual(cards)
+      const controls = within(target).getAllByTestId('chat-file-download')
+      expect(cards.map(card => card.querySelector('[title]')?.getAttribute('title')), `${stage}: names are per file`).toEqual(names)
+      expect(controls.map(control => control.getAttribute('aria-label'))).toEqual(names.map(name => `Download ${name}`))
+      const start = filenames.length
+      for (const [index, control] of controls.entries()) {
+        fireEvent.click(control)
+        await waitFor(() => expect(filenames).toHaveLength(start + index + 1))
+      }
+      expect.soft(downloads.slice(start), `${stage}: the same-named PDFs keep their own addresses`).toEqual(destinations)
+      expect(filenames.slice(start)).toEqual(names)
+      expect(await Promise.all(blobs.mock.calls.slice(start).map(([blob]) => {
+        if (!('text' in blob)) throw new Error('A download did not create a Blob.')
+        return blob.text()
+      })), `${stage}: each saved filename downloads its own bytes`).toEqual(bodies)
+    }
+
+    cacheSavedChatIdentity()
+    await withVirtualizerMetrics(async () => {
+      useSessionStore.setState({ activeSessionId: SID, activeAgentId: 'agent-1' })
+      useConnectionStore.setState({ isConnected: true })
+      const view = await mountScreen()
+      try {
+        const connection = new WsConnection({ onConnected() {}, onDisconnected() {}, onError() {} })
+        const send = vi.spyOn(connection, 'send').mockReturnValue(true)
+        act(() => {
+          useConnectionStore.setState({ connection, isConnected: true })
+          useChatStore.getState().sendMessage(content, {
+            clientMessageId, mediaRefs: refs, attachments: uploadUrls.map((url, i) => ({
+              type: 'file', url, filename: names[i], contentType: 'application/pdf',
+            })),
+          })
+        })
+        expect(send.mock.calls.map(([frame]) => frame).filter(frame => frame.type === 'message')).toEqual([
+          expect.objectContaining({ type: 'message', session_id: SID, client_message_id: clientMessageId, content, media: refs }),
+        ])
+        expect(await ownBubble(content)).toHaveAttribute('data-message-id', clientMessageId)
+        await deliverOwnReplay(withoutList, neighbors)
+        await checkFiles('first replay without a list', uploadUrls)
+        await deliverOwnReplay(withList, neighbors)
+        await checkFiles('same saved message with a list', savedUrls)
+
+        const historyReads = () => requests.filter(request => request.split('?')[0] === `/api/v1/sessions/${SID}/messages`)
+        expect(historyReads(), 'only WebSocket replay has supplied the list so far').toEqual([])
+        await act(async () => { await useChatStore.getState().loadLatestHistory(SID, OWN_PAGE_SIZE) })
+        expect(historyReads()).toHaveLength(1)
+        expect(useChatStore.getState().sessionsById[SID]?.history.requests.latest.status).toBe('idle')
+        await checkFiles('same list delivered again via REST', savedUrls)
+      } finally {
+        view.unmount()
+      }
     })
   })
 

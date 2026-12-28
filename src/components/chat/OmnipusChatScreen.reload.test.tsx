@@ -11,7 +11,7 @@ import { useAuthStore } from '@/store/auth'
 import { useChatStore } from '@/store/chat'
 import { useConnectionStore } from '@/store/connection'
 import { useSessionStore } from '@/store/session'
-import { availableDetail, expectValidFrame, page, session, snapshot, STAMP } from '../../../tests/chat-history-paging/fixtures'
+import { availableDetail, entry, expectValidFrame, page, replay, session, snapshot, STAMP } from '../../../tests/chat-history-paging/fixtures'
 import { agent, DEFAULT, OMNIPUS_MAIN } from '../../../tests/omnipus-l1-ui-red/fixtures'
 import { installSessionReturnBrowser, providers } from '../../../tests/session-return/fixtures'
 import { OmnipusChatScreen } from './OmnipusChatScreen'
@@ -172,6 +172,32 @@ async function finishAttachment(socket: HeldSocket) {
   expect(sockets.flatMap(item => item.attachedSessions())).toEqual([OMNIPUS_MAIN])
 }
 
+async function openReconnectSocket(previous: HeldSocket, failAttach = false): Promise<HeldSocket> {
+  const nextIndex = sockets.length
+  act(() => previous.drop())
+  // The first fast reconnect timer is one second after each opened socket drops.
+  await act(async () => { await vi.advanceTimersByTimeAsync(1_000) })
+  expect(sockets).toHaveLength(nextIndex + 1)
+  const replacement = sockets[nextIndex]
+  if (!replacement) throw new Error('The reconnect did not create its WebSocket.')
+  replacement.failNextAttach = failAttach
+  act(() => replacement.open())
+  await flushSocketAndQueries()
+  return replacement
+}
+
+function receiveSavedChat(socket: HeldSocket, sources: ReturnType<typeof entry>[], seq: number): void {
+  const start = { ...snapshot(page(sources, { sessionId: OMNIPUS_MAIN })), seq }
+  socket.receive(start)
+  socket.receive({
+    type: 'session_state', session_id: OMNIPUS_MAIN, user_id: 'reload-reader',
+    pending_approvals: [], emitted_at: STAMP, boot_id: start.boot_id, history_state: { status: 'available' },
+  })
+  for (const source of sources) socket.receive(replay(source, OMNIPUS_MAIN))
+  socket.receive({ type: 'done', session_id: OMNIPUS_MAIN, stats: { frames_emitted: sources.length } })
+  socket.receive({ type: 'catch_up_complete', session_id: OMNIPUS_MAIN, seq, boot_id: start.boot_id, mode: 'snapshot' })
+}
+
 describe('Opening the Omnipus chat on reload', () => {
   it('shows that it is connecting and opens itself once when the delayed socket opens', async () => {
     const socket = await reloadOmnipus()
@@ -251,6 +277,64 @@ describe('Opening the Omnipus chat on reload', () => {
         else auth.setUsername(previousUser)
       })
     }
+  })
+
+  it.each([
+    { handoff: 'B could not send', failOnB: true },
+    { handoff: 'B still has a reply pending', failOnB: false },
+  ])('keeps C’s saved chat after A fails to read history and $handoff', async ({ failOnB }) => {
+    // Third page review P3; make real virtual rows visible in jsdom.
+    const viewport = '[aria-label="Conversation history"]'
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) {
+      if (this.matches(viewport)) return 1_200
+      return this.matches('[data-index]') && this.closest(viewport) ? 96 : 0
+    })
+    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.matches(viewport) ? 1_200 : 0
+    })
+
+    const a = await reloadOmnipus(true)
+    expect(a.attachedSessions(), 'A sent its attach before the history read failed').toEqual([OMNIPUS_MAIN])
+    // websocket_replay.go::failCatchUp emits an error and failed completion, not a refusal or a successful boundary.
+    act(() => {
+      a.receive({ type: 'error', session_id: OMNIPUS_MAIN, message: 'replay aborted: history read failed' })
+      a.receive({ type: 'done', session_id: OMNIPUS_MAIN, stats: { replay_error: true } })
+    })
+    await flushSocketAndQueries()
+
+    const b = await openReconnectSocket(a, failOnB)
+    const c = await openReconnectSocket(b)
+    expect.soft(b.attachAttempts, 'B tried to reattach on open').toEqual([OMNIPUS_MAIN])
+    expect.soft(b.attachedSessions(), 'B either failed locally or has one outstanding server reply')
+      .toEqual(failOnB ? [] : [OMNIPUS_MAIN])
+    expect(c.attachedSessions(), 'C must send a fresh attach without a Retry click').toEqual([OMNIPUS_MAIN])
+
+    const currentText = ['Are the newest notes still here?', 'Yes. These are the current notes.']
+    const stale = entry(4, { role: 'assistant', agent_id: 'omnipus', content: 'Old notes from the retired socket.' })
+    const expectCurrentChat = () => {
+      expect(chat().queryByText(UNAVAILABLE, { exact: true })).not.toBeInTheDocument()
+      expect(chat().getByRole('combobox', { name: 'Message input' })).toBeVisible()
+      const history = within(chat().getByRole('region', { name: 'Conversation history' }))
+      for (const text of currentText) expect(history.getByText(text, { exact: true })).toBeVisible()
+      expect(history.queryByText(stale.content ?? '', { exact: true })).not.toBeInTheDocument()
+    }
+    act(() => receiveSavedChat(c, [
+      entry(5, { agent_id: 'omnipus', content: currentText[0] }),
+      entry(6, { role: 'assistant', agent_id: 'omnipus', content: currentText[1] }),
+    ], 100))
+    await flushSocketAndQueries()
+    expectCurrentChat()
+
+    // Deliver queued callbacks after the newest answer settled. A failed local
+    // send cannot have a server response from B; only the pending variant gets one.
+    act(() => {
+      a.receive({ type: 'error', session_id: OMNIPUS_MAIN, message: 'session not found' })
+      if (!failOnB) receiveSavedChat(b, [stale], 90)
+    })
+    await flushSocketAndQueries()
+    expectCurrentChat()
+    expect(c.attachedSessions()).toEqual([OMNIPUS_MAIN])
+    expect(sockets.flatMap(socket => socket.chatMessages())).toEqual([])
   })
 
   it('keeps Omnipus unavailable after a server refusal until Retry sends one attach', async () => {
