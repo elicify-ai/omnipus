@@ -119,6 +119,9 @@ type documentVideoOfferFixture struct {
 	frames         <-chan []byte
 	retiredStatus  *atomic.Bool
 	retiredPicture *atomic.Bool
+	// errorStatuses holds every browser_status frame with state "error" for
+	// the panel's session, as read off the viewer socket.
+	errorStatuses <-chan string
 }
 
 func newDocumentVideoOfferFixture(t *testing.T, discovery <-chan struct{}) documentVideoOfferFixture {
@@ -174,6 +177,7 @@ func newDocumentVideoOfferFixtureWithInput(t *testing.T, discovery <-chan struct
 	frames := make(chan []byte, 64)
 	retiredStatus := new(atomic.Bool)
 	retiredPicture := new(atomic.Bool)
+	errorStatuses := make(chan string, 64)
 	done := make(chan struct{})
 	quit := make(chan struct{})
 	go func() {
@@ -191,6 +195,24 @@ func newDocumentVideoOfferFixtureWithInput(t *testing.T, discovery <-chan struct
 			if strings.Contains(text, retiredPagePictureSentence) {
 				retiredPicture.Store(true)
 			}
+			var kind struct {
+				Type string `json:"type"`
+			}
+			if err := json.Unmarshal(raw, &kind); err != nil {
+				t.Errorf("viewer frame can't be decoded: %v: %q", err, raw)
+			}
+			if kind.Type == string(generated.WsFrameTypeBrowserStatus) {
+				var status generated.BrowserStatusFrame
+				if err := json.Unmarshal(raw, &status); err != nil {
+					t.Errorf("browser_status can't be decoded: %v: %q", err, raw)
+				}
+				if status.State == "error" && status.SessionId != nil && *status.SessionId == offerDocumentPanel {
+					select {
+					case errorStatuses <- text:
+					default: // the channel already holds enough to fail
+					}
+				}
+			}
 			select {
 			case frames <- raw:
 			case <-quit:
@@ -199,7 +221,7 @@ func newDocumentVideoOfferFixtureWithInput(t *testing.T, discovery <-chan struct
 		}
 	}()
 	t.Cleanup(func() { close(quit); _ = viewer.Close(); <-done })
-	return documentVideoOfferFixture{manager: mgr, viewer: viewer, agentID: agentID, cdp: d, clicks: clicks, logs: logs, geometry: geometry, frames: frames, retiredStatus: retiredStatus, retiredPicture: retiredPicture}
+	return documentVideoOfferFixture{manager: mgr, viewer: viewer, agentID: agentID, cdp: d, clicks: clicks, logs: logs, geometry: geometry, frames: frames, retiredStatus: retiredStatus, retiredPicture: retiredPicture, errorStatuses: errorStatuses}
 }
 
 func TestBrowserVideoOfferFollowsPageAfterDocumentWatchOverflow(t *testing.T) {
@@ -240,6 +262,7 @@ func TestBrowserVideoOfferFollowsPageAfterDocumentWatchOverflow(t *testing.T) {
 		offerPicture, wire := f.confirmRecoveryOfferPicture(t, fresh, recaptures, 17)
 		f.requirePageFollowed(t, fresh, recaptures, offerPicture, wire)
 		f.requireNoRetiredStatus(t)
+		f.requireNoErrorStatus(t)
 	})
 
 	t.Run("before_first_video", func(t *testing.T) {
@@ -256,6 +279,7 @@ func TestBrowserVideoOfferFollowsPageAfterDocumentWatchOverflow(t *testing.T) {
 		offerPicture, wire := f.confirmRecoveryOfferPicture(t, first, recaptures, 17)
 		f.requirePageFollowed(t, first, recaptures, offerPicture, wire)
 		f.requireNoRetiredStatus(t)
+		f.requireNoErrorStatus(t)
 	})
 }
 
@@ -482,6 +506,24 @@ func (f documentVideoOfferFixture) requireNoRetiredStatus(t *testing.T) {
 			}
 		case <-deadline:
 			t.Fatal("viewer did not receive the retired-status writer fence reply")
+		}
+	}
+}
+
+// requireNoErrorStatus fails on any error notice for the panel, whatever its
+// wording: the picture recovers by itself and the viewer sent nothing that
+// could fail. Call it after requireNoRetiredStatus, whose writer fence proves
+// every earlier frame has been read.
+func (f documentVideoOfferFixture) requireNoErrorStatus(t *testing.T) {
+	t.Helper()
+	var got []string
+	for {
+		select {
+		case raw := <-f.errorStatuses:
+			got = append(got, raw)
+		default:
+			require.Empty(t, got, "no browser_status error may reach the viewer while the picture recovers by itself")
+			return
 		}
 	}
 }

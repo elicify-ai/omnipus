@@ -73,8 +73,8 @@ func newSharedTabStartup(t *testing.T, firstLaunchErr error) *sharedTabStartup {
 				return nil, ctx.Err()
 			}
 		}
-		root, cancel := context.WithCancel(context.Background())
-		return &pipeLaunchResult{rootCtx: root, cancel: cancel}, nil
+		root, cancelRoot := context.WithCancel(context.Background())
+		return &pipeLaunchResult{rootCtx: root, cancel: cancelRoot}, nil
 	}
 	t.Cleanup(func() {
 		cancel()
@@ -126,7 +126,7 @@ func (f *sharedTabStartup) open(ctx context.Context) <-chan sharedTabToolResult 
 
 type sharedTabRegistryTool interface {
 	tools.Tool
-	ExecuteTool(context.Context, tools.Tool, map[string]any) *tools.ToolResult
+	ExecuteTool(ctx context.Context, tool tools.Tool, args map[string]any) *tools.ToolResult
 }
 
 func (f *sharedTabStartup) call(ctx context.Context, tool sharedTabRegistryTool, args map[string]any) <-chan sharedTabToolResult {
@@ -298,7 +298,7 @@ func TestSharedTabStartup_WaitingToolHonorsCallerLifetime(t *testing.T) {
 					caller context.Context
 					cancel context.CancelFunc
 				)
-				if tc.err == context.Canceled {
+				if errors.Is(tc.err, context.Canceled) {
 					caller, cancel = context.WithCancel(f.ctx)
 				} else {
 					// This is the call's supplied budget, not a sleep or a wait in the test.
@@ -307,7 +307,7 @@ func TestSharedTabStartup_WaitingToolHonorsCallerLifetime(t *testing.T) {
 				defer cancel()
 				agent := f.open(caller)
 				sharedTabMustWait(t, agent, "the agent tool")
-				if tc.err == context.Canceled {
+				if errors.Is(tc.err, context.Canceled) {
 					cancel()
 				}
 				<-caller.Done()
@@ -442,7 +442,7 @@ func TestSharedTabStartup_WaitingViewHonorsCallerLifetime(t *testing.T) {
 				f.mustBeStarting(t)
 				var caller context.Context
 				var cancel context.CancelFunc
-				if tc.err == context.Canceled {
+				if errors.Is(tc.err, context.Canceled) {
 					caller, cancel = context.WithCancel(f.ctx)
 				} else {
 					caller, cancel = context.WithTimeout(f.ctx, time.Second)
@@ -450,7 +450,7 @@ func TestSharedTabStartup_WaitingViewHonorsCallerLifetime(t *testing.T) {
 				defer cancel()
 				view := f.attach(caller, testTranscriptSessionID)
 				sharedTabMustWait(t, view, "the view")
-				if tc.err == context.Canceled {
+				if errors.Is(tc.err, context.Canceled) {
 					cancel()
 				}
 				<-caller.Done()

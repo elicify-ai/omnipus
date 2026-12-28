@@ -48,6 +48,76 @@ func TestDedicatedReliableInputIgnoresReplayedSequence(t *testing.T) {
 	}
 }
 
+func TestDedicatedReliableInputReplayDoesNotCancelRunningMouseUp(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		type input struct {
+			kind string
+			seq  int
+		}
+		var started, completed inputObservationLog[input]
+		var releaseSource inputObservationCell[context.Context]
+		var reports inputObservationLog[inputReport]
+		var failures inputObservationLog[string]
+		finish := make(chan struct{})
+		q := newDedicatedInputQueue(context.Background(), 1, 0, func(ctx context.Context, f generated.BrowserInputFrame) {
+			id := input{kind: f.Kind, seq: *f.ReliableSeq}
+			started.add(id)
+			if f.Kind == "mouse_up" {
+				releaseSource.store(ctx)
+				select {
+				case <-finish:
+				case <-ctx.Done():
+					return
+				}
+			}
+			if ctx.Err() == nil {
+				completed.add(id)
+			}
+		}, failures.add)
+		defer q.close()
+		q.mu.Lock()
+		q.send = func(report inputReport) error { reports.add(report); return nil }
+		q.mu.Unlock()
+
+		down, up := releaseBudgetFrame("mouse_down", 1, 1), releaseBudgetFrame("mouse_up", 2, 2)
+		down.Type, up.Type = "browser_input", "browser_input"
+		q.submit(false, down)
+		q.submit(false, up)
+		synctest.Wait()
+		wantStarted := []input{{"mouse_down", 1}, {"mouse_up", 2}}
+		wantReports := []inputReport{{control: 0, seq: 1, finished: true}}
+		require.Equal(t, wantStarted, started.snapshot(), "the original release must reach Chrome before replay")
+		require.Equal(t, wantStarted[:1], completed.snapshot(), "Chrome must still be holding the release")
+		source := releaseSource.snapshot()
+		require.NotNil(t, source, "the held release must have a dispatch source")
+		require.NoError(t, source.Err(), "the release must be live before replay")
+		require.Equal(t, wantReports, reports.snapshot(), "only the press has finished")
+
+		q.submit(false, up)
+		synctest.Wait()
+		require.NoError(t, source.Err(), "a repeated mouse-up must not cancel the running release")
+		require.Equal(t, wantStarted, started.snapshot(), "the duplicate must not reach Chrome")
+		require.Equal(t, wantStarted[:1], completed.snapshot(), "the original release is still held")
+		require.Equal(t, wantReports, reports.snapshot(), "the duplicate must not produce feedback")
+
+		close(finish)
+		synctest.Wait()
+		require.Equal(t, wantStarted, completed.snapshot(), "Chrome must finish the original release normally, exactly once")
+		require.NoError(t, source.Err(), "the original release must end without cancellation")
+		next := progressText(0, 3)
+		barrier := *up.GestureBarrier
+		next.GestureBarrier = &barrier
+		q.submit(false, next)
+		synctest.Wait()
+		wantStarted = append(wantStarted, input{"text", 3})
+		wantReports = append(wantReports, inputReport{control: 0, seq: 2, finished: true}, inputReport{control: 0, seq: 3, finished: true})
+		require.Equal(t, wantStarted, started.snapshot(), "only one release reaches Chrome and the next input still runs")
+		require.Equal(t, wantStarted, completed.snapshot(), "the same queue completes the next input")
+		require.Equal(t, wantReports, reports.snapshot(), "only the three genuine inputs report completion")
+		require.Empty(t, failures.snapshot(), "the connection must stay healthy")
+	})
+}
+
 // A fresh packet number completes once. A replay of that same identity has no
 // separate ending to send to the panel (M1/M2); it is only a server diagnostic.
 func checkDedicatedReliableInputReplay(t *testing.T, throughPeer bool, originals, replays []generated.BrowserInputFrame, next generated.BrowserInputFrame, holdFirst bool) {
