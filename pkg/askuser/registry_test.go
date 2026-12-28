@@ -104,8 +104,8 @@ func newTestStore(t *testing.T) *session.UnifiedStore {
 		t.Fatalf("NewUnifiedStore: %v", err)
 	}
 	t.Cleanup(func() {
-		if err := store.Close(); err != nil {
-			t.Errorf("close session store: %v", err)
+		if closeErr := store.Close(); closeErr != nil {
+			t.Errorf("close session store: %v", closeErr)
 		}
 	})
 	return store
@@ -900,8 +900,8 @@ func TestRestart_RearmFromPersistedState(t *testing.T) {
 		t.Fatalf("NewUnifiedStore: %v", err)
 	}
 	closeStoreA := sync.OnceFunc(func() {
-		if err := store.Close(); err != nil {
-			t.Errorf("close session store before restart: %v", err)
+		if closeErr := store.Close(); closeErr != nil {
+			t.Errorf("close session store before restart: %v", closeErr)
 		}
 	})
 	t.Cleanup(closeStoreA)
@@ -937,8 +937,8 @@ func TestRestart_RearmFromPersistedState(t *testing.T) {
 		t.Fatalf("NewUnifiedStore (restart): %v", err)
 	}
 	t.Cleanup(func() {
-		if err := storeB.Close(); err != nil {
-			t.Errorf("close reopened session store: %v", err)
+		if closeErr := storeB.Close(); closeErr != nil {
+			t.Errorf("close reopened session store: %v", closeErr)
 		}
 	})
 	resumeB := &fakeResume{}

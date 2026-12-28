@@ -51,8 +51,8 @@ func TestParity_S019_2_BrowserSwitchedOff_NoChromeProcessLeft(t *testing.T) {
 
 	al := mustNewAgentLoop(t, cfg, bus.NewMessageBus(), &mockProvider{})
 	t.Cleanup(func() {
-		if err := releaseSharedSessionStore(al.GetSessionStore()); err != nil {
-			t.Errorf("close shared session store: %v", err)
+		if closeErr := releaseSharedSessionStore(al.GetSessionStore()); closeErr != nil {
+			t.Errorf("close shared session store: %v", closeErr)
 		}
 	})
 	agent := al.GetRegistry().primaryChatAgentForTest()
