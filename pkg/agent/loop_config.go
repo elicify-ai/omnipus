@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/gateway/ctxkey"
 	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/providers"
+	"github.com/elicify-ai/omnipus/pkg/security"
 	"github.com/elicify-ai/omnipus/pkg/tools"
 )
 
@@ -157,7 +159,7 @@ func (al *AgentLoop) ReloadProviderAndConfig(
 	oldCfg := al.cfg
 
 	// Store new values
-	al.cfg = cfg
+	al.setConfigLocked(cfg)
 	al.registry = registry
 	// DEFECT 2 fix (concurrency review): keep configGen in lockstep with
 	// every al.cfg replacement, not only a bare SwapConfig — see configGen's
@@ -240,6 +242,55 @@ func (al *AgentLoop) ReloadProviderAndConfig(
 	return nil
 }
 
+// setConfigLocked makes cfg the running configuration, together with the
+// protections that hold a copy of their setting. Every publisher of a new
+// configuration goes through here, so a saved level or address list is in use
+// from the next check on, in running turns too. The caller holds al.mu.
+func (al *AgentLoop) setConfigLocked(cfg *config.Config) {
+	al.cfg = cfg
+	if cfg == nil {
+		return
+	}
+	if al.promptGuard != nil {
+		before := al.promptGuard.Strictness()
+		al.promptGuard.SetStrictness(security.Strictness(cfg.Sandbox.PromptInjectionLevel))
+		if after := al.promptGuard.Strictness(); after != before {
+			logger.WarnCF("agent", "Defense level changed",
+				map[string]any{"from": string(before), "to": string(after)})
+		}
+	}
+	if al.ssrfChecker != nil {
+		list := allowedInternalAddresses(cfg)
+		if before, changed := al.ssrfChecker.SetAllowInternal(list); changed {
+			logAllowListChange(before, list)
+		}
+	}
+}
+
+// logAllowListChange records a changed list of allowed internal addresses. The
+// list is used as it is; entries that open everything or never match are named.
+// Like the defense level line it is a warning, because the log setting we ship
+// leaves out everything below that.
+func logAllowListChange(before int, list []string) {
+	logger.WarnCF("agent", "Allowed internal addresses changed",
+		map[string]any{"entries_before": before, "entries_after": len(list)})
+	openAll, unreadable := security.AllowListNotes(list)
+	if len(openAll) > 0 {
+		logger.WarnCF("agent", "Allowed internal addresses: the list opens every address",
+			map[string]any{"entries": openAll})
+	}
+	for _, entry := range unreadable {
+		logger.WarnCF("agent", "Allowed internal addresses: an entry cannot be read and is not used",
+			map[string]any{"entry": entry})
+	}
+}
+
+// allowedInternalAddresses is the address checker's allow list: both lists an
+// operator can keep, sandbox.ssrf.allow_internal and sandbox.egress_allow_cidrs.
+func allowedInternalAddresses(cfg *config.Config) []string {
+	return slices.Concat(cfg.Sandbox.SSRF.AllowInternal, cfg.Sandbox.EgressAllowCIDRs)
+}
+
 // SwapConfig atomically replaces the in-memory config with the supplied,
 // fully-initialized *config.Config (credentials resolved, sensitive values
 // registered). Callers are responsible for calling credentials.ResolveBundle
@@ -251,7 +302,7 @@ func (al *AgentLoop) SwapConfig(newCfg *config.Config) {
 		al.bindAgentEnvSensitive(newCfg)
 	}
 	al.mu.Lock()
-	al.cfg = newCfg
+	al.setConfigLocked(newCfg)
 	// DEFECT 2 fix (concurrency review): bump configGen so a concurrent
 	// UpsertAgentFast in-flight against the PRE-swap cfg detects this write
 	// even though al.registry is untouched — see configGen's doc comment on
@@ -334,7 +385,7 @@ func (al *AgentLoop) mutateConfigLocked(fn func(*config.Config) error) (*config.
 	// use — so a concurrent UpsertAgentFast sees this change via its configGen
 	// CAS and rebases rather than silently reverting it (DEFECT 2 family).
 	oldCfg := al.cfg
-	al.cfg = clone
+	al.setConfigLocked(clone)
 	al.configGen.Add(1)
 	return oldCfg, clone, nil
 }
