@@ -10,6 +10,14 @@ export const IMAGE_MODEL_CREATES = 'Can create pictures'
 export const IMAGE_MODEL_DATA_NOTE = 'Your descriptions and starting pictures are sent to this provider.'
 export const IMAGE_MODEL_DATA_NOTE_UNSET = 'Your descriptions and starting pictures are sent to the provider you choose.'
 
+/** The list tells connections apart by these names; elsewhere the short one is used. */
+const SHORT_PROVIDER_NAMES: Partial<Record<string, string>> = {
+  'openai-chatgpt': 'ChatGPT',
+  minimax: 'MiniMax',
+  'minimax-coding-plan': 'MiniMax',
+}
+export const imageModelProviderName = (id: string, listName: string) => SHORT_PROVIDER_NAMES[id] ?? listName
+
 export const imageModelSignedOut = (provider: string) =>
   `${provider} is signed out. Sign in again, or choose another image model.`
 export const imageModelNotInList = (provider: string) => `Not in ${provider}'s list. It may not work.`

@@ -38,6 +38,8 @@ export function useImageModelSetting() {
 
   // undefined = nothing changed; null = "Remove" was selected.
   const [draft, setDraft] = useState<Choice | undefined>(undefined)
+  // Counts the saved removals: the card then takes the focus back.
+  const [removals, setRemovals] = useState(0)
   const changed = draft !== undefined && !sameChoice(draft, saved)
   // The server works out the state of a new choice when it is saved. Until
   // then it counts as usable, because only usable providers are offered.
@@ -120,6 +122,7 @@ export function useImageModelSetting() {
       const answer = outcome.kind === 'saved' ? (outcome.body as ImageModel | undefined) : undefined
       store(choice && (answer ?? { ...choice, state: 'ready' }))
       settle(choice)
+      if (!choice) setRemovals((n) => n + 1)
       // Saved but not in use: a read could still answer with the old model.
       if (outcome.kind === 'saved') void queryClient.invalidateQueries({ queryKey: MODEL_KEY })
       void queryClient.invalidateQueries({ queryKey: ['config'] })
@@ -143,6 +146,7 @@ export function useImageModelSetting() {
       onRetry: refresh,
       onChoose: (choice: ImageModelUpdateRequest) => choose(choice),
       onRemove: () => choose(null),
+      removals,
     },
     refresh,
     outcome,
