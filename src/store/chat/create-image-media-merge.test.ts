@@ -15,13 +15,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Message as WireMessage } from '@/lib/api/generated/openapi-types'
 import type {
-  CatchUpCompleteFrame, DoneFrame, MediaFrame, MediaPart, ServerFrame,
+  CatchUpCompleteFrame, ClientFrame, DoneFrame, MediaFrame, MediaPart, ServerFrame,
   SessionStateFrame, ToolCallResultFrame, ToolCallStartFrame,
 } from '@/lib/api/generated/asyncapi-types'
 import { fetchSessionHistoryEntry } from '@/lib/api/sessions'
 import { releaseHistoryEntryReads } from '@/lib/historyEntryReads'
 import { queryClient } from '@/lib/queryClient'
-import { getMessages, useChatStore } from '@/store/chat'
+import { WsConnection } from '@/lib/ws'
+import { useChatStore } from '@/store/chat'
 import type { ChatMessage } from '@/store/chat/types'
 import { projectCreatedImages } from '@/components/chat/createdImageProjection'
 import { useConnectionStore } from '@/store/connection'
@@ -213,7 +214,7 @@ function latestPage(sources: WireMessage[], limit: number, earlier = false) {
     sessionId: SID, earlier, rows,
     info: { limit, min_rows: 1 },
   })
-  expectValidPage(selected, sources.map(source => source.history_position!), rows)
+  expectValidPage(selected, sources.map(source => originOf(source).position), rows)
   return selected
 }
 
@@ -223,7 +224,7 @@ function olderPage(sources: WireMessage[], limit: number) {
     sessionId: SID, later: true, rows,
     info: { mode: 'older', limit, min_rows: 1 },
   })
-  expectValidPage(selected, sources.map(source => source.history_position!), rows)
+  expectValidPage(selected, sources.map(source => originOf(source).position), rows)
   return selected
 }
 
@@ -262,7 +263,7 @@ function openSnapshot(sources: WireMessage[], options: { earlier?: boolean } = {
     sessionId: SID, earlier: options.earlier ?? false, rows,
     info: { limit, min_rows: 1 },
   })
-  expectValidPage(selected, sources.map(source => source.history_position!), rows)
+  expectValidPage(selected, sources.map(source => originOf(source).position), rows)
   const done: DoneFrame = { type: 'done', session_id: SID, stats: { frames_emitted: 0 } }
   const complete: CatchUpCompleteFrame = {
     type: 'catch_up_complete', session_id: SID, seq: 100, boot_id: BOOT, mode: 'snapshot',
@@ -297,9 +298,21 @@ function resetSessionForTest(): void {
   abortHistoryReads(SID)
   releaseHistoryEntryReads(SID)
   useSessionStore.getState().setActiveSession(SID, 'mia')
-  useConnectionStore.setState({ connection: null, isConnected: true } as never)
+  useConnectionStore.setState({ connection: null, isConnected: true })
   __resetFinishedTurnIdsForTests()
   clearRuntimeState()
+}
+
+function captureSocketSends(): ClientFrame[] {
+  const sent: ClientFrame[] = []
+  const connection = new WsConnection({ onConnected() {}, onDisconnected() {}, onError() {} })
+  vi.spyOn(connection, 'sendCapability', 'get').mockReturnValue('supported')
+  vi.spyOn(connection, 'send').mockImplementation(frame => {
+    sent.push(frame)
+    return true
+  })
+  useConnectionStore.setState({ connection, isConnected: true })
+  return sent
 }
 
 beforeEach(() => {
@@ -425,8 +438,11 @@ describe('#2310 T-41 created pictures through catch-up, reopen and page merge', 
     const before = structuredClone(pageRow)
 
     const full = await fetchSessionHistoryEntry(SID, pos(14))
+    if (full.role !== 'assistant') throw new Error('The full picture entry must be an assistant message.')
     expect(full.media, 'the full-entry response carries no media').toBeUndefined()
-    expect(full.tool_calls?.[0]?.media, 'the full-entry tool call carries no media').toBeUndefined()
+    const [fullCall] = full.tool_calls ?? []
+    if (!fullCall || fullCall.id !== picture.callId) throw new Error('The full picture entry must carry its saved call.')
+    expect(fullCall.media, 'the full-entry tool call carries no media').toBeUndefined()
     const merged = mergeHistoryEntry(full, pageRow, pageRow)
     expect(merged.media, 'loading the full entry keeps the page media').toEqual([expectedImage(picture)])
     expect(merged.tool_calls?.map(call => call.id), 'the merged entry keeps the exact call id').toEqual([picture.callId])
@@ -435,11 +451,7 @@ describe('#2310 T-41 created pictures through catch-up, reopen and page merge', 
   })
 
   it('a message typed before the picture keeps the picture on an assistant bubble once', () => {
-    const sent: unknown[] = []
-    useConnectionStore.setState({
-      connection: { send: (frame: unknown) => { sent.push(frame); return true }, close() {} } as never,
-      isConnected: true,
-    } as never)
+    const sent = captureSocketSends()
     const callId = 'call-typed'
     const path = 'images/typed.png'
     const filename = 'typed.png'
@@ -454,9 +466,11 @@ describe('#2310 T-41 created pictures through catch-up, reopen and page merge', 
     // land so none of them can attach to that user row.
     useChatStore.getState().sendMessage('also make it blue')
     expect(sent, 'instrument: the mid-turn message was sent as one steer').toHaveLength(1)
-    const sentFrame = sent[0] as { client_message_id?: string }
-    expect(sentFrame.client_message_id, 'instrument: the steer carries its own row id').toBeTruthy()
-    const userId = sentFrame.client_message_id!
+    const [sentFrame] = sent
+    if (sentFrame?.type !== 'message') throw new Error('The steer must send a message frame.')
+    const userId = sentFrame.client_message_id
+    expect(userId, 'instrument: the steer carries its own row id').toBeTruthy()
+    if (!userId) throw new Error('The steer must carry its own row id.')
     const beforePicture = allRows()
     const typedBefore = beforePicture.find(row => row.id === userId)
     expect(typedBefore?.role, 'the typed message row exists before any picture frame arrives').toBe('user')
@@ -499,11 +513,7 @@ describe('#2310 T-41 created pictures through catch-up, reopen and page merge', 
   })
 
   it('a message typed after the picture keeps the picture and link on the assistant bubble before the turn ends', () => {
-    const sent: unknown[] = []
-    useConnectionStore.setState({
-      connection: { send: (frame: unknown) => { sent.push(frame); return true }, close() {} } as never,
-      isConnected: true,
-    } as never)
+    const sent = captureSocketSends()
     const callId = 'call-before-typing'
     const path = 'images/before-typing.png'
     const filename = 'before-typing.png'
@@ -707,7 +717,8 @@ describe('#2310 T-41 created pictures through catch-up, reopen and page merge', 
     expect(turnSlot?.row?.pictures.map(item => item.media.url)).toEqual([
       mediaUrl(olderPicture.callId), mediaUrl(newerPicture.callId),
     ])
-    const nextSlot = projection.byMessage.get(nextRow!.id)?.get(nextPicture.callId)
+    if (!nextRow) throw new Error('The next turn must have its own picture row.')
+    const nextSlot = projection.byMessage.get(nextRow.id)?.get(nextPicture.callId)
     expect(nextSlot?.inRow, 'the next turn picture is not in the crossed row').toBeUndefined()
     expect(nextSlot?.row, 'the next turn is a lone large picture').toBeUndefined()
   })

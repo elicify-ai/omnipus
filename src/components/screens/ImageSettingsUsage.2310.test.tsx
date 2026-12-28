@@ -244,7 +244,7 @@ async function card() {
 }
 
 async function startChoice(user: User, target: HTMLElement, action: 'Choose' | 'Change' = 'Choose') {
-  await user.click(within(target).getByRole('button', { name: action, exact: true }))
+  await user.click(within(target).getByRole('button', { name: action }))
   return within(target).findByTestId('image-model-selector-wrap')
 }
 
@@ -259,7 +259,7 @@ async function chooseListed(user: User, editor: HTMLElement, id: string) {
 }
 
 async function saveSettings(user: User) {
-  await user.click(await screen.findByRole('button', { name: 'Save changes', exact: true }))
+  await user.click(await screen.findByRole('button', { name: 'Save changes' }))
 }
 
 async function readPair(target: HTMLElement, providerName: string, model: string) {
@@ -341,8 +341,8 @@ describe('#2310 T-10 — Image model on the real Settings page', () => {
     const target = await card()
     await readPair(target, 'OpenRouter', OPENROUTER_ID)
     expect(await within(target).findByText(text, { exact: true })).toBeVisible()
-    expect(within(target).getByRole('button', { name: 'Change', exact: true })).toBeEnabled()
-    expect(within(target).getByRole('button', { name: 'Remove', exact: true })).toBeEnabled()
+    expect(within(target).getByRole('button', { name: 'Change' })).toBeEnabled()
+    expect(within(target).getByRole('button', { name: 'Remove' })).toBeEnabled()
     expect(server.imageWrites()).toEqual([])
   })
 
@@ -396,7 +396,7 @@ describe('#2310 T-10 — Image model on the real Settings page', () => {
     const target = await card()
     await readPair(target, 'OpenRouter', OPENROUTER_ID)
     const dialog = await providerRemovalDialog(user)
-    await user.click(within(dialog).getByRole('button', { name: 'Remove', exact: true }))
+    await user.click(within(dialog).getByRole('button', { name: 'Remove' }))
     expect(await within(target).findByText(UNSET, { exact: true })).toBeVisible()
     await waitFor(() => expect(screen.queryByTestId('provider-row-openrouter')).not.toBeInTheDocument())
     expect(server.providerWrites().map(({ method, path }) => ({ method, path }))).toEqual([{ method: 'DELETE', path: REMOVE_PROVIDER }])
@@ -411,7 +411,7 @@ it('#2310 T-11 / S-29 names Image model before removing its provider', async () 
   const group = within(dialog).getByTestId('dependent-group-image')
   expect(within(group).getByText(/\bimage model\b/i, { selector: 'p' })).toBeVisible()
   expect(within(group).getByRole('listitem')).toHaveTextContent(/^Image model$/)
-  expect(within(dialog).getByRole('button', { name: 'Remove', exact: true })).toBeEnabled()
+  expect(within(dialog).getByRole('button', { name: 'Remove' })).toBeEnabled()
   expect(server.providerWrites(), 'warning appears before the destructive call').toEqual([])
 })
 
@@ -440,36 +440,36 @@ async function activate(user: User, button: HTMLElement, keyboardOnly: boolean) 
 }
 
 async function removeImageModel(user: User, target: HTMLElement, hasWritten: () => boolean, keyboardOnly = false) {
-  await activate(user, within(target).getByRole('button', { name: 'Remove', exact: true }), keyboardOnly)
+  await activate(user, within(target).getByRole('button', { name: 'Remove' }), keyboardOnly)
   const next = await waitFor(() => {
     if (hasWritten()) return { kind: 'sent' as const }
     const confirm = screen.queryByRole('alertdialog')
-    const save = screen.queryByRole('button', { name: 'Save changes', exact: true })
+    const save = screen.queryByRole('button', { name: 'Save changes' })
     if (confirm) return { kind: 'confirm' as const, dialog: confirm }
     if (save && !save.hasAttribute('disabled')) return { kind: 'save' as const, button: save }
     throw new Error('Remove neither sent DELETE nor offered an enabled confirmation or Save')
   })
   if (next.kind === 'confirm') {
-    await activate(user, within(next.dialog).getByRole('button', { name: 'Remove', exact: true }), keyboardOnly)
+    await activate(user, within(next.dialog).getByRole('button', { name: 'Remove' }), keyboardOnly)
     await waitFor(() => {
-      if (!hasWritten()) expect(screen.getByRole('button', { name: 'Save changes', exact: true })).toBeEnabled()
+      if (!hasWritten()) expect(screen.getByRole('button', { name: 'Save changes' })).toBeEnabled()
     })
-    if (!hasWritten()) await activate(user, screen.getByRole('button', { name: 'Save changes', exact: true }), keyboardOnly)
+    if (!hasWritten()) await activate(user, screen.getByRole('button', { name: 'Save changes' }), keyboardOnly)
   } else if (next.kind === 'save') {
     await activate(user, next.button, keyboardOnly)
   }
 }
 
 async function savedButNotApplied(user: User) {
-  const modal = await screen.findByRole('dialog', { name: 'Restart now?', exact: true })
-  expect(within(modal).getByRole('button', { name: 'Restart now', exact: true })).toBeEnabled()
+  const modal = await screen.findByRole('dialog', { name: 'Restart now?' })
+  expect(within(modal).getByRole('button', { name: 'Restart now' })).toBeEnabled()
   // The lead's correction to late decision 1 uses the usual Settings restart
   // flow. Choosing Later allows checking the saved card without restarting.
-  await user.click(within(modal).getByRole('button', { name: 'Later', exact: true }))
+  await user.click(within(modal).getByRole('button', { name: 'Later' }))
   await waitFor(() => expect(modal).not.toBeInTheDocument())
   expect(await screen.findByText(SAVED_NOT_IN_USE, { exact: true })).toBeVisible()
   expect(screen.queryByText(/^\d+ unsaved changes?$/i)).not.toBeInTheDocument()
-  expect(screen.queryByRole('button', { name: 'Save changes', exact: true })).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Save changes' })).not.toBeInTheDocument()
 }
 
 describe('#2310 later Settings decisions', () => {
@@ -536,7 +536,7 @@ describe('#2310 later Settings decisions', () => {
     const user = userEvent.setup()
     openPage()
     const target = await card()
-    await user.click(await within(target).findByRole('button', { name: 'Choose', exact: true }))
+    await user.click(await within(target).findByRole('button', { name: 'Choose' }))
     await user.type(await within(target).findByTestId('image-model-id-input'), TYPED_ID)
     await user.click(within(target).getByTestId('image-model-id-use'))
     await saveSettings(user)
@@ -553,17 +553,17 @@ describe('#2310 later Settings decisions', () => {
     const user = userEvent.setup()
     openPage()
     const target = await card()
-    await activate(user, await within(target).findByRole('button', { name: 'Choose', exact: true }), true)
+    await activate(user, await within(target).findByRole('button', { name: 'Choose' }), true)
     const input = await within(target).findByTestId('image-model-id-input')
     await tabTo(user, input)
     await user.keyboard(TYPED_ID)
     expect(input).toHaveValue(TYPED_ID)
     await activate(user, within(target).getByTestId('image-model-id-use'), true)
-    await activate(user, await screen.findByRole('button', { name: 'Save changes', exact: true }), true)
+    await activate(user, await screen.findByRole('button', { name: 'Save changes' }), true)
     await readPair(target, 'OpenRouter', TYPED_ID)
     await removeImageModel(user, target, () => server.imageWrites().some(({ method }) => method === 'DELETE'), true)
     expect(await within(target).findByText(UNSET, { exact: true })).toBeVisible()
-    await waitFor(() => expect(within(target).getByRole('button', { name: 'Choose', exact: true })).toHaveFocus())
+    await waitFor(() => expect(within(target).getByRole('button', { name: 'Choose' })).toHaveFocus())
     expect(server.imageWrites()).toEqual([
       { method: 'PUT', path: IMAGE, body: { provider: 'openrouter', model: TYPED_ID } },
       { method: 'DELETE', path: IMAGE, body: undefined },
@@ -580,7 +580,7 @@ describe('#2310 follow-up Settings rows (before/after bae60a62bd)', () => {
     await readPair(target, 'OpenRouter', OPENROUTER_ID)
     await chooseListed(user, await startChoice(user, target, 'Change'), OPENROUTER_ID)
     expect(screen.queryByText(/^1 unsaved change$/i)).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Save changes', exact: true })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Save changes' })).not.toBeInTheDocument()
     expect(server.imageWrites()).toEqual([])
 
     const readsBefore = server.imageReads().length
@@ -592,7 +592,7 @@ describe('#2310 follow-up Settings rows (before/after bae60a62bd)', () => {
     expect(await within(current).findByText(UNSET, { exact: true })).toBeVisible()
     expect(within(current).queryByTestId('image-model-model')).not.toBeInTheDocument()
     expect(screen.queryByText(/^1 unsaved change$/i)).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Save changes', exact: true })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Save changes' })).not.toBeInTheDocument()
     expect(server.imageWrites()).toEqual([])
   })
 
@@ -673,11 +673,11 @@ const MIXED_USAGE: TokenUsageSummary = {
 }
 
 async function usageByModel(user: User) {
-  await screen.findByRole('heading', { name: 'Usage', exact: true })
-  const byAgent = await screen.findByRole('tab', { name: 'By agent', exact: true })
+  await screen.findByRole('heading', { name: 'Usage' })
+  const byAgent = await screen.findByRole('tab', { name: 'By agent' })
   await tabTo(user, byAgent)
   await user.keyboard('{ArrowRight}{Enter}')
-  expect(screen.getByRole('tab', { name: 'By model', exact: true })).toHaveAttribute('aria-selected', 'true')
+  expect(screen.getByRole('tab', { name: 'By model' })).toHaveAttribute('aria-selected', 'true')
   return screen.findByTestId('tab-content-model')
 }
 
@@ -712,7 +712,7 @@ describe('#2310 T-47 — real Usage page', () => {
   it('S-36: a pictures-only snapshot is not the Usage empty state and the model row is reachable by keyboard', async () => {
     gateway({ usage: PICTURES_ONLY })
     openPage('/usage')
-    await screen.findByRole('heading', { name: 'Usage', exact: true })
+    await screen.findByRole('heading', { name: 'Usage' })
     await waitFor(() => expect(screen.queryByTestId('usage-skeleton')).not.toBeInTheDocument())
     expect(screen.queryByTestId('usage-empty'), 'a valid picture is data even with no tokens').not.toBeInTheDocument()
     const table = await usageByModel(userEvent.setup())
