@@ -78,6 +78,8 @@ Both `list_secrets` and `request_secret` are implemented built-in tools. Main ag
 
 `request_secret` opens a secure card in an interactive web conversation. Enter the value on the card, never in chat or a tool argument. Channel-triggered turns and unattended runs cannot open a card, even in God Mode. Ordinary helpers must ask their parent; a helper with permission under an Omnipus-rooted conversation can show its card in the Omnipus main chat. Submitting stores a version for the destination shown on the card and lets the agent continue with reference names only. Storing an integration secret does not select it for use: that still needs the integration's approved configuration tool. See [Entering a secret from a chat](security.md#entering-a-secret-from-a-chat).
 
+`create_image` makes a picture from a description, or changes up to four existing pictures into a new one. It uses the image model chosen in **Settings**, and every agent has it. The picture is saved as a new file in the folder `images` of the agent's working folder; no file is replaced. The tool is allowed by default and runs without an approval card, also under Auto-approve. So an agent that works alone, for example in a scheduled task, can make pictures without a question, and each picture can cost money with your image provider. To stop that, set `create_image` to Ask or Deny for the agent or for everyone.
+
 | Tool or group | Main | Worker |
 |---|---|---|
 | Ask the user and communicate upward: `AskUserQuestion`, `send_message`, `message_parent` | Allow | Allow |
@@ -100,6 +102,7 @@ Both `list_secrets` and `request_secret` are implemented built-in tools. Main ag
 | Read and find files: `read_file`, `list_directory`, `grep`, `list_mounts`, `library_list`, `library_read` | Allow | Allow |
 | Write and send files: `write_file`, `edit_file`, `append_file`, `send_file` | Allow | Allow |
 | Open the Library beside this chat: `show_to_user` (Main Allow, Worker Off) | Allow | Off |
+| Create and change pictures: `create_image` | Allow | Allow |
 | Request access to a folder: `request_mount` | Ask | Ask |
 | Serve a web preview: `serve_web` | Allow | Allow |
 | Read mail, draft messages and read or download received attachments: `read_inbox`, `search_email`, `read_message`, `create_email_draft`, `list_email_attachments`, `read_email_attachment`, `download_email_attachment` | Allow | Allow |

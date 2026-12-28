@@ -415,6 +415,14 @@ The **Confined** filesystem model limits reads and execution to listed locations
 
 **Settings → Sandbox & network** reports the protection available on your current platform (**Show capabilities** lists the details). If kernel-level protection is unavailable, Omnipus falls back to checks in the application. A program that ignores those checks is not contained by the operating system.
 
+## What is sent to the image provider
+
+When an agent makes a picture with `create_image`, Omnipus sends one request to the provider of the image model chosen in **Settings**. The request holds the description, the starting pictures if the agent gave any, the model, and the shape and quality that were asked for. Nothing else from the chat is sent. The request goes only to the provider's original address, with the key or sign-in stored in Omnipus for that provider; a provider that you set up with an address of your own is not used for pictures. Right before sending, Omnipus checks again that the provider is still connected.
+
+With OpenRouter, OpenRouter decides which host makes the picture, and the description and the starting pictures go to that host.
+
+From the answer Omnipus takes only the picture and the token numbers. An address in the answer is never opened. The provider's own error text goes only into the gateway log, cleaned of secrets and cut to 300 characters; it is not shown to the agent or in the chat.
+
 ## Shell command rules
 
 The `bash` tool policy and Auto-approve, above, decide for shell commands as a whole. Command rules go further: an allow, ask, or deny decision for one specific program, or one specific program plus how it is called. There is no screen for this — you write rules directly into the configuration file. This is a deliberate choice: a rule that can quietly deny or approve real commands is a security control, and Omnipus keeps security controls in a file you own and can review, not behind a settings toggle that could be changed by mistake.
