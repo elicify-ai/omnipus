@@ -373,8 +373,7 @@ func (al *AgentLoop) loadToolApprover() PolicyApprover {
 // two-key InheritFrom redesign exists to prevent on the write side; this is
 // its read-side half (see pkg/security/approvalgrants_adr057_test.go for the
 // write side, TestCheckGrantOrRequestApproval_UsesActingSessionKey below for
-// this one). ClearSession (session teardown, U17b) uses the same key for the
-// same reason: it is the acting session's own bucket, not a shared one.
+// this one).
 // ADR-092 D4/FR-024 extension: for the "bash" tool specifically, this
 // consultation ALSO checks the prefix-scope grant kind
 // (ApprovalGrantStore.IsPrefixAllowed) alongside the classic exact-

@@ -1,7 +1,7 @@
 // shell_blind_preflight.go carries the folder a command starts in to the
 // checks that run before it. A command that cannot be read shows no card under
-// Auto-approve: it gets no extra folder, and the internet only if it looks as
-// if it needs it (planAutoCommand, networkForCall).
+// Auto-approve: it gets no extra folder (planAutoCommand), and the same internet
+// access as every other command (networkForCall).
 
 package tools
 
