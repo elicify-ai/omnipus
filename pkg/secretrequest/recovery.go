@@ -181,11 +181,39 @@ func (r *Registry) Snapshot(owner, sessionID string) []gen.SessionStateSecretReq
 // owns as a root. Submitted values and receipts are never rolled back. A sign-in
 // card holds up a running turn, so StopSignIn ends it once that turn is stopped.
 func (r *Registry) Stop(sessionID string) error {
+	return r.StopLeaving(sessionID, nil)
+}
+
+// OwnersInChat lists the sessions, other than sessionID, whose cards stand in
+// the chat sessionID as their root. A Stop of that chat acts on their cards
+// unless the caller names them in StopLeaving.
+func (r *Registry) OwnersInChat(sessionID string) []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var owners []string
+	for _, rec := range r.entries {
+		own := rec.Card.SessionId
+		if own == sessionID || rec.Card.RootSessionId == nil || *rec.Card.RootSessionId != sessionID {
+			continue
+		}
+		if !slices.Contains(owners, own) {
+			owners = append(owners, own)
+		}
+	}
+	return owners
+}
+
+// StopLeaving is Stop that passes over the cards of the sessions in leave. It
+// never passes over a card of sessionID itself.
+func (r *Registry) StopLeaving(sessionID string, leave []string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	var failures []error
 	for _, rec := range r.entries {
 		if rec.Card.SessionId != sessionID && (rec.Card.RootSessionId == nil || *rec.Card.RootSessionId != sessionID) {
+			continue
+		}
+		if rec.Card.SessionId != sessionID && slices.Contains(leave, rec.Card.SessionId) {
 			continue
 		}
 		if r.signIns[rec.Card.RequestId] != nil {

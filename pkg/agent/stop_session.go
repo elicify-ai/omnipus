@@ -71,6 +71,13 @@ type StopRequest struct {
 	fromRedirect bool
 }
 
+// firstStop reports whether this is a first Stop of one chat: not Stop all, and
+// not the continuation of an already accepted control, which does not carry its
+// scope. Only a first Stop leaves the cards of another task's run alone.
+func (req StopRequest) firstStop() bool {
+	return !req.Tree && req.Continue == nil
+}
+
 // rootShown is the screen checkpoint for the requested session's own turn.
 // Continuing an already-accepted control carries none: that control was
 // accepted earlier (possibly before a restart) without this client's screen.
@@ -140,7 +147,7 @@ func (al *AgentLoop) StopSession(ctx context.Context, req StopRequest) (StopResu
 	res, err := al.stopSessionAccepted(ctx, req)
 	accepted = err == nil && res.rootStopAccepted(req.SessionID)
 	if accepted {
-		al.stopSignInCards(req.SessionID, res.Report.Reached, req.Tree && req.Continue == nil)
+		al.stopSignInCards(req.SessionID, res.Report.Reached, !req.firstStop())
 	}
 	if !req.fromRedirect {
 		if accepted {
@@ -182,7 +189,7 @@ func (al *AgentLoop) stopSessionAccepted(ctx context.Context, req StopRequest) (
 	if req.Continue != nil {
 		intentCause = req.Continue.Cause
 	}
-	ctx = al.withSecretStopIntent(ctx, intentCause)
+	ctx = al.withSecretStopIntent(ctx, intentCause, req.firstStop())
 	// BDD-8.8: Stop in the chat that started a pairing ends that pairing even
 	// when the chat has no live turn to cancel (gate r1 CR-T2-03). The owned
 	// attempts are selected once, here, and frozen (gate r3 M6, gate r4 M7):

@@ -472,7 +472,7 @@ func (rc *agentLoopRequestCancel) claimOrArm() (CancelOutcome, error, bool) {
 	// background-kill cascade above and for the same reason — this must NOT
 	// be gated on wasFired/ClaimCancel. Fires whenever sessionID resolved,
 	// unconditionally; a session with no pending set is a cheap no-op. ---
-	if err := rc.al.cancelPendingAskForScope(rc.sessionID); err != nil {
+	if err := rc.al.cancelPendingAskForScope(rc.ctx, rc.sessionID); err != nil {
 		return CancelOutcome{}, err, true
 	}
 	if rc.scope.TurnOnly {

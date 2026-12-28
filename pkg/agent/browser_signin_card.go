@@ -78,14 +78,14 @@ func (al *AgentLoop) inOtherTaskRun(sessionID, stopped string) bool {
 	taskID, err := al.taskRunOfSession(sessionID)
 	if err != nil || taskID == "" {
 		if err != nil {
-			logger.WarnCF("agent", "Stop could not read whose run a sign-in card belongs to; the card is ended",
+			logger.WarnCF("agent", "Stop could not read whose run a card belongs to; the card is ended",
 				map[string]any{"session_id": sessionID, "stopped_session_id": stopped, "error": err.Error()})
 		}
 		return false
 	}
 	own, err := al.taskRunOfSession(stopped)
 	if err != nil {
-		logger.WarnCF("agent", "Stop could not read whether the stopped chat is a task's run; the task's sign-in card is ended",
+		logger.WarnCF("agent", "Stop could not read whether the stopped chat is a task's run; the task's card is ended",
 			map[string]any{"session_id": sessionID, "stopped_session_id": stopped, "error": err.Error()})
 		return false
 	}
