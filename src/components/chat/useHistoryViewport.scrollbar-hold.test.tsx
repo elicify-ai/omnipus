@@ -1,4 +1,4 @@
-// #1772: real viewport hook and store. The browser edge moves scrollTop and
+// Real viewport hook and store. The browser edge moves scrollTop and
 // delivers its notification separately; the HTTP edge records request starts.
 import { act, fireEvent, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -12,8 +12,8 @@ const pressY = 180 // Within the fixture's right-hand scrollbar track.
 const wheelNotch = 120 // A downward pixel-mode wheel turn; negative is upward.
 const away = 2 * rowHeight // A real move away, but not near the older-page edge.
 const lowerY = pressY + 32 // A downward release still within the modeled track.
-const nearEndGap = 55 // The review's drag starts 55 px above the bottom.
-const diagonal = { x: 80, y: 81 } // The review's wheel turn, in pixels.
+const nearEndGap = 55 // The drag starts 55 px above the bottom.
+const diagonal = { x: 80, y: 81 } // A diagonal wheel turn, in pixels.
 
 const open = (options?: { controls?: boolean; hasOlder?: boolean }) => startReaderJump({ atEnd: true, following: true, ...options })
 const input = async (send: () => void) => { await act(async () => { send() }) }
@@ -441,7 +441,7 @@ it('follows a diagonal turn over the sideways-only table when the chat actually 
 it('keeps reading when Tab reveals a chat control after a sideways table turn, then follows a new downward turn', async () => {
   const user = userEvent.setup()
   const reader = await open()
-  const start = reader.end - 40 // The gap in the reviewed focus-scroll sequence.
+  const start = reader.end - 40 // The gap in the focus-scroll sequence.
   await move(reader, start)
   reader.region.focus()
   stillReading(reader, 'fixture: the reader is paused above the end before the table turn')

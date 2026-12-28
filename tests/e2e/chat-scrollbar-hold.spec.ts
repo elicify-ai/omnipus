@@ -1,4 +1,4 @@
-// #1772: native Chromium thumb input against the real virtual list, viewport
+// Native Chromium thumb input against the real virtual list, viewport
 // hook, and chat store. Only the server pages and uneven row heights are fixtures.
 import { createReadStream } from 'node:fs'
 import { mkdtemp } from 'node:fs/promises'
@@ -393,7 +393,7 @@ test('scrolls a wide table sideways without following at the end of chat', async
     verticalRange: el.scrollHeight - el.clientHeight, overflowX: getComputedStyle(el).overflowX,
   }))
   expect(box, 'fixture: the real Markdown table scrolls only sideways').toMatchObject({ verticalRange: 0, overflowX: 'auto' })
-  expect(box.room, 'fixture: the table can consume the horizontal part of the reviewed turn').toBeGreaterThanOrEqual(80)
+  expect(box.room, 'fixture: the table can consume the horizontal part of the diagonal wheel turn').toBeGreaterThanOrEqual(80)
   await page.mouse.wheel(80, 81)
   await expect.poll(() => tableBox.evaluate(el => el.scrollLeft), { message: 'the browser really moved the table sideways' }).toBeGreaterThan(box.left)
   expect(fixture.latest(), 'a diagonal turn that scrolls the table sideways starts no latest read').toEqual([])

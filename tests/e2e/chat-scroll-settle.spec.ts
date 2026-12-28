@@ -86,7 +86,7 @@ const CASE_29 = { rows: CASE_29_ROWS, anchorRow: 15, targetY: 40, down: 120, cod
 // luck.
 //
 // Real-store shape (measured live at 0b74321eb7): the store's reader window
-// holds at most 500 rows (#1452 D1 trim + reading-position protection), so the
+// holds at most 500 rows (the trim and its reading-position protection), so the
 // cases drive a 2,000-ENTRY session whose reader window holds the newest 500
 // rows (1500..1999) — no store bypass, no seeding. Row indices below are
 // absolute entry indices; the reader's window is their tail.
@@ -120,7 +120,7 @@ const CASE_2000_11TH_LAST = { rows: longListRows(1989), codeIndex: 489, growthPr
 // It reuses the same 2,000-row composition WITHOUT the kt tail — the kt row's
 // hidden tool call is verbose-case machinery and must not ride along (with
 // the kt tail shared, this case failed its 1 px hold; the kt
-// isolation here is part of the bisect evidence).
+// isolation here is required).
 const CASE_2000_MIDLIST = { rows: '@long:2000:37:12:1999', codeIndex: null }
 
 // ── Harness build and static server (once per spec file) ──────────────────────
@@ -587,7 +587,7 @@ async function runVerboseCase(
     await page.waitForTimeout(400)
     await page.evaluate(sid => window.__store.getState().enterHistoryReading(sid), SID)
     // The session is served in legal 100-row pages. The reader itself holds the
-    // store's own window ceiling of 500 rows (#1452 D1: every page apply trims
+    // store's own window ceiling of 500 rows (every page apply trims
     // the union to 500 and defers a fill that would evict a protected drawn row),
     // so the loaded window is exactly the newest 500 rows of the 2,000-entry
     // session — rows 1500..1999 — and no store-bypassing seeding is used. Setup

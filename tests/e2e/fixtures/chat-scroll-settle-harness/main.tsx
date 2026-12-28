@@ -195,7 +195,7 @@ const entries = rowTokens.map((r, i) => {
 // window indices — the same coordinate every rendered row carries.
 const rowHeightOverrides = new Map<number, number>()
 // The session store's reader window holds the newest min(500, count) rows
-// (#1452 D1 trim + reading-position protection), so a rendered row's
+// (the trim and its reading-position protection), so a rendered row's
 // data-index is its index INSIDE that window (0..499 for a 500-row window),
 // never its absolute entry index. The pins must be written against that
 // window index: entry 1989 of a 2,000-entry list is window row 489 and must
