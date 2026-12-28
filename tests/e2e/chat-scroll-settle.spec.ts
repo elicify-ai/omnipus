@@ -475,16 +475,6 @@ async function holdHighlightTheme(page: Page) {
   }
 }
 
-// Attach a clean-up fault to a failed check as a secondary error, so the check's
-// own error stays first and the clean-up fault is reported in addition.
-function withCleanupError(checkError: unknown, cleanupError: Error | null): unknown {
-  if (!cleanupError) return checkError
-  const primary = checkError instanceof Error ? checkError : new Error(String(checkError))
-  const existing = (primary as Error & { errors?: unknown[] }).errors
-  ;(primary as Error & { errors?: unknown[] }).errors = [...(Array.isArray(existing) ? existing : []), cleanupError]
-  return primary
-}
-
 async function readLastCodeRow(page: Page, position?: string, measureNatural = false) {
   return page.evaluate(({ sel, position, measureNatural }) => {
     const pos = position ?? window.__store.getState().messages.at(-1)?.historyPosition
@@ -707,7 +697,16 @@ async function runVerboseCase(
   const cleanupError = themeGate
     ? await themeGate.dispose().catch((error: unknown) => (error instanceof Error ? error : new Error(String(error))))
     : null
-  if (failed) throw withCleanupError(checkError, cleanupError)
+  if (failed) {
+    if (cleanupError) {
+      // The check's own error stays the reported one, thrown unchanged; the
+      // clean-up fault is written where the test report and the log show it.
+      const description = `clean-up failed beside the check: ${cleanupError.message}`
+      test.info().annotations.push({ type: 'clean-up-failure', description })
+      console.error(description)
+    }
+    throw checkError
+  }
   if (cleanupError) throw cleanupError
   return result!
 }
