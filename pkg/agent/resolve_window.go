@@ -139,7 +139,13 @@ func windowCatalog() *catalog.Catalog {
 }
 
 // SetLiveWindowLookup installs rung 4's lookup (T066-10). nil skips the rung.
+// The lookup installed last is the one that counts: this call, also with nil,
+// takes out what belongs to an earlier lookup, the variant of
+// SetLiveWindowConnectionLookup and the reports of SetLiveWindowFailures.
+// Install those after it.
 func SetLiveWindowLookup(fn LiveWindowLookup) {
+	liveWindowConnectionLookupPtr.Store(nil)
+	liveWindowFailuresPtr.Store(nil)
 	if fn == nil {
 		liveWindowLookupPtr.Store(nil)
 		return
@@ -156,7 +162,8 @@ func liveWindowLookup() LiveWindowLookup {
 }
 
 // SetLiveWindowConnectionLookup installs rung 4's lookup that is told the saved
-// connection. nil goes back to the lookup of SetLiveWindowLookup.
+// connection. nil goes back to the lookup of SetLiveWindowLookup. Call it
+// after SetLiveWindowLookup, which removes it.
 func SetLiveWindowConnectionLookup(fn LiveWindowConnectionLookup) {
 	if fn == nil {
 		liveWindowConnectionLookupPtr.Store(nil)
@@ -198,7 +205,8 @@ type LiveWindowFailures struct {
 // context_window_unknown and nothing is asked again early.
 var liveWindowFailuresPtr atomic.Pointer[LiveWindowFailures]
 
-// SetLiveWindowFailures installs them. nil removes them.
+// SetLiveWindowFailures installs them. nil removes them. Call it after
+// SetLiveWindowLookup, which removes them.
 func SetLiveWindowFailures(f *LiveWindowFailures) { liveWindowFailuresPtr.Store(f) }
 
 // retryUnansweredWindowQuery lets the next resolution of (provider, model) ask
