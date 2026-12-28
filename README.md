@@ -186,11 +186,16 @@ For both, we recommend the **full (heavy) Docker image**: it bundles browser aut
 docker run -d \
   -p 127.0.0.1:5000:5000 \
   -e OMNIPUS_GATEWAY_HOST=0.0.0.0 \
+  -e OMNIPUS_GATEWAY_PUBLIC_URL=http://localhost:5000 \
   -v "$PWD/data:/root/.omnipus" \
   ghcr.io/elicify-ai/omnipus:latest
 ```
 
 Then open `http://localhost:5000`. The `OMNIPUS_GATEWAY_HOST=0.0.0.0` line is required: without it the gateway listens only on the container's own loopback and the published port reaches nothing.
+
+`OMNIPUS_GATEWAY_PUBLIC_URL` is the address you type into the browser, port included. Agents need it to show you a preview of what they build; if you publish another port, or open Omnipus from another machine, change it to match. See [Previews in Docker](docs/docker.md#previews-in-docker).
+
+On Docker Desktop (Mac, Windows), use a Docker volume for the data: `-v omnipus-data:/root/.omnipus` in place of the `-v` line above. A folder shared from the computer works too, but then Omnipus may have to use its own checks only, without the kernel sandbox; Settings says so. On Linux both work. See [Data folder on Docker Desktop](docs/docker.md#data-folder-on-docker-desktop).
 
 Or with compose, from a clone of this repository: see the [Docker guide](docs/docker.md#quick-start--docker-compose). Both services in the compose file are profile-gated, so a plain `docker compose up` starts nothing; start the gateway with `--profile gateway` (`docker compose -f docker/docker-compose.yml --profile gateway up -d`).
 
@@ -216,9 +221,12 @@ If you need browser tools inside Docker, use the heavy image below.
 docker build -t omnipus:heavy -f docker/Dockerfile.heavy .
 docker run -d \
   -p 127.0.0.1:5000:5000 \
+  -e OMNIPUS_GATEWAY_PUBLIC_URL=http://localhost:5000 \
   -v "$PWD/data:/home/omnipus/.omnipus" \
   omnipus:heavy
 ```
+
+On Docker Desktop (Mac, Windows), use a Docker volume for the data: `-v omnipus-data:/home/omnipus/.omnipus`. A folder shared from the computer works too, but then Omnipus may have to use its own checks only, without the kernel sandbox; Settings says so. On Linux both work. See [Data folder on Docker Desktop](docs/docker.md#data-folder-on-docker-desktop).
 
 Built from [`docker/Dockerfile.heavy`](docker/Dockerfile.heavy): it builds the web app and the Go binary itself (three stages in all), and its runtime stage is a Debian base, not Alpine. That stage adds Chrome (the full Chrome for Testing build, downloaded while the image is built), `python3` with `pip`, `uv` / `uvx`, `git`, `jq`, and `curl`.
 

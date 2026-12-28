@@ -112,7 +112,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # Layout is FLAT (<root>/chrome), which is binaryLayoutsForRoot's layout #3 and
 # accepted by findPackageChrome. Do NOT add a chrome-linux64/ subdir to satisfy
 # a doctor regression — that masks drift instead of fixing it.
-ARG TARGETARCH=amd64
+ARG TARGETARCH
 RUN set -eux; \
     case "$TARGETARCH" in \
       amd64) CFT_PLATFORM=linux64 ;; \

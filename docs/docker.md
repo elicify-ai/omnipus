@@ -16,6 +16,16 @@ The port comes from `config.json` (`gateway.port`) or the environment variable `
 
 **The bind address is the one setting a container operator must not skip.** Omnipus defaults to binding loopback only — `gateway.host` is `localhost` in the seeded `config.json` (`pkg/datamodel/init.go`) and `127.0.0.1` in the compiled defaults (`pkg/config/defaults.go`). Loopback inside a container means loopback *of the container*, so a published port mapping reaches a closed door. Set `OMNIPUS_GATEWAY_HOST=0.0.0.0` (or `gateway.host` in `config.json`) whenever you publish a port. The examples below do this explicitly.
 
+### Previews in Docker
+
+Set `OMNIPUS_GATEWAY_PUBLIC_URL` as well (or `gateway.public_url` in `config.json`). A gateway listening on all interfaces does not know the address you use, so without this setting an agent's preview of a web page or a development server is refused.
+
+- **It must be exactly the address in your browser, port of your computer included.** For `-p 127.0.0.1:5000:5000` that is `http://localhost:5000`; for `-p 127.0.0.1:8080:5000` it is `http://localhost:8080`. If you open Omnipus from another machine, use that address.
+- **`127.0.0.1` and `localhost` are not the same here.** With `http://localhost:5000` set and `http://127.0.0.1:5000` in the browser, the preview card in the chat keeps showing "Starting dev server...".
+- **After the container restarts, old preview links are gone.** Ask the agent to start the preview again.
+
+No second port is needed. The setting is read at start.
+
 All Omnipus data — `config.json`, `master.key`, sessions, tasks, audit log — lives under `~/.omnipus/` (i.e. `/root/.omnipus/` in the published image, which runs as root, or the path set by `OMNIPUS_HOME`).
 
 ---
@@ -103,9 +113,12 @@ The heavy image runs as a non-root user `omnipus` (UID 1000), so bind-mounts tar
 docker run -d \
   -p 127.0.0.1:5000:5000 \
   -e OMNIPUS_GATEWAY_HOST=0.0.0.0 \
+  -e OMNIPUS_GATEWAY_PUBLIC_URL=http://localhost:5000 \
   -v "$PWD/data:/home/omnipus/.omnipus" \
   omnipus:heavy
 ```
+
+On Docker Desktop (Mac, Windows), use a Docker volume instead: `-v omnipus-data:/home/omnipus/.omnipus`. See [Data folder on Docker Desktop](#data-folder-on-docker-desktop).
 
 It already sets `OMNIPUS_GATEWAY_HOST=0.0.0.0` in the image, so the `-e` flag above is belt-and-braces rather than strictly required. It sets no sandbox mode, so Enforce is chosen, as in the published image. See [Sandbox under Docker](#sandbox-under-docker).
 
@@ -141,6 +154,7 @@ mkdir -p ./data
 docker run -d \
   -p 127.0.0.1:5000:5000 \
   -e OMNIPUS_GATEWAY_HOST=0.0.0.0 \
+  -e OMNIPUS_GATEWAY_PUBLIC_URL=http://localhost:5000 \
   -v "$PWD/data:/root/.omnipus" \
   ghcr.io/elicify-ai/omnipus:latest
 
@@ -149,6 +163,8 @@ open http://localhost:5000
 ```
 
 `OMNIPUS_GATEWAY_HOST=0.0.0.0` is required on the published image. Without it the gateway binds the container's own loopback interface and `http://localhost:5000` on your machine connects to nothing.
+
+On Docker Desktop (Mac, Windows), use a Docker volume for the data instead of the `./data` folder: replace the `-v` line with `-v omnipus-data:/root/.omnipus`. See [Data folder on Docker Desktop](#data-folder-on-docker-desktop).
 
 The onboarding wizard (at `/onboarding`) walks through provider selection, API key entry, model selection and account creation. Complete it before using the chat UI.
 
@@ -234,6 +250,7 @@ The `docker run` and compose examples above use `/root/.omnipus` because they ta
 ```bash
 docker run -d \
   -p 127.0.0.1:5000:5000 \
+  -e OMNIPUS_GATEWAY_PUBLIC_URL=http://localhost:5000 \
   -v "$PWD/data:/home/omnipus/.omnipus" \
   omnipus:heavy
 ```
@@ -307,7 +324,7 @@ Omnipus uses Landlock and seccomp on Linux 5.13+. Landlock file rules, and from 
 | **Enforce by default** | Both images choose Enforce. A mode you saved in Settings, `OMNIPUS_SANDBOX_MODE` or `--sandbox` decides instead. **Settings → Sandbox & network** shows whether the kernel protection is active. If it is not, only Omnipus's own checks apply. The next two rows describe the active protection. |
 | **Files elsewhere in the container** | Writes outside the work folder need a grant. For example, connect the folder or add it under **Allowed folders** in **Settings → Sandbox & network** and restart. There is no blanket write grant for shared `/tmp`. |
 | **Connected (MCP) servers** | Servers started with `npx` or `uvx` keep their downloads in the data folder, under `cache/mcp`, unless you set other folders. On kernel 6.7 or newer they are limited to TCP ports 53, 80 and 443, the preview range and Omnipus's own ports, so a server for a database on another port cannot connect. Details: [MCP servers](operations/tools-configuration.md#where-npx-and-uvx-keep-their-downloads). |
-| **Kernel version** | The kernel inside the container is the host's kernel. The file rules need Linux 5.13 or newer, the port limits 6.7 or newer. Docker Desktop on macOS and Windows runs its own Linux; look in the settings whether the protection is active. On a stock Ubuntu 20.04 host (kernel 5.4) the sandbox falls back to application-level checks. |
+| **Kernel version** | The kernel inside the container is the host's kernel. The file rules need Linux 5.13 or newer, the port limits 6.7 or newer. Docker Desktop on macOS and Windows runs its own Linux; look in the settings whether the protection is active. A new enough kernel is not enough there: with the data folder shared from the computer, Omnipus may have to use its own checks only (see [Data folder on Docker Desktop](#data-folder-on-docker-desktop)). On a stock Ubuntu 20.04 host (kernel 5.4) the sandbox falls back to application-level checks. |
 | **Default seccomp profile** | A seccomp profile is the list of system calls a container may make. In the default profiles we looked at, Docker allows the `landlock_*` calls since 20.10.18 and containerd since 1.6. With an older version, expect only Omnipus's own checks; update the container software to get the sandbox, then check the status in the settings. |
 | **Custom or copied seccomp profile** | It must allow `openat2` as well as the `landlock_*` calls. If Landlock is active but the profile blocks `openat2`, Omnipus refuses commands that need that call before they start: see [Commands are not started in the container](#commands-are-not-started-in-the-container). |
 | **`no-new-privileges`** | Not required but recommended; nested seccomp installation works either way. |
@@ -322,9 +339,43 @@ curl -fsS -H "Authorization: Bearer <token>" \
   http://localhost:5000/api/v1/security/sandbox-status
 ```
 
-It reports the active backend and mode. The gateway also logs the outcome at boot as `sandbox.applied` with `backend` and `mode` fields — but that is an informational-level line and the default log level is `warn`, so raise `gateway.log_level` to `info` if you want to see it in `gateway.log`. Two other outcomes are logged at warning level and appear at the default level: `sandbox.degraded` when the kernel or the container does not offer the sandbox and only Omnipus's own checks apply, and `sandbox.permissive` when the mode is Permissive.
+It reports the active backend and mode. The gateway also logs the outcome at boot as `sandbox.applied` with `backend` and `mode` fields — but that is an informational-level line and the default log level is `warn`, so raise `gateway.log_level` to `info` if you want to see it in `gateway.log`. Two other outcomes are logged at warning level and appear at the default level: `sandbox.degraded` when only Omnipus's own checks apply, and `sandbox.permissive` when the mode is Permissive. `sandbox.degraded` carries a `reason`: the kernel or the container does not offer the sandbox, or, with `data_folder_not_supported`, programs could not open the data folder under it (see [Data folder on Docker Desktop](#data-folder-on-docker-desktop)). The sandbox status shows the same as a note.
 
 **Internal preview / `web_serve` ports.** Agent-generated dev servers bind temporary ports in the range `18000–18999` inside the container. You do not need to publish them — previews are served back through `/preview/` on the main port.
+
+### Data folder on Docker Desktop
+
+On Docker Desktop (Mac, Windows), keep the data in a Docker volume, not in a folder shared from the computer:
+
+```bash
+# Full image (built from docker/Dockerfile.heavy)
+docker run -d \
+  -p 127.0.0.1:5000:5000 \
+  -e OMNIPUS_GATEWAY_PUBLIC_URL=http://localhost:5000 \
+  -v omnipus-data:/home/omnipus/.omnipus \
+  omnipus:heavy
+
+# Published image
+docker run -d \
+  -p 127.0.0.1:5000:5000 \
+  -e OMNIPUS_GATEWAY_HOST=0.0.0.0 \
+  -e OMNIPUS_GATEWAY_PUBLIC_URL=http://localhost:5000 \
+  -v omnipus-data:/root/.omnipus \
+  ghcr.io/elicify-ai/omnipus:latest
+```
+
+With Compose, name the volume in place of `./data` and declare it under a top-level `volumes:` key.
+
+**Why.** On Docker Desktop for Mac, a folder shared from the computer (`-v "$PWD/data:..."`) is refused to every program under the kernel protection, although the protection accepted the rule for it. Agents could then not even list their own work folder. Docker Desktop on Windows was not tried; the same may happen there. On Linux both a volume and a folder work.
+
+**What Omnipus does.** In Enforce, before it switches the kernel protection on, Omnipus tries the data folder under it: list the folder, create a small file, read it back, remove it. If that works without the protection and is refused with it, Omnipus starts with its own checks only. The mode stays Enforce and no command is refused for this reason. **Settings → Sandbox & network** and the sandbox status say that the kernel protection is not active and why, and the log has a `sandbox.degraded` warning with the reason `data_folder_not_supported`. If the try could not be made for another reason, Omnipus logs the warning `sandbox.data_folder_check_failed` and starts as it would without the try.
+
+So a shared data folder works, but without the kernel limits on files and ports. With a volume you get them, where the kernel offers them.
+
+**The limit: an additional folder.** The try covers the data folder only. If the data folder is on a volume and you share only an additional folder from the computer (for example one you connect to a workspace or add under **Allowed folders**), the kernel protection is active, and commands cannot open files in that folder while the mode is Enforce. A command that writes a new file there can leave an empty file behind; files that already exist are not changed. Two ways out:
+
+1. Connect a folder that is on a Docker volume instead.
+2. Or start in Permissive (`-e OMNIPUS_SANDBOX_MODE=permissive`). Permissive blocks nothing: see "What you lose with Permissive" below.
 
 ### Commands are not started in the container
 
