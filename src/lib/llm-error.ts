@@ -3,6 +3,7 @@ import type {
   LLMErrorReplay as GeneratedLLMErrorReplay,
 } from '@/lib/api/generated/asyncapi-types'
 import {
+  llmErrorMessageVariants,
   llmErrorUserAttributions,
   llmErrorUserMessages,
   type LLMErrorAttribution,
@@ -39,8 +40,8 @@ export type LLMErrorCode = GeneratedLLMError['code']
  * verbose-chat preference — this is the minimum a user needs to understand
  * what went wrong. Provider-originated `message` text is NOT shown in the
  * bubble (it can leak provider internals / PII); verbose mode surfaces it
- * via the "Technical details" disclosure as `detail`. The sole exception is
- * the controller-only `delegated_task_limit` code described below.
+ * via the "Technical details" disclosure as `detail`. The exceptions are
+ * described on `getLLMErrorDisplay` below.
  *
  * GENERATED CONTENT — re-exported from
  * `@/lib/api/generated/llm-error-messages`, which is emitted from the
@@ -124,10 +125,27 @@ export function codeToMessage(code: string | undefined): string {
 }
 
 /**
+ * True when a `model_unavailable` message is, word for word, one of that code's
+ * slot-free catalogue variants. Such a sentence is our own generated copy, so
+ * it needs no trust flag; any other text stays off the screen (#2366 FR-11).
+ *
+ * Only this code: its variant tells a refused turn (no reply) from one that
+ * went on with the agent's own model. The codes tool_assembly_duplicate,
+ * external_cli_invalid_config and delegation_not_resumable have slot-free
+ * variants too; what people see for those was not part of #2366 and stays.
+ */
+function isModelUnavailableVariant(code: string, message: string): boolean {
+  if (code !== 'model_unavailable' || SLOT_PATTERN.test(message)) return false
+  return Object.values(llmErrorMessageVariants.model_unavailable ?? {}).includes(message)
+}
+
+/**
  * Compute the display shape for an LLM error.
  *
  * `message` is the generic code→display copy (stable, user-friendly, never
- * leaks provider internals), except for `delegated_task_limit`. That code is
+ * leaks provider internals), with three exceptions: a message the server flags
+ * `provider_message`, a catalogue variant of `model_unavailable` (see
+ * `isModelUnavailableVariant`), and `delegated_task_limit`. That last code is
  * emitted only by the delegation controller; its only variable fields are
  * task label/id, child session id, and the limit that fired. Showing that
  * controller-owned message lets an operator correlate concurrent delegated
@@ -172,7 +190,7 @@ export function getLLMErrorDisplay(
   // At most one guard line is written per call, however many checks fire.
   const trustedHasSlot = trusted && SLOT_PATTERN.test(le.message)
   let message: string
-  if (trusted && !trustedHasSlot) {
+  if ((trusted && !trustedHasSlot) || isModelUnavailableVariant(le.code, le.message)) {
     message = le.message
   } else {
     const fallback = catalogueMessage(le.code)

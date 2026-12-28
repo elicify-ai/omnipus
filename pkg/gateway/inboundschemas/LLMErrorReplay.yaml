@@ -136,8 +136,12 @@ x-user-messages:
     message: "This agent’s working folder could not be opened. Check that the disk has space and the folder is writable."
     attribution: config
   model_unavailable:
+    # #2366 FR-9/FR-10: the message is for a turn that goes on with the agent's own
+    # model; variant no_reply for a refused turn, which has no reply.
     message: "The model you picked isn't available. Any reply here came from the agent's own model. Check the model in Settings."
     attribution: config
+    variants:
+      no_reply: "The model you picked isn't available. Check the model in Settings."
   model_retired:
     # Kept in lockstep with contracts/components/schemas/LLMError.yaml (D9/D11:
     # provider retired the configured model DURING a real call, C-24 trigger).

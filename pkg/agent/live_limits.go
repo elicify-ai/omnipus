@@ -40,11 +40,14 @@ import (
 // cache miss returns (0, false) immediately — ResolveWindow continues to
 // the next rung now — and starts one background fetch for that key; the
 // live value applies at the next resolution (the next reload, the next
-// settings write, the next catalog projection). A failed fetch caches
-// nothing (E9: an expired entry plus a dead endpoint falls through to the
-// catalog/floor for a cloud row and to the context_window_unknown refusal
-// for a local row) and backs off for liveLimitsFailureBackoff so repeated
-// resolutions do not hammer a dead endpoint.
+// settings write, the next catalog projection). One caller waits: a turn
+// that would otherwise be refused for its unknown window waits for a fetch
+// that is already running (InFlight, unknown_window_wait.go, #2366).
+// A failed fetch caches nothing (E9: an expired entry plus a dead endpoint
+// falls through to the catalog/floor for a cloud row and to the
+// context_window_unknown refusal for a local row) and backs off for
+// liveLimitsFailureBackoff so repeated resolutions do not hammer a dead
+// endpoint.
 //
 // Credential: a cloud row is queried only when the credential store has a
 // key for the provider (rung skipped without one, nothing fetched). Local
@@ -92,8 +95,14 @@ type LiveLimitsOptions struct {
 	CachePath string
 	// Credential returns the provider's API key from the credential store,
 	// or "" when there is none. nil means "no credential for anyone": every
-	// cloud row that needs a key is skipped.
+	// cloud row that needs a key is skipped. Local providers use
+	// LocalCredential instead.
 	Credential func(provider string) string
+	// LocalCredential returns the key of the one saved connection of a local
+	// provider that the size question for model goes to at baseURL, or "" when
+	// that connection has none. It must never return another connection's key
+	// (#2366). nil sends no key to any local provider.
+	LocalCredential func(provider, baseURL, model string) string
 	// Client performs the upstream requests. nil uses a plain client with
 	// liveLimitsRequestTimeout.
 	Client *http.Client
@@ -124,6 +133,7 @@ type LiveLimitsOptions struct {
 type LiveLimits struct {
 	cachePath  string
 	credential func(string) string
+	localKey   func(provider, baseURL, model string) string
 	client     *http.Client
 	now        func() time.Time
 	onLanded   func(provider, baseURL, model string, window int)
@@ -131,7 +141,7 @@ type LiveLimits struct {
 	mu       sync.Mutex
 	loaded   bool
 	entries  map[string]liveLimitEntry // key → entry (the on-disk mirror)
-	inflight map[string]struct{}
+	inflight map[string]chan struct{}  // key → closed when its fetch has ended
 	failedAt map[string]time.Time
 	wg       sync.WaitGroup
 
@@ -171,16 +181,20 @@ func NewLiveLimits(opts LiveLimitsOptions) *LiveLimits {
 	ll := &LiveLimits{
 		cachePath:  opts.CachePath,
 		credential: opts.Credential,
+		localKey:   opts.LocalCredential,
 		client:     opts.Client,
 		now:        opts.Now,
 		onLanded:   opts.OnWindowLanded,
 		entries:    map[string]liveLimitEntry{},
-		inflight:   map[string]struct{}{},
+		inflight:   map[string]chan struct{}{},
 		failedAt:   map[string]time.Time{},
 	}
 	ll.lifetime, ll.cancel = context.WithCancel(context.Background())
 	if ll.credential == nil {
 		ll.credential = func(string) string { return "" }
+	}
+	if ll.localKey == nil {
+		ll.localKey = func(string, string, string) string { return "" }
 	}
 	if ll.client == nil {
 		ll.client = &http.Client{Timeout: liveLimitsRequestTimeout}
@@ -226,10 +240,21 @@ func (ll *LiveLimits) Lookup(provider, baseURL, model string) (int, bool) {
 		// write after shutdown.
 		return 0, false
 	}
-	ll.inflight[key] = struct{}{}
+	ll.inflight[key] = make(chan struct{})
 	ll.wg.Add(1)
 	go ll.fetchAndStore(key, target)
 	return 0, false
+}
+
+// InFlight returns a channel that is closed when the fetch now running for the
+// key has ended, whatever its outcome, or nil when none is running. It starts
+// nothing and never blocks. Any number of callers may wait on the channel;
+// Close ends the fetch and so closes it too.
+func (ll *LiveLimits) InFlight(provider, baseURL, model string) <-chan struct{} {
+	key := liveLimitsKey(strings.TrimSpace(provider), strings.TrimSpace(baseURL), strings.TrimSpace(model))
+	ll.mu.Lock()
+	defer ll.mu.Unlock()
+	return ll.inflight[key]
 }
 
 // CachePath returns the resolved on-disk cache file (FR-003:
@@ -285,7 +310,12 @@ func (ll *LiveLimits) planLocked(provider, baseURL, model string) (liveTarget, b
 	if t.baseURL == "" {
 		return t, false
 	}
-	if liveNeedsCredential(provider, locality) {
+	if locality == catalog.LocalityLocal {
+		// Sent when that connection has one, never required.
+		t.apiKey = strings.TrimSpace(ll.localKey(provider, baseURL, model))
+		return t, true
+	}
+	if liveNeedsCredential(provider) {
 		t.apiKey = strings.TrimSpace(ll.credential(provider))
 		if t.apiKey == "" {
 			logger.DebugCF("agent", "Live limits query skipped: no credential in the store for the provider",
@@ -298,12 +328,9 @@ func (ll *LiveLimits) planLocked(provider, baseURL, model string) (liveTarget, b
 	return t, true
 }
 
-// liveNeedsCredential: local rows and OpenRouter need no key; every other
-// cloud row does (FR-003 "rung skipped without one").
-func liveNeedsCredential(provider string, locality catalog.Locality) bool {
-	if locality == catalog.LocalityLocal {
-		return false
-	}
+// liveNeedsCredential: OpenRouter needs no key; every other cloud row does
+// (FR-003 "rung skipped without one"). Local rows never get here.
+func liveNeedsCredential(provider string) bool {
 	return provider != "openrouter"
 }
 
@@ -316,6 +343,8 @@ func (ll *LiveLimits) fetchAndStore(key string, t liveTarget) {
 
 	ll.mu.Lock()
 	defer ll.mu.Unlock()
+	// Closed on every exit below, after the outcome is recorded.
+	defer close(ll.inflight[key])
 	delete(ll.inflight, key)
 	if ll.lifetime.Err() != nil {
 		// Closed while the fetch was in flight: the answer (or the error the
@@ -420,9 +449,17 @@ func (ll *LiveLimits) fetchModelList(ctx context.Context, t liveTarget, path str
 // even tried. It is logged and swallowed here, not returned, so this rung
 // still answers from /api/show exactly as it would if /api/ps had simply
 // found no match.
+//
+// Both requests carry the connection's own key when it has one, as the chat
+// request to the same address does (#2366).
 func (ll *LiveLimits) fetchOllama(ctx context.Context, t liveTarget) (int, error) {
 	host := strings.TrimSuffix(strings.TrimSuffix(t.baseURL, "/"), "/v1")
-	if body, err := ll.do(ctx, http.MethodGet, host+"/api/ps", nil, nil); err == nil {
+	auth := func(req *http.Request) {
+		if t.apiKey != "" {
+			req.Header.Set("Authorization", "Bearer "+t.apiKey)
+		}
+	}
+	if body, err := ll.do(ctx, http.MethodGet, host+"/api/ps", nil, auth); err == nil {
 		var ps struct { // not-wire-format: Ollama /api/ps response
 			Models []map[string]any `json:"models"`
 		}
@@ -441,6 +478,7 @@ func (ll *LiveLimits) fetchOllama(ctx context.Context, t liveTarget) (int, error
 	}
 	payload, _ := json.Marshal(map[string]string{"model": t.model})
 	body, err := ll.do(ctx, http.MethodPost, host+"/api/show", payload, func(req *http.Request) {
+		auth(req)
 		req.Header.Set("Content-Type", "application/json")
 	})
 	if err != nil {

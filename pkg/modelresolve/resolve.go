@@ -20,7 +20,7 @@ import (
 // ── FR-040: how a model reference resolves to a configured row ───────────────
 //
 // A reference is the PAIR (provider, model). There are exactly three rules
-// (ADR-067 FR-040, X-24), and nothing else:
+// (ADR-067 FR-040, X-24; local pairs: #2366), and nothing else:
 //
 //  1. An exact pair — a configured row whose Provider and Model both match —
 //     wins outright.
@@ -28,9 +28,14 @@ import (
 //     OFFERS (the catalog's models for a cloud row, the row's own manual
 //     `models[]` for a local one) resolves to that row carrying the
 //     requested model. This is the ordinary case: a provider row is a
-//     credential plus an endpoint, and the agent picks the model.
+//     credential plus an endpoint, and the agent picks the model. When no row
+//     of the named provider offers the model, its first LOCAL row
+//     (catalog.DeriveLocality) takes it anyway: only the local program knows
+//     what is installed, and it answers for a model it does not have. The row
+//     order is the one pkg/agent's candidateProviderRows routes by.
 //  2. A BARE model id with no provider resolves iff exactly one configured,
-//     non-degraded provider offers it. Two providers offering the same model
+//     non-degraded provider offers it. A local provider counts only when its
+//     row names the model. Two providers offering the same model
 //     is genuinely ambiguous and stays unresolved — guessing between them is
 //     how a turn silently ran on the wrong account.
 //  3. Anything else is unresolved (ADR-068 turns that into `needs_model`).
@@ -67,6 +72,18 @@ func ProviderOffers(mc *config.ModelConfig, model string) bool {
 		return false
 	}
 	return providers.ProviderCatalog().Resolve(strings.TrimSpace(mc.Provider), model).Found()
+}
+
+// rowIsLocal reports whether a configured row (ProviderConfigured) points at
+// a local endpoint: the catalog's classification for a catalog id, else
+// catalog.DeriveLocality on what the operator typed for a custom row.
+func rowIsLocal(mc *config.ModelConfig) bool {
+	id := strings.TrimSpace(mc.Provider)
+	if row, known := providers.CatalogProvider(id); known {
+		return row.Locality == catalog.LocalityLocal
+	}
+	protocol := catalog.Protocol(strings.TrimSpace(mc.Protocol))
+	return catalog.DeriveLocality(id, protocol, mc.Custom, strings.TrimSpace(mc.APIBase)) == catalog.LocalityLocal
 }
 
 // ProviderConfigured reports whether a row's provider id is one the runtime
@@ -119,7 +136,9 @@ func Pair(cfg *config.Config, provider, model string) (*config.ModelConfig, bool
 	}
 
 	if provider != "" {
-		// Rule 1b — the named provider is configured and offers the model.
+		// Rule 1b — the named provider is configured and offers the model, or
+		// is local: then its first local row takes a model no row names.
+		var local *config.ModelConfig
 		for i := range cfg.Providers {
 			mc := cfg.Providers[i]
 			if mc == nil || !ProviderConfigured(mc) {
@@ -131,8 +150,11 @@ func Pair(cfg *config.Config, provider, model string) (*config.ModelConfig, bool
 			if ProviderOffers(mc, model) {
 				return mc, true
 			}
+			if local == nil && rowIsLocal(mc) {
+				local = mc
+			}
 		}
-		return nil, false
+		return local, local != nil
 	}
 
 	// Rule 2 — a bare model id, offered by exactly one provider. Two

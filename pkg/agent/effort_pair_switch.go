@@ -17,6 +17,10 @@ import (
 // frameProviderKey is the bus metadata key carrying the chat frame's provider.
 const frameProviderKey = "provider"
 
+// modelUnavailableVariantNoReply is model_unavailable's sentence for a refused
+// turn: there is no reply, so it does not speak of one (#2366 FR-9).
+const modelUnavailableVariantNoReply = "no_reply"
+
 // frameProvider returns the chat frame's explicit provider ("" = none).
 func frameProvider(meta map[string]string) string {
 	return strings.TrimSpace(meta[frameProviderKey])
@@ -57,10 +61,10 @@ func switchCandidates(cfg *config.Config, provider, model string, agent *AgentIn
 }
 
 // refuseUnresolvedPair ends the turn before any provider call when the frame's
-// explicit (provider, model) pair is not a configured row (D5 row 8): the same
+// explicit (provider, model) pair does not resolve (D5 row 8): the same
 // model_unavailable error event and transcript record as a failed model
-// switch, but the turn does not continue on the previous model, because the
-// caller named the provider exactly.
+// switch, in its no_reply sentence, because the turn does not continue on the
+// previous model: the caller named the provider exactly.
 func (rp *agentLoopRunTurnPrepare) refuseUnresolvedPair(provider, model string, cause error) (agentLoopRunTurnConductorFlow, bool) {
 	rt := rp.rc.rx.rr.rq.ri.rf.rt
 	rp.rc.rx.rr.rq.ri.turnStatus = TurnEndStatusError
@@ -78,7 +82,7 @@ func (rp *agentLoopRunTurnPrepare) refuseUnresolvedPair(provider, model string, 
 	}
 	llm := LLMError{
 		Code:      CodeModelUnavailable,
-		Message:   defaultUserMessage(CodeModelUnavailable),
+		Message:   catalogueSentence(CodeModelUnavailable, modelUnavailableVariantNoReply),
 		Retryable: isRetryable(CodeModelUnavailable),
 		Detail:    buildDetail(nil, err.Error()),
 	}

@@ -165,6 +165,9 @@ export const llmErrorProviderMessages: Partial<Record<LLMErrorCode, string>> = {
  * LLMErrorMessageVariants in llm_error_messages.gen.go.
  */
 export const llmErrorMessageVariants: Partial<Record<LLMErrorCode, Record<string, string>>> = {
+  model_unavailable: {
+    no_reply: "The model you picked isn't available. Check the model in Settings.",
+  },
   external_cli_failed: {
     start: "I couldn't start {cli}: the program could not be launched. Check the CLI worker's program path in Settings.",
     stream_read: "I couldn't finish the run in {cli}: reading its output failed. Retry the task; if it keeps happening, check that {cli} works on its own.",

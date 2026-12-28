@@ -941,6 +941,7 @@ func (rc *runContextWithOptions) initializeAgentLoop() (error, bool) {
 	// stops must not write cache/model_limits.json after RunContext returns.
 	rc.liveLimits = newLiveLimitsForBoot(rc.homePath, rc.credStore, rc.agentLoop, reloadOnLiveWindow(rc.agentLoop))
 	agent.SetLiveWindowLookup(rc.liveLimits.Lookup)
+	agent.SetLiveWindowInFlight(rc.liveLimits.InFlight)
 
 	// Boot-stage background writers, under one cancel-and-join umbrella. The
 	// three goroutines below used to be bare `go` statements: nothing

@@ -217,6 +217,9 @@ var LLMErrorProviderMessages = map[string]string{
 // the closed message slots ({cli} {model} {n} {minutes}); the TypeScript
 // half is llmErrorMessageVariants in src/lib/api/generated/llm-error-messages.ts.
 var LLMErrorMessageVariants = map[string]map[string]string{
+	"model_unavailable": {
+		"no_reply": "The model you picked isn't available. Check the model in Settings.",
+	},
 	"external_cli_failed": {
 		"start":       "I couldn't start {cli}: the program could not be launched. Check the CLI worker's program path in Settings.",
 		"stream_read": "I couldn't finish the run in {cli}: reading its output failed. Retry the task; if it keeps happening, check that {cli} works on its own.",

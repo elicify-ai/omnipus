@@ -11,6 +11,7 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/logger"
+	"github.com/elicify-ai/omnipus/pkg/modelresolve"
 	"github.com/elicify-ai/omnipus/pkg/providers/catalog"
 )
 
@@ -40,7 +41,9 @@ import (
 // lmstudio, or a custom row at a loopback/private host) is never floored.
 // With no override and no live-or-catalog value it is UNKNOWN: the instance
 // is built with window 0 and runTurn refuses the turn with
-// context_window_unknown until the operator sets an override (FR-007/008).
+// context_window_unknown until the endpoint reports a window or the operator
+// sets an override (FR-007/008). A turn first waits for a rung 4 query that is
+// already running (unknown_window_wait.go, #2366).
 //
 // Exempt: an external-CLI WORKER (subagent_3p) manages its own context.
 // Window 0, no source, every budget check skipped (FR-005). The decision is
@@ -92,6 +95,10 @@ type WindowResolution struct {
 // yields a new key. nil means the rung is skipped.
 type LiveWindowLookup func(provider, baseURL, model string) (int, bool)
 
+// LiveWindowInFlight reports the rung 4 query now running for a key: a channel
+// closed when it ends, or nil when none is running (LiveLimits.InFlight).
+type LiveWindowInFlight func(provider, baseURL, model string) <-chan struct{}
+
 var (
 	// windowCatalogPtr is the catalog the resolver reads. The gateway installs
 	// the served catalog at boot (SetWindowCatalog); until then, and in tests
@@ -100,6 +107,8 @@ var (
 	windowCatalogPtr atomic.Pointer[catalog.Catalog]
 	// liveWindowLookupPtr holds rung 4's lookup; nil = skipped.
 	liveWindowLookupPtr atomic.Pointer[LiveWindowLookup]
+	// liveWindowInFlightPtr holds the running-query report; nil = no turn waits.
+	liveWindowInFlightPtr atomic.Pointer[LiveWindowInFlight]
 )
 
 // SetWindowCatalog installs the catalog ResolveWindow resolves against. The
@@ -137,6 +146,31 @@ func liveWindowLookup() LiveWindowLookup {
 	return nil
 }
 
+// SetLiveWindowInFlight installs the report of running rung 4 queries. nil
+// means no turn ever waits for one.
+func SetLiveWindowInFlight(fn LiveWindowInFlight) {
+	if fn == nil {
+		liveWindowInFlightPtr.Store(nil)
+		return
+	}
+	liveWindowInFlightPtr.Store(&fn)
+}
+
+// runningWindowQuery returns the running rung 4 query for the key ResolveWindow
+// asks for (provider, model), or nil when none is running.
+func runningWindowQuery(cfg *config.Config, provider, model string) <-chan struct{} {
+	fn := liveWindowInFlightPtr.Load()
+	if fn == nil {
+		return nil
+	}
+	provider, model = strings.TrimSpace(provider), strings.TrimSpace(model)
+	row := lookupWindowRow(cfg, provider, model)
+	if !row.known {
+		return nil
+	}
+	return (*fn)(provider, row.baseURL, model)
+}
+
 // windowRow is what the resolver needs to know about the provider behind a
 // (provider, model) pair: whether it exists at all, how ADR-067 classifies
 // it, and its base URL for the live key.
@@ -144,6 +178,21 @@ type windowRow struct {
 	known    bool
 	locality catalog.Locality
 	baseURL  string
+	// saved is the configured row behind baseURL for a local provider and for
+	// a provider the catalog does not know; nil otherwise.
+	saved *config.ModelConfig
+}
+
+// LocalWindowConnection returns the saved connection of a local provider that
+// the size question for (provider, model) goes to at baseURL, or nil when no
+// saved connection supplies that address. Its key is the only one the question
+// may carry (#2366).
+func LocalWindowConnection(cfg *config.Config, provider, baseURL, model string) *config.ModelConfig {
+	row := lookupWindowRow(cfg, strings.TrimSpace(provider), strings.TrimSpace(model))
+	if row.locality != catalog.LocalityLocal || row.baseURL != strings.TrimSpace(baseURL) {
+		return nil
+	}
+	return row.saved
 }
 
 // lookupWindowRow classifies provider from the catalog first, then from the
@@ -151,27 +200,53 @@ type windowRow struct {
 // present in cfg.Providers with a base URL — classified by ADR-067's
 // DeriveLocality with custom=true). A provider in neither place is unknown:
 // an override naming it is dead and ignored (US-1.AC10).
-func lookupWindowRow(cfg *config.Config, provider string) windowRow {
+//
+// A local provider is asked at the address the turn's request goes to: the
+// saved address of the row modelresolve.Pair picks for the model (#2366). The
+// catalog's address serves a row without one. A cloud catalog provider is
+// always asked at the catalog's address.
+func lookupWindowRow(cfg *config.Config, provider, model string) windowRow {
 	if p, ok := windowCatalog().Provider(provider); ok {
-		return windowRow{
-			known:    true,
-			locality: p.Locality,
-			baseURL:  p.API,
+		row := windowRow{known: true, locality: p.Locality, baseURL: p.API}
+		if p.Locality == catalog.LocalityLocal {
+			if mc, paired := modelresolve.Pair(cfg, provider, model); paired {
+				row.saved = mc
+				if saved := strings.TrimSpace(mc.APIBase); saved != "" {
+					row.baseURL = saved
+				}
+			}
 		}
+		return row
 	}
 	if cfg != nil {
 		for _, mc := range cfg.Providers {
 			if mc == nil || strings.TrimSpace(mc.Provider) != provider {
 				continue
 			}
-			return windowRow{
-				known:    true,
-				locality: catalog.DeriveLocality(provider, "", true, strings.TrimSpace(mc.APIBase)),
-				baseURL:  strings.TrimSpace(mc.APIBase),
+			first := customWindowRow(provider, mc)
+			if first.locality == catalog.LocalityLocal {
+				if picked, paired := modelresolve.Pair(cfg, provider, model); paired {
+					if row := customWindowRow(provider, picked); row.locality == catalog.LocalityLocal {
+						return row
+					}
+				}
 			}
+			return first
 		}
 	}
 	return windowRow{}
+}
+
+// customWindowRow describes one configured row of a provider the catalog does
+// not know.
+func customWindowRow(provider string, mc *config.ModelConfig) windowRow {
+	base := strings.TrimSpace(mc.APIBase)
+	return windowRow{
+		known:    true,
+		locality: catalog.DeriveLocality(provider, "", true, base),
+		baseURL:  base,
+		saved:    mc,
+	}
 }
 
 // ResolveWindow resolves the effective context window for (provider, model)
@@ -192,7 +267,7 @@ func ResolveWindow(cfg *config.Config, provider, model, agentID string) WindowRe
 		return WindowResolution{Exempt: true}
 	}
 
-	row := lookupWindowRow(cfg, provider)
+	row := lookupWindowRow(cfg, provider, model)
 
 	// Capability: the live-or-catalog value. 0 = nobody knows. Rung 4's
 	// Lookup never blocks: a cold cache answers (0, false) now and the live
@@ -344,5 +419,5 @@ func clampMaxTokensForWindow(w, maxTokens int, model string) int {
 // (US-1.AC10), exported so the /settings/context write can prune the dead ones
 // instead of re-deriving the rule.
 func WindowProviderKnown(cfg *config.Config, provider string) bool {
-	return lookupWindowRow(cfg, strings.TrimSpace(provider)).known
+	return lookupWindowRow(cfg, strings.TrimSpace(provider), "").known
 }
