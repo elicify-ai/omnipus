@@ -40,6 +40,7 @@ Pre-1.0 versions are tracked by the active release branch rather than by tagged 
 
 ### Fixed
 
+- **You can use every installed local model in a chat.** With a provider on your own computer or private network, such as Ollama or LM Studio, the picker next to the message box listed all installed models, but the chat refused a model that wasn't written in the provider's settings. The chat now uses the model you pick. When Omnipus doesn't know yet how much text a local model can read at once, a message waits up to 10 seconds while Omnipus asks the provider, instead of failing right away. If the provider doesn't answer, for example because it isn't running yet, the message says that the provider can't be reached, and your next message asks again. For Ollama, LM Studio and vLLM, Omnipus now asks for this at the address you saved for the provider. If a picked model can't be used and there is no reply, the message no longer mentions a reply from the agent's own model. (#2366)
 - **The agent's browser now follows the "Internal network addresses" list in Settings.** Addresses already on the list now open there too. (#2306)
 - **Settings shows a stored sandbox change as saved.** When a change was stored but not in use yet, the page kept saying "1 unsaved change".
 - **"Shell workspace limit" stays on the screen after a save.** Its choices could be replaced for a moment by a note that the limit cannot be changed there.

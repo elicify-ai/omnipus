@@ -410,6 +410,11 @@ func (rc *agentLoopRunTurnConductor) registerTurnContext() {
 // agentLoopRunTurnPrepare carries the shared state of prepareTurn across its stages.
 type agentLoopRunTurnPrepare struct {
 	rc *agentLoopRunTurnConductor
+
+	// switchAsked names the (provider, model) pair whose context window
+	// question this message's model switch was already free to ask again
+	// (noteSwitchAsked); nil when the message switched no model.
+	switchAsked *[2]string
 }
 
 // prepareTurn emits turn start, resolves workspace and model state, and assembles the initial context.
@@ -494,6 +499,12 @@ func (rp *agentLoopRunTurnPrepare) resolveWorkspaceAndModel() (agentLoopRunTurnC
 	// S-15: a frame naming only the provider asks for the loaded model on
 	// that provider.
 	pairProvider := frameProvider(rp.rc.rx.rr.rq.ri.rf.rt.ts.opts.Metadata)
+	if requested != "" || pairProvider != "" {
+		// A picked model holds for the whole turn, also when it is the loaded one:
+		// the turn runs on its own copy, which a later change of the shared agent
+		// does not reach. The copy keeps the open provider connections.
+		rp.rc.rx.rr.rq.ri.rf.rt.ts.setAgent(rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.snapshotForExternalDispatch())
+	}
 	if requested == "" && pairProvider != "" {
 		requested = rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.Model
 	}
@@ -570,9 +581,13 @@ func (rp *agentLoopRunTurnPrepare) resolveWorkspaceAndModel() (agentLoopRunTurnC
 				// pick now resolves, so this branch only fires for a genuinely
 				// unroutable model (no passthrough provider configured).
 			} else if switchedAgent != nil {
-				// Re-point the turn at the (possibly mutated) agent so
-				// subsequent reads of ts.agent.Model reflect the switch.
-				rp.rc.rx.rr.rq.ri.rf.rt.ts.agent = switchedAgent
+				// Re-point the turn at its private copy so subsequent reads
+				// of ts.agent.Model reflect the switch. The shared agent is
+				// unchanged.
+				if switchedAgent != rp.rc.rx.rr.rq.ri.rf.rt.ts.agent {
+					rp.noteSwitchAsked(switchedAgent)
+				}
+				rp.rc.rx.rr.rq.ri.rf.rt.ts.setAgent(switchedAgent)
 			}
 		}
 	}
@@ -749,12 +764,19 @@ func (rp *agentLoopRunTurnPrepare) assembleInitialContext() (agentLoopRunTurnCon
 	// the first budget check so nothing ever computes a budget from W = 0.
 	// Like the workspace gate above, the refusal is a REAL failed turn:
 	// turn.start went out, the LIFO defers fire on return, and the typed
-	// EventKindError is what the SPA renders.
+	// EventKindError is what the SPA renders. A window query that is already
+	// running is waited for first (#2366).
+	if flow, stop := rp.settleUnknownWindow(); stop {
+		return flow, true
+	}
 	if _, windowExempt, windowUnknown := rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.windowSnapshot(); windowUnknown && !windowExempt {
 		rp.rc.rx.rr.rq.ri.turnStatus = TurnEndStatusError
 		windowProvider, windowModel := rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.primaryModelPair()
-		windowErr := withErrorFacts(fmt.Errorf("%w: agent_id=%s model=%s", ErrContextWindowUnknown, rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.ID, rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.Model),
+		windowErr := withErrorFacts(rp.unknownWindowError(),
 			rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.Name, windowProvider, windowModel)
+		if flow, stop := rp.saveTurnInput(); stop {
+			return flow, true
+		}
 		llm := TranslateTurnError(windowErr)
 		rp.rc.rx.rr.rq.ri.rf.rt.al.emitEvent(
 			EventKindError,
@@ -873,8 +895,7 @@ func (rp *agentLoopRunTurnPrepare) selectTurnProvider() agentLoopRunTurnConducto
 	}
 	rt.providerSelectionChecked = true
 	rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.mu.RUnlock()
-	rp.rc.rx.rr.rq.ri.pendingMessages = append([]providers.Message(nil), rp.rc.rx.rr.rq.ri.rf.rt.ts.opts.InitialSteeringMessages...)
-	rp.rc.rx.rr.rq.ri.pendingSteeringReceipts = append([]string(nil), rp.rc.rx.rr.rq.ri.rf.rt.ts.opts.InitialSteeringCorrelationIDs...)
+	rp.queueInitialSteering()
 	return agentLoopRunTurnConductorNext
 }
 

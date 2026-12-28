@@ -4178,12 +4178,15 @@ components:
           neutral_variants:
             path: "{agent}'s working folder ({path}) could not be opened: {reason}."
         model_unavailable:
+          # #2366 FR-9/FR-10: the message is for a turn that goes on with the agent's own
+          # model; variant no_reply for a refused turn, which has no reply.
           message: "The model you picked isn't available. Any reply here came from the agent's own model. Check the model in Settings."
           attribution: config
           # Notifications spec §13.2 and §13.7: the line filled from facts known where the error arose; without them the plain message.
           variants:
             switched: "{model_requested} isn't available right now, so this reply used {model_used}. Check the model in the agent's settings."
             not_sent: "{model} from {provider} isn't available, so I didn't answer. Pick a new model in the agent's settings and send your message again."
+            no_reply: "The model you picked isn't available. Check the model in Settings."
           neutral_variants:
             switched: "{model_requested} isn't available right now, so this reply used {model_used}. Check the model in the agent's settings."
             not_sent: "{model} from {provider} isn't available, so there is no reply. Pick a new model in the agent's settings and send the message again."
@@ -4749,12 +4752,15 @@ components:
           neutral_variants:
             path: "{agent}'s working folder ({path}) could not be opened: {reason}."
         model_unavailable:
+          # #2366 FR-9/FR-10: the message is for a turn that goes on with the agent's own
+          # model; variant no_reply for a refused turn, which has no reply.
           message: "The model you picked isn't available. Any reply here came from the agent's own model. Check the model in Settings."
           attribution: config
           # Notifications spec §13.2 and §13.7: the line filled from facts known where the error arose; without them the plain message.
           variants:
             switched: "{model_requested} isn't available right now, so this reply used {model_used}. Check the model in the agent's settings."
             not_sent: "{model} from {provider} isn't available, so I didn't answer. Pick a new model in the agent's settings and send your message again."
+            no_reply: "The model you picked isn't available. Check the model in Settings."
           neutral_variants:
             switched: "{model_requested} isn't available right now, so this reply used {model_used}. Check the model in the agent's settings."
             not_sent: "{model} from {provider} isn't available, so there is no reply. Pick a new model in the agent's settings and send the message again."

@@ -1412,7 +1412,10 @@ func (al *AgentLoop) writeTurnCancelledRestartForActiveTurns() {
 	al.activeTurnStates.Range(func(key, value any) bool {
 		sessionKey, _ := key.(string)
 		ts, _ := value.(*turnState)
-		if ts == nil || ts.agent == nil || ts.agent.Sessions == nil {
+		if ts == nil {
+			return true
+		}
+		if agent := ts.currentAgent(); agent == nil || agent.Sessions == nil {
 			return true
 		}
 

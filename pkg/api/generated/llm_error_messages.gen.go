@@ -273,6 +273,7 @@ var LLMErrorMessageVariants = map[string]map[string]string{
 		"path": "I couldn't open my working folder ({path}): {reason}. Check disk space and folder permissions.",
 	},
 	"model_unavailable": {
+		"no_reply": "The model you picked isn't available. Check the model in Settings.",
 		"not_sent": "{model} from {provider} isn't available, so I didn't answer. Pick a new model in the agent's settings and send your message again.",
 		"switched": "{model_requested} isn't available right now, so this reply used {model_used}. Check the model in the agent's settings.",
 	},
