@@ -161,13 +161,36 @@ export function ModelPicker({
     if (providersQuery.isError) void providersQuery.refetch()
   }
 
+  // The agent's own model stays on offer when no usable provider lists it: as
+  // the first row, with the usual default mark. It is added only once both
+  // lists are loaded, so a list that is late or failed never looks as if the
+  // model were missing from it. A listed agent model is left exactly as it is,
+  // and so is an empty list: its hint and the way to type a name stay.
+  const listsLoaded = !listFailed && !agentsQuery.isPending && !providersQuery.isPending
+  const unlistedAgentModel = listsLoaded && availableModels.length > 0 && agentPair.model && !availableModels.includes(agentPair.model)
+    ? agentPair.model
+    : null
+  const offeredGroups = unlistedAgentModel
+    ? [{ providerName: '', providerId: agentPair.provider ?? undefined, models: [unlistedAgentModel] }, ...providerGroups]
+    : providerGroups
+
   function onSelectorChange(model: string) {
     // An empty pick hands the chat back to the agent's model (no switch to map).
     if (model === '') {
       clearModelField()
       return
     }
+    // The unlisted agent model cannot be stored as a pick of this chat: no
+    // provider offers it. Choosing its row hands the chat back to the agent.
+    if (model === unlistedAgentModel) {
+      if (nextModel) clearModelField()
+      return
+    }
     effort.switcher.selectorHandlers.onChange(model)
+  }
+  function onSelectorPairChange(pair: { model: string; provider: string }) {
+    if (pair.model === unlistedAgentModel) return
+    effort.switcher.selectorHandlers.onPairChange(pair)
   }
 
   return (
@@ -187,14 +210,14 @@ export function ModelPicker({
         value={nextModel ?? ''}
         valueProvider={displayProvider}
         onChange={onSelectorChange}
-        onPairChange={effort.switcher.selectorHandlers.onPairChange}
+        onPairChange={onSelectorPairChange}
         // #1436: mark the agent's default row so the user can see which model
         // is the default and switch back to it deliberately. The mark follows
         // the (provider, model) pair, not the bare slug.
         defaultModel={agentPair.model}
         defaultProvider={agentPair.provider}
         placeholder={placeholder}
-        providerGroups={providerGroups}
+        providerGroups={offeredGroups}
         triggerTestId="composer-model-selector"
         // #2062 (visual audit F14): a 28rem list so long vendor/model ids
         // read in full instead of being cut at their start.
