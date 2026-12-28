@@ -66,6 +66,8 @@ The serving tool has two ways to publish. The agent picks one depending on wheth
 | Finished files | A folder of built files from the workspace | Linux, macOS and Windows | With default settings between 1 minute and 24 hours; the operator can change those bounds |
 | Development server | A live development command the agent starts, such as `vite dev` | Linux only | 30 minutes without a visitor, or 4 hours in total |
 
+A development server gets up to 60 seconds to start. If the command ends before that, or the server doesn't answer in time, the agent gets an error with the command's last output and the server is stopped. Stopping the agent's turn during the wait stops the server too. When a development server is stopped or its link expires, the command and everything it started are ended, so the port is free again.
+
 A few details behind the table:
 
 - For a finished-files preview, put `index.html` at the published folder's root; the directory link requests that file. If it is missing, that request fails. A development server handles its own root URL.

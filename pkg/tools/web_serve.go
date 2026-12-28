@@ -28,12 +28,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net"
 	"os/exec"
 	"runtime"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/elicify-ai/omnipus/pkg/audit"
@@ -88,10 +86,6 @@ func normalisePort(v any) (int32, error) {
 	}
 	return 0, fmt.Errorf("port must be a number, got %T", v)
 }
-
-// webServeDevServerStartupGrace is how long to wait after spawning the child
-// before registering it. Long enough for the child to bind its port.
-const webServeDevServerStartupGrace = 3 * time.Second
 
 // WebServeDevConfig is the runtime config snapshot for web_serve dev mode.
 // It replaces the RunInWorkspaceConfig that lived in the now-removed
@@ -735,6 +729,9 @@ func (t *WebServeTool) executeDev(ctx context.Context, rawPath, command string, 
 		"HOST=127.0.0.1",
 	}, tempEnv...)
 
+	// Only what this start writes to the log is shown when it fails.
+	logFrom := devLogSize(absDir)
+
 	// Spawn the background child. Release the reservation if the spawn fails.
 	cmd, spawnErr := t.spawnDevChild(command, absDir, envSlice, exposePort, kernelPolicy)
 	if spawnErr != nil {
@@ -747,53 +744,48 @@ func (t *WebServeTool) executeDev(ctx context.Context, rawPath, command string, 
 
 	// Reap goroutine: log exit outcome and clean up registration.
 	bgPid := cmd.Process.Pid
+	exited := make(chan struct{})
+	exitCode := -1 // read only after exited is closed
 	go func() {
 		waitErr := cmd.Wait()
-		exitCode := -1
+		code := -1
 		if waitErr == nil {
-			exitCode = 0
+			code = 0
 		} else {
 			var ee *exec.ExitError
 			if errors.As(waitErr, &ee) {
-				exitCode = ee.ExitCode()
+				code = ee.ExitCode()
 			}
 		}
+		exitCode = code
+		close(exited)
 		// The preview token grants access to the served app; never log it (#914).
 		slog.Info("web_serve: dev server exited",
 			"agent_id", agentID, "pid", bgPid,
-			"exit_code", exitCode, "error", waitErr)
+			"exit_code", code, "error", waitErr)
 		t.devReg.Unregister(token)
 	}()
 
-	// Brief startup grace so the dev server binds before the first request.
-	select {
-	case <-ctx.Done():
-	case <-time.After(webServeDevServerStartupGrace):
-	}
-
-	// H7: TCP-probe the bind address after the grace period. If the child
-	// failed to bind (e.g. cross-agent port collision where another process
-	// already holds the port), the probe fails immediately and we surface a
-	// real IsError instead of returning a token URL that points at a corpse.
-	// 50 ms is enough to distinguish "process dead / bind failed" from "bind
-	// in progress" — we already waited 3 s above.
-	probeAddr := fmt.Sprintf("127.0.0.1:%d", exposePort)
-	probeConn, probeErr := net.DialTimeout("tcp", probeAddr, 50*time.Millisecond)
-	if probeErr != nil {
-		// The child spawned but never bound a reachable loopback port. Kill it so
-		// we don't leak an orphaned dev-server process (the reap goroutine logs
-		// its exit; Unregister here is idempotent with the reap's own Unregister).
-		_ = cmd.Process.Signal(syscall.SIGTERM)
+	// Wait until the port answers, as long as the program is still running.
+	// Every other end stops the server (Unregister ends its whole process
+	// group and is idempotent with the reap's own) and shows the program's
+	// own last output.
+	switch awaitDevServer(ctx, exposePort, exited) {
+	case devStartUp:
+	case devStartEnded:
 		t.devReg.Unregister(token)
-		return &ToolResult{
-			IsError: true,
-			ForLLM: fmt.Sprintf(
-				"web_serve: dev server on port %d did not bind after %s grace period "+
-					"(TCP probe failed: %v); likely port collision — choose a different port",
-				exposePort, webServeDevServerStartupGrace, probeErr),
-		}
+		return &ToolResult{IsError: true, ForLLM: fmt.Sprintf(
+			"web_serve: the dev server command ended before port %d answered (exit code %d).%s",
+			exposePort, exitCode, devLogSince(absDir, logFrom))}
+	case devStartStopped:
+		t.devReg.Unregister(token)
+		return &ToolResult{IsError: true, ForLLM: "web_serve: stopped while the dev server was starting. The server was stopped."}
+	default:
+		t.devReg.Unregister(token)
+		return &ToolResult{IsError: true, ForLLM: fmt.Sprintf(
+			"web_serve: the dev server is still running, but port %d did not answer within %s. It was stopped.%s",
+			exposePort, webServeDevServerStartupWait, devLogSince(absDir, logFrom))}
 	}
-	_ = probeConn.Close()
 
 	// ADR-094 FR-022: the dev result carries the same dual-URL contract as
 	// the static one — isolated_url on Mode 1 only (S-1.1), absent on Mode 2
