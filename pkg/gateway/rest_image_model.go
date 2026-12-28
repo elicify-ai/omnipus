@@ -225,7 +225,8 @@ func (a *restAPI) auditImageModelChangeByAgent(ctx context.Context, old, next *c
 
 // auditImageModelChange writes provider.image_model.changed. It is the one
 // place for every way of changing the image model (the settings route, PUT
-// /api/v1/config and set_config), called once after config.json was written.
+// /api/v1/config, set_config and removing the provider the image model names),
+// called once after config.json was written.
 // It writes nothing when old and next are the same pair. It never fails the
 // change, as for the default model.
 func (a *restAPI) auditImageModelChange(by imageModelChange, old, next *config.ImageCreationModel) {
