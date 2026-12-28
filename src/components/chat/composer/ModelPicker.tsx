@@ -204,6 +204,8 @@ export function ModelPicker({
           ? 'Could not refresh the model list. The model shown may be out of date.'
           : 'Could not load the model list.'}
         onRetryCatalog={listFailed ? retryLists : undefined}
+        // A typed name switches this chat's model, so it is taken only when confirmed.
+        typedModelFor={chatKey}
         open={modelSelectorOpen}
         onOpenChange={setModelSelectorOpen}
         disabled={disabled}
