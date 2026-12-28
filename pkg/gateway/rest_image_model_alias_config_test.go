@@ -10,8 +10,8 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/config"
 )
 
-// #2310 T-05: config writes validate effective pair changes, not key spelling;
-// omission on an unrelated write is not a request to clear the picture model.
+// #2310 T-05: an unrelated section leaves the pair alone. Replacing
+// agents.defaults can remove it, and changed pairs are validated by effect.
 func TestConfigPUTImageModelAliasOmitAndClear(t *testing.T) {
 	const path = "/api/v1/config"
 	const provider, model = "openrouter", "typed/configured-image"
@@ -57,27 +57,45 @@ func TestConfigPUTImageModelAliasOmitAndClear(t *testing.T) {
 		f.expectAudit(t, seedAudit)
 	})
 
-	t.Run("omitting the image setting preserves the pair", func(t *testing.T) {
+	t.Run("saving outside agent defaults preserves the pair", func(t *testing.T) {
+		f := seed(t)
+		const port = 8083
+		before := decodeImageSettingsDisk(t, f)
+		require.NotEqual(t, port, before.Gateway.Port)
+		w := f.request(http.MethodPut, path, `{"gateway":{"port":8083}}`)
+		require.Equal(t, http.StatusOK, w.Code, "unrelated gateway save: %s", w.Body.String())
+		saved := decodeImageSettingsDisk(t, f)
+		require.Equal(t, port, saved.Gateway.Port, "the unrelated change really persisted")
+		require.Equal(t, pair, saved.Agents.Defaults.ImageCreationModel)
+		f.expectAudit(t, seedAudit)
+	})
+
+	assertRemoval := func(t *testing.T, f *laneB2ImageRESTFixture) {
+		t.Helper()
+		require.Nil(t, decodeImageSettingsDisk(t, f).Agents.Defaults.ImageCreationModel)
+		readback := laneB2ImageError(t, f.request(http.MethodGet, laneB2ImageModelPath, ""), http.StatusNotFound)
+		require.Equal(t, "no image model", readback.Error)
+		f.expectAudit(t, seedAudit, []string{provider, model, "", ""})
+	}
+
+	t.Run("replacing agent defaults without the pair removes it", func(t *testing.T) {
 		f := seed(t)
 		const temperature = 0.125
 		before := decodeImageSettingsDisk(t, f)
 		require.NotEqual(t, new(temperature), before.Agents.Defaults.Temperature)
 		w := f.request(http.MethodPut, path, laneB2ConfigBody(t, map[string]any{"temperature": temperature}))
-		require.Equal(t, http.StatusOK, w.Code, "unrelated defaults save: %s", w.Body.String())
+		require.Equal(t, http.StatusOK, w.Code, "defaults replacement: %s", w.Body.String())
 		saved := decodeImageSettingsDisk(t, f)
-		require.Equal(t, new(temperature), saved.Agents.Defaults.Temperature, "the unrelated change really persisted")
-		require.Equal(t, pair, saved.Agents.Defaults.ImageCreationModel, "omission preserves both configured fields")
-		f.expectAudit(t, seedAudit)
+		require.Equal(t, new(temperature), saved.Agents.Defaults.Temperature)
+		f.expectDisk(t, "", "")
+		assertRemoval(t, f)
 	})
 
 	t.Run("explicit null clears the pair", func(t *testing.T) {
 		f := seed(t)
 		w := f.request(http.MethodPut, path, laneB2ConfigBody(t, map[string]any{"image_creation_model": nil}))
 		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-		require.Nil(t, decodeImageSettingsDisk(t, f).Agents.Defaults.ImageCreationModel)
-		readback := laneB2ImageError(t, f.request(http.MethodGet, laneB2ImageModelPath, ""), http.StatusNotFound)
-		require.Equal(t, "no image model", readback.Error)
-		f.expectAudit(t, seedAudit, []string{provider, model, "", ""})
+		assertRemoval(t, f)
 	})
 
 	t.Run("changed alias is validated even beside the canonical spelling", func(t *testing.T) {

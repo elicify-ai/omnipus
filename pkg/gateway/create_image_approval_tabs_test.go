@@ -106,7 +106,7 @@ func TestStoppedApprovedPictureSettlesTwoTabsAndReconnect(t *testing.T) {
 	end, ok := event.Payload.(agent.TurnEndPayload)
 	require.True(t, ok)
 	require.Equal(t, f.sid, end.SessionID)
-	require.Equal(t, agent.TurnEndStatusAborted, end.Status)
+	require.Equal(t, agent.TurnEndStatusCompleted, end.Status, "graceful Stop before dispatch does not hard-abort the turn")
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	require.True(t, f.loop.WaitForActiveRequestsContext(ctx), "the stopped turn has exited")
