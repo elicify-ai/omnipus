@@ -53,6 +53,8 @@ flowchart LR
 
 Any message you send to an agent in this workspace hands the browser back. So does a message from a connected chat channel, such as Telegram, once it reaches the workspace's conversation. Results of helpers and timers don't, and neither does answering a question card.
 
+If a browser action cannot run because you are driving or another agent is still using the tab, the action shows **Cancelled** in chat, even after you reload. That label applies to the action, not the whole reply.
+
 An agent can also offer you the browser for a check only a person can solve. Handover itself does not stop the run. For a password or a code, it is told to ask on a card first when it can. Send a message when you are done to return control.
 
 ## Logins

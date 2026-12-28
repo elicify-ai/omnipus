@@ -2210,6 +2210,8 @@ func (ex *agentLoopRunTurnToolsExecute) recordToolResult(tc providers.ToolCall) 
 		tcStatus = "interrupted"
 	case ex.toolResult.IsError:
 		tcStatus = "error"
+	case ex.toolResult.Deferred != nil:
+		tcStatus = "cancelled"
 	}
 	ex.tcRecord = session.ToolCall{
 		ID:               session.ToolCallID(ex.toolCallID),
