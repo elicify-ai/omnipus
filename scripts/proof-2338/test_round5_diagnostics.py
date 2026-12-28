@@ -38,7 +38,7 @@ const mode = { waitFor: async () => {}, isChecked: async () => fault !== 'mode' 
 const page = {
   setDefaultTimeout() {}, goto: async () => {},
   locator(sel) {
-    if (sel !== 'p') return { pressSequentially: async () => rejected('sign-in'), waitFor: async () => {} };
+    if (sel !== 'p') return { pressSequentially: async () => rejected('sign-in') };
     return { filter: ({hasText}) => ({
       waitFor: async () => rejected('sentence'),
       isVisible: async () => fault === 'opposite',
@@ -49,7 +49,7 @@ const page = {
     if (role === 'heading') return { waitFor: async () => rejected('page') };
     if (role === 'radio') return mode;
     return { click: async () => {} };
-  }, waitForURL: async () => {}, waitForLoadState: async () => {},
+  }, waitForEvent: async () => {}, url: () => 'http://127.0.0.1:12345/#/',
 };
 Module._load = function(path, ...args) {
   if (path === 'fixture-playwright') return { chromium: {
