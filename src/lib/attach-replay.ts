@@ -3,7 +3,7 @@ import type { ServerFrame } from '@/lib/api/generated/asyncapi-types'
 type AttachRequest = { sessionId: string; generation: number; started: boolean } // not-wire-format: ordered socket request ownership
 type PendingAttach = { frames: ServerFrame[]; outstanding: number; latestGeneration: number; bytes: number; progressive: boolean } // not-wire-format: private replay retention
 
-type ReplayBufferOptions = { maxBytes?: number; maxFrames?: number; onLimit?: (sessionId: string) => void } // not-wire-format: local allocation policy
+type ReplayBufferOptions = { maxBytes?: number; maxFrames?: number; onLimit?: (sessionId: string) => void; onAnswer?: () => void } // not-wire-format: local allocation policy
 
 // Bound serialized UTF-16 retention and object count, not total browser heap.
 export const MAX_REPLAY_BUFFER_BYTES = 8 * 1024 * 1024
@@ -129,6 +129,8 @@ export class AttachReplayBuffer {
     // Only the serialized head can end; sequenced/message/provider errors cannot.
     const refused = ownsGeneration && !request.started && refusal
     const delivered = refused && !explicitSessionId ? { ...frame, session_id: sessionId } : frame
+    // From here on the server has decided what this answer tells.
+    if (ownsGeneration && (request.started || frame.type === 'catch_up_complete' || refused || failed)) this.options.onAnswer?.()
     if (ownsGeneration && request.generation !== replay.latestGeneration) markSuperseded(delivered)
     if (ownsGeneration && failed) this.discardFailedHistory(replay)
     const ready = this.retain(sessionId, replay, delivered)

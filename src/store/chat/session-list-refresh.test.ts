@@ -24,8 +24,10 @@ let mostRunning: number
 let pageTimeMs: number
 let unsubscribe: () => void
 let serverTitle: string
+let serverNeedsAttention: boolean
 
 const reloads = () => requests.filter((url) => url === FIRST_PAGE).length
+const shownMarks = () => queryClient.getQueryData<Session[]>(['sessions'])?.map((session) => session.needs_attention)
 const shownTitles = () => queryClient.getQueryData<Session[]>(['sessions'])?.map((session) => session.title)
 const finishedReads = () => queryClient.getQueryState(['sessions'])?.dataUpdateCount ?? 0
 
@@ -33,7 +35,7 @@ function chat(title: string) {
   return {
     id: 'chat-1', agent_id: 'mia', title, type: 'chat', status: 'active',
     created_at: '2026-12-01T00:00:00Z', updated_at: '2026-12-01T00:00:00Z',
-    channel: 'webchat', stats: {
+    needs_attention: serverNeedsAttention, channel: 'webchat', stats: {
       tokens_in: 0, tokens_out: 0, tokens_total: 0, cost: 0, tool_calls: 0, message_count: 1,
     }, partitions: [], agent_ids: ['mia'],
   }
@@ -48,6 +50,12 @@ function helperChanged(i: number): ServerFrame {
 
 const approvalClosed = {
   type: 'tool_approval_resolved', approval_id: 'approval-1', state: 'approved', session_id: SID,
+} as unknown as ServerFrame
+
+const approvalOpened = {
+  type: 'tool_approval_required', approval_id: 'approval-1', tool_call_id: 'call-1', tool_name: 'bash',
+  args: { command: 'ls' }, agent_id: 'mia', session_id: SID, turn_id: 'turn-1', expires_in_ms: 30_000,
+  offered_actions: ['allow_once', 'allow_for', 'deny', 'cancel'], allow_durations: ['1h', '3h', '1d'],
 } as unknown as ServerFrame
 
 const chatEvent = (frame: ServerFrame) => useChatStore.getState().handleFrame(frame)
@@ -67,6 +75,7 @@ beforeEach(() => {
   mostRunning = 0
   pageTimeMs = 5
   serverTitle = 'before'
+  serverNeedsAttention = false
   vi.stubGlobal('fetch', vi.fn(async (input: string | URL, init?: RequestInit) => {
     const url = String(input)
     if (url !== FIRST_PAGE && url !== SECOND_PAGE) throw new Error(`Unexpected request: ${url}`)
@@ -221,5 +230,85 @@ describe('chat events and the shared chat list', () => {
     expect(finishedReads(), '20 seconds are enough for several 3-second reads').toBeGreaterThanOrEqual(5)
     expect(mostRunning).toBe(1)
     expect(signals.some((signal) => signal.aborted)).toBe(false)
+  })
+
+  it.each([
+    ['opens', approvalOpened, true],
+    ['closes', approvalClosed, false],
+  ])('an approval that %s in the middle of a burst changes the attention mark at once', async (_name, frame, marked) => {
+    serverNeedsAttention = !marked
+    openList()
+    await vi.advanceTimersByTimeAsync(100)
+    chatEvent(helperChanged(1))
+    await vi.advanceTimersByTimeAsync(100)
+    expect(shownMarks()).toEqual([!marked])
+
+    serverNeedsAttention = marked
+    chatEvent(frame)
+    await vi.advanceTimersByTimeAsync(20)
+    expect(shownMarks(), '120 ms into the burst, long before its second is over').toEqual([marked])
+    expect(reloads()).toBe(3)
+  })
+})
+
+// Search, usage and the open helper lists are kept under the same first key
+// part, but they are lists of their own.
+describe('chat events and the other lists of chats', () => {
+  const SEARCH = ['sessions', 'flat']
+  let searchReads: { release: (rows: string) => void; signal: AbortSignal }[]
+  let closeSearch: () => void
+  const searchRows = () => queryClient.getQueryData<string>(SEARCH)
+
+  beforeEach(() => {
+    searchReads = []
+    closeSearch = new QueryObserver(queryClient, {
+      queryKey: SEARCH,
+      queryFn: ({ signal }) => new Promise<string>((release) => { searchReads.push({ release, signal }) }),
+      staleTime: Infinity,
+      retry: false,
+    }).subscribe(() => {})
+  })
+
+  afterEach(() => {
+    closeSearch()
+    for (const read of searchReads) read.release('late')
+  })
+
+  it('a search that never answers does not hold up the attention mark', async () => {
+    openList()
+    await vi.advanceTimersByTimeAsync(100)
+    expect(searchReads, 'the search still waits for its answer').toHaveLength(1)
+    serverNeedsAttention = true
+    chatEvent(approvalOpened)
+    await vi.advanceTimersByTimeAsync(20)
+    expect(shownMarks()).toEqual([true])
+  })
+
+  it('a search read before the events is finished, not cancelled, and read once more', async () => {
+    openList()
+    await vi.advanceTimersByTimeAsync(100)
+    for (let i = 1; i <= 5; i++) {
+      chatEvent(helperChanged(i))
+      await vi.advanceTimersByTimeAsync(1_000)
+    }
+    expect(searchReads).toHaveLength(1)
+    searchReads[0].release('before the events')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(searchRows()).toBe('before the events')
+    expect(searchReads).toHaveLength(2)
+    expect(searchReads[0].signal.aborted).toBe(false)
+    searchReads[1].release('after the events')
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(searchRows()).toBe('after the events')
+    expect(searchReads).toHaveLength(2)
+  })
+
+  it('an idle search is read again once per reload of the shared list', async () => {
+    openList()
+    searchReads[0].release('before')
+    await vi.advanceTimersByTimeAsync(100)
+    chatEvent(helperChanged(1))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(searchReads).toHaveLength(2)
   })
 })

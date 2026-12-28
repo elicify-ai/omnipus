@@ -24,6 +24,7 @@ vi.mock('@tanstack/react-router', () => ({
   Link: ({ children }: { children?: ReactNode }) => children ?? null,
 }))
 
+import { authenticatedBeforeLoad } from '@/routes/-authenticatedBeforeLoad'
 import { AppShell } from './AppShell'
 
 installEntryLoadingHooks()
@@ -46,4 +47,21 @@ it('startup loads agents and application state but sends no unused GET tasks', a
   expect(http.paths.filter(path => path === '/api/v1/agents'), 'positive control: agents prefetch remains').toEqual(['/api/v1/agents'])
   expect(http.paths.filter(path => path.startsWith('/api/v1/tasks')), 'startup must not request an unused list').toEqual([])
   expect(queryClient.getQueryCache().find({ queryKey: ['tasks'], exact: true }), 'no unused bare cache entry').toBeUndefined()
+})
+
+it('a cold start asks for the application state once: the route check and the shell share the answer', async () => {
+  const state: AppState = {
+    onboarding_complete: true, dev_mode_bypass: false,
+    identity: { mode: 'local', edition: 'core', signed_in: true },
+  }
+  http.replies.set('/api/v1/state', () => json(state))
+  http.replies.set('/api/v1/auth/validate', () => json({ username: 'loading-reader', role: 'admin' }))
+  http.replies.set('/api/v1/notifications', () => json({ items: [], unread_count: 0, revision: 0 }))
+  http.replies.set('/api/v1/gateway/god-mode', () => json({ enabled: false, available: false, supported: true, persisted: false }))
+  await authenticatedBeforeLoad({ location: { href: '/' } })
+  expect(http.paths.filter(path => path === '/api/v1/state'), 'the route check asked').toHaveLength(1)
+  render(<QueryClientProvider client={queryClient}><AppShell /></QueryClientProvider>)
+  await waitFor(() => expect(queryClient.getQueryData(['agents'])).toEqual([agent(), agent('second')]))
+  await settle()
+  expect(http.paths.filter(path => path === '/api/v1/state'), 'the shell did not ask again').toHaveLength(1)
 })
