@@ -1634,7 +1634,11 @@ func (ex *agentLoopRunTurnToolsExecute) guardAndDispatch(tc providers.ToolCall) 
 		ex.rx.rr.rq.ri.rf.rt.al.emitToolAutoApprovedAudit(execCtx, ex.rx.rr.rq.ri.rf.rt.ts, ex.toolName, ex.autoPin)
 	}
 	execCtx = ex.withOtherTools(execCtx, tc)
-	if !ex.startCall(tc, toolStart) {
+	started, stopped := ex.startCall(tc, toolStart)
+	if stopped {
+		return ex.skipAfterStop(tc)
+	}
+	if !started {
 		ex.rx.rr.rq.ri.turnStatus = TurnEndStatusAborted
 		ex.rx.ret0, ex.rx.ret1 = ex.rx.rr.rq.ri.rf.rt.al.abortTurn(ex.rx.rr.rq.ri.rf.rt.ts, "before_tool_exec", hardInterruptAbortReason)
 		ex.ret0 = agentLoopRunTurnToolsReturn
@@ -1852,7 +1856,10 @@ func (ex *agentLoopRunTurnToolsExecute) deliverToolOutput() {
 		// audienceFor also calls steer.BoundaryObserver.Observe before this
 		// decision is acted on (FR-B-014).
 		mediaAudience := ex.rx.rr.rq.ri.rf.rt.al.audienceFor(ex.rx.ctx, steer.BoundaryMedia, ex.rx.rr.rq.ri.rf.rt.ts.transcriptSessionID)
-		if mediaAudience != steer.AudienceUser {
+		if !ex.admitHandover() {
+			logger.InfoCF("agent", "Created picture not handed over: Stop was accepted",
+				map[string]any{"tool": ex.toolName, "tool_call_id": ex.toolCallID})
+		} else if mediaAudience != steer.AudienceUser {
 			logger.DebugCF("agent", "Steered session: media contained (not sent to a channel)",
 				map[string]any{"tool": ex.toolName, "session_id": ex.rx.rr.rq.ri.rf.rt.ts.transcriptSessionID})
 		} else if ts := ex.rx.rr.rq.ri.rf.rt.ts; ex.rx.rr.rq.ri.rf.rt.al.mainConnectorTurn(ts.channel, ts.transcriptSessionID) {

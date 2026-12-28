@@ -15,21 +15,28 @@ const stopSkipMessage = "Skipped: the turn was stopped before this tool call cou
 // call of the assistant message keeps its paired result. It holds for every
 // tool. A step of browser_steps is not a waiting call: its call has started.
 func (ex *agentLoopRunTurnToolsExecute) refuseAfterStop(tc providers.ToolCall) (agentLoopRunTurnToolsExecuteFlow, bool) {
-	ts := ex.rx.rr.rq.ri.rf.rt.ts
-	if ex.step != nil || !ts.cancelFired.Load() {
+	if ex.step != nil || !ex.rx.rr.rq.ri.rf.rt.ts.cancelFired.Load() {
 		return agentLoopRunTurnToolsExecuteNext, false
 	}
+	return ex.skipAfterStop(tc), true
+}
+
+// skipAfterStop gives a call that does not start because Stop was accepted
+// its skipped result. It is the one settlement for the check before dispatch
+// (refuseAfterStop) and for a start that found Stop accepted (startCall).
+func (ex *agentLoopRunTurnToolsExecute) skipAfterStop(tc providers.ToolCall) agentLoopRunTurnToolsExecuteFlow {
+	ts := ex.rx.rr.rq.ri.rf.rt.ts
 	logger.InfoCF("agent", "Tool call not started: Stop was accepted",
 		map[string]any{"agent_id": ts.agent.ID, "tool": ex.toolName, "tool_call_id": tc.ID})
 	if err := ex.admitAndCheckpoint(toolResultAdmission{
 		Tool: tc.Name, ToolCallID: tc.ID, Content: stopSkipMessage, IsError: true, ParallelN: len(ex.rx.rr.normalizedToolCalls),
 	}); err != nil {
-		return ex.contextWindowExit(err), true
+		return ex.contextWindowExit(err)
 	}
 	ex.rx.rr.rq.ri.rf.rt.al.emitEvent(
 		EventKindToolExecSkipped,
 		ts.eventMeta("runTurn", "turn.tool.skipped"),
 		ToolExecSkippedPayload{Tool: ex.toolName, Reason: "stop accepted"},
 	)
-	return agentLoopRunTurnToolsExecuteContinue, true
+	return agentLoopRunTurnToolsExecuteContinue
 }

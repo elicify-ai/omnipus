@@ -246,12 +246,23 @@ func (ex *agentLoopRunTurnToolsExecute) callContext() context.Context {
 
 // startCall records that the tool starts, and reports false if the turn was
 // stopped before. The record of a step is that of the whole call.
-func (ex *agentLoopRunTurnToolsExecute) startCall(tc providers.ToolCall, at time.Time) bool {
+func (ex *agentLoopRunTurnToolsExecute) startCall(tc providers.ToolCall, at time.Time) (started, stopped bool) {
+	ts := ex.rx.rr.rq.ri.rf.rt.ts
 	if ex.step != nil {
-		ts := ex.rx.rr.rq.ri.rf.rt.ts
-		return !ts.hardAbortRequested() && !ts.abandoned.Load()
+		return !ts.hardAbortRequested() && !ts.abandoned.Load(), false
 	}
-	return ex.beginStartedTool(tc, at)
+	// A call becomes the started call only while Stop is not accepted
+	// (#2310 FR-36). The reservation is made in memory under the Stop
+	// decision; its record is written after that decision is released.
+	var o *startedToolOutcome
+	if !ts.admitUnlessStopped(func() { o = ex.reserveStartedTool(tc, at) }) {
+		return false, true
+	}
+	if o == nil {
+		return false, false
+	}
+	o.writeStartedReceipt()
+	return true, false
 }
 
 // settleRefusedCall writes a refusal into the call's transcript record. A step has

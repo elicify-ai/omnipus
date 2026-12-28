@@ -23,11 +23,24 @@ type startedToolOutcome struct {
 }
 
 func (ex *agentLoopRunTurnToolsExecute) beginStartedTool(tc providers.ToolCall, at time.Time) bool {
+	o := ex.reserveStartedTool(tc, at)
+	if o == nil {
+		return false
+	}
+	o.writeStartedReceipt()
+	return true
+}
+
+// reserveStartedTool makes the call the turn's started call, in memory only.
+// It returns nil after a hard abort or abandonment. Otherwise the outcome
+// comes back with its lock held, and the caller passes it to
+// writeStartedReceipt, which writes the record and releases the lock.
+func (ex *agentLoopRunTurnToolsExecute) reserveStartedTool(tc providers.ToolCall, at time.Time) *startedToolOutcome {
 	ts := ex.rx.rr.rq.ri.rf.rt.ts
 	ts.mu.Lock()
 	if ts.hardAbort || ts.abandoned.Load() {
 		ts.mu.Unlock()
-		return false
+		return nil
 	}
 	o := &startedToolOutcome{
 		ts: ts, al: ex.rx.rr.rq.ri.rf.rt.al, startedAt: at,
@@ -44,6 +57,13 @@ func (ex *agentLoopRunTurnToolsExecute) beginStartedTool(tc providers.ToolCall, 
 	ts.startedTool = o
 	ex.started = o
 	ts.mu.Unlock()
+	return o
+}
+
+// writeStartedReceipt writes the running record of a reserved call and
+// releases the lock reserveStartedTool took.
+func (o *startedToolOutcome) writeStartedReceipt() {
+	ts := o.ts
 	// 6c UAT U-D1-6 / AC-D1-6: the call's transcript record is written now, at
 	// dispatch, so its saved position is the live order (A, tool, a steer
 	// accepted while it runs, B). Its outcome settles this record in place.
@@ -58,7 +78,6 @@ func (ex *agentLoopRunTurnToolsExecute) beginStartedTool(tc providers.ToolCall, 
 		// then appended as a fresh record, so the call is never lost.
 		o.al.reportSessionSaveFailure(ts, &messageNotSavedError{role: "tool", cause: err})
 	}
-	return true
 }
 
 func (ts *turnState) cancelStartedTool() {
