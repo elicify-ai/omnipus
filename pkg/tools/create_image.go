@@ -241,13 +241,13 @@ func (t *CreateImageTool) Execute(ctx context.Context, args map[string]any) *Too
 	// The connection runs the full check of the picture before it logs the
 	// end of the call, and finish takes over what the check found. The one
 	// limit for checking and counting starts when the answer enters the check.
-	var checked *pictureInfo
+	var made *pictureInfo
 	var limit time.Time
 	sending := images.WithPictureCheck(ctx, func(data []byte) error {
 		limit = time.Now().Add(t.deps.FinishLimit)
 		info, cerr := checkCreatedPicture(data)
 		if cerr == nil {
-			checked = &info
+			made = &info
 		}
 		return cerr
 	})
@@ -258,7 +258,7 @@ func (t *CreateImageTool) Execute(ctx context.Context, args map[string]any) *Too
 	if refusal != nil {
 		return refusal
 	}
-	return t.finish(ctx, folder, store, checked, limit, asked, provider, model, answer)
+	return t.finish(ctx, folder, store, made, limit, asked, provider, model, answer)
 }
 
 // checkFacts returns the refusal that the stored facts about provider give, or
