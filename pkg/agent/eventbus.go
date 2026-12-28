@@ -155,6 +155,20 @@ const mustNotDropEventKindTimeout = 250 * time.Millisecond
 // otherwise N full subscribers cost N*timeout serially on the emitting
 // goroutine instead of a single bounded window.
 func (b *EventBus) Emit(evt Event) {
+	b.emitLogLater(evt)()
+}
+
+// emitLogLater is Emit for a caller that holds a lock: the event goes out now,
+// and the returned function counts and logs the subscribers that dropped it,
+// which can wait for the disk. Call it exactly once, after the lock is
+// released. An event that must not be dropped still waits for its retry here.
+func (b *EventBus) emitLogLater(evt Event) (recordDrops func()) {
+	drops := 0
+	recordDrops = func() {
+		for range drops {
+			b.recordDrop(evt)
+		}
+	}
 	if evt.Time.IsZero() {
 		evt.Time = time.Now()
 	}
@@ -187,7 +201,7 @@ func (b *EventBus) Emit(evt Event) {
 				eventDropDetails(evt),
 			)
 		}
-		return
+		return recordDrops
 	}
 
 	type pendingRetry struct {
@@ -205,12 +219,12 @@ func (b *EventBus) Emit(evt Event) {
 			needsRetry = append(needsRetry, pendingRetry(sub))
 			continue
 		}
-		b.recordDrop(evt)
+		drops++
 	}
 	b.mu.RUnlock()
 
 	if len(needsRetry) == 0 {
-		return
+		return recordDrops
 	}
 
 	// One shared deadline for every subscriber needing a retry, computed
@@ -222,8 +236,9 @@ func (b *EventBus) Emit(evt Event) {
 		if trySendUntil(p.ch, evt, deadline) {
 			continue
 		}
-		b.recordDrop(evt)
+		drops++
 	}
+	return recordDrops
 }
 
 // trySendUntil attempts to send evt on ch until deadline, recovering from a

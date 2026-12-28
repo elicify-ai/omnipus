@@ -55,6 +55,34 @@ func stopAccepted(ctx context.Context) bool {
 	return accepted != nil && accepted()
 }
 
+type sendAdmissionKey struct{}
+
+// WithSendAdmission puts on the context of a Create call the decision between
+// sending and Stop: admit runs start and reports true, or reports false when
+// Stop was accepted, and no Stop is accepted between its check and start. The
+// connection asks when it is ready to write the request. start only changes
+// memory. Without it the connection asks the function of WithStopAccepted,
+// which leaves that gap open. nil is the same as no function.
+func WithSendAdmission(ctx context.Context, admit func(start func()) bool) context.Context {
+	if admit == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, sendAdmissionKey{}, admit)
+}
+
+func sendAdmission(ctx context.Context) func(start func()) bool {
+	if admit, ok := ctx.Value(sendAdmissionKey{}).(func(start func()) bool); ok {
+		return admit
+	}
+	return func(start func()) bool {
+		if stopAccepted(ctx) {
+			return false
+		}
+		start()
+		return true
+	}
+}
+
 // Input is one starting picture. It has no file name or path, so neither can
 // reach the provider.
 type Input struct {
