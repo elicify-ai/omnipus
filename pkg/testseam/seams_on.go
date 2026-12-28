@@ -8,6 +8,7 @@ package testseam
 
 import (
 	"io"
+	"strings"
 	"sync/atomic"
 )
 
@@ -290,28 +291,27 @@ func BeforeImageModelWrite(provider, model string) {
 	}
 }
 
-type maskSecretTextHook struct {
-	fn func(text string)
+// maskFailureText is the fixed text of the panic that MaskFailure raises. It
+// never holds the masked text or the marker.
+const maskFailureText = "testseam: masking failure asked for by a test"
+
+var maskFailureMarker atomic.Pointer[string]
+
+// SetMaskFailureFor makes the log masker (logger.MaskSecretTextOrFailure) fail
+// for every text that contains marker: the masker calls MaskFailure after the
+// check for empty text and after its recovery from a panic is in place, before
+// any masking rule runs, and MaskFailure panics there, so the masker reports a
+// failure for that text. No registered function sees the text. An empty marker
+// switches nothing on. restore puts back the previous registration.
+func SetMaskFailureFor(marker string) (restore func()) {
+	prev := maskFailureMarker.Swap(&marker)
+	return func() { maskFailureMarker.Store(prev) }
 }
 
-var maskSecretTextBarrier atomic.Pointer[maskSecretTextHook]
-
-// SetBeforeMaskSecretText registers fn inside the log masker
-// (logger.MaskSecretTextOrFailure): after the check for empty text and after
-// the recovery from a panic is in place, before any masking rule runs. text is
-// the text as it was handed to the masker. A panic in fn is recovered there
-// like the panic of a rule, so the masker reports a failure for that text. fn
-// runs on the goroutine that logs, for every masked text of the process, so it
-// has to return at once for a text it does not look for. restore puts back the
-// previous registration.
-func SetBeforeMaskSecretText(fn func(text string)) (restore func()) {
-	prev := maskSecretTextBarrier.Swap(&maskSecretTextHook{fn: fn})
-	return func() { maskSecretTextBarrier.Store(prev) }
-}
-
-// BeforeMaskSecretText calls the registered masker barrier, if any.
-func BeforeMaskSecretText(text string) {
-	if h := maskSecretTextBarrier.Load(); h != nil && h.fn != nil {
-		h.fn(text)
+// MaskFailure panics with a fixed text when text contains the registered
+// marker.
+func MaskFailure(text string) {
+	if m := maskFailureMarker.Load(); m != nil && *m != "" && strings.Contains(text, *m) {
+		panic(maskFailureText)
 	}
 }

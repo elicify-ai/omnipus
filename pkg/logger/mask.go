@@ -188,7 +188,7 @@ func MaskSecretTextOrFailure(s string) (masked string, failure *MaskError) {
 			masked, failure = "", &MaskError{PanicType: fmt.Sprintf("%T", r), Stack: string(debug.Stack())}
 		}
 	}()
-	testseam.BeforeMaskSecretText(s)
+	testseam.MaskFailure(s)
 	if !utf8.ValidString(s) {
 		s = strings.ToValidUTF8(s, "�")
 	}
