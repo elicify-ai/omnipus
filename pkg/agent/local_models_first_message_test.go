@@ -248,7 +248,7 @@ func newFirstFixture(t *testing.T, target *config.ModelConfig, assigned bool, ca
 	}
 	cfg.Sandbox.ToolPolicies = config.DefaultToolPolicyCeiling()
 	f := &choiceExtFixture{cfg: cfg, home: home}
-	f.open(t)
+	openLocalModelFixture(t, f)
 	t.Cleanup(func() { assert.Empty(t, own.requests(), "the default model must not answer instead") })
 
 	transport := &http.Transport{}
@@ -545,12 +545,14 @@ func firstKeepInput(t *testing.T, f *choiceExtFixture, msg *bus.InboundMessage, 
 	require.NoError(t, f.store.AppendTranscriptWithProvenance(msg.SessionID, session.TranscriptEntry{ID: id, Role: "user", AgentID: choiceAgent, Content: msg.Content}, msg.GatewayUserID))
 }
 
-func firstCheckRefused(t *testing.T, f *choiceExtFixture, msg bus.InboundMessage, r firstTurnResult) {
+const firstCustomContextCopy = "cold-window-fixture didn't report how much context cold-local-model can hold. Set it under Settings → Limits → Model overrides → Context length."
+
+func firstCheckRefused(t *testing.T, f *choiceExtFixture, msg bus.InboundMessage, r firstTurnResult, want string) {
 	t.Helper()
 	assert.ErrorIs(t, r.err, ErrContextWindowUnknown, "refusal is about missing size, not the pick")
 	assert.Empty(t, r.answer, "there was no answer")
 	assert.Len(t, r.errors, 1, "one live refusal")
-	assert.Equal(t, []string{UserMessageForCode(CodeContextWindowUnknown)}, localChatLiveCopy(r.errors, "context_window_unknown"))
+	assert.Equal(t, []string{want}, localChatLiveCopy(r.errors, "context_window_unknown"))
 	entries, err := f.store.ReadTranscript(msg.SessionID)
 	require.NoError(t, err)
 	var users, refusals []string
@@ -585,11 +587,11 @@ func TestLocalModelFirstMessage_Row15_RefusesAfterMissAndDuringBackoff(t *testin
 			assert.Equal(t, want, firstRead(t, p.metadataStarted, "metadata request that will miss"))
 			early := firstPending(t, a)
 			p.release()
-			firstCheckRefused(t, f, one, firstFinish(t, a, early))
+			firstCheckRefused(t, f, one, firstFinish(t, a, early), firstCustomContextCopy)
 			ll.Wait() // The back-off is installed, not just inferred from having written an HTTP response.
 			two := firstMessage(t, f, target, false, "during-backoff")
 			firstKeepInput(t, f, &two, "cold-refused-second")
-			firstCheckRefused(t, f, two, firstRead(t, firstStart(t, f, two).done, "immediate back-off refusal"))
+			firstCheckRefused(t, f, two, firstRead(t, firstStart(t, f, two).done, "immediate back-off refusal"), firstCustomContextCopy)
 			ll.Wait()
 			metadata, _ := p.requests()
 			assert.Equal(t, []localChatRequest{want}, metadata, "failed key must not issue another lookup during back-off")

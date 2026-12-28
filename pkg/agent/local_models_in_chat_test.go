@@ -107,8 +107,24 @@ func newLocalChatFixture(t *testing.T, peer *localChatPeer, targets ...*config.M
 	f.stopLoop()
 	own := localChatRow(choiceP1, peer.serve(t, false), choiceDefault, true)
 	f.cfg.Providers = append([]*config.ModelConfig{own}, targets...)
-	f.open(t)
+	openLocalModelFixture(t, f)
 	return f, own
+}
+
+func openLocalModelFixture(t *testing.T, f *choiceExtFixture) {
+	t.Helper()
+	require.NotEmpty(t, f.cfg.Agents.List)
+	agent := &f.cfg.Agents.List[0]
+	require.Equal(t, choiceAgent, agent.ID)
+	if agent.Tools == nil {
+		agent.Tools = &config.AgentToolsCfg{}
+	}
+	if agent.Tools.Builtin.Policies == nil {
+		agent.Tools.Builtin.Policies = map[string]config.ToolPolicy{}
+	}
+	// These tests check model connections, not the note listing additional tools.
+	agent.Tools.Builtin.Policies["create_image"] = config.ToolPolicyDeny
+	f.open(t)
 }
 
 func localChatExpected(t *testing.T, row *config.ModelConfig, model string) localChatRequest {
@@ -283,7 +299,7 @@ func TestLocalModelsInChat_ReportsMissingModelFromLocalServer(t *testing.T) {
 	assert.Equal(t, []localChatRequest{localChatExpected(t, row, localChatB)}, p.requests(), "the missing model must be asked for exactly once, with no discovery or alternate request")
 	assert.Error(t, err, "the stand-in returned model_not_found")
 	assert.Empty(t, answer, "the unbacked failed request cannot produce an answer")
-	want := UserMessageForCode(CodeProviderError)
+	want := `Ollama (127.0.0.1) answered with an error: "model not found". Fix: retry in a moment; if it repeats, switch model.`
 	type shownError struct{ code, message string }
 	shown := make([]shownError, 0, len(visible))
 	for _, e := range visible {
@@ -351,7 +367,7 @@ func TestLocalModelsInChat_RefusedTurnKeepsInputAndShowsNoReplyCopy(t *testing.T
 
 // Row 12 (FR-10).
 func TestLocalModelsInChat_FailedBareSwitchKeepsAgentReplyCopy(t *testing.T) {
-	want := UserMessageForCode(CodeModelUnavailable)
+	want := "local-fixture-model-b isn't available right now, so this reply used configured-model. Check the model in the agent's settings."
 	p := &localChatPeer{}
 	f, own := newLocalChatFixture(t, p)
 	msg := choiceChat(f.chatSession(t), "bare-switch-fails", "", localChatB)
