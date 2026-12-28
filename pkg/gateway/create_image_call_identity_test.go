@@ -58,6 +58,16 @@ func TestA2CreateImageCallIdentitySurvivesReopeningAndOlderHistory(t *testing.T)
 	require.Nil(t, screen.ToolCallId, "ordinary screenshot also remains present, without a created-picture call id")
 
 	want := map[string]string{createName: made.id, sentName: "", screenshotName: ""}
+	createdPart := liveMade.Parts[0]
+	require.Equal(t, &generated.LibraryRef{WorkspaceId: f.ws, Path: "images/" + createName}, createdPart.LibraryRef)
+	publicMedia := map[string][]generated.MediaPart{
+		made.id: {createdPart}, resent.id: nil, sent.id: liveSent.Parts, "screenshot-control-call": screen.Parts,
+	}
+	newest := f.page(f.sid, "")
+	a2AssertPublicPictureMedia(t, newest.Entries, publicMedia)
+	detail := f.detail(f.sid)
+	require.NotNil(t, detail.Messages)
+	a2AssertPublicPictureMedia(t, *detail.Messages, publicMedia)
 	reopened := f.attach(f.connect(), f.sid)
 	assertA2HistoryMediaIdentifiers(t, f.sid, reopened, want, "fresh socket snapshot")
 
@@ -77,6 +87,7 @@ func TestA2CreateImageCallIdentitySurvivesReopeningAndOlderHistory(t *testing.T)
 	require.NotNil(t, latest.NextBefore)
 	older := f.page(f.sid, "?limit=20&before="+*latest.NextBefore)
 	require.True(t, older.HasLater)
+	a2AssertPublicPictureMedia(t, older.Entries, publicMedia)
 	request, err := newHistoryPageRequest(f.sid, session.ChatHistoryPageOptions{Limit: 20, Before: session.HistoryPosition(*latest.NextBefore)},
 		f.api.historyProjectionDeps(f.store, f.sid))
 	require.NoError(t, err)
