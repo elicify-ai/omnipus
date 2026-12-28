@@ -93,6 +93,7 @@ func (al *AgentLoop) recordImageCall(agentID string) tools.ImageRecorder {
 			asking = agentID
 		}
 		return store.AppendImageCall(ctx, sessionID, session.ImageCall{
+			CallID:   call.CallID,
 			AgentID:  asking,
 			Provider: call.Provider,
 			Model:    call.Model,

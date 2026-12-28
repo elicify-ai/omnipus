@@ -25,6 +25,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/media"
 	"github.com/elicify-ai/omnipus/pkg/pathsafe"
 	"github.com/elicify-ai/omnipus/pkg/providers/images"
+	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/elicify-ai/omnipus/pkg/testseam"
 )
 
@@ -339,7 +340,12 @@ func (t *CreateImageTool) finish(
 	}
 
 	err = t.deps.Record(ctx, ImageCall{CallID: callID, Provider: provider, Model: model, Usage: answer.Usage})
-	if err != nil {
+	switch {
+	case errors.Is(err, session.ErrImageCallOutcomeUnknown):
+		// The count is being written. How it ends is in the log of the store,
+		// under this call id.
+		warn("it is not known yet whether the picture was counted", err)
+	case err != nil:
 		warn("the picture was not counted", err)
 	}
 

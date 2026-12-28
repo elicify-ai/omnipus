@@ -8,6 +8,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"sync"
 
 	"github.com/elicify-ai/omnipus/pkg/providers/images"
 )
@@ -19,8 +21,14 @@ const EntryTypeImageCall EntryType = "image_call"
 // maxReportedTokens is the largest token number that is believed.
 const maxReportedTokens = 1_000_000_000
 
+// ErrImageCallOutcomeUnknown is returned by AppendImageCall when the caller
+// stopped waiting after the write had started: the entry may still land or
+// fail. The store logs which of the two happened.
+var ErrImageCallOutcomeUnknown = errors.New("the write has started and its outcome is not known yet")
+
 // ImageCall is one picture that a provider delivered.
 type ImageCall struct {
+	CallID   string // the tool call, for the log only
 	AgentID  string
 	Provider string
 	Model    string
@@ -28,7 +36,16 @@ type ImageCall struct {
 }
 
 // AppendImageCall writes one image_call entry into an existing session (FR-39).
-// It returns when ctx ends; a write that has already started may still land.
+// It returns when ctx ends, and what it then says depends on how far the write
+// came:
+//
+//   - still waiting for the lock of the session: the entry is not written any
+//     more, and the error wraps the one of ctx;
+//   - started: the error wraps ErrImageCallOutcomeUnknown and the one of ctx,
+//     and the outcome is logged when the write ends;
+//   - ended: the outcome of the write.
+//
+// There is one write at most.
 func (us *UnifiedStore) AppendImageCall(ctx context.Context, sessionID string, call ImageCall) error {
 	if call.Model == "" {
 		return errors.New("unified_store: append image call: model is required")
@@ -45,14 +62,73 @@ func (us *UnifiedStore) AppendImageCall(ctx context.Context, sessionID string, c
 	entry.PromptTokens, entry.CompletionTokens, entry.Tokens = imageCallTokens(call.Usage)
 
 	// The store takes no context and may wait for the session's lock.
-	done := make(chan error, 1)
-	go func() { done <- us.AppendTranscriptStrict(sessionID, entry) }()
+	wait := &imageCallWait{}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, err := us.appendTranscriptAdmitted(sessionID, entry, "append image call", nil, wait.start)
+		if wait.end(err) {
+			logLateImageCall(sessionID, call, err)
+		}
+	}()
 	select {
-	case err := <-done:
-		return err
+	case <-done:
 	case <-ctx.Done():
-		return fmt.Errorf("unified_store: append image call: %w", ctx.Err())
 	}
+	return wait.leave(ctx.Err())
+}
+
+// imageCallWait is the state one AppendImageCall shares with its write.
+type imageCallWait struct {
+	mu      sync.Mutex
+	started bool // the write was admitted
+	ended   bool // the write returned; err is its outcome
+	left    bool // the caller returned before the write ended
+	err     error
+}
+
+// start admits the write unless the caller has left.
+func (w *imageCallWait) start() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.started = !w.left
+	return w.started
+}
+
+// end takes the outcome of the write. It reports whether the caller left
+// after the write had started, so that the outcome is known from the log only.
+func (w *imageCallWait) end(err error) (late bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.ended, w.err = true, err
+	return w.left && w.started
+}
+
+// leave is the answer for the caller. ctxErr is the error of the context the
+// caller waited with; it is not used when the write has ended.
+func (w *imageCallWait) leave(ctxErr error) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.ended {
+		return w.err
+	}
+	w.left = true
+	if w.started {
+		return fmt.Errorf("unified_store: append image call: %w: %w", ErrImageCallOutcomeUnknown, ctxErr)
+	}
+	return fmt.Errorf("unified_store: append image call: %w", ctxErr)
+}
+
+// logLateImageCall says how a write ended whose caller had already left.
+func logLateImageCall(sessionID string, call ImageCall, err error) {
+	if err != nil {
+		slog.Warn("unified_store: image call not counted after its caller stopped waiting",
+			"session_id", sessionID, "call_id", call.CallID, "provider", call.Provider, "model", call.Model,
+			"error", err)
+		return
+	}
+	slog.Info("unified_store: image call counted after its caller stopped waiting",
+		"session_id", sessionID, "call_id", call.CallID, "provider", call.Provider, "model", call.Model)
 }
 
 // imageCallTokens turns the reported numbers into the stored ones. A total is
