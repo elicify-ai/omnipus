@@ -178,6 +178,7 @@ docker run -d \
   -v "$PWD/data:/root/.omnipus" \
   -e OMNIPUS_GATEWAY_HOST=0.0.0.0 \
   -e OMNIPUS_GATEWAY_PORT=5050 \
+  -e OMNIPUS_GATEWAY_PUBLIC_URL=http://localhost:5050 \
   ghcr.io/elicify-ai/omnipus:latest
 ```
 
@@ -299,11 +300,12 @@ To expose the gateway to a LAN or public IP, change the host side:
 docker run -d \
   -p 0.0.0.0:5000:5000 \
   -e OMNIPUS_GATEWAY_HOST=0.0.0.0 \
+  -e OMNIPUS_GATEWAY_PUBLIC_URL=http://192.168.1.20:5000 \
   -v "$PWD/data:/root/.omnipus" \
   ghcr.io/elicify-ai/omnipus:latest
 ```
 
-Do this only after onboarding is complete and a strong admin password is set.
+Put the address your browser uses in place of `192.168.1.20`. Do this only after onboarding is complete and a strong admin password is set.
 
 ### Three flags every Docker operator should set deliberately
 
