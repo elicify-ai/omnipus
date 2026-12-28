@@ -14,6 +14,7 @@
     {"source":"src/components/ui/empty.tsx","classification":"primitive","exports":["EmptyMediaProps","Empty","EmptyHeader","EmptyMedia","EmptyTitle","EmptyDescription","EmptyContent"],"publicExports":["Empty","EmptyHeader","EmptyMedia","EmptyTitle","EmptyDescription","EmptyContent"],"publicTypes":["EmptyMediaProps"]},
     {"source":"src/components/ui/callout.tsx","classification":"primitive","exports":["CalloutProps","Callout","CalloutTitle","CalloutDescription","CalloutActions","calloutVariants"],"publicExports":["Callout","CalloutTitle","CalloutDescription","CalloutActions","calloutVariants"],"publicTypes":["CalloutProps"]},
     {"source":"src/components/ui/spinner.tsx","classification":"primitive","exports":["SpinnerProps","Spinner"],"publicExports":["Spinner"],"publicTypes":["SpinnerProps"]},
+    {"source":"src/components/ui/click-ring.tsx","classification":"primitive","exports":["CLICK_RING_LIFETIME_MS","ClickRing","ClickRingProps"],"publicExports":["CLICK_RING_LIFETIME_MS","ClickRing"],"publicTypes":["ClickRingProps"]},
     {"source":"src/components/ui/copy-button.tsx","classification":"composite","exports":["COPY_FEEDBACK_MS","CopyButtonProps","CopyButton"],"publicExports":["CopyButton","COPY_FEEDBACK_MS"],"publicTypes":["CopyButtonProps"]},
     {"source":"src/components/ui/word-boundary-text.tsx","classification":"primitive","exports":["WordBoundaryTextProps","WordBoundaryText"],"publicExports":["WordBoundaryText"],"publicTypes":["WordBoundaryTextProps"]},
     {

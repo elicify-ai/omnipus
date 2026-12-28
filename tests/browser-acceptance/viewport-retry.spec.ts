@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { randomInt } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
 import { browserLiveFrame, selectAgent } from '../e2e/fixtures/selectors';
-import { installPixels, instrumentRoutes, point, routeEvidence, type InputState } from './input-connection-probe';
+import { inputSocketWindows, installPixels, instrumentRoutes, point, routeEvidence, type InputState } from './input-connection-probe';
 
 const fixture = fs.readFileSync(fileURLToPath(new URL('./viewport-recovery-fixture.html', import.meta.url)), 'utf8');
 const target = new URL(JSON.parse(fs.readFileSync(process.env.BROWSER_INPUT_FIXTURE_CONFIG!, 'utf8')).url);
@@ -20,6 +20,7 @@ test('one eleven-second renderer resize stall recovers after exactly one Retry',
   const nonce = randomInt(1, 65536), errors: string[] = [], observations: unknown[] = [];
   page.on('pageerror', error => errors.push(error.message));
   await instrumentRoutes(page);
+  const socketInput = inputSocketWindows(page);
   const viewer = page.locator('[data-input-mode="dedicated"]');
   const ready = async (timeout = 15000) => {
     await expect(viewer).toHaveAttribute('data-input-state', 'ready', { timeout });
@@ -69,8 +70,10 @@ test('one eleven-second renderer resize stall recovers after exactly one Retry',
       w.__resizeObserver.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['data-input-state'] });
       record();
     });
+    await socketInput.start('arm resize fixture by native click');
     const arm = await point(page, .25, .68); await page.mouse.click(arm.x, arm.y);
     await expect.poll(async () => (await sample(page))?.armed, { timeout: 5000 }).toBe(1); await ready();
+    await socketInput.end();
     observations.push({ checkpoint: 'armed', at: new Date().toISOString(), state: await sample(page) });
     const resizeStartedAt = Date.now();
     await page.setViewportSize({ width: 1700, height: 1100 });
@@ -88,14 +91,16 @@ test('one eleven-second renderer resize stall recovers after exactly one Retry',
     const resized = await sample(page);
     expect(resized?.width === initial?.width && resized?.height === initial?.height).toBe(false);
     observations.push({ checkpoint: 'recovered-after-retry', at: new Date().toISOString(), state: resized });
+    await socketInput.start('post-Retry click and text');
     const button = await point(page, .73, .68); await page.mouse.click(button.x, button.y); await page.keyboard.insertText('@é');
     await expect.poll(async () => { const s = await sample(page); return s && { nonce: s.nonce, clicks: s.clicks, text: s.text, errors: s.errors }; }, { timeout: 5000 }).toEqual({ nonce, clicks: 1, text: '@é', errors: 0 });
     await ready();
     expect((await page.evaluate(() => (window as unknown as { __resizeFailures: string[] }).__resizeFailures)).length).toBeGreaterThan(0);
     await expect(viewer.getByRole('button', { name: 'Retry input', exact: true })).toHaveCount(0);
+    await socketInput.end();
     const routes = (await routeEvidence(page)).routes;
     expect(routes.filter(row => row.kind === 'mouse_down')).toHaveLength(2); expect(routes.filter(row => row.kind === 'mouse_up')).toHaveLength(2);
-    expect(routes.filter(row => row.kind === 'text')).toHaveLength(1); expect(routes.filter(row => row.route === 'websocket')).toEqual([]);
+    expect(routes.filter(row => row.kind === 'text')).toHaveLength(1); expect([...routes.filter(row => row.route === 'websocket'), ...socketInput.unexpectedSends()], 'no browser WebSocket sends in input windows').toEqual([]);
     expect(routes.every(row => row.encoding === 'binary-v1')).toBe(true); expect(errors).toEqual([]);
   } finally {
     const failures = await page.evaluate(() => { const w = window as unknown as { __resizeFailures?: string[]; __resizeObserver?: MutationObserver }; w.__resizeObserver?.disconnect(); return w.__resizeFailures; }).catch(() => null);

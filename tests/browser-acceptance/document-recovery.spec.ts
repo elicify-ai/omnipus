@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { randomInt } from 'node:crypto';
 import { expect, test } from '@playwright/test';
 import { browserLiveFrame, browserLivePanel, browserLiveVideo, selectAgent } from '../e2e/fixtures/selectors';
-import { installPixels, instrumentRoutes, point, routeEvidence, stateIs, type InputState } from './input-connection-probe';
+import { inputSocketWindows, installPixels, instrumentRoutes, point, routeEvidence, stateIs, type InputState } from './input-connection-probe';
 const fixture = fs.readFileSync(fileURLToPath(new URL('./document-recovery-fixture.html', import.meta.url)), 'utf8');
 const target = new URL(JSON.parse(fs.readFileSync(process.env.BROWSER_INPUT_FIXTURE_CONFIG!, 'utf8')).url);
 if (target.origin !== 'https://uat-omnipus.fly.dev' || !target.pathname.startsWith('/preview/') || target.search || target.hash || target.username || target.password) throw Error('Exact approved fixture URL required');
@@ -14,6 +14,7 @@ test('current picture and dedicated input recover through history, redirect and 
   const errors: string[] = [], marks: Array<{ label: string; at: string }> = [];
   page.on('pageerror', error => errors.push(error.message));
   await instrumentRoutes(page);
+  const socketInput = inputSocketWindows(page);
   const ready = async () => {
     await expect(page.locator('[data-input-mode="dedicated"]')).toHaveAttribute('data-input-state', 'ready');
     await expect(browserLivePanel(page).getByRole('status').filter({ hasText: /Waiting for the current page|Pointer input is unavailable|Browser input is unavailable|Reconnecting video to restore browser input/ })).toHaveCount(0);
@@ -28,17 +29,21 @@ test('current picture and dedicated input recover through history, redirect and 
     const address = page.getByRole('textbox', { name: 'Address bar' }); await address.fill(url.href); await address.press('Enter');
     await installPixels(page); await stateIs(page, state); await ready();
     const navigate = await point(page, .73, .68); marks.push({ label: 'transition-start', at: new Date().toISOString() });
+    await socketInput.start('native navigation click');
     await page.mouse.click(navigate.x, navigate.y);
+    await socketInput.end();
     // Distinct nonce and reset counters require the final new document's pixels.
     state = { ...state, nonce: nonce + 1 }; await stateIs(page, state); await ready();
     marks.push({ label: 'final-document-ready', at: new Date().toISOString() });
+    await socketInput.start('new-document input');
     await browserLiveFrame(page).focus(); await page.keyboard.down('ArrowLeft'); state = { ...state, held: 2 }; await stateIs(page, state);
     await page.keyboard.up('ArrowLeft'); state = { ...state, held: 0 }; await stateIs(page, state);
     const click = await point(page, .73, .68); await page.mouse.click(click.x, click.y); state = { ...state, clicks: 1, downs: 1, ups: 1 }; await stateIs(page, state);
     const text = await point(page, .25, .68); await page.mouse.click(text.x, text.y); await page.keyboard.type('x');
     state = { ...state, downs: 2, ups: 2, text: 'x' }; await stateIs(page, state); await ready();
+    await socketInput.end();
     const routes = (await routeEvidence(page)).routes;
-    expect(routes.filter(row => row.route === 'websocket')).toEqual([]);
+    expect([...routes.filter(row => row.route === 'websocket'), ...socketInput.unexpectedSends()], 'no browser WebSocket sends in input windows').toEqual([]);
     expect(routes.filter(row => row.kind === 'key_down')).toHaveLength(1);
     expect(routes.filter(row => row.kind === 'key_up')).toHaveLength(1);
     expect(routes.filter(row => row.kind === 'text')).toHaveLength(1);

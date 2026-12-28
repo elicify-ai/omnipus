@@ -4,10 +4,11 @@
 // explicit Take over button stops the chat response. Control status is a
 // presentation hint, not a prerequisite for input; annotation stays local.
 
-import { BrowserInputWebRTCSession, type BrowserInputState } from '@/lib/browserInputWebRTC'
+import { BrowserInputWebRTCSession, INPUT_REPORT_UNREADABLE_REASON, type BrowserInputState } from '@/lib/browserInputWebRTC'
 import { useBrowserTextComposition } from './useBrowserTextComposition'
 import { BrowserLiveAnnotatePopover } from './BrowserLiveAnnotatePopover'
 import { BrowserLiveRetryStatus } from './BrowserLiveRetryStatus'
+import { BrowserLiveInputsDroppedNotice, BrowserLiveWaitingOverlay } from './BrowserLiveNoticeOverlay'
 import { BrowserLiveTabStrip } from './BrowserLiveTabStrip'
 import { BrowserLiveToolbar } from './BrowserLiveToolbar'
 import { drawCropToPngFile, type PendingAnnotation } from './browserLiveViewAnnotate'
@@ -28,7 +29,9 @@ import { HandGrabbing } from '@phosphor-icons/react'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { BrowserLiveWsConnection, describeVideoHealth, isBrowserDisabledStatus, translateBrowserErrorMessage } from '@/lib/browserLiveWs'
-import { BrowserWebRTCSession, translateWebRTCFallbackReason, type BrowserPeerIdentity } from '@/lib/browserWebRTC'
+import { ClickRing, CLICK_RING_LIFETIME_MS } from '@/components/ui/click-ring'
+import { BROWSER_LIVE_NOTICE_TEXT, INPUTS_DROPPED_NOTICE_MS, NOT_CONNECTED_AFTER_MS, PICTURE_DIM_AFTER_MS, RELOAD_REASON, pickBrowserLiveNotice } from './browserLiveNotice'
+import { BrowserWebRTCSession, translateWebRTCFallbackReason, type BrowserConnectionEvent, type BrowserPeerIdentity } from '@/lib/browserWebRTC'
 import {
   computeCropRect,
   computeModifiers,
@@ -192,6 +195,12 @@ function captureDimsFields(dims: { captureWidth?: number; captureHeight?: number
   return { capture_width: dims.captureWidth, capture_height: dims.captureHeight }
 }
 
+// A replaced offer (reason `offer_superseded`, #2334) says nothing about the
+// sound: that state message leaves the sound state as it is.
+function stateKeepsSound(reason: string | undefined): boolean {
+  return reason === 'offer_superseded'
+}
+
 // UAT finding FE-7 / D5: the backend surfaces raw Go error strings verbatim
 // on a terminal browser_status{state:'error'} frame — e.g. `browser input
 // failed: browser live: navigate blocked: ... SSRF: blocked cloud metadata
@@ -248,9 +257,56 @@ export function BrowserLiveView({
   const inputRef = useRef<BrowserInputWebRTCSession | null>(null)
   const cancelTextRef = useRef<() => void>(() => {})
   const [inputState, setInputState] = useState<BrowserInputState>('idle')
-  const [inputCanResume, setInputCanResume] = useState(false)
-  const [inputError, setInputError] = useState<string | null>(null)
-  const inputFrameRequirementRef = useRef<{ id: string; generation: number } | null | undefined>(undefined)
+  // #2334: one connection message at most. The clock for "not connected"
+  // starts at the first drop and is not restarted by automatic tries.
+  const [pictureShown, setPictureShown] = useState(false)
+  const [downSince, setDownSince] = useState<number | null>(null)
+  const [notConnected, setNotConnected] = useState(false)
+  const [inputsDroppedAt, setInputsDroppedAt] = useState<number | null>(null)
+  const [reloadNeeded, setReloadNeeded] = useState(false)
+  const [clickRings, setClickRings] = useState<{ id: number; x: number; y: number }[]>([])
+  const clickRingIdRef = useRef(0)
+  // The 15 s clock takes the time of the FIRST sign of trouble from any
+  // source (picture missing, input connection lost, socket lost, or a
+  // connection report that says since when it has been down); the earliest
+  // start wins and only "both work again" clears it.
+  const markDropped = useCallback((at: number = Date.now()) => setDownSince((since) => since === null ? at : Math.min(since, at)), [])
+  const [trackMuted, setTrackMuted] = useState(false)
+  // The video connection reported `unsteady`, and no new picture has been
+  // presented since. `back` alone does not end it: the clock counts from the
+  // last picture, so a back without a picture never resets it (architect,
+  // 27 Dec 10:03Z). It ends at the next presented frame, at `dropped`
+  // (then the new stream must present its own first frame), or at a new attempt.
+  const [videoUnsteady, setVideoUnsteady] = useState(false)
+  const videoUnsteadyRef = useRef(false)
+  const setUnsteady = useCallback((value: boolean) => {
+    videoUnsteadyRef.current = value
+    setVideoUnsteady(value)
+  }, [])
+  const [pictureDimmed, setPictureDimmed] = useState(false)
+  // Dimming follows the PICTURE only (a dimmed picture says "this is not
+  // live"): it counts from when the picture went missing, never from an
+  // input-only problem, which shows nothing until the 15 s message.
+  const [pictureMissingSince, setPictureMissingSince] = useState<number | null>(null)
+  const markPictureMissing = useCallback((at: number = Date.now()) => setPictureMissingSince((since) => since === null ? at : Math.min(since, at)), [])
+  // Time while the tab is hidden does not count toward the 2 s dim and the
+  // 15 s message: no try starts and no frame is confirmed there.
+  const [tabHidden, setTabHidden] = useState(() => typeof document !== 'undefined' && document.visibilityState === 'hidden')
+  useEffect(() => {
+    const onVisibility = () => {
+      const hidden = document.visibilityState === 'hidden'
+      setTabHidden(hidden)
+      // Back in view with something still missing: the clock starts at 0.
+      if (!hidden) {
+        setDownSince((since) => since === null ? null : Date.now())
+        setPictureMissingSince((since) => since === null ? null : Date.now())
+        setPictureDimmed(false)
+        setNotConnected(false)
+      }
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => document.removeEventListener('visibilitychange', onVisibility)
+  }, [])
   const containerRef = useRef<HTMLDivElement | null>(null)
   // Bound to the `<video>` sink's srcObject via the effect below whenever
   // `mediaStream` is set. The `<video>` element is only ever mounted once a
@@ -358,7 +414,6 @@ export function BrowserLiveView({
   // one string so the two stay independently inspectable (and so a reason
   // arriving with no detail can never leave a stale detail from a previous,
   // unrelated failure glued to it — every `applyWebrtcFailure` sets BOTH).
-  const [webrtcErrorDetail, setWebrtcErrorDetail] = useState<string | null>(null)
   const [webrtcHasAudio, setWebrtcHasAudio] = useState(false)
   // Issue #674 — the gateway's own verdict on the SHARED capture feeding this
   // panel: lost / recovering (with a bounded attempt count) / recovered /
@@ -407,7 +462,6 @@ export function BrowserLiveView({
   // it re-refuses. Cleared only by an explicit Retry (retryWebRTC below),
   // which is the honest "the setting may have changed, try again" path.
   const [browserDisabledNotice, setBrowserDisabledNotice] = useState<string | null>(null)
-  const [connError, setConnError] = useState<string | null>(null)
   const [connected, setConnected] = useState(false)
   // cursorPos state removed — the synthetic cursor overlay is gone (native
   // cursor only). This eliminates a per-pointer-move setState that re-rendered
@@ -502,39 +556,12 @@ export function BrowserLiveView({
   const [frameGateState, setFrameGateState] = useState<BrowserFrameGateState>({ status: 'locked', reason: 'generation-required' })
   const publishedFrameGateStateRef = useRef(frameGateState)
   const [frameCallbacksUnavailable, setFrameCallbacksUnavailable] = useState(false)
-  const [frameGeometryReady, setFrameGeometryReady] = useState(false)
-  const [viewportHandoffState, setViewportHandoffState] = useState<'idle' | 'resizing' | 'failed'>('idle')
-  const viewportHandoffRef = useRef<{
-    previousId: string | null; previousGeneration: number; tab: string; target: { w: number; h: number } | null
-    control?: { input_epoch: number; control_epoch: number }; completed?: { id: string; generation: number }
-    failed: boolean; timer: ReturnType<typeof setTimeout> | null
-  } | null>(null)
-  const finishViewportHandoff = useCallback(() => {
-    const pending = viewportHandoffRef.current
-    if (pending?.timer) clearTimeout(pending.timer)
-    viewportHandoffRef.current = null
-    setViewportHandoffState('idle')
+  // A resize never holds input back and has no timer or message of its own
+  // (#2334, architect 20:55Z). Only a wheel still waiting to go out is sent
+  // first, so it lands on the size it was made on.
+  const flushWheelBeforeResize = useCallback(() => {
+    if (captureRef.current.id) flushWheelBeforeActionRef.current()
   }, [])
-  const beginViewportHandoff = useCallback(() => {
-    if (viewportHandoffRef.current || !captureRef.current.id) return
-    flushWheelBeforeActionRef.current()
-    const current = captureRef.current
-    const pending = { previousId: current.id, previousGeneration: current.generation, tab: activeTabIdentityRef.current, target: null as { w: number; h: number } | null, failed: false, timer: null as ReturnType<typeof setTimeout> | null }
-    viewportHandoffRef.current = pending
-    setViewportHandoffState('resizing')
-    pending.timer = setTimeout(() => {
-      if (viewportHandoffRef.current !== pending) return
-      pending.failed = true
-      setViewportHandoffState('failed')
-    }, 15000)
-  }, [])
-  useEffect(() => {
-    finishViewportHandoff()
-    return () => {
-      if (viewportHandoffRef.current?.timer) clearTimeout(viewportHandoffRef.current.timer)
-      viewportHandoffRef.current = null
-    }
-  }, [sessionId, agentId, connectionAttempt, finishViewportHandoff])
 
   const framePresentationTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const suppliedStreamRef = useRef(mediaStreamProp)
@@ -542,23 +569,6 @@ export function BrowserLiveView({
   const refreshFrameGate = useCallback((): void => {
     const gate = captureRef.current.gate
     const state = gate.read(performance.now())
-    const handoff = viewportHandoffRef.current
-    const capture = captureRef.current
-    if (handoff && !handoff.failed && handoff.target && inputRef.current?.state === 'ready' && state.status === 'ready' &&
-      (capture.id !== handoff.previousId || state.generation > handoff.previousGeneration) &&
-      // >=, not ===: the ACK pins the generation the gateway had committed
-      // when the resize was admitted, but any later transition — a navigate
-      // landing before the resized picture presents, a tab switch, a second
-      // recapture — legitimately advances the capture PAST it. That newer
-      // picture also postdates the resize, so it is equally valid proof the
-      // new picture is on screen. Demanding the exact acked generation meant
-      // one such transition wedged the handoff permanently: completion could
-      // never fire, the 15s timer reported "Browser resize did not finish",
-      // and every gesture stayed gated off behind a live, healthy video.
-      // (ui-browser shard UAT-13/14/15, 2026-09-18: ACK said gen 4, the
-      // navigate's document transition presented gen 5, input never moved.)
-      handoff.completed?.id === capture.id && state.generation >= handoff.completed.generation &&
-      capture.css && capture.css.width > 0 && capture.css.height > 0) finishViewportHandoff()
     if (framePresentationTimerRef.current !== null) clearTimeout(framePresentationTimerRef.current)
     framePresentationTimerRef.current = null
     if (state.status === 'presenting') {
@@ -580,14 +590,13 @@ export function BrowserLiveView({
       requiresFreshViewerRef.current = true
       requestFreshViewerRef.current()
     }
-  }, [finishViewportHandoff])
+  }, [])
   const acceptCapture = useCallback((id: string, generation: number): boolean => {
     const current = captureRef.current
     if (current.retired.has(id)) return false
     if (current.id !== id) {
       if (current.id) {
         captureViewerNeededRef.current = true
-        releaseInputsRef.current()
         current.retired.add(current.id)
       }
       const gate = new BrowserFrameGate()
@@ -597,15 +606,13 @@ export function BrowserLiveView({
       if (streamIdentityRef.current?.captureId === id || (current.id === null && suppliedStreamRef.current)) {
         gate.bindStream(currentStreamRef.current)
       }
-      captureRef.current = { id, generation, marker: null, css: null, gate, retired: current.retired }
+      // The last page size stays: an input carries the size it was mapped in
+      // and the server rescales it (#2334 Q5), so a new picture never blocks it.
+      captureRef.current = { id, generation, marker: null, css: current.css, gate, retired: current.retired }
       freshViewerRef.current = null
-      setFrameGeometryReady(false)
     } else {
       if (generation < current.generation) return false
       if (generation > current.generation) {
-        releaseInputsRef.current()
-        current.css = null
-        setFrameGeometryReady(false)
         current.marker = null
         freshViewerRef.current = null
       }
@@ -640,45 +647,10 @@ export function BrowserLiveView({
   const attached = mediaStream !== null
 
   const isControlling = statusState === 'controlling'
-  const webrtcErrorMessage = webrtcError
-    ? translateWebRTCFallbackReason(webrtcError, webrtcErrorDetail ?? undefined)
-    : null
-  // Unified error surface: a transport-level error always wins; then a
-  // WebRTC failure (there is nothing left to fall back to, so this is
-  // terminal until the user retries or a fresh attempt succeeds); then the
-  // latest browser_status{state:'error'} frame's message — gated on
-  // `statusIsError` rather than `statusState === 'error'` so this still
-  // surfaces even when onStatus deliberately left statusState alone (the
-  // "error while controlling" case below). This is what actually renders
-  // (both before and after the video attaches) — see the "!attached" branch
-  // and the persistent error strip below.
-  // firstFrameTimedOut (2026-08-03): the connection can be fully established
-  // — WS connected, WebRTC stream attached, ZERO console errors — while no
-  // real frame ever decodes, because the capture bound to a tab that is no
-  // longer the one being shown. Live-measured on UAT: the panel sat on
-  // "Waiting for the first frame…" and then fell to indistinguishable
-  // black, with nothing anywhere telling the user it had failed. Silence is
-  // the bug: without a deadline this state is visually identical to "still
-  // loading" forever.
-  //
-  // Only armed once `connected` is true — before that the honest message is
-  // "Connecting…", and a slow connect is not a first-frame failure.
   const [firstFrameTimedOut, setFirstFrameTimedOut] = useState(false)
-  // Bumped by `retryWebRTC` (F7 fix, external review 2026-08-13) to re-arm a
-  // FRESH FIRST_FRAME_TIMEOUT_MS deadline for a fresh negotiation attempt.
-  // Without this, clicking Retry after a `firstFrameTimedOut` failure clears
-  // the flag once via `setFirstFrameTimedOut(false)` but never re-runs this
-  // effect (neither `videoReady` nor `connected` changes on retry — only the
-  // WebRTC PC/DC gets torn down and rebuilt, not the WS `connected` state),
-  // so no new timer is ever scheduled: a fresh attempt that ALSO never
-  // decodes a frame would leave the panel stuck on "Waiting for the first
-  // frame…" forever, silently, instead of re-reporting the same honest
-  // failure after another full deadline.
   const [firstFrameDeadlineNonce, setFirstFrameDeadlineNonce] = useState(0)
   useEffect(() => {
     if (videoReady) {
-      // A frame decoded (possibly after a previous timeout — a recapture can
-      // recover): clear the deadline state so the error does not stick.
       setFirstFrameTimedOut(false)
       return
     }
@@ -690,42 +662,90 @@ export function BrowserLiveView({
     return () => clearTimeout(timer)
   }, [videoReady, connected, firstFrameDeadlineNonce])
 
-  // Issue #674 — the capture-side verdict, ranked BELOW a signalling failure
-  // (which is terminal for this viewer and therefore more specific) but ABOVE
-  // both the generic status error and the first-frame deadline. That ordering
-  // is the whole point of the frame: when the gateway has told us exactly what
-  // happened, the panel must say THAT, not fall through to a 45s timeout's
-  // guess about a stale tab.
-  const videoHealthMessage = describeVideoHealth(videoHealth)
-
-  const frameSupportError = frameCallbacksUnavailable || (frameGateState.status === 'locked' && frameGateState.reason === 'presentation-time-unavailable')
-    ? 'Browser input is unavailable because this browser cannot confirm displayed video frames.'
-    : null
-
+  // Kept messages (#2334): the browser is switched off, or the page or
+  // browser reported an error. Everything about picture and input recovery
+  // is a log line; the one connection message below covers it.
   const displayError =
-    // #1302 first, above every transport signal: the gateway TOLD us exactly
-    // why it refused (the whole browser family is switched off) and closed
-    // the connection, so no transport-level guess may cover that sentence —
-    // same reasoning that ranks videoHealthMessage above the first-frame
-    // deadline's guess ("when the gateway has told us exactly what happened,
-    // the panel must say THAT").
     browserDisabledNotice ??
-    connError ??
-    webrtcErrorMessage ??
-    videoHealthMessage ??
-    frameSupportError ??
-    (statusIsError ? statusMessage ?? 'The live browser session reported an error.' : null) ??
-    (firstFrameTimedOut && !videoReady
-      ? 'No video received from the live browser. The capture may be bound to a tab that is no longer active — try switching tabs or reloading the page.'
-      : null)
+    (statusIsError ? statusMessage ?? 'The live browser session reported an error.' : null)
 
-  // ── ADR-040 D2 — "agent working" signal ───────────────────────────────────
-  // Read directly from the per-session bucket (`sessionsById[sessionId]`),
-  // NOT the store's top-level `isStreaming` foreground selector — the latter
-  // is derived from whichever session is currently ACTIVE in chat, which is
-  // not necessarily the (sessionId, agentId) pair this panel is pinned to
-  // (the panel's props are captured once at mount and never re-read from the
-  // session store — see the `key={sessionId:agentId}` comment on both hosts).
+  const videoHealthDown = videoHealth !== null && (videoHealth.state === 'lost' || videoHealth.state === 'recovering' || videoHealth.state === 'unrecoverable')
+  const pictureWorks = attached && videoReady && webrtcError === null && !videoHealthDown && !videoUnsteady
+  // The picture is current only when its frame is proven for the current
+  // page (#2334 Mac point 3). Browsers that cannot prove frames count as current.
+  const frameProofUnavailable = frameCallbacksUnavailable || (frameGateState.status === 'locked' && frameGateState.reason === 'presentation-time-unavailable')
+  const pictureCurrent = frameProofUnavailable || frameGateState.status === 'ready'
+  const pictureOk = pictureWorks && pictureCurrent && !trackMuted
+  const liveOk = connected && pictureOk && inputState === 'ready'
+  useEffect(() => {
+    // Any missing picture after one was shown is a first sign (page change,
+    // refused new picture, stopped feed, muted track, dropped connection).
+    if (pictureShown && !pictureOk) {
+      markDropped()
+      markPictureMissing()
+    } else if (pictureOk) {
+      setPictureMissingSince(null)
+      setPictureDimmed(false)
+    }
+  }, [pictureShown, pictureOk, markDropped, markPictureMissing])
+  useEffect(() => {
+    // Failed input always starts the 15 s clock, like a missing picture above.
+    // The input callback marks it too, but the clearing effect below can still
+    // be pending from the commit where everything worked and would erase it.
+    if (inputState === 'failed') markDropped()
+  }, [inputState, markDropped])
+  useEffect(() => {
+    if (videoReady) setPictureShown(true)
+  }, [videoReady])
+  useEffect(() => {
+    // Also clears a first sign that never made anything stop working.
+    if (!liveOk || downSince === null) return
+    setDownSince(null)
+    setNotConnected(false)
+    setPictureDimmed(false)
+  }, [liveOk, downSince])
+  // ONE clock from the first sign: dimmed after 2 s, the message after 15 s.
+  // A blip shorter than 2 s shows nothing. Both go once picture and input work.
+  useEffect(() => {
+    if (downSince === null || tabHidden) return
+    const message = setTimeout(() => setNotConnected(true), Math.max(0, downSince + NOT_CONNECTED_AFTER_MS - Date.now()))
+    return () => clearTimeout(message)
+  }, [downSince, tabHidden])
+  useEffect(() => {
+    if (pictureMissingSince === null || tabHidden) return
+    const dim = setTimeout(() => setPictureDimmed(true), Math.max(0, pictureMissingSince + PICTURE_DIM_AFTER_MS - Date.now()))
+    return () => clearTimeout(dim)
+  }, [pictureMissingSince, tabHidden])
+  useEffect(() => {
+    // A first picture that never comes counts as not connected at once: the
+    // first-frame wait is already longer than the 15 s after a drop.
+    if (firstFrameTimedOut && !videoReady && !tabHidden) {
+      console.warn('[browser-live] no video frame received from the live browser')
+      setNotConnected(true)
+    }
+  }, [firstFrameTimedOut, videoReady, tabHidden])
+  useEffect(() => {
+    if (inputsDroppedAt === null) return
+    const timer = setTimeout(() => setInputsDroppedAt(null), Math.max(0, inputsDroppedAt + INPUTS_DROPPED_NOTICE_MS - Date.now()))
+    return () => clearTimeout(timer)
+  }, [inputsDroppedAt])
+  useEffect(() => {
+    if (videoHealthDown && videoHealth) console.warn('[browser-live] picture interrupted:', describeVideoHealth(videoHealth))
+  }, [videoHealthDown, videoHealth])
+  useEffect(() => {
+    if (frameProofUnavailable) console.warn('[browser-live] this browser cannot confirm displayed video frames')
+  }, [frameProofUnavailable])
+  const liveNotice = displayError ? null : pickBrowserLiveNotice({
+    reloadNeeded,
+    notConnected,
+    inputsDropped: inputsDroppedAt !== null,
+    pictureShown,
+    connected: liveOk,
+  })
+  const liveNoticeText = liveNotice ? BROWSER_LIVE_NOTICE_TEXT[liveNotice] : null
+  // One message with Retry: a kept error, "not connected" or "reload".
+  const blockingMessage = displayError ?? (liveNotice === 'not-connected' || liveNotice === 'reload' ? liveNoticeText : null)
+
   const agentWorking = useChatStore((s) => s.sessionsById[sessionId]?.isStreaming ?? false)
 
 
@@ -898,27 +918,55 @@ export function BrowserLiveView({
     // Logged as ONE argument when there is no gateway cause, not with a
     // trailing empty string: a console line reading `failed: ice-failed ""`
     // is noise, and the arity is what the sibling suites assert on.
+    // #2334: the reason goes to the log only, in plain words. The last
+    // picture stays on screen (dimmed after 2 s) and input is not touched.
+    const cause = translateWebRTCFallbackReason(reason, detail)
     if (detail === undefined) {
-      console.warn('[browser-live] WebRTC failed:', reason)
+      console.warn('[browser-live] WebRTC failed:', reason, cause)
     } else {
-      console.warn('[browser-live] WebRTC failed:', reason, detail)
+      console.warn('[browser-live] WebRTC failed:', reason, detail, cause)
     }
-    releaseInputsRef.current()
     captureRef.current.gate.bindStream(null)
     refreshFrameGate()
-    setWebrtcStream(null)
     setWebrtcHasAudio(false)
     setVideoReady(false)
     setWebrtcError(reason)
-    // Always written, never conditionally skipped: a fresh failure with no
-    // detail must CLEAR the previous one's, or the panel would attribute an
-    // old cause to a new failure.
-    setWebrtcErrorDetail(detail ?? null)
-  }, [refreshFrameGate])
+    markDropped()
+  }, [refreshFrameGate, markDropped])
 
   // The video machine's onStream: adopt a negotiated MediaStream bound to
   // the capture id/generation the gateway committed to (identity). Registered
   // by the WS lifecycle effect below via machine.onStream(handleWebrtcStream).
+  // The video connection's reports (#2334, Team C connection section, B):
+  // `unsteady` is the first sign and starts the one clock; every `unsteady`
+  // ends with `back` or `dropped`, and `back` may come without `dropped`.
+  // Words on screen never come from here; reasons and attempts go to the log.
+  const handleVideoConnectionEvent = useCallback((event: BrowserConnectionEvent) => {
+    if (event.kind === 'unsteady') {
+      setUnsteady(true)
+      markDropped()
+      markPictureMissing()
+      return
+    }
+    if (event.kind === 'back') {
+      // Only a browser that cannot report presented frames ends it here.
+      if (typeof videoRef.current?.requestVideoFrameCallback !== 'function') setUnsteady(false)
+      console.info('[browser-live] video connection back after', event.downMs, 'ms,', event.attempts, 'attempts')
+      return
+    }
+    if (event.kind === 'trying-again') {
+      console.info('[browser-live] video connection trying again', event.attempt, 'of', event.maxAttempts, 'in', event.inMs)
+      return
+    }
+    // `dropped` without `unsteady` before it: the clock starts now; after
+    // `unsteady` the earlier start stays (the earliest start wins).
+    setUnsteady(false)
+    markDropped()
+    markPictureMissing()
+    console.warn('[browser-live] video connection dropped:', event.cause, event.retrying ? 'retrying' : 'gave up')
+    applyWebrtcFailure(event.reason, event.detail)
+  }, [markDropped, markPictureMissing, applyWebrtcFailure, setUnsteady])
+
   const handleWebrtcStream = useCallback((stream: MediaStream, identity: BrowserPeerIdentity) => {
     if (!identity) return
     browserAttachedRef.current = true
@@ -944,7 +992,6 @@ export function BrowserLiveView({
     refreshFrameGate()
     setWebrtcStream(stream)
     setWebrtcError(null) // recovered
-    setWebrtcErrorDetail(null)
   }, [acceptCapture, refreshFrameGate])
 
   // The socket's onStatus — browser_status frames (lifecycle, error, and
@@ -1055,27 +1102,26 @@ export function BrowserLiveView({
       if (!acceptCapture(f.capture_id, f.capture_generation)) return
       if (f.css_width !== undefined && f.css_height !== undefined) {
         captureRef.current.css = { width: f.css_width, height: f.css_height }
-        setFrameGeometryReady(true)
       }
-      if (f.state === 'transitioning') releaseInputsRef.current()
       if (f.state === 'recovered' && f.rtp_timestamp !== undefined) {
         if (captureRef.current.marker !== f.rtp_timestamp) freshViewerRef.current = null
         captureRef.current.marker = f.rtp_timestamp
         captureRef.current.gate.acceptBoundary({ generation: f.capture_generation, rtpTimestamp: f.rtp_timestamp })
         if (requiresFreshViewerRef.current || captureViewerNeededRef.current || (streamIdentityRef.current && streamIdentityRef.current.captureId !== f.capture_id)) requestFreshViewerRef.current()
       }
-      if (f.state === 'recovered' && inputFrameRequirementRef.current === null) inputFrameRequirementRef.current = { id: f.capture_id, generation: f.capture_generation }
       refreshFrameGate()
     }
     if (f.state === 'lost' || f.state === 'recovering' || f.state === 'unrecoverable') {
-      releaseInputsRef.current()
+      // The feed from the agent's browser stopped while the panel's own
+      // connection may still stand: the first sign for the 15 s clock.
+      markDropped()
       captureRef.current.gate.suspend()
       captureRef.current.marker = null
       freshViewerRef.current = null
       refreshFrameGate()
     }
     setVideoHealth(f.state === 'recovered' ? null : f)
-  }, [acceptCapture, refreshFrameGate])
+  }, [acceptCapture, refreshFrameGate, markDropped])
 
   // The socket and media session share a lifetime. A new target or an
   // explicit attachment retry replaces both; socket reconnects reset media
@@ -1089,39 +1135,61 @@ export function BrowserLiveView({
     connectedRef.current = false
     setConnected(false)
     setWebrtcStream(null)
+    setPictureShown(false)
+    setPictureDimmed(false)
+    setPictureMissingSince(null)
+    videoUnsteadyRef.current = false
+    setVideoUnsteady(false)
+    // The clock starts with the opening itself, and again with Retry: the
+    // message comes 15 s after opening if picture and input are not both
+    // working by then (architect, 27 Dec, Mac review point 3).
+    setDownSince(Date.now())
+    setNotConnected(false)
+    setInputsDroppedAt(null)
+    setReloadNeeded(false)
     refreshFrameGate()
     const inputMachine = new BrowserInputWebRTCSession({
       sendOffer: (offer) => wsRef.current?.sendInputOffer(offer) ?? false,
       onFailure: () => wsRef.current?.sendControl('release') ?? false,
-      automaticRecoveryIdentity: (ack) => {
-        const current = captureRef.current
-        if (!connectedRef.current || document.visibilityState !== 'visible' || !document.hasFocus()
-          || document.activeElement !== textInputRef.current || textComposition.composing()
-          || !['idle', 'you-driving'].includes(driveModeRef.current)
-          || useChatStore.getState().sessionsById[sessionId]?.isStreaming
-          || !current.id || current.gate.read(performance.now()).status !== 'ready') return null
-        if (ack && (ack.capture_id !== current.id || ack.capture_generation !== current.generation)) return null
-        return `${current.id}:${current.generation}`
+      // The server dropped inputs and released the buttons and keys pressed
+      // up to the report; a press sent later stays held and keeps its
+      // release. One message only when an input that had not started was
+      // lost; the next click is sent at once (#2334 B7). Input not yet sent
+      // stays and goes out as a plain move; nothing is pressed again.
+      onInputsDropped: ({ lostUnstarted, stillHeld }) => {
+        for (const key of [...pressedInputsRef.current.keys()]) {
+          if (!stillHeld.has(key)) pressedInputsRef.current.delete(key)
+        }
+        if (lostUnstarted) setInputsDroppedAt(Date.now())
       },
-      onAutomaticRecovery: () => useUiStore.getState().addToast({ message: 'Input resumed. Some recent actions were not sent; they were not replayed.', variant: 'error' }),
+      // No answer for 10 s: the clock goes back to when the oldest
+      // unanswered input was sent; the connection then reconnects by itself.
+      onUnanswered: (oldestSentAt) => markDropped(oldestSentAt),
       onState: (state, reason) => {
         if (state === 'ready') queueMicrotask(refreshFrameGate)
-        if (state !== 'ready') cancelTextRef.current()
+        if (state !== 'ready' && state !== 'switching') cancelTextRef.current()
         setInputState(state)
-        setInputCanResume(state === 'paused' && !inputMachine.awaitingControl)
-        setInputError(state === 'failed' ? reason || 'Input connection failed.' : state === 'paused' && reason ? reason : null)
-        if (state === 'failed' || state === 'paused') {
+        if (state === 'failed') {
+          // Reasons go to the log only (one line); the connection tries again
+          // by itself, except after an unreadable report.
+          console.warn('[browser-live] input connection dropped:', reason ?? 'unknown')
+          if (reason === RELOAD_REASON) setReloadNeeded(true)
+          // No automatic new try after an unreadable report: show the
+          // not-connected message with Retry at once.
+          if (reason === INPUT_REPORT_UNREADABLE_REASON) setNotConnected(true)
+          markDropped()
           pressedInputsRef.current.clear()
           pendingMoveRef.current = pendingWheelRef.current = null
         }
       },
     })
     inputRef.current = inputMachine
-    inputFrameRequirementRef.current = undefined
     const machine = new BrowserWebRTCSession()
     webrtcRef.current = machine
     machine.onStream(handleWebrtcStream)
-    machine.onFallback(applyWebrtcFailure)
+    // One callback for every report (#2334); `dropped` carries the reason
+    // the old failure callback carried.
+    machine.onConnectionEvent(handleVideoConnectionEvent)
     requestFreshViewerRef.current = () => {
       const current = captureRef.current
       if (!current.id || current.marker === null) return
@@ -1130,7 +1198,8 @@ export function BrowserLiveView({
       freshViewerRef.current = key
       current.gate.bindStream(null)
       machine.stop()
-      machine.start((offer) => wsRef.current?.sendWebRTCOffer(offer) ?? false, { captureId: current.id, generation: current.generation })
+      // The panel's own starts name no picture (#2334 Q10).
+      machine.start((offer) => wsRef.current?.sendWebRTCOffer(offer) ?? false)
     }
 
     const conn = new BrowserLiveWsConnection(sessionId, agentId, {
@@ -1138,15 +1207,14 @@ export function BrowserLiveView({
       // open/close/switch/title-change. This is the sole source of truth
       // the tab strip renders from (see the `tabState` doc comment above).
       onInputAnswer: (f) => inputMachine?.applyAnswer(f),
-      onInputState: (f) => inputMachine?.applyState(f),
+      onInputState: (f) => {
+        // An updated server tells an older page to reload; show it even
+        // when the frame no longer matches the current attempt.
+        if (f.state === 'failed' && f.reason === RELOAD_REASON) setReloadNeeded(true)
+        inputMachine?.applyState(f)
+      },
       onInputControlAck: (f) => {
         if (!inputMachine?.applyControlAck(f) || !f.ok) return
-        const handoff = viewportHandoffRef.current
-        if (handoff?.control?.input_epoch === f.input_epoch && handoff.control.control_epoch === f.control_epoch && f.capture_id && f.capture_generation !== undefined) {
-          handoff.completed = { id: f.capture_id, generation: f.capture_generation }
-        }
-        inputFrameRequirementRef.current = f.capture_id && f.capture_generation !== undefined
-          ? { id: f.capture_id, generation: f.capture_generation } : null
         refreshFrameGate()
       },
       onTabs: (f) => {
@@ -1158,14 +1226,11 @@ export function BrowserLiveView({
       // offer this connection sent (via the machine's `start` callback
       // below). Feeding a stale/unexpected answer is harmless — `applyAnswer`
       // itself no-ops unless the machine is actually `offering`.
+      // An answer to the current offer is adopted even when it names another
+      // picture than the panel knew; the offer number already rules out an
+      // answer for a viewer that was replaced (#2334 Q10). A picture that is
+      // not the current page counts as missing (dimmed after 2 s, 15 s clock).
       onWebRTCAnswer: (f) => {
-        const current = captureRef.current
-        if (f.capture_id && current.retired.has(f.capture_id)) return
-        if (f.capture_id && current.id && f.capture_id !== current.id) {
-          captureViewerNeededRef.current = true
-          requestFreshViewerRef.current()
-          return
-        }
         if (machine.applyAnswer(f) && f.capture_id && f.capture_generation !== undefined) {
           acceptCapture(f.capture_id, f.capture_generation)
           refreshFrameGate()
@@ -1178,7 +1243,7 @@ export function BrowserLiveView({
       // idempotent while already offering/connected, so a repeated
       // available:true (e.g. a periodic re-affirmation) is a safe no-op.
       onWebRTCState: (f) => {
-        setWebrtcHasAudio(f.has_audio ?? false)
+        if (!stateKeepsSound(f.reason)) setWebrtcHasAudio(f.has_audio ?? false)
         // ADR-062 tier 3: adopt the gateway's ICE servers (which carry this
         // viewer's short-lived TURN credentials) BEFORE start() builds the
         // PeerConnection below. Without them a client that cannot hole-punch
@@ -1200,9 +1265,7 @@ export function BrowserLiveView({
           // Failure reports leave retry timing and budget with the session.
           // Only an availability announcement may initiate a fresh attempt.
           if (!f.reason && f.active !== false) {
-            const current = captureRef.current
-            machine.start((offer) => wsRef.current?.sendWebRTCOffer(offer) ?? false,
-              current.id ? { captureId: current.id, generation: current.generation } : undefined)
+            machine.start((offer) => wsRef.current?.sendWebRTCOffer(offer) ?? false)
           }
           return
         }
@@ -1230,14 +1293,16 @@ export function BrowserLiveView({
         }
       },
       onVideoHealth: handleVideoHealth,
-      onError: (message) => setConnError(message),
+      onError: (message) => {
+        console.warn('[browser-live] control connection error:', message)
+        markDropped()
+      },
       onConnected: () => {
         setConnected(true)
-        setConnError(null)
       },
       onDisconnected: () => {
+        markDropped()
         inputMachine?.resetAttachment()
-        inputFrameRequirementRef.current = undefined
         browserAttachedRef.current = false
         captureRef.current = { id: null, generation: 0, marker: null, css: null, gate: new BrowserFrameGate(), retired: new Set() }
         streamIdentityRef.current = null
@@ -1255,7 +1320,7 @@ export function BrowserLiveView({
         // fires again, browser_attach re-sent) re-arms it via `start()`
         // above, exactly like a first attach.
         machine.stop()
-        setWebrtcStream(null)
+        // The last picture stays on screen, dimmed, until the reconnect brings a new one.
         setWebrtcHasAudio(false)
         setVideoReady(false)
         // A capture-health verdict is only trustworthy up to the drop; the
@@ -1309,8 +1374,10 @@ export function BrowserLiveView({
     refreshFrameGate,
     handleWebrtcStream,
     applyWebrtcFailure,
+    handleVideoConnectionEvent,
     handleWsStatus,
     handleVideoHealth,
+    markDropped,
   ])
 
   // ── Bind the <video> sink's srcObject imperatively. React has no
@@ -1337,8 +1404,18 @@ export function BrowserLiveView({
       if (current.retired.size === 0 || streamIdentityRef.current?.captureId === current.id) current.gate.bindStream(mediaStream)
     }
     setVideoReady(false)
+    setTrackMuted(false)
     setFrameCallbacksUnavailable(typeof video.requestVideoFrameCallback !== 'function')
-    if (!mediaStream || typeof video.requestVideoFrameCallback !== 'function') return
+    const videoTrack = mediaStream?.getVideoTracks?.()[0]
+    const onMute = () => setTrackMuted(true)
+    const onUnmute = () => setTrackMuted(false)
+    videoTrack?.addEventListener?.('mute', onMute)
+    videoTrack?.addEventListener?.('unmute', onUnmute)
+    const removeTrackListeners = () => {
+      videoTrack?.removeEventListener?.('mute', onMute)
+      videoTrack?.removeEventListener?.('unmute', onUnmute)
+    }
+    if (!mediaStream || typeof video.requestVideoFrameCallback !== 'function') return removeTrackListeners
     const stream = mediaStream
     let cancelled = false
     let callbackId = 0
@@ -1356,6 +1433,11 @@ export function BrowserLiveView({
     }
     const onFrame: VideoFrameRequestCallback = (_now, metadata) => {
       if (cancelled || video.srcObject !== stream) return
+      // A presented frame is the picture back (ends an `unsteady`).
+      if (videoUnsteadyRef.current) {
+        videoUnsteadyRef.current = false
+        setVideoUnsteady(false)
+      }
       if (firstDisplayAt === null && Number.isFinite(metadata.expectedDisplayTime) && metadata.expectedDisplayTime > 0) {
         firstDisplayAt = metadata.expectedDisplayTime
         confirmFirstPresentation()
@@ -1367,6 +1449,7 @@ export function BrowserLiveView({
     }
     callbackId = video.requestVideoFrameCallback(onFrame)
     return () => {
+      removeTrackListeners()
       cancelled = true
       video.cancelVideoFrameCallback(callbackId)
       if (firstPresentationTimer !== undefined) clearTimeout(firstPresentationTimer)
@@ -1412,31 +1495,18 @@ export function BrowserLiveView({
 
   // Shared human input is independent of control ownership and chat state.
   const canIssueCommands = useCallback(() => connectedRef.current && driveModeRef.current !== 'annotating', [])
-  const dedicatedFrameReady = useCallback(() => {
-    const required = inputFrameRequirementRef.current
-    if (required === undefined) return true
-    if (required === null) return false
-    const current = captureRef.current
-    const proof = current.gate.read(performance.now())
-    if (current.id !== required.id || proof.status !== 'ready' || proof.generation < required.generation) return false
-    inputFrameRequirementRef.current = undefined
-    return true
-  }, [])
   // Names the FIRST predicate that closes the input gate, or '' when input may
   // flow. The gate is a four-way AND and used to fail silently: a click was
   // simply not sent, with nothing anywhere saying why. From the gateway's side
   // that is indistinguishable from a broken transport — ICE connected, data
   // channels accepted, zero frames arriving — and several investigation rounds
   // on the ui-browser shard were spent on the transport because of it.
+  // #2334: input depends on nothing about the picture, the page or a resize.
   const inputGateBlockedBy = useCallback((): string => {
-    if (viewportHandoffRef.current) return 'viewport-handoff'
     if (!canIssueCommands()) return 'cannot-issue-commands'
     if (inputRef.current?.state !== 'ready') return `input-state:${inputRef.current?.state ?? 'none'}`
-    if (!dedicatedFrameReady()) return 'no-dedicated-frame'
-    const gate = captureRef.current.gate.read(performance.now())
-    if (gate.status !== 'ready') return `capture-gate:${gate.status}`
     return ''
-  }, [canIssueCommands, dedicatedFrameReady])
+  }, [canIssueCommands])
   const canDispatchInput = useCallback(() => inputGateBlockedBy() === '', [inputGateBlockedBy])
 
   // Gestures use only the dedicated input peer; navigation stays on the socket. A successful send is local
@@ -1444,7 +1514,6 @@ export function BrowserLiveView({
   const pressedInputsRef = useRef(new Map<string, Omit<BrowserInputFrame, 'type'>>())
   const resizeInputBusyRef = useRef<() => boolean>(() => false)
   const resumeViewportRef = useRef<() => void>(() => {})
-  const retryViewportRef = useRef<() => boolean>(() => false)
   const releaseInputsRef = useRef<() => void>(() => {})
   const inputFailureAtRef = useRef(-Infinity)
   // Explicit ownership and browser commands share the control connection.
@@ -1465,22 +1534,18 @@ export function BrowserLiveView({
   const dispatchInput = useCallback(
     (input: Omit<BrowserInputFrame, 'type'>, cleanup = false): boolean => {
       const initiating = ['navigate', 'navigate_back', 'reload', 'stop_loading'].includes(input.kind)
-      const current = captureRef.current
-      const proof = current.gate.read(performance.now())
-      if (!initiating && !cleanup && (viewportHandoffRef.current || proof.status !== 'ready' || !dedicatedFrameReady())) return false
+      // A scroll made before a click is sent first (#2334 Q6).
       if (!cleanup && input.kind !== 'wheel' && input.kind !== 'mouse_move') flushWheelBeforeActionRef.current()
       if (initiating && !cleanup) takeWheelIfNeeded()
-      const payload = !initiating && !cleanup && proof.status === 'ready' && current.id
-        ? { ...input, capture_id: current.id, capture_generation: proof.generation }
-        : input
+      // No picture number: input is not tied to the picture (input protocol v2).
+      const payload = input
       const sent = !initiating
         ? inputRef.current?.sendInput(payload) ?? false
         : wsRef.current?.sendInput(payload) ?? false
       if (!sent) {
-        if (Date.now() - inputFailureAtRef.current >= 3000) {
-          inputFailureAtRef.current = Date.now()
-          useUiStore.getState().addToast({ message: 'Browser input was not sent. Check the connection and try again.', variant: 'error' })
-        }
+        // The input connection reports its own failure and tries again;
+        // no message of its own here (#2334).
+        console.warn('[browser-live] input not sent:', input.kind)
         return false
       }
       const held = pressedInputsRef.current
@@ -1499,7 +1564,7 @@ export function BrowserLiveView({
       }
       if (!cleanup && (input.kind === 'key_up' || input.kind === 'mouse_up') && held.size === 0) resumeViewportRef.current()
       return true
-    }, [dedicatedFrameReady, takeWheelIfNeeded],
+    }, [takeWheelIfNeeded],
   )
   const releasePhysicalInputs = useCallback(() => {
     pendingMoveRef.current = null
@@ -1512,9 +1577,9 @@ export function BrowserLiveView({
   const textComposition = useBrowserTextComposition({
     identity: () => {
       if (!canDispatchInput()) return null
+      // A new picture does not end typing; only a new input connection or control does.
       const control = inputRef.current?.controlIdentity
-      const frame = captureRef.current
-      return control ? `${control.input_epoch}:${control.control_epoch}:${frame.id}:${frame.generation}` : null
+      return control ? `${control.input_epoch}:${control.control_epoch}` : null
     },
     send: (text) => dispatchInput({ kind: 'text', text, modifiers: 0 }),
     releaseKeys: releasePhysicalInputs,
@@ -1524,7 +1589,6 @@ export function BrowserLiveView({
   const textInputRef = textComposition.inputRef
   resizeInputBusyRef.current = () => pressedInputsRef.current.size > 0 || textComposition.composing()
   const releasePressedInputs = useCallback(() => {
-    inputRef.current?.cancelAutomaticRecovery()
     cancelTextRef.current()
     releasePhysicalInputs()
   }, [releasePhysicalInputs])
@@ -1566,9 +1630,6 @@ export function BrowserLiveView({
     if (!el) return undefined
     let timer: ReturnType<typeof setTimeout> | null = null
     let deferredForInput = false
-    let retry: { handoff: NonNullable<typeof viewportHandoffRef.current>; control: string; tab: string } | null = null
-    const retryIsCurrent = () => !retry || (viewportHandoffRef.current === retry.handoff && !retry.handoff.failed &&
-      retry.control === JSON.stringify(inputRef.current?.controlIdentity) && retry.tab === activeTabIdentityRef.current)
     const inputDefersResize = () => {
       if (!resizeInputBusyRef.current()) return false
       deferredForInput = true
@@ -1587,7 +1648,6 @@ export function BrowserLiveView({
     lastSentViewportRef.current = null
 
     const push = () => {
-      if (!retryIsCurrent()) { retry = null; return }
       // TRANSIENT-RESIZE GUARD (operator video 0804, 11 unintended rebuilds).
       //
       // Focusing the address bar makes Safari open its AutoFill accessory bar,
@@ -1626,10 +1686,7 @@ export function BrowserLiveView({
       // A rebuild costs a visible blip, so ignore sub-threshold jitter (a
       // scrollbar appearing, a 1px layout settle). 8px is below what a user
       // would notice as wrong aspect but well above incidental churn.
-      if (prev && Math.abs(prev.w - w) < 8 && Math.abs(prev.h - h) < 8 && prev.dpr === dpr) {
-        if (viewportHandoffRef.current?.target === null) finishViewportHandoff()
-        return
-      }
+      if (prev && Math.abs(prev.w - w) < 8 && Math.abs(prev.h - h) < 8 && prev.dpr === dpr) return
 
       if (inputDefersResize()) return
 
@@ -1699,32 +1756,17 @@ export function BrowserLiveView({
             Math.abs(settled.h - nh) < 8 &&
             settled.dpr === settleDpr
           ) {
-            if (viewportHandoffRef.current?.target === null) finishViewportHandoff()
             return
           }
-          if (!retryIsCurrent()) { retry = null; return }
           if (inputDefersResize()) return
           const css = captureRef.current.css
-          if (!css || css.width !== nw || css.height !== nh || (settled && settled.dpr !== settleDpr)) beginViewportHandoff()
-          const handoff = viewportHandoffRef.current
-          if (handoff) { handoff.target = { w: nw, h: nh }; handoff.completed = undefined }
+          if (!css || css.width !== nw || css.height !== nh || (settled && settled.dpr !== settleDpr)) flushWheelBeforeResize()
           if (wsRef.current?.sendViewport(nw, nh, settleDpr)) {
-            if (handoff) {
-              const control = inputRef.current?.controlIdentity
-              handoff.control = control?.input_epoch !== undefined && control.control_epoch !== undefined
-                ? { input_epoch: control.input_epoch, control_epoch: control.control_epoch } : undefined
-            }
             lastSentViewportRef.current = { w: nw, h: nh, dpr: settleDpr }
-            if (retry) {
-              retry = null
-              // start waits for this viewport's ACK; the handoff additionally
-              // requires its matching fresh picture before admitting gestures.
-              inputRef.current?.start()
-            }
-          } else if (handoff) {
-            retry = null
-            handoff.failed = true
-            setViewportHandoffState('failed')
+          } else {
+            // Log only (#2334): the next resize or Retry sends the size again.
+            // A picture that then does not come is the normal 15 s clock.
+            console.warn('[browser-live] browser resize was not sent')
           }
         }, VIEWPORT_SETTLE_MS)
       }
@@ -1751,33 +1793,10 @@ export function BrowserLiveView({
       const w = Math.round(box.width), h = Math.round(box.height)
       const previous = lastSentViewportRef.current
       if (previous && Math.abs(previous.w - w) < 8 && Math.abs(previous.h - h) < 8 && previous.dpr === (window.devicePixelRatio || 1)) return
-      if (w > 0 && h > 0) beginViewportHandoff()
+      if (w > 0 && h > 0) flushWheelBeforeResize()
       schedule()
     }
     resumeViewportRef.current = resumeAfterInput
-    const retryViewport = () => {
-      const previous = viewportHandoffRef.current
-      if (!connectedRef.current || !previous || !inputRef.current) return false
-      if (previous.previousId !== captureRef.current.id || previous.tab !== activeTabIdentityRef.current) return false
-      if (timer !== null) clearTimeout(timer)
-      if (settleRef.current !== null) clearTimeout(settleRef.current)
-      finishViewportHandoff()
-      beginViewportHandoff()
-      const handoff = viewportHandoffRef.current
-      if (!handoff) return false
-      // A fresh picture may finish after the failed control but before Retry.
-      // Its exact retry ACK can prove recovery without demanding another frame
-      // generation; the pre-resize picture must still remain inadmissible.
-      handoff.previousId = previous.previousId
-      handoff.previousGeneration = previous.previousGeneration
-      retry = { handoff, control: JSON.stringify(inputRef.current.controlIdentity), tab: activeTabIdentityRef.current }
-      // A failed commit has already populated the sent-size cache. Explicit
-      // recovery must reapply even when the container has not changed.
-      lastSentViewportRef.current = null
-      schedule()
-      return true
-    }
-    retryViewportRef.current = retryViewport
 
     // Initial push once connected — the WS may not be open on first mount, so
     // `connected` is a dependency and this re-runs when it flips true.
@@ -1813,7 +1832,6 @@ export function BrowserLiveView({
     if (typeof ResizeObserver === 'undefined') {
       window.addEventListener('resize', schedule)
       return () => {
-        if (retryViewportRef.current === retryViewport) retryViewportRef.current = () => false
         if (resumeViewportRef.current === resumeAfterInput) resumeViewportRef.current = () => {}
         if (timer !== null) clearTimeout(timer)
         if (settleRef.current !== null) clearTimeout(settleRef.current)
@@ -1826,7 +1844,6 @@ export function BrowserLiveView({
     const ro = new ResizeObserver(schedule)
     ro.observe(el)
     return () => {
-      if (retryViewportRef.current === retryViewport) retryViewportRef.current = () => false
       if (resumeViewportRef.current === resumeAfterInput) resumeViewportRef.current = () => {}
       if (timer !== null) clearTimeout(timer)
       if (settleRef.current !== null) clearTimeout(settleRef.current)
@@ -1844,7 +1861,7 @@ export function BrowserLiveView({
     // fresh open and the capture stayed at its hardcoded default. Same
     // dependency shape the wheel listener below already uses, for the same
     // reason.
-  }, [connected, attached, beginViewportHandoff, finishViewportHandoff])
+  }, [connected, attached, flushWheelBeforeResize])
 
   const flushPendingMove = useCallback(() => {
     const pending = pendingMoveRef.current
@@ -2198,8 +2215,14 @@ export function BrowserLiveView({
       captureWidth: device.captureWidth,
       captureHeight: device.captureHeight,
     }
+    // While a button is held every movement is sent, in order with press and
+    // release, so drawing and dragging keep their path (#2334 B2 exception).
+    if ([...pressedInputsRef.current.keys()].some((key) => key.startsWith('button:'))) {
+      flushPendingMove()
+      return
+    }
     scheduleInputFlush()
-  }, [scheduleInputFlush, annotateMode, canDispatchInput, mapPointerToDeviceCoords])
+  }, [scheduleInputFlush, flushPendingMove, annotateMode, canDispatchInput, mapPointerToDeviceCoords])
 
   // Focuses the frame container (so keyboard input starts flowing) and
   // best-effort captures the pointer so a drag that leaves the container
@@ -2252,7 +2275,6 @@ export function BrowserLiveView({
     const device = mapPointerToDeviceCoords(e.clientX, e.clientY, rect)
     if (!device) return
     focusAndCapturePointer(e)
-
     // Drop any coalesced move still waiting to be sent (operator report,
     // 2026-08-04: a click on the video's fullscreen button "did not show the
     // effect"). mouse_down maps its OWN fresh coordinates from this event, so
@@ -2271,7 +2293,7 @@ export function BrowserLiveView({
     // scroll the target out from under a click that already happened.
     flushPendingWheel()
 
-    dispatchInput(
+    const sent = dispatchInput(
       {
         kind: 'mouse_down',
         x: device.x,
@@ -2284,6 +2306,14 @@ export function BrowserLiveView({
         ...captureDimsFields(device),
       },
     )
+    // The click ring shows at once, before any answer, but only when the
+    // click was handed to the open input connection. While that connection
+    // is down there is no ring, and no click is kept for later (#2334 B5).
+    if (sent) {
+      const ringId = ++clickRingIdRef.current
+      setClickRings((rings) => [...rings, { id: ringId, x: e.clientX - rect.left, y: e.clientY - rect.top }])
+      setTimeout(() => setClickRings((rings) => rings.filter((ring) => ring.id !== ringId)), CLICK_RING_LIFETIME_MS)
+    }
   }, [
     annotateMode,
     canDispatchInput,
@@ -2480,61 +2510,26 @@ export function BrowserLiveView({
   // now cleared here too, alongside `webrtcError`, since it is the OTHER
   // source `displayError` can come from (see `displayError`'s own doc
   // comment) and a real retry attempt must reset both, not just one.
-  const retryWebRTC = () => {
-    setWebrtcError(null)
-    setWebrtcErrorDetail(null)
-    setConnError(null)
+  // #2334: one Retry for everything. It clears the kept errors and starts
+  // BOTH connections (picture and input) afresh; the notice state resets with
+  // the new attempt.
+  const retryLive = () => {
     setStatusMessage(null)
     setStatusIsError(false)
-    // #1302: Retry is the one path out of the browser-off state — the
-    // operator may have flipped tools.browser.enabled back on, and the flip
-    // is live on config reload. Clear the notice and start a genuinely fresh
-    // connection; if the setting is still off, the same refusal (and the same
-    // sentence) returns once, with no reconnect cycle behind it.
+    // #1302: Retry is the one path out of the browser-off state; if the
+    // setting is still off, the same refusal returns once.
     setBrowserDisabledNotice(null)
-    // #674: Retry must clear EVERY source displayError can come from, or the
-    // click looks ignored — the same defect F7 fixed for firstFrameTimedOut.
+    setWebrtcError(null)
     setVideoHealth(null)
     setFirstFrameTimedOut(false)
     setFirstFrameDeadlineNonce((n) => n + 1)
     releaseInputsRef.current()
-    captureRef.current.gate.bindStream(null)
-    freshViewerRef.current = null
-    refreshFrameGate()
-    webrtcRef.current?.stop()
-    if (!connectedRef.current || !browserAttachedRef.current) {
-      setStatusState('connecting')
-      setConnectionAttempt((attempt) => attempt + 1)
-      return
-    }
-    const current = captureRef.current
-    webrtcRef.current?.start((offer) => wsRef.current?.sendWebRTCOffer(offer) ?? false,
-      current.id ? { captureId: current.id, generation: current.generation } : undefined)
+    setStatusState('connecting')
+    setConnectionAttempt((attempt) => attempt + 1)
   }
 
   return (
-    <div data-input-mode="dedicated" data-input-blocked-by={inputGateBlockedBy() || undefined} data-input-state={viewportHandoffState !== 'idle' && !inputError && (inputState === 'ready' || inputState === 'paused') ? viewportHandoffState : inputState} className={cn('relative flex h-full min-h-0 flex-col bg-[var(--color-primary)]', className)}>
-      {inputError && <div role="alert" data-testid="browser-input-error" className="absolute bottom-2 left-2 right-2 z-30 rounded bg-[var(--color-primary)] p-[var(--space-2)] text-[length:var(--type-body-compact-size)]">
-        <span>{inputError}</span>{' '}
-        <Button
-          variant="ghost"
-          disabled={inputState === 'paused' && !inputCanResume}
-          onClick={() => {
-            if (inputRef.current?.needsAttachmentRetry) setConnectionAttempt((attempt) => attempt + 1)
-            else if (viewportHandoffRef.current) {
-              if (!retryViewportRef.current()) setConnectionAttempt((attempt) => attempt + 1)
-            }
-            else if (inputState === 'paused') inputRef.current?.resume()
-            else inputRef.current?.start()
-          }}
-          className="h-auto w-auto p-0 text-[length:inherit] font-[var(--font-weight-regular)] disabled:opacity-100"
-        >{inputState === 'paused' ? 'Resume input' : 'Retry input'}</Button>
-      </div>}
-      {viewportHandoffState !== 'idle' && (inputState === 'ready' || inputState === 'paused') && !inputError && !displayError && (
-        <div role={viewportHandoffState === 'failed' ? 'alert' : 'status'} className="absolute bottom-2 left-2 right-2 z-30 rounded bg-[var(--color-primary)] p-[var(--space-2)] text-[length:var(--type-body-compact-size)]">
-          {viewportHandoffState === 'failed' ? <>Browser resize did not finish. <Button variant="ghost" onClick={() => setConnectionAttempt(attempt => attempt + 1)} className="h-auto w-auto p-0 text-[length:inherit] font-[var(--font-weight-regular)]">Retry browser</Button></> : 'Resizing browser. Input will resume when the new picture is ready.'}
-        </div>
-      )}
+    <div data-input-mode="dedicated" data-input-blocked-by={inputGateBlockedBy() || undefined} data-input-state={inputState} data-live-notice={liveNotice ?? undefined} className={cn('relative flex h-full min-h-0 flex-col bg-[var(--color-primary)]', className)}>
       <BrowserLiveTabStrip
         tabState={tabState}
         connected={connected}
@@ -2612,9 +2607,9 @@ export function BrowserLiveView({
           // strip's role="alert" below).
           <div role="status" className="flex min-w-0 max-w-full flex-col items-center gap-[var(--space-2)] p-[var(--space-4)] text-center text-[length:var(--type-body-compact-size)] text-[var(--color-muted)]">
             <BrowserLiveRetryStatus
-              displayError={displayError}
-              idleMessage={connected ? 'Starting live video…' : 'Connecting to the live browser…'}
-              onRetry={retryWebRTC}
+              displayError={blockingMessage}
+              idleMessage={liveNoticeText ?? BROWSER_LIVE_NOTICE_TEXT.opening}
+              onRetry={liveNotice === 'reload' ? undefined : retryLive}
               retryTestId="browser-live-retry"
             />
           </div>
@@ -2645,11 +2640,8 @@ export function BrowserLiveView({
             onPointerMove={handlePointerMove}
             onPointerDown={handlePointerDown}
             onPointerUp={handlePointerUp}
-            onKeyDownCapture={() => inputRef.current?.cancelAutomaticRecovery()}
-            onPointerDownCapture={() => inputRef.current?.cancelAutomaticRecovery()}
-            onWheelCapture={() => inputRef.current?.cancelAutomaticRecovery()}
-            onInputCapture={() => inputRef.current?.cancelAutomaticRecovery()}
-            onPasteCapture={() => inputRef.current?.cancelAutomaticRecovery()}
+            onKeyDownCapture={() => setInputsDroppedAt(null)}
+            onPointerDownCapture={() => setInputsDroppedAt(null)}
             onKeyDown={handleKeyDown}
             onKeyUp={handleKeyUp}
             onFocus={(event) => { if (event.target === event.currentTarget) textInputRef.current?.focus({ preventScroll: true }) }}
@@ -2695,6 +2687,7 @@ export function BrowserLiveView({
               }}
               aria-label="Live browser session"
               data-testid="browser-live-video"
+              data-dimmed={pictureShown && pictureDimmed ? 'true' : undefined}
               // BUG 1 fix: fillContainer stretches to 100% of the
               // (now-container-sized) box and lets object-contain do the
               // aspect-preserving fit — the OLD `h-auto w-auto max-h-full
@@ -2702,10 +2695,12 @@ export function BrowserLiveView({
               // intrinsic size, which is exactly what left the pop-out's
               // video tiny and letterboxed inside a much larger window.
               className={cn(
-                'block select-none object-contain',
+                // #2334: while reconnecting the last picture stays, dimmed (data-dimmed above); clicks still go through.
+                'block select-none object-contain transition-opacity duration-[var(--motion-duration-slow)] data-[dimmed=true]:opacity-50',
                 fillContainer ? 'h-full w-full' : 'h-auto max-h-full w-auto max-w-full',
               )}
             />
+            {clickRings.map((ring) => <ClickRing key={ring.id} x={ring.x} y={ring.y} className="z-20" />)}
             {/* "Waiting for first frame" honesty gate (2026-08-03 UAT fix) —
                 the stream can be attached (ICE connected, track live) while
                 no real pixels ever decode, because the capture is bound to a
@@ -2716,19 +2711,8 @@ export function BrowserLiveView({
                 same honest, actionable error + Retry the top-level empty
                 state uses once FIRST_FRAME_TIMEOUT_MS elapses with nothing
                 decoded. */}
-            {!videoReady && (
-              <div
-                data-testid="browser-live-waiting-overlay"
-                className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center gap-[var(--space-2)] bg-[color-mix(in_srgb,var(--color-primary)_70%,transparent)] p-[var(--space-4)] text-center text-[length:var(--type-body-compact-size)] text-[var(--color-muted)]"
-              >
-                <BrowserLiveRetryStatus
-                  displayError={displayError}
-                  idleMessage="Waiting for the first frame…"
-                  onRetry={retryWebRTC}
-                  retryTestId="browser-live-retry-overlay"
-                  retryButtonPointerEventsAuto
-                />
-              </div>
+            {((!videoReady && !pictureShown) || liveNotice === 'not-connected' || liveNotice === 'reload') && (
+              <BrowserLiveWaitingOverlay message={blockingMessage} onRetry={liveNotice === 'reload' ? undefined : retryLive} />
             )}
             {/* Synthetic cursor removed — the native cursor is used directly
                 when driving (more accurate, no double-cursor). The agent's
@@ -2795,29 +2779,14 @@ export function BrowserLiveView({
 
       {/* Notices overlay the picture so their appearance cannot resize the
           measured viewport and trigger another capture transition.
-          Persistent error strip — shown once the video is ATTACHED AND READY
-          (the empty-state branch and the "waiting for first frame" overlay
-          above already surface displayError before then, each with its own
-          Retry). Covers a transport error (connError) or a terminal
-          browser_status{state:'error'} (already-controlled,
-          take-control-disabled, no-manager-for-agent, live-view-disabled,
-          malformed control, …) arriving AFTER the video was already playing
-          fine — a semantic status error is just as visible as a transport
-          one. `webrtcError` never reaches this branch: a WebRTC failure
-          clears `mediaStream`, which flips `attached` false and routes the
-          user to the top-level empty-state error instead. */}
-      {attached && videoReady && !displayError && (frameGateState.status !== 'ready' || !frameGeometryReady) && (
-        <div role="status" className="pointer-events-none absolute inset-x-0 bottom-0 z-40 [overflow-wrap:anywhere] bg-[color-mix(in_srgb,var(--color-primary)_80%,transparent)] px-[var(--space-3)] py-[var(--space-2)] text-[length:var(--type-utility-xs-size)] text-[color:var(--color-secondary)]">
-          {frameCallbacksUnavailable || (frameGateState.status === 'locked' && frameGateState.reason === 'presentation-time-unavailable')
-            ? 'Browser input is unavailable because this browser cannot confirm displayed video frames.'
-            : frameGateState.status === 'ready' && !frameGeometryReady
-              ? 'Pointer input is unavailable until the page size is confirmed.'
-            : frameGateState.status === 'needs-fresh-viewer'
-              ? 'Reconnecting video to restore browser input…'
-              : 'Waiting for the current page to appear before enabling input. Use Stop loading to cancel a pending page load.'}
-        </div>
-      )}
-      {attached && videoReady && displayError && (
+          #2334: the drop message (P2) sits at the bottom; the kept error
+          strip covers a terminal browser_status{state:'error'} or the
+          browser-off notice arriving after a picture was shown. Before the
+          first picture, the empty state and the opening overlay above show
+          them, with Retry. Picture and input recovery have no strip: the
+          picture dims, and "not connected" shows in the overlay. */}
+      {attached && liveNotice === 'inputs-dropped' && <BrowserLiveInputsDroppedNotice />}
+      {attached && pictureShown && displayError && (
         <div role="alert" className="pointer-events-none absolute inset-x-0 bottom-0 z-40 min-w-0 [overflow-wrap:anywhere] bg-[color-mix(in_srgb,var(--color-primary)_80%,transparent)] px-[var(--space-3)] py-[var(--space-2)] text-[length:var(--type-utility-xs-size)] text-[var(--color-error)]">
           {displayError}
         </div>

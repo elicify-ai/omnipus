@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import { randomBytes, randomInt } from 'node:crypto';
 import { expect, test } from '@playwright/test';
 import { browserLiveFrame, browserLivePanel, selectAgent } from '../e2e/fixtures/selectors';
-import { installPixels, instrumentRoutes, point, routeEvidence, stateIs, type InputState } from './input-connection-probe';
+import { inputSocketWindows, installPixels, instrumentV2Routes, isV2InputRoute, point, routeEvidence, stateIs, type InputState } from './input-connection-probe';
 
 const target = new URL(JSON.parse(fs.readFileSync(process.env.BROWSER_INPUT_FIXTURE_CONFIG!, 'utf8')).url);
 if (target.origin !== 'https://uat-omnipus.fly.dev' || !target.pathname.startsWith('/preview/') || !target.pathname.endsWith('/fixture') || target.search || target.hash || target.username || target.password) throw Error('Approved Amsterdam preview /fixture URL required');
@@ -26,7 +26,8 @@ for (const mode of ['stop', 'late'] as const) test(`native loading beyond 15 sec
     await expect(browserLivePanel(page).getByRole('alert')).toHaveCount(0);
   };
   page.on('pageerror', error => errors.push(error.message));
-  await instrumentRoutes(page);
+  await instrumentV2Routes(page);
+  const socketInput = inputSocketWindows(page);
   try {
     const served = await page.request.get(url.href, { maxRedirects: 0 });
     expect(served.status()).toBe(200);
@@ -40,7 +41,9 @@ for (const mode of ['stop', 'late'] as const) test(`native loading beyond 15 sec
     await installPixels(page); await stateIs(page, state); await ready();
     const submit = await point(page, .73, .68);
     marks.push({ label: 'native-submit', at: new Date().toISOString() });
+    await socketInput.start('native form submit');
     await page.mouse.click(submit.x, submit.y);
+    await socketInput.end();
     await expect.poll(async () => (await status()).phase).toBe('pending');
     // This deliberate wait crosses the former 15-second document timeout.
     await page.waitForTimeout(16000);
@@ -60,6 +63,7 @@ for (const mode of ['stop', 'late'] as const) test(`native loading beyond 15 sec
     canceledProof = await status();
     await stateIs(page, state); await ready();
     marks.push({ label: mode === 'stop' ? 'stopped-original-picture-ready' : 'late-new-picture-ready', at: new Date().toISOString() });
+    await socketInput.start('recovered keys and text');
     await browserLiveFrame(page).focus();
     await page.keyboard.down('ArrowLeft'); state = { ...state, held: 2 }; await stateIs(page, state);
     await page.keyboard.up('ArrowLeft'); state = { ...state, held: 0 }; await stateIs(page, state);
@@ -67,9 +71,10 @@ for (const mode of ['stop', 'late'] as const) test(`native loading beyond 15 sec
     await page.keyboard.insertText('@é日本');
     state = { ...state, downs: state.downs + 1, ups: state.ups + 1, text: '@é日本' }; await stateIs(page, state); await ready();
     marks.push({ label: 'fresh-input-exact', at: new Date().toISOString() });
+    await socketInput.end();
     const routes = (await routeEvidence(page)).routes;
-    expect(routes.filter(row => row.route === 'websocket')).toEqual([]);
-    expect(routes.every(row => row.encoding === 'binary-v1')).toBe(true);
+    expect([...routes.filter(row => row.route === 'websocket'), ...socketInput.unexpectedSends()], 'no browser WebSocket sends in input windows').toEqual([]);
+    expect(routes.every(isV2InputRoute), 'native input packets use the v2 layout').toBe(true);
     expect(routes.filter(row => row.kind === 'key_down')).toHaveLength(1);
     expect(routes.filter(row => row.kind === 'key_up')).toHaveLength(1);
     expect(routes.filter(row => row.kind === 'text')).toHaveLength(1);

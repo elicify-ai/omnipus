@@ -63,6 +63,7 @@
 @source "../components/ui/empty.tsx";
 @source "../components/ui/callout.tsx";
 @source "../components/ui/spinner.tsx";
+@source "../components/ui/click-ring.tsx";
 @source "../components/ui/stepper.tsx";
 @source "../components/ui/copy-button.tsx";
 
@@ -170,6 +171,16 @@
     background-image: none;
     animation: none;
   }
+}
+
+/* ------------------------------------------------------------------ */
+/* Click ring (ClickRing)                                              */
+/* One short ring at a clicked spot: grows a little and fades out once. */
+/* Reduced motion: no animation (motion-reduce:animate-none on the     */
+/* element); the caller removes the still ring after its lifetime.     */
+@keyframes ds-click-ring {
+  from { opacity: 1; scale: 0.6; }
+  to   { opacity: 0; scale: 1.4; }
 }
 
 /* AgentIcon motion. Ink scale stays on the mark. Glow opacity and filters
