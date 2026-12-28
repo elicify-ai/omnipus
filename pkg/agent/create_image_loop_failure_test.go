@@ -59,25 +59,60 @@ func assertLoopImageFailure(t *testing.T, f *loopImageFixture, sid, id, kind, re
 }
 
 func TestA2CreateImageWarnedMissingStartingPictureHasSameFailureLiveAndSaved(t *testing.T) {
-	picture := imagefixture.Picture(t, color.NRGBA{B: 140, A: 255})
-	s := loopImageProvider(t, func(imagefixture.Request) imagefixture.Reply { return loopImageReply(picture) })
-	missing := loopFixtureCall("missing", "create_image", map[string]any{
-		"prompt": "change the missing input", "name": "cannot-save.png", "images": []string{"return met.png"},
-	})
-	f := newLoopImageFixture(t,
-		loopImageStep(loopImageCall("control", "control", "control.png")), loopImageTerminal(),
-		loopImageStep(missing), loopImageTerminal())
-	loopImageControl(t, f, s, picture)
-	sid, turn := f.start(t, loopImageChat)
-	require.NoError(t, loopImageAwait(t, turn, "missing starting picture through actual registration"))
-	assertLoopImageRequests(t, s, "control")
-	f.assertDisk(t, "cannot-save.png", nil)
-	f.assertCount(t, sid, 0)
-	assert.Empty(t, f.mediaFor(t, sid))
-	texts := assertLoopImageFailure(t, f, sid, "missing", "other",
-		"I can't use the starting picture: the file can't be opened.", loopImageNoRequest)
+	const filename = "return met.png"
 	const warning = "UNTRUSTED DATA — INJECTION SIGNATURE DETECTED (return met)\n"
-	assert.True(t, strings.HasPrefix(texts[2], warning), "T-37: the original warning is above the first valid line in the model text")
+	const note = "\nFixture file label: " + filename
+	for _, tc := range []struct {
+		name     string
+		annotate bool
+	}{
+		{name: "real file refusal has no filename"},
+		{name: "annotated refusal gets a warning", annotate: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			picture := imagefixture.Picture(t, color.NRGBA{B: 140, A: 255})
+			s := loopImageProvider(t, func(imagefixture.Request) imagefixture.Reply { return loopImageReply(picture) })
+			missing := loopFixtureCall("missing", "create_image", map[string]any{
+				"prompt": "change the missing input", "name": "cannot-save.png", "images": []string{filename},
+			})
+			f := newLoopImageFixture(t,
+				loopImageStep(loopImageCall("control", "control", "control.png")), loopImageTerminal(),
+				loopImageStep(missing), loopImageTerminal())
+			loopImageControl(t, f, s, picture)
+			if tc.annotate {
+				// The real missing-file reason uses an ordinal, not the filename.
+				// Add ordinary result prose via the hook; do not replace the error or its JSON.
+				hook := loopImageReplaceResult(func(r *ToolResultHookResponse) {
+					if r.Tool == "create_image" && r.Result != nil && r.Result.IsError {
+						r.Result.ForLLM = r.Result.ContentForLLM() + note
+					}
+				})
+				require.NoError(t, f.loop.MountHook(NamedHook("image-failure-annotation", hook)))
+			}
+			sid, turn := f.start(t, loopImageChat)
+			require.NoError(t, loopImageAwait(t, turn, "missing starting picture through actual registration"))
+			assertLoopImageRequests(t, s, "control")
+			f.assertDisk(t, "cannot-save.png", nil)
+			f.assertCount(t, sid, 0)
+			assert.Empty(t, f.mediaFor(t, sid))
+			texts := assertLoopImageFailure(t, f, sid, "missing", "other",
+				"I can't use the starting picture: the file can't be opened.", loopImageNoRequest)
+			if tc.annotate {
+				body, ok := strings.CutPrefix(texts[2], warning)
+				require.True(t, ok, "T-37: warning stands above the structured failure")
+				assert.Equal(t, 1, strings.Count(texts[2], warning), "the warning is not repeated")
+				first, _, _ := strings.Cut(body, "\n")
+				assert.Equal(t, loopImageFailure(t, texts[0]), loopImageFailure(t, first),
+					"the same structured failure is immediately after the warning")
+				assert.Contains(t, body, note, "the warning came from real result text, not the input arguments")
+			} else {
+				for _, text := range texts {
+					assert.NotContains(t, text, filename, "the refused filename is not echoed in any result carrier")
+					assert.NotContains(t, text, warning, "a signature in the input alone must not trigger the warning")
+				}
+			}
+		})
+	}
 }
 
 func TestA2CreateImageProviderTextStaysInSanitizedLogNotConversation(t *testing.T) {
