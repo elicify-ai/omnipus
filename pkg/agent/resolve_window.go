@@ -184,6 +184,23 @@ func liveWindow(provider string, row windowRow, model string) (int, bool) {
 	return 0, false
 }
 
+// InstallLiveLimits installs everything rung 4 needs from ll in one step: the
+// lookup, its variant that knows the saved connection, the report of running
+// queries and the reports of failed ones. nil takes all four out. The app
+// installs through this function only, so a half-installed state does not
+// occur there; the single setters stay for tests that replace one part.
+func InstallLiveLimits(ll *LiveLimits) {
+	if ll == nil {
+		SetLiveWindowLookup(nil) // also takes out the connection variant and the failure reports
+		SetLiveWindowInFlight(nil)
+		return
+	}
+	SetLiveWindowLookup(ll.Lookup)
+	SetLiveWindowConnectionLookup(ll.LookupConnection)
+	SetLiveWindowInFlight(ll.InFlight)
+	SetLiveWindowFailures(&LiveWindowFailures{Retry: ll.RetryUnanswered, Last: ll.LastFailure})
+}
+
 // SetLiveWindowInFlight installs the report of running rung 4 queries. nil
 // means no turn ever waits for one.
 func SetLiveWindowInFlight(fn LiveWindowInFlight) {

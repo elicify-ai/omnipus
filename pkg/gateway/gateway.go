@@ -940,10 +940,7 @@ func (rc *runContextWithOptions) initializeAgentLoop() (error, bool) {
 	// shutdown can Close it: a fetch that is still in flight when the gateway
 	// stops must not write cache/model_limits.json after RunContext returns.
 	rc.liveLimits = newLiveLimitsForBoot(rc.homePath, rc.credStore, rc.agentLoop, reloadOnLiveWindow(rc.agentLoop))
-	agent.SetLiveWindowLookup(rc.liveLimits.Lookup)
-	agent.SetLiveWindowConnectionLookup(rc.liveLimits.LookupConnection)
-	agent.SetLiveWindowInFlight(rc.liveLimits.InFlight)
-	agent.SetLiveWindowFailures(&agent.LiveWindowFailures{Retry: rc.liveLimits.RetryUnanswered, Last: rc.liveLimits.LastFailure})
+	agent.InstallLiveLimits(rc.liveLimits)
 
 	// Boot-stage background writers, under one cancel-and-join umbrella. The
 	// three goroutines below used to be bare `go` statements: nothing
