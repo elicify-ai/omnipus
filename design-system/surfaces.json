@@ -9073,10 +9073,6 @@
       "lane": 3
     },
     {
-      "source": "src/components/rooms/RoomHeader.tsx",
-      "lane": 3
-    },
-    {
       "source": "src/components/rooms/RoomScreen.tsx",
       "lane": 3
     },
