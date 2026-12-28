@@ -56,6 +56,22 @@ export const PICTURE_READY = 'Picture ready.'
 export const UNKNOWN_PICTURE_RESULT = "I couldn't read the picture result."
 export const STOPPED_PICTURE = 'Stopped. The picture may still be charged. If it was finished and saved, it is in the folder "images".'
 
+// Approval refusals are saved in an envelope and sent live as plain text.
+// Match only the known reader-facing sentences, not arbitrary result text.
+const IMAGE_APPROVAL_REFUSALS = new Set([
+  'Not run: the approval request was denied.',
+  'Not run: the approval request expired before anyone answered it.',
+  'Not run: the turn was cancelled while the approval request was open.',
+  'Not run: the session was cancelled, which auto-denied this pending approval request.',
+  'Not run: the gateway was shutting down when the approval request was cancelled.',
+])
+
+function readImageApprovalRefusal(result: unknown): string | undefined {
+  const text = result && typeof result === 'object' && 'error' in result && result.error === true &&
+    'reason' in result && typeof result.reason === 'string' && 'text' in result ? result.text : result
+  return typeof text === 'string' && IMAGE_APPROVAL_REFUSALS.has(text) ? text : undefined
+}
+
 type ImageOutcome =
   | { kind: 'failure'; text: string; failureKind?: ImageFailed['kind'] }
   | { kind: 'saved-not-shown'; text: string; libraryRef?: LibraryRef }
@@ -64,6 +80,10 @@ type ImageOutcome =
 /** Plain user-facing outcomes only. Do not pass the result object into the line. */
 export function imageOutcomes(call: ToolCall, hasPicture: boolean): ImageOutcome[] {
   if (call.status === 'running') return []
+  if (call.status === 'error' || call.status === 'cancelled') {
+    const refusal = readImageApprovalRefusal(call.result)
+    if (refusal) return [{ kind: 'failure', text: refusal }]
+  }
   if (call.status === 'cancelled') return [{ kind: 'stopped', text: STOPPED_PICTURE }]
   const failure = readImageFailure(call.result) ?? (call.status === 'error' ? readImageFailure(call.error) : undefined)
   if (failure) return [{ kind: 'failure', text: failure.reason, failureKind: failure.kind }]

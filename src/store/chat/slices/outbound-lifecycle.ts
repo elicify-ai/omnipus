@@ -1024,11 +1024,11 @@ export function createOutboundLifecycleSlice({ set, get, getActiveSid, withBucke
           pendingCancelAckSids.add(targetSid)
         }
       }
-
+      // For pictures, only a server result can tell whether Stop ended a started call.
       withBucket(targetSid, (b) => {
         const updated = { ...b.toolCalls }
         for (const key of Object.keys(updated)) {
-          if (updated[key].status === 'running') {
+          if (updated[key].status === 'running' && updated[key].tool !== 'create_image') {
             updated[key] = { ...updated[key], status: 'cancelled' }
           }
         }
