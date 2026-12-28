@@ -81,10 +81,17 @@ func addImageCallStats(stats *SessionStats, entry TranscriptEntry) {
 	stats.TokensOut += entry.CompletionTokens
 	stats.TokensTotal += entry.Tokens
 
-	addEntryTokens(&stats.ByModel, entry.ModelID, entry)
-	cell := stats.ByModel[entry.ModelID]
-	cell.Pictures++
-	stats.ByModel[entry.ModelID] = cell
+	modelID := entry.ModelID
+	if modelID == "" {
+		modelID = entry.Model
+	}
+	// An entry without any model still counts its tokens, but it has no row.
+	if modelID != "" {
+		addEntryTokens(&stats.ByModel, modelID, entry)
+		cell := stats.ByModel[modelID]
+		cell.Pictures++
+		stats.ByModel[modelID] = cell
+	}
 
 	if entry.PromptTokens > 0 || entry.CompletionTokens > 0 || entry.Tokens > 0 {
 		addEntryTokens(&stats.ByProvider, entry.ProviderID, entry)
