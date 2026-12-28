@@ -184,7 +184,7 @@ func TestCodexOtherErrorMentioningSandboxKeepsGeneralText1969(t *testing.T) {
 	assert.Equal(t, []string{general}, shown.savedErrorTexts, "saved error entry")
 }
 
-// Issue #1969 (architect ruling on the log): when no command ran because Codex's
+// Issue #1969: when no command ran because Codex's
 // own sandbox could not start, the log gets one warning per run holding only the
 // first output line that starts with "bwrap:", cut to 200 characters, with line
 // breaks and control characters escaped. Neither the command nor other output is
