@@ -150,6 +150,7 @@ type LiveLimits struct {
 	inflight  map[string]chan struct{}  // key → closed when its fetch has ended
 	failedAt  map[string]time.Time
 	failedHow map[string]LiveWindowFailure // key → how the query marked in failedAt ended
+	saveMu    sync.Mutex                   // one cache file write at a time; never held with mu
 	wg        sync.WaitGroup
 
 	// lifetime bounds every background fetch and every cache write. Close
@@ -441,23 +442,45 @@ func (ll *LiveLimits) RetryUnanswered(provider, baseURL, model string) {
 	}
 }
 
-// fetchAndStore runs one background fetch and records the outcome.
+// fetchAndStore runs one background fetch and records the outcome. The turns
+// that wait for it are released as soon as the outcome is in memory; the cache
+// file is written afterwards and outside the lock a lookup needs, so a slow
+// disk holds up neither them nor another chat.
 func (ll *LiveLimits) fetchAndStore(key string, t liveTarget) {
 	defer ll.wg.Done()
 	ctx, cancel := context.WithTimeout(ll.lifetime, liveLimitsRequestTimeout)
 	defer cancel()
 	window, err := ll.fetch(ctx, t)
+	if !ll.recordOutcome(key, t, window, err) {
+		return
+	}
+	if err := ll.persist(); err != nil {
+		logger.WarnCF("agent", "Could not persist the live model limits cache", map[string]any{
+			"path": ll.cachePath, "error": err.Error(),
+		})
+	}
+	logger.InfoCF("agent", "Live context window cached", map[string]any{
+		"provider": t.provider, "model": t.model, "window": window, "ttl": liveLimitsTTL.String(),
+	})
+}
 
+// recordOutcome puts the end of a fetch into memory and releases everyone who
+// waits for it. It reports whether a window was stored.
+func (ll *LiveLimits) recordOutcome(key string, t liveTarget, window int, err error) (stored bool) {
 	ll.mu.Lock()
-	defer ll.mu.Unlock()
-	// Closed on every exit below, after the outcome is recorded.
-	defer close(ll.inflight[key])
+	ended := ll.inflight[key]
 	delete(ll.inflight, key)
+	defer func() {
+		ll.mu.Unlock()
+		if ended != nil {
+			close(ended)
+		}
+	}()
 	if ll.lifetime.Err() != nil {
 		// Closed while the fetch was in flight: the answer (or the error the
 		// cancellation produced) is discarded — no backoff mark, no cache
 		// write, no reload notification.
-		return
+		return false
 	}
 	now := ll.now()
 	if err != nil || window <= 0 || window > liveLimitsMaxWindow {
@@ -470,7 +493,7 @@ func (ll *LiveLimits) fetchAndStore(key string, t liveTarget) {
 			fields["window"] = window
 		}
 		logger.DebugCF("agent", "Live limits query did not yield a usable context window; next rung applies", fields)
-		return
+		return false
 	}
 	delete(ll.failedAt, key)
 	delete(ll.failedHow, key)
@@ -484,14 +507,25 @@ func (ll *LiveLimits) fetchAndStore(key string, t liveTarget) {
 		// windows (a registry reload), which calls back into Lookup.
 		go ll.onLanded(t.provider, t.baseURL, t.model, window)
 	}
-	if err := ll.saveLocked(); err != nil {
-		logger.WarnCF("agent", "Could not persist the live model limits cache", map[string]any{
-			"path": ll.cachePath, "error": err.Error(),
-		})
+	return true
+}
+
+// persist writes the cache file from the entries as they are now. Writes are
+// serialized by saveMu and never hold ll.mu, and nothing is written after Close.
+func (ll *LiveLimits) persist() error {
+	ll.saveMu.Lock()
+	defer ll.saveMu.Unlock()
+	ll.mu.Lock()
+	raw, err := ll.encodeLocked()
+	closed := ll.lifetime.Err() != nil
+	ll.mu.Unlock()
+	if err != nil || closed {
+		return err
 	}
-	logger.InfoCF("agent", "Live context window cached", map[string]any{
-		"provider": t.provider, "model": t.model, "window": window, "ttl": liveLimitsTTL.String(),
-	})
+	if err := os.MkdirAll(filepath.Dir(ll.cachePath), 0o700); err != nil {
+		return err
+	}
+	return fileutil.WriteFileAtomic(ll.cachePath, raw, 0o600)
 }
 
 // fetch dispatches on the row's protocol.
@@ -744,8 +778,9 @@ func (ll *LiveLimits) loadLocked() {
 	}
 }
 
-// saveLocked writes the fresh entries atomically. ll.mu must be held.
-func (ll *LiveLimits) saveLocked() error {
+// encodeLocked is the cache file's content: the fresh entries. ll.mu must be
+// held.
+func (ll *LiveLimits) encodeLocked() ([]byte, error) {
 	now := ll.now()
 	f := liveLimitsFile{Version: liveLimitsFileVersion}
 	for _, e := range ll.entries {
@@ -753,12 +788,5 @@ func (ll *LiveLimits) saveLocked() error {
 			f.Entries = append(f.Entries, e)
 		}
 	}
-	raw, err := json.MarshalIndent(f, "", "  ")
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(filepath.Dir(ll.cachePath), 0o700); err != nil {
-		return err
-	}
-	return fileutil.WriteFileAtomic(ll.cachePath, raw, 0o600)
+	return json.MarshalIndent(f, "", "  ")
 }
