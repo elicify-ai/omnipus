@@ -477,6 +477,22 @@ type ToolCall = {
   result?: {} | undefined;
   parent_tool_call_id?: string | undefined;
   content_state?: ("full" | "capped" | "emptied") | undefined;
+  media?:
+    | Array<{
+        type: "image" | "audio" | "video" | "file";
+        url: string;
+        filename: string;
+        content_type: string;
+        caption?: string | undefined;
+        page_number?: number | undefined;
+        library_ref?:
+          | {
+              workspace_id: string;
+              path: string;
+            }
+          | undefined;
+      }>
+    | undefined;
 };
 type participant = {
   kind: "human" | "agent";
@@ -4351,6 +4367,58 @@ type RoomInvitationContext = {
   cost_micro_usd?: number | undefined;
   cost_unpriced?: boolean | undefined;
 };
+type RoomHistoryResponse = {
+  entries: Array<{
+    id: string;
+    room_id: string;
+    seq: number;
+    client_message_id?: string | undefined;
+    author: {
+      kind: "user" | "agent";
+      agent_id?: string | undefined;
+    };
+    text: string;
+    attachments?: Array<items> | undefined;
+    addressees: Array<string>;
+    after_pause: boolean;
+    deliveries: Array<{
+      agent_id: string;
+      request_id: string;
+      state:
+        | "recorded"
+        | "awaiting_approval"
+        | "admitted"
+        | "held"
+        | "working"
+        | "waiting_on_user"
+        | "answered"
+        | "refused"
+        | "failed"
+        | "interrupted"
+        | "unavailable"
+        | "cancelled"
+        | "unknown";
+      reason?: string | undefined;
+    }>;
+    timestamp: string;
+  }>;
+  has_older: boolean;
+  next_before_seq?: number | undefined;
+};
+type items = {
+  type: "image" | "audio" | "video" | "file";
+  url: string;
+  filename: string;
+  content_type: string;
+  caption?: string | undefined;
+  page_number?: number | undefined;
+  library_ref?:
+    | {
+        workspace_id: string;
+        path: string;
+      }
+    | undefined;
+};
 type AgentDependencyList = {
   agent_id: string;
   dependencies: Array<AgentDependency>;
@@ -4713,6 +4781,22 @@ export const ToolCall: z.ZodType<ToolCall> = z.object({
     .enum(["full", "capped", "emptied"])
     .optional()
     .default("full"),
+  media: z
+    .array(
+      z.object({
+        type: z.enum(["image", "audio", "video", "file"]),
+        url: z.string().min(1),
+        filename: z.string().min(1),
+        content_type: z.string().min(1),
+        caption: z.string().optional(),
+        page_number: z.number().int().gte(1).optional(),
+        library_ref: z
+          .object({ workspace_id: z.string().min(1), path: z.string().min(1) })
+          .optional(),
+      })
+    )
+    .min(1)
+    .optional(),
 });
 export const participant: z.ZodType<participant> = z.object({
   kind: z.enum(["human", "agent"]),
@@ -9411,7 +9495,18 @@ export const RoomMembersUpdateRequest = z.object({
   action: z.enum(["add", "remove", "mute", "unmute"]),
   agent_ids: z.array(z.string().min(1).max(128)).min(1).max(256),
 });
-export const RoomHistoryResponse = z.object({
+export const items: z.ZodType<items> = z.object({
+  type: z.enum(["image", "audio", "video", "file"]),
+  url: z.string().min(1),
+  filename: z.string().min(1),
+  content_type: z.string().min(1),
+  caption: z.string().optional(),
+  page_number: z.number().int().gte(1).optional(),
+  library_ref: z
+    .object({ workspace_id: z.string().min(1), path: z.string().min(1) })
+    .optional(),
+});
+export const RoomHistoryResponse: z.ZodType<RoomHistoryResponse> = z.object({
   entries: z
     .array(
       z.lazy(() => RoomEntry)
