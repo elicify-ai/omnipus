@@ -45,6 +45,8 @@ PROOF_SELF_CHECK_MARKER = "PROOF2338-SELFCHECK:"
 PROOF_PLAIN_MARKER = "PROOF2338-PLAIN:"
 PROOF_MCP_MARKER = "PROOF2338-MCP:"
 PROOF_SERVE_MARKER = "PROOF2338-SERVE:"
+PROOF_FILE_MARKER = "PROOF2338-FILE:"
+FILE_TOOLS = ("write_file", "edit_file", "read_file")
 SELF_CHECK_COMMAND = "echo proof-2338-selfcheck"
 WORKER_SYSTEM_SNIPPET = "You are General Purpose"
 PROOF_PAGE_PATH = "/proof2338.html"
@@ -101,6 +103,7 @@ _PARENT_MARKERS = (
     PROOF_SELF_CHECK_MARKER,
     PROOF_MCP_MARKER,
     PROOF_SERVE_MARKER,
+    PROOF_FILE_MARKER,
 )
 _PROOF_MARKERS = _PARENT_MARKERS + (PROOF_WORKER_TASK_MARKER,)
 _LAST_DECISION = {
@@ -303,6 +306,21 @@ def _decide_reply(messages, request_tools=None):
         return finish("tool-write-file", ("write_file", {"path": path, "content": content}))
 
     last_user = marked
+    if PROOF_FILE_MARKER in last_user:
+        raw = last_user.split(PROOF_FILE_MARKER, 1)[1].strip()
+        try:
+            name, args = json.loads(raw)
+        except (ValueError, TypeError):
+            return finish("finish-invalid-file-fixture", None)
+        if name not in FILE_TOOLS or not isinstance(args, dict):
+            return finish("finish-invalid-file-fixture", None)
+        if _call_with_result(calls, results, lambda c: c["name"] == name and c["args"] == args):
+            return finish("finish-already-done", None)
+        if request_tools is not None and name not in offered_names(request_tools):
+            if not _search_loaded(calls, results, (name,)) and "ToolSearch" in offered_names(request_tools):
+                return finish("tool-search-file", ("ToolSearch", {"names": [name]}))
+            return finish("finish-file-not-offered", None)
+        return finish("tool-file", (name, args))
 
     command_text = last_user
     plain_command = ""

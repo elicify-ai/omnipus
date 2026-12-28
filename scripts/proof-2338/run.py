@@ -1342,7 +1342,8 @@ def read_model_pair(repo):
 
 
 def write_config(data_dir, provider, model, key_ref, api_base,
-                 account=False, gateway_port=5000, public_url=False, mcp=False):
+                 account=False, gateway_port=5000, public_url=False, mcp=False,
+                 npx_only=False, browser_account=None):
     """Start from the file a fresh installation writes, then add only the
     model, the proof-page address, and bash on Allow.
 
@@ -1386,22 +1387,27 @@ def write_config(data_dir, provider, model, key_ref, api_base,
         },
     }
     if mcp:
-        config["tools"] = {"mcp": {"enabled": True, "servers": {
-            "proofecho": {"enabled": True, "command": "npx", "type": "stdio",
-                          "args": ["-y", MCP_NPX_PACKAGE]},
-            "prooftime": {"enabled": True, "command": "uvx", "type": "stdio",
-                          "args": [MCP_UVX_PACKAGE]},
-        }}}
-        config["sandbox"]["tool_policies"].update({
-            "mcp_proofecho_echo": "allow",
-            "mcp_prooftime_get_current_time": "allow",
-        })
+        servers = {"proofecho": {"enabled": True, "command": "npx", "type": "stdio",
+                                 "args": ["-y", MCP_NPX_PACKAGE]}}
+        config["tools"] = {"mcp": {"enabled": True, "servers": servers}}
+        policies = config["sandbox"]["tool_policies"]
+        policies["mcp_proofecho_echo"] = "allow"
+        if not npx_only:
+            servers["prooftime"] = {"enabled": True, "command": "uvx", "type": "stdio",
+                                    "args": [MCP_UVX_PACKAGE]}
+            policies["mcp_prooftime_get_current_time"] = "allow"
     if account:
         config["gateway"]["users"] = [{
             "username": PROOF_ACCOUNT_USER,
             "password_hash": PROOF_ACCOUNT_PASSWORD_HASH,
             "token_hash": PROOF_ACCOUNT_TOKEN_HASH,
         }]
+        if browser_account:
+            # Browser sign-in revokes that user's bearer tokens, not the API fixture's.
+            config["gateway"]["users"].append({
+                "username": browser_account,
+                "password_hash": PROOF_ACCOUNT_PASSWORD_HASH,
+            })
     try:
         (data_dir / "config.json").write_text(json.dumps(config, indent=2) + "\n",
                                               encoding="utf-8")
@@ -3065,8 +3071,8 @@ def _ws_send(sock, text):
 
 
 def _ws_say(port, token, session_id, prompt):
-    """One more message in a chat that already exists. The socket stays open
-    so the turn is not cut off."""
+    """Send a message through the normal chat socket. An empty session ID
+    opens a new chat. The socket stays open while the server begins the turn."""
     key = base64.b64encode(os.urandom(16)).decode("ascii")
     try:
         sock = socket.create_connection(("127.0.0.1", int(port)), timeout=15)
@@ -3337,7 +3343,8 @@ def run_pass(pass_name, judged, args, provider, model, key_ref, api_base, mock,
              mock_port, enforce, seccomp_profile=None, steps=None, mounted=True,
              tools_probe=True, restart=None, layout=None, sandbox_mode=None,
              reuse=None, keep=None, require_mode=None, public_url=False, mcp=False,
-             openat2_adaptive=False, removal=None, row_runner=None):
+             openat2_adaptive=False, removal=None, row_runner=None,
+             config_writer=None, status_reporter=None, retain_container=False):
     """One container, one data folder, the rows of one pass. row_runner drives
     the rows in place of run_rows and takes the same arguments.
 
@@ -3346,6 +3353,8 @@ def run_pass(pass_name, judged, args, provider, model, key_ref, api_base, mock,
     control pass whose status is not off-and-inactive, returns None, and no
     row is counted.
     """
+    config_writer = config_writer or write_config
+    status_reporter = status_reporter or print_status_line
     if layout is None:
         layout = image_layout("release")
     if reuse:
@@ -3392,8 +3401,8 @@ def run_pass(pass_name, judged, args, provider, model, key_ref, api_base, mock,
         if not give_ownership():
             fail_reason("data-owner-failed", sandbox=pass_name)
             return None
-        if not write_config(data_dir, provider, model, key_ref, api_base,
-                            public_url=public_url, mcp=mcp, account=mcp):
+        if not config_writer(data_dir, provider, model, key_ref, api_base,
+                             public_url=public_url, mcp=mcp, account=mcp):
             fail_reason("config-write-failed", sandbox=pass_name)
             return None
         if not give_ownership():
@@ -3430,7 +3439,7 @@ def run_pass(pass_name, judged, args, provider, model, key_ref, api_base, mock,
             fail_reason("gateway-not-ready", sandbox=pass_name)
             return None
         token = read_cli_token(data_dir)
-        status = print_status_line(pass_name, fetch_sandbox_status(host_port, token))
+        status = status_reporter(pass_name, fetch_sandbox_status(host_port, token))
         if judged and sandbox_mode == "off" and not _off(status):
             fail_reason("control-not-off", sandbox=pass_name)
             return None
@@ -3577,7 +3586,10 @@ def run_pass(pass_name, judged, args, provider, model, key_ref, api_base, mock,
             f"passed={passed} failed={failed} not_judged={not_judged}")
         return passed, failed, not_judged, judged_tools, rows
     finally:
-        docker(["rm", "-f", container], timeout=60)
+        if retain_container:
+            docker(["stop", container], timeout=60)
+        else:
+            docker(["rm", "-f", container], timeout=60)
 
 
 def run_openat2_profile(args, version):

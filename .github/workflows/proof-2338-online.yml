@@ -1,24 +1,19 @@
-name: "Proof #2338 development servers online"
+name: 'Proof #2338 heavy container'
 
-# Runs only the rows for development servers that go online, on the heavy
-# image, started with no sandbox mode variable (scripts/proof-2338/online_rows.py).
-#
-# scripts/proof-2338/online-commits.txt names the two commits:
-#   fixed   every row must pass
-#   before  every row must fail because the sandbox closes the proxy's port;
-#           that job is green only then, and its log shows the failed rows
-#
-# This repository and its logs are public: NO artifact is uploaded, and only
-# fixed fields are printed. No model key is needed; the model is scripted.
-#
-# Trigger isolation: by hand or on push to this branch name only, never on
-# pull requests.
+# The push proof runs three native compatibility cases against one pinned commit.
+# The previous two-commit online comparison remains available by manual input.
+# No model key or uploaded artifact; verdict lines contain only checked fields.
 
 on:
   push:
     branches:
       - teama/2338-docker-proof
   workflow_dispatch:
+    inputs:
+      legacy_comparison:
+        description: Run the previous two-commit online comparison instead
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -28,8 +23,94 @@ defaults:
     shell: bash
 
 jobs:
+  containers:
+    name: Container case ${{ matrix.case }} (${{ matrix.runner }})
+    if: github.event_name == 'push' || !inputs.legacy_comparison
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 28
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - case: A
+            runner: ubuntu-latest
+          - case: B
+            runner: ubuntu-latest
+          - case: C
+            runner: ubuntu-24.04-arm
+    env:
+      PROOF_CASE: ${{ matrix.case }}
+    steps:
+      - name: Checkout the proof driver
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Read and validate the product pin
+        id: pin
+        run: |
+          set -euo pipefail
+          sha="$(python3 -BI scripts/proof-2338/container_cases.py --print-commit)"
+          printf 'sha=%s\n' "$sha" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout the pinned product
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ steps.pin.outputs.sha }}
+          path: src
+          persist-credentials: false
+
+      - name: Check the compatibility verdicts
+        run: |
+          set -euo pipefail
+          python3 -BI scripts/proof-2338/test_container_cases.py > "$RUNNER_TEMP/driver-check.txt" 2>&1 || {
+            printf '%s\n' 'Driver self-test FAIL'; exit 1;
+          }
+          printf '%s\n' 'Driver self-test PASS'
+
+      - name: Build the native heavy image
+        env:
+          TESTED_SHA: ${{ steps.pin.outputs.sha }}
+        run: |
+          set -euo pipefail
+          [ "$(git -C src rev-parse HEAD)" = "$TESTED_SHA" ] || { printf '%s\n' 'Pinned checkout FAIL'; exit 1; }
+          began="$SECONDS"
+          docker build -q -f src/docker/Dockerfile.heavy -t omnipus-heavy-proof:local src \
+            > "$RUNNER_TEMP/image-build.txt" 2>&1 || { printf '%s\n' 'Image build FAIL'; exit 1; }
+          image_id="$(docker image inspect --format '{{.Id}}' omnipus-heavy-proof:local)"
+          [[ "$image_id" =~ ^sha256:[0-9a-f]{64}$ ]] || { printf '%s\n' 'Image identity FAIL'; exit 1; }
+          printf 'Image build PASS sha=%s seconds=%s\n' "$TESTED_SHA" "$((SECONDS - began))"
+          printf 'IMAGE_ID=%s\n' "$image_id" >> "$GITHUB_ENV"
+
+      - name: Set up Node.js for the runner browser
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Install the runner browser
+        run: |
+          set -euo pipefail
+          prefix="$RUNNER_TEMP/proof-browser"
+          export PLAYWRIGHT_BROWSERS_PATH="$prefix/browsers"
+          {
+            npm install --prefix "$prefix" --no-audit --no-fund --save-exact playwright@1.61.1 &&
+            "$prefix/node_modules/.bin/playwright" install --with-deps --only-shell chromium
+          } > "$RUNNER_TEMP/browser-install.txt" 2>&1 || { printf '%s\n' 'Runner browser setup FAIL'; exit 1; }
+          printf 'PROOF_NODE=%s\nPROOF_PLAYWRIGHT=%s\nPLAYWRIGHT_BROWSERS_PATH=%s\n' \
+            "$(command -v node)" "$prefix/node_modules/playwright" "$PLAYWRIGHT_BROWSERS_PATH" >> "$GITHUB_ENV"
+          printf '%s\n' 'Runner browser setup PASS'
+
+      - name: Run the compatibility rows
+        run: |
+          set -euo pipefail
+          sudo --preserve-env=GITHUB_STEP_SUMMARY,PROOF_NODE,PROOF_PLAYWRIGHT,PLAYWRIGHT_BROWSERS_PATH \
+            python3 -BI scripts/proof-2338/container_cases.py \
+            --case "$PROOF_CASE" --repo "$PWD/src" --image "$IMAGE_ID" \
+            --scratch "$RUNNER_TEMP/proof-2338-$PROOF_CASE"
+
   plan:
-    name: Read the commit list
+    name: Read the previous comparison commit list
+    if: github.event_name == 'workflow_dispatch' && inputs.legacy_comparison
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
@@ -60,7 +141,7 @@ jobs:
     name: Development servers online (${{ matrix.label }}, ${{ matrix.expect }})
     needs: plan
     runs-on: ubuntu-latest
-    timeout-minutes: 29
+    timeout-minutes: 28
     strategy:
       fail-fast: false
       matrix: ${{ fromJson(needs.plan.outputs.matrix) }}

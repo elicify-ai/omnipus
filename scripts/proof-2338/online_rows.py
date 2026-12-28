@@ -237,6 +237,13 @@ def judge(kind, page):
         return "FAIL", "no-page"
     if page["confined"] != "yes":
         return "not-judged", "program-not-confined"
+    return judge_proxy_response(kind, page)
+
+
+def judge_proxy_response(kind, page):
+    """Judge only the application's proxy, independently of kernel confinement."""
+    if page is None:
+        return "FAIL", "no-page"
     if page["state"] != "done":
         return "FAIL", "not-finished"
     if page["port"] != "ok":
@@ -277,11 +284,13 @@ def ask(driver, container, url):
     return status.strip() or "000", body
 
 
-def wait_page(driver, container, url, name):
+def wait_page(driver, container, url, name, require_http_ok=False):
     deadline = time.time() + PAGE_WAIT_S
     page = None
     while time.time() < deadline:
-        page = read_page(ask(driver, container, url)[1], name) or page
+        status, body = ask(driver, container, url)
+        if not require_http_ok or status == "200":
+            page = read_page(body, name) or page
         if page and page["state"] == "done":
             return page
         time.sleep(POLL_S)
