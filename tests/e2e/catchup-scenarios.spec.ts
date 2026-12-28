@@ -87,6 +87,7 @@ test.describe('Omnipus two-tab history recovery', () => {
     const prompt = 'Keep this current planning note.'
     const answer = 'The current planning note is saved.'
     const draft = 'This is still my unsent note in the other tab.'
+    const failedRead = 'replay aborted: history read failed'
     const provider = await startScriptedReplyProvider(() => answer)
     let gateway: GatewayProcess | undefined
     try {
@@ -159,11 +160,10 @@ test.describe('Omnipus two-tab history recovery', () => {
           const incoming = WsFrame.parse(JSON.parse(raw.toString()))
           if (!session || !('session_id' in incoming) || incoming.session_id !== session) { socket.send(raw); return }
           if (generation === 1) {
-            // Fail the addressed replay after its header, using the gateway's actual rejected-read frame pair.
-            if (incoming.type === 'session_snapshot') socket.send(raw)
+            // Model a failed replay delivery with no snapshot to commit or successful cursor to resume.
             if (incoming.type === 'catch_up_complete' && held.length === 0) {
               held.push(generation)
-              socket.send(JSON.stringify(WsFrame.parse({ type: 'error', session_id: session, message: 'replay aborted: history read failed' })))
+              socket.send(JSON.stringify(WsFrame.parse({ type: 'error', session_id: session, message: failedRead })))
               socket.send(JSON.stringify(WsFrame.parse({ type: 'done', session_id: session, stats: { replay_error: true } })))
             }
             return
@@ -176,10 +176,12 @@ test.describe('Omnipus two-tab history recovery', () => {
           if (incoming.type === 'catch_up_complete') delivered.push(generation)
         })
       })
+      const readFailure = history(reader).getByRole('article').filter({ hasText: failedRead })
       await reader.goto(url)
-      await expect(screen(reader).getByText('Could not load messages.', { exact: true })).toBeVisible()
+      await expect.poll(() => held, { message: 'the first real response was replaced with a failed history read' }).toEqual([1])
+      await expect(readFailure, 'the reader shows the addressed replay failure once').toHaveCount(1)
+      await expect(readFailure).toBeVisible()
       await expect(history(reader).getByText(answer, { exact: true }), 'the failed read has not already shown the latest answer').toHaveCount(0)
-      expect(held, 'the first real response was replaced with a failed history read').toEqual([1])
       await expectPeerUnchanged('after the first tab fails to read history')
       await sockets[0].close({ code: 1001, reason: 'replace failed Omnipus connection' })
       await expect.poll(() => held, { message: 'the first replacement attaches and has a real answer awaiting delivery' }).toEqual([1, 2])
@@ -193,7 +195,7 @@ test.describe('Omnipus two-tab history recovery', () => {
       expect(await history(reader).getByTestId(/^(user|assistant)-message$/).allTextContents()).toEqual([
         expect.stringContaining(prompt), expect.stringContaining(answer),
       ])
-      await expect(screen(reader).getByText('Could not load messages.', { exact: true })).toHaveCount(0)
+      await expect(readFailure, 'the recovered reader no longer shows the failed replay').toHaveCount(0)
       await expect(chatInput(reader)).toBeEnabled()
       await expectPeerUnchanged('after both replacements recover the first tab')
       await peerChanges.evaluate(evidence => evidence.disconnect())

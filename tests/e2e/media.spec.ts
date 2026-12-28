@@ -207,9 +207,10 @@ async function startPictureFollowUpProvider() {
           chunk({}, 'tool_calls') + 'data: [DONE]\n\n');
         return;
       }
-      const result = messages.find(message => message.role === 'tool' && message.tool_call_id === RETRY_CALL_ID);
-      if (evidence.streamSteps.length !== 1 || typeof result?.content !== 'string' || !result.content.includes('no image model is chosen')) {
-        reject('expected only the follow-up to the real create_image result'); return;
+      const results = messages.filter(message => message.role === 'tool' && message.tool_call_id === RETRY_CALL_ID);
+      // A provider cache marker can wrap the last tool result in a text part.
+      if (evidence.streamSteps.length !== 1 || results.length !== 1 || !pictureProviderText(results[0].content).includes('no image model is chosen')) {
+        reject(`expected one follow-up to the real create_image result; received ${results.length} matching tool results`); return;
       }
       evidence.streamSteps.push('picture follow-up is held');
       response.on('close', () => { if (!response.writableEnded) evidence.aborted++; });
@@ -271,7 +272,8 @@ test.describe('Picture retry and Stop across tabs', () => {
       const reason = 'The connection dropped before the picture arrived.';
       const failure = ImageFailed.parse({ error: 'image_failed', kind: 'connection_dropped', reason,
         message: 'Do not try again unless the user asks.', tool: 'create_image' });
-      const originalPrompt = ['Make a small red boat.', ...Array.from({ length: 36 }, (_, i) => `Picture note ${i + 1}.`)].join('\n\n');
+      const originalPrompt = ['Make a small red boat.', ...Array.from({ length: 48 }, (_, i) =>
+        `Picture note ${i + 1}: the boat is red, with a white sail, on a quiet bay.`)].join('\n\n');
       const initial: Message[] = [
         { id: 'first-picture-input', role: 'user', type: 'message', timestamp, content: originalPrompt, agent_id: jim.id },
         { id: 'first-picture-call', role: 'assistant', type: 'tool_call', timestamp, content: '', agent_id: jim.id, turn_id: 'first-picture-turn',
@@ -304,7 +306,11 @@ test.describe('Picture retry and Stop across tabs', () => {
       expect(savedId).not.toBe(clientId);
       const saved = (viewer: Page) => viewer.locator(`[data-testid="user-message"][data-message-id="${savedId}"]`);
       await expect(saved(peer)).toContainText(RETRY_PICTURE_TEXT);
-      await expect.poll(() => provider.evidence.streamSteps).toEqual(['retry turn called create_image', 'picture follow-up is held']);
+      await expect.poll(() => ({
+        steps: provider.evidence.streamSteps, requests: provider.evidence.posts - postsBefore, rejected: provider.evidence.failures,
+      }), { message: 'the real picture attempt reaches a held follow-up without an extra provider request' }).toEqual({
+        steps: ['retry turn called create_image', 'picture follow-up is held'], requests: 2, rejected: [],
+      });
       await expect(page.getByText(FOLLOW_UP_TEXT, { exact: true })).toBeVisible();
       // The sender's live echo keeps the optimistic row. Apply saved history
       // through the reader before the deliberate socket replacement below.
