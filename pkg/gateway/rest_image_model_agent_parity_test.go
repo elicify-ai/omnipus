@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -126,8 +127,13 @@ func (p *laneB2ImageParity) grant(t *testing.T, names ...string) {
 	for _, n := range names {
 		policies[n] = "allow"
 	}
+	overrideNames := make([]string, 0, len(policies))
+	for name := range policies {
+		overrideNames = append(overrideNames, name)
+	}
+	sort.Strings(overrideNames)
 	body, err := json.Marshal(map[string]any{
-		"builtin": map[string]any{"policies": policies}, "override_names": sortedPolicyNames(policies),
+		"builtin": map[string]any{"policies": policies}, "override_names": overrideNames,
 	})
 	require.NoError(t, err)
 	r := revisionedAgentMutationRequest(t, p.api, "/api/v1/agents/"+laneB2ImageParityAgent+"/tools", strings.NewReader(string(body)))
