@@ -10,6 +10,7 @@ import type { HistoryResultPreview } from '@/lib/api/generated/asyncapi-types'
 import type { ToolCall } from '@/lib/api'
 import { humanizeToolName } from '@/lib/humanizeToolName'
 import { humanByteSize } from '@/lib/historyPreview'
+import { savedDocumentPreviewText } from '@/lib/savedToolResult'
 import { isHistoryEntryPlaceholder, useHistoryEntryRead } from '@/lib/historyEntryReads'
 import { getToolBadgeStatusConfig } from '@/lib/toolStatusConfig'
 import { HistoryEntryReadOutcome } from '../historyEntryOutcome'
@@ -59,7 +60,7 @@ export function HistoryPreviewToolCall({ tc, marker, sessionId, historyPosition 
       {expanded && (
         <div className="ml-[var(--space-1)] space-y-[var(--space-2)] border-l-2 border-[var(--color-border)] py-[var(--space-1)] pl-[var(--space-2-5)]">
           {fullCall ? (
-            <pre tabIndex={0} role="region" aria-label="Tool output" className={outputClass}>{fullOutputText(fullCall.result)}</pre>
+            <pre tabIndex={0} role="region" aria-label="Tool output" className={outputClass}>{fullOutputText(savedDocumentPreviewText(tc.tool, fullCall.result) ?? fullCall.result)}</pre>
           ) : (
             <>
               <pre tabIndex={0} role="region" aria-label="Tool output preview" className={outputClass}>{displayShortenedToolText(marker.preview)}</pre>

@@ -10,6 +10,8 @@ docs-verifier audits the page against the code before landing. -->
 
 When an agent previews a Word document (`.docx`), spreadsheet (`.xlsx`), slide deck (`.pptx`) or PDF with the `preview_document` tool, you see small images of the pages in the web chat, directly in the agent's reply. Each preview call gets its own group of page images, shown in page order. Every image has a caption such as "report.docx · page 3 of 12".
 
+Expand the preview tool row in the chat to read its result, including after a reload. The result text and the group of page images are shown separately.
+
 Page images appear only in the web chat. Replies sent through other channels (for example a messaging connector) do not include them.
 
 | You do | What happens |
