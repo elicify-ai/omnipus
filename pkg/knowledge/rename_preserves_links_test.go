@@ -232,6 +232,29 @@ func TestRename_TableKeepsItsCellCountOnEveryLine(t *testing.T) {
 	assert.Equal(t, want, after)
 }
 
+// TestRename_MarkdownLinkWhoseLabelEqualsTheFileNameRewritesOnlyTheTarget
+// covers a markdown link whose visible text is the old file name: the label
+// stays exactly as written and only the destination changes.
+func TestRename_MarkdownLinkWhoseLabelEqualsTheFileNameRewritesOnlyTheTarget(t *testing.T) {
+	const subject = "# Seed\n"
+	const src = "[Seed.md](Seed.md)\n"
+	const want = "[Seed.md](New.md)\n"
+
+	dir, root := a2Collection(t, map[string]string{
+		"Seed.md":  subject,
+		"links.md": src,
+	})
+	r := a2Renamer(t, root)
+
+	res, err := r.Rename(RenameRequest{From: "Seed.md", To: "New.md"})
+	require.NoError(t, err)
+	assert.Empty(t, res.NotesWithUncertainLinks)
+	assert.Equal(t, want, a2Read(t, dir, "links.md"))
+	assert.FileExists(t, filepath.Join(dir, "New.md"))
+	_, statErr := os.Stat(filepath.Join(dir, "Seed.md"))
+	assert.True(t, os.IsNotExist(statErr), "the old name must be gone")
+}
+
 // TestRename_ThereAndBackRestoresTheLinkingNotes renames a note forward and
 // back with every link spelling in the linking notes, with Unix and Windows
 // line endings. The linking notes must compare byte for byte with the files
@@ -254,7 +277,24 @@ func TestRename_ThereAndBackRestoresTheLinkingNotes(t *testing.T) {
 		"Written \\[[Name]] as plain text.\n" +
 		"\n" +
 		"Embed ![[Name]] and [[Name#Part]] and [[ Name ]].\n"
+	const lfLinksAfter = "---\n" +
+		"meta:\n" +
+		"  ref: '[[Folder/New]]'\n" +
+		"---\n" +
+		"\n" +
+		"`stray\n" +
+		"\n" +
+		"[[New]]\n" +
+		"\n" +
+		"[[Folder/New]]\n" +
+		"\n" +
+		"| [[Folder/New\\|shown]] | tail |\n" +
+		"\n" +
+		"Written \\[[Name]] as plain text.\n" +
+		"\n" +
+		"Embed ![[New]] and [[New#Part]] and [[ New ]].\n"
 	windowsLinks := strings.ReplaceAll(lfLinks, "\n", "\r\n")
+	windowsLinksAfter := strings.ReplaceAll(lfLinksAfter, "\n", "\r\n")
 	const subject = "# Name\n\n## Part\n"
 
 	dir, root := a2Collection(t, map[string]string{
@@ -267,6 +307,8 @@ func TestRename_ThereAndBackRestoresTheLinkingNotes(t *testing.T) {
 	_, err := r.Rename(RenameRequest{From: "Folder/Name.md", To: "Folder/New.md"})
 	require.NoError(t, err)
 	assert.FileExists(t, filepath.Join(dir, "Folder", "New.md"))
+	assert.Equal(t, lfLinksAfter, a2Read(t, dir, "Index.md"))
+	assert.Equal(t, windowsLinksAfter, a2Read(t, dir, "Windows.md"))
 
 	_, err = r.Rename(RenameRequest{From: "Folder/New.md", To: "Folder/Name.md"})
 	require.NoError(t, err)
@@ -276,6 +318,32 @@ func TestRename_ThereAndBackRestoresTheLinkingNotes(t *testing.T) {
 	assert.Equal(t, subject, a2Read(t, dir, "Folder/Name.md"))
 	_, statErr := os.Stat(filepath.Join(dir, "Folder", "New.md"))
 	assert.True(t, os.IsNotExist(statErr), "the intermediate name must be gone after the reverse rename")
+}
+
+// TestRename_CRLFCitingNoteIsRewrittenForwardAndBack compares the whole citing
+// file with Windows line endings right after the forward rename, before the
+// reverse rename, and again after the round trip.
+func TestRename_CRLFCitingNoteIsRewrittenForwardAndBack(t *testing.T) {
+	const subject = "# Seed\n"
+	const before = "See [[Seed]]\r\nLast line.\r\n"
+	const after = "See [[New]]\r\nLast line.\r\n"
+
+	dir, root := a2Collection(t, map[string]string{
+		"Seed.md":  subject,
+		"links.md": before,
+	})
+	r := a2Renamer(t, root)
+
+	res, err := r.Rename(RenameRequest{From: "Seed.md", To: "New.md"})
+	require.NoError(t, err)
+	assert.Empty(t, res.NotesWithUncertainLinks)
+	assert.Equal(t, after, a2Read(t, dir, "links.md"))
+	assert.FileExists(t, filepath.Join(dir, "New.md"))
+
+	_, err = r.Rename(RenameRequest{From: "New.md", To: "Seed.md"})
+	require.NoError(t, err)
+	assert.Equal(t, before, a2Read(t, dir, "links.md"))
+	assert.Equal(t, subject, a2Read(t, dir, "Seed.md"))
 }
 
 // TestRename_EscapedLinkAndLinksInCodeStayUntouched proves that no rewrite
@@ -480,4 +548,102 @@ func TestRename_SameNameInTwoFoldersLeavesNameOnlyLinkAndRenamesFolderLink(t *te
 		assert.Contains(t, res.ForLLM, "1 note may still use the old name")
 		assert.Contains(t, res.ForLLM, "links.md")
 	})
+}
+
+// restructureUncertainNoteLines returns the full note lines printed after the
+// "may still use the old name" line in a restructure reply, with indentation
+// and surrounding quotes removed, so the whole list can be compared.
+func restructureUncertainNoteLines(reply string) []string {
+	lines := strings.Split(strings.TrimRight(reply, "\n"), "\n")
+	start := -1
+	for i, line := range lines {
+		if strings.Contains(line, "may still use the old name") {
+			start = i + 1
+			break
+		}
+	}
+	if start < 0 {
+		return nil
+	}
+	var notes []string
+	for _, line := range lines[start:] {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			continue
+		}
+		notes = append(notes, strings.Trim(trimmed, `"`))
+	}
+	return notes
+}
+
+// TestRename_RestructureReplyNamesUncertainNoteOnce checks the whole list of
+// note lines in the knowledge_restructure reply: one note with uncertain
+// links is named exactly once, the singular count agrees, and several
+// uncertain links of the same name in one note still name that note once.
+func TestRename_RestructureReplyNamesUncertainNoteOnce(t *testing.T) {
+	const subject = "# Seed\n"
+	cases := []struct {
+		name string
+		body string
+		want string
+	}{
+		{
+			name: "one uncertain link",
+			body: "Clear [[Seed]].\nUnclosed [[Seed\n",
+			want: "Clear [[New]].\nUnclosed [[Seed\n",
+		},
+		{
+			name: "several uncertain links of the same name",
+			body: "Clear [[Seed]].\nUnclosed [[Seed\nIncomplete [label](Seed.md\n",
+			want: "Clear [[New]].\nUnclosed [[Seed\nIncomplete [label](Seed.md\n",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			home, ws, root := a4Fixture(t, "KB")
+			a4Note(t, root, "Seed.md", subject)
+			a4Note(t, root, "links.md", tc.body)
+			deps, _ := a4Deps(home)
+
+			res := NewRestructureTool(deps).Execute(a4Ctx("mia", ws), map[string]any{
+				"op": "rename", "collection": "KB", "path": "Seed.md", "new_name": "New",
+			})
+			require.False(t, res.IsError, res.ForLLM)
+			assert.Equal(t, tc.want, a4Read(t, root, "links.md"))
+			assert.Equal(t, 1, strings.Count(res.ForLLM, "may still use the old name"))
+			assert.Contains(t, res.ForLLM, "1 note may still use the old name")
+			assert.Equal(t, []string{"kb/links.md"}, restructureUncertainNoteLines(res.ForLLM))
+		})
+	}
+}
+
+// TestRename_SameNameInTwoFoldersWhenRenamedNoteIsResolversPick covers two
+// notes with the same name where the renamed note is the shorter path the
+// name-only resolver would pick: the name-only link is ambiguous and stays
+// unchanged, the note is reported as uncertain, and the folder link follows
+// the rename.
+func TestRename_SameNameInTwoFoldersWhenRenamedNoteIsResolversPick(t *testing.T) {
+	const aBody = "# A seed\n"
+	const longerBody = "# Longer seed\n"
+	const src = "ByName: [[Seed]]\n" +
+		"ByFolder: [[A/Seed]]\n"
+	const want = "ByName: [[Seed]]\n" +
+		"ByFolder: [[A/New]]\n"
+
+	dir, root := a2Collection(t, map[string]string{
+		"A/Seed.md":      aBody,
+		"Longer/Seed.md": longerBody,
+		"links.md":       src,
+	})
+	r := a2Renamer(t, root)
+
+	res, err := r.Rename(RenameRequest{From: "A/Seed.md", To: "A/New.md"})
+	require.NoError(t, err)
+	assert.Equal(t, want, a2Read(t, dir, "links.md"))
+	assert.Equal(t, longerBody, a2Read(t, dir, "Longer/Seed.md"))
+	assert.Equal(t, []string{"links.md"}, res.NotesWithUncertainLinks)
+	assert.FileExists(t, filepath.Join(dir, "A", "New.md"))
+	_, statErr := os.Stat(filepath.Join(dir, "A", "Seed.md"))
+	assert.True(t, os.IsNotExist(statErr), "the old name must be gone")
 }
