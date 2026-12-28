@@ -24,9 +24,12 @@ import { useChatPreferencesStore } from '@/store/chatPreferences'
 import { useToolApprovalStore } from '@/store/toolApproval'
 import type {
   DoneFrame,
+  ServerFrame,
   ToolCallResultFrame,
   ToolCallStartFrame,
 } from '@/lib/api/generated/asyncapi-types'
+import type { ToolCall } from '@/lib/api/generated/openapi-types'
+import { WsConnection } from '@/lib/ws'
 import { emptyHistoryPage, type HistoryReadPort } from '../../../tests/chat-history-paging/legacy-fixtures'
 import { entry, page, snapshot } from '../../../tests/chat-history-paging/fixtures'
 import { OmnipusRuntimeProvider } from './OmnipusRuntimeProvider'
@@ -529,7 +532,7 @@ function sendFrames(frames: Array<ToolCallStartFrame | ToolCallResultFrame | Don
   })
 }
 
-function savedEntries(callId: string, status: 'denied' | 'error' | 'cancelled', result: unknown) {
+function savedEntries(callId: string, status: 'denied' | 'error', result: NonNullable<ToolCall['result']>) {
   return [
     entry(1, { id: USER_ID, role: 'user', content: 'Make a picture', agent_id: 'agent-1' }),
     entry(2, {
@@ -542,10 +545,10 @@ function savedEntries(callId: string, status: 'denied' | 'error' | 'cancelled', 
       tool_calls: [{
         id: callId,
         tool: 'create_image',
-        status: status as 'denied',
+        status,
         content_state: 'full',
         parameters: { prompt: 'a red boat at sunrise' },
-        ...(result !== undefined ? { result } : {}),
+        result,
       }],
     }),
   ]
@@ -570,21 +573,26 @@ async function restReopen(callId: string, reason: string, text: string): Promise
 }
 
 function wsReopen(callId: string, reason: string, text: string): void {
-  const connection = { send: () => true, connect() {}, disconnect() {}, isOpen: () => true }
-  useConnectionStore.setState({ connection: connection as never, isConnected: true })
+  const connection = new WsConnection({ onConnected() {}, onDisconnected() {}, onError() {} })
+  vi.spyOn(connection, 'send').mockReturnValue(true)
+  useConnectionStore.setState({ connection, isConnected: true })
   act(() => {
     useSessionStore.getState().attachToSession(SID, 'chat', 'denied-ta', 'agent-1')
   })
   const sources = savedEntries(callId, 'error', savedEnvelope(reason, text))
   const selected = page(sources, { sessionId: SID, rows: 2, info: { limit: 20, min_rows: 1 } })
-  const origin = (e: (typeof sources)[number]) => ({
-    position: e.history_position!,
-    entry_id: e.id,
-    ...(e.turn_id ? { turn_id: e.turn_id } : {}),
-  })
+  const origin = (e: (typeof sources)[number]) => {
+    if (!e.history_position) throw new Error('The saved entry must have a history position.')
+    return {
+      position: e.history_position,
+      entry_id: e.id,
+      ...(e.turn_id ? { turn_id: e.turn_id } : {}),
+    }
+  }
   const [u, a] = sources
-  const call = a.tool_calls![0]
-  const frames = [
+  const call = a?.tool_calls?.[0]
+  if (u?.content === undefined || !a || !call) throw new Error('Replay requires the saved user text and refused call.')
+  const frames: ServerFrame[] = [
     { ...snapshot(selected), seq: 100, boot_id: 'denied-ta-boot' },
     {
       type: 'session_state',
@@ -627,7 +635,7 @@ function wsReopen(callId: string, reason: string, text: string): void {
     { type: 'catch_up_complete', session_id: SID, seq: 100, boot_id: 'denied-ta-boot', mode: 'snapshot' },
   ]
   act(() => {
-    for (const frame of frames) useChatStore.getState().handleFrame(frame as never)
+    for (const frame of frames) useChatStore.getState().handleFrame(frame)
   })
 }
 
@@ -635,14 +643,21 @@ function lines(): HTMLElement[] {
   return Array.from(document.querySelectorAll<HTMLElement>('[data-testid="create-image-line"]'))
 }
 
-function expectPlainRefusal(text: string): void {
+function onlyOutcomeLine(message = 'exactly one picture outcome line'): HTMLElement {
   const shown = lines()
-  expect(shown, 'exactly one outcome line for the refused call').toHaveLength(1)
-  const sentence = within(shown[0]!).getByText(text, { exact: true })
+  expect(shown, message).toHaveLength(1)
+  const [line] = shown
+  if (!line) throw new Error(message)
+  return line
+}
+
+function expectPlainRefusal(text: string): void {
+  const line = onlyOutcomeLine('exactly one outcome line for the refused call')
+  const sentence = within(line).getByText(text, { exact: true })
   expect(sentence, 'the saved refusal sentence is shown').toBeVisible()
   expect(sentence.textContent, 'the visible line holds exactly the refusal sentence').toBe(text)
   expect(screen.getAllByText(text, { exact: true }), 'the refusal sentence is shown once').toHaveLength(1)
-  expect(shown[0]!.querySelectorAll('button, a[href]'), 'a refusal has no action control').toHaveLength(0)
+  expect(line.querySelectorAll('button, a[href]'), 'a refusal has no action control').toHaveLength(0)
   expect(document.querySelector('[data-testid="create-image-frame"]'), 'no waiting frame for a call that never ran').toBeNull()
   expect(document.querySelector('[data-testid="create-image-picture"]'), 'no picture for a call that never ran').toBeNull()
   const body = document.body.textContent ?? ''
@@ -745,11 +760,10 @@ describe('#2310 refused create_image approval shows the plain refusal once, live
       ])
       await screen.findByText(STOPPED_TEXT, { exact: true })
     })
-    const shown = lines()
-    expect(shown).toHaveLength(1)
-    expect(within(shown[0]!).getByText(STOPPED_TEXT, { exact: true })).toBeVisible()
-    expect(shown[0]!.textContent ?? '').toContain('may still be charged')
-    expect(shown[0]!.querySelectorAll('button, a[href]')).toHaveLength(0)
+    const line = onlyOutcomeLine()
+    expect(within(line).getByText(STOPPED_TEXT, { exact: true })).toBeVisible()
+    expect(line.textContent ?? '').toContain('may still be charged')
+    expect(line.querySelectorAll('button, a[href]')).toHaveLength(0)
   })
 
   it('control: a broken picture result still shows "I couldn\'t read the picture result."', async () => {
@@ -763,10 +777,9 @@ describe('#2310 refused create_image approval shows the plain refusal once, live
       ])
       await screen.findByText(UNREADABLE_TEXT, { exact: true })
     })
-    const shown = lines()
-    expect(shown).toHaveLength(1)
-    expect(within(shown[0]!).getByText(UNREADABLE_TEXT, { exact: true })).toBeVisible()
-    expect(shown[0]!.querySelectorAll('button, a[href]')).toHaveLength(0)
+    const line = onlyOutcomeLine()
+    expect(within(line).getByText(UNREADABLE_TEXT, { exact: true })).toBeVisible()
+    expect(line.querySelectorAll('button, a[href]')).toHaveLength(0)
   })
 
   it('control: "Not run" in the middle of a result is not a refusal sentence', async () => {
@@ -781,10 +794,9 @@ describe('#2310 refused create_image approval shows the plain refusal once, live
       ])
       await screen.findByText(UNREADABLE_TEXT, { exact: true })
     })
-    const shown = lines()
-    expect(shown).toHaveLength(1)
-    expect(within(shown[0]!).getByText(UNREADABLE_TEXT, { exact: true })).toBeVisible()
+    const line = onlyOutcomeLine()
+    expect(within(line).getByText(UNREADABLE_TEXT, { exact: true })).toBeVisible()
     expect(document.body.textContent ?? '', 'the mid-sentence result is not shown as a refusal').not.toContain(resultText)
-    expect(shown[0]!.querySelectorAll('button, a[href]')).toHaveLength(0)
+    expect(line.querySelectorAll('button, a[href]')).toHaveLength(0)
   })
 })

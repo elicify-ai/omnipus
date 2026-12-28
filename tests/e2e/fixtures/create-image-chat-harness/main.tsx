@@ -16,6 +16,7 @@ import { useChatPreferencesStore } from '@/store/chatPreferences'
 import { useToolApprovalStore } from '@/store/toolApproval'
 import { useUiStore } from '@/store/ui'
 import { addLibraryAttachment, clearLibraryAttachments, getLibraryAttachments } from '@/lib/library-attachment'
+import { WsConnection } from '@/lib/ws'
 import { setDraftText } from '@/store/chat/drafts'
 import { OmnipusRuntimeProvider } from '@/components/chat/OmnipusRuntimeProvider'
 import { ChatScreen } from '@/components/chat/ChatScreen'
@@ -220,15 +221,20 @@ window.__seed = seed
 window.__frame = (frame) => { useChatStore.getState().handleFrame(frame as never) }
 window.__setDraft = (text) => { setDraftText(SID, text) }
 window.__addPick = (pick) => { addLibraryAttachment(pick) }
+
+class HarnessConnection extends WsConnection {
+  override get sendCapability(): 'supported' { return 'supported' }
+}
+
 window.__supportConnection = () => {
   sentFrames = []
-  const connection = {
-    send(frame: unknown): boolean {
-      sentFrames.push(JSON.parse(JSON.stringify(frame)) as unknown)
-      return true
-    },
+  const connection = new HarnessConnection({ onConnected() {}, onDisconnected() {}, onError() {} })
+  connection.send = (frame) => {
+    const serialized: unknown = JSON.parse(JSON.stringify(frame))
+    sentFrames.push(serialized)
+    return true
   }
-  useConnectionStore.setState({ connection: connection as never, isConnected: true, connectionError: null })
+  useConnectionStore.setState({ connection, isConnected: true, connectionError: null })
 }
 window.__sentFrames = () => sentFrames.slice()
 window.__uiState = () => {

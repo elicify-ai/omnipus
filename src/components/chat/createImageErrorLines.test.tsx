@@ -29,8 +29,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 import * as React from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MessagePrimitive, ThreadPrimitive, useMessagePartText } from '@assistant-ui/react'
-import type { ToolCallMessagePartComponent } from '@assistant-ui/react'
+import { useMessagePartText } from '@assistant-ui/react'
 import { useChatStore, makeBucketMessages } from '@/store/chat'
 import type { ChatMessage, PositionedToolCall } from '@/store/chat'
 import { emptySessionState } from '@/store/chat/session'
@@ -40,7 +39,6 @@ import { useChatPreferencesStore } from '@/store/chatPreferences'
 import type { DetailLevel } from '@/lib/detail-level'
 import { useToolApprovalStore } from '@/store/toolApproval'
 import type {
-  DoneFrame,
   ImageFailed,
   ServerFrame,
   ToolCallResultFrame,
@@ -49,7 +47,6 @@ import type {
 import exampleLines from '../../../pkg/tools/testdata/create_image_result_lines.json'
 import { OmnipusRuntimeProvider } from './OmnipusRuntimeProvider'
 import { ChatScreen } from './ChatScreen'
-import { GenericToolCall } from './tools/GenericToolCall'
 
 // ── browser-edge stand-ins ──────────────────────────────────────────────────
 class ResizeObserverStub {
@@ -376,7 +373,9 @@ function sendFrames(frames: ServerFrame[]): void {
 }
 
 function settleTurn(): void {
-  sendFrames([{ type: 'done', session_id: SID, turn_id: 'turn-create-image' } as DoneFrame])
+  expect(useChatStore.getState().sessionsById[SID]?.isStreaming, 'the reply is still live before completion').toBe(true)
+  sendFrames([{ type: 'done', session_id: SID, turn_id: 'turn-create-image' }])
+  expect(useChatStore.getState().sessionsById[SID]?.isStreaming, 'the done frame completed the reply').toBe(false)
 }
 
 async function mount(): Promise<void> {
@@ -519,9 +518,14 @@ describe('#2310 T-36 — picture error lines and outcome lines', () => {
     }
     sendFrames(frames)
     await waitFor(() => expect(lineOf(`${CALL_PREFIX}not-set-up-none`), 'first live failure line is drawn').not.toBeNull())
-    const failures = checkFailureRows((id) => `${CALL_PREFIX}${id}`)
-    expect(failures, failures.join('\n')).toEqual([])
-    expectNoRawText([])
+    const assertFailureLines = (phase: string) => {
+      const failures = checkFailureRows((id) => `${CALL_PREFIX}${id}`)
+      expect(failures, `${phase}: ${failures.join('\n')}`).toEqual([])
+      expectNoRawText([])
+    }
+    assertFailureLines('while streaming')
+    settleTurn()
+    assertFailureLines('after the reply ends')
   })
 
   it('T-36 live: cancelled, saved-not-shown (with/without library_ref) and saved-as lines use their own exact text', async () => {
@@ -544,26 +548,35 @@ describe('#2310 T-36 — picture error lines and outcome lines', () => {
     sendFrames(frameList)
     await waitFor(() => expect(lineOf(stoppedId), 'stopped line is drawn').not.toBeNull())
 
-    const stopped = lineOf(stoppedId)!
-    expect(stopped.getAttribute('data-image-line')).toBe('stopped')
-    expect((stopped.textContent ?? '').replace(/\s+/g, ' ')).toContain(STOPPED_TEXT)
-    expectNoAction(stopped)
+    const assertOutcomeLines = (phase: string) => {
+      const stopped = lineOf(stoppedId)
+      if (!stopped) throw new Error(`${phase}: missing outcome line for ${stoppedId}.`)
+      expect(stopped.getAttribute('data-image-line')).toBe('stopped')
+      expect((stopped.textContent ?? '').replace(/\s+/g, ' ')).toContain(STOPPED_TEXT)
+      expectNoAction(stopped)
 
-    const notShownLib = lineOf(notShownLibId)!
-    expect(notShownLib.getAttribute('data-image-line')).toBe('saved-not-shown')
-    expect((notShownLib.textContent ?? '').replace(/\s+/g, ' ')).toContain(SAVED_NOT_SHOWN_TEXT)
-    findAction(notShownLib, 'Open in Library')
+      const notShownLib = lineOf(notShownLibId)
+      if (!notShownLib) throw new Error(`${phase}: missing outcome line for ${notShownLibId}.`)
+      expect(notShownLib.getAttribute('data-image-line')).toBe('saved-not-shown')
+      expect((notShownLib.textContent ?? '').replace(/\s+/g, ' ')).toContain(SAVED_NOT_SHOWN_TEXT)
+      findAction(notShownLib, 'Open in Library')
 
-    const notShownNoLib = lineOf(notShownNoLibId)!
-    expect(notShownNoLib.getAttribute('data-image-line')).toBe('saved-not-shown')
-    expect((notShownNoLib.textContent ?? '').replace(/\s+/g, ' ')).toContain(SAVED_NOT_SHOWN_TEXT)
-    expect(within(notShownNoLib).queryByRole('link', { name: 'Open in Library' }), 'no library link without library_ref').toBeNull()
-    expect(within(notShownNoLib).queryByRole('button', { name: 'Open in Library' }), 'no library button without library_ref').toBeNull()
+      const notShownNoLib = lineOf(notShownNoLibId)
+      if (!notShownNoLib) throw new Error(`${phase}: missing outcome line for ${notShownNoLibId}.`)
+      expect(notShownNoLib.getAttribute('data-image-line')).toBe('saved-not-shown')
+      expect((notShownNoLib.textContent ?? '').replace(/\s+/g, ' ')).toContain(SAVED_NOT_SHOWN_TEXT)
+      expect(within(notShownNoLib).queryByRole('link', { name: 'Open in Library' }), 'no library link without library_ref').toBeNull()
+      expect(within(notShownNoLib).queryByRole('button', { name: 'Open in Library' }), 'no library button without library_ref').toBeNull()
 
-    const savedAs = lineOf(savedAsId)!
-    expect(savedAs.getAttribute('data-image-line')).toBe('saved-as')
-    expect((savedAs.textContent ?? '').replace(/\s+/g, ' ')).toContain(SAVED_AS_TEXT)
-    expectNoAction(savedAs)
+      const savedAs = lineOf(savedAsId)
+      if (!savedAs) throw new Error(`${phase}: missing outcome line for ${savedAsId}.`)
+      expect(savedAs.getAttribute('data-image-line')).toBe('saved-as')
+      expect((savedAs.textContent ?? '').replace(/\s+/g, ' ')).toContain(SAVED_AS_TEXT)
+      expectNoAction(savedAs)
+    }
+    assertOutcomeLines('while streaming')
+    settleTurn()
+    assertOutcomeLines('after the reply ends')
   })
 
   it('T-36 saved (cold): every "Error lines" row renders from the saved envelope exactly as live', async () => {

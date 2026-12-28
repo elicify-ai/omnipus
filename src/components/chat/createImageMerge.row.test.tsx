@@ -382,7 +382,7 @@ describe('#2310 T-41 — rendered created-picture row after a real page merge', 
       ])
       expect(within(row).getByRole('button', { name: 'merge-a.png' }), 'first thumbnail is named by its file name').toBeTruthy()
       expect(within(row).getByRole('button', { name: 'merge-b.png' }), 'second thumbnail is named by its file name').toBeTruthy()
-      const folder = within(row).getByRole('button', { name: 'Open in Library', exact: true })
+      const folder = within(row).getByRole('button', { name: 'Open in Library' })
       expect(folder, 'the merged row shows its folder control').toHaveAttribute('data-testid', 'create-image-row-open-library')
       expect(largePictures(), 'pictures inside the row are not also drawn large').toHaveLength(1)
       const nextPic = largePictures().find(pic => callIdOf(pic) === next.callId)

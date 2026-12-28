@@ -446,6 +446,7 @@ describe('#2310 T-38 — "Try again" sends one exact message', () => {
     expect(messageFrames().length, 'nothing sent without the click (or on a reconnect flap)').toBe(0)
 
     // Reopen: unmount the screen and mount it again on the same saved transcript.
+    if (mounted === null) throw new Error('The original chat must be mounted before reopening.')
     mounted.unmount()
     mounted = null
     await withVirtualizerMetrics(async () => {
