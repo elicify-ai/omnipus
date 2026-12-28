@@ -9,12 +9,18 @@
 package agent
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
+	"unicode"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -22,6 +28,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/agent/runner"
 	generated "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/session"
 )
 
@@ -47,6 +54,8 @@ type shownCodexFailure1969 struct {
 	liveFrames      []string // messages of the error frames the chat is sent
 	assistantLines  []string // saved assistant lines of the failed run
 	savedErrorTexts []string // saved error entries, as replayed into the chat
+	everyEvent      string   // every event payload of the run, as JSON
+	everyEntry      string   // every saved transcript entry, as JSON
 }
 
 // runRecordedCodexFailure1969 drives one external Codex run from the real
@@ -89,6 +98,9 @@ drain:
 	for {
 		select {
 		case ev := <-sub.C:
+			payload, err := json.Marshal(ev.Payload)
+			require.NoError(t, err)
+			shown.everyEvent += string(payload) + "\n"
 			if p, ok := ev.Payload.(ErrorPayload); ok && ev.Kind == EventKindError && p.Stage == "external_cli" {
 				shown.liveFrames = append(shown.liveFrames, p.Message)
 			}
@@ -98,6 +110,9 @@ drain:
 	}
 	entries, err := store.ReadTranscript(meta.ID)
 	require.NoError(t, err)
+	saved, err := json.Marshal(entries)
+	require.NoError(t, err)
+	shown.everyEntry = string(saved)
 	for _, e := range entries {
 		switch {
 		case e.Status == "error":
@@ -167,4 +182,98 @@ func TestCodexOtherErrorMentioningSandboxKeepsGeneralText1969(t *testing.T) {
 	assert.Equal(t, []string{general}, shown.liveFrames, "text the chat is shown")
 	assert.Equal(t, []string{"[external-cli error] " + general}, shown.assistantLines, "saved assistant line")
 	assert.Equal(t, []string{general}, shown.savedErrorTexts, "saved error entry")
+}
+
+// Issue #1969 (architect ruling on the log): when no command ran because Codex's
+// own sandbox could not start, the log gets one warning per run holding only the
+// first output line that starts with "bwrap:", cut to 200 characters, with line
+// breaks and control characters escaped. Neither the command nor other output is
+// logged, and the line reaches neither the chat nor the transcript.
+func TestCodexSandboxStartFailureLogsOnlyFirstBwrapLine1969(t *testing.T) {
+	// Longer than 200 characters, with an escape character, a carriage return
+	// and two-byte characters (the limit counts characters, not bytes).
+	firstLine := "bwrap: \x1b[31m denied\rsecond half " + strings.Repeat("é", 20) +
+		strings.Repeat("a", 200) + " TAIL-BEYOND-CUT-1969"
+	wantLine := string([]rune(firstLine)[:200])
+	outputs := []string{
+		firstLine + "\nplain OTHER-OUTPUT-1969\nbwrap: LATER-LINE-1969\n",
+		"bwrap: LATER-COMMAND-1969\n",
+	}
+
+	var recording strings.Builder
+	recording.WriteString(`{"type":"thread.started","thread_id":"thread-fixture"}` + "\n" + `{"type":"turn.started"}` + "\n")
+	for i, output := range outputs {
+		encoded, err := json.Marshal(output)
+		require.NoError(t, err)
+		fmt.Fprintf(&recording, `{"type":"item.started","item":{"id":"item_%d","type":"command_execution","command":"ls COMMAND-MARKER-1969","aggregated_output":"","exit_code":null,"status":"in_progress"}}`+"\n", i)
+		fmt.Fprintf(&recording, `{"type":"item.completed","item":{"id":"item_%d","type":"command_execution","command":"ls COMMAND-MARKER-1969","aggregated_output":%s,"exit_code":1,"status":"failed"}}`+"\n", i, encoded)
+	}
+	recording.WriteString(`{"type":"turn.completed","usage":{"input_tokens":1,"output_tokens":1}}` + "\n")
+	recordingFile := filepath.Join(t.TempDir(), "recording.jsonl")
+	require.NoError(t, os.WriteFile(recordingFile, []byte(recording.String()), 0o600))
+
+	// Both log routes of the process: log/slog and the package logger's file.
+	fileLog := captureLogFile(t, logger.DEBUG)
+	var mu sync.Mutex
+	var slogged bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(lockedWriter{mu: &mu, buf: &slogged},
+		&slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	shown := runRecordedCodexFailure1969(t, "cat '"+recordingFile+"'\n")
+
+	mu.Lock()
+	logged := slogged.String() + fileLog()
+	mu.Unlock()
+	require.Contains(t, logged, "external-cli dispatch: fatal runner error",
+		"SETUP: the capture must see this run's warnings")
+
+	for _, marker := range []string{
+		"COMMAND-MARKER-1969", "OTHER-OUTPUT-1969", "LATER-LINE-1969",
+		"LATER-COMMAND-1969", "TAIL-BEYOND-CUT-1969",
+	} {
+		assert.NotContains(t, logged, marker, "only the cut first bwrap: line may be logged")
+	}
+
+	var levels, values []string
+	for _, line := range strings.Split(logged, "\n") {
+		var record map[string]any
+		if json.Unmarshal([]byte(line), &record) != nil {
+			continue
+		}
+		// One entry per record. The line is read from a field of the record,
+		// or from its message when no field carries it.
+		found := ""
+		for key, field := range record {
+			text, ok := field.(string)
+			if !ok || !strings.Contains(text, "bwrap:") {
+				continue
+			}
+			if found == "" || (key != "message" && key != "msg") {
+				found = text[strings.Index(text, "bwrap:"):]
+			}
+		}
+		if found != "" {
+			level, _ := record["level"].(string)
+			levels = append(levels, strings.ToLower(level))
+			values = append(values, found)
+		}
+	}
+	if assert.Equal(t, []string{"warn"}, levels, "one warning per run carries the bwrap: line") {
+		value := strings.TrimSuffix(values[0], `"`)
+		assert.Equal(t, -1, strings.IndexFunc(value, unicode.IsControl),
+			"line breaks and control characters must be escaped: %q", value)
+		// Any Go or JSON style escape notation reads back to the cut line.
+		unescaped, err := strconv.Unquote(`"` + value + `"`)
+		require.NoError(t, err, "escaped line: %q", value)
+		assert.Equal(t, wantLine, unescaped, "first bwrap: line, cut to 200 characters")
+	}
+
+	require.Contains(t, shown.everyEvent, specNoCommandRanSentence1969, "SETUP: the chat events were captured")
+	require.Contains(t, shown.everyEntry, specNoCommandRanSentence1969, "SETUP: the transcript was captured")
+	for _, leaked := range []string{"bwrap:", "denied", "LATER-"} {
+		assert.NotContains(t, shown.everyEvent, leaked, "the output line must not reach the chat")
+		assert.NotContains(t, shown.everyEntry, leaked, "the output line must not be saved")
+	}
 }
