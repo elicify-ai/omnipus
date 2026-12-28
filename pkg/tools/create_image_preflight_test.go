@@ -132,7 +132,7 @@ func TestA1CreateImagePreflightRefusalsNeverSend(t *testing.T) {
 		{"removed", "not_set_up", a1Removed, func(a *a1Rig, _ map[string]any) {
 			a.facts = func() images.ProviderFacts { return images.ProviderFacts{Connected: true} }
 		}},
-		{"unoffered connection", "not_set_up", "I can't make pictures with fixture-unoffered: it is no longer connected.", func(a *a1Rig, _ map[string]any) { a.choice.Provider = "fixture-unoffered" }},
+		{"unoffered connection", "not_set_up", "fixture-unoffered cannot make pictures. Choose another image model.", func(a *a1Rig, _ map[string]any) { a.choice.Provider = "fixture-unoffered" }},
 		{"signed out", "sign_in_again", a1SignedOut, func(a *a1Rig, _ map[string]any) {
 			a.facts = func() images.ProviderFacts { return images.ProviderFacts{Configured: true} }
 		}},

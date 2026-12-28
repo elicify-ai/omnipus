@@ -118,6 +118,39 @@ func TestA2CreateImageLibraryAdvertisesOnlyWhatReadFileCanOpenInSameTurn(t *test
 	assert.NotContains(t, user, otherPath)
 }
 
+func TestOwnLibraryPDFThatCannotBeReadAsksAgainExactlyOnce(t *testing.T) {
+	const name = "unreadable.pdf"
+	f := newLoopImageFixtureWithConfig(t, func(cfg *config.Config) {
+		cfg.Agents.Defaults.RestrictToWorkspace = true
+		cfg.Agents.Defaults.AllowReadOutsideWorkspace = false
+	}, loopImageTerminal())
+	// A directory at a PDF attachment path cannot be read as a file, even as root.
+	path := filepath.Join(f.workDir, name)
+	require.NoError(t, os.Mkdir(path, 0o700))
+	_, err := os.ReadFile(path)
+	require.Error(t, err, "the attachment metadata is present but its path cannot be read as a file")
+	ref := loopImageAttachmentRef(t, f, path, name, "application/pdf")
+
+	loopImageAttachmentTurn(t, f, ref)
+	requests := f.provider.Requests()
+	require.Len(t, requests, 1, "the chat model receives the attachment turn once")
+	var userMessages []providers.Message
+	for _, msg := range requests[0] {
+		if msg.Role == "user" {
+			userMessages = append(userMessages, msg)
+		}
+	}
+	require.Len(t, userMessages, 1)
+	user := userMessages[0]
+	const notice = "[attached file can't be used: " + name + ". Ask the user to attach it again.]"
+	assert.Contains(t, user.Content, notice, "the notice names the PDF and asks to attach it again")
+	assert.Equal(t, 1, strings.Count(user.Content, "[attached file can't be used:"), "exactly one attach-again notice")
+	assert.NotContains(t, user.Content, "[attachment unavailable:", "no second notice, even on the same line")
+	assert.NotContains(t, user.Content, "[user uploaded:", "no announced path")
+	assert.NotContains(t, user.Content, path, "no host path")
+	assert.Empty(t, user.Media, "no unreadable PDF data reaches the model")
+}
+
 func TestA2CreateImageMissingLibraryAttachmentsAskAgainButOtherRefusalsDoNot(t *testing.T) {
 	f := newLoopImageFixture(t, loopImageTerminal())
 	picture := imagefixture.Picture(t, color.NRGBA{B: 75, A: 255})

@@ -313,13 +313,18 @@ func TestA2CreateImageChatAppsOnlyClaimShownWhereSupported(t *testing.T) {
 			loopImageAssertResult(t, f, sid, "app", "app.png", tc.shown)
 			attempts, received := dst.messages()
 			assert.Len(t, attempts, tc.attempts)
+			const shownLine = "The picture is already shown, answer in one short sentence."
+			text := loopImageModelText(t, f, "app")
 			if tc.shown {
+				trimmed := strings.TrimSpace(text)
+				lastLine := trimmed[strings.LastIndexByte(trimmed, '\n')+1:]
+				assert.Equal(t, shownLine, lastLine, "the shown result ends with the short-answer instruction")
 				require.Len(t, received, 1)
 				f.assertHandedOver(t, received[0], "app", "app.png", picture)
 				assert.Equal(t, tc.channel, received[0].Channel)
 				assert.Equal(t, sid, received[0].ChatID)
 			} else {
-				text := loopImageModelText(t, f, "app")
+				assert.NotContains(t, text, shownLine)
 				assert.NotContains(t, text, "The picture is shown in the chat.")
 				assert.Contains(t, text, "Saved as images/app.png.")
 			}
