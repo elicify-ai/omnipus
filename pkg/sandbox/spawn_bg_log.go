@@ -23,10 +23,12 @@ var errChildLogNotOrdinary = errors.New("not an ordinary file with a single name
 // does not lie in the root that was named.
 var errChildLogNoRoot = errors.New("the folder lies in no named root")
 
-// childLogBase says where the walk to the log's folder dir starts: at root,
-// with root's own links resolved, and with dir's path below it. root is the
-// allowed folder that contains dir; it can be dir itself. There is no base
-// when root is empty or dir does not lie in it: the log is then not opened.
+// childLogBase says where the walk to the log's folder dir starts: at root as
+// it was named, with dir's path below root's resolved place. root is the
+// allowed folder that contains dir; it can be dir itself, and it can be the
+// name of a folder the caller holds open (its entry under /proc/self/fd), which
+// is then opened as that folder. There is no base when root is empty or dir
+// does not lie in it: the log is then not opened.
 func childLogBase(root, dir string) (base, rel string, err error) {
 	if root == "" {
 		return "", "", errChildLogNoRoot
@@ -39,7 +41,7 @@ func childLogBase(root, dir string) (base, rel string, err error) {
 	if err != nil || !filepath.IsLocal(below) {
 		return "", "", errChildLogNoRoot
 	}
-	return realRoot, below, nil
+	return root, below, nil
 }
 
 // BackgroundLog is the open log file of a background child: the handle

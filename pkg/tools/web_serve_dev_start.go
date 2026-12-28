@@ -7,7 +7,9 @@ package tools
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"net"
+	"strconv"
 	"strings"
 	"time"
 
@@ -67,14 +69,25 @@ func awaitDevServer(ctx context.Context, port int32, exited <-chan struct{}) dev
 	}
 }
 
-// devLogRoot is the allowed root the served folder was resolved in: the
-// working folder or an attached folder, as ResolvePath matched it. Empty when
-// the handle carries no root.
-func devLogRoot(h *PathHandle) string {
+// devLogRoot names the allowed root the served folder was resolved in (the
+// working folder or an attached folder, as ResolvePath matched it) as the
+// handle holds it open: the name is that open folder's own entry under
+// /proc/self/fd. The walk to the log so starts at the folder the handle has,
+// and no path to it is looked up a second time. release closes the entry
+// after the start. The name is empty when the handle carries no root or the
+// root can't be opened: there is then no log.
+func devLogRoot(h *PathHandle) (root string, release func()) {
 	if h == nil || h.root == nil {
-		return ""
+		return "", func() {}
 	}
-	return h.root.Name()
+	dir, err := h.root.Open(".")
+	if err != nil {
+		slog.Warn("web_serve: the served folder's root could not be opened for the dev-server log", "error", err)
+		return "", func() {}
+	}
+	return "/proc/self/fd/" + strconv.Itoa(int(dir.Fd())), func() {
+		_ = dir.Close() // a folder handle used for looking up only
+	}
 }
 
 // devLogSince returns the end of what the program wrote to its log since its

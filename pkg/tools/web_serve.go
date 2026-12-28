@@ -737,8 +737,10 @@ func (t *WebServeTool) executeDev(ctx context.Context, rawPath, command string, 
 	// handle the log was opened with. The log is opened below the allowed
 	// root the served folder was resolved in (devLogRoot) without following a
 	// link; without such a root there is no log.
+	logRoot, releaseLogRoot := devLogRoot(handle)
 	cmd, devLog, spawnErr := t.spawnDevChildWithLog(
-		command, absDir, devLogRoot(handle), envSlice, exposePort, kernelPolicy)
+		command, absDir, logRoot, envSlice, exposePort, kernelPolicy)
+	releaseLogRoot()
 	if spawnErr != nil {
 		t.devReg.ReleaseReservation(token)
 		return ErrorResult(fmt.Sprintf("web_serve: failed to start dev server: %v", spawnErr))
