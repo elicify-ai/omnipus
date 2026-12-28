@@ -1134,11 +1134,17 @@ func (rq *agentLoopRunTurnRequest) prepareCallMessages() {
 	if rq.ri.rf.rt.ts.agent != nil {
 		rq.ri.rf.callMessages = appendVolatileNote(rq.ri.rf.callMessages, buildVolatileContext())
 	}
+	rq.stageSecretCardNote()
 	rq.ri.rf.callMessages = consolidateVolatileNotes(rq.ri.rf.callMessages)
 }
 
 // prepareLLMRequest applies request options and hooks, then records the outgoing LLM request.
 func (rq *agentLoopRunTurnRequest) prepareLLMRequest() agentLoopRunTurnRequestFlow {
+	if rq.secretCardNoteErr != nil {
+		rq.ri.turnStatus = TurnEndStatusError
+		rq.ret1 = rq.secretCardNoteErr
+		return agentLoopRunTurnRequestReturn
+	}
 	narrowingActive := rq.goalForce.layer1 && !rq.ri.gracefulTerminal
 	rq.ri.rf.rt.llmOpts = map[string]any{
 		"max_tokens":       rq.ri.rf.rt.ts.agent.MaxTokens,
@@ -1274,7 +1280,7 @@ func (rq *agentLoopRunTurnRequest) prepareLLMRequest() agentLoopRunTurnRequestFl
 	logger.DebugCF("agent", "Full LLM request",
 		map[string]any{
 			"iteration":     rq.ri.rf.rt.iteration,
-			"messages_json": formatMessagesForLog(rq.ri.rf.callMessages),
+			"messages_json": rq.formatRequestMessagesForLog(),
 			"tools_json":    formatToolsForLog(rq.ri.rf.providerToolDefs),
 		})
 	return agentLoopRunTurnRequestNext

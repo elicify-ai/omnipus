@@ -59,6 +59,9 @@ func (rr *agentLoopRunTurnResponse) callLLMWithRetries() agentLoopRunTurnRespons
 			// #1537 FR-006: the model answered after an announced retry
 			// with no recovered note (fallback first call, outer retry).
 			cr.rr.rq.ri.rf.rt.noteProviderAnswered()
+			if resp != nil {
+				err = cr.rr.rq.completeSecretCardNote()
+			}
 		}
 		return resp, err
 	}
@@ -151,7 +154,7 @@ func (cr *agentLoopRunTurnResponseCallLLMWithRetries) handleAttemptFailure(retry
 	rt.providerAttempt, rt.providerMaxAttempts = retry+1, cr.maxRetries+1
 	defer func() { rt.providerAttempt, rt.providerMaxAttempts = 0, 0 }()
 	cr.rr.rq.ri.rf.response, cr.rr.rq.ri.rf.err = cr.rr.rq.ri.rf.callLLM(cr.rr.rq.ri.rf.callMessages, cr.rr.rq.ri.rf.providerToolDefs)
-	if cr.rr.rq.ri.rf.err == nil {
+	if cr.rr.rq.ri.rf.err == nil || cr.rr.rq.secretCardNoteErr != nil {
 		return agentLoopRunTurnResponseCallLLMWithRetriesBreak
 	}
 	// Permanent route/model faults are not attachment failures. Refuse before
@@ -555,7 +558,7 @@ func (cr *agentLoopRunTurnResponseCallLLMWithRetries) retryTimeout(retry int) ag
 						cr.rr.continuationChain = continuationChainMessages(cr.rr.rq.ri.rf.rt.ts.continuationAccumulated())
 						cr.rr.rq.ri.messages = append(cr.rr.rq.ri.messages, cr.rr.continuationChain...)
 					}
-					cr.rr.rq.ri.rf.callMessages = cr.rr.rq.ri.messages
+					cr.rr.rq.ri.rf.callMessages = cr.rr.rq.keepSecretCardNoteOnRetry(cr.rr.rq.ri.messages)
 					if cr.rr.rq.ri.gracefulTerminal {
 						cr.rr.rq.ri.rf.callMessages = append(append([]providers.Message(nil), cr.rr.rq.ri.messages...), cr.rr.rq.ri.rf.rt.ts.interruptHintMessage())
 					}
@@ -692,6 +695,11 @@ func (cr *agentLoopRunTurnResponseCallLLMWithRetries) retryContextOverflow(retry
 
 // handleProviderResponse handles terminal provider errors and records a successful provider response.
 func (rr *agentLoopRunTurnResponse) handleProviderResponse() agentLoopRunTurnResponseFlow {
+	if rr.rq.secretCardNoteErr != nil {
+		rr.rq.ri.turnStatus = TurnEndStatusError
+		rr.ret1 = rr.rq.secretCardNoteErr
+		return agentLoopRunTurnResponseReturn
+	}
 	if rr.rq.ri.rf.err != nil {
 		// C2: check for context cancellation/timeout before reporting a generic
 		// "LLM call failed" error — these are user/system actions, not LLM failures.
