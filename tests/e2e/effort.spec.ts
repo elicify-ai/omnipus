@@ -193,7 +193,7 @@ test('S-07/S-08: a chat opened while the agents answer is held back shows the ef
   releaseAgents()
   await opened
   await expect(page.getByTestId('effort-chip')).toBeVisible()
-  await expect(page.getByTestId('composer-model-selector')).toHaveAttribute('aria-label',`Model selector, currently ${MODEL}`)
+  await expect(page.getByTestId('composer-model-selector')).toHaveAttribute('aria-label',`Model selector, ${MODEL}`)
  }finally{releaseAgents()}
 })
 test('S-13: the first actual WebSocket message carries the exact pair and High across a pre-send refresh',async({page,effort})=>{
@@ -451,7 +451,7 @@ test.describe('375 px phone width',()=>{
   await expect(chip).toBeVisible()
   await expect(chip).toHaveText('Provider default')
   await expect(chip).toHaveAccessibleName("Effort: Not set: Agent's setting: Provider default")
-  await expect(page.getByTestId('composer-model-selector')).toHaveAttribute('aria-label',`Model selector, currently ${MODEL}`)
+  await expect(page.getByTestId('composer-model-selector')).toHaveAttribute('aria-label',`Model selector, ${MODEL}`)
  })
 
  test('S-07/S-08: at 375 px a held-back model list keeps the loading text inside the visible area',async({page,effort})=>{
