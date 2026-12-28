@@ -954,6 +954,20 @@ func (sr *streamReplayState) buildEntryMessage(entry session.TranscriptEntry) {
 		cidCopy := entry.ClientMessageID
 		sr.msgFrame.ClientMessageId = &cidCopy
 	}
+	// #2310: the files a person attached ride the replayed entry as they were
+	// saved, as on the live user_message frame (buildUserMessageFrame), so the
+	// message keeps them after a reload. Nothing is looked up again; an entry
+	// without attachments sends no field.
+	if entry.Role == "user" {
+		for _, a := range entry.Attachments {
+			sr.msgFrame.Attachments = append(sr.msgFrame.Attachments, struct {
+				MimeType string `json:"mime_type"`
+				Path     string `json:"path"`
+				Size     int64  `json:"size"`
+				Type     string `json:"type"`
+			}{MimeType: a.MIMEType, Path: a.Path, Size: a.Size, Type: a.Type})
+		}
+	}
 	// session-core FR-024: a user input Stop discarded before delivery keeps
 	// its archived bytes; the replayed frame carries the read-only label.
 	if d := entry.InputDisposition; d != nil {

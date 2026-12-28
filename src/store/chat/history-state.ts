@@ -65,6 +65,13 @@ export function mergeHistoryEntry(entry: SessionHistoryEntry, current: ChatMessa
   if (saved.role === 'assistant' && current.role === 'assistant' && (saved.media?.length || current.media?.length)) {
     merged.media = mergeHistoryMedia(current, saved, mediaBaseline, liveWins)
   }
+  // The files a person sent never change afterwards, and a replayed entry
+  // carries no attachment list at all. An absent list is therefore not a
+  // removal: the row keeps the files it already shows, whichever copy won.
+  if (merged.role === 'user' && current.role === 'user') {
+    if (!merged.attachments?.length && current.attachments?.length) merged.attachments = current.attachments
+    if (!merged.media?.length && current.media?.length) merged.media = current.media
+  }
   if (entry.role === 'assistant' && current.role === 'assistant' && (entry.tool_calls || current.tool_calls)) {
     const calls = new Map((entry.tool_calls ?? []).map(call => [call.id, call]))
     for (const call of current.tool_calls ?? []) {

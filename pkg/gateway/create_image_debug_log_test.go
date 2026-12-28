@@ -63,7 +63,10 @@ func pictureCallLog(t *testing.T, captured string) string {
 	t.Helper()
 	var kept strings.Builder
 	for line := range strings.SplitSeq(strings.TrimSpace(captured), "\n") {
-		var entry struct{ Caller, Message string }
+		var entry struct {
+			Caller  string `json:"caller"`
+			Message string `json:"message"`
+		}
 		require.NoError(t, json.Unmarshal([]byte(line), &entry), "the log sink must contain JSON lines")
 		caller := filepath.ToSlash(entry.Caller)
 		if i := strings.LastIndexByte(caller, ':'); i >= 0 {

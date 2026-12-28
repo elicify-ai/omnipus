@@ -3,11 +3,6 @@
 import { emptySessionState } from './session'
 import type { SessionHistoryPage } from '@/lib/api/sessions'
 
-// Module-scoped handle for the 60s auto-clear timer on rate-limit events, keyed per session.
-export const rateLimitClearTimers: Record<string, ReturnType<typeof setTimeout>> = {}
-
-export const RATE_LIMIT_CLEAR_MS = 60_000
-
 // Tracks when isReplaying was most recently set to true per session, keyed by session_id.
 export const replayingStartedAt: Record<string, number> = {}
 

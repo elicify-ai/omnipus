@@ -12,8 +12,8 @@ import { registerWorkspaceEntryQueueResume } from '@/store/session/workspaceEntr
 import type { Message } from '@/lib/api'
 import { logDiagnostic } from '@/lib/telemetry'
 import { endTurnState, findLastAssistantMessageId, findOpenAssistantMessageId, getMessages } from './messages'
-import { EMPTY_BUCKET, RATE_LIMIT_CLEAR_MS, rateLimitClearTimers, replayingClearTimers, replayingStartedAt, sawReplayMessageThisTurn } from './runtime-state'
-import { applyMessageArray, emptySessionState, omitKeys } from './session'
+import { EMPTY_BUCKET, replayingClearTimers, replayingStartedAt, sawReplayMessageThisTurn } from './runtime-state'
+import { applyMessageArray, emptySessionState, omitKeys, rateLimitEventPatch } from './session'
 import { flushHeldClearProjection, retryClearTranscriptRead } from './clear-refetch'
 import type { ChatMessage, ChatStore, OutboundQueueItem, RateLimitEventData, SessionChatState } from './types'
 import type { SessionModelChoice } from './model-choice'
@@ -216,32 +216,14 @@ export const useChatStore = create<ChatStore>((set, get) => {
   }
 
   /**
-   * Sets a session's rate-limit event and arms the shared auto-clear timer:
-   * cancels any existing timer for the session, stores the new event, then
-   * after RATE_LIMIT_CLEAR_MS clears it — but only if the bucket's event is
-   * still referentially the one just set (a newer rate_limit event that
-   * replaced it before the timer fired is left alone). Shared by
-   * setRateLimitEvent and the 'rate_limit' WS-frame handler so the
-   * "set + timeout + clear" logic isn't implemented twice.
+   * Stores a session's rate-limit event (rateLimitEventPatch). Its line
+   * turns grey once the wait is over and never goes away by itself. Shared
+   * by setRateLimitEvent and the 'rate_limit' frame handler; the handler
+   * passes the frame owner's write, so the event lands in the same state the
+   * frame is reduced into while the person reads earlier messages.
    */
-  function armRateLimitClear(sid: string, event: RateLimitEventData): void {
-    if (rateLimitClearTimers[sid] != null) {
-      clearTimeout(rateLimitClearTimers[sid])
-      delete rateLimitClearTimers[sid]
-    }
-    withBucket(sid, () => ({ rateLimitEvent: event }))
-    rateLimitClearTimers[sid] = setTimeout(() => {
-      delete rateLimitClearTimers[sid]
-      set((state) => {
-        const bucket = state.sessionsById[sid]
-        if (!bucket || bucket.rateLimitEvent !== event) return {}
-        const updated: SessionChatState = { ...bucket, rateLimitEvent: null }
-        const sessionsById = { ...state.sessionsById, [sid]: updated }
-        const activeSid = getActiveSid()
-        const fg = (activeSid ? sessionsById[activeSid] : null) ?? EMPTY_BUCKET
-        return { sessionsById, ...bucketToForeground(fg) }
-      })
-    }, RATE_LIMIT_CLEAR_MS)
+  function showRateLimitEvent(sid: string, event: RateLimitEventData, write = withBucket): void {
+    write(sid, b => rateLimitEventPatch(b, event))
   }
 
   /**
@@ -289,7 +271,7 @@ export const useChatStore = create<ChatStore>((set, get) => {
   }
 
   const historyFrames = createHistoryFrameOwner({ set, get, withBucket })
-  const frameSlice = createFrameSlice({ set, get: historyFrames.get, getActiveSid, bucketToForeground, withBucket: historyFrames.withBucket, syncForeground, armRateLimitClear, maybeDrainNext, runtime: chatRuntime })
+  const frameSlice = createFrameSlice({ set, get: historyFrames.get, getActiveSid, bucketToForeground, withBucket: historyFrames.withBucket, syncForeground, showRateLimitEvent: (sid, event) => showRateLimitEvent(sid, event, historyFrames.withBucket), maybeDrainNext, runtime: chatRuntime })
   return {
     sessionsById: {},
 
@@ -730,26 +712,18 @@ export const useChatStore = create<ChatStore>((set, get) => {
     setRateLimitEvent: (event) => {
       const sid = getActiveSid()
       if (!sid) return
-      armRateLimitClear(sid, event)
+      showRateLimitEvent(sid, event)
     },
 
     clearRateLimitEvent: () => {
       const sid = getActiveSid()
       if (!sid) return
-      if (rateLimitClearTimers[sid] != null) {
-        clearTimeout(rateLimitClearTimers[sid])
-        delete rateLimitClearTimers[sid]
-      }
       withBucket(sid, () => ({ rateLimitEvent: null }))
     },
 
     resetSession: () => {
       const sid = getActiveSid()
       if (!sid) return
-      if (rateLimitClearTimers[sid] != null) {
-        clearTimeout(rateLimitClearTimers[sid])
-        delete rateLimitClearTimers[sid]
-      }
       // Cancel any pending deferred replay-clear timer for this session, or it
       // later fires withBucket(sid, {isReplaying:false}) on the freshly-reset
       // bucket. Mirror the sibling timer maps above.

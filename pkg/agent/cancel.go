@@ -1296,19 +1296,20 @@ func (al *AgentLoop) armChainReactionCancelLatch(sessionID string, scope CancelS
 // surfaces fired must also check armed before reporting a no-op. err carries
 // any reached session the stop could not handle.
 func (al *AgentLoop) RequestCancelForSession(ctx context.Context, sessionID, userID, channel string) (fired bool, armed bool, err error) {
-	return al.requestSweptStop(ctx, sessionID, userID, channel, true)
+	by := steer.Principal{Kind: steer.PrincipalKindHuman, ID: userID}
+	return al.requestSweptStop(ctx, sessionID, by, channel, true)
 }
 
 // requestSweptStop stops sessionID (and, when tree, every helper under it)
 // through the one Stop with cause "cascade": the session is reached because a
 // larger stop swept it (a plan Stop, a `/goal clear` verifier cancel).
-func (al *AgentLoop) requestSweptStop(ctx context.Context, sessionID, userID, channel string, tree bool) (fired bool, armed bool, err error) {
+func (al *AgentLoop) requestSweptStop(ctx context.Context, sessionID string, by steer.Principal, channel string, tree bool) (fired bool, armed bool, err error) {
 	if sessionID == "" {
 		return false, false, fmt.Errorf("RequestCancelForSession: sessionID must not be empty")
 	}
 	res, err := al.StopSession(ctx, StopRequest{
 		SessionID: sessionID,
-		By:        steer.Principal{Kind: steer.PrincipalKindHuman, ID: userID},
+		By:        by,
 		Channel:   channel,
 		Tree:      tree,
 		Cause:     session.StopCauseCascade,

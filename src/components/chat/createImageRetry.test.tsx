@@ -93,9 +93,11 @@ vi.mock('@/lib/api', async (importOriginal) => {
 
 vi.mock('@tanstack/react-router', async (importOriginal) => {
   const original = await importOriginal<typeof import('@tanstack/react-router')>()
+  const { createImageRouterFixture } = await import('../../../tests/fixtures/create-image-router')
+  const router = createImageRouterFixture(original.createHashHistory, vi.fn())
   return {
     ...original,
-    useRouter: () => ({ navigate: vi.fn() }),
+    useRouter: () => router,
     useNavigate: () => vi.fn(),
     useSearch: () => ({}),
     Link: ({ to, params, search, children, ...rest }: {
@@ -306,8 +308,10 @@ async function mountWith(calls: PositionedToolCall[]): Promise<{ unmount: () => 
     await waitFor(() => {
       expect(useConnectionStore.getState().connection, 'the screen has a connection to send through').not.toBeNull()
     })
-    // Wait until the saved row is mounted (the first call's line is the gate).
-    await waitFor(() => expect(lineOf(calls[0].id), 'first saved picture line is drawn').not.toBeNull())
+    // A successful call does not have a retry line.
+    const failed = calls.find(call => call.status === 'error')
+    if (!failed) throw new Error('The retry fixture needs a failed picture call.')
+    await waitFor(() => expect(lineOf(failed.id), 'the failed call has a saved picture line').not.toBeNull())
   })
   return view
 }

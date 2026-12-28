@@ -1507,7 +1507,7 @@ func (stg *setupAndStartServicesState) buildRESTAPI() {
 	// The delete_agent tool stops an agent's sessions through the same Stop as the
 	// REST delete (architect final-gate item 1).
 	stg.runningServices.stopSessionForDelete = func(sessionID string) string {
-		return stg.api.stopBeforeDeleteFor(stg.ctx, sessionID, "delete_agent")
+		return stg.api.stopBeforeDeleteAs(stg.ctx, sessionID, steer.Principal{Kind: session.StopActorSystem})
 	}
 	// session-core U6 (FR-017/019): the task executor derives a run's mode and
 	// captures its recipients from which agents own a visible main. Without this

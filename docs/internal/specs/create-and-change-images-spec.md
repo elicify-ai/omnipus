@@ -65,6 +65,8 @@ Step 0, one commit, before any other code; the Chief Architect sees it first.
 3. leaves out the "Local artifact paths" note. The text does not mention `send_file`;
 4. ends the text with one line that says whether the person sees the picture. If `shown` is yes, the line is "The picture is already shown, answer in one short sentence." (lead, 28 Dec: agents wrote too much under a finished picture). The lines for `shown` no never say that the picture arrived (FR-30) and do not ask for a short answer. The first line stays the JSON line of point 2.
 
+For a picture in a Library, in web chat, the tool's own text ends with the line `link: omnipus://file/<workspace>/<path>` that every file tool gives (chat-links spec, same function), so the agent uses this link and writes none of its own. The line is there whether the picture is shown or not, it stands before the last line of point 4, and the screen never shows it, because it reads only the JSON line.
+
 The app opens a plain text or the `text` of a saved `{media,text}` and takes the **first line that is a valid `CreateImageResult`**, so a warning above or a note below does no harm. Today's `savedResultText` can't open that object.
 
 - `shown` = yes: handed over for sending without an error, also with no tab open. Always no for LINE, WeCom, apps without media and a Main conversation fed by an app.
@@ -203,7 +205,7 @@ Exact texts; the rest of this spec names them by their "When". `{provider}` is t
 |---|---|---|---|
 | `not_set_up` | No model chosen | I can't make pictures yet: no image model is chosen. | Choose an image model |
 | `not_set_up` | Provider removed | I can't make pictures with {provider}: it is no longer connected. | Choose an image model |
-| `not_set_up` | No picture support: the stored provider is set up but has no image row (S-44, a pair written by hand) | {provider} cannot make pictures. Choose another image model. | Choose an image model |
+| `not_set_up` | No picture support: the stored provider is set up but has no image row (S-44, a pair written by hand); {provider} is then its stored id | I can't make pictures with {provider}: it doesn't offer image models. | Choose an image model |
 | `not_set_up` | Own address | I can't make pictures with {provider}: it uses its own address, and pictures only work with the original one. | Choose an image model |
 | `not_set_up` | Can only create: starting picture, model known to only create | {model} can only create pictures, not change them. Choose another image model. | Choose an image model |
 | `sign_in_again` | ChatGPT sign-in ended | Your ChatGPT sign-in has ended, so I can't make pictures. Sign in again. | Open provider settings |
@@ -233,7 +235,7 @@ Exact texts; the rest of this spec names them by their "When". `{provider}` is t
 | When | Text | Link |
 |---|---|---|
 | Stopped: every call that Stop has ended | Stopped. The picture may still be charged. If it was finished and saved, it is in the folder "images". | none |
-| Saved, not shown: `shown` is no and this chat shows no picture of the call | The picture is ready, but I could not show it here. It is saved as {path}. | Open in Library, if it is in one |
+| Saved, not shown: `shown` is no and this chat shows no picture of the call, whether a technical reason or Stop kept it from being shown (one sentence for both, no field tells them apart) | The picture is saved as {path}, but it isn't shown here, for example because you pressed Stop. It may be charged. | Open in Library, if it is in one |
 | Other file type | The provider sent a {type}, so I saved it as {file}. | none |
 
 **Unreadable picture result.** For a recognized `image_failed` result with an unknown kind and a readable `reason`, show that reason without a link. If the screen cannot read a result and has no safe reason, show "I couldn't read the picture result." with no link. Never show the raw result or the agent's `message`.
@@ -254,7 +256,7 @@ Exact texts; the rest of this spec names them by their "When". `{provider}` is t
 
 Fixed lists (Google, MiniMax, OpenAI, ChatGPT) always count as loaded; otherwise the last load must have worked. Card and tool use this one source.
 
-Always: "Your descriptions and starting pictures are sent to this provider." List failure, inside the OpenRouter group: "Could not load OpenRouter's list. Enter a model id instead." A chosen model has the actions "Change" and "Remove".
+With a chosen model, always (also when the model is not ready): "Your descriptions and starting pictures are sent to this provider." While no model is chosen: "Your descriptions and starting pictures are sent to the provider you choose." List failure, inside the OpenRouter group: "Could not load OpenRouter's list. Enter a model id instead." A chosen model has the actions "Change" and "Remove".
 
 ---
 

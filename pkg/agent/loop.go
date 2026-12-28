@@ -879,7 +879,7 @@ func (al *AgentLoop) recordRateLimitDenial(
 		// the internal text, which the D-A guard would replace with the
 		// generic sentence.
 		ts.appendClassifiedError(EventKindRateLimit.String(), "rate_limit",
-			agentRequestLimitLLMError(waitMinutesFor(payload.RetryAfterSeconds)))
+			savedAgentRequestLimitLLMError(payload.RetryAfterSeconds))
 		return
 	}
 	ts.appendClassifiedError(EventKindRateLimit.String(), "rate_limit", LLMError{

@@ -16,11 +16,12 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { act, render, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import * as React from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { useMessagePartText } from '@assistant-ui/react'
+import { WsConnection } from '@/lib/ws'
 import { useChatStore } from '@/store/chat'
 import { useSessionStore } from '@/store/session'
 import { useConnectionStore } from '@/store/connection'
@@ -28,11 +29,12 @@ import { useChatPreferencesStore } from '@/store/chatPreferences'
 import { useToolApprovalStore } from '@/store/toolApproval'
 import { useUiStore } from '@/store/ui'
 import { useWorkspacesStore } from '@/store/workspacesStore'
-import type { Message as WireMessage } from '@/lib/api/generated/openapi-types'
-import type { CatchUpCompleteFrame, DoneFrame, MediaFrame, ServerFrame } from '@/lib/api/generated/asyncapi-types'
+import type { Attachment, Message as WireMessage, SessionHistoryResponse } from '@/lib/api/generated/openapi-types'
+import type { CatchUpCompleteFrame, DoneFrame, MediaFrame, ReplayMessageFrame, ServerFrame, UserMessageFrame } from '@/lib/api/generated/asyncapi-types'
+import { ReplayMessageFrame as ReplayMessageSchema } from '@/lib/api/generated/ws-schemas'
 import { emptyHistoryPage, type HistoryReadPort } from '../../../tests/chat-history-paging/legacy-fixtures'
 import {
-  STAMP, entry, expectValidPage, page, pos, snapshot,
+  STAMP, entry, expectValidPage, page, pos, replay, snapshot,
 } from '../../../tests/chat-history-paging/fixtures'
 import { OmnipusRuntimeProvider } from './OmnipusRuntimeProvider'
 import { ChatScreen } from './ChatScreen'
@@ -40,6 +42,7 @@ import { ChatScreen } from './ChatScreen'
 const SID = 'sess_create_image_merge_row'
 const WS = 'ws-1'
 const BOOT = 'ci-merge-row-boot'
+const PAGE_LIMIT = 20 // SessionHistoryPageInfo: minimum effective page limit.
 
 class ResizeObserverStub {
   observe() {}
@@ -92,9 +95,11 @@ const navigateMock = vi.hoisted(() => vi.fn())
 
 vi.mock('@tanstack/react-router', async (importOriginal) => {
   const original = await importOriginal<typeof import('@tanstack/react-router')>()
+  const { createImageRouterFixture } = await import('../../../tests/fixtures/create-image-router')
+  const router = createImageRouterFixture(original.createHashHistory, navigateMock)
   return {
     ...original,
-    useRouter: () => ({ navigate: navigateMock }),
+    useRouter: () => router,
     useNavigate: () => navigateMock,
     useSearch: () => ({}),
     Link: ({ to, params, search, children, ...rest }: {
@@ -205,6 +210,7 @@ function originOf(source: WireMessage) {
 }
 
 function framesForSource(source: WireMessage): ServerFrame[] {
+  if (source.type !== 'tool_call') return [replay(source, SID)]
   const origin = originOf(source)
   return (source.tool_calls ?? []).flatMap(call => {
     const media: MediaFrame[] = (call.media ?? []).map(part => ({
@@ -313,16 +319,19 @@ describe('#2310 T-41 — rendered created-picture row after a real page merge', 
     const newer = pictureSource(22, 'entry-merge-b', 'call-merge-b', 'merge-b.png', 'turn-merge')
     const next = pictureSource(24, 'entry-merge-next', 'call-merge-next', 'next.png', 'turn-next')
 
-    const latestRows = rowsOf([newer.source, next.source])
-    const latest = page([newer.source, next.source], {
+    // A row_target page needs 20 actual rows before it can advertise earlier history.
+    const padding = Array.from({ length: PAGE_LIMIT - 2 }, (_, index) => entry(25 + index))
+    const latestSources = [newer.source, next.source, ...padding]
+    const latestRows = rowsOf(latestSources)
+    const latest = page(latestSources, {
       sessionId: SID, earlier: true, rows: latestRows,
-      info: { limit: latestRows, min_rows: 1 },
+      info: { limit: PAGE_LIMIT, min_rows: 1 },
     })
-    expectValidPage(latest, [pos(22), pos(24)], latestRows)
+    expectValidPage(latest, [pos(22), pos(24), ...padding.map(source => originOf(source).position)], latestRows)
     const olderRows = rowsOf([older.source])
     const olderPage = page([older.source], {
       sessionId: SID, later: true, rows: olderRows,
-      info: { mode: 'older', limit: olderRows, min_rows: 1 },
+      info: { mode: 'older', limit: PAGE_LIMIT, min_rows: 1 },
     })
     expectValidPage(olderPage, [pos(21)], olderRows)
 
@@ -349,7 +358,7 @@ describe('#2310 T-41 — rendered created-picture row after a real page merge', 
         type: 'session_state', session_id: SID, user_id: 'history-reader',
         pending_approvals: [], emitted_at: STAMP, history_state: { status: 'available' },
       })
-      for (const source of [newer.source, next.source]) {
+      for (const source of latestSources) {
         for (const frame of framesForSource(source)) useChatStore.getState().handleFrame(frame)
       }
       useChatStore.getState().handleFrame(done)
@@ -360,7 +369,7 @@ describe('#2310 T-41 — rendered created-picture row after a real page merge', 
 
     // The older page arrives as a real REST read and merges into the same turn.
     await act(async () => {
-      await useChatStore.getState().loadOlderHistory(SID, { limit: olderRows, min_rows: 1 })
+      await useChatStore.getState().loadOlderHistory(SID, { limit: PAGE_LIMIT, min_rows: 1 })
     })
     expect(requests.filter(item => item.includes('before=')), 'instrument: one older page read').toHaveLength(1)
     const mergedRows = useChatStore.getState().messages.filter(row => row.turnId === 'turn-merge')
@@ -402,6 +411,301 @@ describe('#2310 T-41 — rendered created-picture row after a real page merge', 
         id: 'library', context: { workspaceId: WS, path: 'images' },
       }))
       view.unmount()
+    })
+  })
+})
+
+
+// contracts/components/schemas/Message.yaml — attachments
+// contracts/components/schemas/Attachment.yaml — type, path, size, mime_type
+// contracts/components/schemas/UserMessageFrame.yaml — attachment echo and client_message_id
+const OWN_PHOTO_NAME = 'harbor.png'
+const OWN_PHOTO: Attachment = {
+  type: 'image', path: `uploads/${OWN_PHOTO_NAME}`, size: 128, mime_type: 'image/png',
+}
+const OWN_PDF_NAME = 'harbor-notes.pdf'
+const OWN_PDF: Attachment = {
+  type: 'file', path: `uploads/${OWN_PDF_NAME}`, size: 256, mime_type: 'application/pdf',
+}
+// SessionHistoryPageInfo.yaml: the smallest allowed row limit is 20.
+const OWN_PAGE_SIZE = { limit: 20, min_rows: 1 }
+
+function attachmentPage(entries: WireMessage[], options: { earlier?: boolean; rows?: number } = {}) {
+  return page(entries, { sessionId: SID, info: OWN_PAGE_SIZE, ...options })
+}
+
+async function withAttachmentThread(
+  latest: SessionHistoryResponse,
+  observe: (requests: string[]) => Promise<void>,
+  older?: SessionHistoryResponse,
+): Promise<void> {
+  const { requests } = installFetch({ latest, older })
+  await withVirtualizerMetrics(async () => {
+    useSessionStore.setState({ activeSessionId: SID, activeAgentId: 'agent-1' })
+    useConnectionStore.setState({ isConnected: true })
+    await act(async () => {
+      await useChatStore.getState().loadLatestHistory(SID, OWN_PAGE_SIZE)
+    })
+    expect(useChatStore.getState().sessionsById[SID]?.history.historyLoaded, 'the REST history page was accepted').toBe(true)
+    const historyReads = requests.map(request => new URL(request, 'http://localhost'))
+      .filter(url => url.pathname === `/api/v1/sessions/${SID}/messages`)
+    expect(historyReads.map(url => url.searchParams.get('before')), 'one latest REST read without an earlier-page cursor').toEqual([null])
+    const view = await mountScreen()
+    try {
+      await observe(requests)
+    } finally {
+      view.unmount()
+    }
+  })
+}
+
+async function ownBubble(text: string): Promise<HTMLElement> {
+  return waitFor(() => {
+    const matching = screen.getAllByTestId('user-message').filter(row => within(row).queryByText(text, { exact: true }))
+    expect(matching, 'the person sees one bubble with the exact message text').toHaveLength(1)
+    const [row] = matching
+    if (!row) throw new Error('The message bubble is missing.')
+    expect(within(row).getByText(text, { exact: true })).toBeVisible()
+    return row
+  })
+}
+
+async function expectOwnPicture(row: HTMLElement): Promise<HTMLElement> {
+  return waitFor(() => {
+    const image = within(row).getByAltText(OWN_PHOTO_NAME, { exact: true })
+    expect(image, 'the attached picture is visible in the person’s bubble').toBeVisible()
+    expect(image, 'the picture has a source').toHaveAttribute('src', expect.stringMatching(/\S/))
+    expect(Array.from(row.querySelectorAll('img')), 'the picture is shown once in that bubble').toEqual([image])
+    return image
+  })
+}
+
+async function deliverUserEcho(content: string, clientMessageId: string): Promise<void> {
+  const frame: UserMessageFrame = {
+    type: 'user_message', session_id: SID, id: 'saved-own-message', client_message_id: clientMessageId,
+    content, timestamp: STAMP, seq: 1, agent_id: 'agent-1', attachments: [OWN_PHOTO],
+  }
+  const { parseFrameSafe } = await vi.importActual<typeof import('@/lib/ws')>('@/lib/ws')
+  const decoded = parseFrameSafe(JSON.stringify(frame))
+  if (decoded?.type !== 'user_message') throw new Error('The user-message echo did not pass contract validation.')
+  act(() => useChatStore.getState().handleFrame(decoded))
+}
+
+async function withConnectedReplayThread(observe: () => Promise<void>): Promise<void> {
+  const { requests } = installFetch({ latest: page([], { sessionId: SID }) })
+  await withVirtualizerMetrics(async () => {
+    useSessionStore.setState({ activeSessionId: SID, activeAgentId: 'agent-1' })
+    useConnectionStore.setState({ isConnected: true })
+    const view = await mountScreen()
+    try {
+      await observe()
+      expect(requests.filter(request => request === `/api/v1/sessions/${SID}/messages` ||
+        request.startsWith(`/api/v1/sessions/${SID}/messages?`)), 'the replay did not use REST history').toEqual([])
+    } finally {
+      view.unmount()
+    }
+  })
+}
+
+// ReplayMessageFrame.yaml — persisted identity, client_message_id, history_origin.
+// The optional replay attachments use UserMessageFrame.yaml — attachments.
+async function deliverOwnReplay(saved: WireMessage): Promise<void> {
+  const { parseFrameSafe } = await vi.importActual<typeof import('@/lib/ws')>('@/lib/ws')
+  const origin = originOf(saved)
+  const base: ReplayMessageFrame = {
+    type: 'replay_message', session_id: SID, id: saved.id, role: 'user',
+    content: saved.content ?? '', timestamp: saved.timestamp, history_origin: origin,
+    ...(saved.client_message_id ? { client_message_id: saved.client_message_id } : {}),
+  }
+  const attachments: UserMessageFrame['attachments'] = saved.attachments
+  const replay = attachments === undefined ? base : { ...base, attachments }
+  const start = { ...snapshot(page([saved], { sessionId: SID })), boot_id: BOOT }
+  const frames: ServerFrame[] = [
+    start,
+    { type: 'session_state', session_id: SID, user_id: 'history-reader',
+      pending_approvals: [], emitted_at: STAMP, history_state: { status: 'available' } },
+    replay,
+    { type: 'done', session_id: SID, stats: { frames_emitted: 1 } },
+    { type: 'catch_up_complete', session_id: SID, seq: start.seq, boot_id: BOOT, mode: 'snapshot' },
+  ]
+  const decoded = frames.map(frame => {
+    const result = parseFrameSafe(JSON.stringify(frame))
+    if (frame.type === 'replay_message' && attachments !== undefined && !('attachments' in ReplayMessageSchema.shape)) {
+      expect(parseFrameSafe(JSON.stringify(base)), 'the same replay fixture is valid without attachments').toEqual(base)
+      throw new Error('BLOCKED: replay_message.attachments is missing from the generated schema — required by #2310 connected reload.')
+    }
+    if (!result) throw new Error(`The ${frame.type} fixture did not pass contract validation.`)
+    expect(result, `the parser preserves the ${frame.type} payload`).toEqual(frame)
+    return result
+  })
+  act(() => {
+    for (const frame of decoded) useChatStore.getState().handleFrame(frame)
+  })
+  const history = useChatStore.getState().sessionsById[SID]?.history
+  expect(history?.historyLoaded, 'the replay snapshot was committed').toBe(true)
+  expect(history?.readerPositions, 'the reader presents the replayed saved occurrence').toEqual([origin.position])
+}
+
+describe('Own attachments in the chat transcript', () => {
+  it('shows the picture and message text from the latest REST history page', async () => {
+    const content = 'Use this harbor as a starting point.'
+    const latest = attachmentPage([entry(10, { content, attachments: [OWN_PHOTO] })])
+    await withAttachmentThread(latest, async () => {
+      await expectOwnPicture(await ownBubble(content))
+    })
+  })
+
+  it('shows the PDF filename as a file, not a picture, from REST history', async () => {
+    const content = 'Read these harbor notes.'
+    const latest = attachmentPage([entry(10, { content, attachments: [OWN_PDF] })])
+    await withAttachmentThread(latest, async () => {
+      const row = await ownBubble(content)
+      expect(await within(row).findByText(OWN_PDF_NAME, { exact: true }), 'the file line names the attached PDF').toBeVisible()
+      expect(row.querySelectorAll('img'), 'the PDF is not rendered as a picture').toHaveLength(0)
+    })
+  })
+
+  it('shows the attached picture when the older REST page is read later', async () => {
+    const earlierText = 'This was my earlier harbor picture.'
+    const laterText = 'This newer message has no file.'
+    // A row_target stop must fill the requested limit. Keep the same before cursor.
+    const latest = attachmentPage([
+      entry(12, { content: laterText }),
+      ...Array.from({ length: OWN_PAGE_SIZE.limit - 1 }, (_, index) => entry(13 + index)),
+    ], { earlier: true })
+    const older = page([entry(11, { content: earlierText, attachments: [OWN_PHOTO] })], {
+      sessionId: SID, later: true, info: { ...OWN_PAGE_SIZE, mode: 'older' },
+    })
+    // contracts/openapi.yaml — getSessionMessages before cursor
+    await withAttachmentThread(latest, async (requests) => {
+      await ownBubble(laterText)
+      expect(screen.queryByText(earlierText, { exact: true })).not.toBeInTheDocument()
+      expect(requests.filter(request => request.includes('before='))).toEqual([])
+      await act(async () => {
+        await useChatStore.getState().loadOlderHistory(SID, OWN_PAGE_SIZE)
+      })
+      const cursors = requests.map(request => new URL(request, 'http://localhost').searchParams.get('before'))
+      expect(cursors.filter(cursor => cursor !== null), 'the earlier page is read from the latest page’s boundary').toEqual([pos(12)])
+      await ownBubble(laterText)
+      await expectOwnPicture(await ownBubble(earlierText))
+    }, older)
+  })
+
+  it('shows the picture and text from a live user-message echo in another tab', async () => {
+    const content = 'Here is my harbor picture from the other tab.'
+    await withAttachmentThread(attachmentPage([]), async () => {
+      expect(screen.queryAllByTestId('user-message'), 'this tab has no optimistic bubble').toHaveLength(0)
+      await deliverUserEcho(content, 'client-message-from-other-tab')
+      await expectOwnPicture(await ownBubble(content))
+    })
+  })
+
+  it('keeps one bubble and one picture when the sender receives its own echo', async () => {
+    const content = 'Keep this harbor picture with my message.'
+    const clientMessageId = 'client-message-from-this-tab'
+    const ref = 'media://harbor-upload'
+    await withAttachmentThread(attachmentPage([]), async () => {
+      const connection = new WsConnection({ onConnected() {}, onDisconnected() {}, onError() {} })
+      const send = vi.spyOn(connection, 'send').mockReturnValue(true)
+      act(() => {
+        useConnectionStore.setState({ connection, isConnected: true })
+        useChatStore.getState().sendMessage(content, {
+          clientMessageId, mediaRefs: [ref], attachments: [{
+            type: 'image', url: mediaUrl('harbor-upload'), filename: OWN_PHOTO_NAME, contentType: OWN_PHOTO.mime_type,
+          }],
+        })
+      })
+      expect(send.mock.calls.map(([frame]) => frame).filter(frame => frame.type === 'message')).toEqual([
+        expect.objectContaining({ type: 'message', session_id: SID, client_message_id: clientMessageId, content, media: [ref] }),
+      ])
+      const pending = await ownBubble(content)
+      expect(pending, 'the pending bubble has the same client id the server will echo').toHaveAttribute('data-message-id', clientMessageId)
+      await expectOwnPicture(pending)
+
+      await deliverUserEcho(content, clientMessageId)
+      await expectOwnPicture(await ownBubble(content))
+      expect(screen.getAllByTestId('user-message'), 'the echo did not append a second person’s bubble').toHaveLength(1)
+    })
+  })
+
+  it('shows the picture and PDF in one saved user message after connected reload', async () => {
+    const content = 'Use my harbor picture and notes together.'
+    const saved = entry(10, { content, attachments: [OWN_PHOTO, OWN_PDF] })
+    await withConnectedReplayThread(async () => {
+      expect(screen.queryAllByTestId('user-message'), 'the reloaded tab has no cached user bubble').toHaveLength(0)
+      await deliverOwnReplay(saved)
+      const row = await ownBubble(content)
+      await expectOwnPicture(row)
+      const file = within(row).getByTestId('chat-file-attachment')
+      expect(within(file).getByText(OWN_PDF_NAME, { exact: true }), 'the file line names the replayed PDF').toBeVisible()
+    })
+  })
+
+  it('keeps the sender’s visible picture once when replay omits attachments', async () => {
+    const content = 'Keep the harbor picture I sent in this tab.'
+    const clientMessageId = 'client-message-before-replay'
+    const ref = 'media://harbor-upload'
+    const url = mediaUrl('harbor-upload')
+    const saved = entry(10, { id: 'saved-user-message-after-replay', content, client_message_id: clientMessageId })
+    await withConnectedReplayThread(async () => {
+      const connection = new WsConnection({ onConnected() {}, onDisconnected() {}, onError() {} })
+      const send = vi.spyOn(connection, 'send').mockReturnValue(true)
+      act(() => {
+        useConnectionStore.setState({ connection, isConnected: true })
+        useChatStore.getState().sendMessage(content, {
+          clientMessageId, mediaRefs: [ref], attachments: [{
+            type: 'image', url, filename: OWN_PHOTO_NAME, contentType: OWN_PHOTO.mime_type,
+          }],
+        })
+      })
+      expect(send.mock.calls.map(([frame]) => frame).filter(frame => frame.type === 'message'), 'this tab sent the picture with the replay’s client id').toEqual([
+        expect.objectContaining({ type: 'message', session_id: SID, client_message_id: clientMessageId, content, media: [ref] }),
+      ])
+      const pending = await ownBubble(content)
+      expect(pending, 'the visible bubble is still the send-time copy').toHaveAttribute('data-message-id', clientMessageId)
+      expect(await expectOwnPicture(pending)).toHaveAttribute('src', url)
+
+      await deliverOwnReplay(saved)
+      const reconciled = await ownBubble(content)
+      const stored = useChatStore.getState().sessionsById[SID]?.messagesById[reconciled.getAttribute('data-message-id') ?? '']
+      expect(stored?.historyPosition, 'the visible bubble represents the saved occurrence, not an untouched send').toBe(saved.history_position)
+      expect(await expectOwnPicture(reconciled), 'replay kept the same picture source').toHaveAttribute('src', url)
+      expect(screen.getAllByTestId('user-message'), 'replay did not append a second user bubble').toHaveLength(1)
+    })
+  })
+
+  it('keeps the filename and text but removes the broken picture after a failed load', async () => {
+    const content = 'This harbor picture was deleted later.'
+    const latest = attachmentPage([entry(10, { content, attachments: [OWN_PHOTO] })])
+    await withAttachmentThread(latest, async () => {
+      const row = await ownBubble(content)
+      const image = await expectOwnPicture(row)
+      fireEvent.error(image)
+      const fallbackRow = await ownBubble(content)
+      expect(await within(fallbackRow).findByText(OWN_PHOTO_NAME, { exact: true }), 'the fallback names the missing file').toBeVisible()
+      expect(fallbackRow.querySelectorAll('img'), 'no broken picture element remains').toHaveLength(0)
+    })
+  })
+
+  it('shows no attachment on a text-only message and preserves the agent’s picture once', async () => {
+    const content = 'Draw a harbor from this text alone.'
+    // docs/internal/specs/create-and-change-images-spec.md — S-07 and T-41
+    const picture = pictureSource(11, 'entry-agent-harbor', 'call-agent-harbor', 'agent-harbor.png', 'turn-agent-harbor')
+    const messages = [entry(10, { content }), picture.source]
+    const latest = attachmentPage(messages, { rows: rowsOf(messages) })
+    await withAttachmentThread(latest, async () => {
+      const row = await ownBubble(content)
+      expect(row.querySelectorAll('img'), 'no picture belongs to the text-only message').toHaveLength(0)
+      expect(within(row).queryByTestId('chat-file-attachment'), 'no file line belongs to the text-only message').toBeNull()
+      await waitFor(() => {
+        const [agentPicture] = screen.getAllByTestId('create-image-picture')
+        expect(screen.getAllByTestId('create-image-picture'), 'one created picture remains visible').toHaveLength(1)
+        if (!agentPicture) throw new Error('The created picture is missing.')
+        expect(agentPicture).toBeVisible()
+        expect(callIdOf(agentPicture)).toBe(picture.callId)
+        const sources = Array.from(document.querySelectorAll('img'), image => image.getAttribute('src'))
+        expect(sources.filter(src => src === mediaUrl(picture.callId)), 'the agent’s picture is drawn exactly once').toEqual([mediaUrl(picture.callId)])
+      })
     })
   })
 })

@@ -4,7 +4,7 @@
  * One compact message unit, not a card (R-SL-2): it wraps and never scrolls
  * sideways. A chat domain component, not published to the design-system
  * catalogue; it composes catalogued primitives only (`Button`,
- * `DisclosureRow`, `Tooltip`).
+ * `DisclosureRow`, `IconButton`, `Tooltip`).
  *
  * Props: `line` — every §7.5 field (`SystemLineContent`, filled by
  * src/lib/system-line-adapter.ts) — and `provenance`. The detail level is
@@ -12,8 +12,9 @@
  */
 import { useEffect, useRef, useState } from 'react'
 import { useRouter, type RegisteredRouter } from '@tanstack/react-router'
-import { Check, Clock, Info, Warning, XCircle, type Icon } from '@phosphor-icons/react'
+import { Check, Clock, Info, Warning, X, XCircle, type Icon } from '@phosphor-icons/react'
 import { Button } from '@/components/ui/button'
+import { IconButton } from '@/components/ui/icon-button'
 import { DisclosureRow } from '@/components/ui/disclosure-row'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
@@ -57,12 +58,16 @@ export interface SystemLineProps {
   onAction?: (action: SystemLineAction) => void
   /** The one optional click handler, with its label; ignored when the line has an `action`. */
   button?: SystemLineButton
+  /** Optional trailing dismiss control for the rate-limit notice. */
+  dismiss?: { label: string; onClick: () => void }
   /**
    * The text of the live region, when the caller decides when a line counts
    * as new (the retry line announces once per attempt, §11.1). Without it the
    * line's own text is announced once, frozen at first render.
    */
   announcement?: string
+  /** With an explicit announcement, key just its live region to announce a new state. */
+  announcementKey?: string
   /**
    * False when a surrounding area owns the one live region (the named helper
    * rows, #1537 FR-010). Defaults to true.
@@ -159,7 +164,11 @@ export function systemLineAnnouncement(line: SystemLineContent): string {
   return `${prefix} ${line.text}${providerSays !== null ? ` "${providerSays}"` : ''}`
 }
 
-export function SystemLine({ line, provenance, onAction, button, announcement: announcementOverride, liveRegion = true, testId = 'system-line', textTestId, dataAttributes, state, textLayout, emphasis = false, settled: settledProp = false }: SystemLineProps) {
+// The visible control fits the text's row. globals.css supplies the larger
+// pointer target without making it part of the sentence's inline layout.
+const LINE_ACTION_CLASS = 'h-auto pointer-coarse:min-h-0 align-top max-w-full whitespace-normal wrap-anywhere px-[var(--space-1)] text-[length:var(--type-caption-size)]'
+
+export function SystemLine({ line, provenance, onAction, button, dismiss, announcement: announcementOverride, announcementKey, liveRegion = true, testId = 'system-line', textTestId, dataAttributes, state, textLayout, emphasis = false, settled: settledProp = false }: SystemLineProps) {
   const detailLevel = useChatPreferencesStore((s) => s.detailLevel)
   const reducedMotion = usePrefersReducedMotion()
   const style = LINE_TYPE_STYLE[line.line_type] ?? LINE_TYPE_STYLE.info
@@ -200,10 +209,26 @@ export function SystemLine({ line, provenance, onAction, button, announcement: a
   // Generate again, Ask again); text, hidden prefix and technical details stay.
   const actionGone = settled && line.line_type === 'error'
   const action = actionGone ? undefined : line.action
-  const handleAction = () => {
-    if (!action) return
-    onAction?.(action)
-  }
+  const localButton = !action && !actionGone ? button : undefined
+  const hasControl = !!(action || localButton || dismiss)
+  const text = (
+    <span
+      data-testid={textTestId}
+      className={cn(
+        'min-w-0 break-words',
+        textLayout === 'fold' && 'flex-1 truncate group-open:overflow-visible group-open:whitespace-pre-wrap',
+        textLayout === 'wrap' && 'wrap-break-word whitespace-pre-line',
+      )}
+    >
+      {line.text}
+      {providerSays !== null && (
+        <>
+          {' '}
+          <q className="whitespace-pre-wrap">{providerSays}</q>
+        </>
+      )}
+    </span>
+  )
 
   return (
     <div className="min-w-0" data-testid="system-line-root">
@@ -215,46 +240,59 @@ export function SystemLine({ line, provenance, onAction, button, announcement: a
         data-line-id={line.line_id}
         data-in-progress={inProgress ? 'true' : undefined}
         className={cn(
-          'flex min-w-0 flex-wrap items-center gap-x-[var(--space-1)] gap-y-[var(--space-0-5)] px-[var(--space-3)] py-[var(--space-0-5)] text-[length:var(--type-caption-size)]',
+          'grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-[var(--space-1)] px-[var(--space-3)] text-[length:var(--type-caption-size)]',
+          // Leave room outside the sentence for the hit-area overhang so
+          // consecutive notices never share the same tap target.
+          hasControl ? 'py-[var(--space-1)] pointer-coarse:py-[var(--space-3)]' : 'py-[var(--space-0-5)]',
           bright ? 'text-[var(--color-secondary)]' : 'text-[var(--color-muted)]',
         )}
       >
-        <IconComponent
-          data-phosphor-icon={iconName}
-          size={15}
-          aria-hidden="true"
-          className={cn('shrink-0', settled ? 'text-[var(--color-muted)]' : style.colorClass, animate && 'animate-pulse')}
-        />
+        {/* Share the first text baseline, not the centre of the sentence. */}
+        <div>
+          <IconComponent
+            data-phosphor-icon={iconName}
+            size={15}
+            aria-hidden="true"
+            className={cn('inline-block align-middle', settled ? 'text-[var(--color-muted)]' : style.colorClass, animate && 'animate-pulse')}
+          />
+        </div>
         {provenance === 'live' && liveRegion && (
-          <div role={alertRegion ? 'alert' : 'status'} aria-live={alertRegion ? 'assertive' : 'polite'} className="sr-only">
+          <div key={announcementKey} role={alertRegion ? 'alert' : 'status'} aria-live={alertRegion ? 'assertive' : 'polite'} className="sr-only">
             {announcement}
           </div>
         )}
         {/* The hidden prefix sits beside the text, not inside it, so the
             text element holds exactly what a sighted person reads. */}
         <div className="sr-only">{LINE_PREFIX[line.line_type] ?? LINE_PREFIX.info} </div>
-        <span
-          data-testid={textTestId}
-          className={cn(
-            'min-w-0 break-words',
-            textLayout === 'fold' && 'flex-1 truncate group-open:whitespace-pre-wrap group-open:break-words',
-            textLayout === 'wrap' && 'wrap-break-word whitespace-pre-line',
-          )}
-        >
-          {line.text}
-          {providerSays !== null && (
-            <>
-              {' '}
-              <q className="whitespace-pre-wrap">{providerSays}</q>
-            </>
-          )}
-        </span>
-        {action && (
-          <Button variant="link" size="sm" onClick={handleAction} className="px-[var(--space-1)] text-[length:var(--type-caption-size)]">
-            {action.label}
-          </Button>
-        )}
-        {!action && !actionGone && button && <SystemLineButtonControl button={button} />}
+        {/* Actionless text is itself the second grid cell. Add a shared flow
+            only when there is a control to wrap like the next word. */}
+        {hasControl ? (
+          <div className={textLayout === 'fold' ? 'flex items-baseline group-open:block' : undefined}>
+            {text}
+            {action && (
+              <>
+                {' '}
+                <Button variant="link" size="sm" onClick={() => onAction?.(action)} className={LINE_ACTION_CLASS}>
+                  {action.label}
+                </Button>
+              </>
+            )}
+            {localButton && (
+              <>
+                {' '}
+                <SystemLineButtonControl button={localButton} />
+              </>
+            )}
+            {dismiss && (
+              <>
+                {' '}
+                <IconButton size="sm" variant="ghost" onClick={dismiss.onClick} aria-label={dismiss.label} className="h-lh pointer-coarse:min-h-0 align-top">
+                  <X size={12} />
+                </IconButton>
+              </>
+            )}
+          </div>
+        ) : text}
       </div>
       {showDetails && (
         <div className="px-[var(--space-3)]">
@@ -275,7 +313,7 @@ export function SystemLine({ line, provenance, onAction, button, announcement: a
 function SystemLineButtonControl({ button }: { button: SystemLineButton }) {
   const { href, onClick } = button
   const control = href ? (
-    <Button asChild variant="link" size="sm" className="px-[var(--space-1)] text-[length:var(--type-caption-size)]">
+    <Button asChild variant="link" size="sm" className={LINE_ACTION_CLASS}>
       <a
         href={href}
         data-testid={button.testId}
@@ -296,7 +334,7 @@ function SystemLineButtonControl({ button }: { button: SystemLineButton }) {
       size="sm"
       onClick={button.onClick}
       data-testid={button.testId}
-      className="px-[var(--space-1)] text-[length:var(--type-caption-size)]"
+      className={LINE_ACTION_CLASS}
     >
       {button.label}
     </Button>

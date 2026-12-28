@@ -2042,6 +2042,9 @@ func (al *AgentLoop) wirePlanToolsForAgent(agent *AgentInstance, planStore *plan
 			return nil, errors.New(
 				"plan engine is not installed — the plan cannot be stopped")
 		}
+		// The plan engine also serves the human Stop button, but this call
+		// is from the agent tool. Its session fan-out keeps checklists open.
+		ctx = context.WithValue(ctx, preserveScratchpadOnStop{}, true)
 		return pe.StopPlan(ctx, planID, userID, channel)
 	})
 	agent.Tools.RegisterReplacing(planStop)

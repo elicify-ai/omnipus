@@ -105,6 +105,9 @@ func (w *sessionWorker) requestStopForClear(msg bus.InboundMessage) error {
 	}
 	ctx, cancel := context.WithTimeout(w.ctx, clearStopSettleTimeout)
 	defer cancel()
+	// The Stop only makes room for /clear; it must not close the checklist
+	// if the clear later fails, is refused or cannot run.
+	ctx = context.WithValue(ctx, preserveScratchpadOnStop{}, true)
 	if sessionID := strings.TrimSpace(msg.SessionID); sessionID != "" {
 		_, _, err := w.parent.RequestScopedCancelForSession(ctx, sessionID, userID, msg.Channel, "session")
 		return err

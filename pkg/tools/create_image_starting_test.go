@@ -101,8 +101,9 @@ func TestA1CreateImageEnforcesStartingPictureByteLimitsAndTypes(t *testing.T) {
 				args["images"] = []any{"starting.png"}
 			}
 			if len(tc.sizes) > 0 {
-				for _, n := range tc.sizes {
-					entries = append(entries, images.Input{Data: pad(n), MIMEType: "image/png"})
+				entries = make([]images.Input, len(tc.sizes))
+				for i, n := range tc.sizes {
+					entries[i] = images.Input{Data: pad(n), MIMEType: "image/png"}
 				}
 				args["images"] = a1PutStarts(t, a.workDir(), entries...)
 			}

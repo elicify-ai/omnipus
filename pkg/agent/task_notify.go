@@ -134,9 +134,6 @@ func (te *TaskExecutor) captureTaskOrigin(t *task.Task, sessionID string, kind t
 // publishes nothing. An execution with no captured origin (a completion path
 // that never passed an entry, e.g. a recovered run after a restart) publishes
 // nothing and says so.
-//
-// agentReason is optional: the reason the agent gave when it reported itself
-// that it could not go on (§13.6). Any further values are ignored.
 func (te *TaskExecutor) publishTaskOutcome(final *task.Task, result string, agentReason ...string) {
 	te.publishTaskOutcomeForRun(final, result, nil, agentReason...)
 }
@@ -144,11 +141,11 @@ func (te *TaskExecutor) publishTaskOutcome(final *task.Task, result string, agen
 // publishTaskOutcomeForRun is publishTaskOutcome for the run that ended the
 // task: a failed outcome's cause is the catalogue sentence of the typed turn
 // error the run kept (taskOutcomeCause), so the centre entry names the same
-// failure kind as the task card (#2358). agentReason is as in
-// publishTaskOutcome.
-func (te *TaskExecutor) publishTaskOutcomeForRun(
-	final *task.Task, result string, run *activeRun, agentReason ...string,
-) {
+// failure kind as the task card (#2358).
+//
+// agentReason is optional: the reason the agent gave when it reported itself
+// that it could not go on (§13.6). Any further values are ignored.
+func (te *TaskExecutor) publishTaskOutcomeForRun(final *task.Task, result string, run *activeRun, agentReason ...string) {
 	if te == nil || final == nil {
 		return
 	}

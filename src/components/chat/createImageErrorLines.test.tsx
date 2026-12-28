@@ -70,9 +70,11 @@ const navigateMock = vi.hoisted(() => vi.fn())
 
 vi.mock('@tanstack/react-router', async (importOriginal) => {
   const original = await importOriginal<typeof import('@tanstack/react-router')>()
+  const { createImageRouterFixture } = await import('../../../tests/fixtures/create-image-router')
+  const router = createImageRouterFixture(original.createHashHistory, navigateMock)
   return {
     ...original,
-    useRouter: () => ({ navigate: navigateMock }),
+    useRouter: () => router,
     useNavigate: () => navigateMock,
     useSearch: () => ({}),
     Link: ({ to, params, search, children, ...rest }: {
@@ -196,7 +198,7 @@ const STOPPED_TEXT =
   'Stopped. The picture may still be charged. If it was finished and saved, it is in the folder "images".'
 const SAVED_NOT_SHOWN_PATH = 'images/red-boat.png'
 const SAVED_NOT_SHOWN_TEXT =
-  `The picture is ready, but I could not show it here. It is saved as ${SAVED_NOT_SHOWN_PATH}.`
+  `The picture is saved as ${SAVED_NOT_SHOWN_PATH}, but it isn't shown here, for example because you pressed Stop. It may be charged.`
 const SAVED_AS_TYPE = 'JPEG'
 const SAVED_AS_FILE = 'red-boat.jpg'
 const SAVED_AS_TEXT = `The provider sent a ${SAVED_AS_TYPE}, so I saved it as ${SAVED_AS_FILE}.`
@@ -416,10 +418,16 @@ function findAction(line: HTMLElement, name: string): HTMLElement {
   return control as HTMLElement
 }
 
+function settingsLinkTarget(control: HTMLElement): URL {
+  const href = new URL(control.getAttribute('href') ?? '', 'http://localhost')
+  expect(href.hash, 'the settings link stays inside the hash router').toMatch(/^#\//)
+  return new URL(href.hash.slice(1), href.origin)
+}
+
 function expectActionTarget(line: HTMLElement, name: string, expected: { to: string; search: Record<string, string> }): void {
   const control = findAction(line, name)
   if (control.tagName === 'A') {
-    const url = new URL(control.getAttribute('href') ?? '', 'http://localhost')
+    const url = settingsLinkTarget(control)
     expect(url.pathname, `"${name}" target path`).toBe(expected.to)
     for (const [key, value] of Object.entries(expected.search)) {
       expect(url.searchParams.get(key), `"${name}" query ${key}`).toBe(value)
@@ -509,74 +517,78 @@ afterEach(() => {
 
 describe('#2310 T-36 — picture error lines and outcome lines', () => {
   it('T-36 live: every "Error lines" row shows its exact reason and kind-only action', async () => {
-    seedSession(streamingTurn(), true)
-    await mount()
-    const frames: ServerFrame[] = []
-    for (const row of ERROR_ROWS) {
-      const callId = `${CALL_PREFIX}${row.id}`
-      frames.push(startFrame(callId), resultFrame(callId, imageFailed(row), 'error'))
-    }
-    sendFrames(frames)
-    await waitFor(() => expect(lineOf(`${CALL_PREFIX}not-set-up-none`), 'first live failure line is drawn').not.toBeNull())
-    const assertFailureLines = (phase: string) => {
-      const failures = checkFailureRows((id) => `${CALL_PREFIX}${id}`)
-      expect(failures, `${phase}: ${failures.join('\n')}`).toEqual([])
-      expectNoRawText([])
-    }
-    assertFailureLines('while streaming')
-    settleTurn()
-    assertFailureLines('after the reply ends')
+    await withVirtualizerMetrics(async () => {
+      seedSession(streamingTurn(), true)
+      await mount()
+      const frames: ServerFrame[] = []
+      for (const row of ERROR_ROWS) {
+        const callId = `${CALL_PREFIX}${row.id}`
+        frames.push(startFrame(callId), resultFrame(callId, imageFailed(row), 'error'))
+      }
+      sendFrames(frames)
+      await waitFor(() => expect(lineOf(`${CALL_PREFIX}not-set-up-none`), 'first live failure line is drawn').not.toBeNull())
+      const assertFailureLines = (phase: string) => {
+        const failures = checkFailureRows((id) => `${CALL_PREFIX}${id}`)
+        expect(failures, `${phase}: ${failures.join('\n')}`).toEqual([])
+        expectNoRawText([])
+      }
+      assertFailureLines('while streaming')
+      settleTurn()
+      assertFailureLines('after the reply ends')
+    })
   })
 
   it('T-36 live: cancelled, saved-not-shown (with/without library_ref) and saved-as lines use their own exact text', async () => {
-    seedSession(streamingTurn(), true)
-    await mount()
-    const stoppedId = `${CALL_PREFIX}stopped`
-    const notShownLibId = `${CALL_PREFIX}saved-not-shown-lib`
-    const notShownNoLibId = `${CALL_PREFIX}saved-not-shown-nolib`
-    const savedAsId = `${CALL_PREFIX}saved-as`
-    const frameList: ServerFrame[] = [
-      startFrame(stoppedId),
-      resultFrame(stoppedId, null, 'cancelled'),
-      startFrame(notShownLibId),
-      resultFrame(notShownLibId, `${JSON.stringify(savedCreateImageLine())}\nSaved as ${SAVED_NOT_SHOWN_PATH}.`, 'success'),
-      startFrame(notShownNoLibId),
-      resultFrame(notShownNoLibId, `${JSON.stringify(savedCreateImageLine({ library_ref: undefined }))}\nSaved as ${SAVED_NOT_SHOWN_PATH}.`, 'success'),
-      startFrame(savedAsId),
-      resultFrame(savedAsId, `${JSON.stringify({ path: `images/${SAVED_AS_FILE}`, shown: true, saved_as: SAVED_AS_TYPE, library_ref: { path: `images/${SAVED_AS_FILE}`, workspace_id: 'ws-1' } })}\nSaved as images/${SAVED_AS_FILE}.`, 'success'),
-    ]
-    sendFrames(frameList)
-    await waitFor(() => expect(lineOf(stoppedId), 'stopped line is drawn').not.toBeNull())
+    await withVirtualizerMetrics(async () => {
+      seedSession(streamingTurn(), true)
+      await mount()
+      const stoppedId = `${CALL_PREFIX}stopped`
+      const notShownLibId = `${CALL_PREFIX}saved-not-shown-lib`
+      const notShownNoLibId = `${CALL_PREFIX}saved-not-shown-nolib`
+      const savedAsId = `${CALL_PREFIX}saved-as`
+      const frameList: ServerFrame[] = [
+        startFrame(stoppedId),
+        resultFrame(stoppedId, null, 'cancelled'),
+        startFrame(notShownLibId),
+        resultFrame(notShownLibId, `${JSON.stringify(savedCreateImageLine())}\nSaved as ${SAVED_NOT_SHOWN_PATH}.`, 'success'),
+        startFrame(notShownNoLibId),
+        resultFrame(notShownNoLibId, `${JSON.stringify(savedCreateImageLine({ library_ref: undefined }))}\nSaved as ${SAVED_NOT_SHOWN_PATH}.`, 'success'),
+        startFrame(savedAsId),
+        resultFrame(savedAsId, `${JSON.stringify({ path: `images/${SAVED_AS_FILE}`, shown: true, saved_as: SAVED_AS_TYPE, library_ref: { path: `images/${SAVED_AS_FILE}`, workspace_id: 'ws-1' } })}\nSaved as images/${SAVED_AS_FILE}.`, 'success'),
+      ]
+      sendFrames(frameList)
+      await waitFor(() => expect(lineOf(stoppedId), 'stopped line is drawn').not.toBeNull())
 
-    const assertOutcomeLines = (phase: string) => {
-      const stopped = lineOf(stoppedId)
-      if (!stopped) throw new Error(`${phase}: missing outcome line for ${stoppedId}.`)
-      expect(stopped.getAttribute('data-image-line')).toBe('stopped')
-      expect((stopped.textContent ?? '').replace(/\s+/g, ' ')).toContain(STOPPED_TEXT)
-      expectNoAction(stopped)
+      const assertOutcomeLines = (phase: string) => {
+        const stopped = lineOf(stoppedId)
+        if (!stopped) throw new Error(`${phase}: missing outcome line for ${stoppedId}.`)
+        expect(stopped.getAttribute('data-image-line')).toBe('stopped')
+        expect((stopped.textContent ?? '').replace(/\s+/g, ' ')).toContain(STOPPED_TEXT)
+        expectNoAction(stopped)
 
-      const notShownLib = lineOf(notShownLibId)
-      if (!notShownLib) throw new Error(`${phase}: missing outcome line for ${notShownLibId}.`)
-      expect(notShownLib.getAttribute('data-image-line')).toBe('saved-not-shown')
-      expect((notShownLib.textContent ?? '').replace(/\s+/g, ' ')).toContain(SAVED_NOT_SHOWN_TEXT)
-      findAction(notShownLib, 'Open in Library')
+        const notShownLib = lineOf(notShownLibId)
+        if (!notShownLib) throw new Error(`${phase}: missing outcome line for ${notShownLibId}.`)
+        expect(notShownLib.getAttribute('data-image-line')).toBe('saved-not-shown')
+        expect((notShownLib.textContent ?? '').replace(/\s+/g, ' ')).toContain(SAVED_NOT_SHOWN_TEXT)
+        findAction(notShownLib, 'Open in Library')
 
-      const notShownNoLib = lineOf(notShownNoLibId)
-      if (!notShownNoLib) throw new Error(`${phase}: missing outcome line for ${notShownNoLibId}.`)
-      expect(notShownNoLib.getAttribute('data-image-line')).toBe('saved-not-shown')
-      expect((notShownNoLib.textContent ?? '').replace(/\s+/g, ' ')).toContain(SAVED_NOT_SHOWN_TEXT)
-      expect(within(notShownNoLib).queryByRole('link', { name: 'Open in Library' }), 'no library link without library_ref').toBeNull()
-      expect(within(notShownNoLib).queryByRole('button', { name: 'Open in Library' }), 'no library button without library_ref').toBeNull()
+        const notShownNoLib = lineOf(notShownNoLibId)
+        if (!notShownNoLib) throw new Error(`${phase}: missing outcome line for ${notShownNoLibId}.`)
+        expect(notShownNoLib.getAttribute('data-image-line')).toBe('saved-not-shown')
+        expect((notShownNoLib.textContent ?? '').replace(/\s+/g, ' ')).toContain(SAVED_NOT_SHOWN_TEXT)
+        expect(within(notShownNoLib).queryByRole('link', { name: 'Open in Library' }), 'no library link without library_ref').toBeNull()
+        expect(within(notShownNoLib).queryByRole('button', { name: 'Open in Library' }), 'no library button without library_ref').toBeNull()
 
-      const savedAs = lineOf(savedAsId)
-      if (!savedAs) throw new Error(`${phase}: missing outcome line for ${savedAsId}.`)
-      expect(savedAs.getAttribute('data-image-line')).toBe('saved-as')
-      expect((savedAs.textContent ?? '').replace(/\s+/g, ' ')).toContain(SAVED_AS_TEXT)
-      expectNoAction(savedAs)
-    }
-    assertOutcomeLines('while streaming')
-    settleTurn()
-    assertOutcomeLines('after the reply ends')
+        const savedAs = lineOf(savedAsId)
+        if (!savedAs) throw new Error(`${phase}: missing outcome line for ${savedAsId}.`)
+        expect(savedAs.getAttribute('data-image-line')).toBe('saved-as')
+        expect((savedAs.textContent ?? '').replace(/\s+/g, ' ')).toContain(SAVED_AS_TEXT)
+        expectNoAction(savedAs)
+      }
+      assertOutcomeLines('while streaming')
+      settleTurn()
+      assertOutcomeLines('after the reply ends')
+    })
   })
 
   it('T-36 saved (cold): every "Error lines" row renders from the saved envelope exactly as live', async () => {
@@ -653,7 +665,7 @@ describe('#2310 T-36 — picture error lines and outcome lines', () => {
     // "Open provider settings" does not jump to the image-model row.
     const control = findAction(signInLine, 'Open provider settings')
     if (control.tagName === 'A') {
-      const url = new URL(control.getAttribute('href') ?? '', 'http://localhost')
+      const url = settingsLinkTarget(control)
       expect(url.searchParams.get('row')).toBeNull()
     } else {
       const call = navigateMock.mock.calls.find(([options]) => options && options.to === '/settings')
@@ -788,7 +800,7 @@ describe('#2310 T-36 — picture error lines and outcome lines', () => {
           callId,
           expected: {
             kind: 'saved-not-shown',
-            text: `The picture is ready, but I could not show it here. It is saved as ${String(example.line.path)}.`,
+            text: `The picture is saved as ${String(example.line.path)}, but it isn't shown here, for example because you pressed Stop. It may be charged.`,
             ...(example.line.library_ref ? { action: 'Open in Library' } : {}),
           },
         })

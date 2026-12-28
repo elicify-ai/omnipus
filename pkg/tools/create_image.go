@@ -132,7 +132,7 @@ func NewCreateImageTool(deps CreateImageDeps) *CreateImageTool {
 
 func (t *CreateImageTool) Name() string { return "create_image" }
 func (t *CreateImageTool) Description() string {
-	return "Create a picture from a description, or change up to 4 existing pictures into a new one.\nThe picture is saved as a new file in the folder \"images\"; no file is replaced. Each call can cost the user money, so make one call per picture and do not repeat a call on your own."
+	return "Create a picture from a description, or change up to 4 existing pictures into a new one. To create or change a picture, use this tool, not a shell command.\nThe picture is saved as a new file in the folder \"images\"; no file is replaced. Each call can cost the user money, so make one call per picture and do not repeat a call on your own."
 }
 
 // LogHiddenArguments keeps the description out of the gateway log (FR-18).
@@ -254,7 +254,6 @@ func (t *CreateImageTool) Execute(ctx context.Context, args map[string]any) *Too
 		}
 		return cerr
 	})
-	sending = images.WithStopAccepted(sending, StopAcceptedFunc(ctx))
 	answer, refusal := t.request(sending, provider, images.Request{
 		Prompt: asked.prompt, Images: inputs, Shape: asked.shape, Quality: asked.quality,
 		Model: model, CallID: ToolCallID(ctx),
@@ -269,13 +268,15 @@ func (t *CreateImageTool) Execute(ctx context.Context, args map[string]any) *Too
 // support (S-44): a pair written by hand past the checks of the setting. In
 // the order of images.CheckSetting, a provider that is not set up any more
 // comes first and keeps the sentence of checkFacts. The stored facts are read
-// here only for a provider without picture support.
+// here only for a provider without picture support. The provider is named as
+// in callerFailure: by its sentence name if it has one, else by its stored id,
+// which is all a provider without an offer has.
 func (t *CreateImageTool) refuseUnsupported(provider string) *ToolResult {
 	if _, offered := images.OfferFor(provider); offered || !t.deps.Facts(provider).Configured {
 		return nil
 	}
 	return imageFailure(images.KindNotSetUp,
-		provider+" cannot make pictures. Choose another image model.", messageNotSet)
+		"I can't make pictures with "+provider+": it doesn't offer image models.", messageNotSet)
 }
 
 // checkFacts returns the refusal that the stored facts about provider give, or
@@ -414,11 +415,17 @@ func (t *CreateImageTool) finish(
 
 	created := &generated.CreateImageResult{Path: createImageFolder + "/" + fileName, SavedAs: savedAs}
 	var refs []string
+	link := ""
 	if realFolder, rerr := folder.RealPath(); rerr != nil {
 		warnFile("the saved picture can't be shown", rerr)
 	} else {
 		realPath := filepath.Join(realFolder, fileName)
 		created.LibraryRef = pictureLibraryRef(ctx, realPath)
+		if created.LibraryRef != nil {
+			// The ready-made link line of every file tool, so that the agent
+			// writes no link of its own for the picture.
+			link = LinkLine(ctx, config.OmnipusHomeDir(), realPath)
+		}
 		if ref, merr := registerPicture(ctx, store, realPath, fileName); merr != nil {
 			warnFile("the saved picture can't be shown", merr)
 		} else {
@@ -426,7 +433,7 @@ func (t *CreateImageTool) finish(
 		}
 	}
 
-	result := NewToolResult(savedPictureText(created, picture, asked.shape))
+	result := NewToolResult(withLinkLine(savedPictureText(created, picture, asked.shape), link))
 	result.CreatedPicture = created
 	result.Media = refs
 	return result

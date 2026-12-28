@@ -228,7 +228,7 @@ func TestA1CreateImageRegistersMediaInSendFileScopePerChat(t *testing.T) {
 		args := a.args()
 		args["name"] = name
 		res := a.run(args)
-		a.success(res, "images/"+name, "", "Saved as images/"+name+".")
+		a.success(res, "images/"+name, "", "Saved as images/"+name+".\nlink: omnipus://file/alpha/images/"+name)
 		if len(res.Media) != 1 {
 			t.Fatalf("chat %q has %d media refs; want one", chat, len(res.Media))
 		}

@@ -398,7 +398,14 @@ export function subscribeConnectionEvents(listener: (event: ConnectionEvent) => 
 }
 
 function emitConnectionEvent(event: ConnectionEvent): void {
-  for (const listener of [...connectionListeners]) listener(event)
+  for (const listener of [...connectionListeners]) {
+    try {
+      listener(event)
+    } catch (error) {
+      // Report the original error without interrupting other listeners or the socket lifecycle.
+      queueMicrotask(() => { throw error })
+    }
+  }
 }
 
 /** Classifies the first application frame of a socket (spec 4.10, in order). */

@@ -27,7 +27,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { act, render, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import * as React from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { useMessagePartText } from '@assistant-ui/react'
@@ -101,9 +101,11 @@ vi.mock('@/lib/api', async (importOriginal) => {
 
 vi.mock('@tanstack/react-router', async (importOriginal) => {
   const original = await importOriginal<typeof import('@tanstack/react-router')>()
+  const { createImageRouterFixture } = await import('../../../tests/fixtures/create-image-router')
+  const router = createImageRouterFixture(original.createHashHistory, vi.fn())
   return {
     ...original,
-    useRouter: () => ({ navigate: vi.fn() }),
+    useRouter: () => router,
     useNavigate: () => vi.fn(),
     useSearch: () => ({}),
     Link: ({ to, params, search, children, ...rest }: {
@@ -246,8 +248,9 @@ function mediaFrame(toolCallId: string | undefined, parts: MediaFrame['parts'], 
   }
 }
 
-function successResult(path: string, shown = true): string {
-  return `${JSON.stringify({ path, shown, ...(shown ? { library_ref: LIB_RED } : {}) })}\nSaved as ${path}.`
+function successResult(libraryRef: typeof LIB_RED, shown = true): string {
+  const { path } = libraryRef
+  return `${JSON.stringify({ path, shown, ...(shown ? { library_ref: libraryRef } : {}) })}\nSaved as ${path}.`
 }
 
 function sendFrames(frames: ServerFrame[]): void {
@@ -383,45 +386,47 @@ describe('#2310 T-39 — waiting frame and picture', () => {
   })
 
   it('T-39 S-01/S-02 live: frame is gone in success, failed and stopped states; the finished picture takes its place with both actions', async () => {
-    seedSession(streamingTurn(), true)
-    await mountScreen()
-    const okId = 'call-live-ok'
-    const failId = 'call-live-fail'
-    const stopId = 'call-live-stop'
-    sendFrames([
-      startFrame(okId, { prompt: 'a red boat', shape: 'landscape' }),
-      startFrame(failId, { prompt: 'a refused boat', shape: 'square' }),
-      startFrame(stopId, { prompt: 'a stopped boat', shape: 'portrait' }),
-    ])
-    await waitFor(() => expect(frameOf(okId), 'waiting frames are drawn').not.toBeNull())
+    await withVirtualizerMetrics(async () => {
+      seedSession(streamingTurn(), true)
+      await mountScreen()
+      const okId = 'call-live-ok'
+      const failId = 'call-live-fail'
+      const stopId = 'call-live-stop'
+      sendFrames([
+        startFrame(okId, { prompt: 'a red boat', shape: 'landscape' }),
+        startFrame(failId, { prompt: 'a refused boat', shape: 'square' }),
+        startFrame(stopId, { prompt: 'a stopped boat', shape: 'portrait' }),
+      ])
+      await waitFor(() => expect(frameOf(okId), 'waiting frames are drawn').not.toBeNull())
 
-    const failure: ImageFailed = {
-      error: 'image_failed',
-      kind: 'refused',
-      reason: 'OpenRouter declined this picture because of its content rules. Describe it differently and ask again.',
-      message: 'Do not try again unless the user asks.',
-      tool: 'create_image',
-    }
-    sendFrames([
-      mediaFrame(okId, [imagePart(MEDIA_RED, 'red-boat.png', LIB_RED)]),
-      resultFrame(okId, successResult(LIB_RED.path), 'success'),
-      resultFrame(failId, failure, 'error'),
-      resultFrame(stopId, null, 'cancelled'),
-    ])
-    sendFrames([{ type: 'done', session_id: SID, turn_id: 'turn-create-image' } as DoneFrame])
+      const failure: ImageFailed = {
+        error: 'image_failed',
+        kind: 'refused',
+        reason: 'OpenRouter declined this picture because of its content rules. Describe it differently and ask again.',
+        message: 'Do not try again unless the user asks.',
+        tool: 'create_image',
+      }
+      sendFrames([
+        mediaFrame(okId, [imagePart(MEDIA_RED, 'red-boat.png', LIB_RED)]),
+        resultFrame(okId, successResult(LIB_RED), 'success'),
+        resultFrame(failId, failure, 'error'),
+        resultFrame(stopId, null, 'cancelled'),
+      ])
+      sendFrames([{ type: 'done', session_id: SID, turn_id: 'turn-create-image' } as DoneFrame])
 
-    await waitFor(() => expect(pictureOf(okId), 'the finished picture is drawn under its call id').not.toBeNull())
-    expect(frameOf(okId), 'no waiting frame for the finished call').toBeNull()
-    expect(frameOf(failId), 'no waiting frame for the failed call').toBeNull()
-    expect(frameOf(stopId), 'no waiting frame for the stopped call').toBeNull()
+      await waitFor(() => expect(pictureOf(okId), 'the finished picture is drawn under its call id').not.toBeNull())
+      expect(frameOf(okId), 'no waiting frame for the finished call').toBeNull()
+      expect(frameOf(failId), 'no waiting frame for the failed call').toBeNull()
+      expect(frameOf(stopId), 'no waiting frame for the stopped call').toBeNull()
 
-    const picture = pictureOf(okId)!
-    expect(within(picture).queryByTestId('create-image-open-library') ?? document.querySelector('[data-testid="create-image-open-library"]'), 'Open in Library under the picture').not.toBeNull()
-    expect(within(picture).queryByTestId('create-image-change') ?? document.querySelector('[data-testid="create-image-change"]'), 'Change this picture under the picture').not.toBeNull()
-    // The failure line and the stopped line are still the only outcome text for those calls.
-    const lines = Array.from(document.querySelectorAll<HTMLElement>('[data-testid="create-image-line"]'))
-    expect(lines.find((line) => line.getAttribute('data-image-call-id') === failId)?.getAttribute('data-image-line')).toBe('failure')
-    expect(lines.find((line) => line.getAttribute('data-image-call-id') === stopId)?.getAttribute('data-image-line')).toBe('stopped')
+      const picture = pictureOf(okId)!
+      expect(within(picture).queryByTestId('create-image-open-library') ?? document.querySelector('[data-testid="create-image-open-library"]'), 'Open in Library under the picture').not.toBeNull()
+      expect(within(picture).queryByTestId('create-image-change') ?? document.querySelector('[data-testid="create-image-change"]'), 'Change this picture under the picture').not.toBeNull()
+      // The failure line and the stopped line are still the only outcome text for those calls.
+      const lines = Array.from(document.querySelectorAll<HTMLElement>('[data-testid="create-image-line"]'))
+      expect(lines.find((line) => line.getAttribute('data-image-call-id') === failId)?.getAttribute('data-image-line')).toBe('failure')
+      expect(lines.find((line) => line.getAttribute('data-image-call-id') === stopId)?.getAttribute('data-image-line')).toBe('stopped')
+    })
   })
 
   it('T-39/S-13 live: a picture with the tool_call_id of a preview_document call or an unknown call gets no create-image links', async () => {
@@ -435,7 +440,10 @@ describe('#2310 T-39 — waiting frame and picture', () => {
       mediaFrame(previewId, [imagePart('/api/v1/media/workspace/ws-1/m-page1', 'page-1.png', { workspace_id: 'ws-1', path: 'documents/offer.pdf#page=1' })]),
       mediaFrame(unknownId, [imagePart('/api/v1/media/workspace/ws-1/m-stray', 'stray.png', LIB_RED)]),
     ])
-    await waitFor(() => expect(allPictures().length >= 2, 'both pictures are drawn').toBe(true))
+    for (const filename of ['page-1.png', 'stray.png']) {
+      expect(await screen.findByAltText(filename, { exact: true })).toBeVisible()
+    }
+    expect(allPictures(), 'neither ordinary attachment is a created-picture block').toHaveLength(0)
     expect(document.querySelector('[data-testid="create-image-change"]'), 'no Change this picture for preview/unknown calls').toBeNull()
     expect(document.querySelector('[data-testid="create-image-open-library"]'), 'no created-picture library action for preview/unknown calls').toBeNull()
     expect(frameOf(previewId), 'no create-image frame for a preview_document call').toBeNull()
@@ -454,7 +462,9 @@ describe('#2310 T-39 — waiting frame and picture', () => {
       mediaFrame(noLibId, [imagePart('/api/v1/media/no-lib', 'outside.png')]),
       resultFrame(noLibId, `${JSON.stringify({ path: 'outside.png', shown: true })}\nSaved as outside.png.`, 'success'),
     ])
-    await waitFor(() => expect(allPictures().length, 'live pictures are drawn').toBeGreaterThanOrEqual(2))
+    expect(await screen.findByAltText('screenshot.png', { exact: true })).toBeVisible()
+    expect(await screen.findByAltText('outside.png', { exact: true })).toBeVisible()
+    expect(pictureOf(noLibId), 'the new picture still belongs to the create_image call').not.toBeNull()
     expect(document.querySelector('[data-testid="create-image-change"]'), 'live: no Change link without library_ref/screenshot').toBeNull()
     expect(document.querySelector('[data-testid="create-image-open-library"]'), 'live: no Open in Library without library_ref').toBeNull()
     live.unmount()
@@ -479,7 +489,9 @@ describe('#2310 T-39 — waiting frame and picture', () => {
     seedSession(messages, false)
     await withVirtualizerMetrics(async () => {
       const saved = await mountScreen()
-      await waitFor(() => expect(allPictures().length, 'saved pictures are drawn').toBeGreaterThanOrEqual(2))
+      expect(await screen.findByAltText('sent-photo.png', { exact: true })).toBeVisible()
+      expect(await screen.findByAltText('outside.png', { exact: true })).toBeVisible()
+      expect(pictureOf(noLibId), 'the saved picture still belongs to the create_image call').not.toBeNull()
       expect(document.querySelector('[data-testid="create-image-change"]'), 'saved: no Change link for sent file / outside Library').toBeNull()
       expect(document.querySelector('[data-testid="create-image-open-library"]'), 'saved: no Open in Library without library_ref').toBeNull()
       saved.unmount()
@@ -491,8 +503,8 @@ describe('#2310 T-39 — waiting frame and picture', () => {
     const callB = 'call-pic-b'
     seedSession(savedTurn(
       [
-        savedCall(callA, 'create_image', { text: successResult(LIB_RED.path) }, 'success'),
-        savedCall(callB, 'create_image', { text: successResult(LIB_BLUE.path) }, 'success'),
+        savedCall(callA, 'create_image', { text: successResult(LIB_RED) }, 'success'),
+        savedCall(callB, 'create_image', { text: successResult(LIB_BLUE) }, 'success'),
       ],
       [
         mediaAttachment(MEDIA_RED, 'red-boat.png', callA, LIB_RED),
@@ -523,7 +535,7 @@ describe('#2310 T-39 — waiting frame and picture', () => {
       startFrame(callId, { prompt: 'a red boat' }),
       mediaFrame(undefined, [imagePart('/api/v1/media/shot-2', 'screenshot.png')]),
       mediaFrame(callId, [imagePart(MEDIA_RED, 'red-boat.png', LIB_RED)]),
-      resultFrame(callId, successResult(LIB_RED.path), 'success'),
+      resultFrame(callId, successResult(LIB_RED), 'success'),
     ])
     await waitFor(() => expect(pictureOf(callId), 'created picture carries data-image-call-id = call id').not.toBeNull())
     const created = pictureOf(callId)!
@@ -538,7 +550,7 @@ describe('#2310 T-39 — waiting frame and picture', () => {
   it('T-33 chat half saved: a replayed created picture keeps its call id and a screenshot stays uncounted', async () => {
     const callId = 'call-t33-saved'
     const savedTurnOk = savedTurn(
-      [savedCall(callId, 'create_image', { text: successResult(LIB_RED.path) }, 'success')],
+      [savedCall(callId, 'create_image', { text: successResult(LIB_RED) }, 'success')],
       [mediaAttachment('/api/v1/media/shot-3', 'screenshot.png'), mediaAttachment(MEDIA_RED, 'red-boat.png', callId, LIB_RED)],
     )
     seedSession(savedTurnOk, false)

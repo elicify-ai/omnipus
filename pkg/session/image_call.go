@@ -125,7 +125,7 @@ func (w *imageCallWait) leave(ctxErr error) error {
 	defer w.mu.Unlock()
 	// A write refused because the waiting had ended is answered like one
 	// that is still waiting: with the error of the context.
-	if w.ended && !(ctxErr != nil && errors.Is(w.err, errAppendNotAdmitted)) {
+	if w.ended && (ctxErr == nil || !errors.Is(w.err, errAppendNotAdmitted)) {
 		return w.err
 	}
 	w.left = true

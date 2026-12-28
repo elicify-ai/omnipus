@@ -723,6 +723,12 @@ export interface ReplayMessageFrame {
   reply_to_message_id?: string;
   participant?: ChatParticipant;
   reply_to_participant?: ChatParticipant;
+  attachments?: Array<{
+    type: "image" | "audio" | "video" | "file";
+    path: string;
+    size: number;
+    mime_type: string;
+  }>;
   timestamp?: string;
   agent_id?: string;
   model?: string;
