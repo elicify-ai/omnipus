@@ -1,0 +1,100 @@
+name: "Proof #2338 development servers online"
+
+# Runs only the rows for development servers that go online, on the heavy
+# image, started with no sandbox mode variable (scripts/proof-2338/online_rows.py).
+#
+# scripts/proof-2338/online-commits.txt names the two commits:
+#   fixed   every row must pass
+#   before  every row must fail because the sandbox closes the proxy's port;
+#           that job is green only then, and its log shows the failed rows
+#
+# This repository and its logs are public: NO artifact is uploaded, and only
+# fixed fields are printed. No model key is needed; the model is scripted.
+#
+# Trigger isolation: by hand or on push to this branch name only, never on
+# pull requests.
+
+on:
+  push:
+    branches:
+      - teama/2338-docker-proof-2
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  plan:
+    name: Read the commit list
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js for the row programs' own tests
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Check the rows and the driver
+        run: |
+          set -euo pipefail
+          python3 -I scripts/proof-2338/test_online_rows.py
+          python3 -I scripts/proof-2338/run.py --self-test
+
+      - name: Plan the proof run
+        id: plan
+        run: |
+          set -euo pipefail
+          plan="$(python3 -I scripts/proof-2338/online_rows.py --plan)"
+          printf '%s\n' "$plan" | tee -a "$GITHUB_OUTPUT"
+
+  online:
+    name: Development servers online (${{ matrix.label }}, ${{ matrix.expect }})
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 29
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
+    steps:
+      - name: Checkout the proof scripts
+        uses: actions/checkout@v7
+
+      - name: Checkout the commit under test
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ matrix.sha }}
+          path: src
+          fetch-depth: 0
+
+      - name: Build the heavy image
+        env:
+          SHA: ${{ matrix.sha }}
+        run: |
+          set -euo pipefail
+          [ "$(git -C src rev-parse HEAD)" = "$SHA" ] || { echo "::error::another commit was checked out"; exit 1; }
+          began="$SECONDS"
+          docker build -q -f src/docker/Dockerfile.heavy -t omnipus-heavy-proof:local src
+          echo "image-build sha=$SHA seconds=$((SECONDS - began))"
+          image_id="$(docker image inspect --format '{{.Id}}' omnipus-heavy-proof:local)"
+          echo "IMAGE_ID=$image_id" >> "$GITHUB_ENV"
+
+      - name: Run the rows (scripted model)
+        env:
+          LABEL: ${{ matrix.label }}
+          SHA: ${{ matrix.sha }}
+          EXPECT: ${{ matrix.expect }}
+        run: |
+          set -euo pipefail
+          sudo --preserve-env=GITHUB_STEP_SUMMARY \
+            python3 scripts/proof-2338/run.py \
+            --mode scripted --label "$LABEL" --sha "$SHA" --repo src \
+            --image "$IMAGE_ID" --image-kind heavy --passes online --expect "$EXPECT"

@@ -3337,8 +3337,9 @@ def run_pass(pass_name, judged, args, provider, model, key_ref, api_base, mock,
              mock_port, enforce, seccomp_profile=None, steps=None, mounted=True,
              tools_probe=True, restart=None, layout=None, sandbox_mode=None,
              reuse=None, keep=None, require_mode=None, public_url=False, mcp=False,
-             openat2_adaptive=False, removal=None):
-    """One container, one data folder, the rows of one pass.
+             openat2_adaptive=False, removal=None, row_runner=None):
+    """One container, one data folder, the rows of one pass. row_runner drives
+    the rows in place of run_rows and takes the same arguments.
 
     Returns (passed, failed, not_judged, judged_tools, rows). Setup failure,
     a judged enforce pass whose status is not enforce-and-active, or a
@@ -3494,7 +3495,7 @@ def run_pass(pass_name, judged, args, provider, model, key_ref, api_base, mock,
         judged_tools = set()
         rows = {}
         if steps:
-            passed, failed, not_judged, judged_tools, rows = run_rows(
+            passed, failed, not_judged, judged_tools, rows = (row_runner or run_rows)(
                 pass_name, judged, steps, container, sessions_dir, data_dir,
                 shared_dir, tools_present, parts_present,
                 image_kind=layout["kind"], owner=proof_dir_owner(layout["match_owner"], uid),
@@ -3541,7 +3542,7 @@ def run_pass(pass_name, judged, args, provider, model, key_ref, api_base, mock,
                 restart_fetch = "old-page"
             out(f"page-fetch which=plain result={plain_fetch}")
             out(f"page-fetch which=restart result={restart_fetch}")
-            p2, f2, n2, tools2, rows2 = run_rows(
+            p2, f2, n2, tools2, rows2 = (row_runner or run_rows)(
                 pass_name + "-restart", judged, restart, container,
                 sessions_dir, data_dir, shared_dir, tools_present, parts_present,
                 image_kind=layout["kind"],
@@ -4744,6 +4745,12 @@ def self_test():
     dev = next(step for step in extra_steps() if step["name"] == "dev-server")
     check("dev-server-uses-the-shipped-command", dev["command"] == "npm run dev")
     check("dev-script-does-not-name-the-shared-folder", "/tmp" not in DEV_JS)
+    import online_rows
+    for step in online_rows.steps() + online_rows.steps("-r2"):
+        prompt = messages_for(scripted_prompt("serve", step))
+        prompt = with_result(prompt, "ToolSearch", {"names": ["serve_web"]}, content="loaded")
+        check("online-call-" + step["name"], mock_model._decide_reply(prompt) == (
+            "serve_web", {"path": step["serve_path"], "command": step["command"]}))
     echo_step = _mcp_step("mcp-npx-start", "mcp_proofecho_echo", "message",
                           "MCP-ECHO-2338", "echo")
     ok, _, seen, _ = judge_step(echo_step, "npm ERR 404 No matching version", None, None, None)
@@ -5331,8 +5338,9 @@ def main():
     parser.add_argument("--image", default="")
     parser.add_argument(
         "--passes",
-        choices=("all", "enforce", "off", "default", "openat2", "extra", "ports"),
+        choices=("all", "enforce", "off", "default", "openat2", "extra", "ports", "online"),
         default="all")
+    parser.add_argument("--expect", choices=("works", "refused"), default="works")
     parser.add_argument("--image-kind", choices=("release", "heavy"), default="release")
     parser.add_argument("--self-test", action="store_true")
     parser.add_argument("--combine", action="store_true")
@@ -5402,6 +5410,15 @@ def main():
         import port_rows
         try:
             code = port_rows.run(sys.modules[__name__], args, (provider, model, key_ref, api_base))
+        finally:
+            mock.stop()
+        sys.exit(code)
+
+    if args.passes == "online":
+        import online_rows
+        try:
+            code = online_rows.run(sys.modules[__name__], args,
+                                   (provider, model, key_ref, api_base), mock, mock_port)
         finally:
             mock.stop()
         sys.exit(code)

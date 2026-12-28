@@ -1,0 +1,5 @@
+# The two commits the online rows run on: a label and the full commit number.
+# "fixed" is the commit under test: every row must pass.
+# "before" is the comparison: every row must fail on the closed proxy port.
+fixed pending
+before e4f13498b80504b75c513815d079f0bd7a78231e
