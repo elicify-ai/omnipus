@@ -9,6 +9,7 @@ package propindex
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -57,7 +58,8 @@ const driverName = "sqlite"
 // healthy typeless note's, so neither knowledge_find's problems[] nor
 // check_integrity could ever name the file. A version-3 file holds no such
 // column and no way to tell "healthy" from "unreadable", so it is re-derived.
-const schemaVersion = 4
+// Revision 5 re-reads body links and tags and adds the nested-header projection.
+const schemaVersion = 5
 
 // Index is the SQLite properties index.
 type Index struct {
@@ -394,6 +396,7 @@ CREATE TABLE IF NOT EXISTS note_props (
 	v_link  BLOB,
 	v_raw   BLOB    NOT NULL,
 	quoted  INTEGER NOT NULL,
+	header_nested BLOB,
 	PRIMARY KEY (note_id, prop, elem)
 ) WITHOUT ROWID;
 
@@ -674,12 +677,20 @@ func (ix *Index) upsertOne(ctx context.Context, tx *sql.Tx, rows NoteRows) error
 		}
 	}
 
-	const insProp = `INSERT INTO note_props (note_id, prop, elem, state, vtype, v_text, v_num, v_time, v_link, v_raw, quoted) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+	const insProp = `INSERT INTO note_props (note_id, prop, elem, state, vtype, v_text, v_num, v_time, v_link, v_raw, quoted, header_nested) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 	for _, p := range rows.Props {
+		var nested []byte
+		if len(p.nestedHeader.Order) > 0 {
+			var err error
+			nested, err = json.Marshal(p.nestedHeader)
+			if err != nil {
+				return fmt.Errorf("propindex: encoding nested header %q of %q: %w", p.Prop, rows.Path, err)
+			}
+		}
 		if _, err := ix.execTx(ctx, tx, PhaseWrite, insProp,
 			id, p.Prop, p.Elem, int(p.State), string(p.Type),
 			nullBlob(p.Text), nullBlob(p.Num), nullBlob(p.Time), nullBlob(p.Link),
-			[]byte(p.Raw), boolInt(p.Quoted),
+			[]byte(p.Raw), boolInt(p.Quoted), nested,
 		); err != nil {
 			return fmt.Errorf("propindex: property %q of %q: %w", p.Prop, rows.Path, err)
 		}
@@ -1460,9 +1471,9 @@ func (ix *Index) Links(ctx context.Context, sel Selector, visit func(LinkHit) er
 //
 // Links covers a note's BODY and Relations its DECLARED relation and person
 // fields. A link in any other header field (`related: "[[Lantern]]"` on an
-// ordinary note, a link inside a declared text) is in neither table; its text is
-// in note_props, and this reads it from there. Which rows count is decided in Go
-// and not in the statement: `vtype` and `v_raw` are value columns (ruling R-A).
+// ordinary note, a link inside a declared text) is in neither table. This reads
+// its text from note_props, including the separate projection of nested raw fields.
+// Which rows count is decided in Go and not in the statement (ruling R-A).
 //
 // A relation field whose value is not a valid relation, such as "see [[X]]", is
 // left out on purpose: the field is wrong, and following it would hide that.
@@ -1470,7 +1481,7 @@ func (ix *Index) Links(ctx context.Context, sel Selector, visit func(LinkHit) er
 // Link.Elem is the link's position within its own field value.
 func (ix *Index) HeaderLinks(ctx context.Context, sel Selector, visit func(LinkHit) error) (err error) {
 	where, args := narrowing("n", sel)
-	q := `SELECT n.path, n.source_hash, p.vtype, p.v_raw ` +
+	q := `SELECT n.path, n.source_hash, p.vtype, p.v_raw, p.header_nested ` +
 		`FROM notes AS n JOIN note_props AS p ON p.note_id = n.note_id` + where
 
 	rows, err := ix.query(ctx, PhaseRead, q, args...)
@@ -1489,23 +1500,58 @@ func (ix *Index) HeaderLinks(ctx context.Context, sel Selector, visit func(LinkH
 		}
 		var (
 			path, sourceHash, vtype string
-			raw                     []byte
+			raw, nested             []byte
 		)
-		if err := rows.Scan(&path, &sourceHash, &vtype, &raw); err != nil {
+		if err := rows.Scan(&path, &sourceHash, &vtype, &raw, &nested); err != nil {
 			return fmt.Errorf("propindex: reading a header field row: %w", err)
 		}
 		switch records.PropertyType(vtype) {
 		case records.TypeRelation, records.TypePerson:
 			continue
 		}
+		emit := func(link LinkRow) error {
+			return visit(LinkHit{Path: path, SourceHash: sourceHash, Link: link})
+		}
 		for _, link := range wikilinksIn(string(raw)) {
-			if err := visit(LinkHit{Path: path, SourceHash: sourceHash, Link: link}); err != nil {
+			if err := emit(link); err != nil {
+				return err
+			}
+		}
+		if len(nested) > 0 {
+			if err := visitNestedHeaderLinks(ctx, nested, emit); err != nil {
 				return err
 			}
 		}
 	}
 	if err := rows.Err(); err != nil {
 		return fmt.Errorf("propindex: the header link stream ended early: %w", err)
+	}
+	return nil
+}
+
+func visitNestedHeaderLinks(ctx context.Context, data []byte, visit func(LinkRow) error) error {
+	var nested nestedHeaderText
+	if err := json.Unmarshal(data, &nested); err != nil {
+		return fmt.Errorf("propindex: decoding nested header fields: %w", err)
+	}
+	parsed := make(map[int][]LinkRow)
+	for _, index := range nested.Order {
+		if err := observeCancellation(ctx, "header link stream"); err != nil {
+			return err
+		}
+		if index < 0 || index >= len(nested.Values) {
+			return fmt.Errorf("propindex: nested header value index %d out of bounds", index)
+		}
+		links, ok := parsed[index]
+		if !ok {
+			links = wikilinksIn(nested.Values[index])
+			parsed[index] = links
+		}
+		for _, link := range links {
+			if err := visit(link); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }

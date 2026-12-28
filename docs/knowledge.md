@@ -62,6 +62,8 @@ The search bar searches whatever folder you are in. Inside a knowledge base it r
 
 **Notes around a note.** You can ask an agent for the notes around one note, one or two steps away. It follows relations and `[[wikilinks]]`, both in the text and in the header fields, and in both directions: the notes a note links to and the notes that link to it. Pictures and other attachments do not connect notes: two notes that show the same picture are not neighbours because of it. If the knowledge base holds more than 50,000 such links, the question is refused instead of answered in part, and adding filters does not help; ask the agent to read the note and follow its links and backlinks one note at a time, or keep the notes in a smaller knowledge base of their own.
 
+For nearby-note search and the `file.links` and `file.embeds` view fields, a link such as `[[Name\|shown]]` in a Markdown table points to `Name`. An odd number of backslashes before the link or embed turns it into plain text; an even number leaves it active. Links and tags inside inline code are ignored, but a blank line ends the span. Nearby-note search also follows links in nested header groups that are not declared record fields. Header links do not appear in `file.links` or `file.embeds`. These indexing rules do not change how renaming or moving a note rewrites links.
+
 **From chat.** When an agent reads a note for you, its reply can link to the note. Selecting the link opens the note in the Library with its side rail; a link to a `.base` file opens the base preview. [Links from chat](library.md#links-from-chat) explains how these links behave.
 
 ## Embedding rich content in a note

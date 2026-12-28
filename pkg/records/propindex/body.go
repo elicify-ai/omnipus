@@ -104,7 +104,7 @@ var frontmatterTagKeys = []string{"tags", "tag"}
 var inlineTag = regexp.MustCompile(`(^|[^\p{L}\p{N}_/-])#([\p{L}\p{N}_/-]+)`)
 
 // wikilink matches `[[target]]` and `![[target]]` in running text.
-var wikilink = regexp.MustCompile(`(!?)\[\[([^\[\]\n]+)\]\]`)
+var wikilink = regexp.MustCompile(`!?\[\[([^\[\]\n]+)\]\]`)
 
 // codeFence matches an opening or closing fenced-code-block line.
 var codeFence = regexp.MustCompile("^ {0,3}(`{3,}|~{3,})")
@@ -210,8 +210,20 @@ func ExtractLinks(src []byte) []LinkRow { return wikilinksIn(maskedBody(src)) }
 // Elem is the link's position within that text.
 func wikilinksIn(text string) []LinkRow {
 	var out []LinkRow
-	for _, m := range wikilink.FindAllStringSubmatch(text, -1) {
-		link, ok := records.ParseWikilink("[[" + m[2] + "]]")
+	for _, m := range wikilink.FindAllStringSubmatchIndex(text, -1) {
+		start := m[0]
+		for start > 0 && text[start-1] == '\\' {
+			start--
+		}
+		if (m[0]-start)%2 != 0 {
+			continue
+		}
+		inner := text[m[2]:m[3]]
+		// Markdown tables escape the alias bar; the backslash is not part of the target or heading.
+		if bar := strings.IndexByte(inner, '|'); bar > 0 && inner[bar-1] == '\\' {
+			inner = inner[:bar-1] + inner[bar:]
+		}
+		link, ok := records.ParseWikilink("[[" + inner + "]]")
 		if !ok {
 			continue
 		}
@@ -223,8 +235,8 @@ func wikilinksIn(text string) []LinkRow {
 			// The RAW form carries the embed marker, so a report quoting the
 			// link shows what the note wrote rather than a reconstruction that
 			// turns every embed into a plain link.
-			Raw:   m[0],
-			Embed: m[1] == "!",
+			Raw:   text[m[0]:m[1]],
+			Embed: text[m[0]] == '!',
 		})
 	}
 	return out
@@ -304,6 +316,17 @@ func maskInlineCode(s string) string {
 		runLen := i - open
 		closeAt := -1
 		for j := i; j < len(b); {
+			if b[j] == '\n' {
+				// An inline span cannot continue into the next paragraph.
+				k := j + 1
+				for k < len(b) && (b[k] == ' ' || b[k] == '\t' || b[k] == '\r') {
+					k++
+				}
+				if k == len(b) || b[k] == '\n' {
+					break
+				}
+				j = k
+			}
 			if b[j] != '`' {
 				j++
 				continue
