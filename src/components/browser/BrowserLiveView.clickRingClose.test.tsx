@@ -84,8 +84,8 @@ function ClosableLiveView() {
   return open ? <BrowserLiveView sessionId="s1" agentId="a1" mediaStream={mediaStream} onClose={() => setOpen(false)} /> : null
 }
 
-function openLiveView() {
-  render(<ClosableLiveView />)
+function openLiveView(view = <ClosableLiveView />) {
+  const { unmount } = render(view)
   act(() => wsCallbacksRef.current?.onConnected?.())
   const video = screen.getByTestId('browser-live-video') as HTMLVideoElement
   Object.defineProperties(video, {
@@ -95,7 +95,7 @@ function openLiveView() {
   confirmBrowserFrame(wsCallbacksRef.current, video)
   const frame = screen.getByTestId('browser-live-frame')
   vi.spyOn(frame, 'getBoundingClientRect').mockReturnValue(new DOMRect(frameLeft, frameTop, frameWidth, frameHeight))
-  return frame
+  return { frame, unmount }
 }
 
 function clickFrame(frame: HTMLElement, { x, y }: typeof firstPoint) {
@@ -157,7 +157,7 @@ const clickGap = Math.floor(CLICK_RING_LIFETIME_MS / 2)
 
 describe('BrowserLiveView click rings (#2334)', () => {
   it('shows a ring at the clicked spot until its lifetime ends', () => {
-    const frame = openLiveView()
+    const { frame } = openLiveView()
     clickFrame(frame, firstPoint)
     expectRings(frame, 'on click', firstPoint)
     tick(CLICK_RING_LIFETIME_MS - 1)
@@ -167,7 +167,7 @@ describe('BrowserLiveView click rings (#2334)', () => {
   })
 
   it('cancels the visible ring timeout when the view is closed', () => {
-    const frame = openLiveView()
+    const { frame } = openLiveView()
     const clock = watchRingTimers()
     clickFrame(frame, firstPoint)
     expectRings(frame, 'before closing', firstPoint)
@@ -175,9 +175,30 @@ describe('BrowserLiveView click rings (#2334)', () => {
     closeAndCheckCleanup(clock)
   })
 
-  it.each(['keep open', 'close between expiries', 'close while both are visible'] as const)(
-    'gives staggered clicks separate lifetimes and cancels any remaining work (%s)', (scenario) => {
-      const frame = openLiveView()
+  it('cancels the visible ring timeout on unmount without a close button', () => {
+    const { frame, unmount } = openLiveView(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={mediaStream} />)
+    const clock = watchRingTimers()
+    clickFrame(frame, firstPoint)
+    expectRings(frame, 'before unmount', firstPoint)
+    expect(clock.pending(), 'one ring timeout must be armed before unmount').toBe(1)
+
+    unmount()
+    expect(screen.queryByTestId('browser-live-frame')).not.toBeInTheDocument()
+    expect(clock.pending(), 'no ring timeout should remain armed after unmount').toBe(0)
+
+    tick(CLICK_RING_LIFETIME_MS + 1)
+    expect(clock.fired.size, 'no ring timeout should run during or after unmount').toBe(0)
+    expect(clock.pending(), 'no ring timeout should be rearmed after unmount').toBe(0)
+    expect(document.querySelector('[data-click-ring]')).not.toBeInTheDocument()
+  })
+
+  it.each([
+    { scenario: 'keep open', title: 'expires each staggered click ring at its own deadline' },
+    { scenario: 'close between expiries', title: 'gives staggered clicks separate lifetimes and cancels any remaining work (close between expiries)' },
+    { scenario: 'close while both are visible', title: 'gives staggered clicks separate lifetimes and cancels any remaining work (close while both are visible)' },
+  ] as const)(
+    '$title', ({ scenario }) => {
+      const { frame } = openLiveView()
       const clock = watchRingTimers()
       clickFrame(frame, firstPoint)
       expectRings(frame, 'after the first click', firstPoint)

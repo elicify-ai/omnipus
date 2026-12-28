@@ -123,15 +123,11 @@ for (const mode of ['normal-url', 'legacy-websocket-selector'] as const) {
       const openedBefore = (await routeEvidence(page)).openedSockets;
       await disconnect(page, 'dedicated');
       {
-        await expect(page.getByTestId('browser-input-error')).toBeVisible();
         state = { ...state, held: 0 }; await checkpoint('input-lost-released');
         await socketInput.start('blocked key release');
         await page.keyboard.up('ArrowLeft');
         await socketInput.end();
-        const retry = page.getByRole('button', { name: 'Retry input', exact: true });
-        await expect(retry).toHaveAttribute('tabindex', '0');
-        await retry.focus();
-        await retry.press('Enter');
+        // The input connection comes back by itself; there is no button for it.
         await expect(page.locator('[data-input-mode="dedicated"]')).toHaveAttribute('data-input-state', 'ready');
       }
       expect((await routeEvidence(page)).openedSockets).toBe(openedBefore);

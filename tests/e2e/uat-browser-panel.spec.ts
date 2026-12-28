@@ -502,14 +502,14 @@ async function clickRemotePoint(page: Page, remote: { x: number; y: number }): P
 
 /** Check input admission independently of picture or resize state (#2334 B1/Q5). */
 async function waitForLiveInput(page: Page): Promise<void> {
-  const readyFrame = browserLivePanel(page)
-    .locator('[data-input-mode="dedicated"][data-input-state="ready"]:not([data-input-blocked-by])')
-    .getByTestId('browser-live-frame');
-  await expect(readyFrame, 'the live panel must admit input before measuring remote actions').toBeVisible({ timeout: 45_000 });
   await expect(
     page.getByText('Resizing browser. Input will resume when the new picture is ready.'),
     'the old resize banner must not come back: input no longer waits for a new picture',
   ).toBeHidden({ timeout: 45_000 });
+  const readyFrame = browserLivePanel(page)
+    .locator('[data-input-mode="dedicated"][data-input-state="ready"]:not([data-input-blocked-by])')
+    .getByTestId('browser-live-frame');
+  await expect(readyFrame, 'the live panel must admit input before measuring remote actions').toBeVisible({ timeout: 45_000 });
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

@@ -189,36 +189,31 @@ for (const stage of ['media-close', 'before-offer', 'answer-pending', 'answer-ti
       const before = await routeEvidence(page);
       await page.evaluate(() => (window as unknown as FinalWindow).__browserFinal.arm());
       await disconnect(page, 'dedicated');
-      await expect(page.getByTestId('browser-input-error')).toBeVisible();
-      await page.getByRole('button', { name: 'Retry input', exact: true }).click();
       await expect.poll(() => page.evaluate(() => (window as unknown as FinalWindow).__browserFinal.held)).toBe(true);
       const heldOffer = await page.evaluate(() => (window as unknown as FinalWindow).__browserFinal.sent.filter(f => f.type === 'browser_input_offer').at(-1)!);
       // Deliberately keep the native answer unapplied through the real server
       // deadline. This is a separate expected-failure case, not a test retry.
-      await expect(page.getByTestId('browser-input-error')).toContainText('input channels did not open', { timeout: 20_000 });
-      const failed = await page.evaluate(() => (window as unknown as FinalWindow).__browserFinal.received.filter(f => f.type === 'browser_input_state' && f.state === 'failed').at(-1));
-      expect(failed).toMatchObject({ input_epoch: heldOffer.input_epoch, offer_id: heldOffer.offer_id, reason: 'input channels did not open' });
+      await browserLiveFrame(page).focus();
+      const routesBefore = (await routeEvidence(page)).routes.length;
+      await socketInput.start('blocked input while the answer is held');
+      await page.keyboard.press('x');
+      await socketInput.end();
+      expect((await routeEvidence(page)).routes).toHaveLength(routesBefore);
+      await expect.poll(() => page.evaluate(() => (window as unknown as FinalWindow).__browserFinal.received.filter(f => f.type === 'browser_input_state' && f.state === 'failed').at(-1)), { timeout: 20_000 }).toMatchObject({ input_epoch: heldOffer.input_epoch, offer_id: heldOffer.offer_id, reason: 'input channels did not open' });
       expect((await routeEvidence(page)).sameMedia).toBe(true);
       expect((await routeEvidence(page)).openedSockets).toBe(before.openedSockets);
       await expect(browserLiveVideo(page)).toBeVisible();
       await stateIs(page, state);
-      await browserLiveFrame(page).focus();
-      const routesBefore = (await routeEvidence(page)).routes.length;
-      await socketInput.start('blocked input after answer timeout');
-      await page.keyboard.press('x');
-      await socketInput.end();
-      expect((await routeEvidence(page)).routes).toHaveLength(routesBefore);
       // Release the now-retired native call; the next peer is not the armed
-      // fault target and must negotiate normally after explicit user Retry.
+      // fault target and must negotiate normally, by itself.
       await page.evaluate(() => (window as unknown as FinalWindow).__browserFinal.release());
-      await page.getByRole('button', { name: 'Retry input', exact: true }).click();
       await ready(page);
       const freshOffer = await page.evaluate(() => (window as unknown as FinalWindow).__browserFinal.sent.filter(f => f.type === 'browser_input_offer').at(-1)!);
       expect(freshOffer.input_epoch).toBe(heldOffer.input_epoch! + 1);
       expect(freshOffer.offer_id).toBe(freshOffer.input_epoch);
       expect((await routeEvidence(page)).sameMedia).toBe(true);
       expect((await routeEvidence(page)).openedSockets).toBe(before.openedSockets);
-      checkpoints.push('server-setup-timeout-explicit-retry-fresh-input-same-media-and-socket');
+      checkpoints.push('server-setup-timeout-fresh-input-by-itself-same-media-and-socket');
     }
     if (stage === 'before-offer' || stage === 'answer-pending') {
       const before = await page.evaluate(() => (window as unknown as FinalWindow).__browserFinal.sent);
@@ -226,17 +221,21 @@ for (const stage of ['media-close', 'before-offer', 'answer-pending', 'answer-ti
       const priorEpoch = priorOffers.at(-1)!.input_epoch!;
       await page.evaluate(() => (window as unknown as FinalWindow).__browserFinal.arm());
       await disconnect(page, 'dedicated');
-      await expect(page.getByTestId('browser-input-error')).toBeVisible();
-      await page.getByRole('button', { name: 'Retry input', exact: true }).click();
       await expect.poll(() => page.evaluate(() => (window as unknown as FinalWindow).__browserFinal.held)).toBe(true);
-      // Failure retirement completes before Retry starts this held attempt.
+      // Failure retirement completes before the next, held attempt starts.
       // Derive navigation ownership after that real control acknowledgment.
       const negotiationFrames = await page.evaluate(() => (window as unknown as FinalWindow).__browserFinal.sent);
       const priorControl = Math.max(0, ...negotiationFrames.map(f => f.control_epoch ?? 0));
       const expectedEpoch = stage === 'before-offer' ? priorEpoch : priorEpoch + 1;
-      const expectedControl = priorControl + 1;
+      // The lost connection gave control back: the address bar asks for it, then navigates.
+      const expectedControl = priorControl + 2;
       await address.fill(target.href); await address.press('Enter');
       await expect.poll(() => page.evaluate(() => (window as unknown as FinalWindow).__browserFinal.sent.filter(f => f.type === 'browser_input' && f.kind === 'navigate').at(-1))).toMatchObject({ input_epoch: expectedEpoch, control_epoch: expectedControl });
+      const commands = await page.evaluate(() => (window as unknown as FinalWindow).__browserFinal.sent.filter(f => f.type === 'browser_control' || f.type === 'browser_input'));
+      expect(commands.filter(f => (f.control_epoch ?? 0) > priorControl).map(f => [f.type, f.kind, f.input_epoch, f.control_epoch])).toEqual([
+        ['browser_control', undefined, expectedEpoch, priorControl + 1],
+        ['browser_input', 'navigate', expectedEpoch, expectedControl],
+      ]);
       await expect.poll(() => page.evaluate(() => (window as unknown as FinalWindow).__browserFinal.received.filter(f => f.type === 'browser_input_control_ack').at(-1))).toMatchObject({ input_epoch: expectedEpoch, control_epoch: expectedControl, ok: true });
       await page.evaluate(() => (window as unknown as FinalWindow).__browserFinal.release());
       await ready(page);

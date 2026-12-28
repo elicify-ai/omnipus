@@ -415,7 +415,7 @@ func TestHeldStepWire_AnotherAgentHasBrowser_ReadsCancelledAndIsNotCounted(t *te
 	page := newHeldWirePage(t)
 	w := newHeldWire(t, heldWireClicks("lease"), 0)
 	t.Cleanup(page.free)
-	require.NoError(t, page.holdByOtherAgent(w), "SETUP: the other agent takes the tab")
+	require.NoError(t, page.holdByOtherAgent(w, 30*time.Second), "SETUP: the other agent takes the tab")
 
 	w.say(t, "click four things")
 	w.waitTurnEnd(t)
@@ -491,7 +491,7 @@ func TestHeldStepWire_SameHeldStepRepeatedIsNeverAFailedCall(t *testing.T) {
 		provider := heldWireSameClick("same", "#btn1", times)
 		w := newHeldWire(t, provider, 0)
 		t.Cleanup(page.free)
-		require.NoError(t, page.holdByOtherAgent(w), "SETUP: the other agent takes the tab")
+		require.NoError(t, page.holdByOtherAgent(w, 30*time.Second), "SETUP: the other agent takes the tab")
 
 		w.say(t, "click it again and again")
 		w.waitTurnEnd(t)
@@ -557,8 +557,9 @@ func (p *heldWirePage) clicked() []string {
 }
 
 // holdByOtherAgent starts another agent's call on this chat's tabs that stays
-// busy loading /slow. It may be called from a tool hook.
-func (p *heldWirePage) holdByOtherAgent(w *heldWire) error {
+// busy loading /slow. It gives up after wait, which includes the start of the
+// browser when no page was opened before.
+func (p *heldWirePage) holdByOtherAgent(w *heldWire, wait time.Duration) error {
 	inst, ok := w.al.GetRegistry().GetAgent("mia")
 	if !ok {
 		return fmt.Errorf("no tool registry to call with")
@@ -576,7 +577,7 @@ func (p *heldWirePage) holdByOtherAgent(w *heldWire) error {
 	case res := <-p.busy:
 		p.busy <- res
 		return fmt.Errorf("the other agent's call ended before its page was asked for: %s", res.ForLLM)
-	case <-time.After(4 * time.Second): // a tool hook may not take longer than 5 s
+	case <-time.After(wait):
 		return fmt.Errorf("the other agent's call never asked for its page")
 	}
 }
@@ -753,7 +754,8 @@ func TestHeldStepWire_BrowserStepsHeldStepRunsNothingAfterIt(t *testing.T) {
 					}
 					hook.giveBack = func() { mgr.Live().ReleaseStoodDown(tabSet) }
 				} else {
-					hook.take = func() error { return page.holdByOtherAgent(w) }
+					// A tool hook may not take longer than 5 s.
+					hook.take = func() error { return page.holdByOtherAgent(w, 4*time.Second) }
 					hook.giveBack = page.free
 				}
 				require.NoError(t, w.al.MountHook(agent.NamedHook("held-hold-step", hook)))
