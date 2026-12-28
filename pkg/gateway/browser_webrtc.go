@@ -459,6 +459,32 @@ func (h *BrowserWSHandler) applyColdStartRecapture(ctx context.Context, original
 	return original.mgr.Live().RefreshCaptureFrameContext(operation, original.panelSessionID, cs)
 }
 
+// captureForRecording gives the running capture of a tab set, and starts it without a
+// viewer when there is none. It stops no other capture. When a person opens the live
+// view of another workspace, handleWebRTCOffer stops this one, and the recording goes on
+// without video.
+func (h *BrowserWSHandler) captureForRecording(ctx context.Context, mgr *browser.BrowserManager, tabSet string) (*browser.CaptureSession, error) {
+	cfg := h.agentLoop.GetConfig()
+	if reason := webrtcUnavailableReason(cfg, mgr); reason != "" {
+		return nil, fmt.Errorf("the live view cannot run (%s)", reason)
+	}
+	h.captureFenceMu.Lock()
+	cs, err := h.ensureCaptureSession(mgr, mgr.AgentID(), tabSet, cfg)
+	h.captureFenceMu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	ingestURL := fmt.Sprintf("ws://127.0.0.1:%d/api/v1/browser/capture-ingest", cfg.Gateway.Port)
+	startedHere, err := cs.Start(ctx, ingestURL)
+	if err != nil {
+		if startedHere { // a capture that did not start is not used again
+			cs.Stop()
+		}
+		return nil, err
+	}
+	return cs, nil
+}
+
 // webrtcUnavailableReason evaluates the ADR-047 D3 / ADR-048 condition-3
 // gate ladder — WebRTCEnabled -> lite build -> capture-capable — shared by
 // announceWebRTCAvailability (the post-attach announcement) and

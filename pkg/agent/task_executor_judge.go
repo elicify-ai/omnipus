@@ -177,6 +177,13 @@ func (te *TaskExecutor) writeJudgeVerdictTranscript(t *task.Task, taskSessionID 
 	te.agentLoop.deliverGoalVerdictUpward(context.Background(), taskSessionID, verdict)
 }
 
+// runEndReason says why a run ended besides its result, for the two endings that
+// need it.
+type runEndReason struct {
+	cancel task.CancelReason // a person stopped the run
+	agent  string            // the agent itself reported that it cannot go on: its reason
+}
+
 // completeTaskWithResult marks task t terminal — Done when success is true,
 // Failed otherwise — with the given result text, archives its session (if
 // any), and runs the shared post-completion hooks (status-changed event,
@@ -210,13 +217,18 @@ func (te *TaskExecutor) writeJudgeVerdictTranscript(t *task.Task, taskSessionID 
 // (belt-and-suspenders) rather than relying solely on that earlier,
 // separately-timed re-check. Returns whether the write actually landed.
 //
-// cancelReason is optional and used only by a person's Stop of the run
-// (endTaskStoppedTurn, #2181 F1): a non-empty first value is written in the
-// same terminal write; any further values are ignored.
+// because is optional; any further values are ignored. Its cancel reason, used
+// only by a person's Stop of the run (endTaskStoppedTurn), is written
+// in the same terminal write. Its agent reason is only passed on to the
+// notification (publishTaskOutcome).
 func (te *TaskExecutor) completeTaskWithResult(
 	t *task.Task, taskSessionID string, expected task.Status, success bool, result string, run *activeRun,
-	cancelReason ...task.CancelReason,
+	because ...runEndReason,
 ) (applied bool) {
+	var why runEndReason
+	if len(because) > 0 {
+		why = because[0]
+	}
 	status := task.StatusDone
 	if !success {
 		status = task.StatusFailed
@@ -232,8 +244,8 @@ func (te *TaskExecutor) completeTaskWithResult(
 		Result:      &result,
 		CompletedAt: &now,
 	}
-	if len(cancelReason) > 0 && cancelReason[0] != "" {
-		patch.CancelReason = &cancelReason[0]
+	if why.cancel != "" {
+		patch.CancelReason = &why.cancel
 	}
 	final, uerr := te.store.UpdateIfStatus(t.ID, expected, patch)
 	if uerr != nil {
@@ -311,7 +323,7 @@ func (te *TaskExecutor) completeTaskWithResult(
 	te.recordEvidenceBoundary(final)
 	te.onTaskCompleteAfterUpwardDelivery(final)
 	te.notifySourceChannel(final)
-	te.publishTaskOutcome(final, result)
+	te.publishTaskOutcome(final, result, why.agent)
 	return true
 }
 

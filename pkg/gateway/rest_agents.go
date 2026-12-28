@@ -1378,7 +1378,7 @@ func (a *restAPI) deleteAgent(w http.ResponseWriter, r *http.Request, id string)
 	cascade := systools.RunAgentDeleteCascade(a.homePath, id, revision, a.deleteCascadeStore(),
 		func(sessionID string) string {
 			return a.stopBeforeDeleteFor(r.Context(), sessionID, actorUsername(r))
-		})
+		}, systools.WebsiteLoginCleanup(a.credStore, a.homePath, a.auditor, requestUsername(r), ""))
 	if cascade.CleanupFailed {
 		writeAgentDeletePartial(w, id, "cleanup", cascade.Warnings)
 		return

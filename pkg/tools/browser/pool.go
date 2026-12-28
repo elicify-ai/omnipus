@@ -1282,6 +1282,7 @@ func (p *BrowserPool) ReconcileMarkers() []string {
 		}
 	}
 	sort.Strings(refused)
+	p.clearLeftDownloads(refused)
 	return refused
 }
 

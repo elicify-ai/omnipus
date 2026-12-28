@@ -320,8 +320,8 @@ func (te *TaskExecutor) buildPrompt(t *task.Task) string {
 		"status \"met\" and evidence: one line stating what you verified. A judge then checks the " +
 		"claim against the task's acceptance criteria — the task is only done when the judge upholds it, " +
 		"which may take a moment and may disagree with you.\n")
-	sb.WriteString("  If you cannot proceed and it is not something the operator can answer directly, " +
-		"call goal_claim with status \"blocked\" and the reason as evidence.\n")
+	sb.WriteString("  If you cannot proceed — also when only a person could help — call goal_claim with status \"blocked\" and the reason as evidence. " +
+		"Nobody can answer during this run: the task ends, and the person sees your reason as its result. Then write one short closing line and stop.\n")
 	sb.WriteString("  Do not try to mark this task done any other way while it runs — a status you write " +
 		"yourself is refused. Keep working, and claim when the work is genuinely verified.\n")
 	return sb.String()

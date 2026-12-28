@@ -129,6 +129,10 @@ func NameEntry(cfg *config.Config, home string, item credentials.CardInventoryEn
 		}
 		return entry
 	}
+	if recipient.Kind == credentials.KindWebsiteLogin {
+		websiteEntry(&entry, item)
+		return entry
+	}
 	entry.State = gen.SecretNameEntryStateStored
 	if len(used) > 0 {
 		entry.State = gen.SecretNameEntryStateSelected

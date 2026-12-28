@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/chromedp/chromedp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -23,7 +22,7 @@ func viewportContextFixture(t *testing.T) (*BrowserManager, *LiveViewRegistry, *
 	require.NoError(t, err)
 	calls := &atomic.Int32{}
 	lv := &LiveView{mgr: m, sessionID: testSessionID, tabCtx: tabCtx, viewers: make(map[string]struct{})}
-	lv.runCDP = func(_ context.Context, _ time.Duration, actions ...chromedp.Action) error {
+	lv.runCDP = func(_ context.Context, _ time.Duration, actions ...tabAction) error {
 		calls.Add(1)
 		if a, ok := actions[0].(layoutMetricsAction); ok {
 			*a.w, *a.h = 800, 600
@@ -83,7 +82,7 @@ func TestViewportContextCancelsInFlightBoundsWithoutRetry(t *testing.T) {
 	_, reg, lv, calls := viewportContextFixture(t)
 	caller, cancel := context.WithTimeout(context.Background(), 40*time.Millisecond)
 	defer cancel()
-	lv.runCDP = func(ctx context.Context, _ time.Duration, _ ...chromedp.Action) error {
+	lv.runCDP = func(ctx context.Context, _ time.Duration, _ ...tabAction) error {
 		calls.Add(1)
 		select {
 		case <-ctx.Done():
@@ -105,7 +104,7 @@ func TestViewportContextHoldsManagerAdmissionThroughBrowserWork(t *testing.T) {
 	entered, release := make(chan struct{}), make(chan struct{})
 	base := lv.runCDP
 	var first atomic.Bool
-	lv.runCDP = func(ctx context.Context, d time.Duration, actions ...chromedp.Action) error {
+	lv.runCDP = func(ctx context.Context, d time.Duration, actions ...tabAction) error {
 		if first.CompareAndSwap(false, true) {
 			close(entered)
 			<-release
@@ -133,7 +132,7 @@ func TestViewportContextCancellationAfterBoundsStopsLaterStages(t *testing.T) {
 			caller, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			lv.cssViewportW, lv.cssViewportH, lv.cssViewportScale = 900, 700, 2
-			lv.runCDP = func(_ context.Context, _ time.Duration, actions ...chromedp.Action) error {
+			lv.runCDP = func(_ context.Context, _ time.Duration, actions ...tabAction) error {
 				n := calls.Add(1)
 				if (phase == "scale" && n == 2) || (phase == "measurement" && n == 3) {
 					cancel()
@@ -164,7 +163,7 @@ func TestViewportContextCanceledCompensationDoesNotStartAnotherRead(t *testing.T
 	caller, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	var bounds, reads, readsAtCancel int
-	lv.runCDP = func(_ context.Context, _ time.Duration, actions ...chromedp.Action) error {
+	lv.runCDP = func(_ context.Context, _ time.Duration, actions ...tabAction) error {
 		switch a := actions[0].(type) {
 		case windowBoundsAction:
 			bounds++
@@ -192,7 +191,7 @@ func TestViewportContextManualCancellationReachesRunningCDP(t *testing.T) {
 	caller, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	observed := false
-	lv.runCDP = func(ctx context.Context, _ time.Duration, _ ...chromedp.Action) error {
+	lv.runCDP = func(ctx context.Context, _ time.Duration, _ ...tabAction) error {
 		calls.Add(1)
 		cancel()
 		select {
@@ -253,7 +252,7 @@ func TestViewportContextRechecksTargetAfterAdmissionWait(t *testing.T) {
 func TestSetViewport_RetriesOnceOnDeadlineTimeout(t *testing.T) {
 	var applyAttempts int
 	var calls int
-	runCDP := func(_ context.Context, _ time.Duration, actions ...chromedp.Action) error {
+	runCDP := func(_ context.Context, _ time.Duration, actions ...tabAction) error {
 		calls++
 		if _, isApply := actions[0].(windowBoundsAction); isApply {
 			applyAttempts++
@@ -282,7 +281,7 @@ func TestSetViewport_RetriesOnceOnDeadlineTimeout(t *testing.T) {
 func TestSetViewport_NoRetryOnNonDeadlineError(t *testing.T) {
 	realErr := fmt.Errorf("target closed")
 	var applyAttempts int
-	runCDP := func(_ context.Context, _ time.Duration, actions ...chromedp.Action) error {
+	runCDP := func(_ context.Context, _ time.Duration, actions ...tabAction) error {
 		if _, isApply := actions[0].(windowBoundsAction); isApply {
 			applyAttempts++
 			return realErr
@@ -299,7 +298,7 @@ func TestSetViewport_NoRetryOnNonDeadlineError(t *testing.T) {
 
 func TestSetViewport_SecondDeadlineStillFailsLoudly(t *testing.T) {
 	var applyAttempts int
-	runCDP := func(_ context.Context, _ time.Duration, actions ...chromedp.Action) error {
+	runCDP := func(_ context.Context, _ time.Duration, actions ...tabAction) error {
 		if _, isApply := actions[0].(windowBoundsAction); isApply {
 			applyAttempts++
 			return context.DeadlineExceeded
@@ -328,7 +327,7 @@ func TestSetViewport_SecondDeadlineStillFailsLoudly(t *testing.T) {
 func TestSetViewport_SlowScaleOverrideDoesNotFailAResizeThatLanded(t *testing.T) {
 	var boundsCalls []windowBoundsAction
 	var scaleCalls int
-	runCDP := func(_ context.Context, timeout time.Duration, actions ...chromedp.Action) error {
+	runCDP := func(_ context.Context, timeout time.Duration, actions ...tabAction) error {
 		switch a := actions[0].(type) {
 		case windowBoundsAction:
 			require.Len(t, actions, 1,
@@ -375,7 +374,7 @@ func TestSetViewport_SlowScaleOverrideDoesNotFailAResizeThatLanded(t *testing.T)
 // needs no correction at all: the tab is already at least as big as asked.
 func TestSetViewport_ReadBackLargerThanRequestIsNotCompensated(t *testing.T) {
 	var boundsCalls []windowBoundsAction
-	runCDP := func(_ context.Context, _ time.Duration, actions ...chromedp.Action) error {
+	runCDP := func(_ context.Context, _ time.Duration, actions ...tabAction) error {
 		switch a := actions[0].(type) {
 		case windowBoundsAction:
 			boundsCalls = append(boundsCalls, a)
@@ -413,7 +412,7 @@ func TestSetViewport_ReadBackLargerThanRequestIsNotCompensated(t *testing.T) {
 func TestSetViewport_ReadBackWaitsForTheTabToCatchUp(t *testing.T) {
 	var boundsCalls int
 	var reads int
-	runCDP := func(_ context.Context, _ time.Duration, actions ...chromedp.Action) error {
+	runCDP := func(_ context.Context, _ time.Duration, actions ...tabAction) error {
 		switch a := actions[0].(type) {
 		case windowBoundsAction:
 			boundsCalls++
@@ -472,7 +471,7 @@ func TestSetViewport_DeviceMatrix_BoundedWhenChromeRefuses(t *testing.T) {
 	for _, dpr := range []float64{1, 2, 3} {
 		t.Run("dpr"+trimFloat(dpr), func(t *testing.T) {
 			var bounds int
-			runCDP := func(_ context.Context, _ time.Duration, actions ...chromedp.Action) error {
+			runCDP := func(_ context.Context, _ time.Duration, actions ...tabAction) error {
 				if _, ok := actions[0].(windowBoundsAction); ok {
 					bounds++
 					return nil
@@ -527,7 +526,7 @@ func TestSetViewport_IgnoredResize_KeepsTheTrueViewport(t *testing.T) {
 	for _, dpr := range []float64{1, 1.5, 2, 3} {
 		t.Run("dpr"+trimFloat(dpr), func(t *testing.T) {
 			const trueH = 444 // what the tab really is, whatever we ask for
-			runCDP := func(_ context.Context, _ time.Duration, actions ...chromedp.Action) error {
+			runCDP := func(_ context.Context, _ time.Duration, actions ...tabAction) error {
 				if _, ok := actions[0].(windowBoundsAction); ok {
 					return nil // accepted, and silently ignored — the measured behavior
 				}

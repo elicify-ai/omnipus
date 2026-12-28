@@ -149,6 +149,7 @@ func (pm *agentLoopProcessMessage) prepareTurn() {
 	// browser_deferral.go for the hook's registration and the fail-closed
 	// contract on OperatorPrompt itself.
 	invokeBrowserWheelReleaseHookIfOperatorPrompt(pm.ctx, pm.msg, pm.transcriptSessionID)
+	pm.al.tellSignInCards(pm.msg, pm.transcriptSessionID)
 }
 
 // transcribeAudioInMessageUnlessDone is the turn's transcription step. A message

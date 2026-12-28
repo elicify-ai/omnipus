@@ -3,10 +3,14 @@ package browser
 import (
 	"context"
 	"fmt"
+	"runtime"
+	"strings"
 
+	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/input"
 	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/chromedp"
+	"github.com/chromedp/chromedp/kb"
 )
 
 func (lv *LiveView) dispatchInputCommand(ctx, targetCtx context.Context, viewerID string, in LiveInput) error {
@@ -90,41 +94,42 @@ func clampModifiers(m int) int {
 // no coordinates silently dispatched a (0,0)-origin event (a click in the
 // page's top-left corner) instead of being rejected, and a malformed key
 // event with neither key nor code silently dispatched a no-op keystroke.
-func buildInputAction(in LiveInput) (chromedp.Action, error) {
-	mods := input.Modifier(clampModifiers(in.Modifiers))
+func buildInputAction(in LiveInput) (tabAction, error) {
+	mods := int64(clampModifiers(in.Modifiers))
 
 	switch in.Kind {
 	case "mouse_move":
 		if !in.HasXY {
 			return nil, fmt.Errorf("browser live: mouse_move input requires x and y coordinates")
 		}
-		return input.DispatchMouseEvent(input.MouseMoved, in.X, in.Y).
-			WithButton(mouseButton(in.Button)).
-			WithModifiers(mods), nil
+		return mouseCommand(input.DispatchMouseEventParams{
+			Type: chromedp.MouseMoved, X: in.X, Y: in.Y,
+			Button: mouseButton(in.Button), Modifiers: mods,
+		}), nil
 	case "mouse_down":
 		if !in.HasXY {
 			return nil, fmt.Errorf("browser live: mouse_down input requires x and y coordinates")
 		}
-		return input.DispatchMouseEvent(input.MousePressed, in.X, in.Y).
-			WithButton(mouseButton(in.Button)).
-			WithClickCount(1).
-			WithModifiers(mods), nil
+		return mouseCommand(input.DispatchMouseEventParams{
+			Type: chromedp.MousePressed, X: in.X, Y: in.Y,
+			Button: mouseButton(in.Button), ClickCount: 1, Modifiers: mods,
+		}), nil
 	case "mouse_up":
 		if !in.HasXY {
 			return nil, fmt.Errorf("browser live: mouse_up input requires x and y coordinates")
 		}
-		return input.DispatchMouseEvent(input.MouseReleased, in.X, in.Y).
-			WithButton(mouseButton(in.Button)).
-			WithClickCount(1).
-			WithModifiers(mods), nil
+		return mouseCommand(input.DispatchMouseEventParams{
+			Type: chromedp.MouseReleased, X: in.X, Y: in.Y,
+			Button: mouseButton(in.Button), ClickCount: 1, Modifiers: mods,
+		}), nil
 	case "wheel":
 		if !in.HasXY {
 			return nil, fmt.Errorf("browser live: wheel input requires x and y coordinates")
 		}
-		return input.DispatchMouseEvent(input.MouseWheel, in.X, in.Y).
-			WithDeltaX(in.DeltaX).
-			WithDeltaY(in.DeltaY).
-			WithModifiers(mods), nil
+		return mouseCommand(input.DispatchMouseEventParams{
+			Type: chromedp.MouseWheel, X: in.X, Y: in.Y,
+			DeltaX: in.DeltaX, DeltaY: in.DeltaY, Modifiers: mods,
+		}), nil
 	case "key_down":
 		if in.Key == "" && in.Code == "" {
 			return nil, fmt.Errorf("browser live: key_down input requires a key or code")
@@ -143,32 +148,31 @@ func buildInputAction(in LiveInput) (chromedp.Action, error) {
 		if text == "" && in.Key == "Enter" {
 			text = "\r"
 		}
-		keyType := input.KeyRawDown
+		keyType := kb.KeyRawDown
 		if text != "" {
-			keyType = input.KeyDown
+			keyType = kb.KeyDown
 		}
-		return input.DispatchKeyEvent(keyType).
-			WithKey(in.Key).
-			WithCode(in.Code).
-			WithText(text).
-			WithWindowsVirtualKeyCode(int64(in.KeyCode)).
-			WithNativeVirtualKeyCode(int64(in.KeyCode)).
-			WithModifiers(mods), nil
+		return keyDownCommand(input.DispatchKeyEventParams{
+			Type: keyType, Key: in.Key, Code: in.Code, Text: text,
+			WindowsVirtualKeyCode: int64(in.KeyCode),
+			NativeVirtualKeyCode:  int64(in.KeyCode),
+			Modifiers:             mods,
+		}), nil
 	case "key_up":
 		if in.Key == "" && in.Code == "" {
 			return nil, fmt.Errorf("browser live: key_up input requires a key or code")
 		}
-		return input.DispatchKeyEvent(input.KeyUp).
-			WithKey(in.Key).
-			WithCode(in.Code).
-			WithWindowsVirtualKeyCode(int64(in.KeyCode)).
-			WithNativeVirtualKeyCode(int64(in.KeyCode)).
-			WithModifiers(mods), nil
+		return newTabCommand(input.DispatchKeyEvent, input.DispatchKeyEventParams{
+			Type: kb.KeyUp, Key: in.Key, Code: in.Code,
+			WindowsVirtualKeyCode: int64(in.KeyCode),
+			NativeVirtualKeyCode:  int64(in.KeyCode),
+			Modifiers:             mods,
+		}), nil
 	case "text":
 		if in.Text == "" {
 			return nil, fmt.Errorf("browser live: text input requires a non-empty text field")
 		}
-		return input.InsertText(in.Text), nil
+		return newTabCommand(input.InsertText, input.InsertTextParams{Text: in.Text}), nil
 	case "navigate":
 		// Defense-in-depth (7-reviewer LOW finding, see LiveInput.URL's doc
 		// comment): a "navigate" input carrying HasXY would be a malformed/
@@ -194,16 +198,57 @@ func buildInputAction(in LiveInput) (chromedp.Action, error) {
 		if in.HasXY || in.URL != "" {
 			return nil, fmt.Errorf("browser live: stop_loading input must not carry x/y or url")
 		}
-		return page.StopLoading(), nil
+		return newTabCommand(page.StopLoading, cdp.Empty{}), nil
 	case "reload":
 		// Reload the current URL (already SSRF-cleared). Discrete, like navigate.
 		if in.HasXY || in.URL != "" {
 			return nil, fmt.Errorf("browser live: reload input must not carry x/y or url")
 		}
-		return page.Reload(), nil
+		return newTabCommand(page.Reload, page.ReloadParams{}), nil
 	default:
 		return nil, fmt.Errorf("browser live: unknown input kind %q", in.Kind)
 	}
+}
+
+// macEditingCommands names the editing command behind each shortcut that is
+// held with Cmd, by letter. Cmd+Shift+Z is the one with Shift.
+var macEditingCommands = map[string]string{
+	"a": "selectAll", "c": "copy", "x": "cut", "v": "paste", "z": "undo",
+}
+
+// macEditingCommand returns the editing command for the pressed key, or "" when
+// the keys are not one of the editing shortcuts.
+func macEditingCommand(p input.DispatchKeyEventParams) string {
+	key := strings.ToLower(p.Key)
+	switch p.Modifiers {
+	case int64(chromedp.ModifierMeta):
+		return macEditingCommands[key]
+	case int64(chromedp.ModifierMeta | chromedp.ModifierShift):
+		if key == "z" {
+			return "redo"
+		}
+	}
+	return ""
+}
+
+// keyDownCommand returns the command for pressing a key.
+//
+// On macOS an editing shortcut is not part of the key event: the system tells
+// the browser which editing command the keys mean, and a key event sent over
+// the protocol skips the system. So Cmd+A has to name its command, or the page
+// sees the keys and selects nothing. It is decided when the command is sent,
+// because a held Cmd key can still be added until then.
+func keyDownCommand(params input.DispatchKeyEventParams) *tabCommand[input.DispatchKeyEventParams] {
+	c := newTabCommand(input.DispatchKeyEvent, params)
+	if runtime.GOOS == "darwin" {
+		c.wire = func(p input.DispatchKeyEventParams) any {
+			if name := macEditingCommand(p); name != "" {
+				p.Commands = []string{name}
+			}
+			return p
+		}
+	}
+	return c
 }
 
 // mouseButton maps the wire button string to its cdproto MouseButton value.
@@ -211,16 +256,16 @@ func buildInputAction(in LiveInput) (chromedp.Action, error) {
 func mouseButton(b string) input.MouseButton {
 	switch b {
 	case "left":
-		return input.Left
+		return input.MouseButtonLeft
 	case "middle":
-		return input.Middle
+		return input.MouseButtonMiddle
 	case "right":
-		return input.Right
+		return input.MouseButtonRight
 	case "back":
-		return input.Back
+		return input.MouseButtonBack
 	case "forward":
-		return input.Forward
+		return input.MouseButtonForward
 	default:
-		return input.None
+		return input.MouseButtonNone
 	}
 }

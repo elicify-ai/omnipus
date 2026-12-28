@@ -139,6 +139,9 @@ func (al *AgentLoop) StopSession(ctx context.Context, req StopRequest) (StopResu
 	defer func() { held.settle(accepted) }()
 	res, err := al.stopSessionAccepted(ctx, req)
 	accepted = err == nil && res.rootStopAccepted(req.SessionID)
+	if accepted {
+		al.stopSignInCards(req.SessionID, res.Report.Reached)
+	}
 	if !req.fromRedirect {
 		if accepted {
 			// Kept only while a fence is in flight; its landing removes it.

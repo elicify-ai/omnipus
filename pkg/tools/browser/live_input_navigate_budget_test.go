@@ -6,7 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/chromedp/chromedp"
 	"github.com/stretchr/testify/require"
 
 	"github.com/elicify-ai/omnipus/pkg/security"
@@ -57,7 +56,7 @@ func newSlowDNSNavigateLiveView(t *testing.T, resolver security.Resolver, dispat
 		sessionID: "s1",
 		viewers:   make(map[string]struct{}),
 		tabCtx:    context.Background(),
-		runCDP: func(context.Context, time.Duration, ...chromedp.Action) error {
+		runCDP: func(context.Context, time.Duration, ...tabAction) error {
 			*dispatched = true
 			return nil
 		},
@@ -99,7 +98,7 @@ func TestLiveView_DispatchInput_Navigate_SlowPrivateDNSStaysBlocked(t *testing.T
 // refused there, with no lookup and no dispatch.
 func TestLiveView_DispatchTrackedInput_UnvalidatedNavigateRefused(t *testing.T) {
 	var dispatched bool
-	lv := newNavigateTestLiveView(t, func(context.Context, time.Duration, ...chromedp.Action) error {
+	lv := newNavigateTestLiveView(t, func(context.Context, time.Duration, ...tabAction) error {
 		dispatched = true
 		return nil
 	})
@@ -178,7 +177,7 @@ func newTabSwitchNavigateLiveView(t *testing.T, resolver security.Resolver, oldT
 		sessionID: "s1",
 		viewers:   make(map[string]struct{}),
 		tabCtx:    oldTarget,
-		runCDP: func(ctx context.Context, _ time.Duration, _ ...chromedp.Action) error {
+		runCDP: func(ctx context.Context, _ time.Duration, _ ...tabAction) error {
 			dispatchedTo <- fixtureValue[string](ctx.Value(navigateTargetKey{}))
 			return nil
 		},

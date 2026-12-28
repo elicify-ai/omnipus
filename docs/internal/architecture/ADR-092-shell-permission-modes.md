@@ -35,6 +35,15 @@ Authority: founder decisions of 2026-12-05 (Q1 keep the setup proxy-port fix; Q3
 - Audit: one answer emits the escalation and decision events of the checks actually involved, with tool-call id and duration (`::auditBlindAnswer`).
 - The no-kernel-sandbox branch is byte-for-byte unchanged.
 
+## Amended 2026-12-25 — browser tools and Auto-approve (#2306)
+
+Authority: founder decision of 2026-12-25, [browser agent parity spec](../specs/browser-agent-parity-spec.md), FR-043. It corrects D9's ask-list and row J12; their original text stays below as history.
+
+- `browser_evaluate` and `browser_upload_file` leave the ask-list. With Auto-approve on they run without a question, like the other browser tools.
+- The new tools `browser_login` and `browser_steps` are classified RUNS from the start. Each step inside `browser_steps` still follows its own tool's permission.
+- The policy values follow the two-layer model unchanged: the global defaults are ask for `browser_upload_file` and `browser_login`, allow for `browser_evaluate` and `browser_steps`. With Auto-approve off, a tool set to ask asks; where nobody can be asked, the call is refused as before. A deny stays a deny.
+- `browser_screenshot` keeps its workspace rule for the file it writes.
+
 > Numbering: this ADR was drafted as ADR-091 and renumbered to ADR-092 on 2026-09-23 (ADR-091 is "A sub-agent is a session steered by another session"). Commits pushed before the rename still say ADR-091.
 
 - **Status:** Proposed (founder-approved decisions incl. UI, 2026-09-23; revised 2026-09-23 after a two-pass spec grill returned BLOCK — see Revision note)

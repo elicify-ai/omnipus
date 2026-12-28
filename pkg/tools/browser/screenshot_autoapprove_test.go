@@ -6,12 +6,14 @@ package browser
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/fspolicy"
+	"github.com/elicify-ai/omnipus/pkg/security"
 	"github.com/elicify-ai/omnipus/pkg/tools"
 )
 
@@ -124,9 +126,14 @@ func TestScreenshotTool_WriteScreenshot_RefusesWhenDestinationMovedOutside(t *te
 		t.Fatalf("remove agent home: %v", err)
 	}
 
-	path, failure := tool.writeScreenshot(context.Background(), []byte("jpeg bytes"))
+	// The write moved (the picture write now lives in saveInWorkFolder,
+	// page_picture.go); the proof stays the same: saveInWorkFolder resolves
+	// the folder again and checks the Auto-approve permission before it
+	// writes, so a destination that stopped resolving refuses here.
+	path, failure := saveInWorkFolder(context.Background(), tool.Name(),
+		fileAccess{agentHome: agentHome, restrict: true}, screenshotFilename(), []byte("jpeg bytes"))
 	if failure == nil {
-		t.Fatalf("want writeScreenshot to refuse once the destination no longer resolves, got a write to %q", path)
+		t.Fatalf("want the write to refuse once the destination no longer resolves, got a write to %q", path)
 	}
 	if !failure.IsError {
 		t.Errorf("want an error result, got %+v", failure)
@@ -164,7 +171,8 @@ func TestScreenshotTool_WriteScreenshot_RecheckRefusesNarrowerPin(t *testing.T) 
 		},
 	})
 
-	path, failure := tool.writeScreenshot(pinnedCtx, []byte("jpeg bytes"))
+	path, failure := saveInWorkFolder(pinnedCtx, tool.Name(),
+		fileAccess{agentHome: agentHome, restrict: true}, screenshotFilename(), []byte("jpeg bytes"))
 	if failure == nil {
 		t.Fatalf("want the write-time re-check to refuse a write pinned only for read, got a write to %q", path)
 	}
@@ -202,7 +210,8 @@ func TestScreenshotTool_WriteScreenshot_RecheckAllowsMatchingPin(t *testing.T) {
 		},
 	})
 
-	path, failure := tool.writeScreenshot(pinnedCtx, []byte("jpeg bytes"))
+	path, failure := saveInWorkFolder(pinnedCtx, tool.Name(),
+		fileAccess{agentHome: agentHome, restrict: true}, screenshotFilename(), []byte("jpeg bytes"))
 	if failure != nil {
 		t.Fatalf("want the write to succeed when the pin covers write access, got %+v", failure)
 	}
@@ -220,4 +229,58 @@ func TestScreenshotTool_WriteScreenshot_RecheckAllowsMatchingPin(t *testing.T) {
 // satisfying tools.AutoApproveClassifier.
 func TestScreenshotTool_AutoApproveVerdict_ImplementsClassifier(t *testing.T) {
 	var _ tools.AutoApproveClassifier = (*ScreenshotTool)(nil)
+}
+
+// TestRecord_Start_PinRecheckRefusesLeavesNoFolder is the record-start twin of
+// the write-time re-checks above: recording start resolves the recording
+// folder's path again and re-applies the Auto-approve pin (RecheckAutoPin) to
+// it BEFORE it creates the folder. When the pin that allowed the call covers
+// only read access, the start is refused and leaves NO recordings folder
+// behind — the same "nothing was read or written" outcome the picture write
+// already guarantees. On a tree whose folder creation skips the re-check the
+// folder exists and this row fails; that failure is the row's point.
+func TestRecord_Start_PinRecheckRefusesLeavesNoFolder(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv(config.EnvHome, home)
+	agentHome := filepath.Join(home, "agent-home")
+	if err := os.MkdirAll(agentHome, 0o755); err != nil {
+		t.Fatalf("make agent home: %v", err)
+	}
+
+	mgr, err := NewBrowserManager(BrowserConfig{
+		ProfileDir: filepath.Join(home, "profile"),
+		ExecPath:   filepath.Join(home, "no-such-chromium-binary"),
+	}, security.NewSSRFChecker(nil))
+	if err != nil {
+		t.Fatalf("NewBrowserManager: %v", err)
+	}
+
+	scope := turnScope{
+		mgr:   mgr,
+		key:   testKey,
+		home:  testOwner,
+		owner: testOwner,
+		sid:   testSessionID,
+		files: fileAccess{agentHome: agentHome, restrict: true},
+	}
+
+	// A read-only Auto pin for the recording tool: creating the folder is a
+	// write the pin does not cover, so the re-check must refuse the start.
+	pinnedCtx := tools.WithAutoApproved(context.Background(), tools.AutoPin{
+		Tool: recordingTool,
+		Paths: []tools.PinnedPath{
+			{Real: filepath.Join(agentHome, "unrelated.txt"), Access: fspolicy.PathGrantAccessRead},
+		},
+	})
+
+	rec, failure := startRecording(pinnedCtx, scope, nil, false)
+	if failure == nil {
+		t.Fatalf("want record start to refuse a folder write the Auto-approve pin does not cover, got a recording in %q", rec.place)
+	}
+	if !failure.IsError {
+		t.Errorf("want an error result, got %+v", failure)
+	}
+	if _, statErr := os.Stat(filepath.Join(agentHome, recordingsFolder)); !errors.Is(statErr, os.ErrNotExist) {
+		t.Errorf("record start refused by the write-time re-check must not create the %q folder (stat err=%v)", recordingsFolder, statErr)
+	}
 }

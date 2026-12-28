@@ -87,7 +87,7 @@ const (
 	// never terminated on its own. Ten minutes is a more honest "nobody is
 	// coming" signal. Note this only lengthens each window; it does NOT bound
 	// the retry loop, which is the other half of #594 and is fixed separately.
-	defaultToolApprovalTimeout = 600 * time.Second
+	defaultToolApprovalTimeout = config.DefaultToolApprovalTimeout
 
 	logPath   = "logs"
 	panicFile = "gateway_panic.log"
@@ -1396,6 +1396,7 @@ func (rc *runContextWithOptions) startServices() (error, bool) {
 	// to wait for. Returns immediately; nothing joins it, and nothing it does
 	// can fail boot.
 	startBrowserWarmBoot(rc.ctx, rc.cfg, rc.homePath, rc.agentLoop, rc.runningServices.browserWS)
+	browser.SetCaptureStarter(rc.runningServices.browserWS.captureForRecording)
 
 	// Surface sandbox state on /health via the existing degraded/check
 	// infrastructure. Registering a RegisterCheck puts the {mode, backend,

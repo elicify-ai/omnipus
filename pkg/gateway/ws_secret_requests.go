@@ -42,6 +42,9 @@ func (h *WSHandler) broadcastSecretRequest(rec secretrequest.Record) {
 		sid := card.SessionId
 		payload = gen.SecretRequestResolvedFrame{Type: string(gen.WsFrameTypeSecretRequestResolved), RequestId: card.RequestId, SessionId: &sid, RootSessionId: card.RootSessionId, State: card.State}
 	}
+	if secretrequest.IsWebsiteCard(rec) {
+		h.notifyQuestion(secretCardNoticeKey(card.RequestId), card.SessionId, card.ActingAgentId, card.State == "pending")
+	}
 	raw, err := json.Marshal(payload)
 	if err != nil {
 		slog.Error("secret requests: could not encode value-free card frame")
@@ -58,6 +61,21 @@ func (h *WSHandler) broadcastSecretRequest(rec secretrequest.Record) {
 	for _, wc := range conns {
 		if !wc.enqueue(raw) {
 			slog.Warn("secret request frame not queued; reconnect restores saved state", "request_id", card.RequestId)
+		}
+	}
+}
+
+func secretCardNoticeKey(requestID string) string { return "secret:" + requestID }
+
+// settleInterruptedCardNotices marks the notices of the cards as handled that
+// were open when Omnipus went down: nobody can answer these any more.
+func (h *WSHandler) settleInterruptedCardNotices() {
+	if h.agentLoop == nil || h.notifStore == nil {
+		return
+	}
+	if reg := h.agentLoop.SecretRequests(); reg != nil {
+		for _, id := range reg.InterruptedByRestart() {
+			h.notifyQuestion(secretCardNoticeKey(id), "", "", false)
 		}
 	}
 }

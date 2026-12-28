@@ -69,6 +69,7 @@ var writeClassBrowserTools = map[string]bool{
 	"browser_press_key":     true,
 	"browser_hover":         true,
 	"browser_upload_file":   true,
+	"browser_login":         true,
 }
 
 // captureBrowserTools is the CAPTURE class (ADR-085 D5/FR-033/FR-035): the
@@ -115,6 +116,9 @@ var exemptBrowserTools = map[string]bool{
 	// control_gate_membership_test.go's declaredControlGateExemptions, which
 	// carries the same reason in prose — change one and the test fails.
 	"browser_handover": true,
+	// browser_steps does nothing itself. Every step is a call of its own, with its
+	// own permission check and its own entry.
+	"browser_steps": true,
 	// ADR-075 D2 FR-035 — browser_handle_dialog is exempt for a DIFFERENT
 	// reason from browser_list_tabs/browser_wait, and the difference is
 	// worth stating rather than letting the shared membership imply
@@ -148,7 +152,19 @@ var exemptBrowserTools = map[string]bool{
 // read of an 8-byte pointer on the architectures where that is possible.
 type browserAudit struct {
 	log atomic.Pointer[audit.Logger]
+	// files is set once by RegisterTools, before the tool can be called.
+	files fileAccess
 }
+
+// fileAccess is where the agent's files are and whether it is confined to them,
+// as RegisterTools got it. It is not an audit value; it is here because every
+// browser tool embeds this type.
+type fileAccess struct {
+	agentHome string
+	restrict  bool
+}
+
+func (b *browserAudit) setFileAccess(files fileAccess) { b.files = files }
 
 // SetAuditLogger satisfies pkg/tools' auditLoggerAware interface. A nil logger
 // is legitimate — audit logging can be disabled (cfg.Sandbox.AuditLog=false),
