@@ -340,6 +340,36 @@ it('follows a diagonal turn over the sideways-only table when the chat actually 
   await expectFollow(reader, 'the outer chat reaching its end on the turn starts exactly one latest read')
 })
 
+it('keeps reading when Tab reveals a chat control after a sideways table turn, then follows a new downward turn', async () => {
+  const user = userEvent.setup()
+  const reader = await open()
+  const start = reader.end - 40 // The gap in the reviewed focus-scroll sequence.
+  await move(reader, start)
+  reader.region.focus()
+  stillReading(reader, 'fixture: the reader is paused above the end before the table turn')
+  const { box, cell, horizontalRange } = sidewaysTable()
+  expect(box.scrollLeft, 'fixture: the table starts at its left edge').toBe(0)
+  expect(horizontalRange, 'fixture: the table has room for all the sideways movement').toBeGreaterThanOrEqual(diagonal.x)
+  const before = reader.events()
+  await wheel(cell, diagonal.y, diagonal.x)
+  box.scrollLeft = diagonal.x // Model only the inner movement from this wheel turn.
+  expect(box.scrollLeft, 'fixture: the table consumed the sideways movement').toBe(diagonal.x)
+  expect(reader.region.scrollTop, 'fixture: the diagonal turn did not move the chat').toBe(start)
+  expect(reader.events(), 'fixture: the single wheel event produced no outer scroll notification')
+    .toStrictEqual({ wheel: before.wheel + 1, scroll: before.scroll })
+  stillReading(reader, 'the inner-only turn starts no latest read')
+
+  await user.tab()
+  expect(screen.getByRole('button', { name: 'Read more' }), 'fixture: Tab focused the button inside history').toHaveFocus()
+  await move(reader, reader.end) // Model the browser revealing the focused button after Tab.
+  stillReading(reader, 'a focus scroll after Tab must not reuse sideways wheel intent to start a latest read')
+
+  const atEnd = reader.events().scroll
+  await wheel(reader.region)
+  expect(reader.events().scroll, 'fixture: the new downward turn at the end needs no scroll notification').toBe(atEnd)
+  await expectFollow(reader, 'a fresh downward turn after the focus scroll starts exactly one latest read')
+})
+
 it('loads earlier messages near the top while the thumb is held without pulling the reader to the end', async () => {
   const reader = await open({ hasOlder: true })
   await pointer(reader, 'pointerdown')
