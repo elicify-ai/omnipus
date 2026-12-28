@@ -774,17 +774,13 @@ func (t *WebServeTool) executeDev(ctx context.Context, rawPath, command string, 
 	case devStartUp:
 	case devStartEnded:
 		t.devReg.Unregister(token)
-		return &ToolResult{IsError: true, ForLLM: fmt.Sprintf(
-			"web_serve: the dev server command ended before port %d answered (exit code %d).%s",
-			exposePort, exitCode, devLogSince(absDir, logFrom))}
+		return &ToolResult{IsError: true, ForLLM: devStartEndedText(exposePort, exitCode, devLogSince(absDir, logFrom))}
 	case devStartStopped:
 		t.devReg.Unregister(token)
-		return &ToolResult{IsError: true, ForLLM: "web_serve: stopped while the dev server was starting. The server was stopped."}
+		return &ToolResult{IsError: true, ForLLM: devStartStoppedText}
 	default:
 		t.devReg.Unregister(token)
-		return &ToolResult{IsError: true, ForLLM: fmt.Sprintf(
-			"web_serve: the dev server is still running, but port %d did not answer within %s. It was stopped.%s",
-			exposePort, webServeDevServerStartupWait, devLogSince(absDir, logFrom))}
+		return &ToolResult{IsError: true, ForLLM: devStartTimeoutText(exposePort, devLogSince(absDir, logFrom))}
 	}
 
 	// ADR-094 FR-022: the dev result carries the same dual-URL contract as

@@ -79,9 +79,10 @@ func devLogSize(dir string) int64 {
 }
 
 // devLogSince returns the end of what the program wrote to its log since from,
-// ready to append to an error text.
+// as the middle part of an error text: it starts with a space and ends ready
+// for the closing sentence.
 func devLogSince(dir string, from int64) string {
-	const none = " It wrote no output."
+	const none = " It wrote no output. "
 	f, err := os.Open(filepath.Join(dir, webServeDevLogName))
 	if err != nil {
 		return none
@@ -104,5 +105,22 @@ func devLogSince(dir string, from int64) string {
 	if out == "" {
 		return none
 	}
-	return " Its last output:\n" + out
+	return " Its last output:\n" + out + "\n"
 }
+
+// The texts an agent gets when a dev server did not come up, and often passes
+// on to a person: what happened, what the program itself said, one next step.
+
+func devStartEndedText(port int32, exitCode int, output string) string {
+	return fmt.Sprintf("web_serve: the dev server command ended before port %d answered (exit code %d).%s"+
+		"Correct what the output names, then start the dev server again.", port, exitCode, output)
+}
+
+func devStartTimeoutText(port int32, output string) string {
+	return fmt.Sprintf("web_serve: the dev server was still running, but port %d did not answer within %d s, so it was stopped.%s"+
+		"Check that the command listens on the PORT and HOST it is given, then start the dev server again.",
+		port, int(webServeDevServerStartupWait.Seconds()), output)
+}
+
+const devStartStoppedText = "web_serve: the turn was stopped while the dev server was starting, so the server was stopped too. " +
+	"Start the dev server again when it is needed."
