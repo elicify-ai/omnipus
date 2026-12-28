@@ -25,7 +25,10 @@ import (
 // for a process whose parent is gone. Any doubt (unreadable /proc, a line that
 // can't be read) answers false, so the caller keeps waiting and signalling.
 func devServerOnlyEnded(target int) bool {
-	files, _ := filepath.Glob("/proc/[0-9]*/stat") // no error with this pattern
+	files, globErr := filepath.Glob("/proc/[0-9]*/stat")
+	if globErr != nil {
+		return false // only a malformed pattern fails; counted as doubt
+	}
 	if target > 0 {
 		files = []string{"/proc/" + strconv.Itoa(target) + "/stat"}
 	}
@@ -52,7 +55,10 @@ func devServerOnlyEnded(target int) bool {
 // procThreadsEnded reports that every thread listed under procDir/task has
 // ended. A thread that is collected in the meantime counts as ended.
 func procThreadsEnded(procDir string) bool {
-	threads, _ := filepath.Glob(procDir + "/task/[0-9]*/stat") // no error with this pattern
+	threads, globErr := filepath.Glob(procDir + "/task/[0-9]*/stat")
+	if globErr != nil {
+		return false // only a malformed pattern fails; counted as doubt
+	}
 	for _, file := range threads {
 		state, _, err := procStatState(file)
 		if errors.Is(err, errProcGone) {

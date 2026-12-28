@@ -7,6 +7,7 @@ package sandbox
 import (
 	"errors"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 )
@@ -97,6 +98,10 @@ func (l *BackgroundLog) Close() {
 	if l == nil || l.f == nil {
 		return
 	}
-	_ = l.f.Close() // the child's copy carries the output; nothing is lost here
+	// The child's copy carries the output, so nothing is lost here; a handle
+	// that stays open is worth a line for whoever looks after the install.
+	if err := l.f.Close(); err != nil {
+		slog.Debug("spawn_bg: closing the dev-server log handle failed", "error", err)
+	}
 	l.f = nil
 }

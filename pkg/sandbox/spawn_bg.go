@@ -154,7 +154,10 @@ func SpawnBackgroundChildWithLog(
 	var nullOut *os.File // the null device as output; closed here, the child keeps its copy
 	closeNullOut := func() {
 		if nullOut != nil {
-			_ = nullOut.Close() // write-only handle on the null device: nothing to lose
+			// Write-only handle on the null device: nothing to lose.
+			if closeErr := nullOut.Close(); closeErr != nil {
+				_ = closeErr
+			}
 			nullOut = nil
 		}
 	}
@@ -164,7 +167,10 @@ func SpawnBackgroundChildWithLog(
 			f, err := openChildLog(logRoot, workspaceDir, backgroundLogName)
 			if err == nil {
 				if childLog, err = newBackgroundLog(f); err != nil {
-					_ = f.Close() // nothing was written through it
+					// Nothing was written through it; err is reported below.
+					if closeErr := f.Close(); closeErr != nil {
+						_ = closeErr
+					}
 				}
 			}
 			if err == nil {

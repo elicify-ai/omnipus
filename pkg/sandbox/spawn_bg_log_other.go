@@ -8,6 +8,7 @@ package sandbox
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 )
@@ -29,7 +30,7 @@ func openChildLog(root, dir, name string) (*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = r.Close() }() // a folder handle used for looking up only
+	defer closeUnwritten(r) // a folder handle used for looking up only
 	p := filepath.Join(rel, name)
 	if before, statErr := r.Lstat(p); statErr == nil && !before.Mode().IsRegular() {
 		return nil, fmt.Errorf("%s: %w", name, errChildLogNotOrdinary)
@@ -40,13 +41,22 @@ func openChildLog(root, dir, name string) (*os.File, error) {
 	}
 	opened, err := f.Stat()
 	if err != nil {
-		_ = f.Close() // nothing was written through it
+		closeUnwritten(f)
 		return nil, err
 	}
 	atName, err := r.Lstat(p)
 	if err != nil || !opened.Mode().IsRegular() || !atName.Mode().IsRegular() || !os.SameFile(opened, atName) {
-		_ = f.Close() // nothing was written through it
+		closeUnwritten(f)
 		return nil, fmt.Errorf("%s: %w", name, errChildLogNotOrdinary)
 	}
 	return f, nil
+}
+
+// closeUnwritten closes a handle nothing was written through: a folder used
+// for looking up, or a log file that is not handed on. A failed close loses
+// no data, and the caller already returns its own result.
+func closeUnwritten(c io.Closer) {
+	if err := c.Close(); err != nil {
+		_ = err
+	}
 }

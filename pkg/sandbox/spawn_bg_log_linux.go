@@ -31,14 +31,14 @@ func openChildLog(root, dir, name string) (*os.File, error) {
 	if err != nil {
 		return nil, &os.PathError{Op: "open", Path: base, Err: err}
 	}
-	defer func() { _ = unix.Close(fd) }() // a folder handle used for looking up only
+	defer func() { closeUnwritten(fd) }() // a folder handle used for looking up only
 	if rel != "." {
 		for _, part := range strings.Split(rel, string(filepath.Separator)) {
 			next, openErr := unix.Openat(fd, part, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 			if openErr != nil {
 				return nil, &os.PathError{Op: "openat", Path: part, Err: openErr}
 			}
-			_ = unix.Close(fd) // as above; the deferred close takes next
+			closeUnwritten(fd) // as above; the deferred close takes next
 			fd = next
 		}
 	}
@@ -49,17 +49,26 @@ func openChildLog(root, dir, name string) (*os.File, error) {
 	}
 	var st unix.Stat_t
 	if statErr := unix.Fstat(logFD, &st); statErr != nil {
-		_ = unix.Close(logFD) // nothing was written through it
+		closeUnwritten(logFD)
 		return nil, &os.PathError{Op: "fstat", Path: name, Err: statErr}
 	}
 	if st.Mode&unix.S_IFMT != unix.S_IFREG || st.Nlink != 1 {
-		_ = unix.Close(logFD) // nothing was written through it
+		closeUnwritten(logFD)
 		return nil, fmt.Errorf("%s: %w", name, errChildLogNotOrdinary)
 	}
 	// The child gets this handle as its output: without the no-wait flag.
 	if _, flagErr := unix.FcntlInt(uintptr(logFD), unix.F_SETFL, unix.O_APPEND); flagErr != nil {
-		_ = unix.Close(logFD) // nothing was written through it
+		closeUnwritten(logFD)
 		return nil, &os.PathError{Op: "fcntl", Path: name, Err: flagErr}
 	}
 	return os.NewFile(uintptr(logFD), filepath.Join(dir, name)), nil
+}
+
+// closeUnwritten closes a handle nothing was written through: a folder used
+// for looking up, or a log file that is not handed on. A failed close loses
+// no data, and the caller already returns its own result.
+func closeUnwritten(fd int) {
+	if err := unix.Close(fd); err != nil {
+		_ = err
+	}
 }
