@@ -4,6 +4,11 @@ package tools
 
 import "testing"
 
+func runConnectedFolderSandbox(t *testing.T, _ bool, run func(*testing.T)) {
+	t.Helper()
+	run(t)
+}
+
 func TestConnectedFolderDeleteRows_RefusedLock(t *testing.T) {
 	if linkRuleSandboxedTool(t) {
 		return
