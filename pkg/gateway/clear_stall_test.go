@@ -265,7 +265,7 @@ func newClearStallEnvWith(t *testing.T, provider *clearStallProvider, opts clear
 	t.Setenv("OMNIPUS_BEARER_TOKEN", "")
 	home := t.TempDir()
 	t.Setenv("OMNIPUS_HOME", home)
-	cookie, otherCookie := "", ""
+	var cookie, otherCookie string
 	users := []config.UserConfig{{Username: clearStallUser}}
 	if opts.otherUser == "" {
 		cookie, _ = laneCSeedStoreUser(t, home, clearStallUser)
