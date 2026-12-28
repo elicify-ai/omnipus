@@ -525,10 +525,18 @@ func (w *liveDocumentWatch) settle(work *liveDocumentWork, frame cdp.FrameID, lo
 			if measured.Generation != 0 && w.active() && w.lv.mgr.CaptureSessionForPanel(w.lv.sessionID) == work.cs {
 				current := work.cs.FrameState()
 				if current.CaptureID == measured.CaptureID && current.Generation == measured.Generation {
-					if errors.Is(err, errCaptureReconnecting) && !w.pictureMissing(ctx, work.cs, measured) {
+					// The page change is over, so this is not a failed round of it:
+					// only its picture is missing.
+					reconnecting := errors.Is(err, errCaptureReconnecting)
+					if reconnecting && !w.pictureMissing(ctx, work.cs, measured) {
 						return
 					}
 					w.reportFailure(nil, err)
+					if reconnecting {
+						work.cs.reportMissingPicture(measured)
+					} else {
+						work.cs.repeatRefusedPicture(measured)
+					}
 				}
 			} else {
 				w.reportFailure(work, err)
