@@ -1,6 +1,8 @@
 # Local models picked in the chat
 
-Status: ready to build, 28 Dec 2026. Part of #2366. Size: Feature (contract and `pkg/agent` change), one small landing.
+Status: Approved
+
+Ready to build, 28 Dec 2026. Part of #2366. Size: Feature (contract and `pkg/agent` change), one small landing.
 Sources: brief of Team C and rulings of the Chief Architect, both 28 Dec 2026.
 
 ## Problem

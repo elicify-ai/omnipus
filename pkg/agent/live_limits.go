@@ -8,16 +8,16 @@ package agent
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/maphash"
 	"io"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -775,13 +775,15 @@ func liveSafeURL(raw string) string {
 	return safe.String()
 }
 
+// liveMarkSeed is new at every start, so a mark says nothing outside this run.
+var liveMarkSeed = maphash.MakeSeed()
+
 // liveConnectionMark tells one saved connection from the same address saved
-// with another secret: a short hash of the address as saved and the key sent
+// with another secret: a seeded hash of the address as saved and the key sent
 // with it. It is kept in memory only, beside a remembered failure, so that a
 // corrected key or password is asked at once.
 func liveConnectionMark(t liveTarget) string {
-	sum := sha256.Sum256([]byte(t.baseURL + "\x00" + t.apiKey))
-	return hex.EncodeToString(sum[:8])
+	return strconv.FormatUint(maphash.String(liveMarkSeed, t.baseURL+"\x00"+t.apiKey), 16)
 }
 
 func liveEntryFresh(e liveLimitEntry, now time.Time) bool {
