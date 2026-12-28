@@ -56,11 +56,9 @@ var RestartGatedKeys = []config.ConfigKey{
 	config.SandboxWorkspacePathGuard,
 	config.SessionDMScope,
 	// #1519 FR-036: the filesystem model is read when the sandbox policy is
-	// built at boot (sandbox_apply.go), and the shell network proxy when the
-	// agent loop is built (loop_construct.go) — a saved change to either
-	// reaches the running gateway only through a restart.
+	// built at boot (sandbox_apply.go) — a saved change reaches the running
+	// gateway only through a restart.
 	config.SandboxFilesystemModel,
-	config.ToolsExecEnableProxy,
 	// Changing the bind host re-binds the listener (like the port), which can
 	// only happen safely on restart — so it is restart-gated like gateway.port.
 	config.GatewayHost,

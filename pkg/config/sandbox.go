@@ -255,12 +255,6 @@ type OmnipusSandboxConfig struct {
 	// "enforce on capable kernels" by the gateway boot path.
 	Mode SandboxMode `json:"mode,omitempty" env:"OMNIPUS_SANDBOX_MODE"`
 
-	// AllowNetworkOutbound permits sandboxed processes to make outbound TCP
-	// connections. When false (default), outbound connections are blocked
-	// at the Landlock/seccomp layer. Has effect only when Mode is enforce
-	// or permissive.
-	AllowNetworkOutbound bool `json:"allow_network_outbound,omitempty"`
-
 	// EgressAllowCIDRs is the operator-supplied list of CIDR ranges that are
 	// explicitly permitted for outbound connections from sandboxed children
 	// (#155 item 4). The default-deny set covers RFC1918 (10/8,
@@ -530,7 +524,7 @@ type OmnipusSandboxConfig struct {
 
 	// SSRF configures outbound-HTTP SSRF protection (SEC-24).
 	// When Enabled is true, all tool HTTP clients (web_search, skills installer,
-	// browser, exec proxy) route through the SSRFChecker which blocks
+	// browser) route through the SSRFChecker which blocks
 	// connections to private/internal IP ranges and cloud metadata endpoints.
 	// AllowInternal lists hosts, IPs, or CIDRs that are exempted from SSRF
 	// blocking (e.g. ["localhost", "10.0.0.0/8"] to allow an internal search

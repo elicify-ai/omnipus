@@ -41,10 +41,6 @@ properties:
       boot and is not rebuilt in place, so the change is persisted and takes
       effect on the next start. Omit the field to leave the model unchanged.
     example: "confined"
-  allow_network_outbound:
-    type: boolean
-    description: Allow agent tool calls to make outbound network connections.
-    example: true
   allowed_paths:
     type: array
     items:

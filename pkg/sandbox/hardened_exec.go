@@ -190,10 +190,8 @@ func emitRestrictFailure(callsite string, err error) {
 
 // isAllowedChildEnvKey reports whether name passes the allowlist for the
 // hardened-exec child environment. The allowlist itself lives in
-// pkg/childenv (a leaf package) so pkg/security's exec proxy can apply the
-// same closed set without an import cycle — pkg/sandbox's egress proxy
-// imports pkg/security for its SSRF checker, so the reverse edge cannot
-// exist. See the childenv package comment.
+// pkg/childenv (a leaf package) so other packages can apply the same closed
+// set without an import cycle. See the childenv package comment.
 func isAllowedChildEnvKey(name string) bool {
 	return childenv.AllowedKey(name)
 }

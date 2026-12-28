@@ -5920,13 +5920,6 @@ export const PermissionSettingsPatch: z.ZodType<PermissionSettingsPatch> = z
     skill_trust: ToolPolicy,
   })
   .partial();
-export const ExecProxyStatus = z
-  .object({
-    enabled: z.boolean(),
-    running: z.boolean(),
-    address: z.string().optional(),
-  })
-  .passthrough();
 export const PromptGuardResponse = z.object({
   level: z.enum(["low", "medium", "high"]),
   requires_restart: z.boolean(),
@@ -5973,7 +5966,6 @@ export const SandboxConfig = z
     mode: z.enum(["off", "permissive", "enforce"]),
     filesystem_model: z.enum(["confined", "open"]),
     applied_mode: z.string(),
-    allow_network_outbound: z.boolean(),
     allowed_paths: z.array(z.string()),
     ssrf_enabled: z.boolean(),
     ssrf_allow_internal: z.array(z.string()),
@@ -5995,7 +5987,6 @@ export const SandboxConfigUpdate = z
   .object({
     mode: z.enum(["off", "permissive", "enforce"]),
     filesystem_model: z.enum(["confined", "open"]),
-    allow_network_outbound: z.boolean(),
     allowed_paths: z.array(z.string()),
     ssrf_enabled: z.boolean(),
     ssrf_allow_internal: z.array(z.string()),
@@ -12347,7 +12338,7 @@ Includes session_start events from all agent stores and task lifecycle events.
     method: "get",
     path: "/config/pending-restart",
     alias: "getPendingRestart",
-    description: `Returns an array of entries: (a) config keys whose persisted (disk) value differs from the boot-time applied value, with reason &quot;restart_required&quot;, and (b) hot-reloaded keys whose last save did not apply since boot, with reason &quot;apply_failed&quot;. The restart_required key list (RestartGatedKeys): sandbox.mode, sandbox.audit_log, sandbox.allowed_paths, sandbox.workspace_path_guard, session.dm_scope, gateway.host, gateway.port, gateway.public_url, tools.run_in_workspace.warmup_timeout_seconds, sandbox.filesystem_model, tools.exec.enable_proxy, security.platform_auth.issuer, security.platform_auth.client_id, security.platform_auth.instance_id, security.platform_auth.keys. Hot-reload keys (prompt-injection defense level, rate limits, sandbox.auto_approve) and God Mode never appear as restart_required. An empty array means no restart is needed. For an apply_failed entry, persisted_value is read from config.json at request time; a later successful apply of that key, or a restart, removes the entry.
+    description: `Returns an array of entries: (a) config keys whose persisted (disk) value differs from the boot-time applied value, with reason &quot;restart_required&quot;, and (b) hot-reloaded keys whose last save did not apply since boot, with reason &quot;apply_failed&quot;. The restart_required key list (RestartGatedKeys): sandbox.mode, sandbox.audit_log, sandbox.allowed_paths, sandbox.workspace_path_guard, session.dm_scope, gateway.host, gateway.port, gateway.public_url, tools.run_in_workspace.warmup_timeout_seconds, sandbox.filesystem_model, security.platform_auth.issuer, security.platform_auth.client_id, security.platform_auth.instance_id, security.platform_auth.keys. Hot-reload keys (prompt-injection defense level, rate limits, sandbox.auto_approve) and God Mode never appear as restart_required. An empty array means no restart is needed. For an apply_failed entry, persisted_value is read from config.json at request time; a later successful apply of that key, or a restart, removes the entry.
 `,
     requestFormat: "json",
     response: z.array(PendingRestartEntry),
@@ -17518,27 +17509,6 @@ Invalid, empty, duplicated, overflowing or out-of-range limit returns exactly 40
   },
   {
     method: "get",
-    path: "/security/exec-proxy-status",
-    alias: "getExecProxyStatus",
-    description: `Returns whether the exec proxy is configured and currently bound. Operators use this to distinguish &quot;disabled by config&quot; from &quot;failed to bind&quot; from &quot;running normally&quot;.
-`,
-    requestFormat: "json",
-    response: ExecProxyStatus,
-    errors: [
-      {
-        status: 401,
-        description: `Authentication required or credentials invalid.`,
-        schema: ErrorResponse,
-      },
-      {
-        status: 405,
-        description: `Method not allowed.`,
-        schema: ErrorResponse,
-      },
-    ],
-  },
-  {
-    method: "get",
     path: "/security/permissions",
     alias: "getPermissionSettings",
     description: `Skills &amp; Tools spec C-2. Returns the complete stored maps: tool permissions, skill permissions, tool levels, skill levels and skill trust. It replaces the retired GET routes for tool policies and skill trust (C-22 row 6).
@@ -17758,7 +17728,7 @@ Invalid, empty, duplicated, overflowing or out-of-range limit returns exactly 40
     method: "put",
     path: "/security/sandbox-config",
     alias: "updateSandboxConfig",
-    description: `Partial update — any subset of mode, allow_network_outbound, allowed_paths, ssrf_enabled, ssrf_allow_internal, ssrf.allow_internal, auto_approve. At least one field required. mode and allowed_paths are restart-gated (requires_restart&#x3D;true). SSRF and auto_approve are hot-reloaded. A 500 with code saved_not_refreshed means the change was saved but is not in use yet (details.keys names the changed keys). Protected by RequireNotBypass middleware (returns 503 when dev_mode_bypass is active).
+    description: `Partial update — any subset of mode, allowed_paths, ssrf_enabled, ssrf_allow_internal, ssrf.allow_internal, auto_approve. At least one field required. mode and allowed_paths are restart-gated (requires_restart&#x3D;true). SSRF and auto_approve are hot-reloaded. A 500 with code saved_not_refreshed means the change was saved but is not in use yet (details.keys names the changed keys). Protected by RequireNotBypass middleware (returns 503 when dev_mode_bypass is active).
 `,
     requestFormat: "json",
     parameters: [

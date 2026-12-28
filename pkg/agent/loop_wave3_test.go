@@ -5,13 +5,11 @@
 package agent
 
 import (
-	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
@@ -73,11 +71,8 @@ func TestIsUntrustedToolResult(t *testing.T) {
 // TestBash_EgressProxy_InjectsEnvVarsIntoChild is the ADR-036 functional
 // proof for bash's UNIFIED hardening path (FR-B6): sandbox.ResolveLimits +
 // sandbox.Run inject HTTP_PROXY/HTTPS_PROXY from ExecToolDeps.Proxy
-// (*sandbox.EgressProxy) into the child's environment. This replaces the
-// pre-ADR-036 SEC-28 security.ExecProxy/ExecChildProxy mechanism, which bash
-// no longer wires — see pkg/tools/shell.go's package doc: every non-god-mode
-// invocation now routes through the ADR-035 sandbox.EgressProxy uniformly,
-// the same mechanism workspace_shell used before the merge.
+// (*sandbox.EgressProxy) into the child's environment. See the package doc
+// in pkg/tools/shell.go for the non-God Mode shell path.
 func TestBash_EgressProxy_InjectsEnvVarsIntoChild(t *testing.T) {
 	if _, err := exec.LookPath("env"); err != nil {
 		t.Skip("env binary not available")
@@ -153,52 +148,6 @@ func TestBash_EgressProxy_NotInjectedWhenNil(t *testing.T) {
 	}
 	if strings.Contains(result.ForLLM, "HTTP_PROXY=http://127.0.0.1:") {
 		t.Errorf("bash injected a loopback proxy address when Proxy=nil:\n%s", result.ForLLM)
-	}
-}
-
-// TestAgentLoopClose_StopsExecProxy ensures the exec proxy is shut down
-// when the agent loop closes. Stop() is idempotent so auto-stop and
-// explicit close can both fire without harm.
-func TestAgentLoopClose_StopsExecProxy(t *testing.T) {
-	tmpDir := t.TempDir()
-	cfg := &config.Config{
-		Agents: config.AgentsConfig{
-			Defaults: config.AgentDefaults{
-				Home:              tmpDir,
-				DefaultModel:      config.DefaultModel{Model: "test-model"},
-				MaxTokens:         4096,
-				MaxToolIterations: 10,
-			},
-			List: []config.AgentConfig{{ID: "mia", Home: tmpDir}},
-		},
-	}
-	cfg.Tools.Exec.EnableProxy = true
-
-	al := mustNewAgentLoop(t, cfg, bus.NewMessageBus(), &mockProvider{})
-	proxy := al.ExecProxy()
-	if proxy == nil {
-		t.Fatal("proxy not started")
-	}
-	addr := proxy.Addr()
-
-	al.Close()
-
-	// After close the listener must be gone — a fresh TCP dial should
-	// fail with "connection refused" (or similar). Give the OS a brief
-	// window to actually tear down the listener: bounded retry loop
-	// rather than a fixed sleep avoids flakes without hiding a hang.
-	var lastErr error
-	for i := 0; i < 50; i++ {
-		c, err := net.DialTimeout("tcp", addr, 100*time.Millisecond)
-		if err != nil {
-			lastErr = err
-			break
-		}
-		_ = c.Close()
-		time.Sleep(20 * time.Millisecond)
-	}
-	if lastErr == nil {
-		t.Errorf("proxy still accepting connections on %s after Close()", addr)
 	}
 }
 

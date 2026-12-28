@@ -880,26 +880,6 @@ export interface paths {
         patch: operations["patchPermissionSettings"];
         trace?: never;
     };
-    "/security/exec-proxy-status": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get exec SSRF proxy runtime state (SEC-28)
-         * @description Returns whether the exec proxy is configured and currently bound. Operators use this to distinguish "disabled by config" from "failed to bind" from "running normally".
-         */
-        get: operations["getExecProxyStatus"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/security/prompt-guard": {
         parameters: {
             query?: never;
@@ -962,7 +942,7 @@ export interface paths {
         get: operations["getSandboxConfig"];
         /**
          * Update sandbox configuration
-         * @description Partial update — any subset of mode, allow_network_outbound, allowed_paths, ssrf_enabled, ssrf_allow_internal, ssrf.allow_internal, auto_approve. At least one field required. mode and allowed_paths are restart-gated (requires_restart=true). SSRF and auto_approve are hot-reloaded. A 500 with code saved_not_refreshed means the change was saved but is not in use yet (details.keys names the changed keys). Protected by RequireNotBypass middleware (returns 503 when dev_mode_bypass is active).
+         * @description Partial update — any subset of mode, allowed_paths, ssrf_enabled, ssrf_allow_internal, ssrf.allow_internal, auto_approve. At least one field required. mode and allowed_paths are restart-gated (requires_restart=true). SSRF and auto_approve are hot-reloaded. A 500 with code saved_not_refreshed means the change was saved but is not in use yet (details.keys names the changed keys). Protected by RequireNotBypass middleware (returns 503 when dev_mode_bypass is active).
          */
         put: operations["updateSandboxConfig"];
         post?: never;
@@ -1642,7 +1622,7 @@ export interface paths {
         };
         /**
          * Get pending restart-gated and apply-failed config changes
-         * @description Returns an array of entries: (a) config keys whose persisted (disk) value differs from the boot-time applied value, with reason "restart_required", and (b) hot-reloaded keys whose last save did not apply since boot, with reason "apply_failed". The restart_required key list (RestartGatedKeys): sandbox.mode, sandbox.audit_log, sandbox.allowed_paths, sandbox.workspace_path_guard, session.dm_scope, gateway.host, gateway.port, gateway.public_url, tools.run_in_workspace.warmup_timeout_seconds, sandbox.filesystem_model, tools.exec.enable_proxy, security.platform_auth.issuer, security.platform_auth.client_id, security.platform_auth.instance_id, security.platform_auth.keys. Hot-reload keys (prompt-injection defense level, rate limits, sandbox.auto_approve) and God Mode never appear as restart_required. An empty array means no restart is needed. For an apply_failed entry, persisted_value is read from config.json at request time; a later successful apply of that key, or a restart, removes the entry.
+         * @description Returns an array of entries: (a) config keys whose persisted (disk) value differs from the boot-time applied value, with reason "restart_required", and (b) hot-reloaded keys whose last save did not apply since boot, with reason "apply_failed". The restart_required key list (RestartGatedKeys): sandbox.mode, sandbox.audit_log, sandbox.allowed_paths, sandbox.workspace_path_guard, session.dm_scope, gateway.host, gateway.port, gateway.public_url, tools.run_in_workspace.warmup_timeout_seconds, sandbox.filesystem_model, security.platform_auth.issuer, security.platform_auth.client_id, security.platform_auth.instance_id, security.platform_auth.keys. Hot-reload keys (prompt-injection defense level, rate limits, sandbox.auto_approve) and God Mode never appear as restart_required. An empty array means no restart is needed. For an apply_failed entry, persisted_value is read from config.json at request time; a later successful apply of that key, or a restart, removes the entry.
          */
         get: operations["getPendingRestart"];
         put?: never;
@@ -11198,11 +11178,6 @@ export interface components {
              */
             applied_mode?: string;
             /**
-             * @description Whether outbound network access is permitted from the sandbox.
-             * @example false
-             */
-            allow_network_outbound?: boolean;
-            /**
              * @description File system paths the sandboxed process may access. Empty array means use only default allowed paths.
              * @example [
              *       "/tmp/workspace"
@@ -11511,27 +11486,6 @@ export interface components {
             max_agent_tool_calls_per_minute?: number;
         };
         /**
-         * ExecProxyStatus
-         * @description Runtime state of the exec SSRF proxy returned by GET /api/v1/security/exec-proxy-status (SEC-28).
-         */
-        ExecProxyStatus: {
-            /**
-             * @description Whether the exec proxy is configured to run (cfg.Tools.Exec.EnableProxy).
-             * @example true
-             */
-            enabled: boolean;
-            /**
-             * @description Whether the proxy listener is currently bound and running.
-             * @example true
-             */
-            running: boolean;
-            /**
-             * @description Bound address in "host:port" format. Present only when running is true. Backend handler enforces this invariant; OpenAPI 3.0.3 cannot express conditional required fields.
-             * @example 127.0.0.1:19000
-             */
-            address?: string;
-        };
-        /**
          * PromptGuardResponse
          * @description Prompt injection guard level returned by GET /api/v1/security/prompt-guard.
          */
@@ -11554,7 +11508,7 @@ export interface components {
          */
         PendingRestartEntry: {
             /**
-             * @description Dotted config key path (e.g. "sandbox.mode", "gateway.port"). Restart-gated keys: sandbox.mode, sandbox.audit_log, sandbox.allowed_paths, sandbox.workspace_path_guard, session.dm_scope, gateway.host, gateway.port, gateway.public_url, tools.run_in_workspace.warmup_timeout_seconds, sandbox.filesystem_model, tools.exec.enable_proxy, security.platform_auth.issuer, security.platform_auth.client_id, security.platform_auth.instance_id, security.platform_auth.keys. For reason "apply_failed", the key is a hot-reloaded key whose last save did not apply since boot (for example sandbox.prompt_injection_level, a rate limit, or a key named in a saved_not_refreshed answer). God Mode keys never appear.
+             * @description Dotted config key path (e.g. "sandbox.mode", "gateway.port"). Restart-gated keys: sandbox.mode, sandbox.audit_log, sandbox.allowed_paths, sandbox.workspace_path_guard, session.dm_scope, gateway.host, gateway.port, gateway.public_url, tools.run_in_workspace.warmup_timeout_seconds, sandbox.filesystem_model, security.platform_auth.issuer, security.platform_auth.client_id, security.platform_auth.instance_id, security.platform_auth.keys. For reason "apply_failed", the key is a hot-reloaded key whose last save did not apply since boot (for example sandbox.prompt_injection_level, a rate limit, or a key named in a saved_not_refreshed answer). God Mode keys never appear.
              * @example sandbox.mode
              */
             key: string;
@@ -13059,11 +13013,6 @@ export interface components {
              * @enum {string}
              */
             filesystem_model?: "confined" | "open";
-            /**
-             * @description Allow agent tool calls to make outbound network connections.
-             * @example true
-             */
-            allow_network_outbound?: boolean;
             /**
              * @description List of host filesystem paths the agent is allowed to read/write. Restart-gated. Must be absolute paths; empty list clears all exceptions.
              * @example [
@@ -23913,36 +23862,6 @@ export interface operations {
             };
         };
     };
-    getExecProxyStatus: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Exec proxy runtime state. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ExecProxyStatus"];
-                };
-            };
-            401: components["responses"]["401Unauthorized"];
-            /** @description Method not allowed. */
-            405: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
     getPromptGuard: {
         parameters: {
             query?: never;
@@ -33454,7 +33373,6 @@ export type AuditEntry = components["schemas"]["AuditEntry"];
 export type AuditLogResponse = components["schemas"]["AuditLogResponse"];
 export type AuditLogToggle = components["schemas"]["AuditLogToggle"];
 export type RateLimitConfig = components["schemas"]["RateLimitConfig"];
-export type ExecProxyStatus = components["schemas"]["ExecProxyStatus"];
 export type PromptGuardResponse = components["schemas"]["PromptGuardResponse"];
 export type PendingRestartEntry = components["schemas"]["PendingRestartEntry"];
 export type GatewayRestartResponse = components["schemas"]["GatewayRestartResponse"];

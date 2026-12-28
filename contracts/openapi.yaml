@@ -1567,8 +1567,6 @@ components:
       $ref: ./components/schemas/AuditLogToggle.yaml
     RateLimitConfig:
       $ref: ./components/schemas/RateLimitConfig.yaml
-    ExecProxyStatus:
-      $ref: ./components/schemas/ExecProxyStatus.yaml
     PromptGuardResponse:
       $ref: ./components/schemas/PromptGuardResponse.yaml
     PendingRestartEntry:
@@ -4919,30 +4917,6 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
               example:
                 error: "The settings were saved, but could not be applied to running agents. Retry applying the change, or restart Omnipus."
-  /security/exec-proxy-status:
-    get:
-      operationId: getExecProxyStatus
-      summary: Get exec SSRF proxy runtime state (SEC-28)
-      description: 'Returns whether the exec proxy is configured and currently bound. Operators use this to distinguish "disabled by config" from "failed to bind" from "running normally".
-
-        '
-      tags:
-      - Security
-      responses:
-        '200':
-          description: Exec proxy runtime state.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ExecProxyStatus'
-        '401':
-          $ref: '#/components/responses/401Unauthorized'
-        '405':
-          description: Method not allowed.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
   /security/prompt-guard:
     get:
       operationId: getPromptGuard
@@ -5074,7 +5048,7 @@ paths:
     put:
       operationId: updateSandboxConfig
       summary: Update sandbox configuration
-      description: "Partial update \u2014 any subset of mode, allow_network_outbound, allowed_paths, ssrf_enabled, ssrf_allow_internal, ssrf.allow_internal, auto_approve. At least one field required. mode and allowed_paths are restart-gated (requires_restart=true). SSRF and auto_approve are hot-reloaded. A 500 with code saved_not_refreshed means the change was saved but is not in use yet (details.keys names the changed keys). Protected by RequireNotBypass middleware (returns 503 when dev_mode_bypass is active).\n"
+      description: "Partial update \u2014 any subset of mode, allowed_paths, ssrf_enabled, ssrf_allow_internal, ssrf.allow_internal, auto_approve. At least one field required. mode and allowed_paths are restart-gated (requires_restart=true). SSRF and auto_approve are hot-reloaded. A 500 with code saved_not_refreshed means the change was saved but is not in use yet (details.keys names the changed keys). Protected by RequireNotBypass middleware (returns 503 when dev_mode_bypass is active).\n"
       tags:
       - Security
       requestBody:
@@ -7071,7 +7045,7 @@ paths:
         sandbox.allowed_paths, sandbox.workspace_path_guard, session.dm_scope,
         gateway.host, gateway.port, gateway.public_url,
         tools.run_in_workspace.warmup_timeout_seconds,
-        sandbox.filesystem_model, tools.exec.enable_proxy,
+        sandbox.filesystem_model,
         security.platform_auth.issuer, security.platform_auth.client_id,
         security.platform_auth.instance_id, security.platform_auth.keys.
         Hot-reload keys (prompt-injection defense level, rate limits,
