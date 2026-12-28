@@ -371,7 +371,7 @@ export function sendBound(submission: Submission, drained = false): Promise<void
   }
   // A new chat keeps its line when it is saved, else a later message overtakes one still uploading.
   const chat = keyOfOrigin(sub.origin)
-  const key = useDraftStore.getState().keyBySession[chat] ?? chat
+  const key = chainKey(chat)
   const previous = chains.get(key)
   // While a file uploads and no answer runs, a new message goes behind the older ones in the queue.
   if (previous && !drained && !useChatStore.getState().sessionsById[chat]?.isStreaming && hasWaitingMessage(chat)) {
@@ -392,12 +392,27 @@ export function sendBound(submission: Submission, drained = false): Promise<void
   void settled.then(() => {
     if (chains.get(key) === settled) chains.delete(key)
     // Nothing else wakes the queue when this message was not handed over. One
-    // that went back into the queue itself waits for its own release.
+    // that went back into the queue itself waits for its own release, and
+    // without a connection the queue waits for the connection to be ready.
     const { outboundQueue, pendingDrainQueue, drainOutboundQueue } = useChatStore.getState()
     const waitsAgain = [...outboundQueue, ...pendingDrainQueue].some((item) => typeof item !== 'string' && item.id === sub.clientMessageId)
-    if (!waitsAgain) drainOutboundQueue()
+    if (!waitsAgain && currentSendCapability() === 'supported' && !openChatPrepares()) drainOutboundQueue()
   })
   return settled
+}
+
+/** The line a chat's messages go out in: a new chat keeps its key when it is saved. */
+function chainKey(chat: string): string {
+  return useDraftStore.getState().keyBySession[chat] ?? chat
+}
+
+/**
+ * While a message of the open chat is still being prepared, the next waiting
+ * one stays in the queue: taken out now, it would join the same answer. It is
+ * woken again when that message has settled.
+ */
+function openChatPrepares(): boolean {
+  return chains.has(chainKey(openDraftKey()))
 }
 
 /** Capability gate. Returns true when the submission may proceed now. */
@@ -870,7 +885,7 @@ subscribeConnectionEvents((event) => {
     }
     return
   }
-  if (event.type === 'capability' && event.capability === 'supported' && useConnectionStore.getState().connection === event.connection) {
+  if (event.type === 'capability' && event.capability === 'supported' && useConnectionStore.getState().connection === event.connection && !openChatPrepares()) {
     useChatStore.getState().drainOutboundQueue()
   }
 })
