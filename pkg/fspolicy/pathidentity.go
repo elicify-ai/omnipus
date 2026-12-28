@@ -302,7 +302,7 @@ func GrantedRootOf(path string, roots []string) (root string, length int) {
 	exists := true
 	top := len(filepath.VolumeName(path)) + 1
 	for end := top; end <= len(path); end++ {
-		if end > top && end < len(path) && !os.IsPathSeparator(path[end]) {
+		if rest := path[end:]; end > top && rest != "" && !os.IsPathSeparator(rest[0]) {
 			continue
 		}
 		part := path[:end]
