@@ -276,7 +276,7 @@ When an agent asks you questions, a card docks above the message box with one ta
 
 - **↑** and **↓** move between the options and the free-text field; **Space** selects or clears an option.
 - **Enter** confirms the question and moves to the next unanswered one. Choosing an option — by click or **Space** — never moves on by itself; on a question with nothing chosen yet, **Enter** on an option picks it and moves on in one step.
-- Each question except the last shows **Next**; the last is confirmed with **Answer**, which sends every answer at once and is available only when every question is answered. **Cancel** sends nothing.
+- Each question except the last shows **Next**; the last is confirmed with **Answer**, which sends every answer at once and is available only when every question is answered. **Cancel** sends no answers: the agent is told that you cancelled, that it must not do what it asked about or choose an option for you, and that it should ask what you want instead.
 - No option is chosen for you in advance — the recommended one is only listed first and marked.
 
 ### Providing a secret

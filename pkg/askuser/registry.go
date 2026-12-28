@@ -497,7 +497,8 @@ func (r *Registry) Submit(cardID, sessionID, user string, answers []SubmittedAns
 
 // CancelByUser cancels the pending set from the card's Cancel affordance
 // (US-1 S4): selections are discarded, no answers, and a submission-free
-// resume turn carries {"status":"cancelled"} so the agent decides next steps.
+// resume turn carries the cancelled status plus the instruction not to act on
+// the question or choose for the person.
 func (r *Registry) CancelByUser(cardID, sessionID string) error {
 	set, err := r.cancelCommon(cardID, sessionID)
 	if err != nil {
@@ -884,7 +885,14 @@ func (r *Registry) persistUserResumeRecord(set *PendingSet, text string) error {
 type resumePayload struct {
 	Status  SetStatus `json:"status"`
 	Answers []Answer  `json:"answers,omitempty"`
+	// Instruction tells the agent what a set without answers means.
+	Instruction string `json:"instruction,omitempty"`
 }
+
+// cancelledInstruction goes to the agent with every cancelled set. The bare
+// status was not enough: an agent took its own recommended option after a
+// cancel and acted on it.
+const cancelledInstruction = "The person cancelled this question. Do not do what you asked about, and do not pick an option for them. Ask what they want instead."
 
 // resumeMessagePrefix opens every §0.2 resume message. ResumeMessage renders
 // with it and ParseResumeCardID recognizes it — keep the two in lockstep.
@@ -895,11 +903,16 @@ const resumeMessagePrefix = "Answers to your questions (card_id="
 //	Answers to your questions (card_id=<id>): {"status":...,"answers":[...]}
 //
 // with each answered question's TEXT echoed alongside its answer (o-R2-1).
-// A cancelled set carries no answers (FR-4).
+// A cancelled set carries no answers (FR-4) but an "instruction" for the
+// agent. It is a field of the payload, never text around it: the readers
+// below, and the chat reload, recognize the message by its exact form.
 func ResumeMessage(set *PendingSet) (string, error) {
 	p := resumePayload{Status: set.Status}
-	if set.Status == StatusAnswered {
+	switch set.Status {
+	case StatusAnswered:
 		p.Answers = cloneAnswers(set.Answers)
+	case StatusCancelled:
+		p.Instruction = cancelledInstruction
 	}
 	data, err := json.Marshal(p)
 	if err != nil {

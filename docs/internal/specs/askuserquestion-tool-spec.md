@@ -25,7 +25,7 @@
 1. Owner-session call, valid → pending persists, card frame emits, turn parks, composer locks with reason. *(FR-1, FR-2)*
 2. Selection on Q1 → tab marks, auto-advance to next unselected, n/M updates. *(FR-10)*
 3. All questions selected/free-texted → Answer press → server-validated submission (FR-6) → registry record updated with answers → **resume turn starts with the correlated answers message (§0.2)** → card collapses to the record → composer unlocks. *(FR-3)*
-4. Cancel at any point → submission-free resume with `{"status":"cancelled"}`, **no answers, selections discarded — uniform on every surface**; card collapses to a "cancelled" record; the agent decides next steps. *(FR-4)*
+4. Cancel at any point → submission-free resume with `{"status":"cancelled","instruction":"…"}`, **no answers, selections discarded — uniform on every surface**; the instruction tells the agent not to do what it asked about, not to pick an option for the person, and to ask what they want instead; card collapses to a "cancelled" record. *(FR-4)*
 5. `multi_select: true` → list answers. (Multi-select visual: mock v3 required before implementation — flagged.)
 
 ### US-2 (P0) — Free text always, via the card
