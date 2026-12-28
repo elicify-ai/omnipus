@@ -29,6 +29,10 @@ import (
 const offerDocumentWait = 5 * time.Second
 const offerDocumentPanel = "document-offer"
 
+// The two server sentences retired from viewer wire status.
+const retiredWatchOverflowSentence = "The browser could not keep up with page changes"
+const retiredPagePictureSentence = "The browser could not confirm the new page picture"
+
 type offerDocumentCDP struct {
 	mu          sync.Mutex
 	session     string
@@ -105,15 +109,16 @@ func (d *offerDocumentCDP) flood(t *testing.T) {
 }
 
 type documentVideoOfferFixture struct {
-	manager       *browser.BrowserManager
-	viewer        *websocket.Conn
-	agentID       string
-	cdp           *offerDocumentCDP
-	clicks        <-chan string
-	logs          string
-	geometry      func(int, int, float64)
-	frames        <-chan []byte
-	retiredStatus *atomic.Bool
+	manager        *browser.BrowserManager
+	viewer         *websocket.Conn
+	agentID        string
+	cdp            *offerDocumentCDP
+	clicks         <-chan string
+	logs           string
+	geometry       func(int, int, float64)
+	frames         <-chan []byte
+	retiredStatus  *atomic.Bool
+	retiredPicture *atomic.Bool
 }
 
 func newDocumentVideoOfferFixture(t *testing.T, discovery <-chan struct{}) documentVideoOfferFixture {
@@ -168,6 +173,7 @@ func newDocumentVideoOfferFixtureWithInput(t *testing.T, discovery <-chan struct
 	require.NoError(t, viewer.SetReadDeadline(time.Time{}))
 	frames := make(chan []byte, 64)
 	retiredStatus := new(atomic.Bool)
+	retiredPicture := new(atomic.Bool)
 	done := make(chan struct{})
 	quit := make(chan struct{})
 	go func() {
@@ -178,8 +184,12 @@ func newDocumentVideoOfferFixtureWithInput(t *testing.T, discovery <-chan struct
 			if err != nil {
 				return
 			}
-			if strings.Contains(string(raw), "The browser could not keep up with page changes") {
+			text := string(raw)
+			if strings.Contains(text, retiredWatchOverflowSentence) {
 				retiredStatus.Store(true)
+			}
+			if strings.Contains(text, retiredPagePictureSentence) {
+				retiredPicture.Store(true)
 			}
 			select {
 			case frames <- raw:
@@ -189,7 +199,7 @@ func newDocumentVideoOfferFixtureWithInput(t *testing.T, discovery <-chan struct
 		}
 	}()
 	t.Cleanup(func() { close(quit); _ = viewer.Close(); <-done })
-	return documentVideoOfferFixture{manager: mgr, viewer: viewer, agentID: agentID, cdp: d, clicks: clicks, logs: logs, geometry: geometry, frames: frames, retiredStatus: retiredStatus}
+	return documentVideoOfferFixture{manager: mgr, viewer: viewer, agentID: agentID, cdp: d, clicks: clicks, logs: logs, geometry: geometry, frames: frames, retiredStatus: retiredStatus, retiredPicture: retiredPicture}
 }
 
 func TestBrowserVideoOfferFollowsPageAfterDocumentWatchOverflow(t *testing.T) {
@@ -229,6 +239,7 @@ func TestBrowserVideoOfferFollowsPageAfterDocumentWatchOverflow(t *testing.T) {
 		require.NotEqual(t, before.CaptureID, fresh.FrameState().CaptureID)
 		offerPicture, wire := f.confirmRecoveryOfferPicture(t, fresh, recaptures, 17)
 		f.requirePageFollowed(t, fresh, recaptures, offerPicture, wire)
+		f.requireNoRetiredStatus(t)
 	})
 
 	t.Run("before_first_video", func(t *testing.T) {
@@ -244,6 +255,7 @@ func TestBrowserVideoOfferFollowsPageAfterDocumentWatchOverflow(t *testing.T) {
 		first, recaptures := f.registerFreshVideo(t)
 		offerPicture, wire := f.confirmRecoveryOfferPicture(t, first, recaptures, 17)
 		f.requirePageFollowed(t, first, recaptures, offerPicture, wire)
+		f.requireNoRetiredStatus(t)
 	})
 }
 
@@ -303,6 +315,7 @@ func TestBrowserVideoOfferConfirmsNewPageDuringMeasuredRecovery(t *testing.T) {
 			wire.requireAnswerOrRetry(t, f, picture, offerID)
 			f.requireViewerPicture(t, picture, wire)
 			wire.checkThroughWriterFence(t, f)
+			f.requireNoRetiredStatus(t)
 		})
 	}
 }
@@ -427,12 +440,10 @@ func (f documentVideoOfferFixture) confirmAnswer(t *testing.T, cs *browser.Captu
 
 func (f documentVideoOfferFixture) requireOverflow(t *testing.T) {
 	t.Helper()
-	// The fake browser uses real loopback I/O. Use actual status/log observations
-	// to synchronize give-up, not a sleep or the assumption that a write drained.
+	// The fake browser uses real loopback I/O. Use the actual log observation to
+	// synchronize give-up, not a viewer status, a sleep or the assumption that a
+	// write drained.
 	require.Eventually(t, func() bool {
-		if f.retiredStatus.Load() {
-			return true // The pre-repair branch exposes give-up only as a viewer message.
-		}
 		data, err := os.ReadFile(f.logs)
 		if err != nil {
 			return false
@@ -440,6 +451,39 @@ func (f documentVideoOfferFixture) requireOverflow(t *testing.T) {
 		text := strings.ToLower(string(data))
 		return strings.Contains(text, "could not keep up with page changes") || strings.Contains(text, "document watch") && strings.Contains(text, "overflow")
 	}, offerDocumentWait, 10*time.Millisecond, "setup: page watch did not report give-up after the flood")
+}
+
+// requireNoRetiredStatus pins the two retired document sentences off the
+// viewer wire. The probe is a real completion point: its error reply travels
+// over the same viewer socket and is queued through the same ordered critical
+// writer queue as browser_status, so once the reader goroutine has seen the
+// reply, every frame the server sent before the fence has already been
+// inspected. No fixed sleep is involved.
+func (f documentVideoOfferFixture) requireNoRetiredStatus(t *testing.T) {
+	t.Helper()
+	const probe = "omnipus-retired-status-probe"
+	require.NoError(t, f.viewer.WriteMessage(websocket.TextMessage, []byte(`{"type":"`+probe+`"}`)))
+	deadline := time.After(offerDocumentWait)
+	for {
+		select {
+		case raw, ok := <-f.frames:
+			require.True(t, ok, "viewer disconnected before the retired-status writer fence reply")
+			var reply struct {
+				Type    string `json:"type"`
+				Message string `json:"message"`
+			}
+			require.NoError(t, json.Unmarshal(raw, &reply))
+			if reply.Type == "error" && strings.Contains(reply.Message, probe) {
+				require.False(t, f.retiredStatus.Load(),
+					"the retired page-watch overflow status must not be sent to a viewer (%q)", retiredWatchOverflowSentence)
+				require.False(t, f.retiredPicture.Load(),
+					"the retired page-picture status must not be sent to a viewer (%q)", retiredPagePictureSentence)
+				return
+			}
+		case <-deadline:
+			t.Fatal("viewer did not receive the retired-status writer fence reply")
+		}
+	}
 }
 
 func (f documentVideoOfferFixture) requirePaint(t *testing.T, loader string) {

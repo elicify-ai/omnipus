@@ -476,7 +476,7 @@ type ToolExecEndPayload struct {
 	ForLLMLen  int
 	ForUserLen int
 	IsError    bool
-	// Cancelled is a confirmed terminal cancellation, distinct from an error.
+	// Cancelled is a terminal display outcome for this call, not a turn Stop.
 	Cancelled bool
 	Async     bool
 	// Result is the tool's ForLLM content, forwarded to the browser via WebSocket

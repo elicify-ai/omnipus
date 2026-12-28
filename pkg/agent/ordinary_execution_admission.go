@@ -41,7 +41,12 @@ func refuseOrdinaryIfStale(err error) error {
 
 // The worker's outer processTurn owns this carrier through its continuation,
 // response and typing-stop tails. A direct processMessage owns its own carrier.
-type ordinaryExecutionEntry struct{ disposition *executionDisposition }
+type ordinaryExecutionEntry struct {
+	disposition *executionDisposition
+	// The producer's identity travels to the worker's outbound decision.
+	// Successive steering turns can share a disposition but never a turn ID.
+	replyTurnID string
+}
 type ordinaryExecutionEntryKey struct{}
 
 func ordinaryExecutionContext(ctx context.Context) (context.Context, *ordinaryExecutionEntry) {
@@ -52,6 +57,13 @@ func ordinaryExecutionContext(ctx context.Context) (context.Context, *ordinaryEx
 func ordinaryExecutionFromContext(ctx context.Context) *ordinaryExecutionEntry {
 	entry, _ := ctx.Value(ordinaryExecutionEntryKey{}).(*ordinaryExecutionEntry)
 	return entry
+}
+
+func ordinaryReplyTurnID(ctx context.Context) string {
+	if entry := ordinaryExecutionFromContext(ctx); entry != nil {
+		return entry.replyTurnID
+	}
+	return ""
 }
 
 func ordinaryDispositionFromContext(ctx context.Context) *executionDisposition {
