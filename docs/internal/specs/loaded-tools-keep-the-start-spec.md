@@ -61,6 +61,15 @@ Nothing new on the screen; no setting. After the agent finds a tool or a skill i
 - **R18 Change of model or provider, and fallback.** Entries are neutral. Each request is written in the form of the provider it goes to (R5, R6 or R7), so a tool loaded under one provider is loaded under the next. A tool loaded in an earlier turn is handled like one loaded in this turn.
 - **R19 Limit.** Claude needs at least one tool that is not deferred. Our own search tool is one whenever something can be loaded, so no code is needed beyond a test.
 - **R20 Unreachable server:** its tools stay in the request; a call returns the existing error. Only R13 removes them.
+- **R21 Second try when Claude refuses the new form (temporary).**
+  - **When.** Only if all three hold: the provider answers with HTTP status 400; no part of the answer has begun (no stream event was received); the refused request really carried the new form, that is at least one tool with `defer_loading` in `tools`.
+  - **What.** The request is sent once more, exactly one second try, to the same model, in the form of R7: loaded tools sorted into `tools`, no `defer_loading`, the search results as plain result text.
+  - **Through the path for a changed earlier part.** The second try is a declared rewrite with cause `tools` (`append-only-request-assembly-spec.md`, FR-014 and the cause-scope table): one boundary is recorded, and the kept thinking before it is left out once and not sent again in that turn (FR-005); otherwise the second try would be refused as well. It goes through the one function of the agent loop that declares a rewrite before a request is checked (FR-012); that function is built with the append-only work and has no name in the code yet. No second way to leave thinking out is added.
+  - **Order with the other rules for a refused request.** This try comes first, also when the 400 is a refusal of kept thinking (FR-017 there) or the request carried an effort setting. Today's handling starts only after the second try was refused too, and then for the first refusal as if R21 did not exist.
+  - **Outcome.** If the second try succeeds, the conversation stays in the form of R7 from then on. If it is refused too, the cause was something else: the error path of today runs unchanged, and the conversation keeps the new form.
+  - **Remembered** in memory only, per conversation. After a restart the new form is tried again. No setting. Nothing is shown to the person.
+  - **Log.** One warn line per first refusal, component `agent`, message `loaded tool form refused`, fields `provider`, `model`, `status`, `error_type` (the provider's error type), `second_try` (`accepted` or `refused`). No text from the request and none of the provider's message text.
+  - **Removal.** R21, its code and its tests are removed by the team that owns this spec once a live instance shows that the new form works: at least 100 requests to native Claude sent right after a tool search, the share of them that reuse nothing at the ordinary level (about 5 %, against 19 of 19 before), and not one `loaded tool form refused` line in that time. If the line does appear, R5 is given up and Claude stays under R7 for good; R21 is removed then too.
 
 ## 3. Answers the design depends on
 
@@ -73,7 +82,9 @@ Nothing new on the screen; no setting. After the agent finds a tool or a skill i
 | Works with our own search? | Yes: "return a standard `tool_result` with `tool_reference` blocks in the content array"; "Every tool referenced must have a corresponding tool definition in the top-level `tools` parameter". | same |
 | ChatGPT form | "Tools in an `additional_tools` item become available only after that item appears in the input. … preserve the item's position". To take a tool away: "remove it from the … item you supplied. Changing the list invalidates the model's cache from that point on." `additional_tools` items take no cache breakpoint. | OpenAI, tool search; prompt caching |
 
-**Unknown:** whether the ChatGPT sign-in accepts `additional_tools`; whether Claude accepts a text block beside the references in one result (this spec sends references only). The sentence on appending a deferred tool stands in a list item that also names a beta header for offering the tool by a system message; this spec offers it through the search result, for which the tool search page names no header. This is not checked against the provider before the landing. If the provider refused such a request, it would take the existing path for a refused request, and Claude stays under R7.
+**Unknown:** whether the ChatGPT sign-in accepts `additional_tools`; whether Claude accepts a text block beside the references in one result (this spec sends references only).
+
+**The beta header in the first source.** The sentence on appending a deferred tool stands in a list item that names a beta header. That header belongs to offering the tool by a system message (`tool_addition`). This spec does not offer a tool that way: it refers to it in the result of our own search, and for that way the second source counts, which names no header (neither does the tool search page). Whether the provider accepts such a request is still not checked against it before the landing. If it refuses, R21 applies: one second try in the form of R7, and the conversation stays there.
 
 ## 4. Where the code changes
 
@@ -87,8 +98,9 @@ Nothing new on the screen; no setting. After the agent finds a tool or a skill i
 | `pkg/providers/anthropic/provider.go::translateTools`, `anthropicToolResult`; `cache_marks.go::markCache` | R5 | 35 |
 | `pkg/providers/openai_responses_common/responses_common.go::TranslateMessages`, `TranslateTools` | R6 | 35 |
 | `pkg/agent/context.go::buildActiveSkillsContext` (deleted), `loop_slash.go::activeSkillNames`, `loop_run_turn.go` (two callers) | R11 | 45 |
+| `pkg/agent/loop_run_turn.go::callProviderOnce` (before `effort_request.go::callWithEffort` handles the refusal), `prompt_cache_sessions.go::sessionPromptCache` (one flag per conversation, memory only) | R21, temporary | 65 |
 
-About 265 lines. No contract file, no screen. The stored format gains one private field.
+About 330 lines, 65 of them temporary (R21). No contract file, no screen. The stored format gains one private field.
 
 ## 5. Tests
 
@@ -134,6 +146,10 @@ Tests still to write:
 | R18 | `TestProviderSwitch_SameEntriesOtherForm` | Same history sent to Claude, ChatGPT and a third provider gives R5, R6 and R7; a tool loaded in an earlier turn included | Decide the form once per conversation |
 | R19 | `TestClaudeRequest_SearchToolNotDeferred` | With loaded tools present, our search tool is in `tools` without `defer_loading` | Defer every tool |
 | R20 | `TestUnreachableServer_ToolsStay` | Server down between two requests: request bytes equal; a call returns the existing error | Drop the tools of a server that does not answer |
+| R21 | `TestClaudeFormRefused_ThenAccepted` | Stand-in answers 400 to the first request that carries a deferred tool and accepts the next: exactly two requests for that step; the second has no `defer_loading`, no `tool_reference`, the loaded tool sorted in, and no thinking from before; one boundary with cause `tools`; the person gets the answer and no fallback line; the next load in this conversation is sent in the form of R7 with one request; a new process on the same archive tries the new form again; one log line with status 400, the error type and `second_try=accepted`, and a marker word from the request in no log line | Do not try again; try again in the same form; keep the thinking in the second try; save the remembered form |
+| R21 | `TestClaudeFormRefused_Twice` | Stand-in answers 400 to both: exactly two requests, then the same visible outcome as the same refusal gives without R21 (fallback line, or the rejected-request message); `second_try=refused`; the next load in this conversation uses the new form again | Remember the form of R7 after a refused second try; send a third time |
+| R21 | `TestClaudeFormRetry_OnlyItsCase` (table) | No second try in the form of R7 for: status 429, 500 and 529 on a request with the new form; a 400 on a request without any deferred tool; an error that arrives after the answer began; a 400 on the ChatGPT sign-in. No `loaded tool form refused` line in any row | Try again on any error; on any 400; without looking at the request |
+| R21 | `TestOrdinaryConversation_OneRequestPerStep` | A conversation with a load that the stand-in accepts: exactly one request per step, no boundary, no log line of R21 | Always send in both forms; send a probe first |
 | Scenario | `TestLoadedTool_NoMissOnClaudeAndChatGPT` (stand-in that reports reuse by comparing the beginning with the request before) | The changed scenario in `prompt-caching-spec.md`: no miss for Claude and ChatGPT, one miss elsewhere | Any change before the conversation on a load |
 
 ## 6. Hands-on test with real models
