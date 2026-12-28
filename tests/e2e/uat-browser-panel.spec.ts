@@ -1153,7 +1153,7 @@ test.describe('UAT Group C — the live browser panel', () => {
 });
 
 test.describe('UAT Group C — the live browser panel', () => {
-  test('UAT-16 — a video failure is visible, names a real reason, and offers a Retry', async ({
+  test('UAT-16 — a video failure is visible, logs its real reason, and offers a Retry', async ({
     page,
   }, testInfo) => {
     test.setTimeout(240_000);
@@ -1172,6 +1172,9 @@ test.describe('UAT Group C — the live browser panel', () => {
       Object.defineProperty(window, 'RTCPeerConnection', { value: boom, configurable: true });
       Object.defineProperty(window, 'webkitRTCPeerConnection', { value: boom, configurable: true });
     });
+
+    const logged: string[] = [];
+    page.on('console', (message) => logged.push(message.text()));
 
     const panel = browserLivePanel(page);
     const retry = retryControl(page).first();
@@ -1213,17 +1216,24 @@ test.describe('UAT Group C — the live browser panel', () => {
         'the WebRTC failure surface was never reached. This is an environment collision, not a result.',
     ).toBe(false);
 
-    // The point of removing the fallback was that the REAL reason reaches the
-    // operator. A generic "connection issue" re-hides it.
+    // live-browser-view-recovery-spec.md, P3: one plain sentence and one Retry.
+    // Reasons go to the log only, and there the REAL one must be found.
     expect(
       shown,
-      'the panel showed a Retry but no readable explanation of what failed',
-    ).toMatch(/video|WebRTC|capture/i);
+      'the panel showed a Retry but not the sentence that says what is wrong',
+    ).toContain("The live view isn't connected.");
     expect(
-      /connection issue|something went wrong|unknown error/i.test(shown) &&
-        !/WebRTC blocked by UAT-16|pc-create-failed|capture|turned off|isn't supported/i.test(shown),
-      `the panel reported only a generic reason: ${JSON.stringify(shown.slice(0, 300))}`,
-    ).toBe(false);
+      await retryControl(page).count(),
+      'one message has one Retry',
+    ).toBe(1);
+    expect(
+      shown,
+      'the technical reason belongs in the log, not on the screen',
+    ).not.toMatch(/WebRTC|pc-create-failed/i);
+    expect(
+      logged.filter((line) => /WebRTC blocked by UAT-16|pc-create-failed/.test(line)),
+      'the real reason of the failure must be in the browser log',
+    ).not.toHaveLength(0);
 
     // And it must not be showing a picture that is not live.
     expect(
@@ -1236,16 +1246,32 @@ test.describe('UAT Group C — the live browser panel', () => {
     ).toBe(0);
 
     // Retry must do something honest: recover, or fail again WITH a reason.
+    // Retry starts both connections and the 15 s clock afresh, so the same
+    // failure is reported again only after those 15 s.
     await retry.click();
-    await page.waitForTimeout(3_000);
-    const afterRetry = (await panel.innerText()).trim();
-    await note(testInfo, 'after-retry-panel-text', afterRetry);
-    const recovered = (await browserLiveVideo(page).count()) > 0;
-    const stillReporting = (await retryControl(page).count()) > 0;
-    expect(
-      recovered || stillReporting,
-      'after Retry the panel neither recovered video nor kept reporting a failure — it went quiet, ' +
-        'which is the blank-panel outcome this case exists to rule out',
-    ).toBe(true);
+    await expect
+      .poll(
+        async () =>
+          (await browserLiveVideo(page).count()) > 0 ||
+          (await panel.innerText()).includes('Connecting to the live browser…'),
+        {
+          message: 'Retry must really start again: the opening text or the picture has to appear',
+          timeout: 5_000,
+        },
+      )
+      .toBe(true);
+    await note(testInfo, 'after-retry-panel-text', (await panel.innerText()).trim());
+    await expect
+      .poll(
+        async () =>
+          (await browserLiveVideo(page).count()) > 0 || (await retryControl(page).count()) > 0,
+        {
+          message:
+            'after Retry the panel neither recovered video nor reported the failure again — it went ' +
+            'quiet, which is the blank-panel outcome this case exists to rule out',
+          timeout: 30_000,
+        },
+      )
+      .toBe(true);
   });
 });

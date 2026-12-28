@@ -952,7 +952,7 @@ class NativeMediaPeer extends Peer {
   oniceconnectionstatechange?: () => void
   ontrack?: (event: RTCTrackEvent) => void
   addTransceiver() {}
-  override setRemoteDescription = vi.fn(async (_description?: RTCSessionDescriptionInit) => {})
+  override setRemoteDescription = vi.fn<(description?: RTCSessionDescriptionInit) => Promise<void>>(async () => {})
   presentStream(id: string) {
     const track = { kind: 'video', readyState: 'live', muted: false }
     const stream = { id, getVideoTracks: () => [track] } as unknown as MediaStream
