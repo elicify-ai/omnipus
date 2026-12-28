@@ -321,12 +321,17 @@ func TestLaneB22310ImageModelApplyFailureRetriesSameSavedPairWithoutSecondAudit(
 			laneB2RequireSavedNotRefreshed(t, request(), tc.keys)
 			f.expectDisk(t, tc.provider, tc.model)
 			laneB2ImageExpectModel(t, get(), "openrouter", old, "ready", "")
-			f.expectPending(t, tc.pending)
 			f.expectAudit(t, first, changed)
-			laneB2RequireSavedNotRefreshed(t, request(), tc.keys)
-			f.expectPending(t, tc.pending)
-			f.expectAudit(t, first, changed)
+			// Pending-restart cannot read the settings diff while the roster is blocked.
 			restoreRoster()
+			f.expectPending(t, tc.pending)
+
+			restoreRetryRoster := blockImageModelRosterRefresh(t, f.api)
+			defer restoreRetryRoster()
+			laneB2RequireSavedNotRefreshed(t, request(), tc.keys)
+			f.expectAudit(t, first, changed)
+			restoreRetryRoster()
+			f.expectPending(t, tc.pending)
 			w := request()
 			if tc.method == http.MethodPut {
 				laneB2ImageExpectModel(t, w, tc.provider, tc.model, "ready", "")
