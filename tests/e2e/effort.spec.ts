@@ -13,6 +13,7 @@ import { openSessionByDeepLink } from './fixtures/session-setup'
 import { stubOnboarding } from './fixtures/onboarding-stubs'
 import { wireHistoryPage, wireHistorySnapshot, wireAvailableDetail, fixtureHistoryPosition } from '../chat-history-paging/legacy-wire'
 import type { ClientFrame, ServerFrame } from '../../src/lib/api/generated/asyncapi-types'
+import type { Provider } from '../../src/lib/api/generated/openapi-types'
 import { WsFrame } from '../../src/lib/api/generated/ws-schemas'
 
 // A fixture model id (never a real one: scripts/check-no-hardcoded-e2e-model.sh); the
@@ -23,14 +24,15 @@ const CATALOG={schema_version:'2.0.0',version:'v2026.10.31',updated_at:'2026-10-
  default_resize_limits:{long_edge_px:2048,max_bytes:10485760},providers:[{id:'openrouter',name:'OpenRouter',company:'OpenRouter',api:'https://openrouter.ai/api/v1',protocol:'openai-compatible',protocols:[{protocol:'openai-compatible',api:'https://openrouter.ai/api/v1'}],tier:'popular',auth_methods:['api_key'],aliases:[],locality:'cloud',models:[{
  id:MODEL,name:MODEL,context_window:128000,max_output_tokens:8192,input_modalities:['text'],tool_call:true,status:'active',reasoning:{levels:['none','low','high','max'],switch:false}}]}]}
 
-type Environment={origin:string;sessionId:string;otherId:string;agentId:string;gateway:GatewayProcess}
+type Environment={origin:string;sessionId:string;otherId:string;agentId:string;gateway:GatewayProcess; requestedModels:unknown[]}
 const test=base.extend<{effort:Environment}>({
  effort:async({page},use,info)=>{
+  const requestedModels: unknown[] = []
   const peer=http.createServer((req,res)=>{const chunks:Buffer[]=[];req.on('data',c=>chunks.push(c));req.on('end',()=>{
    res.setHeader('Content-Type','application/json')
    if(req.method==='GET'){res.end(JSON.stringify({object:'list',data:[{id:MODEL}]}));return}
    const body=JSON.parse(Buffer.concat(chunks).toString()||'{}')
-   if(body.stream){res.setHeader('Content-Type','text/event-stream');res.end('data: '+JSON.stringify({choices:[{index:0,delta:{content:'EFFORT-ANSWER-7731'},finish_reason:'stop'}]})+'\n\ndata: [DONE]\n\n')}
+   if(body.stream){requestedModels.push(body.model);res.setHeader('Content-Type','text/event-stream');res.end('data: '+JSON.stringify({choices:[{index:0,delta:{content:'EFFORT-ANSWER-7731'},finish_reason:'stop'}]})+'\n\ndata: [DONE]\n\n')}
    else res.end(JSON.stringify({choices:[{message:{role:'assistant',content:'probe ok'},finish_reason:'stop'}]}))
   })})
   await new Promise<void>(resolve=>peer.listen(0,'127.0.0.1',resolve))
@@ -50,7 +52,7 @@ const test=base.extend<{effort:Environment}>({
    expect(pinned.ok,pinned.raw).toBe(true)
    await page.context().addCookies((await gateway.browserStorageState()).cookies)
    await page.route('**/api/v1/providers/catalog*',route=>route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(CATALOG)}))
-   await use({origin:dev.origin,sessionId:ids.session.id,otherId:ids.otherSession.id,agentId:ids.agent.id,gateway})
+   await use({origin:dev.origin,sessionId:ids.session.id,otherId:ids.otherSession.id,agentId:ids.agent.id,gateway,requestedModels})
   } finally {if(dev)await dev.close();if(gateway)await gateway.stop();await new Promise<void>((resolve,reject)=>{peer.close(err=>err?reject(err):resolve());peer.closeAllConnections()})}
  }
 })
@@ -196,9 +198,32 @@ test('S-07/S-08: a chat opened while the agents answer is held back shows the ef
   await expect(page.getByTestId('composer-model-selector')).toHaveAttribute('aria-label',`Model selector, ${MODEL}`)
  }finally{releaseAgents()}
 })
+async function offerComposerModels(page: Page, models: string[]) {
+ const provider: Provider = {
+  id: 'openrouter', name: 'openrouter', display_name: 'OpenRouter', status: 'connected',
+  auth_method: 'api_key', dependents: [], backs_default: true, models,
+ }
+ // The composer options come from connected providers, not the effort catalogue.
+ await page.route('**/api/v1/providers', route => route.fulfill({ json: [provider] }))
+}
+
+function composerModelOption(page: Page, model: string) {
+ return page.getByRole('listbox').getByRole('option')
+  .filter({ has: page.getByText(model, { exact: true }) })
+}
+
 test('S-13: the first actual WebSocket message carries the exact pair and High across a pre-send refresh',async({page,effort})=>{
- const sends=observeSends(page);await open(page,effort)
- await page.getByTestId('composer-model-selector').click();await page.getByText(MODEL,{exact:true}).last().click()
+ const sends=observeSends(page)
+ await offerComposerModels(page, [MODEL])
+ await open(page,effort)
+ const box = page.getByTestId('composer-model-selector')
+ const option = composerModelOption(page, MODEL)
+ await box.click()
+ await option.click()
+ await expect(page.getByRole('listbox')).toBeHidden()
+ await box.click()
+ await expect(option, 'the model row is marked as the person’s pick before reload').toHaveAttribute('data-chosen', 'true')
+ await page.keyboard.press('Escape')
  await expect(page.getByTestId('effort-chip')).toBeVisible();await page.getByTestId('effort-chip').click();await page.getByRole('radio',{name:'High',exact:true}).click()
  await page.reload();await expect(page.getByTestId('chat-input')).toBeEnabled()
  await expect(page.getByTestId('effort-chip')).toBeVisible();await page.getByTestId('effort-chip').click();await expect(page.getByRole('radio',{name:'High',exact:true})).toHaveAttribute('aria-checked','true');await page.keyboard.press('Escape')
@@ -206,6 +231,43 @@ test('S-13: the first actual WebSocket message carries the exact pair and High a
  await expect.poll(()=>sends.length).toBe(1)
  expect(sends[0]).toMatchObject({type:'message',content:'first effort send 7731',agent_id:effort.agentId,metadata:{provider:'openrouter',model_name:MODEL,reasoning_effort:'high'}})
 })
+
+test('opening the list without picking keeps the agent model even when no provider offers it', async ({ page, effort }) => {
+ const alternative = 'effort-fixture/other-model'
+ const prompt = 'Follow the agent model without an override 7731'
+ const sends = observeSends(page)
+ await offerComposerModels(page, [alternative])
+ await open(page, effort)
+ const box = page.getByTestId('composer-model-selector')
+ await expect(box.getByText(MODEL, { exact: true }), 'the closed box names the agent model').toBeVisible()
+ await box.click()
+ await expect(composerModelOption(page, alternative), 'the picker has opened and loaded its only offered model').toBeVisible()
+ const list = page.getByRole('listbox')
+ const providerRows = list.getByRole('group', { name: 'OpenRouter', exact: true }).getByRole('option')
+ await expect(providerRows, 'the connected provider offers just one model').toHaveCount(1)
+ await expect(providerRows.getByText(alternative, { exact: true }), 'that model is the alternate, not the agent model').toBeVisible()
+ const defaultRow = composerModelOption(page, MODEL)
+ await expect(defaultRow, 'the agent model appears once outside the provider group').toHaveCount(1)
+ await expect(defaultRow, 'the agent model remains available as Default').toBeVisible()
+ await expect(list.getByRole('option').first().getByText(MODEL, { exact: true }), 'the Default is first').toBeVisible()
+ await expect(defaultRow.getByText('Default', { exact: true })).toBeVisible()
+ await expect(defaultRow, 'the Default is not marked as the person’s pick').not.toHaveAttribute('data-chosen', /.*/)
+ await page.keyboard.press('Escape')
+ await expect(page.getByRole('listbox')).toBeHidden()
+ await expect(box.getByText(MODEL, { exact: true }), 'opening and closing did not change the box').toBeVisible()
+
+ await page.getByTestId('chat-input').fill(prompt)
+ await page.getByTestId('chat-input').press('Enter')
+ await expect.poll(() => sends.length, { message: 'one ordinary message was sent' }).toBe(1)
+ const frame = sends[0]
+ expect(frame).toMatchObject({ type: 'message', content: prompt, agent_id: effort.agentId, session_id: effort.sessionId })
+ if (frame.type !== 'message') throw new Error('expected an ordinary message frame')
+ expect(frame.metadata ?? {}).not.toHaveProperty('provider')
+ expect(frame.metadata ?? {}).not.toHaveProperty('model_name')
+ await expect(page.getByText('EFFORT-ANSWER-7731', { exact: true })).toBeVisible()
+ expect(effort.requestedModels, 'the provider was asked for the agent’s model once').toEqual([MODEL])
+})
+
 test('S-21: saved answers keep exact mapped note, no note for exact High, and reported figures after reload',async({page,effort})=>{
  await recordedHistory(page,effort,false);await open(page,effort)
  const check=async()=>{

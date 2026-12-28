@@ -451,6 +451,50 @@ async function dismissPicker() {
 }
 
 describe('Model choices and truthful hints when lists are late, fail or are empty', () => {
+  it('offers the unlisted Default only when the model list is ready, not while loading or failed', async () => {
+    const pending = deferred<Response>()
+    const defaultRow = () => screen.queryByRole('option', { name: (name) => name.includes(MODEL_A) })
+    providersReply = () => pending.promise
+    await openPage(SESSION_A, { providers: false })
+    await expectQuery('providers', 'pending')
+    fireEvent.click(selector())
+    try {
+      expect(await screen.findByText('Loading models…')).toBeVisible()
+      expect(defaultRow(), 'loading is not a confirmed missing model').not.toBeInTheDocument()
+    } finally {
+      await act(async () => pending.resolve(failedList()))
+    }
+    await expectQuery('providers', 'error')
+    expect(await screen.findByRole('button', { name: 'Retry' })).toBeVisible()
+    expect(defaultRow(), 'a failed request is not a confirmed missing model').not.toBeInTheDocument()
+
+    providersReply = () => Response.json([{ ...providers[0], models: [MODEL_B] }])
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    await expectQuery('providers', 'success')
+    expect(await screen.findByRole('option', { name: (name) => name.includes(MODEL_B) })).toBeVisible()
+    const restored = screen.queryAllByRole('option', { name: (name) => name.includes(MODEL_A) })
+    expect(restored, 'a successful list that omits the agent’s model offers one Default row').toHaveLength(1)
+    expect(restored[0]).toBeVisible()
+  })
+
+  it('does not make a Default row before the agent list is ready or when it fails', async () => {
+    const pending = deferred<Response>()
+    agentsReply = () => pending.promise
+    providersReply = () => Response.json([{ ...providers[0], models: [MODEL_B] }])
+    await openPage(SESSION_A, { agents: false })
+    await expectQuery('agents', 'pending')
+    fireEvent.click(selector())
+    try {
+      expect(await screen.findByRole('listbox'), 'the model picker really is open while agents load').toBeVisible()
+      expect(screen.queryByText('Default', { exact: true })).not.toBeInTheDocument()
+    } finally {
+      await act(async () => pending.resolve(failedList()))
+    }
+    await expectQuery('agents', 'error')
+    expect(await screen.findByRole('button', { name: 'Retry' })).toBeVisible()
+    expect(screen.queryByText('Default', { exact: true })).not.toBeInTheDocument()
+  })
+
   it('keeps the known agent model visible while providers are late, without asking to connect', async () => {
     const late = deferred<Response>()
     providersReply = () => late.promise

@@ -11,6 +11,7 @@ import { agent, installSessionReturnBrowser, installSessionReturnNetwork, provid
 const OLD_MODEL = 'example/earlier-model'
 const OTHER_SESSION = 'another-saved-chat'
 const RELEASED_MODEL_KEY = 'omnipus.sessionModelChoice.v1'
+const EFFORT_ONLY_KEY = 'omnipus.sessionEffortChoice.v1'
 const CURRENT_MODEL = 'example/current-model'
 const SESSION = 'model-box-saved-chat'
 const PRIMARY = { ...providers[0], id: 'fixture-primary', name: 'fixture-primary', display_name: 'Primary', models: [CURRENT_MODEL] }
@@ -500,7 +501,296 @@ describe('A chat without a model pick follows its agent', () => {
   })
 })
 
+describe('Return to the agent model', () => {
+  it('puts the unlisted Default first and clears the own pick before and after reload', async () => {
+    offered = [{ ...PRIMARY, models: [OLD_MODEL] }, { ...BACKUP, models: [THIRD_MODEL] }]
+    const opened = await openPage()
+    await readHistory(opened.app)
+    const before = opened.mount()
+    await chooseModel('Backup', THIRD_MODEL)
+    await chooseEffort('High')
+    await waitFor(() => expect(screen.getByTestId('effort-chip'), 'the effort popup returned focus before opening the model list').toHaveFocus())
+    expect(boxModel(), 'a different model has really been picked').toBe(THIRD_MODEL)
+    const chosen = localStorage.getItem(RELEASED_MODEL_KEY)
+    expect(savedPicks()).toMatchObject({ [SESSION]: { model: THIRD_MODEL, provider: BACKUP.id, effort: 'high' } })
+
+    const list = await openOptions()
+    const rows = within(list).getAllByRole('option')
+    const first = rows[0]
+    expect(first, 'the first option is the unlisted agent model').toHaveTextContent(CURRENT_MODEL)
+    expect(within(first).getByText('Default', { exact: true }), 'the fallback row is labelled Default').toBeVisible()
+    expect(first.textContent?.replace(/\s+/g, ''), 'the synthetic row has only the model and mark').toBe(`${CURRENT_MODEL}Default`)
+    expect(rows, 'exactly one synthetic row precedes the unchanged provider rows').toEqual([
+      first, option(list, PRIMARY.display_name, OLD_MODEL), option(list, BACKUP.display_name, THIRD_MODEL),
+    ])
+    const namedGroups = within(list).getAllByRole('group', { name: /.+/ })
+    expect(namedGroups, 'the synthetic row adds no heading').toEqual([
+      within(list).getByRole('group', { name: PRIMARY.display_name }),
+      within(list).getByRole('group', { name: BACKUP.display_name }),
+    ])
+    expect(localStorage.getItem(RELEASED_MODEL_KEY), 'opening the list did not touch the own pick or its effort').toBe(chosen)
+    fireEvent.click(first)
+    await screen.findByRole('combobox', { expanded: false })
+    expect(savedPicks(), 'selecting the synthetic Default clears the chat’s own pick').toStrictEqual({})
+    expectAgentSend(await before.send('Send after returning to the agent model'))
+    before.unmount()
+
+    const reopened = await openPage()
+    await readHistory(reopened.app)
+    expectAgentSend(await reopened.mount().send('Send after reloading the cleared chat'))
+    expect(savedPicks(), 'reload does not restore the cleared pick').toStrictEqual({})
+  })
+
+  it('finds the unlisted Default in search and clears the pick with the keyboard', async () => {
+    offered = [{ ...PRIMARY, models: [OLD_MODEL] }, { ...BACKUP, models: [THIRD_MODEL] }]
+    const opened = await openPage()
+    await readHistory(opened.app)
+    const page = opened.mount()
+    await chooseModel('Backup', THIRD_MODEL)
+    await chooseEffort('High')
+    await waitFor(() => expect(screen.getByTestId('effort-chip'), 'the effort popup returned focus before opening the model list').toHaveFocus())
+    expect(boxModel(), 'the chat starts with the alternate pick').toBe(THIRD_MODEL)
+    expect(savedPicks()).toMatchObject({ [SESSION]: { model: THIRD_MODEL, provider: BACKUP.id, effort: 'high' } })
+    const list = await openOptions()
+    const search = screen.getByPlaceholderText('Search models...')
+    expect(search, 'opening the picker lets the operator type immediately').toHaveFocus()
+    fireEvent.change(search, { target: { value: CURRENT_MODEL } })
+    const matches = within(list).queryAllByRole('option')
+    expect(matches, 'search returns one row for the unlisted agent model').toHaveLength(1)
+    expect(matches[0]).toHaveTextContent(CURRENT_MODEL)
+    expect(within(matches[0]).getByText('Default', { exact: true })).toBeVisible()
+    fireEvent.keyDown(search, { key: 'Home' })
+    fireEvent.keyDown(search, { key: 'Enter' })
+    await screen.findByRole('combobox', { expanded: false })
+    expect(savedPicks(), 'keyboard activation clears the own pick').toStrictEqual({})
+    expectAgentSend(await page.send('Send after selecting the Default with the keyboard'))
+  })
+
+  it.each([
+    { title: 'without a saved effort', effort: false },
+    { title: 'with a saved effort only', effort: true },
+  ])('does not save or send when choosing the unlisted Default $title', async ({ effort }) => {
+    // The effort catalogue may know the agent’s model while connected providers do not offer it.
+    offered = WITH_THIRD
+    const capabilities = catalog()
+    catalogReply = () => capabilities
+    offered = [{ ...PRIMARY, models: [THIRD_MODEL] }, BACKUP]
+    const opened = await openPage()
+    await readHistory(opened.app)
+    opened.mount()
+    if (effort) await chooseEffort('High')
+    const preferences = [RELEASED_MODEL_KEY, EFFORT_ONLY_KEY]
+    const initial = preferences.map((key) => localStorage.getItem(key))
+    expect(initial, 'there is no own pick; only the declared effort may be saved').toEqual([
+      null, effort ? JSON.stringify({ [SESSION]: { effort: 'high' } }) : null,
+    ])
+    const writes = vi.spyOn(Storage.prototype, 'setItem')
+    const removals = vi.spyOn(Storage.prototype, 'removeItem')
+    try {
+      const list = await openOptions()
+      const first = within(list).getAllByRole('option')[0]
+      expect(first, 'the first option is the unlisted agent model').toHaveTextContent(CURRENT_MODEL)
+      await act(async () => { fireEvent.click(first) })
+      expect([...writes.mock.calls, ...removals.mock.calls].filter(([key]) => preferences.includes(key)), 'the no-op never touches either preference key').toEqual([])
+      expect(preferences.map((key) => localStorage.getItem(key))).toEqual(initial)
+      expect(messagesSent(), 'selecting the already-followed agent sends no message').toEqual([])
+      expect(boxModel()).toBe(CURRENT_MODEL)
+      if (effort) expect(screen.getByTestId('effort-chip')).toHaveAttribute('aria-label', 'Effort: High')
+    } finally {
+      writes.mockRestore()
+      removals.mockRestore()
+    }
+  })
+
+  it('counts an agent model offered only by a disconnected provider as unlisted', async () => {
+    offered = [{ ...PRIMARY, status: 'disconnected' }, BACKUP]
+    const original = JSON.stringify({ [SESSION]: RELEASED_PICK })
+    localStorage.setItem(RELEASED_MODEL_KEY, original)
+    const opened = await openPage()
+    await readHistory(opened.app)
+    opened.mount()
+    expect(localStorage.getItem(RELEASED_MODEL_KEY), 'opening the saved chat does not rewrite it').toBe(original)
+
+    const list = await openOptions()
+    const rows = within(list).getAllByRole('option')
+    expect(rows[0], 'the disconnected model still needs a first Default row').toHaveTextContent(CURRENT_MODEL)
+    expect(within(rows[0]).getByText('Default', { exact: true })).toBeVisible()
+    expect(rows).toEqual([rows[0], option(list, BACKUP.display_name, OLD_MODEL)])
+    expect(within(list).queryByRole('group', { name: PRIMARY.display_name })).not.toBeInTheDocument()
+    expect(localStorage.getItem(RELEASED_MODEL_KEY), 'opening the list does not rewrite the existing pick').toBe(original)
+  })
+
+  it('adds no Default row when the agent has no model', async () => {
+    agentModel = ''
+    offered = [{ ...PRIMARY, models: [THIRD_MODEL] }, BACKUP]
+    const fetchFixture = globalThis.fetch
+    vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url, 'http://localhost')
+      return url.pathname === '/api/v1/config' ? Promise.resolve(Response.json({})) : fetchFixture(input, init)
+    })
+    const opened = await openPage()
+    opened.mount()
+    const list = await openOptions()
+    expect(within(list).getAllByRole('option')).toEqual([
+      option(list, PRIMARY.display_name, THIRD_MODEL), option(list, BACKUP.display_name, OLD_MODEL),
+    ])
+    expect(within(list).queryByText('Default', { exact: true })).not.toBeInTheDocument()
+  })
+
+  it('keeps the connect hint without a Default row when there are no providers', async () => {
+    // The global catalogue can advertise models even with no connected providers.
+    const capabilities = catalog()
+    catalogReply = () => capabilities
+    offered = []
+    const opened = await openPage()
+    opened.mount()
+    expect(screen.getByText('Connect a provider to pick a model', { exact: true })).toBeVisible()
+    expect(screen.queryAllByRole('option'), 'no providers means no offered rows').toEqual([])
+  })
+
+  it('keeps the plain manual field when connected providers offer no model rows', async () => {
+    offered = [{ ...PRIMARY, models: [] }]
+    const opened = await openPage()
+    opened.mount()
+    fireEvent.click(box())
+    const manual = await screen.findByRole('button', { name: /^Enter manually$/ })
+    expect(screen.queryAllByRole('option'), 'an empty model list has no synthetic row').toEqual([])
+    fireEvent.click(manual)
+    const field = await screen.findByRole('textbox', { name: 'Model slug' })
+    const typed = 'example/typed-model'
+    fireEvent.change(field, { target: { value: typed } })
+    expect(field, 'the existing field remains editable').toHaveValue(typed)
+    expect(savedPicks(), 'just typing does not create an own pick').toEqual({})
+  })
+
+  it('leaves a listed agent model in place and still saves its real row as an own pick', async () => {
+    // A name sorting before the agent’s model makes an accidental move to first observable.
+    offered = [{ ...PRIMARY, models: [CURRENT_MODEL, THIRD_MODEL] }, BACKUP]
+    const opened = await openPage()
+    await readHistory(opened.app)
+    const page = opened.mount()
+    const list = await openOptions()
+    const listedDefault = option(list, PRIMARY.display_name, CURRENT_MODEL)
+    const others = [option(list, PRIMARY.display_name, THIRD_MODEL), option(list, BACKUP.display_name, OLD_MODEL)]
+    expect(within(list).getAllByRole('option'), 'no duplicate or special first row for a model already listed').toEqual([
+      others[0], listedDefault, others[1],
+    ])
+    expect(within(listedDefault).getByText('Default', { exact: true })).toBeVisible()
+    fireEvent.click(listedDefault)
+    await screen.findByRole('combobox', { expanded: false })
+    expect(savedPicks(), 'the listed row is an own pick, not a clear action').toMatchObject({
+      [SESSION]: { model: CURRENT_MODEL, provider: PRIMARY.id },
+    })
+    expectPickedPair(await page.send('Send using the actual listed agent model'), CURRENT_MODEL, PRIMARY.id)
+  })
+})
+
+function isolatedWindowStorage(): Storage {
+  const values = new Map<string, string>()
+  return {
+    get length() { return values.size },
+    clear: () => { values.clear() },
+    getItem: (key) => values.get(key) ?? null,
+    key: (index) => [...values.keys()][index] ?? null,
+    removeItem: (key) => { values.delete(key) },
+    setItem: (key, value) => { values.set(key, value) },
+  }
+}
+
+describe('Each browser window keeps its own model choice', () => {
+  it('keeps an own pick in the first window without changing how a window with empty storage sends', async () => {
+    offered = BOTH
+    const firstWindow = isolatedWindowStorage()
+    const otherWindow = isolatedWindowStorage()
+    vi.stubGlobal('localStorage', firstWindow)
+    const first = await openPage()
+    await readHistory(first.app)
+    const original = first.mount()
+    await chooseModel('Backup', OLD_MODEL)
+    const chosen = firstWindow.getItem(RELEASED_MODEL_KEY)
+    expect(savedPicks(), 'the first window stores the chosen model and provider').toMatchObject({
+      [SESSION]: { model: OLD_MODEL, provider: BACKUP.id },
+    })
+    original.unmount()
+
+    vi.stubGlobal('localStorage', otherWindow)
+    const second = await openPage()
+    await readHistory(second.app)
+    const other = second.mount()
+    expect(otherWindow.getItem(RELEASED_MODEL_KEY), 'the second window starts without a pick').toBeNull()
+    expectAgentSend(await other.send('Send from the window without a pick'))
+    expect(otherWindow.getItem(RELEASED_MODEL_KEY), 'sending with the agent does not create an own pick').toBeNull()
+    other.unmount()
+
+    vi.stubGlobal('localStorage', firstWindow)
+    const reloaded = await openPage()
+    expect(reloaded.app.useChatStore, 'reloading the first window starts a fresh page').not.toBe(first.app.useChatStore)
+    await readHistory(reloaded.app)
+    expect(firstWindow.getItem(RELEASED_MODEL_KEY), 'the original choice was not replaced').toBe(chosen)
+    expectPickedPair(await reloaded.mount().send('Send from the reloaded first window'), OLD_MODEL, BACKUP.id)
+  })
+})
+
+function agentAndSavedAnswerShareModel() {
+  offered = [PRIMARY, { ...BACKUP, models: [CURRENT_MODEL] }]
+  historyReply = () => page([{ ...OLD_ANSWER, model: CURRENT_MODEL }], { sessionId: SESSION })
+}
+
 describe('Effort without a model pick', () => {
+  it('offers effort for an unpicked saved chat when two providers offer the agent’s model', async () => {
+    agentAndSavedAnswerShareModel()
+    const opened = await openPage()
+    await readHistory(opened.app, CURRENT_MODEL)
+    expect(savedPicks(), 'the saved chat starts without a user pick').toStrictEqual({})
+    const before = opened.mount()
+
+    expect(screen.queryByTestId('effort-chip'), 'the effort control is visible with two providers for the agent’s model').toBeVisible()
+    await chooseEffort('High')
+    expectAgentSend(await before.send('Send with High in the saved chat'), CURRENT_MODEL, 'high')
+    before.unmount()
+
+    const reloaded = await openPage()
+    expect(reloaded.app.useChatStore, 'a reload opens a fresh chat store').not.toBe(opened.app.useChatStore)
+    await readHistory(reloaded.app, CURRENT_MODEL)
+    reloaded.mount()
+    const chip = screen.getByTestId('effort-chip')
+    expect(chip, 'the effort control is still visible after reload').toBeVisible()
+    expect(chip).toHaveAttribute('aria-label', 'Effort: High')
+  })
+
+  it('keeps the saved effort and does not rewrite a pick without a provider', async () => {
+    agentAndSavedAnswerShareModel()
+    const legacyChoice = { [SESSION]: { model: CURRENT_MODEL, provider: null, effort: 'high' } }
+    localStorage.setItem(RELEASED_MODEL_KEY, JSON.stringify(legacyChoice))
+    const opened = await openPage()
+    await readHistory(opened.app, CURRENT_MODEL)
+    const screenPage = opened.mount()
+    const chip = screen.queryByTestId('effort-chip')
+
+    expect.soft(chip, 'the provider-less choice still has a visible effort control').toBeVisible()
+    expect.soft(chip?.getAttribute('aria-label'), 'the effort control shows the stored level').toBe('Effort: High')
+    expect.soft(savedPicks(), 'opening does not assign a provider or rewrite the saved choice').toStrictEqual(legacyChoice)
+    const outgoing = await screenPage.send('Send with the restored effort')
+    expect(outgoing.frame.metadata?.reasoning_effort, 'the next message carries the saved effort').toBe('high')
+  })
+
+  it('shows only the saved model when two providers offer it but neither was picked', async () => {
+    // Both rows support effort; arbitrarily choosing either provider must not look correct.
+    offered = [{ ...PRIMARY, models: [CURRENT_MODEL, THIRD_MODEL] }, { ...BACKUP, models: [THIRD_MODEL] }]
+    historyReply = () => page([{ ...OLD_ANSWER, model: THIRD_MODEL }], { sessionId: SESSION })
+    const legacyChoice = { [SESSION]: { model: THIRD_MODEL, provider: null } }
+    const stored = JSON.stringify(legacyChoice)
+    localStorage.setItem(RELEASED_MODEL_KEY, stored)
+    const opened = await openPage()
+    await readHistory(opened.app, THIRD_MODEL)
+    opened.mount()
+
+    expect(boxModel(), 'the box names the saved model, not the agent’s model').toBe(THIRD_MODEL)
+    expect(box().textContent?.trim(), 'no provider is named in the closed box').toBe(THIRD_MODEL)
+    expect(screen.queryByTestId('effort-chip'), 'no effort controls are offered for an ambiguous choice').not.toBeInTheDocument()
+    expect(localStorage.getItem(RELEASED_MODEL_KEY), 'opening the chat does not rewrite the saved record').toBe(stored)
+  })
+
   it('sends effort alone and keeps it across reload and returning to the same chat only', async () => {
     const opened = await openPage()
     const before = opened.mount()

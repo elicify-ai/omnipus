@@ -180,6 +180,31 @@ describe('waiting messages when the connection drops', () => {
     expect(onWire(sent)).toStrictEqual(expectedWire([INITIAL]))
     completeQueuedAnswers(sent, expected)
   })
+
+  it('sends waiting messages and the later offline message once each in the order written when their times tie', () => {
+    // Freeze the wall clock only; the real queue and socket lifecycle still run.
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const writtenAt = new Date('2026-12-28T12:00:00.000Z')
+    vi.setSystemTime(writtenAt)
+    try {
+      const sent = startAnswer()
+      const waiting = TEXTS.slice(0, 2)
+      lineUpWhileAnswerRuns(waiting, sent)
+      loseConnection()
+      write(LATER)
+
+      const { pendingDrainQueue, outboundQueue } = useChatStore.getState()
+      const stored = [...pendingDrainQueue, ...outboundQueue]
+        .map((item) => typeof item === 'string' ? [item, null] : [item.content, item.timestamp])
+      const expected = [...waiting, LATER]
+      expect(stored, 'all three accepted texts have the same written timestamp')
+        .toStrictEqual(expected.map((text) => [text, writtenAt.toISOString()]))
+      expect(onWire(sent), 'nothing new leaves over the unavailable connection').toStrictEqual(expectedWire([INITIAL]))
+      completeQueuedAnswers(sent, expected)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })
 
 function waitForAnswerInView(mode: 'historical' | 'latest') {
