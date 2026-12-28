@@ -13,14 +13,9 @@ package gateway
 //
 // The row uses only the clear_stall_test.go, clear_stall_late_send_test.go and
 // clear_stall_late_reload_test.go helpers, so it can also run on the release.
-//
-// With LATE_FRAMES_DIR set, the frames the open tab received are written there
-// as JSON, one new file per run, for the screen measurement.
 
 import (
-	"encoding/json"
 	"fmt"
-	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -43,36 +38,6 @@ const (
 	lateAfterLastPart
 )
 
-// lateFollowupDump writes what the open tab received from baseline on, in
-// order. The "@@client_send" entries stand where the tab sent its questions.
-func lateFollowupDump(t *testing.T, log *retryStopFrameLog, variant string, baseline, second int) {
-	t.Helper()
-	dir := os.Getenv("LATE_FRAMES_DIR")
-	if dir == "" {
-		return
-	}
-	entry := func(kind, content string) json.RawMessage {
-		raw, err := json.Marshal(map[string]string{"type": kind, "content": content})
-		require.NoError(t, err)
-		return raw
-	}
-	frames := lateSendFrames(t, log)
-	out := []json.RawMessage{entry("@@probe_text", clearStallProbeText), entry("@@client_send", lateSendFirstQuestion)}
-	for i := baseline; i < len(frames); i++ {
-		if i == second {
-			out = append(out, entry("@@client_send", lateSendSecondQuestion))
-		}
-		out = append(out, json.RawMessage(frames[i].raw))
-	}
-	raw, err := json.Marshal(out)
-	require.NoError(t, err)
-	file, err := os.CreateTemp(dir, variant+"-*.json")
-	require.NoError(t, err)
-	_, err = file.Write(raw)
-	require.NoError(t, err)
-	require.NoError(t, file.Close())
-}
-
 // lateFollowupOrder is the order of the answers' parts as the tab got them.
 func lateFollowupOrder(frames []lateSendFrame) string {
 	var order []string
@@ -94,7 +59,7 @@ func lateFollowupOrder(frames []lateSendFrame) string {
 	return strings.Join(order, ", ")
 }
 
-func runLateFollowup(t *testing.T, variant string, point lateFollowupPoint) {
+func runLateFollowup(t *testing.T, point lateFollowupPoint) {
 	t.Helper()
 	const newer = lateSendNewerStart + lateSendNewerRest
 	// gates[p] holds the newer answer at the point p; only that one starts closed.
@@ -206,7 +171,6 @@ func runLateFollowup(t *testing.T, variant string, point lateFollowupPoint) {
 	})
 	require.Truef(t, ok, "the newer answer's own done; frames: %s", env.log.describeFrom(second))
 	lateReloadMarker(t, env, env.log, sid, "open tab after the newer answer")
-	lateFollowupDump(t, env.log, variant, baseline, second)
 	tab := lateSendFrames(t, env.log)[baseline:]
 	t.Logf("MEASURED open tab order: %s", lateFollowupOrder(tab))
 	tabLate, _ := lateSendShown(tab, clearStallSentMessage)
@@ -251,6 +215,6 @@ func TestChat_LateSendMessageAfterFirstAnswerText_NewerAnswerWholeAfterReload(t 
 		{"between-parts", lateBetweenParts},
 		{"after-last-part", lateAfterLastPart},
 	} {
-		t.Run(v.name, func(t *testing.T) { runLateFollowup(t, v.name, v.point) })
+		t.Run(v.name, func(t *testing.T) { runLateFollowup(t, v.point) })
 	}
 }
