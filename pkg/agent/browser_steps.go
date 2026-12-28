@@ -269,6 +269,11 @@ func (ex *agentLoopRunTurnToolsExecute) startCall(tc providers.ToolCall, at time
 	ex.announceStart(tc)
 	o.markStartShown()
 	o.writeStartedReceipt()
+	// A hard cut can win while the start is shown or saved. The call then ends
+	// as cancelled, so its tool must not run.
+	if ts.hardAbortRequested() || ts.abandoned.Load() {
+		return false, false
+	}
 	ex.sendToolFeedback(tc)
 	return true, false
 }
