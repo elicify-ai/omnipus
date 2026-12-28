@@ -127,7 +127,7 @@ func NewCreateImageTool(deps CreateImageDeps) *CreateImageTool {
 
 func (t *CreateImageTool) Name() string { return "create_image" }
 func (t *CreateImageTool) Description() string {
-	return "Create a picture from a description, or change up to 4 existing pictures into a new one. The picture is saved as a new file in the folder \"images\"; no file is replaced. Each call can cost the user money, so make one call per picture and do not repeat a call on your own."
+	return "Create a picture from a description, or change up to 4 existing pictures into a new one.\nThe picture is saved as a new file in the folder \"images\"; no file is replaced. Each call can cost the user money, so make one call per picture and do not repeat a call on your own."
 }
 
 // LogHiddenArguments keeps the description out of the gateway log (FR-18).
