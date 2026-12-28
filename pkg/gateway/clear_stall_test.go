@@ -126,6 +126,23 @@ func (p *clearStallProvider) request(call int) string {
 	return b.String()
 }
 
+// holds says what one model request holds: whether a user message in it has
+// newerQuestion, and whether a tool result is already there. A script decides by
+// this, not by the number of the call: the loop asks again after an empty answer.
+func (p *clearStallProvider) holds(call int, newerQuestion string) (newer, toolResult bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, m := range p.requests[call] {
+		switch m.Role {
+		case "user":
+			newer = newer || strings.Contains(m.Content, newerQuestion)
+		case "tool":
+			toolResult = true
+		}
+	}
+	return newer, toolResult
+}
+
 func (p *clearStallProvider) callCount() int {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -219,6 +236,8 @@ type clearStallEnv struct {
 	// wait on only when canSettle is true.
 	settled   chan struct{}
 	canSettle bool
+	// workspaceID is the chat's workspace; empty unless the options ask.
+	workspaceID string
 }
 
 // clearStallOptions adds what only some rows need to the one gateway fixture.
@@ -227,6 +246,9 @@ type clearStallOptions struct {
 	otherUser       string
 	credentialStore bool
 	watchSettle     bool
+	// workspaceChat puts the chat into a real workspace with mia on its team,
+	// as a website login card demands. Off by default.
+	workspaceChat bool
 }
 
 type clearStallSettler interface {
@@ -302,6 +324,12 @@ func newClearStallEnvWith(t *testing.T, provider *clearStallProvider, opts clear
 	coverFixedSkillRow(cfg)
 	offerToolLevels(cfg, "request_secret", "send_message")
 
+	workspaceID := ""
+	if opts.workspaceChat {
+		workspaceID = "ws_clear_stall_card"
+		seedWorkspaceFileWithTeam(t, home, workspaceID, []string{"mia"})
+	}
+
 	msgBus := bus.NewMessageBus()
 	t.Cleanup(msgBus.Close)
 	al := mustAgentLoop(t, cfg, msgBus, provider)
@@ -322,6 +350,10 @@ func newClearStallEnvWith(t *testing.T, provider *clearStallProvider, opts clear
 	handler.approvalRegV2 = reg
 	al.SetToolApprover(newPolicyApproverAdapter(reg, handler))
 	env.handler = handler
+	if workspaceID != "" {
+		env.workspaceID = workspaceID
+		handler.home = home // the gateway checks the frame's workspace, as in production
+	}
 	webchat := newWebchatChannel(handler)
 	handler.webchatCh = webchat
 	env.webchat = webchat
@@ -574,12 +606,16 @@ func clearStallSendFrame(t *testing.T, conn *websocket.Conn, frame any) {
 // baseline taken before the model is released.
 func (env *clearStallEnv) startChatAndBind(t *testing.T, content string) (string, int) {
 	t.Helper()
-	clearStallSendFrame(t, env.conn, gen.MessageFrame{
+	first := gen.MessageFrame{
 		Type:    "message",
 		AgentId: strPtr("mia"),
 		Origin:  &gen.SendOrigin{Kind: "new_chat", NewChatKey: strPtr(clearStallNewChatKey)},
 		Content: content,
-	})
+	}
+	if env.workspaceID != "" {
+		first.Metadata = map[string]any{"workspace_id": env.workspaceID}
+	}
+	clearStallSendFrame(t, env.conn, first)
 	started := env.log.waitType(t, "session_started for the first browser message", "session_started")
 	require.NotEmpty(t, started.SessionId, "SETUP: the first message must mint a session id")
 	sid := started.SessionId

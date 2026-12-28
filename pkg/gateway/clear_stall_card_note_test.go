@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -232,8 +233,11 @@ func TestChat_CardValuesAndNoteStayOutOfFramesAndRequestLog(t *testing.T) {
 	require.NoError(t, logger.EnableFileLogging(logPath))
 	t.Cleanup(func() { logger.DisableFileLogging(); logger.SetLevel(level) })
 
-	env := newClearStallEnvWith(t, provider, clearStallOptions{credentialStore: true})
+	env := newClearStallEnvWith(t, provider, clearStallOptions{credentialStore: true, workspaceChat: true})
 	sid, _ := env.startChatAndBind(t, "Please sign in to my shop.")
+	meta, err := env.al.ResolveSessionStore(sid).GetMeta(sid)
+	require.NoError(t, err)
+	require.Equal(t, env.workspaceID, meta.WorkspaceID, "SETUP: the chat is in the workspace")
 	first := env.log.waitType(t, "first login card", "secret_request")
 	waitForLifecycleState(t, env.al.GetSessionLifecycleStore(), sid, session.LifecycleCompleted)
 	env.saveCard(t, first.RequestId, map[string]string{"username": typedUser, "password": typedPassword})
@@ -289,9 +293,10 @@ func TestChat_CardValuesAndNoteStayOutOfFramesAndRequestLog(t *testing.T) {
 }
 
 // The agent answers with send_message and ends without text, and that message
-// is delivered only after the turn has ended. The late frames still say which
-// turn and which message they belong to.
-func TestChat_SendMessageHeldPastTurnEnd_LateFramesKeepTurnAndMessageNumbers(t *testing.T) {
+// is delivered only after the turn has ended: it arrives whole, once, with one
+// done. Its frames carry no number because the turn's own number is settled
+// when it ends.
+func TestChat_SendMessageHeldPastTurnEnd_LateFramesCarryNoTurnOrMessageNumber(t *testing.T) {
 	provider := newClearStallProvider(func(call int, _ func(string)) (*providers.LLMResponse, error) {
 		if call == 0 {
 			return &providers.LLMResponse{ToolCalls: []providers.ToolCall{{
@@ -332,8 +337,262 @@ func TestChat_SendMessageHeldPastTurnEnd_LateFramesKeepTurnAndMessageNumbers(t *
 	require.True(t, ok)
 	require.Lessf(t, endIndex, release, "instrument: the turn ended before the delivery; frames: %s", env.log.describeFrom(baseline))
 	require.NotEmpty(t, end.TurnId, "instrument: the turn's end frame has a turn number")
-	require.Equal(t, end.TurnId, token.TurnId, "the late message carries its turn number")
-	require.Equal(t, end.TurnId, done.TurnId, "the late done carries the turn number")
-	require.NotEmpty(t, token.MessageId, "the late message carries its message number")
-	require.Equal(t, token.MessageId, done.MessageId, "the late done carries the same message number")
+	require.Empty(t, token.TurnId, "the late message carries no turn number")
+	require.Empty(t, done.TurnId, "the late done carries no turn number")
+	require.Empty(t, token.MessageId, "the late message carries no message number")
+	require.Empty(t, done.MessageId, "the late done carries no message number")
+
+	probe := clearStallProbeText + " late"
+	env.probe(t, sid, probe)
+	probeIndex, _, ok := env.log.waitDecodedWithin(release, clearStallWaitReplyWindow, func(f clearStallFrame) bool {
+		return f.Type == "token" && f.Content == probe
+	})
+	require.True(t, ok, "the marker behind the outbound queue arrived")
+	require.Equalf(t, 1, env.log.countBetween(baseline, probeIndex, func(f clearStallFrame) bool {
+		return f.Type == "token" && f.Content == clearStallSentMessage
+	}), "the late text arrives complete and exactly once; frames: %s", env.log.describeFrom(baseline))
+	require.Equalf(t, 1, env.log.countBetween(release, probeIndex, func(f clearStallFrame) bool {
+		return f.Type == "done" && f.SessionId == sid
+	}), "exactly one done for the late text; frames: %s", env.log.describeFrom(release))
+}
+
+// A website login belongs to one agent in one workspace: a chat without a
+// workspace is refused with that sentence and shows no card.
+func TestChat_WebsiteCardInAChatWithoutWorkspaceIsRefusedAndShowsNoCard(t *testing.T) {
+	provider := newClearStallProvider(func(call int, _ func(string)) (*providers.LLMResponse, error) {
+		if call == 0 {
+			return clearStallCardCall("call-card", map[string]any{"purpose": "Check the account", "website": cardNoteWireSite}), nil
+		}
+		return &providers.LLMResponse{Content: cardNoteWireAnswer}, nil
+	})
+	env := newClearStallEnvWith(t, provider, clearStallOptions{credentialStore: true})
+	sid, baseline := env.startChatAndBind(t, "Please sign in to my shop.")
+	_, _, answered := env.log.waitDecodedWithin(baseline, clearStallWaitReplyWindow, func(f clearStallFrame) bool {
+		return f.Type == "token" && f.Content == cardNoteWireAnswer
+	})
+	require.Truef(t, answered, "the turn goes on after the refusal; frames: %s", env.log.describeFrom(baseline))
+	require.Contains(t, provider.request(1),
+		"a website login belongs to one agent in one workspace; this chat has no workspace", "the agent is told why")
+	probe := clearStallProbeText + " no card"
+	env.probe(t, sid, probe)
+	probeIndex, _, ok := env.log.waitDecodedWithin(baseline, clearStallWaitReplyWindow, func(f clearStallFrame) bool {
+		return f.Type == "token" && f.Content == probe
+	})
+	require.True(t, ok, "the marker behind the outbound queue arrived")
+	require.Zerof(t, env.log.countBetween(0, probeIndex, func(f clearStallFrame) bool {
+		return f.Type == "secret_request"
+	}), "no card appears; frames: %s", env.log.describeFrom(0))
+	require.Empty(t, env.al.SecretRequests().Snapshot(clearStallUser, sid), "no card is saved")
+}
+
+// A second turn starts while the first turn's send_message is still waiting to
+// be delivered. Every frame carries its own turn's numbers or none.
+func TestChat_SecondTurnWhileMessageHeld_EachFrameHasItsOwnNumberOrNone(t *testing.T) {
+	const secondAnswer = "This is the second answer."
+	var provider *clearStallProvider
+	provider = newClearStallProvider(func(call int, onChunk func(string)) (*providers.LLMResponse, error) {
+		second, toolResult := provider.holds(call, "a second question")
+		switch {
+		case second:
+			if onChunk != nil {
+				onChunk(secondAnswer)
+			}
+			return &providers.LLMResponse{Content: secondAnswer}, nil
+		case !toolResult:
+			return &providers.LLMResponse{ToolCalls: []providers.ToolCall{{
+				ID: "call-send", Type: "function", Name: "send_message",
+				Arguments: map[string]any{"content": clearStallSentMessage},
+			}}}, nil
+		default: // the first turn's follow-up, and its one retry: no text
+			return &providers.LLMResponse{Content: ""}, nil
+		}
+	})
+	env := newClearStallEnvWith(t, provider, clearStallOptions{slowContent: clearStallSentMessage, watchSettle: true})
+	sid, baseline := env.startChatAndBind(t, "Answer me through send_message.")
+	waitRetryStopSignal(t, env.slow.entered, "send_message delivery reaches the slow webchat Send")
+	waitForLifecycleState(t, env.al.GetSessionLifecycleStore(), sid, session.LifecycleCompleted)
+	if env.canSettle {
+		waitRetryStopSignal(t, env.settled, "the first turn says no fallback will follow")
+	}
+	_, firstEnd, ok := env.log.waitDecodedWithin(baseline, clearStallWaitReplyWindow, func(f clearStallFrame) bool {
+		return f.Type == "done" && f.SessionId == sid
+	})
+	require.True(t, ok, "the first turn's end frame")
+	require.NotEmpty(t, firstEnd.TurnId, "instrument: the first turn's number")
+
+	second := env.say(t, sid, "mia", "a second question", secondAnswer)
+	_, secondToken, ok := env.log.waitDecodedWithin(second, clearStallWaitReplyWindow, func(f clearStallFrame) bool {
+		return f.Type == "token" && f.Content == secondAnswer
+	})
+	require.True(t, ok)
+	require.NotEmpty(t, secondToken.TurnId, "instrument: the second turn's number")
+	require.NotEqual(t, firstEnd.TurnId, secondToken.TurnId, "the second answer does not carry the first turn's number")
+	_, secondEnd, ok := env.log.waitDecodedWithin(second, clearStallWaitReplyWindow, func(f clearStallFrame) bool {
+		return f.Type == "done" && f.SessionId == sid
+	})
+	require.Truef(t, ok, "the second turn ends while the first message waits; frames: %s", env.log.describeFrom(second))
+	require.Contains(t, []string{"", secondToken.TurnId}, secondEnd.TurnId, "the second done: its own number or none")
+
+	release := env.log.snapshotLen()
+	env.slow.release()
+	waitRetryStopSignal(t, env.slow.returned, "slow webchat Send returns after release")
+	require.NoError(t, env.slow.err(), "slow Send error")
+	probe := clearStallProbeText + " two turns"
+	env.probe(t, sid, probe)
+	probeIndex, _, ok := env.log.waitDecodedWithin(release, clearStallWaitReplyWindow, func(f clearStallFrame) bool {
+		return f.Type == "token" && f.Content == probe
+	})
+	require.True(t, ok, "the marker behind the outbound queue arrived")
+	for _, content := range []string{clearStallSentMessage, secondAnswer} {
+		require.Equalf(t, 1, env.log.countBetween(baseline, probeIndex, func(f clearStallFrame) bool {
+			return f.Type == "token" && f.Content == content
+		}), "%q arrives exactly once; frames: %s", content, env.log.describeFrom(baseline))
+	}
+	lateIndex, late, ok := env.log.waitDecodedWithin(release, clearStallWaitReplyWindow, func(f clearStallFrame) bool {
+		return f.Type == "token" && f.Content == clearStallSentMessage
+	})
+	require.True(t, ok)
+	_, lateDone, ok := env.log.waitDecodedWithin(lateIndex+1, clearStallWaitReplyWindow, func(f clearStallFrame) bool {
+		return f.Type == "done" && f.SessionId == sid
+	})
+	require.Truef(t, ok, "the held message's done; frames: %s", env.log.describeFrom(release))
+	for _, f := range []clearStallFrame{late, lateDone} {
+		require.Containsf(t, []string{"", firstEnd.TurnId}, f.TurnId, "late %s: the first turn's number or none", f.Type)
+		if secondToken.MessageId != "" {
+			require.NotEqualf(t, secondToken.MessageId, f.MessageId, "late %s: not the second answer's message number", f.Type)
+		}
+	}
+}
+
+// After a turn that ended without text, a command that is refused without any
+// turn must not be sent out under that old turn's numbers.
+func TestChat_RefusalWithoutTurnAfterSilentTurnCarriesNoOldNumber(t *testing.T) {
+	const refusal = "Use the effort chip next to the model in the web chat. Effort isn't available in omnipus run yet."
+	provider := newClearStallProvider(func(call int, _ func(string)) (*providers.LLMResponse, error) {
+		if call == 0 {
+			return &providers.LLMResponse{ToolCalls: []providers.ToolCall{{
+				ID: "call-send", Type: "function", Name: "send_message",
+				Arguments: map[string]any{"content": clearStallSentMessage},
+			}}}, nil
+		}
+		return &providers.LLMResponse{Content: ""}, nil
+	})
+	env := newClearStallEnvWith(t, provider, clearStallOptions{watchSettle: true})
+	sid, baseline := env.startChatAndBind(t, "Answer me through send_message.")
+	_, _, sent := env.log.waitDecodedWithin(baseline, clearStallWaitReplyWindow, func(f clearStallFrame) bool {
+		return f.Type == "token" && f.Content == clearStallSentMessage
+	})
+	require.Truef(t, sent, "the sent message arrives; frames: %s", env.log.describeFrom(baseline))
+	waitForLifecycleState(t, env.al.GetSessionLifecycleStore(), sid, session.LifecycleCompleted)
+	if env.canSettle {
+		waitRetryStopSignal(t, env.settled, "the silent turn says no fallback will follow")
+	} else {
+		time.Sleep(time.Second) // no end-of-turn hand-off in this code; let the turn's tail run
+	}
+	before := env.log.snapshotLen()
+	oldTurns := map[string]bool{}
+	oldMessages := map[string]bool{}
+	for _, raw := range env.log.snapshot()[:before] {
+		f := clearStallDecode(raw)
+		if f.TurnId != "" {
+			oldTurns[f.TurnId] = true
+		}
+		if f.MessageId != "" {
+			oldMessages[f.MessageId] = true
+		}
+	}
+	require.NotEmpty(t, oldTurns, "instrument: the silent turn has a number")
+
+	calls := provider.callCount()
+	env.say(t, sid, "mia", "/effort high", refusal)
+	tokenIndex, token, ok := env.log.waitDecodedWithin(before, clearStallWaitReplyWindow, func(f clearStallFrame) bool {
+		return f.Type == "token" && f.Content == refusal
+	})
+	require.True(t, ok)
+	_, done, ok := env.log.waitDecodedWithin(tokenIndex+1, clearStallWaitReplyWindow, func(f clearStallFrame) bool {
+		return f.Type == "done" && f.SessionId == sid
+	})
+	require.Truef(t, ok, "the refusal's done; frames: %s", env.log.describeFrom(before))
+	require.Equal(t, calls, provider.callCount(), "instrument: the refusal starts no turn")
+	for _, f := range []clearStallFrame{token, done} {
+		require.Falsef(t, oldTurns[f.TurnId], "%s carries the old turn number %q", f.Type, f.TurnId)
+		require.Falsef(t, oldMessages[f.MessageId], "%s carries the old message number %q", f.Type, f.MessageId)
+	}
+}
+
+// A send_message delivered while its own turn is still running goes out with
+// no turn or message number, as in the release: the streamer records them only
+// when the turn ends. The answer the same turn then streams has the turn's
+// number, on its text and on its done.
+func TestChat_SendMessageDeliveredMidTurn_NoNumbersThenNumberedAnswer(t *testing.T) {
+	const finalAnswer = "And this is the rest of the answer."
+	answerGate := make(chan struct{})
+	var answerOnce sync.Once
+	releaseAnswer := func() { answerOnce.Do(func() { close(answerGate) }) }
+	provider := newClearStallProvider(func(call int, onChunk func(string)) (*providers.LLMResponse, error) {
+		if call == 0 {
+			return &providers.LLMResponse{ToolCalls: []providers.ToolCall{{
+				ID: "call-send", Type: "function", Name: "send_message",
+				Arguments: map[string]any{"content": clearStallSentMessage},
+			}}}, nil
+		}
+		<-answerGate
+		if onChunk != nil {
+			onChunk(finalAnswer)
+		}
+		return &providers.LLMResponse{Content: finalAnswer}, nil
+	})
+	env := newClearStallEnv(t, provider, "")
+	t.Cleanup(releaseAnswer) // runs before the environment shuts down
+	sid, baseline := env.startChatAndBind(t, "Send me a first word, then answer.")
+
+	sentIndex, sent, ok := env.log.waitDecodedWithin(baseline, clearStallWaitReplyWindow, func(f clearStallFrame) bool {
+		return f.Type == "token" && f.Content == clearStallSentMessage
+	})
+	require.Truef(t, ok, "the sent message arrives while the turn runs; frames: %s", env.log.describeFrom(baseline))
+	_, sentDone, ok := env.log.waitDecodedWithin(sentIndex+1, clearStallWaitReplyWindow, func(f clearStallFrame) bool {
+		return f.Type == "done" && f.SessionId == sid
+	})
+	require.Truef(t, ok, "its done arrives while the turn runs; frames: %s", env.log.describeFrom(baseline))
+	for _, f := range []clearStallFrame{sent, sentDone} {
+		require.Emptyf(t, f.TurnId, "the sent message's %s carries no turn number", f.Type)
+		require.Emptyf(t, f.MessageId, "the sent message's %s carries no message number", f.Type)
+	}
+
+	release := env.log.snapshotLen()
+	releaseAnswer()
+	answerIndex, answer, ok := env.log.waitDecodedWithin(release, clearStallWaitReplyWindow, func(f clearStallFrame) bool {
+		return f.Type == "token" && f.Content == finalAnswer
+	})
+	require.Truef(t, ok, "the later answer arrives; frames: %s", env.log.describeFrom(baseline))
+	_, answerDone, ok := env.log.waitDecodedWithin(answerIndex+1, clearStallWaitReplyWindow, func(f clearStallFrame) bool {
+		return f.Type == "done" && f.SessionId == sid
+	})
+	require.Truef(t, ok, "the later answer's done; frames: %s", env.log.describeFrom(baseline))
+	require.NotEmpty(t, answer.TurnId, "the answer carries the turn's number")
+	require.Equal(t, answer.TurnId, answerDone.TurnId, "its done carries the same turn number")
+	require.Equal(t, answer.MessageId, answerDone.MessageId, "its done carries the same message number")
+	waitForLifecycleState(t, env.al.GetSessionLifecycleStore(), sid, session.LifecycleCompleted)
+	entries, err := env.al.ResolveSessionStore(sid).ReadTranscript(sid)
+	require.NoError(t, err)
+	savedTurn := ""
+	for _, entry := range entries {
+		if entry.Content == finalAnswer {
+			savedTurn = entry.TurnID
+		}
+	}
+	require.Equal(t, savedTurn, answer.TurnId, "the number on the wire is the number of the turn that saved the answer")
+
+	probe := clearStallProbeText + " mid-turn"
+	env.probe(t, sid, probe)
+	probeIndex, _, ok := env.log.waitDecodedWithin(release, clearStallWaitReplyWindow, func(f clearStallFrame) bool {
+		return f.Type == "token" && f.Content == probe
+	})
+	require.True(t, ok, "the marker behind the outbound queue arrived")
+	for _, content := range []string{clearStallSentMessage, finalAnswer} {
+		require.Equalf(t, 1, env.log.countBetween(baseline, probeIndex, func(f clearStallFrame) bool {
+			return f.Type == "token" && f.Content == content
+		}), "%q arrives complete and exactly once; frames: %s", content, env.log.describeFrom(baseline))
+	}
+	require.Equal(t, 2, provider.callCount(), "one turn: the tool call, then the answer")
 }

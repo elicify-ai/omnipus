@@ -175,18 +175,17 @@ func (c *webchatChannel) Send(_ context.Context, msg bus.OutboundMessage) error 
 		c.consumeStreamedState(msg.ChatID, "", false)
 	}
 
-	if c.consumeStreamedState(msg.ChatID, "", false) {
-		slog.Debug("webchat: skipping Send — response already delivered via streaming", "chat_id", msg.ChatID)
-		return nil
+	var identity turnIdentity
+	// Explicit tool text is not an automatic reply. Leave the streamed
+	// flag and recorded identity for the reply that owns them.
+	if !msg.ExplicitSendMessage {
+		if c.consumeStreamedState(msg.ChatID, "", false) {
+			slog.Debug("webchat: skipping Send — response already delivered via streaming", "chat_id", msg.ChatID)
+			return nil
+		}
+		// An ordinary fallback can take the identity recorded by its streamer.
+		identity = c.consumeTurnIdentity(msg.ChatID)
 	}
-
-	// This delivery bypasses the streamer's own Update/Finalize — the one
-	// place that normally stamps TurnId/MessageId on a live frame — so pull
-	// whatever identity the turn's streamer recorded for this chatID (see
-	// turnIdentity's doc comment) and stamp it here instead. Empty when no
-	// streamer ever ran for this chatID (e.g. a non-webchat-turn producer),
-	// in which case the frame carries no identity, exactly as before.
-	identity := c.consumeTurnIdentity(msg.ChatID)
 
 	sid, origin := c.resolveOutbound(msg.ChatID, msg.SessionID)
 	if sid == "" {

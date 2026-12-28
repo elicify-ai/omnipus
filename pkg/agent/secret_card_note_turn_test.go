@@ -16,9 +16,11 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/tools"
@@ -132,16 +134,58 @@ func TestSecretCardNote_EndingIsToldAgainWhenTheTurnFailsAfterATool(t *testing.T
 // The same chat number, one thing changed each time: the agent, the account,
 // or no account at all. None gets the note, and none uses it up.
 func TestSecretCardNote_SameChatOtherAgentAccountOrNoAccountGetsNothing(t *testing.T) {
-	for _, tc := range []struct{ name, agentID, owner string }{
-		{"other agent", "mia", "qa-card-note-owner"},
-		{"other account", "omnipus", "other-account-owner"},
-		{"no account", "omnipus", ""},
+	for _, tc := range []struct{ name, agentID, owner, refusal string }{
+		{"other agent", "mia", "qa-card-note-owner", "this chat belongs to omnipus; a message naming mia cannot run in it"},
+		{"other account", "omnipus", "other-account-owner", ""},
+		{"no account", "omnipus", "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newCardNoteFixture(t)
 			rec := j1WebsiteCard(t, f)
 			require.Equal(t, "qa-card-note-owner", rec.Owner, "instrument: the card's account")
 			cancelCardNote(t, f, rec)
+
+			if tc.refusal != "" {
+				// Another agent can't run in this chat at all: refused, no model
+				// request anywhere, nothing saved, and the note is still unused.
+				// Not cardNoteTurn: it saves a user entry under the named agent
+				// itself, which would hide what the refusal writes.
+				before := j1TranscriptSnapshot(t, f.al, f.root)
+				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+				defer cancel()
+				_, _, err := f.al.processMessage(ctx, bus.InboundMessage{
+					Channel:        "webchat",
+					ChatID:         "chat-" + f.root,
+					SessionID:      f.root,
+					SessionKey:     "agent:" + tc.agentID + ":session:" + f.root,
+					Content:        "writing in the same chat",
+					GatewayUserID:  tc.owner,
+					UserInitiated:  true,
+					OperatorPrompt: true,
+					Provenance:     bus.NewProvenance(bus.OriginWeb),
+					Sender:         bus.SenderInfo{CanonicalID: "webchat_user"},
+					Metadata:       map[string]string{"agent_id": tc.agentID},
+				})
+				after := j1TranscriptSnapshot(t, f.al, f.root)
+				require.ErrorContains(t, err, tc.refusal)
+				require.Equal(t, before, after,
+					"the refused message leaves the saved chat unchanged (%d entries before it; with 0, any entry after it was written by the refused message)", len(before))
+				for _, entry := range after {
+					require.NotEqual(t, tc.agentID, entry.AgentID, "no saved entry carries the refused agent: %+v", entry)
+				}
+				f.provider.mu.Lock()
+				total := f.provider.total
+				f.provider.mu.Unlock()
+				require.Zero(t, total, "the refused message reaches no model")
+
+				sendCardNoteMessage(t, f, f.root, "omnipus", rec.Owner, "the card's owner writes")
+				calls := f.provider.calls(f.root)
+				require.Len(t, calls, 1)
+				got := cardNoteRequestText(calls[0])
+				require.Equal(t, 1, strings.Count(got, cardNoteCancelled(j1CardSite)),
+					"the owner still gets the note exactly once; notes: %q", cardNoteLines(got))
+				return
+			}
 
 			sendCardNoteMessage(t, f, f.root, tc.agentID, tc.owner, "writing in the same chat")
 			calls := f.provider.calls(f.root)
