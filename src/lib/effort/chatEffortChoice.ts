@@ -49,7 +49,10 @@ export function runWebEffortCommand(argument: string, appendMessage: (message: C
   if (!model) {
     const agentsState = queryClient.getQueryState(['agents'])
     const agentsLoading = agentsState?.status === 'pending' && agentsState.fetchStatus === 'fetching'
-    reply(appendMessage, agentsLoading ? loadingReply : 'Pick a model for this chat first; effort belongs to a model.')
+    const agentsFailed = !agent && agentsState?.status === 'error'
+    reply(appendMessage, agentsLoading ? loadingReply
+      : agentsFailed ? "This agent's model could not be loaded, so its effort options are unknown. Open the model list and press Retry."
+        : 'Pick a model for this chat first; effort belongs to a model.')
     return
   }
   const catalog = queryClient.getQueryData<ProvidersCatalog>(PROVIDERS_CATALOG_QUERY_KEY)
