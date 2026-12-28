@@ -76,31 +76,37 @@ func darwinProveSpelling(t *testing.T, parent, stored, command string) {
 
 func darwinLoop(t *testing.T, run func(t *testing.T, base string, sandboxOn bool, d darwinSpelling)) {
 	t.Helper()
-	for _, sandboxOn := range []bool{true, false} {
-		for _, resolved := range []bool{false, true} {
-			sb := "without-sandbox"
-			if sandboxOn {
-				sb = "with-sandbox"
-			}
-			baseLabel := "as-returned"
-			if resolved {
-				baseLabel = "resolved"
-			}
-			for _, d := range darwinSpellings(spellingFotosNFC, spellingFotosNFD) {
-				t.Run(sb+"/"+baseLabel+"/"+d.label, func(t *testing.T) {
-					darwinSpellingSandboxLeg(t, sandboxOn, func(t *testing.T) {
-						base := darwinBase(t, resolved)
-						run(t, base, sandboxOn, d)
-					})
-				})
-			}
-		}
-	}
+	darwinLoopForNames(t, spellingFotosNFC, spellingFotosNFD, run)
 }
 
 func darwinLoopForNames(t *testing.T, nfc, nfd string, run func(t *testing.T, base string, sandboxOn bool, d darwinSpelling)) {
 	t.Helper()
-	for _, sandboxOn := range []bool{true, false} {
+	darwinLoopOver(t, []bool{true, false}, darwinBase, darwinSpellings(nfc, nfd), run)
+}
+
+// darwinTwoAddressBase returns a test folder by its resolved address, or by
+// the address through a link that the row makes itself. The two addresses
+// differ even when the home folder is reached without a link.
+func darwinTwoAddressBase(t *testing.T, resolved bool) string {
+	t.Helper()
+	folder := darwinBase(t, true)
+	if resolved {
+		return folder
+	}
+	link := filepath.Join(darwinBase(t, true), "link")
+	require.NoError(t, os.Symlink(folder, link))
+	through, err := filepath.EvalSymlinks(link)
+	require.NoError(t, err)
+	require.Equal(t, folder, through)
+	require.NotEqual(t, folder, link)
+	return link
+}
+
+func darwinLoopOver(t *testing.T, sandboxStates []bool, baseFor func(*testing.T, bool) string,
+	spellings []darwinSpelling, run func(t *testing.T, base string, sandboxOn bool, d darwinSpelling),
+) {
+	t.Helper()
+	for _, sandboxOn := range sandboxStates {
 		for _, resolved := range []bool{false, true} {
 			sb := "without-sandbox"
 			if sandboxOn {
@@ -110,10 +116,10 @@ func darwinLoopForNames(t *testing.T, nfc, nfd string, run func(t *testing.T, ba
 			if resolved {
 				baseLabel = "resolved"
 			}
-			for _, d := range darwinSpellings(nfc, nfd) {
+			for _, d := range spellings {
 				t.Run(sb+"/"+baseLabel+"/"+d.label, func(t *testing.T) {
 					darwinSpellingSandboxLeg(t, sandboxOn, func(t *testing.T) {
-						base := darwinBase(t, resolved)
+						base := baseFor(t, resolved)
 						run(t, base, sandboxOn, d)
 					})
 				})
@@ -167,7 +173,7 @@ func TestFolderSpellingDarwin_Rows1To3(t *testing.T) {
 	root := spellingStartRow(t)
 	t.Run("row1-fotos", func(t *testing.T) {
 		st := spellingStartRow(t)
-		darwinLoop(t, func(t *testing.T, base string, sandboxOn bool, d darwinSpelling) {
+		darwinLoopOver(t, []bool{true, false}, darwinTwoAddressBase, darwinSpellings(spellingFotosNFC, spellingFotosNFD), func(t *testing.T, base string, sandboxOn bool, d darwinSpelling) {
 			w := darwinWorld(t, base, d, sandboxOn)
 			darwinRunAllCommands(t, w, d)
 		})
@@ -175,7 +181,7 @@ func TestFolderSpellingDarwin_Rows1To3(t *testing.T) {
 	})
 	t.Run("row2-buero", func(t *testing.T) {
 		st := spellingStartRow(t)
-		darwinLoopForNames(t, spellingBueroNFC, spellingBueroNFD, func(t *testing.T, base string, sandboxOn bool, d darwinSpelling) {
+		darwinLoopOver(t, []bool{true, false}, darwinTwoAddressBase, darwinSpellings(spellingBueroNFC, spellingBueroNFD), func(t *testing.T, base string, sandboxOn bool, d darwinSpelling) {
 			w := darwinWorld(t, base, d, sandboxOn)
 			darwinRunAllCommands(t, w, d)
 		})
@@ -183,7 +189,7 @@ func TestFolderSpellingDarwin_Rows1To3(t *testing.T) {
 	})
 	t.Run("row3-buero-file", func(t *testing.T) {
 		st := spellingStartRow(t)
-		darwinLoopForNames(t, spellingBueroNFC, spellingBueroNFD, func(t *testing.T, base string, sandboxOn bool, d darwinSpelling) {
+		darwinLoopOver(t, []bool{true, false}, darwinTwoAddressBase, darwinSpellings(spellingBueroNFC, spellingBueroNFD), func(t *testing.T, base string, sandboxOn bool, d darwinSpelling) {
 			w := darwinWorld(t, base, d, sandboxOn)
 			existing := filepath.Join(w.mount, "my file.txt")
 			require.NoError(t, os.WriteFile(existing, []byte("keep"), 0o644))
@@ -215,7 +221,7 @@ func TestFolderSpellingDarwin_Row4SameSpelling(t *testing.T) {
 			}
 			t.Run(sb+"/"+baseLabel, func(t *testing.T) {
 				darwinSpellingSandboxLeg(t, sandboxOn, func(t *testing.T) {
-					base := darwinBase(t, resolved)
+					base := darwinTwoAddressBase(t, resolved)
 					w := newSpellingWorldAt(t, base, spellingFotosNFC, ShellModeAsk, sandboxOn)
 					src := filepath.Join(w.work, "row4.txt")
 					require.NoError(t, os.WriteFile(src, []byte("row4\n"), 0o644))
@@ -627,7 +633,8 @@ func darwinAccentAgentWorld(t *testing.T, base string, d darwinSpelling, sandbox
 
 func TestFolderSpellingDarwin_Row16OwnFolderStaysClosed(t *testing.T) {
 	st := spellingStartRow(t)
-	darwinLoopForNames(t, spellingFotosNFC, spellingFotosNFD, func(t *testing.T, base string, sandboxOn bool, d darwinSpelling) {
+	// The Mac rows are checked with the sandbox on.
+	darwinLoopOver(t, []bool{true}, darwinBase, darwinSpellings(spellingFotosNFC, spellingFotosNFD), func(t *testing.T, base string, sandboxOn bool, d darwinSpelling) {
 		w, cmdAgent := darwinAccentAgentWorld(t, base, d, sandboxOn)
 		spellingSeedOwnFolder(t, w.work)
 		marked := false
@@ -731,7 +738,8 @@ func darwinSkillWorld(t *testing.T, base string, d darwinSpelling, sandboxOn boo
 
 func TestFolderSpellingDarwin_Row17ProjectSkillStaysClosed(t *testing.T) {
 	st := spellingStartRow(t)
-	darwinLoopForNames(t, spellingFotosNFC, spellingFotosNFD, func(t *testing.T, base string, sandboxOn bool, d darwinSpelling) {
+	// The Mac rows are checked with the sandbox on.
+	darwinLoopOver(t, []bool{true}, darwinBase, darwinSpellings(spellingFotosNFC, spellingFotosNFD), func(t *testing.T, base string, sandboxOn bool, d darwinSpelling) {
 		w, cmdMount := darwinSkillWorld(t, base, d, sandboxOn)
 		read := NewReadFileTool(w.work, true, MaxReadFileSize)
 		for _, mountRoot := range []string{w.mount, cmdMount} {

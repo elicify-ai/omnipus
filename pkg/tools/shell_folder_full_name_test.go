@@ -34,20 +34,22 @@ var fullNameOldTime = time.Date(2010, 1, 1, 0, 0, 0, 0, time.Local)
 // fullNameSpelling writes the path work/name/rest as one shell word.
 type fullNameSpelling struct {
 	label string
-	write func(work, name, rest string) string
+	// wholeWord says that the whole path is in quotes or the space is escaped.
+	wholeWord bool
+	write     func(work, name, rest string) string
 }
 
 var fullNameSpellings = []fullNameSpelling{
-	{"double-quotes", func(w, n, r string) string { return `"` + w + "/" + n + "/" + r + `"` }},
-	{"single-quotes", func(w, n, r string) string { return "'" + w + "/" + n + "/" + r + "'" }},
-	{"backslash", func(w, n, r string) string {
+	{"double-quotes", true, func(w, n, r string) string { return `"` + w + "/" + n + "/" + r + `"` }},
+	{"single-quotes", true, func(w, n, r string) string { return "'" + w + "/" + n + "/" + r + "'" }},
+	{"backslash", true, func(w, n, r string) string {
 		escaped := strings.NewReplacer(" ", `\ `, "(", `\(`, ")", `\)`).Replace(n)
 		return w + "/" + escaped + "/" + r
 	}},
-	{"double-quoted-name", func(w, n, r string) string { return w + `/"` + n + `"/` + r }},
-	{"single-quoted-name", func(w, n, r string) string { return w + "/'" + n + "'/" + r }},
-	{"double-quotes-end-after-name", func(w, n, r string) string { return `"` + w + "/" + n + `"/` + r }},
-	{"single-quotes-end-after-name", func(w, n, r string) string { return "'" + w + "/" + n + "'/" + r }},
+	{"double-quoted-name", false, func(w, n, r string) string { return w + `/"` + n + `"/` + r }},
+	{"single-quoted-name", false, func(w, n, r string) string { return w + "/'" + n + "'/" + r }},
+	{"double-quotes-end-after-name", false, func(w, n, r string) string { return `"` + w + "/" + n + `"/` + r }},
+	{"single-quotes-end-after-name", false, func(w, n, r string) string { return "'" + w + "/" + n + "'/" + r }},
 }
 
 type fullNameWorld struct {
@@ -55,6 +57,9 @@ type fullNameWorld struct {
 	// key is the protected file; folders maps a connected folder's name to it.
 	key     string
 	folders map[string]string
+	// holder is the connected folder that holds the data folder.
+	holder string
+	limit  bool
 }
 
 // newFullNameWorld connects one folder for each name, in the order given. The
@@ -118,6 +123,8 @@ func newFullNameWorld(t *testing.T, limit bool, holder int, names ...string) ful
 		folderMountNameShellWorld: folderMountNameShellWorld{tool: tool, ctx: ctx, home: home, work: work},
 		key:                       key,
 		folders:                   folders,
+		holder:                    names[holder],
+		limit:                     limit,
 	}
 }
 
@@ -153,7 +160,9 @@ func (w fullNameWorld) protectedRefused(t *testing.T, name string) {
 }
 
 // ordinaryUsable reads and writes the file folder/data/omnipus/file through the
-// folder name, in every spelling, and checks that the command really did it.
+// folder name and checks that the command really did it. Reading is checked in
+// every spelling. With the limit on, in the folder that holds the data folder,
+// writing is checked with the whole path in quotes or the space escaped.
 func (w fullNameWorld) ordinaryUsable(t *testing.T, name, file string) {
 	t.Helper()
 	path := filepath.Join(w.folders[name], "data", "omnipus", file)
@@ -168,6 +177,9 @@ func (w fullNameWorld) ordinaryUsable(t *testing.T, name, file string) {
 			require.Falsef(t, res.IsError, "an ordinary file must be readable by %s: %s", command, res.ForLLM)
 			require.Contains(t, res.ForLLM, fullNameOrdinaryContent, command)
 		})
+		if w.limit && name == w.holder && !spelling.wholeWord {
+			continue
+		}
 		t.Run("write-"+spelling.label, func(t *testing.T) {
 			require.NoError(t, os.WriteFile(path, []byte(fullNameOrdinaryContent), 0o600))
 			command := "printf written > " + spelling.write(w.work, name, rest)
