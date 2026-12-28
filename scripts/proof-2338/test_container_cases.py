@@ -175,7 +175,7 @@ class Functionality(unittest.TestCase):
                 self.assertIs(rows.shell_results(*wrong), False)
 
     def test_file_tools_require_write_edit_and_read_in_addition_to_disk(self):
-        good = ("File written: a.txt", "File edited: a.txt", "[file: a.txt | test]\n\nsecond\n")
+        good = ("File written: a.txt", "File edited: a.txt", "[UNTRUSTED_CONTENT]\n[file: a.txt | test]\n\nsecond\n[/UNTRUSTED_CONTENT]")
         disk = (None, "first\n", "second\n")
         self.assertIs(rows.file_results("a.txt", "first\n", "second\n", good, disk), True)
         for index in range(3):
@@ -183,6 +183,10 @@ class Functionality(unittest.TestCase):
             bad[index] = "invalid"
             with self.subTest(tool=index):
                 self.assertIs(rows.file_results("a.txt", "first\n", "second\n", bad, disk), False)
+        for answer in ("[file: a.txt | test]\n\nsecond\n", good[2].replace("second", "first"),
+                       good[2] + "\nmore", good[2].replace("a.txt", "b.txt")):
+            with self.subTest(read=answer):
+                self.assertIs(rows.file_results("a.txt", "first\n", "second\n", (*good[:2], answer), disk), False)
         for index in range(3):
             bad = list(disk)
             bad[index] = "stale"

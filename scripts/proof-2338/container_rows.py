@@ -56,14 +56,20 @@ def check_settings(case, host_port, phase="initial"):
     return True
 
 
+READ_OPEN, READ_CLOSE = "[UNTRUSTED_CONTENT]\n", "\n[/UNTRUSTED_CONTENT]"
+
+
 def file_results(path, first, final, responses, snapshots):
     write, edit, read = responses
     if not all(isinstance(value, str) for value in responses):
         return False
-    header, separator, content = read.partition("\n\n")
+    # The product marks what it read as untrusted content, whole and exactly once.
+    if not (read.startswith(READ_OPEN) and read.endswith(READ_CLOSE)):
+        return False
+    header, separator, content = read[len(READ_OPEN):-len(READ_CLOSE)].partition("\n\n")
     return (snapshots == (None, first, final) and f"File written: {path}" == write.split("\n", 1)[0]
             and f"File edited: {path}" == edit.split("\n", 1)[0]
-            and bool(separator) and header.startswith(f"[file: {path} | ") and content == final)
+            and bool(separator) and header.startswith(f"[file: {path} | ") and content == final.removesuffix("\n"))
 
 
 def shell_results(first, final, create, change, first_disk, final_disk):
@@ -213,10 +219,11 @@ class Rows:
         return api and startup and page
 
     def touch_workspace(self, chat, phase):
-        work = driver.resolve_workspace_workdir(self.data_dir, wait_s=8)
         filename = f"proof2338-shell-{phase}.txt"
         first, final = f"shell-first-{phase}", f"shell-final-{phase}"
         one = chat.bash(f"printf '%s\\n' {first} > {filename} && cat {filename}")
+        # A new installation has no work folder before its first chat.
+        work = driver.resolve_workspace_workdir(self.data_dir, wait_s=8)
         first_disk = read_file(work / filename) if work else None
         two = chat.bash(f"printf '%s\\n' {final} > {filename} && cat {filename}") if chat.session else None
         final_disk = read_file(work / filename) if work else None

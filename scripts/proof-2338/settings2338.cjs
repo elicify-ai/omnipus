@@ -15,6 +15,10 @@ async function check(port, lane) {
       await page.locator('#login-password').pressSequentially(process.env.PROOF_PASSWORD);
       await page.getByRole('button', { name: 'Sign in', exact: true }).click();
       await page.waitForURL(url => !url.hash.startsWith('#/login'));
+      // The address changes before the app has left the sign-in page; going on
+      // too early is undone by the app's own step to the start page.
+      await page.locator('#login-password').waitFor({ state: 'detached' });
+      await page.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => {});
       step = 'page';
       await page.goto(`${origin}/#/settings?tab=sandbox`);
       await page.getByRole('heading', { name: 'Sandbox & network', exact: true }).waitFor();
