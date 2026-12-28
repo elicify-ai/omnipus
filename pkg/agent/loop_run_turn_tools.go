@@ -1629,12 +1629,11 @@ func (ex *agentLoopRunTurnToolsExecute) guardAndDispatch(tc providers.ToolCall) 
 	if flow, stop := ex.refuseAfterStop(tc); stop {
 		return flow
 	}
-	if ex.autoPin.Run && ex.toctouPolicy == "ask" {
-		// ADR-092 D9 §5.3/§5.5: Auto ran this call without a prompt. Pin the
-		// decision so a RUNS-IF tool re-checks its final path against it,
-		// and record exactly one tool.auto_approved row.
+	autoApproved := ex.autoPin.Run && ex.toctouPolicy == "ask"
+	if autoApproved {
+		// ADR-092 D9 §5.3/§5.5: Auto runs this call without a prompt. Pin the
+		// decision so a RUNS-IF tool re-checks its final path against it.
 		execCtx = tools.WithAutoApproved(execCtx, tools.AutoPinForVerdict(ex.toolName, ex.autoPin))
-		ex.rx.rr.rq.ri.rf.rt.al.emitToolAutoApprovedAudit(execCtx, ex.rx.rr.rq.ri.rf.rt.ts, ex.toolName, ex.autoPin)
 	}
 	execCtx = ex.withOtherTools(execCtx, tc)
 	started, stopped := ex.startCall(tc, toolStart)
@@ -1646,6 +1645,11 @@ func (ex *agentLoopRunTurnToolsExecute) guardAndDispatch(tc providers.ToolCall) 
 		ex.rx.ret0, ex.rx.ret1 = ex.rx.rr.rq.ri.rf.rt.al.abortTurn(ex.rx.rr.rq.ri.rf.rt.ts, "before_tool_exec", hardInterruptAbortReason)
 		ex.ret0 = agentLoopRunTurnToolsReturn
 		return agentLoopRunTurnToolsExecuteReturn
+	}
+	if autoApproved {
+		// Exactly one tool.auto_approved row, and only for a call whose start
+		// was admitted: a call that Stop skipped did not run under Auto.
+		ex.rx.rr.rq.ri.rf.rt.al.emitToolAutoApprovedAudit(execCtx, ex.rx.rr.rq.ri.rf.rt.ts, ex.toolName, ex.autoPin)
 	}
 	ex.toolResult = ex.executeOrPreRefused(execCtx)
 	ex.toolDuration = time.Since(toolStart)
