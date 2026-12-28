@@ -11,8 +11,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// step52CodeLetters is the code of the rows that look for it in every saved file
-// (S-052.1, .17 and .19). Six digits can stand there by chance, in a number of a file
+// step52CodeLetters is the code of the rows that look for it in saved files
+// (S-052.1, .11, .17 and .19). Six digits can stand there by chance, in a number of a file
 // or a time; with these letters a hit is a leak. The page /code takes it too.
 const step52CodeLetters = "4U15L6"
 

@@ -34,7 +34,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
-	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/secretrequest"
 	"github.com/elicify-ai/omnipus/pkg/session"
@@ -70,25 +69,10 @@ func step52StartLimit(t *testing.T, answerLimitSeconds int) *step52World {
 	e := &step52World{w: newParityFireLoopLimit(t, true, answerLimitSeconds), pages: pages}
 	e.site = parityFireSite(pages)
 	e.logBuf = parityFireLogCapture(t)
-	step52ProgramLog(t)
 	e.readAudit = parityS022Audit(t, e.w.al)
 	e.w.allow(t, "browser_navigate", "browser_type", "browser_click",
 		"browser_get_text", "browser_wait", "request_secret")
 	return e
-}
-
-// step52ProgramLog writes the program's main log on its most detailed level to where
-// an installation has it. logBuf holds only what goes through slog; step52SweepHome
-// searches this file with all the others.
-func step52ProgramLog(t *testing.T) {
-	t.Helper()
-	before := logger.GetLevel()
-	logger.SetLevel(logger.DEBUG)
-	require.NoError(t, logger.EnableFileLogging(filepath.Join(os.Getenv("HOME"), "logs", "gateway.log")))
-	t.Cleanup(func() {
-		logger.DisableFileLogging()
-		logger.SetLevel(before)
-	})
 }
 
 // step52Owner is the owner string the card registry answers under for one
@@ -250,14 +234,12 @@ func step52SweepHome(t *testing.T, e *step52World, needle, why string) {
 	t.Helper()
 	home := os.Getenv("HOME")
 	require.NotEmpty(t, home, "instrument: the fixture's installation directory must be resolvable")
-	programLog, err := os.ReadFile(filepath.Join(home, "logs", "gateway.log"))
-	require.NoError(t, err)
-	require.Contains(t, string(programLog), `"level":"debug"`, "instrument: the program log holds its most detailed records")
+	parityFireNotInMainLog(t, why, needle)
 	filesRead := 0
 	defer func() {
 		t.Logf("%s: secrecy sweep read %d files", why, filesRead)
 	}()
-	err = filepath.WalkDir(home, func(path string, d fs.DirEntry, err error) error {
+	err := filepath.WalkDir(home, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			if errors.Is(err, os.ErrNotExist) {
 				return nil // the path disappeared while the sweep was running
@@ -1334,7 +1316,7 @@ func TestParity_S052_11_PageChangesBetweenAnswerAndFill_409Refused_NeverSubmitte
 	leaveBeforeFill, checkReceiver := step52ForceLeaveBeforeFill(t, e, sid)
 	answered := make(chan error, 1)
 	go func() {
-		_, err := step52AnswerCode(e, card, owner, "481516")
+		_, err := step52AnswerCode(e, card, owner, step52CodeLetters)
 		answered <- err
 	}()
 	leaveBeforeFill()
@@ -1361,7 +1343,8 @@ func TestParity_S052_11_PageChangesBetweenAnswerAndFill_409Refused_NeverSubmitte
 	// and its server were checked directly above, even if the answer was sent.
 	require.Empty(t, e.pages.Of("code"), "the second site received nothing (S-052.11)")
 	require.NotEmpty(t, e.logBuf.String(), "fixture: the program log holds records to search")
-	parityFireNoSecretIn(t, "S-052.11: the program log", e.logBuf.String(), "481516")
+	parityFireNoSecretIn(t, "S-052.11: the program log", e.logBuf.String(), step52CodeLetters)
+	parityFireNotInMainLog(t, "S-052.11", step52CodeLetters)
 }
 
 // ---------------------------------------------------------------------------
