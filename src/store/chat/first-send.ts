@@ -4,7 +4,7 @@ import { useConnectionStore } from '@/store/connection'
 import { useSessionStore } from '@/store/session'
 import { useUiStore } from '@/store/ui'
 import { generateId } from '@/lib/constants'
-import { modelChoiceOf, sendToChat } from '@/lib/bound-send'
+import { modelChoiceNow, modelChoiceOf, sendToChat } from '@/lib/bound-send'
 import { mediaRefURL } from '@/lib/library-attachment'
 import type { DraftFile } from '@/store/chat/draft-state'
 import type { MessageFrame } from '@/lib/api/generated/asyncapi-types'
@@ -331,6 +331,8 @@ export function createFirstSendActions(context: FirstSendContext): Pick<ChatStor
         agentId: useSessionStore.getState().activeAgentId ?? '',
         workspaceId: null,
         files,
+        // A new answer now, so with what the open chat's box shows, unlike Retry.
+        model: modelChoiceNow(),
       })
     },
   }
