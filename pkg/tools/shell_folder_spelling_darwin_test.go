@@ -139,7 +139,9 @@ func darwinWorld(t *testing.T, base string, d darwinSpelling, sandboxOn bool) sp
 func darwinRunAllCommands(t *testing.T, w spellingWorld, d darwinSpelling) {
 	t.Helper()
 	cmdMount := filepath.Join(filepath.Dir(w.mount), d.command)
-	src := filepath.Join(w.work, "source-one.txt")
+	resolvedWork, err := filepath.EvalSymlinks(w.work)
+	require.NoError(t, err)
+	src := filepath.Join(resolvedWork, "source-one.txt")
 	require.NoError(t, os.WriteFile(src, []byte("one\n"), 0o644))
 	touchPath := filepath.Join(cmdMount, "touch.txt")
 	spellingAllowed(t, w.exec(t, "touch "+spellingQuote(touchPath)), "touch other spelling")
@@ -223,7 +225,9 @@ func TestFolderSpellingDarwin_Row4SameSpelling(t *testing.T) {
 				darwinSpellingSandboxLeg(t, sandboxOn, func(t *testing.T) {
 					base := darwinTwoAddressBase(t, resolved)
 					w := newSpellingWorldAt(t, base, spellingFotosNFC, ShellModeAsk, sandboxOn)
-					src := filepath.Join(w.work, "row4.txt")
+					resolvedWork, err := filepath.EvalSymlinks(w.work)
+					require.NoError(t, err)
+					src := filepath.Join(resolvedWork, "row4.txt")
 					require.NoError(t, os.WriteFile(src, []byte("row4\n"), 0o644))
 					touch := filepath.Join(w.mount, "row4-touch")
 					spellingAllowed(t, w.exec(t, "touch "+spellingQuote(touch)), "stored touch")
