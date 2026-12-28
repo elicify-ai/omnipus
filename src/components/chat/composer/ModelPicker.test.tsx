@@ -28,6 +28,7 @@ import { act } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { useChatStore, type ChatMessage } from '@/store/chat'
 import { useSessionStore } from '@/store/session'
+import { enterNewChat } from '@/store/session/newChatKey'
 import { useUiStore } from '@/store/ui'
 import { useConnectionStore } from '@/store/connection'
 import { fetchAgents } from '@/lib/api'
@@ -303,10 +304,11 @@ describe('ModelPicker — transcriptLastModel/lastSeedKey re-seed effect', () =>
   })
 
   it('does not re-seed while the session id is transitioning through the "__pending" bucket', async () => {
+    act(() => { enterNewChat(null, 'mia', 'core') })
     renderPicker()
     await vi.waitFor(() => screen.getByTestId('composer-model-selector'))
     act(() => {
-      useChatStore.getState().setNextModel('openai/gpt-4o')
+      useChatStore.getState().setNextModel('openai/gpt-4o', null, 'user')
     })
 
     // A fresh chat's first send transiently sets activeSessionId to '__pending'.
