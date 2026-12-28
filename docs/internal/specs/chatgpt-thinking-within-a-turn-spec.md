@@ -11,7 +11,7 @@ This spec covers the whole issue: part A is the thinking, part B the system mess
 - the adapter half with the shared types: the ordered list of a reply's parts (`LLMResponse.ReplyBlocks`, `Message.ReplyBlocks`) and the stamp (`Message.Replay`, with the provider connection in `Provider`);
 - the agent-loop half: it stores the ordered list on the reply, stamps it, and decides at every request which replies still carry their list (this turn, this connection, unchanged reply, nothing earlier rewritten). It also stops rewriting the trailing note at every step.
 
-Part A is built after the agent-loop half and tested with a real model only then. Part B has no dependency, except R18, which needs the kinds of system blocks from the adapter half; its rules R14 to R18 land only if the hands-on check accepts them. Both parts are built after the agent-loop half and land with it in one landing; "no dependency" describes the code only.
+Part A is built after the agent-loop half and tested with a real model only then. In part B only R18 needs something from that work, the kinds of system blocks from the adapter half; its rules R14 to R18 land only if the hands-on check accepts them. Both parts are built after the agent-loop half and land with it in one landing.
 
 ## 1. What a person notices
 
