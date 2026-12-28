@@ -37,8 +37,10 @@ import { blockSendForWorkspaceEntry } from '@/store/session/workspaceSendGate'
 import { useWorkspacesStore } from '@/store/workspacesStore'
 import { useUiStore } from '@/store/ui'
 import { useChatStore } from '@/store/chat/store'
-import type { MediaAttachment } from '@/store/chat/types'
-import { choiceOfNewChat, type SessionModelChoice } from '@/store/chat/model-choice'
+import type { ChatStore, MediaAttachment } from '@/store/chat/types'
+import { warnModelChoiceStorageFailure } from '@/store/chat/model-choice'
+import { getPendingFirstSend } from '@/store/chat/first-send'
+import { stampQueuedMessage } from '@/store/chat/queue-target'
 import { isImageAttachment } from '@/components/chat/AttachmentCard'
 import { mediaRefURL } from '@/lib/library-attachment'
 import { registerOwningChatCapture } from '@/lib/owning-chat-capture'
@@ -69,6 +71,7 @@ import {
   openChatKey,
   openDraftKey,
   originForKey,
+  readChatChoice,
   resetDraftsForSignOut,
   restoreIntoDraft,
   setDraftText,
@@ -123,8 +126,6 @@ export interface SubmissionInputs { // not-wire-format: what a send path freezes
   navigationSensitive: boolean
   clientMessageId?: string
   model?: ModelChoice
-  /** The person's choice in the new chat at capture; the chat keeps it once it is saved. */
-  newChatChoice?: SessionModelChoice | null
   workflowStart?: MessageFrame['workflow_start']
   /** A workspace the send asserts to the server (Mark & ask: the file's
    *  workspace, founder Q3 A). When given, it is the frame's
@@ -155,13 +156,24 @@ export function captureSubmission(path: string, inputs: SubmissionInputs): Submi
   })
 }
 
+/** The choice the box shows, or the named chat's own choice when the box holds another chat's or was never opened. */
+function choiceForChat(key: string): Pick<ChatStore, 'nextModel' | 'nextModelProvider' | 'nextEffort'> {
+  const shown = useChatStore.getState()
+  const unopened = shown.nextChoiceKey === null && !shown.nextModel && !shown.nextEffort
+  if (!unopened && (shown.nextChoiceKey === null || shown.nextChoiceKey === canonical(key))) return shown
+  const { choice, failure } = readChatChoice(key)
+  warnModelChoiceStorageFailure(failure)
+  return { nextModel: choice?.model ?? null, nextModelProvider: choice?.provider ?? null, nextEffort: choice?.effort ?? '' }
+}
+
 /**
- * The model choice the next message carries, read at capture. Without a model
- * picked in the chat it names neither model nor provider, so the agent's
- * present model answers; an effort chosen without a model goes out on its own.
+ * The model choice the next message of this chat carries, read at capture.
+ * Without a model picked in the chat it names neither model nor provider, so
+ * the agent's present model answers; an effort chosen without a model goes out
+ * on its own. The choice of another chat is never used.
  */
-export function modelChoiceNow(): ModelChoice | undefined {
-  const { nextModel, nextModelProvider, nextEffort } = useChatStore.getState()
+export function modelChoiceNow(key: string = openDraftKey()): ModelChoice | undefined {
+  const { nextModel, nextModelProvider, nextEffort } = choiceForChat(key)
   if (!nextModel && !nextEffort) return undefined
   return {
     ...(nextModel ? { model_name: nextModel, ...(nextModelProvider ? { provider: nextModelProvider } : {}) } : {}),
@@ -191,8 +203,7 @@ export function captureForOpenKey(path: string, key: string, inputs: Pick<Submis
     origin: originForKey(key),
     target: newChat ? null : key,
     navigationSensitive,
-    model: modelChoiceNow(),
-    ...(newChat ? { newChatChoice: choiceOfNewChat(key, useChatStore.getState().explicitNextModelChoice, null) } : {}),
+    model: modelChoiceNow(key),
   })
 }
 
@@ -335,10 +346,22 @@ function localCheck(sub: Submission): boolean {
 }
 
 /**
+ * A message written in a new chat that has been saved since goes to that saved
+ * chat, never out as a second first message. Origin and model choice stay as
+ * they were written.
+ */
+function boundToSavedChat(sub: Submission): Submission {
+  const key = sub.origin.new_chat_key
+  const saved = key ? canonical(key) : key
+  return sub.target !== null || !saved || saved === key ? sub : Object.freeze({ ...sub, target: saved })
+}
+
+/**
  * Sends one frozen submission. The local check and, when nothing has to be
  * awaited, the whole pipeline run synchronously in the caller's step.
  */
-export function sendBound(sub: Submission): Promise<void> {
+export function sendBound(submission: Submission, drained = false): Promise<void> {
+  const sub = boundToSavedChat(submission)
   // A new send to a chat ends any earlier asserted send's claim on a refusal.
   if (sub.target) forgetAssertedWorkspaceSend(sub.target)
   if (!localCheck(sub)) {
@@ -346,8 +369,15 @@ export function sendBound(sub: Submission): Promise<void> {
     restoreSubmission(sub, SEND_TEXT.pageError)
     return Promise.resolve()
   }
-  const key = keyOfOrigin(sub.origin)
+  // A new chat keeps its line when it is saved, else a later message overtakes one still uploading.
+  const chat = keyOfOrigin(sub.origin)
+  const key = chainKey(chat)
   const previous = chains.get(key)
+  // While a file uploads and no answer runs, a new message goes behind the older ones in the queue.
+  if (previous && !drained && !useChatStore.getState().sessionsById[chat]?.isStreaming && hasWaitingMessage(chat)) {
+    queueSubmission(sub)
+    return Promise.resolve()
+  }
   const needsAwait = sub.files.some((file) => file.kind === 'local')
   if (!previous && !needsAwait) {
     runPipelineSync(sub)
@@ -359,8 +389,30 @@ export function sendBound(sub: Submission): Promise<void> {
     restoreSubmission(sub, SEND_TEXT.pageError)
   })
   chains.set(key, settled)
-  void settled.then(() => { if (chains.get(key) === settled) chains.delete(key) })
+  void settled.then(() => {
+    if (chains.get(key) === settled) chains.delete(key)
+    // Nothing else wakes the queue when this message was not handed over. One
+    // that went back into the queue itself waits for its own release, and
+    // without a connection the queue waits for the connection to be ready.
+    const { outboundQueue, pendingDrainQueue, drainOutboundQueue } = useChatStore.getState()
+    const waitsAgain = [...outboundQueue, ...pendingDrainQueue].some((item) => typeof item !== 'string' && item.id === sub.clientMessageId)
+    if (!waitsAgain && currentSendCapability() === 'supported' && !openChatPrepares()) drainOutboundQueue()
+  })
   return settled
+}
+
+/** The line a chat's messages go out in: a new chat keeps its key when it is saved. */
+function chainKey(chat: string): string {
+  return useDraftStore.getState().keyBySession[chat] ?? chat
+}
+
+/**
+ * While a message of the open chat is still being prepared, the next waiting
+ * one stays in the queue: taken out now, it would join the same answer. It is
+ * woken again when that message has settled.
+ */
+function openChatPrepares(): boolean {
+  return chains.has(chainKey(openDraftKey()))
 }
 
 /** Capability gate. Returns true when the submission may proceed now. */
@@ -386,10 +438,38 @@ function runPipelineSync(sub: Submission): void {
   deliver(sub, sub.target, [...sub.files])
 }
 
-async function runPipeline(sub: Submission): Promise<void> {
+function hasWaitingMessage(chat: string): boolean {
+  const { outboundQueue, pendingDrainQueue } = useChatStore.getState()
+  return [...outboundQueue, ...pendingDrainQueue].some((item) => typeof item !== 'string' && !!item.submission && keyOfOrigin(item.submission.origin) === chat)
+}
+
+/** Puts the message into the queue, or back into the box when the queue is full. */
+function queueSubmission(sub: Submission, firstSendOwner?: string): void {
+  const message = { id: sub.clientMessageId, content: sub.text, timestamp: new Date().toISOString(), submission: sub }
+  if (useChatStore.getState().enqueueOutboundMessage(sub.text, stampQueuedMessage(message, sub.target, firstSendOwner))) return
+  restoreSubmission(sub, null)
+  useConnectionStore.getState().setConnectionError('Queue full (5 messages max) — confirm delivery or start a new chat.')
+}
+
+/**
+ * While the first message of a new chat is unconfirmed, a message with new
+ * files waits in the queue like a plain one: creating a chat for its files
+ * would open a second one. Returns true when the submission was taken care of.
+ */
+function heldForFirstSend(sub: Submission): boolean {
+  const pending = getPendingFirstSend(useChatStore.getState())
+  if (sub.target !== null || !pending || pending.payload.origin?.new_chat_key !== sub.origin.new_chat_key) return false
+  queueSubmission(sub, pending.clientMessageId)
+  return true
+}
+
+async function runPipeline(submission: Submission): Promise<void> {
+  // Again after the wait: an earlier message may have saved the chat meanwhile.
+  const sub = boundToSavedChat(submission)
   if (!passGate(sub)) return
   let target = sub.target
   const hasLocal = sub.files.some((file) => file.kind === 'local')
+  if (hasLocal && heldForFirstSend(sub)) return
   if (target === null && hasLocal) {
     target = await createForKey(sub)
     if (sub.authGeneration !== currentAuthGeneration()) return
@@ -414,7 +494,7 @@ function eligible(sub: Submission): boolean {
 }
 
 function createForKey(sub: Submission): Promise<string | null> {
-  return createForNewChat(sub.origin.new_chat_key ?? '', sub.agentId ?? '', sub.workspaceId, sub.newChatChoice)
+  return createForNewChat(sub.origin.new_chat_key ?? '', sub.agentId ?? '', sub.workspaceId)
 }
 
 function uploadReason(err: unknown): string {
@@ -496,7 +576,7 @@ export function submissionForMessage(clientMessageId: string): Submission | unde
 
 /** A queued submission drains through the same pipeline (4.6.1 queue drain). */
 export function drainSubmission(sub: Submission): void {
-  void sendBound(sub)
+  void sendBound(sub, true)
 }
 
 /** Whether a queued submission belongs to the chat that is open now. */
@@ -805,7 +885,7 @@ subscribeConnectionEvents((event) => {
     }
     return
   }
-  if (event.type === 'capability' && event.capability === 'supported' && useConnectionStore.getState().connection === event.connection) {
+  if (event.type === 'capability' && event.capability === 'supported' && useConnectionStore.getState().connection === event.connection && !openChatPrepares()) {
     useChatStore.getState().drainOutboundQueue()
   }
 })
@@ -815,7 +895,9 @@ subscribeConnectionEvents((event) => {
 // Browsers may still skip the warning; the help page says so.
 if (typeof window !== 'undefined') {
   window.addEventListener('beforeunload', (event: BeforeUnloadEvent) => {
-    if (!hasUnsavedInput()) return
+    const { outboundQueue, pendingDrainQueue } = useChatStore.getState()
+    // A message that waits to be sent or still uploads its files lives in this page only too.
+    if (!hasUnsavedInput() && outboundQueue.length === 0 && pendingDrainQueue.length === 0 && chains.size === 0) return
     event.preventDefault()
     event.returnValue = ''
   })
