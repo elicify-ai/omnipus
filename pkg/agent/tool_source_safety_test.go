@@ -568,12 +568,13 @@ func TestToolSourceDoc_PolicyClaimsHold(t *testing.T) {
 		GodMode:  true,
 		Policies: map[string]config.ToolPolicy{tool.Name(): config.ToolPolicyDeny},
 	}, tool.Name()), "God Mode does not lift a per-agent deny")
-	require.NotEmpty(t, tools.AlwaysAskTools)
-	alwaysAsk := tools.AlwaysAskTools[0]
-	require.Equal(t, ask, tools.ResolveEffectivePolicy(&tools.ToolPolicyCfg{
-		GodMode:        true,
-		GlobalPolicies: map[string]config.ToolPolicy{alwaysAsk: config.ToolPolicyAllow},
-	}, alwaysAsk), "an always-ask tool still asks under God Mode")
+	cfg := &tools.ToolPolicyCfg{
+		GlobalPolicies: map[string]config.ToolPolicy{tool.Name(): config.ToolPolicyAllow},
+		Policies:       map[string]config.ToolPolicy{tool.Name(): config.ToolPolicyAsk},
+	}
+	require.Equal(t, ask, tools.ResolveEffectivePolicy(cfg, tool.Name()), "a source tool on own Ask still asks without God Mode")
+	cfg.GodMode = true
+	require.Equal(t, allow, tools.ResolveEffectivePolicy(cfg, tool.Name()), "active God Mode lifts own Ask for a source tool")
 
 	// A wildcard entry covers a source tool named under it, as it does an MCP tool.
 	named := "mcp_src_k3f9_send"

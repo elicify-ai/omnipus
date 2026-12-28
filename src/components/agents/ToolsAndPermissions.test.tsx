@@ -262,7 +262,7 @@ describe('ToolsAndPermissions — new endpoint (FR-027, FR-029)', () => {
 // `auto_approve` field (contract-first, ToolRegistryEntry.auto_approve).
 // Read-only, and shown ONLY on a row whose resolved policy is "ask".
 describe('ToolsAndPermissions — ADR-092 J14 "Under Auto" marker', () => {
-  it('shows exactly "Auto: runs" on a tool resolved to Ask that the registry classifies runs', async () => {
+  it('shows "Auto: runs" on a tool resolved to Ask that the registry classifies runs', async () => {
     const user = userEvent.setup()
     const toolWithAuto: RegistryTool = { ...BUILTIN_TOOL, auto_approve: 'runs' }
     vi.mocked(api.fetchRegistryTools).mockResolvedValue([toolWithAuto])

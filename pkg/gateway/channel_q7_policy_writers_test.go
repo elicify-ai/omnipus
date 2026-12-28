@@ -2,7 +2,7 @@ package gateway
 
 // FR-037 / T-10 R15/R16. Actual registered/authenticated routes, current
 // revisions and real entity/config persistence. No generic unknown-name 400
-// may stand in for the specified always-ask refusal.
+// may stand in for the specified exact-action refusal.
 //
 // Fix round 4 (Part B row 6, spec C-22 row 6 and C-2): the global writer is no
 // longer PUT /security/tool-policies. C-2 names PATCH /security/permissions "the
@@ -125,20 +125,18 @@ func q7StoredGlobalPolicy(t *testing.T, f *wu6Fixture, tool string) any {
 // C-2 / C-22 row 6: the global writer is PATCH /security/permissions. A key the request does not
 // name is never written, so the request names only set_channel_outbound (the old PUT had to
 // carry the complete map to satisfy its coverage rule).
-func TestQ7T35_GlobalRegisteredWriterRejectsAllowWithoutSaving(t *testing.T) {
+func TestQ7T35_GlobalRegisteredWriterStoresAllow(t *testing.T) {
 	f := q7PolicyFixture(t)
 	q7RequirePermissionsRoute(t, f.wu6Fixture)
-	before := q7ConfigBytes(t, f.wu6Fixture)
-	// A copy, not the loop's own map: a handler that wrote through a shared map must not be able
-	// to make the comparison below vacuous.
+	require.Equal(t, "ask", q7StoredGlobalPolicy(t, f.wu6Fixture, "set_channel_outbound"), "instrument: permission starts on Ask")
 	live := map[string]string{}
 	for name, value := range f.al.GetConfig().Sandbox.ToolPolicies {
 		live[name] = value
 	}
 	rec := q7PatchPermissions(t, f.wu6Fixture, `{"policies":{"set_channel_outbound":"allow"}}`)
-	require.Equal(t, http.StatusBadRequest, rec.Code)
-	require.JSONEq(t, `{"error":"`+q7AlwaysAskText+`"}`, rec.Body.String(), "FR-037: not a generic unrecognized-name refusal")
-	require.Equal(t, before, q7ConfigBytes(t, f.wu6Fixture))
+	require.Equal(t, http.StatusOK, rec.Code, "#2305 §6: Allow is accepted: %s", rec.Body.String())
+	require.Equal(t, "allow", q7StoredGlobalPolicy(t, f.wu6Fixture, "set_channel_outbound"))
+	live["set_channel_outbound"] = "allow"
 	require.Equal(t, live, f.al.GetConfig().Sandbox.ToolPolicies)
 }
 
@@ -183,13 +181,6 @@ func TestQ7T35_PerAgentWriterMatrixUsesTheAlwaysAskAndExistingOmnipusRules(t *te
 					rec := t14Request(t, f.wu6Fixture, http.MethodPut, url, raw, true)
 					after, err := store.ReadState(id)
 					require.NoError(t, err)
-					if policy == "allow" {
-						require.Equal(t, http.StatusBadRequest, rec.Code)
-						require.JSONEq(t, `{"error":"`+q7AlwaysAskText+`"}`, rec.Body.String(), "T-10 R15/R16: exact refusal, not stale token or unknown-name 400")
-						require.Equal(t, before, after)
-						require.Equal(t, configBefore, q7ConfigBytes(t, f.wu6Fixture))
-						return
-					}
 					if id == "omnipus" && policy == "ask" {
 						require.Equal(t, http.StatusUnprocessableEntity, rec.Code, "T-10 R16: existing Omnipus guard remains: %s", rec.Body.String())
 						require.Contains(t, rec.Body.String(), "Omnipus takes no per-agent Ask")
@@ -202,7 +193,7 @@ func TestQ7T35_PerAgentWriterMatrixUsesTheAlwaysAskAndExistingOmnipusRules(t *te
 						require.Equal(t, configBefore, q7ConfigBytes(t, f.wu6Fixture))
 						return
 					}
-					require.Equal(t, http.StatusOK, rec.Code, "T-10 R15/R16: applicable Ask/Deny accepted: %s", rec.Body.String())
+					require.Equal(t, http.StatusOK, rec.Code, "T-10 R15/R16: applicable Allow/Ask/Deny accepted: %s", rec.Body.String())
 					require.Equal(t, config.ToolPolicy(policy), after.Agent.Tools.Builtin.Policies["set_channel_outbound"])
 				})
 			}
@@ -217,7 +208,7 @@ func q7AssertClearEntryGuidance(t *testing.T, message string) {
 	message = strings.ToLower(message)
 	require.Contains(t, message, "clear the entry", "S-39: refusal names the supported action")
 	require.Contains(t, message, "inherit", "S-39: clearing restores inheritance, not stored Ask")
-	require.Regexp(t, `global[^.\n]*(not\s+[^a-z]*deny|non-deny)`, message, "S-39: always-ask recovery requires a non-Deny global layer")
+	require.Regexp(t, `global[^.\n]*(not\s+[^a-z]*deny|non-deny)`, message, "S-39: exact-action recovery requires a non-Deny global layer")
 }
 
 func TestQ7T35_ClearingOmnipusOverrideRestoresOnlyGlobalInheritance(t *testing.T) {

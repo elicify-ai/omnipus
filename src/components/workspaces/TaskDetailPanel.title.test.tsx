@@ -8,7 +8,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { TaskDetailPanel } from './TaskDetailPanel'
 import type { Task } from '@/lib/api'
@@ -167,4 +167,35 @@ describe('TaskDetailPanel — Title is editable (GOAL-FR-058)', () => {
     await waitFor(() => expect(screen.queryByRole('button', { name: /^save$/i })).toBeNull())
     expect(vi.mocked(updateTask)).not.toHaveBeenCalled()
   })
+})
+
+// #2305 §7, S-46: the real panel restores the stored checkbox after a failed save.
+it('restores the task approval checkbox on a failed save and saves the retry', async () => {
+  const { updateTask } = await import('@/lib/api')
+  const task = { ...makeTask(), ask_before_approval_steps: false }
+  let rejectFirst!: (err: Error) => void
+  const firstSave = new Promise<never>((_resolve, reject) => { rejectFirst = reject })
+  vi.mocked(updateTask)
+    .mockReturnValueOnce(firstSave)
+    .mockResolvedValueOnce({ ...task, ask_before_approval_steps: true } as Task)
+  renderPanel(task)
+  const box = () => screen.getByRole('checkbox', { name: 'Ask me before steps that need approval', exact: true })
+  expect(box()).not.toBeChecked()
+  fireEvent.click(box())
+  await waitFor(() => expect(box()).toBeDisabled())
+  expect(vi.mocked(updateTask).mock.calls).toEqual([['task-1', { ask_before_approval_steps: true }]])
+
+  await act(async () => { rejectFirst(new Error('Fixture: could not save the checkbox')) })
+  expect(await screen.findByText('Fixture: could not save the checkbox', { exact: true })).toBeVisible()
+  expect(box()).not.toBeChecked()
+  expect(box()).not.toBeDisabled()
+
+  fireEvent.click(box())
+  await waitFor(() => expect(box()).not.toBeDisabled())
+  expect(vi.mocked(updateTask).mock.calls).toEqual([
+    ['task-1', { ask_before_approval_steps: true }],
+    ['task-1', { ask_before_approval_steps: true }],
+  ])
+  expect(box()).toBeChecked()
+  expect(screen.queryByText('Fixture: could not save the checkbox', { exact: true })).not.toBeInTheDocument()
 })

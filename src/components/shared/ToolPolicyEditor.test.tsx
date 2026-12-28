@@ -1484,7 +1484,7 @@ describe('ToolPolicyEditor — ADR-092 J14 "Under Auto" marker', () => {
     expect(within(row).getByTestId('auto-approve-marker-send_message')).toHaveTextContent('Auto: runs')
   })
 
-  it('shows exactly "Auto: runs" for a file tool classified runs', async () => {
+  it('shows "Auto: runs" for a tool classified runs', async () => {
     const user = userEvent.setup()
     const tool = makeTool({ name: 'write_file', category: 'file', auto_approve: 'runs' })
     renderEditor([tool], { policies: { write_file: 'ask' } })

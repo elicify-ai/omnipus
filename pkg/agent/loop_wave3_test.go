@@ -5,6 +5,7 @@
 package agent
 
 import (
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -105,9 +106,25 @@ func TestBash_EgressProxy_InjectsEnvVarsIntoChild(t *testing.T) {
 		t.Fatalf("Execute returned error result: %s", result.ForLLM)
 	}
 
-	wantPrefix := "HTTP_PROXY=http://" + proxy.Addr()
-	if !strings.Contains(result.ForLLM, wantPrefix) {
-		t.Errorf("child env missing HTTP_PROXY=%s; got:\n%s", proxy.Addr(), result.ForLLM)
+	var proxyURL string
+	for _, line := range strings.Split(result.ForLLM, "\n") {
+		if strings.HasPrefix(line, "HTTP_PROXY=") {
+			proxyURL = strings.TrimPrefix(line, "HTTP_PROXY=")
+			break
+		}
+	}
+	if proxyURL == "" {
+		t.Fatalf("child env missing HTTP_PROXY; got:\n%s", result.ForLLM)
+	}
+	u, err := url.Parse(proxyURL)
+	if err != nil {
+		t.Fatalf("child HTTP_PROXY is not a URL (%q): %v", proxyURL, err)
+	}
+	if u.Scheme != "http" || u.Host != proxy.Addr() {
+		t.Errorf("child HTTP_PROXY = %q, want http://<user>@%s", proxyURL, proxy.Addr())
+	}
+	if u.User == nil || u.User.Username() == "" {
+		t.Errorf("child HTTP_PROXY carries no login user: %q", proxyURL)
 	}
 	for _, v := range []string{"HTTP_PROXY=", "HTTPS_PROXY=", "http_proxy=", "https_proxy="} {
 		if !strings.Contains(result.ForLLM, v) {

@@ -2,18 +2,8 @@
 // License: MIT
 // Copyright (c) 2026 Omnipus contributors
 
-// Functional proof for ADR-092's FR-032(b)/FR-046 shell.preflight_escalation
-// and FR-032(d)/FR-046 shell.approval_decision audit events — the two
-// decision points this file (shell_permission_mode.go) emits directly,
-// distinct from FR-032(c) shell.grant_recorded (proven in
-// pkg/security/approvalgrants_audit_test.go, colocated with the actual
-// grant-store mutation).
-//
-// Reuses permTestFixture/fakeShellApprovalRequester from
-// shell_permission_mode_test.go (same package) and wires a real
-// *audit.Logger via ExecTool.SetAuditLogger so these tests read back real
-// JSONL rows, not a mock — proving the events are reachable end to end, not
-// just constructible.
+// Real shell action audit rows for #2305 FR-027, and the unchanged ADR-092
+// operator-rule decision audit controls. Read persisted JSONL from a real logger.
 
 package tools
 
@@ -21,6 +11,8 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -54,111 +46,103 @@ func rowsForEventType(rows []auditRow, event string) []auditRow {
 	return out
 }
 
-// --- FR-032(b)/(d): filesystem pre-flight, approved ---
+// #2305 §10 L783 / FR-027: each actual Auto action records one exec row,
+// with neither a question, an answer, nor a stored allowance.
+func TestExecTool_AutoOutsideWriteAuditsActionWithoutAskingWithYesResponder(t *testing.T) {
+	requireAutoOutsideWriteAudit2305(t, true)
+}
 
-func TestEnforceShellPermissionMode_FSPreflightEmitsEscalationAndAllowWithGrantDecision(t *testing.T) {
-	tool, ctx, requester, dir := wireAuditedFixture(t, ShellModeAuto, true)
+func TestExecTool_AutoOutsideWriteAuditsActionWithoutAskingWithNoResponder(t *testing.T) {
+	requireAutoOutsideWriteAudit2305(t, false)
+}
 
+func requireAutoOutsideWriteAudit2305(t *testing.T, approve bool) {
+	t.Helper()
+	tool, ctx, requester, dir := wireAuditedFixture(t, ShellModeAuto, approve)
 	outsideDir, err := filepath.EvalSymlinks(t.TempDir())
 	require.NoError(t, err)
 	outsideFile := filepath.Join(outsideDir, "out.txt")
-	cmd := "echo hi > " + outsideFile
-
-	perm, result := tool.enforceShellPermissionMode(ctx, cmd)
-	require.Nil(t, result)
-	require.NotNil(t, perm)
-	require.Equal(t, 1, requester.callCount())
-
-	rows := readAuditRows(t, tool.auditLogger, dir)
-
-	escalations := rowsForEventType(rows, audit.EventShellPreflightEscalation)
-	require.Len(t, escalations, 1, "an fs escalation must emit exactly one shell.preflight_escalation row")
-	assert.Equal(t, "bash", escalations[0].Tool)
-	assert.Equal(t, "agent-1", escalations[0].AgentID)
-	assert.Equal(t, "session-1", escalations[0].SessionID)
-	assert.Equal(t, "filesystem", escalations[0].detail("kind"))
-	assert.NotEmpty(t, escalations[0].detail("matched"), "must name the rule/path that tripped (SEC-17)")
-	assert.Contains(t, escalations[0].detail("requested"), "write")
-
-	decisions := rowsForEventType(rows, audit.EventShellApprovalDecision)
-	require.Len(t, decisions, 1, "the approval must emit exactly one shell.approval_decision row")
-	assert.Equal(t, audit.DecisionAllow, decisions[0].Decision)
-	assert.Equal(t, "fs_preflight", decisions[0].detail("kind"))
-	assert.Equal(t, string(audit.ShellApprovalAllowWithGrant), decisions[0].detail("outcome"),
-		"an approved fs_preflight escalation always records a grant right after — must be allow_with_grant, not allow_once")
-
-	grants := rowsForEventType(rows, audit.EventShellGrantRecorded)
-	require.Len(t, grants, 1, "the recorded PathGrant must emit exactly one shell.grant_recorded row")
-	assert.Equal(t, "path_widening", grants[0].detail("scope"))
-	assert.Equal(t, outsideFile, grants[0].detail("path"))
-}
-
-// --- FR-032(b)/(d): filesystem pre-flight, denied ---
-
-func TestEnforceShellPermissionMode_FSPreflightDeniedEmitsDenyDecisionAndNoGrant(t *testing.T) {
-	tool, ctx, requester, dir := wireAuditedFixture(t, ShellModeAuto, false)
-
-	outsideDir, err := filepath.EvalSymlinks(t.TempDir())
+	// FR-034: Auto with the lock can update a named existing file, not create it.
+	require.NoError(t, os.WriteFile(outsideFile, []byte("before"), 0o600))
+	const marker = "audit-write-2305"
+	target := filepath.ToSlash(outsideFile)
+	quoted := wu23Quote(target)
+	if runtime.GOOS == "windows" {
+		quoted = "'" + strings.ReplaceAll(target, "'", "''") + "'"
+	}
+	command := "echo " + marker + " > " + quoted
+	requireAutoShellActionRan2305(t, tool, ctx, command)
+	data, err := os.ReadFile(outsideFile)
 	require.NoError(t, err)
-	cmd := "echo hi > " + filepath.Join(outsideDir, "out.txt")
-
-	perm, result := tool.enforceShellPermissionMode(ctx, cmd)
-	require.Nil(t, perm)
-	require.NotNil(t, result)
-	require.Equal(t, 1, requester.callCount())
-
-	rows := readAuditRows(t, tool.auditLogger, dir)
-
-	require.Len(t, rowsForEventType(rows, audit.EventShellPreflightEscalation), 1)
-
-	decisions := rowsForEventType(rows, audit.EventShellApprovalDecision)
-	require.Len(t, decisions, 1)
-	assert.Equal(t, audit.DecisionDeny, decisions[0].Decision)
-	assert.Equal(t, string(audit.ShellApprovalDeny), decisions[0].detail("outcome"))
-	assert.NotEmpty(t, decisions[0].detail("reason"))
-
-	assert.Empty(t, rowsForEventType(rows, audit.EventShellGrantRecorded), "a denied escalation must never record a grant")
+	text := string(data)
+	if runtime.GOOS == "windows" && strings.HasPrefix(text, "\xff\xfe") {
+		// The fixture writes ASCII, which Windows PowerShell may emit as UTF-16LE.
+		text = strings.ReplaceAll(strings.TrimPrefix(text, "\xff\xfe"), "\x00", "")
+	}
+	require.Equal(t, marker, strings.TrimSpace(text), "the child wrote the existing outside file")
+	require.Zero(t, requester.callCount())
+	require.Empty(t, tool.approvalGrants.AllPathGrants())
+	require.False(t, tool.approvalGrants.IsAllowed("session-1", "agent-1", "bash", map[string]any{"command": command}))
+	requireAutoShellAudit2305(t, readAuditRows(t, tool.auditLogger, dir), command)
 }
 
-// --- FR-032(b)/(d): network pre-flight, approved ---
+func TestExecTool_AutoNetworkCallAuditsActionWithoutAsking(t *testing.T) {
+	requireAutoNetworkAudit2305(t, "/")
+}
 
-func TestEnforceShellPermissionMode_NetworkPreflightEmitsEscalationAndAllowWithGrantDecision(t *testing.T) {
+func TestExecTool_AutoRepeatedNetworkCallsAuditEachActionWithoutAStoredGrant(t *testing.T) {
+	requireAutoNetworkAudit2305(t, "/", "/other")
+}
+
+func requireAutoNetworkAudit2305(t *testing.T, paths ...string) {
+	t.Helper()
 	tool, ctx, requester, dir := wireAuditedFixture(t, ShellModeAuto, true)
-
-	perm, result := tool.enforceShellPermissionMode(ctx, "curl https://example.com")
-	require.Nil(t, result)
-	require.True(t, perm.networkGranted)
-	require.Equal(t, 1, requester.callCount())
-
-	rows := readAuditRows(t, tool.auditLogger, dir)
-
-	escalations := rowsForEventType(rows, audit.EventShellPreflightEscalation)
-	require.Len(t, escalations, 1)
-	assert.Equal(t, "network", escalations[0].detail("kind"))
-
-	decisions := rowsForEventType(rows, audit.EventShellApprovalDecision)
-	require.Len(t, decisions, 1)
-	assert.Equal(t, "network_preflight", decisions[0].detail("kind"))
-	assert.Equal(t, string(audit.ShellApprovalAllowWithGrant), decisions[0].detail("outcome"))
-
-	grants := rowsForEventType(rows, audit.EventShellGrantRecorded)
-	require.Len(t, grants, 1)
-	assert.Equal(t, "network_widening", grants[0].detail("scope"))
+	upstream := startLoopbackHTTPServer(t)
+	tool.proxy, _ = s1BashProxy(t)
+	binary := "curl"
+	if runtime.GOOS == "windows" {
+		binary = "curl.exe"
+	}
+	var commands []string
+	for _, path := range paths {
+		// Do not bypass the real proxy for the local stand-in for an internet peer.
+		command := binary + " --fail --silent --show-error --max-time 5 --noproxy none http://" + upstream + path
+		commands = append(commands, command)
+		output := requireAutoShellActionRan2305(t, tool, ctx, command)
+		require.Equal(t, "upstream-ok", output, "the named peer was actually reached")
+		require.Zero(t, requester.callCount(), "neither the first nor a later request asks")
+	}
+	requireAutoShellAudit2305(t, readAuditRows(t, tool.auditLogger, dir), commands...)
 }
 
-// Reuse (grant already recorded) must not re-emit any of the three events.
-func TestEnforceShellPermissionMode_NetworkPreflightReuseDoesNotReEmit(t *testing.T) {
-	tool, ctx, _, dir := wireAuditedFixture(t, ShellModeAuto, true)
+func requireAutoShellActionRan2305(t *testing.T, tool *ExecTool, ctx context.Context, command string) string {
+	t.Helper()
+	result := tool.Execute(ctx, map[string]any{"command": command})
+	require.False(t, result.IsError, "the action must run: %s", result.ForLLM)
+	require.NotNil(t, result.ExitCode, "the action must reach a real child")
+	require.Zero(t, *result.ExitCode)
+	return strings.TrimSpace(result.ForLLM)
+}
 
-	_, result := tool.enforceShellPermissionMode(ctx, "curl https://example.com")
-	require.Nil(t, result)
-	_, result2 := tool.enforceShellPermissionMode(ctx, "curl https://example.com/other")
-	require.Nil(t, result2)
-
-	rows := readAuditRows(t, tool.auditLogger, dir)
-	assert.Len(t, rowsForEventType(rows, audit.EventShellPreflightEscalation), 1, "the second call reuses the grant — no second escalation")
-	assert.Len(t, rowsForEventType(rows, audit.EventShellApprovalDecision), 1)
-	assert.Len(t, rowsForEventType(rows, audit.EventShellGrantRecorded), 1)
+func requireAutoShellAudit2305(t *testing.T, rows []auditRow, commands ...string) []auditRow {
+	t.Helper()
+	for _, event := range []string{
+		audit.EventShellPreflightEscalation, audit.EventShellApprovalDecision, audit.EventShellGrantRecorded,
+		audit.EventToolPolicyAskRequested, audit.EventToolPolicyAskGranted, audit.EventToolPolicyAskDenied,
+	} {
+		require.Empty(t, rowsForEventType(rows, event), "automatic actions must not emit %s", event)
+	}
+	actions := rowsForEventType(rows, audit.EventExec)
+	require.Len(t, actions, len(commands), "FR-027: exactly one exec audit entry per action that ran")
+	require.Len(t, rows, len(commands), "FR-027: no extra entries for these automatic actions")
+	for i, command := range commands {
+		require.Equal(t, audit.DecisionAllow, actions[i].Decision)
+		require.Equal(t, "bash", actions[i].Tool)
+		require.Equal(t, "agent-1", actions[i].AgentID)
+		require.Equal(t, command, actions[i].Command, "the entry must name the executed action")
+		require.Equal(t, string(ShellModeAuto), actions[i].detail("mode"))
+	}
+	return actions
 }
 
 // --- FR-032(d): D3 ask-rule branch — allow_once (no grant recorded today) ---
@@ -214,10 +198,12 @@ func TestEnforceShellPermissionMode_NilAuditLoggerDoesNotBlockEnforcement(t *tes
 
 	outsideDir, err := filepath.EvalSymlinks(t.TempDir())
 	require.NoError(t, err)
-	cmd := "echo hi > " + filepath.Join(outsideDir, "out.txt")
+	path := filepath.Join(outsideDir, "out.txt")
+	require.NoError(t, os.WriteFile(path, []byte("old"), 0o600))
+	cmd := "echo hi > " + path
 
 	perm, result := tool.enforceShellPermissionMode(ctx, cmd)
 	require.Nil(t, result)
 	require.NotNil(t, perm)
-	assert.Equal(t, 1, requester.callCount())
+	assert.Zero(t, requester.callCount())
 }

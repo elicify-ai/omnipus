@@ -120,8 +120,10 @@ func TestEnvironmentProvider_SandboxModeFromBackend(t *testing.T) {
 
 // ---------------------------------------------------------------------------
 // #51 — TestEnvironmentProvider_PromptOmitsNetworkLine
-// Traces to: #2305, which removed the network line formerly required by FR-045.
-// The environment preamble must not describe a network rule.
+// Traces to: #2305, which removed the network line formerly required by FR-045;
+// the network setting was removed 2026-12-27. The environment preamble must
+// describe no network rule: neither the old outbound-allowed/outbound-denied
+// line nor any "Network:" line may appear.
 // ---------------------------------------------------------------------------
 
 func TestEnvironmentProvider_PromptOmitsNetworkLine(t *testing.T) {
@@ -132,7 +134,7 @@ func TestEnvironmentProvider_PromptOmitsNetworkLine(t *testing.T) {
 	if out == "" {
 		t.Fatal("Render() returned empty preamble — must contain the environment prompt")
 	}
-	for _, forbidden := range []string{"Network:", "outbound"} {
+	for _, forbidden := range []string{"outbound-denied", "outbound-allowed", "Network:", "outbound"} {
 		if strings.Contains(out, forbidden) {
 			t.Errorf("preamble contains %q; got:\n%s", forbidden, out)
 		}
