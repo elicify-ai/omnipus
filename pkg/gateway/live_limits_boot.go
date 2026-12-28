@@ -6,13 +6,18 @@
 package gateway
 
 import (
+	"context"
 	"log/slog"
+	"net"
+	"net/http"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/elicify-ai/omnipus/pkg/agent"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/credentials"
+	"github.com/elicify-ai/omnipus/pkg/providers/common"
 )
 
 // liveLimitsCacheFile is ADR-066 FR-003's cache location under $OMNIPUS_HOME.
@@ -33,6 +38,32 @@ type configSource interface {
 // store — supplies the key; no row, no ref, or an unresolvable ref means
 // "" and the rung is skipped for that provider. A local provider is asked
 // with the key of the connection whose address is asked, or with none (#2366).
+// sizeQuestionClient is the client for the model size question on the hosted
+// edition: every new connection goes through the endpoint guard that is in
+// force at that moment, so a changed allow list applies without a restart.
+// Connections are not kept open between questions for the same reason. nil on
+// every other edition, which keeps the plain client. Each question has its
+// own time limit (the request context).
+func sizeQuestionClient() *http.Client {
+	if !common.EndpointGuardActive() {
+		return nil
+	}
+	transport := &http.Transport{}
+	if base, ok := http.DefaultTransport.(*http.Transport); ok {
+		transport = base.Clone()
+	}
+	dialer := &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}
+	transport.DisableKeepAlives = true
+	transport.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		guard := common.EndpointGuard()
+		if guard == nil {
+			return dialer.DialContext(ctx, network, addr)
+		}
+		return guard.SafeDialContext(dialer)(ctx, network, addr)
+	}
+	return &http.Client{Transport: transport}
+}
+
 func newLiveLimitsForBoot(
 	homePath string,
 	store *credentials.Store,
@@ -47,6 +78,7 @@ func newLiveLimitsForBoot(
 		},
 		ConnectionCredential: func(saved *config.ModelConfig) string { return connectionCredential(store, saved) },
 		OnWindowLanded:       onLanded,
+		Client:               sizeQuestionClient(),
 	})
 }
 
