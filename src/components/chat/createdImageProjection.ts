@@ -35,6 +35,8 @@ export const CreatedImageProjectionContext = createContext<CreatedImageProjectio
 interface Occurrence {
   slot: CreatedImageSlot
   owner: ChatMessage
+  /** How many person messages come before the owner in this window. */
+  stretch: number
 }
 
 /** Join by exact call, not by filename, order of human messages, or current foreground turn. */
@@ -55,7 +57,11 @@ export function projectCreatedImages(
     owned.push(call)
     liveByOwner.set(owner, owned)
   }
+  // A turn id can repeat within one saved chat, so it names a group only
+  // between two person messages: a row never reaches across one.
+  let stretch = 0
   for (const owner of messages) {
+    if (owner.role === 'user') stretch++
     if (owner.role !== 'assistant') continue
     const ownedLive = liveByOwner.get(owner.id)
     if (!owner.tool_calls?.length && !ownedLive) continue
@@ -68,9 +74,9 @@ export function projectCreatedImages(
       indexed.set(call.id, slot)
       byMessage.set(owner.id, indexed)
       const matched = occurrences.get(call.id) ?? []
-      matched.push({ owner, slot })
+      matched.push({ owner, slot, stretch })
       occurrences.set(call.id, matched)
-      const groupKey = owner.turnId ? `turn:${owner.turnId}` : `bubble:${owner.id}`
+      const groupKey = owner.turnId ? `turn:${stretch}:${owner.turnId}` : `bubble:${owner.id}`
       const turn = byTurn.get(groupKey) ?? []
       turn.push(slot)
       byTurn.set(groupKey, turn)
@@ -78,14 +84,16 @@ export function projectCreatedImages(
   }
   if (!byMessage.size) return EMPTY
 
+  stretch = 0
   for (const message of messages) {
+    if (message.role === 'user') stretch++
     if (message.role !== 'assistant') continue
     for (const media of message.media ?? []) {
       if (media.type !== 'image' || media.presentation === 'page_thumbnails' || !media.toolCallId) continue
       const ownCall = message.tool_calls?.find(call => call.id === media.toolCallId)
       if (ownCall && ownCall.tool !== CREATE_IMAGE_TOOL) continue
       const candidates = occurrences.get(media.toolCallId)
-      const occurrence = selectOccurrence(candidates, message)
+      const occurrence = selectOccurrence(candidates, message, stretch)
       if (!occurrence) continue
       occurrence.slot.media ??= media
       // Only remove the exact part rendered in a picture slot (or its own duplicate).
@@ -103,13 +111,16 @@ export function projectCreatedImages(
   return { byMessage, claimedMedia }
 }
 
-function selectOccurrence(candidates: Occurrence[] | undefined, message: ChatMessage): Occurrence | undefined {
+function selectOccurrence(candidates: Occurrence[] | undefined, message: ChatMessage, stretch: number): Occurrence | undefined {
   if (!candidates?.length) return undefined
   const own = candidates.find(({ owner }) => owner.id === message.id)
   if (own) return own
   if (message.turnId) {
     const sameTurn = candidates.filter(({ owner }) => owner.turnId === message.turnId)
     if (sameTurn.length === 1) return sameTurn[0]
+    // Several owners share the turn id: only the one after the same person message counts.
+    const near = sameTurn.filter(candidate => candidate.stretch === stretch)
+    if (near.length === 1) return near[0]
     // Never use a matching id belonging to a known different turn.
     if (sameTurn.length || candidates.some(({ owner }) => owner.turnId)) return undefined
   }
