@@ -6,7 +6,9 @@ Status: draft for review. Part of the epic "thinking and caching" (#2079, #2309)
 
 **The rule.** What stands before the conversation is fixed when the conversation starts. Everything loaded later is added at its place in the conversation.
 
-**One mechanism for tools, skills and tools of connected servers:** each is an entry stored at the place in the conversation where it was loaded and sent again at that place on every later request. They differ only in what the entry holds: for a tool the name (its definition is taken from the tool registry at send time and each adapter writes it in its provider's form), for a skill the text itself as it was when loaded.
+A **model-only entry** is an entry of the conversation archive with view membership `model` (`session.ViewMembershipModel`, written through `session.ModelAppend` with its model payload, `pkg/session/model_payload.go`). It is sent to the model at its stored place on every later request and is not part of the chat, the history pages, search or a text export. The notes of `append-only-request-assembly-spec.md` (change of 2026-12-28) use the same kind of entry.
+
+**One mechanism for tools, skills and tools of connected servers:** each is stored in the conversation archive at the place where it was loaded and sent again at that place on every later request. They differ only in what the entry holds: for a tool the name (its definition is taken from the tool registry at send time and each adapter writes it in its provider's form), for a skill the text itself as it was when loaded.
 
 ## 1. What a person notices
 
@@ -27,11 +29,11 @@ Nothing new on the screen; no setting. After the agent finds a tool or a skill i
 
 - **R1 Fixed start.** For one conversation the instructions, the skill menu, the list of tools sent as callable from the first request (levels "full" and the search tools), and the "More tools" text are fixed at its first request. Loading a tool, a skill or a server's tool changes none of them.
 - **R2 "More tools" text.** It lists every tool the agent may find, loaded or not, and its text does not change on a load. It is kept for the conversation like the skill menu.
-- **R3 A server that connects later.** Its tool names come once as a short note at the end of the conversation ("New tools can be found: …", wording per the product voice guide), not into the "More tools" text.
+- **R3 A server that connects later.** Its tool names come once as a short note at the end of the conversation ("New tools can be found: …", wording per the product voice guide), not into the "More tools" text. The note is a turn note of kind `manifest` under `append-only-request-assembly-spec.md`, saved as a model-only entry like every note, so the model reads one list, not two.
 
 **Tools (also tools of connected servers)**
 
-- **R4 The entry.** When our tool search loads tools, the stored result message of that search carries their names (`Message.LoadedTools`, saved with the message in the private archive). A tool is loaded exactly while such an entry is part of the conversation as sent and the agent is still allowed the tool. There is no second list in memory.
+- **R4 The entry.** When our tool search loads tools, the stored result message of that search carries their names in its model payload (`Message.LoadedTools`, field `loaded_tools`), which only the model view reads. A tool is loaded exactly while such an entry is part of the conversation as sent and the agent is still allowed the tool. There is no second list in memory.
 - **R5 Claude (native Anthropic address, models the provider lists for tool search).** `tools` holds the fixed callable tools, unchanged, then only the loaded tools, each with `"defer_loading": true`, in the order they were loaded (order of the entries in the conversation, then order inside an entry; a tool loaded twice stands at its first place). A tool that is not loaded is not sent. The cache mark sits on the last tool that is not deferred. In the request that first carries a loaded tool, the tool is both appended and referred to. The search result with an entry is sent as
   `{"type":"tool_result","tool_use_id":ID,"content":[{"type":"tool_reference","tool_name":NAME},…]}`, one reference per loaded name, in stored order. Tools of a server that connects later are handled the same way, with nothing special.
 - **R6 ChatGPT sign-in.** `tools` holds only the fixed callable tools and never grows. Directly after the `function_call_output` of the search with an entry comes
@@ -43,7 +45,7 @@ Nothing new on the screen; no setting. After the agent finds a tool or a skill i
 **Skills**
 
 - **R10 Loaded by the agent.** Unchanged: the text is the result of the Skill tool call and stays there.
-- **R11 Started by a person with `/name`.** After the existing permission check, the skill text is stored as an entry for the model only, directly after the person's message, and stays for the rest of the conversation. Its heading keeps the words "active for this request". The chat shows what it shows today. The text is no longer written into the instructions; that code path is deleted, with no second way.
+- **R11 Started by a person with `/name`.** After the existing permission check, the skill text is stored as a model-only entry directly after the person's message, and stays for the rest of the conversation. Its heading keeps the words "active for this request". The chat shows what it shows today. The text is no longer written into the instructions; that code path is deleted, with no second way.
 - **R12 Later changes to a skill.** A stored entry keeps the text as it was. Editing or removing the skill changes nothing already in a conversation; the next `/name` or load stores the new text, or gets today's "not found" answer.
 
 **The three allowed changes to earlier content** (each may cost one missed request; for Claude the kept thinking before it is left out once and counted, as #2079 rules for a rewritten request)

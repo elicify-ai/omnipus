@@ -11,7 +11,7 @@ This spec covers the whole issue: part A is the thinking, part B the system mess
 - the adapter half with the shared types: the ordered list of a reply's parts (`LLMResponse.ReplyBlocks`, `Message.ReplyBlocks`) and the stamp (`Message.Replay`, with the provider connection in `Provider`);
 - the agent-loop half: it stores the ordered list on the reply, stamps it, and decides at every request which replies still carry their list (this turn, this connection, unchanged reply, nothing earlier rewritten). It also stops rewriting the trailing note at every step.
 
-Part A is built after the agent-loop half and tested with a real model only then. Part B has no dependency; its rules R14 to R17 land only if the hands-on check accepts them.
+Part A is built after the agent-loop half and tested with a real model only then. Part B has no dependency, except R18, which needs the kinds of system blocks from the adapter half; its rules R14 to R18 land only if the hands-on check accepts them.
 
 ## 1. What a person notices
 
@@ -51,6 +51,7 @@ One way for all providers: the ChatGPT adapter fills the same ordered list as th
 - **R15 The field `instructions`.** One of two forms, chosen once by the hands-on check (section 5) and then the only one in the code: (a) the field is absent; (b) if the sign-in refuses a request without it, the field holds one short neutral line, the same on every request (proposed: "Follow the developer message."; final wording per the product voice guide). The line "You are Codex, a coding assistant." is removed in both cases.
 - **R16 Other routes.** The Azure route keeps the field `instructions` with the joined text, as today.
 - **R17 If the sign-in refuses the first-message form,** R14 and R15 are dropped and the text stays in `instructions`; R12 and R13 land anyway. The existing one resend without the effort setting after a refused request stays as it is.
+- **R18 Summary of a shortened chat.** The summary of removed history and the notice that text was removed (system blocks of kind `breadcrumb` and `relief_notice`) are not part of the first developer message. `buildCodexParams` takes them out of the joined text through one helper in `responses_common.go` and sends each as its own item `{"role":"developer","content":TEXT}` directly after the first developer message, where the removed history stood. So shortening the chat leaves the first message byte-identical. A system message without kinds is instructions as a whole. The Azure route keeps everything in `instructions`.
 
 Why R14: counted on one live instance on ordinary requests since 12 December, the newest model family left a median of 11,568 input tokens per request outside the cache (never fewer than 10,050), the family before it 680. OpenAI documents the cause for its public API: "In the Responses API, models starting with GPT-6.2 append top-level `instructions` after `input` and bill those tokens at the uncached input rate, even on a cache hit. Put reusable instructions in the first `developer` message in `input`." That the sign-in behaves the same is inferred from the count, not documented.
 
@@ -62,10 +63,10 @@ Tool definitions: the same guide names only top-level `instructions` in this bil
 |---|---|---|
 | `pkg/providers/openai_responses_common/responses_common.go::TranslateMessages` | R12, R13; R4, R7 (assistant reply with a list) | 45 |
 | same file `::parseResponse` | R2 | 25 |
-| `pkg/providers/codex_provider.go::buildCodexParams`, `CodexProvider.Chat` | R1, R11; R14, R15 (developer message first; both default-text constants removed) | 35 |
+| `pkg/providers/codex_provider.go::buildCodexParams`, `CodexProvider.Chat` | R1, R11; R14, R15, R18 (developer message first; summary and notice as own items; both default-text constants removed) | 50 |
 | `pkg/providers/protocoltypes/types.go::ReplyBlock.Reasoning` | Comment only: the payload is the provider's own opaque item, signed (Claude) or encrypted (ChatGPT) | 2 |
 
-About 105 lines. No new kind or field is needed: `ReplyBlock.Reasoning` is an opaque string and carries the item unchanged. Not touched: `contracts/`, generated types, `pkg/agent`, `pkg/session`, `pkg/providers/anthropic`, `pkg/providers/azure/provider.go`, the screens.
+About 120 lines. No new kind or field is needed: `ReplyBlock.Reasoning` is an opaque string and carries the item unchanged. Not touched: `contracts/`, generated types, `pkg/agent`, `pkg/session`, `pkg/providers/anthropic`, `pkg/providers/azure/provider.go`, the screens.
 
 ## 4. Tests
 
@@ -87,6 +88,7 @@ Expected values come from OpenAI's documentation and this spec, never from the c
 | R12 | `TestTranslateMessages_JoinsSystemMessages` | Two and three system messages, a user message between: `first\n\nsecond\n\nthird`; user item in place | Keep only the last |
 | R13 | `TestTranslateMessages_SystemEdgeCases` | Empty before, between, after: no extra separator; all empty: empty; one message with spaces and multi-byte text: identical bytes | Trim; add a separator for empty text |
 | R12, R14 | `TestCodexRequest_InstructionsOnceAsFirstMessage` | Two requests, same system messages, different user text: the joined text stands exactly once in the body, as `input[0]` with role `developer`, identical in both; `instructions` is absent (form a) or equals the neutral line (form b); no system text: no developer item | Also keep the text in `instructions`; put the message after the first user message; sort or deduplicate the messages |
+| R18 | `TestCodexRequest_ShorteningKeepsFirstMessage` | Two requests, the second after a shortening that adds a summary and a notice: `input[0]` identical in both; the summary and the notice are `input[1]` and `input[2]` with role `developer`; their text stands nowhere else | Join every system block into the first message |
 | R15 | `TestCodexRequest_NoCodexLine` | The old default line appears in no request, with and without system text | Keep the old constant as fallback |
 | R16 | `TestAzureRequest_InstructionsFieldKept` | Azure body: `instructions` equals the joined text, no developer item | Move the shared code path |
 
