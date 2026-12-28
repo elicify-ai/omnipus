@@ -427,9 +427,7 @@ func TestParity_S043_4_BoxOn_EachCallAsksAndWaitsForYes(t *testing.T) {
 		require.Equal(t, 1, seen[req.ToolName], "each tool raises one card, never two: %s", req.ToolName)
 		require.Equal(t, int32(0), stubs[req.ToolName].calls.Load(),
 			"%s has not run while its card is open (S-043.4 box on)", req.ToolName)
-		select {
-		case <-time.After(75 * time.Millisecond):
-		}
+		<-time.After(75 * time.Millisecond)
 		require.Equal(t, int32(0), stubs[req.ToolName].calls.Load(),
 			"%s still has not run 75ms after its card opened: the run waits for the yes", req.ToolName)
 		req.answer <- true

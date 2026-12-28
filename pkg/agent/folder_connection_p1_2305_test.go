@@ -150,7 +150,11 @@ func (p *p1FindScript) Chat(ctx context.Context, msgs []providers.Message, defs 
 			data, err := os.ReadFile(p.victim)
 			p.beforeFile, p.beforeReadErr = string(data), err
 			p.beforeMounts, p.beforeMountsOK = workspace.LoadMounts(p.home, p1FolderWorkspace)
-			if err != nil || p.beforeFile != p1FolderContent || !p.beforeMountsOK || len(p.beforeMounts) != 0 {
+			if err != nil {
+				p.stopped = true
+				return nil, fmt.Errorf("first find did not remove the file: %w", err)
+			}
+			if p.beforeFile != p1FolderContent || !p.beforeMountsOK || len(p.beforeMounts) != 0 {
 				p.stopped = true
 				return &providers.LLMResponse{Content: "fixture turn complete"}, nil
 			}
@@ -334,11 +338,12 @@ func p1MountProtected(t *testing.T, target string) {
 	home, err := filepath.EvalSymlinks(f.home)
 	require.NoError(t, err)
 	folder, want := home, fmt.Sprintf("request_mount: workspace: mount target refused: %q IS the Omnipus data directory (%q) — mounting it would make config.json and master.key writable and let an agent disable its own sandbox (FR-7.5, ADR-063 D6)", home, home)
-	if target == "system" {
+	switch target {
+	case "system":
 		folder, err = filepath.EvalSymlinks("/etc")
 		require.NoError(t, err)
 		want = fmt.Sprintf("request_mount: workspace: mount target refused: %q is an operating-system directory — no agent workspace lives there, and writing into it changes the whole machine. Mount a specific folder inside it if you really need one (UAT D-117)", folder)
-	} else if target == "program" {
+	case "program":
 		folder = officepreview.OwnRoot(t)
 		officepreview.RegisteredRendererFixture(t, home, folder, true)
 		folder, err = filepath.EvalSymlinks(folder)

@@ -46,8 +46,8 @@ func p12305FileTurn(t *testing.T, root, target string, auto, approve bool, allow
 		target = filepath.Join(work, "proof.txt")
 	}
 	if root != "" {
-		mount, _, err := workspace.CreateMount(home, wsID, "approved-fixture", root)
-		require.NoError(t, err)
+		mount, _, mountErr := workspace.CreateMount(home, wsID, "approved-fixture", root)
+		require.NoError(t, mountErr)
 		require.Contains(t, workspace.AllowedMountRoots(home, wsID), mount.HostPath)
 	}
 	args, err := json.Marshal(map[string]any{"path": target, "content": p12305FileBytes, "overwrite": true})

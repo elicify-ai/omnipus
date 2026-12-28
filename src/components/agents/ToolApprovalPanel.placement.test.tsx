@@ -1,8 +1,13 @@
 import { act, configure, fireEvent, getConfig, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import type {
-  SessionStatePendingApproval, ToolApprovalRequiredFrame, ToolApprovalResolvedFrame,
+import {
+  ClientFrameTypes,
+  type ServerFrame,
+  type SessionStatePendingApproval,
+  type ToolApprovalRequiredFrame,
+  type ToolApprovalResolvedFrame,
+  type WsFrame,
 } from '@/lib/api/generated/asyncapi-types'
 import { parseFrameSafe } from '@/lib/ws'
 import { useChatStore } from '@/store/chat'
@@ -32,6 +37,7 @@ const timedCard = {
 function deliver(frame: unknown) {
   const parsed = parseFrameSafe(JSON.stringify(frame))
   if (!parsed) throw new Error('BLOCKED: approval frame not accepted — required by approval card placement rules 4, 5 and 8')
+  if (!isServerFrame(parsed)) throw new Error(`fixture produced a client frame, not a server frame: ${parsed.type}`)
   act(() => useChatStore.getState().handleFrame(parsed))
 }
 
@@ -48,6 +54,12 @@ function openChat(sessionId: string) {
 }
 
 function panel() { return within(screen.getByTestId('tool-approval-panel')) }
+
+const CLIENT_FRAME_TYPES = new Set<string>(ClientFrameTypes)
+
+function isServerFrame(frame: WsFrame): frame is ServerFrame {
+  return !CLIENT_FRAME_TYPES.has(frame.type)
+}
 
 beforeEach(() => {
   resetSharedState(origin)
@@ -66,10 +78,10 @@ it.each([origin, run])('draws the same untimed card only in its starting chat af
     expect(screen.queryByTestId('tool-approval-panel')).not.toBeInTheDocument()
     openChat(origin)
   }
-  expect(panel().getByRole('button', { name: 'Approve Once', exact: true })).toBeEnabled()
+  expect(panel().getByRole('button', { name: 'Approve Once' })).toBeEnabled()
   expect(panel().queryByRole('progressbar')).not.toBeInTheDocument()
   act(() => vi.advanceTimersByTime(11 * 60_000)) // beyond the ordinary chat limit
-  expect(panel().getByRole('button', { name: 'Approve Once', exact: true })).toBeEnabled()
+  expect(panel().getByRole('button', { name: 'Approve Once' })).toBeEnabled()
   openChat(run)
   expect(screen.queryByTestId('tool-approval-panel')).not.toBeInTheDocument()
 })
@@ -79,14 +91,14 @@ it.each([origin, run])('draws the same untimed card only in its starting chat af
 it.each(['attach snapshot', 'live update'])('moves an existing card to its run after an updated %s', async (transport) => {
   live(placedTaskCard)
   renderWithClient(<ToolApprovalPanel />)
-  expect(panel().getByRole('button', { name: 'Approve Once', exact: true })).toBeEnabled()
+  expect(panel().getByRole('button', { name: 'Approve Once' })).toBeEnabled()
   openChat(run)
   expect(screen.queryByTestId('tool-approval-panel')).not.toBeInTheDocument()
 
   // The current server projection has the same ID and no separate shown chat.
   if (transport === 'attach snapshot') snapshot(taskCard)
   else live(taskCard)
-  await act(async () => { fireEvent.click(panel().getByRole('button', { name: 'Approve Once', exact: true })) })
+  await act(async () => { fireEvent.click(panel().getByRole('button', { name: 'Approve Once' })) })
   expect(approvalPosts()).toEqual([{ id: taskCard.approval_id, body: { action: 'allow_once' } }])
   expect(screen.queryByTestId('tool-approval-panel')).not.toBeInTheDocument()
 })
@@ -98,12 +110,12 @@ it('shows a timed chat card before an older untimed task card', async () => {
   live(timedCard)
   renderWithClient(<ToolApprovalPanel />)
   expect(panel().getByRole('progressbar')).toBeInTheDocument()
-  await act(async () => { fireEvent.click(panel().getByRole('button', { name: 'Approve Once', exact: true })) })
+  await act(async () => { fireEvent.click(panel().getByRole('button', { name: 'Approve Once' })) })
   expect(approvalPosts()).toEqual([{ id: timedCard.approval_id, body: { action: 'allow_once' } }])
   expect(panel().queryByRole('progressbar')).not.toBeInTheDocument()
   tick(afterPauseEnds) // Answer the revealed card after its pause.
-  expect(panel().getByRole('button', { name: 'Approve Once', exact: true })).toBeEnabled()
-  await act(async () => { fireEvent.click(panel().getByRole('button', { name: 'Deny', exact: true })) })
+  expect(panel().getByRole('button', { name: 'Approve Once' })).toBeEnabled()
+  await act(async () => { fireEvent.click(panel().getByRole('button', { name: 'Deny' })) })
   expect(approvalPosts()).toEqual([
     { id: timedCard.approval_id, body: { action: 'allow_once' } },
     { id: taskCard.approval_id, body: { action: 'deny' } },
@@ -144,7 +156,7 @@ function visibleCard(card: NamedCard) {
 }
 
 function answerButton(name: typeof answerLabels[number] = 'Approve Once') {
-  return panel().getByRole('button', { name, exact: true })
+  return panel().getByRole('button', { name })
 }
 
 function expectAnswerButtons(enabled: boolean) {

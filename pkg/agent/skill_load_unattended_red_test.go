@@ -92,8 +92,8 @@ func TestSkillLoad_AskCheckedTaskWaits(t *testing.T) {
 			if waits {
 				answer = func(id string) {
 					for _, request := range provider.AllRequests() {
-						raw, err := json.Marshal(request)
-						require.NoError(t, err)
+						raw, marshalErr := json.Marshal(request)
+						require.NoError(t, marshalErr)
 						require.NotContains(t, string(raw), unattendedSkillSentinel, "no instructions before Yes")
 					}
 					settleLegacyTaskCard2305(t, al, approver, id, "Skill", true)

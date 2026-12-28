@@ -179,7 +179,7 @@ it('restores the task approval checkbox on a failed save and saves the retry', a
     .mockReturnValueOnce(firstSave)
     .mockResolvedValueOnce({ ...task, ask_before_approval_steps: true } as Task)
   renderPanel(task)
-  const box = () => screen.getByRole('checkbox', { name: 'Ask me before steps that need approval', exact: true })
+  const box = () => screen.getByRole('checkbox', { name: 'Ask me before steps that need approval' })
   expect(box()).not.toBeChecked()
   fireEvent.click(box())
   await waitFor(() => expect(box()).toBeDisabled())

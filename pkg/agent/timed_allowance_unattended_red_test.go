@@ -135,8 +135,8 @@ func TestTimedAllowance_Unattended(t *testing.T) {
 			var answer func(string)
 			if !row.deleted && row.global != "deny" && row.own != "deny" {
 				answer = func(id string) {
-					b, err := os.ReadFile(path)
-					require.NoError(t, err)
+					b, readErr := os.ReadFile(path)
+					require.NoError(t, readErr)
 					require.Equal(t, before, b, "the pending call has not touched the task")
 					settleLegacyTaskCard2305(t, al, approver, id, "delete_task", false)
 				}
@@ -326,8 +326,8 @@ func testS123TimedAnswerAndOneHourExpiry(t *testing.T) {
 	before, err := os.ReadFile(path)
 	require.NoError(t, err, "instrument: the second target exists before the second run")
 	second := runLegacyTaskWithAnswer2305(t, al, "mia", "Delete the assigned target task.", func(id string) {
-		b, err := os.ReadFile(path)
-		require.NoError(t, err)
+		b, readErr := os.ReadFile(path)
+		require.NoError(t, readErr)
 		require.Equal(t, before, b, "the expired allowance cannot delete before the answer")
 		settleLegacyTaskCard2305(t, al, approver, id, "delete_task", false)
 	})

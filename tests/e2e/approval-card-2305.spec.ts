@@ -1,7 +1,7 @@
 // #2305 approval card on phone and desktop: S-82, S-83 and button widths.
 // Real approval panel from this checkout's src/ in a Vite-built harness page;
 // expected values come from the #2305 specification, not from the page's text.
-import { test, expect, type Browser, type BrowserContext, type Page } from '@playwright/test'
+import { test, expect, type Browser, type BrowserContext, type CDPSession, type Page } from '@playwright/test'
 import type http from 'node:http'
 
 declare global {
@@ -377,7 +377,7 @@ async function focusArgumentsPreWithTab(page: Page): Promise<boolean> {
   return argumentsPreFocused(page)
 }
 
-async function swipe(cdp: { send: (method: string, params: Record<string, unknown>) => Promise<unknown> }, x: number, startY: number, deltaY: number) {
+async function swipe(cdp: CDPSession, x: number, startY: number, deltaY: number) {
   const steps = 8
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y: startY }] })
   for (let i = 1; i <= steps; i++) {
@@ -402,7 +402,7 @@ async function scrollWithWheel(page: Page, predicate: () => Promise<boolean>, de
 async function scrollWithFinger(page: Page, context: BrowserContext, predicate: () => Promise<boolean>, down: boolean, max = 30) {
   const cdp = await context.newCDPSession(page)
   for (let i = 0; i < max && !(await predicate()); i++) {
-    const { x, y, box } = await panelPoint(page)
+    const { x, box } = await panelPoint(page)
     if (down) {
       // Finger moves down: content goes up (scroll back to the top).
       const start = Math.max(box.y + 20, 30)

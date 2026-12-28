@@ -2,6 +2,7 @@
 // Time and HTTP are process edges; none of those product layers are mocked.
 import { act, fireEvent, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { ClientFrameTypes, type ServerFrame, type WsFrame } from '@/lib/api/generated/asyncapi-types'
 import { parseFrameSafe } from '@/lib/ws'
 import { useChatStore } from '@/store/chat'
 import { useToolApprovalStore } from '@/store/toolApproval'
@@ -18,11 +19,17 @@ const base = {
 }
 const timed = { ...base, approval_id: 'chat-card-s37', tool_call_id: 'chat-call-s37', tool_name: 'write_file', args: { path: 'report.txt' } }
 const elevenMinutes = 11 * 60_000
+const CLIENT_FRAME_TYPES = new Set<string>(ClientFrameTypes)
+
+function isServerFrame(frame: WsFrame): frame is ServerFrame {
+  return !CLIENT_FRAME_TYPES.has(frame.type)
+}
 
 function deliver(frame: unknown) {
   const parsed = parseFrameSafe(JSON.stringify(frame))
   expect(parsed, 'contract accepts the frame as sent, without inventing expires_in_ms').not.toBeNull()
   if (parsed === null) throw new Error('BLOCKED: regenerated optional approval expiry contract required by #2305 §6')
+  if (!isServerFrame(parsed)) throw new Error(`fixture produced a client frame, not a server frame: ${parsed.type}`)
   act(() => useChatStore.getState().handleFrame(parsed))
 }
 
@@ -58,14 +65,14 @@ describe('S-37 approval with no server time limit', () => {
   it('survives elapsed time and fresh snapshot hydration; the same card posts a Yes', async () => {
     deliver({ type: 'tool_approval_required', ...base })
     const mounted = renderWithClient(<ToolApprovalPanel />)
-    expect(card().getByRole('button', { name: 'Approve Once', exact: true })).toBeEnabled()
+    expect(card().getByRole('button', { name: 'Approve Once' })).toBeEnabled()
     expect(card().queryByText('Expires in', { exact: true })).not.toBeInTheDocument()
     expect(card().queryByRole('progressbar')).not.toBeInTheDocument()
 
     act(() => vi.advanceTimersByTime(elevenMinutes))
     snapshot([base])
     expect(useToolApprovalStore.getState().queue.map(item => item.approvalId)).toEqual([base.approval_id])
-    expect(card().getByRole('button', { name: 'Approve Once', exact: true })).toBeEnabled()
+    expect(card().getByRole('button', { name: 'Approve Once' })).toBeEnabled()
 
     mounted.unmount()
     resetSharedState(session)
@@ -76,7 +83,7 @@ describe('S-37 approval with no server time limit', () => {
     expect(card().queryByText(/expired unanswered/i)).not.toBeInTheDocument()
     expect(card().queryByRole('progressbar')).not.toBeInTheDocument()
     expect(approvalPosts()).toEqual([])
-    await act(async () => { fireEvent.click(card().getByRole('button', { name: 'Approve Once', exact: true })) })
+    await act(async () => { fireEvent.click(card().getByRole('button', { name: 'Approve Once' })) })
     expect(approvalPosts()).toEqual([{ id: base.approval_id, body: { action: 'allow_once' } }])
     expect(screen.queryByTestId('tool-approval-panel')).not.toBeInTheDocument()
   })
@@ -87,7 +94,7 @@ describe('S-37 approval with no server time limit', () => {
       renderWithClient(<ToolApprovalPanel />)
       if (ms === 0) {
         expect(card().getByText(/expired unanswered/i)).toBeInTheDocument()
-        expect(card().queryByRole('button', { name: 'Approve Once', exact: true })).not.toBeInTheDocument()
+        expect(card().queryByRole('button', { name: 'Approve Once' })).not.toBeInTheDocument()
       } else {
         expect(card().getByText('Expires in', { exact: true })).toBeInTheDocument()
         expect(card().getByRole('progressbar')).toBeInTheDocument()

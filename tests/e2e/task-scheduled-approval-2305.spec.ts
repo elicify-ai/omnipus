@@ -60,6 +60,7 @@ test('row 18: a scheduled task waits for Yes in its notification chat, then ends
       status: 'pending', behavior: { tool, min_count: 1, max_count: 1, scope: 'task_session' },
     });
     const base = { workspace_id: workspace.id, agent_id: agent.id, action: 'llm', surface: 'user',
+      run_isolated: false, priority: 3, // Explicit contract defaults required by the generated request type.
       criteria: [criterion('Remove the assigned fixture task', 'delete_task')],
       dod: [criterion('Read the scheduled task after the removal', 'get_task')],
     } satisfies Omit<TaskCreateRequest, 'title'>;

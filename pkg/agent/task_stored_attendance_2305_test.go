@@ -185,8 +185,8 @@ func checkTaskHelperStoredAttendance2305(t *testing.T, next string) {
 
 	switch next {
 	case "person-revive":
-		gen, err := f.al.steerCanceller().Revive(t.Context(), first.SessionID, steer.Principal{Kind: steer.PrincipalKindHuman, ID: "person"})
-		require.NoError(t, err)
+		gen, reviveErr := f.al.steerCanceller().Revive(t.Context(), first.SessionID, steer.Principal{Kind: steer.PrincipalKindHuman, ID: "person"})
+		require.NoError(t, reviveErr)
 		require.Equal(t, first.Generation+1, gen)
 		_, err = launcher.Dispatch(t.Context(), first.SessionID, gen)
 		require.NoError(t, err)

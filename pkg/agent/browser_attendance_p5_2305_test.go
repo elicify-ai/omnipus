@@ -191,11 +191,11 @@ func enableBrowserAttendanceHandover2305(t *testing.T, e *step52World) {
 	cfg.Enabled, cfg.LiveViewEnabled, cfg.TakeControlEnabled = true, true, true
 	cfg.ProfileDir, cfg.TrustPathChrome, cfg.ExecPath = t.TempDir(), true, parityS022ChromePath(t)
 	factory := func(key browser.BrowsingKey) (*browser.BrowserManager, error) {
-		m, err := browser.NewBrowserManager(cfg, security.NewSSRFChecker([]string{"127.0.0.1", "localhost"}))
-		if err == nil {
+		m, newErr := browser.NewBrowserManager(cfg, security.NewSSRFChecker([]string{"127.0.0.1", "localhost"}))
+		if newErr == nil {
 			m.AttachPool(nil, key)
 		}
-		return m, err
+		return m, newErr
 	}
 	e.w.al.mu.Lock()
 	e.w.al.browserFactory = factory

@@ -118,10 +118,10 @@ func p1ChildFailureLines(out []byte) string {
 func p1UnwrapReadFile(t *testing.T, text string) string {
 	t.Helper()
 	const open = "[UNTRUSTED_CONTENT]\n"
-	const close = "\n[/UNTRUSTED_CONTENT]"
+	const closeMark = "\n[/UNTRUSTED_CONTENT]"
 	require.True(t, strings.HasPrefix(text, open), "read_file result starts with the untrusted-content wrapper: %q", text)
-	require.True(t, strings.HasSuffix(text, close), "read_file result ends with the untrusted-content wrapper: %q", text)
-	return strings.TrimSuffix(strings.TrimPrefix(text, open), close)
+	require.True(t, strings.HasSuffix(text, closeMark), "read_file result ends with the untrusted-content wrapper: %q", text)
+	return strings.TrimSuffix(strings.TrimPrefix(text, open), closeMark)
 }
 
 var p1PlainShellPath = regexp.MustCompile(`^[A-Za-z0-9_./-]+$`)
@@ -294,7 +294,7 @@ func p1SkillFileCase(t *testing.T, shelf, trust string, locked bool, godRow, var
 		require.True(t, available, "the fixture skill is granted and available")
 	} else {
 		require.Empty(t, role.Skills, "the persisted fixture agent has no grant for this skill")
-		var installed []string
+		installed := make([]string, 0, len(ag.ContextBuilder.ListSkillsDetailed()))
 		for _, skill := range ag.ContextBuilder.ListSkillsDetailed() {
 			installed = append(installed, skill.ID)
 		}

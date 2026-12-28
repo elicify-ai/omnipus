@@ -30,7 +30,7 @@ function enqueueDestructive() {
     agentId: 'mia', actingAgentName: 'Mia', sessionId: 'p8-chat', rootSessionId: 'p8-chat',
     turnId: 'p8-turn', expiresAt: Date.now() + 600_000,
     offeredActions: ['allow_once', 'deny', 'cancel'], allowDurations: [],
-    segments: [{ segment_index: 0, command_text: 'rm -rf /srv/customer-archive', resolved_binary: '/bin/rm', classification: 'destructive', network_required: false }],
+    segments: [{ segment_index: 0, command_text: 'rm -rf /srv/customer-archive', resolved_binary: '/bin/rm', network_required: false }],
   }
   act(() => useToolApprovalStore.setState({ queue: [pending] }))
 }
