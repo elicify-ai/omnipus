@@ -86,14 +86,14 @@ The full read-back includes:
 
 A property that does not apply to the agent, such as `soul` on an external worker, is named in `absent_fields`. The agent's folder on disk is not part of the answer; an error message can name it.
 
-**How to read the model chain.** Each `model_chain` entry shows the model and the provider a turn would use (for a model saved as `provider/model` without a pinned provider, that can be the name after the first `/`; the `model` property keeps the saved text), whether that provider is configured and offers the model, and whether the model accepts images. A value that is not known is `null`. Only `provider_configured` is never null: it is false when that provider is not set up. The chain is worked out from the saved agent and the current settings; no model is called. An entry that needs attention has a `warning`:
+**How to read the model chain.** Each `model_chain` entry shows the model and the provider a turn would use (for a model saved as `provider/model` without a pinned provider, that can be the name after the first `/`; the `model` property keeps the saved text), whether that provider is configured and offers the model, and whether the model accepts images. For a model pinned to a provider on your own computer or private network, the provider is reported as offering the model even when its settings do not list it, because the agent can use any model that provider runs. A value that is not known is `null`. Only `provider_configured` is never null: it is false when that provider is not set up. The chain is worked out from the saved agent and the current settings; no model is called. An entry that needs attention has a `warning`:
 
 | Warning | What it means |
 |---|---|
 | `has no model set` | The agent has no model of its own and there is no default model |
 | `has no configured provider` | The provider is not set up here, so a call to this entry fails |
 | `resolves to no single configured provider` | The agent pins no provider, the model does not point to exactly one configured provider, and there is no default model whose provider could be used. Pin a provider for the agent |
-| `is not offered by provider` | The provider is set up but does not list this model |
+| `is not offered by provider` | The provider is set up but does not list this model. This warning does not appear for a model pinned to a set-up provider on your own computer or private network, which is reported as offered |
 | `is not paired with a provider` | The fallback names a model without a provider; it is reported and never used |
 | `is a duplicate of …` | The same provider and model come earlier in the chain, so a turn skips this entry. Names that differ only in letter case count as the same |
 | `names no provider and … providers offer it` | Several providers offer the model and the agent pins none, so the provider named in the warning is used |
