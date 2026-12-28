@@ -2,7 +2,6 @@ package gateway
 
 import (
 	"context"
-	"io"
 	"log"
 	"log/slog"
 	"net/http"
@@ -56,7 +55,7 @@ func TestLaneB22310ImageModelPutAnswersItsSavedPairAfterLaterDelete(t *testing.T
 	var beforeDelete, deleted *httptest.ResponseRecorder
 	// The old default handler can write via package log, which SetDefault
 	// redirects to this wrapper. Use an independent sink to avoid re-entry.
-	slog.SetDefault(slog.New(laneB2ImageBeforeReply{Handler: slog.NewTextHandler(io.Discard, nil), atAuditWarning: func() {
+	slog.SetDefault(slog.New(laneB2ImageBeforeReply{Handler: slog.DiscardHandler, atAuditWarning: func() {
 		if encountered.CompareAndSwap(false, true) {
 			beforeDelete = f.request(http.MethodGet, laneB2ImageModelPath, "")
 			deleted = f.request(http.MethodDelete, laneB2ImageModelPath, "")

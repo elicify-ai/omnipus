@@ -126,6 +126,9 @@ func newLaneB2ImageParity(t *testing.T) *laneB2ImageParity {
 func (p *laneB2ImageParity) grant(t *testing.T, names ...string) {
 	t.Helper()
 	policies := fullBuiltinPolicyMap("deny")
+	// Skill permissions belong to each skill on the Skills tab; a complete
+	// tool map leaves Skill out.
+	delete(policies, "Skill")
 	for _, n := range names {
 		policies[n] = "allow"
 	}
