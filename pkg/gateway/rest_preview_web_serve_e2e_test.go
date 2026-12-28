@@ -143,15 +143,10 @@ func TestServeWebEndToEnd(t *testing.T) {
 	//
 	// executeDev's real path (pkg/tools/web_serve.go) spawns an actual OS
 	// child process: tier3 allow-list validation → sandbox.SpawnBackgroundChild
-	// → a 3s startup grace period → a TCP probe of the bound port — before it
-	// ever reaches the URL-construction step this test cares about. Driving
-	// that whole path in a unit test would require a real spawnable
-	// dev-server binary on PATH and several seconds of sleep per run — the
-	// "prohibitive scaffolding" case the M3 gap review anticipated. No
-	// existing test in this repo drives executeDev's spawn path either (see
-	// pkg/tools/web_serve_test.go: every dev-mode test there either passes a
-	// nil devReg or stops at the pre-spawn allow-list/registry-check
-	// branches).
+	// → port checks while the command is running. Startup ends when the port
+	// answers, the command exits, the turn is cancelled, or the 60-second
+	// startup limit is reached. The Linux startup lifecycle tests exercise
+	// that path with real child processes; this test isolates URL routing.
 	//
 	// Instead, this proves the actual defect class M3 flags — a
 	// URL-construction-vs-routing mismatch — for the dev-mode path
