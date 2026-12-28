@@ -693,6 +693,7 @@ func (r *ToolRegistry) ExecuteWithContext(
 		}
 		logArgs = recorded
 	}
+	logArgs, _ = LogArguments(tool, logArgs)
 	logger.InfoCF("tool", "Tool execution started",
 		map[string]any{
 			"tool": name,
