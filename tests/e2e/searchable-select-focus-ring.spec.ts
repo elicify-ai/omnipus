@@ -10,6 +10,7 @@
  * and must pass, so a broken measurement is caught as well.
  */
 import { expect, test, type Locator, type Page } from '@playwright/test'
+import { focusRingContrast } from './fixtures/contrast'
 
 const BASE_URL = process.env.OMNIPUS_URL || 'http://localhost:6060'
 
@@ -20,9 +21,12 @@ type RingReport = {
   outlineStyle: string
   outlineWidth: number
   outlineOffset: number
+  outlineColor: string
+  backgroundColor: string
   ring: { left: number; top: number; right: number; bottom: number }
   clippedBy: ClipViolation[]
   viewport: { left: number; top: number; right: number; bottom: number }
+  animating: boolean
 }
 
 async function measureFocusRing(locator: Locator): Promise<RingReport> {
@@ -32,6 +36,24 @@ async function measureFocusRing(locator: Locator): Promise<RingReport> {
     const outlineStyle = cs.outlineStyle
     const outlineWidth = Number.parseFloat(cs.outlineWidth) || 0
     const outlineOffset = Number.parseFloat(cs.outlineOffset) || 0
+    const outlineColor = cs.outlineColor
+    const opaqueBackground = (start: Element): string => {
+      let node: Element | null = start
+      while (node) {
+        const bg = getComputedStyle(node).backgroundColor
+        const m = /^rgba?\(\s*[\d.]+[,\s]+[\d.]+[,\s]+[\d.]+(?:[,/\s]+([\d.]+))?\s*\)$/.exec(bg)
+        if (m && (m[1] === undefined || Number(m[1]) > 0)) return bg
+        node = node.parentElement
+      }
+      return getComputedStyle(document.body).backgroundColor
+    }
+    const backgroundColor = opaqueBackground(el)
+    const animating = document.getAnimations().some((animation) => {
+      if (animation.playState !== 'running') return false
+      const target = (animation.effect as KeyframeEffect | null)?.target as Element | null
+      if (!target) return false
+      return target === el || target.contains(el) || el.contains(target)
+    })
     const rect = el.getBoundingClientRect()
     // The outline is drawn outside the border box, starting outlineOffset from
     // the edge and outlineWidth thick.
@@ -110,15 +132,46 @@ async function measureFocusRing(locator: Locator): Promise<RingReport> {
       outlineStyle,
       outlineWidth,
       outlineOffset,
+      outlineColor,
+      backgroundColor,
       ring,
       clippedBy,
       viewport: { left: 0, top: 0, right: vw, bottom: vh },
+      animating,
     }
   })
 }
 
+async function settledRing(locator: Locator): Promise<RingReport> {
+  let previous = ''
+  let stable = 0
+  let last = await measureFocusRing(locator)
+  const deadline = Date.now() + 10_000
+  while (Date.now() < deadline) {
+    const key = JSON.stringify({
+      outlineStyle: last.outlineStyle,
+      outlineWidth: last.outlineWidth,
+      outlineOffset: last.outlineOffset,
+      outlineColor: last.outlineColor,
+      backgroundColor: last.backgroundColor,
+      ring: last.ring,
+      clippedBy: last.clippedBy,
+      animating: last.animating,
+    })
+    if (key === previous && !last.animating) stable += 1
+    else {
+      previous = key
+      stable = 0
+    }
+    if (stable >= 2) return last
+    await locator.page().waitForTimeout(50)
+    last = await measureFocusRing(locator)
+  }
+  return last
+}
+
 async function expectWholeRing(locator: Locator, label: string): Promise<void> {
-  const report = await measureFocusRing(locator)
+  const report = await settledRing(locator)
   expect(report.focusVisible, `${label}: the focused field matches :focus-visible`).toBe(true)
   expect(report.outlineStyle, `${label}: a focus ring is drawn`).not.toBe('none')
   expect(report.outlineWidth, `${label}: the focus ring is visible`).toBeGreaterThanOrEqual(1)
@@ -126,6 +179,12 @@ async function expectWholeRing(locator: Locator, label: string): Promise<void> {
     report.clippedBy,
     `${label}: the focus ring is cut off — ${JSON.stringify(report)}`,
   ).toEqual([])
+  const contrast = focusRingContrast(report)
+  expect(contrast, `${label}: the ring colour is measurable (${report.outlineColor})`).not.toBeNull()
+  expect(
+    contrast as number,
+    `${label}: the ring has a visible colour against ${report.backgroundColor} (${report.outlineColor})`,
+  ).toBeGreaterThanOrEqual(3)
 }
 
 async function openTimezoneSearch(page: Page): Promise<Locator> {
@@ -133,9 +192,11 @@ async function openTimezoneSearch(page: Page): Promise<Locator> {
   await expect(page).toHaveURL(/\/profile/, { timeout: 10_000 })
   const trigger = page.getByRole('combobox', { name: 'Timezone' })
   await expect(trigger).toBeVisible({ timeout: 10_000 })
-  await trigger.click()
+  await trigger.focus()
+  await page.keyboard.press('Enter')
   const search = page.locator('[cmdk-input]')
   await expect(search).toBeVisible({ timeout: 5_000 })
+  await expect(search, 'the search field already owns focus before any pointer click').toBeFocused()
   return search
 }
 
@@ -144,7 +205,6 @@ test.setTimeout(120_000)
 
 test('the search field of the timezone picker shows its whole focus ring', async ({ page }) => {
   const search = await openTimezoneSearch(page)
-  await search.click()
   await expectWholeRing(search, 'timezone search field')
 })
 
