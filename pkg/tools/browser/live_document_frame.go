@@ -304,6 +304,29 @@ func (work *liveDocumentWork) restoredBy(e *page.EventFrameNavigated) bool {
 	return e.Type == page.NavigationTypeBackForwardCacheRestore && work.historyURL != "" && work.historyURL == e.Frame.URL
 }
 
+// keepHistoryURL notes where a history navigation goes. Caller holds w.mu.
+func (work *liveDocumentWork) keepHistoryURL(e *page.EventFrameStartedNavigating) {
+	if work != nil && e.NavigationType == page.FrameStartedNavigatingNavigationTypeHistoryDifferentDocument {
+		work.historyURL, _, _ = strings.Cut(e.URL, "#")
+	}
+}
+
+// waitsForOther reports whether this page change is open and belongs to another
+// loader than the given one. Caller holds w.mu.
+func (work *liveDocumentWork) waitsForOther(loader cdp.LoaderID) bool {
+	return work != nil && work.cs.documentTransitionCurrent(work.token) && work.loaderID != "" && work.loaderID != loader
+}
+
+// beginReplacementLocked begins the page change of a restored page that took the
+// place of another one, and keeps the address. Caller holds w.mu.
+func (w *liveDocumentWatch) beginReplacementLocked(previous *liveDocumentWork, loader cdp.LoaderID) (*liveDocumentWork, error) {
+	work, err := w.beginLocked(loader)
+	if work != nil {
+		work.historyURL = previous.historyURL
+	}
+	return work, err
+}
+
 func (w *liveDocumentWatch) onEvent(event any) {
 	if !w.active() {
 		return
@@ -322,9 +345,7 @@ func (w *liveDocumentWatch) onEvent(event any) {
 	case *page.EventFrameStartedNavigating:
 		if w.frameID != "" && e.FrameID == w.frameID {
 			work, err = w.beginLocked(e.LoaderID)
-			if work != nil && e.NavigationType == page.FrameStartedNavigatingNavigationTypeHistoryDifferentDocument {
-				work.historyURL, _, _ = strings.Cut(e.URL, "#")
-			}
+			work.keepHistoryURL(e)
 		}
 	case *network.EventRequestWillBeSent:
 		if e.Type == network.ResourceTypeDocument && w.frameID != "" && e.FrameID == w.frameID {
@@ -357,20 +378,18 @@ func (w *liveDocumentWatch) onEvent(event any) {
 		work = w.work
 		// A commit for an older provisional document cannot complete the
 		// newer navigation that has already retired it.
-		if work != nil && work.cs.documentTransitionCurrent(work.token) && work.loaderID != "" && work.loaderID != e.Frame.LoaderID && !work.restoredBy(e) {
+		if work.waitsForOther(e.Frame.LoaderID) && !work.restoredBy(e) {
 			break
 		}
 		// Another restored page has replaced the one being painted. That paint
 		// proof can only fail now, so prove the new page. It keeps the address:
 		// one more restore for it may still follow.
-		replaced := work != nil && work.cs.documentTransitionCurrent(work.token) && work.settling && work.loaderID != "" && work.loaderID != e.Frame.LoaderID
+		replaced := work.waitsForOther(e.Frame.LoaderID) && work.settling
 		w.loaderID = e.Frame.LoaderID
-		if work == nil || !work.cs.documentTransitionCurrent(work.token) || replaced {
-			previous := work
+		if replaced {
+			work, err = w.beginReplacementLocked(work, e.Frame.LoaderID)
+		} else if work == nil || !work.cs.documentTransitionCurrent(work.token) {
 			work, err = w.beginLocked(e.Frame.LoaderID)
-			if work != nil && replaced {
-				work.historyURL = previous.historyURL
-			}
 		}
 		if work != nil {
 			work.loaderID = e.Frame.LoaderID
