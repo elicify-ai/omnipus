@@ -209,7 +209,7 @@ func connectionCredential(store *credentials.Store, m *config.ModelConfig) strin
 	}
 	v, err := credentials.ResolveRef(store, ref)
 	if err != nil {
-		slog.Debug("gateway: provider key did not resolve for the size question", "provider", m.Provider, "error", err)
+		slog.Debug("gateway: provider key did not resolve for the size question", "provider", m.Provider)
 		return ""
 	}
 	return v

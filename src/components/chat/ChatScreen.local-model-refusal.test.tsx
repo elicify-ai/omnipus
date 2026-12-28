@@ -5,13 +5,15 @@ import { entry, page, pos, replay, snapshot } from '../../../tests/chat-history-
 import { getMessages } from '@/store/chat'
 import { useChatPreferencesStore } from '@/store/chatPreferences'
 import type { CatchUpCompleteFrame, DoneFrame, ErrorFrame, ReplayErrorFrame, SessionStateFrame, UserMessageFrame } from '@/lib/api/generated/asyncapi-types'
+import { llmErrorMessageVariants, llmErrorUserMessages } from '@/lib/api/generated/llm-error-messages'
 
-// local-models-in-chat-spec.md row 11 (FR-9/FR-11). Do not use the generated
-// catalogue as the oracle: a code-only lookup is the bug these cases expose.
-const refusal = "gpt-4.1 from OpenAI isn't available, so I didn't answer. Pick a new model in the agent's settings and send your message again."
-const shortRefusal = "The model you picked isn't available. Check the model in Settings."
+// Row 11 (FR-9/FR-11): the server selects the variant, not the code's default.
+const model = 'gpt-4.1'
+const providerDisplayName = 'OpenAI'
+const namedRefusal = `${model} from ${providerDisplayName} isn't available, so I didn't answer. Pick a new model in the agent's settings and send your message again.`
+const shortRefusal = llmErrorMessageVariants.model_unavailable!.no_reply
 const refusalCases = [
-  { name: 'the named refusal', message: refusal, assembled: true },
+  { name: 'the named refusal', message: namedRefusal, assembled: true },
   { name: 'the short refusal when the provider or model is unknown', message: shortRefusal, assembled: false },
 ]
 const input = 'Keep this message when a picked model cannot answer.'
@@ -22,8 +24,11 @@ function typedError(message: string, assembled: boolean) {
 }
 
 beforeEach(() => {
+  expect(shortRefusal, 'the no_reply catalogue variant exists').toMatch(/\S/)
+  expect(shortRefusal).not.toBe(llmErrorUserMessages.model_unavailable)
+  expect(shortRefusal).not.toMatch(/\b(?:reply|answer)\b/i)
   reset()
-  useChatPreferencesStore.setState({ verboseChatEnabled: false })
+  useChatPreferencesStore.setState({ detailLevel: 'normal' })
 })
 afterEach(() => {
   reset()

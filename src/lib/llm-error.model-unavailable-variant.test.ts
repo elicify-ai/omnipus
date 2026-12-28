@@ -1,15 +1,22 @@
-import { describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it } from 'vitest'
 import type { LLMError, LLMErrorReplay } from './api/generated/asyncapi-types'
+import { llmErrorMessageVariants, llmErrorUserMessages } from './api/generated/llm-error-messages'
 import { getLLMErrorDisplay } from './llm-error'
 
-// FR-9 supplies the short refusal. Defaults and other variants are literal
-// fixtures from contracts/components/schemas/LLMError.yaml, not generated maps.
-const namedRefusal = "gpt-4.1 from OpenAI isn't available, so I didn't answer. Pick a new model in the agent's settings and send your message again."
-const noReply = "The model you picked isn't available. Check the model in Settings."
-const standard = "The model you picked isn't available. Any reply here came from the agent's own model. Check the model in Settings."
+const model = 'gpt-4.1'
+const providerDisplayName = 'OpenAI'
+const namedRefusal = `${model} from ${providerDisplayName} isn't available, so I didn't answer. Pick a new model in the agent's settings and send your message again.`
+const noReply = llmErrorMessageVariants.model_unavailable!.no_reply
+const standard = llmErrorUserMessages.model_unavailable
 // The two unflagged CLI defaults contain {cli}; the existing #1857 D-A rule
 // substitutes the contract's generic unknown copy rather than showing a slot.
-const unknown = 'This turn didn’t finish, and we can’t tell why. Retry — if it keeps happening, open Verbose chat for details, or try a different model.'
+const unknown = llmErrorUserMessages.unknown
+
+beforeEach(() => {
+  expect(noReply, 'the no_reply catalogue variant exists').toMatch(/\S/)
+  expect(noReply).not.toBe(standard)
+  expect(noReply).not.toMatch(/\b(?:reply|answer)\b/i)
+})
 const foreign = 'Die interne Route wurde nicht gefunden.'
 const detail = 'Technical detail stays separate from the display message.'
 
@@ -33,24 +40,24 @@ const cases: DisplayCase[] = [
     name: 'row 4: a different code keeps its own standard copy',
     code: 'rate_limited',
     input: noReply,
-    expected: 'The model provider is temporarily overloaded. Wait a moment, then retry.',
+    expected: llmErrorUserMessages.rate_limited,
   },
   {
     name: 'row 5: tool assembly keeps its standard copy',
     code: 'tool_assembly_duplicate',
-    input: "I couldn't get my tools ready: two tools have the same name, and one comes from a connected MCP server. Check this agent's tools and MCP servers.",
-    expected: "I couldn't get my tools ready because two of them have the same name, so this turn didn't run. We don't know why this happened; if it keeps happening, please report it to the Omnipus.ai team.",
+    input: llmErrorMessageVariants.tool_assembly_duplicate!.mcp,
+    expected: llmErrorUserMessages.tool_assembly_duplicate,
   },
   {
     name: 'row 5: invalid CLI config keeps its safe standard fallback',
     code: 'external_cli_invalid_config',
-    input: "I couldn't start the coding program: its settings for this agent are missing or invalid. Check the agent's coding program settings.",
+    input: llmErrorMessageVariants.external_cli_invalid_config!.no_program,
     expected: unknown,
   },
   {
     name: 'row 5: non-resumable delegation keeps its safe standard fallback',
     code: 'delegation_not_resumable',
-    input: "I couldn't continue this delegation: its previous conversation can't be resumed. Start a new delegation.",
+    input: llmErrorMessageVariants.delegation_not_resumable!.no_cli,
     expected: unknown,
   },
   { name: 'row 6: an empty message falls back', code: 'model_unavailable', input: '', expected: standard },

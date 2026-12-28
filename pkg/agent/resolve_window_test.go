@@ -488,7 +488,7 @@ func TestResolveContextWindow_ByLocality(t *testing.T) {
 			return 0, false
 		})
 		cfg := windowTestConfig()
-		cfg.Providers = []*config.ModelConfig{{Name: "proxy-model", Model: "proxy-model", Provider: "my-proxy", APIBase: "http://127.0.0.1:8080/v1"}}
+		cfg.Providers = []*config.ModelConfig{{Name: "proxy-model", Model: "proxy-model", Provider: "my-proxy", APIBase: "http://127.0.0.1:8080/v1", Protocol: "openai-compatible"}}
 		got := ResolveWindow(cfg, "my-proxy", "proxy-model", "mia")
 		assert.Equal(t, 4096, got.Window)
 		assert.Equal(t, WindowSourceLive, got.Source)
@@ -512,13 +512,13 @@ func TestResolveContextWindow_ByLocality(t *testing.T) {
 		src := readLoopSourcesForTest(t)
 		runTurnStages := sliceFromMarkerForTest(t, src, "func (rp *agentLoopRunTurnPrepare) resolveWorkspaceAndModel(")
 		wsGate := strings.Index(runTurnStages, "resolveTurnWorkDirOrRefuse(")
-		windowGateMatch := regexp.MustCompile(`windowErr\s*:=\s*(?:withErrorFacts\(\s*)?fmt\.Errorf\(\s*"%w:[^"]*"\s*,\s*ErrContextWindowUnknown`).FindStringIndex(runTurnStages)
+		windowGateMatch := regexp.MustCompile(`windowErr\s*:=\s*(?:withErrorFacts\(\s*)?rp\.unknownWindowError\(\)`).FindStringIndex(runTurnStages)
 		// Either form of the predicate: the pre-turn site uses the
 		// measured-token overload (isOverContextBudgetTokens) so it charges
 		// the SENT tool surface, the one windowTrim measures.
 		budget := regexp.MustCompile(`isOverContextBudget(?:Tokens)?\(`).FindStringIndex(runTurnStages)
 		require.NotNil(t, budget, "runTurn must carry a pre-turn budget check")
-		require.NotNil(t, windowGateMatch, "runTurn must refuse an unknown window with ErrContextWindowUnknown")
+		require.NotNil(t, windowGateMatch, "runTurn must refuse a window it does not know: no size reported, no answer, or the model is missing (unknownWindowError)")
 		windowGate := windowGateMatch[0]
 		require.Positive(t, wsGate)
 		require.Positive(t, windowGate)
