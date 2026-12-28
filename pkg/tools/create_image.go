@@ -72,7 +72,8 @@ type CreateImageDeps struct {
 	// Record counts one valid picture.
 	Record ImageRecorder
 
-	// FinishLimit is how long checking and counting may take after the answer.
+	// FinishLimit is how long the full check and the counting may take
+	// together, from the moment the answer enters the check (FR-37).
 	// 0 = 10 seconds.
 	FinishLimit time.Duration
 }
@@ -238,9 +239,12 @@ func (t *CreateImageTool) Execute(ctx context.Context, args map[string]any) *Too
 	defer folder.Close()
 
 	// The connection runs the full check of the picture before it logs the
-	// end of the call, and finish takes over what the check found.
+	// end of the call, and finish takes over what the check found. The one
+	// limit for checking and counting starts when the answer enters the check.
 	var checked *pictureInfo
+	var limit time.Time
 	sending := images.WithPictureCheck(ctx, func(data []byte) error {
+		limit = time.Now().Add(t.deps.FinishLimit)
 		info, cerr := checkCreatedPicture(data)
 		if cerr == nil {
 			checked = &info
@@ -254,7 +258,7 @@ func (t *CreateImageTool) Execute(ctx context.Context, args map[string]any) *Too
 	if refusal != nil {
 		return refusal
 	}
-	return t.finish(ctx, folder, store, checked, asked, provider, model, answer)
+	return t.finish(ctx, folder, store, checked, limit, asked, provider, model, answer)
 }
 
 // checkFacts returns the refusal that the stored facts about provider give, or
@@ -336,14 +340,19 @@ func checkCreatedPicture(data []byte) (pictureInfo, error) {
 }
 
 // finish counts and saves the picture. checked is what the full check found
-// when the connection ran it; a connection that did not run it leaves nil, and
-// the check runs here. Stop no longer counts here: the picture is paid for
-// (FR-37).
+// when the connection ran it, and limit the time that check and counting have
+// together; a connection that did not run it leaves nil and no time, and the
+// check runs here with a limit from now. Counting gets what the check left of
+// the limit. After the limit the picture is not counted, and it is still
+// saved. Stop no longer counts here: the picture is paid for (FR-37).
 func (t *CreateImageTool) finish(
-	ctx context.Context, folder *PathHandle, store media.MediaStore, checked *pictureInfo, asked imageArgs,
-	provider, model string, answer images.Result,
+	ctx context.Context, folder *PathHandle, store media.MediaStore, checked *pictureInfo, limit time.Time,
+	asked imageArgs, provider, model string, answer images.Result,
 ) *ToolResult {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), t.deps.FinishLimit)
+	if limit.IsZero() {
+		limit = time.Now().Add(t.deps.FinishLimit)
+	}
+	ctx, cancel := context.WithDeadline(context.WithoutCancel(ctx), limit)
 	defer cancel()
 	callID := ToolCallID(ctx)
 	warn := func(message string, err error) {
