@@ -923,9 +923,11 @@ describe('ModelPicker — back to the agent default while the history is loading
     const field = await openManualModelField(user)
     await user.clear(field)
     await user.type(field, 'typing/initial')
+    await user.keyboard('{Enter}')
     await settleWithinAct()
     expect(useChatStore.getState().nextModel).toBe('typing/initial')
     await user.clear(field)
+    await user.keyboard('{Enter}')
     await settleWithinAct()
 
     expectRevertedToast()
@@ -974,9 +976,11 @@ describe('ModelPicker — back to the agent default while the history is loading
 
     const field = await openManualModelField(user)
     await user.type(field, 'typing/before-list')
+    await user.keyboard('{Enter}')
     await settleWithinAct()
     expect(useChatStore.getState().nextModel).toBe('typing/before-list')
     await user.clear(field)
+    await user.keyboard('{Enter}')
     await settleWithinAct()
     expectRevertedToast()
     expect(screen.getByRole('textbox', { name: 'Model slug' })).toHaveValue('')
@@ -1016,8 +1020,10 @@ describe('ModelPicker — back to the agent default while the history is loading
     const field = await openManualModelField(user)
     await user.clear(field)
     await user.type(field, 'typing/first')
+    await user.keyboard('{Enter}')
     await settleWithinAct()
     await user.clear(field)
+    await user.keyboard('{Enter}')
     await settleWithinAct()
     expect(useChatStore.getState().nextModel).toBeNull()
 
@@ -1026,15 +1032,21 @@ describe('ModelPicker — back to the agent default while the history is loading
       await user.type(field, typed[i])
       await settleWithinAct()
       expect(field).toHaveValue(typed.slice(0, i + 1))
-      expect(useChatStore.getState().nextModel).toBe(typed.slice(0, i + 1))
+      expect.soft(useChatStore.getState().nextModel, `character ${i + 1} is not a confirmed pick`).toBeNull()
+      const unconfirmed = JSON.parse(localStorage.getItem('omnipus.sessionModelChoice.v1') ?? '{}') as Record<string, unknown>
+      expect.soft(unconfirmed['sess-clear-then-type'], `character ${i + 1} must not create a saved pick`).toBeUndefined()
     }
-    const storedAfterTyping = JSON.parse(localStorage.getItem('omnipus.sessionModelChoice.v1') ?? '{}') as Record<string, { model?: string }>
-    expect(storedAfterTyping['sess-clear-then-type']?.model).toBe(typed)
 
     gates.stageResolved('history', stagedPage('sess-clear-then-type', [{ rank: 1, model: 'openai/gpt-4o' }]))
     await act(async () => { await useChatStore.getState().loadLatestHistory('sess-clear-then-type') })
     await settleWithinAct()
     expect(historyLoaded('sess-clear-then-type'), 'instrument: the history really loaded').toBe(true)
+    expect(field, 'arriving history does not replace the unconfirmed text').toHaveValue(typed)
+    expect.soft(useChatStore.getState().nextModel, 'history does not confirm the manual edit').toBeNull()
+    await user.keyboard('{Enter}')
+    await settleWithinAct()
+    const storedAfterTyping = JSON.parse(localStorage.getItem('omnipus.sessionModelChoice.v1') ?? '{}') as Record<string, { model?: string }>
+    expect(storedAfterTyping['sess-clear-then-type']?.model).toBe(typed)
 
     expect(useChatStore.getState().nextModel).toBe(typed)
     expect(field).toHaveValue(typed)
@@ -1070,6 +1082,7 @@ describe('ModelPicker — emptying the model field', () => {
     const field = await openManualModelField(user)
     await user.clear(field)
     await user.type(field, 'openai/gpt-4o')
+    await user.keyboard('{Enter}')
     await settleWithinAct()
     expect(useChatStore.getState().nextModel, 'instrument: the typed model is set').toBe('openai/gpt-4o')
     const chip = await waitForChip()
@@ -1081,6 +1094,7 @@ describe('ModelPicker — emptying the model field', () => {
 
     // Empty the field.
     await user.clear(field)
+    await user.keyboard('{Enter}')
     await settleWithinAct()
     expect(screen.getByRole('textbox', { name: 'Model slug' })).toHaveValue('')
     expect(useChatStore.getState().nextModel, 'the model is cleared').toBeNull()
@@ -1113,6 +1127,7 @@ describe('ModelPicker — emptying the model field', () => {
     const field = await openManualModelField(user)
     await user.clear(field)
     await user.type(field, 'openai/gpt-4o')
+    await user.keyboard('{Enter}')
     await settleWithinAct()
     expect(useChatStore.getState().nextModel, 'instrument: another model is chosen').toBe('openai/gpt-4o')
     const sent: ClientFrame[] = []
@@ -1126,6 +1141,7 @@ describe('ModelPicker — emptying the model field', () => {
     act(() => { useUiStore.setState({ toasts: [] }) })
 
     await user.clear(field)
+    await user.keyboard('{Enter}')
     await settleWithinAct()
     expectRevertedToast()
     expect(useChatStore.getState().nextModel, 'the model is cleared').toBeNull()
@@ -1171,6 +1187,7 @@ describe('ModelPicker — emptying the model field', () => {
 
     // Emptying a field that is already empty changes nothing and shows no notice.
     await user.clear(field)
+    await user.keyboard('{Enter}')
     await settleWithinAct()
     expect(field, 'the field is still empty').toHaveValue('')
     expect(useChatStore.getState().nextModel, 'still no model').toBeNull()
@@ -1755,6 +1772,7 @@ describe('ModelPicker — opening another agent\'s chat after clearing the model
     expect(useChatStore.getState().nextModel, 'instrument: A saved choice is seeded').toBe(A_CHOICE)
     expect(field).toHaveValue(A_CHOICE)
     await user.clear(field)
+    await user.keyboard('{Enter}')
     await settleWithinAct()
     expectRevertedToast()
     expectClearedChoice(A_SID, A_DEFAULT)

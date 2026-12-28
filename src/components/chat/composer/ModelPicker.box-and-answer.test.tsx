@@ -253,6 +253,7 @@ async function clearViaManualField(app: Page) {
     const field = screen.getByRole('textbox', { name: 'Model slug' })
     fireEvent.change(field, { target: { value: '' } })
     expect(field, 'the user cleared the editable choice').toHaveValue('')
+    fireEvent.keyDown(field, { key: 'Enter', code: 'Enter' })
     fireEvent.click(screen.getByTestId('composer-model-selector-use-catalog'))
   } finally {
     offered = previous
