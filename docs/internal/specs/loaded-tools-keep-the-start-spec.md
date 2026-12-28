@@ -19,8 +19,8 @@ Nothing new on the screen; no setting. After the agent finds a tool or a skill i
 | A load changes the start of the request today | Verified in the code |
 | The missed requests come from that | Counted link, cause inferred |
 | Claude keeps its thinking after a load in the new form | Documented (section 3) |
-| Claude reuses the start after a load in the new form | Unknown: documented for a tool that was in the list from the start, not for one appended later. The hands-on test decides (section 5) |
-| ChatGPT does the same | Documented for the public API only; unknown for the ChatGPT sign-in. The hands-on test decides (section 5) |
+| Claude reuses the start after a load in the new form | Inferred from the documentation (section 3), not measured before the landing: documented for a deferred tool that was in the list from the start, not for one appended later. It shows in the token counts of a live instance afterwards |
+| ChatGPT does the same | Documented for the public API only; unknown for the ChatGPT sign-in. The hands-on test decides (section 6) |
 | How many of the 55 million tokens come back | Unknown until measured after the landing |
 
 ## 2. Rules
@@ -66,14 +66,14 @@ Nothing new on the screen; no setting. After the agent finds a tool or a skill i
 
 | Question | Answer | Source |
 |---|---|---|
-| Does Claude's kept thinking survive a newly added tool? | Yes in this form. "A tool with `defer_loading: true` stays out of Claude's context and the prefix check until a message or tool search result refers to it. Until then, adding, updating, or removing it isn't a change. Afterward it is." A plain addition to `tools` "makes the thinking already in the conversation invalid". For a tool learned later: "Add the tool to the end of `tools` with `defer_loading: true`, which isn't a change, then offer it by name." | Anthropic, change tools or instructions |
-| Does the cache also survive a tool appended as deferred? | **Unknown.** That page speaks only about kept thinking and has no word on caching. The caching page says "Deferred tools are not included in the system-prompt prefix. … The prefix is untouched, so prompt caching is preserved", written for a tool that was in the list from the first request. The cache order is tools, then instructions, then messages, so a counted appended tool would cost everything. Step 2 of the hands-on test decides; if it misses, Claude stays under R7. | Anthropic, tool use with prompt caching |
+| Does Claude's kept thinking survive a newly added tool? | Yes in this form. "A tool with `defer_loading: true` stays out of Claude's context and the prefix check until a message or tool search result refers to it. Until then, adding, updating, or removing it isn't a change. Afterward it is." A plain addition to `tools` "makes the thinking already in the conversation invalid". For a tool learned later: "Add the tool to the end of `tools` with `defer_loading: true`, which isn't a change, then offer it by name." | Anthropic, [change tools or instructions](https://platform.claude.com/docs/en/build-with-claude/preserved-thinking/change-tools-or-instructions) |
+| Does the cache also survive a tool appended as deferred? | **Inferred, not measured.** Two sources. (1) [Change tools or instructions](https://platform.claude.com/docs/en/build-with-claude/preserved-thinking/change-tools-or-instructions): "Add the tool to the end of `tools` with `defer_loading: true`, which isn't a change". That page speaks about kept thinking and has no word on caching. (2) [Tool use with prompt caching](https://platform.claude.com/docs/en/agents-and-tools/tool-use/tool-use-with-prompt-caching): "Deferred tools are not included in the system-prompt prefix. When the model discovers a deferred tool through tool search, the definition is appended inline as a `tool_reference` block in the conversation history. The prefix is untouched, so prompt caching is preserved." That sentence is written for a deferred tool that was in the list from the first request. That it also holds for a tool appended later is our inference from the two together. The cache order is tools, then instructions, then messages, so if the provider did count an appended tool, every load would miss as today. Before the landing the proof is the byte comparison in our tests (section 5); the real effect is an open point and shows in the token counts of a live instance afterwards. If those show a miss after loads, Claude stays under R7. | both pages |
 | Can a forbidden tool that was referred to earlier break the request? | Yes, if only the definition is removed: HTTP 400 "Tool reference 'unknown_tool' not found in available tools". Hence R13 removes both. | Anthropic, tool search tool |
 | Limits | "At least one tool must have defer_loading=false." "A tool with `defer_loading: true` can't also carry `cache_control`: the API returns a 400." | same |
 | Works with our own search? | Yes: "return a standard `tool_result` with `tool_reference` blocks in the content array"; "Every tool referenced must have a corresponding tool definition in the top-level `tools` parameter". | same |
 | ChatGPT form | "Tools in an `additional_tools` item become available only after that item appears in the input. … preserve the item's position". To take a tool away: "remove it from the … item you supplied. Changing the list invalidates the model's cache from that point on." `additional_tools` items take no cache breakpoint. | OpenAI, tool search; prompt caching |
 
-**Unknown:** whether the ChatGPT sign-in accepts `additional_tools`; whether Claude accepts a text block beside the references in one result (this spec sends references only). The sentence on appending a deferred tool stands in a list item that also names a beta header for offering the tool by a system message; this spec offers it through the search result, for which the tool search page names no header. Step 2 of the hands-on test confirms that none is needed.
+**Unknown:** whether the ChatGPT sign-in accepts `additional_tools`; whether Claude accepts a text block beside the references in one result (this spec sends references only). The sentence on appending a deferred tool stands in a list item that also names a beta header for offering the tool by a system message; this spec offers it through the search result, for which the tool search page names no header. This is not checked against the provider before the landing. If the provider refused such a request, it would take the existing path for a refused request, and Claude stays under R7.
 
 ## 4. Where the code changes
 
@@ -138,7 +138,7 @@ Tests still to write:
 
 ## 6. Hands-on test with real models
 
-Run on a build that holds the append-only work. Same steps on both providers; log level info, reading the existing per-call usage line.
+Run on a build that holds the append-only work, on the ChatGPT sign-in; log level info, reading the existing per-call usage line. Real-model runs for Claude go over OpenRouter only, which is not the native address and therefore gets the form of R7.
 
 1. One agent with at least 20 findable tools and one connected tool server. Start a chat; send two short messages (the second must show reuse).
 2. Ask for something that needs a tool not yet loaded. The request right after the search must show reuse like the one before, and the tool must run.
@@ -146,7 +146,7 @@ Run on a build that holds the append-only work. Same steps on both providers; lo
 4. Connect a second tool server; send a message; reuse must hold. Ask for one of its tools.
 5. Deny a loaded tool; the next request may miss once, must not fail, and the tool is refused.
 
-- **Claude, own key:** step 2 is the open point of section 3: it is answered before the build, by two short made-up conversations sent directly to Claude. The first form that keeps the reuse is built, and only that one: (1) only the loaded tools, added at the end as deferred (R5 as written); (2) every findable tool deferred from the first request, the form the caching page documents; then R5 is rewritten before the build; (3) today's form with its one miss (R7). The steps above then confirm it in the product. Direct test and steps together at most 1 USD.
+- **Claude:** the form is R5 as written, with no choice between forms. No request is sent directly to Claude before the build. The proof before the landing is the byte comparison in our tests: `TestToolSearchDoesNotChangeBytesBeforeConversation` and `TestClaudeRequest_DeferredAndReferenced`. The real effect on the cache is not measured before the landing; it is an open point and shows in the token counts of a live instance afterwards (requests right after a tool search, compared with the counts in "Why"). Over OpenRouter the steps above are run once to show that nothing breaks under R7; the one miss at step 2 is expected there. At most 1 USD.
 - **ChatGPT sign-in** (a test instance signed in under "ChatGPT (subscription)"; an API key cannot stand in): if step 2 is refused or shows no reuse, R6 is switched off and ChatGPT stays under R7; that is a result, not a failure of the landing. No extra bill; the plan reports tokens.
 
 ## 7. Not included, and docs

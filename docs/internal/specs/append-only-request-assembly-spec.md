@@ -610,6 +610,8 @@ Two setups exist, and they never share an instance, a credential or a stand-in p
 
 ### Paid setup (U1 to U9, U11, U13; each run separately approved)
 
+**Changed 2026-12-28:** real-model runs for Claude go over OpenRouter only; no request is sent directly to the native address for a test. Until the rows below are rewritten, a row that names an Anthropic key or a native model as the main model is proven before the landing by its automated tests against the stand-in (unpaid setup), and its live result is read from the token counts and log lines of a live instance afterwards. U11 (a), the OpenRouter row, runs as written. Which of U1 to U9 and U13 are rewritten for OpenRouter and which stay stand-in only is open.
+
 A separate instance with a fresh data folder, onboarded with an approved Anthropic key, with the founder's approval receipt for that run recorded before onboarding. U11 and U13 additionally start the stand-in in its forwarding mode, which requires `--forward https://api.anthropic.com` and `--paid-approved <receipt id>`; it forwards every request, including the key probe, with the caller's key, and injects only when armed. An unpaid instance is never switched to paid, or the reverse.
 
 ## Tech Stack
