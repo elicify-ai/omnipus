@@ -23,7 +23,7 @@ func TestPreviewDeletion_ImportRollbackStopsPublishedAgentPreviewAndPreservesAns
 	// The second publication fails after the first agent is live. Only the
 	// publication fault is injected; the apply, rollback and response are real.
 	run, audit := b2UsedRun(t, 2, func(_ *testing.T, run *b2UndoRun) {
-		run.api.devServers = reg
+		wirePreviewDeletionRegistry(run.api, reg)
 	}, func(t *testing.T, _ *b2UndoRun, publishedID string) {
 		process, _ = f.Start("serve", "0", "", publishedID)
 		preview = registerPreviewForDelete(t, reg, publishedID, process, f.Port())

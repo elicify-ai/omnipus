@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/elicify-ai/omnipus/pkg/agent"
 	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/sandbox"
 	"github.com/elicify-ai/omnipus/tests/helpers/previewprocess"
@@ -29,7 +30,7 @@ func TestPreviewDeletion_AgentDeleteReturnsBeforeStoppingOnlyItsOwnPreview(t *te
 	})
 	reg := sandbox.NewDevServerRegistry()
 	t.Cleanup(reg.Close)
-	api.devServers = reg
+	wirePreviewDeletionRegistry(api, reg)
 
 	// Same request method, URL, revision and handler as the person-facing
 	// delete. Authentication is outside the scope of this lifecycle test.
@@ -76,6 +77,11 @@ func TestPreviewDeletion_AgentDeleteReturnsBeforeStoppingOnlyItsOwnPreview(t *te
 	body, err := previewprocess.HTTPBody(otherPreview.Port)
 	require.NoError(t, err, "unrelated agent's preview must still answer")
 	assert.Equal(t, other.Id, body)
+}
+
+func wirePreviewDeletionRegistry(api *restAPI, reg *sandbox.DevServerRegistry) {
+	api.devServers = reg
+	api.agentLoop.WireTier13Deps(agent.Tier13Deps{DevServerRegistry: reg})
 }
 
 func createPreviewDeletionAgent(t *testing.T, handler http.Handler, name string) gen.Agent {
