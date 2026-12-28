@@ -11,6 +11,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -77,6 +78,40 @@ func TestLocalModelSettings_UnusableConnectionsDoNotAskForSize(t *testing.T) {
 	assert.Equal(t, "model_route_unavailable", WireLLMError(got.errors[0]).Code)
 }
 
+func TestLocalModelSettings_UnusableSelfAddedConnectionDoesNotAskForSize(t *testing.T) {
+	peer := newFirstPeer(t, http.StatusOK, firstWindow, false)
+	target := firstTarget(peer, firstCustom)
+	target.APIKeyRef = "OMNIPUS_TEST_SELF_ADDED_CONNECTION_KEY"
+	t.Setenv(target.APIKeyRef, "")
+	f, ll := newFirstFixture(t, target, false, nil)
+
+	cfg := f.al.GetConfig()
+	assert.True(t, ResolveWindow(cfg, target.Provider, target.Model, "").Unknown)
+	ll.Wait()
+	metadata, _ := peer.requests()
+	assert.Empty(t, metadata, "a saved connection with an unresolved key receives no size question")
+
+	msg := firstMessage(t, f, target, false, "use the saved local connection")
+	firstKeepInput(t, f, &msg, "unusable-self-added-input")
+	got := firstRead(t, firstStart(t, f, msg).done, "refusal when the saved connection cannot be used")
+	ll.Wait()
+	metadata, completions := peer.requests()
+	assert.Empty(t, metadata, "the refused chat does not start a size question")
+	assert.Empty(t, completions, "the refused chat does not start a completion")
+	assert.Error(t, got.err)
+	assert.Empty(t, got.answer)
+	require.Len(t, got.errors, 1)
+	assert.Equal(t, "model_route_unavailable", WireLLMError(got.errors[0]).Code)
+
+	t.Setenv(target.APIKeyRef, "fixture-self-added-key")
+	ResolveWindow(cfg, target.Provider, target.Model, "")
+	ll.Wait()
+	assert.Equal(t, firstWindow, ResolveWindow(cfg, target.Provider, target.Model, "").Window)
+	metadata, completions = peer.requests()
+	assert.Equal(t, []localChatRequest{{http.MethodGet, peer.host(), "/v1/models", ""}}, metadata, "the same peer can answer once the reference resolves")
+	assert.Empty(t, completions)
+}
+
 func TestLocalModelSettings_NoSavedConnectionsAskTheCatalog(t *testing.T) {
 	localSettingsCatalog(t)
 	var calls []string
@@ -103,7 +138,30 @@ func TestLocalModelSettings_RequestAddressDetailsStayOutOfLocalRecords(t *testin
 	const owner, password = "fixture-url-user", "fixture-url-password"
 	const query, fragment = "fixture-query-value", "fixture-fragment-value"
 	peer := &localChatPeer{}
-	endpoint := peer.serve(t, false)
+	var mu sync.Mutex
+	var receivedQueries []string
+	metadataPeer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			peer.mu.Lock()
+			peer.calls = append(peer.calls, localChatRequest{method: r.Method, host: r.Host, path: r.URL.Path})
+			peer.mu.Unlock()
+			http.Error(w, "unexpected provider request", http.StatusBadRequest)
+			return
+		}
+		mu.Lock()
+		receivedQueries = append(receivedQueries, r.URL.RawQuery)
+		first := len(receivedQueries) == 1
+		mu.Unlock()
+		if !first {
+			http.Error(w, "endpoint unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, err := io.WriteString(w, localSettingsModelList(firstModel))
+		assert.NoError(t, err)
+	}))
+	t.Cleanup(metadataPeer.Close)
+	endpoint := metadataPeer.URL
 	saved, err := url.Parse(endpoint + "/v1")
 	require.NoError(t, err)
 	saved.User, saved.RawQuery, saved.Fragment = url.UserPassword(owner, password), "selection="+query, fragment
@@ -121,16 +179,13 @@ func TestLocalModelSettings_RequestAddressDetailsStayOutOfLocalRecords(t *testin
 	f, ll := newFirstFixture(t, target, false, nil)
 
 	var requests []*url.URL
-	var mu sync.Mutex
+	transport := ll.client.Transport
 	ll.client.Transport = localSizeTransportFunc(func(r *http.Request) (*http.Response, error) {
 		mu.Lock()
-		defer mu.Unlock()
 		copyURL := *r.URL
 		requests = append(requests, &copyURL)
-		if len(requests) == 1 {
-			return localSettingsHTTPResponse(http.StatusOK, localSettingsModelList(firstModel)), nil
-		}
-		return localSettingsHTTPResponse(http.StatusServiceUnavailable, `{"error":"endpoint unavailable"}`), nil
+		mu.Unlock()
+		return transport.RoundTrip(r)
 	})
 	ll.Lookup(target.Provider, target.APIBase, firstModel)
 	ll.Wait()
@@ -175,6 +230,7 @@ func TestLocalModelSettings_RequestAddressDetailsStayOutOfLocalRecords(t *testin
 	mu.Lock()
 	defer mu.Unlock()
 	require.Len(t, requests, 2, "both actual size requests reached the HTTP boundary")
+	assert.Equal(t, []string{saved.RawQuery, saved.RawQuery}, receivedQueries, "both size questions carry the saved query to the provider")
 	for _, request := range requests {
 		assert.Equal(t, saved.Host, request.Host)
 		require.NotNil(t, request.User)

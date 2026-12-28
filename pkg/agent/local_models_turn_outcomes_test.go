@@ -95,6 +95,15 @@ func TestLocalModelTurn_Row19_SizeDeadlineEndsTurn(t *testing.T) {
 }
 
 func TestLocalModelTurn_Row20_MissingOllamaModelReasksOnNextMessage(t *testing.T) {
+	checkMissingOllamaModelRecovery(t, false)
+}
+
+func TestLocalModelTurn_FailedBareSwitchReasksAboutAssignedModel(t *testing.T) {
+	checkMissingOllamaModelRecovery(t, true)
+}
+
+func checkMissingOllamaModelRecovery(t *testing.T, failedSwitch bool) {
+	t.Helper()
 	var installed atomic.Bool
 	var ps, show, chat atomic.Int32
 	peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -139,8 +148,25 @@ func TestLocalModelTurn_Row20_MissingOllamaModelReasksOnNextMessage(t *testing.T
 	assert.Zero(t, chat.Load(), "the missing model must not receive a completion")
 
 	installed.Store(true)
-	next := firstMessage(t, f, target, false, "use the model that is now installed")
-	firstCheckAnswered(t, firstRead(t, firstStart(t, f, next).done, "answer without waiting for backoff"))
+	if failedSwitch {
+		old, err := f.al.ApplyAgentModelPair(choiceAgent, target.Provider, target.Model)
+		require.NoError(t, err)
+		require.Equal(t, choiceDefault, old)
+		ll.Wait()
+		require.Equal(t, int32(1), show.Load(), "reassigning the agent is not a second message")
+		next := choiceChat(f.chatSession(t), "use the agent's model if the selection is unavailable", "", "unlisted-size-fixture-model")
+		got := firstRead(t, firstStart(t, f, next).done, "answer from the agent's assigned model")
+		assert.NoError(t, got.err)
+		assert.Equal(t, choiceAnswer, got.answer)
+		if assert.Len(t, got.errors, 1, "only the failed switch is reported") {
+			wire := WireLLMError(got.errors[0])
+			assert.Equal(t, "model_unavailable", wire.Code)
+			assert.Equal(t, UserMessageForCode(CodeModelUnavailable), wire.Message)
+		}
+	} else {
+		next := firstMessage(t, f, target, false, "use the model that is now installed")
+		firstCheckAnswered(t, firstRead(t, firstStart(t, f, next).done, "answer without waiting for backoff"))
+	}
 	ll.Wait()
 	assert.Equal(t, int32(2), ps.Load())
 	assert.Equal(t, int32(2), show.Load())

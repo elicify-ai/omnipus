@@ -8,9 +8,12 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -131,4 +134,58 @@ func TestLocalModelMetadata_ReloadAppliesCurrentAllowedAddresses(t *testing.T) {
 	mu.Lock()
 	defer mu.Unlock()
 	assert.Equal(t, []string{"GET http://localhost:1234/v1/models", "GET http://127.0.0.1:1234/v1/models"}, destinations)
+}
+
+func TestLocalModelMetadata_ConnectionUsesCurrentAllowedAddresses(t *testing.T) {
+	useLocalMetadataCatalog(t)
+	t.Cleanup(config.SetEdition(config.EditionHosted))
+	t.Cleanup(func() { common.SetEndpointAllowlist(nil) })
+	const provider, first, second = "lmstudio", "first-permitted-model", "next-model"
+	const window = 32768
+	var mu sync.Mutex
+	var received []string
+	peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		received = append(received, r.Method+" "+r.URL.Path)
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_, err := fmt.Fprintf(w, `{"data":[{"id":%q,"context_length":%d},{"id":%q,"context_length":%d}]}`, first, window, second, window)
+		assert.NoError(t, err)
+	}))
+	t.Cleanup(peer.Close)
+	address, err := url.Parse(peer.URL)
+	require.NoError(t, err)
+	row := &config.ModelConfig{Provider: provider, Model: first, Models: []string{first, second}, APIBase: peer.URL + "/v1"}
+	cfg := &config.Config{Providers: []*config.ModelConfig{row}}
+	common.SetEndpointAllowlist([]string{address.Hostname()})
+
+	client := sizeQuestionClient()
+	require.NotNil(t, client)
+	transport := client.Transport.(*http.Transport)
+	t.Cleanup(transport.CloseIdleConnections)
+	var dispatched atomic.Int32
+	client.Transport = modelMetadataTransport(func(r *http.Request) (*http.Response, error) {
+		if dispatched.Add(1) == 2 {
+			// Settings change after the question is prepared, before it connects.
+			common.SetEndpointAllowlist(nil)
+		}
+		return transport.RoundTrip(r)
+	})
+	ll := agent.NewLiveLimits(agent.LiveLimitsOptions{CachePath: filepath.Join(t.TempDir(), "limits.json"), Client: client})
+	t.Cleanup(ll.Close)
+	agent.InstallLiveLimits(ll)
+	t.Cleanup(func() { agent.InstallLiveLimits(nil) })
+	agent.ResolveWindow(cfg, provider, first, "")
+	ll.Wait()
+	want := agent.WindowResolution{Window: window, Source: agent.WindowSourceLive}
+	require.Equal(t, want, agent.ResolveWindow(cfg, provider, first, ""), "the first HTTP exchange completes")
+	require.True(t, common.EndpointExplicitlyAllowed(row.APIBase))
+
+	agent.ResolveWindow(cfg, provider, second, "")
+	ll.Wait()
+	require.Equal(t, int32(2), dispatched.Load(), "the second model has its own prepared question")
+	assert.Equal(t, agent.LiveWindowNoAnswer, ll.LastFailure(provider, row.APIBase, second), "the second question is refused before reaching the peer")
+	mu.Lock()
+	defer mu.Unlock()
+	assert.Equal(t, []string{"GET /v1/models"}, received)
 }
