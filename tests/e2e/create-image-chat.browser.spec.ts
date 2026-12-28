@@ -285,6 +285,140 @@ async function waitForPictureCall(page: Page, callId: string): Promise<void> {
   await page.waitForFunction((id) => document.querySelector(`[data-created-image-focus="picture"][data-image-call-id="${id}"]`) !== null, callId, { timeout: 8_000 })
 }
 
+async function openFixtureAt(
+  browser: Browser,
+  viewport: { width: number; height: number },
+  path: string,
+  opts: { touch?: boolean; zoom?: number } = {},
+): Promise<{ page: Page; close: () => Promise<void> }> {
+  const context = await browser.newContext({
+    viewport,
+    hasTouch: opts.touch ?? false,
+    isMobile: opts.touch ?? false,
+    storageState: { cookies: [], origins: [] },
+  })
+  const page = await context.newPage()
+  const pageErrors: string[] = []
+  page.on('pageerror', (error) => pageErrors.push(String(error)))
+  await page.goto(`${origin}${path}`, { waitUntil: 'domcontentloaded' })
+  await page.waitForFunction(() => (window as unknown as { __ready?: boolean }).__ready === true, undefined, { timeout: 20_000 })
+  expect(await page.evaluate(() => (window as unknown as { __buildId: string }).__buildId), 'SETUP: the page is this run’s build').toBe(buildId)
+  if (opts.zoom && opts.zoom !== 1) {
+    await page.evaluate((zoom) => { (document.documentElement.style as unknown as { zoom: string }).zoom = String(zoom) }, opts.zoom)
+  }
+  return { page, close: async () => { await context.close() } }
+}
+
+interface FocusInfo {
+  tag: string
+  testId: string
+  ariaLabel: string
+  role: string
+  callId: string
+  marker: string
+  lineCallId: string
+  insideLine: boolean
+  isLineAction: boolean
+  href: string
+  text: string
+  isBody: boolean
+  value: string
+}
+
+async function focusInfo(page: Page): Promise<FocusInfo> {
+  return page.evaluate(() => {
+    const el = document.activeElement as HTMLElement | null
+    if (!el) {
+      return {
+        tag: '', testId: '', ariaLabel: '', role: '', callId: '', marker: '', lineCallId: '',
+        insideLine: false, isLineAction: false, href: '', text: '', isBody: true, value: '',
+      }
+    }
+    const line = el.closest('[data-testid="create-image-line"]')
+    const input = el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement ? el : null
+    return {
+      tag: el.tagName,
+      testId: el.getAttribute('data-testid') ?? '',
+      ariaLabel: el.getAttribute('aria-label') ?? '',
+      role: el.getAttribute('role') ?? '',
+      callId: el.getAttribute('data-image-call-id') ?? '',
+      marker: el.getAttribute('data-created-image-focus') ?? '',
+      lineCallId: line?.getAttribute('data-image-call-id') ?? '',
+      insideLine: !!line,
+      isLineAction: !!line && (el.tagName === 'A' || el.tagName === 'BUTTON'),
+      href: el.getAttribute('href') ?? '',
+      text: (el.textContent ?? '').trim().slice(0, 160),
+      isBody: el === document.body,
+      value: input?.value ?? '',
+    }
+  })
+}
+
+async function blurFocus(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const el = document.activeElement as HTMLElement | null
+    if (el && el !== document.body) el.blur()
+  })
+  await settleFrames(page)
+}
+
+async function tabUntil(page: Page, description: string, matches: (info: FocusInfo) => boolean, maxPresses = 220): Promise<FocusInfo> {
+  for (let i = 0; i < maxPresses; i++) {
+    await page.keyboard.press('Tab')
+    const info = await focusInfo(page)
+    if (matches(info)) return info
+  }
+  throw new Error(`Tab did not reach ${description} within ${maxPresses} presses`)
+}
+
+async function waitForDialog(page: Page, label: string): Promise<void> {
+  await page.waitForFunction((name) => {
+    const dialog = document.querySelector(`[role="dialog"][aria-label="${name.replace(/"/g, '\\"')}"]`)
+    const active = document.activeElement
+    return !!dialog && !!active && (active === dialog || dialog.contains(active))
+  }, label, { timeout: 8_000 })
+}
+
+async function waitForAnnouncement(page: Page, needle: string): Promise<void> {
+  await page.waitForFunction((text) => {
+    return (document.querySelector('[data-testid="create-image-announcement"]')?.textContent ?? '').includes(text)
+  }, needle, { timeout: 8_000 })
+}
+
+interface AnnouncementState {
+  regionCount: number
+  role: string | null
+  ariaLive: string | null
+  ariaAtomic: string | null
+  starts: number
+  readies: number
+  regionStarts: number
+  regionReadies: number
+  regionText: string
+}
+
+function announcementState(page: Page): Promise<AnnouncementState> {
+  return page.evaluate(() => {
+    const regions = Array.from(document.querySelectorAll<HTMLElement>('[data-testid="create-image-announcement"]'))
+    const liveRoots = Array.from(document.querySelectorAll<HTMLElement>(
+      '[role="status"], [role="alert"], [aria-live]:not([aria-live="off"])',
+    ))
+    const occurrences = (els: HTMLElement[], needle: string) =>
+      els.reduce((total, el) => total + ((el.textContent ?? '').split(needle).length - 1), 0)
+    return {
+      regionCount: regions.length,
+      role: regions[0]?.getAttribute('role') ?? null,
+      ariaLive: regions[0]?.getAttribute('aria-live') ?? null,
+      ariaAtomic: regions[0]?.getAttribute('aria-atomic') ?? null,
+      starts: occurrences(liveRoots, 'Making the picture…'),
+      readies: occurrences(liveRoots, 'Picture ready.'),
+      regionStarts: occurrences(regions, 'Making the picture…'),
+      regionReadies: occurrences(regions, 'Picture ready.'),
+      regionText: regions.map((el) => el.textContent ?? '').join(' '),
+    }
+  })
+}
+
 // ── T-40 reading place ──────────────────────────────────────────────────────
 test('T-40: waiting frames have the three shapes, frame→picture and frame→failure keep a marked reading line within 1 px, a square frame holds a 1536 × 1024 picture, and a row forms', async ({ browser }) => {
   const { page, close } = await openFixture(browser, { width: 1280, height: 900 })
@@ -776,6 +910,504 @@ test('T-40 negative control: a waiting frame of wrong height moves the marked li
     const after = await markedLineTop(page, marker)
     const movement = Math.abs(after - before)
     expect(movement, `negative control: a 420 px frame becoming a 300 px picture must move the marked line by more than 1 px (measured ${movement} px)`).toBeGreaterThan(1)
+  } finally {
+    await close()
+  }
+})
+
+// ── T-42 exact focus, announcements, keyboard at 200 %, edge taps ──────────
+test('T-42: a lone picture that fails without a link moves focus to the message box exactly, not to the page body', async ({ browser }) => {
+  const { page, close } = await openFixture(browser, { width: 360, height: 800 }, { touch: true })
+  try {
+    await seed(page, streamingTurn(), true)
+    await frame(page, startFrame('call-lone-strict', 'square'))
+    await waitForTestId(page, 'create-image-frame')
+    await page.locator('[data-testid="create-image-frame"][data-image-call-id="call-lone-strict"]').focus()
+    const start = await focusInfo(page)
+    expect(start.marker, 'SETUP: focus starts on the waiting frame').toBe('frame')
+    await frame(page, resultFrame('call-lone-strict', {
+      error: 'image_failed', kind: 'refused',
+      reason: 'OpenRouter declined this picture because of its content rules. Describe it differently and ask again.',
+      message: 'Do not try again unless the user asks.', tool: 'create_image',
+    }, 'error'))
+    await page.waitForFunction(() => document.querySelector('[data-testid="create-image-line"][data-image-call-id="call-lone-strict"]') !== null, undefined, { timeout: 8_000 })
+    await settleFrames(page)
+    const focused = await page.evaluate(() => {
+      const el = document.activeElement as HTMLElement | null
+      const input = document.querySelector<HTMLElement>('[data-testid="chat-input"]')
+      const line = document.querySelector('[data-testid="create-image-line"][data-image-call-id="call-lone-strict"]')
+      return {
+        isBody: !el || el === document.body,
+        exactInput: !!el && el === input,
+        tag: el?.tagName ?? '',
+        testId: el?.getAttribute('data-testid') ?? '',
+        actions: line?.querySelectorAll('a,button').length ?? -1,
+      }
+    })
+    expect(focused.actions, 'SETUP: the refused line has no action').toBe(0)
+    expect(focused.isBody, 'focus is not left on the page body after a lone picture fails without a link').toBe(false)
+    expect(focused.exactInput, `S-06: a lone picture that fails without a link moves focus to the message box (got ${focused.tag} testid=${focused.testId})`).toBe(true)
+    expect(focused.testId, 'the focused element is the message box itself').toBe('chat-input')
+  } finally {
+    await close()
+  }
+})
+
+test('T-42: focus stays on the first picture when a second picture arrives and the row forms', async ({ browser }) => {
+  const { page, close } = await openFixture(browser, { width: 360, height: 800 }, { touch: true })
+  try {
+    await seed(page, streamingTurn(), true)
+    await frame(page, startFrame('call-kept-a', 'square'))
+    await frame(page, mediaFrame('call-kept-a', [part(mediaUrl('m-kept-a'), 'kept-a.png')]))
+    await frame(page, resultFrame('call-kept-a', successText('images/kept-a.png'), 'success'))
+    await waitForPictureCall(page, 'call-kept-a')
+    await page.locator('[data-created-image-focus="picture"][data-image-call-id="call-kept-a"]').focus()
+    const start = await focusInfo(page)
+    expect(start.marker, 'SETUP: focus starts on the first picture').toBe('picture')
+    expect(start.callId, 'SETUP: the first picture is focused').toBe('call-kept-a')
+    await frame(page, startFrame('call-kept-b', 'square'))
+    await frame(page, mediaFrame('call-kept-b', [part(mediaUrl('m-kept-b'), 'kept-b.png')]))
+    await frame(page, resultFrame('call-kept-b', successText('images/kept-b.png'), 'success'))
+    await waitForTestId(page, 'create-image-row')
+    await settleFrames(page)
+    const after = await page.evaluate(() => {
+      const el = document.activeElement as HTMLElement | null
+      return {
+        isBody: !el || el === document.body,
+        marker: el?.getAttribute('data-created-image-focus') ?? '',
+        callId: el?.getAttribute('data-image-call-id') ?? '',
+        testId: el?.getAttribute('data-testid') ?? '',
+        thumbCount: document.querySelectorAll('[data-testid="create-image-thumbnail"]').length,
+      }
+    })
+    expect(after.thumbCount, 'SETUP: the row has two thumbnails').toBe(2)
+    expect(after.isBody, 'focus is not lost to the page body when the row forms').toBe(false)
+    expect(after.marker, 'focus stays on a picture when the first picture becomes a row thumbnail').toBe('picture')
+    expect(after.callId, 'focus stays on the first picture’s own call when the row forms').toBe('call-kept-a')
+    expect(after.testId, 'the focused element is the first picture’s thumbnail').toBe('create-image-thumbnail')
+  } finally {
+    await close()
+  }
+})
+
+test('T-42: focus from a failing frame goes to the error action when one exists, otherwise to the next picture, never the body', async ({ browser }) => {
+  const { page, close } = await openFixture(browser, { width: 360, height: 800 }, { touch: true })
+  try {
+    await seed(page, streamingTurn(), true)
+    await frame(page, startFrame('call-focus-link', 'square'))
+    await waitForTestId(page, 'create-image-frame')
+    await page.locator('[data-testid="create-image-frame"][data-image-call-id="call-focus-link"]').focus()
+    const linkStart = await focusInfo(page)
+    expect(linkStart.marker, 'SETUP: focus starts on the frame that will fail with an action').toBe('frame')
+    await frame(page, resultFrame('call-focus-link', failedCall('call-focus-link').result, 'error'))
+    await page.waitForFunction(() => document.querySelector('[data-testid="create-image-line"][data-image-call-id="call-focus-link"]') !== null, undefined, { timeout: 8_000 })
+    await settleFrames(page)
+    const linkFocus = await focusInfo(page)
+    expect(linkFocus.isBody, 'focus is not left on the page body when a frame fails with an action').toBe(false)
+    expect(linkFocus.tag, 'focus moves to the error action link').toBe('A')
+    expect(linkFocus.text, 'the focused error action is named Choose an image model').toBe('Choose an image model')
+    expect(linkFocus.insideLine, 'the focused element is inside the failure line').toBe(true)
+    expect(linkFocus.lineCallId, 'the focused error action belongs to the failing call').toBe('call-focus-link')
+    expect(linkFocus.href, 'the focused error action points to the image model setting').toContain('/settings')
+    expect(linkFocus.href, 'the focused error action opens the providers tab').toContain('tab=providers')
+    expect(linkFocus.href, 'the focused error action opens the image model row').toContain('row=image-model')
+
+    await seed(page, streamingTurn(), true)
+    await frame(page, startFrame('call-focus-a', 'square'))
+    await waitForTestId(page, 'create-image-frame')
+    await frame(page, startFrame('call-focus-b', 'square'))
+    await frame(page, mediaFrame('call-focus-b', [part(mediaUrl('m-focus-b'), 'focus-b.png')]))
+    await frame(page, resultFrame('call-focus-b', successText('images/focus-b.png'), 'success'))
+    await waitForPictureCall(page, 'call-focus-b')
+    await page.locator('[data-testid="create-image-frame"][data-image-call-id="call-focus-a"]').focus()
+    const nextStart = await focusInfo(page)
+    expect(nextStart.marker, 'SETUP: focus starts on the first frame with a later picture present').toBe('frame')
+    await frame(page, resultFrame('call-focus-a', {
+      error: 'image_failed', kind: 'refused',
+      reason: 'OpenRouter declined this picture because of its content rules. Describe it differently and ask again.',
+      message: 'Do not try again unless the user asks.', tool: 'create_image',
+    }, 'error'))
+    await page.waitForFunction(() => document.querySelector('[data-testid="create-image-line"][data-image-call-id="call-focus-a"]') !== null, undefined, { timeout: 8_000 })
+    await settleFrames(page)
+    const nextFocus = await focusInfo(page)
+    expect(nextFocus.isBody, 'focus is not left on the page body when a frame fails with no action and another picture exists').toBe(false)
+    expect(nextFocus.marker, 'focus moves to the next picture when the failed frame has no action').toBe('picture')
+    expect(nextFocus.callId, 'focus lands on the next picture’s own call').toBe('call-focus-b')
+    expect(nextFocus.testId, 'the next picture is the single enlarged picture control').toBe('create-image-enlarge')
+  } finally {
+    await close()
+  }
+})
+
+test('T-42: one live announcement region announces one start and one end exactly', async ({ browser }) => {
+  const { page, close } = await openFixture(browser, { width: 390, height: 844 }, { touch: true })
+  try {
+    await seed(page, streamingTurn(), true)
+    await frame(page, startFrame('call-announce-exact', 'square'))
+    await waitForTestId(page, 'create-image-frame')
+    await waitForAnnouncement(page, 'Making the picture…')
+    await settleFrames(page)
+    const started = await announcementState(page)
+    expect(started.regionCount, 'exactly one create-image announcement region is mounted').toBe(1)
+    expect(started.role, 'the announcement region is a status region').toBe('status')
+    expect(started.ariaLive, 'the announcement region is polite').toBe('polite')
+    expect(started.ariaAtomic, 'the announcement region is not atomic, so each update is read on its own').toBe('false')
+    expect(started.starts, 'exactly one "Making the picture…" is announced at the start').toBe(1)
+    expect(started.regionStarts, 'the start text appears once in the announcement region').toBe(1)
+    expect(started.readies, 'no "Picture ready." is announced before the picture is ready').toBe(0)
+    expect(started.regionReadies, 'no "Picture ready." is in the announcement region yet').toBe(0)
+    expect(started.regionText, 'the start announcement text is present').toContain('Making the picture…')
+
+    await frame(page, mediaFrame('call-announce-exact', [part(mediaUrl('m-ann-exact'), 'announce-exact.png')]))
+    await waitForPictureCall(page, 'call-announce-exact')
+    await settleFrames(page)
+    const mediaOnly = await announcementState(page)
+    expect(mediaOnly.regionCount, 'one announcement region stays mounted while the picture is still being made').toBe(1)
+    expect(mediaOnly.starts, 'showing the picture before the result does not announce a second start').toBe(1)
+    expect(mediaOnly.regionStarts, 'the start text still appears once after media arrives').toBe(1)
+    expect(mediaOnly.readies, 'no "Picture ready." is announced before the result frame').toBe(0)
+    expect(mediaOnly.regionReadies, 'the announcement region has no "Picture ready." before the result frame').toBe(0)
+
+    await frame(page, resultFrame('call-announce-exact', successText('images/announce-exact.png'), 'success'))
+    await waitForAnnouncement(page, 'Picture ready.')
+    await settleFrames(page)
+    const done = await announcementState(page)
+    expect(done.regionCount, 'one announcement region stays mounted after the picture is ready').toBe(1)
+    expect(done.role, 'the announcement region stays a status region').toBe('status')
+    expect(done.ariaLive, 'the announcement region stays polite').toBe('polite')
+    expect(done.ariaAtomic, 'the announcement region stays non-atomic').toBe('false')
+    expect(done.starts, 'still exactly one start announcement after completion').toBe(1)
+    expect(done.regionStarts, 'the start text appears once in the region after completion').toBe(1)
+    expect(done.readies, 'exactly one "Picture ready." is announced at the end').toBe(1)
+    expect(done.regionReadies, 'the end text appears once in the announcement region').toBe(1)
+  } finally {
+    await close()
+  }
+})
+
+test('T-42: a failed live picture announces its failure line once and never announces Picture ready', async ({ browser }) => {
+  const { page, close } = await openFixture(browser, { width: 390, height: 844 }, { touch: true })
+  try {
+    await seed(page, streamingTurn(), true)
+    await frame(page, startFrame('call-announce-fail', 'square'))
+    await waitForTestId(page, 'create-image-frame')
+    await waitForAnnouncement(page, 'Making the picture…')
+    const started = await announcementState(page)
+    expect(started.regionCount, 'SETUP: one announcement region is mounted at the start').toBe(1)
+    expect(started.starts, 'SETUP: one start announcement is present').toBe(1)
+    const reason = 'OpenRouter declined this picture because of its content rules. Describe it differently and ask again.'
+    await frame(page, resultFrame('call-announce-fail', {
+      error: 'image_failed', kind: 'refused', reason,
+      message: 'Do not try again unless the user asks.', tool: 'create_image',
+    }, 'error'))
+    await waitForAnnouncement(page, reason)
+    await settleFrames(page)
+    const failed = await page.evaluate((text) => {
+      const regions = Array.from(document.querySelectorAll<HTMLElement>('[data-testid="create-image-announcement"]'))
+      const liveRoots = Array.from(document.querySelectorAll<HTMLElement>(
+        '[role="status"], [role="alert"], [aria-live]:not([aria-live="off"])',
+      ))
+      const count = (els: HTMLElement[]) => els.reduce((total, el) => total + ((el.textContent ?? '').split(text).length - 1), 0)
+      const regionState = regions[0]
+      return {
+        regionCount: regions.length,
+        role: regionState?.getAttribute('role') ?? null,
+        ariaLive: regionState?.getAttribute('aria-live') ?? null,
+        ariaAtomic: regionState?.getAttribute('aria-atomic') ?? null,
+        starts: liveRoots.reduce((total, el) => total + ((el.textContent ?? '').split('Making the picture…').length - 1), 0),
+        readies: liveRoots.reduce((total, el) => total + ((el.textContent ?? '').split('Picture ready.').length - 1), 0),
+        regionReason: count(regions),
+        rootReason: count(liveRoots),
+        lineCount: document.querySelectorAll('[data-testid="create-image-line"][data-image-call-id="call-announce-fail"]').length,
+      }
+    }, reason)
+    expect(failed.lineCount, 'the failure line is shown once').toBe(1)
+    expect(failed.regionCount, 'one announcement region stays mounted after a failed picture').toBe(1)
+    expect(failed.role, 'the announcement region stays a status region').toBe('status')
+    expect(failed.ariaLive, 'the announcement region stays polite').toBe('polite')
+    expect(failed.ariaAtomic, 'the announcement region stays non-atomic').toBe('false')
+    expect(failed.starts, 'the failure does not announce a second start').toBe(1)
+    expect(failed.readies, 'a failed picture never announces "Picture ready."').toBe(0)
+    expect(failed.regionReason, 'the failure reason is announced once in the region').toBe(1)
+    expect(failed.rootReason, 'the failure reason appears once across live regions').toBe(1)
+  } finally {
+    await close()
+  }
+})
+
+test('T-42: keyboard at 200 % reaches the picture, its actions, the row, the model list, Remove and the message box, opens and closes the viewer, and keeps focus in place', async ({ browser }) => {
+  test.setTimeout(180_000)
+  const { page, close } = await openFixtureAt(browser, { width: 180, height: 800 }, '/?providers=1', { touch: true })
+  try {
+    await seed(page, pictureSeed(), false)
+    await waitForTestId(page, 'create-image-picture')
+    await waitForTestId(page, 'create-image-row')
+    await waitForTestId(page, 'create-image-line')
+    await page.evaluate(() => {
+      ;(window as unknown as { __addPick: (p: unknown) => void }).__addPick({
+        mediaId: 'm-red', ref: 'media://workspace/ws-1/m-red', filename: 'red-boat.png', contentType: 'image/png',
+      })
+    })
+    await page.waitForFunction(() => document.querySelector('button[aria-label="Remove red-boat.png"]') !== null, undefined, { timeout: 8_000 })
+    await page.waitForFunction(() => {
+      const el = document.querySelector('[data-testid="composer-model-selector"]')
+      return !!el && el.getAttribute('role') === 'combobox' && el.getAttribute('aria-disabled') !== 'true'
+        && el.getAttribute('aria-expanded') === 'false'
+    }, undefined, { timeout: 8_000 })
+
+    const fits = await page.evaluate(() => {
+      const iw = window.innerWidth
+      const selectors = [
+        '[data-testid="create-image-picture"]',
+        '[data-created-image-focus="picture"][data-image-call-id="call-seed-red"]',
+        '[data-testid="create-image-row"]',
+        '[data-testid="create-image-line"] a, [data-testid="create-image-line"] button',
+        '[data-testid="composer-model-selector"]',
+        'button[aria-label="Remove red-boat.png"]',
+        '[data-testid="chat-input"]',
+      ]
+      const cuts: string[] = []
+      let found = 0
+      for (const selector of selectors) {
+        for (const el of Array.from(document.querySelectorAll<HTMLElement>(selector))) {
+          found += 1
+          const r = el.getBoundingClientRect()
+          if (r.width === 0 || r.height === 0) { cuts.push(`${selector}: zero size`); continue }
+          if (r.left < -1.5 || r.right > iw + 1.5) {
+            cuts.push(`${selector}: ${r.left.toFixed(1)}..${r.right.toFixed(1)} outside 0..${iw}`)
+          }
+        }
+      }
+      return { sw: document.documentElement.scrollWidth, iw, cuts, found }
+    })
+    expect(fits.found, 'SETUP: all seven key controls are present').toBe(7)
+    expect(fits.sw, 'nothing scrolls sideways at 200 % with a picture, a row, an error action, an attachment and a connected provider').toBeLessThanOrEqual(fits.iw + 1.5)
+    expect(fits.cuts, `at 200 % every key control stays inside the viewport: ${fits.cuts.join('; ')}`).toEqual([])
+
+    await blurFocus(page)
+    const order: string[] = []
+    let singlePicture = false
+    let singleOpen = false
+    let singleChange = false
+    let rowA = false
+    let rowB = false
+    let rowOpen = false
+    let modelList = false
+    let removeChip = false
+    let textBox = false
+    let errorAction = false
+
+    for (let step = 0; step < 180; step++) {
+      await page.keyboard.press('Tab')
+      const info = await focusInfo(page)
+      if (!info || info.isBody) continue
+      if (!singlePicture && info.marker === 'picture' && info.callId === 'call-seed-red') {
+        singlePicture = true
+        order.push('picture')
+        await page.keyboard.press('Enter')
+        await waitForDialog(page, 'red-boat.png')
+        const inDialog = await page.evaluate(() => {
+          const el = document.activeElement as HTMLElement | null
+          return !!el && el.getAttribute('role') === 'dialog' && el.getAttribute('aria-label') === 'red-boat.png'
+        })
+        expect(inDialog, 'Enter on the picture opens its viewer and puts focus in the viewer dialog').toBe(true)
+        const viewerOverflow = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth, iw: window.innerWidth }))
+        expect(viewerOverflow.sw, 'nothing scrolls sideways while the viewer is open at 200 %').toBeLessThanOrEqual(viewerOverflow.iw + 1.5)
+        await page.keyboard.press('Escape')
+        await page.waitForFunction(() => document.querySelector('[role="dialog"][aria-label="red-boat.png"]') === null, undefined, { timeout: 8_000 })
+        await settleFrames(page)
+        const back = await focusInfo(page)
+        expect(back.marker, 'Escape closes the viewer and returns focus to the picture').toBe('picture')
+        expect(back.callId, 'Escape returns focus to the picture that opened the viewer').toBe('call-seed-red')
+        continue
+      }
+      if (!singleOpen && info.testId === 'create-image-open-library') { singleOpen = true; order.push('open-library'); continue }
+      if (!singleChange && info.testId === 'create-image-change') { singleChange = true; order.push('change-this-picture'); continue }
+      if (!rowA && info.marker === 'picture' && info.callId === 'call-row-a') {
+        rowA = true
+        expect(info.testId, 'SETUP: the row pictures are 92 px thumbnails').toBe('create-image-thumbnail')
+        await page.keyboard.press('Enter')
+        await waitForDialog(page, 'a.png')
+        await page.keyboard.press('Escape')
+        await page.waitForFunction(() => document.querySelector('[role="dialog"][aria-label="a.png"]') === null, undefined, { timeout: 8_000 })
+        await settleFrames(page)
+        const back = await focusInfo(page)
+        expect(back.marker, 'Escape closes the row picture viewer and returns focus to the row thumbnail').toBe('picture')
+        expect(back.callId, 'Escape returns focus to the row thumbnail that opened the viewer').toBe('call-row-a')
+        continue
+      }
+      if (!rowB && info.marker === 'picture' && info.callId === 'call-row-b') {
+        rowB = true
+        expect(info.testId, 'SETUP: the second row picture is a thumbnail').toBe('create-image-thumbnail')
+        await page.keyboard.press('Enter')
+        await waitForDialog(page, 'b.png')
+        await page.keyboard.press('Escape')
+        await page.waitForFunction(() => document.querySelector('[role="dialog"][aria-label="b.png"]') === null, undefined, { timeout: 8_000 })
+        await settleFrames(page)
+        const back = await focusInfo(page)
+        expect(back.marker, 'Escape closes the second row picture viewer and returns focus to its thumbnail').toBe('picture')
+        expect(back.callId, 'Escape returns focus to the second row thumbnail').toBe('call-row-b')
+        continue
+      }
+      if (!rowOpen && info.testId === 'create-image-row-open-library') { rowOpen = true; order.push('row-open-library'); continue }
+      if (!modelList && info.testId === 'composer-model-selector') {
+        modelList = true
+        expect(info.role, 'the model control is a combobox').toBe('combobox')
+        await page.keyboard.press('Enter')
+        await page.waitForFunction(() => {
+          const trigger = document.querySelector('[data-testid="composer-model-selector"]')
+          const items = Array.from(document.querySelectorAll<HTMLElement>('[cmdk-item]'))
+          return trigger?.getAttribute('aria-expanded') === 'true'
+            && items.some((item) => (item.textContent ?? '').includes('openai/gpt-4o'))
+        }, undefined, { timeout: 8_000 })
+        await page.waitForFunction(() => {
+          const list = document.querySelector('[aria-label="Select model"]')
+          return !!list && !!document.activeElement && list.contains(document.activeElement)
+        }, undefined, { timeout: 8_000 })
+        const opened = await page.evaluate(() => {
+          const list = document.querySelector('[aria-label="Select model"]')
+          return {
+            expanded: document.querySelector('[data-testid="composer-model-selector"]')?.getAttribute('aria-expanded') ?? '',
+            items: Array.from(document.querySelectorAll<HTMLElement>('[cmdk-item]')).map((item) => (item.textContent ?? '').trim()),
+            focusInside: !!list && !!document.activeElement && list.contains(document.activeElement),
+          }
+        })
+        expect(opened.expanded, 'Enter on the model control opens the model list').toBe('true')
+        expect(opened.items.some((text) => text.includes('openai/gpt-4o')), 'the model list shows the connected model').toBe(true)
+        expect(opened.focusInside, 'opening the model list moves focus into it for keyboard use').toBe(true)
+        const modelFit = await page.evaluate(() => {
+          const iw = window.innerWidth
+          const outside = Array.from(document.querySelectorAll<HTMLElement>('[cmdk-item]')).flatMap((item) => {
+            const r = item.getBoundingClientRect()
+            return r.left < -1.5 || r.right > iw + 1.5
+              ? [`${(item.textContent ?? '').trim()}: ${r.left.toFixed(1)}..${r.right.toFixed(1)}`]
+              : []
+          })
+          return { sw: document.documentElement.scrollWidth, iw, outside }
+        })
+        expect(modelFit.sw, 'nothing scrolls sideways while the model list is open at 200 %').toBeLessThanOrEqual(modelFit.iw + 1.5)
+        expect(modelFit.outside, `model rows stay inside the 200 % viewport: ${modelFit.outside.join('; ')}`).toEqual([])
+        await page.keyboard.press('Escape')
+        await page.waitForFunction(() => document.querySelector('[data-testid="composer-model-selector"]')?.getAttribute('aria-expanded') === 'false', undefined, { timeout: 8_000 })
+        await settleFrames(page)
+        const back = await focusInfo(page)
+        expect(back.testId, 'Escape closes the model list and returns focus to the model control').toBe('composer-model-selector')
+        continue
+      }
+      if (!removeChip && info.ariaLabel === 'Remove red-boat.png') {
+        removeChip = true
+        await page.keyboard.press('Enter')
+        await page.waitForFunction(() => document.querySelector('button[aria-label="Remove red-boat.png"]') === null, undefined, { timeout: 8_000 })
+        continue
+      }
+      if (!textBox && info.testId === 'chat-input') {
+        textBox = true
+        await page.keyboard.type('k')
+        const value = await page.evaluate(() => (document.querySelector('[data-testid="chat-input"]') as HTMLTextAreaElement | null)?.value ?? '')
+        expect(value, 'Tab reaches the message box and typing changes its text').toBe('k')
+        continue
+      }
+      if (!errorAction && info.isLineAction) {
+        errorAction = true
+        expect(info.text, 'the failure line action is named for keyboard users').toBe('Choose an image model')
+        expect(info.href, 'the failure line action targets the image model setting').toContain('/settings')
+        expect(info.href, 'the failure line action opens the providers tab').toContain('tab=providers')
+        expect(info.href, 'the failure line action opens the image model row').toContain('row=image-model')
+        expect(info.lineCallId, 'the failure line action belongs to the seeded failure call').toBe('call-seed-fail')
+        continue
+      }
+      if (singlePicture && singleOpen && singleChange && rowA && rowB && rowOpen && modelList && removeChip && textBox && errorAction) break
+    }
+    expect(singlePicture, `the single picture is reachable by real Tab at 200 %; order=${order.join(' > ')}`).toBe(true)
+    expect(singleOpen, 'Open in Library is reachable by real Tab at 200 %').toBe(true)
+    expect(singleChange, 'Change this picture is reachable by real Tab at 200 %').toBe(true)
+    expect(rowA && rowB, 'both row thumbnails are reachable by real Tab at 200 %').toBe(true)
+    expect(rowOpen, 'the row Open in Library link is reachable by real Tab at 200 %').toBe(true)
+    expect(modelList, 'the model list is reachable by real Tab at 200 %').toBe(true)
+    expect(removeChip, 'Remove red-boat.png is reachable by real Tab at 200 %').toBe(true)
+    expect(textBox, 'the message box is reachable by real Tab at 200 %').toBe(true)
+    expect(errorAction, 'the error action is reachable by real Tab at 200 %').toBe(true)
+    expect(order.indexOf('open-library'), `Open in Library follows the picture in Tab order; order=${order.join(' > ')}`).toBeGreaterThan(order.indexOf('picture'))
+    expect(order.indexOf('change-this-picture'), `Change this picture follows Open in Library in Tab order; order=${order.join(' > ')}`).toBeGreaterThan(order.indexOf('open-library'))
+
+    await blurFocus(page)
+    await tabUntil(page, 'the second row thumbnail', (info) => info.marker === 'picture' && info.callId === 'call-row-b' && info.testId === 'create-image-thumbnail')
+    await page.keyboard.press('Enter')
+    await waitForDialog(page, 'b.png')
+    const viewerChange = await tabUntil(page, 'the viewer Change this picture action', (info) => info.testId === 'create-image-viewer-change', 40)
+    expect(viewerChange.text, 'the viewer exposes Change this picture').toBe('Change this picture')
+    await page.keyboard.press('Enter')
+    await page.waitForFunction(() => document.querySelector('[data-testid="create-image-viewer-change"]') === null, undefined, { timeout: 8_000 })
+    await settleFrames(page)
+    const afterChange = await page.evaluate(() => {
+      const el = document.activeElement as HTMLElement | null
+      const input = document.querySelector('[data-testid="chat-input"]')
+      return {
+        exactInput: !!el && el === input,
+        isBody: !el || el === document.body,
+        tag: el?.tagName ?? '',
+        testId: el?.getAttribute('data-testid') ?? '',
+      }
+    })
+    expect(afterChange.isBody, 'Change this picture does not leave focus on the page body').toBe(false)
+    expect(afterChange.exactInput, `Change this picture puts focus exactly on the message box (got ${afterChange.tag} ${afterChange.testId})`).toBe(true)
+    await page.waitForFunction(() => document.querySelectorAll('button[aria-label="Remove b.png"]').length === 1, undefined, { timeout: 8_000 })
+
+    const beforeError = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth, iw: window.innerWidth }))
+    expect(beforeError.sw, 'nothing scrolls sideways after the keyboard journey at 200 %').toBeLessThanOrEqual(beforeError.iw + 1.5)
+    await tabUntil(page, 'the error action after Change this picture', (info) => info.isLineAction && info.lineCallId === 'call-seed-fail')
+    await page.keyboard.press('Enter')
+    await settleFrames(page)
+    expect(await page.evaluate(() => (window as unknown as { __fatal: string | null }).__fatal), 'Enter on the error action leaves the app healthy').toBeNull()
+  } finally {
+    await close()
+  }
+})
+
+test('T-42: taps in the middle and near each edge hit the error action, the single picture, its two actions, the row link and a row thumbnail', async ({ browser }) => {
+  const { page, close } = await openFixture(browser, { width: 360, height: 800 }, { touch: true })
+  try {
+    await seed(page, pictureSeed(), false)
+    await waitForTestId(page, 'create-image-picture')
+    await waitForTestId(page, 'create-image-row')
+    await waitForTestId(page, 'create-image-line')
+    const result = await page.evaluate(async () => {
+      const targets: Array<{ id: string; selector: string }> = [
+        { id: 'error-action', selector: '[data-testid="create-image-line"] a, [data-testid="create-image-line"] button' },
+        { id: 'single-picture', selector: '[data-created-image-focus="picture"][data-image-call-id="call-seed-red"]' },
+        { id: 'single-open-library', selector: '[data-testid="create-image-open-library"]' },
+        { id: 'single-change', selector: '[data-testid="create-image-change"]' },
+        { id: 'row-open-library', selector: '[data-testid="create-image-row-open-library"]' },
+        { id: 'row-thumbnail-a', selector: '[data-created-image-focus="picture"][data-image-call-id="call-row-a"]' },
+      ]
+      const failures: string[] = []
+      const boxes: Array<{ id: string; w: number; h: number }> = []
+      for (const target of targets) {
+        const first = document.querySelector(target.selector)
+        if (!first) { failures.push(`${target.id}: missing`); continue }
+        first.scrollIntoView({ block: 'center', inline: 'center' })
+        await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+        const el = document.querySelector(target.selector)
+        if (!el) { failures.push(`${target.id}: missing after scrolling`); continue }
+        const rect = el.getBoundingClientRect()
+        boxes.push({ id: target.id, w: rect.width, h: rect.height })
+        for (const [fx, fy] of [[0.5, 0.5], [0.12, 0.5], [0.88, 0.5], [0.5, 0.12], [0.5, 0.88]] as const) {
+          const x = rect.left + rect.width * fx
+          const y = rect.top + rect.height * fy
+          const hit = document.elementFromPoint(x, y)
+          const own = !!hit && (hit === el || el.contains(hit) || hit.closest('a,button') === el)
+          if (!own) {
+            failures.push(`${target.id} at ${fx * 100}%/${fy * 100}%: hit ${hit?.tagName ?? 'nothing'} ${(hit?.textContent ?? '').trim().slice(0, 30)}`)
+          }
+        }
+      }
+      return { failures, boxes }
+    })
+    expect(result.boxes.length, 'SETUP: all six tap targets are present').toBe(6)
+    expect(result.failures, `every tap point hits its own target: ${result.failures.join('; ')}`).toEqual([])
+    for (const b of result.boxes) {
+      expect(Math.min(b.w, b.h), `${b.id} touch area ${b.w}×${b.h} must be at least 44×44 px`).toBeGreaterThanOrEqual(44)
+    }
   } finally {
     await close()
   }
