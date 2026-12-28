@@ -163,6 +163,7 @@ test('Activity Open shows the delegated conversation', async ({ page }, testInfo
     const created = await gw.apiFetch('POST', '/api/v1/agents', {
       type: 'Main', name: 'Activity fixture',
       tool_policy_changes: { set: { delegate: 'allow', message_parent: 'allow' } },
+      soul: 'When asked, delegate the task to yourself with the delegate tool and do not poll for the result.',
       ...e2eAgentModelFields('mock'),
     } satisfies AgentCreateRequestMain);
     expect(created.ok, created.raw).toBe(true);

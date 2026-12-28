@@ -2,9 +2,10 @@ import { createMemoryHistory, createRouter, RouterProvider } from '@tanstack/rea
 import { QueryClientProvider } from '@tanstack/react-query'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { RouteErrorFallback } from '@/components/shared/RouteErrorFallback'
 import { RouteFallback } from '@/components/shared/RouteFallback'
 import type { ServerFrame, SubagentStateFrame } from '@/lib/api/generated/asyncapi-types'
-import type { Session, SessionPage } from '@/lib/api/generated/openapi-types'
+import type { ErrorResponse, Session, SessionPage } from '@/lib/api/generated/openapi-types'
 import { queryClient } from '@/lib/queryClient'
 import { routeTree } from '@/routeTree.gen'
 import { sendFrames, sendSnapshot } from '../../tests/chat-history-paging/application'
@@ -19,6 +20,8 @@ const MAIN_TEXT = 'The main conversation has the original plan.'
 const FIRST_TEXT = 'The first conversation has the invoice comparison.'
 const SECOND_TEXT = 'The second conversation has the receipt summary.'
 const RESTORING = 'Restoring your conversation…'
+const OPENING = 'Opening chat…'
+const LOAD_ERROR = 'Something went wrong loading this page.'
 const SESSION_LIST = '/api/v1/sessions'
 const mainPage = transcript(MAIN, 1, MAIN_TEXT)
 const firstPage = transcript(FIRST, 2, FIRST_TEXT)
@@ -65,9 +68,10 @@ async function startInMainChat() {
   const router = createRouter({
     routeTree,
     history,
-    // Use the same pending UI and delay as the app startup router, not test markup.
+    // Use the app startup router's pending and error UI, not test markup.
     defaultPendingComponent: RouteFallback,
     defaultPendingMs: 150,
+    defaultErrorComponent: RouteErrorFallback,
   })
   await act(async () => { await router.load() })
   render(<QueryClientProvider client={queryClient}><RouterProvider router={router} /></QueryClientProvider>)
@@ -110,7 +114,7 @@ async function clickOpen(child: Session, section?: HTMLElement) {
     const rows = (section ? within(section) : screen).queryAllByTestId('activity-row')
     const matching = rows.filter(candidate => within(candidate).queryByText(child.title, { exact: true }))
     expect(matching, `exactly one Activity row for ${child.title}`).toHaveLength(1)
-    return within(matching[0]!).getByRole('button', { name: 'Open', exact: true })
+    return within(matching[0]!).getByRole('button', { name: /^Open$/u })
   })
   fireEvent.click(button)
 }
@@ -132,12 +136,15 @@ function expectSessionListRequested() {
     'the session list was actually requested and the gateway has not answered it').toBe(true))
 }
 
-function loadingIndicators() {
-  const main = document.getElementById('main-content')
-  if (!main) return []
-  const loadingStatuses = within(main).queryAllByRole('status').filter(status => /opening|loading|restoring/i.test(status.textContent ?? ''))
-  const visibleSkeletons = main.querySelectorAll('.skeleton-shimmer[data-visible="true"]')
-  return [...loadingStatuses, ...visibleSkeletons]
+function openingStatuses() {
+  return within(screen.getByRole('main')).queryAllByRole('status')
+    .filter(status => status.textContent === OPENING)
+}
+
+function expectTextNotVisible(text: string, reason: string) {
+  for (const match of screen.queryAllByText(text, { exact: true })) {
+    expect(match, reason).not.toBeVisible()
+  }
 }
 
 describe('Activity Open (#2424)', () => {
@@ -245,17 +252,55 @@ describe('Activity Open (#2424)', () => {
     await announceChild(socket, FIRST, 'running')
     await openAgents()
     const since = socket.sent.length
-    // Do not accept a pre-existing page or sidebar shimmer as click feedback.
-    expect(loadingIndicators()).toEqual([])
-    await clickOpen(FIRST)
+    expectTextNotVisible(OPENING, 'no opening notice before the click')
     try {
-      await waitFor(() => expect(network.requests.map(request => request.path)).toContain(`${SESSION_LIST}/${FIRST.id}`))
-      expect(screen.queryByText(FIRST_TEXT, { exact: true }), 'the gateway is still withholding the detail').not.toBeInTheDocument()
-      await waitFor(() => expect(loadingIndicators()[0], 'Open must show a visible loading indicator while the response is held').toBeVisible())
+      await clickOpen(FIRST)
+      expect(screen.getByText(MAIN_TEXT, { exact: true }), 'the previous chat stays visible before the pending UI takes over').toBeVisible()
+      await waitFor(() => {
+        expect(network.requests.some(request => request.method === 'GET' && request.path === `${SESSION_LIST}/${FIRST.id}`),
+          'Open has requested the selected child detail').toBe(true)
+        const statuses = openingStatuses()
+        expect(statuses, 'the held detail must show exactly one status reading Opening chat…').toHaveLength(1)
+        expect(statuses[0]).toBeVisible()
+      })
+      expectTextNotVisible(MAIN_TEXT, 'the pending UI hides the previous transcript')
+      expectTextNotVisible(FIRST_TEXT, 'the gateway is still withholding the child detail')
     } finally {
       await act(async () => detail.resolve())
     }
+    await expectAttach(socket, since, FIRST.id)
+    await sendSnapshot(socket, firstPage)
+    expect(await screen.findByText(FIRST_TEXT, { exact: true }), 'the selected transcript renders after the detail arrives').toBeVisible()
+    expectTextNotVisible(MAIN_TEXT, 'the previous transcript is no longer visible')
+    expectTextNotVisible(OPENING, 'the opening notice is gone once the child is visible')
+  })
+
+  it('shows a message and Try again when child detail returns 500, then opens that child on retry', async () => {
+    const failedDetail = { error: 'Could not load this conversation.' } satisfies ErrorResponse
+    const detailPath = `${SESSION_LIST}/${FIRST.id}`
+    network.respond('GET', detailPath, () => json(failedDetail, 500))
+    const { socket } = await startInMainChat()
+    await announceChild(socket, FIRST, 'running')
+    await openAgents()
+    const since = socket.sent.length
+    await clickOpen(FIRST)
+
+    const pane = within(screen.getByRole('main'))
+    const retry = await pane.findByRole('button', { name: /^Try again$/u })
+    expect(retry).toBeVisible()
+    expect(retry).toBeEnabled()
+    expect(pane.getByText(LOAD_ERROR, { exact: true }), 'the failed chat has a visible error, not an empty pane').toBeVisible()
+    expectTextNotVisible(FIRST_TEXT, 'the child transcript has not opened after the failure')
+    expectTextNotVisible(OPENING, 'the loading notice does not linger after failure')
+    const detailReads = () => network.requests.filter(request => request.method === 'GET' && request.path === detailPath).length
+    const failedReads = detailReads()
+    expect(failedReads, 'the visible error followed a request to the selected child').toBeGreaterThan(0)
+
+    serveTranscript({ ...FIRST, ...STATES.running }, firstPage)
+    fireEvent.click(retry)
+    await waitFor(() => expect(detailReads(), 'Try again must request the same child detail').toBeGreaterThan(failedReads))
     await showConversation(socket, since, firstPage, FIRST_TEXT, MAIN_TEXT)
-    expect(loadingIndicators()).toEqual([])
+    expectTextNotVisible(LOAD_ERROR, 'the recovered chat no longer shows the error')
+    expect(pane.queryByRole('button', { name: /^Try again$/u })).not.toBeInTheDocument()
   })
 })
