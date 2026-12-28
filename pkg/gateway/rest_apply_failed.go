@@ -12,9 +12,10 @@ package gateway
 // "apply_failed"; its persisted_value is read from config.json at request
 // time, never from this list. An entry is removed by a later successful apply
 // that covers its write (for a config refresh: any later successful refresh,
-// which loads the whole file; for a registry-rebuild-stage key: a successful
-// registry rebuild that read config.json after the write) or by a restart
-// (the list lives in memory only).
+// which loads the whole file, and for the list of allowed internal addresses
+// also a full reload that read config.json after the write; for a
+// registry-rebuild-stage key: only such a reload) or by a restart (the list
+// lives in memory only).
 //
 // Writers record INSIDE the config write lock, before the response is sent,
 // so a lost response can never leave a saved, unapplied key unlisted. A
@@ -44,7 +45,8 @@ type applyFailedSource string
 const (
 	// applyFailedSourceRefresh: the live config refresh after a config.json
 	// write failed (configRefreshError). Any later successful refresh loads
-	// the whole file, so it clears these entries.
+	// the whole file, so it clears these entries. A full reload clears only
+	// the ones it is known to put in use (inUseAfterRebuild).
 	applyFailedSourceRefresh applyFailedSource = "config_refresh"
 	// applyFailedSourceRegistryRebuild: a context settings write whose keys
 	// are applied only by a registry rebuild (agents resolve their context
@@ -52,7 +54,9 @@ const (
 	// registry rebuild that read the write clears it; a refresh-only write
 	// never does (G2-B1).
 	applyFailedSourceRegistryRebuild applyFailedSource = "registry_rebuild"
-	// applyFailedSourcePromptGuard: the prompt-guard hot reload failed.
+	// applyFailedSourcePromptGuard: the live refresh after a defense level
+	// save failed. A later successful refresh puts the level in use, and so
+	// does a registry rebuild.
 	applyFailedSourcePromptGuard applyFailedSource = "prompt_guard"
 	// applyFailedSourceRateLimits: the rate-limit hot apply failed.
 	applyFailedSourceRateLimits applyFailedSource = "rate_limits"
@@ -145,15 +149,25 @@ type applyFailedRegistry struct {
 	rebuildReadApplied uint64
 }
 
-// appliedByRegistryRebuild reports whether source's keys are put in use by
-// a registry rebuild (ReloadProviderAndConfig), rather than by the config
-// pointer swap of a refresh.
+// appliedByRegistryRebuild reports whether a registry rebuild
+// (ReloadProviderAndConfig) is an apply path of source's own writes. A
+// successful refresh clears applyFailedSourceRefresh and, as the level needs no
+// rebuild, applyFailedSourcePromptGuard.
 func appliedByRegistryRebuild(source applyFailedSource) bool {
 	switch source {
 	case applyFailedSourceRegistryRebuild, applyFailedSourcePromptGuard, applyFailedSourceRateLimits:
 		return true
 	}
 	return false
+}
+
+// inUseAfterRebuild reports whether a full reload that read e's write is known
+// to put it in use. Any other key of a failed refresh stays listed until a
+// refresh succeeds: some are read only at the start (sandbox.ssrf.enabled,
+// gateway.hot_reload) or set only by a refresh (gateway.log_level), and not all
+// of these are in RestartGatedKeys.
+func (e applyFailedEntry) inUseAfterRebuild() bool {
+	return appliedByRegistryRebuild(e.source) || e.path.String() == "sandbox.ssrf.allow_internal"
 }
 
 // nextTicket starts a new write of source and returns its ticket sequence.
@@ -236,7 +250,7 @@ func (r *applyFailedRegistry) clearSource(source applyFailedSource) {
 
 // rebuildApplied is the reload outcome tracker's success hook: a registry
 // rebuild whose applied config was read at configReadSeq succeeded, so every
-// registry-rebuild-stage write with a lower readMark is in use. A read
+// write with a lower readMark that a rebuild applies is in use. A read
 // sequence of 0 (no stamp) proves nothing and changes nothing.
 func (r *applyFailedRegistry) rebuildApplied(configReadSeq uint64) {
 	r.mu.Lock()
@@ -245,7 +259,7 @@ func (r *applyFailedRegistry) rebuildApplied(configReadSeq uint64) {
 		r.rebuildReadApplied = configReadSeq
 	}
 	for id, e := range r.entries {
-		if appliedByRegistryRebuild(e.source) && e.readMark < configReadSeq {
+		if e.inUseAfterRebuild() && e.readMark < configReadSeq {
 			delete(r.entries, id)
 		}
 	}
@@ -296,8 +310,8 @@ func writeSavedNotRefreshed(w http.ResponseWriter, text string, keys []configKey
 // caller answers. changedKeys is called only after mutate ran.
 //
 // source names the apply path that puts the keys in use: a writer whose
-// change is applied by a registry rebuild (context settings, prompt guard,
-// rate limits) records under a registry-rebuild-stage source, so a later
+// change is applied by a registry rebuild (context settings, rate limits)
+// records under a registry-rebuild-stage source, so a later
 // refresh-only write never clears it (B3, SFH-03, G2-B1); every other writer
 // uses applyFailedSourceRefresh. It also returns the write's ticket, taken
 // under the config write lock, for the writer's later reload outcome

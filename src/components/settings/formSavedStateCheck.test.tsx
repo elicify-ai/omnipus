@@ -85,7 +85,7 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach, beforeAll } from 'vitest'
 import * as React from 'react'
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { PerformanceSection } from './PerformanceSection'
@@ -695,7 +695,6 @@ describe('F01 — Sandbox after a lost write answer (FR-020 outcome 4; C-6)', ()
     // the entry's persisted_value — if the running read decided, this would
     // never be changed-elsewhere with [/c], so the exact value proves the
     // list decided.
-    pendingRestart.entries = [pendingEntry('sandbox.allowed_paths', ['/c'], ['/a'])]
     renderWith(<SandboxSection />)
     await screen.findByText('/a')
     await userEvent.click(screen.getByRole('button', { name: /delete path \/a/i }))
@@ -704,6 +703,7 @@ describe('F01 — Sandbox after a lost write answer (FR-020 outcome 4; C-6)', ()
     await userEvent.click(screen.getByRole('button', { name: /add path/i }))
     expect(await screen.findByText('/b')).toBeInTheDocument()
     expect(await screen.findByText(/1 unsaved change/)).toBeInTheDocument()
+    pendingRestart.entries = [pendingEntry('sandbox.allowed_paths', ['/c'], ['/a'])]
     await userEvent.click(screen.getByRole('button', { name: /save changes/i }))
     await waitForWrite(api.updateSandboxConfig)
     expect(await screen.findByText(/changed somewhere else/i)).toBeInTheDocument()
@@ -719,7 +719,7 @@ describe('F01 — Sandbox after a lost write answer (FR-020 outcome 4; C-6)', ()
     expect(screen.queryByText(/1 unsaved change/)).not.toBeInTheDocument()
   })
 
-  it('Sandbox, old running read on an unlisted key — the result stays unknown: a non-recording writer\'s read never proves "not saved" (C-6, R3-03/N25)', async () => {
+  it('Sandbox, old running read on an unlisted key — the result stays unknown: without an answer a read never proves "not saved" (C-6, R3-03/N25)', async () => {
     stubPendingRestartWire()
     renderWith(<SandboxSection />)
     await screen.findByText('/a')
@@ -730,12 +730,11 @@ describe('F01 — Sandbox after a lost write answer (FR-020 outcome 4; C-6)', ()
     await userEvent.click(screen.getByRole('button', { name: /add path/i }))
     expect(await screen.findByText(/1 unsaved change/)).toBeInTheDocument()
     // The key is UNLISTED and the check's fresh read still answers the
-    // pre-save list [/a] (the reads stay at SANDBOX_BEFORE). PUT /security/
-    // sandbox-config records no failed applies, so per C-6 a read equal to
-    // the value before the Save proves nothing — the result stays UNKNOWN
-    // (FR-020 outcome 4's last rule). This premise is the one that catches
-    // check mutant N25, which flips the section's items to recorded and would
-    // falsely conclude "not saved" here.
+    // pre-save list [/a] (the reads stay at SANDBOX_BEFORE). No answer came,
+    // so the write may still be running: a read equal to the value before the
+    // Save proves nothing and the result stays UNKNOWN. This premise is the
+    // one that catches check mutant N25, which falsely concludes "not saved"
+    // here.
     await userEvent.click(screen.getByRole('button', { name: /save changes/i }))
     await waitForWrite(api.updateSandboxConfig)
     expect(await screen.findByText(/1 change may not have been saved/i)).toBeInTheDocument()
@@ -756,7 +755,6 @@ describe('F01 — Sandbox after a lost write answer (FR-020 outcome 4; C-6)', ()
     // configuration must STILL be refreshed from the server afterwards (C-6;
     // the changed-elsewhere branch's required read). That required refresh
     // fails here: nothing is known, whatever the list already proved.
-    pendingRestart.entries = [pendingEntry('sandbox.allowed_paths', ['/c'], ['/a'])]
     renderWith(<SandboxSection />)
     await screen.findByText('/a')
     await userEvent.click(screen.getByRole('button', { name: /delete path \/a/i }))
@@ -764,6 +762,7 @@ describe('F01 — Sandbox after a lost write answer (FR-020 outcome 4; C-6)', ()
     await userEvent.type(input, '/b')
     await userEvent.click(screen.getByRole('button', { name: /add path/i }))
     expect(await screen.findByText(/1 unsaved change/)).toBeInTheDocument()
+    pendingRestart.entries = [pendingEntry('sandbox.allowed_paths', ['/c'], ['/a'])]
     reads.sandbox = { value: SANDBOX_BEFORE, fail: true }
     await userEvent.click(screen.getByRole('button', { name: /save changes/i }))
     await waitForWrite(api.updateSandboxConfig)
@@ -777,5 +776,252 @@ describe('F01 — Sandbox after a lost write answer (FR-020 outcome 4; C-6)', ()
     expect(screen.queryByText(/Saved, but not in use yet/i)).not.toBeInTheDocument()
     // The draft stays.
     expect(screen.getByText('/b')).toBeInTheDocument()
+  })
+})
+
+// FR-012, FR-020: the gateway can store a sandbox change and keep running the
+// old values. GET /security/sandbox-config then keeps answering the old ones,
+// and GET /config/pending-restart names the stored ones.
+describe('Sandbox — stored, but not in use yet', () => {
+  const answered = (status: number, body: string) => new api.ApiError(status, 'the write failed', { body })
+  const NOT_REFRESHED = answered(500, JSON.stringify({
+    error: 'the change was saved, but it is not in use yet',
+    code: 'saved_not_refreshed',
+    details: { keys: ['sandbox.ssrf.allow_internal'] },
+  }))
+  const A = '10.1.2.3'
+  const B = '10.9.0.0/16'
+  const C = '10.8.0.0/16'
+  const running = (allowInternal: string[]) => ({ ...SANDBOX_BEFORE, ssrf: { allow_internal: allowInternal } })
+  const waiting = (stored: string[] | null) => [pendingEntry('sandbox.ssrf.allow_internal', stored, [A])]
+
+  async function typeAddress(address: string) {
+    await userEvent.type(screen.getByRole('textbox', { name: /new ssrf allow entry/i }), address)
+    await userEvent.click(screen.getByRole('button', { name: /add ssrf entry/i }))
+    expect(await screen.findByText(address)).toBeInTheDocument()
+  }
+  async function typeFolder(path: string) {
+    await userEvent.type(screen.getByRole('textbox', { name: /new allowed path/i }), path)
+    await userEvent.click(screen.getByRole('button', { name: /add path/i }))
+    expect(await screen.findByText(path)).toBeInTheDocument()
+  }
+  const save = () => userEvent.click(screen.getByRole('button', { name: /save changes/i }))
+  let client: QueryClient
+  function openSection() {
+    client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
+    render(<QueryClientProvider client={client}><SandboxSection /></QueryClientProvider>)
+  }
+  /** The person comes back to the window: both reads run again, are answered, and no read is left open. */
+  async function readAgain() {
+    const both = [vi.mocked(api.fetchSandboxConfig), vi.mocked(api.fetchPendingRestart)]
+    const before = both.map((read) => read.mock.calls.length)
+    act(() => { window.dispatchEvent(new Event('visibilitychange')) })
+    await waitFor(() => both.forEach((read, i) => expect(read.mock.calls.length).toBeGreaterThan(before[i])))
+    await act(async () => { await Promise.all(both.map((read) => read.mock.results.at(-1)!.value)) })
+    await waitFor(() => expect(client.isFetching()).toBe(0))
+  }
+  function expectNothingUnsaved() {
+    expect(screen.queryByText(/unsaved change/)).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /discard/i })).not.toBeInTheDocument()
+  }
+  /** Opens the section with A in use, adds B and saves; the gateway stores B only. */
+  async function saveB() {
+    openSection()
+    await screen.findByText(A)
+    await typeAddress(B)
+    expect(await screen.findByText(/1 unsaved change/)).toBeInTheDocument()
+    await save()
+    expect(await screen.findByText(/Saved, but not in use yet/i)).toBeInTheDocument()
+    pendingRestart.entries = waiting([A, B])
+  }
+
+  beforeEach(() => {
+    stubPendingRestartWire()
+    reads.sandbox = { value: running([A]), fail: false }
+    vi.mocked(api.updateSandboxConfig).mockRejectedValue(NOT_REFRESHED)
+  })
+
+  it('shows the stored list as saved, at once and after both reads ran again', async () => {
+    await saveB()
+    expect(await screen.findByText(/Saved at/)).toBeInTheDocument()
+    expect(screen.getByText(B)).toBeInTheDocument()
+    expectNothingUnsaved()
+    await readAgain()
+    expect(screen.getByText(A)).toBeInTheDocument()
+    expect(screen.getByText(B)).toBeInTheDocument()
+    expectNothingUnsaved()
+  })
+
+  it('shows the stored list as saved when the section is opened again', async () => {
+    await saveB()
+    cleanup()
+    openSection()
+    expect(await screen.findByText(B)).toBeInTheDocument()
+    expect(screen.getByText(A)).toBeInTheDocument()
+    expectNothingUnsaved()
+  })
+
+  it('keeps what was typed while the Save was running as the only unsaved changes; Discard drops that and not the stored list', async () => {
+    let answer: (reason: unknown) => void = () => {}
+    vi.mocked(api.updateSandboxConfig).mockImplementation(() => new Promise((_, reject) => { answer = reject }))
+    openSection()
+    await screen.findByText(A)
+    await typeAddress(B)
+    await save()
+    await waitForWrite(api.updateSandboxConfig)
+    await typeAddress(C)
+    await typeFolder('/b')
+    pendingRestart.entries = waiting([A, B])
+    act(() => answer(NOT_REFRESHED))
+    expect(await screen.findByText(/Saved, but not in use yet/i)).toBeInTheDocument()
+    await readAgain()
+    expect(screen.getByText(/2 unsaved changes/)).toBeInTheDocument()
+    for (const text of [A, B, C, '/a', '/b']) expect(screen.getByText(text)).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: /discard/i }))
+    await waitFor(() => expect(screen.queryByText(C)).not.toBeInTheDocument())
+    expect(screen.queryByText('/b')).not.toBeInTheDocument()
+    for (const text of [A, B, '/a']) expect(screen.getByText(text)).toBeInTheDocument()
+    expectNothingUnsaved()
+  })
+
+  it('a second Save builds on the stored list, and its normal answer counts', async () => {
+    await saveB()
+    await waitFor(expectNothingUnsaved)
+    vi.mocked(api.updateSandboxConfig).mockImplementation(async () => {
+      reads.sandbox = { value: running([A, B, C]), fail: false }
+      pendingRestart.entries = []
+      return running([A, B, C]) as unknown as Awaited<ReturnType<typeof api.updateSandboxConfig>>
+    })
+    await typeAddress(C)
+    await save()
+    await waitFor(() => expect(vi.mocked(api.updateSandboxConfig).mock.calls.length).toBe(2))
+    expect(vi.mocked(api.updateSandboxConfig).mock.calls[1][0]).toEqual({ ssrf: { allow_internal: [A, B, C] } })
+    await waitFor(() => expect(screen.queryByText(/Saved, but not in use yet/i)).not.toBeInTheDocument())
+    await readAgain()
+    for (const address of [A, B, C]) expect(screen.getByText(address)).toBeInTheDocument()
+    expectNothingUnsaved()
+  })
+
+  it('once the gateway uses the stored list, its own read decides again', async () => {
+    await saveB()
+    reads.sandbox = { value: running(['10.7.7.7']), fail: false }
+    pendingRestart.entries = []
+    await readAgain()
+    expect(await screen.findByText('10.7.7.7')).toBeInTheDocument()
+    expect(screen.queryByText(B)).not.toBeInTheDocument()
+    expectNothingUnsaved()
+  })
+
+  /** Opens the section with B stored, and holds back the answer to the next read of the settings. */
+  async function openWithBWaiting() {
+    pendingRestart.entries = waiting([A, B])
+    openSection()
+    expect(await screen.findByText(B)).toBeInTheDocument()
+    await waitFor(() => expect(client.isFetching()).toBe(0))
+    let resolveRead: (value: unknown) => void = () => {}
+    vi.mocked(api.fetchSandboxConfig).mockImplementationOnce(() => new Promise((resolve) => { resolveRead = resolve as typeof resolveRead }))
+    return {
+      /** Only the waiting list is read again, as its regular refresh does; the settings must follow by themselves. */
+      refreshList: async (entries: typeof pendingRestart.entries) => {
+        const before = vi.mocked(api.fetchSandboxConfig).mock.calls.length
+        pendingRestart.entries = entries
+        await act(async () => { await client.refetchQueries({ queryKey: ['pending-restart'] }) })
+        await waitFor(() => expect(vi.mocked(api.fetchSandboxConfig).mock.calls.length).toBe(before + 1))
+      },
+      answerRead: async (allowInternal: string[]) => {
+        await act(async () => { resolveRead(running(allowInternal)) })
+        await waitFor(() => expect(client.isFetching()).toBe(0))
+      },
+    }
+  }
+
+  it('a stored value left the waiting list: the settings are read again, and the value stays the saved one until the answer is here', async () => {
+    const { refreshList, answerRead } = await openWithBWaiting()
+    await refreshList([])
+    for (const address of [A, B]) expect(screen.getByText(address)).toBeInTheDocument()
+    expectNothingUnsaved()
+    await answerRead([A, B, C])
+    expect(await screen.findByText(C)).toBeInTheDocument()
+    expectNothingUnsaved()
+  })
+
+  it('one stored value left the waiting list while another joined it: the first is read again, the second shows its stored value', async () => {
+    const { refreshList, answerRead } = await openWithBWaiting()
+    await refreshList([pendingEntry('sandbox.allowed_paths', ['/a', '/b'], ['/a'])])
+    for (const text of [A, B, '/a', '/b']) expect(screen.getByText(text)).toBeInTheDocument()
+    expectNothingUnsaved()
+    await answerRead([A, B, C])
+    expect(await screen.findByText(C)).toBeInTheDocument()
+    for (const text of [A, B, '/a', '/b']) expect(screen.getByText(text)).toBeInTheDocument()
+    expectNothingUnsaved()
+  })
+
+  it('a stored value left the waiting list while its removal is being edited: the edit stays an unsaved change', async () => {
+    const { refreshList, answerRead } = await openWithBWaiting()
+    await userEvent.click(screen.getByRole('button', { name: `Delete SSRF entry ${B}` }))
+    expect(await screen.findByText(/1 unsaved change/)).toBeInTheDocument()
+    await refreshList([])
+    expect(screen.getByText(/1 unsaved change/)).toBeInTheDocument()
+    await answerRead([A, B])
+    expect(screen.getByText(/1 unsaved change/)).toBeInTheDocument()
+    expect(screen.queryByText(B)).not.toBeInTheDocument()
+  })
+
+  it('no answer, and the folder list is listed as stored: saved, not in use yet, with its rows marked', async () => {
+    vi.mocked(api.updateSandboxConfig).mockRejectedValue(LOST)
+    openSection()
+    await screen.findByText('/a')
+    await typeFolder('/b')
+    pendingRestart.entries = [pendingEntry('sandbox.allowed_paths', ['/a', '/b'], ['/a'])]
+    await save()
+    expect(await screen.findByText(/Saved, but not in use yet/i)).toBeInTheDocument()
+    await readAgain()
+    expect(screen.getByText('/b')).toBeInTheDocument()
+    expect(screen.getAllByText('restart required')).toHaveLength(2)
+    expectNothingUnsaved()
+  })
+
+  it('no answer, and an emptied list is listed as stored (null): saved, not in use yet', async () => {
+    vi.mocked(api.updateSandboxConfig).mockRejectedValue(LOST)
+    openSection()
+    await screen.findByText('/a')
+    await userEvent.click(screen.getByRole('button', { name: /delete path \/a/i }))
+    pendingRestart.entries = [pendingEntry('sandbox.allowed_paths', null, ['/a'])]
+    await save()
+    expect(await screen.findByText(/Saved, but not in use yet/i)).toBeInTheDocument()
+    await readAgain()
+    expect(screen.queryByText('/a')).not.toBeInTheDocument()
+    expectNothingUnsaved()
+  })
+
+  it('the gateway answered that the write failed, and the old value is read back unlisted: not saved, the draft stays', async () => {
+    vi.mocked(api.updateSandboxConfig).mockRejectedValue(answered(500, JSON.stringify({ error: 'could not save config' })))
+    openSection()
+    await screen.findByText(A)
+    await typeAddress(B)
+    await save()
+    expect(await screen.findByText(/These changes were not saved/i)).toBeInTheDocument()
+    expect(screen.getByText(/1 change could not be saved/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /save changes/i })).toBeEnabled()
+    expect(screen.getByText(B)).toBeInTheDocument()
+    expect(screen.queryByText(/may not have been saved/i)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Saved at/)).not.toBeInTheDocument()
+  })
+
+  it.each([
+    ['an error page', 504, '<html>Gateway Time-out</html>'],
+    ['a JSON error', 502, '{"error":"bad gateway"}'],
+    ['a JSON error', 503, '{"error":"service unavailable"}'],
+    ['a JSON error', 504, '{"error":"gateway timeout"}'],
+  ])('a proxy in front of the gateway answered with %s (%i): the write may still be running, so the result stays unknown', async (_what, status, body) => {
+    vi.mocked(api.updateSandboxConfig).mockRejectedValue(answered(status, body))
+    openSection()
+    await screen.findByText(A)
+    await typeAddress(B)
+    await save()
+    expect(await screen.findByText(/1 change may not have been saved/i)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /retry/i })).toBeInTheDocument()
+    expect(screen.queryByText(/These changes were not saved/i)).not.toBeInTheDocument()
+    expect(screen.getByText(B)).toBeInTheDocument()
   })
 })
