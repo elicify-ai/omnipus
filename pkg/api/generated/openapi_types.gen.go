@@ -5291,6 +5291,45 @@ func (e HelperEventKind) Valid() bool {
 	}
 }
 
+// Defines values for ImageModelReason.
+const (
+	ImageModelReasonAddressChanged  ImageModelReason = "address_changed"
+	ImageModelReasonNotConnected    ImageModelReason = "not_connected"
+	ImageModelReasonProviderMissing ImageModelReason = "provider_missing"
+)
+
+// Valid indicates whether the value is a known member of the ImageModelReason enum.
+func (e ImageModelReason) Valid() bool {
+	switch e {
+	case ImageModelReasonAddressChanged:
+		return true
+	case ImageModelReasonNotConnected:
+		return true
+	case ImageModelReasonProviderMissing:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ImageModelState.
+const (
+	ImageModelStateReady       ImageModelState = "ready"
+	ImageModelStateUnavailable ImageModelState = "unavailable"
+)
+
+// Valid indicates whether the value is a known member of the ImageModelState enum.
+func (e ImageModelState) Valid() bool {
+	switch e {
+	case ImageModelStateReady:
+		return true
+	case ImageModelStateUnavailable:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for IntegrationProviderId.
 const (
 	IntegrationProviderIdAudioModel IntegrationProviderId = "audio-model"
@@ -16980,10 +17019,13 @@ type AgentTokenEntry struct {
 		// Out Output (completion) tokens for this model, as reported by the provider. Populated on the assistant-turn write path. Entries written before the provider split was recorded carry 0 here with the whole turn total in total, so a 0 means "not recorded", not "no output tokens".
 		Out *int `json:"out,omitempty"`
 
+		// Pictures Pictures created or changed with this model. Absent when there are none. Never present in by_provider. pictures above 0 with total 0 means that the provider reported no tokens.
+		Pictures *int `json:"pictures,omitempty"`
+
 		// Reasoning Effort levels spec (FR-024). Reasoning tokens reported by the provider for this cell: the sum of the per-call counts of the entries that reported one. A subset of out, never added to total. Absent when no entry reported a count.
 		Reasoning *int `json:"reasoning,omitempty"`
 
-		// Total Authoritative total tokens recorded for this model, as reported by the provider. Additive: total = in + out + cache_read + cache_write once the provider's input/output split has been recorded on an entry (a non-zero in and/or out). Entries predating that split carry 0 in both in and out while total still reflects the full turn (out was not yet split from cache/completion), so always read total directly rather than reconstructing it from the other fields.
+		// Total Authoritative total tokens recorded for this model, as reported by the provider. Additive: total = in + out + cache_read + cache_write once the provider's input/output split has been recorded on an entry (a non-zero in and/or out). Entries predating that split carry 0 in both in and out while total still reflects the full turn (out was not yet split from cache/completion). With pictures, total need not be the sum of the parts: an image provider may report a total without a split, or only one part, which then does not enter total. So always read total directly rather than reconstructing it from the other fields.
 		Total int `json:"total"`
 	} `json:"by_model,omitempty"`
 
@@ -21145,6 +21187,60 @@ type HostFolderListing struct {
 	Path string `json:"path"`
 }
 
+// ImageModel The image model all agents use, as a (provider, model) pair, with whether it can be used now. Body of GET and PUT /api/v1/providers/image-model. The pair is stored as agents.defaults.image_creation_model; state and reason are worked out on every read from stored facts, without asking the provider, and are never stored. When none is chosen the GET answers 404 `{"error":"no image model"}`.
+type ImageModel struct {
+	// Model Image model id, as chosen or typed. Never checked against a list.
+	Model string `json:"model"`
+
+	// Provider Provider id.
+	Provider string `json:"provider"`
+
+	// Reason Present exactly when state is "unavailable" (the server guarantees this cross-field rule). "provider_missing": not configured, or it cannot make pictures. "not_connected": no key or sign-in is stored. "address_changed": it uses its own address instead of the original one. If several apply, the first in this order.
+	Reason *ImageModelReason `json:"reason,omitempty"`
+
+	// State "ready" when the provider is configured, connected, uses its original address and can make pictures; otherwise "unavailable". A model missing from the provider's list does not change the state.
+	State ImageModelState `json:"state"`
+}
+
+// ImageModelReason Present exactly when state is "unavailable" (the server guarantees this cross-field rule). "provider_missing": not configured, or it cannot make pictures. "not_connected": no key or sign-in is stored. "address_changed": it uses its own address instead of the original one. If several apply, the first in this order.
+type ImageModelReason string
+
+// ImageModelState "ready" when the provider is configured, connected, uses its original address and can make pictures; otherwise "unavailable". A model missing from the provider's list does not change the state.
+type ImageModelState string
+
+// ImageModelList The image models that can be chosen, grouped by provider. Body of GET /api/v1/providers/image-models. Holds only providers that are connected, use their original address and can make pictures, so groups may be empty.
+type ImageModelList struct {
+	// Groups One group per provider. Never null.
+	Groups []struct {
+		// ListFailed True when the list was not loaded or loading failed. False when models is the complete list, even if it is empty.
+		ListFailed bool `json:"list_failed"`
+
+		// Models Never null.
+		Models []struct {
+			// CanChange True when the model can change a picture, false when it is known to only create. Absent means unknown, never "no".
+			CanChange *bool `json:"can_change,omitempty"`
+
+			// Id Image model id, as sent in ImageModelUpdateRequest.
+			Id string `json:"id"`
+
+			// Name Model name for display.
+			Name string `json:"name"`
+		} `json:"models"`
+
+		// Name Provider name for display.
+		Name string `json:"name"`
+
+		// Provider Provider id, as sent in ImageModelUpdateRequest.
+		Provider string `json:"provider"`
+	} `json:"groups"`
+}
+
+// ImageModelUpdateRequest Body for PUT /api/v1/providers/image-model: exactly the (provider, model) pair. The provider must be configured, connected, able to make pictures and on its original address (400 naming the field otherwise). The model id is not checked against a list, so an id typed while the list could not be loaded is accepted.
+type ImageModelUpdateRequest struct {
+	Model    string `json:"model"`
+	Provider string `json:"provider"`
+}
+
 // IntegrationProvider A single configurable non-LLM integration provider as surfaced in Settings → Integrations (FR-12.1). Covers web-search providers (SearchProvider) and voice-input transcription providers (Transcriber). API keys are stored encrypted in credentials.json (via api_key_ref) — never returned in plaintext; configured is true when a key (or, for keyless providers like DuckDuckGo, the provider itself) is available. ADR-096: search rows additionally carry the provider's resolved web-search roles — default vs fallback — and its usability, and id is an enum derived from the single search-provider catalogue (FR-035). Voice rows keep today's shape: they report active only and leave the search-role fields unset.
 type IntegrationProvider struct {
 	// Active True when this provider is the one currently selected for its kind. Voice rows: unchanged — the active transcriber. Search rows: true only when this row is the web-search default (ADR-096 D13 — no longer "whoever the old priority list picked"); kept so an older client still has the field. The Default/Fallback badges are built from default_search, fallback_search and the row's own usable flag instead.
@@ -24216,10 +24312,13 @@ type ModelTokens struct {
 	// Out Output (completion) tokens for this model, as reported by the provider. Populated on the assistant-turn write path. Entries written before the provider split was recorded carry 0 here with the whole turn total in total, so a 0 means "not recorded", not "no output tokens".
 	Out *int `json:"out,omitempty"`
 
+	// Pictures Pictures created or changed with this model. Absent when there are none. Never present in by_provider. pictures above 0 with total 0 means that the provider reported no tokens.
+	Pictures *int `json:"pictures,omitempty"`
+
 	// Reasoning Effort levels spec (FR-024). Reasoning tokens reported by the provider for this cell: the sum of the per-call counts of the entries that reported one. A subset of out, never added to total. Absent when no entry reported a count.
 	Reasoning *int `json:"reasoning,omitempty"`
 
-	// Total Authoritative total tokens recorded for this model, as reported by the provider. Additive: total = in + out + cache_read + cache_write once the provider's input/output split has been recorded on an entry (a non-zero in and/or out). Entries predating that split carry 0 in both in and out while total still reflects the full turn (out was not yet split from cache/completion), so always read total directly rather than reconstructing it from the other fields.
+	// Total Authoritative total tokens recorded for this model, as reported by the provider. Additive: total = in + out + cache_read + cache_write once the provider's input/output split has been recorded on an entry (a non-zero in and/or out). Entries predating that split carry 0 in both in and out while total still reflects the full turn (out was not yet split from cache/completion). With pictures, total need not be the sum of the parts: an image provider may report a total without a split, or only one part, which then does not enter total. So always read total directly rather than reconstructing it from the other fields.
 	Total int `json:"total"`
 }
 
@@ -26647,7 +26746,7 @@ type PreviewRetryResponse struct {
 // PreviewRetryResponseStatus Always "started" for an admitted retry.
 type PreviewRetryResponseStatus string
 
-// ProbeProviderRequest Body for POST /onboarding/probe-provider. Validates credentials against a provider and returns the probed model. Non-persistent — nothing is written to disk. CSRF-exempt. Returns 409 once onboarding is complete. ONE shape, owned by ADR-067 (id, api_base, protocol) and ADR-068 (auth, api_key, model) — see ADR-067 FR-023 / ADR-068 FR-036. Runtime rules the schema cannot express: id must be in the served catalog OR be accompanied by both api_base and protocol (a custom row) — otherwise 400 naming the field id with the message 'unknown provider "<id>"' and never a list of accepted ids; the reserved literals "catalog" and "default-model" are never valid ids; api_key is required iff auth is api_key (400 naming api_key) and must be absent with auth sign_in; a tier "unsupported" provider → 400 with its unsupported_reason; any api_base passes the SSRF gate (422 when blocked).
+// ProbeProviderRequest Body for POST /onboarding/probe-provider. Validates credentials against a provider and returns the probed model. Non-persistent — nothing is written to disk. CSRF-exempt. Returns 409 once onboarding is complete. ONE shape, owned by ADR-067 (id, api_base, protocol) and ADR-068 (auth, api_key, model) — see ADR-067 FR-023 / ADR-068 FR-036. Runtime rules the schema cannot express: id must be in the served catalog OR be accompanied by both api_base and protocol (a custom row) — otherwise 400 naming the field id with the message 'unknown provider "<id>"' and never a list of accepted ids; the reserved literals "catalog", "default-model", "image-model" and "image-models" are never valid ids; api_key is required iff auth is api_key (400 naming api_key) and must be absent with auth sign_in; a tier "unsupported" provider → 400 with its unsupported_reason; any api_base passes the SSRF gate (422 when blocked).
 type ProbeProviderRequest struct {
 	// ApiBase Base URL. Required (with protocol) when id is not a catalog id; optional override for a catalog provider. SSRF-checked before any outbound call.
 	ApiBase *string `json:"api_base,omitempty"`
@@ -28688,10 +28787,13 @@ type Session struct {
 			// Out Output (completion) tokens for this model, as reported by the provider. Populated on the assistant-turn write path. Entries written before the provider split was recorded carry 0 here with the whole turn total in total, so a 0 means "not recorded", not "no output tokens".
 			Out *int `json:"out,omitempty"`
 
+			// Pictures Pictures created or changed with this model. Absent when there are none. Never present in by_provider. pictures above 0 with total 0 means that the provider reported no tokens.
+			Pictures *int `json:"pictures,omitempty"`
+
 			// Reasoning Effort levels spec (FR-024). Reasoning tokens reported by the provider for this cell: the sum of the per-call counts of the entries that reported one. A subset of out, never added to total. Absent when no entry reported a count.
 			Reasoning *int `json:"reasoning,omitempty"`
 
-			// Total Authoritative total tokens recorded for this model, as reported by the provider. Additive: total = in + out + cache_read + cache_write once the provider's input/output split has been recorded on an entry (a non-zero in and/or out). Entries predating that split carry 0 in both in and out while total still reflects the full turn (out was not yet split from cache/completion), so always read total directly rather than reconstructing it from the other fields.
+			// Total Authoritative total tokens recorded for this model, as reported by the provider. Additive: total = in + out + cache_read + cache_write once the provider's input/output split has been recorded on an entry (a non-zero in and/or out). Entries predating that split carry 0 in both in and out while total still reflects the full turn (out was not yet split from cache/completion). With pictures, total need not be the sum of the parts: an image provider may report a total without a split, or only one part, which then does not enter total. So always read total directly rather than reconstructing it from the other fields.
 			Total int `json:"total"`
 		} `json:"by_model,omitempty"`
 
@@ -28712,10 +28814,13 @@ type Session struct {
 			// Out Output (completion) tokens for this model, as reported by the provider. Populated on the assistant-turn write path. Entries written before the provider split was recorded carry 0 here with the whole turn total in total, so a 0 means "not recorded", not "no output tokens".
 			Out *int `json:"out,omitempty"`
 
+			// Pictures Pictures created or changed with this model. Absent when there are none. Never present in by_provider. pictures above 0 with total 0 means that the provider reported no tokens.
+			Pictures *int `json:"pictures,omitempty"`
+
 			// Reasoning Effort levels spec (FR-024). Reasoning tokens reported by the provider for this cell: the sum of the per-call counts of the entries that reported one. A subset of out, never added to total. Absent when no entry reported a count.
 			Reasoning *int `json:"reasoning,omitempty"`
 
-			// Total Authoritative total tokens recorded for this model, as reported by the provider. Additive: total = in + out + cache_read + cache_write once the provider's input/output split has been recorded on an entry (a non-zero in and/or out). Entries predating that split carry 0 in both in and out while total still reflects the full turn (out was not yet split from cache/completion), so always read total directly rather than reconstructing it from the other fields.
+			// Total Authoritative total tokens recorded for this model, as reported by the provider. Additive: total = in + out + cache_read + cache_write once the provider's input/output split has been recorded on an entry (a non-zero in and/or out). Entries predating that split carry 0 in both in and out while total still reflects the full turn (out was not yet split from cache/completion). With pictures, total need not be the sum of the parts: an image provider may report a total without a split, or only one part, which then does not enter total. So always read total directly rather than reconstructing it from the other fields.
 			Total int `json:"total"`
 		} `json:"by_provider,omitempty"`
 
@@ -28920,10 +29025,13 @@ type SessionDetail struct {
 				// Out Output (completion) tokens for this model, as reported by the provider. Populated on the assistant-turn write path. Entries written before the provider split was recorded carry 0 here with the whole turn total in total, so a 0 means "not recorded", not "no output tokens".
 				Out *int `json:"out,omitempty"`
 
+				// Pictures Pictures created or changed with this model. Absent when there are none. Never present in by_provider. pictures above 0 with total 0 means that the provider reported no tokens.
+				Pictures *int `json:"pictures,omitempty"`
+
 				// Reasoning Effort levels spec (FR-024). Reasoning tokens reported by the provider for this cell: the sum of the per-call counts of the entries that reported one. A subset of out, never added to total. Absent when no entry reported a count.
 				Reasoning *int `json:"reasoning,omitempty"`
 
-				// Total Authoritative total tokens recorded for this model, as reported by the provider. Additive: total = in + out + cache_read + cache_write once the provider's input/output split has been recorded on an entry (a non-zero in and/or out). Entries predating that split carry 0 in both in and out while total still reflects the full turn (out was not yet split from cache/completion), so always read total directly rather than reconstructing it from the other fields.
+				// Total Authoritative total tokens recorded for this model, as reported by the provider. Additive: total = in + out + cache_read + cache_write once the provider's input/output split has been recorded on an entry (a non-zero in and/or out). Entries predating that split carry 0 in both in and out while total still reflects the full turn (out was not yet split from cache/completion). With pictures, total need not be the sum of the parts: an image provider may report a total without a split, or only one part, which then does not enter total. So always read total directly rather than reconstructing it from the other fields.
 				Total int `json:"total"`
 			} `json:"by_model,omitempty"`
 
@@ -28944,10 +29052,13 @@ type SessionDetail struct {
 				// Out Output (completion) tokens for this model, as reported by the provider. Populated on the assistant-turn write path. Entries written before the provider split was recorded carry 0 here with the whole turn total in total, so a 0 means "not recorded", not "no output tokens".
 				Out *int `json:"out,omitempty"`
 
+				// Pictures Pictures created or changed with this model. Absent when there are none. Never present in by_provider. pictures above 0 with total 0 means that the provider reported no tokens.
+				Pictures *int `json:"pictures,omitempty"`
+
 				// Reasoning Effort levels spec (FR-024). Reasoning tokens reported by the provider for this cell: the sum of the per-call counts of the entries that reported one. A subset of out, never added to total. Absent when no entry reported a count.
 				Reasoning *int `json:"reasoning,omitempty"`
 
-				// Total Authoritative total tokens recorded for this model, as reported by the provider. Additive: total = in + out + cache_read + cache_write once the provider's input/output split has been recorded on an entry (a non-zero in and/or out). Entries predating that split carry 0 in both in and out while total still reflects the full turn (out was not yet split from cache/completion), so always read total directly rather than reconstructing it from the other fields.
+				// Total Authoritative total tokens recorded for this model, as reported by the provider. Additive: total = in + out + cache_read + cache_write once the provider's input/output split has been recorded on an entry (a non-zero in and/or out). Entries predating that split carry 0 in both in and out while total still reflects the full turn (out was not yet split from cache/completion). With pictures, total need not be the sum of the parts: an image provider may report a total without a split, or only one part, which then does not enter total. So always read total directly rather than reconstructing it from the other fields.
 				Total int `json:"total"`
 			} `json:"by_provider,omitempty"`
 
@@ -29658,10 +29769,13 @@ type SessionStats struct {
 		// Out Output (completion) tokens for this model, as reported by the provider. Populated on the assistant-turn write path. Entries written before the provider split was recorded carry 0 here with the whole turn total in total, so a 0 means "not recorded", not "no output tokens".
 		Out *int `json:"out,omitempty"`
 
+		// Pictures Pictures created or changed with this model. Absent when there are none. Never present in by_provider. pictures above 0 with total 0 means that the provider reported no tokens.
+		Pictures *int `json:"pictures,omitempty"`
+
 		// Reasoning Effort levels spec (FR-024). Reasoning tokens reported by the provider for this cell: the sum of the per-call counts of the entries that reported one. A subset of out, never added to total. Absent when no entry reported a count.
 		Reasoning *int `json:"reasoning,omitempty"`
 
-		// Total Authoritative total tokens recorded for this model, as reported by the provider. Additive: total = in + out + cache_read + cache_write once the provider's input/output split has been recorded on an entry (a non-zero in and/or out). Entries predating that split carry 0 in both in and out while total still reflects the full turn (out was not yet split from cache/completion), so always read total directly rather than reconstructing it from the other fields.
+		// Total Authoritative total tokens recorded for this model, as reported by the provider. Additive: total = in + out + cache_read + cache_write once the provider's input/output split has been recorded on an entry (a non-zero in and/or out). Entries predating that split carry 0 in both in and out while total still reflects the full turn (out was not yet split from cache/completion). With pictures, total need not be the sum of the parts: an image provider may report a total without a split, or only one part, which then does not enter total. So always read total directly rather than reconstructing it from the other fields.
 		Total int `json:"total"`
 	} `json:"by_model,omitempty"`
 
@@ -29682,10 +29796,13 @@ type SessionStats struct {
 		// Out Output (completion) tokens for this model, as reported by the provider. Populated on the assistant-turn write path. Entries written before the provider split was recorded carry 0 here with the whole turn total in total, so a 0 means "not recorded", not "no output tokens".
 		Out *int `json:"out,omitempty"`
 
+		// Pictures Pictures created or changed with this model. Absent when there are none. Never present in by_provider. pictures above 0 with total 0 means that the provider reported no tokens.
+		Pictures *int `json:"pictures,omitempty"`
+
 		// Reasoning Effort levels spec (FR-024). Reasoning tokens reported by the provider for this cell: the sum of the per-call counts of the entries that reported one. A subset of out, never added to total. Absent when no entry reported a count.
 		Reasoning *int `json:"reasoning,omitempty"`
 
-		// Total Authoritative total tokens recorded for this model, as reported by the provider. Additive: total = in + out + cache_read + cache_write once the provider's input/output split has been recorded on an entry (a non-zero in and/or out). Entries predating that split carry 0 in both in and out while total still reflects the full turn (out was not yet split from cache/completion), so always read total directly rather than reconstructing it from the other fields.
+		// Total Authoritative total tokens recorded for this model, as reported by the provider. Additive: total = in + out + cache_read + cache_write once the provider's input/output split has been recorded on an entry (a non-zero in and/or out). Entries predating that split carry 0 in both in and out while total still reflects the full turn (out was not yet split from cache/completion). With pictures, total need not be the sum of the parts: an image provider may report a total without a split, or only one part, which then does not enter total. So always read total directly rather than reconstructing it from the other fields.
 		Total int `json:"total"`
 	} `json:"by_provider,omitempty"`
 
@@ -31388,10 +31505,13 @@ type TokenUsageSummary struct {
 			// Out Output (completion) tokens for this model, as reported by the provider. Populated on the assistant-turn write path. Entries written before the provider split was recorded carry 0 here with the whole turn total in total, so a 0 means "not recorded", not "no output tokens".
 			Out *int `json:"out,omitempty"`
 
+			// Pictures Pictures created or changed with this model. Absent when there are none. Never present in by_provider. pictures above 0 with total 0 means that the provider reported no tokens.
+			Pictures *int `json:"pictures,omitempty"`
+
 			// Reasoning Effort levels spec (FR-024). Reasoning tokens reported by the provider for this cell: the sum of the per-call counts of the entries that reported one. A subset of out, never added to total. Absent when no entry reported a count.
 			Reasoning *int `json:"reasoning,omitempty"`
 
-			// Total Authoritative total tokens recorded for this model, as reported by the provider. Additive: total = in + out + cache_read + cache_write once the provider's input/output split has been recorded on an entry (a non-zero in and/or out). Entries predating that split carry 0 in both in and out while total still reflects the full turn (out was not yet split from cache/completion), so always read total directly rather than reconstructing it from the other fields.
+			// Total Authoritative total tokens recorded for this model, as reported by the provider. Additive: total = in + out + cache_read + cache_write once the provider's input/output split has been recorded on an entry (a non-zero in and/or out). Entries predating that split carry 0 in both in and out while total still reflects the full turn (out was not yet split from cache/completion). With pictures, total need not be the sum of the parts: an image provider may report a total without a split, or only one part, which then does not enter total. So always read total directly rather than reconstructing it from the other fields.
 			Total int `json:"total"`
 		} `json:"by_model,omitempty"`
 
@@ -31425,10 +31545,13 @@ type TokenUsageSummary struct {
 		// Out Output (completion) tokens for this model, as reported by the provider. Populated on the assistant-turn write path. Entries written before the provider split was recorded carry 0 here with the whole turn total in total, so a 0 means "not recorded", not "no output tokens".
 		Out *int `json:"out,omitempty"`
 
+		// Pictures Pictures created or changed with this model. Absent when there are none. Never present in by_provider. pictures above 0 with total 0 means that the provider reported no tokens.
+		Pictures *int `json:"pictures,omitempty"`
+
 		// Reasoning Effort levels spec (FR-024). Reasoning tokens reported by the provider for this cell: the sum of the per-call counts of the entries that reported one. A subset of out, never added to total. Absent when no entry reported a count.
 		Reasoning *int `json:"reasoning,omitempty"`
 
-		// Total Authoritative total tokens recorded for this model, as reported by the provider. Additive: total = in + out + cache_read + cache_write once the provider's input/output split has been recorded on an entry (a non-zero in and/or out). Entries predating that split carry 0 in both in and out while total still reflects the full turn (out was not yet split from cache/completion), so always read total directly rather than reconstructing it from the other fields.
+		// Total Authoritative total tokens recorded for this model, as reported by the provider. Additive: total = in + out + cache_read + cache_write once the provider's input/output split has been recorded on an entry (a non-zero in and/or out). Entries predating that split carry 0 in both in and out while total still reflects the full turn (out was not yet split from cache/completion). With pictures, total need not be the sum of the parts: an image provider may report a total without a split, or only one part, which then does not enter total. So always read total directly rather than reconstructing it from the other fields.
 		Total int `json:"total"`
 	} `json:"by_model,omitempty"`
 
@@ -31449,10 +31572,13 @@ type TokenUsageSummary struct {
 		// Out Output (completion) tokens for this model, as reported by the provider. Populated on the assistant-turn write path. Entries written before the provider split was recorded carry 0 here with the whole turn total in total, so a 0 means "not recorded", not "no output tokens".
 		Out *int `json:"out,omitempty"`
 
+		// Pictures Pictures created or changed with this model. Absent when there are none. Never present in by_provider. pictures above 0 with total 0 means that the provider reported no tokens.
+		Pictures *int `json:"pictures,omitempty"`
+
 		// Reasoning Effort levels spec (FR-024). Reasoning tokens reported by the provider for this cell: the sum of the per-call counts of the entries that reported one. A subset of out, never added to total. Absent when no entry reported a count.
 		Reasoning *int `json:"reasoning,omitempty"`
 
-		// Total Authoritative total tokens recorded for this model, as reported by the provider. Additive: total = in + out + cache_read + cache_write once the provider's input/output split has been recorded on an entry (a non-zero in and/or out). Entries predating that split carry 0 in both in and out while total still reflects the full turn (out was not yet split from cache/completion), so always read total directly rather than reconstructing it from the other fields.
+		// Total Authoritative total tokens recorded for this model, as reported by the provider. Additive: total = in + out + cache_read + cache_write once the provider's input/output split has been recorded on an entry (a non-zero in and/or out). Entries predating that split carry 0 in both in and out while total still reflects the full turn (out was not yet split from cache/completion). With pictures, total need not be the sum of the parts: an image provider may report a total without a split, or only one part, which then does not enter total. So always read total directly rather than reconstructing it from the other fields.
 		Total int `json:"total"`
 	} `json:"by_provider,omitempty"`
 
@@ -33799,6 +33925,9 @@ type SaveProgramCredentialJSONRequestBody = ProgramCredentialRequest
 
 // UpdateDefaultModelJSONRequestBody defines body for UpdateDefaultModel for application/json ContentType.
 type UpdateDefaultModelJSONRequestBody = DefaultModelUpdateRequest
+
+// UpdateImageModelJSONRequestBody defines body for UpdateImageModel for application/json ContentType.
+type UpdateImageModelJSONRequestBody = ImageModelUpdateRequest
 
 // DeleteProviderJSONRequestBody defines body for DeleteProvider for application/json ContentType.
 type DeleteProviderJSONRequestBody = ProviderDeleteRequest

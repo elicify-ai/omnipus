@@ -11,6 +11,7 @@ import (
 	"unicode"
 
 	"github.com/elicify-ai/omnipus/pkg/api/generated"
+	"github.com/elicify-ai/omnipus/pkg/providers/images"
 )
 
 const artifactPathsLLMNote = "Use `send_file` with one of these paths to send it to the user, or use file/exec tools to save it inside the workspace if requested."
@@ -71,8 +72,10 @@ type ToolResult struct {
 	DocumentPreview *DocumentPreview `json:"-"`
 
 	// CreatedPicture is the picture create_image saved. Nil on every other
-	// result and on every failure.
-	CreatedPicture *CreatedPicture `json:"-"`
+	// result and on every failure. The tool leaves Shown false; the agent loop
+	// fills it in after sending and writes the object as one JSON line into the
+	// text for the agent.
+	CreatedPicture *generated.CreateImageResult `json:"-"`
 
 	// ArtifactTags exposes local artifact paths back to the LLM in a structured
 	// form, e.g. "[file:/tmp/example.png]". This is used when a tool produced a
@@ -182,16 +185,6 @@ type ToolResult struct {
 	// replaces the result drops both together. Nil on every other tool and on
 	// every error.
 	OpenInLibrary *LibraryOpenTarget `json:"-"`
-}
-
-// CreatedPicture stands in for generated.CreateImageResult until that type is in
-// the contract.
-// not-wire-format: in-process only; nothing writes it as JSON
-type CreatedPicture struct {
-	Path       string                // "images/red-boat.png"
-	Shown      bool                  // the agent loop fills it in later; the tool leaves it false
-	LibraryRef *generated.LibraryRef // nil = not in a Library
-	SavedAs    *string               // "PNG", "JPEG" or "WebP"; nil = the asked ending fits, or none was asked
 }
 
 // LibraryOpenTarget is the open request show_to_user hands the gateway. Not
@@ -573,6 +566,7 @@ const (
 	ToolAssemblyDuplicateCode = "tool_assembly_duplicate"
 	ToolArgumentsTooLargeCode = "tool_arguments_too_large"
 	ToolResultRecallMarkCode  = "tool_result_recall_mark"
+	ImageFailedCode           = "image_failed"
 
 	// ProtectedInternalFileCode is the #1284 (amendment §2, fix round 1)
 	// VALUE of PermissionDenied's optional `code` field: present exactly
@@ -632,7 +626,48 @@ func AllStructuredFailureCodes() []string {
 		ToolAssemblyDuplicateCode,
 		ToolArgumentsTooLargeCode,
 		ToolResultRecallMarkCode,
+		ImageFailedCode,
 	}
+}
+
+// imageFailedKinds ties every images.FailureKind to its kind in the contract
+// (contracts/asyncapi.yaml ImageFailed). A new kind needs an entry here and a
+// value there.
+var imageFailedKinds = map[images.FailureKind]string{
+	images.KindNotSetUp:          "not_set_up",
+	images.KindSignInAgain:       "sign_in_again",
+	images.KindNoCredit:          "no_credit",
+	images.KindPlanUsedUp:        "plan_used_up",
+	images.KindRefused:           "refused",
+	images.KindConnectionDropped: "connection_dropped",
+	images.KindOther:             "other",
+}
+
+// ImageFailedPayload builds the JSON of a create_image call without a saved
+// picture (contracts/asyncapi.yaml ImageFailed). reason is the sentence for the
+// person, message the instruction for the agent; reason is shortened first,
+// message only after it, kind never. A kind without an entry in
+// imageFailedKinds is sent as "other" and reported in the log.
+func ImageFailedPayload(kind images.FailureKind, reason, message string) ([]byte, error) {
+	contractKind, known := imageFailedKinds[kind]
+	if !known {
+		slog.Error("tools: image failure kind is not in the contract; sent as other", "kind", string(kind))
+		contractKind = imageFailedKinds[images.KindOther]
+	}
+	if reason == "" {
+		reason = "no additional detail available"
+	}
+	if message == "" {
+		message = "No picture was saved."
+	}
+	payload := generated.ImageFailed{
+		Error:   ImageFailedCode,
+		Kind:    contractKind,
+		Reason:  reason,
+		Message: message,
+		Tool:    "create_image",
+	}
+	return marshalWithinBudget(&payload, &payload.Reason, &payload.Message)
 }
 
 // ToolArgumentRefusalPayload builds the JSON-encoded, budget-bounded

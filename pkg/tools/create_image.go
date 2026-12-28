@@ -66,13 +66,19 @@ type CreateImageDeps struct {
 	// Caller gives the connection. recheck is the last check before sending; it
 	// belongs into images.Connection.Recheck.
 	Caller func(provider string, recheck func() error) (images.Caller, error)
-	// Record counts one valid picture. It must return when ctx ends.
-	Record func(ctx context.Context, call ImageCall) error
+	// Record counts one valid picture.
+	Record ImageRecorder
 
 	// FinishLimit is how long checking and counting may take after the answer.
 	// 0 = 10 seconds.
 	FinishLimit time.Duration
 }
+
+// ImageRecorder writes the picture entry into the chat record, before the
+// picture is saved. It must return when ctx ends (FR-37: checking and counting
+// take at most 10 seconds together). An error only means that the picture was
+// not counted; the call stays a success (FR-39).
+type ImageRecorder func(ctx context.Context, call ImageCall) error
 
 // ImageCall is what is counted for one picture.
 type ImageCall struct {
@@ -95,7 +101,13 @@ type ImageFailure struct {
 func (e *ImageFailure) Error() string { return e.Reason }
 
 func imageFailure(kind images.FailureKind, reason, message string) *ToolResult {
-	return ErrorResult(reason + " " + message).WithError(&ImageFailure{Kind: kind, Reason: reason, Message: message})
+	text := reason + " " + message
+	if payload, err := ImageFailedPayload(kind, reason, message); err != nil {
+		warnStructuredFailureMarshalError("imageFailure", "create_image", ImageFailedCode, err)
+	} else {
+		text = string(payload)
+	}
+	return ErrorResult(text).WithError(&ImageFailure{Kind: kind, Reason: reason, Message: message})
 }
 
 // CreateImageTool creates a picture, or changes given ones into a new picture,
@@ -312,7 +324,7 @@ func (t *CreateImageTool) finish(
 			"The picture was made and may be charged, but I couldn't save it.", messageSent)
 	}
 
-	created := &CreatedPicture{Path: createImageFolder + "/" + fileName, SavedAs: savedAs}
+	created := &generated.CreateImageResult{Path: createImageFolder + "/" + fileName, SavedAs: savedAs}
 	var refs []string
 	if realFolder, rerr := folder.RealPath(); rerr != nil {
 		warn("the saved picture can't be shown", rerr)
@@ -361,7 +373,7 @@ func pictureLibraryRef(ctx context.Context, realPath string) *generated.LibraryR
 
 // savedPictureText is the text for the agent. It says nothing about showing:
 // that is only known after sending.
-func savedPictureText(created *CreatedPicture, picture pictureInfo, shape string) string {
+func savedPictureText(created *generated.CreateImageResult, picture pictureInfo, shape string) string {
 	lines := []string{"Saved as " + created.Path + "."}
 	if created.SavedAs != nil {
 		lines = append(lines, fmt.Sprintf("The provider sent a %s, so the file ends in %s.",

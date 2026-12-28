@@ -1621,6 +1621,12 @@ components:
       $ref: ./components/schemas/DefaultModel.yaml
     DefaultModelUpdateRequest:
       $ref: ./components/schemas/DefaultModelUpdateRequest.yaml
+    ImageModel:
+      $ref: ./components/schemas/ImageModel.yaml
+    ImageModelUpdateRequest:
+      $ref: ./components/schemas/ImageModelUpdateRequest.yaml
+    ImageModelList:
+      $ref: ./components/schemas/ImageModelList.yaml
     EntitlementModel:
       $ref: ./components/schemas/EntitlementModel.yaml
     EntitlementResponse:
@@ -6970,7 +6976,11 @@ paths:
         or that would change the protected agent defaults (#904), or that
         changes the saved gateway.log_level while OMNIPUS_LOG_LEVEL is set
         ("the log level is set by the OMNIPUS_LOG_LEVEL environment
-        variable …", Settings redesign #1519, S-01). The read-only
+        variable …", Settings redesign #1519, S-01). A changed
+        agents.defaults.image_creation_model that fails the check of
+        PUT /providers/image-model is a 400 with the same text and `field`.
+        Sending agents.defaults replaces that whole block, so a missing
+        image_creation_model counts as cleared. The read-only
         gateway.log_level_env_override is dropped from the body before the
         merge; it is never stored. A write
         that stored config.json and then failed to refresh the live settings
@@ -7002,8 +7012,8 @@ paths:
         '400':
           description: >
             Retention or Performance guard, protected agent defaults, a log
-            level change while OMNIPUS_LOG_LEVEL is set, or a merged result
-            that does not decode. Nothing was written.
+            level change while OMNIPUS_LOG_LEVEL is set, a merged result that
+            does not decode, or a refused image model. Nothing was written.
           content:
             application/json:
               schema:
@@ -8494,6 +8504,130 @@ paths:
           $ref: '#/components/responses/500InternalServerError'
         '503':
           $ref: '#/components/responses/503BypassActive'
+  /providers/image-model:
+    get:
+      operationId: getImageModel
+      summary: Read the image model
+      description: >
+        Returns agents.defaults.image_creation_model as a (provider, model) pair
+        with its state, worked out from stored facts without asking the provider.
+        Registered as its own route with adminWrap (withAuth → RequireNotBypass):
+        401 unauthenticated, 503 under dev-mode bypass.
+        DISPATCH ORDER: "image-model" is a reserved path segment — this route
+        MUST be matched before the /providers/{id} handler, and "image-model" is
+        never a valid provider id.
+      tags:
+      - Providers
+      security:
+      - BearerAuth: []
+      responses:
+        '200':
+          description: The chosen image model and whether it can be used now.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ImageModel'
+        '401':
+          $ref: '#/components/responses/401Unauthorized'
+        '404':
+          description: 'No image model is chosen: `{"error":"no image model"}`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/503BypassActive'
+    put:
+      operationId: updateImageModel
+      summary: Choose the image model
+      description: >
+        Checks the pair from stored facts only, without asking the provider, and
+        only when it differs from the stored one. Refusals are 400 with `field`:
+        provider — "provider is required", "provider not configured", "provider
+        cannot make pictures", "provider not connected", "provider uses its own
+        address"; model — "model is required", "model must be at most 256
+        characters". The model id is not checked against a list. PUT /config and
+        the set_config tool use the same check and texts. Persists
+        agents.defaults.image_creation_model under the config lock, emits audit provider.image_model.changed, triggers a reload and
+        waits for it (500 `image model saved but config reload failed: <reason>`
+        when it does not confirm). Any other 500 means that nothing was changed.
+        Used from the next picture on. adminWrap: 401 / 503 under bypass.
+      tags:
+      - Providers
+      security:
+      - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ImageModelUpdateRequest'
+      responses:
+        '200':
+          description: The stored image model.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ImageModel'
+        '400':
+          $ref: '#/components/responses/400BadRequest'
+        '401':
+          $ref: '#/components/responses/401Unauthorized'
+        '500':
+          $ref: '#/components/responses/500InternalServerError'
+        '503':
+          $ref: '#/components/responses/503BypassActive'
+    delete:
+      operationId: deleteImageModel
+      summary: Remove the image model
+      description: >
+        Clears agents.defaults.image_creation_model, also when its provider is
+        signed out. Agents then can't make pictures. Emits audit
+        provider.image_model.changed, triggers a reload and waits for it (500
+        `image model removed but config reload failed: <reason>` when it does not
+        confirm). Any other 500 means that nothing was changed. When none is
+        chosen, it answers 204 and changes nothing. adminWrap: 401 / 503 under
+        bypass.
+      tags:
+      - Providers
+      security:
+      - BearerAuth: []
+      responses:
+        '204':
+          description: No image model is chosen any more. No response body.
+        '401':
+          $ref: '#/components/responses/401Unauthorized'
+        '500':
+          $ref: '#/components/responses/500InternalServerError'
+        '503':
+          $ref: '#/components/responses/503BypassActive'
+  /providers/image-models:
+    get:
+      operationId: listImageModels
+      summary: List the image models that can be chosen
+      description: >
+        Returns the image models of every provider that is connected, uses its
+        original address and can make pictures. OpenRouter's list is loaded live;
+        the others are fixed. A live list that fails is list_failed in its group,
+        not an error, and does not affect the other groups. adminWrap: 401 / 503
+        under bypass, both before any provider is asked.
+        DISPATCH ORDER: "image-models" is a reserved path segment, matched before
+        the /providers/{id} handler and never a valid provider id.
+      tags:
+      - Providers
+      security:
+      - BearerAuth: []
+      responses:
+        '200':
+          description: The image models, grouped by provider.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ImageModelList'
+        '401':
+          $ref: '#/components/responses/401Unauthorized'
+        '503':
+          $ref: '#/components/responses/503BypassActive'
   /providers/{id}:
     put:
       operationId: updateProvider
@@ -8512,9 +8646,9 @@ paths:
         body carries api_base + protocol (openai-compatible | anthropic), an
         operator-named custom row (Provider.custom: true); any other id → 400
         `unknown provider "<id>"`. A tier "unsupported" catalog provider → 400
-        with its unsupported_reason. The reserved path segments "catalog" and
-        "default-model" are dispatched to their own routes before this one and
-        are never valid provider ids.
+        with its unsupported_reason. The reserved path segments "catalog",
+        "default-model", "image-model" and "image-models" are dispatched to
+        their own routes before this one and are never valid provider ids.
       tags:
       - Providers
       parameters:
@@ -8565,11 +8699,13 @@ paths:
         (1) clear dependents in the agent entity store (primaries cleared,
         fallback entries removed — never re-pointed); (2) remove the provider
         row; (2b) remove ContextSettings.model_overrides rows for the
-        provider; (3) delete the `<id>_API_KEY` credential (not-found counts
-        as success); (3b) evict the provider's entitlement cache entry;
+        provider; (2c) clear agents.defaults.image_creation_model when it
+        names the provider (dependent role `image`); (3) delete the
+        `<id>_API_KEY` credential (not-found counts as success); (3b) evict the provider's entitlement cache entry;
         (4) audit `provider.deleted`; (5) trigger a reload and wait. 404 when
-        the id is not configured (the reserved literals "catalog" and
-        "default-model" are never provider ids); 503 when the credential store
+        the id is not configured (the reserved literals "catalog",
+        "default-model", "image-model" and "image-models" are never provider
+        ids); 503 when the credential store
         is locked (before any change) or under dev-mode bypass
         (RequireNotBypass via the inline requireAdminAuthz wrapper); 401 with
         no authenticated user (no pre-onboarding exception); 409 when the

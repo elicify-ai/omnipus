@@ -556,6 +556,15 @@ export const BashSessionResult = z
   })
   .strict();
 
+export const CreateImageResult = z
+  .object({
+    path: z.string().min(1),
+    shown: z.boolean(),
+    library_ref: LibraryRef.optional(),
+    saved_as: z.enum(["PNG", "JPEG", "WebP"]).optional(),
+  })
+  .strict();
+
 export const DelegationFailure = z
   .object({
     error: z.literal("delegation_denied"),
@@ -600,6 +609,16 @@ export const ToolArgumentRefusal = z
     tool: z.string().min(1).max(128),
     size_chars: z.number().int().min(1),
     cap_chars: z.number().int().min(1),
+  })
+  .strict();
+
+export const ImageFailed = z
+  .object({
+    error: z.literal("image_failed"),
+    kind: z.enum(["not_set_up", "sign_in_again", "no_credit", "plan_used_up", "refused", "connection_dropped", "other"]),
+    reason: z.string().min(1),
+    message: z.string().min(1),
+    tool: z.string().min(1),
   })
   .strict();
 
