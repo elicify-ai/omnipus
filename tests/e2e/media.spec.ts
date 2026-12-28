@@ -381,6 +381,13 @@ test.describe('Picture retry and Stop across tabs', () => {
         const retry = userMessages(viewer).filter({ hasText: 'Make this picture again:' });
         await soft(retry, `${tab}: exactly one rendered retry`).toHaveCount(1);
         await soft(saved(viewer), `${tab}: the retry still uses the saved id`).toHaveCount(1);
+        // An open second tab marks the answer as interrupted; the sentence follows with the next reload, as for every chat.
+        if (tab === 'peer live') {
+          const answer = assistantMessages(viewer).filter({ has: viewer.getByText(FOLLOW_UP_TEXT, { exact: true }) });
+          await soft(thread.getByText('(interrupted)', { exact: true }), `${tab}: exactly one interrupted marker`).toHaveCount(1);
+          await soft(answer.getByText('(interrupted)', { exact: true }), `${tab}: the interrupted marker is visible on the follow-up answer`).toBeVisible();
+          return;
+        }
         const notice = thread.getByText(stopped, { exact: true });
         await soft(notice, `${tab}: exactly one stopped notice`).toHaveCount(1);
         await soft(notice, `${tab}: the stopped notice is visible`).toBeVisible();
