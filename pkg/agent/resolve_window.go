@@ -202,14 +202,14 @@ func LocalWindowConnection(cfg *config.Config, provider, baseURL, model string) 
 // an override naming it is dead and ignored (US-1.AC10).
 //
 // A local provider is asked at the address the turn's request goes to: the
-// saved address of the row modelresolve.Pair picks for the model (#2366). The
+// saved address of the one row the turn uses (modelresolve.Connection, #2366). The
 // catalog's address serves a row without one. A cloud catalog provider is
 // always asked at the catalog's address.
 func lookupWindowRow(cfg *config.Config, provider, model string) windowRow {
 	if p, ok := windowCatalog().Provider(provider); ok {
 		row := windowRow{known: true, locality: p.Locality, baseURL: p.API}
 		if p.Locality == catalog.LocalityLocal {
-			if mc, paired := modelresolve.Pair(cfg, provider, model); paired {
+			if mc, paired := modelresolve.Connection(cfg, provider, model); paired {
 				row.saved = mc
 				if saved := strings.TrimSpace(mc.APIBase); saved != "" {
 					row.baseURL = saved
@@ -225,7 +225,7 @@ func lookupWindowRow(cfg *config.Config, provider, model string) windowRow {
 			}
 			first := customWindowRow(provider, mc)
 			if first.locality == catalog.LocalityLocal {
-				if picked, paired := modelresolve.Pair(cfg, provider, model); paired {
+				if picked, paired := modelresolve.Connection(cfg, provider, model); paired {
 					if row := customWindowRow(provider, picked); row.locality == catalog.LocalityLocal {
 						return row
 					}

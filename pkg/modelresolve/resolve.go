@@ -31,8 +31,9 @@ import (
 //     credential plus an endpoint, and the agent picks the model. When no row
 //     of the named provider offers the model, its first LOCAL row
 //     (catalog.DeriveLocality) takes it anyway: only the local program knows
-//     what is installed, and it answers for a model it does not have. The row
-//     order is the one pkg/agent's candidateProviderRows routes by.
+//     what is installed, and it answers for a model it does not have. Among
+//     several rows of a local provider the pair resolves to the one the turn
+//     uses (Connection, connection.go).
 //  2. A BARE model id with no provider resolves iff exactly one configured,
 //     non-degraded provider offers it. A local provider counts only when its
 //     row names the model. Two providers offering the same model
@@ -115,6 +116,20 @@ func HasConfiguredProvider(cfg *config.Config, provider string) bool {
 // Pair applies the three rules above and returns the matched row (not a
 // clone; callers must not mutate it), or (nil, false).
 func Pair(cfg *config.Config, provider, model string) (*config.ModelConfig, bool) {
+	mc, ok := pair(cfg, provider, model)
+	if !ok || strings.TrimSpace(provider) == "" || !rowIsLocal(mc) {
+		return mc, ok
+	}
+	// A local provider may be saved more than once: the pair resolves to the
+	// row the turn uses (Connection), not to the first one that matches.
+	if row, usable := Connection(cfg, provider, model); usable {
+		return row, true
+	}
+	return mc, true
+}
+
+// pair applies the three rules to the rows in configured order.
+func pair(cfg *config.Config, provider, model string) (*config.ModelConfig, bool) {
 	if cfg == nil {
 		return nil, false
 	}
