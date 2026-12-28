@@ -393,7 +393,7 @@ func (ll *LiveLimits) fetchAndStore(key string, t liveTarget) {
 	now := ll.now()
 	if err != nil || window <= 0 || window > liveLimitsMaxWindow {
 		ll.failedAt[key] = now
-		fields := map[string]any{"provider": t.provider, "model": t.model, "base_url": t.baseURL}
+		fields := map[string]any{"provider": t.provider, "model": t.model, "base_url": liveSafeURL(t.baseURL)}
 		if err != nil {
 			fields["error"] = err.Error()
 		} else {
@@ -407,7 +407,7 @@ func (ll *LiveLimits) fetchAndStore(key string, t liveTarget) {
 	if prev, ok := ll.entries[key]; ok && prev.Window == window {
 		changed = false
 	}
-	ll.entries[key] = liveLimitEntry{Provider: t.provider, BaseURL: t.baseURL, Model: t.model, Window: window, FetchedAt: now}
+	ll.entries[key] = liveLimitEntry{Provider: t.provider, BaseURL: liveSafeURL(t.baseURL), Model: t.model, Window: window, FetchedAt: now}
 	if changed && ll.onLanded != nil {
 		// Off this goroutine and outside ll.mu: the callback re-resolves
 		// windows (a registry reload), which calls back into Lookup.
@@ -512,7 +512,7 @@ func (ll *LiveLimits) fetchOllama(ctx context.Context, t liveTarget) (int, error
 		}
 	} else {
 		logger.DebugCF("agent", "Ollama /api/ps failed; falling back to /api/show",
-			map[string]any{"host": host, "model": t.model, "error": err.Error()})
+			map[string]any{"host": liveSafeURL(host), "model": t.model, "error": err.Error()})
 	}
 	payload, _ := json.Marshal(map[string]string{"model": t.model})
 	body, err := ll.do(ctx, http.MethodPost, host+"/api/show", payload, func(req *http.Request) {
@@ -540,8 +540,9 @@ func (ll *LiveLimits) fetchOllama(ctx context.Context, t liveTarget) (int, error
 
 // do performs one bounded request and returns the body on a 2xx JSON reply.
 func (ll *LiveLimits) do(ctx context.Context, method, rawURL string, payload []byte, auth func(*http.Request)) ([]byte, error) {
+	// No error below repeats the address as it was saved: it may hold a password.
 	if _, err := url.Parse(rawURL); err != nil {
-		return nil, err
+		return nil, errors.New("live limits: the saved address is not a valid URL")
 	}
 	var reader io.Reader
 	if payload != nil {
@@ -549,7 +550,7 @@ func (ll *LiveLimits) do(ctx context.Context, method, rawURL string, payload []b
 	}
 	req, err := http.NewRequestWithContext(ctx, method, rawURL, reader)
 	if err != nil {
-		return nil, err
+		return nil, errors.New("live limits: no request could be built for the saved address")
 	}
 	req.Header.Set("Accept", "application/json")
 	if auth != nil {
@@ -561,7 +562,7 @@ func (ll *LiveLimits) do(ctx context.Context, method, rawURL string, payload []b
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return nil, fmt.Errorf("live limits: %s %s → status %d", method, rawURL, resp.StatusCode)
+		return nil, fmt.Errorf("live limits: %s %s → status %d", method, liveSafeURL(rawURL), resp.StatusCode)
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, liveLimitsMaxBody))
 	if err != nil {
@@ -616,7 +617,21 @@ func liveInt(v any) int {
 }
 
 func liveLimitsKey(provider, baseURL, model string) string {
-	return provider + "\x1f" + baseURL + "\x1f" + model
+	return provider + "\x1f" + liveSafeURL(baseURL) + "\x1f" + model
+}
+
+// liveSafeURL is a saved address as it may be written to the log and to the
+// cache file: a password inside it is replaced (url.URL.Redacted). An address
+// without one comes back unchanged.
+func liveSafeURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "(address not readable)"
+	}
+	if _, has := u.User.Password(); !has {
+		return raw
+	}
+	return u.Redacted()
 }
 
 func liveEntryFresh(e liveLimitEntry, now time.Time) bool {
