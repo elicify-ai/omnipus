@@ -129,7 +129,7 @@ function focusComposer(): void {
   composer?.focus()
 }
 
-/** The person has begun a message: a sign-in step that appears now must not take the next keystrokes. */
+/** The person has begun a message: a card that appears now must not take the next keystrokes. */
 function messageBegun(): boolean {
   const composer = document.querySelector<HTMLTextAreaElement>('[data-testid="chat-input"]')
   return Boolean(composer?.value)
@@ -376,14 +376,14 @@ function PendingForm({ entry, describedBy, onFocusLeft }: { entry: SecretRequest
   const malformed = (request.fields.length < 1 && !signInStep) || request.fields.length > 8
 
   // Focus starts on the first field (FR-109), without a field on the button.
-  // A sign-in step comes while the agent works, so it leaves a message that has
-  // been begun alone: its rest would land in the card. No card takes the focus
-  // from another card.
+  // A card comes while the agent works, so it leaves a message that has been
+  // begun alone: its rest would land in the card. No card takes the focus from
+  // another card.
   useEffect(() => {
     const own = form.current?.closest('[data-testid="secret-request-card"]')
-    if (focusIsInAnotherCard(own) || (signInStep && messageBegun())) onFocusLeft()
+    if (focusIsInAnotherCard(own) || messageBegun()) onFocusLeft()
     else (inputs.current[0] ?? submitButton.current)?.focus()
-  }, [onFocusLeft, signInStep])
+  }, [onFocusLeft])
   // Sending disabled the control that had the focus. After a refusal it comes
   // back to the start, unless the person has gone elsewhere.
   useEffect(() => {

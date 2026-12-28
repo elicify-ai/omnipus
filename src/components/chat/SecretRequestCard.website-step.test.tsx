@@ -207,11 +207,36 @@ describe('Focus when the card appears', () => {
     } finally { box.remove() }
   })
 
-  it('a login card takes the focus as before, also when a message has been begun', () => {
+  // Every other kind of card, with the label of its first field.
+  const KINDS = [
+    ['provider_key', 'API key'], ['mcp_env', 'Token'], ['channel_credential', 'Bot token'], ['mailbox_password', 'Mailbox password'],
+    ['agent_private', 'Variable value'], ['program', 'Program token'], ['website_login', 'User name'], ['unbound', 'Value'],
+  ] as const
+  const cardOf = (kind: (typeof KINDS)[number][0], label: string) => step(
+    [{ key: 'first', label, plain: true }, { key: 'second', label: 'Second field' }],
+    { recipient: { kind, lines: ['Where it is used'] } },
+  )
+
+  it.each(KINDS)('%s: a begun message keeps the focus, its rest stays out of the card, and the card is announced', async (kind, label) => {
     const box = withMessageBox('no SMS')
     try {
-      open(step([{ key: 'username', label: 'User name', plain: true }, { key: 'password', label: 'Password' }], { recipient: { kind: 'website_login', lines: ['Site: https://shop.example'] } }))
-      expect(screen.getByLabelText(/^User name/)).toHaveFocus()
+      open(cardOf(kind, label))
+      expect(box).toHaveFocus()
+      expect(cardStatus().textContent).toBe('Mia needs a secret. The website sent a code to your phone.')
+      await userEvent.setup().keyboard(' came')
+      expect(box).toHaveValue('no SMS came')
+      expect(screen.getByLabelText(new RegExp(`^${label}`))).toHaveValue('')
+      expect(screen.getByLabelText(/^Second field/)).toHaveValue('')
+      expect(api.submit).not.toHaveBeenCalled()
+    } finally { box.remove() }
+  })
+
+  it.each(KINDS)('%s: with an empty message box the focus goes to the first field, without a second announcement', (kind, label) => {
+    const box = withMessageBox('')
+    try {
+      open(cardOf(kind, label))
+      expect(screen.getByLabelText(new RegExp(`^${label}`))).toHaveFocus()
+      expect(cardStatus().textContent).toBe('')
     } finally { box.remove() }
   })
 
