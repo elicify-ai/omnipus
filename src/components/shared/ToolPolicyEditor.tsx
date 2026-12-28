@@ -84,6 +84,11 @@ export interface ToolPolicyEditorProps {
    * nothing is locked.
    */
   globalPolicies?: ToolPolicyValue
+  /**
+   * What the rows show when that differs from the stored values (God Mode in
+   * force). Display only: an edit still starts from `value`.
+   */
+  shownPolicies?: Record<string, ToolPolicy>
   /** Local override names. Tools in this list can be returned to global inheritance. */
   overrideNames?: string[]
   /** Remove a local override so the tool inherits the global ceiling. */
@@ -692,8 +697,9 @@ function McpServerSection({
 type PendingExecutePlanGrant =
   { kind: 'tool'; toolId: string; policy: ToolPolicy }
 
-export function ToolPolicyEditor({ tools, value, onChange, disabled, globalPolicies, overrideNames, onInherit }: ToolPolicyEditorProps) {
+export function ToolPolicyEditor({ tools, value, onChange, disabled, globalPolicies, shownPolicies, overrideNames, onInherit }: ToolPolicyEditorProps) {
   const { policies } = value
+  const shown = shownPolicies ?? policies
   const [pendingGrant, setPendingGrant] = useState<PendingExecutePlanGrant | null>(null)
 
   // ── Partition tools into two buckets ─────────────────────────────────────────
@@ -786,7 +792,7 @@ export function ToolPolicyEditor({ tools, value, onChange, disabled, globalPolic
                 key={cat}
                 categoryKey={cat}
                 tools={catTools}
-                policies={policies}
+                policies={shown}
                 onToolChange={handleToolPolicy}
                 disabled={disabled}
                 globalPolicies={globalPolicies}
@@ -808,7 +814,7 @@ export function ToolPolicyEditor({ tools, value, onChange, disabled, globalPolic
                 key={server}
                 server={server}
                 serverTools={serverTools}
-                policies={policies}
+                policies={shown}
                 onToolChange={handleToolPolicy}
                 onWildcardPolicy={handleWildcardPolicy}
                 disabled={disabled}

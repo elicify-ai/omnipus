@@ -5,6 +5,7 @@
 // not replace it — approving a shell command benefits from seeing both the
 // highlighted command AND the raw args (e.g. run_in_background).
 
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import type { ToolApprovalPreviewContext } from './types'
 
 /**
@@ -104,6 +105,45 @@ export function highlightBinaryInText(
   }
 }
 
+/**
+ * The box of the command: limited in height, so that a long command never
+ * pushes the warning below it out of view. When it cuts something off, its
+ * label says so, and the keyboard can reach and scroll it.
+ */
+function CommandBox({ command, children }: { command: string; children: ReactNode }) {
+  const labelId = useId()
+  const boxRef = useRef<HTMLPreElement>(null)
+  const [isCut, setIsCut] = useState(false)
+
+  useLayoutEffect(() => {
+    const box = boxRef.current
+    if (!box) return undefined
+    const measure = () => setIsCut(box.scrollHeight > box.clientHeight)
+    measure()
+    // The width of the card decides how many lines the command takes.
+    if (typeof ResizeObserver === 'undefined') return undefined
+    const observer = new ResizeObserver(measure)
+    observer.observe(box)
+    return () => observer.disconnect()
+  }, [command])
+
+  return (
+    <>
+      <p id={labelId} className="text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)] mb-[var(--space-1)]">
+        {isCut ? 'Command (scroll to see all)' : 'Command'}
+      </p>
+      <pre
+        ref={boxRef}
+        data-testid="tool-approval-command"
+        {...(isCut ? { role: 'region', tabIndex: 0, 'aria-labelledby': labelId } : {})}
+        className="max-h-16 sm:max-h-24 overflow-y-auto font-mono text-[length:var(--type-utility-xs-size)] bg-[var(--color-surface-2)] rounded-lg px-[var(--space-2-5)] py-[var(--space-2)] whitespace-pre-wrap break-all text-[var(--color-secondary)]"
+      >
+        {children}
+      </pre>
+    </>
+  )
+}
+
 export function BashApprovalPreview({ args }: ToolApprovalPreviewContext) {
   const command = typeof args.command === 'string' && args.command.length > 0 ? args.command : null
   if (!command) return null
@@ -113,14 +153,13 @@ export function BashApprovalPreview({ args }: ToolApprovalPreviewContext) {
 
   return (
     <div>
-      <p className="text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)] mb-[var(--space-1)]">Command</p>
-      <pre className="font-mono text-[length:var(--type-utility-xs-size)] bg-[var(--color-surface-2)] rounded-lg px-[var(--space-2-5)] py-[var(--space-2)] whitespace-pre-wrap break-all text-[var(--color-secondary)]">
+      <CommandBox command={command}>
         {preview.envPrefix && (
           <span className="text-[var(--color-muted)]">{preview.envPrefix} </span>
         )}
         <span className="text-[var(--color-accent)] font-semibold">{preview.binary}</span>
         <span>{preview.args}</span>
-      </pre>
+      </CommandBox>
       {cwd && (
         <p className="mt-[var(--space-1)] text-[length:var(--type-caption-size)] text-[var(--color-muted)]">
           <span className="text-[var(--color-border)]">dir: </span>

@@ -56,8 +56,8 @@ export interface PendingToolApproval {
    */
   segments?: CommandSegmentInfo[]
   /**
-   * omnipus-system-agent K7 / L1 amendment §1.2 R6: the chat the approval
-   * belongs in — the root of the acting session's chain, server-derived.
+   * The chat the approval is shown in, server-derived: the root of the acting
+   * session's chain, or the person's chat an agent started the task from.
    * Undefined when the server omitted it (equal to `sessionId`, or a server
    * that does not send it yet); `approvalChatId` falls back to `sessionId`.
    */
@@ -97,7 +97,9 @@ function k7Fields(source: {
   'rootSessionId' | 'actingAgentName' | 'originLabel' | 'roomRef' | 'offeredActions' | 'allowDurations' | 'skill'
 > {
   return {
-    ...(source.root_session_id ? { rootSessionId: source.root_session_id } : {}),
+    // Always set, so a chat the server no longer names is cleared on an entry
+    // this tab already holds: the card then shows in the asking session.
+    rootSessionId: source.root_session_id || undefined,
     ...(source.acting_agent_name ? { actingAgentName: source.acting_agent_name } : {}),
     ...(source.origin_label ? { originLabel: source.origin_label } : {}),
     ...(source.room_ref ? { roomRef: source.room_ref } : {}),

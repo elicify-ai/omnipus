@@ -67,6 +67,7 @@ import type { Task, TaskTrigger, TaskCreateRequest, TaskUpdateRequest, TaskRun, 
 import { useUiStore } from '@/store/ui'
 import { useAuthStore } from '@/store/auth'
 import { useWorkspaceTeamIds } from '@/hooks/useWorkspaceTeamIds'
+import { AskBeforeStepsField } from '@/components/workspaces/AskBeforeStepsField'
 import { TaskWebsiteLogins } from '@/components/workspaces/TaskWebsiteLogins'
 import { useTaskWebsiteLogins } from '@/components/workspaces/useTaskWebsiteLogins'
 import { AcceptanceCriteriaEditor } from '@/components/workspaces/AcceptanceCriteriaEditor'
@@ -187,6 +188,8 @@ export function CalendarEventSlideOver({
   const [recurrenceFieldTouched, setRecurrenceFieldTouched] = useState(false)
   // session-core FR-017: forces every run into a fresh independent chat.
   const [runIsolated, setRunIsolated] = useState(false)
+  // Every step set to Ask waits for a person in the runs of this task.
+  const [askBeforeSteps, setAskBeforeSteps] = useState(false)
   const [titleError, setTitleError] = useState('')
   const [saveError, setSaveError] = useState<string | null>(null)
   // GOAL-FR-047/FR-053/D-C (R-26) — the calendar slide-over gets the same
@@ -229,6 +232,7 @@ export function CalendarEventSlideOver({
       setCriteria(task.criteria ?? [])
       setDod(task.dod ?? [])
       setRunIsolated(task.run_isolated === true)
+      setAskBeforeSteps(task.ask_before_approval_steps === true)
       if (isRruleTrigger(task.trigger)) {
         const dtstartMs = task.trigger.config.dtstart_ms as number
         const rruleBody = task.trigger.config.rrule as string
@@ -248,6 +252,7 @@ export function CalendarEventSlideOver({
       setCriteria([])
       setDod([])
       setRunIsolated(false)
+      setAskBeforeSteps(false)
       setAnchorDate(initialDate ?? new Date())
       setRecurrence({ kind: 'none' })
     }
@@ -462,6 +467,12 @@ export function CalendarEventSlideOver({
       ? { approved_login_references: websiteLogins.changedReferences }
       : {}
 
+    // Absent means off for a new task and "leave it" for a stored one, so the
+    // box is sent only when it differs from what is stored.
+    const askField = askBeforeSteps === (task?.ask_before_approval_steps === true)
+      ? {}
+      : { ask_before_approval_steps: askBeforeSteps }
+
     if (task) {
       updateMutation.mutate({
         title: trimmed,
@@ -471,6 +482,7 @@ export function CalendarEventSlideOver({
         dod,
         trigger,
         run_isolated: runIsolated,
+        ...askField,
         ...approvedLogins,
       })
     } else {
@@ -486,6 +498,7 @@ export function CalendarEventSlideOver({
         dod,
         trigger,
         run_isolated: runIsolated,
+        ...askField,
         ...approvedLogins,
         // Fold the buffered create-mode checklist into the new task; omit when
         // empty to keep the request minimal.
@@ -687,6 +700,13 @@ export function CalendarEventSlideOver({
               </p>
             </div>
           </div>
+
+          <AskBeforeStepsField
+            id="ces-ask-before-steps"
+            checked={askBeforeSteps}
+            onCheckedChange={setAskBeforeSteps}
+            disabled={isPending}
+          />
 
           {/* FR-020: upcoming fires preview, server-sourced (edit mode, active RRULE only) */}
           {isEditingExistingRrule && previewError && (
