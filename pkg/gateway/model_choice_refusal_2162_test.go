@@ -12,6 +12,7 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/agent"
 	generated "github.com/elicify-ai/omnipus/pkg/api/generated"
+	"github.com/elicify-ai/omnipus/pkg/channels"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/stretchr/testify/assert"
@@ -92,6 +93,8 @@ func TestModelChoice2162Row31_ModelNameIsValidatedBeforeIntake(t *testing.T) {
 	}
 }
 
+const choiceRefusedPersonAnswer = "fixture answered"
+
 type choiceRefusedPersonRequest struct {
 	provider, model string
 	limit, copies   int
@@ -127,7 +130,7 @@ func choiceRefusedPersonProvider(t *testing.T, provider, model, input string, ca
 			key = "delta"
 		}
 		body, err := json.Marshal(map[string]any{"choices": []any{map[string]any{
-			"index": 0, key: map[string]string{"role": "assistant", "content": "fixture answered"}, "finish_reason": "stop",
+			"index": 0, key: map[string]string{"role": "assistant", "content": choiceRefusedPersonAnswer}, "finish_reason": "stop",
 		}}})
 		if err != nil {
 			t.Errorf("encode provider response: %v", err)
@@ -150,12 +153,25 @@ func choiceRefusedPersonProvider(t *testing.T, provider, model, input string, ca
 }
 
 func TestModelChoice2162Row27c_RefusedPersonMessageReachesNextTurnOnce(t *testing.T) {
+	t.Run("after_worker_drains", func(t *testing.T) {
+		testRefusedPersonMessageFollowUp(t, false)
+	})
+	t.Run("while_turn_ends", func(t *testing.T) {
+		testRefusedPersonMessageFollowUp(t, true)
+	})
+}
+
+func testRefusedPersonMessageFollowUp(t *testing.T, holdTurnEnd bool) {
+	t.Helper()
 	const (
-		input    = "[scope2162:person-message-with-removed-model]"
-		provider = "retention-fixture-configured"
-		model    = "retention-fixture-default"
-		window   = 128000
-		limit    = 16384
+		input       = "[scope2162:person-message-with-removed-model]"
+		nextInput   = "[scope2162:next-valid-person-message]"
+		firstChatID = "effort-production"
+		nextChatID  = "scope2162-follow-up-connection"
+		provider    = "retention-fixture-configured"
+		model       = "retention-fixture-default"
+		window      = 128000
+		limit       = 16384
 	)
 	calls := make(chan choiceRefusedPersonRequest, 16)
 	home := t.TempDir()
@@ -174,19 +190,55 @@ func TestModelChoice2162Row27c_RefusedPersonMessageReachesNextTurnOnce(t *testin
 	f := newEffortProductionTurn(t, cfg)
 	f.handler.home = home
 	f.wc.userID = "scope2162-person"
+	// The worker stops typing for its original input after publishing its
+	// reply. In the held case that input is the refused turn, whose worker
+	// drains and answers the follow-up itself.
+	workerChatID := nextChatID
+	if holdTurnEnd {
+		workerChatID = firstChatID
+	}
+	settled := make(chan struct{})
+	manager := channels.NewManagerForTesting(nil)
+	manager.RecordTypingStop("webchat", workerChatID, func() { close(settled) })
+	f.al.SetChannelManager(manager)
 	workspace := testHarnessWorkspaceMembershipID
 	require.NoError(t, f.al.GetSessionStore().SetMeta(f.sid, session.MetaPatch{Owner: &f.wc.userID, WorkspaceID: &workspace}))
 	ctx, cancel := context.WithTimeout(t.Context(), busDeliveryTimeout)
 	defer cancel()
 	sub := f.al.SubscribeEvents(256)
 	defer f.al.UnsubscribeEvents(sub.ID)
-	f.handler.handleChatMessageWithChoice(ctx, "effort-production", f.sid, input, "mia", nil, "removed-model",
+	events := sub.C
+	releaseTurnEnd := make(chan struct{})
+	if holdTurnEnd {
+		// The synchronous tap runs after gateway delivery and before the
+		// worker can drain steering. Expose the event to the test before
+		// blocking its emitter, without changing production event delivery.
+		tapped := make(chan agent.Event, 256)
+		f.al.SetEventSyncTap(func(event agent.Event) {
+			f.handler.hubSyncTap(event)
+			select {
+			case tapped <- event:
+			case <-ctx.Done():
+				return
+			}
+			if p, ok := event.Payload.(agent.TurnEndPayload); ok && event.Kind == agent.EventKindTurnEnd && p.SessionID == f.sid && p.ChatID == firstChatID {
+				select {
+				case <-releaseTurnEnd:
+				case <-ctx.Done():
+				}
+			}
+		})
+		t.Cleanup(func() { f.al.SetEventSyncTap(f.handler.hubSyncTap) })
+		events = tapped
+	}
+	f.handler.handleChatMessageWithChoice(ctx, firstChatID, f.sid, input, "mia", nil, "removed-model",
 		frameEffortChoice{provider: "removed-provider"}, workspace, "scope2162-first-person", nil, nil, f.wc)
 	var visible []string
+	var refusedSessionKey string
 refused:
 	for {
 		select {
-		case event := <-sub.C:
+		case event := <-events:
 			switch p := event.Payload.(type) {
 			case agent.ErrorPayload:
 				if p.SessionID == f.sid && p.Message != "" && event.Kind == agent.EventKindError {
@@ -195,6 +247,7 @@ refused:
 			case agent.TurnEndPayload:
 				if event.Kind == agent.EventKindTurnEnd && p.SessionID == f.sid {
 					assert.Equal(t, agent.TurnEndStatusError, p.Status)
+					refusedSessionKey = event.Meta.SessionKey
 					break refused
 				}
 			}
@@ -204,17 +257,43 @@ refused:
 	}
 	require.Contains(t, visible, string(agent.CodeModelUnavailable), "model refusal must be visible in the person's chat")
 	require.Empty(t, calls, "refused person's input must not call a provider")
-	// Attach another connection owned by the same person to this same
-	// session. Its delivery ID distinguishes the answer from the first
-	// refused turn's outbound reply, which can still be in the bus.
-	const nextChatID = "scope2162-follow-up-connection"
+	if !holdTurnEnd {
+		// The worker publishes the refusal after closing its steering queue.
+		// Sending after that boundary exercises a separate turn, not steering.
+		select {
+		case refusal := <-f.msgBus.OutboundChan():
+			require.Equal(t, f.sid, refusal.SessionID)
+			require.Equal(t, firstChatID, refusal.ChatID)
+		case <-ctx.Done():
+			t.Fatal("refused turn did not publish its reply after draining steering")
+		}
+	}
+	// Attach a second connection owned by the same person to this session.
 	nextConn := makeTestConn()
 	nextConn.userID = f.wc.userID
 	nextConn.sendCh = make(chan []byte, 1024)
 	t.Cleanup(nextConn.close)
 	bindTestConnToSession(f.handler, nextChatID, f.sid, nextConn)
-	f.handler.handleChatMessageWithChoice(ctx, nextChatID, f.sid, "[scope2162:next-valid-person-message]", "mia", nil, model,
+	f.handler.handleChatMessageWithChoice(ctx, nextChatID, f.sid, nextInput, "mia", nil, model,
 		frameEffortChoice{provider: provider}, workspace, "scope2162-second-person", nil, nil, nextConn)
+	if holdTurnEnd {
+	steered:
+		for {
+			select {
+			case event := <-events:
+				if p, ok := event.Payload.(agent.InterruptReceivedPayload); ok && event.Kind == agent.EventKindInterruptReceived && event.Meta.SessionKey == refusedSessionKey && p.Kind == agent.InterruptKindSteering {
+					require.Equal(t, "user", p.Role)
+					require.Equal(t, len(nextInput), p.ContentLen)
+					require.Equal(t, 1, p.QueueDepth)
+					close(releaseTurnEnd)
+					t.Log("follow-up entered the steering queue before releasing the refused turn")
+					break steered
+				}
+			case <-ctx.Done():
+				t.Fatal("valid follow-up was not admitted as steering while the refused turn was held")
+			}
+		}
+	}
 	select {
 	case got := <-calls:
 		assert.Equal(t, choiceRefusedPersonRequest{provider, model, limit, 1}, got,
@@ -222,18 +301,36 @@ refused:
 	case <-ctx.Done():
 		t.Fatal("valid follow-up did not reach the provider")
 	}
+answered:
 	for {
 		select {
 		case answer := <-f.msgBus.OutboundChan():
-			if answer.ChatID != nextChatID {
+			if answer.Content != choiceRefusedPersonAnswer {
 				continue
 			}
 			require.Equal(t, f.sid, answer.SessionID, "valid follow-up must complete in the original chat")
-			require.Equal(t, "fixture answered", answer.Content)
+			require.Contains(t, []string{firstChatID, nextChatID}, answer.ChatID, "valid follow-up used neither of the person's test connections")
+			t.Logf("follow-up answer delivered on %s", answer.ChatID)
+			break answered
+		case <-ctx.Done():
+			t.Fatal("valid follow-up did not deliver the expected answer")
+		}
+	}
+	select {
+	case <-settled:
+	case <-ctx.Done():
+		t.Fatal("replying worker did not stop typing after publishing the answer")
+	}
+	for {
+		select {
+		case extra, ok := <-f.msgBus.OutboundChan():
+			require.True(t, ok, "outbound queue closed before the duplicate check finished")
+			if extra.SessionID == f.sid && extra.Content == choiceRefusedPersonAnswer {
+				t.Errorf("valid follow-up delivered a second answer on %q", extra.ChatID)
+			}
+		default:
 			assert.Empty(t, calls, "valid follow-up must make exactly one provider request")
 			return
-		case <-ctx.Done():
-			t.Fatal("valid follow-up did not complete on its own connection")
 		}
 	}
 }
