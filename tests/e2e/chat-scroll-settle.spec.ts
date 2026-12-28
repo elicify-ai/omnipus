@@ -427,15 +427,30 @@ async function holdHighlightTheme(page: Page) {
   let release!: () => void
   const ready = new Promise<void>(resolve => { release = resolve })
   const requests: string[] = []
-  const handler = async (route: Route) => {
+  const running = new Set<Promise<void>>()
+  const handler = (route: Route) => {
     requests.push(route.request().url())
-    const response = await route.fetch()
-    await ready
-    await route.fulfill({ response })
+    const task = (async () => {
+      const response = await route.fetch()
+      await ready
+      await route.fulfill({ response })
+    })()
+    running.add(task)
+    void task.catch(() => {}).finally(() => running.delete(task))
+    return task
   }
   const pattern = '**/assets/vitesse-dark-*.js'
   await page.route(pattern, handler)
-  return { requests, release, dispose: async () => { release(); await page.unroute(pattern, handler) } }
+  return {
+    requests, release,
+    dispose: async () => {
+      release()
+      // Let the running handler finish before removing the route; otherwise its
+      // "Route is already handled!" error hides the check that ended the test.
+      while (running.size > 0) await Promise.allSettled([...running])
+      await page.unroute(pattern, handler)
+    },
+  }
 }
 
 async function readLastCodeRow(page: Page, position?: string, measureNatural = false) {
