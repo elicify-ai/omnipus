@@ -143,6 +143,19 @@ func resolveMediaRefsForTurn(
 				continue
 			}
 
+			// The file is looked for before its content is checked: a file that is
+			// gone is a missing file (S-12), not a changed one.
+			info, err := os.Stat(localPath)
+			if err != nil {
+				name := sanitizeInjectedName(fallbackName(meta.Filename, ref))
+				logger.WarnCF("agent", "Failed to stat media file — attachment unavailable", map[string]any{
+					"path":  localPath,
+					"error": err.Error(),
+				})
+				contentInjections = append(contentInjections, missingAttachedFile(ref, localPath, callerWorkspace, name, err))
+				continue
+			}
+
 			// FR-002: sha256-on-read verification for workspace refs. The path-
 			// returning resolver (ResolvePathWithCaller) intentionally skips the
 			// integrity check for transport-only consumers; the decode-bound agent
@@ -162,17 +175,6 @@ func resolveMediaRefsForTurn(
 					)
 					continue
 				}
-			}
-
-			info, err := os.Stat(localPath)
-			if err != nil {
-				name := sanitizeInjectedName(fallbackName(meta.Filename, ref))
-				logger.WarnCF("agent", "Failed to stat media file — attachment unavailable", map[string]any{
-					"path":  localPath,
-					"error": err.Error(),
-				})
-				contentInjections = append(contentInjections, missingAttachedFile(ref, localPath, callerWorkspace, name, err))
-				continue
 			}
 
 			// FR-007a: record that this turn references the workspace
