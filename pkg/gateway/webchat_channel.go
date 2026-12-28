@@ -33,18 +33,10 @@ type webchatChannel struct {
 	mu       sync.Mutex
 	streamed map[string]bool
 
-	// turnIdentity carries the turn_id/message_id of the MOST RECENT turn a
-	// wsStreamer finalized for a given chatID, recorded by
-	// wsStreamerFinalize.publishDone (websocket_streamer.go) immediately
-	// before it decides whether to markStreamed. Send's fallback path
-	// (below) consumes it so a frame built directly here — bypassing the
-	// streamer's own Update/Finalize, which already stamp TurnId/MessageId
-	// — still carries the SAME identity a live frame would have, instead of
-	// a nil turn_id/message_id. Populated for every non-shadow Finalize,
-	// including the cases markStreamed itself skips (a distinct terminal
-	// notice after already-persisted narration; a turn that streamed no
-	// tokens at all) — exactly the cases whose delivery actually falls
-	// through to Send().
+	// turnIdentity carries the finalized turn and its saved message ID.
+	// If streamed is set, the identity belongs to that mark until it is
+	// consumed. Otherwise, Send uses the recorded identity to stamp the
+	// fallback frames for a turn whose outcome did not stream.
 	turnIdentity map[string]turnIdentity
 }
 
@@ -79,10 +71,16 @@ func newWebchatChannel(wsHandler *WSHandler) *webchatChannel {
 	}
 }
 
-func (c *webchatChannel) markStreamed(chatID string) {
+func (c *webchatChannel) markStreamed(chatID string, identity ...turnIdentity) {
 	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(identity) != 0 {
+		if owner := c.turnIdentity[chatID].turnID; c.streamed[chatID] && owner != "" && owner != identity[0].turnID {
+			return // leave a delayed Send its own mark
+		}
+		c.turnIdentity[chatID] = identity[0]
+	}
 	c.streamed[chatID] = true
-	c.mu.Unlock()
 }
 
 // recordTurnIdentity stashes the turn/message identity of the turn a
@@ -94,8 +92,13 @@ func (c *webchatChannel) recordTurnIdentity(chatID, turnID, messageID string) {
 		return
 	}
 	c.mu.Lock()
+	defer c.mu.Unlock()
+	// A delayed Send may still need the previous turn's mark. Do not
+	// attach this unstreamed identity to a mark owned by that turn.
+	if c.streamed[chatID] && c.turnIdentity[chatID].turnID != "" && c.turnIdentity[chatID].turnID != turnID {
+		return
+	}
 	c.turnIdentity[chatID] = turnIdentity{turnID: turnID, messageID: messageID}
-	c.mu.Unlock()
 }
 
 // consumeTurnIdentity returns and clears the most recently recorded turn
@@ -116,18 +119,19 @@ func (c *webchatChannel) IsRunning() bool                       { return true }
 func (c *webchatChannel) IsAllowed(_ string) bool               { return true }
 func (c *webchatChannel) IsAllowedSender(_ bus.SenderInfo) bool { return true }
 
-// consumeStreamedState consumes the chat's streamed-flag bookkeeping exactly
-// as the ordinary Send path does — the flag and, when it was set, the stale
-// recorded turn identity (#1857 X1) — and reports whether a flag was set.
-// Used by the async-feedback markers (P6 fix round 1, B2/B3): a completion
-// delivered as a system replay row still owns this bookkeeping, and a
-// fallback completion must not be swallowed by a stale flag.
-func (c *webchatChannel) consumeStreamedState(chatID string) bool {
+// consumeStreamedState consumes the duplicate-suppression mark and its
+// identity, returning whether the mark was set. Turn-end callers must name
+// the owning turn. Only when no fallback will be sent can an identity without
+// a mark be discarded. The async feedback path keeps its chat-wide behavior.
+func (c *webchatChannel) consumeStreamedState(chatID, turnID string, noFallback bool) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if turnID != "" && c.turnIdentity[chatID].turnID != turnID {
+		return false
+	}
 	alreadyStreamed := c.streamed[chatID]
-	delete(c.streamed, chatID) // consume the flag
-	if alreadyStreamed {
+	delete(c.streamed, chatID)
+	if alreadyStreamed || noFallback {
 		delete(c.turnIdentity, chatID)
 	}
 	return alreadyStreamed
@@ -159,7 +163,7 @@ func (c *webchatChannel) Send(_ context.Context, msg bus.OutboundMessage) error 
 	// streamed flag and any recorded turn identity are cleared — but the text
 	// itself must not also arrive as assistant token/done.
 	if msg.AsyncFeedbackLiveNotice {
-		c.consumeStreamedState(msg.ChatID)
+		c.consumeStreamedState(msg.ChatID, "", false)
 		return nil
 	}
 
@@ -168,23 +172,10 @@ func (c *webchatChannel) Send(_ context.Context, msg bus.OutboundMessage) error 
 	// any stale streamed flag (and stale identity) first so the ordinary
 	// delivery below actually reaches the user.
 	if msg.AsyncFeedbackFallback {
-		c.consumeStreamedState(msg.ChatID)
+		c.consumeStreamedState(msg.ChatID, "", false)
 	}
 
-	c.mu.Lock()
-	alreadyStreamed := c.streamed[msg.ChatID]
-	delete(c.streamed, msg.ChatID) // consume the flag
-	if alreadyStreamed {
-		// #1857 X1 fix B: the streamed turn's identity was recorded for a
-		// fallback that is not happening. Consume it with the flag, or a
-		// later turn with no streamer (a refusal before any stream) would
-		// stamp this turn's ids on its own frames and the SPA would drop
-		// them as late tokens of the finished bubble.
-		delete(c.turnIdentity, msg.ChatID)
-	}
-	c.mu.Unlock()
-
-	if alreadyStreamed {
+	if c.consumeStreamedState(msg.ChatID, "", false) {
 		slog.Debug("webchat: skipping Send — response already delivered via streaming", "chat_id", msg.ChatID)
 		return nil
 	}
