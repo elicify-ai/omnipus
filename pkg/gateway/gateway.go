@@ -1564,6 +1564,13 @@ func (rc *runContextWithOptions) wireSystemTools() {
 			}
 			return rc.runningServices.restAPIRef.previewOutboundChange(ctx, change)
 		},
+		AuditImageModelChange: func(ctx context.Context, old, next *config.ImageCreationModel) {
+			if rc.runningServices == nil || rc.runningServices.restAPIRef == nil {
+				slog.Error("gateway: image model change audit is not wired")
+				return
+			}
+			rc.runningServices.restAPIRef.auditImageModelChangeByAgent(ctx, old, next)
+		},
 		AuditChannelOutboundRefusal: func(ctx context.Context, change systools.ChannelOutboundChange, reason string) {
 			if rc.runningServices == nil || rc.runningServices.restAPIRef == nil {
 				slog.Error("gateway: channel outbound refusal audit is not wired", "channel", change.ID, "reason", reason)
