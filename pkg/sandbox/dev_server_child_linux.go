@@ -12,13 +12,13 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// awaitChildEnded returns when the child process pid has ended. It does not
-// collect it (WNOWAIT): the ended process stays listed, and its number stays
-// taken, until its owner collects it.
 // devServerChildHeld: a child's end can be noticed here while its number
 // stays taken.
 const devServerChildHeld = true
 
+// awaitChildEnded returns when the child process pid has ended. It does not
+// collect it (WNOWAIT): the ended process stays listed, and its number stays
+// taken, until its owner collects it.
 func awaitChildEnded(pid int) error {
 	for {
 		var info unix.Siginfo

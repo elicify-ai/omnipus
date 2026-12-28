@@ -8,7 +8,8 @@ package sandbox
 
 import "errors"
 
-// awaitChildEnded can't see a child's end here without collecting it.
+// devServerChildHeld: a child's number is not held here after its end.
 const devServerChildHeld = false
 
+// awaitChildEnded can't see a child's end here without collecting it.
 func awaitChildEnded(int) error { return errors.ErrUnsupported }

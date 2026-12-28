@@ -31,9 +31,6 @@ func (t *WebServeTool) SetPreviewPostStartLimitsHookForTest(fn func() error) {
 	t.devStartChild = func(
 		parts []string, workspaceDir, logRoot string, env []string, port int32, limits sandbox.Limits,
 	) (*sandbox.DevServerChild, *sandbox.BackgroundLog, error) {
-		return sandbox.StartDevServerChildWithLimitsFaultForTest(parts, workspaceDir, logRoot, env, port, limits, fault(fn))
+		return sandbox.StartDevServerChildWithLimitsFaultForTest(parts, workspaceDir, logRoot, env, port, limits, fn)
 	}
 }
-
-// fault names fn's role in the call above.
-func fault(fn func() error) func() error { return fn }

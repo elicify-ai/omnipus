@@ -147,13 +147,27 @@ func stopDevServerProcess(pid int, child *DevServerChild, hooks devServerStopHoo
 	if err == nil {
 		err = send(syscall.SIGKILL)
 	}
+	return target.forcedOutcome(err)
+}
+
+// killDevServerChild ends an owned program and its group at once: SIGKILL
+// without a polite stop before it. Its outcome is that of
+// stopDevServerProcess.
+func killDevServerChild(child *DevServerChild) error {
+	target, _ := devServerStopTarget(child.pid, child) // an owned program always has a target
+	return target.forcedOutcome(target.signal(syscall.SIGKILL))
+}
+
+// forcedOutcome is the outcome of a forced stop whose signal returned err. It
+// waits for the end of what the signal reached.
+func (t devServerTarget) forcedOutcome(err error) error {
 	switch {
 	case err == nil:
-		if target.gone(devServerKillWait) {
+		if t.gone(devServerKillWait) {
 			return nil
 		}
 		return ErrDevServerStillRunning
-	case devServerSignalFoundNothing(err) || target.gone(0):
+	case devServerSignalFoundNothing(err) || t.gone(0):
 		return nil
 	}
 	return fmt.Errorf("%w: the forced stop was refused: %w", ErrDevServerStillRunning, err)
