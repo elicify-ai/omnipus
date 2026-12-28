@@ -74,6 +74,13 @@ func cardNoteLines(text string) string {
 // chat, and with the real web chat message fields left to the sending helper.
 func newCardNoteFixture(t *testing.T) *secretWakeAcceptanceFixture {
 	t.Helper()
+	return newCardNoteFixtureWithModel(t, nil)
+}
+
+// newCardNoteFixtureWithModel is the same fixture with the test's own model at
+// the model edge; nil keeps the recording fake.
+func newCardNoteFixtureWithModel(t *testing.T, model providers.LLMProvider) *secretWakeAcceptanceFixture {
+	t.Helper()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("OMNIPUS_HOME", home)
@@ -99,7 +106,10 @@ func newCardNoteFixture(t *testing.T) *secretWakeAcceptanceFixture {
 	cfg.Sandbox.ToolPolicies["message_parent"] = "allow"
 	cfg.Sandbox.ToolVisibility = freshInstallLevels(map[string]string{"request_secret": config.VisibilityFull})
 	cfg.Performance.MaxParallelAgents = 1
-	al := mustNewAgentLoop(t, cfg, msgBus, provider)
+	if model == nil {
+		model = provider
+	}
+	al := mustNewAgentLoop(t, cfg, msgBus, model)
 	t.Cleanup(al.Close)
 	t.Cleanup(provider.open)
 	installTestSessionLauncher(t, al)
@@ -116,6 +126,16 @@ func newCardNoteFixture(t *testing.T) *secretWakeAcceptanceFixture {
 // old loop is closed and a new one opens the same home and runs the same boot
 // recovery of saved cards.
 func restartCardNoteFixture(t *testing.T, f *secretWakeAcceptanceFixture) *secretWakeAcceptanceFixture {
+	t.Helper()
+	restarted, recoverErr := reopenCardNoteFixture(t, f)
+	require.NoError(t, recoverErr)
+	require.NoError(t, restarted.al.SecretRequests().RetryResumes())
+	return restarted
+}
+
+// reopenCardNoteFixture restarts the loop and returns what the boot recovery
+// of saved cards said, for rows where that recovery fails.
+func reopenCardNoteFixture(t *testing.T, f *secretWakeAcceptanceFixture) (*secretWakeAcceptanceFixture, error) {
 	t.Helper()
 	cfg, home, store := f.al.GetConfig(), f.home, f.store
 	f.al.Close()
@@ -134,15 +154,22 @@ func restartCardNoteFixture(t *testing.T, f *secretWakeAcceptanceFixture) *secre
 	al.WireSysagentDeps(&systools.Deps{Home: home, GetCfg: al.GetConfig, CredStore: store})
 	reg := al.SecretRequests()
 	require.NotNil(t, reg)
-	require.NoError(t, reg.Recover())
-	require.NoError(t, reg.RetryResumes())
-	return &secretWakeAcceptanceFixture{al: al, bus: msgBus, store: store, provider: provider, home: home, root: f.root}
+	recoverErr := reg.Recover()
+	return &secretWakeAcceptanceFixture{al: al, bus: msgBus, store: store, provider: provider, home: home, root: f.root}, recoverErr
 }
 
 // sendCardNoteMessage sends a person's web chat message into one session the
 // way the gateway does: the user entry is on the transcript, the message
 // carries the signed-in account, and one ordinary turn runs.
 func sendCardNoteMessage(t *testing.T, f *secretWakeAcceptanceFixture, sessionID, agentID, owner, content string) {
+	t.Helper()
+	_, err := cardNoteTurn(t, f, sessionID, agentID, owner, content)
+	require.NoError(t, err)
+}
+
+// cardNoteTurn is sendCardNoteMessage that hands back the turn's answer and
+// error, for rows whose turn is meant to fail.
+func cardNoteTurn(t *testing.T, f *secretWakeAcceptanceFixture, sessionID, agentID, owner, content string) (string, error) {
 	t.Helper()
 	require.NoError(t, f.al.GetSessionStore().AppendTranscript(sessionID, session.TranscriptEntry{
 		ID:        fmt.Sprintf("card-note-user-%d", time.Now().UnixNano()),
@@ -166,8 +193,8 @@ func sendCardNoteMessage(t *testing.T, f *secretWakeAcceptanceFixture, sessionID
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	_, _, err := f.al.processMessage(ctx, msg)
-	require.NoError(t, err)
+	answer, _, err := f.al.processMessage(ctx, msg)
+	return answer, err
 }
 
 func cardNoteChatSession(t *testing.T, f *secretWakeAcceptanceFixture, agentID, owner string) string {

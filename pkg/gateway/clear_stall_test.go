@@ -13,6 +13,7 @@ package gateway
 // the production implementations.
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -61,6 +62,7 @@ type clearStallProvider struct {
 	startGate chan struct{}
 	startOnce sync.Once
 	script    func(call int, onChunk func(string)) (*providers.LLMResponse, error)
+	requests  [][]providers.Message // every model request, in call order
 }
 
 func newClearStallProvider(script func(call int, onChunk func(string)) (*providers.LLMResponse, error)) *clearStallProvider {
@@ -75,27 +77,27 @@ func (p *clearStallProvider) GetDefaultModel() string { return "clear-stall-mode
 
 func (p *clearStallProvider) Chat(
 	ctx context.Context,
-	_ []providers.Message,
+	messages []providers.Message,
 	_ []providers.ToolDefinition,
 	_ string,
 	_ map[string]any,
 ) (*providers.LLMResponse, error) {
-	return p.next(ctx, nil)
+	return p.next(ctx, messages, nil)
 }
 
 func (p *clearStallProvider) ChatStream(
 	ctx context.Context,
-	_ []providers.Message,
+	messages []providers.Message,
 	_ []providers.ToolDefinition,
 	_ string,
 	_ map[string]any,
 	onChunk func(string),
 	_ providers.OnToolCallProgress,
 ) (*providers.LLMResponse, error) {
-	return p.next(ctx, onChunk)
+	return p.next(ctx, messages, onChunk)
 }
 
-func (p *clearStallProvider) next(ctx context.Context, onChunk func(string)) (*providers.LLMResponse, error) {
+func (p *clearStallProvider) next(ctx context.Context, messages []providers.Message, onChunk func(string)) (*providers.LLMResponse, error) {
 	select {
 	case <-p.startGate:
 	case <-ctx.Done():
@@ -104,8 +106,24 @@ func (p *clearStallProvider) next(ctx context.Context, onChunk func(string)) (*p
 	p.mu.Lock()
 	call := p.calls
 	p.calls++
+	p.requests = append(p.requests, append([]providers.Message(nil), messages...))
 	p.mu.Unlock()
 	return p.script(call, onChunk)
+}
+
+// request returns the whole text of one model request.
+func (p *clearStallProvider) request(call int) string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if call >= len(p.requests) {
+		return ""
+	}
+	var b strings.Builder
+	for _, m := range p.requests[call] {
+		b.WriteString(m.Content)
+		b.WriteString("\n")
+	}
+	return b.String()
 }
 
 func (p *clearStallProvider) callCount() int {
@@ -194,20 +212,74 @@ type clearStallEnv struct {
 	cancelRun  context.CancelFunc
 	runDone    chan error
 	readerDone chan struct{}
+	msgBus     *bus.MessageBus
+	// otherCookie signs in the second account, when the options name one.
+	otherCookie string
+	// settled closes when a turn gave up its fallback delivery; nil-safe to
+	// wait on only when canSettle is true.
+	settled   chan struct{}
+	canSettle bool
+}
+
+// clearStallOptions adds what only some rows need to the one gateway fixture.
+type clearStallOptions struct {
+	slowContent     string
+	otherUser       string
+	credentialStore bool
+	watchSettle     bool
+}
+
+type clearStallSettler interface {
+	SettleStreamedResponse(channel, chatID, turnID string, noFallback bool) bool
+}
+
+// clearStallSettleWatch is the production fallback streamer (the WSHandler)
+// with one observation added: it signals after a turn said no fallback will
+// follow. Every call is passed on unchanged.
+type clearStallSettleWatch struct {
+	*WSHandler
+	once    sync.Once
+	settled chan struct{}
+}
+
+func (w *clearStallSettleWatch) SettleStreamedResponse(channel, chatID, turnID string, noFallback bool) bool {
+	settler, ok := any(w.WSHandler).(clearStallSettler)
+	if !ok {
+		return false
+	}
+	done := settler.SettleStreamedResponse(channel, chatID, turnID, noFallback)
+	if noFallback && channel == "webchat" {
+		w.once.Do(func() { close(w.settled) })
+	}
+	return done
 }
 
 func newClearStallEnv(t *testing.T, provider *clearStallProvider, slowContent string) *clearStallEnv {
 	t.Helper()
+	return newClearStallEnvWith(t, provider, clearStallOptions{slowContent: slowContent})
+}
+
+func newClearStallEnvWith(t *testing.T, provider *clearStallProvider, opts clearStallOptions) *clearStallEnv {
+	t.Helper()
+	slowContent := opts.slowContent
 	t.Setenv("OMNIPUS_BEARER_TOKEN", "")
 	home := t.TempDir()
 	t.Setenv("OMNIPUS_HOME", home)
-	cookie, _ := laneCSeedStoreUser(t, home, clearStallUser)
+	cookie, otherCookie := "", ""
+	users := []config.UserConfig{{Username: clearStallUser}}
+	if opts.otherUser == "" {
+		cookie, _ = laneCSeedStoreUser(t, home, clearStallUser)
+	} else {
+		cookies := laneCSeedStoreUsers(t, home, clearStallUser, opts.otherUser)
+		cookie, otherCookie = cookies[clearStallUser], cookies[opts.otherUser]
+		users = append(users, config.UserConfig{Username: opts.otherUser})
+	}
 	workspaceDir := filepath.Join(home, "workspace")
 	require.NoError(t, os.MkdirAll(workspaceDir, 0o755))
 	cfg := &config.Config{
 		Gateway: config.GatewayConfig{
 			Host: "127.0.0.1", Port: 0,
-			Users: []config.UserConfig{{Username: clearStallUser}},
+			Users: users,
 		},
 		Agents: config.AgentsConfig{
 			Defaults: config.AgentDefaults{
@@ -233,10 +305,17 @@ func newClearStallEnv(t *testing.T, provider *clearStallProvider, slowContent st
 	msgBus := bus.NewMessageBus()
 	t.Cleanup(msgBus.Close)
 	al := mustAgentLoop(t, cfg, msgBus, provider)
-	env := &clearStallEnv{home: home, cookie: cookie, cfg: cfg, al: al, provider: provider}
+	env := &clearStallEnv{home: home, cookie: cookie, otherCookie: otherCookie, cfg: cfg, al: al, provider: provider, msgBus: msgBus}
 	t.Cleanup(func() { env.shutdown(t) })
 
-	al.WireSysagentDeps(&systools.Deps{Home: cfg.Agents.Defaults.Home, GetCfg: al.GetConfig})
+	deps := &systools.Deps{Home: cfg.Agents.Defaults.Home, GetCfg: al.GetConfig}
+	if opts.credentialStore {
+		store := credentials.NewStore(filepath.Join(home, "credentials.json"))
+		require.NoError(t, store.UnlockWithKey(bytes.Repeat([]byte{0x39}, 32)))
+		t.Cleanup(store.Close)
+		deps.CredStore = store
+	}
+	al.WireSysagentDeps(deps)
 	reg := newApprovalRegistryV2(64, 300*time.Second)
 	reg.terminalRetention = 0
 	handler := newWSHandler(msgBus, al, "")
@@ -250,7 +329,13 @@ func newClearStallEnv(t *testing.T, provider *clearStallProvider, slowContent st
 	mgr, err := channels.NewManager(cfg, credentials.SecretBundle{}, msgBus, media.NewFileMediaStore())
 	require.NoError(t, err, "SETUP: real channels.Manager")
 	env.mgr = mgr
-	mgr.SetStreamFallback(handler)
+	if opts.watchSettle {
+		env.settled = make(chan struct{})
+		_, env.canSettle = any(handler).(clearStallSettler)
+		mgr.SetStreamFallback(&clearStallSettleWatch{WSHandler: handler, settled: env.settled})
+	} else {
+		mgr.SetStreamFallback(handler)
+	}
 	var registered channels.Channel = webchat
 	if slowContent != "" {
 		env.slow = newClearStallSlowChannel(webchat, slowContent)
@@ -280,7 +365,7 @@ func newClearStallEnv(t *testing.T, provider *clearStallProvider, slowContent st
 	env.readerDone = make(chan struct{})
 	go func() {
 		defer close(env.readerDone)
-		readRetryStopSocket(conn, env.log)
+		readClearStallSocket(t, conn, env.log)
 	}()
 
 	api := &restAPI{agentLoop: al, homePath: home, allowedOrigin: "http://localhost:3000"}
@@ -348,6 +433,8 @@ func (env *clearStallEnv) shutdown(t *testing.T) {
 }
 
 type clearStallFrame struct {
+	TurnId    string `json:"turn_id"`
+	MessageId string `json:"message_id"`
 	Type      string `json:"type"`
 	Content   string `json:"content"`
 	SessionId string `json:"session_id"`
@@ -355,10 +442,31 @@ type clearStallFrame struct {
 	State     string `json:"state"`
 }
 
+// clearStallDecode never hands out a half-read frame: a frame that can't be
+// decoded stops the test. readClearStallSocket reports it first, by name.
 func clearStallDecode(raw []byte) clearStallFrame {
 	var f clearStallFrame
-	_ = json.Unmarshal(raw, &f)
+	if err := json.Unmarshal(raw, &f); err != nil {
+		panic(fmt.Sprintf("browser frame can't be decoded: %v: %q", err, raw))
+	}
 	return f
+}
+
+// readClearStallSocket is readRetryStopSocket with every frame decoded on
+// arrival, so a bad frame fails the test even when no matcher looks at it.
+func readClearStallSocket(t testing.TB, conn *websocket.Conn, log *retryStopFrameLog) {
+	for {
+		_, raw, err := conn.ReadMessage()
+		if err != nil {
+			return
+		}
+		var f clearStallFrame
+		if err := json.Unmarshal(raw, &f); err != nil {
+			t.Errorf("browser frame can't be decoded: %v: %q", err, raw)
+			continue
+		}
+		log.add(raw)
+	}
 }
 
 func (l *retryStopFrameLog) waitDecodedWithin(from int, window time.Duration, match func(clearStallFrame) bool) (int, clearStallFrame, bool) {
@@ -509,11 +617,14 @@ func (env *clearStallEnv) cancelCard(t *testing.T, requestID string) {
 	require.Equal(t, gen.SecretRequestStateStateCancelled, state.State, "cancel card state")
 }
 
+// probe puts a marker at the END of the outbound queue (bus, Manager, webchat
+// channel). The one webchat worker sends in order, so when the marker reaches
+// the browser every delivery queued before it has been sent, late ones too.
 func (env *clearStallEnv) probe(t *testing.T, sid, content string) {
 	t.Helper()
-	require.NoError(t, env.webchat.Send(context.Background(), bus.OutboundMessage{
+	require.NoError(t, env.msgBus.PublishOutbound(context.Background(), bus.OutboundMessage{
 		Channel: "webchat", ChatID: "webchat:clear-stall-probe", SessionID: sid, Content: content,
-	}), "ordered probe through the real webchat channel")
+	}), "ordered probe through the real outbound queue")
 }
 
 func (env *clearStallEnv) waitClearReply(t *testing.T, from int) int {
