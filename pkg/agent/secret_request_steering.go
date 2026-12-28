@@ -205,7 +205,7 @@ func (al *AgentLoop) reviveSecretRestart(ctx context.Context, rec *session.Lifec
 }
 
 func secretResumeIDFromMessage(messageID string) string {
-	const prefix = "secret-resume-"
+	const prefix = session.SecretResumeEntryPrefix
 	if strings.HasPrefix(messageID, prefix) {
 		return strings.TrimPrefix(messageID, prefix)
 	}

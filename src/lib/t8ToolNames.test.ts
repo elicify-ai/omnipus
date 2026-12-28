@@ -30,9 +30,16 @@ describe('T8 canonical labels and existing Ask groups', () => {
     expect(AUTO_APPROVE_ASK_GROUP_BY_TOOL.update_plan).toBe(AUTO_APPROVE_ASK_GROUP_BY_TOOL.create_plan)
     expect(AUTO_APPROVE_ASK_GROUP_BY_TOOL.create_plan).toBeUndefined()
     expect(AUTO_APPROVE_ASK_GROUPS.filter(g => g.tools.includes('update_plan') || g.tools.includes('create_plan'))).toHaveLength(0)
-    // No new always-ask group: the label list is exactly the existing eight.
-    expect(AUTO_APPROVE_ASK_GROUPS).toHaveLength(8)
-    // Q7 adds set_channel_outbound to an existing Ask group: 29 + 1 = 30 tools.
-    expect(AUTO_APPROVE_ASK_GROUPS.flatMap(g => g.tools)).toHaveLength(30)
+    // No new always-ask group, and browser parity removes one (#2306 FR-043):
+    // browser_evaluate and browser_upload_file move to AutoRuns in
+    // pkg/tools/auto_approve.go — with Auto-approve on none of the four asks —
+    // so their group "Browser scripts and uploads" (exactly those two tools)
+    // is gone: eight groups become seven, 30 tools become 28. Neither tool is
+    // in any "always asks" group after the change; a person's consent for them
+    // travels through the Auto-approve decision, not a Settings group.
+    expect(AUTO_APPROVE_ASK_GROUPS).toHaveLength(7)
+    // Q7 added set_channel_outbound to an existing Ask group (29 + 1 = 30);
+    // FR-043 moves browser_evaluate and browser_upload_file out: 30 - 2 = 28.
+    expect(AUTO_APPROVE_ASK_GROUPS.flatMap(g => g.tools)).toHaveLength(28)
   })
 })

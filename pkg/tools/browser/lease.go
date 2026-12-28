@@ -201,10 +201,10 @@ func (t *writeLeaseTable) release(lk string) {
 	delete(t.held, lk)
 }
 
-// isHeld reports whether lk currently has a holder. Test-facing observability
-// only — no production path branches on it, because a lease that is free when
-// you ask and taken when you act is exactly the check-then-act race
-// acquireWrite exists to remove.
+// isHeld reports whether an action holds lk right now. Don't decide with it
+// whether to take the lease: that answer can be out of date at once, and
+// acquireWrite exists for that. It may be noted as a fact about this moment, as
+// recordPendingDialog does.
 func (t *writeLeaseTable) isHeld(lk string) bool {
 	t.tableMu.Lock()
 	defer t.tableMu.Unlock()

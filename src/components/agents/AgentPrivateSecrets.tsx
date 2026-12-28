@@ -2,6 +2,10 @@
 // (omnipus-system-agent US-7, FR-073, FR-086, FR-241; spec §6.3 row "Agent
 // editor private secrets list"; K6, K49; WU-5).
 //
+// Second group: the agent's website logins (browser-agent-parity FR-024,
+// "Screens"), from the same request, so both groups share one loading state,
+// one error and one out-of-date hint.
+//
 // Names and metadata only — never a value. One row per stored version of
 // this agent's private variables, grouped by workspace (a private variable
 // belongs to one workspace AND one agent). Each row says whether that
@@ -12,15 +16,17 @@
 // States: loading; "No private secrets"; error + Retry; a failed refresh
 // keeps the cached rows with an out-of-date hint; a switch change whose
 // outcome is unknown says "not confirmed" with Retry.
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import type { Workspace } from '@/lib/api'
 import type { SecretNameEntry } from '@/lib/api/generated/openapi-types'
 import { listSecrets, secretsQueryKeys, updateSecretOptions, workspacesQueryKeys } from '@/lib/api'
 import { classifyMutationFailure, mutationFailureMessage } from '@/lib/mutationOutcome'
+import { cn } from '@/lib/utils'
 import { useUiStore } from '@/store/ui'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
+import { Badge, type BadgeProps } from '@/components/ui/badge'
 import { Label } from '@/components/ui/label'
 import { ErrorState } from '@/components/ui/error-state'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -33,6 +39,26 @@ const STATE_LABEL: Record<SecretNameEntry['state'], string> = {
   superseded: 'Replaced — can be removed',
 }
 
+const LOGIN_STATE_LABEL: Record<SecretNameEntry['state'], string> = {
+  ...STATE_LABEL,
+  superseded: 'Replaced',
+}
+
+const LOGIN_STATE_BADGE: Record<SecretNameEntry['state'], BadgeProps['variant']> = {
+  selected: 'success',
+  stored: 'outline',
+  superseded: 'muted',
+}
+
+function groupByWorkspace(entries: SecretNameEntry[]): [string, SecretNameEntry[]][] {
+  const byWorkspace = new Map<string, SecretNameEntry[]>()
+  for (const entry of entries) {
+    const key = entry.owner?.workspace_id ?? ''
+    byWorkspace.set(key, [...(byWorkspace.get(key) ?? []), entry])
+  }
+  return [...byWorkspace.entries()]
+}
+
 export function AgentPrivateSecrets({ agentId }: { agentId: string }) {
   const query = useQuery({ queryKey: secretsQueryKeys.list(), queryFn: listSecrets, staleTime: 15_000 })
   const refreshFailed = useQueryRefreshFailed(secretsQueryKeys.list())
@@ -40,14 +66,9 @@ export function AgentPrivateSecrets({ agentId }: { agentId: string }) {
   const workspaces = queryClient.getQueryData<Workspace[]>(workspacesQueryKeys.list({ status: 'active' })) ?? []
   const workspaceName = (id: string) => workspaces.find((w) => w.id === id)?.name ?? id
 
-  const mine = (query.data ?? []).filter(
-    (entry) => entry.kind === 'agent_private' && entry.owner?.agent_id === agentId,
-  )
-  const byWorkspace = new Map<string, SecretNameEntry[]>()
-  for (const entry of mine) {
-    const key = entry.owner?.workspace_id ?? ''
-    byWorkspace.set(key, [...(byWorkspace.get(key) ?? []), entry])
-  }
+  const mine = (query.data ?? []).filter((entry) => entry.owner?.agent_id === agentId)
+  const variables = mine.filter((entry) => entry.kind === 'agent_private')
+  const logins = mine.filter((entry) => entry.kind === 'website_login')
 
   return (
     <section className="space-y-[var(--space-2-5)]" data-testid="agent-private-secrets" aria-labelledby="agent-private-secrets-heading">
@@ -73,28 +94,67 @@ export function AgentPrivateSecrets({ agentId }: { agentId: string }) {
               <Button variant="ghost" size="sm" onClick={() => void query.refetch()}>Retry</Button>
             </div>
           )}
-          {mine.length === 0 ? (
+          {variables.length === 0 ? (
             <p className="text-[length:var(--type-body-compact-size)] text-[var(--color-muted)]" data-testid="agent-private-secrets-empty">
               No private secrets
             </p>
           ) : (
-            [...byWorkspace.entries()].map(([workspaceId, entries]) => (
-              <div key={workspaceId} className="space-y-[var(--space-1)]">
-                <p className="text-[length:var(--type-caption-size)] font-semibold uppercase tracking-widest text-[var(--color-muted)]">
-                  {workspaceName(workspaceId)}
-                </p>
-                <ul className="space-y-[var(--space-1)]">
-                  {entries
-                    .slice()
-                    .sort((a, b) => b.version - a.version)
-                    .map((entry) => <PrivateSecretRow key={entry.reference} entry={entry} />)}
-                </ul>
-              </div>
+            groupByWorkspace(variables).map(([workspaceId, entries]) => (
+              <WorkspaceRows key={workspaceId} name={workspaceName(workspaceId)}>
+                {entries
+                  .sort((a, b) => b.version - a.version)
+                  .map((entry) => <PrivateSecretRow key={entry.reference} entry={entry} />)}
+              </WorkspaceRows>
             ))
           )}
+          <h4 className="pt-[var(--space-2)] font-headline text-[length:var(--type-body-compact-size)] font-bold text-[var(--color-secondary)]">
+            Website logins
+          </h4>
+          {logins.length === 0 ? (
+            <p className="text-[length:var(--type-body-compact-size)] text-[var(--color-muted)]">No website logins</p>
+          ) : (
+            groupByWorkspace(logins).map(([workspaceId, entries]) => (
+              <WorkspaceRows key={workspaceId} name={workspaceName(workspaceId)}>
+                {entries.sort(bySiteThenNewest).map((entry) => <WebsiteLoginRow key={entry.reference} entry={entry} />)}
+              </WorkspaceRows>
+            ))
+          )}
+          <p className="text-[length:var(--type-caption-size)] text-[var(--color-muted)]">
+            To add or replace one, ask the agent in its chat. To remove one, ask Omnipus.
+          </p>
         </>
       )}
     </section>
+  )
+}
+
+function WorkspaceRows({ name, children }: { name: string; children: ReactNode }) {
+  return (
+    <div className="space-y-[var(--space-1)]">
+      <p className="text-[length:var(--type-caption-size)] font-semibold uppercase tracking-widest text-[var(--color-muted)]">
+        {name}
+      </p>
+      <ul className="space-y-[var(--space-1)]">{children}</ul>
+    </div>
+  )
+}
+
+/** A login's versions stay together, the newest first. */
+function bySiteThenNewest(a: SecretNameEntry, b: SecretNameEntry): number {
+  return (a.site ?? '').localeCompare(b.site ?? '') || (a.label ?? '').localeCompare(b.label ?? '') || b.version - a.version
+}
+
+/** No channel switch: the agent may use its website logins in channel conversations too. */
+function WebsiteLoginRow({ entry }: { entry: SecretNameEntry }) {
+  const textColor = entry.state === 'superseded' ? 'text-[var(--color-muted)]' : 'text-[var(--color-secondary)]'
+  return (
+    <li className="rounded-[var(--radius-medium)] border border-[var(--color-border)] px-[var(--space-2-5)] py-[var(--space-2)]" data-testid={`private-secret-${entry.reference}`}>
+      <p className={cn('break-words text-[length:var(--type-body-compact-size)]', textColor)}>{entry.site}</p>
+      <p className={cn('break-words text-[length:var(--type-body-compact-size)]', textColor)}>
+        {[entry.label, entry.username].filter(Boolean).join(' · ')}
+      </p>
+      <Badge variant={LOGIN_STATE_BADGE[entry.state]} className="mt-[var(--space-1)]">{LOGIN_STATE_LABEL[entry.state]}</Badge>
+    </li>
   )
 }
 

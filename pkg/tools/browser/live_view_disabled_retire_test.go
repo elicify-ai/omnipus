@@ -11,14 +11,26 @@ package browser
 // connection.
 
 import (
+	"context"
 	"testing"
 	"time"
 
+	"github.com/chromedp/cdproto/target"
 	"github.com/stretchr/testify/require"
 )
 
 func TestLiveViewRetireAllForDisabledBrowsing(t *testing.T) {
 	m := newTestManagerWithFakeTabs(t)
+	// These tabs have no browser that the live view could ask for the page. It
+	// would tell the viewers that, sometimes before the browsing is switched off.
+	newTab := m.createTabFn
+	m.createTabFn = func(allocCtx context.Context, id target.ID) (*tabEntry, error) {
+		tab, err := newTab(allocCtx, id)
+		if err == nil {
+			tab.ctx, tab.cancel = context.WithCancel(context.Background())
+		}
+		return tab, err
+	}
 	reg := m.Live()
 
 	// Two viewers on two tab sets — the retire must reach every one of them.

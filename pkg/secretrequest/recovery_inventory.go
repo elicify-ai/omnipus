@@ -48,7 +48,7 @@ func (r *Registry) loadRequestInventoryLocked() (map[string][]Record, error) {
 			return nil, decodeErr
 		}
 		for _, rec := range records {
-			if rec.Card.SessionId != meta.ID || rec.Card.RequestId == "" || seen[rec.Card.RequestId] || len(rec.Recipients) != len(rec.Card.Fields) {
+			if rec.Card.SessionId != meta.ID || rec.Card.RequestId == "" || seen[rec.Card.RequestId] || !savedCardIsWhole(rec) {
 				logStorageFault("recover_inventory", rec.Card.RequestId, meta.ID, errInvalidRequestMetadata, repairRecovery)
 				return nil, errInvalidRequestMetadata
 			}
@@ -70,6 +70,10 @@ func (r *Registry) recoveryStoreLocked() (*credentials.Store, error) {
 }
 
 func (r *Registry) recoverPendingLocked(rec Record) (Record, error) {
+	if IsSignInStep(rec) { // nothing of it is ever in the store
+		rec.Card.State, rec.Card.UpdatedAt = "interrupted", time.Now().UTC().Format(time.RFC3339Nano)
+		return rec, nil
+	}
 	store, err := r.recoveryStoreLocked()
 	if err != nil && !errors.Is(err, ErrRecoveryStoreAbsent) {
 		return rec, err
@@ -114,4 +118,16 @@ func (r *Registry) pruneOrphanReceiptsLocked() error {
 		keep[id] = rec.Card.SessionId
 	}
 	return store.PruneOrphanCardReceipts(keep)
+}
+
+// savedCardIsWhole reports whether a saved card has the fields and the places in
+// the store that its kind needs.
+func savedCardIsWhole(rec Record) bool {
+	switch {
+	case IsSignInStep(rec): // at most a code, which is never stored
+		return len(rec.Recipients) == 0 && len(rec.Card.Fields) <= 1
+	case isWebsiteLogin(rec): // user name and password are one login
+		return len(rec.Card.Fields) == 2
+	}
+	return len(rec.Recipients) == len(rec.Card.Fields)
 }

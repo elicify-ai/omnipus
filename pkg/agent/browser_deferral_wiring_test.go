@@ -61,6 +61,11 @@ func withCapturedReleaseHook(t *testing.T) *[]struct {
 	return calls
 }
 
+// covers S-017.9 (the trigger half: only an operator's message fires the
+// wheel release — a question-card resume, an async-notifier completion, a
+// goal follow-up re-injection or a cron/heartbeat turn does not, so a
+// helper's result, a timer or another agent's message leaves the wheel)
+//
 // TestBrowserWheelReleaseHook_FiresOnlyForAnOperatorPrompt is FR-029's gate.
 // The release MUST fire for an operator-originated prompt and MUST NOT fire
 // for anything else — a question-card resume, an async-notifier completion, a

@@ -16,11 +16,10 @@ type browserOutboundFrame struct { // not-wire-format: local envelope of encoded
 	source  context.Context
 	current func() bool
 
-	// closeAfterWrite marks the terminal envelope of a connection: the single
-	// writer writes a WebSocket close right after it, so an explanation
-	// enqueued ahead of it (the #1302 off notice) is guaranteed to be on the
-	// wire before the socket goes away. Enqueue-and-close alone would drop
-	// the explanation.
+	// closeAfterWrite marks the last message of a connection (the #1302 off
+	// notice): the single writer writes data and then a WebSocket close, with
+	// nothing in between. A separate envelope for the close would let the
+	// writer pick another waiting message first.
 	closeAfterWrite bool
 }
 
@@ -68,23 +67,30 @@ func (c *browserWSConn) enqueueCritical(frame browserOutboundFrame, dropCtx stri
 	return false
 }
 
-// enqueueCloseAfterWriteFor schedules the single writer to end this connection
-// with a WebSocket close once everything already queued — the explanation
-// ahead of it — has been written (#1302: the off notice must reach the
-// wire before the socket goes away; enqueue-and-close alone would drop it).
-// The closer carries the same source scope as the notice it belongs to: the
-// writer's admission check drops it once that attachment is replaced or
-// cancelled, so an obsolete attachment can never end a newer attachment's
-// connection.
-// Returns false when the connection or the source scope is already gone.
-func (c *browserWSConn) enqueueCloseAfterWriteFor(source context.Context) bool {
-	return c.enqueueCritical(browserOutboundFrame{closeAfterWrite: true, data: []byte{}, source: source},
-		"close-after-off-notice")
+// sendFinalScopedGen sends the last message of a connection: the writer writes
+// frame and then the WebSocket close (#1302, the off notice). Message and close
+// are one envelope, so no other waiting message can go out between them. It
+// carries the attachment's source scope: once that attachment is replaced or
+// cancelled, it can neither speak on nor close the newer attachment's
+// connection. If the message cannot be queued while its scope still applies
+// (the queue stayed full), the connection is closed without it: the peer must
+// not keep a socket that has nothing left to say.
+func (c *browserWSConn) sendFinalScopedGen(frame any, dropCtx string, source context.Context) {
+	queued := c.enqueueScopedGen(frame, dropCtx, browserOutboundFrame{source: source, closeAfterWrite: true})
+	if !queued && source != nil && c.canSendSource(source) {
+		slog.Warn("browser-ws: last message not queued, closing the connection", "context", dropCtx)
+		c.close()
+	}
 }
 
 func (c *browserWSConn) sendCriticalScopedGen(frame any, dropCtx string, source context.Context, current func() bool) bool {
-	pending := browserOutboundFrame{source: source, current: current}
-	if source == nil || !c.canSendFrame(pending) {
+	return c.enqueueScopedGen(frame, dropCtx, browserOutboundFrame{source: source, current: current})
+}
+
+// enqueueScopedGen marshals frame into pending and queues it, unless its source
+// scope is missing or already gone.
+func (c *browserWSConn) enqueueScopedGen(frame any, dropCtx string, pending browserOutboundFrame) bool {
+	if pending.source == nil || !c.canSendFrame(pending) {
 		return false
 	}
 	data, err := json.Marshal(frame)

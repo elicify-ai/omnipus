@@ -2430,6 +2430,7 @@ type Task = {
   attempt_count?: number | undefined;
   max_attempts?: (number | null) | undefined;
   effective_max_attempts?: number | undefined;
+  approved_logins?: Array<TaskApprovedLogin> | undefined;
   trigger?: TaskTrigger | undefined;
   due?: string | undefined;
   surface?: ("user" | "heartbeat") | undefined;
@@ -2496,6 +2497,13 @@ type AcceptanceCriterion = {
   };
   status: "pending" | "met" | "unmet";
   clause_count?: number | undefined;
+};
+type TaskApprovedLogin = {
+  reference: string;
+  site: string;
+  label: string;
+  approved_at: string;
+  valid: boolean;
 };
 type TaskTrigger = {
   type: "manual" | "once" | "recurring";
@@ -3238,6 +3246,7 @@ type TaskCreateRequest = {
   agent_id?: string | undefined;
   run_isolated?: boolean | undefined;
   priority?: number | undefined;
+  approved_login_references?: Array<string> | undefined;
   trigger?: TaskTrigger | undefined;
   blocked_by?: Array<string> | undefined;
   todos?: Array<Todo> | undefined;
@@ -3293,6 +3302,7 @@ type TaskUpdateRequest = Partial<{
   priority: number;
   blocked_by: Array<string>;
   todos: Array<Todo>;
+  approved_login_references: Array<string>;
   trigger: TaskTrigger;
   due: string;
   clear_due: boolean;
@@ -4284,6 +4294,7 @@ type SecretNameEntry = {
     | "mailbox_password"
     | "agent_private"
     | "program"
+    | "website_login"
     | "unbound";
   version: number;
   recipient: {
@@ -4294,11 +4305,16 @@ type SecretNameEntry = {
       | "mailbox_password"
       | "agent_private"
       | "program"
+      | "website_login"
+      | "website_step"
       | "unbound";
     lines: Array<string>;
     program_id?: string | undefined;
   };
   owner?: agent | undefined;
+  site?: string | undefined;
+  label?: string | undefined;
+  username?: string | undefined;
   consumers: Array<string>;
   state: "stored" | "selected" | "superseded";
   available_in_channel_turns?: boolean | undefined;
@@ -7469,6 +7485,13 @@ export const AcceptanceCriterion: z.ZodType<AcceptanceCriterion> = z.object({
   status: z.enum(["pending", "met", "unmet"]),
   clause_count: z.number().int().gte(1).optional(),
 });
+export const TaskApprovedLogin: z.ZodType<TaskApprovedLogin> = z.object({
+  reference: z.string().min(1).max(256),
+  site: z.string().min(1).max(300),
+  label: z.string().min(1).max(40),
+  approved_at: z.string().datetime({ offset: true }),
+  valid: z.boolean(),
+});
 export const TaskTrigger: z.ZodType<TaskTrigger> = z.object({
   type: z.enum(["manual", "once", "recurring"]),
   config: z
@@ -7517,6 +7540,7 @@ export const Task: z.ZodType<Task> = z
     attempt_count: z.number().int().gte(0).optional(),
     max_attempts: z.number().int().gte(1).nullish(),
     effective_max_attempts: z.number().int().gte(1).optional(),
+    approved_logins: z.array(TaskApprovedLogin).max(20).optional(),
     trigger: TaskTrigger.optional(),
     due: z.string().datetime({ offset: true }).optional(),
     surface: z.enum(["user", "heartbeat"]).optional().default("user"),
@@ -7602,6 +7626,10 @@ export const TaskCreateRequest: z.ZodType<TaskCreateRequest> = z.object({
   agent_id: z.string().optional(),
   run_isolated: z.boolean().optional().default(false),
   priority: z.number().int().gte(1).lte(5).optional().default(3),
+  approved_login_references: z
+    .array(z.string().min(1).max(256))
+    .max(20)
+    .optional(),
   trigger: TaskTrigger.optional(),
   blocked_by: z.array(z.string()).optional(),
   todos: z.array(Todo).optional(),
@@ -7671,6 +7699,7 @@ export const TaskUpdateRequest: z.ZodType<TaskUpdateRequest> = z
     priority: z.number().int().gte(1).lte(5),
     blocked_by: z.array(z.string()),
     todos: z.array(Todo),
+    approved_login_references: z.array(z.string().min(1).max(256)).max(20),
     trigger: TaskTrigger,
     due: z.string().datetime({ offset: true }),
     clear_due: z.boolean(),
@@ -9259,6 +9288,7 @@ export const SecretRequestState = z.object({
     "stopped",
     "interrupted",
     "refused",
+    "expired",
   ]),
   reference_names: z.array(z.string().min(1).max(256)).max(8).optional(),
   updated_at: z.string().datetime({ offset: true }),
@@ -9278,6 +9308,7 @@ export const SecretNameEntry: z.ZodType<SecretNameEntry> = z.object({
     "mailbox_password",
     "agent_private",
     "program",
+    "website_login",
     "unbound",
   ]),
   version: z.number().int().gte(1),
@@ -9289,12 +9320,17 @@ export const SecretNameEntry: z.ZodType<SecretNameEntry> = z.object({
       "mailbox_password",
       "agent_private",
       "program",
+      "website_login",
+      "website_step",
       "unbound",
     ]),
     lines: z.array(z.string().min(1).max(500)).min(1).max(8),
     program_id: z.string().min(1).max(64).optional(),
   }),
   owner: agent.optional(),
+  site: z.string().min(1).max(300).optional(),
+  label: z.string().min(1).max(40).optional(),
+  username: z.string().min(1).max(200).optional(),
   consumers: z.array(z.string().min(1).max(200)).max(64),
   state: z.enum(["stored", "selected", "superseded"]),
   available_in_channel_turns: z.boolean().optional(),
@@ -17337,7 +17373,7 @@ Invalid, empty, duplicated, overflowing or out-of-range limit returns exactly 40
     method: "post",
     path: "/secret-requests/:id/submit",
     alias: "submitSecretRequest",
-    description: `Spec K5, §6.2, §6.7 (FR-062, FR-063). Landing 1 of the Omnipus system agent spec (omnipus-system-agent-spec.md); handler arrives with WU-4. Authenticated web user only. Body is exactly one of &#x60;values&#x60; or &#x60;cancel: true&#x60;. All trust and payload checks run before the atomic store publication; a refusal or failed save writes no values. After publication, a metadata or continuation-dispatch failure returns 503 with state submitted and the committed references. The submission IS saved; boot or chat attach retries an undelivered continuation. If the request service or its saved state is unavailable before this attempt reaches publication, 503 instead carries an ErrorResponse: this attempt stored no values and returns no authoritative state. It does not prove that no request or earlier submission exists; read the state, or retry the same request id once available, and never resend values automatically. A repeated submit is idempotent and returns 409 with the same committed state, without storing another version. Malformed bodies (both values and cancel, missing or extra field, null, value outside limits, NUL) are 400 with a value-free message; a body over 65,536 bytes is 413; a request not pending is 409 with its current state.
+    description: `Spec K5, §6.2, §6.7 (FR-062, FR-063). Landing 1 of the Omnipus system agent spec (omnipus-system-agent-spec.md); handler arrives with WU-4. Authenticated web user only. Body is exactly one of &#x60;values&#x60; or &#x60;cancel: true&#x60;. All trust and payload checks run before the atomic store publication; a refusal or failed save writes no values. After publication, a metadata or continuation-dispatch failure returns 503 with state submitted and the committed references. The submission IS saved; boot or chat attach retries an undelivered continuation. If the request service or its saved state is unavailable before this attempt reaches publication, 503 instead carries an ErrorResponse: this attempt stored no values and returns no authoritative state. It does not prove that no request or earlier submission exists; read the state, or retry the same request id once available, and never resend values automatically. A repeated submit is idempotent and returns 409 with the same committed state, without storing another version. Malformed bodies (both values and cancel, missing or extra field, null, value outside limits, NUL) are 400 with a value-free message; a body over 65,536 bytes is 413; a request not pending is 409 with its current state. A card of kind website_step (spec browser-agent-parity FR-052) stores nothing and starts no turn. It is answered after the attempt to put the value into the page: 200 &#x60;submitted&#x60; when it is there, 409 &#x60;refused&#x60; when it is not.
 `,
     requestFormat: "json",
     parameters: [
@@ -17402,7 +17438,7 @@ Invalid, empty, duplicated, overflowing or out-of-range limit returns exactly 40
     method: "get",
     path: "/secrets",
     alias: "listSecrets",
-    description: `Spec K6 (FR-073, FR-086, FR-241). Landing 1 of the Omnipus system agent spec (omnipus-system-agent-spec.md); handler arrives with WU-6. Names and metadata only, never a value.
+    description: `Spec K6 (FR-073, FR-086, FR-241). Landing 1 of the Omnipus system agent spec (omnipus-system-agent-spec.md); handler arrives with WU-6. Names and metadata only, never a value. Website logins (kind &#x60;website_login&#x60;) carry their owner and user name; the task screens offer those of the task&#x27;s agent and workspace whose state is &#x60;selected&#x60; (spec browser-agent-parity FR-051).
 `,
     requestFormat: "json",
     response: z.array(SecretNameEntry),
@@ -19314,7 +19350,7 @@ It exposes nothing new: post-ADR-062 reading is open, so an agent can already re
     method: "post",
     path: "/tasks",
     alias: "createTask",
-    description: `Creates a new task. Lands in &#x60;inbox&#x60; regardless of input (Detail #8 landing rule). Workspace-scoped (workspace_id required in the body).
+    description: `Creates a new task. Lands in &#x60;inbox&#x60; regardless of input (Detail #8 landing rule). Workspace-scoped (workspace_id required in the body). Website logins (&#x60;approved_login_references&#x60;) that were replaced or deleted, or that do not belong to the task&#x27;s agent and workspace, are refused with 400 &quot;The login you chose was replaced or deleted, or does not belong to this agent and workspace. Nothing was saved. Choose again.&quot;
 `,
     requestFormat: "json",
     parameters: [
@@ -19334,6 +19370,12 @@ It exposes nothing new: post-ADR-062 reading is open, so an agent can already re
       {
         status: 401,
         description: `Authentication required or credentials invalid.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 403,
+        description: `The body carries &#x60;approved_login_references&#x60; and the caller is not a signed-in person (CLI token, or development-bypass mode). The ErrorResponse &#x60;code&#x60; is &quot;person_session_required&quot;. Nothing was changed. A body without that field is never refused for this reason (spec browser-agent-parity FR-051).
+`,
         schema: ErrorResponse,
       },
     ],
@@ -19369,7 +19411,7 @@ It exposes nothing new: post-ADR-062 reading is open, so an agent can already re
     method: "patch",
     path: "/tasks/:id",
     alias: "updateTask",
-    description: `Partially updates task fields (PATCH semantics — only provided fields change). Dragging a card to &#x60;in_progress&#x60; / Run is a status PATCH; there is no separate /start endpoint.
+    description: `Partially updates task fields (PATCH semantics — only provided fields change). Dragging a card to &#x60;in_progress&#x60; / Run is a status PATCH; there is no separate /start endpoint. Website logins (&#x60;approved_login_references&#x60;) that were replaced or deleted, or that do not belong to the task&#x27;s agent and workspace, are refused with 400 &quot;The login you chose was replaced or deleted, or does not belong to this agent and workspace. Nothing was saved. Choose again.&quot;
 `,
     requestFormat: "json",
     parameters: [
@@ -19394,6 +19436,12 @@ It exposes nothing new: post-ADR-062 reading is open, so an agent can already re
       {
         status: 401,
         description: `Authentication required or credentials invalid.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 403,
+        description: `The body carries &#x60;approved_login_references&#x60; and the caller is not a signed-in person (CLI token, or development-bypass mode). The ErrorResponse &#x60;code&#x60; is &quot;person_session_required&quot;. Nothing was changed. A body without that field is never refused for this reason (spec browser-agent-parity FR-051).
+`,
         schema: ErrorResponse,
       },
       {
@@ -21915,7 +21963,7 @@ export const WorkflowStart = z
 
 export const SecretRecipientDisplay = z
   .object({
-    kind: z.enum(["provider_key", "mcp_env", "channel_credential", "mailbox_password", "agent_private", "program", "unbound"]),
+    kind: z.enum(["provider_key", "mcp_env", "channel_credential", "mailbox_password", "agent_private", "program", "website_login", "website_step", "unbound"]),
     lines: z.array(z.string().min(1).max(500)).min(1).max(8),
     program_id: z.string().min(1).max(64).optional(),
   })
@@ -21925,6 +21973,7 @@ export const SecretRequestField = z
   .object({
     key: z.string().regex(/^[a-z][a-z0-9_]{0,31}$/),
     label: z.string().min(1).max(80),
+    plain: z.boolean().optional(),
   })
   .strict();
 
@@ -21946,7 +21995,7 @@ export const SecretRequestFrame = z
     .strict().optional(),
     purpose: z.string().min(1).max(500),
     recipient: SecretRecipientDisplay,
-    fields: z.array(SecretRequestField).min(1).max(8),
+    fields: z.array(SecretRequestField).min(0).max(8),
   })
   .strict();
 
@@ -21954,7 +22003,7 @@ export const SecretRequestResolvedFrame = z
   .object({
     type: z.literal("secret_request_resolved"),
     request_id: z.string().min(1).max(128),
-    state: z.enum(["submitted", "cancelled", "stopped", "interrupted", "refused"]),
+    state: z.enum(["submitted", "cancelled", "stopped", "interrupted", "refused", "expired"]),
     session_id: z.string().min(1).max(255).optional(),
     root_session_id: z.string().min(1).max(255).optional(),
   })
@@ -21965,7 +22014,7 @@ export const SessionStateSecretRequest = z
     request_id: z.string().min(1).max(128),
     session_id: z.string().min(1).max(255),
     root_session_id: z.string().min(1).max(255).optional(),
-    state: z.enum(["pending", "submitted", "cancelled", "stopped", "interrupted", "refused"]),
+    state: z.enum(["pending", "submitted", "cancelled", "stopped", "interrupted", "refused", "expired"]),
     program_generation: z.number().int().min(1).optional(),
     continuation_unconfirmed: z.boolean().optional(),
     acting_agent_id: z.string().min(1).max(128),
@@ -21980,7 +22029,7 @@ export const SessionStateSecretRequest = z
     .strict().optional(),
     purpose: z.string().min(1).max(500),
     recipient: SecretRecipientDisplay,
-    fields: z.array(SecretRequestField).min(1).max(8),
+    fields: z.array(SecretRequestField).min(0).max(8),
     reference_names: z.array(z.string().min(1).max(256)).max(8).optional(),
     updated_at: z.string(),
   })

@@ -116,6 +116,16 @@ func (us *UnifiedStore) SaveChatInput(sessionID, id, agentID, body string) (Arch
 	return addr, nil
 }
 
+// SecretResumeEntryPrefix starts the id of the message that tells an agent that
+// a person has answered its secure card.
+const SecretResumeEntryPrefix = "secret-resume-"
+
+// isInternalInput reports whether entry is input that Omnipus wrote for the
+// agent. The agent reads it, the chat never shows it.
+func isInternalInput(entry TranscriptEntry) bool {
+	return isSavedChatInput(entry) || (entry.Role == "user" && strings.HasPrefix(entry.ID, SecretResumeEntryPrefix))
+}
+
 // isSavedChatInput recognizes the private type and the exact old writer's
 // user/chat shape with its server-minted id. Never classify by the wake prose:
 // a person's message containing the same words must remain visible.

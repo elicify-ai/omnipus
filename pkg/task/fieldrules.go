@@ -95,6 +95,7 @@ var taskFieldRules = []FieldRule{
 	{Row: "TK-19", Property: "completed_at", Person: "update", Group: GroupExcluded, Reason: "engine record"},
 	{Row: "TK-20", Property: "parent_task_id", Person: "create", Tool: "create_task", Group: GroupOrganisation},
 	{Row: "TK-21", Property: "workspace_id", Person: "create; immutable", Tool: "create_task; assertion only on update_task", Group: GroupOrganisation},
+	{Row: "TK-32", Property: "approved_login_references", Person: "create, update; signed-in person only", Group: GroupExcluded, Reason: "only a signed-in person may approve a website login for unattended runs"},
 	{Row: "TK-30", Property: "trigger", Person: "create, update", Tool: "create_task, update_task", Group: GroupOrganisation},
 }
 
@@ -209,6 +210,7 @@ func ExcludedRows() []FieldExclusion {
 		{Side: "REST", Path: "source_chat_id", Ops: OpCreate, Reason: "TK-18: provenance, the tool records the calling turn's chat"},
 		{Side: "REST", Path: "started_at", Ops: OpUpdate, Reason: "TK-19: engine record"},
 		{Side: "REST", Path: "completed_at", Ops: OpUpdate, Reason: "TK-19: engine record"},
+		{Side: "REST", Path: "approved_login_references[]", Ops: OpBoth, Reason: "TK-32: only a signed-in person may approve a website login for unattended runs"},
 		{Side: "tool", Path: "task_id", Ops: OpUpdate, Reason: "addresses the task; REST carries it in the path /tasks/{id}"},
 		{Side: "tool", Path: "workspace_id", Ops: OpUpdate, Reason: "TK-21: assertion only, the workspace is immutable after create"},
 	}...)

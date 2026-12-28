@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/chromedp/cdproto/target"
-	"github.com/chromedp/chromedp"
 )
 
 // The picture-to-input contract requires the receiving tab, not just the
@@ -16,7 +15,7 @@ func TestLiveInputCommittedPictureRequiresSameTarget(t *testing.T) {
 	for _, scenario := range []string{"matching target", "different target", "missing target", "missing tab set", "stale context"} {
 		t.Run(scenario, func(t *testing.T) {
 			calls := 0
-			lv := newNavigateTestLiveView(t, func(context.Context, time.Duration, ...chromedp.Action) error {
+			lv := newNavigateTestLiveView(t, func(context.Context, time.Duration, ...tabAction) error {
 				calls++
 				return nil
 			})

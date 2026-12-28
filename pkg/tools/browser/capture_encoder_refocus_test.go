@@ -6,7 +6,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/chromedp/cdproto/cdp"
+	"github.com/chromedp/cdproto/cdp/jsonv2"
 	"github.com/stretchr/testify/require"
 )
 
@@ -19,17 +19,18 @@ type recordingExecutor struct {
 	err     error
 }
 
-func (e *recordingExecutor) Execute(ctx context.Context, method string, params any, reply any) error {
+func (e *recordingExecutor) Call(ctx context.Context, method string, params any, reply any) error {
 	e.methods = append(e.methods, method)
 	e.params = append(e.params, params)
 	return e.err
 }
 
+func (*recordingExecutor) Subscribe(string) (<-chan jsonv2.Value, func()) { return nil, func() {} }
+
 func TestRefocusCapturedTabBeforeEncoderLoad_ActivatesCapturedTarget(t *testing.T) {
 	exec := &recordingExecutor{}
-	ctx := cdp.WithExecutor(context.Background(), exec)
 
-	require.NoError(t, refocusCapturedTabBeforeEncoderLoad(ctx, "page-abc"))
+	require.NoError(t, refocusCapturedTabBeforeEncoderLoad(context.Background(), exec, "page-abc"))
 
 	require.Equal(t, []string{"Target.activateTarget"}, exec.methods)
 	require.Len(t, exec.params, 1)
@@ -43,9 +44,8 @@ func TestRefocusCapturedTabBeforeEncoderLoad_ActivatesCapturedTarget(t *testing.
 // Target.activateTarget with an empty id at Chrome.
 func TestRefocusCapturedTabBeforeEncoderLoad_EmptyIDIsNoOp(t *testing.T) {
 	exec := &recordingExecutor{}
-	ctx := cdp.WithExecutor(context.Background(), exec)
 
-	require.NoError(t, refocusCapturedTabBeforeEncoderLoad(ctx, ""))
+	require.NoError(t, refocusCapturedTabBeforeEncoderLoad(context.Background(), exec, ""))
 
 	require.Empty(t, exec.methods)
 }
@@ -56,9 +56,8 @@ func TestRefocusCapturedTabBeforeEncoderLoad_EmptyIDIsNoOp(t *testing.T) {
 func TestRefocusCapturedTabBeforeEncoderLoad_ErrorSurfacesToCaller(t *testing.T) {
 	boom := errors.New("activate refused")
 	exec := &recordingExecutor{err: boom}
-	ctx := cdp.WithExecutor(context.Background(), exec)
 
-	err := refocusCapturedTabBeforeEncoderLoad(ctx, "page-abc")
+	err := refocusCapturedTabBeforeEncoderLoad(context.Background(), exec, "page-abc")
 
 	require.ErrorIs(t, err, boom)
 }

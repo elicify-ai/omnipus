@@ -72,6 +72,28 @@ properties:
     items:
       $ref: ./Todo.yaml
     description: Replacement checklist (replaces the current `todos` atomically).
+  approved_login_references:
+    type: array
+    maxItems: 20
+    items:
+      type: string
+      minLength: 1
+      maxLength: 256
+    description: >
+      Replacement list of website logins this task may use when it runs by
+      itself, by reference name (spec browser-agent-parity FR-051). Omitted:
+      unchanged, unless the task gets another agent, which ends all earlier
+      approvals. A list replaces the whole list; an empty one removes all.
+      When `agent_id` changes in the same request, the names are checked
+      against the new agent.
+      Only a signed-in person may send this field: with the CLI token or in
+      development-bypass mode the request is refused with 403
+      `person_session_required`. Each name must be a current login of the
+      task's agent in the task's workspace, otherwise 400. A refused request
+      changes nothing, not even its other fields. The answer carries
+      `approved_logins`.
+    example:
+      - "website_login_3f9a1c2b7d10.v1"
   trigger:
     $ref: ./TaskTrigger.yaml
   due:
