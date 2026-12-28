@@ -53,4 +53,4 @@
 
 ## Amendment (27 December 2026): Codex under the Omnipus system-call filter
 
-> When Omnipus's system-call filter is active in Enforce mode, Codex runs with `danger-full-access`, on the first start and on a resumed run. Reason: the filter refuses `mount`, so Codex's own sandbox can't start and every command fails. In every other state Codex keeps `workspace-write`. This changes decision 4 and the sentence that Codex retains a real boundary: under Enforce it has none, like Claude Code and OpenCode. A protection of Omnipus's own around all three is later work (#1897).
+> When Omnipus's system-call filter is active in Enforce mode, Codex runs with `danger-full-access`, on the first start and on a resumed run. Reason: the filter refuses `mount`, so Codex's own sandbox can't start and every command fails. In every other state Codex keeps `workspace-write`. This changes decision 4 and the sentence that Codex retains a real boundary: under Enforce it has none, like Claude Code and OpenCode. Omnipus puts no protection of its own around the three.

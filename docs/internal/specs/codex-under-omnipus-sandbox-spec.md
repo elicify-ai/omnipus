@@ -71,8 +71,8 @@ helpers on outside command-line programs are not restricted by the Omnipus sandb
 > `danger-full-access`, on the first start and on a resumed run. Reason: the filter refuses
 > `mount`, so Codex's own sandbox cannot start and every command fails. In every other state
 > Codex keeps `workspace-write`. This changes decision 4 and the sentence that Codex retains a
-> real boundary: under Enforce it has none, like Claude Code and OpenCode. A protection of
-> Omnipus's own around all three is later work (#1897).
+> real boundary: under Enforce it has none, like Claude Code and OpenCode. Omnipus puts no
+> protection of its own around the three.
 
 ## 6. Tests, written first
 
@@ -89,4 +89,4 @@ helpers on outside command-line programs are not restricted by the Omnipus sandb
 
 ## Not part of this
 
-Asking for permission (#2303) and any new protection around helpers (#1897).
+Asking for permission (#2303) and any new protection around helpers.
