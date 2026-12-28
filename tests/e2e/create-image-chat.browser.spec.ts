@@ -212,7 +212,7 @@ function pictureSeed(): Array<Record<string, unknown>> {
 }
 
 // ── page helpers ────────────────────────────────────────────────────────────
-async function openFixture(browser: Browser, viewport: { width: number; height: number }, opts: { touch?: boolean; zoom?: number } = {}): Promise<{ page: Page; close: () => Promise<void> }> {
+async function openFixture(browser: Browser, viewport: { width: number; height: number }, opts: { touch?: boolean; zoom?: number } = {}): Promise<{ page: Page; close: () => Promise<void>; pageErrors: string[] }> {
   const context = await browser.newContext({
     viewport,
     hasTouch: opts.touch ?? false,
@@ -228,7 +228,7 @@ async function openFixture(browser: Browser, viewport: { width: number; height: 
   if (opts.zoom && opts.zoom !== 1) {
     await page.evaluate((zoom) => { (document.documentElement.style as unknown as { zoom: string }).zoom = String(zoom) }, opts.zoom)
   }
-  return { page, close: async () => { await context.close() } }
+  return { page, pageErrors, close: async () => { await context.close() } }
 }
 
 async function seed(page: Page, messages: unknown[], streaming: boolean, draft = ''): Promise<void> {
@@ -417,7 +417,7 @@ async function openFixtureAt(
   viewport: { width: number; height: number },
   path: string,
   opts: { touch?: boolean; zoom?: number } = {},
-): Promise<{ page: Page; close: () => Promise<void> }> {
+): Promise<{ page: Page; close: () => Promise<void>; pageErrors: string[] }> {
   const context = await browser.newContext({
     viewport,
     hasTouch: opts.touch ?? false,
@@ -433,7 +433,7 @@ async function openFixtureAt(
   if (opts.zoom && opts.zoom !== 1) {
     await page.evaluate((zoom) => { (document.documentElement.style as unknown as { zoom: string }).zoom = String(zoom) }, opts.zoom)
   }
-  return { page, close: async () => { await context.close() } }
+  return { page, pageErrors, close: async () => { await context.close() } }
 }
 
 interface FocusInfo {
@@ -548,10 +548,9 @@ function announcementState(page: Page): Promise<AnnouncementState> {
 
 // ── T-40 reading place ──────────────────────────────────────────────────────
 test('T-40: waiting frames have the three shapes, frame→picture and frame→failure keep a marked reading line within 1 px, a square frame holds a 1536 × 1024 picture, and a row forms', async ({ browser }) => {
-  const { page, close } = await openFixture(browser, { width: 1280, height: 900 })
+  const { page, close, pageErrors } = await openFixture(browser, { width: 1280, height: 900 })
   try {
     await seed(page, [...textRows(12), ...streamingTurn()], true)
-    await page.waitForSelector('[data-testid="create-image-picture"], [data-image-call-id]', { timeout: 1_000 }).catch(() => {})
     const calls = [
       { id: 'call-browser-square', shape: undefined, expect: { width: 300, height: 300 } },
       { id: 'call-browser-landscape', shape: 'landscape', expect: { width: 300, height: 200 } },
@@ -626,13 +625,17 @@ test('T-40: waiting frames have the three shapes, frame→picture and frame→fa
     expectReadingPlace(afterRow, anchor, 'after the row forms')
     expect(Math.abs(afterRow.top - beforeRow.top), 'the marked line moves by at most 1 px when a row forms').toBeLessThanOrEqual(1)
   } finally {
-    await close()
+    try {
+      expect(pageErrors, 'the page recorded no uncaught errors').toEqual([])
+    } finally {
+      await close()
+    }
   }
 })
 
 // ── T-42 phone and keyboard ────────────────────────────────────────────────
 test('T-42: phone 360 px and 200 % — no sideways scroll, touch targets at least 44 × 44 px, tap hits its own target, keyboard order and Change this picture focus', async ({ browser }) => {
-  const { page, close } = await openFixture(browser, { width: 360, height: 800 }, { touch: true })
+  const { page, close, pageErrors } = await openFixture(browser, { width: 360, height: 800 }, { touch: true })
   try {
     await seed(page, pictureSeed(), false, 'for my card')
     await waitForTestId(page, 'create-image-picture')
@@ -689,14 +692,14 @@ test('T-42: phone 360 px and 200 % — no sideways scroll, touch targets at leas
       }
     }
     const errAction = page.locator('[data-testid="create-image-line"] a, [data-testid="create-image-line"] button').first()
-    const eb = await errAction.boundingBox().catch(() => null)
-    if (eb) {
-      const hit = await page.evaluate(({ x, y }) => {
-        const el = document.elementFromPoint(x, y)
-        return !!(el && el.closest('[data-testid="create-image-line"] a, [data-testid="create-image-line"] button'))
-      }, { x: eb.x + eb.width / 2, y: eb.y + eb.height / 2 })
-      expect(hit, 'tap in the middle of the error action hits the error action').toBe(true)
-    }
+    await expect(errAction, 'the error action is present and visible').toBeVisible()
+    const eb = await errAction.boundingBox()
+    expect(eb, 'the error action has a measured box').not.toBeNull()
+    const errHit = await page.evaluate(({ x, y }) => {
+      const el = document.elementFromPoint(x, y)
+      return !!(el && el.closest('[data-testid="create-image-line"] a, [data-testid="create-image-line"] button'))
+    }, { x: eb!.x + eb!.width / 2, y: eb!.y + eb!.height / 2 })
+    expect(errHit, 'tap in the middle of the error action hits the error action').toBe(true)
 
     // Keyboard order for the single picture: picture, "Open in Library", "Change this picture".
     await page.evaluate(() => { (document.activeElement as HTMLElement | null)?.blur?.() })
@@ -743,7 +746,11 @@ test('T-42: phone 360 px and 200 % — no sideways scroll, touch targets at leas
     })
     expect(picks).toBe(true)
   } finally {
-    await close()
+    try {
+      expect(pageErrors, 'the page recorded no uncaught errors').toEqual([])
+    } finally {
+      await close()
+    }
   }
   // 200 % zoom equivalent on a 360 px phone: the layout viewport is 180 CSS
   // px wide; nothing may scroll sideways there either.
@@ -755,12 +762,16 @@ test('T-42: phone 360 px and 200 % — no sideways scroll, touch targets at leas
     const overflow200 = await zoomed.page.evaluate(() => ({ sw: document.documentElement.scrollWidth, iw: window.innerWidth }))
     expect(overflow200.sw, 'nothing scrolls sideways at 200 % zoom (180 CSS px layout)').toBeLessThanOrEqual(overflow200.iw + 1)
   } finally {
-    await zoomed.close()
+    try {
+      expect(zoomed.pageErrors, 'the 200 % page recorded no uncaught errors').toEqual([])
+    } finally {
+      await zoomed.close()
+    }
   }
 })
 
 test('T-42: one start announcement and one end announcement live; old pictures after reopening are not announced', async ({ browser }) => {
-  const { page, close } = await openFixture(browser, { width: 390, height: 844 }, { touch: true })
+  const { page, close, pageErrors } = await openFixture(browser, { width: 390, height: 844 }, { touch: true })
   try {
     await seed(page, streamingTurn(), true)
     await frame(page, startFrame('call-announce', 'square'))
@@ -795,12 +806,16 @@ test('T-42: one start announcement and one end announcement live; old pictures a
     expect(oldAnnouncements.ready, 'no "Picture ready." announcement for an old reopened picture').toBe(0)
     expect(oldAnnouncements.making, 'no "Making the picture…" announcement for an old reopened picture').toBe(0)
   } finally {
-    await close()
+    try {
+      expect(pageErrors, 'the page recorded no uncaught errors').toEqual([])
+    } finally {
+      await close()
+    }
   }
 })
 
 test('T-42: keyboard focus when a lone picture fails without a link goes to the message box; error action works with Tab and Enter', async ({ browser }) => {
-  const { page, close } = await openFixture(browser, { width: 360, height: 800 }, { touch: true })
+  const { page, close, pageErrors } = await openFixture(browser, { width: 360, height: 800 }, { touch: true })
   try {
     await seed(page, streamingTurn(), true)
     await frame(page, startFrame('call-lone-fail', 'square'))
@@ -839,13 +854,17 @@ test('T-42: keyboard focus when a lone picture fails without a link goes to the 
     // Activating the action must not throw (the router handles the navigation).
     expect(await page.evaluate(() => (window as unknown as { __fatal: string | null }).__fatal), 'Enter on the error action leaves the app healthy').toBeNull()
   } finally {
-    await close()
+    try {
+      expect(pageErrors, 'the page recorded no uncaught errors').toEqual([])
+    } finally {
+      await close()
+    }
   }
 })
 
 // ── T-40 reading-place anchor variants and negative control ─────────────────
 test('T-40: a picture below a marked reading line keeps that line within 1 px and its name and actions below the picture', async ({ browser }) => {
-  const { page, close } = await openFixture(browser, { width: 1280, height: 900 })
+  const { page, close, pageErrors } = await openFixture(browser, { width: 1280, height: 900 })
   try {
     await seed(page, streamingTurn(), true)
     const marker = 'Marked reading line above the picture.'
@@ -899,12 +918,16 @@ test('T-40: a picture below a marked reading line keeps that line within 1 px an
       expect(action.top, `S-02: "${action.text}" is below the picture`).toBeGreaterThanOrEqual(belowPicture!.bottom - 1)
     }
   } finally {
-    await close()
+    try {
+      expect(pageErrors, 'the page recorded no uncaught errors').toEqual([])
+    } finally {
+      await close()
+    }
   }
 })
 
 test('T-40: a picture above a marked reading line keeps that line within 1 px', async ({ browser }) => {
-  const { page, close } = await openFixture(browser, { width: 1280, height: 900 })
+  const { page, close, pageErrors } = await openFixture(browser, { width: 1280, height: 900 })
   try {
     await seed(page, streamingTurn(), true)
     const marker = 'Marked reading line below the picture.'
@@ -939,12 +962,16 @@ test('T-40: a picture above a marked reading line keeps that line within 1 px', 
     expect(Math.abs((picture as { height: number }).height - 300), 'square picture is 300 px tall').toBeLessThanOrEqual(1)
     expect(after.top, 'the reading line stays below the picture that arrived above it').toBeGreaterThanOrEqual((picture as { y: number }).y + (picture as { height: number }).height - 1)
   } finally {
-    await close()
+    try {
+      expect(pageErrors, 'the page recorded no uncaught errors').toEqual([])
+    } finally {
+      await close()
+    }
   }
 })
 
 test('T-40: a marked reading line between an upper and a lower waiting frame keeps its place as each picture arrives and a row forms', async ({ browser }) => {
-  const { page, close } = await openFixture(browser, { width: 1280, height: 900 })
+  const { page, close, pageErrors } = await openFixture(browser, { width: 1280, height: 900 })
   try {
     await seed(page, streamingTurn(), true)
     const marker = 'Marked reading line between two pictures.'
@@ -995,12 +1022,16 @@ test('T-40: a marked reading line between an upper and a lower waiting frame kee
     expect(rowBox, 'SETUP: the row is drawn').not.toBeNull()
     expect(afterRow.top, 'the marked reading line follows the row and is not covered by it').toBeGreaterThanOrEqual((rowBox as { y: number; height: number }).y + (rowBox as { height: number }).height - 1)
   } finally {
-    await close()
+    try {
+      expect(pageErrors, 'the page recorded no uncaught errors').toEqual([])
+    } finally {
+      await close()
+    }
   }
 })
 
 test('T-40: a failure above a marked reading line keeps that line within 1 px', async ({ browser }) => {
-  const { page, close } = await openFixture(browser, { width: 1280, height: 900 })
+  const { page, close, pageErrors } = await openFixture(browser, { width: 1280, height: 900 })
   try {
     await seed(page, streamingTurn(), true)
     const marker = 'Marked reading line below the failing frame.'
@@ -1035,12 +1066,16 @@ test('T-40: a failure above a marked reading line keeps that line within 1 px', 
     expect(failedLine, 'SETUP: the failure line is drawn above the marked line').not.toBeNull()
     expect(after.top, 'the marked line stays below the failure line that appeared above it').toBeGreaterThanOrEqual((failedLine as { y: number; height: number }).y + (failedLine as { height: number }).height - 1)
   } finally {
-    await close()
+    try {
+      expect(pageErrors, 'the page recorded no uncaught errors').toEqual([])
+    } finally {
+      await close()
+    }
   }
 })
 
 test('T-40 negative control: a waiting frame of wrong height moves the marked line by more than 1 px, so the measurement catches it', async ({ browser }) => {
-  const { page, close } = await openFixture(browser, { width: 1280, height: 900 })
+  const { page, close, pageErrors } = await openFixture(browser, { width: 1280, height: 900 })
   try {
     await page.addStyleTag({
       content: '[data-testid="create-image-frame"][data-image-call-id="call-wrong-height"] { height: 420px !important; aspect-ratio: auto !important; }',
@@ -1073,13 +1108,17 @@ test('T-40 negative control: a waiting frame of wrong height moves the marked li
     const movement = Math.abs(after.top - before.top)
     expect(movement, `negative control: a 420 px frame becoming a 300 px picture must move the marked line by more than 1 px (measured ${movement} px)`).toBeGreaterThan(1)
   } finally {
-    await close()
+    try {
+      expect(pageErrors, 'the page recorded no uncaught errors').toEqual([])
+    } finally {
+      await close()
+    }
   }
 })
 
 // ── T-42 exact focus, announcements, keyboard at 200 %, edge taps ──────────
 test('T-42: a lone picture that fails without a link moves focus to the message box exactly, not to the page body', async ({ browser }) => {
-  const { page, close } = await openFixture(browser, { width: 360, height: 800 }, { touch: true })
+  const { page, close, pageErrors } = await openFixture(browser, { width: 360, height: 800 }, { touch: true })
   try {
     await seed(page, streamingTurn(), true)
     await frame(page, startFrame('call-lone-strict', 'square'))
@@ -1111,12 +1150,16 @@ test('T-42: a lone picture that fails without a link moves focus to the message 
     expect(focused.exactInput, `S-06: a lone picture that fails without a link moves focus to the message box (got ${focused.tag} testid=${focused.testId})`).toBe(true)
     expect(focused.testId, 'the focused element is the message box itself').toBe('chat-input')
   } finally {
-    await close()
+    try {
+      expect(pageErrors, 'the page recorded no uncaught errors').toEqual([])
+    } finally {
+      await close()
+    }
   }
 })
 
 test('T-42: focus stays on the first picture when a second picture arrives and the row forms', async ({ browser }) => {
-  const { page, close } = await openFixture(browser, { width: 360, height: 800 }, { touch: true })
+  const { page, close, pageErrors } = await openFixture(browser, { width: 360, height: 800 }, { touch: true })
   try {
     await seed(page, streamingTurn(), true)
     await frame(page, startFrame('call-kept-a', 'square'))
@@ -1148,12 +1191,16 @@ test('T-42: focus stays on the first picture when a second picture arrives and t
     expect(after.callId, 'focus stays on the first picture’s own call when the row forms').toBe('call-kept-a')
     expect(after.testId, 'the focused element is the first picture’s thumbnail').toBe('create-image-thumbnail')
   } finally {
-    await close()
+    try {
+      expect(pageErrors, 'the page recorded no uncaught errors').toEqual([])
+    } finally {
+      await close()
+    }
   }
 })
 
 test('T-42: focus from a failing frame goes to the error action when one exists, otherwise to the next picture, never the body', async ({ browser }) => {
-  const { page, close } = await openFixture(browser, { width: 360, height: 800 }, { touch: true })
+  const { page, close, pageErrors } = await openFixture(browser, { width: 360, height: 800 }, { touch: true })
   try {
     await seed(page, streamingTurn(), true)
     await frame(page, startFrame('call-focus-link', 'square'))
@@ -1197,12 +1244,16 @@ test('T-42: focus from a failing frame goes to the error action when one exists,
     expect(nextFocus.callId, 'focus lands on the next picture’s own call').toBe('call-focus-b')
     expect(nextFocus.testId, 'the next picture is the single enlarged picture control').toBe('create-image-enlarge')
   } finally {
-    await close()
+    try {
+      expect(pageErrors, 'the page recorded no uncaught errors').toEqual([])
+    } finally {
+      await close()
+    }
   }
 })
 
 test('T-42: one live announcement region announces one start and one end exactly', async ({ browser }) => {
-  const { page, close } = await openFixture(browser, { width: 390, height: 844 }, { touch: true })
+  const { page, close, pageErrors } = await openFixture(browser, { width: 390, height: 844 }, { touch: true })
   try {
     await seed(page, streamingTurn(), true)
     await frame(page, startFrame('call-announce-exact', 'square'))
@@ -1243,12 +1294,16 @@ test('T-42: one live announcement region announces one start and one end exactly
     expect(done.readies, 'exactly one "Picture ready." is announced at the end').toBe(1)
     expect(done.regionReadies, 'the end text appears once in the announcement region').toBe(1)
   } finally {
-    await close()
+    try {
+      expect(pageErrors, 'the page recorded no uncaught errors').toEqual([])
+    } finally {
+      await close()
+    }
   }
 })
 
 test('T-42: a failed live picture announces its failure line once and never announces Picture ready', async ({ browser }) => {
-  const { page, close } = await openFixture(browser, { width: 390, height: 844 }, { touch: true })
+  const { page, close, pageErrors } = await openFixture(browser, { width: 390, height: 844 }, { touch: true })
   try {
     await seed(page, streamingTurn(), true)
     await frame(page, startFrame('call-announce-fail', 'square'))
@@ -1293,13 +1348,17 @@ test('T-42: a failed live picture announces its failure line once and never anno
     expect(failed.regionReason, 'the failure reason is announced once in the region').toBe(1)
     expect(failed.rootReason, 'the failure reason appears once across live regions').toBe(1)
   } finally {
-    await close()
+    try {
+      expect(pageErrors, 'the page recorded no uncaught errors').toEqual([])
+    } finally {
+      await close()
+    }
   }
 })
 
 test('T-42: keyboard at 200 % reaches the picture, its actions, the row, the model list, Remove and the message box, opens and closes the viewer, and keeps focus in place', async ({ browser }) => {
   test.setTimeout(180_000)
-  const { page, close } = await openFixtureAt(browser, { width: 180, height: 800 }, '/?providers=1', { touch: true })
+  const { page, close, pageErrors } = await openFixtureAt(browser, { width: 180, height: 800 }, '/?providers=1', { touch: true })
   try {
     await seed(page, pictureSeed(), false)
     await waitForTestId(page, 'create-image-picture')
@@ -1522,12 +1581,16 @@ test('T-42: keyboard at 200 % reaches the picture, its actions, the row, the mod
     await settleFrames(page)
     expect(await page.evaluate(() => (window as unknown as { __fatal: string | null }).__fatal), 'Enter on the error action leaves the app healthy').toBeNull()
   } finally {
-    await close()
+    try {
+      expect(pageErrors, 'the page recorded no uncaught errors').toEqual([])
+    } finally {
+      await close()
+    }
   }
 })
 
 test('T-42: taps in the middle and near each edge hit the error action, the single picture, its two actions, the row link and a row thumbnail', async ({ browser }) => {
-  const { page, close } = await openFixture(browser, { width: 360, height: 800 }, { touch: true })
+  const { page, close, pageErrors } = await openFixture(browser, { width: 360, height: 800 }, { touch: true })
   try {
     await seed(page, pictureSeed(), false)
     await waitForTestId(page, 'create-image-picture')
@@ -1571,6 +1634,10 @@ test('T-42: taps in the middle and near each edge hit the error action, the sing
       expect(Math.min(b.w, b.h), `${b.id} touch area ${b.w}×${b.h} must be at least 44×44 px`).toBeGreaterThanOrEqual(44)
     }
   } finally {
-    await close()
+    try {
+      expect(pageErrors, 'the page recorded no uncaught errors').toEqual([])
+    } finally {
+      await close()
+    }
   }
 })
