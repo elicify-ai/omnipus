@@ -106,7 +106,14 @@ interface ChoiceStore<T> { // not-wire-format: one browser storage key with its 
 const picks: ChoiceStore<StoredPick> = { key: STORAGE_KEY, isEntry: isChoice, page: new Map(), unsaved: new Set() }
 const efforts: ChoiceStore<StoredEffort> = { key: EFFORT_ONLY_KEY, isEntry: isEffortOnly, page: new Map(), unsaved: new Set() }
 
-type ChoiceRead<T> = { choices: Record<string, T>; failure?: ModelChoiceStorageFailure }
+interface ChoiceRead<T> { // not-wire-format: outcome of reading one browser storage key
+  choices: Record<string, T>
+  /** Chats whose own entry is damaged; every other entry stays usable. */
+  damaged: ReadonlySet<string>
+  /** The whole key could not be read, so nothing is known about its entries. */
+  unreadable: boolean
+  failure?: ModelChoiceStorageFailure
+}
 
 function storageFailure(operation: 'read' | 'write', reason: ModelChoiceStorageFailure['reason'], error: unknown): ModelChoiceStorageFailure {
   return { operation, reason, errorName: error instanceof Error ? error.name : 'UnknownError' }
@@ -137,23 +144,33 @@ function readAll<T>(store: ChoiceStore<T>): ChoiceRead<T> {
   try {
     raw = localStorage.getItem(store.key)
   } catch (error) {
-    return { choices: {}, failure: storageFailure('read', 'unavailable', error) }
+    return { choices: {}, damaged: new Set(), unreadable: true, failure: storageFailure('read', 'unavailable', error) }
   }
-  if (raw === null) return { choices: {} }
+  if (raw === null) return { choices: {}, damaged: new Set(), unreadable: false }
   try {
     const parsed: unknown = JSON.parse(raw)
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || !Object.values(parsed).every(store.isEntry)) {
-      throw new TypeError('Invalid saved model choices')
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new TypeError('Invalid saved model choices')
+    const entries = Object.entries(parsed)
+    const damaged = new Set(entries.filter(([, value]) => !store.isEntry(value)).map(([id]) => id))
+    return {
+      choices: Object.fromEntries(entries.filter(([id]) => !damaged.has(id))) as Record<string, T>,
+      damaged,
+      unreadable: false,
+      ...(damaged.size > 0 ? { failure: storageFailure('read', 'invalid', new TypeError('Invalid saved model choice')) } : {}),
     }
-    return { choices: parsed as Record<string, T> }
   } catch (error) {
-    return { choices: {}, failure: storageFailure('read', 'invalid', error) }
+    return { choices: {}, damaged: new Set(), unreadable: true, failure: storageFailure('read', 'invalid', error) }
   }
+}
+
+/** Whether this page's own copy of a chat's entry counts instead of the stored one. */
+function pageCopyCounts<T>(store: ChoiceStore<T>, loaded: ChoiceRead<T>, sessionId: string): boolean {
+  return loaded.unreadable || loaded.damaged.has(sessionId) || store.unsaved.has(sessionId)
 }
 
 function readEntry<T>(store: ChoiceStore<T>, sessionId: string): { choice: T | null; failure?: ModelChoiceStorageFailure } {
   const loaded = readAll(store)
-  const choice = loaded.failure || store.unsaved.has(sessionId)
+  const choice = pageCopyCounts(store, loaded, sessionId)
     ? store.page.get(sessionId) ?? null
     : Object.hasOwn(loaded.choices, sessionId) ? loaded.choices[sessionId] : null
   store.page.set(sessionId, choice)
@@ -190,8 +207,19 @@ export function writeSessionModelChoice(
     return writeEntry(efforts, sessionId, { effort, ...(effortByCommand ? { effortByCommand } : {}) })
   }
   const saved = writeEntry(picks, sessionId, choice?.model ? { ...choice, model: choice.model } : null)
-  const ended = endEffortOnlyChoice(sessionId)
+  const ended = endEffortWithPick(sessionId)
   return saved ?? ended
+}
+
+/** A picked or cleared model also ends the chat's effort-only entry. Effort
+ *  entries that cannot be read at all are left as they are: writing them now
+ *  would discard the efforts of every other chat. */
+function endEffortWithPick(sessionId: string): ModelChoiceStorageFailure | null {
+  const { unreadable, failure } = readAll(efforts)
+  if (!unreadable) return endEffortOnlyChoice(sessionId)
+  efforts.page.set(sessionId, null)
+  efforts.unsaved.add(sessionId)
+  return failure ?? null
 }
 
 /** Ends a chat's effort-only entry and never touches a picked model, which
@@ -209,7 +237,7 @@ function writeEntry<T>(store: ChoiceStore<T>, sessionId: string, choice: T | nul
   const loaded = readAll(store)
   const all = { ...loaded.choices }
   for (const [id, cached] of store.page) {
-    if (!loaded.failure && !store.unsaved.has(id)) continue
+    if (!pageCopyCounts(store, loaded, id)) continue
     if (cached) all[id] = cached
     else delete all[id]
   }
