@@ -1,9 +1,16 @@
 package browser
 
 import (
+	"context"
+	"fmt"
+	"maps"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/elicify-ai/omnipus/pkg/audit"
+	"github.com/elicify-ai/omnipus/pkg/tools"
 )
 
 // The browser finds a field and its label by the same name. A tool that fills in
@@ -101,4 +108,52 @@ func TestType_FieldByItsName(t *testing.T) {
 		require.Empty(t, failure)
 		require.Equal(t, "anna", held)
 	})
+}
+
+// A password field is the same field whether a selector or its label names it:
+// the same website check for a stored login, and nothing says what the field holds.
+func TestType_PasswordFieldByItsName(t *testing.T) {
+	const page = `<label for="pw">Password</label>` +
+		`<input id="pw" type="password" oninput="if (window.changes) value = 'changed by the page'">`
+	const length = `document.getElementById("pw").value.length`
+	for way, field := range map[string]map[string]any{
+		"selector": {"selector": "#pw"}, "label": {"name": "Password"},
+	} {
+		t.Run(way, func(t *testing.T) {
+			log := testsBaseCaptureLog(t)
+			server, store := rulesLogin(t, page, "")
+			registry, events := j5LoginRegistry(t, store, tools.LoginUsable, true)
+			typed := func(what, value string) *tools.ToolResult {
+				args := maps.Clone(field)
+				args[what] = value
+				ctx := parityAgentCtx(context.Background(), paritySessionKey, parityOwner, parityTurnID)
+				return registry.ExecuteWithContext(tools.WithAgentID(ctx, "agent-a"), "browser_type", args, "", "", nil)
+			}
+
+			elsewhere := strings.Replace(server.URL, "127.0.0.1", "localhost", 1)
+			parityNavigate(t, registry, elsewhere+"/login")
+			res := typed("saved_login", "password")
+			require.True(t, res.IsError, res.ForLLM)
+			require.Contains(t, res.ForLLM, `the login "Main account" is for `+server.URL+". Nothing was typed.")
+			require.EqualValues(t, 0, pageValue(t, registry, length))
+			require.Empty(t, events.eventsNamed(t, audit.EventBrowserPasswordFilled))
+
+			parityNavigate(t, registry, server.URL+"/login")
+			res = typed("saved_login", "password")
+			require.JSONEq(t, `{"state":"filled","success":true}`, res.ForLLM)
+			require.EqualValues(t, len(rulesPassword), pageValue(t, registry, length))
+			require.Len(t, events.eventsNamed(t, audit.EventBrowserPasswordFilled), 1)
+
+			require.Equal(t, true, pageValue(t, registry, "window.changes = true"))
+			res = typed("text", "anna")
+			require.JSONEq(t, `{"cleared":false,"success":true}`, res.ForLLM)
+			require.EqualValues(t, len("changed by the page"), pageValue(t, registry, length))
+
+			require.Contains(t, log(), "browser_type")
+			for _, held := range []string{rulesPassword, "changed by the page"} {
+				require.NotContains(t, log(), held)
+				require.NotContains(t, fmt.Sprint(events.entries(t)), held)
+			}
+		})
+	}
 }
