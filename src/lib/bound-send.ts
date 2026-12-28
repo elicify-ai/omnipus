@@ -40,7 +40,7 @@ import { useChatStore } from '@/store/chat/store'
 import type { ChatStore, MediaAttachment } from '@/store/chat/types'
 import { warnModelChoiceStorageFailure } from '@/store/chat/model-choice'
 import { getPendingFirstSend } from '@/store/chat/first-send'
-import { stampQueuedMessage } from '@/store/chat/queue-target'
+import { nextQueueSeq, stampQueuedMessage } from '@/store/chat/queue-target'
 import { isImageAttachment } from '@/components/chat/AttachmentCard'
 import { mediaRefURL } from '@/lib/library-attachment'
 import { registerOwningChatCapture } from '@/lib/owning-chat-capture'
@@ -423,11 +423,14 @@ function passGate(sub: Submission): boolean {
     keepInDraft(keyOfOrigin(sub.origin), sub.text, [...sub.files], [...sub.libraryPicks], sub.assertedWorkspaceId)
     return false
   }
+  // The place number keeps this message behind the ones already waiting, also
+  // when the clock gives them the same time.
   const queued = useChatStore.getState().enqueueOutboundMessage(sub.text, {
     id: sub.clientMessageId,
     content: sub.text,
     timestamp: new Date().toISOString(),
     submission: sub,
+    seq: nextQueueSeq(),
   })
   if (!queued) restoreSubmission(sub, SEND_TEXT.notConnected)
   return false
