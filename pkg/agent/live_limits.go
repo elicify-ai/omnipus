@@ -423,16 +423,18 @@ func (ll *LiveLimits) LastFailure(provider, baseURL, model string) LiveWindowFai
 	return ll.failedHow[key]
 }
 
-// RetryUnanswered forgets a query nobody answered, so that the next Lookup for
-// the key asks again at once. A turn calls it before it resolves an unknown
-// window: a local program that was started after Omnipus is then asked by the
-// next message, with no timer in between. A query the server did answer keeps
-// its pause (liveLimitsFailureBackoff). It starts nothing itself.
+// RetryUnanswered forgets a query nobody answered, and one the server answered
+// with "model not found", so that the next Lookup for the key asks again at
+// once. A turn calls it before it resolves an unknown window: a local program
+// that was started after Omnipus, or a model that was installed meanwhile, is
+// then found by the next message, with no timer in between. An answer without
+// a context window, or a refusal, keeps its pause (liveLimitsFailureBackoff).
+// It starts nothing itself.
 func (ll *LiveLimits) RetryUnanswered(provider, baseURL, model string) {
 	key := liveLimitsKey(strings.TrimSpace(provider), strings.TrimSpace(baseURL), strings.TrimSpace(model))
 	ll.mu.Lock()
 	defer ll.mu.Unlock()
-	if ll.failedHow[key] == LiveWindowNoAnswer {
+	if how := ll.failedHow[key]; how == LiveWindowNoAnswer || how == LiveWindowModelMissing {
 		delete(ll.failedAt, key)
 		delete(ll.failedHow, key)
 	}

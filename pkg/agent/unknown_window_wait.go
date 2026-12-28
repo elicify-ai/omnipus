@@ -35,7 +35,8 @@ func (rp *agentLoopRunTurnPrepare) settleUnknownWindow() (flow agentLoopRunTurnC
 	sized := ts.agent.snapshotForExternalDispatch()
 	provider, model := primaryWindowPair(sized.Candidates, cfg.Agents.Defaults.DefaultModel.Provider, sized.Model)
 
-	// A query nobody answered is asked again by this message (FR-12).
+	// A query nobody answered, or answered with "model not found", is asked
+	// again by this message (FR-12).
 	retryUnansweredWindowQuery(cfg, provider, model)
 	window := ResolveWindow(cfg, provider, model, sized.ID)
 	if window.Unknown {
