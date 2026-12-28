@@ -22,3 +22,6 @@ func BackgroundPipeReader(_, _ string, r *io.PipeReader) io.Reader { return r }
 
 // BeforeCheckLaunch marks the start of a program account-check launch. No-op.
 func BeforeCheckLaunch(string, int64) {}
+
+// BeforePictureSave does nothing in a normal build.
+func BeforePictureSave(string) {}
