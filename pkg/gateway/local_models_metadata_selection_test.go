@@ -207,7 +207,8 @@ func TestLocalModelMetadata_ConnectionUsesCurrentAllowedAddresses(t *testing.T) 
 
 	client := sizeQuestionClient()
 	require.NotNil(t, client)
-	transport := client.Transport.(*http.Transport)
+	transport, isTransport := client.Transport.(*http.Transport)
+	require.True(t, isTransport, "the size question client uses a plain HTTP transport")
 	t.Cleanup(transport.CloseIdleConnections)
 	var dispatched atomic.Int32
 	client.Transport = modelMetadataTransport(func(r *http.Request) (*http.Response, error) {
