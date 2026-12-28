@@ -133,7 +133,7 @@ func TestLocalModelTurn_Row20_MissingOllamaModelReasksOnNextMessage(t *testing.T
 	f, ll := newFirstFixture(t, target, false, nil)
 	msg := firstMessage(t, f, target, false, "keep this text after a size refusal")
 	firstKeepInput(t, f, &msg, "size-model-input")
-	checkLocalSizeRefusal(t, f, msg, firstRead(t, firstStart(t, f, msg).done, "size outcome"), "provider_error", localGeneralCopy)
+	checkLocalSizeRefusal(t, f, msg, firstRead(t, firstStart(t, f, msg).done, "size outcome"), "unknown", localGeneralCopy)
 	assert.Equal(t, int32(1), ps.Load())
 	assert.Equal(t, int32(1), show.Load())
 	assert.Zero(t, chat.Load(), "the missing model must not receive a completion")

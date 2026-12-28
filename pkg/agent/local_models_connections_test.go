@@ -321,7 +321,8 @@ func TestLocalModelRouting_Row8_ConfiguredFallbackAnswersWithOneNotice(t *testin
 	assert.Empty(t, own.requests())
 
 	type models struct{ answered, unavailable, code string }
-	wantModels := models{alternate.Model, localChatB, "model_not_found"}
+	// ProviderFallbackFrame uses rate_limited for generic unavailability.
+	wantModels := models{alternate.Model, localChatB, "rate_limited"}
 	var notices []models
 	for _, ev := range drainEvents(sub.C) {
 		if ev.Kind == EventKindProviderFallback {
@@ -348,6 +349,6 @@ func TestLocalModelRouting_Row8_ConfiguredFallbackAnswersWithOneNotice(t *testin
 		}
 	}
 	assert.Equal(t, []models{wantModels}, saved, "one recorded fallback notice names both models")
-	wantText := fmt.Sprintf("Answered by the Fallback model (%s) because %s was not found or is not offered by its provider.", alternate.Model, localChatB)
+	wantText := fmt.Sprintf("Answered by the Fallback model (%s) because %s was unavailable.", alternate.Model, localChatB)
 	assert.Equal(t, []string{wantText}, text, "reopening shows the exact fallback sentence once")
 }

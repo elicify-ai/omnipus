@@ -410,30 +410,57 @@ func TestLocalModelSettings_HostedTurnUsesAllowedSavedConnection(t *testing.T) {
 func TestLocalModelSettings_HostedAllowsNamedSavedConnection(t *testing.T) {
 	t.Cleanup(config.SetEdition(config.EditionHosted))
 	const host = "host1.example"
-	common.SetEndpointAllowlist([]string{host})
-	t.Cleanup(func() { common.SetEndpointAllowlist(nil) })
-	peer := &localChatPeer{}
-	row := localChatRow("lmstudio", "http://"+host+":1234", firstModel, false)
-	row.Proxy = peer.serve(t, false)
-	require.True(t, common.EndpointExplicitlyAllowed(row.APIBase))
-	f, ll := newFirstFixture(t, row, false, nil)
-	var mu sync.Mutex
-	var questions []localChatRequest
-	ll.client.Transport = localSizeTransportFunc(func(r *http.Request) (*http.Response, error) {
-		mu.Lock()
-		defer mu.Unlock()
-		questions = append(questions, localChatRequest{r.Method, r.URL.Host, r.URL.Path, ""})
-		return localSettingsHTTPResponse(http.StatusOK, localSettingsModelList(firstModel)), nil
-	})
-	pair, ok := modelresolve.Pair(f.al.GetConfig(), row.Provider, row.Model)
-	require.True(t, ok)
-	require.NotNil(t, pair)
-	assert.Equal(t, row.APIBase, pair.APIBase, "approval selects the named address")
-	msg := firstMessage(t, f, row, false, "use the named local connection")
-	firstCheckAnswered(t, firstRead(t, firstStart(t, f, msg).done, "answer from the named connection"))
-	ll.Wait()
-	assert.Equal(t, []localChatRequest{localChatExpected(t, row, firstModel)}, peer.requests())
-	mu.Lock()
-	defer mu.Unlock()
-	assert.Equal(t, []localChatRequest{{http.MethodGet, host + ":1234", "/v1/models", ""}}, questions)
+	for _, tc := range []struct {
+		name         string
+		allowAddress bool
+	}{
+		{"proxy_only", false},
+		{"address_and_proxy", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			peer := &localChatPeer{}
+			row := localChatRow("lmstudio", "http://"+host+":1234", firstModel, false)
+			row.Proxy = peer.serve(t, false)
+			proxy, err := url.Parse(row.Proxy)
+			require.NoError(t, err)
+			require.NotEmpty(t, proxy.Hostname())
+			allowed := []string{proxy.Hostname()}
+			if tc.allowAddress {
+				allowed = append(allowed, host)
+			}
+			common.SetEndpointAllowlist(allowed)
+			t.Cleanup(func() { common.SetEndpointAllowlist(nil) })
+			require.True(t, common.EndpointExplicitlyAllowed(row.Proxy))
+			require.Equal(t, tc.allowAddress, common.EndpointExplicitlyAllowed(row.APIBase))
+
+			f, ll := newFirstFixture(t, row, false, nil)
+			var mu sync.Mutex
+			var questions []localChatRequest
+			ll.client.Transport = localSizeTransportFunc(func(r *http.Request) (*http.Response, error) {
+				mu.Lock()
+				defer mu.Unlock()
+				questions = append(questions, localChatRequest{r.Method, r.URL.Host, r.URL.Path, ""})
+				return localSettingsHTTPResponse(http.StatusOK, localSettingsModelList(firstModel)), nil
+			})
+			pair, ok := modelresolve.Pair(f.al.GetConfig(), row.Provider, row.Model)
+			assert.Equal(t, tc.allowAddress, ok, "approval depends on the saved address, not just its proxy")
+			msg := firstMessage(t, f, row, false, "use the named local connection")
+			result := firstRead(t, firstStart(t, f, msg).done, "outcome from the named connection")
+			ll.Wait()
+			mu.Lock()
+			defer mu.Unlock()
+			if !tc.allowAddress {
+				assert.Error(t, result.err)
+				assert.Empty(t, result.answer)
+				assert.Empty(t, questions, "the disallowed saved address is not asked for a size")
+				assert.Empty(t, peer.requests(), "the allowed proxy is not used to complete the turn")
+				return
+			}
+			require.NotNil(t, pair)
+			assert.Equal(t, row.APIBase, pair.APIBase, "approval selects the named address")
+			firstCheckAnswered(t, result)
+			assert.Equal(t, []localChatRequest{{http.MethodGet, host + ":1234", "/v1/models", ""}}, questions)
+			assert.Equal(t, []localChatRequest{localChatExpected(t, row, firstModel)}, peer.requests())
+		})
+	}
 }
