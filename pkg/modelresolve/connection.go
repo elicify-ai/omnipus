@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/providers"
 )
 
 // One saved connection per (provider, model) pair (#2366 FR-3, FR-13).
@@ -79,9 +80,9 @@ func Rows(cfg *config.Config, provider, model string) []*config.ModelConfig {
 
 // RowUsable checks, without any request, whether a saved row can be used at
 // all: a key reference must have resolved, and a saved address must be an
-// absolute HTTP or HTTPS address. The factory keeps the requirements of each
-// protocol (keyless local server, sign-in); a missing explicit reference is
-// never usable.
+// absolute HTTP or HTTPS address that the chat itself accepts. The factory
+// keeps the requirements of each protocol (keyless local server, sign-in); a
+// missing explicit reference is never usable.
 func RowUsable(row *config.ModelConfig) error {
 	if row == nil {
 		return fmt.Errorf("no saved connection")
@@ -94,6 +95,13 @@ func RowUsable(row *config.ModelConfig) error {
 		if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
 			return fmt.Errorf("provider %q API endpoint must be an absolute HTTP or HTTPS URL", row.Provider)
 		}
+	}
+	// The chat's own rule for the row's protocol and address
+	// (providers.ResolveEndpoint): a row the chat builds no client for is not
+	// used for anything else either. On the hosted edition that covers a
+	// saved address the operator's allow list does not name.
+	if _, err := providers.ResolveEndpoint(row); err != nil {
+		return err
 	}
 	return nil
 }
