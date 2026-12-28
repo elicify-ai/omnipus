@@ -39,6 +39,8 @@ import { useUiStore } from '@/store/ui'
 import { useChatStore } from '@/store/chat/store'
 import type { ChatStore, MediaAttachment } from '@/store/chat/types'
 import { warnModelChoiceStorageFailure } from '@/store/chat/model-choice'
+import { getPendingFirstSend } from '@/store/chat/first-send'
+import { stampQueuedMessage } from '@/store/chat/queue-target'
 import { isImageAttachment } from '@/components/chat/AttachmentCard'
 import { mediaRefURL } from '@/lib/library-attachment'
 import { registerOwningChatCapture } from '@/lib/owning-chat-capture'
@@ -343,10 +345,22 @@ function localCheck(sub: Submission): boolean {
 }
 
 /**
+ * A message written in a new chat that has been saved since goes to that saved
+ * chat, never out as a second first message. Origin and model choice stay as
+ * they were written.
+ */
+function boundToSavedChat(sub: Submission): Submission {
+  const key = sub.origin.new_chat_key
+  const saved = key ? canonical(key) : key
+  return sub.target !== null || !saved || saved === key ? sub : Object.freeze({ ...sub, target: saved })
+}
+
+/**
  * Sends one frozen submission. The local check and, when nothing has to be
  * awaited, the whole pipeline run synchronously in the caller's step.
  */
-export function sendBound(sub: Submission): Promise<void> {
+export function sendBound(submission: Submission): Promise<void> {
+  const sub = boundToSavedChat(submission)
   // A new send to a chat ends any earlier asserted send's claim on a refusal.
   if (sub.target) forgetAssertedWorkspaceSend(sub.target)
   if (!localCheck(sub)) {
@@ -354,7 +368,9 @@ export function sendBound(sub: Submission): Promise<void> {
     restoreSubmission(sub, SEND_TEXT.pageError)
     return Promise.resolve()
   }
-  const key = keyOfOrigin(sub.origin)
+  // A new chat keeps its line when it is saved, else a later message overtakes one still uploading.
+  const chat = keyOfOrigin(sub.origin)
+  const key = useDraftStore.getState().keyBySession[chat] ?? chat
   const previous = chains.get(key)
   const needsAwait = sub.files.some((file) => file.kind === 'local')
   if (!previous && !needsAwait) {
@@ -394,10 +410,29 @@ function runPipelineSync(sub: Submission): void {
   deliver(sub, sub.target, [...sub.files])
 }
 
-async function runPipeline(sub: Submission): Promise<void> {
+/**
+ * While the first message of a new chat is unconfirmed, a message with new
+ * files waits in the queue like a plain one: creating a chat for its files
+ * would open a second one. Returns true when the submission was taken care of.
+ */
+function heldForFirstSend(sub: Submission): boolean {
+  const pending = getPendingFirstSend(useChatStore.getState())
+  if (sub.target !== null || !pending || pending.payload.origin?.new_chat_key !== sub.origin.new_chat_key) return false
+  const message = { id: sub.clientMessageId, content: sub.text, timestamp: new Date().toISOString(), submission: sub }
+  if (!useChatStore.getState().enqueueOutboundMessage(sub.text, stampQueuedMessage(message, null, pending.clientMessageId))) {
+    restoreSubmission(sub, null)
+    useConnectionStore.getState().setConnectionError('Queue full (5 messages max) — confirm delivery or start a new chat.')
+  }
+  return true
+}
+
+async function runPipeline(submission: Submission): Promise<void> {
+  // Again after the wait: an earlier message may have saved the chat meanwhile.
+  const sub = boundToSavedChat(submission)
   if (!passGate(sub)) return
   let target = sub.target
   const hasLocal = sub.files.some((file) => file.kind === 'local')
+  if (hasLocal && heldForFirstSend(sub)) return
   if (target === null && hasLocal) {
     target = await createForKey(sub)
     if (sub.authGeneration !== currentAuthGeneration()) return
@@ -823,7 +858,9 @@ subscribeConnectionEvents((event) => {
 // Browsers may still skip the warning; the help page says so.
 if (typeof window !== 'undefined') {
   window.addEventListener('beforeunload', (event: BeforeUnloadEvent) => {
-    if (!hasUnsavedInput()) return
+    const { outboundQueue, pendingDrainQueue } = useChatStore.getState()
+    // A message that waits to be sent, with its files, lives in this page only too.
+    if (!hasUnsavedInput() && outboundQueue.length === 0 && pendingDrainQueue.length === 0) return
     event.preventDefault()
     event.returnValue = ''
   })

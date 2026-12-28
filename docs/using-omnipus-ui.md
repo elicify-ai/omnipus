@@ -474,7 +474,7 @@ From any other chat, the **Unsent list** above the message box shows **N not sen
 
 A chat counts as deleted only when the server confirms it; a failed request alone never marks it. A file that could not be uploaded stays in the draft with the reason (for example **File too large** or **Upload failed. Try again.**).
 
-**How long drafts last.** Drafts and unsent items are kept only while this page stays open and you stay signed in. They are **lost when you reload or close the page**, and signing out removes them. While any exist, the browser normally warns you before a reload or close, but browsers do not always show that warning.
+**How long drafts last.** Drafts and unsent items are kept only while this page stays open and you stay signed in. They are **lost when you reload or close the page**, and signing out removes them. Messages that are still waiting to be sent are lost the same way, with their files. While any of these exist, the browser normally warns you before a reload or close, but browsers do not always show that warning.
 
 ## Sessions
 
