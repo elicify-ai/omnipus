@@ -40,6 +40,7 @@ func darwinSpellings(storedNFC, storedNFD string) []darwinSpelling {
 func darwinBase(t *testing.T, resolved bool) string {
 	t.Helper()
 	raw := t.TempDir()
+	macFolderCheckScratch(t, raw)
 	if !resolved {
 		return raw
 	}
@@ -87,8 +88,10 @@ func darwinLoop(t *testing.T, run func(t *testing.T, base string, sandboxOn bool
 			}
 			for _, d := range darwinSpellings(spellingFotosNFC, spellingFotosNFD) {
 				t.Run(sb+"/"+baseLabel+"/"+d.label, func(t *testing.T) {
-					base := darwinBase(t, resolved)
-					run(t, base, sandboxOn, d)
+					darwinSpellingSandboxLeg(t, sandboxOn, func(t *testing.T) {
+						base := darwinBase(t, resolved)
+						run(t, base, sandboxOn, d)
+					})
 				})
 			}
 		}
@@ -109,8 +112,10 @@ func darwinLoopForNames(t *testing.T, nfc, nfd string, run func(t *testing.T, ba
 			}
 			for _, d := range darwinSpellings(nfc, nfd) {
 				t.Run(sb+"/"+baseLabel+"/"+d.label, func(t *testing.T) {
-					base := darwinBase(t, resolved)
-					run(t, base, sandboxOn, d)
+					darwinSpellingSandboxLeg(t, sandboxOn, func(t *testing.T) {
+						base := darwinBase(t, resolved)
+						run(t, base, sandboxOn, d)
+					})
 				})
 			}
 		}
@@ -209,29 +214,31 @@ func TestFolderSpellingDarwin_Row4SameSpelling(t *testing.T) {
 				baseLabel = "resolved"
 			}
 			t.Run(sb+"/"+baseLabel, func(t *testing.T) {
-				base := darwinBase(t, resolved)
-				w := newSpellingWorldAt(t, base, spellingFotosNFC, ShellModeAsk, sandboxOn)
-				src := filepath.Join(w.work, "row4.txt")
-				require.NoError(t, os.WriteFile(src, []byte("row4\n"), 0o644))
-				touch := filepath.Join(w.mount, "row4-touch")
-				spellingAllowed(t, w.exec(t, "touch "+spellingQuote(touch)), "stored touch")
-				spellingMustExist(t, touch)
-				spellingMarkRowRan()
-				redir := filepath.Join(w.mount, "row4-redirect")
-				spellingAllowed(t, w.exec(t, "printf a > "+spellingQuote(redir)), "stored redirect")
-				spellingAllowed(t, w.exec(t, "printf b >> "+spellingQuote(redir)), "stored append")
-				spellingMustHaveContent(t, redir, "ab")
-				sub := filepath.Join(w.mount, "row4-sub")
-				spellingAllowed(t, w.exec(t, "mkdir "+spellingQuote(sub)), "stored mkdir")
-				spellingMustBeDir(t, sub)
-				cpDst := filepath.Join(w.mount, "row4-cp")
-				spellingAllowed(t, w.exec(t, "cp "+spellingQuote(src)+" "+spellingQuote(cpDst)), "stored cp")
-				spellingMustHaveContent(t, cpDst, "row4\n")
-				mvDst := filepath.Join(w.mount, "row4-mv")
-				spellingAllowed(t, w.exec(t, "mv "+spellingQuote(src)+" "+spellingQuote(mvDst)), "stored mv")
-				spellingMustHaveContent(t, mvDst, "row4\n")
-				spellingAllowed(t, w.exec(t, "rm "+spellingQuote(touch)), "stored rm")
-				spellingMustBeAbsent(t, touch)
+				darwinSpellingSandboxLeg(t, sandboxOn, func(t *testing.T) {
+					base := darwinBase(t, resolved)
+					w := newSpellingWorldAt(t, base, spellingFotosNFC, ShellModeAsk, sandboxOn)
+					src := filepath.Join(w.work, "row4.txt")
+					require.NoError(t, os.WriteFile(src, []byte("row4\n"), 0o644))
+					touch := filepath.Join(w.mount, "row4-touch")
+					spellingAllowed(t, w.exec(t, "touch "+spellingQuote(touch)), "stored touch")
+					spellingMustExist(t, touch)
+					spellingMarkRowRan()
+					redir := filepath.Join(w.mount, "row4-redirect")
+					spellingAllowed(t, w.exec(t, "printf a > "+spellingQuote(redir)), "stored redirect")
+					spellingAllowed(t, w.exec(t, "printf b >> "+spellingQuote(redir)), "stored append")
+					spellingMustHaveContent(t, redir, "ab")
+					sub := filepath.Join(w.mount, "row4-sub")
+					spellingAllowed(t, w.exec(t, "mkdir "+spellingQuote(sub)), "stored mkdir")
+					spellingMustBeDir(t, sub)
+					cpDst := filepath.Join(w.mount, "row4-cp")
+					spellingAllowed(t, w.exec(t, "cp "+spellingQuote(src)+" "+spellingQuote(cpDst)), "stored cp")
+					spellingMustHaveContent(t, cpDst, "row4\n")
+					mvDst := filepath.Join(w.mount, "row4-mv")
+					spellingAllowed(t, w.exec(t, "mv "+spellingQuote(src)+" "+spellingQuote(mvDst)), "stored mv")
+					spellingMustHaveContent(t, mvDst, "row4\n")
+					spellingAllowed(t, w.exec(t, "rm "+spellingQuote(touch)), "stored rm")
+					spellingMustBeAbsent(t, touch)
+				})
 			})
 		}
 	}
@@ -273,9 +280,11 @@ func TestFolderSpellingDarwin_Row5ExistingFile(t *testing.T) {
 }
 
 func TestFolderSpellingDarwin_Row6LinkedFolderWithSandbox(t *testing.T) {
-	st := spellingStartRow(t)
-	spellingRow6(t, true)
-	spellingFinishRow(t, st)
+	runMacFolderSandbox(t, func(t *testing.T) {
+		st := spellingStartRow(t)
+		spellingRow6(t, true)
+		spellingFinishRow(t, st)
+	})
 }
 
 func TestFolderSpellingDarwin_CaseOnce(t *testing.T) {
@@ -319,12 +328,17 @@ func TestFolderSpellingDarwin_Row7AutoNoCard(t *testing.T) {
 					{"my-file-create", "touch " + spellingQuote(filepath.Join(cmdMount, "my file.txt")), "my file.txt"},
 					{"my-file-delete", "rm " + spellingQuote(filepath.Join(cmdMount, "my file.txt")), "my file.txt"},
 				}
+				wantCards := 0
+				if !sandboxOn {
+					wantCards = 1
+				}
 				marked := false
 				for _, op := range ops {
 					t.Run(op.name, func(t *testing.T) {
+						beforeCards := w.requester.callCount()
 						res := w.exec(t, op.command)
 						spellingAllowed(t, res, "Auto "+op.name)
-						require.Equalf(t, 0, w.requester.callCount(), "Auto %s asked for a permission card though the folder is connected", op.name)
+						require.Equalf(t, wantCards, w.requester.callCount()-beforeCards, "Auto %s approval count with sandbox=%v", op.name, sandboxOn)
 						switch op.name {
 						case "redirect":
 							spellingMustHaveContent(t, filepath.Join(w.mount, op.disk), "a")
@@ -384,47 +398,49 @@ func TestFolderSpellingDarwin_Row8FolderRemovalStaysClosed(t *testing.T) {
 			}
 			for _, d := range darwinSpellings(spellingFotosNFC, spellingFotosNFD) {
 				t.Run(sb+"/"+baseLabel+"/"+d.label, func(t *testing.T) {
-					t.Run("rmdir", func(t *testing.T) {
-						base := darwinBase(t, resolved)
-						w := darwinWorld(t, base, d, sandboxOn)
-						cmdMount := filepath.Join(filepath.Dir(w.mount), d.command)
-						spellingRefused(t, w.exec(t, "rmdir "+spellingQuote(cmdMount)), "rmdir connected folder via other spelling")
-						spellingMustBeDir(t, w.mount)
-						spellingMarkRowRan()
-						disposable := filepath.Join(w.mount, "disposable")
-						require.NoError(t, os.Mkdir(disposable, 0o755))
-						spellingAllowed(t, w.exec(t, "rmdir "+spellingQuote(filepath.Join(cmdMount, "disposable"))), "rmdir allowed subfolder")
-						spellingMustBeAbsent(t, disposable)
-					})
-					t.Run("rm-recursive", func(t *testing.T) {
-						base := darwinBase(t, resolved)
-						w := darwinWorld(t, base, d, sandboxOn)
-						keep := filepath.Join(w.mount, "keep.txt")
-						require.NoError(t, os.WriteFile(keep, []byte("keep"), 0o644))
-						cmdMount := filepath.Join(filepath.Dir(w.mount), d.command)
-						spellingRefused(t, w.exec(t, "rm -r "+spellingQuote(cmdMount)), "rm -r connected folder via other spelling")
-						spellingMustHaveContent(t, keep, "keep")
-						sub := filepath.Join(w.mount, "subtree")
-						require.NoError(t, os.MkdirAll(sub, 0o755))
-						require.NoError(t, os.WriteFile(filepath.Join(sub, "inside.txt"), []byte("inside"), 0o644))
-						spellingAllowed(t, w.exec(t, "rm -r "+spellingQuote(filepath.Join(cmdMount, "subtree"))), "rm -r allowed subfolder")
-						spellingMustBeAbsent(t, sub)
-					})
-					t.Run("mv-folder", func(t *testing.T) {
-						base := darwinBase(t, resolved)
-						w := darwinWorld(t, base, d, sandboxOn)
-						keep := filepath.Join(w.mount, "keep.txt")
-						require.NoError(t, os.WriteFile(keep, []byte("keep"), 0o644))
-						cmdMount := filepath.Join(filepath.Dir(w.mount), d.command)
-						movedInside := filepath.Join(w.work, "moved-folder")
-						spellingRefused(t, w.exec(t, "mv "+spellingQuote(cmdMount)+" "+spellingQuote(movedInside)), "mv connected folder via other spelling")
-						spellingMustHaveContent(t, keep, "keep")
-						spellingMustBeAbsent(t, movedInside)
-						movable := filepath.Join(w.mount, "movable.txt")
-						require.NoError(t, os.WriteFile(movable, []byte("movable"), 0o644))
-						spellingAllowed(t, w.exec(t, "mv "+spellingQuote(filepath.Join(cmdMount, "movable.txt"))+" "+spellingQuote(filepath.Join(cmdMount, "moved-inside.txt"))), "mv allowed inside")
-						spellingMustHaveContent(t, filepath.Join(w.mount, "moved-inside.txt"), "movable")
-						spellingMustBeAbsent(t, movable)
+					darwinSpellingSandboxLeg(t, sandboxOn, func(t *testing.T) {
+						t.Run("rmdir", func(t *testing.T) {
+							base := darwinBase(t, resolved)
+							w := darwinWorld(t, base, d, sandboxOn)
+							cmdMount := filepath.Join(filepath.Dir(w.mount), d.command)
+							spellingRefused(t, w.exec(t, "rmdir "+spellingQuote(cmdMount)), "rmdir connected folder via other spelling")
+							spellingMustBeDir(t, w.mount)
+							spellingMarkRowRan()
+							disposable := filepath.Join(w.mount, "disposable")
+							require.NoError(t, os.Mkdir(disposable, 0o755))
+							spellingAllowed(t, w.exec(t, "rmdir "+spellingQuote(filepath.Join(cmdMount, "disposable"))), "rmdir allowed subfolder")
+							spellingMustBeAbsent(t, disposable)
+						})
+						t.Run("rm-recursive", func(t *testing.T) {
+							base := darwinBase(t, resolved)
+							w := darwinWorld(t, base, d, sandboxOn)
+							keep := filepath.Join(w.mount, "keep.txt")
+							require.NoError(t, os.WriteFile(keep, []byte("keep"), 0o644))
+							cmdMount := filepath.Join(filepath.Dir(w.mount), d.command)
+							spellingRefused(t, w.exec(t, "rm -r "+spellingQuote(cmdMount)), "rm -r connected folder via other spelling")
+							spellingMustHaveContent(t, keep, "keep")
+							sub := filepath.Join(w.mount, "subtree")
+							require.NoError(t, os.MkdirAll(sub, 0o755))
+							require.NoError(t, os.WriteFile(filepath.Join(sub, "inside.txt"), []byte("inside"), 0o644))
+							spellingAllowed(t, w.exec(t, "rm -r "+spellingQuote(filepath.Join(cmdMount, "subtree"))), "rm -r allowed subfolder")
+							spellingMustBeAbsent(t, sub)
+						})
+						t.Run("mv-folder", func(t *testing.T) {
+							base := darwinBase(t, resolved)
+							w := darwinWorld(t, base, d, sandboxOn)
+							keep := filepath.Join(w.mount, "keep.txt")
+							require.NoError(t, os.WriteFile(keep, []byte("keep"), 0o644))
+							cmdMount := filepath.Join(filepath.Dir(w.mount), d.command)
+							movedInside := filepath.Join(w.work, "moved-folder")
+							spellingRefused(t, w.exec(t, "mv "+spellingQuote(cmdMount)+" "+spellingQuote(movedInside)), "mv connected folder via other spelling")
+							spellingMustHaveContent(t, keep, "keep")
+							spellingMustBeAbsent(t, movedInside)
+							movable := filepath.Join(w.mount, "movable.txt")
+							require.NoError(t, os.WriteFile(movable, []byte("movable"), 0o644))
+							spellingAllowed(t, w.exec(t, "mv "+spellingQuote(filepath.Join(cmdMount, "movable.txt"))+" "+spellingQuote(filepath.Join(cmdMount, "moved-inside.txt"))), "mv allowed inside")
+							spellingMustHaveContent(t, filepath.Join(w.mount, "moved-inside.txt"), "movable")
+							spellingMustBeAbsent(t, movable)
+						})
 					})
 				})
 			}

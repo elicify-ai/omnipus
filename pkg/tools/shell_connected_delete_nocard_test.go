@@ -36,26 +36,28 @@ func TestConnectedFolderDelete_NoCardBeforeRefusal(t *testing.T) {
 	}
 	for _, scenario := range scenarios {
 		t.Run(scenario.name, func(t *testing.T) {
-			for _, command := range commands {
-				t.Run(command.name, func(t *testing.T) {
-					opts := scenario.opts
-					opts.withPlainDir = command.withPlainDir
-					w := cdelNewWorld(t, scenario.sandboxOn, opts)
-					expected := cdelSeedHost(t, w.host, false)
-					beforeWork := cdelWorkspaceEntries(t, w.work)
-					beforeHost := cdelEntries(t, w.host)
-					cmd := command.build(w)
-					t.Logf("no-card Execute row (%s/%s): %s", scenario.name, command.name, cmd)
-					res := w.tool.Execute(w.ctx, cdelToolArgs(cmd, nil))
-					require.NotNilf(t, res, "Execute returned no result for %q", cmd)
-					require.Equalf(t, 0, w.requester.callCount(),
-						"no approval card may be shown before the connected-folder refusal (%s/%s); got: %s",
-						scenario.name, command.name, res.ForLLM)
-					cdelAssertRefusedIntact(t, w, res, expected, beforeWork)
-					require.Equalf(t, beforeHost, cdelEntries(t, w.host),
-						"host tree entries must be unchanged (%s/%s)", scenario.name, command.name)
-				})
-			}
+			runConnectedFolderSandbox(t, scenario.sandboxOn, func(t *testing.T) {
+				for _, command := range commands {
+					t.Run(command.name, func(t *testing.T) {
+						opts := scenario.opts
+						opts.withPlainDir = command.withPlainDir
+						w := cdelNewWorld(t, scenario.sandboxOn, opts)
+						expected := cdelSeedHost(t, w.host, false)
+						beforeWork := cdelWorkspaceEntries(t, w.work)
+						beforeHost := cdelEntries(t, w.host)
+						cmd := command.build(w)
+						t.Logf("no-card Execute row (%s/%s): %s", scenario.name, command.name, cmd)
+						res := w.tool.Execute(w.ctx, cdelToolArgs(cmd, nil))
+						require.NotNilf(t, res, "Execute returned no result for %q", cmd)
+						require.Equalf(t, 0, w.requester.callCount(),
+							"no approval card may be shown before the connected-folder refusal (%s/%s); got: %s",
+							scenario.name, command.name, res.ForLLM)
+						cdelAssertRefusedIntact(t, w, res, expected, beforeWork)
+						require.Equalf(t, beforeHost, cdelEntries(t, w.host),
+							"host tree entries must be unchanged (%s/%s)", scenario.name, command.name)
+					})
+				}
+			})
 		})
 	}
 }

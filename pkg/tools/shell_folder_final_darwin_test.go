@@ -18,17 +18,23 @@ func folderMountFinalPlatformRows(t *testing.T, sandboxOn bool) {
 }
 
 func TestFolderMountNameDarwin_FinalRowsLock(t *testing.T) {
-	folderMountFinalRows(t, true)
+	runMacFolderSandbox(t, func(t *testing.T) {
+		folderMountFinalRows(t, true)
+	})
 }
 
 func TestFolderMountNameDarwin_FinalGitRowsLock(t *testing.T) {
-	folderMountFinalRequireTool(t, "git")
-	folderMountFinalGitRows(t, true)
+	runMacFolderSandbox(t, func(t *testing.T) {
+		folderMountFinalRequireTool(t, "git")
+		folderMountFinalGitRows(t, true)
+	})
 }
 
 func TestFolderMountNameDarwin_FinalTarRowsLock(t *testing.T) {
-	folderMountFinalRequireTool(t, "tar")
-	folderMountFinalTarRows(t, true)
+	runMacFolderSandbox(t, func(t *testing.T) {
+		folderMountFinalRequireTool(t, "tar")
+		folderMountFinalTarRows(t, true)
+	})
 }
 
 func folderMountFinalExactMacRow(t *testing.T, sandboxOn bool) {
