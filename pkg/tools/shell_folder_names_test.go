@@ -111,6 +111,12 @@ type folderNamesOutcome struct {
 
 func folderNamesRun(t *testing.T, lock bool) {
 	t.Helper()
+	// The post-command symlink sweep runs with a wider wall-clock budget for this
+	// test so a slow machine does not stop it early and add a partial-sweep notice
+	// to one result text and not the other.
+	oldBudget := escapeSweepBudget
+	escapeSweepBudget = time.Minute
+	t.Cleanup(func() { escapeSweepBudget = oldBudget })
 	t.Setenv("TMPDIR", "")
 	folderNamesClearBase(t, lock)
 	for _, place := range []string{"connected", "workspace"} {
