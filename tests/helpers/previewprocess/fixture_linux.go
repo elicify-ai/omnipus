@@ -460,7 +460,8 @@ func (f *Fixture) cleanup() {
 func (f *Fixture) recoverProcess(role string, pid int) *Process {
 	fd, err := unix.PidfdOpen(pid, 0)
 	if err != nil {
-		if !errors.Is(err, unix.ESRCH) {
+		// An exited, unreaped process can return EINVAL instead of ESRCH; verify it has no live threads.
+		if !errors.Is(err, unix.ESRCH) && !(errors.Is(err, unix.EINVAL) && unreapedExitedProcess(pid)) {
 			f.t.Errorf("open owned process handle for PID %d: %v", pid, err)
 		}
 		return nil
@@ -474,6 +475,13 @@ func (f *Fixture) recoverProcess(role string, pid int) *Process {
 	p := &Process{PID: pid, fd: fd}
 	f.procs[role] = p
 	return p
+}
+
+func unreapedExitedProcess(pid int) bool {
+	status, err := os.ReadFile(fmt.Sprintf("/proc/%d/status", pid))
+	return err == nil && bytes.Contains(status, []byte("\nState:\tZ ")) &&
+		bytes.Contains(status, fmt.Appendf(nil, "\nTgid:\t%d\n", pid)) &&
+		bytes.Contains(status, []byte("\nThreads:\t1\n"))
 }
 
 func Addr(port int32) string { return fmt.Sprintf("127.0.0.1:%d", port) }
