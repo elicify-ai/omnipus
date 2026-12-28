@@ -196,7 +196,7 @@ Older session details can also supply the number shown. If a session's historica
 
 A conversation opens at its recent end, with roughly three screens of messages rather than its entire saved history. As you scroll within two screens of the loaded beginning, Omnipus requests roughly two more screens. Message and tool heights change the amount fetched; a finished tool's start and result stay together. **Show earlier messages** also works in a short conversation or the simpler list used when your browser cannot measure virtual rows. Use **Tab** to reach it, then **Enter** or **Space**.
 
-You can scroll up and down through a long conversation with many code blocks and tool rows, and Omnipus keeps the message you are reading in its place while the rest loads. A code block that is just getting its colours can move the messages below it for a moment; they then return to their place.
+You can scroll up and down through a long conversation with many code blocks and tool rows, and Omnipus keeps the message you are reading in its place while the rest loads.
 
 In some cases the text still moves:
 
