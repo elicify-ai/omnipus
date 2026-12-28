@@ -1,6 +1,6 @@
 # ChatGPT sign-in: thinking kept within one turn, and all system messages kept (#1456)
 
-Status: draft for review. Part of the epic "thinking and caching" (#2079, #2309).
+Status: draft for review. Part of the epic "thinking and caching" (#2079, #2309). Lands together with the append-only work. If the loaded-tools part (`loaded-tools-keep-the-start-spec.md`) is not ready and lands directly after it, the change of the test helper `decodeTurnPrefix` (section 4) moves to that part.
 
 A **turn** is one request of a person, with every model step and tool call until the answer. **Reasoning item** is OpenAI's name for the model's private notes; in encrypted form Omnipus cannot read them.
 
@@ -11,7 +11,7 @@ This spec covers the whole issue: part A is the thinking, part B the system mess
 - the adapter half with the shared types: the ordered list of a reply's parts (`LLMResponse.ReplyBlocks`, `Message.ReplyBlocks`) and the stamp (`Message.Replay`, with the provider connection in `Provider`);
 - the agent-loop half: it stores the ordered list on the reply, stamps it, and decides at every request which replies still carry their list (this turn, this connection, unchanged reply, nothing earlier rewritten). It also stops rewriting the trailing note at every step.
 
-Part A is built after the agent-loop half and tested with a real model only then. Part B has no dependency, except R18, which needs the kinds of system blocks from the adapter half; its rules R14 to R18 land only if the hands-on check accepts them.
+Part A is built after the agent-loop half and tested with a real model only then. Part B has no dependency, except R18, which needs the kinds of system blocks from the adapter half; its rules R14 to R18 land only if the hands-on check accepts them. Both parts are built after the agent-loop half and land with it in one landing; "no dependency" describes the code only.
 
 ## 1. What a person notices
 
@@ -119,7 +119,7 @@ Required before the landing, on a build that holds both halves of #2079. Needs a
 
 **Part B (R14, R15), on its own build, no dependency:** (i) send one ordinary message on the newest model family with the field `instructions` absent. Refused with an error that names the field: build form b and repeat. Refused again, or the agent visibly ignores its instructions (ask it for its name and one rule from its instructions): R17 applies. (ii) Send three ordinary messages; from the second on, the per-call usage line must show input minus cache read well under 2,000 tokens (before: above 10,000). A figure still near the size of the tool list means tool definitions fall under the same billing rule; report it, it is not fixed here. (iii) Repeat (ii) on the family before it: no worse than before.
 
-If step 3 shows the fallback line at the second step, the route refuses the items: this part does not land. What a pass proves: asked, kept, sent back, accepted. It does **not** prove that the provider used the items. Cost: about five model steps on the plan's allowance, no extra bill; the plan reports tokens, not money.
+If step 3 shows the fallback line at the second step, the route refuses the items: this part does not land. What a pass proves: asked, kept, sent back, accepted. It does **not** prove that the provider used the items. Cost: about five model steps on the plan's allowance, no extra bill; the plan reports tokens, not money. All checks on the ChatGPT sign-in for this epic together stay at about 20 messages.
 
 ## 6. Not included, and docs
 
