@@ -28,7 +28,8 @@
       "file": "src/components/ui/click-ring.stories.tsx",
       "exports": [
         "Default",
-        "Corner"
+        "Corner",
+        "Still"
       ]
     }
   ],
@@ -67,7 +68,7 @@
       "kind": "browser",
       "file": "tests/design-system/browser.spec.ts",
       "test": "ClickRing [check:click-ring-browser] browser",
-      "story": "Default",
+      "story": "Still",
       "applicable": true,
       "requiredTargets": [
         {

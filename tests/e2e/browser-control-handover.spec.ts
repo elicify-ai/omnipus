@@ -85,6 +85,10 @@ async function takeControlFromRenderedVideo(page: Page, testInfo: TestInfo): Pro
       timeout: 45_000,
     })
     .toBeGreaterThan(0);
+  await expect(
+    page.getByText('Resizing browser. Input will resume when the new picture is ready.'),
+    'the old resize banner must not come back: input no longer waits for a new picture',
+  ).toBeHidden({ timeout: 45_000 });
   await expect(frame, 'the live picture decoded, but the panel never admitted input').toBeVisible({
     timeout: 45_000,
   });

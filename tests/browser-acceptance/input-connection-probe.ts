@@ -9,7 +9,7 @@ export function readV2InputPacket(bytes: readonly number[]) {
 }
 
 export type InputState = { nonce: number; clicks: number; downs: number; ups: number; held: number; scroll: number; drags: number; errors: number; text: string };
-export type RouteEvent = { route: string; kind: string; at: number; encoding: 'binary-v1' | 'binary-v2' | 'invalid-input'; bytes: number; validV2Layout?: boolean };
+export type RouteEvent = { route: string; kind: string; at: number; encoding: 'json' | 'binary-v1' | 'binary-v2' | 'invalid-input'; bytes: number; validV2Layout?: boolean };
 
 export function isV2InputRoute(row: RouteEvent) {
   return row.encoding === 'binary-v2' && row.validV2Layout === true;
@@ -64,6 +64,14 @@ export async function instrumentRoutes(page: Page, audioInactive = false) {
           routes.push({ route, kind: 'invalid', at: performance.now(), encoding: 'invalid-input', bytes: bytes?.length ?? 0 });
         }
       };
+      // Input in the old text format must show up as evidence on every route.
+      if (typeof data === 'string') {
+        let frame: { type?: unknown; kind?: unknown } | null;
+        try { frame = JSON.parse(data); } catch { return recordInvalidInput(); }
+        if (frame?.type !== 'browser_input' || typeof frame.kind !== 'string' || !kinds.includes(frame.kind)) return recordInvalidInput();
+        routes.push({ route, kind: frame.kind, at: performance.now(), encoding: 'json', bytes: new TextEncoder().encode(data).length });
+        return;
+      }
       if (!bytes || bytes.length < 9 || bytes.length > 65536 || bytes[0] !== 79 || bytes[1] !== 66 || bytes[2] !== 73) return recordInvalidInput();
       const kind = kinds[bytes[4] - 1];
       // #2334 §3a: keep v1 header-only evidence for older acceptance runs.

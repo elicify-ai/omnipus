@@ -786,7 +786,7 @@ jobs:
 
   browser-e2e-outside:
     name: "Real-Chrome tests outside pkg/tools/browser"
-    # tests/browserpages and pkg/agent have real-Chrome tests of their own. On
+    # tests/browserpages, pkg/agent and pkg/gateway have real-Chrome tests of their own. On
     # linux/arm64 there is no Chrome and they skip; this job is where each of
     # them has to pass by name (scripts/chrome-tests-outside-browser.txt).
     runs-on: ubuntu-latest
@@ -814,6 +814,10 @@ jobs:
         uses: browser-actions/setup-chrome@v2
         with:
           chrome-version: stable
+
+      - name: Stub the SPA folder pkg/gateway embeds
+        run: |
+          mkdir -p pkg/gateway/spa/assets && echo '<!doctype html>' > pkg/gateway/spa/index.html && touch pkg/gateway/spa/assets/.keep
 
       - name: Run them and require a pass from each
         env:

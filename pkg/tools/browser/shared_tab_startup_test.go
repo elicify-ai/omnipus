@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/chromedp/cdproto/target"
+	"github.com/chromedp/chromedp"
 	"github.com/stretchr/testify/require"
 
 	"github.com/elicify-ai/omnipus/pkg/security"
@@ -54,6 +55,16 @@ func newSharedTabStartup(t *testing.T, firstLaunchErr error) *sharedTabStartup {
 		if err == nil {
 			// Every page has a different address, including pages in another set.
 			tab.url = "https://cold-start.test/" + string(tab.targetID)
+			// The page context must not start a program either. With the default
+			// allocator, the view's page watch starts whatever Chrome is
+			// installed, and its end does not fit into the test clock.
+			tab.cancel()
+			alloc, stopAlloc := chromedp.NewExecAllocator(context.Background(), chromedp.ExecPath(filepath.Join(home, "no-chrome")))
+			pageCtx, cancelPage := chromedp.NewContext(alloc)
+			tab.ctx, tab.cancel = pageCtx, func() {
+				cancelPage()
+				stopAlloc()
+			}
 		}
 		return tab, err
 	}

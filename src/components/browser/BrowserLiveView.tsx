@@ -273,6 +273,15 @@ export function BrowserLiveView({
   const [reloadNeeded, setReloadNeeded] = useState(false)
   const [clickRings, setClickRings] = useState<{ id: number; x: number; y: number }[]>([])
   const clickRingIdRef = useRef(0)
+  const clickRingTimersRef = useRef(new Set<ReturnType<typeof setTimeout>>())
+  // A ring that is still showing when the view closes must not update it later.
+  useEffect(() => {
+    const timers = clickRingTimersRef.current
+    return () => {
+      timers.forEach((timer) => clearTimeout(timer))
+      timers.clear()
+    }
+  }, [])
   // The 15 s clock takes the time of the FIRST sign of trouble from any
   // source (picture missing, input connection lost, socket lost, or a
   // connection report that says since when it has been down); the earliest
@@ -2333,7 +2342,11 @@ export function BrowserLiveView({
     if (sent) {
       const ringId = ++clickRingIdRef.current
       setClickRings((rings) => [...rings, { id: ringId, x: e.clientX - rect.left, y: e.clientY - rect.top }])
-      setTimeout(() => setClickRings((rings) => rings.filter((ring) => ring.id !== ringId)), CLICK_RING_LIFETIME_MS)
+      const timer = setTimeout(() => {
+        clickRingTimersRef.current.delete(timer)
+        setClickRings((rings) => rings.filter((ring) => ring.id !== ringId))
+      }, CLICK_RING_LIFETIME_MS)
+      clickRingTimersRef.current.add(timer)
     }
   }, [
     annotateMode,

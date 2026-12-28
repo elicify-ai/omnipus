@@ -16,8 +16,11 @@ const meta = {
     },
   },
   render: (args) => (
-    <div data-testid="click-ring-surface" className="relative h-[var(--space-8)] w-[var(--space-8)] bg-[var(--color-surface-2)]">
-      <ClickRing {...args} />
+    // The space around the surface holds a ring that grows past its edge.
+    <div className="p-[var(--space-4)]">
+      <div data-testid="click-ring-surface" className="relative h-[var(--space-8)] w-[var(--space-8)] bg-[var(--color-surface-2)]">
+        <ClickRing {...args} />
+      </div>
     </div>
   ),
 } satisfies Meta<typeof ClickRing>
@@ -37,3 +40,7 @@ export const Default: Story = {
 }
 
 export const Corner: Story = { args: { x: 0, y: 0 } }
+
+// The ring before it fades. The appearance picture is taken of this one: after
+// the animation of Default there is no ring left to see.
+export const Still: Story = { args: { className: 'animate-none' } }

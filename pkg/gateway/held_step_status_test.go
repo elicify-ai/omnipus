@@ -84,7 +84,9 @@ func heldWireFenced(answer string) string {
 }
 
 // heldWireChrome finds a real Chrome: the named one, else one on PATH, else the
-// managed download the shipped browser uses. These rows fail rather than skip.
+// managed download the shipped browser uses. These rows fail rather than skip,
+// except on linux/arm64, where no Chrome exists; the job "Real-Chrome tests
+// outside pkg/tools/browser" is where each of them has to pass by name.
 func heldWireChrome(t *testing.T) string {
 	t.Helper()
 	if path, declared := os.LookupEnv("OMNIPUS_BROWSER_TEST_CHROME"); declared {
@@ -98,6 +100,9 @@ func heldWireChrome(t *testing.T) string {
 		}
 	}
 	path, err := browser.EnsureChromium(context.Background(), filepath.Join(t.TempDir(), "chrome"))
+	if err != nil {
+		browserpages.SkipIfLinuxArm64HasNoChrome(t)
+	}
 	require.NoError(t, err, "a real Chrome is needed")
 	return path
 }
