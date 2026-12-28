@@ -269,13 +269,15 @@ func (t *CreateImageTool) Execute(ctx context.Context, args map[string]any) *Too
 // support (S-44): a pair written by hand past the checks of the setting. In
 // the order of images.CheckSetting, a provider that is not set up any more
 // comes first and keeps the sentence of checkFacts. The stored facts are read
-// here only for a provider without picture support.
+// here only for a provider without picture support. The provider is named as
+// in callerFailure: by its sentence name if it has one, else by its stored id,
+// which is all a provider without an offer has.
 func (t *CreateImageTool) refuseUnsupported(provider string) *ToolResult {
 	if _, offered := images.OfferFor(provider); offered || !t.deps.Facts(provider).Configured {
 		return nil
 	}
 	return imageFailure(images.KindNotSetUp,
-		provider+" cannot make pictures. Choose another image model.", messageNotSet)
+		"I can't make pictures with "+provider+": it doesn't offer image models.", messageNotSet)
 }
 
 // checkFacts returns the refusal that the stored facts about provider give, or
