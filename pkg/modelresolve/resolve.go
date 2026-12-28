@@ -28,12 +28,11 @@ import (
 //     OFFERS (the catalog's models for a cloud row, the row's own manual
 //     `models[]` for a local one) resolves to that row carrying the
 //     requested model. This is the ordinary case: a provider row is a
-//     credential plus an endpoint, and the agent picks the model. When no row
-//     of the named provider offers the model, its first LOCAL row
-//     (catalog.DeriveLocality) takes it anyway: only the local program knows
-//     what is installed, and it answers for a model it does not have. Among
-//     several rows of a local provider the pair resolves to the one the turn
-//     uses (Connection, connection.go).
+//     credential plus an endpoint, and the agent picks the model. When the
+//     row the turn uses (Connection, connection.go) is LOCAL
+//     (catalog.DeriveLocality), the pair resolves to that row, also for a
+//     model no row offers: only the local program knows what is installed,
+//     and it answers for a model it does not have.
 //  2. A BARE model id with no provider resolves iff exactly one configured,
 //     non-degraded provider offers it. A local provider counts only when its
 //     row names the model. Two providers offering the same model
