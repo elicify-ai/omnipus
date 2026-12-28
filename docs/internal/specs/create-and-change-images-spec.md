@@ -895,7 +895,8 @@ An unknown error goes to `other`. For an unexpected success answer, try empty, w
 | 4 | picture at the size limit plus extra field of 15 MB | saved |
 | 5 | whole answer one byte over the cap | refused |
 | 6 | complete answer with an empty picture, text, GIF, broken encoding or half a picture | refused, kind `other` |
-| 7 | the answer itself is cut off | refused, kind `connection_dropped` |
+| 7 | the transfer breaks off before the answer is complete | refused, kind `connection_dropped` |
+| 8 | complete answer whose JSON is broken or followed by more data | refused, kind `other` |
 
 #### Dataset: History media (T-33, T-41)
 
@@ -1108,6 +1109,7 @@ The owner of a lane writes its pages; `docs-verifier` checks them.
 | 04:52Z | Chief Architect | A file in another workspace's Library always gets `[attachment unavailable: <name>]`, existing or not. "Ask the user to attach it again" is only for a file in the turn's own workspace |
 | 06:26Z | Chief Architect | The result line survives 64,000 characters inside the agent. Through the gateway it is checked up to 51,200 bytes; no code change |
 | 06:26Z | Chief Architect | A test-only stop just before the picture file is written (`s1seams` tag, call id only); a normal build has nothing of it |
+| 13:16Z | Chief Architect | "Dropped" only if the transfer breaks off before the answer is complete. A complete but broken answer is `other`: it may be charged and has no "Try again". The agent never repeats the request by itself in either case |
 
 **Assembly details.** The 03:35Z chat handoff fixes the retry text, the live end announcement and the unreadable-result line. The assembly list also requires a dash for unreported tokens on the top Usage cards.
 
