@@ -35,7 +35,7 @@
 
 import { useEffect } from 'react'
 import { queryClient } from '@/lib/queryClient'
-import { workspacesQueryKeys } from '@/lib/api'
+import { refreshAgentsAndTeams } from '@/lib/agentAndTeamLists'
 
 const SAME_RETURN_MS = 1000
 
@@ -57,10 +57,7 @@ export function useAgentsCrossTabRefresh() {
         return
       }
       refreshedBy = { type, at: now }
-      void queryClient.invalidateQueries({ queryKey: ['agents'] })
-      void queryClient.invalidateQueries({
-        queryKey: workspacesQueryKeys.list({ status: 'active' }),
-      })
+      refreshAgentsAndTeams(queryClient)
     }
 
     function onVisibilityChange(event: Event) {
