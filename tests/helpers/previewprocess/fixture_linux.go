@@ -503,11 +503,35 @@ func BindError(port int32) error {
 	return err
 }
 
+// RequireListening waits for this fixture's exact response before the test
+// begins measuring the product operation.
+func RequireListening(t *testing.T, port int32, want string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), SetupLimit)
+	defer cancel()
+	var body string
+	var probeErr error
+	if err := Until(ctx, func() bool {
+		body, probeErr = httpBody(ctx, port)
+		return probeErr == nil && body == want
+	}); err != nil {
+		t.Fatalf("fixture port %d did not answer with %q: %v (last body %q, request error %v)", port, want, err, body, probeErr)
+	}
+}
+
 func HTTPBody(port int32) (string, error) {
+	return httpBody(context.Background(), port)
+}
+
+func httpBody(ctx context.Context, port int32) (string, error) {
 	tr := &http.Transport{DisableKeepAlives: true}
 	defer tr.CloseIdleConnections()
 	client := &http.Client{Timeout: time.Second, Transport: tr}
-	resp, err := client.Get("http://" + Addr(port))
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+Addr(port), nil)
+	if err != nil {
+		return "", err
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return "", err
 	}

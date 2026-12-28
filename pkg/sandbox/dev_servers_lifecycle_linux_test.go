@@ -42,9 +42,7 @@ func startPreviewLifecycleGroup(t *testing.T, r *DevServerRegistry, agentID stri
 	require.NoError(t, err, "read fixture child's process group")
 	require.Equal(t, parent.PID, pgid, "the parent must have started its child in the preview group")
 	port := f.Port()
-	body, err := previewprocess.HTTPBody(port)
-	require.NoError(t, err, "child must be serving before the stop")
-	require.Equal(t, agentID, body, "response must come from this preview")
+	previewprocess.RequireListening(t, port, agentID)
 	require.False(t, parent.Exited(), "leader must be live before the stop")
 	require.False(t, child.Exited(), "listener child must be live before the stop")
 	const command = "npm run dev"

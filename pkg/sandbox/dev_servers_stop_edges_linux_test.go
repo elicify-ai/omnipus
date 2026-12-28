@@ -36,7 +36,7 @@ func TestPreviewRegistry_EndOfReservationStopsUntrackedGroup(t *testing.T) {
 			f.Release("spawn")
 			child := f.Ready("child")
 			require.Equal(t, port, f.Port())
-			requirePreviewListener(t, port, reason)
+			previewprocess.RequireListening(t, port, reason)
 			pgid, err := unix.Getpgid(child.PID)
 			require.NoError(t, err)
 			require.Equal(t, leader.PID, pgid, "the real listener must be in the unconfirmed group")
@@ -109,7 +109,7 @@ func TestPreviewRegistry_StopEndsListenerWithExitedLeaderThread(t *testing.T) {
 	defer cancel()
 	require.NoError(t, previewprocess.Until(ctx, func() bool { return previewRegistryZombie(process.PID) }),
 		"the leader thread must have ended before the stop")
-	requirePreviewListener(t, port, body)
+	previewprocess.RequireListening(t, port, body)
 	entry := registerStopEdgeFixture(t, reg, port, process, "live-thread")
 
 	require.True(t, reg.Unregister(entry.Token))
@@ -136,7 +136,7 @@ func TestPreviewRegistry_StopLeavesChildInItsOwnSession(t *testing.T) {
 	require.Equal(t, child.PID, sid, "the listener must actually lead its own session")
 	require.NotEqual(t, parent.PID, sid)
 	port := f.Port()
-	requirePreviewListener(t, port, body)
+	previewprocess.RequireListening(t, port, body)
 	entry := registerStopEdgeFixture(t, reg, port, parent, "separate-session")
 
 	require.True(t, reg.Unregister(entry.Token))
@@ -170,7 +170,7 @@ func TestPreviewRegistry_StopLeavesChildInItsOwnProcessGroup(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, parentSid, childSid, "the child changed its process group only, not its session")
 	port := f.Port()
-	requirePreviewListener(t, port, body)
+	previewprocess.RequireListening(t, port, body)
 	entry := registerStopEdgeFixture(t, reg, port, parent, "separate-group")
 
 	require.True(t, reg.Unregister(entry.Token))
@@ -192,7 +192,7 @@ func TestPreviewRegistry_CloseWaitsForStopAlreadyInProgress(t *testing.T) {
 	const body = "server that lives past TERM"
 	process, _ := f.Start("serve-hold-term", "0", "", body)
 	port := f.Port()
-	requirePreviewListener(t, port, body)
+	previewprocess.RequireListening(t, port, body)
 	entry := registerStopEdgeFixture(t, reg, port, process, "stop-in-progress")
 	stopped := make(chan bool, 1)
 	go func() { stopped <- reg.Unregister(entry.Token) }()

@@ -66,9 +66,7 @@ func TestPreviewRegistry_CloseWaitsForStartUnderWay(t *testing.T) {
 		f := previewprocess.New(t, t.TempDir())
 		const body = "server started while close was waiting"
 		process, _ := f.Start("serve-hold-term", strconv.Itoa(int(port)), "", body)
-		bodyText, err := previewprocess.HTTPBody(port)
-		require.NoError(t, err)
-		require.Equal(t, body, bodyText)
+		previewprocess.RequireListening(t, port, body)
 
 		closed := make(chan struct{})
 		var closeElapsed time.Duration

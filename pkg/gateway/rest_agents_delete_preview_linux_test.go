@@ -98,9 +98,7 @@ func createPreviewDeletionAgent(t *testing.T, handler http.Handler, name string)
 
 func registerPreviewForDelete(t *testing.T, reg *sandbox.DevServerRegistry, agentID string, leader *previewprocess.Process, port int32) *sandbox.DevServerRegistration {
 	t.Helper()
-	body, err := previewprocess.HTTPBody(port)
-	require.NoError(t, err, "fixture preview must serve before deletion")
-	require.Equal(t, agentID, body)
+	previewprocess.RequireListening(t, port, agentID)
 	const command = "npm run dev"
 	entry, err := reg.Register(agentID, port, leader.PID, command, 2)
 	require.NoError(t, err)
