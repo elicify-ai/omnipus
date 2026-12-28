@@ -410,6 +410,11 @@ func (rc *agentLoopRunTurnConductor) registerTurnContext() {
 // agentLoopRunTurnPrepare carries the shared state of prepareTurn across its stages.
 type agentLoopRunTurnPrepare struct {
 	rc *agentLoopRunTurnConductor
+
+	// switchAsked names the (provider, model) pair whose context window
+	// question this message's model switch was already free to ask again
+	// (noteSwitchAsked); nil when the message switched no model.
+	switchAsked *[2]string
 }
 
 // prepareTurn emits turn start, resolves workspace and model state, and assembles the initial context.
@@ -581,6 +586,9 @@ func (rp *agentLoopRunTurnPrepare) resolveWorkspaceAndModel() (agentLoopRunTurnC
 				// Re-point the turn at its private copy so subsequent reads
 				// of ts.agent.Model reflect the switch. The shared agent is
 				// unchanged.
+				if switchedAgent != rp.rc.rx.rr.rq.ri.rf.rt.ts.agent {
+					rp.noteSwitchAsked(switchedAgent)
+				}
 				rp.rc.rx.rr.rq.ri.rf.rt.ts.setAgent(switchedAgent)
 			}
 		}

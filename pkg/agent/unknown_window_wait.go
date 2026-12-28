@@ -36,8 +36,12 @@ func (rp *agentLoopRunTurnPrepare) settleUnknownWindow() (flow agentLoopRunTurnC
 	provider, model := primaryWindowPair(sized.Candidates, cfg.Agents.Defaults.DefaultModel.Provider, sized.Model)
 
 	// A query nobody answered, or answered with "model not found", is asked
-	// again by this message (FR-12).
-	retryUnansweredWindowQuery(cfg, provider, model)
+	// again by this message (FR-12), once: when the message's model switch
+	// already did so for this pair, the outcome on record is this message's
+	// own and stays.
+	if asked := rp.switchAsked; asked == nil || asked[0] != provider || asked[1] != model {
+		retryUnansweredWindowQuery(cfg, provider, model)
+	}
 	window := ResolveWindow(cfg, provider, model, sized.ID)
 	if window.Unknown {
 		if ended := runningWindowQuery(cfg, provider, model); ended != nil {
@@ -65,6 +69,23 @@ func (rp *agentLoopRunTurnPrepare) settleUnknownWindow() (flow agentLoopRunTurnC
 	sized.mu.Unlock()
 	ts.setAgent(sized)
 	return 0, false
+}
+
+// noteSwitchAsked records that the model switch of this message resolved the
+// window of switched's model, and so was free to ask a failed question for it
+// again (handleModelSwitch). switched is the turn's own copy after a switch
+// that succeeded. The pair is read the way settleUnknownWindow reads it.
+func (rp *agentLoopRunTurnPrepare) noteSwitchAsked(switched *AgentInstance) {
+	// The turn's own config copy is read later (assembleInitialContext).
+	cfg := rp.rc.rx.rr.rq.ri.rf.rt.al.GetConfig()
+	if cfg == nil {
+		return
+	}
+	switched.mu.RLock()
+	candidates, agentModel := switched.Candidates, switched.Model
+	switched.mu.RUnlock()
+	provider, model := primaryWindowPair(candidates, cfg.Agents.Defaults.DefaultModel.Provider, agentModel)
+	rp.switchAsked = &[2]string{provider, model}
 }
 
 // ErrWindowProviderUnreachable refuses a turn whose model has no known context
