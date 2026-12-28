@@ -71,6 +71,52 @@ func TestLocalModelMetadata_ListedConnectionSuppliesItsOwnKey(t *testing.T) {
 	assert.Equal(t, []liveConnectionProbe{{http.MethodGet, "192.168.10.20", "/v1/models", []string{"Bearer " + key}}}, calls)
 }
 
+// FR-13: the size question uses the selected saved address and only its key.
+func TestLocalModelMetadata_NamedInternetConnectionSuppliesItsOwnKey(t *testing.T) {
+	useLocalMetadataCatalog(t)
+	const provider, model = "office-model-service", "meeting-model"
+	const selected = "https://meetings.example.test/v1"
+	const otherRef, selectedRef = "OMNIPUS_TEST_OFFICE_OTHER_KEY", "OMNIPUS_TEST_OFFICE_SELECTED_KEY"
+	const selectedKey = "fixture-meetings-key"
+	const window = 32768 // Context length advertised by the selected fixture.
+	t.Setenv(otherRef, "fixture-office-key")
+	t.Setenv(selectedRef, selectedKey)
+	cfg := &config.Config{Providers: []*config.ModelConfig{
+		{Provider: provider, Custom: true, Protocol: "openai-compatible", APIBase: "https://office.example.test/v1", Model: "office-model", APIKeyRef: otherRef},
+		{Provider: provider, Custom: true, Protocol: "openai-compatible", APIBase: selected, Model: model, APIKeyRef: selectedRef},
+	}}
+	source := staticConfigSource{cfg: cfg}
+	type question struct {
+		method, address string
+		authorization   []string
+	}
+	var mu sync.Mutex
+	var questions []question
+	ll := agent.NewLiveLimits(agent.LiveLimitsOptions{
+		CachePath:            filepath.Join(t.TempDir(), "limits.json"),
+		Credential:           func(id string) string { return providerCredential(source, nil, id) },
+		ConnectionCredential: func(row *config.ModelConfig) string { return connectionCredential(nil, row) },
+		Client: &http.Client{Transport: modelMetadataTransport(func(r *http.Request) (*http.Response, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			questions = append(questions, question{r.Method, r.URL.String(), r.Header.Values("Authorization")})
+			return metadataSizeAnswer(model, window), nil
+		})},
+	})
+	t.Cleanup(ll.Close)
+	agent.InstallLiveLimits(ll)
+	t.Cleanup(func() { agent.InstallLiveLimits(nil) })
+
+	agent.ResolveWindow(cfg, provider, model, "")
+	ll.Wait()
+	got := agent.ResolveWindow(cfg, provider, model, "")
+	ll.Wait()
+	require.Equal(t, []question{{http.MethodGet, selected + "/models", []string{"Bearer " + selectedKey}}}, questions,
+		"exactly one size question goes to the selected address with only its saved key")
+	assert.Equal(t, agent.WindowResolution{Window: window, Source: agent.WindowSourceLive}, got,
+		"the selected connection's size is used")
+}
+
 func TestLocalModelMetadata_ReloadAppliesCurrentAllowedAddresses(t *testing.T) {
 	useLocalMetadataCatalog(t)
 	t.Cleanup(config.SetEdition(config.EditionHosted))
