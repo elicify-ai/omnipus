@@ -22,6 +22,7 @@ import * as React from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { useMessagePartText } from '@assistant-ui/react'
 import { WsConnection } from '@/lib/ws'
+import { queryClient } from '@/lib/queryClient'
 import { useChatStore } from '@/store/chat'
 import { useSessionStore } from '@/store/session'
 import { useConnectionStore } from '@/store/connection'
@@ -34,7 +35,7 @@ import type { CatchUpCompleteFrame, DoneFrame, MediaFrame, ReplayMessageFrame, S
 import { ReplayMessageFrame as ReplayMessageSchema } from '@/lib/api/generated/ws-schemas'
 import { emptyHistoryPage, type HistoryReadPort } from '../../../tests/chat-history-paging/legacy-fixtures'
 import {
-  STAMP, entry, expectValidPage, page, pos, replay, snapshot,
+  STAMP, availableDetail, entry, expectValidPage, page, pos, replay, session, snapshot,
 } from '../../../tests/chat-history-paging/fixtures'
 import { OmnipusRuntimeProvider } from './OmnipusRuntimeProvider'
 import { ChatScreen } from './ChatScreen'
@@ -254,15 +255,20 @@ function installFetch(options: { latest: unknown; older?: unknown }) {
 }
 
 async function withVirtualizerMetrics(fn: () => Promise<void>): Promise<void> {
-  const height = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight')
-  const width = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetWidth')
-  Object.defineProperty(HTMLElement.prototype, 'offsetHeight', { configurable: true, get: () => 24000 })
-  Object.defineProperty(HTMLElement.prototype, 'offsetWidth', { configurable: true, get: () => 1200 })
+  const viewport = '[aria-label="Conversation history"]'
+  // Fit the fixture pages in the viewport without measuring each row as a viewport.
+  const height = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) {
+    if (this.matches(viewport)) return 24_000
+    return this.matches('[data-index]') && this.closest(viewport) ? 96 : 0
+  })
+  const width = vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockImplementation(function (this: HTMLElement) {
+    return this.matches(viewport) ? 1_200 : 0
+  })
   try {
     await fn()
   } finally {
-    if (height) Object.defineProperty(HTMLElement.prototype, 'offsetHeight', height)
-    if (width) Object.defineProperty(HTMLElement.prototype, 'offsetWidth', width)
+    height.mockRestore()
+    width.mockRestore()
   }
 }
 
@@ -306,6 +312,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  queryClient.removeQueries({ queryKey: ['session-detail', SID], exact: true })
   useUiStore.getState().closePanel()
   useWorkspacesStore.getState().setActiveWorkspaceId(useWorkspacesStore.getInitialState().activeWorkspaceId)
   vi.restoreAllMocks()
@@ -434,11 +441,18 @@ function attachmentPage(entries: WireMessage[], options: { earlier?: boolean; ro
   return page(entries, { sessionId: SID, info: OWN_PAGE_SIZE, ...options })
 }
 
+function cacheSavedChatIdentity(): void {
+  // Seed the workspace binding, not transcript rows: REST or replay supplies those.
+  const empty = page([], { sessionId: SID })
+  queryClient.setQueryData(['session-detail', SID], availableDetail(empty, { ...session(SID), workspace_id: WS }))
+}
+
 async function withAttachmentThread(
   latest: SessionHistoryResponse,
   observe: (requests: string[]) => Promise<void>,
   older?: SessionHistoryResponse,
 ): Promise<void> {
+  cacheSavedChatIdentity()
   const { requests } = installFetch({ latest, older })
   await withVirtualizerMetrics(async () => {
     useSessionStore.setState({ activeSessionId: SID, activeAgentId: 'agent-1' })
@@ -492,6 +506,7 @@ async function deliverUserEcho(content: string, clientMessageId: string): Promis
 }
 
 async function withConnectedReplayThread(observe: () => Promise<void>): Promise<void> {
+  cacheSavedChatIdentity()
   const { requests } = installFetch({ latest: page([], { sessionId: SID }) })
   await withVirtualizerMetrics(async () => {
     useSessionStore.setState({ activeSessionId: SID, activeAgentId: 'agent-1' })
