@@ -186,11 +186,6 @@ var allStaticToolNames = []string{
 	// Landing this line alone ships tools that are registered, listed in the
 	// catalog, and refuse every call on every agent, with no signal anywhere.
 	// See the capability spec §2.5.
-	//
-	// browser_upload_file's NAME is here while its REGISTRATION is held by
-	// FR-029 (issue #659). Held means unregistered, not unseeded: the catalog
-	// drift test compares this literal against the metadata catalog, and a
-	// seeded name with no registration is inert.
 	"browser_select_option", "browser_press_key", "browser_hover",
 	"browser_snapshot", "browser_upload_file",
 	// ADR-075 D2 Stream C — the dialog recovery verb. Same one-commit rule as
@@ -210,6 +205,10 @@ var allStaticToolNames = []string{
 	// PANICS validateOverrideKeys at boot, and landing this name alone ships
 	// a tool that resolves deny on every agent with no signal anywhere.
 	"browser_handover",
+	// Website logins, and several browser steps in one call. Same one-commit
+	// rule as above: the ceiling, the role defaults and the gateway's
+	// known-tool set name them too.
+	"browser_login", "browser_steps",
 
 	// Sysagent management tools.
 	"create_workspace", "update_workspace", "delete_workspace", "list_workspaces", "get_workspace",
@@ -972,7 +971,7 @@ func NewCustomAgentToolsCfg() *config.AgentToolsCfg {
 				"search_web":  allow,
 				"fetch_url":   allow,
 				// A browsing agent can also recover dialogs and hand over
-				// the browser. Upload alone keeps its consent gate.
+				// the browser. Upload and website logins ask.
 				"browser_navigate":      allow,
 				"browser_click":         allow,
 				"browser_type":          allow,
@@ -991,6 +990,8 @@ func NewCustomAgentToolsCfg() *config.AgentToolsCfg {
 				"browser_handle_dialog": allow,
 				"browser_handover":      allow,
 				"browser_upload_file":   ask,
+				"browser_login":         ask,
+				"browser_steps":         allow,
 				"read_file":             allow,
 				"preview_document":      allow,
 				"list_directory":        allow,

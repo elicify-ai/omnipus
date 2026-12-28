@@ -33,12 +33,24 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/chromedp/chromedp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/elicify-ai/omnipus/pkg/tools"
 )
+
+// jsString renders a Go string as a JavaScript literal safe to embed in an
+// evaluated script. Never fmt.Sprintf("%q") — Go's quoting is not JavaScript's
+// and differs on exactly the inputs (lone surrogates, \x escapes) an attacker
+// would reach for. Test-local since the product helper is gone from this
+// package; the tests keep their own small copy.
+func jsString(s string) string {
+	b, err := json.Marshal(s)
+	if err != nil {
+		return `""`
+	}
+	return string(b)
+}
 
 // typeClearFixtureHTML — one input, one textarea and one contenteditable div,
 // all pre-filled with "stale" text, each with input AND change listeners that
@@ -74,7 +86,7 @@ func fieldValue(t *testing.T, mgr *BrowserManager, selector string) string {
 	tabCtx, err := mgr.Session(testSessionID)
 	require.NoError(t, err)
 	var raw string
-	require.NoError(t, chromedp.Run(tabCtx, chromedp.Evaluate(
+	require.NoError(t, runTab(tabCtx, evaluateScript(
 		`(function(){
 		  var el = document.querySelector(`+jsString(selector)+`);
 		  if (!el) { return "<missing>"; }
@@ -89,7 +101,7 @@ func recordedEvents(t *testing.T, mgr *BrowserManager) []map[string]any {
 	tabCtx, err := mgr.Session(testSessionID)
 	require.NoError(t, err)
 	var raw string
-	require.NoError(t, chromedp.Run(tabCtx, chromedp.Evaluate(`JSON.stringify(window.__events)`, &raw)))
+	require.NoError(t, runTab(tabCtx, evaluateScript(`JSON.stringify(window.__events)`, &raw)))
 	var events []map[string]any
 	require.NoError(t, json.Unmarshal([]byte(raw), &events), "events must be a JSON array; got %s", raw)
 	return events
@@ -308,7 +320,7 @@ func readModelState(t *testing.T, mgr *BrowserManager, id string) string {
 	tabCtx, err := mgr.Session(testSessionID)
 	require.NoError(t, err)
 	var raw string
-	require.NoError(t, chromedp.Run(tabCtx, chromedp.Evaluate(`JSON.stringify(window.__state)`, &raw)))
+	require.NoError(t, runTab(tabCtx, evaluateScript(`JSON.stringify(window.__state)`, &raw)))
 	var state map[string]any
 	require.NoError(t, json.Unmarshal([]byte(raw), &state), "state must unmarshal; got %s", raw)
 	v, _ := state[id].(string)
@@ -321,7 +333,7 @@ func forceRerender(t *testing.T, mgr *BrowserManager, id string) {
 	t.Helper()
 	tabCtx, err := mgr.Session(testSessionID)
 	require.NoError(t, err)
-	require.NoError(t, chromedp.Run(tabCtx, chromedp.Evaluate(`window.__render(`+jsString(id)+`)`, nil)))
+	require.NoError(t, runTab(tabCtx, evaluateScript(`window.__render(`+jsString(id)+`)`, nil)))
 }
 
 // TestTypeClear_E2E_ReactControlledModel_InputAndTextarea — fix-round-1's
@@ -473,7 +485,7 @@ func selectedIndex(t *testing.T, mgr *BrowserManager, selector string) int {
 	tabCtx, err := mgr.Session(testSessionID)
 	require.NoError(t, err)
 	var idx int
-	require.NoError(t, chromedp.Run(tabCtx, chromedp.Evaluate(
+	require.NoError(t, runTab(tabCtx, evaluateScript(
 		`document.querySelector(`+jsString(selector)+`).selectedIndex`, &idx)))
 	return idx
 }
@@ -483,7 +495,7 @@ func selectedCount(t *testing.T, mgr *BrowserManager, selector string) int {
 	tabCtx, err := mgr.Session(testSessionID)
 	require.NoError(t, err)
 	var n int
-	require.NoError(t, chromedp.Run(tabCtx, chromedp.Evaluate(
+	require.NoError(t, runTab(tabCtx, evaluateScript(
 		`document.querySelector(`+jsString(selector)+`).selectedOptions.length`, &n)))
 	return n
 }
@@ -579,19 +591,19 @@ func TestTypeClear_E2E_RefusesNonEditable(t *testing.T) {
 			tabCtx, err := mgr.Session(testSessionID)
 			require.NoError(t, err)
 			var text string
-			require.NoError(t, chromedp.Run(tabCtx, chromedp.Evaluate(
+			require.NoError(t, runTab(tabCtx, evaluateScript(
 				`document.querySelector(`+jsString(tc.selector)+`).textContent`, &text)))
 			assert.Equal(t, tc.content, text, "the element's content must be untouched")
 			if tc.hasNativeValue {
 				var nativeValue string
-				require.NoError(t, chromedp.Run(tabCtx, chromedp.Evaluate(
+				require.NoError(t, runTab(tabCtx, evaluateScript(
 					`String(document.querySelector(`+jsString(tc.selector)+`).value)`, &nativeValue)))
 				assert.Equal(t, "", nativeValue,
 					"the button's native value must be left at its default — the refusal must not write it")
 				return
 			}
 			var invented bool
-			require.NoError(t, chromedp.Run(tabCtx, chromedp.Evaluate(
+			require.NoError(t, runTab(tabCtx, evaluateScript(
 				`"value" in document.querySelector(`+jsString(tc.selector)+`)`, &invented)))
 			assert.False(t, invented, "the script must not invent a value property on a %s", tc.name)
 		})

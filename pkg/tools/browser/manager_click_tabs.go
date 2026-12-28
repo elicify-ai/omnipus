@@ -12,6 +12,8 @@ type clickTabSnapshot struct {
 	owner   *sessionEntry
 	opener  target.ID
 	tracked map[target.ID]struct{}
+	// call ends the look for new tabs. A Stop of the agent cancels it.
+	call context.Context
 }
 
 func (m *BrowserManager) snapshotClickTabs(sessionID string, clicked context.Context) (*clickTabSnapshot, error) {
@@ -22,6 +24,7 @@ func (m *BrowserManager) snapshotClickTabs(sessionID string, clicked context.Con
 		return nil, errBrowserSessionChanged
 	}
 	snapshot := &clickTabSnapshot{owner: owner, opener: owner.active().targetID, tracked: make(map[target.ID]struct{}, len(owner.tabs))}
+	snapshot.call = context.Background()
 	for _, tab := range owner.tabs {
 		snapshot.tracked[tab.targetID] = struct{}{}
 	}
@@ -33,8 +36,26 @@ func (m *BrowserManager) snapshotClickTabs(sessionID string, clicked context.Con
 	return snapshot, nil
 }
 
+// reconcileClickTabs takes the tabs that a click has opened into the tab set. When
+// the call of the click ends, it stops waiting. A tab that is just being taken in
+// still comes in, as one does that the listener for new tabs finds.
 func (m *BrowserManager) reconcileClickTabs(sessionID string, before *clickTabSnapshot) (ReconcileOutcome, error) {
-	return m.reconcileTabs(sessionID, before)
+	infos, tracked, owner, err := m.listTargetsFor(before.call, sessionID)
+	if err != nil {
+		return ReconcileOutcome{}, err
+	}
+	var out ReconcileOutcome
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		out, err = m.reconcileListedTabs(sessionID, infos, tracked, owner, before)
+	}()
+	select {
+	case <-done:
+		return out, err
+	case <-before.call.Done():
+		return ReconcileOutcome{}, before.call.Err()
+	}
 }
 
 func (before *clickTabSnapshot) reports(info *target.Info) bool {

@@ -164,9 +164,9 @@ Customise via environment:
 | `OMNIPUS_INSTALL_DIR` | `/usr/local/bin` | Use `$HOME/.local/bin` if you don't have sudo |
 | `OMNIPUS_REPO` | `elicify-ai/omnipus` | Override only for forks |
 
-**Browser tools.** On the first `browser_navigate` / `browser_screenshot` / `serve_web` call, the gateway looks for `google-chrome` / `chromium` / `chromium-browser` on `$PATH`. If one is found it's used as-is; if not, a managed Chromium is downloaded to `$OMNIPUS_HOME/browser/chromium/` (Chrome for Testing, ~150 MB, one-time).
+**Browser tools.** Unless you set a browser path, Omnipus normally uses its packaged Chrome, then tries a managed download. A browser found on PATH is used only if an operator enables `tools.browser.trust_path_chrome`.
 
-That download needs glibc, so on Alpine hosts install `chromium` via `apk` first — the PATH lookup then resolves and the managed download is skipped.
+The managed download needs glibc. On Alpine, install Chromium and set its executable path with `tools.browser.exec_path`, or enable the PATH option above.
 
 **Supported platforms in v0.1:** Linux amd64, Linux arm64, macOS arm64 (Apple Silicon). Other targets are tracked in [platform support](docs/operations/platform-support.md).
 
@@ -178,7 +178,7 @@ We don't ship a native binary for these platforms yet, so the smooth path is Doc
 
 **Intel Macs** — there's no prebuilt Intel binary in v0.1 (it's deferred to v0.1.1). Use Docker, or [build from source](#from-source-contributors).
 
-For both, we recommend the **full (heavy) Docker image**: it bundles browser automation and Python MCP support, so you get complete feature parity — nothing is missing. The build-and-run commands are in [Docker, heavy image](#docker-heavy-image) just below. If you only need chat and channels and don't care about in-app browsing, the smaller [published image](#docker-minimal-image) starts with a single `docker run`.
+Start with the [published Docker image](#docker-minimal-image): its x86-64 build includes Chrome. The [heavy image](#docker-heavy-image) adds Python and Node for MCP servers and must be built from source. See the [Docker guide](docs/docker.md#images) to choose.
 
 ### Docker, minimal image
 
@@ -194,21 +194,15 @@ Then open `http://localhost:5000`. The `OMNIPUS_GATEWAY_HOST=0.0.0.0` line is re
 
 Or with compose, from a clone of this repository: see the [Docker guide](docs/docker.md#quick-start--docker-compose). Both services in the compose file are profile-gated, so a plain `docker compose up` starts nothing; start the gateway with `--profile gateway` (`docker compose -f docker/docker-compose.yml --profile gateway up -d`).
 
-The published image (`ghcr.io/elicify-ai/omnipus:latest`) is built from [`docker/Dockerfile.goreleaser`](docker/Dockerfile.goreleaser): an Alpine image with only `ca-certificates` and `tzdata` on top of the Go binary.
+The published image (`ghcr.io/elicify-ai/omnipus:latest`) is built from [`docker/Dockerfile.goreleaser`](docker/Dockerfile.goreleaser) on Debian slim. Its x86-64 build bundles Chrome; its ARM64 build does not.
 
 Same SPA, same channels, same memory + sessions + audit log as the native install.
 
 #### Minimal image limitations
 
-The minimal image **deliberately excludes Chromium** to keep the artefact small. As a result:
+The x86-64 image includes the browser and its required libraries. On ARM64, add a browser and set its executable path if you need browser tools. See [the published image and browser tools](docs/docker.md#the-published-image-and-browser-tools).
 
-All `browser_*` tools (for example `browser_navigate`, `browser_screenshot`, `browser_click`, `browser_get_text`) and the entire `serve_web` preview flow **will not work** out of the box.
-
-The auto-download fallback in `pkg/tools/browser/manager.go` does fetch a managed Chromium from Chrome for Testing — but that binary is **glibc-linked** while the runtime is **Alpine (musl)**, so `exec` fails with a misleading `no such file or directory`. (The missing piece is the ELF interpreter `/lib64/ld-linux-x86-64.so.2`, not the binary itself.)
-
-Agents gracefully fall back to `fetch_url` for read-only tasks and explain the missing capability to the user.
-
-If you need browser tools inside Docker, use the heavy image below.
+For Python or Node MCP servers, use the heavy image below.
 
 ### Docker, heavy image
 
@@ -222,7 +216,7 @@ docker run -d \
 
 Built from [`docker/Dockerfile.heavy`](docker/Dockerfile.heavy): it builds the web app and the Go binary itself (three stages in all), and its runtime stage is a Debian base, not Alpine. That stage adds Chrome (the full Chrome for Testing build, downloaded while the image is built), `python3` with `pip`, `uv` / `uvx`, `git`, `jq`, and `curl`.
 
-The image is much larger than the minimal one, in exchange for first-class browser tools and Python MCP server support out of the box.
+The image is larger than the published one and adds Python and Node MCP server support.
 
 Heavy image is not currently published to GHCR — build it yourself per the snippet above. (Tracked: ship it from the same release pipeline.)
 

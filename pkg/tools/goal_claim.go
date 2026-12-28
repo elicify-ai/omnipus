@@ -150,9 +150,11 @@ func (t *GoalClaimTool) Parameters() map[string]any {
 					"If any direct child sub-agent is queued or actively running, the met claim is rejected immediately; " +
 					"wait for them to finish or cancel them, then claim again. With no such direct child, a valid " +
 					"met claim proceeds to adjudication after your reply is delivered. blocked: you " +
-					"cannot proceed and it is not a question the operator can answer — parks the goal, no " +
-					"adjudication. waiting_on_user: you need an answer from the operator to continue — parks " +
-					"the goal, no adjudication. Required — never omit this expecting a default.",
+					"cannot proceed and it is not a question the operator can answer — the turn ends and the goal " +
+					"parks, no adjudication; in a scheduled task run nobody can answer, so the task ends there and " +
+					"your reason becomes its result. waiting_on_user: you need an answer from the operator to " +
+					"continue — the turn ends and the goal parks, no adjudication; in a scheduled task run it " +
+					"ends the task the same way. Required — never omit this expecting a default.",
 			},
 			"evidence": map[string]any{
 				"type": "string",

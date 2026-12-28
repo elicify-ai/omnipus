@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/chromedp/cdproto/page"
-	"github.com/chromedp/chromedp"
 	"github.com/stretchr/testify/require"
 )
 
@@ -94,9 +93,9 @@ func TestLiveDocumentStopCannotResumeOverNewerNavigation(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := newDocumentEventFixture(t)
 		previous := f.lv.runCDP
-		f.lv.runCDP = func(ctx context.Context, timeout time.Duration, actions ...chromedp.Action) error {
+		f.lv.runCDP = func(ctx context.Context, timeout time.Duration, actions ...tabAction) error {
 			for _, action := range actions {
-				if _, ok := action.(*page.StopLoadingParams); ok {
+				if isPlainCommand(action, page.StopLoading.Method) {
 					f.watch.onEvent(&page.EventFrameStartedNavigating{FrameID: "main", LoaderID: "newer"})
 				}
 			}

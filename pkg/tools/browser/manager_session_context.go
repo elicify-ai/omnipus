@@ -6,10 +6,12 @@ import (
 )
 
 // SessionContext permits cold creation within the caller's operation lifetime.
+// Every browser tool uses it, so a Stop also ends a call that waits for the
+// browser to start.
 // Queued tab commands join startup only after admission; accepted targets retain
 // their own lifetime after this call returns.
 func (m *BrowserManager) SessionContext(caller context.Context, sessionID string) (context.Context, error) {
-	release, err := m.acquireLiveTabCommand(caller, sessionID)
+	release, err := m.acquireTabCommand(caller, sessionID)
 	if err != nil {
 		return nil, err
 	}

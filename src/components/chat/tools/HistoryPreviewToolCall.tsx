@@ -9,6 +9,7 @@ import { DisclosureRow } from '@/components/ui/disclosure-row'
 import type { HistoryResultPreview } from '@/lib/api/generated/asyncapi-types'
 import type { ToolCall } from '@/lib/api'
 import { humanizeToolName } from '@/lib/humanizeToolName'
+import { browserActivityLine } from '@/lib/browserActivityLine'
 import { humanByteSize } from '@/lib/historyPreview'
 import { savedDocumentPreviewText } from '@/lib/savedToolResult'
 import { isHistoryEntryPlaceholder, useHistoryEntryRead } from '@/lib/historyEntryReads'
@@ -52,9 +53,9 @@ export function HistoryPreviewToolCall({ tc, marker, sessionId, historyPosition 
       <div className="flex w-full items-center gap-[var(--space-2)]">
         <DisclosureRow expanded={expanded} onExpandedChange={setExpanded} expandable data-testid="tool-call-toggle">
           {status.indicator}
-          <span className="text-[var(--color-secondary)] font-medium">{humanizeToolName(tc.tool)}</span>
-          <span className="text-[var(--color-muted)]">{status.label}</span>
-          <span className="text-[var(--color-muted)]">{humanByteSize(marker.original_size_bytes)}</span>
+          <span className="min-w-0 truncate text-[var(--color-secondary)] font-medium">{browserActivityLine(tc.tool, tc.params) ?? humanizeToolName(tc.tool)}</span>
+          <span className="shrink-0 text-[var(--color-muted)]">{status.label}</span>
+          <span className="shrink-0 text-[var(--color-muted)]">{humanByteSize(marker.original_size_bytes)}</span>
         </DisclosureRow>
       </div>
       {expanded && (

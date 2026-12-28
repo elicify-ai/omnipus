@@ -5,25 +5,22 @@ import (
 	"sync"
 	"time"
 
-	"github.com/chromedp/chromedp"
 	"github.com/elicify-ai/omnipus/pkg/logger"
 )
 
 // agentWindowWidth/Height size each agent's Chrome window (coordinator.go's
 // CreateTarget). A window must be large enough to satisfy the largest CSS
-// viewport a panel may request AT ITS deviceScaleFactor, and in headless
-// Chrome a window can never exceed the virtual screen (--window-size,
-// exec_resolver.go).
+// viewport a panel may request AT ITS deviceScaleFactor. The screen that a page
+// sees has the same size: it is a flag of its own (--screen-info), because
+// --window-size alone leaves the headless browser's screen at 800x600.
 //
-// Sized at 1280x720 before, these two limits collided: a panel asking for a
+// Sized at 1280x720 before, the window was too small: a panel asking for a
 // 512-CSS-px-tall viewport at dsf 2 needs 1024 device px, so Chrome clamped it
 // and the live panel visibly shrank moments after opening and stayed shrunk
 // (operator report 2026-08-03; gateway log "window resize not fully reflected
-// in the tab's CSS viewport", requested_height 512 -> actual_height 425). The
-// chrome-delta compensation could not converge, because the ceiling was the
-// screen rather than a constant offset.
+// in the tab's CSS viewport", requested_height 512 -> actual_height 425).
 //
-// Kept in lockstep with --window-size in exec_resolver.go.
+// --window-size and --screen-info in exec_resolver.go are built from these.
 const (
 	agentWindowWidth  = 2560
 	agentWindowHeight = 1440
@@ -287,7 +284,7 @@ func (r *LiveViewRegistry) handleTabsChanged(sessionID string, tabs []Tab, activ
 	lv.onTabsChanged(tabs, activeIdx)
 }
 
-// runCDPWithTimeout executes actions via chromedp.Run against a
+// runCDPWithTimeout executes actions via runTab against a
 // timeout-bounded child of ctx. Every CDP round trip in this file goes
 // through this indirection (LiveView.runCDP) rather than calling
 // chromedp.Run directly, for two reasons:
@@ -300,10 +297,10 @@ func (r *LiveViewRegistry) handleTabsChanged(sessionID string, tabs []Tab, activ
 //     tests can substitute a controllable stand-in to deterministically
 //     simulate a slow/hung CDP round trip without a real Chromium — see
 //     live_deadlock_test.go.
-func runCDPWithTimeout(ctx context.Context, timeout time.Duration, actions ...chromedp.Action) error {
+func runCDPWithTimeout(ctx context.Context, timeout time.Duration, actions ...tabAction) error {
 	boundedCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	return chromedp.Run(boundedCtx, actions...)
+	return runTab(boundedCtx, actions...)
 }
 
 // resolveSessionID resolves an omitted session id to the WORKSPACE-OWNED tab
@@ -607,6 +604,11 @@ type LiveView struct {
 	// wheel does and is explicitly exempt from the FR-031 ghost rule (there
 	// is no "ghost" for a state with no holder in the first place).
 	handoverPending bool
+
+	// wheelAnnounced is what the wheel watchers were told last, wheelNews that
+	// message (see wheel_watch.go).
+	wheelAnnounced bool
+	wheelNews      *wheelNews
 	// handoverReason is the FR-048a model-authored reason passed to
 	// browser_handover, truncated to 200 runes by the caller before it
 	// reaches here. Surfaced in the FR-041 waiting line and the FR-062
@@ -775,7 +777,7 @@ type LiveView struct {
 	// runCDPWithTimeout's doc comment for why this is a field instead of a
 	// direct chromedp.Run call. Every call site in this file MUST call it
 	// with no LiveView lock held.
-	runCDP func(ctx context.Context, timeout time.Duration, actions ...chromedp.Action) error
+	runCDP func(ctx context.Context, timeout time.Duration, actions ...tabAction) error
 }
 
 // isActiveLocked reports whether this LiveView is currently watching its
@@ -1230,6 +1232,7 @@ func (lv *LiveView) ensureControlForInputContext(ctx context.Context, targetCtx,
 	notice := lv.noticeFor(StandDownByTake, "", holdStart)
 	otherSinks := lv.snapshotControlSinksExceptLocked(viewerID)
 	acquired := lv.acquiredSinks[viewerID]
+	lv.announceWheelLocked()
 	lv.mu.Unlock()
 
 	if targetCtx != nil && acquired != nil {
@@ -1256,6 +1259,7 @@ func (lv *LiveView) takeControl(viewerID string) bool {
 	transitioned, holdStart := lv.enterStandDownLocked()
 	notice := lv.noticeFor(StandDownByTake, "", holdStart)
 	otherSinks := lv.snapshotControlSinksExceptLocked(viewerID)
+	lv.announceWheelLocked()
 	lv.mu.Unlock()
 
 	// FR-041/FR-044 — see ensureControlForInput's identical call above.

@@ -1,0 +1,194 @@
+package agent
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/elicify-ai/omnipus/pkg/agent/testutil"
+	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/providers"
+	"github.com/elicify-ai/omnipus/pkg/tools"
+)
+
+// pressStop is a person's Stop for the running turn, and reports whether it was accepted.
+func pressStop(al *AgentLoop) bool {
+	ts := al.getAnyActiveTurnState()
+	if ts == nil {
+		return false
+	}
+	out, err := al.RequestCancel(context.Background(), CancelScope{SessionID: ts.sessionKey, TurnOnly: true},
+		CancelCanceller{UserID: "mia", Channel: "web"}, CancelHooks{})
+	return err == nil && out.Fired
+}
+
+// lateHardCut keeps the hard cut out of a test: what ends the run is the Stop.
+func lateHardCut(t *testing.T) {
+	old := cancelHardAbortDelay
+	cancelHardAbortDelay = time.Minute
+	t.Cleanup(func() { cancelHardAbortDelay = old })
+}
+
+// stepsRun is what a turn with one browser_steps call left behind.
+type stepsRun struct {
+	call  []ToolExecEndPayload
+	turns []TurnEndPayload
+}
+
+func runTurnWithSteps(t *testing.T, al *AgentLoop) stepsRun {
+	t.Helper()
+	sub, unsubscribe := parityS022SubscribeCalls(al)
+	defer unsubscribe()
+	parityS022Turn(t, al, "three things", "steps-stop")
+	var run stepsRun
+	for {
+		select {
+		case evt := <-sub.C:
+			switch p := evt.Payload.(type) {
+			case ToolExecEndPayload:
+				if p.Tool == "browser_steps" {
+					run.call = append(run.call, p)
+				}
+			case TurnEndPayload:
+				run.turns = append(run.turns, p)
+			}
+		case <-time.After(time.Second):
+			return run
+		}
+	}
+}
+
+// stopAtHook presses Stop while the hooks of one tool are asked.
+type stopAtHook struct {
+	parityS022DenySendHook
+	tool    string
+	press   func()
+	pressed atomic.Bool
+}
+
+func (h *stopAtHook) BeforeTool(_ context.Context, call *ToolCallHookRequest) (*ToolCallHookRequest, HookDecision, error) {
+	if call.Tool == h.tool && h.pressed.CompareAndSwap(false, true) {
+		h.press()
+	}
+	return nil, HookDecision{Action: HookActionContinue}, nil
+}
+
+// Once a Stop is accepted no further step starts. The one that runs may finish.
+func TestBrowserSteps_StopStartsNoFurtherStep(t *testing.T) {
+	names := []string{"browser_navigate", "browser_click", "browser_hover"}
+	for _, row := range []struct {
+		name         string
+		during, hook string // the step that runs, or is about to, at the Stop
+		done         int
+	}{
+		{name: "no stop", done: 3},
+		{name: "during the first step", during: "browser_navigate", done: 1},
+		{name: "before the second step starts", hook: "browser_click", done: 1},
+		{name: "during the last step", during: "browser_hover", done: 3},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			lateHardCut(t)
+			provider := testutil.NewScenario().
+				WithToolCalls([]providers.ToolCall{autoToolCall("steps", "browser_steps", parityS022StepsJSON(
+					stepJSON(names[0], `{"url":"https://shop.example"}`),
+					stepJSON(names[1], `{"text":"Add"}`),
+					stepJSON(names[2], `{"text":"Order now"}`),
+				))}).
+				WithText("done")
+			al, _ := parityS022Loop(t, provider, true, false, nil)
+			allowed := map[string]string{"browser_steps": "allow"}
+			for _, name := range names {
+				allowed[name] = "allow"
+			}
+			stubs := parityS022StubSteps(t, al, names, allowed)
+			var accepted atomic.Bool
+			press := func() { accepted.Store(pressStop(al)) }
+			if row.during != "" {
+				stubs[row.during].fn = func(context.Context, map[string]any) *tools.ToolResult {
+					press()
+					return &tools.ToolResult{ForLLM: row.during + " done"}
+				}
+			}
+			if row.hook != "" {
+				require.NoError(t, al.MountHook(NamedHook("stop-at", &stopAtHook{tool: row.hook, press: press})))
+			}
+
+			run := runTurnWithSteps(t, al)
+
+			stopped := row.during != "" || row.hook != ""
+			require.Equal(t, stopped, accepted.Load(), "the Stop is accepted")
+			for i, name := range names {
+				want := int32(0)
+				if i < row.done {
+					want = 1
+				}
+				assert.Equal(t, want, stubs[name].callCount(), "step %d, %s", i+1, name)
+			}
+			require.Len(t, run.call, 1, "the whole call ends once")
+			text := run.call[0].Result
+			assert.Contains(t, text, fmt.Sprintf("browser_steps: %d of 3 steps are done.", row.done))
+			if row.done < 3 {
+				assert.Contains(t, text, "3 steps are done. The turn was stopped.\n1. browser_navigate: done")
+				assert.Contains(t, text, "\n2. browser_click: not run\n3. browser_hover: not run")
+			} else {
+				assert.NotContains(t, text, "stopped")
+				assert.NotContains(t, text, "not run")
+			}
+			assert.False(t, run.call[0].IsError, "the call has not failed")
+			require.Len(t, run.turns, 1, "the turn ends once")
+			assert.Equal(t, TurnEndStatusCompleted, run.turns[0].Status)
+			if stopped {
+				assert.Equal(t, 1, provider.CallCount(), "the model is not asked again")
+			}
+		})
+	}
+}
+
+// On a real page: the button of the last step is not clicked after a Stop.
+func TestBrowserSteps_StopLeavesTheButtonAlone(t *testing.T) {
+	for name, stop := range map[string]bool{"stop": true, "no stop": false} {
+		t.Run(name, func(t *testing.T) {
+			lateHardCut(t)
+			provider := testutil.NewScenario()
+			al, _ := parityS022Loop(t, provider, true, true, nil)
+			var accepted, ordered atomic.Bool
+			pages := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/":
+					w.Header().Set("Content-Type", "text/html; charset=utf-8")
+					fmt.Fprint(w, `<button onclick="this.textContent='Added'">Add</button>`+
+						`<button onclick="var x = new XMLHttpRequest(); x.open('POST', '/order', false); x.send()">Order now</button>`)
+					if stop {
+						accepted.Store(pressStop(al))
+					}
+				case "/order":
+					ordered.Store(true)
+				}
+			}))
+			t.Cleanup(pages.Close)
+			provider.WithToolCalls([]providers.ToolCall{autoToolCall("steps", "browser_steps", parityS022StepsJSON(
+				stepJSON("browser_navigate", fmt.Sprintf(`{"url":%q}`, pages.URL)),
+				stepJSON("browser_click", `{"text":"Add"}`),
+				stepJSON("browser_click", `{"text":"Order now"}`),
+			))}).WithText("done")
+			parityS022Allow(t, al, map[string]config.ToolPolicy{
+				"browser_steps": config.ToolPolicyAllow, "browser_navigate": config.ToolPolicyAllow,
+				"browser_click": config.ToolPolicyAllow,
+			})
+
+			run := runTurnWithSteps(t, al)
+
+			require.Equal(t, stop, accepted.Load(), "the Stop is accepted")
+			require.Len(t, run.call, 1)
+			assert.Contains(t, run.call[0].Result, "1. browser_navigate: done")
+			assert.Equal(t, !stop, ordered.Load(), "Order now was clicked; got: %s", run.call[0].Result)
+		})
+	}
+}

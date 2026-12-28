@@ -32,13 +32,21 @@ type CardRecipient struct {
 	Account     string   `json:"account,omitempty"`
 	WorkspaceID string   `json:"workspace_id,omitempty"`
 	AgentID     string   `json:"agent_id,omitempty"`
-	Field       string   `json:"field"`
+	// Site and Label are set for a website login only (KindWebsiteLogin): the
+	// website it is typed on (scheme, host and, if not the usual one, port)
+	// and the name that tells two logins for one website apart.
+	Site  string `json:"site,omitempty"`
+	Label string `json:"label,omitempty"`
+	Field string `json:"field"`
 }
 
 // CardSecret records a reference's destination, never its value.
 type CardSecret struct {
 	Recipient CardRecipient `json:"recipient"`
 	Version   int           `json:"version"`
+	// Username is the user name of a website login. It is not a secret; a
+	// new version of the login may carry another one.
+	Username string `json:"username,omitempty"`
 }
 
 // CardReceipt is published in the SAME credentials.json write as its values.
@@ -59,6 +67,8 @@ type CardValue struct {
 	BaseName  string
 	Recipient CardRecipient
 	Value     string
+	// Username is set for a website login only and stored beside the value.
+	Username string
 }
 
 var ErrCardAlreadySubmitted = errors.New("secret request was already submitted")
@@ -130,7 +140,7 @@ func (s *Store) commitCardLocked(sf *storeFile, requestID, sessionID string, val
 			return CardReceipt{}, errors.New("could not encrypt secret values")
 		}
 		sf.Credentials[ref] = entry
-		sf.CardSecrets[ref] = CardSecret{Recipient: item.Recipient, Version: version}
+		sf.CardSecrets[ref] = CardSecret{Recipient: item.Recipient, Version: version, Username: item.Username}
 		if item.Recipient.Kind == KindAgentPrivate {
 			// Q7 A / FR-086: every version submitted on the owner pair's card
 			// is selected on submit, in this same publication; the store

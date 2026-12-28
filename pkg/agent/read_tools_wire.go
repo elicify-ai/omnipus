@@ -37,6 +37,7 @@ func (al *AgentLoop) registerTaskReadTools(agent *AgentInstance) {
 func (al *AgentLoop) taskReadExtras(t task.Task, g *goal.Goal) taskwire.TaskExtras {
 	x := taskwire.TaskExtras{
 		EffectiveMaxAttempts: tools.EffectiveTaskMaxAttempts(planningConfigOf(al), &t),
+		CurrentLogins:        tools.CurrentLoginReferences(al.CardSecretStore, t),
 	}
 	if t.AgentID != "" {
 		if reg := al.GetRegistry(); reg != nil {
