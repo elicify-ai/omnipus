@@ -1,8 +1,10 @@
-// Oracle: an addressed Library path with two trailing slashes (`notes//`) is
-// trimmed once only, so it reads as `notes/`, which matches no entry. The
-// not-found banner shows and the folder `notes` is NOT opened: its contents
-// are not listed under the banner. The root listing is the folder that would
-// contain it.
+// Oracle: an addressed Library path with two trailing slashes
+// (`projects/notes//`) is trimmed once only, so it reads as
+// `projects/notes/`, which matches no entry in the folder `projects`. Moving
+// from the open folder `projects` to that path on the same page shows the
+// not-found banner and keeps listing `projects`: nothing from inside `notes`
+// appears. An ordinary visible row in `projects` is the control that the
+// listing really rendered.
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -61,19 +63,34 @@ function node(id: string, name: string): LibraryWorkspaceNode {
   return { id, name, entry_count: 1 }
 }
 
-const rootEntries = [dir('notes', 'notes')]
+const rootEntries = [dir('notes', 'notes'), dir('projects', 'projects')]
 const notesEntries = [
   entry('plan.md', 'notes/plan.md'),
   entry('.secret.md', 'notes/.secret.md', { is_hidden: true }),
 ]
+const projectsEntries = [
+  dir('notes', 'projects/notes'),
+  entry('readme.md', 'projects/readme.md'),
+]
+const projectsNotesEntries = [
+  entry('plan.md', 'projects/notes/plan.md'),
+  entry('.secret.md', 'projects/notes/.secret.md', { is_hidden: true }),
+]
 
 // Mirrors the server edge: the folder listing route cleans the path it is
-// given (path.Clean), so `notes`, `notes/` and `notes//` all list `notes`.
+// given (path.Clean), so `projects/notes`, `projects/notes/` and
+// `projects/notes//` all list `projects/notes`.
 function serve() {
   mockedFetchEntries.mockImplementation(async (wsId: string, folder?: string, includeHidden?: boolean) => {
     if (wsId !== 'ws-1') return []
     const cleaned = (folder ?? '').replace(/\/+$/, '')
-    const all = cleaned === '' ? rootEntries : cleaned === 'notes' ? notesEntries : []
+    const byFolder: Record<string, LibraryEntry[]> = {
+      '': rootEntries,
+      notes: notesEntries,
+      projects: projectsEntries,
+      'projects/notes': projectsNotesEntries,
+    }
+    const all = byFolder[cleaned] ?? []
     return includeHidden ? all : all.filter((e) => !e.is_hidden)
   })
 }
@@ -107,27 +124,36 @@ beforeEach(() => {
 })
 
 describe('LibraryExplorer — double-slash folder address', () => {
-  it('shows the not-found banner and does not list the folder contents', async () => {
+  it('moving from open projects to projects/notes// shows the notice, keeps projects rows, and lists nothing from notes', async () => {
     serve()
-    const { onAddressChange } = renderAddressed({ workspaceId: 'ws-1', path: 'notes//' })
+    const { onAddressChange, navigateTo } = renderAddressed({ workspaceId: 'ws-1', folder: 'projects' })
+    await waitFor(() => expect(screen.getByTestId('library-row-projects/readme.md')).toBeInTheDocument())
+    const visibleControl = screen.getByTestId('library-row-projects/readme.md')
+    expect(visibleControl, 'instrument: an ordinary visible row in projects is rendered').toBeVisible()
+    expect(screen.getByTestId('library-row-projects/notes')).toBeInTheDocument()
+    expect(screen.queryByTestId('library-row-projects/notes/plan.md')).not.toBeInTheDocument()
+
+    navigateTo({ workspaceId: 'ws-1', path: 'projects/notes//' })
 
     const banner = await screen.findByTestId('library-deeplink-unresolved')
     expect(banner).toBeInTheDocument()
-    // The trimmed path `notes/` matches no entry, so `notes` is not opened:
-    // its contents must not sit under the banner that says it was not found.
-    expect(screen.queryByTestId('library-row-notes/plan.md'), 'notes contents must not be listed').not.toBeInTheDocument()
-    expect(screen.queryByTestId('library-row-notes/.secret.md')).not.toBeInTheDocument()
+    // The trimmed path `projects/notes/` matches no entry in `projects`, so
+    // `notes` is not opened and its contents must not sit under the banner.
+    expect(screen.queryByTestId('library-row-projects/notes/plan.md'), 'notes contents must not be listed').not.toBeInTheDocument()
+    expect(screen.queryByTestId('library-row-projects/notes/.secret.md')).not.toBeInTheDocument()
+    // The folder that would contain the trimmed path (`projects`) is still
+    // listed, with an ordinary visible row as the control.
+    expect(screen.getByTestId('library-row-projects/readme.md')).toBeVisible()
+    expect(screen.getByTestId('library-row-projects/notes')).toBeInTheDocument()
     // The folder is not opened through the address rewrite either.
     expect(onAddressChange).not.toHaveBeenCalled()
-    // The folder that would contain the trimmed path (the root) is listed.
-    expect(screen.getByTestId('library-row-notes')).toBeInTheDocument()
   })
 
   it('control: a plain folder address opens that folder', async () => {
     serve()
-    renderAddressed({ workspaceId: 'ws-1', path: 'notes' })
+    renderAddressed({ workspaceId: 'ws-1', path: 'projects' })
 
-    await waitFor(() => expect(screen.getByTestId('library-row-notes/plan.md')).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByTestId('library-row-projects/readme.md')).toBeInTheDocument())
     expect(screen.queryByTestId('library-deeplink-unresolved')).not.toBeInTheDocument()
   })
 })
