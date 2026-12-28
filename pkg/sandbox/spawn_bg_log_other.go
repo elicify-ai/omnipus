@@ -54,8 +54,8 @@ func openChildLog(root, dir, name string) (*os.File, error) {
 }
 
 // openChildOutput: a start's own output file without a name is not made here.
-// A second start in a folder whose log is in use then has its output not read
-// back (startChildLog).
+// The output of a second start in a folder whose log is in use is then
+// discarded (startChildLog).
 func openChildOutput(string, string) (*os.File, error) { return nil, errors.ErrUnsupported }
 
 // closeUnwritten closes a handle nothing was written through: a folder used

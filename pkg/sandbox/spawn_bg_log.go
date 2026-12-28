@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 )
 
@@ -46,8 +47,8 @@ func childLogBase(root, dir string) (base, rel string, err error) {
 	return root, below, nil
 }
 
-// backgroundLogKeep is how much of a start's own output file is kept in the
-// folder's log when the start is over: its end, at most this many bytes.
+// backgroundLogKeep is how much output of starts that had a file of their own
+// is kept for the folder's log: the end, at most this many bytes.
 const backgroundLogKeep = 1 << 20
 
 // BackgroundLog is the open output of one background child, for the caller
@@ -56,131 +57,220 @@ const backgroundLogKeep = 1 << 20
 // through this same handle, never through a path, so what stands at the log's
 // path later does not matter, and it holds only this child's words.
 //
-// Which file that is, startChildLog decides: the folder's log (from is then
-// its size at the start), or a file of this start's own without a name (folder
-// is then the folder's log, which gets the end of the own file at Close). A
-// nil *BackgroundLog is valid: there is no log, the child's output is
-// discarded.
+// Which file that is, startChildLog decides: the folder's log (claim is then
+// set, and from is the log's size at the claim), or a file of this start's own
+// without a name (folder is then the folder's log, which gets the end of the
+// own file later). A nil *BackgroundLog is valid: there is no log, the child's
+// output is discarded.
 type BackgroundLog struct {
-	f    *os.File // what is read back; nil when the output can't be told apart
+	f    *os.File // what is read back; nil when the output is not kept
 	from int64
 
-	folder  *os.File // the folder's log, when the child does not write to it alone
-	release func()   // ends this start's claim on the folder's log
+	claim       *childLogClaim // this start's claim on the folder's log
+	folder      *os.File       // the folder's log, when another start has it
+	folderInUse bool           // not kept: another start has the folder's log
 }
 
-// childLogsInUse lists the folder logs that a running child writes to whose
-// caller reads its output back. Such a child has the log to itself: a start
-// that finds its folder's log listed here writes to a file of its own, so two
-// starts in one folder never read each other's output.
-var childLogsInUse struct {
-	mu    sync.Mutex
-	files []os.FileInfo
+// childLogClaim is one start's claim on its folder's log: until it ends, only
+// this start's child writes there. later is the output of other starts in the
+// folder that ended meanwhile. It goes to the log when the claim ends, so it
+// never comes between the words the claim's owner reads back.
+type childLogClaim struct {
+	info  os.FileInfo
+	later keptOutput
 }
 
-// claimChildLog lists the opened log file info belongs to in childLogsInUse.
-// ok is false when a running child already has it; release ends the claim.
-func claimChildLog(info os.FileInfo) (release func(), ok bool) {
-	u := &childLogsInUse
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	for _, other := range u.files {
-		if os.SameFile(other, info) {
-			return nil, false
+// childLogClaims lists the claims on folder logs. mu also covers every write
+// this process makes to a folder's log itself, so such a write never lands
+// between another start's claim and the size it reads from.
+var childLogClaims struct {
+	mu   sync.Mutex
+	list []*childLogClaim
+}
+
+// childLogClaimOf returns the claim on the log f, or nil when there is none.
+// The caller holds childLogClaims.mu.
+func childLogClaimOf(f *os.File) (*childLogClaim, os.FileInfo, error) {
+	info, err := f.Stat()
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, c := range childLogClaims.list {
+		if os.SameFile(c.info, info) {
+			return c, info, nil
 		}
 	}
-	u.files = append(u.files, info)
-	return func() {
-		u.mu.Lock()
-		defer u.mu.Unlock()
-		for i, other := range u.files {
-			if other == info {
-				u.files = append(u.files[:i], u.files[i+1:]...)
-				return
-			}
+	return nil, info, nil
+}
+
+// claimChildLog claims the opened folder log f. from is its size at the claim:
+// what the child writes comes after it. claim is nil when another start has it.
+func claimChildLog(f *os.File) (claim *childLogClaim, from int64, err error) {
+	childLogClaims.mu.Lock()
+	defer childLogClaims.mu.Unlock()
+	other, info, err := childLogClaimOf(f)
+	if err != nil || other != nil {
+		return nil, 0, err
+	}
+	claim = &childLogClaim{info: info}
+	childLogClaims.list = append(childLogClaims.list, claim)
+	return claim, info.Size(), nil
+}
+
+// end gives the claim back and writes the output that waited for it to the
+// log f.
+func (c *childLogClaim) end(f *os.File) error {
+	childLogClaims.mu.Lock()
+	defer childLogClaims.mu.Unlock()
+	childLogClaims.list = slices.DeleteFunc(childLogClaims.list, func(o *childLogClaim) bool { return o == c })
+	return c.later.writeTo(f)
+}
+
+// keepInFolderLog puts out into the folder log f: at once when no start has a
+// claim on it, otherwise when that claim ends.
+func keepInFolderLog(f *os.File, out keptOutput) error {
+	childLogClaims.mu.Lock()
+	defer childLogClaims.mu.Unlock()
+	claim, _, err := childLogClaimOf(f)
+	if err != nil {
+		return err
+	}
+	if claim != nil {
+		claim.later.add(out)
+		return nil
+	}
+	return out.writeTo(f)
+}
+
+// keptOutput is the end of some output, at most backgroundLogKeep bytes.
+type keptOutput struct {
+	end []byte
+	cut bool // something before end is not kept
+}
+
+func (k *keptOutput) add(o keptOutput) {
+	k.end = append(k.end, o.end...)
+	k.cut = k.cut || o.cut
+	if over := len(k.end) - backgroundLogKeep; over > 0 {
+		k.end = slices.Clone(k.end[over:])
+		k.cut = true
+	}
+}
+
+func (k *keptOutput) writeTo(f *os.File) error {
+	if k.cut {
+		if _, err := f.WriteString("[earlier output of a dev server is not kept]\n"); err != nil {
+			return err
 		}
-	}, true
+	}
+	_, err := f.Write(k.end)
+	return err
 }
 
 // startChildLog decides where a child writes whose caller reads the output
 // back. f is the folder's log as openChildLog returned it; root and dir are
 // what it was opened with. It returns the child's BackgroundLog and the file
-// the child gets as its output.
+// the child gets as its output (nil: the output is discarded).
 //
 //   - No other running child has the folder's log: the child writes to it and
 //     keeps it to itself until the BackgroundLog is closed.
 //   - Another one has it: the child writes to a file of its own that has no
 //     name in any folder (openChildOutput). It disappears by itself when the
-//     child has ended and the BackgroundLog is closed; Close first copies its
-//     end to the folder's log, so nothing is left behind and nothing piles up.
-//   - No own file can be made: the child writes to the folder's log, and its
-//     output is not read back, because it could not be told apart.
-func startChildLog(f *os.File, root, dir string) (*BackgroundLog, io.Writer) {
-	info, err := f.Stat()
+//     child has ended and the BackgroundLog is closed; its end goes to the
+//     folder's log as soon as no start has a claim on that, so nothing is left
+//     behind and nothing piles up.
+//   - No own file can be made: the output is discarded. In the folder's log it
+//     would come between the other child's words.
+func startChildLog(f *os.File, root, dir string) (*BackgroundLog, *os.File) {
+	claim, from, err := claimChildLog(f)
 	if err != nil {
 		slog.Warn("spawn_bg: dev-server log file could not be read — output will be discarded",
 			"path", filepath.Join(dir, backgroundLogName), "error", err)
-		// Nothing was written through it.
-		if closeErr := f.Close(); closeErr != nil {
-			_ = closeErr
-		}
+		closeUnusedLog(f)
 		return nil, nil
 	}
-	if release, ok := claimChildLog(info); ok {
-		return &BackgroundLog{f: f, from: info.Size(), release: release}, f
+	if claim != nil {
+		return &BackgroundLog{f: f, from: from, claim: claim}, f
 	}
 	own, err := openChildOutput(root, dir)
 	if err != nil {
 		slog.Warn("spawn_bg: another dev server writes to this folder's log and no separate output file could be made — "+
-			"this start's output is not read back",
+			"output will be discarded",
 			"path", filepath.Join(dir, backgroundLogName), "error", err)
-		return &BackgroundLog{folder: f}, f
+		closeUnusedLog(f)
+		return &BackgroundLog{folderInUse: true}, nil
 	}
 	return &BackgroundLog{f: own, folder: f}, own
+}
+
+// closeUnusedLog closes a log nothing was written through.
+func closeUnusedLog(f *os.File) {
+	if err := f.Close(); err != nil {
+		_ = err // no data is lost, and the caller has its own result
+	}
 }
 
 // Tail returns the end of what the child wrote, at most limit bytes. It reads
 // an ordinary file at a known position, so it does not wait for a writer. ok
 // is false when there is nothing to read back from (no log could be opened as
-// an ordinary file, or the output can't be told apart), or the read failed.
+// an ordinary file, or the output is not kept), or the read failed.
 func (l *BackgroundLog) Tail(limit int64) (out []byte, ok bool) {
 	if l == nil || l.f == nil {
 		return nil, false
 	}
-	info, err := l.f.Stat()
-	if err != nil {
-		return nil, false
-	}
-	if limit <= 0 || info.Size() <= l.from {
+	if limit <= 0 {
 		return nil, true
 	}
-	start := l.from
-	if info.Size()-start > limit {
-		start = info.Size() - limit
-	}
-	buf := make([]byte, info.Size()-start)
-	n, err := l.f.ReadAt(buf, start)
-	if err != nil && !errors.Is(err, io.EOF) {
-		return nil, false
-	}
-	return buf[:n], true
+	out, _, err := readEnd(l.f, l.from, limit)
+	return out, err == nil
 }
 
+// readEnd reads the end of f after from, at most limit bytes. cut says that
+// there was more.
+func readEnd(f *os.File, from, limit int64) (out []byte, cut bool, err error) {
+	info, err := f.Stat()
+	if err != nil {
+		return nil, false, err
+	}
+	size := info.Size() - from
+	if size <= 0 {
+		return nil, false, nil
+	}
+	buf := make([]byte, min(size, limit))
+	n, err := f.ReadAt(buf, info.Size()-int64(len(buf)))
+	if err != nil && !errors.Is(err, io.EOF) {
+		return nil, false, err
+	}
+	return buf[:n], size > limit, nil
+}
+
+// FolderInUse reports that this start's output is not kept, because another
+// start writes to the folder's log and no separate file could be made.
+func (l *BackgroundLog) FolderInUse() bool { return l != nil && l.folderInUse }
+
 // Close releases the handles; call it when the child has ended. Safe on nil
-// and more than once. When the child wrote to a file of its own, the end of
-// that file is first copied to the folder's log (at most backgroundLogKeep
-// bytes). The child keeps its own copy of its output handle, so its output is
-// not affected.
+// and more than once. The end of a start's own file (at most backgroundLogKeep
+// bytes) goes to the folder's log, at once or when the start that has a claim
+// on the log is closed. The child keeps its own copy of its output handle, so
+// its output is not affected.
 func (l *BackgroundLog) Close() {
-	if l == nil {
+	if l == nil || l.f == nil {
 		return
 	}
-	if l.f != nil && l.folder != nil {
-		if err := l.keepOwnOutput(); err != nil {
-			// Nobody is left to hand this to: the start's result has its own
-			// copy of the output's end, only the folder's log misses it.
-			slog.Warn("spawn_bg: a dev server's output could not be copied to the folder's log", "error", err)
+	var err error
+	switch {
+	case l.claim != nil:
+		err = l.claim.end(l.f)
+	case l.folder != nil:
+		var out keptOutput
+		if out.end, out.cut, err = readEnd(l.f, 0, backgroundLogKeep); err == nil {
+			err = keepInFolderLog(l.folder, out)
 		}
+	}
+	if err != nil {
+		// Nobody is left to hand this to: the start's result has its own
+		// copy of the output's end, only the folder's log misses it.
+		slog.Warn("spawn_bg: a dev server's output could not be copied to the folder's log", "error", err)
 	}
 	for _, f := range []*os.File{l.f, l.folder} {
 		if f == nil {
@@ -193,30 +283,5 @@ func (l *BackgroundLog) Close() {
 			slog.Debug("spawn_bg: closing a dev-server log handle failed", "error", err)
 		}
 	}
-	l.f, l.folder = nil, nil
-	if l.release != nil {
-		l.release()
-		l.release = nil
-	}
-}
-
-// keepOwnOutput appends the end of the start's own output file to the
-// folder's log.
-func (l *BackgroundLog) keepOwnOutput() error {
-	info, err := l.f.Stat()
-	if err != nil {
-		return err
-	}
-	start := max(info.Size()-backgroundLogKeep, 0)
-	buf := make([]byte, info.Size()-start)
-	n, err := l.f.ReadAt(buf, start)
-	if err != nil && !errors.Is(err, io.EOF) {
-		return err
-	}
-	if start > 0 {
-		buf = append([]byte("[earlier output of this dev server is not kept]\n"), buf[:n]...)
-		n = len(buf)
-	}
-	_, err = l.folder.Write(buf[:n])
-	return err
+	l.f, l.folder, l.claim = nil, nil, nil
 }

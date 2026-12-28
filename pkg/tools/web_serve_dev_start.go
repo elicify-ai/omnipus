@@ -102,6 +102,10 @@ func devLogRoot(h *PathHandle) (root string, release func()) {
 // path, and log holds only this start's output.
 func devLogSince(log *sandbox.BackgroundLog) string {
 	tail, ok := log.Tail(webServeDevLogTail)
+	if !ok && log.FolderInUse() {
+		return " Another dev server was running in the same folder, so this start's output was not kept. " +
+			"To see it, start again when the other one has ended. "
+	}
 	if !ok {
 		return " Its output could not be read back from " + webServeDevLogName + " in the served folder. " +
 			"If that is not an ordinary file, remove it. "

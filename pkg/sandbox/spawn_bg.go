@@ -223,7 +223,10 @@ func spawnBackgroundChild(
 				slog.Warn("spawn_bg: dev-server log file could not be opened — output will be discarded",
 					"path", filepath.Join(workspaceDir, backgroundLogName), "error", err)
 			case readBack:
-				childLog, logSink = startChildLog(f, logRoot, workspaceDir)
+				var out *os.File
+				if childLog, out = startChildLog(f, logRoot, workspaceDir); out != nil {
+					logSink = out
+				}
 			default:
 				afterStart = append(afterStart, f)
 				logSink = f
@@ -300,14 +303,15 @@ func spawnBackgroundChild(
 
 // endPartlyLimitedChild is the end of a start whose limits could not be set
 // after the program had started. The program already runs, and may have
-// started others: its whole group is ended while its number is still held,
-// then it is collected, and the returned error names why the limits failed.
+// started others: its whole group is ended while its number is still held, at
+// once, because it runs without its limits until then. Then it is collected,
+// and the returned error names why the limits failed.
 // When something of it still runs after the forced stop, the error says so
 // too; that is a security event, logged as an error, and the program is then
 // collected whenever it ends.
 func endPartlyLimitedChild(cmd *exec.Cmd, childLog *BackgroundLog, hardeningErr error) error {
 	child := ownDevServerChild(cmd)
-	stopErr := stopDevServerProcess(child.pid, child, devServerStopHooks{})
+	stopErr := killDevServerChild(child)
 	if stopErr != nil {
 		slog.Error("SpawnBackgroundChild: post-start hardening failed AND the child could not be ended; it may still be running",
 			"pid", child.pid, "stop_err", stopErr, "hardening_err", hardeningErr)

@@ -77,16 +77,16 @@ func openChildLog(root, dir, name string) (*os.File, error) {
 
 // openChildOutput makes an output file for one start in the folder dir: an
 // ordinary file for appending and reading that has no name in any folder
-// (O_TMPFILE), so nothing can be planted at it or left behind by it. Its space
-// is given back when the last handle on it is closed. The folder is reached
-// like the log's (openChildLogFolder).
+// (O_TMPFILE) and can't be given one later (O_EXCL), so nothing can be planted
+// at it or left behind by it. Its space is given back when the last handle on
+// it is closed. The folder is reached like the log's (openChildLogFolder).
 func openChildOutput(root, dir string) (*os.File, error) {
 	fd, err := openChildLogFolder(root, dir)
 	if err != nil {
 		return nil, err
 	}
 	defer closeUnwritten(fd) // a folder handle used for looking up only
-	outFD, err := unix.Openat(fd, ".", unix.O_TMPFILE|unix.O_RDWR|unix.O_APPEND|unix.O_CLOEXEC, 0o600)
+	outFD, err := unix.Openat(fd, ".", unix.O_TMPFILE|unix.O_EXCL|unix.O_RDWR|unix.O_APPEND|unix.O_CLOEXEC, 0o600)
 	if err != nil {
 		return nil, &os.PathError{Op: "openat", Path: dir, Err: err}
 	}
