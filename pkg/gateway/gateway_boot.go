@@ -1650,7 +1650,7 @@ func (stg *setupAndStartServicesState) prepareListener() (*services, bool, error
 	// auth gate because (a) auth is currently inlined in withAuth / withOptionalAuth
 	// wrappers rather than a separate middleware, and splitting it would be
 	// substantial collateral damage for this PR; (b) failing fast on a bad
-	// cookie avoids wasting a bcrypt compare on obvious cross-origin forgeries.
+	// cookie avoids wasting an auth check on obvious cross-origin forgeries.
 	// The net effect — state-changing requests without a valid cookie+header
 	// get rejected — is identical.
 	csrfMW := middleware.CSRFMiddleware(

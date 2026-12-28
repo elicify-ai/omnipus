@@ -43,16 +43,12 @@ package middleware
 // is present. Fail-closed semantics, same as withAuth.
 
 import (
-	"crypto/rand"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"strings"
-
-	"golang.org/x/crypto/bcrypt"
 
 	"github.com/elicify-ai/omnipus/pkg/config"
 )
@@ -67,10 +63,6 @@ const SessionCookieName = "omnipus-session"
 // SessionCookieMaxAge is the cookie lifetime in seconds (24 h).
 // Browsers persist the cookie across tab/window close within this window.
 const SessionCookieMaxAge = 86400
-
-// sessionTokenBytes is the entropy of a fresh session token (256 bits) before
-// base64 encoding, the same secret size as a bearer token's body.
-const sessionTokenBytes = 32
 
 // ErrSessionNotFound is returned by ResolveBrowserSignIn when the cookie is
 // missing or names no live browser sign-in. Callers MUST treat this as a 401
@@ -90,40 +82,6 @@ var ErrSessionNotFound = errors.New("session not found")
 // IssueCSRFCookie's pick of __Host-csrf vs csrf.
 func RequestIsSecure(r *http.Request) bool {
 	return requestIsSecure(r)
-}
-
-// generateSessionToken creates a fresh 32-byte cryptographically-random
-// session token, base64-RawURL encoded. Same secret size (32 bytes) as a
-// bearer token's body. Encoded length is 43 ASCII characters.
-//
-// The token is the PLAINTEXT cookie value the server sends to the client.
-// The server stores only a hash of it at rest; the client carries the plaintext.
-// This is the same pattern as the bearer token (rest_auth.go:243).
-func generateSessionToken() (string, error) {
-	buf := make([]byte, sessionTokenBytes)
-	if _, err := rand.Read(buf); err != nil {
-		return "", fmt.Errorf("session: rand.Read: %w", err)
-	}
-	return base64.RawURLEncoding.EncodeToString(buf), nil
-}
-
-// MintSessionToken creates a fresh 32-byte cryptographically-random session
-// token and its bcrypt hash. Returns (plaintext, hash, error).
-//
-// The returned plaintext is what goes into the cookie value; the hash is what
-// the caller persists to disk. Separating minting
-// from I/O lets callers batch the hash write with other disk operations in a
-// single safeUpdateConfigJSON call.
-func MintSessionToken() (string, []byte, error) {
-	token, err := generateSessionToken()
-	if err != nil {
-		return "", nil, err
-	}
-	hash, err := bcrypt.GenerateFromPassword([]byte(token), bcrypt.DefaultCost)
-	if err != nil {
-		return "", nil, fmt.Errorf("session: bcrypt: %w", err)
-	}
-	return token, hash, nil
 }
 
 // WriteSessionCookie writes the omnipus-session cookie to w carrying the

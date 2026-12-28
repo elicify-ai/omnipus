@@ -43,7 +43,7 @@ const (
 
 	fileVersion = 1
 	idBytes     = 12 // 16 base64url characters (FR-077)
-	secretBytes = 32 // 43 base64url characters, as MintSessionToken
+	secretBytes = 32 // 43 base64url characters
 )
 
 // End causes written to the audit log (FR-088).

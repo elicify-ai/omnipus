@@ -28,8 +28,8 @@ type browserSignInLookup func() *browsersession.Entry
 
 // WithBrowserSignInLookup records a sign-in lookup that runs at most once, on
 // the first BrowserSignInFrom call, and never if nothing asks. The
-// dev_mode_bypass branch of checkBearerAuth uses it so the slow secret
-// compare runs only for the few routes that need the sign-in (#1096 FR-092).
+// dev_mode_bypass branch of checkBearerAuth uses it so the secret compare
+// runs only for the few routes that need the sign-in (#1096 FR-092).
 // A nil lookup records nothing. Contexts derived from the returned one see
 // the same once-lookup, so the compare never runs twice for one request.
 func WithBrowserSignInLookup(ctx context.Context, lookup func() *browsersession.Entry) context.Context {

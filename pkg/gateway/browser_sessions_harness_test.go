@@ -293,7 +293,7 @@ type laneCSignInEntry struct {
 // laneCMintEntry mints a sign-in entry whose cookie `<id>.<secret>` will
 // authenticate (hash is the hex SHA-256 digest of the secret part only).
 func laneCMintEntry(id string, issuedAt time.Time, label, deviceKind string) laneCSignInEntry {
-	secret := strings.Repeat("s", 43) // MintSessionToken's 43-char base64url secret shape
+	secret := strings.Repeat("s", 43) // browser secret's base64url length
 	hash := sha256.Sum256([]byte(secret))
 	return laneCSignInEntry{ID: id, Hash: hex.EncodeToString(hash[:]), IssuedAt: issuedAt, Label: label, DeviceKind: deviceKind, Secret: secret}
 }
