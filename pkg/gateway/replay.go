@@ -1285,6 +1285,10 @@ func buildMediaFrame(
 	if len(parts) == 0 {
 		return generated.MediaFrame{}, false
 	}
+	if tc.Tool == "create_image" {
+		id := string(tc.ID)
+		frame.ToolCallId = &id // as live: a created picture names its call (#2310)
+	}
 	return frame, true
 }
 

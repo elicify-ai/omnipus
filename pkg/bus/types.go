@@ -332,7 +332,8 @@ type OutboundMediaMessage struct {
 	// ToolCallID, Presentation and Preview mark one preview_document
 	// thumbnail group (office-preview spec §5.2): Presentation is
 	// "page_thumbnails" and Parts may be empty only when Preview.Outcome is
-	// "unavailable". Empty/nil on ordinary inline media.
+	// "unavailable". Empty/nil on ordinary inline media. A created picture
+	// (#2310) carries ToolCallID alone.
 	ToolCallID   string                  `json:"tool_call_id,omitempty"`
 	Presentation string                  `json:"presentation,omitempty"`
 	Preview      *generated.MediaPreview `json:"preview,omitempty"`
