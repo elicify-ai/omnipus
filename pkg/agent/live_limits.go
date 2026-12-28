@@ -144,12 +144,13 @@ type LiveLimits struct {
 	now        func() time.Time
 	onLanded   func(provider, baseURL, model string, window int)
 
-	mu       sync.Mutex
-	loaded   bool
-	entries  map[string]liveLimitEntry // key → entry (the on-disk mirror)
-	inflight map[string]chan struct{}  // key → closed when its fetch has ended
-	failedAt map[string]time.Time
-	wg       sync.WaitGroup
+	mu        sync.Mutex
+	loaded    bool
+	entries   map[string]liveLimitEntry // key → entry (the on-disk mirror)
+	inflight  map[string]chan struct{}  // key → closed when its fetch has ended
+	failedAt  map[string]time.Time
+	failedHow map[string]LiveWindowFailure // key → how the query marked in failedAt ended
+	wg        sync.WaitGroup
 
 	// lifetime bounds every background fetch and every cache write. Close
 	// cancels it; a fetch that is in flight aborts, and one that has just
@@ -195,6 +196,7 @@ func NewLiveLimits(opts LiveLimitsOptions) *LiveLimits {
 		entries:    map[string]liveLimitEntry{},
 		inflight:   map[string]chan struct{}{},
 		failedAt:   map[string]time.Time{},
+		failedHow:  map[string]LiveWindowFailure{},
 	}
 	ll.lifetime, ll.cancel = context.WithCancel(context.Background())
 	if ll.credential == nil {
@@ -372,6 +374,73 @@ func liveNeedsCredential(provider string) bool {
 	return provider != "openrouter"
 }
 
+// LiveWindowFailure says how the last query for a key ended when it brought no
+// context window (#2366 FR-12). The three ways need different words for the
+// person, and only an answer of the server is a reason not to ask again.
+type LiveWindowFailure uint8
+
+const (
+	// LiveWindowNoFailure: no failed query is remembered for the key.
+	LiveWindowNoFailure LiveWindowFailure = iota
+	// LiveWindowNoAnswer: nobody answered (no connection, or the time limit).
+	LiveWindowNoAnswer
+	// LiveWindowModelMissing: the server says it does not have the model.
+	LiveWindowModelMissing
+	// LiveWindowNoSize: the server answered without a usable context window,
+	// or refused the question.
+	LiveWindowNoSize
+)
+
+// liveAnswerError is a failed query the server did answer: a status outside
+// 2xx, an empty body, or a body that can't be read as the expected JSON.
+type liveAnswerError struct {
+	status       int
+	modelMissing bool
+	text         string
+}
+
+func (e *liveAnswerError) Error() string { return e.text }
+
+// liveFailureOf classifies the end of a query without a usable window. err is
+// nil when the server answered and named no window.
+func liveFailureOf(err error) LiveWindowFailure {
+	var answered *liveAnswerError
+	switch {
+	case err == nil:
+		return LiveWindowNoSize
+	case errors.As(err, &answered) && answered.modelMissing:
+		return LiveWindowModelMissing
+	case answered != nil:
+		return LiveWindowNoSize
+	default:
+		return LiveWindowNoAnswer
+	}
+}
+
+// LastFailure reports how the last query for the key ended, or
+// LiveWindowNoFailure when it brought a window or none was made.
+func (ll *LiveLimits) LastFailure(provider, baseURL, model string) LiveWindowFailure {
+	key := liveLimitsKey(strings.TrimSpace(provider), strings.TrimSpace(baseURL), strings.TrimSpace(model))
+	ll.mu.Lock()
+	defer ll.mu.Unlock()
+	return ll.failedHow[key]
+}
+
+// RetryUnanswered forgets a query nobody answered, so that the next Lookup for
+// the key asks again at once. A turn calls it before it resolves an unknown
+// window: a local program that was started after Omnipus is then asked by the
+// next message, with no timer in between. A query the server did answer keeps
+// its pause (liveLimitsFailureBackoff). It starts nothing itself.
+func (ll *LiveLimits) RetryUnanswered(provider, baseURL, model string) {
+	key := liveLimitsKey(strings.TrimSpace(provider), strings.TrimSpace(baseURL), strings.TrimSpace(model))
+	ll.mu.Lock()
+	defer ll.mu.Unlock()
+	if ll.failedHow[key] == LiveWindowNoAnswer {
+		delete(ll.failedAt, key)
+		delete(ll.failedHow, key)
+	}
+}
+
 // fetchAndStore runs one background fetch and records the outcome.
 func (ll *LiveLimits) fetchAndStore(key string, t liveTarget) {
 	defer ll.wg.Done()
@@ -393,6 +462,7 @@ func (ll *LiveLimits) fetchAndStore(key string, t liveTarget) {
 	now := ll.now()
 	if err != nil || window <= 0 || window > liveLimitsMaxWindow {
 		ll.failedAt[key] = now
+		ll.failedHow[key] = liveFailureOf(err)
 		fields := map[string]any{"provider": t.provider, "model": t.model, "base_url": liveSafeURL(t.baseURL)}
 		if err != nil {
 			fields["error"] = err.Error()
@@ -403,6 +473,7 @@ func (ll *LiveLimits) fetchAndStore(key string, t liveTarget) {
 		return
 	}
 	delete(ll.failedAt, key)
+	delete(ll.failedHow, key)
 	changed := true
 	if prev, ok := ll.entries[key]; ok && prev.Window == window {
 		changed = false
@@ -458,7 +529,7 @@ func (ll *LiveLimits) fetchModelList(ctx context.Context, t liveTarget, path str
 	}
 	var doc map[string]json.RawMessage
 	if err := json.Unmarshal(body, &doc); err != nil {
-		return 0, fmt.Errorf("model list: %w", err)
+		return 0, &liveAnswerError{text: "model list: " + err.Error()}
 	}
 	var items []map[string]any
 	for _, k := range []string{"data", "models"} {
@@ -520,13 +591,19 @@ func (ll *LiveLimits) fetchOllama(ctx context.Context, t liveTarget) (int, error
 		req.Header.Set("Content-Type", "application/json")
 	})
 	if err != nil {
+		// /api/show is asked about this one model: its 404 says that the
+		// program does not have the model.
+		var answered *liveAnswerError
+		if errors.As(err, &answered) && answered.status == http.StatusNotFound {
+			answered.modelMissing = true
+		}
 		return 0, err
 	}
 	var show struct { // not-wire-format: Ollama /api/show response
 		ModelInfo map[string]any `json:"model_info"`
 	}
 	if err := json.Unmarshal(body, &show); err != nil {
-		return 0, fmt.Errorf("ollama show: %w", err)
+		return 0, &liveAnswerError{text: "ollama show: " + err.Error()}
 	}
 	for k, v := range show.ModelInfo {
 		if strings.HasSuffix(k, ".context_length") {
@@ -562,14 +639,14 @@ func (ll *LiveLimits) do(ctx context.Context, method, rawURL string, payload []b
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return nil, fmt.Errorf("live limits: %s %s → status %d", method, liveSafeURL(rawURL), resp.StatusCode)
+		return nil, &liveAnswerError{status: resp.StatusCode, text: fmt.Sprintf("live limits: %s %s → status %d", method, liveSafeURL(rawURL), resp.StatusCode)}
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, liveLimitsMaxBody))
 	if err != nil {
 		return nil, err
 	}
 	if len(body) == 0 {
-		return nil, errors.New("live limits: empty response")
+		return nil, &liveAnswerError{status: resp.StatusCode, text: "live limits: empty response"}
 	}
 	return body, nil
 }

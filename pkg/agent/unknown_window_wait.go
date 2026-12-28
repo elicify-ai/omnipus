@@ -1,6 +1,9 @@
 package agent
 
 import (
+	"errors"
+	"fmt"
+
 	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 )
@@ -32,6 +35,8 @@ func (rp *agentLoopRunTurnPrepare) settleUnknownWindow() (flow agentLoopRunTurnC
 	sized := ts.agent.snapshotForExternalDispatch()
 	provider, model := primaryWindowPair(sized.Candidates, cfg.Agents.Defaults.DefaultModel.Provider, sized.Model)
 
+	// A query nobody answered is asked again by this message (FR-12).
+	retryUnansweredWindowQuery(cfg, provider, model)
 	window := ResolveWindow(cfg, provider, model, sized.ID)
 	if window.Unknown {
 		if ended := runningWindowQuery(cfg, provider, model); ended != nil {
@@ -59,6 +64,37 @@ func (rp *agentLoopRunTurnPrepare) settleUnknownWindow() (flow agentLoopRunTurnC
 	sized.mu.Unlock()
 	ts.setAgent(sized)
 	return 0, false
+}
+
+// ErrWindowProviderUnreachable refuses a turn whose model has no known context
+// window because nobody answered the question for it: the provider can't be
+// reached, and setting a context length is not the advice to give (FR-12).
+var ErrWindowProviderUnreachable = errors.New("the provider did not answer the context window question; turn refused")
+
+// ErrWindowModelMissing refuses a turn whose model the provider says it does
+// not have, when the question for the context window was answered so (FR-7).
+var ErrWindowModelMissing = errors.New("the provider does not have the model asked for its context window; turn refused")
+
+// unknownWindowError is the refusal of a turn whose window is still unknown,
+// by the way the last question for it ended. Without such a record it is
+// ErrContextWindowUnknown, as before.
+func (rp *agentLoopRunTurnPrepare) unknownWindowError() error {
+	ts := rp.rc.rx.rr.rq.ri.rf.rt.ts
+	cfg := rp.rc.rx.rr.rq.ri.cfg
+	ts.agent.mu.RLock()
+	candidates, agentModel := ts.agent.Candidates, ts.agent.Model
+	ts.agent.mu.RUnlock()
+	cause := ErrContextWindowUnknown
+	if cfg != nil {
+		provider, model := primaryWindowPair(candidates, cfg.Agents.Defaults.DefaultModel.Provider, agentModel)
+		switch lastWindowFailure(cfg, provider, model) {
+		case LiveWindowNoAnswer:
+			cause = ErrWindowProviderUnreachable
+		case LiveWindowModelMissing:
+			cause = ErrWindowModelMissing
+		}
+	}
+	return fmt.Errorf("%w: agent_id=%s model=%s", cause, ts.agent.ID, agentModel)
 }
 
 // endStoppedWait ends a turn that was stopped while it waited. A user Stop

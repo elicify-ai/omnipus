@@ -943,6 +943,7 @@ func (rc *runContextWithOptions) initializeAgentLoop() (error, bool) {
 	agent.SetLiveWindowLookup(rc.liveLimits.Lookup)
 	agent.SetLiveWindowConnectionLookup(rc.liveLimits.LookupConnection)
 	agent.SetLiveWindowInFlight(rc.liveLimits.InFlight)
+	agent.SetLiveWindowFailures(&agent.LiveWindowFailures{Retry: rc.liveLimits.RetryUnanswered, Last: rc.liveLimits.LastFailure})
 
 	// Boot-stage background writers, under one cancel-and-join umbrella. The
 	// three goroutines below used to be bare `go` statements: nothing

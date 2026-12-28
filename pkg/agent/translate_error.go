@@ -1201,6 +1201,22 @@ func translateTurnFailure(err, failed error) LLMError {
 			Detail:    buildDetail(nil, err.Error()),
 		}
 	}
+	if errors.Is(err, ErrWindowProviderUnreachable) {
+		return LLMError{
+			Code:      CodeNetwork,
+			Message:   defaultUserMessage(CodeNetwork),
+			Retryable: isRetryable(CodeNetwork),
+			Detail:    buildDetail(nil, err.Error()),
+		}
+	}
+	if errors.Is(err, ErrWindowModelMissing) {
+		return LLMError{
+			Code:      CodeUnknown,
+			Message:   defaultUserMessage(CodeUnknown),
+			Retryable: isRetryable(CodeUnknown),
+			Detail:    buildDetail(nil, err.Error()),
+		}
+	}
 	if errors.Is(err, ErrContextWindowUnknown) {
 		return LLMError{
 			Code:      CodeContextWindowUnknown,

@@ -187,6 +187,47 @@ func SetLiveWindowInFlight(fn LiveWindowInFlight) {
 	liveWindowInFlightPtr.Store(&fn)
 }
 
+// LiveWindowFailures gives a turn the two things it needs to know about a
+// failed rung 4 query (LiveLimits.RetryUnanswered and LastFailure).
+type LiveWindowFailures struct {
+	Retry func(provider, baseURL, model string)
+	Last  func(provider, baseURL, model string) LiveWindowFailure
+}
+
+// liveWindowFailuresPtr holds them; nil = every unknown window is refused as
+// context_window_unknown and nothing is asked again early.
+var liveWindowFailuresPtr atomic.Pointer[LiveWindowFailures]
+
+// SetLiveWindowFailures installs them. nil removes them.
+func SetLiveWindowFailures(f *LiveWindowFailures) { liveWindowFailuresPtr.Store(f) }
+
+// retryUnansweredWindowQuery lets the next resolution of (provider, model) ask
+// again when nobody answered the last query.
+func retryUnansweredWindowQuery(cfg *config.Config, provider, model string) {
+	f := liveWindowFailuresPtr.Load()
+	if f == nil || f.Retry == nil {
+		return
+	}
+	provider, model = strings.TrimSpace(provider), strings.TrimSpace(model)
+	if row := lookupWindowRow(cfg, provider, model); row.known {
+		f.Retry(provider, row.baseURL, model)
+	}
+}
+
+// lastWindowFailure reports how the last query for (provider, model) ended.
+func lastWindowFailure(cfg *config.Config, provider, model string) LiveWindowFailure {
+	f := liveWindowFailuresPtr.Load()
+	if f == nil || f.Last == nil {
+		return LiveWindowNoFailure
+	}
+	provider, model = strings.TrimSpace(provider), strings.TrimSpace(model)
+	row := lookupWindowRow(cfg, provider, model)
+	if !row.known {
+		return LiveWindowNoFailure
+	}
+	return f.Last(provider, row.baseURL, model)
+}
+
 // runningWindowQuery returns the running rung 4 query for the key ResolveWindow
 // asks for (provider, model), or nil when none is running.
 func runningWindowQuery(cfg *config.Config, provider, model string) <-chan struct{} {
