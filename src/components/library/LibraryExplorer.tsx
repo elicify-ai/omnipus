@@ -262,6 +262,11 @@ function parentDirOf(filePath: string): string {
   return cut === -1 ? '' : filePath.slice(0, cut)
 }
 
+/** Ignore leftover slashes only when choosing the containing folder, not when resolving the address. */
+function parentDirOfAddress(path: string): string {
+  return parentDirOf(path.replace(/\/+$/, ''))
+}
+
 function baseNameOf(filePath: string): string {
   const cut = filePath.lastIndexOf('/')
   return cut === -1 ? filePath : filePath.slice(cut + 1)
@@ -382,7 +387,7 @@ export function LibraryExplorer({
   // ongoing sync.
   const [browsedDir, setBrowsedDir] = useState(() => {
     const seededPath = readAddressPath(address?.path)
-    return seededPath ? parentDirOf(seededPath) : address?.folder ?? ''
+    return seededPath ? parentDirOfAddress(seededPath) : address?.folder ?? ''
   })
   const [includeHidden, setIncludeHidden] = useState(false)
   const [renameTarget, setRenameTarget] = useState<LibraryEntry | null>(null)
@@ -459,7 +464,7 @@ export function LibraryExplorer({
   // parent is what puts the file's own folder on screen — whether the file
   // turns out to exist or not. It also means closing the preview leaves you
   // IN that folder rather than bouncing to the workspace root.
-  const selectedDir = selectedPath === null ? null : parentDirOf(selectedPath)
+  const selectedDir = selectedPath === null ? null : parentDirOfAddress(selectedPath)
   useEffect(() => {
     if (selectedDir === null) return
     setBrowsedDir((cur) => (cur === selectedDir ? cur : selectedDir))
