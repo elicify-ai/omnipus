@@ -418,6 +418,8 @@ function RedirectPendingStatus() {
 
 export const Route = createFileRoute('/_app/sessions/$sessionId')({
   component: SessionRoute,
+  // The loader waits for the chat's own details: say so while that read is slow.
+  pendingComponent: RedirectPendingStatus,
   loader: async ({ params, abortController }) => {
     // Pre-fetch session detail ONLY — as `initialData` for the component's
     // useQuery — so the query doesn't waterfall behind mount.
