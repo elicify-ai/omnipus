@@ -117,15 +117,17 @@ func HasConfiguredProvider(cfg *config.Config, provider string) bool {
 // clone; callers must not mutate it), or (nil, false).
 func Pair(cfg *config.Config, provider, model string) (*config.ModelConfig, bool) {
 	mc, ok := pair(cfg, provider, model)
-	if !ok || strings.TrimSpace(provider) == "" || !rowIsLocal(mc) {
+	if strings.TrimSpace(provider) == "" {
 		return mc, ok
 	}
-	// A local provider may be saved more than once: the pair resolves to the
-	// row the turn uses (Connection), not to the first one that matches.
-	if row, usable := Connection(cfg, provider, model); usable {
+	// The row the turn uses (Connection). When it is local, the pair resolves
+	// to it: a local program serves whatever is installed, so a model no row
+	// names is accepted there, and only there. Every other case stays with
+	// rules 1 and 1b.
+	if row, usable := Connection(cfg, provider, model); usable && rowIsLocal(row) {
 		return row, true
 	}
-	return mc, true
+	return mc, ok
 }
 
 // pair applies the three rules to the rows in configured order.
@@ -151,9 +153,7 @@ func pair(cfg *config.Config, provider, model string) (*config.ModelConfig, bool
 	}
 
 	if provider != "" {
-		// Rule 1b — the named provider is configured and offers the model, or
-		// is local: then its first local row takes a model no row names.
-		var local *config.ModelConfig
+		// Rule 1b — the named provider is configured and offers the model.
 		for i := range cfg.Providers {
 			mc := cfg.Providers[i]
 			if mc == nil || !ProviderConfigured(mc) {
@@ -165,11 +165,8 @@ func pair(cfg *config.Config, provider, model string) (*config.ModelConfig, bool
 			if ProviderOffers(mc, model) {
 				return mc, true
 			}
-			if local == nil && rowIsLocal(mc) {
-				local = mc
-			}
 		}
-		return local, local != nil
+		return nil, false
 	}
 
 	// Rule 2 — a bare model id, offered by exactly one provider. Two

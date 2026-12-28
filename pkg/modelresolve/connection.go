@@ -23,21 +23,14 @@ import (
 
 // Rows lists the saved rows of provider that may serve model, in the order
 // they are tried. Configured order is kept inside one group, and only the
-// first group that has a row is returned:
-//
-//  1. rows saved with exactly this model;
-//  2. rows that list it in `models`;
-//  3. the other rows of the provider. When one of them is local
-//     (catalog.DeriveLocality), only the local ones count: a model no row
-//     names is accepted because a local program serves whatever is installed,
-//     so it never goes to a row of the same id on the internet.
+// first group that has a row is returned: rows saved with exactly this model,
+// then rows that list it in `models`, then the other rows of the provider.
 func Rows(cfg *config.Config, provider, model string) []*config.ModelConfig {
 	if cfg == nil {
 		return nil
 	}
 	provider = strings.TrimSpace(provider)
 	var exact, listed, other []*config.ModelConfig
-	anyLocal := false
 	for _, row := range cfg.Providers {
 		if row == nil || strings.TrimSpace(row.Provider) != provider {
 			continue
@@ -55,10 +48,9 @@ func Rows(cfg *config.Config, provider, model string) []*config.ModelConfig {
 		}
 		if found {
 			listed = append(listed, row)
-			continue
+		} else {
+			other = append(other, row)
 		}
-		other = append(other, row)
-		anyLocal = anyLocal || rowIsLocal(row)
 	}
 	if len(exact) > 0 {
 		return exact
@@ -66,23 +58,12 @@ func Rows(cfg *config.Config, provider, model string) []*config.ModelConfig {
 	if len(listed) > 0 {
 		return listed
 	}
-	if !anyLocal {
-		return other
-	}
-	local := other[:0:0]
-	for _, row := range other {
-		if rowIsLocal(row) {
-			local = append(local, row)
-		}
-	}
-	return local
+	return other
 }
 
-// RowUsable checks, without any request, whether a saved row can be used at
-// all: a key reference must have resolved, and a saved address must be an
-// absolute HTTP or HTTPS address that the chat itself accepts. The factory
-// keeps the requirements of each protocol (keyless local server, sign-in); a
-// missing explicit reference is never usable.
+// RowUsable checks, without any request, the explicit requirements of a saved
+// row: a key reference must have resolved, and a saved address must be an
+// absolute HTTP or HTTPS address. A missing explicit reference is never usable.
 func RowUsable(row *config.ModelConfig) error {
 	if row == nil {
 		return fmt.Errorf("no saved connection")
@@ -96,22 +77,32 @@ func RowUsable(row *config.ModelConfig) error {
 			return fmt.Errorf("provider %q API endpoint must be an absolute HTTP or HTTPS URL", row.Provider)
 		}
 	}
-	// The chat's own rule for the row's protocol and address
-	// (providers.ResolveEndpoint): a row the chat builds no client for is not
-	// used for anything else either. On the hosted edition that covers a
-	// saved address the operator's allow list does not name.
-	if _, err := providers.ResolveEndpoint(row); err != nil {
-		return err
-	}
 	return nil
 }
 
+// Client is the one check whether a saved row can serve model, and its result:
+// the row passes RowUsable and the factory builds a client for it
+// (providers.CreateProviderFromConfig, which keeps the requirements of each
+// protocol and, on the hosted edition, refuses a saved address the operator's
+// allow list does not name). No request is sent. The chat's route builder keeps
+// the client; Connection only needs to know that there is one.
+func Client(row *config.ModelConfig, model string) (providers.LLMProvider, error) {
+	if err := RowUsable(row); err != nil {
+		return nil, err
+	}
+	clone := *row
+	clone.Model = model
+	p, _, err := providers.CreateProviderFromConfig(&clone)
+	return p, err
+}
+
 // Connection returns the saved row a turn on (provider, model) uses: the first
-// usable row of Rows. (nil, false) when the provider has no usable row for the
-// model.
+// row of Rows that Client accepts. (nil, false) when the provider has no such
+// row for the model.
 func Connection(cfg *config.Config, provider, model string) (*config.ModelConfig, bool) {
-	for _, row := range Rows(cfg, provider, strings.TrimSpace(model)) {
-		if RowUsable(row) == nil {
+	model = strings.TrimSpace(model)
+	for _, row := range Rows(cfg, provider, model) {
+		if _, err := Client(row, model); err == nil {
 			return row, true
 		}
 	}

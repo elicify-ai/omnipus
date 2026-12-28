@@ -34,9 +34,9 @@ func buildCandidateProvider(cfg *config.Config, candidate providers.FallbackCand
 		if p := cache[row]; p != nil {
 			return p, nil
 		}
-		clone := *row
-		clone.Model = candidate.Model
-		p, _, err := providers.CreateProviderFromConfig(&clone)
+		// modelresolve.Client: the same check the approval of a picked model
+		// and the context length question go by (modelresolve.Connection).
+		p, err := modelresolve.Client(row, candidate.Model)
 		if err != nil {
 			failures = append(failures, err)
 			continue
