@@ -55,7 +55,7 @@ func runReplayWithAsk(t *testing.T, entries []session.TranscriptEntry, terminalA
 	rs := computeReplayStats(entries)
 	_, err := streamReplay(context.Background(), "session_test", entries, rs, sink.emit, nil, nil, terminalAsk, nil)
 	require.NoError(t, err)
-	return sink.all()
+	return sink.all(t)
 }
 
 // askReplayEntries builds the canonical resolved-card transcript: the user
@@ -324,15 +324,21 @@ func TestReplay_ParkedAskUserQuestionCallReplaysAsSuccess(t *testing.T) {
 	})
 }
 
-// TestReplay_ParkedNonAskToolCallReplaysAsSuccess pins that the parked result
-// is not special to AskUserQuestion: a flat tool call stored with status
-// "parked" also replays as finished, because the call itself has happened and
-// a park-time result was saved. Replay emits exactly one tool_call_start and
-// exactly one tool_call_result whose status is success, never error.
+// TestReplay_ParkedNonAskToolCallReplaysWithoutResultFrame pins the OPEN-4 gap
+// of the #1229 check (check-grok-2026-12-16.md, mutant D): the withhold applies
+// to EVERY flat tool call whose stored status is "parked", not only
+// AskUserQuestion.
 //
-// Tool names are the real registered ones: "bash" (pkg/tools/shell.go
-// ExecTool.Name) and "fetch_url" (pkg/tools/web.go).
-func TestReplay_ParkedNonAskToolCallReplaysAsSuccess(t *testing.T) {
+// Oracle (CA ruling 06:26Z 16 Dec 2026, restated in the CA-yes of 09:09Z):
+// "the withhold applies to every flat call whose stored status is parked", and
+// contracts/components/schemas/ToolCallResultFrame.yaml allows only
+// success|error|cancelled, none of which is truthful for a call that has no
+// outcome yet. So a parked call on any tool replays with exactly one
+// tool_call_start and ZERO tool_call_result frames. Tool names are the real
+// registered ones: "bash" (pkg/tools/shell.go ExecTool.Name) and "fetch_url"
+// (pkg/tools/web.go). The expected counts come from the ruling, not from
+// reading replay.go.
+func TestReplay_ParkedNonAskToolCallReplaysWithoutResultFrame(t *testing.T) {
 	for _, tool := range []string{"bash", "fetch_url"} {
 		t.Run(tool, func(t *testing.T) {
 			const callID = "parked-non-ask-1"
@@ -344,8 +350,7 @@ func TestReplay_ParkedNonAskToolCallReplaysAsSuccess(t *testing.T) {
 			}
 			frames, _ := runReplay(t, entries)
 
-			starts := 0
-			var results []replayFrameDecoder
+			starts, results := 0, 0
 			for _, f := range frames {
 				if f.CallID != callID {
 					continue
@@ -354,17 +359,14 @@ func TestReplay_ParkedNonAskToolCallReplaysAsSuccess(t *testing.T) {
 				case "tool_call_start":
 					starts++
 				case "tool_call_result":
-					results = append(results, f)
+					results++
+					t.Logf("forbidden result frame observed: tool=%s status=%q result=%v", tool, f.Status, f.Result)
 				}
 			}
 			assert.Equal(t, 1, starts,
 				"a parked %s call keeps its chip: exactly one tool_call_start", tool)
-			require.Len(t, results, 1,
-				"a parked %s call replays with exactly one tool_call_result frame, showing the tool work as done", tool)
-			assert.Equal(t, "success", results[0].Status,
-				"a parked %s call replays as success, never error", tool)
-			assert.NotEqual(t, "error", results[0].Status,
-				"a parked %s call must never replay as error", tool)
+			assert.Equal(t, 0, results,
+				"a parked %s call must replay with NO tool_call_result frame (CA ruling: every flat call whose stored status is parked is withheld; the result enum success|error|cancelled has no waiting value)", tool)
 		})
 	}
 }
