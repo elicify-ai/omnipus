@@ -128,8 +128,13 @@ export function ModelPicker({
 
   // The model that answers the next message: the person's pick, else the
   // agent's. A provider that was never recorded resolves only when exactly one
-  // usable provider serves the model; otherwise it stays unknown.
-  const answering = nextModel ? { model: nextModel, provider: nextModelProvider } : agentPair
+  // usable provider serves the model; otherwise it stays unknown. One case is
+  // known all the same: a saved model without a provider that is the agent's
+  // own model is answered by the agent's provider, because the server changes
+  // nothing for a message that names the loaded model and no provider. Shown
+  // only; the saved choice is not touched.
+  const ownProvider = nextModelProvider ?? (nextModel === agentPair.model ? agentPair.provider : null)
+  const answering = nextModel ? { model: nextModel, provider: ownProvider } : agentPair
   const answeringModel = answering.model ?? ''
   const displayProvider = answering.provider ?? resolveUniqueModelProvider(usableProviders, answeringModel)
   const effort = useComposerEffort({
