@@ -62,7 +62,8 @@ Step 0, one commit, before any other code; the Chief Architect sees it first.
 
 1. sets `shown` at the handover that succeeds, not when it writes the result line;
 2. writes the object as one JSON line, ended by a line break, at the top of the text for the agent. The text is then cleaned and shortened like every tool text, which stays as it is; at the normal limit of 64,000 characters the line survives (accepted limit for a much lower one: ADR). The 64,000 characters count inside the agent. Through the gateway (live, reconnect, reopening and history pages) a result is shown whole only while its JSON form is at most 51,200 bytes, so the line is checked there up to that size; a larger result is shown as the usual shortened stand-in;
-3. leaves out the "Local artifact paths" note. The text does not mention `send_file`.
+3. leaves out the "Local artifact paths" note. The text does not mention `send_file`;
+4. ends the text with one line that says whether the person sees the picture. If `shown` is yes, the line is "The picture is already shown, answer in one short sentence." (lead, 28 Dec: agents wrote too much under a finished picture). The lines for `shown` no never say that the picture arrived (FR-30) and do not ask for a short answer. The first line stays the JSON line of point 2.
 
 The app opens a plain text or the `text` of a saved `{media,text}` and takes the **first line that is a valid `CreateImageResult`**, so a warning above or a note below does no harm. Today's `savedResultText` can't open that object.
 
@@ -202,6 +203,7 @@ Exact texts; the rest of this spec names them by their "When". `{provider}` is t
 |---|---|---|---|
 | `not_set_up` | No model chosen | I can't make pictures yet: no image model is chosen. | Choose an image model |
 | `not_set_up` | Provider removed | I can't make pictures with {provider}: it is no longer connected. | Choose an image model |
+| `not_set_up` | No picture support: the stored provider is set up but has no image row (S-44, a pair written by hand) | {provider} cannot make pictures. Choose another image model. | Choose an image model |
 | `not_set_up` | Own address | I can't make pictures with {provider}: it uses its own address, and pictures only work with the original one. | Choose an image model |
 | `not_set_up` | Can only create: starting picture, model known to only create | {model} can only create pictures, not change them. Choose another image model. | Choose an image model |
 | `sign_in_again` | ChatGPT sign-in ended | Your ChatGPT sign-in has ended, so I can't make pictures. Sign in again. | Open provider settings |

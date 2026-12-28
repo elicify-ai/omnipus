@@ -80,7 +80,14 @@ func TestCreateImageStopWithAFullQueueAgreesLiveAndOnReload(t *testing.T) {
 				}
 				require.Len(t, outgoing.queue, cap(outgoing.queue), "the slot stayed occupied until release")
 				<-outgoing.queue
-				require.NoError(t, imageHistoryAwait(t, turn, "picture turn completion"))
+				turnErr := imageHistoryAwait(t, turn, "picture turn completion")
+				if tc.holdToHard {
+					require.ErrorIs(t, turnErr, agent.ErrTurnCanceled, "hard Stop ends the turn as cancelled")
+					require.ErrorIs(t, turnErr, context.Canceled)
+					require.EqualError(t, turnErr, "turn canceled: context canceled", "no additional turn failure")
+				} else {
+					require.NoError(t, turnErr)
+				}
 				require.Len(t, peer.Requests(), 1, "Stop allows no second picture request")
 
 				live := queuedPictureMedia(t, pagingDrain(t, view), f.sid)

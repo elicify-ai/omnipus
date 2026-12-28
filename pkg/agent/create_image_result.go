@@ -16,8 +16,10 @@ import (
 
 // The last line of the text for the agent says whether the user sees the
 // picture, so that the agent never claims more than happened (FR-29, FR-30).
+// Only the line for a shown picture asks for a short answer: the person
+// already sees the picture, so the agent need not describe it.
 const (
-	pictureShownText      = "The picture is shown in the chat."
+	pictureShownText      = "The picture is already shown, answer in one short sentence."
 	pictureNotShownText   = "The picture is saved, but it was not shown in this chat."
 	pictureMayNotShowText = "The picture is saved. This chat app may not show it, so don't tell the user that it arrived."
 	pictureMainText       = "To send it, attach it with answer_request."

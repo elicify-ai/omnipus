@@ -210,7 +210,7 @@ func TestLocalModelRouting_Row15_UnrelatedSizeRequestDoesNotHoldTurn(t *testing.
 			msg := firstMessage(t, f, b, false, "another model is still sizing")
 			firstKeepInput(t, f, &msg, "independent-model-input")
 			result := firstRead(t, firstStart(t, f, msg).done, "refusal independent of the held question")
-			firstCheckRefused(t, f, msg, result)
+			firstCheckRefused(t, f, msg, result, firstCustomContextCopy)
 			assert.NotNil(t, ll.InFlight(a.Provider, a.APIBase, a.Model), "the other question remains held when this turn ends")
 		})
 	}
@@ -350,6 +350,6 @@ func TestLocalModelRouting_Row8_ConfiguredFallbackAnswersWithOneNotice(t *testin
 		}
 	}
 	assert.Equal(t, []models{wantModels}, saved, "one recorded fallback notice names both models")
-	wantText := fmt.Sprintf("Answered by the Fallback model (%s) because %s was unavailable.", alternate.Model, localChatB)
+	wantText := `Answered by the Fallback model (local-fixture-model-a) because local-fixture-model-b was unavailable: "model not found".`
 	assert.Equal(t, []string{wantText}, text, "reopening shows the exact fallback sentence once")
 }

@@ -196,7 +196,8 @@ func resolveMediaRefsForTurn(
 			// attachments) has no "workspace-relative path" to announce, so
 			// buildUploadAnnouncement returns "" for those and nothing is
 			// injected.
-			if announcement := announceAttachedFile(ref, localPath, meta, callerWorkspace, attached); announcement != "" {
+			announcement, askedAgain := announceAttachedFile(ref, localPath, meta, callerWorkspace, attached)
+			if announcement != "" {
 				contentInjections = append(contentInjections, announcement)
 			}
 
@@ -205,7 +206,7 @@ func resolveMediaRefsForTurn(
 				if dataURL != "" {
 					resolved = append(resolved, dataURL)
 				}
-				if injection != "" {
+				if injection != "" && !repeatsAttachAgain(askedAgain, dataURL, injection) {
 					contentInjections = append(contentInjections, injection)
 				}
 				continue
@@ -226,7 +227,7 @@ func resolveMediaRefsForTurn(
 						turnPDFBytes += int(info.Size())
 					}
 				}
-				if injection != "" {
+				if injection != "" && !repeatsAttachAgain(askedAgain, dataURL, injection) {
 					contentInjections = append(contentInjections, injection)
 				}
 				continue

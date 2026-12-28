@@ -60,7 +60,8 @@ func TestUnusablePictureProducesOneProviderFailureEndLine(t *testing.T) {
 			assert.Equal(t, "no_usable_picture", ended[0]["outcome"], "provider receipt describes validation failure, not picture received")
 			reason, _ := ended[0]["answer_form"].(string)
 			assert.NotEmpty(t, reason, "the failure end line includes a safe explanation of the unusable answer")
-			assert.NotContains(t, captured, prompt)
+			assertImageLogHasNoCredentials(t, captured)
+			assert.NotContains(t, pictureCallLog(t, captured), prompt)
 			assert.NotContains(t, captured, base64.StdEncoding.EncodeToString(tc.data))
 		})
 	}

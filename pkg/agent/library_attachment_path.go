@@ -32,30 +32,41 @@ type attachedFilePath func(hostPath string) (path string, ok bool)
 //   - A file in the Library of another workspace that this turn cannot read:
 //     no path, and the same text a missing file there gets (S-12), so the
 //     text does not say whether the file exists.
+//
+// askedAgain reports the attach-again request: the caller then adds no second
+// line that only says the same file is unavailable.
 func announceAttachedFile(
 	ref, localPath string, meta media.MediaMeta, workspaceID string, readable attachedFilePath,
-) string {
+) (text string, askedAgain bool) {
 	if readable == nil {
-		return buildUploadAnnouncement(ref, meta)
+		return buildUploadAnnouncement(ref, meta), false
 	}
 	if _, recorded := LookupUploadWorkPath(ref); recorded {
-		return buildUploadAnnouncement(ref, meta)
+		return buildUploadAnnouncement(ref, meta), false
 	}
 	place := libraryOf(localPath, workspaceID)
 	if place == noLibrary {
-		return buildUploadAnnouncement(ref, meta)
+		return buildUploadAnnouncement(ref, meta), false
 	}
 	// The path is not shortened: the agent passes it on as it is. A name that
 	// could break out of the line or turn its reading order gets no path.
 	if path, ok := readable(localPath); ok && !strings.ContainsFunc(path, breaksAnnouncement) {
-		return "\n\n[user uploaded: " + path + "]"
+		return "\n\n[user uploaded: " + path + "]", false
 	}
 	if place == otherLibrary {
 		// The name comes from the reference, as for a missing file, never
 		// from the path in the other workspace.
-		return unavailableText(sanitizeInjectedName(fallbackName(meta.Filename, ref)))
+		return unavailableText(sanitizeInjectedName(fallbackName(meta.Filename, ref))), false
 	}
-	return "\n\n" + attachAgainText(sanitizeInjectedName(fallbackName(meta.Filename, localPath)))
+	return "\n\n" + attachAgainText(sanitizeInjectedName(fallbackName(meta.Filename, localPath))), true
+}
+
+// repeatsAttachAgain reports a line that would follow the attach-again
+// request for the same file and only say that it is unavailable: nothing of
+// the file reached the model, and the request already tells the agent what to
+// do (#2310 S-12: one notice for a file that can't be used).
+func repeatsAttachAgain(askedAgain bool, shown, line string) bool {
+	return askedAgain && shown == "" && strings.HasPrefix(line, "[attachment unavailable: ")
 }
 
 // breaksAnnouncement reports a character that must not stand in an announced
