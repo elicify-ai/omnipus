@@ -51,6 +51,8 @@ func a24HotReloadRow(t *testing.T) (*AgentLoop, *config.Config, string, *browser
 	require.Equal(t, BrowserResolveOK, outcome,
 		"registerSharedTools must have built a browser for the default agent's workspace")
 	require.NotNil(t, mgr)
+	require.False(t, mgr.Started(),
+		"test setup: the browser must stay unstarted until its first use")
 	// ensureStarted() via the one exported path (Session). The tab-creation
 	// dial against the unreachable URL fails and the error is deliberately
 	// ignored — the allocator having been constructed is what is verified.
