@@ -135,16 +135,20 @@ func TestOwnLibraryPDFThatCannotBeReadAsksAgainExactlyOnce(t *testing.T) {
 	requests := f.provider.Requests()
 	require.Len(t, requests, 1, "the chat model receives the attachment turn once")
 	var userMessages []providers.Message
+	var noticeCount int
 	for _, msg := range requests[0] {
-		if msg.Role == "user" {
+		// The runtime time note has the user role but is not the person's message.
+		if msg.Role == "user" && !msg.Volatile {
 			userMessages = append(userMessages, msg)
 		}
+		noticeCount += strings.Count(msg.Content, "[attached file can't be used:")
 	}
-	require.Len(t, userMessages, 1)
+	require.Len(t, userMessages, 1, "exactly one message from the person")
 	user := userMessages[0]
+	require.True(t, strings.HasPrefix(user.Content, "Read the attached file using the announced path."), "inspect the person's prompt")
 	const notice = "[attached file can't be used: " + name + ". Ask the user to attach it again.]"
 	assert.Contains(t, user.Content, notice, "the notice names the PDF and asks to attach it again")
-	assert.Equal(t, 1, strings.Count(user.Content, "[attached file can't be used:"), "exactly one attach-again notice")
+	assert.Equal(t, 1, noticeCount, "exactly one attach-again notice across the whole request")
 	assert.NotContains(t, user.Content, "[attachment unavailable:", "no second notice, even on the same line")
 	assert.NotContains(t, user.Content, "[user uploaded:", "no announced path")
 	assert.NotContains(t, user.Content, path, "no host path")
