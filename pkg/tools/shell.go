@@ -562,14 +562,14 @@ func (t *ExecTool) executeRun(ctx context.Context, args map[string]any, cb Async
 			return permErr
 		}
 	}
-	// #2291: from here on this call may hold a one-time proxy login (minted
-	// by the pre-flight above, or for Ask further down). It is withdrawn by
+	// #2291: from here on this call may hold a one-time proxy login, made in
+	// one place (networkForCall, at the end of the check above). It is withdrawn by
 	// default however this function returns — a refusal, an error, or the
 	// end of a foreground run — so a new early return cannot forget it. The
 	// one exception is a background command: the login is handed to
 	// runBackground, which withdraws it on a failed start or when the
 	// command ends (withdrawOnceProxyLogin). perm and its token are read
-	// when the function returns, so a login minted below is covered too.
+	// when the function returns.
 	loginHandedOver := false
 	defer func() {
 		if !loginHandedOver && perm != nil {
