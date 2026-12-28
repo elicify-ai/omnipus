@@ -142,3 +142,103 @@ func requireDedicatedInputDispatchJoined(t *testing.T, done <-chan struct{}) {
 		t.Fatal("old dispatch has not joined")
 	}
 }
+
+func TestDedicatedInputQueueRefusesResumeAfterShutdown(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		closeQueue bool
+	}{
+		{name: "closed_queue_with_live_parent", closeQueue: true},
+		{name: "ended_parent_before_queue_close"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				const old, next = 0, 1
+				parent, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				var dispatched inputObservationLog[[2]int]
+				var failures inputObservationLog[string]
+				q := newDedicatedInputQueue(parent, 1, old, func(_ context.Context, f generated.BrowserInputFrame) {
+					dispatched.add([2]int{*f.ControlEpoch, *f.ReliableSeq})
+				}, failures.add)
+				defer q.close()
+				q.submit(false, progressText(old, 1))
+				synctest.Wait()
+				require.Equal(t, [][2]int{{old, 1}}, dispatched.snapshot(), "old queue must dispatch before shutdown")
+				require.Empty(t, failures.snapshot())
+
+				_, done, err := q.pause(next)
+				require.NoError(t, err, "matching resume must otherwise be eligible")
+				synctest.Wait()
+				requireDedicatedInputDispatchJoined(t, done)
+				if tc.closeQueue {
+					q.close()
+					require.NoError(t, parent.Err(), "closing the standalone queue must leave its parent live")
+				} else {
+					// With the standalone queue, no peer callback closes it on cancel.
+					cancel()
+					require.ErrorIs(t, parent.Err(), context.Canceled)
+				}
+				require.EqualError(t, q.resume(next), "input epoch is not resumable")
+			})
+		})
+	}
+}
+
+func TestDedicatedInputPeerResumesWithFreshSource(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const old, next = 0, 1
+		type dispatch struct {
+			epoch, seq int
+			source     context.Context
+		}
+		var dispatched inputObservationLog[dispatch]
+		var failures inputObservationLog[string]
+		finish := make(chan struct{})
+		var finishOnce sync.Once
+		release := func() { finishOnce.Do(func() { close(finish) }) }
+		peer := NewDedicatedInputPeer(context.Background(), Config{}, 1, old, func(ctx context.Context, f generated.BrowserInputFrame) {
+			epoch, seq := *f.ControlEpoch, *f.ReliableSeq
+			dispatched.add(dispatch{epoch: epoch, seq: seq, source: ctx})
+			if epoch == old {
+				<-finish
+			}
+		}, nil, failures.add)
+		defer func() {
+			release()
+			peer.Close()
+			<-peer.Closed()
+		}()
+		// Accept reports at the transport edge without a native data channel.
+		peer.queue.mu.Lock()
+		peer.queue.send = func(inputReport) error { return nil }
+		peer.queue.mu.Unlock()
+
+		peer.queue.submit(false, progressText(old, 1))
+		synctest.Wait()
+		got := dispatched.snapshot()
+		require.Len(t, got, 1, "the old dispatch must be running before pause")
+		first := got[0]
+		require.Equal(t, [2]int{old, 1}, [2]int{first.epoch, first.seq})
+		require.NoError(t, first.source.Err(), "the running source is live before pause")
+
+		retired, done, err := peer.PauseControl(next)
+		require.NoError(t, err)
+		require.Same(t, first.source, retired, "pause must return the actual source for releasing held input")
+		require.ErrorIs(t, retired.Err(), context.Canceled)
+		release()
+		synctest.Wait()
+		requireDedicatedInputDispatchJoined(t, done)
+		require.NoError(t, peer.ResumeControl(next))
+
+		peer.queue.submit(false, progressText(next, 1))
+		synctest.Wait()
+		got = dispatched.snapshot()
+		require.Len(t, got, 2, "exactly one new dispatch must run")
+		fresh := got[1]
+		require.Equal(t, [2]int{next, 1}, [2]int{fresh.epoch, fresh.seq})
+		require.NotSame(t, retired, fresh.source, "resume must not reuse the retired source")
+		require.NoError(t, fresh.source.Err(), "resumed dispatch needs a live source")
+		require.Empty(t, failures.snapshot())
+	})
+}
