@@ -53,9 +53,11 @@ flowchart LR
   Own -->|you send a message| Agent
 ```
 
-Any message you send to an agent in this workspace hands the browser back. So does a message from a connected chat channel, such as Telegram, once it reaches the workspace's conversation. Results of helpers and timers don't, and neither does answering a question card.
+Any message you send to an agent in this workspace, except `/stop` and `/cancel`, hands the browser back. So does a message from a connected chat channel, such as Telegram, once it reaches the workspace's conversation. Results of helpers and timers don't, and neither does answering a question card.
 
-If a browser action cannot run because you are driving or the tab is already in use, the action shows **Cancelled** in chat, even after you reload. That label applies to the action, not the whole reply. A group of browser actions stops at the first one it cannot run for either reason. If none ran, the group shows **Cancelled**. Otherwise, the group lists the actions that completed and those that did not run.
+To stop the agent at once, press **Stop** in the chat or send `/stop`. An action that is already running may still finish. Stopping does not hand the browser back.
+
+If a browser action cannot run because you are driving or the tab is already in use, the action shows **Cancelled** in chat, even after you reload. That label applies to the action, not the whole reply. A group of browser actions stops at the first one it cannot run for either reason. If none ran, the group shows **Cancelled**. If some actions ran first, the group isn't marked **Cancelled**. Open it to see which actions were done and which weren't.
 
 An agent can also offer you the browser for a check only a person can solve. Handover itself does not stop the run. For a password or a code, it is told to ask on a card first when it can. Send a message when you are done to return control.
 
