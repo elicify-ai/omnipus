@@ -420,7 +420,8 @@ const OWN_PDF_NAME = 'harbor-notes.pdf'
 const OWN_PDF: Attachment = {
   type: 'file', path: `uploads/${OWN_PDF_NAME}`, size: 256, mime_type: 'application/pdf',
 }
-const OWN_PAGE_SIZE = { limit: 3, min_rows: 1 }
+// SessionHistoryPageInfo.yaml: the smallest allowed row limit is 20.
+const OWN_PAGE_SIZE = { limit: 20, min_rows: 1 }
 
 function attachmentPage(entries: WireMessage[], options: { earlier?: boolean; rows?: number } = {}) {
   return page(entries, { sessionId: SID, info: OWN_PAGE_SIZE, ...options })
@@ -560,7 +561,11 @@ describe('Own attachments in the chat transcript', () => {
   it('shows the attached picture when the older REST page is read later', async () => {
     const earlierText = 'This was my earlier harbor picture.'
     const laterText = 'This newer message has no file.'
-    const latest = attachmentPage([entry(12, { content: laterText })], { earlier: true })
+    // A row_target stop must fill the requested limit. Keep the same before cursor.
+    const latest = attachmentPage([
+      entry(12, { content: laterText }),
+      ...Array.from({ length: OWN_PAGE_SIZE.limit - 1 }, (_, index) => entry(13 + index)),
+    ], { earlier: true })
     const older = page([entry(11, { content: earlierText, attachments: [OWN_PHOTO] })], {
       sessionId: SID, later: true, info: { ...OWN_PAGE_SIZE, mode: 'older' },
     })

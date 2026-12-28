@@ -17,6 +17,8 @@ const IMAGE = '/api/v1/providers/image-model'
 const OPTIONS = '/api/v1/providers/image-models'
 const REMOVE_PROVIDER = '/api/v1/providers/openrouter'
 const UNSET = "Not chosen. Agents can't make pictures yet."
+// S-27: the notice is present before and after choosing a provider.
+const UNSET_DATA_NOTE = 'Your descriptions and starting pictures are sent to the provider you choose.'
 const DATA_NOTE = 'Your descriptions and starting pictures are sent to this provider.'
 const SIGNED_OUT = 'OpenRouter is signed out. Sign in again, or choose another image model.'
 const UNUSABLE = "Can't be used any more. Choose another image model."
@@ -288,7 +290,8 @@ describe('#2310 T-10 — Image model on the real Settings page', () => {
     const defaultCard = screen.getByTestId('default-model-card')
     expect(defaultCard.nextElementSibling).toBe(target)
     expect(within(target).getByText(UNSET, { exact: true })).toBeVisible()
-    expect(within(target).getByText(DATA_NOTE, { exact: true })).toBeVisible()
+    expect(within(target).getByText(UNSET_DATA_NOTE, { exact: true })).toBeVisible()
+    expect(within(target).queryByText(DATA_NOTE, { exact: true })).not.toBeInTheDocument()
     await chooseListed(user, await startChoice(user, target), OPENROUTER_ID)
     expect(server.imageWrites(), 'choosing a draft must not write it before Save').toEqual([])
     await saveSettings(user)
@@ -301,6 +304,8 @@ describe('#2310 T-10 — Image model on the real Settings page', () => {
     openPage()
     const reopened = await card()
     await readPair(reopened, 'OpenRouter', OPENROUTER_ID)
+    expect(within(reopened).getByText(DATA_NOTE, { exact: true })).toBeVisible()
+    expect(within(reopened).queryByText(UNSET_DATA_NOTE, { exact: true })).not.toBeInTheDocument()
     expect(within(reopened).getByText(BOTH, { exact: true })).toBeVisible()
     expect(server.traffic.filter(({ method, path }) => method === 'GET' && path === IMAGE).length).toBeGreaterThan(readsBeforeReopen)
   })
@@ -346,6 +351,8 @@ describe('#2310 T-10 — Image model on the real Settings page', () => {
     const target = await card()
     await readPair(target, 'OpenRouter', OPENROUTER_ID)
     expect(await within(target).findByText(text, { exact: true })).toBeVisible()
+    expect(within(target).getByText(DATA_NOTE, { exact: true })).toBeVisible()
+    expect(within(target).queryByText(UNSET_DATA_NOTE, { exact: true })).not.toBeInTheDocument()
     expect(within(target).getByRole('button', { name: 'Change image model' })).toBeEnabled()
     expect(within(target).getByRole('button', { name: 'Remove image model' })).toBeEnabled()
     expect(server.imageWrites()).toEqual([])
