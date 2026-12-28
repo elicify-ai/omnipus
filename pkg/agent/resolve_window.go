@@ -304,20 +304,18 @@ func lookupWindowRow(cfg *config.Config, provider, model string) windowRow {
 		}
 		return row
 	}
+	// A provider the catalog does not know: the one connection the turn uses.
+	if picked, paired := modelresolve.Connection(cfg, provider, model); paired {
+		return customWindowRow(provider, picked)
+	}
 	if cfg != nil {
 		for _, mc := range cfg.Providers {
 			if mc == nil || strings.TrimSpace(mc.Provider) != provider {
 				continue
 			}
-			first := customWindowRow(provider, mc)
-			if first.locality == catalog.LocalityLocal {
-				if picked, paired := modelresolve.Connection(cfg, provider, model); paired {
-					if row := customWindowRow(provider, picked); row.locality == catalog.LocalityLocal {
-						return row
-					}
-				}
-			}
-			return first
+			row := customWindowRow(provider, mc)
+			row.unusable = true
+			return row
 		}
 	}
 	return windowRow{}

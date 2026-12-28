@@ -231,7 +231,7 @@ func NewLiveLimits(opts LiveLimitsOptions) *LiveLimits {
 // off, credential present when required).
 func (ll *LiveLimits) Lookup(provider, baseURL, model string) (int, bool) {
 	provider, baseURL, model = strings.TrimSpace(provider), strings.TrimSpace(baseURL), strings.TrimSpace(model)
-	return ll.lookup(provider, baseURL, model, func() string { return ll.localKey(provider, baseURL, model) })
+	return ll.lookup(provider, baseURL, model, func() string { return ll.localKey(provider, baseURL, model) }, false)
 }
 
 // LookupConnection is Lookup for a caller that knows the saved connection the
@@ -245,12 +245,13 @@ func (ll *LiveLimits) LookupConnection(provider, baseURL, model string, saved *c
 			return ""
 		}
 		return ll.connKey(saved)
-	})
+	}, true)
 }
 
 // lookup is the body of Lookup and LookupConnection. localKey supplies the key
-// of a local provider's connection and is called only when a query is planned.
-func (ll *LiveLimits) lookup(provider, baseURL, model string, localKey func() string) (int, bool) {
+// of the connection asked and is called only when a query is planned; named is
+// true for LookupConnection.
+func (ll *LiveLimits) lookup(provider, baseURL, model string, localKey func() string, named bool) (int, bool) {
 	if provider == "" || model == "" {
 		return 0, false
 	}
@@ -267,7 +268,7 @@ func (ll *LiveLimits) lookup(provider, baseURL, model string, localKey func() st
 	if _, busy := ll.inflight[key]; busy {
 		return 0, false
 	}
-	target, ok := ll.planLocked(provider, baseURL, model, localKey)
+	target, ok := ll.planLocked(provider, baseURL, model, localKey, named)
 	if !ok {
 		return 0, false
 	}
@@ -333,10 +334,12 @@ type liveTarget struct {
 // planLocked decides whether and how the key is fetched: the row's
 // protocol (catalog first, then inferred for a custom row) and whether a
 // credential is required and present. localKey supplies the key of a local
-// provider's connection. ll.mu must be held.
-func (ll *LiveLimits) planLocked(provider, baseURL, model string, localKey func() string) (liveTarget, bool) {
+// provider's connection; named says that the caller named the connection
+// (LookupConnection). ll.mu must be held.
+func (ll *LiveLimits) planLocked(provider, baseURL, model string, localKey func() string, named bool) (liveTarget, bool) {
 	t := liveTarget{provider: provider, baseURL: baseURL, model: model}
 	var locality catalog.Locality
+	selfAdded := false
 	if row, ok := windowCatalog().Provider(provider); ok {
 		t.protocol = row.Protocol
 		locality = row.Locality
@@ -349,12 +352,15 @@ func (ll *LiveLimits) planLocked(provider, baseURL, model string, localKey func(
 			t.protocol = catalog.ProtocolOllama
 		}
 		locality = catalog.DeriveLocality(provider, t.protocol, true, t.baseURL)
+		selfAdded = true
 	}
 	if t.baseURL == "" {
 		return t, false
 	}
-	if locality == catalog.LocalityLocal {
-		// Sent when that connection has one, never required.
+	if locality == catalog.LocalityLocal || (selfAdded && named) {
+		// The key of the one connection asked, also for a self-added provider
+		// whose connection the caller named. Sent when that connection has
+		// one, never required.
 		t.apiKey = strings.TrimSpace(localKey())
 		return t, true
 	}
