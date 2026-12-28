@@ -2,11 +2,12 @@
 // connection is not a refusal, and only a pending open resumes automatically.
 import { QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, Outlet, RouterProvider } from '@tanstack/react-router'
-import { act, cleanup, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ClientFrame, ServerFrame } from '@/lib/api/generated/asyncapi-types'
 import { queryClient } from '@/lib/queryClient'
 import { activeWorkspacesQueryOptions } from '@/lib/workspaceQueries'
+import { useAuthStore } from '@/store/auth'
 import { useChatStore } from '@/store/chat'
 import { useConnectionStore } from '@/store/connection'
 import { useSessionStore } from '@/store/session'
@@ -34,6 +35,9 @@ class HeldSocket {
   readyState = HeldSocket.CONNECTING
   onopen: (() => void) | null = null
   onmessage: ((event: MessageEvent) => void) | null = null
+  onclose: ((event: CloseEvent) => void) | null = null
+  failNextAttach = false
+  readonly attachAttempts: string[] = []
   private sent: ClientFrame[] = []
 
   constructor() { sockets.push(this) }
@@ -43,7 +47,15 @@ class HeldSocket {
     this.onopen()
   }
   send(raw: string) {
-    this.sent.push(JSON.parse(raw) as ClientFrame)
+    const frame = JSON.parse(raw) as ClientFrame
+    if (frame.type === 'attach_session') {
+      this.attachAttempts.push(frame.session_id)
+      if (this.failNextAttach) {
+        this.failNextAttach = false
+        throw new DOMException('The transport closed before sending', 'InvalidStateError')
+      }
+    }
+    this.sent.push(frame)
   }
   receive(frame: ServerFrame) {
     expectValidFrame(frame)
@@ -51,9 +63,15 @@ class HeldSocket {
     this.onmessage(new MessageEvent('message', { data: JSON.stringify(frame) }))
   }
   close() { this.readyState = HeldSocket.CLOSED }
+  drop() {
+    if (!this.onclose) throw new Error('The WebSocket close handler is missing.')
+    this.close()
+    this.onclose(new CloseEvent('close', { code: 1006 }))
+  }
   attachedSessions() {
     return this.sent.flatMap(frame => frame.type === 'attach_session' ? [frame.session_id] : [])
   }
+  chatMessages() { return this.sent.filter(frame => frame.type === 'message') }
 }
 
 beforeEach(() => {
@@ -108,6 +126,7 @@ async function flushSocketAndQueries() {
 }
 
 async function reloadOmnipus(openImmediately = false) {
+  const socketIndex = sockets.length
   const root = createRootRoute({ component: Outlet })
   const route = createRoute({ getParentRoute: () => root, path: '/omnipus', component: OmnipusChatScreen })
   const router = createRouter({ routeTree: root.addChildren([route]), history: createMemoryHistory({ initialEntries: ['/omnipus'] }) })
@@ -119,8 +138,8 @@ async function reloadOmnipus(openImmediately = false) {
       </OmnipusRuntimeProvider>
     </QueryClientProvider>,
   )
-  expect(sockets).toHaveLength(1)
-  const [socket] = sockets
+  expect(sockets).toHaveLength(socketIndex + 1)
+  const socket = sockets[socketIndex]
   if (!socket) throw new Error('The chat runtime did not create its WebSocket.')
   if (openImmediately) act(() => socket.open())
   await act(async () => {
@@ -167,7 +186,74 @@ describe('Opening the Omnipus chat on reload', () => {
     await finishAttachment(socket)
   })
 
-  it('keeps Omnipus unavailable and Retry after a real attach refusal without sending another attach', async () => {
+  it('opens Omnipus once on the next socket when the first attach could not be sent', async () => {
+    const first = await reloadOmnipus()
+    first.failNextAttach = true
+    act(() => first.open())
+    await flushSocketAndQueries()
+    expect(first.attachAttempts).toEqual([OMNIPUS_MAIN])
+    expect(first.attachedSessions(), 'the failed attach did not leave the browser').toEqual([])
+    expect(useSessionStore.getState().activeSessionId).toBeNull()
+
+    act(() => first.drop())
+    expect(useConnectionStore.getState().isConnected).toBe(false)
+    // The first fast reconnect timer is one second.
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_000) })
+    expect(sockets).toHaveLength(2)
+    const [, next] = sockets
+    if (!next) throw new Error('The reconnect did not create its WebSocket.')
+    expect(next.attachAttempts).toEqual([])
+    act(() => next.open())
+    await flushSocketAndQueries()
+    await finishAttachment(next)
+
+    await act(async () => {
+      await queryClient.invalidateQueries({ queryKey: activeWorkspacesQueryOptions.queryKey })
+      await vi.advanceTimersByTimeAsync(5_000)
+    })
+    expect(sockets.map(item => item.attachAttempts), 'one attempt per socket, even after a refresh').toEqual([[OMNIPUS_MAIN], [OMNIPUS_MAIN]])
+    expect(sockets.flatMap(item => item.chatMessages()), 'an automatic attach must not send a chat message').toEqual([])
+  })
+
+  it('opens Omnipus on the replacement socket after sign-in even if connected stayed true', async () => {
+    const auth = useAuthStore.getState()
+    const previousUser = auth.username
+    try {
+      act(() => auth.setUsername('first-reload-fixture'))
+      // The first account had an open transport but never attached this hidden chat.
+      tabHidden = true
+      const first = await reloadOmnipus(true)
+      expect(first.attachAttempts).toEqual([])
+      expect(useConnectionStore.getState().isConnected).toBe(true)
+
+      act(() => auth.clearAuth())
+      cleanup()
+      expect(first.readyState).toBe(HeldSocket.CLOSED)
+      expect(useConnectionStore.getState().connection).toBeNull()
+      expect(useConnectionStore.getState().isConnected, 'runtime teardown left the old connected flag').toBe(true)
+      act(() => auth.setUsername('second-reload-fixture'))
+      tabHidden = false
+      const replacement = await reloadOmnipus()
+      expect(useSessionStore.getState().activeSessionId).toBeNull()
+      expect(useConnectionStore.getState().isConnected).toBe(true)
+      expect(replacement.readyState).toBe(HeldSocket.CONNECTING)
+      expect(replacement.attachAttempts, 'no bytes can leave a connecting socket').toEqual([])
+
+      act(() => replacement.open())
+      await flushSocketAndQueries()
+      await finishAttachment(replacement)
+      expect(sockets.map(item => item.attachAttempts)).toEqual([[], [OMNIPUS_MAIN]])
+      expect(sockets.flatMap(item => item.chatMessages())).toEqual([])
+    } finally {
+      cleanup()
+      act(() => {
+        if (previousUser === null) auth.clearAuth()
+        else auth.setUsername(previousUser)
+      })
+    }
+  })
+
+  it('keeps Omnipus unavailable after a server refusal until Retry sends one attach', async () => {
     const socket = await reloadOmnipus(true)
     expect(useConnectionStore.getState().isConnected).toBe(true)
     expect(socket.attachedSessions()).toEqual([OMNIPUS_MAIN])
@@ -193,6 +279,14 @@ describe('Opening the Omnipus chat on reload', () => {
     expectRefusal()
     expect(useConnectionStore.getState().isConnected, 'the refusal did not close the socket').toBe(true)
     expect(sockets.flatMap(item => item.attachedSessions())).toEqual([OMNIPUS_MAIN])
+
+    sessionExists = true
+    fireEvent.click(chat().getByRole('button', { name: 'Retry' }))
+    await flushSocketAndQueries()
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000) })
+    expect(sockets).toHaveLength(1)
+    expect(socket.attachedSessions(), 'only an explicit Retry sends the second attach').toEqual([OMNIPUS_MAIN, OMNIPUS_MAIN])
+    expect(socket.chatMessages()).toEqual([])
   })
 
   it('defers a hidden reload until the tab becomes visible, then attaches once', async () => {

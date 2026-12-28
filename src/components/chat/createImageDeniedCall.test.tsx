@@ -788,10 +788,10 @@ describe('#2310 refused create_image approval shows the plain refusal once, live
         resultFrame(callId, '{"truncated":', 'error'),
       ])
       await screen.findByText(UNREADABLE_TEXT, { exact: true })
+      const line = onlyOutcomeLine()
+      expect(within(line).getByText(UNREADABLE_TEXT, { exact: true })).toBeVisible()
+      expect(line.querySelectorAll('button, a[href]')).toHaveLength(0)
     })
-    const line = onlyOutcomeLine()
-    expect(within(line).getByText(UNREADABLE_TEXT, { exact: true })).toBeVisible()
-    expect(line.querySelectorAll('button, a[href]')).toHaveLength(0)
   })
 
   it('control: "Not run" in the middle of a result is not a refusal sentence', async () => {
