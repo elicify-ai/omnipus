@@ -64,9 +64,9 @@ func TestA2CreateImageLibraryAdvertisesOnlyWhatReadFileCanOpenInSameTurn(t *test
 				continue
 			}
 			for _, line := range strings.Split(m.Content, "\n") {
-				if path, ok := strings.CutPrefix(line, "[user uploaded: "); ok {
-					if path, valid := strings.CutSuffix(path, "]"); valid {
-						announced = path
+				if announcement, ok := strings.CutPrefix(line, "[user uploaded: "); ok {
+					if announcedPath, valid := strings.CutSuffix(announcement, "]"); valid {
+						announced = announcedPath
 					}
 				}
 			}
