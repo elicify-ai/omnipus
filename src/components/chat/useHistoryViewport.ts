@@ -102,6 +102,8 @@ function bindReaderIntent(scroller: HTMLElement, enterReading: () => void, follo
     else if (event.deltaY > 0) down(event.deltaY > Math.abs(event.deltaX) && !insideOwnScroller(event.target, scroller, event.deltaX))
   }
   const key = (event: KeyboardEvent) => {
+    // Tab moves the focus, also out of a text field: the scroll it causes is no wish to go down.
+    if (event.key === 'Tab') downward.current = false
     if (event.defaultPrevented || (event.target instanceof Element && event.target.closest('input, textarea, [contenteditable="true"], [role="combobox"]'))) return
     if (['ArrowUp', 'PageUp', 'Home'].includes(event.key)) up()
     else if (event.key === ' ' && event.shiftKey) downward.current = false
