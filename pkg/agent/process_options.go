@@ -138,6 +138,17 @@ type processOptions struct {
 	// compress before the next LLM call.
 	Metadata map[string]string
 
+	// continuesChat marks a turn that carries on the person's latest message in
+	// this chat without a new one (bus.InboundMessage.ContinuesChat, a system
+	// message, input left over after a turn). It runs on the model the person
+	// picked on that message (loadContinuedModelPick). False means the model
+	// Metadata names, else the agent's configured model.
+	continuesChat bool
+	// modelPickErr is why the pick of the message that starts this turn could
+	// not be saved. The turn reports it and ends before any model call: later
+	// turns of the chat would run on the wrong model.
+	modelPickErr error
+
 	// InitialDelegationDepth seeds the root turnState depth for a task run. A
 	// task created from within another task run carries a non-zero generation
 	// (task.Task.DelegationDepth); processTaskDirect seeds it here so the

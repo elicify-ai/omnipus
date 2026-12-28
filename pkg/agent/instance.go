@@ -777,6 +777,8 @@ func (a *AgentInstance) StoreProviderPool(pool map[string]providers.LLMProvider)
 func (a *AgentInstance) snapshotForExternalDispatch() *AgentInstance {
 	a.mu.RLock()
 	model := a.Model
+	maxTokens := a.MaxTokens
+	configuredMaxTokens := a.configuredMaxTokens
 	provider := a.Provider
 	candidates := a.Candidates
 	contextWindow := a.ContextWindow
@@ -801,7 +803,8 @@ func (a *AgentInstance) snapshotForExternalDispatch() *AgentInstance {
 		PrimaryEffortProvider: a.PrimaryEffortProvider,
 		Home:                  a.Home,
 		MaxIterations:         a.MaxIterations,
-		MaxTokens:             a.MaxTokens,
+		MaxTokens:             maxTokens,
+		configuredMaxTokens:   configuredMaxTokens,
 		Temperature:           a.Temperature,
 		ContextWindow:         contextWindow,
 		WindowSource:          windowSource,
@@ -831,6 +834,7 @@ func (a *AgentInstance) snapshotForExternalDispatch() *AgentInstance {
 	out.providerRoutes.Store(routes)
 	out.providerPoolFailures.Store(failures)
 	out.StoreToolPolicy(a.LoadToolPolicy())
+	out.fullSkillTokens.Store(a.fullSkillTokens.Load())
 	return out
 }
 

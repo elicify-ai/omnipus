@@ -90,11 +90,12 @@ func (al *AgentLoop) refuseMainConnectorDefaultSend(ctx context.Context, channel
 	pubCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	if err := al.bus.PublishInbound(pubCtx, bus.InboundMessage{
-		Channel:   "webchat",
-		ChatID:    "reply-refusal:" + sessionID,
-		Sender:    bus.SenderInfo{CanonicalID: "reply-refusal:" + sessionID},
-		Content:   text + " Your last reply was not delivered to anyone outside this conversation.",
-		SessionID: sessionID,
+		Channel:       "webchat",
+		ChatID:        "reply-refusal:" + sessionID,
+		Sender:        bus.SenderInfo{CanonicalID: "reply-refusal:" + sessionID},
+		Content:       text + " Your last reply was not delivered to anyone outside this conversation.",
+		SessionID:     sessionID,
+		ContinuesChat: true,
 		// A server-generated note carries no human authority. It reuses the
 		// owner-wake marker (ownerWakeMetadataKey): reviveInboundIsHumanTurn
 		// rejects it and prepareOrdinaryExecution admits it as the non-human

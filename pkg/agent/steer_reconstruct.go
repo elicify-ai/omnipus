@@ -132,6 +132,10 @@ func (al *AgentLoop) reconstructSteeredTurn(rec *session.LifecycleRecord, wake *
 		// processSystemMessage's own turns. Revivals and first runs
 		// (wake == nil) are not.
 		systemWake: wake != nil,
+		// A helper finishing re-enters the ordinary chat that started it. A
+		// helper's own session holds a pick only when a person wrote into it;
+		// without one it runs on its configured model.
+		continuesChat: true,
 	}
 	if wake == nil {
 		// FR-041 / S-75: the instruction this turn consumes was written by
