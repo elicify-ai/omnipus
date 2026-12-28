@@ -550,10 +550,13 @@ func parseStreamResponse(
 
 		line := scanner.Text()
 
-		if !strings.HasPrefix(line, "data: ") {
+		// The space after the colon is optional in server-sent events, and at
+		// most one belongs to the field syntax.
+		payload, ok := strings.CutPrefix(line, "data:")
+		if !ok {
 			continue
 		}
-		data := strings.TrimPrefix(line, "data: ")
+		data := strings.TrimPrefix(payload, " ")
 		if data == "[DONE]" {
 			break
 		}
