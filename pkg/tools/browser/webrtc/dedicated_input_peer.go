@@ -54,6 +54,16 @@ func NewDedicatedInputPeer(parent context.Context, cfg Config, epoch, control in
 }
 func (p *DedicatedInputPeer) Closed() <-chan struct{} { return p.closed }
 
+// TakeLostInput reports, only once, whether the connection ended with an input that didn't
+// reach the browser and that nobody has heard of. It is known once Closed is.
+func (p *DedicatedInputPeer) TakeLostInput() bool {
+	p.queue.mu.Lock()
+	defer p.queue.mu.Unlock()
+	lost := p.queue.lost
+	p.queue.lost = false
+	return lost
+}
+
 // RetiredSource returns the canceled input source after Close. Callers join
 // Closed and drain this source's held input before admitting a replacement.
 func (p *DedicatedInputPeer) RetiredSource() context.Context {
@@ -63,8 +73,8 @@ func (p *DedicatedInputPeer) RetiredSource() context.Context {
 }
 func (p *DedicatedInputPeer) Close() {
 	p.closeOnce.Do(func() {
+		p.queue.close() // first: the running input is to know that the connection cut it off
 		p.cancel()
-		p.queue.close()
 		p.mu.Lock()
 		if p.setupTimer != nil {
 			p.setupTimer.Stop()
@@ -125,17 +135,37 @@ func (p *DedicatedInputPeer) SetDropObserver(observer func(control int, reason s
 	p.queue.observeDrop = observer
 }
 
-type inputRateRefusalKey struct{}
+type inputOutcomeKey struct{}
 
-type inputRateRefusal struct{ refused atomic.Bool }
+// inputOutcome is what the sink says about the input it was given.
+type inputOutcome struct{ refused, unclear atomic.Bool }
 
 // ReportInputRefusedForRate tells the input connection that the input being
 // dispatched with ctx was refused because too many came at once. It then counts
 // as dropped instead of finished.
 func ReportInputRefusedForRate(ctx context.Context) {
-	if refusal, ok := ctx.Value(inputRateRefusalKey{}).(*inputRateRefusal); ok {
-		refusal.refused.Store(true)
+	if outcome, ok := ctx.Value(inputOutcomeKey{}).(*inputOutcome); ok {
+		outcome.refused.Store(true)
 	}
+}
+
+// errInputCutOff is the cause of a source that ended with a control command or with its
+// connection. A source that ended at the time limit has another one.
+var errInputCutOff = errors.New("input cut off")
+
+// ReportInputCutOff tells the input connection what became of an input whose source ctx
+// has ended: whether it may have reached the browser. It does nothing and returns false
+// unless a control command or the end of the connection cut the input off.
+func ReportInputCutOff(ctx context.Context, mayHaveArrived bool) bool {
+	if !errors.Is(context.Cause(ctx), errInputCutOff) {
+		return false
+	}
+	if outcome, ok := ctx.Value(inputOutcomeKey{}).(*inputOutcome); ok && mayHaveArrived {
+		outcome.unclear.Store(true)
+	} else if ok {
+		outcome.refused.Store(true)
+	}
+	return true
 }
 
 // sendReport puts one report on the ordered channel of this connection.
@@ -421,6 +451,9 @@ func (p *DedicatedInputPeer) handleInputMessage(dc *pion.DataChannel, hover bool
 	if err != nil {
 		p.fail("invalid input payload")
 		return
+	}
+	if frame.TabId == "" {
+		frame.TabId = NoTabID
 	}
 	if p.validate != nil {
 		raw, err := json.Marshal(frame)
