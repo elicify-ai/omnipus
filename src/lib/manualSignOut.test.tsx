@@ -62,7 +62,7 @@ import { rememberIdentityMode } from '@/lib/api/identityMode'
 import { useSidebarStore } from '@/store/sidebar'
 import { forceLogout, consumeSignOutNotice, LOGOUT_REASON_KEY } from '@/lib/authLogout'
 import * as authLogoutModule from '@/lib/authLogout'
-import { handleAuthError } from '@/lib/queryClient'
+import { handleAuthError, queryClient } from '@/lib/queryClient'
 import { fetchAppState, validateToken } from '@/lib/api'
 import { ApiError } from '@/lib/api-error'
 
@@ -243,16 +243,18 @@ afterEach(async () => {
  * the re-entry rows can render a fresh signed-in shell without
  * signing out. Returns the router so a row can drive a page change through
  * the sign-in gate (the held-answer orderings). */
-async function renderShellAt(route = '/settings') {
+async function renderShellAt(
+  route = '/settings',
+  client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  }),
+) {
   // The Sidebar's account menu must be open for its Sign out item to exist
   // (Sidebar.test.tsx::openUserMenu is the repo's established way in).
   useSidebarStore.setState({ isOpen: true, isPinned: false })
   const router = createRouter({
     routeTree,
     history: createMemoryHistory({ initialEntries: [route] }),
-  })
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   })
   render(
     <QueryClientProvider client={client}>
@@ -314,8 +316,15 @@ let gateRuns = 0
  * they call releaseGate (no silent ?.). */
 let gateSettled = false
 
+/** The gate reuses a "signed in" answer for up to 30 seconds. These rows are
+ * about a page change that really asks the server, so its last answer goes. */
+function forgetSignedInAnswer(): void {
+  queryClient.removeQueries({ queryKey: ['app-state'] })
+}
+
 /** The gate's next check runs and answers signed in at once (counted). */
 function passGateOnce(): void {
+  forgetSignedInAnswer()
   gateRuns = 0
   gateSettled = false
   releaseGate = null
@@ -328,6 +337,7 @@ function passGateOnce(): void {
 /** The gate's next check is HELD: fetchAppState pends until releaseGate().
  * The person is mid-page-change for as long as the test wants. */
 function holdNextGateCheck(): void {
+  forgetSignedInAnswer()
   gateRuns = 0
   gateSettled = false
   releaseGate = null
@@ -740,4 +750,46 @@ describe('the held-answer orderings (the gate and the manual state)', () => {
     expect(navPromise, 'the held navigation must have started').not.toBeNull()
     await navPromise
   })
+})
+
+// The gate reuses a "signed in" answer for up to 30 seconds, without asking.
+// No answer is removed by hand here: the sign-out itself has to end the reuse.
+// As in the running app, the shell uses the app's one query cache.
+describe('a sign-out ends the reuse of a recent "signed in" answer', () => {
+  const storedAnswer = () => queryClient.getQueryData<{ identity: { signed_in: boolean } }>(['app-state'])
+
+  it.each<[string, () => Promise<void>]>([
+    ['Sign out in the account menu', async () => {
+      await openAccountMenuAndClickSignOut()
+      await screen.findByRole('heading', { name: /sign in/i }, { timeout: 8000 })
+    }],
+    ['a sign-in the server ended', async () => {
+      act(() => { forceLogout('elsewhere') })
+      await waitFor(() => expect(storedAnswer()?.identity.signed_in).not.toBe(true))
+    }],
+  ])('%s: a page opened seconds later is the sign-in screen, not the app', async (_name, signOut) => {
+    const serverSaysSignedIn = vi.mocked(fetchAppState).getMockImplementation()!
+    queryClient.clear()
+    try {
+      const router = await renderShellAt('/settings', queryClient)
+      await screen.findByTestId('sidebar-profile-trigger', {}, { timeout: 8000 })
+      expect(storedAnswer()?.identity.signed_in, 'an answer is there to be reused').toBe(true)
+      expect(Date.now() - queryClient.getQueryState(['app-state'])!.dataUpdatedAt).toBeLessThan(30_000)
+
+      vi.mocked(fetchAppState).mockImplementation(async () => ({
+        onboarding_complete: true,
+        identity: { mode: 'local', edition: 'core', signed_in: false, blocked_reason: 'signed_out' },
+      }))
+      await signOut()
+      await act(async () => { await router.navigate({ to: '/usage' }) })
+
+      expect(await screen.findByRole('heading', { name: /sign in/i }, { timeout: 8000 })).toBeInTheDocument()
+      expect(router.state.location.pathname).toBe('/login')
+      expect(screen.queryByTestId('sidebar-profile-trigger')).toBeNull()
+    } finally {
+      vi.mocked(fetchAppState).mockImplementation(serverSaysSignedIn)
+      cleanup()
+      queryClient.clear()
+    }
+  }, 30_000)
 })
