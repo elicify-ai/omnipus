@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/elicify-ai/omnipus/pkg/plan"
 	"github.com/elicify-ai/omnipus/pkg/providers"
@@ -272,6 +273,101 @@ func TestPlanEngine_StopPlan_DropsStaleVerdictAfterConcurrentJudgeRound(t *testi
 		t.Fatalf("state=%q reason=%q, want failed/stopped_by_user — the stale MET verdict must NOT "+
 			"overwrite the Stop outcome (FR-014)", got.State, got.FailedReason)
 	}
+}
+
+// TestPlanEngine_PlayPlan_DropsVerdictFromBeforeStopAfterReadmission extends
+// FR-014 across Stop -> Play -> Running: Running alone does not mean a verdict
+// belongs to the current execution of the same saved plan.
+func TestPlanEngine_PlayPlan_DropsVerdictFromBeforeStopAfterReadmission(t *testing.T) {
+	h := newTestPlanEngine(t)
+	ctx := context.Background()
+	const planID = "p-restart"
+	const barrierTimeout = 10 * time.Second // bounds broken barriers; does not order events
+	mustCreatePlan(t, h.plans, &plan.Plan{
+		ID: planID, Title: "Restart while judging", WorkspaceID: "ws", OwnerAgentID: "owner",
+		State: plan.StateApproved, SourceChannel: "telegram", SourceChatID: "chat-restart",
+		DoD: []task.AcceptanceCriterion{planProseCriterion("done")},
+	})
+	// Play preserves done members, so the restarted execution is eligible
+	// for a fresh Judge round without simulating another worker execution.
+	mustCreateTask(t, h.tasks, &task.Task{
+		Title: "member", WorkspaceID: "ws", PlanID: planID, Status: task.StatusDone,
+	})
+
+	enteredJudge := make(chan struct{})
+	releaseVerdict := make(chan struct{})
+	signalEntered := sync.OnceFunc(func() { close(enteredJudge) })
+	release := sync.OnceFunc(func() { close(releaseVerdict) })
+	h.judge.resultFn = func(JudgeCriteriaInput) JudgeCriteriaResult {
+		signalEntered()
+		<-releaseVerdict // model a verdict already in flight when Stop lands
+		return JudgeCriteriaResult{Verdict: &task.JudgeVerdict{Met: true}}
+	}
+	waitForJudge := func(stage string) {
+		t.Helper()
+		done := make(chan struct{})
+		go func() {
+			h.pe.judgeWG.Wait()
+			close(done)
+		}()
+		select {
+		case <-done:
+		case <-time.After(barrierTimeout):
+			t.Fatalf("%s: Judge round did not drain", stage)
+		}
+	}
+	t.Cleanup(func() {
+		release()
+		waitForJudge("cleanup")
+	})
+
+	assertPlan := func(stage string, state plan.State, reason plan.FailedReason, rounds int) {
+		t.Helper()
+		got, err := h.plans.Get(planID)
+		if err != nil {
+			t.Fatalf("%s: get plan %q: %v", stage, planID, err)
+		}
+		if got.State != state || got.FailedReason != reason || got.JudgeRounds != rounds {
+			t.Fatalf("%s: plan %q is state=%q reason=%q judge_rounds=%d; want state=%q reason=%q judge_rounds=%d",
+				stage, planID, got.State, got.FailedReason, got.JudgeRounds, state, reason, rounds)
+		}
+	}
+
+	h.pe.Tick(ctx) // admit the original execution
+	assertPlan("original admission", plan.StateRunning, "", 0)
+	h.pe.Tick(ctx) // launch its Judge round
+	select {
+	case <-enteredJudge:
+	case <-time.After(barrierTimeout):
+		t.Fatal("original execution did not enter the Judge before Stop")
+	}
+
+	if _, err := h.pe.StopPlan(ctx, planID, "tester", "web"); err != nil {
+		t.Fatalf("StopPlan: %v", err)
+	}
+	assertPlan("after user Stop", plan.StateFailed, plan.FailedReasonStoppedByUser, 0)
+	if _, err := h.pe.PlayPlan(ctx, planID); err != nil {
+		t.Fatalf("PlayPlan: %v", err)
+	}
+	assertPlan("after user restart, before readmission", plan.StateApproved, "", 0)
+	h.pe.Tick(ctx)
+	assertPlan("restarted execution readmitted", plan.StateRunning, "", 0)
+
+	release()
+	waitForJudge("pre-Stop verdict returned after readmission")
+	if got := h.judge.callCount(); got != 1 {
+		t.Fatalf("before evaluating the restarted execution: Judge calls = %d, want only the pre-Stop call", got)
+	}
+	assertPlan("after stale MET verdict", plan.StateRunning, "", 0)
+
+	// Positive control: the same MET answer is allowed to complete the plan
+	// when it comes from a round started in the current execution.
+	h.pe.Tick(ctx)
+	waitForJudge("current execution verdict")
+	if got := h.judge.callCount(); got != 2 {
+		t.Fatalf("after evaluating the restarted execution: Judge calls = %d, want one per execution", got)
+	}
+	assertPlan("after current MET verdict", plan.StateDone, "", 1)
 }
 
 // --- Concurrent dispatch vs. Stop (Test 10 / SC-005, "no escape") ----------
