@@ -406,7 +406,7 @@ export function bindHistoryEntries(bucket: SessionChatState, entries: readonly S
       : (bySource.get(entry.id) ?? []).flatMap(id => value(id) ? [value(id)] : []).filter(row => compatibleSource(row, entry))
     const merged = owners.length === 1 ? bindToRow(owners[0], entry, bucket.messagesById[owners[0].id], baseline[owners[0].id], live) : undefined
     if (merged) { work.set(merged.id, merged); return merged }
-    const saved = withSentFiles(entry, bucket)
+    const saved = withSentDetails(entry, bucket)
     let row = saved
     // S3: two claimants of one occurrence both stay, diagnosed, nothing dropped.
     const occupied = !!value(entry.id)
@@ -430,12 +430,14 @@ export function bindHistoryEntries(bucket: SessionChatState, entries: readonly S
  * stays the list that counts, but a media reference in it has no file name: the
  * sent items it names by that exact reference come along to name them. A file
  * saved under a path is never paired by its name, which two files can share.
+ * The model the message was sent with isn't saved either; Generate again needs it.
  */
-function withSentFiles(entry: SessionHistoryEntry, bucket: SessionChatState): ChatMessage {
-  const saved: ChatMessage = entry
-  if (saved.role !== 'user' || !saved.clientMessageId || saved.media?.length) return saved
-  const sent = Object.values(bucket.messagesById).find(row => row.role === 'user' && (row.clientMessageId ?? row.id) === saved.clientMessageId)
-  if (sent?.role !== 'user' || !(sent.attachments?.length || sent.media?.length)) return saved
+function withSentDetails(entry: SessionHistoryEntry, bucket: SessionChatState): ChatMessage {
+  if (entry.role !== 'user' || !entry.clientMessageId) return entry
+  const sent = Object.values(bucket.messagesById).find(row => row.role === 'user' && (row.clientMessageId ?? row.id) === entry.clientMessageId)
+  if (sent?.role !== 'user') return entry
+  const saved: ChatMessage = sent.sentModel ? { ...entry, sentModel: sent.sentModel } : entry
+  if (saved.media?.length || !(sent.attachments?.length || sent.media?.length)) return saved
   if (!saved.attachments?.length) return { ...saved, attachments: sent.attachments, media: sent.media }
   const savedRefs = new Set(saved.attachments.filter(file => file.path.startsWith('media://')).map(file => mediaRefURL(file.path)))
   const named = sent.media?.filter(item => savedRefs.has(item.url))
