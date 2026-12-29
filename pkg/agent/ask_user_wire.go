@@ -5,6 +5,8 @@
 package agent
 
 import (
+	"context"
+
 	"github.com/elicify-ai/omnipus/pkg/tools"
 )
 
@@ -33,7 +35,7 @@ func (al *AgentLoop) getAskUserRegistry() tools.AskUserQuestionRegistry {
 // asked everything to stop; the terminal cancelled record persists for the
 // collapsed-card render. A nil registry or empty key is a no-op: a parked
 // set simply stays pending, which is the pre-wiring behavior.
-func (al *AgentLoop) cancelPendingAskForScope(sessionID string) error {
+func (al *AgentLoop) cancelPendingAskForScope(ctx context.Context, sessionID string) error {
 	if sessionID == "" {
 		return nil
 	}
@@ -42,5 +44,5 @@ func (al *AgentLoop) cancelPendingAskForScope(sessionID string) error {
 	}
 	// The session's pairing is ended by StopSession after this cancel has been
 	// initiated, never here before it (gate r2 CR-T2-R2-02).
-	return al.stopSecretRequests(sessionID)
+	return al.stopSecretRequests(sessionID, isFirstStop(ctx))
 }

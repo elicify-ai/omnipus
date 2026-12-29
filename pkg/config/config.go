@@ -1608,7 +1608,8 @@ type GatewayConfig struct {
 	ToolApprovalTimeout int `json:"tool_approval_timeout,omitempty" env:"OMNIPUS_TOOL_APPROVAL_TIMEOUT"`
 	// ToolApprovalMaxPending is the maximum number of concurrently-pending tool
 	// approvals before new requests are auto-denied (FR-016, MAJ-009).
-	// 0 uses the spec default (64). Negative values are rejected at startup.
+	// 0, the value when nothing is set, means no limit. Negative values are
+	// rejected at startup.
 	ToolApprovalMaxPending int `json:"tool_approval_max_pending,omitempty" env:"OMNIPUS_TOOL_APPROVAL_MAX_PENDING"`
 
 	// ValidateInbound enables server-side JSON Schema validation of REST request
@@ -1825,10 +1826,6 @@ type CronToolsConfig struct {
 
 type ExecConfig struct {
 	ToolConfig `envPrefix:"OMNIPUS_TOOLS_EXEC_"`
-
-	// US-14: Route exec child process HTTP traffic through the local SSRF proxy.
-	// When true (default), HTTP_PROXY and HTTPS_PROXY are set on child processes.
-	EnableProxy bool `json:"enable_proxy,omitempty" env:"OMNIPUS_TOOLS_EXEC_ENABLE_PROXY"`
 }
 
 type SkillsToolsConfig struct {

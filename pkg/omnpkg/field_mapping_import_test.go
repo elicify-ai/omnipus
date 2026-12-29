@@ -2,10 +2,10 @@ package omnpkg_test
 
 // RED T-2 — TestFieldMapping_Import (spec TDD plan order 10).
 // Spec: FR-033 (stored values follow Field mapping's Import column and D5;
-// each drop, tightening, default or local binding MUST be listed), FR-048.
+// each drop, default or local binding MUST be listed), FR-048.
 // Scope: the transformations pkg/omnpkg itself owns — skills filtered against
-// the target, MCP assignments always dropped, tool policies dropped or
-// tightened to the seed, legacy/retired fields not carried, provider and
+// the target, MCP assignments always dropped, tool policies dropped or kept
+// as stored, legacy/retired fields not carried, provider and
 // max_tool_iterations checked against the target. The create-rule outcomes
 // (trimming, fallback pairing, canonical figure/role/colour, name length,
 // blank prompt) live in the shared create function (T-3) and are asserted by
@@ -112,7 +112,7 @@ func TestFieldMapping_Import(t *testing.T) {
 		require.NoError(t, err)
 		policies := mustMap(t, mustPath(t, plannedRecord(t, plan), "tools", "builtin", "policies"), "policies")
 		require.Equal(t, "deny", policies["bash"])
-		require.Empty(t, plan.Warnings, "no drop or tightening for a kept policy")
+		require.Empty(t, plan.Warnings, "no drop or other policy warning for a kept policy")
 	})
 
 	// D5 6: an unknown tool name is dropped, listed tool_policy_dropped.
@@ -140,18 +140,17 @@ func TestFieldMapping_Import(t *testing.T) {
 		require.NotEmpty(t, warningsOf(plan, "tool_policy_dropped"))
 	})
 
-	// D5 8: allow on an always-ask tool becomes ask, listed tightened.
-	t.Run("D5-8 allow on always-ask tool tightened to ask and listed", func(t *testing.T) {
+	// D5 8: allow on an set_channel_outbound stays Allow without a warning.
+	t.Run("D5-8 allow on set_channel_outbound stays Allow without a warning", func(t *testing.T) {
 		target := newFakeTarget()
-		target.knownTools["bash"] = true
-		target.alwaysAsk["bash"] = true
+		target.knownTools["set_channel_outbound"] = true
 		rec := baseRecord(testSourceID)
-		rec["tools"] = map[string]any{"builtin": map[string]any{"policies": map[string]any{"bash": "allow"}}}
+		rec["tools"] = map[string]any{"builtin": map[string]any{"policies": map[string]any{"set_channel_outbound": "allow"}}}
 		plan, err := omnpkg.MapAgentForImport(importRecord(t, rec), testSourceID, target, omnpkg.ImportRenames{})
 		require.NoError(t, err)
 		policies := mustMap(t, mustPath(t, plannedRecord(t, plan), "tools", "builtin", "policies"), "policies")
-		require.Equal(t, "ask", policies["bash"], "allow on an always-ask tool becomes ask")
-		require.NotEmpty(t, warningsOf(plan, "tool_policy_tightened"))
+		require.Equal(t, "allow", policies["set_channel_outbound"], "#2305 §1: Allow stays Allow")
+		require.Empty(t, warningsOf(plan, "tool_policy_tightened"))
 	})
 
 	// D5 9: a tool missing from the map gets the type's seed value, no warning (Dataset D5 row 9, warning "—").

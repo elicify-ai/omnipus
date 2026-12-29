@@ -290,7 +290,7 @@ func TestPreviewPolicyDoesNotCreateDocumentCacheControl(t *testing.T) {
 	home, work, _ := cacheToolFixture(t)
 	linkRuleRegisterBase(t, home)
 	own, _, untouched := devTempPaths(home)
-	policy, err := devServerKernelPolicy(fspolicy.FSPolicy{WorkDir: work, Scope: fspolicy.FSScopeConfined})
+	policy, err := devServerKernelPolicy(fspolicy.FSPolicy{WorkDir: work, Scope: fspolicy.FSScopeConfined}, nil)
 	if err != nil || policy == nil {
 		t.Fatalf("preview policy must derive without materializing a cache: policy=%v err=%v", policy, err)
 	}
@@ -320,7 +320,7 @@ func TestWebServeKeepsExplicitAndInheritedTempControl(t *testing.T) {
 			} else {
 				t.Setenv("TMPDIR", chosen)
 			}
-			policy, err := devServerKernelPolicy(fspolicy.FSPolicy{WorkDir: work, Scope: fspolicy.FSScopeConfined})
+			policy, err := devServerKernelPolicy(fspolicy.FSPolicy{WorkDir: work, Scope: fspolicy.FSScopeConfined}, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -372,7 +372,7 @@ func TestWebServePreparedChildUsesGatewayTMPDIROrWorkFolderDefault(t *testing.T)
 				}
 			}
 			cacheToolWrite(t, filepath.Join(work, "read-prepared-temp.sh"), script)
-			tempEnv, policy, err := prepareDevServer(fspolicy.FSPolicy{WorkDir: work, Scope: fspolicy.FSScopeConfined})
+			tempEnv, policy, err := prepareDevServer(fspolicy.FSPolicy{WorkDir: work, Scope: fspolicy.FSScopeConfined}, nil)
 			if err != nil || policy == nil {
 				t.Fatalf("prepare confined preview: policy=%v err=%v", policy != nil, err)
 			}
