@@ -3,6 +3,7 @@ import { test } from './fixtures/console-errors';
 import { expectA11yClean } from './fixtures/a11y';
 import { chatInput, assistantMessages, userMessages, tokenCounter, waitForConnected } from './fixtures/selectors';
 import { freshChat, originOf } from './fixtures/session-setup';
+import { createPlainReplyAgent } from './fixtures/plain-reply-agent';
 import { sessionMessages } from './fixtures/session-history';
 import { installPaintAttachInput, replayPaintFrames } from './fixtures/attach-replay-paint';
 import type { ClientFrame, ServerFrame } from '../../src/lib/api/generated/asyncapi-types';
@@ -56,22 +57,8 @@ test('attach replay paints history once at the bottom without intermediate rows'
   expect(consoleErrors).toEqual([]);
 });
 
-/**
- * Wait for any follow-up LLM call that Jim may start after a tool call completes.
- *
- * When Jim calls a tool (e.g. remember()) as his first action, the LLM stream ends
- * with done:true, making isStreaming=false briefly. This causes data-status="complete"
- * to appear on the assistant message — toHaveCount(N) fires too early. A second LLM
- * call then starts (with the tool result), making isStreaming=true again.
- *
- * This helper detects the second LLM call by watching for the stop button to
- * reappear within `gapMs` after the initial count assertion resolved. If it
- * reappears, we wait for it to disappear (second LLM call done). If it never
- * reappears, Jim is truly done.
- *
- * @param page      Playwright page object
- * @param gapMs     How long to watch for the stop button to reappear (default 8s)
- */
+// A completed message can precede a stop-button transition. Keep the
+// follow-up guard and its existing timing for the multi-turn and queue checks.
 async function waitForTurnFullyDone(page: Page, gapMs = 8_000): Promise<void> {
   const stopBtn = page.locator('[data-testid="stop-btn"]');
   try {
@@ -80,7 +67,7 @@ async function waitForTurnFullyDone(page: Page, gapMs = 8_000): Promise<void> {
     // Stop button appeared — wait for it to vanish (follow-up LLM call done).
     await expect(stopBtn).not.toBeVisible({ timeout: 180_000 });
   } catch {
-    // Stop button did not reappear within gapMs — Jim's turn is fully done.
+    // This is a best-effort follow-up guard; callers check reply counts.
   }
 }
 
@@ -91,6 +78,8 @@ test.beforeEach(async ({ page }) => {
 test(
   '(a) send a message and receive an LLM response with token/cost update',
   async ({ page }) => {
+    const openChat = await createPlainReplyAgent(page);
+    await openChat();
     const input = chatInput(page);
     await expect(input).toBeVisible({ timeout: 15_000 });
     await input.fill('Say exactly: "hello world"');
@@ -115,78 +104,18 @@ test(
 test(
   '(b) multi-turn retention: turn 3 references content from turn 1',
   async ({ page }) => {
-    // Budget (WORST-CASE ceiling, not a "typical" duration — test.setTimeout is a
-    // hard governor: if it's smaller than the sum of every step's own declared
-    // timeout, the outer timeout kills the test mid-flight before an inner
-    // assertion ever gets to legitimately time out or succeed, which is exactly
-    // what produced a 21.8-min real hang under the old budget below).
-    //
-    // Fixed overhead (sum of each step's own timeout, chatInput/newChat
-    // visibility + count=0 + selectAgent's sidebar row checks):
-    //   15_000 + 10_000 + 15_000 + 15_000 + 15_000 + 5_000 = 75s
-    //
-    // Per turn (×3 — fill/press/toHaveCount/waitForTurnFullyDone):
-    //   toHaveCount ceiling ................................ 300s
-    //   waitForTurnFullyDone ceiling: this helper (defined above, ~L24-34) first
-    //   waits up to `gapMs` (8s, the value passed at every call site below) for
-    //   the stop button to reappear, and if it does, waits up to a FURTHER 180s
-    //   for it to vanish again (a legitimate tool-call follow-up LLM turn) ... 8 + 180 = 188s
-    //   => per-turn ceiling: 300 + 188 = 488s
-    // 3 turns: 3 * 488 = 1464s
-    //
-    // Worst-case total: 75 + 1464 = 1539s (~25.7 min).
-    //
-    // The PREVIOUS budget ("940s expected + 260s margin" -> 1200s) undercounted
-    // this badly in two ways: (1) it modeled each waitForTurnFullyDone call as a
-    // flat "gap(10)" 10s placeholder instead of the helper's own documented
-    // up-to-188s worst case, and (2) it only budgeted 2 gaps, omitting the THIRD
-    // waitForTurnFullyDone call entirely (the third call, immediately before
-    // the `serialMsgs` assertion). Three turns each legitimately hitting the 188s
-    // follow-up-call ceiling alone sums to 564s — already more than double the
-    // old 260s margin, before even counting the toHaveCount ceilings.
-    //
-    // New budget: 1539s worst-case ceiling + ~261s margin (~17%) for CI
-    // scheduling/runner jitter beyond each step's own declared timeout = 1800s
-    // (30 min), a round number with real headroom over the computed ceiling.
+    // Keep the original ceiling for all three reply and follow-up waits.
     test.setTimeout(1_800_000);
 
+    // Keep question and approval cards out of this retention check.
+    const openChat = await createPlainReplyAgent(page);
+    await openChat();
     const input = chatInput(page);
     await expect(input).toBeVisible({ timeout: 15_000 });
-
-    // Start a fresh session to avoid stale messages from prior tests.
-    // After goto('/') the app may restore the last active session with messages.
-    // freshChat creates the session via the public REST API and deep-links it
-    // (the agent row's "New chat with <Agent>" button this used to click is
-    // removed — founder decision D7; FR-029/FR-031 still govern, and "/new"
-    // stays deleted), resetting to an empty thread so assistantMessages count
-    // starts at 0.
-    // #1769: the chat is created WITH Jim (freshChat(page, /Jim/i)), not by
-    // selecting Jim's row afterwards — that row opens Jim's shared, persistent
-    // main session, where one open AskUserQuestion locked the composer for
-    // every later test and retry.
-    await freshChat(page, /Jim/i);
     await expect(assistantMessages(page)).toHaveCount(0, { timeout: 10_000 });
 
-    // Jim, not Mia: Mia has "no long enumerations" guardrails and may handoff to
-    // Jim for certain questions, causing spurious stop-button transitions that
-    // confuse turn-completion detection. Jim does inline generation without handoffs,
-    // making the strict assistantMessages count (excludes running) reliable.
-    // This test probes agent-loop context retention — the agent identity doesn't matter.
-    // (No selectAgent here — see the #1769 note above.)
-
-    // Phrasing note: we avoid the word "remember" — Jim may treat "remember …" as an
-    // instruction to call the remember() tool rather than just retain context in the
-    // conversation. We want to probe multi-turn transcript retention (an agent-loop
-    // property) independent of the agent's memory-file semantics.
     await input.fill('In my first message, my serial number is XYZQUUX7734.');
     await input.press('Enter');
-    // Wait for turn 1 to FULLY COMPLETE.
-    // "Fully complete" = data-status transitions from "running" to something else AND
-    // no follow-up LLM call is pending. Jim may call remember() as a tool before
-    // generating his text reply. Between the tool call and the second LLM call,
-    // isStreaming briefly goes false — toHaveCount(1) can fire too early at that gap.
-    // Guard: after count=1, if the stop button reappears within 8s, wait for it to
-    // vanish again (second LLM call in progress). If it never reappears, Jim is done.
     await expect(assistantMessages(page)).toHaveCount(1, { timeout: 300_000 });
     await waitForTurnFullyDone(page, 8_000);
 
@@ -212,21 +141,15 @@ test(
   },
 );
 
-// Test (c) "agent switch via picker: switch to a different agent, header area
-// updates" was DELETED: its purpose was the composer AgentPicker dropdown, a
-// retired surface — removed outright by nav commit e84ac0532 "remove the
-// composer agent picker" (src/components/chat/ChatScreen.pickerRemoval
-// .test.tsx pins its absence) and forbidden by session-core-spec FR-029
-// ("No in-chat handover"). The behaviour that still exists — row-click agent
-// switch navigating to the eligible main chat — is exercised by tests (b) and
-// (e) below through selectAgent, which asserts the row's aria-current.
+// Test (c) covered the retired composer agent picker.
 
 test(
   '(d) fresh chat clears the message list and picks a fresh session_id',
   async ({ page }) => {
+    const openChat = await createPlainReplyAgent(page);
+    const firstChat = await openChat();
     const input = chatInput(page);
     await expect(input).toBeVisible({ timeout: 15_000 });
-    const firstChat = await freshChat(page);
     await input.fill('First message in session');
     await input.press('Enter');
     await expect(assistantMessages(page)).toHaveCount(1, { timeout: 60_000 });
@@ -234,7 +157,7 @@ test(
     // The agent row's "New chat with <Agent>" button this test was named for
     // is REMOVED (founder decision D7 — capability stays, UI access point
     // gone); freshChat is the replacement seam.
-    const second = await freshChat(page);
+    const second = await openChat();
 
     await expect(assistantMessages(page)).toHaveCount(0, { timeout: 10_000 });
 
@@ -261,16 +184,11 @@ test(
 test(
   '(e) cancel streaming mid-reply — stop button appears then disappears, input re-enables',
   async ({ page }) => {
+    // This test stops a long prose reply, not a tool call or handoff.
+    const openChat = await createPlainReplyAgent(page);
+    await openChat();
     const input = chatInput(page);
     await expect(input).toBeVisible({ timeout: 15_000 });
-    // Mia has strong "no long enumerations in chat" / "hand off creative work
-    // to Jim" guardrails that finish almost instantly — the Stop button never
-    // appears under her. Switch to Jim explicitly and ask for a long in-agent
-    // explanation; Jim does in-line generation with a multi-second stream
-    // window that reliably exposes the Stop button.
-    // #1769: a fresh Jim chat, not Jim's shared main session (selectAgent),
-    // so a question left open there by an earlier test cannot lock this one.
-    await freshChat(page, /Jim/i);
 
     await input.fill(
       'Explain in deep technical detail how the Internet routes packets, ' +
@@ -281,9 +199,7 @@ test(
     await input.press('Enter');
 
     const stopBtn = page.locator('button[aria-label="Stop generation"]');
-    // 30s timeout: opus-4.7 with the full tool registry has 5–10 s TTFT, plus
-    // connection setup. The 15 s default was tight enough that any cold-start
-    // jitter (slow upstream, larger system prompt) flaked the test.
+    // Leave room for model and connection startup before stopping the reply.
     await expect(stopBtn).toBeVisible({ timeout: 30_000 });
     await stopBtn.click();
 
@@ -334,21 +250,14 @@ test(
     // Rounded up with real headroom for CI scheduling/LLM jitter.
     test.setTimeout(900_000);
 
+    // A fresh chat isolates the two queued messages from history and tool prompts.
+    const openChat = await createPlainReplyAgent(page);
+    await openChat();
     const input = chatInput(page);
     await expect(input).toBeVisible({ timeout: 15_000 });
     await expect(input).toBeEnabled({ timeout: 15_000 });
-    // Confirm the socket is genuinely open BEFORE this test starts its own
-    // deliberate offline/reconnect manipulation below — toBeEnabled() alone
-    // no longer implies "connected" (2fa26e6a, #105 fix; see
-    // waitForConnected's doc comment in fixtures/selectors.ts). NOTE: this is
-    // NOT the same as the later `await expect(input).toBeEnabled()` at the
-    // point the test goes offline (line ~313 below) — THAT check is the
-    // intentional assertion that the composer STAYS enabled while
-    // reconnecting/queueing, and must not be changed.
+    // An enabled composer can be offline; confirm the socket before dropping it.
     await waitForConnected(page, { timeout: 15_000 });
-
-    // Fresh session so assistantMessages/userMessages counts start at zero.
-    await freshChat(page);
     await expect(assistantMessages(page)).toHaveCount(0, { timeout: 10_000 });
 
     // Go offline — the browser drops the WS (same mechanism verified in
