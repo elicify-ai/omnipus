@@ -7,7 +7,8 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import type { BrowserConnectionEvent, BrowserPeerIdentity } from '@/lib/browserWebRTC'
 import type { BrowserLiveWsCallbacks } from '@/lib/browserLiveWs'
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest'
-import { confirmBrowserFrame, emitBrowserFrame, installBrowserFrameCallbacks } from './browserFrameTestUtils'
+import { confirmBrowserFrame } from '../../../tests/browser-live-picture-fixture'
+import { emitBrowserFrame, installBrowserFrameCallbacks } from './browserFrameTestUtils'
 
 const { callbacksRef, machineCallbacksRef, inputStateCallback } = vi.hoisted(() => ({
   callbacksRef: { current: null as BrowserLiveWsCallbacks | null },

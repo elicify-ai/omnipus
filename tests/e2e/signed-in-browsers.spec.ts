@@ -47,6 +47,7 @@ import { GatewayProcess } from './fixtures/gateway-process'
 import { postReloadWithBearer } from './fixtures/reload-bearer'
 import { E2E_MODEL } from './fixtures/e2e-model'
 import { startTerminalOutcomeProvider, TERMINAL_NARRATION } from './fixtures/terminal-outcome-provider'
+import { BrowserSessionList } from '../../src/lib/api/generated/schemas'
 
 // retries: 0 lives in the SPEC FILE so every consumer of it — CI shards
 // included, which never load a test-local config — gets it; a
@@ -1043,39 +1044,29 @@ test.describe('G-23 — the Sign-in section: three entry points, End, bulk, stal
       // Same premise for the stale list: rows fetched after the mount.
       await expect(page4.getByRole('button', { name: /^End / }).first()).toBeVisible({ timeout: 30_000 })
       const staleHeading = page4.getByRole('heading', { name: 'Sign-in', level: 2 })
-      // Each End button carries the accessible name "End <label>" AND the row's
-      // unique data-end-id. Labels may repeat across rows (the same browser can
-      // be signed in twice), so the identified row is pinned by its data-end-id
-      // and every click below targets THAT row — a page-wide name match alone
-      // can hit several End buttons and Playwright's strict mode would refuse
-      // it (checker N6).
-      const endButtonsOf = (scope: Page) =>
-        scope
-          .getByRole('button', { name: /^End / })
-          .evaluateAll((buttons) =>
-            buttons.map((b) => ({
-              name: b.getAttribute('aria-label') ?? b.textContent ?? '',
-              endId: b.getAttribute('data-end-id') ?? '',
-            })),
-          )
-      const staleButtons = await endButtonsOf(page4)
-      const liveButtons = await endButtonsOf(page)
-      const sharedNames = [
-        ...new Set(
-          staleButtons
-            .filter((b) => b.name !== '' && liveButtons.some((l) => l.name === b.name))
-            .map((b) => b.name),
-        ),
-      ]
+      // Browser labels can repeat. Use the exact ID of a row with an End button on both pages.
+      const endIdsOf = (scope: Page) => scope.getByRole('button', { name: /^End / })
+        .evaluateAll(buttons => buttons.map(button => button.getAttribute('data-end-id') ?? ''))
+      const staleIds = await endIdsOf(page4)
+      const liveIds = await endIdsOf(page)
+      const sharedIds = staleIds.filter(id => id !== '' && liveIds.includes(id))
       expect(
-        sharedNames.length,
+        sharedIds.length,
         'the stale tab and the first browser must share a row both may end (the 404 race is constructed here)',
       ).toBeGreaterThan(0)
-      const staleName = sharedNames[0]!
-      // The same account's sign-ins are listed by both browsers, so the shared
-      // row's id is the same on both pages.
-      const staleEndId = staleButtons.find((b) => b.name === staleName)!.endId
+      const staleEndId = sharedIds[0]!
       expect(staleEndId, 'the identified row pins its unique data-end-id').not.toBe('')
+
+      // Do not infer that the row is non-current just because the UI gave it an End button.
+      for (const viewer of [page, page4]) {
+        const response = await viewer.request.get(LIST_PATH, { timeout: 30_000 })
+        expect(response.status(), 'the viewer is still signed in before the End action').toBe(200)
+        const { sessions } = BrowserSessionList.parse(await response.json())
+        const current = sessions.filter(session => session.current)
+        expect(current, 'the server identifies exactly one current sign-in for this viewer').toHaveLength(1)
+        expect(staleEndId, 'the selected ID is not the viewer’s own sign-in').not.toBe(current[0]!.id)
+        expect(sessions.find(session => session.id === staleEndId), 'the identified sign-in is still live in both browsers').toMatchObject({ current: false })
+      }
 
       // End one (the identified row's End button): the SAME row the stale tab is
       // about to click, so the stale-tab race below is real — the row is already

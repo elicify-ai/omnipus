@@ -10,7 +10,7 @@ import (
 
 // Callbacks retain the original attachment lifetime even after AttachContext
 // returns. Tab snapshots coalesce without waiting for a slow transport.
-func browserAttachCallbacks(wc *browserWSConn, attachment context.Context, sessionID, viewerID string) (browser.StatusSink, browser.ControlSink, browser.TabsSink) {
+func browserAttachCallbacks(wc *browserWSConn, attachment context.Context, sessionID, viewerID string) (browser.StatusSink, browser.TabsSink) {
 	status := func(message string) {
 		frame := sessionErrorStatus(sessionID, message)
 		dropCtx := dropContext(sessionID, viewerID, "status-death")
@@ -26,15 +26,6 @@ func browserAttachCallbacks(wc *browserWSConn, attachment context.Context, sessi
 		}
 		wc.sendCriticalScopedGen(frame, dropCtx, attachment, nil)
 	}
-	control := func(other bool) {
-		wc.sendCriticalScopedGen(generated.BrowserStatusFrame{
-			Type:              string(generated.WsFrameTypeBrowserStatus),
-			State:             "idle",
-			SessionId:         &sessionID,
-			ControlledByOther: &other,
-			ControlOnly:       boolPtr(true),
-		}, dropContext(sessionID, viewerID, "control-broadcast"), attachment, nil)
-	}
 	tabs := func(tabs []browser.Tab, active int) {
 		wc.sendLatestGen(browserLatestTabs, generated.BrowserTabsFrame{
 			Type:        string(generated.WsFrameTypeBrowserTabs),
@@ -43,7 +34,7 @@ func browserAttachCallbacks(wc *browserWSConn, attachment context.Context, sessi
 			Tabs:        tabsToBrowserTabsWire(tabs),
 		}, attachment)
 	}
-	return status, control, tabs
+	return status, tabs
 }
 
 func (h *BrowserWSHandler) announceWebRTCAvailabilityContext(ctx context.Context, wc *browserWSConn, mgr *browser.BrowserManager, sessionID, viewerID string, cfg *config.Config) {
