@@ -6,7 +6,6 @@ import { z } from 'zod'
 import {
   AuditLogResponse as AuditLogResponseSchema,
   AuditEntry as AuditEntrySchema,
-  ExecProxyStatus as ExecProxyStatusSchema,
   PendingRestartEntry as PendingRestartEntrySchema,
   PromptGuardResponse as PromptGuardResponseSchema,
   SandboxConfig as SandboxConfigSchema,
@@ -27,7 +26,6 @@ import type {
   SandboxConfigUpdate,
   SandboxStatus,
   AuditLogResponse,
-  ExecProxyStatus,
   PromptGuardResponse,
   PendingRestartEntry,
   // Newly promoted from inline openapi.yaml schemas:
@@ -331,13 +329,6 @@ export function updateRateLimits(body: RateLimitsUpdateRequest): Promise<RateLim
     method: 'PUT',
     body: JSON.stringify(body),
   }, RateLimitsUpdateResponseSchema)
-}
-
-// ── Exec Proxy ────────────────────────────────────────────────────────────────
-// ExecProxyStatus — re-exported from generated openapi-types (no local body needed).
-
-export function fetchExecProxyStatus(): Promise<ExecProxyStatus> {
-  return request<ExecProxyStatus>('/security/exec-proxy-status', undefined, ExecProxyStatusSchema)
 }
 
 // ── Sandbox Status ────────────────────────────────────────────────────────────
