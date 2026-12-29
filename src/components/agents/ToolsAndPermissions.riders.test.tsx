@@ -1,4 +1,4 @@
-// ToolsAndPermissions.riders.test.tsx — order 32 rider tests (S-76 tab half,
+// ToolsAndPermissions.riders.test.tsx — rider tests (S-76 tab half,
 // S-77, S-78). Oracle: skills-tools-redesign-spec scenarios S-76/S-77/S-78
 // (riders #1297/#1298/#1411). The get_agent halves of S-76/S-77 are pinned on
 // the Go side by pkg/gateway/wu3_r3_god_mode_wiring_test.go (production God
@@ -6,17 +6,17 @@
 //
 // Mount: the real ToolsAndPermissions tab. Collapsed category/server
 // sections are opened the way a person does — the section's disclosure
-// control is found by role and name and clicked (team-lead ruling, part 4).
+// control is found by role and name and clicked.
 // The tab's rows live in ToolPolicyEditor sections; a section trigger's
 // accessible name is "<Category label><summary pill>" (e.g.
 // "CommunicationAsk", observed in the rendered DOM).
 //
-// CHECK round 1 findings 9 and 10 (W4):
+// The rows below pin these behaviours:
 //   - S-76 now copies the scenario's exact Given — God Mode on, GLOBAL
 //     send_email Ask, MIA'S OWN value Allow — and expects the effective
-//     Allow (without the God floor, strictest-wins shows Ask). Two negative
-//     controls pin C-0/C-26: the agent's OWN Ask and OWN Deny stay shown
-//     under God Mode, because God floors the global side only. The named
+//     Allow (without the God floor, strictest-wins shows Ask). Under God
+//     Mode the agent's OWN Ask shows as Allow too; the agent's OWN Deny
+//     stays Deny (the God floor cannot lift a Deny). The named
 //     fetch call is no longer an oracle; the effective readout is.
 //   - S-78 keeps the REAL useAutoSave (only the transport is mocked) and ONE
 //     QueryClient across close/reopen (app lifetime). The controlled
@@ -26,11 +26,11 @@
 //     pre-save props still say Ask, so only a persisted write can make the
 //     reopened row show Allow. The row is the scenario's send_message.
 //
-// RED today: S-76's own-Ask/own-Deny controls show the God-lifted value
-// where the spec preserves the agent's own value (or the tab never consults
-// God Mode at all — the stored value shows where S-76 requires the effective
-// Allow); S-78's save never carries the exact payload through the real
-// autosave path, so the exact-payload/acknowledged assertions fail.
+// RED today: S-76's own-Ask control shows the stored Ask where the spec
+// shows Allow under God Mode, and the tab must consult God Mode at all — the
+// stored value shows where S-76 requires the effective Allow; S-78's save
+// never carries the exact payload through the real autosave path, so the
+// exact-payload/acknowledged assertions fail.
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, within, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -50,7 +50,7 @@ vi.mock('@/lib/api', async (importOriginal) => ({
   isApiError: vi.fn(() => false),
 }))
 
-// CHECK round 1 finding 10 / W4: the useAutoSave mock is GONE — the real
+// The useAutoSave mock is GONE — the real
 // autosave hook runs, and only the transport (updateAgentTools) is doubled.
 
 vi.mock('@/components/ui/AutoSaveIndicator', () => ({
@@ -103,7 +103,7 @@ const revision = '0'.repeat(64)
 
 // ONE QueryClient per test, shared across close/reopen (S-78's app
 // lifetime). A fresh client per mount would erase the cache the rider
-// guards (CHECK round 1 finding 10).
+// guards.
 function makeQueryClient() {
   return new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: 0 }, mutations: { retry: false } },
@@ -159,7 +159,7 @@ describe('Rider #1297 (S-76): the Tools tab shows what the run does under God Mo
     // side lets the effective value be Allow.
     permissions().stored.policies = { send_email: 'ask' }
     // The editor hydrates from the dedicated GET — it must carry the same
-    // own value the props do (CHECK finding 9: the fixture states the Given).
+    // own value the props do (the fixture states the Given).
     vi.mocked(api.fetchAgentTools).mockResolvedValue({
       revision,
       override_names: [],
@@ -175,9 +175,8 @@ describe('Rider #1297 (S-76): the Tools tab shows what the run does under God Mo
     await screen.findByTestId('category-pill-communication')
     await openSection(/communication/i)
     const row = await screen.findByTestId('tool-row-send_email')
-    // The effective readout is the oracle (CHECK finding 9: no named-fetch
-    // assertion) — it can only be Allow if the tab consulted the live God
-    // Mode state.
+    // The effective readout is the oracle — it can only be Allow if the tab
+    // consulted the live God Mode state.
     expect(pressedPolicy(row)).toBe('allow')
   })
 
@@ -206,11 +205,11 @@ describe('Rider #1297 (S-76): the Tools tab shows what the run does under God Mo
     expect(pressedPolicy(row)).toBe('ask')
   })
 
-  it('control: the agent OWN Ask is preserved under God Mode (God floors the global side only)', async () => {
+  it('the agent OWN Ask shows as Allow under God Mode', async () => {
     permissions().stored.policies = { send_email: 'ask' }
     vi.mocked(api.fetchAgentTools).mockResolvedValue({
       revision,
-      override_names: [],
+      override_names: ['send_email'],
       config: cfg({ send_email: 'ask' }),
       tools: [],
       skill_entries: [],
@@ -223,7 +222,7 @@ describe('Rider #1297 (S-76): the Tools tab shows what the run does under God Mo
     await screen.findByTestId('category-pill-communication')
     await openSection(/communication/i)
     const row = await screen.findByTestId('tool-row-send_email')
-    expect(pressedPolicy(row)).toBe('ask')
+    expect(pressedPolicy(row)).toBe('allow')
   })
 
   it('control: the agent OWN Deny is preserved under God Mode', async () => {
@@ -295,9 +294,9 @@ describe('Rider #1298 (S-77): assigned service tools are listed with their value
 describe('Rider #1411 (S-78): reopening the editor shows the saved value without a page reload', () => {
   it('a reopen shows the saved value because the autosave carried it, never a stale pre-save cache', async () => {
     const user = userEvent.setup()
+    vi.mocked(api.fetchGodMode).mockResolvedValue({ enabled: false, persisted: true, available: true, supported: true })
     // Server truth: Ask until the controlled transport ACCEPTS the exact
-    // save payload (CHECK finding 10: only a persisted write moves the
-    // server).
+    // save payload (only a persisted write moves the server).
     let serverPolicies: Record<string, 'allow' | 'ask' | 'deny'> = { send_message: 'ask' }
     const serverResponse = () => ({
       revision,
@@ -333,7 +332,7 @@ describe('Rider #1411 (S-78): reopening the editor shows the saved value without
     // The person sets the value to Allow; the REAL autosave carries it.
     await user.click(within(row).getByRole('button', { name: /^allow$/i }))
     // The save request with the EXACT payload happens and is acknowledged
-    // BEFORE the editor closes (CHECK finding 10: no silent unsaved close).
+    // BEFORE the editor closes (no silent unsaved close).
     await waitFor(() => {
       expect(api.updateAgentTools).toHaveBeenCalledTimes(1)
     }, { timeout: 3000 })
