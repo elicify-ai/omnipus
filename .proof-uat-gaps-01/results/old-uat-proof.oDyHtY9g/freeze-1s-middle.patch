@@ -1,0 +1,14 @@
+--- a/tests/e2e/uat-browser-panel.spec.ts
++++ b/tests/e2e/uat-browser-panel.spec.ts
+@@ -585,6 +585,11 @@
+       for (let i = 0; i < 50; i += 1) {
+         await page.mouse.wheel(0, 120);
+         await page.waitForTimeout(180);
++        if (i === 25) {
++          await video.evaluate((el: HTMLVideoElement) => el.pause()); // AUDIT FAULT: picture frozen for 1 s mid-scroll
++          await page.waitForTimeout(1000);
++          await video.evaluate((el: HTMLVideoElement) => el.play());
++        }
+       }
+       const scrollSeconds = (Date.now() - started) / 1000;
+       const fps = ((await decodedFrames(video)) - decodedBefore) / scrollSeconds;
