@@ -197,11 +197,9 @@ func TestHandleWorkspaceMountCreate_D117_SystemDirectoryRefused(t *testing.T) {
 	var resp gen.WorkspaceMountCreateResponse
 	require.NoError(t, json.Unmarshal(broad.Body.Bytes(), &resp))
 	require.NotNil(t, resp.Warning, "a broad location must carry a warning the dialog can show")
-	// The warning's wording changed with ADR-090's mount hardening: it now
-	// names the CONCRETE consequence (everything else under the mount root
-	// becomes agent-writable) instead of the old generic "broad location"
-	// phrase. Pin the consequence clause, not the phrasing history.
-	assert.Contains(t, *resp.Warning, "writable by any agent on this workspace")
+	// The warning names the concrete consequence, not only that the folder is
+	// large.
+	assert.Contains(t, *resp.Warning, "Agents in this workspace can change files in this whole folder.")
 }
 
 func strconvQuote(s string) string {

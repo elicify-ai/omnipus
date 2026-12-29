@@ -1,3 +1,4 @@
+import { llmErrorUserMessages } from '@/lib/api/generated/llm-error-messages'
 import type { ReactNode } from 'react'
 import { act, cleanup, render, screen, within } from '@testing-library/react'
 import { QueryClientProvider } from '@tanstack/react-query'
@@ -73,7 +74,7 @@ function freshReply() {
 }
 
 describe('U6 — interrupted history never leaves a loose legend under a fresh reply', () => {
-  it.each(['live', 'replay'] as const)('%s retains exactly one suffix on the old partial message and none on the successful ALIVE reply', async (mode) => {
+  it.each(['live', 'replay'] as const)('%s retains exactly one Stop sentence on the old partial message and none on the successful ALIVE reply', async (mode) => {
     let oldId = 'old-reply'
     let freshId = 'fresh-reply'
     act(() => {
@@ -88,14 +89,22 @@ describe('U6 — interrupted history never leaves a loose legend under a fresh r
     const old = row(oldId)
     const fresh = row(freshId)
     expect(within(old).getByText('Original partial reply')).toBeInTheDocument()
-    expect(within(old).getAllByText('(interrupted)', { exact: true })).toHaveLength(1)
+    const sentence = llmErrorUserMessages.turn_canceled
+    if (mode === 'live') {
+      expect(old).toHaveAttribute('data-status', 'incomplete')
+      expect(within(old).queryByText(sentence, { exact: true })).not.toBeInTheDocument()
+      expect(within(screen.getByRole('region', { name: 'Conversation history' })).getAllByText(sentence, { exact: true })).toHaveLength(1)
+    } else {
+      expect(within(old).getAllByText(sentence, { exact: true })).toHaveLength(1)
+    }
     expect(within(fresh).getByText('ALIVE')).toBeInTheDocument()
     expect(within(fresh).queryByText('(interrupted)', { exact: true })).not.toBeInTheDocument()
+    expect(within(fresh).queryByText(llmErrorUserMessages.turn_canceled, { exact: true })).not.toBeInTheDocument()
     if (mode === 'live') expect(useChatStore.getState().messagesById[oldId].status).toBe('interrupted')
     else expect(useChatStore.getState().messagesById[oldId].truncationReason).toBe('cancelled')
     expect(useChatStore.getState().messagesById[freshId].status).toBe('done')
     expect(useChatStore.getState().messagesById[freshId].truncated).not.toBe(true)
-    expect(screen.getAllByText('(interrupted)', { exact: true })).toHaveLength(1)
+    expect(screen.getAllByText(llmErrorUserMessages.turn_canceled, { exact: true })).toHaveLength(1)
     expect(screen.queryByTestId('interrupted-marker')).not.toBeInTheDocument()
   })
 
@@ -105,6 +114,7 @@ describe('U6 — interrupted history never leaves a loose legend under a fresh r
     await act(async () => { render(<QueryClientProvider client={queryClient}><ChatScreen /></QueryClientProvider>) })
     expect(within(row(freshId)).getByText('ALIVE')).toBeInTheDocument()
     expect(screen.queryByText('(interrupted)', { exact: true })).not.toBeInTheDocument()
+    expect(screen.queryByText(llmErrorUserMessages.turn_canceled, { exact: true })).not.toBeInTheDocument()
     expect(screen.queryByText('(cut off at the output limit)', { exact: true })).not.toBeInTheDocument()
     expect(screen.queryByTestId('interrupted-marker')).not.toBeInTheDocument()
   })
