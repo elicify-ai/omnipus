@@ -24,6 +24,7 @@
  * assertions catch both an absent in-message notice and a duplicate footer.
  */
 
+import { llmErrorUserMessages } from '@/lib/api/generated/llm-error-messages'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, act, screen, within } from '@testing-library/react'
 import * as React from 'react'
@@ -189,7 +190,7 @@ describe('ADR-087 D2 (finding #10) — live `done` frame renders the truncation 
     expect(screen.queryByText('(interrupted)')).toBeNull()
   })
 
-  it('a live done frame with stats.truncated + cancelled shows "(interrupted)" only, live, no reload', async () => {
+  it('a live done frame with stats.truncated + cancelled shows only the Stop sentence, live, no reload', async () => {
     seedLiveStreamingBucket('Working on it and then')
 
     await act(async () => {
@@ -204,8 +205,8 @@ describe('ADR-087 D2 (finding #10) — live `done` frame renders the truncation 
       })
     })
 
-    expect(within(screen.getByTestId('assistant-message')).getByText('(interrupted)', { exact: true })).toBeInTheDocument()
-    expect(screen.getAllByText('(interrupted)', { exact: true })).toHaveLength(1)
+    expect(within(screen.getByTestId('assistant-message')).getByText(llmErrorUserMessages.turn_canceled, { exact: true })).toBeInTheDocument()
+    expect(screen.getAllByText(llmErrorUserMessages.turn_canceled, { exact: true })).toHaveLength(1)
     expect(screen.queryByTestId('interrupted-marker')).toBeNull()
     expect(screen.queryByTestId('truncated-marker')).toBeNull()
     expect(screen.queryByText('(cut off at the output limit)')).toBeNull()
