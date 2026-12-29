@@ -19,8 +19,8 @@ func TestAppendWarningsOnce_Rulings187189204(t *testing.T) {
 		Code: omnpkg.WarnToolPolicyDropped, ElementSourceID: "writer-b",
 		Ref: "agent:writer-b", Items: []string{"retired-tool"},
 	}
-	tightenedA := packageWarning{
-		Code: omnpkg.WarnToolPolicyTightened, ElementSourceID: "writer-a",
+	fieldNotCarriedA := packageWarning{
+		Code: omnpkg.WarnFieldNotCarried, ElementSourceID: "writer-a",
 		Ref: "agent:writer-a", Items: []string{"retired-tool"},
 	}
 	renamedDrafts := packageWarning{
@@ -61,8 +61,8 @@ func TestAppendWarningsOnce_Rulings187189204(t *testing.T) {
 		{
 			name: "other_code_same_ref_both",
 			dst:  []packageWarning{droppedA},
-			add:  []packageWarning{tightenedA},
-			want: []packageWarning{droppedA, tightenedA},
+			add:  []packageWarning{fieldNotCarriedA},
+			want: []packageWarning{droppedA, fieldNotCarriedA},
 		},
 		{
 			// CA187: the kind-plan row and agent-mapping row for one
