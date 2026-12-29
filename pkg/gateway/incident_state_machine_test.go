@@ -436,8 +436,12 @@ func TestIncidentStateMachine(t *testing.T) {
 		entry, ok := f.latestOf(t, "provider_unreachable")
 		return ok && entry.ResolvedAtMs != nil
 	}, "row 3: a successful attempt resolves the incident")
-	restored, ok := f.latestOf(t, "connection_restored")
-	require.True(t, ok, "row 3: the resolution creates the connection_restored entry")
+	var restored generated.Notification
+	f.waitFor(t, func() bool {
+		var ok bool
+		restored, ok = f.latestOf(t, "connection_restored")
+		return ok
+	}, "row 3: the resolution creates the connection_restored entry")
 	assert.Equal(t, "success", restored.Severity, "§6: connection_restored's severity is success (the resolution is auto-handled)")
 	end := logs()
 	assert.Contains(t, end, "provider incident ended", "row 3: WARN 'provider incident ended' — log:\n%s", end)
@@ -609,8 +613,13 @@ func TestIncidentTracker_ConnectionsFailingDerivedRule(t *testing.T) {
 		conn, ok := f.latestOf(t, "provider_connections_failing")
 		return ok && conn.ResolvedAtMs != nil
 	}, "row 8: below 2 unreachable providers the derived entry resolves")
-	restored, ok := f.latestOf(t, "connection_restored")
-	require.True(t, ok, "row 8: the derived resolution creates the restored entry")
+	var restored generated.Notification
+	f.waitFor(t, func() bool {
+		var ok bool
+		restored, ok = f.latestOf(t, "connection_restored")
+		// The provider-specific restored notice arrives before the derived one.
+		return ok && restored.ProviderId == nil
+	}, "row 8: the derived resolution creates the restored entry")
 	assert.Contains(t, restored.Title, "Connections to AI providers restored",
 		"§14.3: the derived resolution's restored entry reads 'Connections to AI providers restored'")
 	assert.Contains(t, f.centreTypes(t), "connection_restored", "T-24: connection_restored is listed by GET /notifications")
@@ -715,8 +724,10 @@ func TestIncidentTracker_RestartSeedsOpenEntries(t *testing.T) {
 		entry, ok := f2.latestOf(t, "provider_unreachable")
 		return ok && entry.ResolvedAtMs != nil
 	}, "row 6: the seeded entry resolves on the next success")
-	_, ok := f2.latestOf(t, "connection_restored")
-	assert.True(t, ok, "row 6: the seeded resolution still emits the restored entry")
+	f2.waitFor(t, func() bool {
+		_, ok := f2.latestOf(t, "connection_restored")
+		return ok
+	}, "row 6: the seeded resolution still emits the restored entry")
 }
 
 func TestIncidentTracker_DiskAndMemoryKindsControl(t *testing.T) {
