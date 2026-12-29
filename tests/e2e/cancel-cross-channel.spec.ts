@@ -532,7 +532,7 @@ async function assertCancelInterrupted(page: Page): Promise<void> {
   const stopBtn = page.locator('[data-testid="stop-btn"]')
   await expect(stopBtn).not.toBeVisible({ timeout: 10_000 })
   await expect(chatInput(page)).toBeEnabled({ timeout: 10_000 })
-  const interruptedLabels = page.locator('text=(interrupted)')
+  const interruptedLabels = page.locator('text=This turn was stopped before it finished.')
   await expect(interruptedLabels.first()).toBeVisible({ timeout: 10_000 })
 }
 
@@ -989,7 +989,7 @@ test.describe('deterministic held-stream cancellations (#1661)', () => {
         // The last assistant message should show the "(interrupted)" label suffix.
         // MessageItem renders: {message.status === 'interrupted' && <span>(interrupted)</span>}
         // Allow up to 5s for the message to reflect the cancelled status.
-        const interruptedLabels = page.locator('text=(interrupted)')
+        const interruptedLabels = page.locator('text=This turn was stopped before it finished.')
         await expect(interruptedLabels.first()).toBeVisible({ timeout: 5_000 })
 
         await expectCancelClosedStream(provider, 'T21')
@@ -1071,7 +1071,7 @@ test.describe('deterministic held-stream cancellations (#1661)', () => {
         const stopBtn = page.locator('[data-testid="stop-btn"]')
         await expect(stopBtn).not.toBeVisible({ timeout: 5_000 })
         await expect(chatInput(page)).toBeEnabled({ timeout: 5_000 })
-        const interruptedLabels = page.locator('text=(interrupted)')
+        const interruptedLabels = page.locator('text=This turn was stopped before it finished.')
         await expect(interruptedLabels.first()).toBeVisible({ timeout: 5_000 })
 
         await expectCancelClosedStream(provider, 'T22')
@@ -1141,7 +1141,7 @@ test.describe('deterministic held-stream cancellations (#1661)', () => {
         // U6: assert the interruption suffix inside an actual message row, not
         // the old conversation-level duplicate. Preserve the attached-state
         // oracle for the virtualized thread; Stop/input behavior is pinned above.
-        const interruptedMarker = page.locator('[data-testid="assistant-message"]').getByText('(interrupted)', { exact: true })
+        const interruptedMarker = page.locator('[data-testid="assistant-message"]').getByText('This turn was stopped before it finished.', { exact: true })
         await expect(interruptedMarker.first()).toBeAttached({ timeout: 5_000 })
 
         await expectCancelClosedStream(provider, 'T23')

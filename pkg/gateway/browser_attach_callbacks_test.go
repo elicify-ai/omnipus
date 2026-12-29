@@ -11,45 +11,34 @@ import (
 )
 
 func TestBrowserAttachCallbacksRetainOriginalPublicationScope(t *testing.T) {
-	for _, kind := range []string{"status", "control"} {
-		t.Run(kind, func(t *testing.T) {
-			wc := latestTestConn()
-			t.Cleanup(wc.close)
-			original, cancel := context.WithCancel(context.Background())
-			defer cancel()
-			status, control, _ := browserAttachCallbacks(wc, original, "chat-a", "viewer")
-			if kind == "status" {
-				status("target died")
-			} else {
-				control(true)
-			}
-			var frame browserOutboundFrame
-			select {
-			case frame = <-wc.sendCh:
-			default:
-				t.Fatal("current callback did not publish")
-			}
-			var body map[string]any
-			if err := json.Unmarshal(frame.data, &body); err != nil {
-				t.Fatal(err)
-			}
-			if body["type"] != "browser_status" || body["session_id"] != "chat-a" {
-				t.Fatalf("callback routing changed: %s", frame.data)
-			}
-			if kind == "status" && (body["state"] != "error" || body["message"] != "target died") {
-				t.Errorf("status content changed: %s", frame.data)
-			}
-			if kind == "control" && (body["control_only"] != true || body["controlled_by_other"] != true) {
-				t.Errorf("control semantics changed: %s", frame.data)
-			}
-			if !wc.canSendFrame(frame) {
-				t.Error("current callback was suppressed")
-			}
-			cancel()
-			if wc.canSendFrame(frame) {
-				t.Error("old callback remained deliverable after attachment replacement")
-			}
-		})
+	wc := latestTestConn()
+	t.Cleanup(wc.close)
+	original, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	status, _ := browserAttachCallbacks(wc, original, "chat-a", "viewer")
+	status("target died")
+	var frame browserOutboundFrame
+	select {
+	case frame = <-wc.sendCh:
+	default:
+		t.Fatal("current callback did not publish")
+	}
+	var body map[string]any
+	if err := json.Unmarshal(frame.data, &body); err != nil {
+		t.Fatal(err)
+	}
+	if body["type"] != "browser_status" || body["session_id"] != "chat-a" {
+		t.Fatalf("callback routing changed: %s", frame.data)
+	}
+	if body["state"] != "error" || body["message"] != "target died" {
+		t.Errorf("status content changed: %s", frame.data)
+	}
+	if !wc.canSendFrame(frame) {
+		t.Error("current callback was suppressed")
+	}
+	cancel()
+	if wc.canSendFrame(frame) {
+		t.Error("old callback remained deliverable after attachment replacement")
 	}
 }
 
@@ -61,7 +50,7 @@ func TestBrowserAttachTabsCallbackDoesNotWaitForCriticalQueue(t *testing.T) {
 	}
 	original, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	_, _, tabs := browserAttachCallbacks(wc, original, "chat-a", "viewer")
+	_, tabs := browserAttachCallbacks(wc, original, "chat-a", "viewer")
 	done := make(chan struct{})
 	go func() {
 		tabs([]browser.Tab{{Index: 0, Title: "old"}}, 0)

@@ -1,7 +1,7 @@
 # Feature Specification: Browser control handover without turn cancellation
 
 **Created**: 2026-09-09
-**Status**: Draft
+**Status**: Superseded on 2026-12-29 by the note at the top of [ADR-085](../architecture/ADR-085-browser-control-handover.md): there is no control lock any more. Kept as history.
 **Source of truth**: [`docs/internal/architecture/ADR-085-browser-control-handover.md`](../architecture/ADR-085-browser-control-handover.md) — **revision 5 §8**, which records the corrections this spec's second grill produced (§6 = revision 3, §7 = revision 4 remain as written)
 **Branch / base commit**: `feat/adr-081-work-first-goal` @ `5622756b`
 **Written non-interactively** — every point where the `plan-spec` skill would have stopped for
