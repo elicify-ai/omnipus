@@ -206,7 +206,9 @@ function ChatActivityBar({ sessionId }: { sessionId: string | null }) {
     recentFinishedCommands.length > 0 ||
     (panelOpen && heldByPanel === 'commands')
   const showIdle = !showAgents && !showCommands && ownsForeground && recentlyFinished.some(
-    (item) => item.kind === 'agent' || item.kind === 'bash',
+    (item) => item.kind === 'agent'
+      ? item.lifecycleState === 'completed' || item.lifecycleState === 'failed' || item.lifecycleState === 'stopped'
+      : item.kind === 'bash' && (item.status === 'success' || item.status === 'error' || item.status === 'cancelled'),
   )
   // Keep the idle-opened sheet mounted without displaying a stale projection.
   const hideUnownedChatWork = panelOpen && heldByPanel === null && !ownsForeground
