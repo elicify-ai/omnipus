@@ -21,6 +21,8 @@ export interface Toast {
   /** Omitted for global toasts; history information belongs to its own chat. */
   sessionId?: string
   testId?: string
+  /** What the message is about, so that a later event can close it. */
+  topic?: string
   /** Optional primary action rendered inside the toast. */
   action?: {
     label: string
