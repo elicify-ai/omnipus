@@ -85,6 +85,8 @@ function RuntimeHost({ children }: { children: ReactNode }) {
 }
 
 beforeEach(() => {
+  // The clock runs as usual; it is replaced so that afterEach can end what is still waiting.
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true })
   queryClient.clear()
   localStorage.clear()
   frames = []
@@ -143,6 +145,10 @@ beforeEach(() => {
 })
 afterEach(() => {
   cleanup()
+  // Chat events within a second share one more read of the chat list. End that
+  // second here, with no screen left to read for, or it reaches into the next test.
+  vi.advanceTimersByTime(5_000)
+  vi.useRealTimers()
   unsubscribe()
   queryClient.clear()
   socket.disconnect()

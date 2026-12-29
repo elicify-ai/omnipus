@@ -4,7 +4,7 @@ import { PencilSimple, Check, X } from '@phosphor-icons/react'
 import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
 import { IconButton } from '@/components/ui/icon-button'
-import { updateWorkspace, workspacesQueryKeys, getErrorMessage } from '@/lib/api'
+import { updateWorkspace, getErrorMessage } from '@/lib/api'
 import type { Workspace } from '@/lib/api'
 import { useUiStore } from '@/store/ui'
 import { cn } from '@/lib/utils'
@@ -22,8 +22,7 @@ export function WorkspaceHeader({ workspace }: WorkspaceHeaderProps) {
   const updateMutation = useMutation({
     mutationFn: (name: string) => updateWorkspace(workspace.id, { revision: workspace.revision, name }),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: workspacesQueryKeys.list() })
-      queryClient.invalidateQueries({ queryKey: workspacesQueryKeys.detail(workspace.id) })
+      queryClient.invalidateQueries({ queryKey: ['workspaces'] })
       addToast({ message: 'Workspace updated', variant: 'success' })
       setEditingName(false)
     },
