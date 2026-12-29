@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { E2E_MODEL } from './e2e-model';
-import { PARENT_WAKE_HELPER, PARENT_WAKE_PARTIAL, PARENT_WAKE_TASK, ACTIVITY_HELPERS, activityFocusUserIndex, describeActivityFocusRequest, startParentWakeProvider } from './parent-wake-provider';
+import { PARENT_WAKE_HELPER, PARENT_WAKE_PARTIAL, PARENT_WAKE_TASK, ACTIVITY_HELPERS, activityFocusMatch, activityFocusUserIndex, describeActivityFocusRequest, startParentWakeProvider } from './parent-wake-provider';
 
 const wakeText = `A delegated session handed back (final): ${PARENT_WAKE_HELPER}`;
 
@@ -127,6 +127,22 @@ describe('Activity focus provider prompt selection', () => {
       { role: 'assistant', content: 'Earlier reply.' },
       { role: 'user', content: '# More tools (load before use)' },
     ])).toBe(1);
+  });
+
+  it('matches a launch prompt combined with the gateway tool note in a four-message request', () => {
+    const content = `${ACTIVITY_HELPERS[0].prompt}\n\n# More tools (load before use)`;
+    expect(activityFocusUserIndex([
+      { role: 'system', content: 'Fixture instructions.' },
+      { role: 'user', content: 'Earlier turn.' },
+      { role: 'assistant', content: 'Acknowledged.' },
+      { role: 'user', content },
+    ])).toBe(3);
+    expect(activityFocusMatch(content)).toEqual({ kind: 'launch', helperIndex: 0 });
+  });
+
+  it('prioritizes the child task when the same text also contains a launch prompt', () => {
+    const content = `${ACTIVITY_HELPERS[0].prompt}\n${ACTIVITY_HELPERS[1].task}\n\n# More tools (load before use)`;
+    expect(activityFocusMatch(content)).toEqual({ kind: 'child', helperIndex: 1 });
   });
 
   it('selects a newer helper hand-back instead of replaying an older launch', () => {
