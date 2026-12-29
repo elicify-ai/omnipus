@@ -392,6 +392,7 @@ func (p *pointer) mayGoOn(ctx context.Context) error {
 		return err
 	}
 	p.sent = true
+	p.dialog.change.act()
 	return nil
 }
 

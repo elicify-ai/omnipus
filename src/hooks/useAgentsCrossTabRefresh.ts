@@ -27,10 +27,17 @@
 // invalidate marks both stale NOW and refetches whatever is mounted.
 // Membership is the existing workspace list
 // (workspacesQueryKeys.list({ status: 'active' })), not a second store.
+//
+// Returning to a tab usually fires both events, milliseconds apart. They are
+// one return, so the second one, being of the other type, is ignored once
+// within a second. Two events of the same type are two returns, and each
+// refreshes.
 
 import { useEffect } from 'react'
 import { queryClient } from '@/lib/queryClient'
-import { workspacesQueryKeys } from '@/lib/api'
+import { refreshAgentsAndTeams } from '@/lib/agentAndTeamLists'
+
+const SAME_RETURN_MS = 1000
 
 /**
  * Invalidate the agent roster and the active workspace membership list
@@ -41,21 +48,26 @@ export function useAgentsCrossTabRefresh() {
   useEffect(() => {
     if (typeof window === 'undefined') return
 
-    function invalidate() {
-      void queryClient.invalidateQueries({ queryKey: ['agents'] })
-      void queryClient.invalidateQueries({
-        queryKey: workspacesQueryKeys.list({ status: 'active' }),
-      })
+    let refreshedBy: { type: string; at: number } | null = null
+
+    function refreshOncePerReturn({ type }: Event) {
+      const now = performance.now()
+      if (refreshedBy && refreshedBy.type !== type && now - refreshedBy.at < SAME_RETURN_MS) {
+        refreshedBy = null
+        return
+      }
+      refreshedBy = { type, at: now }
+      refreshAgentsAndTeams(queryClient)
     }
 
-    function onVisibilityChange() {
-      if (document.visibilityState === 'visible') invalidate()
+    function onVisibilityChange(event: Event) {
+      if (document.visibilityState === 'visible') refreshOncePerReturn(event)
     }
 
-    window.addEventListener('focus', invalidate)
+    window.addEventListener('focus', refreshOncePerReturn)
     document.addEventListener('visibilitychange', onVisibilityChange)
     return () => {
-      window.removeEventListener('focus', invalidate)
+      window.removeEventListener('focus', refreshOncePerReturn)
       document.removeEventListener('visibilitychange', onVisibilityChange)
     }
   }, [])

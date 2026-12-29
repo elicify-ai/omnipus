@@ -113,9 +113,7 @@ async function renderCard(
     queryClient.setQueryData(workspacesQueryKeys.detail(ws.id), ws)
   }
   // The active-workspace list (the key the signed-in app's sidebar query
-  // uses, bare and status-filtered), so whichever record the card reads is
-  // present.
-  queryClient.setQueryData(workspacesQueryKeys.list(), ACTIVE_WORKSPACES)
+  // uses), so whichever record the card reads is present.
   queryClient.setQueryData(workspacesQueryKeys.list({ status: 'active' }), ACTIVE_WORKSPACES)
   const node: ReactNode = (
     <TaskToolCardBlock toolName={toolName} args={args} result={result} status={COMPLETE} />
