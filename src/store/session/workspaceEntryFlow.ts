@@ -8,7 +8,9 @@
  * A transport failure keeps the committed chat and does not fall back. Entry attaches without acknowledgement. A newer navigation intent
  * wins; a late resolution must not split the tuple.
  */
-import { fetchAgents, fetchSessionDetail, fetchSessions, fetchWorkspace, readSessionFetchCoverage } from '@/lib/api'
+import { CancelledError, onlineManager, type QueryClient, type QueryKey } from '@tanstack/react-query'
+import { fetchAgents, fetchSessionDetail, fetchWorkspace, workspacesQueryKeys } from '@/lib/api'
+import { sessionsQueryOptions } from '@/lib/sessionQueries'
 import { logDiagnostic } from '@/lib/telemetry'
 import type { Session } from '@/lib/api'
 import { ApiError } from '@/lib/api-error'
@@ -29,7 +31,7 @@ export type WorkspaceEntryView = (
 ) & { linkedSessionId?: string } // not-wire-format: preserves an explicit browser-link target for Retry
 
 let navigationIntent = 0
-const inFlight = new Map<string, { linkedSessionId: string | undefined; job: Promise<void> }>()
+const inFlight = new Map<string, { linkedSessionId: string | undefined; token: number; job: Promise<void> }>()
 const resolvingIntent = new Map<string, number>()
 const visibilityWaiters = new Set<() => void>()
 const socketWaiters = new Set<() => void>()
@@ -148,114 +150,145 @@ function rememberedId(workspaceId: string): string | null | undefined {
   return descriptor == null ? null : descriptor.id
 }
 
-function classifyPointer(
-  sessions: Session[],
+/** Observe every discovery read immediately, even if another input fails first. */
+async function loadEntryInput<T>(
   workspaceId: string,
-  remembered: string | null | undefined,
-  transportFailed: boolean,
-  listIncomplete: boolean,
-): PointerVerdict {
-  if (transportFailed) return 'timeout'
-  if (typeof remembered !== 'string' || remembered.trim() === '' || remembered === '__pending') return 'absent'
-  const match = sessions.find((session) => session.id === remembered)
-  // Absent from an INCOMPLETE list is unknown, not deleted (M3): the list
-  // itself says pages failed to load, so the id may simply not have been
-  // enumerated. Same coverage flag SearchModal/sessionOverview read.
-  if (!match) return listIncomplete ? 'partial-list' : 'deleted'
-  if (match.workspace_id !== workspaceId) return 'hidden'
-  return 'visible'
+  resource: 'sessions' | 'workspace' | 'agents',
+  input: Promise<T>,
+): Promise<PromiseSettledResult<T>> {
+  try {
+    return { status: 'fulfilled', value: await input }
+  } catch (reason) {
+    const fields = {
+      workspaceId, resource,
+      errorName: reason instanceof Error ? reason.name : 'UnknownError',
+    }
+    console.warn('[session] workspace entry input failed', fields)
+    logDiagnostic('sessionWorkspaceEntryLoadFailed', fields)
+    return { status: 'rejected', reason }
+  }
 }
 
-/**
- * M3: the remembered id is absent from an INCOMPLETE list — unknown, not
- * deleted. (Also used for an explicit link absent from the roots-only list,
- * which may name a delegated child — see loadInputs.) Resolve it directly
- * (GET /sessions/{id}) before anything may overwrite the pointer: found
- * here → 'visible' (the fetched record is pushed onto the list so the exact
- * path has its owner); a 404 is the ONE truthful deletion (the welcome
- * path may then take over); any other
- * failure is a transport failure — the pointer is kept with Retry, never a
- * silent fallback to the main.
- */
-async function resolvePartialListPointer(
-  remembered: string,
-  workspaceId: string,
-  sessions: Session[],
-): Promise<PointerVerdict> {
-  try {
-    const detail = await fetchSessionDetail(remembered)
-    const fetched = detail.session
-    if (fetched?.workspace_id !== workspaceId) return 'hidden'
-    sessions.push(fetched)
-    return 'visible'
-  } catch (error) {
-    if (error instanceof ApiError && error.status === 404) return 'deleted'
-    const fields = {
-      workspaceId,
-      sessionId: remembered,
-      errorName: error instanceof Error ? error.name : 'UnknownError',
-    }
-    console.warn('[session] workspace entry pointer check failed', fields)
-    logDiagnostic('sessionWorkspaceEntryPointerCheckFailed', fields)
-    return 'timeout'
+/** Keep offline entry independent of a screen read paused by the browser signal. */
+async function readEntryQuery<T>(
+  client: QueryClient,
+  queryKey: QueryKey,
+  read: (context: { signal: AbortSignal }) => Promise<T>,
+  staleTime: number,
+  isCurrent: () => boolean,
+): Promise<T> {
+  const options = {
+    queryKey, queryFn: read, staleTime,
+    networkMode: 'always' as const, retry: false as const,
   }
+  const cache = client.getQueryCache()
+  for (let attempt = 1; onlineManager.isOnline(); attempt++) {
+    // A joined read can pause until the browser is online again; an own one never does.
+    const joined = client.isFetching({ queryKey, exact: true }) > 0
+    const pending = client.fetchQuery(options)
+    const query = cache.find({ queryKey, exact: true })
+    let stopListening = () => {}
+    const wentOffline = new Promise<'offline'>((resolve) => {
+      if (joined) stopListening = onlineManager.subscribe((online) => { if (!online) resolve('offline') })
+    })
+    try {
+      const outcome = await Promise.race([pending.then((answer) => ({ answer })), wentOffline])
+      if (outcome !== 'offline') return outcome.answer
+      if (!isCurrent()) throw new CancelledError()
+    } catch (error) {
+      // Pick up a screen's replacement read or start one if its last observer left.
+      // Do not restart a departed entry or rebuild a query removed at sign-out.
+      if (!(error instanceof CancelledError) || attempt >= 5 || !isCurrent()
+          || cache.find({ queryKey, exact: true }) !== query) throw error
+    } finally {
+      stopListening()
+    }
+  }
+
+  // If the browser is offline now, make the usual direct read once.
+  const query = cache.build<T>(client, options)
+  const answer = await read({ signal: new AbortController().signal })
+  // A cleared or removed query must not be recreated by an older response.
+  // Manual publication also leaves any screen-owned paused read intact.
+  if (cache.get<T>(query.queryHash) === query) {
+    query.setData(answer, { manual: true })
+  }
+  return answer
 }
 
 async function loadInputs(
   workspaceId: string,
   remembered: string | null | undefined,
-  explicitLink = false,
+  explicitLink: boolean,
+  token: number,
 ): Promise<{
   sessions: Session[]
   transportFailed: boolean
   team: EntryTeam
   pointerVerdict: PointerVerdict
 }> {
-  const [sessionsResult, workspaceResult, agentsResult] = await Promise.allSettled([
-    fetchSessions(),
-    fetchWorkspace(workspaceId),
-    fetchAgents(),
-  ])
+  // Lazy import keeps the query client's auth teardown out of this store's
+  // initialization graph (authLogout uses the same pattern).
+  const { queryClient } = await import('@/lib/queryClient')
+  const isCurrent = () => navigationIntentCurrent(token) && useWorkspacesStore.getState().activeWorkspaceId === workspaceId
+  const emptyTeam: EntryTeam = { coreTeam: [], memberConfigs: {}, agents: [] }
+  let pointerVerdict: PointerVerdict = 'absent'
+  const pointer = linkedPointer(remembered)
+  if (typeof pointer === 'string') {
+    try {
+      // Recheck completed ownership on each entry. Online, join pending work.
+      // Keep full normalized detail for later Retry, attention and reconnect.
+      // fetchQuery awaits invalidated ownership; ensureQueryData would not.
+      const detail = await readEntryQuery(
+        queryClient, ['session-detail', pointer], () => fetchSessionDetail(pointer), 0, isCurrent,
+      )
+      if (detail.session.workspace_id === workspaceId) {
+        // This entry-local array must never append a child to cached roots.
+        return { sessions: [detail.session], transportFailed: false, team: emptyTeam, pointerVerdict: 'visible' }
+      }
+      pointerVerdict = 'hidden'
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 404) {
+        pointerVerdict = 'deleted'
+      } else {
+        const fields = {
+          workspaceId,
+          sessionId: pointer,
+          errorName: error instanceof Error ? error.name : 'UnknownError',
+        }
+        console.warn('[session] workspace entry pointer check failed', fields)
+        logDiagnostic('sessionWorkspaceEntryPointerCheckFailed', fields)
+        return { sessions: [], transportFailed: true, team: emptyTeam, pointerVerdict: 'timeout' }
+      }
+    }
+    // An explicit unavailable link never needs a fallback team lookup.
+    if (explicitLink) return { sessions: [], transportFailed: false, team: emptyTeam, pointerVerdict }
+  }
+
+  // Online discovery shares the screens' keys and in-flight work. Recheck the
+  // current team; roots and agents can reuse their ordinary fresh answers.
+  // Observe every read before awaiting any of them, including offline reads.
+  const sessionsInput = loadEntryInput(workspaceId, 'sessions', readEntryQuery(
+    queryClient, sessionsQueryOptions.queryKey, sessionsQueryOptions.queryFn, sessionsQueryOptions.staleTime, isCurrent,
+  ))
+  const workspaceInput = loadEntryInput(workspaceId, 'workspace', readEntryQuery(
+    queryClient, workspacesQueryKeys.detail(workspaceId), () => fetchWorkspace(workspaceId), 0, isCurrent,
+  ))
+  const agentsInput = loadEntryInput(workspaceId, 'agents', readEntryQuery(
+    queryClient, ['agents'], fetchAgents, 30_000, isCurrent,
+  ))
+  const sessionsResult = await sessionsInput
   const sessions = sessionsResult.status === 'fulfilled' && Array.isArray(sessionsResult.value)
     ? sessionsResult.value
     : []
   const sessionsFailed = sessionsResult.status !== 'fulfilled' || !Array.isArray(sessionsResult.value)
-  let pointerVerdict = classifyPointer(
-    sessions,
-    workspaceId,
-    remembered,
-    sessionsFailed,
-    readSessionFetchCoverage(sessions).incomplete,
-  )
-  // The default GET /sessions listing pages over ROOT sessions only
-  // (ADR-057 FR-091): a delegated child chat is never in it. Absence there is
-  // therefore not proof of deletion for an explicit link, which may name a
-  // child (train 3 hands-on row F4). Resolve it directly: 404 stays 'deleted',
-  // another workspace stays 'hidden', so a missing link is still unavailable.
-  const unlistedLink = explicitLink && pointerVerdict === 'deleted'
-  if ((pointerVerdict === 'partial-list' || unlistedLink) && typeof remembered === 'string') {
-    pointerVerdict = await resolvePartialListPointer(remembered, workspaceId, sessions)
+  // A failed required read cannot be repaired by team retries; report at once.
+  if (sessionsFailed) {
+    return { sessions, transportFailed: true, team: emptyTeam, pointerVerdict: 'timeout' }
   }
-  // Exact restore needs only the visible session and its immutable owner.
-  // The team (workspace + agents) is required only to resolve the
-  // welcome / empty-team / unavailable path; a team that could not load is a
-  // retryable failure, never a fallback (dataset D4).
-  const exactAvailable = pointerVerdict === 'visible'
-  const teamFailed = workspaceResult.status === 'rejected' || agentsResult.status === 'rejected'
-  const transportFailed = sessionsFailed || (teamFailed && !exactAvailable)
-  // A transport failure outranks every pointer classification — the pointer
-  // could not actually be checked (previously done by re-classifying with the
-  // flag at the call site; now applied once, here).
+  const [workspaceResult, agentsResult] = await Promise.all([workspaceInput, agentsInput])
+  const transportFailed = workspaceResult.status === 'rejected' || agentsResult.status === 'rejected'
   if (transportFailed) pointerVerdict = 'timeout'
-  for (const [resource, result] of [['sessions', sessionsResult], ['workspace', workspaceResult], ['agents', agentsResult]] as const) {
-    if (result.status !== 'rejected') continue
-    const fields = {
-      workspaceId, resource,
-      errorName: result.reason instanceof Error ? result.reason.name : 'UnknownError',
-    }
-    console.warn('[session] workspace entry input failed', fields)
-    logDiagnostic('sessionWorkspaceEntryLoadFailed', fields)
-  }
   const workspace = workspaceResult.status === 'fulfilled' ? workspaceResult.value : null
   const team: EntryTeam = {
     coreTeam: workspace?.core_team ?? [],
@@ -386,9 +419,8 @@ function linkedPointer(linkedSessionId: string | null | undefined): string | nul
   return linkedSessionId
 }
 
-async function execute(workspaceId: string, linkedSessionId?: string): Promise<void> {
+async function execute(workspaceId: string, linkedSessionId: string | undefined, token: number): Promise<void> {
   clearPendingAutoApproveOnSessionChange()
-  const token = supersedeNavigationIntent()
   const state = useSessionStore.getState()
   const memoryDescriptor = state.sessionByWorkspace[workspaceId]
   // An explicit address wins BEFORE the already-attached shortcut. An older
@@ -415,7 +447,7 @@ async function execute(workspaceId: string, linkedSessionId?: string): Promise<v
       await waitForEntryVisibility(token)
     }
     if (!navigationIntentCurrent(token)) return
-    const loaded = await loadInputs(workspaceId, remembered, typeof linked === 'string')
+    const loaded = await loadInputs(workspaceId, remembered, typeof linked === 'string', token)
     // A missing explicit link is an error, not permission to open the team's
     // main chat. Ordinary remembered-pointer entry keeps its existing fallback.
     const linkedUnavailable = linked && ['deleted', 'hidden', 'forbidden'].includes(loaded.pointerVerdict)
@@ -470,9 +502,11 @@ async function execute(workspaceId: string, linkedSessionId?: string): Promise<v
 export function runWorkspaceEntry(workspaceId: string, linkedSessionId?: string): Promise<void> {
   const linked = linkedPointer(linkedSessionId) ?? undefined
   const existing = inFlight.get(workspaceId)
-  if (existing && existing.linkedSessionId === linked) return existing.job
-  const job = execute(workspaceId, linked)
-  inFlight.set(workspaceId, { linkedSessionId: linked, job })
+  // An attempt that another navigation has overtaken ends without opening anything.
+  if (existing && existing.linkedSessionId === linked && navigationIntentCurrent(existing.token)) return existing.job
+  const token = supersedeNavigationIntent()
+  const job = execute(workspaceId, linked, token)
+  inFlight.set(workspaceId, { linkedSessionId: linked, token, job })
   return job.finally(() => {
     if (inFlight.get(workspaceId)?.job === job) inFlight.delete(workspaceId)
   })
