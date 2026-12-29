@@ -2,7 +2,7 @@ import { useRef, useState } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import { Buildings, CaretDown, CaretRight, Plus } from '@phosphor-icons/react'
 import type { Agent, Session, Workspace } from '@/lib/api'
-import { workspacesQueryKeys } from '@/lib/api'
+import { refreshAgentsAndTeams } from '@/lib/agentAndTeamLists'
 import { queryClient } from '@/lib/queryClient'
 import type { EligibleRow } from '@/lib/nav/eligibleMains'
 import { useSelectSession } from '@/components/chat/useSelectSession'
@@ -27,8 +27,7 @@ import './attention.css'
 import './agent-row.css'
 
 function refreshWorkspaceRoster() {
-  void queryClient.invalidateQueries({ queryKey: ['agents'] })
-  void queryClient.invalidateQueries({ queryKey: workspacesQueryKeys.list({ status: 'active' }) })
+  refreshAgentsAndTeams(queryClient)
 }
 
 function retryAttention() {

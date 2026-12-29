@@ -347,22 +347,18 @@ describe('Sidebar — overlay rendering when open', () => {
 // guard that the sidebar's session query never opts in.
 //
 // ADR-057 W22b [grill2 M2-9, spec "SPA tests that MUST be deliberately
-// inverted, never deleted"]: this test's OLD assertion was
-// `toHaveBeenCalledWith()` — literally "no arguments at all". That shape
-// breaks the moment FR-091/FR-092/FR-104's paging lands on fetchSessions's
-// call sites, so it is DELIBERATELY INVERTED here (not deleted) to assert
-// the new, still-narrower contract that actually matters: the sidebar's
-// top-level query calls fetchSessions with ZERO opts (so the roots-only
-// default and the excluded-verifier default both still apply by
-// construction). Sidebar.tsx::fetchSessions is still that zero-arg call.
-// The old per-node fetchSessionPage tree is gone with the session accordion;
-// this assertion stays because verifier exclusion is still the default of
-// the remaining query.
+// inverted, never deleted"]: the contract is the exact list of options the
+// sidebar's top-level query sends: a page size and a signal that ends a
+// replaced read, and nothing else. The match is exact, so an includeVerifier,
+// flat or parentSessionId option added here turns this test red, and both the
+// roots-only and the excluded-verifier default still apply.
 describe('Sidebar — ADR-052 FR-036: verifier sessions excluded by default', () => {
-  it('calls the top-level fetchSessions() with zero options — no include_verifier, no explicit paging (roots-only default applies)', () => {
+  it('calls the top-level fetchSessions() with only a page size and a signal — no include_verifier (roots-only default applies)', () => {
     act(() => { useSidebarStore.setState({ isOpen: true, isPinned: false }) })
     render(<Sidebar />, { wrapper: makeWrapper() })
-    expect(vi.mocked(fetchSessions)).toHaveBeenCalledWith()
+    for (const call of vi.mocked(fetchSessions).mock.calls) {
+      expect(call).toEqual([undefined, undefined, { limit: 200, signal: expect.any(AbortSignal) }])
+    }
     // Positive lower bound (Rule 4): prove the mock is actually wired to the
     // component's real query, not merely never called.
     expect(vi.mocked(fetchSessions).mock.calls.length).toBeGreaterThan(0)

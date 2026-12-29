@@ -216,10 +216,7 @@ func (lv *LiveView) applyViewportContextWithConvergence(caller, tabCtx context.C
 			if sizeErr := validateViewport(width, height, scale); sizeErr != nil {
 				return false, sizeErr
 			}
-			lv.mu.Lock()
-			lv.lastRequestedW, lv.lastRequestedH, lv.lastRequestedScale = width, height, scale
-			lv.mu.Unlock()
-			applied, err = lv.applyPageView(caller, tabCtx)
+			applied, err = lv.applyPageView(caller, tabCtx, &viewerSize{width, height, scale})
 		} else {
 			applied, err = lv.applyWindowViewport(caller, tabCtx, width, height, scale, converge)
 		}
@@ -267,7 +264,7 @@ func (lv *LiveView) applyWindowViewport(caller, tabCtx context.Context, width, h
 			var applied bool
 			var err error
 			if attempt == 0 {
-				applied, initialLayoutUnverified, err = lv.applyViewportAdmitted(caller, tabCtx, operation, width, height, scale)
+				applied, initialLayoutUnverified, err = lv.applyViewportAdmitted(caller, tabCtx, operation, width, height, scale, converge)
 			} else {
 				// Size content directly: repeating outer bounds can retain Chrome's toolbar deficit.
 				err = lv.runCDP(operation, viewportSetTimeout, windowContentsSizeAction{width, height})
@@ -372,6 +369,7 @@ func recaptureMeasured(operation context.Context, cs *CaptureSession, ready Capt
 
 // RefreshCaptureFrameContext measures and refreshes only the original panel's
 // capture. It sends after releasing browser admission and never guesses geometry.
+// A new tab gets the size of the panel first.
 func (r *LiveViewRegistry) RefreshCaptureFrameContext(caller context.Context, sessionID string, expected *CaptureSession) error {
 	if err := caller.Err(); err != nil {
 		return err
@@ -387,6 +385,9 @@ func (r *LiveViewRegistry) RefreshCaptureFrameContext(caller context.Context, se
 		lv.installDocumentWatchLocked(lv.listenCtx, lv.tabCtx, true)
 	}
 	lv.mu.Unlock()
+	if err := lv.awaitViewportReapply(caller); err != nil {
+		return err
+	}
 	tabCtx, _, err := lv.mgr.activeTargetSnapshot(sessionID)
 	if err != nil {
 		return err
@@ -632,6 +633,7 @@ type liveViewApplyViewportAdmitted struct {
 	compensated       bool
 	compensatedAskW   int
 	compensatedAskH   int
+	windowFits        bool
 	ret0              bool
 	ret1              bool
 	ret2              error
@@ -650,7 +652,8 @@ const (
 // applyViewportAdmitted keeps the original target identity for cache validation;
 // only operationCtx is passed to browser work so caller cancellation reaches it.
 // initialLayoutUnverified reports that the initial read failed before compensation.
-func (lv *LiveView) applyViewportAdmitted(caller, tabCtx, operationCtx context.Context, width, height int, deviceScaleFactor float64) (applied bool, initialLayoutUnverified bool, err error) {
+// newTab says that a tab that has just come to the front gets the size of the panel.
+func (lv *LiveView) applyViewportAdmitted(caller, tabCtx, operationCtx context.Context, width, height int, deviceScaleFactor float64, newTab bool) (applied bool, initialLayoutUnverified bool, err error) {
 	av := &liveViewApplyViewportAdmitted{lv: lv, caller: caller, tabCtx: tabCtx, operationCtx: operationCtx, width: width, height: height, deviceScaleFactor: deviceScaleFactor}
 
 	if av.tabCtx == nil {
@@ -696,9 +699,18 @@ func (lv *LiveView) applyViewportAdmitted(caller, tabCtx, operationCtx context.C
 	// tabAction. Routed through lv.runCDP, not the package-level
 	// runCDPWithTimeout, like every other CDP call site in this file.
 
-	switch av.resizeWindow() {
-	case liveViewApplyViewportAdmittedReturn:
-		return av.ret0, av.ret1, av.ret2
+	// A new tab usually sits in a window that has this size already. Setting the outer
+	// bounds again would first make its page too small.
+
+	av.windowFits = newTab && av.pageHasTheSize()
+	if err := av.leavePicture(); err != nil {
+		return false, false, err
+	}
+	if !av.windowFits {
+		switch av.resizeWindow() {
+		case liveViewApplyViewportAdmittedReturn:
+			return av.ret0, av.ret1, av.ret2
+		}
 	}
 
 	// Step 2: deviceScaleFactor only, on its OWN budget. A stage failure is
@@ -716,6 +728,10 @@ func (lv *LiveView) applyViewportAdmitted(caller, tabCtx, operationCtx context.C
 	// Step 3: settle-poll the tab's ACTUAL CSS layout viewport (see the
 	// mechanism section, and settleCSSViewport's own doc comment).
 
+	if av.windowFits {
+		av.logOutcome()
+		return av.cacheMeasurement()
+	}
 	switch av.measureInitialLayout() {
 	case liveViewApplyViewportAdmittedReturn:
 		return av.ret0, av.ret1, av.ret2
@@ -791,25 +807,38 @@ func (av *liveViewApplyViewportAdmitted) validateAndRemember() liveViewApplyView
 	return liveViewApplyViewportAdmittedNext
 }
 
-// resizeWindow starts the frame transition and resizes the browser window, retrying a transient timeout once.
-func (av *liveViewApplyViewportAdmitted) resizeWindow() liveViewApplyViewportAdmittedFlow {
-	if av.lv.mgr != nil {
-		if cs := av.lv.mgr.CaptureSessionForPanel(av.lv.sessionID); cs != nil {
-			_, target, err := av.lv.mgr.activeTargetSnapshot(av.lv.sessionID)
-			if err != nil {
-				av.ret0 = false
-				av.ret1 = false
-				av.ret2 = err
-				return liveViewApplyViewportAdmittedReturn
-			}
-			if _, err := cs.BeginFrameTransition(string(target), 0, 0, av.deviceScaleFactor); err != nil {
-				av.ret0 = false
-				av.ret1 = false
-				av.ret2 = err
-				return liveViewApplyViewportAdmittedReturn
-			}
-		}
+// pageHasTheSize reads the size of the page once. A page that is not laid out yet, or
+// can't be read, doesn't have it. Scroll bars belong to the size, as in
+// viewportMatchesRequest.
+func (av *liveViewApplyViewportAdmitted) pageHasTheSize() bool {
+	var w, h, clientW, clientH int
+	if err := av.run(viewportSettleBudget, viewportContentGeometryAction{&w, &h, &clientW, &clientH}); err != nil || clientW <= 0 || clientH <= 0 {
+		return false
 	}
+	av.actualW, av.actualH = int64(clientW), int64(clientH)
+	return viewportDeltaPx(av.width, int64(w)) <= viewportDriftTolerancePx && viewportDeltaPx(av.height, int64(h)) <= viewportDriftTolerancePx
+}
+
+// leavePicture starts the frame transition: the picture until now doesn't show this size.
+func (av *liveViewApplyViewportAdmitted) leavePicture() error {
+	if av.lv.mgr == nil {
+		return nil
+	}
+	cs := av.lv.mgr.CaptureSessionForPanel(av.lv.sessionID)
+	if cs == nil {
+		return nil
+	}
+	_, target, err := av.lv.mgr.activeTargetSnapshot(av.lv.sessionID)
+	if err != nil {
+		return err
+	}
+	_, err = cs.BeginFrameTransition(string(target), 0, 0, av.deviceScaleFactor)
+	return err
+}
+
+// resizeWindow resizes the browser window, retrying a transient timeout once.
+func (av *liveViewApplyViewportAdmitted) resizeWindow() liveViewApplyViewportAdmittedFlow {
+	av.lv.beginSizeChange()
 	boundsAction := windowBoundsAction{width: av.width, height: av.height}
 	if err := av.run(viewportSetTimeout, boundsAction); err != nil {
 		// One retry, and ONLY for a deadline timeout (2026-08-13 UAT: "could
@@ -1032,6 +1061,7 @@ func (av *liveViewApplyViewportAdmitted) logOutcome() {
 		"device_scale_factor": av.deviceScaleFactor,
 		"scale_applied":       av.scaleApplied,
 		"compensated":         av.compensated,
+		"window_kept":         av.windowFits,
 		// What compensation actually asked Chrome for (0 when it never ran).
 		// Present so a recurrence of the DSF-2 shrink is diagnosable from the
 		// log alone — reconstructing it by hand produced two wrong models.
@@ -1066,6 +1096,7 @@ func (av *liveViewApplyViewportAdmitted) cacheMeasurement() (bool, bool, error) 
 		// no way for anything downstream to notice. Zeroing instead makes the
 		// next input event re-fetch from the tab that is actually live.
 		av.lv.cssViewportW, av.lv.cssViewportH = 0, 0
+		av.lv.cssViewportVersion++
 		av.lv.cssViewportScale = 0
 		av.lv.mu.Unlock()
 		logger.WarnCF(
@@ -1084,6 +1115,7 @@ func (av *liveViewApplyViewportAdmitted) cacheMeasurement() (bool, bool, error) 
 	}
 	av.lv.cssViewportW = int(av.actualW)
 	av.lv.cssViewportH = int(av.actualH)
+	av.lv.cssViewportVersion++
 	if av.scaleApplied {
 		av.lv.cssViewportScale = av.deviceScaleFactor
 		// lastAppliedScale survives cache invalidation on purpose: the CDP
@@ -1389,6 +1421,7 @@ func (lv *LiveView) invalidateCSSViewportCache() {
 	lv.mu.Lock()
 	lv.cssViewportW, lv.cssViewportH = 0, 0
 	lv.cssViewportScale = 0
+	lv.cssViewportVersion++
 	lv.mu.Unlock()
 }
 
@@ -1477,9 +1510,12 @@ func (lv *LiveView) reapplyViewportToNewTarget(tabCtx context.Context) bool {
 		return true
 	}
 	lv.viewportReapplyInFlight = true
+	done := make(chan struct{})
+	lv.viewportReapplyDone = done
 	lv.mu.Unlock()
 
 	go func() {
+		defer close(done)
 		for {
 			lv.mu.Lock()
 			target := lv.viewportReapplyTargetCtx
@@ -1491,6 +1527,7 @@ func (lv *LiveView) reapplyViewportToNewTarget(tabCtx context.Context) bool {
 			lv.mu.Lock()
 			if !lv.viewportReapplyPending {
 				lv.viewportReapplyInFlight = false
+				lv.viewportReapplyDone = nil
 				lv.mu.Unlock()
 				return
 			}
@@ -1499,6 +1536,24 @@ func (lv *LiveView) reapplyViewportToNewTarget(tabCtx context.Context) bool {
 		}
 	}()
 	return true
+}
+
+// awaitViewportReapply waits until a new tab has got the size of the panel. A tab
+// measured before that has the size of the window as it was, and counts as failed.
+func (lv *LiveView) awaitViewportReapply(ctx context.Context) error {
+	for {
+		lv.mu.Lock()
+		done := lv.viewportReapplyDone
+		lv.mu.Unlock()
+		if done == nil {
+			return nil
+		}
+		select {
+		case <-done:
+		case <-ctx.Done():
+			return fmt.Errorf("waiting for the size of the new tab: %w", ctx.Err())
+		}
+	}
 }
 
 // reapplyViewportPass applies and measures the new target once. Failed browser
@@ -1569,7 +1624,7 @@ const viewportInputFetchBackoff = 3 * time.Second
 // empty.
 func (lv *LiveView) rescaleToCSSViewport(tabCtx context.Context, x, y, capW, capH float64) (rx, ry float64, ok bool) {
 	lv.mu.Lock()
-	cssW, cssH := lv.cssViewportW, lv.cssViewportH
+	cssW, cssH, version := lv.cssViewportW, lv.cssViewportH, lv.cssViewportVersion
 	inBackoff := !lv.nextFetchAfter.IsZero() && time.Now().Before(lv.nextFetchAfter)
 	lv.mu.Unlock()
 
@@ -1604,7 +1659,9 @@ func (lv *LiveView) rescaleToCSSViewport(tabCtx context.Context, x, y, capW, cap
 		}
 
 		lv.mu.Lock()
-		lv.cssViewportW, lv.cssViewportH = int(w), int(h)
+		if lv.cssViewportVersion == version {
+			lv.cssViewportW, lv.cssViewportH = int(w), int(h)
+		}
 		// Restore the device scale alongside the dimensions. Page.getLayoutMetrics
 		// cannot report the scale, so this refill used to set width/height and
 		// leave cssViewportScale at zero — meaning that after ANY cache
@@ -1614,7 +1671,9 @@ func (lv *LiveView) rescaleToCSSViewport(tabCtx context.Context, x, y, capW, cap
 		// whose CDP override actually landed on this tab and is still in force
 		// on it, so restoring it here is a statement of fact, not a guess (it is
 		// zero only when no scale was ever successfully applied).
-		lv.cssViewportScale = lv.lastAppliedScale
+		if lv.cssViewportVersion == version {
+			lv.cssViewportScale = lv.lastAppliedScale
+		}
 		lv.nextFetchAfter = time.Time{}
 		lv.viewportFetchFailures = 0
 		lv.mu.Unlock()
@@ -1688,6 +1747,7 @@ func (lv *LiveView) viewportBasisForCapture(tabCtx context.Context, capW, capH, 
 
 	key := viewportBasisKey(capW, capH, cssW, cssH)
 	lv.mu.Lock()
+	version := lv.cssViewportVersion
 	if lv.basisProbeKey == key && !lv.basisProbeAt.IsZero() &&
 		time.Since(lv.basisProbeAt) < viewportBasisProbeTTL {
 		w, h := lv.basisProbeW, lv.basisProbeH
@@ -1747,7 +1807,9 @@ func (lv *LiveView) viewportBasisForCapture(tabCtx context.Context, capW, capH, 
 		// Refresh it from the verified read and map through that — exact ratio
 		// math, with no dependence on a recorded device scale factor.
 		lv.mu.Lock()
-		lv.cssViewportW, lv.cssViewportH = int(tabW), int(tabH)
+		if lv.cssViewportVersion == version {
+			lv.cssViewportW, lv.cssViewportH = int(tabW), int(tabH)
+		}
 		lv.mu.Unlock()
 		lv.warnBasisOnce(key,
 			"live view: input rescale — the remembered browser-tab size was out of date; refreshed it from the tab itself so clicks land where they are aimed",
