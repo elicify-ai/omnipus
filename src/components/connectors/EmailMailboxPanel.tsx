@@ -68,13 +68,13 @@ import {
   deleteAgentMailbox,
   fetchAgents,
   fetchWorkspace,
-  fetchWorkspaces,
   isWorker,
   isApiError,
   ApiError,
 } from '@/lib/api'
 import { fetchMailFolders, mintMailSignaturePreviewToken } from '@/lib/api/mail'
 import type { Mailbox, MailboxConfigureRequest } from '@/lib/api'
+import { activeWorkspacesQueryOptions } from '@/lib/workspaceQueries'
 import { AdvancedDisclosure } from '@/components/shared/AdvancedDisclosure'
 import { useUiStore } from '@/store/ui'
 import { logError } from '@/lib/telemetry'
@@ -451,8 +451,7 @@ export function EmailMailboxPanel({ open, onOpenChange, mailbox, mailboxes = [] 
   })
 
   const { data: workspaces = [], isError: workspacesError } = useQuery({
-    queryKey: ['workspaces'],
-    queryFn: () => fetchWorkspaces(),
+    ...activeWorkspacesQueryOptions,
     enabled: open,
   })
 

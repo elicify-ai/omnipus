@@ -137,11 +137,24 @@ type managedChromeCmdline struct {
 //     nothing about the tabCapture tap. Do not re-add the flag on the
 //     strength of T1 numbers.
 //
-//     Known consequence, accepted: on a host WITH a real audio device (any
-//     developer machine, as opposed to the headless Linux pod this was tuned
-//     on) the captured tab's audio also plays out of the local speakers. That
-//     is a real annoyance and worth fixing — but not by muting the source.
-//     See the audio-routing follow-up rather than reaching for this flag.
+// One flag is ADDED for sound: --disable-audio-output. Chrome then has no
+// speakers to play to, so no tab is heard on the computer that runs Omnipus:
+// not the shown one, not another one, not one opened later, and not after the
+// panel closes. The live view still gets the sound. Measured on Linux with
+// Chrome 160.0.8195.19 on 2026-12-29, a 440 Hz tone captured from a tab:
+//
+//	no flag                 capture RMS 0.17678   nonzero 32/32
+//	--disable-audio-output  capture RMS 0.17629   nonzero 32/32
+//	--mute-audio            capture RMS 0         nonzero 0/32
+//
+// With a stand-in for the speakers, the tab that was not captured played there
+// at RMS 0.17676 without the flag, and nothing was written there with it. A
+// 61 s video played with 0 of 1830 frames dropped, with and without the flag.
+//
+// The flag also counts when the window is visible (Headless false): a person
+// who looks at that window sees the pages but hears nothing from it. A Chrome
+// that Omnipus only connects to (CDPURL) is not launched here and keeps its
+// sound.
 //
 // cdppipe itself contributes the pipe-specific flags (--remote-debugging-pipe,
 // --no-first-run, --no-default-browser-check, --user-data-dir, about:blank),
@@ -174,6 +187,9 @@ func chromeHardeningBaseFlags() []string {
 		// omnipus additions (pre-pipe managedExecAllocatorOpts).
 		"--disable-crash-reporter",
 		"--disable-blink-features=AutomationControlled",
+		// No sound on this computer's speakers; the live view still gets it.
+		// Not --mute-audio, which silences the live view (see above).
+		"--disable-audio-output",
 		"--lang=en-US",
 		// The window starts large. At 1280x720 a panel asking for a
 		// 512-CSS-px-tall viewport at deviceScaleFactor 2 needs 1024 device
