@@ -1,5 +1,8 @@
-import { describe, it, expect, vi, beforeEach, beforeAll } from 'vitest'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { describe, it, expect, vi, afterEach, beforeEach, beforeAll } from 'vitest'
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { queryClient } from '@/lib/queryClient'
+import { supersedeNavigationIntent } from '@/store/session/workspaceEntryFlow'
+import { availableHistoryDetail } from '../../../tests/chat-history-paging/legacy-fixtures'
 import userEvent from '@testing-library/user-event'
 import { act } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -54,6 +57,7 @@ vi.mock('@/lib/api', async (importOriginal) => {
     ...actual,
     fetchAgents: vi.fn(),
     fetchSessions: vi.fn(),
+    fetchSessionDetail: vi.fn(),
     fetchWorkspaces: vi.fn(),
     fetchWorkspace: vi.fn(),
     renameSession: vi.fn(),
@@ -61,7 +65,7 @@ vi.mock('@/lib/api', async (importOriginal) => {
   }
 })
 
-import { fetchAgents, fetchSessions, fetchWorkspaces, fetchWorkspace, renameSession, deleteSession } from '@/lib/api'
+import { ApiError, fetchAgents, fetchSessionDetail, fetchSessions, fetchWorkspaces, fetchWorkspace, renameSession, deleteSession } from '@/lib/api'
 
 function makeSession(overrides: Partial<Session> = {}): Session {
   return {
@@ -137,6 +141,12 @@ function renderModal() {
 const realCloseSearchModal = useUiStore.getState().closeSearchModal
 
 beforeEach(() => {
+  supersedeNavigationIntent()
+  queryClient.clear()
+  vi.mocked(fetchSessionDetail).mockReset().mockImplementation(async (id) => {
+    if (id !== 's-1') throw new ApiError(404, 'Session not found')
+    return availableHistoryDetail(makeSession())
+  })
   vi.mocked(fetchAgents).mockReset().mockResolvedValue([makeAgent()])
   vi.mocked(fetchWorkspaces).mockReset().mockResolvedValue([makeWorkspace()])
   vi.mocked(fetchWorkspace).mockReset().mockResolvedValue(makeWorkspace())
@@ -156,6 +166,12 @@ beforeEach(() => {
     useWorkspacesStore.setState({ activeWorkspaceId: null })
     localStorage.clear()
   })
+})
+
+afterEach(() => {
+  cleanup()
+  supersedeNavigationIntent()
+  queryClient.clear()
 })
 
 describe('SearchModal — immutable owner identity (FR-009, gate round 2)', () => {
@@ -721,7 +737,8 @@ describe('SearchModal — workspace-switch arrow', () => {
     expect(useSessionStore.getState().newChatPrompt).toBeNull()
     expect(send).toHaveBeenCalledTimes(1)
     expect(send).toHaveBeenNthCalledWith(1, { type: 'attach_session', session_id: target.id })
-    expect(fetchWorkspace).toHaveBeenCalledWith('ws-1')
+    expect(fetchSessionDetail).toHaveBeenCalledExactlyOnceWith(target.id)
+    expect(fetchWorkspace).not.toHaveBeenCalled()
     expect(mockNavigate).toHaveBeenCalledWith({ to: '/workspaces/$workspaceId/chat', params: { workspaceId: 'ws-1' } })
     await waitFor(() => expect(useUiStore.getState().searchModalOpen).toBe(false))
     expect(useSessionStore.getState().sessionByWorkspace).toStrictEqual({
@@ -750,7 +767,7 @@ describe('SearchModal — workspace-switch arrow', () => {
     await waitFor(() => expect(screen.getByText('Session One')).toBeInTheDocument())
     // Network failure after the modal has loaded; the real entry resolver must
     // retain the committed chat, never fall back to a blank or guessed main.
-    vi.mocked(fetchSessions).mockRejectedValueOnce(new Error('restore unavailable'))
+    vi.mocked(fetchSessionDetail).mockRejectedValueOnce(new Error('restore unavailable'))
 
     await user.click(screen.getByTestId('workspace-switch-arrow'))
 
@@ -773,7 +790,7 @@ describe('SearchModal — workspace-switch arrow', () => {
     act(() => useChatStore.getState().sendMessage('Must not send to the retained source chat', { clientMessageId: 'failed-restore-send' }))
     expect(send, 'FR-004: failed entry must not emit source-session frames stamped with the target workspace').not.toHaveBeenCalled()
     expect(useChatStore.getState().outboundQueue, 'FR-004: unresolved sends cannot be queued for later misdelivery').toStrictEqual([])
-    vi.mocked(fetchSessions).mockResolvedValueOnce([makeSession()])
+    vi.mocked(fetchSessionDetail).mockResolvedValue(availableHistoryDetail(makeSession()))
     const retry = useUiStore.getState().toasts.find((toast) => toast.message === 'Could not restore your last conversation. Retry to try again.')?.action
     expect(retry?.label).toBe('Retry')
     act(() => retry!.onClick())
@@ -794,16 +811,17 @@ describe('SearchModal — workspace-switch arrow', () => {
     })
     renderModal()
     await waitFor(() => expect(screen.getByText('Session One')).toBeInTheDocument())
-    let resolveListing!: (sessions: Session[]) => void
-    vi.mocked(fetchSessions).mockReturnValueOnce(new Promise<Session[]>((resolve) => { resolveListing = resolve }))
+    let resolveDetail!: (detail: Awaited<ReturnType<typeof fetchSessionDetail>>) => void
+    vi.mocked(fetchSessionDetail).mockReturnValueOnce(new Promise((resolve) => { resolveDetail = resolve }))
     await user.click(screen.getByTestId('workspace-switch-arrow'))
+    await waitFor(() => expect(fetchSessionDetail).toHaveBeenCalledExactlyOnceWith(target.id))
     expect(useSessionStore.getState().resolvingSessionForWorkspace['ws-1']).toBe(true)
     act(() => useChatStore.getState().sendMessage('Must not cross workspaces before validation', { clientMessageId: 'loading-restore-send' }))
     // Soft assertion still fails the case, but lets the controlled promise
     // settle so the red run does not leave a dangling shared restore job.
     expect.soft(send).not.toHaveBeenCalled()
     expect(useChatStore.getState().outboundQueue).toStrictEqual([])
-    await act(async () => { resolveListing([makeSession()]) })
+    await act(async () => { resolveDetail(availableHistoryDetail(makeSession())) })
     expect(useSessionStore.getState().activeSessionId).toBe(target.id)
     expect(send.mock.calls.map(([frame]) => frame)).toStrictEqual([{ type: 'attach_session', session_id: target.id }])
   })
