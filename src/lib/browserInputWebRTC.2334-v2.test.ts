@@ -1,3 +1,4 @@
+import { tabId, tabOperand } from '../../tests/browser-live-tab-operand'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { serverReport } from '../../tests/browser-input-v2-packet-fixture'
 import { decodeBrowserInput } from './browserInputCodec'
@@ -7,7 +8,7 @@ const offerSdp = 'v=0\r\na=candidate:1 1 udp 2122260223 192.0.2.1 5000 typ host\
 const baseTime = 1_000_000
 const unansweredMs = 10_000 // #2334 §2
 const tick = (ms = 0) => vi.advanceTimersByTimeAsync(ms)
-const point = { x: 20, y: 30, capture_width: 1280, capture_height: 720 }
+const point = { ...tabOperand(tabId.a), x: 20, y: 30, capture_width: 1280, capture_height: 720 }
 
 class Channel {
   readyState = 'open'
@@ -63,7 +64,7 @@ async function setup() {
 }
 
 function ordered(s: Awaited<ReturnType<typeof setup>>, text: string) {
-  expect(s.session.sendInput({ kind: 'text', text }), `ordered input ${text} sent`).toBe(true)
+  expect(s.session.sendInput({ ...tabOperand(tabId.a), kind: 'text', text }), `ordered input ${text} sent`).toBe(true)
 }
 
 function control(s: Awaited<ReturnType<typeof setup>>, round: number) {
@@ -162,7 +163,7 @@ it.each([true, false])('delivers loss=%s and clears covered button/key state bef
   const s = await setup()
   const peer = s.peers[0]
   expect(s.session.sendInput({ ...point, kind: 'mouse_down', button: 'left' })).toBe(true)
-  expect(s.session.sendInput({ kind: 'key_down', key: 'a', code: 'KeyA' })).toBe(true)
+  expect(s.session.sendInput({ ...tabOperand(tabId.a), kind: 'key_down', key: 'a', code: 'KeyA' })).toBe(true)
   // #2334 S15/K7: M2 certifies server release. This test observes the panel
   // session discarding both held entries, not the server's physical release.
   peer.reliable.receive(response('dropped', 1, 0, 2, lost))
