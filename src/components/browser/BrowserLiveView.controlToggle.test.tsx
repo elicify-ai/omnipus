@@ -58,9 +58,10 @@ vi.mock('@/lib/browserLiveWs', async (importOriginal) => {
   }
 })
 
-vi.mock('@/lib/browserInputWebRTC', async () => {
+vi.mock('@/lib/browserInputWebRTC', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/browserInputWebRTC')>()
   const { dedicatedInputSessionStub } = await import('./dedicatedInputTestUtils')
-  return { BrowserInputWebRTCSession: dedicatedInputSessionStub(mockDedicatedSendInput) }
+  return { ...actual, BrowserInputWebRTCSession: dedicatedInputSessionStub(mockDedicatedSendInput) }
 })
 
 import { BrowserLiveView } from './BrowserLiveView'
@@ -138,15 +139,23 @@ describe('BrowserLiveView — connection lifecycle chip (ADR-040 D6)', () => {
     expect(screen.getByTestId('browser-live-status-chip')).toHaveTextContent('Click to drive')
   })
 
-  it('shows an error chip + message when a server error frame arrives', () => {
-    render(<BrowserLiveView sessionId="s1" agentId="a1" />)
-    act(() => {
-      callbacksRef.current?.onConnected?.()
-      callbacksRef.current?.onError?.('session not found')
-    })
-
-    expect(screen.getByTestId('browser-live-status-chip')).toHaveTextContent('Error')
-    expect(screen.getByText('session not found')).toBeInTheDocument()
+  it('logs a raw socket error and shows only P3 at the interruption deadline', () => {
+    vi.useFakeTimers()
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      render(<BrowserLiveView sessionId="s1" agentId="a1" />)
+      act(() => callbacksRef.current?.onConnected?.())
+      act(() => callbacksRef.current?.onError?.('session not found'))
+      expect(warn.mock.calls.some(args => args.includes('session not found'))).toBe(true)
+      act(() => vi.advanceTimersByTime(14_999)) // #2334 P3, first sign from socket.
+      expect(screen.queryAllByText("The live view isn't connected.")).toEqual([])
+      expect(screen.queryAllByRole('button', { name: 'Retry' })).toEqual([])
+      act(() => vi.advanceTimersByTime(1))
+      expect(screen.getAllByText("The live view isn't connected.")).toHaveLength(1)
+      expect(screen.getAllByRole('button', { name: 'Retry' })).toHaveLength(1)
+      expect(screen.queryByText('session not found')).not.toBeInTheDocument()
+      expect(screen.getByTestId('browser-live-status-chip')).not.toHaveTextContent(/^Error$/)
+    } finally { warn.mockRestore(); vi.useRealTimers() }
   })
 
   // Reviewer finding: browser_status.message was discarded (only f.state was kept),

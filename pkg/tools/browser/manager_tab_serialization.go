@@ -33,11 +33,7 @@ func (m *BrowserManager) acquireLegacyTabCommand(sessionID string) (func(), erro
 // acquireTabCommand waits for its turn at most the page timeout, and not longer
 // than the caller.
 func (m *BrowserManager) acquireTabCommand(caller context.Context, sessionID string) (func(), error) {
-	timeout := m.PageTimeout()
-	if timeout <= 0 {
-		timeout = liveTabCommandTimeout
-	}
-	ctx, cancel := context.WithTimeout(caller, timeout)
+	ctx, cancel := context.WithTimeout(caller, m.tabCommandLimit())
 	defer cancel()
 	return m.acquireLiveTabCommand(ctx, sessionID)
 }

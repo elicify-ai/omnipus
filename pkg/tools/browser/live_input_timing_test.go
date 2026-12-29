@@ -29,13 +29,13 @@ func TestLiveInputTimingStages(t *testing.T) {
 				}
 				return nil
 			})
-			picture := installInputTestPicture(t, lv)
+			installInputTestPicture(t, lv)
 			stages := []string{}
 			budgets := map[string]time.Duration{}
-			in := inputWithTestPicture(picture, LiveInput{Kind: "text", Text: "private text", Timing: &LiveInputTimingObserver{
+			in := LiveInput{Kind: "text", Text: "private text", Timing: &LiveInputTimingObserver{
 				Observe:       func(stage string) { stages = append(stages, stage) },
 				ObserveBudget: func(stage string, remaining time.Duration) { budgets[stage] = remaining },
-			}})
+			}}
 			err := lv.dispatchInputContext(context.Background(), "viewer", in)
 			if failCDP {
 				require.ErrorIs(t, err, expectedError)
@@ -46,7 +46,8 @@ func TestLiveInputTimingStages(t *testing.T) {
 			require.Len(t, budgets, 2, "both initial and Chrome budgets must be observed even on failure")
 			require.Positive(t, budgets["cdp_start"])
 			require.LessOrEqual(t, budgets["cdp_start"], budgets["live_budget"])
-			require.LessOrEqual(t, budgets["live_budget"], interactiveInputTimeout)
+			require.Equal(t, 3*time.Second, interactiveInputTimeout)
+			require.LessOrEqual(t, budgets["live_budget"], 3*time.Second)
 			require.Equal(t, []string{"live_entry", "tab_gate_wait", "tab_gate_acquired", "input_gate_wait", "input_gate_acquired", "admission_done", "cdp_start", "cdp_done"}, stages)
 		})
 	}
@@ -83,12 +84,12 @@ func TestLiveInputTimingIncludesCachedPointerMapping(t *testing.T) {
 		}
 		return nil
 	})
-	picture := installInputTestPicture(t, lv)
+	installInputTestPicture(t, lv)
 	lv.mu.Lock()
 	lv.cssViewportW, lv.cssViewportH = 800, 600
 	lv.mu.Unlock()
 	var stages []string
-	in := inputWithTestPicture(picture, LiveInput{Kind: "mouse_down", Button: "left", HasXY: true, X: 100, Y: 75, CaptureWidth: 400, CaptureHeight: 300, Timing: &LiveInputTimingObserver{Observe: func(stage string) { stages = append(stages, stage) }}})
+	in := LiveInput{Kind: "mouse_down", Button: "left", HasXY: true, X: 100, Y: 75, CaptureWidth: 400, CaptureHeight: 300, Timing: &LiveInputTimingObserver{Observe: func(stage string) { stages = append(stages, stage) }}}
 	require.NoError(t, lv.dispatchInputContext(context.Background(), "viewer", in))
 	require.Len(t, commands, 1)
 	require.Equal(t, float64(200), commands[0].X)

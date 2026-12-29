@@ -48,7 +48,6 @@ func TestViewportNewTargetSkipsImpossibleNoopMeasurement(t *testing.T) {
 		require.False(t, state.Ready)
 		require.Equal(t, string(target), state.TargetID)
 		require.Greater(t, state.Generation, f.before.Generation)
-		require.False(t, f.cs.AcceptsInputGeneration(f.before.CaptureID, f.before.Generation))
 	}
 	applied, err := f.lv.applyViewportContextWithConvergence(context.Background(), next, 800, 600, 1, true)
 	require.NoError(t, err)

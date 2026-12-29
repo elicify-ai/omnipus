@@ -38,6 +38,10 @@ import (
 // Refuses (I-3 step 1/4) any class but ClassSteered or ClassOrdinaryRoot —
 // see steer.Class.Runnable().
 func (al *AgentLoop) reconstructSteeredTurn(rec *session.LifecycleRecord, wake *steer.WakeInput) (*turnState, error) {
+	return al.reconstructSteeredTurnWithRevival(rec, wake, secretCardRevival{})
+}
+
+func (al *AgentLoop) reconstructSteeredTurnWithRevival(rec *session.LifecycleRecord, wake *steer.WakeInput, revival secretCardRevival) (*turnState, error) {
 	if rec == nil {
 		return nil, errors.New("steer: reconstruct: nil record")
 	}
@@ -187,6 +191,9 @@ func (al *AgentLoop) reconstructSteeredTurn(rec *session.LifecycleRecord, wake *
 					if entries[i].Role == "user" && strings.TrimSpace(entries[i].Content) != "" {
 						opts.UserMessage = entries[i].Content
 						opts.InputAlreadyArchived = true
+						if entries[i].ID == revival.entryID {
+							opts.InputOrigin.secretCardWriter = revival.writer
+						}
 						break
 					}
 				}

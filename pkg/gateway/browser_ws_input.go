@@ -171,12 +171,6 @@ func browserInputFrameToLiveInput(frame generated.BrowserInputFrame) browser.Liv
 	if frame.CaptureHeight != nil {
 		in.CaptureHeight = *frame.CaptureHeight
 	}
-	if frame.CaptureId != nil {
-		in.CaptureID = *frame.CaptureId
-	}
-	if frame.CaptureGeneration != nil && *frame.CaptureGeneration > 0 {
-		in.CaptureGeneration = uint64(*frame.CaptureGeneration)
-	}
 
 	return in
 }

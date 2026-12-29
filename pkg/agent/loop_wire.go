@@ -581,7 +581,8 @@ func (rw *registerSharedToolsWire3) registerCoreTools(agent *AgentInstance) {
 			WorkspaceID: origin.WorkspaceID,
 			// FR-043: the tool's decision; a start is re-checked at
 			// dispatch and dequeue (FR-044).
-			Operation: busOperation(origin.Operation),
+			Operation:           busOperation(origin.Operation),
+			ExplicitSendMessage: true,
 		})
 	})
 	// Peer and reply forms (session-core U8): the router resolves the live
