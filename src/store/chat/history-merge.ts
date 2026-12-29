@@ -430,13 +430,14 @@ export function bindHistoryEntries(bucket: SessionChatState, entries: readonly S
  * stays the list that counts, but a media reference in it has no file name: the
  * sent items it names by that exact reference come along to name them. A file
  * saved under a path is never paired by its name, which two files can share.
- * The model the message was sent with isn't saved either; Generate again needs it.
+ * The model and the file references the message was sent with aren't saved
+ * either; Generate again needs them.
  */
 function withSentDetails(entry: SessionHistoryEntry, bucket: SessionChatState): ChatMessage {
   if (entry.role !== 'user' || !entry.clientMessageId) return entry
   const sent = Object.values(bucket.messagesById).find(row => row.role === 'user' && (row.clientMessageId ?? row.id) === entry.clientMessageId)
   if (sent?.role !== 'user') return entry
-  const saved: ChatMessage = sent.sentModel ? { ...entry, sentModel: sent.sentModel } : entry
+  const saved: ChatMessage = { ...entry, ...(sent.sentModel ? { sentModel: sent.sentModel } : {}), ...(sent.mediaRefs ? { mediaRefs: sent.mediaRefs } : {}) }
   if (saved.media?.length || !(sent.attachments?.length || sent.media?.length)) return saved
   if (!saved.attachments?.length) return { ...saved, attachments: sent.attachments, media: sent.media }
   const savedRefs = new Set(saved.attachments.filter(file => file.path.startsWith('media://')).map(file => mediaRefURL(file.path)))
