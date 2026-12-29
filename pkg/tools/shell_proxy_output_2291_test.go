@@ -64,7 +64,7 @@ func TestShellProxyAddressKeepsAddressButHidesLogin2291(t *testing.T) {
 	require.Zero(t, approval.callCount(), "no card under Auto")
 	require.Equal(t, int32(1), proxied.Load())
 	require.Zero(t, unexpected.Load())
-	want := "http://[FILTERED]:@" + tool.proxy.Addr() + "\n"
+	want := "http://[FILTERED]:run@" + tool.proxy.Addr() + "\n"
 	equalProxyOutput2291(t, "foreground result", result.ForLLM, want)
 	equalProxyOutput2291(t, "foreground feedback", result.ForUser, want)
 }
@@ -87,10 +87,12 @@ func TestShellForegroundAutoMasksObservedOneTimeProxyLogin2291(t *testing.T) {
 	parsed, err := url.Parse(strings.TrimSpace(string(address)))
 	require.True(t, err == nil && parsed != nil && parsed.User != nil, "the saved address must be a URL with a login")
 	require.True(t, parsed.Scheme == "http" && parsed.Host == tool.proxy.Addr(), "the saved address must point to the fixture proxy")
+	password, present := parsed.User.Password()
+	require.True(t, present && password == "run", "the child proxy URL must carry the fixed proxy password")
 	login := parsed.User.Username()
 	require.True(t, regexp.MustCompile(`^once-[0-9a-f]+$`).MatchString(login), "the saved proxy login must be a one-time login")
 
-	want := "http://[FILTERED]:@" + tool.proxy.Addr() + "\n"
+	want := "http://[FILTERED]:run@" + tool.proxy.Addr() + "\n"
 	for _, output := range []struct{ surface, text string }{
 		{"foreground model output", result.ForLLM},
 		{"foreground user output", result.ForUser},

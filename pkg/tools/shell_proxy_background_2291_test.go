@@ -42,7 +42,7 @@ const (
 func TestShellBackgroundGitDoesNotStoreProxyLogin2291(t *testing.T) {
 	tool, ctx, _ := proxyCommandFixture2291(t)
 
-	wantProxyAuth := "Basic " + base64.StdEncoding.EncodeToString([]byte(fakeProxyLogin2291+":"))
+	wantProxyAuth := "Basic " + base64.StdEncoding.EncodeToString([]byte(fakeProxyLogin2291+":run"))
 	var servedViaProxy atomic.Int32
 	// A stand-in proxy that answers for the made-up repository host itself.
 	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -90,7 +90,7 @@ func TestShellBackgroundGitDoesNotStoreProxyLogin2291(t *testing.T) {
 	require.NotNil(t, start)
 	require.False(t, start.IsError, "background git did not start")
 	result := waitProxyCommand2291(t, done)
-	require.False(t, result.IsError, "background git failed: %s", result.ForLLM)
+	require.False(t, result.IsError, "background Git failed")
 	require.Contains(t, result.ForLLM, "refs/heads/main", "git did not list the fixture repository")
 	require.Positive(t, servedViaProxy.Load(), "git did not go through the stand-in proxy")
 

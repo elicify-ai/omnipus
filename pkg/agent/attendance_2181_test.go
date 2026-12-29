@@ -385,11 +385,10 @@ func (f *att2181Fixture) att2181AwaitRunFor(t *testing.T, tkID string, wantCalls
 
 func TestAttendance_WhoStartedRoot_Table(t *testing.T) {
 	cases := []struct {
-		name        string
-		kind        string // scheduled | manual-person | run-task-origin | run-task-noorigin | occurrence | plan-person
-		wantRaised  bool   // (a)/(b): an approval must be raised; (c): never
-		wantDest    string // "run" | "origin": which chat the approval names
-		wantRefusal bool   // (c): the refusal names tool, command and rule
+		name       string
+		kind       string // scheduled | manual-person | run-task-origin | run-task-noorigin | occurrence | plan-person
+		wantRaised bool   // a checked run must raise an approval
+		wantDest   string // "run" | "origin": which chat the approval names
 	}{
 		// #2305: an active checked scheduled task waits in its own run chat.
 		{name: "scheduled checked task waits in its run chat", kind: "scheduled", wantRaised: true, wantDest: "run"},
@@ -398,8 +397,8 @@ func TestAttendance_WhoStartedRoot_Table(t *testing.T) {
 		{name: "task calendar Run now asks in its own run chat (a)", kind: "occurrence", wantRaised: true, wantDest: "run"},
 		// (b) — manual via run_task with a person-chat origin.
 		{name: "task manual run_task with person chat origin asks in the origin chat (b)", kind: "run-task-origin", wantRaised: true, wantDest: "origin"},
-		// (b)-else-(c) — manual via run_task, no person-chat origin.
-		{name: "task manual run_task without origin refuses and names command (c)", kind: "run-task-noorigin", wantRaised: false, wantRefusal: true},
+		// FR-012: an active unchecked run does not depend on an origin chat.
+		{name: "unchecked manual run_task without origin runs without a card", kind: "run-task-noorigin"},
 		// (a) — plan approved/played by a person (InitiatedBy nil): the
 		// member run's own chat.
 		{name: "plan member of person-started plan asks in its run chat (a)", kind: "plan-person", wantRaised: true, wantDest: "run"},
@@ -424,8 +423,7 @@ func TestAttendance_WhoStartedRoot_Table(t *testing.T) {
 			// ordering oracle ("a person must answer before it runs") is
 			// observable — mode "approve" answered instantaneously, which
 			// made the old never-executed check unsatisfiable by the
-			// fixture's own semantics. (c) rows never see an approval; their
-			// mode is irrelevant and stays "approve".
+			// fixture's own semantics. The unchecked row raises no card.
 			if tc.wantRaised {
 				f.approver.mode = "hold"
 				t.Cleanup(f.approver.release2181) // a failing row must not park its turn forever
@@ -485,12 +483,16 @@ func TestAttendance_WhoStartedRoot_Table(t *testing.T) {
 
 			case "run-task-noorigin":
 				tk := f.newAtt2181Task(t, "agent-run-task-no-chat", "")
+				require.False(t, tk.AskBeforeApprovalSteps, "fixture: the active run starts unchecked")
 				sess, err := f.te.StartTaskNowAs(context.Background(), tk.ID,
 					&task.Initiator{AgentID: testDefaultAgentID, Depth: 0})
 				require.NoError(t, err)
 				require.NotEmpty(t, sess)
 				runSession = sess
-				f.att2181AwaitRunFor(t, tk.ID, 2, tc.wantRaised)
+				require.Eventually(t, func() bool {
+					_, seen := handbackToolReceipt2305(f.prov, att2181AskTool+"-0")
+					return seen
+				}, 15*time.Second, 20*time.Millisecond, "the active unchecked run must return the Bash outcome to the model")
 
 			case "plan-person":
 				// Plan approved by a PERSON (InitiatedBy nil — the same write
@@ -576,20 +578,12 @@ func TestAttendance_WhoStartedRoot_Table(t *testing.T) {
 				return
 			}
 
-			// (c): refused at once — no approval may be raised...
-			require.Empty(t, reqs,
-				"an unreachable root must refuse at once (FR-019); an approval request was raised instead")
-			// ...and the refusal must name the tool, the exact command and the ask rule.
-			if tc.wantRefusal {
-				denial := f.att2181ModelFacingDenial(t)
-				require.Contains(t, denial, att2181AskTool,
-					"FR-019: the refusal must name the tool %q", att2181AskTool)
-				require.Contains(t, denial, att2181AskCommand,
-					"FR-019: the refusal must name the exact command %q so a schedule owner can "+
-						"allow it deliberately; refusal was: %s", att2181AskCommand, denial)
-				require.Contains(t, strings.ToLower(denial), "ask",
-					"FR-019: the refusal must name the ask rule that refused the call; refusal was: %s", denial)
-			}
+			// Pinned to the actual no-origin active start above, not a headless wake.
+			require.Empty(t, reqs, "an ordinary call in the unchecked run must raise no card")
+			require.True(t, f.stub.wasCalled2181(), "Bash must have executed")
+			result, seen := handbackToolReceipt2305(f.prov, att2181AskTool+"-0")
+			require.True(t, seen)
+			require.Equal(t, "bash stub executed", result)
 		})
 	}
 }

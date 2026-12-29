@@ -459,14 +459,29 @@ func net5WaitProxyToken(t *testing.T, workdir, label string) string {
 	return ""
 }
 
-func net5HTTPProxyTokenFromRaw(t *testing.T, raw, label string) string {
+func net5HTTPProxyTokenFromRaw(t *testing.T, raw, addr, label string) string {
 	t.Helper()
-	raw = strings.TrimSpace(raw)
-	u, err := url.Parse(raw)
-	if err != nil || u == nil || u.User == nil || u.User.Username() == "" {
-		t.Fatalf("fixture: %s proxy URL %q has no token user", label, raw)
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u == nil || u.User == nil || u.Scheme != "http" || u.Host != addr {
+		t.Fatalf("%s: the child did not receive an authenticated URL for the fixture proxy", label)
 	}
-	return u.User.Username()
+	login := u.User.Username()
+	if !regexp.MustCompile(`^once-[0-9a-f]{32}$`).MatchString(login) {
+		t.Fatalf("%s: the child did not receive an unmasked one-time login", label)
+	}
+	if password, ok := u.User.Password(); !ok || password != "run" {
+		t.Fatalf("%s: the child URL does not carry the fixed proxy password", label)
+	}
+	return login
+}
+
+func net5ReadChildSettings(t *testing.T, work string) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(work, "child-settings.txt"))
+	if err != nil {
+		t.Fatal("could not read the child proxy settings fixture")
+	}
+	return string(data)
 }
 
 func net5FindInt(t *testing.T, output, prefix, label string) int {
@@ -568,7 +583,7 @@ func net5ParseProbe(t *testing.T, output, label string) net5ProbeObs {
 		}
 	}
 	if obs.bind == "" {
-		t.Fatalf("fixture: %s probe output missing bind result: %q", label, output)
+		t.Fatalf("fixture: %s probe output missing bind result", label)
 	}
 	return obs
 }
@@ -598,22 +613,20 @@ func TestNet5B1AutoProxyPortsAndToken(t *testing.T) {
 	net5WriteProbe(t, work, append(append([]int(nil), allowedPorts...), 45678))
 	tool, approvals := net5NewTool(t, work, ShellModeAuto, proxy, nil, nil)
 	ctx := net5Ctx(t, work, net5NewSessionID(t))
-	res := tool.Execute(ctx, map[string]any{"command": "probe && echo local-only", "timeout_seconds": 30})
+	res := tool.Execute(ctx, map[string]any{"command": `printf '%s' "$HTTP_PROXY" > child-settings.txt && probe && echo local-only`, "timeout_seconds": 30})
 	if res == nil || res.IsError {
-		t.Fatalf("B1 Auto proxy command failed: %+v", res)
+		t.Fatal("B1 Auto proxy command failed")
 	}
 	if !strings.Contains(res.ForLLM, "local-only") {
-		t.Errorf("B1 Auto proxy: output = %q, want local-only", res.ForLLM)
+		t.Error("B1 Auto proxy output is missing local-only")
 	}
-	obs := net5ParseProbe(t, res.ForLLM, "B1")
-	if obs.httpProxy == "" {
-		t.Errorf("B1 Auto proxy: HTTP_PROXY is empty")
-	} else {
-		u, parseErr := url.Parse(obs.httpProxy)
-		if parseErr != nil || u == nil || u.User == nil || u.User.Username() == "" {
-			t.Errorf("B1 Auto proxy: HTTP_PROXY = %q has no token", obs.httpProxy)
+	login := net5HTTPProxyTokenFromRaw(t, net5ReadChildSettings(t, work), proxy.Addr(), "B1")
+	for _, shown := range []string{res.ForLLM, res.ForUser} {
+		if !strings.Contains(shown, "HTTP_PROXY=http://[FILTERED]:run@"+proxy.Addr()+"\n") || strings.Contains(shown, login) {
+			t.Fatal("B1: shown output did not hide the actual child login while retaining the proxy address")
 		}
 	}
+	obs := net5ParseProbe(t, res.ForLLM, "B1")
 	for _, port := range allowedPorts {
 		got := obs.connects[port]
 		if got == "" {
@@ -644,24 +657,16 @@ func TestNet5B2AutoTwoCommandsDifferentTokens(t *testing.T) {
 	t.Cleanup(func() { _ = proxy.Close() })
 	tool, approvals := net5NewTool(t, work, ShellModeAuto, proxy, nil, nil)
 	ctx := net5Ctx(t, work, net5NewSessionID(t))
-	var tokens []string
-	for i := 0; i < 2; i++ {
-		res := tool.Execute(ctx, map[string]any{"command": `printf '%s' "$HTTP_PROXY"`, "timeout_seconds": 30})
-		if res == nil || res.IsError {
-			t.Fatalf("fixture: B2 Auto command %d failed: %+v", i, res)
+	var logins [2]string
+	for i := range logins {
+		res := tool.Execute(ctx, map[string]any{"command": `printf '%s' "$HTTP_PROXY" > child-settings.txt`, "timeout_seconds": 30})
+		if res == nil || res.IsError || res.ExitCode == nil || *res.ExitCode != 0 {
+			t.Fatalf("B2 Auto: command %d did not finish successfully", i)
 		}
-		raw := strings.TrimSpace(res.ForLLM)
-		u, parseErr := url.Parse(raw)
-		if parseErr != nil || u == nil || u.User == nil || u.User.Username() == "" {
-			t.Fatalf("fixture: B2 Auto command %d: HTTP_PROXY = %q has no token", i, raw)
-		}
-		tokens = append(tokens, u.User.Username())
+		logins[i] = net5HTTPProxyTokenFromRaw(t, net5ReadChildSettings(t, work), proxy.Addr(), "B2 Auto")
 	}
-	if len(tokens) != 2 {
-		t.Fatalf("fixture: B2 collected %d tokens, want 2", len(tokens))
-	}
-	if tokens[0] == tokens[1] {
-		t.Errorf("B2 Auto two commands: tokens equal %q, want different", tokens[0])
+	if logins[0] == logins[1] {
+		t.Error("B2 Auto: the two commands received the same login")
 	}
 	if approvals.count() != 0 {
 		t.Errorf("B2 Auto two commands: approval requests = %d, want 0", approvals.count())
@@ -1255,21 +1260,16 @@ func TestNet5V5TwoCommandsAutoOffDifferentLogins(t *testing.T) {
 	proxy := net5TestProxy(t)
 	tool, approvals := net5NewTool(t, work, ShellModeAsk, proxy, nil, nil)
 	ctx := net5Ctx(t, work, net5NewSessionID(t))
-	var tokens []string
-	for i := 0; i < 2; i++ {
-		res := tool.Execute(ctx, map[string]any{"command": `printf '%s' "$HTTP_PROXY"`, "timeout_seconds": 30})
-		if res == nil || res.IsError {
-			t.Fatalf("V5 Auto off two commands: command %d failed: %+v", i, res)
+	var logins [2]string
+	for i := range logins {
+		res := tool.Execute(ctx, map[string]any{"command": `printf '%s' "$HTTP_PROXY" > child-settings.txt`, "timeout_seconds": 30})
+		if res == nil || res.IsError || res.ExitCode == nil || *res.ExitCode != 0 {
+			t.Fatalf("V5 Auto off: command %d did not finish successfully", i)
 		}
-		raw := strings.TrimSpace(res.ForLLM)
-		u, parseErr := url.Parse(raw)
-		if parseErr != nil || u == nil || u.User == nil || u.User.Username() == "" {
-			t.Fatalf("V5 Auto off two commands: command %d HTTP_PROXY has no token (raw=%q)", i, raw)
-		}
-		tokens = append(tokens, u.User.Username())
+		logins[i] = net5HTTPProxyTokenFromRaw(t, net5ReadChildSettings(t, work), proxy.Addr(), "V5 Auto off")
 	}
-	if tokens[0] == tokens[1] {
-		t.Errorf("V5 Auto off two commands: tokens equal %q, want different", tokens[0])
+	if logins[0] == logins[1] {
+		t.Error("V5 Auto off: the two commands received the same login")
 	}
 	if approvals.count() != 0 {
 		t.Errorf("V5 Auto off two commands: approval requests = %d, want 0", approvals.count())
@@ -1594,7 +1594,7 @@ func TestNet5B9DenyRuleRefusedNoToken(t *testing.T) {
 	}
 }
 
-func net5CheckProxyEnvOutput(t *testing.T, output, label string) {
+func net5CheckProxyEnvOutput(t *testing.T, output, addr, label string) {
 	t.Helper()
 	values := map[string]string{}
 	keys := []string{"HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"}
@@ -1608,35 +1608,14 @@ func net5CheckProxyEnvOutput(t *testing.T, output, label string) {
 		}
 	}
 	if len(values) != len(keys) {
-		t.Fatalf("fixture: B10 %s output missing proxy settings: %q", label, output)
+		t.Fatalf("B10 %s: child output is missing proxy settings", label)
 	}
-	first := ""
+	first := values[keys[0]]
 	for _, key := range keys {
-		raw := values[key]
-		if raw == "" {
-			t.Errorf("B10 %s: %s is empty", label, key)
-			continue
-		}
-		u, err := url.Parse(raw)
-		if err != nil || u == nil {
-			t.Errorf("B10 %s: %s = %q cannot parse: %v", label, key, raw, err)
-			continue
-		}
-		if u.User == nil {
-			t.Errorf("B10 %s: %s = %q has no user info", label, key, raw)
-			continue
-		}
-		if u.User.Username() == "" {
-			t.Errorf("B10 %s: %s = %q has empty token", label, key, raw)
-		}
-		password, hasPassword := u.User.Password()
-		if !hasPassword || password == "" {
-			t.Errorf("B10 %s: %s = %q has empty password", label, key, raw)
-		}
-		if first == "" {
-			first = raw
-		} else if raw != first {
-			t.Errorf("B10 %s: %s = %q differs from %q", label, key, raw, first)
+		value := values[key]
+		net5HTTPProxyTokenFromRaw(t, value, addr, label+" "+key)
+		if value != first {
+			t.Errorf("B10 %s: %s differs from the first child proxy setting", label, key)
 		}
 	}
 }
@@ -1651,12 +1630,12 @@ func TestNet5B10ChildProxySettingsForeground(t *testing.T) {
 	t.Cleanup(func() { _ = proxy.Close() })
 	tool, approvals := net5NewTool(t, work, ShellModeAuto, proxy, nil, nil)
 	ctx := net5Ctx(t, work, net5NewSessionID(t))
-	command := `printf 'HTTP_PROXY=%s\nHTTPS_PROXY=%s\nhttp_proxy=%s\nhttps_proxy=%s\n' "$HTTP_PROXY" "$HTTPS_PROXY" "$http_proxy" "$https_proxy"`
+	command := `printf 'HTTP_PROXY=%s\nHTTPS_PROXY=%s\nhttp_proxy=%s\nhttps_proxy=%s\n' "$HTTP_PROXY" "$HTTPS_PROXY" "$http_proxy" "$https_proxy" > child-settings.txt`
 	res := tool.Execute(ctx, map[string]any{"command": command, "timeout_seconds": 30})
 	if res == nil || res.IsError {
-		t.Fatalf("fixture: B10 foreground command failed: %+v", res)
+		t.Fatal("B10 foreground command failed")
 	}
-	net5CheckProxyEnvOutput(t, res.ForLLM, "foreground")
+	net5CheckProxyEnvOutput(t, net5ReadChildSettings(t, work), proxy.Addr(), "foreground")
 	if approvals.count() != 0 {
 		t.Errorf("B10 foreground: approval requests = %d, want 0", approvals.count())
 	}
@@ -1674,13 +1653,14 @@ func TestNet5B10ChildProxySettingsBackground(t *testing.T) {
 	owner := net5NewSessionID(t)
 	ctx := net5Ctx(t, work, owner)
 	t.Cleanup(func() { tool.sessionManager.KillAllForSession(owner) })
-	command := `printf 'HTTP_PROXY=%s\nHTTPS_PROXY=%s\nhttp_proxy=%s\nhttps_proxy=%s\nGIT_HTTP_PROXY_AUTHMETHOD=%s\n' "$HTTP_PROXY" "$HTTPS_PROXY" "$http_proxy" "$https_proxy" "$GIT_HTTP_PROXY_AUTHMETHOD"`
+	command := `printf 'HTTP_PROXY=%s\nHTTPS_PROXY=%s\nhttp_proxy=%s\nhttps_proxy=%s\nGIT_HTTP_PROXY_AUTHMETHOD=%s\n' "$HTTP_PROXY" "$HTTPS_PROXY" "$http_proxy" "$https_proxy" "$GIT_HTTP_PROXY_AUTHMETHOD" > child-settings.txt`
 	sid := net5BgStart(t, tool, ctx, command, 30, "B10 background")
-	status, output := net5BgWait(t, tool, ctx, sid, 10*time.Second, "B10 background")
+	status, _ := net5BgWait(t, tool, ctx, sid, 10*time.Second, "B10 background")
 	if status != string(StatusDone) {
 		t.Errorf("B10 background: status = %q, want done", status)
 	}
-	net5CheckProxyEnvOutput(t, output, "background")
+	output := net5ReadChildSettings(t, work)
+	net5CheckProxyEnvOutput(t, output, proxy.Addr(), "background")
 	gotGitAuth := ""
 	for _, rawLine := range strings.Split(output, "\n") {
 		line := strings.TrimSpace(rawLine)
