@@ -223,11 +223,12 @@ func (c *s05226CardResolver) requireSubmitted(t *testing.T, done <-chan bool) {
 // over (spec S-052.24; FR-052's "A card before a handover"). RED on a tree
 // without the check: there the handover goes out.
 func TestParity_S052_24_HandoverRefusedOnPasswordOrCode_M107(t *testing.T) {
+	notices := captureHandoverNotices(t)
 	cfg := parityCfg(t)
-	cfg.TakeControlEnabled = true // the row needs the handover to reach the page check
+	cfg.LiveViewEnabled, cfg.TakeControlEnabled = true, true // reach the page check
 	ssrf := security.NewSSRFChecker([]string{"127.0.0.1", "localhost", "c.localhost"})
 	registry := tools.NewToolRegistry()
-	mgr := registerToolsForTestAs(t, registry, cfg, ssrf,
+	registerToolsForTestAs(t, registry, cfg, ssrf,
 		func(mgr *BrowserManager) ManagerResolver {
 			// No M-40b exception: this agent may ask for a stored login.
 			return &s052HandoverResolver{fixedResolver: newFixedResolver(mgr), j3LoginAccess: j3LoginAccess{mayAsk: true}}
@@ -252,14 +253,14 @@ func TestParity_S052_24_HandoverRefusedOnPasswordOrCode_M107(t *testing.T) {
 	res := parityExec(t, registry, "browser_handover", map[string]any{
 		"reason": "the person can finish the sign-in"})
 	wantM107(res, "request_secret", "the password field")
-	require.False(t, mgr.Live().IsStoodDown(testSessionID), "the password refusal did not hand over (S-052.24)")
+	requireNoHandoverNotice(t, notices)
 
 	// A field for a one-time code: the way is ask_person.
 	parityNavigate(t, registry, pages.MainURL("/code"))
 	res = parityExec(t, registry, "browser_handover", map[string]any{
 		"reason": "the person can give the code"})
 	wantM107(res, "ask_person", "the one-time-code field")
-	require.False(t, mgr.Live().IsStoodDown(testSessionID), "the code refusal did not hand over (S-052.24)")
+	requireNoHandoverNotice(t, notices)
 
 	// Nothing was handed over: the tab still works for the agent.
 	read := parityExec(t, registry, "browser_get_text", map[string]any{"selector": "#code-title"})

@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import type { WsConnection } from '@/lib/ws'
+import { refreshAgentsAndTeams } from '@/lib/agentAndTeamLists'
 import { queryClient } from '@/lib/queryClient'
 
 // Review finding 13: reconnectedAt used to be cleared by NOTHING — once set,
@@ -92,9 +93,10 @@ export const useConnectionStore = create<ConnectionStore>((set, get) => ({
         : current.lastDisconnectWasTerminal,
       disconnectedAssistantMessageId: connected ? null : current.disconnectedAssistantMessageId,
     })
-    if (becameConnected) {
-      void queryClient.invalidateQueries({ queryKey: ['agents'] })
-    }
+    // After a drop the teams can have changed unannounced as well. On the first
+    // connection of a page load they have just been read.
+    if (justReconnected) refreshAgentsAndTeams(queryClient)
+    else if (becameConnected) void queryClient.invalidateQueries({ queryKey: ['agents'] })
     if (justReconnected) {
       // Review finding 13: without this, reconnectedAt (and therefore the
       // `active` flag every "Up to date"/status consumer derives from it)

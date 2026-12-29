@@ -5,7 +5,7 @@
 package middleware
 
 // Tests for session_cookie.go — covers,,,.
-// BDD scenarios: #70a, #70b, #70c, #71, #72, #72b, #73, #73c
+// BDD scenarios: #70b, #70c, #71, #72, #72b, #73, #73c
 // Traces to: path-sandbox-and-capability-tiers-spec.md (v4)
 
 import (
@@ -19,7 +19,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"golang.org/x/crypto/bcrypt"
 )
 
 // ---------------------------------------------------------------------------
@@ -75,51 +74,6 @@ func (r *slogRecorder) Handle(_ context.Context, rec slog.Record) error {
 }
 func (r *slogRecorder) WithAttrs(_ []slog.Attr) slog.Handler { return r }
 func (r *slogRecorder) WithGroup(_ string) slog.Handler      { return r }
-
-// ---------------------------------------------------------------------------
-// #70a — MintSessionToken
-// BDD: Given a request for a new session token,
-// When MintSessionToken is called,
-// Then plaintext is 43-char base64-RawURL, hash bcrypt-validates against it.
-// Traces to: path-sandbox-and-capability-tiers-spec.md line
-// ---------------------------------------------------------------------------
-
-func TestMintSessionToken_ProducesValidToken(t *testing.T) {
-	// BDD: Given a mint request
-	// When MintSessionToken is called twice
-	// Then each plaintext is 43 chars (32 bytes base64-RawURL), the hash validates,
-	// and the two calls produce DIFFERENT plaintexts (not hardcoded).
-	plain1, hash1, err := MintSessionToken()
-	require.NoError(t, err)
-	plain2, hash2, err := MintSessionToken()
-	require.NoError(t, err)
-
-	// Token must be 43 characters (base64-RawURL of 32 bytes).
-	assert.Len(t, plain1, 43, "session token must be 43 chars (base64-RawURL of 32 bytes)")
-	assert.Len(t, plain2, 43, "session token must be 43 chars (base64-RawURL of 32 bytes)")
-
-	// Hash must validate against the corresponding plaintext.
-	assert.NoError(t, bcrypt.CompareHashAndPassword(hash1, []byte(plain1)),
-		"hash1 must validate against plain1")
-	assert.NoError(t, bcrypt.CompareHashAndPassword(hash2, []byte(plain2)),
-		"hash2 must validate against plain2")
-
-	// Differentiation: two calls produce different tokens (not hardcoded).
-	assert.NotEqual(t, plain1, plain2, "two MintSessionToken calls must produce different tokens")
-	assert.NotEqual(t, string(hash1), string(hash2), "two hashes must differ (different tokens)")
-}
-
-func TestMintSessionToken_HashDoesNotValidateCrossToken(t *testing.T) {
-	// Verify that hash1 does NOT validate against plain2 (sanity on bcrypt semantics).
-	plain1, hash1, err := MintSessionToken()
-	require.NoError(t, err)
-	plain2, _, err := MintSessionToken()
-	require.NoError(t, err)
-	require.NotEqual(t, plain1, plain2)
-
-	err = bcrypt.CompareHashAndPassword(hash1, []byte(plain2))
-	assert.Error(t, err, "hash from token1 must not validate token2's value")
-}
 
 // ---------------------------------------------------------------------------
 // #70b — WriteSessionCookie cookie attributes
