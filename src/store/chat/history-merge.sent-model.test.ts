@@ -135,3 +135,69 @@ it('R4 keeps two different choices with their own saved rows when regenerated in
 it('R5 keeps the picked local model and provider when the saved row replaces it without reload', async () => {
   await checkSavedReplacement([sentCase('local', LOCAL)])
 })
+
+type RereadCase = Pick<SentCase, 'clientId' | 'savedId'> & {
+  model: NonNullable<SentCase['model']>
+  fileRef: string
+  mediaId: string
+}
+
+async function checkSecondHistoryRead(cases: RereadCase[], regenerateOrder = cases) {
+  const { socket, deliver } = historyTransport()
+  const messages = () => socket.sent.filter(frame => frame.type === 'message')
+  const readWire = (frames: MessageFrame[]) => frames.map(frame => ({
+    id: frame.client_message_id, content: frame.content, session: frame.session_id, agent: frame.agent_id,
+    origin: frame.origin, model: selection(frame), files: frame.media,
+  }))
+  const expectedWire = (items: RereadCase[], key: 'clientId' | 'savedId') => items.map(item => ({
+    id: item[key], content: CONTENT, session: SID, agent: 'mia',
+    origin: { kind: 'chat', session_id: SID }, model: item.model, files: [item.fileRef],
+  }))
+  for (const item of cases) {
+    useChatStore.getState().sendMessage(CONTENT, {
+      clientMessageId: item.clientId, ...item.model, mediaRefs: [item.fileRef],
+      attachments: [{ type: 'file', url: `/api/v1/media/${item.mediaId}`, filename: FILE_NAME, contentType: FILE_TYPE }],
+    })
+    deliver({ type: 'done', session_id: SID })
+  }
+  expect(readWire(messages()), 'Original send before either read: each model and exact upload ref').toStrictEqual(expectedWire(cases, 'clientId'))
+
+  const size = { limit: 20, min_rows: 1 }
+  const saved = cases.map((item, index) => entry(index + 1, {
+    id: item.savedId, client_message_id: item.clientId, content: CONTENT,
+    attachments: [{ type: 'file', path: item.fileRef, size: 1024, mime_type: FILE_TYPE }],
+  }))
+  const responseBody = JSON.stringify(page(saved, { info: size }))
+  const reads: { method: string; path: string; query: Record<string, string> }[] = []
+  const fetchHistory = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(input instanceof Request ? input.url : String(input), 'http://localhost')
+    const method = init?.method ?? (input instanceof Request ? input.method : 'GET')
+    reads.push({ method, path: url.pathname, query: Object.fromEntries(url.searchParams) })
+    return new Response(responseBody, { headers: { 'Content-Type': 'application/json' } })
+  })
+  vi.stubGlobal('fetch', fetchHistory)
+  const wantRead = { method: 'GET', path: `/api/v1/sessions/${SID}/messages`, query: { limit: '20', min_rows: '1' } }
+  for (const count of [1, 2]) {
+    await useChatStore.getState().loadLatestHistory(SID, size)
+    expect(fetchHistory, `history request count after read ${count}`).toHaveBeenCalledTimes(count)
+    expect(reads, `read ${count} used the same saved-history endpoint and query`).toStrictEqual(Array.from({ length: count }, () => wantRead))
+    const bucket = useChatStore.getState().sessionsById[SID]
+    expect(bucket?.history.requests.latest.status, `read ${count} settled without error`).toBe('idle')
+    expect(bucket?.history.readerPositions, `read ${count} selected the same saved occurrences`).toStrictEqual(saved.map(row => row.history_position))
+    expect(bucket?.messageOrder.filter(id => bucket.messagesById[id]?.role === 'user'), `read ${count} shows only the saved user IDs`).toStrictEqual(cases.map(item => item.savedId))
+    for (const item of cases) expect(bucket?.messagesById[item.clientId], 'the original row cannot serve the resend').toBeUndefined()
+  }
+
+  for (const item of regenerateOrder) useChatStore.getState().resendMessage(item.savedId)
+  expect(readWire(messages().slice(cases.length)), 'Generate again after second history read: each saved message keeps its exact file ref and picked model').toStrictEqual(expectedWire(regenerateOrder, 'savedId'))
+}
+
+it('R6 keeps the exact upload and picked model after a second read of the same saved row', async () => {
+  await checkSecondHistoryRead([{ ...sentCase('reread-one'), model: HOSTED, fileRef: FILE_REF, mediaId: 'sent-model-report' }])
+})
+
+it('R7 keeps two different uploads and picks with their own saved rows after a second read', async () => {
+  const first = { ...sentCase('reread-first'), model: HOSTED, fileRef: FILE_REF, mediaId: 'sent-model-report' }
+  const second = { ...sentCase('reread-second'), model: OTHER, fileRef: 'media://workspace/sales/sent-model-report-two', mediaId: 'sent-model-report-two' }
+  await checkSecondHistoryRead([first, second], [second, first])
+})

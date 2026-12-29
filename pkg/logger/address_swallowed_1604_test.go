@@ -85,7 +85,7 @@ func Test1604AddressMaskingFinishesWithinBudget(t *testing.T) {
 	const (
 		chunk = "//a:b?token=c@d "
 		size  = 200_000
-		limit = 2 * time.Second
+		limit = addressLargeInputMaskBudget1604
 	)
 	input := strings.Repeat(chunk, size/len(chunk))
 	if len(input) != size {
@@ -178,7 +178,7 @@ func Test1604AddressMaskingV6LeavesNoCredentialFragments(t *testing.T) {
 // Keep a real named query assignment in every generated input. Only its
 // value contains zz; the surrounding fragments are varied independently.
 func Test1604AddressMaskingV6NamedQueryValueNeverSurvives(t *testing.T) {
-	const seed, samples, budget = 160406, 2_000, time.Second
+	const seed, samples, budget = 160406, 2_000, addressNamedQueryMaskBudget1604
 	rng := rand.New(rand.NewPCG(seed, seed))
 	draw := func(parts []string) string { return parts[rng.IntN(len(parts))] }
 	prefixes := []string{"", "GET ", "Bearer example ", "Authorization: Token example; ", `"quoted" `, `{"token":"example"} `}

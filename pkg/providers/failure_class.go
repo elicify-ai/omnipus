@@ -122,6 +122,8 @@ func networkFailureReason(err error) string {
 		// server: EOF"). A failed attempt never carries a clean end of
 		// stream: that is a success, never classified.
 		return FailureReasonConnectionDropped
+	case isClosedWhileSending(err):
+		return FailureReasonConnectionDropped
 	}
 	return networkReasonFromText(strings.ToLower(err.Error()))
 }
@@ -145,8 +147,25 @@ func networkReasonFromText(msg string) string {
 		strings.Contains(msg, "unexpected eof"), strings.Contains(msg, "goaway"), strings.Contains(msg, "stream error:"),
 		msg == "eof", strings.HasSuffix(msg, ": eof"):
 		return FailureReasonConnectionDropped
+	case strings.Contains(msg, "write tcp") && strings.Contains(msg, "use of closed network connection"):
+		return FailureReasonConnectionDropped // see isClosedWhileSending
 	}
 	return ""
+}
+
+// isClosedWhileSending reports a provider that closed the connection while
+// the request was still being written: net/http notices the close first and
+// the write then fails with net.ErrClosed. The same error on a read means our
+// own side closed the body (common.IsBodyClosedStreamError), so it is not one.
+func isClosedWhileSending(err error) bool {
+	var op *net.OpError
+	for errors.As(err, &op) {
+		if op.Op == "write" {
+			return errors.Is(op.Err, net.ErrClosed)
+		}
+		err = op.Err
+	}
+	return false
 }
 
 func isTLSFailure(err error) bool {
