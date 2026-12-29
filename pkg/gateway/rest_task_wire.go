@@ -113,7 +113,7 @@ func (a *restAPI) taskLastActivityAt(t task.Task) (time.Time, bool) {
 // taskAssigneeWarning resolves Task.assignee_warning (founder decision
 // 2026-09-15): why t's assigned agent cannot finish it, from the SAME answer
 // the task run's pre-run check and the agent task tools use
-// (agent.AgentLoop.TaskAssigneeCannotFinish), judged against the criteria and
+// (agent.AgentLoop.TaskCannotBeFinished), judged against the criteria and
 // Definition of Done on its goal record g — else the task's own criteria.
 // Returns "" when the task has no agent, is done or failed, is a checklist
 // card, or nothing knowable stops the agent.
@@ -137,7 +137,7 @@ func (a *restAPI) taskAssigneeWarning(t task.Task, g *goal.Goal) string {
 	if g != nil {
 		judged = append(judged, g.DoD...)
 	}
-	return a.agentLoop.TaskAssigneeCannotFinish(t.AgentID, judged)
+	return a.agentLoop.TaskCannotBeFinished(&t, judged)
 }
 
 // --- wire mapping -----------------------------------------------------------

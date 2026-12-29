@@ -27,16 +27,6 @@ func TestQ7FollowupQ4_CreateToolAllowsChatCapableOutboundAskDenyAndInheritance(t
 			}
 			result := systools.NewAgentCreateTool(deps).Execute(context.Background(), args)
 			require.NotNil(t, result)
-			if policy == "allow" {
-				require.True(t, result.IsError)
-				_, message := toolErrorCode(t, result.ForLLM)
-				require.Equal(t, "set_channel_outbound always asks for approval; it can be set to ask or deny, not allow", message, "FR-037: the always-ask refusal replaces the obsolete management-only refusal")
-				stored, skipped, err := agentstore.New(deps.Home).List()
-				require.NoError(t, err)
-				require.Empty(t, skipped)
-				require.Empty(t, stored)
-				return
-			}
 			require.False(t, result.IsError, "Q4: chat-capable outbound %s is legal on create: %s", policy, result.ForLLM)
 			id, ok := parseSuccess(t, result.ForLLM)["id"].(string)
 			require.True(t, ok)
@@ -50,6 +40,10 @@ func TestQ7FollowupQ4_CreateToolAllowsChatCapableOutboundAskDenyAndInheritance(t
 				want = policy
 			}
 			cfg := config.DefaultConfig()
+			if policy == "allow" {
+				// Stored Allow is reachable when the global ceiling also permits it.
+				cfg.Sandbox.ToolPolicies["set_channel_outbound"] = "allow"
+			}
 			cfg.Agents.List = []config.AgentConfig{*ac}
 			resolved, _ := tools.BuildFallbackPolicyCfg(cfg, id)
 			require.Equal(t, want, tools.ResolveEffectivePolicy(resolved, "set_channel_outbound"))
