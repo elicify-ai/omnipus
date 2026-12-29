@@ -4,7 +4,10 @@
 
 package task
 
-import "time"
+import (
+	"slices"
+	"time"
+)
 
 // MaxApprovedLogins is how many website logins a person can approve for one
 // task: maxItems of approved_logins and approved_login_references in the
@@ -22,11 +25,14 @@ type ApprovedLogin struct {
 	ApprovedAt time.Time `json:"approved_at"`
 }
 
-// LoginApprovals is a replacement list of approved logins together with the
-// agent the logins were checked against.
+// LoginApprovals is a replacement list of approved logins, or logins to add,
+// together with the agent the logins were checked against.
 type LoginApprovals struct {
 	AgentID string
 	Logins  []ApprovedLogin
+	// Add keeps the approvals the task has and adds Logins. An earlier version
+	// of the same login goes.
+	Add bool
 }
 
 // ErrLoginNotUsable refuses a login that is not a current one of the task's
@@ -61,6 +67,16 @@ func (su *storeUpdateLocked) applyAgentAndLogins() error {
 		approvedAt[login.Reference] = login.ApprovedAt
 	}
 	logins := append([]ApprovedLogin(nil), approvals.Logins...)
+	if approvals.Add {
+		kept := slices.DeleteFunc(slices.Clone(su.t.ApprovedLogins), func(old ApprovedLogin) bool {
+			return slices.ContainsFunc(logins, func(login ApprovedLogin) bool {
+				return login.Reference == old.Reference || login.Site == old.Site && login.Label == old.Label
+			})
+		})
+		if logins = append(kept, logins...); len(logins) > MaxApprovedLogins {
+			return ErrTooManyLogins
+		}
+	}
 	for i := range logins {
 		if at, kept := approvedAt[logins[i].Reference]; kept {
 			logins[i].ApprovedAt = at

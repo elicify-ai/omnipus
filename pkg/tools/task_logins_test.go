@@ -64,21 +64,21 @@ func TestLoginUseForRun_Gate(t *testing.T) {
 	})
 
 	t.Run("nobody_to_ask_and_no_task_store_counts_not_approved", func(t *testing.T) {
-		ctx := WithAutoDenyAsk(WithTranscriptSessionID(context.Background(), "sess-j3-task"), true)
+		ctx := WithScheduledRun(WithTranscriptSessionID(context.Background(), "sess-j3-task"), true)
 		require.Equal(t, LoginNotApproved, LoginUseForRun(ctx, nil, nil, ref),
 			"what can't be checked counts as not approved (fail closed)")
 	})
 
 	t.Run("nobody_to_ask_and_no_task_on_the_session_counts_not_approved", func(t *testing.T) {
 		store, taskOf := j3TaskStoreWith(t, ref)
-		ctx := WithAutoDenyAsk(WithTranscriptSessionID(context.Background(), "sess-other"), true)
+		ctx := WithScheduledRun(WithTranscriptSessionID(context.Background(), "sess-other"), true)
 		require.Equal(t, LoginNotApproved, LoginUseForRun(ctx, store, taskOf, ref),
 			"a session that runs no task has no approval")
 	})
 
 	t.Run("the_tasks_own_approved_login_is_usable", func(t *testing.T) {
 		store, taskOf := j3TaskStoreWith(t, ref)
-		ctx := WithAutoDenyAsk(WithTranscriptSessionID(context.Background(), "sess-j3-task"), true)
+		ctx := WithScheduledRun(WithTranscriptSessionID(context.Background(), "sess-j3-task"), true)
 		require.Equal(t, LoginUsable, LoginUseForRun(ctx, store, taskOf, ref),
 			"the task's approved login types in a run nobody can answer (S-051.1's gate)")
 	})
@@ -88,7 +88,7 @@ func TestLoginUseForRun_Gate(t *testing.T) {
 		// S-051.14's (the tick was taken away): the task's approval list no
 		// longer carries the reference, so the gate refuses.
 		store, taskOf := j3TaskStoreWith(t) // the approval was taken away
-		ctx := WithAutoDenyAsk(WithTranscriptSessionID(context.Background(), "sess-j3-task"), true)
+		ctx := WithScheduledRun(WithTranscriptSessionID(context.Background(), "sess-j3-task"), true)
 		require.Equal(t, LoginNotApproved, LoginUseForRun(ctx, store, taskOf, ref),
 			"the gate reads the task anew on every call: a taken tick refuses")
 	})
@@ -97,7 +97,7 @@ func TestLoginUseForRun_Gate(t *testing.T) {
 		// S-051.8: a plan creates a task and starts it — no person ticked a
 		// login, so the gate refuses.
 		store, taskOf := j3TaskStoreWith(t)
-		ctx := WithAutoDenyAsk(WithTranscriptSessionID(context.Background(), "sess-j3-task"), true)
+		ctx := WithScheduledRun(WithTranscriptSessionID(context.Background(), "sess-j3-task"), true)
 		require.Equal(t, LoginNotApproved, LoginUseForRun(ctx, store, taskOf, ref))
 	})
 
@@ -109,7 +109,7 @@ func TestLoginUseForRun_Gate(t *testing.T) {
 		taskID, err := taskOf("sess-j3-helper")
 		require.NoError(t, err, "fixture: the helper's session resolves")
 		require.Empty(t, taskID, "fixture: a helper's own session names no task")
-		ctx := WithAutoDenyAsk(WithTranscriptSessionID(context.Background(), "sess-j3-helper"), true)
+		ctx := WithScheduledRun(WithTranscriptSessionID(context.Background(), "sess-j3-helper"), true)
 		ctx = WithDelegateSessionID(ctx, "sess-j3-helper")
 		require.Equal(t, LoginNotForHelper, LoginUseForRun(ctx, store, taskOf, ref),
 			"a helper of a run nobody can answer is refused even with the task's approval")
@@ -119,7 +119,7 @@ func TestLoginUseForRun_Gate(t *testing.T) {
 		// S-051.20's gate half: after the helper reports back, the task's OWN
 		// agent types — the same decision path, without the delegate marker.
 		store, taskOf := j3TaskStoreWith(t, ref)
-		ctx := WithAutoDenyAsk(WithTranscriptSessionID(context.Background(), "sess-j3-task"), true)
+		ctx := WithScheduledRun(WithTranscriptSessionID(context.Background(), "sess-j3-task"), true)
 		require.Equal(t, LoginUsable, LoginUseForRun(ctx, store, taskOf, ref))
 	})
 }
