@@ -242,8 +242,9 @@ func clearInstall(name string, env []string) (bool, error) {
 
 // CancelRetries ends every running or waiting RetryServer of the server and
 // waits, for a limited time, until their programs are gone. A removal calls it
-// once, as soon as the server's entry is gone: a later RetryServer sees that
-// itself, and one of a server added again under this name must not be ended.
+// as soon as the server's entry is gone, and again only when it is repeated
+// while there is still none: a later RetryServer sees that itself, and one of a
+// server added again under this name must not be ended.
 func CancelRetries(dataFolder, name string) error {
 	return waitEnded(startsOf(dataFolder, name).cancelRetries(ErrServerRemoved))
 }
