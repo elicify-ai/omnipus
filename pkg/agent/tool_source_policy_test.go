@@ -11,6 +11,7 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/mcp"
+	"github.com/elicify-ai/omnipus/pkg/media"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/tools"
 )
@@ -452,4 +453,21 @@ func testForeignRefreshStaleRegistry(t *testing.T, rebuild func(*AgentLoop, prov
 	// on the new registry, so it stays deny.
 	require.Equal(t, deny, resolve(sourced.Name()),
 		"a name held by another tool stays deny")
+}
+
+// A name whose registration keeps panicking on one agent stays without the
+// default on every later refresh, not only the one that logs it.
+func TestToolSource_RecurringRegistrationPanicStaysWithheld(t *testing.T) {
+	t.Cleanup(tools.SetPolicyDefaultsForTest(func(string) (config.ToolPolicy, bool) {
+		return config.ToolPolicyAsk, true
+	}))
+	sourced := &setterPanicsTool{toolSourceTestTool{name: "mcp_src_k3f9_send"}}
+	setToolSourceForTest(t, newFakeToolSource(sourced))
+	al, _ := newToolSourceTestLoop(t)
+	toolSourceRegistries(t, al)["second"].SetMediaStore(media.NewFileMediaStore())
+	for refresh := 1; refresh <= 3; refresh++ {
+		al.refreshToolSource()
+		require.Equal(t, string(config.ToolPolicyDeny),
+			tools.ResolveEffectivePolicy(&tools.ToolPolicyCfg{}, sourced.Name()), "refresh %d", refresh)
+	}
 }
