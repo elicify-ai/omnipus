@@ -887,6 +887,7 @@ function rawToMessage(raw: RawMessage): Message {
       // live replay_error row carrying this entry id) instead of silently
       // becoming a completed banner. 'ok' stays 'done' as before.
       status: raw.status === 'error' ? 'error' : 'done',
+      ...(raw.turn_id ? { turnId: raw.turn_id } : {}),
       ...(raw.goal_outcome ? { goalOutcome: raw.goal_outcome } : {}),
       // Parent-wake rows are discriminated by the stored subtype, never by
       // their sentence. Cold history has no live-announcement cue.
@@ -990,7 +991,7 @@ function rawToMessage(raw: RawMessage): Message {
 // UsageScreen's "By session" tab is the one caller that passes true, so
 // verifier LLM spend is auditable per-session there (SC-014), not just in
 // the unfiltered token-stats aggregate.
-export interface FetchSessionsOptions { // not-wire-format: client-side call-options bag for fetchSessionPage/fetchSessions; each field becomes an individual query-string param on the request, never a serialized JSON object sent or received over the wire
+export interface FetchSessionsOptions { // not-wire-format: client-side call-options bag for fetchSessionPage/fetchSessions; each field but `signal` becomes an individual query-string param on the request, never a serialized JSON object sent or received over the wire
   includeVerifier?: boolean
   /** ADR-057 FR-091/US-19: direct children of this session id, paged. */
   parentSessionId?: string
@@ -1000,6 +1001,8 @@ export interface FetchSessionsOptions { // not-wire-format: client-side call-opt
   limit?: number
   /** ADR-057 FR-098: offset into the recency-ordered sequence, or a prior next_cursor's value. */
   offset?: number
+  /** Ends the request, and in fetchSessions the whole walk: no further page is asked for. */
+  signal?: AbortSignal
 }
 
 // ADR-057 FR-091/FR-098 (W16d): the paged envelope GET /sessions now always
@@ -1038,7 +1041,7 @@ export async function fetchSessionPage(
   // generated schema rather than a hand-rolled union.
   const resp = await request<{ sessions: RawSession[]; next_cursor?: string; partial_errors?: string[] }>(
     `/sessions${qs}`,
-    undefined,
+    opts?.signal ? { signal: opts.signal } : undefined,
     WireSessionPageSchema as ZodType<{ sessions: RawSession[]; next_cursor?: string; partial_errors?: string[] }>,
   )
   // A non-empty `partial_errors` means one or more agents failed to list
@@ -1116,7 +1119,7 @@ export async function fetchSessions(
   let incomplete = false
   let offset = opts?.offset
   // Safety valve, not a normal exit: the server's own default page size is
-  // 50, so 1000 pages is 50,000 sessions — far past any real install. If a
+  // 50, so 1000 pages is at least 50,000 sessions — far past any real install. If a
   // buggy/malicious server never stops returning next_cursor, this stops the
   // tab from fetch-looping forever instead of quietly capping the result
   // (callers must not mistake "we gave up" for "here is the complete set").
@@ -1131,6 +1134,7 @@ export async function fetchSessions(
       }
     }
     if (!page.nextCursor) return finishSessionFetch(sessions, partialErrors, incomplete)
+    opts?.signal?.throwIfAborted()
     offset = Number(page.nextCursor)
   }
   incomplete = true
