@@ -238,7 +238,11 @@ func cutStepText(text string, limit int) string {
 	if limit <= 0 || len(runes) <= limit {
 		return text
 	}
-	return fmt.Sprintf("%s\n(cut: the first %d of %d characters)", string(runes[:limit]), limit, len(runes))
+	whole := len(runes)
+	if runes = []rune(browser.ShortenNewPage(text)); len(runes) <= limit {
+		return string(runes)
+	}
+	return fmt.Sprintf("%s\n(cut: the first %d of %d characters)", string(runes[:limit]), limit, whole)
 }
 
 // callContext is what a call's tool runs under.
