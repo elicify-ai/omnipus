@@ -650,7 +650,9 @@ export function computePresets(anchor: Date): RecurrencePreset[] {
 function endConditionsEqual(a: RecurrenceEndCondition, b: RecurrenceEndCondition): boolean {
   if (a.kind !== b.kind) return false
   if (a.kind === 'after-count' && b.kind === 'after-count') return a.count === b.count
-  if (a.kind === 'on-date' && b.kind === 'on-date') return a.date.getTime() === b.date.getTime()
+  if (a.kind === 'on-date' && b.kind === 'on-date') {
+    return startOfLocalDay(a.date).getTime() === startOfLocalDay(b.date).getTime()
+  }
   return true
 }
 
@@ -672,6 +674,12 @@ function recurrenceStatesEqual(a: RecurrenceEditorState, b: RecurrenceEditorStat
     }
   }
   return endConditionsEqual(a.end, b.end)
+}
+
+/** Compare the repeat settings without rebuilding a trigger or re-anchoring it. */
+export function sameRecurrence(a: RecurrenceValue, b: RecurrenceValue): boolean {
+  if (a.kind === 'none') return b.kind === 'none'
+  return b.kind === 'rrule' && recurrenceStatesEqual(a.state, b.state)
 }
 
 /** Which preset (if any) the current value matches, for the Select's controlled value. 'custom' is the fallback. */

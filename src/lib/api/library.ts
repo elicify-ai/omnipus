@@ -100,7 +100,7 @@ import type {
   RelationWriteResponse,
   KnowledgeConflictError,
 } from '@/lib/api/generated/openapi-types'
-import { ApiSchemaError, BASE_URL, CSRF_HEADER_NAME, _recordApiSchemaError, buildHeaders, isAbortedBodyRead, readCSRFCookie, request, withCsrfRetry } from './http'
+import { ApiSchemaError, BASE_URL, CSRF_HEADER_NAME, _recordApiSchemaError, answerCutOffByLeaving, buildHeaders, currentUnloadGeneration, isAbortedBodyRead, readCSRFCookie, request, withCsrfRetry } from './http'
 
 // ── Library (library-spec.md) ────────────────────────────────────────────────
 //
@@ -746,6 +746,7 @@ async function attemptPutLibraryVersionedWrite<TRes>(
   resSchema: ZodType<TRes>,
   signal?: AbortSignal,
 ): Promise<LibraryVersionedResult<TRes>> {
+  const startedAtGeneration = currentUnloadGeneration()
   let res: Response
   try {
     res = await fetch(`${BASE_URL}/api/v1${apiPath}`, {
@@ -774,6 +775,8 @@ async function attemptPutLibraryVersionedWrite<TRes>(
   } catch (cause) {
     // A cancelled read is not a malformed response (#1794).
     if (isAbortedBodyRead(cause, signal)) throw cause
+    const cutOff = answerCutOffByLeaving(cause, startedAtGeneration)
+    if (cutOff) throw cutOff
     _recordApiSchemaError(`PUT /api/v1${apiPath}`, 1)
     const schemaErr = new ApiSchemaError(
       `PUT /api/v1${apiPath}`,
@@ -806,6 +809,7 @@ export async function fetchLibraryContentVersioned(
 ): Promise<LibraryVersionedResult<LibraryContentResponse>> {
   const qs = new URLSearchParams({ path }).toString()
   const apiPath = `/library/${encodeURIComponent(workspaceId)}/content?${qs}`
+  const startedAtGeneration = currentUnloadGeneration()
   let res: Response
   try {
     res = await fetch(`${BASE_URL}/api/v1${apiPath}`, { credentials: 'include', headers: buildHeaders() })
@@ -819,6 +823,8 @@ export async function fetchLibraryContentVersioned(
   } catch (cause) {
     // A cancelled read is not a malformed response (#1794).
     if (isAbortedBodyRead(cause)) throw cause
+    const cutOff = answerCutOffByLeaving(cause, startedAtGeneration)
+    if (cutOff) throw cutOff
     _recordApiSchemaError(`GET /api/v1${apiPath}`, 1)
     const schemaErr = new ApiSchemaError(
       `GET /api/v1${apiPath}`,
