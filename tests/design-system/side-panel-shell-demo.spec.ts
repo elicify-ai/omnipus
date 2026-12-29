@@ -13,7 +13,7 @@ const ROW_1280 = 1280
 const CEILING_1280 = Math.min(ROW_1280 * 0.7, ROW_1280 - 0 - 360) // 896 (SP-17)
 const DEFAULT_1280 = Math.max(320, Math.min(720, Math.min(ROW_1280 * 0.7, ROW_1280 - 360), Math.max(0.45 * ROW_1280, 320))) // 576
 const DEFAULT_680 = 320 // panelDefaultWidth(680, 0): the 680px ceiling is exactly 320
-const EVIDENCE_DIR = 'uat/evidence/2026-09-27-side-panel-wave0-fixes'
+const EVIDENCE_DIR = process.env.SIDE_PANEL_DEMO_EVIDENCE_DIR ?? 'uat/evidence/2026-09-27-side-panel-wave0-fixes'
 const PANEL_MIN = 320
 
 const STORY = 'side-panel-shell-demo-workspace'
@@ -332,7 +332,7 @@ test('row 15: swipe inside the mail carousel scrolls content, never closes', asy
 
 // ─────────────────────────── Keyboard walkthrough ──────────────────────────
 
-test('row 16: keyboard — tab to separator, arrows, Home/End, Escape with focus return; Browser Escape releases driving (SP-19)', async ({ page }) => {
+test('row 16: keyboard — tab to separator, arrows, Home/End, Escape with focus return; Browser Escape leaves the preview unchanged (SP-19)', async ({ page }) => {
   await openStory(page, 'docked', 'panel1280x800')
   await page.getByTestId('panel-trigger-library').click()
   await expect(page.getByTestId('side-panel')).toBeVisible()
@@ -374,13 +374,18 @@ test('row 16: keyboard — tab to separator, arrows, Home/End, Escape with focus
   await expect(page.getByTestId('side-panel')).toBeHidden()
   await expect(page.getByTestId('panel-trigger-library')).toBeFocused()
 
-  // SP-19: Escape on the Browser panel NEVER closes it — it releases driving.
+  // SP-19: Escape leaves the Browser panel open without changing the preview.
   await clickPanelTrigger(page, 'browser') // Library docked: compact strip
   await expect(page.getByTestId('side-panel')).toBeVisible()
-  await page.getByTestId('browser-driving-surface').focus()
+  const preview = page.getByTestId('browser-preview-surface')
+  await expect(preview).toHaveText(/This preview is static\./)
+  const previewText = await preview.innerText()
+  await preview.focus()
+  await expect(preview).toBeFocused()
   await page.keyboard.press('Escape')
   await expect(page.getByTestId('side-panel')).toBeVisible() // still open
-  await expect(page.getByTestId('panel-content-browser')).toContainText('Driving released (Escape)')
+  await expect(preview).toBeVisible()
+  expect(await preview.innerText()).toBe(previewText)
   await page.getByTestId('panel-close').click() // only the header ✕ closes it
   await expect(page.getByTestId('side-panel')).toBeHidden()
   await shot(page, 'row-16-keyboard-walkthrough')

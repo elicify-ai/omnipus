@@ -60,6 +60,14 @@ var actionConditionOrder = []ActionCondition{CondVisible, CondStable, CondEnable
 // wrong. It is never silent, which is the point; see gateIndeterminateCount.
 const hitTestIndeterminate = "indeterminate"
 
+// hitOccluded is what the hit test says when something else lies over the
+// element.
+const hitOccluded = "occluded"
+
+// switchedOffLimit is how long a tool waits for an element that is only
+// disabled. The time of the call ends the wait earlier when it is shorter.
+const switchedOffLimit = 5 * time.Second
+
 // ErrNotActionable is the ONLY error type the gate returns on timeout.
 //
 // It keeps the Err prefix rather than the XxxError form the errname linter
@@ -87,6 +95,10 @@ type ErrNotActionable struct {
 }
 
 func (e *ErrNotActionable) Error() string {
+	if e.Failed == CondEnabled {
+		return fmt.Sprintf("%s: element %q is switched off (disabled). Nothing was done to it. "+
+			"Read the page to see what it still needs. If it only needs time, try again.", e.Tool, e.Display)
+	}
 	if e.Detail == "" {
 		return fmt.Sprintf("%s: element %q is not actionable: %s", e.Tool, e.Display, e.Failed)
 	}
@@ -419,7 +431,7 @@ func (el *foundElement) probe(afterFrame bool) (gateProbe, error) {
 			return p, err
 		}
 		if at.Over != "" {
-			p.Hit, p.Occluder = "occluded", at.Over
+			p.Hit, p.Occluder = hitOccluded, at.Over
 		}
 		x, y = at.X, at.Y
 	}
@@ -430,7 +442,9 @@ func (el *foundElement) probe(afterFrame bool) (gateProbe, error) {
 // and is not covered. Tools that act call it before they send anything; tools
 // that only read, and browser_handle_dialog, don't.
 //
-// It returns at once when the page has removed the element.
+// It returns at once when the page has removed the element, and after
+// switchedOffLimit when nothing is missing except that the element is enabled:
+// what it needs is then most likely up to the agent.
 func waitElementActionable(el *foundElement, tool string) (gateOutcome, error) {
 	gateEvalActive.Store(true)
 	defer gateEvalActive.Store(false)
@@ -458,7 +472,9 @@ func waitElementActionable(el *foundElement, tool string) (gateOutcome, error) {
 	everTrue := map[ActionCondition]bool{}
 	lastDetail := map[ActionCondition]string{}
 	answered := false
+	var offSince time.Time // since when nothing but "enabled" is missing
 	for {
+		onlyOff := false
 		first, err := el.probe(false)
 		if isPageGone(err) {
 			return gateOutcome{}, err
@@ -479,6 +495,7 @@ func waitElementActionable(el *foundElement, tool string) (gateOutcome, error) {
 			case !second.Enabled:
 				everTrue[CondStable] = true
 				lastDetail[CondEnabled] = "the element is disabled"
+				onlyOff = second.Hit != hitOccluded
 			case second.Hit == "self" || second.Hit == "descendant":
 				return gateOutcome{HitTest: second.Hit}, nil
 			case second.Hit == hitTestIndeterminate:
@@ -487,6 +504,17 @@ func waitElementActionable(el *foundElement, tool string) (gateOutcome, error) {
 			default:
 				everTrue[CondStable], everTrue[CondEnabled] = true, true
 				lastDetail[CondHitTestable] = "covered by " + second.Occluder
+			}
+		}
+		switch {
+		case !onlyOff:
+			offSince = time.Time{}
+		case offSince.IsZero():
+			offSince = time.Now()
+		case time.Since(offSince) >= switchedOffLimit:
+			noteGateFailure(CondEnabled)
+			return gateOutcome{}, &ErrNotActionable{
+				Failed: CondEnabled, Display: display, Detail: lastDetail[CondEnabled], Tool: tool,
 			}
 		}
 

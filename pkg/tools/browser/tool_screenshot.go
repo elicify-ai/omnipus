@@ -171,11 +171,6 @@ func (t *ScreenshotTool) Execute(ctx context.Context, args map[string]any) *tool
 		return failure
 	}
 	mgr, sid := scope.mgr, scope.sid
-	// The human-control check comes before anything is saved, and again
-	// before anything is handed over.
-	if result := controlledResult(ctx, mgr, scope.key, scope.owner, t.Name(), &t.browserAudit); result != nil {
-		return result
-	}
 	// The pool never closes a browser in which a call runs.
 	defer mgr.EnterCall()()
 	scope.files = fileAccess{agentHome: t.agentHome, restrict: t.restrict}
@@ -186,7 +181,9 @@ func (t *ScreenshotTool) Execute(ctx context.Context, args map[string]any) *tool
 		if notStarted != nil {
 			return notStarted
 		}
-		return jsonResult(map[string]any{"success": true, "recording": rec.place, "video": call.video})
+		return jsonResult(map[string]any{
+			"success": true, "recording": rec.place, "video": call.video, "note": recordingShowsPerson,
+		})
 	case "stop":
 		return stopRecording(ctx, scope)
 	}
@@ -233,11 +230,6 @@ func (t *ScreenshotTool) Execute(ctx context.Context, args map[string]any) *tool
 	if err != nil {
 		return t.failed(ctx, scope, c, element, now.URL, err)
 	}
-	// A person took the wheel meanwhile: the picture may show what they do.
-	if refused := controlledResult(ctx, mgr, scope.key, scope.owner, t.Name(), &t.browserAudit); refused != nil {
-		return refused
-	}
-
 	path, refusal := saveInWorkFolder(ctx, t.Name(), scope.files, name, data)
 	if refusal != nil {
 		return refusal
@@ -258,13 +250,7 @@ func (t *ScreenshotTool) Execute(ctx context.Context, args map[string]any) *tool
 // that it could not draw. loc is empty unless the picture is of an element.
 func (t *ScreenshotTool) failed(ctx context.Context, scope turnScope, c tabCall, loc Locator, address string, err error,
 ) *tools.ToolResult {
-	if taken := controlledResult(ctx, scope.mgr, scope.key, scope.owner, t.Name(), &t.browserAudit); taken != nil {
-		return taken
-	}
 	if closedInChrome(ctx, c.tab) {
-		if scope.owner.IsTurn() {
-			return tools.ErrorResult(ownTabGoneMessage(t.Name(), address))
-		}
 		return tools.ErrorResult(t.Name() + ": the tab was closed before it was finished, so nothing was saved. " +
 			"Look at the open tabs with browser_list_tabs.")
 	}

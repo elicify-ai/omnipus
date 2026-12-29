@@ -8,8 +8,8 @@
  * only network and diagnostic sink are mocked. All recovery oracles remain.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { Session, Workspace, WorkspaceMemberConfig } from '@/lib/api'
-import { fetchSessions, fetchWorkspace, fetchAgents } from '@/lib/api'
+import type { Session, SessionDetail, Workspace, WorkspaceMemberConfig } from '@/lib/api'
+import { fetchSessions, fetchSessionDetail, fetchWorkspace, fetchAgents } from '@/lib/api'
 import { MIA, JIM } from '../../tests/omnipus-l1-ui-red/fixtures'
 import { logDiagnostic } from '@/lib/telemetry'
 import { workspaceEntryBlocksSend } from '@/lib/nav/workspaceEntry'
@@ -23,11 +23,14 @@ import { useUiStore } from './ui'
 import { useWorkspacesStore } from './workspacesStore'
 import { queryClient } from '@/lib/queryClient'
 import { seedCanonicalSession } from '../../tests/unit/fixtures/canonical-session'
+import { availableHistoryDetail } from '../../tests/chat-history-paging/legacy-fixtures'
+import { ApiError } from '@/lib/api-error'
 
 // WU-10: main ids come from generated WorkspaceMemberConfig fields, not a seam mock.
 vi.mock('@/lib/api', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/lib/api')>(),
   fetchSessions: vi.fn(),
+  fetchSessionDetail: vi.fn(),
   fetchWorkspace: vi.fn(),
   fetchAgents: vi.fn(),
 }))
@@ -96,6 +99,8 @@ function retainSourceAndRememberTarget() {
   // D9 legitimately releases prior detail caches during real navigation.
   // Seed this target's validated authority only after the source transition.
   seedCanonicalSession(TARGET, 'mia', TARGET_WS)
+  // Keep outbound authority, but require this entry to check current metadata.
+  void queryClient.invalidateQueries({ queryKey: ['session-detail', TARGET], exact: true, refetchType: 'none' })
 }
 
 function messageFrames(send: ReturnType<typeof vi.fn>) {
@@ -104,7 +109,9 @@ function messageFrames(send: ReturnType<typeof vi.fn>) {
 }
 
 async function settleInputPromises() {
+  await vi.dynamicImportSettled()
   await Promise.allSettled([
+    vi.mocked(fetchSessionDetail).mock.results[0]?.value,
     vi.mocked(fetchSessions).mock.results[0]?.value,
     vi.mocked(fetchWorkspace).mock.results[0]?.value,
     vi.mocked(fetchAgents).mock.results[0]?.value,
@@ -123,10 +130,12 @@ beforeEach(() => {
   useUiStore.setState({ toasts: [] })
   useWorkspacesStore.setState({ activeWorkspaceId: TARGET_WS })
   vi.mocked(fetchSessions).mockResolvedValue([targetSession()])
+  vi.mocked(fetchSessionDetail).mockReset().mockResolvedValue(availableHistoryDetail(targetSession()))
   vi.mocked(fetchWorkspace).mockResolvedValue(targetWorkspace())
 })
 
 afterEach(() => {
+  queryClient.clear()
   vi.restoreAllMocks()
   for (const toast of useUiStore.getState().toasts) useUiStore.getState().removeToast(toast.id)
 })
@@ -170,7 +179,7 @@ describe('workspace-entry recovery — gate round 2', () => {
   it('blocked attempts reuse the existing failed-restore warning and its Retry still recovers the target', async () => {
     retainSourceAndRememberTarget()
     connect()
-    vi.mocked(fetchSessions).mockRejectedValueOnce(new Error('Session list offline'))
+    vi.mocked(fetchSessionDetail).mockRejectedValueOnce(new Error('Session detail offline'))
     await useSessionStore.getState().enterWorkspaceChat(TARGET_WS)
     expect(useUiStore.getState().toasts).toHaveLength(1)
     const warning = useUiStore.getState().toasts[0]
@@ -276,11 +285,16 @@ describe('workspace-entry recovery — gate round 2', () => {
   )
 
   it('a workspace-details failure stays logged but a visible remembered chat restores exactly and can send', async () => {
+    let rejectWorkspace!: (reason: Error) => void
+    vi.mocked(fetchWorkspace).mockReturnValueOnce(new Promise((_resolve, reject) => { rejectWorkspace = reject }))
+    const older = runWorkspaceEntry(TARGET_WS)
+    await vi.dynamicImportSettled()
+    expect(fetchWorkspace).toHaveBeenCalledExactlyOnceWith(TARGET_WS)
     retainSourceAndRememberTarget()
     const send = connect()
-    vi.mocked(fetchWorkspace).mockRejectedValueOnce(new Error('Workspace details offline'))
-
-    await useSessionStore.getState().enterWorkspaceChat(TARGET_WS)
+    await runWorkspaceEntry(TARGET_WS, TARGET)
+    rejectWorkspace(new Error('Workspace details offline'))
+    await older
 
     expect(useSessionStore.getState().activeSessionId).toBe(TARGET)
     expect(useSessionStore.getState().activeAgentId).toBe('mia')
@@ -312,9 +326,13 @@ describe('workspace-entry recovery — gate round 2', () => {
       retainSourceAndRememberTarget()
       if (pointer === 'absent') useSessionStore.setState({ sessionByWorkspace: {} })
       if (pointer === 'absent') localStorage.clear()
-      if (pointer === 'deleted') vi.mocked(fetchSessions).mockResolvedValue([])
+      if (pointer === 'deleted') {
+        vi.mocked(fetchSessions).mockResolvedValue([])
+        vi.mocked(fetchSessionDetail).mockRejectedValueOnce(new ApiError(404, 'Session not found'))
+      }
       if (pointer === 'wrong-workspace') {
         vi.mocked(fetchSessions).mockResolvedValue([{ ...targetSession(), workspace_id: SOURCE_WS }])
+        vi.mocked(fetchSessionDetail).mockResolvedValueOnce(availableHistoryDetail({ ...targetSession(), workspace_id: SOURCE_WS }))
       }
       const member: WorkspaceMemberConfig = { main_session_id: AVA }
       vi.mocked(fetchWorkspace).mockRejectedValueOnce(new Error('Workspace request offline'))
@@ -390,11 +408,12 @@ describe('workspace-entry visibility and supersession — gate round 2', () => {
     retainSourceAndRememberTarget()
     const send = connect()
     const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
-    let resolveSessions!: (sessions: Session[]) => void
-    vi.mocked(fetchSessions).mockImplementationOnce(() => new Promise((resolve) => { resolveSessions = resolve }))
+    let resolveDetail!: (detail: SessionDetail) => void
+    vi.mocked(fetchSessionDetail).mockImplementationOnce(() => new Promise((resolve) => { resolveDetail = resolve }))
     const entry = useSessionStore.getState().enterWorkspaceChat(TARGET_WS)
+    await vi.dynamicImportSettled()
     hidden.mockReturnValue(true)
-    resolveSessions([targetSession()])
+    resolveDetail(availableHistoryDetail(targetSession()))
     await settleInputPromises()
 
     expect(useSessionStore.getState().workspaceEntry).toBeNull()
@@ -412,12 +431,13 @@ describe('workspace-entry visibility and supersession — gate round 2', () => {
   it('New chat supersedes an in-flight network restore; its late response cannot replace the fresh pending send', async () => {
     retainSourceAndRememberTarget()
     const send = connect()
-    let resolveSessions!: (sessions: Session[]) => void
-    vi.mocked(fetchSessions).mockImplementationOnce(() => new Promise((resolve) => { resolveSessions = resolve }))
+    let resolveDetail!: (detail: SessionDetail) => void
+    vi.mocked(fetchSessionDetail).mockImplementationOnce(() => new Promise((resolve) => { resolveDetail = resolve }))
     const entry = useSessionStore.getState().enterWorkspaceChat(TARGET_WS)
+    await vi.dynamicImportSettled()
     beginPairExtra(TARGET_WS, 'mia', vi.fn(), vi.fn())
     useChatStore.getState().sendMessage('Fresh chat wins', { clientMessageId: 'winning-send' })
-    resolveSessions([targetSession()])
+    resolveDetail(availableHistoryDetail(targetSession()))
     await entry
 
     expect(useSessionStore.getState().activeSessionId).toBe('__pending')
