@@ -60,7 +60,7 @@ func newGatewayInputOfferPeer(t *testing.T, ctx context.Context) (*pion.PeerConn
 	return pc, reliable, opened, feedback
 }
 
-func offerGatewayInputClient(t *testing.T, f handlerContextFixture, inputEpoch, offerID int) *gatewayInputClient {
+func offerGatewayInputClient(t *testing.T, f handlerContextFixture, inputEpoch, offerID int, beforeAnswer ...generated.BrowserStatusFrame) *gatewayInputClient {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(f.original, 8*time.Second)
 	t.Cleanup(cancel)
@@ -68,12 +68,24 @@ func offerGatewayInputClient(t *testing.T, f handlerContextFixture, inputEpoch, 
 	raw, err := json.Marshal(generated.BrowserInputOfferFrame{Type: "browser_input_offer", SessionId: "chat", AgentId: f.agentID, OfferId: offerID, InputEpoch: inputEpoch, ControlEpoch: 0, Sdp: pc.LocalDescription().SDP})
 	require.NoError(t, err)
 	f.handler.dispatchDedicatedInputOffer(f.conn, f.state, "fixture-viewer", raw, f.cfg)
+	for _, want := range beforeAnswer {
+		select {
+		case out := <-f.conn.sendCh:
+			require.True(t, f.conn.canSendFrame(out))
+			var notice generated.BrowserStatusFrame
+			require.NoError(t, json.Unmarshal(out.data, &notice))
+			require.Equal(t, want.Type, notice.Type, "missing the expected input notice before the answer")
+			require.Equal(t, want, notice, "input notice before the answer")
+		case <-ctx.Done():
+			t.Fatal("no input notice arrived before the answer")
+		}
+	}
 	select {
 	case out := <-f.conn.sendCh:
 		require.True(t, f.conn.canSendFrame(out))
 		var answer generated.BrowserInputAnswerFrame
 		require.NoError(t, json.Unmarshal(out.data, &answer))
-		require.Equal(t, "browser_input_answer", answer.Type)
+		require.Equal(t, "browser_input_answer", answer.Type, "unexpected frame before the input answer: %s", out.data)
 		require.Equal(t, "chat", answer.SessionId)
 		require.Equal(t, inputEpoch, answer.InputEpoch)
 		require.Equal(t, offerID, answer.OfferId)
@@ -103,6 +115,11 @@ func (c *gatewayInputClient) send(t *testing.T, seq, barrier int, raw string) {
 	t.Helper()
 	var frame generated.BrowserInputFrame
 	require.NoError(t, json.Unmarshal([]byte(raw), &frame))
+	if frame.TabId == "" {
+		attachment := c.fixture.state.commandAttachment()
+		require.NotNil(t, attachment.mgr, "the input fixture must have an attached browser")
+		frame.TabId = activeInputTabID2334(t, attachment.mgr, attachment.panelSessionID)
+	}
 	frame.Type, frame.InputEpoch, frame.ControlEpoch = "browser_input", payloadInt(c.inputEpoch), payloadInt(0)
 	frame.ReliableSeq, frame.GestureBarrier = &seq, &barrier
 	packet, err := webrtc.EncodeInputPacket(frame)
