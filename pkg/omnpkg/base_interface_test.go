@@ -148,6 +148,7 @@ func baseInterfaceKindAndHost(t *testing.T) {
 	t.Run("Host_S4_and_WorkspaceAccess", func(t *testing.T) {
 		require.Equal(t, sorted(
 			"Home func() string",
+			"ConfigPath func() string", // the file UpdateConfig writes
 			"Actor func() string",
 			"RunningConfig func() *config.Config",
 			"UpdateConfig func(func(*config.Config) error) (omnpkg.WriteResult, error)", // I29, B4 R8

@@ -44,8 +44,27 @@ func TestUpdateConfig_RetiredToolLoadingKeys_ByNameOnly(t *testing.T) {
 	t.Run("dropping stored retired values without naming them is accepted", func(t *testing.T) {
 		api := newTestRestAPIWithHome(t)
 		seed(t, api, storedTools)
-		w := rtlPut(api, `{"tools":{"manifest":{},"mcp":{"servers":{}}}}`)
+		w := rtlPut(api, `{"tools":{"manifest":{},"mcp":{"servers":{"github":{"enabled":false,"command":"gh-mcp"}}}}}`)
 		require.Equal(t, http.StatusOK, w.Code, rtlShort(w.Body.String()))
+
+		stored := readConfigOnDisk(t, api)
+		tools, ok := stored["tools"].(map[string]any)
+		require.True(t, ok, "stored tools must remain an object")
+		if rawManifest, present := tools["manifest"]; present {
+			manifest, isObject := rawManifest.(map[string]any)
+			require.True(t, isObject, "stored manifest, if present, must be an object")
+			require.NotContains(t, manifest, "compressed")
+			require.NotContains(t, manifest, "preview_all_lazy")
+		}
+		mcp, ok := tools["mcp"].(map[string]any)
+		require.True(t, ok, "stored MCP settings must remain an object")
+		servers, ok := mcp["servers"].(map[string]any)
+		require.True(t, ok, "stored MCP servers must remain an object")
+		github, ok := servers["github"].(map[string]any)
+		require.True(t, ok, "the save must keep the configured github server")
+		require.Equal(t, false, github["enabled"])
+		require.Equal(t, "gh-mcp", github["command"])
+		require.NotContains(t, github, "deferred")
 	})
 
 	t.Run("a round trip that names the stored values unchanged is refused by name", func(t *testing.T) {
