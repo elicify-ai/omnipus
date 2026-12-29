@@ -812,7 +812,8 @@ The audit log records browser action attempts, not proof that each action finish
 |---|---|---|
 | `browser_upload_file` | Files were attached, or refused | The files and the website |
 | `browser_download` | A download in an agent's tabs ended, was refused or broke off | The file, its size, the website and, if it failed, the reason |
-| `browser_recording` | A recording began or ended | Its folder, and the host of the page the tab showed at that moment (empty when there was none, or when a person was driving at the end) |
+| `browser_recording` | A recording began or ended | Its folder, and the host of the page the tab showed at that moment (empty when there was none) |
+| `browser_person_input` | A person used the browser through its panel, or tried to where people can only watch. Written once per connection, at the first thing that reached the browser, tab buttons and the address bar included, also when a later step then failed; and separately once per connection for the first refused try. Moving the mouse alone is not written | The person and the group of tabs of that first act; for a refused try the reason `watch_only`. Not what they did or typed, and not the page's address |
 | `browser_password_filled` | A password fill was sent; check the result if completion is unconfirmed | The website and the login's name |
 | `browser_login_saved`, `browser_login_loaded`, `browser_login_cleared`, `browser_login_deleted` | A saved sign-in was stored, loaded or deleted, or the browser was signed out | The website; the saved name except for Clear |
 | `task_login_approved`, `task_login_removed` | A change to a task added or removed an approval | The person who saved it, or the agent whose change ended the approval; the task, the website and the login's name |
@@ -832,7 +833,7 @@ You can be signed in on several browsers at once: a laptop, a phone and a tablet
 | Up to 10 browsers | Up to 10 browsers stay signed in at once. Signing in on an 11th ends the one used longest ago. Omnipus remembers the last use only while the server runs, so after the server restarts, browsers not used since then are ended first, earliest sign-in first. |
 | 24 hours | A sign-in lasts exactly 24 hours from the moment you signed in. Using it does not extend it. |
 | Sign out ends this browser only | **Sign out** in the account menu ends the browser you are using. Your other browsers stay signed in. |
-| App tokens are separate | Ending a browser never touches app tokens. A sign-in through the API (`POST /auth/login`) still makes an app token; up to 10 are kept and the oldest is dropped. |
+| App tokens are separate | Ending a browser session from the account menu leaves app tokens alone. Signing in makes no app token, in the browser or through the API (`POST /api/v1/auth/login`); a sign-in with a local account (username and password on this server) removes the ones that earlier versions made for that account at sign-in. The token `omnipus onboard` showed for your account and the one in the file `cli.token` keep working. |
 | After an update | A browser that was signed in before this release signs in once more. Old sign-ins are not carried over. |
 
 ### End a browser you no longer use

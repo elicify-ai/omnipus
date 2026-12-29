@@ -565,32 +565,6 @@ func (ex *agentLoopRunTurnToolsExecute) applyQuarantineAndHooks(tc providers.Too
 		return agentLoopRunTurnToolsExecuteContinue
 	}
 
-	// ADR-085 BROWSER-FR-016/FR-016a: once this turn's control-gate
-	// deferral bound (BROWSER-FR-014, N=3) has been reached, every
-	// LATER control-gated browser tool call short-circuits HERE —
-	// before hooks.BeforeTool, before dispatch, before any CDP
-	// contact, no lease acquisition, no audit action row, no entry
-	// into pkg/tools/browser at all. This is a SEPARATE ledger and
-	// refusal from the quarantine gate immediately above: it shares
-	// this tool-dispatch point and nothing else (see loop.go's
-	// shared-file-chain doc). Never mixes with turnDenialBudget.
-	if isBrowserControlGatedTool(ex.ledgerToolName) && ex.rx.rr.rq.ri.rf.rt.ts.browserControlGateExhausted() {
-		// A held call is shown with a start and an end. One that Stop skips is not
-		// shown as started (#2310 FR-36), so the Stop comes first.
-		if flow, stop := ex.refuseAfterStop(tc); stop {
-			return flow
-		}
-		ex.rx.rr.rq.ri.rf.rt.al.emitEvent(
-			EventKindToolExecSkipped,
-			ex.rx.rr.rq.ri.rf.rt.ts.eventMeta("runTurn", "turn.tool.skipped"),
-			ToolExecSkippedPayload{
-				Tool:   ex.toolName,
-				Reason: "browser_control_gate_exhausted",
-			},
-		)
-		return ex.finishExhaustedBrowserCall(tc)
-	}
-
 	if ex.rx.rr.rq.ri.rf.rt.al.hooks != nil {
 		toolReq, decision := ex.rx.rr.rq.ri.rf.rt.al.hooks.BeforeTool(ex.rx.rr.rq.ri.rf.rt.turnCtx, &ToolCallHookRequest{
 			Meta:      ex.rx.rr.rq.ri.rf.rt.ts.eventMeta("runTurn", "turn.tool.before"),
@@ -1250,43 +1224,6 @@ func (ex *agentLoopRunTurnToolsExecute) settleWaitingCall(tc providers.ToolCall,
 	return ex.settleWaitingRecord(tc, askDenialText(reason), reason, cls.Permanent)
 }
 
-// finishExhaustedBrowserCall records a call held by the turn's deferral bound,
-// without going through dispatch or touching the deferral counter again.
-func (ex *agentLoopRunTurnToolsExecute) finishExhaustedBrowserCall(tc providers.ToolCall) agentLoopRunTurnToolsExecuteFlow {
-	text := browserControlGateExhaustedMessage(ex.toolName)
-	if ex.step != nil {
-		ex.step.refuse(text, false) // Only the enclosing browser_steps owns a card.
-		return agentLoopRunTurnToolsExecuteContinue
-	}
-
-	rt := ex.rx.rr.rq.ri.rf.rt
-	admitted := rt.al.admitToolResult(rt.ts, toolResultAdmission{
-		Tool: tc.Name, ToolCallID: tc.ID, Content: text, ParallelN: len(ex.rx.rr.normalizedToolCalls),
-	})
-	if admitted.Err != nil {
-		return ex.contextWindowExit(admitted.Err)
-	}
-	result := &agentLoopRunTurnToolsExecute{
-		rx: ex.rx, toolName: ex.toolName, toolCallID: tc.ID, recordArgs: ex.recordArgs,
-		toolResult: tools.NewToolResult(text), admitted: admitted,
-		toolResultMsg: admitted.Message, contentForLLM: admitted.Archived.Content,
-		tcRecord: session.ToolCall{
-			ID:               session.ToolCallID(tc.ID),
-			Tool:             ex.toolName,
-			Status:           "cancelled",
-			Parameters:       cloneEventArguments(ex.recordArgs),
-			ParentToolCallID: session.ToolCallID(rt.ts.parentSpawnCallID),
-		},
-	}
-	projection, err := result.persistToolResult()
-	if err != nil {
-		return ex.contextWindowExit(err)
-	}
-	result.announceStart(tc) // no line to a chat app
-	result.emitCompletedToolResult(projection)
-	return agentLoopRunTurnToolsExecuteContinue
-}
-
 // announceCall shows the call in the chat: the start event and, in a chat
 // app, the tool line. A call that starts is announced by startCall, once its
 // start is admitted, so a call that Stop skips is never shown as started
@@ -1800,25 +1737,6 @@ func (ex *agentLoopRunTurnToolsExecute) guardAndDispatch(tc providers.ToolCall) 
 
 	if ex.toolResult == nil {
 		ex.toolResult = tools.ErrorResult("hook returned nil tool result")
-	}
-
-	// ADR-085 BROWSER-FR-012a/FR-013/FR-015: a REAL dispatch (not the
-	// FR-016 short-circuit above, which never reaches here) came back
-	// deferred by the browser control gate. Record it on this turn's
-	// ledger via the STRUCTURAL Deferred field alone — never by
-	// parsing ForLLM's prose — and, on exactly the call that reaches
-	// BROWSER-FR-014's bound (the third), append FR-015's terminal
-	// instruction to this one result's own ForLLM.
-	if ex.toolName == browserOpenTabTool {
-		// The agent has a tab to go on in; a refused address or a failed opening
-		// doesn't count.
-		ts := ex.rx.rr.rq.ri.rf.rt.ts
-		ts.forgetBrowserRefusalsAfterNewTab(ex.rx.rr.rq.ri.rf.rt.al.browserTabsOpenedInTurn(ts.turnID))
-	}
-	if ex.toolResult.Deferred != nil && ex.toolResult.Deferred.Gate == browserControlDeferralGate {
-		if _, justReachedBound := ex.rx.rr.rq.ri.rf.rt.ts.recordBrowserControlDeferral(); justReachedBound {
-			ex.toolResult.ForLLM += browserControlGateBoundReachedNote
-		}
 	}
 
 	// UAT fix (fix/uat-defects-2026-08-22, Defect 1): update this
