@@ -1,5 +1,7 @@
 # ADR-092 — Shell permission modes: Ask / Auto / God Mode; drop the block list; one rule format
 
+**Correction 2026-12-28:** `ExecProxy`, named under D8 next to `SSRFChecker`, was removed. It never carried a `bash` command. `SSRFChecker` and the egress proxy (`pkg/sandbox/egress_proxy.go`) are unchanged.
+
 ## Amended 2026-10-07 — session-core founder decisions
 
 **Dated correction of D1 Delegation source, with D10 preserved.** MAIN task children inherit the main chat's approval state, not the starting extra chat's modifier, within the target's own constraints; the accepted loosening risk is disclosed. Native helpers retain one popup/approval ID; external post-hoc consent remains an explicit separate boundary. Unattended human-approval refusal is unchanged; two tool-policy layers remain.
