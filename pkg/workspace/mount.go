@@ -259,6 +259,15 @@ func isWithinOrEqualPath(candidate, root string) bool {
 // least likely to revisit it.
 func IsBroadMountTarget(resolved string) bool { return isBroadMountTarget(resolved) }
 
+// MountTargetContainsHome reports whether the Omnipus data directory lies
+// inside resolved, by the containment check CheckMountTarget warns on.
+// resolved is the path CheckMountTarget returned. A data directory that can
+// no longer be resolved counts as contained.
+func MountTargetContainsHome(resolved, omnipusHome string) bool {
+	resolvedHome, err := resolveExistingDir(omnipusHome)
+	return err != nil || isWithinOrEqualPath(resolvedHome, resolved)
+}
+
 func isBroadMountTarget(resolved string) bool {
 	if resolved == string(filepath.Separator) {
 		return true
