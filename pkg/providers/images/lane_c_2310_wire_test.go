@@ -227,6 +227,9 @@ func laneCRecordedCall(t *testing.T, p laneCProbe, request Request, path string,
 		laneCField(t, body, "prompt", laneCPrompt)
 		laneCAbsent(t, body, "call_id", "CallID")
 		laneCWireImages(t, p, body, request.Images)
+		if want := laneCRecordedBody(p.provider, request.Images); want != nil && !reflect.DeepEqual(body, want) {
+			t.Errorf("full recorded request body = %#v, want %#v", body, want)
+		}
 		laneCWrite(t, w, response)
 	}))
 	t.Cleanup(srv.Close)
@@ -236,6 +239,28 @@ func laneCRecordedCall(t *testing.T, p laneCProbe, request Request, path string,
 		t.Errorf("requests on the selected row = %d, want 1", got)
 	}
 	laneCResult(t, got, err, picture, [3]*int{&tokens[0], &tokens[1], &tokens[2]})
+}
+
+// ChatGPT run2 and MiniMax run1 probe bodies, with synthetic prompt and starting
+// bytes. Compare the entire object so an otherwise unmentioned field is red.
+func laneCRecordedBody(provider string, inputs []Input) map[string]any {
+	var want map[string]any
+	switch provider {
+	case "openai-chatgpt":
+		want = map[string]any{"model": "gpt-image-2", "prompt": laneCPrompt, "size": "1024x1024", "quality": "medium"}
+	case "minimax-coding-plan":
+		want = map[string]any{"model": "MiniMax-H3-Image", "prompt": laneCPrompt, "size": "1024x1024", "response_format": "b64_json", "output_format": "png"}
+	default:
+		return nil
+	}
+	if len(inputs) > 0 {
+		images := make([]any, 0, len(inputs))
+		for _, input := range inputs {
+			images = append(images, map[string]any{"image_url": laneCDataURL(input)})
+		}
+		want["images"] = images
+	}
+	return want
 }
 
 func laneCWireAuth(t *testing.T, p laneCProbe, r *http.Request) {
