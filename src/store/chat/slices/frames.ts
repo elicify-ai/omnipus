@@ -1057,6 +1057,17 @@ function applyMessageStatusCase(
   }
 }
 
+/** The sentence and detail of an error frame; a frame without a typed error keeps its own message. */
+function errorFrameDisplay(llmError: ReturnType<typeof readLLMErrorFromFrame>, fallback: string): { message: string; detail?: string } {
+  // FR-040 (§11.1/§12.1): keep the detail at every level; the row decides at render time.
+  return llmError ? getLLMErrorDisplay(llmError, true) : { message: fallback, detail: undefined }
+}
+
+/** S-64: an error row that has no turn yet takes the one the browser knows. */
+function keepKnownTurn(message: ChatMessage | undefined, activeTurnId: string | null | undefined): void {
+  if (message && !message.turnId && activeTurnId) message.turnId = activeTurnId
+}
+
 export function createFrameSlice({ set, get, getActiveSid, bucketToForeground, withBucket, syncForeground, showRateLimitEvent, maybeDrainNext, runtime }: FrameContext): FrameSlice {
   return {
     handleFrame: (frame) => {
@@ -1888,10 +1899,7 @@ export function createFrameSlice({ set, get, getActiveSid, bucketToForeground, w
             // AND detail was actually carried — the renderers key off its
             // presence to decide whether to mount the "Technical details"
             // disclosure.
-            const { message: translatedMessage, detail: errorDetail } = llmError
-              // FR-040 (§11.1/§12.1): keep the detail at every level; the row decides at render time.
-              ? getLLMErrorDisplay(llmError, true)
-              : { message: safeMessage, detail: undefined }
+            const { message: translatedMessage, detail: errorDetail } = errorFrameDisplay(llmError, safeMessage)
             // ADR-051 — live→replay dedup. If an error bubble carrying the
             // same `errorEntryId` is already in the foreground bucket (or any
             // bucket routed below), do not push a second one. Pre-checks the
@@ -2102,7 +2110,7 @@ export function createFrameSlice({ set, get, getActiveSid, bucketToForeground, w
                       if (llmError.facts) msg.errorFacts = llmError.facts
                     }
                     // S-64: keep the turn the browser knows, before endTurnState clears it below.
-                    if (resolvedStatus === 'error' && !msg.turnId && draft.activeTurnId) msg.turnId = draft.activeTurnId
+                    if (resolvedStatus === 'error') keepKnownTurn(msg, draft.activeTurnId)
                   }
                   draft.isStreaming = false
                   if (clearReplayingNow) {
@@ -2123,8 +2131,7 @@ export function createFrameSlice({ set, get, getActiveSid, bucketToForeground, w
               if (lastIsSameError) {
                 return produce(b, (draft) => {
                   // S-64: an error bubble without a turn takes the one the browser knows.
-                  const last = lastMsgId ? draft.messagesById[lastMsgId] : undefined
-                  if (last && !last.turnId && draft.activeTurnId) last.turnId = draft.activeTurnId
+                  keepKnownTurn(lastMsgId ? draft.messagesById[lastMsgId] : undefined, draft.activeTurnId)
                   draft.isStreaming = false
                   if (clearReplayingNow) draft.isReplaying = false
                   markTurnFinished(targetSid, draft.activeTurnId)
