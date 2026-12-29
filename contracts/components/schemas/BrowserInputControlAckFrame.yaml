@@ -26,6 +26,10 @@ properties:
     maximum: 9007199254740991
   ok:
     type: boolean
+    description: >-
+      Says whether the person's input connection works. It does not say whether
+      the command itself had an effect; a refused window size has its own
+      browser_status message.
   reason:
     type: string
     maxLength: 512

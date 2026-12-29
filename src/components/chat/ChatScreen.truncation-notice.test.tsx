@@ -16,6 +16,7 @@
  * copied from there).
  */
 
+import { llmErrorUserMessages } from '@/lib/api/generated/llm-error-messages'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, act, screen, within } from '@testing-library/react'
 import * as React from 'react'
@@ -169,7 +170,7 @@ describe('ADR-087 D1 / U6 — truncation notice belongs only to its historical m
     expect(screen.queryByTestId('interrupted-marker')).toBeNull()
   })
 
-  it('D1 precedence: an interrupted AND truncated(max_output_tokens) message shows only "(interrupted)"', async () => {
+  it('D1 precedence: an interrupted AND truncated(max_output_tokens) message shows only the Stop sentence', async () => {
     const now = new Date().toISOString()
     const msg: ChatMessage = {
       id: 'msg_both',
@@ -186,8 +187,8 @@ describe('ADR-087 D1 / U6 — truncation notice belongs only to its historical m
       render(<ChatScreen />)
     })
 
-    expect(within(screen.getByTestId('assistant-message')).getByText('(interrupted)', { exact: true })).toBeInTheDocument()
-    expect(screen.getAllByText('(interrupted)', { exact: true })).toHaveLength(1)
+    expect(within(screen.getByTestId('assistant-message')).getByText(llmErrorUserMessages.turn_canceled, { exact: true })).toBeInTheDocument()
+    expect(screen.getAllByText(llmErrorUserMessages.turn_canceled, { exact: true })).toHaveLength(1)
     expect(screen.queryByTestId('interrupted-marker')).toBeNull()
     expect(screen.queryByTestId('truncated-marker')).toBeNull()
     expect(screen.queryByText('(cut off at the output limit)')).toBeNull()

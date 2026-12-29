@@ -17,26 +17,32 @@
 // These tests assert the OUTCOME the user experiences (which agent id the next
 // message actually carries), not the internal bookkeeping that produces it.
 
-import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { act } from 'react'
 import { useChatStore } from './chat'
 import { useConnectionStore } from './connection'
 import { useSessionStore } from './session'
 import { useWorkspacesStore } from './workspacesStore'
 import { useUiStore } from './ui'
+import { ApiError } from '@/lib/api-error'
+import { queryClient } from '@/lib/queryClient'
+import type { Session } from '@/lib/api'
+import { availableHistoryDetail } from '../../tests/chat-history-paging/legacy-fixtures'
 
 vi.mock('@/lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/api')>()
-  return { ...actual, fetchSessions: vi.fn(), fetchWorkspace: vi.fn() }
+  return { ...actual, fetchSessions: vi.fn(), fetchSessionDetail: vi.fn(), fetchWorkspace: vi.fn() }
 })
 
-import { fetchSessions, fetchWorkspace } from '@/lib/api'
+import { fetchSessions, fetchSessionDetail, fetchWorkspace } from '@/lib/api'
 
 const WS_A = 'ws-alpha'
 const WS_B = 'ws-beta'
 const SESSION_ID = 'sess-mia-created'
 
 function resetStores() {
+  queryClient.clear()
+  localStorage.clear()
   act(() => {
     useChatStore.getState().clearStreamingState()
     useChatStore.setState({
@@ -67,7 +73,8 @@ function resetStores() {
     })
     useWorkspacesStore.setState({ activeWorkspaceId: WS_A })
     useUiStore.setState({ toasts: [] })
-    vi.mocked(fetchSessions).mockReset()
+    vi.mocked(fetchSessions).mockReset().mockResolvedValue([])
+    vi.mocked(fetchSessionDetail).mockReset().mockRejectedValue(new ApiError(404, 'Session not found'))
     // The entry gate now reports a rejected workspace input instead of
     // swallowing it. Supply the network boundary this owner test needs.
     vi.mocked(fetchWorkspace).mockReset().mockImplementation(async (id) => ({
@@ -77,6 +84,20 @@ function resetStores() {
     }))
   })
 }
+
+function setSessionReads(sessions: Session[]) {
+  vi.mocked(fetchSessions).mockResolvedValue(sessions)
+  vi.mocked(fetchSessionDetail).mockImplementation(async (id) => {
+    const session = sessions.find((item) => item.id === id)
+    if (!session) throw new ApiError(404, 'Session not found')
+    return availableHistoryDetail(session)
+  })
+}
+
+afterEach(() => {
+  queryClient.clear()
+  localStorage.clear()
+})
 
 beforeEach(resetStores)
 
@@ -221,7 +242,7 @@ describe('agent precedence — scope and override', () => {
     })
     expect(useSessionStore.getState().activeAgentId).toBe('jim')
 
-    vi.mocked(fetchSessions).mockResolvedValue([
+    setSessionReads([
       {
         id: 'sess-beta',
         agent_id: 'ray',
@@ -254,7 +275,7 @@ describe('agent precedence — scope and override', () => {
         activeAgentId: null,
       })
     })
-    vi.mocked(fetchSessions).mockResolvedValue([
+    setSessionReads([
       {
         id: 'sess-alpha',
         agent_id: 'mia',
