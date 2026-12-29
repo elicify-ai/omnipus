@@ -45,6 +45,7 @@ func TestQ7FollowupQ4_OrdinaryDenyBeatsGodAutoAndRememberedGrants(t *testing.T) 
 		{"R06", "ask", "deny", true, true, true}, {"R07b", "deny", "ask", true, true, true},
 		{"R08", "deny", "", true, false, false}, {"R10", "deny", "", true, true, false},
 		{"R12", "deny", "", true, false, true},
+		{"R15", "deny", "", false, true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := q7Fixture(t, "telegram", "telegram", "jim")
@@ -65,6 +66,12 @@ func TestQ7FollowupQ4_OrdinaryDenyBeatsGodAutoAndRememberedGrants(t *testing.T) 
 			require.Nil(t, entry, "T-10: policy Deny ends before consent")
 			var result map[string]any
 			require.NoError(t, json.Unmarshal([]byte(f.provider.lastToolResult()), &result), "instrument: scripted tool was attempted")
+			if tc.god && tc.perAgent != "deny" {
+				require.Equal(t, "saved", result["status"], "God Mode lifts global Deny and own Ask")
+				t13AssertOutbound(t, f, "telegram", "agent_may_start", []string{"telegram:222"})
+				require.Zero(t, cq2RequestCount(f, sid, "q4-denied"))
+				return
+			}
 			require.NotEqual(t, "saved", result["status"])
 			require.Contains(t, f.provider.lastToolResult(), "denied", "T-10: actual policy refusal, not OMNIPUS_ONLY")
 			t13Unchanged(t, f, before)
