@@ -1,0 +1,194 @@
+package browser
+
+import (
+ "context"
+ "encoding/json"
+ "fmt"
+ "os"
+ "sort"
+ "strconv"
+ "testing"
+ "time"
+
+ "github.com/stretchr/testify/require"
+)
+
+var windowInitial = [...]int{8,10,12,14}
+
+type windowSample struct {
+ Attempts int `json:"attempts"`
+ Measured int `json:"measured"`
+ InWindow int `json:"in_window"`
+ Stuck int `json:"stuck"`
+ Deltas []int64 `json:"-"`
+}
+
+type windowController struct {
+ arm,phase string
+ section, current, tries, stuck, measured,inWindow int
+ calibrate bool
+ byDelay map[int]*windowSample
+ recent []int64
+ ticks int
+ nextAction int
+ assigned, completed, restored [6]int
+ recoveryPictureMS [6][]int64
+ nextTime time.Time
+}
+
+func (w *windowController) recovery(action string, ms *int64) {
+ for i,name:=range waysActions {
+  if name!=action {continue}
+  w.completed[i]++
+  if ms!=nil {w.restored[i]++;w.recoveryPictureMS[i]=append(w.recoveryPictureMS[i],*ms)}
+  return
+ }
+ panic("unknown recovery action")
+}
+
+func (w *windowController) delay() int {
+ if w.calibrate && w.tries<40 {return windowInitial[w.tries%len(windowInitial)]}
+ return w.current
+}
+
+func windowMid(values []int64) int64 {
+ if len(values)==0 {return 4}
+ data:=append([]int64(nil),values...)
+ sort.Slice(data,func(i,j int)bool{return data[i]<data[j]})
+ return data[len(data)/2]
+}
+
+func windowAbs(v int64) int64 {if v<0{return -v};return v}
+
+func (w *windowController) bestInitial() int {
+ best:=windowInitial[0]
+ for _,d:=range windowInitial[1:] {
+  a,b:=w.byDelay[d],w.byDelay[best]
+  if b==nil || a!=nil && (a.Stuck*b.Attempts>b.Stuck*a.Attempts || a.Stuck*b.Attempts==b.Stuck*a.Attempts &&
+      (a.InWindow>b.InWindow || a.InWindow==b.InWindow && windowAbs(windowMid(a.Deltas)-4)<windowAbs(windowMid(b.Deltas)-4))) {best=d}
+ }
+ return best
+}
+
+func (w *windowController) record(d int,offset *int64,stuck,correct bool) {
+ w.tries++
+ row:=w.byDelay[d]
+ if row==nil {row=&windowSample{};w.byDelay[d]=row}
+ row.Attempts++
+ if stuck {row.Stuck++;w.stuck++}
+ if offset!=nil && correct {
+  row.Measured++;w.measured++;row.Deltas=append(row.Deltas,*offset)
+  if *offset>=3 && *offset<=5 {row.InWindow++;w.inWindow++}
+ }
+ if w.calibrate&&w.tries<=40 {
+  if w.tries==40 {w.current=w.bestInitial();w.report("CALIBRATION")}
+  return
+ }
+ w.ticks++
+ if offset!=nil && correct {w.recent=append(w.recent,*offset)}
+ if w.ticks>=5 {
+  if len(w.recent)>=2 {
+   delta:=windowMid(w.recent)
+   if delta<3||delta>5 {w.current=max(0,min(65,w.current+max(-4,min(4,int(delta-4)))))}
+  }
+  w.recent=w.recent[:0];w.ticks=0
+ }
+}
+
+func (w *windowController) assign() string {
+ first,last:=0,4
+ if w.assigned[0]+w.assigned[1]+w.assigned[2]+w.assigned[3]==48 {first,last=4,6}
+ if w.nextAction<first||w.nextAction>=last {w.nextAction=first}
+ for i:=first;i<last;i++ {
+  j:=w.nextAction
+  w.nextAction=first+(j-first+1)%(last-first)
+  if w.assigned[j]>=12 {continue}
+  w.assigned[j]++
+  return waysActions[j]
+ }
+ return ""
+}
+
+func (w *windowController) report(label string) {
+ share:=0.0
+ if w.tries>0 {share=float64(w.stuck)/float64(w.tries)}
+ recoveries:=map[string]any{}
+ for i,action:=range waysActions {
+  recoveries[action]=map[string]any{"assigned":w.assigned[i],"tested":w.completed[i],"pictures":w.restored[i],"picture_times_ms":w.recoveryPictureMS[i]}
+ }
+ value:=map[string]any{"arm":w.arm,"phase":w.phase,"section":w.section,"tries":w.tries,"stuck":w.stuck,"stuck_rate":share,
+  "measured":w.measured,"in_3_to_5ms":w.inWindow,"next_delay_ms":w.current,"by_delay":w.byDelay,"recovery":recoveries}
+ encoded,err:=json.Marshal(value)
+ if err!=nil {panic(err)}
+ fmt.Printf("CAUSE_WINDOW_%s %s\n",label,encoded)
+}
+
+func (w *windowController) complete() bool {
+ if w.phase=="proof" {return w.tries>=40 && w.stuck>=5}
+ for _,n:=range w.completed {if n<12{return false}}
+ return true
+}
+
+func windowEnv(t *testing.T,name string, fallback int) int {
+ t.Helper()
+ value:=os.Getenv(name);if value=="" {return fallback}
+ n,err:=strconv.Atoi(value);require.NoError(t,err,name)
+ return n
+}
+
+func TestWindowTunerMovesTowardObservedCommit(t *testing.T) {
+ for _,probe:=range []struct{ offset int64; want int }{{1,9},{4,12},{9,16}} {
+  w:=&windowController{current:12,byDelay:map[int]*windowSample{}}
+  for i:=0;i<5;i++ {w.record(w.current,&probe.offset,false,true)}
+  require.Equal(t,probe.want,w.delay())
+ }
+ w:=&windowController{current:12,calibrate:true,byDelay:map[int]*windowSample{}}
+ for i:=0;i<39;i++ {d:=w.delay();offset:=int64(4);w.record(d,&offset,d==10,true)}
+ require.Equal(t,10,w.bestInitial())
+}
+
+func TestLiveViewChromeCaptureCommitWindow(t *testing.T) {
+ skipBrowserInCI(t)
+ arm,phase:=os.Getenv("WINDOW_ARM"),os.Getenv("WINDOW_PHASE")
+ if phase!="proof" && phase!="recover" {t.Fatalf("unknown window phase %q",phase)}
+ require.Equal(t,"base",arm)
+ seconds:=windowEnv(t,"WINDOW_SECONDS",115)
+ require.Positive(t,seconds)
+ ctl:=&windowController{arm:arm,phase:phase,section:windowEnv(t,"WINDOW_SECTION",0),current:windowEnv(t,"WINDOW_D_SEED",12),
+  calibrate:phase!="compare",byDelay:map[int]*windowSample{},nextTime:time.Now().Add(3*time.Minute)}
+ budget:=time.Now().Add(time.Duration(seconds)*time.Second)
+ proof:=requireBrowserOrFail(t)
+ for i:=1;!ctl.complete()&&time.Until(budget)>7*time.Second;i++ {
+  ok:=t.Run(fmt.Sprintf("browser-%d",i),func(t *testing.T){ windowBlock(t,proof,budget,ctl) })
+  if !ok{break}
+ }
+ ctl.report("END")
+}
+
+func windowBlock(t *testing.T,chrome string, cutoff time.Time, ctl *windowController) {
+ t.Helper()
+ f:=newStallToneFixture(t,chrome,"commit-window")
+ panel:=f.manager.OperatorSessionID()
+ keeper:=f.startTone(t,panel,"a")
+ trace:=&stallSignals{offers:map[string][]stallMark{},requests:map[string][]stallMark{}}
+ receiver:=f.startViewer(t,panel,"ways-original",trace)
+ receiver.stillShows(t,440,12*time.Second)
+ tabs,_,err:=f.manager.ListTabs(panel);require.NoError(t,err);require.NotEmpty(t,tabs)
+ p:=waysPanel{v:receiver,id:"ways-original",epoch:1}
+ p.parent,p.cancel=context.WithCancel(t.Context());defer waysRetire(f,panel,&p)
+ ctx,done:=context.WithTimeout(t.Context(),5*time.Second)
+ if ctl.phase=="recover" {
+  onViewer,end:=within(ctx,receiver.tab)
+  err=waysStartInput(onViewer,&p);end()
+  if err!=nil {done();causeNotice(t,"WINDOW_INVALID",map[string]any{"error":waysStatus(t,"establish original dedicated input peer",err)});t.Fatal(err)}
+ }
+ encoder,err:=waysInstall(ctx,receiver.capture,f.ways);done();require.NoError(t,err)
+ sampled:=causeReadPage(receiver.capture,waysIdentity(keeper),0);require.True(t,sampled.Found)
+ for i:=0;i<36&&!ctl.complete()&&time.Until(cutoff)>7*time.Second;i++ {
+  before:=ctl.tries
+  _,healthy:=waysTrial(t,f,panel,encoder,trace,&p,tabs[0].ID,sampled.TabID,ctl.tries+1,ctl)
+  if ctl.tries==before { ctl.record(ctl.delay(),nil,false,false) }
+  if !time.Now().Before(ctl.nextTime) {ctl.report("INTERIM");ctl.nextTime=time.Now().Add(3*time.Minute)}
+  if !healthy{return}
+ }
+}
