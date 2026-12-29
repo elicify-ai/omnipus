@@ -197,9 +197,8 @@ var allStaticToolNames = []string{
 	// and the tool whose entire job is to un-wedge a tab is the worst possible
 	// one to ship silently inert.
 	"browser_handle_dialog",
-	// browser_handover (ADR-085 BROWSER-FR-046/FR-051, C-70): the agent's own
-	// stand-down verb — defers its own browser calls and hands the wheel to
-	// the operator. Registered here, in Mia/Jim/Ava's role defaults and in
+	// browser_handover (ADR-085 BROWSER-FR-046/FR-051, C-70): the agent asks
+	// the person to do something in the browser. Registered here, in Mia/Jim/Ava's role defaults and in
 	// pkg/config/defaults.go's ceiling, all in one commit — the same
 	// one-commit rule as the block above: an unnamed override key here
 	// PANICS validateOverrideKeys at boot, and landing this name alone ships
@@ -970,8 +969,8 @@ func NewCustomAgentToolsCfg() *config.AgentToolsCfg {
 				"edit_skill":  ask,
 				"search_web":  allow,
 				"fetch_url":   allow,
-				// A browsing agent can also recover dialogs and hand over
-				// the browser. Upload and website logins ask.
+				// A browsing agent can also recover dialogs and ask the
+				// person for help in the browser. Upload and website logins ask.
 				"browser_navigate":      allow,
 				"browser_click":         allow,
 				"browser_type":          allow,

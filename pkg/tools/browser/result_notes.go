@@ -6,12 +6,15 @@ package browser
 // has to follow them.
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"runtime/debug"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/elicify-ai/omnipus/pkg/audit"
@@ -28,7 +31,8 @@ type resultNote struct {
 
 // resultNoter returns the notes for one call that just ended, or none. It runs
 // after every browser call that reached a browser, also a failed or a refused
-// one, and must be quick: it asks what is already known, not the page.
+// one, and must be quick: it asks what is already known, not the page. Only the note
+// about a new page asks that page. ctx knows the call.
 type resultNoter func(ctx context.Context, scope turnScope) []resultNote
 
 // resultNoters is filled while the package is initialized and only read
@@ -52,9 +56,43 @@ type browserCall struct {
 	// audit may be nil. It is for something that ends after the call, such as a
 	// download.
 	audit *audit.Logger
+	// ledTab is the tab in which the call led to another page, nil without one. actions is
+	// how many calls had acted in its tabs when the input of this one went out, this one
+	// included.
+	ledTab  context.Context
+	actions int
+	// silentTab is the tab whose page gave no answer after the call, nil without one.
+	silentTab context.Context
 	// atEnd runs once when the call has ended, also after a crash.
 	atEnd []func()
+	// failed says that the call ended with an error.
+	failed bool
+	// personTab is the tab that was open when the call began, personActs how many acts of
+	// people it had seen by then.
+	personTab  context.Context
+	personActs uint64
+	// began is when the call, or the action after its wait, began.
+	began time.Time
+	// unseenTab says that the call was refused because a person had switched the tab.
+	unseenTab bool
+	// buttonHeld says that a person still held a mouse button when the action began.
+	buttonHeld bool
+	// viewBehind says that Chrome didn't bring the tab to the front that is active now.
+	viewBehind bool
 }
+
+func noteViewBehind(ctx context.Context, err error) {
+	if call, ok := ctx.Value(currentCallKey{}).(*browserCall); ok && err != nil {
+		call.viewBehind = true
+	}
+}
+
+var _ = noteResults(func(ctx context.Context, _ turnScope) []resultNote {
+	if call, _ := ctx.Value(currentCallKey{}).(*browserCall); call == nil || !call.viewBehind || call.failed {
+		return nil
+	}
+	return []resultNote{{"view", "The tab was switched, but the view may still show the previous one. Take a screenshot before you go on."}}
+})
 
 // callWatcher follows browser calls. Both functions are optional. A watcher
 // that panics is logged and never changes what the tool does or returns.
@@ -87,6 +125,7 @@ type currentCallKey struct{}
 // it through the embedded browserAudit.
 func (b *browserAudit) ExecuteTool(ctx context.Context, tool tools.Tool, args map[string]any) *tools.ToolResult {
 	call := &browserCall{tool: tool.Name(), args: args, audit: b.auditLogger()}
+	callCtx := context.WithValue(ctx, currentCallKey{}, call)
 	var result *tools.ToolResult
 	func() {
 		defer func() { callEnded(ctx, call, result) }() // also when the tool panics
@@ -95,14 +134,15 @@ func (b *browserAudit) ExecuteTool(ctx context.Context, tool tools.Tool, args ma
 				end()
 			}
 		}()
-		result = tool.Execute(context.WithValue(ctx, currentCallKey{}, call), args)
+		result = tool.Execute(callCtx, args)
 	}()
 	if result == nil || call.scope.mgr == nil {
 		return result
 	}
+	call.failed = result.IsError
 	var notes []resultNote
 	for _, n := range resultNoters {
-		notes = append(notes, n(ctx, call.scope)...)
+		notes = append(notes, n(callCtx, call.scope)...)
 	}
 	hint := signInHint(ctx, call, result)
 	if len(notes) == 0 && hint == "" {
@@ -115,12 +155,29 @@ func (b *browserAudit) ExecuteTool(ctx context.Context, tool tools.Tool, args ma
 	if len(notes) == 0 {
 		return &noted
 	}
-	text := result.ForLLM
-	if text == "" {
-		text = result.ContentForLLM() // an error may stand only in Err
+	// The page that is open now stands first, where no cut reaches it.
+	slices.SortStableFunc(notes, func(a, b resultNote) int {
+		return cmp.Compare(noteOrder(a), noteOrder(b))
+	})
+	noted.ForLLM = withNotes(llmText(result), notes)
+	if opened, ok := notes[0].value.(*newPage); ok {
+		noted.Lead = notes[0].name + ": " + opened.short()
 	}
-	noted.ForLLM = withNotes(text, notes)
 	return &noted
+}
+
+func noteOrder(note resultNote) int {
+	if note.name == newPageNote {
+		return 0
+	}
+	return 1
+}
+
+func llmText(result *tools.ToolResult) string {
+	if result.ForLLM == "" {
+		return result.ContentForLLM() // an error may stand only in Err
+	}
+	return result.ForLLM
 }
 
 // rememberCallScope lets ExecuteTool know which tabs the call is about. A tool
@@ -131,6 +188,12 @@ func rememberCallScope(ctx context.Context, scope turnScope) {
 		return
 	}
 	call.scope = scope
+	call.personTab, call.personActs, call.began = nil, 0, time.Now()
+	scope.mgr.personInputOf(scope.sid).seen.LoadOrStore(agentInChat(ctx), lastLook{})
+	if tab, _, err := scope.mgr.activeTargetSnapshot(scope.sid); err == nil {
+		scope.mgr.agentsComeTo(scope.sid, tab)
+		call.personTab, call.personActs = tab, scope.mgr.personInputOf(tab).acts.Load()
+	}
 	for _, w := range callWatchers {
 		if w.started != nil {
 			guardWatcher(call.tool, func() { w.started(ctx, *call) })

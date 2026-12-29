@@ -77,7 +77,8 @@ func TestSignInStep_Code_OneFieldForAll(t *testing.T) {
 // the person doesn't read that the code is in the page.
 func TestSignInStep_Code_ThePageChangesBetweenTheBoxes(t *testing.T) {
 	for name, change := range map[string]string{
-		"new boxes":       `document.querySelector('form').outerHTML = '<input id="new">';`,
+		"new boxes": `window.rememberWasChecked = document.querySelector('#remember').checked;
+			document.querySelector('form').outerHTML = '<input id="new">';`,
 		"closes the rest": `boxes.slice(3).forEach(box => { box.disabled = true; });`,
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -85,8 +86,20 @@ func TestSignInStep_Code_ThePageChangesBetweenTheBoxes(t *testing.T) {
 			s.card.open = answered(tools.SignInAnswered, testCode)
 			res := parityExec(t, s.registry, "browser_type", askCode(nil))
 			require.True(t, res.IsError, res.ForLLM)
-			require.Equal(t, "browser_type: the page changed after 3 of 6 characters of the code were entered. "+
-				"Look at the page before you ask again", res.ForLLM)
+			want := "browser_type: the page changed after 3 of 6 characters of the code were entered. " +
+				"Look at the page before you ask again"
+			switch name {
+			case "new boxes":
+				require.Equal(t, "true", s.eval(t, `String(window.rememberWasChecked)`), "the original box was checked just before the form was replaced")
+				require.Equal(t, "true", s.eval(t, `String(!!document.querySelector('#new') && !document.querySelector('#remember'))`),
+					"the replacement field is present and the checked box is gone")
+				require.NotContains(t, res.ForLLM, "ticked:", "do not report the removed checkbox as still ticked")
+			case "closes the rest":
+				require.Equal(t, "true", s.eval(t, `String(document.querySelector('input#remember[type="checkbox"]')?.checked)`),
+					"the checkbox is still present and checked when the later fields are disabled")
+				want += "\nticked: \"Remember this device\""
+			}
+			require.Equal(t, want, res.ForLLM)
 			require.Equal(t, tools.SignInNotTyped, s.card.closed[0])
 			require.Equal(t, "4,8,1,,,", s.eval(t, "boxes.map(box => box.value).join()"))
 			require.Equal(t, "", s.eval(t, "(document.getElementById('new') || {value: ''}).value"))
