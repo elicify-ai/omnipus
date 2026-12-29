@@ -1,0 +1,245 @@
+import { expect, type Locator } from '@playwright/test';
+import { sampleMachineLoad, soundDiagnostics } from './live-sound-stats';
+
+// Test observations, not gateway wire types.
+type PcmWindow = { start: number; samples: Float32Array; empty: number };
+type ReceiverRow = { epochMs: number; at: number; track: string | null; state: string | null;
+  reportId?: string; counters?: Record<string, number>; error?: string };
+type Observation = { sampleRate: number; clickAt: number; pictureAt: number; clickEpochMs: number;
+  pictureEpochMs: number; windows: PcmWindow[]; stats: ReceiverRow[] };
+type Observer = { ready(): boolean; controlStart(): void; silentAfterSwitch(): boolean;
+  complete(seconds: number): boolean; finish(): Observation };
+type AudioProbeElement = HTMLVideoElement & { liveSoundObserver?: Observer };
+const observationSeconds = 3;
+// The tab identity/skew rule is independent of the new-sound recovery limits.
+// No extra packet is added to the allowed skew.
+export const TAB_AUDIO_PICTURE_SKEW_MS = 70;
+const NEW_SOUND_AFTER_PICTURE_LIMIT_MS = 500;
+const NEW_SOUND_AFTER_COMMAND_LIMIT_MS = 1_500;
+export const pcmWorkletName = 'live-sound-pcm-worklet.js';
+
+export function measureToneWindow(samples: Float32Array, sampleRate: number, oldHz: number, newHz: number) {
+  const power = [0, 0].map(() => ({ re: 0, im: 0 }));
+  const crossings: number[] = [];
+  let energy = 0, weightSum = 0;
+  for (let i = 0; i < samples.length; ++i) {
+    const value = samples[i];
+    const weight = (1 - Math.cos(2 * Math.PI * i / (samples.length - 1))) / 2;
+    weightSum += weight;
+    energy += value * value;
+    for (const [j, hz] of [oldHz, newHz].entries()) {
+      const angle = 2 * Math.PI * hz * i / sampleRate;
+      power[j].re += weight * value * Math.cos(angle);
+      power[j].im += weight * value * Math.sin(angle);
+    }
+    if (i > 0 && value > 0 && samples[i - 1] <= 0) {
+      crossings.push(i - 1 - samples[i - 1] / (value - samples[i - 1]));
+    }
+  }
+  const [old, next] = power.map(({ re, im }) => 2 * Math.hypot(re, im) / weightSum);
+  const rms = Math.sqrt(energy / samples.length);
+  const frequency = crossings.length >= 3
+    ? (crossings.length - 1) * sampleRate / (crossings.at(-1)! - crossings[0]) : null;
+  const separationDb = 20 * Math.log10(Math.max(next, 1e-10) / Math.max(old, 1e-10));
+  // Match the existing steady-state test's one-bin frequency accuracy,
+  // broadband level floor, and 20 dB isolation; sample duration is independent.
+  const oneBinHz = sampleRate / 16_384;
+  let signal = 'noise';
+  if (rms < 0.01) signal = 'silence';
+  else if (old >= 0.02 && next >= 0.02 && Math.abs(separationDb) < 20) signal = 'mixed';
+  else if (frequency !== null && next >= 0.02 && separationDb >= 20 && Math.abs(frequency - newHz) < 25) {
+    signal = Math.abs(frequency - newHz) <= oneBinHz ? 'new' : 'new-stretched';
+  } else if (frequency !== null && old >= 0.02 && separationDb <= -20 && Math.abs(frequency - oldHz) < 25) {
+    signal = Math.abs(frequency - oldHz) <= oneBinHz ? 'old' : 'old-stretched';
+  }
+  return { signal, frequency, rms, old, next, separationDb };
+}
+
+export async function armSoundTransition(video: Locator, tab: Locator, workletPath: string, oldHz: number, newHz: number, control = false) {
+  const key = await tab.getAttribute('data-testid');
+  if (!key) throw new Error('test fixture: switch control has no identity');
+  // Use the fixture already served to the captured tab by the real preview
+  // server. Chrome's worklet fetch is not a normal page route interception.
+  const stopLoad = soundDiagnostics ? sampleMachineLoad() : () => [];
+  await video.evaluate(async (element, { key, oldHz, newHz, workletPath, wantStats, control }) => {
+    const video = element as AudioProbeElement;
+    const button = Array.from(document.querySelectorAll('button')).find(el => el.dataset.testid === key);
+    if (!button) throw new Error('test fixture: switch control disappeared before observer was armed');
+    const context = new AudioContext();
+    await context.audioWorklet.addModule(workletPath);
+    const node = new AudioWorkletNode(context, 'live-sound-pcm-observer');
+    node.connect(context.destination);
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 1;
+    const pixel = canvas.getContext('2d', { willReadFrequently: true });
+    if (!pixel) throw new Error('test fixture: cannot inspect the presented frames');
+    const samplePicture = () => {
+      pixel.drawImage(video, video.videoWidth * 0.2, video.videoHeight * 0.75, 1, 1, 0, 0, 1, 1);
+      const [r, g, b] = pixel.getImageData(0, 0, 1, 1).data;
+      if (b > r + 80 && b > g + 80) return 880;
+      if (g > r + 80 && g > b + 80 || [r, g, b].every(c => Math.abs(c - 34) < 14)) return 440;
+      return null;
+    };
+    const windows: PcmWindow[] = [];
+    const stats: ReceiverRow[] = [];
+    const keys = ['packetsReceived', 'packetsLost', 'concealedSamples', 'silentConcealedSamples',
+      'insertedSamplesForDeceleration', 'removedSamplesForAcceleration', 'jitterBufferDelay',
+      'jitterBufferEmittedCount', 'totalSamplesReceived'];
+    const peers = (window as Window & { liveAudioPeers?: RTCPeerConnection[] }).liveAudioPeers;
+    let clickAt: number | undefined, pictureAt: number | undefined;
+    let clickEpochMs = 0, pictureEpochMs = 0;
+    let statsPending = false;
+    const statsTimer = wantStats ? window.setInterval(async () => {
+      if (statsPending) return;
+      statsPending = true;
+      const track = (video.srcObject as MediaStream | null)?.getAudioTracks()[0];
+      const receiver = track && peers?.flatMap(pc => pc.getReceivers()).find(r => r.track === track);
+      const base = { epochMs: Date.now(), at: context.currentTime, track: track?.id ?? null, state: track?.readyState ?? null };
+      try {
+        const report = await receiver?.getStats();
+        const row = report && [...report.values()].find(r => r.type === 'inbound-rtp' && r.kind === 'audio');
+        stats.push(row ? { ...base, reportId: row.id, counters: Object.fromEntries(keys.flatMap(k =>
+          Number.isFinite(row[k]) ? [[k, row[k]]] : [])) } : base);
+      } catch (error) { stats.push({ ...base, error: String(error) }); }
+      finally { statsPending = false; }
+    }, 100) : undefined;
+    let frameId = 0, input: MediaStreamAudioSourceNode | undefined, previous: MediaStreamTrack | undefined;
+    const updateTrack = () => {
+      const track = (video.srcObject as MediaStream | null)?.getAudioTracks()[0];
+      if (track === previous) return;
+      previous = track;
+      input?.disconnect();
+      input = track ? context.createMediaStreamSource(new MediaStream([track])) : undefined;
+      input?.connect(node);
+    };
+    const trackTimer = window.setInterval(updateTrack, 8);
+    updateTrack();
+    const present = () => {
+      if (clickAt !== undefined && pictureAt === undefined && samplePicture() === newHz) {
+        pictureAt = context.currentTime;
+        pictureEpochMs = Date.now();
+      }
+      frameId = video.requestVideoFrameCallback(present);
+    };
+    frameId = video.requestVideoFrameCallback(present);
+    const recordClick = () => { clickAt = context.currentTime; clickEpochMs = Date.now(); };
+    if (!control) button.addEventListener('click', recordClick, { capture: true, once: true });
+    node.port.onmessage = ({ data }: MessageEvent<PcmWindow>) => { windows.push(data); };
+    await context.resume();
+    video.liveSoundObserver = {
+      ready: () => windows.slice(-3).length === 3 && windows.slice(-3).every(w => !w.empty) && samplePicture() === oldHz
+        && (!wantStats || (stats.length > 0 && context.currentTime - stats[0].at >= 1.05)),
+      controlStart: () => { recordClick(); pictureAt = clickAt; pictureEpochMs = clickEpochMs; },
+      complete: seconds => pictureAt !== undefined && (windows.at(-1)?.start ?? 0) / context.sampleRate >= pictureAt + seconds,
+      silentAfterSwitch: () => {
+        if (pictureAt === undefined) return false;
+        const at = pictureAt;
+        const before = windows.filter(w => w.start / context.sampleRate >= at + 1);
+        return before.length > 100 && before.every(w => w.samples.every(sample => Math.abs(sample) < 0.01));
+      },
+      finish: () => {
+        if (clickAt === undefined || pictureAt === undefined) throw new Error('test fixture: click or new picture was not recorded');
+        window.clearInterval(trackTimer);
+        window.clearInterval(statsTimer);
+        button.removeEventListener('click', recordClick, true);
+        video.cancelVideoFrameCallback(frameId);
+        node.disconnect(); input?.disconnect();
+        void context.close();
+        return { clickAt, pictureAt, clickEpochMs, pictureEpochMs, sampleRate: context.sampleRate, windows, stats };
+      },
+    };
+  }, { key, oldHz, newHz, workletPath, wantStats: soundDiagnostics, control });
+  await expect.poll(() => video.evaluate(el => (el as AudioProbeElement).liveSoundObserver?.ready()), {
+    message: 'observer has real PCM and the outgoing tab picture', timeout: 10_000,
+  }).toBe(true);
+  if (control) await video.evaluate(el => (el as AudioProbeElement).liveSoundObserver?.controlStart());
+  return async (label: string) => {
+    const waitFor = async (seconds: number) => expect.poll(
+      () => video.evaluate((el, s) => (el as AudioProbeElement).liveSoundObserver?.complete(s), seconds),
+      { message: `${label}: received ${seconds} seconds of PCM after the picture`, timeout: (seconds + 7) * 1_000 },
+    ).toBe(true);
+    let seconds = control ? 10 : soundDiagnostics ? 5 : observationSeconds;
+    await waitFor(seconds);
+    const extendedSilence = soundDiagnostics && !control && await video.evaluate(el => (el as AudioProbeElement).liveSoundObserver?.silentAfterSwitch());
+    if (extendedSilence) { seconds = 15; await waitFor(seconds); }
+    const data = await video.evaluate(el => {
+      const trace = (el as AudioProbeElement).liveSoundObserver?.finish();
+      if (!trace) throw new Error('test fixture: no receiver trace');
+      // Playwright's wire serialization is explicit for PCM.
+      return { ...trace, windows: trace.windows.map(w => ({ ...w, samples: Array.from(w.samples) })) };
+    });
+    const ms = (seconds: number) => 1_000 * seconds;
+    const windows = data.windows.filter(w => (w.start + w.samples.length) / data.sampleRate >= data.clickAt - (soundDiagnostics ? 1 : 0.06)
+        && w.start / data.sampleRate < data.pictureAt + seconds).map(w => ({
+      frame: w.start, startMs: ms(w.start / data.sampleRate - data.pictureAt),
+      endMs: ms((w.start + w.samples.length) / data.sampleRate - data.pictureAt),
+      length: w.samples.length, empty: w.empty,
+      ...measureToneWindow(Float32Array.from(w.samples), data.sampleRate, oldHz, newHz),
+    }));
+    console.log(`AUDIO_COURSE ${JSON.stringify({ label, oldHz, newHz, clickMs: ms(data.clickAt - data.pictureAt), windows })}`);
+    if (soundDiagnostics) {
+      const load = stopLoad();
+      const stats = data.stats.filter(row => row.at >= data.clickAt - 1 && row.at <= data.pictureAt + seconds);
+      console.log(`AUDIO_DIAGNOSTICS ${JSON.stringify({ label, control, seconds, extendedSilence,
+        clickEpochMs: data.clickEpochMs, pictureEpochMs: data.pictureEpochMs, stats, load })}`);
+      expect(stats.some(row => row.counters !== undefined), `${label}: stats captured for the displayed audio track`).toBe(true);
+    }
+    expect(windows[0]?.startMs, `${label}: observer captured the switch before the new picture`).toBeLessThanOrEqual(0);
+    expect(windows.at(-1)?.endMs, `${label}: complete observation`).toBeGreaterThanOrEqual(ms(seconds));
+    for (let i = 1; i < windows.length; ++i) {
+      expect(windows[i].frame, `${label}: PCM windows must be consecutive`).toBe(windows[i - 1].frame + windows[i - 1].length);
+    }
+    return { data, windows, oldHz, newHz };
+  };
+}
+
+type SoundCourse = Awaited<ReturnType<Awaited<ReturnType<typeof armSoundTransition>>>>;
+
+// Only apply to a continuous fixture already heard before leaving its tab.
+// A silent receiver after a switch is not evidence that a source started late.
+export function expectAlreadyPlayingToneWithinDeadlines(course: SoundCourse, label: string) {
+  const { data, windows, oldHz, newHz } = course;
+  const sampleRate = data.sampleRate;
+  const firstFrame = data.windows[0].start;
+  const pcm = Float32Array.from(data.windows.flatMap(w => w.samples));
+  const width = windows[0].length;
+  const cleanAt = (at: number) => {
+    // Re-window at the cutoff itself. Do not round it out to the next recorded
+    // window (20 ms later) or use a window that starts before the deadline.
+    const offset = Math.ceil(at * sampleRate) - firstFrame;
+    expect(offset, `${label}: received PCM covers the start of the deadline window`).toBeGreaterThanOrEqual(0);
+    expect(offset + width, `${label}: received PCM covers the entire deadline window`).toBeLessThanOrEqual(pcm.length);
+    return measureToneWindow(pcm.subarray(offset, offset + width), sampleRate, oldHz, newHz).signal === 'new';
+  };
+  const first = windows.find(w => w.endMs > 0 && w.startMs <= NEW_SOUND_AFTER_PICTURE_LIMIT_MS && !w.empty && w.signal === 'new');
+  expect.soft(first !== undefined || cleanAt(data.pictureAt + NEW_SOUND_AFTER_PICTURE_LIMIT_MS / 1_000),
+    `${label}: new sound is still missing or distorted ${NEW_SOUND_AFTER_PICTURE_LIMIT_MS} ms after the first new picture`).toBe(true);
+  expect.soft(cleanAt(data.clickAt + NEW_SOUND_AFTER_COMMAND_LIMIT_MS / 1_000),
+    `${label}: new sound is missing or distorted ${NEW_SOUND_AFTER_COMMAND_LIMIT_MS} ms after the change command`).toBe(true);
+}
+
+export function expectSustainedSwitchTone(course: SoundCourse) {
+  const clean = course.windows.filter(w => w.endMs > 0 && w.startMs < 1_000 * observationSeconds && !w.empty && w.signal === 'new');
+  expect(clean.length, 'S9 switch: the new source must produce at least eight clean windows, not just a burst').toBeGreaterThanOrEqual(8);
+}
+
+export function expectSoundWithinPictureSkew({ data, windows, oldHz, newHz }: SoundCourse, label: string) {
+  const width = windows[0].length;
+  const firstFrame = data.windows[0].start;
+  const samples = Float32Array.from(data.windows.flatMap(w => w.samples));
+  const measured = (start: number) => measureToneWindow(samples.subarray(start - firstFrame, start - firstFrame + width), data.sampleRate, oldHz, newHz);
+  const allowed = TAB_AUDIO_PICTURE_SKEW_MS / 1_000;
+  // Re-window at the contractual cutoffs, rather than dropping the whole
+  // recorded window crossing 70 ms (which permits one extra window by accident).
+  const lateOld = [], earlyNew = [];
+  const sinceClick = Math.ceil(data.clickAt * data.sampleRate);
+  const observedUntil = Math.floor((data.pictureAt + observationSeconds) * data.sampleRate);
+  for (let frame = Math.ceil((data.pictureAt + allowed) * data.sampleRate); frame + width <= observedUntil; frame += width) {
+    if (measured(frame).old >= 0.02) lateOld.push(1_000 * (frame / data.sampleRate - data.pictureAt));
+  }
+  for (let frame = Math.floor((data.pictureAt - allowed) * data.sampleRate) - width; frame >= sinceClick; frame -= width) {
+    if (measured(frame).next >= 0.02) earlyNew.push(1_000 * (frame / data.sampleRate - data.pictureAt));
+  }
+  expect(lateOld, `${label}: old tone persists beyond +${TAB_AUDIO_PICTURE_SKEW_MS} ms after the new picture`).toEqual([]);
+  expect(earlyNew, `${label}: new tone leads the new picture by more than ${TAB_AUDIO_PICTURE_SKEW_MS} ms`).toEqual([]);
+}

@@ -12,7 +12,6 @@ package browser
 // permission hands over, or a refusal that hands over anyway.
 
 import (
-	"os"
 	"testing"
 	"time"
 
@@ -22,23 +21,18 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/tools"
 )
 
-// s027NoTakeOverRegistry is s027Registry with TAKING OVER switched off: the
-// live view is on, the settings keep the handover from being received. The
-// profile dir is this test's own, like s027Registry's.
-func s027NoTakeOverRegistry(t *testing.T) (*tools.ToolRegistry, *BrowserManager) {
+// s027SettingsRegistry isolates the two setting refusals in a fresh profile.
+func s027SettingsRegistry(t *testing.T, liveView, takeControl bool) (*tools.ToolRegistry, *BrowserManager) {
 	t.Helper()
-	profileDir, err := os.MkdirTemp("", "s027-no-takeover-*")
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = os.RemoveAll(profileDir) })
 
 	cfg := BrowserConfig{
 		Enabled:            true,
 		Headless:           true,
 		PageTimeout:        15 * time.Second,
-		ProfileDir:         profileDir,
+		ProfileDir:         t.TempDir(),
 		TrustPathChrome:    true,
-		LiveViewEnabled:    true,
-		TakeControlEnabled: false, // the row's settings: taking over is off
+		LiveViewEnabled:    liveView,
+		TakeControlEnabled: takeControl,
 	}
 	registry := tools.NewToolRegistry()
 	mgr := registerToolsForTestAs(t, registry, cfg,
@@ -48,27 +42,16 @@ func s027NoTakeOverRegistry(t *testing.T) (*tools.ToolRegistry, *BrowserManager)
 	return registry, mgr
 }
 
-// s027NoHandover asserts the row's no-handover half on the session's set:
-// the handover never became pending for a person to receive.
-func s027NoHandover(t *testing.T, mgr *BrowserManager, why string) {
-	t.Helper()
-	lv, ok := mgr.Live().lookup(sessionKey(testKey, testOwner))
-	require.True(t, ok, "test setup: the session has a live view (%s)", why)
-	lv.mu.Lock()
-	pending := lv.handoverPending
-	lv.mu.Unlock()
-	require.False(t, pending, "no handover happened (%s)", why)
-}
-
 // TestS027_8_TakeOverOff_M35LiveViewOff — S-027.8, first case: the live view
-// is on but taking over is switched off; navigate to /robot → M-35 with "The
-// live view is off" (the settings-off reason), and no handover.
+// is on but taking over is switched off. The refusal must say that people
+// can only watch and must send no handover.
 //
 // Planted mistake: the handover goes out although nobody can receive it, or
 // the refusal names the wrong reason.
 func TestS027_8_TakeOverOff_M35LiveViewOff(t *testing.T) {
+	notices := captureHandoverNotices(t)
 	skipIfNoBrowser(t)
-	registry, mgr := s027NoTakeOverRegistry(t)
+	registry, mgr := s027SettingsRegistry(t, true, false)
 	pages := newS027Pages(t)
 
 	// The row's given state: the live view is ON, so the session HAS a live
@@ -82,13 +65,26 @@ func TestS027_8_TakeOverOff_M35LiveViewOff(t *testing.T) {
 		testsBaseAgentCtx("s0278a"),
 		map[string]any{"url": pages.serveAt(t, "/robot", pages.wholePageRobot())})
 	require.True(t, res.IsError, "the check stops the run; got: %s", res.ForLLM)
-	require.Contains(t, res.ForLLM, "this page asks to prove that a person is there (reCAPTCHA).",
-		"M-35's naming; got: %s", res.ForLLM)
-	require.Contains(t, res.ForLLM, "The live view is off, so I stopped.",
-		"the settings-off reason (spec S-027.8); got: %s", res.ForLLM)
-	require.NotContains(t, res.ForLLM, "handed the browser over",
+	require.Equal(t, "browser_navigate: this page asks to prove that a person is there (reCAPTCHA). "+
+		"Nobody can do it here: people can only watch the browser on this installation (tools.browser.take_control_enabled is off), so I stopped.",
+		res.ForLLM, "M-35 must name the check and the exact take-over setting")
+	require.NotContains(t, res.ForLLM, wantAskedToAnswerCheck,
 		"no handover happened; got: %s", res.ForLLM)
-	s027NoHandover(t, mgr, "taking over switched off")
+	requireNoHandoverNotice(t, notices)
+}
+
+// TestS027_8_LiveViewOff_M35NamesLiveView tests the other settings refusal.
+func TestS027_8_LiveViewOff_M35NamesLiveView(t *testing.T) {
+	notices := captureHandoverNotices(t)
+	skipIfNoBrowser(t)
+	registry, _ := s027SettingsRegistry(t, false, true)
+	pages := newS027Pages(t)
+	res := mustGetTool(t, registry, "browser_navigate").Execute(
+		testsBaseAgentCtx("s0278-live-view-off"),
+		map[string]any{"url": pages.serveAt(t, "/robot", pages.wholePageRobot())})
+	require.True(t, res.IsError, "the check stops the run; got: %s", res.ForLLM)
+	require.Equal(t, "browser_navigate: this page asks to prove that a person is there (reCAPTCHA). The live view is off, so I stopped.", res.ForLLM)
+	requireNoHandoverNotice(t, notices)
 }
 
 // TestS027_8_PermissionUnknown_M35MayNotHandOver — S-027.8, second case: the
@@ -100,6 +96,7 @@ func TestS027_8_TakeOverOff_M35LiveViewOff(t *testing.T) {
 // Planted mistake: an open permission question is treated as permission
 // given, or the refusal names the settings reason instead.
 func TestS027_8_PermissionUnknown_M35MayNotHandOver(t *testing.T) {
+	notices := captureHandoverNotices(t)
 	skipIfNoBrowser(t)
 	registry, mgr := s027Registry(t)
 	pages := newS027Pages(t)
@@ -121,9 +118,9 @@ func TestS027_8_PermissionUnknown_M35MayNotHandOver(t *testing.T) {
 	require.True(t, res.IsError, "the check stops the run; got: %s", res.ForLLM)
 	require.Contains(t, res.ForLLM, "this page asks to prove that a person is there (reCAPTCHA).",
 		"M-35's naming; got: %s", res.ForLLM)
-	require.Contains(t, res.ForLLM, "You may not hand over the browser, so I stopped.",
+	require.Contains(t, res.ForLLM, "You may not ask a person to do it, so I stopped.",
 		"the not-known reason (spec S-027.8); got: %s", res.ForLLM)
-	require.NotContains(t, res.ForLLM, "handed the browser over",
+	require.NotContains(t, res.ForLLM, wantAskedToAnswerCheck,
 		"no handover happened; got: %s", res.ForLLM)
-	s027NoHandover(t, mgr, "permission not known")
+	requireNoHandoverNotice(t, notices)
 }

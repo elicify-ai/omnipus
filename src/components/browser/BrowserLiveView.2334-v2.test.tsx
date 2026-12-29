@@ -1,12 +1,41 @@
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { QueryClientProvider } from '@tanstack/react-query'
+import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from '@tanstack/react-router'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { Profiler } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { AppShell } from '@/components/layout/AppShell'
 import { decodeBrowserInput } from '@/lib/browserInputCodec'
+import { queryClient } from '@/lib/queryClient'
+import { useConnectionStore } from '@/store/connection'
+import { useUiStore } from '@/store/ui'
 import type { BrowserPeerIdentity, BrowserViewerOffer, BrowserWebRTCSession } from '@/lib/browserWebRTC'
 import { useChatStore } from '@/store/chat'
 import { emptySessionState } from '@/store/chat/session'
+import { tabId, tabFixture, tabButtonId, tabCloseButtonId, tabOperand } from '../../../tests/browser-live-tab-operand'
 import { serverReport } from '../../../tests/browser-input-v2-packet-fixture'
 import { emitBrowserFrame, installBrowserFrameCallbacks } from './browserFrameTestUtils'
+
+// Companion REST data for the real AppShell. Notice creation, storage,
+// rendering and both panel transports stay on the production paths.
+vi.mock('@/lib/api', async (original) => {
+  const api = await original<typeof import('@/lib/api')>()
+  return {
+    ...api,
+    fetchAppState: vi.fn<typeof api.fetchAppState>().mockResolvedValue({ onboarding_complete: true,
+      dev_mode_bypass: false, identity: { mode: 'local', edition: 'core', signed_in: true, blocked_reason: 'none' } }),
+    fetchNotifications: vi.fn<typeof api.fetchNotifications>().mockResolvedValue({ items: [], unread_count: 0, revision: 0 }),
+    fetchTasks: vi.fn<typeof api.fetchTasks>().mockResolvedValue([]),
+    fetchAgents: vi.fn<typeof api.fetchAgents>().mockResolvedValue([]),
+    fetchWorkspaces: vi.fn<typeof api.fetchWorkspaces>().mockResolvedValue([]),
+    fetchSessions: vi.fn<typeof api.fetchSessions>().mockResolvedValue([]),
+    fetchProviders: vi.fn<typeof api.fetchProviders>().mockResolvedValue([]),
+    fetchActivity: vi.fn<typeof api.fetchActivity>().mockResolvedValue({ events: [] }),
+    fetchSkills: vi.fn<typeof api.fetchSkills>().mockResolvedValue([]),
+    fetchPerformanceSettings: vi.fn<typeof api.fetchPerformanceSettings>().mockResolvedValue({}),
+    fetchGodMode: vi.fn<typeof api.fetchGodMode>().mockResolvedValue({ enabled: false, persisted: false, supported: true, available: true }),
+    fetchVersion: vi.fn<typeof api.fetchVersion>().mockResolvedValue({ version: '0.1.1', build_sha: 'browser-notice-fixture' }),
+  }
+})
 
 const offerSdp = 'v=0\r\na=candidate:1 1 udp 2122260223 192.0.2.1 5000 typ host\r\n'
 type MediaStart = Parameters<BrowserWebRTCSession['start']>
@@ -61,7 +90,7 @@ class Socket {
   frames: Record<string, unknown>[] = []
   onopen?: () => void
   onmessage?: (event: { data: string }) => void
-  constructor() { Socket.instances.push(this) }
+  constructor(readonly url: string) { Socket.instances.push(this) }
   send(data: string) { this.frames.push(JSON.parse(data)) }
   close() { this.readyState = 3 }
   publish(frame: unknown) { act(() => this.onmessage?.({ data: JSON.stringify(frame) })) }
@@ -126,6 +155,7 @@ it.each([false, true])('keeps the original 15-second deadline when input fails i
   act(() => socket.onopen?.())
   socket.publish({ type: 'browser_status', state: 'attached' })
   socket.publish({ type: 'browser_webrtc_state', available: true })
+  socket.publish({ type: 'browser_tabs', session_id: 's1', active_index: 0, tabs: sharedTabs })
   await time(1_000) // distinguish the first trouble deadline from opening
   expect(socket.offers('browser_input_offer')).toHaveLength(1)
   const [media] = socket.offers('browser_webrtc_offer')
@@ -211,20 +241,28 @@ beforeEach(() => {
   // jsdom releases without PointerEvent otherwise discard pointer coordinates.
   if (!globalThis.PointerEvent) vi.stubGlobal('PointerEvent', MouseEvent)
 })
-afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers() })
+afterEach(() => {
+  cleanup()
+  queryClient.clear()
+  useConnectionStore.setState(useConnectionStore.getInitialState(), true)
+  useUiStore.setState({ toasts: [] })
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+  vi.useRealTimers()
+})
 
 async function time(ms = 0) { await act(async () => { await vi.advanceTimersByTimeAsync(ms) }) }
 
-function picture(socket: Socket, generation: number, dimensions = size) {
+function picture(socket: Socket, generation: number, dimensions = size, id: string = tabId.a, scope = document.body) {
   const marker = 100 * generation
-  const video = screen.getByTestId<HTMLVideoElement>('browser-live-video')
+  const video = within(scope).getByTestId<HTMLVideoElement>('browser-live-video')
   Object.defineProperties(video, {
     videoWidth: { value: dimensions.width, configurable: true },
     videoHeight: { value: dimensions.height, configurable: true },
   })
   fireEvent.loadedMetadata(video)
   socket.publish({ type: 'browser_video_health', session_id: 's1', state: 'recovered', capture_id: capture,
-    capture_generation: generation, rtp_timestamp: marker, css_width: dimensions.width, css_height: dimensions.height })
+    capture_generation: generation, rtp_timestamp: marker, css_width: dimensions.width, css_height: dimensions.height, ...tabOperand(id) })
   act(() => emitBrowserFrame(video, { rtpTimestamp: marker, expectedDisplayTime: performance.now() }))
   return video
 }
@@ -234,10 +272,11 @@ function acknowledge(socket: Socket, command: Record<string, unknown>, generatio
     input_epoch: command.input_epoch, control_epoch: command.control_epoch, capture_id: capture, capture_generation: generation })
 }
 
-async function open(socket: Socket) {
+async function open(socket: Socket, attached = true, firstList = true, scope = document.body) {
   act(() => socket.onopen?.())
-  socket.publish({ type: 'browser_status', state: 'attached' })
-  socket.publish({ type: 'browser_webrtc_state', available: true, has_audio: true })
+  if (attached) socket.publish({ type: 'browser_status', state: 'attached' })
+  if (firstList) socket.publish({ type: 'browser_tabs', session_id: 's1', active_index: 0, tabs: sharedTabs })
+  socket.publish({ type: 'browser_webrtc_state', available: true })
   await time(1)
   const [input] = socket.offers('browser_input_offer')
   const [media] = socket.offers('browser_webrtc_offer')
@@ -246,10 +285,9 @@ async function open(socket: Socket) {
   socket.publish({ type: 'browser_input_answer', session_id: 's1', sdp: 'answer',
     offer_id: input.offer_id, input_epoch: input.input_epoch, control_epoch: input.control_epoch })
   socket.publish({ type: 'browser_webrtc_answer', sdp: 'answer', offer_id: media.offer_id, capture_id: capture, capture_generation: 1 })
-  const video = picture(socket, 1)
+  const video = picture(socket, 1, size, tabId.a, scope)
   await time()
-  socket.publish({ type: 'browser_status', state: 'controlling' })
-  const frame = screen.getByTestId('browser-live-frame')
+  const frame = within(scope).getByTestId('browser-live-frame')
   vi.spyOn(frame, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, size.width, size.height))
   await time(900) // let the initial viewport finish before exercising input
   const viewport = socket.frames.filter(f => f.type === 'browser_viewport').at(-1)
@@ -449,7 +487,7 @@ async function openWithRefusedInputOffers() {
   const [socket] = Socket.instances
   act(() => socket.onopen?.())
   socket.publish({ type: 'browser_status', state: 'attached' })
-  socket.publish({ type: 'browser_webrtc_state', available: true, has_audio: true })
+  socket.publish({ type: 'browser_webrtc_state', available: true })
   await time()
   expect(attempt, 'the initial panel input attempt was made').toHaveBeenCalledTimes(1)
   return { ...view, attempt, socket }
@@ -488,39 +526,32 @@ it('starts a new control round with nothing pressed and sends no old physical re
   const priorPresses = [['mouse_down', 3, 1, 1], ['key_down', 3, 2, 2]]
   expect(ordered(), 'both inputs were held in the old round').toEqual(priorPresses)
 
-  // Back deliberately releases old presses before it starts a round. Use
-  // the actual Take over action, where the round change itself retires them.
-  const { sessionsById } = useChatStore.getState()
   const socketStart = s.socket.frames.length
-  try {
-    s.socket.publish({ type: 'browser_status', state: 'released' })
-    act(() => useChatStore.setState({ sessionsById: {
-      ...sessionsById, s1: { ...emptySessionState(), isStreaming: true },
-    } }))
-    fireEvent.click(screen.getByRole('button', { name: /take over/i }))
-    const [take] = s.socket.frames.slice(socketStart)
-    expect(s.socket.frames.slice(socketStart)).toEqual([
-      { type: 'browser_control', action: 'take', input_epoch: s.inputEpoch, control_epoch: 4 },
-    ])
-    expect(ordered(), 'the presses survived until the explicit round change').toEqual(priorPresses)
-    acknowledge(s.socket, take, 1)
-    s.socket.publish({ type: 'browser_status', state: 'controlling' })
-  } finally {
-    act(() => useChatStore.setState({ sessionsById }))
-  }
+  expect(back(s, 4)).toBe(4)
+  expect(s.socket.frames.slice(socketStart).filter(f => f.type === 'browser_input' || f.type === 'browser_control')).toEqual([
+    { type: 'browser_input', kind: 'navigate_back', ...tabOperand(tabId.a), input_epoch: s.inputEpoch, control_epoch: 4 },
+  ])
+  expect(ordered().slice(0, 2)).toEqual(priorPresses)
+  expect(ordered().slice(2)).toEqual(expect.arrayContaining([
+    ['mouse_up', 3, expect.any(Number), expect.any(Number)],
+    ['key_up', 3, expect.any(Number), expect.any(Number)],
+  ]))
+  expect(ordered()).toHaveLength(4)
+  expect(ordered().slice(2).map(f => f.slice(2))).toEqual([[3, 3], [4, 4]])
+  const retired = ordered()
   fireEvent.pointerMove(s.frame, { clientX: 60, clientY: 70, pointerId: 1, pointerType: 'mouse', buttons: 0 })
   expect(s.peer.hover.sent, 'the new round starts unpressed: the move is coalesced, not flushed as a drag').toEqual([])
   await time(100) // drain the coalesced move before observing physical releases
   expect(s.peer.hover.sent.map(f => [f.kind, f.control_epoch, f.hover_seq, f.gesture_barrier, f.button, f.reliable_seq]))
     .toEqual([['mouse_move', 4, 1, 0, undefined, undefined]])
-  expect(ordered(), 'transition and unpressed move send no ordered input').toEqual(priorPresses)
+  expect(ordered(), 'the unpressed move sends no ordered input').toEqual(retired)
 
   pointer(s.frame, 'up')
   key(s.frame, 'up')
-  expect(ordered(), 'old button and key releases must not enter the new round').toEqual(priorPresses)
+  expect(ordered(), 'old button and key releases must not enter the new round').toEqual(retired)
   pointer(s.frame, 'down'); pointer(s.frame, 'up')
   expect(ordered(), 'the first new gesture starts at ordered sequence one').toEqual([
-    ...priorPresses, ['mouse_down', 4, 1, 1], ['mouse_up', 4, 2, 2],
+    ...retired, ['mouse_down', 4, 1, 1], ['mouse_up', 4, 2, 2],
   ])
 })
 
@@ -536,7 +567,7 @@ it('sends one native ordered binary wheel and no duplicate on the browser WebSoc
   fireEvent.wheel(s.frame, { clientX: 20, clientY: 30, deltaMode: 0, deltaX: -12, deltaY: 34 })
   await time(100)
   expect(s.peer.reliable.sent, 'exactly one wheel on the ordered binary channel').toEqual([{
-    type: 'browser_input', kind: 'wheel', x: 20, y: 30, capture_width: 1280, capture_height: 720,
+    type: 'browser_input', kind: 'wheel', ...tabOperand(tabId.a), x: 20, y: 30, capture_width: 1280, capture_height: 720,
     delta_x: -12, delta_y: 34, modifiers: 0, input_epoch: s.inputEpoch, control_epoch: 3,
     reliable_seq: 1, gesture_barrier: 0,
   }])
@@ -565,7 +596,7 @@ it('sends one pending ordered wheel before publishing the new viewport', async (
   expect(socketSend.mock.calls, 'resize must not yet have sent').toEqual([])
   await time(1)
   const wheel = {
-    type: 'browser_input', kind: 'wheel', x: 640, y: 360, capture_width: 1280, capture_height: 720,
+    type: 'browser_input', kind: 'wheel', ...tabOperand(tabId.a), x: 640, y: 360, capture_width: 1280, capture_height: 720,
     delta_x: -12, delta_y: 34, modifiers: 0, input_epoch: s.inputEpoch, control_epoch: 3,
     reliable_seq: 1, gesture_barrier: 0,
   }
@@ -586,12 +617,13 @@ it('sends one pending ordered wheel before publishing the new viewport', async (
 
 // #2334 input/picture independence: initial sizing must not prevent typing
 // a destination and submitting it before a first picture is available.
-it('accepts an address immediately on open and presents the picture at the panel size without an error', async () => {
+it('accepts an address immediately after attachment and presents the picture at the panel size without an error', async () => {
   render(<BrowserLiveView sessionId="s1" agentId="a1" fillContainer />)
   const [socket] = Socket.instances
   act(() => socket.onopen?.())
   socket.publish({ type: 'browser_status', state: 'attached' })
-  socket.publish({ type: 'browser_webrtc_state', available: true, has_audio: true })
+  socket.publish({ type: 'browser_webrtc_state', available: true })
+  socket.publish({ type: 'browser_tabs', session_id: 's1', active_index: 0, tabs: sharedTabs })
   const dimensions = { width: 960, height: 600 }
   const address = screen.getByRole('textbox', { name: 'Address bar' })
   const form = address.closest('form')
@@ -627,7 +659,6 @@ it('accepts an address immediately on open and presents the picture at the panel
   expect(viewport, 'the panel requests the actual box size, not the default capture size').toMatchObject(dimensions)
   if (viewport && typeof viewport.control_epoch === 'number') acknowledge(socket, viewport, 1)
   const video = picture(socket, 1, dimensions)
-  socket.publish({ type: 'browser_status', state: 'controlling' })
   await time()
   expect(video).toBeVisible()
   expect(frame.closest('[data-input-mode="dedicated"]')).not.toHaveAttribute('data-live-notice')
@@ -659,7 +690,7 @@ async function requestChangedViewport(s: View) {
 
 function announceResizeGeneration(s: View, generation: number, measured?: typeof requestedResize) {
   s.socket.publish({ type: 'browser_video_health', session_id: 's1', state: 'transitioning',
-    capture_id: capture, capture_generation: generation,
+    ...tabOperand(tabId.a), capture_id: capture, capture_generation: generation,
     ...(measured === undefined ? {} : { css_width: measured.width, css_height: measured.height }),
   })
   return Date.now()
@@ -731,7 +762,7 @@ it('shows no resize notice 15 seconds after the same size is repeated', async ()
   fireEvent(window, new Event('resize')) // the exact dimensions are still 960 × 600
   // Repeated same-generation geometry on the wire is not a new announcement.
   s.socket.publish({ type: 'browser_video_health', session_id: 's1', state: 'recovered',
-    capture_id: capture, capture_generation: 2, rtp_timestamp: 200,
+    ...tabOperand(tabId.a), capture_id: capture, capture_generation: 2, rtp_timestamp: 200,
     css_width: requestedResize.width, css_height: requestedResize.height,
   })
   await time(15_000)
@@ -803,6 +834,7 @@ async function waitForMissingPagePictureNotice() {
   act(() => socket.onopen?.())
   expect(socket.frames).toEqual([attach])
   socket.publish({ type: 'browser_status', state: 'attached' })
+  socket.publish({ type: 'browser_tabs', session_id: 's1', active_index: 0, tabs: sharedTabs })
   socket.publish({ type: 'browser_webrtc_state', available: true })
   await time(1)
   expect(socket.offers('browser_input_offer')).toHaveLength(1)
@@ -841,7 +873,7 @@ async function waitForMissingPagePictureNotice() {
 
   const announcedAt = Date.now()
   socket.publish({ type: 'browser_video_health', session_id: 's1', state: 'transitioning',
-    capture_id: capture, capture_generation: generation + 1 })
+    ...tabOperand(tabId.a), capture_id: capture, capture_generation: generation + 1 })
   await time(14_999)
   expect(Date.now() - announcedAt).toBe(14_999)
   expectSameConnectionAndPicture()
@@ -879,7 +911,7 @@ it('clears the connection message and Retry when the new page picture arrives on
   const nextGeneration = generation + 1
   const marker = 100 * nextGeneration
   socket.publish({ type: 'browser_video_health', session_id: 's1', state: 'recovered',
-    capture_id: capture, capture_generation: nextGeneration, rtp_timestamp: marker,
+    ...tabOperand(tabId.a), capture_id: capture, capture_generation: nextGeneration, rtp_timestamp: marker,
     css_width: size.width, css_height: size.height })
   expectResizeP3('the new picture has been announced but not presented')
   expect(video).toHaveAttribute('data-dimmed', 'true')
@@ -917,13 +949,13 @@ it('keeps the picture dimmed and the first resize deadline when only an older ge
   await requestChangedViewport(s)
   const first = announceResizeGeneration(s, 2)
   s.socket.publish({ type: 'browser_video_health', session_id: 's1', state: 'recovered',
-    capture_id: capture, capture_generation: 2, rtp_timestamp: 200,
+    ...tabOperand(tabId.a), capture_id: capture, capture_generation: 2, rtp_timestamp: 200,
     css_width: requestedResize.width, css_height: requestedResize.height,
   }) // bind the old RTP boundary, but do not present its picture yet
   await time(2_000)
   const newest = announceResizeGeneration(s, 3, measuredResize)
   s.socket.publish({ type: 'browser_video_health', session_id: 's1', state: 'recovered',
-    capture_id: capture, capture_generation: 3, rtp_timestamp: 300,
+    ...tabOperand(tabId.a), capture_id: capture, capture_generation: 3, rtp_timestamp: 300,
     css_width: measuredResize.width, css_height: measuredResize.height,
   }) // the gateway knows the new boundary; the browser will never present it
   expect(newest - first).toBe(2_000)
@@ -955,7 +987,9 @@ class NativeMediaPeer extends Peer {
   override setRemoteDescription = vi.fn<(description?: RTCSessionDescriptionInit) => Promise<void>>(async () => {})
   presentStream(id: string) {
     const track = { kind: 'video', readyState: 'live', muted: false }
-    const stream = { id, getVideoTracks: () => [track] } as unknown as MediaStream
+    const audio: MediaStreamTrack[] = []
+    const stream = { id, getVideoTracks: () => [track], getAudioTracks: () => [...audio],
+      addTrack: (next: MediaStreamTrack) => audio.push(next) } as unknown as MediaStream
     act(() => {
       this.iceConnectionState = 'connected'
       this.oniceconnectionstatechange?.()
@@ -983,6 +1017,7 @@ async function checkNewerPictureAfterOfferAnswer(order: 'health-first' | 'answer
     const [socket] = Socket.instances
     act(() => socket.onopen?.())
     socket.publish({ type: 'browser_status', state: 'attached' })
+    socket.publish({ type: 'browser_tabs', session_id: 's1', active_index: 0, tabs: sharedTabs })
     socket.publish({ type: 'browser_webrtc_state', available: true })
     await time(1)
     const [input] = socket.offers('browser_input_offer')
@@ -1025,7 +1060,7 @@ async function checkNewerPictureAfterOfferAnswer(order: 'health-first' | 'answer
     }
     const announcementAt = Date.now()
     const announce6 = () => socket.publish({ type: 'browser_video_health', session_id: 's1', state: 'recovered',
-      capture_id: capture, capture_generation: 6, rtp_timestamp: 600, css_width: size.width, css_height: size.height })
+      ...tabOperand(tabId.a), capture_id: capture, capture_generation: 6, rtp_timestamp: 600, css_width: size.width, css_height: size.height })
     if (order !== 'answer-first') announce6()
     if (!firstOpening) {
       publishAnswer(currentOffer, 6, 'wrong answer for the numbered offer')
@@ -1096,6 +1131,1011 @@ it('preserves available and unmuted audio when a different video offer is supers
   s.socket.publish({ type: 'browser_webrtc_state', available: true, reason: 'offer_superseded', offer_id: 2 })
   expect(screen.getByRole('button', { name: 'Mute audio' })).toBeVisible()
   expect(s.video.muted).toBe(false)
-  s.socket.publish({ type: 'browser_webrtc_state', available: true, has_audio: false })
-  expect(screen.queryByRole('button', { name: /mute audio/i })).not.toBeInTheDocument()
+  s.socket.publish({ type: 'browser_webrtc_state', available: true })
+  expect(screen.getByRole('button', { name: 'Mute audio' })).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Mute audio' })).toHaveAttribute('aria-pressed', 'true')
+  expect(s.video.muted).toBe(false)
+})
+
+// Sound coverage uses the real signaling and WebRTC session code. Socket,
+// peer and compositor notifications are supplied at native-browser boundaries.
+function mountSoundPanel() {
+  observeRealMediaStart = () => {}
+  vi.stubGlobal('RTCPeerConnection', NativeMediaPeer)
+  render(<BrowserLiveView sessionId="s1" agentId="a1" />)
+  return Socket.instances[0]
+}
+
+async function admitSoundPanel(socket: Socket) {
+  act(() => socket.onopen?.())
+  socket.publish({ type: 'browser_status', state: 'attached' })
+  socket.publish({ type: 'browser_webrtc_state', available: true })
+  await time(1)
+  const offers = socket.offers('browser_input_offer')
+  expect(offers, 'the signaling attachment gets its own input offer').toHaveLength(1)
+  const [input] = offers
+  socket.publish({ type: 'browser_input_answer', session_id: 's1', sdp: 'input answer',
+    offer_id: input.offer_id, input_epoch: input.input_epoch, control_epoch: input.control_epoch })
+  await time()
+}
+
+function announceSoundPicture(socket: Socket, id: string, generation: number) {
+  socket.publish({ type: 'browser_video_health', session_id: 's1', state: 'recovered', capture_id: id,
+    capture_generation: generation, rtp_timestamp: generation * 100, css_width: size.width, css_height: size.height })
+}
+
+function presentSoundPicture(generation: number) {
+  const video = screen.getByTestId<HTMLVideoElement>('browser-live-video')
+  Object.defineProperties(video, {
+    videoWidth: { value: size.width, configurable: true },
+    videoHeight: { value: size.height, configurable: true },
+  })
+  fireEvent.loadedMetadata(video)
+  act(() => emitBrowserFrame(video, { rtpTimestamp: generation * 100, expectedDisplayTime: performance.now() }))
+  expect(video, 'the live picture is visible').toBeVisible()
+  expect(screen.queryByTestId('browser-live-waiting-overlay'), 'the compositor presented the live picture').not.toBeInTheDocument()
+  return video
+}
+
+async function answerSoundPicture(socket: Socket, id: string, generation: number, expectedOffers: number) {
+  const offers = socket.offers('browser_webrtc_offer')
+  expect(offers, 'the current signaling attachment has the expected number of video offers').toHaveLength(expectedOffers)
+  const offer = offers.at(-1)!
+  socket.publish({ type: 'browser_webrtc_answer', session_id: 's1', sdp: 'video answer', offer_id: offer.offer_id,
+    capture_id: id, capture_generation: generation })
+  await time()
+  const peer = Peer.instances.filter(p => p instanceof NativeMediaPeer && p.ontrack).at(-1)
+  if (!(peer instanceof NativeMediaPeer)) throw new Error('test fixture expected a native media receiver')
+  const stream = peer.presentStream(`sound-panel picture ${id}:${generation}`)
+  announceSoundPicture(socket, id, generation)
+  const video = presentSoundPicture(generation)
+  expect(video.srcObject, 'the picture belongs to the answered peer').toBe(stream)
+  return video
+}
+
+function switchSoundPanelTab(socket: Socket) {
+  const tabs = [tabFixture(tabId.a, { title: 'Tone A' }), tabFixture(tabId.b, { title: 'Tone B' })]
+  socket.publish({ type: 'browser_tabs', session_id: 's1', active_index: 0, tabs })
+  fireEvent.click(screen.getByTestId(tabButtonId(tabId.b)))
+  const commands = socket.frames.filter(f => f.type === 'browser_tab_action')
+  expect(commands).toHaveLength(1)
+  const [command] = commands
+  expect(command).toMatchObject({ session_id: 's1', agent_id: 'a1', action: 'switch', ...tabOperand(tabId.b) })
+  acknowledge(socket, command, 2)
+  socket.publish({ type: 'browser_tabs', session_id: 's1', active_index: 1, tabs })
+  expect(screen.getByTestId(tabButtonId(tabId.b))).toHaveAttribute('aria-pressed', 'true')
+  announceSoundPicture(socket, capture, 2)
+  return presentSoundPicture(2)
+}
+
+async function reconnectSoundPanel(socket: Socket) {
+  const before = Socket.instances.length
+  const transport = socket as Socket & { onclose: (event: CloseEvent) => void }
+  act(() => {
+    transport.readyState = 3
+    transport.onclose(new CloseEvent('close', { code: 1006 }))
+  })
+  await time(1_000)
+  expect(Socket.instances, 'signaling really reconnected without remounting the panel').toHaveLength(before + 1)
+  return Socket.instances[before]
+}
+
+it('S2: keeps the sound control with the live picture without any audio state hints', async () => {
+  const socket = mountSoundPanel()
+  const checkControl = (checkpoint: string) => {
+    expect(screen.getByTestId('browser-live-video'), `${checkpoint}: picture remains visible`).toBeVisible()
+    expect.soft(screen.queryByTestId('browser-live-mute-toggle'), `S2: ${checkpoint}: mute control remains visible`).toBeVisible()
+  }
+  try {
+    await admitSoundPanel(socket)
+    const video = await answerSoundPicture(socket, capture, 1, 1)
+    checkControl('first presented picture')
+    socket.publish({ type: 'browser_webrtc_state', available: true, active: true })
+    checkControl('later state without audio')
+    expect(switchSoundPanelTab(socket)).toBe(video)
+    checkControl('after switching tabs and presenting the new picture')
+
+    const replaced = 'b'.repeat(64)
+    announceSoundPicture(socket, replaced, 1)
+    await time()
+    socket.publish({ type: 'browser_webrtc_state', available: true, reason: 'offer_superseded', offer_id: 1 })
+    checkControl('while the old offer is superseded and the last picture stays')
+    await answerSoundPicture(socket, replaced, 1, 2)
+    checkControl('after the replacement offer presents its picture')
+
+    const replacementSocket = await reconnectSoundPanel(socket)
+    checkControl('while signaling reconnects and the last picture stays')
+    await admitSoundPanel(replacementSocket)
+    const reconnected = await answerSoundPicture(replacementSocket, replaced, 1, 1)
+    checkControl('after the reconnected picture is presented')
+
+    const message = 'Another viewer is driving this browser, so the shared tab keeps their window size. ' +
+      'The picture will fit your panel once they release control.'
+    const stream = reconnected.srcObject
+    replacementSocket.publish({ type: 'browser_status', state: 'error', session_id: 's1', message })
+    expect(screen.getByText(message)).toBeVisible()
+    expect(reconnected.srcObject, 'the status error did not remove the picture').toBe(stream)
+    checkControl('after an error that leaves the live picture')
+  } finally {
+    cleanup()
+    observeRealMediaStart = undefined
+  }
+})
+
+it('S4: one unmute survives a tab switch, a new stream and signaling reconnect on the open panel', async () => {
+  const socket = mountSoundPanel()
+  try {
+    await admitSoundPanel(socket)
+    const video = await answerSoundPicture(socket, capture, 1, 1)
+    expect(video.muted, 'S4 step 1 (initial picture): video starts muted').toBe(true)
+    const toggle = screen.queryByTestId('browser-live-mute-toggle')
+    if (!toggle) throw new Error('S4 step 2 (one click): no sound control to unmute the first presented picture')
+    fireEvent.click(toggle)
+    expect(video.muted, 'S4 step 2 (one click): the actual video element unmutes').toBe(false)
+    expect(switchSoundPanelTab(socket).muted, 'S4 step 3 (tab switch): video stays unmuted').toBe(false)
+
+    const priorStream = video.srcObject
+    const changed = 'c'.repeat(64)
+    announceSoundPicture(socket, changed, 1)
+    await time()
+    const newVideo = await answerSoundPicture(socket, changed, 1, 2)
+    expect(newVideo.srcObject, 'S4 step 4 (new stream): the replacement is a different stream').not.toBe(priorStream)
+    expect(newVideo.muted, 'S4 step 4 (new stream): video stays unmuted').toBe(false)
+
+    const replacement = await reconnectSoundPanel(socket)
+    await admitSoundPanel(replacement)
+    const reconnected = await answerSoundPicture(replacement, changed, 1, 1)
+    expect(reconnected.muted, 'S4 step 5 (reconnect without remount): video stays unmuted').toBe(false)
+  } finally {
+    cleanup()
+    observeRealMediaStart = undefined
+  }
+})
+
+it('T8: keeps the sound control when restarted capture presents video before its audio', async () => {
+  const socket = mountSoundPanel()
+  try {
+    await admitSoundPanel(socket)
+    const original = await answerSoundPicture(socket, capture, 1, 1)
+    const first = original.srcObject
+    const restartedCapture = 'd'.repeat(64)
+    announceSoundPicture(socket, restartedCapture, 1)
+    await time()
+    const video = await answerSoundPicture(socket, restartedCapture, 1, 2)
+    const stream = video.srcObject as MediaStream
+    expect(stream, 'T8 replacement has its own live stream').not.toBe(first)
+    expect(stream.getAudioTracks(), 'T8 replacement answer has produced picture but no audio event yet').toEqual([])
+    const peer = Peer.instances.filter(p => p instanceof NativeMediaPeer && p.ontrack).at(-1)
+    if (!(peer instanceof NativeMediaPeer)) throw new Error('T8 fixture: no native media peer for the replacement answer')
+    const toggle = () => screen.queryByTestId('browser-live-mute-toggle')
+    const checkpoint = (name: string) => {
+      expect(video, `T8 ${name}: replacement picture remains visible`).toBeVisible()
+      expect(video.srcObject, `T8 ${name}: still attached to the same replacement stream`).toBe(stream)
+      expect.soft(toggle(), `T8 ${name}: the sound control remains visible`).toBeVisible()
+    }
+    checkpoint('first replacement picture without audio')
+    await time(3_000)
+    expect(stream.getAudioTracks(), 'T8 replacement still has no audio after the old two-second grace').toEqual([])
+    checkpoint('three seconds after replacement picture without audio')
+    const audio = { kind: 'audio', readyState: 'live', muted: false, id: 'late-replacement-audio' } as MediaStreamTrack
+    stream.addTrack(audio)
+    act(() => peer.ontrack?.({ streams: [stream], track: audio } as unknown as RTCTrackEvent))
+    await time()
+    expect(stream.getAudioTracks(), 'T8 late audio arrives on the same replacement stream').toEqual([audio])
+    expect(socket.offers('browser_webrtc_offer'), 'T8 late audio must not require another offer').toHaveLength(2)
+    checkpoint('late audio on the same stream')
+  } finally {
+    cleanup()
+    observeRealMediaStart = undefined
+  }
+})
+
+it('keeps the requested sound on when one stream must play muted and restores it on the next', async () => {
+  const refusedCapture = 'e'.repeat(64)
+  const allowedCapture = 'f'.repeat(64)
+  const refusedID = `sound-panel picture ${refusedCapture}:1`
+  const allowedID = `sound-panel picture ${allowedCapture}:1`
+  const playback: { stream: string; muted: boolean; accepted: boolean }[] = []
+  let rejectAudiblePlayback: (() => void) | undefined
+  vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(function (this: HTMLMediaElement) {
+    const stream = (this.srcObject as MediaStream | null)?.id ?? ''
+    const accepted = stream !== refusedID || this.muted
+    playback.push({ stream, muted: this.muted, accepted })
+    if (accepted) return Promise.resolve()
+    return new Promise<void>((_, reject) => {
+      rejectAudiblePlayback = () => reject(new DOMException('autoplay with sound refused', 'NotAllowedError'))
+    })
+  })
+  const socket = mountSoundPanel()
+  try {
+    await admitSoundPanel(socket)
+    const first = await answerSoundPicture(socket, capture, 1, 1)
+    const firstStream = first.srcObject
+    fireEvent.click(screen.getByRole('button', { name: 'Unmute audio' }))
+    await time()
+    expect(first.muted, 'the single click enables sound on the original picture').toBe(false)
+    expect(screen.getByRole('button', { name: 'Mute audio' })).toHaveAttribute('aria-pressed', 'true')
+
+    announceSoundPicture(socket, refusedCapture, 1)
+    await time()
+    const muted = await answerSoundPicture(socket, refusedCapture, 1, 2)
+    const refuse = rejectAudiblePlayback
+    if (!refuse) throw new Error('browser fixture: the replacement stream did not request audible playback')
+    await act(async () => { refuse() })
+    expect(muted.srcObject, 'browser policy was exercised on a distinct replacement stream').not.toBe(firstStream)
+    const refusedStream = muted.srcObject
+    const attempts = playback.filter(({ stream }) => stream === refusedID)
+    expect(attempts[0], 'browser rejected the requested audible playback for this stream').toEqual({ stream: refusedID, muted: false, accepted: false })
+    expect(attempts.slice(1), 'the browser accepted a muted retry on the same stream').toContainEqual({ stream: refusedID, muted: true, accepted: true })
+    expect(muted.muted, 'the video really is muted during the refusal').toBe(true)
+    expect(screen.getByRole('button', { name: 'Unmute audio' })).toHaveAttribute('aria-pressed', 'false')
+    expect(presentSoundPicture(1).srcObject, 'the refused stream still presents its picture after fallback').toBe(refusedStream)
+
+    announceSoundPicture(socket, allowedCapture, 1)
+    await time()
+    const next = await answerSoundPicture(socket, allowedCapture, 1, 3)
+    await time()
+    expect(next.srcObject, 'the next picture comes from a replacement for the refused stream').not.toBe(refusedStream)
+    expect.soft(next.muted, 'the next stream restores the requested sound without another click').toBe(false)
+    expect.soft(playback, 'the browser accepted audible playback for the next stream').toContainEqual({ stream: allowedID, muted: false, accepted: true })
+    expect(screen.getByTestId('browser-live-mute-toggle'), 'the sound symbol reports playback is unmuted').toHaveAccessibleName('Mute audio')
+  } finally {
+    cleanup()
+    observeRealMediaStart = undefined
+  }
+})
+
+const sharedTabs = [tabFixture(tabId.a, { title: 'Page A', url: 'https://example.com/a' }),
+  tabFixture(tabId.b, { title: 'Page B', url: 'https://example.com/b' })]
+
+function announceActiveTab(s: View, index: number) {
+  s.socket.publish({ type: 'browser_tabs', session_id: 's1', active_index: index, tabs: sharedTabs })
+  expect(screen.getByTestId(tabButtonId(sharedTabs[index].id))).toHaveAttribute('aria-pressed', 'true')
+}
+
+it.each(['switch', 'close'] as const)('sends the clicked tab ID for %s after a preceding tab disappears, even with duplicate titles', async action => {
+  const s = await setup()
+  const first = tabFixture(tabId.a, { title: 'Preceding tab' })
+  const left = tabFixture(tabId.b, { title: 'Duplicate title' })
+  const right = tabFixture(tabId.c, { title: 'Duplicate title' })
+  s.socket.publish({ type: 'browser_tabs', session_id: 's1', active_index: 1, tabs: [first, left, right] })
+  expect(screen.getByTestId(tabButtonId(left.id))).toHaveAttribute('aria-pressed', 'true')
+  s.socket.publish({ type: 'browser_tabs', session_id: 's1', active_index: 0, tabs: [left, right] })
+  expect(screen.queryByTestId(tabButtonId(first.id))).not.toBeInTheDocument()
+  expect(screen.getByTestId(tabButtonId(left.id))).toHaveAttribute('aria-pressed', 'true')
+  expect(screen.getByTestId(tabButtonId(right.id))).toHaveAttribute('aria-pressed', 'false')
+  expect(screen.getAllByRole('button', { name: 'Duplicate title' })).toHaveLength(2)
+
+  const button = action === 'switch' ? tabButtonId(right.id) : tabCloseButtonId(right.id)
+  fireEvent.click(screen.getByTestId(button))
+  const commands = s.socket.frames.filter(f => f.type === 'browser_tab_action')
+  expect(commands, 'one wire action targets the clicked identity, not its title or list position').toEqual([
+    { type: 'browser_tab_action', session_id: 's1', agent_id: 'a1', action, ...tabOperand(right.id),
+      input_epoch: s.inputEpoch, control_epoch: expect.any(Number) },
+  ])
+})
+
+async function openNoticeViews(two = false) {
+  vi.stubGlobal('matchMedia', (media: string) => ({
+    matches: media.includes('min-width'), media, onchange: null,
+    addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {}, dispatchEvent: () => false,
+  }))
+  const root = createRootRoute({ component: AppShell })
+  const labels = two ? ['First live view', 'Second live view'] : ['First live view']
+  const route = createRoute({ getParentRoute: () => root, path: '/', component: () => <>
+    {labels.map(label => <section key={label} aria-label={label}><BrowserLiveView sessionId="s1" agentId="a1" /></section>)}
+  </> })
+  const router = createRouter({ routeTree: root.addChildren([route]), history: createMemoryHistory({ initialEntries: ['/'] }) })
+  await act(async () => { await router.load() })
+  render(<QueryClientProvider client={queryClient}><RouterProvider router={router} /></QueryClientProvider>)
+  const browserSockets = Socket.instances.filter(socket => new URL(socket.url).pathname === '/api/v1/browser/ws')
+  expect(browserSockets, 'one browser socket per view, excluding the shell chat socket').toHaveLength(labels.length)
+  const views = []
+  for (const [index, label] of labels.entries()) {
+    const region = screen.getByRole('region', { name: label })
+    views.push({ ...await open(browserSockets[index], true, true, region), region })
+  }
+  return views
+}
+
+async function openNoticeView() {
+  const [view] = await openNoticeViews()
+  return view
+}
+
+it.each(['switch', 'close'] as const)('shows a stale %s refusal without switching or closing a surviving tab', async action => {
+  const s = await openNoticeView()
+  const current = tabFixture(tabId.a, { title: 'Current page' })
+  const gone = tabFixture(tabId.b, { title: 'Same title' })
+  const other = tabFixture(tabId.c, { title: 'Same title' })
+  const publish = (tabs: ReturnType<typeof tabFixture>[]) => s.socket.publish({
+    type: 'browser_tabs', session_id: 's1', active_index: 0, tabs,
+  })
+  publish([current, gone, other])
+  expect(screen.queryByText('That tab is no longer open.')).not.toBeInTheDocument()
+  fireEvent.click(screen.getByTestId(action === 'switch' ? tabButtonId(gone.id) : tabCloseButtonId(gone.id)))
+  const commands = () => s.socket.frames.filter(f => f.type === 'browser_tab_action')
+  expect(commands().map(f => [f.action, f.tab_id])).toEqual([[action, gone.id]])
+
+  // Another actor closes the target; the old slot now belongs to the survivor.
+  publish([current, other])
+  const [command] = commands()
+  s.socket.publish({ type: 'browser_input_control_ack', session_id: 's1', ok: false,
+    input_epoch: command.input_epoch, control_epoch: command.control_epoch })
+  s.socket.publish({ type: 'browser_status', state: 'error', session_id: 's1', operation_only: true,
+    message: 'That tab is no longer open.' })
+  await time(100)
+  expect(screen.getAllByText('That tab is no longer open.')).toHaveLength(1)
+  expect(screen.getByText('That tab is no longer open.')).toBeVisible()
+  expect(commands().map(f => [f.action, f.tab_id]), 'the refusal must not retry against the old list position').toEqual([[action, gone.id]])
+  expect(screen.getByTestId(tabButtonId(current.id))).toHaveAttribute('aria-pressed', 'true')
+  expect(screen.getByTestId(tabButtonId(other.id))).toHaveAttribute('aria-pressed', 'false')
+  expect(screen.queryByTestId(tabButtonId(gone.id))).not.toBeInTheDocument()
+})
+
+it.each(['panel first', 'server first'] as const)('shows one notice for the same lost click when both reports arrive (%s)', async order => {
+  const s = await openNoticeView()
+  announceActiveTab(s, 0)
+  reachRound(s, 3)
+  const refusal = {
+    type: 'browser_status', state: 'error', session_id: 's1', operation_only: true,
+    message: 'browser input failed: browser live: the tab changed at that moment, so your last click or key may not have arrived; look at the page and do it again if it is still needed',
+  }
+  pointer(s.frame, 'down'); pointer(s.frame, 'up')
+  const sent = () => s.peer.reliable.sent.map(f => [f.kind, f.control_epoch, f.reliable_seq])
+  expect(sent(), 'one click was sent to the old tab before it changed').toEqual([['mouse_down', 3, 1], ['mouse_up', 3, 2]])
+  announceActiveTab(s, 1)
+  expect(screen.queryAllByText(loss)).toHaveLength(0)
+  expect(screen.queryAllByRole('alert')).toHaveLength(0)
+
+  const panelNotice = () => report(s, 3, 2, true) // same click’s reliable input sequence
+  const serverNotice = () => s.socket.publish(refusal)
+  if (order === 'panel first') {
+    panelNotice()
+    expect(screen.getByText(loss)).toBeVisible()
+    serverNotice()
+  } else {
+    serverNotice()
+    expect(screen.getByRole('alert')).toBeVisible()
+    panelNotice()
+  }
+  const notices = [...screen.queryAllByTestId('browser-live-inputs-dropped'), ...screen.queryAllByRole('alert')]
+  expect(notices, 'both deliveries of the same refused click must not yield two notices').toHaveLength(1)
+  expect(notices[0]).toBeVisible()
+  expect(sent(), 'neither report replays input onto the new tab').toEqual([['mouse_down', 3, 1], ['mouse_up', 3, 2]])
+})
+
+function physicalKey(target: HTMLElement, letter: string, down: boolean) {
+  const send = down ? fireEvent.keyDown : fireEvent.keyUp
+  send(target, { key: letter, code: `Key${letter.toUpperCase()}`, keyCode: letter.toUpperCase().charCodeAt(0) })
+}
+
+it('rejects a word across a tab change until the new picture is presented', async () => {
+  const s = await setup()
+  announceActiveTab(s, 0)
+  const input = s.peer.reliable.sent
+  physicalKey(s.frame, 'a', true)
+  expect(input.map(f => [f.kind, f.key])).toEqual([['key_down', 'a']])
+  const oldRound = input[0].control_epoch
+
+  // The agent switched the tab: there is no local switch command to trigger cleanup.
+  announceActiveTab(s, 1)
+  const atChange = input.map(f => [f.kind, f.key, f.control_epoch])
+  physicalKey(s.frame, 'b', true)
+  physicalKey(s.frame, 'b', false)
+  fireEvent.input(screen.getByLabelText('Remote browser text input'), { target: { value: '中' }, inputType: 'insertText', data: '中' })
+  s.socket.publish({ type: 'browser_video_health', session_id: 's1', state: 'recovered',
+    ...tabOperand(tabId.b), capture_id: capture, capture_generation: 2, rtp_timestamp: 200, css_width: size.width, css_height: size.height })
+  act(() => emitBrowserFrame(s.video, { rtpTimestamp: 100, expectedDisplayTime: performance.now() }))
+  physicalKey(s.frame, 'c', true)
+  physicalKey(s.frame, 'c', false)
+  physicalKey(s.frame, 'a', false)
+  await time(100)
+  expect(input.map(f => [f.kind, f.key, f.control_epoch]), 'drop the word and text; release only the old held key in its old round')
+    .toEqual([['key_down', 'a', oldRound], ['key_up', 'a', oldRound]])
+  expect(atChange, 'the tab change itself releases the old press before physical keyup').toEqual([
+    ['key_down', 'a', oldRound], ['key_up', 'a', oldRound],
+  ])
+  expect(screen.getByText(loss)).toBeVisible()
+
+  act(() => emitBrowserFrame(s.video, { rtpTimestamp: 200, expectedDisplayTime: performance.now() }))
+  physicalKey(s.frame, 'd', true)
+  physicalKey(s.frame, 'd', false)
+  await time(100)
+  expect(input.map(f => [f.kind, f.key]), 'only an input made with the new picture visible can reach the new page')
+    .toEqual([['key_down', 'a'], ['key_up', 'a'], ['key_down', 'd'], ['key_up', 'd']])
+})
+
+it('notices a standalone paste dropped during a tab change and never replays it', async () => {
+  const s = await setup()
+  announceActiveTab(s, 0)
+  const sink = screen.getByRole('textbox', { name: 'Remote browser text input' })
+  const text = () => s.peer.reliable.sent.map(f => [f.kind, f.text])
+  act(() => sink.focus())
+  const paste = (value: string) => fireEvent.paste(sink, { clipboardData: { getData: () => value } })
+  paste('old tab')
+  await time()
+  expect(text(), 'the paste fixture reaches the old page').toEqual([['text', 'old tab']])
+
+  announceActiveTab(s, 1)
+  act(() => sink.focus())
+  expect(screen.queryByText(loss)).not.toBeInTheDocument()
+  paste('during wait')
+  await time()
+  expect(text(), 'paste during the picture wait never goes out').toEqual([['text', 'old tab']])
+  const notice = screen.queryByText(loss)
+
+  picture(s.socket, 2, size, tabId.b)
+  paste('new tab')
+  await time()
+  expect(text(), 'only the fresh paste reaches the new tab').toEqual([['text', 'old tab'], ['text', 'new tab']])
+  expect(notice, 'a dropped paste on its own must show the existing lost-input notice').not.toBeNull()
+})
+
+it.each(['agent', 'viewer'] as const)('drops clicks across a tab change along with drags and wheel, and never replays them (%s)', async source => {
+  const s = await setup()
+  announceActiveTab(s, 0)
+  const input = s.peer.reliable.sent
+  pointer(s.frame, 'down')
+  expect(input.map(f => f.kind)).toEqual(['mouse_down'])
+  const oldRound = input[0].control_epoch
+  if (source === 'viewer') fireEvent.click(screen.getByTestId(tabButtonId(tabId.b)))
+  const commands = s.socket.frames.filter(f => f.type === 'browser_tab_action')
+  expect(commands).toEqual(source === 'viewer' ? [expect.objectContaining({ action: 'switch', ...tabOperand(tabId.b) })] : [])
+  // An agent-driven change has no local command or ACK to block the click.
+  announceActiveTab(s, 1)
+  const atChange = input.map(f => [f.kind, f.control_epoch])
+  if (source === 'viewer') acknowledge(s.socket, commands[0], 2)
+  pointer(s.frame, 'down', 80, 90)
+  pointer(s.frame, 'up', 80, 90)
+  pointer(s.frame, 'down', 90, 100)
+  pointer(s.frame, 'move', 100, 110)
+  pointer(s.frame, 'up', 100, 110)
+  fireEvent.wheel(s.frame, { clientX: 80, clientY: 90, deltaY: 120 })
+  await time(100)
+  expect(input.map(f => f.kind), 'only the old press and its release went out before a new picture')
+    .toEqual(['mouse_down', 'mouse_up'])
+  expect(atChange, 'the tab changed only after the release was sent in the old round').toEqual([
+    ['mouse_down', oldRound], ['mouse_up', oldRound],
+  ])
+  expect(s.peer.hover.sent).toEqual([])
+  expect(screen.getByText(loss)).toBeVisible()
+  picture(s.socket, 2, size, tabId.b)
+  pointer(s.frame, 'down', 120, 130)
+  pointer(s.frame, 'up', 120, 130)
+  await time(100)
+  expect(input.map(f => f.kind), 'the new click works and all pre-picture events stay dropped')
+    .toEqual(['mouse_down', 'mouse_up', 'mouse_down', 'mouse_up'])
+  expect(s.peer.hover.sent).toEqual([])
+})
+
+it('reports a tab picture that never arrives at the usual deadline and offers Retry', async () => {
+  const s = await setup()
+  announceActiveTab(s, 0)
+  await time(16_000) // The original connection is healthy past its opening deadline.
+  expect(screen.queryByText(disconnected)).not.toBeInTheDocument()
+  announceActiveTab(s, 1)
+  // No picture, health announcement, or resize follows the tab status.
+  await time(14_999)
+  expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument()
+  await time(1)
+  expect(screen.getByText(disconnected)).toBeVisible()
+  expect(screen.getAllByRole('button', { name: 'Retry' })).toHaveLength(1)
+})
+
+it('disables Back, Reload and the address field until attached', async () => {
+  render(<BrowserLiveView sessionId="s1" agentId="a1" />)
+  const [socket] = Socket.instances
+  act(() => socket.onopen?.())
+  const controls = [screen.getByRole('button', { name: 'Go back' }),
+    screen.getByRole('button', { name: 'Refresh page' }), screen.getByRole('textbox', { name: 'Address bar' })]
+  expect(controls.map(control => (control as HTMLInputElement | HTMLButtonElement).disabled), 'open transport is not yet attached')
+    .toEqual([true, true, true])
+  socket.publish({ type: 'browser_status', state: 'attached' })
+  for (const control of controls) expect(control).toBeEnabled()
+})
+
+async function enterText(value: string) {
+  const sink = screen.getByRole('textbox', { name: 'Remote browser text input' })
+  act(() => sink.focus())
+  fireEvent.compositionStart(sink)
+  fireEvent.compositionEnd(sink, { data: value })
+  // Native composition commits after the focus transition has settled.
+  await time()
+}
+
+function submitAddress(url: string) {
+  const address = screen.getByRole('textbox', { name: 'Address bar' })
+  fireEvent.change(address, { target: { value: url } })
+  const form = address.closest('form')
+  if (!form) throw new Error('test fixture expected an address form')
+  fireEvent.submit(form)
+  return address
+}
+
+it.each([false, true])('sends each first gesture once without an ownership request (agent working: %s)', async working => {
+  const { sessionsById } = useChatStore.getState()
+  act(() => useChatStore.setState({ sessionsById: {
+    ...sessionsById, s1: { ...emptySessionState(), isStreaming: working },
+  } }))
+  try {
+    const s = await setup()
+    const input = s.peer.reliable.sent
+    expect(s.socket.frames.filter(f => f.type === 'browser_control')).toEqual([])
+    const checkpoint = s.socket.frames.length
+    expect(input).toEqual([])
+    pointer(s.frame, 'down'); pointer(s.frame, 'up')
+    expect(input.map(f => f.kind), 'one first click').toEqual(['mouse_down', 'mouse_up'])
+    physicalKey(s.frame, 'a', true); physicalKey(s.frame, 'a', false)
+    expect(input.slice(2).map(f => [f.kind, f.key]), 'one first key press and physical release')
+      .toEqual([['key_down', 'a'], ['key_up', 'a']])
+    fireEvent.wheel(s.frame, { clientX: 20, clientY: 30, deltaY: 120 })
+    await time(100)
+    expect(input.slice(4).map(f => [f.kind, f.delta_y]), 'one first wheel action').toEqual([['wheel', 120]])
+    await enterText('日本')
+    expect(input.slice(5).map(f => [f.kind, f.text]), 'one first text commit').toEqual([['text', '日本']])
+    expect(input.map(f => f.reliable_seq)).toEqual([1, 2, 3, 4, 5, 6])
+    expect(s.peer.hover.sent).toEqual([])
+    expect(s.socket.frames.slice(checkpoint).filter(f => /browser_(control|input|tab_action)$/.test(String(f.type))))
+      .toEqual([])
+  } finally {
+    act(() => useChatStore.setState({ sessionsById }))
+  }
+})
+
+it.each([true, false, undefined])('gates picture, address and tab commands on watch_only=%s', async watchOnly => {
+  const s = await setup()
+  const permission = watchOnly === undefined ? {} : { watch_only: watchOnly }
+  s.socket.publish({ type: 'browser_status', state: 'attached', ...permission })
+  announceActiveTab(s, 0)
+  const checkpoint = s.socket.frames.length
+  const button = screen.getByTestId(tabButtonId(tabId.b))
+  expect(button.hasAttribute('disabled')).toBe(watchOnly === true)
+  pointer(s.frame, 'down'); pointer(s.frame, 'up')
+  physicalKey(s.frame, 'b', true); physicalKey(s.frame, 'b', false)
+  fireEvent.wheel(s.frame, { clientX: 20, clientY: 30, deltaY: 120 })
+  await time(100)
+  await enterText('中')
+  fireEvent.click(button)
+  const tab = s.socket.frames.slice(checkpoint).filter(f => f.type === 'browser_tab_action')
+  if (watchOnly !== true) {
+    expect(tab).toHaveLength(1)
+    expect(tab[0]).toMatchObject({ action: 'switch', ...tabOperand(tabId.b) })
+    acknowledge(s.socket, tab[0], 1)
+  }
+  const url = 'https://example.com/permission'
+  expect(submitAddress(url).hasAttribute('disabled')).toBe(watchOnly === true)
+  const frames = s.socket.frames.slice(checkpoint)
+  expect(s.peer.reliable.sent.map(f => f.kind)).toEqual(watchOnly === true ? [] : ['mouse_down', 'mouse_up', 'key_down', 'key_up', 'wheel', 'text'])
+  expect(frames.filter(f => f.type === 'browser_control')).toEqual([])
+  expect(frames.filter(f => f.type === 'browser_tab_action')).toHaveLength(watchOnly === true ? 0 : 1)
+  expect(frames.filter(f => f.type === 'browser_input').map(f => [f.kind, f.url]))
+    .toEqual(watchOnly === true ? [] : [['navigate', url]])
+})
+
+it('releases the held key exactly once when permission changes to watch-only', async () => {
+  const s = await setup()
+  physicalKey(s.frame, 'a', true)
+  expect(s.peer.reliable.sent.map(f => [f.kind, f.key])).toEqual([['key_down', 'a']])
+  s.socket.publish({ type: 'browser_status', state: 'attached', watch_only: true })
+  expect(s.peer.reliable.sent.map(f => [f.kind, f.key])).toEqual([['key_down', 'a'], ['key_up', 'a']])
+  s.socket.publish({ type: 'browser_status', state: 'attached', watch_only: false })
+  physicalKey(s.frame, 'a', false)
+  physicalKey(s.frame, 'b', true); physicalKey(s.frame, 'b', false)
+  expect(s.peer.reliable.sent.map(f => [f.kind, f.key])).toEqual([['key_down', 'a'], ['key_up', 'a'], ['key_down', 'b'], ['key_up', 'b']])
+})
+
+const releaseCauses = ['window blur', 'hidden', 'focus loss', 'pointer cancel', 'annotate', 'new address', 'close'] as const
+it.each(releaseCauses)('releases held presses once on %s', async cause => {
+    const view = render(<BrowserLiveView sessionId="s1" agentId="a1" canAnnotate />)
+    const s = await open(Socket.instances[0])
+    const old = () => s.peer.reliable.sent.map(f => [f.kind, f.key, f.control_epoch])
+    pointer(s.frame, 'down')
+    physicalKey(s.frame, 'a', true)
+    const round = s.peer.reliable.sent[0]?.control_epoch
+    const held = [['mouse_down', undefined, round], ['key_down', 'a', round]]
+    expect(old()).toEqual(held)
+    if (cause === 'window blur') fireEvent(window, new Event('blur'))
+    if (cause === 'hidden') {
+      const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+      const state = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+      fireEvent(document, new Event('visibilitychange'))
+      hidden.mockRestore(); state.mockRestore()
+    }
+    if (cause === 'focus loss') fireEvent.blur(s.frame, { relatedTarget: screen.getByRole('textbox', { name: 'Address bar' }) })
+    if (cause === 'pointer cancel') fireEvent.pointerCancel(s.frame, { pointerId: 1, pointerType: 'mouse' })
+    if (cause === 'annotate') fireEvent.click(screen.getByRole('button', { name: 'Annotate a region' }))
+    if (cause === 'new address') submitAddress('https://example.com/next')
+    if (cause === 'close') view.unmount()
+    // Cleanup order among different pressed controls isn't part of the contract.
+    const releases = [['mouse_up', undefined, round], ['key_up', 'a', round]]
+    expect(old().slice(2), 'the exit itself sends one release for each held press').toEqual(expect.arrayContaining(releases))
+    expect(old()).toHaveLength(4)
+    if (cause !== 'close') {
+      pointer(s.frame, 'up'); physicalKey(s.frame, 'a', false)
+      fireEvent(window, new Event('blur'))
+      expect(old(), 'late physical releases and a second cleanup cannot duplicate a release').toHaveLength(4)
+    }
+  })
+
+it('releases the macOS Command chord without releasing a Shift held before it', async () => {
+  const s = await setup()
+  const input = () => s.peer.reliable.sent.map(f => [f.kind, f.key])
+  const shift = { key: 'Shift', code: 'ShiftLeft', keyCode: 16 }
+  const command = { key: 'Meta', code: 'MetaLeft', keyCode: 91 }
+  fireEvent.keyDown(s.frame, { ...shift, shiftKey: true })
+  fireEvent.keyDown(s.frame, { ...command, shiftKey: true, metaKey: true })
+  fireEvent.keyDown(s.frame, { key: 'A', code: 'KeyA', keyCode: 65, shiftKey: true, metaKey: true })
+  expect(input()).toEqual([['key_down', 'Shift'], ['key_down', 'Meta'], ['key_down', 'A']])
+  fireEvent.keyUp(s.frame, { ...command, shiftKey: true })
+  expect(input().slice(3)).toEqual(expect.arrayContaining([['key_up', 'Meta'], ['key_up', 'A']]))
+  expect(input()).toHaveLength(5)
+  fireEvent.keyUp(s.frame, { key: 'A', code: 'KeyA', keyCode: 65, shiftKey: true })
+  expect(input()).toHaveLength(5)
+  fireEvent.keyUp(s.frame, shift)
+  expect(input().slice(5)).toEqual([['key_up', 'Shift']])
+  fireEvent(window, new Event('blur'))
+  expect(input()).toHaveLength(6)
+})
+
+it.each([false, true])('waits for attached before sending page and tab actions (reconnect: %s)', async reconnect => {
+  render(<BrowserLiveView sessionId="s1" agentId="a1" />)
+  const socket = reconnect ? await reconnectSoundPanel((await open(Socket.instances[0])).socket) : Socket.instances[0]
+  const { frame, video, peer } = await open(socket, false)
+  expect(video).toBeVisible()
+  socket.publish({ type: 'browser_tabs', session_id: 's1', active_index: 0, tabs: sharedTabs })
+  const tab = screen.getByTestId(tabButtonId(tabId.b))
+  const checkpoint = socket.frames.length
+  expect(tab).toBeDisabled()
+  fireEvent.click(tab)
+  fireEvent.click(screen.getByRole('button', { name: 'Go back' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh page' }))
+  submitAddress('https://example.com/not-attached')
+  physicalKey(frame, 'b', true); physicalKey(frame, 'b', false)
+  pointer(frame, 'down'); pointer(frame, 'up')
+  await time(100)
+  expect(socket.frames.slice(checkpoint).filter(f => /browser_(control|input|tab_action)$/.test(String(f.type)))).toEqual([])
+  expect(peer.reliable.sent).toEqual([])
+  socket.publish({ type: 'browser_status', state: 'attached' })
+  expect(tab).toBeEnabled()
+  physicalKey(frame, 'c', true); physicalKey(frame, 'c', false)
+  expect(peer.reliable.sent.map(f => [f.kind, f.key])).toEqual([['key_down', 'c'], ['key_up', 'c']])
+  fireEvent.click(tab)
+  const commands = socket.frames.slice(checkpoint).filter(f => f.type === 'browser_tab_action')
+  expect(commands).toEqual([expect.objectContaining({ action: 'switch', ...tabOperand(tabId.b) })])
+})
+
+it.each(['address', 'tabs', 'Stop', 'F6'] as const)('keeps %s usable before the active tab picture arrives', async control => {
+  const s = await setup()
+  announceActiveTab(s, 0)
+  physicalKey(s.frame, 'a', true)
+  announceActiveTab(s, 1)
+  const checkpoint = s.socket.frames.length
+  const address = screen.getByRole('textbox', { name: 'Address bar' })
+  const sent = () => s.socket.frames.slice(checkpoint).filter(f => /browser_(control|input|tab_action)$/.test(String(f.type)))
+  if (control === 'address') {
+    const url = 'https://example.com/while-waiting'
+    expect(address).toBeEnabled()
+    submitAddress(url)
+    expect(sent()).toEqual([expect.objectContaining({ type: 'browser_input', kind: 'navigate', url })])
+  } else if (control === 'tabs') {
+    const button = screen.getByTestId(tabButtonId(tabId.a))
+    expect(button).toBeEnabled()
+    fireEvent.click(button)
+    expect(sent()).toEqual([expect.objectContaining({ type: 'browser_tab_action', action: 'switch', ...tabOperand(tabId.a) })])
+  } else if (control === 'Stop') {
+    const stop = screen.getByRole('button', { name: 'Stop loading' })
+    expect(stop).toBeEnabled()
+    fireEvent.click(stop)
+    expect(sent()).toEqual([expect.objectContaining({ type: 'browser_input', kind: 'stop_loading' })])
+  } else {
+    fireEvent.keyDown(s.frame, { key: 'F6', code: 'F6', keyCode: 117 })
+    fireEvent.keyUp(s.frame, { key: 'F6', code: 'F6', keyCode: 117 })
+    expect(address).toHaveFocus()
+    expect(sent()).toEqual([])
+  }
+  expect(s.peer.reliable.sent.map(f => [f.kind, f.key])).toEqual([['key_down', 'a'], ['key_up', 'a']])
+})
+
+// Input names its tab: these component tests observe only the panel's output
+// from ordinary controls; the native transports are fixtures, not a live target.
+const tabInput = (s: View) => s.peer.reliable.sent.map(({ kind, tab_id, key, text }) => [kind, tab_id, key ?? text ?? null])
+
+function refuseLostClick(socket: Socket) {
+  socket.publish({ type: 'browser_status', state: 'error', session_id: 's1', operation_only: true,
+    message: 'browser input failed: browser live: the tab changed at that moment, so your last click or key may not have arrived; look at the page and do it again if it is still needed' })
+}
+
+it('reviewed input notices: a server refusal restarts the visible line without adding a toast', async () => {
+  const s = await openNoticeView()
+  pointer(s.frame, 'down'); pointer(s.frame, 'up')
+  expect(tabInput(s)).toEqual([['mouse_down', tabId.a, null], ['mouse_up', tabId.a, null]])
+  const release = s.peer.reliable.sent[1]
+  report(s, release.control_epoch!, release.reliable_seq!, true)
+  expect(screen.getByText(loss)).toBeVisible()
+  await time(6_000)
+  refuseLostClick(s.socket)
+  expect(screen.getAllByText(loss)).toHaveLength(1)
+  expect(screen.queryAllByRole('alert')).toEqual([])
+  // The documented visible lifetime is 10 seconds, now counted from refusal.
+  await time(4_000)
+  expect.soft(screen.queryByText(loss), 'survives the original ten-second deadline').toBeVisible()
+  await time(5_999)
+  expect.soft(screen.queryByText(loss), 'visible one millisecond before the refreshed deadline').toBeVisible()
+  await time(1)
+  expect(screen.queryByText(loss)).not.toBeInTheDocument()
+  expect(screen.queryAllByRole('alert')).toEqual([])
+})
+
+it('reviewed input notices: a second live view keeps its visible server message', async () => {
+  const [first, second] = await openNoticeViews(true)
+  expect(first.socket).not.toBe(second.socket)
+  expect(first.peer).not.toBe(second.peer)
+  for (const s of [first, second]) {
+    pointer(s.frame, 'down'); pointer(s.frame, 'up')
+    expect(tabInput(s)).toEqual([['mouse_down', tabId.a, null], ['mouse_up', tabId.a, null]])
+    refuseLostClick(s.socket)
+  }
+  const [firstToast, secondToast] = screen.getAllByRole('alert')
+  expect(screen.getAllByRole('alert')).toHaveLength(2)
+  expect(firstToast).toBeVisible()
+  expect(secondToast).toBeVisible()
+  const release = first.peer.reliable.sent[1]
+  report(first, release.control_epoch!, release.reliable_seq!, true)
+  expect(within(first.region).getByText(loss)).toBeVisible()
+  expect(within(second.region).queryByText(loss)).not.toBeInTheDocument()
+  expect(firstToast, 'the first view replaces only its own server message').not.toBeInTheDocument()
+  expect(screen.queryAllByRole('alert'), 'the independent visible message survives unchanged').toEqual([secondToast])
+  expect(secondToast).toBeVisible()
+})
+
+it('reviewed input notices: a modifier alone does not report lost input', async () => {
+  const s = await setup()
+  announceActiveTab(s, 1)
+  fireEvent.keyDown(s.frame, { key: 'Shift', code: 'ShiftLeft', keyCode: 16, shiftKey: true })
+  fireEvent.keyUp(s.frame, { key: 'Shift', code: 'ShiftLeft', keyCode: 16 })
+  expect.soft(screen.queryByText(loss), 'no action or text was lost by Shift alone').not.toBeInTheDocument()
+  expect(tabInput(s)).toEqual([])
+  physicalKey(s.frame, 'b', true); physicalKey(s.frame, 'b', false)
+  expect(screen.getByText(loss), 'a real dropped letter still shows a visible notice').toBeVisible()
+  expect(tabInput(s)).toEqual([])
+})
+
+it('reviewed input notices: Tab on Retry remains local and does not leave a loss line', async () => {
+  const s = await setup()
+  announceActiveTab(s, 1)
+  await time(15_000)
+  const retry = screen.getByRole('button', { name: 'Retry' })
+  act(() => retry.focus())
+  expect(retry).toHaveFocus()
+  expect(fireEvent.keyDown(retry, { key: 'Tab', code: 'Tab', keyCode: 9 }), 'native focus navigation is not cancelled').toBe(true)
+  expect(tabInput(s)).toEqual([])
+  picture(s.socket, 2, size, tabId.b)
+  expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument()
+  // The Retry error takes precedence; check for a latched loss once it leaves.
+  expect(screen.queryByText(loss), 'recovering the picture does not reveal a false loss from Tab').not.toBeInTheDocument()
+})
+
+it.each(['paste shortcut', 'dead key'] as const)('reviewed input notices: a %s does not report loss before its text arrives', async kind => {
+  const s = await setup()
+  announceActiveTab(s, 1)
+  const sink = screen.getByRole('textbox', { name: 'Remote browser text input' })
+  act(() => sink.focus())
+  expect(sink).toHaveFocus()
+  if (kind === 'paste shortcut') {
+    expect(fireEvent.keyDown(sink, { key: 'v', code: 'KeyV', keyCode: 86, ctrlKey: true })).toBe(true)
+  } else {
+    expect(fireEvent.keyDown(sink, { key: 'Dead', code: 'Quote', keyCode: 222 })).toBe(true)
+  }
+  expect.soft(screen.queryByText(loss), 'no text was lost on this keydown').not.toBeInTheDocument()
+  expect(tabInput(s)).toEqual([])
+  if (kind === 'paste shortcut') {
+    fireEvent.paste(sink, { clipboardData: { getData: () => 'clipboard text' } })
+  } else {
+    fireEvent.compositionEnd(sink, { data: 'é' })
+  }
+  await time()
+  expect(screen.getByText(loss), 'the actual discarded text must show the visible notice').toBeVisible()
+  expect(tabInput(s)).toEqual([])
+  picture(s.socket, 2, size, tabId.b)
+  physicalKey(s.frame, 'z', true); physicalKey(s.frame, 'z', false)
+  expect(tabInput(s), 'only a fresh action reaches the new tab').toEqual([['key_down', tabId.b, 'z'], ['key_up', tabId.b, 'z']])
+})
+
+it('reviewed input notices: an empty tab list releases held keys and blocks input until the next picture', async () => {
+  const s = await setup()
+  physicalKey(s.frame, 'a', true)
+  expect(tabInput(s)).toEqual([['key_down', tabId.a, 'a']])
+  s.socket.publish({ type: 'browser_tabs', session_id: 's1', active_index: 0, tabs: [] })
+  expect(screen.queryByTestId(tabButtonId(tabId.a))).not.toBeInTheDocument()
+  const released = [['key_down', tabId.a, 'a'], ['key_up', tabId.a, 'a']]
+  expect.soft(tabInput(s), 'closing the last tab releases the old press immediately').toEqual(released)
+  physicalKey(s.frame, 'b', true); physicalKey(s.frame, 'b', false)
+  expect.soft(tabInput(s), 'no input is sent while there are no tabs').toEqual(released)
+  announceActiveTab(s, 1)
+  physicalKey(s.frame, 'c', true); physicalKey(s.frame, 'c', false)
+  expect.soft(tabInput(s), 'the list alone does not reopen input on the old picture').toEqual(released)
+  picture(s.socket, 2, size, tabId.b)
+  physicalKey(s.frame, 'a', false)
+  physicalKey(s.frame, 'z', true); physicalKey(s.frame, 'z', false)
+  expect(tabInput(s), 'no old keys replay; a fresh key goes to the replacement tab')
+    .toEqual([...released, ['key_down', tabId.b, 'z'], ['key_up', tabId.b, 'z']])
+})
+
+it('names the displayed tab on the first typing, clicking, scrolling and text input', async () => {
+  const s = await setup()
+  physicalKey(s.frame, 'a', true); physicalKey(s.frame, 'a', false)
+  pointer(s.frame, 'down'); pointer(s.frame, 'up')
+  fireEvent.wheel(s.frame, { clientX: 20, clientY: 30, deltaY: 120 })
+  await time(100)
+  await enterText('日本')
+  expect(tabInput(s), 'all input made on the fully presented A names A').toEqual([
+    ['key_down', tabId.a, 'a'], ['key_up', tabId.a, 'a'], ['mouse_down', tabId.a, null], ['mouse_up', tabId.a, null],
+    ['wheel', tabId.a, null], ['text', tabId.a, '日本'],
+  ])
+  const [last] = s.peer.reliable.sent.slice(-1)
+  const original = tabInput(s)
+  report(s, last.control_epoch!, last.reliable_seq!, true)
+  expect(screen.getAllByText(loss), 'one refused batch is reported once').toHaveLength(1)
+  announceActiveTab(s, 1)
+  picture(s.socket, 2, size, tabId.b)
+  await time(100)
+  expect(tabInput(s), 'a refused batch is never replayed into the next picture').toEqual(original)
+})
+
+it('keeps composition pinned to its start tab or visibly drops it; a fresh composition uses the new tab', async () => {
+  const s = await setup()
+  await enterText('始')
+  expect(tabInput(s), 'composition works on A before the switch').toEqual([['text', tabId.a, '始']])
+  const sink = screen.getByRole('textbox', { name: 'Remote browser text input' })
+  fireEvent.compositionStart(sink)
+  announceActiveTab(s, 1)
+  picture(s.socket, 2, size, tabId.b)
+  fireEvent.compositionEnd(sink, { data: '途中' })
+  await time()
+  const oldCommit = tabInput(s).slice(1)
+  if (oldCommit.length) expect(oldCommit, 'an earlier composition can only name its original tab').toEqual([['text', tabId.a, '途中']])
+  else expect(screen.getByText(loss), 'dropping a composition must be visible').toBeVisible()
+  act(() => sink.blur()) // a fresh editing gesture after the earlier native composition ends
+  await enterText('次')
+  expect(tabInput(s).slice(1 + oldCommit.length), 'the new composition is independent').toEqual([['text', tabId.b, '次']])
+})
+
+it.each([false, true])('waits for the picture of the tab in the list (A→B→A: %s)', async returnToA => {
+  const s = await setup()
+  announceActiveTab(s, 1)
+  picture(s.socket, 2, size, tabId.a)
+  physicalKey(s.frame, 'x', true); physicalKey(s.frame, 'x', false)
+  expect.soft(tabInput(s), 'newer generation of a different tab must not resume input').toEqual([])
+  if (returnToA) {
+    announceActiveTab(s, 0)
+    picture(s.socket, 3, size, tabId.b)
+    physicalKey(s.frame, 'y', true); physicalKey(s.frame, 'y', false)
+    expect.soft(tabInput(s), 'an intermediate B picture must not accept input on a return to A').toEqual([])
+  }
+  const destination = returnToA ? tabId.a : tabId.b
+  picture(s.socket, 4, size, destination)
+  physicalKey(s.frame, 'z', true); physicalKey(s.frame, 'z', false)
+  expect(tabInput(s), 'only fresh input reaches the picture matching the current tab').toEqual([
+    ['key_down', destination, 'z'], ['key_up', destination, 'z'],
+  ])
+})
+
+it('keeps held keys and the whole drag on their original tab and never duplicates releases', async () => {
+  const s = await setup()
+  physicalKey(s.frame, 'a', true)
+  pointer(s.frame, 'down')
+  pointer(s.frame, 'move', 60, 70)
+  await time(100)
+  const presses = [['key_down', tabId.a, 'a'], ['mouse_down', tabId.a, null], ['mouse_move', tabId.a, null]]
+  expect.soft(tabInput(s), 'press and dragging move name the displayed origin').toEqual(presses)
+  announceActiveTab(s, 1)
+  const releases = [['key_up', tabId.a, 'a'], ['mouse_up', tabId.a, null]]
+  expect.soft(tabInput(s).slice(3), 'tab change releases both held controls in A').toEqual(expect.arrayContaining(releases))
+  picture(s.socket, 2, size, tabId.b)
+  physicalKey(s.frame, 'a', false)
+  pointer(s.frame, 'up', 90, 100)
+  expect(tabInput(s), 'physical releases after the switch never go to B').toHaveLength(5)
+})
+
+it.each([
+  ['Go back', 'navigate_back'], ['Refresh page', 'reload'], ['Stop loading', 'stop_loading'], ['Address bar', 'navigate'],
+] as const)('uses the active tab strip identity for %s before the picture changes', async (control, kind) => {
+  const s = await setup()
+  const url = 'https://example.com/typed-address'
+  const address = screen.getByRole('textbox', { name: 'Address bar' })
+  if (kind === 'navigate') {
+    act(() => address.focus())
+    fireEvent.change(address, { target: { value: url } })
+  }
+  announceActiveTab(s, 1)
+  if (kind === 'navigate') {
+    const form = address.closest('form')
+    if (!form) throw new Error('test fixture expected an address form')
+    fireEvent.submit(form)
+  } else {
+    fireEvent.click(screen.getByRole('button', { name: control }))
+  }
+  const frames = () => s.socket.frames.filter(f => f.type === 'browser_input')
+  expect(frames(), 'one toolbar command is sent while waiting for the picture').toHaveLength(1)
+  expect.soft(frames()[0], 'toolbar uses B in the tab strip, not displayed A').toMatchObject({ kind, tab_id: tabId.b })
+  if (kind === 'navigate') {
+    expect(frames()[0]).toHaveProperty('url', url)
+    const [frame] = frames()
+    s.socket.publish({ type: 'browser_input_control_ack', session_id: 's1', ok: false,
+      input_epoch: frame.input_epoch, control_epoch: frame.control_epoch })
+    await time()
+    expect(address, 'the refused address remains available to correct or resubmit').toHaveValue(url)
+    expect(frames(), 'the panel does not retry the refused location').toHaveLength(1)
+  }
+})
+
+it('drops paste, key and click before the first list after an own switch with exactly one notice', async () => {
+  const s = await openNoticeView()
+  fireEvent.click(screen.getByTestId(tabButtonId(tabId.b)))
+  const commands = s.socket.frames.filter(f => f.type === 'browser_tab_action')
+  expect(commands).toEqual([expect.objectContaining({ action: 'switch', tab_id: tabId.b })])
+  const sink = screen.getByRole('textbox', { name: 'Remote browser text input' })
+  act(() => sink.focus())
+  fireEvent.paste(sink, { clipboardData: { getData: () => 'discarded paste' } })
+  physicalKey(s.frame, 'b', true); physicalKey(s.frame, 'b', false)
+  pointer(s.frame, 'down'); pointer(s.frame, 'up')
+  await time(100)
+  expect.soft(tabInput(s), 'waiting for the first list sends no picture input').toEqual([])
+  expect.soft(s.peer.hover.sent).toEqual([])
+  const shown = [...screen.queryAllByTestId('browser-live-inputs-dropped'), ...screen.queryAllByRole('alert')]
+  expect.soft(shown, 'all dropped actions in this switch show one notice').toHaveLength(1)
+  if (shown[0]) expect(shown[0]).toBeVisible()
+  announceActiveTab(s, 1)
+  acknowledge(s.socket, commands[0], 2)
+  picture(s.socket, 2, size, tabId.b)
+  physicalKey(s.frame, 'c', true); physicalKey(s.frame, 'c', false)
+  expect(tabInput(s), 'no queued input is replayed; a fresh key targets B').toEqual([
+    ['key_down', tabId.b, 'c'], ['key_up', tabId.b, 'c'],
+  ])
+})
+
+it.each([true, false])('settles an already presented first picture only when its tab matches the first list (%s)', async matches => {
+  render(<BrowserLiveView sessionId="s1" agentId="a1" />)
+  const s = await open(Socket.instances[0], true, false)
+  const destination = matches ? tabId.a : tabId.b
+  expect(screen.queryByTestId(tabButtonId(tabId.a)), 'no tab list preceded the first rendered picture').not.toBeInTheDocument()
+  expect(s.video).toBeVisible()
+  announceActiveTab(s, matches ? 0 : 1)
+  if (matches) {
+    await time(15_000)
+    expect.soft(s.video, 'matching first list must not dim the already displayed picture').not.toHaveAttribute('data-dimmed')
+    expect.soft(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument()
+    expect.soft(screen.queryByText(disconnected)).not.toBeInTheDocument()
+  } else {
+    physicalKey(s.frame, 'x', true); physicalKey(s.frame, 'x', false)
+    expect.soft(tabInput(s), 'first list naming another tab does not enable input').toEqual([])
+    picture(s.socket, 2, size, destination)
+  }
+  physicalKey(s.frame, 'z', true); physicalKey(s.frame, 'z', false)
+  expect(tabInput(s), 'only the tab that has both matching picture and list gets a fresh key').toEqual([
+    ['key_down', destination, 'z'], ['key_up', destination, 'z'],
+  ])
+})
+
+it('does not impose a new-tab picture wait for a URL update within the same tab', async () => {
+  const s = await setup()
+  announceActiveTab(s, 0)
+  const priorPicture = s.video
+  fireEvent.click(screen.getByRole('button', { name: 'Go back' }))
+  const commands = s.socket.frames.filter(f => f.type === 'browser_input' && f.kind === 'navigate_back')
+  expect(commands).toHaveLength(1)
+  s.socket.publish({ type: 'browser_tabs', session_id: 's1', active_index: 0,
+    tabs: [{ ...sharedTabs[0], title: 'Earlier page', url: 'https://example.com/earlier' }, sharedTabs[1]] })
+  expect(screen.getByTestId(tabButtonId(tabId.a))).toHaveAttribute('aria-pressed', 'true')
+  physicalKey(s.frame, 'a', true); physicalKey(s.frame, 'a', false)
+  expect(s.peer.reliable.sent, 'the same-tab command still waits for its own acknowledgement').toEqual([])
+  acknowledge(s.socket, commands[0], 2)
+  // No B generation or compositor callback follows the acknowledgement.
+  physicalKey(s.frame, 'b', true); physicalKey(s.frame, 'b', false)
+  expect(s.peer.reliable.sent.map(f => [f.kind, f.key, f.control_epoch, f.reliable_seq])).toEqual([
+    ['key_down', 'b', commands[0].control_epoch, 1], ['key_up', 'b', commands[0].control_epoch, 2],
+  ])
+  expect(screen.getByTestId('browser-live-video')).toBe(priorPicture)
+  expect(screen.queryByText(loss)).not.toBeInTheDocument()
 })
