@@ -3,6 +3,7 @@ package browser
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -48,9 +49,23 @@ func TestLiveInputTimingStages(t *testing.T) {
 			require.LessOrEqual(t, budgets["cdp_start"], budgets["live_budget"])
 			require.Equal(t, 3*time.Second, interactiveInputTimeout)
 			require.LessOrEqual(t, budgets["live_budget"], 3*time.Second)
-			require.Equal(t, []string{"live_entry", "tab_gate_wait", "tab_gate_acquired", "input_gate_wait", "input_gate_acquired", "admission_done", "cdp_start", "cdp_done"}, stages)
+			require.Equal(t, []string{"live_entry", "input_gate_wait", "input_gate_acquired", "admission_done", "cdp_start", "cdp_done"}, stages)
 		})
 	}
+	t.Run("navigation tab gate", func(t *testing.T) {
+		commands := 0
+		lv := newNavigateTestLiveView(t, func(context.Context, time.Duration, ...tabAction) error { commands++; return nil })
+		var tabStages []string
+		in := LiveInput{Kind: "reload", Timing: &LiveInputTimingObserver{Observe: func(stage string) {
+			if strings.HasPrefix(stage, "tab_gate_") {
+				require.Zero(t, commands, "tab admission precedes browser dispatch")
+				tabStages = append(tabStages, stage)
+			}
+		}}}
+		require.NoError(t, lv.dispatchInputContext(context.Background(), "viewer", in))
+		require.Equal(t, []string{"tab_gate_wait", "tab_gate_acquired"}, tabStages)
+		require.Equal(t, 1, commands)
+	})
 }
 
 func TestLiveInputTimingStopsAtCanceledGate(t *testing.T) {
@@ -62,7 +77,7 @@ func TestLiveInputTimingStopsAtCanceledGate(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	stages := []string{}
-	in := LiveInput{Kind: "text", Timing: &LiveInputTimingObserver{Observe: func(stage string) {
+	in := LiveInput{Kind: "reload", Timing: &LiveInputTimingObserver{Observe: func(stage string) {
 		stages = append(stages, stage)
 		if stage == "tab_gate_wait" {
 			cancel()
@@ -94,5 +109,5 @@ func TestLiveInputTimingIncludesCachedPointerMapping(t *testing.T) {
 	require.Len(t, commands, 1)
 	require.Equal(t, float64(200), commands[0].X)
 	require.Equal(t, float64(150), commands[0].Y)
-	require.Equal(t, []string{"live_entry", "tab_gate_wait", "tab_gate_acquired", "input_gate_wait", "input_gate_acquired", "admission_done", "mapping_start", "mapping_done", "cdp_start", "cdp_done"}, stages)
+	require.Equal(t, []string{"live_entry", "input_gate_wait", "input_gate_acquired", "admission_done", "mapping_start", "mapping_done", "cdp_start", "cdp_done"}, stages)
 }

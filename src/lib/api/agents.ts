@@ -28,6 +28,7 @@ import { requestConfiguration } from './configuration'
 // ['agents'] — sibling module, no cycle (workspaces.ts imports neither
 // agents.ts nor this module's barrel).
 import { workspacesQueryKeys } from './workspaces'
+import { reloadAfterRunningRead } from '@/lib/reloadAfterRunningRead'
 
 // ── Agents ────────────────────────────────────────────────────────────────────
 
@@ -163,12 +164,15 @@ export function createAgent(data: AgentCreateRequest): Promise<Agent> {
 // queries above and refetch each twice (duplicate refetch storm), and would
 // needlessly refetch instructions and media.
 //
+// An import reports each of its agents by itself. A list that is being read is
+// read once more afterwards, however many reports came meanwhile.
+//
 // Callers own the client (useQueryClient() in components, the singleton in
 // the WS frame path); fire-and-forget, returns void.
 export function invalidateAfterAgentCreate(client: QueryClient): void {
-  void client.invalidateQueries({ queryKey: ['agents'] })
+  reloadAfterRunningRead(client, { queryKey: ['agents'] })
   for (const status of ['active', 'archived'] as const) {
-    void client.invalidateQueries({ queryKey: workspacesQueryKeys.list({ status }) })
+    reloadAfterRunningRead(client, { queryKey: workspacesQueryKeys.list({ status }) })
   }
   void client.invalidateQueries({ predicate: (query) => isWorkspaceDetailOrDelegationKey(query.queryKey) })
 }
