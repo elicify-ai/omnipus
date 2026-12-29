@@ -124,14 +124,16 @@ async function sendBrowserFrames(page: Page, frames: string[]) {
   }, frames);
 }
 
-test('counts browser WebSocket sends without reading JSON input', async ({ page, browserSocketMessages }) => {
+test('counts browser WebSocket sends and shows input in the old text format', async ({ page, browserSocketMessages }) => {
   const socketInput = inputSocketWindows(page);
   await socketInput.start('synthetic wheel');
   expect(await sendBrowserFrames(page, [legacyWheel])).toEqual(['received']);
   await socketInput.end();
   expect(browserSocketMessages, 'the socket really sent the legacy string').toEqual([legacyWheel]);
   const evidence = await routeEvidence(page);
-  expect(evidence.routes, 'outbound WebSocket strings are not decoded as input').toEqual([]);
+  expect(evidence.routes, 'input in the old text format shows up as evidence').toEqual([
+    { route: 'websocket', kind: 'wheel', encoding: 'json', bytes: legacyWheel.length, at: expect.any(Number) },
+  ]);
   expect(evidence, 'the raw send remains visible to the no-WebSocket oracle').toMatchObject({ browserSocketSends: 1 });
   expect(socketInput.unexpectedSends(), 'the in-window send is not mistaken for signalling').toEqual([{ window: 'synthetic wheel', sends: 1 }]);
 });
