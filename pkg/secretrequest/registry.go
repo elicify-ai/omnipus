@@ -60,8 +60,12 @@ type Options struct {
 	// boot reconciliation must not create credentials or a key just to sweep.
 	RecoveryCredentials func() (*credentials.Store, error)
 	Stopped             func(string) (bool, error)
-	Resume              func(Record) error
-	Audit               func(Record, string)
+	// StopChat names the chat whose stop mark is asked beside that of a card's
+	// own session: the root chat the card stands in or, for a card of a task's
+	// run that stands in another chat, the run's own chat. Nil means the root.
+	StopChat func(owner, root string) string
+	Resume   func(Record) error
+	Audit    func(Record, string)
 	// PublishProgram stores a program card's token through the Programs
 	// service, which commits it with the card receipt and starts the account
 	// check (FR-051). It returns the generation the commit created. When it
@@ -482,7 +486,7 @@ func (r *Registry) checkRecipientLocked(rec Record) error {
 			return errors.New("session is stopped or unavailable")
 		}
 		if rec.Card.RootSessionId != nil {
-			stopped, err = r.opts.Stopped(*rec.Card.RootSessionId)
+			stopped, err = r.opts.Stopped(r.stopChat(rec))
 			if err != nil || stopped {
 				return errors.New("root session is stopped or unavailable")
 			}
@@ -493,6 +497,16 @@ func (r *Registry) checkRecipientLocked(rec Record) error {
 		return errors.New("secret recipient changed; request a new card")
 	}
 	return nil
+}
+
+// stopChat is the chat whose stop mark counts for rec beside that of its own
+// session. rec has a root session.
+func (r *Registry) stopChat(rec Record) string {
+	root := *rec.Card.RootSessionId
+	if r.opts.StopChat == nil || root == rec.Card.SessionId {
+		return root
+	}
+	return r.opts.StopChat(rec.Card.SessionId, root)
 }
 
 func (r *Registry) refuseLocked(rec Record, reason string) (Record, error) {
