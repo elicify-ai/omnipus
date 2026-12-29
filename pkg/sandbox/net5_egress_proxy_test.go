@@ -54,13 +54,17 @@ func (c *net5AAuditCapture) countEvent(event string) int {
 	return n
 }
 
-func (c *net5AAuditCapture) deniedReasons() []string {
+func (c *net5AAuditCapture) deniedReasons(t *testing.T) []string {
+	t.Helper()
 	var out []string
 	for _, e := range c.snapshot() {
 		if e.Event != "egress_denied" {
 			continue
 		}
-		reason, _ := e.Details["reason"].(string)
+		reason, ok := e.Details["reason"].(string)
+		if !ok {
+			t.Errorf("egress_denied reason has type %T, want string", e.Details["reason"])
+		}
 		out = append(out, reason)
 	}
 	return out
@@ -68,13 +72,17 @@ func (c *net5AAuditCapture) deniedReasons() []string {
 
 func net5ANewProxy(t *testing.T, allowList []string) (*EgressProxy, *net5AAuditCapture) {
 	t.Helper()
-	cap := &net5AAuditCapture{}
-	p, err := NewEgressProxy(allowList, cap.add)
+	capture := &net5AAuditCapture{}
+	p, err := NewEgressProxy(allowList, capture.add)
 	if err != nil {
 		t.Fatalf("fixture: create egress proxy: %v", err)
 	}
-	t.Cleanup(func() { _ = p.Close() })
-	return p, cap
+	t.Cleanup(func() {
+		if closeErr := p.Close(); closeErr != nil {
+			_ = closeErr
+		}
+	})
+	return p, capture
 }
 
 type net5AServer struct {
@@ -95,33 +103,46 @@ func net5AStartServer(t *testing.T, host string) *net5AServer {
 	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hits.Add(1)
 		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte("ok"))
+		if _, writeErr := w.Write([]byte("ok")); writeErr != nil {
+			_ = writeErr
+		}
 	})}
-	go func() { _ = srv.Serve(ln) }()
+	go func() {
+		if serveErr := srv.Serve(ln); serveErr != nil {
+			_ = serveErr // Shutdown ends Serve with an error.
+		}
+	}()
 	t.Cleanup(func() {
-		_ = srv.Close()
-		_ = ln.Close()
+		if closeErr := srv.Close(); closeErr != nil {
+			_ = closeErr
+		}
+		if closeErr := ln.Close(); closeErr != nil {
+			_ = closeErr // The server may already have closed the listener.
+		}
 	})
-	port := ln.Addr().(*net.TCPAddr).Port
-	hp := net.JoinHostPort(host, strconv.Itoa(port))
+	addr, ok := ln.Addr().(*net.TCPAddr)
+	if !ok {
+		t.Fatalf("fixture: listener address has type %T, want *net.TCPAddr", ln.Addr())
+	}
+	hp := net.JoinHostPort(host, strconv.Itoa(addr.Port))
 	return &net5AServer{hostPort: hp, baseURL: "http://" + hp + "/", hits: hits, ln: ln, srv: srv}
 }
 
-func net5ACheckRefused(t *testing.T, label string, cap *net5AAuditCapture, status int, wantReason string) {
+func net5ACheckRefused(t *testing.T, label string, capture *net5AAuditCapture, status int, wantReason string) {
 	t.Helper()
 	if status != http.StatusForbidden {
 		t.Errorf("%s: status = %d, want 403", label, status)
 	}
-	if got := cap.countEvent("egress_denied"); got != 1 {
+	if got := capture.countEvent("egress_denied"); got != 1 {
 		t.Errorf("%s: egress_denied = %d, want 1", label, got)
 	}
-	if reasons := cap.deniedReasons(); len(reasons) != 1 || reasons[0] != wantReason {
+	if reasons := capture.deniedReasons(t); len(reasons) != 1 || reasons[0] != wantReason {
 		t.Errorf("%s: egress_denied reason = %q, want %q", label, reasons, wantReason)
 	}
-	if got := cap.countEvent("egress_ssrf_blocked"); got != 0 {
+	if got := capture.countEvent("egress_ssrf_blocked"); got != 0 {
 		t.Errorf("%s: egress_ssrf_blocked = %d, want 0", label, got)
 	}
-	if got := cap.countEvent("egress_upstream_error"); got != 0 {
+	if got := capture.countEvent("egress_upstream_error"); got != 0 {
 		t.Errorf("%s: egress_upstream_error = %d, want 0", label, got)
 	}
 }
@@ -137,12 +158,22 @@ func net5AStartServerOnPort(t *testing.T, host string, port int) (*net5AServer, 
 	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hits.Add(1)
 		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte("ok"))
+		if _, writeErr := w.Write([]byte("ok")); writeErr != nil {
+			_ = writeErr
+		}
 	})}
-	go func() { _ = srv.Serve(ln) }()
+	go func() {
+		if serveErr := srv.Serve(ln); serveErr != nil {
+			_ = serveErr // Shutdown ends Serve with an error.
+		}
+	}()
 	t.Cleanup(func() {
-		_ = srv.Close()
-		_ = ln.Close()
+		if closeErr := srv.Close(); closeErr != nil {
+			_ = closeErr
+		}
+		if closeErr := ln.Close(); closeErr != nil {
+			_ = closeErr // The server may already have closed the listener.
+		}
 	})
 	hp := net.JoinHostPort(host, strconv.Itoa(port))
 	return &net5AServer{hostPort: hp, baseURL: "http://" + hp + "/", hits: hits, ln: ln, srv: srv}, true
@@ -171,7 +202,11 @@ func net5AHTTP(t *testing.T, proxyAddr, token, target string) (int, string) {
 	if err != nil {
 		t.Fatalf("fixture: proxy request to %s: %v", target, err)
 	}
-	defer resp.Body.Close()
+	defer func() {
+		if closeErr := resp.Body.Close(); closeErr != nil {
+			_ = closeErr
+		}
+	}()
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
 		t.Fatalf("fixture: read proxy response from %s: %v", target, err)
@@ -185,8 +220,14 @@ func net5ARawProxyRequestStatus(t *testing.T, proxyAddr, token, requestLine, hos
 	if err != nil {
 		t.Fatalf("fixture: dial proxy %s: %v", proxyAddr, err)
 	}
-	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+	defer func() {
+		if closeErr := conn.Close(); closeErr != nil {
+			_ = closeErr
+		}
+	}()
+	if deadlineErr := conn.SetDeadline(time.Now().Add(10 * time.Second)); deadlineErr != nil {
+		t.Fatalf("fixture: set proxy connection deadline: %v", deadlineErr)
+	}
 	var req strings.Builder
 	fmt.Fprintf(&req, "%s HTTP/1.1\r\nHost: %s\r\n", requestLine, hostHeader)
 	if token != "" {
@@ -194,8 +235,8 @@ func net5ARawProxyRequestStatus(t *testing.T, proxyAddr, token, requestLine, hos
 		fmt.Fprintf(&req, "Proxy-Authorization: Basic %s\r\n", auth)
 	}
 	req.WriteString("Connection: close\r\n\r\n")
-	if _, err := io.WriteString(conn, req.String()); err != nil {
-		t.Fatalf("fixture: write proxy request: %v", err)
+	if _, writeErr := io.WriteString(conn, req.String()); writeErr != nil {
+		t.Fatalf("fixture: write proxy request: %v", writeErr)
 	}
 	data, readErr := io.ReadAll(conn)
 	if len(data) == 0 && readErr != nil {
@@ -219,8 +260,14 @@ func net5ARawConnect(t *testing.T, proxyAddr, token, hostPort string) int {
 	if err != nil {
 		t.Fatalf("fixture: dial proxy %s: %v", proxyAddr, err)
 	}
-	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+	defer func() {
+		if closeErr := conn.Close(); closeErr != nil {
+			_ = closeErr
+		}
+	}()
+	if deadlineErr := conn.SetDeadline(time.Now().Add(10 * time.Second)); deadlineErr != nil {
+		t.Fatalf("fixture: set proxy connection deadline: %v", deadlineErr)
+	}
 	var req strings.Builder
 	fmt.Fprintf(&req, "CONNECT %s HTTP/1.1\r\nHost: %s\r\n", hostPort, hostPort)
 	if token != "" {
@@ -228,8 +275,8 @@ func net5ARawConnect(t *testing.T, proxyAddr, token, hostPort string) int {
 		fmt.Fprintf(&req, "Proxy-Authorization: Basic %s\r\n", auth)
 	}
 	req.WriteString("Connection: close\r\n\r\n")
-	if _, err := io.WriteString(conn, req.String()); err != nil {
-		t.Fatalf("fixture: write CONNECT request: %v", err)
+	if _, writeErr := io.WriteString(conn, req.String()); writeErr != nil {
+		t.Fatalf("fixture: write CONNECT request: %v", writeErr)
 	}
 	data, readErr := io.ReadAll(conn)
 	if len(data) == 0 && readErr != nil {
@@ -248,7 +295,7 @@ func net5ARawConnect(t *testing.T, proxyAddr, token, hostPort string) int {
 }
 
 func TestNet5A1OutsideAddressHTTPAndHTTPS(t *testing.T) {
-	p, cap := net5ANewProxy(t, nil)
+	p, capture := net5ANewProxy(t, nil)
 	p.GrantRunOutside("net5-a1-outside")
 	status, _ := net5AHTTP(t, p.Addr(), "net5-a1-outside", "http://refused.invalid:80/")
 	if status != http.StatusBadGateway {
@@ -258,11 +305,11 @@ func TestNet5A1OutsideAddressHTTPAndHTTPS(t *testing.T) {
 	if status != http.StatusBadGateway {
 		t.Errorf("A1 outside HTTPS: status = %d, want 502", status)
 	}
-	if cap.countEvent("egress_denied") != 0 {
-		t.Errorf("A1 outside requests: egress_denied = %d, want 0", cap.countEvent("egress_denied"))
+	if capture.countEvent("egress_denied") != 0 {
+		t.Errorf("A1 outside requests: egress_denied = %d, want 0", capture.countEvent("egress_denied"))
 	}
-	if cap.countEvent("egress_upstream_error") < 2 {
-		t.Errorf("A1 outside requests: egress_upstream_error = %d, want at least 2", cap.countEvent("egress_upstream_error"))
+	if capture.countEvent("egress_upstream_error") < 2 {
+		t.Errorf("A1 outside requests: egress_upstream_error = %d, want at least 2", capture.countEvent("egress_upstream_error"))
 	}
 }
 
@@ -358,7 +405,7 @@ func TestNet5A5StaticListAllTokensReach(t *testing.T) {
 }
 
 func TestNet5A6UnmarkedTokensRefused(t *testing.T) {
-	p, cap := net5ANewProxy(t, nil)
+	p, capture := net5ANewProxy(t, nil)
 	p.GrantRunHosts("net5-a6-hosts", []string{"127.0.0.2"})
 	tokens := []string{"net5-a6-hosts", "net5-a6-unknown", "net5-a6-made-up", ""}
 	for _, token := range tokens {
@@ -367,11 +414,11 @@ func TestNet5A6UnmarkedTokensRefused(t *testing.T) {
 			t.Errorf("A6 token %q: refused.invalid status = %d, want 403", token, status)
 		}
 	}
-	if cap.countEvent("egress_denied") != len(tokens) {
-		t.Errorf("A6 unmarked tokens: egress_denied = %d, want %d", cap.countEvent("egress_denied"), len(tokens))
+	if capture.countEvent("egress_denied") != len(tokens) {
+		t.Errorf("A6 unmarked tokens: egress_denied = %d, want %d", capture.countEvent("egress_denied"), len(tokens))
 	}
-	if cap.countEvent("egress_upstream_error") != 0 {
-		t.Errorf("A6 unmarked tokens: egress_upstream_error = %d, want 0", cap.countEvent("egress_upstream_error"))
+	if capture.countEvent("egress_upstream_error") != 0 {
+		t.Errorf("A6 unmarked tokens: egress_upstream_error = %d, want 0", capture.countEvent("egress_upstream_error"))
 	}
 }
 
@@ -428,7 +475,7 @@ func TestNet5A8RevokeTokenRefused(t *testing.T) {
 
 func TestNet5A9RefusalText(t *testing.T) {
 	srv := net5AStartServer(t, "127.0.0.2")
-	p, cap := net5ANewProxy(t, nil)
+	p, capture := net5ANewProxy(t, nil)
 	status, body := net5AHTTP(t, p.Addr(), "", srv.baseURL)
 	if status != http.StatusForbidden {
 		t.Errorf("A9 refusal status = %d, want 403", status)
@@ -437,19 +484,23 @@ func TestNet5A9RefusalText(t *testing.T) {
 	if got := strings.TrimRight(body, "\n"); got != want {
 		t.Errorf("A9 refusal text = %q, want %q", got, want)
 	}
-	if cap.countEvent("egress_denied") != 1 {
-		t.Errorf("A9 refusal audits: egress_denied = %d, want 1", cap.countEvent("egress_denied"))
+	if capture.countEvent("egress_denied") != 1 {
+		t.Errorf("A9 refusal audits: egress_denied = %d, want 1", capture.countEvent("egress_denied"))
 	}
 }
 
 func TestNet5A10RunnerProxyInternalAddress(t *testing.T) {
 	srv := net5AStartServer(t, "127.0.0.2")
-	cap := &net5AAuditCapture{}
-	p, err := NewRunnerEgressProxy(nil, cap.add)
+	capture := &net5AAuditCapture{}
+	p, err := NewRunnerEgressProxy(nil, capture.add)
 	if err != nil {
 		t.Fatalf("fixture: create runner egress proxy: %v", err)
 	}
-	t.Cleanup(func() { _ = p.Close() })
+	t.Cleanup(func() {
+		if closeErr := p.Close(); closeErr != nil {
+			_ = closeErr
+		}
+	})
 	if !p.SSRFEnabled() {
 		t.Fatalf("fixture: runner proxy SSRFEnabled = false, want true")
 	}
@@ -464,8 +515,8 @@ func TestNet5A10RunnerProxyInternalAddress(t *testing.T) {
 	if srv.hits.Load() != 0 {
 		t.Errorf("A10 runner HTTP: server hits = %d, want 0", srv.hits.Load())
 	}
-	if cap.countEvent("egress_ssrf_blocked") != 1 || cap.countEvent("egress_denied") != 0 {
-		t.Errorf("A10 runner HTTP audits: ssrf=%d denied=%d, want 1/0", cap.countEvent("egress_ssrf_blocked"), cap.countEvent("egress_denied"))
+	if capture.countEvent("egress_ssrf_blocked") != 1 || capture.countEvent("egress_denied") != 0 {
+		t.Errorf("A10 runner HTTP audits: ssrf=%d denied=%d, want 1/0", capture.countEvent("egress_ssrf_blocked"), capture.countEvent("egress_denied"))
 	}
 
 	cap2 := &net5AAuditCapture{}
@@ -473,7 +524,11 @@ func TestNet5A10RunnerProxyInternalAddress(t *testing.T) {
 	if err != nil {
 		t.Fatalf("fixture: create runner egress proxy (connect): %v", err)
 	}
-	t.Cleanup(func() { _ = p2.Close() })
+	t.Cleanup(func() {
+		if closeErr := p2.Close(); closeErr != nil {
+			_ = closeErr
+		}
+	})
 	status = net5ARawConnect(t, p2.Addr(), "", srv.hostPort)
 	if status != http.StatusForbidden {
 		t.Errorf("A10 runner HTTPS: status = %d, want 403", status)
@@ -487,13 +542,13 @@ func TestNet5A10RunnerProxyInternalAddress(t *testing.T) {
 }
 
 func TestNet5A11EmptyOutsideTokenRefused(t *testing.T) {
-	p, cap := net5ANewProxy(t, nil)
+	p, capture := net5ANewProxy(t, nil)
 	p.GrantRunOutside("")
 	status, _ := net5AHTTP(t, p.Addr(), "", "http://refused.invalid:80/")
 	if status != http.StatusForbidden {
 		t.Errorf("A11 empty outside token: status = %d, want 403", status)
 	}
-	if cap.countEvent("egress_denied") != 1 {
-		t.Errorf("A11 empty outside token: egress_denied = %d, want 1", cap.countEvent("egress_denied"))
+	if capture.countEvent("egress_denied") != 1 {
+		t.Errorf("A11 empty outside token: egress_denied = %d, want 1", capture.countEvent("egress_denied"))
 	}
 }
