@@ -750,10 +750,12 @@ IDs: `BS-<story>.<n>`; `SEC-n`. Categories: HP happy, AP alternate, EP error, EC
 **Traces to**: US-6, AS-1
 - **Then** the Library navigates to the file without any prompt
 
-#### BS-6.3 Another panel open, tab watching: opens (AP, FE)
+#### BS-6.3 Another panel open, tab watching: opens, except over the live browser (AP, FE)
 **Traces to**: US-6, AS-1
-- **Given** Calendar, Mail or the live browser is the side panel, and it has no unsaved edits, and this tab is watching
+- **Given** Calendar or Mail is the side panel, and it has no unsaved edits, and this tab is watching
 - **Then** the Library replaces that panel
+- **Given** the live browser is the side panel, and this tab is watching
+- **Then** the live browser stays open, and a notice in the chat offers **Open** (#2334)
 
 #### BS-6.4 Dirty side panel: notice only (EC, FE)
 **Traces to**: US-6, AS-2

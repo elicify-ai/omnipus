@@ -119,7 +119,8 @@ func buildWildcardIndex(policies map[string]config.ToolPolicy) []wildcardEntry {
 // (supports exact-name, trailing ".*", and trailing "_*" wildcard keys).
 // Exact matches win over wildcards; among wildcards longest-prefix wins (FR-009, FR-071).
 // Returns "" if no entry matches — callers resolve that to "deny" (fail-closed);
-// there is no default-policy fallback (CLAUDE.md hard constraint 6).
+// there is no default-policy fallback (CLAUDE.md hard constraint 6), except a
+// build's default layer for its tool source's tools (RegisterPolicyDefaults).
 func resolveFromMap(
 	toolName string,
 	policies map[string]config.ToolPolicy,
@@ -157,7 +158,9 @@ func resolveFromMap(
 // config.ValidateToolPolicyCoverage makes structurally impossible at boot and
 // at every agent write. Reaching that state here is therefore a bug signal,
 // not a normal resolution path — it is logged at Error and resolved to "deny"
-// (fail-closed), never "allow". When only one side has a match, that match
+// (fail-closed), never "allow". The one exception is a tool the registered
+// tool source supplies, when a build registered a default layer
+// (RegisterPolicyDefaults): that layer answers ask or deny for it. When only one side has a match, that match
 // alone determines the verdict — coverage requires an entry on ONE side, not
 // both, so a missing side is not treated as an implicit "allow".
 func resolveEffectivePolicyWith(
@@ -189,6 +192,11 @@ func resolveEffectivePolicyWith(
 func mergeStoredPolicyLayers(toolName string, g, a config.ToolPolicy) config.ToolPolicy {
 	switch {
 	case g == "" && a == "":
+		// A tool-source tool may be answered by the build's default layer,
+		// which can only ask or deny (RegisterPolicyDefaults).
+		if d := policyDefault(toolName); d != "" {
+			return d
+		}
 		// Structurally impossible once boot/write-time coverage validation is
 		// in place — every static builtin tool must have an explicit global
 		// and/or agent policy entry. Fail closed rather than silently
@@ -240,7 +248,8 @@ func ResolveEffectivePolicy(cfg *ToolPolicyCfg, toolName string) string {
 // an Error; this returns ("", false) instead and logs nothing, so a pre-flight
 // check can leave an uncovered tool to the runtime filter rather than invent a
 // refusal from missing data. Whenever any layer covers the tool, the verdict is
-// exactly ResolveEffectivePolicy's (wildcards and god mode included).
+// exactly ResolveEffectivePolicy's (wildcards, god mode and the default layer
+// included).
 func ResolveEffectivePolicyIfCovered(cfg *ToolPolicyCfg, toolName string) (string, bool) {
 	if cfg == nil {
 		return "", false
@@ -248,7 +257,8 @@ func ResolveEffectivePolicyIfCovered(cfg *ToolPolicyCfg, toolName string) (strin
 	// God Mode covers every tool.
 	if !cfg.GodMode &&
 		resolveFromMap(toolName, cfg.GlobalPolicies, buildWildcardIndex(cfg.GlobalPolicies)) == "" &&
-		resolveFromMap(toolName, cfg.Policies, buildWildcardIndex(cfg.Policies)) == "" {
+		resolveFromMap(toolName, cfg.Policies, buildWildcardIndex(cfg.Policies)) == "" &&
+		policyDefault(toolName) == "" {
 		return "", false
 	}
 	return ResolveEffectivePolicy(cfg, toolName), true
@@ -327,10 +337,13 @@ func effectiveToolPolicyWith(
 // included — CLAUDE.md hard constraint 6 forbids a language-level allow
 // fallback. ToolSearch's real "allow" comes from the seeded policy data every
 // agent carries (see effectiveToolPolicyWith's doc comment); a caller with no
-// cfg at all has no seeded data to resolve from, same as any other tool.
+// cfg at all has no seeded data to resolve from, same as any other tool. A
+// registered default layer (RegisterPolicyDefaults) is not consulted either.
 func EffectiveToolPolicy(cfg *ToolPolicyCfg, scope ToolScope, agentType, toolName string) string {
 	if cfg == nil {
-		cfg = &ToolPolicyCfg{}
+		slog.Error("tools: EffectiveToolPolicy called with nil cfg; failing closed to deny",
+			"tool", toolName)
+		return string(config.ToolPolicyDeny)
 	}
 	agentWildcards := buildWildcardIndex(cfg.Policies)
 	globalWildcards := buildWildcardIndex(cfg.GlobalPolicies)
@@ -406,7 +419,9 @@ func BuildFallbackPolicyCfg(cfg *config.Config, agentID string) (polCfg *ToolPol
 //
 // There is no default-policy fallback (CLAUDE.md hard constraint 6): a tool
 // with no exact-or-wildcard match in EITHER Policies or GlobalPolicies fails
-// closed to "deny" (see resolveEffectivePolicyWith). Coverage — an explicit
+// closed to "deny" (see resolveEffectivePolicyWith), except that a build's
+// default layer may answer ask or deny for its tool source's tools
+// (RegisterPolicyDefaults, the constraint's dated exception). Coverage — an explicit
 // entry on at least one side for every static builtin tool, for every agent —
 // is enforced structurally by config.ValidateToolPolicyCoverage at boot and at
 // every agent create/update/tools-write.
@@ -452,7 +467,15 @@ type ToolPolicyCfg struct {
 // Metrics (FR-039): emits IncFilterTotal once per tool decision.
 func FilterToolsByPolicy(allTools []Tool, agentType string, cfg *ToolPolicyCfg) ([]Tool, map[string]string) {
 	if cfg == nil {
-		cfg = &ToolPolicyCfg{}
+		// No policy data at all: every tool is denied, as EffectiveToolPolicy
+		// and ResolveEffectivePolicy answer for a nil cfg, and a registered
+		// default layer is not consulted. Logged once per call.
+		slog.Error("tools: FilterToolsByPolicy called with nil cfg; failing closed to deny for every tool",
+			"agent_type", agentType, "tools", len(allTools))
+		for range allTools {
+			activeToolMetricsRecorder.IncFilterTotal(agentType, "deny")
+		}
+		return []Tool{}, map[string]string{}
 	}
 
 	// Pre-build wildcard indexes for O(W) matching per tool rather than O(K).

@@ -39,13 +39,18 @@ func (m *BrowserManager) startupContextUnderGate(caller context.Context, session
 		gate.lifetime, gate.stop = context.WithCancelCause(context.Background())
 	}
 	lifetime := gate.lifetime
-	retired := gate.retired
-	m.mu.Unlock()
-	if retired {
+	if gate.retired {
+		m.mu.Unlock()
 		return nil, nil, errBrowserSessionChanged
 	}
+	opened := func() {}
+	if tab := m.sessions[sessionID].active(); tab == nil || tab.ctx == nil || tab.ctx.Err() != nil {
+		// Before Chrome starts, so that everybody who chooses a tab set meanwhile sees it.
+		opened = m.markOpeningLocked(sessionID)
+	}
+	m.mu.Unlock()
 	ctx, stop := sessionStartupContext(caller, lifetime)
-	return ctx, stop, nil
+	return ctx, func() { stop(); opened() }, nil
 }
 
 func sessionStartupContext(caller, lifetime context.Context) (context.Context, func()) {

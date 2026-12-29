@@ -113,14 +113,36 @@ test('T28 B38:normal40-row opening fits4MiB unchanged, with no byte override', a
 });
 
 test('T28 B39:byte-shortened open and simultaneous2H observer top-up share ONE contiguous chain; prefetch adds2H', async ({ history, page }) => {
-  // D5: after the default40-row snapshot, H/A around44 makes the opening
-  // remainder3H-40A about92A, with floor2H/A about88. A top-up therefore
-  // asks for82..100 rows:80 inline50-KiB rows fit4MiB;85 do not. The tall
-  // real viewport supplies that geometry without fake styles/measurements.
-  // Assert the actual byte stop below, so a row-cap-only fixture cannot pass.
-  await page.setViewportSize({ width: 1280, height: 2450 });
-  await history.seedDays([{ day: utcDay(0), entries: Array.from({ length: 260 }, (_, n) => inlineToolMessage('fill', n, history.ids.agent.id)) }]);
+  // Paging spec :1837,2044,2111–2112: place the cut strictly between floor and limit.
+  // 95 × 42 KiB leaves more than 100 KiB for envelopes; 100 × 42 KiB exceeds 4 MiB before envelopes.
+  // Measure the real five-row owners in a separate short chat, then set the real viewport to 47.2 rows.
+  const day = utcDay(0);
+  const inlineBytes = 42 * 1024;
+  expect(19 * (5 * inlineBytes + 5 * 1024) + 8 * 1024).toBeLessThan(BUDGET);
+  expect(20 * 5 * inlineBytes).toBeGreaterThan(BUDGET);
+  const entries = Array.from({ length: 260 }, (_, index) => {
+    const entry = inlineToolMessage('fill', index, history.ids.agent.id);
+    for (const call of entry.tool_calls ?? []) {
+      call.result = { text: call.id + 'x'.repeat(inlineBytes - 11 - call.id.length) };
+      expect(Buffer.byteLength(JSON.stringify(call.result))).toBe(inlineBytes);
+    }
+    return entry;
+  });
+  const calibration = await history.createSession();
+  await history.seedDays([{ day, entries }]);
+  await history.seedDays([{ day, entries: entries.slice(-8) }], calibration);
   await history.authenticate();
+  await page.setViewportSize({ width: 1280, height: 2450 });
+  await history.open(calibration);
+  const sample = await geometry(page);
+  const rowIds = new Set(entries.slice(-8).map(entry => entry.id));
+  const ownerHeights = sample.rows.filter(row => rowIds.has(row.id)).map(row => row.height);
+  expect(ownerHeights, 'the eight identical five-row owners are drawn for viewport calibration').toHaveLength(8);
+  const average = ownerHeights.reduce((n, height) => n + height, 0) / 40;
+  const viewport = page.viewportSize();
+  if (!viewport) throw new Error('A fixed viewport is required for the page-floor fixture');
+  await page.setViewportSize({ width: viewport.width, height: Math.round(viewport.height - sample.H + 47.2 * average) });
+  const openingTrafficStart = history.traffic.pages.length;
   await history.open();
   await expect.poll(async () => { const g = await geometry(page); return g.height / g.H; },
     // Founder amendment2026-10-30 (#1452), spec header and D5: opening3H;
@@ -128,10 +150,17 @@ test('T28 B39:byte-shortened open and simultaneous2H observer top-up share ONE c
     { message: 'byte cuts cannot declare opening ready with only2H content' }).toBeGreaterThanOrEqual(3);
   const snapshot = history.snapshot();
   expect(snapshot.page_info.soft_byte_budget).toBe(BUDGET);
-  const openingPages = history.traffic.pages.filter((r) => r.status === 200).map((r) => ({ url: new URL(r.url), page: SessionHistoryResponse.parse(r.body) }));
+  const openingPages = history.traffic.pages.slice(openingTrafficStart).filter((r) => r.status === 200).map((r) => ({ url: new URL(r.url), page: SessionHistoryResponse.parse(r.body) }));
   expect(openingPages.length, 'positive control: fixture actually forced at least one opening top-up').toBeGreaterThan(0);
-  expect(openingPages.some((response) => response.page.page_info.stop_reason === 'byte_budget'),
-    'positive control: opening really byte-cuts, not merely row-target/source-cap top-up').toBe(true);
+  const opening = openingPages[0].page;
+  expect(opening.page_info, 'first physical page must take exactly 19 whole groups and stop before the 20th').toMatchObject({
+    row_count: 95, source_group_count: 19, stop_reason: 'byte_budget', byte_budget_exceeded: false,
+  });
+  expect(opening.page_info.min_rows).toBeLessThanOrEqual(95);
+  expect(opening.page_info.limit).toBeGreaterThan(95);
+  expect(opening.page_info.budget_override).toBeUndefined();
+  expect(opening.page_info.projected_bytes).toBeLessThanOrEqual(BUDGET);
+  expect(opening.page_info.projected_bytes + 5 * inlineBytes).toBeGreaterThan(BUDGET);
   let expectedBoundary = snapshot.next_before;
   for (const response of openingPages) {
     expect(response.url.searchParams.get('before'), 'each physical chunk starts at the immediate prior lower edge').toBe(expectedBoundary);

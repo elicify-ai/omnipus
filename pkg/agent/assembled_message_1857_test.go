@@ -38,6 +38,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -69,6 +70,21 @@ var am1857Facts = map[string]string{
 	"model":   "test-model-1857",
 	"n":       "7",
 	"minutes": "3",
+	// The other catalogue slots, one fact each (#1604, notifications spec
+	// section 13.7).
+	"agent":           "Test Agent 1857",
+	"host":            "openrouter.ai",
+	"limit_name":      "tool calls",
+	"model_requested": "test-requested-1857",
+	"model_used":      "test-used-1857",
+	"path":            "/srv/agents/test-1857",
+	"provider":        "OpenRouter",
+	"provider_says":   "Insufficient balance",
+	"reason":          "connection refused",
+	"seconds":         "30",
+	"task":            "Test task 1857",
+	"tool":            "bash",
+	"value":           "5",
 }
 
 func am1857Fill(t *testing.T, template string, facts map[string]string) string {
@@ -178,9 +194,9 @@ func TestAssembledSentenceWire1857(t *testing.T) {
 		for _, s := range sentences {
 			filled := am1857Fill(t, s.text, am1857Facts)
 			wire := WireLLMError(ErrorPayload{Code: s.code, Message: filled})
-			if assert.NotNil(t, wire.ProviderMessage,
+			if assert.NotNil(t, wire.MessageAssembled,
 				"D-A server layer: a correctly filled %s/%q sentence must carry the trust flag, got none (the SPA would show the generic sentence)", s.code, s.variant) {
-				assert.True(t, *wire.ProviderMessage, "D-A server layer: flag must be true for %s/%q", s.code, s.variant)
+				assert.True(t, *wire.MessageAssembled, "D-A server layer: flag must be true for %s/%q", s.code, s.variant)
 			}
 			assert.Equal(t, filled, wire.Message,
 				"D-A server layer: the filled sentence for %s/%q must reach the wire byte for byte", s.code, s.variant)
@@ -203,9 +219,9 @@ func TestAssembledSentenceWire1857(t *testing.T) {
 
 				assert.Equal(t, generic, wire.Message,
 					"D-A server layer: literal {cli} reached the wire — %s/%q with an unfilled slot must become the generic sentence", s.code, s.variant)
-				if assert.NotNil(t, wire.ProviderMessage,
+				if assert.NotNil(t, wire.MessageAssembled,
 					"D-A server layer: the generic sentence is a full sentence and must carry the flag (%s/%q)", s.code, s.variant) {
-					assert.True(t, *wire.ProviderMessage, "D-A server layer: flag true on the generic fallback (%s/%q)", s.code, s.variant)
+					assert.True(t, *wire.MessageAssembled, "D-A server layer: flag true on the generic fallback (%s/%q)", s.code, s.variant)
 				}
 
 				var warnLines []string
@@ -239,8 +255,8 @@ func TestAssembledSentenceWire1857(t *testing.T) {
 			wire := WireLLMError(ErrorPayload{Code: code, Message: foreign})
 			assert.Equal(t, generated.LLMErrorUserMessages["unknown"], wire.Message,
 				"D-A server layer: foreign text on slotted code %s must not reach the wire", code)
-			if assert.NotNil(t, wire.ProviderMessage, "D-A server layer: the generic fallback is flagged (%s)", code) {
-				assert.True(t, *wire.ProviderMessage)
+			if assert.NotNil(t, wire.MessageAssembled, "D-A server layer: the generic fallback is flagged (%s)", code) {
+				assert.True(t, *wire.MessageAssembled)
 			}
 		}
 	})
@@ -251,7 +267,7 @@ func TestAssembledSentenceWire1857(t *testing.T) {
 		code := "rate_limited"
 		wire := WireLLMError(ErrorPayload{Code: code, Message: generated.LLMErrorUserMessages[code]})
 		assert.Equal(t, generated.LLMErrorUserMessages[code], wire.Message)
-		assert.Nil(t, wire.ProviderMessage, "D-A control: a slot-free code without provider identity must not gain the flag")
+		assert.Nil(t, wire.MessageAssembled, "D-A control: a slot-free code without provider identity must not gain the flag")
 	})
 }
 
@@ -280,9 +296,9 @@ func TestAgentRequestLimitMinutesWire1857(t *testing.T) {
 			wire := WireLLMError(ErrorPayload{Code: string(llm.Code), Message: llm.Message})
 			want := am1857Fill(t, template, map[string]string{"minutes": tc.minutes})
 			assert.Equal(t, want, wire.Message, "D-A server layer (B3 {minutes}): the filled sentence must reach the wire")
-			if assert.NotNil(t, wire.ProviderMessage,
+			if assert.NotNil(t, wire.MessageAssembled,
 				"D-A server layer (B3 {minutes}): the filled agent_request_limit sentence must carry the flag") {
-				assert.True(t, *wire.ProviderMessage)
+				assert.True(t, *wire.MessageAssembled)
 			}
 		})
 	}
@@ -291,8 +307,8 @@ func TestAgentRequestLimitMinutesWire1857(t *testing.T) {
 		llm := TranslateTurnError(&agentRequestLimitError{policyRule: "agent_llm_calls_per_hour", retryAfterSeconds: 0})
 		wire := WireLLMError(ErrorPayload{Code: string(llm.Code), Message: llm.Message})
 		assert.Equal(t, generic, wire.Message, "D-A server layer (B3): a missing {minutes} fact gives the generic sentence")
-		if assert.NotNil(t, wire.ProviderMessage, "D-A server layer (B3): the generic fallback is flagged") {
-			assert.True(t, *wire.ProviderMessage)
+		if assert.NotNil(t, wire.MessageAssembled, "D-A server layer (B3): the generic fallback is flagged") {
+			assert.True(t, *wire.MessageAssembled)
 		}
 	})
 }
@@ -397,10 +413,10 @@ func TestChatVoiceAndPersistedRecord1857(t *testing.T) {
 			wire := WireLLMError(*run.payload)
 			assert.Equal(t, chat, wire.Message,
 				"D-B chat voice: the chat frame must carry the chat entry rendered with the facts")
-			if assert.NotNil(t, wire.ProviderMessage,
+			if assert.NotNil(t, wire.MessageAssembled,
 				"D-A server layer: the live frame for %s must carry the trust flag", tc.code) {
-				assert.True(t, *wire.ProviderMessage)
-				assert.Equal(t, *wire.ProviderMessage, run.errEntry.ProviderMessage, "D-A: live/persisted flag parity")
+				assert.True(t, *wire.MessageAssembled)
+				assert.Equal(t, *wire.MessageAssembled, run.errEntry.ProviderMessage, "D-A: live/persisted flag parity")
 			}
 
 			assert.Equal(t, chat, run.errEntry.Content,
@@ -472,7 +488,24 @@ func TestNeutralVoiceSurfaces1857(t *testing.T) {
 
 func TestNeutralCopyRules1857(t *testing.T) {
 	contract := am1857Contract(t)
-	vocabulary := map[string]bool{"cli": true, "model": true, "n": true, "minutes": true}
+	// The closed slot vocabulary of §13.2.
+	vocabulary := map[string]bool{}
+	for _, slot := range strings.Fields("provider model provider_says reason status n seconds minutes tool " +
+		"agent path model_requested model_used limit_name value task attempt max countdown " +
+		"answered_model unavailable_model host cli") {
+		vocabulary[slot] = true
+	}
+	// §13.2 outside-chat forms that state other facts than the chat form, with
+	// the facts each one names.
+	exceptions := map[string][]string{
+		"workspace_unavailable/path":     {"agent", "path", "reason"},
+		"provider_stalled/final":         {"provider"},
+		"provider_stalled/final_no_host": {"provider"},
+		"network/final":                  {"provider", "reason"},
+		"network/final_dns":              {"provider", "reason"},
+		"network/final_tls":              {"provider", "reason"},
+	}
+	applied := map[string]bool{}
 	banned := []string{"switch models", "switch model.", "different model", "another model", "pick a model"}
 	checked := 0
 
@@ -498,8 +531,19 @@ func TestNeutralCopyRules1857(t *testing.T) {
 			checked++
 			assert.False(t, am1857HasFirstPerson(neutral), "D-B: the neutral twin of %s/%q carries a first-person token: %q", code, variant, neutral)
 			// Same facts as the chat form: identical slot sets, closed vocabulary.
-			assert.ElementsMatch(t, am1857SlotNames(chat), am1857SlotNames(neutral),
-				"D-B: %s/%q neutral twin must name the same facts as the chat form", code, variant)
+			// Only the named §13.2 forms may differ, each with the exact facts its
+			// outside form names; an entry whose two forms agree fails too.
+			name := code + "/" + variant
+			if want, exempt := exceptions[name]; exempt {
+				applied[name] = true
+				got := am1857SlotNames(neutral)
+				assert.ElementsMatch(t, want, got, "D-B: %s neutral twin names other facts than the listed exception", name)
+				assert.False(t, am1857SameSlots(am1857SlotNames(chat), got),
+					"D-B: %s names the same facts in both voices now; remove it from the exceptions", name)
+			} else {
+				assert.ElementsMatch(t, am1857SlotNames(chat), am1857SlotNames(neutral),
+					"D-B: %s/%q neutral twin must name the same facts as the chat form", code, variant)
+			}
 			for _, name := range am1857SlotNames(neutral) {
 				assert.True(t, vocabulary[name], "D-B: %s/%q neutral twin uses slot {%s} outside the closed vocabulary", code, variant, name)
 			}
@@ -517,4 +561,15 @@ func TestNeutralCopyRules1857(t *testing.T) {
 		}
 	}
 	assert.Positive(t, checked, "C3 / D-B: no neutral twin exists in the contract yet (first-person chat forms found none)")
+	for name := range exceptions {
+		assert.True(t, applied[name], "D-B: exception %s matches no first-person chat form; remove it", name)
+	}
+}
+
+// am1857SameSlots reports whether two slot lists name the same facts.
+func am1857SameSlots(a, b []string) bool {
+	x, y := slices.Clone(a), slices.Clone(b)
+	slices.Sort(x)
+	slices.Sort(y)
+	return slices.Equal(x, y)
 }

@@ -1,5 +1,5 @@
 import { useMemo } from 'react'
-import type { Provider } from '@/lib/api/generated/openapi-types'
+import type { Agent, Provider } from '@/lib/api/generated/openapi-types'
 
 /**
  * W6-C2 / I9 — Provider lookup for the fallback editor.
@@ -64,9 +64,14 @@ export function useModelToProvider(providers: Provider[]): ModelToProviderResult
   return useMemo(() => buildModelToProvider(providers), [providers])
 }
 
+/** The agent's present model and the provider saved with it; null where the agent has none. */
+export function agentModelPair(agent: Pick<Agent, 'model' | 'provider'> | undefined): { model: string | null; provider: string | null } {
+  return { model: agent?.model?.trim() || null, provider: agent?.provider?.trim() || null }
+}
+
 /**
  * H6 R2 (review round 1 — F3): the DISPLAY counterpart of `lookup` for values
- * whose provider was never recorded (a transcript seed, a pre-O3 agent row).
+ * whose provider was never recorded (a pre-O3 agent row, a typed model name).
  *
  * Unlike `lookup`'s deliberate first-wins, this resolves a provider ONLY when
  * EXACTLY ONE usable provider advertises the model: two providers serving the

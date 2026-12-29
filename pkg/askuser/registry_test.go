@@ -103,6 +103,11 @@ func newTestStore(t *testing.T) *session.UnifiedStore {
 	if err != nil {
 		t.Fatalf("NewUnifiedStore: %v", err)
 	}
+	t.Cleanup(func() {
+		if closeErr := store.Close(); closeErr != nil {
+			t.Errorf("close session store: %v", closeErr)
+		}
+	})
 	return store
 }
 
@@ -894,6 +899,12 @@ func TestRestart_RearmFromPersistedState(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewUnifiedStore: %v", err)
 	}
+	closeStoreA := sync.OnceFunc(func() {
+		if closeErr := store.Close(); closeErr != nil {
+			t.Errorf("close session store before restart: %v", closeErr)
+		}
+	})
+	t.Cleanup(closeStoreA)
 	sid := newOwnerSession(t, store)
 
 	// Registry A parks the set with a long delay (timers never fire in-test).
@@ -902,9 +913,18 @@ func TestRestart_RearmFromPersistedState(t *testing.T) {
 		Question{Header: "Scope", Question: "Which scope?", Recommended: "Backend", DefaultSafe: true,
 			Options: []Option{{Label: "Backend"}, {Label: "Full stack"}}},
 	)
+	stopRegistryA := sync.OnceFunc(func() {
+		regA.stopTimers(set.CardID)
+		regA.Quiesce()
+	})
+	t.Cleanup(stopRegistryA)
 	if cerr := regA.CreatePending(set); cerr != nil {
 		t.Fatalf("CreatePending: %v", cerr)
 	}
+
+	// Stop the old timer without consuming the persisted question.
+	stopRegistryA()
+	closeStoreA()
 
 	// "Restart": a NEW store over the same directory (a genuine disk
 	// re-read, not the first store's in-memory cache) and a NEW registry
@@ -916,9 +936,15 @@ func TestRestart_RearmFromPersistedState(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewUnifiedStore (restart): %v", err)
 	}
+	t.Cleanup(func() {
+		if closeErr := storeB.Close(); closeErr != nil {
+			t.Errorf("close reopened session store: %v", closeErr)
+		}
+	})
 	resumeB := &fakeResume{}
 	auditB := &fakeAudit{}
 	regB := NewRegistry(storeB, resumeB, Options{DefaultSafeDelay: 20 * time.Millisecond, Audit: auditB})
+	t.Cleanup(regB.Quiesce)
 	if err := regB.RearmSession(sid); err != nil {
 		t.Fatalf("RearmSession: %v", err)
 	}

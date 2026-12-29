@@ -2,7 +2,7 @@
 // and refuse to send. Retry asks workspace entry to choose again.
 
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent } from '@testing-library/react'
+import { render, screen, fireEvent, within } from '@testing-library/react'
 import * as React from 'react'
 import { act } from 'react'
 import { useChatStore } from '@/store/chat'
@@ -122,13 +122,64 @@ describe('unavailable workspace chat', () => {
     })
     render(<OmnipusComposer />)
 
+    // Notifications spec §11.1, announcements: a red line is said once, as an
+    // alert, from a hidden region; the visible line carries no role.
+    const alerts = screen.getAllByRole('alert').filter((region) => region.textContent?.includes('This chat is unavailable right now'))
+    expect(alerts).toHaveLength(1)
     const notice = screen.getByText('This chat is unavailable right now')
-    expect(notice.closest('[role="status"]')).toBeTruthy()
+    expect(notice.closest('[role="status"], [role="alert"]'), 'the visible line has no role').toBeNull()
     expect(screen.getByTestId('composer-input')).toBeDisabled()
     expect(screen.getByTestId('chat-send')).toBeDisabled()
 
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
     expect(runWorkspaceEntry).toHaveBeenCalledWith('ws-product')
+  })
+
+  it('announces the unavailable chat once, and not again while it stays unavailable', () => {
+    act(() => {
+      useSessionStore.setState({ workspaceEntry: unavailable })
+    })
+    render(<OmnipusComposer />)
+    const announced = () => Array.from(document.querySelectorAll('[role="status"], [role="alert"]'))
+      .filter((region) => region.textContent?.includes('This chat is unavailable right now'))
+
+    expect(announced()).toHaveLength(1)
+    const [region] = announced()
+    expect(region).toHaveAttribute('role', 'alert')
+
+    act(() => { useConnectionStore.setState({ isConnected: false }) })
+    act(() => { useConnectionStore.setState({ isConnected: true }) })
+
+    expect(announced()).toEqual([region])
+  })
+
+  // §11.1 LK-3 to LK-5: a chat that cannot be opened is a red line with
+  // brighter text, Retry is a link, and there is no frame or background.
+  it('draws the notice as a red line with Retry as a link and no frame', () => {
+    act(() => {
+      useSessionStore.setState({ workspaceEntry: unavailable })
+    })
+    render(<OmnipusComposer />)
+    const notice = screen.getByTestId('unavailable-chat-notice')
+    const colourOf = (node: Element): string | undefined => {
+      for (let current: Element | null = node; current; current = current.parentElement) {
+        const colour = /(?:^|\s)text-\[var\((--color-[a-z-]+)\)\](?=\s|$)/.exec(current.getAttribute('class') ?? '')?.[1]
+        if (colour) return colour
+        if (current === notice) break
+      }
+      return undefined
+    }
+
+    expect(notice).toHaveAttribute('data-line-type', 'error')
+    expect(colourOf(notice.querySelector('svg')!)).toBe('--color-error')
+    expect(colourOf(within(notice).getByText('This chat is unavailable right now'))).toBe('--color-secondary')
+    const retry = within(notice).getByRole('button', { name: 'Retry' })
+    expect(retry.className).toContain('underline-offset-4')
+    expect(retry.className).toContain('hover:underline')
+    const framed = [notice, ...notice.querySelectorAll('*')]
+      .filter((element) => !element.closest('button'))
+      .filter((element) => /(^|\s)(border|bg)(-|\[|\s|$)/.test(element.getAttribute('class') ?? ''))
+    expect(framed).toEqual([])
   })
 
   it('failed restore keeps the old chat visible but disables composer and retries the target workspace', () => {

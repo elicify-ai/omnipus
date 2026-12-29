@@ -234,7 +234,7 @@ const omnipusGodModeNote = "God Mode is active: approvals are skipped — post t
 // while tools.browser.enabled is false (FR-019, "off means off"). It comes after
 // the agent's own instructions, some of which name browser tools, and overrules
 // them. "browser_*" leaves the tools of a connected server alone.
-const browserOffNote = "The built-in browser is switched off in Settings: no browser_* tool is available, not even one named in your instructions. If a request needs the browser, tell the person that it is switched off in Settings and that an operator can turn it on again, and do not search for browser tools."
+const browserOffNote = "The built-in browser is switched off in Settings: no browser_* tool is available, not even one named in your instructions. If a request needs the browser, tell the person that it is switched off in Settings and that an operator can turn it on again, and ask them to write to you when it is on again; do not search for browser tools."
 
 // wireModeNoteInjectors installs the per-turn mode-note callback. Every agent
 // gets the browser note while the browser is switched off in the live config;

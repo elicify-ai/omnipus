@@ -19,6 +19,7 @@ package browser
 // running.
 
 import (
+	"context"
 	"fmt"
 	"time"
 )
@@ -156,12 +157,29 @@ func (cs *CaptureSession) onIngestLost() {
 // same lock. Relay callbacks use nil because they report a live connection
 // event rather than a copied watchdog observation.
 func (cs *CaptureSession) reportIngestLoss(sample *CaptureHealthObservation) bool {
-	return cs.reportIngestLossClaim(sample, nil)
+	return cs.reportIngestLossClaim(sample, nil, nil)
 }
 
-func (cs *CaptureSession) reportIngestLossClaim(sample *CaptureHealthObservation, offer *captureLostOffer) bool {
+// repeatRefusedPicture hands a picture that the encoder refused to the same
+// limited repeat as a stopped feed. A newer picture ends the claim.
+func (cs *CaptureSession) repeatRefusedPicture(refused CaptureFrameState) {
+	cs.reportIngestLossClaim(nil, nil, &refused)
+}
+
+// pictureDueLocked says whether the server still waits for exactly this picture.
+// Caller holds cs.mu.
+func (cs *CaptureSession) pictureDueLocked(due CaptureFrameState) bool {
+	current := cs.frameStateLocked()
+	return !cs.stopped && !cs.documentPendingLocked() && !current.Ready && sameCaptureFrameIdentity(current, due)
+}
+
+func (cs *CaptureSession) reportIngestLossClaim(sample *CaptureHealthObservation, offer *captureLostOffer, refused *CaptureFrameState) bool {
 	cs.mu.Lock()
 	if cs.stopped || cs.documentPendingLocked() || sample != nil && (sample.BindingEpoch == 0 || sample.BindingEpoch != cs.ingestEpoch || cs.ingestSend == nil || (cs.ingestBindingCtx != nil && cs.ingestBindingCtx.Err() != nil) || *sample != cs.captureHealth || !cs.healthMatchesFrameLocked(*sample)) {
+		cs.mu.Unlock()
+		return false
+	}
+	if refused != nil && !cs.pictureDueLocked(*refused) {
 		cs.mu.Unlock()
 		return false
 	}
@@ -201,9 +219,10 @@ func (cs *CaptureSession) reportIngestLossClaim(sample *CaptureHealthObservation
 	cs.ingestRecoveryProgressBaseline = baseline
 	// If a recapture is plausibly still in flight, wait out the rest of ITS
 	// window before judging anything — this loss is most likely its teardown.
+	// A refused recapture is not in flight.
 	delay := time.Until(cs.recapturePendingUntil)
 	attempt := cs.ingestRecoveryAttempts + 1
-	if delay > 0 {
+	if delay > 0 && refused == nil {
 		cs.armIngestRecoveryLocked(delay)
 		cs.mu.Unlock()
 		cs.logf("capture[%s]: ingest lost while a recapture was still in flight — waiting %s for it rather than stacking another",
@@ -302,12 +321,10 @@ func (cs *CaptureSession) runIngestRecoveryForEpoch(epoch uint64) {
 	cs.ingestRecoveryAttempts++
 	attempt := cs.ingestRecoveryAttempts
 	if attempt > maxIngestRecoveryAttempts {
-		cs.ingestRecoveryGaveUp = true
-		cs.retireIngestRecoveryEpisodeLocked()
 		detail := fmt.Sprintf(
 			"video did not come back after %d automatic recapture attempts — the capture encoder is not producing frames",
 			maxIngestRecoveryAttempts)
-		event := cs.videoHealthEventLocked(VideoHealthUnrecoverable, maxIngestRecoveryAttempts, detail)
+		event := cs.giveUpLocked(maxIngestRecoveryAttempts, detail)
 		cs.mu.Unlock()
 		cs.logf("capture[%s]: %s", cs.agentID, detail)
 		cs.emitVideoHealth(event)
@@ -333,6 +350,76 @@ func (cs *CaptureSession) runIngestRecoveryForEpoch(epoch uint64) {
 	if current {
 		cs.RecaptureFrameContext(episode, event.Frame)
 	}
+}
+
+// giveUpLocked ends automatic recovery for the current picture. A picture that
+// still comes, or a new page, clears it. Caller holds cs.mu and emits the event.
+func (cs *CaptureSession) giveUpLocked(attempt int, detail string) VideoHealthEvent {
+	cs.ingestRecoveryGaveUp = true
+	cs.recapturePendingUntil = time.Time{}
+	cs.retireIngestRecoveryEpisodeLocked()
+	return cs.videoHealthEventLocked(VideoHealthUnrecoverable, attempt, detail)
+}
+
+// reportMissingPicture tells the viewers once that the picture a reconnecting
+// capture owed did not come. The cause is in the log, not in the event. A repeat
+// that runs meanwhile reports its own end.
+func (cs *CaptureSession) reportMissingPicture(due CaptureFrameState) {
+	cs.mu.Lock()
+	if !cs.pictureDueLocked(due) || cs.ingestRecoveryGaveUp || cs.ingestRecoveryCtx != nil && cs.ingestRecoveryCtx.Err() == nil {
+		cs.mu.Unlock()
+		return
+	}
+	event := cs.giveUpLocked(0, "")
+	cs.mu.Unlock()
+	cs.emitVideoHealth(event)
+}
+
+// endRecoveryForPictureLocked ends the repeat, or its given-up state, when the
+// picture that was due has come. It says whether there was one to end. A feed that
+// has ended again already keeps it. Caller holds cs.mu and has committed the picture.
+func (cs *CaptureSession) endRecoveryForPictureLocked() bool {
+	if cs.ingestRecoveryCtx == nil && cs.ingestRecoveryAttempts == 0 && !cs.ingestRecoveryGaveUp {
+		return false
+	}
+	if stats := cs.relay.Stats(); stats.VideoReceipt.Serial > 0 && !stats.HasVideo {
+		return false
+	}
+	cs.ingestVideoLive = true
+	cs.ingestRecoveryAttempts = 0
+	cs.ingestRecoveryGaveUp = false
+	cs.recapturePendingUntil = time.Time{}
+	cs.retireIngestRecoveryEpisodeLocked()
+	return true
+}
+
+// askAgainAfterGivingUp makes one request for a picture the server has given up on.
+// It starts no new repeat, and leaves a picture alone that has come meanwhile or that
+// was asked for a moment ago. Without a connection the next one asks.
+func (cs *CaptureSession) askAgainAfterGivingUp(ctx context.Context) {
+	cs.mu.Lock()
+	if cs.stopped || cs.documentPendingLocked() || !cs.ingestRecoveryGaveUp || time.Now().Before(cs.recapturePendingUntil) ||
+		cs.ingestContextBound && (cs.ingestBindingCtx == nil || cs.ingestBindingCtx.Err() != nil) {
+		cs.mu.Unlock()
+		return
+	}
+	stats := cs.relay.Stats()
+	if stats.HasVideo && cs.receiptMatchesFrameLocked(stats.VideoReceipt) && stats.VideoReceipt.Serial > cs.ingestRecoveryProgressBaseline {
+		cs.mu.Unlock()
+		return
+	}
+	due := cs.frameStateLocked()
+	cs.noteRecaptureIssuedLocked(ingestRecoverySettle)
+	cs.mu.Unlock()
+	if cs.RecaptureFrameContext(ctx, due) {
+		return
+	}
+	cs.mu.Lock()
+	if cs.ingestRecoveryGaveUp && sameCaptureFrameIdentity(cs.frameStateLocked(), due) {
+		cs.recapturePendingUntil = time.Time{} // refused, so the next start may ask
+	}
+	cs.mu.Unlock()
+	cs.logf("capture[%s]: the picture given up on was asked for once more and refused", cs.agentID)
 }
 
 // armIngestRecoveryLocked schedules the next evaluation. Caller holds cs.mu.

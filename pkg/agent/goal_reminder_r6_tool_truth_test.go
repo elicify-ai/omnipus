@@ -113,7 +113,7 @@ func TestGoalReminderToolInvocationTruth(t *testing.T) {
 	}{
 		{name: "GuardedUnknownCallDoesNotReset", tool: "r6_no_registered_operation", args: map[string]any{}, status: "error"},
 		{name: "RegistryValidationFailureDoesNotReset", mode: "success", args: map[string]any{}, status: "error"},
-		{name: "DeferredExternalOperationWasNotInvoked", mode: "deferred", args: map[string]any{"payload": "work"}, status: "success"},
+		{name: "DeferredExternalOperationWasNotInvoked", mode: "deferred", args: map[string]any{"payload": "work"}, status: "cancelled"},
 		{name: "DeferredCannotBecomeProgressThroughAfterToolSuccess", mode: "deferred", args: map[string]any{"payload": "work"}, replace: true, status: "success"},
 		{name: "ExecutedErrorStillCountsAsExecutedWork", mode: "error", args: map[string]any{"payload": "work"}, status: "error", progress: true, operations: 1},
 		{name: "ExecutedPanicStillCountsAsExecutedWork", mode: "panic", args: map[string]any{"payload": "work"}, status: "error", progress: true, operations: 1},

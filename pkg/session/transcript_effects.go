@@ -312,8 +312,8 @@ func (us *UnifiedStore) readTranscriptEffective(sessionID string) ([]TranscriptE
 				return nil, nil, fmt.Errorf("unified_store: read transcript: record %s at %s@%d has no view_membership (an unconverted line; the archive carries no reader default)",
 					rec.ID, part.key, start)
 			}
-			if rec.ViewMembership == ViewMembershipModel || rec.Type == EntryTypeModelRef {
-				continue // model-view records are not chat
+			if isHiddenFromChat(rec) {
+				continue
 			}
 			index[addr] = len(entries)
 			entries = append(entries, rec.TranscriptEntry)

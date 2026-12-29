@@ -581,7 +581,8 @@ func (rw *registerSharedToolsWire3) registerCoreTools(agent *AgentInstance) {
 			WorkspaceID: origin.WorkspaceID,
 			// FR-043: the tool's decision; a start is re-checked at
 			// dispatch and dequeue (FR-044).
-			Operation: busOperation(origin.Operation),
+			Operation:           busOperation(origin.Operation),
+			ExplicitSendMessage: true,
 		})
 	})
 	// Peer and reply forms (session-core U8): the router resolves the live
@@ -653,6 +654,7 @@ func (rw *registerSharedToolsWire3) registerHandoffAndSkills(agentID string, age
 		rw.allowReadPaths,
 	)
 	agent.Tools.RegisterReplacing(sendFileTool)
+	rw.rs.al.registerCreateImage(agent, rw.cfg, rw.allowReadPaths)
 	// #1449 FR-020: answer_request's files that are not workspace references
 	// are resolved with send_file's own file-access checks.
 	if t, ok := agent.Tools.Get("answer_request"); ok {
@@ -2046,6 +2048,9 @@ func (al *AgentLoop) wirePlanToolsForAgent(agent *AgentInstance, planStore *plan
 			return nil, errors.New(
 				"plan engine is not installed — the plan cannot be stopped")
 		}
+		// The plan engine also serves the human Stop button, but this call
+		// is from the agent tool. Its session fan-out keeps checklists open.
+		ctx = context.WithValue(ctx, preserveScratchpadOnStop{}, true)
 		return pe.StopPlan(ctx, planID, userID, channel)
 	})
 	agent.Tools.RegisterReplacing(planStop)

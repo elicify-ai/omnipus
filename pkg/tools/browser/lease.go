@@ -224,6 +224,8 @@ func (t *writeLeaseTable) timesTaken(lk string) int {
 	return t.takenEver[lk]
 }
 
+const browserWriteLeaseDeferralGate = "browser_write_lease"
+
 // leaseWrite is the convenience wrapper every action tool actually calls.
 //
 //	deferred, release := leaseWrite(ctx, mgr, key, owner, agentID, "browser_click")
@@ -264,5 +266,7 @@ func leaseWrite(
 	if err != nil {
 		body = []byte(fmt.Sprintf(`{"deferred":true,"reason":%q}`, reason))
 	}
-	return tools.NewToolResult(fmt.Sprintf("%s: %s", toolName, string(body))), rel
+	result := tools.NewToolResult(fmt.Sprintf("%s: %s", toolName, string(body)))
+	result.Deferred = &tools.ToolDeferral{Gate: browserWriteLeaseDeferralGate, Reason: reason}
+	return result, rel
 }

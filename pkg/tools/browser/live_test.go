@@ -998,8 +998,7 @@ func TestLiveView_DispatchInput_RescaleGate(t *testing.T) {
 				mu.Unlock()
 				return nil
 			})
-			picture := installInputTestPicture(t, lv)
-			tc.in = inputWithTestPicture(picture, tc.in)
+			installInputTestPicture(t, lv)
 			lv.cssViewportW = int(cssW)
 			lv.cssViewportH = int(cssH)
 			require.True(t, lv.takeControl("viewerA"))

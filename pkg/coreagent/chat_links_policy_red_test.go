@@ -21,9 +21,9 @@ func TestShowToUser_PolicySeed(t *testing.T) {
 	// way, the seed.go literal and the defaults.go policy ceiling agree at
 	// 121, entry for entry. The office preview work adds preview_document on
 	// top — and browser parity #2306 FR-043 adds browser_login and
-	// browser_steps (FR-036) — so the pin is 125.
-	if got := len(coreagent.AllStaticToolNames()); got != 125 {
-		t.Errorf("static catalog size = %d, want 125 (release catalog 121 + preview_document + show_to_user + browser_login + browser_steps; BS-6.14 test 12, FR-043)", got)
+	// browser_steps (FR-036), plus +1 create_image (#2310) — so the pin is 126.
+	if got := len(coreagent.AllStaticToolNames()); got != 126 {
+		t.Errorf("static catalog size = %d, want 126 (release catalog 121 + preview_document + show_to_user + browser_login + browser_steps; +1 create_image (#2310); BS-6.14 test 12, FR-043)", got)
 	}
 	inCatalog := false
 	for _, name := range coreagent.AllStaticToolNames() {

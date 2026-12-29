@@ -29,6 +29,7 @@ import { SidePanelShell } from '@/components/panel-shell/SidePanelShell'
 import { PanelTabPresenceBridge } from '@/components/panel-shell/PanelTabPresenceBridge'
 import { panels } from '@/components/panel-shell/registry'
 import { computeAppMetrics } from './appShellViewport'
+import { AppConnectionBanner } from '@/components/chat/ConnectionStatus'
 
 // US-4: Application shell — sidebar + main content area
 // #1604 S1: the cached notification list and preferences belong to the user
@@ -325,6 +326,9 @@ export function AppShell() {
                   </Button>
                 </div>
               )}
+
+              {/* Notifications spec §11.3: the app-wide browser↔server loss indicator. */}
+              <AppConnectionBanner />
 
               {/* Dev-mode bypass banner — persistent red warning when dev_mode_bypass=true */}
               {devModeBypass && (

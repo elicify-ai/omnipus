@@ -303,6 +303,8 @@ type ModelTokens struct {
 	CacheRead  int `json:"cache_read"`
 	CacheWrite int `json:"cache_write"`
 	Total      int `json:"total"`
+	// Pictures counts the pictures made with this model (never per provider).
+	Pictures int `json:"pictures,omitempty"`
 	// Reasoning is the sum of the reported reasoning-token counts of the
 	// entries in this cell (effort-levels spec FR-024/FR-036): a subset of
 	// Out, never added to Total; nil when no entry reported a count.
@@ -426,6 +428,21 @@ type TranscriptEntry struct {
 	// buildReplayErrorFrame) so the SPA renders the persisted entry
 	// exactly like the live frame.
 	ProviderMessage bool `json:"provider_message,omitempty"`
+	// ErrorHost is the host name of the failing attempt's endpoint on an
+	// error entry (notifications spec §7.4 facts.host, §11.4 item 5): no
+	// port, user name or password. Persisted and replayed as facts.host.
+	ErrorHost string `json:"error_host,omitempty"`
+	// ErrorFailureClass is the error entry's failure class, "network" or
+	// "api" (notifications spec §7.4, §11.4 item 5); replayed as
+	// failure_class.
+	ErrorFailureClass string `json:"error_failure_class,omitempty"`
+	// ErrorProviderSays is the provider's own words on an error entry:
+	// extracted, masked and capped (notifications spec §13.3), the same
+	// bytes the live frame showed; replayed as provider_says. It is for
+	// display only: the entry is a chat record and never part of what the
+	// model reads. Empty, and absent from older entries, when the provider
+	// said nothing.
+	ErrorProviderSays string `json:"error_provider_says,omitempty"`
 	// CacheReadTokens and CacheWriteTokens carry the provider cache split for
 	// this assistant turn. Both are 0 for non-assistant entries and for legacy
 	// entries written before Wave 1 token tracking. Used to accumulate
@@ -633,6 +650,9 @@ type TranscriptEntry struct {
 	// re-sent on replay as the goal_outcome WS frame with this entry's ID as
 	// its message id. nil, and omitted from JSON, on every other entry.
 	GoalOutcome *generated.GoalOutcome `json:"goal_outcome,omitempty"`
+	// SystemLine is the line of a SystemSubtype "system_line" entry
+	// (notifications spec §7.5): the five fields the live frame carried.
+	SystemLine *generated.SystemLine `json:"system_line,omitempty"`
 	// HelperEvent is an immutable event row, not a goal ending or model input.
 	HelperEvent *generated.HelperEvent `json:"helper_event,omitempty"`
 
@@ -886,6 +906,7 @@ func (ps *PartitionStore) UpdateStats(sessionID string, delta SessionStats) erro
 			mt.CacheRead += d.CacheRead
 			mt.CacheWrite += d.CacheWrite
 			mt.Total += d.Total
+			mt.Pictures += d.Pictures
 			meta.Stats.ByModel[model] = mt
 		}
 	}

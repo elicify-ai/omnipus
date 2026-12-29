@@ -9,7 +9,6 @@ import { useConnectionStore } from '@/store/connection'
 import { useSessionStore } from '@/store/session'
 import { queryClient } from '@/lib/queryClient'
 import { invalidateAfterAgentCreate, tasksQueryKeys } from '@/lib/api'
-import { useChatPreferencesStore } from '@/store/chatPreferences'
 import { logDiagnostic } from '@/lib/telemetry'
 import { normalizeTruncationReason } from '@/lib/truncation'
 import { isClearCommandText } from '@/lib/clearMarker'
@@ -30,6 +29,7 @@ import type { ChatMessage, ChatStore, RateLimitEventData, SessionChatState, Sess
 import { handleReplayAndStatusFrame } from './replay-and-status-frames'
 import { handleCatchUpFrame } from './catchup-frames'
 import { handleProviderFrame } from './provider-frames'
+import { handleSystemLineFrame } from '../system-lines'
 import { handleMailPanelObserverFrame } from './mail-panel-observer-frames'
 import { handleBoundSendFrame } from './bound-send-frames'
 import { handleCancelIdleFrame } from './cancel-idle-frames'
@@ -1023,7 +1023,7 @@ interface FrameContext {
   bucketToForeground: (bucket: SessionChatState) => Omit<SessionChatState, 'messageOrder' | 'trimmedCount' | 'spanBySpanId' | 'pendingSpanUpdatesBySpanId' | 'toolCallOwnerMessageId'> & { messages: ChatMessage[]; lastAssistantMessageId: string | null }
   withBucket: (sid: string | null, updater: (bucket: SessionChatState) => Partial<SessionChatState>) => void
   syncForeground: () => void
-  armRateLimitClear: (sid: string, event: RateLimitEventData) => void
+  showRateLimitEvent: (sid: string, event: RateLimitEventData) => void
   maybeDrainNext: () => void
   runtime: { unknownFrameCount: number; agentIdAtLastMintSend: string | null }
 }
@@ -1057,7 +1057,18 @@ function applyMessageStatusCase(
   }
 }
 
-export function createFrameSlice({ set, get, getActiveSid, bucketToForeground, withBucket, syncForeground, armRateLimitClear, maybeDrainNext, runtime }: FrameContext): FrameSlice {
+/** The sentence and detail of an error frame; a frame without a typed error keeps its own message. */
+function errorFrameDisplay(llmError: ReturnType<typeof readLLMErrorFromFrame>, fallback: string): { message: string; detail?: string } {
+  // FR-040 (§11.1/§12.1): keep the detail at every level; the row decides at render time.
+  return llmError ? getLLMErrorDisplay(llmError, true) : { message: fallback, detail: undefined }
+}
+
+/** S-64: an error row that has no turn yet takes the one the browser knows. */
+function keepKnownTurn(message: ChatMessage | undefined, activeTurnId: string | null | undefined): void {
+  if (message && !message.turnId && activeTurnId) message.turnId = activeTurnId
+}
+
+export function createFrameSlice({ set, get, getActiveSid, bucketToForeground, withBucket, syncForeground, showRateLimitEvent, maybeDrainNext, runtime }: FrameContext): FrameSlice {
   return {
     handleFrame: (frame) => {
       if (handleRoomFrame(frame)) return // group-chat frames never touch session routing (room-frames.ts)
@@ -1157,7 +1168,7 @@ export function createFrameSlice({ set, get, getActiveSid, bucketToForeground, w
         syncForeground()
         return
       }
-      if (handleReplayAndStatusFrame({ frame, targetSid, get, withBucket, armRateLimitClear })) {
+      if (handleReplayAndStatusFrame({ frame, targetSid, get, withBucket, showRateLimitEvent })) {
         syncForeground()
         return
       }
@@ -1178,7 +1189,8 @@ export function createFrameSlice({ set, get, getActiveSid, bucketToForeground, w
       }
 
       // Mail panel presence, #1428 frames consumed before the reducer, the secret card (K1/K3/K4) and open_in_library (chat links): own handlers, main switch is grandfathered.
-      if (handleMailPanelObserverFrame(frame) || handleBoundSendFrame(frame) || handleCancelIdleFrame(frame, withBucket, maybeDrainNext) || handleTurnStartedFrame(frame, withBucket) || handleSecretRequestFrame(frame) || handleOpenInLibraryFrame(frame, get)) {
+      // Notifications spec §7.5: a system_line frame becomes its message-list row.
+      if (handleSystemLineFrame(frame, targetSid, withBucket) || handleMailPanelObserverFrame(frame) || handleBoundSendFrame(frame) || handleCancelIdleFrame(frame, withBucket, maybeDrainNext) || handleTurnStartedFrame(frame, withBucket) || handleSecretRequestFrame(frame) || handleOpenInLibraryFrame(frame, get)) {
         syncForeground()
         return
       }
@@ -1868,7 +1880,6 @@ export function createFrameSlice({ set, get, getActiveSid, bucketToForeground, w
             // render) see the same values.
             const llmError = readLLMErrorFromFrame(frame)
             const errorEntryId = readEntryIdFromFrame(frame)
-            const verboseChatEnabled = useChatPreferencesStore.getState().verboseChatEnabled
             // D5 fix (UAT Site 3): a legacy/synthesized ErrorFrame (no typed
             // llm_error payload) falls back to the raw wire `message` for
             // display in several branches below (translatedMessage here, the
@@ -1888,9 +1899,7 @@ export function createFrameSlice({ set, get, getActiveSid, bucketToForeground, w
             // AND detail was actually carried — the renderers key off its
             // presence to decide whether to mount the "Technical details"
             // disclosure.
-            const { message: translatedMessage, detail: errorDetail } = llmError
-              ? getLLMErrorDisplay(llmError, verboseChatEnabled)
-              : { message: safeMessage, detail: undefined }
+            const { message: translatedMessage, detail: errorDetail } = errorFrameDisplay(llmError, safeMessage)
             // ADR-051 — live→replay dedup. If an error bubble carrying the
             // same `errorEntryId` is already in the foreground bucket (or any
             // bucket routed below), do not push a second one. Pre-checks the
@@ -2100,6 +2109,8 @@ export function createFrameSlice({ set, get, getActiveSid, bucketToForeground, w
                       if (errorEntryId) msg.errorEntryId = errorEntryId
                       if (llmError.facts) msg.errorFacts = llmError.facts
                     }
+                    // S-64: keep the turn the browser knows, before endTurnState clears it below.
+                    if (resolvedStatus === 'error') keepKnownTurn(msg, draft.activeTurnId)
                   }
                   draft.isStreaming = false
                   if (clearReplayingNow) {
@@ -2119,6 +2130,8 @@ export function createFrameSlice({ set, get, getActiveSid, bucketToForeground, w
               // then the live frame arrived): do not mint a duplicate.
               if (lastIsSameError) {
                 return produce(b, (draft) => {
+                  // S-64: an error bubble without a turn takes the one the browser knows.
+                  keepKnownTurn(lastMsgId ? draft.messagesById[lastMsgId] : undefined, draft.activeTurnId)
                   draft.isStreaming = false
                   if (clearReplayingNow) draft.isReplaying = false
                   markTurnFinished(targetSid, draft.activeTurnId)
@@ -2142,6 +2155,8 @@ export function createFrameSlice({ set, get, getActiveSid, bucketToForeground, w
                 timestamp: new Date().toISOString(),
                 status: isCancelAck ? 'interrupted' : 'error',
                 isStreaming: false,
+                // S-64: a reply that failed before its first word keeps the known turn (cleared just below).
+                ...(!isCancelAck && b.activeTurnId ? { turnId: b.activeTurnId } : {}),
                 ...(!isCancelAck && llmError
                   ? {
                       errorCode: llmError.code,

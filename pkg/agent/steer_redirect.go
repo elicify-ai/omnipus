@@ -93,7 +93,8 @@ func (al *AgentLoop) RedirectSteeredSession(ctx context.Context, sessionID strin
 	// asked to stop at once and forced 3 s later on the selected execution.
 	// No descendants are walked, no goal is touched (locked decision 1's
 	// stop shape, which a redirect's stop half shares).
-	res, serr := al.StopSession(bg, StopRequest{
+	stopCtx := context.WithValue(bg, preserveScratchpadOnStop{}, true)
+	res, serr := al.StopSession(stopCtx, StopRequest{
 		SessionID: sessionID, By: by, Channel: "agent",
 		HooksFor: func(string) CancelHooks { return CancelHooks{} },
 	})

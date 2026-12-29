@@ -3,62 +3,25 @@ package agent
 import (
 	"errors"
 	"fmt"
-	"net/url"
 	"strings"
 
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/modelresolve"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 )
 
-// candidateProviderRows preserves configured order within the exact-model,
-// explicit model-list, or provider-wide row group. Rows for a different local
-// model cannot override a configured exact route.
+// candidateProviderRows lists the saved rows a pair may use, in the order they
+// are tried: modelresolve.Rows, the one rule the approval of a picked model and
+// the context length question follow too (#2366).
 func candidateProviderRows(cfg *config.Config, candidate providers.FallbackCandidate) []*config.ModelConfig {
-	var exact, listed, other []*config.ModelConfig
-	for _, row := range cfg.Providers {
-		if row == nil || strings.TrimSpace(row.Provider) != strings.TrimSpace(candidate.Provider) {
-			continue
-		}
-		if strings.TrimSpace(row.Model) == candidate.Model {
-			exact = append(exact, row)
-			continue
-		}
-		found := false
-		for _, model := range row.Models {
-			if strings.TrimSpace(model) == candidate.Model {
-				found = true
-				break
-			}
-		}
-		if found {
-			listed = append(listed, row)
-		} else {
-			other = append(other, row)
-		}
-	}
-	if len(exact) > 0 {
-		return exact
-	}
-	if len(listed) > 0 {
-		return listed
-	}
-	return other
+	return modelresolve.Rows(cfg, candidate.Provider, candidate.Model)
 }
 
 // providerRowUsable checks explicit credential requirements and endpoint
 // syntax without making a request. The factory retains protocol-specific
 // local/keyless/OAuth requirements; a missing explicit ref is never usable.
 func providerRowUsable(row *config.ModelConfig) error {
-	if strings.TrimSpace(row.APIKeyRef) != "" && row.AuthMethod != config.AuthMethodSignIn && strings.TrimSpace(row.APIKey()) == "" {
-		return fmt.Errorf("provider %q credential reference %q is unresolved", row.Provider, row.APIKeyRef)
-	}
-	if base := strings.TrimSpace(row.APIBase); base != "" {
-		u, err := url.Parse(base)
-		if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
-			return fmt.Errorf("provider %q API endpoint must be an absolute HTTP or HTTPS URL", row.Provider)
-		}
-	}
-	return nil
+	return modelresolve.RowUsable(row)
 }
 
 func buildCandidateProvider(cfg *config.Config, candidate providers.FallbackCandidate, cache map[*config.ModelConfig]providers.LLMProvider) (providers.LLMProvider, error) {
@@ -71,9 +34,9 @@ func buildCandidateProvider(cfg *config.Config, candidate providers.FallbackCand
 		if p := cache[row]; p != nil {
 			return p, nil
 		}
-		clone := *row
-		clone.Model = candidate.Model
-		p, _, err := providers.CreateProviderFromConfig(&clone)
+		// modelresolve.Client: the same check the approval of a picked model
+		// and the context length question go by (modelresolve.Connection).
+		p, err := modelresolve.Client(row, candidate.Model)
 		if err != nil {
 			failures = append(failures, err)
 			continue

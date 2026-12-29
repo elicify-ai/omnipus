@@ -865,7 +865,7 @@ func (d *OpencodeDriver) ResumeWith(ctx context.Context, opts RunOptions) (<-cha
 	d.mu.Unlock()
 
 	if nativeID == "" && opts.MaxTurns > 0 {
-		return nil, fmt.Errorf("opencode driver: cannot resume — no native conversation id was captured from the prior run; refusing rather than starting a fresh conversation (FR-043)")
+		return nil, fmt.Errorf("opencode driver: cannot resume — %w; refusing rather than starting a fresh conversation (FR-043)", ErrNoNativeConversation)
 	}
 	opts.resumeNativeID = nativeID
 	return d.Run(ctx, opts)

@@ -5,6 +5,7 @@ import type { ChatMessage } from '@/store/chat'
 import type { DelegationEvent } from '@/lib/delegationEvents.types'
 import { useChatStore } from '@/store/chat'
 import { useChatPreferencesStore } from '@/store/chatPreferences'
+import { showsDetailRow } from '@/lib/detail-level'
 import { shouldRenderJudgeVerdictInThread } from '@/lib/toolVisibility'
 import { ROOMS_ENABLED } from '@/lib/featureSwitches'
 import { collectPairedReplyToIds } from './participantLabel'
@@ -22,6 +23,8 @@ import { cn } from '@/lib/utils'
 import { Skeleton } from '@/components/ui/skeleton'
 import { ThreadRevealContext, useOpenReveal, useRevealCover } from './useOpenReveal'
 import { useConversationSource, type ConversationSource } from './conversationSource'
+import { CreatedImageProjectionContext, useCreatedImageProjection } from './createdImageProjection'
+import { CreatedImageLifecycle } from './CreatedImageLifecycle'
 
 function delegationEventsOutsideRow(events: readonly DelegationEvent[], message: ChatMessage): DelegationEvent[] {
   // The assistant row owns both inline and trailing events using its live-call
@@ -180,7 +183,7 @@ function PlainMessageList({ messages, liteMode, agentName, openFailed, room }: {
   const { skills, commandLabels } = useSkillChipData()
   // ADR-049 SD-C10: judge-verdict thread visibility (panel-only by default,
   // verbose-only inline) — same store read as every other verbose-gated row.
-  const verboseChatEnabled = useChatPreferencesStore((s) => s.verboseChatEnabled)
+  const verboseChatEnabled = useChatPreferencesStore((s) => showsDetailRow(s.detailLevel, 'L2.verdict'))
   // A group has no session: no delegation events and no tool-call owners (FR-005).
   const sessionId = source.sessionId
   const delegationEvents = useChatDelegationEvents(sessionId)
@@ -278,6 +281,8 @@ export function VirtualizedMessageList({
   /** #1449: set on a group page (with its ConversationSource provided). */
   room?: RoomListOpening
 }) {
+  const { key, kind, sessionId, capabilities, catchingUp } = useConversationSource()
+  const pictures = useCreatedImageProjection(messages, sessionId, kind === 'session', capabilities.liveToolCalls)
   // Feature-detect ResizeObserver at render time (not module load) so test
   // environments that stub it in beforeEach are detected correctly.
   // iOS < 13.4 and some enterprise Android WebViews lack it — use the plain
@@ -287,9 +292,14 @@ export function VirtualizedMessageList({
       _resizeObserverWarnEmitted = true
       console.warn('[chat] ResizeObserver unavailable — rendering full message list without virtualization')
     }
-    return <PlainMessageList messages={messages} liteMode={liteMode} agentName={agentName} openFailed={openFailed} room={room} />
   }
-  return <VirtualizedMessageListInner messages={messages} liteMode={liteMode} agentName={agentName} openFailed={openFailed} room={room} />
+  const List = typeof ResizeObserver === 'undefined' ? PlainMessageList : VirtualizedMessageListInner
+  const content = <List messages={messages} liteMode={liteMode} agentName={agentName} openFailed={openFailed} room={room} />
+  return (
+    <CreatedImageProjectionContext.Provider value={pictures}>
+      {kind === 'session' ? <CreatedImageLifecycle key={key} catchingUp={catchingUp}>{content}</CreatedImageLifecycle> : content}
+    </CreatedImageProjectionContext.Provider>
+  )
 }
 
 function VirtualizedMessageListInner({
@@ -314,7 +324,7 @@ function VirtualizedMessageListInner({
   const viewport = useHistoryViewport(scrollContainerRef, messages, virtualAnchorOffset)
   const { skills, commandLabels } = useSkillChipData()
   // ADR-049 SD-C10: judge-verdict thread visibility (panel-only by default, verbose-only inline).
-  const verboseChatEnabled = useChatPreferencesStore((s) => s.verboseChatEnabled)
+  const verboseChatEnabled = useChatPreferencesStore((s) => showsDetailRow(s.detailLevel, 'L6.result'))
   const sessionId = source.sessionId
   const delegationEvents = useChatDelegationEvents(sessionId)
   const textAtToolCallStart = useChatStore((s) => s.textAtToolCallStart)

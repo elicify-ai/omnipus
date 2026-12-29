@@ -149,6 +149,13 @@
       "count": 1
     },
     {
+      "fingerprint": "cbf795cf58bf6f133b746ebd438afbffc22b5f75913d7a22c338c1d752a6221c",
+      "ruleId": "controls/shadcn-low-level-import",
+      "path": "src/components/settings/ImageModelCard.tsx",
+      "syntax": "import { ModelSelector } from \"src/components/ui/model-selector\"",
+      "count": 1
+    },
+    {
       "fingerprint": "22d3775bbe539d7ca26cefcf0f76b689d345c84d0418bb724b715a6620772cc7",
       "ruleId": "controls/shadcn-low-level-import",
       "path": "src/components/settings/RemoveProviderDialog.tsx",

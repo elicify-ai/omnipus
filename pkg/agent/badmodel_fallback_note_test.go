@@ -216,6 +216,7 @@ func TestBadModelFallbackLiveTurn(t *testing.T) {
 	require.Equal(t, ProviderFallbackPayload{
 		SessionID: meta.ID, TurnID: start.Meta.TurnID, AnsweredModel: fbNoteFinal,
 		UnavailableModel: fbNotePrimary, UnavailableCode: "model_not_found",
+		Text: `Answered by the Fallback model (final-x2) because primary-y was not found or is not offered by its provider: "the model does not exist".`,
 	}, live[0].Payload)
 	require.Equal(t, live[0], tapEvents[0])
 }

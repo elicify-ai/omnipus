@@ -46,6 +46,8 @@ type Record struct {
 	// as its origin strings; the continuation after submit resumes with it.
 	// Empty means unresolved (fail closed). Server-side only: never on Card.
 	RaisedFromOrigin []string `json:"raised_from_origin,omitempty"`
+	ModelNoteTold    bool     `json:"model_note_told,omitempty"`
+	ModelNoteOnly    bool     `json:"model_note_only,omitempty"` // aged out of card history, still owed to the model
 }
 
 // Options supplies live dependencies; reload never leaves a stale config or
@@ -315,7 +317,7 @@ func (r *Registry) getLocked(id, owner string) (Record, error) {
 		return Record{}, failure(http.StatusServiceUnavailable, msgStateUnreconciled)
 	}
 	rec, ok := r.entries[id]
-	if !ok || (rec.Owner != "" && rec.Owner != owner) {
+	if !ok || rec.ModelNoteOnly || (rec.Owner != "" && rec.Owner != owner) {
 		return Record{}, failure(http.StatusNotFound, "secret request not found")
 	}
 	if _, err := r.opts.Sessions.GetMeta(rec.Card.SessionId); err != nil {

@@ -32,7 +32,7 @@ import (
 type AutoApproveClass uint8
 
 const (
-	// AutoAsks: always asks under Auto; auto-denied in an unattended run.
+	// AutoAsks: Auto does not skip the approval for this call.
 	AutoAsks AutoApproveClass = iota
 	// AutoRuns: runs under Auto whatever the arguments.
 	AutoRuns
@@ -85,6 +85,7 @@ var autoApproveClasses = map[string]AutoApproveClass{
 	"grep":           AutoRuns,
 	"library_list":   AutoRuns,
 	"library_read":   AutoRuns,
+	"create_image":   AutoRuns,
 	"list_mounts":    AutoRuns,
 	"request_mount":  AutoRuns,
 	// preview_document only reads the file it is given (office-preview spec

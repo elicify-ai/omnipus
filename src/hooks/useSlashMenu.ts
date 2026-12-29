@@ -503,10 +503,12 @@ function runClientSlashCommand(name: string, argument: string, deps: ClientComma
     // web-only entries. No tip about "@". /clear appears only then. A
     // retired command is filtered even from a stale server's list — the SPA
     // never offers /new, in the palette or here.
+    // The system line draws its text as written, so the help text is plain:
+    // a Markdown mark here would show up as a raw character.
     const helpLines = withoutRetiredCommands(allCommands)
-      .map((c) => `- \`${c.label}\` — ${c.description}`)
+      .map((c) => `- ${c.label} — ${c.description}`)
       .join('\n')
-    const helpText = `**Omnipus commands:**\n${helpLines}\n\n**Tips:**\n- Press **Enter** to send, **Shift+Enter** for newline\n- Click tool call headers to expand/collapse details\n- Hover over messages to copy them`
+    const helpText = `Omnipus commands:\n${helpLines}\n\nTips:\n- Press Enter to send, Shift+Enter for newline\n- Click tool call headers to expand/collapse details\n- Hover over messages to copy them`
     appendMessage({
       id: generateId(),
       role: 'system',

@@ -170,6 +170,7 @@ import { chatInput, assistantMessages } from './fixtures/selectors';
 import { freshChat, type FreshChat } from './fixtures/session-setup';
 import { completedDelegation, type DelegationFrame } from './fixtures/delegation-completion';
 import { requireLiveModelKeys } from './fixtures/e2e-model-keys';
+import { expectSelected, levelOption } from './fixtures/detail-level';
 
 // Global storageState provides pre-authenticated session (see playwright.config.ts + global-setup.ts).
 // Deliberately does NOT call enableVerboseChat — this spec asserts the
@@ -382,7 +383,7 @@ test(
     await expect(row).toHaveAttribute('data-status', 'success', { timeout: 15_000 });
     await expect(row.locator('[data-testid="activity-row-open"]')).toBeVisible();
 
-    // When: verbose chat is turned ON via the real user-facing toggle. The
+    // When: the Detail level is set to Verbose with the real control. The
     // old Settings "Chat" tab is Profile → Chat display now (Settings
     // redesign D-3 row 10): the legacy /#/settings?tab=chat link the spec
     // itself keeps ("also the chat leave-search link") makes the router
@@ -393,11 +394,11 @@ test(
     // (see file header).
     await page.goto('/#/settings?tab=chat');
 
-    const verboseSwitch = page.getByRole('switch', { name: 'Verbose chat' });
-    await expect(verboseSwitch).toBeVisible({ timeout: 10_000 });
-    await expect(verboseSwitch).toHaveAttribute('aria-checked', 'false');
-    await verboseSwitch.click();
-    await expect(verboseSwitch).toHaveAttribute('aria-checked', 'true');
+    const verboseLevel = levelOption(page, 'Verbose');
+    await expect(verboseLevel).toBeVisible({ timeout: 10_000 });
+    await expectSelected(levelOption(page, 'Normal'));
+    await verboseLevel.click();
+    await expectSelected(verboseLevel);
 
     // And when: navigating back to the SAME chat (browser back — restores
     // the chat route this test's session was opened at by freshChat's deep

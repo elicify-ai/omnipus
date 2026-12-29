@@ -223,13 +223,13 @@ export function LibraryAttachmentChips() {
   const attachments = useLibraryAttachments()
   if (attachments.length === 0) return null
   return (
-    <div className="flex flex-wrap gap-[var(--space-1)] px-[var(--space-1)]" data-testid="library-attachment-chips">
+    <div className="flex min-w-0 flex-wrap gap-[var(--space-1)] px-[var(--space-1)]" data-testid="library-attachment-chips">
       {attachments.map((a) => {
         const { Icon, color } = fileTypeMeta(a.filename, a.contentType)
         return (
           <div
             key={a.id}
-            className="relative shrink-0 flex items-center gap-[var(--space-2)] pl-[var(--space-1)] pr-[var(--space-2)] py-[var(--space-1)] rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-2)] max-w-[220px]"
+            className="relative min-w-0 flex items-center gap-[var(--space-2)] pl-[var(--space-1)] pr-[var(--space-2)] py-[var(--space-1)] rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-2)] max-w-[220px]"
             title={a.filename}
             data-testid={`library-chip-${a.mediaId}`}
           >
@@ -240,14 +240,14 @@ export function LibraryAttachmentChips() {
             >
               <Icon size={16} weight="fill" />
             </div>
-            <span className="truncate text-[length:var(--type-utility-xs-size)] font-medium text-[var(--color-secondary)]">{a.filename}</span>
+            <span className="min-w-0 truncate text-[length:var(--type-utility-xs-size)] font-medium text-[var(--color-secondary)]">{a.filename}</span>
             <Button
               type="button"
               variant="ghost"
               size="icon"
               onClick={() => removeLibraryAttachment(a.id)}
               aria-label={`Remove ${a.filename}`}
-              className="w-4 h-4 rounded-full text-[var(--color-muted)] hover:text-[var(--color-primary)] hover:bg-[var(--color-error)]"
+              className="shrink-0 w-4 h-4 rounded-full text-[var(--color-muted)] hover:text-[var(--color-primary)] hover:bg-[var(--color-error)]"
             >
               <X size={10} weight="bold" />
             </Button>

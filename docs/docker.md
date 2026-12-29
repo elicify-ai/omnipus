@@ -178,6 +178,7 @@ docker run -d \
   -v "$PWD/data:/root/.omnipus" \
   -e OMNIPUS_GATEWAY_HOST=0.0.0.0 \
   -e OMNIPUS_GATEWAY_PORT=5050 \
+  -e OMNIPUS_GATEWAY_PUBLIC_URL=http://localhost:5050 \
   ghcr.io/elicify-ai/omnipus:latest
 ```
 
@@ -299,11 +300,12 @@ To expose the gateway to a LAN or public IP, change the host side:
 docker run -d \
   -p 0.0.0.0:5000:5000 \
   -e OMNIPUS_GATEWAY_HOST=0.0.0.0 \
+  -e OMNIPUS_GATEWAY_PUBLIC_URL=http://192.168.1.20:5000 \
   -v "$PWD/data:/root/.omnipus" \
   ghcr.io/elicify-ai/omnipus:latest
 ```
 
-Do this only after onboarding is complete and a strong admin password is set.
+Put the address your browser uses in place of `192.168.1.20`. Do this only after onboarding is complete and a strong admin password is set.
 
 ### Three flags every Docker operator should set deliberately
 
@@ -370,7 +372,7 @@ With Compose, name the volume in place of `./data` and declare it under a top-le
 
 **What Omnipus does.** In Enforce, before it switches the kernel protection on, Omnipus tries the data folder under it: list the folder, create a small file, read it back, remove it. If that works without the protection and is refused with it, Omnipus starts with its own checks only. The mode stays Enforce and no command is refused for this reason. **Settings → Sandbox & network** and the sandbox status say that the kernel protection is not active and why, and the log has a `sandbox.degraded` warning with the reason `data_folder_not_supported`. If the try could not be made for another reason, Omnipus logs the warning `sandbox.data_folder_check_failed` and starts as it would without the try.
 
-So a shared data folder works, but without the kernel limits on files and ports. With a volume you get them, where the kernel offers them.
+So a shared data folder works, but without the kernel limits on files and ports. The kernel limits also keep programs away from Omnipus's own secret files. Without them, expect that a program an agent starts can read these files. With a volume you get the kernel limits, where the kernel offers them.
 
 **The limit: an additional folder.** The try covers the data folder only. If the data folder is on a volume and you share only an additional folder from the computer (for example one you connect to a workspace or add under **Allowed folders**), the kernel protection is active, and commands cannot open files in that folder while the mode is Enforce. A command that writes a new file there can leave an empty file behind; files that already exist are not changed. Two ways out:
 

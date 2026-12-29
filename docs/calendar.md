@@ -107,8 +107,9 @@ A scheduled task that finishes or fails notifies you and pops up by default. A m
   - If the task was deleted while its run was waiting, the run is dropped.
   - Each of these cases is recorded as a warning in the audit log, with the task and a short reason, such as `task_unreadable`, `dispatch_failed`, `agent_missing` or `task_deleted`. The full error is in the gateway log.
 - A fire that came due while the server was down is marked **missed** on the Calendar (in the occurrence's chip status), so the gap is visible instead of silent. One record per missed instant, at most the 20 most recent per task per boot; the run itself is never replayed. A one-time task's missed fire shows on the task's run history (the Calendar grid renders recurring schedules).
-- If the task was created in a chat app such as Telegram, Omnipus also sends one line to that chat for each day it recorded as missed. It tries this once, at the next start. Tasks created in the web chat get no message; look at the Calendar.
+- The notification centre also records the missed dates. If the task was created in a chat app such as Telegram, Omnipus also tries to send one line to that chat for each missed day, at the next start. A task created in the web chat gets no chat message.
 - **A scheduled task can wait for your approval.** A step that still asks makes the run wait, without a time limit, and a notification tells you. See [tasks](tasks.md#tasks-run-by-themselves).
+- If an interrupted one-time run starts again and makes pictures with `create_image`, it may make them again. Your image provider may charge for those pictures again.
 - A failed run does not stop the series. The next occurrence fires anyway; the failure is shown on its Week/Day chip.
 - If the previous occurrence is still running when the next one is due, also while it waits for your approval, the next one is skipped. Later occurrences stay planned.
 - The fastest repeat is once a minute.

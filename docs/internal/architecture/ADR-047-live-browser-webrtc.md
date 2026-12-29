@@ -149,7 +149,7 @@ Signaling rides the existing authenticated WS endpoint (`/api/v1/browser/ws`, `g
 
 | Frame | Direction | Payload |
 |---|---|---|
-| `browser_webrtc_offer` | SPA → gateway | viewer SDP offer (non-trickle, all candidates gathered) |
+| `browser_webrtc_offer` | SPA → gateway | viewer SDP offer (non-trickle: one complete offer; **amended 2026-12-27, #2334:** sent without waiting for all candidates, normally 500 ms after the first usable address, and never without one; exact rules in `docs/internal/specs/live-browser-view-recovery-spec.md`) |
 | `browser_webrtc_answer` | gateway → SPA | Pion SDP answer |
 | `browser_webrtc_state` | gateway → SPA | `state` (connecting/connected/failed/fallback), **`fallback_reason`**, **`has_audio`** |
 

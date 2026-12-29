@@ -27,6 +27,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/elicify-ai/omnipus/pkg/steer"
+	"github.com/elicify-ai/omnipus/pkg/tools"
 )
 
 // StopTurnsCanceller is the durable stamping half StopSession drives. The
@@ -149,6 +150,9 @@ func (al *AgentLoop) StopSession(ctx context.Context, req StopRequest) (StopResu
 	if accepted {
 		al.stopSignInCards(req.SessionID, res.Report.Reached, !req.firstStop())
 	}
+	if err == nil {
+		al.closeStoppedScratchpads(ctx, req, res)
+	}
 	if !req.fromRedirect {
 		if accepted {
 			// Kept only while a fence is in flight; its landing removes it.
@@ -165,6 +169,61 @@ func (al *AgentLoop) StopSession(ctx context.Context, req StopRequest) (StopResu
 	// The deferred settle above is then a no-op; it stays for a panic.
 	res.RedirectsDropped = held.settle(accepted)
 	return res, err
+}
+
+// preserveScratchpadOnStop marks a preparatory Stop, not a request to end the
+// chat's checklist. Command adapters pass this context through unchanged.
+type preserveScratchpadOnStop struct{}
+
+func (al *AgentLoop) closeStoppedScratchpads(ctx context.Context, req StopRequest, res StopResult) {
+	// Retrying a durable intent is optional for checklist cleanup. Older and
+	// preparatory intents can have the same persisted actor and cause as a
+	// direct Stop, so a retry must not infer that the person ended the checklist.
+	if req.By.Kind != steer.PrincipalKindHuman || req.fromRedirect || req.Continue != nil || ctx.Value(preserveScratchpadOnStop{}) != nil {
+		return
+	}
+
+	excluded := make(map[string]bool)
+	for _, item := range res.Report.Unreachable {
+		if !item.HelperTreeUnlisted {
+			excluded[item.ID] = true
+		}
+	}
+	for _, id := range res.Report.SkippedNewerGeneration {
+		excluded[id] = true
+	}
+	if res.RootErr != nil || res.Root.SkippedNewerGeneration {
+		excluded[req.SessionID] = true
+	}
+
+	var ids []string
+	add := func(id string) {
+		if !excluded[id] {
+			ids = append(ids, id)
+			excluded[id] = true
+		}
+	}
+	add(req.SessionID)
+	if req.Tree {
+		for _, id := range res.Report.Reached {
+			add(id)
+		}
+	}
+	al.closeChatScratchpads(ids...)
+}
+
+func (al *AgentLoop) closeChatScratchpads(ids ...string) {
+	failed := 0
+	for _, id := range ids {
+		if err := tools.CloseSessionScratchpads(al.taskStore, id); err != nil {
+			failed++
+		}
+	}
+	if failed > 0 {
+		// Store errors may quote card data. Keep the warning content-free.
+		logger.WarnCF("agent", "Could not close the checklist in every chat; Stop or clear still applied",
+			map[string]any{"chats_with_errors": failed})
+	}
 }
 
 // rootStopAccepted reports whether a Stop that returned no error was accepted

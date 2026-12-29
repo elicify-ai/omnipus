@@ -10,7 +10,7 @@ The panel streams that browser to your screen as live video, with sound when the
 
 The browser belongs to the workspace whose chat opened it. Agents share active sign-ins, but each chat has its own tabs. Tabs opened by a person and temporary agent tabs have separate groups.
 
-If the video cannot connect, you get an error with a reason and a Retry button — never a blank frame, never a quieter stand-in picture.
+If the picture or your input cannot reconnect within 15 seconds, the panel says "The live view isn't connected." with a Retry button — never a blank frame, never a quieter stand-in picture.
 
 On a fresh install, Mia, Jim and the shipped workers have browser tools. Omnipus does not. Operators can change supported capability settings — see [agents](agents.md) and [tools](tools.md).
 
@@ -31,9 +31,11 @@ An operator can also switch the whole browser off in the server settings (`tools
 
 1. In a workspace chat, click **Open browser** in the top bar. The panel docks on the right with a blank tab if browsing has not started.
 2. Alternatively, click **Watch live** on a browser action in the thread. When browser actions are shown there, each line says what the agent was asked to do, for example **Click "Continue"** or **Picture of the visible part**. What was typed or chosen is not in the line; click the line for the details.
-3. Wait for the picture. A spinner shows until the first frame arrives. When the server confirms the same page and capture settings during startup, Omnipus keeps the capture already in progress rather than starting it again. A later recovery request can still restart capture, even if the page and settings have not changed.
-4. Read the status chip in the toolbar: "<Agent> is browsing…" while the agent drives, "Click to drive" when idle, "Also viewing" when someone else is driving.
+3. Wait for the picture. The spinner and “Connecting to the live browser…” show while the panel opens. When the server confirms the same page and capture settings during startup, Omnipus keeps the capture already in progress. A later recovery request can still restart capture, even if the page and settings have not changed.
+4. Read the status chip in the toolbar: “<Agent> is browsing…” while the agent drives, “Click to drive” when idle, “Also viewing” when someone else is driving.
 5. Select **Expand Browser panel** in the panel heading. In a normal browser tab, it opens the full-screen Browser in a new tab or switches to a recognised existing tab for that Browser session and agent. In an installed app or standalone Chrome window, it opens full screen in that same window; **Back to chat** returns there with Browser re-docked. Use the heading's **Close** control to dismiss the docked panel; closing it does not stop the agent's run. The full-screen view has **Back to chat**; [panels beside chat](using-omnipus-ui.md#panels-beside-chat) explains how it returns.
+
+While the live browser is open beside the chat, an agent's request to show a file leaves it open and puts a notice in the chat where you can choose [**Open**](library.md#when-an-agent-opens-the-library-for-you).
 
 ## How to take over from the agent
 
@@ -51,7 +53,11 @@ flowchart LR
   Own -->|you send a message| Agent
 ```
 
-Any message you send to an agent in this workspace hands the browser back. So does a message from a connected chat channel, such as Telegram, once it reaches the workspace's conversation. Results of helpers and timers don't, and neither does answering a question card.
+Any message you send to an agent in this workspace, except `/stop` and `/cancel`, hands the browser back. So does a message from a connected chat channel, such as Telegram, once it reaches the workspace's conversation. Results of helpers and timers don't, and neither does answering a question card.
+
+To stop the agent at once, press **Stop** in the chat or send `/stop`. An action that is already running may still finish. Stopping does not hand the browser back.
+
+If a browser action cannot run because you are driving or the tab is already in use, the action shows **Cancelled** in chat, even after you reload. That label applies to the action, not the whole reply. A group of browser actions stops at the first one it cannot run for either reason. If none ran, the group shows **Cancelled**. If some actions ran first, the group isn't marked **Cancelled**. Open it to see which actions were done and which weren't.
 
 An agent can also offer you the browser for a check only a person can solve. Handover itself does not stop the run. For a password or a code, it is told to ask on a card first when it can. Send a message when you are done to return control.
 
@@ -143,10 +149,10 @@ The panel has two rows of controls above the live picture.
 | Agent chip | Which agent's browser you are watching |
 | Status chip | Who is driving, or the connection state |
 | Annotate | Draw a region and send a comment to the chat |
-| Mute | Turn page sound on or off; shown when the page has sound |
+| Mute | Turn page sound on or off; it starts muted |
 | Expand Browser panel | Show the full-screen Browser for the current session and agent: a new or recognised tab in a normal browser, or the same window in an installed app |
 | Take over | Shown while the agent works; click to hold the browser |
-| Retry | Starts a fresh video connection; shown with an error when there is no picture |
+| Retry | Shown with “The live view isn’t connected.” and errors that can be retried; restarts both the picture and the input connection. Use Tab to reach it, then Enter or Space to retry |
 
 To annotate, click the button, mark a region, write your comment, and click **Send**. The crop and comment enter the chat. Annotation works only in the docked panel.
 
@@ -215,17 +221,18 @@ Each recording has its own folder, named by date and time, in `recordings` in th
 
 ## Limits and things to watch
 
-If the video can't start, you see the reason and a Retry button. If a picture is already there, some errors only appear at its bottom edge, without that button.
+The picture and your input each try to reconnect by themselves: after 1 second, then 2, 4 and so on up to 256 seconds, nine tries. Short gaps show no message. After 2 seconds without a picture, the last picture dims. If only your input connection is missing, the picture does not dim. A connection notice can appear while retries continue. Page errors still show their reason; connection failure details go to the logs. A late failure from a discarded video attempt does not interrupt its replacement.
 
-If video capture fails during reconnection, Omnipus restarts the failed video connection. A late failure from a discarded attempt does not interrupt its replacement.
+| The panel says | What it means | What to do |
+|---|---|---|
+| Connecting to the live browser… | The panel is opening; no picture has arrived yet | Wait |
+| The browser didn't respond. Your last clicks and keys were not carried out. | At least one waiting input was dropped before it started. Dropped inputs are never sent again, even if later inputs finish. The notice goes with your next click or key, or after 10 seconds | Click or type again |
+| The live view isn't connected. | The picture or your input is not working 15 seconds after the panel opened, after Retry, or after the first sign of a drop. Time while the browser tab is hidden does not count. The panel keeps trying in the background, and the message goes once both work again | Select Retry; reload the page if it repeats |
+| The live browser was updated. Reload the page to use it again. | The server was updated while this page was open | Reload the page |
 
-| The panel says | What it means |
-|---|---|
-| Live video is turned off for this installation | An operator disabled it; they can enable it in Settings |
-| Live video is not available because the managed Chrome build cannot capture the browser tab | Run the gateway installer to download a full Chrome build, or set `tools.browser.exec_path` to a local full Chrome binary. See gateway logs for the exact cause |
-| Live video is already in use by another agent | Close that other live view, then Retry |
-| The browser's video capture didn't start in time | Retry; restart the live view if it repeats |
-| Live video connection failed | Retry; reload the page if it repeats |
+The reason for a drop is written to the browser's developer console and the gateway log, not shown in the panel. For example, live video turned off for the installation, a Chrome build that cannot capture the tab, or live video already in use by another agent all show "The live view isn't connected."; the log says which. For a Chrome build that cannot capture the tab, run the gateway installer to download a full Chrome build, or set `tools.browser.exec_path` to a local full Chrome binary.
+
+Each click that is sent shows a short ring at the spot you clicked, at once, before the browser answers. While your input is reconnecting, clicks are not kept for later and show no ring.
 
 Other things to watch:
 
@@ -233,14 +240,14 @@ Other things to watch:
 - Live video can run on Linux and macOS when the installation has a usable full Chrome build and the required capture support. Windows does not pass the current live-video capability gate.
 - On Windows, available memory cannot be measured, so Omnipus permits one browser for the whole host regardless of its physical RAM. Browser support on Windows is degraded and unsupported; there is no setting that raises this browser floor.
 - The operator setting `tools.browser.cache_trim_interval` controls how often closed browser profiles are swept. It does not bound a profile's size. A workspace driven continuously, with no idle gap, keeps growing its cache because Omnipus never trims a live browser.
-- Locked-down networks can block the live media stream. You get the error above, not a lower-quality fallback.
+- Locked-down networks can block the live media stream. You get "The live view isn't connected.", not a lower-quality fallback.
 - Agents' Word, Excel and PowerPoint previews (`preview_document`) also use a Chrome found by the same rules, with only these `tools.browser` settings: `tools.browser.exec_path`, `tools.browser.profile_dir`, `tools.browser.prefer_packaged` and `tools.browser.trust_path_chrome`. Other browser settings do not apply to them. They run it hidden, with a temporary profile that is removed afterwards. When no Chrome is there, Omnipus downloads one on first use if the machine can reach the internet. Without a usable browser those previews give the agent the text only (see [How agents preview documents](documents.md#how-agents-preview-documents)).
 - A phone preview may differ from a real phone, especially if the page has no mobile layout.
 - If something covers the place in an embedded page that the agent wants to click, the agent doesn't click and names what is in the way. If it gets in the way at the very moment of the click, the agent says that it doesn't know whether the click arrived.
 - Sound starts muted. Click the mute button to hear the page.
 - Before the address bar opens an address, Omnipus checks where it leads, which needs a name lookup. It waits up to about 5 seconds for that check. The page is not opened, and the panel shows the reason as an error, when the lookup takes longer than that, when the address leads to a private or internal network address that an operator has not allowed, or when it is not an `http://` or `https://` address. While that check is running, pressing Enter on a new address replaces the one being checked, and if the browser switches to another tab before the check finishes, the address is not opened on the new tab; enter it again if you still want it there.
-- Your input pauses while the picture is not safe to click on — while the panel reconnects, resizes, or waits for the page to settle. A notice at the bottom says so, and input has its own Retry button when its connection drops.
-- Watching or closing the panel never stops the agent's run. To stop it, press **Stop** in the chat or send `/stop`. An action that is already running may still finish.
+- If your input connection is working, you can keep clicking, typing and scrolling while the picture reconnects, resizes or changes to a new page. Inputs go to the page that is open when the browser carries them out, which may not be the page in the last picture. Waiting inputs can be dropped after 3 seconds, when too many arrive at once, or when a navigation command discards them. If something that had not started was dropped, the panel tells you; nothing is sent again. Your next click can go through normally without making a new connection. If the input connection itself is down, clicks are not kept for later.
+- Watching or closing the panel never stops the agent’s run. To stop it, press **Stop** in the chat or send `/stop`. If Stop closes a waiting sign-in card or prevents the next action in a group from starting, the tool shows **Cancelled** even after you reload. An action that is already running may still finish.
 
 ## What the agent's browser tools say when a step fails
 

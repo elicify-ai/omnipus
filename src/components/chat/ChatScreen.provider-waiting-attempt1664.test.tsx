@@ -205,6 +205,9 @@ describe('ChatScreen — the waiting notice shows the frame attempt through the 
       attempt: 2,
       max_attempts: 3,
       error_code: errorCode,
+      // The server's finished cause sentence, without the retry clause
+      // (notifications spec §7.4); it names the model, as the clause here does.
+      text: `model-a ${clause}.`,
       seq: 1,
     }
     expect(frame.provider).not.toBe(frame.model)
@@ -220,7 +223,8 @@ describe('ChatScreen — the waiting notice shows the frame attempt through the 
     expect(indicator, 'the actual retry indicator must render in ChatScreen').not.toBeNull()
     const visible = indicator!.querySelector('span:not([aria-hidden])')
     const live = indicator!.querySelector('[role="status"]')
-    const full = `model-a ${clause}. Retrying automatically in 0:02 (attempt 2 of 3).`
+    // The server sentence, then the one fixed retry clause (spec §7.4).
+    const full = `model-a ${clause}. Retrying in 0:02 (attempt 2 of 3)…`
     expect(visible?.textContent).toBe(full)
     expect(live?.textContent).toBe(full)
     expect(visible).toBeVisible()

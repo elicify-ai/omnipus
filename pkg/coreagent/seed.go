@@ -88,6 +88,7 @@ var allStaticToolNames = []string{
 	// and custom agents, explicit Deny for Omnipus and the hidden system
 	// agents. Lands with the ceiling entry in pkg/config/defaults.go.
 	"preview_document",
+	"create_image",
 	// request_mount (ADR-063 FR-7.2): seeded "ask" everywhere. Ask asks the
 	// operator for each folder while Auto-approve is off; Deny forbids it.
 	"request_mount",
@@ -1003,6 +1004,7 @@ func NewCustomAgentToolsCfg() *config.AgentToolsCfg {
 				"edit_file":     allow,
 				"append_file":   allow,
 				"send_file":     allow,
+				"create_image":  allow,
 				"show_to_user":  allow,
 				"request_mount": ask,
 				"serve_web":     allow,

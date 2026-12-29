@@ -63,25 +63,16 @@ const handoverNotice = (page: Page) => page.locator('[data-testid="browser-hando
 const statusChip = (page: Page) =>
   page.locator('[data-testid="browser-live-status-chip"]');
 
-/** Wait until the panel's explicit viewport handoff says input has resumed. */
-async function waitForViewportInput(page: Page): Promise<void> {
-  await expect(
-    page.getByText('Resizing browser. Input will resume when the new picture is ready.'),
-    'the viewport handoff never finished, so a take-control gesture would only measure rejected input',
-  ).toBeHidden({ timeout: 45_000 });
-}
-
 /** Click empty space inside the rendered video, never its object-contain letterbox. */
 async function takeControlFromRenderedVideo(page: Page, testInfo: TestInfo): Promise<void> {
-  // Keep the gesture itself scoped to an input-ready frame: decoded dimensions
-  // alone can still describe the old picture during a viewport handoff.
+  // Decoded dimensions prove a picture exists; check admission separately.
   const frame = page
     .locator('[data-input-mode="dedicated"][data-input-state="ready"]:not([data-input-blocked-by])')
     .getByTestId('browser-live-frame');
   const video = browserLiveVideo(page);
   // A <video> element is not a picture: videoWidth/videoHeight stay 0 until a
   // frame actually decodes (ICE/DTLS can finish after the frame container is
-  // visible). Same 45 s budget as waitForViewportInput.
+  // visible).
   await expect
     .poll(() => video.evaluate((el) => (el as HTMLVideoElement).videoWidth), {
       message: 'the live video never decoded a first frame (videoWidth stayed 0)',
@@ -94,9 +85,10 @@ async function takeControlFromRenderedVideo(page: Page, testInfo: TestInfo): Pro
       timeout: 45_000,
     })
     .toBeGreaterThan(0);
-  // The resize banner may not have appeared yet when the frame first mounts.
-  // Check it after decoding, then positively require every input gate to open.
-  await waitForViewportInput(page);
+  await expect(
+    page.getByText('Resizing browser. Input will resume when the new picture is ready.'),
+    'the old resize banner must not come back: input no longer waits for a new picture',
+  ).toBeHidden({ timeout: 45_000 });
   await expect(frame, 'the live picture decoded, but the panel never admitted input').toBeVisible({
     timeout: 45_000,
   });

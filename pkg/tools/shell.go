@@ -35,6 +35,7 @@ package tools
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -488,6 +489,19 @@ func resolveTimeoutSeconds(args map[string]any) (int32, error) {
 	return int32(v), nil
 }
 
+// CheckBeforeApproval refuses a command that deletes or moves a connected
+// folder itself, before any approval card is shown; executeRun asks it too.
+func (t *ExecTool) CheckBeforeApproval(ctx context.Context, args map[string]any) *ToolResult {
+	command, _ := args["command"].(string)
+	cwd, err := t.resolveCWD(ctx, args, cmp.Or(TurnWorkspaceDir(ctx), t.workingDir))
+	msg := connectedFolderRefusal(ctx, command, cwd)
+	if err != nil || msg == "" {
+		return nil // executeRun reports err
+	}
+	t.emitAudit(ctx, command, cwd, audit.DecisionDeny)
+	return ErrorResult(msg)
+}
+
 func (t *ExecTool) executeRun(ctx context.Context, args map[string]any, cb AsyncCallback) *ToolResult {
 	command, ok := args["command"].(string)
 	if !ok || strings.TrimSpace(command) == "" {
@@ -520,6 +534,9 @@ func (t *ExecTool) executeRun(ctx context.Context, args map[string]any, cb Async
 	if cwdErr != nil {
 		t.emitAudit(ctx, command, "", audit.DecisionDeny)
 		return ErrorResult(cwdErr.Error())
+	}
+	if refused := t.CheckBeforeApproval(ctx, args); refused != nil {
+		return refused
 	}
 
 	// The document probe is an immutable first-party command; it names no
@@ -1119,6 +1136,9 @@ func (t *ExecTool) emitAuditOrDeny(ctx context.Context, command, cwd string, per
 	}
 	if perm != nil {
 		details["mode"] = string(perm.mode)
+	}
+	if id := ToolCallID(ctx); id != "" {
+		details["tool_call_id"] = id
 	}
 	logErr := t.auditLogger.Log(&audit.Entry{
 		Event:    audit.EventExec,

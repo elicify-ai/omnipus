@@ -11,6 +11,7 @@ import type { ClientFrame, ServerFrame } from '@/lib/api/generated/asyncapi-type
 import { useOmnipusRuntime } from '@/lib/omnipus-runtime'
 import { queryClient } from '@/lib/queryClient'
 import { useChatStore } from '@/store/chat'
+import { useChatPreferencesStore } from '@/store/chatPreferences'
 import { __resetFinishedTurnIdsForTests } from '@/store/chat/frames'
 import { useSessionStore } from '@/store/session'
 import { VirtualizedMessageList } from '@/components/chat/ChatMessageList'
@@ -52,6 +53,10 @@ afterEach(async () => {
   expect(network.requests.filter(request => request.method !== 'GET'), 'rendering tools performs no command or write request').toStrictEqual([])
 })
 
+// Notifications spec §12.2 row L6 (D75 a): at Normal a bash call is one
+// name-only line, so a test that reads its card sets Verbose. resetStage1App
+// puts the level back to Normal before every test.
+function showFullToolRows() { useChatPreferencesStore.setState({ detailLevel: 'verbose' }) }
 function bucket() { return useChatStore.getState().sessionsById[SID] }
 function state(active = true): Extract<ServerFrame, { type: 'session_state' }> {
   return { type: 'session_state', session_id: SID, user_id: '6c-card-reader', emitted_at: STAMP,
@@ -130,6 +135,8 @@ function joinWhileRunning(tool: 'bash' | 'read_file') {
 }
 
 it.each(['bash', 'read_file'] as const)('ta4 A: joined %s card stays Running... through untagged replay done until its actual result', tool => {
+  // read_file shows its card at Normal (row L5), so only the bash case sets the level.
+  if (tool === 'bash') showFullToolRows()
   joinWhileRunning(tool)
   expectRunningCard()
   result(tool)
@@ -137,6 +144,7 @@ it.each(['bash', 'read_file'] as const)('ta4 A: joined %s card stays Running... 
 })
 
 it('ta4 B: sender bash card stays Running... after a real steer echo and working status until its result', () => {
+  showFullToolRows()
   const empty = page([], { sessionId: SID })
   transport.deliver(snapshot(empty), state(false), { type: 'done', session_id: SID }, complete())
   act(() => useChatStore.getState().sendMessage('Run the requested tool.'))
@@ -163,6 +171,7 @@ it('ta4 B: sender bash card stays Running... after a real steer echo and working
 })
 
 it('ta4 C: another turn\'s saved pending card never borrows the active turn\'s Running... label', async () => {
+  showFullToolRows()
   const pending: Message = entry(602, { id: '6c-unstarted-owner', role: 'assistant', turn_id: '6c-other-unstarted-turn', content: 'An unrelated unstarted request.', tool_calls: [
     { id: '6c-unstarted-call', tool: 'bash', status: 'pending', content_state: 'full', parameters: { command: 'printf must-not-start' } },
   ] })

@@ -91,24 +91,56 @@ func TestRouter_MapsKindsRejectsUnknownAndRoutesTarget(t *testing.T) {
 		assert.Empty(t, list, "§8.2 step 1: nothing stored")
 	})
 
-	t.Run("landing_1_does_not_produce_the_8_incident_kinds", func(t *testing.T) {
-		// Same instrument rule: a valid task target AND the loud §8.2 step-1
-		// rejection, so the rejection this subtest observes is the kind's.
+	t.Run("incident_and_resource_kinds_route_with_their_catalogue_values", func(t *testing.T) {
+		// §6 rows provider_unreachable…concurrency_reduced; S-L2-03.
+		cases := []struct{ kind, severity, screen string }{
+			{"provider_unreachable", "error", "providers_settings"},
+			{"provider_error", "error", "providers_settings"},
+			{"provider_quota_exhausted", "error", "providers_settings"},
+			{"provider_rate_limited", "warning", "providers_settings"},
+			{"provider_connections_failing", "error", "providers_settings"},
+			{"connection_restored", "success", "providers_settings"},
+			{"resources_low", "warning", "performance_settings"},
+			{"concurrency_reduced", "warning", "performance_settings"},
+		}
+		for _, tc := range cases {
+			t.Run(tc.kind, func(t *testing.T) {
+				store := newTestStore(t)
+				d := store.Notify(Event{
+					Kind: tc.kind, Title: "Incident",
+					Target: Target{Screen: tc.screen}, Audience: everyone("dana"),
+				})
+				require.Len(t, d, 1, "§6/§8.2: each produced kind is delivered once")
+				assert.Equal(t, FrameCreated, d[0].Frame, "§8.2: a new event creates an entry")
+				assert.True(t, d[0].Popup, "§6: all eight kinds default to pop-up on")
+				list, err := store.ListForUser("dana")
+				require.NoError(t, err)
+				require.Len(t, list, 1, "§8.2: the delivered entry is durable")
+				assert.Equal(t, tc.kind, list[0].Type, "§6: the kind is preserved")
+				assert.Equal(t, CategorySystemWide, list[0].Category, "§6: the eight kinds are System-wide")
+				assert.Equal(t, tc.severity, list[0].Severity, "§6: exact severity for this kind")
+				require.NotNil(t, list[0].Target, "§7.6: the target is durable")
+				assert.Equal(t, tc.screen, list[0].Target.Screen, "§7.6: the entry opens its settings page")
+				assert.Equal(t, "dana", list[0].Recipient, "§8.1 R3: the account owns the entry")
+			})
+		}
+	})
+
+	t.Run("removed_stop_kind_is_rejected_without_storage_or_delivery", func(t *testing.T) {
+		// §6 Removed and reserved; FR-L2-3: Stop is a chat line, not a kind.
+		store := newTestStore(t)
 		capture := captureNotificationsLog(t, logger.ERROR)
-		d := s.Notify(Event{
-			Kind: "provider_unreachable", Title: "x",
-			Target:   Target{Screen: ScreenTask, WorkspaceID: "ws-1", TaskID: "t-1"},
-			Audience: everyone("dana"),
+		d := store.Notify(Event{
+			Kind: "stop_notice", Title: "Stop outcome",
+			Target: Target{Screen: ScreenChat, SessionID: "stopped-chat"}, Audience: everyone("dana"),
 		})
-		assert.Empty(t, d, "§1.6: the 8 incident, memory and disk kinds have no producer in landing 1")
+		assert.Empty(t, d, "§6/D68: the removed kind is not delivered")
 		logs := capture()
-		require.Contains(t, logs, "notification kind is not in the catalogue",
-			"§1.6: a not-yet-produced kind is rejected with one ERROR, got log output:\n%s", logs)
-		require.Contains(t, logs, "provider_unreachable",
-			"§1.6: the ERROR names the not-yet-produced kind, got log output:\n%s", logs)
-		list, err := s.ListForUser("dana")
+		require.Contains(t, logs, "notification kind is not in the catalogue", "§8.2: rejection is loud")
+		require.Contains(t, logs, "stop_notice", "§8.2: rejection names the removed kind")
+		list, err := store.ListForUser("dana")
 		require.NoError(t, err)
-		assert.Empty(t, list, "§1.6: nothing stored for a not-yet-produced kind")
+		assert.Empty(t, list, "§6/D68: no centre entry for Stop")
 	})
 
 	t.Run("kind_maps_to_its_6_category_and_severity", func(t *testing.T) {
