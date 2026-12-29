@@ -64,7 +64,7 @@ func TestS1BashProxyPort_GrantedAuto(t *testing.T) {
 
 	policy, err := tool.turnKernelPolicy(ctx, cwd, environmentsetup.RuntimeEnv{}, documentEnvLayer{}, perm)
 	require.NoError(t, err)
-	want := []uint16{53, 80, 443, proxyPort} // Chief Architect: ONLY defaults + this listener
+	want := []uint16{53, 80, 443, proxyPort} // Only default ports and this listener.
 	slices.Sort(want)
 	s1BashAssertPorts(t, policy, want, []uint16{})
 }

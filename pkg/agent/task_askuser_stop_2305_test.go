@@ -4,7 +4,7 @@
 
 package agent
 
-// Order-legacy-24 addition 12:06Z (replaces item 4; ADR-053 D2): AskUserQuestion
+// ADR-053 D2: AskUserQuestion
 // stays as it is in the release — a task's run asks the agent that gave it the
 // work, and only the agent the person talks to asks the person.
 //

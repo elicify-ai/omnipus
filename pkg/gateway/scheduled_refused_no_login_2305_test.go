@@ -2,7 +2,7 @@
 
 package gateway
 
-// Order 20 item 7: a scheduled turn that is refused must start no child
+// A scheduled turn that is refused must start no child
 // command, show no approval card, and mint no egress login (count 0). The
 // operator D3 ask rule makes the refusal deterministic in a scheduled task
 // (the same refusal path as TestTrain3Fix1_AutoShellRuleAskEscalation...).

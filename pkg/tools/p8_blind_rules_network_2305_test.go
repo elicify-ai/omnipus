@@ -2,8 +2,7 @@
 
 package tools
 
-// T-BC-8 and T-BC-9b, returned in order 20 in the form the spec names
-// (net-old-tests.md rows "T-BC-8, all five rows" and "T-BC-9b", spec §10).
+// Spec §10: T-BC-8 and T-BC-9b.
 // T-BC-8: when a command that asks under Auto-approve is refused — no answer,
 // cancel, end of the time, stop, or nobody there — nothing runs, no file is
 // created, and nothing is stored. With nobody there no card is shown at all.

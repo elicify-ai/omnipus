@@ -39,7 +39,7 @@ except urllib.error.HTTPError as err:
     print("HTTP %d" % err.code)
 `
 
-// N5 reversal (table 6 row 1): an unknown program under Auto is no longer
+// N5: an unknown program under Auto is no longer
 // denied ports for having no recognised network need. It gets the same
 // web ports and proxy port as every Auto command, a one-call token, and no
 // card.
@@ -74,7 +74,7 @@ func autoProbeFixture2305(t *testing.T) (*ExecTool, context.Context, *fakeShellA
 	return tool, ctx, requester, workDir
 }
 
-// Table 6 row 1, foreground: a plain script under Auto goes online through the
+// In the foreground, a plain script under Auto goes online through the
 // real proxy; no card is asked.
 func TestAutoPlainScriptOnline2305_Table6Row1_Foreground(t *testing.T) {
 	tool, ctx, requester, _ := autoProbeFixture2305(t)
@@ -87,7 +87,7 @@ func TestAutoPlainScriptOnline2305_Table6Row1_Foreground(t *testing.T) {
 	require.Zero(t, requester.callCount(), "no approval card under Auto")
 }
 
-// Table 6 row 1, background: the same plain script reaches the proxy's
+// In the background, the same plain script reaches the proxy's
 // outside path after a background start, with no card.
 func TestAutoPlainScriptOnline2305_Table6Row1_Background(t *testing.T) {
 	tool, ctx, requester, _ := autoProbeFixture2305(t)

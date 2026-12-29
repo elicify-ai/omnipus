@@ -2,15 +2,15 @@
 
 package security_test
 
-// Order 59 / CHECK F17 and F21: S-121, C-26, D17#1–5/#12–13.
+// S-121, C-26, D17#1–5/#12–13.
 // Plan: use actual grant methods and lookups for every narrow subject.
 // The network subjects (D17#6, #7, #9) and the live-proxy instrument were
 // removed with #2305: the stored internet permission, the session token and
 // the sweep no longer exist. D17#12 keeps the remaining three kinds
 // (tool, shell_family, path).
-// Mutations (independent CHECK): widen path/family, share another agent's
-// grants, fingerprint an ordinary call, shorten a running allowance with a
-// later shorter answer. GREEN/mutation proof is deferred.
+// Checks cover narrow path and family matching, agent isolation, and the
+// rule that a shorter answer cannot shorten a running allowance. Ordinary
+// calls are not fingerprinted.
 
 import (
 	"testing"

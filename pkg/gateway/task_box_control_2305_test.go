@@ -10,7 +10,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/email"
 )
 
-// CA row 1; §3/S-17, S-23: the same real Calendar fire, agent, policy
+// §3/S-17, S-23: the same real Calendar fire, agent, policy
 // and send_email arguments in both rows. Only the persisted task box varies.
 func TestTaskBox_CalendarSameEmailAsksOnlyWhenChecked(t *testing.T) {
 	const callID = "box-control-mail"

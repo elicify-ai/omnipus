@@ -4,9 +4,7 @@
 
 package agent
 
-// Order-legacy-23 items 5 and 9 (sign-in card): the sign-in card of a task's
-// run follows one rule (join-all order-3-after-2306.md; report-4.md, step 4
-// "Rows"):
+// The sign-in card of a task run follows these Stop rules:
 //
 //   - first Stop in the main chat leaves the card and the task's turn alone,
 //     and signing in still works; the same for a helper of the task's run;
@@ -445,7 +443,7 @@ func (w *taskCard2305World) submitSignInCode(t *testing.T, call *taskCardSignInC
 		if lrec, lerr := w.al.GetSessionLifecycleStore().Load(w.root); lerr == nil {
 			mainState = fmt.Sprintf("%v (stopped=%v)", lrec.State, lrec.Stopped())
 		}
-		t.Fatalf("FINDING (order-legacy-23 #5; join-all order-3-after-2306): the first Stop in the main chat kept the task's sign-in card open, but signing in on it is refused: %v; card state %q reason %q; the main chat's lifecycle record is %s — the first Stop stamped the main chat stopped, so Submit's root-session check refuses (and ends) the task's card as \"root session is stopped or unavailable\". The rule requires that signing in still works after the first Stop.",
+		t.Fatalf("the first Stop in the main chat kept the task's sign-in card open, but signing in on it is refused: %v; card state %q reason %q; the main chat's lifecycle record is %s — the first Stop stamped the main chat stopped, so Submit's root-session check refuses (and ends) the task's card as \"root session is stopped or unavailable\". The rule requires that signing in still works after the first Stop.",
 			err, state, reason, mainState)
 	}
 	require.Equal(t, "submitted", rec.Card.State, "the sign-in code must be accepted")
@@ -460,7 +458,7 @@ func (w *taskCard2305World) submitSignInCode(t *testing.T, call *taskCardSignInC
 	require.Equal(t, taskCard2305Code, call.answer.Code(), "the code entered must reach the waiting call")
 }
 
-// Row 1 (order-legacy-23 item 5): sign-in card of a task in the main chat,
+// Row 1: sign-in card of a task in the main chat,
 // first Stop there: card and turn stay, signing in still works.
 //
 // Fault that must turn it red: dropping the pass-over of another task's run
@@ -489,7 +487,7 @@ func TestTaskSignInCard2305_FirstStopInMainKeepsCardAndSignInWorks(t *testing.T)
 	require.Equal(t, "submitted", w.cardState(t, cardID), "the card must end as submitted after the code is used")
 }
 
-// Row 2 (order-legacy-23 item 5): the same for a helper of the task's run.
+// Row 2: the same for a helper of the task's run.
 //
 // Fault that must turn it red: inOtherTaskRun counting only the helper's own
 // origin instead of walking the parent chain to the task run returns false,
@@ -522,7 +520,7 @@ func TestTaskSignInCard2305_FirstStopInMainKeepsHelperOfTaskRun(t *testing.T) {
 	require.Equal(t, "submitted", w.cardState(t, cardID), "the helper's card must end as submitted after the code is used")
 }
 
-// Row 3 (order-legacy-23 item 5): Stop all in the main chat ends both card
+// Row 3: Stop all in the main chat ends both card
 // and turn of the task's run and of its helper.
 //
 // Fault that must turn it red: giving stopSignInCards stopAll=false on Stop
@@ -563,7 +561,7 @@ func TestTaskSignInCard2305_StopAllInMainEndsTaskCardsAndTurns(t *testing.T) {
 	w.requireClosedCardRefusesAnswer(t, helperCardID)
 }
 
-// Row 4 (order-legacy-23 item 5): Stop on the task ends both card and turn of
+// Row 4: Stop on the task ends both card and turn of
 // the task's run and of its helper.
 //
 // Fault that must turn it red: skipping the stopped session itself in
@@ -605,7 +603,7 @@ func TestTaskSignInCard2305_StopOnTaskEndsBothCardsAndTurns(t *testing.T) {
 	w.requireClosedCardRefusesAnswer(t, helperCardID)
 }
 
-// Row 5 (order-legacy-23 item 5): a helper of the chat itself, with no task,
+// Row 5: a helper of the chat itself, with no task,
 // ends as before on the first Stop in that chat.
 //
 // Fault that must turn it red: inOtherTaskRun treating a helper with no task
@@ -632,7 +630,7 @@ func TestTaskSignInCard2305_HelperOfChatWithoutTaskEndsOnFirstStop(t *testing.T)
 	require.Equal(t, 1, w.provider.callCount(child.SessionID), "the model is not asked again after the Stop")
 }
 
-// Item 9 (order-legacy-23): a continued Stop (req.Continue) counts as NOT a
+// A continued Stop (req.Continue) is not a
 // first Stop: the task's sign-in card ends and its turn ends.
 //
 // Fault that must turn it red: StopRequest.firstStop() ignoring req.Continue

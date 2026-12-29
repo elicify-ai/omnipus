@@ -133,7 +133,7 @@ func TestAutoApprove_ClassTableMatchesFounderFile(t *testing.T) {
 	// Browser parity spec #2306 FR-043 adds browser_login and browser_steps;
 	// #2305 §1 leaves exactly the three destructive tools on Ask.
 	if len(founderRunsNames) != 100 || len(founderAsksNames) != 3 {
-		t.Fatalf("founder lists: %d runs, %d asks; want exactly 100 runs and the three destructive tools on Ask (#2305 §1, #2306 FR-043)", len(founderRunsNames), len(founderAsksNames))
+		t.Fatalf("expected class lists: %d runs, %d asks; want exactly 100 runs and the three destructive tools on Ask (#2305 §1, #2306 FR-043)", len(founderRunsNames), len(founderAsksNames))
 	}
 	for _, n := range founderRunsNames {
 		want := AutoRuns
@@ -165,7 +165,7 @@ func TestAutoApprove_ClassTableMatchesFounderFile(t *testing.T) {
 	// rest run) -- total 119.
 	// r17 (T8 area 9): get_agent_tools and read_agent_metadata are retired
 	// (-2) and the three reads get_task, get_plan and get_goal join as AutoRuns
-	// (+3, spec F-5). The founder-file lists above cover 103 of the table's
+	// (+3, spec F-5). The expected class lists above cover 103 of the table's
 	// entries; the other 22 are tools added after that file (bash, mail and
 	// secret tools, answer_request, update_plan, read_conversation and the
 	// three new reads). Skills r15 §10 then removes create_skill and
