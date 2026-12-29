@@ -112,7 +112,11 @@ func TestHardCutSavesAndShowsCancelledCallBeforeTurnEnd(t *testing.T) {
 	case snapshot := <-ended:
 		require.NoError(t, snapshot.err, "read the durable call at turn-end publication")
 		require.Equal(t, turn, snapshot.event.Meta.TurnID)
-		require.Equal(t, agent.TurnEndStatusAborted, snapshot.event.Payload.(agent.TurnEndPayload).Status)
+		payload, ok := snapshot.event.Payload.(agent.TurnEndPayload)
+		if !ok {
+			t.Fatalf("turn-end event has payload type %T, want agent.TurnEndPayload", snapshot.event.Payload)
+		}
+		require.Equal(t, agent.TurnEndStatusAborted, payload.Status)
 		require.Equal(t, []string{turn + ":cancelled"}, snapshot.saved, "one cancelled call must already be saved when the turn ends")
 	case <-time.After(30 * time.Second):
 		t.Fatal("finished tabs did not have a matching engine turn-end event")

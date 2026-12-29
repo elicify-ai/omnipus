@@ -23,7 +23,7 @@ it('draws one call on the attached page when its saved refusal is followed by th
   const source = entry(2, {
     id: 'saved-refusal', type: 'tool_call', role: 'assistant', content: '', turn_id: 'approved-then-stopped',
     tool_calls: [{
-      id: CALL, tool: TOOL, parameters: { step: 'completed' }, status: 'denied',
+      id: CALL, tool: TOOL, parameters: { step: 'completed' }, status: 'denied', content_state: 'full',
       result: { error: true, text: REFUSAL, reason: 'stop accepted', permanent: true },
     }],
   })

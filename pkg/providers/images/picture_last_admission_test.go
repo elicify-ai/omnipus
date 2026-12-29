@@ -136,7 +136,11 @@ func testLastPictureAdmission(t *testing.T, h2 bool) {
 func orderLastAdmissionHTTP1Close(t *testing.T, ctx context.Context, writeDone <-chan struct{}) {
 	t.Helper()
 	original := http.DefaultTransport
-	base := original.(*http.Transport).Clone()
+	transport, ok := original.(*http.Transport)
+	if !ok {
+		t.Fatalf("default HTTP transport has type %T, want *http.Transport", original)
+	}
+	base := transport.Clone()
 	base.Proxy = nil
 	// The request line exceeds one byte, so WroteRequest happens after the
 	// first socket-write attempt, not while all bytes are still buffered.
@@ -206,7 +210,7 @@ func readLastAdmissionPeer(listener *net.TCPListener, serverTLS *tls.Config, dea
 	var total int64
 	for {
 		header, err := http2.ReadFrameHeader(peer)
-		if err == io.EOF {
+		if errors.Is(err, io.EOF) {
 			return lastAdmissionRead{bytes: total}
 		}
 		if err != nil {
