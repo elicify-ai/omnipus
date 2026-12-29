@@ -13,7 +13,7 @@
 // `stats.truncation_reason` must NOT be rendered as a user cancel — the legacy
 // "absent reason means cancelled" default is removed. The observable
 // consequence is that no "(interrupted)" status suffix is shown for that
-// truncated turn (getMessageStatusSuffix keys 'cancelled' → INTERRUPTED_SUFFIX_TEXT).
+// truncated turn (the shared Stop sentence is reserved for cancelled turns).
 //
 // This is a store-level (behavioural) test on the live `done` carrier, chosen
 // over a direct unit test on `normalizeTruncationReason` because DEL-F36's
@@ -26,7 +26,8 @@ import { useChatStore } from './chat'
 import { useSessionStore } from './session'
 import { useConnectionStore } from './connection'
 import { useWorkspacesStore } from './workspacesStore'
-import { getMessageStatusSuffix, INTERRUPTED_SUFFIX_TEXT } from '@/lib/truncation'
+import { llmErrorUserMessages } from '@/lib/api/generated/llm-error-messages'
+import { getMessageStatusSuffix } from '@/lib/truncation'
 
 const SESSION_ID = 'uf2-truncation-legacy-test'
 
@@ -79,9 +80,9 @@ describe('UF2/DEL-F36 — a truncated turn with no explicit reason is not defaul
     // Core assertion: no invented 'cancelled' reason.
     expect(assistant!.truncationReason).not.toBe('cancelled')
     // Observable consequence: no interrupted suffix is fabricated for it.
-    expect(
-      getMessageStatusSuffix({ role: 'assistant', status: assistant!.status, truncationReason: assistant!.truncationReason }),
-    ).not.toBe(INTERRUPTED_SUFFIX_TEXT)
+    const suffix = getMessageStatusSuffix({ role: 'assistant', status: assistant!.status, truncationReason: assistant!.truncationReason })
+    expect(suffix).not.toBe('(interrupted)')
+    expect(suffix).not.toBe(llmErrorUserMessages.turn_canceled)
   })
 
   it('still honours an explicit truncation_reason on the done frame (canonical positive control)', () => {

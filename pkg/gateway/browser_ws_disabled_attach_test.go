@@ -135,7 +135,7 @@ func TestBrowserWS_OffRefusalCarriesCompleteSentenceAndCloses(t *testing.T) {
 
 	t.Run("the off sentence is written in full and the socket closes", func(t *testing.T) {
 		wc, client := newBrowserOffWSPair(t)
-		onStatus, _, _ := browserAttachCallbacks(wc, context.Background(), "session-off", "viewer-off")
+		onStatus, _ := browserAttachCallbacks(wc, context.Background(), "session-off", "viewer-off")
 
 		onStatus(browserOffRefusalSentence)
 
@@ -153,7 +153,7 @@ func TestBrowserWS_OffRefusalCarriesCompleteSentenceAndCloses(t *testing.T) {
 
 	t.Run("an ordinary status message does not close the socket", func(t *testing.T) {
 		wc, client := newBrowserOffWSPair(t)
-		onStatus, _, _ := browserAttachCallbacks(wc, context.Background(), "session-ordinary", "viewer-ordinary")
+		onStatus, _ := browserAttachCallbacks(wc, context.Background(), "session-ordinary", "viewer-ordinary")
 
 		onStatus(genericDeathMessage)
 		frame := readBrowserFrame(t, client, 5*time.Second)
@@ -305,7 +305,7 @@ func TestBrowserAttachCallbacks_TerminalCloseCarriesAttachmentScope(t *testing.T
 		wc, client, start := newBrowserOffWSPairManualStart(t)
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel() // the attachment is replaced before the off callback runs
-		onStatus, _, _ := browserAttachCallbacks(wc, ctx, "session-scope-a", "viewer-scope-a")
+		onStatus, _ := browserAttachCallbacks(wc, ctx, "session-scope-a", "viewer-scope-a")
 
 		onStatus(browserOffRefusalSentence)
 		start()
@@ -317,7 +317,7 @@ func TestBrowserAttachCallbacks_TerminalCloseCarriesAttachmentScope(t *testing.T
 	t.Run("a queued close is dropped when the attachment is cancelled before it is written", func(t *testing.T) {
 		wc, client, start := newBrowserOffWSPairManualStart(t)
 		ctx, cancel := context.WithCancel(context.Background())
-		onStatus, _, _ := browserAttachCallbacks(wc, ctx, "session-scope-b", "viewer-scope-b")
+		onStatus, _ := browserAttachCallbacks(wc, ctx, "session-scope-b", "viewer-scope-b")
 
 		onStatus(browserOffRefusalSentence) // notice and close queued while the attachment lived
 		cancel()                            // replaced before the writer admits them

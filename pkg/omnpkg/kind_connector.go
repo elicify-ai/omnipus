@@ -15,12 +15,16 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
+	"github.com/elicify-ai/omnipus/pkg/agentstore"
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/mcp"
 )
 
 // Connector kind limits (B4C-08, B4C-11).
@@ -33,6 +37,8 @@ const (
 	// maxConnectorNameBytes is the PackageElementRef.id limit: a longer
 	// server name is listed as not exportable (catalog).
 	maxConnectorNameBytes = 512
+	// connectorDownloadsLimit bounds the wait for a start that uses the folder.
+	connectorDownloadsLimit = 20 * time.Second
 )
 
 // Pending markers of a connector item (B4C-18, B4C-29; request R4).
@@ -1010,7 +1016,7 @@ func connectorLiveParts(servers map[string]config.MCPServerConfig, name string) 
 // B4C-33), live and at start-up. Only a written item is owned; an applying
 // one is kept and listed as unverified (L-O); every other state is never
 // touched.
-func (connectorKind) Undo(_ context.Context, h Host, it JournalItem) error {
+func (connectorKind) Undo(ctx context.Context, h Host, it JournalItem) error {
 	switch it.State {
 	case ItemStateWritten, ItemStatePublished:
 	case ItemStateApplying:
@@ -1039,9 +1045,20 @@ func (connectorKind) Undo(_ context.Context, h Host, it JournalItem) error {
 	if err := undoConnectorEntry(h, run.Guard, it, before); err != nil {
 		return err
 	}
-	// Step 2: one reconcile after the entry was removed or restored.
+	// Step 2: one reconcile after the entry was removed or restored. A server
+	// that is gone also ends its running test and loses its download folder;
+	// the marker stays until that is done, so a repeated undo does it again.
+	var testErr error
+	if before == nil {
+		testErr = mcp.CancelRetries(h.Home(), it.Target)
+	}
 	if err := h.ReconcileMCP(); err != nil {
-		return fmt.Errorf("omnpkg: %s: %w", connectorLeftoverReconcle, err)
+		return fmt.Errorf("omnpkg: %s: %w", connectorLeftoverReconcle, errors.Join(err, testErr))
+	}
+	if before == nil {
+		if err := errors.Join(testErr, removeConnectorDownloads(ctx, h, it.Target)); err != nil {
+			return fmt.Errorf("omnpkg: clean up after connector %q: %w", it.Target, err)
+		}
 	}
 	it.Pending = slices.DeleteFunc(it.Pending, func(p string) bool { return p == connectorPendingReconcile })
 	if err := h.Checkpoint(&it); err != nil {
@@ -1055,10 +1072,41 @@ func (connectorKind) Undo(_ context.Context, h Host, it JournalItem) error {
 	return h.Checkpoint(&it)
 }
 
-// undoConnectorEntry removes an added entry or restores a replaced one in
-// one UpdateConfig; under person undo the guard runs inside that hold.
+// removeConnectorDownloads deletes the download folder of the removed server
+// name, unless a server was added again under that name.
+func removeConnectorDownloads(ctx context.Context, h Host, name string) error {
+	// The person may have left the page: delete the folder all the same.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), connectorDownloadsLimit)
+	defer cancel()
+	return mcp.RemoveServerCache(ctx, h.Home(), name, func() bool {
+		_, again := connectorServers(h)[name]
+		return again
+	})
+}
+
+// undoConnectorEntry settles the config entry. An added server leaves as any
+// removed server does: with the agents' assignments and permission entries
+// for it (agentstore.RemoveMCPServers). A replaced entry is restored under
+// the same name, so its assignments stay.
 func undoConnectorEntry(h Host, guard *UndoGuard, it JournalItem, before *config.MCPServerConfig) error {
+	if before != nil {
+		return writeConnectorUndo(h, guard, it, before)
+	}
+	_, err := agentstore.RemoveMCPServers(h.Home(), h.ConfigPath(), []string{it.Target},
+		func() error { return writeConnectorUndo(h, guard, it, nil) })
+	return err
+}
+
+// writeConnectorUndo removes an added entry or restores a replaced one in
+// one UpdateConfig; under person undo the guard runs inside that hold. It
+// returns an error also when that is saved but the running settings could not
+// take it in; a repeated undo then saves the same settings again for them.
+func writeConnectorUndo(h Host, guard *UndoGuard, it JournalItem, before *config.MCPServerConfig) error {
 	part := connectorPart(it.Target)
+	applied, appliedErr := connectorUndoApplied(h, it.Target, before)
+	if appliedErr != nil {
+		return appliedErr
+	}
 	var guardErr error
 	res, err := h.UpdateConfig(func(cfg *config.Config) error {
 		servers := cfg.Tools.MCP.Servers
@@ -1083,10 +1131,16 @@ func undoConnectorEntry(h Host, guard *UndoGuard, it JournalItem, before *config
 		}
 		// Already settled: the add is gone, or the restore already holds.
 		if !ok && before == nil {
+			if !applied {
+				return nil
+			}
 			return errNoConfigChange
 		}
 		if ok && before != nil {
 			if fp, err := ConnectorEntryFingerprint(it.Target, live); err == nil && fp == endHash {
+				if !applied {
+					return nil
+				}
 				return errNoConfigChange
 			}
 		}
@@ -1098,6 +1152,7 @@ func undoConnectorEntry(h Host, guard *UndoGuard, it JournalItem, before *config
 		}
 		if before == nil {
 			delete(servers, it.Target)
+			config.DropMCPServerPolicies(cfg.Sandbox.ToolPolicies, it.Target, slices.Collect(maps.Keys(servers)))
 			return nil
 		}
 		if servers == nil {
@@ -1111,12 +1166,29 @@ func undoConnectorEntry(h Host, guard *UndoGuard, it JournalItem, before *config
 		return guardErr
 	case errors.Is(err, errNoConfigChange):
 		return nil
+	case res.Persistence == PersistenceDone && err != nil:
+		return fmt.Errorf("omnpkg: undo of connector %q saved, but not in use yet: %w", it.Target, err)
 	case res.Persistence == PersistenceDone:
 		return nil
 	case err == nil:
 		return fmt.Errorf("omnpkg: undo of connector %q not saved", it.Target)
 	}
 	return fmt.Errorf("omnpkg: undo of connector %q: %w", it.Target, err)
+}
+
+// connectorUndoApplied reports whether the running settings already are as the
+// undo leaves them: without the server name, or with its entry before.
+func connectorUndoApplied(h Host, name string, before *config.MCPServerConfig) (bool, error) {
+	live, ok := connectorServers(h)[name]
+	if !ok || before == nil {
+		return !ok && before == nil, nil
+	}
+	running, err := ConnectorEntryFingerprint(name, live)
+	if err != nil {
+		return false, err
+	}
+	want, err := ConnectorEntryFingerprint(name, *before)
+	return running == want, err
 }
 
 // undoConnectorCredentials deletes each import-owned credential name in

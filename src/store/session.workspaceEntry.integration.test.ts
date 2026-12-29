@@ -9,24 +9,27 @@
  * Input channel (existing APIs, no new wire type):
  * - remembered pointer: localStorage `omnipus.sessionByWorkspace.v1`
  *   and the in-memory sessionByWorkspace map
- * - visibility: fetchSessions()
- *   - id present and workspace_id matches the workspace being entered → visible
- *   - successful list omits the id → deleted
- *   - id present but workspace_id is a different workspace → not visible
- *     (hidden / forbidden — never attach that target)
- *   - fetch rejects → timeout / offline / server-error (one class)
+ * - visibility: fetchSessionDetail(id)
+ *   - addressed metadata with matching workspace_id → visible
+ *   - individual 404 → deleted
+ *   - different workspace_id → hidden; never attach that target
+ *   - required read rejects → timeout / offline / server-error (one class)
  * - WU-10 amendment: spec FR-107 / BDD-12.11 / dataset D4; ADR OSA-10 U8
  *   retires Ava-first. The first conversation member's generated main_session_id
  *   is read through the REAL seam; no client-built main-session-… id.
  * - applied decision: useSessionStore.workspaceEntry, the resolveWorkspaceEntry
  *   result (exact / welcome / unavailable / failed-attempt)
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Session, Workspace, WorkspaceMemberConfig } from '@/lib/api'
 import { useWorkspacesStore } from './workspacesStore'
 import { useConnectionStore } from './connection'
 import { useUiStore } from './ui'
 import { useChatStore } from './chat'
+import { queryClient } from '@/lib/queryClient'
+
+import { ApiError } from '@/lib/api-error'
+import { availableHistoryDetail } from '../../tests/chat-history-paging/legacy-fixtures'
 
 const POINTER_KEY = 'omnipus.sessionByWorkspace.v1'
 const WELCOME_ID = 'opaque-welcome-mia'
@@ -40,12 +43,13 @@ vi.mock('@/lib/api', async (importOriginal) => {
   return {
     ...actual,
     fetchSessions: vi.fn(),
+    fetchSessionDetail: vi.fn(),
     fetchWorkspace: vi.fn(),
     fetchAgents: vi.fn(),
   }
 })
 
-import { fetchSessions, fetchWorkspace, fetchAgents } from '@/lib/api'
+import { fetchSessions, fetchSessionDetail, fetchWorkspace, fetchAgents } from '@/lib/api'
 import { useSessionStore } from './session'
 
 type Descriptor = { id: string; type: Session['type']; title: string | null; agentId: string | null }
@@ -85,6 +89,7 @@ function workspace(id: string, member: WorkspaceMemberConfig): Workspace {
 }
 
 function resetAll() {
+  queryClient.clear()
   useSessionStore.setState({
     activeSessionId: null,
     activeAgentId: null,
@@ -110,10 +115,16 @@ function resetAll() {
     isReplaying: false,
   })
   vi.mocked(fetchAgents).mockReset().mockResolvedValue([MIA, JIM, OMNIPUS, WORKER, EXTERNAL_WORKER])
+  vi.mocked(fetchSessionDetail).mockReset().mockRejectedValue(new ApiError(404, 'Session not found'))
   vi.mocked(fetchSessions).mockReset()
   vi.mocked(fetchWorkspace).mockReset()
   localStorage.clear()
 }
+
+afterEach(() => {
+  queryClient.clear()
+  for (const toast of useUiStore.getState().toasts) useUiStore.getState().removeToast(toast.id)
+})
 
 function persisted(workspaceId: string): Descriptor | null | undefined {
   const raw = localStorage.getItem(POINTER_KEY)
@@ -221,6 +232,7 @@ describe('WU-10 ordered workspace entry — FR-107 / BDD-12.11 / dataset D4', ()
     const exact = session({ id: 'remembered-exact', agent_id: 'mia', workspace_id: ws })
     vi.mocked(fetchWorkspace).mockResolvedValue(workspace(ws, {}))
     vi.mocked(fetchSessions).mockResolvedValue([exact])
+    vi.mocked(fetchSessionDetail).mockResolvedValue(availableHistoryDetail(exact))
     vi.mocked(fetchAgents).mockRejectedValue(new Error('Agent roster offline'))
     remember(ws, { id: exact.id, type: 'chat', title: exact.title, agentId: 'mia' })
     const send = connection()
@@ -270,6 +282,7 @@ describe('enterWorkspaceChat uses workspace entry (T-02, N03–N07)', () => {
     primeAva(member, WELCOME_ID)
     vi.mocked(fetchWorkspace).mockResolvedValue(workspace(ws, member))
     vi.mocked(fetchSessions).mockResolvedValue([newer, extra])
+    vi.mocked(fetchSessionDetail).mockResolvedValue(availableHistoryDetail(extra))
     remember(ws, { id: extra.id, type: 'chat', title: extra.title, agentId: 'jim' })
     const send = connection()
 
@@ -303,6 +316,7 @@ describe('enterWorkspaceChat uses workspace entry (T-02, N03–N07)', () => {
     primeAva(member, WELCOME_ID)
     vi.mocked(fetchWorkspace).mockResolvedValue(workspace(ws, member))
     vi.mocked(fetchSessions).mockResolvedValue([extra])
+    vi.mocked(fetchSessionDetail).mockResolvedValue(availableHistoryDetail(extra))
     remember(ws, { id: extra.id, type: 'chat', title: extra.title, agentId: 'jim' })
     const send = connection()
 
@@ -338,6 +352,7 @@ describe('enterWorkspaceChat uses workspace entry (T-02, N03–N07)', () => {
     primeAva(member, WELCOME_ID)
     vi.mocked(fetchWorkspace).mockResolvedValue(workspace(ws, member))
     vi.mocked(fetchSessions).mockResolvedValue([newer, main])
+    vi.mocked(fetchSessionDetail).mockResolvedValue(availableHistoryDetail(main))
     useWorkspacesStore.setState({ activeWorkspaceId: ws })
     useSessionStore.getState().setWorkspaceSessionDescriptor(ws, {
       id: main.id,
@@ -373,6 +388,7 @@ describe('enterWorkspaceChat uses workspace entry (T-02, N03–N07)', () => {
     primeAva(member, WELCOME_ID)
     vi.mocked(fetchWorkspace).mockResolvedValue(workspace(ws, member))
     vi.mocked(fetchSessions).mockResolvedValue([main])
+    vi.mocked(fetchSessionDetail).mockResolvedValue(availableHistoryDetail(main))
     useWorkspacesStore.setState({ activeWorkspaceId: ws })
     useSessionStore.getState().setWorkspaceSessionDescriptor(ws, {
       id: main.id,
@@ -395,6 +411,11 @@ describe('enterWorkspaceChat uses workspace entry (T-02, N03–N07)', () => {
       acknowledged: false,
     })
   })
+
+})
+
+describe('enterWorkspaceChat fallback and failure (N03–N07)', () => {
+  beforeEach(resetAll)
 
   it('N04 an absent pointer opens the validated first colleague main, not a blank new chat', async () => {
     const ws = 'operations-absent'
@@ -488,6 +509,7 @@ describe('enterWorkspaceChat uses workspace entry (T-02, N03–N07)', () => {
     primeAva(member, WELCOME_ID)
     vi.mocked(fetchWorkspace).mockResolvedValue(workspace(ws, member))
     vi.mocked(fetchSessions).mockResolvedValue([hidden])
+    vi.mocked(fetchSessionDetail).mockResolvedValue(availableHistoryDetail(hidden))
     remember(ws, { id: hidden.id, type: 'chat', title: hidden.title, agentId: 'judge' })
     const send = connection()
 
@@ -547,6 +569,7 @@ describe('enterWorkspaceChat uses workspace entry (T-02, N03–N07)', () => {
     primeAva(member, WELCOME_ID)
     vi.mocked(fetchWorkspace).mockImplementation(async (id: string) => workspace(id, member))
     vi.mocked(fetchSessions).mockRejectedValue(new Error('timeout'))
+    vi.mocked(fetchSessionDetail).mockRejectedValue(new Error('timeout'))
     useWorkspacesStore.setState({ activeWorkspaceId: home })
     const send = connection()
     useSessionStore.getState().attachToSession(committed.id, 'chat', committed.title, OWNER)

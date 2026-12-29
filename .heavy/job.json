@@ -1,0 +1,1 @@
+{"v": 1, "job": "20261229T211904Z-ae95d7", "team": "mac", "root": "/workspace/omnipus-mac", "cwd": "", "argv": ["bash", "-c", "set -uo pipefail; for n in 1 2 3 4; do go mod download >/dev/null 2>&1 && break; sleep 5; done\nexport CGO_ENABLED=1\ngo test -race -tags goolm,stdjson,s1seams -count=1 -timeout 60m ./pkg/tools/browser ./pkg/tools/browser/webrtc\n"], "timeout_s": 7200}
