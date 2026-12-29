@@ -1,0 +1,1 @@
+{"v":1,"job":"20261229T233848Z-4ee3d9","team":"a","root":"/workspace/wt/a-2305-join-5","cwd":"","argv":["bash","-c","export NODE_OPTIONS=--max-old-space-size=6144; npm ci --no-audit --no-fund \u0026\u0026 npx vitest run src/components/calendar src/components/workspaces"],"timeout_s":7200}

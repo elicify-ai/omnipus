@@ -108,7 +108,7 @@ func (t *ClickTool) Execute(ctx context.Context, args map[string]any) *tools.Too
 		if run.done != "" {
 			text = strings.TrimRight(text, ".") + ". " + run.done
 		}
-		return tools.ErrorResult(text)
+		return tools.ErrorResult(pageResultError(tabCtx, text))
 	}
 
 	// What the caller passed, never a name of our own.
@@ -136,7 +136,7 @@ func (t *ClickTool) Execute(ctx context.Context, args map[string]any) *tools.Too
 	if outcome, rerr := mgr.reconcileClickTabs(sid, beforeClick); rerr != nil {
 		noteNewTabUnknown(result, rerr)
 	} else {
-		applyReconcileOutcome(result, outcome)
+		applyReconcileOutcome(result, beforeClick.named(outcome))
 	}
 
 	return endedByDialog(result)
@@ -173,16 +173,26 @@ func nameNewTab(mgr *BrowserManager, sid string, before *clickTabSnapshot, addre
 			return err
 		}
 		if tab.Adopted != nil {
-			applyReconcileOutcome(result, ReconcileOutcome{Adopted: true, NewActive: tab.Adopted})
+			applyReconcileOutcome(result, before.named(ReconcileOutcome{Adopted: true, NewActive: tab.Adopted}))
 			continue
 		}
 		result["opened_new_tab"] = true
 		if info.URL != "" {
 			address = info.URL
 		}
-		result["new_tab_url"] = address
+		result["new_tab_url"] = pageResultAddress(before.tab, address)
 	}
 	return nil
+}
+
+// named keeps the browser's tab metadata intact while naming a click's result.
+func (before *clickTabSnapshot) named(outcome ReconcileOutcome) ReconcileOutcome {
+	if outcome.NewActive != nil {
+		tab := *outcome.NewActive
+		tab.URL = pageResultAddress(before.tab, tab.URL)
+		outcome.NewActive = &tab
+	}
+	return outcome
 }
 
 // applyReconcileOutcome reports adopted and refused new tabs in a click result.

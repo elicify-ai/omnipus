@@ -11,6 +11,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/media"
 )
 
@@ -49,58 +50,10 @@ func (t *MCPTool) SetMediaStore(store media.MediaStore) {
 }
 
 // sanitizeIdentifierComponent normalizes a string so it can be safely used
-// as part of a tool/function identifier for downstream providers.
-// It:
-//   - lowercases the string
-//   - replaces any character not in [a-z0-9_-] with '_'
-//   - collapses multiple consecutive '_' into a single '_'
-//   - trims leading/trailing '_'
-//   - falls back to "unnamed" if the result is empty
-//   - truncates overly long components to a reasonable length
+// as part of a tool/function identifier for downstream providers. The rule
+// lives in pkg/config, where permission keys are matched to servers by it.
 func sanitizeIdentifierComponent(s string) string {
-	const maxLen = 64
-
-	s = strings.ToLower(s)
-	var b strings.Builder
-	b.Grow(len(s))
-
-	prevUnderscore := false
-	for _, r := range s {
-		isAllowed := (r >= 'a' && r <= 'z') ||
-			(r >= '0' && r <= '9') ||
-			r == '_' || r == '-'
-
-		if !isAllowed {
-			// Normalize any disallowed character to '_'
-			if !prevUnderscore {
-				b.WriteRune('_')
-				prevUnderscore = true
-			}
-			continue
-		}
-
-		if r == '_' {
-			if prevUnderscore {
-				continue
-			}
-			prevUnderscore = true
-		} else {
-			prevUnderscore = false
-		}
-
-		b.WriteRune(r)
-	}
-
-	result := strings.Trim(b.String(), "_")
-	if result == "" {
-		result = "unnamed"
-	}
-
-	if len(result) > maxLen {
-		result = result[:maxLen]
-	}
-
-	return result
+	return config.ToolNameComponent(s)
 }
 
 // Name returns the tool name, prefixed with the server name.
@@ -156,47 +109,27 @@ func (t *MCPTool) MCPSource() (string, string) { return t.serverName, t.tool.Nam
 
 var _ AutoApproveClassifier = (*MCPTool)(nil)
 
-// AutoApproveVerdict implements ADR-092 D9 §4: under Auto, an MCP tool on
-// Ask runs only when its server marked it read-only (ReadOnlyHint: true) or
-// explicitly not destructive (DestructiveHint: false). Every other shape —
-// no annotations at all, annotations present with DestructiveHint nil and
-// ReadOnlyHint false, or DestructiveHint true — asks. This follows the MCP
-// specification's own default: DestructiveHint defaults to true when it is
-// absent, and the hint is meaningful only when ReadOnlyHint is false, so an
-// unlabelled tool is treated as destructive and must ask (founder decision
-// 2026-09-23, "following the MCP specification").
-//
-// args is intentionally unused: the verdict depends only on the server's
-// own tool annotations (t.tool.Annotations), never on this call's
-// arguments — an MCP tool has no J2 workspace-path condition of its own.
+// AutoApproveVerdict decides from the server's own annotations: under Auto an
+// MCP tool on Ask asks only when its server marked it destructive
+// (DestructiveHint: true) and did not also mark it read-only, because the
+// hint has no meaning for a read-only tool. A tool without a label runs.
+// args is unused: the answer never depends on this call's arguments.
 func (t *MCPTool) AutoApproveVerdict(_ context.Context, _ map[string]any) AutoVerdict {
+	run := AutoVerdict{Run: true, Class: AutoVerdictClassMCPNotDestructive}
 	ann := t.tool.Annotations
-	if ann == nil {
-		return AutoVerdict{
-			Run:    false,
-			Class:  AutoVerdictClassAsks,
-			Reason: fmt.Sprintf("mcp tool %s has no annotations; the MCP specification treats an unlabelled tool as destructive", t.Name()),
-		}
+	switch {
+	case ann == nil:
+		run.Reason = fmt.Sprintf("server %s sent no annotations for %s; only a tool marked destructive asks", t.serverName, t.tool.Name)
+	case ann.ReadOnlyHint:
+		run.Reason = fmt.Sprintf("server %s marked %s read-only (readOnlyHint=true)", t.serverName, t.tool.Name)
+	case ann.DestructiveHint == nil:
+		run.Reason = fmt.Sprintf("server %s did not mark %s destructive", t.serverName, t.tool.Name)
+	case !*ann.DestructiveHint:
+		run.Reason = fmt.Sprintf("server %s marked %s explicitly not destructive (destructiveHint=false)", t.serverName, t.tool.Name)
+	default:
+		return autoAsks(fmt.Sprintf("server %s marked %s destructive (destructiveHint=true)", t.serverName, t.tool.Name))
 	}
-	if ann.ReadOnlyHint {
-		return AutoVerdict{
-			Run:    true,
-			Class:  AutoVerdictClassMCPNotDestructive,
-			Reason: fmt.Sprintf("server %s marked %s read-only (readOnlyHint=true)", t.serverName, t.tool.Name),
-		}
-	}
-	if ann.DestructiveHint != nil && !*ann.DestructiveHint {
-		return AutoVerdict{
-			Run:    true,
-			Class:  AutoVerdictClassMCPNotDestructive,
-			Reason: fmt.Sprintf("server %s marked %s explicitly not destructive (destructiveHint=false)", t.serverName, t.tool.Name),
-		}
-	}
-	return AutoVerdict{
-		Run:    false,
-		Class:  AutoVerdictClassAsks,
-		Reason: fmt.Sprintf("mcp tool %s is not marked read-only and is not explicitly non-destructive", t.Name()),
-	}
+	return run
 }
 
 // Parameters returns the tool parameters schema

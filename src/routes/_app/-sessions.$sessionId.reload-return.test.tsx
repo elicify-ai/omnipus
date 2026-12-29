@@ -5,7 +5,8 @@
 // Only HTTP, socket send and missing browser facilities are substitutes.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { QueryClientProvider } from '@tanstack/react-query'
+import type { QueryClient } from '@tanstack/react-query'
 import { createHashHistory, createRootRoute, createRoute, createRouter, Outlet, RouterProvider } from '@tanstack/react-router'
 import type { ClientFrame, WsConnection } from '@/lib/ws'
 import type { Session, Workspace } from '@/lib/api/generated/openapi-types'
@@ -31,6 +32,7 @@ async function loadPageModules(includeSidebar = false) {
   const { ToastContainer } = await import('@/components/ui/toast-container')
   const { useSidebarStore } = await import('@/store/sidebar')
   const api = await import('@/lib/api')
+  const { queryClient } = await import('@/lib/queryClient')
   // The app-level authentication/WebSocket lifecycle are outside this route
   // unit. Supply a real AssistantUI runtime, not a mocked chat component.
   function TestRoot() {
@@ -50,7 +52,7 @@ async function loadPageModules(includeSidebar = false) {
     id: '/chat', path: '/chat', getParentRoute: () => workspaceRoute,
   } as Parameters<typeof ChatRoute.update>[0])
   const routeTree = root.addChildren([app.addChildren([linked, workspaceRoute.addChildren([chat])])])
-  return { useChatStore, useSessionStore, useWorkspacesStore, useConnectionStore, useSidebarStore, routeTree, api }
+  return { useChatStore, useSessionStore, useWorkspacesStore, useConnectionStore, useSidebarStore, routeTree, api, queryClient }
 }
 
 let page: Awaited<ReturnType<typeof loadPageModules>>
@@ -92,7 +94,8 @@ afterEach(() => {
 })
 
 async function mountAddress(address: string) {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
+  // The real route hooks and workspace entry use the same application cache.
+  const client = page.queryClient
   clients.push(client)
   // Preload through the REAL API/validators so SessionRoute does not render
   // its unrelated inline/unfiled fallback while the workspace list loads.
@@ -253,7 +256,16 @@ describe('#1437 review gaps — linked targets survive navigation and recovery',
 
   it.each(['notice', 'toast'] as const)('R5 retries the failed linked target rather than the remembered chat via %s', async (retrySurface) => {
     let recovered = false
-    unexpectedRequests = installSessionReturnNetwork({ ...reviewScenario(), sessionListStatus: () => recovered ? 200 : 503 })
+    unexpectedRequests = installSessionReturnNetwork(reviewScenario())
+    const fixtureFetch = globalThis.fetch
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url, 'http://localhost')
+      const method = init?.method ?? (input instanceof Request ? input.method : 'GET')
+      if (!recovered && method === 'GET' && url.pathname === `/api/v1/sessions/${SESSION_A}`) {
+        return Response.json({ error: 'Session unavailable' }, { status: 503 })
+      }
+      return fixtureFetch(input, init)
+    }))
     act(() => rememberChat(WORKSPACE_ID, SESSION_B))
     const mounted = await mountAddress(`#/workspaces/${WORKSPACE_ID}/chat?open=${SESSION_A}`)
     await waitFor(() => expect(page.useSessionStore.getState().workspaceEntry?.status).toBe('failed-attempt'))
@@ -289,7 +301,7 @@ describe('#1437 review gaps — linked targets survive navigation and recovery',
 })
 
 
-function heldSessionListResponse() {
+function heldSessionDetailResponse() {
   let release!: () => void
   const ready = new Promise<void>((resolve) => { release = resolve })
   return { ready, release }
@@ -298,21 +310,23 @@ function heldSessionListResponse() {
 describe('#1437 round 2 — overlapping explicit targets own their loading gate', () => {
   it.each(['A-first', 'B-first'] as const)('N2 only adopts B when linked A then B complete %s', async (order) => {
     const scenario = reviewScenario()
-    const a = heldSessionListResponse()
-    const b = heldSessionListResponse()
+    const a = heldSessionDetailResponse()
+    const b = heldSessionDetailResponse()
     const requested = new Set<string>()
     let holding = false
-    unexpectedRequests = installSessionReturnNetwork({
-      ...scenario,
-      sessionListResponse: () => {
-        const target = new URLSearchParams(window.location.hash.split('?')[1]).get('open')
-        if (!holding || (target !== SESSION_A && target !== SESSION_B)) return Promise.resolve(Response.json({ sessions: scenario.sessions }))
+    unexpectedRequests = installSessionReturnNetwork(scenario)
+    const fixtureFetch = globalThis.fetch
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url, 'http://localhost')
+      const method = init?.method ?? (input instanceof Request ? input.method : 'GET')
+      const target = [SESSION_A, SESSION_B].find((id) => url.pathname === `/api/v1/sessions/${id}`)
+      if (holding && method === 'GET' && target) {
         requested.add(target)
-        // Each fetch gets a fresh Response; the shared latch controls only
-        // network completion, never a production selection/entry function.
-        return (target === SESSION_A ? a.ready : b.ready).then(() => Response.json({ sessions: scenario.sessions }))
-      },
-    })
+        // Hold the addressed HTTP read, never a production entry function.
+        await (target === SESSION_A ? a.ready : b.ready)
+      }
+      return fixtureFetch(input, init)
+    }))
     act(() => rememberChat(WORKSPACE_ID, MAIN_SESSION))
     const mounted = await mountAddress(`#/workspaces/${WORKSPACE_ID}/chat`)
     await expectChatInWorkspace(WORKSPACE_ID, MAIN_SESSION)

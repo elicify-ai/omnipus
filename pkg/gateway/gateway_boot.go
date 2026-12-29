@@ -384,12 +384,15 @@ func setupAndStartServices(
 	//   3. classify the trigger scheduler's interrupted fires. startSchedulers
 	//      starts its engine later, with the decisions made here.
 	tools.HoldTaskGoalEndedUntilReplay()
-	agent.ReconcileInterruptedTasks(agent.GetTaskStore(stg.agentLoop))
 	// Step 3 also raises the missed-run entries (FR-L2-8), so the notification
 	// store and its receiver are set up first: an event without a receiver is
 	// dropped.
 	stg.notifStore = notifications.NewStore(filepath.Join(stg.homePath, "notifications"))
 	stg.agentLoop.SetTaskNotificationHook(taskNotifier(stg.notifStore, stg.agentLoop, stg.agentLoop.GetConfig))
+	// The lifecycle store of this process is created later (setupPlans); this
+	// one only reads which helpers the dead process's runs had.
+	agent.ReconcileInterruptedTasksAtBoot(stg.agentLoop,
+		session.NewLifecycleStore(filepath.Join(stg.homePath, "session_lifecycle")))
 	if err := stg.prepareTaskTrigger(); err != nil {
 		return nil, err
 	}
@@ -1668,7 +1671,7 @@ func (stg *setupAndStartServicesState) prepareListener() (*services, bool, error
 	// auth gate because (a) auth is currently inlined in withAuth / withOptionalAuth
 	// wrappers rather than a separate middleware, and splitting it would be
 	// substantial collateral damage for this PR; (b) failing fast on a bad
-	// cookie avoids wasting a bcrypt compare on obvious cross-origin forgeries.
+	// cookie avoids wasting an auth check on obvious cross-origin forgeries.
 	// The net effect — state-changing requests without a valid cookie+header
 	// get rejected — is identical.
 	csrfMW := middleware.CSRFMiddleware(

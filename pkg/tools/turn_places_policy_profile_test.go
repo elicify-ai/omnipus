@@ -294,7 +294,7 @@ func TestDevServerProfileWritesStayInsideTheAgentHome(t *testing.T) {
 	outsideRaw := t.TempDir()
 	outside, err := filepath.EvalSymlinks(outsideRaw)
 	require.NoError(t, err)
-	policy, err := devServerKernelPolicy(authored)
+	policy, err := devServerKernelPolicy(authored, nil)
 	require.NoError(t, err, "the dev-server policy must derive")
 	require.NotNil(t, policy, "a registered boot base must yield a dev-server policy")
 
@@ -329,7 +329,7 @@ func TestWriteAboveTheProgramsDoesNotOpenThem(t *testing.T) {
 		{Path: operator, Access: fspolicy.PathGrantAccessRead | fspolicy.PathGrantAccessWrite},
 		{Path: project, Access: fspolicy.PathGrantAccessRead | fspolicy.PathGrantAccessWrite},
 	})
-	policy, err := devServerKernelPolicy(authored)
+	policy, err := devServerKernelPolicy(authored, nil)
 	require.NoError(t, err, "the dev-server policy must derive with the folders above granted")
 	require.NotNil(t, policy, "a registered boot base must yield a dev-server policy")
 

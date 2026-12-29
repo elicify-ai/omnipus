@@ -268,7 +268,7 @@ func TestBrowserWS_BrowsingOn_StartFailureKeepsOldTextAndOpenSocket(t *testing.T
 
 	frame := readBrowserStatusFrame(t, conn, 5*time.Second)
 	require.Equal(t, "error", frame.State)
-	require.Contains(t, frame.Message, "browser_attach failed",
+	require.Equal(t, "The browser could not be started or attached. Check disk space and permissions; details are in the server log.", frame.Message,
 		"with browsing ON, a start failure keeps the ordinary start-failure text — "+
 			"the off refusal must never replace it")
 	require.NotContains(t, frame.Message, "switched off",
