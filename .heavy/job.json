@@ -1,0 +1,1 @@
+{"v":1,"job":"20261229T132658Z-fd613e","team":"a","root":"/workspace/scratch/heavy182/omnipus","cwd":"","argv":["go","test","-p","1","./pkg/bus"],"timeout_s":7200}
