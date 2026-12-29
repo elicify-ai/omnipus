@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -25,10 +26,33 @@ import (
 // A successful control and the original response prove that this is neither a
 // broken browser setup nor a substitute for the script's actual execution.
 func TestParity_S028_4_UnreadableScriptResult_IsFailedCallNotNull(t *testing.T) {
-	registry, mgr := parityRegistry(t)
+	profile := t.TempDir()
+	var cleanupMu sync.Mutex
+	var cleanups []<-chan func() error
+	// Register between the profile allocation and the manager's Shutdown.
+	// Cleanup runs in reverse order: Shutdown, join Chrome, remove the profile.
+	t.Cleanup(func() {
+		cleanupMu.Lock()
+		pending := cleanups
+		cleanupMu.Unlock()
+		for _, ready := range pending {
+			if finish := <-ready; finish != nil {
+				if err := finish(); err != nil {
+					t.Errorf("fixture: shut down Chrome before removing its profile: %v", err)
+				}
+			}
+		}
+	})
+	registry, mgr := parityRegistryProfile(t, profile)
 	fault := &s028UnreadableReply{}
 	mgr.pipeLauncherFn = func(ctx context.Context, path string, cfg pipeLaunchConfig) (*pipeLaunchResult, error) {
-		return s028LaunchRealChrome(ctx, path, cfg, fault)
+		ready := make(chan func() error, 1)
+		cleanupMu.Lock()
+		cleanups = append(cleanups, ready)
+		cleanupMu.Unlock()
+		result, finish, err := s028LaunchRealChrome(ctx, path, cfg, fault)
+		ready <- finish
+		return result, err
 	}
 	pages := parityPages(t)
 	parityNavigate(t, registry, pages.MainURL("/scripted"))
@@ -106,7 +130,7 @@ func (f *s028UnreadableReply) Read(ctx context.Context, message *cdproto.Message
 
 // A private loopback websocket is used only to wrap the real Chrome transport
 // on all supported platforms. No production launcher or transport is changed.
-func s028LaunchRealChrome(start context.Context, path string, cfg pipeLaunchConfig, fault *s028UnreadableReply) (*pipeLaunchResult, error) {
+func s028LaunchRealChrome(start context.Context, path string, cfg pipeLaunchConfig, fault *s028UnreadableReply) (*pipeLaunchResult, func() error, error) {
 	root, rootCancel := chromedp.NewContext(context.Background())
 	lifetime, stop := context.WithCancel(context.Background())
 	args := append([]string(nil), cfg.args...)
@@ -114,26 +138,24 @@ func s028LaunchRealChrome(start context.Context, path string, cfg pipeLaunchConf
 		"--no-first-run", "--no-default-browser-check", "--user-data-dir="+cfg.userDataDir, "about:blank")
 	cmd := exec.CommandContext(lifetime, path, args...)
 	cmd.Env = append(os.Environ(), cfg.env...)
+	// Like the managed pipe launcher, let Wait drain inherited output as
+	// well as reap Chrome. A helper still holding a pipe cannot look done.
+	cmd.Stdout, cmd.Stderr = io.Discard, io.Discard
+	cmd.WaitDelay = 2 * time.Second // same drain bound as the managed pipe launcher
 	if err := cmd.Start(); err != nil {
 		rootCancel()
 		stop()
-		return nil, fmt.Errorf("fixture: start real Chrome: %w", err)
+		return nil, nil, fmt.Errorf("fixture: start real Chrome: %w", err)
 	}
 	done := make(chan struct{})
 	var waitErr error
 	go func() { waitErr = cmd.Wait(); close(done) }()
-	var once sync.Once
-	cancel := func() {
-		once.Do(func() {
-			rootCancel()
-			stop()
-			<-done
-		})
-	}
 	started := false
 	defer func() {
 		if !started {
-			cancel()
+			rootCancel()
+			stop()
+			<-done
 		}
 	}()
 	var address string
@@ -146,27 +168,63 @@ func s028LaunchRealChrome(start context.Context, path string, cfg pipeLaunchConf
 				break
 			}
 		} else if !errors.Is(err, os.ErrNotExist) {
-			return nil, fmt.Errorf("fixture: read Chrome's private endpoint: %w", err)
+			return nil, nil, fmt.Errorf("fixture: read Chrome's private endpoint: %w", err)
 		}
 		select {
 		case <-start.Done():
-			return nil, fmt.Errorf("fixture: Chrome endpoint did not become ready: %w", start.Err())
+			return nil, nil, fmt.Errorf("fixture: Chrome endpoint did not become ready: %w", start.Err())
 		case <-done:
-			return nil, fmt.Errorf("fixture: Chrome ended before its endpoint became ready: %w", waitErr)
+			return nil, nil, fmt.Errorf("fixture: Chrome ended before its endpoint became ready: %w", waitErr)
 		case <-time.After(20 * time.Millisecond):
 		}
 	}
 	conn, err := remote.DialContext(start, address)
 	if err != nil {
-		return nil, fmt.Errorf("fixture: connect to the real Chrome endpoint: %w", err)
+		return nil, nil, fmt.Errorf("fixture: connect to the real Chrome endpoint: %w", err)
 	}
 	fault.Transport = conn
 	browser, err := chromedp.NewBrowserTransport(root, fault)
 	if err != nil {
 		closeErr := conn.Close()
-		return nil, fmt.Errorf("fixture: attach the real Chrome transport: %w (close: %w)", err, closeErr)
+		return nil, nil, fmt.Errorf("fixture: attach the real Chrome transport: %w (close: %w)", err, closeErr)
 	}
 	chromedp.FromContext(root).Browser = browser
 	started = true
-	return &pipeLaunchResult{rootCtx: root, cancel: cancel, cmd: cmd, browser: browser}, nil
+
+	var once sync.Once
+	var stopping atomic.Bool
+	var cleanupErr error
+	cancel := func() {
+		once.Do(func() {
+			stopping.Store(true)
+			defer stop()
+			// Close via CDP before canceling the command's lifetime. Killing
+			// only the leader can leave a profile writer behind. Cancel ends
+			// root, so the existing shutdown budget must not inherit that end.
+			shutdown, end := context.WithTimeout(context.WithoutCancel(root), cancelBoundedTimeout)
+			defer end()
+			if err := chromedp.Cancel(shutdown); err != nil {
+				cleanupErr = fmt.Errorf("close Chrome over CDP: %w", err)
+				rootCancel()
+				stop()
+			}
+			select {
+			case <-done:
+			case <-shutdown.Done():
+				cleanupErr = errors.Join(cleanupErr, fmt.Errorf("wait for Chrome and its output to drain: %w", shutdown.Err()))
+				stop()
+				<-done
+			}
+			cleanupErr = errors.Join(cleanupErr, waitErr)
+		})
+	}
+	finish := func() error {
+		requested := stopping.Load()
+		cancel() // join the same teardown if the manager's bounded wait returned first
+		if !requested {
+			return errors.Join(errors.New("manager shutdown did not start fixture teardown"), cleanupErr)
+		}
+		return cleanupErr
+	}
+	return &pipeLaunchResult{rootCtx: root, cancel: cancel, cmd: cmd, browser: browser}, finish, nil
 }
