@@ -1137,6 +1137,9 @@ func (t *ExecTool) emitAuditOrDeny(ctx context.Context, command, cwd string, per
 	if perm != nil {
 		details["mode"] = string(perm.mode)
 	}
+	if id := ToolCallID(ctx); id != "" {
+		details["tool_call_id"] = id
+	}
 	logErr := t.auditLogger.Log(&audit.Entry{
 		Event:    audit.EventExec,
 		Decision: audit.DecisionAllow,
