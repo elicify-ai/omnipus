@@ -105,11 +105,26 @@ func TestSendOriginRegressions(t *testing.T) {
 		conn := s.dialCLIConn(t)
 		drainAdmissionOneShot(t, conn)
 		sid := s.mintChat(t, conn, soRowKey("sv16-cli", 1), "sv16 cli mint")
+		mint, err := s.lc.Load(sid)
+		require.NoError(t, err, "read CLI setup turn's lifecycle record")
+		require.NotNil(t, mint.ExecutionID, "CLI setup turn must have a saved execution identity")
+		mintExecution := *mint.ExecutionID
+
 		soSend(t, conn, soMessage(&sid, nil, "so-sv16-cli-1", "cli token regression send"))
 		frames := soWindow(t, conn, 4*time.Second, "message_status")
 		soNoSendRefused(t, frames, "cli token send")
 		require.Contains(t, soTypes(frames), "message_status",
 			"the CLI-token path must keep accepting origin-less sends; window: %v", soTypes(frames))
+
+		// The follow-up must finish before another row changes the workspace home.
+		require.Eventually(t, func() bool {
+			rec, err := s.lc.Load(sid)
+			if err != nil || !rec.Terminal() || rec.ExecutionID == nil || *rec.ExecutionID == mintExecution {
+				return false
+			}
+			_, _, _, active := s.al.ActiveForegroundTurnInfo(sid)
+			return !active
+		}, lifecycleEW, 10*time.Millisecond, "CLI follow-up in session %s did not reach a terminal lifecycle state with no active turn", sid)
 	})
 
 	t.Run("room REST send unchanged", func(t *testing.T) {
