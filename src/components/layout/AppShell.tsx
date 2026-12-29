@@ -13,7 +13,7 @@ import { OmnipusRuntimeProvider } from '@/components/chat/OmnipusRuntimeProvider
 import { ErrorBoundary } from '@/components/shared/ErrorBoundary'
 import { GodModeCornerDot } from './GodModeIndicators'
 import { queryClient } from '@/lib/queryClient'
-import { fetchTasks, fetchAgents, fetchAppState, fetchNotifications } from '@/lib/api'
+import { fetchAgents, fetchAppState, fetchNotifications } from '@/lib/api'
 import { getAccountEpoch, onAccountChange } from '@/lib/accountEpoch'
 import { NOTIFICATION_PREFERENCES_KEY } from '@/components/settings/useNotificationPreferences'
 import { useConnectionStore } from '@/store/connection'
@@ -151,13 +151,8 @@ export function AppShell() {
   // even while those queries are still inside their stale time.
   useAgentsCrossTabRefresh()
 
-  // Prefetch command center data on app load so it's cached when the user navigates there
+  // Warm the shared roster for the sidebar and chat.
   useEffect(() => {
-    queryClient.prefetchQuery({
-      queryKey: ['tasks'],
-      queryFn: () => fetchTasks(),
-      staleTime: 30_000,
-    })
     queryClient.prefetchQuery({
       queryKey: ['agents'],
       queryFn: fetchAgents,

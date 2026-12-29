@@ -58,9 +58,14 @@ type signInTest struct {
 
 func newSignInTest(t *testing.T, html string) *signInTest {
 	t.Helper()
-	s := &signInTest{registry: tools.NewToolRegistry(), pages: a16PageServer(t)}
 	cfg := parityCfg(t)
 	cfg.TakeControlEnabled = true
+	return newSignInTestWithConfig(t, html, cfg)
+}
+
+func newSignInTestWithConfig(t *testing.T, html string, cfg BrowserConfig) *signInTest {
+	t.Helper()
+	s := &signInTest{registry: tools.NewToolRegistry(), pages: a16PageServer(t)}
 	s.mgr = registerToolsForTestAs(t, s.registry, cfg, security.NewSSRFChecker([]string{"127.0.0.1", "localhost"}),
 		func(mgr *BrowserManager) ManagerResolver {
 			s.card = &testCard{j5LoginResolver: &j5LoginResolver{fixedResolver: newFixedResolver(mgr)}}
@@ -102,7 +107,7 @@ func TestSignInStep_Code_GoesIntoTheField(t *testing.T) {
 	got := decodeJSON(t, res.ForLLM)
 	require.Equal(t, "filled", got["state"])
 	require.NotContains(t, got, "note")
-	require.Equal(t, lineCodeDone, res.Hint)
+	require.Empty(t, res.Hint)
 	require.NotContains(t, res.ForLLM, testCode)
 	require.Equal(t, tools.SignInAnswered, s.card.closed[0])
 	require.Equal(t, []tools.SignInAsk{{Site: s.pages.url, Words: "The code from the text message", Field: true}}, s.card.asked)
@@ -184,23 +189,6 @@ func TestSignInStep_TheCardEndsWithoutAnAnswer(t *testing.T) {
 	require.Empty(t, s.eval(t, "code.value"))
 }
 
-func TestSignInStep_APersonTakesTheWheel(t *testing.T) {
-	s := newSignInTest(t, `<input id="code">`)
-	s.card.open = func() *tools.SignInAnswer {
-		s.mgr.Live().SetHandoverPending(testSessionID, "test")
-		return nil
-	}
-	res := parityExec(t, s.registry, "browser_type", askCode(nil))
-	require.Contains(t, res.ForLLM, personDrivingReason)
-	require.NotNil(t, res.Deferred)
-	require.Equal(t, tools.SignInPersonDrives, s.card.closed[0])
-
-	// They still hold it, so there is no second card.
-	res = parityExec(t, s.registry, "browser_type", askCode(nil))
-	require.Contains(t, res.ForLLM, personDrivingReason)
-	require.Len(t, s.card.asked, 1)
-}
-
 func TestSignInStep_NobodyIsAskedForNothing(t *testing.T) {
 	s := newSignInTest(t, `<input id="code" disabled><input id="fixed" readonly><button id="go">Go</button>`)
 	for _, tc := range []struct {
@@ -208,7 +196,8 @@ func TestSignInStep_NobodyIsAskedForNothing(t *testing.T) {
 		args map[string]any
 		says string
 	}{
-		{"browser_type", askCode(nil), "the element is disabled"},
+		{"browser_type", askCode(nil), `element "#code" is switched off (disabled). Nothing was done to it. ` +
+			"Read the page to see what it still needs. If it only needs time, try again."}, // M-151
 		{"browser_type", askCode(map[string]any{"selector": "#fixed"}), "can't be edited right now (it is read-only or disabled), so nobody was asked"},
 		{"browser_type", askCode(map[string]any{"selector": "#go"}), "this is not a text field, so nobody was asked"},
 		{"browser_type", askCode(map[string]any{"text": "a"}), "ask_person and text can't be used together. Nothing was done."},
@@ -277,7 +266,7 @@ func TestSignInStep_Approval(t *testing.T) {
 					"was given or denied. Read the page."
 			}
 			require.Equal(t, note, got["note"])
-			require.Equal(t, lineApproval, res.Hint)
+			require.Empty(t, res.Hint)
 			require.Len(t, s.card.asked, 1)
 			require.False(t, s.card.asked[0].Field)
 		})

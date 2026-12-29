@@ -23,10 +23,8 @@ import (
 
 func TestHandoverText_QRCodeIsShownAndWaitedNeverAHandoverReason(t *testing.T) {
 	d := (&HandoverTool{}).Description()
-	require.Contains(t, d, "No handover for a QR code",
-		"planted mistake: the QR rule is missing, so the old list still reads the QR code as a handover reason")
-	require.Contains(t, d, "browser_wait with ask_person",
-		"planted mistake: the QR rule does not name the way to wait for the scan")
+	require.Contains(t, d, "Not for a QR code: show its picture in the chat, then browser_wait with ask_person.",
+		"the complete rule must show the picture and name the wait action, not offer a handover")
 	require.NotContains(t, d, "a QR code (show its picture",
 		"planted mistake: the QR code is still listed among the handover reasons")
 }

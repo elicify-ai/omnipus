@@ -1,7 +1,7 @@
 package browser
 
 // captcha.go: checks that a person is there. The agent doesn't solve them: it
-// stops and hands the browser to the person. Only the known kinds count. A page
+// stops and asks the person to answer it in the browser. Only the known kinds count. A page
 // with any other check is a normal page.
 
 import (
@@ -372,7 +372,7 @@ func mayHandOver(ctx context.Context, reason string) bool {
 	return toolPermission(ctx, "browser_handover", map[string]any{"reason": reason}) == ToolPermitted
 }
 
-// handOverCheck hands the browser to the person because of a check. It returns
+// handOverCheck asks the person to answer a check in the browser. It returns
 // nil for every other error.
 func handOverCheck(ctx context.Context, mgr *BrowserManager, key BrowsingKey, owner TabOwner, sid,
 	tool string, aud *browserAudit, err error,
@@ -381,25 +381,32 @@ func handOverCheck(ctx context.Context, mgr *BrowserManager, key BrowsingKey, ow
 	if !errors.As(err, &met) {
 		return nil
 	}
-	if owner.IsTurn() {
-		return tabNotSeenResult(mgr, sid, tool)
-	}
 	reason := "The page asks to prove that a person is there (" + met.check.kind + ")."
 	why := ""
 	switch {
 	case tools.ToolAutoDenyAsk(ctx):
 		why = "Nobody is there in this run"
-	case !mgr.cfg.LiveViewEnabled || !mgr.cfg.TakeControlEnabled:
+	case !mgr.cfg.LiveViewEnabled:
 		why = "The live view is off"
+	case mgr.nobodyCanAct() != "":
+		why = "Nobody can do it here: " + mgr.nobodyCanAct()
 	case !mayHandOver(ctx, reason):
-		why = "You may not hand over the browser"
+		why = "You may not ask a person to do it"
 	}
 	if why != "" {
 		return tools.ErrorResult(fmt.Sprintf("%s: %s. %s, so I stopped.", tool, met, why))
 	}
-	mgr.Live().SetHandoverPending(sid, reason)
+	if why := mgr.imitatedInFront(sid); why != "" {
+		return tools.ErrorResult(fmt.Sprintf("%s: %s. I stopped: %s", tool, met, why))
+	}
+	if askErr := mgr.Live().AskPerson(tools.ToolTranscriptSessionID(ctx), tools.ToolTurnID(ctx), sid, reason); askErr != nil {
+		return notReached(tool, met.Error()+". ", askErr)
+	}
 	record := &HandoverTool{}
 	record.SetAuditLogger(aud.auditLogger())
 	record.recordHandover(ctx, key, owner, reason)
-	return tools.NewToolResult(fmt.Sprintf("%s: %s. I stopped and handed the browser over.", tool, met))
+	asked := tools.NewToolResult(fmt.Sprintf("%s: %s. I stopped and asked the person to answer it in the browser. %s",
+		tool, met, concludeAfterAsking))
+	asked.Err = errHalfDone // the steps after it in one call are not run
+	return asked
 }
