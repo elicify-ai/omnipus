@@ -20,11 +20,14 @@ var clonedElsewhere = map[string]string{
 	"Config.Channels[x].ServiceAccountJSON": "a secret, left out of JSON on purpose",
 }
 
+var cloneUnfilledPrivate = map[string]string{
+	"Config.Channels[x].allowFromText": "pending input, consumed while loading a channel",
+	"Config.Providers[0].isVirtual":    "set only on a generated multi-key model",
+}
+
 // TestConfigClone_CarriesEveryField fills every field of a configuration,
 // clones it and compares the two field by field. A field added later is
-// covered without touching this test: one the clone drops is named here. An
-// unexported field of Config itself that this test does not fill is named too;
-// unexported fields further down (allowFromText, isVirtual) are skipped.
+// covered without touching this test: one the clone drops is named here.
 func TestConfigClone_CarriesEveryField(t *testing.T) {
 	src := &Config{}
 	fillForClone(t, reflect.ValueOf(src).Elem(), "Config", 0)
@@ -126,11 +129,14 @@ func cloneDifferences(a, b reflect.Value, path string) []string {
 		var out []string
 		for i := range a.NumField() {
 			f := a.Type().Field(i)
-			if a.Type() == reflect.TypeFor[Config]() && a.Field(i).IsZero() && clonedElsewhere[path+"."+f.Name] == "" {
-				out = append(out, path+"."+f.Name+": not filled by this test; fill it")
+			fieldPath := path + "." + f.Name
+			isConfigPrivate := f.PkgPath == reflect.TypeFor[Config]().PkgPath()
+			mustFill := a.Type() == reflect.TypeFor[Config]() || (isConfigPrivate && cloneUnfilledPrivate[fieldPath] == "")
+			if mustFill && a.Field(i).IsZero() && clonedElsewhere[fieldPath] == "" {
+				out = append(out, fieldPath+": not filled by this test; fill it")
 				continue
 			}
-			out = append(out, cloneDifferences(a.Field(i), b.Field(i), path+"."+f.Name)...)
+			out = append(out, cloneDifferences(a.Field(i), b.Field(i), fieldPath)...)
 		}
 		return out
 	case reflect.Slice, reflect.Array:

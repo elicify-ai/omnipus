@@ -236,6 +236,21 @@ func TestCheckMountTarget_WarnsAndAllowsBroadTargets(t *testing.T) {
 		resolvedFakeHome, evalErr := filepath.EvalSymlinks(fakeHome)
 		require.NoError(t, evalErr)
 		require.Equal(t, resolvedFakeHome, resolved)
+		require.Equal(t, fmt.Sprintf("%q is a large folder. Agents in this workspace can change files in this whole folder. Attach a smaller folder if you can.", resolvedFakeHome), warning)
+	})
+
+	t.Run("the same folder gets the same warning when the data folder lies elsewhere", func(t *testing.T) {
+		t.Setenv("HOME", fakeHome)
+		t.Setenv("USERPROFILE", fakeHome) // Windows
+		elsewhere := filepath.Join(t.TempDir(), "omnipus")
+		require.NoError(t, os.MkdirAll(elsewhere, 0o700))
+
+		_, contains, err := CheckMountTarget(fakeHome, omnipusHome)
+		require.NoError(t, err)
+		resolved, warning, err := CheckMountTarget(fakeHome, elsewhere)
+		require.NoError(t, err)
+		require.Equal(t, fmt.Sprintf("%q is a large folder. Agents in this workspace can change files in this whole folder. Attach a smaller folder if you can.", resolved), warning)
+		require.Equal(t, contains, warning)
 	})
 
 	if runtime.GOOS == "windows" {
