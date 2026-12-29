@@ -15,7 +15,7 @@ export async function normalizedAssistantText(row: Locator): Promise<string> {
     throw new Error(`Assistant row has failed or incomplete status: ${status}`)
   }
   const failureNotices = row
-    .getByText(/^\((interrupted|cut off at the output limit)\)$/)
+    .getByText(/^(?:\((interrupted|cut off at the output limit)\)|This turn was stopped before it finished\.)$/)
     .or(row.locator('[data-testid="error-detail-disclosure"], [role="alert"]'))
   if (await failureNotices.count()) {
     throw new Error('Assistant row contains an interruption, cutoff or error notice')

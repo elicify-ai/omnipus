@@ -50,7 +50,6 @@ func newSlowDNSNavigateLiveView(t *testing.T, resolver security.Resolver, dispat
 	ssrf.SetResolver(resolver)
 	mgr, err := NewBrowserManager(BrowserConfig{PageTimeout: 5 * time.Second}, ssrf)
 	require.NoError(t, err)
-	t.Cleanup(mgr.Live().Shutdown)
 	return &LiveView{
 		mgr:       mgr,
 		sessionID: "s1",
@@ -171,7 +170,6 @@ func newTabSwitchNavigateLiveView(t *testing.T, resolver security.Resolver, oldT
 	ssrf.SetResolver(resolver)
 	mgr, err := NewBrowserManager(BrowserConfig{PageTimeout: 5 * time.Second}, ssrf)
 	require.NoError(t, err)
-	t.Cleanup(mgr.Live().Shutdown)
 	return &LiveView{
 		mgr:       mgr,
 		sessionID: "s1",

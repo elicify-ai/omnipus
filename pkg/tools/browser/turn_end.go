@@ -2,8 +2,7 @@ package browser
 
 // turn_end.go — what a turn opened in the browser goes when the turn ends.
 //
-// A tool that opens something for this turn only (a tab of its own, a phone
-// view, imitated answers, a recording, a running download) hands in how to undo
+// A tool that opens something for this turn only (a phone view, imitated answers, a recording, a running download) hands in how to undo
 // it, right after it opened it. The agent loop calls EndTurn once per turn, on
 // every way out: an answer, a Stop, an error. A manager that is shut down before
 // that undoes what is still open itself.
@@ -26,9 +25,9 @@ import (
 const (
 	// turnEndTimeout bounds the whole of EndTurn.
 	turnEndTimeout = 15 * time.Second
-	// turnEndTabsReserve is the part of it that is kept for closing the turn's
-	// own tabs, however long the steps before took.
-	turnEndTabsReserve = 5 * time.Second
+	// turnEndReserve is the part of it that is kept for steps whose turn comes when
+	// the ones before have used up the rest. They only tidy up without the browser.
+	turnEndReserve = 5 * time.Second
 	// turnEndStepTimeout bounds one step, so that one that hangs leaves time for
 	// the others.
 	turnEndStepTimeout = 5 * time.Second
@@ -94,8 +93,8 @@ func (m *BrowserManager) atTurnEnd(
 	return func() { m.turnEnds.drop(turnID, step) }, nil
 }
 
-// EndTurn undoes everything the turn registered with atTurnEnd, then closes the
-// turn's own tabs, and returns when that is done or turnEndTimeout is over. The
+// EndTurn undoes everything the turn registered with atTurnEnd, and
+// returns when that is done or turnEndTimeout is over. The
 // next turn finds the browser as if this one had opened nothing. What could not
 // be undone is logged and does not stop the rest. A second call does nothing.
 //
@@ -109,11 +108,10 @@ func (m *BrowserManager) EndTurn(turnID string) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), turnEndTimeout)
 	defer cancel()
-	stepsCtx, cancelSteps := context.WithTimeout(ctx, turnEndTimeout-turnEndTabsReserve)
+	stepsCtx, cancelSteps := context.WithTimeout(ctx, turnEndTimeout-turnEndReserve)
 	defer cancelSteps()
 
 	undoSteps(turnID, steps, stepsCtx, ctx)
-	logNotUndone(turnID, "own tabs", m.CloseTurnTabs(ctx, turnID))
 }
 
 // turnGoesOnKey marks the context of steps that run before their turn has ended.
@@ -133,7 +131,7 @@ func (m *BrowserManager) endOpenTurns() {
 	m.turnEnds.mu.Unlock()
 
 	ctx, cancel := context.WithTimeout(
-		context.WithValue(context.Background(), turnGoesOnKey{}, true), turnEndTimeout-turnEndTabsReserve)
+		context.WithValue(context.Background(), turnGoesOnKey{}, true), turnEndTimeout-turnEndReserve)
 	defer cancel()
 	var wg sync.WaitGroup
 	for turnID, steps := range open {

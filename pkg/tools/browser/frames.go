@@ -144,6 +144,9 @@ func startTabCallAtOnce(mgr *BrowserManager, turn, tab context.Context, limit ti
 	call, cancel := context.WithTimeout(tab, limit)
 	stop := context.AfterFunc(turn, cancel)
 	c := tabCall{mgr: mgr, turn: turn, tab: tab, call: call, change: watchPageChange(call)}
+	if running, _ := turn.Value(currentCallKey{}).(*browserCall); running != nil && running.scope.mgr != nil {
+		c.change.count = running.scope.actions
+	}
 	return c, func() { c.settle(); stop(); cancel() }
 }
 

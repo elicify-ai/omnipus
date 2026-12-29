@@ -1,38 +1,10 @@
-// Presentation-state helpers for BrowserLiveView: drive/visual buckets,
-// chrome constants, and the tab-label / first-frame / viewport pacers.
-// Extracted so the live-view component can shrink without changing behaviour.
-//
-// The chip-shaped `resolveDriveChip` (icon + label + colour classes) lives in
-// BrowserLiveToolbar.tsx instead of here, LOCAL to its one JSX consumer — the
-// design-system spacing/colour locks (scripts/design-system-locks/spacing.mjs,
-// ts-colors.mjs) resolve a dispatcher function's literal-object returns only
-// within the SAME file as the member read (`driveChip.textClass` etc.); a
-// cross-file import of the pre-computed object reads as an opaque,
-// unverifiable value and is flagged `*/unsupported`.
+// Presentation state, chrome constants, and tab-label / viewport helpers
+// shared by the live browser view and its toolbar.
 
 import { DEFAULT_FIRST_ANSWER_TIMEOUT_MS } from '@/lib/browserWebRTC'
 import type { BrowserStatusFrame, BrowserTabsFrame } from '@/lib/api/generated/asyncapi-types'
 
-/** ADR-040 D2/D6 — the three (+ one) mutually-exclusive visual/control states. */
-export type VisualState = 'agent-working' | 'you-driving' | 'annotating' | 'error' | 'idle'
-
-/** Presentation state; only annotation and connectivity gate input. */
-export type DriveMode = 'annotating' | 'agent-working' | 'you-driving' | 'disconnected' | 'other-driving' | 'idle'
-
-export function computeDriveMode(state: {
-  annotateMode: boolean
-  agentWorking: boolean
-  isControlling: boolean
-  connected: boolean
-  controlledByOther: boolean
-}): DriveMode {
-  if (state.annotateMode) return 'annotating'
-  if (!state.connected) return 'disconnected'
-  if (state.isControlling) return 'you-driving'
-  if (state.agentWorking) return 'agent-working'
-  if (state.controlledByOther) return 'other-driving'
-  return 'idle'
-}
+export type VisualState = 'agent-working' | 'annotating' | 'error' | 'idle'
 
 // Local-only pill states layered on top of the wire `BrowserStatusFrame.state`
 // enum: 'connecting' (never attached yet) and 'disconnected' (was attached,

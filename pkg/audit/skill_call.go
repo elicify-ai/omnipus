@@ -199,8 +199,17 @@ func EmitSkillCall(l *Logger, agentID, workspaceID, slug string, mode SkillCallM
 // an empty slug, a degraded logger, an unreadable/unscannable audit file, or
 // no match — mirroring LastWriterForPath's no-error-return contract exactly.
 func (l *Logger) LastInvokedForSkill(slug string) (invokedAt time.Time, found bool) {
-	if l == nil || slug == "" {
-		return time.Time{}, false
+	invokedAt, found = l.LastInvokedBySkill()[slug]
+	return invokedAt, found
+}
+
+// LastInvokedBySkill is LastInvokedForSkill for every skill at once, by slug,
+// from one read of the audit files. A caller that lists many skills asks here
+// once instead of once per skill. A skill without an answer is not in the map.
+func (l *Logger) LastInvokedBySkill() map[string]time.Time {
+	latest := map[string]time.Time{}
+	if l == nil {
+		return latest
 	}
 
 	l.mu.Lock()
@@ -210,8 +219,8 @@ func (l *Logger) LastInvokedForSkill(slug string) (invokedAt time.Time, found bo
 	l.mu.Unlock()
 
 	if degraded {
-		slog.Debug("audit: LastInvokedForSkill skipped — logger is degraded", "slug", slug)
-		return time.Time{}, false
+		slog.Debug("audit: LastInvokedBySkill skipped — logger is degraded")
+		return latest
 	}
 
 	files := make([]string, 0, 2)
@@ -221,30 +230,32 @@ func (l *Logger) LastInvokedForSkill(slug string) (invokedAt time.Time, found bo
 	files = append(files, auditFile)
 
 	for _, filePath := range files {
-		matches, err := scanFileForSkillCallLoads(filePath, slug)
+		found, err := scanFileForSkillCallLoads(filePath)
 		if err != nil {
-			slog.Warn("audit: LastInvokedForSkill could not scan a file — the answer may be stale or missing",
-				"file", filePath, "slug", slug, "error", err)
+			slog.Warn("audit: LastInvokedBySkill could not scan a file — the answer may be stale or missing",
+				"file", filePath, "error", err)
 			continue
 		}
-		for _, ts := range matches {
-			if !found || ts.After(invokedAt) {
-				invokedAt = ts
-				found = true
-			}
+		for slug, ts := range found {
+			keepLatest(latest, slug, ts)
 		}
 	}
+	return latest
+}
 
-	return invokedAt, found
+func keepLatest(latest map[string]time.Time, slug string, ts time.Time) {
+	if previous, ok := latest[slug]; !ok || ts.After(previous) {
+		latest[slug] = ts
+	}
 }
 
 // scanFileForSkillCallLoads reads filePath fully into memory (closed before
 // scanning — see LastWriterForPath's Windows note in query.go, which applies
-// identically here) and returns the Timestamp of every EventSkillCall entry
-// whose Details["mode"] == "load" and Details["slug"] == slug, regardless of
+// identically here) and returns, by slug, the latest Timestamp of the
+// EventSkillCall entries whose Details["mode"] == "load", regardless of
 // decision (see LastInvokedForSkill's doc comment for why both outcomes
-// count).
-func scanFileForSkillCallLoads(filePath, slug string) ([]time.Time, error) {
+// count). An entry without a slug names no skill and is left out.
+func scanFileForSkillCallLoads(filePath string) (map[string]time.Time, error) {
 	// #nosec G304 -- filePath is always either l.auditPath() or the result of
 	// mostRecentRotatedFile(l.dir), both rooted in the deployment-configured
 	// audit directory, never request-derived. Mirrors scanFileForLastWriter's
@@ -257,10 +268,13 @@ func scanFileForSkillCallLoads(filePath, slug string) ([]time.Time, error) {
 	scanner := bufio.NewScanner(bytes.NewReader(data))
 	scanner.Buffer(make([]byte, 64*1024), 4*1024*1024)
 
-	var out []time.Time
+	latest := map[string]time.Time{}
 	for scanner.Scan() {
 		line := scanner.Bytes()
-		if len(line) == 0 {
+		// Decoding every line is what makes a large file slow. The logger
+		// writes the event name as plain text, so a line without it is not
+		// a skill call.
+		if !bytes.Contains(line, []byte(EventSkillCall)) {
 			continue
 		}
 		var e Entry
@@ -274,15 +288,15 @@ func scanFileForSkillCallLoads(filePath, slug string) ([]time.Time, error) {
 		if !modeOK || mode != string(SkillCallModeLoad) {
 			continue
 		}
-		entrySlug, slugOK := e.Details["slug"].(string)
-		if !slugOK || entrySlug != slug {
+		slug, slugOK := e.Details["slug"].(string)
+		if !slugOK || slug == "" {
 			continue
 		}
-		out = append(out, e.Timestamp)
+		keepLatest(latest, slug, e.Timestamp)
 	}
 	if scanErr := scanner.Err(); scanErr != nil {
 		return nil, scanErr
 	}
 
-	return out, nil
+	return latest, nil
 }
