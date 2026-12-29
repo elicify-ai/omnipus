@@ -1,0 +1,5 @@
+{
+  "Replace": {
+    "/workspace/omnipus-mac/pkg/tools/browser/key.go": "/workspace/omnipus-mac/testdata/proofs-17b/chat-owner.go.txt"
+  }
+}

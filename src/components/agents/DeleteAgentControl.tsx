@@ -3,6 +3,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Trash } from '@phosphor-icons/react'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
+import { refreshAgentsAndTeams } from '@/lib/agentAndTeamLists'
 import { deleteAgent } from '@/lib/api'
 import { isApiError } from '@/lib/api-error'
 import { ConfigurationSaveError } from '@/lib/api/configuration'
@@ -48,7 +49,7 @@ export function DeleteAgentControl({ agentId, agentName, revision }: DeleteAgent
       if (!Array.isArray(prev)) return prev
       return prev.filter((a) => (a as { id?: string }).id !== agentId)
     })
-    queryClient.invalidateQueries({ queryKey: ['agents'] })
+    refreshAgentsAndTeams(queryClient, { changedHere: true })
     queryClient.invalidateQueries({ queryKey: ['agent', agentId] })
   }
 
@@ -81,7 +82,7 @@ export function DeleteAgentControl({ agentId, agentName, revision }: DeleteAgent
           // exists. Keep the agent visible, refresh so the next Delete retries
           // with the current revision, and never claim a clean success.
           queryClient.invalidateQueries({ queryKey: ['agent', agentId] })
-          queryClient.invalidateQueries({ queryKey: ['agents'] })
+          refreshAgentsAndTeams(queryClient, { changedHere: true })
           addToast({
             message: `Partly deleted: some of ${agentName}'s data was removed but the agent still exists. Press Delete again to finish.`,
             variant: 'warning',

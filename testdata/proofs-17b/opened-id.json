@@ -1,0 +1,5 @@
+{
+  "Replace": {
+    "/workspace/omnipus-mac/pkg/tools/browser/tabs.go": "/workspace/omnipus-mac/testdata/proofs-17b/opened-id.go.txt"
+  }
+}

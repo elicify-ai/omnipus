@@ -86,6 +86,9 @@ func normalizeToolResult(
 	// or the address of a picture is part of what the agent asked for.
 	if result.CutText == nil {
 		result.ForLLM = sanitizeToolLLMContent(result.ForLLM)
+		if result.Lead != "" && result.ForLLM == largeBase64OmittedMessage {
+			result.ForLLM = result.Lead + "\n" + result.ForLLM
+		}
 	}
 
 	if len(result.Media) > 0 && len(notes) > 0 {

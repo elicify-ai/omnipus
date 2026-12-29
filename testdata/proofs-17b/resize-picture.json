@@ -1,0 +1,5 @@
+{
+  "Replace": {
+    "/workspace/omnipus-mac/pkg/tools/browser/live_input_dispatch.go": "/workspace/omnipus-mac/testdata/proofs-17b/resize-picture.go.txt"
+  }
+}
