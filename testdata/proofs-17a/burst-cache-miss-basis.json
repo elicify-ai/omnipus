@@ -1,0 +1,5 @@
+{
+  "Replace": {
+    "/workspace/omnipus-mac/pkg/tools/browser/live_viewport_frame.go": "/workspace/omnipus-mac/testdata/proofs-17a/burst-cache-miss-basis.go.txt"
+  }
+}

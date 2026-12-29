@@ -1,0 +1,5 @@
+{
+  "Replace": {
+    "/workspace/omnipus-mac/pkg/tools/browser/webrtc/dedicated_input_queue.go": "/workspace/omnipus-mac/testdata/proofs-17a/expiry-closes-peer.go.txt"
+  }
+}

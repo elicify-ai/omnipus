@@ -31,6 +31,8 @@ Use a fallback chain when an agent must keep working through temporary failures.
 5. Select **Continue**, then complete the connection step. The provider appears in your configured provider list.
 6. Choose a model in the **Default model** card, or open an agent and choose its model there.
 
+**OpenRouter.** If an agent can't find some of its tools, check its permissions first. If your OpenRouter workspace offers **Tool search**, try turning it off and test in a new chat. See [An agent on OpenRouter says it can't find its tools](troubleshooting.md#an-agent-on-openrouter-says-it-cant-find-its-tools).
+
 For device-code sign-in, Omnipus shows the provider's verification link and a short code. Open the link and approve the code with the provider; Omnipus then checks for completion. The sign-in API identifies this flow with `method: "device_code"`.
 
 **Omnipus's model.** Omnipus, the system agent that creates and changes your agents, uses a model like any agent. If none works, it cannot plan — fix it without a chat: open **Settings → System agents**, choose **Edit** on Omnipus and pick a model from a connected provider. Saving works even while no model works, because it is a settings change, not a chat with the model.

@@ -1,0 +1,5 @@
+{
+  "Replace": {
+    "/workspace/omnipus-mac/pkg/gateway/browser_command_attachment.go": "/workspace/omnipus-mac/testdata/proofs-17a/repeat-loss.go.txt"
+  }
+}
