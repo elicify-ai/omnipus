@@ -126,7 +126,6 @@ func newDefaultModelAPI(
 	tmpDir := t.TempDir()
 
 	cfg := &config.Config{
-		Version: config.CurrentVersion,
 		Gateway: config.GatewayConfig{Host: "127.0.0.1", Port: 8080},
 		Agents: config.AgentsConfig{
 			Defaults: config.AgentDefaults{

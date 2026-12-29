@@ -128,7 +128,7 @@ type BashSessionResult struct {
 	Status string `json:"status"`
 }
 
-// BrowserAttachFrame — Client → server. Binds this browser-live WebSocket connection to a workspace's browser and starts watching it for control-lock and tab-strip bookkeeping (video is carried exclusively by WebRTC — see BrowserWebRTCStateFrame, ADR-061). Per ADR-075 a browser belongs to a WORKSPACE, not to an agent: one workspace, one Chrome, one profile directory, one cookie jar, shared by every agent on that workspace's team. session_id RESOLVES the browsing context — the gateway reads the named chat session's own workspace_id from the session meta, server-side, and attaches to that workspace's browser. agent_id names who is asking and is checked for membership of that workspace; it is NO LONGER the binding key. When the session names no workspace the gateway falls back to the agent's own workspace membership, and REFUSES rather than tie-breaking when that is ambiguous (ADR-075 FR-033).
+// BrowserAttachFrame — Client → server. Binds this browser-live WebSocket connection to a workspace's browser and starts watching it for input and tab-strip bookkeeping (video is carried exclusively by WebRTC — see BrowserWebRTCStateFrame, ADR-061). Per ADR-075 a browser belongs to a WORKSPACE, not to an agent: one workspace, one Chrome, one profile directory, one cookie jar, shared by every agent on that workspace's team. session_id RESOLVES the browsing context — the gateway reads the named chat session's own workspace_id from the session meta, server-side, and attaches to that workspace's browser. agent_id names who is asking and is checked for membership of that workspace; it is NO LONGER the binding key. When the session names no workspace the gateway falls back to the agent's own workspace membership, and REFUSES rather than tie-breaking when that is ambiguous (ADR-075 FR-033).
 type BrowserAttachFrame struct {
 	AgentId string `json:"agent_id"`
 	// ADR-081 experimental input route, fixed for this attachment. Omitted means websocket.
@@ -150,7 +150,7 @@ type BrowserCaptureAnswerFrame struct {
 	Type     string  `json:"type"`
 }
 
-// BrowserCaptureControlFrame — Bidirectional control frame on the /api/v1/browser/capture-ingest channel. Server (gateway) → client (extension) for `recapture` (the agent's active tab changed — chrome.tabs.query({active:true}) must be re-bound; triggered by the same live.go onTabsChanged/rebindWatch tab-follow logic that also drives the live-view session/control-lock bookkeeping, ADR-047 D2) and `shutdown` (the capture session is ending — last viewer detached past the grace period, or the gateway is stopping the stream); client (extension) → server (gateway) for `ping`, the encoder page's periodic health beacon / reconnect-watchdog signal. `reason` is an optional human-readable note (e.g. why shutdown was requested). Server → extension `input_pressure` reports slow interactive Chrome command processing; the extension temporarily lowers capture and encoding frame rate, then restores it gradually after pressure stops.
+// BrowserCaptureControlFrame — Bidirectional control frame on the /api/v1/browser/capture-ingest channel. Server (gateway) → client (extension) for `recapture` (the agent's active tab changed — chrome.tabs.query({active:true}) must be re-bound; triggered by the same live.go onTabsChanged/rebindWatch tab-follow logic that also drives the live-view session bookkeeping, ADR-047 D2) and `shutdown` (the capture session is ending — last viewer detached past the grace period, or the gateway is stopping the stream); client (extension) → server (gateway) for `ping`, the encoder page's periodic health beacon / reconnect-watchdog signal. `reason` is an optional human-readable note (e.g. why shutdown was requested). Server → extension `input_pressure` reports slow interactive Chrome command processing; the extension temporarily lowers capture and encoding frame rate, then restores it gradually after pressure stops.
 type BrowserCaptureControlFrame struct {
 	Action string `json:"action"`
 	// Server-issued target and CSS geometry generation, scoped to the capture session. Input names the generation actually displayed; stale generations must be rejected. Viewer answers bind the negotiated stream to this value.
@@ -166,7 +166,7 @@ type BrowserCaptureControlFrame struct {
 		TrackMuted        bool     `json:"track_muted"`
 		TrackState        string   `json:"track_state"`
 	} `json:"capture_health,omitempty"`
-	// recapture only, server → extension: the deviceScaleFactor the captured tab renders at (driven by the controlling viewer's window.devicePixelRatio via the viewport frame). The encoder multiplies its tabCapture width/height constraints by this so captured frames carry PHYSICAL pixels, not CSS pixels. Absent or 1 = CSS resolution. Without it a Retina (dpr=2) viewer gets a 1x capture stretched over 2x display pixels — uniformly blurry video (live report, macOS 2026-08-12). The tabs.get convergence check stays in CSS px; only the media constraints scale.
+	// recapture only, server → extension: the deviceScaleFactor the captured tab renders at (driven by the window.devicePixelRatio of the viewer who changed the size last, via the viewport frame). The encoder multiplies its tabCapture width/height constraints by this so captured frames carry PHYSICAL pixels, not CSS pixels. Absent or 1 = CSS resolution. Without it a Retina (dpr=2) viewer gets a 1x capture stretched over 2x display pixels — uniformly blurry video (live report, macOS 2026-08-12). The tabs.get convergence check stays in CSS px; only the media constraints scale.
 	CaptureScale *float64 `json:"capture_scale,omitempty"`
 	// recapture only: expected CSS viewport height. See expected_width.
 	ExpectedHeight *int `json:"expected_height,omitempty"`
@@ -203,7 +203,7 @@ type BrowserCaptureOfferFrame struct {
 	Type     string  `json:"type"`
 }
 
-// BrowserControlFrame — Client → server. Take or release interactive control of the live browser. While a viewer holds control, the agent's own browser tools defer (cooperative turn-coordination, ADR-038 D6).
+// BrowserControlFrame — Client → server. Lets go of the mouse buttons and keys that THIS viewer holds down in the live browser, for example when its input connection failed. What another viewer or an agent holds stays held.
 type BrowserControlFrame struct {
 	Action       string `json:"action"`
 	ControlEpoch *int   `json:"control_epoch,omitempty"`
@@ -220,7 +220,7 @@ type BrowserDetachFrame struct {
 // BrowserHandoverNoticeFrame — Server → client. ADR-085 BROWSER-FR-041/FR-042 visible waiting surface. Session-scoped (registered in SESSION_SCOPED_FRAME_TYPES). THIS is the GENERATING copy (C-69: a WebSocket frame's generating copy is the inline schema here, not components/schemas/BrowserHandoverNoticeFrame.yaml, which exists only for the Constraint #8 5-step process and the pkg/gateway/inboundschemas/ sync) — keep both in sync by hand.
 type BrowserHandoverNoticeFrame struct {
 	HistoryOrigin *HistoryEntryOrigin `json:"history_origin,omitempty"`
-	// BROWSER-FR-044 — deterministic id from (sessionID, holdStartedAtUnixNano), reused verbatim for every emission within one unbroken hold; the SAME id is stamped onto the persisted transcript entry.
+	// BROWSER-FR-044 — deterministic id from the session and the time of the request; the SAME id is stamped onto the persisted transcript entry.
 	MessageId string `json:"message_id"`
 	SessionId string `json:"session_id"`
 	// BROWSER-FR-041/FR-048a. Includes the browser_handover tool's reason (plain text, truncated to 200 runes) when that is the producer.
@@ -256,9 +256,9 @@ type BrowserInputDroppedFrame struct {
 	ControlEpoch int `json:"control_epoch"`
 	// Input connection this report belongs to.
 	InputEpoch int `json:"input_epoch"`
-	// True when at least one input that had not started was dropped. False when only a running input was cut off.
+	// True when an input that had not started was dropped, or when a control command cut off a running one before it reached the browser. A release or a mouse movement dropped by a control command does not count. False also when the server tells the person in a browser_status to check the page, because the browser may have the input that was cut off.
 	LostUnstarted bool `json:"lost_unstarted"`
-	// Every input up to this reliable_seq is settled. With lost_unstarted false nothing was dropped.
+	// Every input up to this reliable_seq is settled.
 	ThroughSeq int    `json:"through_seq"`
 	Type       string `json:"type"`
 }
@@ -274,7 +274,7 @@ type BrowserInputFinishedFrame struct {
 	Type       string `json:"type"`
 }
 
-// BrowserInputFrame — Client -> server. A viewer input event to inject into the live browser via CDP Input.dispatch*. Only honoured while the viewer holds control (browser_control action=take). Gestures travel only on the two dedicated input data channels (protocol omnipus.input.v2); navigate, navigate_back, reload and stop_loading travel on the WebSocket. For mouse_move, mouse_down, mouse_up and wheel the server requires x, y, capture_width and capture_height, all from the same measurement: x/y are in that picture's pixel space and the server rescales them into the tab's CSS viewport. A pointer input without them is refused on its own; the connection stays open. The frame names no picture: input never waits for, and is never refused because of, a picture number. See ADR-038 and ADR-081.
+// BrowserInputFrame — Client -> server. A viewer input event to inject into the live browser via CDP Input.dispatch*. Refused only when the panel is watch-only (browser_status watch_only). Gestures travel only on the two dedicated input data channels (protocol omnipus.input.v2); navigate, navigate_back, reload and stop_loading travel on the WebSocket. For mouse_move, mouse_down, mouse_up and wheel the server requires x, y, capture_width and capture_height, all from the same measurement: x/y are in that picture's pixel space and the server rescales them into the tab's CSS viewport. A pointer input without them is refused on its own; the connection stays open. The frame names no picture: input never waits for, and is never refused because of, a picture number. See ADR-038 and ADR-081.
 type BrowserInputFrame struct {
 	Button *string `json:"button,omitempty"`
 	// Intrinsic pixel height of the capture frame the client mapped x/y into. See capture_width.
@@ -290,15 +290,17 @@ type BrowserInputFrame struct {
 	InputEpoch     *int     `json:"input_epoch,omitempty"`
 	Key            *string  `json:"key,omitempty"`
 	// Windows virtual key code for key_down/key_up (DOM KeyboardEvent.keyCode) — required for CDP to perform editing/nav key actions and modifier shortcuts. See ADR-039.
-	KeyCode     *int     `json:"key_code,omitempty"`
-	Kind        string   `json:"kind"`
-	Modifiers   *int     `json:"modifiers,omitempty"`
-	ReliableSeq *int     `json:"reliable_seq,omitempty"`
-	Text        *string  `json:"text,omitempty"`
-	Type        string   `json:"type"`
-	Url         *string  `json:"url,omitempty"`
-	X           *float64 `json:"x,omitempty"`
-	Y           *float64 `json:"y,omitempty"`
+	KeyCode     *int   `json:"key_code,omitempty"`
+	Kind        string `json:"kind"`
+	Modifiers   *int   `json:"modifiers,omitempty"`
+	ReliableSeq *int   `json:"reliable_seq,omitempty"`
+	// The tab this input is meant for: the id from browser_tabs of the tab the person saw when they acted. For navigate, navigate_back, reload and stop_loading it is the tab marked active in the tab strip. The server carries the input out only while that tab is the open one. Letting go of a key or button names the tab in which it was pressed. It is accepted with that tab or without a tab, and refused with any other.
+	TabId string   `json:"tab_id"`
+	Text  *string  `json:"text,omitempty"`
+	Type  string   `json:"type"`
+	Url   *string  `json:"url,omitempty"`
+	X     *float64 `json:"x,omitempty"`
+	Y     *float64 `json:"y,omitempty"`
 }
 
 // BrowserInputOfferFrame — ADR-081 attachment-scoped dedicated input signaling. Never starts or replaces media capture.
@@ -323,31 +325,28 @@ type BrowserInputStateFrame struct {
 	Type         string  `json:"type"`
 }
 
-// BrowserStatusFrame — Server → client. Lifecycle / control status for the live browser connection. state=controlling means this viewer holds interactive control; released means control was dropped; error carries a human-readable message.
+// BrowserStatusFrame — Server → client. Lifecycle status for the live browser connection. error carries a human-readable message.
 type BrowserStatusFrame struct {
-	// True on a frame whose sole purpose is to update control-ownership on other viewers (take/release/detach) — carries no lifecycle/error meaning; the SPA applies only controlled_by_other and leaves its status/error banner untouched.
-	ControlOnly *bool `json:"control_only,omitempty"`
-	// Server-computed per-connection: true when some OTHER connection on this session holds interactive control. Keeps the docked panel and the pop-out window in agreement about who is driving.
-	ControlledByOther *bool   `json:"controlled_by_other,omitempty"`
-	Controller        *string `json:"controller,omitempty"`
-	Message           *string `json:"message,omitempty"`
-	// True only with state=error for a failed input or tab command. Show the operation error without changing attachment, control ownership, capture health or displayed-frame authorization. It does not assert browser death and must not be combined with control_only. Absent/false retains ordinary lifecycle status semantics.
+	Message *string `json:"message,omitempty"`
+	// True only with state=error for a failed input or tab command. Show the operation error without changing attachment, capture health or displayed-frame authorization. It does not assert browser death. Absent/false retains ordinary lifecycle status semantics.
 	OperationOnly *bool   `json:"operation_only,omitempty"`
 	SessionId     *string `json:"session_id,omitempty"`
 	State         string  `json:"state"`
 	Type          string  `json:"type"`
+	// Sent with state=attached. True when people can watch the live browser on this installation but not use it (tools.browser.take_control_enabled is false). The server then refuses every input, tab and address command, and the panel says so. Absent/false means that the viewer can use the browser, also while an agent or another viewer does.
+	WatchOnly *bool `json:"watch_only,omitempty"`
 }
 
-// BrowserTabActionFrame — Client → server. A tab-management action on a live-browser session: switch the active tab, close a tab, or open a new (blank) tab. Honoured the same way as browser_input/browser_control — switch/close target the active browsing context's tab set. index is required for switch/close, ignored for open. See ADR-041.
+// BrowserTabActionFrame — Client → server. A tab-management action on a live-browser session: switch the active tab, close a tab, or open a new (blank) tab. Honoured the same way as browser_input — switch/close target the active browsing context's tab set. tab_id is required for switch/close, ignored for open. When that tab is no longer open, nothing is done and the server answers with browser_status(error). See ADR-041.
 type BrowserTabActionFrame struct {
 	Action       string  `json:"action"`
 	AgentId      *string `json:"agent_id,omitempty"`
 	ControlEpoch *int    `json:"control_epoch,omitempty"`
-	// Tab index for switch/close (ignored for open).
-	Index      *int    `json:"index,omitempty"`
-	InputEpoch *int    `json:"input_epoch,omitempty"`
-	SessionId  *string `json:"session_id,omitempty"`
-	Type       string  `json:"type"`
+	InputEpoch   *int    `json:"input_epoch,omitempty"`
+	SessionId    *string `json:"session_id,omitempty"`
+	// The id of the tab from browser_tabs, for switch/close (ignored for open).
+	TabId *string `json:"tab_id,omitempty"`
+	Type  string  `json:"type"`
 }
 
 // BrowserTabsFrame — Server → client. The current set of open tabs for a live-browser session and which one is active, broadcast whenever a tab is opened (e.g. a target=_blank click or window.open the agent/user followed), closed, switched, or its title/url changes. The SPA renders this as the panel's tab strip; the WebRTC capture always follows the active tab. See ADR-041.
@@ -357,7 +356,7 @@ type BrowserTabsFrame struct {
 	SessionId   *string `json:"session_id,omitempty"`
 	Tabs        []struct {
 		Active *bool   `json:"active,omitempty"`
-		Index  int     `json:"index"`
+		Id     string  `json:"id"`
 		Title  *string `json:"title,omitempty"`
 		Url    *string `json:"url,omitempty"`
 	} `json:"tabs"`
@@ -386,6 +385,8 @@ type BrowserVideoHealthFrame struct {
 	SessionId *string `json:"session_id,omitempty"`
 	// lost = the capture's ingest connection died and automatic recovery is starting; the panel has no video right now. recovering = an automatic recapture has just been issued (see `attempt`). recovered = video is flowing again; any error the panel was showing for this cause should be cleared. unrecoverable = the bounded recovery budget is spent and nothing further will be retried automatically — a terminal, named failure the operator must see.
 	State string `json:"state"`
+	// The tab this picture belongs to: its id from browser_tabs, not the CDP target identity. Always present together with capture_generation.
+	TabId *string `json:"tab_id,omitempty"`
 	// CDP page target identity for this capture generation. The encoder must verify its selected Chrome tab maps to this identity before offering.
 	TargetId *string `json:"target_id,omitempty"`
 	Type     string  `json:"type"`
@@ -444,8 +445,6 @@ type BrowserWebRTCStateFrame struct {
 	Active *bool `json:"active,omitempty"`
 	// True if the gateway currently offers WebRTC for this connection (the webrtc_enabled config flag is on, the platform/build supports it, and no runtime error has taken it out of service). False means the SPA must not send browser_webrtc_offer — there is no video for this connection until it becomes true.
 	Available bool `json:"available"`
-	// True if the active (or about-to-be-offered) media includes an audio track from the captured tab. Absent/false when audio is unavailable or not yet known.
-	HasAudio *bool `json:"has_audio,omitempty"`
 	// ADR-062 tier 3: the ICE servers this viewer should configure, including short-lived TURN credentials minted for it. Present only when the gateway runs the embedded relay.
 	IceServers []struct {
 		Credential *string  `json:"credential,omitempty"`
@@ -593,18 +592,6 @@ type ContextWindowNoticeFrame struct {
 type ContextWindowNoticeFrameNotice struct {
 	Kind    string `json:"kind"`
 	Message string `json:"message"`
-}
-
-// CreateImageResult — Tool-result payload of a create_image call that saved a picture. It travels as one JSON line at the top of the tool's text for the agent: in a tool_call_result frame's `result` and, after a reload, on ToolCall.result, as a plain text or as the `text` of a saved envelope. Other lines may stand above or below it, so a reader takes the first line that is a valid CreateImageResult. It has no discriminator key and travels inside a text, so it is deliberately NOT a $ref member of ToolCallResultFrame.result's oneOf, like BashSessionResult.
-type CreateImageResult struct {
-	// Library address of the picture. Absent when it is not saved in a Library.
-	LibraryRef *LibraryRef `json:"library_ref,omitempty"`
-	// Path of the saved picture, as the agent can use it (e.g. "images/red-boat.png").
-	Path string `json:"path"`
-	// Real file type. Present only when it differs from the asked one.
-	SavedAs *string `json:"saved_as,omitempty"`
-	// True when the picture was handed over for sending without an error, also with no tab open. False when it is saved but was not handed over.
-	Shown bool `json:"shown"`
 }
 
 // DelegationFailure — Structured tool-result payload emitted in the `result` field of a tool_call_result frame (status="error") when a delegation tool (spawn / subagent / task_create) is denied by the delegation policy (trust set / mode / depth). The SPA matches on the fixed error="delegation_denied" discriminator, but (policy 2026-07-16) only renders a distinct delegation-failure block in verbose chat or an ActivityPanel step context — the default thread presentation is the calling agent's own narration of the denial, not a dedicated SPA-rendered block. The frame's top-level `error` field carries the same `reason`.
@@ -853,20 +840,6 @@ type HistoryResultPreview struct {
 	Preview           string `json:"preview"`
 }
 
-// ImageFailed — Structured tool-result payload emitted when create_image made no usable picture or could not save it. ADR-060 family member: inline schema with a const `error` discriminator, one exported *Code constant in pkg/tools/result.go, a single producer routed through marshalWithinBudget, and an entry in scripts/check-no-handwritten-wire-types.sh's KNOWN_STRUCTURED_FAILURE_DISCRIMINATORS register. toolResult-channel (ADR-060 D2): it flows through ToolCallResultFrame.result live and ToolCall.Error on replay, hence its entry in that oneOf. No field ever holds text from the provider. A path the agent may not read is a PermissionDenied, not this payload.
-type ImageFailed struct {
-	// Fixed discriminator the SPA and the gateway allow-list match on.
-	Error string `json:"error"`
-	// What went wrong. It alone decides which link the SPA shows, never the text. Never shrunk.
-	Kind string `json:"kind"`
-	// Model-facing instruction on how to proceed, including whether the picture may already be charged. Shrunk only after reason.
-	Message string `json:"message"`
-	// The sentence for the person. marshalWithinBudget shrinks it first.
-	Reason string `json:"reason"`
-	// The tool that failed (create_image).
-	Tool string `json:"tool"`
-}
-
 // JudgeVerdictFrame — Server → client. Live push of a judge adjudication (ADR-049 D2/D4/NFR-5) — the WS carrier of a judge verdict. The other carrier is the persisted session-transcript entry (Message.type=judge_verdict / Message.verdict, contract C12); both carry the same shape so they cannot silently disagree.
 type JudgeVerdictFrame struct {
 	HistoryOrigin *HistoryEntryOrigin `json:"history_origin,omitempty"`
@@ -930,40 +903,26 @@ type LLMError struct {
 	Code string `json:"code"`
 	// Live-only technical detail; never persisted or replayed.
 	Detail *string `json:"detail,omitempty"`
-	// Structured facts about the FAILING attempt, assembled server-side (provider-messages spec §7.1 item 1). All fields optional — facts absent means the catalogue sentence renders. Deliberately closed to provider/model/request_id plus http_status and host (notifications spec §7.4) — no retry_after_seconds, no retry_at, no attempts, no max_attempts (OBS-103 — the SPA has no consumer for retry facts on the error frame; retry timing lives on the provider_retry frame, whose consumer is the indicator), no billing_url (D6), no error_id (no fetch path — §5/D1).
+	// Structured facts about the FAILING attempt, assembled server-side (provider-messages spec §7.1 item 1). All fields optional — facts absent means the catalogue sentence renders. Deliberately closed to provider/model/request_id ONLY — no retry_after_seconds, no retry_at, no attempts, no max_attempts (OBS-103 — the SPA has no consumer for retry facts on the error frame; retry timing lives on the provider_retry frame, whose consumer is the indicator), no billing_url (D6), no error_id (no fetch path — §5/D1).
 	Facts *struct {
-		Host       *string `json:"host,omitempty"`
-		HttpStatus *int    `json:"http_status,omitempty"`
-		Model      *string `json:"model,omitempty"`
-		Provider   *string `json:"provider,omitempty"`
-		RequestId  *string `json:"request_id,omitempty"`
+		Model     *string `json:"model,omitempty"`
+		Provider  *string `json:"provider,omitempty"`
+		RequestId *string `json:"request_id,omitempty"`
 	} `json:"facts,omitempty"`
-	// Network-vs-API class of the provider failure (notifications spec §7.4, §14.1). Absent for non-provider codes and for the unknown class.
-	FailureClass *string `json:"failure_class,omitempty"`
-	Message      string  `json:"message"`
-	// Trust flag (notifications spec §11.4 item 4; replaces provider_message, no alias). True when `message` is the sentence the server's assembly rendered from a catalogue variant with every slot filled from facts at the emit site, for any code. The browser shows `message` when this is true and the catalogue copy keyed on `code` otherwise. Set only by the server's assembly; persisted, so a reloaded session renders the same.
-	MessageAssembled *bool `json:"message_assembled,omitempty"`
-	// The provider's own error message, extracted (notifications spec §13.3) and masked (§15.1); persisted and replayed (amends ADR-051). The spec bound is 2,000 bytes; the server truncates by bytes, and this schema bounds characters, which a byte-bounded string never exceeds.
-	ProviderSays *string `json:"provider_says,omitempty"`
-	Retryable    bool    `json:"retryable"`
+	Message string `json:"message"`
+	// Server-authored subtype/trust flag (MAJ-104, C-14) — when true, `message` carries the server-assembled catalogue sentence, every slot filled (any code), and the SPA renders it; when absent or false, the SPA keeps today's catalogue-copy rendering keyed on `code` (e.g. the own-limiter's internal rate_limited text — RG-2). Set at write time by the agent's assembly path; the replay shape carries the same flag so a reloaded session renders identically.
+	ProviderMessage *bool `json:"provider_message,omitempty"`
+	Retryable       bool  `json:"retryable"`
 }
 
 // LLMErrorReplay — Replay-safe translated provider/LLM error with live-only detail omitted.
 type LLMErrorReplay struct {
 	// Error code. `judge_conclusion_failed` is an operational notice that the Judge's conclusion could not be fully saved or delivered; it ends no turn, so a client must not treat it as the end of the chat's running turn (issue #1306).
-	Code string `json:"code"`
-	// Persisted facts of the failing attempt (notifications spec §7.4, §11.4 item 5). Only the host travels on the replay shape; http_status and request_id stay live-only.
-	Facts *struct {
-		Host *string `json:"host,omitempty"`
-	} `json:"facts,omitempty"`
-	// Network-vs-API class of the provider failure (notifications spec §7.4, §14.1). Absent for non-provider codes and for the unknown class.
-	FailureClass *string `json:"failure_class,omitempty"`
-	Message      string  `json:"message"`
-	// Trust flag (notifications spec §11.4 item 4; replaces provider_message, no alias). True when `message` is the sentence the server's assembly rendered from a catalogue variant with every slot filled from facts at the emit site, for any code. The browser shows `message` when this is true and the catalogue copy keyed on `code` otherwise. Set only by the server's assembly; persisted, so a reloaded session renders the same.
-	MessageAssembled *bool `json:"message_assembled,omitempty"`
-	// The provider's own error message, extracted (notifications spec §13.3) and masked (§15.1); persisted and replayed (amends ADR-051). The spec bound is 2,000 bytes; the server truncates by bytes, and this schema bounds characters, which a byte-bounded string never exceeds.
-	ProviderSays *string `json:"provider_says,omitempty"`
-	Retryable    bool    `json:"retryable"`
+	Code    string `json:"code"`
+	Message string `json:"message"`
+	// Server-authored subtype/trust flag (MAJ-104, C-14), replay twin of the live LLMError flag — when true, `message` carries the persisted server-assembled catalogue sentence, every slot filled (any code), and the SPA renders it after reload; when absent or false, catalogue copy keyed on `code`, byte-identical to today (RG-2). No `facts` object on the replay shape (§7.1 item 3 — the persisted message itself carries the provider naming, C-13).
+	ProviderMessage *bool `json:"provider_message,omitempty"`
+	Retryable       bool  `json:"retryable"`
 }
 
 // LibraryChangedFrame — Server → client (D-107, cross-tab listing invalidation). Emitted by the Library REST write handlers after a mutation has landed, so every OTHER connected tab can drop its stale folder listing and refetch. Scope is deliberately coarse: clients invalidate every cached listing query for the named workspace; `path` and `reason` are informational (debugging, future refinement), never a scoping instruction. Broadcast, not addressed — the originating tab receives it too, where its own local invalidation makes the redundant one a no-op.
@@ -1051,7 +1010,7 @@ type MediaFrame struct {
 	// Per-session sequence number of this frame (#823 catch-up redesign). Optional: absent on an unsequenced copy. Keep in sync by hand with contracts/components/schemas/MediaFrame.yaml.
 	Seq       *int64 `json:"seq,omitempty"`
 	SessionId string `json:"session_id"`
-	// Id of the tool call that produced these media; grouping key (with the message) for page_thumbnails frames. A preview Retry result arrives as a new frame with the same tool_call_id. Also present on pictures made by create_image (presentation "inline"). Absent on all other inline media.
+	// Id of the tool call that produced these media; grouping key (with the message) for page_thumbnails frames. A preview Retry result arrives as a new frame with the same tool_call_id. Absent on ungrouped inline media.
 	ToolCallId *string `json:"tool_call_id,omitempty"`
 	Type       string  `json:"type"`
 }
@@ -1148,7 +1107,7 @@ type Notification struct {
 	Severity string             `json:"severity"`
 	Target   NotificationTarget `json:"target"`
 	Title    string             `json:"title"`
-	// NotificationKind — the closed catalogue of §6 (the 19 Part-1 kinds).
+	// NotificationKind — the closed catalogue of §6 (19 Part-1 kinds, plus stop_notice until landing 2).
 	Type        string  `json:"type"`
 	UpdatedAtMs *int64  `json:"updated_at_ms,omitempty"`
 	WorkspaceId *string `json:"workspace_id,omitempty"`
@@ -1252,15 +1211,9 @@ type PongFrame struct {
 // ProviderFallbackFrame — Server → client (provider-messages spec §7.1 item 3). Announces that a turn was answered by the fallback model because another candidate could not answer — the frame itself does NOT distinguish hard provider trouble from a cooldown skip (that distinction lives only in the once-per-pair note rate and the session transcript, C-18/MIN-103). No raw error text and no `reason` field (OBS-103) — unavailable_code is the one field that varies rendered text (D12 hint gate). Keep in sync by hand with contracts/components/schemas/ProviderFallbackFrame.yaml.
 type ProviderFallbackFrame struct {
 	AnsweredModel string `json:"answered_model"`
-	// Network-vs-API class of the provider failure (notifications spec §7.4, §14.1). Absent for non-provider codes and for the unknown class.
-	FailureClass *string `json:"failure_class,omitempty"`
-	// The provider's own error message, extracted and masked (notifications spec §7.4, §13.3, §15.1). Spec bound 2,000 bytes; enforced by the server.
-	ProviderSays *string `json:"provider_says,omitempty"`
 	// Per-session sequence number of this frame (#823 catch-up redesign). Optional: absent on an unsequenced copy. Keep in sync by hand with contracts/components/schemas/ProviderFallbackFrame.yaml.
-	Seq       *int64 `json:"seq,omitempty"`
-	SessionId string `json:"session_id"`
-	// The finished note sentence (notifications spec §7.4), byte-identical to the note persisted for that turn and replayed as ProviderFallbackNote.message.
-	Text             string `json:"text"`
+	Seq              *int64 `json:"seq,omitempty"`
+	SessionId        string `json:"session_id"`
 	TurnId           string `json:"turn_id"`
 	Type             string `json:"type"`
 	UnavailableCode  string `json:"unavailable_code"`
@@ -1269,24 +1222,18 @@ type ProviderFallbackFrame struct {
 
 // ProviderFallbackNote — Server → client. Replay carrier for a persisted fallback-model note (provider-messages spec §7.1 item 2, MAJ-010/C-17) — the note is persisted to the session transcript after the assistant answer (MIN-103/FB-2) and must not be a live-only orphan; on session reload the replay path emits this frame so the reloaded session renders the same note. The LIVE announcement is the separate provider_fallback frame. No seq (ReplayErrorFrame/ReplayMessageFrame pattern). Keep in sync by hand with contracts/components/schemas/ProviderFallbackNote.yaml.
 type ProviderFallbackNote struct {
-	AnsweredModel *string `json:"answered_model,omitempty"`
-	EntryId       string  `json:"entry_id"`
-	// Network-vs-API class of the provider failure (notifications spec §7.4, §14.1). Absent for non-provider codes and for the unknown class.
-	FailureClass  *string             `json:"failure_class,omitempty"`
-	HistoryOrigin *HistoryEntryOrigin `json:"history_origin,omitempty"`
-	Message       string              `json:"message"`
-	// The provider's own error message, extracted and masked (notifications spec §7.4, §13.3, §15.1). Spec bound 2,000 bytes; enforced by the server.
-	ProviderSays *string `json:"provider_says,omitempty"`
-	SessionId    string  `json:"session_id"`
-	Timestamp    string  `json:"timestamp"`
-	// Turn the note belongs to; missing on notes saved without one.
-	TurnId           *string `json:"turn_id,omitempty"`
-	Type             string  `json:"type"`
-	UnavailableCode  *string `json:"unavailable_code,omitempty"`
-	UnavailableModel *string `json:"unavailable_model,omitempty"`
+	AnsweredModel    *string             `json:"answered_model,omitempty"`
+	EntryId          string              `json:"entry_id"`
+	HistoryOrigin    *HistoryEntryOrigin `json:"history_origin,omitempty"`
+	Message          string              `json:"message"`
+	SessionId        string              `json:"session_id"`
+	Timestamp        string              `json:"timestamp"`
+	Type             string              `json:"type"`
+	UnavailableCode  *string             `json:"unavailable_code,omitempty"`
+	UnavailableModel *string             `json:"unavailable_model,omitempty"`
 }
 
-// ProviderRetryFrame — Server → client (provider-messages spec §7.1 item 3). Announces an automatic provider retry inside the turn's fallback-chain execution, or (issue #1664) the agent loop's own retry of a call that sent no response — the candidate about to be re-called, when it will be called (retry_at), and which attempt of max_attempts this is (C-8). C-2 (the #711 closure constraint) — built from NAMED FIELDS ONLY, never an `error` field or raw provider text; the countdown is computed from retry_at and sent_at client-side (C-11). The one exception is `provider_says` (notifications spec §7.4): the provider's message, extracted and masked by the server. Issue #1537: a helper's retry is published twice — to the helper's own chat without identity fields, and to the top chat with child_session_id and agent_id (both or neither, the anyOf below); a main-chat copy is cleared by the helper's provider_status ended or responding, never by the main chat's own turn end. Keep in sync by hand with contracts/components/schemas/ProviderRetryFrame.yaml.
+// ProviderRetryFrame — Server → client (provider-messages spec §7.1 item 3). Announces an automatic provider retry inside the turn's fallback-chain execution, or (issue #1664) the agent loop's own retry of a call that sent no response — the candidate about to be re-called, when it will be called (retry_at), and which attempt of max_attempts this is (C-8). C-2 (the #711 closure constraint) — built from NAMED FIELDS ONLY, never an `error` field or raw provider text; the countdown is computed from retry_at and sent_at client-side (C-11). Issue #1537: a helper's retry is published twice — to the helper's own chat without identity fields, and to the top chat with child_session_id and agent_id (both or neither, the anyOf below); a main-chat copy is cleared by the helper's provider_status ended or responding, never by the main chat's own turn end. Keep in sync by hand with contracts/components/schemas/ProviderRetryFrame.yaml.
 type ProviderRetryFrame struct {
 	// Issue #1537. Top-chat copy of a helper's notice only — the helper's agent (an id, never shown). Sent together with child_session_id.
 	AgentId *string `json:"agent_id,omitempty"`
@@ -1294,26 +1241,18 @@ type ProviderRetryFrame struct {
 	// Issue #1537. Top-chat copy of a helper's notice only — the helper's own chat. Sent together with agent_id.
 	ChildSessionId *string `json:"child_session_id,omitempty"`
 	// The classified provider condition that triggered the retry: the fallback chain's retry causes (rate_limited and the #1280 causes), `no_response` or `empty_reply` (issue #1664, the agent loop's own retry). Plain string, not an enum.
-	ErrorCode string `json:"error_code"`
-	// HTTP status of the failed attempt; technical details only (notifications spec §7.4).
-	HttpStatus  *int   `json:"http_status,omitempty"`
-	MaxAttempts int    `json:"max_attempts"`
-	Model       string `json:"model"`
-	Provider    string `json:"provider"`
-	// The provider's own error message, extracted and masked (notifications spec §7.4, §13.3, §15.1). Spec bound 2,000 bytes; enforced by the server.
-	ProviderSays *string `json:"provider_says,omitempty"`
-	// FailureReason (notifications spec §7.4, §14.1) of the observed cause. Keep in sync by hand with contracts/components/schemas/FailureReason.yaml.
-	Reason            *string `json:"reason,omitempty"`
-	RetryAfterSeconds int     `json:"retry_after_seconds"`
-	RetryAt           string  `json:"retry_at"`
-	SentAt            string  `json:"sent_at"`
+	ErrorCode         string `json:"error_code"`
+	MaxAttempts       int    `json:"max_attempts"`
+	Model             string `json:"model"`
+	Provider          string `json:"provider"`
+	RetryAfterSeconds int    `json:"retry_after_seconds"`
+	RetryAt           string `json:"retry_at"`
+	SentAt            string `json:"sent_at"`
 	// Per-session sequence number of this frame (#823 catch-up redesign). Optional: absent on an unsequenced copy. Keep in sync by hand with contracts/components/schemas/ProviderRetryFrame.yaml.
 	Seq       *int64 `json:"seq,omitempty"`
 	SessionId string `json:"session_id"`
-	// The finished cause sentence assembled by the server, without the retry clause (notifications spec §7.4, §11.4 item 3), for example "I can't reach OpenRouter: connection refused." The browser appends the one fixed retry clause, filled from retry_at, sent_at, attempt and max_attempts.
-	Text   string `json:"text"`
-	TurnId string `json:"turn_id"`
-	Type   string `json:"type"`
+	TurnId    string `json:"turn_id"`
+	Type      string `json:"type"`
 }
 
 // ProviderStatusFrame — Server → client (issues #1478 and #1280). The state of the model-provider call a running turn is waiting on: `waiting` (nothing has arrived since silent_since; this attempt ends at stall_at when known — the request timeout before the first response byte, the silence limit after it — and attempt/max_attempts count the agent loop's calls, issue #1664), `responding` (data arrives again, or the call returned, after a `waiting` notice), `recovered` (the call succeeded after `retries` automatic retries), `ended` (issue #1537, top-chat copy only: that helper turn has ended; the main chat removes the helper's named row). Issue #1537: a helper's status is published twice — to the helper's own chat without identity fields, and to the top chat with child_session_id and agent_id (both or neither, and `ended` only with them — the anyOf below). Named fields only, never provider text. Keep in sync by hand with contracts/components/schemas/ProviderStatusFrame.yaml.
@@ -1393,13 +1332,6 @@ type ReplayErrorPayload struct {
 // ReplayMessageFrame — Server → client persisted chat entry, delivered live or during session replay. Session-scoped (registered in SESSION_SCOPED_FRAME_TYPES); live publication uses the session hub, and transcript/snapshot projections remain unsequenced. A CHAT PROJECTION of the session's single append-only archive, not a provider-message or raw-storage type (session-core C-ARCHIVE / U2; FR-004/FR-005): the archive's private model payload (model_message), its body-free same-session consumption reference (type=model_ref / model_ref), its trusted source/return-route provenance and its disk/byte/view marks are disk-only and are never emitted on this frame, and entries that belong to the model view only are not replayed.
 type ReplayMessageFrame struct {
 	AgentId *string `json:"agent_id,omitempty"`
-	// File attachments associated with this message, as persisted.
-	Attachments []struct {
-		MimeType string `json:"mime_type"`
-		Path     string `json:"path"`
-		Size     int64  `json:"size"`
-		Type     string `json:"type"`
-	} `json:"attachments,omitempty"`
 	// #823 catch-up redesign §4.7. Present on a replayed user entry persisted with a client-supplied id. Keep in sync by hand with contracts/components/schemas/ReplayMessageFrame.yaml.
 	ClientMessageId *string `json:"client_message_id,omitempty"`
 	Content         string  `json:"content"`
@@ -1963,31 +1895,6 @@ type SubagentStateFrame struct {
 	Type      string `json:"type"`
 }
 
-// SystemLine — A server-authored, persisted chat line for a message that has no structured carrier (notifications spec §7.5, D79). The persisted content, shared by the live SystemLineFrame and by history (Message.system_line). Exactly the five fields of FR-L2-1: `details`, `in_progress`, `replaces_line_id`, `action` and `provider_says` are added only together with their first producer. Keep in sync by hand with contracts/components/schemas/SystemLine.yaml.
-type SystemLine struct {
-	// RFC 3339 time the line was created.
-	CreatedAt string `json:"created_at"`
-	// Stable id of the line. The client de-duplicates the live and history copies of one line by this id.
-	LineId string `json:"line_id"`
-	// Visual type of the line (notifications spec §7.5, R-SL-3).
-	LineType string `json:"line_type"`
-	// The lowest detail level that shows the line (notifications spec §7.5, §12.2, R-SL-5): `normal` shows at Normal, Verbose and Debug; `verbose` shows at Verbose and Debug only (record lines are `verbose`). Debug shows everything Verbose shows, so it has no value of its own here.
-	MinLevel string `json:"min_level"`
-	// Final wording, server-authored and written with the voice skill (notifications spec §7.5, §13.2). The browser never composes it.
-	Text string `json:"text"`
-}
-
-// SystemLineFrame — Server → client. Transport of one SystemLine (notifications spec §7.5). A live copy carries the hub-assigned `seq`; an entry-derived historical copy (replay or prepared history page) carries `history_origin`. Every copy carries one of the two: a historical copy without `history_origin` is invalid (DS-FRAME 11). Session-scoped. Keep in sync by hand with contracts/components/schemas/SystemLineFrame.yaml.
-type SystemLineFrame struct {
-	HistoryOrigin *HistoryEntryOrigin `json:"history_origin,omitempty"`
-	Line          SystemLine          `json:"line"`
-	// Per-session sequence number of this frame (#823 catch-up redesign), assigned by the gateway's per-session hub. Present on a live copy.
-	Seq *int64 `json:"seq,omitempty"`
-	// The chat session the line belongs to.
-	SessionId string `json:"session_id"`
-	Type      string `json:"type"`
-}
-
 // SystemOverloadFrame — Server → client system at capacity (FR-016, MAJ-009). Session-scoped (registered in SESSION_SCOPED_FRAME_TYPES); class not yet assigned by the ADR-057 W5 audit (FR-089).
 type SystemOverloadFrame struct {
 	Message   *string `json:"message,omitempty"`
@@ -2125,7 +2032,7 @@ type ToolCallResultFrame struct {
 	Error         *string             `json:"error,omitempty"`
 	HistoryOrigin *HistoryEntryOrigin `json:"history_origin,omitempty"`
 	ParentCallId  *string             `json:"parent_call_id,omitempty"`
-	// Tool return value. Any JSON type or null (null is the contract for error frames and cancelled calls with no admitted result). Sentinels TruncatedResult, MarshalErrorResult, and ToolResultRef are alternative shapes. Real oneOf (round-2 hardening, ADR-060 finding F1). The previous revision switched this to `anyOf` reasoning that branch 1's permissive `type: [object, array, ...]` already matched every object, so a genuine oneOf would double-match every $ref sentinel/family member against its own union. That diagnosis was correct but `anyOf` was the wrong fix: under `anyOf` nothing is ever rejected, including a malformed PermissionDenied missing `permanent` — the seven $refs below became unreachable as constraints, which nullifies ADR-060 §7 item 2's own rationale for admitting new members ("when the union is ever made executable, a member missing from it would be the silent-drop failure ADR-058 §7 item 4 warned about" — an anyOf over a universal branch can never be made executable). Fixed here with a real `oneOf`: the single permissive branch is split into (a) an unconditional non-object catch-all (array/string/number/boolean/null — the JSON Schema `required` keyword is inapplicable to non-object instances, so no exclusion is needed there) and (b) an object catch-all that excludes every reserved discriminator key the eleven $refs below use (seven at ADR-060 time; ADR-066 T066-01 added ToolArgumentRefusal and ToolResultRecallMark; #1452 D2 added HistoryResultPreview; #2310 added ImageFailed) — `_truncated`, `_marshal_error`, `_ref`, `_history_preview`, `error` — via `not: {anyOf: [{required: [...]}, ...]}`. With that split, exactly one branch matches a plain scalar/array/object and exactly one matches a valid named shape; a payload carrying a reserved key but failing its own $ref (e.g. PermissionDenied missing `permanent`) matches none and is correctly rejected, rather than silently passing through branch (b). ADR-034's external-file-$ref constraint does not block this — these are internal `#/components/schemas/...` refs (D4). Verified by compiling this exact file with santhosh-tekuri/jsonschema/v6: pkg/api/generated/contract_test.go wraps one fixture per family member in a real ToolCallResultFrame and validates it end-to-end; pkg/gateway/structured_failure_discriminator_coverage_test.go validates each producer's output standalone and asserts a malformed member is rejected. F13 follow-up hardening: the object catch-all's `error` exclusion below now keys on `error` being a STRING, not merely present — see that branch's own description for why (settleAskToolCallTranscript / buildSyncDelegateResult persist a boolean `error` flag on an ordinary object, which is not an attempt at any of the four `error`-keyed $refs and must still match the catch-all). Regression fixture: pkg/api/generated/tool_call_result_error_key_contract_test.go. Still documentary in the generated artifacts (ADR-060 D6): the asyncapi->Go converter (scripts/gen-asyncapi-go) and the TS/Zod generator both key off "is this schema a oneOf/anyOf with no top-level type", which is unchanged by this edit — TS still emits `result: z.unknown()`, Go still emits `Result any`. So this is a spec-correctness fix (the union now actually constrains what a conformant producer may emit) with no generated-code behavior change; the hand-written detectors (isPermissionDenied and friends) remain the real enforcement at the SPA read boundary.
+	// Tool return value. Any JSON type or null (null is the contract for error frames and cancelled calls with no admitted result). Sentinels TruncatedResult, MarshalErrorResult, and ToolResultRef are alternative shapes. Real oneOf (round-2 hardening, ADR-060 finding F1). The previous revision switched this to `anyOf` reasoning that branch 1's permissive `type: [object, array, ...]` already matched every object, so a genuine oneOf would double-match every $ref sentinel/family member against its own union. That diagnosis was correct but `anyOf` was the wrong fix: under `anyOf` nothing is ever rejected, including a malformed PermissionDenied missing `permanent` — the seven $refs below became unreachable as constraints, which nullifies ADR-060 §7 item 2's own rationale for admitting new members ("when the union is ever made executable, a member missing from it would be the silent-drop failure ADR-058 §7 item 4 warned about" — an anyOf over a universal branch can never be made executable). Fixed here with a real `oneOf`: the single permissive branch is split into (a) an unconditional non-object catch-all (array/string/number/boolean/null — the JSON Schema `required` keyword is inapplicable to non-object instances, so no exclusion is needed there) and (b) an object catch-all that excludes every reserved discriminator key the ten $refs below use (seven at ADR-060 time; ADR-066 T066-01 added ToolArgumentRefusal and ToolResultRecallMark; #1452 D2 added HistoryResultPreview) — `_truncated`, `_marshal_error`, `_ref`, `_history_preview`, `error` — via `not: {anyOf: [{required: [...]}, ...]}`. With that split, exactly one branch matches a plain scalar/array/object and exactly one matches a valid named shape; a payload carrying a reserved key but failing its own $ref (e.g. PermissionDenied missing `permanent`) matches none and is correctly rejected, rather than silently passing through branch (b). ADR-034's external-file-$ref constraint does not block this — these are internal `#/components/schemas/...` refs (D4). Verified by compiling this exact file with santhosh-tekuri/jsonschema/v6: pkg/api/generated/contract_test.go wraps one fixture per family member in a real ToolCallResultFrame and validates it end-to-end; pkg/gateway/structured_failure_discriminator_coverage_test.go validates each producer's output standalone and asserts a malformed member is rejected. F13 follow-up hardening: the object catch-all's `error` exclusion below now keys on `error` being a STRING, not merely present — see that branch's own description for why (settleAskToolCallTranscript / buildSyncDelegateResult persist a boolean `error` flag on an ordinary object, which is not an attempt at any of the four `error`-keyed $refs and must still match the catch-all). Regression fixture: pkg/api/generated/tool_call_result_error_key_contract_test.go. Still documentary in the generated artifacts (ADR-060 D6): the asyncapi->Go converter (scripts/gen-asyncapi-go) and the TS/Zod generator both key off "is this schema a oneOf/anyOf with no top-level type", which is unchanged by this edit — TS still emits `result: z.unknown()`, Go still emits `Result any`. So this is a spec-correctness fix (the union now actually constrains what a conformant producer may emit) with no generated-code behavior change; the hand-written detectors (isPermissionDenied and friends) remain the real enforcement at the SPA read boundary.
 	Result any `json:"result"`
 	// Per-session sequence number of this frame (#823 catch-up redesign). Optional: absent on an unsequenced copy. Keep in sync by hand with contracts/components/schemas/ToolCallResultFrame.yaml.
 	Seq       *int64 `json:"seq,omitempty"`
@@ -2315,7 +2222,6 @@ const (
 	WsFrameTypeNotificationChanged      WsFrameType = "notification_changed"
 	WsFrameTypeNotificationDeleted      WsFrameType = "notification_deleted"
 	WsFrameTypeNotificationCleared      WsFrameType = "notification_cleared"
-	WsFrameTypeSystemLine               WsFrameType = "system_line"
 	WsFrameTypeBrowserAttach            WsFrameType = "browser_attach"
 	WsFrameTypeBrowserInput             WsFrameType = "browser_input"
 	WsFrameTypeBrowserControl           WsFrameType = "browser_control"

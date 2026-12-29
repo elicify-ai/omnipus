@@ -1,31 +1,44 @@
 // The lasting goal-ending line. Copy comes from src/lib/goalOutcome.ts;
 // native disclosure behaviour is shared with helper events (spec §19–20).
-// The headline is drawn by the one system-line renderer (notifications spec
-// §11.1, §11.2 goal row): met is a resolved line, not met (rounds used up or
-// another ending) a warning line, stopped by you an info line.
 import type { ReactNode } from 'react'
-import { carrierToSystemLine } from '@/lib/system-line-adapter'
-import { describeGoalOutcome, type GoalOutcome } from '@/lib/goalOutcome'
+import { CheckCircle, StopCircle, WarningCircle } from '@phosphor-icons/react'
+import { cn } from '@/lib/utils'
+import { describeGoalOutcome, goalOutcomeHeadline, type GoalOutcome, type GoalOutcomeTone } from '@/lib/goalOutcome'
 import { OutcomeDisclosure } from './OutcomeDisclosure'
-import { SystemLine } from './SystemLine'
+
+const TONE_ICON = {
+  met: CheckCircle,
+  not_met: WarningCircle,
+  stopped: StopCircle,
+} as const
+
+const TONE_ICON_CLASS: Record<GoalOutcomeTone, string> = {
+  met: 'text-[var(--color-accent)]',
+  not_met: 'text-[var(--color-warning)]',
+  stopped: 'text-[var(--color-muted)]',
+}
 
 export interface GoalOutcomeRowProps {
   outcome: GoalOutcome
-  /** The transcript entry id of the ending; names the line (the goal id when absent). */
-  messageId?: string
-  sessionId?: string
 }
 
-export function GoalOutcomeRow({ outcome, messageId, sessionId }: GoalOutcomeRowProps): ReactNode {
+export function GoalOutcomeRow({ outcome }: GoalOutcomeRowProps): ReactNode {
   const copy = describeGoalOutcome(outcome)
-  const line = carrierToSystemLine({ type: 'goal_outcome', session_id: sessionId ?? '', message_id: messageId ?? outcome.goal_id, outcome })
-  if (line === null) return null
+  const Icon = TONE_ICON[copy.tone]
   return (
     <OutcomeDisclosure
-      label={line.text}
+      label={goalOutcomeHeadline(outcome)}
       data-testid="goal-outcome-line"
       data-goal-ending={outcome.ending}
       data-goal-tone={copy.tone}
+      icon={
+        <Icon
+          size={14}
+          weight="fill"
+          className={cn('mt-[var(--border-width-hairline)] shrink-0', TONE_ICON_CLASS[copy.tone])}
+          aria-hidden="true"
+        />
+      }
       detail={copy.detail && (
         <p
           data-testid="goal-outcome-detail"
@@ -35,14 +48,13 @@ export function GoalOutcomeRow({ outcome, messageId, sessionId }: GoalOutcomeRow
         </p>
       )}
     >
-      {/* A lasting ending is part of the record: it is never announced (§11.1). */}
-      <SystemLine
-        line={line}
-        provenance="history"
-        testId="goal-outcome-headline"
-        textLayout="fold"
-        settled
-      />
+      <span
+        data-testid="goal-outcome-headline"
+        className="block truncate group-open:whitespace-normal group-open:break-words"
+      >
+        <span className="font-medium text-[var(--color-secondary)]">{copy.label}</span>
+        <span className="text-[var(--color-muted)]"> — {outcome.goal_text}</span>
+      </span>
       {copy.summary && (
         <span
           data-testid="goal-outcome-summary"

@@ -53,10 +53,6 @@ type RetryInfo struct {
 	Reason      string    // failover reason of the failure being retried
 	SentAt      time.Time // server wall clock at emission
 	RetryAt     time.Time // SentAt + the full wait
-	// Err is the failure being retried, so the retry line can name its
-	// observed cause from the first retry (notifications spec §7.4).
-	// Observation only: nothing in the retry plan reads it (FR-063).
-	Err error
 }
 
 // RetryObserver receives one RetryInfo per DECIDED in-place retry — fired

@@ -231,7 +231,6 @@ func defaultToolPoliciesGeneral() map[string]string {
 		// preview_document (office-preview spec AD-13): read-only document
 		// preview; one commit with allStaticToolNames and the per-agent seeds.
 		"preview_document": "allow",
-		"create_image":     "allow",
 		// The operator approves each grant; see ADR-063 FR-7.2.
 		"request_mount": "ask",
 		// environment_setup (ADR-090 ES-FR-01): ceiling "ask" — the
@@ -406,10 +405,10 @@ func defaultToolPoliciesBrowser() map[string]string {
 		// browser_handover (ADR-085 BROWSER-FR-051, C-70): allow.
 		// This is a decision, not an inheritance — the browser
 		// family is NOT uniform (browser_upload_file above is
-		// "ask") — because handing the browser to the human is the
-		// conservative direction: the tool takes nothing and reaches
+		// "ask") — because asking a person to do a step is the
+		// conservative direction: the tool takes nothing and changes
 		// no page, and an "ask" on it would put an approval card
-		// between the agent and its own stand-down. Main/Worker defaults and
+		// before the request itself. Main/Worker defaults and
 		// every ordinary built-in role allow browser_handover (2026-10-22).
 		"browser_handover": "allow",
 		// browser_login — ask: it signs the agent in with a stored website

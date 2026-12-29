@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, screen, waitFor, within } from '@testing-library/react'
 import { SettingsScreen } from './SettingsScreen'
 import { SETTINGS_SECTIONS, type SettingsSectionId } from '../settings/settingsSections'
-import { BrowserSessionList, GatewayStatus, ImageModelList } from '@/lib/api/generated/schemas'
+import { BrowserSessionList, GatewayStatus } from '@/lib/api/generated/schemas'
 import { browserSessionsG1, renderG1, transportG1 } from '../../../tests/helpers/settings-gate-g1'
 
 // The fixed inventory comes from the approved Settings pages in the source
@@ -38,7 +38,6 @@ afterEach(() => {
 async function open(section: SettingsSectionId) {
   const transport = transportG1()
   Object.assign(transport.defaults, {
-    '/providers/image-models': ImageModelList.parse({ groups: [] }),
     '/programs': { entries: [], web_chat_allowed: false, revision: '2'.repeat(64) },
     // Complete response fields come from GatewayStatus.yaml, not the G1 stub.
     '/status': GatewayStatus.parse({ online: true, agent_count: 0, channel_count: 1, daily_cost: 0, version: '1.2.3' }),

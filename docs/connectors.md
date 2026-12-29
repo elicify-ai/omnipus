@@ -194,18 +194,6 @@ Under **Folder names**, **Sent folder name** and **Drafts folder name** tell Omn
 
 Back in the workspace, select **Mail** to open the [mailbox panel](mail.md#set-up-and-open-mail) and choose the agent's address. Email is not set up through the chat-connector **Configure** flow above.
 
-## Pictures an agent creates
-
-A picture an agent makes with `create_image` is always saved in the folder `images` of the agent's working folder, whatever the chat app does with it. What arrives in the chat app depends on the app:
-
-- Apps that carry pictures, such as Telegram, Discord and Slack, get the picture.
-- LINE gets one line of text with the file name in place of the picture.
-- WeCom may show a placeholder in place of the picture.
-- DingTalk, Google Chat, IRC, WhatsApp and Feishu on a 32-bit system do not get the picture.
-- In a main conversation fed by a chat app, the picture stays in that conversation and is visible in the web chat; it is not sent to the app on its own.
-
-Where the picture may not arrive, the agent is told that it is saved and does not claim that you received it. You find the file in `images`.
-
 ## Limits and things to watch
 
 - A saved secret is not shown again. Leave its field blank when editing if you want to keep the stored value.

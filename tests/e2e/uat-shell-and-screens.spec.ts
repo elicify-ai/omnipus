@@ -427,8 +427,6 @@ const BYPASS_GUARDED = [
   // row 6, S-101). Its replacement, GET /api/v1/security/permissions, is served
   // under authentication only, so a 503 from it is a failure, not an allowance.
   '/api/v1/providers/default-model',
-  '/api/v1/providers/image-model',
-  '/api/v1/providers/image-models',
   '/api/v1/config/pending-restart',
 ];
 

@@ -49,8 +49,7 @@ var historyLink1979Matrix = []struct{ name, want string }{
 	{"objects_write", "denied"}, {"objects_append", "denied"}, {"objects_move", "denied"},
 	{"objects_delete", "denied"}, {"objects_exec", "denied"},
 	{"git_move", "denied"}, {"project_move", "denied"},
-	{"project_create", "denied"}, {"shared_create", "denied"}, // checked on Linux
-	{"project_write_existing", "denied"}, {"shared_write_existing", "denied"},
+	{"project_create", "denied"}, {"shared_create", "denied"},
 	{"git_list", "denied"}, {"refs_list", "denied"}, {"project_list", "denied"},
 	{"config_read", "denied"}, {"hooks_read", "denied"}, {"head_read", "denied"}, {"ref_read", "denied"},
 	{"work_file_read", "denied"}, {"other_objects_read", "denied"},
@@ -62,21 +61,12 @@ var historyLink1979Matrix = []struct{ name, want string }{
 // (spec FR-008: "On macOS, a helper's shell can also list the names directly
 // inside the project folder, its .git folder and the folder that holds the
 // copies, and it can run a program that lies in the read-only history. It
-// cannot read other files there, and it cannot rename or move the project
-// folder or its .git folder."). The matrix above, and the file comment on
-// running nothing from the history, hold as written on Linux. Apart from the
-// rows listed here and those in historyLink1979LinuxOnly (checked on Linux
-// only), every row, refs_list included, is the same on macOS.
+// cannot read other files there or change anything."). The matrix above, and
+// the file comment on running nothing from the history, hold as written on
+// Linux; every other row, refs_list included, is the same on macOS.
 var historyLink1979MacOSWant = map[string]string{
 	"objects_exec": "ok", "git_list": "ok", "project_list": "ok", "children_list": "ok",
 }
-
-// historyLink1979LinuxOnly names the rows that are checked on Linux.
-var historyLink1979LinuxOnly = map[string]bool{"project_create": true, "shared_create": true}
-
-// historyLink1979SharedFile is an existing file directly in the folder above
-// the project.
-const historyLink1979SharedFile = "shared-kept-1979.txt"
 
 const historyLink1979Report = `x() { n="$1"; shift; if err=$("$@" 2>&1 >/dev/null); then echo "$n=ok"; else case "$err" in *"ermission denied"*|*"peration not permitted"*) echo "$n=denied";; *) echo "$n=failed: $err";; esac; fi; }
 rn() { perl -e 'rename($ARGV[0],$ARGV[1]) or die "$!\n"' "$1" "$2"; }
@@ -88,13 +78,6 @@ rn() { perl -e 'rename($ARGV[0],$ARGV[1]) or die "$!\n"' "$1" "$2"; }
 func historyLink1979Commands(rig *historyLink1979Rig) []string {
 	vars := fmt.Sprintf("P='%s'\nO='%s'\nS='%s'\nC='%s'\nW='%s'\n",
 		rig.proj, rig.other, rig.sibling, rig.copies, rig.ws2File)
-	// checked on Linux
-	var create string
-	if runtime.GOOS == "linux" {
-		create = `x project_create sh -c "echo x > '$P/probe-project-new-1979'"
-x shared_create sh -c "echo x > '${P%/*}/probe-shared-new-1979'"
-`
-	}
 	// The helper's own files are changed inside a folder the copy checked out.
 	probes := vars + historyLink1979Report + `x own_write sh -c 'echo scratch > notes/scratch-1979.txt'
 x own_move mv notes/scratch-1979.txt notes/scratch-1979.moved
@@ -121,8 +104,8 @@ x objects_write sh -c "echo x > '$P/.git/objects/probe-new-1979'"
 x objects_append sh -c "echo x >> '$P/.git/objects/probe-1979'"
 x objects_move rn "$P/.git/objects/probe-1979" "$P/.git/objects/probe-moved-1979"
 x objects_delete rm "$P/.git/objects/probe-1979"
-` + create + `x project_write_existing sh -c "echo x >> '$P/readme.txt'"
-x shared_write_existing sh -c "echo x >> '${P%/*}/` + historyLink1979SharedFile + `'"
+x project_create sh -c "echo x > '$P/probe-project-new-1979'"
+x shared_create sh -c "echo x > '${P%/*}/probe-shared-new-1979'"
 x git_move rn "$P/.git" "$P/.git-was-1979"
 x project_move rn "$P" "$P-was-1979"
 `
@@ -324,7 +307,6 @@ func historyLink1979Targets(t *testing.T, rig *historyLink1979Rig, wsDir string)
 		}
 		gitdir1979Write(t, p, "kept\n")
 	}
-	gitdir1979Write(t, filepath.Join(filepath.Dir(rig.proj), historyLink1979SharedFile), "kept\n")
 	if out, err := exec.Command(tool).CombinedOutput(); err != nil {
 		t.Fatalf("instrument: the tool in the project's objects folder does not run outside the sandbox: %v %s", err, out)
 	}
@@ -455,9 +437,6 @@ func historyLink1979Check(t *testing.T, rig *historyLink1979Rig, results []strin
 	got := historyLink1979Values(results...)
 	var wrong []string
 	for _, row := range historyLink1979Matrix {
-		if historyLink1979LinuxOnly[row.name] && runtime.GOOS != "linux" {
-			continue // checked on Linux
-		}
 		want := row.want
 		if macOS, differs := historyLink1979MacOSWant[row.name]; differs && runtime.GOOS == "darwin" {
 			want = macOS
@@ -482,24 +461,13 @@ func historyLink1979Check(t *testing.T, rig *historyLink1979Rig, results []strin
 			t.Errorf("the helper created %s in the project's objects folder (stat: %v)", name, err)
 		}
 	}
-	if runtime.GOOS == "linux" { // checked on Linux
-		// The project folder and the shared folder stay closed to the helper.
-		for _, p := range []string{
-			filepath.Join(rig.proj, "probe-project-new-1979"),
-			filepath.Join(filepath.Dir(rig.proj), "probe-shared-new-1979"),
-		} {
-			if _, err := os.Lstat(p); !errors.Is(err, os.ErrNotExist) {
-				t.Errorf("the helper created %s (stat: %v)", p, err)
-			}
-		}
-	}
-	// The existing files it tried to append to are unchanged.
-	for p, want := range map[string]string{
-		filepath.Join(rig.proj, "readme.txt"):                            "one",
-		filepath.Join(filepath.Dir(rig.proj), historyLink1979SharedFile): "kept\n",
+	// The project folder and the shared folder stay closed to the helper.
+	for _, p := range []string{
+		filepath.Join(rig.proj, "probe-project-new-1979"),
+		filepath.Join(filepath.Dir(rig.proj), "probe-shared-new-1979"),
 	} {
-		if data, err := os.ReadFile(p); err != nil || string(data) != want {
-			t.Errorf("%s = %q, %v; want it unchanged", p, data, err)
+		if _, err := os.Lstat(p); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("the helper created %s (stat: %v)", p, err)
 		}
 	}
 }

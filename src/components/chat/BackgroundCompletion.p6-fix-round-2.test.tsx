@@ -15,7 +15,6 @@ import { seedCanonicalSession } from '../../../tests/unit/fixtures/canonical-ses
 import captured from '../../../tests/p6-fix-round-2/hub-replay-errors.json'
 import { MessageItem } from './MessageItem'
 import { VirtualSystemMessageRow } from './SystemMessageRows'
-import { expectErrorLines } from '@/test/errorLine'
 
 vi.mock('@/lib/api', async (original) => ({
   ...await original<typeof import('@/lib/api')>(),
@@ -96,7 +95,7 @@ describe('R1: actual hub bytes survive the real socket parser', () => {
     open(captured.short.sessionId)
     receive(unnumberedShort())
     expect(messages(captured.short.sessionId)).toHaveLength(1)
-    expectErrorLines(document.body, captured.short.message) // §11.1 error line
+    expect(screen.getByText('Error', { exact: true })).toBeInTheDocument()
     expect(getDroppedFrameCount()).toBe(0)
   })
 
@@ -110,7 +109,7 @@ describe('R1: actual hub bytes survive the real socket parser', () => {
     expect.soft(messages(fixture.sessionId)[0], 'R1: full input text and saved error identity survive parsing').toMatchObject({
       content: fixture.message, status: 'error', errorEntryId: fixture.entryId,
     })
-    expectErrorLines(document.body, fixture.message, 1, { soft: true }) // R1: error presentation, not neutral completion
+    expect.soft(screen.queryByText('Error', { exact: true }), 'R1: actual error presentation, not neutral completion').toBeInTheDocument()
     if (kind === 'long') expect.soft(view.container.textContent, 'R1: rendered long output is not truncated').toContain('x'.repeat(4097))
     receive(fixture.raw)
     expect.soft(messages(fixture.sessionId), 'R1: repeated durable entry stays one notice').toHaveLength(1)
@@ -181,9 +180,6 @@ describe('R5: cold REST system/error uses the error presentation', () => {
     expect(fetchHistory, 'instrument: requested real REST history path').toHaveBeenCalledTimes(1)
     expect(messages(sid).find((message) => message.id === saved.id)).toMatchObject({ content: text, status: 'error' })
     expect(screen.getByText(text), 'R5: error text itself stays visible').toBeInTheDocument()
-    // R5: a saved system/error is never a neutral grey pill. In the older page,
-    // newer messages of the person's follow the error, so it is settled: muted
-    // sign and text, error line kept (§11.1 LK-6).
-    expectErrorLines(document.body, text, 1, { settled: mode === 'older' })
+    expect(screen.queryByText('Error', { exact: true }), 'R5: saved system/error must not use a neutral grey pill').toBeInTheDocument()
   })
 })

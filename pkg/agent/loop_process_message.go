@@ -140,15 +140,6 @@ func (pm *agentLoopProcessMessage) prepareTurn() {
 		approvalOrigin: pm.al.turnApprovalOrigin(pm.msg, pm.transcriptSessionID),
 	}
 
-	// ADR-085 BROWSER-FR-029: release a held browser wheel BEFORE this turn
-	// begins, if and only if msg.OperatorPrompt is true (set ONLY at the
-	// three operator-originated publish sites: websocket.go, sse.go,
-	// channels/base.go::HandleMessage — never here, never by the bus, never
-	// by the async notifier or a goal-loop follow-up). A nil hook (no
-	// gateway wired — headless/test builds) is a silent no-op. See
-	// browser_deferral.go for the hook's registration and the fail-closed
-	// contract on OperatorPrompt itself.
-	invokeBrowserWheelReleaseHookIfOperatorPrompt(pm.ctx, pm.msg, pm.transcriptSessionID)
 	pm.al.tellSignInCards(pm.msg, pm.transcriptSessionID)
 }
 

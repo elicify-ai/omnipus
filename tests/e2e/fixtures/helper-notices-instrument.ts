@@ -1,24 +1,8 @@
 import { expect, type Page, type TestInfo } from '@playwright/test';
 import { visibleNamed } from './helper-notices-harness';
-import { expectPainted, paintedText, visibleNamedRows } from './helper-notices-visible';
+import { expectPainted, visibleNamedRows } from './helper-notices-visible';
 import { checkFirstPaintInstrument } from './helper-notices-paint';
 import { checkCatchupInstrument } from './helper-notices-catchup';
-
-export async function checkDisplayContentsNoticeVisibility(page: Page) {
-  await page.setContent(`<main>
-    <div id="visible"><div style="display:contents"><p>Researcher: visible countdown 0:13</p><p style="display:none">Researcher: frozen countdown 0:14</p></div></div>
-    <div id="hidden"><div style="display:contents;visibility:hidden"><p>Hidden wrapper countdown</p></div></div>
-    <div id="transparent"><div style="display:contents;opacity:0"><p>Transparent wrapper countdown</p></div></div>
-    <div id="clipped" style="clip-path:inset(50%)"><div style="display:contents"><p>Clipped ancestor countdown</p></div></div>
-    <div id="overflow" style="height:0;overflow:hidden"><div style="display:contents"><p>Overflow-clipped ancestor countdown</p></div></div>
-  </main>`);
-  expect(await visibleNamedRows(page, 'Researcher', '0:14'), 'a hidden child of a boxless wrapper never supplies a named row').toEqual([]);
-  for (const id of ['hidden', 'transparent', 'clipped', 'overflow']) {
-    expect(await paintedText(page.locator(`#${id}`)), `${id}: a contents wrapper does not bypass visibility or clipping`).toEqual([]);
-  }
-  expect(await paintedText(page.locator('#visible')), 'painted text inside a boxless wrapper is still found').toEqual(['Researcher: visible countdown 0:13']);
-  expect(await visibleNamedRows(page, 'Researcher', '0:13'), 'the named row keeps just its own painted line').toEqual([{ text: 'Researcher: visible countdown 0:13', lines: 1 }]);
-}
 
 // Instrument controls, inside an existing product case: no added case, mocked
 // app, synthetic frame, paid model, or product PASS from this fixture page.
@@ -54,7 +38,6 @@ export async function checkNoticeVisibilityInstrument(page: Page, info: TestInfo
     expect(await visibleNamed(probe, 'R(1)+. [x]', 'current notice')).toEqual(['R(1)+. [x]: current notice']);
     await probe.setContent('<div><span hidden>not a prefix</span><p>Researcher: visible countdown 0:13</p></div>');
     expect(await visibleNamed(probe, 'Researcher', '0:13'), 'a hidden leading node cannot hide a real painted prefix').toEqual(['Researcher: visible countdown 0:13']);
-    await checkDisplayContentsNoticeVisibility(probe);
     await checkFirstPaintInstrument(probe, info);
     await checkCatchupInstrument(probe, info);
     await info.attach('painted-notice-instrument', { body: JSON.stringify({ hiddenLayouts: layouts, positivePaintedText: '0:13',

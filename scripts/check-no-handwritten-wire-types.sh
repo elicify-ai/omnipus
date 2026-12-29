@@ -514,32 +514,6 @@ func f(err error) string {
   _st_assert_contains "st24-found" "a_brand_new_fifth_member" "$OUT"
   _st_assert_contains "st24-rule"  "go-wire-discriminator" "$OUT"
 
-  # ── ST-25: Rule 4 — image_failed is governed, a near miss is not (#2310) ──
-  echo ""
-  echo "ST-25: Go {\"error\":\"image_failed\"} is NOT caught, {\"error\":\"image_failure\"} is caught"
-  _st_clear
-  _st_setup_go "pkg/tools/fixture.go" 'package tools
-
-import "fmt"
-
-func f(reason string) string {
-	return fmt.Sprintf(`{"error":"image_failed","reason":%q}`, reason)
-}
-'
-  OUT=$(_st_run)
-  _st_assert_not_contains "st25-skipped" "go-wire-discriminator" "$OUT"
-  _st_setup_go "pkg/tools/fixture.go" 'package tools
-
-import "fmt"
-
-func f(reason string) string {
-	return fmt.Sprintf(`{"error":"image_failure","reason":%q}`, reason)
-}
-'
-  OUT=$(_st_run)
-  _st_assert_contains "st25-found" "image_failure" "$OUT"
-  _st_assert_contains "st25-rule"  "go-wire-discriminator" "$OUT"
-
   # ── ST-14: doc header example has sufficient justification (meta-test) ─────
   echo ""
   echo "ST-14: doc header example justification is >=40 chars"
@@ -1046,8 +1020,6 @@ KNOWN_STRUCTURED_FAILURE_DISCRIMINATORS = {
     # ToolResultRecallMark; T066-04 producers + *Code constants).
     'tool_arguments_too_large',
     'tool_result_recall_mark',
-    # #2310 (ImageFailed in contracts/asyncapi.yaml, ImageFailedCode).
-    'image_failed',
 }
 
 # Matches both raw-string (`{"error":"x"}`) and interpreted-string

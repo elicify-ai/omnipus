@@ -2,11 +2,9 @@ package tools
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
-	"sync"
 
 	"github.com/elicify-ai/omnipus/pkg/task"
 	"github.com/elicify-ai/omnipus/pkg/workspace"
@@ -99,19 +97,6 @@ func (t *SetTodosTool) Execute(ctx context.Context, args map[string]any) *ToolRe
 		return ErrorResult("set_todos: no task store configured")
 	}
 
-	sessionID := ToolTranscriptSessionID(ctx)
-	if sessionID != "" {
-		unlock := lockScratchpadWrites(t.store, sessionID)
-		defer unlock()
-		// Check after taking the same lock as the close. A graceful Stop
-		// claims the turn before sweeping, without canceling this context yet.
-		// If Stop races a writer already past this check, its sweep sees the write.
-		canceled, _ := ctx.Value(scratchpadTurnCanceledKey{}).(func() bool)
-		if ctx.Err() != nil || (canceled != nil && canceled()) {
-			return ErrorResult("The checklist update was interrupted.")
-		}
-	}
-
 	goal, ok := args["outcome"].(string)
 	if !ok || goal == "" {
 		return ErrorResult("outcome is required")
@@ -135,6 +120,13 @@ func (t *SetTodosTool) Execute(ctx context.Context, args map[string]any) *ToolRe
 		return ErrorResult(fmt.Sprintf("could not resolve workspace: %v", wsErr))
 	}
 
+	// The checklist is scoped to the calling turn's transcript session
+	// (UAT B-1 runs 3 and 5): one agent's concurrent sessions each get their
+	// own card for the same goal and never see or archive each other's
+	// checklists. Empty session id (no transcript binding on the context)
+	// keeps the pre-scoping agent-wide behavior.
+	sessionID := ToolTranscriptSessionID(ctx)
+
 	// Find this agent's current active SCRATCHPAD task whose Title == goal.
 	existing, findErr := t.findActiveGoalTask(agentID, goal, sessionID)
 	if findErr != nil {
@@ -156,9 +148,12 @@ func (t *SetTodosTool) Execute(ctx context.Context, args map[string]any) *ToolRe
 		// (Scratchpad==false) are never touched. Session-scoped calls archive
 		// only their own session's cards — a concurrent session's open
 		// checklist is not "prior work" to close.
-		if archErr := archiveScratchpadCards(t.store, agentID, goal, sessionID); archErr != nil {
-			slog.Warn("set_todos: could not close all prior checklist cards; continuing with the new checklist",
-				"agent_id", agentID, "session_id", sessionID)
+		if archErr := t.archiveOtherScratchpadCards(agentID, goal, sessionID); archErr != nil {
+			slog.Warn("set_todos: could not archive prior scratchpad cards",
+				"agent_id", agentID,
+				"new_goal", goal,
+				"error", archErr,
+			)
 			// Non-fatal: proceed to create the new card even if archival partially fails.
 		}
 
@@ -230,84 +225,48 @@ func (t *SetTodosTool) findActiveGoalTask(agentID, goal, sessionID string) (*tas
 	return found, nil
 }
 
-type scratchpadTurnCanceledKey struct{}
-
-// WithScratchpadTurnCanceled carries the calling turn's live cancellation
-// check to set_todos. A graceful Stop can claim a turn before ctx is canceled.
-func WithScratchpadTurnCanceled(ctx context.Context, canceled func() bool) context.Context {
-	return context.WithValue(ctx, scratchpadTurnCanceledKey{}, canceled)
-}
-
-// scratchpadWrites serializes a chat's checklist updates and close. Each
-// entry lives only while an operation holds or waits for the chat lock.
-var scratchpadWrites = struct {
-	sync.Mutex
-	byChat map[scratchpadChat]*scratchpadWriteGroup
-}{byChat: make(map[scratchpadChat]*scratchpadWriteGroup)}
-
-type scratchpadChat struct{ dir, sessionID string }
-
-type scratchpadWriteGroup struct {
-	mu   sync.Mutex
-	refs int // guarded by scratchpadWrites, not mu
-}
-
-func lockScratchpadWrites(store *task.Store, sessionID string) func() {
-	key := scratchpadChat{dir: store.Dir(), sessionID: sessionID}
-	scratchpadWrites.Lock()
-	group := scratchpadWrites.byChat[key]
-	if group == nil {
-		group = &scratchpadWriteGroup{}
-		scratchpadWrites.byChat[key] = group
-	}
-	group.refs++
-	scratchpadWrites.Unlock()
-	group.mu.Lock()
-	return func() {
-		group.mu.Unlock()
-		scratchpadWrites.Lock()
-		defer scratchpadWrites.Unlock()
-		group.refs--
-		if group.refs == 0 {
-			delete(scratchpadWrites.byChat, key)
-		}
-	}
-}
-
-// CloseSessionScratchpads closes every agent's open checklist for this chat.
-// A blank session ID must never match legacy, unscoped cards.
-func CloseSessionScratchpads(store *task.Store, sessionID string) error {
-	if store == nil || sessionID == "" {
-		return nil
-	}
-	unlock := lockScratchpadWrites(store, sessionID)
-	defer unlock()
-	return archiveScratchpadCards(store, "", "", sessionID)
-}
-
-// archiveScratchpadCards is the single writer for a finished scratchpad. Goal
-// switches preserve the new title and affect only the acting agent. A chat
-// close instead matches its exact session across all agents and workspaces.
-func archiveScratchpadCards(store *task.Store, agentID, keepTitle, sessionID string) error {
-	tasks, err := store.List(task.Filter{AgentID: agentID})
+// archiveOtherScratchpadCards sets Status=done on every active scratchpad card
+// owned by agentID whose Title differs from the new goal. This enforces the
+// "at most one active scratchpad card" invariant without touching real
+// create_task cards (Scratchpad==false).
+//
+// sessionID scopes the archival: with it set, only cards from that same
+// transcript session are archived — a concurrent session's open checklist is
+// not "prior work" of this one (UAT B-1: two sessions of one agent used to
+// close each other's cards mid-run). An empty sessionID keeps the
+// pre-scoping agent-wide sweep.
+func (t *SetTodosTool) archiveOtherScratchpadCards(agentID, newGoal, sessionID string) error {
+	tasks, err := t.store.List(task.Filter{AgentID: agentID})
 	if err != nil {
 		return fmt.Errorf("list tasks: %w", err)
 	}
 	done := task.StatusDone
-	var errs []error
 	for i := range tasks {
 		tk := &tasks[i]
-		if !tk.Scratchpad || task.IsTerminal(tk.Status) {
+		if !tk.Scratchpad {
 			continue
 		}
-		if (keepTitle != "" && tk.Title == keepTitle) || (sessionID != "" && tk.OriginSessionID != sessionID) {
+		if tk.Title == newGoal {
 			continue
 		}
-		if _, err := store.Update(tk.ID, task.Patch{Status: &done}); err != nil {
-			errs = append(errs, fmt.Errorf("archive task %q: %w", tk.ID, err))
+		if task.IsTerminal(tk.Status) {
+			continue
+		}
+		if sessionID != "" && tk.OriginSessionID != sessionID {
+			continue
+		}
+		if _, updateErr := t.store.Update(tk.ID, task.Patch{Status: &done}); updateErr != nil {
+			slog.Warn("set_todos: could not archive scratchpad card",
+				"task_id", tk.ID,
+				"title", tk.Title,
+				"agent_id", agentID,
+				"error", updateErr,
+			)
+			// Return first error so callers can react, but we log each one.
+			return fmt.Errorf("archive %q: %w", tk.ID, updateErr)
 		}
 	}
-	return errors.Join(errs...)
+	return nil
 }
 
 // resolveWorkspaceID returns the workspace ID from the turn context or the

@@ -45,7 +45,7 @@ function expanded(node: React.ReactElement): string {
 }
 
 beforeEach(() => {
-  act(() => { useChatPreferencesStore.setState({ detailLevel: 'verbose' }) })
+  act(() => { useChatPreferencesStore.setState({ verboseChatEnabled: true }) })
 })
 
 afterEach(() => {

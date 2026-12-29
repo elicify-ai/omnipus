@@ -3,8 +3,7 @@
  * AC-8: [open] on a line in the thread navigates to the child session.
  * AC-9: verbose chat still renders a delegate call as a badge.
  * AC-10 render half: refusal reason, no [open].
- * AC-5 render half: non-verbose, a status call renders a name-only line, no badge
- * and no event line (S-65).
+ * AC-5 render half: non-verbose, a status call renders no badge and no line.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, within, act, cleanup } from '@testing-library/react'
@@ -171,7 +170,7 @@ beforeEach(() => {
   useSessionStore.setState({ activeSessionId: SID, activeAgentId: 'agent-1' })
   act(() => {
     useChatStore.getState().resetSession()
-    useChatPreferencesStore.setState({ detailLevel: 'normal' })
+    useChatPreferencesStore.setState({ verboseChatEnabled: false })
   })
 })
 
@@ -237,7 +236,7 @@ describe('ChatScreen delegation event lines', () => {
 
   it('AC-9: verbose chat still renders a delegate run as a badge', async () => {
     act(() => {
-      useChatPreferencesStore.setState({ detailLevel: 'verbose' })
+      useChatPreferencesStore.setState({ verboseChatEnabled: true })
     })
     seed([
       message('m1', 'Delegating.', [
@@ -254,7 +253,7 @@ describe('ChatScreen delegation event lines', () => {
     expect(document.querySelector('[data-testid="tool-call-badge"][data-tool="delegate"]')).not.toBeNull()
   })
 
-  it('AC-5 render half: non-verbose, a status call renders a name-only line, no badge and no event line', async () => {
+  it('AC-5 render half: non-verbose, a status call renders no badge and no line', async () => {
     const statusCall = {
       id: 'tc-status',
       tool: 'delegate',
@@ -264,7 +263,7 @@ describe('ChatScreen delegation event lines', () => {
     }
     // Non-vacuity for the badge: the same call renders a badge once verbose is on.
     act(() => {
-      useChatPreferencesStore.setState({ detailLevel: 'verbose' })
+      useChatPreferencesStore.setState({ verboseChatEnabled: true })
     })
     seed([message('m-verbose', 'Polling.', [statusCall])])
     await renderScreen()
@@ -273,7 +272,7 @@ describe('ChatScreen delegation event lines', () => {
 
     // Non-vacuity for the line: this screen does render a line when an event exists.
     act(() => {
-      useChatPreferencesStore.setState({ detailLevel: 'normal' })
+      useChatPreferencesStore.setState({ verboseChatEnabled: false })
     })
     eventBox.current = [
       { id: 'shown', kind: 'delegated', sessionId: SID, at: 1, anchorMessageId: 'm-line', agentName: 'Mia', title: 'Real', childSessionId: 'c1' },
@@ -287,7 +286,6 @@ describe('ChatScreen delegation event lines', () => {
     seed([message('m-status', 'Just a poll.', [statusCall])])
     await renderScreen()
     expect(document.querySelector('[data-testid="tool-call-badge"][data-tool="delegate"]')).toBeNull()
-    expect(document.querySelector('[data-testid="tool-call-compact-line"][data-tool="delegate"]')).not.toBeNull()
     expect(screen.queryByTestId('delegation-event-line')).toBeNull()
   })
 
@@ -476,7 +474,7 @@ describe('#2059 — helper lines and the still-working line sit in the composer 
     expect(lines, 'instrument: both lines rendered').toHaveLength(2)
     for (const line of lines) expectInComposerColumn(line, 1)
     const status = screen.getByTestId('assistant-connection-status')
-    expect(status).toHaveTextContent("Connection lost. The rest of the answer appears when you're connected again.")
+    expect(status).toHaveTextContent('still working')
     expectInComposerColumn(status, 1)
   })
 
@@ -588,7 +586,7 @@ describe('#2059 — helper lines and the still-working line sit in the composer 
     // mock's MessagePrimitive.Root keeps only className, so the reply root is
     // found by the row class it carries, not by its test id).
     const status = screen.getByTestId('assistant-connection-status')
-    expect(status).toHaveTextContent("Connection lost. The rest of the answer appears when you're connected again.")
+    expect(status).toHaveTextContent('still working')
     expectInComposerColumn(status, 1)
     const replyRoot = document.querySelector('.group.flex')
     expect(replyRoot, 'instrument: the reply root rendered').not.toBeNull()

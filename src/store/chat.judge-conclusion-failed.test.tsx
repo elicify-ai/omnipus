@@ -79,7 +79,7 @@ beforeEach(() => {
       connection: { send } as unknown as ReturnType<typeof useConnectionStore.getState>['connection'],
       isConnected: true, connectionError: null, liteMode: true,
     })
-    useChatPreferencesStore.setState({ detailLevel: 'normal' })
+    useChatPreferencesStore.setState({ verboseChatEnabled: false })
   })
 })
 
@@ -126,7 +126,7 @@ function startRealFrameSequence(): void {
 function emitConclusionNotice(): void {
   act(() => {
     // Deliberately session-scoped: no fake client_message_id refusal field,
-    // no message_assembled trust bypass, and no turn_id binding to the new turn.
+    // no provider_message trust bypass, and no turn_id binding to the new turn.
     useChatStore.getState().handleFrame({
       type: 'error', session_id: SID, message: 'disk full: raw backend diagnostic must not be ordinary copy',
       payload: { llm_error: {
@@ -148,15 +148,8 @@ describe('G5 — judge_conclusion_failed is a visible non-terminal notice', () =
     const notice = messages.find((m) => m.errorCode === CODE)
     expect(notice?.content, 'G5 real reducer must use curated copy, not unknown/raw text').toBe(COPY)
     expect(notice?.id, 'G5 notice must not replace the ongoing reply').not.toBe(MESSAGE)
-    expect(notice?.errorDetail, 'details are kept at every level (FR-040)').toBe('could not be saved: disk full')
-    expect(screen.queryByText(/could not be saved: disk full/), 'not drawn at Normal (FR-041)').toBeNull()
+    expect(notice?.errorDetail, 'G5 raw detail is Verbose-only').toBeUndefined()
     expect(screen.getByText(COPY), 'G5 ordinary chat must visibly render the notice').toBeInTheDocument()
-    // Control: at Verbose the same notice draws the detail, so the absence at
-    // Normal is not a blind check.
-    act(() => {
-      useChatPreferencesStore.setState({ detailLevel: 'verbose' })
-    })
-    expect(screen.getByText(/could not be saved: disk full/), 'drawn from Verbose (FR-041)').toBeInTheDocument()
   })
 
   it('preserves streaming, active-turn identity, continued tokens and the real Stop control', () => {

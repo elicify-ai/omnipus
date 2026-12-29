@@ -88,7 +88,6 @@ const ALL_CODES: LLMErrorCode[] = [
   'agent_request_limit',
   'tool_assembly_duplicate',
   'transcript_save_failed',
-  'reply_not_saved',
   'goal_state_unavailable',
   'external_cli_not_found',
   'external_cli_invalid_config',
@@ -247,8 +246,7 @@ describe('llm-error — codeToDisplay map', () => {
 
   it('ambiguous codes (network) name where to look instead of assigning blame', () => {
     expect(codeToAttribution.network).toBe('ambiguous')
-    expect(codeToDisplay.network.toLowerCase()).toContain('network or proxy')
-    expect(codeToDisplay.network.toLowerCase()).not.toContain('internet connection')
+    expect(codeToDisplay.network.toLowerCase()).toContain('internet connection')
   })
 })
 
@@ -413,10 +411,9 @@ describe('llm-error — sanitizeLegacyErrorMessage (D5)', () => {
 // Traces: RG-2, RG-3; C-14, MAJ-104, MIN-007; MAJ-001 iii; C-17.
 //
 // Oracles from the SPEC ONLY:
-//   - C-14: the SPA renders le.message ONLY when the entry carries the trust
-//     flag — never keyed on error code alone. The flag is `message_assembled`
-//     (notifications spec §11.4 item 4; it replaced `provider_message`, with no
-//     alias). Own-limiter rate_limited rows never carry it, so their replay
+//   - C-14: the SPA renders le.message ONLY when the entry carries the
+//     provider_message subtype flag — never keyed on error code alone.
+//     Own-limiter rate_limited rows never carry the flag, so their replay
 //     string stays byte-identical catalogue copy (RG-2/MIN-007 oracle).
 //   - Row 12 (RG-3), extended by issue #1340 and #1968: the templated codes
 //     (provider_auth_failed, rate_limited, quota_billing, model_retired,
@@ -446,22 +443,11 @@ describe('provider-messages — subtype trust gate (rows 12, 30)', () => {
         code,
         message: assembled,
         retryable: false,
-        message_assembled: true,
+        provider_message: true,
       }
       const display = getLLMErrorDisplay(le, false)
       expect(display.message).toBe(assembled) // RED: catalogue copy renders today
     }
-  })
-
-  // S-132 (notifications spec §11.4 item 4): the flag trusts the server's
-  // assembled sentence for any code, not only the templated ones.
-  it('shows the assembled sentence for a flagged code without a provider template', () => {
-    const sentence = "Omnipus couldn't save the Judge's conclusion: the disk is full."
-    const display = getLLMErrorDisplay(
-      { code: 'judge_conclusion_failed', message: sentence, retryable: false, message_assembled: true },
-      false,
-    )
-    expect(display.message).toBe(sentence)
   })
 
   it('row 30/RG-2/MIN-007: every code without the flag keeps byte-identical catalogue copy, even with a message set', () => {
@@ -505,7 +491,7 @@ describe('provider-messages — subtype trust gate (rows 12, 30)', () => {
     expect(display.message).not.toBe(le.message)
   })
 
-  it('MAJ-104/C-17: the live frame reader propagates the message_assembled flag', () => {
+  it('MAJ-104/C-17: the live frame reader propagates the provider_message flag', () => {
     const frame = {
       type: 'error',
       payload: {
@@ -513,16 +499,16 @@ describe('provider-messages — subtype trust gate (rows 12, 30)', () => {
           code: 'quota_billing',
           message: 'PROBE-ASSEMBLED-SENTENCE',
           retryable: false,
-          message_assembled: true,
+          provider_message: true,
         },
       },
     }
     const le = readLLMErrorFromFrame(frame)
     expect(le).toBeDefined()
-    expect(le?.message_assembled).toBe(true)
+    expect(le?.provider_message).toBe(true) // RED: reader drops the flag today
   })
 
-  it('MAJ-104/C-17: the replay frame reader propagates the message_assembled flag', () => {
+  it('MAJ-104/C-17: the replay frame reader propagates the provider_message flag', () => {
     const replay = {
       type: 'replay_error',
       payload: {
@@ -530,13 +516,13 @@ describe('provider-messages — subtype trust gate (rows 12, 30)', () => {
           code: 'quota_billing',
           message: 'PROBE-ASSEMBLED-SENTENCE',
           retryable: false,
-          message_assembled: true,
+          provider_message: true,
         },
       },
     }
     const le = readLLMErrorFromReplayFrame(replay)
     expect(le).toBeDefined()
-    expect(le?.message_assembled).toBe(true)
+    expect(le?.provider_message).toBe(true) // RED: reader drops the flag today
   })
 })
 
@@ -579,13 +565,12 @@ describe('provider-messages — row 6 TS half: provider_message catalogue biject
     expect(keys.length).toBe(8) // #1340 seven plus #1968 model_list_unavailable: exactly eight provider-message variants
   })
 
-  it('#1968 C1: the model_list_unavailable provider-message variant is the contract notice with a {model} slot', () => {
-    // Oracle: the catalogue in contracts/asyncapi.yaml (LLMError,
-    // model_list_unavailable), the #1968 C1 notice in the contract's current
-    // wording (#1604).
+  it('#1968 C1: the model_list_unavailable provider-message variant is the spec notice with a {model} slot', () => {
+    // Oracle: docs/specs/read-file-native-pdf.md section 5.6 C1, with the
+    // contract's {model} slot in place of the spec's <model>.
     const variants: Record<string, string | undefined> = llmErrorProviderMessages
     const c1 =
-      'PDF not sent: the model list is not loaded, so there is no way to check whether {model} reads PDFs. Restart the server; if this persists, check the "catalog" error in the log.'
+      'PDF not sent: the model list is not loaded, so Omnipus cannot check whether {model} reads PDFs. Restart Omnipus; if this persists, check the "catalog" error in the log.'
     expect(variants['model_list_unavailable']).toBe(c1)
   })
 
@@ -602,19 +587,18 @@ describe('provider-messages — row 6 TS half: provider_message catalogue biject
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Issue #1968 T27 (FR-3, S8): a turn that holds a PDF while no model list is
-// loaded ends with code `model_list_unavailable` and notice C1. Oracle: the
-// #1968 C1 notice in the contract's current wording (#1604,
-// contracts/asyncapi.yaml): "PDF not sent: the model list is not loaded, so
-// there is no way to check whether <model> reads PDFs. Restart the server; if
-// this persists, check the "catalog" error in the log." Checked by its
-// fragments, never read off the generated catalogue.
+// loaded ends with code `model_list_unavailable` and notice C1. Oracle: spec
+// docs/specs/read-file-native-pdf.md §5.6 C1 ("PDF not sent: the model list is
+// not loaded, so Omnipus cannot check whether <model> reads PDFs. Restart
+// Omnipus; if this persists, check the "catalog" error in the log.") — the
+// fixed content, checked by its fragments, never read off the catalogue.
 // ═══════════════════════════════════════════════════════════════════════════
 describe('issue #1968 T27 — model_list_unavailable renders notice C1', () => {
   const C1_FRAGMENTS = [
     'PDF not sent: the model list is not loaded',
-    'no way to check whether',
+    'cannot check whether',
     'reads PDFs',
-    'Restart the server',
+    'Restart Omnipus',
     'check the "catalog" error in the log',
   ]
 

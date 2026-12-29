@@ -39,7 +39,7 @@ const ways = [
 const row = () => screen.getByTestId('browser-tool-toggle')
 const dot = () => row().querySelector('span[aria-hidden="true"]')
 
-beforeEach(() => act(() => { useChatPreferencesStore.setState({ detailLevel: 'verbose' }) }))
+beforeEach(() => act(() => { useChatPreferencesStore.setState({ verboseChatEnabled: true }) }))
 afterEach(cleanup)
 
 describe.each(ways)('a browser action that did not get through, %s', (_way, show) => {

@@ -99,7 +99,6 @@ A frame that breaks the both-or-neither rule, or `ended` without child fields, i
   3. On attach, each helper turn's provider notices are re-sent in the order they were last published **within that turn** (scoped to that turn's `provider_retry:` / `provider_status:` items), so an older retry superseded by a later recovered line cannot reappear. Across turns, each turn keeps the position of its first notice, so the named rows come back in first-notice order (FR-009). (Correction 2026-11-16, chief ruling Q11 A: the earlier wording applied last-publish order across turns, which let a reload reorder the named rows and hide the longest-waiting helper behind the three-row cap.)
   4. **Non-incremental attach reconciles the named rows.** When an attach completes successfully as a full snapshot or as `live_only` (history unavailable, too-old cursor, or a gateway restart), the browser replaces that chat's named helper rows with exactly the rows the attach's projection delivered. Loaded history, the main agent's own notices and live frames released after the completion boundary are kept. A failed or superseded attach changes nothing. An incremental attach keeps relying on the replayed `ended`. No new snapshot field, stored tombstone or polling.
 - Nothing new is stored. Retry, silence and recovered notices stay live only and are never saved to a transcript.
-  - **24 Dec 2026:** "recovered" is replaced by §11.3 of the notifications spec (`docs/internal/specs/notifications-spec.md`, FR-L2-4): the turn that waited saves one record line, visible from Verbose. Retry and silence notices are still never saved (FR-011).
 
 ---
 
@@ -798,7 +797,6 @@ Correction 2026-11-15 (chief, Q1 A, 20:28Z): dataset row 3 used to expect `Retry
 - **FR-009**: The main chat MUST show at most three named rows, ordered by each helper turn's first notice, plus one summary row counting the rest without calling them waiting; a cleared row is replaced by the next one.
 - **FR-010**: The named-row area MUST have exactly one polite live region, whose text starts with the helper's name, changes only on a state change, and never on countdown ticks.
 - **FR-011**: System MUST NOT save retry, silence or recovered notices to any transcript, MUST NOT copy the fallback note to the main chat, and MUST NOT change channel retry messages.
-  - **24 Dec 2026:** "recovered" is replaced by §11.3 of the notifications spec (`docs/internal/specs/notifications-spec.md`, FR-L2-4): the turn that waited saves one record line, visible from Verbose. Retry and silence notices are still never saved.
 - **FR-012**: When a helper turn that left a main-chat copy ends, the top chat MUST receive exactly one `provider_status` `ended` for that turn.
 
 ## Success Criteria

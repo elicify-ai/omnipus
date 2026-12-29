@@ -191,7 +191,7 @@ it('holds composite estimates while reading through an 80→40 split and an olde
     const messages = useChatStore.getState().messages
     const readerOrder = useChatStore.getState().history.readerPositions
     const generation = useChatStore.getState().history.viewGeneration
-    const verbose = useChatPreferencesStore.getState().detailLevel
+    const verbose = useChatPreferencesStore.getState().verboseChatEnabled
     const initialPrefix = content.getBoundingClientRect().top + region.scrollTop
     const initialWidth = region.getBoundingClientRect().width
 
@@ -203,7 +203,7 @@ it('holds composite estimates while reading through an 80→40 split and an olde
     expect(useChatStore.getState().history.readerPositions, 'source order/count is unchanged by the split').toBe(readerOrder)
     expect(useChatStore.getState().history.viewGeneration).toBe(generation)
     expect(useSessionStore.getState().activeSessionId).toBe(MAIN_ID)
-    expect(useChatPreferencesStore.getState().detailLevel).toBe(verbose)
+    expect(useChatPreferencesStore.getState().verboseChatEnabled).toBe(verbose)
     expect(region.getBoundingClientRect().width).toBe(initialWidth)
     expect(content.getBoundingClientRect().top + region.scrollTop, 'no boundary-prefix change can rescue the average dependency').toBe(initialPrefix)
     expect(mounted().map(row => row.getBoundingClientRect().height), 'outer sizes remain80 despite the40+40 internal split').toStrictEqual(Array(mounted().length).fill(80))
@@ -345,7 +345,7 @@ it('keeps undrawn estimates through an average change inside a fixed mounted win
   const messages = useChatStore.getState().messages
   const readerOrder = useChatStore.getState().history.readerPositions
   const generation = useChatStore.getState().history.viewGeneration
-  const verbose = useChatPreferencesStore.getState().detailLevel
+  const verbose = useChatPreferencesStore.getState().verboseChatEnabled
   const initialPrefix = content.getBoundingClientRect().top + region.scrollTop
   const initialWidth = region.getBoundingClientRect().width
   const initialTop = region.scrollTop
@@ -386,7 +386,7 @@ it('keeps undrawn estimates through an average change inside a fixed mounted win
     expect(useChatStore.getState().history.readerPositions).toBe(readerOrder)
     expect(useChatStore.getState().history.viewGeneration).toBe(generation)
     expect(useSessionStore.getState().activeSessionId).toBe(MAIN_ID)
-    expect(useChatPreferencesStore.getState().detailLevel).toBe(verbose)
+    expect(useChatPreferencesStore.getState().verboseChatEnabled).toBe(verbose)
     expect(region.getBoundingClientRect().width).toBe(initialWidth)
     expect(region.getBoundingClientRect().height).toBe(80)
     expect(region.scrollTop).toBe(initialTop)

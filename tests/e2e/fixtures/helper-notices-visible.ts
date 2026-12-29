@@ -13,17 +13,12 @@ export function readPaintedRows(nodes: Element[], options: { prefix: string; cla
     const parent = element.parentElement ? clip(element.parentElement) : { ok: true, left: 0, right: innerWidth, top: 0, bottom: innerHeight };
     const value = { ...parent };
     if (value.ok) {
-      value.ok = element instanceof HTMLElement && !element.matches(excluded);
+      value.ok = element instanceof HTMLElement && !element.matches(excluded) &&
+        element.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
       if (value.ok) {
         const css = getComputedStyle(element);
-        // A contents wrapper has no box for checkVisibility or overflow geometry.
-        // Its own visibility and its ancestors still constrain the painted text.
-        const boxless = css.display === 'contents';
-        const visible = boxless
-          ? css.visibility === 'visible' && css.contentVisibility !== 'hidden'
-          : element.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
-        value.ok = visible && css.clip === 'auto' && css.clipPath === 'none' && css.opacity !== '0';
-        if (visible && !boxless && /hidden|clip|auto|scroll/.test(css.overflowX + css.overflowY)) {
+        value.ok = css.clip === 'auto' && css.clipPath === 'none' && css.opacity !== '0';
+        if (/hidden|clip|auto|scroll/.test(css.overflowX + css.overflowY)) {
           const box = element.getBoundingClientRect();
           if (/hidden|clip|auto|scroll/.test(css.overflowX)) {
             value.left = Math.max(value.left, box.left); value.right = Math.min(value.right, box.right);

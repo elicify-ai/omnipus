@@ -13,9 +13,9 @@
 import { act } from '@testing-library/react'
 import { beforeEach, afterEach, expect, it } from 'vitest'
 import type { MediaFrame, MediaPart } from '@/lib/api/generated/asyncapi-types'
-import type { Attachment, Message } from '@/lib/api/generated/openapi-types'
+import type { Message } from '@/lib/api/generated/openapi-types'
 import { entry } from '../../tests/chat-history-paging/fixtures'
-import { bucket, reset, cleanup } from '../../tests/chat-history-paging/final-gate-harness'
+import { reset, cleanup } from '../../tests/chat-history-paging/final-gate-harness'
 import {
   SID, TURN, assistantRows, begin, empty, native, prose, rest,
 } from '../../tests/chat-history-paging/s11-fold-harness'
@@ -164,9 +164,12 @@ it('shows two cards when one turn sends two files that share a name', () => {
   ])
 })
 
-it('keeps both files once on the saved user message and off the assistant card', async () => {
-  // A saved copy of the person's message keeps their files; the user-row
-  // boundary still separates those files from the assistant's sent-file card.
+it('does not copy a user upload onto the assistant card when the saved record wins', () => {
+  // BS-5.4: the sent-file card is assistant media. A REST page is not a path for
+  // it, and a user upload is a different row (chat-history paging: a user row is
+  // a boundary). The snapshot commit rebinds that user row to the saved record,
+  // which has no card. The assistant-only keep must not write the uploads back
+  // onto the saved user text, and must not put them on the assistant card.
   act(() => {
     useChatStore.getState().sendMessage('two files', {
       clientMessageId: 'user-uploads',
@@ -180,28 +183,9 @@ it('keeps both files once on the saved user message and off the assistant card',
   native([savedUser, ...turn.sources], false, turn.frames)
   const user = useChatStore.getState().sessionsById[SID]?.messagesById['user-uploads']
   expect(user, 'instrument: the saved user row is in the committed snapshot').toBeDefined()
-  expect(user?.media, 'both uploads stay once when the first saved copy omits them').toEqual([USER_NOTE, USER_SLIDE])
+  expect(user?.media, 'BS-5.4: a saved user record has no upload card to restore').toBeUndefined()
   const assistantMedia = foldedRow().media ?? []
   expect(assistantMedia, 'BS-5.4: the assistant card is still plan.md, not the user uploads').toEqual([PLAN_CARD])
   expect(assistantMedia.some(item => item.url === USER_NOTE.url || item.url === USER_SLIDE.url),
     'a user row is a boundary: its uploads are not on the assistant card').toBe(false)
-
-  const files: Attachment[] = [
-    { type: 'file', path: 'uploads/note-a.md', size: 12, mime_type: 'text/markdown' },
-    { type: 'image', path: 'uploads/slide.png', size: 64, mime_type: 'image/png' },
-  ]
-  const savedRecords = [{ ...savedUser, attachments: files }, ...turn.sources]
-  await rest(savedRecords)
-  const withFiles = bucket().messagesById['user-uploads']
-  expect(withFiles?.role === 'user' ? withFiles.attachments : undefined, 'the later file list is kept on the same saved message').toEqual(files)
-  expect(withFiles?.media, 'the displayed copies of the uploads are not appended again').toEqual([USER_NOTE, USER_SLIDE])
-  expect(bucket().messageOrder.filter(id => bucket().messagesById[id]?.role === 'user')).toEqual(['user-uploads'])
-
-  cleanup()
-  reset()
-  begin()
-  await rest(savedRecords)
-  expect(bucket().messageOrder.filter(id => bucket().messagesById[id]?.role === 'user')).toEqual(['user-uploads'])
-  const reopened = bucket().messagesById['user-uploads']
-  expect(reopened?.role === 'user' ? reopened.attachments : undefined, 'freshly loaded history retains both files once').toEqual(files)
 })

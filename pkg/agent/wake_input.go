@@ -250,9 +250,7 @@ func (al *AgentLoop) admitSteeringInput(ts *turnState, msg providers.Message, co
 		return include, err
 	}
 	_, err := ts.appendWindowMessage(msg, al.inputProducer(ts))
-	// §13.8.5 B7 steering: a steering input is admitted inside the iteration
-	// loop, so earlier work of the turn may have run; never "not sent".
-	return err == nil, markNotSavedStage(err, notSavedSteeringAdmission)
+	return err == nil, err
 }
 
 func (al *AgentLoop) prepareSavedSystemWake(ctx context.Context, sessionID, messageID, agentID string) (saved, consumed bool, err error) {

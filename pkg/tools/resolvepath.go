@@ -42,7 +42,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	"github.com/elicify-ai/omnipus/pkg/audit"
 	"github.com/elicify-ai/omnipus/pkg/config"
@@ -51,9 +50,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/fspolicy"
 	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/media"
-	"github.com/elicify-ai/omnipus/pkg/pathsafe"
 	"github.com/elicify-ai/omnipus/pkg/skills"
-	"github.com/elicify-ai/omnipus/pkg/testseam"
 	"github.com/elicify-ai/omnipus/pkg/workspace"
 )
 
@@ -684,182 +681,6 @@ func (h *PathHandle) emitSkillsWriteAuditIfNeeded() {
 		return
 	}
 	emitSkillPathWriteAudit(*h.skillsWriteAudit, h.abs)
-}
-
-// maxNewNameNumber is the highest number WriteNew tries, as the Library does.
-const maxNewNameNumber = 1000
-
-// WriteNew creates a new file with this name in the handle's folder and returns
-// the name it really got. It never replaces a file: a taken name, whatever the
-// case of its letters, gets a number, and a name that is too long is shortened.
-// h is the handle of the FOLDER; name is one name, not a path.
-func (h *PathHandle) WriteNew(name string, data []byte) (finalName string, err error) {
-	return h.writeNew(name, func(f *os.File) error {
-		if _, werr := f.Write(data); werr != nil {
-			return fmt.Errorf("failed to write the new file: %w", werr)
-		}
-		if serr := f.Sync(); serr != nil {
-			return fmt.Errorf("failed to sync the new file: %w", serr)
-		}
-		return nil
-	})
-}
-
-// UnfinishedFileError is what WriteNew returns when writing the new file
-// failed and removing that unfinished file failed too: the file is still in
-// the folder. Both errors can name the path.
-type UnfinishedFileError struct {
-	Write   error // why the file was not written
-	Cleanup error // why it was not removed
-}
-
-func (e *UnfinishedFileError) Error() string { return errors.Join(e.Write, e.Cleanup).Error() }
-
-// Unwrap gives both errors to errors.Is and errors.As.
-func (e *UnfinishedFileError) Unwrap() []error { return []error{e.Write, e.Cleanup} }
-
-// writeNew is WriteNew with the writing left to write, which gets the file just
-// created. If write or closing fails, only that file is removed; if that fails
-// as well, the error is an *UnfinishedFileError.
-func (h *PathHandle) writeNew(name string, write func(*os.File) error) (string, error) {
-	if err := h.checkNewFilesAllowed(); err != nil {
-		return "", err
-	}
-	if err := validateNewFileName(name); err != nil {
-		return "", err
-	}
-	folder, err := h.root.OpenRoot(h.rel)
-	if err != nil {
-		return "", fmt.Errorf("failed to open the folder: %w", err)
-	}
-	defer folder.Close()
-
-	f, finalName, err := createNumbered(folder, name)
-	if err != nil {
-		return "", err
-	}
-	// Both gates fail nothing in a normal build.
-	if err = testseam.NewFileFailure(testseam.NewFileWrite); err == nil {
-		err = write(f)
-	}
-	if cerr := f.Close(); err == nil && cerr != nil {
-		err = fmt.Errorf("failed to close the new file: %w", cerr)
-	}
-	if err == nil {
-		return finalName, nil
-	}
-	rerr := testseam.NewFileFailure(testseam.NewFileCleanup)
-	if rerr == nil {
-		rerr = folder.Remove(finalName)
-	}
-	if rerr != nil {
-		return "", &UnfinishedFileError{
-			Write: err, Cleanup: fmt.Errorf("failed to remove the unfinished file: %w", rerr),
-		}
-	}
-	return "", err
-}
-
-// CheckWritable creates the handle's folder if it is missing and proves that a
-// file can be written there, with a small test file that it removes again.
-func (h *PathHandle) CheckWritable() error {
-	if err := h.checkNewFilesAllowed(); err != nil {
-		return err
-	}
-	if err := h.MkdirAll(0o755); err != nil {
-		return err
-	}
-	folder, err := h.root.OpenRoot(h.rel)
-	if err != nil {
-		return fmt.Errorf("failed to open the folder: %w", err)
-	}
-	defer folder.Close()
-
-	f, name, err := openExclusiveTempInRoot(folder)
-	if err != nil {
-		return err
-	}
-	_, werr := f.WriteString("test")
-	return errors.Join(werr, f.Close(), folder.Remove(name))
-}
-
-// checkNewFilesAllowed refuses every handle that is not an ordinary writable
-// folder inside a root.
-func (h *PathHandle) checkNewFilesAllowed() error {
-	if h.readOnly {
-		return ErrHandleReadOnly
-	}
-	if h.skillWrite != nil || h.skillsWriteAudit != nil || h.root == nil {
-		return fmt.Errorf("%w: new files are only created in an ordinary folder", ErrCarveOut)
-	}
-	return nil
-}
-
-// validateNewFileName checks one file name against the strictest rules, on every
-// system. A name that is only too long passes, because WriteNew shortens it.
-func validateNewFileName(name string) error {
-	if strings.ContainsAny(name, `/\`) {
-		return errors.New("invalid file name: it contains a folder separator")
-	}
-	rules := pathsafe.SanitizeRules
-	rules.MaxComponentRunes = 0
-	if err := rules.ValidateComponent(name); err != nil {
-		return fmt.Errorf("invalid file name: %w", err)
-	}
-	return nil
-}
-
-// createNumbered creates name in folder, or the first free "name (n).ext".
-func createNumbered(folder *os.Root, name string) (*os.File, string, error) {
-	entries, err := fs.ReadDir(folder.FS(), ".")
-	if err != nil {
-		return nil, "", fmt.Errorf("failed to read directory: %w", err)
-	}
-	taken := make([]string, 0, len(entries))
-	for _, entry := range entries {
-		taken = append(taken, entry.Name())
-	}
-	for n := range maxNewNameNumber + 1 {
-		number := ""
-		if n > 0 {
-			number = fmt.Sprintf(" (%d)", n)
-		}
-		candidate := fitFileName(name, number)
-		if _, found := pathsafe.FindFold(taken, candidate); found {
-			continue
-		}
-		f, err := folder.OpenFile(candidate, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-		if err == nil {
-			return f, candidate, nil
-		}
-		if !errors.Is(err, os.ErrExist) {
-			return nil, "", fmt.Errorf("failed to create the new file: %w", err)
-		}
-	}
-	return nil, "", fmt.Errorf("no free name in this folder: %w", os.ErrExist)
-}
-
-// fitFileName puts number before the ending of name. If the result is too long,
-// the part before the number is cut at its end, never inside a character.
-func fitFileName(name, number string) string {
-	ending := filepath.Ext(name)
-	if utf8.RuneCountInString(ending) > pathsafe.MaxComponentNameLength/2 {
-		ending = "" // a dot somewhere in a long name, not an ending
-	}
-	stem := strings.TrimSuffix(name, ending)
-	tail := number + ending
-	tooLong := func() bool {
-		return len(stem)+len(tail) > pathsafe.MaxComponentNameBytes ||
-			utf8.RuneCountInString(stem)+utf8.RuneCountInString(tail) > pathsafe.MaxComponentNameLength
-	}
-	if !tooLong() {
-		return stem + tail
-	}
-	for tooLong() {
-		_, size := utf8.DecodeLastRuneInString(stem)
-		stem = stem[:len(stem)-size]
-	}
-	return strings.TrimRight(stem, " .") + tail
 }
 
 // ReadDir lists the handle's target directory.

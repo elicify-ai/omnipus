@@ -79,10 +79,6 @@ Omnipus connects to any IRC server via a persistent TCP connection (optionally T
 - **Group chat trigger.** In IRC channels (targets starting with `#` or `&`), the group trigger controls response. The most common IRC convention — `botnick: message` or `botnick, message` — is recognized as a mention and the prefix is stripped before the message reaches the agent.
 - **Direct messages.** PRIVMSGs sent directly to the bot's nick (not to a channel) are always handled without trigger filtering.
 
-## Pictures an agent creates
-
-IRC does not get a picture an agent makes with `create_image`. The picture is always saved in the folder `images` of the agent's working folder, and the agent is told that it may not have arrived. See [Connectors](../connectors.md#pictures-an-agent-creates).
-
 ## Starting messages
 
 Starting messages is not supported yet on this platform; the agent only answers. See [Starting messages](../connectors.md#starting-messages).

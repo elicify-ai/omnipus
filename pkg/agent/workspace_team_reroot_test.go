@@ -391,11 +391,7 @@ func eventKinds(events []Event) []string {
 }
 
 func TestRunTurn_MemberWorkDirUnavailable_EmitsAndPersistsWorkspaceUnavailable(t *testing.T) {
-	// Use a short fixture name so the opaque-token mask does not redact the path.
-	root, err := os.MkdirTemp("", "ws-")
-	require.NoError(t, err)
-	t.Cleanup(func() { assert.NoError(t, os.RemoveAll(root)) })
-	tmpHome := filepath.Join(root, "home")
+	tmpHome := t.TempDir()
 	t.Setenv("OMNIPUS_HOME", tmpHome)
 
 	agentWorkspaceDir := filepath.Join(tmpHome, "agents", "main")
@@ -448,16 +444,11 @@ func TestRunTurn_MemberWorkDirUnavailable_EmitsAndPersistsWorkspaceUnavailable(t
 		}
 	}
 	require.NotEmpty(t, errPayloads, "live frame must carry the work-dir failure; events=%v", eventKinds(events))
-	// Notifications spec :1226,2246–2248: the sentence names the actual folder and OS reason.
-	wantPath := filepath.Join(wsDir, "work")
-	var independentOSError *os.PathError
-	require.ErrorAs(t, os.MkdirAll(wantPath, 0o755), &independentOSError, "the fixture's file cannot be opened as a directory")
-	want := "I couldn't open my working folder (" + wantPath + "): " + independentOSError.Err.Error() + ". Check disk space and folder permissions."
 	found := false
 	for _, p := range errPayloads {
 		if p.Code == string(CodeWorkspaceUnavailable) {
 			found = true
-			assert.Equal(t, want, p.Message)
+			assert.Equal(t, UserMessageForCode(CodeWorkspaceUnavailable), p.Message)
 			assert.Equal(t, "workspace", p.Stage)
 			assert.NotEqual(t, string(CodeAgentNotConfigured), p.Code)
 		}
@@ -485,7 +476,6 @@ func TestRunTurn_MemberWorkDirUnavailable_EmitsAndPersistsWorkspaceUnavailable(t
 	require.NotNil(t, persisted, "work-dir failure must persist for reload")
 	assert.Equal(t, string(CodeWorkspaceUnavailable), persisted.ErrorCode,
 		"reload must not say add-this-agent-to-a-workspace for a disk/path failure")
-	assert.Equal(t, want, persisted.Content, "reload carries the same exact path and reason as the live frame")
 }
 
 func TestRunTurn_MemberGetsWorkspaceWorkDir(t *testing.T) {

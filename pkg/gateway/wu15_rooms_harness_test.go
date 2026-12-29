@@ -54,12 +54,6 @@ type wu15RoomHarness struct {
 
 func wu15NewHarness(t *testing.T) *wu15RoomHarness {
 	t.Helper()
-	home, cfg := wu15PrepareHome(t)
-	return wu15Boot(t, home, cfg)
-}
-
-func wu15PrepareHome(t *testing.T) (string, *config.Config) {
-	t.Helper()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("OMNIPUS_HOME", home)
@@ -92,15 +86,10 @@ func wu15PrepareHome(t *testing.T) (string, *config.Config) {
 	require.NoError(t, os.MkdirAll(cfg.Agents.Defaults.Home, 0o700))
 	seedBindingWorkspace(t, home, wu15Workspace, "mia", "jim", "researcher2", "gp")
 	seedBindingWorkspace(t, home, "marketing", "ray")
-	return home, cfg
+	return wu15Boot(t, home, cfg)
 }
 
 func wu15Boot(t *testing.T, home string, cfg *config.Config) *wu15RoomHarness {
-	t.Helper()
-	return wu15BootUsingStore(t, home, cfg, func() *credentials.Store { return newUnlockedStore(t, home) })
-}
-
-func wu15BootUsingStore(t *testing.T, home string, cfg *config.Config, openStore func() *credentials.Store) *wu15RoomHarness {
 	t.Helper()
 	// Use the actual gateway listener, not hand-registered room handlers. The
 	// ephemeral port probe is a transport fixture; no fixed/shared gateway port.
@@ -144,7 +133,7 @@ func wu15BootUsingStore(t *testing.T, home string, cfg *config.Config, openStore
 		require.NoError(t, loopErr, "SETUP: real agent-loop construction")
 		ctx, cancel := context.WithCancel(context.Background())
 		rs, bootErr := setupAndStartServices(ctx, cfg, credentials.SecretBundle{}, al, b, home,
-			openStore(), &SandboxApplyResult{}, wu15BuiltinCatalog(), tools.NewMCPRegistry(), false)
+			newUnlockedStore(t, home), &SandboxApplyResult{}, wu15BuiltinCatalog(), tools.NewMCPRegistry(), false)
 		if bootErr == nil {
 			h := &wu15RoomHarness{t: t, home: home, cfg: cfg, al: al, bus: b, rs: rs, api: rs.restAPIRef,
 				baseURL: fmt.Sprintf("http://127.0.0.1:%d", port), ctx: ctx, cancel: cancel}

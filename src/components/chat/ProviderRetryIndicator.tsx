@@ -1,9 +1,12 @@
 /**
- * ProviderRetryIndicator — provider-messages spec §8 (TDD row 17/25/34):
- * the countdown and announcement logic of the retry line. The line itself is
- * drawn by `SystemLine`, the one renderer (notifications spec §11.1, §11.2):
- * a warning line, in progress while it waits, with no dismiss control and
- * never a success colour.
+ * ProviderRetryIndicator — provider-messages spec §8 (TDD row 17/25/34),
+ * flat per D10: no card, no border, no box — a muted mono line with one
+ * kind-colored dot, in the grey event-line grammar the delegation lines use
+ * (`DelegationEventLine.tsx`). It reuses `RateLimitIndicator`'s per-second
+ * interval + `role="status"` pattern but deliberately does NOT copy its
+ * success-colour-at-zero or its dismiss button — this indicator has NO
+ * dismiss control and never shows success colour (the retrying-now state is
+ * warning-toned, not success-toned).
  *
  * Countdown (C-11/C-15): the mm:ss is derived from `retry_at − serverNow`,
  * where `serverNow = sent_at + (clientNow − receivedAt)` and receivedAt is
@@ -14,23 +17,9 @@
  * region announces the full line ONCE per attempt start, with the mm:ss
  * frozen at that moment. The per-second ticking mm:ss sits OUTSIDE the live
  * region so a 1-second tick never re-announces.
- *
- * Notifications spec §7.4 (R2-MAJ-006): when the frame carries the server's
- * finished cause sentence (`text`), the line is that sentence followed by the
- * ONE fixed retry clause `Retrying in {countdown} (attempt {attempt} of
- * {max})…`; the browser fills numbers only. Frames without `text` (the
- * contract makes it required together with its producer) keep the cause
- * wording below. The provider's own words are quoted after the sentence when
- * it does not already carry them (§11.1), and the technical facts (failure
- * class, reason, HTTP status) are the line's technical details, which
- * `SystemLine` shows at Verbose (collapsed) and Debug (open), never at Normal
- * (§12.2 L8/L9).
  */
 import { useEffect, useState } from 'react'
 import { flushSync } from 'react-dom'
-import { providerSaysForMainLine } from '@/lib/llm-error'
-import { retryTechnicalDetails, type SystemLineContent } from '@/lib/system-line-adapter'
-import { SystemLine } from './SystemLine'
 
 export interface ProviderRetryIndicatorProps {
   /** The candidate the chain is currently waiting on (e.g. "OpenRouter"). */
@@ -53,18 +42,6 @@ export interface ProviderRetryIndicatorProps {
    * backend, an older frame) gets the generic clause.
    */
   errorCode?: string
-  /**
-   * §7.4: the frame's `text`, the server's finished cause sentence without a
-   * retry clause (e.g. "I can't reach OpenRouter: connection refused.").
-   * When present it replaces the cause wording above.
-   */
-  text?: string
-  /** §7.4: the observed failure reason (technical details only). */
-  reason?: string
-  /** §7.4: the provider's HTTP status (technical details only, never the main line). */
-  httpStatus?: number
-  /** §7.4: the provider's own words, masked by the server (API class only). */
-  providerSays?: string
   /** The chain's previous candidate — present only on a within-provider move (MIN-104). */
   previousProvider?: string
   previousModel?: string
@@ -87,9 +64,9 @@ export interface ProviderRetryIndicatorProps {
 /**
  * Plain-English cause clause per `provider_retry` `error_code`. The code set
  * is the backend's own retry-cause vocabulary (pkg/providers/retry_plan.go):
- * `network` (DNS, refused, reset, TLS, connection lost), `rate_limited`
+ * `network` (DNS, refused, reset, TLS, connection lost, 408), `rate_limited`
  * (429; the gateway's providerRetryErrorCode maps the C-8 `rate_limit`
- * spelling onto this before the frame ships), `overloaded` (408, 5xx/529) and
+ * spelling onto this before the frame ships), `overloaded` (5xx/529) and
  * `stream_interrupted` (provider error mid-answer). Anything else — a code a
  * newer backend adds that this build doesn't know, or an older frame without
  * the field — gets the generic clause. NEVER the raw code text.
@@ -172,25 +149,9 @@ export function remainingRetrySeconds(
  */
 const MODEL_SUBJECT_CAUSES: ReadonlySet<string> = new Set(['no_response', 'empty_reply'])
 
-/** §7.4: the server's sentence, when the frame carries a non-blank one. */
-function serverSentence(props: ProviderRetryIndicatorProps): string | undefined {
-  return typeof props.text === 'string' && props.text.trim().length > 0 ? props.text.trim() : undefined
-}
-
-/** §11.1: the server's sentence plus the provider's quoted words when the sentence lacks them. */
-function serverCause(text: string, providerSays: string | undefined): string {
-  const quote = providerSaysForMainLine(providerSays, text)
-  return quote !== undefined ? `${text} "${quote}"` : text
-}
-
 function buildWaitingLine(props: ProviderRetryIndicatorProps, remainingSecondsValue: number): string {
   const { provider, model, previousProvider, previousModel, attempt, maxAttempts, errorCode } = props
   const countdown = formatRetryCountdown(remainingSecondsValue)
-  const text = serverSentence(props)
-  if (text !== undefined) {
-    // §7.4: the one fixed retry clause, numbers filled from the typed facts.
-    return `${serverCause(text, props.providerSays)} Retrying in ${countdown} (attempt ${attempt} of ${maxAttempts})…`
-  }
   if (errorCode !== undefined && MODEL_SUBJECT_CAUSES.has(errorCode)) {
     return `${model} ${retryProblemClause(errorCode)}. Retrying automatically in ${countdown} (attempt ${attempt} of ${maxAttempts}).`
   }
@@ -222,21 +183,17 @@ export function providerRetryLineAt(props: ProviderRetryIndicatorProps, nowMs: n
 // now(). Shared by the initial state and the attempt-change effect so the
 // two never drift.
 function computeAnnouncement(props: ProviderRetryIndicatorProps): { key: string; text: string } {
-  const { provider, model, retryAt, sentAt, receivedAt, attempt, maxAttempts, errorCode, text } = props
+  const { provider, model, retryAt, sentAt, receivedAt, attempt, maxAttempts, errorCode } = props
   return {
-    key: `${provider}|${model}|${retryAt}|${attempt}|${maxAttempts}|${errorCode ?? ''}|${text ?? ''}`,
+    key: `${provider}|${model}|${retryAt}|${attempt}|${maxAttempts}|${errorCode ?? ''}`,
     text: buildWaitingLine(props, remainingRetrySeconds(retryAt, sentAt, receivedAt, Date.now())),
   }
 }
 
 export function ProviderRetryIndicator(props: ProviderRetryIndicatorProps) {
-  const { provider, model, retryAt, sentAt, receivedAt, attempt, maxAttempts, previousProvider, previousModel, errorCode, text, label, liveRegion = true, testId = 'provider-retry-indicator' } = props
+  const { provider, model, retryAt, sentAt, receivedAt, attempt, maxAttempts, previousProvider, previousModel, errorCode, label, liveRegion = true, testId = 'provider-retry-indicator' } = props
   const [nowMs, setNowMs] = useState(() => Date.now())
-  const details = retryTechnicalDetails({
-    error_code: errorCode ?? '',
-    ...(isFailureReason(props.reason) ? { reason: props.reason } : {}),
-    ...(typeof props.httpStatus === 'number' ? { http_status: props.httpStatus } : {}),
-  })
+
   useEffect(() => {
     const interval = setInterval(() => {
       // The per-second mm:ss is delivered in the tick it is computed: a
@@ -277,43 +234,32 @@ export function ProviderRetryIndicator(props: ProviderRetryIndicatorProps) {
     const next = computeAnnouncement(props)
     if (announcement.key === next.key) return
     setAnnouncement(next)
-  }, [provider, model, retryAt, sentAt, receivedAt, attempt, maxAttempts, previousProvider, previousModel, errorCode, text, announcement.key, props])
+  }, [provider, model, retryAt, sentAt, receivedAt, attempt, maxAttempts, previousProvider, previousModel, errorCode, announcement.key, props])
 
   const announcementText = waiting ? announcement.text : 'Retrying now…'
   const visibleText = waiting ? buildWaitingLine(props, remaining) : 'Retrying now…'
 
-  // §11.1 / §11.2: the retry line is a warning line drawn by the one
-  // renderer, in progress while it waits (the renderer shows a clock). The
-  // sentence keeps its own closing "…"; the renderer adds none.
-  const shown = `${label !== undefined ? `${label}: ` : ''}${visibleText}`
-  const inProgress = shown.endsWith('…')
-  const content: SystemLineContent = {
-    line_id: `provider-retry:${provider}:${model}:${attempt}`,
-    line_type: 'warning',
-    in_progress: inProgress,
-    text: shown,
-    min_level: 'normal',
-    ...(details !== undefined ? { details } : {}),
-  }
   return (
-    <SystemLine
-      line={content}
-      provenance="live"
-      announcement={announcementText}
-      liveRegion={liveRegion}
-      testId={testId}
-      state={waiting ? 'waiting' : 'retrying-now'}
-    />
+    <div
+      data-testid={testId}
+      data-state={waiting ? 'waiting' : 'retrying-now'}
+      className="flex min-w-0 items-center gap-[var(--space-1)] px-[var(--space-3)] py-[var(--space-0-5)]"
+    >
+      <span aria-hidden className="size-2 shrink-0 rounded-full bg-[var(--color-warning)]" />
+      {/* MAJ-016 — the frozen full line is announced once per attempt; the
+          ticking mm:ss span below sits OUTSIDE this live region. #1537: a
+          named helper row leaves announcing to the named-row area. */}
+      {liveRegion && (
+        <div role="status" aria-live="polite" className="sr-only">
+          {announcementText}
+        </div>
+      )}
+      {/* 6b U3b — wraps, never truncates: at the narrow width the Team panel
+          leaves, the cause, countdown and "(attempt N of M)" stay readable. */}
+      <span className="min-w-0 break-words font-mono text-[length:var(--type-caption-size)] text-[var(--color-muted)]">
+        {label !== undefined && `${label}: `}
+        {visibleText}
+      </span>
+    </div>
   )
-}
-
-type FailureReason = NonNullable<Parameters<typeof retryTechnicalDetails>[0]['reason']>
-
-const FAILURE_REASONS: ReadonlySet<string> = new Set<FailureReason>([
-  'dns_failure', 'connection_refused', 'network_unreachable', 'tls_failure', 'timed_out',
-  'connection_dropped', 'http_status', 'invalid_response', 'unknown',
-])
-
-function isFailureReason(value: unknown): value is FailureReason {
-  return typeof value === 'string' && FAILURE_REASONS.has(value)
 }

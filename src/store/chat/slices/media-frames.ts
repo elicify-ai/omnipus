@@ -82,26 +82,13 @@ function appendNotice(withBucket: WithBucket, sid: string, notice: string): void
   })
 }
 
-/** Inline created pictures belong to the call's bubble even after a later
- * text bubble has opened. A bare id on an unknown tool is not enough. */
-function findCreatedImageOwnerId(draft: SessionChatState, callId: string): string | undefined {
-  const liveOwner = draft.toolCallOwnerMessageId?.[callId]
-  if (liveOwner && draft.messagesById[liveOwner] && draft.toolCalls[callId]?.tool === 'create_image') return liveOwner
-  const matches = draft.messageOrder.filter(id => draft.messagesById[id]?.tool_calls?.some(call => call.id === callId))
-  const current = draft.activeTurnId ? matches.filter(id => draft.messagesById[id]?.turnId === draft.activeTurnId) : matches
-  const owner = current.length === 1 ? current[0] : undefined
-  return owner && draft.messagesById[owner]?.tool_calls?.some(call => call.id === callId && call.tool === 'create_image') ? owner : undefined
-}
-
 function attachMedia(withBucket: WithBucket, sid: string, incoming: MediaAttachment[], groupToolCallId: string | undefined): void {
   withBucket(sid, (b) => {
     return produce(b, (draft) => {
       // §5.2: a later frame for an existing thumbnail group (Retry result,
       // reconnect re-delivery) joins that group's message, wherever it is.
       if (groupToolCallId) {
-        const ownerId = incoming.some(item => item.presentation === 'page_thumbnails')
-          ? findGroupOwnerId(draft, groupToolCallId)
-          : findCreatedImageOwnerId(draft, groupToolCallId)
+        const ownerId = findGroupOwnerId(draft, groupToolCallId)
         if (ownerId) {
           const owner = draft.messagesById[ownerId]
           owner.media = mergeMedia(owner.media, incoming)
@@ -201,5 +188,5 @@ export function applyMediaFrame(frame: MediaFrame, targetSid: string | null, wit
     )
     return
   }
-  attachMedia(withBucket, targetSid, attachments, frame.tool_call_id)
+  attachMedia(withBucket, targetSid, attachments, isThumbnails ? frame.tool_call_id : undefined)
 }

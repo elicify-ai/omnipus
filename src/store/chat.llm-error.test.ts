@@ -15,10 +15,7 @@
  */
 
 import { describe, it, expect, beforeEach } from 'vitest'
-import { act, createElement } from 'react'
-import { render } from '@testing-library/react'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MessageItem } from '@/components/chat/MessageItem'
+import { act } from 'react'
 import { useChatStore, getMessages, makeBucketMessages, type ChatMessage } from './chat'
 import { useSessionStore } from './session'
 import { emptyHistoryFixture } from '../../tests/chat-history-paging/empty-history'
@@ -79,7 +76,7 @@ function resetStores(): void {
       connectionError: null,
     })
     // Verbose preference is per-device persisted; ensure deterministic start.
-    useChatPreferencesStore.setState({ detailLevel: 'normal' })
+    useChatPreferencesStore.setState({ verboseChatEnabled: false })
   })
 }
 
@@ -119,12 +116,6 @@ function seedEmptyBucket(opts: { isReplaying?: boolean; isStreaming?: boolean } 
 function bucketMessages(): ChatMessage[] {
   const b = useChatStore.getState().sessionsById[SID]
   return b ? getMessages(b) : []
-}
-
-/** The chat's own message row, drawn from the store's message. */
-function renderMessageRow(message: ChatMessage) {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(createElement(QueryClientProvider, { client }, createElement(MessageItem, { message })))
 }
 
 // ---------------------------------------------------------------------------
@@ -195,7 +186,7 @@ describe("ADR-051 live 'error' — typed payload translation", () => {
   })
 
   it('stamps errorDetail when verbose is on AND payload carries detail', () => {
-    useChatPreferencesStore.setState({ detailLevel: 'verbose' })
+    useChatPreferencesStore.setState({ verboseChatEnabled: true })
     seedEmptyBucket()
     act(() => {
       useChatStore.getState().handleFrame({
@@ -218,8 +209,8 @@ describe("ADR-051 live 'error' — typed payload translation", () => {
     expect(m.errorDetail).toBe('provider returned 400: bad_request')
   })
 
-  it('keeps errorDetail at Normal and does not draw it (FR-040, FR-041)', () => {
-    useChatPreferencesStore.setState({ detailLevel: 'normal' })
+  it('omits errorDetail when verbose is off, even if payload carries detail', () => {
+    useChatPreferencesStore.setState({ verboseChatEnabled: false })
     seedEmptyBucket()
     act(() => {
       useChatStore.getState().handleFrame({
@@ -239,17 +230,7 @@ describe("ADR-051 live 'error' — typed payload translation", () => {
 
     const m = bucketMessages()[0]
     expect(m.errorCode).toBe('provider_rejected')
-    expect(m.errorDetail).toBe('should not be surfaced')
-
-    // Not drawn at Normal (FR-041). At Verbose the same row draws it, so the
-    // absence above is not a blind check.
-    const row = renderMessageRow(m)
-    expect(row.queryByTestId('error-detail-disclosure')).toBeNull()
-    expect(row.container.textContent).not.toContain('should not be surfaced')
-    act(() => {
-      useChatPreferencesStore.setState({ detailLevel: 'verbose' })
-    })
-    expect(row.getByTestId('error-detail-disclosure').textContent).toContain('should not be surfaced')
+    expect(m.errorDetail).toBeUndefined()
   })
 
   it('stamps errorEntryId when the frame carries entry_id', () => {
@@ -564,16 +545,15 @@ describe("ADR-051 — cancel-ack sub-path unchanged", () => {
 // ---------------------------------------------------------------------------
 // Issue #1968 T27 (FR-3, S8): `model_list_unavailable` ends a PDF turn when
 // no model list is loaded. Its bubble must show notice C1 live AND after a
-// reload (replay). Oracle: the #1968 C1 notice in the contract's current
-// wording (#1604, contracts/asyncapi.yaml model_list_unavailable), checked by
-// its fixed fragments, never read off the generated catalogue.
+// reload (replay). Oracle: spec docs/specs/read-file-native-pdf.md §5.6 C1,
+// checked by its fixed fragments, never read off the generated catalogue.
 // ---------------------------------------------------------------------------
 
 describe('issue #1968 T27 — model_list_unavailable bubble shows C1 live and on replay', () => {
   const C1_FRAGMENTS = [
     'PDF not sent: the model list is not loaded',
     'reads PDFs',
-    'Restart the server',
+    'Restart Omnipus',
     'check the "catalog" error in the log',
   ]
   const RAW = 'catalog: no document loaded for model fx/doc-reader-9'

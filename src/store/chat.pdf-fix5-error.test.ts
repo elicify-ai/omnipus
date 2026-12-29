@@ -15,15 +15,13 @@ import { useSessionStore } from './session'
 // Do not "fix" C1 by trusting arbitrary unflagged provider messages.
 const SID = 'pdf-fix5-catalog-session'
 const MODEL = 'fx/specific-pdf-reader'
-// C1 is the catalogue key model_list_unavailable; its wording names no product
-// as the actor (notifications spec §13.4).
-const C1 = `PDF not sent: the model list is not loaded, so there is no way to check whether ${MODEL} reads PDFs. Restart the server; if this persists, check the "catalog" error in the log.`
+const C1 = `PDF not sent: the model list is not loaded, so Omnipus cannot check whether ${MODEL} reads PDFs. Restart Omnipus; if this persists, check the "catalog" error in the log.`
 
 beforeEach(() => {
   act(() => {
     useSessionStore.setState({ activeSessionId: SID, activeAgentId: null, activeAgentType: null })
     useConnectionStore.setState({ connection: null, isConnected: false, connectionError: null })
-    useChatPreferencesStore.setState({ detailLevel: 'normal' })
+    useChatPreferencesStore.setState({ verboseChatEnabled: false })
     useChatStore.setState({
       sessionsById: {
         [SID]: {
@@ -61,7 +59,7 @@ describe('PDF C1 model-specific bubble and trust boundary', () => {
   for (const mode of ['live', 'replay'] as const) {
     it(`${mode}: controller-authored C1 displays the actual model without verbose mode`, () => {
       deliver(mode, {
-        code: 'model_list_unavailable', message: C1, retryable: false, message_assembled: true,
+        code: 'model_list_unavailable', message: C1, retryable: false, provider_message: true,
       })
       const messages = getMessages(useChatStore.getState().sessionsById[SID])
       expect(messages).toHaveLength(1)

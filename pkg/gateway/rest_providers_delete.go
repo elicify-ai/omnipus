@@ -179,11 +179,8 @@ type restAPIRunProviderDelete struct {
 	newEffort      string
 	defaultChanged bool
 	agentsChanged  bool
-	// imageModelCleared is the image model the config write removed with the
-	// provider; nil when the image model did not name the provider.
-	imageModelCleared *config.ImageCreationModel
-	credRef           string
-	oauthRef          string
+	credRef        string
+	oauthRef       string
 }
 
 // checkNewDefault is runProviderDelete's guard for a provider that backs the
@@ -336,7 +333,8 @@ func (a *restAPI) runProviderDelete(
 		// slots are cleared, never re-pointed.
 		if agents, ok := m["agents"].(map[string]any); ok {
 			if defaults, ok := agents["defaults"].(map[string]any); ok {
-				rd.imageModelCleared = clearImageCreationModel(defaults, rd.providerID)
+				pruneSlugList(defaults, "image_model_fallbacks", resolvesToProvider)
+				clearSlugValue(defaults, "image_model", resolvesToProvider)
 				clearSlugValue(defaults, "recap_model", resolvesToProvider)
 				pruneFallbackEntries(defaults, "recap_fallback_models", rd.providerID, resolvesToProvider)
 			}
@@ -362,13 +360,10 @@ func (a *restAPI) runProviderDelete(
 		}
 		return nil
 	}); err != nil {
-		rd.auditImageModelClearedIfWritten(err)
 		logsafeError("rest: provider delete: config write failed",
 			"provider_id", rd.providerID, "error", err)
 		return rd.writeFailed(err, failed)
 	}
-
-	rd.auditImageModelCleared()
 
 	// Step 3b — evict the provider's entitlement-cache entries (ADR-067
 	// FR-021, T067-11). Keyed on the provider id rather than on
@@ -569,38 +564,25 @@ func clearAgentProviderRefs(cfg *config.Config, rec *config.AgentConfig, provide
 	}
 }
 
-// clearImageCreationModel removes the image model when it names the provider
-// and returns the removed pair, nil when nothing was removed.
-func clearImageCreationModel(defaults map[string]any, providerID string) *config.ImageCreationModel {
-	pair, _ := defaults["image_creation_model"].(map[string]any)
-	provider, _ := pair["provider"].(string)
-	if strings.TrimSpace(provider) != providerID {
-		return nil
-	}
-	model, _ := pair["model"].(string)
-	delete(defaults, "image_creation_model")
-	return &config.ImageCreationModel{Provider: provider, Model: model}
-}
-
-// auditImageModelCleared writes the audit entry for an image model that went
-// with the provider: the removed pair as the old one, none as the new one. It
-// writes nothing when the image model did not name the provider.
-func (rd *restAPIRunProviderDelete) auditImageModelCleared() {
-	if rd.imageModelCleared == nil {
+// pruneSlugList filters a raw JSON []string value at m[key], dropping every
+// slug for which drop returns true. An emptied list is removed entirely.
+func pruneSlugList(m map[string]any, key string, drop func(string) bool) {
+	list, ok := m[key].([]any)
+	if !ok {
 		return
 	}
-	rd.a.auditImageModelChange(imageModelChangeByRequest(rd.r), rd.imageModelCleared, nil)
-}
-
-// auditImageModelClearedIfWritten writes that audit entry after a failed
-// config write, but only if config.json was written and just the refresh
-// failed: the image model is then gone from the file, so its entry is due
-// now. A retry finds no pair and writes none.
-func (rd *restAPIRunProviderDelete) auditImageModelClearedIfWritten(writeErr error) {
-	var refreshErr *configRefreshError
-	if errors.As(writeErr, &refreshErr) {
-		rd.auditImageModelCleared()
+	kept := make([]any, 0, len(list))
+	for _, item := range list {
+		if s, isStr := item.(string); isStr && drop(s) {
+			continue
+		}
+		kept = append(kept, item)
 	}
+	if len(kept) == 0 {
+		delete(m, key)
+		return
+	}
+	m[key] = kept
 }
 
 // clearSlugValue deletes m[key] when it is a string the drop predicate

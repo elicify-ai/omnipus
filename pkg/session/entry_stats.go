@@ -59,10 +59,6 @@ package session
 //     independent of hasSplit, since they are additive components of Total
 //     alongside In and Out — never a subset of Out.
 func accumulateEntryStats(stats *SessionStats, entry TranscriptEntry) {
-	if entry.Type == EntryTypeImageCall {
-		addImageCallStats(stats, entry)
-		return
-	}
 	if entry.Role == "assistant" {
 		promptTokens, completionTokens := entry.PromptTokens, entry.CompletionTokens
 		hasSplit := promptTokens > 0 || completionTokens > 0 || entry.CacheReadTokens > 0 || entry.CacheWriteTokens > 0

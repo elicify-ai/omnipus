@@ -121,7 +121,7 @@ beforeEach(() => {
     useChatStore.getState().resetSession()
   })
   act(() => {
-    useChatPreferencesStore.setState({ detailLevel: 'normal' })
+    useChatPreferencesStore.setState({ verboseChatEnabled: false })
   })
 })
 
@@ -166,7 +166,6 @@ describe('ChatScreen — synchronous delegate GenericToolCall row thread visibil
     })
 
     expect(container.querySelector('[data-testid="tool-call-badge"][data-tool="delegate"]')).toBeNull()
-    expect(container.querySelector('[data-testid="tool-call-compact-line"][data-tool="delegate"]')).toBeNull()
   })
 
   it('a FAILED synchronous delegate run also renders no badge when verbose is off', async () => {
@@ -179,7 +178,6 @@ describe('ChatScreen — synchronous delegate GenericToolCall row thread visibil
     })
 
     expect(container.querySelector('[data-testid="tool-call-badge"][data-tool="delegate"]')).toBeNull()
-    expect(container.querySelector('[data-testid="tool-call-compact-line"][data-tool="delegate"]')).toBeNull()
   })
 
   it.each(['steer', 'respond', 'cancel', 'follow_up'] as const)(
@@ -202,7 +200,6 @@ describe('ChatScreen — synchronous delegate GenericToolCall row thread visibil
       })
 
       expect(container.querySelector('[data-testid="tool-call-badge"][data-tool="delegate"]')).toBeNull()
-      expect(container.querySelector('[data-testid="tool-call-compact-line"][data-tool="delegate"]')).toBeNull()
     },
   )
 
@@ -210,7 +207,7 @@ describe('ChatScreen — synchronous delegate GenericToolCall row thread visibil
     'a FAILED delegate %s shows its badge once verbose chat is on (spec D6)',
     async (action) => {
       act(() => {
-        useChatPreferencesStore.setState({ detailLevel: 'verbose' })
+        useChatPreferencesStore.setState({ verboseChatEnabled: true })
       })
       seedSyncDelegateCall({
         status: 'error',
@@ -230,7 +227,7 @@ describe('ChatScreen — synchronous delegate GenericToolCall row thread visibil
 
   it('a FAILED synchronous delegate run stays visible once verbose chat is enabled too', async () => {
     act(() => {
-      useChatPreferencesStore.setState({ detailLevel: 'verbose' })
+      useChatPreferencesStore.setState({ verboseChatEnabled: true })
     })
     seedSyncDelegateCall({ status: 'error', error: 'delegation_denied' })
 
@@ -254,12 +251,11 @@ describe('ChatScreen — synchronous delegate GenericToolCall row thread visibil
     })
 
     expect(container.querySelector('[data-testid="tool-call-badge"][data-tool="delegate"]')).toBeNull()
-    expect(container.querySelector('[data-testid="tool-call-compact-line"][data-tool="delegate"]')).not.toBeNull()
   })
 
   it('a delegate STATUS poll becomes visible once verbose chat is enabled', async () => {
     act(() => {
-      useChatPreferencesStore.setState({ detailLevel: 'verbose' })
+      useChatPreferencesStore.setState({ verboseChatEnabled: true })
     })
     seedSyncDelegateCall({ status: 'success', params: { action: 'status', call_id: 'tc_delegate_sync' } })
 
@@ -273,10 +269,13 @@ describe('ChatScreen — synchronous delegate GenericToolCall row thread visibil
   })
 })
 
-// ── Fix 3 (2026-07-16): ghost bubble — a turn with nothing to copy must not
-// render "avatar + empty body + Copy" (the D-fix UAT defect). These two tests
-// use a delegate status poll: it produces no event line, and at Normal it is
-// only a name-only line (§12.2 row L6, S-65) with nothing to copy. Both tests
+// ── Fix 3 (2026-07-16): ghost bubble — a turn whose only content is a
+// hidden tool call must not render "avatar + empty body + Copy" (the D-fix
+// UAT defect resurfacing once a call starts hiding by default). Every
+// delegate action is hidden unless verbose chat is on (spec D2), so a
+// message that is only a delegation still exercises this guard. These two
+// tests use a delegate status poll — a call that produces no event line —
+// so the placeholder is the only thing the thread can show. Both tests
 // render via the PlainMessageList
 // fallback (ResizeObserver forced undefined, per this file's header) so
 // VirtualAssistantMessageRow handles a still-in-progress (isStreaming:true)
@@ -320,7 +319,6 @@ describe('ChatScreen — Fix 3: ghost bubble when the only content is a hidden d
 
     // No hidden delegation row leaked through.
     expect(container.querySelector('[data-testid="tool-call-badge"][data-tool="delegate"]')).toBeNull()
-    expect(container.querySelector('[data-testid="tool-call-compact-line"][data-tool="delegate"]')).not.toBeNull()
     // The placeholder (thinking indicator) shows instead of a bare bubble.
     expect(container.textContent).toMatch(THINKING_TEXT_RE)
     // No bare Copy action bar for a message with nothing visible to copy.
@@ -347,7 +345,6 @@ describe('ChatScreen — Fix 3: ghost bubble when the only content is a hidden d
     })
 
     expect(container.querySelector('[data-testid="tool-call-badge"][data-tool="delegate"]')).toBeNull()
-    expect(container.querySelector('[data-testid="tool-call-compact-line"][data-tool="delegate"]')).not.toBeNull()
     expect(container.textContent).toMatch(THINKING_TEXT_RE)
     expect(container.querySelector('[aria-label="Copy message"]')).toBeNull()
   })

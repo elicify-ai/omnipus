@@ -2,7 +2,6 @@ package agent
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -27,21 +26,6 @@ func (p *routing1340RecoveryClient) Chat(_ context.Context, messages []providers
 		return nil, p.first
 	}
 	return &providers.LLMResponse{Content: "recovered-answer"}, nil
-}
-
-// routing1340ProviderWords is error.message of the fixture's own answer body,
-// "" when the fixture error carries no body.
-func routing1340ProviderWords(t *testing.T, err error) string {
-	t.Helper()
-	var pe *common.ProviderError
-	if !errors.As(err, &pe) {
-		return ""
-	}
-	var body map[string]map[string]string
-	if jsonErr := json.Unmarshal([]byte(pe.Body), &body); jsonErr != nil {
-		t.Fatalf("fixture body %q: %v", pe.Body, jsonErr)
-	}
-	return body["error"]["message"]
 }
 
 // CR F2/PTA F2 and SFH F4: actual recovery is allowed for an attachment
@@ -106,13 +90,7 @@ func TestRouting1340_ReviewRecoveryDistinguishesModelAndCapability(t *testing.T)
 				if f.rf.err == nil || !errors.Is(f.rf.err, tc.err) {
 					t.Errorf("permanent model error was replaced: got=%v want original=%v", f.rf.err, tc.err)
 				}
-				// The approved line quotes error.message of the provider's answer
-				// (notifications spec §13.2, §13.3). A verdict with no answer
-				// body has nothing to quote and keeps the no-quote line.
-				wantMessage := "Model m is not offered by provider OpenRouter (bad_model). Pick a new model in the agent's settings."
-				if says := routing1340ProviderWords(t, tc.err); says != "" {
-					wantMessage = routing1340SubjectContractSentence(routing1340SubjectBadModelTemplate, "m", says)
-				}
+				const wantMessage = "Model m is not offered by provider OpenRouter (bad_model). Pick a new model in the agent's settings."
 				if llm := TranslateTurnError(f.rf.err); llm.Code != LLMErrorCode("bad_model") || llm.Message != wantMessage || llm.Retryable || !llm.ProviderMessage {
 					t.Errorf("permanent model verdict lost: %+v; want non-retriable bad_model and safe message %q", llm, wantMessage)
 				}

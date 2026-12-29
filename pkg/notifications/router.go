@@ -20,8 +20,9 @@ const (
 	// fields (Task.Owner, Task.CreatedBy, Plan.Owner, job.CreatedBy) are never
 	// recipients (FR-005a).
 	AudienceEveryone
-	// AudienceUser is the one named user in Owner. No account list is
-	// consulted and nobody else is notified; an empty Owner has no
+	// AudienceUser is the one named user in Owner: the person who pressed
+	// Stop, for the Stop notice kept until landing 2 (D68). No account list
+	// is consulted and nobody else is notified; an empty Owner has no
 	// recipient.
 	AudienceUser
 )
@@ -46,23 +47,10 @@ type Event struct {
 	WorkspaceID string
 	AgentID     string
 	Audience    Audience
-	// Severity is not read: every kind uses its catalogue severity (§6).
-	// It stays only while a caller of the removed Stop notice still sets
-	// it (§6 "Removed", D68).
+	// Severity is read only for a kind whose producer supplies it
+	// (KindInfo.CallerSeverity); every other kind uses its catalogue
+	// severity.
 	Severity string
-	// Incident carries the incident fields of a system-wide provider or
-	// resource entry (§7.1, §14.3); nil for every other kind.
-	Incident *IncidentFields
-}
-
-// IncidentFields are the incident-only fields of an entry (§7.1).
-// Causes[].Provider and Provider are display names; ProviderID is the id.
-type IncidentFields struct {
-	ProviderID        string
-	Provider          string
-	AffectedChatCount int
-	Causes            []IncidentCause
-	CausesOmitted     int
 }
 
 // Delivery frame types (§7.2).
@@ -137,10 +125,10 @@ func (s *Store) Notify(ev Event) []Delivery {
 		target := ev.Target
 		res, err := s.upsert(Notification{
 			Recipient: recipient, ID: id, Type: info.Kind, Category: info.Category,
-			Title: title, Body: body, Severity: info.Severity,
+			Title: title, Body: body, Severity: eventSeverity(info, ev),
 			WorkspaceID: ev.WorkspaceID, Target: &target, CoalesceKey: ev.CoalesceKey,
 			SessionID: target.SessionID, AgentID: ev.AgentID,
-		}.withIncident(ev.Incident), now)
+		}, now)
 		if err != nil {
 			logger.ErrorCF("notifications", "notification could not be saved; no entry made and nothing pushed",
 				map[string]any{"kind": ev.Kind, "recipient": recipient, "id": id, "error": err.Error()})
@@ -190,6 +178,21 @@ func resolveRecipients(ev Event, id string) []string {
 		return nil
 	}
 	return accounts
+}
+
+// eventSeverity is the catalogue severity, or the producer's own for a kind
+// that takes one; an invalid producer value falls back to the catalogue
+// severity with an ERROR so the entry still matches the wire enum.
+func eventSeverity(info KindInfo, ev Event) string {
+	if !info.CallerSeverity || ev.Severity == "" {
+		return info.Severity
+	}
+	if !validSeverity(ev.Severity) {
+		logger.ErrorCF("notifications", "producer severity is not a contract value; catalogue severity used",
+			map[string]any{"kind": ev.Kind, "severity": ev.Severity})
+		return info.Severity
+	}
+	return ev.Severity
 }
 
 func uniqueNonEmpty(in []string) []string {
@@ -253,11 +256,8 @@ func validateTarget(t Target) error {
 		if t.WorkspaceID == "" || t.RootPath == "" || t.CollectionID == "" {
 			return errIncompleteTarget
 		}
-	case ScreenProvidersSettings, ScreenPerformanceSettings:
-		// provider_id is optional on providers_settings; performance
-		// settings needs no id (§7.6).
 	default:
-		return errors.New("target screen is not one the centre produces")
+		return errors.New("target screen is not one landing 1 produces")
 	}
 	return nil
 }

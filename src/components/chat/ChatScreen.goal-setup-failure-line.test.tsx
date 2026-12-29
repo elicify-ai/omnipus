@@ -272,7 +272,7 @@ beforeEach(() => {
   act(() => {
     useChatStore.getState().resetSession()
   })
-  useChatPreferencesStore.setState({ detailLevel: 'normal' })
+  useChatPreferencesStore.setState({ verboseChatEnabled: false })
 })
 
 afterEach(() => {
@@ -292,7 +292,6 @@ describe('ChatScreen goal-setup failure line (operator UX fix, 2026-09-08)', () 
     expect(line.textContent).toContain('A clarifying question could not be sent — retrying.')
     expect(line.textContent).toContain('invalid arguments: questions[0].options is required')
     expect(container.querySelector('[data-testid="tool-call-badge"]')).toBeNull()
-    expect(container.querySelector('[data-testid="tool-call-compact-line"]')).toBeNull()
   })
 
   it('does not change general tool-error rendering when there is no active goal', () => {
@@ -320,7 +319,7 @@ describe('ChatScreen goal-setup failure line (operator UX fix, 2026-09-08)', () 
   })
 
   it('falls through to the raw call when verbose chat is on, even during goal setup', () => {
-    useChatPreferencesStore.setState({ detailLevel: 'verbose' })
+    useChatPreferencesStore.setState({ verboseChatEnabled: true })
     seedFailedToolCallAssistant('goal_failure_line_test', {
       goal_failure_line_test: makeGoalFrame(),
     })

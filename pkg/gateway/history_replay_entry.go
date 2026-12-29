@@ -26,9 +26,6 @@ func (sr *streamReplayState) replayEntry(ctx context.Context, ei int, entry sess
 		}
 		return emit(f)
 	}
-	if frame, ok := savedSystemLineFrame(sr.sessionID, entry); ok {
-		return emitEntry(frame)
-	}
 	flow, err := sr.dispatchSpecialEntry(entry, emitEntry)
 	if flow == streamReplayStateReturn {
 		return err
@@ -109,9 +106,6 @@ func stampHistoryOrigin(frame any, origin *generated.HistoryEntryOrigin) (any, e
 		f.HistoryOrigin = origin
 		return f, nil
 	case generated.AskUserQuestionFrame:
-		f.HistoryOrigin = origin
-		return f, nil
-	case generated.SystemLineFrame:
 		f.HistoryOrigin = origin
 		return f, nil
 	default:

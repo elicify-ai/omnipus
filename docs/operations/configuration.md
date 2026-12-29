@@ -23,8 +23,6 @@ The gateway listens on port `5000` by default. The web app, application programm
 
 Provider and model choices change over time. Use the live Providers screen for the available catalog and [Providers and models](../providers-and-models.md) for the user-facing explanation rather than copying a provider list into configuration documentation.
 
-`agents.defaults.image_creation_model` is the image model of all agents: an object with `provider` and `model`. If it is missing or null, agents can't make pictures. The provider must be connected and on its original address. A change through the web app, the API or `set_config` is checked for that. A hand edit of the file is not checked; if the provider doesn't meet this, the image model is shown as not usable. The older keys `agents.defaults.image_model` and `agents.defaults.image_model_fallbacks` and the variable `OMNIPUS_AGENTS_DEFAULTS_IMAGE_MODEL` have no effect. Choose the image model again as described here. See [Choosing an image model](../providers-and-models.md#choosing-an-image-model).
-
 Changes that affect the listening address, public origin, or boot-time sandbox require a gateway restart. The relevant specialist page identifies restart-gated fields.
 
 ## PDF delivery limits (`pdf_limits`)

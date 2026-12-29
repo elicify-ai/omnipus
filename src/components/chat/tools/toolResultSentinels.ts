@@ -36,14 +36,13 @@
 import type {
   DelegationFailure,
   FileExistsRefusal,
-  ImageFailed,
   PermissionDenied,
 } from '@/lib/api/generated/asyncapi-types'
 // Runtime (value) schema from the self-contained ws-schemas.ts, not
 // schemas.ts — the latter also carries the REST Zodios `makeApi([...])`
 // call, which references every REST schema and defeats tree-shaking
 // (bundle-budget incident, PR #860).
-import { ImageFailed as ImageFailedSchema, PermissionDenied as PermissionDeniedSchema } from '@/lib/api/generated/ws-schemas'
+import { PermissionDenied as PermissionDeniedSchema } from '@/lib/api/generated/ws-schemas'
 import { statusDot, type ToolBadgeStatusConfig } from '@/lib/toolStatusConfig'
 import { savedResultObject } from '@/lib/savedToolResult'
 
@@ -107,31 +106,6 @@ export function isFileExistsRefusal(value: unknown): value is FileExistsRefusal 
  */
 export function isPermissionDenied(value: unknown): value is PermissionDenied {
   return PermissionDeniedSchema.safeParse(value).success
-}
-
-/** A picture line can display the approved reason, never the agent's message or JSON. */
-export function readImageFailure(saved: unknown): Pick<ImageFailed, 'reason'> & Partial<Pick<ImageFailed, 'kind'>> | undefined {
-  let result = savedResultObject(saved)
-  // Older-page REST puts a structured refusal's JSON in ToolCall.error
-  // when there was no Result object. Never render that string as prose.
-  if (typeof result === 'string') {
-    if (!result.trimStart().startsWith('{')) return undefined
-    try {
-      result = JSON.parse(result)
-    } catch {
-      return undefined
-    }
-  }
-  const valid = ImageFailedSchema.safeParse(result)
-  if (valid.success && valid.data.reason.trim()) return { kind: valid.data.kind, reason: valid.data.reason }
-  if (isPermissionDenied(result)) return { reason: result.reason }
-  // A future kind still belongs to this family; its reason is safe, but no
-  // action can be inferred. No other unknown discriminator grants that trust.
-  if (result && typeof result === 'object' && 'error' in result && result.error === 'image_failed' &&
-      'reason' in result && typeof result.reason === 'string' && result.reason.trim()) {
-    return { reason: result.reason }
-  }
-  return undefined
 }
 
 /** Human label for the policy axis that blocked a delegation. */

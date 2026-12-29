@@ -18,13 +18,12 @@ import {
 import { OMNIPUS_MARK_URL as OmnipusAvatar } from '@/lib/brandAssets'
 import { Wordmark } from '@/components/shared/Wordmark'
 import { GenericToolCall } from './tools/GenericToolCall'
-import { resolvedToolPartError, resolvedToolPartStatus } from '@/lib/assistant-tool-status'
+import { resolvedToolPartStatus } from '@/lib/assistant-tool-status'
 import { detectToolResultSentinels } from './tools/toolResultSentinels'
 import { renderHistoricalToolCall } from './tools/HistoricalToolCallBlock'
 import { classifySetGoalCall } from './tools/SetGoalToolUI'
 import { RateLimitIndicator } from './RateLimitIndicator'
 import { ProviderRetryIndicator } from './ProviderRetryIndicator'
-import { FailedReplyLine, SystemLineAnnouncer } from './SystemLine'
 import { ProviderWaitingIndicator } from './ProviderWaitingIndicator'
 import { ProviderHelperRows } from './ProviderHelperRows'
 import { useNoticeClock } from './useNoticeClock'
@@ -45,9 +44,9 @@ import { AgentReplyLabel, ParticipantMessageRow, useParticipantLabelParts } from
 import { assistantRowCorrelationAttributes } from './assistantRowAttributes'
 import { isSendChipHiddenByReply, replyHeaderParts } from './participantLabel'
 import { useChatStore } from '@/store/chat'
-import { rateLimitEventDrawsNoLine, stampToolCallOffset } from '@/store/chat/session'
+import { stampToolCallOffset } from '@/store/chat/session'
 import { selectQueuedRows } from '@/store/chat/queue-target'
-import type { ChatMessage, PositionedToolCall, RateLimitEventData } from '@/store/chat'
+import type { ChatMessage, PositionedToolCall } from '@/store/chat'
 import type { DelegationEvent } from '@/lib/delegationEvents.types'
 import { HistoryShowRest, historyCallPosition, useHistoryPartGroups, useHistoryUserText, type DisplayPart } from './historyTextOverlay'
 import { useConnectionStore } from '@/store/connection'
@@ -55,7 +54,6 @@ import { useSessionStore } from '@/store/session'
 import { workspaceEntryBlocksSend } from '@/lib/nav/workspaceEntry'
 import { useWorkspacesStore } from '@/store/workspacesStore'
 import { useChatPreferencesStore } from '@/store/chatPreferences'
-import { showsDetailRow } from '@/lib/detail-level'
 import { shouldRenderToolCall, shouldRenderContextWindowNoticeInThread } from '@/lib/toolVisibility'
 import {
   liveSnapshotIds,
@@ -82,16 +80,13 @@ import {
 import { useChatAgents } from './useChatAgents'
 import { HistoricalMessageMarkdown } from './historical-markdown'
 import { ChatImage } from './ChatImage'
-import { AttachmentCard } from './AttachmentCard'
-import { messageFiles, useSavedAttachmentMedia } from './savedAttachmentMedia'
 import { AssistantMediaList } from './AssistantMediaList'
-import { CREATE_IMAGE_TOOL, useOrdinaryAssistantMedia } from './createdImageProjection'
-import { CreateImageToolBlock } from './tools/CreateImageToolUI'
 import { PreviewAnnouncer } from './PreviewAnnouncer'
 import {
   AssistantMessageConnectionStatus,
   UnansweredUserMessageStatus,
-  ChatNoticeLines,
+  ChatConnectionNotice,
+  RestartInterruptedNotice,
 } from './ConnectionStatus'
 import { RowDeliveryStatus } from './RowDeliveryStatus'
 import { useChatHistory, HistoryOpenState } from './useChatHistory'
@@ -277,10 +272,62 @@ export function UserMessage() {
   )
 }
 
-// The bash thinking label (`deriveBashThinkingLabel`, its verb map and its
-// truncation helper) is gone: every bash call shows at every detail level
-// (src/lib/toolVisibility.ts, notifications spec §12.2 L6), so a running
-// bash call is never hidden and needs no thinking-indicator label.
+// Caps a context-specific thinking label (a bash `description`) to a single
+// line and ~48 chars — long enough to be informative, short enough to read
+// as a status word rather than a wrapped paragraph.
+const THINKING_LABEL_MAX_CHARS = 48
+
+/** Trims `value` to its first line and caps it at THINKING_LABEL_MAX_CHARS, appending an ellipsis when cut. */
+function truncateThinkingLabel(value: string): string {
+  const firstLine = value.split(/\r?\n/, 1)[0]?.trim() ?? ''
+  if (firstLine.length === 0) return ''
+  if (firstLine.length <= THINKING_LABEL_MAX_CHARS) return firstLine
+  return `${firstLine.slice(0, THINKING_LABEL_MAX_CHARS).trimEnd()}…`
+}
+
+// Maps the first token of a background `bash` command to a short verb
+// phrase for the thinking indicator (deriveBashThinkingLabel's step 2).
+// Deliberately closed/exact-match — an unrecognized command falls through
+// to the generic "Running a command…" rather than guessing.
+const BASH_COMMAND_VERBS: Record<string, string> = {
+  git: 'Running git…',
+  npm: 'Running npm…',
+  npx: 'Running npm…',
+  pnpm: 'Running npm…',
+  yarn: 'Running npm…',
+  go: 'Running Go…',
+  python: 'Running a script…',
+  python3: 'Running a script…',
+  curl: 'Fetching…',
+  wget: 'Fetching…',
+  docker: 'Running Docker…',
+  make: 'Building…',
+  bash: 'Running a script…',
+  sh: 'Running a script…',
+}
+
+/**
+ * Derives the thinking-indicator label for an in-progress `bash` call that
+ * is hidden from the thread (background dispatch, or the poll/read
+ * sub-case on an already-running background session — toolVisibility.ts).
+ * NEVER renders the raw `command` string (length + secret-leak risk) —
+ * only the call's own `description` (capped to one line/~48 chars) or a
+ * verb mapped from the command's first token.
+ */
+function deriveBashThinkingLabel(args: Record<string, unknown> | undefined): string {
+  const description = typeof args?.description === 'string' ? args.description : ''
+  const truncatedDescription = truncateThinkingLabel(description)
+  if (truncatedDescription) return truncatedDescription
+
+  const command = typeof args?.command === 'string' ? args.command.trim() : ''
+  if (command) {
+    const firstToken = command.split(/\s+/)[0] ?? ''
+    const verbKey = firstToken.split('/').pop() ?? firstToken
+    return BASH_COMMAND_VERBS[verbKey] ?? 'Running a command…'
+  }
+
+  return 'Working in the background…'
+}
 
 // `deriveDelegateThinkingLabel` stays deleted. A hidden `delegate` call
 // (every action, unless verbose chat is on) has no tool-specific label.
@@ -325,27 +372,14 @@ function deriveHiddenRunningToolLabel(
         return null
       }
 
-      return null // Any delegate action, or another hidden tool without specific copy.
+      if (toolName === 'bash') {
+        return deriveBashThinkingLabel(args)
+      }
+      return null // ToolSearch, any delegate action, or another hidden tool without specific copy.
     }
     return null
   } catch {
     return null
-  }
-}
-
-/**
- * Notifications spec §7.4: the retry frame's server sentence and technical
- * facts, as the chat store carries them on the retry event. Read as optional
- * fields: the store adds them with the frame's `text` (contract change held
- * with its producer), and an event without them renders as before.
- */
-function providerRetryFacts(event: object): { text?: string; reason?: string; httpStatus?: number; providerSays?: string } {
-  const e = event as { text?: unknown; reason?: unknown; httpStatus?: unknown; providerSays?: unknown }
-  return {
-    ...(typeof e.text === 'string' ? { text: e.text } : {}),
-    ...(typeof e.reason === 'string' ? { reason: e.reason } : {}),
-    ...(typeof e.httpStatus === 'number' ? { httpStatus: e.httpStatus } : {}),
-    ...(typeof e.providerSays === 'string' ? { providerSays: e.providerSays } : {}),
   }
 }
 
@@ -358,9 +392,8 @@ function derivePositionedHiddenRunningLabel(
     for (let i = calls.length - 1; i >= 0; i--) {
       const call = calls[i]
       if (!call || call.status !== 'running') continue
-      // A visible call shows its own progress. A hidden one (a delegate
-      // action) has no specific copy since the bash label went (§12.2 L6).
       if (shouldRenderToolCall(call.tool, call.params, verboseChatEnabled, false)) return null
+      if (call.tool === 'bash') return deriveBashThinkingLabel(call.params)
       return null
     }
     return null
@@ -462,8 +495,7 @@ function AssistantTextPart() {
   const revealed = useContext(ThreadRevealContext)
   return (
     <TextPartErrorBoundary>
-      {/* Marks the text of a live reply for the reading place (useHistoryViewport). */}
-      <div data-live-text>
+      <div>
         <MarkdownText smooth={revealed ? true : CATCH_UP_SMOOTH} />
       </div>
     </TextPartErrorBoundary>
@@ -477,7 +509,7 @@ function InlineThinkingIndicator({ agentId }: { agentId: string | null }) {
   const turnId = useChatStore((state) => state.messagesById[message.id]?.turnId ?? null)
   const isRunning = message.status?.type === 'running'
   const storeToolCalls = useChatStore((s) => s.toolCalls)
-  const verboseChatEnabled = useChatPreferencesStore((s) => showsDetailRow(s.detailLevel, 'L6.result'))
+  const verboseChatEnabled = useChatPreferencesStore((s) => s.verboseChatEnabled)
   // Operator-reported UX fix, 2026-09-08: goal-aware override, checked
   // BEFORE the hidden-tool label — see deriveGoalAwareThinkingLabel's doc
   // comment. FR-039 (DEL-F39–40): the override joins the PRODUCING message's
@@ -582,7 +614,7 @@ function FallbackToolUI(props: {
 }) {
   const storeToolCalls = useChatStore((s) => s.toolCalls)
   const activeSessionId = useSessionStore((s) => s.activeSessionId)
-  const verboseChatEnabled = useChatPreferencesStore((s) => showsDetailRow(s.detailLevel, 'L6.result'))
+  const verboseChatEnabled = useChatPreferencesStore((s) => s.verboseChatEnabled)
   // Operator-reported UX fix, 2026-09-08: see GoalSetupFailureLine.tsx's
   // file doc comment. FR-039: the failure line is gated on the PRODUCING
   // message's own goal_id (the AssistantUI message this tool part belongs
@@ -593,20 +625,6 @@ function FallbackToolUI(props: {
   const goalId = messageGoalIdFromAssistantUi(message)
   const liveCall = storeToolCalls[props.toolCallId]
   const isError = props.isError ?? liveCall?.status === 'error'
-  if (props.toolName === CREATE_IMAGE_TOOL) {
-    const status = resolvedToolPartStatus(props.status, props.artifact)
-    const call = liveCall ?? {
-      id: props.toolCallId,
-      tool: props.toolName,
-      params: (props.args ?? {}) as Record<string, unknown>,
-      result: props.result,
-      error: resolvedToolPartError(props.artifact),
-      status: status.type === 'running' ? 'running' as const
-        : status.type === 'incomplete' && status.reason === 'cancelled' ? 'cancelled' as const
-          : isError || (status.type === 'incomplete' && status.reason === 'error') ? 'error' as const : 'success' as const,
-    }
-    return <CreateImageToolBlock call={call} messageId={message.id} running={status.type === 'running'} />
-  }
 
   // Narrow override: a FAILED call that would otherwise render visibly
   // (respects toolVisibility.ts's hidden-tool contract — a failed
@@ -653,13 +671,13 @@ function InlineMedia() {
   const message = useMessage()
   const messages = useChatStore((s) => s.messages)
   const storeMsg = messages.find((m) => m.id === message.id)
-  const media = useOrdinaryAssistantMedia(storeMsg?.media)
-  if (!media?.length) return null
+
+  if (!storeMsg?.media?.length) return null
 
   // Inline media plus office-preview thumbnail groups (AssistantMediaList).
   return (
     <div className="mt-[var(--space-2)]">
-      <AssistantMediaList media={media} />
+      <AssistantMediaList media={storeMsg.media} />
     </div>
   )
 }
@@ -831,10 +849,6 @@ export function VirtualUserMessageRow({
   const userSessionId = useSessionStore((state) => (sessionRow ? state.activeSessionId : null)) ?? ''
   const userText = useHistoryUserText(message, userSessionId) // #1452 D2: a shortened saved message
 
-  // One set of files per message, see messageFiles.
-  const savedMedia = useSavedAttachmentMedia(message.role === 'user' ? message.attachments : undefined, userSessionId)
-  const sentMedia = messageFiles(message.media, savedMedia)
-
   // U8/F15/F17: a user entry carrying a server-stamped participant is a
   // LEFT-side message from another participant (channel input, peer request) —
   // never the web user's own bubble, which is exactly why the backend stamps
@@ -857,14 +871,10 @@ export function VirtualUserMessageRow({
         {setsGoal && <GoalCommandMarker />}
         {/* Attachments the user sent — image thumbnails + colour-coded file
             cards, shown above the text like ChatGPT. */}
-        {sentMedia.length > 0 && (
+        {message.media && message.media.length > 0 && (
           <div className="flex flex-wrap gap-[var(--space-2)] justify-end">
-            {sentMedia.map((m, i) =>
-              !m.url ? (
-                // No address can be derived for this saved file: its line with
-                // the name, never an empty picture or a download that fails.
-                <AttachmentCard key={`${m.filename}-${i}`} filename={m.filename} contentType={m.contentType} isImage={false} />
-              ) : m.type === 'image' ? (
+            {message.media.map((m, i) =>
+              m.type === 'image' ? (
                 // Sent images (screenshots) get the full ChatImage treatment — hover
                 // toolbar (copy/share/download/enlarge) + click-to-enlarge lightbox.
                 <ChatImage key={`${m.url}-${i}`} src={m.url} alt={m.filename} filename={m.filename} className="max-w-[240px]" />
@@ -999,10 +1009,7 @@ export const VirtualAssistantMessageRow = React.memo(function VirtualAssistantMe
   // called unconditionally at the top with every other hook (Rules of
   // Hooks) — reading getState() instead would silently freeze this row's
   // gating at whatever the preference was on its last actual re-render.
-  const verboseChatEnabled = useChatPreferencesStore((s) => showsDetailRow(s.detailLevel, 'L6.result'))
-  // §12.2 row L9: the error's Technical details (Verbose and Debug).
-  const showTechnicalDetails = useChatPreferencesStore((s) => showsDetailRow(s.detailLevel, 'L9'))
-  const technicalDetailsOpen = useChatPreferencesStore((s) => s.detailLevel === 'debug')
+  const verboseChatEnabled = useChatPreferencesStore((s) => s.verboseChatEnabled)
   // Operator-reported UX fix, 2026-09-08: goal-aware thinking-indicator
   // label + goal-setup failure line (replay/historical path) — see
   // deriveGoalAwareThinkingLabel's and GoalSetupFailureLine's doc comments.
@@ -1049,7 +1056,7 @@ export const VirtualAssistantMessageRow = React.memo(function VirtualAssistantMe
   const afterPause = message.roomMarks?.afterPause === true
 
   // Render media attachments.
-  const mediaItems = useOrdinaryAssistantMedia(message.media) ?? []
+  const mediaItems = message.media ?? []
 
   // PlainMessageList receives raw messages, bypassing the AssistantUI live
   // projection. Pending calls live separately until turn-end bake: project
@@ -1079,8 +1086,6 @@ export const VirtualAssistantMessageRow = React.memo(function VirtualAssistantMe
 
   // Live results must invalidate the split even without a message bake.
   const partGroups = useHistoryPartGroups(message, positionedToolCalls, activeSessionId ?? '') // #1452 D2 saved-preview text controls; S11 per-part markers
-  // §11.2 row 1: a failed reply's sentence is drawn by SystemLine, not as reply text.
-  const failedReply = message.status === 'error'
   const delegationSplit = splitAnchoredDelegationEvents(delegationEvents, message.id, {
     spans: message.spans,
     toolCalls: positionedToolCalls,
@@ -1150,7 +1155,7 @@ export const VirtualAssistantMessageRow = React.memo(function VirtualAssistantMe
   // showed). A settled row paints only a still-pending approval/question:
   // no "Idle" word and no "Unavailable/reconnecting" word on a finished
   // reply — connection state has its own surfaces
-  // (the connection line in ChatNoticeLines / UnavailableChatNotice).
+  // (ChatConnectionStatusLine / UnavailableChatNotice).
   const showMark = showsFeedMark(replyPhase) && (replyPhase.kind === 'waiting' || replyStreaming)
 
   const row = (
@@ -1205,9 +1210,8 @@ export const VirtualAssistantMessageRow = React.memo(function VirtualAssistantMe
               text-segment boundary — so the finished view now matches what
               was on screen while it was still streaming, instead of
               (incorrectly) rendering the paragraph as one unbroken block. */}
-          {partGroups.map(group => <div key={group.key} data-history-part={group.position} data-live-parts={replyStreaming || undefined}>{group.parts.map((part: DisplayPart, idx) => {
+          {partGroups.map(group => <div key={group.key} data-history-part={group.position}>{group.parts.map((part: DisplayPart, idx) => {
             if (part.type === 'text') {
-              if (failedReply) return null
               return <HistoricalMessageMarkdown key={`text-${idx}`} content={part.text} chatLinks />
             }
             if (part.type === 'more') return <HistoryShowRest key={`more-${part.position}`} sessionId={activeSessionId ?? ''} position={part.position} originalSizeBytes={part.originalSizeBytes} />
@@ -1222,14 +1226,12 @@ export const VirtualAssistantMessageRow = React.memo(function VirtualAssistantMe
               goalRecordEmpty,
               liteMode,
               historyPosition: historyCallPosition(message, callId),
-              messageId: message.id,
               // A running call is live only when the live store holds it or
               // its row belongs to the active turn; another turn's saved
               // pending call never borrows that turn's Running label.
               running: tc.status === 'running' && (callId in toolCalls || (!!activeTurnId && message.turnId === activeTurnId)),
             })}</div>
           })}</div>)}
-          {failedReply && <FailedReplyLine message={message} />}
           {/* Inline indicator — 1b (founder UI feedback 2026-10-11): rendered
               AFTER the parts, pinned at the bottom of the running reply, in
               the position where the next text/tool will appear. While
@@ -1252,9 +1254,7 @@ export const VirtualAssistantMessageRow = React.memo(function VirtualAssistantMe
             in yet, so there is nothing to copy. Also suppressed for the
             terminal-empty variant (isTerminalEmpty): the turn finished with
             nothing to show, so there is still nothing to copy. */}
-        {/* §12.2: Copy only when the message has text to copy; a name-only
-            tool line is a label, not message text, at every level. */}
-        {hasContent && !showEmptyPlaceholder && !isTerminalEmpty && (
+        {!showEmptyPlaceholder && !isTerminalEmpty && (
           <div className="flex items-center gap-[var(--space-1)] opacity-70 hover:opacity-100 transition-opacity duration-150">
             <StaticCopyButton text={message.content ?? ''} />
           </div>
@@ -1273,7 +1273,7 @@ export const VirtualAssistantMessageRow = React.memo(function VirtualAssistantMe
         {/* ADR-051 — verbose-only "Technical details" disclosure (replay
             path). Extracted verbatim to ErrorDetailDisclosure.tsx; same mount
             gate, same DOM. */}
-        <ErrorDetailDisclosure message={message} verboseChatEnabled={showTechnicalDetails} openByDefault={technicalDetailsOpen} />
+        <ErrorDetailDisclosure message={message} verboseChatEnabled={verboseChatEnabled} />
 
         {/* Per-turn model record (FR-014). Mirrors MessageItem.tsx so
             replay sessions show the same model footer as the live
@@ -1435,7 +1435,7 @@ export function AssistantMessage() {
   const storeMsg = useChatStore((s) => s.messagesById[message.id] ?? s.messages.find((m) => m.id === message.id))
   // Fix 3 (2026-07-16): needed to judge tool-call/span emptiness on VISIBLE
   // content only — see the showEmptyPlaceholder computation below.
-  const verboseChatEnabled = useChatPreferencesStore((s) => showsDetailRow(s.detailLevel, 'L6.result'))
+  const verboseChatEnabled = useChatPreferencesStore((s) => s.verboseChatEnabled)
 
   // Prefer the per-message agentId (set during transcript replay) over the
   // session-level activeAgentId. This makes multi-agent transcripts show the
@@ -1553,9 +1553,7 @@ export function AssistantMessage() {
               in yet, so there is nothing to copy or retry. Also suppressed for
               the terminal-empty variant (isTerminalEmpty): the turn is over
               and there is still nothing to copy or retry. */}
-          {/* §12.2: Copy only when the message has text to copy (see the
-              historical row above). */}
-          {hasVisibleText && !showEmptyPlaceholder && !isTerminalEmpty && (
+          {!showEmptyPlaceholder && !isTerminalEmpty && (
             <ActionBarPrimitive.Root className="flex items-center gap-[var(--space-1)] opacity-70 hover:opacity-100 transition-opacity duration-150">
               <ActionBarPrimitive.Copy asChild>
                 <Button
@@ -1625,17 +1623,6 @@ function WelcomeState({ hasAgent }: { hasAgent: boolean }) {
   )
 }
 
-/**
- * The wait still left on a rate-limit event. The line stays until dismissed,
- * so it can be drawn again long after the event came (after a visit to
- * another chat); the countdown then starts from what is left, not from the
- * full wait.
- */
-function rateLimitSecondsLeft(event: RateLimitEventData): number {
-  if (event.receivedAt === undefined) return event.retryAfterSeconds
-  return Math.max(0, event.retryAfterSeconds - (Date.now() - event.receivedAt) / 1000)
-}
-
 // ── Main screen ───────────────────────────────────────────────────────────────
 
 export function ChatScreen({ agentRemoved = false }: { agentRemoved?: boolean }) {
@@ -1643,7 +1630,6 @@ export function ChatScreen({ agentRemoved = false }: { agentRemoved?: boolean })
   const activeAgentId = useSessionStore((s) => s.activeAgentId)
   const rateLimitEvent = useChatStore((s) => s.rateLimitEvent)
   const clearRateLimitEvent = useChatStore((s) => s.clearRateLimitEvent)
-  const rateLimitSeconds = useMemo(() => (rateLimitEvent ? rateLimitSecondsLeft(rateLimitEvent) : 0), [rateLimitEvent])
   const providerRetryEvent = useChatStore((s) => s.providerRetryEvent)
   // Issues #1478/#1280 — the provider_status "waiting" notice slot (the
   // model has gone quiet). Cleared by the frame handler on responding/
@@ -1683,27 +1669,14 @@ export function ChatScreen({ agentRemoved = false }: { agentRemoved?: boolean })
         deliveryStatus: item.abandoned ? 'unsaved' : 'queued',
       }))
   }, [activeSessionId, messages, outboundQueue, pendingDrainQueue])
-  const detailLevel = useChatPreferencesStore((s) => s.detailLevel)
-  // §11.2 / §12.2 `L9.notice`: the context-window notice shows at every level
-  // while its own turn is running (same "while happening" rule as the L8
-  // backup-model note), and needs Verbose once that turn has ended or after a
-  // reload. The running turn is the active session's live (non-replay) turn.
-  const runningNoticeTurnId = useChatStore((s) => {
-    const bucket = activeSessionId ? s.sessionsById[activeSessionId] : undefined
-    return bucket?.isStreaming === true && !bucket.isReplaying ? bucket.activeTurnId ?? null : null
-  })
+  const verboseChatEnabled = useChatPreferencesStore((s) => s.verboseChatEnabled)
   // One presentation gate for live, REST and replay, before either list renders.
   // Hidden diagnostics remain in the bucket, with no empty virtualized row.
   const displayMessages = useMemo(
     () => [...messages, ...queuedMessages].filter((message) =>
-      shouldRenderContextWindowNoticeInThread(
-        message.type,
-        showsDetailRow(detailLevel, 'L9.notice', {
-          inProgress: runningNoticeTurnId !== null && message.turnId === runningNoticeTurnId,
-        }),
-      ),
+      shouldRenderContextWindowNoticeInThread(message.type, verboseChatEnabled),
     ),
-    [messages, queuedMessages, detailLevel, runningNoticeTurnId],
+    [messages, queuedMessages, verboseChatEnabled],
   )
   const lastAssistantMessageId = useChatStore((s) => s.lastAssistantMessageId)
   const lastAssistantMessage = useChatStore((s) =>
@@ -1715,7 +1688,7 @@ export function ChatScreen({ agentRemoved = false }: { agentRemoved?: boolean })
   const shouldAnnounce = lastAssistantMessage?.id != null && lastAssistantMessage.id !== lastAnnouncedIdRef.current
 
   useEffect(() => {
-    if (lastAssistantMessage?.id && (lastAssistantMessage.status === 'done' || lastAssistantMessage.status === 'error')) {
+    if (lastAssistantMessage?.id && lastAssistantMessage.status === 'done') {
       lastAnnouncedIdRef.current = lastAssistantMessage.id
     }
   }, [lastAssistantMessage?.id, lastAssistantMessage?.status])
@@ -1771,26 +1744,12 @@ export function ChatScreen({ agentRemoved = false }: { agentRemoved?: boolean })
 
         <ThreadPrimitive.Root className="flex flex-col flex-1 min-h-0">
           {/* ARIA live region: announces new assistant messages to screen readers.
-              Only fires when a genuinely new message ID arrives and is complete
-              or has failed. */}
+              Only fires when a genuinely new message ID arrives and is complete. */}
           <div aria-live="polite" aria-atomic="true" className="sr-only">
             {shouldAnnounce && lastAssistantMessage?.status === 'done' && !lastAssistantMessage.historyPosition && (
               <span>New response from {activeAgentName}</span>
             )}
-            {/* §11.1 / §11.2 row 1: a reply that ended in failure is announced
-                here once, as its line reads; the line in the list holds no live
-                region, so scrolling it back into view never repeats it. A
-                stopped turn is an info line and is announced as one; a
-                redirect or a partial reply marked "(interrupted)" draws no
-                line and announces nothing. */}
-            {shouldAnnounce && lastAssistantMessage?.status === 'error' && !lastAssistantMessage.historyPosition && (
-              <span>{lastAssistantMessage.errorCode === 'turn_canceled' ? 'Info: ' : 'Error: '}{lastAssistantMessage.content}</span>
-            )}
           </div>
-          {/* §7.5/§11.1: a new live server system line (Stop outcome, connection
-              record) is announced here once; its row in the list holds no live
-              region. Keyed by chat so opening a chat announces nothing old. */}
-          <SystemLineAnnouncer key={`system-line-announcer:${activeSessionId ?? 'no-chat'}`} />
           {/* Office-preview spec §5.4: one polite announcement per thumbnail group. */}
           <PreviewAnnouncer />
 
@@ -1810,23 +1769,20 @@ export function ChatScreen({ agentRemoved = false }: { agentRemoved?: boolean })
               the composer's own centred column (ChatColumn), so its edges line
               up with the composer card instead of the whole chat pane. */}
           <ChatColumn>
-            <ChatNoticeLines />
+            <ChatConnectionNotice />
+            <RestartInterruptedNotice />
           </ChatColumn>
 
           {/* Rate-limit indicator — shown above composer. Tool-approval requests
               (including `bash`) are handled by the app-wide ToolApprovalModal
               in L1 stage 1, the inline ToolApprovalPanel later (ADR-036 §3.4 retired the dedicated exec-only approval flow). */}
-          {/* A model-request limit draws no line here, so no empty column either. */}
-          {rateLimitEvent && !rateLimitEventDrawsNoLine(rateLimitEvent) && (
+          {rateLimitEvent && (
             <ChatColumn spacing="stack">
-              {/* One line per event: a new event with the same wait must start
-                  its own countdown, not carry on with the old one. */}
               <RateLimitIndicator
-                key={rateLimitEvent.receivedAt}
                 scope={rateLimitEvent.scope}
                 resource={rateLimitEvent.resource}
                 policyRule={rateLimitEvent.policyRule}
-                retryAfterSeconds={rateLimitSeconds}
+                retryAfterSeconds={rateLimitEvent.retryAfterSeconds}
                 tool={rateLimitEvent.tool}
                 onDismiss={clearRateLimitEvent}
               />
@@ -1848,7 +1804,6 @@ export function ChatScreen({ agentRemoved = false }: { agentRemoved?: boolean })
                 attempt={providerRetryEvent.attempt}
                 maxAttempts={providerRetryEvent.maxAttempts}
                 errorCode={providerRetryEvent.errorCode}
-                {...providerRetryFacts(providerRetryEvent)}
                 previousProvider={providerRetryEvent.previousProvider}
                 previousModel={providerRetryEvent.previousModel}
               />

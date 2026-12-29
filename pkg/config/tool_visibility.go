@@ -26,7 +26,7 @@ var fullStartingLevelTools = map[string]struct{}{
 }
 
 // nameAndDescriptionStartingTools start at Name and short description.
-var nameAndDescriptionStartingTools = map[string]struct{}{"serve_web": {}, "create_image": {}}
+var nameAndDescriptionStartingTools = map[string]struct{}{"serve_web": {}}
 
 // staticToolStartingLevel is the starting level of a static tool: a locked
 // tool's fixed level, Full for the tools above, Name and short description

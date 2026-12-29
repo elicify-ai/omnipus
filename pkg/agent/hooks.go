@@ -908,7 +908,6 @@ func cloneToolResult(result *tools.ToolResult) *tools.ToolResult {
 	if len(result.Media) > 0 {
 		cloned.Media = append([]string(nil), result.Media...)
 	}
-	cloned.CreatedPicture = cloneCreatedPicture(result.CreatedPicture)
 	return &cloned
 }
 

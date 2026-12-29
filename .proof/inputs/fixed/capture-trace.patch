@@ -1,0 +1,111 @@
+diff --git a/pkg/tools/browser/captureext/embedded/encoder.js b/pkg/tools/browser/captureext/embedded/encoder.js
+--- a/pkg/tools/browser/captureext/embedded/encoder.js
++++ b/pkg/tools/browser/captureext/embedded/encoder.js
+@@ -56,4 +56,22 @@
+ const LOG_PREFIX = '[omnipus-capture]';
+ 
++// Private capture-reconnect measurement. No transport hooks or timing changes.
++const lvSocketIDs = new WeakMap();
++let lvSocketSequence = 0;
++let lvTraceSequence = 0;
++function lvTraceText(arg) {
++  const text = typeof arg === 'string' ? arg : arg instanceof Error || arg instanceof DOMException ? String(arg) :
++    (arg === null || ['number', 'boolean', 'undefined'].includes(typeof arg) ? String(arg) : '[object]');
++  return text.replace(/(?:https?|wss?):\/\/[^\s"']+/gi, '[URL]')
++    .replace(/((?:token|authorization|cookie|secret|password|stream.?id)[\s"']*[:=][\s"']*)[^\s,"']+/gi, '$1[redacted]')
++    .slice(0, 1000);
++}
++function lvCaptureTrace(event, fields, socket = ws) {
++  try {
++    emitLVCapture(event, { sequence: ++lvTraceSequence, socket_id: socket ? lvSocketIDs.get(socket) ?? null : null,
++      encoder_attempt: captureGeneration, ...fields });
++  } catch (_) { /* Instrumentation cannot change capture. */ }
++}
++
+ function log(...args) {
+   console.log(LOG_PREFIX, ...args);
+@@ -61,4 +79,5 @@
+ 
+ function warn(...args) {
++  lvCaptureTrace('encoder_warn', { message: args.map(lvTraceText).join(' ') });
+   console.warn(LOG_PREFIX, ...args);
+ }
+@@ -88,4 +107,5 @@
+ 
+ function record(evt) {
++  lvCaptureTrace('encoder_record', { message: lvTraceText(evt) });
+   window.__omnipusState.history.push({ t: Date.now(), evt: String(evt) });
+   if (window.__omnipusState.history.length > 300) window.__omnipusState.history.shift();
+@@ -1736,5 +1756,7 @@
+   record('captureActiveTabStream: targetTabId=' + tabId);
+ 
++  lvCaptureTrace('stream_id_requested', { generation: command.capture_generation, tab_id: tabId, target_id: command.target_id });
+   const streamId = await chrome.tabCapture.getMediaStreamId({ targetTabId: tabId });
++  lvCaptureTrace('stream_id_obtained', { generation: command.capture_generation, tab_id: tabId, stale: !current() });
+   if (!current()) return null;
+   record('captureActiveTabStream: got streamId');
+@@ -1810,4 +1832,5 @@
+   // are clean (AGC/EC/NS default OFF), unlike getDisplayMedia. See
+   // wv1-spike-results.md Q2.
++  lvCaptureTrace('media_requested', { generation: command.capture_generation, tab_id: tabId, target_id: command.target_id });
+   const stream = await navigator.mediaDevices.getUserMedia({
+     audio: { mandatory: { chromeMediaSource: 'tab', chromeMediaSourceId: streamId } },
+@@ -1839,4 +1862,5 @@
+   });
+ 
++  lvCaptureTrace('media_obtained', { generation: command.capture_generation, tab_id: tabId, stale: !current() });
+   if (!current()) {
+     stream.getTracks().forEach((track) => track.stop());
+@@ -2110,4 +2134,5 @@
+     setStatus('error');
+     record('capture attempt FAILED: ' + error);
++    lvCaptureTrace('attempt_closing_socket', { generation: command.capture_generation, target_id: command.target_id, message: lvTraceText(error), failed_attempt: generation }, forWs);
+     forWs.close();
+   }
+@@ -2131,4 +2156,6 @@
+ async function handleControlFrame(msg) {
+   const action = msg.action;
++  lvCaptureTrace('ingest_control_received', { action, generation: msg.capture_generation ?? null, target_id: msg.target_id ?? null,
++    expected_width: msg.expected_width ?? null, expected_height: msg.expected_height ?? null });
+   record('control frame: action=' + action + (msg.reason ? ' reason=' + msg.reason : ''));
+ 
+@@ -2329,6 +2356,10 @@
+   window.__omnipusState.wsState = 'connecting';
+   ws = new WebSocket(cfg.ingestUrl);
++  const observedSocket = ws;
++  lvSocketIDs.set(observedSocket, ++lvSocketSequence);
++  lvCaptureTrace('ingest_socket_created', {}, observedSocket);
+ 
+   ws.addEventListener('open', async () => {
++    lvCaptureTrace('ingest_socket_open', {}, observedSocket);
+     window.__omnipusState.wsState = 'open';
+     reconnectDelayMs = 1000; // reset backoff on a clean connect
+@@ -2373,5 +2404,6 @@
+   });
+ 
+-  ws.addEventListener('close', () => {
++  ws.addEventListener('close', (event) => {
++    lvCaptureTrace('ingest_socket_close', { code: event.code, reason: lvTraceText(event.reason), clean: event.wasClean }, observedSocket);
+     window.__omnipusState.wsState = 'closed';
+     record('WS closed');
+diff --git a/pkg/gateway/browser_capture_ingest.go b/pkg/gateway/browser_capture_ingest.go
+--- a/pkg/gateway/browser_capture_ingest.go
++++ b/pkg/gateway/browser_capture_ingest.go
+@@ -50,4 +50,5 @@
+ 		}
+ 		err := ic.sendJSONContext(ctx, frame, current)
++		slog.Debug("capture-ingest: recapture write", "wall_ms", time.Now().UnixMilli(), "generation", generation, "target_id", state.TargetID, "error", err)
+ 		if isCaptureIngestTransportError(err) {
+ 			// A transport failure retires this socket so the encoder can reconnect.
+@@ -66,4 +67,5 @@
+ 		previousClose()
+ 	}
++	slog.Debug("capture-ingest: bound socket", "wall_ms", time.Now().UnixMilli(), "epoch", epoch)
+ 	defer cs.UnbindIngest(epoch)
+ 	// A pending layout does not authorize a command or invalidate an otherwise
+@@ -138,4 +140,5 @@
+ 		_, data, err := conn.ReadMessage()
+ 		if err != nil {
++			slog.Debug("capture-ingest: socket read ended", "wall_ms", time.Now().UnixMilli(), "epoch", epoch, "error", err)
+ 			cancel(err)
+ 			return

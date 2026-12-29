@@ -11,7 +11,6 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/logger"
-	"github.com/elicify-ai/omnipus/pkg/modelresolve"
 	"github.com/elicify-ai/omnipus/pkg/providers/catalog"
 )
 
@@ -41,9 +40,7 @@ import (
 // lmstudio, or a custom row at a loopback/private host) is never floored.
 // With no override and no live-or-catalog value it is UNKNOWN: the instance
 // is built with window 0 and runTurn refuses the turn with
-// context_window_unknown until the endpoint reports a window or the operator
-// sets an override (FR-007/008). A turn first waits for a rung 4 query that is
-// already running (unknown_window_wait.go, #2366).
+// context_window_unknown until the operator sets an override (FR-007/008).
 //
 // Exempt: an external-CLI WORKER (subagent_3p) manages its own context.
 // Window 0, no source, every budget check skipped (FR-005). The decision is
@@ -95,16 +92,6 @@ type WindowResolution struct {
 // yields a new key. nil means the rung is skipped.
 type LiveWindowLookup func(provider, baseURL, model string) (int, bool)
 
-// LiveWindowConnectionLookup is LiveWindowLookup with the saved connection the
-// address came from, so that the key of a local provider is taken from the
-// same settings as the address, also while new settings are being applied
-// (#2366). saved is nil when no saved connection supplies the address.
-type LiveWindowConnectionLookup func(provider, baseURL, model string, saved *config.ModelConfig) (int, bool)
-
-// LiveWindowInFlight reports the rung 4 query now running for a key: a channel
-// closed when it ends, or nil when none is running (LiveLimits.InFlight).
-type LiveWindowInFlight func(provider, baseURL, model string) <-chan struct{}
-
 var (
 	// windowCatalogPtr is the catalog the resolver reads. The gateway installs
 	// the served catalog at boot (SetWindowCatalog); until then, and in tests
@@ -113,11 +100,6 @@ var (
 	windowCatalogPtr atomic.Pointer[catalog.Catalog]
 	// liveWindowLookupPtr holds rung 4's lookup; nil = skipped.
 	liveWindowLookupPtr atomic.Pointer[LiveWindowLookup]
-	// liveWindowConnectionLookupPtr holds rung 4's lookup that knows the saved
-	// connection; when set it is used instead of liveWindowLookupPtr.
-	liveWindowConnectionLookupPtr atomic.Pointer[LiveWindowConnectionLookup]
-	// liveWindowInFlightPtr holds the running-query report; nil = no turn waits.
-	liveWindowInFlightPtr atomic.Pointer[LiveWindowInFlight]
 )
 
 // SetWindowCatalog installs the catalog ResolveWindow resolves against. The
@@ -139,13 +121,7 @@ func windowCatalog() *catalog.Catalog {
 }
 
 // SetLiveWindowLookup installs rung 4's lookup (T066-10). nil skips the rung.
-// The lookup installed last is the one that counts: this call, also with nil,
-// takes out what belongs to an earlier lookup, the variant of
-// SetLiveWindowConnectionLookup and the reports of SetLiveWindowFailures.
-// Install those after it.
 func SetLiveWindowLookup(fn LiveWindowLookup) {
-	liveWindowConnectionLookupPtr.Store(nil)
-	liveWindowFailuresPtr.Store(nil)
 	if fn == nil {
 		liveWindowLookupPtr.Store(nil)
 		return
@@ -161,113 +137,6 @@ func liveWindowLookup() LiveWindowLookup {
 	return nil
 }
 
-// SetLiveWindowConnectionLookup installs rung 4's lookup that is told the saved
-// connection. nil goes back to the lookup of SetLiveWindowLookup. Call it
-// after SetLiveWindowLookup, which removes it.
-func SetLiveWindowConnectionLookup(fn LiveWindowConnectionLookup) {
-	if fn == nil {
-		liveWindowConnectionLookupPtr.Store(nil)
-		return
-	}
-	liveWindowConnectionLookupPtr.Store(&fn)
-}
-
-// liveWindow asks rung 4 for the row's window, or reports that the rung is
-// skipped.
-func liveWindow(provider string, row windowRow, model string) (int, bool) {
-	if p := liveWindowConnectionLookupPtr.Load(); p != nil {
-		return (*p)(provider, row.baseURL, model, row.saved)
-	}
-	if fn := liveWindowLookup(); fn != nil {
-		return fn(provider, row.baseURL, model)
-	}
-	return 0, false
-}
-
-// InstallLiveLimits installs everything rung 4 needs from ll in one step: the
-// lookup, its variant that knows the saved connection, the report of running
-// queries and the reports of failed ones. nil takes all four out. The app
-// installs through this function only, so a half-installed state does not
-// occur there; the single setters stay for tests that replace one part.
-func InstallLiveLimits(ll *LiveLimits) {
-	if ll == nil {
-		SetLiveWindowLookup(nil) // also takes out the connection variant and the failure reports
-		SetLiveWindowInFlight(nil)
-		return
-	}
-	SetLiveWindowLookup(ll.Lookup)
-	SetLiveWindowConnectionLookup(ll.LookupConnection)
-	SetLiveWindowInFlight(ll.InFlight)
-	SetLiveWindowFailures(&LiveWindowFailures{Retry: ll.RetryUnanswered, Last: ll.LastFailure})
-}
-
-// SetLiveWindowInFlight installs the report of running rung 4 queries. nil
-// means no turn ever waits for one.
-func SetLiveWindowInFlight(fn LiveWindowInFlight) {
-	if fn == nil {
-		liveWindowInFlightPtr.Store(nil)
-		return
-	}
-	liveWindowInFlightPtr.Store(&fn)
-}
-
-// LiveWindowFailures gives a turn the two things it needs to know about a
-// failed rung 4 query (LiveLimits.RetryUnanswered and LastFailure).
-type LiveWindowFailures struct {
-	Retry func(provider, baseURL, model string)
-	Last  func(provider, baseURL, model string) LiveWindowFailure
-}
-
-// liveWindowFailuresPtr holds them; nil = every unknown window is refused as
-// context_window_unknown and nothing is asked again early.
-var liveWindowFailuresPtr atomic.Pointer[LiveWindowFailures]
-
-// SetLiveWindowFailures installs them. nil removes them. Call it after
-// SetLiveWindowLookup, which removes them.
-func SetLiveWindowFailures(f *LiveWindowFailures) { liveWindowFailuresPtr.Store(f) }
-
-// retryUnansweredWindowQuery lets the next resolution of (provider, model) ask
-// again when nobody answered the last query.
-func retryUnansweredWindowQuery(cfg *config.Config, provider, model string) {
-	f := liveWindowFailuresPtr.Load()
-	if f == nil || f.Retry == nil {
-		return
-	}
-	provider, model = strings.TrimSpace(provider), strings.TrimSpace(model)
-	if row := lookupWindowRow(cfg, provider, model); row.known && !row.unusable {
-		f.Retry(provider, row.baseURL, model)
-	}
-}
-
-// lastWindowFailure reports how the last query for (provider, model) ended.
-func lastWindowFailure(cfg *config.Config, provider, model string) LiveWindowFailure {
-	f := liveWindowFailuresPtr.Load()
-	if f == nil || f.Last == nil {
-		return LiveWindowNoFailure
-	}
-	provider, model = strings.TrimSpace(provider), strings.TrimSpace(model)
-	row := lookupWindowRow(cfg, provider, model)
-	if !row.known || row.unusable {
-		return LiveWindowNoFailure
-	}
-	return f.Last(provider, row.baseURL, model)
-}
-
-// runningWindowQuery returns the running rung 4 query for the key ResolveWindow
-// asks for (provider, model), or nil when none is running.
-func runningWindowQuery(cfg *config.Config, provider, model string) <-chan struct{} {
-	fn := liveWindowInFlightPtr.Load()
-	if fn == nil {
-		return nil
-	}
-	provider, model = strings.TrimSpace(provider), strings.TrimSpace(model)
-	row := lookupWindowRow(cfg, provider, model)
-	if !row.known {
-		return nil
-	}
-	return (*fn)(provider, row.baseURL, model)
-}
-
 // windowRow is what the resolver needs to know about the provider behind a
 // (provider, model) pair: whether it exists at all, how ADR-067 classifies
 // it, and its base URL for the live key.
@@ -275,25 +144,6 @@ type windowRow struct {
 	known    bool
 	locality catalog.Locality
 	baseURL  string
-	// saved is the configured row behind baseURL for a local provider and for
-	// a provider the catalog does not know; nil otherwise.
-	saved *config.ModelConfig
-	// unusable: the provider has saved connections and none of them can be
-	// used (modelresolve.Connection). Then nothing is asked anywhere, also not
-	// at the catalog's own address.
-	unusable bool
-}
-
-// LocalWindowConnection returns the saved connection of a local provider that
-// the size question for (provider, model) goes to at baseURL, or nil when no
-// saved connection supplies that address. Its key is the only one the question
-// may carry (#2366).
-func LocalWindowConnection(cfg *config.Config, provider, baseURL, model string) *config.ModelConfig {
-	row := lookupWindowRow(cfg, strings.TrimSpace(provider), strings.TrimSpace(model))
-	if row.locality != catalog.LocalityLocal || row.baseURL != strings.TrimSpace(baseURL) {
-		return nil
-	}
-	return row.saved
 }
 
 // lookupWindowRow classifies provider from the catalog first, then from the
@@ -301,72 +151,27 @@ func LocalWindowConnection(cfg *config.Config, provider, baseURL, model string) 
 // present in cfg.Providers with a base URL — classified by ADR-067's
 // DeriveLocality with custom=true). A provider in neither place is unknown:
 // an override naming it is dead and ignored (US-1.AC10).
-//
-// A local provider is asked at the address the turn's request goes to: the
-// saved address of the one row the turn uses (modelresolve.Connection, #2366). The
-// catalog's address serves a row without one. A cloud catalog provider is
-// always asked at the catalog's address.
-func lookupWindowRow(cfg *config.Config, provider, model string) windowRow {
+func lookupWindowRow(cfg *config.Config, provider string) windowRow {
 	if p, ok := windowCatalog().Provider(provider); ok {
-		row := windowRow{known: true, locality: p.Locality, baseURL: p.API}
-		if p.Locality == catalog.LocalityLocal {
-			if mc, paired := modelresolve.Connection(cfg, provider, model); paired {
-				row.saved = mc
-				if saved := strings.TrimSpace(mc.APIBase); saved != "" {
-					row.baseURL = saved
-				}
-			} else if providerSaved(cfg, provider) {
-				row.unusable = true
-			}
+		return windowRow{
+			known:    true,
+			locality: p.Locality,
+			baseURL:  p.API,
 		}
-		return row
-	}
-	// A provider the catalog does not know: the one connection the turn uses.
-	if picked, paired := modelresolve.Connection(cfg, provider, model); paired {
-		return customWindowRow(provider, picked)
 	}
 	if cfg != nil {
 		for _, mc := range cfg.Providers {
 			if mc == nil || strings.TrimSpace(mc.Provider) != provider {
 				continue
 			}
-			row := customWindowRow(provider, mc)
-			row.unusable = true
-			return row
+			return windowRow{
+				known:    true,
+				locality: catalog.DeriveLocality(provider, "", true, strings.TrimSpace(mc.APIBase)),
+				baseURL:  strings.TrimSpace(mc.APIBase),
+			}
 		}
 	}
 	return windowRow{}
-}
-
-// customWindowRow describes one configured row of a provider the catalog does
-// not know.
-// providerSaved reports whether the settings hold a connection for provider.
-func providerSaved(cfg *config.Config, provider string) bool {
-	if cfg == nil {
-		return false
-	}
-	for _, mc := range cfg.Providers {
-		if mc != nil && strings.TrimSpace(mc.Provider) == provider {
-			return true
-		}
-	}
-	return false
-}
-
-// windowConnectionUnusable reports that (provider, model) gets no question for
-// its window because none of the provider's saved connections can be used.
-func windowConnectionUnusable(cfg *config.Config, provider, model string) bool {
-	return lookupWindowRow(cfg, strings.TrimSpace(provider), strings.TrimSpace(model)).unusable
-}
-
-func customWindowRow(provider string, mc *config.ModelConfig) windowRow {
-	base := strings.TrimSpace(mc.APIBase)
-	return windowRow{
-		known:    true,
-		locality: catalog.DeriveLocality(provider, "", true, base),
-		baseURL:  base,
-		saved:    mc,
-	}
 }
 
 // ResolveWindow resolves the effective context window for (provider, model)
@@ -387,14 +192,14 @@ func ResolveWindow(cfg *config.Config, provider, model, agentID string) WindowRe
 		return WindowResolution{Exempt: true}
 	}
 
-	row := lookupWindowRow(cfg, provider, model)
+	row := lookupWindowRow(cfg, provider)
 
 	// Capability: the live-or-catalog value. 0 = nobody knows. Rung 4's
 	// Lookup never blocks: a cold cache answers (0, false) now and the live
 	// value applies at the next resolution (T066-10, FR-003).
 	capability, capSource := 0, WindowSource("")
-	if row.known && !row.unusable {
-		if w, ok := liveWindow(provider, row, model); ok && w > 0 {
+	if fn := liveWindowLookup(); fn != nil && row.known {
+		if w, ok := fn(provider, row.baseURL, model); ok && w > 0 {
 			capability, capSource = w, WindowSourceLive
 		}
 	}
@@ -539,5 +344,5 @@ func clampMaxTokensForWindow(w, maxTokens int, model string) int {
 // (US-1.AC10), exported so the /settings/context write can prune the dead ones
 // instead of re-deriving the rule.
 func WindowProviderKnown(cfg *config.Config, provider string) bool {
-	return lookupWindowRow(cfg, strings.TrimSpace(provider), "").known
+	return lookupWindowRow(cfg, strings.TrimSpace(provider)).known
 }

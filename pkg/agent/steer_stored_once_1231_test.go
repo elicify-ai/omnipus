@@ -254,7 +254,7 @@ func TestMessageToStoppedHelper_InterruptedToolCall_1231(t *testing.T) {
 		global["bash"] = config.ToolPolicyAllow
 		agi.StoreToolPolicy(&tools.ToolPolicyCfg{
 			GlobalPolicies: global,
-			Policies:       map[string]config.ToolPolicy{"create_image": config.ToolPolicyDeny},
+			Policies:       map[string]config.ToolPolicy{},
 		})
 	}
 

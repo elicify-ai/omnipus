@@ -10,9 +10,6 @@ package agent
 //
 // Oracle: the ruling text plus the §6 fallback sentence ("Answered by the
 // Fallback model (X) because Y was unavailable."), written before the change.
-// Since notifications spec §11.4 item 3 (S-107, FR-051) the sentence ends by
-// quoting the first model's words; here those of the original attempt, never
-// the effort resend's (S-25).
 // Only the HTTP edge is scripted (rejectionEndpoint); chain, effort resend,
 // note and translation are the production code.
 
@@ -28,7 +25,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/elicify-ai/omnipus/pkg/bus"
@@ -95,7 +91,7 @@ func TestFormatRuling_400FallsBackWithVisibleNote(t *testing.T) {
 		}
 	}
 	require.Len(t, notes, 1, "one saved fallback line, so a reloaded chat shows it too")
-	require.Equal(t, `Answered by the Fallback model (fallback-m) because primary-m was unavailable: "attempt-1 rejection-7731".`, notes[0].Content)
+	require.Equal(t, "Answered by the Fallback model (fallback-m) because primary-m was unavailable.", notes[0].Content)
 }
 
 func TestFormatRuling_EveryCandidateRejectedKeepsClearError(t *testing.T) {
@@ -374,23 +370,12 @@ func captureAgentWarnLog(t *testing.T) func() string {
 // Review round 2 (sfh-R2-3): a rejection the fallback recovered from stays
 // visible to the operator at the shipped warn level — failed provider and
 // model, status, classification, turn id and the provider's safe error code —
-// with no body text in that warning. No effort is set, so no resend is
-// involved.
-//
-// Notifications spec §14.2 also writes one warning "provider attempt failed"
-// for each failed attempt, with the provider's own message as provider_says
-// (masked, at most 500 bytes; §13.3 picks the reply's error.message). That
-// field is the one place words of the reply may reach the log: no other field
-// of the reply is logged at all.
+// with no body text. No effort is set, so no resend is involved.
 func TestFormatRuling_RecoveredRejectionWarned(t *testing.T) {
 	readLog := captureAgentWarnLog(t)
-	// The reply's message, and a marker in a field nothing quotes. Both are
-	// short and plain, so masking leaves them: a log that holds either shows it.
-	const said = "private-body-text-4471"
-	const unsaid = "param-only-text-7750"
+	const secret = "private-body-text-4471"
 	primary, primaryURL := newScriptedEndpoint(t, scriptedReply{status: http.StatusBadRequest,
-		body: `{"error":{"code":"invalid_tool_schema","type":"invalid_request_error","message":"` + said +
-			`","param":"` + unsaid + `"}}`})
+		body: `{"error":{"code":"invalid_tool_schema","type":"invalid_request_error","message":"` + secret + `"}}`})
 	fallback, fallbackURL := newRejectionEndpoint(t, 0, 0)
 	f := newRejectionFixture(t, primaryURL, fallbackURL, "fallback-m", "")
 	f.rt.ts.al = f.al
@@ -402,9 +387,8 @@ func TestFormatRuling_RecoveredRejectionWarned(t *testing.T) {
 	require.Len(t, primary.snapshot(), 1, "no effort, so no resend")
 	require.Len(t, fallback.snapshot(), 1)
 
-	log := readLog()
 	var lines []string
-	for _, line := range strings.Split(log, "\n") {
+	for _, line := range strings.Split(readLog(), "\n") {
 		if strings.Contains(line, "provider rejected the request; the fallback answered") {
 			lines = append(lines, line)
 		}
@@ -413,28 +397,5 @@ func TestFormatRuling_RecoveredRejectionWarned(t *testing.T) {
 	for _, want := range []string{`"provider":"openrouter"`, `"model":"primary-m"`, `"status":400`, `"reason":"format"`, `"turn_id":"turn-4471"`, `"error_code":"invalid_tool_schema"`, `"answered_model":"fallback-m"`} {
 		require.Contains(t, lines[0], want)
 	}
-
-	t.Run("the recovered-rejection warning holds no words of the reply", func(t *testing.T) {
-		assert.NotContains(t, lines[0], said)
-		assert.NotContains(t, lines[0], unsaid)
-	})
-	t.Run("a field of the reply that is not its message appears nowhere in the log", func(t *testing.T) {
-		assert.NotContains(t, log, unsaid)
-	})
-	t.Run("the message appears only as provider_says of the failed attempt", func(t *testing.T) {
-		attempts := 0
-		for _, line := range strings.Split(strings.TrimSpace(log), "\n") {
-			var entry map[string]any
-			require.NoError(t, json.Unmarshal([]byte(line), &entry), "log line %q", line)
-			if entry["message"] == "provider attempt failed" {
-				attempts++
-				assert.Equal(t, said, entry["provider_says"], "the provider's own message")
-				delete(entry, "provider_says")
-			}
-			rest, err := json.Marshal(entry)
-			require.NoError(t, err)
-			assert.NotContains(t, string(rest), said, "the message outside provider_says")
-		}
-		assert.Equal(t, 1, attempts, "one warning for the one failed attempt")
-	})
+	require.NotContains(t, readLog(), secret, "the provider's body never reaches the log line")
 }

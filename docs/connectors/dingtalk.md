@@ -47,10 +47,6 @@ DingTalk (钉钉) is Alibaba's enterprise communication platform. Omnipus connec
 - **Outbound.** Replies use the per-session webhook URL provided by the DingTalk platform in each incoming event; no additional send API key is needed beyond `client_id` / `client_secret_ref`.
 - **Group chats.** Use `group_trigger.mention_only: true` or `group_trigger.prefixes` to avoid the bot responding to every message in a group.
 
-## Pictures an agent creates
-
-DingTalk does not get a picture an agent makes with `create_image`. The picture is always saved in the folder `images` of the agent's working folder, and the agent is told that it may not have arrived. See [Connectors](../connectors.md#pictures-an-agent-creates).
-
 ## Starting messages
 
 Starting messages is not supported yet on this platform; the agent only answers. See [Starting messages](../connectors.md#starting-messages).

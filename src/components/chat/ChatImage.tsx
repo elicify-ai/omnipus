@@ -32,9 +32,7 @@ export interface ChatImageProps {
    * Office-preview page thumbnails (office-preview spec §5.3/§5.4): open the
    * paged group viewer instead of the single-image lightbox.
    */
-  onEnlarge?: (opener?: HTMLElement) => void
-  /** A caller that exposes the existing actions in the viewer, not inline. */
-  viewerActionsOnly?: boolean
+  onEnlarge?: () => void
   /** Accessible name of the enlarge control; defaults to "View: <alt>". */
   label?: string
   /**
@@ -49,7 +47,7 @@ export interface ChatImageProps {
   dataAttributes?: Record<`data-${string}`, string>
 }
 
-export function ChatImage({ src, alt, filename, className, onEnlarge, viewerActionsOnly = false, label, thumbnail = false, onError, dataAttributes }: ChatImageProps) {
+export function ChatImage({ src, alt, filename, className, onEnlarge, label, thumbnail = false, onError, dataAttributes }: ChatImageProps) {
   const openMediaLightbox = useUiStore((s) => s.openMediaLightbox)
   const addToast = useUiStore((s) => s.addToast)
 
@@ -82,7 +80,7 @@ export function ChatImage({ src, alt, filename, className, onEnlarge, viewerActi
   const name = filename || alt || 'image.png'
 
   const enlarge = useCallback(
-    (opener?: HTMLElement) => (onEnlarge ? onEnlarge(opener) : openMediaLightbox({ kind: 'image', src, alt, filename })),
+    () => (onEnlarge ? onEnlarge() : openMediaLightbox({ kind: 'image', src, alt, filename })),
     [onEnlarge, openMediaLightbox, src, alt, filename],
   )
 
@@ -186,17 +184,17 @@ export function ChatImage({ src, alt, filename, className, onEnlarge, viewerActi
         src={src}
         alt={alt || ''}
         loading="lazy"
-        onClick={event => enlarge(event.currentTarget)}
+        onClick={enlarge}
         onError={handleImgError}
         {...dataAttributes}
         role="button"
         tabIndex={0}
         onKeyDown={(e) => {
           if (e.key === 'Enter') {
-            enlarge(e.currentTarget)
+            enlarge()
           } else if (e.key === ' ') {
             e.preventDefault()
-            enlarge(e.currentTarget)
+            enlarge()
           }
         }}
         aria-label={label ?? (alt ? `View: ${alt}` : 'View image')}
@@ -206,7 +204,7 @@ export function ChatImage({ src, alt, filename, className, onEnlarge, viewerActi
       {/* Hover-revealed overlay toolbar. On touch devices (no hover, e.g. iPad)
           the [@media(hover:none)] variant forces it visible so the controls are
           reachable — otherwise group-hover never fires and they'd be invisible. */}
-      {!thumbnail && !viewerActionsOnly && (
+      {!thumbnail && (
         <MediaActionToolbar
           variant="overlay"
           actions={overlayActions}

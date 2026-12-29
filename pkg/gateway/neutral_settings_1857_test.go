@@ -171,27 +171,7 @@ func TestSettingsNeutralVoice1857(t *testing.T) {
 // ─── R1: live frame and reloaded frame agree ────────────────────────────────
 
 func TestReplayMatchesLiveAssembledSentence1857(t *testing.T) {
-	// One fact for every catalogue slot, as in pkg/agent's am1857Facts.
-	facts := map[string]string{
-		"cli":     "Claude Code",
-		"model":   "test-model-1857",
-		"n":       "7",
-		"minutes": "3",
-		// The other catalogue slots (#1604, notifications spec section 13.7).
-		"agent":           "Test Agent 1857",
-		"host":            "openrouter.ai",
-		"limit_name":      "tool calls",
-		"model_requested": "test-requested-1857",
-		"model_used":      "test-used-1857",
-		"path":            "/srv/agents/test-1857",
-		"provider":        "OpenRouter",
-		"provider_says":   "Insufficient balance",
-		"reason":          "connection refused",
-		"seconds":         "30",
-		"task":            "Test task 1857",
-		"tool":            "bash",
-		"value":           "5",
-	}
+	facts := map[string]string{"cli": "Claude Code", "model": "test-model-1857", "n": "7", "minutes": "3"}
 
 	type sentence struct{ code, variant, text string }
 	var all []sentence
@@ -218,18 +198,18 @@ func TestReplayMatchesLiveAssembledSentence1857(t *testing.T) {
 			ID: "1857-" + code, Type: session.EntryTypeSystem, Status: "error",
 			Content: live.Message, ErrorCode: live.Code,
 		}
-		if live.MessageAssembled != nil {
-			entry.ProviderMessage = *live.MessageAssembled
+		if live.ProviderMessage != nil {
+			entry.ProviderMessage = *live.ProviderMessage
 		}
 		frame := buildReplayErrorFrame("session_1857", entry)
 		require.NotNil(t, frame.Payload, "SETUP: replay payload for %s", code)
 		replay := frame.Payload.LlmError
 
 		assert.NotRegexp(t, gw1857Slot, replay.Message, "D-A replay: literal slot on the reloaded frame for %s", code)
-		if assert.NotNil(t, live.MessageAssembled,
+		if assert.NotNil(t, live.ProviderMessage,
 			"D-A server layer: the live frame for %s must carry the flag so the reload can too", code) &&
-			assert.NotNil(t, replay.MessageAssembled, "D-A replay: the reloaded frame for %s must carry the flag", code) {
-			assert.Equal(t, *live.MessageAssembled, *replay.MessageAssembled, "D-A replay: flag parity for %s", code)
+			assert.NotNil(t, replay.ProviderMessage, "D-A replay: the reloaded frame for %s must carry the flag", code) {
+			assert.Equal(t, *live.ProviderMessage, *replay.ProviderMessage, "D-A replay: flag parity for %s", code)
 		}
 		assert.Equal(t, live.Message, replay.Message, "D-A replay: text parity for %s", code)
 	}
@@ -258,6 +238,6 @@ func TestReplayMatchesLiveAssembledSentence1857(t *testing.T) {
 		}
 		frame := buildReplayErrorFrame("session_1857", legacy)
 		require.NotNil(t, frame.Payload)
-		assert.Nil(t, frame.Payload.LlmError.MessageAssembled, "D-A replay: replay must never invent the flag")
+		assert.Nil(t, frame.Payload.LlmError.ProviderMessage, "D-A replay: replay must never invent the flag")
 	})
 }

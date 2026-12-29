@@ -33,22 +33,20 @@ import (
 // model-absence subject as capability/format, so the conductor wrongly recovers
 // in two calls.
 
-// Approved lines that quote the provider (notifications spec §13.2; wording
-// baseline §1 rows bad_model and provider_request_rejected, the former with
-// "Pick a new model" per §13.2 of 2026-12-02). The quoted words are
-// error.message of the provider's answer (§13.3), as written. Slots are filled
-// from the fixture's own candidate identity and answer body — never from
-// observed output.
+// Contract literals for the fact-bearing templates
+// (contracts/components/schemas/LLMError.yaml, entries bad_model and
+// provider_request_rejected). Slots are filled from the fixture's own
+// candidate identity — never from observed output.
 const (
-	routing1340SubjectBadModelTemplate = "{provider} doesn't offer the model {model}: \"{provider_says}\". Pick a new model in the agent's settings."
-	routing1340SubjectFormatTemplate   = "{provider} rejected the request for {model}: \"{provider_says}\". Retry; if it repeats, please report it to the Omnipus.ai team."
+	routing1340SubjectBadModelTemplate = "Model {model} is not offered by provider {provider} (bad_model). Pick a new model in the agent's settings."
+	routing1340SubjectFormatTemplate   = "Provider {provider} rejected the request for model {model} (HTTP 400: Bad Request; format). Open Verbose chat for technical details."
 )
 
 // routing1340SubjectContractSentence fills a contract template with the
-// fixture's own failing-attempt facts: candidate model m, the provider's
-// catalog display name and the provider's message.
-func routing1340SubjectContractSentence(tmpl, model, says string) string {
-	return strings.NewReplacer("{model}", model, "{provider}", providers.DisplayName("openrouter"), "{provider_says}", says).Replace(tmpl)
+// fixture's own failing-attempt facts: candidate model m and the provider's
+// catalog display name.
+func routing1340SubjectContractSentence(tmpl, model string) string {
+	return strings.NewReplacer("{model}", model, "{provider}", providers.DisplayName("openrouter")).Replace(tmpl)
 }
 
 // routing1340SubjectAgentBody renders the upstream error envelope the
@@ -125,6 +123,8 @@ func routing1340SubjectMedia(pdf bool) string {
 // the real recovery conductor and the safe-message translation.
 func TestRouting1340_AvailabilitySubjectRecoveryOracle(t *testing.T) {
 	const wantModel = "m"
+	wantBadModelSentence := routing1340SubjectContractSentence(routing1340SubjectBadModelTemplate, wantModel)
+	wantFormatSentence := routing1340SubjectContractSentence(routing1340SubjectFormatTemplate, wantModel)
 
 	t.Run("model_absence_is_terminal", func(t *testing.T) {
 		cases := []struct {
@@ -164,9 +164,8 @@ func TestRouting1340_AvailabilitySubjectRecoveryOracle(t *testing.T) {
 				if f.rt.ts.imageRetryDone.Load() || f.rt.ts.mediaRetryDone.Load() {
 					t.Error("model absence consumed an attachment recovery guard")
 				}
-				// Safe message: the approved bad_model line quoting the
-				// provider's message (masked, spec §13.3), non-retriable.
-				wantBadModelSentence := routing1340SubjectContractSentence(routing1340SubjectBadModelTemplate, wantModel, tc.message)
+				// Safe message: the contract's fact-bearing bad_model sentence,
+				// non-retriable — never the vendor's raw prose.
 				llm := TranslateTurnError(f.rf.err)
 				if llm.Code != CodeBadModel {
 					t.Errorf("translated code=%q, want bad_model for %q", llm.Code, tc.message)
@@ -279,7 +278,6 @@ func TestRouting1340_AvailabilitySubjectRecoveryOracle(t *testing.T) {
 				if llm.Code != CodeProviderRequestRejected {
 					t.Errorf("translated code=%q, want provider_request_rejected (never bad_model) for %q", llm.Code, tc.message)
 				}
-				wantFormatSentence := routing1340SubjectContractSentence(routing1340SubjectFormatTemplate, wantModel, tc.message)
 				if llm.Message != wantFormatSentence {
 					t.Errorf("translated message=%q, want contract sentence %q", llm.Message, wantFormatSentence)
 				}
@@ -311,7 +309,6 @@ func TestRouting1340_AvailabilitySubjectRecoveryOracle(t *testing.T) {
 				if f.rt.ts.imageRetryDone.Load() || f.rt.ts.mediaRetryDone.Load() {
 					t.Error("structured wrong-model verdict consumed an attachment recovery guard")
 				}
-				wantBadModelSentence := routing1340SubjectContractSentence(routing1340SubjectBadModelTemplate, wantModel, tc.message)
 				llm := TranslateTurnError(f.rf.err)
 				if llm.Code != CodeBadModel || llm.Message != wantBadModelSentence || llm.Retryable || !llm.ProviderMessage {
 					t.Errorf("structured verdict translation=%+v, want non-retriable bad_model sentence %q", llm, wantBadModelSentence)

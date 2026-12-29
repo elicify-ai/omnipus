@@ -6,7 +6,6 @@ import type { AgentCreateRequestMain, WorkspaceCreateRequest, SessionCreateReque
 import { GatewayProcess } from './gateway-process';
 import { chatInput, waitForConnected } from './selectors';
 import { e2eAgentModelFields } from './e2e-agent-model';
-import { expectSelected, levelOption } from './detail-level';
 
 // Independent oracle: tool-iteration-limit spec, Machine-Verifiable Constraints,
 // Tool-limit message. Never import the production notice/translation helper.
@@ -83,15 +82,16 @@ export async function openTerminalSession(page: Page, baseURL: string, sessionId
 
 export async function turnVerboseOff(page: Page, baseURL: string) {
   await page.goto(`${baseURL}/#/settings?tab=chat`);
-  const normal = levelOption(page, 'Normal');
-  const verbose = levelOption(page, 'Verbose');
-  await expect(normal).toBeVisible();
+  const toggle = page.getByRole('switch', { name: 'Verbose chat' });
+  await expect(toggle).toBeVisible();
   // Drive the shipped setting, not a synthetic localStorage state. A deliberate
-  // Verbose->Normal roundtrip also proves Normal is persisted before reload.
-  await verbose.click();
-  await expectSelected(verbose);
-  await normal.click();
-  await expectSelected(normal);
+  // on->off roundtrip also proves the OFF value is persisted before reload.
+  if (await toggle.getAttribute('aria-checked') !== 'true') {
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-checked', 'true');
+  }
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-checked', 'false');
 }
 
 export function terminalLogRows(logPath: string): Record<string, unknown>[] {
@@ -156,7 +156,7 @@ export async function assertTerminalRendering(
     `${stage}: rendered identity equals the real durable terminal entry`).toEqual(terminalEntries.map((entry) => entry.id));
   expect.soft(await page.evaluate(() => {
     const raw = localStorage.getItem('omnipus-chat-preferences');
-    return raw !== null && JSON.parse(raw).state.detailLevel === 'normal';
+    return raw !== null && JSON.parse(raw).state.verboseChatEnabled === false;
   }), `${stage}: actual persisted Verbose preference stays OFF`).toBe(true);
   await info.attach(`${stage}-verbose-off`, { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' });
 }

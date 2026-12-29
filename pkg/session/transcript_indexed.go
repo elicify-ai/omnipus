@@ -1,7 +1,6 @@
 package session
 
 import (
-	"errors"
 	"fmt"
 	"time"
 )
@@ -24,20 +23,6 @@ func (us *UnifiedStore) AppendTranscriptAddressed(sessionID string, entry Transc
 // saved together or neither is — there is no second file, no write-phase
 // marker and no rewrite. See MessageProvenance for the trust contract.
 func (us *UnifiedStore) appendTranscript(sessionID string, entry TranscriptEntry, what string, provenance *MessageProvenance) (ArchiveAddress, error) {
-	return us.appendTranscriptAdmitted(sessionID, entry, what, provenance, nil)
-}
-
-// errAppendNotAdmitted is what appendTranscriptAdmitted returns when admit
-// said no: nothing was written.
-var errAppendNotAdmitted = errors.New("append not admitted")
-
-// appendTranscriptAdmitted is appendTranscript with a last question before the
-// write: admit is asked once the lock of the session is held, and the entry is
-// written only if it says yes. A caller that stopped waiting for the lock
-// says no there, so its entry is not written afterwards. nil always admits.
-func (us *UnifiedStore) appendTranscriptAdmitted(
-	sessionID string, entry TranscriptEntry, what string, provenance *MessageProvenance, admit func() bool,
-) (ArchiveAddress, error) {
 	if err := validateSessionID(sessionID); err != nil {
 		return ArchiveAddress{}, err
 	}
@@ -50,9 +35,6 @@ func (us *UnifiedStore) appendTranscriptAdmitted(
 	us.prepareHistoryAppend(sessionID)
 	h := us.lockSession(sessionID)
 	defer h.Unlock()
-	if admit != nil && !admit() {
-		return ArchiveAddress{}, fmt.Errorf("unified_store: %s: %w", what, errAppendNotAdmitted)
-	}
 	return us.appendTranscriptLocked(sessionID, entry, what, provenance)
 }
 

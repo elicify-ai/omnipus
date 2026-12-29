@@ -85,19 +85,15 @@ describe('notifications harness: fixture builders produce the frozen §7 shapes'
     expect(Object.hasOwn(list, 'live_seq')).toBe(false) // N2 = A
   })
 
-  it('makePreferences carries exactly 19 kinds, all eight added defaults and the three Needs-you locks (§6/S-L2-03)', () => {
+  it('makePreferences carries exactly the 11 landing-1 catalogue kinds and locks the three Needs-you kinds', () => {
     const prefs = makePreferences()
     expect(prefs.load_state).toBe('ok')
-    const kinds = prefs.catalogue.map((row) => row.kind)
-    expect(kinds).toHaveLength(19)
-    expect([...kinds].sort()).toEqual([...LANDING1_KINDS, ...LANDING2_KINDS].sort())
-    expect(kinds).not.toContain('stop_notice')
+    // §1.6 line 154: GET /notification-preferences lists ONLY the 11 produced
+    // kinds; the settings screens likewise.
+    expect(prefs.catalogue).toHaveLength(11)
     for (const kind of LANDING2_KINDS) {
-      expect(prefs.catalogue.find((row) => row.kind === kind), `§6: ${kind} is global-only, On/On and unlocked`).toEqual({
-        kind, category: 'system_wide', workspace_overridable: false,
-        default_notify: true, default_popup: true, notify_locked: false, popup_locked: false,
-      })
-      expect(prefs.global[kind]).toEqual({ notify: true, popup: true })
+      expect(prefs.catalogue.some((row) => row.kind === kind)).toBe(false)
+      expect(Object.hasOwn(prefs.global, kind)).toBe(false)
     }
     // §6: task_finished Off/Off, task_failed On/On, knowledge_drift On but pop-up Off.
     expect(prefs.global.task_finished).toEqual({ notify: false, popup: false })

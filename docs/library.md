@@ -54,19 +54,13 @@ An agent can ask to show you a file in its own workspace while it is answering.
 - **This tab is not watching the chat, or there are unsaved edits.** A tab is watching when the browser reports it visible and this chat is the active chat view on screen. If the tab is hidden, you are on another page or in another chat, the outgoing Library or Mail panel has unsaved edits, or a discard decision is already pending, the request does not open the Library. A notice at the top of that chat reads **The agent wants to show you &lt;name&gt;** with **Open** and **Dismiss**. **Open** uses the usual unsaved-edit check before opening the Library; cancelling that check keeps the current editor. **Escape** dismisses the notice while your focus is inside it. Each chat shows at most one notice; a newer one replaces the older. Switching keyboard focus to another application is not itself a check: a browser tab that still reports itself visible can still auto-open.
 - **Never later, never on reload.** Notices are not saved: reloading the page clears them, and reloading or reconnecting never opens the Library by itself. A tab that was offline when the agent asked does nothing when it reconnects. A request for another chat leaves its notice in that chat, where you see it when you return.
 
-The tool call behind this is hidden in the conversation when it succeeds; a refusal stays visible. At the **Normal** detail level every call also shows as a short line; **Verbose** and **Debug** add each call's result (see [Detail levels](using-omnipus-ui.md#detail-levels)).
+The tool call behind this is hidden in the conversation when it succeeds; a refusal stays visible, and **Verbose chat** shows every call.
 
 ## Open in Library on sent files
 
 When an agent sends you a file from its workspace, the file card has **Open in Library** next to the download button. It opens the docked Library on that file, asking first if there are unsaved edits. A workspace image gets the same button below it; its own image toolbar is unchanged. A file or image that is not in any Library has no extra button. Files sent over other channels, such as Telegram or email, arrive on their own with no Omnipus link.
 
 A sent file does not expire, so its card and download keep working after a reload. The card does not appear on messages you load further back in the chat, and if the file is no longer on record, the chat still opens with only that card left out.
-
-## Pictures an agent creates
-
-A picture an agent makes with `create_image` is saved in the folder `images` of the agent's working folder, as a new file each time. When that folder is in a workspace Library, the picture in the chat can be opened in the Library, like a sent file. When the working folder is not in any Library, the picture is still saved and the agent is told so, but it has no Library link.
-
-When you attach a file from a Library to a message, the agent is told the real path of that file, so it can open and change that same file. If the agent cannot read the file, or the file is gone, the agent gets no path and is told to ask you to attach it again. For a file in another workspace the agent gets no path and is only told that the attachment is unavailable.
 
 ## How to add files
 

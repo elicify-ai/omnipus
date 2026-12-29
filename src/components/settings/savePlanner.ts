@@ -44,7 +44,6 @@ const TARGET_ENDPOINTS: Readonly<Record<string, string>> = {
   performance: '/api/v1/performance',
   context: '/api/v1/settings/context',
   'default-model': '/api/v1/providers/default-model',
-  'image-model': '/api/v1/providers/image-model',
   transcriber: '/api/v1/integrations/providers/{id}',
   config: '/api/v1/config',
   retention: '/api/v1/settings/retention',

@@ -116,16 +116,3 @@ properties:
       the full content stays in the gateway tool_results/ store for Verbose
       chat. Absent = full.
     example: "full"
-  media:
-    type: array
-    minItems: 1
-    items:
-      $ref: './MediaPart.yaml'
-    description: >
-      Pictures and other files that this call showed in the chat, for every
-      tool: the parts a replayed MediaFrame of the call carries. Set on the
-      history pages of getSessionMessages and getSession, which send no
-      MediaFrame. Omitted when the call has none, and by
-      getSessionHistoryEntry. Page previews (presentation "page_thumbnails")
-      are never listed here. A file that several calls on one page show is
-      listed once, on the earliest of them.

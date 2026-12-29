@@ -200,9 +200,8 @@ func TestAutoApprove_ClassTableMatchesFounderFile(t *testing.T) {
 	// 2026-10-30 07:50Z) joins as class runs: 122. Plus show_to_user
 	// (chat-links spec test 12, FR-019; AutoRuns): total 123. Browser parity
 	// #2306 FR-043 adds browser_login and browser_steps (+2 = 125).
-	// #2310 adds +1 create_image (AutoRuns): total 126.
-	if len(table) != 126 {
-		t.Errorf("table has %d entries, want 126 (104 founder-file tools after DEL-23 removed the four *_in_workspace task tools and U8 removed switch_agent, plus bash plus create_email_draft -- D45, 2026-09-26 -- plus the three mail attachment tools, ADR-20261001 F3 / w4 US-3, founder Q4=A, 2026-10-02 -- plus answer_request, founder gap 5, 2026-10-11 -- plus the nine omnipus-system-agent §6.5 tools, 2026-10-13; r17 and r15 §10 changes as above -- plus show_to_user, chat-links FR-019; +1 set_channel_outbound, channels FR-032; +1 preview_document, office-preview AD-13; +2 browser_login and browser_steps, browser parity #2306 FR-043; +1 create_image (#2310))", len(table))
+	if len(table) != 125 {
+		t.Errorf("table has %d entries, want 125 (104 founder-file tools after DEL-23 removed the four *_in_workspace task tools and U8 removed switch_agent, plus bash plus create_email_draft -- D45, 2026-09-26 -- plus the three mail attachment tools, ADR-20261001 F3 / w4 US-3, founder Q4=A, 2026-10-02 -- plus answer_request, founder gap 5, 2026-10-11 -- plus the nine omnipus-system-agent §6.5 tools, 2026-10-13; r17 and r15 §10 changes as above -- plus show_to_user, chat-links FR-019; +1 set_channel_outbound, channels FR-032; +1 preview_document, office-preview AD-13; +2 browser_login and browser_steps, browser parity #2306 FR-043)", len(table))
 	}
 	if got := table["preview_document"]; got != AutoRuns {
 		t.Errorf("preview_document class = %s, want runs (read-only; founder confirmation 2026-10-30)", got)

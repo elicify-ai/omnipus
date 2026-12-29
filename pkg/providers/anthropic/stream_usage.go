@@ -66,16 +66,12 @@ func failedStreamUsage(err error, msg *anthropic.Message, opening *anthropic.Usa
 		streamErr.Usage = usage
 		return err
 	}
-	// Message carries only the provider's own error.message, as in
-	// streamEventError: the rendered error text names the request and stays
-	// in the chain (err), never in the quoted field.
-	code, message := "error", ""
+	code := "error"
 	var apiErr *anthropic.Error
 	if errors.As(err, &apiErr) {
 		code = string(apiErr.Type())
-		message = streamEnvelope(apiErr).Error.Message
 	}
 	return errors.Join(err, &common.StreamProviderError{
-		Code: code, Message: message, Usage: usage, UsageOnly: apiErr == nil,
+		Code: code, Message: err.Error(), Usage: usage,
 	})
 }

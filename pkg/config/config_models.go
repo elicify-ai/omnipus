@@ -14,14 +14,6 @@ func (c *ModelConfig) IsVirtual() bool {
 	return c.isVirtual
 }
 
-// IsSeedTemplateRow reports whether c is an untouched row of a new config: it
-// has no key, address, sign-in, save stamp or model list. True for nil.
-func (c *ModelConfig) IsSeedTemplateRow() bool {
-	return c == nil || strings.TrimSpace(c.Provider) == "" ||
-		(c.APIKeyRef == "" && c.APIBase == "" && c.AuthMethod == "" &&
-			c.UpdatedAt == nil && len(c.Models) == 0)
-}
-
 // APIKey returns the resolved API key for this model. After InjectFromConfig runs,
 // the ref value is available as an environment variable. Returns "" if no ref is set
 // or the env var is unset.

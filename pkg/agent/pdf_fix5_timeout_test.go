@@ -50,7 +50,7 @@ func TestChatPDF_TimeoutRebuildRetainsPresentation(t *testing.T) {
 			rt := rr.rq.ri.rf.rt
 			rt.activeCandidates = []providers.FallbackCandidate{{Provider: "fx/timeout", Model: "fx/pdf"}}
 			rt.chatPDFs = &chatPDFRegistry{}
-			messages = resolveMediaRefsForTurn(messages, store, 25<<20, "fx/timeout", "fx/pdf", nil, cat, nil, "", rt.chatPDFs, nil)
+			messages = resolveMediaRefsForTurn(messages, store, 25<<20, "fx/timeout", "fx/pdf", nil, cat, nil, "", rt.chatPDFs)
 			rr.rq.ri.messages, rr.rq.ri.rf.callMessages = messages, messages
 			_, err = rt.callProviderOnce(messages, nil)
 			require.Error(t, err, "premise: the actual provider attempt failed with the peer's timeout")

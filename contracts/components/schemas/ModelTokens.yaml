@@ -59,14 +59,6 @@ properties:
       one. A subset of out, never added to total. Absent when no entry reported
       a count.
     example: 120
-  pictures:
-    type: integer
-    minimum: 0
-    description: >
-      Pictures created or changed with this model. Absent when there are none.
-      Never present in by_provider. pictures above 0 with total 0 means that the
-      provider reported no tokens.
-    example: 3
   total:
     type: integer
     minimum: 0
@@ -76,8 +68,6 @@ properties:
       the provider's input/output split has been recorded on an entry (a
       non-zero in and/or out). Entries predating that split carry 0 in both
       in and out while total still reflects the full turn (out was not yet
-      split from cache/completion). With pictures, total need not be the sum
-      of the parts: an image provider may report a total without a split, or
-      only one part, which then does not enter total. So always read total
-      directly rather than reconstructing it from the other fields.
+      split from cache/completion), so always read total directly rather
+      than reconstructing it from the other fields.
     example: 1000

@@ -6,7 +6,6 @@ package tools
 
 import (
 	"context"
-	"sort"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -585,11 +584,10 @@ func TestInfraManifestToolNames_Set(t *testing.T) {
 // from a count.
 
 // TestToolSurface_FreshInstall_ListedSetIsServeWebOnly: of every tool in the
-// catalog, exactly serve_web (Dataset D7 row 2) and create_image (image spec
-// FR-02) start listed. Originally 8 previewed names; navigate was retired
-// outright, the ADR-071 amendment of 2026-09-14 moved create_plan and
-// execute_plan in, and ADR-090 then moved the plan tools to the full set,
-// leaving serve_web alone until create_image joined it.
+// catalog, exactly serve_web starts listed (Dataset D7 row 2). Originally 8
+// previewed names; navigate was retired outright, the ADR-071 amendment of
+// 2026-09-14 moved create_plan and execute_plan in, and ADR-090 then moved the
+// plan tools to the full set, leaving serve_web alone.
 func TestToolSurface_FreshInstall_ListedSetIsServeWebOnly(t *testing.T) {
 	var fresh ToolSurface
 	var got []string
@@ -598,9 +596,8 @@ func TestToolSurface_FreshInstall_ListedSetIsServeWebOnly(t *testing.T) {
 			got = append(got, tool.Name())
 		}
 	}
-	sort.Strings(got)
-	if len(got) != 2 || got[0] != "create_image" || got[1] != "serve_web" {
-		t.Fatalf("catalog tools starting at name_and_description = %v, want [create_image serve_web]", got)
+	if len(got) != 1 || got[0] != "serve_web" {
+		t.Fatalf("catalog tools starting at name_and_description = %v, want [serve_web]", got)
 	}
 	if tier := fresh.TierOf("serve_web"); tier != ManifestLazy {
 		t.Errorf("listed name serve_web must be ManifestLazy (loaded on demand), got %v", tier)

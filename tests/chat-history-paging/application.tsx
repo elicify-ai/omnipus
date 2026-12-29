@@ -21,7 +21,7 @@ export const WELCOME_HEADING = { level: 1, name: /^Welcome to\b/ } as const
 const originalClientHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientHeight')
 const originalRect = HTMLElement.prototype.getBoundingClientRect
 
-export async function openHistory(initial: SessionHistoryResponse, options: { plain?: boolean; path?: string; history?: RouterHistory; sendOrigin?: boolean } = {}) {
+export async function openHistory(initial: SessionHistoryResponse, options: { plain?: boolean; path?: string; history?: RouterHistory } = {}) {
   resetStage1App()
   // The generic room fixture preselects MAIN_ID while disconnected. A fresh
   // history opening must instead let the real route select/attach it once.
@@ -49,8 +49,6 @@ export async function openHistory(initial: SessionHistoryResponse, options: { pl
   // attach. One real member click then opens the session; its first response
   // is the desired page below, never an empty success followed by a re-open.
   const mounted = await mountStage1App(options.path, { initialAttachResponse: 'caller', history: options.history })
-  // A send-capable gateway announces this before any history frames.
-  if (options.sendOrigin) await sendFrames(mounted.socket, [{ type: 'server_capabilities', send_origin: true }])
   if (!options.path) await settledMainChat(mounted.socket, { initialAttachResponse: 'caller' })
   const sessionId = useSessionStore.getState().activeSessionId
   if (sessionId !== MAIN_ID) throw new Error(`Fixture instrument: expected main session ${MAIN_ID}, got ${sessionId}`)

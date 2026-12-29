@@ -33,12 +33,9 @@ package gateway
 //     characters (C-1: "Listed as one line: name and the first line of its description (at most 140
 //     characters); loaded through ToolSearch before use"). Mia holds serve_web: the shared core of
 //     ADR-090's role inventory grants her every non-deny entry of a custom agent's tool seed.
-//   - D7 row 3, browser_evaluate and every other static tool outside the full list, serve_web,
-//     create_image and ToolSearch: the screen shows hidden. The request half is read on
-//     browser_evaluate, the spec's own example: no definition, no line, and a ToolSearch load
-//     still brings its definition (C-1: "Not listed; ToolSearch can still find and load it").
-//   - Image spec FR-02 and ADR-20261227 D1, create_image: the screen shows name_and_description,
-//     its own starting level alongside serve_web's D7 row 2 level.
+//   - D7 row 3, browser_evaluate and every other static tool: the screen shows hidden. The request half
+//     is read on browser_evaluate, the spec's own example: no definition, no line, and a ToolSearch
+//     load still brings its definition (C-1: "Not listed; ToolSearch can still find and load it").
 //   - D7 row 4, a service added later: the screen shows hidden under its server key mcp_<server>_*
 //     after the next start. The read right after the add is reported, not asserted: the spec says the
 //     level is stored per server and does not say whether the add or the next start stores it.
@@ -99,14 +96,13 @@ import (
 )
 
 const (
-	slvAgent       = "mia"
-	slvPrompt      = "SLV-HELLO"
-	slvFullTool    = "read_file"        // D7 row 1: one of the tools of the full list
-	slvPreviewed   = "serve_web"        // D7 row 2
-	slvCreateImage = "create_image"     // image spec FR-02: starts at name_and_description
-	slvHiddenTool  = "browser_evaluate" // D7 row 3, the example the spec names
-	slvInfraTool   = "ToolSearch"       // D7 row 6
-	slvSkillSlug   = "interview"        // a built-in skill that Mia holds (D7 row 5)
+	slvAgent      = "mia"
+	slvPrompt     = "SLV-HELLO"
+	slvFullTool   = "read_file"        // D7 row 1: one of the tools of the full list
+	slvPreviewed  = "serve_web"        // D7 row 2
+	slvHiddenTool = "browser_evaluate" // D7 row 3, the example the spec names
+	slvInfraTool  = "ToolSearch"       // D7 row 6
+	slvSkillSlug  = "interview"        // a built-in skill that Mia holds (D7 row 5)
 	// slvMaxDescription is C-1's cap on a described line.
 	slvMaxDescription = 140
 )
@@ -376,10 +372,10 @@ func slvMismatches(levels map[string]gen.ModelVisibility, names []string, want g
 	return out
 }
 
-// slvOtherStaticTools is every registered builtin outside the full list, serve_web,
-// create_image and ToolSearch: D7 row 3's every other static tool.
+// slvOtherStaticTools is every registered builtin outside the full list, serve_web and
+// ToolSearch: D7 row 3's every other static tool.
 func slvOtherStaticTools() []string {
-	except := map[string]bool{slvPreviewed: true, slvCreateImage: true, slvInfraTool: true}
+	except := map[string]bool{slvPreviewed: true, slvInfraTool: true}
 	for _, name := range d7Row18FullTools {
 		except[name] = true
 	}
@@ -551,11 +547,8 @@ func slvRowPreviewed(t *testing.T, first slvFirstStart, req slvRequest) {
 
 func slvRowHidden(t *testing.T, first slvFirstStart, req slvRequest) {
 	assert.Equal(t, gen.ModelVisibilityHidden, first.screen.Visibility[slvHiddenTool], "D7 row 3: %s shows hidden on the screen", slvHiddenTool)
-	// create_image starts at name_and_description (image spec FR-02; ADR-20261227 D1).
-	assert.Equal(t, gen.ModelVisibilityNameAndDescription, first.screen.Visibility[slvCreateImage],
-		"image spec FR-02: %s shows name_and_description on the screen", slvCreateImage)
 	assert.Empty(t, slvMismatches(first.screen.Visibility, slvOtherStaticTools(), gen.ModelVisibilityHidden),
-		"D7 row 3: every static tool outside the full list, serve_web, create_image and ToolSearch shows hidden on the screen")
+		"D7 row 3: every static tool outside the full list, serve_web and ToolSearch shows hidden on the screen")
 	require.NotEmpty(t, req.listing(slvPreviewed),
 		"instrument: this very capture lists %s (D7 row 2), or the absences below prove nothing", slvPreviewed)
 	_, defined := req.defNamed(slvHiddenTool)

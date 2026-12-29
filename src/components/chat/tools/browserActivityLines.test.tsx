@@ -112,7 +112,7 @@ const ways = {
   ),
 }
 
-beforeEach(() => act(() => useChatPreferencesStore.setState({ detailLevel: 'verbose' })))
+beforeEach(() => act(() => useChatPreferencesStore.setState({ verboseChatEnabled: true })))
 afterEach(cleanup)
 
 describe.each(Object.entries(ways))('the line of a browser tool, %s', (_way, show) => {

@@ -246,8 +246,6 @@ func (r *historyPageRequest) prepareGroup(ctx context.Context, p session.ChatHis
 	}
 	out.message = message
 	out.encoded = encoded
-	out.plain = historyMessageVariant{message: message, encoded: encoded}
-	out.variants = map[string]historyMessageVariant{}
 	out.frames = [][]byte{}
 	out.emitted = map[string]bool{}
 	// Actual bounded context informs the shared emitter without adding its facts
@@ -290,7 +288,6 @@ func (r *historyPageRequest) prepareGroup(ctx context.Context, p session.ChatHis
 	if r.media != nil {
 		mediaStore = r.media
 	}
-	resultCallID := "" // a media frame follows the result frame of its call
 	err = sr.replayEntry(ctx, 0, e.Entry, mediaStore, func(frame any) error {
 		raw, frameErr := json.Marshal(frame)
 		if frameErr != nil {
@@ -299,14 +296,11 @@ func (r *historyPageRequest) prepareGroup(ctx context.Context, p session.ChatHis
 		if frameErr = validateHistorySourceFrame(raw); frameErr != nil {
 			return frameErr
 		}
-		if resultFrame, ok := frame.(generated.ToolCallResultFrame); ok {
-			resultCallID = resultFrame.CallId
-		}
 		if mediaFrame, ok := frame.(generated.MediaFrame); ok {
 			if out.media == nil {
 				out.media = make(map[int]*historyPreparedMedia)
 			}
-			out.media[len(out.frames)] = newHistoryPreparedMedia(mediaFrame, raw, resultCallID, r.media)
+			out.media[len(out.frames)] = newHistoryPreparedMedia(mediaFrame, raw, r.media)
 		}
 		recordEmittedIDs(out.emitted, frame)
 		out.frames = append(out.frames, raw)
@@ -344,7 +338,7 @@ func validateHistorySourceFrame(raw []byte) error {
 	if err := json.Unmarshal(raw, &kind); err != nil {
 		return err
 	}
-	names := map[string]string{"replay_message": "ReplayMessageFrame", "tool_call_start": "ToolCallStartFrame", "tool_call_result": "ToolCallResultFrame", "replay_error": "ReplayErrorFrame", "replay_provider_fallback": "ProviderFallbackNote", "context_window_notice": "ContextWindowNoticeFrame", "judge_verdict": "JudgeVerdictFrame", "browser_handover_notice": "BrowserHandoverNoticeFrame", "helper_event": "HelperEventFrame", "goal_outcome": "GoalOutcomeFrame", "subagent_start": "SubagentStartFrame", "subagent_state": "SubagentStateFrame", "subagent_message": "SubagentMessageFrame", "subagent_end": "SubagentEndFrame", "media": "MediaFrame", "ask_user_question": "AskUserQuestionFrame", "system_line": "SystemLineFrame"}
+	names := map[string]string{"replay_message": "ReplayMessageFrame", "tool_call_start": "ToolCallStartFrame", "tool_call_result": "ToolCallResultFrame", "replay_error": "ReplayErrorFrame", "replay_provider_fallback": "ProviderFallbackNote", "context_window_notice": "ContextWindowNoticeFrame", "judge_verdict": "JudgeVerdictFrame", "browser_handover_notice": "BrowserHandoverNoticeFrame", "helper_event": "HelperEventFrame", "goal_outcome": "GoalOutcomeFrame", "subagent_start": "SubagentStartFrame", "subagent_state": "SubagentStateFrame", "subagent_message": "SubagentMessageFrame", "subagent_end": "SubagentEndFrame", "media": "MediaFrame", "ask_user_question": "AskUserQuestionFrame"}
 	schema := names[kind.Type]
 	if schema == "" {
 		return errors.New("unclassified historical frame")

@@ -450,17 +450,6 @@ func (d DefaultModel) IsZero() bool {
 	return strings.TrimSpace(d.Model) == ""
 }
 
-// ImageCreationModel is the image model all agents use.
-type ImageCreationModel struct {
-	Provider string `json:"provider"`
-	Model    string `json:"model"`
-}
-
-// IsZero reports whether no image model is chosen: m is nil, or a half is blank.
-func (m *ImageCreationModel) IsZero() bool {
-	return m == nil || strings.TrimSpace(m.Provider) == "" || strings.TrimSpace(m.Model) == ""
-}
-
 // String renders the pair as "provider/model" ("model" alone when the
 // provider half is empty) for logs and error text.
 func (d DefaultModel) String() string {

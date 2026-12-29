@@ -33,8 +33,8 @@ const driftFrame: NotificationCreatedFrame = {
     category: 'system_wide',
     title: 'Search index for "team-vault" was out of date',
     body:
-      'Each knowledge base is checked against its folder on a schedule. ' +
-      'Your files were not changed — only the search index of them was wrong.',
+      'Omnipus checks each knowledge base against its folder on a schedule. ' +
+      'Your files were not changed — only Omnipus’s own index of them was wrong.',
     severity: 'warning',
     read: false,
     created_at_ms: 1_760_000_000_000,

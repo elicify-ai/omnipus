@@ -7,7 +7,7 @@
 import { once } from 'node:events'
 import { readFileSync } from 'node:fs'
 import { expect, test } from '@playwright/test'
-import type { AboutResponse, AppState, ErrorResponse, GodModeStatus, ImageModelList, IntegrationProvidersResponse, NotificationList, PendingRestartEntry, Provider, ProvidersCatalog, ValidateTokenResponse, VersionResponse } from '../../src/lib/api/generated/openapi-types'
+import type { AboutResponse, AppState, ErrorResponse, GodModeStatus, IntegrationProvidersResponse, NotificationList, PendingRestartEntry, Provider, ProvidersCatalog, ValidateTokenResponse, VersionResponse } from '../../src/lib/api/generated/openapi-types'
 import { getFreePort, startGateway, stopGateway, type GatewayHandle } from './setup'
 
 // Same shared JSON as the Vitest fixture. Follow onboarding-stubs.ts's Node
@@ -97,13 +97,6 @@ test('a refused provider save paints its toast above the open Sheet and preserve
           case '/api/v1/providers/default-model':
             body = { error: 'default model not set' } satisfies ErrorResponse
             status = 404
-            break
-          case '/api/v1/providers/image-model':
-            status = 404
-            body = { error: 'no image model' } satisfies ErrorResponse
-            break
-          case '/api/v1/providers/image-models':
-            body = { groups: [] } satisfies ImageModelList
             break
           case '/api/v1/agents':
           case '/api/v1/tasks':
@@ -288,13 +281,6 @@ test.describe('1280-wide viewport: the pop-up stack moves beside the open Sheet'
             case '/api/v1/providers/default-model':
               body = { error: 'default model not set' } satisfies ErrorResponse
               status = 404
-              break
-            case '/api/v1/providers/image-model':
-              status = 404
-              body = { error: 'no image model' } satisfies ErrorResponse
-              break
-            case '/api/v1/providers/image-models':
-              body = { groups: [] } satisfies ImageModelList
               break
             case '/api/v1/agents':
             case '/api/v1/tasks':

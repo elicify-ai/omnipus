@@ -172,61 +172,43 @@ func (t *SendFileTool) Execute(ctx context.Context, args map[string]any) *ToolRe
 		filename = filepath.Base(resolved)
 	}
 
-	ref, err := registerChatFile(t.mediaStore, chatFile{
-		Path: resolved, Filename: filename, Source: "tool:send_file", Channel: channel, ChatID: chatID,
-	})
-	if err != nil {
-		return ErrorResult(err.Error())
-	}
-	return MediaResult(sendFileResultText(ctx, channel, filename, resolved), []string{ref})
-}
-
-// chatFile is a file on disk that a tool shows in a chat.
-type chatFile struct {
-	Path     string // real path on disk
-	Filename string
-	Source   string // the tool, e.g. "tool:send_file"
-	Channel  string
-	ChatID   string
-}
-
-// registerChatFile registers the file and keeps it as long as a sent file. A
-// file that is registered already keeps its reference.
-func registerChatFile(store media.MediaStore, f chatFile) (ref string, err error) {
-	scope := fmt.Sprintf("%s%s:%s", media.SentFileScopePrefix, f.Channel, f.ChatID)
+	mediaType := detectMediaType(resolved)
+	scope := fmt.Sprintf("%s%s:%s", media.SentFileScopePrefix, channel, chatID)
 
 	// If this exact path is already registered (e.g. browser.screenshot
 	// stored an inline copy and the LLM is now telling us to deliver
 	// that same file), reuse the existing ref instead of minting a
 	// second one. Without this, the SPA receives two media frames for
 	// one image and the user sees the screenshot twice.
+	sent := sendFileResultText(ctx, channel, filename, resolved)
 	// A reused ref must get the sent-file lifetime too: a ref from an
 	// unpinned scope (the person's upload) would otherwise expire and take
 	// the sent card with it. A store that cannot pin, or a ref that expired
 	// before the pin, gets a fresh pinned ref below instead.
-	if existingRef, ok := store.RefByPath(f.Path); ok {
-		pinner, canPin := store.(sentFilePinner)
+	if existingRef, ok := t.mediaStore.RefByPath(resolved); ok {
+		pinner, canPin := t.mediaStore.(sentFilePinner)
 		if canPin {
 			pinErr := pinner.PinRef(existingRef, scope)
 			if pinErr == nil {
-				return existingRef, nil
+				return MediaResult(sent, []string{existingRef})
 			}
 			if !errors.Is(pinErr, media.ErrNotFound) {
-				return "", fmt.Errorf("failed to keep the sent file available: %w", pinErr)
+				return ErrorResult(fmt.Sprintf("failed to keep the sent file available: %v", pinErr))
 			}
 		}
 	}
 
-	ref, err = store.Store(f.Path, media.MediaMeta{
-		Filename:      f.Filename,
-		ContentType:   detectMediaType(f.Path),
-		Source:        f.Source,
+	ref, err := t.mediaStore.Store(resolved, media.MediaMeta{
+		Filename:      filename,
+		ContentType:   mediaType,
+		Source:        "tool:send_file",
 		CleanupPolicy: media.CleanupPolicyForgetOnly,
 	}, scope)
 	if err != nil {
-		return "", fmt.Errorf("failed to register media: %w", err)
+		return ErrorResult(fmt.Sprintf("failed to register media: %v", err))
 	}
-	return ref, nil
+
+	return MediaResult(sent, []string{ref})
 }
 
 // sentFilePinner is the media store's optional PinRef (FileMediaStore

@@ -1051,13 +1051,9 @@ func (a *restAPI) stopBeforeDelete(r *http.Request, id string) string {
 	return a.stopBeforeDeleteFor(r.Context(), id, actorUsername(r))
 }
 
-// stopBeforeDeleteFor is stopBeforeDelete for an authenticated REST actor
-// without the request object.
+// stopBeforeDeleteFor is stopBeforeDelete without a request: the agent-delete
+// cascade (REST and tool) stops an agent's sessions through the same Stop.
 func (a *restAPI) stopBeforeDeleteFor(ctx context.Context, id, actor string) string {
-	return a.stopBeforeDeleteAs(ctx, id, steer.Principal{Kind: steer.PrincipalKindHuman, ID: actor})
-}
-
-func (a *restAPI) stopBeforeDeleteAs(ctx context.Context, id string, by steer.Principal) string {
 	if a.agentLoop == nil {
 		return ""
 	}
@@ -1067,7 +1063,7 @@ func (a *restAPI) stopBeforeDeleteAs(ctx context.Context, id string, by steer.Pr
 	}
 	res, err := stop(ctx, agent.StopRequest{
 		SessionID: id,
-		By:        by,
+		By:        steer.Principal{Kind: steer.PrincipalKindHuman, ID: actor},
 		Channel:   "web",
 		Tree:      true,
 	})

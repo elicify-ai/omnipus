@@ -176,14 +176,6 @@ test('preferences: the Profile section, the rows and locks, auto-save, the works
             // schema, providers.ts::fetchDefaultModel) — a known edge.
             body = { provider: 'fixture-provider', model: 'fixture-model' }
             break
-          // #2310: Settings reads the selected image model and available choices on mount.
-          case '/api/v1/providers/image-model':
-            status = 404
-            body = { error: 'no image model' } satisfies ErrorResponse
-            break
-          case '/api/v1/providers/image-models':
-            body = { groups: [] }
-            break
           case `/api/v1/workspaces/${WORKSPACE_ID}/instructions`:
             body = { content: '', revision: 'a'.repeat(64) }
             break

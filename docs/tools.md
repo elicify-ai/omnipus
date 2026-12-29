@@ -78,16 +78,6 @@ Both `list_secrets` and `request_secret` are implemented built-in tools. Main ag
 
 `request_secret` opens a secure card in an interactive web conversation. Enter the value on the card, never in chat or a tool argument. Channel-triggered turns and unattended runs cannot open a card, even in God Mode. Ordinary helpers must ask their parent; a helper with permission under an Omnipus-rooted conversation can show its card in the Omnipus main chat. Submitting stores a version for the destination shown on the card and lets the agent continue with reference names only. Storing an integration secret does not select it for use: that still needs the integration's approved configuration tool. See [Entering a secret from a chat](security.md#entering-a-secret-from-a-chat).
 
-`create_image` makes a picture from a description, or changes up to four existing pictures into a new one. It uses the image model chosen in **Settings**. On a new installation every agent you chat with has it, except Omnipus. On an existing installation Omnipus can make pictures too. Set the tool to Deny for Omnipus if you don't want that. The picture is saved as a new file in the folder `images` of the agent's working folder; no file is replaced. The tool is allowed by default and runs without an approval card. So an agent that works alone, for example in a scheduled task, can make pictures without a question, and each picture can cost money with your image provider.
-
-You can change the setting of `create_image` for one agent or for everyone. What each setting does:
-
-- **Deny:** the agent can't make pictures.
-- **Ask, with Auto-approve on:** the agent still makes pictures without an approval card. Auto-approve runs `create_image` whatever the description is.
-- **Ask, with Auto-approve off:** the normal approval rules apply. A picture needs your approval on a card, unless a time choice you made on an earlier `create_image` card is still running. After **Allow for 1 hour**, **3 hours** or **1 day**, that agent makes pictures without a card until the time choice ends, and each of them can cost money. A scheduled task or another run that nobody watches has no one to approve a card, so a call that needs one is refused there.
-
-To stop pictures you did not ask for, use Deny, or use Ask and turn Auto-approve off. Turning Auto-approve off does not end a time choice that is still running. It ends when its time is up or when Omnipus restarts. To end it at once, set `create_image` to Deny for that agent or for everyone: a change of the tool's stored permission ends it. Then set the tool back to Ask if you want cards again. See [What a time choice covers](security.md#what-a-time-choice-covers).
-
 | Tool or group | Main | Worker |
 |---|---|---|
 | Ask the user and communicate upward: `AskUserQuestion`, `send_message`, `message_parent` | Allow | Allow |
@@ -110,7 +100,6 @@ To stop pictures you did not ask for, use Deny, or use Ask and turn Auto-approve
 | Read and find files: `read_file`, `list_directory`, `grep`, `list_mounts`, `library_list`, `library_read` | Allow | Allow |
 | Write and send files: `write_file`, `edit_file`, `append_file`, `send_file` | Allow | Allow |
 | Open the Library beside this chat: `show_to_user` (Main Allow, Worker Off) | Allow | Off |
-| Create and change pictures: `create_image` | Allow | Allow |
 | Request access to a folder: `request_mount` | Ask | Ask |
 | Serve a web preview: `serve_web` | Allow | Allow |
 | Read mail, draft messages and read or download received attachments: `read_inbox`, `search_email`, `read_message`, `create_email_draft`, `list_email_attachments`, `read_email_attachment`, `download_email_attachment` | Allow | Allow |

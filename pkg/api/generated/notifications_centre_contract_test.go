@@ -206,12 +206,17 @@ func TestNotificationCentreContract_Notification(t *testing.T) {
 			saved["persisted"] = true
 			schema.fail(t, "Notification", saved, "persisted was dropped (N2 = A)")
 
-			// §6 Removed and reserved; FR-L2-3: both schema copies reject
-			// the removed Stop kind. The otherwise valid entry isolates type.
+			// stop_notice keeps working as today until landing 2 (spec §1.6 Out;
+			// CA ruling): it is a valid centre kind again, carried as a
+			// system_wide entry. Its configurability is separate — the
+			// preferences catalogue stays at the 11 landing-1 kinds.
 			stop := centreAsMap(t, centreNotification())
 			stop["type"] = "stop_notice"
 			stop["category"] = "system_wide"
-			schema.fail(t, "Notification", stop, "§6/D68: Stop is a chat line, not a centre kind")
+			// pass takes no message; the reason lives in this comment:
+			// stop_notice is a valid centre kind until landing 2 (spec §1.6
+			// Out, a194b2d98; CA ruling on D68).
+			schema.pass(t, "Notification", stop)
 		})
 	}
 	strictDecodeFails(t, map[string]any{"session_id": "sess-1"}, &Notification{})
@@ -253,9 +258,8 @@ func TestNotificationCentreContract_KindAndFailureReason(t *testing.T) {
 	mustPassComponent(t, "FailureReason", "connection_refused")
 	mustFailComponent(t, "FailureReason", "network", "not a failure reason")
 	require.True(t, NotificationKind("goal_paused").Valid())
-	mustFailComponent(t, "NotificationKind", "stop_notice", "§6/D68: Stop is removed from the enum")
-	require.False(t, NotificationKind("stop_notice").Valid(),
-		"§6/D68/FR-L2-3: the generated enum also rejects the removed kind")
+	require.True(t, NotificationKind("stop_notice").Valid(),
+		"§1.6: stop_notice keeps working as today until landing 2 — it stays in the contract enum")
 }
 
 func centrePreferences() map[string]any {

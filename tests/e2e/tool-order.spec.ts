@@ -1,4 +1,3 @@
-import { chooseLevel } from './fixtures/detail-level'
 /**
  * tool-order.spec.ts — regression net for the "tool calls sink below the
  * final response" bug fixed on this branch (bugfixes3).
@@ -227,16 +226,16 @@ async function openSessionByDeepLink(page: Page, sessionId: string): Promise<voi
 // (rendered via MessageBubble/HistoricalMessageMarkdown) or a tool call
 // (rendered via GenericToolCall/ToolCallBadge, always carrying
 // data-testid="tool-call-badge" + data-tool).
-type Part = { kind: 'text'; marker: string } | { kind: 'tool'; tool: 'shell' | 'fs.list'; params: unknown; result: unknown }
+type Part = { kind: 'text'; marker: string } | { kind: 'tool'; tool: string }
 
 function partLabel(part: Part): string {
   return part.kind === 'text' ? `text "${part.marker}"` : `tool badge "${part.tool}"`
 }
 
-function partLocator(root: Locator, part: Part, verbose: boolean): Locator {
+function partLocator(root: Locator, part: Part): Locator {
   return part.kind === 'text'
     ? root.getByText(part.marker).first()
-    : root.locator(`[data-testid="${verbose ? 'tool-call-badge' : 'tool-call-compact-line'}"][data-tool="${part.tool}"]`)
+    : root.locator(`[data-testid="tool-call-badge"][data-tool="${part.tool}"]`).first()
 }
 
 /**
@@ -265,27 +264,10 @@ async function expectDomOrder(page: Page, a: Locator, b: Locator, message: strin
  * "all tool calls sink after all text" bug were still present, as long as
  * marker text and badges both eventually render).
  */
-async function assertInterleavedOrder(page: Page, root: Locator, parts: Part[], phase: string, verbose = false): Promise<void> {
+async function assertInterleavedOrder(page: Page, root: Locator, parts: Part[], phase: string): Promise<void> {
   const locators: Locator[] = []
   for (const part of parts) {
-    const loc = partLocator(root, part, verbose)
-    if (part.kind === 'tool') {
-      await expect(loc, `${phase}: exactly one ${part.tool} in the thread`).toHaveCount(1, { timeout: 15_000 })
-      if (!verbose) {
-        const label = { shell: 'Shell', 'fs.list': 'List' }[part.tool]
-        await expect(loc).toHaveText(label)
-        await expect(root.locator(`[data-testid="tool-call-badge"][data-tool="${part.tool}"]`)).toHaveCount(0)
-      } else {
-        await loc.getByTestId('tool-call-toggle').click()
-        const panes = loc.getByRole('region', { name: 'Tool output', exact: true })
-        await expect(panes).toHaveCount(2)
-        await expect(panes.nth(0)).toBeVisible()
-        await expect(panes.nth(1)).toBeVisible()
-        expect(await panes.allTextContents().then(texts => texts.map(text => JSON.parse(text))))
-          .toStrictEqual([part.params, part.result])
-        await loc.getByTestId('tool-call-toggle').click()
-      }
-    }
+    const loc = partLocator(root, part)
     await expect(loc, `${phase}: ${partLabel(part)} not found`).toBeVisible({ timeout: 15_000 })
     locators.push(loc)
   }
@@ -305,7 +287,7 @@ function runId(): string {
 
 // ── T-ORDER.1 — single tool call ───────────────────────────────────────────
 
-test('single tool call stays interleaved between its true text neighbors, after replay and after reload', async ({ page, canonicalGateway }) => {
+test('single tool call stays interleaved between its true text neighbors, after replay and after reload', async ({ page }) => {
   const id = runId()
   const markerA = `ORDER-A-${id}`
   const markerB = `ORDER-B-${id}`
@@ -367,7 +349,7 @@ test('single tool call stays interleaved between its true text neighbors, after 
 
   const parts: Part[] = [
     { kind: 'text', marker: markerA },
-    { kind: 'tool', tool: 'shell', params: { cmd: 'echo mid-turn' }, result: { stdout: 'mid-turn\n' } },
+    { kind: 'tool', tool: 'shell' },
     { kind: 'text', marker: markerB },
   ]
 
@@ -383,10 +365,6 @@ test('single tool call stays interleaved between its true text neighbors, after 
   // user-facing guarantee — chronological DOM order across the whole thread.
   await expect(assistantMessages(page).first()).toBeVisible({ timeout: 15_000 })
   await assertInterleavedOrder(page, page.locator('main'), parts, 'after initial replay (stream-finish analogue)')
-  // Notifications spec :1048,2234: same ordered parts at both levels.
-  await chooseLevel(page, canonicalGateway, 'Verbose')
-  await assertInterleavedOrder(page, page.locator('main'), parts, 'after initial replay (stream-finish analogue), Verbose', true)
-  await chooseLevel(page, canonicalGateway, 'Normal')
 
   // Checkpoint 2: full page reload + re-enter the session (the genuine
   // "session reload/replay" path) — same order must hold again, from a
@@ -402,14 +380,11 @@ test('single tool call stays interleaved between its true text neighbors, after 
   // Same thread-scoped assertion as above (bubble count is not the invariant).
   await expect(assistantMessages(page).first()).toBeVisible({ timeout: 15_000 })
   await assertInterleavedOrder(page, page.locator('main'), parts, 'after reload + re-replay')
-  // Notifications spec :1048,2234: same ordered parts at both levels.
-  await chooseLevel(page, canonicalGateway, 'Verbose')
-  await assertInterleavedOrder(page, page.locator('main'), parts, 'after reload + re-replay, Verbose', true)
 })
 
 // ── T-ORDER.2 — two tool calls, three text segments ────────────────────────
 
-test('two tool calls in one turn stay interleaved with all three text segments, after replay and after reload', async ({ page, canonicalGateway }) => {
+test('two tool calls in one turn stay interleaved with all three text segments, after replay and after reload', async ({ page }) => {
   const id = runId()
   const markerA = `ORDER-A-${id}`
   const markerB = `ORDER-B-${id}`
@@ -498,9 +473,9 @@ test('two tool calls in one turn stay interleaved with all three text segments, 
 
   const parts: Part[] = [
     { kind: 'text', marker: markerA },
-    { kind: 'tool', tool: 'shell', params: { cmd: 'echo one' }, result: { stdout: 'one\n' } },
+    { kind: 'tool', tool: 'shell' },
     { kind: 'text', marker: markerB },
-    { kind: 'tool', tool: 'fs.list', params: { path: '/tmp' }, result: { entries: ['a'] } },
+    { kind: 'tool', tool: 'fs.list' },
     { kind: 'text', marker: markerC },
   ]
 
@@ -513,10 +488,6 @@ test('two tool calls in one turn stay interleaved with all three text segments, 
   // user-facing guarantee — chronological DOM order across the whole thread.
   await expect(assistantMessages(page).first()).toBeVisible({ timeout: 15_000 })
   await assertInterleavedOrder(page, page.locator('main'), parts, 'after initial replay (stream-finish analogue)')
-  // Notifications spec :1048,2234: same ordered parts at both levels.
-  await chooseLevel(page, canonicalGateway, 'Verbose')
-  await assertInterleavedOrder(page, page.locator('main'), parts, 'after initial replay (stream-finish analogue), Verbose', true)
-  await chooseLevel(page, canonicalGateway, 'Normal')
 
   await page.reload()
   // No role=banner on the session route — composer attach is the shell signal.
@@ -529,7 +500,4 @@ test('two tool calls in one turn stay interleaved with all three text segments, 
   // Same thread-scoped assertion as above (bubble count is not the invariant).
   await expect(assistantMessages(page).first()).toBeVisible({ timeout: 15_000 })
   await assertInterleavedOrder(page, page.locator('main'), parts, 'after reload + re-replay')
-  // Notifications spec :1048,2234: same ordered parts at both levels.
-  await chooseLevel(page, canonicalGateway, 'Verbose')
-  await assertInterleavedOrder(page, page.locator('main'), parts, 'after reload + re-replay, Verbose', true)
 })

@@ -21,7 +21,7 @@
  * avoiding the temporal dead zone issue with const declarations.
  */
 
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, fireEvent } from '@testing-library/react'
 import { act } from 'react'
 import { useChatPreferencesStore } from '@/store/chatPreferences'
@@ -86,12 +86,6 @@ it('registers the canonical bash tool and all 5 legacy aliases', () => {
 // keeps its own identity (bg-[var(--color-code-surface)]) but is no longer
 // wrapped in a bordered outer frame — it now sits behind a border-l-2 left
 // accent line.
-
-// Notifications spec §12.2 row L6 (D75 a): at Normal a tool row is a
-// name-only line, so the checks of the full row run at Verbose.
-beforeEach(() => {
-  useChatPreferencesStore.setState({ detailLevel: 'verbose' })
-})
 
 describe('bash — flat text-line status dot', () => {
   /** The toggle button is the first (and only) <button> in the row; its
@@ -591,27 +585,27 @@ describe.each([
 describe('bash — verbose chat gate', () => {
   beforeEach(() => {
     act(() => {
-      useChatPreferencesStore.setState({ detailLevel: 'normal' })
+      useChatPreferencesStore.setState({ verboseChatEnabled: false })
     })
   })
 
-  it('at Normal a background bash run is a name-only line', () => {
-    if (!captured.bashRender) throw new Error('the bash renderer was not registered')
+  it('hides a background bash run (run_in_background: true) by default', () => {
+    if (!captured.bashRender) {
+      expect(BashOutputUI).toBeDefined()
+      return
+    }
     const element = captured.bashRender({
       args: { command: 'tail -f log', run_in_background: true },
       result: null,
       status: { type: 'running' },
     })
     const { container } = render(element as React.ReactElement)
-    const line = container.querySelector('[data-testid="tool-call-compact-line"]')
-    expect(line).not.toBeNull()
-    expect(line!.getAttribute('data-tool')).toBe('bash')
-    expect(container.querySelector('button')).toBeNull()
+    expect(container).toBeEmptyDOMElement()
   })
 
   it('shows a background bash run when verboseChatEnabled is true', () => {
     act(() => {
-      useChatPreferencesStore.setState({ detailLevel: 'verbose' })
+      useChatPreferencesStore.setState({ verboseChatEnabled: true })
     })
     if (!captured.bashRender) {
       expect(BashOutputUI).toBeDefined()
@@ -676,7 +670,7 @@ describe('bash — verbose chat gate', () => {
   // the calling agent's own response text, and the raw output stays
   // inspectable in the ActivityPanel. Only verboseChatEnabled brings this
   // row back into the thread now (see the next test).
-  it('at Normal a failed background bash run is a name-only line', () => {
+  it('a background bash run with a genuine error outcome (isError=true) stays HIDDEN — no isError exception for background bash', () => {
     // (item 8f, 2026-07-16 fix wave): hard-fail if the render fn was never
     // captured, instead of soft-guarding into a vacuous pass — this is a
     // NEW regression test added by the visibility-policy fix, so silently
@@ -696,15 +690,12 @@ describe('bash — verbose chat gate', () => {
       isError: true,
     })
     const { container } = render(element as React.ReactElement)
-    const line = container.querySelector('[data-testid="tool-call-compact-line"]')
-    expect(line).not.toBeNull()
-    expect(line!.getAttribute('data-tool')).toBe('bash')
-    expect(container.querySelector('button')).toBeNull()
+    expect(container).toBeEmptyDOMElement()
   })
 
   it('...but becomes visible once verbose chat is enabled', () => {
     act(() => {
-      useChatPreferencesStore.setState({ detailLevel: 'verbose' })
+      useChatPreferencesStore.setState({ verboseChatEnabled: true })
     })
     // (item 8f) same hard guard as the test above.
     expect(captured.bashRender).toBeDefined()
@@ -716,42 +707,5 @@ describe('bash — verbose chat gate', () => {
     })
     const { container } = render(element as React.ReactElement)
     expect(container).not.toBeEmptyDOMElement()
-  })
-})
-
-// Notifications spec §12.2 row L6: the name only at Normal, line + result at
-// Verbose, line + result + raw at Debug.
-describe('what the bash renderer shows at each detail level (notifications spec §12.2 row L6)', () => {
-  const element = () => {
-    if (!captured.bashRender) throw new Error('the bash renderer was not registered')
-    return captured.bashRender({
-      args: { command: 'raw-command-marker' },
-      result: 'result-marker',
-      status: { type: 'complete' },
-    }) as React.ReactElement
-  }
-
-  afterEach(() => act(() => useChatPreferencesStore.setState({ detailLevel: 'normal' })))
-
-  it('at Normal the row names the call only: no icon, control, command, result or raw form', () => {
-    act(() => useChatPreferencesStore.setState({ detailLevel: 'normal' }))
-    const { container } = render(element())
-    expect(container.textContent?.trim()).toBe('bash')
-    expect(container.querySelectorAll('button, pre, svg, [role="img"], .animate-spin, [class*="rounded-full"]')).toHaveLength(0)
-    expect(container.querySelector('[data-testid="tool-call-raw"]')).toBeNull()
-  })
-
-  it('the raw form is missing at Verbose and present at Debug', () => {
-    act(() => useChatPreferencesStore.setState({ detailLevel: 'verbose' }))
-    const { container } = render(element())
-    expect(container.querySelector('[data-testid="tool-call-raw"]')).toBeNull()
-
-    act(() => useChatPreferencesStore.setState({ detailLevel: 'debug' }))
-    const raw = container.querySelector<HTMLElement>('[data-testid="tool-call-raw"]')
-    expect(raw).not.toBeNull()
-    const closed = raw!.querySelector('button[aria-expanded="false"]')
-    if (closed) fireEvent.click(closed)
-    expect(raw!.textContent).toContain('bash')
-    expect(raw!.textContent).toContain('raw-command-marker')
   })
 })

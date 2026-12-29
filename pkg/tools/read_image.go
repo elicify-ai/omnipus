@@ -13,10 +13,7 @@ import (
 	"io"
 	"io/fs"
 	"path/filepath"
-	"slices"
 	"strings"
-
-	_ "golang.org/x/image/webp"
 
 	"github.com/elicify-ai/omnipus/pkg/config"
 )
@@ -93,41 +90,25 @@ func inspectionImageResult(ctx context.Context, file fs.File, source string, sni
 	if int64(len(data)) > maxBytes {
 		return ErrorResult("image exceeds byte limit"), true
 	}
-	picture, err := checkPicture(data, strings.TrimPrefix(mime, "image/"))
-	if err != nil {
-		return ErrorResult(err.Error()), true
-	}
-	sum := sha256.Sum256(data)
-	marker := fmt.Sprintf("[image: %s | original: %dx%d | sha256: %s | not retained; re-read to view]", source, picture.Width, picture.Height, hex.EncodeToString(sum[:]))
-	return &ToolResult{ForLLM: marker, InspectionImages: []InspectionImage{{Bytes: data, MIMEType: mime, Reauthorize: reauthorize}}}, true
-}
-
-// pictureInfo is what checkPicture found in the content.
-type pictureInfo struct {
-	Format        string // "png", "jpeg" or "webp"
-	Width, Height int
-}
-
-// checkPicture looks at the content only, never at a name. formats are the
-// allowed ones. The size in pixels is checked before the full decoding.
-func checkPicture(data []byte, formats ...string) (pictureInfo, error) {
 	cfg, format, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil {
-		return pictureInfo{}, fmt.Errorf("invalid image: %w", err)
+		return ErrorResult(fmt.Sprintf("invalid image: %v", err)), true
 	}
-	if !slices.Contains(formats, format) {
-		return pictureInfo{}, errors.New("invalid image: format mismatch")
+	if (mime == "image/png" && format != "png") || (mime == "image/jpeg" && format != "jpeg") {
+		return ErrorResult("invalid image: format mismatch"), true
 	}
 	if cfg.Width <= 0 || cfg.Height <= 0 {
-		return pictureInfo{}, errors.New("invalid image: non-positive dimensions")
+		return ErrorResult("invalid image: non-positive dimensions"), true
 	}
 	if cfg.Width > MaxInspectionImagePixels/cfg.Height {
-		return pictureInfo{}, errors.New("image exceeds pixel limit")
+		return ErrorResult("image exceeds pixel limit"), true
 	}
 	if _, _, err := image.Decode(bytes.NewReader(data)); err != nil {
-		return pictureInfo{}, fmt.Errorf("invalid image: %w", err)
+		return ErrorResult(fmt.Sprintf("invalid image: %v", err)), true
 	}
-	return pictureInfo{Format: format, Width: cfg.Width, Height: cfg.Height}, nil
+	sum := sha256.Sum256(data)
+	marker := fmt.Sprintf("[image: %s | original: %dx%d | sha256: %s | not retained; re-read to view]", source, cfg.Width, cfg.Height, hex.EncodeToString(sum[:]))
+	return &ToolResult{ForLLM: marker, InspectionImages: []InspectionImage{{Bytes: data, MIMEType: mime, Reauthorize: reauthorize}}}, true
 }
 
 type contextReader struct {

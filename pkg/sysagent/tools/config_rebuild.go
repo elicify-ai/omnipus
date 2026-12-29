@@ -346,9 +346,6 @@ func setConfigOperation(m map[string]any, key string, typed func(*config.Config)
 	path, ok := canonicalPath(nextTree, segs)
 	if !ok {
 		if path, ok = canonicalPath(oldTree, segs); !ok {
-			if isImageModelKey(segs) {
-				return nil // cleared while none was chosen
-			}
 			return fmt.Errorf("key %q not found", key)
 		}
 	}

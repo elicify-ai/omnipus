@@ -142,7 +142,7 @@ var knownStatusWriters = []statusWriter{
 			"terminates through pkg/agent's TaskExecutor, which carries the hook.",
 	},
 	{
-		where: "pkg/tools.archiveScratchpadCards",
+		where: "pkg/tools.SetTodosTool.archiveOtherScratchpadCards",
 		why: "writes task.StatusDone, but ONLY to cards with Scratchpad == true " +
 			"(the loop skips every non-scratchpad task). A scratchpad card has no " +
 			"paired goal record by construction (GOAL-FR-023), so the hook would " +

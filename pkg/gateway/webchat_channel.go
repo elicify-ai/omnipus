@@ -348,9 +348,6 @@ func (c *webchatChannel) SendMedia(ctx context.Context, msg bus.OutboundMediaMes
 		SessionId: sid,
 		Parts:     parts,
 	}
-	if msg.ToolCallID != "" {
-		frame.ToolCallId = &msg.ToolCallID // a created picture names its call (#2310)
-	}
 	if sid == "" {
 		// No session to number against: only the originating connection.
 		if origin != nil {

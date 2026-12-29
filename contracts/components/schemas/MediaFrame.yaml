@@ -48,10 +48,8 @@ properties:
       transcript entry). Present on preview_document thumbnail frames, where it
       is the grouping key together with the message; a Retry
       (POST /sessions/{session_id}/previews/{tool_call_id}/retry) result arrives
-      as a new frame carrying the same tool_call_id. Also present on pictures
-      made by create_image, with presentation "inline". Its presence alone does
-      not say which tool it was: look up the call. Absent on all other frames
-      (browser screenshots, files sent with send_file).
+      as a new frame carrying the same tool_call_id. Absent on frames that are
+      not grouped (screenshots and other inline media).
   presentation:
     type: string
     enum:

@@ -255,7 +255,7 @@ func PrepareChatHistoryIndex(ctx context.Context, sessionDir string, opts ChatHi
 				return nil, e
 			}
 			records++
-			if !isHiddenFromChat(rec) && rec.Type != EntryTypeToolCallEffect {
+			if rec.ViewMembership != ViewMembershipModel && rec.Type != EntryTypeToolCallEffect && rec.Type != EntryTypeModelRef {
 				groups++
 			}
 			off += int64(len(b))

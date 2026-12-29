@@ -707,9 +707,7 @@ func (t *ModelsListTool) Description() string {
 	return "List models actually available from your configured providers. This queries each provider's " +
 		"live /models API (up to 15s per provider), so it doubles as a real connectivity and credential " +
 		"check — it is what test_provider points you to. Returns each model's slug, its provider, and " +
-		"whether it is the system default, plus the configured default_model. image_model is the model for " +
-		"making pictures with its state (null when none is chosen), and image_models what can be chosen for it, " +
-		"grouped by provider; can_change says whether a model can also change a picture. Providers that have no API " +
+		"whether it is the system default, plus the configured default_model. Providers that have no API " +
 		"key, no known base URL, or that fail to respond are omitted from the list and reported in " +
 		"`warnings` — check that field before treating the list as complete.\n" +
 		"Parameters: provider (optional, filter to one provider)."
@@ -792,11 +790,6 @@ func (t *ModelsListTool) Execute(ctx context.Context, args map[string]any) *tool
 		"models":        models,
 		"default_model": map[string]string{"provider": defaultModel.Provider, "model": defaultModel.Model},
 		"total":         len(models),
-		"image_model":   nil,
-		"image_models":  t.deps.ImageModels.List(ctx, cfg, t.deps.CredStore, filterProvider).Groups,
-	}
-	if model, chosen := providers.ImageModelInUse(cfg, t.deps.CredStore); chosen {
-		result["image_model"] = model
 	}
 	if len(warnings) > 0 {
 		result["warnings"] = warnings

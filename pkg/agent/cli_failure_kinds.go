@@ -121,7 +121,7 @@ func fillMessageSlots(text string, facts messageSlotFacts) string {
 		replacements = append(replacements, "{cli}", facts.cli)
 	}
 	if facts.model != "" {
-		replacements = append(replacements, "{model}", scrubSlotLabel(facts.model))
+		replacements = append(replacements, "{model}", scrubDetailText(facts.model))
 	}
 	if facts.n > 0 {
 		replacements = append(replacements, "{n}", fmt.Sprint(facts.n))
@@ -578,20 +578,6 @@ func agentRequestLimitLLMError(minutes int) LLMError {
 	}
 }
 
-// savedAgentRequestLimitLLMError is agentRequestLimitLLMError for the saved
-// record of a limiter denial (loop.go::recordRateLimitDenial). The limiter
-// fills {minutes} itself here, so this is where the record is marked as an
-// assembled sentence: the mark is set exactly when the wait gave a fact to
-// fill in. With no wait the sentence is the generic one and stays unmarked.
-// The record writer keeps this text as written and takes the mark from this
-// value only; it never works it out from the text.
-func savedAgentRequestLimitLLMError(retryAfterSeconds float64) LLMError {
-	minutes := waitMinutesFor(retryAfterSeconds)
-	llm := agentRequestLimitLLMError(minutes)
-	llm.ProviderMessage = minutes > 0
-	return llm
-}
-
 // toolDedupLLMErrorFor is tool_assembly_duplicate's LLMError in both voices:
 // the MCP variant (W20) when an MCP tool is among the colliding pair,
 // otherwise the code's own no-MCP sentence (W21).
@@ -648,8 +634,7 @@ func persistedCatalogueMessage(code LLMErrorCode, message string) string {
 }
 
 // catalogueSentences lists a code's chat sentences: its message, then its
-// variants. The no-quote and no-host forms of the N2 lines (notifications
-// spec §13.2) are variants of their own.
+// variants.
 func catalogueSentences(code LLMErrorCode) []string {
 	variants := generated.LLMErrorMessageVariants[string(code)]
 	candidates := make([]string, 0, 1+len(variants))
@@ -671,46 +656,13 @@ func catalogueCodeHasSlots(code LLMErrorCode) bool {
 	return false
 }
 
-// isSlotFreeCatalogueSentence reports whether message is, byte for byte, one
-// of the code's chat sentences that has no slot.
-func isSlotFreeCatalogueSentence(code LLMErrorCode, message string) bool {
-	for _, candidate := range catalogueSentences(code) {
-		if candidate == message && !messageHasSlots(candidate) {
-			return true
-		}
-	}
-	return false
-}
-
-// isNamedSlotFreeVariant reports whether message is exactly one of code's own
-// named chat variants and carries no slot. The code's main sentence and the
-// variants of any other code never match.
-func isNamedSlotFreeVariant(code LLMErrorCode, message string) bool {
-	if message == "" || messageHasSlots(message) {
-		return false
-	}
-	for _, variant := range generated.LLMErrorMessageVariants[string(code)] {
-		if variant == message {
-			return true
-		}
-	}
-	return false
-}
-
 // matchesCatalogueSentence reports whether message is one of the code's chat
-// sentences with every slot filled. The code's provider sentence
-// (provider_message, the §6 sentence the provider-error handler assembles
-// with the failing attempt's identity) counts as filled catalogue text too.
-// It is accepted here only, so it does not change which codes count as
-// slotted (catalogueCodeHasSlots).
+// sentences with every slot filled.
 func matchesCatalogueSentence(code LLMErrorCode, message string) bool {
 	for _, candidate := range catalogueSentences(code) {
 		if renderedFromTemplate(message, candidate) {
 			return true
 		}
-	}
-	if provider := generated.LLMErrorProviderMessages[string(code)]; provider != "" {
-		return renderedFromTemplate(message, provider)
 	}
 	return false
 }
@@ -720,28 +672,16 @@ func matchesCatalogueSentence(code LLMErrorCode, message string) bool {
 // at the live frame (WireLLMError) and at the persisted record
 // (persistErrorTranscript).
 //
-//   - A message that is, byte for byte, one of the code's own named
-//     variants with no slot: that message, assembled. The page shows a
-//     marked text as written and otherwise falls back to the code's main
-//     sentence, so a selected variant would never reach a person
-//     (notifications spec §11.4 item 4, 2026-12-26 addition).
-//   - A code whose sentences have no slots, any other message: unchanged,
-//     not assembled (provider-message trust is decided elsewhere).
+//   - A code whose sentences have no slots: message unchanged, not assembled
+//     (today's behaviour; provider-message trust is decided elsewhere).
 //   - A slotted code whose message is one of its sentences with every slot
 //     filled: that message, assembled.
-//   - Foreign text on a slotted code whose own sentence has no slot: that
-//     own sentence, not assembled.
 //   - Any other text on a slotted code (a literal slot, a missing fact, a
 //     foreign text): the generic sentence, assembled — a full sentence is
 //     safe to show as sent — and one warning naming the code and the slot
 //     names that had no fact, never their values (F7). Never a raw slot.
 func assembledCatalogueSentence(code LLMErrorCode, message string) (string, bool) {
-	if isNamedSlotFreeVariant(code, message) {
-		return message, true
-	}
-	if !catalogueCodeHasSlots(code) || isSlotFreeCatalogueSentence(code, message) {
-		// Nothing was filled in: the plain sentence is shown as written and
-		// is not marked assembled (notifications spec §11.4 item 4).
+	if !catalogueCodeHasSlots(code) {
 		return message, false
 	}
 	if matchesCatalogueSentence(code, message) {
@@ -749,14 +689,9 @@ func assembledCatalogueSentence(code LLMErrorCode, message string) (string, bool
 	}
 	missing := unfilledSlotNames(message)
 	if len(missing) == 0 {
-		// No literal slot in the text (a foreign or already-generic text).
-		own := defaultUserMessage(code)
-		missing = unfilledSlotNames(own)
-		if len(missing) == 0 {
-			// The code's own sentence needs no fact: show it, unmarked —
-			// the foreign text was not written by the assembly.
-			return own, false
-		}
+		// No literal slot in the text (a foreign or already-generic text):
+		// name the slots the code's own sentence needed.
+		missing = unfilledSlotNames(defaultUserMessage(code))
 	}
 	warnMissingSlotFacts(code, missing)
 	return defaultUserMessage(CodeUnknown), true

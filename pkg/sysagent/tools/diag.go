@@ -153,8 +153,7 @@ func (t *UsageQueryTool) Description() string {
 		"  by       — grouping dimension: agent (default), model, or session\n" +
 		"  agent_id — optional: restrict to a single agent\n" +
 		"  session_id — optional: restrict to a single session\n" +
-		"Returns input, output, cache-read, cache-write, and total token counts, and pictures: how many were created or changed.\n" +
-		"pictures above 0 with total 0 means the provider reported no tokens for them.\n" +
+		"Returns input, output, cache-read, cache-write, and total token counts.\n" +
 		"No dollar amounts — token counts only.\n" +
 		"External CLI subagents (subagent_3p) run on a separate engine and are excluded.\n" +
 		"If some sessions could not be read the response sets partial=true with " +
@@ -269,7 +268,6 @@ func (t *UsageQueryTool) Execute(_ context.Context, args map[string]any) *tools.
 		CacheRead  int    `json:"cache_read"`
 		CacheWrite int    `json:"cache_write"`
 		Total      int    `json:"total"`
-		Pictures   int    `json:"pictures"`
 	}
 	breakdown := make([]bucketJSON, 0, len(report.Buckets))
 	for _, b := range report.Buckets {
@@ -281,7 +279,6 @@ func (t *UsageQueryTool) Execute(_ context.Context, args map[string]any) *tools.
 			CacheRead:  b.CacheRead,
 			CacheWrite: b.CacheWrite,
 			Total:      b.Total,
-			Pictures:   b.Pictures,
 		})
 	}
 
@@ -301,7 +298,6 @@ func (t *UsageQueryTool) Execute(_ context.Context, args map[string]any) *tools.
 			"cache_read":  report.Total.CacheRead,
 			"cache_write": report.Total.CacheWrite,
 			"total":       report.Total.Total,
-			"pictures":    report.Total.Pictures,
 		},
 		"breakdown": breakdown,
 	}

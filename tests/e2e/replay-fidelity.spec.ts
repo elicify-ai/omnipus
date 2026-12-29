@@ -20,7 +20,11 @@ import { expect, type Page } from '@playwright/test'
 import { test, canonicalHistoryAuthFile } from './fixtures/canonical-history'
 import { seedCanonicalLegacyTranscript } from './fixtures/chat-history'
 import { expectA11yClean } from './fixtures/a11y'
-import { chooseLevel } from './fixtures/detail-level'
+// No verbose-chat opt-in anywhere in this file: ADR-091 D7/AC-7 makes a
+// delegation visible in the DEFAULT, non-verbose thread (the delegate/spawn
+// tool call is the parent chat's only delegation surface now that
+// SubagentBlock and shouldRenderSubagentSpan are deleted), so test (b)
+// asserts the default policy directly — see its own comment.
 import { assistantMessages, chatInput, sendButton, waitForConnected } from './fixtures/selectors'
 import { attachWhileObservingTurn, observeAttachTurn } from './fixtures/turn-liveness'
 import { observeAddressedAttachReadiness } from './fixtures/addressed-attach-readiness'
@@ -250,7 +254,7 @@ async function waitForReplayDone(page: Page): Promise<void> {
 
 test(
   '(a) tool-call fidelity on reopen: live-captured DOM matches replay-captured DOM',
-  async ({ page, canonicalGateway }) => {
+  async ({ page }) => {
     // Traces to: sprint-i-historical-replay-fidelity-spec.md BDD Scenarios 1, 2, 3; TDD row 23.
     // SC-I-004 narrow criteria: badge count, tool attribute values, status icons, message roles.
     //
@@ -324,13 +328,7 @@ test(
 
     // SC-I-004(i): badge count — two tool calls must produce two tool-call-badge elements.
     // SC-I-004(i): badge count — two tool calls must produce two tool-call-badge elements.
-    // Notifications spec :1048,2234; the first view must show both names in the same assistant row.
-    const compact = asstMsgs.getByTestId('tool-call-compact-line')
-    await expect(compact).toHaveText(['Shell', 'List'])
-    expect(await compact.evaluateAll(rows => rows.map(row => row.getAttribute('data-tool')))).toEqual(['shell', 'fs.list'])
-    await expect(asstMsgs.getByTestId('tool-call-toggle')).toHaveCount(0)
-    await chooseLevel(page, canonicalGateway, 'Verbose')
-    const badges = asstMsgs.getByTestId('tool-call-badge')
+    const badges = page.locator('[data-testid="tool-call-badge"]')
     await expect(badges).toHaveCount(2, { timeout: 15_000 })
 
     // SC-I-004(ii): tool attribute values — shell then fs.list, in that order.
@@ -354,15 +352,10 @@ test(
 
     // Expanded pane: click the shell badge and verify params/result.
     // Traces to: BDD Scenario 1 (expand, echo hi params, hi result).
-    const shellBadge = asstMsgs.locator('[data-testid="tool-call-badge"][data-tool="shell"]')
-    await expect(shellBadge).toHaveCount(1, { timeout: 5_000 })
-    await shellBadge.getByTestId('tool-call-toggle').click()
-    const panes = shellBadge.getByRole('region', { name: 'Tool output', exact: true })
-    await expect(panes).toHaveCount(2, { timeout: 5_000 })
-    await expect(panes.nth(0)).toBeVisible({ timeout: 5_000 })
-    await expect(panes.nth(1)).toBeVisible({ timeout: 5_000 })
-    expect(await panes.allTextContents().then(texts => texts.map(text => JSON.parse(text))))
-      .toStrictEqual([{ cmd: 'echo hi' }, { stdout: 'hi\n' }])
+    const shellBadge = page.locator('[data-testid="tool-call-badge"][data-tool="shell"]').first()
+    await shellBadge.click()
+    await expect(shellBadge).toContainText('echo hi', { timeout: 5_000 })
+    await expect(shellBadge).toContainText('hi', { timeout: 5_000 })
 
     // ── Axe check: SC-I-006 ──
     // WCAG 2.1 AA on replay-rendered page; zero new violations vs. baseline.
@@ -487,21 +480,15 @@ async function closeActivityPanel(page: Page): Promise<void> {
  * after the close/reopen — the round trip is "these two calls agree", so every
  * clause below is a round-trip assertion, not just the panel row.
  */
-async function expectParentDelegationSurface(page: Page, taskLabel: string, verbose = false): Promise<void> {
-  // Notifications spec :1048–1049: this legacy spawn call is L6; the L7 summary and Activity remain separate.
-  const ownReply = assistantMessages(page).filter({ has: page.getByText('Spawning a subagent.', { exact: true }) })
-  const spawnSelector = `[data-testid="${verbose ? 'tool-call-badge' : 'tool-call-compact-line'}"][data-tool="spawn"]`
-  const spawn = ownReply.locator(spawnSelector)
-  await expect(spawn).toHaveCount(1, { timeout: 15_000 })
-  await expect(page.locator(spawnSelector), 'the spawn row appears exactly once on the page').toHaveCount(1, { timeout: 15_000 })
-  await expect(spawn).toBeVisible()
-  if (!verbose) {
-    await expect(spawn).toHaveText('Spawn subagent')
-    await expect(ownReply.getByTestId('tool-call-toggle')).toHaveCount(0)
-    const summary = page.getByText(`Delegated to Mia · ${taskLabel}`, { exact: true })
-    await expect(summary).toHaveCount(1)
-    await expect(summary).toBeVisible()
-  }
+async function expectParentDelegationSurface(page: Page, taskLabel: string): Promise<void> {
+  // (1) THREAD — the delegation tool call itself is the parent chat's ONLY
+  // delegation surface (ADR-091 D7/AC-7, src/lib/toolVisibility.ts's
+  // `shouldRenderToolCall` header), and AC-7 requires it in the DEFAULT,
+  // non-verbose thread. This test therefore does NOT opt into verbose chat:
+  // needing verbose to see a delegation is itself the regression.
+  await expect(
+    page.locator('[data-testid="tool-call-badge"][data-tool="spawn"]'),
+  ).toHaveCount(1, { timeout: 15_000 })
 
   // (2) THREAD — no span card, at any verbosity. `SubagentBlock` and its gate
   // `shouldRenderSubagentSpan` were deleted by ADR-091 D7/D10 (commit
@@ -521,7 +508,6 @@ async function expectParentDelegationSurface(page: Page, taskLabel: string, verb
   await expect(
     page.locator('[data-testid="tool-call-badge"][data-tool="shell"]'),
   ).toHaveCount(0)
-  await expect(page.locator('[data-testid="tool-call-compact-line"][data-tool="shell"]')).toHaveCount(0)
 
   // (4) PANEL — the parent's row for this child, the surface that replaced
   // the deleted card. `data-status` is the SPAN axis (`item.status`); the
@@ -575,7 +561,7 @@ test(
   // longer accumulates steps. There is nothing left to point it at. Clause
   // (3) below is its replacement in spirit — it pins the child's step to
   // being absent from the parent, which is the contract the deletion created.
-  async ({ page, canonicalGateway }) => {
+  async ({ page }) => {
     await page.goto('/')
     await expect(page.getByRole('banner')).toBeVisible({ timeout: 15_000 })
 
@@ -645,18 +631,12 @@ test(
     await openSession(page, sessionId)
     await waitForReplayDone(page)
     await expectParentDelegationSurface(page, taskLabel)
-    await chooseLevel(page, canonicalGateway, 'Verbose')
-    await expectParentDelegationSurface(page, taskLabel, true)
-    await chooseLevel(page, canonicalGateway, 'Normal')
 
     // Close and reopen the session to validate the replay round-trip.
     await page.goto('/')
     await openSession(page, sessionId)
     await waitForReplayDone(page)
     await expectParentDelegationSurface(page, taskLabel)
-    await chooseLevel(page, canonicalGateway, 'Verbose')
-    await expectParentDelegationSurface(page, taskLabel, true)
-    await chooseLevel(page, canonicalGateway, 'Normal')
 
     // Finally, take the open control: the row must not merely LOOK navigable,
     // it must actually land on the child's own session (FR-046 / ADR-091
@@ -1028,7 +1008,7 @@ echoTest(
 
 test(
   '(f) real-session replay: tool_call badges survive session reopen',
-  async ({ page, canonicalGateway }) => {
+  async ({ page }) => {
     await page.goto('/')
     await expect(page.getByRole('banner')).toBeVisible({ timeout: 15_000 })
     await waitForWsConnected(page)
@@ -1073,27 +1053,14 @@ test(
     await openSession(page, sessionId)
     await waitForReplayDone(page)
 
-    // Notifications spec :1048,2234: one named compact Bash row in the addressed assistant message.
-    const owner = assistantMessages(page).filter({ has: page.getByText('Done.', { exact: true }) })
-    const compact = owner.locator('[data-testid="tool-call-compact-line"][data-tool="bash"]')
-    const badgeLocator = owner.locator('[data-testid="bash-output-toggle"][data-tool="bash"]')
-    const expectCompact = async () => {
-      await expect(compact).toHaveCount(1, { timeout: 15_000 })
-      await expect(compact).toHaveText('bash')
-      await expect(compact).toBeVisible()
-      await expect(badgeLocator).toHaveCount(0)
-    }
-    const expectCommand = async () => {
-      await expect(badgeLocator).toHaveCount(1, { timeout: 15_000 })
-      await badgeLocator.click()
-      await expect(owner.getByRole('region', { name: 'Command', exact: true })).toHaveText('echo replay-badge-test')
-      const output = owner.locator('pre:not([aria-label="Command"])')
-      await expect(output).toHaveCount(1)
-      await expect(output).toBeVisible()
-      expect(JSON.parse(await output.textContent() ?? '')).toStrictEqual({ stdout: 'replay-badge-test\n', exit_code: 0 })
-    }
-    await expectCompact()
-    await chooseLevel(page, canonicalGateway, 'Verbose')
+    // Since chat-tool-ui-collapse, bash renders via BashOutputBlock on BOTH
+    // paths (replay included), whose toggle is data-testid="bash-output-toggle"
+    // — not the generic tool-call-badge. Accept either shape (both are real
+    // renderings of the same seeded call, same pattern as handoff.spec.ts's
+    // bash assertion); the data-tool read below resolves for both now that
+    // BashOutputBlock's outer wrapper carries data-tool (GenericToolCall/
+    // ToolCallBadge's existing convention).
+    const badgeLocator = page.locator('[data-testid="tool-call-badge"], [data-testid="bash-output-toggle"]')
     await expect(badgeLocator.first()).toBeVisible({ timeout: 15_000 })
     const firstOpenCount = await badgeLocator.count()
     expect(firstOpenCount).toBe(1)
@@ -1102,8 +1069,6 @@ test(
       els.map((el) => el.getAttribute('data-tool') ?? ''),
     )
     expect(toolNames).toEqual(['bash'])
-    await expectCommand()
-    await chooseLevel(page, canonicalGateway, 'Normal')
 
     // ── Step 3: Navigate away ──
     await page.goto('/')
@@ -1116,16 +1081,14 @@ test(
     await openSession(page, sessionId)
     await waitForReplayDone(page)
 
-    await expectCompact()
-    await chooseLevel(page, canonicalGateway, 'Verbose')
-    const replayedBadges = badgeLocator
+    // Same either-shape locator as first open (see above).
+    const replayedBadges = page.locator('[data-testid="tool-call-badge"], [data-testid="bash-output-toggle"]')
     await expect(replayedBadges).toHaveCount(firstOpenCount, { timeout: 15_000 })
 
     const replayedToolNames = await replayedBadges.evaluateAll((els) =>
       els.map((el) => el.getAttribute('data-tool') ?? ''),
     )
     expect(replayedToolNames).toEqual(toolNames)
-    await expectCommand()
   },
 )
 

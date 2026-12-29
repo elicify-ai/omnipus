@@ -3,7 +3,6 @@ import { historyAttachSizing } from '@/lib/chat-history-sizing'
 import type { AgentKind, Session } from '@/lib/api'
 import { isMainSession } from '@/lib/nav/sessionCoreSeam'
 import { workspaceEntryBlocksSend } from '@/lib/nav/workspaceEntry'
-import { clearAttachRefusal, isAttachRefused } from '@/store/attachRefusal'
 import { useConnectionStore } from '@/store/connection'
 import { useWorkspacesStore } from '@/store/workspacesStore'
 import { useUiStore } from '@/store/ui'
@@ -479,7 +478,6 @@ export function registerIsSessionReplaying(fn: (sessionId: string) => boolean): 
 }
 export function attachAlreadyInFlight(sessionId: string, conn: AttachTransport): boolean {
   return _attachSent !== null
-    && !isAttachRefused(sessionId)
     && _attachSent.sessionId === sessionId
     && _attachSent.conn === conn
     && _attachSent.generation === conn.socketGeneration
@@ -487,7 +485,6 @@ export function attachAlreadyInFlight(sessionId: string, conn: AttachTransport):
 }
 export function noteAttachSent(sessionId: string, conn: AttachTransport): void {
   _attachSent = { sessionId, conn, generation: conn.socketGeneration }
-  clearAttachRefusal(sessionId)
 }
 
 function setChatReplaying(value: boolean): void {

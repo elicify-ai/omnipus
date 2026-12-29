@@ -15,9 +15,9 @@
 // fallback_models entries, agents whose slug resolves to the provider only
 // through the passthrough rung (config.ResolveSlugProvider rule 3 —
 // openrouter/vivgrid), and the non-agent settings references
-// (agents.defaults.image_creation_model, .recap_model / .recap_fallback_models
-// and voice.model_name, which would equally stop resolving — MAJ-010's "every
-// reference" clause).
+// (agents.defaults.image_model, .recap_model / .recap_fallback_models,
+// voice.model_name, plus the model_fallbacks / image_model_fallbacks chains,
+// which would equally stop resolving — MAJ-010's "every reference" clause).
 // agents.defaults.default_model is NOT a dependents row: the role enum has no
 // value for it; it is carried by the dedicated `backs_default` boolean
 // (providerBacksDefault), which gates DELETE behind an inline new_default.
@@ -217,11 +217,15 @@ func computeProviderDependents(cfg *config.Config, providerID string) []gen.Prov
 		return false
 	}
 	d := cfg.Agents.Defaults
-	// The image model is the pair alone. The retired image_model and
-	// image_model_fallbacks are no dependents (#2310 FR-06).
-	if m := d.ImageCreationModel; !m.IsZero() && strings.TrimSpace(m.Provider) == providerID {
+	if slugHits(d.ImageModel) {
 		deps = append(deps, gen.ProviderDependent{
-			Id: "agents.defaults.image_creation_model", Name: "Image model",
+			Id: "agents.defaults.image_model", Name: "Image model",
+			Role: gen.ProviderDependentRoleImage,
+		})
+	}
+	if slugHits(d.ImageModelFallbacks...) {
+		deps = append(deps, gen.ProviderDependent{
+			Id: "agents.defaults.image_model_fallbacks", Name: "Image model fallbacks",
 			Role: gen.ProviderDependentRoleImage,
 		})
 	}

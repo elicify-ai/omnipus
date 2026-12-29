@@ -192,8 +192,7 @@ func TestQuotaBilling_Templated_Sentence_C16(t *testing.T) {
 	if llm.Code != CodeQuotaBilling {
 		t.Fatalf("code = %q, want %q", llm.Code, CodeQuotaBilling)
 	}
-	// Notifications spec :1074,1094,1231 and wording table :18: quote the failing attempt.
-	want := `OpenRouter says your account is out of credit: "neutral". Top up your OpenRouter account, or switch to another provider.`
+	want := templateWith("quota_billing", "openrouter")
 	if llm.Message != want {
 		t.Fatalf("message = %q, want the D3 template with the failing attempt's provider: %q", llm.Message, want)
 	}
@@ -248,8 +247,7 @@ func TestModelRetired_Templated_Sentence_C16(t *testing.T) {
 	if llm.Code != CodeModelRetired {
 		t.Fatalf("code = %q, want %q (C-24 trigger)", llm.Code, CodeModelRetired)
 	}
-	// Notifications spec :1074,1094,1231 and wording table :29: include the failing model.
-	want := `OpenRouter no longer offers model-a: "This model has been decommissioned". Pick a new model in the agent's settings.`
+	want := templateWith("model_retired", "openrouter")
 	if llm.Message != want {
 		t.Fatalf("message = %q, want the exact D11 template with the provider: %q", llm.Message, want)
 	}

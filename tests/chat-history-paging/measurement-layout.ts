@@ -5,7 +5,7 @@
 import { vi } from 'vitest'
 import { createPhysicalLayoutCache } from './physical-layout-cache'
 
-export function installHistoryLayout({ virtual = false, hidden = false, innerParts = false, scrollEventNextFrame = false } = {}) {
+export function installHistoryLayout({ virtual = false, hidden = false, innerParts = false } = {}) {
   const state = {
     height: 800, width: 1024, rowHeight: 80, controlHeight: 32, hidden,
     rowHeights: new Map<string, number>(), toolHeights: new Map<string, number>(),
@@ -134,10 +134,7 @@ export function installHistoryLayout({ virtual = false, hidden = false, innerPar
   }
   Object.defineProperty(Element.prototype, 'scrollTo', { configurable: true, value(this: HTMLElement, first: ScrollToOptions | number, second?: number) {
     this.scrollTop = typeof first === 'number' ? second ?? 0 : first.top ?? this.scrollTop
-    // Opt-in: a browser sends the scroll event in its next rendering step, never
-    // during the call, so the caller's own code after scrollTo runs first.
-    if (scrollEventNextFrame) requestAnimationFrame(() => { this.dispatchEvent(new Event('scroll')) })
-    else this.dispatchEvent(new Event('scroll'))
+    this.dispatchEvent(new Event('scroll'))
   } })
   Object.defineProperty(document, 'hidden', { configurable: true, get: () => state.hidden })
   Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state.hidden ? 'hidden' : 'visible' })

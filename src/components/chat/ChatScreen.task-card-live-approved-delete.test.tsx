@@ -281,7 +281,7 @@ function sendFrames(frames: Array<ToolCallStartFrame | ToolCallResultFrame>): vo
 describe('P5 — an approved delete_task shows the "I deleted the task" card live, with Open tasks and no Open calendar', () => {
   beforeEach(() => {
     useToolApprovalStore.setState({ queue: [], resolvedIds: [] })
-    useChatPreferencesStore.getState().setDetailLevel('normal')
+    useChatPreferencesStore.getState().setVerboseChatEnabled(false)
     act(() => {
       useChatStore.getState().resetSession()
     })

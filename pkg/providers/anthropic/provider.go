@@ -389,7 +389,7 @@ func (p *Provider) streamWithCallbacks(
 			if msg.StopReason == stopReasonSchemaEnforcementFailed {
 				return nil, schemaEnforcementError(nil, err)
 			}
-			return nil, common.WithEndpointHost(fmt.Errorf("claude streaming accumulate: %w", err), p.baseURL)
+			return nil, fmt.Errorf("claude streaming accumulate: %w", err)
 		}
 		if event.Type == "message_start" {
 			u := msg.Usage
@@ -484,9 +484,9 @@ func (p *Provider) streamWithCallbacks(
 		// is what distinguishes our abort of a fully silent stream from a
 		// genuine server-side drop, which surfaces as the same read error.
 		if watch.Fired() {
-			return nil, common.WithEndpointHost(common.NewStallError(stall), p.baseURL)
+			return nil, common.NewStallError(stall)
 		}
-		return nil, boundary.wrap(common.WithEndpointHost(fmt.Errorf("claude API call: %w", streamEventError(err)), p.baseURL))
+		return nil, boundary.wrap(fmt.Errorf("claude API call: %w", streamEventError(err)))
 	}
 	if err := boundary.wrap(nil); err != nil {
 		return nil, err

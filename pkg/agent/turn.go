@@ -101,9 +101,6 @@ type turnState struct {
 	approvalOrigin   approvalOrigin
 
 	mu sync.RWMutex
-	// toolLimitLines names the tools whose limit line this turn has saved;
-	// guarded by mu (saveToolCallLimitLine).
-	toolLimitLines map[string]struct{}
 	// startedTool is installed only at actual dispatch; guarded by mu.
 	startedTool *startedToolOutcome
 
@@ -120,9 +117,6 @@ type turnState struct {
 	// (Skills & Tools C-15); a zero value keeps the pre-conversion tiers.
 	toolSurface tools.ToolSurface
 
-	// agent is the instance this turn runs on. Only the turn's own goroutine
-	// replaces it, through setAgent; that goroutine reads the field directly.
-	// Any other goroutine reads it through currentAgent.
 	agent *AgentInstance
 	opts  processOptions
 	scope turnEventScope
@@ -512,7 +506,7 @@ type turnState struct {
 
 	// pendingFallbackNotes holds this turn's queued fallback-note transcript
 	// entries (provider-messages §7.4): queued by
-	// queueProviderFallbackNote (once per turn and pair), written at turn
+	// queueProviderFallbackNote (once per (session, pair)), written at turn
 	// end AFTER the assistant answer entry (MIN-103/FB-2) by
 	// writePendingFallbackNotes, whose defer registration in runTurn sits
 	// before finalizeStreamer's so LIFO runs it after the streamer's write.
@@ -618,22 +612,6 @@ type turnState struct {
 	// denied nothing yet, so no counter or quarantine entry ever survives
 	// into a new turn or crosses into another session's turnState.
 	denialLedger turnDenialLedger
-
-	// browserDeferralLedger is ADR-085's per-turn control-gate deferral
-	// state (BROWSER-FR-013/FR-014/FR-017): a plain aggregate count of how
-	// many control-gated browser tool calls this turn has been deferred on
-	// (BROWSER-FR-013), modelled on denialLedger immediately above but
-	// deliberately a SEPARATE counter — the two refusals share this file's
-	// tool-dispatch point and nothing else (see pkg/agent/loop.go's
-	// shared-file-chain doc: E2's cap counts verifier tool-call denials and
-	// refuses at its own ceiling; this counts control-gate deferrals per
-	// turn and refuses at three). Its type and every method that reads/
-	// mutates it are defined in browser_deferral.go. Guarded by mu above,
-	// same discipline as denialLedger. Zero value (used 0) is correct — a
-	// fresh turnState (one per turn) has deferred nothing yet, and a
-	// delegated child turn gets its OWN turnState and therefore its own
-	// independent count (FR-017).
-	browserDeferralLedger turnBrowserDeferralLedger
 
 	// externalLiveOutput is set by the steered external-CLI body
 	// (steer_turn_body.go::runExternalCLISteeredTurn) before the run: each CLI
@@ -974,21 +952,6 @@ func (ts *turnState) setOutcomeRelabel(code LLMErrorCode) {
 		return
 	}
 	ts.outcomeRelabel = code
-}
-
-// setAgent points a registered turn at its private copy of the agent.
-func (ts *turnState) setAgent(agent *AgentInstance) {
-	ts.mu.Lock()
-	defer ts.mu.Unlock()
-	ts.agent = agent
-}
-
-// currentAgent is the read of ts.agent for goroutines other than the turn's
-// own, such as shutdown and hard abort.
-func (ts *turnState) currentAgent() *AgentInstance {
-	ts.mu.RLock()
-	defer ts.mu.RUnlock()
-	return ts.agent
 }
 
 func newTurnState(agent *AgentInstance, opts processOptions, scope turnEventScope) *turnState {

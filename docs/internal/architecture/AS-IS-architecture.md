@@ -646,7 +646,7 @@ Paths are under the data home unless stated. "Master" means the only copy of the
 
 **The store.** `pkg/credentials/store.go::encrypt` seals each entry with AES-256-GCM and a random nonce. `aadFor` ties the ciphertext to the entry name, so a copy under another name fails to open (`decrypt`). Config holds only `*_ref` references.
 
-**Two routes out.** `credentials.InjectFromConfig` puts provider keys into the process environment. `credentials.ResolveBundle` builds the `SecretBundle` for channels and tools. Resolved values are registered for redaction. A picture request is the exception: `pkg/providers/image_connection.go::NewImageCaller` reads the key or the sign-in of the image provider from the store for each call, and once more right before sending. It never reads a key from the process environment.
+**Two routes out.** `credentials.InjectFromConfig` puts provider keys into the process environment. `credentials.ResolveBundle` builds the `SecretBundle` for channels and tools. Resolved values are registered for redaction.
 
 **Reload.** Keys are not only read at start-up. `pkg/gateway/gateway_reload.go::prepareReloadConfig` re-injects from the live store. `pkg/gateway/rest_config.go::refreshConfigAndRewireServices` reloads config, re-resolves and rechecks health.
 

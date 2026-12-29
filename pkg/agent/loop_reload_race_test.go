@@ -97,7 +97,7 @@ func TestReloadRace_PolicyAtomicNoTornReads(t *testing.T) {
 				default:
 					p := agent.LoadToolPolicy()
 					if p == nil {
-						// nil makes the resolvers deny every tool; it should not happen
+						// nil is permissible (means allow-all), but should not happen
 						// after the initial Store.
 						continue
 					}

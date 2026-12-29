@@ -128,82 +128,12 @@ const messageNotSavedReply = "Sorry, I couldn't save your message \u2014 please 
 // side is a founder-visible copy change, not a local edit.
 const MessageNotSavedReply = messageNotSavedReply
 
-// messageNotSavedError marks a turn ended because a message or record could
-// not be appended to the session. Error() keeps the operator-facing detail;
-// the sender-facing text follows stage (notSavedStageLLMError), and without
-// a stage it is messageNotSavedReply.
+// messageNotSavedError marks a refused turn: the sender's own message could not
+// be appended to the session. Error() keeps the operator-facing detail; the
+// sender-facing text is messageNotSavedReply.
 type messageNotSavedError struct {
 	role  string
 	cause error
-	// stage names the producer when its facts decide the sentence
-	// (notifications spec §13.8.5); the zero value keeps the generic reply.
-	stage notSavedStage
-}
-
-// notSavedStage is the producer of a messageNotSavedError whose facts pick a
-// typed code. Only the producer that knows the fact sets it.
-type notSavedStage int
-
-const (
-	// notSavedGeneric: no stage fact; code unknown with the fixed reply
-	// (row B24 and the producers not yet re-keyed).
-	notSavedGeneric notSavedStage = iota
-	// notSavedRootAdmission: the turn's own first message failed its append
-	// before any model call or tool ran in the turn (row B7, root).
-	notSavedRootAdmission
-	// notSavedSteeringAdmission: a dequeued steering input failed the same
-	// append after the turn's earlier work ran (row B7, steering).
-	notSavedSteeringAdmission
-	// notSavedNoFinalReply: the iteration-limit notice of a turn that ended
-	// without a final reply could not be saved (row B21).
-	notSavedNoFinalReply
-)
-
-// transcriptNoFinalReplyVariant keys the transcript_save_failed sentence for
-// a turn that ended without a final reply (row B21).
-const transcriptNoFinalReplyVariant = "no_final_reply"
-
-// replyNotSentVariant keys the reply_not_saved sentence for the root
-// admission (row B7, W9): the message was not saved, so it was not sent.
-const replyNotSentVariant = "not_sent"
-
-// notSavedStageLLMError is the typed failure for a messageNotSavedError whose
-// producer set a stage (notifications spec §13.8.5). The store's error stays
-// in Detail and the log; both voices come from the catalogue.
-func notSavedStageLLMError(stage notSavedStage, err error) LLMError {
-	var code LLMErrorCode
-	variant := ""
-	switch stage {
-	case notSavedRootAdmission:
-		// B7 root (W9): the message was not saved, so it was not sent.
-		code, variant = CodeReplyNotSaved, replyNotSentVariant
-	case notSavedSteeringAdmission:
-		// B7 steering: the code's own sentence claims only the save failure.
-		code = CodeReplyNotSaved
-	case notSavedNoFinalReply:
-		// B21: the turn ended without a final reply and its record could not
-		// be saved; no answer is claimed.
-		code, variant = CodeTranscriptSaveFailed, transcriptNoFinalReplyVariant
-	default:
-		return LLMError{Code: CodeUnknown, Message: messageNotSavedReply, Retryable: true, Detail: buildDetail(nil, err.Error())}
-	}
-	return LLMError{
-		Code:           code,
-		Message:        catalogueSentence(code, variant),
-		NeutralMessage: neutralCatalogueSentence(code, variant),
-		Retryable:      isRetryable(code),
-		Detail:         buildDetail(nil, err.Error()),
-	}
-}
-
-// markNotSavedStage records stage on err's messageNotSavedError, if it has
-// one, and returns err unchanged otherwise.
-func markNotSavedStage(err error, stage notSavedStage) error {
-	var notSaved *messageNotSavedError
-	if errors.As(err, &notSaved) {
-		notSaved.stage = stage
-	}
-	return err
 }
 
 func (e *messageNotSavedError) Error() string {

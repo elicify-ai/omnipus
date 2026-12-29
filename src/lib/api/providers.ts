@@ -10,8 +10,6 @@ import {
   // ADR-068 FR-010/FR-018 (contract-first #8):
   ProviderDeleteResponse as ProviderDeleteResponseSchema,
   DefaultModel as DefaultModelSchema,
-  ImageModel as ImageModelSchema,
-  ImageModelList as ImageModelListSchema,
   ProvidersCatalog as ProvidersCatalogSchema,
   CliDetect as CliDetectSchema,
   // ADR-068 §8b sign-in wire shapes (T068-33/T068-34):
@@ -47,9 +45,6 @@ import type {
   ProviderDeleteResponse,
   DefaultModel,
   DefaultModelUpdateRequest,
-  ImageModel,
-  ImageModelList,
-  ImageModelUpdateRequest,
   CliDetect,
   CliValidateRequest,
   CliValidateResponse,
@@ -267,31 +262,6 @@ export function putDefaultModel(pair: DefaultModelUpdateRequest): Promise<Defaul
     { method: 'PUT', body: JSON.stringify(pair) },
     DefaultModelSchema as ZodType<DefaultModel>,
   )
-}
-
-// ── The image model (#2310) ──────────────────────────────────────────────────
-
-/** Answers 404 when no image model is chosen; the caller tells it from a failure. */
-export function getImageModel(): Promise<ImageModel> {
-  return request<ImageModel>('/providers/image-model', undefined, ImageModelSchema as ZodType<ImageModel>)
-}
-
-/** The answer carries the state: a pair that can't be used now is not an error. */
-export function putImageModel(pair: ImageModelUpdateRequest): Promise<ImageModel> {
-  return request<ImageModel>(
-    '/providers/image-model',
-    { method: 'PUT', body: JSON.stringify(pair) },
-    ImageModelSchema as ZodType<ImageModel>,
-  )
-}
-
-export function deleteImageModel(): Promise<void> {
-  return request<void>('/providers/image-model', { method: 'DELETE' })
-}
-
-/** The models that can be chosen, per provider; a failed live list is marked in its group. */
-export function listImageModels(): Promise<ImageModelList> {
-  return request<ImageModelList>('/providers/image-models', undefined, ImageModelListSchema as ZodType<ImageModelList>)
 }
 
 export function testProvider(id: string): Promise<OperationResult> {

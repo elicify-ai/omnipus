@@ -45,7 +45,6 @@ func (rt *agentLoopRunTurn) providerRetryObserver() providers.RetryObserver {
 				MaxAttempts:    info.MaxAttempts,
 				SessionID:      top,
 				ChildSessionID: child,
-				Text:           providerRetryText(info.Provider, info.Err),
 			},
 		)
 		if child != "" {

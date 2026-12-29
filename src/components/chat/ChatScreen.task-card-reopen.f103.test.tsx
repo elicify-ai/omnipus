@@ -473,7 +473,7 @@ function expectDeniedDeleteAlert(): void {
 
 beforeEach(() => {
   useToolApprovalStore.setState({ queue: [], resolvedIds: [] })
-  useChatPreferencesStore.getState().setDetailLevel('normal')
+  useChatPreferencesStore.getState().setVerboseChatEnabled(false)
   act(() => {
     useChatStore.getState().resetSession()
   })

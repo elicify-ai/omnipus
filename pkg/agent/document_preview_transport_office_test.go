@@ -151,7 +151,7 @@ func TestOfficeUpload_CatalogDocumentCountKeepsNewestFive(t *testing.T) {
 		ref := officeUpload(t, officepreview.PDF(i), fmt.Sprintf("upload-%d.pdf", i), store)
 		messages = append(messages, providers.Message{Role: "user", Content: fmt.Sprintf("upload-%d", i), Media: []string{ref}})
 	}
-	resolved := resolveMediaRefsForTurn(messages, store, 20<<20, "office-provider", "office-model", &offloadSink{workDir: t.TempDir()}, cat, nil, "", rt.chatPDFs, nil)
+	resolved := resolveMediaRefsForTurn(messages, store, 20<<20, "office-provider", "office-model", &offloadSink{workDir: t.TempDir()}, cat, nil, "", rt.chatPDFs)
 	got := officeUnifiedSend(t, rt, "office-provider", "office-model", resolved)
 	native := 0
 	for _, m := range got {
@@ -196,7 +196,7 @@ func TestOfficeUpload_ImageOnlyPDFOffersPagesAndActionablePath(t *testing.T) {
 	// presenter sends the PDF itself as text. The assertions are on the
 	// request the provider receives.
 	rt := officeUnifiedTurn(t, cat, "office-provider", nil)
-	resolved := resolveMediaRefsForTurn([]providers.Message{{Role: "user", Content: "inspect PDF", Media: []string{ref}}}, store, 20<<20, "office-provider", "office-model", sink, cat, nil, "", rt.chatPDFs, nil)
+	resolved := resolveMediaRefsForTurn([]providers.Message{{Role: "user", Content: "inspect PDF", Media: []string{ref}}}, store, 20<<20, "office-provider", "office-model", sink, cat, nil, "", rt.chatPDFs)
 	got := officeUnifiedSend(t, rt, "office-provider", "office-model", resolved)
 	require.Len(t, got, 1)
 	if len(got[0].Media) == 0 {

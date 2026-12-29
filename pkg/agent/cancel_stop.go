@@ -102,24 +102,6 @@ func (ts *turnState) claimCancelShown(stopOnly bool, shown *StopShown) bool {
 	return true
 }
 
-// admitUnlessStopped decides one admission against the cancel claim: admit
-// runs only while no claim was made, and a claim never falls between the
-// check and admit. So either the claim finds what admit recorded, or the
-// caller learns that the claim came first. admit must only change memory:
-// the lock is not for disk, network or tool work. nil admits nothing and
-// only reports the order.
-func (ts *turnState) admitUnlessStopped(admit func()) bool {
-	ts.cancelMu.Lock()
-	defer ts.cancelMu.Unlock()
-	if ts.cancelFired.Load() {
-		return false
-	}
-	if admit != nil {
-		admit()
-	}
-	return true
-}
-
 // removeSelectedStopAdmission drops only the queued admission named by the
 // stop effect this TurnOnly Stop accepted. A missing record is an ordinary
 // chat with nothing in the steer queue. Any other lookup failure is returned.

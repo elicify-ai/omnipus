@@ -2,7 +2,6 @@ package agent
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -96,11 +95,9 @@ func endTurn(t *testing.T, f *routing1340ReviewFixture, afterEmptyReply bool) er
 	return f.rr.ret1
 }
 
-// Lines for openrouter, written out from the notifications spec (§13.2).
-const (
-	openRouterTimedOut = "OpenRouter didn't answer in time, so I ended the call. Retry; if it repeats, try another model."
-	openRouterBadKey   = `OpenRouter rejected the API key: "chain-bad-key". Update the key in Settings → Providers.`
-)
+func openRouterSentence(code LLMErrorCode) string {
+	return strings.ReplaceAll(generated.LLMErrorProviderMessages[string(code)], "{provider}", providers.DisplayName("openrouter"))
+}
 
 // With several models, every surface names the failure of the last model that
 // was called. Verbose chat still shows why the earlier one failed.
@@ -117,16 +114,16 @@ func TestFinalFailure_ModelChainNamesTheLastModelCalled(t *testing.T) {
 		sentence     string   // empty: the catalogue sentence of want
 		detail       []string // what Verbose chat names
 	}{
-		{"format failure, then overload", true, errSchemaReply, overload529, CodeProviderError, providerAnswerSentence("chain-529"), []string{"schema_enforcement_failed", "chain-529"}},
+		{"format failure, then overload", true, errSchemaReply, overload529, CodeNetwork, "", []string{"schema_enforcement_failed", "chain-529"}},
 		{"format failure, then dropped connection", true, errSchemaReply, dropped, CodeNetwork, "", []string{"schema_enforcement_failed", "EOF"}},
 		{"format failure, then network timeout", true, errSchemaReply, timeout, CodeNetwork, "", []string{"schema_enforcement_failed", "i/o timeout"}},
-		{"format failure, then no answer in time", true, errSchemaReply, context.DeadlineExceeded, CodeTurnTimedOut, openRouterTimedOut, nil},
+		{"format failure, then no answer in time", true, errSchemaReply, context.DeadlineExceeded, CodeTurnTimedOut, "", nil},
 		{"format failure, then unclear rejection", true, errSchemaReply, unclear400, CodeMediaUnsupported, "", []string{"schema_enforcement_failed", "chain-odd-400"}},
 		{"overload, then format failure", true, errChainOverload, errSchemaReply, CodeProviderError, "", []string{"chain-overload", "schema_enforcement_failed"}},
-		{"broken-off reply, then bad key", false, errChainOverload, errChainAuth, CodeProviderAuthFailed, openRouterBadKey, []string{"chain-overload", "chain-bad-key"}},
-		{"bad key, then broken-off reply", false, errChainAuth, errChainOverload, CodeProviderError, providerAnswerSentence("chain-overload"), []string{"chain-bad-key", "chain-overload"}},
+		{"broken-off reply, then bad key", false, errChainOverload, errChainAuth, CodeProviderAuthFailed, openRouterSentence(CodeProviderAuthFailed), []string{"chain-overload", "chain-bad-key"}},
+		{"bad key, then broken-off reply", false, errChainAuth, errChainOverload, CodeNetwork, "", []string{"chain-bad-key", "chain-overload"}},
 		{"overload status, then format failure", false, overload529, errSchemaReply, CodeProviderError, "", []string{"chain-529", "schema_enforcement_failed"}},
-		{"no answer in time, then bad key", false, context.DeadlineExceeded, errChainAuth, CodeProviderAuthFailed, openRouterBadKey, []string{"deadline exceeded", "chain-bad-key"}},
+		{"no answer in time, then bad key", false, context.DeadlineExceeded, errChainAuth, CodeProviderAuthFailed, openRouterSentence(CodeProviderAuthFailed), []string{"deadline exceeded", "chain-bad-key"}},
 	} {
 		for _, afterEmptyReply := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/after empty reply %t", tc.name, afterEmptyReply), func(t *testing.T) {
@@ -150,22 +147,7 @@ func TestFinalFailure_ModelChainNamesTheLastModelCalled(t *testing.T) {
 				require.NotNil(t, wire.Detail)
 				for _, part := range tc.detail {
 					assert.Contains(t, *wire.Detail, part, "Verbose chat")
-				}
-				// The first entry of detail is the earlier model's failure: the
-				// saved line may repeat only the words of the last model called.
-				if len(tc.detail) > 0 {
-					assert.NotContains(t, saved.Content, tc.detail[0], "the earlier model's words")
-				}
-				// The technical detail is not saved.
-				stored, err := json.Marshal(saved)
-				require.NoError(t, err)
-				for _, line := range strings.Split(*wire.Detail, "\n") {
-					if line == "" || line == sentence {
-						continue // a time limit has no detail of its own
-					}
-					escaped, err := json.Marshal(line)
-					require.NoError(t, err)
-					assert.NotContains(t, string(stored), string(escaped[1:len(escaped)-1]), "the detail is live only")
+					assert.NotContains(t, saved.Content, part, "the detail is live only")
 				}
 				// The image sentence is known to this turn only.
 				if tc.want != CodeMediaUnsupported {
@@ -270,8 +252,8 @@ func TestFinalFailure_ModelChainWithoutCountedCalls(t *testing.T) {
 		want     LLMErrorCode
 	}{
 		{"no model called", []providers.FallbackAttempt{cooled, cooled}, CodeUnknown},
-		{"broken-off reply first, calls not counted", []providers.FallbackAttempt{uncounted(errChainOverload), uncounted(errChainAuth)}, CodeProviderError},
-		{"broken-off reply last, calls not counted", []providers.FallbackAttempt{uncounted(errChainAuth), uncounted(errChainOverload)}, CodeProviderError},
+		{"broken-off reply first, calls not counted", []providers.FallbackAttempt{uncounted(errChainOverload), uncounted(errChainAuth)}, CodeNetwork},
+		{"broken-off reply last, calls not counted", []providers.FallbackAttempt{uncounted(errChainAuth), uncounted(errChainOverload)}, CodeNetwork},
 		{"rejections, calls not counted", []providers.FallbackAttempt{uncounted(errChainAuth), uncounted(errUnclearRejection)}, CodeProviderError},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -330,7 +312,7 @@ func TestFinalFailure_ModelChainPartIsCleanedBeforeItIsCut(t *testing.T) {
 					details := map[string]string{"live": *wire.Detail, "turn error": TranslateTurnError(err).Detail}
 					if errors.Is(tc.last, context.DeadlineExceeded) {
 						// The live frame of a time limit carries no detail of its own.
-						assert.Equal(t, openRouterTimedOut, details["live"])
+						assert.Equal(t, generated.LLMErrorUserMessages[string(CodeTurnTimedOut)], details["live"])
 						delete(details, "live")
 					}
 					for surface, detail := range details {

@@ -713,29 +713,21 @@ func TestClassifier_StillReturnsProviderRejected_ForKnownRejections(t *testing.T
 			want: CodeRateLimited,
 		},
 		{
-			name: "500 → provider_error",
+			name: "500 → network",
 			pe:   &ProviderError{Status: 500, Body: ""},
-			want: CodeProviderError,
+			want: CodeNetwork,
 		},
 		{
-			name: "408 → provider_error",
+			name: "408 → network",
 			pe:   &ProviderError{Status: 408, Body: ""},
-			want: CodeProviderError,
+			want: CodeNetwork,
 		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			code := classifyByProviderError(tc.pe, "")
 			assert.Equal(t, tc.want, code,
-				"an answered request keeps its specific classification (no regression to CodeUnknown)")
-			// Notifications §13.2 and :1457,1466,3255: an HTTP answer is not a transport timeout.
-			if tc.pe.Status == 408 || tc.pe.Status == 500 {
-				llm := TranslateLLMError(tc.pe, "")
-				assert.Equal(t, CodeProviderError, llm.Code)
-				assert.True(t, llm.Retryable, "transient HTTP answers remain retryable")
-				assert.NotEmpty(t, llm.Message, "the provider error must carry a user-facing sentence")
-				assert.Equal(t, UserMessageForCode(CodeProviderError), llm.Message)
-			}
+				"known-shape 4xx must keep its specific classification (no regression to CodeUnknown)")
 		})
 	}
 }

@@ -8,8 +8,7 @@ description: >
   schema cannot express: id must be in the served catalog OR be accompanied by
   both api_base and protocol (a custom row) — otherwise 400 naming the field
   id with the message 'unknown provider "<id>"' and never a list of accepted
-  ids; the reserved literals "catalog", "default-model", "image-model" and
-  "image-models" are never valid ids;
+  ids; the reserved literals "catalog" and "default-model" are never valid ids;
   api_key is required iff auth is api_key (400 naming api_key) and must be
   absent with auth sign_in; a tier "unsupported" provider → 400 with its
   unsupported_reason; any api_base passes the SSRF gate (422 when blocked).

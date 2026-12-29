@@ -78,7 +78,6 @@ func GeneralBuiltinMetadata() []Tool {
 	// read_file family so the Constraint #6 coverage universe and
 	// GET /api/v1/tools see it.
 	out = append(out, NewPreviewDocumentTool("", false))
-	out = append(out, NewCreateImageTool(CreateImageDeps{}))
 	out = append(out, NewLibraryListTool("", false))
 	out = append(out, NewLibraryReadTool("", false, 0))
 	// request_mount (ADR-063 FR-7.2): the agent's way to ASK for write access

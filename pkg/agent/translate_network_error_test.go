@@ -8,7 +8,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
-	generated "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/providers/common"
 )
@@ -33,12 +32,7 @@ func TestTranslateTurnError_TransportFailuresAreNamedNotUnknown(t *testing.T) {
 		t.Run(tail, func(t *testing.T) {
 			got := TranslateTurnError(errors.New(prefix + tail))
 			assert.Equal(t, CodeNetwork, got.Code, "a transport failure must be named, not 'we can't tell why'")
-			// Notifications spec §13.2: a network failure with no known host
-			// reads the no-facts sentence (its wording is pinned in
-			// catalogue_wording_baseline_1604_test.go) and never mentions the
-			// internet.
-			assert.Equal(t, UserMessageForCode(CodeNetwork), got.Message)
-			assert.NotContains(t, strings.ToLower(got.Message), "internet")
+			assert.Contains(t, got.Message, "couldn’t reach the model provider")
 			assert.NotContains(t, got.Message, "can’t tell why")
 			for _, internal := range []string{"openrouter.ai", "lookup", "dial", "http2", "deepseek", "stream ID"} {
 				assert.NotContains(t, got.Message, internal, "the user-facing text must carry no internals")
@@ -51,26 +45,12 @@ func TestTranslateTurnError_TransportFailuresAreNamedNotUnknown(t *testing.T) {
 // A provider that ended its response with an error after the 200 (#1278) is
 // the same family for the person: retry.
 func TestTranslateTurnError_MidStreamProviderErrorIsNamed(t *testing.T) {
-	// A real call carries the provider's name with its failure.
-	err := fmt.Errorf("LLM call failed: %w", &providers.FailoverError{
-		Reason: providers.FailoverTimeout, Provider: "openrouter", Model: "m",
-		Wrapped: &common.StreamProviderError{Code: "server_error", Message: "Provider disconnected unexpectedly"},
-	})
+	err := fmt.Errorf("LLM call failed: %w", &common.StreamProviderError{Code: "server_error", Message: "Provider disconnected unexpectedly"})
 	got := TranslateTurnError(err)
-	assert.Equal(t, CodeProviderError, got.Code)
+	assert.Equal(t, CodeNetwork, got.Code)
 	assert.NotContains(t, got.Message, "can’t tell why")
-	assert.Equal(t, providerAnswerSentence("Provider disconnected unexpectedly"), got.Message)
+	assert.False(t, strings.Contains(got.Message, "Provider disconnected"), "raw provider text must not reach the person")
 	assert.True(t, got.Retryable)
-
-	// With no provider name on the failure the line is the provider_error
-	// message of contracts/components/schemas/LLMError.yaml, with none of the
-	// provider's words.
-	bare := TranslateTurnError(fmt.Errorf("LLM call failed: %w",
-		&common.StreamProviderError{Code: "server_error", Message: "Provider disconnected unexpectedly"}))
-	assert.Equal(t, CodeProviderError, bare.Code)
-	assert.Equal(t, generated.LLMErrorUserMessages[string(CodeProviderError)], bare.Message)
-	assert.NotContains(t, bare.Message, "Provider disconnected")
-	assert.True(t, bare.Retryable)
 }
 
 // Errors that are not transport failures still fall to the generic text.
@@ -86,7 +66,7 @@ func TestTranslateTurnError_MidStreamErrorFollowsItsCode(t *testing.T) {
 		want      LLMErrorCode
 		retryable bool
 	}{
-		{"server_error", "RAWPROVIDERTEXT", CodeProviderError, true},
+		{"server_error", "RAWPROVIDERTEXT", CodeNetwork, true},
 		{"402", "RAWPROVIDERTEXT", CodeQuotaBilling, false},
 		{"401", "RAWPROVIDERTEXT", CodeProviderAuthFailed, false},
 		{"429", "RAWPROVIDERTEXT", CodeRateLimited, true},
@@ -96,18 +76,9 @@ func TestTranslateTurnError_MidStreamErrorFollowsItsCode(t *testing.T) {
 		// a 200 stream is promoted only at this terminal presentation.
 		{"some_new_code", "RAWPROVIDERTEXT", CodeProviderError, false},
 	} {
-		var err error = &common.StreamProviderError{Code: tc.code, Message: tc.msg}
-		if tc.want == CodeProviderError {
-			// The provider answered: the line names it and repeats its words.
-			err = &providers.FailoverError{Provider: "openrouter", Model: "m", Wrapped: err}
-		}
-		got := TranslateTurnError(fmt.Errorf("x: %w", err))
+		got := TranslateTurnError(fmt.Errorf("x: %w", &common.StreamProviderError{Code: tc.code, Message: tc.msg}))
 		assert.Equal(t, tc.want, got.Code, "code %q", tc.code)
-		if tc.want == CodeProviderError {
-			assert.Equal(t, providerAnswerSentence(tc.msg), got.Message, "code %q", tc.code)
-		} else {
-			assert.NotContains(t, got.Message, "RAWPROVIDERTEXT", "raw provider text must not reach the person")
-		}
+		assert.NotContains(t, got.Message, "RAWPROVIDERTEXT", "raw provider text must not reach the person")
 	}
 }
 

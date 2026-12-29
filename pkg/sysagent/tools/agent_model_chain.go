@@ -83,23 +83,21 @@ func modelChainEntry(cfg *config.Config, position string, n int, provider, model
 			describeUnpinned(entry, cfg, label, model)
 		}
 	default:
-		describePinned(entry, cfg, label, provider, model, model, true)
+		describePinned(entry, cfg, label, provider, model, model)
 	}
 	return entry
 }
 
 // describePinned fills the facts of a pair whose provider is known. stored is
-// the model as stored, for the warning; model is the slug the run sends. named
-// is false when the stored reference names no provider: a local provider then
-// counts only when its row names the model (#2366 FR-8).
-func describePinned(entry map[string]any, cfg *config.Config, label, provider, model, stored string, named bool) {
+// the model as stored, for the warning; model is the slug the run sends.
+func describePinned(entry map[string]any, cfg *config.Config, label, provider, model, stored string) {
 	entry["provider"] = provider
 	if !modelresolve.HasConfiguredProvider(cfg, provider) {
 		entry["warning"] = label + " has no configured provider — will never be used"
 		return
 	}
 	entry["provider_configured"] = true
-	if mc, ok := modelresolve.Pair(cfg, provider, model); ok && (named || modelresolve.ProviderOffers(mc, model)) {
+	if _, ok := modelresolve.Pair(cfg, provider, model); ok {
 		describeResolved(entry, provider, model)
 		return
 	}
@@ -125,7 +123,7 @@ func describeUnpinned(entry map[string]any, cfg *config.Config, label, model str
 		return
 	}
 	entry["model"] = ref.Model
-	describePinned(entry, cfg, label, ref.Provider, ref.Model, model, false)
+	describePinned(entry, cfg, label, ref.Provider, ref.Model, model)
 	if _, unusable := entry["warning"]; !unusable && len(offering) > 1 {
 		entry["warning"] = fmt.Sprintf("%s model %q names no provider and %d providers offer it — provider %q is used",
 			label, model, len(offering), ref.Provider)

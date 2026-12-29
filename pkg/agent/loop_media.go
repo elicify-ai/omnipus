@@ -57,7 +57,7 @@ func resolveMediaRefsWithOffload(
 	rc workspaceRefcounter,
 	callerWorkspace string,
 ) []providers.Message {
-	return resolveMediaRefsForTurn(messages, store, maxSize, provider, model, sink, cat, rc, callerWorkspace, nil, nil)
+	return resolveMediaRefsForTurn(messages, store, maxSize, provider, model, sink, cat, rc, callerWorkspace, nil)
 }
 
 // resolveMediaRefsForTurn is resolveMediaRefsWithOffload with the turn's
@@ -75,7 +75,6 @@ func resolveMediaRefsForTurn(
 	rc workspaceRefcounter,
 	callerWorkspace string,
 	pdfs *chatPDFRegistry,
-	attached attachedFilePath,
 ) []providers.Message {
 	if store == nil {
 		return messages
@@ -139,20 +138,7 @@ func resolveMediaRefsForTurn(
 					"ref":   ref,
 					"error": err.Error(),
 				})
-				contentInjections = append(contentInjections, missingAttachedFile(ref, "", callerWorkspace, name, err))
-				continue
-			}
-
-			// The file is looked for before its content is checked: a file that is
-			// gone is a missing file (S-12), not a changed one.
-			info, err := os.Stat(localPath)
-			if err != nil {
-				name := sanitizeInjectedName(fallbackName(meta.Filename, ref))
-				logger.WarnCF("agent", "Failed to stat media file — attachment unavailable", map[string]any{
-					"path":  localPath,
-					"error": err.Error(),
-				})
-				contentInjections = append(contentInjections, missingAttachedFile(ref, localPath, callerWorkspace, name, err))
+				contentInjections = append(contentInjections, "[attachment unavailable: "+name+"]")
 				continue
 			}
 
@@ -177,6 +163,17 @@ func resolveMediaRefsForTurn(
 				}
 			}
 
+			info, err := os.Stat(localPath)
+			if err != nil {
+				name := sanitizeInjectedName(fallbackName(meta.Filename, ref))
+				logger.WarnCF("agent", "Failed to stat media file — attachment unavailable", map[string]any{
+					"path":  localPath,
+					"error": err.Error(),
+				})
+				contentInjections = append(contentInjections, "[attachment unavailable: "+name+"]")
+				continue
+			}
+
 			// FR-007a: record that this turn references the workspace
 			// library file (per-session-deduped increment). Legacy
 			// media://<uuid> and agent-inline refs are no-ops (no manifest
@@ -196,8 +193,7 @@ func resolveMediaRefsForTurn(
 			// attachments) has no "workspace-relative path" to announce, so
 			// buildUploadAnnouncement returns "" for those and nothing is
 			// injected.
-			announcement, askedAgain := announceAttachedFile(ref, localPath, meta, callerWorkspace, attached)
-			if announcement != "" {
+			if announcement := buildUploadAnnouncement(ref, meta); announcement != "" {
 				contentInjections = append(contentInjections, announcement)
 			}
 
@@ -206,7 +202,7 @@ func resolveMediaRefsForTurn(
 				if dataURL != "" {
 					resolved = append(resolved, dataURL)
 				}
-				if injection != "" && !repeatsAttachAgain(askedAgain, dataURL, injection) {
+				if injection != "" {
 					contentInjections = append(contentInjections, injection)
 				}
 				continue
@@ -227,7 +223,7 @@ func resolveMediaRefsForTurn(
 						turnPDFBytes += int(info.Size())
 					}
 				}
-				if injection != "" && !repeatsAttachAgain(askedAgain, dataURL, injection) {
+				if injection != "" {
 					contentInjections = append(contentInjections, injection)
 				}
 				continue

@@ -84,7 +84,6 @@ function expectPreviewCard(toolName: string): void {
   expect(screen.getByTestId('webserve-tool-header')).toBeInTheDocument()
   expect(screen.getByText(toolName)).toBeInTheDocument()
   expect(screen.queryByTestId('tool-call-badge')).toBeNull()
-  expect(screen.queryByTestId('tool-call-compact-line')).toBeNull()
   expect(iframePreviewSpy).toHaveBeenCalled()
   const props = iframePreviewSpy.mock.calls[0][0] as { result: Record<string, unknown> | null }
   expect(props.result).toMatchObject({
@@ -105,7 +104,6 @@ describe('renderHistoricalToolCall — serve_web replay (F3)', () => {
     renderReplay({ ...savedCall('serve_web', 'error'), result: undefined, error: 'port in use' } as ToolCall)
     expect(screen.getByTestId('webserve-tool-header')).toBeInTheDocument()
     expect(screen.queryByTestId('tool-call-badge')).toBeNull()
-    expect(screen.queryByTestId('tool-call-compact-line')).toBeNull()
   })
 
   it.each(['web_serve', 'serve_workspace', 'run_in_workspace'])(

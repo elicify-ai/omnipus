@@ -45,13 +45,11 @@ interface ImageLightboxProps {
   toolbar?: ReactNode
   /** Optional caption displayed above the media area (below the toolbar row). */
   title?: string
-  /** Created pictures opt in to dialog entry and an explicit close target. */
-  focusEntry?: { opener?: HTMLElement; returnTarget: () => HTMLElement | undefined }
 }
 
 // ── ImageLightbox ──────────────────────────────────────────────────────────────
 
-export function ImageLightbox({ src, alt, onClose, svg, toolbar, title, focusEntry }: ImageLightboxProps) {
+export function ImageLightbox({ src, alt, onClose, svg, toolbar, title }: ImageLightboxProps) {
   // `svg` is fixed for the lifetime of this component instance — the caller
   // (MediaLightbox) keys the lightbox by content, so a different diagram is
   // a fresh mount, never a prop swap on the same instance.
@@ -93,48 +91,21 @@ export function ImageLightbox({ src, alt, onClose, svg, toolbar, title, focusEnt
   // Focus restore (D18): capture whatever was focused when the viewer opened
   // and give it back on unmount, for every close path — Escape, the close
   // button, or the backdrop.
-  const dialogRef = useRef<HTMLDivElement>(null)
+  const openerRef = useRef<HTMLElement | null>(null)
   useEffect(() => {
-    const opener = focusEntry?.opener ?? document.activeElement as HTMLElement | null
-    if (focusEntry) dialogRef.current?.focus({ preventScroll: true })
+    openerRef.current = document.activeElement as HTMLElement | null
     return () => {
-      const target = focusEntry?.returnTarget() ?? opener
-      target?.focus({ preventScroll: true })
+      openerRef.current?.focus?.()
     }
-  }, [focusEntry])
+  }, [])
 
   useEffect(() => {
-    if (focusEntry) return
     function handleKey(event: KeyboardEvent) {
       if (event.key === 'Escape') onClose()
     }
     window.addEventListener('keydown', handleKey)
     return () => window.removeEventListener('keydown', handleKey)
-  }, [onClose, focusEntry])
-
-  function handleCreatedPictureKey(event: React.KeyboardEvent<HTMLDivElement>) {
-    const dialog = event.currentTarget
-    // The portalled zoom menu owns its own keys. Inside the image dialog,
-    // consume Escape before the chat's document-level Stop handler sees it.
-    if (event.defaultPrevented || !dialog.contains(event.target as Node)) return
-    if (event.key === 'Escape') {
-      event.preventDefault()
-      event.stopPropagation()
-      onClose()
-      return
-    }
-    if (event.key !== 'Tab') return
-    const items = [...dialog.querySelectorAll<HTMLElement>('button:not(:disabled), a[href], [tabindex="0"]')]
-      .filter(item => item.getClientRects().length > 0)
-    const first = items[0]
-    const last = items[items.length - 1]
-    const active = document.activeElement
-    if (event.shiftKey ? active === first || active === dialog : active === last) {
-      event.preventDefault()
-      const target = event.shiftKey ? last : first
-      target?.focus()
-    }
-  }
+  }, [onClose])
 
   const handleBackdropClick = useCallback(() => onClose(), [onClose])
   // Pointer capture (set by useZoomableMedia's pointer-down handler) keeps a
@@ -149,9 +120,6 @@ export function ImageLightbox({ src, alt, onClose, svg, toolbar, title, focusEnt
     <div
       className="fixed inset-0 z-[200] flex flex-col bg-[var(--color-primary)]/85 backdrop-blur-sm"
       onClick={handleBackdropClick}
-      onKeyDown={focusEntry ? handleCreatedPictureKey : undefined}
-      ref={dialogRef}
-      tabIndex={focusEntry ? -1 : undefined}
       role="dialog"
       aria-modal
       aria-label={title ?? alt ?? 'Image preview'}
@@ -161,7 +129,7 @@ export function ImageLightbox({ src, alt, onClose, svg, toolbar, title, focusEnt
         className="flex items-center justify-between px-[var(--space-3)] py-[var(--space-2-5)] shrink-0"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className={`flex items-center gap-[var(--space-2-5)] min-w-0 flex-1 ${focusEntry ? 'flex-wrap' : ''}`}>
+        <div className="flex items-center gap-[var(--space-2-5)] min-w-0 flex-1">
           {title && (
             <span className="text-[length:var(--type-body-compact-size)] font-medium text-[var(--color-secondary)] truncate">
               {title}
@@ -175,7 +143,7 @@ export function ImageLightbox({ src, alt, onClose, svg, toolbar, title, focusEnt
             onFit={controller.zoomToFit}
             onZoomTo100={controller.zoomTo100}
           />
-          {toolbar && <div className={`flex items-center ${focusEntry ? 'min-w-0' : ''}`}>{toolbar}</div>}
+          {toolbar && <div className="flex items-center">{toolbar}</div>}
         </div>
 
         {/* Close button */}
@@ -239,7 +207,7 @@ export function ImageLightbox({ src, alt, onClose, svg, toolbar, title, focusEnt
       {/* ── Alt caption ────────────────────────────────────────────────── */}
       {alt && (
         <p
-          className={`absolute bottom-4 left-1/2 -translate-x-1/2 text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)] bg-[var(--color-surface-2)]/80 px-[var(--space-2-5)] py-[var(--space-1)] rounded-full pointer-events-none ${focusEntry ? 'max-w-[85%] wrap-anywhere text-center' : ''}`}
+          className="absolute bottom-4 left-1/2 -translate-x-1/2 text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)] bg-[var(--color-surface-2)]/80 px-[var(--space-2-5)] py-[var(--space-1)] rounded-full pointer-events-none"
           onClick={(e) => e.stopPropagation()}
         >
           {alt}

@@ -63,7 +63,7 @@ function renderPanel(running: ActivityItem[]) {
 
 beforeEach(() => {
   act(() => {
-    useChatPreferencesStore.setState({ detailLevel: 'normal' })
+    useChatPreferencesStore.setState({ verboseChatEnabled: false })
     useToolApprovalStore.setState({ queue: [], resolvedIds: [] })
   })
 })

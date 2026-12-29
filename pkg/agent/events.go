@@ -180,12 +180,6 @@ const (
 	// so no turn is echoed twice. Payload: UserMessagePersistedPayload.
 	EventKindUserMessagePersisted
 
-	// EventKindSystemLine carries one server-written chat line that was
-	// created and saved once (system_line.go, notifications spec §7.5); the
-	// hub sends it as a system_line frame with its seq. Any system line uses
-	// it. Payload: SystemLinePayload.
-	EventKindSystemLine
-
 	eventKindCount
 )
 
@@ -233,7 +227,6 @@ var eventKindNames = [...]string{
 	"helper_event",
 	"provider_status",
 	"user_message_persisted",
-	"system_line",
 }
 
 // String returns the stable string form of an EventKind.
@@ -420,11 +413,6 @@ type LLMRetryPayload struct {
 	// and to SessionID as the named copy. Empty for a chat's own turn.
 	ChildSessionID string
 
-	// Text is the retry line's cause sentence without the retry clause
-	// (notifications spec §7.4 ProviderRetryFrame.text), assembled by the
-	// emitter from the failure it observed; read through FrameText.
-	Text string
-
 	// ContextWindowNotice is the already-persisted context diagnostic. The hub
 	// publishes this generated frame once; no ordinary chat message is produced.
 	ContextWindowNotice *generated.ContextWindowNoticeFrame
@@ -512,11 +500,9 @@ type ToolExecEndPayload struct {
 type ToolExecSkippedPayload struct {
 	Tool   string
 	Reason string
-	// DeniedAsk is set only when an asked (ask-policy) call does not run: a
-	// person's Deny, an expired or a cancelled approval (denyAskedCall), a
-	// policy that changed to deny after the approval (enforceExecutionPolicy),
-	// or a Stop accepted after the approval (skipAfterStop).
-	// The gateway forwards it to the live chat as the call's one
+	// DeniedAsk is set only when an asked (ask-policy) call was denied
+	// through denyAskedCall: a person's Deny, an expired or a cancelled
+	// approval. The gateway forwards it to the live chat as the call's one
 	// tool_call_result frame (#2084, CA ruling 2026-12-05 option 1). Nil for
 	// every other skip.
 	DeniedAsk *DeniedAskResult
@@ -771,18 +757,6 @@ type ErrorPayload struct {
 	// WireLLMError builds the Verbose-only wire detail from it (scrubbed,
 	// length-bounded) instead of from Message. Never shown as ordinary copy.
 	Detail string
-	// ProviderSays is the provider's own words the agent already extracted
-	// and masked for the final failure (notifications spec §13.3), for a
-	// failure with no HTTP answer for WireLLMError to re-read: a stream
-	// error event, whose own error.message it is. Empty when the provider
-	// said nothing.
-	ProviderSays string
-	// Retryable is the agent's own verdict on whether the final failure can
-	// be retried, decided once in TranslateTurnError (a server fault inside
-	// a stream has no HTTP status from which to read it again). WireLLMError
-	// takes it as is; nil means no verdict, and the frame works it out from
-	// the code and status as before.
-	Retryable *bool
 	// ChatID is needed so the WS event forwarder can route this event to the
 	// originating connection via matchesChatID.
 	ChatID string
@@ -1122,9 +1096,6 @@ type ProviderFallbackPayload struct {
 	AnsweredModel    string
 	UnavailableModel string
 	UnavailableCode  string
-	// Text is the note sentence, byte-identical to the note saved for the
-	// turn (notifications spec §11.4 item 3); the frame's `text`.
-	Text string
 }
 
 // SubagentStatePayload is EventKindSubagentState's payload: one lifecycle

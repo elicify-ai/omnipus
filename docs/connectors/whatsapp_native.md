@@ -119,10 +119,6 @@ If it does not come back:
 - **Chat ID format.** For outbound messages the `chat_id` field accepts either a bare phone number (e.g. `15551234567`) or a full JID (e.g. `15551234567@s.whatsapp.net`). For groups, use the group JID (e.g. `12345678-1234567890@g.us`).
 - **No credential ref.** Session credentials are managed entirely by whatsmeow in `store.db`. The Omnipus credential store is not used for WhatsApp authentication.
 
-## Pictures an agent creates
-
-WhatsApp does not get a picture an agent makes with `create_image`. The picture is always saved in the folder `images` of the agent's working folder, and the agent is told that it may not have arrived. See [Connectors](../connectors.md#pictures-an-agent-creates).
-
 ## Starting messages
 
 Starting messages is not supported yet on this platform; the agent only answers. See [Starting messages](../connectors.md#starting-messages).

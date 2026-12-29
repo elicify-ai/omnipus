@@ -76,8 +76,5 @@ func (ex *agentLoopRunTurnToolsExecute) executeOrPreRefused(execCtx context.Cont
 		return ex.preApprovalRefusal
 	}
 	rt := ex.rx.rr.rq.ri.rf.rt
-	if ex.toolName == "set_todos" {
-		execCtx = tools.WithScratchpadTurnCanceled(execCtx, rt.ts.cancelFired.Load)
-	}
 	return rt.ts.agent.Tools.ExecuteWithContext(execCtx, ex.toolName, ex.toolArgs, rt.ts.channel, rt.ts.chatID, ex.asyncCallback)
 }

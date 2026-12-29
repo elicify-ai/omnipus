@@ -17,47 +17,32 @@ import (
 // https://openrouter.ai/docs/api-reference/errors). The SDK error stays in
 // the chain. An HTTP error status is not a stream event: the request's error
 // boundary (error_boundary.go) owns those.
-//
-// Message holds only the envelope's own error.message, because it is the
-// text the chat quotes as the provider's words. The SDK's rendered error
-// text names the request (method and URL) and is never copied into it: an
-// envelope without a message leaves Message empty.
 func streamEventError(err error) error {
 	var apiErr *anthropic.Error
 	if !errors.As(err, &apiErr) || (apiErr.StatusCode != 0 && (apiErr.StatusCode < 200 || apiErr.StatusCode > 299)) {
 		return err
 	}
-	envelope := streamEnvelope(apiErr)
-	streamErr := &common.StreamProviderError{
-		Code:      string(apiErr.Type()),
-		Message:   envelope.Error.Message,
-		ErrorType: envelope.Error.ErrorType,
+	var envelope struct {
+		Error struct {
+			Type      string `json:"type"`
+			Message   string `json:"message"`
+			ErrorType string `json:"error_type"`
+		} `json:"error"`
 	}
-	if streamErr.Code == "" {
-		streamErr.Code = envelope.Error.Type
+	streamErr := &common.StreamProviderError{Code: string(apiErr.Type()), Message: err.Error()}
+	// The SDK has already parsed this JSON to build apiErr; a body it could
+	// not read further keeps the SDK's type and the rendered error text.
+	if json.Unmarshal([]byte(apiErr.RawJSON()), &envelope) == nil {
+		if streamErr.Code == "" {
+			streamErr.Code = envelope.Error.Type
+		}
+		if envelope.Error.Message != "" {
+			streamErr.Message = envelope.Error.Message
+		}
+		streamErr.ErrorType = envelope.Error.ErrorType
 	}
 	if streamErr.Code == "" {
 		streamErr.Code = "error"
 	}
 	return errors.Join(err, streamErr)
-}
-
-// streamErrorEnvelope is the `error` object of an Anthropic error event.
-type streamErrorEnvelope struct {
-	Error struct {
-		Type      string `json:"type"`
-		Message   string `json:"message"`
-		ErrorType string `json:"error_type"`
-	} `json:"error"`
-}
-
-// streamEnvelope reads the error event body the SDK has already parsed to
-// build apiErr. A body it cannot read gives the zero envelope: no message,
-// no type.
-func streamEnvelope(apiErr *anthropic.Error) streamErrorEnvelope {
-	var envelope streamErrorEnvelope
-	if json.Unmarshal([]byte(apiErr.RawJSON()), &envelope) != nil {
-		return streamErrorEnvelope{}
-	}
-	return envelope
 }

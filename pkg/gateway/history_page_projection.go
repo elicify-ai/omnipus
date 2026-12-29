@@ -29,12 +29,8 @@ type preparedHistoryPage struct {
 	terminalAskEmitted bool
 }
 type historyPreparedGroup struct {
-	// message and encoded are the ones of the page prepared last. They differ
-	// from plain only by ToolCall.media, which depends on the page's groups.
 	message            generated.Message
 	encoded            []byte
-	plain              historyMessageVariant
-	variants           map[string]historyMessageVariant
 	frames             [][]byte
 	media              map[int]*historyPreparedMedia
 	emitted            map[string]bool
@@ -255,13 +251,13 @@ func (r *historyPageRequest) prepare(ctx context.Context, p session.ChatHistoryP
 			if err != nil {
 				return out, err
 			}
+			r.memo[entry.Position] = group
 		}
-		out.ReplayFrames, err = group.placeOnPage(out.ReplayFrames, seenMedia)
+		out.Response.Entries = append(out.Response.Entries, group.message)
+		out.ReplayFrames, err = group.appendFrames(out.ReplayFrames, seenMedia)
 		if err != nil {
 			return out, err
 		}
-		r.memo[entry.Position] = group
-		out.Response.Entries = append(out.Response.Entries, group.message)
 		for id := range group.emitted {
 			out.emitted[id] = true
 		}

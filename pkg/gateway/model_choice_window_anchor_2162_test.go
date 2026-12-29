@@ -232,9 +232,6 @@ func newWindowChoiceGateway(t *testing.T, window int, ordinary bool) *windowChoi
 	}
 	cfg.Context = config.DefaultContextSettings()
 	cfg.Sandbox.ToolPolicies = config.DefaultToolPolicyCeiling()
-	// Keep the request fixture focused on human input and real file reads.
-	// The unrelated picture tool adds a discovery message beside the clock note.
-	cfg.Sandbox.ToolPolicies["create_image"] = "deny"
 	prod := newEffortProductionTurn(t, cfg)
 	t.Cleanup(cancel) // Release held HTTP calls before the loop's cleanup joins its workers.
 	prod.handler.home = home

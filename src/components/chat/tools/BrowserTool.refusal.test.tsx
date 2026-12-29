@@ -70,7 +70,7 @@ function shown(ui: React.ReactElement): string {
 
 beforeEach(() => {
   vi.spyOn(console, 'warn').mockImplementation(() => {})
-  act(() => useChatPreferencesStore.setState({ detailLevel: 'verbose' }))
+  act(() => useChatPreferencesStore.setState({ verboseChatEnabled: true }))
 })
 afterEach(() => {
   cleanup()

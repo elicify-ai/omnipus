@@ -216,7 +216,7 @@ func (al *AgentLoop) runExternalCLISteeredTurn(ctx context.Context, rec *session
 	// processTaskDirectExternalCLI does (FIX 1) and what the pre-ADR-091
 	// spawnSubTurn's execSource snapshot did, for the same
 	// SwitchModel/ApplyAgentModel race.
-	ts.setAgent(ts.agent.snapshotForExternalDispatch())
+	ts.agent = ts.agent.snapshotForExternalDispatch()
 
 	input := composeDelegateInput(al, steeredExternalCLIInput(ts), "", ts.agent.ID)
 	toolResult, dispatchErr := runExternalCLISubTurn(ctx, al, ts, input)

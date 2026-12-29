@@ -1,11 +1,8 @@
 package gateway
 
 import (
-	"fmt"
-
 	"github.com/elicify-ai/omnipus/pkg/agent"
 	"github.com/elicify-ai/omnipus/pkg/agentstore"
-	"github.com/elicify-ai/omnipus/pkg/logger"
 	systools "github.com/elicify-ai/omnipus/pkg/sysagent/tools"
 	"github.com/elicify-ai/omnipus/pkg/tools"
 )
@@ -126,8 +123,8 @@ func addToolSourceInventory(inv *systools.AgentConfigInventory) {
 	for id := range own {
 		inv.ConfiguredMCP[id] = struct{}{}
 	}
-	for i, tool := range toolSourceTools() {
-		server, names, ok := sourceToolLiveNames(i, tool)
+	for _, tool := range toolSourceTools() {
+		server, names, ok := sourceToolLiveNames(tool)
 		// Only the source's own ids: a source tool cannot add live tools to a
 		// configured MCP server.
 		if _, mine := own[server]; !ok || !mine {
@@ -147,14 +144,9 @@ func addToolSourceInventory(inv *systools.AgentConfigInventory) {
 // sourceToolLiveNames returns a source tool's MCP server and its live names.
 // ok is false for a tool that is not an MCPSource, or whose MCPSource or Name
 // panics, so a faulty source tool cannot break create_agent or update_agent.
-// A panic is logged with the tool's index in the source's list, its type and
-// the panic value's type; the panic text is left out, since it is the source's
-// data and may carry anything the source held.
-func sourceToolLiveNames(index int, tool tools.Tool) (server string, names []string, ok bool) {
+func sourceToolLiveNames(tool tools.Tool) (server string, names []string, ok bool) {
 	defer func() {
-		if p := recover(); p != nil {
-			logger.WarnCF("gateway", "Tool source tool skipped in the system agent's inventory: it panicked",
-				map[string]any{"index": index, "type": fmt.Sprintf("%T", tool), "panic_type": fmt.Sprintf("%T", p)})
+		if recover() != nil {
 			server, names, ok = "", nil, false
 		}
 	}()

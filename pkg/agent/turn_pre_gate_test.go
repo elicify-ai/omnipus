@@ -36,7 +36,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/elicify-ai/omnipus/pkg/agent/testutil"
-	"github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/logger"
@@ -135,7 +134,6 @@ func errorCodes(payloads []ErrorPayload) []string {
 func assertRefusedWith(
 	t *testing.T,
 	want LLMErrorCode,
-	wantMessage string,
 	payloads []ErrorPayload,
 	events []Event,
 ) {
@@ -164,9 +162,8 @@ func assertRefusedWith(
 	for _, p := range payloads {
 		if p.Code == string(want) {
 			found = true
-			assert.Equal(t, wantMessage, p.Message,
+			assert.Equal(t, UserMessageForCode(want), p.Message,
 				"the live error must carry the catalogue copy, not the raw sentinel")
-			assert.False(t, strings.ContainsAny(p.Message, "{}"), "the live error must not contain unfilled slots: %q", p.Message)
 			continue
 		}
 		for _, other := range otherGateCodes {
@@ -240,7 +237,7 @@ func TestTurn_ModelUnassignedTypedError(t *testing.T) {
 	require.Error(t, procErr, "a turn on an agent with no model must be refused")
 	assert.True(t, errors.Is(procErr, ErrAgentModelUnassigned),
 		"refusal must wrap ErrAgentModelUnassigned, got: %v", procErr)
-	assertRefusedWith(t, CodeModelUnassigned, UserMessageForCode(CodeModelUnassigned), payloads, events)
+	assertRefusedWith(t, CodeModelUnassigned, payloads, events)
 
 	assert.Zero(t, f.provider.CallCount(),
 		"SC-013: zero upstream requests for a model_unassigned refusal")
@@ -301,10 +298,6 @@ func TestTurn_PreTurnGateOrder(t *testing.T) {
 		}
 		cfg.Context = config.DefaultContextSettings()
 
-		// Notifications spec §13.7.
-		wantMessage := strings.ReplaceAll(generated.LLMErrorMessageVariants[string(CodeNeedsProvider)]["not_configured"],
-			"{provider}", cfg.Agents.List[0].Model.Provider)
-
 		f := newPreGateFixture(t, cfg)
 		agentB, ok := f.loop.GetRegistry().GetAgent("agent-b")
 		require.True(t, ok)
@@ -321,7 +314,7 @@ func TestTurn_PreTurnGateOrder(t *testing.T) {
 			"stage 1 wins when both apply (SC-013), got: %v", procErr)
 		assert.False(t, errors.Is(procErr, ErrAgentModelUnassigned),
 			"a needs_provider agent must never end with model_unassigned")
-		assertRefusedWith(t, CodeNeedsProvider, wantMessage, payloads, events)
+		assertRefusedWith(t, CodeNeedsProvider, payloads, events)
 		assert.Zero(t, f.provider.CallCount())
 	})
 
@@ -346,7 +339,7 @@ func TestTurn_PreTurnGateOrder(t *testing.T) {
 			"stage 2 is what refuses once stage 1 passes, got: %v", procErr)
 		assert.False(t, errors.Is(procErr, ErrAgentNeedsProvider),
 			"a configured provider must not be reported as missing")
-		assertRefusedWith(t, CodeModelUnassigned, UserMessageForCode(CodeModelUnassigned), payloads, events)
+		assertRefusedWith(t, CodeModelUnassigned, payloads, events)
 		assert.Zero(t, f.provider.CallCount())
 	})
 
@@ -384,11 +377,6 @@ func TestTurn_PreTurnGateOrder(t *testing.T) {
 		}
 		cfg.Context = config.DefaultContextSettings()
 
-		// Notifications spec §13.7.
-		model := cfg.Agents.Defaults.DefaultModel
-		wantMessage := strings.NewReplacer("{provider}", model.Provider, "{model}", model.Model).
-			Replace(generated.LLMErrorMessageVariants[string(CodeContextWindowUnknown)]["provider"])
-
 		f := newPreGateFixture(t, cfg)
 		agentC, ok := f.loop.GetRegistry().GetAgent("agent-c")
 		require.True(t, ok)
@@ -404,7 +392,7 @@ func TestTurn_PreTurnGateOrder(t *testing.T) {
 			"stage 3 is what refuses once stages 1 and 2 pass, got: %v", procErr)
 		assert.False(t, errors.Is(procErr, ErrAgentModelUnassigned),
 			"an agent WITH a model must never be refused as model_unassigned")
-		assertRefusedWith(t, CodeContextWindowUnknown, wantMessage, payloads, events)
+		assertRefusedWith(t, CodeContextWindowUnknown, payloads, events)
 		assert.Zero(t, f.provider.CallCount())
 	})
 }

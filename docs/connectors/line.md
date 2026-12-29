@@ -63,10 +63,6 @@ Omnipus connects to LINE Official Accounts via the [LINE Messaging API](https://
 - **HTTPS required.** LINE will not deliver webhooks to plain HTTP endpoints.
 - **Webhook security.** The LINE connector verifies every inbound request using your Channel Secret and the `X-Line-Signature` header. The shared gateway does not perform this check. If you reverse-proxy the webhook path with nginx, Caddy, or Cloudflare, **do not strip the `X-Line-Signature` header** — that breaks verification and inbound delivery will fail.
 
-## Pictures an agent creates
-
-LINE gets one line of text with the file name in place of a picture an agent makes with `create_image`. The picture is always saved in the folder `images` of the agent's working folder, and the agent is told that it may not have arrived. See [Connectors](../connectors.md#pictures-an-agent-creates).
-
 ## Starting messages
 
 Starting messages is not supported yet on this platform; the agent only answers. See [Starting messages](../connectors.md#starting-messages).

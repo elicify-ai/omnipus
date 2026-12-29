@@ -209,7 +209,7 @@ beforeEach(() => {
   useSessionStore.setState({ activeSessionId: SID, activeAgentId: 'agent-1' })
   act(() => {
     useChatStore.getState().resetSession()
-    useChatPreferencesStore.setState({ detailLevel: 'normal' })
+    useChatPreferencesStore.setState({ verboseChatEnabled: false })
   })
 })
 
@@ -280,7 +280,6 @@ describe('SetGoalToolUI — live path', () => {
       'Ship a playable browser tetris game.',
     )
     expect(container.querySelector('[data-testid="tool-call-badge"]')).toBeNull()
-    expect(container.querySelector('[data-testid="tool-call-compact-line"]')).toBeNull()
   })
 
   it('a still-running call (no result yet) renders nothing', () => {
@@ -306,7 +305,7 @@ describe('SetGoalToolUI — live path', () => {
 describe('SetGoalToolUI — failed call (review S4)', () => {
   afterEach(() => {
     act(() => {
-      useChatPreferencesStore.setState({ detailLevel: 'normal' })
+      useChatPreferencesStore.setState({ verboseChatEnabled: false })
     })
   })
 
@@ -331,12 +330,11 @@ describe('SetGoalToolUI — failed call (review S4)', () => {
     )
     // The raw chip stays hidden — the trace is the dedicated UI's own.
     expect(container.querySelector('[data-testid="tool-call-badge"]')).toBeNull()
-    expect(container.querySelector('[data-testid="tool-call-compact-line"]')).toBeNull()
   })
 
   it('verbose ON: a failed call falls through to GenericToolCall (the raw call), not the quiet trace', () => {
     act(() => {
-      useChatPreferencesStore.setState({ detailLevel: 'verbose' })
+      useChatPreferencesStore.setState({ verboseChatEnabled: true })
     })
     const renderFn = capturedToolUIs['set_goal']!
     const { container } = render(
@@ -360,7 +358,7 @@ describe('SetGoalToolUI — failed call (review S4)', () => {
 
   it('verbose ON: a successful live call keeps the card first and adds expandable raw parameters and result', () => {
     act(() => {
-      useChatPreferencesStore.setState({ detailLevel: 'verbose' })
+      useChatPreferencesStore.setState({ verboseChatEnabled: true })
     })
     const args = { mode: 'register', definition: 'Ship a playable browser tetris game.' }
     const result = goalResultJSON()
@@ -385,7 +383,7 @@ describe('SetGoalToolUI — failed call (review S4)', () => {
 
   it.each([false, true])('replay path (verbose=%s): a failed set_goal keeps its existing failure display', async (verboseChatEnabled) => {
     act(() => {
-      useChatPreferencesStore.setState({ detailLevel: verboseChatEnabled ? 'verbose' : 'normal' })
+      useChatPreferencesStore.setState({ verboseChatEnabled })
     })
     const assistantMsg: ChatMessage = {
       id: 'msg_failed_set_goal',
@@ -425,7 +423,6 @@ describe('SetGoalToolUI — failed call (review S4)', () => {
         'set_goal rejected: criteria is required, at least one',
       )
       expect(container.querySelector('[data-testid="tool-call-badge"]')).toBeNull()
-      expect(container.querySelector('[data-testid="tool-call-compact-line"]')).toBeNull()
     }
   })
 
@@ -559,7 +556,7 @@ describe('parseSetGoalResult — shapes and malformed input (review S9/S12)', ()
 describe('SetGoalCardBlock — replay path (VirtualAssistantMessageRow parts loop)', () => {
   it.each([false, true])('verbose=%s: replay keeps the card at its call position and adds raw details only in verbose chat', async (verboseChatEnabled) => {
     act(() => {
-      useChatPreferencesStore.setState({ detailLevel: verboseChatEnabled ? 'verbose' : 'normal' })
+      useChatPreferencesStore.setState({ verboseChatEnabled })
     })
     const before = 'Registering the goal now. '
     const after = 'Let me know if you want to steer it.'

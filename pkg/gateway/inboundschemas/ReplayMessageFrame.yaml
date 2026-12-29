@@ -106,11 +106,6 @@ properties:
         type: string
         enum:
           - stopped_before_delivery
-  attachments:
-    type: array
-    items:
-      $ref: './Attachment.yaml'
-    description: File attachments associated with this message, as persisted.
   timestamp:
     type: string
     format: date-time

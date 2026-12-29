@@ -252,7 +252,7 @@ it('the verbose switch re-measures the drawn rows and drops the stored heights, 
   rerenderGuard.limit = 300
   await failFastOnEndlessRerender(async () => {
     await act(async () => {
-      useChatPreferencesStore.getState().setDetailLevel('verbose')
+      useChatPreferencesStore.getState().setVerboseChatEnabled(true)
     })
     await observeLayout()
     await observeLayout()

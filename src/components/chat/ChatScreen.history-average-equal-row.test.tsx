@@ -84,7 +84,7 @@ it('a drawn row as tall as the established average keeps its real geometry when 
   expectRealGeometry('bootstrap')
   const messages = useChatStore.getState().messages
   const positions = useChatStore.getState().history.readerPositions
-  const verbose = useChatPreferencesStore.getState().detailLevel
+  const verbose = useChatPreferencesStore.getState().verboseChatEnabled
   const width = region.getBoundingClientRect().width
 
   // ONLY row 3 grows: 80 -> 320. No width change, no verbose change, no scroll
@@ -93,7 +93,7 @@ it('a drawn row as tall as the established average keeps its real geometry when 
   layout.state.rowHeights.set(pos(3), 320)
   await observeLayout()
   expect(region.getBoundingClientRect().width).toBe(width)
-  expect(useChatPreferencesStore.getState().detailLevel).toBe(verbose)
+  expect(useChatPreferencesStore.getState().verboseChatEnabled).toBe(verbose)
   expect(useChatStore.getState().messages).toBe(messages)
   expect(useChatStore.getState().history.readerPositions).toBe(positions)
   expect(useSessionStore.getState().activeSessionId).toBe(MAIN_ID)

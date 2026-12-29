@@ -178,16 +178,13 @@ func (ts *turnState) requestHardAbort() bool {
 	providerCancel := ts.providerCancel
 	ts.mu.Unlock()
 
-	// hardAbort already keeps a late result from replacing the cancelled one
-	// (startedToolOutcome.complete), so the contexts end first. Saving and
-	// showing the cancelled call can wait for the disk, a log or a browser.
+	ts.cancelStartedTool()
 	if providerCancel != nil {
 		providerCancel()
 	}
 	if turnCancel != nil {
 		turnCancel()
 	}
-	ts.cancelStartedTool()
 	return true
 }
 

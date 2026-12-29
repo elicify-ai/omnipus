@@ -104,7 +104,6 @@ properties:
       properties:
         provider:
           type: string
-          description: The failing provider's display name, like the entry's top-level provider (FR-L2-7).
         reason:
           $ref: ./FailureReason.yaml
   causes_omitted:

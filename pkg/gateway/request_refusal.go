@@ -9,7 +9,7 @@ import (
 	"net/http"
 )
 
-// writeRequestRefusal answers a *requestRefusalError with 400, its text and field, and
+// writeRequestRefusal answers a *requestRefusalError with 400 and its text and
 // reports whether it did (office preview spec §3.4 D9). The shared config
 // writer returns one when a save would give agents write access to a document
 // preview program folder (§3.2), so a settings route calls this directly
@@ -19,10 +19,6 @@ func writeRequestRefusal(w http.ResponseWriter, err error) bool {
 	if !errors.As(err, &refusal) {
 		return false
 	}
-	if refusal.field != "" {
-		jsonErrField(w, http.StatusBadRequest, refusal.Error(), refusal.field)
-	} else {
-		jsonErr(w, http.StatusBadRequest, refusal.Error())
-	}
+	jsonErr(w, http.StatusBadRequest, refusal.Error())
 	return true
 }

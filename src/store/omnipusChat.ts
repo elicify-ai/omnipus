@@ -18,7 +18,6 @@ import type { Session, Workspace } from '@/lib/api'
 import type { WorkflowStart } from '@/lib/api/generated/asyncapi-types'
 import { OMNIPUS_AGENT_ID, omnipusMainSessionId } from '@/lib/omnipus'
 import { logDiagnostic } from '@/lib/telemetry'
-import { isAttachRefused } from '@/store/attachRefusal'
 import { useConnectionStore } from '@/store/connection'
 import { useSessionStore } from '@/store/session'
 import { useUiStore } from '@/store/ui'
@@ -66,7 +65,7 @@ export function openOmnipusChat(input: {
     return 'unavailable'
   }
   const sessionStore = useSessionStore.getState()
-  if (sessionStore.activeSessionId !== mainId || isAttachRefused(mainId)) {
+  if (sessionStore.activeSessionId !== mainId) {
     const session = input.sessions.find((candidate) => candidate.id === mainId)
     const attached = sessionStore.attachToSession(
       mainId,

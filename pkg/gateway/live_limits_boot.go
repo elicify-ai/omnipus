@@ -6,18 +6,13 @@
 package gateway
 
 import (
-	"context"
 	"log/slog"
-	"net"
-	"net/http"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/elicify-ai/omnipus/pkg/agent"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/credentials"
-	"github.com/elicify-ai/omnipus/pkg/providers/common"
 )
 
 // liveLimitsCacheFile is ADR-066 FR-003's cache location under $OMNIPUS_HOME.
@@ -36,34 +31,7 @@ type configSource interface {
 // first providers[] row for the id whose api_key_ref resolves — through the
 // environment InjectFromConfig populated at boot, else straight from the
 // store — supplies the key; no row, no ref, or an unresolvable ref means
-// "" and the rung is skipped for that provider. A local provider is asked
-// with the key of the connection whose address is asked, or with none (#2366).
-// sizeQuestionClient is the client for the model size question on the hosted
-// edition: every new connection goes through the endpoint guard that is in
-// force at that moment, so a changed allow list applies without a restart.
-// Connections are not kept open between questions for the same reason. nil on
-// every other edition, which keeps the plain client. Each question has its
-// own time limit (the request context).
-func sizeQuestionClient() *http.Client {
-	if !common.EndpointGuardActive() {
-		return nil
-	}
-	transport := &http.Transport{}
-	if base, ok := http.DefaultTransport.(*http.Transport); ok {
-		transport = base.Clone()
-	}
-	dialer := &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}
-	transport.DisableKeepAlives = true
-	transport.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
-		guard := common.EndpointGuard()
-		if guard == nil {
-			return dialer.DialContext(ctx, network, addr)
-		}
-		return guard.SafeDialContext(dialer)(ctx, network, addr)
-	}
-	return &http.Client{Transport: transport}
-}
-
+// "" and the rung is skipped for that provider.
 func newLiveLimitsForBoot(
 	homePath string,
 	store *credentials.Store,
@@ -71,14 +39,9 @@ func newLiveLimitsForBoot(
 	onLanded func(provider, baseURL, model string, window int),
 ) *agent.LiveLimits {
 	return agent.NewLiveLimits(agent.LiveLimitsOptions{
-		CachePath:  filepath.Join(homePath, filepath.FromSlash(liveLimitsCacheFile)),
-		Credential: func(provider string) string { return providerCredential(src, store, provider) },
-		LocalCredential: func(provider, baseURL, model string) string {
-			return localConnectionCredential(src, store, provider, baseURL, model)
-		},
-		ConnectionCredential: func(saved *config.ModelConfig) string { return connectionCredential(store, saved) },
-		OnWindowLanded:       onLanded,
-		Client:               sizeQuestionClient(),
+		CachePath:      filepath.Join(homePath, filepath.FromSlash(liveLimitsCacheFile)),
+		Credential:     func(provider string) string { return providerCredential(src, store, provider) },
+		OnWindowLanded: onLanded,
 	})
 }
 
@@ -177,40 +140,16 @@ func providerCredential(src configSource, store *credentials.Store, provider str
 		if m == nil || strings.TrimSpace(m.Provider) != provider {
 			continue
 		}
-		if key := connectionCredential(store, m); key != "" {
+		if key := m.APIKey(); key != "" {
 			return key
+		}
+		ref := strings.TrimSpace(m.APIKeyRef)
+		if ref == "" || store == nil {
+			continue
+		}
+		if v, err := credentials.ResolveRef(store, ref); err == nil && v != "" {
+			return v
 		}
 	}
 	return ""
-}
-
-// localConnectionCredential resolves the key of the one saved connection the
-// size question for a local provider's model goes to at baseURL. "" when that
-// connection has none; another connection's key is never used.
-func localConnectionCredential(src configSource, store *credentials.Store, provider, baseURL, model string) string {
-	if src == nil {
-		return ""
-	}
-	m := agent.LocalWindowConnection(src.GetConfig(), provider, baseURL, model)
-	if m == nil {
-		return ""
-	}
-	return connectionCredential(store, m)
-}
-
-// connectionCredential resolves one configured row's own API key, or "".
-func connectionCredential(store *credentials.Store, m *config.ModelConfig) string {
-	if key := m.APIKey(); key != "" {
-		return key
-	}
-	ref := strings.TrimSpace(m.APIKeyRef)
-	if ref == "" || store == nil {
-		return ""
-	}
-	v, err := credentials.ResolveRef(store, ref)
-	if err != nil {
-		slog.Debug("gateway: provider key did not resolve for the size question", "provider", m.Provider)
-		return ""
-	}
-	return v
 }

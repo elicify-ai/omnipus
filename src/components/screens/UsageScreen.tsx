@@ -12,7 +12,6 @@ import { ErrorState } from '@/components/ui/error-state'
 import { fetchTokenStats, fetchSessions, fetchAgents, tokenStatsQueryKeys, type TokenStatsPeriod, type Session } from '@/lib/api'
 import type { ModelTokens } from '@/lib/api/generated/openapi-types'
 import { formatTokens } from '@/lib/formatTokens'
-import { TOKENS_NOT_REPORTED, formatPictures } from '@/lib/formatPictures'
 import { cn } from '@/lib/utils'
 import { sessionDisplayTitle } from '@/lib/nav/sessionDisplayTitle'
 import { ScreenHeader } from '@/components/layout/ScreenHeader'
@@ -23,8 +22,7 @@ export { formatTokens }
 
 interface StatCardProps {
   label: string
-  /** undefined = not reported: shown as a dash, read out as "not reported". */
-  value: string | undefined
+  value: string
   hero?: boolean
   unit?: string
 }
@@ -43,13 +41,8 @@ function StatCard({ label, value, hero = false, unit }: StatCardProps) {
             : 'text-[length:var(--type-body-size)] leading-[var(--type-body-line-height)] text-[var(--color-secondary)]',
         )}
       >
-        {value ?? (
-          <>
-            <span aria-hidden="true">—</span>
-            <span className="sr-only">not reported</span>
-          </>
-        )}
-        {unit && value !== undefined && (
+        {value}
+        {unit && (
           <span
             className={cn(
               'ml-[var(--space-1)] font-body font-[var(--font-weight-regular)] text-[var(--color-muted)]',
@@ -103,11 +96,6 @@ interface BarItem {
    * total). `thinking` undefined = no call reported a count.
    */
   outputAndThinking?: { output: number; thinking?: number }
-  /**
-   * Pictures created or changed. A row with pictures and no tokens says
-   * "tokens not reported" (FR-41): not every image provider reports tokens.
-   */
-  pictures?: number
 }
 
 /** "Output 1.2K · Thinking 300 (reported by the provider)" or "Output 1.2K · Thinking tokens: not reported". */
@@ -126,16 +114,9 @@ function BarList({ items, maxTokens }: { items: BarItem[]; maxTokens: number }) 
     <div className="space-y-[var(--space-2)]" role="list">
       {items.map((item) => {
         const pct = maxTokens > 0 ? Math.round((item.tokens / maxTokens) * 100) : 0
-        const pictures = item.pictures ?? 0
-        const tokensUnknown = pictures > 0 && item.tokens === 0
-        const tokensLabel = tokensUnknown ? TOKENS_NOT_REPORTED : `${item.tokens} tokens`
-        // A pure image model reports no thinking; the line would only say so.
-        const thinkingLine =
-          item.outputAndThinking && (pictures === 0 || item.outputAndThinking.output > 0 || item.outputAndThinking.thinking !== undefined)
-            ? thinkingSummary(item.outputAndThinking)
-            : undefined
+        const formattedTokens = formatTokens(item.tokens)
         return (
-          <div key={item.name} className="flex flex-wrap items-center gap-x-[var(--space-2-5)] gap-y-[var(--space-0-5)]" role="listitem">
+          <div key={item.name} className="flex flex-wrap items-center gap-[var(--space-2-5)]" role="listitem">
             {/* Name */}
             <div className="w-28 sm:w-36 shrink-0 truncate text-[length:var(--type-utility-xs-size)] text-[var(--color-secondary)]" title={item.name}>
               {item.href ? (
@@ -150,28 +131,20 @@ function BarList({ items, maxTokens }: { items: BarItem[]; maxTokens: number }) 
             <div className="flex-1 min-w-0">
               <Progress
                 value={pct}
-                aria-label={`${item.name}: ${tokensLabel}`}
+                aria-label={`${item.name}: ${item.tokens} tokens`}
                 className="h-1.5"
               />
             </div>
             {/* Count */}
             <div
-              className={cn(
-                'text-right text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)] shrink-0',
-                tokensUnknown ? 'whitespace-nowrap' : 'w-14 font-mono tabular-nums',
-              )}
-              aria-label={tokensLabel}
+              className="w-14 text-right text-[length:var(--type-utility-xs-size)] font-mono tabular-nums text-[var(--color-muted)] shrink-0"
+              aria-label={`${item.tokens} tokens`}
             >
-              {tokensUnknown ? TOKENS_NOT_REPORTED : formatTokens(item.tokens)}
+              {formattedTokens}
             </div>
-            {pictures > 0 && (
-              <div className="w-full sm:w-auto shrink-0 whitespace-nowrap text-right text-[length:var(--type-utility-xs-size)] text-[var(--color-secondary)]">
-                {formatPictures(pictures)}
-              </div>
-            )}
-            {thinkingLine && (
+            {item.outputAndThinking && (
               <div className="w-full sm:w-auto shrink-0 whitespace-nowrap text-right text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)]">
-                {thinkingLine}
+                {thinkingSummary(item.outputAndThinking)}
               </div>
             )}
             {item.cacheHitRatio != null && (
@@ -409,9 +382,8 @@ export function UsageScreen() {
       name: a.agent_name ?? a.agent_id,
       tokens: a.tokens_total ?? 0,
       cacheHitRatio: a.cache_hit_ratio,
-      pictures: Object.values(a.by_model ?? {}).reduce((n, entry) => n + (entry.pictures ?? 0), 0),
     }))
-    .filter((a) => a.tokens > 0 || a.pictures > 0)
+    .filter((a) => a.tokens > 0)
     .sort((a, b) => b.tokens - a.tokens)
   const agentMax = agentItems[0]?.tokens ?? 0
   // "Active agents" counts with the "By agent" tab's own rule (#2067 / visual
@@ -421,24 +393,19 @@ export function UsageScreen() {
   const agentCount = agentItems.length
 
   // By-model bar items
-  const modelMap = new Map<string, { total: number; output: number; thinking?: number; pictures: number }>()
+  const modelMap = new Map<string, { total: number; output: number; thinking?: number }>()
   for (const a of summary?.agents ?? []) {
     if (!a.by_model) continue
     for (const [model, entry] of Object.entries(a.by_model)) {
-      const prior = modelMap.get(model) ?? { total: 0, output: 0, pictures: 0 }
+      const prior = modelMap.get(model) ?? { total: 0, output: 0 }
       // Thinking: the sum of reported counts; absent only when no cell reported one.
       const thinking = entry.reasoning === undefined ? prior.thinking : (prior.thinking ?? 0) + entry.reasoning
-      modelMap.set(model, {
-        total: prior.total + (entry.total ?? 0),
-        output: prior.output + (entry.out ?? 0),
-        thinking,
-        pictures: prior.pictures + (entry.pictures ?? 0),
-      })
+      modelMap.set(model, { total: prior.total + (entry.total ?? 0), output: prior.output + (entry.out ?? 0), thinking })
     }
   }
   const modelItems: BarItem[] = [...modelMap.entries()]
-    .map(([name, cell]) => ({ name, tokens: cell.total, outputAndThinking: { output: cell.output, thinking: cell.thinking }, pictures: cell.pictures }))
-    .filter((m) => m.tokens > 0 || m.pictures > 0)
+    .map(([name, cell]) => ({ name, tokens: cell.total, outputAndThinking: { output: cell.output, thinking: cell.thinking } }))
+    .filter((m) => m.tokens > 0)
     .sort((a, b) => b.tokens - a.tokens)
   const modelMax = modelItems[0]?.tokens ?? 0
 
@@ -474,10 +441,7 @@ export function UsageScreen() {
     .sort((a, b) => b.tokens - a.tokens)
     .slice(0, 50)
 
-  // Pictures were made and no provider reported tokens: 0 would claim a number
-  // nobody reported (US-6.3).
-  const tokensUnreported = totalTokens === 0 && modelItems.some((m) => (m.pictures ?? 0) > 0)
-  const isEmpty = !isLoading && totalTokens === 0 && modelItems.length === 0
+  const isEmpty = !isLoading && totalTokens === 0
 
   return (
     <div className="absolute inset-0 flex flex-col">
@@ -574,18 +538,18 @@ export function UsageScreen() {
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-[var(--space-3)]" data-testid="usage-hero-row">
                 <StatCard
                   label="Total tokens"
-                  value={tokensUnreported ? undefined : formatTokens(totalTokens)}
+                  value={formatTokens(totalTokens)}
                   unit="tokens"
                   hero
                 />
                 <StatCard
                   label="Cached"
-                  value={tokensUnreported ? undefined : formatTokens(totalCached)}
+                  value={formatTokens(totalCached)}
                   unit="of total"
                 />
                 <StatCard
                   label="Uncached"
-                  value={tokensUnreported ? undefined : formatTokens(totalUncached)}
+                  value={formatTokens(totalUncached)}
                   unit="of total"
                 />
                 <StatCard
@@ -598,7 +562,7 @@ export function UsageScreen() {
               <div className="grid grid-cols-2 gap-[var(--space-3)]" data-testid="usage-secondary-row">
                 <StatCard
                   label="Top agent"
-                  value={topAgent && topAgent.tokens_total > 0 ? (topAgent.agent_name ?? topAgent.agent_id) : '—'}
+                  value={topAgent ? (topAgent.agent_name ?? topAgent.agent_id) : '—'}
                 />
                 {/* Spelled out (#2067 / F78): "1.4M r / 0 w" meant nothing to a
                     first-time reader. Read = tokens served from the provider's

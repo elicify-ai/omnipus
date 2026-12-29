@@ -10,14 +10,12 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/elicify-ai/omnipus/pkg/agent/testutil"
-	"github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
 )
@@ -79,11 +77,6 @@ func TestRunTurn_LocalEndpointUnknownWindow_RefusedTyped(t *testing.T) {
 	}
 	cfg.Context = config.DefaultContextSettings()
 
-	// Notifications spec §13.7.
-	model := cfg.Agents.Defaults.DefaultModel
-	wantMessage := strings.NewReplacer("{provider}", model.Provider, "{model}", model.Model).
-		Replace(generated.LLMErrorMessageVariants[string(CodeContextWindowUnknown)]["provider"])
-
 	msgBus := bus.NewMessageBus()
 	al, err := NewAgentLoop(cfg, msgBus, provider)
 	require.NoError(t, err, "NewAgentLoop must succeed — an unknown window is a turn refusal, not a boot failure")
@@ -126,9 +119,8 @@ func TestRunTurn_LocalEndpointUnknownWindow_RefusedTyped(t *testing.T) {
 	for _, p := range errPayloads {
 		if p.Code == string(CodeContextWindowUnknown) {
 			found = true
-			assert.Equal(t, wantMessage, p.Message,
+			assert.Equal(t, UserMessageForCode(CodeContextWindowUnknown), p.Message,
 				"the live error must carry the catalogue copy, not the raw sentinel")
-			assert.False(t, strings.ContainsAny(p.Message, "{}"), "the live error must not contain unfilled slots: %q", p.Message)
 			assert.NotEmpty(t, p.SessionID)
 		}
 	}

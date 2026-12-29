@@ -34,9 +34,7 @@ var (
 	rateLimitPatterns = []errorPattern{
 		rxp(`rate[_ ]limit`),
 		substr("too many requests"),
-		// No digit on either side: a port such as 42951 in a transport error is
-		// not a status. Not \b, which would lose "HTTP429" and "error_429".
-		rxp(`(?:^|\D)429(?:\D|$)`),
+		substr("429"),
 		substr("exceeded your current quota"),
 		rxp(`exceeded.*quota`),
 		rxp(`resource has been exhausted`),

@@ -32,7 +32,7 @@ import type { ChatMessage } from '@/store/chat'
  */
 export type GoalOutcome = GoalOutcomeFrameOutcome
 
-/** Visual tone of the ending, kept on the row as `data-goal-tone`; the sign and colour come from SystemLine (met is a resolved line). */
+/** Visual tone: Forge Gold is reserved for `met`. */
 export type GoalOutcomeTone = 'met' | 'not_met' | 'stopped'
 
 export interface GoalOutcomeCopy { // not-wire-format: SPA-only display copy derived from GoalOutcome for the thread row; never sent or received

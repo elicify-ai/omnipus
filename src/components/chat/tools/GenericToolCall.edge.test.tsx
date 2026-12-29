@@ -6,8 +6,7 @@
  * edge-case payload crashes the component.
  */
 
-import { describe, it, expect, beforeEach } from 'vitest'
-import { useChatPreferencesStore } from '@/store/chatPreferences'
+import { describe, it, expect } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import { GenericToolCall } from './GenericToolCall'
 import type { MessagePartStatus } from '@assistant-ui/react'
@@ -44,12 +43,6 @@ const validResultFrame: ToolCallResultFrame = {
 }
 
 // ── result edge cases ─────────────────────────────────────────────────────────
-
-// Notifications spec §12.2 row L6 (D75 a): at Normal a
-// tool row is a name-only line, so the checks of the full row run at Verbose.
-beforeEach(() => {
-  useChatPreferencesStore.setState({ detailLevel: 'verbose' })
-})
 
 describe.each([
   ['empty string result', { result: '' }],

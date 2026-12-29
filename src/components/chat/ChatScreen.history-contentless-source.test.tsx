@@ -26,7 +26,7 @@ let layout: ReturnType<typeof installHistoryLayout> | undefined
 afterEach(async () => {
   await stopHistory(app); app = undefined
   layout?.restore(); layout = undefined
-  act(() => useChatPreferencesStore.setState({ detailLevel: 'normal' }))
+  act(() => useChatPreferencesStore.setState({ verboseChatEnabled: false }))
   await drainVirtualScrollTimer()
 })
 
@@ -49,12 +49,8 @@ describe('content-less sources in a WS snapshot', () => {
   for (const list of ['plain', 'virtual'] as const) {
     for (const verbose of [false, true]) {
       it(`${list} list: a turn-start bookkeeping record draws no bubble (Verbose ${verbose ? 'on' : 'off'})`, async () => {
-        await open(entry(2, { role: 'assistant', content: '' }), list)
-        // Opening the app puts the level back to Normal, so set it once the rows are drawn.
-        act(() => useChatPreferencesStore.setState({ detailLevel: verbose ? 'verbose' : 'normal' }))
-        expect(useChatPreferencesStore.getState().detailLevel, 'positive control: the level is in force').toBe(verbose ? 'verbose' : 'normal')
-        const row = screen.getByRole('region', { name: 'Conversation history' }).querySelector(`[data-history-position="${pos(2)}"]`)!
-        expect(row, 'positive instrument: the middle group still has its reader row').not.toBeNull()
+        act(() => useChatPreferencesStore.setState({ verboseChatEnabled: verbose }))
+        const row = await open(entry(2, { role: 'assistant', content: '' }), list)
         expect(row.textContent?.trim(), 'the turn-start record draws no visible text').toBe('')
         expect(row.querySelector('button'), 'no Copy or other control for an empty record').toBeNull()
       })

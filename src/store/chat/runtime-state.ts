@@ -3,6 +3,11 @@
 import { emptySessionState } from './session'
 import type { SessionHistoryPage } from '@/lib/api/sessions'
 
+// Module-scoped handle for the 60s auto-clear timer on rate-limit events, keyed per session.
+export const rateLimitClearTimers: Record<string, ReturnType<typeof setTimeout>> = {}
+
+export const RATE_LIMIT_CLEAR_MS = 60_000
+
 // Tracks when isReplaying was most recently set to true per session, keyed by session_id.
 export const replayingStartedAt: Record<string, number> = {}
 
@@ -139,8 +144,6 @@ export const SESSION_SCOPED_FRAME_TYPES = new Set([
   'task_status_changed',
   'tool_approval_required', 'rate_limit', 'media', 'session_started',
   'system_overload', 'cancel_stage',
-  // Notifications spec §7.5: SystemLineFrame.session_id is required.
-  'system_line',
   'message_status',
   // #1428 UAT-15 option A: TurnStartedFrame.session_id is required.
   'turn_started',

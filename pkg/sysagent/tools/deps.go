@@ -130,13 +130,6 @@ type Deps struct {
 	// own_connection) as channel.outbound.write, outcome
 	// refused_before_approval. Nil (unit tests) records nothing.
 	AuditChannelOutboundRefusal func(ctx context.Context, change ChannelOutboundChange, reason string)
-	// AuditImageModelChange records a change of the image model that
-	// set_config saved, as provider.image_model.changed. The gateway wires it
-	// to the writer of that entry that its own routes use; ctx is the context
-	// of the tool call. It is called once after the save, and the writer
-	// records nothing when both pairs are the same. Nil (unit tests) records
-	// nothing.
-	AuditImageModelChange func(ctx context.Context, old, next *config.ImageCreationModel)
 	// URLChecker is the SSRF guard for outbound checks a change tool makes to
 	// an operator- or agent-supplied endpoint (configure_provider's model
 	// listing, FR-031). A row whose catalog locality is local always uses
@@ -151,9 +144,6 @@ type Deps struct {
 		checker providers.URLChecker) ([]string, error)
 	// CredStore is the encrypted credential store.
 	CredStore *credentials.Store
-	// ImageModels lists the image models that can be chosen. Nil in tests:
-	// a live list then counts as failed.
-	ImageModels *providers.ImageModels
 	// ReloadFunc triggers a hot-reload of the agent loop so newly created agents
 	// become available immediately. Nil in tests or when not wired.
 	//

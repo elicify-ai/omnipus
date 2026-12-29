@@ -9,7 +9,6 @@
 import type { StoreApi } from 'zustand'
 import { generateId } from '@/lib/constants'
 import { logDiagnostic } from '@/lib/telemetry'
-import { serverFrameText } from '@/lib/system-line-adapter'
 import type {
   ProviderFallbackFrame,
   ProviderFallbackNote,
@@ -77,34 +76,30 @@ export function assembleFallbackNoteMessage(
 }
 
 /**
- * The (turn, unavailable, answered) key of the one-note-per-turn-and-pair
- * guard (notifications spec §11.4 item 5, S-107). NUL separator — turn and
- * model ids cannot contain NUL, so the join is collision-free where a
- * literal `|` would not be (('ab','c') vs ('a','bc')).
+ * The (unavailable, answered) pair key for the D17 once-per-CHAT-per-pair
+ * guard. NUL separator — model ids cannot contain NUL, so the join is
+ * collision-free where a literal `|` would not be (('ab','c') vs ('a','bc')).
  */
-export function fallbackNoteKey(turnId: string, unavailableModel: string, answeredModel: string): string {
-  return `${turnId}\u0000${unavailableModel}\u0000${answeredModel}`
+export function fallbackPairKey(unavailableModel: string, answeredModel: string): string {
+  return `${unavailableModel}\u0000${answeredModel}`
 }
 
 /**
  * Live path: the SPA has no transcript-entry id for a just-received
  * `provider_fallback` frame, so the synthetic note message gets a generated
  * id. The backend emits the frame on EVERY same-pair fallback (a later
- * iteration re-frames — §7.4/D17) but saves the transcript note once per
- * turn and pair, so the live view dedupes on (turn, unavailable, answered)
- * (fallbackNoteKey) — the store-level half of the once-per-turn-and-pair
- * rule (§11.4 item 5, S-107). A replay or history seed with a known turn
- * stops a live duplicate after a load; a saved note without a turn seeds
- * nothing (spec FB-2/MIN-103).
+ * iteration re-frames — §7.4/D17) but queues the transcript note only when
+ * the pair is fresh, so the live view dedupes on the (unavailable, answered)
+ * pair (fallbackPairKey) — the store-level half of D17's once-per-CHAT-per-
+ * pair rule. A replay seed (below) stops a live duplicate after a load; a
+ * reconnect's session_snapshot resets the set, and the persisted note's
+ * carrier re-seeds it (spec FB-2/MIN-103/D17).
  */
 export function buildFallbackNoteMessage(params: {
   id: string
   timestamp: string
   message: string
   pickNewModelHint?: boolean
-  providerSays?: string
-  /** The reply the note belongs to (§12.2 L8: shown at Normal only while it runs). */
-  turnId?: string
 }): ChatMessage {
   return {
     id: params.id,
@@ -113,11 +108,9 @@ export function buildFallbackNoteMessage(params: {
     timestamp: params.timestamp,
     status: 'done',
     isStreaming: false,
-    ...(params.turnId ? { turnId: params.turnId } : {}),
     providerFallbackNote: {
       message: params.message,
       ...(params.pickNewModelHint ? { pickNewModelHint: true } : {}),
-      ...(params.providerSays ? { providerSays: params.providerSays } : {}),
     },
   }
 }
@@ -191,9 +184,9 @@ export function handleProviderFrame({ frame, targetSid, get, withBucket }: Provi
         }))
         return true
       }
-      // The store manages the notice slots only; the stale retry-line clear
-      // is handled here so the reducer stays the one place that owns these
-      // slots' invariants.
+      // The store manages the notice slot only; the recovered note and the
+      // stale retry-line clear are handled here so the reducer stays the one
+      // place that owns these slots' invariants.
       if (statusFrame.state === 'waiting') {
         // C-11 — the receipt anchor, captured at reducer entry (same rule as
         // the provider_retry case above).
@@ -224,11 +217,31 @@ export function handleProviderFrame({ frame, targetSid, get, withBucket }: Provi
       }
       if (statusFrame.state === 'recovered') {
         // The call succeeded after automatic retries (#1280). The notice
-        // goes and a stale "Retrying now..." line cannot survive a success.
-        // No browser note: the server saves the one recovered record line
-        // (shown from the Verbose detail level), so a note here would
-        // repeat it.
-        withBucket(targetSid, () => ({ providerStatusEvent: null, providerRetryEvent: null }))
+        // goes, a stale "Retrying now…" line cannot survive a success, and
+        // the chat gets the short recovered note (docs/troubleshooting.md:
+        // "the chat notes that the connection came back and after how many
+        // retries").
+        const retries = statusFrame.retries
+        if (typeof retries !== 'number' || !Number.isFinite(retries) || retries < 1) {
+          // Contract violation (retries is what the note exists to say).
+          // Render nothing rather than invented copy.
+          logDiagnostic('chatProviderStatusSkipped', { sessionId: targetSid, frameState: statusFrame.state })
+          withBucket(targetSid, () => ({ providerStatusEvent: null, providerRetryEvent: null }))
+          return true
+        }
+        const note: ChatMessage = {
+          id: generateId(),
+          role: 'system',
+          content: `Connection came back — the model answered after ${retries} ${retries === 1 ? 'retry' : 'retries'}.`,
+          timestamp: new Date().toISOString(),
+          status: 'done',
+          isStreaming: false,
+        }
+        withBucket(targetSid, (b) => ({
+          providerStatusEvent: null,
+          providerRetryEvent: null,
+          ...applyMessageArray([...getMessages(b), note], b),
+        }))
         return true
       }
       // Unknown state (forward compat: a newer backend, or a corrupted
@@ -240,8 +253,7 @@ export function handleProviderFrame({ frame, targetSid, get, withBucket }: Provi
     case 'provider_fallback': {
       if (!targetSid) return true
       const fallbackFrame = frame as ProviderFallbackFrame
-      // Notifications spec §7.4: the server's sentence when the frame carries one.
-      const message = serverFrameText(fallbackFrame) ?? assembleFallbackNoteMessage(
+      const message = assembleFallbackNoteMessage(
         fallbackFrame.answered_model,
         fallbackFrame.unavailable_model,
         fallbackFrame.unavailable_code,
@@ -259,21 +271,18 @@ export function handleProviderFrame({ frame, targetSid, get, withBucket }: Provi
         timestamp: new Date().toISOString(),
         message,
         ...(pickNewModelHint ? { pickNewModelHint } : {}),
-        ...(fallbackFrame.provider_says ? { providerSays: fallbackFrame.provider_says } : {}),
-        ...(fallbackFrame.turn_id ? { turnId: fallbackFrame.turn_id } : {}),
       })
-      const noteKey = fallbackNoteKey(fallbackFrame.turn_id, fallbackFrame.unavailable_model, fallbackFrame.answered_model)
+      const pairKey = fallbackPairKey(fallbackFrame.unavailable_model, fallbackFrame.answered_model)
       withBucket(targetSid, (b) => {
-        // Once per turn and pair (§11.4 item 5, S-107): the backend re-frames
-        // every same-pair fallback, so only a turn-and-pair NOT already noted
-        // (live, replay- or history-seeded) appends a note; a later turn with
-        // the same pair gets its own note and its own cause. The retry-slot
-        // clear is deliberately OUTSIDE the guard — every frame still clears
-        // it; the guard dedupes the visible note, never the frame.
-        if (b.providerFallbackPairsSeen?.has(noteKey)) return { providerRetryEvent: null }
+        // D17 once-per-CHAT-per-pair guard: the backend re-frames every
+        // same-pair fallback, so only a pair NOT already noted in this chat
+        // (live or replay-seeded) appends a note. The retry-slot clear is
+        // deliberately OUTSIDE the guard — every frame still clears it; the
+        // guard dedupes the visible note, never the frame.
+        if (b.providerFallbackPairsSeen?.has(pairKey)) return { providerRetryEvent: null }
         return {
           providerRetryEvent: null,
-          providerFallbackPairsSeen: new Set(b.providerFallbackPairsSeen).add(noteKey),
+          providerFallbackPairsSeen: new Set(b.providerFallbackPairsSeen).add(pairKey),
           ...applyMessageArray([...getMessages(b), note], b),
         }
       })
@@ -307,24 +316,21 @@ export function handleProviderFrame({ frame, targetSid, get, withBucket }: Provi
         // second row (a gap re-attach that re-reads an already-applied seq
         // range, or a defensive double-delivery).
         if (b.messagesById[noteFrame.entry_id] != null) return {}
-        // Once per turn and pair (§11.4 item 5, S-107). Only a note that
-        // names its turn and both models has a key; a note saved without a
-        // turn (or, never produced today, without its models) is told apart
-        // by its entry id alone and never hides or is hidden by a live note.
-        const noteKey = noteFrame.turn_id != null && noteFrame.answered_model != null && noteFrame.unavailable_model != null
-          ? fallbackNoteKey(noteFrame.turn_id, noteFrame.unavailable_model, noteFrame.answered_model)
-          : null
-        if (noteKey === null) return applyMessageArray([...getMessages(b), note], b)
-        // The saved note of a turn whose live note is already shown (a
-        // reconnect re-reads it) adds no second note.
-        if (b.providerFallbackPairsSeen?.has(noteKey)) return {}
-        // Seed the guard so a later live frame of the same turn and pair
-        // adds no duplicate (live must start consistent with what replay
-        // showed).
-        return {
-          ...applyMessageArray([...getMessages(b), note], b),
-          providerFallbackPairsSeen: new Set(b.providerFallbackPairsSeen).add(noteKey),
+        const patch = applyMessageArray([...getMessages(b), note], b)
+        // Seed the D17 pair guard so a later live frame for a pair replay
+        // already rendered adds no duplicate (dispatch Finding 1: live must
+        // start consistent with what replay showed). Carriers that predate
+        // model fields (never produced today — buildReplayFallbackNote always
+        // sets them) seed nothing rather than guessing a pair.
+        if (noteFrame.answered_model != null && noteFrame.unavailable_model != null) {
+          return {
+            ...patch,
+            providerFallbackPairsSeen: new Set(b.providerFallbackPairsSeen).add(
+              fallbackPairKey(noteFrame.unavailable_model, noteFrame.answered_model),
+            ),
+          }
         }
+        return patch
       })
       return true
     }

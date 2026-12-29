@@ -7,7 +7,8 @@
  * equal the variants keys. They hard-fail when the chat form or a variant
  * contains a first-person token (\bI\b, I', I’, \bme\b, \bmy\b) and has no
  * neutral twin. ... TS validates only and emits nothing."
- * Oracle: notifications-spec.md :1096,1337,1377 and §13.8.4 rule 4.
+ * Oracle: /workspace/logs/1857/arch/design-note-frontend-round.md, D-B B1 and
+ * "Test hooks"; spec notifications-spec.md §13.8.4 rule 4.
  *
  * scripts/_gen-asyncapi-types.mjs has no exported entry point and runs as a
  * script, so these tests run the REAL script in a child process against an
@@ -182,41 +183,22 @@ describe('#1857 D-B B1 — TS generator neutral-form validation (child process)'
     })
   }
 
-  // Notifications spec :1096,1337,1377: shared vocabulary in both neutral forms.
-  for (const text of ['{provider} could not be started.', '{cli} could not start {host}.']) {
-    it(`accepts established slots in neutral copy (${text})`, () => {
-      const run = runGenerator({ alpha: entry('I could not start {cli}.', { neutral: text }) })
-      expect(run.status, run.stderr).toBe(0)
+  for (const bad of ['{provider} could not be started.', '{oops} stopped.', '{cli} could not start {host}.']) {
+    it(`neutral form with an out-of-vocabulary slot fails the TS generator (${bad})`, () => {
+      const run = runGenerator({ alpha: entry('I could not start {cli}.', { neutral: bad }) })
+      expect(run.status, `D-B TS generator: out-of-vocabulary slot in neutral must fail, got exit 0 for ${bad}`).not.toBe(0)
     })
   }
 
-  for (const slot of ['oops', 'banana']) {
-    it(`rejects the exact unknown neutral slot {${slot}}`, () => {
-      const run = runGenerator({ alpha: entry('I could not start {cli}.', { neutral: `{${slot}} stopped.` }) })
-      expect(run.status).toBe(1)
-      expect(run.stderr).toContain(`.neutral uses slot "{${slot}}" — not in the closed slot vocabulary`)
-    })
-  }
-
-  function withNeutralVariant(variant: string) {
-    return runGenerator({
+  it('neutral_variants sentence with an out-of-vocabulary slot fails the TS generator', () => {
+    const run = runGenerator({
       alpha: entry('I could not start {cli}.', {
         neutral: '{cli} could not be started.',
         variants: { v1: 'I stopped {cli}.' },
-        neutral_variants: { v1: variant },
+        neutral_variants: { v1: '{provider} was stopped.' },
       }),
     })
-  }
-
-  it('accepts a known provider slot in a neutral variant', () => {
-    const run = withNeutralVariant('{provider} was stopped.')
-    expect(run.status, run.stderr).toBe(0)
-  })
-
-  it('rejects the exact unknown slot in a neutral variant', () => {
-    const run = withNeutralVariant('{banana} was stopped.')
-    expect(run.status).toBe(1)
-    expect(run.stderr).toContain('.neutral_variants: variant v1 uses slot "{banana}" — not in the closed slot vocabulary')
+    expect(run.status, 'D-B TS generator: out-of-vocabulary slot in a neutral variant must fail').not.toBe(0)
   })
 
   it('a neutral form that is itself first person fails the TS generator', () => {

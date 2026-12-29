@@ -80,7 +80,6 @@ func (al *AgentLoop) clearConversation(
 	// request; the next turn must carry none of it. recall_conversation can
 	// still be called again and reads the archive as before.
 	al.dropRecallSpan(sessionKey, "cleared")
-	al.closeChatScratchpads(transcriptSessionID)
 	return nil
 }
 

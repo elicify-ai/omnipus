@@ -99,14 +99,17 @@ func RetryCauseOf(err error) string {
 	case FailoverRateLimit:
 		return RetryCauseRateLimited
 	case FailoverTimeout:
-		// Status first: with a 408 or a 5xx the provider did answer, so it
-		// was reached and is overloaded or failing.
+		// Status first: a 5xx is an overloaded or failing provider, a 408
+		// is the connection timing out.
 		status := fe.Status
 		var pe *common.ProviderError
 		if status == 0 && errors.As(err, &pe) {
 			status = pe.Status
 		}
-		if status == 408 || status >= 500 {
+		switch {
+		case status == 408:
+			return RetryCauseNetwork
+		case status >= 500:
 			return RetryCauseOverloaded
 		}
 		if IsTransportFailure(err) {

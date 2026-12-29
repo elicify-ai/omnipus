@@ -29,7 +29,7 @@ vi.mock('@tanstack/react-router', async (importOriginal) => {
 
 beforeEach(() => {
   act(() => {
-    useChatPreferencesStore.setState({ detailLevel: 'normal' })
+    useChatPreferencesStore.setState({ verboseChatEnabled: false })
   })
 })
 
@@ -177,7 +177,7 @@ describe('ActivityPanel — judge row is panel-only-by-default (renders regardle
 
   it('still renders the judge row when verbose chat is ON (panel visibility is unconditional either way)', () => {
     act(() => {
-      useChatPreferencesStore.setState({ detailLevel: 'verbose' })
+      useChatPreferencesStore.setState({ verboseChatEnabled: true })
     })
     render(
       <ActivityPanel

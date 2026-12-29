@@ -35,8 +35,8 @@
 // newTurnState's struct literal never sets ctx at all today, so this field
 // appears to be nil/unset for every turn, delegated or not — flagged for
 // the team, not fixed here. turnState.turnID, by contrast, is
-// populated on every turn ("<agentID>-turn-<bootEpoch>-<seq>", or
-// "<agentID>-turn-<seq>" when no epoch is available) and is readable from both
+// populated on every turn ("<agentID>-turn-<seq>", seq monotonic per agent
+// — see the AgentLoop turn constructor) and is readable from both
 // admitToolResult and the loop.go dispatch point with no signature change
 // and no turn.go edit. This is a deliberate, reported deviation from the
 // spec's literal ctx-seam suggestion, not an oversight.
@@ -194,9 +194,8 @@ var (
 // adjudication turn. The caller MUST call UnregisterVerifierBudget(turnID)
 // once that turn returns — in a defer set immediately after this call — or
 // the entry leaks for the life of the process. turnID collisions cannot
-// happen across concurrently live turns of the same loop: turnState.turnID is
-// "<agentID>-turn-<bootEpoch>-<seq>" (or "<agentID>-turn-<seq>" without an
-// epoch), with seq monotonically increasing within the loop.
+// happen across concurrently live turns: turnState.turnID is
+// "<agentID>-turn-<seq>" with seq monotonically increasing per agent.
 func RegisterVerifierBudget(turnID string, vb *VerifierBudget) {
 	if turnID == "" || vb == nil {
 		return

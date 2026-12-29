@@ -75,11 +75,7 @@ vi.mock('@tanstack/react-router', () => ({
 vi.mock('@/assets/logo/omnipus-avatar.svg?url', () => ({ default: 'omnipus-avatar.svg' }))
 vi.mock('./RateLimitIndicator', () => ({ RateLimitIndicator: () => null }))
 vi.mock('./ActivityBar', () => ({ ActivityBar: () => null }))
-vi.mock('./tools/GenericToolCall', () => ({
-  GenericToolCall: () => null,
-  ToolCallCompactLine: () => null,
-  ToolCallRawDetails: () => null,
-}))
+vi.mock('./tools/GenericToolCall', () => ({ GenericToolCall: () => null }))
 vi.mock('./composer/AgentPicker', () => ({ AgentPicker: () => null }))
 vi.mock('./composer/ModelPicker', () => ({ ModelPicker: () => null }))
 vi.mock('./composer/TokenCounter', () => ({ TokenCounter: () => null }))
@@ -231,7 +227,7 @@ async function withVirtualizerMetrics(fn: () => Promise<void>) {
 
 beforeEach(() => {
   useToolApprovalStore.setState({ queue: [], resolvedIds: [] })
-  useChatPreferencesStore.getState().setDetailLevel('normal')
+  useChatPreferencesStore.getState().setVerboseChatEnabled(false)
 })
 
 afterEach(() => {

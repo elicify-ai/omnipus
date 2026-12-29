@@ -300,11 +300,6 @@ function handleUserMessageFrame({ frame, targetSid, withBucket }: {
       content: userMsgFrame.content,
       timestamp: userMsgFrame.timestamp,
       deliveryStatus: 'received',
-      // The saved files of the message, as the history page carries them, so
-      // another tab shows the same picture or file line as the sender's. The
-      // sender's own bubble never reaches this point (it returned above) and
-      // keeps the one set it was sent with.
-      ...(userMsgFrame.attachments?.length ? { attachments: userMsgFrame.attachments } : {}),
       // U8/F15/F17 — server-written left-side entries (bound-connector
       // input, peer requests) carry the participant display record; the
       // web user's own echo carries none (F17), so its presence is the

@@ -44,13 +44,13 @@ function seedHelper() {
 
 beforeEach(() => {
   reset()
-  useChatPreferencesStore.setState({ detailLevel: 'normal' })
+  useChatPreferencesStore.setState({ verboseChatEnabled: false })
   seedHelper()
 })
 afterEach(() => {
   reset()
   vi.unstubAllGlobals()
-  useChatPreferencesStore.setState({ detailLevel: 'normal' })
+  useChatPreferencesStore.setState({ verboseChatEnabled: false })
 })
 
 it('R4-RED-10: generated contract declares the refusal code, CLI slot and ambiguous attribution', () => {
@@ -63,7 +63,7 @@ it('R4-RED-10: generated contract declares the refusal code, CLI slot and ambigu
 // Inject through the generated wire type; regeneration now supplies the code.
 // Do not cast away a missing enum member or introduce a handwritten wire type.
 function payload(sentence: string): LLMError {
-  return { code: CODE, message: sentence, retryable: false, message_assembled: true }
+  return { code: CODE, message: sentence, retryable: false, provider_message: true }
 }
 
 function assertOwnRefusal(container: HTMLElement, sentence: string) {

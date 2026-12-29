@@ -351,9 +351,7 @@ function applyProjection(sid: string, op: PendingClearRefresh, fresh: SessionHis
   }
   if (deferred) return
   // #1452 D2 A2.4: an authoritative commit voids older full-content reads.
-  if (committed) {
-    advanceHistoryEntryGenerations(sid, fresh.entries.map(entry => entry.historyPosition))
-  }
+  if (committed) advanceHistoryEntryGenerations(sid, fresh.entries.map(entry => entry.historyPosition))
   // C4: the intent clears only now — the projection carried this
   // operation's marker (a marker unknown at arm time) and it is in the
   // view: the fresh view starts at the divider.
