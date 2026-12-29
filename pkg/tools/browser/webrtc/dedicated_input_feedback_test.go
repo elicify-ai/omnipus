@@ -88,6 +88,28 @@ func TestInputBinaryReadsOnlyExactVersionTwoPacket(t *testing.T) {
 	require.ErrorIs(t, err, errInputBinary, "trailing byte")
 }
 
+// Both codecs use the same independently hand-written v2 packets, including
+// the one-character and 64-character tab ID boundaries.
+func TestInputBinaryMatchesSharedTabGoldens(t *testing.T) {
+	for _, name := range []string{
+		"mouse_move_tab", "mouse_down_tab", "mouse_up_tab", "wheel_tab",
+		"key_down_tab", "key_up_tab", "text_tab",
+	} {
+		t.Run(name, func(t *testing.T) {
+			packet, raw := goldenInputPacket(t, name)
+			var want generated.BrowserInputFrame
+			require.NoError(t, json.Unmarshal(raw, &want))
+			require.NotEmpty(t, want.TabId, "the shared packet must name a tab")
+			got, err := DecodeInputPacket(packet)
+			require.NoError(t, err, "decode the documented v2 framing")
+			require.Equal(t, want, got, "all fields, including the tab after the barrier")
+			encoded, err := EncodeInputPacket(want)
+			require.NoError(t, err, "encode the shared packet's fields")
+			require.Equal(t, packet, encoded, "exact hand-written bytes")
+		})
+	}
+}
+
 type inputFeedbackConnection struct {
 	ctx             context.Context
 	peer            *DedicatedInputPeer

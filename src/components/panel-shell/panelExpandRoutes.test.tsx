@@ -21,6 +21,7 @@ vi.mock('@/lib/api/mail', async (importOriginal) => {
 })
 
 import { panels } from './registry'
+import { queryClient } from '@/lib/queryClient'
 import { routeTree } from '@/routeTree.gen'
 
 const clients: QueryClient[] = []
@@ -189,6 +190,8 @@ describe('SP-38 shell-owned full-screen routes retained by PE1', () => {
       expect(screen.queryByTestId('side-panel-header')).not.toBeInTheDocument()
       mounted.unmount()
       apiEdges.fetchAppState.mockClear()
+      // The next panel stands for a new tab, which knows no earlier sign-in answer.
+      queryClient.clear()
     }
   })
 

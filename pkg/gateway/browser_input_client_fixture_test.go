@@ -103,6 +103,11 @@ func (c *gatewayInputClient) send(t *testing.T, seq, barrier int, raw string) {
 	t.Helper()
 	var frame generated.BrowserInputFrame
 	require.NoError(t, json.Unmarshal([]byte(raw), &frame))
+	if frame.TabId == "" {
+		attachment := c.fixture.state.commandAttachment()
+		require.NotNil(t, attachment.mgr, "the input fixture must have an attached browser")
+		frame.TabId = activeInputTabID2334(t, attachment.mgr, attachment.panelSessionID)
+	}
 	frame.Type, frame.InputEpoch, frame.ControlEpoch = "browser_input", payloadInt(c.inputEpoch), payloadInt(0)
 	frame.ReliableSeq, frame.GestureBarrier = &seq, &barrier
 	packet, err := webrtc.EncodeInputPacket(frame)
