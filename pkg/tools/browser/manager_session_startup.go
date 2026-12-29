@@ -355,11 +355,6 @@ func (m *BrowserManager) createFirstTab(ctx context.Context, sessionID string) e
 			m.mu.Unlock()
 			return nil
 		}
-		if m.sessions[sessionID] == nil && !mayCreateTabSet(ctx, sessionID) {
-			m.mu.Unlock()
-			return errOwnTabGone
-		}
-
 		if wait, ok := m.pending[sessionID]; ok {
 			// Someone else is already creating this browsing context's
 			// next tab — wait for them to finish, then loop back and
@@ -402,12 +397,7 @@ func (m *BrowserManager) createFirstTab(ctx context.Context, sessionID string) e
 			browserCtx = existing.browserCtx
 			tab, err = m.createLiveTab(ctx, browserCtx)
 		} else {
-			parent := allocCtx
-			if allocCtx != nil && isTurnTabSet(sessionID) {
-				// A turn's own tabs open behind the tab a person looks at.
-				parent = context.WithValue(allocCtx, backgroundTabsKey{}, true)
-			}
-			browserCtx, browserCancel, err = m.bootstrapBrowserCtxContext(ctx, parent)
+			browserCtx, browserCancel, err = m.bootstrapBrowserCtxContext(ctx, allocCtx)
 			if err == nil {
 				tab, err = m.createLiveTab(ctx, browserCtx)
 				if err != nil {

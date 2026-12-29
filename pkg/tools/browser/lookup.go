@@ -754,7 +754,7 @@ func readError(c tabCall, sessionID, tool string, loc Locator, err error, visibl
 				return why.Error()
 			}
 		}
-		return stuckTabError(c.mgr, sessionID, tool).Error()
+		return stuckTabError(c.mgr, sessionID, c.tab, tool).Error()
 	}
 	if text := err.Error(); strings.HasPrefix(text, tool+":") {
 		return text
