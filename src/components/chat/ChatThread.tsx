@@ -1,10 +1,11 @@
 // Standalone bounded thread for embedding; the full screen uses ChatMessageList.
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { getMessages, useChatStore } from '@/store/chat'
 import type { ChatMessage } from '@/store/chat'
 import { useSessionStore } from '@/store/session'
 import { fetchSessionMessages } from '@/lib/api'
+import { indexTurnEndingNotices } from '@/lib/truncation'
 import { ErrorState } from '@/components/ui/error-state'
 import { Skeleton } from '@/components/ui/skeleton'
 import { MessageItem } from './MessageItem'
@@ -19,7 +20,8 @@ interface ChatThreadProps {
 export function ChatThread({ sessionId }: ChatThreadProps) {
   const bucket = useChatStore(state => sessionId ? state.sessionsById[sessionId] : undefined)
   const foreground = useChatStore(state => state.messages)
-  const messages = bucket ? getMessages(bucket) : sessionId ? [] : foreground
+  const messages = useMemo(() => bucket ? getMessages(bucket) : sessionId ? [] : foreground, [bucket, sessionId, foreground])
+  const endingNotices = useMemo(() => indexTurnEndingNotices(messages), [messages])
   const reading = useRef<{ sid: string; generation: number; baseline: Record<string, ChatMessage> } | null>(null)
   const [failure, setFailure] = useState<{ sid: string; attempt: number } | null>(null)
   const query = useQuery({
@@ -67,7 +69,7 @@ export function ChatThread({ sessionId }: ChatThreadProps) {
       {unavailable && messages.length > 0 && <p>Cached messages may be out of date. Live output — earlier history unavailable</p>}
       {messages.map(msg => (
         // FR-202: group-chat traffic stays collapsed until WU-15 (#1314).
-        ROOMS_ENABLED && msg.roomRef ? <RoomTrafficMessage key={msg.historyPosition ?? msg.id} message={msg} /> : <MessageItem key={msg.historyPosition ?? msg.id} message={msg} />
+        ROOMS_ENABLED && msg.roomRef ? <RoomTrafficMessage key={msg.historyPosition ?? msg.id} message={msg} /> : <MessageItem key={msg.historyPosition ?? msg.id} message={msg} endingNoticeOwner={msg.turnId ? endingNotices.get(msg.turnId) : undefined} />
       ))}
     </div>
   )

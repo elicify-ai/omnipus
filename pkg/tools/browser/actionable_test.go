@@ -56,6 +56,7 @@ func TestWaitActionable_NamesFailedCondition_Table(t *testing.T) {
 		name     string
 		everTrue map[ActionCondition]bool
 		want     ActionCondition
+		says     string // the whole answer, "" when it only has to name the condition
 	}{
 		{
 			name:     "nothing ever true -> visible",
@@ -71,6 +72,8 @@ func TestWaitActionable_NamesFailedCondition_Table(t *testing.T) {
 			name:     "visible and stable but disabled -> enabled",
 			everTrue: map[ActionCondition]bool{CondVisible: true, CondStable: true},
 			want:     CondEnabled,
+			says: `browser_click: element "#go" is switched off (disabled). Nothing was done to it. ` +
+				`Read the page to see what it still needs. If it only needs time, try again.`,
 		},
 		{
 			name:     "visible, stable, enabled but occluded -> hit-testable",
@@ -93,7 +96,10 @@ func TestWaitActionable_NamesFailedCondition_Table(t *testing.T) {
 				t.Fatalf("firstUnmet = %q, want %q", got, tc.want)
 			}
 			err := &ErrNotActionable{Failed: got, Display: "#go", Tool: "browser_click"}
-			if !strings.Contains(err.Error(), string(tc.want)) {
+			if tc.says != "" && err.Error() != tc.says {
+				t.Errorf("the answer is %q, want %q", err.Error(), tc.says)
+			}
+			if tc.says == "" && !strings.Contains(err.Error(), string(tc.want)) {
 				t.Errorf("the error must NAME the condition; %q does not contain %q", err.Error(), tc.want)
 			}
 			if !strings.Contains(err.Error(), "#go") {

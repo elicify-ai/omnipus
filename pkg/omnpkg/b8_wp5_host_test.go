@@ -11,6 +11,7 @@ import (
 	"context"
 	"io"
 	"io/fs"
+	"path/filepath"
 	"sort"
 	"sync"
 	"testing"
@@ -132,6 +133,7 @@ func b8WP5NewHost(t *testing.T) *b8WP5Host {
 }
 
 func (h *b8WP5Host) Home() string                  { return h.home }
+func (h *b8WP5Host) ConfigPath() string            { return filepath.Join(h.home, "config.json") }
 func (h *b8WP5Host) Actor() string                 { return "alice" }
 func (h *b8WP5Host) RunningConfig() *config.Config { return h.cfg }
 func (h *b8WP5Host) UpdateConfig(fn func(*config.Config) error) (omnpkg.WriteResult, error) {
