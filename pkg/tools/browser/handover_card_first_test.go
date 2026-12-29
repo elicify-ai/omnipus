@@ -35,7 +35,7 @@ func TestHandover_CardInTheChatFirst(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			registry := tools.NewToolRegistry()
 			cfg := parityCfg(t)
-			cfg.TakeControlEnabled = true
+			cfg.LiveViewEnabled, cfg.TakeControlEnabled = true, true
 			registerToolsForTestAs(t, registry, cfg, security.NewSSRFChecker([]string{"127.0.0.1"}),
 				func(mgr *BrowserManager) ManagerResolver {
 					return &j5LoginResolver{fixedResolver: newFixedResolver(mgr), mayAsk: tc.mayAsk}
@@ -43,6 +43,7 @@ func TestHandover_CardInTheChatFirst(t *testing.T) {
 			pages := a16PageServer(t)
 			parityNavigate(t, registry, pages.serveAt(t, "/page", "<!doctype html>"+tc.html))
 
+			captureHandoverNotices(t)
 			res := parityExec(t, registry, "browser_handover", tc.args)
 
 			if tc.says == "" {

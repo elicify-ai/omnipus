@@ -128,7 +128,7 @@ type BashSessionResult struct {
 	Status string `json:"status"`
 }
 
-// BrowserAttachFrame — Client → server. Binds this browser-live WebSocket connection to a workspace's browser and starts watching it for control-lock and tab-strip bookkeeping (video is carried exclusively by WebRTC — see BrowserWebRTCStateFrame, ADR-061). Per ADR-075 a browser belongs to a WORKSPACE, not to an agent: one workspace, one Chrome, one profile directory, one cookie jar, shared by every agent on that workspace's team. session_id RESOLVES the browsing context — the gateway reads the named chat session's own workspace_id from the session meta, server-side, and attaches to that workspace's browser. agent_id names who is asking and is checked for membership of that workspace; it is NO LONGER the binding key. When the session names no workspace the gateway falls back to the agent's own workspace membership, and REFUSES rather than tie-breaking when that is ambiguous (ADR-075 FR-033).
+// BrowserAttachFrame — Client → server. Binds this browser-live WebSocket connection to a workspace's browser and starts watching it for input and tab-strip bookkeeping (video is carried exclusively by WebRTC — see BrowserWebRTCStateFrame, ADR-061). Per ADR-075 a browser belongs to a WORKSPACE, not to an agent: one workspace, one Chrome, one profile directory, one cookie jar, shared by every agent on that workspace's team. session_id RESOLVES the browsing context — the gateway reads the named chat session's own workspace_id from the session meta, server-side, and attaches to that workspace's browser. agent_id names who is asking and is checked for membership of that workspace; it is NO LONGER the binding key. When the session names no workspace the gateway falls back to the agent's own workspace membership, and REFUSES rather than tie-breaking when that is ambiguous (ADR-075 FR-033).
 type BrowserAttachFrame struct {
 	AgentId string `json:"agent_id"`
 	// ADR-081 experimental input route, fixed for this attachment. Omitted means websocket.
@@ -150,7 +150,7 @@ type BrowserCaptureAnswerFrame struct {
 	Type     string  `json:"type"`
 }
 
-// BrowserCaptureControlFrame — Bidirectional control frame on the /api/v1/browser/capture-ingest channel. Server (gateway) → client (extension) for `recapture` (the agent's active tab changed — chrome.tabs.query({active:true}) must be re-bound; triggered by the same live.go onTabsChanged/rebindWatch tab-follow logic that also drives the live-view session/control-lock bookkeeping, ADR-047 D2) and `shutdown` (the capture session is ending — last viewer detached past the grace period, or the gateway is stopping the stream); client (extension) → server (gateway) for `ping`, the encoder page's periodic health beacon / reconnect-watchdog signal. `reason` is an optional human-readable note (e.g. why shutdown was requested). Server → extension `input_pressure` reports slow interactive Chrome command processing; the extension temporarily lowers capture and encoding frame rate, then restores it gradually after pressure stops.
+// BrowserCaptureControlFrame — Bidirectional control frame on the /api/v1/browser/capture-ingest channel. Server (gateway) → client (extension) for `recapture` (the agent's active tab changed — chrome.tabs.query({active:true}) must be re-bound; triggered by the same live.go onTabsChanged/rebindWatch tab-follow logic that also drives the live-view session bookkeeping, ADR-047 D2) and `shutdown` (the capture session is ending — last viewer detached past the grace period, or the gateway is stopping the stream); client (extension) → server (gateway) for `ping`, the encoder page's periodic health beacon / reconnect-watchdog signal. `reason` is an optional human-readable note (e.g. why shutdown was requested). Server → extension `input_pressure` reports slow interactive Chrome command processing; the extension temporarily lowers capture and encoding frame rate, then restores it gradually after pressure stops.
 type BrowserCaptureControlFrame struct {
 	Action string `json:"action"`
 	// Server-issued target and CSS geometry generation, scoped to the capture session. Input names the generation actually displayed; stale generations must be rejected. Viewer answers bind the negotiated stream to this value.
@@ -166,7 +166,7 @@ type BrowserCaptureControlFrame struct {
 		TrackMuted        bool     `json:"track_muted"`
 		TrackState        string   `json:"track_state"`
 	} `json:"capture_health,omitempty"`
-	// recapture only, server → extension: the deviceScaleFactor the captured tab renders at (driven by the controlling viewer's window.devicePixelRatio via the viewport frame). The encoder multiplies its tabCapture width/height constraints by this so captured frames carry PHYSICAL pixels, not CSS pixels. Absent or 1 = CSS resolution. Without it a Retina (dpr=2) viewer gets a 1x capture stretched over 2x display pixels — uniformly blurry video (live report, macOS 2026-08-12). The tabs.get convergence check stays in CSS px; only the media constraints scale.
+	// recapture only, server → extension: the deviceScaleFactor the captured tab renders at (driven by the window.devicePixelRatio of the viewer who changed the size last, via the viewport frame). The encoder multiplies its tabCapture width/height constraints by this so captured frames carry PHYSICAL pixels, not CSS pixels. Absent or 1 = CSS resolution. Without it a Retina (dpr=2) viewer gets a 1x capture stretched over 2x display pixels — uniformly blurry video (live report, macOS 2026-08-12). The tabs.get convergence check stays in CSS px; only the media constraints scale.
 	CaptureScale *float64 `json:"capture_scale,omitempty"`
 	// recapture only: expected CSS viewport height. See expected_width.
 	ExpectedHeight *int `json:"expected_height,omitempty"`
@@ -203,7 +203,7 @@ type BrowserCaptureOfferFrame struct {
 	Type     string  `json:"type"`
 }
 
-// BrowserControlFrame — Client → server. Take or release interactive control of the live browser. While a viewer holds control, the agent's own browser tools defer (cooperative turn-coordination, ADR-038 D6).
+// BrowserControlFrame — Client → server. Lets go of the mouse buttons and keys that THIS viewer holds down in the live browser, for example when its input connection failed. What another viewer or an agent holds stays held.
 type BrowserControlFrame struct {
 	Action       string `json:"action"`
 	ControlEpoch *int   `json:"control_epoch,omitempty"`
@@ -220,7 +220,7 @@ type BrowserDetachFrame struct {
 // BrowserHandoverNoticeFrame — Server → client. ADR-085 BROWSER-FR-041/FR-042 visible waiting surface. Session-scoped (registered in SESSION_SCOPED_FRAME_TYPES). THIS is the GENERATING copy (C-69: a WebSocket frame's generating copy is the inline schema here, not components/schemas/BrowserHandoverNoticeFrame.yaml, which exists only for the Constraint #8 5-step process and the pkg/gateway/inboundschemas/ sync) — keep both in sync by hand.
 type BrowserHandoverNoticeFrame struct {
 	HistoryOrigin *HistoryEntryOrigin `json:"history_origin,omitempty"`
-	// BROWSER-FR-044 — deterministic id from (sessionID, holdStartedAtUnixNano), reused verbatim for every emission within one unbroken hold; the SAME id is stamped onto the persisted transcript entry.
+	// BROWSER-FR-044 — deterministic id from the session and the time of the request; the SAME id is stamped onto the persisted transcript entry.
 	MessageId string `json:"message_id"`
 	SessionId string `json:"session_id"`
 	// BROWSER-FR-041/FR-048a. Includes the browser_handover tool's reason (plain text, truncated to 200 runes) when that is the producer.
@@ -274,7 +274,7 @@ type BrowserInputFinishedFrame struct {
 	Type       string `json:"type"`
 }
 
-// BrowserInputFrame — Client -> server. A viewer input event to inject into the live browser via CDP Input.dispatch*. Only honoured while the viewer holds control (browser_control action=take). Gestures travel only on the two dedicated input data channels (protocol omnipus.input.v2); navigate, navigate_back, reload and stop_loading travel on the WebSocket. For mouse_move, mouse_down, mouse_up and wheel the server requires x, y, capture_width and capture_height, all from the same measurement: x/y are in that picture's pixel space and the server rescales them into the tab's CSS viewport. A pointer input without them is refused on its own; the connection stays open. The frame names no picture: input never waits for, and is never refused because of, a picture number. See ADR-038 and ADR-081.
+// BrowserInputFrame — Client -> server. A viewer input event to inject into the live browser via CDP Input.dispatch*. Refused only when the panel is watch-only (browser_status watch_only). Gestures travel only on the two dedicated input data channels (protocol omnipus.input.v2); navigate, navigate_back, reload and stop_loading travel on the WebSocket. For mouse_move, mouse_down, mouse_up and wheel the server requires x, y, capture_width and capture_height, all from the same measurement: x/y are in that picture's pixel space and the server rescales them into the tab's CSS viewport. A pointer input without them is refused on its own; the connection stays open. The frame names no picture: input never waits for, and is never refused because of, a picture number. See ADR-038 and ADR-081.
 type BrowserInputFrame struct {
 	Button *string `json:"button,omitempty"`
 	// Intrinsic pixel height of the capture frame the client mapped x/y into. See capture_width.
@@ -290,15 +290,17 @@ type BrowserInputFrame struct {
 	InputEpoch     *int     `json:"input_epoch,omitempty"`
 	Key            *string  `json:"key,omitempty"`
 	// Windows virtual key code for key_down/key_up (DOM KeyboardEvent.keyCode) — required for CDP to perform editing/nav key actions and modifier shortcuts. See ADR-039.
-	KeyCode     *int     `json:"key_code,omitempty"`
-	Kind        string   `json:"kind"`
-	Modifiers   *int     `json:"modifiers,omitempty"`
-	ReliableSeq *int     `json:"reliable_seq,omitempty"`
-	Text        *string  `json:"text,omitempty"`
-	Type        string   `json:"type"`
-	Url         *string  `json:"url,omitempty"`
-	X           *float64 `json:"x,omitempty"`
-	Y           *float64 `json:"y,omitempty"`
+	KeyCode     *int   `json:"key_code,omitempty"`
+	Kind        string `json:"kind"`
+	Modifiers   *int   `json:"modifiers,omitempty"`
+	ReliableSeq *int   `json:"reliable_seq,omitempty"`
+	// The tab this input is meant for: the id from browser_tabs of the tab the person saw when they acted. For navigate, navigate_back, reload and stop_loading it is the tab marked active in the tab strip. The server carries the input out only while that tab is the open one. Letting go of a key or button names the tab in which it was pressed. It is accepted with that tab or without a tab, and refused with any other.
+	TabId string   `json:"tab_id"`
+	Text  *string  `json:"text,omitempty"`
+	Type  string   `json:"type"`
+	Url   *string  `json:"url,omitempty"`
+	X     *float64 `json:"x,omitempty"`
+	Y     *float64 `json:"y,omitempty"`
 }
 
 // BrowserInputOfferFrame — ADR-081 attachment-scoped dedicated input signaling. Never starts or replaces media capture.
@@ -323,31 +325,28 @@ type BrowserInputStateFrame struct {
 	Type         string  `json:"type"`
 }
 
-// BrowserStatusFrame — Server → client. Lifecycle / control status for the live browser connection. state=controlling means this viewer holds interactive control; released means control was dropped; error carries a human-readable message.
+// BrowserStatusFrame — Server → client. Lifecycle status for the live browser connection. error carries a human-readable message.
 type BrowserStatusFrame struct {
-	// True on a frame whose sole purpose is to update control-ownership on other viewers (take/release/detach) — carries no lifecycle/error meaning; the SPA applies only controlled_by_other and leaves its status/error banner untouched.
-	ControlOnly *bool `json:"control_only,omitempty"`
-	// Server-computed per-connection: true when some OTHER connection on this session holds interactive control. Keeps the docked panel and the pop-out window in agreement about who is driving.
-	ControlledByOther *bool   `json:"controlled_by_other,omitempty"`
-	Controller        *string `json:"controller,omitempty"`
-	Message           *string `json:"message,omitempty"`
-	// True only with state=error for a failed input or tab command. Show the operation error without changing attachment, control ownership, capture health or displayed-frame authorization. It does not assert browser death and must not be combined with control_only. Absent/false retains ordinary lifecycle status semantics.
+	Message *string `json:"message,omitempty"`
+	// True only with state=error for a failed input or tab command. Show the operation error without changing attachment, capture health or displayed-frame authorization. It does not assert browser death. Absent/false retains ordinary lifecycle status semantics.
 	OperationOnly *bool   `json:"operation_only,omitempty"`
 	SessionId     *string `json:"session_id,omitempty"`
 	State         string  `json:"state"`
 	Type          string  `json:"type"`
+	// Sent with state=attached. True when people can watch the live browser on this installation but not use it (tools.browser.take_control_enabled is false). The server then refuses every input, tab and address command, and the panel says so. Absent/false means that the viewer can use the browser, also while an agent or another viewer does.
+	WatchOnly *bool `json:"watch_only,omitempty"`
 }
 
-// BrowserTabActionFrame — Client → server. A tab-management action on a live-browser session: switch the active tab, close a tab, or open a new (blank) tab. Honoured the same way as browser_input/browser_control — switch/close target the active browsing context's tab set. index is required for switch/close, ignored for open. See ADR-041.
+// BrowserTabActionFrame — Client → server. A tab-management action on a live-browser session: switch the active tab, close a tab, or open a new (blank) tab. Honoured the same way as browser_input — switch/close target the active browsing context's tab set. tab_id is required for switch/close, ignored for open. When that tab is no longer open, nothing is done and the server answers with browser_status(error). See ADR-041.
 type BrowserTabActionFrame struct {
 	Action       string  `json:"action"`
 	AgentId      *string `json:"agent_id,omitempty"`
 	ControlEpoch *int    `json:"control_epoch,omitempty"`
-	// Tab index for switch/close (ignored for open).
-	Index      *int    `json:"index,omitempty"`
-	InputEpoch *int    `json:"input_epoch,omitempty"`
-	SessionId  *string `json:"session_id,omitempty"`
-	Type       string  `json:"type"`
+	InputEpoch   *int    `json:"input_epoch,omitempty"`
+	SessionId    *string `json:"session_id,omitempty"`
+	// The id of the tab from browser_tabs, for switch/close (ignored for open).
+	TabId *string `json:"tab_id,omitempty"`
+	Type  string  `json:"type"`
 }
 
 // BrowserTabsFrame — Server → client. The current set of open tabs for a live-browser session and which one is active, broadcast whenever a tab is opened (e.g. a target=_blank click or window.open the agent/user followed), closed, switched, or its title/url changes. The SPA renders this as the panel's tab strip; the WebRTC capture always follows the active tab. See ADR-041.
@@ -357,7 +356,7 @@ type BrowserTabsFrame struct {
 	SessionId   *string `json:"session_id,omitempty"`
 	Tabs        []struct {
 		Active *bool   `json:"active,omitempty"`
-		Index  int     `json:"index"`
+		Id     string  `json:"id"`
 		Title  *string `json:"title,omitempty"`
 		Url    *string `json:"url,omitempty"`
 	} `json:"tabs"`
@@ -386,6 +385,8 @@ type BrowserVideoHealthFrame struct {
 	SessionId *string `json:"session_id,omitempty"`
 	// lost = the capture's ingest connection died and automatic recovery is starting; the panel has no video right now. recovering = an automatic recapture has just been issued (see `attempt`). recovered = video is flowing again; any error the panel was showing for this cause should be cleared. unrecoverable = the bounded recovery budget is spent and nothing further will be retried automatically — a terminal, named failure the operator must see.
 	State string `json:"state"`
+	// The tab this picture belongs to: its id from browser_tabs, not the CDP target identity. Always present together with capture_generation.
+	TabId *string `json:"tab_id,omitempty"`
 	// CDP page target identity for this capture generation. The encoder must verify its selected Chrome tab maps to this identity before offering.
 	TargetId *string `json:"target_id,omitempty"`
 	Type     string  `json:"type"`
@@ -444,8 +445,6 @@ type BrowserWebRTCStateFrame struct {
 	Active *bool `json:"active,omitempty"`
 	// True if the gateway currently offers WebRTC for this connection (the webrtc_enabled config flag is on, the platform/build supports it, and no runtime error has taken it out of service). False means the SPA must not send browser_webrtc_offer — there is no video for this connection until it becomes true.
 	Available bool `json:"available"`
-	// True if the active (or about-to-be-offered) media includes an audio track from the captured tab. Absent/false when audio is unavailable or not yet known.
-	HasAudio *bool `json:"has_audio,omitempty"`
 	// ADR-062 tier 3: the ICE servers this viewer should configure, including short-lived TURN credentials minted for it. Present only when the gateway runs the embedded relay.
 	IceServers []struct {
 		Credential *string  `json:"credential,omitempty"`

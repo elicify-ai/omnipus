@@ -6,12 +6,12 @@ func (t *NavigateTool) Description() string {
 	return "Open a web page in the current tab and get back its final URL after redirects, its title, and the HTTP status code; an error page without contents is reported as such. " +
 		"Opening the same url again reloads and asks the website again. action \"back\" or \"forward\" moves through this tab's history instead of url — one or the other, never both. " +
 		"A url that is a file starts a download into downloads/ in your working folder; browser_wait with state \"download\" waits for it. " +
-		"Your workspace browser is shared with the person and signed in wherever they are. A sign-in is a step, not a stop, and the person does their part on cards in the chat. The card is the question: don't ask in words first, and never ask for a password or a code in the chat. \"Not signed in\": open the sign-in page. Login: load a kept one, else browser_type with saved_login, else request_secret with website. Code: browser_type with ask_person. Approval on a phone: browser_wait with ask_person.\n" +
+		"Your workspace browser is shared with the person and signed in wherever they are. A sign-in is a step, not a stop, and the person does their part on cards in the chat. The card is the question: don't ask in words first, and never ask for a password or a code in the chat. \"Not signed in\": open the sign-in page. Login: load a kept one, else browser_type with saved_login, else request_secret with website. Code: browser_type with ask_person. Approval on a phone: browser_wait with ask_person. Accept a website's offer to remember this device. If you aren't sure whether something was sent, look at the page or ask the person. Don't send it again to find out.\n" +
 		"view sets the viewport (screen size) of the page for this tab: emulate a phone in mobile view or test a responsive layout — preset \"phone\" (390x844, touch), \"tablet\" (820x1180, touch) or \"desktop\" (1280x720), " +
 		"or width (200-3840) and height (200-2160); touch makes clicks arrive as taps, scheme \"light\" or \"dark\", off:true back to normal. " +
 		"The view holds until off, the tab closes, or the turn ends. Each view replaces the one before.\n" +
 		"answers imitates network answers for testing: up to 20 rules, each an address pattern (* matches anything), optional method, and either status, type and body (up to 256 KB) or fail:true for \"no connection\"; " +
-		"the first matching rule counts; the request is never sent. A page loaded while rules were active stays marked (imitated_answers) until loaded again without rules. " +
+		"the first matching rule counts; the request is never sent. A page you load while rules are active stays marked (imitated_answers) until loaded again without rules. When your turn ends, the real page opens in a new tab. Only your own actions get the made-up answers. What a person does in the tab goes to the real website. " +
 		"imitated_answers in a result counts the imitated answers the page got; 0 means no rule matched."
 }
 
@@ -31,11 +31,11 @@ func (t *TypeTool) Description() string {
 	return "Type into a field, fill a whole form, or type a stored website login. Name the field with selector or role+name; index picks among several matches, frame picks an embedded page. " +
 		"text is the value typed — it never says which field. clear:true empties the field first; otherwise text is added. " +
 		"Text goes in at once; slowly presses the keys one by one, for pages that react to each key — the default is right nearly always, and a whole form goes into one call with fields. " +
-		"With slowly:true, line breaks press Enter; otherwise they are text. ask_person asks the person for a code on a card in the chat and puts their answer into the field; with several boxes name the first one, the code is spread by itself, so change nothing on the page. " +
+		"With slowly:true, line breaks press Enter; otherwise they are text. ask_person asks the person for a code on a card in the chat and puts their answer into the field; with several boxes name the first one, the code is spread by itself, so change nothing on the page. Don't repeat the code. " +
 		"A field that ends up holding something else is reported in shows — never for passwords or saved logins.\n" +
 		"saved_login types the person's stored website login (\"username\" and \"password\", alone or inside fields; login_label picks one when the site has several). " +
-		"It is typed only on the stored site: scheme, host and port must match the page open right now, so a look-alike page gets nothing (the result names both sites). " +
-		"No login stored: the result says to ask with request_secret; the person fills one secure card, the agent goes on by itself; the result says \"filled\", never the value.\n" +
+		"It is typed only on the stored site: scheme, host and port must match the page open right now, so a look-alike page gets nothing. " +
+		"No login stored: the result says whether to ask with request_secret; if so, the person fills one secure card and the agent goes on by itself; the result says \"filled\", never the value.\n" +
 		"fields fills up to 40 fields in one call, each {a locator and one of text, option (label or value, or a list), checked, saved_login}. " +
 		"All locators are checked first: one bad one fills nothing. Fields fill in order; the first failure stops the rest, and the result lists every field as filled, failed, or not tried — filled fields stay filled. A dropdown field follows browser_select_option's permission; if that is not settled here, the whole call is refused before the first field."
 }
@@ -49,7 +49,7 @@ func (t *PressKeyTool) Description() string {
 }
 
 func (t *HoverTool) Description() string {
-	return "Move the mouse pointer over an element to open a hover menu, show a tooltip or reveal a control; it never clicks — use browser_click — and the pointer stays until moved again. " +
+	return "Move the mouse pointer over an element to open a hover menu, show a tooltip or reveal a control; it never clicks, and the pointer stays until moved again. " +
 		"scroll scrolls a web page or a box instead of moving the pointer, by amount in page pixels (default: one visible height). With a locator it scrolls that box, or brings that element into view. " +
 		"The result says how far it moved, the position, the full height, and whether the end is reached; at the end, the next scroll succeeds with moved: 0. " +
 		"Name the element with selector, text, or role+name; index picks among several matches, frame picks an embedded page."
@@ -92,9 +92,9 @@ func (t *ScreenshotTool) Description() string {
 		"area \"page\" (default) captures the whole scrollable page, \"view\" the visible part, \"element\" the matched element's whole box, embedded pages included — \"element\" needs a locator. " +
 		"Name the element with selector, text, or role+name; index picks among several matches, frame picks an embedded page. A page still loading: it waits up to 3 seconds and says so if unfinished.\n" +
 		"format \"pdf\" saves the page as a PDF file instead: paper \"A4\" (default) or \"Letter\", landscape:true for wide. The result gives path, size and page count; the PDF itself is not put into the conversation.\n" +
-		"record: \"start\" records this agent's own tab into recordings/<date-time>/ in your working folder: steps.md (time, tool, target, result per action) and a picture after every action; " +
+		"record: \"start\" records the tab group you work in now into recordings/<date-time>/ in your working folder: steps.md (time, tool, target, result per action) and a picture after every action; " +
 		"video:true adds video.webm (10 pictures per second); if video is refused, no recording starts — retry without video for steps and pictures. " +
-		"Limits 200 pictures, 10 minutes, 300 MB: reached, the recording stops and keeps what it has. record: \"stop\" closes it; the turn's end closes it too. Nothing is recorded while a person drives."
+		"Limits 200 pictures, 300 MB, and with video 10 minutes: reached, the recording stops and keeps what it has. record: \"stop\" closes it; the turn's end closes it too. It goes on while a person uses the tab, so it can show what they do and type; the list notes that they used it."
 }
 
 func (t *EvaluateTool) Description() string {
@@ -120,33 +120,31 @@ func (t *HandleDialogTool) Description() string {
 }
 
 func (t *HandoverTool) Description() string {
-	return "Hand the browser over only for what the chat cannot do: a captcha, a passkey or a security key (it may fail), a payment, a check you must not solve, or a website that refuses a controlled browser (tell them what it says; do not try to get around it). No handover for a QR code: show its picture in the chat, then browser_wait with ask_person. None for a sign-in link in an e-mail: ask for the link in the chat and open it here. " +
-		"A page asking for a password or a code is refused here: the person answers those on a card in the chat; call again with person_asked:true only if the person wants the browser themselves. " +
-		"reason is shown to them; say in your answer what they should do, then end the turn — do not call tools or go on afterwards. " +
-		"Only a chat message the person wrote themselves gives the wheel back, also in the middle of a running turn — notes from Omnipus are not the person — and you continue where you were. " +
-		"From your own extra tab nothing is handed over — the person cannot see it; put its address in your answer and hand over from a normal tab once the wheel is back."
+	return "Ask the person to do something in the browser, only for what the chat cannot do: a captcha, a payment, a check you must not solve, or a website that refuses a controlled browser (tell them what it says; do not try to get around it). Not for a QR code: show its picture in the chat, then browser_wait with ask_person. Not for a passkey or a security key: they don't work in this browser; ask for another way to sign in. Not for a sign-in link in an e-mail: ask for the link in the chat and open it here. " +
+		"A page asking for a password or a code is refused here: the person answers those on a card in the chat; call again with person_asked:true only if the person wants to do it in the browser themselves. " +
+		"reason is shown to them; say in your answer what they should do and to write to you when it is done, then end the turn — do not call tools or go on afterwards. Notes from Omnipus are not a message from the person. " +
+		"The browser stays free for both of you: when they write, look at the page and go on."
 }
 
 func (t *OpenTabTool) Description() string {
-	return "Open a new tab, optionally with a url in it. While a person drives, the new tab is yours for this turn, hidden but sharing sign-ins; browser calls work there. " +
-		"Extra tabs are listed as a third group in browser_list_tabs until the turn ends, then they close. browser_handover from an extra tab hands nothing over: give the person the address in your answer."
+	return "Open a new tab, optionally with a url in it. It is visible in the panel that shows this group of tabs."
 }
 
 func (t *ListTabsTool) Description() string {
-	return "List every open tab with its index, title, url and which is active — after a click that may have opened a tab, and whenever you need to see what is open. " +
-		"Three groups: this chat's tabs, the person's tabs (operator_tabs), and this agent's own extra tabs (kept from while a person was driving). " +
-		"Indices run across the groups; any index works in browser_switch_tab and browser_close_tab. Switching to one of the person's tabs takes over the browsing they started."
+	return "List every open tab with its id, title, url and which is active — after a click that may have opened a tab. " +
+		"Two groups: this chat's tabs and the person's tabs (operator_tabs). " +
+		"Every id works in browser_switch_tab and browser_close_tab and stays the same while the tab is open. Switching to one of the person's tabs makes later browser calls use that group. It does not stop the person using it."
 }
 
 func (t *SwitchTabTool) Description() string {
-	return "Make the tab with this index active; the calls after it and the live view follow it. Take the index from browser_list_tabs: 0-based, across all groups. " +
-		"Taking over one of the person's tabs works the same way — not while they are driving."
+	return "Make the tab with this tab_id active; take the id from browser_list_tabs. Later calls use the chosen tab. Only a panel that already shows this group follows the switch. " +
+		"One of the person's tabs works the same way: later browser calls use that group. It does not stop the person using it."
 }
 
 func (t *CloseTabTool) Description() string {
-	return "Close the tab with this index, from browser_list_tabs. Closing the active tab selects a neighbour; closing the last tries a blank replacement and reports any failure."
+	return "Close the tab with this tab_id, from browser_list_tabs. Closing the active tab selects a neighbour; closing the last tries a blank replacement and reports any failure."
 }
 
 func (t *LoginTool) Description() string {
-	return `Sign in with a saved login: keep and reuse a website's signed-in state — action "save" stores the current page's site login — cookies and local storage — encrypted, bound to you in this workspace, under name (1-40 letters, digits, space, "-", "_"; same name replaces the same site's copy, the result says so); a copy does not reach IndexedDB or device-bound state, and the result says so when a site uses it. "load" puts it into this workspace's browser for exactly the stored sites, and says how many entries loaded or had expired — not that it works; open the page after. If load and sign-out fail, open the site and use "clear". "list" shows names, sites and dates of these sign-ins, not the user names and passwords a person stored. "clear" signs this browser out of the current page's site. "delete" removes the stored copy only — if this browser is still signed in there, the result says so and names clear. To type the password the person stored, use browser_type with saved_login — this tool keeps the signed-in state, it does not fill fields. One save, load or clear at a time per workspace browser. Other agents cannot see or load your saved logins.`
+	return `Sign in with a saved login: keep and reuse a website's signed-in state — action "save" stores the current page's site login — cookies and local storage — encrypted, bound to you in this workspace, under name (1-40 letters, digits, space, "-", "_"; same name replaces the same site's copy, the result says so); a copy does not reach IndexedDB or device-bound state, and the result says so when a site uses it. "load" puts it into this workspace's browser for exactly the stored sites, and says how many entries loaded or had expired — not that it works; open the page after. If load and sign-out fail, open the site and use "clear". "list" shows names, sites and dates of these sign-ins, not the user names and passwords a person stored. After a sign-in, offer the person to keep it. "clear" signs this browser out of the current page's site. "delete" removes the stored copy only — if this browser is still signed in there, the result says so and names clear. To type the password the person stored, use browser_type with saved_login — this tool does not fill fields. One save, load or clear at a time per workspace browser. Other agents cannot see or load your saved logins.`
 }
