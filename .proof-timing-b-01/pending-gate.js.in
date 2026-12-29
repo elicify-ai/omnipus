@@ -1,0 +1,32 @@
+// Diagnostic candidate. The existing tabs permission supplies the provisional
+// URL separately from the last committed address. Preserve the blank grace,
+// but do not turn an already known pending main navigation into a capture race.
+const pendingGateStarted = new Set();
+const pendingGateBlank = (url) => !url || url === 'about:blank' || url === 'chrome://newtab/';
+chrome.tabs.onRemoved.addListener(tabId => pendingGateStarted.delete(tabId));
+function pendingGateWake(tabId,delay) {
+  return new Promise(resolve=>{
+    const finish=()=>{clearTimeout(timer);chrome.tabs.onUpdated.removeListener(updated);resolve();};
+    const updated=id=>{if(id===tabId)finish();};
+    const timer=setTimeout(finish,delay);
+    chrome.tabs.onUpdated.addListener(updated);
+  });
+}
+async function waitForPendingFirstCapture(tabId,current) {
+  if (pendingGateStarted.has(tabId)) return current();
+  const until=Date.now()+300;
+  let notedPending=false;
+  while (current()) {
+    const tab=await chrome.tabs.get(tabId);
+    if (!current()) return false;
+    if (!tab.pendingUrl && (!pendingGateBlank(tab.url) || Date.now()>=until)) {
+      pendingGateStarted.add(tabId);
+      causeProbe({tabId},'pending_gate_admitted');
+      return true;
+    }
+    if (tab.pendingUrl && !notedPending) {notedPending=true;causeProbe({tabId},'pending_gate_observed');}
+    await pendingGateWake(tabId, tab.pendingUrl ? 80 : Math.max(1, Math.min(20, until-Date.now())));
+  }
+  causeProbe({tabId},'pending_gate_superseded');
+  return false;
+}

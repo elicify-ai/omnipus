@@ -1,0 +1,46 @@
+// Diagnostic only. Existing chrome.tabs permission supplies the main-frame
+// committed-address observation across all arms. Exact webNavigation is logged
+// too in the original grace arm, which already needs that extra permission.
+const timingTag = new Map();
+const timingBefore = new Map();
+let timingArm;
+function timingFixtureId(url) {
+  try { const u=new URL(url); return u.hostname==='127.0.0.1' && u.pathname==='/timing-b' ? Number(u.searchParams.get('trial')) : 0; }
+  catch { return 0; }
+}
+chrome.tabs.onUpdated.addListener((tabId, change, tab)=>{
+  const pending = timingFixtureId(tab.pendingUrl);
+  const committed = timingFixtureId(change.url);
+  if (pending && timingBefore.get(tabId)!==pending) {
+    timingBefore.set(tabId,pending);
+    causeProbe({tabId},'tab_pending_observed');
+  }
+  if (committed) causeProbe({tabId},'tab_committed_url_observed');
+});
+chrome.tabs.onRemoved.addListener(tabId=>{timingTag.delete(tabId);timingBefore.delete(tabId);});
+window.timingArm=options=>{timingArm=options;return true;};
+window.timingDisarm=()=>{timingArm=null;return true;};
+function timingBoundary(tabId,target) {
+  const plan=timingArm;
+  if (!plan || tabId===plan.exclude) return null;
+  timingArm=null;
+  timingTag.set(tabId,{seq:plan.seq,target});
+  return (async()=>{
+    const begin=Date.now();
+    causeProbe({tabId},'held_navigation_issued');
+    try {
+      let tab=await chrome.tabs.update(tabId,{url:plan.url});
+      while (timingFixtureId(tab?.pendingUrl)!==plan.seq && Date.now()-begin<115) {
+        await new Promise(resolve=>setTimeout(resolve,8));
+        tab=await chrome.tabs.get(tabId);
+      }
+      causeProbe({tabId},timingFixtureId(tab?.pendingUrl)===plan.seq?'held_pending_before_gate':'held_pending_not_observed');
+    } catch (error) { causeProbeError({tabId},'held_fixture_navigation',error); }
+  })();
+}
+function timingAcquire(tabId,target) {
+  const mark=timingTag.get(tabId);
+  if (!mark || mark.target!==target) return;
+  timingTag.delete(tabId);
+  window.timingSignal?.(JSON.stringify({seq:mark.seq,tab:tabId,target}));
+}

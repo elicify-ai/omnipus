@@ -1,0 +1,273 @@
+package browser
+
+import (
+ "context"
+ "encoding/json"
+ "fmt"
+ "net/http"
+ "net/http/httptest"
+ "os"
+ "regexp"
+ "strconv"
+ "sync"
+ "testing"
+ "time"
+
+ "github.com/chromedp/cdproto/runtime"
+ "github.com/chromedp/chromedp"
+ "github.com/stretchr/testify/require"
+)
+
+var timingDelays = [...]int{0,10,20,30,40,50,60,80,100,150,300,350}
+var timingURLs = regexp.MustCompile(`(?:https?|wss?|chrome-extension)://[^\s"']+`)
+
+type timingPlan struct {
+ seq, delay int
+ hold, never bool
+ signal, done chan struct{}
+ once, stop sync.Once
+ mu sync.Mutex
+ request, release, acquired time.Time
+ chromeTab int
+ target, releaseKind string
+}
+
+type timingSite struct {mu sync.Mutex; plan *timingPlan}
+
+func (s *timingSite) set(p *timingPlan) {s.mu.Lock(); s.plan=p; s.mu.Unlock()}
+func (s *timingSite) finish() {
+ s.mu.Lock(); p:=s.plan; s.plan=nil; s.mu.Unlock()
+ if p!=nil {p.stop.Do(func(){close(p.done)})}
+}
+
+func (s *timingSite) note(seq,tab int,target string) {
+ s.mu.Lock(); p:=s.plan; s.mu.Unlock()
+ if p==nil || p.seq!=seq || !p.hold {return}
+ p.once.Do(func(){
+  p.mu.Lock();p.acquired,p.chromeTab,p.target=time.Now(),tab,target;p.mu.Unlock()
+  close(p.signal)
+ })
+}
+
+func (s *timingSite) serve(w http.ResponseWriter,r *http.Request) {
+ s.mu.Lock(); p:=s.plan; s.mu.Unlock()
+ if p==nil || r.URL.Query().Get("trial")!=strconv.Itoa(p.seq) {http.NotFound(w,r);return}
+ p.mu.Lock(); if p.request.IsZero() {p.request=time.Now()}; p.mu.Unlock()
+ why:="scheduled_delay"
+ switch {
+ case p.never:
+  // No response during the measurement. Client cancellation or the trial
+  // closes the request; the independent fuse prevents a hanging test server.
+  fuse:=time.NewTimer(9*time.Second);defer fuse.Stop()
+  select {case <-p.done:w.WriteHeader(http.StatusNoContent);return;case <-r.Context().Done():return;case <-fuse.C:w.WriteHeader(http.StatusNoContent);return}
+ case p.hold:
+  timer:=time.NewTimer(850*time.Millisecond);defer timer.Stop()
+  select {
+  case <-p.done:return
+  case <-r.Context().Done():return
+  case <-p.signal:why="acquisition_signal"
+  case <-timer.C:why="independent_late_answer"
+  }
+ default:
+  timer:=time.NewTimer(time.Duration(p.delay)*time.Millisecond);defer timer.Stop()
+  select {case <-p.done:return;case <-r.Context().Done():return;case <-timer.C:}
+ }
+ p.mu.Lock();p.release,p.releaseKind=time.Now(),why;p.mu.Unlock()
+ _,_=fmt.Fprint(w,`<!doctype html><meta charset="utf-8"><style>html,body{background:#2020d0}</style><title>Timing picture B</title>`)
+}
+
+func (p *timingPlan) result(start time.Time, tab int,target string) map[string]any {
+ p.mu.Lock();defer p.mu.Unlock()
+ stamp:=func(v time.Time) any {if v.IsZero(){return nil};return v.UnixMicro()}
+ var waited any
+ if !p.request.IsZero() && !p.release.IsZero(){waited=p.release.Sub(p.request).Microseconds()}
+ return map[string]any{"start_us":start.UnixMicro(),"server_request_us":stamp(p.request),"server_release_us":stamp(p.release),"server_hold_us":waited,
+  "acquisition_signal_us":stamp(p.acquired),"release_kind":p.releaseKind,"signal_matches_target":p.target==target&&p.chromeTab==tab&&tab>0&&!p.acquired.IsZero()}
+}
+
+func timingListen(ctx context.Context,cs *CaptureSession,s *timingSite) (context.Context,error) {
+ cs.mu.Lock(); tab:=cs.tabCtx; cs.mu.Unlock()
+ if tab==nil {return nil,fmt.Errorf("no encoder target")}
+ listenTab(tab,func(ev any){
+  message,ok:=ev.(*runtime.EventBindingCalled)
+  if !ok||message.Name!="timingSignal" {return}
+  var x struct {Seq,Tab int; Target string}
+  if json.Unmarshal([]byte(message.Payload),&x)==nil {s.note(x.Seq,x.Tab,x.Target)}
+ })
+ bound,end:=within(ctx,tab);defer end()
+ _,err:=ask(bound,runtime.AddBinding,runtime.AddBindingParams{Name:"timingSignal"})
+ return tab,err
+}
+
+func timingEvent(p causePage,stage string) int64 {
+ for _,e:=range p.Events {if e.TabID==p.TabID&&e.Stage==stage {return e.T}}
+ return 0
+}
+
+func timingPoisoned(p causePage) bool {
+ abort,refused:=false,0
+ for _,e:=range p.Events {
+  if e.TabID!=p.TabID {continue}
+  if e.API=="getUserMedia"&&e.Name=="AbortError"&&e.Message=="Failed due to shutdown" {abort=true}
+  if abort&&e.API=="getMediaStreamId"&&e.Message==causeRefusal {refused++}
+ }
+ return abort&&refused>=2
+}
+
+func timingError(err error) string {if err==nil{return ""};return timingURLs.ReplaceAllString(err.Error(),"<url>")}
+
+func TestTimingHeldResponseInstrument(t *testing.T) {
+ site:=new(timingSite)
+ p:=&timingPlan{seq:81,hold:true,signal:make(chan struct{}),done:make(chan struct{})}
+ site.set(p)
+ server:=httptest.NewServer(http.HandlerFunc(site.serve))
+ defer func(){site.finish();server.CloseClientConnections();server.Close()}()
+ responses:=make(chan error,1)
+ go func(){response,err:=http.Get(server.URL+"/timing-b?trial=81");if err==nil{response.Body.Close();if response.StatusCode!=200{err=fmt.Errorf("status %d",response.StatusCode)}};responses<-err}()
+ require.Eventually(t,func()bool{p.mu.Lock();defer p.mu.Unlock();return !p.request.IsZero()},300*time.Millisecond,time.Millisecond)
+ site.note(82,5,"wrong")
+ select{case err:=<-responses:t.Fatalf("wrong trial signalled response: %v",err);case <-time.After(25*time.Millisecond):}
+ site.note(81,6,"right")
+ select{case err:=<-responses:require.NoError(t,err);case <-time.After(time.Second):t.Fatal("matching acquisition did not release")}
+ require.Equal(t,"acquisition_signal",p.result(time.Now(),6,"right")["release_kind"])
+ require.Equal(t,true,p.result(time.Now(),6,"right")["signal_matches_target"])
+ require.Equal(t,false,p.result(time.Now(),5,"wrong")["signal_matches_target"])
+}
+
+type timingRun struct {f *stallToneFixture; viewer stallToneViewer; trace *stallSignals; keeper,encoder context.Context; panel,red string; keeperChrome int}
+
+func TestLiveViewChromeTabResponseTiming(t *testing.T) {
+ skipBrowserInCI(t)
+ arm,phase:=os.Getenv("TIMING_ARM"),os.Getenv("TIMING_PHASE")
+ section,err:=strconv.Atoi(os.Getenv("TIMING_SECTION"));require.NoError(t,err)
+ count,err:=strconv.Atoi(os.Getenv("TIMING_COUNT"));require.NoError(t,err)
+ require.Positive(t,count)
+ f:=newStallToneFixture(t,requireBrowserOrFail(t),"tab-timing")
+ panel:=f.manager.OperatorSessionID()
+ keeper:=f.startTone(t,panel,"a")
+ trace:=&stallSignals{offers:map[string][]stallMark{},requests:map[string][]stallMark{}}
+ receiver:=f.startViewer(t,panel,"timing-viewer",trace)
+ receiver.stillShows(t,440,14*time.Second)
+ tabs,_,err:=f.manager.ListTabs(panel);require.NoError(t,err);require.NotEmpty(t,tabs)
+ ctx,done:=context.WithTimeout(t.Context(),2*time.Second)
+ encoder,err:=timingListen(ctx,receiver.capture,f.timing);done();require.NoError(t,err)
+ redTrace:=causeReadPage(receiver.capture,string(chromedp.FromContext(keeper).Target.TargetID),0)
+ require.True(t,redTrace.Found,"the initial control tab and capture probe must resolve")
+ lane:=&timingRun{f:f,viewer:receiver,trace:trace,keeper:keeper,encoder:encoder,panel:panel,red:tabs[0].ID,keeperChrome:redTrace.TabID}
+ for n:=0;n<count;n++ {
+  mode,delay:=timingMode(phase,section,n)
+  if !lane.one(t,arm,phase,section,n,mode,delay){break}
+ }
+}
+
+func timingMode(phase string,section,n int) (mode string,delay int) {
+ switch phase {
+ case "forced":return "held",0
+ case "normal":if (section+n)%2==0{return "agent",0};return "link",0
+ case "edge":if n%2==0{return "panel_blank",0};return "never",0
+ case "sweep":
+  // A section covers each delay once for each real route; rotate cell order.
+  step:=(section*5+n)%24
+  if step%2==0 {mode="agent"} else {mode="link"}
+  return mode,timingDelays[step/2]
+ default:panic("unknown timing phase")
+ }
+}
+
+func (b *timingRun) one(t *testing.T,arm,phase string,section,n int,mode string,delay int) bool {
+ t.Helper()
+ start:=time.Now()
+ seq:=1+section*100+n
+ p:=&timingPlan{seq:seq,delay:delay,hold:mode=="held",never:mode=="never",signal:make(chan struct{}),done:make(chan struct{})}
+ b.f.timing.set(p);defer b.f.timing.finish()
+ causeArm(t,b.viewer)
+ ctx,cancel:=context.WithTimeout(t.Context(),5*time.Second);defer cancel()
+ address:=b.f.fixtureSite+"/timing-b?trial="+strconv.Itoa(seq)
+ id,target,actionErr:=b.open(ctx,mode,seq,address)
+ trace:=causePage{}
+ var meter stallMeter
+ var observerErr error
+ if target!=nil {
+  for end:=start.Add(2550*time.Millisecond);time.Now().Before(end);time.Sleep(40*time.Millisecond){
+   meter,observerErr=causeMeter(b.viewer)
+   if observerErr!=nil||meter.Blue!=0||mode=="panel_blank"&&meter.Blank!=0{break}
+  }
+  trace=causeReadPage(b.viewer.capture,string(chromedp.FromContext(target).Target.TargetID),start.UnixMilli())
+ }
+ if mode=="held" {
+  onEncoder,cancel:=context.WithTimeout(b.encoder,350*time.Millisecond)
+  if err:=runTab(onEncoder,evaluateScript("timingDisarm()",nil));err!=nil && observerErr==nil{observerErr=err}
+  cancel()
+ }
+ targetID:=""
+ if target!=nil {targetID=string(chromedp.FromContext(target).Target.TargetID)}
+ b.trace.mu.Lock();offers,requests:=stallTimes(b.trace.offers[targetID],start),stallTimes(b.trace.requests[targetID],start);b.trace.mu.Unlock()
+ picture:=meter.Blue
+ if mode=="panel_blank" {picture=0; for _,offer:=range offers{if meter.Blank!=0&&offer[0]<=meter.Blank-start.UnixMilli(){picture=meter.Blank;break}}}
+ rendered:=0
+ current,closeCurrent:=context.WithTimeout(b.viewer.tab,350*time.Millisecond)
+ pixelErr:=runTab(current,evaluateScript(`window.pictureTone()`,&rendered));closeCurrent()
+ status:="no_picture"
+ if picture!=0 {status="new_picture"} else if timingPoisoned(trace){status="registry_refusal_no_picture"}
+ if actionErr!=nil||observerErr!=nil||pixelErr!=nil||!trace.Found {status="invalid"}
+ gate:=p.result(start,trace.TabID,targetID)
+ entered,gum,committed:=timingEvent(trace,"grace_enter"),timingEvent(trace,"get_user_media_start"),timingEvent(trace,"tab_committed_url_observed")
+ var graceGap, commitGap any
+ if entered!=0&&gum!=0 {graceGap=gum-entered}
+ precise:=timingEvent(trace,"main_navigation_commit")
+ if precise!=0 {for _,e:=range trace.Events{if e.TabID==trace.TabID&&e.Stage=="main_navigation_commit"&&!e.Blank{committed=e.T;break}}}
+ if committed!=0&&gum!=0 {commitGap=committed-gum}
+ causeNotice(t,"TIMING_ROW",map[string]any{"arm":arm,"phase":phase,"section":section,"n":n,"mode":mode,"answer_delay_ms":delay,"status":status,
+  "start":start.UnixMilli(),"picture_ms":stallField(picture,start.UnixMilli()),"last_test_receiver_colour":rendered,"gate":gate,
+  "grace_enter_to_gum_ms":graceGap,"commit_observed_minus_gum_ms":commitGap,"offer_ms":offers,"request_ms":requests,"capture_page":trace,
+  "action_error":timingError(actionErr),"observer_error":timingError(observerErr),"sample_error":timingError(pixelErr)})
+ b.f.timing.finish()
+ reset,finish:=context.WithTimeout(t.Context(),3*time.Second);defer finish()
+ if id!="" {if _,err:=b.f.manager.SwitchTabContext(reset,b.panel,b.red);err!=nil {causeNotice(t,"TIMING_RESET",map[string]any{"error":timingError(err)});return false}
+ if _,_,err:=b.f.manager.CloseTabContext(reset,b.panel,id);err!=nil {causeNotice(t,"TIMING_RESET",map[string]any{"error":timingError(err)});return false}}
+ if status=="invalid" {return false}
+ b.viewer.stillShows(t,440,2500*time.Millisecond)
+ return true
+}
+
+func (b *timingRun) open(ctx context.Context,mode string,seq int,address string) (string,context.Context,error) {
+ m:=b.f.manager
+ switch mode {
+ case "held", "panel_blank":
+  if mode=="held" {
+   payload,_:=json.Marshal(map[string]any{"seq":seq,"url":address,"exclude":b.keeperChrome})
+   onEncoder,cancel:=within(ctx,b.encoder)
+   err:=runTab(onEncoder,evaluateScript("timingArm("+string(payload)+")",nil));cancel()
+   if err!=nil {return "",nil,err}
+  }
+  opened,err:=m.OpenTabContext(ctx,b.panel)
+  if err!=nil {return opened.ID,nil,err}
+  target,_,err:=m.activeTargetSnapshot(b.panel)
+  return opened.ID,target,err
+ case "agent","never":
+  opened,err:=m.openTab(ctx,b.panel)
+  if err!=nil {return "",nil,err}
+  target:=opened.entry.ctx
+  lane,cancel:=within(ctx,target);defer cancel()
+  if mode=="never" {
+   // Initiate navigation, reproduce a server that does not answer, but do
+   // not make the Go caller wait for the impossible document commit.
+   url,_:=json.Marshal(address)
+   err=runTab(lane,evaluateScript(`void setTimeout(()=>location.href=`+string(url)+`,0)`,nil))
+  } else {err=runTab(lane,tabStep(chromedp.Navigate(address)))}
+  return opened.ID,target,err
+ case "link":
+  lane,cancel:=within(ctx,b.keeper);defer cancel()
+  url,_:=json.Marshal(address)
+  create:=`(()=>{document.querySelector('#timing-link')?.remove();const link=document.createElement('a');link.id='timing-link';link.href=`+string(url)+`;link.target='_blank';link.textContent='fixture link';document.body.append(link);})()`
+  if err:=runTab(lane,evaluateScript(create,nil),tabStep(chromedp.Click(chromedp.CSS("#timing-link"))));err!=nil {return "",nil,err}
+  old:=chromedp.FromContext(b.keeper).Target.TargetID
+  for ctx.Err()==nil {
+   target,id,err:=m.activeTargetSnapshot(b.panel)
+   if err==nil&&id!=old { if tab:=m.tabIDOf(b.panel,string(id));tab!="" {return tab,target,nil} }
+   time.Sleep(20*time.Millisecond)
+  }
+  return "",nil,fmt.Errorf("link target not adopted: %w",ctx.Err())
+ default:return "",nil,fmt.Errorf("unknown mode %s",mode)
+ }
+}

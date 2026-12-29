@@ -1,0 +1,33 @@
+// Diagnostic only. No stream IDs, credentials, SDP or page URLs are collected.
+let causeProbeSerial = 0;
+const causeProbeHistory = [];
+const causeProbeErrors = new WeakSet();
+window.__stallCause = {events: causeProbeHistory};
+for (const [event, stage] of [[chrome.webNavigation.onBeforeNavigate, 'main_navigation_start'], [chrome.webNavigation.onCommitted, 'main_navigation_commit']]) {
+  event.addListener((details) => {
+    if (details.frameId === 0) causeProbe({tabId: details.tabId}, stage, {chromeEventTime: details.timeStamp, blank: details.url === 'about:blank'});
+  });
+}
+function causeProbe(ticket, stage, other = {}) {
+  causeProbeHistory.push({t: Date.now(), ticket: ticket?.seq ?? 0, tabId: ticket?.tabId ?? -1, stage, ...other});
+  if (causeProbeHistory.length > 700) causeProbeHistory.shift();
+}
+function causeProbeBegin(tabId) {
+  const ticket = {seq: ++causeProbeSerial, tabId};
+  causeProbe(ticket, 'get_stream_id_start');
+  return ticket;
+}
+function causeProbeText(value) {
+  return String(value ?? '').replace(/(?:https?|chrome-extension):\/\/[^\s"']+/g, '<url>').substring(0, 512);
+}
+function causeProbeError(ticket, api, error) {
+  if (error !== null && (typeof error === 'object' || typeof error === 'function')) causeProbeErrors.add(error);
+  causeProbe(ticket, 'capture_api_error', {api, name: causeProbeText(error?.name), message: causeProbeText(error?.message ?? error)});
+  // Start probe immediately on rejection but do not await it on the production path.
+  const sampledAt = Date.now();
+  chrome.tabCapture.getCapturedTabs().then((rows) => {
+    causeProbe(ticket, 'registry_after_error', {api, sampledAt, rows: rows.map(({tabId,status}) => ({tabId,status}))});
+  }, (e) => {
+    causeProbe(ticket, 'registry_read_error', {api, sampledAt, name: causeProbeText(e?.name), message: causeProbeText(e?.message ?? e)});
+  });
+}
