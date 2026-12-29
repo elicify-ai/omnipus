@@ -87,11 +87,29 @@ export function ImageModelCard({
   }, [choices])
 
   // The Save bar loses its buttons once the removal is saved, and the focus
-  // with them. Someone who moved on meanwhile keeps their place.
+  // with them. That happens a moment after this effect, and not at all while
+  // another change in the bar still needs attention. Someone who moved on
+  // keeps their place.
   useEffect(() => {
+    if (removals === 0) return
     const focused = document.activeElement
-    const left = focused && focused !== document.body && !focused.closest('[data-testid="settings-save-bar"]')
-    if (removals > 0 && !left) changeButton.current?.focus()
+    const lost = () => !document.activeElement || document.activeElement === document.body
+    if (lost()) changeButton.current?.focus()
+    const bar = focused?.closest('[data-testid="settings-save-bar"]')
+    if (!focused || !bar?.parentElement) return
+    const moves = ['focusin', 'keydown', 'pointerdown']
+    const stop = () => {
+      watcher.disconnect()
+      for (const event of moves) document.removeEventListener(event, stop)
+    }
+    const watcher = new MutationObserver(() => {
+      if (focused.isConnected) return
+      stop()
+      if (lost()) changeButton.current?.focus()
+    })
+    watcher.observe(bar.parentElement, { childList: true, subtree: true })
+    for (const event of moves) document.addEventListener(event, stop)
+    return stop
   }, [removals])
 
   const groups = useMemo(() => list?.groups ?? [], [list])

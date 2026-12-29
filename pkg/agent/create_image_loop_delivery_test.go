@@ -67,11 +67,12 @@ func loopImageAssertResult(t *testing.T, f *loopImageFixture, sid, id, filename 
 // store still registers and resolves the positive-control picture.
 type loopImageStorageFault struct {
 	*media.FileMediaStore
-	mode      string
-	mu        sync.Mutex
-	faultHits int
-	seedErr   error
-	seededRef string
+	mode         string
+	registerName string
+	mu           sync.Mutex
+	faultHits    int
+	seedErr      error
+	seededRef    string
 }
 
 var errImageStorage = errors.New("fixture media storage refused")
@@ -79,7 +80,11 @@ var errImageStorage = errors.New("fixture media storage refused")
 func (s *loopImageStorageFault) Store(p string, meta media.MediaMeta, scope string) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.mode == "register" && filepath.Base(p) == "target.png" {
+	name := s.registerName
+	if name == "" {
+		name = "target.png"
+	}
+	if s.mode == "register" && filepath.Base(p) == name {
 		s.faultHits++
 		return "", errImageStorage
 	}

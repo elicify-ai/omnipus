@@ -22,6 +22,7 @@ import { OmnipusRuntimeProvider } from '@/components/chat/OmnipusRuntimeProvider
 import { ChatScreen } from '@/components/chat/ChatScreen'
 import { MediaLightbox } from '@/components/chat/MediaLightbox'
 import '@/styles/globals.css'
+import { FIXTURE_MODEL_ID } from './fixture-model'
 
 declare const __HARNESS_BUILD_ID__: string
 const SID = 'sess_create_image_browser'
@@ -118,7 +119,7 @@ function observeLiveRegions(): void {
 }
 const FIXTURE_PROVIDERS = [{
   id: 'openrouter', name: 'openrouter', display_name: 'OpenRouter', status: 'connected',
-  auth_method: 'api_key', dependents: [], backs_default: false, models: ['openai/gpt-4o'],
+  auth_method: 'api_key', dependents: [], backs_default: false, models: [FIXTURE_MODEL_ID],
   has_models_endpoint: true, has_api_key: true,
 }]
 const WITH_PROVIDERS = new URLSearchParams(location.search).get('providers') === '1'

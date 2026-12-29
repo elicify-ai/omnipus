@@ -36,6 +36,11 @@ import { extname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { deflateSync } from 'node:zlib'
 import { expect, test, type Browser, type Locator, type Page } from '@playwright/test'
+import { FIXTURE_MODEL_ID } from './fixtures/create-image-chat-harness/fixture-model'
+import { checkDisplayContentsNoticeVisibility } from './fixtures/helper-notices-instrument'
+import { SessionHistoryResponse } from '../../src/lib/api/generated/schemas'
+import { WsFrame } from '../../src/lib/api/generated/ws-schemas'
+import type { SessionHistoryResponse as HistoryPage } from '../../src/lib/api/generated/openapi-types'
 
 const SID = 'sess_create_image_browser'
 const BUILD_ID_PREFIX = 'create-image-chat'
@@ -316,7 +321,7 @@ function oldPictureHistoryPage() {
 }
 
 // ── page helpers ────────────────────────────────────────────────────────────
-async function openFixture(browser: Browser, viewport: { width: number; height: number }, opts: { touch?: boolean; zoom?: number; historyPage?: unknown } = {}): Promise<{ page: Page; close: () => Promise<void>; pageErrors: string[] }> {
+async function openFixture(browser: Browser, viewport: { width: number; height: number }, opts: { touch?: boolean; zoom?: number; historyPage?: unknown; plainList?: boolean } = {}): Promise<{ page: Page; close: () => Promise<void>; pageErrors: string[] }> {
   const context = await browser.newContext({
     viewport,
     hasTouch: opts.touch ?? false,
@@ -324,6 +329,9 @@ async function openFixture(browser: Browser, viewport: { width: number; height: 
     storageState: { cookies: [], origins: [] },
   })
   await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin })
+  if (opts.plainList) {
+    await context.addInitScript(() => { Reflect.set(window, 'ResizeObserver', undefined) })
+  }
   if (opts.historyPage !== undefined) {
     await context.addInitScript((historyPage) => {
       ;(window as unknown as { __INITIAL_HISTORY_PAGE?: unknown }).__INITIAL_HISTORY_PAGE = historyPage
@@ -1430,6 +1438,61 @@ test('T-40: a marked reading line between an upper and a lower waiting frame kee
   }
 })
 
+test('browser13 notice: painted text crosses a display-contents wrapper without bypassing hidden and clipped text', async ({ page }) => {
+  await checkDisplayContentsNoticeVisibility(page)
+})
+
+for (const plainList of [true, false]) {
+  test(`browser13 P1 ${plainList ? 'plain list' : 'virtual list control'}: a picture becomes a thumbnail without moving the marked line over 1 px`, async ({ browser }) => {
+    const { page, close, pageErrors } = await openFixture(browser, { width: 1280, height: 900 }, { plainList })
+    try {
+      await seed(page, streamingTurn(), true)
+      const list = page.getByTestId('virtualized-message-list')
+      expect(await page.evaluate(() => typeof ResizeObserver), 'SETUP: use the requested browser list capability').toBe(plainList ? 'undefined' : 'function')
+      expect(await list.locator('[data-index="0"]').count(), 'SETUP: the first row is virtualized only in the control').toBe(plainList ? 0 : 1)
+      const marker = 'Marked reading line below the first finished picture.'
+      await frame(page, startFrame('call-plain-a', 'square'))
+      await frame(page, mediaFrame('call-plain-a', [part(mediaUrl('m-plain-a'), 'plain-a.png')]))
+      await frame(page, resultFrame('call-plain-a', successText('images/plain-a.png'), 'success'))
+      await waitForLoadedPicture(page, 'call-plain-a')
+      await frame(page, tokenFrame('live-assistant', marker))
+      await frame(page, startFrame('call-plain-b', 'square'))
+      await frame(page, tokenFrame('live-assistant', `\n\n${trailingText('plain')}\n\n${trailingText('after')}`))
+      await waitForText(page, 'after28')
+      const waiting = list.locator('[data-testid="create-image-frame"][data-image-call-id="call-plain-b"]')
+      await expect(waiting).toBeVisible()
+      const placed = await scrollReaderToLine(page, marker)
+      expect(placed.scrollTop, 'SETUP: the reader is away from the latest end').toBeLessThan(placed.maxScroll - 1)
+      await expect(page.getByRole('button', { name: 'Return to latest', exact: true })).toBeVisible()
+      const before = await readingPlace(page, marker)
+      expectReadingPlace(before, marker, 'below the large first picture')
+      const large = await box(page, 'call-plain-a', 'create-image-enlarge')
+      if (!large) throw new Error('SETUP: the first picture is still large before the second finishes')
+      expect(before.top, 'SETUP: the large picture is above the reading line').toBeGreaterThanOrEqual(large.y + large.height - 1)
+
+      await frame(page, mediaFrame('call-plain-b', [part(mediaUrl('m-plain-b'), 'plain-b.png')]))
+      await frame(page, resultFrame('call-plain-b', successText('images/plain-b.png'), 'success'))
+      const row = list.getByTestId('create-image-row')
+      const thumbnails = row.getByTestId('create-image-thumbnail')
+      await expect(thumbnails).toHaveCount(2)
+      expect(await thumbnails.evaluateAll(thumbs => thumbs.map(el => el.getAttribute('data-image-call-id')))).toEqual(['call-plain-a', 'call-plain-b'])
+      await settleFrames(page)
+      const small = await box(page, 'call-plain-a', 'create-image-thumbnail')
+      if (!small) throw new Error('SETUP: the first picture is now a thumbnail')
+      expect(large.height - small.height, 'SETUP: the picture above actually shrank').toBeGreaterThan(1)
+      const after = await readingPlace(page, marker)
+      expect(Math.abs(after.top - before.top), 'FR-24 / SC-03: row formation moves the marked line by at most 1 px').toBeLessThanOrEqual(1)
+      expectReadingPlace(after, marker, 'after the second picture joins the row')
+    } finally {
+      try {
+        expect(pageErrors, 'the page recorded no uncaught errors').toEqual([])
+      } finally {
+        await close()
+      }
+    }
+  })
+}
+
 test('T-40: a failure above a marked reading line keeps that line within 1 px', async ({ browser }) => {
   const { page, close, pageErrors } = await openFixture(browser, { width: 1280, height: 900 })
   try {
@@ -1565,6 +1628,279 @@ test('T-40: scrolling back to the start after a picture fails leaves no gap abov
       await close()
     }
   }
+})
+
+async function openToolBox(page: Page, list: Locator, kind: 'picture' | 'ordinary answer') {
+  const id = 'call-reader-gap'
+  if (kind === 'picture') {
+    await frame(page, startFrame(id, 'square'))
+    const waiting = list.locator(`[data-testid="create-image-frame"][data-image-call-id="${id}"]`)
+    await expect(waiting).toBeVisible()
+    return async () => {
+      await frame(page, resultFrame(id, {
+        error: 'image_failed', kind: 'refused',
+        reason: 'OpenRouter declined this picture because of its content rules. Describe it differently and ask again.',
+        message: 'Do not try again unless the user asks.', tool: 'create_image',
+      }, 'error'))
+      await expect(waiting).toHaveCount(0)
+      await expect(list.locator(`[data-testid="create-image-line"][data-image-call-id="${id}"]`)).toBeVisible()
+    }
+  }
+  const output = Array.from({ length: 64 }, (_, i) => `Fixture entry ${i + 1}`).join('\n')
+  await frame(page, { ...startFrame(id), tool: 'bash', params: { command: 'List fixture entries' } })
+  await frame(page, { ...resultFrame(id, { text: output }, 'success'), tool: 'bash' })
+  const toggle = list.getByTestId('bash-output-toggle')
+  await toggle.click()
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+  await expect(list.getByText('Fixture entry 64', { exact: false })).toBeVisible()
+  return async () => {
+    // Use the real disclosure handler without scrolling its button back into view.
+    await toggle.evaluate(el => (el as HTMLButtonElement).click())
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    await expect(list.getByText('Fixture entry 64', { exact: false })).toHaveCount(0)
+  }
+}
+
+for (const kind of ['picture', 'ordinary answer'] as const) {
+  for (const action of ['Home at the top', 'partial wheel control'] as const) {
+    test(`browser13 P2 ${kind}: ${action} ${action === 'Home at the top' ? 'removes the gap before the first row' : 'moves the reading line only by the wheel distance'}`, async ({ browser }) => {
+      const { page, close, pageErrors } = await openFixture(browser, { width: 1280, height: 900 })
+      try {
+        const prompt = kind === 'picture' ? 'Make pictures for me' : 'List the entries for me'
+        const [user, assistant] = streamingTurn()
+        await seed(page, [{ ...user, content: prompt }, assistant], true)
+        const marker = 'Marked reading line below the shrinking tool box.'
+        const list = page.getByTestId('virtualized-message-list')
+        const first = list.locator('[data-index="0"]').filter({ has: page.getByText(prompt, { exact: true }) })
+        const firstRowInset = () => first.evaluate(row => {
+          const viewport = row.closest<HTMLElement>('[data-testid="virtualized-message-list"]')!
+          return row.getBoundingClientRect().top - viewport.getBoundingClientRect().top + viewport.scrollTop
+        })
+        const scrollTop = () => list.evaluate(el => el.scrollTop)
+        const inset = await firstRowInset()
+        const shrink = await openToolBox(page, list, kind)
+        await frame(page, tokenFrame('live-assistant', `${marker}\n\n${trailingText('room')}\n\n${trailingText('more')}`))
+        await waitForText(page, 'more28')
+        const placed = await scrollReaderToLine(page, marker)
+        expect(placed.scrollTop, 'SETUP: the reader is away from the latest end').toBeLessThan(placed.maxScroll - 1)
+        const latest = page.getByRole('button', { name: 'Return to latest', exact: true })
+        await expect(latest).toBeVisible()
+        const before = await readingPlace(page, marker)
+        expectReadingPlace(before, marker, 'before the upper tool box shrinks')
+
+        await shrink()
+        await settleFrames(page)
+        const held = await readingPlace(page, marker)
+        expectReadingPlace(held, marker, 'while the reading line needs temporary room')
+        expect(Math.abs(held.top - before.top), 'SETUP: shrinking the upper box held the marked line to within 1 px').toBeLessThanOrEqual(1)
+        expect(await scrollTop(), 'SETUP: the reader is already at the top before taking over').toBe(0)
+        const gap = (await firstRowInset()) - inset
+        expect(gap, 'SETUP: the held line created measurable room above the first row').toBeGreaterThan(2)
+
+        if (action === 'Home at the top') {
+          await list.press('Home')
+          await settleFrames(page)
+          expect(await scrollTop(), 'Home at the top does not move the scroll offset').toBe(0)
+          expect(Math.abs((await firstRowInset()) - inset), 'P2: Home at the top removes the entire temporary gap').toBeLessThanOrEqual(1)
+          expectReadingPlace(await readingPlace(page, prompt), prompt, 'at the start after Home')
+        } else {
+          const bounds = await list.boundingBox()
+          if (!bounds) throw new Error('SETUP: the conversation viewport has a real box')
+          const partial = Math.floor(gap / 2)
+          await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2)
+          await page.mouse.wheel(0, partial)
+          await expect.poll(scrollTop, { message: 'the partial wheel actually scrolled' }).toBeGreaterThan(0)
+          await settleFrames(page)
+          expect(Math.abs((await scrollTop()) - partial), 'partial wheel does not skip past the requested distance').toBeLessThanOrEqual(1)
+          const after = await readingPlace(page, marker)
+          expectReadingPlace(after, marker, 'after the partial wheel')
+          expect(Math.abs(held.top - after.top - partial), 'partial wheel moves the reading line only by the user scroll').toBeLessThanOrEqual(1)
+          expect(Math.abs((await firstRowInset()) - inset - gap), 'the partial scroll does not prematurely remove reading room').toBeLessThanOrEqual(1)
+        }
+        await expect(latest).toBeVisible()
+        expect(await page.evaluate(() => (window as unknown as { __historyRequests: () => number }).__historyRequests()), 'neither action leaves reading mode or fetches a different page').toBe(0)
+      } finally {
+        try {
+          expect(pageErrors, 'the page recorded no uncaught errors').toEqual([])
+        } finally {
+          await close()
+        }
+      }
+    })
+  }
+}
+
+function savedAnswerPage(prompt: string, text: string, calls: NonNullable<HistoryPage['entries'][number]['tool_calls']>) {
+  const entries: HistoryPage['entries'] = [
+    { id: 'live-user', type: 'message', role: 'user', content: prompt, timestamp: NOW, agent_id: 'agent-1', history_position: historyPos(0) },
+    { id: 'saved-tool', type: 'tool_call', role: 'assistant', content: '', timestamp: NOW, agent_id: 'agent-1', turn_id: 'turn-browser', history_position: historyPos(1), tool_calls: calls },
+    { id: 'live-assistant', type: 'message', role: 'assistant', content: text, timestamp: NOW, agent_id: 'agent-1', turn_id: 'turn-browser', history_position: historyPos(2) },
+  ]
+  return SessionHistoryResponse.parse({
+    session_id: SID, entries, has_earlier: false, has_later: false,
+    page_info: { ...oldPictureHistoryPage().page_info, mode: 'latest', stop_reason: 'end',
+      row_count: 2 + calls.length, source_group_count: entries.length,
+      first_position: historyPos(0), last_position: historyPos(2) },
+  } satisfies HistoryPage)
+}
+
+function savedAnswerText(page: Page, text: string) {
+  const position = historyPos(2)
+  // The narration can own the whole row or a part of a row shared with its tool.
+  return page.getByText(text, { exact: true }).and(page.locator(`[data-history-part="${position}"] *, [data-history-position="${position}"] *`))
+}
+
+test('P1: without ResizeObserver the reading line holds through an upper picture failure and its saved replay', async ({ browser }) => {
+  const { page, close, pageErrors } = await openFixture(browser, { width: 1280, height: 900 }, { plainList: true })
+  try {
+    expect(await page.evaluate(() => typeof ResizeObserver), 'the plain-list prerequisite').toBe('undefined')
+    await seed(page, streamingTurn(), true)
+    const id = 'p1-failed-picture'
+    const marker = 'I am reading this same sentence below the picture.'
+    const text = `${marker}\n\n${trailingText('plain')}`
+    const savedOnly = 'This last sentence is from saved history.'
+    const params = { prompt: 'A boat', shape: 'square' }
+    const refusal = 'The picture provider declined this picture because of its content rules.'
+    const failure = { error: 'image_failed', kind: 'refused', reason: refusal,
+      message: 'Do not try again unless the user asks.', tool: 'create_image' }
+    const waiting = page.locator(`[data-testid="create-image-frame"][data-image-call-id="${id}"]`)
+    const failed = page.locator(`[data-testid="create-image-line"][data-image-call-id="${id}"]`)
+    const deliver = (value: unknown) => frame(page, WsFrame.parse(value))
+    await deliver({ ...startFrame(id, 'square'), params })
+    await expect(waiting).toBeVisible()
+    await frame(page, tokenFrame('live-assistant', text))
+    await waitForText(page, 'plain28')
+    const held = await scrollReaderToLine(page, marker)
+    expect(held.maxScroll - held.scrollTop, 'the reader is away from the latest end').toBeGreaterThan(1)
+    const before = await readingPlace(page, marker)
+    expectReadingPlace(before, marker, 'before the upper frame fails')
+    const upperBox = await waiting.boundingBox()
+    if (!upperBox) throw new Error('SETUP: there is no upper picture frame')
+    expect(before.top).toBeGreaterThanOrEqual(upperBox.y + upperBox.height - 1)
+
+    const result = { text: JSON.stringify(failure), error: true }
+    await deliver(resultFrame(id, result, 'error'))
+    await expect(waiting).toHaveCount(0)
+    await expect(failed.getByText(refusal, { exact: true })).toBeVisible()
+    await settleFrames(page)
+    const failedBox = await failed.boundingBox()
+    if (!failedBox) throw new Error('SETUP: there is no failed picture line')
+    expect(upperBox.height - failedBox.height, 'the upper picture actually shrank').toBeGreaterThan(1)
+    const afterFailure = await readingPlace(page, marker)
+    expectReadingPlace(afterFailure, marker, 'after the upper frame fails')
+    expect.soft(Math.abs(afterFailure.top - before.top), 'failure moves the marked text by at most 1 px').toBeLessThanOrEqual(1)
+    await expect(page.getByText(savedOnly, { exact: true })).toHaveCount(0)
+    const liveLine = page.locator('[data-history-anchor="live:live-assistant"]').getByText(marker, { exact: true })
+    await expect(liveLine, 'the marked text is still live before replay').toHaveCount(1)
+
+    const latest = savedAnswerPage('Make pictures for me', `${text}\n\n${savedOnly}`, [
+      { id, tool: 'create_image', status: 'error', content_state: 'full', parameters: params, result },
+    ])
+    const original = (i: number) => ({ position: latest.entries[i].history_position, entry_id: latest.entries[i].id,
+      ...(latest.entries[i].turn_id ? { turn_id: latest.entries[i].turn_id } : {}) })
+    const { entries, ...metadata } = latest
+    await page.evaluate(value => window.__setHistoryPage(value), latest)
+    await deliver({ type: 'session_snapshot', ...metadata, seq: 100, boot_id: 'p1-saved', reason: 'unknown_position' })
+    await deliver({ type: 'session_state', session_id: SID, user_id: 'fixture-reader', emitted_at: NOW, pending_approvals: [], history_state: { status: 'available' } })
+    await deliver({ type: 'replay_message', session_id: SID, id: entries[0].id, role: 'user', agent_id: 'agent-1',
+      timestamp: NOW, content: 'Make pictures for me', history_origin: original(0) })
+    await deliver({ ...startFrame(id, 'square'), params, history_origin: original(1) })
+    await deliver({ ...resultFrame(id, result, 'error'), history_origin: original(1) })
+    await deliver({ type: 'replay_message', session_id: SID, id: entries[2].id, role: 'assistant', agent_id: 'agent-1',
+      timestamp: NOW, turn_id: 'turn-browser', content: `${text}\n\n${savedOnly}`, history_origin: original(2) })
+    await deliver({ type: 'done', session_id: SID, stats: { frames_emitted: 4 } })
+    await deliver({ type: 'catch_up_complete', session_id: SID, mode: 'snapshot', seq: 100, boot_id: 'p1-saved' })
+
+    await expect(liveLine, 'saved history replaces rather than duplicates the live text').toHaveCount(0)
+    await expect(savedAnswerText(page, marker)).toHaveCount(1)
+    await expect(savedAnswerText(page, savedOnly)).toHaveCount(1)
+    await expect(failed, 'the failed picture survives once').toHaveCount(1)
+    await settleFrames(page)
+    const saved = await readingPlace(page, marker)
+    expectReadingPlace(saved, marker, 'after saved history replaces the live answer')
+    expect.soft(Math.abs(saved.top - afterFailure.top), 'replay moves the same text by at most 1 px').toBeLessThanOrEqual(1)
+    expect(Math.abs(saved.top - before.top), 'the same line remains within 1 px of its original location').toBeLessThanOrEqual(1)
+    expect(pageErrors).toEqual([])
+  } finally { await close() }
+})
+
+async function latestGap(list: Locator) {
+  return list.evaluate(el => {
+    const content = el.querySelector<HTMLElement>('[data-history-content]')
+    const last = content?.querySelector<HTMLElement>('[data-history-position]:last-child')
+    if (!last || !content) throw new Error('The saved latest row is not drawn')
+    const rect = el.getBoundingClientRect()
+    const style = getComputedStyle(el)
+    return {
+      top: content.getBoundingClientRect().top - rect.top + el.scrollTop - el.clientTop - parseFloat(style.paddingTop),
+      bottom: rect.top + el.clientTop + el.clientHeight - last.getBoundingClientRect().bottom - parseFloat(style.paddingBottom),
+      distance: el.scrollHeight - el.clientHeight - el.scrollTop,
+    }
+  })
+}
+
+test('P2: finishing an ordinary answer and returning to latest clears both gaps, including after reload', async ({ browser }) => {
+  const prompt = 'List the entries for me'
+  const marker = 'The first paragraph below the tool output.'
+  const last = 'This is the latest paragraph after the tool has finished.'
+  const streamed = `${marker}\n\n${trailingText('ordinary')}\n\n${trailingText('tail')}`
+  const text = `${streamed}\n\n${last}`
+  const latest = savedAnswerPage(prompt, text, [{ id: 'call-reader-gap', tool: 'bash', status: 'success', content_state: 'full',
+    parameters: { command: 'List fixture entries' }, result: { text: Array.from({ length: 64 }, (_, i) => `Fixture entry ${i + 1}`).join('\n') } }])
+  const { page, close, pageErrors } = await openFixture(browser, { width: 1280, height: 900 })
+  try {
+    const [user, assistant] = streamingTurn()
+    await seed(page, [{ ...user, content: prompt }, assistant], true)
+    await page.evaluate(value => window.__setHistoryPage(value), latest)
+    const list = page.getByTestId('virtualized-message-list')
+    const first = list.locator('[data-index="0"]').filter({ has: page.getByText(prompt, { exact: true }) })
+    const inset = () => first.evaluate(row => {
+      const viewport = row.closest<HTMLElement>('[data-testid="virtualized-message-list"]')!
+      return row.getBoundingClientRect().top - viewport.getBoundingClientRect().top + viewport.scrollTop
+    })
+    const restingInset = await inset()
+    const shrink = await openToolBox(page, list, 'ordinary answer')
+    await frame(page, tokenFrame('live-assistant', streamed))
+    await waitForText(page, 'tail28')
+    const placed = await scrollReaderToLine(page, marker)
+    expect(placed.maxScroll - placed.scrollTop, 'detached with ordinary text still streaming').toBeGreaterThan(1)
+    const returnButton = page.getByRole('button', { name: 'Return to latest', exact: true })
+    await expect(returnButton).toBeVisible()
+    await shrink()
+    await settleFrames(page)
+    expect(await inset() - restingInset, 'shrinking the tool left real temporary space before the first row').toBeGreaterThan(1)
+    await frame(page, tokenFrame('live-assistant', `\n\n${last}`))
+    await frame(page, WsFrame.parse({ type: 'done', session_id: SID, turn_id: 'turn-browser', message_id: 'live-assistant', stats: { tokens: 10, cost: 0 } }))
+    await expect(page.getByTestId('streaming-message-anchor'), 'the ordinary answer has finished before returning').toHaveCount(0)
+    expect(await page.evaluate(() => window.__historyRequests()), 'Return to latest has not read saved history yet').toBe(0)
+    await returnButton.click()
+
+    const expectCleanLatest = async (stage: string) => {
+      await expect(returnButton, stage).toHaveCount(0)
+      await expect(savedAnswerText(page, last), stage).toBeInViewport()
+      await settleFrames(page)
+      const gap = await latestGap(list)
+      expect.soft(Math.abs(gap.top), `${stage}: no extra space above the first row`).toBeLessThanOrEqual(1)
+      expect.soft(Math.abs(gap.bottom), `${stage}: no extra space below the latest row`).toBeLessThanOrEqual(1)
+      expect.soft(Math.abs(gap.distance), `${stage}: at the latest end`).toBeLessThanOrEqual(1)
+      expectReadingPlace(await readingPlace(page, last), last, stage)
+    }
+    await expectCleanLatest('after Return to latest')
+    expect(await page.evaluate(() => window.__historyRequests()), 'one latest read when returning').toBe(1)
+    const bounds = await list.boundingBox()
+    if (!bounds) throw new Error('SETUP: the conversation has no scrollport')
+    await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2)
+    await page.mouse.wheel(0, -bounds.height)
+    await expect(returnButton, 'the reader leaves the latest end again before reload').toBeVisible()
+    await expect(page.getByText(last, { exact: true }), 'the latest text is no longer in view').not.toBeInViewport()
+    await page.addInitScript(historyPage => {
+      ;(window as unknown as { __INITIAL_HISTORY_PAGE?: unknown }).__INITIAL_HISTORY_PAGE = historyPage
+    }, latest)
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await expectCleanLatest('after cold reload')
+    expect(await page.evaluate(() => window.__historyRequests()), 'the reloaded document read real REST fixture history once').toBe(1)
+    expect(pageErrors).toEqual([])
+  } finally { await close() }
 })
 
 test('T-40 negative control: direct sizing detects a wrong-height frame and the 1 px oracle detects movement without the live-text hold', async ({ browser }) => {
@@ -1998,12 +2334,12 @@ test('T-42: keyboard at 200 % reaches the picture, its actions, the row, the mod
         modelList = true
         expect(info.role, 'the model control is a combobox').toBe('combobox')
         await page.keyboard.press('Enter')
-        await page.waitForFunction(() => {
+        await page.waitForFunction((modelId) => {
           const trigger = document.querySelector('[data-testid="composer-model-selector"]')
           const items = Array.from(document.querySelectorAll<HTMLElement>('[cmdk-item]'))
           return trigger?.getAttribute('aria-expanded') === 'true'
-            && items.some((item) => (item.textContent ?? '').includes('openai/gpt-4o'))
-        }, undefined, { timeout: 8_000 })
+            && items.some((item) => (item.textContent ?? '').includes(modelId))
+        }, FIXTURE_MODEL_ID, { timeout: 8_000 })
         await page.waitForFunction(() => {
           const list = document.querySelector('[aria-label="Select model"]')
           return !!list && !!document.activeElement && list.contains(document.activeElement)
@@ -2017,7 +2353,7 @@ test('T-42: keyboard at 200 % reaches the picture, its actions, the row, the mod
           }
         })
         expect(opened.expanded, 'Enter on the model control opens the model list').toBe('true')
-        expect(opened.items.some((text) => text.includes('openai/gpt-4o')), 'the model list shows the connected model').toBe(true)
+        expect(opened.items.some((text) => text.includes(FIXTURE_MODEL_ID)), 'the model list shows the connected model').toBe(true)
         expect(opened.focusInside, 'opening the model list moves focus into it for keyboard use').toBe(true)
         const modelFit = await page.evaluate(() => {
           const iw = window.innerWidth

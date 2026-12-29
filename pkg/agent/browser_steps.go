@@ -254,7 +254,7 @@ func (ex *agentLoopRunTurnToolsExecute) startCall(tc providers.ToolCall, at time
 	}
 	// A call becomes the started call only while Stop is not accepted
 	// (#2310 FR-36). The reservation is made in memory under the Stop
-	// decision; its record is written after that decision is released.
+	// decision; it is shown and saved after that decision is released.
 	testseam.BeforeToolStart(tc.ID)
 	var o *startedToolOutcome
 	if !ts.admitUnlessStopped(func() { o = ex.reserveStartedTool(tc, at) }) {
@@ -263,17 +263,20 @@ func (ex *agentLoopRunTurnToolsExecute) startCall(tc providers.ToolCall, at time
 	if o == nil {
 		return false, false
 	}
-	// The call is shown as started only now that its start is admitted. The
-	// start event goes out while the outcome is still locked, so a Stop that
-	// settles this call can't show its end before its start. Nothing that can
-	// wait may run before writeStartedReceipt releases that lock (see
-	// announceStart); the event's log line and the tool line of a chat app can
-	// wait, so they follow after the release.
-	writeLog := ex.announceStart(tc)
+	// The call is shown as started only now that its start is admitted. No lock
+	// is held, so a publication that hangs can't hold up a hard cut. A cancel
+	// that is ready before the start is out has its end shown by markStartShown.
+	ex.announceStart(tc)
+	o.markStartShown()
 	o.writeStartedReceipt()
-	writeLog()
+	// A hard cut can win while the start is shown or saved. The call then ends
+	// as cancelled, so its tool must not run.
+	if ts.hardAbortRequested() || ts.abandoned.Load() {
+		return false, false
+	}
 	ex.sendToolFeedback(tc)
-	return true, false
+	// Sending the tool line can wait for seconds, so the cut is checked again.
+	return !ts.hardAbortRequested() && !ts.abandoned.Load(), false
 }
 
 // settleRefusedCall writes a refusal into the call's transcript record. A step has

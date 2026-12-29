@@ -226,13 +226,18 @@ func (c *caller) send(ctx context.Context, r Request, token, accountID string) (
 	limited, cancel := context.WithTimeout(ctx, c.limit)
 	defer cancel()
 	gate := &sendGate{
-		body: bytes.NewReader(body), stop: func() bool { return stopAccepted(ctx) }, cancel: cancel,
+		stop: func() bool { return stopAccepted(ctx) }, admit: sendAdmission(ctx), cancel: cancel,
 	}
+	transport, ok := client.Transport.(*http.Transport)
+	if !ok {
+		return 0, nil, unsent("client", fmt.Errorf("unexpected transport %T", client.Transport))
+	}
+	gate.guard(transport)
 	var connected atomic.Bool
 	traced := httptrace.WithClientTrace(limited, &httptrace.ClientTrace{
 		GotConn: func(httptrace.GotConnInfo) {
 			connected.Store(true)
-			gate.stoppedFirst() // before HTTP/2 sends the head
+			gate.decide() // before a byte of the request is written
 		},
 		WroteRequest: func(info httptrace.WroteRequestInfo) {
 			if info.Err == nil {
@@ -240,12 +245,11 @@ func (c *caller) send(ctx context.Context, r Request, token, accountID string) (
 			}
 		},
 	})
-	req, err := http.NewRequestWithContext(traced, http.MethodPost, address, gate)
+	req, err := http.NewRequestWithContext(traced, http.MethodPost, address, bytes.NewReader(body))
 	if err != nil {
 		return 0, nil, unsent("request", err)
 	}
-	req.ContentLength = int64(len(body)) // Go knows the length of its own readers only
-	req.GetBody = nil                    // Go can't send the body a second time (FR-14)
+	req.GetBody = nil // Go can't send the body a second time (FR-14)
 	if c.row.headers != nil {
 		c.row.headers(req.Header, token)
 	} else {

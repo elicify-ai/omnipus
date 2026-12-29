@@ -31,10 +31,22 @@ import { IconButton } from '@/components/ui/icon-button'
 import { ChatScreen } from './ChatScreen'
 import { LibraryOpenNotice } from './LibraryOpenNotice'
 import { useChatPresence } from '@/hooks/useChatPresence'
+import { subscribeConnectionEvents } from '@/lib/ws'
 
 function subscribeToVisibility(onChange: () => void): () => void {
   document.addEventListener('visibilitychange', onChange)
   return () => document.removeEventListener('visibilitychange', onChange)
+}
+
+// Changes with every socket that opens. `isConnected` alone cannot tell two
+// sockets apart: it stays true when the runtime is replaced (sign-out, sign-in).
+let socketOpens = 0
+function subscribeToSocketOpens(onChange: () => void): () => void {
+  return subscribeConnectionEvents((event) => {
+    if (event.type !== 'open') return
+    socketOpens += 1
+    onChange()
+  })
 }
 
 export function OmnipusChatScreen() {
@@ -59,6 +71,9 @@ export function OmnipusChatScreen() {
   // The id this screen last tried to attach, so a refused attach shows Retry
   // instead of retrying in a loop.
   const [attemptedId, setAttemptedId] = useState<string | null>(null)
+  // Set when that attach never left this browser: the socket it failed on. The
+  // gateway has refused nothing, so the next socket gets one attempt of its own.
+  const [failedOn, setFailedOn] = useState<number | null>(null)
   // The refusal Retry was pressed for: only that one may be tried again.
   const [retriedRefusal, setRetriedRefusal] = useState<AttachRefusal | null>(null)
   const refused = !!refusal && refusal !== retriedRefusal
@@ -69,14 +84,18 @@ export function OmnipusChatScreen() {
   const hidden = useSyncExternalStore(subscribeToVisibility, () => document.hidden)
   const canAttach = connected && !hidden
 
+  const opens = useSyncExternalStore(subscribeToSocketOpens, () => socketOpens)
+  const attempted = attemptedId === mainId && (failedOn === null || (connected && failedOn === opens))
+
   useEffect(() => {
-    if (!mainId || attached || refused || attemptedId === mainId || !canAttach) return
+    if (!mainId || attached || refused || attempted || !canAttach) return
     setAttemptedId(mainId)
-    openOmnipusChat({ workspaces: workspacesQuery.data ?? [], sessions: sessionsQuery.data ?? [] })
-  }, [mainId, attached, refused, attemptedId, canAttach, workspacesQuery.data, sessionsQuery.data])
+    const outcome = openOmnipusChat({ workspaces: workspacesQuery.data ?? [], sessions: sessionsQuery.data ?? [] })
+    setFailedOn(outcome === 'attach-failed' ? opens : null)
+  }, [mainId, attached, refused, attempted, opens, canAttach, workspacesQuery.data, sessionsQuery.data])
 
   const pending = workspacesQuery.isPending
-  const unavailable = !attached && ((!pending && !mainId) || (!!mainId && (refused || attemptedId === mainId)))
+  const unavailable = !attached && ((!pending && !mainId) || (!!mainId && (refused || attempted)))
 
   const retry = () => {
     setAttemptedId(null)

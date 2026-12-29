@@ -139,12 +139,14 @@ func (w *imageCallWait) leave(ctxErr error) error {
 func logLateImageCall(sessionID string, call ImageCall, err error) {
 	if err != nil {
 		slog.Warn("unified_store: image call not counted after its caller stopped waiting",
-			"session_id", sessionID, "call_id", call.CallID, "provider", call.Provider, "model", call.Model,
-			"error", err)
+			"session_id", oneLineLogText(sessionID), "call_id", oneLineLogText(call.CallID),
+			"provider", oneLineLogText(call.Provider), "model", oneLineLogText(call.Model),
+			"error", oneLineLogText(err.Error()))
 		return
 	}
 	slog.Info("unified_store: image call counted after its caller stopped waiting",
-		"session_id", sessionID, "call_id", call.CallID, "provider", call.Provider, "model", call.Model)
+		"session_id", oneLineLogText(sessionID), "call_id", oneLineLogText(call.CallID),
+		"provider", oneLineLogText(call.Provider), "model", oneLineLogText(call.Model))
 }
 
 // imageCallTokens turns the reported numbers into the stored ones. A total is

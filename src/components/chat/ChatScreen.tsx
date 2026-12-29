@@ -83,7 +83,7 @@ import { useChatAgents } from './useChatAgents'
 import { HistoricalMessageMarkdown } from './historical-markdown'
 import { ChatImage } from './ChatImage'
 import { AttachmentCard } from './AttachmentCard'
-import { useSavedAttachmentMedia } from './savedAttachmentMedia'
+import { messageFiles, useSavedAttachmentMedia } from './savedAttachmentMedia'
 import { AssistantMediaList } from './AssistantMediaList'
 import { CREATE_IMAGE_TOOL, useOrdinaryAssistantMedia } from './createdImageProjection'
 import { CreateImageToolBlock } from './tools/CreateImageToolUI'
@@ -831,10 +831,9 @@ export function VirtualUserMessageRow({
   const userSessionId = useSessionStore((state) => (sessionRow ? state.activeSessionId : null)) ?? ''
   const userText = useHistoryUserText(message, userSessionId) // #1452 D2: a shortened saved message
 
-  // One set of files per message: the set the message was sent with while
-  // this tab still holds it, otherwise the set saved with the message.
+  // One set of files per message, see messageFiles.
   const savedMedia = useSavedAttachmentMedia(message.role === 'user' ? message.attachments : undefined, userSessionId)
-  const sentMedia = message.media?.length ? message.media : savedMedia
+  const sentMedia = messageFiles(message.media, savedMedia)
 
   // U8/F15/F17: a user entry carrying a server-stamped participant is a
   // LEFT-side message from another participant (channel input, peer request) —
@@ -1206,7 +1205,7 @@ export const VirtualAssistantMessageRow = React.memo(function VirtualAssistantMe
               text-segment boundary — so the finished view now matches what
               was on screen while it was still streaming, instead of
               (incorrectly) rendering the paragraph as one unbroken block. */}
-          {partGroups.map(group => <div key={group.key} data-history-part={group.position}>{group.parts.map((part: DisplayPart, idx) => {
+          {partGroups.map(group => <div key={group.key} data-history-part={group.position} data-live-parts={replyStreaming || undefined}>{group.parts.map((part: DisplayPart, idx) => {
             if (part.type === 'text') {
               if (failedReply) return null
               return <HistoricalMessageMarkdown key={`text-${idx}`} content={part.text} chatLinks />

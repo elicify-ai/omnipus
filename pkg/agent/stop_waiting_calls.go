@@ -36,7 +36,7 @@ func (ex *agentLoopRunTurnToolsExecute) skipAfterStop(tc providers.ToolCall) age
 	ts := ex.rx.rr.rq.ri.rf.rt.ts
 	logger.InfoCF("agent", "Tool call not started: Stop was accepted",
 		map[string]any{"agent_id": ts.agent.ID, "tool": ex.toolName, "tool_call_id": tc.ID})
-	ex.settleApprovedCall(tc)
+	deniedAsk := ex.settleApprovedCall(tc)
 	if err := ex.admitAndCheckpoint(toolResultAdmission{
 		Tool: tc.Name, ToolCallID: tc.ID, Content: stopSkipMessage, IsError: true, ParallelN: len(ex.rx.rr.normalizedToolCalls),
 	}); err != nil {
@@ -45,7 +45,7 @@ func (ex *agentLoopRunTurnToolsExecute) skipAfterStop(tc providers.ToolCall) age
 	ex.rx.rr.rq.ri.rf.rt.al.emitEvent(
 		EventKindToolExecSkipped,
 		ts.eventMeta("runTurn", "turn.tool.skipped"),
-		ToolExecSkippedPayload{Tool: ex.toolName, Reason: stopSkipReason},
+		ToolExecSkippedPayload{Tool: ex.toolName, Reason: stopSkipReason, DeniedAsk: deniedAsk},
 	)
 	return agentLoopRunTurnToolsExecuteContinue
 }
@@ -53,23 +53,33 @@ func (ex *agentLoopRunTurnToolsExecute) skipAfterStop(tc providers.ToolCall) age
 // settleApprovedCall settles the record a call left while it waited for
 // approval. The approval came, but Stop was accepted before the call started,
 // so nothing else settles that record and a reload would show the call as
-// running. The record says that the call did not run. A call that never waited
-// has no record and gets none.
-func (ex *agentLoopRunTurnToolsExecute) settleApprovedCall(tc providers.ToolCall) {
+// running. The record says that the call did not run. It returns the refusal
+// for the live chat, so a tab that already shows the waiting call is settled
+// without a reload. A call that never waited has no record, gets none, and
+// returns nil.
+func (ex *agentLoopRunTurnToolsExecute) settleApprovedCall(tc providers.ToolCall) *DeniedAskResult {
+	return ex.settleWaitingRecord(tc, stopSkipRecordText, stopSkipReason, true)
+}
+
+// settleWaitingRecord writes a refusal into the record a call left while it
+// waited for approval, with the same fields as a call that was not approved
+// (settleAskToolCallTranscript). A save that fails is shown to the person and
+// leaves that one record as it was: a second record with the same id is never
+// added.
+func (ex *agentLoopRunTurnToolsExecute) settleWaitingRecord(tc providers.ToolCall, text, reason string, permanent bool) *DeniedAskResult {
 	rt := ex.rx.rr.rq.ri.rf.rt
 	callID := session.ToolCallID(tc.ID)
 	if _, waited := rt.ts.askPendingToolCalls.Load(callID); !waited {
-		return
+		return nil
 	}
 	if err := rt.ts.appendToolCallTranscript(session.ToolCall{
 		ID: callID, Tool: ex.toolName, Status: toolCallStatusDenied,
 		Parameters: cloneEventArguments(ex.recordArgs),
-		// The same fields as a call that was not approved
-		// (settleAskToolCallTranscript).
 		Result: map[string]any{
-			"error": true, "text": stopSkipRecordText, "reason": stopSkipReason, "permanent": true,
+			"error": true, "text": text, "reason": reason, "permanent": permanent,
 		},
 	}); err != nil {
 		rt.al.reportSessionSaveFailure(rt.ts, &messageNotSavedError{role: "tool", cause: err})
 	}
+	return ex.deniedAskResult(tc, text)
 }

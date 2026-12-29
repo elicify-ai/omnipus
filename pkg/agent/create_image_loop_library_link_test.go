@@ -44,7 +44,7 @@ func TestA2CreateImageLibraryLinkFollowsChatAndHandover(t *testing.T) {
 			var storage *loopImageStorageFault
 			var app *loopImageDestination
 			if !tc.shown {
-				storage = &loopImageStorageFault{FileMediaStore: f.media, mode: "register"}
+				storage = &loopImageStorageFault{FileMediaStore: f.media, mode: "register", registerName: filename}
 				f.loop.SetMediaStore(storage)
 			}
 			if tc.channel == "telegram" {

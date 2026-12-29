@@ -3,6 +3,7 @@ import type { SessionHistoryPage, SessionHistoryEntry } from '@/lib/api/history-
 import type { ChatMessage, SessionChatState } from './types'
 import { historyMetadata, historyRowsPatch, mergeHistoryEntry, retainedPending } from './history-state'
 import { isClearContextMarker } from '@/lib/clearMarker'
+import { mediaRefURL } from '@/lib/library-attachment'
 import { mergeRecordedSessionTokens } from './session-usage'
 import { applySpanFrame } from './slices/span-frames'
 import { emptySessionState } from './session'
@@ -425,14 +426,20 @@ export function bindHistoryEntries(bucket: SessionChatState, entries: readonly S
 /**
  * The saved copy of a message this tab sent has a new id, and an answer without
  * its files is not a removal (see mergeHistoryEntry). It takes them from the
- * tab's own row of the same client message, which it replaces.
+ * tab's own row of the same client message, which it replaces. A saved list
+ * stays the list that counts, but a media reference in it has no file name: the
+ * sent items it names by that exact reference come along to name them. A file
+ * saved under a path is never paired by its name, which two files can share.
  */
 function withSentFiles(entry: SessionHistoryEntry, bucket: SessionChatState): ChatMessage {
   const saved: ChatMessage = entry
-  if (saved.role !== 'user' || !saved.clientMessageId || saved.attachments?.length || saved.media?.length) return saved
+  if (saved.role !== 'user' || !saved.clientMessageId || saved.media?.length) return saved
   const sent = Object.values(bucket.messagesById).find(row => row.role === 'user' && (row.clientMessageId ?? row.id) === saved.clientMessageId)
   if (sent?.role !== 'user' || !(sent.attachments?.length || sent.media?.length)) return saved
-  return { ...saved, attachments: sent.attachments, media: sent.media }
+  if (!saved.attachments?.length) return { ...saved, attachments: sent.attachments, media: sent.media }
+  const savedRefs = new Set(saved.attachments.filter(file => file.path.startsWith('media://')).map(file => mediaRefURL(file.path)))
+  const named = sent.media?.filter(item => savedRefs.has(item.url))
+  return named?.length ? { ...saved, media: named } : saved
 }
 
 type SavedToolCall = NonNullable<ChatMessage['tool_calls']>[number] // not-wire-format: alias of the SPA tool-call shape

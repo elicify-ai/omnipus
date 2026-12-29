@@ -155,13 +155,12 @@ async function openPage() {
   const { reattachActiveSession } = await import('@/components/chat/OmnipusRuntimeProvider')
   const stop = startConnectionOutageReporting()
   useSessionStore.getState().setActiveSession(SID, 'mia')
-  let connection: InstanceType<typeof PageWsConnection> | undefined
   const frames: ServerFrame[] = []
   const chatRows = () => {
     const bucket = useChatStore.getState().sessionsById[SID]
     return bucket ? getMessages(bucket) : []
   }
-  connection = new PageWsConnection({
+  const connection = new PageWsConnection({
     onFrames: (batch) => {
       frames.push(...batch)
       for (const frame of batch) useChatStore.getState().handleFrame(frame)

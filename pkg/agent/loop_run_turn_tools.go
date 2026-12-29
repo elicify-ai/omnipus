@@ -815,6 +815,7 @@ func (ex *agentLoopRunTurnToolsExecute) enforceExecutionPolicy(tc providers.Tool
 		cls, _ := ClassifyDenial(policyDeniedReason)
 		denyMsg := denialPayloadJSON(ex.toolName, policyDeniedReason, cls)
 		ex.rx.rr.rq.ri.rf.rt.al.emitPolicyDenyAudit(ex.rx.rr.rq.ri.rf.rt.ts, ex.toolName, "deny", "mid_turn_policy_change")
+		deniedAsk := ex.settleWaitingCall(tc, policyDeniedReason)
 		// ADR-066 D4: denied results enter through the choke point on the
 		// builtin-failure surface (FR-009); it persists the line itself.
 		if err := ex.admitAndCheckpoint(toolResultAdmission{
@@ -826,8 +827,9 @@ func (ex *agentLoopRunTurnToolsExecute) enforceExecutionPolicy(tc providers.Tool
 			EventKindToolExecSkipped,
 			ex.rx.rr.rq.ri.rf.rt.ts.eventMeta("runTurn", "turn.tool.skipped"),
 			ToolExecSkippedPayload{
-				Tool:   ex.toolName,
-				Reason: "permission_denied (mid-turn policy change)",
+				Tool:      ex.toolName,
+				Reason:    "permission_denied (mid-turn policy change)",
+				DeniedAsk: deniedAsk,
 			},
 		)
 		// ADR-058 fix: policy_denied must NOT quarantine, even
@@ -1207,14 +1209,7 @@ func (ex *agentLoopRunTurnToolsExecute) denyAskedCall(tc providers.ToolCall, den
 			Reason: fmt.Sprintf("permission_denied (ask denied: %s)", denialReason),
 			// #2084: the live chat gets this denial as the call's one
 			// tool_call_result frame, with the text the transcript saved.
-			DeniedAsk: &DeniedAskResult{
-				ToolCallID:        session.ToolCallID(tc.ID),
-				ChatID:            ex.rx.rr.rq.ri.rf.rt.ts.chatID,
-				SessionID:         u9ToolExecSessionIDs(ex.rx.rr.rq.ri.rf.rt.ts),
-				AgentID:           ex.rx.rr.rq.ri.rf.rt.ts.resolveActiveAgentID(),
-				ParentSpawnCallID: session.ToolCallID(ex.rx.rr.rq.ri.rf.rt.ts.parentSpawnCallID),
-				Text:              savedText,
-			},
+			DeniedAsk: ex.deniedAskResult(tc, savedText),
 		},
 	)
 	// ADR-058 §3.5 (R5, Binding Rule 4 — the positive lower
@@ -1231,6 +1226,32 @@ func (ex *agentLoopRunTurnToolsExecute) denyAskedCall(tc providers.ToolCall, den
 	return agentLoopRunTurnToolsExecuteContinue
 }
 
+// deniedAskResult names the refused call for the live chat; text is what its
+// record says.
+func (ex *agentLoopRunTurnToolsExecute) deniedAskResult(tc providers.ToolCall, text string) *DeniedAskResult {
+	ts := ex.rx.rr.rq.ri.rf.rt.ts
+	return &DeniedAskResult{
+		ToolCallID:        session.ToolCallID(tc.ID),
+		ChatID:            ts.chatID,
+		SessionID:         u9ToolExecSessionIDs(ts),
+		AgentID:           ts.resolveActiveAgentID(),
+		ParentSpawnCallID: session.ToolCallID(ts.parentSpawnCallID),
+		Text:              text,
+	}
+}
+
+// settleWaitingCall settles the record of a call that was approved and is
+// refused before it starts, and returns the refusal for the live chat. It
+// returns nil for a call that never waited for approval, and for a step, whose
+// refusal stands in the list of the whole call.
+func (ex *agentLoopRunTurnToolsExecute) settleWaitingCall(tc providers.ToolCall, reason string) *DeniedAskResult {
+	if ex.step != nil {
+		return nil
+	}
+	cls, _ := ClassifyDenial(reason)
+	return ex.settleWaitingRecord(tc, askDenialText(reason), reason, cls.Permanent)
+}
+
 // announceCall shows the call in the chat: the start event and, in a chat
 // app, the tool line. A call that starts is announced by startCall, once its
 // start is admitted, so a call that Stop skips is never shown as started
@@ -1241,20 +1262,15 @@ func (ex *agentLoopRunTurnToolsExecute) announceCall(tc providers.ToolCall) {
 	if ex.step != nil {
 		return
 	}
-	ex.announceStart(tc)()
+	ex.announceStart(tc)
 	ex.sendToolFeedback(tc)
 }
 
-// announceStart emits the start event of the call. startCall calls it with
-// the lock of the started call held, so it must never wait: it reads the turn
-// in memory, runs the numbering tap of the gateway (memory and short locks
-// only) and offers the event to each subscriber without waiting (a full
-// subscriber misses it). Keep it so: nothing here may send to a browser,
-// publish on the bus or run a hook. The log line of the event can wait for the
-// disk: the caller writes it with writeLog after the lock is released.
-func (ex *agentLoopRunTurnToolsExecute) announceStart(tc providers.ToolCall) (writeLog func()) {
+// announceStart emits the start event of the call. It can wait for a log or a
+// browser, so it is never called with a lock held.
+func (ex *agentLoopRunTurnToolsExecute) announceStart(tc providers.ToolCall) {
 	toolExecSID := u9ToolExecSessionIDs(ex.rx.rr.rq.ri.rf.rt.ts)
-	return ex.rx.rr.rq.ri.rf.rt.al.emitEventLogLater(
+	ex.rx.rr.rq.ri.rf.rt.al.emitEvent(
 		EventKindToolExecStart,
 		ex.rx.rr.rq.ri.rf.rt.ts.eventMeta("runTurn", "turn.tool.start"),
 		ToolExecStartPayload{
@@ -1645,6 +1661,7 @@ func (ex *agentLoopRunTurnToolsExecute) guardAndDispatch(tc providers.ToolCall) 
 	// the turn's context ends only at the hard cut (#2310 FR-16). create_image
 	// builds its sending context from this one, so the value gets through.
 	execCtx = images.WithStopAccepted(execCtx, ex.rx.rr.rq.ri.rf.rt.ts.cancelFired.Load)
+	execCtx = images.WithSendAdmission(execCtx, ex.rx.rr.rq.ri.rf.rt.ts.admitUnlessStopped)
 	if ex.toolName == "create_task" || ex.toolName == "create_plan" {
 		// #2181 B4 / FR-020 (CA-B4-1): a helper's new task or plan (and a
 		// task run's new plan) carries the root person chat, resolved once

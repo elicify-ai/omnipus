@@ -528,7 +528,7 @@ function expectParsedServerFrame(result: WsFrame, frame: ServerFrame): asserts r
 
 // ReplayMessageFrame.yaml — persisted identity, client_message_id, history_origin.
 // The optional replay attachments use UserMessageFrame.yaml — attachments.
-async function deliverOwnReplay(saved: WireMessage): Promise<void> {
+async function deliverOwnReplay(saved: WireMessage, neighbors?: { before: WireMessage; after: WireMessage }): Promise<void> {
   const { parseFrameSafe } = await vi.importActual<typeof import('@/lib/ws')>('@/lib/ws')
   const origin = originOf(saved)
   const base: ReplayMessageFrame = {
@@ -538,13 +538,17 @@ async function deliverOwnReplay(saved: WireMessage): Promise<void> {
   }
   const attachments: UserMessageFrame['attachments'] = saved.attachments
   const replay = attachments === undefined ? base : { ...base, attachments }
-  const start = { ...snapshot(page([saved], { sessionId: SID })), boot_id: BOOT }
+  const sources = neighbors ? [neighbors.before, saved, neighbors.after] : [saved]
+  const start = { ...snapshot(page(sources, { sessionId: SID })), boot_id: BOOT }
+  const historicalFrames = neighbors ? [
+    ...framesForSource(neighbors.before), replay, ...framesForSource(neighbors.after),
+  ] : [replay]
   const frames: ServerFrame[] = [
     start,
     { type: 'session_state', session_id: SID, user_id: 'history-reader',
       pending_approvals: [], emitted_at: STAMP, history_state: { status: 'available' } },
-    replay,
-    { type: 'done', session_id: SID, stats: { frames_emitted: 1 } },
+    ...historicalFrames,
+    { type: 'done', session_id: SID, stats: { frames_emitted: historicalFrames.length } },
     { type: 'catch_up_complete', session_id: SID, seq: start.seq, boot_id: BOOT, mode: 'snapshot' },
   ]
   const decoded = frames.map(frame => {
@@ -562,7 +566,48 @@ async function deliverOwnReplay(saved: WireMessage): Promise<void> {
   })
   const history = useChatStore.getState().sessionsById[SID]?.history
   expect(history?.historyLoaded, 'the replay snapshot was committed').toBe(true)
-  expect(history?.readerPositions, 'the reader presents the replayed saved occurrence').toEqual([origin.position])
+  expect(history?.readerPositions, 'the reader presents the replayed saved occurrences').toEqual(sources.map(source => originOf(source).position))
+}
+
+async function expectMixedFileDownloads(
+  files: ReturnType<typeof within>, { draftUrl, signedUrl, appendixUrl }: { draftUrl: string; signedUrl: string; appendixUrl: string },
+): Promise<void> {
+  const replies = new Map([
+    [draftUrl, 'omitted draft bytes'], [signedUrl, 'signed bytes'], [appendixUrl, 'appendix bytes'],
+  ])
+  const requests: string[] = []
+  const originalFetch = globalThis.fetch
+  const fetchDownload = vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+    const url = String(input)
+    const body = replies.get(url)
+    if (body === undefined) return originalFetch(input, init)
+    requests.push(url)
+    return Promise.resolve(new Response(body, { headers: { 'Content-Type': 'application/pdf' } }))
+  })
+  const objectUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:downloaded-test-file')
+  const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+  const names: string[] = []
+  const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+    names.push(this.download)
+  })
+  try {
+    fireEvent.click(files.getByRole('button', { name: 'Download offer.pdf' }))
+    await waitFor(() => expect(names).toEqual(['offer.pdf']))
+    expect(requests, 'the saved signed path wins over the omitted draft with the same basename').toEqual([signedUrl])
+    fireEvent.click(files.getByRole('button', { name: 'Download appendix.pdf' }))
+    await waitFor(() => expect(names).toEqual(['offer.pdf', 'appendix.pdf']))
+    expect(requests).toEqual([signedUrl, appendixUrl])
+    const contents = objectUrl.mock.calls.map(([blob]) => {
+      if (!('text' in blob)) throw new Error('The file download did not create a Blob.')
+      return blob.text()
+    })
+    expect(await Promise.all(contents)).toEqual(['signed bytes', 'appendix bytes'])
+  } finally {
+    click.mockRestore()
+    revoke.mockRestore()
+    objectUrl.mockRestore()
+    fetchDownload.mockRestore()
+  }
 }
 
 describe('Own attachments in the chat transcript', () => {
@@ -690,6 +735,214 @@ describe('Own attachments in the chat transcript', () => {
       expect(stored?.historyPosition, 'the visible bubble represents the saved occurrence, not an untouched send').toBe(saved.history_position)
       expect(await expectOwnPicture(reconciled), 'replay kept the same picture source').toHaveAttribute('src', url)
       expect(screen.getAllByTestId('user-message'), 'replay did not append a second user bubble').toHaveLength(1)
+    })
+  })
+
+  it.each([
+    { name: 'keeps known filenames in saved order', secondRef: 'media://sent-offer', names: ['brief.pdf', 'offer.pdf'] },
+    { name: 'uses the neutral label only for the unmatched saved reference', secondRef: 'media://unknown-upload', names: ['brief.pdf', 'Attachment'] },
+  ])('new-id media replay $name', async ({ secondRef, names }) => {
+    const content = 'Here are the two documents I sent.'
+    const clientMessageId = 'client-document-pair'
+    const sentRefs = ['media://sent-offer', 'media://sent-brief']
+    const savedFiles: Attachment[] = ['media://sent-brief', secondRef].map(path => ({
+      type: 'file', path, size: 128, mime_type: 'application/pdf',
+    }))
+    const saved = entry(10, { id: 'saved-document-pair', content, client_message_id: clientMessageId, attachments: savedFiles })
+    await withConnectedReplayThread(async () => {
+      const connection = new WsConnection({ onConnected() {}, onDisconnected() {}, onError() {} })
+      const send = vi.spyOn(connection, 'send').mockReturnValue(true)
+      act(() => {
+        useConnectionStore.setState({ connection, isConnected: true })
+        useChatStore.getState().sendMessage(content, {
+          clientMessageId, mediaRefs: sentRefs, attachments: [
+            { type: 'file', url: '/api/v1/media/sent-offer', filename: 'offer.pdf', contentType: 'application/pdf' },
+            { type: 'file', url: '/api/v1/media/sent-brief', filename: 'brief.pdf', contentType: 'application/pdf' },
+          ],
+        })
+      })
+      expect(send.mock.calls.map(([frame]) => frame).filter(frame => frame.type === 'message')).toEqual([
+        expect.objectContaining({ type: 'message', session_id: SID, client_message_id: clientMessageId, content, media: sentRefs }),
+      ])
+      const pending = await ownBubble(content)
+      expect(pending).toHaveAttribute('data-message-id', clientMessageId)
+      expect(within(pending).getAllByTestId('chat-file-download').map(button => button.getAttribute('aria-label')))
+        .toEqual(['Download offer.pdf', 'Download brief.pdf'])
+
+      await deliverOwnReplay(saved)
+      const row = await ownBubble(content)
+      expect(row).toHaveAttribute('data-message-id', 'saved-document-pair')
+      const stored = useChatStore.getState().sessionsById[SID]?.messagesById['saved-document-pair']
+      expect(stored?.role === 'user' ? stored.attachments : undefined).toEqual(savedFiles)
+      expect(within(row).getAllByTestId('chat-file-download').map(button => button.getAttribute('aria-label')))
+        .toEqual(names.map(name => `Download ${name}`))
+      expect(within(row).getAllByTestId('chat-file-attachment').map(card => card.querySelector('[title]')?.getAttribute('title')))
+        .toEqual(names)
+      expect(screen.getAllByTestId('user-message')).toHaveLength(1)
+    })
+  })
+
+  it('downloads the retained folder file, not the omitted file of the same name, after mixed-list replay', async () => {
+    const content = 'Keep the signed offer and the appendix.'
+    const clientMessageId = 'client-mixed-file-list'
+    const draftUrl = '/api/v1/media/workspace/ws-1/draft-offer'
+    const signedUrl = '/api/v1/library/ws-1/download?path=signed%2Foffer.pdf'
+    const appendixUrl = '/api/v1/media/appendix-upload'
+    const saved = entry(10, {
+      id: 'saved-mixed-file-list', content, client_message_id: clientMessageId,
+      attachments: [
+        { type: 'file', path: 'signed/offer.pdf', size: 12, mime_type: 'application/pdf' },
+        { type: 'file', path: 'media://appendix-upload', size: 14, mime_type: 'application/pdf' },
+      ],
+    })
+    await withConnectedReplayThread(async () => {
+      const connection = new WsConnection({ onConnected() {}, onDisconnected() {}, onError() {} })
+      const send = vi.spyOn(connection, 'send').mockReturnValue(true)
+      const refs = ['media://workspace/ws-1/draft-offer', 'media://workspace/ws-1/signed-offer', 'media://appendix-upload']
+      act(() => {
+        useConnectionStore.setState({ connection, isConnected: true })
+        useChatStore.getState().sendMessage(content, {
+          clientMessageId, mediaRefs: refs, attachments: [
+            { type: 'file', url: draftUrl, filename: 'offer.pdf', contentType: 'application/pdf' },
+            { type: 'file', url: '/api/v1/media/workspace/ws-1/signed-offer', filename: 'offer.pdf', contentType: 'application/pdf' },
+            { type: 'file', url: appendixUrl, filename: 'appendix.pdf', contentType: 'application/pdf' },
+          ],
+        })
+      })
+      expect(send.mock.calls.map(([frame]) => frame).filter(frame => frame.type === 'message')).toEqual([
+        expect.objectContaining({ type: 'message', session_id: SID, client_message_id: clientMessageId, content, media: refs }),
+      ])
+      const pending = within(await ownBubble(content))
+      expect(pending.getAllByRole('button', { name: 'Download offer.pdf' })).toHaveLength(2)
+      expect(pending.getAllByTestId('chat-file-attachment')).toHaveLength(3)
+
+      await deliverOwnReplay(saved)
+      const row = await ownBubble(content)
+      expect(row).toHaveAttribute('data-message-id', 'saved-mixed-file-list')
+      expect(screen.getAllByTestId('user-message')).toHaveLength(1)
+      const files = within(row)
+      expect(files.getAllByTestId('chat-file-attachment')).toHaveLength(2)
+      await expectMixedFileDownloads(files, { draftUrl, signedUrl, appendixUrl })
+    })
+  })
+
+  it.each([
+    { scenario: 'keeps one complete saved file list across replay and REST', firstHasList: true },
+    { scenario: 'keeps the ordered file names and bytes when the list arrives late', firstHasList: false },
+  ])('$scenario', async ({ firstHasList }) => {
+    const content = 'Here are both versions of my offer and the appendix.'
+    const clientMessageId = 'client-three-files'
+    const savedId = 'saved-three-files'
+    const neighbors = {
+      before: entry(9, { content: 'My preceding message has no file.' }),
+      after: entry(11, { role: 'assistant', turn_id: 'documents-received', content: 'I received your documents.' }),
+    }
+    const refs = ['media://workspace/ws-1/draft-offer', 'media://workspace/ws-1/signed-offer', 'media://appendix-upload']
+    const uploadUrls = [mediaUrl('draft-offer'), mediaUrl('signed-offer'), '/api/v1/media/appendix-upload']
+    const savedUrls = [
+      '/api/v1/library/ws-1/download?path=drafts%2Foffer.pdf',
+      '/api/v1/library/ws-1/download?path=signed%2Foffer.pdf',
+      '/api/v1/media/appendix-upload',
+    ]
+    const names = ['offer.pdf', 'offer.pdf', 'appendix.pdf']
+    const bodies = ['draft bytes', 'signed bytes', 'appendix bytes']
+    const withoutList = entry(10, { id: savedId, content, client_message_id: clientMessageId })
+    const withList = { ...withoutList, attachments: ['drafts/offer.pdf', 'signed/offer.pdf', refs[2]].map((path, i): Attachment => ({
+      type: 'file', path, size: bodies[i].length, mime_type: 'application/pdf',
+    })) }
+    // A later assistant message proves the history response was applied, not just fetched.
+    const restOnlyText = 'I have now read the signed offer.'
+    const latest = attachmentPage([
+      neighbors.before, withList, neighbors.after,
+      entry(12, { role: 'assistant', turn_id: 'signed-offer-read', content: restOnlyText }),
+    ])
+    expectValidPage(latest, [pos(9), pos(10), pos(11), pos(12)], 4)
+    const { requests } = installFetch({ latest })
+    const downloads: string[] = []
+    const filenames: string[] = []
+    const network = globalThis.fetch
+    const bytesByAddress = new Map([...uploadUrls, ...savedUrls].map((url, i) => [url, bodies[i % bodies.length]]))
+    // Replace the fetch property, not the existing vi.fn that records history reads.
+    vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => {
+      const address = String(input)
+      const bytes = bytesByAddress.get(address)
+      if (bytes === undefined) return network(input, init)
+      downloads.push(address)
+      return Promise.resolve(new Response(bytes, { headers: { 'Content-Type': 'application/pdf' } }))
+    })
+    const blobs = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:late-list-file')
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      filenames.push(this.download)
+    })
+
+    const checkFiles = async (stage: string) => {
+      const target = await ownBubble(content)
+      expect(target).toHaveAttribute('data-message-id', savedId)
+      expect(screen.getAllByTestId('user-message').map(row => row.getAttribute('data-message-id')))
+        .toEqual([neighbors.before.id, savedId])
+      await ownBubble(neighbors.before.content ?? '')
+      expect(screen.getByText(neighbors.after.content ?? '', { exact: true })).toBeVisible()
+      const cards = within(target).getAllByTestId('chat-file-attachment')
+      expect(screen.getAllByTestId('chat-file-attachment'), `${stage}: neither neighbor gets a card`).toEqual(cards)
+      const controls = within(target).getAllByTestId('chat-file-download')
+      expect(cards.map(card => card.querySelector('[title]')?.getAttribute('title')), `${stage}: names are per file`).toEqual(names)
+      expect(controls.map(control => control.getAttribute('aria-label'))).toEqual(names.map(name => `Download ${name}`))
+      const start = filenames.length
+      for (const [index, control] of controls.entries()) {
+        fireEvent.click(control)
+        await waitFor(() => expect(filenames).toHaveLength(start + index + 1))
+      }
+      if (firstHasList) {
+        expect.soft(downloads.slice(start), `${stage}: each file downloads from its saved address`).toEqual(savedUrls)
+      }
+      expect(filenames.slice(start)).toEqual(names)
+      // Ordered Blob contents, not filenames, distinguish the two identically named PDFs.
+      expect(await Promise.all(blobs.mock.calls.slice(start).map(([blob]) => {
+        if (!('text' in blob)) throw new Error('A download did not create a Blob.')
+        return blob.text()
+      })), `${stage}: each saved filename downloads its own bytes`).toEqual(bodies)
+    }
+
+    cacheSavedChatIdentity()
+    await withVirtualizerMetrics(async () => {
+      useSessionStore.setState({ activeSessionId: SID, activeAgentId: 'agent-1' })
+      useConnectionStore.setState({ isConnected: true })
+      const view = await mountScreen()
+      try {
+        const connection = new WsConnection({ onConnected() {}, onDisconnected() {}, onError() {} })
+        const send = vi.spyOn(connection, 'send').mockReturnValue(true)
+        act(() => {
+          useConnectionStore.setState({ connection, isConnected: true })
+          useChatStore.getState().sendMessage(content, {
+            clientMessageId, mediaRefs: refs, attachments: uploadUrls.map((url, i) => ({
+              type: 'file', url, filename: names[i], contentType: 'application/pdf',
+            })),
+          })
+        })
+        expect(send.mock.calls.map(([frame]) => frame).filter(frame => frame.type === 'message')).toEqual([
+          expect.objectContaining({ type: 'message', session_id: SID, client_message_id: clientMessageId, content, media: refs }),
+        ])
+        expect(await ownBubble(content)).toHaveAttribute('data-message-id', clientMessageId)
+        // Only the client-compatibility case starts without attachments: persistUserMessage appends the message and list together.
+        await deliverOwnReplay(firstHasList ? withList : withoutList, neighbors)
+        await checkFiles('first saved message')
+        await deliverOwnReplay(withList, neighbors)
+        await checkFiles('same message replayed with the complete list')
+
+        const historyReads = () => requests.map(request => new URL(request, 'http://localhost'))
+          .filter(url => url.pathname === `/api/v1/sessions/${SID}/messages`)
+        expect(historyReads(), 'only WebSocket replay has supplied the list so far').toEqual([])
+        expect(screen.queryByText(restOnlyText, { exact: true })).not.toBeInTheDocument()
+        await act(async () => { await useChatStore.getState().loadLatestHistory(SID, OWN_PAGE_SIZE) })
+        expect(historyReads().map(url => Object.fromEntries(url.searchParams)), 'exactly one latest history request')
+          .toEqual([{ limit: String(OWN_PAGE_SIZE.limit), min_rows: String(OWN_PAGE_SIZE.min_rows) }])
+        expect(useChatStore.getState().sessionsById[SID]?.history.requests.latest.status).toBe('idle')
+        await waitFor(() => expect(screen.getByText(restOnlyText, { exact: true }), 'the history answer reached the reader').toBeVisible())
+        await checkFiles('same list delivered again via REST')
+      } finally {
+        view.unmount()
+      }
     })
   })
 
