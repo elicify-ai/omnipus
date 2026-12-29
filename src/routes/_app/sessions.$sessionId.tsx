@@ -416,6 +416,9 @@ function RedirectPendingStatus() {
   )
 }
 
+/** How long a chat link waits for the chat's details before it gives up. */
+export const SESSION_DETAIL_WAIT_MS = 20_000
+
 export const Route = createFileRoute('/_app/sessions/$sessionId')({
   component: SessionRoute,
   // The loader waits for the chat's own details: say so while that read is slow.
@@ -436,15 +439,30 @@ export const Route = createFileRoute('/_app/sessions/$sessionId')({
     // subagent span reconstruction, or composer/replay lifecycle. This was a
     // real, confirmed bug for every session deep link (/#/sessions/{id}) —
     // do not reintroduce the store write here.
+    let waitTimer: ReturnType<typeof setTimeout> | undefined
+    // Rejects before it aborts, so the person reads this message and not the
+    // aborted request's own error. Every load gets a new controller, so Try
+    // again starts a new request.
+    const waitEnded = new Promise<never>((_, reject) => {
+      waitTimer = setTimeout(() => {
+        reject(new Error('This chat is taking too long to open. Try again.'))
+        abortController.abort()
+      }, SESSION_DETAIL_WAIT_MS)
+    })
     try {
       const { fetchSessionDetail } = await import('@/lib/api')
-      const detail = await fetchSessionDetail(params.sessionId, { signal: abortController.signal })
+      const detail = await Promise.race([
+        fetchSessionDetail(params.sessionId, { signal: abortController.signal }),
+        waitEnded,
+      ])
       return detail ?? null
     } catch (err) {
       if (isApiError(err) && err.status === 404) {
         return null
       }
       throw err
+    } finally {
+      clearTimeout(waitTimer)
     }
   },
 })
