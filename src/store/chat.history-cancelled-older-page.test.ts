@@ -7,6 +7,7 @@
 // carrier and whichever page holds the marker.
 // Real transport, real store, real REST client and history actions; only the
 // socket, fetch and clock are substituted.
+import { llmErrorUserMessages } from '@/lib/api/generated/llm-error-messages'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Message } from '@/lib/api/generated/openapi-types'
 import type { ReplayMessageFrame, ServerFrame, SessionStateFrame } from '@/lib/api/generated/asyncapi-types'
@@ -91,9 +92,9 @@ async function loadDirectly() {
 }
 
 describe('#1418 family: a cancelled reply on an older page shows as interrupted once loaded', () => {
-  it('direct load: the reply loaded with its marker shows (interrupted)', async () => {
+  it('direct load: the reply loaded with its marker keeps the Stop sentence', async () => {
     const direct = await loadDirectly()
-    expect(direct.suffix).toBe('(interrupted)')
+    expect(direct.suffix).toBe(llmErrorUserMessages.turn_canceled)
     expect(direct.content).toBe('The report starts with')
   })
 
@@ -116,6 +117,6 @@ describe('#1418 family: a cancelled reply on an older page shows as interrupted 
     expect(reads, 'exactly one older REST read before the marker position').toHaveLength(1)
     expect(new URL(reads[0], 'http://localhost').searchParams.get('before')).toBe(pos(3))
     expect(storedReply(), 'same interrupted display and stored state as the direct load').toStrictEqual(direct)
-    expect(storedReply().suffix).toBe('(interrupted)')
+    expect(storedReply().suffix).toBe(llmErrorUserMessages.turn_canceled)
   })
 })
