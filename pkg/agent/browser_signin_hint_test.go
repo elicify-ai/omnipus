@@ -13,6 +13,7 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/providers"
+	"github.com/elicify-ai/omnipus/pkg/task"
 )
 
 const (
@@ -95,12 +96,16 @@ func TestSignInHint_StandsBehindTheResult(t *testing.T) {
 // A person reads a card in the web app only, so a scheduled run is not sent to one.
 func TestSignInHint_InAScheduledRun(t *testing.T) {
 	e := step52Start(t)
+	e.w.allow(t, "goal_claim")
 	const taskID = "hint-task"
-	sid := e.w.taskSession(t, taskID)
+	criteria := []task.AcceptanceCriterion{behaviorCriterion("the login page was read", "browser_get_text")}
+	e.w.taskWithGoal(t, taskID, criteria, criteria)
+	sid := e.w.startTask(t, taskID)
 	hintScript(e.w, sid,
 		hintOpen("open-login", e.pages.MainURL("/login")), autoToolCall("login", "browser_get_text", `{"selector":"body"}`),
-		hintOpen("open-code", e.pages.MainURL("/code")), autoToolCall("code", "browser_get_text", `{"selector":"body"}`))
-	e.w.fire(t, taskID, sid, "sign in")
+		hintOpen("open-code", e.pages.MainURL("/code")), autoToolCall("code", "browser_get_text", `{"selector":"body"}`),
+		autoToolCall("hint-claim", "goal_claim", `{"status":"blocked","evidence":"the hint row reached its pages"}`))
+	_ = waitForUnattendedRunEnd(t, e.w.al, taskID)
 
 	requireHint(t, e.w, sid, "login", fmt.Sprintf(hintNoCard, e.site))
 	got := e.w.provider.resultForCall(sid, "code")

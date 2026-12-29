@@ -122,7 +122,7 @@ func TestBrowserType_LoginForAnotherSite_AskForbidden_M41ThenM40b(t *testing.T) 
 // wrong-site refusal (M-41 first) inside a task run nobody can answer, so
 // the tail is M-75, whose last sentence is "Do not try again; report this."
 func TestBrowserType_TaskRun_NobodyToAsk_M41ThenM75(t *testing.T) {
-	ctx := tools.WithAutoDenyAsk(context.Background(), true)
+	ctx := tools.WithScheduledRun(context.Background(), true)
 	err := j3Choice(t, ctx, true,
 		[]credentials.CardInventoryEntry{j3Entry("ref-other", j3Stored, j3NewLabel)},
 		j3PageNow, "")
