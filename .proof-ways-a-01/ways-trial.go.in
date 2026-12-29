@@ -1,0 +1,470 @@
+package browser
+
+import (
+ "context"
+ "encoding/json"
+ "errors"
+ "fmt"
+ "net/http"
+ "net/http/httptest"
+ "os"
+ "regexp"
+ "strconv"
+ "strings"
+ "sync"
+ "testing"
+ "time"
+
+ "github.com/chromedp/cdproto/page"
+ "github.com/chromedp/cdproto/runtime"
+ "github.com/chromedp/chromedp"
+ "github.com/stretchr/testify/require"
+
+ "github.com/elicify-ai/omnipus/pkg/api/generated"
+ "github.com/elicify-ai/omnipus/pkg/tools/browser/webrtc"
+)
+
+var waysActions = [...]string{"retry", "close_open", "reload", "panel_reload", "other_address", "switch_back"}
+var waysURL = regexp.MustCompile(`(?:https?|wss?|chrome-extension)://[^\s"']+`)
+
+const waysEncoder = `(() => {
+ let arm;
+ window.waysArm = (next) => { arm = {...next, selected:null}; return true; };
+ window.waysDisarm = () => { arm = null; return true; };
+ const begin = causeProbeBegin;
+ causeProbeBegin = tab => {
+   const ticket=begin(tab);
+   if(arm && arm.selected === null && tab !== arm.exclude) {
+     const planned=arm; arm.selected=tab;
+     // Initiate a real main-frame navigation on this very capture target; the
+     // fixture server does not release the document until the native GUM call.
+     chrome.tabs.update(tab,{url:planned.url}).catch(err=>{
+       causeProbeError(ticket,'fixture_start_navigation',err);
+       window.waysSignal(JSON.stringify({seq:planned.seq, tab, error: causeProbeText(err?.message ?? err)}));
+     });
+   }
+   return ticket;
+ };
+ window.waysAcquire = target => {
+   if(arm && arm.selected !== null){
+     const previous = causeProbeHistory[causeProbeHistory.length - 1];
+     if(previous?.tabId !== arm.selected) return;
+     const planned=arm; arm=null;
+     window.waysSignal(JSON.stringify({seq:planned.seq, tab:planned.selected, target}));
+   }
+ };
+ return true;
+})()`
+
+// A fresh trial's response is withheld only once; Reload and close/reopen use
+// the same URL with a normal reply. The fuse sends no document and cannot
+// produce a qualified trial. It bounds HTTP-server cleanup if capture never starts.
+type waysHold struct {
+ seq int
+ offset time.Duration
+ start, abort chan struct{}
+ once, abortOnce sync.Once
+ mu sync.Mutex
+ hit bool
+ entered, acquired, released time.Time
+ chromeTab int
+ target, armError string
+}
+
+type waysGate struct { mu sync.Mutex; hold *waysHold }
+
+func (g *waysGate) set(h *waysHold) { g.mu.Lock(); g.hold=h; g.mu.Unlock() }
+func (g *waysGate) finish() {
+ g.mu.Lock(); h:=g.hold; g.hold=nil; g.mu.Unlock()
+ if h!=nil { h.abortOnce.Do(func(){close(h.abort)}) }
+}
+
+func (g *waysGate) note(seq, tab int, target, problem string) {
+ g.mu.Lock(); h:=g.hold; g.mu.Unlock()
+ if h==nil || h.seq!=seq {return}
+ h.mu.Lock()
+ if problem!="" { h.armError=problem; h.mu.Unlock(); return }
+ h.acquired,h.chromeTab,h.target=time.Now(),tab,target
+ h.mu.Unlock()
+ h.once.Do(func(){close(h.start)})
+}
+
+func (g *waysGate) serve(w http.ResponseWriter,r *http.Request) {
+ g.mu.Lock(); h:=g.hold; g.mu.Unlock()
+ if h!=nil && r.URL.Query().Get("trial")==strconv.Itoa(h.seq) && r.URL.Path=="/ways-hold" {
+  h.mu.Lock(); first:=!h.hit; h.hit=true
+  if first {h.entered=time.Now()}; h.mu.Unlock()
+  if first {
+   fuse:=time.NewTimer(1600*time.Millisecond); defer fuse.Stop()
+   select {
+   case <-h.start:
+     delay:=time.NewTimer(h.offset); defer delay.Stop()
+     select {case <-delay.C: case <-r.Context().Done(): return; case <-h.abort:return}
+   case <-r.Context().Done(): return
+   case <-h.abort: return
+   case <-fuse.C: w.WriteHeader(http.StatusNoContent); return
+   }
+   h.mu.Lock(); h.released=time.Now(); h.mu.Unlock()
+  }
+ }
+ _,_ = fmt.Fprint(w, `<!doctype html><meta charset="utf-8"><style>html,body{background:#2020d0}</style><title>Recovery picture B</title>`)
+}
+
+func (h *waysHold) timing(target string, tab int, start time.Time) map[string]any {
+ h.mu.Lock(); defer h.mu.Unlock()
+ elapsed:=func(t time.Time) any {if t.IsZero(){return nil}; return t.Sub(start).Microseconds()}
+ return map[string]any{"entered_us":elapsed(h.entered),"acquisition_signal_us":elapsed(h.acquired),"response_release_us":elapsed(h.released),
+  "release_target_matched":h.target==target && h.chromeTab==tab && tab>0 && !h.released.IsZero() && !h.acquired.IsZero() && !h.released.Before(h.acquired),"arm_error":h.armError}
+}
+
+func waysInstall(ctx context.Context, cs *CaptureSession,g *waysGate) (context.Context,error) {
+ cs.mu.Lock(); tab:=cs.tabCtx; cs.mu.Unlock()
+ if tab==nil {return nil,fmt.Errorf("no encoder tab for acquisition signal")}
+ listenTab(tab,func(ev any){
+  called,ok:=ev.(*runtime.EventBindingCalled)
+  if !ok || called.Name!="waysSignal" {return}
+  var x struct { Seq,Tab int; Target,Error string }
+  if json.Unmarshal([]byte(called.Payload),&x)==nil {g.note(x.Seq,x.Tab,x.Target,x.Error)}
+ })
+ lane,done:=within(ctx,tab); defer done()
+ if _,err:=ask(lane,runtime.AddBinding,runtime.AddBindingParams{Name:"waysSignal"});err!=nil {return nil,err}
+ return tab,runTab(lane,evaluateScript(waysEncoder,nil))
+}
+
+// True only for the observed abort followed by repeated exact native stream-ID
+// refusal. A wrong-tab signal, non-committing fuse or previous picture is not a sample.
+func waysSignature(p causePage) (bool, *int64) {
+ var gum, commit int64
+ abort, refusals:=false,0
+ for _,e:=range p.Events {
+  if e.TabID!=p.TabID {continue}
+  if e.Stage=="get_user_media_start" && gum==0 {gum=e.T}
+  if e.Stage=="main_navigation_commit" && !e.Blank && gum>0 && commit==0 {commit=e.T}
+  if e.API=="getUserMedia" && e.Name=="AbortError" && e.Message=="Failed due to shutdown" {abort=true}
+  if abort && e.API=="getMediaStreamId" && e.Message==causeRefusal {refusals++}
+ }
+ if commit==0||gum==0 { return false,nil }
+ delta:=commit-gum
+ return abort && refusals>=2,&delta
+}
+
+// This checks the instrument without Chrome. A response before the selected
+// acquisition, or a duplicate wait on the same address during Reload, fails.
+func TestHeldWaysGateRequiresMatchedAcquisition(t *testing.T) {
+ gate:=new(waysGate)
+ hold:=&waysHold{seq:41,start:make(chan struct{}),abort:make(chan struct{})}
+ gate.set(hold)
+ site:=httptest.NewServer(http.HandlerFunc(gate.serve))
+ defer func(){gate.finish();site.CloseClientConnections();site.Close()}()
+ ctx,cancel:=context.WithTimeout(t.Context(),2*time.Second);defer cancel()
+ address:=site.URL+"/ways-hold?trial=41"
+ received:=make(chan error,1)
+ go func(){
+  req,err:=http.NewRequestWithContext(ctx,http.MethodGet,address,nil)
+  if err==nil {
+   var res *http.Response
+   res,err=http.DefaultClient.Do(req)
+   if err==nil {res.Body.Close();if res.StatusCode!=http.StatusOK {err=fmt.Errorf("held response status %d",res.StatusCode)}}
+  }
+  received<-err
+ }()
+ require.Eventually(t,func()bool{hold.mu.Lock();defer hold.mu.Unlock();return !hold.entered.IsZero()},300*time.Millisecond,time.Millisecond)
+ gate.note(99,7,"not-the-trial","")
+ select {case err:=<-received:t.Fatalf("wrong trial released the navigation: %v",err);case <-time.After(25*time.Millisecond):}
+ gate.note(41,8,"the-target","")
+ select {case err:=<-received:require.NoError(t,err);case <-ctx.Done():t.Fatal("matched acquisition did not release an answer")}
+ require.Equal(t,true,hold.timing("the-target",8,time.Now())["release_target_matched"])
+ require.Equal(t,false,hold.timing("different-target",8,time.Now())["release_target_matched"])
+ again,_:=http.NewRequestWithContext(ctx,http.MethodGet,address,nil)
+ response,err:=http.DefaultClient.Do(again);require.NoError(t,err);defer response.Body.Close()
+ require.Equal(t,http.StatusOK,response.StatusCode)
+}
+
+func waysOffsets(attempt,qualified int) int {
+ if attempt<=6 || 2*qualified>=attempt-1 {return 0}
+ return [...]int{0,2,5,10}[(attempt-7)%4]
+}
+
+func waysStatus(t *testing.T, label string, errorValue error) string {
+ t.Helper()
+ if errorValue==nil {return ""}
+ return label+": "+waysURL.ReplaceAllString(errorValue.Error(),"<url>")
+}
+
+func waysIdentity(ctx context.Context) string { return string(chromedp.FromContext(ctx).Target.TargetID) }
+
+func waysOfferTimes(s *stallSignals,target string,since time.Time) [][]int64 {
+ s.mu.Lock(); defer s.mu.Unlock()
+ return stallTimes(s.offers[target],since)
+}
+
+func waysPicture(v stallToneViewer,deadline time.Time,start time.Time,trace *stallSignals,target string,want int) (int64,error) {
+ for {
+  m,err:=causeMeter(v)
+  if err!=nil {return 0,err}
+  picture:=m.Blue
+  switch want {case -1:picture=m.Blank;case 440:picture=m.Red}
+  if picture!=0 {
+   for _,offer:=range waysOfferTimes(trace,target,start) {
+    if offer[0]<=picture-start.UnixMilli() {return picture,nil}
+   }
+  }
+  if !time.Now().Before(deadline) {return 0,nil}
+  time.Sleep(35*time.Millisecond)
+ }
+}
+
+func TestLiveViewChromeHeldTabWaysOut(t *testing.T) {
+ skipBrowserInCI(t)
+ require.Equal(t, []string{"retry","close_open","reload","panel_reload","other_address","switch_back"}, waysActions[:])
+ chrome:=requireBrowserOrFail(t)
+ minutes,err:=strconv.Atoi(os.Getenv("WAYS_SECONDS"));require.NoError(t,err)
+ require.GreaterOrEqual(t,minutes,10)
+ cutoff:=time.Now().Add(time.Duration(minutes)*time.Second)
+ qualified,attempts:=0,0
+ for block:=1;time.Until(cutoff)>7*time.Second && qualified<72;block++ {
+  ok:=t.Run(fmt.Sprintf("browser-%d",block),func(t *testing.T){
+   waysBlock(t,chrome,cutoff,&attempts,&qualified)
+  })
+  if !ok {break}
+ }
+ causeNotice(t,"WAYS_END",map[string]any{"attempts":attempts,"qualified":qualified,"per_action":qualified/6})
+}
+
+func waysBlock(t *testing.T,chrome string, cutoff time.Time, attempts,qualified *int) {
+ t.Helper()
+ f:=newStallToneFixture(t,chrome,"held-ways")
+ panel:=f.manager.OperatorSessionID()
+ keeper:=f.startTone(t,panel,"a")
+ trace:=&stallSignals{offers:map[string][]stallMark{},requests:map[string][]stallMark{}}
+ receiver:=f.startViewer(t,panel,"ways-original",trace)
+ receiver.stillShows(t,440,12*time.Second)
+ active,_,err:=f.manager.ListTabs(panel);require.NoError(t,err);require.NotEmpty(t,active)
+ red:=active[0].ID
+ p:=waysPanel{v:receiver, id:"ways-original", epoch:1}
+ p.parent,p.cancel=context.WithCancel(t.Context());defer func(){ waysRetire(f,panel,&p) }()
+ ctx,cancel:=context.WithTimeout(t.Context(),5*time.Second)
+ bound, closeBound:=within(ctx,receiver.tab)
+ err=waysStartInput(bound,&p); closeBound()
+ if err!=nil {cancel();causeNotice(t,"WAYS_INVALID",map[string]any{"error":waysStatus(t,"establish original dedicated input peer",err)});t.Fatal(err)}
+ encoder,err:=waysInstall(ctx,receiver.capture,f.ways)
+ cancel(); require.NoError(t,err)
+ pageTrace:=causeReadPage(receiver.capture,waysIdentity(keeper),0)
+ require.True(t,pageTrace.Found,"find known positive-control tab in extension")
+ for i:=0;i<32 && *qualified<72 && time.Until(cutoff)>7*time.Second;i++ {
+  *attempts++
+  good,healthy:=waysTrial(t,f,panel,encoder,trace,&p,red,pageTrace.TabID,*attempts,*qualified)
+  if good { *qualified++ }
+  if !healthy { return }
+ }
+}
+
+func waysTrial(t *testing.T,f *stallToneFixture,panel string,encoder context.Context,trace *stallSignals,p *waysPanel,red string,redChrome,attempt,qualified int) (bool,bool) {
+ t.Helper()
+ start:=time.Now()
+ ctx,cancel:=context.WithTimeout(t.Context(),4*time.Second);defer cancel()
+ h:=&waysHold{seq:attempt,offset:time.Duration(waysOffsets(attempt,qualified))*time.Millisecond,start:make(chan struct{}),abort:make(chan struct{})}
+ f.ways.set(h);defer f.ways.finish()
+ url:=f.fixtureSite+"/ways-hold?trial="+strconv.Itoa(attempt)
+ payload,_:=json.Marshal(map[string]any{"seq":attempt,"exclude":redChrome,"url":url})
+ enc,end:=within(ctx,encoder)
+ err:=runTab(enc,evaluateScript("waysArm("+string(payload)+")",nil));end()
+ if err!=nil {causeNotice(t,"WAYS_INVALID",map[string]any{"trial":attempt,"error":waysStatus(t,"arm capture probe",err)});return false,false}
+ causeArm(t,p.v)
+ opened,err:=f.manager.OpenTabContext(ctx,panel)
+ if err!=nil {causeNotice(t,"WAYS_INVALID",map[string]any{"trial":attempt,"error":waysStatus(t,"open original",err)});return false,false}
+ target,id,err:=f.manager.activeTargetSnapshot(panel)
+ if err!=nil {causeNotice(t,"WAYS_INVALID",map[string]any{"trial":attempt,"error":waysStatus(t,"read original target",err)});return false,false}
+ identity:=string(id)
+ var observed causePage
+ var meter stallMeter
+ for end:=start.Add(2300*time.Millisecond);time.Now().Before(end);time.Sleep(70*time.Millisecond){
+  observed=causeReadPage(p.v.capture,identity,start.UnixMilli())
+  meter,err=causeMeter(p.v)
+  if err!=nil {break}
+  if match,_:=waysSignature(observed);match || meter.Blue!=0 {break}
+ }
+ disarm,done:=context.WithTimeout(encoder,300*time.Millisecond)
+ if stopErr:=runTab(disarm,evaluateScript("waysDisarm()",nil));stopErr!=nil && err==nil {err=stopErr};done()
+ held:=h.timing(identity,observed.TabID,start)
+ match,delta:=waysSignature(observed)
+ poisoned:=err==nil && match && held["release_target_matched"]==true && meter.Blue==0
+ action:=""
+ if poisoned {action=waysActions[qualified%len(waysActions)]}
+ causeNotice(t,"WAYS_ATTEMPT",map[string]any{"trial":attempt,"start":start.UnixMilli(),"offset_ms":h.offset.Milliseconds(),
+  "poisoned":poisoned,"action":action,"commit_minus_gum_ms":delta,"gate":held,"error":waysStatus(t,"verify poisoned tab",err),
+  "picture_ms":stallField(meter.Blue,start.UnixMilli()),"capture_page":observed})
+ cleanupID:=opened.ID
+ if poisoned {cleanupID=waysRecover(t,f,panel,p,trace,red,opened.ID,target,identity,url,attempt,action)}
+ reset,cancelReset:=context.WithTimeout(t.Context(),3*time.Second);defer cancelReset()
+ if _,err=f.manager.SwitchTabContext(reset,panel,red);err==nil && cleanupID!="" {
+  _,_,err=f.manager.CloseTabContext(reset,panel,cleanupID)
+ }
+ if err!=nil {causeNotice(t,"WAYS_RESET",map[string]any{"trial":attempt,"error":waysStatus(t,"restore separate control tab",err)});return poisoned,false}
+ if p.v.tab==nil || p.v.handle==nil {
+  waysRetire(f,panel,p)
+  p.epoch++
+  p.id=fmt.Sprintf("ways-reset-%d",p.epoch)
+  p.parent,p.cancel=context.WithCancel(t.Context())
+  err=waysAttachReceiver(reset,f,panel,p,false)
+  if err!=nil {causeNotice(t,"WAYS_RESET",map[string]any{"trial":attempt,"error":waysStatus(t,"reopen test viewer on red control",err)});return poisoned,false}
+ }
+ p.v.stillShows(t,440,3500*time.Millisecond)
+ return poisoned,true
+}
+
+// Navigation uses the exact recipient and active tab ID the product socket
+// gives the engine. A watch-only or never-dispatched command is not recovery.
+func waysNavigate(ctx context.Context,f *stallToneFixture,panel string,p *waysPanel,tab,kind,url string) error {
+ reached:=false
+ err:=f.manager.Live().InputContext(ctx,panel,p.id,LiveInput{Kind:kind,TabID:tab,URL:url,SourceContext:p.parent,Reached:&reached})
+ if err==nil && !reached {return fmt.Errorf("toolbar %s returned without reaching Chrome",kind)}
+ return err
+}
+
+func waysRecover(t *testing.T,f *stallToneFixture,panel string,p *waysPanel,trace *stallSignals,red,oldTab string,target context.Context,original,url string,trial int,action string) string {
+ t.Helper()
+ start:=time.Now(); deadline:=start.Add(5200*time.Millisecond)
+ ctx,done:=context.WithDeadline(t.Context(),deadline);defer done()
+ tabID,identity:=oldTab,original
+ failures:=[]string{}
+ note:=func(label string,err error) { if err!=nil { failures=append(failures,waysStatus(t,label,err)) } }
+ ready:=p.input!=nil
+ if action!="retry" && action!="panel_reload" {causeArm(t,p.v)}
+ switch action {
+ case "retry","panel_reload":
+  waysRetire(f,panel,p)
+  p.epoch++
+  p.id=fmt.Sprintf("ways-%s-%d",action,p.epoch)
+  p.parent,p.cancel=context.WithCancel(t.Context())
+  err:=waysAttachReceiver(ctx,f,panel,p,action=="panel_reload")
+  note("new panel attachment and media offer",err)
+  ready=p.input!=nil
+ case "reload": note("toolbar Reload",waysNavigate(ctx,f,panel,p,oldTab,"reload",""))
+ case "other_address": note("toolbar address",waysNavigate(ctx,f,panel,p,oldTab,"navigate",f.fixtureSite+"/ways-other"))
+ case "close_open":
+  _,_,err:=f.manager.CloseTabContext(ctx,panel,oldTab);note("close original tab",err)
+  if err==nil {
+   tabID=""
+   opened,err:=f.manager.OpenTabContext(ctx,panel);note("open replacement tab",err)
+   if err==nil {
+    tabID=opened.ID
+    _,id,targetErr:=f.manager.activeTargetSnapshot(panel);note("identify replacement tab",targetErr)
+    identity=string(id)
+    if targetErr==nil && identity!=original {
+     blank,waitErr:=waysPicture(p.v,start.Add(1500*time.Millisecond),start,trace,identity,-1);note("replacement blank picture observer",waitErr)
+     if blank==0 {note("open replacement tab",fmt.Errorf("replacement blank picture not qualified"))}
+     note("same address in replacement tab",waysNavigate(ctx,f,panel,p,tabID,"navigate",url))
+    }
+   }
+  }
+ case "switch_back":
+  _,err:=f.manager.SwitchTabContext(ctx,panel,red);note("switch away",err)
+  if err==nil {
+   m,watchErr:=causeReadUntil(p.v,start.Add(1400*time.Millisecond),440);note("different tab observer",watchErr)
+   if m.Red==0 {note("switch away",fmt.Errorf("different tab picture not observed"))}
+   _,err=f.manager.SwitchTabContext(ctx,panel,oldTab);note("switch back",err)
+  }
+ }
+ var picture int64
+ if p.v.handle!=nil && identity!="" && (action!="close_open" || identity!=original) {
+  var err error
+  picture,err=waysPicture(p.v,deadline,start,trace,identity,880);note("target picture observer",err)
+ }
+ if len(failures)==0 && picture==0 {failures=append(failures,"no newly qualified target picture within the observation window")}
+ // The old target may be gone. The replacement history is retained separately.
+ oldProbe:=causeReadPage(p.v.capture,original,start.UnixMilli())
+ var replacement *causePage
+ if identity!="" && identity!=original {probe:=causeReadPage(p.v.capture,identity,start.UnixMilli());replacement=&probe}
+ causeNotice(t,"WAYS_RECOVERY",map[string]any{"trial":trial,"action":action,"success":picture!=0,"picture_ms":stallField(picture,start.UnixMilli()),
+  "observed_ms":time.Since(start).Milliseconds(),"errors":failures,"input_peer_ready":ready,"replacement_target":identity!=original,
+  "offer_ms":waysOfferTimes(trace,identity,start),"original_capture_page":oldProbe,"replacement_capture_page":replacement})
+ return tabID
+}
+
+type waysPanel struct {
+ v stallToneViewer
+ id string
+ epoch int
+ parent context.Context
+ cancel context.CancelFunc
+ input *webrtc.DedicatedInputPeer
+}
+
+func waysRetire(f *stallToneFixture,panel string,p *waysPanel) {
+ if p.cancel!=nil {p.cancel()}
+ if p.input!=nil {p.input.Close();p.input=nil}
+ if p.v.handle!=nil {p.v.capture.CleanupViewerOffer(p.v.handle);p.v.handle=nil}
+ f.manager.Live().Detach(panel,p.id)
+}
+
+func waysAttachReceiver(ctx context.Context,f *stallToneFixture,panel string,p *waysPanel,reload bool) error {
+ m:=f.manager
+ cs:=p.v.capture
+ if err:=m.Live().AttachContext(ctx,panel,p.id,nil,nil);err!=nil {return fmt.Errorf("attach: %w",err)}
+ bound,done:=within(ctx,p.v.tab);defer done()
+ if reload {
+  if err:=runTab(bound,evaluateScript(`window.waysOldDocument=true`,nil));err!=nil {return fmt.Errorf("mark old receiver document: %w",err)}
+  if _,err:=ask(bound,page.Reload,page.ReloadParams{});err!=nil {return fmt.Errorf("reload receiver document: %w",err)}
+  for {
+   var fresh bool
+   err:=runTab(bound,evaluateScript(`window.waysOldDocument!==true && typeof window.waysResetVideo==='function'`,&fresh))
+   if err==nil && fresh {break}
+   if bound.Err()!=nil {return fmt.Errorf("new receiver document not loaded: %w",bound.Err())}
+   time.Sleep(30*time.Millisecond)
+  }
+ }
+ if err:=runTab(bound,evaluateScript(`(async()=>{if(document.readyState==='loading') await new Promise(r=>document.addEventListener('DOMContentLoaded',r,{once:true})); if(window.waysInputClose) window.waysInputClose(); window.waysResetVideo();})()`,nil,chromedp.EvalAwaitPromise));err!=nil {return fmt.Errorf("retire receiver peers: %w",err)}
+ inputDone:=make(chan error,1)
+ go func(){inputDone<-waysStartInput(bound,p)}()
+ mediaErr:=waysStartMedia(bound,f,panel,p,cs)
+ return errors.Join(mediaErr,<-inputDone)
+}
+
+func waysStartMedia(ctx context.Context,f *stallToneFixture,panel string,p *waysPanel,cs *CaptureSession) error {
+ if err:=f.manager.Live().RefreshCaptureFrameContext(ctx,panel,cs);err!=nil {return fmt.Errorf("refresh geometry: %w",err)}
+ if _,err:=cs.WaitConfirmedFrame(ctx,"",0);err!=nil {return fmt.Errorf("confirm geometry: %w",err)}
+ if err:=runTab(ctx,evaluateScript(stallViewerWatch,nil),tabStep(chromedp.Click(chromedp.CSS("#listen"))));err!=nil {return fmt.Errorf("create fresh media peer: %w",err)}
+ var offer string
+ if err:=runTab(ctx,evaluateScript("window.viewerOffer",&offer,chromedp.EvalAwaitPromise));err!=nil {return fmt.Errorf("make viewer offer: %w",err)}
+ answer,handle,err:=cs.HandleViewerOfferRequest(ctx,p.parent,uint64(p.epoch),p.id,offer)
+ if err!=nil {cs.CleanupViewerOffer(handle);return fmt.Errorf("negotiate viewer: %w",err)}
+ payload,_:=json.Marshal(answer)
+ if err=runTab(ctx,evaluateScript("window.acceptViewerAnswer("+string(payload)+")",nil,chromedp.EvalAwaitPromise));err!=nil {
+  cs.CleanupViewerOffer(handle);return fmt.Errorf("accept viewer answer: %w",err)
+ }
+ p.v.handle=handle
+ return nil
+}
+
+const waysInputOffer=`(async()=>{
+ const p=new RTCPeerConnection(); window.waysInputClose=()=>p.close();
+ p.createDataChannel('input-reliable',{protocol:'omnipus.input.v2'});
+ p.createDataChannel('input-hover',{protocol:'omnipus.input.v2',ordered:false,maxRetransmits:0});
+ window.waysInputAnswer=sdp=>p.setRemoteDescription({type:'answer',sdp});
+ await p.setLocalDescription(await p.createOffer());
+ if(p.iceGatheringState!=='complete') await new Promise(resolve=>{
+  const done=()=>{if(p.iceGatheringState==='complete'){p.removeEventListener('icegatheringstatechange',done);resolve();}};
+  p.addEventListener('icegatheringstatechange',done);done();
+ });
+ return p.localDescription.sdp;
+})()`
+
+func waysStartInput(ctx context.Context,p *waysPanel) error {
+ budget,cancel:=context.WithTimeout(ctx,3*time.Second);defer cancel()
+ states:=make(chan string,8)
+ peer:=webrtc.NewDedicatedInputPeer(p.parent,webrtc.Config{},p.epoch,0,func(context.Context,generated.BrowserInputFrame){},func([]byte)error{return nil},func(value string){select{case states<-value:default:}})
+ var offer string
+ err:=runTab(budget,evaluateScript(waysInputOffer,&offer,chromedp.EvalAwaitPromise))
+ if err==nil {
+  var answer string
+  answer,err=peer.Answer(budget,offer)
+  if err==nil {payload,_:=json.Marshal(answer);err=runTab(budget,evaluateScript("window.waysInputAnswer("+string(payload)+")",nil,chromedp.EvalAwaitPromise))}
+ }
+ if err==nil {
+  select { case state:=<-states: if state!="ready" {err=fmt.Errorf("%s",strings.TrimSpace(state))}; case <-budget.Done():err=budget.Err() }
+ }
+ if err!=nil {peer.Close();return fmt.Errorf("new dedicated input peer: %w",err)}
+ p.input=peer
+ return nil
+}

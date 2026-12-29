@@ -1,0 +1,221 @@
+package browser
+
+import (
+ "context"
+ "encoding/json"
+ "fmt"
+ "os"
+ "strconv"
+ "strings"
+ "sync"
+ "testing"
+ "time"
+
+ "github.com/chromedp/chromedp"
+ "github.com/stretchr/testify/require"
+)
+
+const stallObservation = 34 * time.Second
+const stallViewerWatch = `(() => {
+ const v = document.querySelector('video');
+ const m = window.stallMeter = {blank:0, blue:0, red:0, last:0, frames:0};
+ function observe() {
+   if (window.stallMeter !== m) return;
+   const k = window.pictureTone();
+   m.frames++; m.last = k;
+   if (k === 440 && !m.red) m.red = Date.now();
+   if (k === -1 && !m.blank) m.blank = Date.now();
+   if (k === 880 && !m.blue) m.blue = Date.now();
+   v.requestVideoFrameCallback(observe);
+ }
+ v.requestVideoFrameCallback(observe);
+ return true;
+})()`
+
+// Only these coarse messages from the existing capture page enter the receipts.
+// No capture configuration, SDP, text entered by a person, or Chrome IDs are printed.
+const stallReadEncoder = `(() => {
+ const s = window.__omnipusState;
+ if (!s) return {status:'missing-state',events:[]};
+ const stages = [
+ [/^control frame: action=recapture/,'recapture_received'],
+ [/equivalent initial replay/,'initial_replay'],
+ [/coalescing into a rerun/,'rerun_queued'],
+ [/targetTabId=/,'target_found'],
+ [/got streamId/,'stream_id_received'],
+ [/capture size /,'entering_get_user_media'],
+ [/MediaStream video=/,'media_stream_received'],
+ [/codec preference:/,'peer_preparing_offer'],
+ [/sending browser_capture_offer/,'offer_send_entered'],
+ [/capture attempt FAILED|capture FAILED/,'capture_error'],
+ [/Retrying once/,'capture_retry'],
+ [/WS (closed|open)/,'socket_changed'],
+ [/offer-answer timeout/,'answer_timeout'],
+ [/replaced tracks/,'tracks_replaced']];
+ const events = s.history.flatMap(({t, evt}) => {
+   const match = stages.find(([key]) => key.test(evt));
+   return match ? [{t,stage:match[1]}] : [];
+ });
+ return {status:s.status, wsState:s.wsState, iceState:s.iceState, connState:s.connState, events};
+})()`
+
+type stallMark struct {
+ at time.Time
+ gen, attempt int
+}
+
+type stallSignals struct {
+ mu sync.Mutex
+ offers, requests map[string][]stallMark
+}
+
+func (s *stallSignals) offer(target string, gen, attempt int) {
+ at := time.Now()
+ s.mu.Lock()
+ defer s.mu.Unlock()
+ s.offers[target] = append(s.offers[target], stallMark{at, gen, attempt})
+}
+
+func (s *stallSignals) recapture(f CaptureFrameState) {
+ at := time.Now()
+ s.mu.Lock()
+ defer s.mu.Unlock()
+ s.requests[f.TargetID] = append(s.requests[f.TargetID], stallMark{at, int(f.Generation), 0})
+}
+
+func (s *stallSignals) logCapture(format string, _ ...any) {
+ // Keep event kinds, never format SDP, addresses, tokens, or arbitrary errors.
+ for _, shape := range []struct{ contains, stage string }{
+  {"fresh capture is required", "old_ingest_closed"},
+  {"reporting ingest", "ingest_loss_detected"},
+  {"in flight", "recapture_in_flight"},
+  {"automatic recovery", "auto_recovery"},
+  {"history ingest offer failed", "offer_rejected"},
+ } {
+  if strings.Contains(format, shape.contains) { fmt.Printf("STALL_RELAY %d %s\n", time.Now().UnixMilli(), shape.stage); return }
+ }
+}
+
+func stallTimes(marks []stallMark, since time.Time) [][]int64 {
+ out := make([][]int64, 0, len(marks))
+ for _, e := range marks {
+  if !e.at.Before(since) { out = append(out, []int64{e.at.Sub(since).Milliseconds(), int64(e.gen), int64(e.attempt)}) }
+ }
+ return out
+}
+
+type stallMeter struct { Blank, Blue, Red int64; Last, Frames int }
+
+func (v stallToneViewer) stillShows(t *testing.T, want int, budget time.Duration) {
+ t.Helper()
+ var seen int
+ for deadline := time.Now().Add(budget); time.Now().Before(deadline); time.Sleep(80*time.Millisecond) {
+  ctx, cancel := context.WithTimeout(v.tab, 1500*time.Millisecond)
+  err := runTab(ctx, evaluateScript("window.pictureTone()", &seen))
+  cancel()
+  require.NoError(t, err, "viewer control probe responds")
+  if seen == want { return }
+ }
+ require.Equal(t, want, seen, "fixture receiver must decode its known control colour")
+}
+
+func stallEncoderEnd(cs *CaptureSession, from int64) any {
+ cs.mu.Lock()
+ tab := cs.tabCtx
+ cs.mu.Unlock()
+ if tab == nil { return map[string]string{"status":"no-encoder-target"} }
+ var page struct {
+  Status, WSState, ICEState, ConnState string
+  Events []struct { T int64; Stage string }
+ }
+ ctx, end := context.WithTimeout(tab, 2*time.Second)
+ defer end()
+ if err := runTab(ctx, evaluateScript(stallReadEncoder, &page)); err != nil {
+  return map[string]string{"status":"encoder-read-failed"}
+ }
+ result := page.Events[:0]
+ for _, e := range page.Events {
+  if e.T >= from { e.T -= from; result = append(result, e) }
+ }
+ page.Events = result
+ return page
+}
+
+func stallField(ms, start int64) any {
+ if ms == 0 { return nil }
+ return ms - start
+}
+
+func TestLiveViewChromeNewTabStallDiagnostic(t *testing.T) {
+ skipBrowserInCI(t)
+ count, err := strconv.Atoi(os.Getenv("STALL_COUNT"))
+ require.NoError(t, err)
+ require.Positive(t, count)
+ f := newStallToneFixture(t, requireBrowserOrFail(t), "new-tab-stall")
+ panel := f.manager.OperatorSessionID()
+ old := f.startTone(t, panel, "a")
+ bTab, err := f.manager.OpenTabContext(context.Background(), panel)
+ require.NoError(t, err)
+ b := f.startTone(t, panel, "b")
+ f.switchTab(t, panel, 0, old)
+ trace := &stallSignals{offers: map[string][]stallMark{}, requests: map[string][]stallMark{}}
+ viewer := f.startViewer(t, panel, "stall-viewer", trace)
+ viewer.stillShows(t, 440, 20*time.Second)
+ f.switchTab(t, panel, bTab.Index, b) // same switch-before-open history as the original test
+ viewer.stillShows(t, 880, 20*time.Second)
+ for i := 1; i <= count; i++ {
+  f.switchTab(t, panel, 0, old)
+  viewer.stillShows(t, 440, 20*time.Second)
+  if i == 1 { runStallToneCDP(t, b, evaluateScript("window.stopTone()", nil, chromedp.EvalAwaitPromise)) }
+  if !stallOpenCase(t, f, panel, viewer, trace, i) { break }
+ }
+}
+
+func stallOpenCase(t *testing.T, f *stallToneFixture, panel string, viewer stallToneViewer, trace *stallSignals, n int) bool {
+ t.Helper()
+ fmt.Printf("STALL_BEGIN version=%s block=%s repeat=%d\n", os.Getenv("STALL_VERSION"), os.Getenv("STALL_BLOCK"), n)
+ runStallToneCDP(t, viewer.tab, evaluateScript(stallViewerWatch, nil))
+ start := time.Now()
+ ctx, end := context.WithDeadline(context.Background(), start.Add(stallObservation))
+ defer end()
+ opened, err := f.manager.OpenTabContext(ctx, panel)
+ require.NoError(t, err, "fixture must open real selected tab")
+ require.True(t, opened.Active)
+ openedAt := time.Since(start)
+ newTab := f.startTone(t, panel, "b-loading")
+ target := string(chromedp.FromContext(newTab).Target.TargetID)
+ var meter stallMeter
+ painted := false
+ // Preserve the loading page and tone first, then paint B; old frames are red.
+ // Do not wait any longer than the original 12 seconds before painting B.
+ for {
+  probe, stop := context.WithTimeout(viewer.tab, 1500*time.Millisecond)
+  evalErr := runTab(probe, evaluateScript("window.stallMeter", &meter))
+  stop()
+  require.NoError(t, evalErr, "viewer probe must be responsive; not a media stall")
+  if !painted && (meter.Blank != 0 || time.Since(start) >= 12*time.Second) {
+   runStallToneCDP(t, newTab, evaluateScript(`document.body.style.background = "#2020d0"`, nil))
+   painted = true
+  }
+  if meter.Blue != 0 || ctx.Err() != nil { break }
+  time.Sleep(80*time.Millisecond)
+ }
+ trace.mu.Lock()
+ offers, requests := stallTimes(trace.offers[target], start), stallTimes(trace.requests[target], start)
+ trace.mu.Unlock()
+ status := "ok"
+ if len(offers) == 0 && meter.Blue == 0 && meter.Blank == 0 { status = "no_offer_no_picture" } else if meter.Blue == 0 { status = "no_unique_picture" } else if len(offers) == 0 { status = "instrument_missing_offer" }
+ row := map[string]any{"version":os.Getenv("STALL_VERSION"), "block":os.Getenv("STALL_BLOCK"), "repeat":n,
+   "status":status,"opened_ms":openedAt.Milliseconds(), "observed_ms":time.Since(start).Milliseconds(),
+   "offers":offers,"recaptures":requests,"blue_ms":stallField(meter.Blue,start.UnixMilli()),
+   "blank_ms":stallField(meter.Blank,start.UnixMilli()), "old_ms":stallField(meter.Red,start.UnixMilli()),
+   "last_picture":meter.Last,"presented_frames":meter.Frames}
+ if status != "ok" { row["capture_page"] = stallEncoderEnd(viewer.capture, start.UnixMilli()) }
+ data, err := json.Marshal(row)
+ require.NoError(t, err)
+ fmt.Printf("STALL_ROW %s\n", data)
+ require.NotEqual(t, "instrument_missing_offer", status, "visible blue is the positive control for the selected-target offer recorder")
+ // A hard stall leaves this page's serialized capture loop suspect. Start the
+ // next block on fresh Chrome rather than count that same incident repeatedly.
+ return status == "ok"
+}
