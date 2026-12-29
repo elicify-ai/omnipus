@@ -138,7 +138,6 @@ type webrtcStateFrameDecoder struct { // not-wire-format: decode-only test asser
 	Type      string `json:"type"`
 	Available bool   `json:"available"`
 	Active    *bool  `json:"active,omitempty"`
-	HasAudio  *bool  `json:"has_audio,omitempty"`
 	Reason    string `json:"reason,omitempty"`
 	SessionID string `json:"session_id,omitempty"`
 	// ReasonDetail is the free-text cause that accompanies the closed
