@@ -408,7 +408,7 @@ var blockedConfigKeys = []blockedConfigKey{
 	// Every field under sandbox.* is a security control: mode, god_mode,
 	// god_mode_allowed, tool_policies, command_rules, auto_approve,
 	// allowed_paths, allowed_exec_paths, filesystem_model, egress_allow_list,
-	// egress_allow_cidrs, allow_network_outbound, ssrf.*, audit_log,
+	// egress_allow_cidrs, ssrf.*, audit_log,
 	// skill_trust, prompt_injection_level, browser_evaluate_enabled. There is
 	// no non-security key in the namespace worth carving an exception for, and
 	// a subtree block is the only form that stays correct when a field is added.
@@ -522,8 +522,8 @@ var blockedConfigKeys = []blockedConfigKey{
 	},
 	{
 		Key:          "tools.exec",
-		Reason:       "it holds the egress proxy toggle for spawned processes",
-		ReadOKReason: "whether the egress proxy is enabled — the answer to 'why did my command's network access behave this way'",
+		Reason:       "it is the shell tool's section of config.json, which agents may not change",
+		ReadOKReason: "the shell tool's section of config.json, no credential material. Readable; the write stays blocked",
 	},
 	{
 		Key: "tools.mcp",
@@ -667,7 +667,7 @@ var blockedConfigKeys = []blockedConfigKey{
 			"messages and to whom — changing it would let an agent grant itself or another agent new " +
 			"recipients without the operator's approval — change it in Connectors > Configure " +
 			"(\"Starting messages\"), with PUT /api/v1/channels/{id}/outbound, or, for Omnipus, " +
-			"with set_channel_outbound, which always asks for approval",
+			"with set_channel_outbound",
 		ReadOKReason: "the posting list is enforcement configuration, not credential material — an " +
 			"agent must be able to see which targets a channel may start messages to (list_channels " +
 			"shows the same list), as with the ownership record above. The write stays blocked",
@@ -1289,13 +1289,6 @@ func isRestartRequired(key string) bool {
 		if strings.HasPrefix(key, prefix) || key == strings.TrimSuffix(prefix, ".") {
 			return true
 		}
-	}
-	// #1519 FR-036: the shell network proxy is read when the agent loop is
-	// built, so it is restart-gated too — including a write at its parent
-	// object (tools.exec), which carries it.
-	const execProxyKey = "tools.exec.enable_proxy"
-	if strings.HasPrefix(key, execProxyKey) || strings.HasPrefix(execProxyKey, key+".") {
-		return true
 	}
 	return false
 }

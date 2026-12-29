@@ -379,7 +379,6 @@ func newFakeTarget() *fakeTarget {
 
 func (f *fakeTarget) InstalledSkill(slug string) bool             { return f.installedSkills[slug] }
 func (f *fakeTarget) KnownTool(n string) bool                     { return f.knownTools[n] }
-func (f *fakeTarget) AlwaysAskTool(n string) bool                 { return f.alwaysAsk[n] }
 func (f *fakeTarget) ProviderConfigured(p string) bool            { return f.providers[p] }
 func (f *fakeTarget) GlobalMaxToolIterations() int                { return f.globalMax }
 func (f *fakeTarget) SeedToolPolicies(t string) map[string]string { return f.seeds[t] }

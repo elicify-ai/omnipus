@@ -5,8 +5,8 @@
 // the time choices that go with them (`allow_durations`); the card renders
 // exactly those and nothing else. No card offers a lasting allow: a lasting
 // Allow exists only as stored policy (Skills & Tools, or an agent's Tools
-// tab). The server gives the five exact-action tools and the always-ask tools
-// no time choice, so a person always sees the exact action.
+// tab). The server gives the exact-action tools no time choice, so a person
+// always sees the exact action.
 //
 // `ApprovalChoices` is the shared row the tool-approval panel and modal
 // render. `ApprovalCard` is the skill card's decision row: it renders the
@@ -57,7 +57,11 @@ interface ApprovalChoicesProps {
   denyRef?: Ref<HTMLButtonElement>
 }
 
-const BUTTON_CLASS = 'h-8 text-[length:var(--type-utility-xs-size)] flex-1 sm:flex-none'
+// On a phone the buttons fill their row, but never get narrower than their text:
+// a choice that does not fit goes to the next row, and one that is longer than
+// a whole row breaks into two lines.
+const BUTTON_CLASS =
+  'h-auto min-h-8 max-w-full whitespace-normal text-[length:var(--type-utility-xs-size)] grow shrink-0 sm:h-8 sm:whitespace-nowrap sm:grow-0'
 
 /** The decision buttons of a card, exactly the offered actions (C-24). */
 export function ApprovalChoices({
@@ -124,7 +128,7 @@ export function ApprovalChoices({
                 onClick={() => choose({ action: timedAction, duration })}
                 className={BUTTON_CLASS}
               >
-                <Clock size={14} aria-hidden="true" />
+                <Clock size={14} aria-hidden="true" className="hidden sm:block" />
                 {`${timedPrefix} ${durationWords(duration)}`}
               </Button>
             ))}
@@ -209,6 +213,8 @@ export function formatAllowanceEnd(iso: string, now: Date = new Date()): string 
 export const CHOICE_NOT_OFFERED = 'This choice is no longer offered. Choose Approve Once or a time limit.'
 /** C-24: a 500 stored nothing; the card stays answerable. */
 export const APPROVAL_NOT_SAVED = 'Could not save the approval. Nothing was changed.'
+/** A website login is approved by a signed-in person, never through an API token. */
+export const PERSON_SESSION_REQUIRED = 'Only a signed-in person can answer this. Sign in and answer again.'
 
 /**
  * What the card says when the server refused or could not store an answer
@@ -267,26 +273,4 @@ export function timedChoiceResult(
   if (reason && reason.startsWith(NOT_APPLIED_PREFIX)) return { message: reason, variant: 'warning' }
   const tail = reason ? `: ${reason.replace(/\.$/, '')}.` : '.'
   return { message: `${NOT_APPLIED_PREFIX}${tail}`, variant: 'warning' }
-}
-
-/**
- * The result line after a timed choice on a shell pre-flight card (P8 gate
- * R3, SFH-02; round 3 DV-06). The gateway accepts the time choice but leaves
- * recording to the shell, which stores the path or network allowance at its
- * pre-flight check after approval, before the program starts (a later
- * refusal leaves it recorded), so the reply has timed_allowance and no
- * expires_at. That is a
- * deferred record, not a failed save: say so, and name no end time the
- * server did not give. Any other reply returns undefined, and the caller
- * falls back to timedChoiceResult.
- */
-export function shellPreflightTimedResult(
-  resp: { applied?: { timed_allowance: boolean }; expires_at?: string },
-  agentName: string,
-): { message: string; variant: 'default' } | undefined {
-  if (resp.applied?.timed_allowance !== true || resp.expires_at) return undefined
-  return {
-    message: `Time choice accepted for ${agentName}. The shell records the allowance after approval.`,
-    variant: 'default',
-  }
 }
