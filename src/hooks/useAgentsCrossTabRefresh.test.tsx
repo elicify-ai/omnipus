@@ -80,4 +80,60 @@ describe('useAgentsCrossTabRefresh (agent-picker freshness fix, focus path)', ()
     })
     expect(invalidateSpy).not.toHaveBeenCalled()
   })
+
+  // One return to a tab fires both events, milliseconds apart.
+  describe('one return refreshes once', () => {
+    let now: number
+    let refreshes: () => number
+
+    beforeEach(() => {
+      now = 10_000
+      vi.spyOn(performance, 'now').mockImplementation(() => now)
+      const spy = vi.spyOn(queryClient, 'invalidateQueries').mockResolvedValue(undefined)
+      refreshes = () => spy.mock.calls.filter(([filters]) => filters?.queryKey?.[0] === 'agents').length
+      renderHook(() => useAgentsCrossTabRefresh())
+    })
+
+    const focus = () => act(() => { fireEvent(window, new Event('focus')) })
+    const becomeVisible = () => act(() => { fireEvent(document, new Event('visibilitychange')) })
+
+    it.each([
+      ['visible, then focus', becomeVisible, focus],
+      ['focus, then visible', focus, becomeVisible],
+    ])('%s: one refresh', (_name, first, second) => {
+      first()
+      now += 5
+      second()
+      expect(refreshes()).toBe(1)
+    })
+
+    it('the other event is ignored just under a second later, not a full second later', () => {
+      becomeVisible()
+      now += 999
+      focus()
+      expect(refreshes()).toBe(1)
+
+      now += 5_000
+      becomeVisible()
+      now += 1_000
+      focus()
+      expect(refreshes()).toBe(3)
+    })
+
+    it('two events of the same type are two returns', () => {
+      focus()
+      now += 5
+      focus()
+      expect(refreshes()).toBe(2)
+    })
+
+    it('only one event is ignored: the next return within the same second refreshes', () => {
+      becomeVisible()
+      now += 5
+      focus()
+      now += 100
+      focus()
+      expect(refreshes()).toBe(2)
+    })
+  })
 })
