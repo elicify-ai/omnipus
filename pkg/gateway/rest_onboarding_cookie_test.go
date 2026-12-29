@@ -18,6 +18,8 @@ package gateway
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -28,7 +30,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"golang.org/x/crypto/bcrypt"
 
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
@@ -43,7 +44,7 @@ import (
 // TestOnboardingIssuesSessionCookie_RoundTrip proves that a successful LOCAL
 // MODE onboarding both (a) sets the omnipus-session cookie bound to the
 // admin username, with the sign-in stored in browser_sessions.json whose
-// hash bcrypt-validates the cookie's secret part (FR-100, spec line 1304;
+// hash is the hex SHA-256 digest of the cookie's secret part (FR-100, spec line 1304;
 // spec line 287; FR-077), and (b) that cookie subsequently authenticates a
 // real /api/v1/* request through checkBearerAuth's store-resolved cookie
 // path (FR-092) — proving the two halves of the feature (onboarding issuance
@@ -96,7 +97,7 @@ func TestOnboardingIssuesSessionCookie_RoundTrip(t *testing.T) {
 	// Disk state (FR-100, spec line 1304 "Onboarding's last step signs the
 	// person's browser in" and spec line 287, P3-B ruling 1): the sign-in
 	// lives in browser_sessions.json, whose entry's id is the issued cookie's
-	// id prefix and whose hash bcrypt-validates the cookie's secret part
+	// id prefix and whose hash is the hex SHA-256 digest of the cookie's secret part
 	// (FR-077). The old single-slot session_token_hash write on config.json
 	// is gone (spec line 289).
 	entries := browserSessionEntriesOnDisk(t, tmpDir, "admin")
@@ -105,12 +106,10 @@ func TestOnboardingIssuesSessionCookie_RoundTrip(t *testing.T) {
 	require.True(t, splitOK, "the issued cookie must carry the <id>.<secret> form (FR-077)")
 	assert.Equal(t, entries[0]["id"], id, "the store entry's id is the cookie's id prefix")
 	entryHash, _ := entries[0]["hash"].(string)
-	require.NotEmpty(t, entryHash, "the store entry carries the bcrypt hash of the secret part")
-	require.NoError(
-		t,
-		bcrypt.CompareHashAndPassword([]byte(entryHash), []byte(secret)),
-		"the store entry's hash must bcrypt-validate the cookie's secret part (FR-077)",
-	)
+	require.NotEmpty(t, entryHash, "the store entry carries the encoded digest of the secret part")
+	digest := sha256.Sum256([]byte(secret))
+	require.Equal(t, hex.EncodeToString(digest[:]), entryHash,
+		"the store entry must hold SHA-256 of the cookie's secret part only")
 
 	// --- (b) the cookie subsequently authenticates a real /api/v1/* request ---
 	// al.GetConfig() reflects the just-persisted user because safeUpdateConfigJSON
@@ -128,6 +127,9 @@ func TestOnboardingIssuesSessionCookie_RoundTrip(t *testing.T) {
 	require.True(t, result.Authenticated, "the onboarding-issued cookie must authenticate a subsequent request")
 	require.NotNil(t, result.User)
 	assert.Equal(t, "admin", result.User.Username)
+	wrong, wrongResult := store.Authenticate(id + "." + laneCWrongSecret(secret))
+	require.Nil(t, wrong, "the onboarding cookie id is not sufficient without the right secret")
+	require.Equal(t, browsersession.AuthNone, wrongResult, "the wrong secret must remain refused")
 }
 
 // TestOnboardingCookieFailureReturns500 proves that when session-cookie

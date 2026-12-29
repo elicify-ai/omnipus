@@ -7,16 +7,9 @@
 //
 // THREE THINGS ABOUT THIS TOOL ARE DELIBERATE AND EASY TO "FIX" WRONGLY.
 //
-//  1. It is CAPTURE-class, not exempt (ADR-085 D5/FR-033/FR-035, amending
-//     the original FR-038 read-only classification): it DOES call
-//     controlledResult and CAN return {"deferred": true} while a human
-//     drives the tab — reading the page's accessible tree could describe a
-//     credential a human is mid-typing, exactly like a screenshot could
-//     capture one. It still calls NEITHER the D1 write lease NOR
-//     recordBrowserAction — capture-class is gated but neither leased nor
-//     per-call audited (it keeps its own metadata-only browser_snapshot
-//     event below). It still stands ALONE among the write-class action
-//     verbs in never fighting anyone for the lease.
+//  1. It only reads: it calls NEITHER the D1 write lease NOR
+//     recordBrowserAction, and it keeps its own metadata-only browser_snapshot
+//     event below.
 //
 //  2. Field VALUES are emitted unconditionally (FR-018, operator ruling).
 //     There is no include_values parameter and no role-based omission. A
@@ -183,14 +176,6 @@ func (t *SnapshotTool) Execute(ctx context.Context, args map[string]any) *tools.
 	// read-only. The defer is what makes a panicking or cancelled call
 	// release; a leaked count is a browser that can never be reclaimed.
 	defer mgr.EnterCall()()
-	// ADR-085 D5/FR-033/FR-035: browser_snapshot is CAPTURE-class — gated by
-	// controlledResult, but NO leaseWrite and NO recordBrowserAction. This
-	// is not an omission; the structural test in this package asserts the
-	// exact three-way partition (action / capture / exempt).
-	if result := controlledResult(ctx, mgr, key, owner, t.Name(), &t.browserAudit); result != nil {
-		return result
-	}
-
 	sessionCtx, err := mgr.SessionContext(ctx, sid)
 	if err != nil {
 		return tools.ErrorResult(fmt.Sprintf("%s: %s", t.Name(), err))
@@ -203,11 +188,6 @@ func (t *SnapshotTool) Execute(ctx context.Context, args map[string]any) *tools.
 	var lines []outlineLine
 	if err = pages.lookWhenLoaded(); err == nil {
 		lines, err = outlineOf(pages, t.Name(), frame)
-	}
-	// A person may have taken the browser meanwhile, and what they type is not
-	// for the agent.
-	if result := controlledResult(ctx, mgr, key, owner, t.Name(), &t.browserAudit); result != nil {
-		return result
 	}
 	if err != nil {
 		return tools.ErrorResult(c.pageError(sid, t.Name(), err))

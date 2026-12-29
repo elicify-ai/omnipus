@@ -1,0 +1,142 @@
+/* global AudioContext, MediaStream, clearInterval, document, setInterval */
+// Browser-side test instrument shared by the Chrome and Playwright cases.
+// A video frame and each *complete* audio window use the same AudioContext
+// clock. A window that straddles a presentation boundary cannot prove ordering.
+// The callers evaluate this file as one function expression.
+// eslint-disable-next-line @typescript-eslint/no-unused-expressions
+async (video, classify, oldHz, newHz, existingContext) => {
+  const ac = existingContext ?? new AudioContext();
+  await ac.resume();
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 1;
+  const pixel = canvas.getContext('2d', { willReadFrequently: true });
+  const fft = ac.createAnalyser(), silent = ac.createGain();
+  fft.fftSize = 2048;
+  const buffer = new Float32Array(fft.fftSize);
+  silent.gain.value = 0;
+  fft.connect(silent).connect(ac.destination);
+  const span = buffer.length / ac.sampleRate;
+  const frames = [], windows = [];
+  let frameID, input, previousTrack;
+  const probe = classify === 'probe' || classify === 'probe-start';
+  const samplePosition = probe ? [0.2, 0.75] : [0.5, 0.5];
+  const startPage = classify === 'probe-start' ? document.createElement('canvas') : null;
+  if (startPage) { startPage.width = 160; startPage.height = 96; }
+  const startPixels = startPage?.getContext('2d', { willReadFrequently: true });
+  const showsStartPage = (r, g, b) => {
+    if (!startPixels || Math.max(r, g, b) > 19) return false;
+    // The gateway's new-tab page has a #0a0a0b background and a #d4af37
+    // mark/button. Require the foreground too: a black decoder frame is not B.
+    startPixels.drawImage(video, 0, 0, startPage.width, startPage.height);
+    const { data } = startPixels.getImageData(0, 0, startPage.width, startPage.height);
+    let gold = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      if (Math.abs(data[i] - 212) <= 24 && Math.abs(data[i + 1] - 175) <= 24 && Math.abs(data[i + 2] - 55) <= 24) ++gold;
+    }
+    return gold >= 4; // multiple thumbnail pixels, not one compression artifact
+  };
+  const recordPicture = () => {
+    const [x, y] = samplePosition;
+    pixel.drawImage(video, video.videoWidth * x, video.videoHeight * y, 1, 1, 0, 0, 1, 1);
+    const [r, g, b] = pixel.getImageData(0, 0, 1, 1).data;
+    const picture = Math.min(r, g, b) > 220 ? 'blank' : showsStartPage(r, g, b) ? 'start' : probe
+      ? b > r + 80 && b > g + 80 ? 880 : g > r + 80 && g > b + 80 || Math.max(...[r,g,b].map(c => Math.abs(c-34))) < 14 ? 440 : 0
+      : r > b + 80 ? 440 : b > r + 80 ? 880 : 0;
+    frames.push({ at: ac.currentTime, picture });
+  };
+  // The old page can be static. Record the already-decoded picture for the
+  // positive control, then record new presentation only via frame callbacks.
+  if (video.readyState >= 2 && video.videoWidth > 0) recordPicture();
+  const present = () => {
+    recordPicture();
+    frameID = video.requestVideoFrameCallback(present);
+  };
+  frameID = video.requestVideoFrameCallback(present);
+  function level(hz) {
+    let c = 0, s = 0;
+    for (let i = 0; i < buffer.length; ++i) {
+      const a = 2 * Math.PI * hz * i / ac.sampleRate;
+      c += buffer[i] * Math.cos(a); s += buffer[i] * Math.sin(a);
+    }
+    return 2 * Math.hypot(c,s) / buffer.length;
+  }
+  const sample = setInterval(() => {
+    const track = video.srcObject?.getAudioTracks()[0];
+    if (track !== previousTrack) {
+      input?.disconnect();
+      input = track ? ac.createMediaStreamSource(new MediaStream([track])) : undefined;
+      input?.connect(fft); previousTrack = track;
+    }
+    const end = ac.currentTime;
+    fft.getFloatTimeDomainData(buffer);
+    const old = level(oldHz), next = level(newHz);
+    let energy = 0;
+    for (const sample of buffer) energy += sample * sample;
+    const rms = Math.sqrt(energy / buffer.length);
+    windows.push({ start:end-span, end, old, next, rms, hasTrack: Boolean(track) });
+  }, 16);
+  let marker;
+  const tone = n => n >= 0.02; // 8–10% of the generated steady-state peak
+  const summarize = () => {
+    const after = frames.filter(f => f.at >= marker);
+    const departed = after.find(f => f.picture === 'start' || f.picture === 'blank' || f.picture === newHz)?.at;
+    const replacement = after.find(f => f.picture === newHz)?.at;
+    const marked = windows.filter(w => w.start >= marker);
+    const next = marked.filter(w => tone(w.next));
+    const onNew = replacement === undefined ? [] : windows.filter(w => w.start >= replacement);
+    const peakRms = samples => samples.reduce((peak, w) => Math.max(peak, w.rms), 0);
+    const spanMs = samples => samples.length ? 1_000 * (samples.at(-1).end - samples[0].start) : 0;
+    // Only a *change of picture* ends a run. Repeated presentations of the
+    // same flat color must not split an audio window or hide early sound.
+    const runs = frames.filter((frame, i) => i === 0 || frames[i - 1].picture !== frame.picture);
+    let run = -1;
+    let newOnOld = 0, newOnBlank = 0, newOnPainted = 0, newOnUnknown = 0, newAcrossPictureChange = 0;
+    for (const w of next) {
+      while (run + 1 < runs.length && runs[run + 1].at <= w.start) ++run;
+      if (runs[run + 1]?.at < w.end) {
+        ++newAcrossPictureChange;
+        continue;
+      }
+      const picture = runs[run]?.picture;
+      if (picture === oldHz) ++newOnOld;
+      else if (picture === 'blank' || picture === 'start') ++newOnBlank;
+      else if (picture === newHz) ++newOnPainted;
+      else ++newOnUnknown;
+    }
+    return {
+      newOnOld, newOnBlank, newOnPainted, newOnUnknown, newAcrossPictureChange,
+      oldControl: windows.filter(w => w.end <= (marker ?? Infinity) && tone(w.old)).length,
+      oldPicture: frames.some(f => f.at <= (marker ?? Infinity) && f.picture === oldHz),
+      newPicture: replacement !== undefined,
+      blankPicture: after.some(f => f.picture === 'blank'),
+      startPicture: after.some(f => f.picture === 'start'),
+      oldAfterNew: windows.filter(w => departed !== undefined && w.start >= departed && tone(w.old)).length,
+      newBeforePicture: next.filter(w => replacement === undefined || w.end <= replacement).length,
+      newAfterPicture: next.filter(w => replacement !== undefined && w.start >= replacement).length,
+      newWindows: windows.filter(w => tone(w.next)).length,
+      quietWindows: windows.filter(w => !tone(w.old) && !tone(w.next)).length,
+      markedOld: marked.filter(w => tone(w.old)).length,
+      markedNew: next.length,
+      markedQuiet: marked.filter(w => !tone(w.old) && !tone(w.next)).length,
+      markedWindows: marked.length,
+      markedTrackWindows: marked.filter(w => w.hasTrack).length,
+      markedPeakRms: peakRms(marked),
+      markedSpanMs: spanMs(marked),
+      onNewPeakRms: peakRms(onNew),
+      onNewSpanMs: spanMs(onNew),
+      onNewWindows: onNew.length,
+      onNewTrackWindows: onNew.filter(w => w.hasTrack).length,
+      onNewQuietWindows: onNew.filter(w => !tone(w.old) && !tone(w.next)).length,
+    };
+  };
+  return {
+    mark: () => { marker = ac.currentTime; },
+    summary: summarize,
+    finish: async () => {
+      clearInterval(sample); video.cancelVideoFrameCallback(frameID);
+      input?.disconnect(); fft.disconnect(); silent.disconnect();
+      if (!existingContext) await ac.close();
+      return summarize();
+    },
+  };
+}

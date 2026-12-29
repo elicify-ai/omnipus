@@ -13,7 +13,9 @@
 // video painting). There is now exactly ONE code path, so nothing here needs to
 // steer which branch runs — the tests drive it purely with fake timers.
 
-import { installBrowserFrameCallbacks, confirmBrowserFrame } from './browserFrameTestUtils'
+import { confirmBrowserFrame } from '../../../tests/browser-live-picture-fixture'
+import { tabId, tabOperand } from '../../../tests/browser-live-tab-operand'
+import { installBrowserFrameCallbacks } from './browserFrameTestUtils'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent } from '@testing-library/react'
 import { act } from 'react'
@@ -131,10 +133,10 @@ function mountControllingWithFrame() {
   render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
   act(() => {
     callbacksRef.current?.onConnected?.()
+    callbacksRef.current?.onStatus?.({ type: 'browser_status', state: 'attached' })
   })
   act(() => {
     decodeFirstFrame()
-    callbacksRef.current?.onStatus?.({ type: 'browser_status', state: 'controlling' })
   })
   const container = screen.getByTestId('browser-live-frame')
   vi.spyOn(container, 'getBoundingClientRect').mockReturnValue({
@@ -160,6 +162,7 @@ function mountIdleWithFrame() {
   render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
   act(() => {
     callbacksRef.current?.onConnected?.()
+    callbacksRef.current?.onStatus?.({ type: 'browser_status', state: 'attached' })
   })
   act(() => {
     decodeFirstFrame()
@@ -251,8 +254,8 @@ describe('BrowserLiveView — mouse_move RAF coalescing', () => {
     })
 
     expect(mockSendInput.mock.calls.map(([input]) => input)).toEqual([
-      { kind: 'key_down', key: 'a', code: 'KeyA', key_code: 65, text: 'a', modifiers: 0 },
-      { kind: 'key_up', key: 'a', code: 'KeyA', key_code: 65, modifiers: 0 },
+      { kind: 'key_down', ...tabOperand(tabId.a), key: 'a', code: 'KeyA', key_code: 65, text: 'a', modifiers: 0 },
+      { kind: 'key_up', ...tabOperand(tabId.a), key: 'a', code: 'KeyA', key_code: 65, modifiers: 0 },
     ])
   })
 })
@@ -269,7 +272,7 @@ describe('BrowserLiveView — ADR-040 D2 driveMode refactor regression coverage'
     act(() => {
       fireEvent.pointerDown(container, { clientX: 20, clientY: 20 })
     })
-    // No browser_status('controlling') ack has arrived yet.
+    // No action or ownership acknowledgement precedes this gesture.
     mockSendInput.mockClear()
 
     act(() => {
@@ -362,9 +365,9 @@ describe('BrowserLiveView — a queued move never lands after a button transitio
       fireEvent.pointerUp(container, { clientX: 60, clientY: 60 })
     })
     const expected = [
-      [{ kind: 'mouse_move', x: 45, y: 45, modifiers: 0, capture_width: 1280, capture_height: 720 }],
-      [{ kind: 'mouse_move', x: 50, y: 50, modifiers: 0, capture_width: 1280, capture_height: 720 }],
-      [{ kind: 'mouse_up', x: 60, y: 60, button: 'left', modifiers: 0, capture_width: 1280, capture_height: 720 }],
+      [{ kind: 'mouse_move', ...tabOperand(tabId.a), x: 45, y: 45, modifiers: 0, capture_width: 1280, capture_height: 720 }],
+      [{ kind: 'mouse_move', ...tabOperand(tabId.a), x: 50, y: 50, modifiers: 0, capture_width: 1280, capture_height: 720 }],
+      [{ kind: 'mouse_up', ...tabOperand(tabId.a), x: 60, y: 60, button: 'left', modifiers: 0, capture_width: 1280, capture_height: 720 }],
     ]
     expect(mockSendInput.mock.calls).toEqual(expected)
     act(() => { vi.runAllTimers() })

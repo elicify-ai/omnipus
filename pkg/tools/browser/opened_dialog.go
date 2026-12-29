@@ -26,6 +26,7 @@ type dialogWatch struct {
 	ctx    context.Context // ends when a dialog opens, or with the tool call
 	tab    context.Context // lives as long as the tab
 	newTab *atomic.Value   // the address of the last tab that the page opened, a string
+	change *pageChange     // the page change of the tool call, nil without one
 }
 
 // watchForDialog starts to watch the tab of c. stop ends it.
@@ -40,7 +41,7 @@ func watchForDialog(c tabCall) (w dialogWatch, stop func()) {
 			newTab.Store(e.URL)
 		}
 	})
-	return dialogWatch{ctx, c.tab, newTab}, func() { end(nil) }
+	return dialogWatch{ctx, c.tab, newTab, c.change}, func() { end(nil) }
 }
 
 // openedTab returns the address of the last tab that the page opened, "" without
@@ -59,14 +60,16 @@ func (w dialogWatch) until(ctx context.Context) context.Context {
 
 // settle waits until a page change that the input began is over. A button sends
 // its form only after the browser has answered the click, in the next step of the page.
-// One question to the page later the change is announced.
-func (w dialogWatch) settle(c tabCall) {
+// One question to the page later the change is announced. It reports whether the page
+// answered that question.
+func (w dialogWatch) settle(c tabCall) (answered bool) {
 	limit, cancel := context.WithTimeout(w.until(c.call), settleQuestionTimeout)
 	defer cancel()
-	// The answer doesn't matter: without one the page is on its way out, and
-	// settle waits for the next.
-	_ = runTab(limit, evaluateScript("0", nil))
+	// Without an answer the page is on its way out, and settle waits for the next, or it
+	// is busy.
+	err := runTab(limit, evaluateScript("0", nil))
 	c.settle()
+	return err == nil
 }
 
 // settleQuestionTimeout is how long the page may take for that question.
@@ -102,9 +105,10 @@ func (w dialogWatch) conclude(tool string, pressed bool, missing string, result 
 	return nil
 }
 
-// errHalfDone marks a result that is no error, although a dialog came before the
-// call had done everything. A run of steps stops there.
-var errHalfDone = errors.New("a dialog came before everything was done")
+// errHalfDone marks a result that is no error, although the call has not done
+// everything: a dialog came before that, or a person has to answer a check first. A
+// run of steps stops there.
+var errHalfDone = errors.New("the call ended before everything was done")
 
 // endedByDialog makes the result of a click or drag, marked when a dialog cut it
 // short.
