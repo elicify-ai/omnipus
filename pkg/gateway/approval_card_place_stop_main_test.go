@@ -399,6 +399,22 @@ func (f *placementMainStopFixture) read(t *testing.T, kind string) []byte {
 		if header.Type == kind {
 			return raw
 		}
+		if kind == "pong" && header.Type == "error" {
+			// The released Stop notice is a typed, session-scoped error frame.
+			// It is not the synchronization barrier: still require the pong.
+			const stopped = "This turn was stopped before it finished."
+			var notice gen.ErrorFrame
+			require.NoError(t, json.Unmarshal(raw, &notice))
+			require.Equal(t, &f.main, notice.SessionId)
+			require.Nil(t, notice.ClientMessageId)
+			require.Nil(t, notice.FirstMessageError)
+			require.Equal(t, stopped, notice.Message)
+			require.NotNil(t, notice.Payload)
+			require.Equal(t, "turn_canceled", notice.Payload.LlmError.Code)
+			require.Equal(t, stopped, notice.Payload.LlmError.Message)
+			require.False(t, notice.Payload.LlmError.Retryable)
+			continue
+		}
 		require.NotContains(t, []string{"error", "send_refused"}, header.Type, "waiting for %s, got %s", kind, raw)
 	}
 }
