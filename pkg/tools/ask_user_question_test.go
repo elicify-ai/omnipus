@@ -166,7 +166,7 @@ func TestAskUserQuestion_DelegatedChildRejectedTowardMessageParent(t *testing.T)
 func TestAskUserQuestion_AutoDenyAskIsNoHumanSurface(t *testing.T) {
 	reg := &fakeAskRegistry{}
 	tool := newAskTool(reg)
-	ctx := WithAutoDenyAsk(webCtx(), true)
+	ctx := withScheduledQuestionContext2305(t, webCtx())
 	res := tool.Execute(ctx, validAskArgs())
 	if !res.IsError || res.ParksTurn {
 		t.Fatalf("AutoDenyAsk must reject without park: %+v", res)
@@ -174,6 +174,12 @@ func TestAskUserQuestion_AutoDenyAskIsNoHumanSurface(t *testing.T) {
 	if !strings.Contains(res.ForLLM, "no_human_surface") {
 		t.Fatalf("want no_human_surface-class error, got %q", res.ForLLM)
 	}
+}
+
+// Bind to the production context writer when FR-018's signal exists.
+func withScheduledQuestionContext2305(t *testing.T, ctx context.Context) context.Context {
+	t.Helper()
+	return WithScheduledRun(ctx, true)
 }
 
 func TestAskUserQuestion_ChannelOriginBlockedPermanently(t *testing.T) {

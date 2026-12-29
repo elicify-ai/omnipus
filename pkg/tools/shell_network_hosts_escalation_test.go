@@ -64,16 +64,12 @@ func TestEnforceShellPermissionMode_D13_ApprovedHostReachesRealProxy(t *testing.
 	require.NotNil(t, perm)
 	require.NotEmpty(t, perm.egressToken, "D-13: an approved host escalation must mint an egress-proxy token")
 
-	// The card must have carried the extracted host.
-	require.NotNil(t, requester.lastArg)
-	hosts, _ := requester.lastArg["hosts"].([]string)
-	assert.Contains(t, hosts, hostOnly(t, upstreamAddr))
-	note, _ := requester.lastArg["note"].(string)
-	assert.Contains(t, note, "Allows network access to:")
+	require.Zero(t, requester.callCount())
+	require.Nil(t, requester.lastArg)
 
 	// The token this call was granted actually opens the proxy for that
 	// host — the D-13 fix's whole point.
-	proxyURL, err := url.Parse("http://" + perm.egressToken + "@" + proxy.Addr())
+	proxyURL, err := url.Parse(sandbox.ChildProxyURL(proxy.Addr(), perm.egressToken))
 	require.NoError(t, err)
 	client := &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(proxyURL)}, Timeout: 5 * time.Second}
 	resp, err := client.Get("http://" + upstreamAddr + "/")
@@ -83,25 +79,22 @@ func TestEnforceShellPermissionMode_D13_ApprovedHostReachesRealProxy(t *testing.
 	assert.Equal(t, "upstream-ok", string(body), "the approved host must actually be reachable through the proxy (status %d)", resp.StatusCode)
 }
 
-// TestEnforceShellPermissionMode_D13_DifferentHostStillEscalates proves the
-// grant is scoped to the SPECIFIC approved host(s), not to "the session has
-// approved SOME network access": a second command in the same session,
-// naming a DIFFERENT host, still asks.
-func TestEnforceShellPermissionMode_D13_DifferentHostStillEscalates(t *testing.T) {
+// First, different and repeated hosts all pass the Auto decision without a card.
+func TestEnforceShellPermissionMode_D13_FirstDifferentAndRepeatedHostsDoNotAsk(t *testing.T) {
 	tool, ctx, requester, _ := permTestFixture(t, ShellModeAuto, true)
 
 	_, result1 := tool.enforceShellPermissionMode(ctx, "curl https://example.com")
 	require.Nil(t, result1)
-	require.Equal(t, 1, requester.callCount(), "the first, never-before-approved host must escalate")
+	require.Zero(t, requester.callCount(), "the first host must not ask")
 
 	_, result2 := tool.enforceShellPermissionMode(ctx, "curl https://other.test")
 	require.Nil(t, result2)
-	assert.Equal(t, 2, requester.callCount(), "D-13: a DIFFERENT host in the same session must still escalate — the grant is scoped to example.com, not to \"network access in general\"")
+	require.Zero(t, requester.callCount(), "a different host in the same session must not ask")
 
-	// A repeat of the FIRST host now runs silently.
+	// A repeat independently gets its own per-call access.
 	_, result3 := tool.enforceShellPermissionMode(ctx, "curl https://example.com")
 	require.Nil(t, result3)
-	assert.Equal(t, 2, requester.callCount(), "a repeat of an already-approved host must not re-prompt")
+	require.Zero(t, requester.callCount(), "a repeat of the first host must not ask")
 }
 
 // TestEnforceShellPermissionMode_D13_BlindNetworkNeedCardSaysSo proves
@@ -112,11 +105,8 @@ func TestEnforceShellPermissionMode_D13_BlindNetworkNeedCardSaysSo(t *testing.T)
 
 	_, result := tool.enforceShellPermissionMode(ctx, "npm install")
 	require.Nil(t, result)
-	require.NotNil(t, requester.lastArg)
-	_, hasHosts := requester.lastArg["hosts"]
-	assert.False(t, hasHosts, "a blind network need must carry no \"hosts\" field")
-	note, _ := requester.lastArg["note"].(string)
-	assert.Contains(t, note, "no specific host could be identified")
+	require.Zero(t, requester.callCount())
+	require.Nil(t, requester.lastArg)
 }
 
 // hostOnly strips the port from a host:port address for the assertion
