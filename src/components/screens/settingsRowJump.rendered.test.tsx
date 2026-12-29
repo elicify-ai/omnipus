@@ -420,6 +420,7 @@ async function portRow(): Promise<HTMLElement> {
 const WITNESS_PHRASES: Record<string, string[]> = {
   'model-providers': ['Model providers'], // The row is witnessed by its own "Model providers" block heading.
   'default-model': ['Change'],
+  'image-model': ['Image model'],
   'active-transcriber': ['Active transcriber'],
   'voice-input': ['Voice input'],
   'auto-recap': ['Auto recap'],
@@ -452,7 +453,6 @@ const WITNESS_PHRASES: Record<string, string[]> = {
   'shell-workspace-limit': ['Shell workspace limit'],
   'allowed-folders': ['Allowed folders'],
   'internal-network-addresses': ['Internal network addresses'],
-  'network-proxy-for-shell-commands': ['Network proxy for shell commands'],
   'connected-programs': ['Connected programs'], // retained S1 heading, Settings FR-075
   'custom-programs': ['Add a custom program'], // S1 UI state table's action
   'programs-in-web-chat': ['Agents may use connected programs for work that comes from the web chat'], // S1 FR-009
@@ -604,10 +604,10 @@ const WITNESS_KINDS: Record<string, WitnessKind> = {
   'god-mode': 'heading', // row 59; D-9 row 8: "God Mode" (the action button carries "…")
   'prompt-injection-defense': 'heading', // row 41: the row's own h3 name
   'rate-limits': 'heading', // row 47: "Rate limits per agent"
-  'network-proxy-for-shell-commands': 'heading', // row 40: h3
   storage: 'heading', // §2 read-only displays (line 170): the "Storage" heading
   // name-line rows — the row's/group's own name line or a read-only value;
   // the ONLY rows the own-text leg may witness (CHECK R10-01)
+  'image-model': 'name-line', // Create and change pictures, US-5.1: the named card.
   'shell-workspace-limit': 'name-line', // row 44: the row's own name line
   'allowed-folders': 'name-line', // row 45: the row's own name line
   'internal-network-addresses': 'name-line', // row 46: the row's own name line

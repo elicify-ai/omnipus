@@ -5,7 +5,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/chromedp/chromedp"
 	"github.com/stretchr/testify/require"
 )
 
@@ -43,15 +42,15 @@ func TestCaptureInputPressureThresholdAndAdmission(t *testing.T) {
 }
 
 func TestCaptureInputPressureWiredToChromeDispatch(t *testing.T) {
-	lv := newNavigateTestLiveView(t, func(context.Context, time.Duration, ...chromedp.Action) error {
+	lv := newNavigateTestLiveView(t, func(context.Context, time.Duration, ...tabAction) error {
 		time.Sleep(110 * time.Millisecond)
 		return nil
 	})
-	picture := installInputTestPicture(t, lv)
+	installInputTestPicture(t, lv)
 	cs := lv.mgr.CaptureSessionForPanel(lv.sessionID)
 	sent := make(chan string, 1)
 	cs.ingestSend = func(action string, _ *string, _, _, _ int) error { sent <- action; return nil }
-	err := lv.dispatchInputContext(context.Background(), "viewer", inputWithTestPicture(picture, LiveInput{Kind: "text", Text: "a"}))
+	err := lv.dispatchInputContext(context.Background(), "viewer", LiveInput{Kind: "text", Text: "a"})
 	require.NoError(t, err)
 	select {
 	case action := <-sent:

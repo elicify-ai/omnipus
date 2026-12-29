@@ -59,7 +59,11 @@ func cq2Caller(t *testing.T, f *wu6Fixture, caller string, god, auto bool) strin
 		inst, ok := f.al.GetRegistry().GetAgent(caller)
 		require.True(t, ok)
 		require.Equal(t, "deny", tools.ResolveEffectivePolicy(inst.LoadToolPolicy(), "list_channels"), "Q2-B: chat agent receives no channel-read permission")
-		require.Equal(t, "ask", tools.ResolveEffectivePolicy(inst.LoadToolPolicy(), "set_channel_outbound"), "Q2-B: real chat-agent policy is Ask")
+		want := "ask"
+		if god {
+			want = "allow"
+		}
+		require.Equal(t, want, tools.ResolveEffectivePolicy(inst.LoadToolPolicy(), "set_channel_outbound"), "#2305 FR-006: God Mode lifts the chat-agent Ask")
 	}
 	require.NotNil(t, f.al.AuditLogger(), "instrument: real boot audit logger enabled")
 	return sid

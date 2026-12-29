@@ -58,10 +58,10 @@ test('isolated wheel with intentional three-second page work then without page w
       if (count === 1) injectedWorkMs = after.blockedMs;
       else expect(after.blockedMs).toBe(injectedWorkMs);
       observations.push({ phase: count, checkpoint: 'after', sample: after, routes, viewerFeedbackMs: after.atMs - routes.find(r => r.kind === 'wheel')!.at, inputState: await page.locator('[data-input-mode="dedicated"]').getAttribute('data-input-state'), alerts: await browserLivePanel(page).getByRole('alert').allTextContents() });
-      // Recovery is explicit and recorded; the failed action is never replayed.
+      // Input comes back by itself and that is recorded; the failed action is never replayed.
       if (count === 1 && await page.locator('[data-input-mode="dedicated"]').getAttribute('data-input-state') === 'failed') {
-        observations.push({ checkpoint: 'explicit-retry-after-injected-work' });
-        await page.getByRole('button', { name: 'Retry input', exact: true }).click();
+        await expect(page.locator('[data-input-mode="dedicated"]')).toHaveAttribute('data-input-state', 'ready', { timeout: 15000 });
+        observations.push({ checkpoint: 'input-back-after-injected-work' });
       }
     }
     expect(errors).toEqual([]);

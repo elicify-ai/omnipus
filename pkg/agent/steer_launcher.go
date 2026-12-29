@@ -256,10 +256,11 @@ func (l *SteerLauncher) Launch(ctx context.Context, req steer.LaunchRequest) (st
 		}
 		return l.launchOrdinaryRoot(sessions, lifecycle, req, title, sessionType, targetIs3P, skillPreload)
 	}
-	// #891: the launching tool's ctx carries AutoDenyAsk when the parent runs
-	// unattended (task/trigger/headless). The child's turn is rebuilt later from
-	// its lifecycle record on a detached context, so the posture is persisted
-	// ON that record, in the launch's own write (reconstructSteeredTurn reads it).
+	// #891: the launching tool's ctx carries AutoDenyAsk when the parent's
+	// approvals are refused at once; a task run that waits for a person carries
+	// none. The child's turn is rebuilt later from its lifecycle record on a
+	// detached context, so the posture is persisted ON that record, in the
+	// launch's own write (reconstructSteeredTurn reads it).
 	result, err := l.launchSteered(ctx, sessions, lifecycle, req, title, sessionType, tools.ToolAutoDenyAsk(ctx), targetIs3P, skillPreload)
 	if err == nil {
 		l.inheritDelegatePermissions(lifecycle, req.SteeringSessionID, result.SessionID)
@@ -318,7 +319,21 @@ func (l *SteerLauncher) inheritDelegatePermissions(lifecycle *session.LifecycleS
 			})
 		return
 	}
+	if rec.Origin != nil && rec.Origin.Kind == session.OriginKindTask {
+		// A task run follows its task, not the Auto-approve button of the chat
+		// it hangs from; that chat's approvals still carry over.
+		l.al.ApprovalGrants().InheritFrom(parentSessionID, rec.ParentAgentID, childSessionID, rec.AgentID)
+		return
+	}
 	l.al.inheritSessionPermissions(parentSessionID, rec.ParentAgentID, childSessionID, rec.AgentID)
+	// A parent switched off after the child's first write reaches the child
+	// only here: store it too, or a restart would forget it.
+	if autoApprove, chosen := l.al.SessionModes().Get(childSessionID); chosen && !autoApprove {
+		if err := l.al.SetSessionAutoApprove(childSessionID, &autoApprove); err != nil {
+			logger.ErrorCF("agent", "steer: launch: the helper asks before steps that need approval, but that could not be saved for a restart",
+				map[string]any{"parent_session_id": parentSessionID, "child_session_id": childSessionID, "error": err.Error()})
+		}
+	}
 }
 
 // MaxSubagentTaskLabelUnits is the SubagentStartFrame wire cap for task_label
@@ -900,8 +915,22 @@ func (l *SteerLauncher) writeChildMetaAndHistory(
 	if steeringSessionID != "" {
 		patch.ParentSessionID = &steeringSessionID
 	}
+	asks, err := l.childAsksBeforeApproval(steeringSessionID, req.Origin)
+	if err != nil {
+		return fmt.Errorf("steer: launch: %w: %w", steer.ErrStoreWrite, err)
+	}
+	if asks {
+		patch.AutoApproveOff = &asks
+	}
 	if setErr := sessions.SetMeta(childID, patch); setErr != nil {
+		if asks {
+			return fmt.Errorf("steer: launch: %w: the new chat must ask before steps that need approval, "+
+				"and this could not be saved: %w", steer.ErrStoreWrite, setErr)
+		}
 		return fmt.Errorf("steer: launch: %w: owner/workspace/title: %w", steer.ErrStoreWrite, setErr)
+	}
+	if asks {
+		l.al.SessionModes().Set(childID, false)
 	}
 
 	if req.Task != "" {
@@ -924,6 +953,18 @@ func (l *SteerLauncher) writeChildMetaAndHistory(
 		}
 	}
 	return nil
+}
+
+// childAsksBeforeApproval reports whether a chat about to be launched starts
+// with a stored per-chat Auto-approve OFF: the chat of a task run when its task
+// asks before steps that need approval, whatever the parent chat has set, and
+// a helper when its parent chat has Auto-approve off.
+func (l *SteerLauncher) childAsksBeforeApproval(steeringSessionID string, origin steer.Origin) (bool, error) {
+	if origin.Kind == steer.OriginKindTask {
+		return l.al.taskAsksBeforeApproval(origin.TaskID)
+	}
+	autoApprove, chosen := l.al.SessionModes().Get(steeringSessionID)
+	return chosen && !autoApprove, nil
 }
 
 // withSkillPreload returns req with the requested skill's instructions
@@ -1168,7 +1209,8 @@ var turnRegisteredTestHook func(sessionID string, ts *turnState)
 // function did exactly that and hung a test for its full 10-minute timeout.
 // Mutate is the supported way to get atomicity here: it takes the lock once
 // and hands the caller the record.
-func (al *AgentLoop) dispatchSteeredSessionWithReservation(_ context.Context, sessionID string, gen int, reserved bool, runID string, bootSeq uint64) (steer.DispatchResult, error) {
+func (al *AgentLoop) dispatchSteeredSessionWithReservation(ctx context.Context, sessionID string, gen int, reserved bool, runID string, bootSeq uint64) (steer.DispatchResult, error) {
+	cardRevival, _ := ctx.Value(secretCardRevivalKey{}).(secretCardRevival)
 	lifecycle := al.GetSessionLifecycleStore()
 	if lifecycle == nil {
 		return steer.DispatchResult{}, fmt.Errorf("steer: dispatch: %w: no lifecycle store wired", steer.ErrStoreWrite)
@@ -1223,7 +1265,9 @@ func (al *AgentLoop) dispatchSteeredSessionWithReservation(_ context.Context, se
 	}
 
 	if !reserved {
-		admitted, position, concurrencyLimit, memoryLimited, configuredLimit := gate.tryAdmitRunDetail(sessionID, gen, runID, bootSeq)
+		admitted, position, concurrencyLimit, memoryLimited, configuredLimit := gate.tryAdmitRunDetail(steerQueueEntry{
+			sessionID: sessionID, generation: gen, runID: runID, bootSeq: bootSeq, cardRevival: cardRevival,
+		})
 		if !admitted {
 			if _, commitErr := commitSteeredExecutionState(lifecycle, claim, session.LifecycleQueued, ""); commitErr != nil {
 				gate.removeQueuedExecution(claim)
@@ -1264,7 +1308,7 @@ func (al *AgentLoop) dispatchSteeredSessionWithReservation(_ context.Context, se
 
 	secretInputs := al.queuedSecretWakeItems(claim)
 	hasOrdinaryInput := len(rec.PendingUserMessages) > 0
-	ts, buildErr := al.reconstructSteeredTurn(rec, nil)
+	ts, buildErr := al.reconstructSteeredTurnWithRevival(rec, nil, cardRevival)
 	if buildErr != nil {
 		al.drainSteerQueue(claim)
 		return steer.DispatchResult{}, fmt.Errorf("steer: dispatch: %w: reconstruct: %w", steer.ErrStoreWrite, buildErr)

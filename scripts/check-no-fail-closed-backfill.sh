@@ -45,6 +45,17 @@
 #   discusses the retired symbols by name in its own header comment
 #   documenting the rename (Guard 2's own guarded test file).
 #
+# THE DATED EXCEPTION (2026-12-03, hard constraint 6 in CLAUDE.md)
+#
+# tools.RegisterPolicyDefaults lets a build answer ask or deny for its tool
+# source's tools when no stored entry matches. It is for a build's own main
+# package, outside this tree: the second check below fails when any Go file
+# here outside a _test.go file mentions it (call, definition or function-value
+# alias), or its test hook SetPolicyDefaultsForTest, so the open build stays
+# exactly two layers. tools.SetToolSourceNames is restricted to pkg/agent and
+# pkg/tools. Their definitions in pkg/tools/policy_defaults.go are allowed.
+# Proof that both checks go red: check-no-fail-closed-backfill.test.sh.
+#
 # Exit: 0 clean, 1 offenders found, 2 the check itself could not run.
 
 set -uo pipefail
@@ -83,13 +94,91 @@ HITS="$(grep -rnE "$PATTERN" \
 
 # Drop comment-only lines: a retirement comment naming the symbol in prose is
 # the desired outcome, not a violation.
-OFFENDERS="$(printf '%s\n' "$HITS" \
-  | grep -v '^\s*$' \
-  | awk -F: '{ line=""; for (i=3; i<=NF; i++) line = line (i>3 ? ":" : "") $i;
-               sub(/^[ \t]+/, "", line);
-               if (line ~ /^\/\//) next;
-               print }' \
-  || true)"
+# drop_comments keeps grep -n hits whose code is not a // comment.
+drop_comments() {
+  awk -F: '/^[[:space:]]*$/ { next }
+           { line=""; for (i=3; i<=NF; i++) line = line (i>3 ? ":" : "") $i;
+             sub(/^[ \t]+/, "", line);
+             if (line ~ /^\/\//) next;
+             print }'
+}
+
+OFFENDERS="$(printf '%s\n' "$HITS" | drop_comments || true)"
+
+# Second check: bare identifiers (call, function-value alias, definition) of
+# RegisterPolicyDefaults and SetPolicyDefaultsForTest in non-test, non-comment
+# Go code outside their own definitions; and SetToolSourceNames outside pkg/agent
+# and pkg/tools. Uses git ls-files so linked worktrees under .worktrees/ are not
+# scanned.
+
+GO_FILES="$(git ls-files '*.go' 2>/dev/null)" || {
+  echo "check-no-fail-closed-backfill: git ls-files failed (not a git repository?)" >&2
+  exit 2
+}
+if [ -z "$GO_FILES" ]; then
+  echo "check-no-fail-closed-backfill: git ls-files returned no .go files" >&2
+  exit 2
+fi
+
+# Normalize grep's no-match status per batch, before xargs combines the
+# statuses. Do not mask read failures, even if a different batch finds a hit.
+scan_tracked_go() {
+  local pattern="$1"
+  shift
+  git ls-files -z -- '*.go' ':(exclude,glob)**/*_test.go' "$@" \
+    | xargs -0 bash -c '
+        pattern="$1"
+        shift
+        [ "$#" -gt 0 ] || exit 0
+        grep -nHE "$pattern" -- "$@"
+        case $? in
+          0|1) exit 0 ;;
+          *) exit 2 ;;
+        esac
+      ' bash "$pattern"
+}
+
+DEFAULTS_HITS="$(scan_tracked_go 'RegisterPolicyDefaults|SetPolicyDefaultsForTest')" || {
+  echo "check-no-fail-closed-backfill: failed to scan tracked Go files for policy defaults" >&2
+  exit 2
+}
+# Only the two definitions, and RegisterPolicyDefaults' own panic messages, are
+# allowed in policy_defaults.go; a call planted anywhere else in that file is an
+# offender like any other. Filter only after confirming the scan succeeded.
+DEFAULTS_HITS="$(printf '%s\n' "$DEFAULTS_HITS" \
+  | grep -vE '^pkg/tools/policy_defaults\.go:[0-9]+:(func (RegisterPolicyDefaults|SetPolicyDefaultsForTest)\(|[[:space:]]*panic\("tools: RegisterPolicyDefaults called )')"
+case $? in
+  0|1) ;;
+  *) echo "check-no-fail-closed-backfill: failed to filter policy default matches" >&2; exit 2 ;;
+esac
+DEFAULTS_OFFENDERS="$(printf '%s\n' "$DEFAULTS_HITS" | drop_comments)" || {
+  echo "check-no-fail-closed-backfill: failed to filter policy default comments" >&2
+  exit 2
+}
+
+SOURCE_NAMES_HITS="$(scan_tracked_go 'SetToolSourceNames' ':(exclude)pkg/agent' ':(exclude)pkg/tools')" || {
+  echo "check-no-fail-closed-backfill: failed to scan tracked Go files for tool-source names" >&2
+  exit 2
+}
+SOURCE_NAMES_OFFENDERS="$(printf '%s\n' "$SOURCE_NAMES_HITS" | drop_comments)" || {
+  echo "check-no-fail-closed-backfill: failed to filter tool-source name comments" >&2
+  exit 2
+}
+
+DEFAULTS_ALL="$(printf '%s\n%s' "$DEFAULTS_OFFENDERS" "$SOURCE_NAMES_OFFENDERS" | sed '/^$/d')"
+
+if [ -n "$DEFAULTS_ALL" ]; then
+  echo "check-no-fail-closed-backfill: FOUND engine code that registers a policy default layer or sets tool-source names:" >&2
+  echo "" >&2
+  printf '%s\n' "$DEFAULTS_ALL" >&2
+  echo "" >&2
+  echo "tools.RegisterPolicyDefaults is the dated exception to hard constraint 6 (CLAUDE.md)" >&2
+  echo "for a build's own tool source, registered from that build's main package outside" >&2
+  echo "this tree; SetPolicyDefaultsForTest is for tests only; SetToolSourceNames is" >&2
+  echo "restricted to pkg/agent and pkg/tools. The open build registers none, so its tool" >&2
+  echo "policy stays two layers." >&2
+  exit 1
+fi
 
 if [ -n "$OFFENDERS" ]; then
   echo "check-no-fail-closed-backfill: FOUND a retired fail-closed tool-policy backfill mechanism in code:" >&2

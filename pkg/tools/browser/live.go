@@ -5,25 +5,22 @@ import (
 	"sync"
 	"time"
 
-	"github.com/chromedp/chromedp"
 	"github.com/elicify-ai/omnipus/pkg/logger"
 )
 
 // agentWindowWidth/Height size each agent's Chrome window (coordinator.go's
 // CreateTarget). A window must be large enough to satisfy the largest CSS
-// viewport a panel may request AT ITS deviceScaleFactor, and in headless
-// Chrome a window can never exceed the virtual screen (--window-size,
-// exec_resolver.go).
+// viewport a panel may request AT ITS deviceScaleFactor. The screen that a page
+// sees has the same size: it is a flag of its own (--screen-info), because
+// --window-size alone leaves the headless browser's screen at 800x600.
 //
-// Sized at 1280x720 before, these two limits collided: a panel asking for a
+// Sized at 1280x720 before, the window was too small: a panel asking for a
 // 512-CSS-px-tall viewport at dsf 2 needs 1024 device px, so Chrome clamped it
 // and the live panel visibly shrank moments after opening and stayed shrunk
 // (operator report 2026-08-03; gateway log "window resize not fully reflected
-// in the tab's CSS viewport", requested_height 512 -> actual_height 425). The
-// chrome-delta compensation could not converge, because the ceiling was the
-// screen rather than a constant offset.
+// in the tab's CSS viewport", requested_height 512 -> actual_height 425).
 //
-// Kept in lockstep with --window-size in exec_resolver.go.
+// --window-size and --screen-info in exec_resolver.go are built from these.
 const (
 	agentWindowWidth  = 2560
 	agentWindowHeight = 1440
@@ -46,18 +43,14 @@ type LiveInput struct {
 	// SourceContext is the original connection or input-channel lifetime.
 	// It is assigned by the gateway, never decoded from a client payload.
 	SourceContext context.Context
-	// CaptureID and CaptureGeneration are the viewer's claim about the
-	// displayed picture.
-	CaptureID         string
-	CaptureGeneration uint64
-	Kind              string
-	X, Y              float64
-	HasXY             bool   // ADR-038 finding #5: whether X/Y were actually present on the wire — see buildInputAction.
-	Button            string // none|left|middle|right|back|forward ("" treated as none)
-	DeltaX            float64
-	DeltaY            float64
-	Key               string
-	Code              string
+	Kind          string
+	X, Y          float64
+	HasXY         bool   // ADR-038 finding #5: whether X/Y were actually present on the wire — see buildInputAction.
+	Button        string // none|left|middle|right|back|forward ("" treated as none)
+	DeltaX        float64
+	DeltaY        float64
+	Key           string
+	Code          string
 	// KeyCode is the Windows virtual key code for key_down/key_up (the DOM
 	// KeyboardEvent.keyCode, e.g. Backspace=8, Enter=13, Delete=46,
 	// arrows=37-40). CDP's Input.dispatchKeyEvent needs it to actually PERFORM
@@ -287,7 +280,7 @@ func (r *LiveViewRegistry) handleTabsChanged(sessionID string, tabs []Tab, activ
 	lv.onTabsChanged(tabs, activeIdx)
 }
 
-// runCDPWithTimeout executes actions via chromedp.Run against a
+// runCDPWithTimeout executes actions via runTab against a
 // timeout-bounded child of ctx. Every CDP round trip in this file goes
 // through this indirection (LiveView.runCDP) rather than calling
 // chromedp.Run directly, for two reasons:
@@ -300,10 +293,10 @@ func (r *LiveViewRegistry) handleTabsChanged(sessionID string, tabs []Tab, activ
 //     tests can substitute a controllable stand-in to deterministically
 //     simulate a slow/hung CDP round trip without a real Chromium — see
 //     live_deadlock_test.go.
-func runCDPWithTimeout(ctx context.Context, timeout time.Duration, actions ...chromedp.Action) error {
+func runCDPWithTimeout(ctx context.Context, timeout time.Duration, actions ...tabAction) error {
 	boundedCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	return chromedp.Run(boundedCtx, actions...)
+	return runTab(boundedCtx, actions...)
 }
 
 // resolveSessionID resolves an omitted session id to the WORKSPACE-OWNED tab
@@ -607,6 +600,11 @@ type LiveView struct {
 	// wheel does and is explicitly exempt from the FR-031 ghost rule (there
 	// is no "ghost" for a state with no holder in the first place).
 	handoverPending bool
+
+	// wheelAnnounced is what the wheel watchers were told last, wheelNews that
+	// message (see wheel_watch.go).
+	wheelAnnounced bool
+	wheelNews      *wheelNews
 	// handoverReason is the FR-048a model-authored reason passed to
 	// browser_handover, truncated to 200 runes by the caller before it
 	// reaches here. Surfaced in the FR-041 waiting line and the FR-062
@@ -768,14 +766,15 @@ type LiveView struct {
 	// time, so one shared counter per LiveView is sufficient — no per-viewer
 	// bookkeeping needed.
 	inputWindowStart time.Time
-	inputCount       int // coalescible kinds (mouse_move, wheel)
-	discreteCount    int // button/key transitions
+	inputRateClock   func() time.Time // nil means time.Now; set only by tests
+	inputCount       int              // coalescible kinds (mouse_move, wheel)
+	discreteCount    int              // button/key transitions
 
 	// runCDP executes a bounded chromedp CDP round trip. See
 	// runCDPWithTimeout's doc comment for why this is a field instead of a
 	// direct chromedp.Run call. Every call site in this file MUST call it
 	// with no LiveView lock held.
-	runCDP func(ctx context.Context, timeout time.Duration, actions ...chromedp.Action) error
+	runCDP func(ctx context.Context, timeout time.Duration, actions ...tabAction) error
 }
 
 // isActiveLocked reports whether this LiveView is currently watching its
@@ -830,7 +829,7 @@ func (lv *LiveView) hasEpochLocked() bool {
 // still document — runCDPWithTimeout's doc comment). Attaching a viewer
 // now registers its watches under one lv.mu acquisition without waiting for
 // CDP. The document watch discovers the current page asynchronously after
-// registration and reports failures through the viewer's status sink.
+// registration; its failures are only logged.
 //
 // Returns controlledByOther (ADR-039 UAT BE-1): true when sessionID is
 // already controlled by a viewer other than viewerID at the moment of this
@@ -861,7 +860,12 @@ func (lv *LiveView) attach(
 	controlledByOther := lv.controller != "" && lv.controller != viewerID
 
 	if lv.isActiveLocked() {
-		// Already watching this session — this viewer piggybacks on it.
+		// Already watching this session — this viewer piggybacks on it. Only a
+		// page watch that has ended is replaced; a healthy picture stays.
+		if w := lv.documentWatch; w != nil && w.ended() {
+			w.cancel()
+			lv.installDocumentWatchLocked(lv.listenCtx, lv.tabCtx, true)
+		}
 		return controlledByOther, nil
 	}
 
@@ -1230,6 +1234,7 @@ func (lv *LiveView) ensureControlForInputContext(ctx context.Context, targetCtx,
 	notice := lv.noticeFor(StandDownByTake, "", holdStart)
 	otherSinks := lv.snapshotControlSinksExceptLocked(viewerID)
 	acquired := lv.acquiredSinks[viewerID]
+	lv.announceWheelLocked()
 	lv.mu.Unlock()
 
 	if targetCtx != nil && acquired != nil {
@@ -1256,6 +1261,7 @@ func (lv *LiveView) takeControl(viewerID string) bool {
 	transitioned, holdStart := lv.enterStandDownLocked()
 	notice := lv.noticeFor(StandDownByTake, "", holdStart)
 	otherSinks := lv.snapshotControlSinksExceptLocked(viewerID)
+	lv.announceWheelLocked()
 	lv.mu.Unlock()
 
 	// FR-041/FR-044 — see ensureControlForInput's identical call above.

@@ -26,6 +26,7 @@ func toByModelCell(mt session.ModelTokens) gen.ModelTokens {
 		CacheHitRatio: session.CacheHitRatio(mt.In, mt.CacheRead, mt.CacheWrite),
 		CacheRead:     nonZeroPtr(mt.CacheRead), CacheWrite: nonZeroPtr(mt.CacheWrite),
 		In: nonZeroPtr(mt.In), Out: nonZeroPtr(mt.Out), Total: mt.Total,
+		Pictures: nonZeroPtr(mt.Pictures),
 	}
 }
 
@@ -85,7 +86,7 @@ func (a *restAPI) HandleTokenStats(w http.ResponseWriter, r *http.Request) {
 				if m.Key == "(unknown)" {
 					continue
 				}
-				(*entry.ByModel)[m.Key] = toByModelCell(session.ModelTokens{In: m.In, Out: m.Out, CacheRead: m.CacheRead, CacheWrite: m.CacheWrite, Total: m.Total})
+				(*entry.ByModel)[m.Key] = toByModelCell(session.ModelTokens{In: m.In, Out: m.Out, CacheRead: m.CacheRead, CacheWrite: m.CacheWrite, Total: m.Total, Pictures: m.Pictures})
 			}
 		}
 		out.Agents = append(out.Agents, entry)
@@ -99,7 +100,7 @@ func (a *restAPI) HandleTokenStats(w http.ResponseWriter, r *http.Request) {
 			if m.Key == "(unknown)" {
 				continue
 			}
-			(*out.ByModel)[m.Key] = toByModelCell(session.ModelTokens{In: m.In, Out: m.Out, CacheRead: m.CacheRead, CacheWrite: m.CacheWrite, Total: m.Total})
+			(*out.ByModel)[m.Key] = toByModelCell(session.ModelTokens{In: m.In, Out: m.Out, CacheRead: m.CacheRead, CacheWrite: m.CacheWrite, Total: m.Total, Pictures: m.Pictures})
 		}
 	}
 	if len(report.ByProvider) > 0 {

@@ -9,8 +9,9 @@
 //            `seq` (only unsequenced live delivery may act), the session's
 //            bucket is replaying or awaiting catch-up, its request_id is not
 //            32 lowercase hex, or that request_id was already handled.
-//   open   — this tab is watching the chat, no leave decision is pending, and
-//            replacing the open panel would not ask the user (no unsaved edits).
+//   open   — this tab is watching the chat, no leave decision is pending,
+//            and replacing the open panel would neither ask the user nor
+//            interrupt the live browser view.
 //   notice — every other arrival: a quiet "Open in Library" notice in the chat.
 //            That includes a frame for a session this tab is not showing (a
 //            tab that is not watching shows the notice — founder Q1-panel,
@@ -30,6 +31,8 @@ export interface LibraryOpenDecisionInput { // not-wire-format: SPA-local decisi
   guardPending: boolean
   /** Replacing the open panel would ask first (unsaved Library — or Mail — edits). */
   libraryDirty: boolean
+  /** The live browser is open beside the chat; only the person may replace it. */
+  liveBrowserOpen: boolean
   replaying: boolean
   awaitingCatchUp: boolean
   /** The raw frame carried a `seq` key. */
@@ -45,6 +48,6 @@ export function decideLibraryOpen(input: LibraryOpenDecisionInput): LibraryOpenD
   if (input.hasSeq || input.replaying || input.awaitingCatchUp) return 'drop'
   if (input.duplicate) return 'drop'
   if (!REQUEST_ID_RE.test(input.requestId)) return 'drop'
-  if (input.tabWatching && !input.guardPending && !input.libraryDirty) return 'open'
+  if (input.tabWatching && !input.guardPending && !input.libraryDirty && !input.liveBrowserOpen) return 'open'
   return 'notice'
 }

@@ -46,9 +46,10 @@ vi.mock('@/lib/browserLiveWs', async (importOriginal) => {
   }
 })
 
-vi.mock('@/lib/browserInputWebRTC', async () => {
+vi.mock('@/lib/browserInputWebRTC', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/browserInputWebRTC')>()
   const { dedicatedInputSessionStub } = await import('./dedicatedInputTestUtils')
-  return { BrowserInputWebRTCSession: dedicatedInputSessionStub(mockDedicatedSendInput) }
+  return { ...actual, BrowserInputWebRTCSession: dedicatedInputSessionStub(mockDedicatedSendInput) }
 })
 
 import { BrowserLiveView } from './BrowserLiveView'
@@ -273,8 +274,8 @@ describe('BrowserLiveView — watch-only while the agent is working (ADR-040 D2)
     fireEvent.keyUp(container, { key: 'a', code: 'KeyA', keyCode: 65 })
 
     expect(mockDedicatedSendInput.mock.calls.map(([input]) => input)).toEqual([
-      { kind: 'key_down', key: 'a', code: 'KeyA', key_code: 65, text: 'a', modifiers: 0, capture_id: 'capture-test', capture_generation: 1 },
-      { kind: 'key_up', key: 'a', code: 'KeyA', key_code: 65, modifiers: 0, capture_id: 'capture-test', capture_generation: 1 },
+      { kind: 'key_down', key: 'a', code: 'KeyA', key_code: 65, text: 'a', modifiers: 0 },
+      { kind: 'key_up', key: 'a', code: 'KeyA', key_code: 65, modifiers: 0 },
     ])
   })
 
@@ -1037,8 +1038,8 @@ describe('BrowserLiveView — shared human input reliability', () => {
     fireEvent.keyDown(frame, { key: 'Shift', code: 'ShiftLeft', keyCode: 16, shiftKey: true })
     fireEvent.blur(frame)
     expect(mockDedicatedSendInput.mock.calls.map(([input]) => input)).toEqual([
-      { kind: 'key_down', key: 'Shift', code: 'ShiftLeft', key_code: 16, modifiers: 8, capture_id: 'capture-test', capture_generation: 1 },
-      { kind: 'key_up', key: 'Shift', code: 'ShiftLeft', key_code: 16, modifiers: 0, capture_id: 'capture-test', capture_generation: 1 },
+      { kind: 'key_down', key: 'Shift', code: 'ShiftLeft', key_code: 16, modifiers: 8 },
+      { kind: 'key_up', key: 'Shift', code: 'ShiftLeft', key_code: 16, modifiers: 0 },
     ])
   })
 })
@@ -1066,7 +1067,11 @@ it('reports failed input without trying another transport or replaying text', ()
   connectAndFrame()
   mockDedicatedSendInput.mockReturnValueOnce(false)
   fireEvent.keyDown(stubFrameRect(), { key: 'x', code: 'KeyX' })
-  expect(mockDedicatedSendInput.mock.calls.map(([input]) => input)).toEqual([{ kind: 'key_down', key: 'x', code: 'KeyX', key_code: 0, text: 'x', modifiers: 0, capture_id: 'capture-test', capture_generation: 1 }])
-  expect(useUiStore.getState().toasts.map(t => t.message)).toEqual(['Browser input was not sent. Check the connection and try again.'])
+  const attempted = [{ kind: 'key_down', key: 'x', code: 'KeyX', key_code: 0, text: 'x', modifiers: 0 }]
+  expect(mockDedicatedSendInput.mock.calls.map(([input]) => input)).toEqual(attempted)
+  fireEvent.keyDown(stubFrameRect(), { key: 'y', code: 'KeyY' })
+  expect(mockDedicatedSendInput.mock.calls.map(([input]) => input)).toEqual([...attempted, { kind: 'key_down', key: 'y', code: 'KeyY', key_code: 0, text: 'y', modifiers: 0 }])
+  // #2334 P3/P4: a failed send is not the retired input toast, and may not be replayed.
+  expect(useUiStore.getState().toasts.map(t => t.message)).toEqual([])
   expect(mockSocketSendInput).not.toHaveBeenCalled()
 })

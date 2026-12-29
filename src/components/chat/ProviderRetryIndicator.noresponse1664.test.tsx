@@ -108,6 +108,9 @@ describe('ProviderRetryIndicator — the empty_reply cause (issue #1664 Q4 A, fo
       attempt: 3,
       max_attempts: 3,
       error_code: 'empty_reply',
+      // The server's finished cause sentence, without the retry clause
+      // (notifications spec §7.4).
+      text: `${MODEL} sent an empty reply.`,
     }
     const { container } = renderRetry({
       provider: frame.provider,

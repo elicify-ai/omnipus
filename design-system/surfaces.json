@@ -6879,6 +6879,8 @@
     {"source":"src/components/workspaces/taskExecution.ts","lane":1},
     { "source": "src/components/workspaces/tasksLayoutFixtures.tsx", "lane": 1 },
     { "source": "src/components/workspaces/useTasksBoardLayout.ts", "lane": 1 },
+    { "source": "src/components/workspaces/TaskWebsiteLogins.tsx", "lane": 1 },
+    { "source": "src/components/workspaces/useTaskWebsiteLogins.ts", "lane": 1 },
     { "source": "src/components/agents/agentProfileTestFixtures.ts", "lane": 5 },
     {
       "source": "src/components/agents/AgentCard.tsx",
@@ -6977,6 +6979,10 @@
       "lane": 8
     },
     {
+      "source": "src/components/browser/BrowserLiveNoticeOverlay.tsx",
+      "lane": 8
+    },
+    {
       "source": "src/components/browser/BrowserLivePanel.tsx",
       "lane": 8
     },
@@ -6998,6 +7004,10 @@
     },
     {
       "source": "src/components/browser/browserFrameTestUtils.ts",
+      "lane": 8
+    },
+    {
+      "source": "src/components/browser/browserLiveNotice.ts",
       "lane": 8
     },
     {
@@ -7077,6 +7087,26 @@
       "lane": 3
     },
     {
+      "source": "src/components/chat/CreatedImageLifecycle.tsx",
+      "lane": 3
+    },
+    {
+      "source": "src/components/chat/CreatedImageMedia.tsx",
+      "lane": 3
+    },
+    {
+      "source": "src/components/chat/createdImageProjection.ts",
+      "lane": 3
+    },
+    {
+      "source": "src/components/chat/savedAttachmentMedia.ts",
+      "lane": 3
+    },
+    {
+      "source": "src/components/chat/useCreatedImageActions.ts",
+      "lane": 3
+    },
+    {
       "source": "src/components/chat/AgentStatusIndicator.tsx",
       "lane": 3
     },
@@ -7118,10 +7148,6 @@
     },
     {
       "source": "src/components/chat/ChatHeaderSlot.tsx",
-      "lane": 3
-    },
-    {
-      "source": "src/components/chat/ClearContextDivider.tsx",
       "lane": 3
     },
     {
@@ -7239,6 +7265,10 @@
     {
       "source": "src/components/chat/SubagentQuestionMessage.tsx",
       "lane": 5
+    },
+    {
+      "source": "src/components/chat/SystemLine.tsx",
+      "lane": 3
     },
     {
       "source": "src/components/chat/SystemMessageRows.tsx",
@@ -7410,6 +7440,14 @@
     },
     {
       "source": "src/components/chat/tools/WebServeUI.tsx",
+      "lane": 3
+    },
+    {
+      "source": "src/components/chat/tools/CreateImageToolUI.tsx",
+      "lane": 3
+    },
+    {
+      "source": "src/components/chat/tools/createImageResult.ts",
       "lane": 3
     },
     {
@@ -8165,10 +8203,6 @@
       "lane": 6
     },
     {
-      "source": "src/components/settings/ExecProxyStatusCard.tsx",
-      "lane": 6
-    },
-    {
       "source": "src/components/settings/GatewayRestartModal.tsx",
       "lane": 6
     },
@@ -8278,6 +8312,14 @@
     },
     {
       "source": "src/components/settings/PerformanceSection.tsx",
+      "lane": 6
+    },
+    {
+      "source": "src/components/settings/ImageModelCard.tsx",
+      "lane": 6
+    },
+    {
+      "source": "src/components/settings/ImageModelIdField.tsx",
       "lane": 6
     },
     {
@@ -9222,6 +9264,14 @@
     },
     {
       "source": "src/components/settings/ProgramsSection.tsx",
+      "lane": 6
+    },
+    {
+      "source": "src/components/settings/imageModelCopy.ts",
+      "lane": 6
+    },
+    {
+      "source": "src/components/settings/useImageModelSetting.ts",
       "lane": 6
     }
   ]

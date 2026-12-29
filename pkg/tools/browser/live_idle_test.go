@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/chromedp/chromedp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -24,7 +23,7 @@ func TestReleaseStoodDownForViewerPreservesOtherHolder(t *testing.T) {
 		{"unowned latch", "", "other", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			lv := newNavigateTestLiveView(t, func(context.Context, time.Duration, ...chromedp.Action) error { return nil })
+			lv := newNavigateTestLiveView(t, func(context.Context, time.Duration, ...tabAction) error { return nil })
 			lv.mgr.live.views[lv.sessionID] = lv
 			lv.viewers["owner"] = struct{}{}
 			lv.viewers["other"] = struct{}{}

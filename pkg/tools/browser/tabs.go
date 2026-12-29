@@ -32,23 +32,6 @@ type ListTabsTool struct {
 func (t *ListTabsTool) Name() string                 { return "browser_list_tabs" }
 func (t *ListTabsTool) Scope() tools.ToolScope       { return tools.ScopeCore }
 func (t *ListTabsTool) Category() tools.ToolCategory { return tools.CategoryBrowser }
-func (t *ListTabsTool) Description() string {
-	return "List every open tab in this workspace's browser: each tab's index, title, URL, " +
-		"and whether it is the currently-active (screencasted) tab. Call this after a click " +
-		"that might have opened a new tab (a target=\"_blank\" link or window.open — see " +
-		"browser_click's result) or whenever you need to see what's currently open. " +
-		"The \"state\" field says which of three situations you are in, and they are NOT the same: " +
-		"\"no_context\" means no browser has been started here yet (no browser_* tool has navigated " +
-		"anywhere) — that is \"no browser running\", not \"a running browser with zero tabs\"; " +
-		"\"open\" means a running browser with the listed tabs; \"empty\" means a running browser " +
-		"that momentarily has no tabs. (browser_started=false is the same thing as state=\"no_context\".) " +
-		"\"tabs\" are THIS chat's own tabs and \"operator_tabs\" are the tabs the operator opened on " +
-		"this workspace — see \"tab_ownership\" in the result. Indices run continuously across both " +
-		"lists, so any index shown can be passed straight to browser_switch_tab or browser_close_tab; " +
-		"switching to one of the operator's tabs is how you take over browsing they started. " +
-		"\"focused_tab_set\" says which of the two your next browser_* call will act on. " +
-		"Each workspace has its own browser, with its own logins; you cannot see or use another workspace's."
-}
 
 func (t *ListTabsTool) Parameters() map[string]any {
 	return map[string]any{
@@ -90,6 +73,7 @@ func (t *ListTabsTool) Execute(ctx context.Context, args map[string]any) *tools.
 	// read-only. The defer is what makes a panicking or cancelled call
 	// release; a leaked count is a browser that can never be reclaimed.
 	defer mgr.EnterCall()()
+	var ownBase int
 	// The LISTING is always of the turn's OWN set plus the operator's, never of
 	// whichever set the turn happens to be driving right now. A turn that has
 	// taken the operator's tabs over must still be able to see — and switch
@@ -128,6 +112,7 @@ func (t *ListTabsTool) Execute(ctx context.Context, args map[string]any) *tools.
 		out["tabs_owner"] = "workspace_operator"
 		out["tab_ownership"] = "'tabs' are the tabs the operator opened on this workspace; " +
 			"every agent on this workspace can see and drive them."
+		ownBase = len(tabs)
 	} else {
 		out["tabs_owner"] = "this_chat_session"
 		wsState, wsTabs, wsActiveIdx, wsErr := mgr.ListTabsState(sessionKey(key, TabOwnerWorkspace()))
@@ -158,7 +143,22 @@ func (t *ListTabsTool) Execute(ctx context.Context, args map[string]any) *tools.
 			"to browser_switch_tab or browser_close_tab. Switching to one of the operator's tabs " +
 			"takes over their browsing: your following browser_* calls act on that tab until you " +
 			"switch back to one of your own. If the operator is driving the browser right now, " +
-			"those calls defer instead — wait and retry."
+			"those calls are refused; open a tab of your own with browser_open_tab to go on."
+		ownBase = base + len(wsTabs)
+	}
+	// The third group: the tabs this agent opened for itself in this turn while a
+	// person was driving. Its numbers go on after the other two.
+	if own, err := TabOwnerTurn(tools.ToolTurnID(ctx)); err == nil {
+		_, ownTabs, ownActive, err := mgr.ListTabsState(sessionKey(key, own))
+		if err != nil {
+			return tools.ErrorResult(fmt.Sprintf("browser_list_tabs: %s", err))
+		}
+		if len(ownTabs) > 0 {
+			out["agent_tabs"] = tabsToWireFrom(ownTabs, ownBase)
+			out["agent_tabs_active_index"] = ownActive + ownBase
+			out["agent_tabs_note"] = "'agent_tabs' are your own extra tabs. Nobody else sees them, " +
+				"and they close when this turn ends."
+		}
 	}
 	return jsonResult(out)
 }
@@ -182,21 +182,6 @@ type SwitchTabTool struct {
 func (t *SwitchTabTool) Name() string                 { return "browser_switch_tab" }
 func (t *SwitchTabTool) Scope() tools.ToolScope       { return tools.ScopeCore }
 func (t *SwitchTabTool) Category() tools.ToolCategory { return tools.CategoryBrowser }
-func (t *SwitchTabTool) Description() string {
-	return "Switch the active tab in this workspace's browser. Subsequent browser_* tool " +
-		"calls and the live screencast follow the newly-active tab. Call browser_list_tabs " +
-		"first to see valid indices — indices are 0-based (the first tab is index 0) and they run " +
-		"continuously across BOTH lists browser_list_tabs returns: your own chat's \"tabs\" first, " +
-		"then the operator's \"operator_tabs\". Switching to one of the operator's tabs is how you " +
-		"take over browsing the person started — your following browser_* calls act on that tab " +
-		"until you switch back to one of your own. On success, " +
-		"returns {\"success\": true, \"active_index\": ..., \"tab_set\": ..., \"title\": ..., \"url\": ...}; " +
-		"\"tab_set\" is \"this_chat_session\" or \"workspace_operator\" and says which set you just " +
-		"landed on — check it if you meant to take over. " +
-		"If a human is currently controlling the browser via the live view, this call " +
-		"defers instead of switching — the result is {\"deferred\": true, \"reason\": ...} instead; wait " +
-		"for them to release control and retry."
-}
 
 func (t *SwitchTabTool) Parameters() map[string]any {
 	return map[string]any{
@@ -204,7 +189,7 @@ func (t *SwitchTabTool) Parameters() map[string]any {
 		"properties": map[string]any{
 			"index": map[string]any{
 				"type":        "integer",
-				"description": "Index of the tab to activate (see browser_list_tabs)",
+				"description": "Tab index from browser_list_tabs.",
 			},
 		},
 		"required": []string{"index"},
@@ -237,7 +222,7 @@ func (t *SwitchTabTool) Execute(ctx context.Context, args map[string]any) *tools
 	// acquisition). The resolved owner is then what BOTH gates below run
 	// against — asking either of them about the turn's own set while acting on
 	// the operator's is the silent takeover §0.7 exists to prevent.
-	owner, local, sid, err := resolveTabIndex(mgr, key, home, index)
+	owner, local, sid, err := resolveTabIndex(mgr, key, home, tools.ToolTurnID(ctx), index)
 	if err != nil {
 		return tools.ErrorResult(fmt.Sprintf("browser_switch_tab: %s", err))
 	}
@@ -260,7 +245,7 @@ func (t *SwitchTabTool) Execute(ctx context.Context, args map[string]any) *tools
 	// contract and targetHostForTool for how "target host" is derived.
 	t.recordBrowserAction(ctx, key, owner, t.Name(), hostOfTabAt(mgr, sid, local))
 
-	tab, err := mgr.SwitchTab(sid, local)
+	tab, err := mgr.switchTab(ctx, sid, local)
 	if err != nil {
 		if routed, ok := dialogAwareTimeout(mgr, sid, "browser_switch_tab", err); ok {
 			return tools.ErrorResult(routed.Error())
@@ -273,7 +258,15 @@ func (t *SwitchTabTool) Execute(ctx context.Context, args map[string]any) *tools
 	// "take over the operator's browsing" hold past this one call. Recorded
 	// after the action, never before: acquisition is by acting, so a call that
 	// failed acquired nothing.
-	mgr.focusTabSet(home, owner)
+	if owner.IsTurn() {
+		_, held := heldTabSet(ctx, mgr, key, mgr.focusedTabSet(home))
+		mgr.useOwnTabs(owner, !held)
+	} else {
+		mgr.focusTabSet(home, owner)
+		if own, err := TabOwnerTurn(tools.ToolTurnID(ctx)); err == nil {
+			mgr.useOwnTabs(own, false)
+		}
+	}
 	return jsonResult(map[string]any{
 		"success":      true,
 		"active_index": tab.Index + mergedIndexBase(mgr, key, home, owner),
@@ -300,18 +293,6 @@ type CloseTabTool struct {
 func (t *CloseTabTool) Name() string                 { return "browser_close_tab" }
 func (t *CloseTabTool) Scope() tools.ToolScope       { return tools.ScopeCore }
 func (t *CloseTabTool) Category() tools.ToolCategory { return tools.CategoryBrowser }
-func (t *CloseTabTool) Description() string {
-	return "Close a tab in this workspace's browser. If it was the active tab, a " +
-		"neighboring tab becomes active. The last remaining tab is never left closed — a " +
-		"fresh blank tab opens in its place instead. Call browser_list_tabs first to see " +
-		"valid indices — indices are 0-based (the first tab is index 0) and run continuously across " +
-		"both lists browser_list_tabs returns, so an index from \"operator_tabs\" closes one of the " +
-		"operator's tabs. Be sure that is what you mean. On success, returns " +
-		"{\"tabs\": [...], \"active_index\": ..., \"tab_set\": ...} describing the resulting tab set and " +
-		"which set it was. If a human is currently controlling the browser via the live view, " +
-		"this call defers instead of closing the tab — the result is {\"deferred\": true, \"reason\": ...} " +
-		"instead; wait for them to release control and retry."
-}
 
 func (t *CloseTabTool) Parameters() map[string]any {
 	return map[string]any{
@@ -319,7 +300,7 @@ func (t *CloseTabTool) Parameters() map[string]any {
 		"properties": map[string]any{
 			"index": map[string]any{
 				"type":        "integer",
-				"description": "Index of the tab to close (see browser_list_tabs)",
+				"description": "Tab index from browser_list_tabs.",
 			},
 		},
 		"required": []string{"index"},
@@ -348,7 +329,7 @@ func (t *CloseTabTool) Execute(ctx context.Context, args map[string]any) *tools.
 	// as browser_switch_tab does. Closing the operator's tab IS acting on it
 	// (§12 A25 as resolved by D1.9c), so it acquires implicitly and passes
 	// through the same two gates against the same resolved owner.
-	owner, local, sid, err := resolveTabIndex(mgr, key, home, index)
+	owner, local, sid, err := resolveTabIndex(mgr, key, home, tools.ToolTurnID(ctx), index)
 	if err != nil {
 		return tools.ErrorResult(fmt.Sprintf("browser_close_tab: %s", err))
 	}
@@ -371,7 +352,7 @@ func (t *CloseTabTool) Execute(ctx context.Context, args map[string]any) *tools.
 	// contract and targetHostForTool for how "target host" is derived.
 	t.recordBrowserAction(ctx, key, owner, t.Name(), hostOfTabAt(mgr, sid, local))
 
-	tabs, activeIdx, err := mgr.CloseTab(sid, local)
+	tabs, activeIdx, err := mgr.closeTab(ctx, sid, local)
 	if err != nil {
 		if routed, ok := dialogAwareTimeout(mgr, sid, "browser_close_tab", err); ok {
 			return tools.ErrorResult(routed.Error())
@@ -396,15 +377,9 @@ func (t *CloseTabTool) Execute(ctx context.Context, args map[string]any) *tools.
 // (ADR-041 D2 adoption) — there was no way to deliberately OPEN one, e.g. to
 // check a second source without losing the current page.
 //
-// D-G (operator decision, 2026-09-11): this tool is the ESCAPE HATCH out of
-// the ADR-085 control gate. It still calls controlledResult — the call is
-// load-bearing for the §14 rule-3 biconditional and for
-// control_gate_membership_test.go's oracle — but the gate lets it through by
-// name (controlGateEscapeHatchTools, tools.go), so an agent whose other
-// browser work is deferring against a held wheel can open a tab and carry on
-// instead of sitting idle. Read controlGateEscapeHatchTools' doc comment
-// before changing this: it records exactly how far the escape hatch reaches
-// while the control lock remains per-TAB-SET rather than per-tab.
+// While a person drives the browser, it opens a tab of the agent's own instead
+// (turn_tabs.go): the person's tabs stay as they are, and the agent goes on
+// working there until its turn ends.
 type OpenTabTool struct {
 	tools.BaseTool
 	// browserAudit is FR-027's audit sink, populated by the tool registry
@@ -417,28 +392,14 @@ type OpenTabTool struct {
 func (t *OpenTabTool) Name() string                 { return "browser_open_tab" }
 func (t *OpenTabTool) Scope() tools.ToolScope       { return tools.ScopeCore }
 func (t *OpenTabTool) Category() tools.ToolCategory { return tools.CategoryBrowser }
-func (t *OpenTabTool) Description() string {
-	return "Open a NEW tab in this workspace's browser and make it active — unlike " +
-		"browser_navigate, which reuses the CURRENT tab, this always creates an additional one. " +
-		"Optionally navigate the new tab to a URL right away. Use this when you need a second tab " +
-		"alongside the current one, e.g. to check another source without losing your place on the " +
-		"page you already have open. If the machine is short of memory this call " +
-		"fails with an explanatory error saying so — close a tab with browser_close_tab and retry. " +
-		"A provided url is SSRF-checked the same " +
-		"as browser_navigate. This is the ONE browser tool that still works while a human is " +
-		"controlling the browser via the live view: if your other browser actions are deferring, " +
-		"open a new tab with this and carry on there rather than waiting. " +
-		"Each workspace has its own browser, with its own logins; you cannot see or use another workspace's."
-}
 
 func (t *OpenTabTool) Parameters() map[string]any {
 	return map[string]any{
 		"type": "object",
 		"properties": map[string]any{
 			"url": map[string]any{
-				"type": "string",
-				"description": "Optional URL to navigate the new tab to (http:// or https:// only). " +
-					"If omitted, the new tab opens blank.",
+				"type":        "string",
+				"description": "Address to open in the new tab (checked like browser_navigate).",
 			},
 		},
 	}
@@ -460,8 +421,8 @@ func (t *OpenTabTool) Execute(ctx context.Context, args map[string]any) *tools.T
 	// release; a leaked count is a browser that can never be reclaimed.
 	defer mgr.EnterCall()()
 	if rawURL != "" {
-		if err := mgr.ValidateURL(ctx, rawURL); err != nil {
-			return tools.ErrorResult(err.Error())
+		if refusal := mgr.addressRefusal(ctx, t.Name(), rawURL); refusal != "" {
+			return tools.ErrorResult(refusal)
 		}
 	}
 	// Composition order is FIXED (spec §14.2 rule 1): ownership resolves the
@@ -487,12 +448,27 @@ func (t *OpenTabTool) Execute(ctx context.Context, args map[string]any) *tools.T
 	// counter is deleted; the only limit is live memory, and it is enforced one
 	// level down inside OpenTab (FR-060) so a refusal names memory rather than
 	// a cap an operator would go looking for and not find.
-	tab, err := mgr.OpenTab(sid)
+	var (
+		tab Tab
+		err error
+	)
+	before := mgr.tabsBeforeOpening(sid)
+	if owner.IsTurn() {
+		tab, err = mgr.OpenTurnTab(ctx, sid)
+	} else {
+		tab, err = mgr.openTab(ctx, sid)
+	}
 	if err != nil {
 		if routed, ok := dialogAwareTimeout(mgr, sid, "browser_open_tab", err); ok {
 			return tools.ErrorResult(routed.Error())
 		}
 		return tools.ErrorResult(fmt.Sprintf("browser_open_tab: %s", err))
+	}
+
+	turnID := tools.ToolTurnID(ctx)
+	mgr.noteTabOpened(turnID)
+	if own, ownErr := TabOwnerTurn(turnID); ownErr == nil && own != owner {
+		mgr.useOwnTabs(own, false) // the new normal tab is the one to go on in
 	}
 
 	// The new tab's index is reported in the ONE space browser_list_tabs
@@ -516,17 +492,46 @@ func (t *OpenTabTool) Execute(ctx context.Context, args map[string]any) *tools.T
 	// navigate-then-verify-redirect flow (tools.go) so a provided url gets
 	// the SAME two-stage SSRF gate (initial + post-redirect), not a weaker
 	// one-off check.
-	sessionCtx, err := mgr.Session(sid)
+	sessionCtx, err := mgr.SessionContext(ctx, sid)
 	if err != nil {
 		return tools.ErrorResult(fmt.Sprintf("browser_open_tab: %s", err))
 	}
 	tabCtx, timeoutCancel := context.WithTimeout(sessionCtx, mgr.PageTimeout())
 	defer timeoutCancel()
+	defer context.AfterFunc(ctx, timeoutCancel)() // a Stop doesn't wait for a slow page
 
 	hops := watchRedirectHops(tabCtx)
 
-	var title string
-	if err := chromedp.Run(tabCtx, chromedp.Navigate(rawURL), chromedp.Title(&title)); err != nil {
+	dialog, stopWatch := watchForDialog(tabCall{tab: sessionCtx, call: tabCtx})
+	defer stopWatch()
+	loadCtx := dialog.until(tabCtx)
+
+	var title, finalURL string
+	err = runTab(loadCtx, tabStep(chromedp.Navigate(rawURL)), tabRead(chromedp.Title(), &title))
+	loaded := err == nil
+	if loaded {
+		finalURL, err = chromedp.Run(loadCtx, chromedp.Location())
+	}
+	if dialog.opened() != nil {
+		// The page asked for is there. It answers and goes on loading only when
+		// somebody has answered the dialog.
+		var shown openedPage
+		loaded = true
+		shown, err = pageInHistory(tabCtx, hops)
+		title, finalURL = shown.Title, shown.URL
+	}
+	if err != nil && loaded {
+		logger.WarnCF("browser", "browser_open_tab: could not read the address of the opened page", map[string]any{
+			"requested_url": rawURL,
+			"error":         err.Error(),
+		})
+		if mgr.closeOpenedTab(sessionCtx, sid, before) {
+			return tools.ErrorResult(
+				"browser_open_tab: the address of the opened page could not be read, so the new tab was closed. You can try again.",
+			)
+		}
+	}
+	if err != nil {
 		// SECURITY: same gap as NavigateTool -- a failed load must not leave
 		// the NEW tab parked on the target (see abandonTabAfterFailedLoad).
 		return tools.ErrorResult(abandonTabAfterFailedLoad(
@@ -534,25 +539,17 @@ func (t *OpenTabTool) Execute(ctx context.Context, args map[string]any) *tools.T
 		))
 	}
 
-	var finalURL string
-	if err := chromedp.Run(tabCtx, chromedp.Location(&finalURL)); err != nil {
-		logger.WarnCF("browser", "browser_open_tab: failed to detect final URL after redirect", map[string]any{
-			"requested_url": rawURL,
-			"error":         err.Error(),
-		})
-		finalURL = rawURL
-	}
-
 	// Post-redirect SSRF check (mirrors NavigateTool.Execute): Chrome's
 	// networking stack follows redirects internally, so a public URL could
 	// redirect to a private IP (e.g. 169.254.169.254). Validate the final
 	// URL and steer the new tab to about:blank if it lands somewhere blocked.
 	if finalURL != rawURL {
-		if err := mgr.ValidateURL(ctx, finalURL); err != nil {
-			_ = chromedp.Run(tabCtx, chromedp.Navigate("about:blank"))
-			return tools.ErrorResult(fmt.Sprintf(
-				"browser_open_tab: redirect from %s landed on blocked URL: %s", rawURL, err,
-			))
+		if refusal := mgr.addressRefusal(ctx, t.Name(), finalURL); refusal != "" {
+			// On its own time: a Stop must not leave the tab there.
+			leaveCtx, cancelLeave := context.WithTimeout(sessionCtx, tabAbandonTimeout)
+			defer cancelLeave()
+			_ = chromedp.Do(leaveCtx, chromedp.Navigate("about:blank"))
+			return tools.ErrorResult(refusal)
 		}
 	}
 
@@ -565,6 +562,9 @@ func (t *OpenTabTool) Execute(ctx context.Context, args map[string]any) *tools.T
 	}
 	if finalURL != rawURL {
 		result["redirected_from"] = rawURL
+	}
+	if opened := dialog.opened(); opened != nil {
+		result["dialog"] = openedDialogNote(opened)
 	}
 	return jsonResult(result)
 }
@@ -608,16 +608,18 @@ func tabsToWireFrom(tabs []Tab, base int) []map[string]any {
 
 // --- the ONE index space (ADR-075 D1.9b ruling 1 / FR-070) ------------------
 //
-// A turn can see two tab sets: its own chat session's, and the operator's
-// workspace-owned one. Both used to be numbered from 0 in their own private
-// space, and browser_list_tabs rendered them that way — so "index 2" named two
-// different tabs, and every index-taking tool resolved it against the session's
-// set only. An agent that picked an operator tab out of the listing landed on a
-// tab of its own, or on nothing, and could report success either way.
+// A turn can see its own chat session's tab set, the operator's workspace-owned
+// one, and the extra tabs it opened for itself while a person was driving. The
+// first two used to be numbered from 0 in their own private space, and
+// browser_list_tabs rendered them that way — so "index 2" named two different
+// tabs, and every index-taking tool resolved it against the session's set only.
+// An agent that picked an operator tab out of the listing landed on a tab of its
+// own, or on nothing, and could report success either way.
 //
-// So the two sets share ONE index space, in the order the listing renders them:
-// the turn's own tabs first (0..n-1), then the operator's (n..n+m-1). An index
-// the listing showed is an index a tool accepts, which is the whole property.
+// So the sets share ONE index space, in the order the listing renders them: the
+// chat's tabs first (0..n-1), then the operator's (n..n+m-1), then the turn's
+// own extra tabs. An index the listing showed is an index a tool accepts, which
+// is the whole property.
 //
 // The space is only as stable as a single-set space ever was — closing a tab
 // renumbers everything after it, which is why every one of these tools'
@@ -630,14 +632,22 @@ func tabsToWireFrom(tabs []Tab, base int) []map[string]any {
 // turn that IS the operator, so the arithmetic disappears entirely unless a
 // take-over is actually in progress.
 func mergedIndexBase(mgr *BrowserManager, key BrowsingKey, home, owner TabOwner) int {
-	if owner == home || home.IsWorkspace() || !owner.IsWorkspace() {
+	if owner == home || !owner.IsWorkspace() && !owner.IsTurn() {
 		return 0
 	}
-	_, tabs, _, err := mgr.ListTabsState(sessionKey(key, home))
-	if err != nil {
-		return 0
+	before := []TabOwner{home}
+	if owner.IsTurn() && !home.IsWorkspace() {
+		before = append(before, TabOwnerWorkspace())
 	}
-	return len(tabs)
+	n := 0
+	for _, set := range before {
+		_, tabs, _, err := mgr.ListTabsState(sessionKey(key, set))
+		if err != nil {
+			return 0
+		}
+		n += len(tabs)
+	}
+	return n
 }
 
 // resolveTabIndex maps an index from that one space onto the tab set that owns
@@ -649,39 +659,44 @@ func mergedIndexBase(mgr *BrowserManager, key BrowsingKey, home, owner TabOwner)
 // showed resolves to the set that holds it, and the call proceeds against that
 // set through both gates (§14.2 rule 1: ownership, then controlledResult, then
 // the lease).
+//
+// turnID's own extra tabs come last. No other turn's are looked at, so nobody
+// reaches them by number.
 func resolveTabIndex(
-	mgr *BrowserManager, key BrowsingKey, home TabOwner, index int,
+	mgr *BrowserManager, key BrowsingKey, home TabOwner, turnID string, index int,
 ) (owner TabOwner, local int, sid string, err error) {
-	homeSid := sessionKey(key, home)
-	_, homeTabs, _, err := mgr.ListTabsState(homeSid)
-	if err != nil {
-		return TabOwner{}, 0, "", err
-	}
 	if index < 0 {
 		return TabOwner{}, 0, "", fmt.Errorf("tab index %d is out of range", index)
 	}
-	if index < len(homeTabs) {
-		return home, index, homeSid, nil
+	sets := []TabOwner{home}
+	if !home.IsWorkspace() {
+		sets = append(sets, TabOwnerWorkspace())
 	}
-	// A turn that IS the operator sees exactly one set, so there is nothing
-	// after it — reporting a second one would invent a tab set.
+	if own, ownErr := TabOwnerTurn(turnID); ownErr == nil {
+		sets = append(sets, own)
+	}
+	local, counts := index, make([]int, len(sets))
+	for i, set := range sets {
+		sid := sessionKey(key, set)
+		_, tabs, _, err := mgr.ListTabsState(sid)
+		if err != nil {
+			return TabOwner{}, 0, "", err
+		}
+		if local < len(tabs) {
+			return set, local, sid, nil
+		}
+		local -= len(tabs)
+		counts[i] = len(tabs)
+	}
+	// A turn that IS the operator has no second group to report.
 	if home.IsWorkspace() {
 		return TabOwner{}, 0, "", fmt.Errorf(
-			"tab index %d is out of range: %d tab(s) are open", index, len(homeTabs))
-	}
-	wsOwner := TabOwnerWorkspace()
-	wsSid := sessionKey(key, wsOwner)
-	_, wsTabs, _, err := mgr.ListTabsState(wsSid)
-	if err != nil {
-		return TabOwner{}, 0, "", err
-	}
-	if index-len(homeTabs) < len(wsTabs) {
-		return wsOwner, index - len(homeTabs), wsSid, nil
+			"tab index %d is out of range: %d tab(s) are open", index, index-local)
 	}
 	return TabOwner{}, 0, "", fmt.Errorf(
 		"tab index %d is out of range: this chat has %d tab(s) and the operator has %d "+
 			"(call browser_list_tabs for the current indices)",
-		index, len(homeTabs), len(wsTabs))
+		index, counts[0], counts[1])
 }
 
 // tabSetLabel is the model-facing name of a tab set. It is descriptive of WHICH
@@ -691,6 +706,9 @@ func resolveTabIndex(
 // meant and answers a bare {"success": true} is the silent-wrong-action class
 // this project treats as its worst failure.
 func tabSetLabel(owner TabOwner) string {
+	if owner.IsTurn() {
+		return "agent_tabs"
+	}
 	if owner.IsWorkspace() {
 		return "workspace_operator"
 	}

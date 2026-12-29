@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -28,6 +29,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/knowledge"
 	"github.com/elicify-ai/omnipus/pkg/plan"
 	"github.com/elicify-ai/omnipus/pkg/steer"
+	"github.com/elicify-ai/omnipus/pkg/tools/browser"
 )
 
 // Round 7 (REVIEW-mainfix-r6): the remaining client-visible causes. Same rule as
@@ -81,6 +83,12 @@ func TestR7_F1_BrowserAttachFailureMessageIsFixedText(t *testing.T) {
 	}
 	assert.Contains(t, browserAttachFailureMessage(context.DeadlineExceeded), "did not respond in time",
 		"a timeout keeps its class")
+
+	restart := fmt.Errorf("browser live: cannot resolve session %q: %w", "/secret/home", browser.ErrBrowserRestarting)
+	msg := browserAttachFailureMessage(restart)
+	assert.Contains(t, msg, "the browser was restarting. Try again", "a wrapped restart keeps its class")
+	assert.NotContains(t, msg, "disk space", "a restart is not a storage failure")
+	r5AssertClean(t, msg, "secret")
 }
 
 // F1: a local model endpoint that is down surfaces a fixed warning on the

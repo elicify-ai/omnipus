@@ -194,6 +194,11 @@ async function renderScreen() {
 }
 
 describe('ChatScreen replay parity — toolui-analysis item 2: bash through BashOutputBlock', () => {
+  // Notifications spec §12.2 row L6: the bash block shows from Verbose.
+  beforeEach(() => {
+    useChatPreferencesStore.setState({ detailLevel: 'verbose' })
+  })
+
   it('a reloaded bash call renders the dedicated collapsed block, expandable to the full command + output', async () => {
     seedAssistantWithToolCall('tc_bash', 'bash', { command: 'git status --porcelain' }, 'M file.go\n', 'success')
     await renderScreen()
@@ -395,6 +400,11 @@ function seedReadFileFailureWithActiveGoal(): void {
 }
 
 describe('ChatScreen replay parity — ctui-gate fix 3b: remaining aliases', () => {
+  // Notifications spec §12.2 row L6: the bash block shows from Verbose.
+  beforeEach(() => {
+    useChatPreferencesStore.setState({ detailLevel: 'verbose' })
+  })
+
   const ALIAS_CASES: Array<{
     callId: string
     tool: string
@@ -419,6 +429,7 @@ describe('ChatScreen replay parity — ctui-gate fix 3b: remaining aliases', () 
       expect(toggle).toHaveAttribute('aria-expanded', 'false')
       expect(toggle.textContent).toContain(c.headerText)
       expect(screen.queryByTestId('tool-call-badge')).toBeNull()
+      expect(screen.queryByTestId('tool-call-compact-line')).toBeNull()
     })
   }
 
@@ -459,7 +470,7 @@ describe('ChatScreen replay parity — ctui-gate fix 3c: failed read_file', () =
   })
 
   it('a reloaded FAILED read_file keeps its dedicated toggle while a goal is active with an empty record — never GoalSetupFailureLine', async () => {
-    useChatPreferencesStore.setState({ verboseChatEnabled: false })
+    useChatPreferencesStore.setState({ detailLevel: 'normal' })
     seedReadFileFailureWithActiveGoal()
     await renderScreen()
 

@@ -11,8 +11,6 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/chromedp/chromedp"
-
 	"github.com/elicify-ai/omnipus/pkg/logger"
 )
 
@@ -26,7 +24,7 @@ const (
 	inspectMaxHTMLChars = 16000
 )
 
-// inspectEvalTimeout bounds InspectPoint's chromedp.Evaluate round trip.
+// inspectEvalTimeout bounds InspectPoint's evaluateScript request.
 // Deliberately much shorter than BrowserManager.PageTimeout() (the budget
 // for a full page load/navigation, commonly 30s+) — document.elementFromPoint
 // is a trivial synchronous DOM query, not a page load, so there is no reason
@@ -72,7 +70,7 @@ type InspectResult struct {
 	Html string
 }
 
-// inspectEvalResult is the direct chromedp.Evaluate unmarshal target — it
+// inspectEvalResult is the direct evaluateScript unmarshal target — it
 // mirrors the JSON object shape produced by inspectJSTemplate.
 type inspectEvalResult struct {
 	Ok   bool   `json:"ok"`
@@ -192,11 +190,11 @@ func (m *BrowserManager) InspectPoint(panelSessionID string, x, y float64) (resu
 
 	runCDP := m.evalCDP
 	if runCDP == nil {
-		runCDP = chromedp.Run
+		runCDP = runTab
 	}
 
 	var res inspectEvalResult
-	if runErr := runCDP(ctx, chromedp.Evaluate(js, &res)); runErr != nil {
+	if runErr := runCDP(ctx, evaluateScript(js, &res)); runErr != nil {
 		// Best-effort (see doc comment above): still report "nothing
 		// resolved" to the caller rather than propagating the CDP/eval error
 		// — but log it first (7-reviewer MEDIUM finding). Without this, a

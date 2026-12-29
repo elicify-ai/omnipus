@@ -96,14 +96,14 @@ declare global {
   interface Window {
     __store: typeof useChatStore
     __buildId: string
-    __savedCrashInput: { totalSources: number; totalCards: number; oldestPosition: string; requests: typeof requests; verbose: () => boolean }
+    __savedCrashInput: { totalSources: number; totalCards: number; oldestPosition: string; requests: typeof requests; verbose: () => import('@/lib/detail-level').DetailLevel }
   }
 }
 void (async () => {
   window.__buildId = __HARNESS_BUILD_ID__
   window.__store = useChatStore
-  window.__savedCrashInput = { totalSources: entries.length, totalCards: entries.reduce((sum, source) => sum + (source.tool_calls?.length ?? 0), 0), oldestPosition: position(0), requests, verbose: () => useChatPreferencesStore.getState().verboseChatEnabled }
-  useChatPreferencesStore.getState().setVerboseChatEnabled(false)
+  window.__savedCrashInput = { totalSources: entries.length, totalCards: entries.reduce((sum, source) => sum + (source.tool_calls?.length ?? 0), 0), oldestPosition: position(0), requests, verbose: () => useChatPreferencesStore.getState().detailLevel }
+  useChatPreferencesStore.getState().setDetailLevel('normal')
   useSessionStore.getState().setActiveSession(SID, 'mia')
   await useChatStore.getState().loadLatestHistory(SID, { limit: 40, min_rows: 20 })
   const loaded = useChatStore.getState()

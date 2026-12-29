@@ -61,10 +61,11 @@ func t8ValidTask() []string {
 	// table's order.
 	return []string{
 		"title", "description", "prompt", "action", "status", "agent_id",
-		"cancel_reason", "agent_name", "run_isolated", "priority", "blocked_by",
+		"cancel_reason", "agent_name", "run_isolated", "ask_before_approval_steps", "priority", "blocked_by",
 		"todos", "parent_task_id", "workspace_id", "tags", "plan_id", "write_set",
 		"stream", "is_join", "judge_rounds", "goal_max_rounds", "criteria", "dod",
-		"attempt_count", "max_attempts", "effective_max_attempts", "trigger",
+		"attempt_count", "max_attempts", "effective_max_attempts",
+		"approved_logins", "trigger",
 		"due", "surface", "source_channel", "source_chat_id", "session_id",
 		"result", "artifacts", "owner", "created_by", "created_at", "updated_at",
 		"started_at", "completed_at", "last_activity_at", "assignee_warning",

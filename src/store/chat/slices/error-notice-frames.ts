@@ -6,7 +6,6 @@ import {
   readLLMErrorFromReplayFrame,
   type LLMError,
 } from '@/lib/llm-error'
-import { useChatPreferencesStore } from '@/store/chatPreferences'
 import { useConnectionStore } from '@/store/connection'
 import { getMessages } from '../messages'
 import { applyMessageArray } from '../session'
@@ -84,10 +83,9 @@ export function handleJudgeConclusionErrorFrame(frame: Frame, withBucket: WithBu
     ? readLLMErrorFromFrame(frame)
     : readLLMErrorFromReplayFrame(frame)
   if (llmError?.code !== 'judge_conclusion_failed') return false
-  const { message, detail } = getLLMErrorDisplay(
-    llmError,
-    useChatPreferencesStore.getState().verboseChatEnabled,
-  )
+  // FR-040: keep the detail at every level; the Technical details row decides
+  // at render time (row L9) whether to show it.
+  const { message, detail } = getLLMErrorDisplay(llmError, true)
   // Never guess another session or invoke the global terminal-error sweep.
   if (!frame.session_id) {
     useConnectionStore.getState().setConnectionError(message)

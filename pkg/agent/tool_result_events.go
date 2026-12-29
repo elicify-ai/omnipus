@@ -28,6 +28,7 @@ func (ex *agentLoopRunTurnToolsExecute) emitAdmittedToolResult() {
 			ForLLMLen:         len(ex.contentForLLM),
 			ForUserLen:        len(ex.toolResult.ForUser),
 			IsError:           ex.toolResult.IsError,
+			Cancelled:         ex.tcRecord.Status == "cancelled",
 			Async:             ex.toolResult.Async,
 			Result:            ex.contentForLLM,
 			ParentSpawnCallID: session.ToolCallID(ex.rx.rr.rq.ri.rf.rt.ts.parentSpawnCallID),

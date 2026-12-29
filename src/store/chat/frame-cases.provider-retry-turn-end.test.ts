@@ -64,6 +64,9 @@ function providerRetryFrame(fields: { seq: number; turnId: string; attempt?: num
     attempt: fields.attempt ?? 2,
     max_attempts: 6,
     error_code: 'network',
+    // Required by the contract: the server's cause sentence without the retry
+    // clause (notifications spec §7.4).
+    text: "I can't reach fakeprov: connection refused.",
     seq: fields.seq,
   }
 }

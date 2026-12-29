@@ -25,6 +25,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/elicify-ai/omnipus/pkg/agent/testutil"
+	"github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/logger"
@@ -112,6 +113,10 @@ func TestAgentTurn_NeedsProvider_TypedRefusal(t *testing.T) {
 	}
 	cfg.Context = config.DefaultContextSettings()
 
+	// Notifications spec §13.7.
+	wantMessage := strings.ReplaceAll(generated.LLMErrorMessageVariants[string(CodeNeedsProvider)]["not_configured"],
+		"{provider}", cfg.Agents.List[1].Model.Provider)
+
 	readLog := captureLogFile(t, logger.WARN)
 
 	msgBus := bus.NewMessageBus()
@@ -175,8 +180,9 @@ func TestAgentTurn_NeedsProvider_TypedRefusal(t *testing.T) {
 			"FR-038 gate order: the window gate must never be reached for a needs_provider agent")
 		if p.Code == string(CodeNeedsProvider) {
 			found = true
-			assert.Equal(t, UserMessageForCode(CodeNeedsProvider), p.Message,
+			assert.Equal(t, wantMessage, p.Message,
 				"the live error must carry the catalogue copy, not the raw sentinel")
+			assert.False(t, strings.ContainsAny(p.Message, "{}"), "the live error must not contain unfilled slots: %q", p.Message)
 		}
 	}
 	assert.True(t, found, "EventKindError must carry code needs_provider; payloads=%+v", errPayloads)

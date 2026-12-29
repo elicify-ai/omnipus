@@ -119,7 +119,8 @@ func buildWildcardIndex(policies map[string]config.ToolPolicy) []wildcardEntry {
 // (supports exact-name, trailing ".*", and trailing "_*" wildcard keys).
 // Exact matches win over wildcards; among wildcards longest-prefix wins (FR-009, FR-071).
 // Returns "" if no entry matches — callers resolve that to "deny" (fail-closed);
-// there is no default-policy fallback (CLAUDE.md hard constraint 6).
+// there is no default-policy fallback (CLAUDE.md hard constraint 6), except a
+// build's default layer for its tool source's tools (RegisterPolicyDefaults).
 func resolveFromMap(
 	toolName string,
 	policies map[string]config.ToolPolicy,
@@ -157,7 +158,9 @@ func resolveFromMap(
 // config.ValidateToolPolicyCoverage makes structurally impossible at boot and
 // at every agent write. Reaching that state here is therefore a bug signal,
 // not a normal resolution path — it is logged at Error and resolved to "deny"
-// (fail-closed), never "allow". When only one side has a match, that match
+// (fail-closed), never "allow". The one exception is a tool the registered
+// tool source supplies, when a build registered a default layer
+// (RegisterPolicyDefaults): that layer answers ask or deny for it. When only one side has a match, that match
 // alone determines the verdict — coverage requires an entry on ONE side, not
 // both, so a missing side is not treated as an implicit "allow".
 func resolveEffectivePolicyWith(
@@ -167,38 +170,21 @@ func resolveEffectivePolicyWith(
 ) config.ToolPolicy {
 	g := resolveFromMap(toolName, cfg.GlobalPolicies, globalWildcards)
 	a := resolveFromMap(toolName, cfg.Policies, agentWildcards)
-	// God-mode override (O14): the global "bypass-permissions" switch floors
-	// the GLOBAL layer at "allow" for every tool — it lifts the operator's
-	// global ceiling and removes global permission prompting — and then lets
-	// the normal global×agent merge below run UNCHANGED. It does NOT grant an
-	// agent a tool its own per-agent policy denies, and does not downgrade a
-	// per-agent "ask" to "allow": a system agent's deliberately narrow ceiling
-	// (the Judge's "mcp_*": deny, PlanSupervisor's, and so on) survives god
-	// mode intact. That is the intended contract — god mode relaxes the
-	// OPERATOR's restrictions, never an agent's own. With the merge unchanged
-	// that gives: global allow × agent deny → deny; × agent ask → ask; × agent
-	// allow → allow; × no agent entry → allow (the global side alone decides).
-	// Because the global side is never empty under god mode, neither the
-	// no-coverage Error/fail-closed branch nor the g == "" branch below can
-	// fire here. This is the single resolution-time hook for the tool-policy
-	// half of god mode, so both ResolveEffectivePolicy and FilterToolsByPolicy
-	// honor it identically. The override stays non-destructive: only the local
-	// g is replaced — cfg.Policies / cfg.GlobalPolicies are NOT mutated, so
-	// clearing cfg.GodMode restores the prior decision exactly.
-	//
-	// Always-ask exception (channels FR-036, T-10, founder Q22 B): a tool in
-	// AlwaysAskTools never receives the floor. Its stored layers are merged
-	// deny-first exactly as below, and an allow verdict then becomes ask, so
-	// the verdict is always ask or deny and a stored deny survives God Mode.
-	alwaysAsk := IsAlwaysAsk(toolName)
-	if cfg.GodMode && !alwaysAsk {
-		g = config.ToolPolicyAllow
+	// God Mode in force lifts every permission except the agent's own Deny,
+	// written by name or as a wildcard: the global value (Ask and Deny) and
+	// the agent's own Ask no longer count. An agent's deliberately narrow
+	// list (the Judge's "mcp_*": deny, and so on) therefore survives. This is
+	// the single place where God Mode enters the tool policy, so
+	// ResolveEffectivePolicy and FilterToolsByPolicy honor it identically. The
+	// stored maps are never changed, so clearing cfg.GodMode restores the
+	// earlier decision exactly.
+	if cfg.GodMode {
+		if a == config.ToolPolicyDeny {
+			return config.ToolPolicyDeny
+		}
+		return config.ToolPolicyAllow
 	}
-	verdict := mergeStoredPolicyLayers(toolName, g, a)
-	if alwaysAsk && verdict == config.ToolPolicyAllow {
-		return config.ToolPolicyAsk
-	}
-	return verdict
+	return mergeStoredPolicyLayers(toolName, g, a)
 }
 
 // mergeStoredPolicyLayers is the strictest-wins global x agent merge
@@ -206,6 +192,11 @@ func resolveEffectivePolicyWith(
 func mergeStoredPolicyLayers(toolName string, g, a config.ToolPolicy) config.ToolPolicy {
 	switch {
 	case g == "" && a == "":
+		// A tool-source tool may be answered by the build's default layer,
+		// which can only ask or deny (RegisterPolicyDefaults).
+		if d := policyDefault(toolName); d != "" {
+			return d
+		}
 		// Structurally impossible once boot/write-time coverage validation is
 		// in place — every static builtin tool must have an explicit global
 		// and/or agent policy entry. Fail closed rather than silently
@@ -257,16 +248,17 @@ func ResolveEffectivePolicy(cfg *ToolPolicyCfg, toolName string) string {
 // an Error; this returns ("", false) instead and logs nothing, so a pre-flight
 // check can leave an uncovered tool to the runtime filter rather than invent a
 // refusal from missing data. Whenever any layer covers the tool, the verdict is
-// exactly ResolveEffectivePolicy's (wildcards and god mode included).
+// exactly ResolveEffectivePolicy's (wildcards, god mode and the default layer
+// included).
 func ResolveEffectivePolicyIfCovered(cfg *ToolPolicyCfg, toolName string) (string, bool) {
 	if cfg == nil {
 		return "", false
 	}
-	// God Mode covers every tool except an always-ask one, which never
-	// receives the floor (FR-036) and so is covered only by a stored layer.
-	if (!cfg.GodMode || IsAlwaysAsk(toolName)) &&
+	// God Mode covers every tool.
+	if !cfg.GodMode &&
 		resolveFromMap(toolName, cfg.GlobalPolicies, buildWildcardIndex(cfg.GlobalPolicies)) == "" &&
-		resolveFromMap(toolName, cfg.Policies, buildWildcardIndex(cfg.Policies)) == "" {
+		resolveFromMap(toolName, cfg.Policies, buildWildcardIndex(cfg.Policies)) == "" &&
+		policyDefault(toolName) == "" {
 		return "", false
 	}
 	return ResolveEffectivePolicy(cfg, toolName), true
@@ -345,10 +337,13 @@ func effectiveToolPolicyWith(
 // included — CLAUDE.md hard constraint 6 forbids a language-level allow
 // fallback. ToolSearch's real "allow" comes from the seeded policy data every
 // agent carries (see effectiveToolPolicyWith's doc comment); a caller with no
-// cfg at all has no seeded data to resolve from, same as any other tool.
+// cfg at all has no seeded data to resolve from, same as any other tool. A
+// registered default layer (RegisterPolicyDefaults) is not consulted either.
 func EffectiveToolPolicy(cfg *ToolPolicyCfg, scope ToolScope, agentType, toolName string) string {
 	if cfg == nil {
-		cfg = &ToolPolicyCfg{}
+		slog.Error("tools: EffectiveToolPolicy called with nil cfg; failing closed to deny",
+			"tool", toolName)
+		return string(config.ToolPolicyDeny)
 	}
 	agentWildcards := buildWildcardIndex(cfg.Policies)
 	globalWildcards := buildWildcardIndex(cfg.GlobalPolicies)
@@ -424,7 +419,9 @@ func BuildFallbackPolicyCfg(cfg *config.Config, agentID string) (polCfg *ToolPol
 //
 // There is no default-policy fallback (CLAUDE.md hard constraint 6): a tool
 // with no exact-or-wildcard match in EITHER Policies or GlobalPolicies fails
-// closed to "deny" (see resolveEffectivePolicyWith). Coverage — an explicit
+// closed to "deny" (see resolveEffectivePolicyWith), except that a build's
+// default layer may answer ask or deny for its tool source's tools
+// (RegisterPolicyDefaults, the constraint's dated exception). Coverage — an explicit
 // entry on at least one side for every static builtin tool, for every agent —
 // is enforced structurally by config.ValidateToolPolicyCoverage at boot and at
 // every agent create/update/tools-write.
@@ -470,7 +467,15 @@ type ToolPolicyCfg struct {
 // Metrics (FR-039): emits IncFilterTotal once per tool decision.
 func FilterToolsByPolicy(allTools []Tool, agentType string, cfg *ToolPolicyCfg) ([]Tool, map[string]string) {
 	if cfg == nil {
-		cfg = &ToolPolicyCfg{}
+		// No policy data at all: every tool is denied, as EffectiveToolPolicy
+		// and ResolveEffectivePolicy answer for a nil cfg, and a registered
+		// default layer is not consulted. Logged once per call.
+		slog.Error("tools: FilterToolsByPolicy called with nil cfg; failing closed to deny for every tool",
+			"agent_type", agentType, "tools", len(allTools))
+		for range allTools {
+			activeToolMetricsRecorder.IncFilterTotal(agentType, "deny")
+		}
+		return []Tool{}, map[string]string{}
 	}
 
 	// Pre-build wildcard indexes for O(W) matching per tool rather than O(K).

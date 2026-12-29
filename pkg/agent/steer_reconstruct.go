@@ -38,6 +38,10 @@ import (
 // Refuses (I-3 step 1/4) any class but ClassSteered or ClassOrdinaryRoot —
 // see steer.Class.Runnable().
 func (al *AgentLoop) reconstructSteeredTurn(rec *session.LifecycleRecord, wake *steer.WakeInput) (*turnState, error) {
+	return al.reconstructSteeredTurnWithRevival(rec, wake, secretCardRevival{})
+}
+
+func (al *AgentLoop) reconstructSteeredTurnWithRevival(rec *session.LifecycleRecord, wake *steer.WakeInput, revival secretCardRevival) (*turnState, error) {
 	if rec == nil {
 		return nil, errors.New("steer: reconstruct: nil record")
 	}
@@ -120,9 +124,11 @@ func (al *AgentLoop) reconstructSteeredTurn(rec *session.LifecycleRecord, wake *
 		// session. Mark it as user-originated for the session-owned goal loop;
 		// wakes/re-entries carry their own origin and are not initial claims.
 		UserInitiated: wake == nil,
-		// Issue #891: a child of an unattended parent inherits AutoDenyAsk —
-		// the posture persisted on its record at launch (durable across a
+		// Issue #891: a child of a turn that refuses approvals inherits that,
+		// from the mark persisted on its record at launch (durable across a
 		// restart or an idle close, unlike any in-memory per-session store).
+		// The mark alone does not refuse in a task run that is still going:
+		// applyTurnAttendance decides.
 		AutoDenyAsk: rec.Unattended,
 		// #2181 B4: a wake is a system-originated entry (a helper's report,
 		// a steer, a goal follow-up or a resume, all through the "system"
@@ -187,6 +193,9 @@ func (al *AgentLoop) reconstructSteeredTurn(rec *session.LifecycleRecord, wake *
 					if entries[i].Role == "user" && strings.TrimSpace(entries[i].Content) != "" {
 						opts.UserMessage = entries[i].Content
 						opts.InputAlreadyArchived = true
+						if entries[i].ID == revival.entryID {
+							opts.InputOrigin.secretCardWriter = revival.writer
+						}
 						break
 					}
 				}
@@ -203,7 +212,7 @@ func (al *AgentLoop) reconstructSteeredTurn(rec *session.LifecycleRecord, wake *
 		turnAgent = agentInstanceWithToolExclusions(agentInst, rec.SteeredBy.ToolExclusions)
 	}
 	// #1263 R1/R5: a re-entered or revived session keeps its chain's
-	// attendance — rec.Unattended above, tightened by the root origin.
+	// attendance: rec.Unattended above and the root origin.
 	al.applyTurnAttendance(&opts)
 	ts := newTurnState(turnAgent, opts, al.newTurnEventScope(agentInst.ID, opts.SessionKey))
 	ts.generation = rec.Generation

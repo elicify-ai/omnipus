@@ -1,5 +1,7 @@
 # ADR-092 — Shell permission modes: Ask / Auto / God Mode; drop the block list; one rule format
 
+**Correction 2026-12-28:** `ExecProxy`, named under D8 next to `SSRFChecker`, was removed. It never carried a `bash` command. `SSRFChecker` and the egress proxy (`pkg/sandbox/egress_proxy.go`) are unchanged.
+
 ## Amended 2026-10-07 — session-core founder decisions
 
 **Dated correction of D1 Delegation source, with D10 preserved.** MAIN task children inherit the main chat's approval state, not the starting extra chat's modifier, within the target's own constraints; the accepted loosening risk is disclosed. Native helpers retain one popup/approval ID; external post-hoc consent remains an explicit separate boundary. Unattended human-approval refusal is unchanged; two tool-policy layers remain.
@@ -34,6 +36,15 @@ Authority: founder decisions of 2026-12-05 (Q1 keep the setup proxy-port fix; Q3
 - The card's server-built note states the addresses visible in the command and the platform-truthful port reach (`::blindCardNote`); the cards offer no exact-command/prefix choice for any shell pre-flight kind.
 - Audit: one answer emits the escalation and decision events of the checks actually involved, with tool-call id and duration (`::auditBlindAnswer`).
 - The no-kernel-sandbox branch is byte-for-byte unchanged.
+
+## Amended 2026-12-25 — browser tools and Auto-approve (#2306)
+
+Authority: founder decision of 2026-12-25, [browser agent parity spec](../specs/browser-agent-parity-spec.md), FR-043. It corrects D9's ask-list and row J12; their original text stays below as history.
+
+- `browser_evaluate` and `browser_upload_file` leave the ask-list. With Auto-approve on they run without a question, like the other browser tools.
+- The new tools `browser_login` and `browser_steps` are classified RUNS from the start. Each step inside `browser_steps` still follows its own tool's permission.
+- The policy values follow the two-layer model unchanged: the global defaults are ask for `browser_upload_file` and `browser_login`, allow for `browser_evaluate` and `browser_steps`. With Auto-approve off, a tool set to ask asks; where nobody can be asked, the call is refused as before. A deny stays a deny.
+- `browser_screenshot` keeps its workspace rule for the file it writes.
 
 > Numbering: this ADR was drafted as ADR-091 and renumbered to ADR-092 on 2026-09-23 (ADR-091 is "A sub-agent is a session steered by another session"). Commits pushed before the rename still say ADR-091.
 

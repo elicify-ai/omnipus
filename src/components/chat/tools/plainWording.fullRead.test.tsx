@@ -1,3 +1,5 @@
+import { useChatPreferencesStore } from '@/store/chatPreferences'
+import { act } from 'react'
 /**
  * Full reads, failed-call text, and a saved preview on a row that is still
  * streaming. The network is replaced. The components and the history mapper
@@ -246,12 +248,23 @@ describe('a saved preview merged into a row that is still streaming', () => {
     expect(patch.messagesById?.m1).toBe(row)
     expect(row.isStreaming).toBe(true)
     expect(patch.toolCalls?.c1.result).toBe(marker)
-    render(<GenericToolCall toolName="mcp_widget" result={patch.toolCalls?.c1.result} status={{ type: 'complete' }} />)
-    fireEvent.click(screen.getByTestId('tool-call-toggle'))
-    const shown = screen.getByRole('region', { name: 'Tool output preview' }).textContent ?? ''
-    expect(shown).toContain(prefix + 'Body continues')
-    expect(shown).not.toContain('INJECTION SIGNATURE')
-    expect(marker.preview).toBe(preview)
+    // Notifications spec :1048,2234. Use the unit preference fixture and restore its previous state.
+    const priorLevel = useChatPreferencesStore.getState().detailLevel
+    try {
+      act(() => useChatPreferencesStore.setState({ detailLevel: 'normal' }))
+      const { container } = render(<GenericToolCall toolName="mcp_widget" result={patch.toolCalls?.c1.result} status={{ type: 'complete' }} />)
+      expect(screen.getByTestId('tool-call-compact-line')).toHaveAttribute('data-tool', 'mcp_widget')
+      expect(container.textContent?.trim()).toBe('Mcp widget')
+      expect(screen.queryByTestId('tool-call-toggle')).not.toBeInTheDocument()
+      act(() => useChatPreferencesStore.setState({ detailLevel: 'verbose' }))
+      fireEvent.click(screen.getByTestId('tool-call-toggle'))
+      const shown = screen.getByRole('region', { name: 'Tool output preview' }).textContent ?? ''
+      expect(shown).toContain(prefix + 'Body continues')
+      expect(shown).not.toContain('INJECTION SIGNATURE')
+      expect(marker.preview).toBe(preview)
+    } finally {
+      act(() => useChatPreferencesStore.setState({ detailLevel: priorLevel }))
+    }
   })
 })
 

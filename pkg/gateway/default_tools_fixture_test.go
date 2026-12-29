@@ -52,7 +52,9 @@ func defaultToolsSpecRows(t *testing.T, catalog *tools.BuiltinRegistry) []defaul
 			main:  "allow", worker: "deny",
 		},
 		{
-			names: "delete_task browser_upload_file request_mount send_email reply environment_setup",
+			// Browser parity #2306 FR-043: browser_login ships "ask" like the
+			// upload tool (the ask group's second browser entry).
+			names: "delete_task browser_upload_file browser_login request_mount send_email reply environment_setup",
 			main:  "ask", worker: "ask",
 		},
 		{ // Skills r15 §10: editing is no longer management; workers cannot edit.
@@ -82,7 +84,9 @@ func defaultToolsSpecRows(t *testing.T, catalog *tools.BuiltinRegistry) []defaul
 		}
 	}
 	for name := range browsers {
-		if name != "browser_upload_file" { // The next Table row is the explicit Ask exception.
+		// The ask Table row above is the explicit exception for both browser
+		// names that ship "ask" (browser parity #2306 FR-043 adds login).
+		if name != "browser_upload_file" && name != "browser_login" {
 			rows = append(rows, defaultToolsPolicyCase{name: name, main: "allow", worker: "allow"})
 		}
 	}
