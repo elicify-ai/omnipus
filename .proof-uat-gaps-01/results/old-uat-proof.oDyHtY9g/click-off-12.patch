@@ -1,0 +1,11 @@
+--- a/tests/e2e/uat-browser-panel.spec.ts
++++ b/tests/e2e/uat-browser-panel.spec.ts
+@@ -643,7 +643,7 @@
+       // the decoded size. Its decoy is centred 40 CSS pixels to the right.
+       const target = await coordsOnPage(page, `${fixture.site}/targets`, media, '#target');
+       const started = Date.now();
+-      await clickRemotePoint(page, target);
++      await clickRemotePoint(page, { x: target.x + 12, y: target.y }); // AUDIT FAULT: click lands 12 remote CSS px off target centre
+       try {
+         await expect(addressBar(page), 'the aimed click must reach /dropdown at this fixture’s exact port; /wrong is the decoy')
+           .toHaveValue(`${fixture.site}/dropdown`, { timeout: 30_000 });

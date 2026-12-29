@@ -21,8 +21,9 @@ import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { AgentMark } from '@/components/agents/AgentMark'
 import type { AgentIdentity } from '@/components/agents/AgentMark'
-import { fetchAgents, fetchWorkspaces } from '@/lib/api'
+import { fetchAgents } from '@/lib/api'
 import type { Agent } from '@/lib/api'
+import { activeWorkspacesQueryOptions } from '@/lib/workspaceQueries'
 import type { ChatMessage } from '@/store/chat'
 import { useWorkspacesStore } from '@/store/workspacesStore'
 import type { ReplyHeader, TruncatedLabel } from './participantLabel'
@@ -62,10 +63,7 @@ export function useParticipantLabelParts(): ParticipantLabelParts {
     staleTime: 30_000,
   })
   const { data: workspaces = [] } = useQuery({
-    queryKey: ['workspaces'],
-    // Wrapped: react-query calls queryFn with a context object, and
-    // fetchWorkspaces's optional params bag must not receive it.
-    queryFn: () => fetchWorkspaces(),
+    ...activeWorkspacesQueryOptions,
     staleTime: 30_000,
   })
   const currentWorkspaceId = useWorkspacesStore((s) => s.activeWorkspaceId)

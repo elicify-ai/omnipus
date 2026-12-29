@@ -8,7 +8,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -48,17 +47,9 @@ const (
 		"AskUserQuestion or with request_secret." + loadHint
 	shortPageHint = "if the page says that nobody is signed in and doesn't show what the person asked for, open the " +
 		"website's sign-in page and sign in, without asking first; otherwise don't sign in. If it waits for the person, for " +
-		"example for an approval on their phone: tick a box about remembering this device, if there is one, then call " +
-		"browser_wait with ask_person (say what to do, with any number shown), a text from the page and state \"gone\". They " +
-		"see a card, and you go on when the page does. If it asks for a code: browser_type with ask_person." + loadHint
-
-	keepSignInHint = " Once you are signed in, offer to keep the sign-in with browser_login."
-	codeDoneHint   = "the code is in the page."
-	untickedHint   = " Boxes not ticked yet are listed in \"unticked\". If one is about remembering this device or staying " +
-		"signed in, tick it now; Omnipus always does this, so don't ask."
-	afterCodeHint = " Then press the page's button. Don't read the code back, repeat it or save it in memory." + keepSignInHint
-	approvalHint  = "if the page now offers to remember this device or to stay signed in, accept it; Omnipus always does " +
-		"this, so don't ask." + keepSignInHint
+		"example for an approval on their phone: call browser_wait with ask_person (say what to do, with any number shown), " +
+		"a text from the page and state \"gone\". They see a card, and you go on when the page does. If it asks for a code: " +
+		"browser_type with ask_person." + loadHint
 )
 
 // pageReaders are the calls after which an agent decides what to do on a page.
@@ -79,13 +70,10 @@ func signInHint(ctx context.Context, call *browserCall, result *tools.ToolResult
 	if result.IsError || !call.readsPage() || result.CutText != nil && result.CutText.Cut {
 		return ""
 	}
-	mgr, key, owner := call.scope.mgr, call.scope.key, call.scope.owner
-	if personTookWheel(ctx, mgr, key, owner) {
+	mgr := call.scope.mgr
+	tab := call.look.tab // the page that the result shows
+	if tab == nil || tab.Err() != nil || hasMadeUpContent(tab) {
 		return ""
-	}
-	tab, err := mgr.activeTabContext(call.scope.sid)
-	if err != nil || hasMadeUpContent(tab) {
-		return "" // an error means that no page is open
 	}
 	asks, err := lookForSignIn(ctx, mgr, tab)
 	if err != nil {
@@ -98,9 +86,6 @@ func signInHint(ctx context.Context, call *browserCall, result *tools.ToolResult
 		logger.DebugCF("browser", "Embedded pages did not say in time whether they ask for a sign-in", map[string]any{
 			"tool": call.tool, "agent_id": tools.ToolAgentID(ctx), "pages": asks.leftOut,
 		})
-	}
-	if personTookWheel(ctx, mgr, key, owner) {
-		return ""
 	}
 	nobody := tools.NobodyForSignIn(ctx) != ""
 	switch {
@@ -302,41 +287,4 @@ func (p *pageFrames) eachWithFields(visit func(found signInFields) (enough bool)
 		}
 	}
 	return nil
-}
-
-const (
-	maxUnticked     = 5
-	maxUntickedName = 80
-)
-
-// untickedJS runs on the field of a code. It names the visible boxes of its form that
-// are not ticked. A page can hide the box itself and show only its label.
-const untickedJS = `function(most) {` + domHelpersJS + `
-  var names = [];
-  if (!this.isConnected) { return names; }
-  eachElement(this.form || this.getRootNode(), function(el) {
-    var own = el.localName === 'input' && el.type === 'checkbox';
-    if (names.length === most || !own && !/^(checkbox|switch)$/.test(el.getAttribute('role') || '')) { return; }
-    if (own ? el.checked : el.getAttribute('aria-checked') === 'true') { return; }
-    var labels = Array.prototype.slice.call(el.labels || []);
-    if (el.matches(':disabled') || !seen(el) && !labels.some(seen)) { return; }
-    names.push(el.getAttribute('aria-label') || labels.map(function(l) { return l.innerText; }).join(' ') ||
-      (own ? '' : el.innerText) || el.title || el.name || 'without a name');
-  });
-  return names;
-}`
-
-var brackets = strings.NewReplacer("[", " ", "]", " ")
-
-// unticked returns the names on one line each and without square brackets: they are
-// words of the page and must not look like the end of its contents.
-func (el *foundElement) unticked() ([]string, error) {
-	var names []string
-	if err := el.call(untickedJS, &names, maxUnticked); err != nil {
-		return nil, err
-	}
-	for i, name := range names {
-		names[i] = shorten(onOneLine(brackets.Replace(name)), maxUntickedName)
-	}
-	return names, nil
 }
