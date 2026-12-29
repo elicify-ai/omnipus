@@ -24,6 +24,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -119,23 +120,28 @@ func TestResultNotes_TwoNotesOnJSONResult(t *testing.T) {
 	require.Contains(t, out, "state")
 }
 
+func holdResultNotesLease(t *testing.T, mgr *BrowserManager) {
+	t.Helper()
+	mgr.cfg.LeaseWait = 20 * time.Millisecond
+	release, acquired, _ := mgr.acquireWrite(context.Background(), testKey, testOwner, "other-agent-turn")
+	require.True(t, acquired, "fixture: another agent holds the write lease")
+	t.Cleanup(release)
+}
+
 // TestResultNotes_TextResultGetsLinesAtTheEnd — a plain-text result keeps its
 // text and gains the notes as lines at the end.
 func TestResultNotes_TextResultGetsLinesAtTheEnd(t *testing.T) {
 	testsBaseRegisterNoteResults()
 	registry, mgr := testsBaseNoChromeRegistry(t)
 
-	// A human holds the wheel: the call is deferred with a plain text
-	// result — the deferral runs before any browser command, so this needs
-	// no Chrome, and the result is neither JSON nor an error.
-	require.True(t, mgr.Live().TakeControl(testSessionID, "test-human"),
-		"test setup: taking the wheel must succeed")
-	t.Cleanup(func() { mgr.Live().ReleaseControl(testSessionID, "test-human") })
+	holdResultNotesLease(t, mgr)
 
 	baseline := registry.ExecuteWithContext(testsBaseAgentCtx("notes-text-plain"),
 		"browser_navigate", map[string]any{"url": "http://127.0.0.1:1/no-page"}, "", "", nil)
 	require.NotNil(t, baseline)
 	require.False(t, baseline.IsError, "a deferred call is not an error: %s", baseline.ForLLM)
+	require.NotNil(t, baseline.Deferred, "fixture: the other agent must defer this call")
+	require.Equal(t, "browser_write_lease", baseline.Deferred.Gate)
 	require.False(t, strings.HasPrefix(baseline.ForLLM, "{"),
 		"test setup: the deferral must be a plain text result, got: %s", baseline.ForLLM)
 
@@ -405,18 +411,14 @@ func TestResultNotes_WatcherEndedOnceOnStop(t *testing.T) {
 	require.Equal(t, 1, ends, "the stopped call ended exactly once, despite the cancel")
 }
 
-// TestResultNotes_WatcherEndedOnceOnDeferral — a call the control gate
-// defers (a person holds the wheel) is a normal, non-error result; it
-// started and ends exactly once.
+// An inter-agent lease deferral is a normal result that starts and ends once.
 func TestResultNotes_WatcherEndedOnceOnDeferral(t *testing.T) {
 	testsBaseRegisterNoteResults()
 	registry, mgr := testsBaseNoChromeRegistry(t)
 	rec := &testsBaseCallWatchRecorder{}
 	testsBaseSetWatcher(t, rec.onStarted, rec.onEnded)
 
-	require.True(t, mgr.Live().TakeControl(testSessionID, "test-human"),
-		"test setup: taking the wheel must succeed")
-	t.Cleanup(func() { mgr.Live().ReleaseControl(testSessionID, "test-human") })
+	holdResultNotesLease(t, mgr)
 
 	result := registry.ExecuteWithContext(testsBaseAgentCtx("watch-defer"),
 		"browser_navigate", map[string]any{"url": "http://127.0.0.1:1/no-page"}, "", "", nil)

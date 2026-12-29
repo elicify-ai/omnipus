@@ -9,7 +9,7 @@ import type {
   PackageImportSummary,
   PackageImportUndoResult,
 } from '@/lib/api/generated/openapi-types'
-import { invalidateAfterPackageImportChange, PACKAGE_IMPORTS_QUERY_KEY, packageErrorMessage } from '@/lib/api/packages'
+import { invalidateAfterPackageImportUndo, PACKAGE_IMPORTS_QUERY_KEY, packageErrorMessage } from '@/lib/api/packages'
 import { importErrorTextFor } from './importErrors'
 import { ITEM_ROWS_TEXT, undoButtonText, undoConfirmText } from './itemRowsText'
 
@@ -67,7 +67,7 @@ export function EarlierImportsBox({ listImports, undoImport, onUndone, now = () 
     onSuccess: (result) => {
       onUndone?.(result)
       // This list, the Export screen's catalog and the agents list no longer hold the removed items (CA ruling, #1094).
-      invalidateAfterPackageImportChange(queryClient)
+      invalidateAfterPackageImportUndo(queryClient)
     },
     onError: (err, id) => setFailures((f) => ({ ...f, [id]: undoFailureText(err) })),
   })
