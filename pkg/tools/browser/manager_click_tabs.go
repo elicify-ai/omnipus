@@ -75,6 +75,5 @@ func (m *BrowserManager) completedClickAdoption(sessionID string, before *clickT
 	if index < 0 {
 		return tabAdoptResult{}, nil
 	}
-	tab := before.owner.tabs[index]
-	return tabAdoptResult{Adopted: &Tab{Index: index, Title: tab.title, URL: tab.url, Active: index == before.owner.activeIdx}}, nil
+	return tabAdoptResult{Adopted: &snapshotTabsLocked(before.owner)[index]}, nil
 }

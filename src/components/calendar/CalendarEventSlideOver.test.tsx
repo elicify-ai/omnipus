@@ -11,7 +11,7 @@
  *
  * RTL flows covered: default state (Does not repeat + browser-zone label),
  * preset selection + save body (recurring), once-save defaults, title-only
- * edit → byte-identical trigger payload, recurrence change → re-anchor
+ * edit → no trigger in the payload, recurrence change → re-anchor
  * notice shown before save, 400 → inline error (not a toast), end-date
  * picker disables dates before the anchor.
  *
@@ -428,11 +428,9 @@ describe('CalendarEventSlideOver — edit: Timezone Semantics §1 / FR-024 (gril
 })
 
 describe('CalendarEventSlideOver — edit: FR-024 anchor invariance', () => {
-  it('title-only edit sends the ORIGINAL trigger byte-identical (no re-anchor)', async () => {
+  it('editing the title and filling the missing agent and instructions omits the untouched schedule', async () => {
     vi.mocked(updateTask).mockResolvedValueOnce(makeTask() as never)
-    // Fixture predates the Agent/Instruction requirement (no agent_id/prompt) —
-    // fill both so Save enables, then verify they ride along in the body
-    // without disturbing the byte-identical trigger invariant below.
+    // This task starts without an agent or instructions. Filling both changes those fields too.
     const task = makeTask({ trigger: RRULE_TRIGGER })
     renderSlideOver({ task })
 
@@ -449,18 +447,12 @@ describe('CalendarEventSlideOver — edit: FR-024 anchor invariance', () => {
 
     await waitFor(() => expect(vi.mocked(updateTask)).toHaveBeenCalledOnce())
     const [calledId, data] = vi.mocked(updateTask).mock.calls[0]
-    expect(calledId).toBe('task-1')
-    expect(data.title).toBe('Weekly report v2')
-    expect(data.agent_id).toBe('mia')
-    expect(data.prompt).toBe('Summarize this week.')
-    // Byte-identical: same rrule, dtstart_ms, and tz as the original trigger.
-    expect(data.trigger).toEqual(RRULE_TRIGGER)
+    expect([calledId, data]).toStrictEqual(['task-1', {
+      title: 'Weekly report v2', agent_id: 'mia', prompt: 'Summarize this week.',
+    }])
   })
 
-  it('a prompt/agent-only edit (Title, Date & time, Repeat all untouched) still sends the ORIGINAL trigger byte-identical', async () => {
-    // ADD test 5 (spec): prompt and agent are NOT schedule fields — an edit
-    // that touches only them must not perturb `buildTriggerForSave`'s
-    // byte-identical path any more than a title-only edit does.
+  it('an instruction-only edit omits the untouched title, agent and schedule', async () => {
     vi.mocked(updateTask).mockResolvedValueOnce(makeTask() as never)
     const task = makeTask({ trigger: RRULE_TRIGGER, agent_id: 'mia', prompt: 'Old instructions.' })
     renderSlideOver({ task })
@@ -475,9 +467,7 @@ describe('CalendarEventSlideOver — edit: FR-024 anchor invariance', () => {
 
     await waitFor(() => expect(vi.mocked(updateTask)).toHaveBeenCalledOnce())
     const [, data] = vi.mocked(updateTask).mock.calls[0]
-    expect(data.title).toBe('Weekly report')
-    expect(data.prompt).toBe('New instructions only.')
-    expect(data.trigger).toEqual(RRULE_TRIGGER)
+    expect(data).toStrictEqual({ prompt: 'New instructions only.' })
   })
 
   it('changing the Repeat rule shows the re-anchor notice before saving and restarts the schedule', async () => {

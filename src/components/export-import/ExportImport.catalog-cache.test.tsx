@@ -4,12 +4,12 @@
 // mutation -> no extra GET within 30 s. CA193/194 preselect rules stay real.
 // Only fetch is mocked; all components, UI, router, queries and API validators
 // run unchanged. GREEN/mutations are deferred to a fresh independent CHECK.
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query'
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, Outlet, RouterProvider } from '@tanstack/react-router'
-import { fetchAgents, type Agent, type Workspace } from '@/lib/api'
+import { fetchAgents, fetchWorkspaces, workspacesQueryKeys, type Agent, type Workspace } from '@/lib/api'
 import { currentIdentityMode, rememberIdentityMode } from '@/lib/api/identityMode'
 import { queryClient as applicationQueryClient } from '@/lib/queryClient'
 import {
@@ -354,6 +354,36 @@ describe('#1094 catalog and agents freshness after import mutations', () => {
     expect(requests('GET', CATALOG_PATH), 'undone read-back must fetch the second catalog answer without N').toHaveLength(2)
     expect(requests('GET', AGENTS_PATH), 'undone read-back must refresh agents after the pre-Undo baseline').toHaveLength(agentsBeforeUndo + 1)
     expect(screen.getByLabelText('Cached agent ids')).toHaveTextContent(JSON.stringify([OLD_ID]))
+  })
+
+  it.each([
+    ['confirmed', undefined],
+    ['read back after a lost answer', 'apply'],
+  ] as const)('V4: an import %s reads the agents and every open list of workspaces once each, up to its Result', async (_name, lostAnswer) => {
+    network(false, lostAnswer)
+    function TeamLists() {
+      useQuery({ queryKey: workspacesQueryKeys.list({ status: 'active' }), queryFn: () => fetchWorkspaces({ status: 'active' }) })
+      useQuery({ queryKey: workspacesQueryKeys.list({ status: 'archived' }), queryFn: () => fetchWorkspaces({ status: 'archived' }) })
+      return null
+    }
+    function ConfirmThenResult() {
+      const [imported, setImported] = useState<PackageImportResult | null>(null)
+      if (!imported) return <ImportConfirmStep stagingId={STAGING_ID} preview={preview()} onApplied={setImported} onBack={vi.fn()} />
+      return <ImportResultWithUndo result={imported} stagingId={STAGING_ID} workspaceName="General"
+        onOpenTeam={vi.fn()} onImportAnother={vi.fn()} onOpenChat={vi.fn()} onStartOver={vi.fn()} onUndone={vi.fn()} />
+    }
+    await mount(<><TeamLists /><ConfirmThenResult /></>)
+    const importButton = await screen.findByRole('button', { name: /^Import$/ })
+    await waitFor(() => expect(importButton).toBeEnabled())
+    await waitFor(() => expect(client.isFetching()).toBe(0))
+    const agents = requests('GET', AGENTS_PATH).length
+    const workspaces = requests('GET', '/api/v1/workspaces').length
+    fireEvent.click(importButton)
+    expect(await screen.findByRole('button', { name: 'Undo this import' })).toBeVisible()
+    await waitFor(() => expect(screen.getByLabelText('Cached agent ids')).toHaveTextContent(JSON.stringify([OLD_ID, NEW_ID])))
+    await waitFor(() => expect(client.isFetching()).toBe(0))
+    expect(requests('GET', AGENTS_PATH).length - agents, 'one read of the agents').toBe(1)
+    expect(requests('GET', '/api/v1/workspaces').length - workspaces, 'one read of each of the two open lists').toBe(2)
   })
 
   it('V3 control: without an import or Undo, remounting within 30 seconds uses both cached snapshots without another GET', async () => {
