@@ -3,7 +3,7 @@ import { DisclosureRow } from '@/components/ui/disclosure-row'
 import { humanizeToolName } from '@/lib/humanizeToolName'
 import { statusDot } from '@/lib/toolStatusConfig'
 import { rendersCompactToolLine } from '@/lib/toolVisibility'
-import { displayToolResultText } from '@/lib/untrustedToolContent'
+import { displayShortenedToolText, displayToolResultText } from '@/lib/untrustedToolContent'
 import { savedResultText } from '@/lib/savedToolResult'
 import { CREATE_IMAGE_TOOL } from '../createdImageProjection'
 import { isBashToolName } from './BashOutput'
@@ -44,16 +44,18 @@ function ChatToolStep({ rows }: { rows: readonly (StepRow & { call: StepCall })[
   const bodyId = useId()
   const failed = rows.some(({ call }) => call.failed)
   const running = rows.filter(({ call }) => call.running)
-  const label = failed ? 'Step failed' : running.length
+  const failureLabel = failed ? 'Step failed' : ''
+  const label = failureLabel || (running.length
     ? `Step · ${humanizeToolName(running[0].call.tool)}${running.length > 1 ? ` +${running.length - 1} more` : ''}`
-    : 'Step'
+    : 'Step')
 
   return (
     <div>
       <DisclosureRow expanded={expanded} onExpandedChange={setExpanded} expandable aria-controls={bodyId} className="w-full">
         {failed && statusDot('bg-[var(--color-error)]')}
-        <span aria-live="polite" className={failed ? 'text-[var(--color-error)]' : 'text-[var(--color-muted)]'}>{label}</span>
+        <span className={failed ? 'text-[var(--color-error)]' : 'text-[var(--color-muted)]'}>{label}</span>
       </DisclosureRow>
+      <span className="sr-only" aria-live="polite">{failureLabel}</span>
       <div id={bodyId} hidden={!expanded} className="pl-[var(--space-2-5)]">
         {expanded && rows.map(({ key, node, call }) => {
           const detail = call.failed ? resolveToolResult(call.result, call.error) : undefined
@@ -64,8 +66,12 @@ function ChatToolStep({ rows }: { rows: readonly (StepRow & { call: StepCall })[
               {call.failed && (
                 <div className="whitespace-pre-wrap break-words text-[length:var(--type-caption-size)] text-[var(--color-error)]">
                   <span>Failed</span>
-                  {detail && detail.kind !== 'text' && detail.kind !== 'json' && detail.kind !== 'empty'
-                    ? (detail.kind !== 'ref' || call.sessionId) && <ToolResultSentinelBody resolved={detail} sessionId={call.sessionId} />
+                  {detail?.kind === 'ref' ? (
+                    <pre tabIndex={0} role="region" aria-label="Tool output preview" className="whitespace-pre-wrap break-all max-h-48 overflow-auto">
+                      {displayShortenedToolText(detail.sentinel.preview)}
+                    </pre>
+                  ) : detail && detail.kind !== 'text' && detail.kind !== 'json' && detail.kind !== 'empty'
+                    ? <ToolResultSentinelBody resolved={detail} />
                     : typeof reason === 'string' && reason && <div>{displayToolResultText(reason)}</div>}
                 </div>
               )}

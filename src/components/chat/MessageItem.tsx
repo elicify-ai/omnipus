@@ -290,7 +290,7 @@ export function MessageItem({ message }: MessageItemProps) {
             const row = { key, node: <div key={key} className="w-full"><ToolCallBadge toolCall={call} /></div> }
             if (!normalAssistant) return row
             const { tool, params, result, error, status } = call
-            const failed = status === 'error' || hasStepFailureResult(result)
+            const failed = status === 'error' || (status !== 'running' && status !== 'cancelled' && hasStepFailureResult(result))
             if (tool === 'set_goal') {
               return classifySetGoalCall({ args: params, result, isRunning: status === 'running', isError: failed, verboseChatEnabled: false }) === 'hidden' ? null : row
             }
