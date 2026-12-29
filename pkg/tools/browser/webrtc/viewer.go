@@ -43,8 +43,8 @@ type ViewerHandle struct {
 // a complete answer SDP.
 //
 // The relay waits for the shared video track to exist (the encoder may not
-// have connected yet) before answering; audio is attached opportunistically
-// if already present (tolerate video-only, see waitForTracks). The viewer's
+// have connected yet) before answering; the sound track is
+// always part of the answer, fed or not (see newAudioTrack). The viewer's
 // own "input" data channel (label "input") is wired to the Session's
 // InputSink via OnDataChannel, since the viewer is the offering side.
 //

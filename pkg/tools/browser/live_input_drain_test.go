@@ -55,12 +55,14 @@ func TestReleaseInputSourceContextRequiresEndedSource(t *testing.T) {
 	}
 }
 
-func TestReleaseInputSourceContextWaitsForBothCommandGates(t *testing.T) {
+func TestReleaseInputSourceContextWaitsOnlyForItsViewersGate(t *testing.T) {
 	for _, gate := range []string{"tab", "input"} {
 		t.Run(gate, func(t *testing.T) {
 			lv := newNavigateTestLiveView(t, func(context.Context, time.Duration, ...tabAction) error { return nil })
 			source, cancel := context.WithCancel(context.Background())
 			cancel()
+			held := LiveInput{SourceContext: source, Kind: "key_down", Key: "a", Code: "KeyA"}
+			lv.inputStateLocked().held[heldInputID{target: lv.tabCtx, viewer: "viewer", key: inputHoldKey(held), source: source}] = held
 			if gate == "tab" {
 				release, err := lv.mgr.acquireLiveTabCommand(context.Background(), "s1")
 				if err != nil {
@@ -68,14 +70,19 @@ func TestReleaseInputSourceContextWaitsForBothCommandGates(t *testing.T) {
 				}
 				defer release()
 			} else {
-				state := lv.inputStateLocked()
-				state.gate <- struct{}{}
-				defer func() { <-state.gate }()
+				inputGate := testViewerInputGate(lv, "viewer")
+				inputGate <- struct{}{}
+				defer func() { <-inputGate }()
 			}
 			r := &LiveViewRegistry{mgr: lv.mgr, views: map[string]*LiveView{"s1": lv}}
 			ctx, stop := context.WithTimeout(context.Background(), 20*time.Millisecond)
 			defer stop()
-			if err := r.ReleaseInputSourceContext(ctx, "s1", source); !errors.Is(err, context.DeadlineExceeded) {
+			err := r.ReleaseInputSourceContext(ctx, "s1", source)
+			if gate == "tab" {
+				if err != nil || len(lv.inputStateLocked().held) != 0 {
+					t.Fatalf("held key must be released while the tab gate is busy: %v", err)
+				}
+			} else if !errors.Is(err, context.DeadlineExceeded) {
 				t.Fatalf("busy %s gate result=%v, want caller deadline", gate, err)
 			}
 		})

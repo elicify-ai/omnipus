@@ -12,13 +12,11 @@ package browser
 //
 // Two design points that look like oversights and are not:
 //
-//  1. browser_handle_dialog calls NEITHER controlledResult NOR the write
-//     lease. It is a RECOVERY verb, not a write. The click that raised the
+//  1. browser_handle_dialog does NOT take the write lease and does not wait for a
+//     person. It is a RECOVERY verb, not a write. The click that raised the
 //     dialog is still running — that blockage IS the wedge — and it holds the
-//     lease; and controlledResult defers whenever a human holds the live view,
-//     while a human looking at a wedged tab has no button to press. Gating the
-//     one verb that unwedges a tab behind the two mechanisms the fault itself
-//     disables is a deadlock, not a safety property.
+//     lease. Gating the one verb that unwedges a tab behind the mechanism the
+//     fault itself disables is a deadlock, not a safety property.
 //
 //  2. Dialogs are never auto-dismissed. Silently accepting an onbeforeunload
 //     confirm is indistinguishable from a click the agent did not make. The
@@ -32,6 +30,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/chromedp/cdproto"
 	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/cdproto/runtime"
@@ -45,6 +44,9 @@ import (
 // on purpose: Page.handleJavaScriptDialog is answered by the browser process,
 // not by the wedged renderer, so it does not queue behind the dialog.
 const dialogHandleTimeout = 5 * time.Second
+
+// noDialogMessage is what the browser says to an answer without a dialog.
+const noDialogMessage = "No dialog is showing"
 
 // dialogCheckTimeout is how long a page with a recorded dialog gets to show that
 // the dialog doesn't block it.
@@ -116,7 +118,7 @@ func (t *HandleDialogTool) Execute(ctx context.Context, args map[string]any) *to
 	// release; a leaked count is a browser that can never be reclaimed.
 	defer mgr.EnterCall()()
 
-	// FR-035: NO controlledResult and NO leaseWrite here, deliberately. See
+	// FR-035: NO leaseWrite here, deliberately. See
 	// this file's header. Execution goes straight from turn resolution to the
 	// session.
 	//
@@ -129,19 +131,22 @@ func (t *HandleDialogTool) Execute(ctx context.Context, args map[string]any) *to
 	// The question whether to leave the page is the exception when a step of the
 	// agent raised it: accepting only finishes that step.
 	unattended := accept && tools.ToolAutoDenyAsk(ctx)
-	mayAnswer := func(dlg *PendingDialog) bool {
-		return !unattended || dlg.Type == string(page.DialogTypeBeforeunload) && dlg.ByAgent
+	var unseen bool
+	mayAnswer := func(dlg *PendingDialog, front context.Context) bool {
+		unseen = mgr.unseenTab(ctx, sid, front)
+		return !unseen && (!unattended || dlg.Type == string(page.DialogTypeBeforeunload) && dlg.ByAgent)
 	}
 
 	// No recordBrowserAction: the FR-027 action trail is write-class only,
 	// and audit.go refuses this tool by name. Answering a dialog changes no
 	// page state — it releases a blocked execution context — so recording it
 	// as an action would be recording something that did not happen.
-	_, _ = key, owner
-
-	tabCtx, dlg, taken, err := mgr.TakePendingDialog(sid, mayAnswer)
+	tabCtx, dlg, taken, err := mgr.TakePendingDialog(ctx, sid, mayAnswer)
 	if err != nil {
 		return tools.ErrorResult(fmt.Sprintf("browser_handle_dialog: %s", err))
+	}
+	if unseen {
+		return tools.ErrorResult(fmt.Sprintf("browser_handle_dialog: %s", mgr.errUnseenTab(sid)))
 	}
 	if unattended && !taken {
 		return tools.ErrorResult("browser_handle_dialog: accepting a dialog agrees to whatever the page " +
@@ -160,6 +165,11 @@ func (t *HandleDialogTool) Execute(ctx context.Context, args map[string]any) *to
 	c, cancel := startTabCallAtOnce(mgr, ctx, tabCtx, dialogHandleTimeout)
 	defer cancel()
 
+	// Counted before it goes out, because the page goes on at once, and before act, so that
+	// it doesn't count against this call itself.
+	tabs := sessionKey(key, owner)
+	mgr.writeLeases().dialogAnswered(tabs)
+	c.change.act()
 	leaves := accept && dlg.Type == string(page.DialogTypeBeforeunload)
 	if leaves {
 		c.change.beginAt(dlg.Leaving) // the page may leave now
@@ -168,13 +178,16 @@ func (t *HandleDialogTool) Execute(ctx context.Context, args map[string]any) *to
 		if leaves {
 			c.change.end() // nothing was answered, so there is no page to wait for
 		}
+		if refused := (*cdproto.Error)(nil); errors.As(err, &refused) && strings.Contains(refused.Message, noDialogMessage) {
+			mgr.writeLeases().noDialogAnswered(tabs)
+		}
 		return tools.ErrorResult(fmt.Sprintf("browser_handle_dialog: answering %s failed: %s", dlg.Summary(), err))
 	}
 
 	answered := map[string]any{
 		"type":    dlg.Type,
 		"message": dlg.Message,
-		"url":     dlg.URL,
+		"url":     pageResultAddress(tabCtx, dlg.URL),
 	}
 	if dlg.DefaultPrompt != "" {
 		answered["default_prompt"] = dlg.DefaultPrompt
@@ -186,6 +199,15 @@ func (t *HandleDialogTool) Execute(ctx context.Context, args map[string]any) *to
 		if c.change.hasLeft() {
 			result["note"] = "Left the page; text that wasn't saved there is lost."
 		}
+	} else {
+		// The script that opened the dialog goes on now, and may send a form.
+		next, stop := watchForDialog(c)
+		if !next.settle(c) && next.opened() == nil {
+			if call, _ := ctx.Value(currentCallKey{}).(*browserCall); call != nil {
+				call.silentTab = tabCtx // it may still be at it, and nobody saw what it did
+			}
+		}
+		stop()
 	}
 	return jsonResult(result)
 }
@@ -244,6 +266,7 @@ func (m *BrowserManager) syncDialogListenersLocked(sessionID string, se *session
 			continue
 		}
 		se.dialogListeners[te.targetID] = struct{}{}
+		rememberAddress(te.ctx, te.url)
 		tid := te.targetID
 		main := cdp.FrameID(tid) // the main page has the id of the tab
 		leaving := false         // events of a tab come one after the other
@@ -275,18 +298,17 @@ func (m *BrowserManager) syncDialogListenersLocked(sessionID string, se *session
 //
 // Every tool that acts on a page holds the write lease of the tab set while it
 // runs, and no other tool does. So the lease tells whether a step of the agent
-// raised the dialog, unless a person has taken the wheel meanwhile: then it may be
+// raised the dialog, unless a person has acted since the step began: then it may be
 // the person's click. The lease is asked before m.mu is taken: the lock order.
 //
-// Live().IsStoodDown must not be asked here. chromedp holds the lock of the tab's
+// The live view must not be asked here. chromedp holds the lock of the tab's
 // listeners during this call, and the live view adds a listener while it holds its
 // own lock: each would wait for the other.
 func (m *BrowserManager) recordPendingDialog(sessionID string, tid target.ID, e *page.EventJavascriptDialogOpening) {
 	if e == nil {
 		return
 	}
-	_, held := m.heldTabSets.Load(sessionID)
-	acting := !held && m.writeLeases().isHeld(sessionID)
+	acting := m.writeLeases().isHeld(sessionID) && !m.personActedLast(sessionID)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	se, ok := m.sessions[sessionID]
@@ -303,7 +325,7 @@ func (m *BrowserManager) recordPendingDialog(sessionID string, tid target.ID, e 
 		URL:           e.URL,
 		DefaultPrompt: e.DefaultPrompt,
 		OpenedAt:      time.Now(),
-		ByAgent:       acting && tab >= 0 && tab == se.activeIdx,
+		ByAgent:       acting && tab >= 0 && (tab == se.activeIdx || se.tabs[tab].inUse > 0),
 		Leaving:       tab >= 0 && se.tabs[tab].leaving,
 	}
 }
@@ -337,32 +359,42 @@ func (m *BrowserManager) forgetPendingDialog(sessionID string, tid target.ID) {
 // navigate wedges before navigate has a tab handle to give anyone. Navigate's
 // target is by construction the active one, so the recovery verb reaches it.
 //
+// A chat in shared tabs answers for its own tab, and for the one that it came out of. The
+// dialogs of all others belong to other chats or to a person.
+//
 // may decides whether the caller may answer the dialog. When it refuses, the
 // dialog stays recorded and taken is false. The decision and the removal are one
 // step, so that no other dialog can come in between and be answered in its place.
-// may must not block.
-func (m *BrowserManager) TakePendingDialog(sessionID string, may func(*PendingDialog) bool) (
+// may must not block. front is the tab that is open now if the dialog stands there.
+func (m *BrowserManager) TakePendingDialog(ctx context.Context, sessionID string, may func(dlg *PendingDialog, front context.Context) bool) (
 	tab context.Context, dlg *PendingDialog, taken bool, err error,
 ) {
+	te, err := m.chatTab(ctx, sessionID)
+	if err != nil {
+		return nil, nil, false, err
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	se, ok := m.sessions[sessionID]
 	if !ok || se == nil {
 		return nil, nil, false, ErrNoBrowsingContext
 	}
-	te := se.active()
-	if te == nil {
-		return nil, nil, false, ErrNoBrowsingContext
-	}
+	shared, chat := inSharedTabs(ctx, sessionID), agentInChat(ctx).chat
 	dlg = se.pendingDialogs[te.targetID]
+	front := te.ctx
 	if dlg == nil {
+		front = nil
+		from := te.opener
 		for _, other := range se.tabs {
+			if shared && (other.targetID != from || other.actor != chat) {
+				continue // another chat's, or not known whose
+			}
 			if d := se.pendingDialogs[other.targetID]; d != nil && (dlg == nil || d.OpenedAt.After(dlg.OpenedAt)) {
 				te, dlg = other, d
 			}
 		}
 	}
-	if dlg != nil && may(dlg) {
+	if dlg != nil && may(dlg, front) {
 		delete(se.pendingDialogs, te.targetID)
 		taken = true
 	}
@@ -445,17 +477,17 @@ func (m *BrowserManager) dialogOfTab(tab context.Context) *PendingDialog {
 // NoteActivation records that a tool just completed an action on the session's
 // active tab. Advisory wording only — nothing branches on it.
 func (m *BrowserManager) NoteActivation(sessionID, action string) {
-	if action == "" {
-		return
+	if tab, _, err := m.activeTargetSnapshot(sessionID); err == nil {
+		m.noteActivationIn(sessionID, tab, action)
 	}
+}
+
+func (m *BrowserManager) noteActivationIn(sessionID string, tab context.Context, action string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	se, ok := m.sessions[sessionID]
-	if !ok || se == nil {
-		return
-	}
-	te := se.active()
-	if te == nil {
+	se := m.sessions[sessionID]
+	te := se.tabOf(tab)
+	if te == nil || action == "" {
 		return
 	}
 	if se.lastActivation == nil {
@@ -464,14 +496,11 @@ func (m *BrowserManager) NoteActivation(sessionID, action string) {
 	se.lastActivation[te.targetID] = action
 }
 
-func (m *BrowserManager) lastActivationOn(sessionID string) string {
+func (m *BrowserManager) lastActivationOn(sessionID string, tab context.Context) string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	se, ok := m.sessions[sessionID]
-	if !ok || se == nil {
-		return ""
-	}
-	te := se.active()
+	se := m.sessions[sessionID]
+	te := se.tabOf(tab)
 	if te == nil {
 		return ""
 	}
@@ -526,14 +555,25 @@ func (m *BrowserManager) lastActivationOn(sessionID string) string {
 // on an error reads as an errors.Is mistake, and is one wrapping away from
 // being one.
 func dialogAwareTimeout(mgr *BrowserManager, sessionID, toolName string, err error) (error, bool) {
-	if err == nil || mgr == nil || !isCDPTimeout(err) {
+	if err == nil || mgr == nil {
 		return nil, false
 	}
+	front, _, noTab := mgr.activeTargetSnapshot(sessionID)
+	if noTab != nil {
+		front = nil
+	}
+	return dialogTimeoutIn(mgr, sessionID, front, toolName, err)
+}
 
-	if dlg := mgr.PendingDialogOn(sessionID); dlg != nil {
+// dialogTimeoutIn is dialogAwareTimeout for a call that knows its tab.
+func dialogTimeoutIn(mgr *BrowserManager, sessionID string, tab context.Context, toolName string, err error) (error, bool) {
+	if !isCDPTimeout(err) {
+		return nil, false
+	}
+	if dlg := mgr.PendingDialogOnTab(sessionID, tab); dlg != nil {
 		return dialogBlockedError(toolName, dlg), true
 	}
-	return stuckTabError(mgr, sessionID, toolName), true
+	return stuckTabError(mgr, sessionID, tab, toolName), true
 }
 
 // dialogBlockedError is the CONFIRMED-dialog message: a dialog is recorded
@@ -556,9 +596,9 @@ func dialogBlockedError(toolName string, dlg *PendingDialog) error {
 // the tool-name prefix so elementAwareTimeout can embed it after its own
 // evidence clause; stuckTabError wraps it with the prefix, byte-identical to
 // dialogAwareTimeout's historical message.
-func suspectedDialogAdvice(mgr *BrowserManager, sessionID string) string {
+func suspectedDialogAdvice(mgr *BrowserManager, sessionID string, tab context.Context) string {
 	after := ""
-	if act := mgr.lastActivationOn(sessionID); act != "" {
+	if act := mgr.lastActivationOn(sessionID, tab); act != "" {
 		after = " after " + act
 	}
 	return fmt.Sprintf("the tab stopped answering%s. It may have an open dialog that predates this session's "+
@@ -580,13 +620,13 @@ func staleStateAdvice() string {
 
 // stuckTabError is the full hedged message for "this tab did not answer its
 // deadline and there is no better evidence about why".
-func stuckTabError(mgr *BrowserManager, sessionID, toolName string) error {
-	if tab, _, err := mgr.activeTargetSnapshot(sessionID); err == nil {
+func stuckTabError(mgr *BrowserManager, sessionID string, tab context.Context, toolName string) error {
+	if tab != nil {
 		if missing := nextPageMissing(tab, toolName); missing != nil {
 			return missing
 		}
 	}
-	return fmt.Errorf("%s: %s", toolName, suspectedDialogAdvice(mgr, sessionID))
+	return fmt.Errorf("%s: %s", toolName, suspectedDialogAdvice(mgr, sessionID, tab))
 }
 
 // isCDPTimeout reports whether err is the "the tab stopped answering" shape,
@@ -851,7 +891,7 @@ func elementAwareTimeout(
 			// The page would not answer even the tiny, freshly-budgeted
 			// look: a genuinely stuck tab, and today's advice is the right
 			// answer. This is the ONLY path to the stuck-tab text.
-			return stuckTabError(mgr, sessionID, toolName), true
+			return stuckTabError(mgr, sessionID, tabCtx, toolName), true
 		}
 		// The page ANSWERED — with a script error, a protocol failure, or an
 		// execution context that changed under the check. Say what came
