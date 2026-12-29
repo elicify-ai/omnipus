@@ -1,3 +1,4 @@
+import { llmErrorUserMessages } from '@/lib/api/generated/llm-error-messages'
 import { describe, it, expect, beforeEach } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import { act, type ReactElement } from 'react'
@@ -148,7 +149,7 @@ describe('MessageItem — system/compaction message', () => {
 })
 
 describe('MessageItem — interrupted status', () => {
-  it('shows "(interrupted)" label for interrupted messages', () => {
+  it('shows the Stop sentence for an interrupted reply with no other reason', () => {
     // Traces to: wave5a-wire-ui-spec.md — Scenario: Cancel during streaming — AC5 partial preserved
     renderWithQuery(
       <MessageItem
@@ -159,7 +160,7 @@ describe('MessageItem — interrupted status', () => {
         })}
       />
     )
-    expect(screen.getByText(/interrupted/i)).toBeInTheDocument()
+    expect(screen.getByText(llmErrorUserMessages.turn_canceled, { exact: true })).toBeInTheDocument()
   })
 })
 
@@ -181,7 +182,7 @@ describe('MessageItem — ADR-087 truncation notice (D1)', () => {
     expect(screen.queryByText('(interrupted)')).not.toBeInTheDocument()
   })
 
-  it('D1 precedence: renders "(interrupted)" — not the cutoff suffix — when both signals are present', () => {
+  it('D1 precedence: renders the Stop sentence — not the cutoff suffix — when both signals are present', () => {
     renderWithQuery(
       <MessageItem
         message={makeMsg({
@@ -193,11 +194,11 @@ describe('MessageItem — ADR-087 truncation notice (D1)', () => {
         })}
       />
     )
-    expect(screen.getByText('(interrupted)')).toBeInTheDocument()
+    expect(screen.getByText(llmErrorUserMessages.turn_canceled)).toBeInTheDocument()
     expect(screen.queryByText('(cut off at the output limit)')).not.toBeInTheDocument()
   })
 
-  it('D1 precedence: truncationReason "cancelled" alone renders "(interrupted)", not the cutoff suffix', () => {
+  it('D1 precedence: truncationReason "cancelled" alone renders the Stop sentence, not the cutoff suffix', () => {
     renderWithQuery(
       <MessageItem
         message={makeMsg({
@@ -209,7 +210,7 @@ describe('MessageItem — ADR-087 truncation notice (D1)', () => {
         })}
       />
     )
-    expect(screen.getByText('(interrupted)')).toBeInTheDocument()
+    expect(screen.getByText(llmErrorUserMessages.turn_canceled)).toBeInTheDocument()
     expect(screen.queryByText('(cut off at the output limit)')).not.toBeInTheDocument()
   })
 
