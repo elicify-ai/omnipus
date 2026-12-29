@@ -440,7 +440,7 @@ func (h *l11263Harness) startBoard(t *testing.T, created gen.Task) {
 	require.Equal(t, http.StatusOK, w.Code, "real Board start: %s", w.Body.String())
 }
 
-func (h *l11263Harness) startPlan(t *testing.T) gen.Task {
+func (h *l11263Harness) startPlan(t *testing.T, beforeStart ...func(gen.Task)) gen.Task {
 	t.Helper()
 	body := fmt.Sprintf(`{"workspace_id":%q,"title":"Approval plan","owner_agent_id":"mia","dod":%s}`, testHarnessWorkspaceMembershipID, validDoDJSON)
 	w := postPlan(t, h.api, testHarnessWorkspaceMembershipID, body)
@@ -448,6 +448,9 @@ func (h *l11263Harness) startPlan(t *testing.T) gen.Task {
 	var created gen.Plan
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &created))
 	member := h.createTask(t, created.Id)
+	for _, setup := range beforeStart {
+		setup(member)
+	}
 	inst, ok := h.api.agentLoop.GetRegistry().GetAgent("mia")
 	require.True(t, ok)
 	ctx := toolsContextL11263(testHarnessWorkspaceMembershipID)
