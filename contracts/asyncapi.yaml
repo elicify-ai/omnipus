@@ -4185,7 +4185,7 @@ components:
           # Notifications spec §13.2 and §13.7: the line filled from facts known where the error arose; without them the plain message.
           variants:
             switched: "{model_requested} isn't available right now, so this reply used {model_used}. Check the model in the agent's settings."
-            not_sent: "{model} from {provider} isn't available, so I didn't answer. Pick a new model in the agent's settings and send your message again."
+            not_sent: "{model} from {provider} isn't available, so I didn't answer. Pick a new model in this chat and send your message again."
             no_reply: "The model you picked isn't available. Check the model in Settings."
           neutral_variants:
             switched: "{model_requested} isn't available right now, so this reply used {model_used}. Check the model in the agent's settings."
@@ -4762,7 +4762,7 @@ components:
           # Notifications spec §13.2 and §13.7: the line filled from facts known where the error arose; without them the plain message.
           variants:
             switched: "{model_requested} isn't available right now, so this reply used {model_used}. Check the model in the agent's settings."
-            not_sent: "{model} from {provider} isn't available, so I didn't answer. Pick a new model in the agent's settings and send your message again."
+            not_sent: "{model} from {provider} isn't available, so I didn't answer. Pick a new model in this chat and send your message again."
             no_reply: "The model you picked isn't available. Check the model in Settings."
           neutral_variants:
             switched: "{model_requested} isn't available right now, so this reply used {model_used}. Check the model in the agent's settings."
