@@ -73,6 +73,8 @@ There are two ways to sign an agent in. Never type a password into the chat.
 4. If the website also asks for a code or an approval on your phone, the agent can ask for it with a [second card](#when-the-website-asks-for-a-second-step).
 5. Next time there is no card for the login: Omnipus types the stored login again.
 
+If you started the task yourself, look for the secure login card in that run’s chat. A scheduled or heartbeat run cannot ask for a missing login.
+
 While one of these cards waits, you also get a [notification](notifications.md), for example "Mia asked you a question". Select it to go to the chat with the card.
 
 **You sign in yourself.** [Take over the browser](#how-to-take-over-from-the-agent), sign in, and send a message.
@@ -100,7 +102,7 @@ For a code, **Sent to the page.** confirms sending, not that the website signed 
 
 - **The card waits as long as a question for approval does:** 10 minutes, unless your installation says otherwise. After that nothing is entered. Write to the agent to try again.
 - **Don't want to answer?** Cancel the card, or write a message to the agent that asks. Nothing is entered. A helper's card stays open when you write to the main agent.
-- **Stop** closes pending sign-in cards for the stopped turn and any helpers it reaches. A card for a code then says **Stopped. If you had already sent the code, part of it may be on the page.** A card for an approval on your phone says **Stopped — nothing was entered.** After a restart, an interrupted card cannot be reused; ask for a new one.
+- **Stop** closes pending sign-in cards for the stopped turn and any helpers it reaches; a task's card that stands in that chat stays open after the first Stop, and closes with Stop all there or Stop on the task. A card for a code then says **Stopped. If you had already sent the code, part of it may be on the page.** A card for an approval on your phone says **Stopped — nothing was entered.** After a restart, an interrupted card cannot be reused; ask for a new one.
 - **Taking over the browser** closes the card too, if it is for one of the tabs you see. Nothing is entered.
 - **Omnipus does not save the code.** It passes the code on to the page and writes it into no vault, log or audit entry. The agent does not get the code back; it is told what happened, for example that the field is filled, or how much was entered before the page changed. While the code stands on the page, the agent can read it there, and page text, a screenshot or a recording made at that moment can contain it.
 - **The code goes only to the page that asked.** If the page has changed before the code goes in, nothing is typed, and the agent is told to look at the page. If it changes while Omnipus fills several boxes, part of the code can already be there. A page with [imitated](#test-a-website) content gets no card.

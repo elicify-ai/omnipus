@@ -52,6 +52,8 @@ func (al *AgentLoop) SecretRequests() *secretrequest.Registry {
 		Credentials:         al.secretCredentialStore,
 		RecoveryCredentials: al.secretRecoveryCredentialStore,
 		Stopped:             al.secretSessionStopped,
+		StopChat:            al.secretCardStopChat,
+		AttendedTaskChat:    al.AskApprovalSessionFor,
 		Resume:              al.dispatchSecretResume,
 		Audit: func(rec secretrequest.Record, event string) {
 			audit.Emit(context.Background(), al.AuditLogger(), "secret.request."+event, audit.SeverityInfo, map[string]any{
@@ -107,7 +109,7 @@ func (al *AgentLoop) secretCredentialStore() (*credentials.Store, error) {
 	return store, nil
 }
 
-func (al *AgentLoop) stopSecretRequests(sessionID string) error {
+func (al *AgentLoop) stopSecretRequests(sessionID string, firstStop bool) error {
 	al.secretRequests.mu.Lock()
 	reg := al.secretRequests.registry
 	al.secretRequests.mu.Unlock()
@@ -119,7 +121,7 @@ func (al *AgentLoop) stopSecretRequests(sessionID string) error {
 			return nil
 		}
 	}
-	return reg.Stop(sessionID)
+	return al.stopSecretCards(reg, sessionID, firstStop)
 }
 
 func (al *AgentLoop) closeSecretRequests() {

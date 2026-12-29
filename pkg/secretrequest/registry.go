@@ -60,8 +60,14 @@ type Options struct {
 	// boot reconciliation must not create credentials or a key just to sweep.
 	RecoveryCredentials func() (*credentials.Store, error)
 	Stopped             func(string) (bool, error)
-	Resume              func(Record) error
-	Audit               func(Record, string)
+	// StopChat names the chat whose stop mark is asked beside that of a card's
+	// own session: the root chat the card stands in or, for a card of a task's
+	// run that stands in another chat, the run's own chat. Nil means the root.
+	StopChat func(owner, root string) string
+	// AttendedTaskChat names the person's chat for an attended task run.
+	AttendedTaskChat func(sessionID string) string
+	Resume           func(Record) error
+	Audit            func(Record, string)
 	// PublishProgram stores a program card's token through the Programs
 	// service, which commits it with the card receipt and starts the account
 	// check (FR-051). It returns the generation the commit created. When it
@@ -173,7 +179,8 @@ func (r *Registry) createLocked(ctx context.Context, sessionID, agentID, chatID,
 	if err != nil {
 		return Record{}, errors.New("secret request root session could not be resolved")
 	}
-	if parentAsks(sessionID, ancestry) && in.SignInSite == "" {
+	ownLoginChat := in.Website != "" && r.loginCardInOwnTaskChat(sessionID, ancestry)
+	if parentAsks(sessionID, ancestry) && in.SignInSite == "" && !ownLoginChat {
 		return Record{}, errors.New("ask your parent to request a secret")
 	}
 	if ancestry.RootType != session.SessionTypeChat && ancestry.RootType != session.SessionTypeMain {
@@ -242,7 +249,7 @@ func (r *Registry) createLocked(ctx context.Context, sessionID, agentID, chatID,
 			rec.ProgramName = entry.DisplayName
 		}
 	}
-	if ancestry.RootSessionID != sessionID {
+	if ancestry.RootSessionID != sessionID && !ownLoginChat {
 		rec.Card.RootSessionId = &ancestry.RootSessionID
 	}
 	if ancestry.WorkspaceID != "" {
@@ -276,13 +283,28 @@ func parentAsks(sessionID string, chat session.InteractionContext) bool {
 	return chat.RootSessionID != sessionID && chat.RootAgentID != "omnipus"
 }
 
-// ParentAsks is the same answer for a caller that wants to know it before the call.
+// loginCardInOwnTaskChat separates the card's display chat from the main chat
+// that vouches for its owner. Only a task directly attached to its own main
+// chat, with a person answering in the run's chat, gets this placement.
+func (r *Registry) loginCardInOwnTaskChat(sessionID string, chat session.InteractionContext) bool {
+	if chat.RootType != session.SessionTypeMain || r.opts.AttendedTaskChat == nil {
+		return false
+	}
+	meta, err := r.opts.Sessions.GetMeta(sessionID)
+	if err != nil || meta.Type != session.SessionTypeTask || meta.ParentSessionID != chat.RootSessionID || meta.AgentID != chat.RootAgentID {
+		return false
+	}
+	mainID, err := session.MainSessionID(meta.WorkspaceID, meta.AgentID)
+	return err == nil && mainID == chat.RootSessionID && r.opts.AttendedTaskChat(sessionID) == sessionID
+}
+
+// ParentAsks reports whether a login request would be refused as a helper's ask.
 func (r *Registry) ParentAsks(sessionID string) (bool, error) {
 	if r.opts.Sessions == nil {
 		return false, errors.New("secret request service is unavailable")
 	}
 	chat, err := r.opts.Sessions.ResolveInteractionContext(sessionID)
-	return err == nil && parentAsks(sessionID, chat), err
+	return err == nil && parentAsks(sessionID, chat) && !r.loginCardInOwnTaskChat(sessionID, chat), err
 }
 
 func agentName(cfg *config.Config, id string) string {
@@ -465,6 +487,9 @@ func (r *Registry) checkRecipientLocked(rec Record) error {
 	root := rec.Card.SessionId
 	if rec.Card.RootSessionId != nil {
 		root = *rec.Card.RootSessionId
+	} else if ancestryErr == nil && isWebsiteLogin(rec) && ancestry.RootAgentID == rec.Card.ActingAgentId &&
+		r.loginCardInOwnTaskChat(root, ancestry) {
+		root = ancestry.RootSessionID
 	}
 	workspace := ""
 	if rec.Card.WorkspaceId != nil {
@@ -482,7 +507,7 @@ func (r *Registry) checkRecipientLocked(rec Record) error {
 			return errors.New("session is stopped or unavailable")
 		}
 		if rec.Card.RootSessionId != nil {
-			stopped, err = r.opts.Stopped(*rec.Card.RootSessionId)
+			stopped, err = r.opts.Stopped(r.stopChat(rec))
 			if err != nil || stopped {
 				return errors.New("root session is stopped or unavailable")
 			}
@@ -493,6 +518,16 @@ func (r *Registry) checkRecipientLocked(rec Record) error {
 		return errors.New("secret recipient changed; request a new card")
 	}
 	return nil
+}
+
+// stopChat is the chat whose stop mark counts for rec beside that of its own
+// session. rec has a root session.
+func (r *Registry) stopChat(rec Record) string {
+	root := *rec.Card.RootSessionId
+	if r.opts.StopChat == nil || root == rec.Card.SessionId {
+		return root
+	}
+	return r.opts.StopChat(rec.Card.SessionId, root)
 }
 
 func (r *Registry) refuseLocked(rec Record, reason string) (Record, error) {
