@@ -41,7 +41,7 @@ func TestBootsweepTaskSession_RestartVisibility(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, m.Boot.Root, bound.SessionID, "restart must not replace the task's session id")
 	require.Equal(t, task.StatusFailed, bound.Status)
-	require.Equal(t, "interrupted: gateway restarted while task was running", bound.Result)
+	require.Equal(t, "Omnipus restarted before this task was finished, so the task was stopped. Start it again to run it from the beginning.", bound.Result)
 	mainID, err := session.MainSessionID(bound.WorkspaceID, bound.AgentID)
 	require.NoError(t, err)
 

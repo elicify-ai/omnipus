@@ -21,6 +21,7 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -88,13 +89,14 @@ func waitExecutorRunsDone(t *testing.T, te *TaskExecutor) {
 	}
 }
 
-func newCheckTask(t *testing.T, al *AgentLoop) *task.Task {
+func newCheckTask(t *testing.T, al *AgentLoop, asksBeforeApproval bool) *task.Task {
 	t.Helper()
 	return createTaskWithGoal(t, al, &task.Task{
 		Title: "report check", Prompt: "Write report.md.",
 		Action: task.ActionLLM, AgentID: "native-agent", Priority: 3, WorkspaceID: "default",
-		Status:   task.StatusNext,
-		Criteria: []task.AcceptanceCriterion{machineCriterion("", "test -f report.md", 0)},
+		Status:                 task.StatusNext,
+		AskBeforeApprovalSteps: asksBeforeApproval,
+		Criteria:               []task.AcceptanceCriterion{machineCriterion("", "test -f report.md", 0)},
 	}, "no credentials appear in report.md")
 }
 
@@ -105,10 +107,11 @@ func newCheckTask(t *testing.T, al *AgentLoop) *task.Task {
 // the reason in the run's transcript.
 func TestTaskRun_AssigneeCannotFinish_EndsFailedBeforeFirstTurn(t *testing.T) {
 	cases := []struct {
-		name      string
-		mutateCfg func(*config.Config)
-		checkTask bool
-		want      string
+		name               string
+		mutateCfg          func(*config.Config)
+		checkTask          bool
+		asksBeforeApproval bool
+		want               string
 	}{
 		{
 			name:      "goal_claim_explicitly_denied_for_the_agent",
@@ -116,18 +119,29 @@ func TestTaskRun_AssigneeCannotFinish_EndsFailedBeforeFirstTurn(t *testing.T) {
 			want:      nativeCannotClaimText,
 		},
 		{
-			name:      "check_criterion_but_bash_is_ask",
-			mutateCfg: setCeiling("bash", "ask"),
-			checkTask: true,
-			want:      nativeCannotRunChecksAskText,
+			name:               "check_criterion_but_bash_is_ask",
+			mutateCfg:          setCeiling("bash", "ask"),
+			checkTask:          true,
+			asksBeforeApproval: true,
+			want:               nativeCannotRunChecksAskText,
 		},
 		{
 			name: "both_at_once_names_both_fixes",
 			mutateCfg: chainCfg(
 				withAgentPolicies("native-agent", map[string]config.ToolPolicy{"goal_claim": config.ToolPolicyDeny}),
 				setCeiling("bash", "ask")),
-			checkTask: true,
-			want:      nativeCannotClaimText + " " + nativeCannotRunChecksAskText,
+			checkTask:          true,
+			asksBeforeApproval: true,
+			want:               nativeCannotClaimText + " " + nativeCannotRunChecksAskText,
+		},
+		{
+			name: "both_at_once_box_off_names_only_the_claim_fix",
+			mutateCfg: chainCfg(
+				withAgentPolicies("native-agent", map[string]config.ToolPolicy{"goal_claim": config.ToolPolicyDeny}),
+				setCeiling("bash", "ask")),
+			checkTask:          true,
+			asksBeforeApproval: false,
+			want:               nativeCannotClaimText,
 		},
 	}
 	for _, tc := range cases {
@@ -139,7 +153,7 @@ func TestTaskRun_AssigneeCannotFinish_EndsFailedBeforeFirstTurn(t *testing.T) {
 			judgeInst.Provider = judge
 			var tk *task.Task
 			if tc.checkTask {
-				tk = newCheckTask(t, al)
+				tk = newCheckTask(t, al, tc.asksBeforeApproval)
 			} else {
 				tk = newRunLoopTask(t, al, nil)
 			}
@@ -303,7 +317,20 @@ func TestTaskReadiness_CheckRunnerPolicyMatchesTheJudge(t *testing.T) {
 			}})
 			c := machineCriterion("c1", "echo ok", 0)
 
-			_, _, nv := al.runMachineCheck(context.Background(), "native-agent", c, 1, "t1", "", bus.UnresolvedProvenance())
+			// The protected fixture is a real checked task, not a taskless Judge call.
+			tk := &task.Task{Title: "Judge readiness", AgentID: "native-agent", Action: task.ActionLLM, WorkspaceID: testHarnessWorkspaceMembershipID}
+			if err := json.Unmarshal([]byte(`{"ask_before_approval_steps":true}`), tk); err != nil {
+				t.Fatal(err)
+			}
+			if err := al.taskStore.Create(tk); err != nil {
+				t.Fatal(err)
+			}
+			stored, err := al.taskStore.Get(tk.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			requireCheckedAgentTask2305(t, stored)
+			_, _, nv := al.runMachineCheck(context.Background(), "native-agent", c, 1, tk.ID, "", bus.UnresolvedProvenance())
 			judgeRefuses := nv == NonVerdictUnableToVerify
 			reported := al.TaskAssigneeCannotFinish("native-agent", []task.AcceptanceCriterion{c}) != ""
 

@@ -19,7 +19,10 @@ package tools
 // containment, and the escalation prompt — agrees for each command.
 
 import (
+	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -128,12 +131,25 @@ func TestEnforceShellPermissionMode_D7ClassifiesCommonWriteCommands(t *testing.T
 			// conflate the two. perm.pathGrants below is D7's own verdict,
 			// which keeps this table a clean single-purpose proof of the
 			// write classifier regardless of a command's network shape.
-			tool, ctx, _, workDir := permTestFixture(t, ShellModeAuto, true)
+			tool, ctx, requester, workDir := permTestFixture(t, ShellModeAuto, true)
 			outsideDir, err := filepath.EvalSymlinks(t.TempDir())
 			require.NoError(t, err)
-
+			newOutside := tc.wantEscalate && (strings.HasPrefix(tc.name, "mkdir ") || strings.HasPrefix(tc.name, "ln "))
+			if tc.wantEscalate && !newOutside {
+				for _, name := range []string{"new.txt", "f", "dst"} {
+					require.NoError(t, os.WriteFile(filepath.Join(outsideDir, name), nil, 0o600))
+				}
+			}
 			cmd := tc.cmd(workDir, outsideDir)
 			perm, result := tool.enforceShellPermissionMode(ctx, cmd)
+			require.Zero(t, requester.callCount(), "#2305 FR-034: non-destructive writes leave no card")
+			if newOutside && runtime.GOOS == "linux" {
+				require.Nil(t, perm)
+				require.NotNil(t, result)
+				require.True(t, result.IsError)
+				require.Contains(t, result.ForLLM, "New files can't be created in this folder. Connect the folder to the workspace first; then it works.")
+				return
+			}
 			require.Nil(t, result, "an approved (or already-contained) command must not be refused: %q", cmd)
 			require.NotNil(t, perm)
 
