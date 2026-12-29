@@ -27,6 +27,11 @@ func (lv *LiveView) dispatchInputCommand(ctx, targetCtx context.Context, viewerI
 			in.observeTiming("mapping_start")
 			rx, ry, ok := lv.rescaleToCSSViewport(ctx, in.X, in.Y, in.CaptureWidth, in.CaptureHeight)
 			in.observeTiming("mapping_done")
+			// Asked after the size was read, right before the input goes out. Letting go
+			// of a button always goes.
+			if ok && in.Kind != "mouse_up" && lv.aimedAtOldSize(in) {
+				return pageSizeUnknownError(in.Kind)
+			}
 			if !ok {
 				if err := ctx.Err(); err != nil {
 					return realInputError("browser live: input canceled: %w", err)
@@ -36,9 +41,9 @@ func (lv *LiveView) dispatchInputCommand(ctx, targetCtx context.Context, viewerI
 				// land ~34% off (measured), i.e. on the wrong element, and a
 				// mis-aimed click can navigate away, delete or submit.
 				//
-				// Classification matters as much as the drop. A one-off miss
-				// is a transient the user retries past, so it stays benign and
-				// silent. But a SUSTAINED streak means the CDP transport is
+				// Classification matters as much as the drop. A one-off miss of a
+				// mouse move stays benign and silent; of a click or a turn of the
+				// wheel the person hears. But a SUSTAINED streak means the CDP transport is
 				// wedged or the tab is dead — and LiveInputErrorReal's own doc
 				// comment names exactly that as the thing that must reach the
 				// user ("a dead browser looked identical to a healthy, idle
@@ -55,16 +60,18 @@ func (lv *LiveView) dispatchInputCommand(ctx, targetCtx context.Context, viewerI
 						failures,
 					)
 				}
-				return benignInputError(
-					"browser live: viewport unknown, dropped %s to avoid a mis-aimed dispatch",
-					in.Kind,
-				)
+				return pageSizeUnknownError(in.Kind)
 			}
 			in.X, in.Y = rx, ry
 		}
 	}
 
 	return lv.dispatchTrackedInput(ctx, targetCtx, viewerID, in)
+}
+
+func pageSizeUnknownError(kind string) error {
+	return lostInputError(kind, "browser live: the size of the page was not known at that moment, so your last click or "+
+		"scroll was not sent; do it again if it is still needed")
 }
 
 // --- moved from live.go 2026-09-15 ---

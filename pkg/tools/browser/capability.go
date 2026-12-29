@@ -73,6 +73,12 @@ var goosForCapability = runtime.GOOS
 //	  --mute-audio           selfRms 0.1762   ctxTime +3.00s   state=running
 //	  (linux measured 0.1770 against 0.1768 theoretical — darwin is identical)
 //
+//	T1 listens inside the page, so it does not show what the live view gets.
+//	Captured from the tab (linux, Chrome 160.0.8195.19, 2026-12-29), the same
+//	three starts give RMS 0.17678, 0.17629 and 0. So managed launches use
+//	--disable-audio-output, which only takes the speakers away, and never
+//	--mute-audio, which silences the live view too (chromeHardeningBaseFlags).
+//
 //	T3c tabCapture via the SANCTIONED post-137 recipe (--remote-debugging-pipe +
 //	Extensions.loadUnpacked + --allowlisted-extension-id), i.e. exactly what
 //	coordinator.go's launchChrome/LoadExtension does in production:

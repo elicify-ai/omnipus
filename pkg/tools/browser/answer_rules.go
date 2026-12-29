@@ -2,8 +2,9 @@ package browser
 
 // answer_rules.go — imitated network answers: browser_navigate gives a tab
 // rules, and a request that matches one gets the answer of the rule instead of
-// going out. A page that such a rule could have reached is marked in every
-// result, so that nobody takes it for the real one.
+// going out. Only the agent gets them, not a person who uses the tab. A page that such
+// a rule could have reached is marked in every result, so that nobody takes it for the
+// real one.
 
 import (
 	"context"
@@ -388,14 +389,14 @@ func (m *BrowserManager) followAnswers(ctx context.Context, sid string, tab cont
 
 // pageShown gives the page that the tab shows now its mark.
 func (a *tabAnswers) pageShown(document cdp.LoaderID, address string) {
-	driven := a.mgr.Live().IsStoodDown(a.sid)
 	leavePage(a.tab)
+	forPerson := a.mgr.personActedLast(a.sid) // the rules don't apply to it then
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if last := a.marks[a.document]; last != nil && madeByPage(address) {
 		a.opening = *last
 	}
-	if a.marks[document] == nil && (a.opening.answers > 0 || len(a.rules) > 0 && !driven) {
+	if a.marks[document] == nil && (a.opening.answers > 0 || len(a.rules) > 0 && !forPerson) {
 		mark := a.opening
 		a.marks[document] = &mark
 	}
@@ -569,13 +570,15 @@ func (a *tabAnswers) answer(life context.Context, s cdp.Session, e *fetch.EventR
 		e.Request = &network.Request{} // it still needs an answer
 	}
 	var action tabAction = newTabCommand(fetch.ContinueRequest, fetch.ContinueRequestParams{RequestID: e.RequestID})
-	// While a person drives, the page is theirs and gets the real answers.
-	if !a.mgr.Live().IsStoodDown(a.sid) {
-		if rule := a.take(e); rule != nil {
-			// Harmless for a question before the real request: the list has none.
-			noteImitatedAnswer(target.ID(a.mainFrame), e.NetworkID)
-			action = rule.command(e)
-		}
+	// The rules are for the agent. What a person's act asks for gets the real answer.
+	var rule *answerRule
+	if !a.mgr.personActedLast(a.sid) {
+		rule = a.take(e)
+	}
+	if rule != nil {
+		// Harmless for a question before the real request: the list has none.
+		noteImitatedAnswer(target.ID(a.mainFrame), e.NetworkID)
+		action = rule.command(e)
 	}
 	ctx, cancel := context.WithTimeout(life, answerTimeout)
 	defer cancel()

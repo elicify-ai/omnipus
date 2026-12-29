@@ -163,9 +163,6 @@ func (t *SelectOptionTool) Execute(ctx context.Context, args map[string]any) *to
 	}
 	// Keep the browser in use until this call returns so the pool cannot close it.
 	defer mgr.EnterCall()()
-	if result := controlledResult(ctx, mgr, key, owner, t.Name(), &t.browserAudit); result != nil {
-		return result
-	}
 	deferred, release := leaseWrite(ctx, mgr, key, owner, tools.ToolAgentID(ctx), t.Name())
 	if deferred != nil {
 		return deferred
@@ -193,6 +190,7 @@ func (t *SelectOptionTool) Execute(ctx context.Context, args map[string]any) *to
 	err = onElement(c, t.Name(), loc, lookToAct, true, func(el *foundElement) error {
 		el.addPlace(result)
 		var chooseErr error
+		c.change.act()
 		out, chooseErr = chooseOptions(el, t.Name(), by, wanted)
 		sent = el.sent
 		return chooseErr
