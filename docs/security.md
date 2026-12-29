@@ -598,7 +598,7 @@ You see the error in two places, until you fix the file and save it again:
 
 Omnipus keeps its own state — sessions and transcripts, tasks and plans, memory, agent definitions, the skill registry, audit logs, gateway state, `config.json`, saved credentials and the master key — inside its data directory. Generic file tools **deny internal data by default**, except authorized work areas and the reading allowances described above. Named internal files remain protected even in an agent's own working area.
 
-Approval cannot authorize generic access to protected internal files. A general tool approval may appear before the tool checks its path; approving it does not override the later refusal. God Mode does not bypass these application checks. Shell protection also depends on the active kernel sandbox, as the platform table explains.
+Approval cannot authorize generic access to protected internal files. A general tool approval may appear before the tool checks its path; approving it does not override the later refusal. If the shell's Auto-approve check identifies a protected internal path, it refuses the command without asking. The shell reports the same `protected_internal_file` code whether Auto-approve or the final command check finds the path. God Mode does not bypass these application checks. Shell protection also depends on the active kernel sandbox, as the platform table explains.
 
 The application's default-deny rule also covers new internal locations before they exist. Kernel restrictions have the platform limits below. Use Omnipus's dedicated controls instead — conversations through the app, skills through the Skill and `edit_skill` tools, agent definitions through the agent editor.
 

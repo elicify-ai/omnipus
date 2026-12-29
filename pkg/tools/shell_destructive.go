@@ -409,7 +409,7 @@ func (t *ExecTool) planAutoCommand(ctx context.Context, command string) (autoPla
 	}
 	if policyErr == nil && readable && len(ops) > 0 {
 		var refused *ToolResult
-		if grants, refused = oneCallGrants(policy, ops, readConfined); refused != nil {
+		if grants, refused = t.oneCallGrants(policy, ops, readConfined); refused != nil {
 			return autoPlan{}, refused
 		}
 	}
@@ -525,13 +525,12 @@ func sortDeletions(policy fspolicy.FSPolicy, targets []deleteTarget, locked, rea
 // allowance, for this call only, for every path outside that the command names
 // and may not reach yet. Nothing is stored. Protected files and the folders of
 // the preview programs are refused.
-func oneCallGrants(policy fspolicy.FSPolicy, ops []PathOperation, readConfined bool) ([]fspolicy.PathGrant, *ToolResult) {
+func (t *ExecTool) oneCallGrants(policy fspolicy.FSPolicy, ops []PathOperation, readConfined bool) ([]fspolicy.PathGrant, *ToolResult) {
 	for _, op := range ops {
 		resolved := resolvePreflightPath(op.Path)
 		verdict := EvaluateFSPreflight(policy, resolved, op.Access, readConfined)
 		if verdict.Refused {
-			return nil, ErrorResult(fmt.Sprintf(
-				"Command blocked by safety guard (secret set, ADR-092 FR-037): %s — %s", resolved, verdict.PolicyRule))
+			return nil, ProtectedInternalFileResult(t.Name(), ProtectedInternalFileMessage(resolved))
 		}
 		if verdict.Contained {
 			continue
