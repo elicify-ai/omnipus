@@ -1,0 +1,1 @@
+{"v":1,"job":"20261229T170701Z-f1731a","team":"c","root":"/workspace/wt-public-release-check-20261229","cwd":"","argv":["env","OMNIPUS_BROWSER_E2E=1","go","test","-p","1","-count=3","-v","-timeout","15m","-tags","goolm,stdjson","-run","^TestProbeTwoChatsTypeIntoTheirOpenedTabs$","./pkg/tools/browser"],"timeout_s":7200}
