@@ -58,13 +58,18 @@ func newHistoryChrome(t *testing.T, status int, pageBack <-chan struct{}) *histo
 
 func newHistoryChromeAt(t *testing.T, status int, pageBack <-chan struct{}, address string) *historyChrome {
 	t.Helper()
-	f := newChromePictureFixture(t, "history", historyPages(t, status, pageBack), address, nil)
+	f := newChromePictureFixtureWithControl(t, "history", historyPages(t, status, pageBack), address, nil, true)
 	f.click(t, 50, 50)
 	f.requireClicks(t, "/a", 1)
 	return f
 }
 
 func newChromePictureFixture(t *testing.T, label string, pageHandler http.HandlerFunc, address string, setup func(*BrowserManager, string, context.Context) error) *historyChrome {
+	t.Helper()
+	return newChromePictureFixtureWithControl(t, label, pageHandler, address, setup, false)
+}
+
+func newChromePictureFixtureWithControl(t *testing.T, label string, pageHandler http.HandlerFunc, address string, setup func(*BrowserManager, string, context.Context) error, control bool) *historyChrome {
 	t.Helper()
 	if os.Getenv("OMNIPUS_BROWSER_E2E") != "1" {
 		t.Skip("set OMNIPUS_BROWSER_E2E=1 to run the live picture against a real Chrome")
@@ -75,6 +80,7 @@ func newChromePictureFixture(t *testing.T, label string, pageHandler http.Handle
 	coord, _ := spikeLaunchChrome(t, label, execPath, extDir)
 	mgr, err := NewBrowserManager(BrowserConfig{
 		Enabled: true, Headless: true, PageTimeout: 30 * time.Second,
+		LiveViewEnabled: control, TakeControlEnabled: control,
 		ExecPath: execPath, ExtensionDir: extDir, ExtensionID: captureext.ExtensionID, TrustPathChrome: true,
 	}, security.NewSSRFChecker([]string{"127.0.0.1"}))
 	require.NoError(t, err)
@@ -107,7 +113,7 @@ func newChromePictureFixture(t *testing.T, label string, pageHandler http.Handle
 	ingest := httptest.NewServer(mux)
 	t.Cleanup(ingest.Close)
 	t.Cleanup(cs.Stop)
-	_, err = mgr.live.AttachContext(context.Background(), panel, historyViewer, nil, nil, nil)
+	err = mgr.live.AttachContext(context.Background(), panel, historyViewer, nil, nil)
 	require.NoError(t, err)
 	_, err = cs.Start(open, "ws"+strings.TrimPrefix(ingest.URL, "http")+"/api/v1/browser/capture-ingest")
 	require.NoError(t, err)

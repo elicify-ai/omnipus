@@ -22,20 +22,6 @@ func TestHandover_ResultText(t *testing.T) {
 	require.Equal(t, "browser_handover: the person has the browser now. "+rest, result.ForLLM)
 }
 
-// M-67 after a handover: the refused call says that the browser is still theirs.
-func TestHandover_NextCallIsRefusedWithM67(t *testing.T) {
-	mgr := newHandoverTestManager(t, true)
-	tool, _ := newHandoverTool(t, mgr)
-	ctx := handoverTestCtx(t)
-	require.False(t, tool.Execute(ctx, map[string]any{}).IsError)
-
-	refused := controlledResult(ctx, mgr, testKey, testOwner, "browser_snapshot", nil)
-	require.NotNil(t, refused)
-	require.NotNil(t, refused.Deferred)
-	require.Equal(t, "a person is driving the browser, so nothing was done. They have not given it back. "+
-		"Open a tab of your own with browser_open_tab to go on, or wait for the person's message.", refused.Deferred.Reason)
-}
-
 // A reason that is too long ends after a whole word, for the person and in the
 // audit log alike.
 func TestHandover_LongReasonEndsAtAWord(t *testing.T) {

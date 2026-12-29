@@ -63,10 +63,6 @@ func (t *EvaluateTool) Execute(ctx context.Context, args map[string]any) *tools.
 	}
 	// Keep the browser in use until this call returns so the pool cannot close it.
 	defer mgr.EnterCall()()
-	// Resolve ownership and human control before taking the write lease.
-	if result := controlledResult(ctx, mgr, key, owner, t.Name(), &t.browserAudit); result != nil {
-		return result
-	}
 	deferred, release := leaseWrite(ctx, mgr, key, owner, tools.ToolAgentID(ctx), t.Name())
 	if deferred != nil {
 		return deferred
@@ -86,6 +82,7 @@ func (t *EvaluateTool) Execute(ctx context.Context, args map[string]any) *tools.
 
 	var value scriptValue
 	if frame, _ := args["frame"].(string); frame == "" {
+		c.change.act()
 		value, err = runScript(c.call, js, "")
 	} else {
 		var pages *pageFrames
@@ -98,14 +95,10 @@ func (t *EvaluateTool) Execute(ctx context.Context, args map[string]any) *tools.
 				world, err = pages.worldOf(page)
 			}
 			if err == nil {
+				c.change.act()
 				value, err = runScript(page.ctx, js, world)
 			}
 		}
-	}
-	// What the page shows by now may be what the person types.
-	if personTookWheel(ctx, mgr, key, owner) {
-		return tools.ErrorResult(t.Name() + ": a person took the browser while the script ran. What it returned was " +
-			"thrown away; what it did to the page stays.")
 	}
 	if err != nil {
 		return tools.ErrorResult(c.pageError(sid, t.Name(), err))
