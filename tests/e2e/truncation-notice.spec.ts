@@ -60,7 +60,7 @@ test(
 )
 
 test(
-  'D1 precedence: a legacy truncated entry with NO reason shows "(interrupted)", not the cutoff notice',
+  'D1 precedence: a legacy truncated entry with NO reason shows the Stop sentence, not the cutoff notice',
   async ({ page }) => {
     const now = Date.now()
     await seedAndOpenSession(page, 'truncation-notice-legacy-cancel', [
@@ -84,7 +84,7 @@ test(
       },
     ])
 
-    const interruptedLabel = page.locator('text=(interrupted)')
+    const interruptedLabel = page.locator('text=This turn was stopped before it finished.')
     await expect(interruptedLabel.first()).toBeVisible({ timeout: 10_000 })
     await expect(page.locator('text=(cut off at the output limit)')).toHaveCount(0)
   },

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"regexp"
 	"strconv"
 	"unicode/utf8"
 
@@ -26,7 +27,7 @@ var inputBinaryKinds = [...]string{"mouse_move", "mouse_down", "mouse_up", "whee
 
 // capture_generation and capture_id left the message in v2; their places keep
 // the later fields on their bits, and a packet that sets them is refused.
-var inputBinaryFields = [...]string{"x", "y", "capture_width", "capture_height", "button", "delta_x", "delta_y", "key", "code", "key_code", "text", "modifiers", "url", "capture_generation", "capture_id", "input_epoch", "control_epoch", "reliable_seq", "hover_seq", "gesture_barrier"}
+var inputBinaryFields = [...]string{"x", "y", "capture_width", "capture_height", "button", "delta_x", "delta_y", "key", "code", "key_code", "text", "modifiers", "url", "capture_generation", "capture_id", "input_epoch", "control_epoch", "reliable_seq", "hover_seq", "gesture_barrier", "tab_id"}
 
 const (
 	inputBinaryVersion      = 2
@@ -34,11 +35,18 @@ const (
 	inputBinaryHeaderLength = 9
 )
 
+// NoTabID stands for the tab of an input that names none. No tab has it, so such an
+// input is refused by itself like one for a tab that is gone.
+const NoTabID = "-"
+
+// inputBinaryTabID is what an id from browser_tabs can look like.
+var inputBinaryTabID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+
 var errInputBinary = errors.New("invalid browser input binary packet")
 
 func inputBinaryString(field string) bool {
 	switch field {
-	case "button", "key", "code", "text", "url":
+	case "button", "key", "code", "text", "url", "tab_id":
 		return true
 	}
 	return false
@@ -60,7 +68,7 @@ func EncodeInputPacket(frame generated.BrowserInputFrame) ([]byte, error) {
 	if kind == 0 {
 		return nil, errInputBinary
 	}
-	for _, value := range []*string{frame.Button, frame.Key, frame.Code, frame.Text, frame.Url} {
+	for _, value := range []*string{frame.Button, frame.Key, frame.Code, frame.Text, frame.Url, &frame.TabId} {
 		if value != nil && !utf8.ValidString(*value) {
 			return nil, errInputBinary
 		}
@@ -77,7 +85,7 @@ func EncodeInputPacket(frame generated.BrowserInputFrame) ([]byte, error) {
 	var mask uint32
 	for bit, field := range inputBinaryFields {
 		value, present := values[field]
-		if !present {
+		if !present || field == "tab_id" && value == "" { // required, so an empty one is a missing one
 			continue
 		}
 		mask |= 1 << bit
@@ -185,6 +193,11 @@ func DecodeInputPacket(packet []byte) (generated.BrowserInputFrame, error) {
 				frame.Text = &value
 			case "url":
 				frame.Url = &value
+			case "tab_id":
+				if !inputBinaryTabID.MatchString(value) {
+					return frame, errInputBinary
+				}
+				frame.TabId = value
 			}
 
 			offset += size

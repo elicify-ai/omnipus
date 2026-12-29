@@ -39,7 +39,9 @@ import { requestConfiguration } from './configuration'
 // See contracts/components/schemas/Workspace*.yaml.
 
 export const workspacesQueryKeys = {
-  list: (params?: { status?: string }) => ['workspaces', params] as const,
+  // The status is required: every list is stored with it, so a key without one
+  // would match no list. ['workspaces'] matches all of them.
+  list: (params: { status: string }) => ['workspaces', params] as const,
   detail: (id: string) => ['workspaces', id] as const,
   delegation: (id: string) => ['workspaces', id, 'delegation'] as const,
   instructions: (id: string) => ['workspaces', id, 'instructions'] as const,

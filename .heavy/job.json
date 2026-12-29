@@ -1,0 +1,1 @@
+{"v": 1, "job": "20261229T171809Z-8c3cb2", "team": "mac", "root": "/workspace/omnipus-mac", "cwd": "", "argv": ["bash", "-c", "set -uo pipefail\nnpm ci --no-audit --no-fund >/dev/null 2>&1; echo \"npm=$?\"\nnpx vitest run --reporter=dot src/components/chat/\n"], "timeout_s": 5400}
