@@ -7,6 +7,7 @@ import { createHashHistory, createRouter, Outlet, RouterProvider } from '@tansta
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { apiEdges, PanelChannelEdge, signedInState } from '../../../tests/fixtures/pe1-panel-process-edges'
+import { queryClient } from '@/lib/queryClient'
 import { useWorkspacesStore } from '@/store/workspacesStore'
 import { usePanelShellStore } from './panelShellStore'
 import { setLibraryEditorDirty, resolveDiscardConfirmDialog } from '@/components/library/preview/unsavedGuard'
@@ -174,6 +175,9 @@ describe('F2 standalone expansion with real narrow takeover history', () => {
     expect(window.history.state).toMatchObject({ sidePanel: 'tasks' })
     const back = vi.spyOn(window.history, 'back')
     let acceptLoad!: (state: typeof signedInState) => void
+    // The sign-in check reuses its last answer for up to 30 seconds. This route
+    // load is to be slow, so that answer is outdated and the check asks again.
+    await queryClient.invalidateQueries({ queryKey: ['app-state'] })
     apiEdges.fetchAppState.mockImplementationOnce(() => new Promise((resolve) => { acceptLoad = resolve }))
     fireEvent.click(screen.getByRole('button', { name: 'Expand Tasks panel' }))
     await waitFor(() => expect(acceptLoad).toBeTypeOf('function'))

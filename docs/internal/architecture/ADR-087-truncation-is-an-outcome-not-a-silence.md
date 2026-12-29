@@ -118,6 +118,8 @@ one bubble, one entry" was a true premise and a false conclusion.
 
 ### D1 — A cut-off answer is reported on the message it happened to
 
+> Correction 2026-12-29: a stopped turn shows exactly one note, "This turn was stopped before it finished." The text under the reply appears only when no line of the same turn already says why it ended. "(interrupted)" is gone. The cut-off text is unchanged.
+
 Suffix `(cut off at the output limit)` in the existing muted footer slot. **No retry advice** —
 the same request truncates identically.
 

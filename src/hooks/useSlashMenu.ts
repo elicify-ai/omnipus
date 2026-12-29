@@ -51,6 +51,7 @@ import { useUiStore } from '@/store/ui'
 import { useSessionStore } from '@/store/session'
 import { blockSendForWorkspaceEntry } from '@/store/session/workspaceSendGate'
 import { useChatAgents } from '@/hooks/useChatAgents'
+import { parseAddressedAgent } from '@/lib/recipientAddress'
 import { logDiagnostic } from '@/lib/telemetry'
 import { runWebEffortCommand } from '@/lib/effort/chatEffortChoice'
 
@@ -185,6 +186,11 @@ export interface UseSlashMenuResult {
    * users.
    */
   mentionAnnouncement: string | null
+  /**
+   * Set while the "@" list is open and the team it comes from could not be
+   * read again, so the list may be out of date.
+   */
+  teamRefreshFailure?: { retry: () => void; keepMenuOpen: () => void }
   /** True when the ghost-text overlay should render (value is exactly `/<skillId> ` right after that skill was selected from the menu). */
   showGhostText: boolean
   /** The ghost text to display — the skill's argument_hint if it declared one, else the generic placeholder. */
@@ -735,6 +741,12 @@ export function useSlashMenu(params: UseSlashMenuParams): UseSlashMenuResult {
     }
   }, [])
 
+  function keepMenuOpen() {
+    if (blurCloseTimeoutRef.current === null) return
+    clearTimeout(blurCloseTimeoutRef.current)
+    blurCloseTimeoutRef.current = null
+  }
+
   // US-4 / FR-008: fetch the web-surface command list from the single
   // source of truth. On error the palette shows nothing crash-wise (per
   // integration boundary spec) — `commandsError` lets the caller render a
@@ -863,7 +875,7 @@ export function useSlashMenu(params: UseSlashMenuParams): UseSlashMenuResult {
   // active-agent marker either.
   // Reactive slice only (Fix 5): activeAgentId is the one session-store field
   // this hook reads reactively; everything else is used as the hook returns it.
-  const { chatAgents } = useChatAgents()
+  const { chatAgents, teamRefreshFailed, retryTeamRefresh } = useChatAgents()
   const activeAgentId = useSessionStore((s) => s.activeAgentId)
   const mentionCandidates = useMemo(
     () =>
@@ -1343,10 +1355,7 @@ export function useSlashMenu(params: UseSlashMenuParams): UseSlashMenuResult {
     // and being driven right now — cancel any still-pending blur-close timer
     // (see blurCloseTimeoutRef's own comment) so it cannot fire later and
     // close a menu this very keystroke just opened or is keeping open.
-    if (blurCloseTimeoutRef.current !== null) {
-      clearTimeout(blurCloseTimeoutRef.current)
-      blurCloseTimeoutRef.current = null
-    }
+    keepMenuOpen()
     setInputValue(val)
     // Clear ghost if value no longer exactly matches `/<ghostSkillId> `
     if (ghostSkillId && val !== `/${ghostSkillId} `) {
@@ -1379,9 +1388,7 @@ export function useSlashMenu(params: UseSlashMenuParams): UseSlashMenuResult {
     // second blur before the first's 150ms elapses (e.g. blur, quick
     // refocus-then-reblur) must not leave two timers racing to close the
     // same menu independently.
-    if (blurCloseTimeoutRef.current !== null) {
-      clearTimeout(blurCloseTimeoutRef.current)
-    }
+    keepMenuOpen()
     blurCloseTimeoutRef.current = setTimeout(() => {
       blurCloseTimeoutRef.current = null
       closeSlash()
@@ -1392,18 +1399,18 @@ export function useSlashMenu(params: UseSlashMenuParams): UseSlashMenuResult {
     setSlashHighlight(index)
   }
 
+  // Shown above the list, and also without a match, when there is no list.
+  const teamRefreshFailure = teamRefreshFailed && isMentionMode && (slashItems.length > 0 || !parseAddressedAgent(inputValue, mentionCandidates)) ? { retry: retryTeamRefresh, keepMenuOpen } : undefined
+
   function handleKeyDown(e: ReactKeyboardEvent) {
-    if (!shouldShowSlash) return
+    if (!shouldShowSlash && !teamRefreshFailure) return
 
     // #472 hardening: a keydown the menu is actually handling can only fire
     // while the input has focus, same rationale as onInputChange above — any
     // earlier blur's pending close timer is now stale and must not be left
     // to fire later and undo whatever this keydown does (e.g. reopening via
     // ArrowDown, or just keeping the menu open while the user navigates it).
-    if (blurCloseTimeoutRef.current !== null) {
-      clearTimeout(blurCloseTimeoutRef.current)
-      blurCloseTimeoutRef.current = null
-    }
+    keepMenuOpen()
 
     // Fix D (bugfixes3 sign-off): shouldShowSlash stays true even when
     // slashItems is empty (the LOW S8 commandsError carve-out — see
@@ -1485,6 +1492,7 @@ export function useSlashMenu(params: UseSlashMenuParams): UseSlashMenuResult {
     skillsHiddenCount,
     agentsHiddenCount,
     mentionAnnouncement,
+    teamRefreshFailure,
     showGhostText,
     ghostText,
     onInputChange,
