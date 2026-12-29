@@ -395,6 +395,8 @@ Grouped by FR; each carries `Traces to:`. Scenarios unchanged from the first dra
 
 ### 5.5 Network pre-flight (new, FR-043/FR-044)
 
+**Replaced by #2305** (`fewer-permission-questions-2305-spec.md`, section 2): under Auto every command may reach outside addresses for its one call, without a question, and nothing is guessed from its text. The table shows the earlier behaviour.
+
 | # | Command | Expected | Traces to |
 |---|---|---|---|
 | N1 | `curl https://x.com` | flagged, escalation | FR-043 |
