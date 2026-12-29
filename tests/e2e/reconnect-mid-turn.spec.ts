@@ -355,7 +355,7 @@ test.describe('S-09 rendered-answer oracle', () => {
 
   // ADR-087 suffixes are outside the body in ChatScreen's real row layout.
   // Equal partial answers must fail, even if BOTH tabs have the same notice.
-  for (const notice of ['(interrupted)', '(cut off at the output limit)']) {
+  for (const notice of ['This turn was stopped before it finished.', '(cut off at the output limit)']) {
     for (const placement of ['body', 'footer']) {
       test(`rejects matching answers with ${notice} in the ${placement}`, async ({ page }) => {
         const body = '<p>The sea keeps its own clock.</p>'
