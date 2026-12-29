@@ -12,6 +12,7 @@ type CaptureFrameState struct { // not-wire-format: internal capture observer ev
 	CaptureID  string
 	Generation uint64
 	TargetID   string
+	TabID      string // the short id of that tab, see Tab.ID
 	Width      int
 	Height     int
 	Scale      float64
@@ -19,7 +20,16 @@ type CaptureFrameState struct { // not-wire-format: internal capture observer ev
 	Ready      bool
 }
 
+// shownTabID is the short id of the panel's tab with that target. cs.mu must not be held.
+func (cs *CaptureSession) shownTabID(targetID string) string {
+	if cs.mgr == nil {
+		return ""
+	}
+	return cs.mgr.tabIDOf(cs.panelTabSet(), targetID)
+}
+
 func (cs *CaptureSession) BeginFrameTransition(targetID string, width, height int, scale float64) (CaptureFrameState, error) {
+	tabID := cs.shownTabID(targetID)
 	cs.mu.Lock()
 	if cs.stopped {
 		state := cs.frameStateLocked()
@@ -27,7 +37,7 @@ func (cs *CaptureSession) BeginFrameTransition(targetID string, width, height in
 		return state, fmt.Errorf("capture session is stopped")
 	}
 	before := cs.frames.snapshot().Generation
-	frame, err := cs.frames.begin(captureFrameGeometry{TargetID: targetID, Width: width, Height: height, Scale: scale})
+	frame, err := cs.frames.begin(captureFrameGeometry{TargetID: targetID, TabID: tabID, Width: width, Height: height, Scale: scale})
 	var event VideoHealthEvent
 	if err == nil && frame.Generation != before {
 		if cs.documentTransition != nil && targetID != cs.documentTransition.targetID {
@@ -110,6 +120,7 @@ func (cs *CaptureSession) frameStateLocked() CaptureFrameState {
 		CaptureID:  hex.EncodeToString(digest[:]),
 		Generation: frame.Generation,
 		TargetID:   frame.Geometry.TargetID,
+		TabID:      frame.Geometry.TabID,
 		Width:      frame.Geometry.Width,
 		Height:     frame.Geometry.Height,
 		Scale:      frame.Geometry.Scale,
