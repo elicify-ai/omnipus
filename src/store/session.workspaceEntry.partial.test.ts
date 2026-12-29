@@ -1,18 +1,9 @@
 /**
- * M3 final-gate finding — workspace entry must not read "absent from a
- * partial session list" as "deleted". fetchSessions marks an incomplete
- * enumeration on the list itself (ADR-057 FR-091 coverage — the same flag
- * SearchModal/sessionOverview read); the old entry path never consulted it,
- * so a partial list sent the user to Ava's main and overwrote the saved
- * pointer. Now the entry resolves the remembered id directly
- * (GET /sessions/{id}): found → exact restore; 404 → a TRUTHFUL deletion
- * (the welcome path may then take over); any other failure → keep the
- * pointer as a failed attempt with Retry.
- *
- * Oracles: FR-004 (a visible remembered chat wins; nothing overwrites it
- * without proof), FR-091 coverage contract. REAL stores and flow; network
- * is mocked. WU-10 FR-107 / BDD-12.11 replaces Ava fallback with first
- * colleague Mia; real generated main_session_id reads replace the seam double.
+ * A saved chat is checked directly: a match restores it, a 404 permits
+ * welcome discovery, and other failures leave the saved choice intact.
+ * Discovery also runs with no saved chat and can open the team's welcome
+ * chat even if it is missing from an incomplete session list (FR-004,
+ * FR-091 and FR-107). Only the network and diagnostic edges are mocked.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Session, Workspace, WorkspaceMemberConfig } from '@/lib/api'
@@ -25,12 +16,12 @@ import { useConnectionStore } from './connection'
 import { useSessionStore } from './session'
 import { useUiStore } from './ui'
 import { useWorkspacesStore } from './workspacesStore'
+import { queryClient } from '@/lib/queryClient'
 
 const TARGET_WS = 'target-workspace'
 const TARGET = 'target-chat'
 const OTHER = 'other-chat'
-// Historical constant name retained; the amended fallback owner is Mia.
-const AVA = 'opaque-mia-welcome'
+const WELCOME = 'welcome-chat'
 const SOURCE_WS = 'source-workspace'
 const SOURCE = 'source-chat'
 
@@ -58,7 +49,7 @@ function otherSession(): Session {
   return { ...targetSession(), id: OTHER, title: 'A listed conversation' }
 }
 
-function avaWorkspace(member: WorkspaceMemberConfig = {}): Workspace {
+function targetWorkspace(member: WorkspaceMemberConfig = {}): Workspace {
   return {
     id: TARGET_WS, name: 'Target', revision: '1'.repeat(64), status: 'active',
     pinned: false, pin_order: 0, task_count: 0,
@@ -79,6 +70,7 @@ function rememberTargetPointer() {
 }
 
 beforeEach(() => {
+  queryClient.clear()
   localStorage.clear()
   vi.clearAllMocks()
   vi.mocked(fetchAgents).mockResolvedValue([MIA])
@@ -86,43 +78,30 @@ beforeEach(() => {
   useConnectionStore.setState(useConnectionStore.getInitialState(), true)
   useUiStore.setState({ toasts: [] })
   useWorkspacesStore.setState({ activeWorkspaceId: TARGET_WS })
-  const member: WorkspaceMemberConfig = { main_session_id: AVA }
-  vi.mocked(fetchWorkspace).mockResolvedValue(avaWorkspace(member))
+  const member: WorkspaceMemberConfig = { main_session_id: WELCOME }
+  vi.mocked(fetchWorkspace).mockResolvedValue(targetWorkspace(member))
 })
 
 afterEach(() => {
+  queryClient.clear()
   vi.restoreAllMocks()
   for (const toast of useUiStore.getState().toasts) useUiStore.getState().removeToast(toast.id)
 })
 
-describe('workspace entry on a partial session list (M3)', () => {
-  it('a remembered chat missing from an INCOMPLETE list is resolved directly and restored — never swapped for the main', async () => {
+describe('workspace entry checks the saved chat directly', () => {
+  it('restores a confirmed saved chat without reading the session list or switching to the main chat', async () => {
     useConnectionStore.setState({ connection: { send: vi.fn().mockReturnValue(true) } as never, isConnected: true })
-    vi.mocked(fetchSessions).mockResolvedValue(partialList([otherSession()]))
     vi.mocked(fetchSessionDetail).mockResolvedValue(availableHistoryDetail(targetSession()))
     rememberTargetPointer()
 
     await useSessionStore.getState().enterWorkspaceChat(TARGET_WS)
 
     expect(fetchSessionDetail).toHaveBeenCalledExactlyOnceWith(TARGET)
+    expect(fetchSessions).not.toHaveBeenCalled()
     expect(useSessionStore.getState().activeSessionId, 'the remembered chat is restored').toBe(TARGET)
     expect(useSessionStore.getState().workspaceEntry).toEqual({ status: 'exact', acknowledged: false })
     expect(useSessionStore.getState().sessionByWorkspace[TARGET_WS]?.id, 'the saved pointer is kept').toBe(TARGET)
     expect(useUiStore.getState().toasts).toEqual([])
-  })
-
-  // FR-107 / BDD-12.11 preserves truthful deletion; only fallback owner changes.
-  it('a 404 from the direct check is a truthful deletion: the first colleague main takes over and the pointer follows it', async () => {
-    useConnectionStore.setState({ connection: { send: vi.fn().mockReturnValue(true) } as never, isConnected: true })
-    vi.mocked(fetchSessions).mockResolvedValue(partialList([]))
-    vi.mocked(fetchSessionDetail).mockRejectedValue(new ApiError(404, 'Session not found'))
-    rememberTargetPointer()
-
-    await useSessionStore.getState().enterWorkspaceChat(TARGET_WS)
-
-    expect(useSessionStore.getState().activeSessionId).toBe(AVA)
-    expect(useSessionStore.getState().workspaceEntry?.status).toBe('welcome')
-    expect(useSessionStore.getState().sessionByWorkspace[TARGET_WS]?.id).toBe(AVA)
   })
 
   it('a failed direct check keeps the committed chat and the saved pointer, and asks Retry — it never falls back', async () => {
@@ -132,7 +111,6 @@ describe('workspace entry on a partial session list (M3)', () => {
     rememberTargetPointer()
     const send = vi.fn().mockReturnValue(true)
     useConnectionStore.setState({ connection: { send } as never, isConnected: true })
-    vi.mocked(fetchSessions).mockResolvedValue(partialList([otherSession()]))
     vi.mocked(fetchSessionDetail).mockRejectedValue(new ApiError(0, 'Network unavailable. Check your connection.'))
 
     await useSessionStore.getState().enterWorkspaceChat(TARGET_WS)
@@ -154,5 +132,30 @@ describe('workspace entry on a partial session list (M3)', () => {
     expect(logDiagnostic).toHaveBeenCalledWith('sessionWorkspaceEntryPointerCheckFailed', expect.objectContaining({
       workspaceId: TARGET_WS,
     }))
+    expect(fetchSessionDetail).toHaveBeenCalledExactlyOnceWith(TARGET)
+    expect(fetchSessions).not.toHaveBeenCalled()
+  })
+})
+
+describe('workspace entry reads an incomplete session list during discovery', () => {
+  it.each(['no saved chat', 'saved chat confirmed deleted'] as const)('%s: opens the first member’s main chat even when it is missing from the list', async (pointer) => {
+    const send = vi.fn().mockReturnValue(true)
+    useConnectionStore.setState({ connection: { send } as never, isConnected: true })
+    vi.mocked(fetchSessions).mockResolvedValue(partialList([otherSession()]))
+    if (pointer === 'saved chat confirmed deleted') {
+      vi.mocked(fetchSessionDetail).mockRejectedValue(new ApiError(404, 'Session not found'))
+      rememberTargetPointer()
+    }
+
+    await useSessionStore.getState().enterWorkspaceChat(TARGET_WS)
+
+    expect(fetchSessions).toHaveBeenCalledExactlyOnceWith(undefined, undefined, { signal: expect.any(AbortSignal), limit: 200 })
+    if (pointer === 'saved chat confirmed deleted') expect(fetchSessionDetail).toHaveBeenCalledExactlyOnceWith(TARGET)
+    else expect(fetchSessionDetail).not.toHaveBeenCalled()
+    expect(useSessionStore.getState().activeSessionId, 'an incomplete list must not block the configured welcome chat').toBe(WELCOME)
+    expect(useSessionStore.getState().workspaceEntry?.status).toBe('welcome')
+    expect(useSessionStore.getState().sessionByWorkspace[TARGET_WS]?.id).toBe(WELCOME)
+    expect(send.mock.calls).toEqual([[{ type: 'attach_session', session_id: WELCOME }]])
+    expect(useUiStore.getState().toasts).toEqual([])
   })
 })

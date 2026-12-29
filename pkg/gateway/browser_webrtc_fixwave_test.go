@@ -525,7 +525,7 @@ func TestSurfaceWebRTCInputError_NoRegisteredViewer_IsNoop(t *testing.T) {
 func TestWebrtcInputSink_NonBenignError_SurfacedToViewer(t *testing.T) {
 	f := newHandlerContextFixture(t, false)
 	source := inputAdapterRoute(t, f, "viewer-nonbenign")
-	raw, err := json.Marshal(generated.BrowserInputFrame{Type: "browser_input", Kind: "navigate", Url: strPtr("javascript:alert(1)")})
+	raw, err := json.Marshal(generated.BrowserInputFrame{Type: "browser_input", Kind: "navigate", TabId: activeInputTabID2334(t, f.manager, "panel"), Url: strPtr("javascript:alert(1)")})
 	require.NoError(t, err)
 	newWebRTCContextInputSink(false)(source, "viewer-nonbenign", raw)
 	var status generated.BrowserStatusFrame
@@ -535,8 +535,8 @@ func TestWebrtcInputSink_NonBenignError_SurfacedToViewer(t *testing.T) {
 	require.Contains(t, *status.Message, "browser input failed")
 }
 
-// At the shared adapter boundary, both attached viewers reach the same real navigation refusal, even when only one holds the presentation control indicator.
-func TestWebrtcInputSink_NonControllerViewerIsNotRejected(t *testing.T) {
+// Both attached viewers reach the same downstream navigation refusal.
+func TestWebrtcInputSink_BothViewersReachNavigation(t *testing.T) {
 	f := newHandlerContextFixture(t, false)
 	sourceA := inputAdapterRoute(t, f, "viewerA")
 	other := f
@@ -546,8 +546,7 @@ func TestWebrtcInputSink_NonControllerViewerIsNotRejected(t *testing.T) {
 	require.True(t, other.state.bindAttachment(epoch, f.manager, "chat", "panel"))
 	t.Cleanup(func() { other.state.clearAttachment() })
 	sourceB := inputAdapterRoute(t, other, "viewerB")
-	require.True(t, f.manager.Live().TakeControl("panel", "viewerA"))
-	raw, err := json.Marshal(generated.BrowserInputFrame{Type: "browser_input", Kind: "navigate", Url: strPtr("javascript:alert(1)")})
+	raw, err := json.Marshal(generated.BrowserInputFrame{Type: "browser_input", Kind: "navigate", TabId: activeInputTabID2334(t, f.manager, "panel"), Url: strPtr("javascript:alert(1)")})
 	require.NoError(t, err)
 	sink := newWebRTCContextInputSink(false)
 	for _, tc := range []struct {

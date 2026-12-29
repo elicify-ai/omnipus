@@ -335,9 +335,7 @@ func (c *BaseChannel) HandleMessage(
 		// sites where the operator composed this message on THIS session —
 		// see pkg/gateway/websocket.go's matching field for the full
 		// contract. A platform sender IS the operator for this purpose
-		// (there is no separate "operator" identity on a channel); the
-		// release is then audited with Sender.CanonicalID as the actor
-		// (FR-030), never a gateway user id.
+		// (there is no separate "operator" identity on a channel).
 		OperatorPrompt: true,
 	}
 

@@ -202,7 +202,7 @@ describe('announcing a failed reply', () => {
     expect(errors()).toBe(0)
   })
 
-  it('adds no stop line and announces nothing when a stop leaves a partial reply', async () => {
+  it('shows one fallback and announces nothing when a stop leaves a partial reply', async () => {
     const { socket, history } = await openMainChat()
     const stopped = watchAnnouncements(STOPPED)
     const errors = watchAnnouncements('Error')
@@ -211,8 +211,9 @@ describe('announcing a failed reply', () => {
     await emitFromGateway(socket, failureFrame(failed('turn_canceled', STOPPED)))
     await emitFromGateway(socket, { type: 'done', session_id: MAIN_ID })
     await settle()
-    await waitFor(() => expect(drawn(history, '(interrupted)'), 'the partial reply is marked').not.toHaveLength(0))
-    expect(drawn(history, STOPPED), 'no extra line').toHaveLength(0)
+    await waitFor(() => expect(drawn(history, STOPPED), 'one Stop sentence, not a second line').toHaveLength(1))
+    expect(drawn(history, STOPPED)[0]!.closest('[data-testid="assistant-message"]'), 'the note is under the partial reply').toBeInTheDocument()
+    expect(drawn(history, '(interrupted)'), 'no legacy marker').toHaveLength(0)
     expect(stopped(), 'nothing is announced').toBe(0)
     expect(errors()).toBe(0)
   })
