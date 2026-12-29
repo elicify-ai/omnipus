@@ -55,7 +55,8 @@ vi.mock('@/lib/browserInputWebRTC', async (importOriginal) => {
 })
 
 import { BrowserLiveView } from './BrowserLiveView'
-import { installBrowserFrameCallbacks, confirmBrowserFrame } from './browserFrameTestUtils'
+import { confirmBrowserFrame } from '../../../tests/browser-live-picture-fixture'
+import { installBrowserFrameCallbacks } from './browserFrameTestUtils'
 installBrowserFrameCallbacks()
 
 /** The verbatim cause an operator hit on UAT. */
