@@ -724,11 +724,10 @@ describe('GenericToolCall — verbose chat gate', () => {
     expect(line.textContent).toBe(humanizeToolName('remember'))
   })
 
-  // ADR-091 D7/AC-7: delegate never consults isError/marshalErr at all — a
-  // `run` call is already visible unconditionally (see above), so an
-  // outcome signal changes nothing for it. A `status` poll and a background
-  // `bash` call stay name-only lines at Normal whatever the outcome (see the
-  // paired tests below); the full row shows from Verbose.
+  // Notifications spec §12.2 rows L6–L7: `_marshal_error` does not expose a
+  // `delegate` run at Normal or expand a `status` poll or background `bash` call.
+  // A cancelled L6 call adds "Cancelled" to its compact line at Normal;
+  // the full row shows from Verbose.
   it('a delegate run with a _marshal_error stays HIDDEN when verbose is off — outcome does not bring the badge back', () => {
     render(
       <GenericToolCall

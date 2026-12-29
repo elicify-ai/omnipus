@@ -144,7 +144,8 @@ var (
 //	   values, the whole token after Bearer, a credential-shaped word after
 //	   Basic (maskBasicToken), the values of the named JSON keys — strings,
 //	   numbers, other literals, lists and objects, quoted up to 16 levels
-//	   deep in any escape spelling (maskJSONSecretValues) — and query keys);
+//	   deep in any escape spelling (maskJSONSecretValues) — query keys, and
+//	   everything before the "@" of an address; its host and port are kept);
 //	M4 sk- key shapes and JWTs;
 //	M5 partial echoes anchored on a known key prefix;
 //	M6 runs of 24 or more [A-Za-z0-9_-] characters mixing letters and digits.
@@ -203,11 +204,17 @@ func MaskSecretTextOrFailure(s string) (masked string, failure *MaskError) {
 			}
 		}
 	}
-	s = maskAuthHeader.ReplaceAllString(s, "${1}"+maskReplacement)
-	s = maskBearer.ReplaceAllString(s, "${1}"+maskReplacement)
+	// Text removed by the next five rules can hold the "@" of an address. They
+	// leave removedAt behind it, which the address rule reads and takes out.
+	s = maskValueKeepingAt(s, maskAuthHeader, 1)
+	s = maskValueKeepingAt(s, maskBearer, 1)
 	s = maskBasic.ReplaceAllStringFunc(s, maskBasicToken)
 	s = maskJSONSecretValues(s)
-	s = maskQuerySecret.ReplaceAllString(s, "${1}${2}"+maskReplacement)
+	s = maskValueKeepingAt(s, maskQuerySecret, 2)
+	// After the rules for named values, so that it only ever removes more than
+	// they do: the other way round it would take the name of a key, and the rest
+	// of the value would stay readable.
+	s = maskAddressSignIn(s)
 	s = maskKeyShaped.ReplaceAllString(s, maskReplacement)
 	s = maskJWT.ReplaceAllString(s, maskReplacement)
 	s = maskPrefixed.ReplaceAllString(s, "${1}"+maskReplacement)
@@ -320,7 +327,7 @@ func maskJSONSecretValues(s string) string {
 			end = max(end, spans[i][1])
 		}
 		b.WriteString(s[last:start])
-		b.WriteString(maskReplacement)
+		b.WriteString(replacementFor(s[start:end]))
 		last = end
 	}
 	b.WriteString(s[last:])

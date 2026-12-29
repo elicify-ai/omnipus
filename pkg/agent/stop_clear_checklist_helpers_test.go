@@ -674,18 +674,35 @@ func (r sccWarningRecord) isKnownFixtureTurnNoise() bool {
 		r.message == "Context window unknown for cloud model; using the conservative floor"
 }
 
+// isForeignStatsFlushNoise recognizes the delayed statistics write of an
+// earlier test whose folder is already gone; the process-wide log receives it
+// too. A failed write of this test's own session, or of anything below this
+// test's own folder, is never noise.
+func (r sccWarningRecord) isForeignStatsFlushNoise(ownRoot, ownSessionID string) bool {
+	id, failure := r.fields["session_id"], r.fields["error"]
+	return r.message == "unified_store: stats flush failed" &&
+		ownRoot != "" && ownSessionID != "" &&
+		id != "" && id != ownSessionID &&
+		strings.HasSuffix(failure, "no such file or directory") &&
+		!strings.Contains(failure, ownRoot)
+}
+
 // sccWarningSink collects warnings emitted through either pkg/logger or the
 // bare slog default (the two places code can log a warning).
 type sccWarningSink struct {
 	t        *testing.T
+	ownRoot  string
+	ownID    string
 	readFile func() string
 	slogs    *capturedLogs
 }
 
-func sccCaptureWarnings(t *testing.T) *sccWarningSink {
+func sccCaptureWarnings(t *testing.T, ownRoot, ownSessionID string) *sccWarningSink {
 	t.Helper()
 	return &sccWarningSink{
 		t:        t,
+		ownRoot:  ownRoot,
+		ownID:    ownSessionID,
 		readFile: captureLogFile(t, logger.WARN),
 		slogs:    captureSlogWarnings(t),
 	}
@@ -818,7 +835,8 @@ func (s *sccWarningSink) warnRecords() []sccWarningRecord {
 func (s *sccWarningSink) closeFailureWarnRecords() []sccWarningRecord {
 	var records []sccWarningRecord
 	for _, rec := range s.warnRecords() {
-		if rec.isTurnCanceledBaseline() || rec.isKnownFixtureTurnNoise() {
+		if rec.isTurnCanceledBaseline() || rec.isKnownFixtureTurnNoise() ||
+			rec.isForeignStatsFlushNoise(s.ownRoot, s.ownID) {
 			continue
 		}
 		records = append(records, rec)

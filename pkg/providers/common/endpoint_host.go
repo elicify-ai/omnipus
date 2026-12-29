@@ -9,6 +9,7 @@
 package common
 
 import (
+	"context"
 	"errors"
 	"net"
 	"net/url"
@@ -36,8 +37,34 @@ func EndpointHost(raw string) string {
 	return boundedHost(u.Hostname())
 }
 
+// hostedError adds the endpoint host to an error that does not carry it, such
+// as a connection that dropped while the reply was streaming. Its text is the
+// text of the error it holds.
+type hostedError struct {
+	err  error
+	host string
+}
+
+func (e *hostedError) Error() string { return e.err.Error() }
+func (e *hostedError) Unwrap() error { return e.err }
+
+// WithEndpointHost returns err with the host name of the endpoint address
+// attached for FailureHost. A nil error, a cancel or time limit of the caller
+// and an address without a host name come back unchanged.
+func WithEndpointHost(err error, address string) error {
+	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return err
+	}
+	host := EndpointHost(address)
+	if host == "" {
+		return err
+	}
+	return &hostedError{err: err, host: host}
+}
+
 // FailureHost returns the host name of the endpoint a failed call went to:
-// the Host a *ProviderError captured, else the address of a *url.Error
+// the Host a *ProviderError captured, else the host WithEndpointHost attached,
+// else the address of a *url.Error
 // (the shape net/http gives a transport failure such as a refused
 // connection), else the name a *net.DNSError could not resolve. "" when the
 // error carries none of these.
@@ -48,6 +75,10 @@ func FailureHost(err error) string {
 	var pe *ProviderError
 	if errors.As(err, &pe) && pe != nil && pe.Host != "" {
 		return boundedHost(pe.Host)
+	}
+	var he *hostedError
+	if errors.As(err, &he) && he != nil {
+		return he.host
 	}
 	var ue *url.Error
 	if errors.As(err, &ue) && ue != nil {

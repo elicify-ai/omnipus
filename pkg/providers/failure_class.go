@@ -69,6 +69,13 @@ func classifyAPIFailure(err error) (FailureClass, string, bool) {
 	}
 	var spe *common.StreamProviderError
 	if errors.As(err, &spe) {
+		if spe.UsageOnly {
+			if networkFailureReason(err) != "" {
+				return "", "", false // the connection failed, the provider did not answer
+			}
+			// The reply arrived, but part of it could not be read.
+			return FailureClassAPI, FailureReasonInvalidResponse, true
+		}
 		if errors.Is(err, common.ErrEmptyStream) {
 			return FailureClassAPI, FailureReasonInvalidResponse, true
 		}

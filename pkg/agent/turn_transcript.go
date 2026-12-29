@@ -579,7 +579,7 @@ func (ts *turnState) appendClassifiedError(kind, stage string, llm LLMError) {
 // did (ErrorPayload.Retryable).
 func (ts *turnState) appendFinalFailureError(llm LLMError) {
 	providerMessage, retryable := llm.ProviderMessage, llm.Retryable
-	ts.writeErrorTranscriptVerdict(EventKindError.String(), "provider", llm.Message, llm.Code, false, &providerMessage, &retryable, llm.ProviderSays)
+	ts.writeErrorTranscriptVerdict(EventKindError.String(), "provider", llm.Message, llm.Code, false, &providerMessage, &retryable, &llm)
 }
 
 // writeErrorTranscriptFlagged persists an already-classified error whose
@@ -609,21 +609,22 @@ func (ts *turnState) writeErrorTranscriptCore(
 	providerMessageOverride *bool,
 	pe ...*ProviderError,
 ) {
-	ts.writeErrorTranscriptVerdict(kind, stage, message, code, allowAbandoned, providerMessageOverride, nil, "", pe...)
+	ts.writeErrorTranscriptVerdict(kind, stage, message, code, allowAbandoned, providerMessageOverride, nil, nil, pe...)
 }
 
 // writeErrorTranscriptVerdict is writeErrorTranscriptCore with the
 // caller's retryable verdict for a coded entry: nil works it out from the
 // code and status, non-nil is the agent's own verdict and wins.
-// providerSays is the provider's words the live frame showed; non-empty
-// wins over a fresh extraction, so a reload shows the same bytes.
+// shown is the failure the live frame showed, nil without one: its
+// provider's words, host and failure class win over a fresh extraction, so a
+// reload shows the same facts.
 func (ts *turnState) writeErrorTranscriptVerdict(
 	kind, stage, message string,
 	code LLMErrorCode,
 	allowAbandoned bool,
 	providerMessageOverride *bool,
 	retryableOverride *bool,
-	providerSays string,
+	shown *LLMError,
 	pe ...*ProviderError,
 ) {
 	if !ts.canWriteErrorTranscript(kind, stage, message, allowAbandoned) {
@@ -648,8 +649,16 @@ func (ts *turnState) writeErrorTranscriptVerdict(
 	// classifier still stamps a typed code on the entry for replay routing,
 	// but the user-visible text is the caller-provided copy verbatim.
 	llm := TranslateLLMError(providerErr, message)
-	if providerSays != "" {
-		llm.ProviderSays = providerSays
+	if shown != nil {
+		if shown.ProviderSays != "" {
+			llm.ProviderSays = shown.ProviderSays
+		}
+		if shown.Host != "" {
+			llm.Host = shown.Host
+		}
+		if shown.FailureClass != "" {
+			llm.FailureClass = shown.FailureClass
+		}
 	}
 	trustedMessage := isTrustedInternalStage(stage, kind)
 

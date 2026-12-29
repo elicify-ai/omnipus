@@ -1,3 +1,4 @@
+import { levelOption, expectSelected } from './fixtures/detail-level';
 /**
  * agent-grep.spec.ts — E2E proof for the agent-facing `grep` tool
  * (docs/internal/specs/unified-search-and-grep-spec.md, US-3 "Best-in-class
@@ -374,6 +375,27 @@ async function startGrepProvider() {
 
 // ── Context acceptance: real tool execution, scripted external provider ───────
 
+async function expectGrepAtBothLevels(page: Page, baseURL: string) {
+  // Notifications spec :1048,2234; use the same Settings control as chooseLevel, including on the shared gateway.
+  const row = assistantMessages(page).filter({ has: page.locator('[data-testid="tool-call-compact-line"][data-tool="grep"]') });
+  const compact = row.locator('[data-testid="tool-call-compact-line"][data-tool="grep"]');
+  await expect(compact, 'one real Grep tool row in its assistant message').toHaveCount(1, { timeout: 5_000 });
+  await expect(compact).toHaveText('Grep');
+  await expect(compact).toBeVisible({ timeout: 5_000 });
+  await expect(row.getByTestId('tool-call-toggle')).toHaveCount(0);
+  const owner = await row.getAttribute('data-message-id');
+  if (!owner) throw new Error('Grep must belong to a real assistant message');
+  await page.goto(`${baseURL}/#/settings?tab=chat`);
+  const option = levelOption(page, 'Verbose');
+  await option.click();
+  await expectSelected(option);
+  await page.goBack();
+  const badge = assistantMessages(page).and(page.locator(`[data-message-id="${owner}"]`))
+    .locator('[data-testid="tool-call-badge"][data-tool="grep"]');
+  await expect(badge, 'Grep stays in the same assistant message in Verbose').toHaveCount(1, { timeout: 5_000 });
+  await expect(badge).toBeVisible({ timeout: 5_000 });
+}
+
 async function runGrepContextFlow(
   page: Page, info: TestInfo, baseURL: string, home: string,
 ): Promise<GrepResult> {
@@ -469,11 +491,7 @@ async function runGrepContextFlow(
 
     // ── Assert (1): the grep TOOL actually ran — deterministic, independent
     // of anything the model chose to say afterward.
-    await expect(
-      page.locator('[data-testid="tool-call-badge"][data-tool="grep"]').first(),
-      'expected a visible grep tool-call badge — the model must have actually ' +
-        'invoked the grep tool, not merely described doing so',
-    ).toBeVisible({ timeout: 5_000 });
+    await expectGrepAtBothLevels(page, baseURL);
 
     // ── Assert (2): content fidelity — the matched line's nonce reached the
     // rendered reply.
@@ -599,7 +617,7 @@ test('real-model grep smoke executes on the seed and renders the matched line', 
     expect(results[0].status, 'real-model grep execution succeeds').toBe('success');
     expect(String(results[0].result).split('\n').some((line) => line.endsWith(NEEDLE_LINE)),
       'the actual tool result contains the seeded data line, not just its quoted search pattern').toBe(true);
-    await expect(page.locator('[data-testid="tool-call-badge"][data-tool="grep"]').first()).toBeVisible();
+    await expectGrepAtBothLevels(page, new URL(page.url()).origin);
     await expect(assistantMessages(page).filter({ hasText: NEEDLE_LINE })).toHaveCount(1);
     await info.attach('real-model-grep-evidence', {
       body: JSON.stringify({ calls, results }, null, 2), contentType: 'application/json',

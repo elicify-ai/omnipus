@@ -476,7 +476,7 @@ describe('#2059 — helper lines and the still-working line sit in the composer 
     expect(lines, 'instrument: both lines rendered').toHaveLength(2)
     for (const line of lines) expectInComposerColumn(line, 1)
     const status = screen.getByTestId('assistant-connection-status')
-    expect(status).toHaveTextContent('still working')
+    expect(status).toHaveTextContent("Connection lost. The rest of the answer appears when you're connected again.")
     expectInComposerColumn(status, 1)
   })
 
@@ -588,7 +588,7 @@ describe('#2059 — helper lines and the still-working line sit in the composer 
     // mock's MessagePrimitive.Root keeps only className, so the reply root is
     // found by the row class it carries, not by its test id).
     const status = screen.getByTestId('assistant-connection-status')
-    expect(status).toHaveTextContent('still working')
+    expect(status).toHaveTextContent("Connection lost. The rest of the answer appears when you're connected again.")
     expectInComposerColumn(status, 1)
     const replyRoot = document.querySelector('.group.flex')
     expect(replyRoot, 'instrument: the reply root rendered').not.toBeNull()

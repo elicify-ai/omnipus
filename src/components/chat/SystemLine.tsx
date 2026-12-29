@@ -20,7 +20,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { cn } from '@/lib/utils'
 import { cutProviderSays } from '@/lib/llm-error'
 import { lineMeetsLevel } from '@/lib/detail-level'
-import { carrierToSystemLine, failedReplyToSystemLine, type SystemLineAction, type SystemLineContent, type SystemLineType } from '@/lib/system-line-adapter'
+import { carrierToSystemLine, failedReplyToSystemLine, newestToolLimitLineIndex, rateLimitLabel, TOOL_LIMIT_LINE_PREFIX, type SystemLineAction, type SystemLineContent, type SystemLineType } from '@/lib/system-line-adapter'
 import { useChatPreferencesStore } from '@/store/chatPreferences'
 import { useChatStore } from '@/store/chat'
 import type { ChatMessage } from '@/store/chat/types'
@@ -415,12 +415,30 @@ function useCarriedOn(sessionId: string | undefined, messageId: string): boolean
 }
 
 /**
+ * Whether the saved limit line `messageId` tells the same denial as the live
+ * notice above the message box: the notice is up with the same sentence, no
+ * later saved line carries that sentence, and the line is not one of an
+ * earlier denial.
+ */
+function toolLimitNoticeIsUp(
+  state: Pick<ReturnType<typeof useChatStore.getState>, 'messages' | 'rateLimitEvent'>,
+  messageId: string,
+): boolean {
+  const notice = state.rateLimitEvent
+  if (!notice) return false
+  if (messageId === notice.earlierLineId) return false
+  const at = newestToolLimitLineIndex(state.messages, rateLimitLabel(notice.resource, notice.tool))
+  return at >= 0 && state.messages[at].id === messageId
+}
+
+/**
  * A server-authored system line (§7.5: the Stop outcome line, the connection
  * record line) drawn as its message-list row, live and after a reload. Shown
  * only at the detail level its `min_level` allows; never announced by the row
- * itself (SystemLineAnnouncer does that once). The server's only warning line
- * is the Stop-did-not-fully-work line, which asks the person to press Stop
- * again: its text is bright until the person sends a newer message.
+ * itself (SystemLineAnnouncer does that once). The Stop-did-not-fully-work
+ * line asks the person to press Stop again: its text is bright until the
+ * person sends a newer message. The tool-call limit line stays muted (LK-4),
+ * and is left out while its live notice above the message box is still up.
  */
 export function SavedSystemLine({ message }: { message: Pick<ChatMessage, 'id' | 'session_id' | 'systemLine'> }) {
   const activeSessionId = useSessionStore((s) => s.activeSessionId)
@@ -429,8 +447,10 @@ export function SavedSystemLine({ message }: { message: Pick<ChatMessage, 'id' |
   const sessionId = message.session_id ?? activeSessionId ?? undefined
   const carriedOn = useCarriedOn(sessionId, message.id)
   const wire = message.systemLine
+  const isToolLimit = wire?.line_id.startsWith(TOOL_LIMIT_LINE_PREFIX) === true
+  const noticeIsUp = useChatStore((s) => isToolLimit && toolLimitNoticeIsUp(s, message.id))
   const line = wire ? carrierToSystemLine({ type: 'system_line', session_id: sessionId ?? '', line: wire }) : null
-  if (line === null || !lineMeetsLevel(line.min_level, detailLevel)) return null
+  if (line === null || noticeIsUp || !lineMeetsLevel(line.min_level, detailLevel)) return null
   // The row holds no live region: a list row is drawn again when it scrolls
   // back into view. SystemLineAnnouncer says a new live line once.
   return (
@@ -438,7 +458,7 @@ export function SavedSystemLine({ message }: { message: Pick<ChatMessage, 'id' |
       line={line}
       provenance="history"
       onAction={navigate}
-      emphasis={line.line_type === 'warning'}
+      emphasis={line.line_type === 'warning' && !isToolLimit}
       settled={carriedOn}
     />
   )

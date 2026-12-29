@@ -1,9 +1,11 @@
+import { act } from 'react'
+import { useChatPreferencesStore } from '@/store/chatPreferences'
 /**
  * Display-only wording. The stored result is unchanged; the opened card must
  * not show the protection marks. Oracles are the decided sentences, not the
  * current screen.
  */
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, afterEach } from 'vitest'
 import { render, screen, fireEvent } from '@testing-library/react'
 import { FileReadBlock } from './FileReadPreview'
 import { WebFetchBlock } from './WebFetchPreview'
@@ -232,8 +234,17 @@ describe('WebSearchBlock — hit count and provider come from the cleaned text',
 })
 
 describe('GenericToolCall — the plain result box', () => {
+  afterEach(() => act(() => useChatPreferencesStore.setState({ detailLevel: 'normal' })))
+
   function open(result: unknown) {
-    render(<GenericToolCall toolName="other_tool" result={result} status={COMPLETE} />)
+    // Notifications spec :1048,2234. Use the same preference fixture as GenericToolCall.test.tsx.
+    act(() => useChatPreferencesStore.setState({ detailLevel: 'normal' }))
+    const { container } = render(<GenericToolCall toolName="other_tool" result={result} status={COMPLETE} />)
+    const line = screen.getByTestId('tool-call-compact-line')
+    expect(line).toHaveAttribute('data-tool', 'other_tool')
+    expect(container.textContent?.trim()).toBe('Other tool')
+    expect(screen.queryByTestId('tool-call-toggle')).not.toBeInTheDocument()
+    act(() => useChatPreferencesStore.setState({ detailLevel: 'verbose' }))
     fireEvent.click(screen.getByTestId('tool-call-toggle'))
   }
 

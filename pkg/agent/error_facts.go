@@ -96,7 +96,7 @@ func fillFactVariant(code LLMErrorCode, key string, slots map[string]string) str
 	if tmpl == "" {
 		return ""
 	}
-	pairs := make([]string, 0, 2*len(slots))
+	var pairs []string
 	for name, value := range slots {
 		if !strings.Contains(tmpl, name) {
 			continue
