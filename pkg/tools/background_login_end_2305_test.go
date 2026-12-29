@@ -45,7 +45,7 @@ func assertLiveLogin2305(t *testing.T, tool *ExecTool, workDir string, requester
 }
 
 func proxyStatusForHeader2305(proxy interface {
-	ServeHTTP(http.ResponseWriter, *http.Request)
+	ServeHTTP(w http.ResponseWriter, r *http.Request)
 }, header string) int {
 	req := httptest.NewRequest(http.MethodGet, "http://refused.invalid/", nil)
 	req.Header.Set("Proxy-Authorization", header)
@@ -55,7 +55,7 @@ func proxyStatusForHeader2305(proxy interface {
 }
 
 func proxyStatusForToken2305(t *testing.T, proxy interface {
-	ServeHTTP(http.ResponseWriter, *http.Request)
+	ServeHTTP(w http.ResponseWriter, r *http.Request)
 }, token string) int {
 	t.Helper()
 	return proxyStatusForHeader2305(proxy, "Basic "+proxyLoginHeader1979(t, token))
@@ -64,7 +64,7 @@ func proxyStatusForToken2305(t *testing.T, proxy interface {
 // proxyRunGrantCount2305 reads the proxy's own live run-login table (the
 // unexported runHosts map) through reflection: test-only observation, no
 // product seam or product edit. A map's Len is valid on an unexported field.
-func proxyRunGrantCountRaw2305(proxy interface{}) int {
+func proxyRunGrantCountRaw2305(proxy any) int {
 	v := reflect.ValueOf(proxy).Elem().FieldByName("runHosts")
 	if !v.IsValid() || v.Kind() != reflect.Map {
 		return -1
@@ -72,7 +72,7 @@ func proxyRunGrantCountRaw2305(proxy interface{}) int {
 	return v.Len()
 }
 
-func proxyRunGrantCount2305(t *testing.T, proxy interface{}) int {
+func proxyRunGrantCount2305(t *testing.T, proxy any) int {
 	t.Helper()
 	v := reflect.ValueOf(proxy).Elem().FieldByName("runHosts")
 	require.True(t, v.IsValid(), "EgressProxy must have its runHosts field")
@@ -85,7 +85,7 @@ func proxyRunGrantCount2305(t *testing.T, proxy interface{}) int {
 // not raced), then requires the proxy to refuse the old login with 403 and to
 // hold no run grant for it.
 func assertBackgroundLoginRefused2305(t *testing.T, proxy interface {
-	ServeHTTP(http.ResponseWriter, *http.Request)
+	ServeHTTP(w http.ResponseWriter, r *http.Request)
 }, credential, because string) {
 	t.Helper()
 	header := "Basic " + proxyLoginHeader1979(t, credential)

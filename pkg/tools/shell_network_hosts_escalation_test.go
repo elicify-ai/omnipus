@@ -108,12 +108,3 @@ func TestEnforceShellPermissionMode_D13_BlindNetworkNeedCardSaysSo(t *testing.T)
 	require.Zero(t, requester.callCount())
 	require.Nil(t, requester.lastArg)
 }
-
-// hostOnly strips the port from a host:port address for the assertion
-// above (ExtractNetworkHosts never includes the port).
-func hostOnly(t *testing.T, hostPort string) string {
-	t.Helper()
-	h, _, err := net.SplitHostPort(hostPort)
-	require.NoError(t, err)
-	return h
-}

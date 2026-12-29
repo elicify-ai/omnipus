@@ -52,14 +52,22 @@ func newRefusedInternal1979(t *testing.T) *refusedInternal1979 {
 	}
 	target := &refusedInternal1979{hostPort: listener.Addr().String()}
 	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte("internal target reached"))
+		if _, writeErr := w.Write([]byte("internal target reached")); writeErr != nil {
+			_ = writeErr
+		}
 	})}
 	go func() {
-		_ = server.Serve(refusedCountListener1979{Listener: listener, accepted: &target.accepted})
+		if serveErr := server.Serve(refusedCountListener1979{Listener: listener, accepted: &target.accepted}); serveErr != nil {
+			_ = serveErr // Shutdown ends Serve with an error.
+		}
 	}()
 	t.Cleanup(func() {
-		_ = server.Close()
-		_ = listener.Close()
+		if closeErr := server.Close(); closeErr != nil {
+			_ = closeErr
+		}
+		if closeErr := listener.Close(); closeErr != nil {
+			_ = closeErr // The server may already have closed the listener.
+		}
 	})
 	return target
 }

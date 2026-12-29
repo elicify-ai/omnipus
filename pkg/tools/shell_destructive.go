@@ -673,7 +673,8 @@ func destructiveNote(parts []commandPart, targets []deleteTarget, where string) 
 
 func deleteNote(targets []deleteTarget, where string) string {
 	if len(targets) <= maxTargetsOnCard {
-		lines := []string{"This deletes" + where + ", for good:"}
+		lines := make([]string, 1, 1+len(targets))
+		lines[0] = "This deletes" + where + ", for good:"
 		for _, d := range targets {
 			lines = append(lines, d.written+targetDetail(d))
 		}

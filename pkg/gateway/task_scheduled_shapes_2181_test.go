@@ -132,8 +132,10 @@ func TestScheduledTask2181_NestedHelpers_LeafAsksInRunChat(t *testing.T) {
 	// nested-helpers test orders it; awaiting the middle before release would
 	// deadlock the fixture, not prove a product fact.
 	gate.release()
-	h.awaitTask(t, created.Id)
+	final := h.awaitTaskAnswered(t, created.Id)
+	require.Equal(t, runSession, final.SessionID, "the parent finishes the same run after the leaf's approval")
 	h.awaitHelperTerminal(t, middleID)
+	h.requireOneApprovalEntryTotal(t)
 	counting.requireOneCall(t)
 }
 

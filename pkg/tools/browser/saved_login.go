@@ -58,14 +58,14 @@ func newSavedLogin(ctx, tab context.Context, tool string, res ManagerResolver, k
 	return &savedLogin{tool: tool, ctx: ctx, tab: tab, res: res, key: key, audit: ba, label: label}
 }
 
-// loginNotApproved is the refusal of a login that no person approved for the
+// loginNotApprovedError is the refusal of a login that no person approved for the
 // task. The call can ask for the approval and try again.
-type loginNotApproved struct {
+type loginNotApprovedError struct {
 	error
 	ask tools.LoginApprovalAsk
 }
 
-func (e *loginNotApproved) Unwrap() error { return e.error }
+func (e *loginNotApprovedError) Unwrap() error { return e.error }
 
 func (l *savedLogin) refuse(format string, args ...any) error {
 	return errors.New(l.tool + ": " + fmt.Sprintf(format, args...))
@@ -208,7 +208,7 @@ func (l *savedLogin) versionFor(el *foundElement) (*loginVersion, error) {
 		return nil, l.refuse("whether the login %q for %s is approved for this task could not be checked right now, "+
 			"so nothing was typed. Try again once. If it fails again, report this.", to.Label, to.Site)
 	default:
-		return nil, &loginNotApproved{
+		return nil, &loginNotApprovedError{
 			error: l.refuse("the login %q for %s is not approved for this task, so nothing was typed. "+
 				"A person can approve it in the task's Calendar entry under \"Website logins\". Do not try again; report this.", to.Label, to.Site),
 			ask: tools.LoginApprovalAsk{Tool: l.tool, Reference: login.Reference, Site: to.Site, Label: to.Label},

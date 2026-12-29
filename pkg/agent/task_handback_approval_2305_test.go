@@ -118,16 +118,25 @@ func TestTaskHandBack_D1_ApprovalStaysWithTheRun(t *testing.T) {
 // is in the first question of the second try; the card stands in the chat of
 // the run; the second try has another turn id; the command runs only after yes.
 func TestTaskHandBack_D2_ApprovalStaysWithTheRun(t *testing.T) {
+	const beforeID = "write-d2-first-note"
 	const delegateID = "delegate-d2"
 	const noteID = "write-d2-note"
+	const questionID = "question-d2-after-handback"
 	const claimID = "claim-d2"
 	scenario := testutil.NewScenario().
+		WithToolCalls([]providers.ToolCall{autoToolCall(beforeID, "bash", taskNoteArgs2305("before-d2.txt", "before"))}).
 		WithToolCalls([]providers.ToolCall{autoToolCall(delegateID, "delegate", `{"agent_id":"`+att2181HelperAgent+`","task":"prepare d2 note"}`)}).
 		WithText("first try ended without a completion claim").
 		WithToolCalls([]providers.ToolCall{autoToolCall(noteID, "bash", taskNoteArgs2305("d2.txt", "d2"))}).
+		WithToolCalls([]providers.ToolCall{autoToolCall(questionID, tools.AskUserQuestionToolName, taskAskUserJSON)}).
 		WithToolCalls([]providers.ToolCall{autoToolCall(claimID, "goal_claim", `{"status":"blocked","evidence":"d2 done"}`)}).
 		WithText("blocked: done")
 	f := newAtt2181Fixture(t, scenario)
+	root, ok := f.al.GetRegistry().GetAgent(testDefaultAgentID)
+	require.True(t, ok)
+	questionTool, ok := root.Tools.Get(tools.AskUserQuestionToolName)
+	require.True(t, ok, "D2 must invoke the registered clarification tool")
+	require.IsType(t, &tools.AskUserQuestionTool{}, questionTool)
 	work, err := workspace.SafeWorkDir(config.OmnipusHomeDir(), testHarnessWorkspaceMembershipID)
 	require.NoError(t, err)
 	exec, err := tools.NewExecToolWithConfig(work, true, f.al.GetConfig())
@@ -151,6 +160,10 @@ func TestTaskHandBack_D2_ApprovalStaysWithTheRun(t *testing.T) {
 
 	tk := createCheckedAgentTask2305(t, f.al, testDefaultAgentID, att2181Workspace, "Prepare the d2 note")
 	require.NoError(t, f.te.ExecuteTask(t.Context(), tk.ID, nil))
+	firstAsk := awaitHandbackApproval2305(t, answers, "D2: the first try did not raise its approval card")
+	require.Equal(t, testDefaultAgentID, firstAsk.AgentID)
+	firstChat := f.att2181RunSession(t, tk.ID)
+	answerHandbackBash2305(t, firstAsk, firstChat, beforeID, work, "before-d2.txt", "before")
 	require.Eventually(t, func() bool { return helper.enteredCount() == 1 },
 		15*time.Second, 20*time.Millisecond, "D2: the helper did not start")
 	var runChat string
@@ -161,13 +174,16 @@ func TestTaskHandBack_D2_ApprovalStaysWithTheRun(t *testing.T) {
 	}
 	stored, err := f.tasks.Get(tk.ID)
 	require.NoError(t, err)
+	require.Equal(t, task.StatusInProgress, stored.Status, "D2: the task must still be active when the helper hands back")
 	require.Equal(t, runChat, stored.SessionID)
+	require.Equal(t, runChat, firstChat, "D2: both tries use the first card's run chat")
 	starts, ends := tap.turnEvents(runChat)
 	require.Len(t, starts, 1, "D2: the first try is one turn")
 	require.Len(t, ends, 1, "D2: the first try reached its turn end while the helper is parked")
 	firstTurnID := starts[0].Meta.TurnID
 	require.NotEmpty(t, firstTurnID)
 	require.Equal(t, firstTurnID, ends[0].Meta.TurnID)
+	require.Equal(t, firstTurnID, firstAsk.TurnID, "D2: the first card belongs to the turn before the hand-back")
 
 	helper.release2181()
 	var wake bus.InboundMessage
@@ -196,14 +212,20 @@ func TestTaskHandBack_D2_ApprovalStaysWithTheRun(t *testing.T) {
 	require.Equal(t, noteID, req.ToolCallID)
 	require.NotEqual(t, firstTurnID, req.TurnID, "D2: the second try is a new turn")
 	requests := f.prov.AllRequests()
-	require.Len(t, requests, 3, "D2: the first question of the second try is the third model question")
-	require.False(t, providerRequestHas2305(requests[0], "helper part done"), "D2: helper text cannot be in the first try's first question")
-	require.False(t, providerRequestHas2305(requests[1], "helper part done"), "D2: helper text cannot be in the first try's final question")
-	require.True(t, providerRequestHas2305(requests[2], "helper part done"), "D2: the helper's text must be in the first question of the second try")
+	const firstTryRequests = 3 // Bash, delegate, then the first try's final text.
+	require.Len(t, requests, firstTryRequests+1, "D2: the second try starts with one model request")
+	for _, request := range requests[:firstTryRequests] {
+		require.False(t, providerRequestHas2305(request, "helper part done"), "D2: helper text cannot be in the first try")
+	}
+	require.True(t, providerRequestHas2305(requests[firstTryRequests], "helper part done"), "D2: the helper's text must be in the first request of the second try")
 	answerHandbackBash2305(t, req, runChat, noteID, work, "d2.txt", "d2")
 	awaitTaskTerminalStatus2305(t, f, tk.ID, task.StatusFailed, "D2: the blocked task did not end Failed")
 	joinGoalFixtureRuns(t, f.al)
-	require.Empty(t, answers.requests, "exactly one approval for the command")
+	require.Empty(t, answers.requests, "only the two Bash approvals, not a third card for the clarification")
+	question, seen := handbackToolReceipt2305(f.prov, questionID)
+	require.True(t, seen, "D2: the resumed model must receive its clarification result")
+	require.Contains(t, question, "no_human_surface: this turn runs unattended (scheduled/headless)",
+		"D2: asking for a tool approval does not make the resumed turn attended for AskUserQuestion")
 	starts, ends = tap.turnEvents(runChat)
 	require.Len(t, starts, 2, "D2: the second try starts its own turn")
 	require.Len(t, ends, 2, "D2: both tries end their turn")

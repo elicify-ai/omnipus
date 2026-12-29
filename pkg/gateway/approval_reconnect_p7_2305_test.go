@@ -38,6 +38,13 @@ func TestApprovalReconnect_NoTimeLimit(t *testing.T) {
 			const controlLifetime = 2 * time.Second // exercise the real expiry path without an eleven-minute sleep
 			h.reg.timeout = controlLifetime
 			victim := h.createTask(t, "")
+			if kind == "scheduled-helper" {
+				w := patchTask(t, h.api, victim.Id, fmt.Sprintf(`{"agent_id":%q}`, l11263Leaf))
+				require.Equal(t, http.StatusOK, w.Code, "assign the target to the helper that will delete it: %s", w.Body.String())
+				assigned, err := h.api.taskStore.Get(victim.Id)
+				require.NoError(t, err)
+				require.Equal(t, l11263Leaf, assigned.AgentID)
+			}
 			worker.steps = []l11263ModelStep{
 				{call: l11263Call("approval-write", "delete_task", map[string]any{"task_id": victim.Id})},
 				{call: l11263Claim()},
@@ -90,6 +97,11 @@ func TestApprovalReconnect_NoTimeLimit(t *testing.T) {
 			_, err = h.api.taskStore.Get(victim.Id)
 			require.NoError(t, err, "task work stays blocked even past the chat timer")
 			answerTaskCard2305(t, h, entry.ApprovalID, "allow_once", http.StatusOK)
+			result := requireToolReceipt2305(t, worker, "approval-write")
+			var reply map[string]any
+			require.NoError(t, json.Unmarshal([]byte(result), &reply), "approved delete_task result: %s", result)
+			require.NotContains(t, reply, "error", "approved delete_task must not report a refusal: %s", result)
+			require.Equal(t, victim.Id, reply["deleted"], "approved delete_task must report deleting this fixture task: %s", result)
 			h.awaitTaskAnswered(t, id)
 			_, err = h.api.taskStore.Get(victim.Id)
 			require.ErrorIs(t, err, task.ErrNotFound, "the same card's Yes releases the actual step")
