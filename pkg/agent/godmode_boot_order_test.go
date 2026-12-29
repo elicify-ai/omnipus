@@ -53,6 +53,7 @@ import (
 const (
 	globalAskOnlyTool = "godmode_test_global_ask_only"
 	agentOwnAskTool   = "godmode_test_agent_own_ask"
+	agentOwnDenyTool  = "godmode_test_agent_own_deny"
 )
 
 // buildGodModeBootCfg returns a config shaped like a real post-restart boot:
@@ -60,7 +61,7 @@ const (
 // already wrote it to config.json), one agent, one tool policy that is "ask"
 // ONLY at the global layer (no per-agent entry — the delete_task shape from
 // the UAT finding), and one tool policy that is "ask" on the AGENT's own
-// ceiling (must survive God Mode, ADR-092/G-07).
+// ceiling and another on the agent’s own Deny (FR-006).
 func buildGodModeBootCfg(agentID string) *config.Config {
 	cfg := &config.Config{
 		Agents: config.AgentsConfig{
@@ -75,7 +76,8 @@ func buildGodModeBootCfg(agentID string) *config.Config {
 					Tools: &config.AgentToolsCfg{
 						Builtin: config.AgentBuiltinToolsCfg{
 							Policies: map[string]config.ToolPolicy{
-								agentOwnAskTool: config.ToolPolicyAsk,
+								agentOwnAskTool:  config.ToolPolicyAsk,
+								agentOwnDenyTool: config.ToolPolicyDeny,
 							},
 						},
 					},
@@ -86,6 +88,7 @@ func buildGodModeBootCfg(agentID string) *config.Config {
 	cfg.Sandbox.GodMode = true
 	cfg.Sandbox.ToolPolicies = map[string]string{
 		globalAskOnlyTool: string(config.ToolPolicyAsk),
+		agentOwnDenyTool:  string(config.ToolPolicyAllow),
 	}
 	return cfg
 }
@@ -94,9 +97,8 @@ func buildGodModeBootCfg(agentID string) *config.Config {
 // fix end to end at the compositor layer (pkg/tools/compositor.go): with
 // SetGodModeAvailable called BEFORE NewAgentLoop — the new gateway boot
 // order — a tool on "ask" only in the global policies resolves "allow" (zero
-// approver calls) immediately after construction, with NO reload, while a
-// tool on the agent's OWN "ask" ceiling still resolves "ask" (survives God
-// Mode, per the founder ruling and ADR-092/G-07).
+// approver calls) immediately after construction, with NO reload. The same
+// policy lifts the agent’s own Ask but not its own Deny (FR-006).
 func TestGodMode_BootOrder_AvailabilityPublishedBeforeConstruction(t *testing.T) {
 	if !sandbox.GodModeAvailable {
 		t.Skip("skipping: requires GodModeAvailable=true (default build)")
@@ -120,9 +122,11 @@ func TestGodMode_BootOrder_AvailabilityPublishedBeforeConstruction(t *testing.T)
 		t.Errorf("global-ask-only tool under God Mode, no reload: got policy %q, want %q (zero approver calls)",
 			got, config.ToolPolicyAllow)
 	}
-	if got := al.ResolveApprovalToolPolicy(agentID, agentOwnAskTool); got != string(config.ToolPolicyAsk) {
-		t.Errorf("agent's OWN ask tool under God Mode, no reload: got policy %q, want %q (must still prompt)",
-			got, config.ToolPolicyAsk)
+	if got := al.ResolveApprovalToolPolicy(agentID, agentOwnAskTool); got != string(config.ToolPolicyAllow) {
+		t.Errorf("agent own Ask under active God Mode at boot: got %q, want allow", got)
+	}
+	if got := al.ResolveApprovalToolPolicy(agentID, agentOwnDenyTool); got != string(config.ToolPolicyDeny) {
+		t.Errorf("agent own Deny under active God Mode at boot: got %q, want deny", got)
 	}
 
 	// Same invariants must hold through the registry's live snapshot too

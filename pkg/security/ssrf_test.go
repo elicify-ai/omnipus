@@ -173,8 +173,8 @@ func TestSSRFChecker_PrivateIPv6Ranges(t *testing.T) {
 // hand-rolled isPrivateOrRestrictedIP had byte-identical 6to4/Teredo unwrap
 // logic to CheckIP below, but CheckIP itself had no direct test coverage for
 // these two schemes before this addition — closing that gap here benefits
-// every SSRFChecker caller (browser tools, exec proxy, egress proxy,
-// web_search), not just web_fetch.
+// every SSRFChecker caller (browser tools, egress proxy, web_search),
+// not just web_fetch.
 func TestSSRFChecker_6to4AndTeredoAddresses(t *testing.T) {
 	checker := security.NewSSRFChecker(nil)
 
