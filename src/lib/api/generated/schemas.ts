@@ -12497,7 +12497,7 @@ Includes session_start events from all agent stores and task lifecycle events.
     method: "put",
     path: "/config",
     alias: "updateConfig",
-    description: `Deep-merges the body into config.json (maps merge one level deep; scalars and arrays replace). Refusals, in order, before anything is written: 503 for a write that touches tools.mcp while dev_mode_bypass is active or the request has no configuration snapshot; 403 for a credential-like field (providers, or a key whose folded name contains api_key, secret or password — a raw GET /config echo is refused here); 403 for a blocked path (sandbox, security, credentials, gateway.users, agents.list, gateway.dev_mode_bypass, …); 400 for a merged result that changes any effective retention value — &quot;retention settings can only be changed through PUT /api/v1/settings/retention&quot; (Settings redesign #1519, FR-044) — or any effective Performance value — &quot;performance settings can only be changed through PUT /api/v1/performance&quot; (FR-100) — or that does not decode into the configuration (&quot;this write does not decode: …&quot;), or that would change the protected agent defaults (#904), or that changes the saved gateway.log_level while OMNIPUS_LOG_LEVEL is set (&quot;the log level is set by the OMNIPUS_LOG_LEVEL environment variable …&quot;, Settings redesign #1519, S-01). A changed agents.defaults.image_creation_model that fails the check of PUT /providers/image-model is a 400 with the same text and &#x60;field&#x60;. Sending agents.defaults replaces that whole block, so a missing image_creation_model counts as cleared. The read-only gateway.log_level_env_override is dropped from the body before the merge; it is never stored. A write that stored config.json and then failed to refresh the live settings answers 500 ErrorResponse with code &quot;saved_not_refreshed&quot; and details.keys naming the dotted keys the body changed — saved, not in use — with the keys recorded as apply_failed entries in GET /config/pending-restart inside the write lock, before the response is sent (FR-102). A failure before the write answers 500 without that code. A successful write answers 200 with the configuration map (the GET shape).
+    description: `Deep-merges the body into config.json (maps merge one level deep; scalars and arrays replace). Refusals, in order, before anything is written: 503 for a write that touches tools.mcp while dev_mode_bypass is active or the request has no configuration snapshot; 403 for a credential-like field (providers, or a key whose folded name contains api_key, secret or password — a raw GET /config echo is refused here); 403 for a blocked path (sandbox, security, credentials, gateway.users, agents.list, gateway.dev_mode_bypass, …); 400 for a merged result that changes any effective retention value — &quot;retention settings can only be changed through PUT /api/v1/settings/retention&quot; (Settings redesign #1519, FR-044) — or any effective Performance value — &quot;performance settings can only be changed through PUT /api/v1/performance&quot; (FR-100) — or that does not decode into the configuration (&quot;this write does not decode: …&quot;), or that would change the protected agent defaults (#904), or that leaves out a configured MCP server (&quot;nothing was saved, because these tool servers are missing from the new settings: …&quot;; a body without tools, or with a tools object without mcp, keeps all servers. With configured servers, null for either one and an mcp object with no or empty servers are refused. DELETE /mcp-servers/{id} removes one), or that changes the saved gateway.log_level while OMNIPUS_LOG_LEVEL is set (&quot;the log level is set by the OMNIPUS_LOG_LEVEL environment variable …&quot;, Settings redesign #1519, S-01). A changed agents.defaults.image_creation_model that fails the check of PUT /providers/image-model is a 400 with the same text and &#x60;field&#x60;. Sending agents.defaults replaces that whole block, so a missing image_creation_model counts as cleared. The read-only gateway.log_level_env_override is dropped from the body before the merge; it is never stored. A write that stored config.json and then failed to refresh the live settings answers 500 ErrorResponse with code &quot;saved_not_refreshed&quot; and details.keys naming the dotted keys the body changed — saved, not in use — with the keys recorded as apply_failed entries in GET /config/pending-restart inside the write lock, before the response is sent (FR-102). A failure before the write answers 500 without that code. A successful write answers 200 with the configuration map (the GET shape).
 `,
     requestFormat: "json",
     parameters: [
@@ -12511,7 +12511,7 @@ Includes session_start events from all agent stores and task lifecycle events.
     errors: [
       {
         status: 400,
-        description: `Retention or Performance guard, protected agent defaults, a log level change while OMNIPUS_LOG_LEVEL is set, a merged result that does not decode, or a refused image model. Nothing was written.
+        description: `Retention or Performance guard, protected agent defaults, a configured MCP server left out, a log level change while OMNIPUS_LOG_LEVEL is set, a merged result that does not decode, or a refused image model. Nothing was written.
 `,
         schema: ErrorResponse,
       },
@@ -14837,8 +14837,15 @@ Unlike the message HTML-preview mint, this mint NEVER dials IMAP — the request
         type: "Path",
         schema: z.string(),
       },
+      {
+        name: "cleanup_only",
+        type: "Query",
+        schema: z.boolean().optional(),
+      },
     ],
-    response: z.void(),
+    response: z
+      .object({ status: z.literal("removed"), id: z.string() })
+      .passthrough(),
     errors: [
       {
         status: 400,
@@ -14853,6 +14860,18 @@ Unlike the message HTML-preview mint, this mint NEVER dials IMAP — the request
       {
         status: 404,
         description: `Resource not found.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 409,
+        description: `Only with &#x60;cleanup_only&#x60;. A server with this name is configured, for example because it was added again. Nothing was changed. Code &#x60;mcp_server_configured&#x60;.
+`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 500,
+        description: `The removal could not be saved, or it was saved but something is left to do. The second case has the code &#x60;mcp_server_removal_unfinished&#x60;, and its message says what is left. Repeating the request with &#x60;cleanup_only&#x60; tries that again, as long as the gateway was not restarted. A request with &#x60;cleanup_only&#x60; also answers this code when the settings cannot be read; nothing was changed then.
+`,
         schema: ErrorResponse,
       },
       {
@@ -21970,7 +21989,7 @@ This operation is the BROWSER-DOWNLOAD byte path only (mail-live-access-landing-
     method: "post",
     path: "/workspaces/:id/mounts",
     alias: "createWorkspaceMount",
-    description: `FR-7.1/FR-5, ADR-063 D4/D6. Validates the name shape and uniqueness (400 on an invalid name, a collision with an existing mount, or a collision with an existing entry in work/; 400 also when host_path does not resolve to an existing, real, on-disk directory), resolves host_path to its realpath, and refuses (403) a target that IS or lies INSIDE $OMNIPUS_HOME (FR-7.5 — checked on the realpath-resolved target, so a symlink to it is refused too) — this is a policy refusal, not malformed input. Otherwise creates the mount and materialises it as a symlink under the workspace&#x27;s work/ directory. A target that is broad but not refused (the operator&#x27;s own home directory, the filesystem root, or a location that CONTAINS $OMNIPUS_HOME) still succeeds (201) but returns a non-empty &#x60;warning&#x60; (FR-7.4/FR-7.6) — the secret set is subtracted from every grant regardless of where it came from, so a broad mount is allowed, but the operator must be told what it covers. Takes effect immediately for every agent on the workspace — no restart (FR-8.1).
+    description: `FR-7.1/FR-5, ADR-063 D4/D6. Validates the name shape and uniqueness (400 on an invalid name, a collision with an existing mount, or a collision with an existing entry in work/; 400 also when host_path does not resolve to an existing, real, on-disk directory), resolves host_path to its realpath, and refuses (403) a target that IS or lies INSIDE $OMNIPUS_HOME (FR-7.5 — checked on the realpath-resolved target, so a symlink to it is refused too) — this is a policy refusal, not malformed input. Otherwise creates the mount and materialises it as a symlink under the workspace&#x27;s work/ directory. A target that is broad but not refused (the operator&#x27;s own home directory, the filesystem root, or a location that CONTAINS $OMNIPUS_HOME) still succeeds (201) but returns a non-empty &#x60;warning&#x60; (FR-7.4/FR-7.6) that names the folder and says that agents in this workspace can change files in all of it. Takes effect immediately for every agent on the workspace — no restart (FR-8.1).
 `,
     requestFormat: "json",
     parameters: [
@@ -23599,6 +23618,7 @@ export const BrowserInputFrame = z
   .object({
     type: z.literal("browser_input"),
     kind: z.enum(["mouse_move", "mouse_down", "mouse_up", "wheel", "key_down", "key_up", "text", "navigate", "navigate_back", "reload", "stop_loading"]),
+    tab_id: z.string().min(1).max(64),
     x: z.number().optional(),
     y: z.number().optional(),
     capture_width: z.number().min(1).max(16384).optional(),
@@ -23623,7 +23643,7 @@ export const BrowserInputFrame = z
 export const BrowserControlFrame = z
   .object({
     type: z.literal("browser_control"),
-    action: z.enum(["take", "release"]),
+    action: z.literal("release"),
     input_epoch: z.number().int().min(0).max(9007199254740991).optional(),
     control_epoch: z.number().int().min(0).max(9007199254740991).optional(),
   })
@@ -23639,11 +23659,9 @@ export const BrowserDetachFrame = z
 export const BrowserStatusFrame = z
   .object({
     type: z.literal("browser_status"),
-    state: z.enum(["attached", "idle", "controlling", "released", "detached", "error"]),
+    state: z.enum(["attached", "idle", "detached", "error"]),
     message: z.string().max(512).optional(),
-    controller: z.string().max(128).optional(),
-    controlled_by_other: z.boolean().optional(),
-    control_only: z.boolean().optional(),
+    watch_only: z.boolean().optional(),
     session_id: z.string().optional(),
     operation_only: z.boolean().optional(),
   })
@@ -23668,7 +23686,7 @@ export const BrowserTabActionFrame = z
     session_id: z.string().max(255).optional(),
     agent_id: z.string().max(128).optional(),
     action: z.enum(["switch", "close", "open"]),
-    index: z.number().int().min(0).optional(),
+    tab_id: z.string().min(1).max(64).optional(),
     input_epoch: z.number().int().min(0).max(9007199254740991).optional(),
     control_epoch: z.number().int().min(0).max(9007199254740991).optional(),
   })
@@ -23681,7 +23699,7 @@ export const BrowserTabsFrame = z
     active_index: z.number().int().min(0),
     tabs: z.array(z
     .object({
-      index: z.number().int().min(0),
+      id: z.string().min(1).max(64),
       title: z.string().max(512).optional(),
       url: z.string().max(4096).optional(),
       active: z.boolean().optional(),
@@ -23721,7 +23739,6 @@ export const BrowserWebRTCStateFrame = z
     reason: z.enum(["disabled", "not_capable", "lite_build", "error", "multi_agent_capture_denied", "ingest_timeout", "offer_superseded"]).optional(),
     offer_id: z.number().int().min(1).max(9007199254740991).optional(),
     reason_detail: z.string().max(512).optional(),
-    has_audio: z.boolean().optional(),
     active: z.boolean().optional(),
     ice_servers: z.array(z
     .object({
@@ -23743,6 +23760,7 @@ export const BrowserVideoHealthFrame = z
     detail: z.string().max(512).optional(),
     capture_generation: z.number().int().min(1).max(9007199254740991).optional(),
     target_id: z.string().min(1).max(128).optional(),
+    tab_id: z.string().min(1).max(64).optional(),
     rtp_timestamp: z.number().int().min(0).max(4294967295).optional(),
     capture_id: z.string().min(1).max(128).optional(),
     css_width: z.number().int().min(1).max(16384).optional(),

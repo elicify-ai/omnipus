@@ -116,8 +116,6 @@ func (s *signInStep) lookAtTab() tools.SignInEnd {
 		return "" // the card ends by itself
 	case closedInChrome(s.ctx, s.tab):
 		return tools.SignInTabClosed
-	case personTookWheel(s.ctx, s.scope.mgr, s.scope.key, s.scope.owner):
-		return tools.SignInPersonDrives
 	}
 	s.scope.mgr.keepTabInUse(s.tab)
 	return ""
@@ -126,7 +124,7 @@ func (s *signInStep) lookAtTab() tools.SignInEnd {
 // address is where the tab is now.
 func (s *signInStep) address() string {
 	_, address := refreshTabMeta(s.tab, signInLookTimeout)
-	return address
+	return pageResultAddress(s.tab, address)
 }
 
 // withoutCard is the result when nothing came of the card.
@@ -149,15 +147,7 @@ func (s *signInStep) withoutCard(answer tools.SignInAnswer) *tools.ToolResult {
 		text = fmt.Sprintf("the page has changed since the card was shown (now: %s), so nothing was entered. Look at the page.",
 			s.address())
 	case tools.SignInTabClosed:
-		if isTurnTabSet(s.scope.sid) {
-			return tools.ErrorResult(ownTabGoneMessage(s.tool, ""))
-		}
 		text = tabClosedMessage
-	case tools.SignInPersonDrives:
-		if held := controlledResult(s.ctx, s.scope.mgr, s.scope.key, s.scope.owner, s.tool, s.audit); held != nil {
-			return held
-		}
-		text = personDrivingReason // they have given it back in the meantime
 	case tools.SignInNobodyInRun, tools.SignInNobodyFromChannel:
 		where := "in this run"
 		if answer.End == tools.SignInNobodyFromChannel {
@@ -429,11 +419,7 @@ func (a *askedField) fillBoxes(el *foundElement, boxes []runtime.RemoteObjectID,
 // put writes text into one element if its page is still the asked website, and
 // returns how many characters went out.
 func (a *askedField) put(el *foundElement, p *pointer, text string, slowly bool) (typed int, err error) {
-	if err = p.mayGoOn(el.ctx); err != nil {
-		var taken *wheelTakenError
-		if errors.As(err, &taken) {
-			err = errPersonTookWheel
-		}
+	if err = p.mayChange(el.ctx); err != nil {
 		return 0, err
 	}
 	if why := notFullyReal(a.tab, "Nothing was entered. "); why != "" {
@@ -445,6 +431,9 @@ func (a *askedField) put(el *foundElement, p *pointer, text string, slowly bool)
 		if isPageGone(err) {
 			err = errFieldChanged
 		}
+		return 0, err
+	}
+	if err = p.mayChange(el.ctx); err != nil {
 		return 0, err
 	}
 	var became string
@@ -516,9 +505,6 @@ func (t *TypeTool) askForCode(ctx context.Context, args map[string]any, words st
 	}
 	mgr, key, owner, sid := scope.mgr, scope.key, scope.owner, scope.sid
 	defer mgr.EnterCall()()
-	if held := controlledResult(ctx, mgr, key, owner, t.Name(), &t.browserAudit); held != nil {
-		return held
-	}
 	tab, err := mgr.SessionContext(ctx, sid)
 	if err != nil {
 		return tools.ErrorResult(fmt.Sprintf("%s: %s", t.Name(), err))
@@ -564,17 +550,19 @@ func (t *TypeTool) askForCode(ctx context.Context, args map[string]any, words st
 	slowly, _ := args["slowly"].(bool)
 	ff := &formFill{
 		single: true, slowly: slowly, asked: field,
-		fields: []*formField{{state: fieldNotTried, loc: loc, what: "ask_person", text: answer.Code()}},
+		recordRemember: t.rememberRecorder(ctx, scope, t.Name()),
+		fields:         []*formField{{state: fieldNotTried, loc: loc, what: "ask_person", text: answer.Code()}},
 	}
 	result := t.fillIn(ctx, scope, tab, "", ff)
 	f := ff.fields[0]
+	result = f.remember.tell(result)
 	if f.state == fieldFilled {
 		step.close(tools.SignInAnswered)
 		return result
 	}
 	var check *personCheckError
 	if f.sent || errors.As(ff.stopped, &check) {
-		return result // it says what is known, or that the browser was handed over
+		return result // it says what is known, or that the person was asked
 	}
 	end := step.lookAtTab()
 	if end == "" && errors.Is(ff.stopped, errFieldChanged) {
@@ -587,7 +575,7 @@ func (t *TypeTool) askForCode(ctx context.Context, args map[string]any, words st
 		return result
 	}
 	step.close(end)
-	return step.withoutCard(tools.NewSignInAnswer(end, 0, ""))
+	return f.remember.tell(step.withoutCard(tools.NewSignInAnswer(end, 0, "")))
 }
 
 // findAskedField finds the field for the code. It has to be one that can take it
@@ -644,6 +632,7 @@ type approval struct {
 	address   string // where the tab is now
 	// result says how the page went on, nil as long as it hasn't.
 	result map[string]any
+	ticked rememberTick // the box that remembers this device
 }
 
 // look looks at the page once. It returns true when the page has gone on: the
@@ -729,9 +718,6 @@ func (t *WaitTool) askForApproval(ctx context.Context, loc Locator, state, words
 	}
 	mgr, sid := scope.mgr, scope.sid
 	defer mgr.EnterCall()()
-	if held := controlledResult(ctx, mgr, scope.key, scope.owner, t.Name(), &t.browserAudit); held != nil {
-		return held
-	}
 	tab, err := mgr.SessionContext(ctx, sid)
 	if err != nil {
 		return tools.ErrorResult(fmt.Sprintf("%s: %s", t.Name(), err))
@@ -754,7 +740,19 @@ func (t *WaitTool) askForApproval(ctx context.Context, loc Locator, state, words
 		return tools.ErrorResult(t.Name() + ": " + why)
 	}
 
-	step := &signInStep{tool: t.Name(), ctx: ctx, res: t.res, audit: &t.browserAudit, scope: scope, tab: tab, site: site}
+	if refused := a.tickRemember(t.rememberRecorder(ctx, scope, t.Name())); refused != nil {
+		return refused
+	}
+	result := t.waitForApproval(a, site, words)
+	return a.ticked.tell(result)
+}
+
+// waitForApproval shows the card and waits until the person or the page has answered.
+func (t *WaitTool) waitForApproval(a *approval, site, words string) *tools.ToolResult {
+	ctx := a.turn
+	step := &signInStep{
+		tool: t.Name(), ctx: ctx, res: t.res, audit: &t.browserAudit, scope: a.scope, tab: a.tab, site: site,
+	}
 	defer step.close(tools.SignInNotTyped)
 	answer, err := step.ask(words, false, func() tools.SignInEnd {
 		// A look that fails is no news: the page may be loading.
@@ -814,13 +812,13 @@ func (a *approval) start() (site string, met bool, err error) {
 // it was refused or took too long.
 func (a *approval) movedOnNote() string {
 	return fmt.Sprintf("The page has moved on (now: %s). That does not say whether the approval was given or denied. "+
-		"Read the page.", a.address)
+		"Read the page.", pageResultAddress(a.tab, a.address))
 }
 
 // done is the result of a wait that is over.
 func (a *approval) done(note string) *tools.ToolResult {
 	a.result["note"] = note
-	result := jsonResult(a.result)
-	result.Hint = hintStart + approvalHint
-	return result
+	a.ticked.addTo(a.result)
+	a.ticked = rememberTick{} // told
+	return jsonResult(a.result)
 }

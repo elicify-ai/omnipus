@@ -9,6 +9,7 @@ package gateway
 // authoritative GREEN remain OPEN for a separate CHECK in a scratch clone.
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"os"
@@ -177,6 +178,11 @@ func testUndoGapsReloadText(t *testing.T) {
 			require.Equal(t, tc.message, warning.Message, "CA225/229 / mutant G: exact text must distinguish a retained agent from a deleted agent")
 			require.Nil(t, warning.ElementSourceId)
 			require.Nil(t, warning.Items)
+			if !tc.removedAgent {
+				wire, err := json.Marshal(warning)
+				require.NoError(t, err)
+				requireWarningFixture(t, "undoNotRefreshed", wire)
+			}
 		})
 	}
 }
