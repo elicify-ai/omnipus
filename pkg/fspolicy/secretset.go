@@ -114,7 +114,7 @@ var SecretEntriesRelative = append(append(append([]string{}, SecretEntriesAlways
 var SecretEntriesAlways = []string{
 	"master.key",
 	"credentials.json",
-	// browser_sessions.json holds the bcrypt hashes of every browser sign-in
+	// browser_sessions.json holds the secret digests of every browser sign-in
 	// (#1096 FR-100, threat T12): no agent tool may read it or plant a
 	// sign-in of its own, exactly like credentials.json.
 	"browser_sessions.json",

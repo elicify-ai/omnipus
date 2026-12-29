@@ -505,22 +505,13 @@ func CheckMountTarget(rawHostPath, omnipusHome string) (resolved string, warning
 		return "", "", &ProgramFolderError{Component: hit.Name, Folder: hit.Path}
 	}
 
-	var reasons []string
-	if isWithinOrEqualPath(resolvedHome, resolved) {
-		reasons = append(reasons, fmt.Sprintf(
-			"contains this Omnipus installation's own data directory — the installation's own secrets remain protected independently of this mount (its secret set is subtracted from every write grant regardless of where the grant came from), but every OTHER file under %s becomes writable by any agent on this workspace",
+	if isWithinOrEqualPath(resolvedHome, resolved) || isBroadMountTarget(resolved) {
+		return resolved, fmt.Sprintf(
+			"%q is a large folder. Agents in this workspace can change files in this whole folder. Attach a smaller folder if you can.",
 			resolved,
-		))
-	} else if isBroadMountTarget(resolved) {
-		reasons = append(reasons, fmt.Sprintf(
-			"is a broad location (%s) — every file under it becomes writable by any agent on this workspace",
-			resolved,
-		))
+		), nil
 	}
-	if len(reasons) == 0 {
-		return resolved, "", nil
-	}
-	return resolved, fmt.Sprintf("mounting %q %s", resolved, strings.Join(reasons, "; and ")), nil
+	return resolved, "", nil
 }
 
 // ProgramFolderError is the refusal of a mount target that overlaps a preview

@@ -535,7 +535,9 @@ export const useChatStore = create<ChatStore>((set, get) => {
       // in the same synchronous step (stop-checkpoint.ts).
       let shown: CancelShown | undefined
       let frozen: ChatMessage | undefined
+      let activeTurnId: string | undefined
       withLiveHistoryBucket(withBucket, sid, (b) => {
+        activeTurnId = b.activeTurnId ?? undefined
         // ADR-070 §2.7 (grill-spec round 2, NEW-001): a bare
         // findLastAssistantMessageId scan would resolve to an already-closed
         // closedBySteer bubble if Stop/Escape/`/cancel` fires in the window
@@ -574,7 +576,9 @@ export const useChatStore = create<ChatStore>((set, get) => {
             timestamp: new Date().toISOString(),
             status: 'interrupted',
             isStreaming: false,
+            ...(activeTurnId ? { turnId: activeTurnId } : {}),
           }
+          frozen = placeholder
           const msgs = [...getMessages(b), placeholder]
           // S7: clear any ADR-082 active-turn announcement alongside
           // isStreaming — see the produce() branch below for why.
@@ -594,7 +598,7 @@ export const useChatStore = create<ChatStore>((set, get) => {
         // rather than creating a second placeholder or overwriting the interrupted status.
         return produce(b, (draft) => {
           const m = draft.messagesById[lastMsgId!]
-          if (m) { m.isStreaming = false; m.status = 'interrupted'; m.pendingTextBoundary = false }
+          if (m) { m.isStreaming = false; m.status = 'interrupted'; m.pendingTextBoundary = false; m.turnId ??= activeTurnId }
           // #1787: keep the stopped turn's agent on the row before endTurnState clears it,
           // so a stop notice made from an empty row still names its owner.
           if (m && !m.agentId && draft.activeTurnAgentId) m.agentId = draft.activeTurnAgentId
@@ -631,7 +635,7 @@ export const useChatStore = create<ChatStore>((set, get) => {
       // site, where a message can land in a bucket other than the one
       // `getActiveSid()` currently names (e.g. a race in test scaffolding).
       // Skip it whenever the caller named a specific target.
-      if (sid) armStopGuard(sid, shown, frozen)
+      if (sid) armStopGuard(sid, shown, frozen, activeTurnId)
       if (sessionId !== undefined) {
         maybeDrainNext()
         return shown

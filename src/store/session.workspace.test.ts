@@ -9,23 +9,28 @@
 // All tests verify STATE OUTCOMES (not spy call counts) to avoid Zustand
 // singleton spy-accumulation issues across tests.
 
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { useWorkspacesStore } from './workspacesStore'
 import { useConnectionStore } from './connection'
 import { useUiStore } from './ui'
-import type { Session } from '@/lib/api'
+import type { Session, SessionDetail } from '@/lib/api'
+import { ApiError } from '@/lib/api-error'
+import { queryClient } from '@/lib/queryClient'
+import { supersedeNavigationIntent } from './session/workspaceEntryFlow'
+import { availableHistoryDetail } from '../../tests/chat-history-paging/legacy-fixtures'
 
 vi.mock('@/lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/api')>()
   return {
     ...actual,
     fetchSessions: vi.fn(),
+    fetchSessionDetail: vi.fn(),
     fetchWorkspace: vi.fn(),
     fetchAgents: vi.fn(),
   }
 })
 
-import { fetchSessions, fetchWorkspace, fetchAgents } from '@/lib/api'
+import { fetchSessions, fetchSessionDetail, fetchWorkspace, fetchAgents } from '@/lib/api'
 import { MIA } from '../../tests/omnipus-l1-ui-red/fixtures'
 import { useSessionStore, registerChatResetForReplay, registerChatClearPendingAutoApprove } from './session'
 // Spec 4.4.1: startNewSession and prune go through enterNewChat, which
@@ -37,6 +42,8 @@ import { initialDraftState } from './chat/draft-state'
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
 function resetAll() {
+  supersedeNavigationIntent()
+  queryClient.clear()
   // Merge-only reset (no replace=true) to preserve Zustand action references.
   useSessionStore.setState({
     activeSessionId: null,
@@ -69,7 +76,8 @@ function resetAll() {
     reconnectAttempt: 0,
     liteMode: false,
   })
-  vi.mocked(fetchSessions).mockReset()
+  vi.mocked(fetchSessions).mockReset().mockResolvedValue([])
+  vi.mocked(fetchSessionDetail).mockReset().mockRejectedValue(new ApiError(404, 'Session not found'))
   // WU-10 FR-107: entry also reads the agent roster. Keep the original
   // missing-main scenario (first colleague Mia, unresolved), not an empty team.
   // Generic descriptor-memory oracles below are unrelated and stay intact.
@@ -149,6 +157,22 @@ function makeSession(overrides: Partial<Session> = {}): Session {
     ...overrides,
   }
 }
+
+/** The same server metadata is readable individually and in the roots list. */
+function setSessionReads(sessions: Session[]) {
+  vi.mocked(fetchSessions).mockResolvedValue(sessions)
+  vi.mocked(fetchSessionDetail).mockImplementation(async (id) => {
+    const session = sessions.find((item) => item.id === id)
+    if (!session) throw new ApiError(404, 'Session not found')
+    return availableHistoryDetail(session)
+  })
+}
+
+afterEach(async () => {
+  supersedeNavigationIntent()
+  queryClient.clear()
+  await vi.dynamicImportSettled()
+})
 
 // ── Tests ─────────────────────────────────────────────────────────────────────
 
@@ -271,7 +295,7 @@ describe('enterWorkspaceChat — legacy "__pending" descriptor (defense-in-depth
         'ws-1': { id: '__pending', type: 'chat', title: null, agentId: 'agent-1' },
       },
     })
-    vi.mocked(fetchSessions).mockResolvedValue([])
+    setSessionReads([])
 
     await useSessionStore.getState().enterWorkspaceChat('ws-1')
 
@@ -312,7 +336,7 @@ describe('enterWorkspaceChat — first visit / no local descriptor (browser has 
     // Simulate a session from a different context being active
     useSessionStore.setState({ activeSessionId: 'other-sess', sessionByWorkspace: {} })
 
-    vi.mocked(fetchSessions).mockResolvedValue([])
+    setSessionReads([])
     await useSessionStore.getState().enterWorkspaceChat('ws-1')
 
     // FR-004: an absent pointer asks for the validated main. The production
@@ -327,7 +351,7 @@ describe('enterWorkspaceChat — first visit / no local descriptor (browser has 
     useWorkspacesStore.setState({ activeWorkspaceId: 'ws-1' })
     useSessionStore.setState({ activeSessionId: null, sessionByWorkspace: {} })
 
-    vi.mocked(fetchSessions).mockResolvedValue([])
+    setSessionReads([])
     await useSessionStore.getState().enterWorkspaceChat('ws-1')
 
     // Same unavailable entry as a first visit: looked up, not persisted as null.
@@ -354,7 +378,7 @@ describe('enterWorkspaceChat — first visit / no local descriptor (browser has 
       //   delegation-hidden.spec.ts, handoff.spec.ts, and subagent.spec.ts.
       useWorkspacesStore.setState({ activeWorkspaceId: 'ws-1' })
       useSessionStore.setState({ activeSessionId: null, sessionByWorkspace: {} })
-      vi.mocked(fetchSessions).mockResolvedValue([
+      setSessionReads([
         makeSession({
           id: 'sess-from-another-browser',
           workspace_id: 'ws-1',
@@ -373,15 +397,16 @@ describe('enterWorkspaceChat — first visit / no local descriptor (browser has 
     },
   )
 
-  it('after landing on fresh once, a SAME-TAB re-entry stays fresh too (no repeated fetch attempts)', async () => {
+  it('after landing on fresh once, an invalidated SAME-TAB re-entry stays fresh and rereads discovery', async () => {
     useWorkspacesStore.setState({ activeWorkspaceId: 'ws-1' })
     useSessionStore.setState({ activeSessionId: null, sessionByWorkspace: {} })
 
     await useSessionStore.getState().enterWorkspaceChat('ws-1')
+    await queryClient.invalidateQueries({ queryKey: ['sessions'], exact: true, refetchType: 'none' })
     await useSessionStore.getState().enterWorkspaceChat('ws-1')
 
-    // No blank-chat marker is persisted, so the lookup runs again. It still
-    // does not open a session (FR-004, production seam has no main).
+    // Needed invalidated discovery must be reread. No blank-chat marker or
+    // prepared main is introduced, so re-entry still cannot open a session.
     expect(fetchSessions).toHaveBeenCalledTimes(2)
     expect(useSessionStore.getState().activeSessionId).toBeNull()
   })
@@ -406,7 +431,7 @@ describe('enterWorkspaceChat — remembered-session restore after reload (browse
         title: 'Reloaded conversation',
         agentId: 'jim',
       })
-      vi.mocked(fetchSessions).mockResolvedValue([
+      setSessionReads([
         makeSession({
           id: 'sess-restored',
           type: 'chat',
@@ -446,7 +471,7 @@ describe('enterWorkspaceChat — remembered-session restore after reload (browse
       simulateReload()
       useWorkspacesStore.setState({ activeWorkspaceId: 'ws-1' })
 
-      vi.mocked(fetchSessions).mockResolvedValue([
+      setSessionReads([
         makeSession({
           id: 'sess-old',
           workspace_id: 'ws-1',
@@ -472,17 +497,17 @@ describe('enterWorkspaceChat — remembered-session restore after reload (browse
 
   it('sets resolvingSessionForWorkspace while the verification fetch is in flight, and clears it after', async () => {
     rememberSessionAcrossReload('ws-1', { id: 'sess-remembered', type: 'chat', title: null, agentId: 'mia' })
-    let resolveFetch: (sessions: Session[]) => void = () => {}
-    vi.mocked(fetchSessions).mockReturnValue(
-      new Promise((resolve) => { resolveFetch = resolve })
+    let rejectFetch!: (error: ApiError) => void
+    vi.mocked(fetchSessionDetail).mockReturnValue(
+      new Promise((_resolve, reject) => { rejectFetch = reject })
     )
 
     const pending = useSessionStore.getState().enterWorkspaceChat('ws-1')
-    // Microtask tick so the async function body runs up to the `await`.
-    await Promise.resolve()
+    await vi.dynamicImportSettled()
+    expect(fetchSessionDetail).toHaveBeenCalledExactlyOnceWith('sess-remembered')
     expect(useSessionStore.getState().resolvingSessionForWorkspace['ws-1']).toBe(true)
 
-    resolveFetch([])
+    rejectFetch(new ApiError(404, 'Session not found'))
     await pending
 
     expect(useSessionStore.getState().resolvingSessionForWorkspace['ws-1']).toBeUndefined()
@@ -494,7 +519,7 @@ describe('enterWorkspaceChat — remembered-session restore after reload (browse
     // a different browser/tab. The old "most recent wins" heuristic would
     // pick the wrong one; the fix must match by remembered id.
     rememberSessionAcrossReload('ws-1', { id: 'sess-mine', type: 'chat', title: null, agentId: 'mia' })
-    vi.mocked(fetchSessions).mockResolvedValue([
+    setSessionReads([
       makeSession({ id: 'sess-mine', workspace_id: 'ws-1', updated_at: '2026-01-01T00:00:00Z' }),
       makeSession({ id: 'sess-someone-elses', workspace_id: 'ws-1', updated_at: '2026-07-27T00:00:00Z' }),
     ])
@@ -506,7 +531,7 @@ describe('enterWorkspaceChat — remembered-session restore after reload (browse
 
   it('gracefully falls back to fresh when the remembered session id no longer exists server-side (deleted)', async () => {
     rememberSessionAcrossReload('ws-1', { id: 'sess-deleted-elsewhere', type: 'chat', title: null, agentId: 'mia' })
-    vi.mocked(fetchSessions).mockResolvedValue([
+    setSessionReads([
       makeSession({ id: 'sess-unrelated', workspace_id: 'ws-1', updated_at: '2026-07-27T00:00:00Z' }),
     ])
 
@@ -522,13 +547,13 @@ describe('enterWorkspaceChat — remembered-session restore after reload (browse
 
   it('does not clobber a descriptor another code path already wrote while the fetch was in flight', async () => {
     rememberSessionAcrossReload('ws-1', { id: 'sess-remembered', type: 'chat', title: null, agentId: 'mia' })
-    let resolveFetch: (sessions: Session[]) => void = () => {}
-    vi.mocked(fetchSessions).mockReturnValue(
+    let resolveFetch!: (detail: SessionDetail) => void
+    vi.mocked(fetchSessionDetail).mockReturnValue(
       new Promise((resolve) => { resolveFetch = resolve })
     )
 
     const pending = useSessionStore.getState().enterWorkspaceChat('ws-1')
-    await Promise.resolve()
+    await vi.dynamicImportSettled()
 
     // Something else (e.g. a deep-link route, or the user picking a session
     // from the Sidebar) claims the workspace first.
@@ -541,9 +566,9 @@ describe('enterWorkspaceChat — remembered-session restore after reload (browse
 
     // The server resolution now lands — must not overwrite the one that was
     // already claimed, even though the remembered id IS in the response.
-    resolveFetch([
+    resolveFetch(availableHistoryDetail(
       makeSession({ id: 'sess-remembered', workspace_id: 'ws-1', updated_at: '2026-07-27T00:00:00Z' }),
-    ])
+    ))
     await pending
 
     expect(useSessionStore.getState().sessionByWorkspace['ws-1']).toEqual({
@@ -556,21 +581,21 @@ describe('enterWorkspaceChat — remembered-session restore after reload (browse
 
   it('records the descriptor but does NOT attach when the user has navigated to a different workspace before resolution lands', async () => {
     rememberSessionAcrossReload('ws-1', { id: 'sess-ws1-late', type: 'chat', title: null, agentId: 'mia' })
-    let resolveFetch: (sessions: Session[]) => void = () => {}
-    vi.mocked(fetchSessions).mockReturnValue(
+    let resolveFetch!: (detail: SessionDetail) => void
+    vi.mocked(fetchSessionDetail).mockReturnValue(
       new Promise((resolve) => { resolveFetch = resolve })
     )
 
     const pending = useSessionStore.getState().enterWorkspaceChat('ws-1')
-    await Promise.resolve()
+    await vi.dynamicImportSettled()
 
     // User navigates away to ws-2 before the fetch for ws-1 resolves.
     useWorkspacesStore.setState({ activeWorkspaceId: 'ws-2' })
     useSessionStore.setState({ activeSessionId: 'sess-ws2-active' })
 
-    resolveFetch([
+    resolveFetch(availableHistoryDetail(
       makeSession({ id: 'sess-ws1-late', workspace_id: 'ws-1', updated_at: '2026-07-27T00:00:00Z' }),
-    ])
+    ))
     await pending
 
     // Descriptor recorded for ws-1 so a later re-entry finds it...
@@ -586,28 +611,29 @@ describe('enterWorkspaceChat — remembered-session restore after reload (browse
 
   it('does not re-fetch while a resolution for the same workspace is already in flight (de-dupe)', async () => {
     rememberSessionAcrossReload('ws-1', { id: 'sess-deduped', type: 'chat', title: null, agentId: 'mia' })
-    let resolveFetch: (sessions: Session[]) => void = () => {}
-    vi.mocked(fetchSessions).mockReturnValue(
+    let resolveFetch!: (detail: SessionDetail) => void
+    vi.mocked(fetchSessionDetail).mockReturnValue(
       new Promise((resolve) => { resolveFetch = resolve })
     )
 
     const first = useSessionStore.getState().enterWorkspaceChat('ws-1')
-    await Promise.resolve()
+    await vi.dynamicImportSettled()
     const second = useSessionStore.getState().enterWorkspaceChat('ws-1')
 
-    resolveFetch([
+    resolveFetch(availableHistoryDetail(
       makeSession({ id: 'sess-deduped', workspace_id: 'ws-1', updated_at: '2026-07-27T00:00:00Z' }),
-    ])
+    ))
     await Promise.all([first, second])
 
-    expect(fetchSessions).toHaveBeenCalledTimes(1)
+    expect(fetchSessionDetail).toHaveBeenCalledExactlyOnceWith('sess-deduped')
+    expect(fetchSessions).not.toHaveBeenCalled()
     expect(useSessionStore.getState().activeSessionId).toBe('sess-deduped')
   })
 
   it('gracefully falls back (toast, no crash, stays retryable) when the server fetch fails', async () => {
     useUiStore.setState({ toasts: [] })
     rememberSessionAcrossReload('ws-1', { id: 'sess-remembered', type: 'chat', title: null, agentId: 'mia' })
-    vi.mocked(fetchSessions).mockRejectedValue(new Error('network down'))
+    vi.mocked(fetchSessionDetail).mockRejectedValue(new Error('network down'))
 
     await useSessionStore.getState().enterWorkspaceChat('ws-1')
 
@@ -634,7 +660,7 @@ describe('enterWorkspaceChat — explicit fresh (descriptor is null)', () => {
       activeSessionId: 'some-session',
       sessionByWorkspace: { 'ws-1': null },
     })
-    vi.mocked(fetchSessions).mockResolvedValue([])
+    setSessionReads([])
 
     await useSessionStore.getState().enterWorkspaceChat('ws-1')
 
@@ -670,8 +696,8 @@ describe('enterWorkspaceChat — restore stored session', () => {
         'ws-1': { id: 'prev-sess', type: 'chat', title: 'Previous chat', agentId: 'agent-1' },
       },
     })
-    // FR-004: the pointer is opened only once the list shows it in this workspace.
-    vi.mocked(fetchSessions).mockResolvedValue([
+    // FR-004: individual metadata must confirm this workspace before opening.
+    setSessionReads([
       makeSession({ id: 'prev-sess', workspace_id: 'ws-1', agent_id: 'agent-1', title: 'Previous chat' }),
     ])
 
@@ -721,7 +747,7 @@ describe('enterWorkspaceChat — workspace switch restores correct session', () 
         'ws-2': { id: 'sess-ws2', type: 'chat', title: 'WS2 chat', agentId: 'jim' },
       },
     })
-    vi.mocked(fetchSessions).mockResolvedValue([
+    setSessionReads([
       makeSession({ id: 'sess-ws2', workspace_id: 'ws-2', agent_id: 'jim', title: 'WS2 chat' }),
     ])
 
@@ -1007,7 +1033,7 @@ describe('pruneSessionDescriptor — round-2 fix: no zombie reattach after delet
 
     // Entering ws-1 must not attach the dead id. A nulled pointer with no
     // validated main is unavailable (FR-004), not a reattach.
-    vi.mocked(fetchSessions).mockResolvedValue([])
+    setSessionReads([])
     await useSessionStore.getState().enterWorkspaceChat('ws-1')
     expect(useSessionStore.getState().activeSessionId).toBeNull()
     expect(useSessionStore.getState().activeSessionId).not.toBe('sess-deleted')
