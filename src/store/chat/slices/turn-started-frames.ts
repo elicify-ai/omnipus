@@ -11,6 +11,7 @@
 import type { SessionStateActiveTurn } from '@/lib/api/generated/asyncapi-types'
 import type { ChatStore, SessionChatState } from '../types'
 import { isTurnFinished } from '../routing'
+import { noteTurnAnnouncedAfterStop } from '../stop-checkpoint'
 
 type Frame = Parameters<ChatStore['handleFrame']>[0]
 type WithBucket = (sid: string | null, updater: (bucket: SessionChatState) => Partial<SessionChatState>) => void
@@ -23,11 +24,10 @@ type WithBucket = (sid: string | null, updater: (bucket: SessionChatState) => Pa
  */
 export function applyAnnouncedTurn(sessionId: string, activeTurn: SessionStateActiveTurn, withBucket: WithBucket): void {
   if (isTurnFinished(sessionId, activeTurn.turn_id)) return
-  withBucket(sessionId, () => ({
-    isStreaming: true,
-    activeTurnId: activeTurn.turn_id,
-    activeTurnAgentId: activeTurn.agent_id,
-  }))
+  withBucket(sessionId, (bucket) => {
+    noteTurnAnnouncedAfterStop(sessionId, activeTurn.turn_id, bucket)
+    return { isStreaming: true, activeTurnId: activeTurn.turn_id, activeTurnAgentId: activeTurn.agent_id }
+  })
 }
 
 /** Returns true when the frame was a turn_started, applied to its own chat's bucket. */

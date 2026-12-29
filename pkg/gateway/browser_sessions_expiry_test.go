@@ -7,10 +7,10 @@
 //
 //	and optional auth; 24 h enforced server-side — FR-079, founder Q112 A)
 //
-// order 5 TestBrowserSessions_OneBcryptPerRequest (the compare counter;
+// order 5 TestBrowserSessions_NoBcryptPerCookieRequest (the compare counter;
 //
-//	D-6 rows 7, 8, 10–13; FR-077: ≤ 1 bcrypt comparison per ordinary
-//	request, zero for a cookie of neither form)
+//	D-6 rows 7, 8, 10–13: zero bcrypt comparisons for browser cookies,
+//	with wrong secrets and malformed values still refused)
 //
 // Ages come from the spec-pinned browser_sessions.json file shape (backdated
 // issued_at + gateway start), not from a clock seam. Every subtest carries the
@@ -131,11 +131,11 @@ func TestBrowserSessions_ExpiryEnforcedServerSide(t *testing.T) {
 	})
 }
 
-// TestBrowserSessions_OneBcryptPerRequest — order 5, D-6 rows 7, 8, 10–13 and
-// the "One password-strength check per request" scenario (compare counter
+// TestBrowserSessions_NoBcryptPerCookieRequest — order 5, D-6 rows 7, 8, 10–13 and
+// the browser-cookie digest verification requirement (compare counter
 // config.SetCompareHashAndPasswordForTest; package-global — no t.Parallel).
-func TestBrowserSessions_OneBcryptPerRequest(t *testing.T) {
-	t.Run("scenario: 10 live sign-ins, the 10th's cookie → exactly 1 bcrypt comparison", func(t *testing.T) {
+func TestBrowserSessions_NoBcryptPerCookieRequest(t *testing.T) {
+	t.Run("scenario: 10 live sign-ins, the 10th's cookie → zero bcrypt comparisons", func(t *testing.T) {
 		entries := laneCTenEntries()
 		g := laneCFixtureGateway(t, entries)
 		tenth := entries[9].ID
@@ -144,12 +144,11 @@ func TestBrowserSessions_OneBcryptPerRequest(t *testing.T) {
 		res := g.browsers[tenth].do(http.MethodGet, "/api/v1/auth/browser-sessions", nil, false)
 		defer res.Body.Close()
 		laneCRequireStatus(t, res, http.StatusOK, "the 10th sign-in must authenticate")
-		require.Equal(t, int64(1), count(),
-			"an ordinary request with one session cookie costs exactly 1 bcrypt comparison (FR-077); "+
-				"release has no sign-in set, so the cookie was refused with 0 compares")
+		require.Equal(t, int64(0), count(),
+			"an ordinary browser-cookie request must perform zero bcrypt comparisons")
 	})
 
-	t.Run("D-6 row 7: valid id, wrong secret → 401, 1 compare, nothing re-sent", func(t *testing.T) {
+	t.Run("D-6 row 7: valid id, wrong secret → 401, zero bcrypt compares, nothing re-sent", func(t *testing.T) {
 		g, _ := laneCExpiryGateway(t, "agedsess00000001", time.Now().Add(-time.Hour))
 		count := laneCZeroCompares(t)
 
@@ -163,7 +162,7 @@ func TestBrowserSessions_OneBcryptPerRequest(t *testing.T) {
 			"/api/v1/auth/browser-sessions")
 		defer res.Body.Close()
 		laneCRequireStatus(t, res, http.StatusUnauthorized, "row 7: a wrong secret is refused")
-		require.Equal(t, int64(1), count(), "row 7: exactly 1 comparison for a well-formed known id (lookup by id, then compare)")
+		require.Equal(t, int64(0), count(), "row 7: a wrong secret is refused without a bcrypt comparison")
 		require.Empty(t, res.Header.Values("Set-Cookie"), "row 7: nothing is re-sent")
 	})
 

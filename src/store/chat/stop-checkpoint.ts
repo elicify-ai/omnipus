@@ -88,29 +88,57 @@ export function shownCheckpointFor(bucket: SessionChatState, bubble: ChatMessage
 
 // ── Post-Stop token guards (arch-decision.md section 6) ─────────────────────
 //
-// A Stop that froze an answer arms a guard for its session. While the cancel
-// still awaits its terminal frame (pendingCancelAckSids), tokens the server
-// sent before it processed the Stop must not reopen the answer:
-//   - frozen answer with a known turn: discard every token of that turn, even
-//     one under a new message_id (the server started the next step);
-//   - frozen empty placeholder: discard every token for the session (no
-//     token has named the turn yet, so the first real tokens are this turn's).
-// The guard is released with the pending cancel acknowledgement.
-
-type StopGuard = { kind: 'placeholder' } | { kind: 'turn'; turnId: string }
+// A Stop with a known turn discards that turn's tokens, even under a new
+// message_id. Without an old id, discard ambiguous tokens until a new local
+// question is followed by a server turn announcement. Only that announced
+// turn's tagged tokens can pass the anonymous guard.
+type StopGuard = { replyId: string; turnId?: string; nextTurnId?: string }
 
 const stopGuards = new Map<string, StopGuard>()
+const lateStopDoneBySession = new Map<string, string>()
 
 /** Arm the guard for the bubble a Stop just froze (or clear it when there is nothing to guard). */
-export function armStopGuard(sid: string, shown: CancelShown | undefined, frozen: ChatMessage | undefined): void {
-  const placeholder = shown !== undefined && shown.message_id === undefined && !frozen?.content
-  if (placeholder) {
-    stopGuards.set(sid, { kind: 'placeholder' })
-    return
-  }
-  const turnId = shown?.turn_id ?? frozen?.turnId
-  if (turnId) stopGuards.set(sid, { kind: 'turn', turnId })
+export function armStopGuard(sid: string, shown: CancelShown | undefined, frozen: ChatMessage | undefined, activeTurnId?: string): void {
+  const turnId = shown?.turn_id ?? frozen?.turnId ?? activeTurnId
+  if (frozen && (turnId || (shown && !frozen.content))) stopGuards.set(sid, { replyId: frozen.id, turnId })
   else stopGuards.delete(sid)
+}
+
+function pendingGuard(sid: string): StopGuard | undefined {
+  return pendingCancelAckSids.has(sid) ? stopGuards.get(sid) : undefined
+}
+
+/** The exact turn frozen by a Stop that has not received its terminal frame. */
+export function pendingStoppedTurnId(sid: string): string | undefined {
+  return pendingGuard(sid)?.turnId
+}
+
+function hasMessageAfterStop(bucket: SessionChatState, guard: StopGuard, matches: (row: ChatMessage) => boolean): boolean {
+  const stoppedAt = bucket.messageOrder.lastIndexOf(guard.replyId)
+  if (stoppedAt === -1) return false
+  for (let i = stoppedAt + 1; i < bucket.messageOrder.length; i++) {
+    const row = bucket.messagesById[bucket.messageOrder[i]]
+    if (row && matches(row)) return true
+  }
+  return false
+}
+
+/** A turn announcement alone could still be for the anonymous stopped reply. */
+export function noteTurnAnnouncedAfterStop(sid: string, turnId: string, bucket: SessionChatState): void {
+  const guard = pendingGuard(sid)
+  if (!guard || guard.turnId || guard.nextTurnId || bucket.isReplaying) return
+  if (hasMessageAfterStop(bucket, guard, row => row.role === 'user' && !row.historyPosition)) guard.nextTurnId = turnId
+}
+
+/** A keyed completion of another turn must not pay off this Stop. */
+export function retainStopAcrossDone(sid: string, turnId: string | undefined, bucket: SessionChatState): boolean {
+  const guard = pendingGuard(sid)
+  if (!guard || !turnId || (guard.turnId ? guard.turnId === turnId : guard.nextTurnId !== turnId)) return false
+  // Keep the later turn's identity after the ordinary done clears activeTurnId.
+  if (bucket.activeTurnId === turnId || hasMessageAfterStop(bucket, guard, row => row.role === 'assistant' && row.turnId === turnId)) {
+    guard.nextTurnId = turnId
+  }
+  return true
 }
 
 /** A terminal frame acknowledged this session's cancel: the Stop is settled. */
@@ -119,19 +147,39 @@ export function settleCancelAck(sid: string): void {
   stopGuards.delete(sid)
 }
 
+/** The old reply already carries its note; a later reply must not be changed. */
+export function settleLateStopError(sid: string, bucket: SessionChatState): boolean {
+  const guard = pendingGuard(sid)
+  if (!guard || bucket.isReplaying) return false
+  const stoppedTurnId = guard.turnId
+  const differentActiveTurn = stoppedTurnId && bucket.activeTurnId && bucket.activeTurnId !== stoppedTurnId
+  if (!guard.nextTurnId && !differentActiveTurn) return false
+  settleCancelAck(sid)
+  // Only an exact stopped id can identify the old turn's following done.
+  if (stoppedTurnId) lateStopDoneBySession.set(sid, stoppedTurnId)
+  return true
+}
+
+/** Ignore matching old completions, including the empty reply's fallback done. */
+export function isLateStopDone(sid: string, turnId: string | undefined, bucket: SessionChatState): boolean {
+  // The streamer and outbound fallback can both send a done for an empty Stop.
+  // Keep the exact id for both, bounded to one late Stop per session.
+  return !bucket.isReplaying && !!turnId && lateStopDoneBySession.get(sid) === turnId && bucket.activeTurnId !== turnId
+}
+
 /** A socket drop: no terminal frame is coming for any outstanding cancel. */
 export function settleAllCancelAcks(): void {
   pendingCancelAckSids.clear()
   stopGuards.clear()
+  lateStopDoneBySession.clear()
 }
 
 /** True when this token belongs to an answer the user already stopped. */
 export function isTokenAfterStop(sid: string, frame: TokenFrame): boolean {
-  if (!pendingCancelAckSids.has(sid)) return false
-  const guard = stopGuards.get(sid)
+  if (frame.turn_id && lateStopDoneBySession.get(sid) === frame.turn_id) return true
+  const guard = pendingGuard(sid)
   if (!guard) return false
-  if (guard.kind === 'placeholder') return true
-  return frame.turn_id === guard.turnId
+  return guard.turnId ? frame.turn_id === guard.turnId : !frame.turn_id || frame.turn_id !== guard.nextTurnId
 }
 
 // ── Stop's cross-bucket fallback (store.ts::markLastMessageInterrupted) ─────

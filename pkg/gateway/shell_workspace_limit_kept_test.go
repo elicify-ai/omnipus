@@ -7,6 +7,7 @@ package gateway
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -97,7 +98,11 @@ func writeOutside(t *testing.T, api *restAPI, agentID string) (string, bool) {
 	file := filepath.Join(t.TempDir(), "outside.txt")
 	answer := runShell(t, api, agentID, fmt.Sprintf("echo changed > %q", filepath.ToSlash(file)))
 	_, err := os.Stat(file)
-	return answer, err == nil
+	if errors.Is(err, os.ErrNotExist) {
+		return answer, false
+	}
+	require.NoError(t, err, "checking whether the shell wrote %q", file)
+	return answer, true
 }
 
 // agentCreatesAgent runs create_agent with the hooks the gateway gives it.
