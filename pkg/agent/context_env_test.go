@@ -20,7 +20,6 @@ import (
 
 type mockEnvProvider struct {
 	sandboxMode    string
-	outbound       bool
 	workspacePath  string
 	omnipusHome    string
 	activeWarnings []string
@@ -31,13 +30,10 @@ func (m *mockEnvProvider) Platform() (envcontext.Platform, error) {
 	return envcontext.Platform{GOOS: "linux", GOARCH: "amd64", Kernel: "6.8"}, nil
 }
 func (m *mockEnvProvider) SandboxMode() (string, error) { return m.sandboxMode, nil }
-func (m *mockEnvProvider) NetworkPolicy() envcontext.NetworkPolicy {
-	return envcontext.NetworkPolicy{OutboundAllowed: m.outbound}
-}
-func (m *mockEnvProvider) WorkspacePath() string    { return m.workspacePath }
-func (m *mockEnvProvider) OmnipusHome() string      { return m.omnipusHome }
-func (m *mockEnvProvider) ActiveWarnings() []string { return m.activeWarnings }
-func (m *mockEnvProvider) PublicURL() string        { return m.publicURL }
+func (m *mockEnvProvider) WorkspacePath() string        { return m.workspacePath }
+func (m *mockEnvProvider) OmnipusHome() string          { return m.omnipusHome }
+func (m *mockEnvProvider) ActiveWarnings() []string     { return m.activeWarnings }
+func (m *mockEnvProvider) PublicURL() string            { return m.publicURL }
 
 // ---------------------------------------------------------------------------
 // #58 — TestContextBuilder_GetEnvironmentContext_TopOfPrompt
@@ -50,7 +46,6 @@ func TestContextBuilder_GetEnvironmentContext_TopOfPrompt(t *testing.T) {
 	cb := NewContextBuilder(dir)
 	cb.WithEnvironmentProvider(&mockEnvProvider{
 		sandboxMode:   "fallback",
-		outbound:      false,
 		workspacePath: dir,
 		omnipusHome:   dir,
 	})
@@ -78,7 +73,6 @@ func TestContextBuilder_BuildSystemPrompt_StructureAfterEnvPrepend(t *testing.T)
 	cb := NewContextBuilder(dir)
 	cb.WithEnvironmentProvider(&mockEnvProvider{
 		sandboxMode:   "fallback",
-		outbound:      false,
 		workspacePath: dir,
 		omnipusHome:   dir,
 	})
@@ -128,7 +122,6 @@ func TestContextBuilder_GetEnvironmentContext_AboveSoul(t *testing.T) {
 	cb := NewContextBuilder(dir)
 	cb.WithEnvironmentProvider(&mockEnvProvider{
 		sandboxMode:   "fallback",
-		outbound:      false,
 		workspacePath: dir,
 		omnipusHome:   dir,
 	})

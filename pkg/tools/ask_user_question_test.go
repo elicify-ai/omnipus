@@ -166,7 +166,7 @@ func TestAskUserQuestion_DelegatedChildRejectedTowardMessageParent(t *testing.T)
 func TestAskUserQuestion_AutoDenyAskIsNoHumanSurface(t *testing.T) {
 	reg := &fakeAskRegistry{}
 	tool := newAskTool(reg)
-	ctx := WithAutoDenyAsk(webCtx(), true)
+	ctx := withScheduledQuestionContext2305(t, webCtx())
 	res := tool.Execute(ctx, validAskArgs())
 	if !res.IsError || res.ParksTurn {
 		t.Fatalf("AutoDenyAsk must reject without park: %+v", res)
@@ -174,6 +174,12 @@ func TestAskUserQuestion_AutoDenyAskIsNoHumanSurface(t *testing.T) {
 	if !strings.Contains(res.ForLLM, "no_human_surface") {
 		t.Fatalf("want no_human_surface-class error, got %q", res.ForLLM)
 	}
+}
+
+// Bind to the production context writer when FR-018's signal exists.
+func withScheduledQuestionContext2305(t *testing.T, ctx context.Context) context.Context {
+	t.Helper()
+	return WithScheduledRun(ctx, true)
 }
 
 func TestAskUserQuestion_ChannelOriginBlockedPermanently(t *testing.T) {
@@ -336,6 +342,17 @@ func TestAskUserQuestion_DescriptionForbidsPlaceholderQuestions(t *testing.T) {
 		if !strings.Contains(desc, want) {
 			t.Errorf("Description must carry %q; got: %q", want, desc)
 		}
+	}
+}
+
+func TestAskUserQuestion_RecommendationAvoidsConsequentialActions(t *testing.T) {
+	defs := ToolsToProviderDefs([]Tool{NewAskUserQuestionTool(nil)})
+	if len(defs) != 1 {
+		t.Fatalf("got %d model tool definitions, want one", len(defs))
+	}
+	const rule = "Never mark an option as recommended if it spends money, sends something to others or deletes something."
+	if !strings.Contains(defs[0].Function.Description, "never pre-selected. "+rule) {
+		t.Errorf("the model's recommendation guidance must include %q immediately after the recommendation instructions", rule)
 	}
 }
 

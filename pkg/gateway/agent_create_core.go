@@ -387,19 +387,6 @@ func (b *agentCreateBuild) buildToolConfig() *agentCreateRefusalError {
 			return createRefusal(http.StatusBadRequest, "tools_cfg.builtin.policies "+defects.String())
 		}
 	}
-	// Channels FR-037 (security S4): an always-ask tool is refused as allow in
-	// both the complete (tools_cfg) and sparse (tool_policy_changes) forms
-	// before anything is built or persisted. ask and deny stay accepted.
-	if b.toolsCfgIn != nil {
-		if refusal := alwaysAskAllowRefusal(b.toolsCfgIn.BuiltinPolicies); refusal != nil {
-			return refusal
-		}
-	}
-	if b.policyChanges != nil {
-		if refusal := alwaysAskAllowRefusal(b.policyChanges.Set); refusal != nil {
-			return refusal
-		}
-	}
 	// Seed the Main or Worker defaults (founder ruling, 2026-10-22), with every
 	// static builtin explicitly classified. Worker restrictions apply BEFORE
 	// caller overrides: they are creation defaults, not fixed role

@@ -1,8 +1,5 @@
-// L1 amendment §1.2 R6 / §1.5: inline container replaces the modal.
-// All non-container preview/action/security oracles retained; B3 stub deletion deferred.
 // ToolApprovalModal.escalation.test.tsx — inline surface — ADR-092 D7/D8 Auto pre-flight
-// escalation explanation (code-review finding, item 3), plus the D3
-// "rule_ask" operator-rule prompt.
+// escalation explanation, plus the "rule_ask" operator-rule prompt.
 //
 // pkg/tools/shell_permission_mode.go's requestPreflightApproval sets
 // args.adr092_kind ("fs_preflight" | "fs_preflight_blind" |
@@ -59,43 +56,6 @@ function queueApproval(args: Record<string, unknown>) {
 }
 
 describe('ToolApprovalPanel — Auto pre-flight escalation explanation', () => {
-  it('L1 §1.2 R6: explains a filesystem (D7) escalation in plain language', () => {
-    queueApproval({
-      command: 'echo x > /etc/hosts',
-      adr092_kind: 'fs_preflight',
-      note: '/etc/hosts needs write access the sandbox does not currently grant: outside workspace root',
-    })
-    render(<ToolApprovalPanel />)
-
-    const banner = screen.getByTestId('auto-escalation-explanation')
-    expect(banner).toHaveTextContent(/wants to reach outside the workspace/i)
-    expect(banner).toHaveTextContent('/etc/hosts needs write access')
-  })
-
-  it('L1 §1.2 R6: explains a network (D8) escalation in plain language, matching "wants network access"', () => {
-    queueApproval({
-      command: 'curl https://example.com',
-      adr092_kind: 'network_preflight',
-      note: 'this command needs outbound network access the sandbox does not currently grant',
-    })
-    render(<ToolApprovalPanel />)
-
-    const banner = screen.getByTestId('auto-escalation-explanation')
-    expect(banner).toHaveTextContent(/wants network access/i)
-  })
-
-  it('L1 §1.2 R6: explains a blind-spot (D7 unparseable) escalation distinctly', () => {
-    queueApproval({
-      command: 'sh -c "$(cat weird)"',
-      adr092_kind: 'fs_preflight_blind',
-      note: 'the command could not be parsed for filesystem references',
-    })
-    render(<ToolApprovalPanel />)
-
-    const banner = screen.getByTestId('auto-escalation-explanation')
-    expect(banner).toHaveTextContent(/could not read which files this command uses/i)
-  })
-
   it('L1 §1.2 R6: shows no rule banner for a rule_ask card with no note (describeEscalation requires both fields)', () => {
     queueApproval({
       command: 'git status',

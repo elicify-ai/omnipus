@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -407,8 +408,8 @@ type formField struct {
 	// shows is what the field shows when that is not what was typed.
 	shows    string
 	hasShows bool
-	// unticked names the boxes next to a code that are not ticked.
-	unticked []string
+	// remember is what came of the box next to a code that remembers this device.
+	remember rememberTick
 	// unread is set when a dialog came before anybody could look at the field
 	// again.
 	unread bool
@@ -556,7 +557,8 @@ type formFill struct {
 	single bool
 	fields []*formField
 	// asked is the field for which a person entered a code on a card.
-	asked *askedField
+	asked          *askedField
+	recordRemember rememberRecorder
 	// login is the stored login that saved_login types.
 	login *savedLogin
 	// clear empties every text field in fields before its text is typed.
@@ -575,8 +577,11 @@ type formFill struct {
 
 	// stopped is what kept the call from ending well, nil when nothing did.
 	stopped error
-	// check is a check box of that kind that the page has in a form.
-	check personCheck
+	// again is set when the call goes on after a person approved a login. Fields
+	// that are filled already stay as they are.
+	again bool
+	// after is what the look after the last field adds to the result.
+	after map[string]any
 	// opened is the dialog that ended the call after something was filled in.
 	opened *PendingDialog
 }
@@ -585,7 +590,7 @@ type formFill struct {
 // that fails, and when the page opens a dialog: the call is done then. An error
 // means that no field was touched.
 func (ff *formFill) run() error {
-	if !ff.single {
+	if !ff.single && !ff.again {
 		for i, f := range ff.fields {
 			_, done, err := findElements(ff.c, ff.tool, f.loc, lookToAct, elementAbsentTimeout)
 			done()
@@ -595,6 +600,9 @@ func (ff *formFill) run() error {
 		}
 	}
 	for _, f := range ff.fields {
+		if f.state == fieldFilled {
+			continue
+		}
 		if ff.stop() {
 			ff.stopped = errPersonTookWheel
 			return nil
@@ -613,9 +621,12 @@ func (ff *formFill) run() error {
 		f.state = fieldFilled
 	}
 	ff.c.settle()
-	ff.check, ff.stopped = checkAfterInput(ff.c.call)
+	// The fields are filled now, and the last one may have sent the form. So a page that
+	// gives no answer is a note, not a failure.
+	ff.after = map[string]any{}
+	ff.stopped = lookForCheck(ff.c.call, ff.after)
 	if ff.opened = ff.dialog.opened(); ff.opened != nil {
-		ff.stopped = nil // the look could only say that the page didn't answer
+		ff.after, ff.stopped = nil, nil // the look could only say that the page didn't answer
 	}
 	return nil
 }
@@ -728,6 +739,7 @@ func (ff *formFill) fill(el *foundElement, f *formField) (err error) {
 	if err = refuseCheck(ff.c.call, el); err != nil {
 		return err
 	}
+	ff.c.change.act()
 	switch f.what {
 	case "option":
 		return el.chooseByLabelOrValue(ff.tool, f.options)
@@ -737,13 +749,27 @@ func (ff *formFill) fill(el *foundElement, f *formField) (err error) {
 		if f.text, err = ff.asked.check(el, f.text); err != nil {
 			return err
 		}
-		if f.typed, err = ff.asked.fill(el, p, f.text, ff.slowly); err != nil {
+		// Before the code: a page can go on by itself after the last character. It can
+		// also change because of the tick, and then nothing is typed.
+		f.remember, err = tickRemember(el.ctx, ff.c, ff.dialog, el.id, utf8.RuneCountInString(f.text), ff.recordRemember)
+		if isPageGone(err) {
+			return errFieldChanged
+		}
+		if err != nil {
 			return err
 		}
-		if f.unticked, err = el.unticked(); err != nil && !isPageGone(err) {
-			logger.WarnCF("browser", "Could not read the boxes next to a code", map[string]any{"error": err.Error()})
+		f.typed, err = ff.asked.fill(el, p, f.text, ff.slowly)
+		if el.sent {
+			site := ""
+			if err == nil && f.typed > 0 {
+				site = ff.asked.site
+			}
+			rememberSignInFill(ff.c.tab, site)
 		}
-		return nil
+		if err != nil && f.typed < utf8.RuneCountInString(f.text) {
+			f.remember = f.remember.still(el.ctx)
+		}
+		return err
 	case "saved_login":
 		// It replaces what is in the field. Nobody reads the field afterwards.
 		return ff.login.fill(el, f.text)
@@ -765,7 +791,11 @@ func (ff *formFill) fill(el *foundElement, f *formField) (err error) {
 		want = before.Value + f.text
 	}
 	if f.text != "" || !ff.clear {
-		if f.typed, err = el.typeText(f.text, ff.slowly, before, p); err != nil {
+		f.typed, err = el.typeText(f.text, ff.slowly, before, p)
+		if before.Secret && f.text != "" && (f.typed > 0 || el.sent) {
+			rememberSignInFill(ff.c.tab, "")
+		}
+		if err != nil {
 			return err
 		}
 	}
@@ -774,13 +804,38 @@ func (ff *formFill) fill(el *foundElement, f *formField) (err error) {
 		// The page reacted by showing something else. The text was typed.
 		return nil
 	}
+	if errors.Is(err, context.Canceled) {
+		return err // somebody stopped the call, or a dialog ended it
+	}
 	if err != nil {
-		return err
+		// The text was typed and may have been sent, so this is no failure of the field.
+		logger.WarnCF("browser", "Could not read a field after typing", map[string]any{"error": err.Error()})
+		f.unread = true
+		return nil
 	}
 	if !after.Secret && before.Kind != "other" && after.Value != want {
 		f.shows, f.hasShows = shorten(after.Value, maxShownValue), true
 	}
 	return nil
+}
+
+// unreadNote says which fields were filled but could not be read afterwards.
+func (ff *formFill) unreadNote() string {
+	if ff.opened != nil && !ff.single {
+		return "" // dialogNote says it
+	}
+	var notes []string
+	for i, f := range ff.fields {
+		if !f.unread || f.state != fieldFilled {
+			continue
+		}
+		field := "The field"
+		if !ff.single {
+			field = fmt.Sprintf("Field %d", i+1)
+		}
+		notes = append(notes, field+" was filled, but what it shows now could not be read. Look at the page.")
+	}
+	return strings.Join(notes, " ")
 }
 
 // textRule says what happens to the text that is already in a field, "" when no
@@ -815,15 +870,21 @@ func (ff *formFill) result() *tools.ToolResult {
 		result := map[string]any{"fields": list}
 		if rule := ff.textRule(); rule != "" {
 			result["note"] = rule
+			if note := ff.unreadNote(); note != "" {
+				result["note"] = rule + ". " + note
+			}
 		}
 		if ff.opened != nil {
 			result["dialog"] = ff.dialogNote()
 		}
-		addCheck(result, ff.check)
+		maps.Copy(result, ff.after)
 		return ff.marked(result, textResult)
 	}
 
 	if handed := ff.handOver(stopped); handed != nil {
+		if note := ff.unreadNote(); note != "" {
+			handed.ForLLM += " " + note
+		}
 		handed.ForLLM += ff.states()
 		return handed
 	}
@@ -832,11 +893,12 @@ func (ff *formFill) result() *tools.ToolResult {
 	switch {
 	case errors.Is(stopped, errPersonTookWheel):
 		why = "a person took the browser, so the form was not finished"
-	case at < 0:
-		why = fmt.Sprintf("all fields are filled, but the page did not answer afterwards (%s)", stopped)
 	default:
 		reason := strings.TrimPrefix(ff.reason(ff.fields[at], stopped), ff.tool+": ")
 		why = fmt.Sprintf("field %d (%s): %s", at+1, ff.fields[at].name(), strings.TrimRight(reason, "."))
+	}
+	if note := ff.unreadNote(); note != "" {
+		why += ". " + strings.TrimRight(note, ".")
 	}
 	return tools.ErrorResult(fmt.Sprintf("%s: %s. Filled fields stay filled.%s", ff.tool, why, ff.states()))
 }
