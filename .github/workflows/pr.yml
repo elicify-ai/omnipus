@@ -1209,7 +1209,7 @@ jobs:
           fi
       - run: npm run build:storybook
       - name: Run browser checks for ${{ matrix.project }}
-        run: npx playwright test --config=playwright.design-system.config.ts tests/design-system/browser.spec.ts --project=${{ matrix.project }}
+        run: npx playwright test --config=playwright.design-system.config.ts tests/design-system/browser.spec.ts tests/design-system/system-line-layout.browser.spec.ts --project=${{ matrix.project }}
         timeout-minutes: 27
         env:
           STORYBOOK_STATIC_DIR: dist/storybook

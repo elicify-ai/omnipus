@@ -33,6 +33,7 @@ func TestModelUnavailableNoticeSaysWhatHappened(t *testing.T) {
 
 func TestUnresolvableBareModelAnswersWithAgentModelAndRecordsNotice(t *testing.T) {
 	const noticeCode = "model_unavailable"
+	const wantNotice = "chat-x-model isn't available right now, so this reply used configured-model. Check the model in the agent's settings."
 	notice := generated.LLMErrorUserMessages[noticeCode]
 	require.NotEmpty(t, notice, "the generated catalogue has a model_unavailable message")
 	cases := []struct {
@@ -75,13 +76,14 @@ func TestUnresolvableBareModelAnswersWithAgentModelAndRecordsNotice(t *testing.T
 			require.Equal(t, []string{choiceDefault}, answerModels, "the transcript records which model answered")
 			require.Len(t, notices, 1, "the transcript records exactly one fallback notice")
 			require.Equal(t, noticeCode, notices[0].ErrorCode, "the fallback notice has the model_unavailable code")
-			require.Equal(t, notice, notices[0].Content, "the fallback notice is the full catalogue message with nothing added")
+			require.Equal(t, wantNotice, notices[0].Content, "the fallback notice is the full catalogue message with nothing added")
 		})
 	}
 }
 
 func TestAmbiguousSavedModelWarnsOnEveryAnswerIncludingAfterReopening(t *testing.T) {
 	const noticeCode = "model_unavailable"
+	const wantNotice = "chat-x-model isn't available right now, so this reply used configured-model. Check the model in the agent's settings."
 	notice := generated.LLMErrorUserMessages[noticeCode]
 	require.NotEmpty(t, notice, "the catalogue has the full fallback notice")
 	f := newChoiceFixture(t, nil)
@@ -92,7 +94,7 @@ func TestAmbiguousSavedModelWarnsOnEveryAnswerIncludingAfterReopening(t *testing
 	sid := f.chatSession(t)
 
 	type displayed struct{ code, content, model string }
-	warning := displayed{code: noticeCode, content: notice}
+	warning := displayed{code: noticeCode, content: wantNotice}
 	answer := displayed{content: choiceAnswer, model: choiceDefault}
 	want := make([]displayed, 0, 6) // three answers, each with its notice
 	wantRequests := make(map[string][]choiceRequest)

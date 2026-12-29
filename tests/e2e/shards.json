@@ -163,7 +163,8 @@
         "tests/e2e/chat-history-paging.keyboard-reader-states.spec.ts",
         "tests/e2e/helper-model-notices.order-announcement.spec.ts",
         "tests/e2e/omnipus-retired-surfaces.spec.ts",
-        "tests/e2e/room-history-paging.spec.ts"
+        "tests/e2e/room-history-paging.spec.ts",
+        "tests/e2e/chat-detail-levels.spec.ts"
       ]
     },
     {
@@ -179,7 +180,8 @@
         "tests/e2e/profile-fontsize.spec.ts",
         "tests/e2e/providers-toast.spec.ts",
         "tests/e2e/providers.spec.ts",
-        "tests/e2e/trace-secret-canary.spec.ts"
+        "tests/e2e/trace-secret-canary.spec.ts",
+        "tests/e2e/chat-system-lines.spec.ts"
       ]
     },
     {

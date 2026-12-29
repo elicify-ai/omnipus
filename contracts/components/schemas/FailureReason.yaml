@@ -2,12 +2,13 @@ title: FailureReason
 description: >
   Why a provider request failed, as classified by the network-vs-API split
   (notifications spec §7.3, §14.1). Used by Notification.causes for
-  `provider_connections_failing`.
+  `provider_connections_failing`, and by ProviderRetryFrame.reason.
 
 
   Hand-kept inline copies: contracts/asyncapi.yaml carries this enum inline
-  in components.schemas.Notification.causes[].reason — keep both copies in
-  sync by hand.
+  in components.schemas.Notification.causes[].reason and
+  components.schemas.ProviderRetryFrame.reason — keep all copies in sync by
+  hand.
 type: string
 enum:
   - dns_failure

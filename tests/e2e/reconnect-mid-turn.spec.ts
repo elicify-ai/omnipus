@@ -182,7 +182,7 @@ test.describe('reconnect mid-turn (ADR-082)', () => {
 // tests/e2e/e2e-model.json) answer text becomes visible only at/near
 // completion, so
 // startLongTurn's ">80 chars while running" gate was satisfied only at
-// completion and the "assistant is still working on this" state below was
+// completion and the "Connection lost. The rest of the answer appears when you're connected again." state below was
 // unreachable. The gateway streams correctly; the model's emission profile
 // was the broken assumption. S-10 now scripts ONLY the external provider
 // (fixtures/held-stream-provider.ts) behind its own GatewayProcess: the turn
@@ -244,7 +244,7 @@ test.describe('reconnect mid-turn (ADR-082) — deterministic held stream (#1661
       await context.setOffline(true)
       await page.evaluate(() => window.dispatchEvent(new Event('offline')))
       await expect(page.getByTestId('assistant-connection-status')).toContainText(
-        'is still working on this — the rest appears when you\'re connected again.',
+        "Connection lost. The rest of the answer appears when you're connected again.",
         { timeout: 20_000 },
       )
 
@@ -252,7 +252,7 @@ test.describe('reconnect mid-turn (ADR-082) — deterministic held stream (#1661
       await page.unrouteAll({ behavior: 'ignoreErrors' })
       await context.setOffline(false)
       await page.evaluate(() => window.dispatchEvent(new Event('online')))
-      await expect(page.getByTestId('connection-status-line')).toHaveText('Up to date', { timeout: 30_000 })
+      await expect(page.getByTestId('connection-status-line').getByText('Up to date', { exact: true })).toBeVisible({ timeout: 30_000 })
       await expect(page.getByTestId('connection-status-line')).not.toBeVisible({ timeout: 5_000 })
 
       // The turn is still live — the provider stream never ended during the

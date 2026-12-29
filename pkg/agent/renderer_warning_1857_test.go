@@ -113,8 +113,8 @@ func TestRendererWarnsOnMissingFact1857(t *testing.T) {
 		wire := WireLLMError(ErrorPayload{Code: string(llm.Code), Message: llm.Message})
 		boundaryLog := readBoundary()
 		assert.Equal(t, generic, wire.Message, "D-A boundary: the generic sentence reaches the wire")
-		if assert.NotNil(t, wire.ProviderMessage, "D-A boundary: the generic fallback is flagged") {
-			assert.True(t, *wire.ProviderMessage)
+		if assert.NotNil(t, wire.MessageAssembled, "D-A boundary: the generic fallback is flagged") {
+			assert.True(t, *wire.MessageAssembled)
 		}
 		rw1857AssertBoundaryLinesSafe(t, "B3 boundary", boundaryLog, code, []string{template, generic})
 	})

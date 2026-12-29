@@ -732,6 +732,8 @@ func (rr *agentLoopRunTurnResponse) handleProviderResponse() agentLoopRunTurnRes
 				Code:          string(llm.Code),
 				Message:       llm.Message,
 				Detail:        llm.Detail,
+				ProviderSays:  llm.ProviderSays,
+				Retryable:     &llm.Retryable,
 				ProviderError: pe,
 				SessionID:     string(rr.rq.ri.rf.rt.ts.routingSessionID),
 			},
@@ -742,7 +744,7 @@ func (rr *agentLoopRunTurnResponse) handleProviderResponse() agentLoopRunTurnRes
 		// (MAJ-001/C-13) and persistErrorTranscript flags the entry
 		// (MAJ-104/C-14). pe threaded through so the classifier sees
 		// status/body, not the stringified err.
-		rr.rq.ri.rf.rt.ts.appendClassifiedError(EventKindError.String(), "provider", llm)
+		rr.rq.ri.rf.rt.ts.appendFinalFailureError(llm)
 		logger.ErrorCF("agent", "LLM call failed",
 			map[string]any{
 				"agent_id":  rr.rq.ri.rf.rt.ts.agent.ID,
@@ -750,6 +752,8 @@ func (rr *agentLoopRunTurnResponse) handleProviderResponse() agentLoopRunTurnRes
 				"model":     rr.rq.ri.rf.rt.llmModel,
 				"error":     rr.rq.ri.rf.err.Error(),
 				"code":      string(llm.Code),
+				// §14.2: the final failure names its class too.
+				"failure_class": llm.FailureClass,
 			})
 		// ADR-087 D6.8: exhausted retries make no further provider call —
 		// runTurn's deferred preserveTruncatedAccumulator keeps a D6
@@ -1037,6 +1041,7 @@ func (cr *agentLoopRunTurnResponseCallLLMWithRetries) timeoutRetryPayload(retry 
 		MaxAttempts:    cr.maxRetries + 1,
 		SessionID:      sessionID,
 		ChildSessionID: child,
+		Text:           providerRetryText(provider, cr.rr.rq.ri.rf.err),
 	}
 }
 

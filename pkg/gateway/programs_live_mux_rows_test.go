@@ -134,6 +134,7 @@ func pgLiveMuxRows() []pgLiveMuxRow {
 	// returns a program token or credential, so no program writer exists here;
 	// the generic S113 request/refusal probe is the right and sufficient row.
 	rows = append(rows, pgLiveMuxRow{"/api/v1/notification-preferences", "generic", "Notification-centre preference switches (per-user notify/popup booleans); handler touches no program token or credential, so no writer exemption; generic S113 request/refusal probe."})
+	rows = append(rows, pgLiveMuxRow{"/api/v1/client-events/connection-outage", "generic", "Browser outage report (notifications spec §14.4, FR-073). Who may call: any authenticated caller with a user name (401 without one), POST only. Limits: 10 reports a minute per user, body at most 4 KiB, enumerated fields only. Stores nothing, writes one log line per new report, touches no program token or credential, so no writer exemption; generic S113 request/refusal probe."})
 	// Signed-in browsers (#1096): the three endpoints under
 	// /api/v1/auth/browser-sessions (the trailing-slash pattern carries the
 	// {id} End and sign-out-others subpaths). The spec puts them behind

@@ -71,9 +71,11 @@ func TestTranslateTurnError_WebMessageNotSavedPublishesTheFixedReply(t *testing.
 	defer replyCancel()
 	select {
 	case out := <-msgBus.OutboundChan():
-		if out.Content != messageNotSavedReply {
-			t.Errorf("web frame content = %q, want exactly the fixed reply %q",
-				out.Content, messageNotSavedReply)
+		// The first message was refused before any work ran, so the reply says
+		// it was not sent (notifications spec §13.8.5 row B7).
+		notSent := b7NotSent
+		if out.Content != notSent {
+			t.Errorf("web frame content = %q, want exactly %q", out.Content, notSent)
 		}
 		if strings.Contains(out.Content, "transcript.jsonl") || strings.Contains(out.Content, "is a directory") {
 			t.Errorf("the web frame leaks the store's internal error: %q", out.Content)
@@ -116,7 +118,7 @@ func TestTranslateTurnError_WebWritableTranscriptDeliversANormalReply(t *testing
 	defer replyCancel()
 	select {
 	case out := <-msgBus.OutboundChan():
-		if out.Content == messageNotSavedReply {
+		if out.Content == messageNotSavedReply || out.Content == b7NotSent {
 			t.Errorf("instrument: a writable transcript must not produce the not-saved reply, got %q", out.Content)
 		}
 		if strings.TrimSpace(out.Content) == "" {

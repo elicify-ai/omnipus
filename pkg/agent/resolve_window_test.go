@@ -512,7 +512,7 @@ func TestResolveContextWindow_ByLocality(t *testing.T) {
 		src := readLoopSourcesForTest(t)
 		runTurnStages := sliceFromMarkerForTest(t, src, "func (rp *agentLoopRunTurnPrepare) resolveWorkspaceAndModel(")
 		wsGate := strings.Index(runTurnStages, "resolveTurnWorkDirOrRefuse(")
-		windowGateMatch := regexp.MustCompile(`windowErr\s*:=\s*fmt\.Errorf\(\s*"%w:[^"]*"\s*,\s*ErrContextWindowUnknown`).FindStringIndex(runTurnStages)
+		windowGateMatch := regexp.MustCompile(`windowErr\s*:=\s*(?:withErrorFacts\(\s*)?fmt\.Errorf\(\s*"%w:[^"]*"\s*,\s*ErrContextWindowUnknown`).FindStringIndex(runTurnStages)
 		// Either form of the predicate: the pre-turn site uses the
 		// measured-token overload (isOverContextBudgetTokens) so it charges
 		// the SENT tool surface, the one windowTrim measures.

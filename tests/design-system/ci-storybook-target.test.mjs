@@ -58,6 +58,13 @@ test('every CI step running a design-system Playwright suite targets the static 
   }
 })
 
+test('the design-system browser matrix runs the system-line spec alongside the catalogue checks', () => {
+  const step = browserJob.steps.find(({ run }) => typeof run === 'string'
+    && run.split(/\s+/).includes('tests/design-system/browser.spec.ts'))
+  assert.match(step?.run ?? '', /^npx playwright test [^#\n]*\stests\/design-system\/system-line-layout\.browser\.spec\.ts(?=\s|$)/,
+    'the existing design-system-browser Playwright step must explicitly run system-line-layout.browser.spec.ts')
+})
+
 test('every CI step running a design-system Playwright suite has its own step budget under the job ceiling', () => {
   // Check browser job
   for (const step of browserJob.steps.filter((item) => typeof item.run === 'string' && browserSuiteRegex.test(item.run))) {

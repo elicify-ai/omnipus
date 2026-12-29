@@ -39,8 +39,9 @@
  */
 
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { render } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import { ProviderRetryIndicator } from './ProviderRetryIndicator'
+import { useChatPreferencesStore } from '@/store/chatPreferences'
 
 // ── Fixtures ────────────────────────────────────────────────────────────────
 
@@ -295,5 +296,32 @@ describe('ProviderRetryIndicator — plain-English cause per error_code (#1280/#
     const { container } = renderIndicator({ errorCode: 'network' })
     const live = container.querySelector('[aria-live]')
     expect(live?.textContent).toContain('OpenRouter could not be reached (network problem).')
+  })
+})
+
+// Notifications spec §11.2 row "ProviderRetryFrame": a warning line in
+// progress with the server's sentence, shown at every detail level while the
+// reply waits, with no action.
+describe('ProviderRetryIndicator — the chat line of a waiting retry', () => {
+  const SENTENCE = "I can't reach P: connection refused."
+  const startLevel = useChatPreferencesStore.getState().detailLevel
+  afterEach(() => useChatPreferencesStore.setState({ detailLevel: startLevel }))
+
+  it.each(['normal', 'verbose', 'debug'] as const)('%s: is a warning line in progress, server sentence first, no action', (level) => {
+    useChatPreferencesStore.setState({ detailLevel: level })
+    vi.useFakeTimers()
+    vi.setSystemTime(SENT_AT)
+    renderIndicator({ provider: 'P', model: 'model-a', errorCode: 'network', reason: 'connection_refused', text: SENTENCE })
+
+    const row = screen.getByTestId('provider-retry-indicator')
+    expect(row).toHaveAttribute('data-line-type', 'warning')
+    expect(row).toHaveAttribute('data-in-progress', 'true')
+    // The first span is the line's visible sentence (the announcement and the
+    // hidden prefix are separate elements): the server's sentence as sent, then
+    // the one retry clause (§7.4).
+    expect(row.querySelector('span')?.textContent).toBe(`${SENTENCE} Retrying in 2:00 (attempt 2 of 3)…`)
+    // Technical details sit below the line at Verbose and Debug; the line
+    // itself carries no button.
+    expect(within(row).queryByRole('button')).not.toBeInTheDocument()
   })
 })
