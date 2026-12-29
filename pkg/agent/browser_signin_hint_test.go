@@ -13,6 +13,7 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/providers"
+	"github.com/elicify-ai/omnipus/pkg/task"
 )
 
 const (
@@ -21,7 +22,6 @@ const (
 	hintNoCard   = hintLine + "this page has a password field for %s. If your task needs this sign-in, fill the form with "
 	hintCode     = hintLine + "this page asks for a one-time code. "
 	hintApproval = hintLine + "if the page says that nobody is signed in and doesn't show what the person asked for, "
-	hintCodeDone = hintLine + "the code is in the page. Boxes not ticked yet are listed in \"unticked\". "
 	endOfPage    = "[/UNTRUSTED_CONTENT]"
 )
 
@@ -95,12 +95,16 @@ func TestSignInHint_StandsBehindTheResult(t *testing.T) {
 // A person reads a card in the web app only, so a scheduled run is not sent to one.
 func TestSignInHint_InAScheduledRun(t *testing.T) {
 	e := step52Start(t)
+	e.w.allow(t, "goal_claim")
 	const taskID = "hint-task"
-	sid := e.w.taskSession(t, taskID)
+	criteria := []task.AcceptanceCriterion{behaviorCriterion("the login page was read", "browser_get_text")}
+	e.w.taskWithGoal(t, taskID, criteria, criteria)
+	sid := e.w.startTask(t, taskID)
 	hintScript(e.w, sid,
 		hintOpen("open-login", e.pages.MainURL("/login")), autoToolCall("login", "browser_get_text", `{"selector":"body"}`),
-		hintOpen("open-code", e.pages.MainURL("/code")), autoToolCall("code", "browser_get_text", `{"selector":"body"}`))
-	e.w.fire(t, taskID, sid, "sign in")
+		hintOpen("open-code", e.pages.MainURL("/code")), autoToolCall("code", "browser_get_text", `{"selector":"body"}`),
+		autoToolCall("hint-claim", "goal_claim", `{"status":"blocked","evidence":"the hint row reached its pages"}`))
+	_ = waitForUnattendedRunEnd(t, e.w.al, taskID)
 
 	requireHint(t, e.w, sid, "login", fmt.Sprintf(hintNoCard, e.site))
 	got := e.w.provider.resultForCall(sid, "code")
@@ -111,7 +115,7 @@ func TestSignInHint_InAScheduledRun(t *testing.T) {
 // The line is part of the saved chat, so the model reads the same after a restart.
 func TestSignInHint_StaysAfterARestart(t *testing.T) {
 	e, sid := hintChat(t)
-	calls := map[string]string{"login": fmt.Sprintf(hintLogin, e.site), "code": hintCode, "fill": hintCodeDone}
+	calls := map[string]string{"login": fmt.Sprintf(hintLogin, e.site), "code": hintCode}
 	hintScript(e.w, sid,
 		hintOpen("open-login", e.pages.MainURL("/login")), autoToolCall("login", "browser_get_text", `{"selector":"body"}`),
 		hintOpen("open-code", e.pages.MainURL("/code")), autoToolCall("code", "browser_get_text", `{"selector":"body"}`),
@@ -125,7 +129,10 @@ func TestSignInHint_StaysAfterARestart(t *testing.T) {
 		requireHint(t, e.w, sid, call, line)
 		before[call] = e.w.provider.resultForCall(sid, call)
 	}
-	require.Contains(t, before["fill"], `"unticked":["Remember this device"]`)
+	before["fill"] = e.w.provider.resultForCall(sid, "fill")
+	require.Contains(t, before["fill"], `"ticked":"Remember this device"`)
+	require.NotContains(t, before["fill"], `"unticked"`)
+	require.NotContains(t, before["fill"], hintLine)
 
 	answers := parityFireAssistantCount(t, e.w.al, sid)
 	e.w = e.w.restartOnSameHome(t)

@@ -754,12 +754,16 @@ func summarizeVerdict(v *task.JudgeVerdict, couldNotVerifyIDs []string) string {
 // the real D7/D8 pre-flight still finds an escalation for, is denied
 // outright rather than opening a card nobody can answer.
 //
+// runsUnasked says that the check belongs to a task whose runs do not ask
+// before steps that need approval: it runs as under Auto-approve even with the
+// global switch off. For any other check the global switch decides.
+//
 // Shared by runMachineCheck (below) and TaskAssigneeCannotFinish's own
 // pre-run check-runner gate (task_assignee_readiness.go) — the two must
 // never disagree (TestTaskReadiness_CheckRunnerPolicyMatchesTheJudge).
-func (al *AgentLoop) machineCheckAskPolicyAcceptable(policy string) bool {
+func (al *AgentLoop) machineCheckAskPolicyAcceptable(policy string, runsUnasked bool) bool {
 	return policy == string(config.ToolPolicyAsk) &&
-		(GodModeActive(al.GetConfig()) || al.autoApproveActive(""))
+		(runsUnasked || GodModeActive(al.GetConfig()) || al.autoApproveActive(""))
 }
 
 // runMachineCheck dispatches ONE kind:check criterion through the assignee
@@ -805,7 +809,8 @@ func (al *AgentLoop) runMachineCheck(
 	}
 
 	policy := tools.EffectiveToolPolicy(agentInst.LoadToolPolicy(), tools.ScopeCore, agentInst.AgentType, "bash")
-	if policy != string(config.ToolPolicyAllow) && !al.machineCheckAskPolicyAcceptable(policy) {
+	runsUnasked := al.taskCheckRunsUnasked(taskID)
+	if policy != string(config.ToolPolicyAllow) && !al.machineCheckAskPolicyAcceptable(policy, runsUnasked) {
 		// G-3/FR-116/MAJ-13: bash is policy-denied for this agent → the
 		// mechanism could not run under the agent's OWN policy (never a
 		// privileged bypass, Constraint #6) → unable_to_verify, re-run, never
@@ -840,6 +845,12 @@ func (al *AgentLoop) runMachineCheck(
 	// still finds an out-of-policy escalation for, is denied at once
 	// rather than opening a live approval card nothing here can answer.
 	callCtx = tools.WithAutoDenyAsk(callCtx, true)
+	if runsUnasked && policy == string(config.ToolPolicyAsk) && !GodModeActive(cfg) {
+		// This call names no chat of the run, so the shell would follow the
+		// global switch. Auto mode still checks the command first, and what
+		// asks there (a destructive command) is refused.
+		callCtx = withPinnedShellMode(callCtx, tools.ShellModeAuto)
+	}
 	// FR-041: the check runs under the saved origin of the work under review
 	// (JudgeCriteriaInput.CheckProvenance), so connected programs follow the
 	// same origin rule as the work's own turns. An unresolved origin attaches

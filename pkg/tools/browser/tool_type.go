@@ -147,7 +147,7 @@ func (t *TypeTool) Execute(ctx context.Context, args map[string]any) *tools.Tool
 	if failure != nil {
 		return failure
 	}
-	mgr, key, owner, sid := scope.mgr, scope.key, scope.owner, scope.sid
+	mgr, key, owner := scope.mgr, scope.key, scope.owner
 	// Keep the browser in use until this call returns so the pool cannot close it.
 	defer mgr.EnterCall()()
 	// Resolve ownership and human control before taking the write lease.
@@ -157,6 +157,25 @@ func (t *TypeTool) Execute(ctx context.Context, args map[string]any) *tools.Tool
 	if err := checkFormPermissions(ctx, t.Name(), fields); err != nil {
 		return tools.ErrorResult(err.Error())
 	}
+	label, _ := args["login_label"].(string)
+	clearFirst, _ := args["clear"].(bool)
+	ff := &formFill{single: single, fields: fields, clear: clearFirst, slowly: slowly}
+	// Each round but the first needs a person's answer; without one it ends.
+	for {
+		result := t.fillWithLease(ctx, scope, label, ff)
+		if !t.loginApproved(ctx, scope, ff, args) {
+			return result
+		}
+		if held := controlledResult(ctx, mgr, key, owner, t.Name(), &t.browserAudit); held != nil {
+			return held
+		}
+		ff.tryAgain()
+	}
+}
+
+// fillWithLease fills the fields of ff while no other turn can act in the tab.
+func (t *TypeTool) fillWithLease(ctx context.Context, scope turnScope, label string, ff *formFill) *tools.ToolResult {
+	mgr, key, owner, sid := scope.mgr, scope.key, scope.owner, scope.sid
 	deferred, release := leaseWrite(ctx, mgr, key, owner, tools.ToolAgentID(ctx), t.Name())
 	if deferred != nil {
 		return deferred
@@ -164,15 +183,14 @@ func (t *TypeTool) Execute(ctx context.Context, args map[string]any) *tools.Tool
 	defer release()
 
 	// Log the attempt after admission but before page work, including failures.
-	t.recordBrowserAction(ctx, key, owner, t.Name(), hostOfActiveTab(mgr, sid))
-
+	if !ff.again {
+		t.recordBrowserAction(ctx, key, owner, t.Name(), hostOfActiveTab(mgr, sid))
+	}
 	tabCtx, err := mgr.SessionContext(ctx, sid)
 	if err != nil {
 		return tools.ErrorResult(fmt.Sprintf("%s: %s", t.Name(), err))
 	}
-	label, _ := args["login_label"].(string)
-	clearFirst, _ := args["clear"].(bool)
-	return t.fillIn(ctx, scope, tabCtx, label, &formFill{single: single, fields: fields, clear: clearFirst, slowly: slowly})
+	return t.fillIn(ctx, scope, tabCtx, label, ff)
 }
 
 // fillIn fills the fields of ff in the tab. The caller holds the write lease.
@@ -212,13 +230,15 @@ func (ff *formFill) singleResult() *tools.ToolResult {
 		switch f.what {
 		case "ask_person":
 			result["state"] = string(f.state)
-			if len(f.unticked) > 0 {
-				result["unticked"] = f.unticked
-			}
+			f.remember.addTo(result)
+			f.remember = rememberTick{} // told
 		case "saved_login":
 			result["state"] = string(f.state)
 		default:
 			result["cleared"] = f.emptied
+			if note := ff.unreadNote(); note != "" {
+				result["note"] = note
+			}
 		}
 		if f.hasShows {
 			result["shows"] = f.shows
@@ -229,22 +249,14 @@ func (ff *formFill) singleResult() *tools.ToolResult {
 		if ff.opened != nil {
 			result["dialog"] = ff.dialogNote()
 		}
-		addCheck(result, ff.check)
-		return ff.marked(result, func(result map[string]any) *tools.ToolResult {
-			out := jsonResult(result)
-			if f.what == "ask_person" && f.state == fieldFilled {
-				out.Hint = hintStart + codeDoneHint
-				if len(f.unticked) > 0 {
-					out.Hint += untickedHint
-				}
-				out.Hint += afterCodeHint
-			}
-			return out
-		})
+		maps.Copy(result, ff.after)
+		return ff.marked(result, func(result map[string]any) *tools.ToolResult { return jsonResult(result) })
 	}
 
 	if handed := ff.handOver(stopped); handed != nil {
-		if f.state == fieldFilled {
+		if note := ff.unreadNote(); note != "" {
+			handed.ForLLM += " " + note
+		} else if f.state == fieldFilled {
 			handed.ForLLM += " The field was filled before that."
 		}
 		return handed

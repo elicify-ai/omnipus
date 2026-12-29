@@ -668,7 +668,7 @@ func (te *TaskExecutor) executeTaskPlanInitiated(ctx context.Context, taskID str
 	// doc calls this "the single chokepoint every plan-member dispatch funnels
 	// through") rather than at dispatchReadyMembers's several callers, so no
 	// future caller can accidentally dispatch a plan member attended.
-	ctx = tools.WithAutoDenyAsk(ctx, true)
+	ctx = asTaskRun(ctx)
 	// Plan-member dispatch is never tied to a recurring occurrence — nil.
 	// executeTask records the member's run as task.RunKindManual, never
 	// scheduled (#2181 B4); the kind passed here is the generic default.
@@ -902,6 +902,9 @@ func (te *TaskExecutor) createTaskSessionSyncAs(t *task.Task, initiatedBy *sessi
 	if setErr := sessStore.SetMeta(meta.ID, metaPatch); setErr != nil {
 		logger.ErrorCF("task_executor", "Could not set task session meta",
 			map[string]any{"task_id": t.ID, "error": setErr.Error()})
+	}
+	if err := te.storeRunApprovalChoice(t, taskSessionID); err != nil {
+		return "", fmt.Errorf("task_executor: task %q: %w", t.ID, err)
 	}
 	// S1: mint the durable S2 lifecycle record BEFORE binding the session — the
 	// binding becomes the commit point, so a session_id is written on the task
@@ -1278,12 +1281,9 @@ func (te *TaskExecutor) StartTaskNowAs(ctx context.Context, taskID string, initi
 		return "", ErrExecutorDraining
 	}
 	defer te.wg.Done()
-	// #1263 R5 (founder 2026-10-13, supersedes D-08/FR-057's attended
-	// exception): a task run never asks a person, whatever started it —
-	// Board "Start Task" / "Create & Run now" and an agent's run_task alike.
-	// Stamped at entry so the launched session is unattended before its
-	// first turn; the turn's root-origin classification enforces the same.
-	ctx = tools.WithAutoDenyAsk(ctx, true)
+	// Stamped at entry like every other task run; the turn's root-origin
+	// classification takes the mark away again when a person started the run.
+	ctx = asTaskRun(ctx)
 	t, err := te.store.Get(taskID)
 	if err != nil {
 		return "", fmt.Errorf("task_executor: StartTaskNow get task %q: %w", taskID, err)
@@ -1318,7 +1318,13 @@ func (te *TaskExecutor) StartTaskNowAs(ctx context.Context, taskID string, initi
 	// taken and gets the running session (or a refusal), never a second launch.
 	if !te.reserveRunSlot(t.ID) {
 		if fresh, rerr := te.store.Get(t.ID); rerr == nil && fresh.SessionID != "" {
-			return fresh.SessionID, nil
+			interrupted, err := te.boundRunInterrupted(fresh)
+			if err != nil {
+				return "", err
+			}
+			if !interrupted {
+				return fresh.SessionID, nil
+			}
 		}
 		return "", fmt.Errorf("task_executor: StartTaskNow: task %q is already running (or starting)", t.ID)
 	}
@@ -1377,12 +1383,19 @@ func newSteeringRefusalError(err error) error {
 // already-authorized initiator (nil = a person or the scheduler) onto the
 // launch request, so the child's record carries InitiatedBy.
 func (te *TaskExecutor) startTaskNowViaLauncherAs(ctx context.Context, t *task.Task, initiatedBy *session.InitiatedBy) (string, error) {
-	if t.SessionID != "" {
+	interrupted, err := te.boundRunInterrupted(t)
+	if err != nil {
+		return "", err
+	}
+	if t.SessionID != "" && !interrupted {
 		// S1: an already-bound session is dispatched again only when its
 		// durable record exists and the task is not Failed; otherwise refuse
 		// and start nothing (never return (sessionID, nil) for it).
 		if err := te.boundSessionRetryable(t); err != nil {
 			return "", err
+		}
+		if err := te.storeReboundRunApprovalChoice(t); err != nil {
+			return "", te.failTaskBeforeDispatch(t.ID, err)
 		}
 		generation := 1
 		if lifecycle := te.getLifecycleStore(); lifecycle != nil {
@@ -1601,11 +1614,9 @@ func (te *TaskExecutor) StartOccurrenceRun(_ context.Context, taskID string, occ
 	}
 	// Calendar "Run now" (handleTaskRunNow, POST /api/v1/tasks/{id}/runs) —
 	// RunKindManual. The run is detached from the request (Background, the
-	// caller's ctx is `_` above) and, by #1263 R5 (founder 2026-10-13,
-	// supersedes D-08/FR-057's attended exception), unattended like every
-	// other task run: an Ask call Auto, a rule or a grant does not settle is
-	// refused at once, never raised as an approval.
-	return te.executeTask(tools.WithAutoDenyAsk(context.Background(), true), taskID, occurrenceMs, task.RunKindManual, false, nil)
+	// caller's ctx is `_` above) and marked like every other task run: an Ask
+	// call Auto, a rule or a grant does not settle waits in the run's chat.
+	return te.executeTask(asTaskRun(context.Background()), taskID, occurrenceMs, task.RunKindManual, false, nil)
 }
 
 // ResizeDispatchSema updates the global dispatch semaphore capacity.
@@ -1893,9 +1904,9 @@ func isRoutineAutoDispatchRefusal(err error) bool {
 func (te *TaskExecutor) CheckQueuedTasks(ctx context.Context) {
 	// D-08/FR-057: the queued-task drain (TaskDrainService) is the
 	// unconditional owner of this dispatch — no operator triggers it, ever —
-	// so every task it dispatches this tick runs headless. Stamped once here,
+	// so nobody is there in any task it dispatches this tick. Stamped once here,
 	// the sole call site of this method (pkg/heartbeat/task_drain.go).
-	ctx = tools.WithAutoDenyAsk(ctx, true)
+	ctx = asTaskRun(ctx)
 	// Boot window: the gateway starts this drain before it wires the session
 	// plane. A task dispatched now would run in the wrong mode and without its
 	// runtime classification, so it stays queued; the first tick after the
@@ -2061,14 +2072,13 @@ func (al *AgentLoop) NotifyTaskDeleted(taskID string) {
 // taskChatID identifies the WebSocket chat for event forwarding (defaults to "task:" + sessionKey).
 // Channel is "webchat" for streaming; tool context is "system" so exec/cron tools are permitted.
 //
-// AutoDenyAsk is read off ctx: every dispatcher stamps
-// tools.WithAutoDenyAsk(ctx, true) before reaching this function — the
-// Calendar/task-trigger fire, the queued-task drain, the auto-advance
-// cascade, plan-member dispatch, the parent follow-up wake and, since #1263
-// R5 (founder 2026-10-13, superseding D-08/FR-057's attended exception), the
-// person-started Calendar "Run now" and Board start too. The turn's
-// root-origin classification (applyTurnAttendance) makes the run unattended
-// even if a future caller forgets the stamp.
+// ScheduledRun and AutoDenyAsk are read off ctx. Every dispatcher of a task
+// run stamps the first (asTaskRun): the Calendar/task-trigger fire, the
+// queued-task drain, the auto-advance cascade, plan-member dispatch, Calendar
+// "Run now" and the Board start. The turns that wake a plan's owner and a
+// Judge on an external CLI stamp the second as well: they never wait. The
+// turn's root-origin classification (applyTurnAttendance) decides both facts
+// from what is stored, even if a future caller forgets the stamp.
 func (al *AgentLoop) processTaskDirect(
 	ctx context.Context,
 	agentID, prompt, sessionKey, taskChatID string,
@@ -2157,11 +2167,9 @@ func (al *AgentLoop) processTaskDirect(
 		// turn that is not a dispatched task run's own (board task, plan
 		// supervision turn).
 		executionDisposition: taskExecutionFor(taskCtx, taskChatID),
-		// D-08/FR-057: propagate the unattended marker a headless dispatcher
-		// stamped on ctx (see this function's own doc comment) onto the turn's
-		// own opts — this is what loop_run_turn_tools.go's AutoDenyAsk branch
-		// actually reads.
-		AutoDenyAsk: tools.ToolAutoDenyAsk(taskCtx),
+		// The dispatcher's marks on ctx (see this function's own doc comment).
+		AutoDenyAsk:  tools.ToolAutoDenyAsk(taskCtx),
+		ScheduledRun: tools.ToolScheduledRun(taskCtx),
 		// WorkspaceID is already on taskCtx via tools.WithWorkspaceID (the task
 		// executor sets it on ctx before calling processTaskDirect — see
 		// runTask/runTaskFromInProgress's tools.WithWorkspaceID(ctx, t.WorkspaceID)

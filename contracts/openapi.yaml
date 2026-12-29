@@ -1567,8 +1567,6 @@ components:
       $ref: ./components/schemas/AuditLogToggle.yaml
     RateLimitConfig:
       $ref: ./components/schemas/RateLimitConfig.yaml
-    ExecProxyStatus:
-      $ref: ./components/schemas/ExecProxyStatus.yaml
     PromptGuardResponse:
       $ref: ./components/schemas/PromptGuardResponse.yaml
     PendingRestartEntry:
@@ -4039,11 +4037,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Agent'
         '400':
-          description: >
-            Bad request — missing or invalid field. Also refused, nothing
-            saved: a tool policy of allow for an always-ask tool —
-            "set_channel_outbound always asks for approval; it can be set to
-            ask or deny, not allow" (channels spec FR-037, T-10 rows 15-16).
+          description: Bad request — missing or invalid field.
           content:
             application/json:
               schema:
@@ -4061,11 +4055,10 @@ paths:
             Spec omnipus-system-agent K12, §6.2 (FR-022; landing 1, WU-2): a
             per-agent tool policy of `ask` for Omnipus is refused — "Omnipus
             takes no per-agent Ask; set Ask globally or use Deny". `deny` is
-            accepted. No writes occurred. To return Omnipus to an always-ask
-            tool such as set_channel_outbound, clear the per-agent entry:
-            inheritance restores always-ask only while the global policy is
-            not deny (with a global deny the tool stays off; channels spec
-            FR-037, T-10 rows 8-9).
+            accepted. No writes occurred. To give Omnipus back a tool such as
+            set_channel_outbound, clear the per-agent entry: Omnipus then
+            inherits the global policy, and the tool works again only while
+            that policy is not deny.
           content:
             application/json:
               schema:
@@ -4338,11 +4331,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/AgentToolsResponse'
         '400':
-          description: >
-            Bad request — missing or invalid field. Also refused, nothing
-            saved: a tool policy of allow for an always-ask tool —
-            "set_channel_outbound always asks for approval; it can be set to
-            ask or deny, not allow" (channels spec FR-037, T-10 rows 15-16).
+          description: Bad request — missing or invalid field.
           content:
             application/json:
               schema:
@@ -4360,11 +4349,10 @@ paths:
             Spec omnipus-system-agent K13, §6.2 (FR-022; landing 1, WU-2): a
             per-agent tool policy of `ask` for Omnipus is refused — "Omnipus
             takes no per-agent Ask; set Ask globally or use Deny". `deny` is
-            accepted. No writes occurred. To return Omnipus to an always-ask
-            tool such as set_channel_outbound, clear the per-agent entry:
-            inheritance restores always-ask only while the global policy is
-            not deny (with a global deny the tool stays off; channels spec
-            FR-037, T-10 rows 8-9).
+            accepted. No writes occurred. To give Omnipus back a tool such as
+            set_channel_outbound, clear the per-agent entry: Omnipus then
+            inherits the global policy, and the tool works again only while
+            that policy is not deny.
           content:
             application/json:
               schema:
@@ -4758,13 +4746,10 @@ paths:
         server accepts only an action listed in the card's offered_actions.
         Effects run in order: (1) trust approval, (2) timed allowance, (3)
         release of the waiting call; the response reports what was stored
-        (applied, expires_at). For an always-ask tool (today exactly
-        set_channel_outbound; channels spec FR-038) allow_for is refused with
-        400 (today's text) before the offered-actions rule and nothing is
-        recorded; no approval of such a tool is ever remembered. An
+        (applied, expires_at). An
         exact-action tool (environment_setup, request_mount, send_email,
-        browser_evaluate, set_config) never offers allow_for; answering
-        allow_for gets 409 and nothing is stored.
+        browser_evaluate, set_config, set_channel_outbound) never offers
+        allow_for; answering allow_for gets 409 and nothing is stored.
       tags:
       - Tools
       parameters:
@@ -4796,15 +4781,25 @@ paths:
             allow_for or approve_version_allow_for without duration or with
             another value → "Choose 1 hour, 3 hours or 1 day."; duration
             with any other action → "A time limit applies only to Allow
-            for."; allow_for for an always-ask tool →
-            "set_channel_outbound always asks for approval; it can be set
-            to ask or deny, not allow".
+            for."
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         '401':
           description: Missing or invalid bearer token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: >
+            The card asks whether a task may use a website login, and the
+            caller approved it without being a signed-in person (CLI token,
+            or development-bypass mode). The ErrorResponse `code` is
+            "person_session_required". Nothing is stored or typed, and the
+            card stays open. Only approving is refused: deny and cancel stay
+            open to every caller who may answer cards.
           content:
             application/json:
               schema:
@@ -4837,9 +4832,11 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         '500':
           description: >
-            The trust approval could not be stored (C-24 step 1): "Could not
+            The trust approval (C-24 step 1), or the approval of a website
+            login for a task, could not be stored: "Could not
             save the approval. Nothing was changed." The card stays open for
-            another answer until the approval times out.
+            another answer until the approval times out, if it has a time
+            limit.
           content:
             application/json:
               schema:
@@ -4899,8 +4896,8 @@ paths:
             named), a null member or value (naming the key), "`<key>` is not
             a known skill.", "`<key>` is listed twice.", "Use allow, ask or
             deny." (skill_trust), "`<tool>` has no permission of its own."
-            (ToolSearch, Skill), a locked level, allow for an always-ask
-            tool, and today's tool-key validation errors.
+            (ToolSearch, Skill), a locked level, and today's tool-key
+            validation errors.
           content:
             application/json:
               schema:
@@ -4929,30 +4926,6 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
               example:
                 error: "The settings were saved, but could not be applied to running agents. Retry applying the change, or restart Omnipus."
-  /security/exec-proxy-status:
-    get:
-      operationId: getExecProxyStatus
-      summary: Get exec SSRF proxy runtime state (SEC-28)
-      description: 'Returns whether the exec proxy is configured and currently bound. Operators use this to distinguish "disabled by config" from "failed to bind" from "running normally".
-
-        '
-      tags:
-      - Security
-      responses:
-        '200':
-          description: Exec proxy runtime state.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ExecProxyStatus'
-        '401':
-          $ref: '#/components/responses/401Unauthorized'
-        '405':
-          description: Method not allowed.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
   /security/prompt-guard:
     get:
       operationId: getPromptGuard
@@ -5084,7 +5057,7 @@ paths:
     put:
       operationId: updateSandboxConfig
       summary: Update sandbox configuration
-      description: "Partial update \u2014 any subset of mode, allow_network_outbound, allowed_paths, ssrf_enabled, ssrf_allow_internal, ssrf.allow_internal, auto_approve. At least one field required. mode and allowed_paths are restart-gated (requires_restart=true). SSRF and auto_approve are hot-reloaded. A 500 with code saved_not_refreshed means the change was saved but is not in use yet (details.keys names the changed keys). Protected by RequireNotBypass middleware (returns 503 when dev_mode_bypass is active).\n"
+      description: "Partial update \u2014 any subset of mode, allowed_paths, ssrf_enabled, ssrf_allow_internal, ssrf.allow_internal, auto_approve. At least one field required. mode and allowed_paths are restart-gated (requires_restart=true). SSRF and auto_approve are hot-reloaded. A 500 with code saved_not_refreshed means the change was saved but is not in use yet (details.keys names the changed keys). Protected by RequireNotBypass middleware (returns 503 when dev_mode_bypass is active).\n"
       tags:
       - Security
       requestBody:
@@ -6978,6 +6951,11 @@ paths:
         be changed through PUT /api/v1/performance" (FR-100) — or that does
         not decode into the configuration ("this write does not decode: …"),
         or that would change the protected agent defaults (#904), or that
+        leaves out a configured MCP server ("nothing was saved, because these
+        tool servers are missing from the new settings: …"; a body without
+        tools, or with a tools object without mcp, keeps all servers. With
+        configured servers, null for either one and an mcp object with no or
+        empty servers are refused. DELETE /mcp-servers/{id} removes one), or that
         changes the saved gateway.log_level while OMNIPUS_LOG_LEVEL is set
         ("the log level is set by the OMNIPUS_LOG_LEVEL environment
         variable …", Settings redesign #1519, S-01). A changed
@@ -7015,9 +6993,10 @@ paths:
                 $ref: '#/components/schemas/ConfigView'
         '400':
           description: >
-            Retention or Performance guard, protected agent defaults, a log
-            level change while OMNIPUS_LOG_LEVEL is set, a merged result that
-            does not decode, or a refused image model. Nothing was written.
+            Retention or Performance guard, protected agent defaults, a
+            configured MCP server left out, a log level change while
+            OMNIPUS_LOG_LEVEL is set, a merged result that does not decode,
+            or a refused image model. Nothing was written.
           content:
             application/json:
               schema:
@@ -7085,7 +7064,7 @@ paths:
         sandbox.allowed_paths, sandbox.workspace_path_guard, session.dm_scope,
         gateway.host, gateway.port, gateway.public_url,
         tools.run_in_workspace.warmup_timeout_seconds,
-        sandbox.filesystem_model, tools.exec.enable_proxy,
+        sandbox.filesystem_model,
         security.platform_auth.issuer, security.platform_auth.client_id,
         security.platform_auth.instance_id, security.platform_auth.keys.
         Hot-reload keys (prompt-injection defense level, rate limits,
@@ -10714,15 +10693,64 @@ paths:
         schema:
           type: string
         description: MCP server ID.
+      - name: cleanup_only
+        in: query
+        required: false
+        schema:
+          type: boolean
+        description: >
+          When true, the request only finishes the clean-up of a server that is
+          already removed, and never removes a configured server. Without it, a
+          configured server is removed; if none has this name, the request
+          finishes what an earlier removal left, or answers 404.
       responses:
+        '200':
+          description: >
+            The removal is saved, and nothing is left to clean up or refresh.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - status
+                - id
+                properties:
+                  status:
+                    type: string
+                    enum:
+                    - removed
+                  id:
+                    type: string
         '204':
-          description: MCP server deleted.
+          description: Only with `cleanup_only`. Nothing is left to clean up.
         '400':
           $ref: '#/components/responses/400BadRequest'
         '401':
           $ref: '#/components/responses/401Unauthorized'
         '404':
           $ref: '#/components/responses/404NotFound'
+        '409':
+          description: >
+            Only with `cleanup_only`. A server with this name is configured,
+            for example because it was added again. Nothing was changed. Code
+            `mcp_server_configured`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: >
+            The removal could not be saved, or it was saved but something is
+            left to do. The second case has the code
+            `mcp_server_removal_unfinished`, and its message says what is
+            left. Repeating the request with `cleanup_only` tries that again,
+            as long as the gateway was not restarted. A request with
+            `cleanup_only` also answers this code when the settings cannot be
+            read; nothing was changed then.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '503':
           $ref: '#/components/responses/503BypassActive'
     patch:
@@ -15416,9 +15444,8 @@ paths:
         target that is broad but not refused (the operator's own home
         directory, the filesystem root, or a location that CONTAINS
         $OMNIPUS_HOME) still succeeds (201) but returns a non-empty `warning`
-        (FR-7.4/FR-7.6) — the secret set is subtracted from every grant
-        regardless of where it came from, so a broad mount is allowed, but the
-        operator must be told what it covers. Takes effect immediately for
+        (FR-7.4/FR-7.6) that names the folder and says that agents in this
+        workspace can change files in all of it. Takes effect immediately for
         every agent on the workspace — no restart (FR-8.1).
       tags:
       - Workspaces

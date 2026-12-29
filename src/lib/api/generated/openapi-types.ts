@@ -847,7 +847,7 @@ export interface paths {
         put?: never;
         /**
          * Resolve a pending tool approval (FR-011, FR-082)
-         * @description Answer a pending tool call approval (Skills & Tools spec C-24, C-26): approve once, allow for a time (1h, 3h or 1d; a timed allowance for the agent named on the card, in memory only), deny, cancel, or, on a skill card, approve this version (with or without a time). The server accepts only an action listed in the card's offered_actions. Effects run in order: (1) trust approval, (2) timed allowance, (3) release of the waiting call; the response reports what was stored (applied, expires_at). For an always-ask tool (today exactly set_channel_outbound; channels spec FR-038) allow_for is refused with 400 (today's text) before the offered-actions rule and nothing is recorded; no approval of such a tool is ever remembered. An exact-action tool (environment_setup, request_mount, send_email, browser_evaluate, set_config) never offers allow_for; answering allow_for gets 409 and nothing is stored.
+         * @description Answer a pending tool call approval (Skills & Tools spec C-24, C-26): approve once, allow for a time (1h, 3h or 1d; a timed allowance for the agent named on the card, in memory only), deny, cancel, or, on a skill card, approve this version (with or without a time). The server accepts only an action listed in the card's offered_actions. Effects run in order: (1) trust approval, (2) timed allowance, (3) release of the waiting call; the response reports what was stored (applied, expires_at). An exact-action tool (environment_setup, request_mount, send_email, browser_evaluate, set_config, set_channel_outbound) never offers allow_for; answering allow_for gets 409 and nothing is stored.
          */
         post: operations["postToolApproval"];
         delete?: never;
@@ -878,26 +878,6 @@ export interface paths {
          * @description Skills & Tools spec C-2. Changes only the keys the request names, under the config write lock: read stored config, change the named keys, write atomically, reload agents. A key the request does not name is never written. The whole request is validated before anything is written; one bad key → 400 naming the first bad key, nothing saved. A request whose values equal the stored values is valid: 200, nothing written, no audit entry, running agents reloaded again (this is how "Retry applying" works, C-16). One audit entry per changed key. A changed tool or skill permission ends that tool's or skill's running timed allowances for every agent (C-26 point 7).
          */
         patch: operations["patchPermissionSettings"];
-        trace?: never;
-    };
-    "/security/exec-proxy-status": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get exec SSRF proxy runtime state (SEC-28)
-         * @description Returns whether the exec proxy is configured and currently bound. Operators use this to distinguish "disabled by config" from "failed to bind" from "running normally".
-         */
-        get: operations["getExecProxyStatus"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
         trace?: never;
     };
     "/security/prompt-guard": {
@@ -962,7 +942,7 @@ export interface paths {
         get: operations["getSandboxConfig"];
         /**
          * Update sandbox configuration
-         * @description Partial update — any subset of mode, allow_network_outbound, allowed_paths, ssrf_enabled, ssrf_allow_internal, ssrf.allow_internal, auto_approve. At least one field required. mode and allowed_paths are restart-gated (requires_restart=true). SSRF and auto_approve are hot-reloaded. A 500 with code saved_not_refreshed means the change was saved but is not in use yet (details.keys names the changed keys). Protected by RequireNotBypass middleware (returns 503 when dev_mode_bypass is active).
+         * @description Partial update — any subset of mode, allowed_paths, ssrf_enabled, ssrf_allow_internal, ssrf.allow_internal, auto_approve. At least one field required. mode and allowed_paths are restart-gated (requires_restart=true). SSRF and auto_approve are hot-reloaded. A 500 with code saved_not_refreshed means the change was saved but is not in use yet (details.keys names the changed keys). Protected by RequireNotBypass middleware (returns 503 when dev_mode_bypass is active).
          */
         put: operations["updateSandboxConfig"];
         post?: never;
@@ -1603,7 +1583,7 @@ export interface paths {
         get: operations["getConfig"];
         /**
          * Update the generic configuration (deep merge, one level)
-         * @description Deep-merges the body into config.json (maps merge one level deep; scalars and arrays replace). Refusals, in order, before anything is written: 503 for a write that touches tools.mcp while dev_mode_bypass is active or the request has no configuration snapshot; 403 for a credential-like field (providers, or a key whose folded name contains api_key, secret or password — a raw GET /config echo is refused here); 403 for a blocked path (sandbox, security, credentials, gateway.users, agents.list, gateway.dev_mode_bypass, …); 400 for a merged result that changes any effective retention value — "retention settings can only be changed through PUT /api/v1/settings/retention" (Settings redesign #1519, FR-044) — or any effective Performance value — "performance settings can only be changed through PUT /api/v1/performance" (FR-100) — or that does not decode into the configuration ("this write does not decode: …"), or that would change the protected agent defaults (#904), or that changes the saved gateway.log_level while OMNIPUS_LOG_LEVEL is set ("the log level is set by the OMNIPUS_LOG_LEVEL environment variable …", Settings redesign #1519, S-01). A changed agents.defaults.image_creation_model that fails the check of PUT /providers/image-model is a 400 with the same text and `field`. Sending agents.defaults replaces that whole block, so a missing image_creation_model counts as cleared. The read-only gateway.log_level_env_override is dropped from the body before the merge; it is never stored. A write that stored config.json and then failed to refresh the live settings answers 500 ErrorResponse with code "saved_not_refreshed" and details.keys naming the dotted keys the body changed — saved, not in use — with the keys recorded as apply_failed entries in GET /config/pending-restart inside the write lock, before the response is sent (FR-102). A failure before the write answers 500 without that code. A successful write answers 200 with the configuration map (the GET shape).
+         * @description Deep-merges the body into config.json (maps merge one level deep; scalars and arrays replace). Refusals, in order, before anything is written: 503 for a write that touches tools.mcp while dev_mode_bypass is active or the request has no configuration snapshot; 403 for a credential-like field (providers, or a key whose folded name contains api_key, secret or password — a raw GET /config echo is refused here); 403 for a blocked path (sandbox, security, credentials, gateway.users, agents.list, gateway.dev_mode_bypass, …); 400 for a merged result that changes any effective retention value — "retention settings can only be changed through PUT /api/v1/settings/retention" (Settings redesign #1519, FR-044) — or any effective Performance value — "performance settings can only be changed through PUT /api/v1/performance" (FR-100) — or that does not decode into the configuration ("this write does not decode: …"), or that would change the protected agent defaults (#904), or that leaves out a configured MCP server ("nothing was saved, because these tool servers are missing from the new settings: …"; a body without tools, or with a tools object without mcp, keeps all servers. With configured servers, null for either one and an mcp object with no or empty servers are refused. DELETE /mcp-servers/{id} removes one), or that changes the saved gateway.log_level while OMNIPUS_LOG_LEVEL is set ("the log level is set by the OMNIPUS_LOG_LEVEL environment variable …", Settings redesign #1519, S-01). A changed agents.defaults.image_creation_model that fails the check of PUT /providers/image-model is a 400 with the same text and `field`. Sending agents.defaults replaces that whole block, so a missing image_creation_model counts as cleared. The read-only gateway.log_level_env_override is dropped from the body before the merge; it is never stored. A write that stored config.json and then failed to refresh the live settings answers 500 ErrorResponse with code "saved_not_refreshed" and details.keys naming the dotted keys the body changed — saved, not in use — with the keys recorded as apply_failed entries in GET /config/pending-restart inside the write lock, before the response is sent (FR-102). A failure before the write answers 500 without that code. A successful write answers 200 with the configuration map (the GET shape).
          */
         put: operations["updateConfig"];
         post?: never;
@@ -1642,7 +1622,7 @@ export interface paths {
         };
         /**
          * Get pending restart-gated and apply-failed config changes
-         * @description Returns an array of entries: (a) config keys whose persisted (disk) value differs from the boot-time applied value, with reason "restart_required", and (b) hot-reloaded keys whose last save did not apply since boot, with reason "apply_failed". The restart_required key list (RestartGatedKeys): sandbox.mode, sandbox.audit_log, sandbox.allowed_paths, sandbox.workspace_path_guard, session.dm_scope, gateway.host, gateway.port, gateway.public_url, tools.run_in_workspace.warmup_timeout_seconds, sandbox.filesystem_model, tools.exec.enable_proxy, security.platform_auth.issuer, security.platform_auth.client_id, security.platform_auth.instance_id, security.platform_auth.keys. Hot-reload keys (prompt-injection defense level, rate limits, sandbox.auto_approve) and God Mode never appear as restart_required. An empty array means no restart is needed. For an apply_failed entry, persisted_value is read from config.json at request time; a later successful apply of that key, or a restart, removes the entry.
+         * @description Returns an array of entries: (a) config keys whose persisted (disk) value differs from the boot-time applied value, with reason "restart_required", and (b) hot-reloaded keys whose last save did not apply since boot, with reason "apply_failed". The restart_required key list (RestartGatedKeys): sandbox.mode, sandbox.audit_log, sandbox.allowed_paths, sandbox.workspace_path_guard, session.dm_scope, gateway.host, gateway.port, gateway.public_url, tools.run_in_workspace.warmup_timeout_seconds, sandbox.filesystem_model, security.platform_auth.issuer, security.platform_auth.client_id, security.platform_auth.instance_id, security.platform_auth.keys. Hot-reload keys (prompt-injection defense level, rate limits, sandbox.auto_approve) and God Mode never appear as restart_required. An empty array means no restart is needed. For an apply_failed entry, persisted_value is read from config.json at request time; a later successful apply of that key, or a restart, removes the entry.
          */
         get: operations["getPendingRestart"];
         put?: never;
@@ -4365,7 +4345,7 @@ export interface paths {
         put?: never;
         /**
          * Create a workspace mount (a named write-grant on a real local folder)
-         * @description FR-7.1/FR-5, ADR-063 D4/D6. Validates the name shape and uniqueness (400 on an invalid name, a collision with an existing mount, or a collision with an existing entry in work/; 400 also when host_path does not resolve to an existing, real, on-disk directory), resolves host_path to its realpath, and refuses (403) a target that IS or lies INSIDE $OMNIPUS_HOME (FR-7.5 — checked on the realpath-resolved target, so a symlink to it is refused too) — this is a policy refusal, not malformed input. Otherwise creates the mount and materialises it as a symlink under the workspace's work/ directory. A target that is broad but not refused (the operator's own home directory, the filesystem root, or a location that CONTAINS $OMNIPUS_HOME) still succeeds (201) but returns a non-empty `warning` (FR-7.4/FR-7.6) — the secret set is subtracted from every grant regardless of where it came from, so a broad mount is allowed, but the operator must be told what it covers. Takes effect immediately for every agent on the workspace — no restart (FR-8.1).
+         * @description FR-7.1/FR-5, ADR-063 D4/D6. Validates the name shape and uniqueness (400 on an invalid name, a collision with an existing mount, or a collision with an existing entry in work/; 400 also when host_path does not resolve to an existing, real, on-disk directory), resolves host_path to its realpath, and refuses (403) a target that IS or lies INSIDE $OMNIPUS_HOME (FR-7.5 — checked on the realpath-resolved target, so a symlink to it is refused too) — this is a policy refusal, not malformed input. Otherwise creates the mount and materialises it as a symlink under the workspace's work/ directory. A target that is broad but not refused (the operator's own home directory, the filesystem root, or a location that CONTAINS $OMNIPUS_HOME) still succeeds (201) but returns a non-empty `warning` (FR-7.4/FR-7.6) that names the folder and says that agents in this workspace can change files in all of it. Takes effect immediately for every agent on the workspace — no restart (FR-8.1).
          */
         post: operations["createWorkspaceMount"];
         delete?: never;
@@ -4866,7 +4846,7 @@ export interface components {
              */
             error: string;
             /**
-             * @description Machine-readable error code for programmatic branching (e.g. "csrf_missing", "rate_limited"). PUT /settings/third-party-agents uses "cli_path_invalid" (field clis.<cli>.path; details.cli, details.check one of not_absolute, not_found, not_regular_file, not_executable, agent_writable_location, location_unverifiable, windows_extension, windows_short_name, windows_stream; the response never carries the path, which goes to the server log only; location_unverifiable means the list of folders agents can write to (the Omnipus home, agent homes, workspace folders, workspace mounts, the extra folders the sandbox lets agents write and the per-user temporary folder) could not be read in full, so the location cannot be checked) and "cli_preset_invalid" (field clis.<cli>.preset_args; details.cli, details.check one of too_long, contains_nul, contains_line_break). "saved_not_refreshed" is a 500 whose write reached disk but whose running settings could not be refreshed; the settings endpoint that answers it is named here: PUT /settings/third-party-agents (existing), PUT /config, PUT /settings/context, PUT /settings/retention, PUT /security/sandbox-config (Settings redesign #1519, C-6 outcome table), PUT and DELETE /providers/image-model. A 500 with this code means saved, not in use — never "not saved". The package routes (/packages/export, /packages/import, /packages/import/{staging_id}/apply) use: export_selection_invalid (no ID, more than 500 or a repeated ID), agent_not_found, core_agent_not_exportable, agent_prompt_missing, agent_file_unreadable (details.file, details.check one of link, not_regular, unreadable, too_large); a refusal about one agent of the selection names it in details.agent_id; export_too_large (the bundle would be over the bundle size limit, details.limit_bytes), audit_failed, not_a_package, package_too_new, element_schema_too_new, package_too_large (details.limit one of window, decoded, entries, manifest, agent_file, body), checksum_mismatch (details.file), manifest_mismatch (details.file or details.element), unsafe_path (details.file), unsafe_entry_type (details.file), no_supported_element, too_many_agents (more than 500 agents; details.count, details.limit "500"), element_type_not_supported, invalid_element, element_not_creatable (field, details.reason), external_worker_not_supported_yet, too_many_staged_imports, import_mode_not_available, staging_not_found, import_in_progress, workspace_not_found, default_workspace_missing, name_suffix_exhausted, import_rolled_back and import_rollback_incomplete (details as PackageImportUndoneDetails: details.staging_id, details.removed_with_work, details.failed_step, details.leftovers, details.agent_id, details.removed_items, details.failed_ref, details.reason). Export and import of every kind (epic #1094 landing 1) add: export_selection_invalid details.reason no_roots, too_many_agents, duplicate_root, too_many_roots, scope_roots_mismatch, root_type_not_exportable, exclude_not_in_selection, owner_missing, built_in_skill (400); skill_not_found (404, details.skill); connector_not_found (404, details.connector); workspace_not_found (404); skill_not_exportable (422, details.skill, details.file, details.reason one of link, special_file, file_name, too_large); workspace_not_exportable (422, details.reason one of instructions_too_large, instructions_unreadable (a link or not a regular file; never followed), record_unreadable, delegation_unreadable, file_name, file_changed; details.file); too_many_connectors (422, details.count, details.limit); too_many_elements (422, details.type, details.count, details.limit); export_too_large (422, details.limit size or entries, details.count, details.limit_bytes); invalid_element (details.element_type, details.element, details.file; details.reason may be builtin_claim, delegation_cycle, owner_prefix or marker; the workspace kinds name the element in details.ref with details.reason and a details.detail text; details.reason overwrite_path_too_long with details.ref: a Replace item whose colliding path is over 512 characters, refused before any write, at preview and at apply, never naming the path); element_not_creatable (details.type, details.element; details.reason may be name_not_rewritable; a kind's write that answers this code wrote nothing); manifest_mismatch details.reason ref_mismatch, duplicate_ref, dangling_owner, dangling_requires, owner_not_allowed, owner_mismatch; memory_not_exportable (422, details.owner, details.file, details.reason one of changed_while_reading, folder_unreadable); element_type_not_supported (details.type, details.element); name_suffix_exhausted (409, details.type, details.name); target_ambiguous (422, details.ref, details.reason no_pick or picked_twice); target_not_allowed (422, details.ref, details.target_id); target_changed (409, undone details and details.target); plan_digest_required (400); plan_digest_mismatch (409); plan_stale (409, the export no longer matches its review); payload_changed (422, details.file: a staged file no longer matches its manifest size or checksum); import_not_found (404, POST /packages/import/{staging_id}/undo: no committed import with this ID); import_already_undone (409); insufficient_disk (507, details.needed_bytes, details.free_bytes; on review, export, upload and apply); import_rollback_incomplete with details.deferred true (the journal could not be written when the undo had to start, so nothing was undone yet: the import did not finish and Omnipus undoes it the next time it starts); staging_not_found (404) also on GET /packages/import/{staging_id}; not_built (501, an operation of this build that is not built yet). The signed-in browsers routes (/auth/browser-sessions, #1096) use browser_session_not_found (404: unknown, malformed, removed or expired id), browser_session_is_current (409: the caller's own sign-in; use POST /auth/logout) and browser_session_required (409: sign-out-others called without a browser sign-in, e.g. with a bearer token).
+             * @description Machine-readable error code for programmatic branching (e.g. "csrf_missing", "rate_limited"). PUT /settings/third-party-agents uses "cli_path_invalid" (field clis.<cli>.path; details.cli, details.check one of not_absolute, not_found, not_regular_file, not_executable, agent_writable_location, location_unverifiable, windows_extension, windows_short_name, windows_stream; the response never carries the path, which goes to the server log only; location_unverifiable means the list of folders agents can write to (the Omnipus home, agent homes, workspace folders, workspace mounts, the extra folders the sandbox lets agents write and the per-user temporary folder) could not be read in full, so the location cannot be checked) and "cli_preset_invalid" (field clis.<cli>.preset_args; details.cli, details.check one of too_long, contains_nul, contains_line_break). "saved_not_refreshed" is a 500 whose write reached disk but whose running settings could not be refreshed; the settings endpoint that answers it is named here: PUT /settings/third-party-agents (existing), PUT /config, PUT /settings/context, PUT /settings/retention, PUT /security/sandbox-config (Settings redesign #1519, C-6 outcome table), PUT and DELETE /providers/image-model. A 500 with this code means saved, not in use — never "not saved". The package routes (/packages/export, /packages/import, /packages/import/{staging_id}/apply) use: export_selection_invalid (no ID, more than 500 or a repeated ID), agent_not_found, core_agent_not_exportable, agent_prompt_missing, agent_file_unreadable (details.file, details.check one of link, not_regular, unreadable, too_large); a refusal about one agent of the selection names it in details.agent_id; export_too_large (the bundle would be over the bundle size limit, details.limit_bytes), audit_failed, not_a_package, package_too_new, element_schema_too_new, package_too_large (details.limit one of window, decoded, entries, manifest, agent_file, body), checksum_mismatch (details.file), manifest_mismatch (details.file or details.element), unsafe_path (details.file), unsafe_entry_type (details.file), no_supported_element, too_many_agents (more than 500 agents; details.count, details.limit "500"), element_type_not_supported, invalid_element, element_not_creatable (field, details.reason), external_worker_not_supported_yet, too_many_staged_imports, import_mode_not_available, staging_not_found, import_in_progress, workspace_not_found, default_workspace_missing, name_suffix_exhausted, import_rolled_back and import_rollback_incomplete (details as PackageImportUndoneDetails: details.staging_id, details.removed_with_work, details.failed_step, details.leftovers, details.agent_id, details.removed_items, details.failed_ref, details.reason). Export and import of every kind (epic #1094 landing 1) add: export_selection_invalid details.reason no_roots, too_many_agents, duplicate_root, too_many_roots, scope_roots_mismatch, root_type_not_exportable, exclude_not_in_selection, owner_missing, built_in_skill (400); skill_not_found (404, details.skill); connector_not_found (404, details.connector); workspace_not_found (404); skill_not_exportable (422, details.skill, details.file, details.reason one of link, special_file, file_name, too_large); workspace_not_exportable (422, details.reason one of instructions_too_large, instructions_unreadable (a link or not a regular file; never followed), record_unreadable, delegation_unreadable, file_name, file_changed; details.file); too_many_connectors (422, details.count, details.limit); too_many_elements (422, details.type, details.count, details.limit); export_too_large (422, details.limit size or entries, details.count, details.limit_bytes); invalid_element (details.element_type, details.element, details.file; details.reason may be builtin_claim, delegation_cycle, owner_prefix or marker; the workspace kinds name the element in details.ref with details.reason and a details.detail text; details.reason overwrite_path_too_long with details.ref: a Replace item whose colliding path is over 512 characters, refused before any write, at preview and at apply, never naming the path); element_not_creatable (details.type, details.element; details.reason may be name_not_rewritable; a kind's write that answers this code wrote nothing); manifest_mismatch details.reason ref_mismatch, duplicate_ref, dangling_owner, dangling_requires, owner_not_allowed, owner_mismatch; memory_not_exportable (422, details.owner, details.file, details.reason one of changed_while_reading, folder_unreadable); element_type_not_supported (details.type, details.element); name_suffix_exhausted (409, details.type, details.name); target_ambiguous (422, details.ref, details.reason no_pick or picked_twice); target_not_allowed (422, details.ref, details.target_id); target_changed (409, undone details and details.target); plan_digest_required (400); plan_digest_mismatch (409); plan_stale (409, the export no longer matches its review); payload_changed (422, details.file: a staged file no longer matches its manifest size or checksum); import_not_found (404, POST /packages/import/{staging_id}/undo: no committed import with this ID); import_already_undone (409); insufficient_disk (507, details.needed_bytes, details.free_bytes; on review, export, upload and apply); import_rollback_incomplete with details.deferred true (the journal could not be written when the undo had to start, so nothing was undone yet: the import did not finish and Omnipus undoes it the next time it starts); staging_not_found (404) also on GET /packages/import/{staging_id}; not_built (501, an operation of this build that is not built yet). The signed-in browsers routes (/auth/browser-sessions, #1096) use browser_session_not_found (404: unknown, malformed, removed or expired id), browser_session_is_current (409: the caller's own sign-in; use POST /auth/logout) and browser_session_required (409: sign-out-others called without a browser sign-in, e.g. with a bearer token). DELETE /mcp-servers/{id} uses mcp_server_removal_unfinished (500: the server is removed, but part of the clean-up is left) and mcp_server_configured (409: with cleanup_only, a server with this name is configured, so nothing was changed).
              * @example csrf_missing
              */
             code?: string;
@@ -10706,11 +10686,11 @@ export interface components {
              */
             server_id?: string;
             /**
-             * @description ADR-092 D9: this tool's verdict when Auto-approve is active and the tool's effective policy is "ask". "runs" = always runs with no prompt. "runs_if_args" = runs only when this call's arguments meet the tool's own condition (e.g. a file path resolves inside the workspace or a mount); otherwise it asks. "asks" = always asks under Auto, and is auto-denied in an unattended run. For source="builtin" this is read from the static classifier table (tools.AutoApproveClassOf); "bash" is excluded (its own per-command mechanism, D3/D7/D8) and never appears with this field set. For source="mcp" this reflects the server's tool annotations: "runs" when the server marks the tool read-only or explicitly not destructive, "asks" otherwise (including tools with no annotations at all).
+             * @description ADR-092 D9: this tool's verdict when Auto-approve is active and the tool's effective policy is "ask". "runs" = runs with no prompt, whatever its arguments; the tool still refuses a path it may not use. "asks" = asks under Auto too, because the tool destroys something; the run of a task then waits for an answer, and a turn nobody can be asked in is refused. For source="builtin" this is read from the static classifier table (tools.AutoApproveClassOf); "bash" is excluded (it decides per command) and never appears with this field set. For source="mcp" this reflects the server's tool annotations: "asks" when the server marks the tool destructive and not also read-only, "runs" otherwise (including tools with no annotations at all).
              * @example runs
              * @enum {string}
              */
-            auto_approve?: "runs" | "runs_if_args" | "asks";
+            auto_approve?: "runs" | "asks";
             /** @description Skills & Tools spec C-1, C-6: the tool's global level (what the model sees about it). For an MCP tool, its exact key when stored, else its server key mcp_<server>_*. */
             visibility: components["schemas"]["ModelVisibility"];
             /**
@@ -11276,11 +11256,6 @@ export interface components {
              */
             applied_mode?: string;
             /**
-             * @description Whether outbound network access is permitted from the sandbox.
-             * @example false
-             */
-            allow_network_outbound?: boolean;
-            /**
              * @description File system paths the sandboxed process may access. Empty array means use only default allowed paths.
              * @example [
              *       "/tmp/workspace"
@@ -11315,7 +11290,7 @@ export interface components {
              */
             god_mode_available?: boolean;
             /**
-             * @description ADR-068 §6. Whether the bash tool confines filesystem paths to the agent's working directory. This is NOT the kernel sandbox (`mode`) — it is a separate, app-layer guard that runs in-process before any child is spawned, and the two were previously confusable because only the kernel one had a control (UAT defect 002). When true, a WRITE outside the working directory needs an approved workspace mount; reads outside it are allowed either way. Resolves into AgentDefaults.RestrictToWorkspace. Defaults to true (fail-closed) when unset.
+             * @description ADR-068 §6. Whether the bash tool confines filesystem paths to the agent's working directory. This is NOT the kernel sandbox (`mode`) — it is a separate, app-layer guard that runs in-process before any child is spawned, and the two were previously confusable because only the kernel one had a control (UAT defect 002). When true, a WRITE outside the working directory needs a folder connected to the workspace; reads outside it are allowed either way. Resolves into AgentDefaults.RestrictToWorkspace. Defaults to true (fail-closed) when unset.
              * @example true
              */
             workspace_path_guard?: boolean;
@@ -11325,7 +11300,7 @@ export interface components {
              */
             workspace_path_guard_env_override?: boolean;
             /**
-             * @description ADR-092's global default for Auto-approve (fresh-install default: true). Auto is NOT a tool-policy value — every tool, including bash, keeps the ordinary three-value policy ("allow" runs unprompted with none of this machinery, "deny" makes the tool invisible to the agent, "ask" is where Auto applies). For every tool currently resolved to "ask", Auto-approve ON auto-approves the cases the pre-flight/rule matcher can positively clear (ADR-092 D3/D7/D8) and still prompts for everything else; Auto-approve OFF means an "ask" tool always prompts. Auto never touches an "allow" or "deny" tool. [2026-09-24, founder decision] Auto no longer additionally requires an enforcing kernel sandbox: it applies to bash and every other tool whether or not a kernel sandbox is confining spawned children (see SandboxStatus.kernel_sandbox_active, now purely informational for this purpose). Without a kernel sandbox, the D7/D8 pre-flights and the surviving text-based guards are the only checks on what a bash command touches — a disguised command can slip past a text-based check where a kernel boundary would have caught it; this is the accepted, founder-approved risk, not an oversight.
+             * @description ADR-092's global default for Auto-approve (fresh-install default: true). Auto is NOT a tool-policy value — every tool, including bash, keeps the ordinary three-value policy ("allow" runs unprompted with none of this machinery, "deny" makes the tool invisible to the agent, "ask" is where Auto applies). For every tool currently resolved to "ask", Auto-approve ON runs the call without a prompt, except a call that destroys something and a shell command that an operator's ask rule names; Auto-approve OFF means an "ask" tool always prompts in a chat. Auto never touches an "allow" or "deny" tool. The runs of a task, and the helpers they start, do not follow this switch: Auto-approve is on for them, unless the task has ask_before_approval_steps on or Auto-approve was turned off in the chat of the run. [2026-09-24, founder decision] Auto no longer additionally requires an enforcing kernel sandbox: it applies to bash and every other tool whether or not a kernel sandbox is confining spawned children (see SandboxStatus.kernel_sandbox_active, now purely informational for this purpose). Without a kernel sandbox, the D7/D8 pre-flights and the surviving text-based guards are the only checks on what a bash command touches — a disguised command can slip past a text-based check where a kernel boundary would have caught it; this is the accepted, founder-approved risk, not an oversight.
              *     This is the GLOBAL default only. One narrower scope layers on top, not stored here: a per-chat session modifier (SessionModeUpdateFrame, asyncapi.yaml) that may turn Auto ON OR OFF for that one chat — deliberately allowed to loosen, since a human is present in that session; every other scope in this contract is tighten-only.
              *     Deliberately named `auto_approve`, not `mode` — this schema's existing `mode` field is the unrelated kernel sandbox enforcement mode (off/permissive/enforce); reusing that key for a different value domain would collide. Hot-reloaded, like the rest of this handler's fields — no restart required.
              * @example true
@@ -11434,12 +11409,12 @@ export interface components {
              */
             bind_ports_count: number;
             /**
-             * @description Whether a kernel sandbox is confining the processes agents spawn right now (sandbox.TurnPolicyBaseInstalled: the gateway registers a per-turn kernel policy base only once a kernel backend is enforcing for spawned children). Linux: true when Landlock was applied in enforce mode and not degraded (false in permissive mode). macOS: true when the Seatbelt boot profile was installed, so every spawned child is wrapped (policy_applied above reports the gateway's OWN confinement and is documented false on macOS by design). Windows, sandbox mode off, and the app-level fallback backend: always false. God Mode does not change this value, but under God Mode agents' children run without the per-turn kernel policy; see god_mode_active. [2026-09-24, founder decision] This no longer gates Auto-approve: Auto applies to every tool, bash included, whether or not this value is true. It is now purely informational — the input the UI uses to show the "Auto — no sandbox" warning badge/tooltip: without a kernel sandbox, shell commands under Auto now ask first (the D7/D8 pre-flights plus the founder-decision-A no-sandbox gate, pkg/tools/shell_no_sandbox_gate.go) unless the command is read-only or fully covered by an operator allow rule. Always present from this gateway.
+             * @description Whether a kernel sandbox is confining the processes agents spawn right now (sandbox.TurnPolicyBaseInstalled: the gateway registers a per-turn kernel policy base only once a kernel backend is enforcing for spawned children). Linux: true when Landlock was applied in enforce mode and not degraded (false in permissive mode). macOS: true when the Seatbelt boot profile was installed, so every spawned child is wrapped (policy_applied above reports the gateway's OWN confinement and is documented false on macOS by design). Windows, sandbox mode off, and the app-level fallback backend: always false. God Mode does not change this value, but under God Mode agents' children run without the per-turn kernel policy; see god_mode_active. [2026-09-24, founder decision] This no longer gates Auto-approve: Auto applies to every tool, bash included, whether or not this value is true. It is now purely informational — the input the UI uses to show the "Auto — no sandbox" warning badge/tooltip: without a kernel sandbox, a shell command under Auto runs too; it asks only if one of its parts visibly destroys something or an operator's ask rule names it. Always present from this gateway.
              * @example true
              */
             kernel_sandbox_active?: boolean;
             /**
-             * @description The gateway-wide Auto-approve DEFAULT: exactly the live SandboxConfig.auto_approve value, reported here so the chat-header badge needs no second request. It is NOT combined with kernel_sandbox_active and NOT resolved for any agent or chat (this endpoint has no agent or session context). Auto actually takes effect for a call when the tool resolves to "ask", the resolved Auto-approve for that chat is on (this default, overridden either way by the chat's own modifier — SessionModeUpdatedFrame / SessionStateFrame.auto_approve_modifier), and god_mode_active is false. [2026-09-24, founder decision] Auto no longer also requires kernel_sandbox_active — it now means exactly what the agent loop's autoApproveActive predicate computes (God Mode off, Auto resolved on), independent of kernel enforcement. Badge reading, before the per-agent and per-chat layers are folded in: god_mode_active=true shows "God Mode" whatever the other two fields say; else auto_approve_effective=false shows "Ask"; else kernel_sandbox_active= true shows "Auto"; else kernel_sandbox_active=false shows "Auto — no sandbox" with a warning tooltip (Auto is on and DOES clear "ask" calls for every tool except the shell; a shell command now asks first unless it is read-only or fully covered by an operator allow rule — there is no kernel confining what a disguised command can reach either way). There is no more "Auto → Ask" degraded state: Auto never silently becomes Ask for lack of a kernel sandbox. Always present from this gateway.
+             * @description The gateway-wide Auto-approve DEFAULT: exactly the live SandboxConfig.auto_approve value, reported here so the chat-header badge needs no second request. It is NOT combined with kernel_sandbox_active and NOT resolved for any agent or chat (this endpoint has no agent or session context). Auto actually takes effect for a call when the tool resolves to "ask", the resolved Auto-approve for that chat is on (this default, overridden either way by the chat's own modifier — SessionModeUpdatedFrame / SessionStateFrame.auto_approve_modifier), and god_mode_active is false. A chat that belongs to a task run, itself or through the helpers above it, does not follow this default: without a choice of its own, Auto is on there. [2026-09-24, founder decision] Auto no longer also requires kernel_sandbox_active — it now means exactly what the agent loop's autoApproveActive predicate computes (God Mode off, Auto resolved on), independent of kernel enforcement. Badge reading, before the per-agent and per-chat layers are folded in: god_mode_active=true shows "God Mode" whatever the other two fields say; else auto_approve_effective=false shows "Ask"; else kernel_sandbox_active= true shows "Auto"; else kernel_sandbox_active=false shows "Auto — no sandbox" with a warning tooltip (Auto is on and clears "ask" calls for the shell too; a shell command asks only if one of its parts visibly destroys something or an operator's ask rule names it — there is no kernel confining what a disguised command can reach either way). There is no more "Auto → Ask" degraded state: Auto never silently becomes Ask for lack of a kernel sandbox. Always present from this gateway.
              * @example true
              */
             auto_approve_effective?: boolean;
@@ -11589,27 +11564,6 @@ export interface components {
             max_agent_tool_calls_per_minute?: number;
         };
         /**
-         * ExecProxyStatus
-         * @description Runtime state of the exec SSRF proxy returned by GET /api/v1/security/exec-proxy-status (SEC-28).
-         */
-        ExecProxyStatus: {
-            /**
-             * @description Whether the exec proxy is configured to run (cfg.Tools.Exec.EnableProxy).
-             * @example true
-             */
-            enabled: boolean;
-            /**
-             * @description Whether the proxy listener is currently bound and running.
-             * @example true
-             */
-            running: boolean;
-            /**
-             * @description Bound address in "host:port" format. Present only when running is true. Backend handler enforces this invariant; OpenAPI 3.0.3 cannot express conditional required fields.
-             * @example 127.0.0.1:19000
-             */
-            address?: string;
-        };
-        /**
          * PromptGuardResponse
          * @description Prompt injection guard level returned by GET /api/v1/security/prompt-guard.
          */
@@ -11632,7 +11586,7 @@ export interface components {
          */
         PendingRestartEntry: {
             /**
-             * @description Dotted config key path (e.g. "sandbox.mode", "gateway.port"). Restart-gated keys: sandbox.mode, sandbox.audit_log, sandbox.allowed_paths, sandbox.workspace_path_guard, session.dm_scope, gateway.host, gateway.port, gateway.public_url, tools.run_in_workspace.warmup_timeout_seconds, sandbox.filesystem_model, tools.exec.enable_proxy, security.platform_auth.issuer, security.platform_auth.client_id, security.platform_auth.instance_id, security.platform_auth.keys. For reason "apply_failed", the key is a hot-reloaded key whose last save did not apply since boot (for example sandbox.prompt_injection_level, a rate limit, or a key named in a saved_not_refreshed answer). God Mode keys never appear.
+             * @description Dotted config key path (e.g. "sandbox.mode", "gateway.port"). Restart-gated keys: sandbox.mode, sandbox.audit_log, sandbox.allowed_paths, sandbox.workspace_path_guard, session.dm_scope, gateway.host, gateway.port, gateway.public_url, tools.run_in_workspace.warmup_timeout_seconds, sandbox.filesystem_model, security.platform_auth.issuer, security.platform_auth.client_id, security.platform_auth.instance_id, security.platform_auth.keys. For reason "apply_failed", the key is a hot-reloaded key whose last save did not apply since boot (for example sandbox.prompt_injection_level, a rate limit, or a key named in a saved_not_refreshed answer). God Mode keys never appear.
              * @example sandbox.mode
              */
             key: string;
@@ -13218,11 +13172,6 @@ export interface components {
              */
             filesystem_model?: "confined" | "open";
             /**
-             * @description Allow agent tool calls to make outbound network connections.
-             * @example true
-             */
-            allow_network_outbound?: boolean;
-            /**
              * @description List of host filesystem paths the agent is allowed to read/write. Restart-gated. Must be absolute paths; empty list clears all exceptions.
              * @example [
              *       "/home/user/workspace"
@@ -13258,7 +13207,7 @@ export interface components {
              */
             auto_approve?: boolean;
             /**
-             * @description ADR-068 §6. Turns the IN-PROCESS bash workspace path guard on or off. Distinct from `mode`, which is the kernel sandbox — the two are separate boundaries and setting one has no effect on the other (UAT defect 002 was operators expecting otherwise). When true, a WRITE outside the agent's working directory needs an approved workspace mount; reads outside it are allowed either way. Restart-gated: it resolves into AgentDefaults.RestrictToWorkspace at boot. Ignored at runtime while OMNIPUS_AGENTS_DEFAULTS_RESTRICT_TO_WORKSPACE is set, which outranks it — see workspace_path_guard_env_override on the GET response.
+             * @description ADR-068 §6. Turns the IN-PROCESS bash workspace path guard on or off. Distinct from `mode`, which is the kernel sandbox — the two are separate boundaries and setting one has no effect on the other (UAT defect 002 was operators expecting otherwise). When true, a WRITE outside the agent's working directory needs a folder connected to the workspace; reads outside it are allowed either way. Restart-gated: it resolves into AgentDefaults.RestrictToWorkspace at boot. Ignored at runtime while OMNIPUS_AGENTS_DEFAULTS_RESTRICT_TO_WORKSPACE is set, which outranks it — see workspace_path_guard_env_override on the GET response.
              * @example false
              */
             workspace_path_guard?: boolean;
@@ -13322,6 +13271,11 @@ export interface components {
              * @example false
              */
             run_isolated?: boolean;
+            /**
+             * @description True: in every run of this task, and in the helpers it starts, each step set to Ask waits for a person, as in a chat with Auto-approve off. False or absent: the task runs by itself, also where Auto-approve is off, and waits only before steps that ask under Auto-approve too. A tool or shell command set to Deny is refused either way. A change counts from the next run. An agent can turn this on, never off.
+             * @example false
+             */
+            ask_before_approval_steps?: boolean;
             /**
              * @description Task priority from 1 (highest) to 5 (lowest). Defaults to 3.
              * @default 3
@@ -13406,7 +13360,7 @@ export interface components {
              * @example 3
              */
             readonly effective_max_attempts?: number;
-            /** @description Website logins a person approved for this task's unattended runs (spec browser-agent-parity FR-051). Changed only through `approved_login_references` in the create and update requests, by a signed-in person. All approvals end when the task gets another agent. Absent when there are none. */
+            /** @description Website logins a person approved for the runs of this task that start without a person (spec browser-agent-parity FR-051). Changed only by a signed-in person: through `approved_login_references` in the create and update requests, or by approving the card with which such a run asks for a login. All approvals end when the task gets another agent. Absent when there are none. */
             approved_logins?: components["schemas"]["TaskApprovedLogin"][];
             trigger?: components["schemas"]["TaskTrigger"];
             /**
@@ -16100,7 +16054,7 @@ export interface components {
                 /** @description Why it is skipped (type_not_supported). */
                 reason?: string;
             }[];
-            /** @description Items the import changes or leaves out (for example skill_dropped, mcp_binding_dropped, tool_policy_tightened, provider_not_configured, field_not_carried, unfinished_import_found). */
+            /** @description Items the import changes or leaves out (for example skill_dropped, mcp_binding_dropped, provider_not_configured, field_not_carried, unfinished_import_found). */
             warnings: {
                 /**
                  * @description Machine-readable warning code.
@@ -16201,7 +16155,7 @@ export interface components {
                 /** @description The workspace the agent joined. */
                 workspace_id: string;
             }[];
-            /** @description Items the import changed or left out. code is a free string; each warning carries a plain-language message written by the server. Codes emitted today - changed_since_preview: the install changed after the preview, the import used the current state; main_chat_pending: an imported agent's main chat could not be created yet; audit_off: audit logging was switched off when the import ran, so nothing was written to the audit log; audit_failed: audit logging was on but the write failed (never both, CA ruling 70); skill_bound_local: an agent uses the skill of the same name already installed here; skill_dropped: an agent's skill is neither in the package nor installed here, so it is left out; skill_renamed: a skill was added under a new name because the name was taken here; skill_kept_yours: the skill installed here differs from the package and is kept as it is; connector_renamed: a connector was added under a new name because the name was taken here; mcp_binding_dropped: connector assignments are not imported; tool_policy_dropped: tool policies for tools this install does not have were left out; tool_policy_tightened: an allow on an always-ask tool became ask; provider_not_configured: the agent's model provider is not set up here; field_not_carried: a legacy field was left out; runtime_settings_removed: a worker's environment overrides and extra CLI arguments were not imported; memory_kept_yours: memory files already here were kept as they are; member_not_available: team members not on this install were left out with their delegation lines; member_not_allowed: team members not allowed on this workspace's team were left out with their delegation lines; member_unaccounted: team members not part of this import were left out with their delegation lines; heartbeats_off: team members' heartbeats arrive turned off; delegation_depth_lowered: delegation lines deeper than this install allows were shortened to its limit; after_commit_failed: the import is complete but a finishing step for an item did not run; result_unavailable: an item's result could not be read, the list shows the plan. */
+            /** @description Items the import changed or left out. code is a free string; each warning carries a plain-language message written by the server. Codes emitted today - changed_since_preview: the install changed after the preview, the import used the current state; main_chat_pending: an imported agent's main chat could not be created yet; audit_off: audit logging was switched off when the import ran, so nothing was written to the audit log; audit_failed: audit logging was on but the write failed (never both, CA ruling 70); skill_bound_local: an agent uses the skill of the same name already installed here; skill_dropped: an agent's skill is neither in the package nor installed here, so it is left out; skill_renamed: a skill was added under a new name because the name was taken here; skill_kept_yours: the skill installed here differs from the package and is kept as it is; connector_renamed: a connector was added under a new name because the name was taken here; mcp_binding_dropped: connector assignments are not imported; tool_policy_dropped: tool policies for tools this install does not have were left out; provider_not_configured: the agent's model provider is not set up here; field_not_carried: a legacy field was left out; runtime_settings_removed: a worker's environment overrides and extra CLI arguments were not imported; memory_kept_yours: memory files already here were kept as they are; member_not_available: team members not on this install were left out with their delegation lines; member_not_allowed: team members not allowed on this workspace's team were left out with their delegation lines; member_unaccounted: team members not part of this import were left out with their delegation lines; heartbeats_off: team members' heartbeats arrive turned off; delegation_depth_lowered: delegation lines deeper than this install allows were shortened to its limit; after_commit_failed: the import is complete but a finishing step for an item did not run; result_unavailable: an item's result could not be read, the list shows the plan. */
             warnings: {
                 /**
                  * @description Machine-readable warning code.
@@ -16922,6 +16876,11 @@ export interface components {
              */
             run_isolated: boolean;
             /**
+             * @description Optional. True: every step set to Ask waits for a person in the runs of this task; see `Task.ask_before_approval_steps`. Omitted means false.
+             * @example false
+             */
+            ask_before_approval_steps?: boolean;
+            /**
              * @description Task priority from 1 (highest) to 5 (lowest). Defaults to 3.
              * @default 3
              * @example 3
@@ -17032,6 +16991,11 @@ export interface components {
              * @example false
              */
             run_isolated?: boolean;
+            /**
+             * @description Optional. True: every step set to Ask waits for a person in the runs of this task; false clears it; see `Task.ask_before_approval_steps`. Counts from the next run. Omitted leaves it unchanged.
+             * @example true
+             */
+            ask_before_approval_steps?: boolean;
             /**
              * @description New free-form description.
              * @example Revised notes.
@@ -17155,7 +17119,7 @@ export interface components {
         };
         /**
          * TaskApprovedLogin
-         * @description One website login a person approved for a task, so that an unattended run of that task may type it (spec browser-agent-parity FR-051). It names exactly one stored version of the login: replacing or deleting that login ends the approval, and it never passes to the new version. Never carries a password.
+         * @description One website login a person approved for a task, so that a run of that task that starts without a person may type it (spec browser-agent-parity FR-051). It names exactly one stored version of the login: replacing or deleting that login ends the approval, and it never passes to the new version. Never carries a password.
          */
         TaskApprovedLogin: {
             /**
@@ -17702,7 +17666,7 @@ export interface components {
          */
         ToolApprovalActionRequest: {
             /**
-             * @description Action to take on this approval. deny — reject this single invocation. allow_once — allow this single invocation only; nothing is recorded. allow_for — allow this invocation AND record a timed allowance for the agent named on the card, for `duration` (C-26). On an ordinary tool card it covers the whole tool; on a bash card the exact command or command family per `scope`; on a pre-flight card the path or addresses the card named; on a skill permission card the skill's permission part. Never offered for an always-ask tool (today exactly set_channel_outbound; answered with 400, checked first) or for an exact-action tool (environment_setup, request_mount, send_email, browser_evaluate, set_config; answered with 409). cancel — dismiss this approval without approving the invocation; distinct from deny, stores nothing. approve_version — store a trust approval of the card's skill revision and release this load (skill trust card). approve_version_allow_for — store the trust approval and a timed allowance of the skill's permission part for `duration`, then release the load (skill combined card). The former value "allow" is refused with 400 "This choice is no longer offered. Choose Approve Once or a time limit."
+             * @description Action to take on this approval. deny — reject this single invocation. allow_once — allow this single invocation only; nothing is recorded. allow_for — allow this invocation AND record a timed allowance for the agent named on the card, for `duration` (C-26). On an ordinary tool card it covers the whole tool; on a bash card the exact command or command family per `scope`; on a pre-flight card the path or addresses the card named; on a skill permission card the skill's permission part. Never offered for an exact-action tool (environment_setup, request_mount, send_email, browser_evaluate, set_config, set_channel_outbound; answered with 409). cancel — dismiss this approval without approving the invocation; distinct from deny, stores nothing. approve_version — store a trust approval of the card's skill revision and release this load (skill trust card). approve_version_allow_for — store the trust approval and a timed allowance of the skill's permission part for `duration`, then release the load (skill combined card). The former value "allow" is refused with 400 "This choice is no longer offered. Choose Approve Once or a time limit."
              * @example allow_once
              * @enum {string}
              */
@@ -18659,8 +18623,8 @@ export interface components {
              */
             status: "ok" | "broken";
             /**
-             * @description Present only when the resolved target is broad but not refused (FR-7.4/ FR-7.6) — e.g. the operator's home directory, the filesystem root, or a folder that CONTAINS $OMNIPUS_HOME. Names exactly what the grant covers. Absent (not an empty string) when the target warranted no warning.
-             * @example mounting "/Users/operator" contains this Omnipus installation's own data directory (/Users/operator/.omnipus) — the installation's own secrets remain protected independently of this mount, but every OTHER file under /Users/operator becomes writable by any agent on this workspace
+             * @description Present only when the resolved target is broad but not refused (FR-7.4/ FR-7.6) — e.g. the operator's home directory, the filesystem root, or a folder that CONTAINS $OMNIPUS_HOME. Names the folder and says that agents in this workspace can change files in all of it. Absent (not an empty string) when the target warranted no warning.
+             * @example "/Users/operator" is a large folder. Agents in this workspace can change files in this whole folder. Attach a smaller folder if you can.
              */
             warning?: string;
             /**
@@ -19249,7 +19213,7 @@ export interface components {
              */
             timed_out: boolean;
             /**
-             * @description True when the assignee's effective `bash` policy for this command was `deny`, or `ask` (which resolves to deny unattended) — criterion is scored `unmet` (fail-closed, ADR D2 rule 2).
+             * @description True when the assignee's effective `bash` policy for this command was `deny`, or `ask` without Auto-approve or God Mode, because nobody can answer a check. The check of a task with ask_before_approval_steps off runs as under Auto-approve, also where the global switch is off. The criterion is scored `unmet` (fail-closed, ADR D2 rule 2).
              * @example false
              */
             policy_denied: boolean;
@@ -23425,7 +23389,7 @@ export interface operations {
                     "application/json": components["schemas"]["Agent"];
                 };
             };
-            /** @description Bad request — missing or invalid field. Also refused, nothing saved: a tool policy of allow for an always-ask tool — "set_channel_outbound always asks for approval; it can be set to ask or deny, not allow" (channels spec FR-037, T-10 rows 15-16). */
+            /** @description Bad request — missing or invalid field. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -23444,7 +23408,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Spec omnipus-system-agent K12, §6.2 (FR-022; landing 1, WU-2): a per-agent tool policy of `ask` for Omnipus is refused — "Omnipus takes no per-agent Ask; set Ask globally or use Deny". `deny` is accepted. No writes occurred. To return Omnipus to an always-ask tool such as set_channel_outbound, clear the per-agent entry: inheritance restores always-ask only while the global policy is not deny (with a global deny the tool stays off; channels spec FR-037, T-10 rows 8-9). */
+            /** @description Spec omnipus-system-agent K12, §6.2 (FR-022; landing 1, WU-2): a per-agent tool policy of `ask` for Omnipus is refused — "Omnipus takes no per-agent Ask; set Ask globally or use Deny". `deny` is accepted. No writes occurred. To give Omnipus back a tool such as set_channel_outbound, clear the per-agent entry: Omnipus then inherits the global policy, and the tool works again only while that policy is not deny. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -23668,7 +23632,7 @@ export interface operations {
                     "application/json": components["schemas"]["AgentToolsResponse"];
                 };
             };
-            /** @description Bad request — missing or invalid field. Also refused, nothing saved: a tool policy of allow for an always-ask tool — "set_channel_outbound always asks for approval; it can be set to ask or deny, not allow" (channels spec FR-037, T-10 rows 15-16). */
+            /** @description Bad request — missing or invalid field. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -23698,7 +23662,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Spec omnipus-system-agent K13, §6.2 (FR-022; landing 1, WU-2): a per-agent tool policy of `ask` for Omnipus is refused — "Omnipus takes no per-agent Ask; set Ask globally or use Deny". `deny` is accepted. No writes occurred. To return Omnipus to an always-ask tool such as set_channel_outbound, clear the per-agent entry: inheritance restores always-ask only while the global policy is not deny (with a global deny the tool stays off; channels spec FR-037, T-10 rows 8-9). */
+            /** @description Spec omnipus-system-agent K13, §6.2 (FR-022; landing 1, WU-2): a per-agent tool policy of `ask` for Omnipus is refused — "Omnipus takes no per-agent Ask; set Ask globally or use Deny". `deny` is accepted. No writes occurred. To give Omnipus back a tool such as set_channel_outbound, clear the per-agent entry: Omnipus then inherits the global policy, and the tool works again only while that policy is not deny. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -24066,7 +24030,7 @@ export interface operations {
                     "application/json": components["schemas"]["ToolApprovalResponse"];
                 };
             };
-            /** @description Malformed body or unknown action; nothing stored. Texts: action allow (a screen from before the upgrade) → "This choice is no longer offered. Choose Approve Once or a time limit."; allow_for or approve_version_allow_for without duration or with another value → "Choose 1 hour, 3 hours or 1 day."; duration with any other action → "A time limit applies only to Allow for."; allow_for for an always-ask tool → "set_channel_outbound always asks for approval; it can be set to ask or deny, not allow". */
+            /** @description Malformed body or unknown action; nothing stored. Texts: action allow (a screen from before the upgrade) → "This choice is no longer offered. Choose Approve Once or a time limit."; allow_for or approve_version_allow_for without duration or with another value → "Choose 1 hour, 3 hours or 1 day."; duration with any other action → "A time limit applies only to Allow for." */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -24077,6 +24041,15 @@ export interface operations {
             };
             /** @description Missing or invalid bearer token. */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The card asks whether a task may use a website login, and the caller approved it without being a signed-in person (CLI token, or development-bypass mode). The ErrorResponse `code` is "person_session_required". Nothing is stored or typed, and the card stays open. Only approving is refused: deny and cancel stay open to every caller who may answer cards. */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -24111,7 +24084,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description The trust approval could not be stored (C-24 step 1): "Could not save the approval. Nothing was changed." The card stays open for another answer until the approval times out. */
+            /** @description The trust approval (C-24 step 1), or the approval of a website login for a task, could not be stored: "Could not save the approval. Nothing was changed." The card stays open for another answer until the approval times out, if it has a time limit. */
             500: {
                 headers: {
                     [name: string]: unknown;
@@ -24165,7 +24138,7 @@ export interface operations {
                     "application/json": components["schemas"]["PermissionSettings"];
                 };
             };
-            /** @description Nothing stored. Texts include "Nothing to change." (no key named), a null member or value (naming the key), "`<key>` is not a known skill.", "`<key>` is listed twice.", "Use allow, ask or deny." (skill_trust), "`<tool>` has no permission of its own." (ToolSearch, Skill), a locked level, allow for an always-ask tool, and today's tool-key validation errors. */
+            /** @description Nothing stored. Texts include "Nothing to change." (no key named), a null member or value (naming the key), "`<key>` is not a known skill.", "`<key>` is listed twice.", "Use allow, ask or deny." (skill_trust), "`<tool>` has no permission of its own." (ToolSearch, Skill), a locked level, and today's tool-key validation errors. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -24197,36 +24170,6 @@ export interface operations {
                      *       "error": "The settings were saved, but could not be applied to running agents. Retry applying the change, or restart Omnipus."
                      *     }
                      */
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    getExecProxyStatus: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Exec proxy runtime state. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ExecProxyStatus"];
-                };
-            };
-            401: components["responses"]["401Unauthorized"];
-            /** @description Method not allowed. */
-            405: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
@@ -26129,7 +26072,7 @@ export interface operations {
                     "application/json": components["schemas"]["ConfigView"];
                 };
             };
-            /** @description Retention or Performance guard, protected agent defaults, a log level change while OMNIPUS_LOG_LEVEL is set, a merged result that does not decode, or a refused image model. Nothing was written. */
+            /** @description Retention or Performance guard, protected agent defaults, a configured MCP server left out, a log level change while OMNIPUS_LOG_LEVEL is set, a merged result that does not decode, or a refused image model. Nothing was written. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -29492,7 +29435,10 @@ export interface operations {
     };
     deleteMcpServer: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description When true, the request only finishes the clean-up of a server that is already removed, and never removes a configured server. Without it, a configured server is removed; if none has this name, the request finishes what an earlier removal left, or answers 404. */
+                cleanup_only?: boolean;
+            };
             header?: never;
             path: {
                 /** @description MCP server ID. */
@@ -29502,7 +29448,20 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description MCP server deleted. */
+            /** @description The removal is saved, and nothing is left to clean up or refresh. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        status: "removed";
+                        id: string;
+                    };
+                };
+            };
+            /** @description Only with `cleanup_only`. Nothing is left to clean up. */
             204: {
                 headers: {
                     [name: string]: unknown;
@@ -29512,6 +29471,24 @@ export interface operations {
             400: components["responses"]["400BadRequest"];
             401: components["responses"]["401Unauthorized"];
             404: components["responses"]["404NotFound"];
+            /** @description Only with `cleanup_only`. A server with this name is configured, for example because it was added again. Nothing was changed. Code `mcp_server_configured`. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The removal could not be saved, or it was saved but something is left to do. The second case has the code `mcp_server_removal_unfinished`, and its message says what is left. Repeating the request with `cleanup_only` tries that again, as long as the gateway was not restarted. A request with `cleanup_only` also answers this code when the settings cannot be read; nothing was changed then. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             503: components["responses"]["503BypassActive"];
         };
     };
@@ -33896,7 +33873,6 @@ export type AuditEntry = components["schemas"]["AuditEntry"];
 export type AuditLogResponse = components["schemas"]["AuditLogResponse"];
 export type AuditLogToggle = components["schemas"]["AuditLogToggle"];
 export type RateLimitConfig = components["schemas"]["RateLimitConfig"];
-export type ExecProxyStatus = components["schemas"]["ExecProxyStatus"];
 export type PromptGuardResponse = components["schemas"]["PromptGuardResponse"];
 export type PendingRestartEntry = components["schemas"]["PendingRestartEntry"];
 export type GatewayRestartResponse = components["schemas"]["GatewayRestartResponse"];

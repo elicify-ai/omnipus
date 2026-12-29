@@ -95,14 +95,14 @@ func q7FollowupSavedTurn(t *testing.T, f *wu6Fixture, events agent.EventSubscrip
 // R-Q4(a/d), T-10 and S-29, now for ordinary chat agents too. Two IDENTICAL
 // calls keep the same revision by making no-op saves, so grants cannot hide a
 // missing fresh card. The changed-value save is a separate positive case.
-func TestQ7FollowupQ4_ChatCapableAgentsAlwaysAskInEveryConsentMode(t *testing.T) {
+func TestQ7FollowupQ4_ChatCapableAgentsFollowConsentMode(t *testing.T) {
 	for _, tc := range []struct {
 		name, grant            string
 		god, auto, legacyAllow bool
 	}{
 		{name: "Ask"}, {name: "GodMode", god: true}, {name: "Auto", auto: true},
 		{name: "RememberedGrant", grant: "exact"}, {name: "InheritedGrantGodAndAuto", grant: "inherited", god: true, auto: true},
-		{name: "StoredAllowStillAsksInGodMode", god: true, legacyAllow: true},
+		{name: "StoredAllowRunsInGodMode", god: true, legacyAllow: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := q7Fixture(t, "telegram", "telegram", "jim")
@@ -123,28 +123,48 @@ func TestQ7FollowupQ4_ChatCapableAgentsAlwaysAskInEveryConsentMode(t *testing.T)
 			}
 			require.Equal(t, tc.grant != "", grants.IsAllowed(sid, "mia", "set_channel_outbound", args), "instrument: actual matching grant state")
 			var previous string
-			for _, callID := range []string{"q4-first", "q4-identical-repeat"} {
-				if previous == "" {
+			for i, callID := range []string{"q4-first", "q4-identical-repeat"} {
+				if i == 0 {
 					f.provider.setDefaultScript(q7Script(callID, args))
 				} else {
 					f.provider.appendDefaultScript(q7Script(callID, args))
 				}
 				events := q7FollowupStartAs(t, f, sid, "mia")
+				if tc.god || tc.auto || tc.legacyAllow {
+					q7FollowupSavedTurn(t, f, events, sid)
+					require.Zero(t, cq2RequestCount(f, sid, callID))
+					t13AssertOutbound(t, f, "telegram", "reply_only", []string{})
+					require.Equal(t, args["expected_revision"], t14Read(t, f, "telegram").Revision)
+					require.Equal(t, tc.grant != "", grants.IsAllowed(sid, "mia", "set_channel_outbound", args), "Auto and God Mode never record a new grant")
+					continue
+				}
 				entry := q7PendingOrFailOnTurnEnd(t, f, events, sid, callID)
 				require.Equal(t, "mia", entry.AgentID)
 				require.NotEqual(t, previous, entry.ApprovalID, "Q4/T-10: fresh approval identity for every identical call")
 				cq2RequireCardModelArguments(t, args, entry.Args)
 				previous = entry.ApprovalID
-				// C-26: the remembering answer is "Allow for"; the always-ask tool keeps its 400.
+				// C-26 / #2305 §1: on the exact-action tool, the remembering answer
+				// "Allow for" is refused with the standard 409 conflict text.
 				refused := t14Request(t, f, http.MethodPost, "/api/v1/tool-approvals/"+entry.ApprovalID, `{"action":"allow_for","duration":"1h"}`, true)
-				require.Equal(t, http.StatusBadRequest, refused.Code)
-				require.JSONEq(t, `{"error":"`+q7AlwaysAskText+`"}`, refused.Body.String())
+				require.Equal(t, http.StatusConflict, refused.Code)
+				require.JSONEq(t, `{"error":"This choice is not available for this request."}`, refused.Body.String())
 				rec := t14Request(t, f, http.MethodPost, "/api/v1/tool-approvals/"+entry.ApprovalID, `{"action":"allow_once"}`, true)
 				require.Equal(t, http.StatusOK, rec.Code)
 				q7FollowupSavedTurn(t, f, events, sid)
 				t13AssertOutbound(t, f, "telegram", "reply_only", []string{})
 				require.Equal(t, args["expected_revision"], t14Read(t, f, "telegram").Revision)
 				require.Equal(t, tc.grant != "", grants.IsAllowed(sid, "mia", "set_channel_outbound", args), "Q4: approve-once never records a new grant")
+			}
+			if tc.god || tc.auto || tc.legacyAllow {
+				// The identical-call controls above cannot prove the writer changed data.
+				const callID = "outbound-change"
+				args := q7Args("telegram", "agent_may_start", t14Read(t, f, "telegram").Revision, []string{"222"})
+				f.provider.appendDefaultScript(q7Script(callID, args))
+				events := q7FollowupStartAs(t, f, sid, "mia")
+				q7FollowupSavedTurn(t, f, events, sid)
+				require.Zero(t, cq2RequestCount(f, sid, callID))
+				t13AssertOutbound(t, f, "telegram", "agent_may_start", []string{"telegram:222"})
+				require.NotEqual(t, args["expected_revision"], t14Read(t, f, "telegram").Revision)
 			}
 		})
 	}
@@ -203,20 +223,35 @@ func TestQ7FollowupQ4_ChatCapableOwnConnectionRefusesBeforeAnyCard(t *testing.T)
 	}
 }
 
-func TestQ7FollowupQ4_OrdinaryUnattendedRunRefusesEvenWithRememberedGrant(t *testing.T) {
-	f := q7Fixture(t, "telegram", "telegram", "jim")
-	sid := q7FollowupCaller(t, f, "mia", true, true)
-	args := q7Args("telegram", "agent_may_start", t14Read(t, f, "telegram").Revision, []string{"222"})
-	require.True(t, f.al.ApprovalGrants().Record(sid, "mia", "set_channel_outbound", args))
-	require.True(t, f.al.ApprovalGrants().IsAllowed(sid, "mia", "set_channel_outbound", args))
-	before := t13Before(t, f)
-	f.provider.setDefaultScript(q7Script("q4-unattended", args))
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	_, err := f.al.ProcessScheduled(ctx, "mia", sid, "change posting policy", "webchat", "q4-unattended")
-	require.NoError(t, err)
-	require.Empty(t, f.reg.pendingApprovals(), "T-10 R13: unattended run cannot wait for an absent person")
-	require.Contains(t, f.provider.lastToolResult(), "denied", "instrument: the scripted ask call was attempted and refused, not silently omitted")
-	require.NotContains(t, f.provider.lastToolResult(), `"status":"saved"`)
-	t13Unchanged(t, f, before)
+func TestQ7FollowupQ4_OrdinaryUnattendedRunFollowsConsentMode(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		name := "both_off"
+		if enabled {
+			name = "God_Mode_and_Auto"
+		}
+		t.Run(name, func(t *testing.T) {
+			f := q7Fixture(t, "telegram", "telegram", "jim")
+			sid := q7FollowupCaller(t, f, "mia", enabled, enabled)
+			args := q7Args("telegram", "agent_may_start", t14Read(t, f, "telegram").Revision, []string{"222"})
+			require.True(t, f.al.ApprovalGrants().Record(sid, "mia", "set_channel_outbound", args))
+			require.True(t, f.al.ApprovalGrants().IsAllowed(sid, "mia", "set_channel_outbound", args))
+			before := t13Before(t, f)
+			f.provider.setDefaultScript(q7Script("q4-unattended", args))
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			_, err := f.al.ProcessScheduled(ctx, "mia", sid, "change posting policy", "webchat", "q4-unattended")
+			require.NoError(t, err)
+			require.Empty(t, f.reg.pendingApprovals(), "T-10 R13: unattended run cannot wait for an absent person")
+			if enabled {
+				var result map[string]any
+				require.NoError(t, json.Unmarshal([]byte(f.provider.lastToolResult()), &result))
+				require.Equal(t, "saved", result["status"])
+				t13AssertOutbound(t, f, "telegram", "agent_may_start", []string{"telegram:222"})
+				return
+			}
+			require.Contains(t, f.provider.lastToolResult(), "denied", "instrument: the scripted ask call was attempted and refused, not silently omitted")
+			require.NotContains(t, f.provider.lastToolResult(), `"status":"saved"`)
+			t13Unchanged(t, f, before)
+		})
+	}
 }

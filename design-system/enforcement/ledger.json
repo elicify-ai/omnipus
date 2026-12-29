@@ -1091,15 +1091,6 @@
       "expiryCheckpoint": "C6"
     },
     {
-      "fingerprint": "bcec787e53fac7037e68f5201adab7dd7c9b833fefbd6665d729602d38fc65a2",
-      "ruleId": "controls/shadcn-low-level-import",
-      "path": "src/components/settings/ExecProxyStatusCard.tsx",
-      "syntax": "import { RestartConfirmDialog } from \"src/components/ui/RestartConfirmDialog\"",
-      "owner": "C5 Lane 6: Settings, providers, connectors and policy controls",
-      "replacement": "Relocate `import { RestartConfirmDialog } from \"src/components/ui/RestartConfirmDialog\"`: import the public primitive/composite from the library entry instead of the low-level shadcn/ui internal; if the required public part does not exist yet, propose it through the lead.",
-      "expiryCheckpoint": "C5"
-    },
-    {
       "fingerprint": "bdfdb002fb26ea95e989c92821d5a2b87bc51723198273794250c61871dc1266",
       "ruleId": "ts-colors/raw-color",
       "path": "src/components/settings/AuditLogViewer.tsx",
@@ -7060,11 +7051,6 @@
       "reason": "Vitest test file (exact .test/.spec js|jsx|ts|tsx suffix). Test-only styling debt never ships; verified not imported by any non-test source file (proof + limits: dist/design-system-baseline/cli-lanes/glm-boundary-registry-evidence.md)."
     },
     {
-      "path": "src/components/settings/ExecProxyStatusCard.test.tsx",
-      "kind": "test",
-      "reason": "Vitest test file (exact .test/.spec js|jsx|ts|tsx suffix). Test-only styling debt never ships; verified not imported by any non-test source file (proof + limits: dist/design-system-baseline/cli-lanes/glm-boundary-registry-evidence.md)."
-    },
-    {
       "path": "src/components/settings/GatewayRestartModal.test.tsx",
       "kind": "test",
       "reason": "Vitest test file (exact .test/.spec js|jsx|ts|tsx suffix). Test-only styling debt never ships; verified not imported by any non-test source file (proof + limits: dist/design-system-baseline/cli-lanes/glm-boundary-registry-evidence.md)."
@@ -9128,6 +9114,11 @@
       "path": "src/components/screens/taskLoginsReopened.test.tsx",
       "kind": "test",
       "reason": "Exact test-only boundary for #2306: mounts the existing application-classified ToastContainer beside the real task panel so a failed save shows the real visible message. The application-only import is confined to this test; no production consumer, public export, scanner rule, or assertion is changed."
+    },
+    {
+      "path": "src/components/skills/useExternalServices.remove.test.tsx",
+      "kind": "test",
+      "reason": "Exact test-only boundary: mounts the existing application-classified ToastContainer beside the real removal flow so an unfinished removal shows the real visible message. The application-only import is confined to this test; no production consumer, public export, scanner rule, or assertion is changed."
     },
     {
       "path": "src/components/chat/composer/ModelPicker.delivery-and-recovery.test.tsx",

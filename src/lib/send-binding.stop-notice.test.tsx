@@ -1,4 +1,5 @@
 // #1428 step 2 RED. Spec B-24, B-27, BR-25, BR-25g.
+import { llmErrorUserMessages } from '@/lib/api/generated/llm-error-messages'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act } from 'react'
 import { fireEvent, screen } from '@testing-library/react'
@@ -136,6 +137,7 @@ function registerNotStoppedNoticeCases(): void {
     const bubble = useChatStore.getState().sessionsById['chat-a']?.messagesById?.['live-bubble-1']
     expect(bubble?.status, 'BR-25b: the answer is not frozen').not.toBe('interrupted')
     expect(document.body.textContent ?? '', 'BR-25b: no (interrupted)').not.toContain('(interrupted)')
+    expect(document.body.textContent ?? '', 'BR-25b: no false Stop sentence').not.toContain(llmErrorUserMessages.turn_canceled)
     expect(stopButton()).toBeEnabled()
     expect(screen.getByText(NOTICE), 'BR-25b: the notice is shown').toBeTruthy()
   })

@@ -15,9 +15,9 @@
 // tool call — the tenth included.
 //
 // READ-ONLY CALLS ARE NOT RECORDED PER CALL. browser_list_tabs,
-// browser_screenshot, browser_get_text and browser_wait inject nothing and
-// change nothing; auditing them would bury the seven calls that matter under
-// the four that do not. The write-class set is not a second list maintained
+// browser_screenshot, browser_get_text and ordinary browser_wait calls don't
+// act on the page. A checkbox tick by Omnipus is recorded as its own action,
+// not as an entry for the wait. The write-class set is not a second list maintained
 // alongside the control-lock's: it IS the controlledResult-gated set (§14
 // rule 3), and writeClassBrowserTools below is asserted against the code that
 // gates them.
@@ -36,6 +36,7 @@ package browser
 import (
 	"context"
 	"log/slog"
+	"maps"
 	"net/url"
 	"strings"
 	"sync/atomic"
@@ -201,10 +202,23 @@ func (b *browserAudit) recordBrowserAction(
 			"tool", toolName)
 		return
 	}
+	b.emitBrowserAction(ctx, key, owner, toolName, targetHost, nil)
+}
+
+func (b *browserAudit) emitBrowserAction(
+	ctx context.Context, key BrowsingKey, owner TabOwner, toolName, targetHost string, extra map[string]any,
+) {
 	log := b.auditLogger()
 	if log == nil {
 		return
 	}
+	details := map[string]any{
+		"workspace_id": key.WorkspaceID(),
+		"browsing_key": key.String(),
+		"tab_owner":    owner.String(),
+		"host":         targetHost,
+	}
+	maps.Copy(details, extra)
 	entry := &audit.Entry{
 		Timestamp: time.Now().UTC(),
 		Event:     audit.EventBrowserAction,
@@ -212,12 +226,7 @@ func (b *browserAudit) recordBrowserAction(
 		AgentID:   tools.ToolAgentID(ctx),
 		SessionID: tools.ToolTranscriptSessionID(ctx),
 		Tool:      toolName,
-		Details: map[string]any{
-			"workspace_id": key.WorkspaceID(),
-			"browsing_key": key.String(),
-			"tab_owner":    owner.String(),
-			"host":         targetHost,
-		},
+		Details:   details,
 	}
 	if err := log.Log(entry); err != nil {
 		slog.Error("browser audit: action log write failed",
