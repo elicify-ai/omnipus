@@ -41,6 +41,7 @@ func TestDedicatedInputPeerExpiryRecoversOnSameNativeChannels(t *testing.T) {
 	key := func(kind string, seq int) generated.BrowserInputFrame {
 		frame := releaseBudgetFrame(kind, seq, seq)
 		frame.Type = "browser_input"
+		frame.TabId = "t1"
 		return frame
 	}
 	first := key("key_down", 1)

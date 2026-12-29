@@ -18,6 +18,7 @@ import {
   type WorkspaceMemberConfig,
   type WorkspaceUpdateRequest,
 } from '@/lib/api'
+import { refreshAgentsAndTeams } from '@/lib/agentAndTeamLists'
 import { queryClient } from '@/lib/queryClient'
 import { useUiStore } from '@/store/ui'
 import { isApiError } from '@/lib/api-error'
@@ -186,8 +187,7 @@ export async function removeWorkspaceMember(workspace: Workspace, agentId: strin
 
 /** Refresh every cache the sidebar roster and its consumers read. */
 export function invalidateWorkspaceRoster(): void {
-  void queryClient.invalidateQueries({ queryKey: ['workspaces'] })
-  void queryClient.invalidateQueries({ queryKey: ['agents'] })
+  refreshAgentsAndTeams(queryClient, { changedHere: true })
 }
 
 /**
