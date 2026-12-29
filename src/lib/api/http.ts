@@ -100,6 +100,26 @@ function transportError(
   })
 }
 
+/** The page-lifecycle generation a request keeps from its start. */
+export function currentUnloadGeneration(): number {
+  return unloadGeneration
+}
+
+/**
+ * The error for an answer whose body stopped arriving because the page went
+ * away after the request started; undefined when the page stayed, and the
+ * failure is judged as usual. Same cancel as before the headers, but marked:
+ * the server had already answered, so a write must not be sent again.
+ */
+export function answerCutOffByLeaving(cause: unknown, startedAtGeneration: number): ApiError | undefined {
+  if (unloadGeneration === startedAtGeneration) return undefined
+  return new ApiError(0, 'Network unavailable. Check your connection.', {
+    cause,
+    code: REQUEST_CANCELLED_CODE,
+    answerCutOff: true,
+  })
+}
+
 // Increment the API-schema-error counter AND emit a production telemetry
 // event. Rate-limited inside logError so a contract-drift flood doesn't
 // spam the log collector. Dev builds skip telemetry (they already get the
@@ -573,6 +593,9 @@ async function performRequest<T>(
     if (isAbortedBodyRead(cause, init?.signal)) {
       throw cause
     }
+    // Never a malformed response, and never an empty success.
+    const cutOff = answerCutOffByLeaving(cause, startedAtGeneration)
+    if (cutOff) throw cutOff
     // A JSON-parse failure on a body with no Content-Length header is the
     // common shape of an empty 2xx (some gateways omit Content-Length on a
     // bodyless 200/202 instead of using 204). For a caller that passed NO
