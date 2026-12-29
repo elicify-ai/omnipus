@@ -20,10 +20,13 @@ the script or test for each.
   indistinguishable from video, so a WebRTC failure silently degraded to the
   slow path and looked normal — a fallback nobody can detect hides the real
   defect indefinitely.
-- A WebRTC failure must be VISIBLE: a persistent error naming the real reason
-  (`translateWebRTCFallbackReason` from `@/lib/browserWebRTC`, used in
-  `BrowserLiveView.tsx` — it surfaces capability-gate reasons too) plus Retry.
-  Never a blank panel, never a silent degrade.
+- A WebRTC failure must be VISIBLE (#2334): picture and input reconnect by
+  themselves; the last picture stays, dimmed after 2 s; 15 s after the first
+  sign of trouble the panel shows "The live view isn't connected." with one
+  Retry that starts both connections. Never a blank panel, never a silent
+  degrade. The real reason (`translateWebRTCFallbackReason` from
+  `@/lib/browserWebRTC`, capability-gate reasons too) goes to the log, not on
+  screen. The four texts and their rules live in `browserLiveNotice.ts`.
 - The ban is on the LIVE path only: JPEG in `browser_screenshot`, media
   resize, uploads, and the library preview is out of the guard's scope.
 

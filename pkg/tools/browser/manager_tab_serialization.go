@@ -27,11 +27,13 @@ func (m *BrowserManager) activeTargetSnapshot(sessionID string) (context.Context
 // Legacy APIs have no caller context. Bound admission by their configured page
 // timeout; after admission their existing operation budgets remain in force.
 func (m *BrowserManager) acquireLegacyTabCommand(sessionID string) (func(), error) {
-	timeout := m.PageTimeout()
-	if timeout <= 0 {
-		timeout = liveTabCommandTimeout
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	return m.acquireTabCommand(context.Background(), sessionID)
+}
+
+// acquireTabCommand waits for its turn at most the page timeout, and not longer
+// than the caller.
+func (m *BrowserManager) acquireTabCommand(caller context.Context, sessionID string) (func(), error) {
+	ctx, cancel := context.WithTimeout(caller, m.tabCommandLimit())
 	defer cancel()
 	return m.acquireLiveTabCommand(ctx, sessionID)
 }
@@ -79,7 +81,12 @@ func (m *BrowserManager) publishCurrentTabSnapshot(sessionID string, se *session
 // The original session accompanies the list so each later adoption can qualify
 // its lifetime; historically tracked openers may close after this snapshot.
 func (m *BrowserManager) reconcileTargetSnapshot(sessionID string) ([]*target.Info, map[target.ID]struct{}, *sessionEntry, error) {
-	release, err := m.acquireLegacyTabCommand(sessionID)
+	return m.listTargetsFor(context.Background(), sessionID)
+}
+
+// listTargetsFor is reconcileTargetSnapshot for a caller that can stop waiting.
+func (m *BrowserManager) listTargetsFor(caller context.Context, sessionID string) ([]*target.Info, map[target.ID]struct{}, *sessionEntry, error) {
+	release, err := m.acquireTabCommand(caller, sessionID)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -104,6 +111,7 @@ func (m *BrowserManager) reconcileTargetSnapshot(sessionID string) ([]*target.In
 	}
 
 	timeoutCtx, cancel := context.WithTimeout(execCtx, reconcileTargetListTimeout)
+	defer context.AfterFunc(caller, cancel)()
 	infos, lerr := listTargets(timeoutCtx)
 	cancel()
 	if lerr != nil {

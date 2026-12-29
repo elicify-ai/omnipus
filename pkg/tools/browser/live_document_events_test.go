@@ -11,10 +11,8 @@ import (
 	"time"
 
 	"github.com/chromedp/cdproto/cdp"
-	"github.com/chromedp/cdproto/input"
 	"github.com/chromedp/cdproto/network"
 	"github.com/chromedp/cdproto/page"
-	"github.com/chromedp/chromedp"
 	"github.com/stretchr/testify/require"
 )
 
@@ -43,9 +41,9 @@ func newDocumentEventFixture(t *testing.T) *documentEventFixture {
 			f.mu.Lock()
 			loader := f.loader
 			f.mu.Unlock()
-			fixtureValue[*page.GetFrameTreeReturns](result).FrameTree = &page.FrameTree{Frame: &cdp.Frame{ID: "main", LoaderID: loader}}
+			fixtureValue[*page.GetFrameTreeResult](result).FrameTree = &page.FrameTree{Frame: &cdp.Frame{ID: "main", LoaderID: loader}}
 		case "Page.createIsolatedWorld":
-			fixtureValue[*page.CreateIsolatedWorldReturns](result).ExecutionContextID = 71
+			fixtureValue[*page.CreateIsolatedWorldResult](result).ExecutionContextID = 71
 		case "Runtime.evaluate":
 			f.paintOnce.Do(func() { close(f.paintEntered) })
 			select {
@@ -54,7 +52,7 @@ func newDocumentEventFixture(t *testing.T) *documentEventFixture {
 			case <-f.paint:
 			}
 		case "Page.getNavigationHistory":
-			fixtureValue[*page.GetNavigationHistoryReturns](result).CurrentIndex = 0
+			fixtureValue[*page.GetNavigationHistoryResult](result).CurrentIndex = 0
 		case "Page.stopLoading":
 			f.stopCalls.Add(1)
 		default:
@@ -62,11 +60,11 @@ func newDocumentEventFixture(t *testing.T) *documentEventFixture {
 		}
 		return nil
 	})
-	f.lv.runCDP = func(ctx context.Context, timeout time.Duration, actions ...chromedp.Action) error {
+	f.lv.runCDP = func(ctx context.Context, timeout time.Duration, actions ...tabAction) error {
 		for _, action := range actions {
 			switch action.(type) {
-			case documentPaintAction, chromedp.ActionFunc, historyBackInputAction, *page.StopLoadingParams:
-				if err := action.Do(cdp.WithExecutor(ctx, executor)); err != nil {
+			case documentPaintAction, tabActionFunc, historyBackInputAction, *tabCommand[cdp.Empty]:
+				if err := action.Do(ctx, executor); err != nil {
 					return err
 				}
 			default:
@@ -93,7 +91,8 @@ func TestLiveDocumentEventsRetireOldWorkAndAwaitPaint(t *testing.T) {
 		f.watch.onEvent(&page.EventFrameStartedNavigating{FrameID: "subframe", LoaderID: "ignored"})
 		require.Equal(t, f.before, f.cs.FrameState(), "subframe retired main picture")
 		f.watch.onEvent(&page.EventFrameStartedNavigating{FrameID: "main", LoaderID: "first"})
-		require.False(t, f.cs.AcceptsInputGeneration(f.before.CaptureID, f.before.Generation))
+		require.Greater(t, f.cs.FrameState().Generation, f.before.Generation)
+		require.False(t, f.cs.FrameState().Ready)
 		f.commit("first")
 		<-f.paintEntered
 		require.Zero(t, f.cs.FrameState().Width, "navigation acknowledgement authorized unpainted document")
@@ -185,73 +184,79 @@ func TestLiveDocumentPendingResizeWaitsForMeasuredCompletion(t *testing.T) {
 	})
 }
 
-func TestLiveDocumentQueuedEventBlocksInputBeforeWorkerRuns(t *testing.T) {
+func TestLiveDocumentQueuedEventRetiresPictureWhenProcessed(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := newDocumentEventFixture(t)
 		f.watch.events = make(chan liveDocumentEvent, 2)
 		f.watch.enqueue(&page.EventFrameStartedNavigating{FrameID: "main", LoaderID: "next"})
-		err := f.lv.dispatchInputContext(context.Background(), "viewer", inputWithTestPicture(f.before, LiveInput{Kind: "text", Text: "old picture"}))
-		require.Error(t, err)
-		require.True(t, IsBenignLiveInputError(err))
+		require.Equal(t, f.before, f.cs.FrameState(), "the worker has not processed the navigation yet")
 		go f.watch.processEvents()
 		synctest.Wait()
-		require.False(t, f.watch.inputPending(), "processed event remained queued")
+		require.Empty(t, f.watch.events, "processed event remained queued")
+		require.Greater(t, f.cs.FrameState().Generation, f.before.Generation)
 		require.False(t, f.cs.FrameState().Ready, "processed navigation failed to retire old picture")
 	})
 }
 
 func TestLiveDocumentListenerNeverWaitsForManagerAndFailsClosedOnOverflow(t *testing.T) {
-	f := newDocumentEventFixture(t)
-	f.watch.events = make(chan liveDocumentEvent, 1)
-	ctx, cancel := context.WithCancel(f.watch.ctx)
-	defer cancel()
-	f.watch.ctx, f.watch.cancel = ctx, cancel
-	f.mgr.mu.Lock()
-	done := make(chan struct{})
-	go func() {
-		f.watch.enqueue(&page.EventFrameStartedNavigating{FrameID: "main", LoaderID: "first"})
-		f.watch.enqueue(&page.EventFrameStartedNavigating{FrameID: "main", LoaderID: "second"})
-		close(done)
-	}()
-	select {
-	case <-done:
-	case <-time.After(time.Second):
+	synctest.Test(t, func(t *testing.T) {
+		f := newDocumentEventFixture(t)
+		f.watch.events = make(chan liveDocumentEvent, 1)
+		ctx, cancel := context.WithCancel(f.watch.ctx)
+		defer cancel()
+		f.watch.ctx, f.watch.cancel = ctx, cancel
+		f.mgr.mu.Lock()
+		done := make(chan struct{})
+		go func() {
+			f.watch.enqueue(&page.EventFrameStartedNavigating{FrameID: "main", LoaderID: "first"})
+			f.watch.enqueue(&page.EventFrameStartedNavigating{FrameID: "main", LoaderID: "second"})
+			close(done)
+		}()
+		select {
+		case <-done:
+		case <-time.After(time.Second):
+			f.mgr.mu.Unlock()
+			t.Fatal("protocol reader waited for a browser command's manager lock")
+		}
 		f.mgr.mu.Unlock()
-		t.Fatal("protocol reader waited for a browser command's manager lock")
-	}
-	f.mgr.mu.Unlock()
-	require.True(t, f.watch.failed.Load())
-	require.ErrorIs(t, f.watch.ctx.Err(), context.Canceled)
-	require.True(t, f.watch.inputPending(), "overflow silently accepted incomplete document history")
+		synctest.Wait()
+		require.True(t, f.watch.failed.Load())
+		require.ErrorIs(t, f.watch.ctx.Err(), context.Canceled)
+		require.Len(t, f.watch.events, 1, "overflow must leave the admitted event visible to the stopped observer")
+		require.True(t, documentChangeOpen(f.cs), "overflow must open a page change before marking the watcher stopped")
+	})
 }
 
 func TestLiveDocumentInitializationRetainsItsOriginalWork(t *testing.T) {
 	for _, scenario := range []string{"new input", "ignored subframe", "no history", "failure after replacement"} {
 		t.Run(scenario, func(t *testing.T) {
+			const failure = "original initialization failed"
+			var logs string
+			if scenario == "failure after replacement" {
+				logs = recordDocumentDiagnostics(t)
+			}
 			synctest.Test(t, func(t *testing.T) {
 				f := newDocumentEventFixture(t)
 				f.watch.frameID, f.watch.loaderID = "", ""
 				f.watch.events = make(chan liveDocumentEvent, 16)
 				entered, finishRead, initialized := make(chan struct{}), make(chan struct{}), make(chan struct{})
-				statuses := make(chan string, 4)
-				f.lv.statusSinks = map[string]StatusSink{"viewer": func(message string) { statuses <- message }}
 				var first atomic.Bool
 				previous := f.lv.runCDP
-				f.lv.runCDP = func(ctx context.Context, timeout time.Duration, actions ...chromedp.Action) error {
+				f.lv.runCDP = func(ctx context.Context, timeout time.Duration, actions ...tabAction) error {
 					if len(actions) == 1 {
-						if action, ok := actions[0].(chromedp.ActionFunc); ok && first.CompareAndSwap(false, true) {
+						if action, ok := actions[0].(tabActionFunc); ok && first.CompareAndSwap(false, true) {
 							close(entered)
 							<-finishRead
 							if scenario == "failure after replacement" {
-								return errors.New("original initialization failed")
+								return errors.New(failure)
 							}
-							return action.Do(cdp.WithExecutor(ctx, liveInputExecutor(func(_ context.Context, method string, params, result any) error {
+							return action.Do(ctx, liveInputExecutor(func(_ context.Context, method string, params, result any) error {
 								if method != "Page.getFrameTree" {
 									return fmt.Errorf("unexpected initial command %s", method)
 								}
-								fixtureValue[*page.GetFrameTreeReturns](result).FrameTree = &page.FrameTree{Frame: &cdp.Frame{ID: "main", LoaderID: "original"}}
+								fixtureValue[*page.GetFrameTreeResult](result).FrameTree = &page.FrameTree{Frame: &cdp.Frame{ID: "main", LoaderID: "original"}}
 								return nil
-							})))
+							}))
 						}
 					}
 					return previous(ctx, timeout, actions...)
@@ -287,47 +292,12 @@ func TestLiveDocumentInitializationRetainsItsOriginalWork(t *testing.T) {
 				case "ignored subframe", "no history":
 					require.Len(t, f.commands, 1, "initial discovery left a safe unchanged page pending")
 				case "failure after replacement":
-					require.Empty(t, statuses, "old initialization error was reported against replacement capture")
+					require.Zero(t, countDocumentDiagnostics(t, logs, documentDiagnosticContains(failure)), "obsolete discovery failure must not be logged as the replacement's failure")
+					require.Empty(t, f.commands, "obsolete discovery sent a capture request after replacement")
 				}
 			})
 		})
 	}
-}
-
-func TestLiveDocumentTransitionCancelsAdmittedOldPictureInput(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		f := newDocumentEventFixture(t)
-		entered := make(chan struct{})
-		previous := f.lv.runCDP
-		f.lv.runCDP = func(ctx context.Context, timeout time.Duration, actions ...chromedp.Action) error {
-			if len(actions) == 1 {
-				if _, ok := actions[0].(*input.InsertTextParams); ok {
-					close(entered)
-					<-ctx.Done()
-					return ctx.Err()
-				}
-			}
-			return previous(ctx, timeout, actions...)
-		}
-		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
-		result := make(chan error, 1)
-		go func() {
-			result <- f.lv.dispatchInputContext(ctx, "viewer", inputWithTestPicture(f.before, LiveInput{Kind: "text", Text: "old picture"}))
-		}()
-		<-entered
-		f.watch.onEvent(&page.EventFrameStartedNavigating{FrameID: "main", LoaderID: "next"})
-		synctest.Wait()
-		select {
-		case err := <-result:
-			require.ErrorIs(t, err, context.Canceled)
-			require.True(t, IsBenignLiveInputError(err), "ordinary page replacement must not force a connection error")
-		default:
-			cancel()
-			<-result
-			t.Error("retired picture left admitted input alive until its unrelated request timeout")
-		}
-	})
 }
 
 // Err may observe cancellation just before it returns. This controlled context

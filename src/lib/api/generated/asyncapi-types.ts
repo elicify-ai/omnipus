@@ -53,6 +53,7 @@ export type WsFrameType =
   | "notification_changed"
   | "notification_deleted"
   | "notification_cleared"
+  | "system_line"
   | "browser_attach"
   | "browser_input"
   | "browser_control"
@@ -141,7 +142,7 @@ export interface WorkflowStart {
 }
 
 export interface SecretRecipientDisplay {
-  kind: "provider_key" | "mcp_env" | "channel_credential" | "mailbox_password" | "agent_private" | "program" | "unbound";
+  kind: "provider_key" | "mcp_env" | "channel_credential" | "mailbox_password" | "agent_private" | "program" | "website_login" | "website_step" | "unbound";
   lines: Array<string>;
   program_id?: string;
 }
@@ -149,6 +150,7 @@ export interface SecretRecipientDisplay {
 export interface SecretRequestField {
   key: string;
   label: string;
+  plain?: boolean;
 }
 
 export interface SecretRequestFrame {
@@ -172,7 +174,7 @@ export interface SecretRequestFrame {
 export interface SecretRequestResolvedFrame {
   type: "secret_request_resolved";
   request_id: string;
-  state: "submitted" | "cancelled" | "stopped" | "interrupted" | "refused";
+  state: "submitted" | "cancelled" | "stopped" | "interrupted" | "refused" | "expired";
   session_id?: string;
   root_session_id?: string;
 }
@@ -181,7 +183,7 @@ export interface SessionStateSecretRequest {
   request_id: string;
   session_id: string;
   root_session_id?: string;
-  state: "pending" | "submitted" | "cancelled" | "stopped" | "interrupted" | "refused";
+  state: "pending" | "submitted" | "cancelled" | "stopped" | "interrupted" | "refused" | "expired";
   program_generation?: number;
   continuation_unconfirmed?: boolean;
   acting_agent_id: string;
@@ -462,23 +464,32 @@ export interface DoneFrame {
 }
 
 export interface LLMError {
-  code: "media_unsupported" | "media_too_large" | "provider_rejected" | "request_too_large" | "provider_auth_failed" | "rate_limited" | "quota_billing" | "network" | "provider_stalled" | "provider_empty_reply" | "content_policy" | "context_too_long" | "tool_args" | "tool_call_truncated" | "schema" | "agent_not_configured" | "workspace_unavailable" | "model_unavailable" | "model_retired" | "needs_provider" | "model_unassigned" | "turn_canceled" | "turn_timed_out" | "judge_time_limit" | "judge_conclusion_failed" | "delegated_task_limit" | "context_window_unknown" | "bad_model" | "provider_request_rejected" | "model_route_unavailable" | "external_cli_invalid_args" | "external_cli_model_unavailable" | "external_cli_needs_signin" | "external_cli_failed" | "external_cli_turn_limit" | "external_cli_upstream_refused" | "provider_error" | "agent_request_limit" | "tool_assembly_duplicate" | "transcript_save_failed" | "goal_state_unavailable" | "external_cli_not_found" | "external_cli_invalid_config" | "model_list_unavailable" | "delegation_not_resumable" | "unknown";
+  code: "media_unsupported" | "media_too_large" | "provider_rejected" | "request_too_large" | "provider_auth_failed" | "rate_limited" | "quota_billing" | "network" | "provider_stalled" | "provider_empty_reply" | "content_policy" | "context_too_long" | "tool_args" | "tool_call_truncated" | "schema" | "agent_not_configured" | "workspace_unavailable" | "model_unavailable" | "model_retired" | "needs_provider" | "model_unassigned" | "turn_canceled" | "turn_timed_out" | "judge_time_limit" | "judge_conclusion_failed" | "delegated_task_limit" | "context_window_unknown" | "bad_model" | "provider_request_rejected" | "model_route_unavailable" | "external_cli_invalid_args" | "external_cli_model_unavailable" | "external_cli_needs_signin" | "external_cli_failed" | "external_cli_turn_limit" | "external_cli_upstream_refused" | "provider_error" | "agent_request_limit" | "tool_assembly_duplicate" | "transcript_save_failed" | "reply_not_saved" | "goal_state_unavailable" | "external_cli_not_found" | "external_cli_invalid_config" | "model_list_unavailable" | "delegation_not_resumable" | "unknown";
   message: string;
   retryable: boolean;
+  provider_says?: string;
+  failure_class?: "network" | "api";
   detail?: string;
   facts?: {
     provider?: string;
     model?: string;
     request_id?: string;
+    http_status?: number;
+    host?: string;
   };
-  provider_message?: boolean;
+  message_assembled?: boolean;
 }
 
 export interface LLMErrorReplay {
-  code: "media_unsupported" | "media_too_large" | "provider_rejected" | "request_too_large" | "provider_auth_failed" | "rate_limited" | "quota_billing" | "network" | "provider_stalled" | "provider_empty_reply" | "content_policy" | "context_too_long" | "tool_args" | "tool_call_truncated" | "schema" | "agent_not_configured" | "workspace_unavailable" | "model_unavailable" | "model_retired" | "needs_provider" | "model_unassigned" | "turn_canceled" | "turn_timed_out" | "judge_time_limit" | "judge_conclusion_failed" | "delegated_task_limit" | "context_window_unknown" | "bad_model" | "provider_request_rejected" | "model_route_unavailable" | "external_cli_invalid_args" | "external_cli_model_unavailable" | "external_cli_needs_signin" | "external_cli_failed" | "external_cli_turn_limit" | "external_cli_upstream_refused" | "provider_error" | "agent_request_limit" | "tool_assembly_duplicate" | "transcript_save_failed" | "goal_state_unavailable" | "external_cli_not_found" | "external_cli_invalid_config" | "model_list_unavailable" | "delegation_not_resumable" | "unknown";
+  code: "media_unsupported" | "media_too_large" | "provider_rejected" | "request_too_large" | "provider_auth_failed" | "rate_limited" | "quota_billing" | "network" | "provider_stalled" | "provider_empty_reply" | "content_policy" | "context_too_long" | "tool_args" | "tool_call_truncated" | "schema" | "agent_not_configured" | "workspace_unavailable" | "model_unavailable" | "model_retired" | "needs_provider" | "model_unassigned" | "turn_canceled" | "turn_timed_out" | "judge_time_limit" | "judge_conclusion_failed" | "delegated_task_limit" | "context_window_unknown" | "bad_model" | "provider_request_rejected" | "model_route_unavailable" | "external_cli_invalid_args" | "external_cli_model_unavailable" | "external_cli_needs_signin" | "external_cli_failed" | "external_cli_turn_limit" | "external_cli_upstream_refused" | "provider_error" | "agent_request_limit" | "tool_assembly_duplicate" | "transcript_save_failed" | "reply_not_saved" | "goal_state_unavailable" | "external_cli_not_found" | "external_cli_invalid_config" | "model_list_unavailable" | "delegation_not_resumable" | "unknown";
   message: string;
   retryable: boolean;
-  provider_message?: boolean;
+  message_assembled?: boolean;
+  facts?: {
+    host?: string;
+  };
+  provider_says?: string;
+  failure_class?: "network" | "api";
 }
 
 export interface ErrorFrame {
@@ -538,6 +549,13 @@ export interface BashSessionResult {
   startedAt?: number;
 }
 
+export interface CreateImageResult {
+  path: string;
+  shown: boolean;
+  library_ref?: LibraryRef;
+  saved_as?: "PNG" | "JPEG" | "WebP";
+}
+
 export interface DelegationFailure {
   error: "delegation_denied";
   reason: string;
@@ -573,6 +591,14 @@ export interface ToolArgumentRefusal {
   tool: string;
   size_chars: number;
   cap_chars: number;
+}
+
+export interface ImageFailed {
+  error: "image_failed";
+  kind: "not_set_up" | "sign_in_again" | "no_credit" | "plan_used_up" | "refused" | "connection_dropped" | "other";
+  reason: string;
+  message: string;
+  tool: string;
 }
 
 export interface ToolResultRecallMark {
@@ -697,6 +723,12 @@ export interface ReplayMessageFrame {
   reply_to_message_id?: string;
   participant?: ChatParticipant;
   reply_to_participant?: ChatParticipant;
+  attachments?: Array<{
+    type: "image" | "audio" | "video" | "file";
+    path: string;
+    size: number;
+    mime_type: string;
+  }>;
   timestamp?: string;
   agent_id?: string;
   model?: string;
@@ -768,6 +800,10 @@ export interface ProviderRetryFrame {
   attempt: number;
   max_attempts: number;
   error_code: string;
+  reason?: "dns_failure" | "connection_refused" | "network_unreachable" | "tls_failure" | "timed_out" | "connection_dropped" | "http_status" | "invalid_response" | "unknown";
+  http_status?: number;
+  text: string;
+  provider_says?: string;
   seq?: number;
 }
 
@@ -811,6 +847,9 @@ export interface ProviderFallbackFrame {
   answered_model: string;
   unavailable_model: string;
   unavailable_code: "rate_limited" | "model_retired" | "model_not_found";
+  text: string;
+  provider_says?: string;
+  failure_class?: "network" | "api";
   seq?: number;
 }
 
@@ -820,10 +859,13 @@ export interface ProviderFallbackNote {
   session_id: string;
   entry_id: string;
   timestamp: string;
+  turn_id?: string;
   answered_model?: string;
   unavailable_model?: string;
   unavailable_code?: "rate_limited" | "model_retired" | "model_not_found";
   message: string;
+  provider_says?: string;
+  failure_class?: "network" | "api";
 }
 
 export interface LibraryChangedFrame {
@@ -889,7 +931,7 @@ export interface ToolApprovalRequiredFrame {
   agent_id: string;
   session_id: string;
   turn_id: string;
-  expires_in_ms: number;
+  expires_in_ms?: number;
   workspace_id?: string;
   segments?: Array<CommandSegmentInfo>;
   offered_actions: Array<"allow_once" | "allow_for" | "deny" | "cancel" | "approve_version" | "approve_version_allow_for">;
@@ -970,7 +1012,7 @@ export interface SessionStatePendingApproval {
   session_id: string;
   tool_name: string;
   agent_id: string;
-  expires_in_ms: number;
+  expires_in_ms?: number;
   workspace_id?: string;
   offered_actions: Array<"allow_once" | "allow_for" | "deny" | "cancel" | "approve_version" | "approve_version_allow_for">;
   allow_durations: Array<"1h" | "3h" | "1d">;
@@ -1120,7 +1162,7 @@ export interface NotificationTarget {
 
 export interface Notification {
   id: string;
-  type: "approval_requested" | "question_asked" | "goal_paused" | "task_started" | "task_finished" | "task_failed" | "schedule_finished" | "schedule_failed" | "goal_reached" | "goal_given_up" | "provider_unreachable" | "provider_error" | "provider_quota_exhausted" | "provider_rate_limited" | "provider_connections_failing" | "connection_restored" | "resources_low" | "concurrency_reduced" | "knowledge_drift" | "stop_notice";
+  type: "approval_requested" | "question_asked" | "goal_paused" | "task_started" | "task_finished" | "task_failed" | "schedule_finished" | "schedule_failed" | "goal_reached" | "goal_given_up" | "provider_unreachable" | "provider_error" | "provider_quota_exhausted" | "provider_rate_limited" | "provider_connections_failing" | "connection_restored" | "resources_low" | "concurrency_reduced" | "knowledge_drift";
   category: "needs_you" | "tasks_plans" | "system_wide";
   severity: "info" | "success" | "warning" | "error" | "needs_you";
   title: string;
@@ -1190,8 +1232,6 @@ export interface BrowserInputFrame {
   text?: string;
   modifiers?: number;
   url?: string;
-  capture_generation?: number;
-  capture_id?: string;
   input_epoch?: number;
   control_epoch?: number;
   reliable_seq?: number;
@@ -1278,7 +1318,8 @@ export interface BrowserWebRTCStateFrame {
   type: "browser_webrtc_state";
   session_id?: string;
   available: boolean;
-  reason?: "disabled" | "not_capable" | "lite_build" | "error" | "multi_agent_capture_denied" | "ingest_timeout";
+  reason?: "disabled" | "not_capable" | "lite_build" | "error" | "multi_agent_capture_denied" | "ingest_timeout" | "offer_superseded";
+  offer_id?: number;
   reason_detail?: string;
   has_audio?: boolean;
   active?: boolean;
@@ -1497,6 +1538,22 @@ export interface GoalOutcomeFrameOutcome {
   ended_at: string;
 }
 
+export interface SystemLine {
+  line_id: string;
+  line_type: "info" | "warning" | "error" | "resolved" | "needs_you";
+  text: string;
+  min_level: "normal" | "verbose";
+  created_at: string;
+}
+
+export interface SystemLineFrame {
+  type: "system_line";
+  session_id: string;
+  seq?: number;
+  history_origin?: HistoryEntryOrigin;
+  line: SystemLine;
+}
+
 export interface GoalOutcomeFrame {
   history_origin?: HistoryEntryOrigin;
   type: "goal_outcome";
@@ -1554,6 +1611,21 @@ export interface BrowserInputStateFrame {
   offer_id: number;
   state: "connecting" | "ready" | "failed" | "closed";
   reason?: string;
+}
+
+export interface BrowserInputFinishedFrame {
+  type: "browser_input_finished";
+  input_epoch: number;
+  control_epoch: number;
+  finished_through_seq: number;
+}
+
+export interface BrowserInputDroppedFrame {
+  type: "browser_input_dropped";
+  input_epoch: number;
+  control_epoch: number;
+  through_seq: number;
+  lost_unstarted: boolean;
 }
 
 export interface BrowserInputControlAckFrame {
@@ -1763,11 +1835,14 @@ export type WsFrame =
   | JudgeVerdictFrame
   | BrowserHandoverNoticeFrame
   | HelperEventFrame
+  | SystemLineFrame
   | GoalOutcomeFrame
   | KnowledgeIndexProgressFrame
   | BrowserInputOfferFrame
   | BrowserInputAnswerFrame
   | BrowserInputStateFrame
+  | BrowserInputFinishedFrame
+  | BrowserInputDroppedFrame
   | BrowserInputControlAckFrame
   | SessionSnapshotFrame
   | CatchUpCompleteFrame
@@ -1876,10 +1951,13 @@ export type ServerFrame =
   | JudgeVerdictFrame
   | BrowserHandoverNoticeFrame
   | HelperEventFrame
+  | SystemLineFrame
   | GoalOutcomeFrame
   | KnowledgeIndexProgressFrame
   | BrowserInputAnswerFrame
   | BrowserInputStateFrame
+  | BrowserInputFinishedFrame
+  | BrowserInputDroppedFrame
   | BrowserInputControlAckFrame
   | SessionSnapshotFrame
   | CatchUpCompleteFrame

@@ -65,15 +65,26 @@ func TestRouting1340_Provider400Reporting(t *testing.T) {
 			t.Fatalf("401 control code=%q, want provider_auth_failed", got.Code)
 		}
 	})
+	// The approved lines (notifications spec §13.2; wording baseline §1 rows
+	// provider_request_rejected and bad_model, the latter with "Pick a new
+	// model" per §13.2 of 2026-12-02). With no body there is nothing to quote
+	// (§13.3). With one, the provider's own message is quoted with the
+	// key-shaped part masked (§13.3, §15.1 rule M4).
+	const (
+		rejected   = "OpenRouter rejected the request for anthropic/claude-opus-4.6. Retry; if it repeats, please report it to the Omnipus.ai team."
+		notOffered = "OpenRouter doesn't offer the model anthropic/claude-opus-4.6: \"model unavailable [redacted]\". Pick a new model in the agent's settings."
+	)
 	cases := []struct {
-		name   string
-		err    error
-		reason string
+		name     string
+		err      error
+		reason   string
+		code     LLMErrorCode
+		sentence string
 	}{
-		{"sdk400_empty_body", routing1340SDKError(t, ""), "format"},
-		{"structured400_empty_body", &common.ProviderError{Status: http.StatusBadRequest}, "format"},
-		{"sdk400_bad_model", routing1340SDKError(t, `{"error":{"code":"model_not_found","message":"model unavailable sk-proj-routing1340canary"}}`), "bad_model"},
-		{"structured400_bad_model", &common.ProviderError{Status: http.StatusBadRequest, Body: `{"error":{"code":"model_not_found","message":"model unavailable sk-proj-routing1340canary"}}`}, "bad_model"},
+		{"sdk400_empty_body", routing1340SDKError(t, ""), "format", "provider_request_rejected", rejected},
+		{"structured400_empty_body", &common.ProviderError{Status: http.StatusBadRequest}, "format", "provider_request_rejected", rejected},
+		{"sdk400_bad_model", routing1340SDKError(t, `{"error":{"code":"model_not_found","message":"model unavailable sk-proj-routing1340canary"}}`), "bad_model", "bad_model", notOffered},
+		{"structured400_bad_model", &common.ProviderError{Status: http.StatusBadRequest, Body: `{"error":{"code":"model_not_found","message":"model unavailable sk-proj-routing1340canary"}}`}, "bad_model", "bad_model", notOffered},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -117,15 +128,20 @@ func TestRouting1340_Provider400Reporting(t *testing.T) {
 			if llm.Code == CodeUnknown || wire.Code != string(llm.Code) || wire.Message != text {
 				t.Errorf("known400 not preserved at wire: llm=%+v wire=%+v", llm, wire)
 			}
-			for _, want := range []string{provider, model, tc.reason} {
+			if llm.Code != tc.code || text != tc.sentence {
+				t.Errorf("terminal line: code=%q text=%q, want %q and %q", llm.Code, text, tc.code, tc.sentence)
+			}
+			for _, want := range []string{provider, model} {
 				if !strings.Contains(strings.ToLower(text), want) {
 					t.Errorf("safe terminal text lacks %q: %q", want, text)
 				}
 			}
-			if tc.reason == "format" && (!strings.Contains(text, "400") || !strings.Contains(text, "Bad Request")) {
-				t.Errorf("generic400 must name known HTTP rejection, not invent a model error: %q", text)
+			// The line carries no status code (spec §13.1, rule VS-2): a generic
+			// 400 keeps it in the facts and in the technical details.
+			if tc.reason == "format" && (wire.Facts == nil || wire.Facts.HttpStatus == nil || *wire.Facts.HttpStatus != http.StatusBadRequest || wire.Detail == nil || !strings.Contains(*wire.Detail, "status=400")) {
+				t.Errorf("generic400 must keep the HTTP status in facts and detail: facts=%+v detail=%v", wire.Facts, wire.Detail)
 			}
-			if wire.ProviderMessage == nil || !*wire.ProviderMessage {
+			if wire.MessageAssembled == nil || !*wire.MessageAssembled {
 				t.Error("wire must mark the safely assembled provider sentence for normal chat")
 			}
 			if wire.Facts == nil || wire.Facts.Provider == nil || *wire.Facts.Provider != provider || wire.Facts.Model == nil || *wire.Facts.Model != model {
@@ -142,7 +158,7 @@ func TestRouting1340_Provider400Reporting(t *testing.T) {
 				t.Fatalf("system error entries=%d, want1", len(entries))
 			}
 			entry := entries[0]
-			if entry.Type != session.EntryTypeSystem || entry.Status != "error" || entry.Content != text || entry.ErrorCode != string(llm.Code) || !entry.ProviderMessage || entry.ErrorRetryable {
+			if entry.Type != session.EntryTypeSystem || entry.Status != "error" || entry.Content != text || entry.ErrorCode != string(tc.code) || !entry.ProviderMessage || entry.ErrorRetryable {
 				t.Errorf("stored system error lost safe classification/identity: %+v; want %q", entry, text)
 			}
 			if strings.Contains(entry.Content, "sk-proj") {

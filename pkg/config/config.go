@@ -1012,9 +1012,13 @@ type AgentDefaults struct {
 	// 2026-10-19): an agent's chain is exactly its own configured pairs. A
 	// stale key in config.json is ignored with one load-time WARN
 	// (migration.go::warnRemovedModelFallbacks).
-	ImageModel          string   `json:"image_model,omitempty"           env:"OMNIPUS_AGENTS_DEFAULTS_IMAGE_MODEL"`
-	ImageModelFallbacks []string `json:"image_model_fallbacks,omitempty"`
-	MaxTokens           int      `json:"max_tokens"                      env:"OMNIPUS_AGENTS_DEFAULTS_MAX_TOKENS"`
+	// The keys image_model and image_model_fallbacks are retired (#2310 FR-06):
+	// they are no fields here, so a saved file that holds them loads like one
+	// with any other unknown key in this object.
+	// ImageCreationModel is the image model all agents use; nil = none chosen
+	// (#2310). A pointer, so that null clears it.
+	ImageCreationModel *ImageCreationModel `json:"image_creation_model,omitempty"`
+	MaxTokens          int                 `json:"max_tokens"                      env:"OMNIPUS_AGENTS_DEFAULTS_MAX_TOKENS"`
 	// context_window was deleted by ADR-066 D2 (FR-004, T066-09). The global
 	// default lives in ContextSettings.DefaultContextWindow (the `context`
 	// key, D9) and every agent's window is resolved by the D2 ladder
@@ -1598,13 +1602,14 @@ type GatewayConfig struct {
 	// Tool approval configuration (FR-016, SC-006).
 	// ToolApprovalTimeout is the seconds to wait for a user to approve/deny a
 	// tool call before auto-denying. 0 or negative uses the default (600 s —
-	// gateway.go::defaultToolApprovalTimeout, raised from 300 s per #594).
+	// DefaultToolApprovalTimeout, raised from 300 s per #594).
 	// Expiry always fails CLOSED: the call is denied with reason "timeout",
 	// never approved.
 	ToolApprovalTimeout int `json:"tool_approval_timeout,omitempty" env:"OMNIPUS_TOOL_APPROVAL_TIMEOUT"`
 	// ToolApprovalMaxPending is the maximum number of concurrently-pending tool
 	// approvals before new requests are auto-denied (FR-016, MAJ-009).
-	// 0 uses the spec default (64). Negative values are rejected at startup.
+	// 0, the value when nothing is set, means no limit. Negative values are
+	// rejected at startup.
 	ToolApprovalMaxPending int `json:"tool_approval_max_pending,omitempty" env:"OMNIPUS_TOOL_APPROVAL_MAX_PENDING"`
 
 	// ValidateInbound enables server-side JSON Schema validation of REST request
@@ -1821,10 +1826,6 @@ type CronToolsConfig struct {
 
 type ExecConfig struct {
 	ToolConfig `envPrefix:"OMNIPUS_TOOLS_EXEC_"`
-
-	// US-14: Route exec child process HTTP traffic through the local SSRF proxy.
-	// When true (default), HTTP_PROXY and HTTPS_PROXY are set on child processes.
-	EnableProxy bool `json:"enable_proxy,omitempty" env:"OMNIPUS_TOOLS_EXEC_ENABLE_PROXY"`
 }
 
 type SkillsToolsConfig struct {

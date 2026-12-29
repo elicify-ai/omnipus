@@ -8,34 +8,39 @@ import (
 	"time"
 
 	"github.com/chromedp/cdproto/browser"
+	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/emulation"
 	"github.com/chromedp/cdproto/page"
-	"github.com/chromedp/chromedp"
 	"github.com/elicify-ai/omnipus/pkg/logger"
 )
 
 type windowContentsSizeAction struct{ width, height int }
 
-func (a windowContentsSizeAction) Do(ctx context.Context) error {
-	id, _, err := browser.GetWindowForTarget().Do(ctx)
+func (a windowContentsSizeAction) Do(ctx context.Context, s cdp.Session) error {
+	window, err := cdp.Call(ctx, s, browser.GetWindowForTarget, browser.GetWindowForTargetParams{})
 	if err != nil {
 		return err
 	}
-	return browser.SetContentsSize(id).WithWidth(int64(a.width)).WithHeight(int64(a.height)).Do(ctx)
+	_, err = cdp.Call(ctx, s, browser.SetContentsSize, browser.SetContentsSizeParams{
+		WindowID: window.WindowID,
+		Width:    int64(a.width),
+		Height:   int64(a.height),
+	})
+	return err
 }
 
 // Inner dimensions include scrollbars; capture's CSS client dimensions do not.
 type viewportContentGeometryAction struct{ width, height, clientWidth, clientHeight *int }
 
-func (a viewportContentGeometryAction) Do(ctx context.Context) error {
+func (a viewportContentGeometryAction) Do(ctx context.Context, s cdp.Session) error {
 	var size struct {
 		Width  int `json:"width"`
 		Height int `json:"height"`
 	}
-	if err := chromedp.Evaluate(`({width:window.innerWidth,height:window.innerHeight})`, &size).Do(ctx); err != nil {
+	if err := evaluateScript(`({width:window.innerWidth,height:window.innerHeight})`, &size).Do(ctx, s); err != nil {
 		return err
 	}
-	w, h, err := readCSSLayoutViewport(ctx)
+	w, h, err := readCSSLayoutViewport(ctx, s)
 	if err != nil {
 		return err
 	}
@@ -81,12 +86,12 @@ type viewportFrameGeometryAction struct {
 	scale         *float64
 }
 
-func (a viewportFrameGeometryAction) Do(ctx context.Context) error {
-	w, h, err := readCSSLayoutViewport(ctx)
+func (a viewportFrameGeometryAction) Do(ctx context.Context, s cdp.Session) error {
+	w, h, err := readCSSLayoutViewport(ctx, s)
 	if err != nil {
 		return fmt.Errorf("layout viewport read: %w", err)
 	}
-	if err := chromedp.Evaluate("window.devicePixelRatio", a.scale).Do(ctx); err != nil {
+	if err := evaluateScript("window.devicePixelRatio", a.scale).Do(ctx, s); err != nil {
 		return fmt.Errorf("device pixel ratio read: %w", err)
 	}
 	*a.width, *a.height = int(w), int(h)
@@ -100,6 +105,9 @@ func (lv *LiveView) measureCaptureFrame(ctx context.Context, cs *CaptureSession)
 	}
 	if lv.mgr.CaptureSessionForPanel(lv.sessionID) != cs {
 		return CaptureFrameState{}, fmt.Errorf("browser live: capture replaced during viewport update")
+	}
+	if viewErr := lv.keepViewSize(ctx, active); viewErr != nil {
+		return CaptureFrameState{}, viewErr
 	}
 	var w, h int
 	var scale float64
@@ -137,7 +145,9 @@ func (lv *LiveView) acceptViewportConvergence(ctx, target context.Context, measu
 	}
 	width, height := lv.lastRequestedW, lv.lastRequestedH
 	lv.mu.Unlock()
-	if !manualResize {
+	// A tab with a view of its own never gets the size of the panel.
+	_, hasView := shownView(target)
+	if !manualResize && !hasView {
 		matches, err := lv.viewportMatchesRequest(ctx, measured, width, height)
 		if err != nil {
 			return err
@@ -198,9 +208,36 @@ func (lv *LiveView) applyViewportContext(caller, tabCtx context.Context, width, 
 // Chrome acknowledges window bounds. Correct the content area once before capture;
 // ordinary viewer resizes retain their existing measured-clamp behavior.
 func (lv *LiveView) applyViewportContextWithConvergence(caller, tabCtx context.Context, width, height int, scale float64, converge bool) (bool, error) {
+	for {
+		var applied bool
+		var err error
+		if _, shown := shownView(tabCtx); shown {
+			// The page keeps its view. The size is for the time after it.
+			if sizeErr := validateViewport(width, height, scale); sizeErr != nil {
+				return false, sizeErr
+			}
+			lv.mu.Lock()
+			lv.lastRequestedW, lv.lastRequestedH, lv.lastRequestedScale = width, height, scale
+			lv.mu.Unlock()
+			applied, err = lv.applyPageView(caller, tabCtx)
+		} else {
+			applied, err = lv.applyWindowViewport(caller, tabCtx, width, height, scale, converge)
+		}
+		if !errors.Is(err, errViewChanged) {
+			return applied, err
+		}
+	}
+}
+
+// applyWindowViewport is applyViewportContextWithConvergence for a tab that is
+// as large as its window.
+func (lv *LiveView) applyWindowViewport(caller, tabCtx context.Context, width, height int, scale float64, converge bool) (bool, error) {
 	var cs *CaptureSession
 	var ready CaptureFrameState
 	return lv.withViewportAdmission(caller, tabCtx, func(operation context.Context) (bool, error) {
+		if _, shown := shownView(tabCtx); shown {
+			return false, errViewChanged
+		}
 		if lv.mgr != nil {
 			cs = lv.mgr.CaptureSessionForPanel(lv.sessionID)
 		}
@@ -307,15 +344,30 @@ func (lv *LiveView) applyViewportContextWithConvergence(caller, tabCtx context.C
 			return anyApplied, nil
 		}
 	}, func(operation context.Context) error {
-		if cs != nil && ready.Generation != 0 && ready.Width > 0 && ready.Height > 0 && !cs.RecaptureFrameContext(operation, ready) {
-			current := cs.FrameState()
-			if current.CaptureID == ready.CaptureID && current.TargetID == ready.TargetID && current.Width == 0 && current.Height == 0 {
-				return nil // A newer document owns completion of the measured resize.
-			}
-			return fmt.Errorf("browser live: measured recapture was not admitted")
-		}
-		return nil
+		return recaptureMeasured(operation, cs, ready)
 	})
+}
+
+// recaptureMeasured starts the picture of a tab whose new size was measured.
+func recaptureMeasured(operation context.Context, cs *CaptureSession, ready CaptureFrameState) error {
+	if cs == nil || ready.Generation == 0 || ready.Width <= 0 || ready.Height <= 0 {
+		return nil
+	}
+	connection, _ := cs.CurrentIngestBinding()
+	if cs.RecaptureFrameContext(operation, ready) {
+		return nil
+	}
+	current := cs.FrameState()
+	if current.CaptureID == ready.CaptureID && current.TargetID == ready.TargetID && current.Width == 0 && current.Height == 0 {
+		return nil // A newer document owns completion of the measured resize.
+	}
+	if cs.reconnecting(connection) {
+		// The size is set, and the next connection asks for its picture.
+		logger.InfoCF("browser", "live view: the picture of the new size waits for the capture to reconnect", map[string]any{"width": ready.Width, "height": ready.Height})
+		return nil
+	}
+	cs.repeatRefusedPicture(ready)
+	return fmt.Errorf("browser live: measured recapture was not admitted")
 }
 
 // RefreshCaptureFrameContext measures and refreshes only the original panel's
@@ -328,6 +380,13 @@ func (r *LiveViewRegistry) RefreshCaptureFrameContext(caller context.Context, se
 	if !ok || expected == nil || lv.mgr == nil {
 		return fmt.Errorf("browser live: capture panel unavailable")
 	}
+	// A page watch that gave up cannot mark the picture of a feed built after it.
+	lv.mu.Lock()
+	if w := lv.documentWatch; w != nil && w.failed.Load() && lv.isActiveLocked() {
+		w.cancel()
+		lv.installDocumentWatchLocked(lv.listenCtx, lv.tabCtx, true)
+	}
+	lv.mu.Unlock()
 	tabCtx, _, err := lv.mgr.activeTargetSnapshot(sessionID)
 	if err != nil {
 		return err
@@ -360,14 +419,11 @@ func (r *LiveViewRegistry) RefreshCaptureFrameContext(caller context.Context, se
 		ready, snapshotErr = expected.BeginFrameTransition(measured.TargetID, measured.Width, measured.Height, measured.Scale)
 		return true, snapshotErr
 	}, func(operation context.Context) error {
-		if ready.Generation != 0 && ready.Width > 0 && ready.Height > 0 && !expected.RecaptureFrameContext(operation, ready) {
-			current := expected.FrameState()
-			if current.CaptureID == ready.CaptureID && current.TargetID == ready.TargetID && current.Width == 0 && current.Height == 0 {
-				return nil
-			}
-			return fmt.Errorf("browser live: measured refresh was not admitted")
+		if ready.Generation == 0 { // the size is the same
+			expected.askAgainAfterGivingUp(operation)
+			return nil
 		}
-		return nil
+		return recaptureMeasured(operation, expected, ready)
 	})
 	return err
 }
@@ -540,13 +596,13 @@ const (
 )
 
 // windowBoundsAction folds Browser.getWindowForTarget + Browser.setWindowBounds
-// into ONE chromedp.Action (test-seam review MEDIUM finding): the windowID no
-// longer needs to live in a variable shared across two chromedp.Tasks slice
-// entries — chromedp.Tasks runs its actions in order and aborts on the first
+// into one tabAction: the windowID no
+// longer needs to live in a variable shared across two actions — runTab
+// runs its actions in order and aborts on the first
 // error, so a two-entry [get, set] slice with an outer `var windowID
 // browser.WindowID` behaved identically to resolving and using it entirely
 // inside one action. Implemented as a small named type — rather than a bare
-// chromedp.ActionFunc closure — specifically so SetViewport's compensation
+// tabActionFunc closure — specifically so SetViewport's compensation
 // step is testable: live_test.go type-asserts the *requested* width/height
 // straight off this struct's exported-to-the-package fields, without ever
 // having to execute a real CDP round trip to observe them (a closure hides
@@ -568,7 +624,7 @@ type liveViewApplyViewportAdmitted struct {
 	width             int
 	height            int
 	deviceScaleFactor float64
-	run               func(timeout time.Duration, actions ...chromedp.Action) error
+	run               func(timeout time.Duration, actions ...tabAction) error
 	startActiveCtx    context.Context
 	scaleApplied      bool
 	actualW           int64
@@ -616,7 +672,7 @@ func (lv *LiveView) applyViewportAdmitted(caller, tabCtx, operationCtx context.C
 	// The input gate excludes all other viewport applies before this mutex.
 	// Keep browser executor values from tabCtx while limiting each stage to
 	// both its existing timeout and the caller's remaining lifetime.
-	av.run = func(timeout time.Duration, actions ...chromedp.Action) error {
+	av.run = func(timeout time.Duration, actions ...tabAction) error {
 		if err := viewportContextError(av.caller, av.operationCtx); err != nil {
 			return err
 		}
@@ -637,7 +693,7 @@ func (lv *LiveView) applyViewportAdmitted(caller, tabCtx, operationCtx context.C
 	// Browser.getWindowForTarget (which resolves the current tab's own window
 	// with no explicit target ID, because it is called "as a part of the
 	// session" — tabCtx IS that session) and Browser.setWindowBounds into one
-	// chromedp.Action. Routed through lv.runCDP, not the package-level
+	// tabAction. Routed through lv.runCDP, not the package-level
 	// runCDPWithTimeout, like every other CDP call site in this file.
 
 	switch av.resizeWindow() {
@@ -681,37 +737,37 @@ func (lv *LiveView) applyViewportAdmitted(caller, tabCtx, operationCtx context.C
 	return av.cacheMeasurement()
 }
 
-// validateAndRemember validates the requested viewport and records it with the active target at admission.
-func (av *liveViewApplyViewportAdmitted) validateAndRemember() liveViewApplyViewportAdmittedFlow {
-	if av.width < 1 || av.height < 1 || av.width > maxViewportDimension || av.height > maxViewportDimension {
-		av.ret0 = false
-		av.ret1 = false
-		av.ret2 = fmt.Errorf("browser live: viewport %dx%d out of range", av.width, av.height)
-		return liveViewApplyViewportAdmittedReturn
+// validateViewport refuses a size or sharpness that a tab cannot have.
+func validateViewport(width, height int, scale float64) error {
+	if width < 1 || height < 1 || width > maxViewportDimension || height > maxViewportDimension {
+		return fmt.Errorf("browser live: viewport %dx%d out of range", width, height)
 	}
-	if av.deviceScaleFactor < 1 || av.deviceScaleFactor > maxViewportScaleFactor {
+	if scale < 1 || scale > maxViewportScaleFactor {
 		// Reject rather than silently clamp (review finding): a caller asking
 		// for dsf 50 got no feedback at all under the old clamp, while an
 		// out-of-range width got an explicit error. Same input class, same
 		// treatment.
-		av.ret0 = false
-		av.ret1 = false
-		av.ret2 = fmt.Errorf("browser live: device scale factor %.2f out of range (1..%.0f)",
-			av.deviceScaleFactor, maxViewportScaleFactor)
-		return liveViewApplyViewportAdmittedReturn
+		return fmt.Errorf("browser live: device scale factor %.2f out of range (1..%.0f)",
+			scale, maxViewportScaleFactor)
 	}
 	// Combined ceiling. Each dimension and the scale factor are individually
 	// bounded above, but nothing bounded their PRODUCT: 8192x8192 at dsf 3 is
 	// inside every per-field limit and asks Chromium for a ~24576x24576
 	// physical surface — on the order of gigabytes of framebuffer, against the
 	// single shared Chrome backing the agent's browsing.
-	physicalPixels := float64(av.width) * float64(av.height) * av.deviceScaleFactor * av.deviceScaleFactor
+	physicalPixels := float64(width) * float64(height) * scale * scale
 	if physicalPixels > maxViewportPhysicalPixels {
-		av.ret0 = false
-		av.ret1 = false
-		av.ret2 = fmt.Errorf(
+		return fmt.Errorf(
 			"browser live: viewport %dx%d @%.1fx = %.0f physical pixels, over the %.0f ceiling",
-			av.width, av.height, av.deviceScaleFactor, physicalPixels, maxViewportPhysicalPixels)
+			width, height, scale, physicalPixels, maxViewportPhysicalPixels)
+	}
+	return nil
+}
+
+// validateAndRemember validates the requested viewport and records it with the active target at admission.
+func (av *liveViewApplyViewportAdmitted) validateAndRemember() liveViewApplyViewportAdmittedFlow {
+	if err := validateViewport(av.width, av.height, av.deviceScaleFactor); err != nil {
+		av.ret0, av.ret1, av.ret2 = false, false, err
 		return liveViewApplyViewportAdmittedReturn
 	}
 
@@ -793,9 +849,11 @@ func (av *liveViewApplyViewportAdmitted) resizeWindow() liveViewApplyViewportAdm
 
 // applyScale applies the requested device scale factor and reports a non-fatal degradation.
 func (av *liveViewApplyViewportAdmitted) applyScale() liveViewApplyViewportAdmittedFlow {
-	var scaleAction chromedp.Action = emulation.ClearDeviceMetricsOverride()
+	var scaleAction tabAction = newTabCommand(emulation.ClearDeviceMetricsOverride, cdp.Empty{})
 	if av.deviceScaleFactor > 1 {
-		scaleAction = emulation.SetDeviceMetricsOverride(0, 0, av.deviceScaleFactor, false)
+		scaleAction = newTabCommand(emulation.SetDeviceMetricsOverride, emulation.SetDeviceMetricsOverrideParams{
+			DeviceScaleFactor: av.deviceScaleFactor,
+		})
 	}
 	av.scaleApplied = true
 	if err := av.run(viewportScaleTimeout, scaleAction); err != nil {
@@ -1158,9 +1216,9 @@ const (
 // MEDIUM finding: the duplicated Page.GetLayoutMetrics closure in
 // SetViewport's read-back and rescaleToCSSViewport's cache-miss fetch is
 // factored into readCSSLayoutViewport, and this type is the one shared
-// chromedp.Action wrapper both call sites use around it). A small named type
+// tabAction wrapper both call sites use around it). A small named type
 // with pointer output fields, like windowBoundsAction, rather than a bare
-// chromedp.ActionFunc closure capturing outer variables — same rationale:
+// tabActionFunc closure capturing outer variables — same rationale:
 // live_test.go's scripted runCDP stubs need to write scripted width/height
 // values straight through w/h without executing a real CDP round trip.
 type layoutMetricsAction struct {
@@ -1244,21 +1302,22 @@ func (lv *LiveView) settleCSSViewport(tabCtx context.Context, targetW, targetH i
 	return 0, 0, lastErr
 }
 
-// Do implements chromedp.Action.
-func (a windowBoundsAction) Do(ctx context.Context) error {
-	windowID, _, werr := browser.GetWindowForTarget().Do(ctx)
+// Do implements tabAction.
+func (a windowBoundsAction) Do(ctx context.Context, s cdp.Session) error {
+	window, werr := cdp.Call(ctx, s, browser.GetWindowForTarget, browser.GetWindowForTargetParams{})
 	if werr != nil {
 		return fmt.Errorf("get window for target: %w", werr)
 	}
-	return browser.SetWindowBounds(windowID, &browser.Bounds{
-		Width:  int64(a.width),
-		Height: int64(a.height),
-	}).Do(ctx)
+	_, err := cdp.Call(ctx, s, browser.SetWindowBounds, browser.SetWindowBoundsParams{
+		WindowID: window.WindowID,
+		Bounds:   &browser.Bounds{Width: int64(a.width), Height: int64(a.height)},
+	})
+	return err
 }
 
-// Do implements chromedp.Action.
-func (a layoutMetricsAction) Do(ctx context.Context) error {
-	w, h, err := readCSSLayoutViewport(ctx)
+// Do implements tabAction.
+func (a layoutMetricsAction) Do(ctx context.Context, s cdp.Session) error {
+	w, h, err := readCSSLayoutViewport(ctx, s)
 	if err != nil {
 		return err
 	}
@@ -1274,17 +1333,14 @@ func (a layoutMetricsAction) Do(ctx context.Context) error {
 // cache-miss fetch) share exactly one implementation of the underlying
 // protocol call instead of two near-identical duplicated closures (review
 // MEDIUM finding).
-func readCSSLayoutViewport(ctx context.Context) (w, h int64, err error) {
-	// CDP GetLayoutMetrics returns 7 values and only two are meaningful here;
-	// naming five throwaways would be noisier than the blanks.
-	//nolint:dogsled // see above
-	_, _, _, cssLayout, _, _, lerr := page.GetLayoutMetrics().Do(ctx)
+func readCSSLayoutViewport(ctx context.Context, s cdp.Session) (w, h int64, err error) {
+	metrics, lerr := cdp.Call(ctx, s, page.GetLayoutMetrics, cdp.Empty{})
 	if lerr != nil {
 		return 0, 0, lerr
 	}
-	if cssLayout != nil {
-		w = cssLayout.ClientWidth
-		h = cssLayout.ClientHeight
+	if layout := metrics.CSSLayoutViewport; layout != nil {
+		w = layout.ClientWidth
+		h = layout.ClientHeight
 	}
 	return w, h, nil
 }

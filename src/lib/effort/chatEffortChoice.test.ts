@@ -95,7 +95,7 @@ describe('runWebEffortCommand — when no model is set', () => {
     expectRefusedWithoutSettingOrStoring(replies, OLD_SENTENCE)
   })
 
-  it('keeps the pick-a-model sentence when loading the agent list failed', async () => {
+  it('explains that the agent model could not load and offers Retry', async () => {
     await queryClient
       .fetchQuery<Agent[]>({
         queryKey: ['agents'],
@@ -105,7 +105,8 @@ describe('runWebEffortCommand — when no model is set', () => {
       .catch(() => undefined)
     expect(queryClient.getQueryState(['agents'])?.status, 'fixture: the agent list failed').toBe('error')
     const replies = runCommand()
-    expectRefusedWithoutSettingOrStoring(replies, OLD_SENTENCE)
+    expectRefusedWithoutSettingOrStoring(replies,
+      "This agent's model could not be loaded, so its effort options are unknown. Open the model list and press Retry.")
   })
 })
 

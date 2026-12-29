@@ -323,6 +323,9 @@ func runProgramsPlacesVariant(t *testing.T, home, shape string) programsPlacesVa
 	ownTarget := filepath.Join(env, "tmp", "from-file-tool.txt")
 	wres := writer.Execute(fctx, map[string]any{"path": ownTarget, "content": "file-tool"})
 	variant.FileROI = "denied"
+	if wres != nil {
+		variant.FileROI = "denied: " + wres.ForLLM
+	}
 	if wres != nil && !wres.IsError {
 		if _, err := os.Stat(ownTarget); err == nil {
 			variant.FileROI = "ran"

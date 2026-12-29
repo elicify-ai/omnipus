@@ -77,7 +77,9 @@ func dedicatedFailureLogReason(reason string) string {
 		return "connection_closed"
 	case "input channels did not open", "input channels not ready":
 		return "channels_not_ready"
-	case "invalid input data channel", "invalid input message", "invalid input payload", "button input requires coordinates", "invalid input identity", "invalid hover payload", "invalid reliable payload", "invalid reliable sequence", "invalid gesture barrier":
+	case webrtc.InputClientOutdated:
+		return "client_outdated"
+	case "invalid input data channel", "invalid input message", "invalid input payload", "invalid input identity", "invalid hover payload", "invalid reliable payload", "invalid reliable sequence", "invalid gesture barrier":
 		return "invalid_input"
 	case "Input negotiation failed. Retry input.":
 		return "negotiation_failed"
@@ -86,8 +88,15 @@ func dedicatedFailureLogReason(reason string) string {
 	}
 }
 
-// stateSender keeps fatal peer failures connection-wide. A recoverable queue
-// failure supplies its immutable control and is fenced again before delivery.
+// inputsDroppedReason reports whether reason names waiting inputs that were
+// dropped. The panel learns of those on the input channel, and the connection
+// goes on; here they are only logged.
+func inputsDroppedReason(reason string) bool {
+	return reason == "reliable input queue expired" || reason == "reliable input queue full"
+}
+
+// stateSender keeps fatal peer failures connection-wide. A report about one
+// control supplies its immutable number and is fenced again before delivery.
 func (d *browserDedicatedInput) stateSender(wc *browserWSConn, request browserAttachmentRequest, viewer string, f generated.BrowserInputOfferFrame, source context.Context, failedControl ...int) func(string) {
 	return func(reason string) {
 		d.mu.Lock()
@@ -112,6 +121,9 @@ func (d *browserDedicatedInput) stateSender(wc *browserWSConn, request browserAt
 		d.mu.Unlock()
 		if logFailure {
 			slog.Warn("browser dedicated input failed", "input_epoch", f.InputEpoch, "offer_id", f.OfferId, "control_epoch", control, "reason", dedicatedFailureLogReason(reason))
+		}
+		if inputsDroppedReason(reason) {
+			return
 		}
 		stateName := "failed"
 		var detail *string
@@ -240,13 +252,10 @@ func (h *BrowserWSHandler) dispatchDedicatedInputOffer(wc *browserWSConn, state 
 			return
 		}
 		peer.SetActiveDispatchBudget(browser.InteractiveInputDispatchBudget)
-		peer.SetControlFailureHandler(func(control int, reason string) {
-			d.mu.Lock()
-			currentControl := !d.closed && d.epoch == f.InputEpoch && d.offer == f.OfferId && d.control == control
-			d.mu.Unlock()
-			if !currentControl {
-				return
-			}
+		peer.SetHeldRelease(func(release, retired context.Context) error {
+			return mgr.Live().ReleaseInputSourceContext(release, a.panelSessionID, retired)
+		})
+		peer.SetDropObserver(func(control int, reason string, _ time.Duration) {
 			flushFailure(reason)
 			d.stateSender(wc, request, viewer, f, source, control)(reason)
 		})

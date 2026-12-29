@@ -8,6 +8,7 @@ import { useUiStore } from '@/store/ui'
 import { useNotificationsStore } from '@/store/notifications'
 import { isSidebarOverlayOpen, useSidebarStore } from '@/store/sidebar'
 import { ApiError } from '@/lib/api-error'
+import { parseFrameSafe } from '@/lib/ws'
 import type { Notification, NotificationCreatedFrame } from '@/lib/api/generated/asyncapi-types'
 
 const mockNavigate = vi.fn()
@@ -229,34 +230,29 @@ describe('NotificationPanel (#264)', () => {
     ).toBeDefined()
   })
 
-  it('a stop_notice entry renders for its person and activating it opens its chat (D68)', async () => {
-    // D68 12:05Z: stop_notice keeps working in landing 1 — the centre shows
-    // the entry, and its chat target (target.session_id) opens that chat. It
-    // never pops up (pinned in popupHost.test.tsx and
-    // stop-notice-frames.test.tsx) and has no preference row (pinned in
-    // NotificationsSection.rows.test.tsx).
-    useNotificationsStore.getState().apply(
-      frame({ id: 'stop-1', type: 'stop_notice', title: 'Stop could not finish', category: 'system_wide', target: { screen: 'chat', session_id: 'sess-stop' } }),
-    )
+  it('the removed Stop kind is refused before it can create a centre row (§6/D68)', () => {
+    const control = frame({ id: 'stop-removed', type: 'goal_paused', title: 'Stop outcome', category: 'needs_you', severity: 'needs_you', target: { screen: 'chat', session_id: 'sess-stop' } })
+    // A valid current kind proves the parser accepts this carrier and target.
+    expect(parseFrameSafe(control), 'instrument: a valid chat-target kind is accepted').not.toBeNull()
+    const removed = { ...control, notification: { ...control.notification, type: 'stop_notice' } }
+    const parsed = parseFrameSafe(removed)
+    expect(parsed, '§6/D68/FR-L2-3: stop_notice is absent from the closed enum').toBeNull()
+    if (parsed?.type === 'notification_created') useNotificationsStore.getState().apply(parsed)
 
     render(<NotificationPanel />)
-    expect(screen.getByText('Stop could not finish'), 'D68: the centre shows the stop_notice row').toBeInTheDocument()
-
-    fireEvent.click(screen.getByText('Stop could not finish'))
-    // §7.6 line 708: the chat target is checked before the move — awaited.
-    await waitFor(() => {
-      expect(mockNavigate, 'D68 12:05Z: activating it opens its chat via target.session_id').toHaveBeenCalledWith({
-        to: '/sessions/$sessionId',
-        params: { sessionId: 'sess-stop' },
-      })
-    })
-    expect(useNotificationsStore.getState().byId['stop-1']?.read, 'opening the entry marks it read').toBe(true)
+    expect(screen.queryByText('Stop outcome'), 'FR-L2-3: no Stop centre row').not.toBeInTheDocument()
+    expect(screen.getByText('No notifications')).toBeInTheDocument()
+    expect(useNotificationsStore.getState().order).toStrictEqual([])
+    expect(useNotificationsStore.getState().unreadCount).toBe(0)
+    expect(fetchSessionDetail, 'a removed kind never starts target navigation').not.toHaveBeenCalled()
+    expect(mockNavigate).not.toHaveBeenCalled()
   })
 
-  it('a stop_notice chat target that is gone (404) says the §7.6 text and stays (§7.6 line 694)', async () => {
+  it('a paused-goal chat target that is gone retains the §7.6 message and entry', async () => {
+    // §6/§7.6: goal_paused remains a current chat-target kind after D68.
     fetchSessionDetail.mockRejectedValueOnce(new ApiError(404))
     useNotificationsStore.getState().apply(
-      frame({ id: 'stop-gone', type: 'stop_notice', title: 'Stop gone chat', category: 'system_wide', target: { screen: 'chat', session_id: 'sess-stop-404' } }),
+      frame({ id: 'goal-gone', type: 'goal_paused', title: 'Paused goal chat', category: 'needs_you', severity: 'needs_you', target: { screen: 'chat', session_id: 'sess-goal-404' } }),
     )
 
     render(
@@ -265,15 +261,15 @@ describe('NotificationPanel (#264)', () => {
         <ToastContainer />
       </>,
     )
-    fireEvent.click(screen.getByText('Stop gone chat'))
+    fireEvent.click(screen.getByText('Paused goal chat'))
 
     expect(
       await screen.findByText('This chat no longer exists.', {}, { timeout: 2000 }).catch(() => null),
-      'BLOCKED: §7.6 target-gone not implemented — the stop_notice chat target says "This chat no longer exists." on a 404',
+      'BLOCKED: §7.6 target-gone not implemented — the paused-goal chat target must say "This chat no longer exists." on a 404',
     ).not.toBeNull()
     expect(mockNavigate, '§7.6 line 694: stays on the current screen').not.toHaveBeenCalled()
     expect(
-      useNotificationsStore.getState().byId['stop-gone'],
+      useNotificationsStore.getState().byId['goal-gone'],
       '§8.6 Target gone: the entry stays (not deleted)',
     ).toBeDefined()
   })

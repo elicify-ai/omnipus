@@ -3,11 +3,15 @@
 package tools
 
 import (
-	"runtime"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
 	"testing"
 
-	"github.com/elicify-ai/omnipus/pkg/sandbox"
-	"github.com/stretchr/testify/assert"
+	"github.com/elicify-ai/omnipus/pkg/audit"
+	"github.com/elicify-ai/omnipus/pkg/environmentsetup"
+	"github.com/elicify-ai/omnipus/pkg/shellrule"
 	"github.com/stretchr/testify/require"
 )
 
@@ -17,31 +21,85 @@ import (
 // No fake OS/kernel probe, production mutation, copied function, or skip.
 // A run covers ONLY its logged native platform and ABI, never all variants.
 func TestP8BlindReachSentenceMatchesNativeBoundary(t *testing.T) {
-	const macOS = "Approving lets this command reach any address on ports 53, 80 and 443, plus Omnipus's local proxy port when one is running. The operating system limits ports, not addresses; the proxy's address list still applies to traffic sent through it."
-	const olderLinux = macOS + " Port limits are not enforced on this system, so approving allows any port."
-	const tcpOnlyLinux = "Approving lets this command reach any address on TCP destination ports 53, 80 and 443, plus Omnipus's local proxy port when one is running. The operating system limits TCP ports, not addresses; UDP ports are not confined. The proxy's address list still applies to traffic sent through it."
-
-	abi := sandbox.ProbeLandlockABI()
-	want := macOS
-	profile := "macOS (unchanged control)"
-	if runtime.GOOS == "linux" {
-		want, profile = olderLinux, "Linux ABI below 4 (unchanged control)"
-		if abi >= 4 {
-			want, profile = tcpOnlyLinux, "Linux ABI 4+ (TCP only, UDP unconfined)"
-		}
-	}
-	t.Logf("R7 native profile: %s; GOOS=%s; probed Landlock ABI=%d", profile, runtime.GOOS, abi)
-	t.Run("exact-reach-sentence", func(t *testing.T) {
-		assert.Equal(t, want, blindReachSentence(), "R7: card must disclose this platform's actual port boundary")
+	t.Run("exact-native-policy-ports", func(t *testing.T) {
+		tool, ctx, human := p8BlindFixture(t, 0)
+		proxy, port := s1BashProxy(t)
+		tool.proxy = proxy
+		perm, refused := tool.enforceShellPermissionMode(ctx, `curl "$X" https://example.test`)
+		require.Nil(t, refused)
+		require.NotNil(t, perm)
+		require.Empty(t, human.requests)
+		policy, err := tool.turnKernelPolicy(ctx, tool.workingDir, environmentsetup.RuntimeEnv{}, documentEnvLayer{}, perm)
+		require.NoError(t, err)
+		connect := []uint16{53, 80, 443, port}
+		slices.Sort(connect)
+		s1BashAssertPorts(t, policy, connect, []uint16{})
 	})
-	t.Run("real-combined-approval-note", func(t *testing.T) {
+	t.Run("unreadable-local-command-no-card", func(t *testing.T) {
 		tool, ctx, human := p8BlindFixture(t, 0)
 		const command = `echo "$X"`
 		perm, refused := tool.enforceShellPermissionMode(ctx, command)
 		require.Nil(t, refused)
 		require.NotNil(t, perm)
-		card := p8OnlyCard(t, human, command, "blind_preflight")
-		assert.Equal(t, "No address is visible in the command text. "+want, card["note"],
-			"R7: actual server note must convey the corrected reach without changing address or file-note ownership")
+		require.Empty(t, human.requests)
 	})
+}
+
+// FR-009 / T-BC-1–3: successful permission is not evidence that the unchanged
+// command ran. Observe the actual child argument at the process boundary.
+func TestP8BlindAutoExecutesExactCommandWithoutCardOrGrant(t *testing.T) {
+	tool, ctx, human := p8BlindFixture(t, 0)
+	const command = `$(printf '%s' printf)  '%s'  'literal  value'`
+	verdict := tool.evaluateCommandRules(command)
+	var blind bool
+	for _, segment := range verdict.Segments {
+		blind = blind || segment.BlindReason != ""
+	}
+	require.True(t, blind, "fixture: substitution in the command head is unreadable")
+
+	auditDir := t.TempDir()
+	logger, err := audit.NewLogger(audit.LoggerConfig{Dir: auditDir, RetentionDays: 1})
+	require.NoError(t, err)
+	tool.SetAuditLogger(logger)
+	received := installP8CommandObserver(t, tool.workingDir)
+	result := tool.Execute(ctx, map[string]any{"command": command})
+	require.NotNil(t, result)
+	require.False(t, result.IsError, "the unreadable command must run under Auto: %s", result.ForLLM)
+	require.NotNil(t, result.ExitCode, "the real child must finish")
+	require.Zero(t, *result.ExitCode)
+	raw, err := os.ReadFile(received)
+	require.NoError(t, err, "preflight without a child leaves no argument receipt")
+	require.Equal(t, []byte(command), raw, "the child must see the command byte for byte")
+	require.Equal(t, "literal  value", result.ForLLM, "the real shell evaluated the command")
+	require.Empty(t, human.requests, "Auto must not ask about the unreadable command")
+	store := tool.approvalGrants
+	require.NotNil(t, store)
+	require.Empty(t, store.AllPathGrants(), "there must be no saved path authority")
+	require.False(t, store.IsAllowed("session-1", "agent-1", "bash", map[string]any{"command": command}),
+		"there must be no saved exact-command authority")
+	printfBinary, err := shellrule.ResolveBinary("printf", os.Getenv("PATH"))
+	require.NoError(t, err)
+	require.False(t, store.IsPrefixAllowed("session-1", "agent-1", "bash", printfBinary, []string{"%s", "literal  value"}, false),
+		"there must be no saved prefix authority")
+	require.Empty(t, rowsForEventType(readAuditRows(t, logger, auditDir), audit.EventShellGrantRecorded),
+		"no authority was recorded even temporarily in the grant store")
+}
+
+func installP8CommandObserver(t *testing.T, workingDir string) string {
+	t.Helper()
+	realShell, err := exec.LookPath("sh")
+	require.NoError(t, err)
+	require.True(t, filepath.IsAbs(realShell), "fixture needs an absolute real shell before replacing PATH")
+	const receipt = "p8-child-command.bin"
+	bin := filepath.Join(workingDir, "p8-observer-bin")
+	require.NoError(t, os.Mkdir(bin, 0o700))
+	// This child records raw argv, then really runs the same argv with the
+	// system shell. No shell decision or execution result is stubbed out.
+	observer := "#!/bin/sh\n" +
+		"[ \"$#\" -eq 2 ] && [ \"$1\" = -c ] || exit 91\n" +
+		"printf '%s' \"$2\" > " + receipt + " || exit 92\n" +
+		"exec " + wu23Quote(realShell) + " \"$@\"\n"
+	require.NoError(t, os.WriteFile(filepath.Join(bin, "sh"), []byte(observer), 0o700))
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return filepath.Join(workingDir, receipt)
 }

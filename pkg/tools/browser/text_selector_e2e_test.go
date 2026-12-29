@@ -4,7 +4,7 @@
 // the explicit `text` parameter.
 //
 // Root cause under test: agents write button:has-text("Confirm") /
-// a:has-text("Book a call") style selectors that chromedp.ByQuery (standard
+// a:has-text("Book a call") style selectors that chromedp.CSS (standard
 // CSS querySelector) rejects outright ("DOM Error while querying (-32000)").
 // This file proves the fix resolves those selectors to real, clickable
 // elements against a real Chromium — not just that the JS/regex logic looks
@@ -24,7 +24,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/chromedp/chromedp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -85,6 +84,18 @@ const textSelectorFixtureHTML = `<!DOCTYPE html>
 
 const textSelectorBookedHTML = `<!DOCTYPE html>
 <html><head><title>Booked</title></head><body><h1 id="sched">Scheduled</h1></body></html>`
+
+// onePageServer serves one fixed HTML document (the per-test shape the old
+// textSelectorFixtureServer could not take).
+func onePageServer(t *testing.T, html string) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = w.Write([]byte(html))
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
 
 func textSelectorFixtureServer(t *testing.T) *httptest.Server {
 	t.Helper()
@@ -172,7 +183,7 @@ func TestTextSel_Click_TextParam_ClicksButton(t *testing.T) {
 	clickData := decodeJSON(t, clickRes.ForLLM)
 	assert.Equal(t, "Confirm", clickData["selector"],
 		"the text-only case must echo the `text` argument, not the internal marker selector")
-	assert.NotContains(t, fmt.Sprintf("%v", clickData["selector"]), textMarkerAttr,
+	assert.NotContains(t, fmt.Sprintf("%v", clickData["selector"]), "data-omnipus-tsel",
 		"the echoed selector must NEVER contain the internal data-omnipus-tsel marker attribute name")
 
 	getText := mustGetTool(t, registry, "browser_get_text")
@@ -253,7 +264,8 @@ func TestTextSel_ExactVsSubstring_TextIsOnlyMatchesExact(t *testing.T) {
 	// no-match error, not silently resolve to a substring hit.
 	exactNoMatch := getText.Execute(ctx, map[string]any{"selector": `td:text-is("1")`})
 	require.True(t, exactNoMatch.IsError, "text-is(1) must NOT match either cell (14, 140) via substring")
-	assert.Contains(t, exactNoMatch.ForLLM, "no visible element matching text")
+	assert.Contains(t, exactNoMatch.ForLLM, "not found after",
+		"M-53: a text miss answers not-found-after, not the old wording")
 
 	// Substring match on "14" via :has-text resolves — specificity picks the
 	// smaller "14" cell over "140" since both are substring-matches of "14".
@@ -312,7 +324,7 @@ func TestTextSel_Wait_ByTextParam_And_Pseudo(t *testing.T) {
 }
 
 // TestTextSel_NoMatch_ClearError proves a text query that matches nothing on
-// the page returns the CLEAR "no visible element matching text" error — not
+// the page returns the CLEAR "not found after" error (M-53) — not
 // the cryptic underlying DOM/CDP error the old ByQuery-only path produced.
 func TestTextSel_NoMatch_ClearError(t *testing.T) {
 	skipIfNoBrowser(t)
@@ -330,8 +342,8 @@ func TestTextSel_NoMatch_ClearError(t *testing.T) {
 	result := click.Execute(ctx, map[string]any{"text": "This text does not exist anywhere on the page"})
 	require.NotNil(t, result)
 	require.True(t, result.IsError)
-	assert.Contains(t, result.ForLLM, "no visible element matching text",
-		"no-match error must be the clear, purpose-built message, not a raw DOM/CDP error; got: %s", result.ForLLM)
+	assert.Contains(t, result.ForLLM, "not found after",
+		"M-53: the no-match error is the clear not-found-after message, not a raw DOM/CDP error; got: %s", result.ForLLM)
 	assert.NotContains(t, result.ForLLM, "-32000",
 		"no-match error must NOT be the cryptic raw CDP error code; got: %s", result.ForLLM)
 }
@@ -369,7 +381,7 @@ func TestTextSel_HiddenElement_NotMatched(t *testing.T) {
 	result := click.Execute(ctx, map[string]any{"selector": "button", "text": "Ghost Button"})
 	require.NotNil(t, result)
 	assert.True(t, result.IsError, "a hidden (display:none) element must NOT be matched by text selection")
-	assert.Contains(t, result.ForLLM, "no visible element matching text")
+	assert.Contains(t, result.ForLLM, "not found after", "M-53: the miss answers not-found-after")
 }
 
 // TestTextSel_TypeTool_PseudoSelector_TypesIntoInput proves browser_type
@@ -405,10 +417,9 @@ func TestTextSel_TypeTool_PseudoSelector_TypesIntoInput(t *testing.T) {
 	assert.Equal(t, "hello", evalData["result"])
 }
 
-// TestTextSel_ParameterValidation_BothEmpty_ErrorsLikeBefore proves the
-// "neither selector nor text" case keeps the EXACT pre-existing error
-// message shape (selector/required) for backward compatibility with
-// TestExecute_ParameterValidation's assertions.
+// TestTextSel_ParameterValidation_BothEmpty_ErrorsLikeBefore checks each
+// tool's missing-input guidance. Reading also offers a source; click and
+// wait explain how to name an element.
 func TestTextSel_ParameterValidation_BothEmpty_ErrorsLikeBefore(t *testing.T) {
 	cfg, err := DefaultConfig()
 	require.NoError(t, err)
@@ -418,14 +429,25 @@ func TestTextSel_ParameterValidation_BothEmpty_ErrorsLikeBefore(t *testing.T) {
 	require.NoError(t, regErr)
 
 	ctx := context.Background()
-	for _, name := range []string{"browser_click", "browser_get_text", "browser_wait"} {
-		t.Run(name, func(t *testing.T) {
-			tool := mustGetTool(t, registry, name)
+	for _, tc := range []struct {
+		name, want string
+		exact      bool
+	}{
+		{"browser_click", "browser_click: name the element with selector, text, or role with name", false},
+		{"browser_get_text", `browser_get_text: say what to read: name an element with selector, text, or role with name (selector "body" is the whole page), or choose a source.`, true},
+		{"browser_wait", "browser_wait: name the element with selector, text, or role with name", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tool := mustGetTool(t, registry, tc.name)
 			result := tool.Execute(ctx, map[string]any{})
 			require.NotNil(t, result)
-			assert.True(t, result.IsError)
+			assert.True(t, result.IsError, "missing input must be refused; got: %s", result.ForLLM)
 			assert.Contains(t, result.ForLLM, "selector")
-			assert.Contains(t, result.ForLLM, "required")
+			if tc.exact {
+				assert.Equal(t, tc.want, result.ForLLM, "the complete tool-specific refusal is fixed")
+			} else {
+				assert.Contains(t, result.ForLLM, tc.want, "click names the ways to locate an element")
+			}
 		})
 	}
 }
@@ -636,8 +658,9 @@ func TestTextSel_InvalidScopeCSS_ReturnsClearError(t *testing.T) {
 	result := click.Execute(ctx, map[string]any{"selector": "###bad", "text": "Confirm"})
 	require.NotNil(t, result)
 	require.True(t, result.IsError)
-	assert.Contains(t, result.ForLLM, "invalid selector scope",
-		"malformed CSS scope must surface a clear error, not a silent whole-document fallback; got: %s", result.ForLLM)
+	assert.Contains(t, result.ForLLM, "can't read the selector",
+		"M-52: the browser can't read the selector — a malformed CSS scope must surface a clear error, "+
+			"not a silent whole-document fallback; got: %s", result.ForLLM)
 }
 
 // ---------------------------------------------------------------------------
@@ -729,7 +752,7 @@ func TestTextSel_Invisibility_And_ScriptSource_NotMatched(t *testing.T) {
 			result := click.Execute(ctx, tc.args)
 			require.NotNil(t, result)
 			assert.True(t, result.IsError, tc.wantWhy)
-			assert.Contains(t, result.ForLLM, "no visible element matching text")
+			assert.Contains(t, result.ForLLM, "not found after", "M-53: the miss answers not-found-after")
 		})
 	}
 }
@@ -915,57 +938,183 @@ func TestTextSel_TypeTool_PseudoSelector_TypesIntoContentEditable(t *testing.T) 
 		"SendKeys via the pseudo-resolved marker must have typed into the REAL contenteditable element")
 }
 
-// TestTextSel_ResolveThenActRace_ErrorNamesOriginalLocator is finding #6's
-// acceptance case, driven deterministically (not via wall-clock racing)
-// against the real production functions: resolve a marker via
-// resolveActionSelector, then remove the resolved element from the DOM
-// BEFORE running the caller's own follow-up action — exactly the race
-// window finding #6 describes — and prove the resulting error, after
-// scrubMarkerFromError, names the ORIGINAL locator and never leaks the
-// internal data-omnipus-tsel marker attribute or selector.
+// TestTextSel_ResolveThenActRace_ErrorNamesOriginalLocator — an element that
+// goes away between finding and acting (or before the find lands at all): the
+// message names the AGENT'S locator, never a bare context error and never a
+// retired internal marker. Moved from resolveActionSelector/scrubMarkerFromError
+// (both gone with the marker machinery) to the tool path; the expected value —
+// the error names the original locator — is unchanged (S-014.7 protects the
+// embedded-page half; this is the main page).
 func TestTextSel_ResolveThenActRace_ErrorNamesOriginalLocator(t *testing.T) {
 	skipIfNoBrowser(t)
 
-	srv := textSelectorFixtureServer(t)
-	cfg := testBrowserCfg(t)
-	_, mgr := newPermissiveRegistry(t, cfg)
+	t.Run("removed when the click measures it", func(t *testing.T) {
+		srv := onePageServer(t, `<!doctype html><html><body>
+		  <button id="confirm">Confirm</button>
+		  <script>
+		    window.__looks = 0; window.__searchedAtRemoval = 0; window.__removed = 0; window.__hits = 0;
+		    window.addEventListener('click', function () { window.__hits++; }, true);
+		    var rects = Element.prototype.getClientRects;
+		    Element.prototype.getClientRects = function () {
+		      if (this.id === 'confirm' && this.isConnected) { window.__looks++; }
+		      return rects.apply(this, arguments);
+		    };
+		    var rect = Element.prototype.getBoundingClientRect;
+		    Element.prototype.getBoundingClientRect = function () {
+		      var r = rect.apply(this, arguments);
+		      if (this.id === 'confirm' && this.isConnected && window.__looks > 0 && window.__removed === 0) {
+		        window.__searchedAtRemoval = window.__looks;
+		        window.__removed++;
+		        this.remove();
+		      }
+		      return r;
+		    };
+		  </script>
+		</body></html>`)
+		registry, mgr := newPermissiveRegistry(t, testBrowserCfg(t))
+		nav := mustGetTool(t, registry, "browser_navigate")
+		require.False(t, nav.Execute(context.Background(), map[string]any{"url": srv.URL}).IsError)
 
-	tabCtx, err := mgr.Session(testSessionID)
-	require.NoError(t, err)
-	require.NoError(t, chromedp.Run(tabCtx, chromedp.Navigate(srv.URL)))
+		// The page takes the button out the moment the click measures it:
+		// the element is found first, then gone before the action.
+		res := mustGetTool(t, registry, "browser_click").Execute(context.Background(), map[string]any{"text": "Confirm"})
+		require.NotNil(t, res)
+		require.True(t, res.IsError, "the element was removed before the click acted — the call must fail")
+		assert.Contains(t, res.ForLLM, "Confirm", "the final error message must name the ORIGINAL locator")
+		assert.NotContains(t, res.ForLLM, "data-omnipus-tsel",
+			"the final error message must NEVER leak a retired internal marker attribute name")
+		assert.NotContains(t, res.ForLLM, "context deadline exceeded",
+			"a bare timeout tells the agent nothing about what it asked for")
 
-	// Resolve deterministically — the button exists right now.
-	target, cleanup, rerr := resolveActionSelector(tabCtx, "browser_click", "", "Confirm", mgr.PageTimeout())
-	defer cleanup()
-	require.NoError(t, rerr)
-	require.NotEqual(t, "", target)
-	require.NotEqual(t, "Confirm", target, "target should be the internal marker selector, not the plain locator")
+		tab, err := mgr.Session(testSessionID)
+		require.NoError(t, err)
+		var searchedAtRemoval, removed, hits int
+		require.NoError(t, runTab(tab,
+			evaluateScript(`window.__searchedAtRemoval`, &searchedAtRemoval),
+			evaluateScript(`window.__removed`, &removed),
+			evaluateScript(`window.__hits`, &hits)))
+		require.Equal(t, 1, removed, "test set-up: the page did not remove the button once")
+		assert.Positive(t, searchedAtRemoval,
+			"test set-up: the removal must come after the button was searched for")
+		assert.Zero(t, hits, "the button was gone before the click acted — nothing was clicked")
+	})
 
-	// Deterministically remove the resolved element BEFORE the caller's own
-	// follow-up action runs.
-	removeScript := fmt.Sprintf(`document.querySelector(%q).remove()`, target)
-	require.NoError(t, chromedp.Run(tabCtx, chromedp.Evaluate(removeScript, nil)))
+	t.Run("removed before the click starts", func(t *testing.T) {
+		srv := onePageServer(t, `<!doctype html><html><body>
+		  <button id="confirm">Confirm</button>
+		  <script>
+		    document.getElementById('confirm').remove();
+		  </script>
+		</body></html>`)
+		registry, _ := newPermissiveRegistry(t, testBrowserCfg(t))
+		nav := mustGetTool(t, registry, "browser_navigate")
+		require.False(t, nav.Execute(context.Background(), map[string]any{"url": srv.URL}).IsError)
 
-	displayTarget := displayLocator(Locator{Text: "Confirm"})
-	boundedCtx, cancel := context.WithTimeout(tabCtx, 5*time.Second)
-	defer cancel()
-	actionErr := chromedp.Run(boundedCtx, chromedp.WaitVisible(target, chromedp.ByQuery))
-	require.Error(t, actionErr, "the resolved element was removed — the follow-up action must fail")
+		// The element is already gone: a miss that must still name the locator.
+		res := mustGetTool(t, registry, "browser_click").Execute(context.Background(), map[string]any{"text": "Confirm"})
+		require.NotNil(t, res)
+		require.True(t, res.IsError, "the element was removed — the follow-up must fail")
+		assert.Contains(t, res.ForLLM, "Confirm", "the final error message must name the ORIGINAL locator")
+		assert.NotContains(t, res.ForLLM, "data-omnipus-tsel",
+			"the final error message must NEVER leak a retired internal marker attribute name")
+		assert.NotContains(t, res.ForLLM, "context deadline exceeded",
+			"a bare timeout tells the agent nothing about what it asked for")
+	})
+}
 
-	// A bare context-deadline timeout from chromedp.WaitVisible does NOT
-	// embed the selector in its own error text at all (verified empirically
-	// against real Chromium) — so scrubMarkerFromError alone (a substring
-	// replace) has nothing to substitute in that case. This is exactly why
-	// ClickTool.Execute (and Type/GetText/Wait) now explicitly NAME
-	// displayTarget in their outer message rather than relying solely on
-	// scrubbing; reproduce that same outer wrapping here to prove the
-	// end-to-end guarantee.
-	msg := fmt.Sprintf("browser_click: element %q not found or not clickable: %s",
-		displayTarget, scrubMarkerFromError(actionErr, target, displayTarget))
+// TestTextSel_DangerousTextAndScopeAreSearchedNeverRun — moved from
+// TestBuildTextSelectorScript_InjectionSafety and _ScopeAndTokenAlsoEncoded:
+// the generated script is gone, the danger is not. A page whose text holds
+// quotes, script tags and newlines is FOUND by text and returned as data —
+// and none of it runs as script. S-033.1's unreadable selectors land in the
+// same test: a scope with pseudo garbage gives a clear error, never a crash,
+// and the page is untouched.
+func TestTextSel_DangerousTextAndScopeAreSearchedNeverRun(t *testing.T) {
+	skipIfNoBrowser(t)
 
-	assert.Contains(t, msg, "Confirm", "the final error message must name the ORIGINAL locator")
-	assert.NotContains(t, msg, textMarkerAttr,
-		"the final error message must NEVER leak the internal marker attribute name")
-	assert.NotContains(t, msg, target,
-		"the final error message must NEVER leak the raw marker selector")
+	payload := `</script><script>window.__payloadRan=1</script>`
+	page := `<!doctype html><html><body>
+	  <span id="payload"></span>
+	  <button id="normal">Confirm</button>
+	  <div data-x="y">scoped</div>
+	  <script>
+	    window.__payloadRan = 0;
+	    document.getElementById('payload').textContent = '</scr' + 'ipt><scr' + 'ipt>window.__payloadRan=1</scr' + 'ipt>';
+	  </script>
+	</body></html>`
+	srv := onePageServer(t, page)
+	registry, mgr := newPermissiveRegistry(t, testBrowserCfg(t))
+	nav := mustGetTool(t, registry, "browser_navigate")
+	require.False(t, nav.Execute(context.Background(), map[string]any{"url": srv.URL}).IsError)
+
+	readGlobals := func(t *testing.T) (payloadRan float64) {
+		t.Helper()
+		tabCtx, err := mgr.Session(testSessionID)
+		require.NoError(t, err)
+		require.NoError(t, runTab(tabCtx, evaluateScript("window.__payloadRan", &payloadRan)))
+		return payloadRan
+	}
+
+	// The script-tag needle sits on the page as TEXT: the search finds it and
+	// hands it back as data; it never runs.
+	res := mustGetTool(t, registry, "browser_get_text").Execute(context.Background(),
+		map[string]any{"text": payload})
+	require.NotNil(t, res)
+	require.False(t, res.IsError, "the payload is on the page as text; the search must find it: %s", res.ForLLM)
+	assert.Contains(t, res.ForLLM, "window.__payloadRan=1",
+		"the dangerous payload comes back as searched DATA")
+	assert.Equal(t, float64(0), readGlobals(t),
+		"the payload was searched and returned as text, never run as script")
+
+	// A needle with quotes, newlines and a leading // is only ever searched.
+	res = mustGetTool(t, registry, "browser_get_text").Execute(context.Background(),
+		map[string]any{"text": "say \"hi\" then\n// leave"})
+	require.NotNil(t, res)
+	require.True(t, res.IsError, "that text is not on the page")
+	assert.Equal(t, float64(0), readGlobals(t), "a quoted, newline-bearing needle is searched, never run")
+
+	// S-033.1: an unreadable scope is refused with a clear error — never a
+	// crash, and the page is untouched afterwards.
+	res = mustGetTool(t, registry, "browser_click").Execute(context.Background(),
+		map[string]any{"selector": `div:::garbage`, "text": "scoped"})
+	require.NotNil(t, res)
+	require.True(t, res.IsError, "an unreadable selector scope is refused")
+	assert.NotContains(t, res.ForLLM, "nil pointer", "a bad scope must be a NAMED error, never a panic")
+	assert.Equal(t, float64(0), readGlobals(t), "the page is untouched after the refused scope")
+}
+
+// TestTextMiss_ReadsTheSame moves TestResolvePendingErr: a miss reads the
+// same, whichever time limit ends first — the friendly no-match that names the
+// searched text, never a bare context error. The old resolvePendingErr unit is
+// gone with the function; its priority table is the new search's own wait
+// exit, and the page-limit side of the same rule is pinned by
+// TestElementTimeout_E2E_PageLimitExpiresBeforeTheWait (S-034.1, S-018.1).
+func TestTextMiss_ReadsTheSame(t *testing.T) {
+	skipIfNoBrowser(t)
+
+	srv := onePageServer(t, `<!doctype html><html><body>
+	  <button id="confirm">Confirm</button>
+	</body></html>`)
+	registry, _ := newPermissiveRegistry(t, testBrowserCfg(t))
+	nav := mustGetTool(t, registry, "browser_navigate")
+	require.False(t, nav.Execute(context.Background(), map[string]any{"url": srv.URL}).IsError)
+
+	// The call's own limit ends first.
+	res := mustGetTool(t, registry, "browser_click").Execute(context.Background(),
+		map[string]any{"text": "Nothing Here"})
+	require.NotNil(t, res)
+	require.True(t, res.IsError, "a text that matches nothing must error")
+	assert.Contains(t, res.ForLLM, "Nothing Here", "the miss names the text searched")
+	assert.Contains(t, res.ForLLM, "not found", "the miss reads as an absence, not a tab problem")
+	assert.NotContains(t, res.ForLLM, "context deadline exceeded",
+		"the friendly no-match must win over a bare context error")
+
+	// The requested wait ends first (browser_wait with its own timeout_ms).
+	res = mustGetTool(t, registry, "browser_wait").Execute(context.Background(),
+		map[string]any{"text": "Nothing Here", "timeout_ms": float64(300)})
+	require.NotNil(t, res)
+	require.True(t, res.IsError, "a wait for nothing must error")
+	assert.Contains(t, res.ForLLM, "Nothing Here", "the miss names the text searched")
+	assert.NotContains(t, res.ForLLM, "context deadline exceeded",
+		"the same miss through the wait tool reads the same")
 }

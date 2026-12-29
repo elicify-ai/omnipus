@@ -232,7 +232,14 @@ func (p *Provider) Chat(
 	if err := json.Unmarshal(body, &output); err != nil {
 		return nil, fmt.Errorf("bedrock converse response: %w", err)
 	}
-	return parseResponse(&output)
+	parsed, parseErr := parseResponse(&output)
+	if parseErr != nil {
+		return nil, parseErr
+	}
+	if validationErr := common.ValidateCompletedToolCalls("bedrock", output.StopReason, output.StopReason == "tool_use", parsed.ToolCalls, parsed.Usage); validationErr != nil {
+		return nil, validationErr
+	}
+	return parsed, nil
 }
 
 // baseModel returns the catalog base model id for a runtime model id.

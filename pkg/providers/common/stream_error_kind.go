@@ -122,6 +122,23 @@ var (
 	namedRateLimitCodes = map[string]bool{"rate_limit_exceeded": true, "rate_limit_error": true, "rate_limited": true}
 )
 
+// IsServerFault reports whether the provider itself named a server fault in
+// the stream: a numeric 408 or 5xx code, or a named server code. The provider
+// answered, so the failure is a provider answer, not a broken connection. A
+// stream that ended without such a code (an empty or generic code, an
+// incomplete stream, a disconnect) is not one. Kind still files both as
+// transient: the retry rules do not change.
+func (e *StreamProviderError) IsServerFault() bool {
+	if e == nil {
+		return false
+	}
+	code := strings.ToLower(strings.TrimSpace(e.Code))
+	if n, err := strconv.Atoi(code); err == nil {
+		return n == 408 || n >= 500
+	}
+	return namedServerCodes[code]
+}
+
 // statusExceptionKind reports the kind of a stream error whose code is a
 // status exception: a numeric 402, 429 or 5xx, or a code that names one.
 // These keep their meaning whatever the message says (content_policy.go,

@@ -1,9 +1,10 @@
+import { chooseLevel } from './fixtures/detail-level'
 import * as fs from 'fs'
 import { expect, type Locator, type Page } from '@playwright/test';
 import { test, canonicalHistoryAuthFile } from './fixtures/canonical-history';
 import { seedCanonicalLegacyTranscript } from './fixtures/chat-history';
 import { expectA11yClean } from './fixtures/a11y';
-import { chatInput, selectAgent, waitForConnected } from './fixtures/selectors';
+import { assistantMessages, chatInput, selectAgent, waitForConnected } from './fixtures/selectors';
 
 // Global storageState provides pre-authenticated session (see playwright.config.ts + global-setup.ts).
 
@@ -307,7 +308,7 @@ test(
 // combined number.
 test(
   '(b) delegate output is visible via the delegated event line and Activity panel; the child\'s own bash call is visible only in its own session',
-  async ({ page }) => {
+  async ({ page, canonicalGateway }) => {
     // T0.1: OPENROUTER_API_KEY_CI soft-skip removed. The key is required in CI;
     // its absence is a CI configuration failure, not a per-test skip condition.
     // If OPENROUTER_API_KEY_CI is unset, the LLM call below will fail and the
@@ -419,6 +420,8 @@ test(
     // now (I-4), so there is nothing to nest here regardless of how long
     // this test waits.
     await expect(page.locator('[data-testid="tool-call-badge"][data-tool="bash"]')).toHaveCount(0);
+    await expect(page.locator('[data-testid="tool-call-compact-line"][data-tool="bash"]')).toHaveCount(0);
+    await expect(page.locator('[data-testid="bash-output-toggle"][data-tool="bash"]')).toHaveCount(0);
 
     // (The axe scan of the delegated event line moved to the end of this
     // test, step (6): with the Activity panel held open above, its modal
@@ -458,45 +461,24 @@ test(
       )
       .not.toBeNull();
 
-    // The child's own bash call, visible in its OWN session (bash is
-    // foreground-by-default and therefore unconditionally visible per
-    // toolVisibility.ts — no verbose-chat opt-in needed here either).
-    //
-    // CI run 36026415761 root cause (all 4 attempts, decisive failure
-    // screenshot + a11y snapshot): the old locator
-    // `[data-testid="tool-call-badge"][data-tool="bash"]` assumed the
-    // REPLAY renderer, but a freshly-bound child session view hydrates its
-    // parts through the LIVE thread primitives — and the LIVE path renders
-    // bash via the tool's registered UI (makeBashUI('bash') →
-    // BashOutput.tsx::BashOutputBlock), whose toggle carries
-    // data-testid="bash-output-toggle" and NO tool-call-badge. The generic
-    // badge shape is what the REPLAY path (VirtualAssistantMessageRow →
-    // GenericToolCall, ChatScreen.tsx) gives the same call. Both are real
-    // renderings of the same call, so accept either — the assertion keeps
-    // its full strength (the child's own bash call, pinned to the mandated
-    // `echo hello` command, in the child's own session).
-    const childBashChip = page
-      .locator('[data-testid="bash-output-toggle"]')
-      .filter({ hasText: 'echo hello' })
-      .or(page.locator('[data-testid="tool-call-badge"][data-tool="bash"]'))
-      .first();
-    await expect(
-      childBashChip,
-      'the child\'s own bash call must be visible in the child\'s own session — this is where the deleted nested-tool-call-badge assertion moved to',
-    ).toBeVisible({ timeout: 150_000 });
+    // Notifications spec :1048,2234: the child owns the compact name in Normal and the command in Verbose.
+    const compact = assistantMessages(page).locator('[data-testid="tool-call-compact-line"][data-tool="bash"]');
+    await expect(compact).toHaveCount(1, { timeout: 150_000 });
+    await expect(compact).toHaveText('bash');
+    await expect(compact).toBeVisible();
+    await expect(assistantMessages(page).locator('[data-testid="bash-output-toggle"][data-tool="bash"]')).toHaveCount(0);
+    await closeActivityPanelBeforeAxe(page, compact);
+    await expectA11yClean(page, { include: ['[data-testid="tool-call-compact-line"][data-tool="bash"]'] });
 
-    // a11y baseline check on the child's own bash chip, now that the chat
-    // surface is bound to the child's session — completes the Scenario 11
-    // coverage the two checks in this test now split across both surfaces.
-    // The include must cover BOTH chip shapes (live-path bash-output-toggle
-    // AND replay-path tool-call-badge): an include matching zero elements
-    // makes axe scan nothing and pass silently, which would be a false
-    // green for exactly the surface this check exists to guard. Axe unions
-    // its top-level include selectors.
-    await closeActivityPanelBeforeAxe(page, childBashChip)
-    await expectA11yClean(page, {
-      include: ['[data-testid="bash-output-toggle"]', '[data-testid="tool-call-badge"]'],
-    });
+    await chooseLevel(page, canonicalGateway, 'Verbose');
+    const childBashChip = assistantMessages(page).locator('[data-testid="bash-output-toggle"][data-tool="bash"]');
+    await expect(childBashChip).toHaveCount(1, { timeout: 150_000 });
+    await expect(childBashChip).toBeVisible();
+    await childBashChip.click();
+    await expect(assistantMessages(page).getByRole('region', { name: 'Command', exact: true })).toHaveText('echo hello');
+    await closeActivityPanelBeforeAxe(page, childBashChip);
+    await expectA11yClean(page, { include: ['[data-testid="bash-output-toggle"][data-tool="bash"]'] });
+    await chooseLevel(page, canonicalGateway, 'Normal');
 
     // (6) a11y baseline check on the delegated event line, on the parent's
     // own thread. It runs last, with the Activity panel closed (the panel is

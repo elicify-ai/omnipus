@@ -23,10 +23,8 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/agent"
 	"github.com/elicify-ai/omnipus/pkg/agentstore"
 	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
-	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/notifications"
-	"github.com/elicify-ai/omnipus/pkg/session"
 )
 
 // Round 5 (REVIEW-mainfix-r5): every client-visible failure text - an HTTP error
@@ -232,15 +230,6 @@ func TestR5_F1_DefaultModelSaveFailureIsFixedText(t *testing.T) {
 	r5AssertClean(t, w.Body.String(), tmpDir)
 }
 
-// r5NewWSHandler builds a WSHandler over a real agent loop.
-func r5NewWSHandler(t *testing.T) *WSHandler {
-	t.Helper()
-	env := u1NewEnv(t, false)
-	h := newWSHandler(bus.NewMessageBus(), env.api.agentLoop, "")
-	t.Cleanup(h.Wait)
-	return h
-}
-
 // drainConnFrames returns every queued server->client frame of wc as text.
 func drainConnFrames(wc *wsConn) string {
 	var sb strings.Builder
@@ -255,66 +244,58 @@ func drainConnFrames(wc *wsConn) string {
 	}
 }
 
-// r5ConnectStopNotices wires the real notification serializer to a named
-// recipient. Only the socket queue replaces a network edge.
-func r5ConnectStopNotices(t *testing.T, h *WSHandler, wc *wsConn) {
+// r5ConnectStopNotices binds the real session hub and observes stale centre
+// output as well. Only the socket queue replaces a network edge.
+func r5ConnectStopNotices(t *testing.T, h *WSHandler, wc *wsConn, sid string) {
 	t.Helper()
-	wc.userID = "r5-stop-owner"
 	h.notifStore = notifications.NewStore(t.TempDir())
+	bindTestConnToSession(h, wc.userID, sid, wc)
 	h.agentLoop.SetEventSyncTap(func(event agent.Event) { forwardStopTestEvent(h, wc, event) })
 }
 
-// F1: a WebSocket Stop whose lifecycle journal cannot be opened reports fixed
-// notice text - no session id, path or OS error in the prose. The generated
-// notification's session_id is correlation metadata, not failure text.
+// F1: FR-L2-3/§13.2 replaces the centre notice with the exact failed Stop
+// line. Correlation metadata stays; the prose still contains no id/path/cause.
 func TestR5_F1_WebSocketStopFailureIsFixedText(t *testing.T) {
-	h := r5NewWSHandler(t)
-	lc := session.NewLifecycleStore(t.TempDir())
-	h.agentLoop.SetSessionMessagingStores(session.NewMessageInboxStore(t.TempDir()), lc)
-	const sid = "session_r5stopleak0001"
-	require.NoError(t, lc.Persist(&session.LifecycleRecord{
-		SessionID: sid, Generation: 1, State: session.LifecycleRunning, OwnerScopeKind: session.OwnerScopeHuman,
-		WorkspaceID: "ws-1", AgentID: "ann",
-	}))
-	r5Block(t, filepath.Join(lc.Dir(), sid+".jsonl"))
-	wc := makeTestConn()
-	r5ConnectStopNotices(t, h, wc)
+	f := newStopHelperApprovalFixture(t)
+	h, wc := f.h, f.wc
+	sid := f.newChat(t)
+	lc := f.al.GetSessionLifecycleStore()
+	blockStopTestJournal(t, filepath.Join(lc.Dir(), sid+".jsonl"))
+	r5ConnectStopNotices(t, h, wc, sid)
 
 	h.handleCancelWithScope(wc, sid, false)
 
 	frames := drainConnFrames(wc)
-	var notice gen.NotificationCreatedFrame
-	require.NoError(t, json.Unmarshal([]byte(strings.TrimSpace(frames)), &notice))
-	require.Equal(t, "notification_created", notice.Type, "the Stop failure must still be reported: %s", frames)
-	require.Equal(t, "stop_notice", notice.Notification.Type)
-	require.Equal(t, strPtr(sid), notice.Notification.Target.SessionId)
-	require.NotNil(t, notice.Notification.Body)
-	assert.Equal(t, "cancel failed: the Stop request could not be completed. Details are in the server log.", *notice.Notification.Body)
-	r5AssertClean(t, *notice.Notification.Body, sid, lc.Dir())
+	line := assertL2StopSystemLine(t, []byte(strings.TrimSpace(frames)), sid, l2StopFailed)
+	text, ok := line.Line["text"].(string)
+	require.True(t, ok, "the line text must be a string")
+	r5AssertClean(t, text, sid, lc.Dir())
 	r5AssertClean(t, frames, lc.Dir())
+	assertL2StopTranscript(t, f, sid, []l2StopLineFrame{line})
+	stored, err := h.notifStore.ListForUser(wc.userID)
+	require.NoError(t, err)
+	assert.Empty(t, stored, "FR-L2-3: no centre fallback for a Stop failure")
 }
 
-// F4: the settled-Stop failure notice names no session id.
+// F4: §13.2's settled-Stop line still names no session or storage cause.
 func TestR5_F4_StopSettledFailureNoticeNamesNoSession(t *testing.T) {
-	h := r5NewWSHandler(t)
-	wc := makeTestConn()
-	r5ConnectStopNotices(t, h, wc)
+	f := newStopHelperApprovalFixture(t)
+	h, wc := f.h, f.wc
+	sid := f.newChat(t)
+	r5ConnectStopNotices(t, h, wc, sid)
 	hooks := h.buildCancelHooks(wc)
 	require.NotNil(t, hooks.OnStopSettled)
-	hooks.OnStopSettled("session_r5settled0001", errors.New("boom"))
+	hooks.OnStopSettled(sid, errors.New("boom"))
 	frames := drainConnFrames(wc)
-	var notice gen.NotificationCreatedFrame
-	require.NoError(t, json.Unmarshal([]byte(strings.TrimSpace(frames)), &notice))
-	require.Equal(t, "notification_created", notice.Type, frames)
-	require.Equal(t, "stop_notice", notice.Notification.Type)
-	// The frame's own session_id correlation field is the documented contract
-	// carrier and stays; the prose must not repeat it.
-	require.Equal(t, strPtr("session_r5settled0001"), notice.Notification.Target.SessionId)
-	require.NotNil(t, notice.Notification.Body)
-	assert.NotContains(t, *notice.Notification.Body, "session_r5settled0001")
-	assert.Contains(t, strings.ToLower(*notice.Notification.Body), "stop")
-	assert.Equal(t, "Stop could not finish; required storage or notice publication failed. Retry after storage is repaired.", *notice.Notification.Body)
-	r5AssertClean(t, *notice.Notification.Body, "session_r5settled0001")
+	line := assertL2StopSystemLine(t, []byte(strings.TrimSpace(frames)), sid, l2StopSettled)
+	// The frame's session_id is correlation metadata, not public failure prose.
+	text, ok := line.Line["text"].(string)
+	require.True(t, ok, "the line text must be a string")
+	r5AssertClean(t, text, sid, "boom")
+	assertL2StopTranscript(t, f, sid, []l2StopLineFrame{line})
+	stored, err := h.notifStore.ListForUser(wc.userID)
+	require.NoError(t, err)
+	assert.Empty(t, stored, "FR-L2-3: a settled Stop failure is not a centre entry")
 }
 
 // F1: the knowledge-base detection diagnostic travels inside an HTTP 200; its

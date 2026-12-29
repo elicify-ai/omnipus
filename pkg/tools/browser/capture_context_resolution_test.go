@@ -115,7 +115,7 @@ func TestCaptureFocusCancellationStopsPendingCDP(t *testing.T) {
 			releaseCDP := func() { once.Do(func() { close(release) }) }
 			defer releaseCDP()
 			var effects atomic.Int32
-			m.tabFocusFn = func(ctx context.Context, _ ...chromedp.Action) error {
+			m.tabFocusFn = func(ctx context.Context, _ ...tabAction) error {
 				defer close(finished)
 				close(entered)
 				select {
@@ -182,7 +182,7 @@ func TestCaptureFocusCanceledAdmissionCannotDispatchLater(t *testing.T) {
 			releaseGate := func() { once.Do(release) }
 			defer releaseGate()
 			called := make(chan struct{}, 1)
-			m.tabFocusFn = func(context.Context, ...chromedp.Action) error { called <- struct{}{}; return nil }
+			m.tabFocusFn = func(context.Context, ...tabAction) error { called <- struct{}{}; return nil }
 			caller, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			done := make(chan bool, 1)
@@ -227,7 +227,7 @@ func TestCaptureFocusNeverCreatesMissingOrDeadTarget(t *testing.T) {
 			create := m.createTabFn
 			var creates, focuses atomic.Int32
 			m.createTabFn = func(ctx context.Context, id target.ID) (*tabEntry, error) { creates.Add(1); return create(ctx, id) }
-			m.tabFocusFn = func(context.Context, ...chromedp.Action) error { focuses.Add(1); return nil }
+			m.tabFocusFn = func(context.Context, ...tabAction) error { focuses.Add(1); return nil }
 			if dead {
 				m.mu.Lock()
 				tab := m.sessions[testSessionID].active()
@@ -256,7 +256,7 @@ func TestCaptureFocusUsesSelectedTargetWithoutOwningItsLifetime(t *testing.T) {
 		t.Fatal(err)
 	}
 	calls := 0
-	m.tabFocusFn = func(ctx context.Context, actions ...chromedp.Action) error {
+	m.tabFocusFn = func(ctx context.Context, actions ...tabAction) error {
 		calls++
 		if chromedp.FromContext(ctx) != chromedp.FromContext(active) {
 			t.Error("focus targeted a different tab")
@@ -269,10 +269,10 @@ func TestCaptureFocusUsesSelectedTargetWithoutOwningItsLifetime(t *testing.T) {
 			t.Errorf("focus action count=%d", len(actions))
 			return errors.New("unexpected focus actions")
 		}
-		if _, ok := actions[0].(*page.BringToFrontParams); !ok {
+		if !isPlainCommand(actions[0], page.BringToFront.Method) {
 			t.Errorf("first action=%T", actions[0])
 		}
-		if focus, ok := actions[1].(*emulation.SetFocusEmulationEnabledParams); !ok || !focus.Enabled {
+		if focus, ok := commandParams[emulation.SetFocusEmulationEnabledParams](actions[1]); !ok || !focus.Enabled {
 			t.Errorf("focus emulation action=%#v", actions[1])
 		}
 		return nil

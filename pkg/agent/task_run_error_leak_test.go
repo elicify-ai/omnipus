@@ -99,7 +99,7 @@ func temporaryLeakErrors() []struct {
 			Wrapped: &common.ProviderError{Status: 429, Body: leakBody, BodyPreview: leakBody},
 		}), CodeRateLimited},
 		{"provider_outage_503_with_body", fmt.Errorf("LLM call failed after retries: %w",
-			&common.ProviderError{Status: 503, Body: leakBody, BodyPreview: leakBody}), CodeNetwork},
+			&common.ProviderError{Status: 503, Body: leakBody, BodyPreview: leakBody}), CodeProviderError},
 		{"provider_stalled_after_partial_body", fmt.Errorf("LLM call failed after retries: %w",
 			fmt.Errorf("stream from acme-llm went silent after %s: %w", leakBody, common.NewStallError(5*time.Minute))),
 			CodeProviderStalled},
@@ -456,7 +456,8 @@ func TestChatTurn_ProviderErrorNeverLeaksProviderText(t *testing.T) {
 		if strings.Contains(detail, leakSecret) {
 			t.Errorf("the Verbose-chat detail carries the registered credential: %q", detail)
 		}
-		if p.ProviderError != nil && !strings.Contains(detail, "[FILTERED]") {
+		// Error text shown in a chat is masked with [redacted] (§15.1).
+		if p.ProviderError != nil && !strings.Contains(detail, "[redacted]") {
 			t.Errorf("the Verbose-chat detail %q does not show where the credential was scrubbed", detail)
 		}
 	}

@@ -1,29 +1,12 @@
-// BrowserLiveView.reasonDetail.test.tsx — UAT case 16.
-//
-// The panel used to answer every start-video failure with one sentence:
-// "The live browser reported an error starting video. Retry, or reload the
-// page if it keeps failing." At that same second the gateway log held the
-// actual cause — "capture session: create encoder target: browser: timed out
-// after 20s waiting for the browser to attach the tab (target may be
-// unresponsive)" — and the operator never saw it.
-//
-// ADR-061 deleted the JPEG fallback precisely because a failure nobody can
-// see hides the real defect indefinitely. A failure everybody can see but
-// nobody can diagnose gives that back one level up. The browser_attach path
-// already surfaces its full error chain (browser_ws.go sends
-// "browser_attach failed: %s" as free text on browser_status); these tests
-// hold the start-video path to the same standard.
-//
-// Harness mirrors the sibling suites: BrowserLiveWsConnection is mocked so a
-// browser_webrtc_state frame can be delivered straight into the component's
-// own onWebRTCState callback.
-
-import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen } from '@testing-library/react'
+// #2334: video failure details remain diagnostic-only; the panel keeps the last picture.
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { render, screen, fireEvent } from '@testing-library/react'
 import { act } from 'react'
+import type { BrowserPeerIdentity } from '@/lib/browserWebRTC'
 import type { BrowserLiveWsCallbacks } from '@/lib/browserLiveWs'
 
-const { callbacksRef } = vi.hoisted(() => ({
+const { callbacksRef, streamRef } = vi.hoisted(() => ({
+  streamRef: { current: null as ((stream: MediaStream, identity: BrowserPeerIdentity) => void) | null },
   callbacksRef: { current: null as BrowserLiveWsCallbacks | null },
 }))
 
@@ -50,7 +33,30 @@ vi.mock('@/lib/browserLiveWs', async (importOriginal) => {
   }
 })
 
+// Drive a stream at the peer callback rather than a prop override: the latter
+// would hide any failure handler that really discarded the negotiated stream.
+vi.mock('@/lib/browserWebRTC', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/browserWebRTC')>()
+  return { ...actual, BrowserWebRTCSession: vi.fn().mockImplementation(function () {
+    return {
+      state: 'idle', onStream: (cb: NonNullable<typeof streamRef.current>) => { streamRef.current = cb },
+      onConnectionEvent: vi.fn(), applyState: vi.fn(), stop: vi.fn(),
+    }
+  }) }
+})
+vi.mock('@/lib/browserInputWebRTC', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/browserInputWebRTC')>()
+  const { dedicatedInputSessionStub } = await import('./dedicatedInputTestUtils')
+  const NegotiatedInput = dedicatedInputSessionStub(() => true)
+  return { ...actual, BrowserInputWebRTCSession: class extends NegotiatedInput {
+    constructor(private options: ConstructorParameters<typeof actual.BrowserInputWebRTCSession>[0]) { super() }
+    override start() { super.start(); this.options.onState('ready') }
+  } }
+})
+
 import { BrowserLiveView } from './BrowserLiveView'
+import { installBrowserFrameCallbacks, confirmBrowserFrame } from './browserFrameTestUtils'
+installBrowserFrameCallbacks()
 
 /** The verbatim cause an operator hit on UAT. */
 const REAL_CAUSE =
@@ -73,55 +79,72 @@ function deliverFailure(detail?: string) {
   })
 }
 
-beforeEach(() => {
-  vi.clearAllMocks()
-  callbacksRef.current = null
-})
+const P3 = "The live view isn't connected."
+const tick = (ms: number) => act(() => vi.advanceTimersByTime(ms))
+function expectP3AtDeadline(ms = 15_000) {
+  tick(ms - 1)
+  expect(screen.queryAllByText(P3)).toEqual([])
+  expect(screen.queryAllByRole('button', { name: 'Retry' })).toEqual([])
+  tick(1)
+  expect(screen.getAllByText(P3)).toHaveLength(1)
+  expect(screen.getAllByRole('button', { name: 'Retry' })).toHaveLength(1)
+}
 
-describe('BrowserLiveView — a video failure names its cause (UAT case 16)', () => {
-  it('shows the gateway-reported cause, not only the generic sentence', () => {
+beforeEach(() => { vi.clearAllMocks(); vi.useFakeTimers(); callbacksRef.current = null; streamRef.current = null })
+afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers() })
+
+describe('BrowserLiveView — video failure details are diagnostic-only', () => {
+  it('logs the gateway’s exact cause and does not display it', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     render(<BrowserLiveView sessionId="s1" agentId="a1" />)
     deliverFailure(REAL_CAUSE)
-
-    expect(
-      screen.getByText(/timed out after 20s waiting for the browser to attach the tab/i),
-    ).toBeInTheDocument()
+    expect(warn.mock.calls.filter(args => args.includes(REAL_CAUSE))).toHaveLength(1)
+    expectP3AtDeadline()
+    expect(screen.queryByText(/timed out after 20s waiting for the browser to attach the tab/i)).not.toBeInTheDocument()
   })
 
-  it('keeps the plain-language category and the Retry affordance alongside it', () => {
+  it('replaces the video category with the one timed notice and Retry', () => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" />)
     deliverFailure(REAL_CAUSE)
-
-    expect(screen.getByText(/reported an error starting video/i)).toBeInTheDocument()
-    expect(screen.getByTestId('browser-live-retry')).toBeInTheDocument()
+    expectP3AtDeadline()
+    expect(screen.queryByText(/reported an error starting video/i)).not.toBeInTheDocument()
   })
 
-  // "Never leave a stale last frame on screen." The failure handler clears
-  // the stream (setWebrtcStream(null)) and the decoded-frame flag before the
-  // error is rendered, so the panel drops out of its attached state entirely
-  // — the error IS the panel, not a strip over a frozen picture.
-  //
-  // Driven WITHOUT the `mediaStream` prop on purpose: that prop is a test
-  // override that wins outright over the internal stream
-  // (`mediaStreamProp ?? webrtcStream`), so a test that passed one would be
-  // asserting against a stream the component is not allowed to clear, and
-  // would pass or fail for reasons unrelated to the handler.
-  it('renders the failure as the panel itself, with no video sink left mounted', () => {
+  it('keeps the same last picture, dims it at 2 seconds and then shows only P3', () => {
+    const stream = { id: 'supplied-video' } as MediaStream
     render(<BrowserLiveView sessionId="s1" agentId="a1" />)
+    act(() => {
+      callbacksRef.current?.onConnected?.()
+      callbacksRef.current?.onWebRTCState?.({ type: 'browser_webrtc_state', available: true, active: false })
+      streamRef.current!(stream, { captureId: 'capture-test', generation: 1, offerId: 1 })
+    })
+    const video = screen.getByTestId('browser-live-video') as HTMLVideoElement
+    Object.defineProperty(video, 'videoWidth', { configurable: true, value: 1280 })
+    Object.defineProperty(video, 'videoHeight', { configurable: true, value: 720 })
+    fireEvent.loadedMetadata(video)
+    confirmBrowserFrame(callbacksRef.current, video)
+    expect(screen.queryByTestId('browser-live-waiting-overlay')).not.toBeInTheDocument()
+    tick(16_000)
+    expect(screen.queryAllByText(P3)).toEqual([])
     deliverFailure(REAL_CAUSE)
-
-    expect(screen.queryByTestId('browser-live-video')).not.toBeInTheDocument()
-    expect(
-      screen.getByText(/timed out after 20s waiting for the browser to attach the tab/i),
-    ).toBeInTheDocument()
-    expect(screen.queryByText(/Waiting for the first frame/i)).not.toBeInTheDocument()
+    tick(1_999)
+    expect(video).not.toHaveAttribute('data-dimmed')
+    tick(1)
+    expect(screen.getAllByTestId('browser-live-video')).toEqual([video])
+    expect(video.srcObject).toBe(stream)
+    expect(video).toHaveAttribute('data-dimmed', 'true')
+    expectP3AtDeadline(13_000)
+    expect(screen.getAllByTestId('browser-live-video')).toEqual([video])
   })
 
-  it('falls back to the category sentence alone when the gateway sent no cause', () => {
+  it('logs the error category and invents no gateway cause when it was omitted', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     render(<BrowserLiveView sessionId="s1" agentId="a1" />)
     deliverFailure()
-
-    expect(screen.getByText(/reported an error starting video/i)).toBeInTheDocument()
-    expect(screen.queryByText(/Reported cause:/i)).not.toBeInTheDocument()
+    const calls = warn.mock.calls.filter(args => args.includes('error'))
+    expect(calls).toHaveLength(1)
+    expect(calls.flat().join(' ')).not.toMatch(/reported cause:|timed out after 20s/i)
+    expectP3AtDeadline()
+    expect(screen.queryByText(/reported an error starting video|reported cause:/i)).not.toBeInTheDocument()
   })
 })

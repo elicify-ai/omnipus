@@ -12,14 +12,12 @@ Usage:
   python3 scripts/gateway-test-shards.py count --binary B
       Print the number of runnable tests.
   python3 scripts/gateway-test-shards.py verify --binary B --log L
-      Completeness check for a sharded run (run-test review 2026-10-30,
-      HIGH 3: nothing used to prove the shards together ran the package).
-      Every runnable test listed by the binary must have at least one
-      top-level `--- PASS|FAIL|SKIP` result line in the combined shard
-      log; exits 1 printing the missing names otherwise. Both this and
-      `list`/`chunks` derive the expected set from the SAME binary with the SAME
-      runnable-name rule, so the shards and the check cannot disagree
-      about what should have run.
+      Require a top-level `--- PASS|FAIL|SKIP` result for each expected test,
+      using the same binary and runnable-name rule as the partition.
+
+For the non-race agent run, `chunks` and `verify` take --exclude-agent-chrome FILE.
+Tests named for the agent package in the Chrome inventory must be runnable in
+this binary but must run only in the dedicated Chrome job, not in these shards.
 
 `chunks N` and `verify N` accept --part K/P for a run on P machines (#1125):
 part K owns the shards i with i % P == K - 1. `chunks` then emits only those
@@ -98,6 +96,31 @@ def get_test_names(binary_path: str = None) -> List[str]:
         )
         listed = result.stdout.splitlines()
     return [name for name in listed if is_runnable(name)]
+
+
+def agent_chrome_exclusions(path: str, names: List[str]) -> Set[str]:
+    """Return the inventory's agent tests, rejecting entries absent from the binary."""
+    try:
+        lines = Path(path).read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeError) as error:
+        raise ValueError(f"cannot read Chrome test list {path}: {error}") from error
+    excluded = set()
+    runnable = set(names)
+    for number, line in enumerate(lines, start=1):
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        columns = line.split()
+        if len(columns) != 2:
+            raise ValueError(f"{path}:{number}: expected a package and test name")
+        package, name = columns
+        if package == "pkg/agent":
+            if name not in runnable:
+                raise ValueError(f"{path}:{number}: {name} is not runnable in the compiled binary")
+            excluded.add(name)
+    if not excluded:
+        raise ValueError(f"{path} names no pkg/agent tests")
+    return excluded
 
 
 def partition_tests(names: List[str], n: int) -> List[List[str]]:
@@ -182,28 +205,39 @@ def names_to_regex_chunks(names: List[str]) -> List[str]:
 # top-level test (a parent of failed subtests reports its own top-level
 # `--- FAIL:` line).
 _RESULT_LINE = re.compile(r"^--- (?:PASS|FAIL|SKIP): ([^/]+) \(")
+_RUN_LINE = re.compile(r"^=== RUN\s+([^/\s]+)")
 
 
-def result_names_from_log(log_path: str) -> Set[str]:
-    """Distinct top-level test names with a PASS/FAIL/SKIP result in a log."""
+def result_names_from_log(log_path: str, started: Set[str] = None) -> Set[str]:
+    """Distinct top-level result names; also collect starts when requested."""
     reported: Set[str] = set()
     with open(log_path, encoding="utf-8", errors="replace") as handle:
         for line in handle:
-            match = _RESULT_LINE.match(line)
-            if match:
+            if match := _RESULT_LINE.match(line):
                 reported.add(match.group(1))
+            elif started is not None and (match := _RUN_LINE.match(line)):
+                started.add(match.group(1))
     return reported
 
 
-def verify_log(binary_path: str, log_path: str, n: int = 4, part: str = None) -> int:
-    """Exit 0 iff every runnable listed test (of the part) has a result in the shard log."""
+def verify_log(binary_path: str, log_path: str, n: int = 4, part: str = None,
+               chrome_list: str = None) -> int:
+    """Require a result for each expected test and no execution of delegated tests."""
     expected = get_test_names(binary_path)
+    excluded = set()
+    if chrome_list is not None:
+        try:
+            excluded = agent_chrome_exclusions(chrome_list, expected)
+        except ValueError as error:
+            print(f"CHROME EXCLUSION ERROR: {error}", file=sys.stderr)
+            return 1
     if not expected:
         print("ERROR: no runnable tests listed by the binary", file=sys.stderr)
         return 1
+    total = len(expected)
+    expected = [name for name in expected if name not in excluded]
     scope = ""
     if part is not None:
-        total = len(expected)
         try:
             own, shards = select_part(expected, n, part)
         except ValueError as error:
@@ -211,11 +245,15 @@ def verify_log(binary_path: str, log_path: str, n: int = 4, part: str = None) ->
             return 1
         expected = [name for i in own for name in shards[i]]
         scope = f" of part {part} (of {total} in all parts)"
+    started = set() if excluded else None
     try:
-        reported = result_names_from_log(log_path)
+        reported = result_names_from_log(log_path, started)
     except OSError as error:
         print(f"ERROR: cannot read shard log {log_path}: {error}", file=sys.stderr)
         return 1
+    unexpected = excluded & (reported | started) if excluded else set()
+    for name in sorted(unexpected):
+        print(f"CHROME EXCLUSION ERROR: EXCLUDED TEST RAN: {name}", file=sys.stderr)
     missing = sorted(set(expected) - reported)
     if missing:
         print(
@@ -225,7 +263,10 @@ def verify_log(binary_path: str, log_path: str, n: int = 4, part: str = None) ->
         )
         for name in missing:
             print(f"  MISSING RESULT: {name}", file=sys.stderr)
+    if missing or unexpected:
         return 1
+    if excluded:
+        print(f"{total} listed by the binary, {len(expected)} run here, {len(excluded)} left to the Chrome job")
     print(
         f"completeness: OK — {len(expected)}/{len(expected)} runnable listed "
         f"tests{scope} have top-level results ({len(reported)} distinct result names)"
@@ -241,21 +282,31 @@ def main():
     parser.add_argument("--log", help="Combined shard log (for verify)")
     parser.add_argument("--out-dir", help="Directory for per-shard regex files (for chunks)")
     parser.add_argument("--part", help="K/P: only the K-th of P parts (for chunks/verify)")
+    parser.add_argument("--exclude-agent-chrome", help="Chrome test inventory for the non-race agent run")
     args = parser.parse_args()
     if args.part is not None and args.cmd not in ("chunks", "verify"):
         parser.error("--part is only for chunks and verify")
     if args.cmd == "chunks" and not args.out_dir:
         parser.error("chunks requires --out-dir")
+    if args.exclude_agent_chrome is not None and (args.cmd not in ("chunks", "verify") or not args.binary or args.part is not None):
+        parser.error("--exclude-agent-chrome requires chunks or verify with --binary and without --part")
 
     if args.cmd == "verify":
         if not args.binary or not args.log:
             parser.error("verify requires --binary and --log")
-        sys.exit(verify_log(args.binary, args.log, args.n, args.part))
+        sys.exit(verify_log(args.binary, args.log, args.n, args.part, args.exclude_agent_chrome))
 
     names = get_test_names(args.binary)
-    if not names:
+    if not names and args.exclude_agent_chrome is None:
         print("ERROR: no tests found", file=sys.stderr)
         sys.exit(1)
+    if args.exclude_agent_chrome is not None:
+        try:
+            excluded = agent_chrome_exclusions(args.exclude_agent_chrome, names)
+        except ValueError as error:
+            print(f"CHROME EXCLUSION ERROR: {error}", file=sys.stderr)
+            sys.exit(1)
+        names = [name for name in names if name not in excluded]
 
     if args.cmd == "count":
         print(f"{len(names)} tests")

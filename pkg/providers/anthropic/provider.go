@@ -228,7 +228,7 @@ func (p *Provider) Chat(
 		return nil, fmt.Errorf("claude API call: %w", err)
 	}
 
-	return parseResponse(resp)
+	return parseCompletedResponse(resp)
 }
 
 // ChatStream implements providers.StreamingProvider.
@@ -389,7 +389,7 @@ func (p *Provider) streamWithCallbacks(
 			if msg.StopReason == stopReasonSchemaEnforcementFailed {
 				return nil, schemaEnforcementError(nil, err)
 			}
-			return nil, fmt.Errorf("claude streaming accumulate: %w", err)
+			return nil, common.WithEndpointHost(fmt.Errorf("claude streaming accumulate: %w", err), p.baseURL)
 		}
 		if event.Type == "message_start" {
 			u := msg.Usage
@@ -484,9 +484,9 @@ func (p *Provider) streamWithCallbacks(
 		// is what distinguishes our abort of a fully silent stream from a
 		// genuine server-side drop, which surfaces as the same read error.
 		if watch.Fired() {
-			return nil, common.NewStallError(stall)
+			return nil, common.WithEndpointHost(common.NewStallError(stall), p.baseURL)
 		}
-		return nil, boundary.wrap(fmt.Errorf("claude API call: %w", streamEventError(err)))
+		return nil, boundary.wrap(common.WithEndpointHost(fmt.Errorf("claude API call: %w", streamEventError(err)), p.baseURL))
 	}
 	if err := boundary.wrap(nil); err != nil {
 		return nil, err
@@ -503,7 +503,7 @@ func (p *Provider) streamWithCallbacks(
 	}
 
 	restoreOpeningUsage(&msg, openingUsage)
-	return parseResponse(&msg)
+	return parseCompletedResponse(&msg)
 }
 
 // stallBodyArmer is the late-bound cell connecting the stall monitor's re-arm
@@ -822,6 +822,17 @@ func translateTools(tools []ToolDefinition) []anthropic.ToolUnionParam {
 		result = append(result, anthropic.ToolUnionParam{OfTool: &tool})
 	}
 	return result
+}
+
+func parseCompletedResponse(resp *anthropic.Message) (*LLMResponse, error) {
+	parsed, err := parseResponse(resp)
+	if err != nil {
+		return nil, err
+	}
+	if validationErr := common.ValidateCompletedToolCalls("anthropic", string(resp.StopReason), resp.StopReason == anthropic.StopReasonToolUse, parsed.ToolCalls, parsed.Usage); validationErr != nil {
+		return nil, validationErr
+	}
+	return parsed, nil
 }
 
 func parseResponse(resp *anthropic.Message) (*LLMResponse, error) {

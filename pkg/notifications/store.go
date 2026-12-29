@@ -61,6 +61,7 @@ type Target struct { // not-wire-format: on-disk form; the wire form is gen.Noti
 	AgentID      string `json:"agent_id,omitempty"`
 	RootPath     string `json:"root_path,omitempty"`
 	CollectionID string `json:"collection_id,omitempty"`
+	ProviderID   string `json:"provider_id,omitempty"`
 }
 
 // Notification is the stored entry. Wire() projects it onto the contract type.
@@ -92,6 +93,14 @@ type Notification struct { // not-wire-format: on-disk entry; the wire form is g
 	ScheduleID string `json:"schedule_id,omitempty"`
 	SessionID  string `json:"session_id,omitempty"`
 	AgentID    string `json:"agent_id,omitempty"`
+	// Incident fields (§7.1, §14.3): set only on the system-wide provider and
+	// resource kinds the incident tracker produces. Provider and every
+	// Causes[].Provider are display names; ProviderID is the id.
+	ProviderID        string          `json:"provider_id,omitempty"`
+	Provider          string          `json:"provider,omitempty"`
+	AffectedChatCount int             `json:"affected_chat_count,omitempty"`
+	Causes            []IncidentCause `json:"causes,omitempty"`
+	CausesOmitted     int             `json:"causes_omitted,omitempty"`
 }
 
 // recipientDoc is one recipient's entries file.
@@ -279,16 +288,65 @@ func (s *Store) recoverBadDoc(path, username string, reason error) (recipientDoc
 }
 
 // loadForWrite reads a recipient's document under the lock, recovering a bad
-// file (recoverBadDoc). Caller holds withFileLock.
+// file (recoverBadDoc). Caller holds withFileLock. Entries of the removed
+// stop_notice kind (D68) are left out, so the next write removes them from
+// the file; every other entry is returned, hidden ones included
+// (visibleKind).
 func (s *Store) loadForWrite(path, username string) (recipientDoc, error) {
 	doc, bad, err := readDoc(path, username)
 	if err != nil {
 		return doc, err
 	}
 	if bad != nil {
-		return s.recoverBadDoc(path, username, bad)
+		doc, err = s.recoverBadDoc(path, username, bad)
+	} else {
+		doc, err = s.catchUpLocked(path, username, doc)
 	}
-	return s.catchUpLocked(path, username, doc)
+	if err != nil {
+		return doc, err
+	}
+	doc.Items = withoutRemovedKind(doc.Items)
+	return doc, nil
+}
+
+// withoutRemovedKind returns items without the entries of the removed
+// stop_notice kind, as a new slice. Only that one kind is dropped: a kind
+// this build merely does not know stays in the file.
+func withoutRemovedKind(items []Notification) []Notification {
+	kept := make([]Notification, 0, len(items))
+	for _, it := range items {
+		if it.Type != TypeStopNotice {
+			kept = append(kept, it)
+		}
+	}
+	return kept
+}
+
+// visibleKind reports whether a stored entry is shown: its kind is in the
+// contract catalogue, or it has no kind (only the storage primitive Create
+// can write one). An entry of any other kind (one a newer build added, for
+// example) is hidden: it is not listed, not counted as unread, not counted
+// against the cap and not changed by a user action, but it stays in the
+// file, so going back to a build that knows the kind loses nothing. The age
+// rule still removes it (§8.5). The removed stop_notice kind is hidden too
+// and, in addition, dropped at the next write (loadForWrite).
+func visibleKind(n Notification) bool {
+	if n.Type == "" {
+		return true
+	}
+	_, ok := LookupKind(n.Type)
+	return ok
+}
+
+// currentKinds returns the visible entries (visibleKind) as a new slice.
+func currentKinds(items []Notification) []Notification {
+	kept := make([]Notification, 0, len(items))
+	for _, it := range items {
+		if visibleKind(it) {
+			kept = append(kept, it)
+		}
+	}
+	return kept
 }
 
 // catchUpLocked returns doc unchanged when its revision is at or above the
@@ -388,7 +446,7 @@ func (s *Store) list(username string) ([]Notification, int64, error) {
 			return nil, 0, lockErr
 		}
 	}
-	items := append([]Notification(nil), doc.Items...)
+	items := currentKinds(doc.Items)
 	sortNewestFirst(items)
 	return items, doc.Revision, nil
 }
@@ -504,6 +562,8 @@ func (s *Store) upsert(n Notification, now time.Time) (upsertResult, error) {
 			it.Title, it.Body, it.Severity, it.Category = n.Title, n.Body, n.Severity, n.Category
 			it.Target, it.WorkspaceID = n.Target, n.WorkspaceID
 			it.SessionID, it.AgentID, it.ScheduleID = n.SessionID, n.AgentID, n.ScheduleID
+			it.ProviderID, it.Provider = n.ProviderID, n.Provider
+			it.AffectedChatCount, it.Causes, it.CausesOmitted = n.AffectedChatCount, n.Causes, n.CausesOmitted
 			it.UpdatedAtMs = nowMs
 			it.Revision = doc.Revision
 			res.item = *it
@@ -567,15 +627,23 @@ func isWaitingNeedsYou(n Notification) bool {
 // applyCap evicts entries over notificationCap, oldest first: handled ones
 // (read or resolved) before anything else, then other entries that are not
 // waiting Needs-you entries. Waiting Needs-you entries are never evicted, so
-// the file may stay over the cap (§8.5). One store change; returns the ids.
+// the file may stay over the cap (§8.5). Only visible entries count and only
+// visible entries are evicted (visibleKind). One store change; returns the
+// ids.
 func applyCap(doc *recipientDoc) removal {
-	over := len(doc.Items) - notificationCap
+	visible := 0
+	for i := range doc.Items {
+		if visibleKind(doc.Items[i]) {
+			visible++
+		}
+	}
+	over := visible - notificationCap
 	if over <= 0 {
 		return removal{}
 	}
-	order := make([]int, 0, len(doc.Items))
+	order := make([]int, 0, visible)
 	for i := range doc.Items {
-		if !isWaitingNeedsYou(doc.Items[i]) {
+		if visibleKind(doc.Items[i]) && !isWaitingNeedsYou(doc.Items[i]) {
 			order = append(order, i)
 		}
 	}
@@ -682,7 +750,7 @@ func (s *Store) markRead(username, id string, nowMs int64) (*Notification, remov
 		}
 		for i := range doc.Items {
 			it := &doc.Items[i]
-			if it.ID != id {
+			if it.ID != id || !visibleKind(*it) {
 				continue
 			}
 			if it.Read {
@@ -710,7 +778,7 @@ func (s *Store) markAllRead(username string, nowMs int64) ([]Notification, remov
 		next := doc.Revision + 1
 		for i := range doc.Items {
 			it := &doc.Items[i]
-			if it.Read {
+			if it.Read || !visibleKind(*it) {
 				continue
 			}
 			it.Read, it.UpdatedAtMs, it.Revision = true, nowMs, next
@@ -755,7 +823,7 @@ func (s *Store) deleteOne(username, id string, now time.Time) (out, swept remova
 			return true, nil
 		}
 		for i := range doc.Items {
-			if doc.Items[i].ID != id {
+			if doc.Items[i].ID != id || !visibleKind(doc.Items[i]) {
 				continue
 			}
 			doc.Items = append(doc.Items[:i:i], doc.Items[i+1:]...)
@@ -771,19 +839,27 @@ func (s *Store) deleteOne(username, id string, now time.Time) (out, swept remova
 	return out, swept, nil
 }
 
-// clearAll removes every entry of a recipient as one store change, after the
-// age sweep (returned as swept). A list holding only expired entries is
-// cleared by the sweep alone.
+// clearAll removes every visible entry of a recipient as one store change,
+// after the age sweep (returned as swept); hidden entries stay (visibleKind).
+// A list holding only expired entries is cleared by the sweep alone.
 func (s *Store) clearAll(username string, now time.Time) (out, swept removal, err error) {
 	swept, err = s.mutate(username, now, func(doc *recipientDoc, sweep removal) (bool, error) {
-		if len(doc.Items) == 0 {
-			return len(sweep.ids) > 0, nil
-		}
+		hidden := make([]Notification, 0, len(doc.Items))
 		ids := make([]string, 0, len(doc.Items))
 		for _, it := range doc.Items {
-			ids = append(ids, it.ID)
+			if visibleKind(it) {
+				ids = append(ids, it.ID)
+			} else {
+				hidden = append(hidden, it)
+			}
 		}
-		doc.Items = nil
+		if len(ids) == 0 {
+			return len(sweep.ids) > 0, nil
+		}
+		if len(hidden) == 0 {
+			hidden = nil
+		}
+		doc.Items = hidden
 		doc.Revision++
 		out = removal{ids: ids, revision: doc.Revision}
 		return true, nil

@@ -646,7 +646,7 @@ Paths are under the data home unless stated. "Master" means the only copy of the
 
 **The store.** `pkg/credentials/store.go::encrypt` seals each entry with AES-256-GCM and a random nonce. `aadFor` ties the ciphertext to the entry name, so a copy under another name fails to open (`decrypt`). Config holds only `*_ref` references.
 
-**Two routes out.** `credentials.InjectFromConfig` puts provider keys into the process environment. `credentials.ResolveBundle` builds the `SecretBundle` for channels and tools. Resolved values are registered for redaction.
+**Two routes out.** `credentials.InjectFromConfig` puts provider keys into the process environment. `credentials.ResolveBundle` builds the `SecretBundle` for channels and tools. Resolved values are registered for redaction. A picture request is the exception: `pkg/providers/image_connection.go::NewImageCaller` reads the key or the sign-in of the image provider from the store for each call, and once more right before sending. It never reads a key from the process environment.
 
 **Reload.** Keys are not only read at start-up. `pkg/gateway/gateway_reload.go::prepareReloadConfig` re-injects from the live store. `pkg/gateway/rest_config.go::refreshConfigAndRewireServices` reloads config, re-resolves and rechecks health.
 
@@ -727,7 +727,7 @@ A skill is a folder with a `SKILL.md`. The model first sees a menu, and loads th
 - A shared UDP media socket if `tools.browser.webrtc_media_udp_port` is above 0 (otherwise ephemeral ports). On a bind error it tries up to 16 higher ports.
 - An optional ICE-TCP listener (`webrtc_media_tcp_port`).
 - An optional embedded TURN relay on UDP and optionally TCP (`webrtc/turnserver.go`).
-- Loopback proxies: egress (`pkg/sandbox/egress_proxy.go`) and exec (`pkg/security/execproxy.go`).
+- Loopback proxy: egress (`pkg/sandbox/egress_proxy.go`). A second one for shell commands (`pkg/security/execproxy.go`) was removed on 2026-12-28: no command used it.
 
 **Who owns an attachment** (tab, capture and viewer). The pool is keyed by `BrowsingKey`; WebRTC offers are ordered by epoch in `handleWebRTCOffer`, and `/api/v1/browser/ws` is behind the ordinary sign-in. The exact key that ties a tab, a capture stream and a viewer together, and the access check at each hop: not traced (Unknown).
 

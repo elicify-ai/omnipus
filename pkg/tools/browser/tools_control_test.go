@@ -12,7 +12,7 @@
 // BrowserManager.Session() then fails fast on a refused local dial instead
 // of spawning a real Chromium subprocess or hitting the network. What
 // matters here is WHICH error comes back — a session/dial failure, not the
-// "human is currently controlling" deferral text — proving the tool
+// humanControlDeferralMarker (the spec's M-67) deferral text — proving the tool
 // genuinely attempted to run rather than being gated.
 //
 // Traces to: docs/internal/architecture/ADR-038-live-interactive-browser-panel.md D6.
@@ -91,7 +91,7 @@ func TestExecute_ControlLock_InteractiveToolsDeferWhileControlled(t *testing.T) 
 			require.NotNil(t, result)
 			assert.False(t, result.IsError,
 				"%s must defer (not error) while a human controls the browser; got: %s", tc.tool, result.ForLLM)
-			assert.Contains(t, result.ForLLM, "human is currently controlling",
+			assert.Contains(t, result.ForLLM, humanControlDeferralMarker,
 				"%s deferral message must explain why nothing happened; got: %s", tc.tool, result.ForLLM)
 			assert.Contains(t, result.ForLLM, tc.tool,
 				"%s deferral message must name the deferred tool; got: %s", tc.tool, result.ForLLM)
@@ -142,7 +142,7 @@ func TestExecute_ControlLock_ExemptToolsAreNotGated(t *testing.T) {
 				tc.tool,
 				result.ForLLM,
 			)
-			assert.NotContains(t, result.ForLLM, "human is currently controlling",
+			assert.NotContains(t, result.ForLLM, humanControlDeferralMarker,
 				"%s must NOT be short-circuited by the control lock; got: %s", tc.tool, result.ForLLM)
 			assert.NotContains(t, result.ForLLM, "deferred",
 				"%s must NOT be short-circuited by the control lock; got: %s", tc.tool, result.ForLLM)
@@ -180,7 +180,7 @@ func TestExecute_ControlLock_CaptureToolsDefer(t *testing.T) {
 			require.NotNil(t, result)
 			assert.False(t, result.IsError,
 				"%s must defer (not error) while a human controls the browser; got: %s", tc.tool, result.ForLLM)
-			assert.Contains(t, result.ForLLM, "human is currently controlling",
+			assert.Contains(t, result.ForLLM, humanControlDeferralMarker,
 				"%s deferral message must explain why nothing happened; got: %s", tc.tool, result.ForLLM)
 			require.NotNil(t, result.Deferred,
 				"%s must carry the STRUCTURAL deferral signal the turn engine's ledger reads, not just "+
@@ -221,7 +221,7 @@ func TestExecute_ControlLock_ReleaseUngatesInteractiveTools(t *testing.T) {
 	deferred := navTool.Execute(ctx, map[string]any{"url": "http://127.0.0.1/a"})
 	require.NotNil(t, deferred)
 	require.False(t, deferred.IsError)
-	require.Contains(t, deferred.ForLLM, "human is currently controlling")
+	require.Contains(t, deferred.ForLLM, humanControlDeferralMarker)
 
 	formerHolder, cleared := mgr.Live().ReleaseStoodDown(testSessionID)
 	require.True(t, cleared, "test setup: the release must actually have cleared something")
@@ -237,8 +237,10 @@ func TestExecute_ControlLock_ReleaseUngatesInteractiveTools(t *testing.T) {
 	assert.True(t, released.IsError,
 		"after release, navigate must attempt real execution and fail on the unreachable CDP endpoint; got: %s",
 		released.ForLLM)
-	assert.NotContains(t, released.ForLLM, "human is currently controlling",
+	assert.NotContains(t, released.ForLLM, humanControlDeferralMarker,
 		"after release, the tool must no longer defer; got: %s", released.ForLLM)
+	assert.Nil(t, released.Deferred,
+		"the released call must carry no structural deferral either — prose absence alone would not tell the ledger")
 
 	assert.NotEqual(t, deferred.ForLLM, released.ForLLM,
 		"deferred vs. post-release results must be genuinely different outcomes (differentiation check)")
@@ -280,7 +282,7 @@ func TestControlledResult_UsesResolvedKey(t *testing.T) {
 			"A nil here means controlledResult is asking about something else — most likely a fixed "+
 			"session id, which matches nothing after the re-key and disables the lock permanently.")
 	require.False(t, deferred.IsError, "a deferral is coordination, not a tool failure")
-	require.Contains(t, deferred.ForLLM, "human is currently controlling")
+	require.Contains(t, deferred.ForLLM, humanControlDeferralMarker)
 
 	// (c) The lock is scoped, not global. A call on a DIFFERENT owner in the
 	//     SAME browser, and a call on a different browser entirely, are both

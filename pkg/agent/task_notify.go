@@ -2,6 +2,7 @@ package agent
 
 import (
 	"errors"
+	"strings"
 	"sync"
 
 	generated "github.com/elicify-ai/omnipus/pkg/api/generated"
@@ -12,10 +13,13 @@ import (
 // TaskNotificationEvent reports one task execution's start or outcome to the
 // notification centre (notifications spec §8.1, "Task outcome source"). Kind
 // is one of task_started, task_finished, task_failed, schedule_finished,
-// schedule_failed. Cause is the neutral cause sentence of a failure, never
-// the task's raw result text. SessionID is the task session the execution
-// ran in, captured at dispatch with RunID (§7.6: a task target carries run_id
-// and session_id when a run exists).
+// schedule_failed. Cause is the neutral cause sentence of a failure, never the
+// text of an error. AgentReason is set only when the run ended because the
+// agent itself reported that it could not go on, and gave a reason (§13.6): that
+// reason, unmasked and unshortened, without the rest of the result; the receiver
+// masks it, shortens it and shows it instead of Cause. SessionID is the task
+// session the execution ran in, captured at dispatch with RunID (§7.6: a task
+// target carries run_id and session_id when a run exists).
 // not-wire-format
 type TaskNotificationEvent struct {
 	Kind        generated.NotificationKind
@@ -27,6 +31,7 @@ type TaskNotificationEvent struct {
 	PlanID      string
 	AgentID     string
 	Cause       string
+	AgentReason string
 }
 
 // TaskNotificationFunc receives TaskNotificationEvent.
@@ -129,7 +134,18 @@ func (te *TaskExecutor) captureTaskOrigin(t *task.Task, sessionID string, kind t
 // publishes nothing. An execution with no captured origin (a completion path
 // that never passed an entry, e.g. a recovered run after a restart) publishes
 // nothing and says so.
-func (te *TaskExecutor) publishTaskOutcome(final *task.Task, result string) {
+func (te *TaskExecutor) publishTaskOutcome(final *task.Task, result string, agentReason ...string) {
+	te.publishTaskOutcomeForRun(final, result, nil, agentReason...)
+}
+
+// publishTaskOutcomeForRun is publishTaskOutcome for the run that ended the
+// task: a failed outcome's cause is the catalogue sentence of the typed turn
+// error the run kept (taskOutcomeCause), so the centre entry names the same
+// failure kind as the task card (#2358).
+//
+// agentReason is optional: the reason the agent gave when it reported itself
+// that it could not go on (§13.6). Any further values are ignored.
+func (te *TaskExecutor) publishTaskOutcomeForRun(final *task.Task, result string, run *activeRun, agentReason ...string) {
 	if te == nil || final == nil {
 		return
 	}
@@ -152,13 +168,28 @@ func (te *TaskExecutor) publishTaskOutcome(final *task.Task, result string) {
 	case final.Status == task.StatusDone:
 		kind = generated.NotificationKindTaskFinished
 	case final.Status == task.StatusFailed && o.calendar():
-		kind, cause = generated.NotificationKindScheduleFailed, NotificationCauseSentence(errors.New(result))
+		kind, cause = generated.NotificationKindScheduleFailed, taskOutcomeCause(result, run)
 	case final.Status == task.StatusFailed:
-		kind, cause = generated.NotificationKindTaskFailed, NotificationCauseSentence(errors.New(result))
+		kind, cause = generated.NotificationKindTaskFailed, taskOutcomeCause(result, run)
 	default:
 		return
 	}
-	te.agentLoop.notifyTask(o.event(kind, final.ID, cause))
+	ev := o.event(kind, final.ID, cause)
+	if final.Status == task.StatusFailed && len(agentReason) > 0 {
+		ev.AgentReason = agentReason[0]
+	}
+	te.agentLoop.notifyTask(ev)
+}
+
+// taskOutcomeCause is the cause sentence of a failed task's centre entry: the
+// catalogue sentence of the typed turn error the run kept, or, when no turn
+// error ended the run (no run tracked, another writer, a verdict), the
+// sentence read from the result text as before.
+func taskOutcomeCause(result string, run *activeRun) string {
+	if run != nil && run.failureErr != nil {
+		return NotificationCauseSentence(run.failureErr)
+	}
+	return NotificationCauseSentence(errors.New(result))
 }
 
 // publishOtherWriterOutcome is the one call for a run that finds another
@@ -167,8 +198,9 @@ func (te *TaskExecutor) publishTaskOutcome(final *task.Task, result string) {
 // 21:40Z, U1L-02): that writer (e.g. an agent's update_task) has no dispatch
 // origin and publishes nothing, so the run publishes once the status actually
 // written, with its own captured origin; a Stop (CancelReason) still gives
-// nothing. publishTaskOutcome uses the origin up, so a second close cannot
-// publish again and the origin does not stay behind.
+// nothing. A reason the run's agent gave does not belong to that writer's
+// outcome and is not passed on. publishTaskOutcome uses the origin up, so a
+// second close cannot publish again and the origin does not stay behind.
 func (te *TaskExecutor) publishOtherWriterOutcome(written *task.Task) {
 	te.publishTaskOutcome(written, written.Result)
 }
@@ -192,6 +224,50 @@ func (al *AgentLoop) NotifyCalendarDispatchFailure(t *task.Task, err error) {
 		WorkspaceID: t.WorkspaceID, PlanID: t.PlanID, AgentID: t.AgentID,
 		Cause: NotificationCauseSentence(err),
 	})
+}
+
+// missedRunBody is the frozen §13.6 missed-run body (FR-L2-8); {value} is
+// the missed local days (missedDaysValue).
+const missedRunBody = "It did not run on {value} because the server was not running then. Missed runs are not run later; use Run now in the task if it is still needed."
+
+// NotifyMissedRuns publishes one schedule_failed centre entry for a Calendar
+// routine whose run times the boot sweep newly recorded as missed (FR-L2-8):
+// target the task without a run id, coalesce key schedule:<task_id> (both
+// set by the receiver from the task id, as for a Calendar dispatch failure),
+// the §13.6 title and the frozen §13.6 missed-run body. The caller calls it
+// once per routine per boot, only with instants this boot newly recorded, so
+// a later boot never raises it again for the same run times. The next
+// successful run of the routine resolves it (schedule:<task_id>).
+func (al *AgentLoop) NotifyMissedRuns(t *task.Task, instants []int64) {
+	if al == nil || t == nil || len(instants) == 0 {
+		return
+	}
+	days := missedLocalDays(t, instants)
+	if len(days) == 0 {
+		return
+	}
+	al.notifyTask(TaskNotificationEvent{
+		Kind: generated.NotificationKindScheduleFailed, TaskID: t.ID, TaskTitle: t.Title,
+		WorkspaceID: t.WorkspaceID, PlanID: t.PlanID, AgentID: t.AgentID,
+		Cause: strings.Replace(missedRunBody, "{value}", missedDaysValue(days), 1),
+	})
+}
+
+// missedDaysValue writes the §13.6 {value} of the missed-run body from the
+// distinct missed local days, in order: one day alone; two or three listed,
+// the last joined with "and"; more than three as "{first day} to {last
+// day}".
+func missedDaysValue(days []string) string {
+	switch n := len(days); {
+	case n == 0:
+		return ""
+	case n == 1:
+		return days[0]
+	case n <= 3:
+		return strings.Join(days[:n-1], ", ") + " and " + days[n-1]
+	default:
+		return days[0] + " to " + days[n-1]
+	}
 }
 
 func logTaskNotifyNoOrigin(taskID string) {

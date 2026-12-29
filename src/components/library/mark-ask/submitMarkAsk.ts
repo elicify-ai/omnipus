@@ -102,7 +102,7 @@ export async function submitMarkAsk({ entry, place, request, context, content, s
   if (sessionBusy(sessionId)) throw new MarkAskBusyError(MARK_ASK_TEXT.busy)
   if (!useConnectionStore.getState().isConnected) throw new Error(MARK_ASK_TEXT.notConnected)
   // Frozen before any wait: the model choice of this send.
-  const model = modelChoiceNow()
+  const model = modelChoiceNow(sessionId)
 
   await checkNotChanged(entry, workspaceId)
   throwIfAborted(signal)

@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { expect, test, type Locator } from '@playwright/test';
 import { GatewayProcess } from './fixtures/gateway-process';
 import { seedHelperHandBackTranscript } from './fixtures/helper-hand-back-transcript';
@@ -6,6 +7,18 @@ import { openSessionByDeepLink } from './fixtures/session-setup';
 import { createTerminalSession } from './fixtures/terminal-outcome-acceptance';
 
 const HAND_BACK = /^A delegated session handed back \(final\):/;
+
+function authoredHandBack(): string {
+  const transcript = readFileSync(new URL('./fixtures/helper-hand-back-transcript.jsonl', import.meta.url), 'utf8');
+  const matches = transcript.trimEnd().split('\n').flatMap(line => {
+    const event: unknown = JSON.parse(line).helper_event;
+    if (!event || typeof event !== 'object' || !('kind' in event) || event.kind !== 'finished' ||
+      !('text' in event) || typeof event.text !== 'string' || !HAND_BACK.test(event.text)) return [];
+    return [event.text];
+  });
+  expect(matches, 'fixture supplies exactly one final helper event').toHaveLength(1);
+  return matches[0];
+}
 const CRASH_ERROR = /\bReact error #185\b|\bMaximum update depth exceeded\b/i;
 const ERROR_PAGE = 'Something went wrong loading this page.';
 
@@ -67,7 +80,9 @@ test('repeatedly opening a saved helper hand-back keeps the chat working', async
     });
     const page = await context.newPage();
     const list = page.getByTestId('virtualized-message-list');
-    const disclosure = list.getByTestId('helper-event-line').filter({ hasText: HAND_BACK });
+    // Notifications spec :994: a finished helper event is visible at Normal, with a separate accessible Info prefix.
+    const namedSummary = page.locator('summary[aria-label^="A delegated session handed back (final):"]');
+    const disclosure = list.locator('[data-testid="helper-event-line"][data-helper-event-kind="finished"]').filter({ has: namedSummary });
     const summary = disclosure.locator('summary');
     const assertHealthy = async (label: string, requireList = false) => {
       const fallback = !page.isClosed() && await page.getByText(ERROR_PAGE, { exact: true }).count();
@@ -82,6 +97,8 @@ test('repeatedly opening a saved helper hand-back keeps the chat working', async
       await expect(page.getByTestId('chat-open-cover'), 'SETUP: the opening cover is gone').toHaveCount(0);
       await waitForListRest(list, 'SETUP: two equal layout readings at the end of the chat',
         () => assertHealthy('SETUP: before any click'), true);
+      await expect(disclosure, 'SETUP: one finished final hand-back in this saved chat').toHaveCount(1);
+      await expect(summary).toHaveAttribute('aria-label', authoredHandBack());
       await expect(summary, 'SETUP: the final helper hand-back is drawn').toBeVisible();
       await expect(disclosure, 'SETUP: the hand-back starts closed').toHaveJSProperty('open', false);
       const neighbourHeights = await summary.evaluate((element) => {

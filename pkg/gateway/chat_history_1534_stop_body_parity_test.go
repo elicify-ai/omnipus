@@ -591,7 +591,7 @@ func TestStopWholeTurnE2E_Control_NoStopRunsQueuedWorkAndNextRound(t *testing.T)
 	h.attach(peer, sid)
 	h.send(peer, sid, "1534-control-instruction", "use the tools")
 
-	h.readUntil(peer, func(raw []byte) bool {
+	live := h.readUntil(peer, func(raw []byte) bool {
 		if historyD16Type(t, raw) != string(generated.WsFrameTypeToken) {
 			return false
 		}
@@ -607,14 +607,17 @@ func TestStopWholeTurnE2E_Control_NoStopRunsQueuedWorkAndNextRound(t *testing.T)
 	}
 	gate.letGo()
 
-	_, _ = h.turnDone(peer) // normal completion, no Stop anywhere
+	_, tail := h.turnDone(peer) // normal completion, no Stop anywhere
+	assertToolLifecycleFrames(t, sid, append(live, tail...), "call_1", "call_2")
 
 	assert.Equal(t, 2, provider.CallCount(), "control: without a Stop the next provider round runs")
 	assert.Equal(t, int32(1), gate.execs.Load(), "control: the gate tool ran")
 	assert.Equal(t, int32(1), count.execs.Load(), "control: the queued tool ran")
 
 	peer2 := h.connect()
-	replay := stopWholeTurnReplayAssistants(t, h.attach(peer2, sid))
+	reloaded := h.attach(peer2, sid)
+	assertToolLifecycleFrames(t, sid, reloaded, "call_1", "call_2")
+	replay := stopWholeTurnReplayAssistants(t, reloaded)
 	joined := ""
 	for _, frame := range replay {
 		joined += frame.Content

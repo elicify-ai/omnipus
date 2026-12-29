@@ -29,9 +29,10 @@ const { mockSendInput, callbacksRef } = vi.hoisted(() => ({
 // D5: importOriginal so the real translateBrowserErrorMessage (now imported
 // by BrowserLiveView for the D5 fix) stays live under this mock — only
 // BrowserLiveWsConnection itself is replaced.
-vi.mock('@/lib/browserInputWebRTC', async () => {
+vi.mock('@/lib/browserInputWebRTC', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/browserInputWebRTC')>()
   const { dedicatedInputSessionStub } = await import('./dedicatedInputTestUtils')
-  return { BrowserInputWebRTCSession: dedicatedInputSessionStub(mockSendInput) }
+  return { ...actual, BrowserInputWebRTCSession: dedicatedInputSessionStub(mockSendInput) }
 })
 
 vi.mock('@/lib/browserLiveWs', async (importOriginal) => {
@@ -250,8 +251,8 @@ describe('BrowserLiveView — mouse_move RAF coalescing', () => {
     })
 
     expect(mockSendInput.mock.calls.map(([input]) => input)).toEqual([
-      { kind: 'key_down', key: 'a', code: 'KeyA', key_code: 65, text: 'a', modifiers: 0, capture_id: 'capture-test', capture_generation: 1 },
-      { kind: 'key_up', key: 'a', code: 'KeyA', key_code: 65, modifiers: 0, capture_id: 'capture-test', capture_generation: 1 },
+      { kind: 'key_down', key: 'a', code: 'KeyA', key_code: 65, text: 'a', modifiers: 0 },
+      { kind: 'key_up', key: 'a', code: 'KeyA', key_code: 65, modifiers: 0 },
     ])
   })
 })
@@ -348,31 +349,25 @@ describe('BrowserLiveView — the pacing interval itself', () => {
   })
 })
 
-// Both ends of a gesture must supersede a queued move, not just the press.
-// mouse_down already did this; mouse_up did not, which is asymmetric for
-// exactly the interactions that read the last move relative to the release.
+// #2334 B2/S7d: retain movement while held, in order with the release.
 describe('BrowserLiveView — a queued move never lands after a button transition', () => {
-  it('discards a queued move on pointerup so the release is the last word', () => {
+  it('sends every held movement in order before releasing at the current position', () => {
     const container = mountControllingWithFrame()
-    act(() => {
-      fireEvent.pointerDown(container, { clientX: 5, clientY: 5 })
-    })
+    act(() => { fireEvent.pointerDown(container, { clientX: 5, clientY: 5 }) })
     mockSendInput.mockClear()
-
-    // A drag: the move is still buffered when the button comes up. mouse_up
-    // maps its own fresh coordinates, so the buffered position is not merely
-    // redundant — it is stale, and arriving after the release it would tell the
-    // remote page the pointer moved back to where it no longer is. For a drag,
-    // slider, or text selection that is a wrong drop point.
+    // B2 specifies order, not whether held moves wait for a timer.
     act(() => {
+      fireEvent.pointerMove(container, { clientX: 45, clientY: 45 })
       fireEvent.pointerMove(container, { clientX: 50, clientY: 50 })
       fireEvent.pointerUp(container, { clientX: 60, clientY: 60 })
     })
-    act(() => {
-      vi.runAllTimers()
-    })
-
-    const kinds = mockSendInput.mock.calls.map(([arg]) => (arg as { kind?: string }).kind)
-    expect(kinds).toEqual(['mouse_up'])
+    const expected = [
+      [{ kind: 'mouse_move', x: 45, y: 45, modifiers: 0, capture_width: 1280, capture_height: 720 }],
+      [{ kind: 'mouse_move', x: 50, y: 50, modifiers: 0, capture_width: 1280, capture_height: 720 }],
+      [{ kind: 'mouse_up', x: 60, y: 60, button: 'left', modifiers: 0, capture_width: 1280, capture_height: 720 }],
+    ]
+    expect(mockSendInput.mock.calls).toEqual(expected)
+    act(() => { vi.runAllTimers() })
+    expect(mockSendInput.mock.calls).toEqual(expected)
   })
 })

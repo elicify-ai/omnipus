@@ -2,7 +2,6 @@ package gateway
 
 import (
 	"context"
-	"encoding/hex"
 	"errors"
 	"log/slog"
 	"strings"
@@ -34,8 +33,6 @@ type browserInputTiming struct {
 	received                                        time.Time
 	ordinal                                         uint64
 	kind                                            string
-	captureID                                       string
-	generation                                      int
 	offsets                                         map[string]float64
 	outcome                                         string
 	benignReason                                    string
@@ -73,16 +70,8 @@ func makeBrowserInputTiming(in generated.BrowserInputFrame, received time.Time) 
 	p.reliableSeq, p.hoverSeq = boundedTimingCounter(in.ReliableSeq), boundedTimingCounter(in.HoverSeq)
 	p.firstReliableSeq, p.lastReliableSeq, p.inputCount = p.reliableSeq, p.reliableSeq, 1
 
-	// Frame identifiers are generated hex digests; never log arbitrary supplied
-	// strings, text, keys, coordinates, URLs, session IDs, or error messages.
-	if in.CaptureId != nil && len(*in.CaptureId) == 64 {
-		if _, err := hex.DecodeString(*in.CaptureId); err == nil {
-			p.captureID = *in.CaptureId
-		}
-	}
-	if in.CaptureGeneration != nil && *in.CaptureGeneration > 0 {
-		p.generation = *in.CaptureGeneration
-	}
+	// Never log arbitrary supplied strings, text, keys, coordinates, URLs,
+	// session IDs, or error messages.
 	return p
 }
 
@@ -276,7 +265,7 @@ func (p *browserInputTiming) emitRecord() {
 			}
 		}
 	}
-	args := []any{"input_ordinal", p.ordinal, "kind", p.kind, "input_epoch", p.inputEpoch, "control_epoch", p.controlEpoch, "reliable_seq", p.reliableSeq, "hover_seq", p.hoverSeq, "first_reliable_seq", p.firstReliableSeq, "last_reliable_seq", p.lastReliableSeq, "input_count", p.inputCount, "capture_id", p.captureID, "capture_generation", p.generation, "received_unix_ms", p.received.UnixMilli(), "stage_offsets_ms", p.offsets, "outcome", p.outcome}
+	args := []any{"input_ordinal", p.ordinal, "kind", p.kind, "input_epoch", p.inputEpoch, "control_epoch", p.controlEpoch, "reliable_seq", p.reliableSeq, "hover_seq", p.hoverSeq, "first_reliable_seq", p.firstReliableSeq, "last_reliable_seq", p.lastReliableSeq, "input_count", p.inputCount, "received_unix_ms", p.received.UnixMilli(), "stage_offsets_ms", p.offsets, "outcome", p.outcome}
 	if p.benignReason != "" {
 		args = append(args, "benign_reason", p.benignReason)
 	}

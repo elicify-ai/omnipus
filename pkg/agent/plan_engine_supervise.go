@@ -712,7 +712,7 @@ func (pe *PlanEngine) runPlanJudgeRound(planID string, snapshot *plan.Plan, rele
 
 	// Issue #1306 R2-4: the outer round clock is the Judge's own check time
 	// limit, so its expiry is never reported as a provider timeout.
-	ctx, cancel := context.WithTimeoutCause(context.Background(), planJudgeRoundTimeout, ErrJudgeTimeLimit)
+	ctx, cancel := context.WithTimeoutCause(context.Background(), planJudgeRoundTimeout, newJudgeTimeLimitCause(int(planJudgeRoundTimeout/time.Second)))
 	defer cancel()
 
 	// Issue #1306 (founder): the Judge must conclude. A round that cannot

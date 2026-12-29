@@ -64,7 +64,8 @@ rule and the live-build toolchain pin; this skill does not authorize a lane CI r
 
 ## Security model — implementation symbols
 
-- Tool policy is two layers, no third, and only ever tightens below the ceiling — the
+- Tool policy is two stored layers, no third in the open build (one dated exception for a
+  build's tool source), and only ever tightens below the ceiling — the
   full rule is `CLAUDE.md` Hard Constraint #6; this is the pointer into the code.
 - `config.ReconcileToolPolicyCeiling` (`pkg/config/validate.go`) keeps the ceiling
   complete for the static catalog on every load, self-heals old installs additively, and

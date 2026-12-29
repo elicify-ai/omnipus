@@ -142,6 +142,11 @@ var guardMethodClass = map[string]string{
 	"Rotate": "re-encrypt-only", "RotateWithPassphrase": "re-encrypt-only",
 	// receipt-only: may remove receipts only, never values
 	"PruneCardReceipts": "receipt-only", "PruneOrphanCardReceipts": "receipt-only",
+	// website logins (FR-024): CurrentWebsiteLogins
+	// only reads the inventory; RemoveWebsiteLogins deletes website login
+	// entries only — never a program's entry (the survival proof is the
+	// remove_website_logins_spare_program_entries subtest below).
+	"CurrentWebsiteLogins": "read-only", "RemoveWebsiteLogins": "guarded",
 }
 
 func TestCredentialStore_ProgramOwnedGuard(t *testing.T) {
@@ -257,6 +262,55 @@ func TestCredentialStore_ProgramOwnedGuard(t *testing.T) {
 		require.Equal(t, "tok_valid_12345", v, "receipt pruning must not touch values")
 		_, ok := store.ProgramEntryGeneration(guardRef)
 		require.True(t, ok, "program generation metadata must survive receipt pruning")
+	})
+
+	t.Run("remove_website_logins_spare_program_entries", func(t *testing.T) {
+		// Oracle: the classes of the FR-024 store methods — CurrentWebsiteLogins reads
+		// only; RemoveWebsiteLogins
+		// deletes website login entries only, and a program's entry must
+		// really survive it (I-3: program-owned entries leave only through
+		// the program-scoped methods).
+		store, _, _ := newUnlockedGuardStore(t)
+		publishForGuardSetup(t, store, guardRef, "tok_valid_12345")
+		receipt, err := store.CommitCard("j2-guard-req", "sess-1", []CardValue{{
+			BaseName: "j2_guard_login",
+			Recipient: CardRecipient{
+				Kind: KindWebsiteLogin, AgentID: "j2-guard-agent", WorkspaceID: "j2-guard-ws",
+				Site: "https://guard.example", Label: "Guard login", Field: "password",
+			},
+			Value: "j2-guard-password-Vb2n-would-leak",
+		}}, time.Now())
+		require.NoError(t, err, "fixture: commit the website login")
+		require.NotEmpty(t, receipt.References, "fixture: the commit names its references")
+
+		// Positive control FIRST: the committed login is the agent's current
+		// login, or the empty check below passes vacuously.
+		current, err := store.CurrentWebsiteLogins("j2-guard-ws", "j2-guard-agent")
+		require.NoError(t, err, "CurrentWebsiteLogins reads the inventory")
+		require.Len(t, current, 1, "positive control: the committed login is current")
+		require.Equal(t, receipt.References[0], current[0].Reference)
+		require.Equal(t, "https://guard.example", current[0].Secret.Recipient.Site)
+		require.Equal(t, "Guard login", current[0].Secret.Recipient.Label)
+
+		removed, err := store.RemoveWebsiteLogins("j2-guard-ws", "j2-guard-agent")
+		require.NoError(t, err, "RemoveWebsiteLogins runs")
+		require.Equal(t, receipt.References, removed,
+			"exactly the agent's website login versions are removed")
+		require.NotContains(t, removed, guardRef, "a program's entry is never removed")
+
+		v, err := store.Get(guardRef)
+		require.NoError(t, err, "the program's entry survives RemoveWebsiteLogins")
+		require.Equal(t, "tok_valid_12345", v, "the program's value is unchanged")
+		gen, ok := store.ProgramEntryGeneration(guardRef)
+		require.True(t, ok, "the program's generation metadata survives")
+		require.Positive(t, gen)
+
+		logins, err := store.CurrentWebsiteLogins("j2-guard-ws", "j2-guard-agent")
+		require.NoError(t, err)
+		require.Empty(t, logins, "the removed logins are no longer current")
+		other, err := store.CurrentWebsiteLogins("other-ws", "j2-guard-agent")
+		require.NoError(t, err)
+		require.Empty(t, other, "a login is current only in its own workspace")
 	})
 
 	t.Run("program_scoped_methods_called_only_from_pkg_programs", func(t *testing.T) {

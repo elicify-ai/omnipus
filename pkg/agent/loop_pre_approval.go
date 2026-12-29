@@ -4,10 +4,12 @@ package agent
 
 import (
 	"context"
+	"strings"
 
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/providers"
+	systools "github.com/elicify-ai/omnipus/pkg/sysagent/tools"
 	"github.com/elicify-ai/omnipus/pkg/tools"
 )
 
@@ -69,6 +71,24 @@ func (ex *agentLoopRunTurnToolsExecute) prepareApprovalRequest(tc providers.Tool
 	return tools.WithApprovalContext(rt.turnCtx, tool, requestArgs), false
 }
 
+// prepareOutboundWithoutCard runs the same preparation for a
+// set_channel_outbound call that runs without an approval card and names no
+// expected_revision: the tool reads the current setting itself, and the
+// revision it read rides the execution context as it does after a card. A
+// revision the call does name is left to the tool. A refusal is the call's
+// result; the tool is not executed, and no Auto-approve row is written for it.
+func (ex *agentLoopRunTurnToolsExecute) prepareOutboundWithoutCard(tc providers.ToolCall) {
+	if ex.toolName != systools.ChannelOutboundToolName {
+		return
+	}
+	if revision, _ := ex.toolArgs["expected_revision"].(string); strings.TrimSpace(revision) != "" {
+		return
+	}
+	if _, refused := ex.prepareApprovalRequest(tc, ex.recordArgs); refused {
+		ex.autoPin = tools.AutoVerdict{}
+	}
+}
+
 // executeOrPreRefused executes the call, or returns the tool's pre-approval
 // refusal without executing it.
 func (ex *agentLoopRunTurnToolsExecute) executeOrPreRefused(execCtx context.Context) *tools.ToolResult {
@@ -76,5 +96,8 @@ func (ex *agentLoopRunTurnToolsExecute) executeOrPreRefused(execCtx context.Cont
 		return ex.preApprovalRefusal
 	}
 	rt := ex.rx.rr.rq.ri.rf.rt
+	if ex.toolName == "set_todos" {
+		execCtx = tools.WithScratchpadTurnCanceled(execCtx, rt.ts.cancelFired.Load)
+	}
 	return rt.ts.agent.Tools.ExecuteWithContext(execCtx, ex.toolName, ex.toolArgs, rt.ts.channel, rt.ts.chatID, ex.asyncCallback)
 }

@@ -78,6 +78,10 @@ function HelperRow({ row, name, clock }: { row: ProviderHelperRow; name: string;
         attempt={r.attempt}
         maxAttempts={r.maxAttempts}
         errorCode={r.errorCode}
+        text={r.text}
+        reason={r.reason}
+        httpStatus={r.httpStatus}
+        providerSays={r.providerSays}
         previousProvider={r.previousProvider}
         previousModel={r.previousModel}
         label={name}

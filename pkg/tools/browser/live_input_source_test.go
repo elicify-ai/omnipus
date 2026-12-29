@@ -8,25 +8,25 @@ import (
 	"time"
 
 	"github.com/chromedp/cdproto/input"
-	"github.com/chromedp/chromedp"
+	"github.com/chromedp/chromedp/kb"
 )
 
 // The oracle is the sequence of browser commands: source replacement must
 // release the original hold, and an old source must never release a new hold.
 func TestLiveInputSourceCancellationReleasesWithoutNextInput(t *testing.T) {
 	released := make(chan string, 4)
-	lv := newNavigateTestLiveView(t, func(_ context.Context, _ time.Duration, actions ...chromedp.Action) error {
+	lv := newNavigateTestLiveView(t, func(_ context.Context, _ time.Duration, actions ...tabAction) error {
 		for _, action := range actions {
-			if key, ok := action.(*input.DispatchKeyEventParams); ok && key.Type == input.KeyUp {
+			if key, ok := commandParams[input.DispatchKeyEventParams](action); ok && key.Type == kb.KeyUp {
 				released <- key.Code
 			}
 		}
 		return nil
 	})
-	picture := installInputTestPicture(t, lv)
+	installInputTestPicture(t, lv)
 	source, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	if err := lv.dispatchInput("viewer", inputWithTestPicture(picture, LiveInput{SourceContext: source, Kind: "key_down", Key: "Shift", Code: "ShiftLeft", KeyCode: 16})); err != nil {
+	if err := lv.dispatchInput("viewer", LiveInput{SourceContext: source, Kind: "key_down", Key: "Shift", Code: "ShiftLeft", KeyCode: 16}); err != nil {
 		t.Fatal(err)
 	}
 	cancel()
@@ -42,25 +42,25 @@ func TestLiveInputSourceCancellationReleasesWithoutNextInput(t *testing.T) {
 
 func TestLiveInputSourcesShareViewerWithoutSharingHoldOwnership(t *testing.T) {
 	var mu sync.Mutex
-	var sequence []input.KeyType
-	lv := newNavigateTestLiveView(t, func(_ context.Context, _ time.Duration, actions ...chromedp.Action) error {
+	var sequence []input.DispatchKeyEventType
+	lv := newNavigateTestLiveView(t, func(_ context.Context, _ time.Duration, actions ...tabAction) error {
 		mu.Lock()
 		defer mu.Unlock()
 		for _, action := range actions {
-			if key, ok := action.(*input.DispatchKeyEventParams); ok {
+			if key, ok := commandParams[input.DispatchKeyEventParams](action); ok {
 				sequence = append(sequence, key.Type)
 			}
 		}
 		return nil
 	})
-	picture := installInputTestPicture(t, lv)
+	installInputTestPicture(t, lv)
 	first, cancelFirst := context.WithCancel(context.Background())
 	defer cancelFirst()
 	second, cancelSecond := context.WithCancel(context.Background())
 	defer cancelSecond()
 	send := func(source context.Context, kind string) {
 		t.Helper()
-		if err := lv.dispatchInput("viewer", inputWithTestPicture(picture, LiveInput{SourceContext: source, Kind: kind, Key: "Shift", Code: "ShiftLeft", KeyCode: 16})); err != nil {
+		if err := lv.dispatchInput("viewer", LiveInput{SourceContext: source, Kind: kind, Key: "Shift", Code: "ShiftLeft", KeyCode: 16}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -75,18 +75,18 @@ func TestLiveInputSourcesShareViewerWithoutSharingHoldOwnership(t *testing.T) {
 	send(second, "key_up")
 	mu.Lock()
 	defer mu.Unlock()
-	if len(sequence) != 3 || sequence[2] != input.KeyUp {
+	if len(sequence) != 3 || sequence[2] != kb.KeyUp {
 		t.Fatalf("last source did not release exactly once: %v", sequence)
 	}
 }
 
 func TestLiveInputCanceledSourceCannotDispatch(t *testing.T) {
 	calls := 0
-	lv := newNavigateTestLiveView(t, func(context.Context, time.Duration, ...chromedp.Action) error { calls++; return nil })
-	picture := installInputTestPicture(t, lv)
+	lv := newNavigateTestLiveView(t, func(context.Context, time.Duration, ...tabAction) error { calls++; return nil })
+	installInputTestPicture(t, lv)
 	source, cancel := context.WithCancel(context.Background())
 	cancel()
-	err := lv.dispatchInput("viewer", inputWithTestPicture(picture, LiveInput{SourceContext: source, Kind: "text", Text: "obsolete"}))
+	err := lv.dispatchInput("viewer", LiveInput{SourceContext: source, Kind: "text", Text: "obsolete"})
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled source accepted: %v", err)
 	}
@@ -97,19 +97,19 @@ func TestLiveInputCanceledSourceCannotDispatch(t *testing.T) {
 
 func TestLiveInputSourceCancellationStopsInFlightCommand(t *testing.T) {
 	entered := make(chan struct{})
-	lv := newNavigateTestLiveView(t, func(ctx context.Context, _ time.Duration, _ ...chromedp.Action) error {
+	lv := newNavigateTestLiveView(t, func(ctx context.Context, _ time.Duration, _ ...tabAction) error {
 		close(entered)
 		<-ctx.Done()
 		return ctx.Err()
 	})
-	picture := installInputTestPicture(t, lv)
+	installInputTestPicture(t, lv)
 	source, cancelSource := context.WithCancel(context.Background())
 	defer cancelSource()
 	caller, cancelCaller := context.WithCancel(context.Background())
 	defer cancelCaller()
 	result := make(chan error, 1)
 	go func() {
-		result <- lv.dispatchInputContext(caller, "viewer", inputWithTestPicture(picture, LiveInput{SourceContext: source, Kind: "text", Text: "obsolete"}))
+		result <- lv.dispatchInputContext(caller, "viewer", LiveInput{SourceContext: source, Kind: "text", Text: "obsolete"})
 	}()
 	<-entered
 	cancelSource()
@@ -127,38 +127,38 @@ func TestLiveInputSourceCancellationStopsInFlightCommand(t *testing.T) {
 
 func TestLiveInputReplacementFlushesOldSourceBeforeNewPress(t *testing.T) {
 	var mu sync.Mutex
-	var sequence []input.KeyType
-	lv := newNavigateTestLiveView(t, func(_ context.Context, _ time.Duration, actions ...chromedp.Action) error {
+	var sequence []input.DispatchKeyEventType
+	lv := newNavigateTestLiveView(t, func(_ context.Context, _ time.Duration, actions ...tabAction) error {
 		mu.Lock()
 		defer mu.Unlock()
 		for _, action := range actions {
-			if key, ok := action.(*input.DispatchKeyEventParams); ok {
+			if key, ok := commandParams[input.DispatchKeyEventParams](action); ok {
 				sequence = append(sequence, key.Type)
 			}
 		}
 		return nil
 	})
-	picture := installInputTestPicture(t, lv)
+	installInputTestPicture(t, lv)
 	first, cancelFirst := context.WithCancel(context.Background())
 	defer cancelFirst()
 	second, cancelSecond := context.WithCancel(context.Background())
 	defer cancelSecond()
 	down := LiveInput{SourceContext: first, Kind: "key_down", Key: "a", Code: "KeyA", KeyCode: 65}
-	if err := lv.dispatchInput("viewer", inputWithTestPicture(picture, down)); err != nil {
+	if err := lv.dispatchInput("viewer", down); err != nil {
 		t.Fatal(err)
 	}
 	cancelFirst()
 	down.SourceContext = second
-	if err := lv.dispatchInput("viewer", inputWithTestPicture(picture, down)); err != nil {
+	if err := lv.dispatchInput("viewer", down); err != nil {
 		t.Fatal(err)
 	}
 	down.Kind = "key_up"
-	if err := lv.dispatchInput("viewer", inputWithTestPicture(picture, down)); err != nil {
+	if err := lv.dispatchInput("viewer", down); err != nil {
 		t.Fatal(err)
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	want := []input.KeyType{input.KeyRawDown, input.KeyUp, input.KeyRawDown, input.KeyUp}
+	want := []input.DispatchKeyEventType{kb.KeyRawDown, kb.KeyUp, kb.KeyRawDown, kb.KeyUp}
 	if len(sequence) != len(want) {
 		t.Fatalf("source replacement sequence %v, want %v", sequence, want)
 	}

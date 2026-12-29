@@ -1,12 +1,10 @@
 package gateway
 
 import (
-	"fmt"
 	"log/slog"
 	"sync"
 
 	"github.com/elicify-ai/omnipus/pkg/agent"
-	"github.com/elicify-ai/omnipus/pkg/notifications"
 	"github.com/elicify-ai/omnipus/pkg/steer"
 )
 
@@ -30,7 +28,13 @@ type stopApprovalCleanup struct {
 	result   stopApprovalResult
 }
 
-func (h *WSHandler) prepareStopApprovals(root string) *stopApprovalCleanup {
+// prepareStopApprovals selects the pending requests one web Stop withdraws:
+// those of root and of the helpers below it, at every level. A plain Stop
+// (stopAll false) ends the work of this chat only, so it does not enter a task
+// run that hangs below root: neither the run's requests nor its helpers' are
+// selected. Stop all selects them, and so does a Stop whose root is the task
+// run itself.
+func (h *WSHandler) prepareStopApprovals(root string, stopAll bool) *stopApprovalCleanup {
 	cleanup := &stopApprovalCleanup{reg: h.approvalRegV2, selected: make(map[string]*approvalEntry)}
 	if cleanup.reg == nil || h.agentLoop == nil || root == "" {
 		return cleanup
@@ -38,7 +42,11 @@ func (h *WSHandler) prepareStopApprovals(root string) *stopApprovalCleanup {
 	// Freeze the population BEFORE any storage I/O. A later execution's Ask
 	// is never part of this Stop, even if discovery or a callback is delayed.
 	population := cleanup.reg.approvalPopulationForStop()
-	descendants, err := agent.CollectDescendantSessionIDs(h.agentLoop.GetSessionLifecycleStore(), root)
+	walk := agent.CollectDescendantSessionIDsOutsideTaskRuns
+	if stopAll {
+		walk = agent.CollectDescendantSessionIDs
+	}
+	descendants, err := walk(h.agentLoop.GetSessionLifecycleStore(), root)
 	cleanup.walkErr = err
 	for _, id := range append([]string{root}, descendants...) {
 		for _, entry := range population[id] {
@@ -79,8 +87,7 @@ func (h *WSHandler) publishStopApprovedOutcome(wc *wsConn, root string, result s
 	if result.AlreadyApproved == 0 {
 		return
 	}
-	h.publishStopNotice(wc, root, "approved", "Some requests were already approved",
-		fmt.Sprintf("Stop did not withdraw %d already-approved tool request(s). Those actions may already have run.", result.AlreadyApproved), notifications.SeverityWarning)
+	h.publishStopLine(wc, root, "approved", stopLineApproved(result.AlreadyApproved))
 }
 
 // retainStopApprovalFailure preserves the original error for the caller and

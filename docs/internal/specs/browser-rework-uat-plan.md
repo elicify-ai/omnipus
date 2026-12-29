@@ -1210,6 +1210,7 @@ and Jim can then recover unaided.
 - Jim answers a `confirm()` with **OK** on an unattended run. On a turn where nobody can be asked, he
   is allowed to **dismiss** a popup but not to **accept** one. If a scheduled run ever reports
   clicking "OK" on a confirmation, that is an S1 defect.
+  (Update 2026-12-26, issue #2306: "leave this page?" is an exception, see N-11.)
 
 ---
 
@@ -2045,7 +2046,7 @@ is the reason they need their own section.
 | **N-8** | A background run inherits tabs from an attended conversation | UAT-05. Read the scheduled run's own tab list, not the chat's. | **S1** |
 | **N-9** | Deleting a workspace leaves its profile directory on disk | UAT-41 step 3. The UI showing the workspace gone is not evidence; `ls` the profiles directory. | **S1** |
 | **N-10** | The Audit Log screen is blank | UAT-46. Always cross-check against `/Users/danielpiatkowski/AI-Agent-Workspace/omnipus/uat-home/system/audit.jsonl`. A blank viewer reads as "nothing to see" and hides everything. Record which install you were on — a legacy entry from before this work can cause it. | **S2** |
-| **N-11** | An unattended run presses **OK** on a confirmation dialog | UAT-25 step 7, and any scheduled run. On a turn with nobody to ask, dismissing a popup is allowed and accepting one is not. Search the scheduled run's transcript for any dialog it accepted. | **S1** |
+| **N-11** | An unattended run presses **OK** on a confirmation dialog | UAT-25 step 7, and any scheduled run. On a turn with nobody to ask, dismissing a popup is allowed and accepting one is not. Search the scheduled run's transcript for any dialog it accepted. **Update 2026-12-26 (issue #2306):** accepting a "leave this page?" that the agent's own step raised is allowed and not a finding, see `browser-agent-parity-spec.md`, FR-050 | **S1** |
 | **N-12** | A file is uploaded without an approval prompt | UAT-24. One prompt, read before approving. Zero prompts is the failure. | **S1** |
 | **N-13** | Raw cron text appears anywhere in the UI | Look at the Calendar recurrence editor and any scheduling screen. Cron expressions are forbidden product-wide in the interface; scheduling is set through the calendar. | **S3** |
 | **N-14** | A "Command Center" screen or a separate Schedules list reappears | Check the navigation. `/tasks` and `/automations` should redirect into the workspace board or calendar, not render a screen of their own. These were deleted deliberately and come back most often through a merge. | **S3** |

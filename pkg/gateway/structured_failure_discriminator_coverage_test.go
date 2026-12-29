@@ -32,6 +32,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/elicify-ai/omnipus/pkg/providers/images"
 	"github.com/elicify-ai/omnipus/pkg/tools"
 	"github.com/santhosh-tekuri/jsonschema/v6"
 	"github.com/stretchr/testify/require"
@@ -72,6 +73,13 @@ var hugeEscapable = strings.Repeat(`R&D <agent> "name"\path/`, 300) + "\x01\x7f\
 // assertion in the test below actually catches drift instead of trivially
 // agreeing with itself.
 var discriminatorCoverageRegistry = map[string]discriminatorFixture{
+	// T-34: the real image failure producer must also fit the budget.
+	tools.ImageFailedCode: {
+		schemaName: "ImageFailed",
+		build: func() ([]byte, error) {
+			return tools.ImageFailedPayload(images.KindNoCredit, hugeEscapable, "Do not retry without asking.")
+		},
+	},
 	tools.DelegationDeniedCode: {
 		schemaName: "DelegationFailure",
 		build: func() ([]byte, error) {

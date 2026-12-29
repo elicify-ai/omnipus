@@ -246,7 +246,7 @@ func TestDriftNotify_SaysWhatHappenedInWordsAPersonReads(t *testing.T) {
 	assert.Contains(t, lower, "your files were not changed",
 		"the operator must be told their own notes were untouched; without it "+
 			"'drift' reads as damage to the folder")
-	assert.Contains(t, lower, "re-reading the folder",
+	assert.Contains(t, lower, "the folder is being re-read now",
 		"the body must say the repair is under way")
 
 	for _, jargon := range []string{"not_indexed", "stale_content", "missing_from_disk", "DriftReport"} {
@@ -393,7 +393,7 @@ func TestDriftNotify_ThroughTheRealLifecycle(t *testing.T) {
 			"§13.6: the findings are counted in English, never as raw kind tags")
 		assert.Contains(t, sent.Body, "Your files were not changed",
 			"§13.6: drift must never read as if the notes themselves changed")
-		assert.Contains(t, sent.Body, "re-reading the folder now",
+		assert.Contains(t, sent.Body, "The folder is being re-read now",
 			"§13.6: the repair is described as under way, not done")
 
 		list, err := store.ListForUser("dana")

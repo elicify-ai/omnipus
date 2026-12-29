@@ -21,6 +21,9 @@ import (
 // Omnipus may name a target pair, and only one whose agent exists and belongs
 // to that workspace (BDD-7.8). Input never carries a pair for other kinds.
 func (r *Registry) privateOwnerPairLocked(cfg *config.Config, actingAgentID, sessionWorkspaceID string, in Input) (Input, error) {
+	if in.Website != "" || in.LoginLabel != "" {
+		return websiteOwnerPair(actingAgentID, sessionWorkspaceID, in)
+	}
 	if in.Variable == "" {
 		if in.WorkspaceID != "" || in.AgentID != "" {
 			return in, errors.New("workspace_id and agent_id name the owner of a private variable; use them only with variable")
@@ -54,15 +57,12 @@ func (r *Registry) privateOwnerPairLocked(cfg *config.Config, actingAgentID, ses
 	return in, nil
 }
 
-// privateDisplayLines are K2's agent_private lines: "<Agent> in <Workspace>"
-// and the variable name. Display names only; the pair ids stay in the owner.
-func (r *Registry) privateDisplayLines(cfg *config.Config, in Input) []string {
-	return DisplayLines(cfg, r.home(), credentials.CardRecipient{Kind: credentials.KindAgentPrivate, WorkspaceID: in.WorkspaceID, AgentID: in.AgentID, Field: in.Variable})
-}
-
 // DisplayLines composes K2's display lines for a stored recipient, the same
 // lines its card showed. home is the data directory (workspace names).
 func DisplayLines(cfg *config.Config, home string, r credentials.CardRecipient) []string {
+	if r.Kind == credentials.KindWebsiteLogin {
+		return websiteDisplayLines(cfg, home, r)
+	}
 	if r.Kind != credentials.KindAgentPrivate {
 		return recipientLines(r)
 	}

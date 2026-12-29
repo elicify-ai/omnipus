@@ -192,12 +192,11 @@ html {
   outline: none !important;
 }
 
-/* Switch hit region (FR-070, U1-5; design-system rule 12). The kit's shared
-   [data-ds-action] expander from library.css, shipped in the app for the
-   Switch only: the visible track stays 36x20 while the tap area grows to the
-   touch minimum under a coarse pointer. Other kit controls size themselves
-   explicitly in the app, so the expander is not applied to them here. */
-[role='switch'][data-ds-action]::before {
+/* The kit's shared hit-area expander (FR-070; design-system rule 12).
+   In the app, only the Switch and inline system-line controls use it: their
+   visible boxes stay compact while the pointer targets reach the minimum. */
+[role='switch'][data-ds-action]::before,
+[data-line-type] [data-ds-action]::before {
   content: '';
   position: absolute;
   left: 50%;
@@ -208,7 +207,8 @@ html {
   pointer-events: auto;
 }
 @media (pointer: coarse) {
-  [role='switch'][data-ds-action]::before {
+  [role='switch'][data-ds-action]::before,
+  [data-line-type] [data-ds-action]::before {
     width: max(100%, var(--icon-target-touch));
     height: max(100%, var(--icon-target-touch));
   }
@@ -392,6 +392,16 @@ body {
   [class*='animate-['] {
     animation: none !important;
   }
+}
+
+/* ------------------------------------------------------------------ */
+/* Click ring (ClickRing)                                              */
+/* One short ring at a clicked spot: grows a little and fades out once. */
+/* Reduced motion: no animation (motion-reduce:animate-none on the     */
+/* element); the caller removes the still ring after its lifetime.     */
+@keyframes ds-click-ring {
+  from { opacity: 1; scale: 0.6; }
+  to   { opacity: 0; scale: 1.4; }
 }
 
 /* ------------------------------------------------------------------ */

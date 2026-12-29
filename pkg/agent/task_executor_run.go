@@ -61,12 +61,10 @@ func (te *TaskExecutor) runTask(
 			// D-08/FR-057: ExecuteTask always stamps kind=RunKindScheduled
 			// internally regardless of what THIS attempt's own kind was — that
 			// is pre-existing, unrelated to attended-ness — but the redispatch
-			// must still carry forward THIS run's own AutoDenyAsk (read off ctx,
-			// the attempt this goroutine was launched with), not silently reset
-			// to attended just because context.Background() has none of its
-			// own: an unattended (Calendar-triggered) run's steering retry must
-			// stay unattended, and a Run-now retry must stay attended.
-			redispatchCtx := tools.WithAutoDenyAsk(context.Background(), tools.ToolAutoDenyAsk(ctx))
+			// must still carry forward THIS run's own mark (read off ctx, the
+			// attempt this goroutine was launched with), not silently lose it
+			// just because context.Background() has none of its own.
+			redispatchCtx := tools.WithScheduledRun(context.Background(), tools.ToolScheduledRun(ctx))
 			if err := te.ExecuteTask(redispatchCtx, redispatchTaskID, occurrenceMs); err != nil && !isRoutineAutoDispatchRefusal(err) {
 				logger.WarnCF("task_executor", "goal-loop: re-dispatch failed",
 					map[string]any{"task_id": redispatchTaskID, "error": err.Error()})
@@ -320,8 +318,8 @@ func (te *TaskExecutor) buildPrompt(t *task.Task) string {
 		"status \"met\" and evidence: one line stating what you verified. A judge then checks the " +
 		"claim against the task's acceptance criteria — the task is only done when the judge upholds it, " +
 		"which may take a moment and may disagree with you.\n")
-	sb.WriteString("  If you cannot proceed and it is not something the operator can answer directly, " +
-		"call goal_claim with status \"blocked\" and the reason as evidence.\n")
+	sb.WriteString("  If you cannot proceed — also when only a person could help — call goal_claim with status \"blocked\" and the reason as evidence. " +
+		"Nobody can answer during this run: the task ends, and the person sees your reason as its result. Then write one short closing line and stop.\n")
 	sb.WriteString("  Do not try to mark this task done any other way while it runs — a status you write " +
 		"yourself is refused. Keep working, and claim when the work is genuinely verified.\n")
 	return sb.String()
@@ -477,10 +475,12 @@ func (te *TaskExecutor) emitRunStatus(taskID, runID string, occurrenceMs *int64,
 // PATCH→in_progress→StartTaskNow→runTaskFromInProgress, making this the most
 // common launch path in practice; leaving it unrecorded meant the majority
 // of real runs recorded no history at all. kind is always RunKindManual
-// (every launch through here is user-initiated) with occurrenceMs always nil
-// (no recurring-fire context reaches this entry point). StartOccurrenceRun
-// below is the OTHER run-aware manual entry point — the calendar's
-// per-occurrence Run-now.
+// (every launch through here is user-initiated) for a run it opens itself.
+// A run its dispatcher already opened (a MAIN run, launchMainTaskRunFrom) is
+// picked up as it is, date included — a calendar fire or a calendar Run-now
+// under the assignee's main arrives here with a dated run, and the automatic
+// retry keeps that date (#1604). StartOccurrenceRun below is the OTHER
+// run-aware manual entry point — the calendar's per-occurrence Run-now.
 func (te *TaskExecutor) runTaskFromInProgress(
 	ctx context.Context,
 	t *task.Task,
@@ -489,6 +489,12 @@ func (te *TaskExecutor) runTaskFromInProgress(
 	release func(),
 ) {
 	var redispatchTaskID string
+	// run is populated once runForSession below succeeds. Declared here
+	// (rather than via := at that call site) so both deferred closures below
+	// close over this SAME variable: the redispatch reads the run's date, and
+	// the panic-recovery defer closes it — see runTask's identical declaration
+	// for the full rationale (no reaper backstop).
+	var run *activeRun
 	defer func() {
 		// Outermost defer within this closure: fires LAST, after the
 		// redispatch call below (if any) has already run — see
@@ -502,26 +508,29 @@ func (te *TaskExecutor) runTaskFromInProgress(
 		delete(te.running, t.ID)
 		te.mu.Unlock()
 		if redispatchTaskID != "" {
-			// occurrenceMs is always nil here — see this function's own doc
-			// comment (no recurring-fire context reaches StartTaskNow).
-			//
-			// D-08/FR-057: carry this run's own AutoDenyAsk (read off ctx, the
+			// #1604: the redispatch carries the date of the run this attempt
+			// continued (a calendar fire or a calendar Run-now launched under
+			// the assignee's main reaches here with a dated run), so the
+			// retry's openRun reuses that dated entry instead of opening a
+			// second, undated one — the same (taskID, occurrenceMs)
+			// idempotency runTask's redispatch relies on. nil for an undated
+			// run, as before.
+			var occurrenceMs *int64
+			if run != nil {
+				occurrenceMs = run.occurrenceMs
+			}
+			// D-08/FR-057: carry this run's own mark (read off ctx, the
 			// attempt this goroutine was launched with — StartTaskNow already
 			// stamped it before detaching) into the redispatch — see runTask's
 			// identical redispatch fix for the full rationale.
-			redispatchCtx := tools.WithAutoDenyAsk(context.Background(), tools.ToolAutoDenyAsk(ctx))
-			if err := te.ExecuteTask(redispatchCtx, redispatchTaskID, nil); err != nil && !isRoutineAutoDispatchRefusal(err) {
+			redispatchCtx := tools.WithScheduledRun(context.Background(), tools.ToolScheduledRun(ctx))
+			if err := te.ExecuteTask(redispatchCtx, redispatchTaskID, occurrenceMs); err != nil && !isRoutineAutoDispatchRefusal(err) {
 				logger.WarnCF("task_executor", "goal-loop: re-dispatch failed",
 					map[string]any{"task_id": redispatchTaskID, "error": err.Error()})
 			}
 		}
 	}()
 
-	// run is populated once openRun below succeeds. Declared here (rather than
-	// via := at the openRun call site) so the panic-recovery defer immediately
-	// below closes over this SAME variable — see runTask's identical
-	// declaration for the full rationale (no reaper backstop).
-	var run *activeRun
 	defer func() {
 		if r := recover(); r != nil {
 			logger.ErrorCF("task_executor",
@@ -689,11 +698,12 @@ func (al *AgentLoop) runTaskExternalCLIOnce(
 		// workspace.FindForAgentPreferring(..., childTS.opts.WorkspaceID) call
 		// sees it — that field reads ts.opts, not the context.
 		WorkspaceID: tools.ToolWorkspaceID(ctx),
-		// D-08/FR-057: mirrors processTaskDirect's identical field — see its
+		// D-08/FR-057: mirrors processTaskDirect's identical fields — see its
 		// doc comment (task_executor.go) for the full contract.
-		AutoDenyAsk: tools.ToolAutoDenyAsk(ctx),
+		AutoDenyAsk:  tools.ToolAutoDenyAsk(ctx),
+		ScheduledRun: tools.ToolScheduledRun(ctx),
 		// #1765: this dispatch serves task runs, plan wakes and the external-CLI
-		// Judge, all unattended. Declaring the origin lets a session minted
+		// Judge. Declaring the origin lets a session minted
 		// without a lifecycle record (plan owner/supervision, Judge) resolve by
 		// it; a damaged chain without that exception still logs and refuses.
 		OriginKind: session.OriginKindTask,
@@ -707,7 +717,7 @@ func (al *AgentLoop) runTaskExternalCLIOnce(
 		// FR-041 / S-77: as processTaskDirect's identical field.
 		InputOrigin: al.sessionInstructionOrigin(taskChatID),
 	}
-	// #1263 R1/R5: a task run is unattended whatever started it.
+	// #1263 R1: who started the root decides whether somebody is there.
 	al.applyTurnAttendance(&opts)
 	ts := newTurnState(agent, opts, al.newTurnEventScope(agent.ID, sessionKey))
 	if out != nil {
