@@ -72,7 +72,6 @@ func TestWebRTCFrameSchemasRoundTrip(t *testing.T) {
 		Type:      string(generated.WsFrameTypeBrowserWebrtcState),
 		Available: true,
 		Active:    &trueVal,
-		HasAudio:  &trueVal,
 		SessionId: strPtrForContractTest(sessID),
 	}
 	helloFrame := generated.BrowserCaptureHelloFrame{

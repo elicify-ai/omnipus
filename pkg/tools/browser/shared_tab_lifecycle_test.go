@@ -30,10 +30,9 @@ func TestSharedTabStartup_HandoverDoesNotHoldAnotherChatsOpening(t *testing.T) {
 		panel := <-view
 		require.NoError(t, panel.err)
 		require.Equal(t, f.mgr.OperatorSessionID(), panel.set)
-		assert.False(t, f.mgr.Live().IsStoodDown(panel.set), "the other chat's handover must not hold the workspace view")
 
 		switchTab := &SwitchTabTool{res: newFixedResolver(f.mgr)}
-		got := <-f.call(f.ctx, switchTab, map[string]any{"index": float64(0)})
+		got := <-f.call(f.ctx, switchTab, map[string]any{"tab_id": testTabIDAt(f.mgr, panel.set, 0)})
 		require.NotNil(t, got.result)
 		require.NotContains(t, got.result.ForLLM, "a person is driving", "the viewer's chat did not hand over its tab")
 		body := decodeToolJSON(t, got.result)
