@@ -58,6 +58,7 @@ func (d *browserDedicatedInput) close() {
 		peer.Close()
 	}
 }
+
 func (d *browserDedicatedInput) current(epoch, offer int) bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -216,9 +217,21 @@ func (h *BrowserWSHandler) dispatchDedicatedInputOffer(wc *browserWSConn, state 
 			}
 		}
 		var queueTiming webrtc.InputQueueTiming
-		sink := newWebRTCContextInputSinkWithSampling(true, sampling, func() webrtc.InputQueueTiming { return queueTiming })
-		route, err := withWebRTCInputRoute(source, mgr, a.panelSessionID, func(origin context.Context, kind string, err error) {
-			wc.sendCriticalScopedGen(operationErrorStatus(a.sessionID, fmt.Sprintf("browser input failed: %s", err)), dropContext(a.sessionID, viewer, "dedicated-input-error"), origin, current)
+		sink := newWebRTCContextInputSinkWithDispatchSampling(true, sampling, func(ctx context.Context, mgr *browser.BrowserManager, panel, viewer string, in browser.LiveInput) error {
+			in.ReceivedAt = queueTiming.EnqueuedAt
+			return h.sendPersonInput(ctx, mgr, panel, viewer, in)
+		}, func() webrtc.InputQueueTiming { return queueTiming })
+		// The source of the input may have ended, so only the panel itself still has to be there.
+		route, err := withWebRTCInputRoute(source, mgr, a.panelSessionID, func(_ context.Context, kind string, err error) {
+			if errors.Is(err, errInputMayHaveArrived) {
+				wc.sendCriticalScopedGen(operationErrorStatus(a.sessionID, err.Error()), dropContext(a.sessionID, viewer, "dedicated-input-cut-off"), a.ctx, nil)
+				return
+			}
+			message := fmt.Sprintf("browser input failed: %s", err)
+			if !state.shouldSendInputFailure(a, kind, message, time.Now()) {
+				return // the same message has just been shown
+			}
+			wc.sendCriticalScopedGen(operationErrorStatus(a.sessionID, message), dropContext(a.sessionID, viewer, "dedicated-input-error"), a.ctx, nil)
 		})
 		if err != nil {
 			cancel()
@@ -259,9 +272,7 @@ func (h *BrowserWSHandler) dispatchDedicatedInputOffer(wc *browserWSConn, state 
 			flushFailure(reason)
 			d.stateSender(wc, request, viewer, f, source, control)(reason)
 		})
-		if h.inputTimingEnabled {
-			peer.SetQueueTimingObserver(func(_ generated.BrowserInputFrame, timing webrtc.InputQueueTiming) { queueTiming = timing })
-		}
+		peer.SetQueueTimingObserver(func(_ generated.BrowserInputFrame, timing webrtc.InputQueueTiming) { queueTiming = timing })
 		defer func() { peer.Close(); <-peer.Closed() }()
 		answer, err := peer.Answer(ctx, f.Sdp)
 		if err != nil {
@@ -280,7 +291,7 @@ func (h *BrowserWSHandler) dispatchDedicatedInputOffer(wc *browserWSConn, state 
 
 // Dedicated control admission advances the epoch on socket arrival. The serial
 // job then joins old input before applying the command; it never blocks reads.
-func (h *BrowserWSHandler) dispatchDedicatedControl(wc *browserWSConn, state *browserConnState, viewer, user string, data []byte, typ string, cfg *config.Config) {
+func (h *BrowserWSHandler) dispatchDedicatedControl(wc *browserWSConn, state *browserConnState, viewer string, data []byte, typ string) {
 	d := state.dedicatedInput()
 	if d == nil {
 		return
@@ -383,6 +394,13 @@ func (h *BrowserWSHandler) dispatchDedicatedControl(wc *browserWSConn, state *br
 		failJob := func(reason string) {
 			d.failControlUnlessSuperseded(parent, request.ctx, epoch, next, reason, fail)
 		}
+		if viewport {
+			defer func() {
+				if d.superseded(parent, request.ctx, epoch, next) {
+					keepOvertakenSize(state.commandAttachment(), viewer, data)
+				}
+			}()
+		}
 		a, err := state.awaitAttachment(parent, request)
 		if err != nil {
 			failJob("Browser attachment was not ready. Retry input.")
@@ -394,21 +412,32 @@ func (h *BrowserWSHandler) dispatchDedicatedControl(wc *browserWSConn, state *br
 		reply := func() {
 			wc.sendCriticalScopedGen(ack, dropContext(a.sessionID, viewer, "input-control-ack"), a.ctx, func() bool { d.mu.Lock(); defer d.mu.Unlock(); return !d.closed && d.epoch == epoch })
 		}
+		// The answer says whether input works. A command that the next one has overtaken
+		// did nothing wrong, and the next one gives the input free.
+		refuse := func(answer, reason string, cause error) {
+			if d.superseded(parent, request.ctx, epoch, next) {
+				ack.Ok = true
+				reply()
+				return
+			}
+			if a.ctx.Err() == nil {
+				slog.Warn("browser-ws: a command did not end well", "command", typ, "reason", reason, "error", browserLogValue(cause.Error()), "viewer_id", browserLogValue(viewer))
+			}
+			ack.Reason = strPtr(answer)
+			reply()
+			failJob(reason)
+		}
 		if done != nil {
 			select {
 			case <-done:
 			case <-ctx.Done():
-				ack.Reason = strPtr("Input retirement timed out.")
-				reply()
-				failJob("Input retirement timed out.")
+				refuse("Input retirement timed out.", "Input retirement timed out.", ctx.Err())
 				return
 			}
 		}
 		if source != nil {
 			if err = a.mgr.Live().ReleaseInputSourceContext(ctx, a.panelSessionID, source); err != nil {
-				ack.Reason = strPtr(err.Error())
-				reply()
-				failJob("Input release failed.")
+				refuse(err.Error(), "Input release failed.", err)
 				return
 			}
 		}
@@ -420,31 +449,17 @@ func (h *BrowserWSHandler) dispatchDedicatedControl(wc *browserWSConn, state *br
 			d.mu.Unlock()
 		}
 		ok := runBrowserInputControl(ctx, func(operation context.Context) {
-			switch typ {
-			case "browser_input":
-				h.handleInputContext(operation, wc, state, a, viewer, data)
-			case "browser_control":
-				h.handleControlContext(operation, wc, state, a, viewer, user, data, cfg)
-			case "browser_tab_action":
-				h.handleTabActionContext(operation, wc, state, a, viewer, data)
-			case "browser_viewport":
-				h.handleViewportContext(operation, wc, state, a, viewer, data)
-			}
+			h.runDedicatedControl(operation, wc, state, a, viewer, data, typ)
 		})
-		if ok {
-			cs := a.mgr.CaptureSessionForPanel(a.panelSessionID)
-			if cs != nil {
-				if typ == "browser_tab_action" {
-					err = a.mgr.Live().RefreshCaptureFrameContext(ctx, a.panelSessionID, cs)
-					ok = err == nil
-				}
-				frame := cs.FrameState()
-				if frame.CaptureID != "" {
-					generation := int(frame.Generation)
-					ack.CaptureId = &frame.CaptureID
-					ack.CaptureGeneration = &generation
-				}
+		if !ok {
+			err = ctx.Err()
+			if err == nil {
+				err = errors.New("the browser did not carry it out")
 			}
+		}
+		shown := true
+		if ok {
+			shown = notePicture(ctx, a, viewer, typ, &ack)
 		}
 		d.mu.Lock()
 		if d.closed || d.epoch != epoch {
@@ -462,13 +477,16 @@ func (h *BrowserWSHandler) dispatchDedicatedControl(wc *browserWSConn, state *br
 			}
 		}
 		d.mu.Unlock()
-		ack.Ok = ok
 		if !ok {
-			ack.Reason = strPtr("Browser control failed. Retry input.")
+			refuse("Browser control failed. Retry input.", "Browser control failed. Retry input.", err)
+			return
 		}
+		ack.Ok = true
 		reply()
-		if !ok {
-			failJob("Browser control failed. Retry input.")
+		if !shown { // The tab is open and input works. The command may have used up its time.
+			again, stop := context.WithTimeout(a.ctx, tabPictureLimit)
+			defer stop()
+			refreshTabPicture(again, a, a.mgr.CaptureSessionForPanel(a.panelSessionID), viewer)
 		}
 	}, onDiscard: func() { fail("Browser control was canceled. Retry input.") }}
 	if !state.commands.submit(&h.activeConns, job) {
@@ -476,17 +494,77 @@ func (h *BrowserWSHandler) dispatchDedicatedControl(wc *browserWSConn, state *br
 	}
 }
 
+// runDedicatedControl hands a command of the panel to the handler of its type.
+func (h *BrowserWSHandler) runDedicatedControl(ctx context.Context, wc *browserWSConn, state *browserConnState, a browserAttachmentSnapshot, viewer string, data []byte, typ string) {
+	switch typ {
+	case "browser_input":
+		h.handleInputContext(ctx, wc, state, a, viewer, data)
+	case "browser_control":
+		h.handleControlContext(ctx, wc, state, a, viewer, data)
+	case "browser_tab_action":
+		h.handleTabActionContext(ctx, wc, state, a, viewer, data)
+	case "browser_viewport":
+		h.handleViewportContext(ctx, wc, state, a, viewer, data)
+	}
+}
+
+// notePicture writes into the answer to a command which picture belongs to it. After a tab
+// command it asks for the picture of the new tab first, and reports whether that worked.
+func notePicture(ctx context.Context, a browserAttachmentSnapshot, viewer, typ string, ack *generated.BrowserInputControlAckFrame) (shown bool) {
+	shown = true
+	cs := a.mgr.CaptureSessionForPanel(a.panelSessionID)
+	if cs == nil {
+		return shown
+	}
+	if typ == "browser_tab_action" {
+		shown = refreshTabPicture(ctx, a, cs, viewer)
+	}
+	if frame := cs.FrameState(); frame.CaptureID != "" {
+		generation := int(frame.Generation)
+		ack.CaptureId = &frame.CaptureID
+		ack.CaptureGeneration = &generation
+	}
+	return shown
+}
+
 // A newer navigation cancels the active command through the serial queue.
 // That older cancellation must not retire the peer needed by its successor.
 // Deadlines, actual refusals, and cancellation of the latest command still fail.
 func (d *browserDedicatedInput) failControlUnlessSuperseded(operation, attachment context.Context, epoch, control int, reason string, fail func(string)) {
-	if operation.Err() == context.Canceled && attachment.Err() == nil {
-		d.mu.Lock()
-		superseded := !d.closed && d.epoch == epoch && d.control > control
-		d.mu.Unlock()
-		if superseded {
-			return
-		}
+	if !d.superseded(operation, attachment, epoch, control) {
+		fail(reason)
 	}
-	fail(reason)
+}
+
+// superseded reports whether a newer command of the same connection ended this one.
+func (d *browserDedicatedInput) superseded(operation, attachment context.Context, epoch, control int) bool {
+	if operation.Err() != context.Canceled || attachment.Err() != nil {
+		return false
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return !d.closed && d.epoch == epoch && d.control > control
+}
+
+// tabPictureLimit is how long the second attempt at the picture of a tab may hold up the
+// next command, which has 5 s from when it came.
+const tabPictureLimit = 2 * time.Second
+
+// refreshTabPicture asks for the picture of the tab that a command has shown. A failure
+// says nothing about the command, so it only goes into the log.
+func refreshTabPicture(ctx context.Context, a browserAttachmentSnapshot, cs *browser.CaptureSession, viewer string) bool {
+	err := a.mgr.Live().RefreshCaptureFrameContext(ctx, a.panelSessionID, cs)
+	if err != nil {
+		slog.Warn("browser-ws: no new picture after a tab command", "error", browserLogValue(err.Error()), "viewer_id", browserLogValue(viewer))
+	}
+	return err == nil
+}
+
+// keepOvertakenSize leaves the size of an overtaken command to the tab that opens next.
+func keepOvertakenSize(a browserAttachmentSnapshot, viewer string, data []byte) {
+	var frame generated.BrowserViewportFrame
+	if a.mgr == nil || json.Unmarshal(data, &frame) != nil {
+		return
+	}
+	a.mgr.Live().KeepViewerSize(a.panelSessionID, viewer, frame.Width, frame.Height, viewportScale(frame))
 }

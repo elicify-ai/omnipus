@@ -1,3 +1,4 @@
+import { firstBrowserTabs, tabId, tabOperand } from '../../../tests/browser-live-tab-operand'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { decodeBrowserInput } from '@/lib/browserInputCodec'
@@ -5,6 +6,7 @@ import type {
   BrowserInputAnswerFrame,
   BrowserInputControlAckFrame,
   BrowserStatusFrame,
+  BrowserTabsFrame,
   BrowserVideoHealthFrame,
   BrowserWebRTCStateFrame,
 } from '@/lib/api/generated/asyncapi-types'
@@ -31,7 +33,7 @@ class Socket {
   constructor() { Socket.instances.push(this) }
   send(data: string) { this.sent.push(JSON.parse(data)) }
   close() { this.readyState = 3 }
-  receive(frame: BrowserStatusFrame | BrowserInputAnswerFrame | BrowserInputControlAckFrame | BrowserVideoHealthFrame | BrowserWebRTCStateFrame) {
+  receive(frame: BrowserStatusFrame | BrowserTabsFrame | BrowserInputAnswerFrame | BrowserInputControlAckFrame | BrowserVideoHealthFrame | BrowserWebRTCStateFrame) {
     act(() => this.onmessage?.({ data: JSON.stringify(frame) }))
   }
 }
@@ -98,7 +100,8 @@ async function openWithPendingViewport() {
   const frame = screen.getByTestId('browser-live-frame')
   vi.spyOn(frame, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, panelSize.width, panelSize.height))
   act(() => socket.onopen?.())
-  socket.receive({ type: 'browser_status', state: 'attached', session_id: session, controlled_by_other: true })
+  socket.receive({ type: 'browser_status', state: 'attached', session_id: session })
+  socket.receive(firstBrowserTabs(session))
   socket.receive({ type: 'browser_webrtc_state', available: true })
   await advance(1)
   expect(socket.sent.filter(f => f.type === 'browser_input_offer')).toEqual([
@@ -116,7 +119,7 @@ async function openWithPendingViewport() {
     videoHeight: { configurable: true, value: size.height },
   })
   fireEvent.loadedMetadata(video)
-  socket.receive({ type: 'browser_video_health', session_id: session, state: 'recovered', capture_id: capture,
+  socket.receive({ type: 'browser_video_health', session_id: session, state: 'recovered', ...tabOperand(tabId.a), capture_id: capture,
     capture_generation: 1, rtp_timestamp: 100, css_width: size.width, css_height: size.height })
   const requestNext = vi.spyOn(video, 'requestVideoFrameCallback')
   let stamp = 100
@@ -168,7 +171,7 @@ it('keeps the picture and sends a click and a word after a size refusal with a s
   expect(screen.queryByText(disconnected)).not.toBeInTheDocument()
   expect(screen.queryByRole('button', retry)).not.toBeInTheDocument()
   expect(view.panel).toHaveAttribute('data-input-state', 'ready')
-  expect(screen.getByTestId('browser-live-status-chip').textContent?.trim()).toBe('Also viewing')
+  expect(screen.queryByText('Also viewing')).not.toBeInTheDocument()
   expect(Peer.instances).toEqual([view.peer])
 
   const click = { clientX: 240, clientY: 135, pointerId: 1, pointerType: 'mouse', button: 0 }

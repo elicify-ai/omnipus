@@ -171,9 +171,8 @@ type ToolResult struct {
 	// to parse ForLLM, which is exactly what a turn-loop ledger (ADR-085
 	// FR-013) must never do — a wording change to the prose would silently
 	// break the count. A consumer decides "is this a deferral" with a nil
-	// check (Deferred != nil), never a value comparison, and narrows on
-	// Deferred.Gate when it needs to distinguish human control from write
-	// lease contention.
+	// check (Deferred != nil), never a value comparison; Deferred.Gate says
+	// which gate it was.
 	//
 	// MUST be nil on every non-deferred result — every constructor in this
 	// file leaves it at its zero value; only a gate's own result builder
@@ -199,6 +198,10 @@ type ToolResult struct {
 	// CutText, when non-nil, says that ForLLM is text that the tool has already
 	// cut to the limit. Nil on every other result.
 	CutText *CutText `json:"-"`
+
+	// Lead is a short line that also stands in ForLLM. It is kept when the rest of
+	// ForLLM is left out because it looks like encoded data.
+	Lead string `json:"-"`
 }
 
 // LibraryOpenTarget is the open request show_to_user hands the gateway. Not
@@ -256,8 +259,8 @@ type InspectionPDF struct {
 // for a caller that reads the struct instead of ForLLM's prose — why the
 // call was deferred.
 type ToolDeferral struct {
-	// Gate names the control gate that deferred this call, e.g.
-	// "browser_control". Lets a future second deferral source be
+	// Gate names the gate that deferred this call, e.g. "browser_write_lease"
+	// (another agent uses the tab). Lets a second deferral source be
 	// distinguished from the first without a schema change.
 	Gate string
 	// Reason restates the human-facing deferral explanation structurally.
