@@ -90,7 +90,7 @@ func (al *AgentLoop) drainSteeredTurn(
 	}
 
 	for {
-		if al.steering == nil || al.steering.scopeEmpty(snapshot.SessionID) {
+		if (al.isStopping() && lastResult.status == TurnEndStatusAborted) || al.steering == nil || al.steering.scopeEmpty(snapshot.SessionID) {
 			return lastTS, lastResult, lastErr
 		}
 		var attempted steeredContinuationAttempt
