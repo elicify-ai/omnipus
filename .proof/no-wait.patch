@@ -1,0 +1,11 @@
+--- a/pkg/tools/browser/webrtc/sound_gate.go	2026-12-29 19:48:24.449134040 +0000
++++ b/pkg/tools/browser/webrtc/sound_gate.go	2026-12-29 19:48:24.449134040 +0000
+@@ -34,7 +34,7 @@
+ 	}
+ 	g.mu.Lock()
+ 	defer g.mu.Unlock()
+-	return g.picture == targetID && (g.shown == "" || g.shown == targetID)
++	return g.shown == "" || g.shown == targetID
+ }
+ 
+ // ShowSoundOf names the tab the live view shows from now on. Sound of every
