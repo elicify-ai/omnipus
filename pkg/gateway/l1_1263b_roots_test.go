@@ -26,7 +26,7 @@ func TestL11263B_MainModeTask_PersonRun_AsksOnce_InRunChat(t *testing.T) {
 	worker := l11263Script(l11263Write(), l11263Claim())
 	h := newL11263Harness(t, false, config.ToolPolicyAsk, map[string]*l11263Provider{l11263Agent: worker})
 	h.api.taskExecutor.SetMainSessionResolver(taskMainResolver{api: h.api})
-	id := h.startRoute(t, "board")
+	id := h.startCheckedRoute2305(t, "board")
 	current, err := h.api.taskStore.Get(id)
 	require.NoError(t, err)
 	meta, err := h.api.agentLoop.GetSessionStore().GetMeta(current.SessionID)
@@ -49,14 +49,12 @@ func TestL11263B_MainModeTask_PersonRun_AsksOnce_InRunChat(t *testing.T) {
 	h.requireOneApprovalEntryTotal(t)
 }
 
-// The plan half of the old MainModeTaskAndPlanNeverPrompt: a MAIN-child
-// member of an agent-started plan (c) stays refused — nobody can answer —
-// naming the exact call (CA 10:42Z option B).
-func TestL11263B_MainModePlanNeverPrompts(t *testing.T) {
+// The checked plan member is a real MAIN child; its approval belongs to its run chat.
+func TestL11263B_MainModePlanAsksInRunChat(t *testing.T) {
 	worker := l11263Script(l11263Write(), l11263Claim())
 	h := newL11263Harness(t, false, config.ToolPolicyAsk, map[string]*l11263Provider{l11263Agent: worker})
 	h.api.taskExecutor.SetMainSessionResolver(taskMainResolver{api: h.api})
-	id := h.startRoute(t, "plan")
+	id := h.startCheckedRoute2305(t, "plan")
 	current, err := h.api.taskStore.Get(id)
 	require.NoError(t, err)
 	meta, err := h.api.agentLoop.GetSessionStore().GetMeta(current.SessionID)
@@ -64,10 +62,10 @@ func TestL11263B_MainModePlanNeverPrompts(t *testing.T) {
 	mainID, err := session.MainSessionID(testHarnessWorkspaceMembershipID, l11263Agent)
 	require.NoError(t, err)
 	require.Equal(t, mainID, meta.ParentSessionID, "must drive the real MAIN child branch, not another isolated run")
-	final := h.awaitTask(t, id)
+	entry := h.approveTaskWrite2305(t, id, current.SessionID)
+	final := h.awaitTaskAnswered(t, id)
 	h.requireTaskOrigin(t, final.SessionID)
-	h.requireRefusal(t, final.SessionID, worker, l11263UnattendedRefusalMessage("write_file",
-		map[string]any{"path": l11263File, "content": l11263Content}))
+	h.requireWrittenTaskProbe2305(t, worker, entry)
 }
 
 // R2: a receiver main is not a helper. A real unattended plan member sends a

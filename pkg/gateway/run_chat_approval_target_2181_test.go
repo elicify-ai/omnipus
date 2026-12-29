@@ -206,7 +206,11 @@ func driveH3aRunChatApproval(t *testing.T, answerFromRunChat bool) {
 		WorkspaceID: testHarnessWorkspaceMembershipID,
 		Status:      task.StatusNext, MaxAttempts: &oneAttempt,
 	}
+	require.NoError(t, json.Unmarshal([]byte(`{"ask_before_approval_steps":true}`), tk))
 	require.NoError(t, agent.GetTaskStore(al).Create(tk))
+	stored, err := agent.GetTaskStore(al).Get(tk.ID)
+	require.NoError(t, err)
+	checkStoredTaskBox2305(t, stored)
 	runSession, err := agent.GetTaskExecutor(al).StartTaskNowAs(context.Background(), tk.ID, nil)
 	require.NoError(t, err, "SETUP: the person's Run now errored")
 	require.NotEmpty(t, runSession)

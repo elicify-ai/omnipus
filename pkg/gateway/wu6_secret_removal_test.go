@@ -185,13 +185,32 @@ func wireWU6ScriptedProviderPool(al *agent.AgentLoop, provider *wu6ScriptedProvi
 
 func newWU6Fixture(t *testing.T) *wu6Fixture {
 	t.Helper()
+	return newWU6FixtureWithAutoOff(t, false)
+}
+
+func newWU6FixtureWithAutoOff(t *testing.T, autoOff bool) *wu6Fixture {
+	t.Helper()
+	return newWU6FixtureWithRemovePolicy(t, autoOff, "")
+}
+
+func newWU6FixtureWithRemovePolicy(t *testing.T, autoOff bool, own config.ToolPolicy) *wu6Fixture {
+	t.Helper()
 	f := newIssue1277Fixture(t)
+	if autoOff || own != "" {
+		f.cfg.Sandbox.AutoApprove = !autoOff
+	}
 	// The WU-6 agents are REAL entity records (ADR-054: config.json's
 	// agents.list is stripped on every load; the roster comes from the agent
 	// entity store), and the two tools ride the ceiling entries (list_secrets
 	// allow, remove_secret ask — FR-021) set on the saved config.
 	astore := agentstore.New(f.home)
-	require.NoError(t, astore.Create("omnipus", &config.AgentConfig{ID: "omnipus", Name: "Omnipus", Type: config.AgentTypeCore}))
+	omnipus := &config.AgentConfig{ID: "omnipus", Name: "Omnipus", Type: config.AgentTypeCore}
+	if own != "" {
+		omnipus.Tools = &config.AgentToolsCfg{Builtin: config.AgentBuiltinToolsCfg{
+			Policies: map[string]config.ToolPolicy{"remove_secret": own},
+		}}
+	}
+	require.NoError(t, astore.Create("omnipus", omnipus))
 	require.NoError(t, astore.Create("mia", &config.AgentConfig{ID: "mia", Name: "Mia", Type: config.AgentTypeCustom}))
 	// REST-surface tests drive the production route table, whose /api/v1/secrets
 	// handler sits behind withAuth (rest.go::registerAdditionalEndpoints).
@@ -488,7 +507,7 @@ func TestWU6SecretsList_ConsumersFromConfig(t *testing.T) {
 // the removal's approval card names every consumer BEFORE any resolution, and
 // denying leaves the reference stored.
 func TestWU6RemoveSecret_ConsumersListedBeforeApproval(t *testing.T) {
-	w := newWU6Fixture(t)
+	w := newWU6FixtureWithAutoOff(t, true)
 	ref := issue1277HealthyRef // consumed by the ENABLED line.healthy channel
 
 	entry := w.issueRemove(ref)
@@ -511,7 +530,7 @@ func TestWU6RemoveSecret_ConsumersListedBeforeApproval(t *testing.T) {
 // BDD-15.3: an unused reference is deleted after the approval and the result
 // reports durable deletion, live effect and boot validity separately.
 func TestWU6RemoveSecret_UnusedDeletedAfterApproval(t *testing.T) {
-	w := newWU6Fixture(t)
+	w := newWU6FixtureWithAutoOff(t, true)
 	require.NoError(t, w.store.Set(wu6UnusedRef, wu6UnusedValue))
 
 	entry := w.issueRemove(wu6UnusedRef)
@@ -535,7 +554,7 @@ func TestWU6RemoveSecret_UnusedDeletedAfterApproval(t *testing.T) {
 // applies and degrades the affected integration, and the next real boot
 // starts it degraded.
 func TestWU6RemoveSecret_InUse_Approved_DegradedNextBoot(t *testing.T) {
-	w := newWU6Fixture(t)
+	w := newWU6FixtureWithAutoOff(t, true)
 	// A second real consumer: a provider row holding the same ref.
 	w.f1277.cfg.Providers = append(w.f1277.cfg.Providers, &config.ModelConfig{
 		Provider: "qa1277-second", Model: "health-probe", Models: []string{"health-probe"}, Custom: true,
@@ -593,7 +612,7 @@ func TestWU6RemoveSecret_InUse_Approved_DegradedNextBoot(t *testing.T) {
 // superseded private version deletes exactly it; the selected version stays
 // selected and stays listed.
 func TestWU6RemoveSecret_SupersededPrivateVersion_CurrentUnaffected(t *testing.T) {
-	w := newWU6Fixture(t)
+	w := newWU6FixtureWithAutoOff(t, true)
 	sid := w.mainSession("sales", "mia")
 	v1Refs := w.commitPrivateEntry(t, sid, "sales", "mia", wu6VariableName, wu6PrivateValue)
 	v2Refs := w.commitPrivateEntry(t, sid, "sales", "mia", wu6VariableName, wu6PrivateAlt)
@@ -620,4 +639,150 @@ func TestWU6RemoveSecret_SupersededPrivateVersion_CurrentUnaffected(t *testing.T
 	require.False(t, result.IsError, "list_secrets must run: %s", result.ForLLM)
 	require.Contains(t, result.ForLLM, v2Refs[0], "the selected version stays listed (FR-073)")
 	require.NotContains(t, result.ForLLM, v1Refs[0], "the removed version is gone from the listing")
+}
+
+// TestWU6RemoveSecret_AutoRemovesOnlyTheTarget covers #2305 §1 / FR-001.
+func TestWU6RemoveSecret_AutoRemovesOnlyTheTarget(t *testing.T) {
+	w := newWU6AutoRemovalFixture(t, config.ToolPolicyAsk)
+	result := w.runAutoRemovalTurn()
+
+	var report map[string]any
+	require.NoError(t, json.Unmarshal([]byte(result), &report), "the removal call must return a structured result")
+	require.Equal(t, "working", report["outcome"], "the removal call must report success")
+	require.Equal(t, wu6AutoRemovalRef, report["reference"], "the report must name exactly the requested entry")
+	_, err := w.store.Get(wu6AutoRemovalRef)
+	var missing *credentials.NotFoundError
+	require.ErrorAs(t, err, &missing, "the requested entry must actually be gone")
+	require.Equal(t, wu6AutoRemovalRef, missing.Name)
+	w.requireStoredRemovalValue(wu6AutoRemovalNeighbor, wu6AutoRemovalNeighborValue)
+}
+
+// TestWU6RemoveSecret_AutoRespectsAgentDeny covers #2305 §1's unchanged Deny.
+func TestWU6RemoveSecret_AutoRespectsAgentDeny(t *testing.T) {
+	w := newWU6AutoRemovalFixture(t, config.ToolPolicyDeny)
+	result := w.runAutoRemovalTurn()
+
+	var refusal gen.PermissionDenied
+	require.NoError(t, json.Unmarshal([]byte(result), &refusal), "the removal call must return a structured policy refusal")
+	require.Equal(t, "permission_denied", refusal.Error)
+	require.Equal(t, "policy_denied", refusal.Reason)
+	require.Equal(t, "remove_secret", refusal.Tool)
+	require.True(t, refusal.Permanent, "the agent's Deny is terminal for this turn")
+	w.requireStoredRemovalValue(wu6AutoRemovalRef, wu6AutoRemovalValue)
+	w.requireStoredRemovalValue(wu6AutoRemovalNeighbor, wu6AutoRemovalNeighborValue)
+}
+
+const (
+	wu6AutoRemovalRef           = "WU6_AUTO_TARGET"
+	wu6AutoRemovalValue         = "fixture target value"
+	wu6AutoRemovalNeighbor      = "WU6_AUTO_NEIGHBOR"
+	wu6AutoRemovalNeighborValue = "fixture neighbor value"
+)
+
+func newWU6AutoRemovalFixture(t *testing.T, own config.ToolPolicy) *wu6Fixture {
+	t.Helper()
+	w := newWU6FixtureWithRemovePolicy(t, false, own)
+	cfg := w.al.GetConfig()
+	require.True(t, cfg.Sandbox.AutoApprove, "fixture Auto must be on")
+	require.False(t, agent.GodModeActive(cfg), "this is an Auto turn, not God Mode")
+	require.Equal(t, "ask", cfg.Sandbox.ToolPolicies["remove_secret"], "global policy stays Ask in both rows")
+	state, err := agentstore.New(w.f1277.home).ReadState("omnipus")
+	require.NoError(t, err)
+	require.NotNil(t, state.Agent.Tools)
+	require.Equal(t, own, state.Agent.Tools.Builtin.Policies["remove_secret"], "the acting agent's own setting is stored")
+	inst, ok := w.al.GetRegistry().GetAgent("omnipus")
+	require.True(t, ok, "the acting agent must be registered")
+	require.NotNil(t, w.loopTool("omnipus", "remove_secret"), "BLOCKED: remove_secret is not implemented on the agent's tool surface — required by #2305 §1 / FR-001")
+	require.Equal(t, string(own), tools.ResolveEffectivePolicy(inst.LoadToolPolicy(), "remove_secret"), "the live agent must use the stored policy")
+	require.NoError(t, w.store.Set(wu6AutoRemovalRef, wu6AutoRemovalValue))
+	require.NoError(t, w.store.Set(wu6AutoRemovalNeighbor, wu6AutoRemovalNeighborValue))
+	w.requireStoredRemovalValue(wu6AutoRemovalRef, wu6AutoRemovalValue)
+	w.requireStoredRemovalValue(wu6AutoRemovalNeighbor, wu6AutoRemovalNeighborValue)
+	return w
+}
+
+func (w *wu6Fixture) requireStoredRemovalValue(ref, want string) {
+	w.t.Helper()
+	got, err := w.store.Get(ref)
+	require.NoError(w.t, err, "fixture entry %s must be present", ref)
+	require.Equal(w.t, want, got, "fixture entry %s must keep its value", ref)
+}
+
+func (w *wu6Fixture) runAutoRemovalTurn() string {
+	w.t.Helper()
+	const callID = "wu6-auto-removal-call"
+	w.provider.setDefaultScript([]providers.LLMResponse{
+		{ToolCalls: []providers.ToolCall{{ID: "wu6-auto-removal-load", Type: "function", Name: "ToolSearch",
+			Arguments: map[string]any{"names": []any{"remove_secret"}}}}},
+		{ToolCalls: []providers.ToolCall{{ID: callID, Type: "function", Name: "remove_secret",
+			Arguments: map[string]any{"reference_name": wu6AutoRemovalRef}}}},
+		{Content: "done", FinishReason: "stop"},
+	})
+	// Use the same turn entry as issueRemove, but never answer a card.
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	done := make(chan struct{})
+	var turnErr error
+	go func() {
+		defer close(done)
+		_, turnErr = w.al.ProcessDirectWithChannelAs(ctx, "omnipus", "Remove the fixture entry.", "wu6-turn", "webchat", "wu6-chat")
+	}()
+	defer func() {
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			w.t.Error("the removal turn did not stop after cancellation")
+		}
+	}()
+
+	frames := w.wsConns[0].sendCh
+	checkFrame := func(raw []byte) {
+		w.t.Helper()
+		var frame gen.ToolApprovalRequiredFrame
+		require.NoError(w.t, json.Unmarshal(raw, &frame), "the fixture connection must receive valid JSON")
+		if frame.Type == string(gen.WsFrameTypeToolApprovalRequired) {
+			w.requireStoredRemovalValue(wu6AutoRemovalRef, wu6AutoRemovalValue)
+			w.requireStoredRemovalValue(wu6AutoRemovalNeighbor, wu6AutoRemovalNeighborValue)
+			w.t.Fatalf("unexpected approval card for %s (%s); both fixture entries are still stored", frame.ToolName, frame.ToolCallId)
+		}
+	}
+	for {
+		select {
+		case raw := <-frames:
+			checkFrame(raw)
+		case <-ctx.Done():
+			w.t.Fatalf("removal turn did not complete within the fixture deadline: %v", ctx.Err())
+		case <-done:
+			// Check buffered frames even if completion won the select. The
+			// real registry also retains terminal entries past this deadline.
+			for len(frames) > 0 {
+				checkFrame(<-frames)
+			}
+			w.reg.mu.Lock()
+			approvalRequests := len(w.reg.entries)
+			w.reg.mu.Unlock()
+			require.Zero(w.t, approvalRequests, "the turn must not request approval, even transiently")
+			require.NoError(w.t, turnErr, "the removal turn must finish without approval")
+			return w.autoRemovalToolResult(callID)
+		}
+	}
+}
+
+func (w *wu6Fixture) autoRemovalToolResult(callID string) string {
+	w.t.Helper()
+	w.provider.mu.Lock()
+	defer w.provider.mu.Unlock()
+	for sid, prompts := range w.provider.prompts {
+		for _, prompt := range prompts {
+			for _, msg := range prompt {
+				if msg.Role == "tool" && msg.ToolCallID == callID {
+					require.True(w.t, w.al.SessionAutoApprove(sid), "Auto must be on for the actual turn session")
+					require.NotEmpty(w.t, msg.Content, "the model must receive the removal call's result")
+					return msg.Content
+				}
+			}
+		}
+	}
+	w.t.Fatalf("the real turn did not return a result for %q", callID)
+	return ""
 }
