@@ -1,0 +1,126 @@
+package webrtc
+
+import (
+	"encoding/json"
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/pion/rtp"
+	pion "github.com/pion/webrtc/v4"
+	"github.com/stretchr/testify/require"
+)
+
+const proofUnitViewer = "proof-peer"
+
+type proofReceived struct {
+	pkt *rtp.Packet
+	at time.Time
+}
+
+func TestSoundProofSendsOpusAfterIngestRetires(t *testing.T) {
+	var tones map[string][][]byte
+	require.NoError(t, json.Unmarshal(soundProofOpus, &tones))
+	for _, c := range []struct{ mode, hz string; ms int }{{"old","440",100},{"old","440",150},{"early","880",100},{"early","880",150}} {
+		t.Run(fmt.Sprintf("%s_%d",c.mode,c.ms),func(t *testing.T){
+			s, got := startProofPeer(t)
+			s.ShowSoundOf("A")
+			require.NoError(t,s.proof.arm("A",proofUnitViewer,c.mode,time.Duration(c.ms)*time.Millisecond))
+			// Write the normal control to the real viewer, then retire its source.
+			control := &rtp.Packet{Header:rtp.Header{Version:2,SequenceNumber:20,Timestamp:12345},Payload:tones["440"][39]}
+			s.audioForward.begin(7,48000)
+			written, err := s.audioForward.write(7,control,time.Now(),s.audioTrack.WriteRTP)
+			require.True(t,written,"control acquired the outgoing writer")
+			require.NoError(t,err)
+			require.Equal(t,control.Payload,readProofRTP(t,got).pkt.Payload,"the normal packet reached the real peer")
+			s.audioForward.retireIfFeed(7)
+			written, err = s.audioForward.write(7,control,time.Now(),s.audioTrack.WriteRTP)
+			require.False(t,written,"retired ingest cannot supply any proof packets")
+			require.NoError(t,err)
+			s.ShowSoundOf("B")
+			s.proof.beforeVideo(s,"B")
+			picture := time.Now()
+			s.proof.pictureSent("B",picture)
+			require.Eventually(t, func()bool{ return !s.proof.active.Load() }, time.Second,time.Millisecond,"plant released the gate")
+			packets := drainProofRTP(got)
+			verifyProofTrain(t, c.mode, c.ms, tones[c.hz], control, picture, packets)
+		})
+	}
+	t.Run("disconnected_viewer_cannot_supply_packets",func(t *testing.T){
+		s,_:=newTestSession(t)
+		_,err:=s.writeProofPacket("missing", tones["440"][0],true)
+		require.ErrorContains(t,err,"proof viewer not connected")
+	})
+}
+
+func startProofPeer(t *testing.T)(*Session,chan proofReceived){
+	t.Helper()
+	s,_:=newTestSession(t)
+	setLiveTrack(t,s,"video")
+	pc,offer:=viewerRequestOffer(t,s)
+	got:=make(chan proofReceived,100)
+	pc.OnTrack(func(track *pion.TrackRemote,_ *pion.RTPReceiver){
+		if track.Kind()!=pion.RTPCodecTypeAudio{return}
+		for {
+			pkt,_,err:=track.ReadRTP()
+			if err!=nil{return}
+			got<-proofReceived{pkt,time.Now()}
+		}
+	})
+	answer,handle,err:=s.HandleViewerOfferHandleContext(t.Context(),proofUnitViewer,offer)
+	require.NoError(t,err)
+	require.NoError(t,pc.SetRemoteDescription(pion.SessionDescription{Type:pion.SDPTypeAnswer,SDP:answer}))
+	relay,ok:=handle.(*ViewerHandle)
+	require.True(t,ok&&relay!=nil,"the real relay viewer is attached")
+	require.Eventually(t,func()bool{return pc.ConnectionState()==pion.PeerConnectionStateConnected&&relay.pc.ConnectionState()==pion.PeerConnectionStateConnected},4*time.Second,10*time.Millisecond,"both WebRTC peers connected")
+	return s,got
+}
+
+func readProofRTP(t *testing.T, got <-chan proofReceived) proofReceived {
+	t.Helper()
+	select {
+	case packet := <-got: return packet
+	case <-time.After(time.Second): t.Fatal("expected actual audio RTP from the shared track within 1 second")
+	}
+	return proofReceived{}
+}
+
+func drainProofRTP(got <-chan proofReceived) []proofReceived {
+	var packets []proofReceived
+	// A bounded quiet tail lets the last accepted datagram reach the receiver.
+	quiet := time.NewTimer(80*time.Millisecond)
+	defer quiet.Stop()
+	for {
+		select {
+		case p:=<-got: packets=append(packets,p)
+		case <-quiet.C: return packets
+		}
+	}
+}
+
+func verifyProofTrain(t *testing.T, mode string, ms int, tone [][]byte, control *rtp.Packet, picture time.Time, packets []proofReceived){
+	t.Helper()
+	// Independent spec: 20 ms per frame at 48 kHz, not the plant's constants.
+	min:=(ms+19)/20
+	require.GreaterOrEqual(t,len(packets),min,"actual receiver RTP packets for %d ms",ms)
+	if mode=="early"{ require.Equal(t,min,len(packets),"early plant never sends an extra frame") }
+	seq := control.SequenceNumber
+	for i,p:=range packets{
+		require.Equal(t,seq+1,p.pkt.SequenceNumber,"receiver sequence at packet %d",i)
+		seq=p.pkt.SequenceNumber
+		require.Equal(t,tone[i],p.pkt.Payload,"receiver got the requested synthetic Opus packet %d",i)
+		if i>0 { require.Equal(t,uint32(960),p.pkt.Timestamp-packets[i-1].pkt.Timestamp,"20 ms RTP stride at packet %d",i) }
+	}
+	first,last:=packets[0].at,packets[len(packets)-1].at
+	require.GreaterOrEqual(t,last.Sub(first)+20*time.Millisecond,time.Duration(ms-10)*time.Millisecond,"paced arrival span; allow 10 ms of receipt scheduling difference")
+	var relative time.Duration
+	if mode=="old"{
+		relative=last.Sub(picture)+20*time.Millisecond
+		require.Greater(t,last.UnixNano(),picture.UnixNano(),"an actual packet arrived after picture")
+	}else{
+		relative=picture.Sub(first)
+		require.Greater(t,picture.UnixNano(),last.UnixNano(),"the new picture stayed held throughout actual packet arrivals")
+	}
+	require.GreaterOrEqual(t,relative,time.Duration(ms-10)*time.Millisecond,"actual RTP/picture relation; allow 10 ms of receipt scheduling difference")
+	t.Logf("PROOF_PEER mode=%s target_ms=%d received=%d timestamp_span_ms=%d wall_frame_span_us=%d relative_us=%d", mode,ms,len(packets),(packets[len(packets)-1].pkt.Timestamp-packets[0].pkt.Timestamp)/48+20,(last.Sub(first)+20*time.Millisecond).Microseconds(),relative.Microseconds())
+}

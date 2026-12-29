@@ -1,8 +1,8 @@
 title: BrowserInputFrame
 description: >
   Client -> server. A viewer input event to inject into the live browser via
-  CDP Input.dispatch*. Only honoured while the viewer holds control
-  (browser_control action=take). Gestures travel only on the two dedicated
+  CDP Input.dispatch*. Refused only when the panel is watch-only
+  (browser_status watch_only). Gestures travel only on the two dedicated
   input data channels (protocol omnipus.input.v2); navigate, navigate_back,
   reload and stop_loading travel on the WebSocket. For mouse_move, mouse_down,
   mouse_up and wheel the server requires x, y, capture_width and
@@ -15,6 +15,7 @@ type: object
 required:
   - type
   - kind
+  - tab_id
 additionalProperties: false
 properties:
   type:
@@ -34,6 +35,17 @@ properties:
       - navigate_back
       - reload
       - stop_loading
+  tab_id:
+    type: string
+    minLength: 1
+    maxLength: 64
+    description: >-
+      The tab this input is meant for: the id from browser_tabs of the tab the
+      person saw when they acted. For navigate, navigate_back, reload and
+      stop_loading it is the tab marked active in the tab strip. The server
+      carries the input out only while that tab is the open one. Letting go of
+      a key or button names the tab in which it was pressed. It is accepted
+      with that tab or without a tab, and refused with any other.
   x:
     type: number
     description: x for mouse/wheel events, in the capture_width/capture_height picture space.
@@ -106,8 +118,7 @@ properties:
     description: >-
       Destination URL for the navigate kind (user-driven address bar). The
       server applies the same SSRF/scheme validation as the browser_navigate
-      tool before dispatching page.Navigate, and only while the viewer holds
-      control. See ADR-039.
+      tool before dispatching page.Navigate. See ADR-039.
   input_epoch:
     type: integer
     minimum: 0

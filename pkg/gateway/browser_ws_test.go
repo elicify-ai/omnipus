@@ -203,6 +203,35 @@ func readBrowserStatusFrame(t *testing.T, conn *websocket.Conn, timeout time.Dur
 	}
 }
 
+// Read the attach status and its tab list without assuming which arrives first.
+func readBrowserStatusAndTabID(t *testing.T, conn *websocket.Conn, timeout time.Duration) (browserFrameDecoder, string) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	require.NoError(t, conn.SetReadDeadline(deadline))
+	var status browserFrameDecoder
+	var tabID string
+	for status.Type == "" || tabID == "" {
+		_, raw, err := conn.ReadMessage()
+		require.NoError(t, err, "waiting for both the attach status and published tab list")
+		var typ wsTypeOnly
+		require.NoError(t, json.Unmarshal(raw, &typ))
+		switch typ.Type {
+		case string(generated.WsFrameTypeBrowserStatus):
+			if status.Type == "" {
+				require.NoError(t, json.Unmarshal(raw, &status))
+				if status.State != "attached" {
+					return status, tabID // let the caller report the original attach assertion
+				}
+			}
+		case string(generated.WsFrameTypeBrowserTabs):
+			var tabs generated.BrowserTabsFrame
+			require.NoError(t, json.Unmarshal(raw, &tabs))
+			tabID = activePanelInputTabID(t, tabs)
+		}
+	}
+	return status, tabID
+}
+
 // assertBrowserConnProceeds sends a browser_attach for an agent that is
 // guaranteed not to have a registered BrowserManager and asserts a clean
 // browser_status(error) response comes back — proof the connection survived
@@ -602,6 +631,7 @@ func TestBrowserWS_ValidateInbound_RejectsMalformedInputFrame(t *testing.T) {
 		Type:      string(generated.WsFrameTypeBrowserInput),
 		Kind:      "mouse_move",
 		Modifiers: &badMods,
+		TabId:     independentPanelInputTabID(t),
 	}
 	data, err := json.Marshal(malformed)
 	require.NoError(t, err)
@@ -700,15 +730,15 @@ func newBrowserWSHandlerWithAudit(t *testing.T) (*BrowserWSHandler, *agent.Agent
 	return handler, al, auditDir
 }
 
-// newControlTestFixtures builds a bare browserWSConn + browserConnState
-// pair, backed by a real *browser.BrowserManager that has NEVER had
-// ensureStarted() triggered (no Session() call has been made) — so
-// handleControl's TakeControl/ReleaseControl calls are pure in-memory
-// LiveViewRegistry state, requiring no Chromium and no network.
-func newControlTestFixtures(t *testing.T) (*browserWSConn, *browserConnState) {
+// newControlTestFixtures binds a connection to a real, never-started manager
+// so dispatch tests can distinguish manager errors without launching Chrome.
+func newControlTestFixtures(t *testing.T, mutate ...func(*browser.BrowserConfig)) (*browserWSConn, *browserConnState) {
 	t.Helper()
 	browserCfg, err := browser.DefaultConfig()
 	require.NoError(t, err)
+	for _, apply := range mutate {
+		apply(&browserCfg)
+	}
 	mgr, err := browser.NewBrowserManager(browserCfg, security.NewSSRFChecker(nil))
 	require.NoError(t, err)
 	wc := &browserWSConn{sendCh: make(chan browserOutboundFrame, 8), doneCh: make(chan struct{})}
@@ -748,13 +778,16 @@ func readWCFrame(t *testing.T, wc *browserWSConn, timeout time.Duration) browser
 // no real Chromium launch, no network, and no dependency on whether this
 // host happens to have a (possibly broken, e.g. an Ubuntu snap-stub)
 // chromium binary on PATH.
-func newTabActionTestFixtures(t *testing.T) (*browserWSConn, *browserConnState) {
+func newTabActionTestFixtures(t *testing.T, mutate ...func(*browser.BrowserConfig)) (*browserWSConn, *browserConnState) {
 	t.Helper()
 	tmpDir := t.TempDir()
 	t.Setenv("OMNIPUS_HOME", tmpDir)
 	browserCfg, err := browser.DefaultConfig()
 	require.NoError(t, err)
 	browserCfg.ExecPath = filepath.Join(tmpDir, "no-such-chromium-binary")
+	for _, apply := range mutate {
+		apply(&browserCfg)
+	}
 	mgr, err := browser.NewBrowserManager(browserCfg, security.NewSSRFChecker(nil))
 	require.NoError(t, err)
 	wc := &browserWSConn{sendCh: make(chan browserOutboundFrame, 8), doneCh: make(chan struct{})}
@@ -767,13 +800,13 @@ func newTabActionTestFixtures(t *testing.T) (*browserWSConn, *browserConnState) 
 }
 
 // marshalTabActionFrame builds a raw browser_tab_action frame body.
-func marshalTabActionFrame(t *testing.T, action string, index *int) []byte {
+func marshalTabActionFrame(t *testing.T, action, tabID string) []byte {
 	t.Helper()
-	data, err := json.Marshal(generated.BrowserTabActionFrame{
-		Type:   string(generated.WsFrameTypeBrowserTabAction),
-		Action: action,
-		Index:  index,
-	})
+	frame := generated.BrowserTabActionFrame{Type: string(generated.WsFrameTypeBrowserTabAction), Action: action}
+	if tabID != "" {
+		frame.TabId = &tabID
+	}
+	data, err := json.Marshal(frame)
 	require.NoError(t, err)
 	return data
 }
@@ -790,7 +823,7 @@ func TestBrowserWS_HandleTabAction_NotAttached_Rejected(t *testing.T) {
 	wc := &browserWSConn{sendCh: make(chan browserOutboundFrame, 8), doneCh: make(chan struct{})}
 	state := &browserConnState{} // zero value: mgr==nil, sessionID=="" — never attached
 
-	handler.handleTabAction(wc, state, "viewer1", marshalTabActionFrame(t, "switch", intPtr(0)))
+	handler.handleTabAction(wc, state, "viewer1", marshalTabActionFrame(t, "switch", "unused"))
 
 	resp := readWCFrame(t, wc, 2*time.Second)
 	assert.Equal(t, "browser_status", resp.Type)
@@ -798,33 +831,32 @@ func TestBrowserWS_HandleTabAction_NotAttached_Rejected(t *testing.T) {
 	assert.Contains(t, resp.Message, "attach before managing tabs")
 }
 
-// TestBrowserWS_HandleTabAction_Switch_MissingIndex_Rejected verifies index
-// is required for "switch" and the rejection never reaches the manager (an
-// out-of-range/nil index dereference must never panic).
-func TestBrowserWS_HandleTabAction_Switch_MissingIndex_Rejected(t *testing.T) {
+// TestBrowserWS_HandleTabAction_Switch_MissingTabID_Rejected verifies tab_id
+// is required for "switch" and the rejection never reaches the manager.
+func TestBrowserWS_HandleTabAction_Switch_MissingTabID_Rejected(t *testing.T) {
 	handler, _ := newBrowserWSTestHandler(t, nil)
-	wc, state := newControlTestFixtures(t)
+	wc, state := newControlTestFixtures(t, func(cfg *browser.BrowserConfig) { cfg.TakeControlEnabled = true })
 
-	handler.handleTabAction(wc, state, "viewer1", marshalTabActionFrame(t, "switch", nil))
+	handler.handleTabAction(wc, state, "viewer1", marshalTabActionFrame(t, "switch", ""))
 
 	resp := readWCFrame(t, wc, 2*time.Second)
 	assert.Equal(t, "browser_status", resp.Type)
 	assert.Equal(t, "error", resp.State)
-	assert.Contains(t, resp.Message, "index is required for switch")
+	assert.Contains(t, resp.Message, "tab_id is required for switch")
 }
 
-// TestBrowserWS_HandleTabAction_Close_MissingIndex_Rejected mirrors the
+// TestBrowserWS_HandleTabAction_Close_MissingTabID_Rejected mirrors the
 // switch case for "close".
-func TestBrowserWS_HandleTabAction_Close_MissingIndex_Rejected(t *testing.T) {
+func TestBrowserWS_HandleTabAction_Close_MissingTabID_Rejected(t *testing.T) {
 	handler, _ := newBrowserWSTestHandler(t, nil)
-	wc, state := newControlTestFixtures(t)
+	wc, state := newControlTestFixtures(t, func(cfg *browser.BrowserConfig) { cfg.TakeControlEnabled = true })
 
-	handler.handleTabAction(wc, state, "viewer1", marshalTabActionFrame(t, "close", nil))
+	handler.handleTabAction(wc, state, "viewer1", marshalTabActionFrame(t, "close", ""))
 
 	resp := readWCFrame(t, wc, 2*time.Second)
 	assert.Equal(t, "browser_status", resp.Type)
 	assert.Equal(t, "error", resp.State)
-	assert.Contains(t, resp.Message, "index is required for close")
+	assert.Contains(t, resp.Message, "tab_id is required for close")
 }
 
 // TestBrowserWS_HandleTabAction_Switch_DispatchesToManager_NoSessionErrors
@@ -838,9 +870,9 @@ func TestBrowserWS_HandleTabAction_Close_MissingIndex_Rejected(t *testing.T) {
 // gateway handler's forwarding, not SwitchTab's own index arithmetic.)
 func TestBrowserWS_HandleTabAction_Switch_DispatchesToManager_NoSessionErrors(t *testing.T) {
 	handler, _ := newBrowserWSTestHandler(t, nil)
-	wc, state := newControlTestFixtures(t)
+	wc, state := newControlTestFixtures(t, func(cfg *browser.BrowserConfig) { cfg.TakeControlEnabled = true })
 
-	handler.handleTabAction(wc, state, "viewer1", marshalTabActionFrame(t, "switch", intPtr(0)))
+	handler.handleTabAction(wc, state, "viewer1", marshalTabActionFrame(t, "switch", "unused"))
 
 	resp := readWCFrame(t, wc, 2*time.Second)
 	assert.Equal(t, "browser_status", resp.Type)
@@ -854,9 +886,9 @@ func TestBrowserWS_HandleTabAction_Switch_DispatchesToManager_NoSessionErrors(t 
 // mirrors the switch case for "close" (BrowserManager.CloseTab).
 func TestBrowserWS_HandleTabAction_Close_DispatchesToManager_NoSessionErrors(t *testing.T) {
 	handler, _ := newBrowserWSTestHandler(t, nil)
-	wc, state := newControlTestFixtures(t)
+	wc, state := newControlTestFixtures(t, func(cfg *browser.BrowserConfig) { cfg.TakeControlEnabled = true })
 
-	handler.handleTabAction(wc, state, "viewer1", marshalTabActionFrame(t, "close", intPtr(0)))
+	handler.handleTabAction(wc, state, "viewer1", marshalTabActionFrame(t, "close", "unused"))
 
 	resp := readWCFrame(t, wc, 2*time.Second)
 	assert.Equal(t, "browser_status", resp.Type)
@@ -871,9 +903,9 @@ func TestBrowserWS_HandleTabAction_Close_DispatchesToManager_NoSessionErrors(t *
 // Legacy tool-driven OpenTab still owns cold-start behavior.
 func TestBrowserWS_HandleTabAction_Open_DispatchesToManager_ExecPathError(t *testing.T) {
 	handler, _ := newBrowserWSTestHandler(t, nil)
-	wc, state := newTabActionTestFixtures(t)
+	wc, state := newTabActionTestFixtures(t, func(cfg *browser.BrowserConfig) { cfg.TakeControlEnabled = true })
 
-	handler.handleTabAction(wc, state, "viewer1", marshalTabActionFrame(t, "open", nil))
+	handler.handleTabAction(wc, state, "viewer1", marshalTabActionFrame(t, "open", ""))
 
 	resp := readWCFrame(t, wc, 5*time.Second)
 	assert.Equal(t, "browser_status", resp.Type)
@@ -888,9 +920,9 @@ func TestBrowserWS_HandleTabAction_Open_DispatchesToManager_ExecPathError(t *tes
 // than silently ignored or treated as switch/close/open.
 func TestBrowserWS_HandleTabAction_UnknownAction_Rejected(t *testing.T) {
 	handler, _ := newBrowserWSTestHandler(t, nil)
-	wc, state := newControlTestFixtures(t)
+	wc, state := newControlTestFixtures(t, func(cfg *browser.BrowserConfig) { cfg.TakeControlEnabled = true })
 
-	handler.handleTabAction(wc, state, "viewer1", marshalTabActionFrame(t, "bogus-action", nil))
+	handler.handleTabAction(wc, state, "viewer1", marshalTabActionFrame(t, "bogus-action", ""))
 
 	resp := readWCFrame(t, wc, 2*time.Second)
 	assert.Equal(t, "browser_status", resp.Type)
@@ -898,83 +930,22 @@ func TestBrowserWS_HandleTabAction_UnknownAction_Rejected(t *testing.T) {
 	assert.Contains(t, resp.Message, "unknown action")
 }
 
-// ---------------------------------------------------------------------------
-// F3 (7-reviewer MAJOR): handleTabAction's control-lock gate.
-//
-// Before this fix, handleTabAction had NO control-lock check at all — any
-// merely-attached (non-controlling) viewer could switch/close/open tabs out
-// from under whoever actually holds control. The fix mirrors
-// dispatchInput's gate (LiveView.dispatchInput's "lv.controller == viewerID"
-// check, reached here via the SAME read-only accessor handleControl already
-// uses: LiveViewRegistry.Controller): a tab action is honored only when the
-// acting viewer holds control, or nobody does (idle).
-// ---------------------------------------------------------------------------
+func TestBrowserWS_HandleTabAction_AttachedViewerDispatches(t *testing.T) {
+	for _, action := range []string{"switch", "close"} {
+		t.Run(action, func(t *testing.T) {
+			handler, _ := newBrowserWSTestHandler(t, nil)
+			wc, state := newControlTestFixtures(t, func(cfg *browser.BrowserConfig) {
+				cfg.TakeControlEnabled = true
+			})
 
-// TestBrowserWS_HandleTabAction_ControlGate_OtherViewerControls_Rejected
-// proves a viewer that is NOT the controller is rejected BEFORE the request
-// ever reaches the manager: the response is the gate's own message, not
-// SwitchTab's "no active session" error the sibling dispatch tests above
-// prove the manager itself would return — the only way to distinguish "the
-// gate blocked it" from "the gate let it through and the manager failed" is
-// the exact error text, which is asserted here.
-func TestBrowserWS_HandleTabAction_ControlGate_OtherViewerControls_Rejected(t *testing.T) {
-	handler, _ := newBrowserWSTestHandler(t, nil)
-	wc, state := newControlTestFixtures(t)
+			handler.handleTabAction(wc, state, "attached-viewer", marshalTabActionFrame(t, action, "unused"))
 
-	require.True(t, state.mgr.Live().TakeControl(state.mgr.OperatorSessionID(), "controlling-viewer"),
-		"test setup: first take must succeed on an uncontrolled session")
-
-	handler.handleTabAction(wc, state, "other-viewer", marshalTabActionFrame(t, "switch", intPtr(0)))
-
-	resp := readWCFrame(t, wc, 2*time.Second)
-	assert.Equal(t, "browser_status", resp.Type)
-	assert.Equal(t, "error", resp.State)
-	assert.Contains(t, resp.Message, "take control first",
-		"a non-controller's tab action must be rejected by the gate itself, never reach the manager")
-	assert.NotContains(t, resp.Message, "no active session",
-		"the manager's own error must never appear — the gate must block before dispatch")
-
-	assert.Equal(t, "controlling-viewer", state.mgr.Live().Controller(state.mgr.OperatorSessionID()),
-		"a rejected tab action must not disturb the existing controller")
-}
-
-// TestBrowserWS_HandleTabAction_ControlGate_IdleAllowsDispatch proves an
-// uncontrolled (idle) session lets ANY attached viewer's tab action through
-// to the manager — the gate only blocks when a DIFFERENT viewer already
-// holds control, never merely "nobody has taken control yet".
-func TestBrowserWS_HandleTabAction_ControlGate_IdleAllowsDispatch(t *testing.T) {
-	handler, _ := newBrowserWSTestHandler(t, nil)
-	wc, state := newControlTestFixtures(t)
-
-	require.False(t, state.mgr.Live().IsControlled(state.mgr.OperatorSessionID()), "precondition: uncontrolled")
-
-	handler.handleTabAction(wc, state, "any-viewer", marshalTabActionFrame(t, "switch", intPtr(0)))
-
-	resp := readWCFrame(t, wc, 2*time.Second)
-	assert.Equal(t, "browser_status", resp.Type)
-	assert.Equal(t, "error", resp.State)
-	assert.Contains(t, resp.Message, "no active session",
-		"an idle session must let the tab action reach the real manager (SwitchTab's own error), "+
-			"not be blocked by the control gate")
-}
-
-// TestBrowserWS_HandleTabAction_ControlGate_SelfControllerAllowsDispatch
-// proves the viewer that itself holds control is always allowed through.
-func TestBrowserWS_HandleTabAction_ControlGate_SelfControllerAllowsDispatch(t *testing.T) {
-	handler, _ := newBrowserWSTestHandler(t, nil)
-	wc, state := newControlTestFixtures(t)
-
-	require.True(t, state.mgr.Live().TakeControl(state.mgr.OperatorSessionID(), "driving-viewer"),
-		"test setup: take control must succeed on an uncontrolled session")
-
-	handler.handleTabAction(wc, state, "driving-viewer", marshalTabActionFrame(t, "close", intPtr(0)))
-
-	resp := readWCFrame(t, wc, 2*time.Second)
-	assert.Equal(t, "browser_status", resp.Type)
-	assert.Equal(t, "error", resp.State)
-	assert.Contains(t, resp.Message, "no active session",
-		"the controller's own tab action must reach the real manager (CloseTab's own error), "+
-			"not be blocked by the gate it itself satisfies")
+			resp := readWCFrame(t, wc, 2*time.Second)
+			assert.Equal(t, "browser_status", resp.Type)
+			assert.Equal(t, "error", resp.State)
+			assert.Contains(t, resp.Message, "no active session", "the command must reach the tab manager")
+		})
+	}
 }
 
 // marshalControlFrame builds a raw browser_control frame body for the given action.
@@ -1029,133 +1000,31 @@ func lastBrowserAuditRecord(t *testing.T, auditDir, event string) audit.Record {
 // before requesting control" gate fires before any manager/session state is
 // consulted.
 func TestBrowserWS_HandleControl_NotAttached_Rejected(t *testing.T) {
-	handler, al, _ := newBrowserWSHandlerWithAudit(t)
+	handler, _, _ := newBrowserWSHandlerWithAudit(t)
 	wc := &browserWSConn{sendCh: make(chan browserOutboundFrame, 8), doneCh: make(chan struct{})}
 	state := &browserConnState{} // zero value: mgr==nil, sessionID=="" — never attached
 
-	handler.handleControl(wc, state, "viewer1", "user1", marshalControlFrame(t, "take"), al.GetConfig())
+	handler.handleControl(wc, state, "viewer1", marshalControlFrame(t, "release"))
 
 	resp := readWCFrame(t, wc, 2*time.Second)
 	assert.Equal(t, "browser_status", resp.Type)
 	assert.Equal(t, "error", resp.State)
-	assert.Contains(t, resp.Message, "attach before requesting control")
-}
-
-// TestBrowserWS_HandleControl_TakeControlDisabled_DeniedAndAudited verifies
-// the operator kill-switch (tools.browser.take_control_enabled=false) denies
-// a take request with a browser_status(error) frame and audits the denial at
-// WARN with reason=take_control_disabled — and that the denied attempt
-// leaves the session genuinely uncontrolled (real state, not a canned
-// response).
-// BDD: Given take_control_enabled=false and an attached, uncontrolled session,
-// When the client sends browser_control{action:"take"},
-// Then the server responds browser_status{state:"error"} and audit.jsonl
-// gains a browser.live.control_taken WARN record with reason=take_control_disabled.
-func TestBrowserWS_HandleControl_TakeControlDisabled_DeniedAndAudited(t *testing.T) {
-	handler, al, auditDir := newBrowserWSHandlerWithAudit(t)
-	al.GetConfig().Tools.Browser.TakeControlEnabled = false
-
-	wc, state := newControlTestFixtures(t)
-
-	handler.handleControl(wc, state, "viewer-disabled", "user-a", marshalControlFrame(t, "take"), al.GetConfig())
-
-	resp := readWCFrame(t, wc, 2*time.Second)
-	assert.Equal(t, "browser_status", resp.Type)
-	assert.Equal(t, "error", resp.State)
-	assert.Contains(t, resp.Message, "take-control is disabled")
-
-	rec := lastBrowserAuditRecord(t, auditDir, audit.EventBrowserLiveControlTaken)
-	assert.Equal(t, audit.SeverityWarn, rec.Severity)
-	assert.Equal(t, "take_control_disabled", rec.Fields["reason"])
-	assert.Equal(t, "user-a", rec.Fields["user"])
-	assert.Equal(t, "viewer-disabled", rec.Fields["viewer_id"])
-	assert.Equal(t, state.sessionID, rec.Fields["session_id"])
-
-	assert.False(t, state.mgr.Live().IsControlled(state.mgr.OperatorSessionID()),
-		"a denied take must not leave the session controlled")
-}
-
-// TestBrowserWS_HandleControl_AlreadyControlled_DeniedAndAudited verifies
-// v1's cooperative, no-preemption policy: a take request against a session
-// someone else already controls is denied and audited at WARN with
-// reason=already_controlled, and the original controller is unaffected.
-func TestBrowserWS_HandleControl_AlreadyControlled_DeniedAndAudited(t *testing.T) {
-	handler, al, auditDir := newBrowserWSHandlerWithAudit(t)
-	wc, state := newControlTestFixtures(t)
-
-	require.True(t, state.mgr.Live().TakeControl(state.mgr.OperatorSessionID(), "other-viewer"),
-		"test setup: first take must succeed on an uncontrolled session")
-
-	handler.handleControl(wc, state, "viewer-latecomer", "user-b", marshalControlFrame(t, "take"), al.GetConfig())
-
-	resp := readWCFrame(t, wc, 2*time.Second)
-	assert.Equal(t, "browser_status", resp.Type)
-	assert.Equal(t, "error", resp.State)
-	assert.Contains(t, resp.Message, "another viewer already controls")
-
-	rec := lastBrowserAuditRecord(t, auditDir, audit.EventBrowserLiveControlTaken)
-	assert.Equal(t, audit.SeverityWarn, rec.Severity)
-	assert.Equal(t, "already_controlled", rec.Fields["reason"])
-	assert.Equal(t, "viewer-latecomer", rec.Fields["viewer_id"])
-
-	assert.Equal(t, "other-viewer", state.mgr.Live().Controller(state.mgr.OperatorSessionID()),
-		"a denied take-over attempt must not disturb the existing controller")
-}
-
-// TestBrowserWS_HandleControl_TakeThenRelease_AllowedAndAudited verifies the
-// happy path end to end: take succeeds (real LiveViewRegistry state change +
-// INFO audit reason=take), then release actually clears the lock (real state
-// change, not a canned response) and is audited at INFO.
-func TestBrowserWS_HandleControl_TakeThenRelease_AllowedAndAudited(t *testing.T) {
-	handler, al, auditDir := newBrowserWSHandlerWithAudit(t)
-	wc, state := newControlTestFixtures(t)
-
-	require.False(t, state.mgr.Live().IsControlled(state.mgr.OperatorSessionID()), "precondition: uncontrolled")
-
-	handler.handleControl(wc, state, "viewer-ok", "user-c", marshalControlFrame(t, "take"), al.GetConfig())
-
-	takeResp := readWCFrame(t, wc, 2*time.Second)
-	assert.Equal(t, "browser_status", takeResp.Type)
-	assert.Equal(t, "controlling", takeResp.State)
-	assert.Equal(t, "user-c", takeResp.Controller)
-
-	assert.True(t, state.mgr.Live().IsControlled(state.mgr.OperatorSessionID()))
-	assert.Equal(t, "viewer-ok", state.mgr.Live().Controller(state.mgr.OperatorSessionID()))
-
-	takeRec := lastBrowserAuditRecord(t, auditDir, audit.EventBrowserLiveControlTaken)
-	assert.Equal(t, audit.SeverityInfo, takeRec.Severity)
-	assert.Equal(t, "take", takeRec.Fields["reason"])
-
-	handler.handleControl(wc, state, "viewer-ok", "user-c", marshalControlFrame(t, "release"), al.GetConfig())
-
-	releaseResp := readWCFrame(t, wc, 2*time.Second)
-	assert.Equal(t, "browser_status", releaseResp.Type)
-	assert.Equal(t, "released", releaseResp.State)
-
-	assert.False(t, state.mgr.Live().IsControlled(state.mgr.OperatorSessionID()),
-		"release must actually clear the control lock, not just report success")
-
-	releaseRec := lastBrowserAuditRecord(t, auditDir, audit.EventBrowserLiveControlReleased)
-	assert.Equal(t, audit.SeverityInfo, releaseRec.Severity)
-	assert.Equal(t, "viewer-ok", releaseRec.Fields["viewer_id"])
+	assert.Equal(t, "browser_control: attach first", resp.Message)
 }
 
 // TestBrowserWS_HandleControl_UnknownAction_Rejected verifies an unrecognized
 // action string is rejected with a descriptive error rather than silently
 // ignored or treated as either take or release.
 func TestBrowserWS_HandleControl_UnknownAction_Rejected(t *testing.T) {
-	handler, al, _ := newBrowserWSHandlerWithAudit(t)
+	handler, _, _ := newBrowserWSHandlerWithAudit(t)
 	wc, state := newControlTestFixtures(t)
 
-	handler.handleControl(wc, state, "viewer1", "user1", marshalControlFrame(t, "bogus-action"), al.GetConfig())
+	handler.handleControl(wc, state, "viewer1", marshalControlFrame(t, "take"))
 
 	resp := readWCFrame(t, wc, 2*time.Second)
 	assert.Equal(t, "browser_status", resp.Type)
 	assert.Equal(t, "error", resp.State)
-	assert.Contains(t, resp.Message, "unknown action")
-
-	assert.False(t, state.mgr.Live().IsControlled(state.mgr.OperatorSessionID()),
-		"an unknown action must not grant control as a side effect")
+	assert.Equal(t, `browser_control: unknown action "take"`, resp.Message)
 }
 
 // ---------------------------------------------------------------------------
@@ -1191,6 +1060,7 @@ func TestBrowserWS_HandleInput_ThrottleIsContentAware(t *testing.T) {
 	mmX, mmY := 10.0, 20.0
 	moveFrame, err := json.Marshal(generated.BrowserInputFrame{
 		Type: string(generated.WsFrameTypeBrowserInput), Kind: "mouse_move", X: &mmX, Y: &mmY,
+		TabId: independentPanelInputTabID(t),
 	})
 	require.NoError(t, err)
 
@@ -1251,6 +1121,7 @@ func TestBrowserWS_HandleInput_Navigate_AlwaysBypassesThrottle(t *testing.T) {
 	navURL := "http://8.8.8.8/"
 	navigateFrame, err := json.Marshal(generated.BrowserInputFrame{
 		Type: string(generated.WsFrameTypeBrowserInput), Kind: "navigate", Url: &navURL,
+		TabId: independentPanelInputTabID(t),
 	})
 	require.NoError(t, err)
 
@@ -1297,7 +1168,7 @@ func TestBrowserWS_HandleInput_Navigate_AlwaysBypassesThrottle(t *testing.T) {
 // available (e.g. this devpod's Ubuntu snap-stub chromium-browser), REAL
 // coverage everywhere one is.
 // BDD: Given a real agent with a registered, real BrowserManager,
-// When the client attaches, takes control, then sends
+// When the client attaches and sends
 // browser_input{kind:"navigate", url:"http://127.0.0.1/"},
 // Then the server responds browser_status{state:"error"} naming the SSRF
 // block, and the CDP navigate is never actually dispatched.
@@ -1337,195 +1208,29 @@ func TestBrowserWS_Input_Navigate_SSRFBlocked_FullRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, conn.WriteMessage(websocket.TextMessage, attachData))
 
-	// Use the skip-until-found reader: browser_tabs (and, once WebRTC
-	// negotiates, browser_webrtc_* frames) can legitimately interleave ahead
-	// of browser_status on a REAL browser — see readBrowserStatusFrame's doc
-	// comment. A naive readBrowserFrame here asserted an ordering the
-	// protocol does not guarantee.
-	attachResp := readBrowserStatusFrame(t, conn, 20*time.Second)
+	// The active tab may be announced before or after the attached status.
+	attachResp, tabID := readBrowserStatusAndTabID(t, conn, 20*time.Second)
 	require.Equal(t, "browser_status", attachResp.Type)
 	require.Equal(t, "attached", attachResp.State,
 		"attach must succeed against a real headless Chromium: %+v", attachResp)
 
-	control := generated.BrowserControlFrame{Type: string(generated.WsFrameTypeBrowserControl), Action: "take"}
-	controlData, err := json.Marshal(control)
-	require.NoError(t, err)
-	require.NoError(t, conn.WriteMessage(websocket.TextMessage, controlData))
-
-	controlResp := readBrowserStatusFrame(t, conn, 5*time.Second)
-	require.Equal(t, "browser_status", controlResp.Type)
-	require.Equal(t, "controlling", controlResp.State)
-
 	navURL := "http://127.0.0.1/"
 	navigate := generated.BrowserInputFrame{
-		Type: string(generated.WsFrameTypeBrowserInput),
-		Kind: "navigate",
-		Url:  &navURL,
+		Type:  string(generated.WsFrameTypeBrowserInput),
+		Kind:  "navigate",
+		Url:   &navURL,
+		TabId: tabID,
 	}
 	navigateData, err := json.Marshal(navigate)
 	require.NoError(t, err)
 	require.NoError(t, conn.WriteMessage(websocket.TextMessage, navigateData))
 
-	// Same skip-until-status read as attach and control above: the attach's
-	// browser_webrtc_state announcement is not ordered against later replies
-	// and can land after "controlling". Release run 39128073432 (job
-	// 117692905237) read that frame here while the gateway had already logged
-	// the SSRF refusal ("navigate blocked: ... 127.0.0.1"), so the old naive
-	// read failed on frame order, not on the gate. The assertions below are
-	// unchanged.
+	// Media announcements may interleave with the navigation result.
 	navResp := readBrowserStatusFrame(t, conn, 5*time.Second)
 	assert.Equal(t, "browser_status", navResp.Type)
 	assert.Equal(t, "error", navResp.State)
 	assert.Contains(t, navResp.Message, "navigate blocked",
 		"a loopback navigate URL must be refused by the SSRF gate: %+v", navResp)
-}
-
-// TestBrowserWS_Control_ControlledByOther_BroadcastsToSecondConnection is the
-// gateway-level, full-round-trip regression guard for ADR-039 UAT finding
-// BE-1 ("two viewers of the same live browser session disagree about who's
-// driving"): two REAL WebSocket connections attach to the SAME agent/session
-// (mirroring a docked panel + a pop-out window), connection A takes control,
-// and connection B — which never asked for anything — must receive an
-// unprompted browser_status frame with controlled_by_other=true. Releasing
-// must broadcast controlled_by_other=false back to B. This complements the
-// no-CDP-needed LiveView-level tests in pkg/tools/browser/live_test.go
-// (TestLiveView_TakeReleaseControl_BroadcastsToOtherViewers) by proving the
-// gateway's onControl wiring (handleAttach, browser_ws.go) actually reaches
-// a second live WS connection end to end — same rationale as the sibling
-// navigate-SSRF full-round-trip test above.
-//
-// Gated exactly like that sibling test: needs a real Chromium tab
-// (handleAttach's mgr.Live().Attach() call), so it SKIPs wherever no working
-// Chromium/Chrome binary is available and runs for real everywhere one is.
-// BDD: Given connection A and connection B both attached to the same
-// (agent, session), When A sends browser_control{action:"take"}, Then B
-// (which sent nothing) receives browser_status{controlled_by_other:true};
-// When A then sends browser_control{action:"release"}, Then B receives
-// browser_status{controlled_by_other:false}.
-func TestBrowserWS_Control_ControlledByOther_BroadcastsToSecondConnection(t *testing.T) {
-	browserWSSkipIfNoBrowser(t)
-
-	tmpDir := t.TempDir()
-	handler, al := newBrowserWSTestHandler(t, func(cfg *config.Config) {
-		cfg.Tools.Browser.Headless = true
-		cfg.Tools.Browser.ProfileDir = filepath.Join(tmpDir, "browser-profile")
-		cfg.Tools.Browser.PageTimeoutSec = 30
-	})
-	t.Cleanup(handler.Wait)
-
-	defaultAgent := primaryChatAgent(al.GetRegistry())
-	require.NotNil(t, defaultAgent, "test fixture must seed at least one agent")
-	agentID := defaultAgent.ID
-	mgr, outcome := al.BrowserManagerForAgent(context.Background(), agentID, "")
-	require.Equal(t, agent.BrowserResolveOK, outcome, "registerSharedTools must have registered a browser manager for the default agent")
-	t.Cleanup(mgr.Shutdown)
-
-	srv := httptest.NewServer(handler)
-	t.Cleanup(srv.Close)
-
-	connA := dialBrowserTestWS(t, srv)
-	t.Cleanup(func() { _ = connA.Close() })
-	connA.SetReadDeadline(time.Now().Add(20 * time.Second)) // errcheck rationale (out of errcheck scope; kept as documentation): test websocket conn deadline; a failure here only affects test timing, not correctness
-	sendWSAuthFrameDevMode(t, connA)
-
-	connB := dialBrowserTestWS(t, srv)
-	t.Cleanup(func() { _ = connB.Close() })
-	connB.SetReadDeadline(time.Now().Add(20 * time.Second)) // errcheck rationale (out of errcheck scope; kept as documentation): test websocket conn deadline; a failure here only affects test timing, not correctness
-	sendWSAuthFrameDevMode(t, connB)
-
-	attachFrame := func(sessionID string) []byte {
-		data, err := json.Marshal(generated.BrowserAttachFrame{
-			Type: string(generated.WsFrameTypeBrowserAttach), AgentId: agentID, SessionId: sessionID,
-		})
-		require.NoError(t, err)
-		return data
-	}
-
-	require.NoError(t, connA.WriteMessage(websocket.TextMessage, attachFrame("controlled-by-other-session")))
-	attachRespA := readBrowserStatusFrame(t, connA, 20*time.Second)
-	require.Equal(
-		t,
-		"attached",
-		attachRespA.State,
-		"conn A attach must succeed against a real headless Chromium: %+v",
-		attachRespA,
-	)
-	require.NotNil(t, attachRespA.ControlledByOther)
-	assert.False(t, *attachRespA.ControlledByOther, "conn A attaches first — nobody controls yet")
-	assert.Nil(
-		t,
-		attachRespA.ControlOnly,
-		"the initial attach response is a real lifecycle frame — control_only must not be set (B1)",
-	)
-
-	require.NoError(t, connB.WriteMessage(websocket.TextMessage, attachFrame("controlled-by-other-session")))
-	attachRespB := readBrowserStatusFrame(t, connB, 20*time.Second)
-	require.Equal(
-		t,
-		"attached",
-		attachRespB.State,
-		"conn B attach (piggyback on A's screencast) must succeed: %+v",
-		attachRespB,
-	)
-	require.NotNil(t, attachRespB.ControlledByOther)
-	assert.False(t, *attachRespB.ControlledByOther, "still nobody controls at conn B's attach time")
-	assert.Nil(
-		t,
-		attachRespB.ControlOnly,
-		"the initial attach response is a real lifecycle frame — control_only must not be set (B1)",
-	)
-
-	control := func(action string) []byte {
-		data, err := json.Marshal(
-			generated.BrowserControlFrame{Type: string(generated.WsFrameTypeBrowserControl), Action: action},
-		)
-		require.NoError(t, err)
-		return data
-	}
-
-	require.NoError(t, connA.WriteMessage(websocket.TextMessage, control("take")))
-	takeRespA := readBrowserStatusFrame(t, connA, 5*time.Second)
-	require.Equal(t, "controlling", takeRespA.State, "conn A's own take response: %+v", takeRespA)
-
-	broadcastToB := readBrowserStatusFrame(t, connB, 5*time.Second)
-	require.NotNil(
-		t,
-		broadcastToB.ControlledByOther,
-		"conn B must receive an unprompted controlled_by_other broadcast: %+v",
-		broadcastToB,
-	)
-	assert.True(t, *broadcastToB.ControlledByOther, "conn B never took control — it must be told someone else did")
-	require.NotNil(
-		t,
-		broadcastToB.ControlOnly,
-		"a take/release fan-out frame must be flagged control_only (B1): %+v",
-		broadcastToB,
-	)
-	assert.True(
-		t,
-		*broadcastToB.ControlOnly,
-		"conn B's frame carries no real lifecycle/error meaning — the SPA must not treat it as a status change",
-	)
-
-	require.NoError(t, connA.WriteMessage(websocket.TextMessage, control("release")))
-	releaseRespA := readBrowserStatusFrame(t, connA, 5*time.Second)
-	require.Equal(t, "released", releaseRespA.State, "conn A's own release response: %+v", releaseRespA)
-	assert.Nil(
-		t,
-		releaseRespA.ControlOnly,
-		"conn A's own direct browser_status response is a real lifecycle frame, not a broadcast (B1)",
-	)
-
-	broadcastToB2 := readBrowserStatusFrame(t, connB, 5*time.Second)
-	require.NotNil(t, broadcastToB2.ControlledByOther)
-	assert.False(t, *broadcastToB2.ControlledByOther, "conn B must be told the lock was freed")
-	require.NotNil(
-		t,
-		broadcastToB2.ControlOnly,
-		"the release fan-out frame must also be flagged control_only (B1): %+v",
-		broadcastToB2,
-	)
-	assert.True(t, *broadcastToB2.ControlOnly)
 }
 
 // readBrowserWebRTCStateFrame mirrors readBrowserStatusFrame's skip-until-
