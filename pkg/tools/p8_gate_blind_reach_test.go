@@ -49,13 +49,15 @@ func TestP8BlindReachSentenceMatchesNativeBoundary(t *testing.T) {
 // command ran. Observe the actual child argument at the process boundary.
 func TestP8BlindAutoExecutesExactCommandWithoutCardOrGrant(t *testing.T) {
 	tool, ctx, human := p8BlindFixture(t, 0)
-	const command = `$(printf '%s' printf)  '%s'  'literal  value'`
+	// The quoted semicolon splits the rule check's segments, not the shell's
+	// arguments. The last argument prints zero bytes, so output stays fixed.
+	const command = `printf  '%s%.0s'  'literal  value'  'unused;argument'`
 	verdict := tool.evaluateCommandRules(command)
 	var blind bool
 	for _, segment := range verdict.Segments {
 		blind = blind || segment.BlindReason != ""
 	}
-	require.True(t, blind, "fixture: substitution in the command head is unreadable")
+	require.True(t, blind, "fixture: a quoted separator must leave the rule classifier blind")
 
 	auditDir := t.TempDir()
 	logger, err := audit.NewLogger(audit.LoggerConfig{Dir: auditDir, RetentionDays: 1})
@@ -79,7 +81,7 @@ func TestP8BlindAutoExecutesExactCommandWithoutCardOrGrant(t *testing.T) {
 		"there must be no saved exact-command authority")
 	printfBinary, err := shellrule.ResolveBinary("printf", os.Getenv("PATH"))
 	require.NoError(t, err)
-	require.False(t, store.IsPrefixAllowed("session-1", "agent-1", "bash", printfBinary, []string{"%s", "literal  value"}, false),
+	require.False(t, store.IsPrefixAllowed("session-1", "agent-1", "bash", printfBinary, []string{"%s%.0s", "literal  value", "unused;argument"}, false),
 		"there must be no saved prefix authority")
 	require.Empty(t, rowsForEventType(readAuditRows(t, logger, auditDir), audit.EventShellGrantRecorded),
 		"no authority was recorded even temporarily in the grant store")
