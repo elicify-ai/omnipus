@@ -52,7 +52,7 @@ func observeAttachedDocumentText(t *testing.T, f *documentEventFixture) <-chan s
 	// production LiveView initializes before attaching its first viewer.
 	f.lv.statusSinks = make(map[string]StatusSink)
 	statuses := make(chan string, 16)
-	_, err := f.reg.AttachContext(context.Background(), testSessionID, "viewer", func(message string) { statuses <- message }, nil, nil)
+	err := f.reg.AttachContext(context.Background(), testSessionID, "viewer", func(message string) { statuses <- message }, nil)
 	require.NoError(t, err, "the status recorder must belong to a real attached viewer")
 	t.Cleanup(func() { f.reg.Detach(testSessionID, "viewer") })
 	return statuses

@@ -147,8 +147,9 @@ func (h *b5Host) b5Agent(t *testing.T, id, name string) {
 	h.homeDirs[id] = filepath.Join(h.home, "agents", id)
 }
 
-func (h *b5Host) Home() string  { return h.home }
-func (h *b5Host) Actor() string { return "b5-test" }
+func (h *b5Host) Home() string       { return h.home }
+func (h *b5Host) ConfigPath() string { return filepath.Join(h.home, "config.json") }
+func (h *b5Host) Actor() string      { return "b5-test" }
 
 func (h *b5Host) RunningConfig() *config.Config { return &config.Config{} }
 

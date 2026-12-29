@@ -2,6 +2,8 @@ package gateway
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -1587,14 +1589,14 @@ func TestHandleChangePassword_Unauthenticated(t *testing.T) {
 
 // TestHandleLogin_SessionCookieNotPlaintextInConfig verifies hash-only storage
 // of the browser cookie under FR-100 and C-1 Storage: browser_sessions.json
-// holds bcrypt over the cookie's secret part, while neither that file nor
+// holds the hex SHA-256 digest of the cookie's secret part, while neither that file nor
 // config.json contains the plaintext credential. Sign-in adds no bearer-token
 // row and the answer carries no token field (#2229).
 // BDD: Given a user "hashcheckuser" with a known password,
 // When POST /api/v1/auth/login succeeds,
 // Then the answer carries no token field,
 // And browser_sessions.json holds one entry matching the cookie id with
-// bcrypt(secret), not the removed single-slot session_token_hash,
+// hex(SHA-256(secret)), not the removed single-slot session_token_hash,
 // And neither persisted file contains the plaintext cookie or secret,
 // And no bearer-token row was appended.
 func TestHandleLogin_SessionCookieNotPlaintextInConfig(t *testing.T) {
@@ -1626,7 +1628,7 @@ func TestHandleLogin_SessionCookieNotPlaintextInConfig(t *testing.T) {
 	userMap, userMapOk := usersRaw[0].(map[string]any)
 	require.True(t, userMapOk, "config.gateway.users[0] must be an object")
 
-	// C-1 Storage: <id>.<secret>; only bcrypt(secret) is persisted, in the
+	// C-1 Storage: <id>.<secret>; only hex(SHA-256(secret)) is persisted, in the
 	// dedicated sign-in file, never in the removed config.json fields.
 	cookieID, cookieSecret, hasSeparator := strings.Cut(session.Value, ".")
 	require.True(t, hasSeparator, "the browser cookie must have the specified <id>.<secret> shape")
@@ -1638,9 +1640,9 @@ func TestHandleLogin_SessionCookieNotPlaintextInConfig(t *testing.T) {
 	sessionHash, hashIsString := entries[0]["hash"].(string)
 	require.True(t, hashIsString, "the saved browser entry must hold a string hash")
 	require.NotEmpty(t, sessionHash, "the issued cookie's secret must have a stored hash")
-	require.NoError(t,
-		bcrypt.CompareHashAndPassword([]byte(sessionHash), []byte(cookieSecret)),
-		"C-1 Storage: the browser entry must hold bcrypt of only the cookie's secret part")
+	digest := sha256.Sum256([]byte(cookieSecret))
+	require.Equal(t, hex.EncodeToString(digest[:]), sessionHash,
+		"the browser entry must hold SHA-256 of only the cookie's secret part")
 	require.NotContains(t, userMap, "session_token_hash", "FR-100: sign-in must not recreate the old hash field")
 	require.NotContains(t, userMap, "session_issued_at", "FR-100: sign-in must not recreate the old timestamp field")
 
