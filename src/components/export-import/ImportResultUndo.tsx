@@ -19,7 +19,7 @@ import { Callout, CalloutDescription } from '@/components/ui/callout'
 import { isApiError } from '@/lib/api-error'
 import {
   getPackageImport,
-  invalidateAfterPackageImportChange,
+  invalidateAfterPackageImportUndo,
   packageErrorMessage,
   undoAnswerKind,
   undoPackageImport,
@@ -85,7 +85,7 @@ export function ImportResultWithUndo({
   // The undo removed the import's agents: the Export screen's catalog and
   // agents list are refetched, not served from the 30 s cache (CA ruling, #1094).
   const undone = () => {
-    invalidateAfterPackageImportChange(queryClient)
+    invalidateAfterPackageImportUndo(queryClient)
     onUndone()
   }
 
