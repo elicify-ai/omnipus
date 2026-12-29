@@ -27,13 +27,8 @@
 //  * Where the sentence appears (inside the card or as a toast) is not specified, so
 //    each is accepted in either place; a lead-in such as "Failed to submit approval: "
 //    is tolerated, the sentence itself is exact.
-//  * The 400 sentence is the CARD's own wording. C-24 gives the server no 400 sentence
-//    ("today's 400" stays for the always-ask tools, today's body is "<tool> always asks
-//    for approval; it can be set to ask or deny, not allow", pkg/tools/always_ask.go::
-//    AlwaysAskAllowRefusal), while the spec row quotes this sentence for a 400. So the
-//    fake server answers with today's unrelated body and the card must word it. If the
-//    architect rules that the server sends the sentence, change the fake body, not the
-//    expectation.
+//  * The 400 case uses a synthetic server error; it checks the wording shown on
+//    the card, not the server's validation of stored tool permissions.
 //  * The skill's name in the success sentence is `skill.name`; the fixtures give it the
 //    same value as `skill.display_name`, because the spec's example does not say which
 //    of the two it uses.
@@ -165,7 +160,7 @@ describe('Approval card — Error column (spec line 942, C-24)', () => {
   })
 
   it('400: the card says "This choice is no longer offered. Choose Approve Once or a time limit."', async () => {
-    // Today's server body for a refused action (pkg/gateway/rest_tool_registry.go): not the card's sentence.
+    // A synthetic refused-action body, deliberately distinct from the card's sentence.
     setApprovalReply({ error: 'unknown action "allow_for": must be allow, allow_once, deny, or cancel' }, 400)
     mount(PERMISSION_FRAME)
 
