@@ -76,6 +76,9 @@ func (a *restAPI) skillInventory() []gen.Skill {
 	// skills (same loader that feeds GetStartupInfo's aggregate summary).
 	detailed := a.agentLoop.ListSkillsDetailed()
 	result := make([]gen.Skill, 0, len(detailed))
+	// One read of the audit files answers for every skill of this request.
+	// Without an audit logger (nil) the map is empty.
+	lastInvoked := a.auditor.LastInvokedBySkill()
 	for _, s := range detailed {
 		// The skill's stable identifier is its slug (ID = directory name). The
 		// display Name is the human-readable label (e.g. "Daily Briefing"). They
@@ -180,17 +183,14 @@ func (a *restAPI) skillInventory() []gen.Skill {
 
 		// LastInvoked (optional, ADR-072 D3.1): the most recent time this skill
 		// was requested by name through the Skill tool's load path, sourced from
-		// the real audit trail (pkg/audit.Logger.LastInvokedForSkill — both
+		// the real audit trail (pkg/audit.Logger.LastInvokedBySkill — both
 		// "loaded" and "denied" load outcomes count, matching that function's
 		// own documented contract). a.auditor is nil only in unit-test fixtures
-		// that construct restAPI without an audit logger; found is false when
+		// that construct restAPI without an audit logger; the map has no entry when
 		// the skill has never been invoked by name or no audit history exists,
 		// in which case the field is correctly left unset rather than guessed.
-		if a.auditor != nil {
-			if invokedAt, found := a.auditor.LastInvokedForSkill(id); found {
-				ts := invokedAt
-				skill.LastInvoked = &ts
-			}
+		if invokedAt, found := lastInvoked[id]; found {
+			skill.LastInvoked = &invokedAt
 		}
 
 		result = append(result, skill)

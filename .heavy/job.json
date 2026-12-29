@@ -1,0 +1,1 @@
+{"v":1,"job":"20261229T174911Z-fcd2ec","team":"b","root":"/workspace/team-d/omnipus-small-gh","cwd":"","argv":["env","CGO_ENABLED=0","OMNIPUS_BROWSER_E2E=1","go","test","-p","1","-timeout","30m","-tags","goolm,stdjson,s1seams","-v","-count=1","-run","^(TestS027_8_TakeOverOff_M35LiveViewOff|TestWebRTCIngestStartupRepro)$","./pkg/tools/browser"],"timeout_s":7200}
