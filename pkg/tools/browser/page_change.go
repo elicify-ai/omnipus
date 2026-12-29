@@ -2,13 +2,20 @@ package browser
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/chromedp"
+
+	"github.com/elicify-ai/omnipus/pkg/logger"
 )
 
 // pageAfterStop is how long a new page may still come after the browser said that the
@@ -33,6 +40,21 @@ type pageChange struct {
 	begun   int // how many changes have begun
 	// left says that another page has replaced the one that was there.
 	left bool
+
+	// acting says that the tool's own input goes out. Only a change that begins
+	// after that is caused by the call: mine says that one has begun, others holds
+	// the loads that had begun before. asked is set while a change that the page
+	// asked for before is about to start.
+	acting, mine, asked bool
+	others              map[cdp.LoaderID]bool
+	// address is what the tab showed when the input went out, "" when unknown.
+	address string
+	// count says how many calls have acted in these tabs so far, nil when nobody asks.
+	// actions is that number at the moment the input went out.
+	count   func() int
+	actions int
+	// led says that the call led to another page, or to another address of this one.
+	led bool
 }
 
 // watchPageChange watches the tab of ctx until ctx ends.
@@ -56,6 +78,15 @@ func (p *pageChange) event(ev any) {
 		if e.FrameID == p.main {
 			p.mu.Lock()
 			p.started = true
+			if p.acting && !p.asked {
+				p.mine = true
+			} else {
+				if p.others == nil {
+					p.others = map[cdp.LoaderID]bool{}
+				}
+				p.others[e.LoaderID] = true
+			}
+			p.asked = false
 			p.mu.Unlock()
 		}
 	case *page.EventFrameStoppedLoading:
@@ -68,11 +99,17 @@ func (p *pageChange) event(ev any) {
 		if e.Frame != nil && e.Frame.ID == p.main {
 			p.mu.Lock()
 			p.left = true
+			p.led = p.led || p.mine && !p.others[e.Frame.LoaderID]
+			p.address = e.Frame.URL + e.Frame.URLFragment
 			p.mu.Unlock()
 			p.end()
 		}
 	case *page.EventNavigatedWithinDocument:
 		if e.FrameID == p.main {
+			p.mu.Lock()
+			p.led = p.led || p.acting && e.URL != p.address
+			p.address = e.URL
+			p.mu.Unlock()
 			p.end()
 		}
 	case *page.EventJavascriptDialogOpening:
@@ -88,10 +125,68 @@ func (p *pageChange) beginAt(started bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.started = started
+	p.asked = !p.acting && !started
+	p.mine = p.mine || p.acting
 	p.begun++
 	if p.over == nil {
 		p.over = make(chan struct{})
 	}
+}
+
+// act is called when the first input of the tool goes out.
+func (p *pageChange) act() {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.acting {
+		return
+	}
+	p.acting = true
+	if p.count != nil {
+		p.actions = p.count()
+	}
+	if c := chromedp.FromContext(p.ctx); c != nil && c.Target != nil && p.address == "" {
+		address, _ := shownAddresses.Load(c.Target)
+		p.address, _ = address.(string)
+	}
+}
+
+// hasLed reports whether the call led to another page or address.
+func (p *pageChange) hasLed() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.led
+}
+
+// shownAddresses holds the address that each tab shows.
+var shownAddresses sync.Map
+
+// rememberAddress follows the address of a tab as long as it lives. address is where
+// it is now, "" when unknown.
+func rememberAddress(tab context.Context, address string) {
+	c := chromedp.FromContext(tab)
+	if c == nil || c.Target == nil {
+		return
+	}
+	at, main := c.Target, cdp.FrameID(c.Target.TargetID)
+	if address != "" {
+		shownAddresses.Store(at, address)
+	}
+	listenTab(tab, func(ev any) {
+		switch e := ev.(type) {
+		case *page.EventFrameNavigated:
+			if e.Frame != nil && e.Frame.ID == main {
+				shownAddresses.Store(at, e.Frame.URL+e.Frame.URLFragment)
+			}
+		case *page.EventNavigatedWithinDocument:
+			if e.FrameID == main {
+				shownAddresses.Store(at, e.URL)
+			}
+		}
+	})
+	context.AfterFunc(tab, func() { shownAddresses.Delete(at) })
 }
 
 func (p *pageChange) end() {
@@ -101,6 +196,7 @@ func (p *pageChange) end() {
 }
 
 func (p *pageChange) endLocked() {
+	p.asked = false
 	if p.over != nil {
 		close(p.over)
 		p.over = nil
@@ -162,7 +258,12 @@ func (p *pageChange) wait() (missing bool) {
 // What the tool did stays done when the new page doesn't come in time. Its result
 // then says so, or the agent would send a form twice.
 func (c tabCall) settle() {
-	if !c.change.wait() || c.tab.Err() != nil {
+	missing := c.change.wait()
+	call, _ := c.turn.Value(currentCallKey{}).(*browserCall)
+	if call != nil && c.change.hasLed() {
+		call.ledTab, call.actions = c.tab, c.change.actions
+	}
+	if !missing || c.tab.Err() != nil {
 		return
 	}
 	if at := chromedp.FromContext(c.tab); at != nil && at.Target != nil {
@@ -170,7 +271,7 @@ func (c tabCall) settle() {
 		missingPages.Store(at.Target, c.change)
 		context.AfterFunc(c.tab, func() { missingPages.CompareAndDelete(at.Target, c.change) })
 	}
-	if call, ok := c.turn.Value(currentCallKey{}).(*browserCall); ok {
+	if call != nil {
 		unfinishedCalls.Store(tabSetKey{call.scope.mgr, call.scope.sid}, true)
 	}
 }
@@ -225,3 +326,147 @@ var _ = noteResults(func(_ context.Context, scope turnScope) []resultNote {
 	}
 	return []resultNote{{"page_change", "This call was done, don't repeat it. The next page is still loading; your next call waits for it."}}
 })
+
+// actions is how many calls have acted in these tabs so far.
+func (s turnScope) actions() int { return s.mgr.writeLeases().actions(sessionKey(s.key, s.owner)) }
+
+// pageNotReadNote stands in a result when nobody knows what the page shows after the call.
+var pageNotReadNote = resultNote{
+	"page_change", "The page may have changed, but it could not be read. Look at it before you repeat anything.",
+}
+
+// newPageReadTime is how long the new page may take to say its address and title.
+const newPageReadTime = 2 * time.Second
+
+// newPage is the page that a call led to.
+type newPage struct {
+	URL   string  `json:"url"`
+	Title *string `json:"title,omitempty"` // nil when it isn't known yet
+}
+
+// This note says which page is open after a call that led to another one. The call
+// has waited for the page by now. Without it an agent took a form that it had sent for
+// one that wasn't, and sent it again.
+var _ = noteResults(func(ctx context.Context, scope turnScope) []resultNote {
+	call, _ := ctx.Value(currentCallKey{}).(*browserCall)
+	if call == nil {
+		return nil
+	}
+	tab := call.ledTab
+	if tab == nil {
+		tab = call.silentTab
+	}
+	if tab == nil || ctx.Err() != nil || missingPage(tab) != nil {
+		return nil
+	}
+	if call.ledTab == nil {
+		return []resultNote{pageNotReadNote}
+	}
+	opened, err := readNewPage(ctx, scope.mgr, call.ledTab)
+	if ctx.Err() != nil { // somebody stopped the agent while the page was read
+		return nil
+	}
+	if err != nil {
+		logger.WarnCF("browser", "Could not read the page that a call led to",
+			map[string]any{"tool": call.tool, "error": err.Error()})
+		return []resultNote{pageNotReadNote}
+	}
+	if call.scope.actions() != call.actions || scope.mgr.personActedLast(scope.sid) {
+		return []resultNote{pageNotReadNote} // somebody else has acted here, so this may be their page
+	}
+	if opened == nil {
+		return nil
+	}
+	return []resultNote{{newPageNote, opened}}
+})
+
+// readNewPage reads the page that is open now as browser_navigate does. A page that
+// doesn't answer, or that a dialog blocks, is described from the history of the tab. nil
+// is an error page of the browser, which is not named.
+func readNewPage(turn context.Context, mgr *BrowserManager, tab context.Context) (*newPage, error) {
+	limit, cancel := context.WithTimeout(tab, newPageReadTime)
+	defer cancel()
+	defer context.AfterFunc(turn, cancel)()
+	var opened openedPage
+	err := errPageBlocked
+	if mgr.blockedByDialog(tab) == nil {
+		hops := watchRedirectHops(limit)
+		opened, err = readShownPage(hops.dialog.until(limit), hops)
+	}
+	named := &newPage{Title: &opened.Title}
+	if err != nil {
+		history, done := context.WithTimeout(tab, newPageReadTime)
+		defer done()
+		defer context.AfterFunc(turn, done)()
+		var historyErr error
+		if opened, historyErr = pageInHistory(history, watchRedirectHops(history)); historyErr != nil {
+			return nil, errors.Join(err, historyErr)
+		}
+		if named.Title = &opened.Title; opened.Title == "" {
+			named.Title = nil
+		}
+	}
+	if named.URL = opened.URL; isBrowserErrorPage(named.URL) {
+		return nil, nil //nolint:nilnil // Such a page is not named, see above.
+	}
+	return named, nil
+}
+
+const (
+	newPageNote    = "new_page"
+	maxStepTitle   = 200
+	maxStepAddress = 1000
+)
+
+// short is the page in JSON, with a title and an address that are cut to fit into a
+// result of browser_steps. Three dots mark a cut.
+func (p newPage) short() string {
+	p.URL = shortenWritten(p.URL, maxStepAddress)
+	if p.Title != nil {
+		title := shortenWritten(*p.Title, maxStepTitle)
+		p.Title = &title
+	}
+	return written(p)
+}
+
+// written is the value as JSON. A "&" stays one character, addresses are full of them.
+func written(value any) string {
+	var out strings.Builder
+	encoder := json.NewEncoder(&out)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(value); err != nil {
+		return strconv.Quote("not available: " + err.Error())
+	}
+	return strings.TrimSuffix(out.String(), "\n")
+}
+
+// shortenWritten is shorten for a text that takes at most limit characters in JSON.
+func shortenWritten(text string, limit int) string {
+	fits := shorten(text, limit)
+	for chars := limit; utf8.RuneCountInString(written(fits))-len(`""`) > limit; {
+		chars = chars * 9 / 10
+		fits = shorten(text, chars)
+	}
+	return fits
+}
+
+// ShortenNewPage makes the field new_page of a result short, so that it stays whole when
+// browser_steps cuts the text. The field stands at the start; the same name anywhere
+// else is text of the page.
+func ShortenNewPage(text string) string {
+	for _, start := range []string{`{"` + newPageNote + `":`, newPageNote + ": "} {
+		rest, found := strings.CutPrefix(text, start)
+		if !found {
+			continue
+		}
+		var opened newPage
+		field := json.NewDecoder(strings.NewReader(rest))
+		if err := field.Decode(&opened); err != nil {
+			return text
+		}
+		return start + opened.short() + rest[field.InputOffset():]
+	}
+	return text
+}
+
+var errPageBlocked = errors.New("a dialog blocks the page")

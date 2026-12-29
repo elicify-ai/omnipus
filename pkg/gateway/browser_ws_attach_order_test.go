@@ -23,19 +23,9 @@ package gateway
 //     same registry the retire snapshots, and its status sink is the test's
 //     own channel.
 //
-//   - With take-control disabled, the registry's ordinary idle sweeper (its
-//     30-second tick; there is no test setter for the interval — accepted)
-//     stands the handed-over witness down and fires OnDisabledRelease. The
-//     test parks inside that hook, so the sweeper goroutine — and with it
-//     the registry's Shutdown — sits parked there for the rest of the test.
-//
-//   - The switch-off runs on its own goroutine. RetireAllForDisabledBrowsing
-//     snapshots every attached viewer in the registry under its lock,
-//     detaches them and schedules their off notices; the witness's notice
-//     arriving on the test's channel is the snapshot proof. The pass's prune
-//     then blocks in BrowserManager.Shutdown at LiveViewRegistry.Shutdown —
-//     BEFORE it would retire the tab-command gate or cancel the parked
-//     creation — so the manager, its gate and the parked attach stay alive.
+//   - The witness receives the off notice after the retirement snapshot.
+//     A capture stopped during shutdown holds the tab set open until the
+//     pending attach has tried to register after that snapshot.
 //
 //   - Only the attachment barrier is released. The attach registers — after
 //     the snapshot — and the check after a successful AttachContext must
@@ -46,7 +36,7 @@ package gateway
 // Nobody may be left in the viewer list: the retire detached the witness and
 // the refusal detaches the late attach. The registry exports no
 // viewer-membership reader, so emptiness is pinned through both real closes
-// and the manager map emptying once the parked Shutdown is released.
+// and the manager map emptying once the capture-stop callback is released.
 import (
 	"context"
 	"encoding/json"
@@ -62,6 +52,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/tools/browser"
+	"github.com/elicify-ai/omnipus/pkg/tools/browser/webrtc"
 )
 
 func TestBrowserWS_AttachRegistersAfterOffPassSnapshot_NoticeAndClose(t *testing.T) {
@@ -71,12 +62,6 @@ func TestBrowserWS_AttachRegistersAfterOffPassSnapshot_NoticeAndClose(t *testing
 	handler, al := newBrowserWSTestHandler(t, func(cfg *config.Config) {
 		cfg.Tools.Browser.CDPURL = endpoint
 		cfg.Tools.Browser.StartPageURL = "about:blank"
-		// The construction stands the witness down through the registry's
-		// switch-off release path, which the sweeper only walks when
-		// take-control is disabled — the operator's watch-only mode. The
-		// harness forces the flag on for the interactive-path tests; this
-		// test needs the watch-only half, so it turns it back off here.
-		cfg.Tools.Browser.TakeControlEnabled = false
 	})
 	t.Cleanup(handler.Wait)
 	srv := httptest.NewServer(handler)
@@ -109,15 +94,17 @@ func TestBrowserWS_AttachRegistersAfterOffPassSnapshot_NoticeAndClose(t *testing
 	}
 	require.NotNil(t, mgr, "instrument: the attach must have minted the manager before its creation parked")
 
-	// Barrier 1: the sweeper's stand-down release of the witness. Arrival
-	// and release get SEPARATE once guards — one shared Once would let the
-	// hook consume it and turn the release into a silent no-op, parking the
-	// sweeper forever and deadlocking every cleanup below.
+	// Hold shutdown after retirement but before the tab-command gate is retired.
 	witnessArrived := make(chan struct{})
 	witnessRelease := make(chan struct{})
-	var witnessArrivedOnce, witnessReleaseOnce sync.Once
+	var witnessReleaseOnce sync.Once
 	releaseWitness := func() { witnessReleaseOnce.Do(func() { close(witnessRelease) }) }
 	t.Cleanup(releaseWitness)
+	cs, err := mgr.EnsureCaptureSessionForPanel("shutdown-barrier", func() (*browser.CaptureSession, error) {
+		return browser.NewCaptureSession(mgr, agentID, "shutdown-barrier", webrtc.Config{}, nil, nil)
+	})
+	require.NoError(t, err)
+	cs.SetOnStopped(func() { close(witnessArrived); <-witnessRelease })
 
 	// Barrier 2: the tested tab set's initial tabs notification. The filter
 	// parks only the one notification that names the set being created;
@@ -144,10 +131,9 @@ func TestBrowserWS_AttachRegistersAfterOffPassSnapshot_NoticeAndClose(t *testing
 	witnessStatus := make(chan string, 4)
 	witnessDone := make(chan error, 1)
 	go func() {
-		_, witnessErr := mgr.Live().AttachContext(
+		witnessErr := mgr.Live().AttachContext(
 			context.Background(), "sess-snapshot-witness", "viewer-witness",
 			func(message string) { witnessStatus <- message },
-			func(controlledByOther bool) {},
 			nil,
 		)
 		witnessDone <- witnessErr
@@ -169,25 +155,7 @@ func TestBrowserWS_AttachRegistersAfterOffPassSnapshot_NoticeAndClose(t *testing
 		t.Fatal("the tested attachment never parked at its initial tabs notification")
 	}
 
-	// Park the sweeper in the stand-down release, then hand the witness over
-	// so the ordinary sweep tick stands it down into the park. From here on
-	// the registry's Shutdown cannot finish until the test releases.
-	mgr.Live().SetControlIdleReleaseHooks(browser.ControlIdleReleaseHooks{
-		OnDisabledRelease: func(sessionID, formerHolder string) {
-			witnessArrivedOnce.Do(func() { close(witnessArrived) })
-			<-witnessRelease
-		},
-	})
-	transitioned, _ := mgr.Live().SetHandoverPending("sess-snapshot-witness", "held for the off-ordering test")
-	require.True(t, transitioned, "the witness tab set must actually stand down")
-	select {
-	case <-witnessArrived:
-	case <-time.After(45 * time.Second):
-		t.Fatal("the sweeper never released the stood-down witness — the 30 s sweep tick did not fire")
-	}
-
-	// The switch-off runs to completion on its own goroutine — the park in
-	// the hook holds the manager's Shutdown in place behind it.
+	// Run the actual switch-off and wait for both witnesses.
 	off, err := al.GetConfig().Clone()
 	require.NoError(t, err)
 	off.Tools.Browser.Enabled = false
@@ -206,8 +174,14 @@ func TestBrowserWS_AttachRegistersAfterOffPassSnapshot_NoticeAndClose(t *testing
 		t.Fatal("the witness never received the off notice — the retire never snapshotted its viewers")
 	}
 
-	// Release only the attachment barrier. Shutdown is still stuck at the
-	// parked sweeper, so the gate and targets live: the attachment now
+	select {
+	case <-witnessArrived:
+	case <-time.After(45 * time.Second):
+		t.Fatal("shutdown did not reach the capture stop callback")
+	}
+
+	// Release only the attachment barrier while the capture-stop callback holds
+	// shutdown. The gate and targets live: the attachment now
 	// registers — after the snapshot — and must meet the same contract as
 	// every other window: the whole off notice, word for word, then a real
 	// close, from the check after a successful AttachContext.
@@ -216,7 +190,7 @@ func TestBrowserWS_AttachRegistersAfterOffPassSnapshot_NoticeAndClose(t *testing
 	requireBrowserOffAttachOutcome(t, tested,
 		"an attachment registering after the off pass's snapshot must still end with the off notice")
 
-	// Release the sweeper park: the Shutdown the pass's prune has been
+	// Release the capture-stop callback: the Shutdown the pass's prune has been
 	// waiting for completes, the reload finishes, and nothing may stay
 	// registered behind the switched-off family — the retire detached the
 	// witness and the refusal detached the late attach.

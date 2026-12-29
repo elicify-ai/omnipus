@@ -1,3 +1,4 @@
+import { llmErrorUserMessages } from '@/lib/api/generated/llm-error-messages'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { getMessageStatusSuffix } from './truncation'
 import { wireHistoryPage } from '../../tests/chat-history-paging/legacy-wire'
@@ -74,20 +75,20 @@ describe('fetchSessionMessages — redirected vs plain-stopped turn', () => {
     expect(statusOf(msgs[0])).toBe('done')
   })
 
-  it('control: assistant → turn_canceled → ordinary user message keeps "(interrupted)"', async () => {
+  it('control: assistant → turn_canceled → ordinary user message keeps the Stop sentence', async () => {
     const msgs = await load([cancelledAssistant, turnCanceled, ordinaryUser])
-    expect(suffix(msgs[0])).toBe('(interrupted)')
+    expect(suffix(msgs[0])).toBe(llmErrorUserMessages.turn_canceled)
   })
 
   it('Stop, then an unrelated user message and answer, then a redirect: the earlier Stop marker stays', async () => {
     const second = { ...cancelledAssistant, id: 'a-2', status: 'ok', truncated: undefined, truncation_reason: undefined, turn_id: 't2' }
     const msgs = await load([cancelledAssistant, turnCanceled, ordinaryUser, second, userEntry('redirect-7f3a')])
-    expect(suffix(msgs[0]), 'genuine Stop marker survives').toBe('(interrupted)')
+    expect(suffix(msgs[0]), 'genuine Stop marker survives').toBe(llmErrorUserMessages.turn_canceled)
   })
 
   it('a user message with no reply between the Stop and the redirect stops the walk-back: marker stays', async () => {
     const msgs = await load([cancelledAssistant, turnCanceled, ordinaryUser, userEntry('redirect-7f3a')])
-    expect(suffix(msgs[0]), 'the genuine Stop marker survives').toBe('(interrupted)')
+    expect(suffix(msgs[0]), 'the genuine Stop marker survives').toBe(llmErrorUserMessages.turn_canceled)
     expect(statusOf(msgs[0])).toBe('interrupted')
   })
 
@@ -117,8 +118,8 @@ describe('fetchSessionMessages — redirected vs plain-stopped turn', () => {
     expect(suffix(msgs[0])).toBeNull()
   })
 
-  it('helper-chat follow-up (<sid>-instruction-… id) after a plain Stop keeps "(interrupted)"', async () => {
+  it('helper-chat follow-up (<sid>-instruction-… id) after a plain Stop keeps the Stop sentence', async () => {
     const msgs = await load([cancelledAssistant, turnCanceled, userEntry('sid-s7-instruction-0a1b')])
-    expect(suffix(msgs[0])).toBe('(interrupted)')
+    expect(suffix(msgs[0])).toBe(llmErrorUserMessages.turn_canceled)
   })
 })
