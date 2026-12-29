@@ -1,9 +1,12 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -123,6 +126,77 @@ func TestOneOrigin04IdleNoticeKeepsDisabledConnection(t *testing.T) {
 		return msg.Channel == "system" && msg.AsyncTranscriptSessionID == w.lead
 	}))
 	oneOriginCheck(t, w.model.resultForCall(w.lead, "after-notice"), false, oneOriginOff)
+}
+
+func TestOneOrigin13NewPersonMessageRecoversDamagedChatOrigin(t *testing.T) {
+	w := newOneOriginWorld(t, false)
+	w.scriptProbe("chat-before-damage")
+	w.run(t, w.input(t, "web", "Check the connected-program login before the notice."))
+	oneOriginCheck(t, w.model.resultForCall(w.lead, "chat-before-damage"), true, "")
+	require.Nil(t, w.al.liveTurnForSession(w.lead), "the initial chat job must finish before disk damage")
+	w.damageSavedChatOrigin(t)
+
+	w.scriptProbe("chat-damaged-notice")
+	delivery, err := w.al.WakeSession(context.Background(), w.lead, "creator_notice", "damaged-chat-followup", "A saved job has an update.")
+	require.NoError(t, err)
+	require.Equal(t, steer.DeliveryWoke, delivery.Outcome)
+	w.run(t, w.inbound(t, func(msg bus.InboundMessage) bool {
+		return msg.Channel == "system" && msg.AsyncTranscriptSessionID == w.lead
+	}))
+	t.Run("damaged_origin_notice", func(t *testing.T) {
+		result := w.model.resultForCall(w.lead, "chat-damaged-notice")
+		const damageNote = "Omnipus couldn't read who started this job, so this command ran without your logins. Start it again with a new message."
+		if strings.Count(result, "ORIGIN_LOGIN::END") != 1 || strings.Contains(result, "ORIGIN_LOGIN:present:END") {
+			t.Error("the notice must run the command and withhold the login")
+		}
+		if strings.Count(result, damageNote) != 1 {
+			t.Error("the notice command must report unreadable saved origin before recovery")
+		}
+		if strings.Contains(result, oneOriginLogin) {
+			t.Error("the invented login was printed")
+		}
+	})
+
+	t.Run("new_person_message_recovers", func(t *testing.T) {
+		require.Nil(t, w.al.liveTurnForSession(w.lead), "the damaged-origin job must finish before the fresh message")
+		w.scriptProbe("chat-recovered-command")
+		msg := w.input(t, "web", "Try the same command again as a new chat message.")
+		require.Equal(t, w.lead, msg.SessionID, "recovery must target the damaged conversation, not a new one")
+		w.run(t, msg)
+		result := w.model.resultForCall(w.lead, "chat-recovered-command")
+		oneOriginCheck(t, result, true, "")
+		if strings.TrimSpace(result) != "ORIGIN_LOGIN:present:END" {
+			t.Error("the fresh command should return only its login-presence receipt, without a note")
+		}
+	})
+}
+
+func (w *oneOriginWorld) damageSavedChatOrigin(t *testing.T) {
+	t.Helper()
+	store := w.al.GetSessionLifecycleStore()
+	path := filepath.Join(store.Dir(), w.lead+".jsonl")
+	lock := store.Lock(w.lead)
+	lock.Lock()
+	defer lock.Unlock()
+	raw, err := os.ReadFile(path)
+	require.NoError(t, err)
+	lines := bytes.Split(raw, []byte("\n"))
+	id, err := json.Marshal(w.lead)
+	require.NoError(t, err)
+	for i := len(lines) - 1; i >= 0; i-- {
+		var doc map[string]json.RawMessage
+		if json.Unmarshal(lines[i], &doc) != nil || !bytes.Equal(doc["session_id"], id) || len(doc["state"]) == 0 {
+			continue
+		}
+		// Damage only the origin slot of a real saved chat record. Keep the
+		// journal, chat identity and admission state readable.
+		doc["provenance"] = json.RawMessage(`["connector:"]`)
+		lines[i], err = json.Marshal(doc)
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(path, bytes.Join(lines, []byte("\n")), 0o600))
+		return
+	}
+	t.Fatal("BLOCKED: no readable saved chat record to damage — required by one-origin case 13")
 }
 
 func TestOneOrigin05WebJoinAllowsNextCommand(t *testing.T) {

@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"os"
@@ -12,36 +13,105 @@ import (
 	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/providers"
+	"github.com/elicify-ai/omnipus/pkg/task"
 	"github.com/elicify-ai/omnipus/pkg/workspace"
 	"github.com/stretchr/testify/require"
 )
 
 func TestOneOrigin08TaskFollowsLastInstructionWriter(t *testing.T) {
-	w := newOriginSavedWorld(t)
-	const initial = "Prepare the first command."
-	w.model.setScript(w.dev, []providers.LLMResponse{originSavedTool("create-web-task", "create_task", map[string]any{
-		"title": "Run the command later", "prompt": initial, "agent_id": "ops", "workspace_id": "sales",
+	const (
+		initial = "Prepare the first command."
+		edited  = "Run the environment check instead."
+	)
+	t.Run("web_instructions_replaced_by_disabled_chat", func(t *testing.T) {
+		w := newOriginSavedWorld(t)
+		before := w.taskFromChat(t, true, initial)
+		w.updateTaskFromChat(t, false, "replace-with-connector-instructions", "Replace the saved task instructions.", map[string]any{"task_id": before.ID, "prompt": edited})
+		after, err := w.api.taskStore.Get(before.ID)
+		require.NoError(t, err)
+		require.Equal(t, edited, after.Prompt, "the connector turn must write the replacement instructions")
+		_, result := w.boardRun(t, before.ID)
+		originSavedReceipt(t, result, false)
+		if strings.Count(result, originSavedNote) != 1 || !strings.Contains(result, "work that came from "+originSavedOff+".") {
+			t.Error("the task command's only refusal note must name the last instruction writer's connection")
+		}
+	})
+	t.Run("disabled_chat_instructions_replaced_by_web", func(t *testing.T) {
+		w := newOriginSavedWorld(t)
+		before := w.taskFromChat(t, false, initial)
+		w.updateTaskFromChat(t, true, "replace-with-web-instructions", "Replace the saved task instructions.", map[string]any{"task_id": before.ID, "prompt": edited})
+		after, err := w.api.taskStore.Get(before.ID)
+		require.NoError(t, err)
+		require.Equal(t, edited, after.Prompt, "the web turn must write the replacement instructions")
+		originSavedCleanReceipt(t, w.runReadyTask(t, before.ID))
+	})
+	t.Run("disabled_chat_status_only_keeps_web_instructions", func(t *testing.T) {
+		w := newOriginSavedWorld(t)
+		before := w.taskFromChat(t, true, initial)
+		url := "/api/v1/tasks/" + before.ID
+		originSavedPerson(t, w.api.HandleTasks, http.MethodPatch, url, map[string]any{"status": "inbox"}, http.StatusOK)
+		queued, err := w.api.taskStore.Get(before.ID)
+		require.NoError(t, err)
+		require.Equal(t, task.StatusInbox, queued.Status)
+		w.updateTaskFromChat(t, false, "move-task-without-writing-instructions", "Move the task to Next without editing it.", map[string]any{"task_id": before.ID, "status": "next"})
+		after, err := w.api.taskStore.Get(before.ID)
+		require.NoError(t, err)
+		require.Equal(t, task.StatusNext, after.Status, "the connector turn must really change the status")
+		require.Equal(t, initial, after.Prompt, "the status-only update must leave the instructions intact")
+		// Run without another app status write after the connector's edit.
+		originSavedCleanReceipt(t, w.runReadyTask(t, before.ID))
+	})
+}
+
+func (w *originSavedWorld) taskFromChat(t *testing.T, web bool, prompt string) *task.Task {
+	t.Helper()
+	const call = "create-chat-task"
+	w.model.setScript(w.dev, []providers.LLMResponse{originSavedTool(call, "create_task", map[string]any{
+		"title": "Run the command later", "prompt": prompt, "agent_id": "ops", "workspace_id": "sales",
 		"criteria": []any{map[string]any{"text": "The command runs."}}, "dod": []any{map[string]any{"text": "The command reports back."}},
 	}), wu5StopGW("task created")})
-	w.web(t, w.dev, "dev", "Create the task for Ops.")
+	w.taskChat(t, web, "Create the task for Ops.")
 	var receipt struct {
 		TaskID string `json:"task_id"`
 	}
-	require.NoError(t, json.Unmarshal([]byte(w.result(w.dev, "create-web-task")), &receipt), "the real task creation must return a task ID")
+	require.NoError(t, json.Unmarshal([]byte(w.result(w.dev, call)), &receipt), "the real task creation must return a task ID")
 	require.NotEmpty(t, receipt.TaskID)
-	before, err := w.api.taskStore.Get(receipt.TaskID)
+	stored, err := w.api.taskStore.Get(receipt.TaskID)
 	require.NoError(t, err)
-	require.Equal(t, initial, before.Prompt)
-	const edited = "Run the environment check instead."
-	w.model.setScript(w.dev, []providers.LLMResponse{originSavedTool("edit-web-task", "update_task", map[string]any{"task_id": before.ID, "prompt": edited}), wu5StopGW("task instructions changed")})
-	w.connector(t, "Replace the saved task instructions.")
-	after, err := w.api.taskStore.Get(before.ID)
+	require.Equal(t, prompt, stored.Prompt)
+	return stored
+}
+
+func (w *originSavedWorld) updateTaskFromChat(t *testing.T, web bool, call, message string, args map[string]any) {
+	t.Helper()
+	w.model.setScript(w.dev, []providers.LLMResponse{originSavedTool(call, "update_task", args), wu5StopGW("task updated")})
+	w.taskChat(t, web, message)
+}
+
+func (w *originSavedWorld) taskChat(t *testing.T, web bool, message string) {
+	t.Helper()
+	if web {
+		w.web(t, w.dev, "dev", message)
+		return
+	}
+	w.connector(t, message)
+}
+
+func (w *originSavedWorld) runReadyTask(t *testing.T, id string) string {
+	t.Helper()
+	require.NoError(t, w.api.taskExecutor.ExecuteTask(context.Background(), id, nil), "the ready task must dispatch without a new writer")
+	saved, err := w.api.taskStore.Get(id)
 	require.NoError(t, err)
-	require.Equal(t, edited, after.Prompt, "the real connector turn must write the replacement instructions")
-	_, result := w.boardRun(t, before.ID)
-	originSavedReceipt(t, result, false)
-	if strings.Count(result, originSavedNote) != 1 || !strings.Contains(result, "work that came from "+originSavedOff+".") {
-		t.Error("the task command's only refusal note must name the last instruction writer's connection")
+	require.NotEmpty(t, saved.SessionID, "dispatch must bind a real task session")
+	w.waitEnd(t, saved.SessionID)
+	return w.result(saved.SessionID, originSavedCall)
+}
+
+func originSavedCleanReceipt(t *testing.T, result string) {
+	t.Helper()
+	originSavedReceipt(t, result, true)
+	if strings.TrimSpace(result) != "ORIGIN_LOGIN:present:END" {
+		t.Error("the command should return only its login-presence receipt, without a note")
 	}
 }
 
@@ -84,22 +154,25 @@ func TestOneOrigin09AppJobsCanUseLogin(t *testing.T) {
 	})
 }
 
+const (
+	originSavedDamageNote   = "Omnipus couldn't read who started this job, so this command ran without your logins. Start it again with a new message."
+	originSavedDamageMarker = "fixture-record-content-do-not-log-9273"
+)
+
 func TestOneOrigin11DamagedSavedOriginWithholdsAndReportsError(t *testing.T) {
 	w := newOriginSavedWorld(t)
 	_, control := w.boardRun(t, w.personTask(t))
 	originSavedReceipt(t, control, true)
 	id := w.personTask(t)
-	originSavedDamage(t, w, id)
+	damagedPath := originSavedDamage(t, w, id)
 	logPath := filepath.Join(w.home, "origin-diagnostic.jsonl")
 	require.NoError(t, logger.EnableFileLogging(logPath))
 	t.Cleanup(logger.DisableFileLogging)
 	logger.WarnCF("test", "origin-log-capture-control", nil)
 	sid, result := w.boardRun(t, id)
 	originSavedReceipt(t, result, false)
-	lower := strings.ToLower(result)
-	if strings.Count(result, originSavedNote) != 1 || !strings.Contains(lower, "origin") ||
-		!(strings.Contains(lower, "damaged") || strings.Contains(lower, "unreadable") || strings.Contains(lower, "could not read")) {
-		t.Error("command must explain that the saved origin could not be read, not merely that the login was withheld")
+	if strings.Count(result, originSavedDamageNote) != 1 {
+		t.Error("command result must contain the exact unreadable-origin note once")
 	}
 	raw, err := os.ReadFile(logPath)
 	require.NoError(t, err)
@@ -109,12 +182,15 @@ func TestOneOrigin11DamagedSavedOriginWithholdsAndReportsError(t *testing.T) {
 	if strings.Contains(string(raw), originSavedLogin) {
 		t.Error("the fake login reached the diagnostic log")
 	}
-	if !originSavedLoggedDamage(string(raw), id, sid) {
-		t.Error("no origin-read error was logged for the damaged task or run")
+	if strings.Contains(string(raw), originSavedDamageMarker) {
+		t.Error("the logger disclosed content from the damaged origin file")
+	}
+	if !originSavedLoggedDamage(string(raw), id, sid, damagedPath) {
+		t.Error("one origin-read diagnostic must name both the job and the damaged file")
 	}
 }
 
-func originSavedDamage(t *testing.T, w *originSavedWorld, id string) {
+func originSavedDamage(t *testing.T, w *originSavedWorld, id string) string {
 	t.Helper()
 	path := filepath.Join(w.api.taskStore.Dir(), id+".json")
 	lock := w.api.taskStore.Lock(id)
@@ -124,25 +200,38 @@ func originSavedDamage(t *testing.T, w *originSavedWorld, id string) {
 	require.NoError(t, err)
 	var doc map[string]json.RawMessage
 	require.NoError(t, json.Unmarshal(raw, &doc))
-	// Keep the task itself valid JSON and change only the saved origin. The
-	// old disk layout can express a connection origin with its ID truncated.
+	// Keep the task valid JSON. The first origin has a truncated connection ID;
+	// the second value is recognizable if a diagnostic echoes the raw field.
 	if len(doc["provenance"]) == 0 {
 		t.Fatal("BLOCKED: saved origin location needs the current disk layout — required by one-origin row 11")
 	}
-	doc["provenance"] = json.RawMessage(`["connector:"]`)
+	doc["provenance"], err = json.Marshal([]string{"connector:", originSavedDamageMarker})
+	require.NoError(t, err)
 	damaged, err := json.Marshal(doc)
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(path, damaged, 0o600))
+	return path
 }
 
-func originSavedLoggedDamage(log, taskID, sessionID string) bool {
+func originSavedLoggedDamage(log, taskID, sessionID, path string) bool {
+	name := filepath.Base(path)
 	for _, line := range strings.Split(log, "\n") {
-		if !strings.Contains(line, taskID) && !strings.Contains(line, sessionID) {
+		if !strings.Contains(line, name) {
 			continue
 		}
-		lower := strings.ToLower(line)
-		if strings.Contains(lower, "origin") && (strings.Contains(lower, "damaged") || strings.Contains(lower, "unreadable") || strings.Contains(lower, "could not read")) {
-			return true
+		// The task ID in the filename alone does not identify the job separately.
+		withoutFile := strings.ReplaceAll(line, name, "")
+		if !strings.Contains(withoutFile, taskID) && !strings.Contains(withoutFile, sessionID) {
+			continue
+		}
+		lower := strings.ToLower(withoutFile)
+		if !strings.Contains(lower, "origin") && !strings.Contains(lower, "who started") {
+			continue
+		}
+		for _, reason := range []string{"damaged", "unreadable", "could not read", "couldn't read", "failed to read", "malformed", "invalid"} {
+			if strings.Contains(lower, reason) {
+				return true
+			}
 		}
 	}
 	return false
