@@ -9,8 +9,11 @@
  * The seam is mocked. Acknowledgement fields are absent on these validating
  * attaches; the shown-commit frames are asserted in the foreground-ack file.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, renderHook } from '@testing-library/react'
+import { queryClient } from '@/lib/queryClient'
+import { supersedeNavigationIntent } from '@/store/session/workspaceEntryFlow'
+import { availableHistoryDetail } from '../../../tests/chat-history-paging/legacy-fixtures'
 import type { Agent, Session, Workspace } from '@/lib/api'
 import { useSessionStore } from '@/store/session'
 import { useChatStore } from '@/store/chat'
@@ -38,10 +41,10 @@ vi.mock('@/lib/nav/sessionCoreSeam', async (importOriginal) => ({
 
 vi.mock('@/lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/api')>()
-  return { ...actual, fetchSessions: vi.fn(), fetchWorkspace: vi.fn() }
+  return { ...actual, fetchSessions: vi.fn(), fetchSessionDetail: vi.fn(), fetchWorkspace: vi.fn() }
 })
 
-import { fetchSessions } from '@/lib/api'
+import { ApiError, fetchSessionDetail, fetchSessions } from '@/lib/api'
 import { useSelectSession } from './useSelectSession'
 
 const OWNER = 'mia'
@@ -83,6 +86,8 @@ function chat(partial: {
 const agents = [{ id: OWNER, name: 'Mia', type: 'core' }] as unknown as Agent[]
 
 function resetAll() {
+  supersedeNavigationIntent()
+  queryClient.clear()
   navigate.mockReset()
   useSessionStore.setState({
     activeSessionId: null,
@@ -94,12 +99,14 @@ function resetAll() {
     attachedTaskTitle: null,
     sessionByWorkspace: {},
     resolvingSessionForWorkspace: {},
+    workspaceEntry: null,
   })
   useWorkspacesStore.setState({ activeWorkspaceId: null })
   useConnectionStore.setState({ connection: null, isConnected: false, connectionError: null })
   useUiStore.setState({ toasts: [] })
   useChatStore.setState({ isStreaming: false, isReplaying: false, pendingFirstSend: null })
   vi.mocked(fetchSessions).mockReset()
+  vi.mocked(fetchSessionDetail).mockReset().mockRejectedValue(new ApiError(404, 'Session not found'))
   localStorage.clear()
 }
 
@@ -128,6 +135,10 @@ function frames(send: ReturnType<typeof vi.fn>): Array<Record<string, unknown>> 
 
 describe('atomic selection (T-12, N08, BDD-02.3, BDD-02.4, E03)', () => {
   beforeEach(resetAll)
+  afterEach(() => {
+    supersedeNavigationIntent()
+    queryClient.clear()
+  })
 
   it('a failed cross-workspace attach leaves the committed workspace, session, owner, and pointer together', () => {
     const send = vi.fn().mockReturnValue(true)
@@ -172,24 +183,30 @@ describe('atomic selection (T-12, N08, BDD-02.3, BDD-02.4, E03)', () => {
       'ws-a': { id: late.id, type: 'chat', title: late.title, agentId: OWNER },
     }))
 
-    let release: (value: Session[]) => void = () => {}
-    vi.mocked(fetchSessions).mockReturnValue(new Promise((resolve) => {
+    let release: (value: Awaited<ReturnType<typeof fetchSessionDetail>>) => void = () => {}
+    vi.mocked(fetchSessionDetail).mockReturnValue(new Promise((resolve) => {
       release = resolve
     }))
     useWorkspacesStore.setState({ activeWorkspaceId: 'ws-a' })
     const entry = useSessionStore.getState().enterWorkspaceChat('ws-a')
     const during = tuple()
 
-    const { result } = renderHook(() => useSelectSession({
-      agents,
-      workspaces: [workspace('ws-a'), workspace('ws-b')],
-      onClose: vi.fn(),
-    }))
-    act(() => result.current(committed))
-    release([late])
-    await act(async () => {
-      await entry
-    })
+    try {
+      await act(async () => { await vi.dynamicImportSettled() })
+      expect(fetchSessionDetail).toHaveBeenCalledExactlyOnceWith(late.id)
+      expect(fetchSessions).not.toHaveBeenCalled()
+      const { result } = renderHook(() => useSelectSession({
+        agents,
+        workspaces: [workspace('ws-a'), workspace('ws-b')],
+        onClose: vi.fn(),
+      }))
+      act(() => result.current(committed))
+    } finally {
+      await act(async () => {
+        release(availableHistoryDetail(late))
+        await entry
+      })
+    }
 
     expect({
       during,

@@ -970,12 +970,14 @@ export const VirtualAssistantMessageRow = React.memo(function VirtualAssistantMe
   liteMode,
   delegationEvents,
   pairedReplyToIds,
+  endingNoticeOwner,
 }: {
   message: ChatMessage
   liteMode: boolean
   delegationEvents: readonly DelegationEvent[]
   /** F17 (1): reply_to ids that have a reply bubble in the thread — the send_message chips paired with one are hidden. */
   pairedReplyToIds: ReadonlySet<string>
+  endingNoticeOwner?: string | null
 }) {
   const { data: agents = [] } = useQuery({ queryKey: ['agents'], queryFn: fetchAgents })
   // #1449 FR-005 / ADR A3.2: a group row never shows the live tool calls or
@@ -1043,10 +1045,7 @@ export const VirtualAssistantMessageRow = React.memo(function VirtualAssistantMe
   // rows use.
   const { workspaces: labelWorkspaces, currentWorkspaceId } = useParticipantLabelParts()
   const replyHeader = replyHeaderParts(message, agents, currentWorkspaceId, labelWorkspaces)
-  // ADR-087 D1 — the muted footer suffix: "(interrupted)" (FR-21, unchanged)
-  // or "(cut off at the output limit)" for a max_output_tokens truncation.
-  // getMessageStatusSuffix owns the precedence (interrupted/cancelled wins).
-  const statusSuffix = getMessageStatusSuffix(message)
+  const statusSuffix = getMessageStatusSuffix(message, endingNoticeOwner)
   // #1449 FR-004 (FR-170/FR-217): a group answer posted after a pause keeps its muted mark.
   const afterPause = message.roomMarks?.afterPause === true
 
@@ -1163,7 +1162,7 @@ export const VirtualAssistantMessageRow = React.memo(function VirtualAssistantMe
       data-message-id={message.id}
       {...assistantRowCorrelationAttributes(message)}
       // #1671: the turn's outcome, not a fixed "complete" — a stopped turn
-      // showing "(interrupted)" is incomplete/cancelled here exactly as on
+      // showing a stop note is incomplete/cancelled here exactly as on
       // the live AssistantUI row (one rule: buildTerminalMessageStatus).
       data-status={buildTerminalMessageStatus(message).type}
       className="group flex gap-[var(--space-2-5)] px-[var(--space-3)] py-[var(--space-2-5)]"
@@ -1279,9 +1278,6 @@ export const VirtualAssistantMessageRow = React.memo(function VirtualAssistantMe
           </div>
         )}
 
-        {/* Status suffix — "(interrupted)" (FR-21) or ADR-087 D1's
-            "(cut off at the output limit)"; getMessageStatusSuffix decides
-            which (or neither), never both. */}
         {statusSuffix && (
           <span className="text-[length:var(--type-caption-size)] text-[var(--color-muted)] italic px-[var(--space-1)]">{statusSuffix}</span>
         )}
@@ -1475,7 +1471,7 @@ function LiveToolStepGroup({ children, startIndex, endIndex }: React.ComponentPr
   return <>{groupToolSteps([rows])[0]}</>
 }
 
-export function AssistantMessage() {
+export function AssistantMessage({ endingNoticeOwner }: { endingNoticeOwner?: string | null } = {}) {
   const activeAgentId = useSessionStore((s) => s.activeAgentId)
   const { data: agents = [] } = useQuery({ queryKey: ['agents'], queryFn: fetchAgents })
   const message = useMessage()
@@ -1503,9 +1499,7 @@ export function AssistantMessage() {
   const agent = agents.find((a) => a.id === messageAgentId)
   // Fallback to the raw agentId string if the agent isn't in the list yet
   const agentDisplayName = agent?.name ?? (messageAgentId || null)
-  // FR-21 / ADR-087 D1: the muted footer suffix — "(interrupted)" or a
-  // max_output_tokens cutoff notice. getMessageStatusSuffix owns precedence.
-  const statusSuffix = getMessageStatusSuffix(storeMsg ?? {})
+  const statusSuffix = getMessageStatusSuffix(storeMsg ?? {}, endingNoticeOwner)
 
   // D-fix: the chat store's optimistic assistant placeholder starts as
   // content:'' / status:'streaming' the instant a message is sent (store/chat.ts
@@ -1545,12 +1539,11 @@ export function AssistantMessage() {
   // a child's own frames never arrive in the parent's bucket any more, so
   // there is no span content in the thread to judge emptiness against.
   const isEmptyContent = !hasVisibleText && !hasVisibleToolCall && !hasMedia
-  // FR-21: show (interrupted) suffix when the store marks this message interrupted.
   const isInterrupted = storeMsg?.status === 'interrupted'
   const showEmptyPlaceholder = isRunning && isEmptyContent
   // D-fix, terminal-empty variant: the turn ended (not running) — normally
   // (not interrupted, not a typed error, both of which already have their
-  // own distinct treatment: the '(interrupted)' label and the error
+  // own distinct treatment: the stop note and the error
   // action-bar/detail-disclosure below) — yet still holds nothing to show.
   // This is reachable when the engine's own empty-response fallback text
   // (pkg/agent/loop.go's `defaultResponse` sentinel: "The model returned an
@@ -1635,9 +1628,6 @@ export function AssistantMessage() {
               </ActionBarPrimitive.Copy>
             </ActionBarPrimitive.Root>
           )}
-          {/* FR-21 / ADR-087 D1: status suffix — shown when the turn was
-              cancelled ("(interrupted)") or cut off at the provider's
-              output-token limit ("(cut off at the output limit)"). */}
           {statusSuffix && (
             <span className="text-[length:var(--type-caption-size)] text-[var(--color-muted)] italic px-[var(--space-1)]">{statusSuffix}</span>
           )}
@@ -1839,9 +1829,8 @@ export function ChatScreen({ agentRemoved = false }: { agentRemoved?: boolean })
             {/* §11.1 / §11.2 row 1: a reply that ended in failure is announced
                 here once, as its line reads; the line in the list holds no live
                 region, so scrolling it back into view never repeats it. A
-                stopped turn is an info line and is announced as one; a
-                redirect or a partial reply marked "(interrupted)" draws no
-                line and announces nothing. */}
+                stopped turn is announced as info when it has a line.
+                Redirects and reply footers are not announced here. */}
             {shouldAnnounce && lastAssistantMessage?.status === 'error' && !lastAssistantMessage.historyPosition && (
               <span>{lastAssistantMessage.errorCode === 'turn_canceled' ? 'Info: ' : 'Error: '}{lastAssistantMessage.content}</span>
             )}
@@ -1862,7 +1851,7 @@ export function ChatScreen({ agentRemoved = false }: { agentRemoved?: boolean })
           ) : (
             /* key = active session: each chat gets a fresh scroll engine, so switching
                 chats lands at the bottom instead of keeping the previous chat's offset. */
-            <VirtualizedMessageList key={activeSessionId ?? '__none'} messages={displayMessages} liteMode={liteMode} agentName={activeAgentName} openFailed={historyRead.isError} />
+            <VirtualizedMessageList key={activeSessionId ?? '__none'} messages={displayMessages} storedMessages={messages} liteMode={liteMode} agentName={activeAgentName} openFailed={historyRead.isError} />
           )}
 
           {/* #2059 F07: every notice between the list and the composer sits in

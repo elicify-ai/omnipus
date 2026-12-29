@@ -30,6 +30,7 @@ const ERROR_DETAIL_MAX_CHARS = 512
 
 interface MessageItemProps {
   message: ChatMessage
+  endingNoticeOwner?: string | null
 }
 
 // Hoisted so it isn't recreated per render — and, since a message can now
@@ -120,7 +121,7 @@ const USER_AVATAR_STYLE: React.CSSProperties = {
   color: 'var(--color-accent)',
 }
 
-export function MessageItem({ message }: MessageItemProps) {
+export function MessageItem({ message, endingNoticeOwner }: MessageItemProps) {
   // The whole-store subscription is pre-existing (the component re-renders on
   // every store change regardless); messages feeds the reply-chip pairing set.
   const { toolCalls, messages, sessionsById } = useChatStore()
@@ -209,9 +210,7 @@ export function MessageItem({ message }: MessageItemProps) {
   // splitMessageParts never emits an empty text part, so this is checked
   // independently of `messageParts` rather than by inspecting its output.
   const showThinking = !!message.isStreaming && message.content === ''
-  // FR-21 / ADR-087 D1: "(interrupted)" or a max_output_tokens cutoff
-  // notice — getMessageStatusSuffix owns the precedence.
-  const statusSuffix = getMessageStatusSuffix(message)
+  const statusSuffix = getMessageStatusSuffix(message, endingNoticeOwner)
   // provider-messages spec DG-4: the facts disclosure (provider/model/
   // request_id) mounts whenever at least one fact is present — computed
   // once and reused by both the disclosure's mount gate and its own render.
