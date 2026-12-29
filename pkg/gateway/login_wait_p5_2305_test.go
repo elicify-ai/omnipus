@@ -33,6 +33,7 @@ import (
 )
 
 func TestLoginInScheduledRun_NotApproved_WaitsAndTypesNothing(t *testing.T) {
+	t.Setenv("OMNIPUS_BROWSER_TEST_CHROME", heldWireChrome(t))
 	for _, answer := range []string{"deny", "allow_once", "replace-before-allow"} {
 		t.Run(answer, func(t *testing.T) {
 			pages := browserpages.Start(t)
@@ -108,6 +109,7 @@ func TestLoginInScheduledRun_NotApproved_WaitsAndTypesNothing(t *testing.T) {
 }
 
 func TestLoginInScheduledRun_ApprovalCannotBeBypassed(t *testing.T) {
+	t.Setenv("OMNIPUS_BROWSER_TEST_CHROME", heldWireChrome(t))
 	for _, mode := range []string{"allow", "god-mode", "timed-allowance"} {
 		t.Run(mode, func(t *testing.T) {
 			pages := browserpages.Start(t)
@@ -204,7 +206,8 @@ func loginModeHarness2305(t *testing.T, model *l11263Provider, mode string, chil
 		cfg.Tools.Browser.Enabled, cfg.Tools.Browser.Headless, cfg.Tools.Browser.TrustPathChrome = true, true, true
 		cfg.Tools.Browser.ExecPath = os.Getenv("OMNIPUS_BROWSER_TEST_CHROME")
 		cfg.Sandbox.SSRF.Enabled = true
-		cfg.Sandbox.SSRF.AllowInternal = []string{"127.0.0.1"} // the test's own website only
+		// browserpages listens on 127.0.0.1 and exposes its login as localhost.
+		cfg.Sandbox.SSRF.AllowInternal = []string{"127.0.0.1", "localhost"}
 		for _, name := range []string{"browser_navigate", "browser_type", "browser_click"} {
 			cfg.Sandbox.ToolPolicies[name] = "allow"
 			if name == "browser_type" && mode != "allow" {
@@ -350,6 +353,7 @@ func assertLoginApprovalReused2305(t *testing.T, h *l11263Harness, id string, pa
 // S-34: the failure is at the existing atomic-write boundary, only when
 // saving the exact expected approval on the task. Other task writes stay real.
 func TestLoginInScheduledRun_SaveFailureKeepsSameCardAndSavedYesTypesOnce(t *testing.T) {
+	t.Setenv("OMNIPUS_BROWSER_TEST_CHROME", heldWireChrome(t))
 	pages := browserpages.Start(t)
 	model := loginBrowserScript2305(pages)
 	submit := newL11263Latch()

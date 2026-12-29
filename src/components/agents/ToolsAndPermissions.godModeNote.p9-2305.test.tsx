@@ -232,6 +232,9 @@ describe('#2305 God Mode line', () => {
     expect(screen.queryByText(GOD_MODE_NOTE)).not.toBeInTheDocument()
   })
 
+})
+
+describe('#2305 God Mode line on state changes', () => {
   it('shows no God Mode line while the state is still loading', async () => {
     let resolveGodMode!: (value: { enabled: boolean; persisted: boolean; available: boolean; supported: boolean }) => void
     const pending = new Promise<{ enabled: boolean; persisted: boolean; available: boolean; supported: boolean }>((resolve) => {
@@ -321,6 +324,9 @@ describe('#2305 God Mode line', () => {
     ).toBeNull()
   })
 
+})
+
+describe('#2305 God Mode per-agent skill permissions', () => {
   it('shows the agent own Ask skill as Allow under God Mode', async () => {
     permissions().stored.skill_policies = { pdf: 'ask' }
     vi.mocked(api.fetchAgentTools).mockResolvedValue({
@@ -373,6 +379,9 @@ describe('#2305 God Mode line', () => {
     ).toBe('deny')
   })
 
+})
+
+describe('#2305 God Mode global permissions', () => {
   it('shows a tool row as Allow when God Mode is on and a global Deny has no own setting', async () => {
     permissions().stored.policies = { send_email: 'deny' }
     vi.mocked(api.fetchAgentTools).mockResolvedValue({

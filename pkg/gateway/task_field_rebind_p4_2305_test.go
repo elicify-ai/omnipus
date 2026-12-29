@@ -203,17 +203,6 @@ func TestTaskField_OpenRunKeepsItsChoice(t *testing.T) {
 	})
 }
 
-func requireRunTaskReceipt2305(t *testing.T, caller *l11263Provider, callID string) map[string]any {
-	t.Helper()
-	raw := requireToolReceipt2305(t, caller, callID)
-	var payload map[string]any
-	require.NoError(t, json.Unmarshal([]byte(raw), &payload),
-		"run_task must succeed for a task restarted in its bound chat; answered: %s", raw)
-	sid, _ := payload["session_id"].(string)
-	require.NotEmpty(t, sid, "the run_task receipt names the run's chat: %s", raw)
-	return payload
-}
-
 func awaitTerminalNoDrain2305(t *testing.T, h *l11263Harness, id, why string) *task.Task {
 	t.Helper()
 	var final task.Task

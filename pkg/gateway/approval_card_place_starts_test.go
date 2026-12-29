@@ -13,7 +13,7 @@ import (
 	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/notifications"
-	"github.com/elicify-ai/omnipus/pkg/session"
+	"github.com/elicify-ai/omnipus/pkg/task"
 )
 
 // A plan with a starting chat shows its member's card in that chat. A
@@ -101,20 +101,33 @@ func TestApprovalCardPlaceCreationChatWins(t *testing.T) {
 				offerToolLevels(cfg, "create_task")
 				cfg.Sandbox.ToolPolicies["create_task"] = "allow"
 			})
-			chatA, id := createPlacementTaskInChat(t, h)
+			var chatA, id string
 			shownWorkspace := placementWorkspace
 			store := h.api.agentLoop.GetSessionStore()
 			if moved {
-				// Store a different workspace for the existing chat, not for the
-				// task. Both tool calls still use the task's own workspace.
+				// Exercise a stored origin in another workspace without moving
+				// a conversation or assuming create_task saves foreign origins.
 				shownWorkspace = "ws-placement-origin"
 				seedWorkspaceFileWithTeam(t, h.api.homePath, shownWorkspace, []string{"mia"})
-				require.NoError(t, store.SetMeta(chatA, session.MetaPatch{WorkspaceID: &shownWorkspace}))
-				lifecycle := h.api.agentLoop.GetSessionLifecycleStore()
-				origin, err := lifecycle.Load(chatA)
+				chatA = openPlacementChat(t, h, shownWorkspace)
+				var criteria, dod []task.AcceptanceCriterion
+				require.NoError(t, json.Unmarshal([]byte(validCriteriaJSON), &criteria))
+				require.NoError(t, json.Unmarshal([]byte(validDoDJSON), &dod))
+				stored := &task.Task{
+					Title: "Write a note", Prompt: "Write one line.", WorkspaceID: placementWorkspace,
+					AgentID: l11263Agent, OriginSessionID: chatA, Status: task.StatusNext, Criteria: criteria,
+				}
+				require.NoError(t, h.api.taskStore.Create(stored))
+				require.NoError(t, h.api.syncTaskGoalRecord(stored, true, dod, true))
+				id = stored.ID
+				enablePlacementTaskApprovals(t, h, id)
+				persisted, err := h.api.taskStore.Get(id)
 				require.NoError(t, err)
-				origin.WorkspaceID = shownWorkspace
-				require.NoError(t, lifecycle.Persist(origin))
+				require.Equal(t, placementWorkspace, persisted.WorkspaceID)
+				require.Equal(t, chatA, persisted.OriginSessionID)
+				h.startPump(t)
+			} else {
+				chatA, id = createPlacementTaskInChat(t, h)
 			}
 			shownMain, err := store.GetOrCreateMainSession(shownWorkspace, "mia")
 			require.NoError(t, err)

@@ -41,20 +41,6 @@ const (
 
 const askProbeToolName = "probe_write_report"
 
-// denialWithoutMessage returns the denial map minus its "message" entry — the
-// message itself is asserted separately (ScheduledRun variant): the
-// amendment's base sentence must survive verbatim and, on the scheduled path,
-// spec L199's command naming is appended to it.
-func denialWithoutMessage(denial map[string]any) map[string]any {
-	trimmed := make(map[string]any, len(denial))
-	for k, v := range denial {
-		if k != "message" {
-			trimmed[k] = v
-		}
-	}
-	return trimmed
-}
-
 // askProbeTool is a stand-in for a file-writing tool whose policy is "ask".
 type askProbeTool struct {
 	tools.BaseTool
@@ -306,67 +292,6 @@ func requireOneApprovalFrame(t *testing.T, wc *wsConn, label string) map[string]
 	}
 	require.Equal(t, 1, count, "%s: exactly one tool_approval_required frame (B4), got %d", label, count)
 	return found
-}
-
-// requireNoPendingApproval is the amendment's fail-fast guard: a pending Ask
-// inside a task chain is the superseded behaviour itself, so its appearance
-// is an immediate named failure carrying the evidence — never a timeout.
-func (h *askTaskHarness) requireNoPendingApproval(t *testing.T) {
-	t.Helper()
-	if pending := h.reg.pendingApprovals(); len(pending) != 0 {
-		e := pending[0]
-		t.Fatalf("#1263 R1/R5 violated: a task run raised an approval prompt instead of refusing at once: "+
-			"tool=%s agent=%s session=%s approval=%s", e.ToolName, e.AgentID, e.SessionID, e.ApprovalID)
-	}
-}
-
-// awaitTerminalRefused waits for the task to end, failing fast on any pending
-// approval along the way. The deadline is a deadlock guard, never an absence
-// oracle: the refusal is asserted from the worker's tool result, not from the
-// clock.
-func (h *askTaskHarness) awaitTerminalRefused(t *testing.T, id string) gen.Task {
-	t.Helper()
-	deadline := time.Now().Add(20 * time.Second)
-	var cur gen.Task
-	for time.Now().Before(deadline) {
-		h.requireNoPendingApproval(t)
-		cur = getTaskFull(t, h.api, id)
-		if cur.Status == gen.TaskStatusFailed || cur.Status == gen.TaskStatusDone {
-			h.api.taskExecutor.Drain(10 * time.Second)
-			return cur
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	t.Fatalf("task %s did not end; status=%s", id, cur.Status)
-	return cur
-}
-
-// requireNoApprovalEntries asserts the registry never held an entry for this
-// harness — not even one that resolved before inspection.
-func (h *askTaskHarness) requireNoApprovalEntries(t *testing.T) {
-	t.Helper()
-	h.reg.mu.Lock()
-	defer h.reg.mu.Unlock()
-	// Empty, not Go-zero: the registry may keep an initialized (but empty)
-	// entry map, which still registers nothing.
-	require.Empty(t, h.reg.entries, "a task run must never register an approval entry, resolved or not (R1/R5)")
-}
-
-// assertNoApprovalFrame drains a connected tab's frame buffer and fails if a
-// tool_approval_required frame is anywhere in it.
-func assertNoApprovalFrame(t *testing.T, wc *wsConn, tab int) {
-	t.Helper()
-	for {
-		select {
-		case raw := <-wc.sendCh:
-			var frame map[string]any
-			require.NoError(t, json.Unmarshal(raw, &frame))
-			require.NotEqual(t, "tool_approval_required", frame["type"],
-				"tab %d received an approval frame for a task run (R1/R5): %s", tab, raw)
-		default:
-			return
-		}
-	}
 }
 
 // Given a task whose worker calls an "ask" tool and then an allow-ceiling

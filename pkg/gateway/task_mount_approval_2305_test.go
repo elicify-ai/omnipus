@@ -124,8 +124,8 @@ func assertTaskFolder2305(t *testing.T, h *l11263Harness, target, alias, file, c
 	require.Equal(t, contents, string(original))
 	if !connected {
 		require.Nil(t, listed.Mounts, "there is no folder in the mounted-folders list")
-		_, err := os.Lstat(link)
-		require.ErrorIs(t, err, fs.ErrNotExist, "not even a dangling workspace link may exist")
+		_, statErr := os.Lstat(link)
+		require.ErrorIs(t, statErr, fs.ErrNotExist, "not even a dangling workspace link may exist")
 		return
 	}
 	require.NotNil(t, listed.Mounts)
