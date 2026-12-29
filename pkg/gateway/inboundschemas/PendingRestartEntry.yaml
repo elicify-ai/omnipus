@@ -20,7 +20,7 @@ properties:
       sandbox.allowed_paths, sandbox.workspace_path_guard, session.dm_scope,
       gateway.host, gateway.port, gateway.public_url,
       tools.run_in_workspace.warmup_timeout_seconds,
-      sandbox.filesystem_model, tools.exec.enable_proxy,
+      sandbox.filesystem_model,
       security.platform_auth.issuer, security.platform_auth.client_id,
       security.platform_auth.instance_id, security.platform_auth.keys.
       For reason "apply_failed", the key is a hot-reloaded key whose last
