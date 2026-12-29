@@ -92,11 +92,10 @@ func TestBrowserSessions_CappedExpiryWaitEndsAfterClockJump(t *testing.T) {
 	// passing.
 	setClock(time.Now().Add(31 * time.Minute))
 
-	// Bounded poll, about two seconds: the capped timer fires within the cap,
-	// the sweep reads the moved clock, and A's grants go.
+	// Revocation can be visible before the audit append.
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		if laneCALiveGrantsTotal(api, aKey) == 0 {
+		if laneCExpiryEndObservable(api, aKey, e.home, aID) {
 			break
 		}
 		time.Sleep(50 * time.Millisecond)

@@ -361,10 +361,7 @@ func grepShorthandCandidate(scope string) (string, bool) {
 // an ANCESTOR of $OMNIPUS_HOME (warn-and-allow per workspace.CheckMountTarget,
 // which hard-refuses only a target inside $OMNIPUS_HOME) makes credentials.json,
 // master.key, cli.token, the config backups and system/audit.jsonl greppable —
-// every one of them refused to read_file on the same turn, and every one of
-// them covered by the warning CheckMountTarget prints when the operator creates
-// that mount ("the installation's own secrets remain protected independently of
-// this mount").
+// every one of them refused to read_file on the same turn.
 //
 // grepRootSet.ancestorUnreadable is the total LoadAncestorIgnore "unreadable"
 // count summed across every root this resolves (finding L11) — zero whenever

@@ -18,9 +18,26 @@ import (
 // otherwise force the encoder into constant keyframes, collapsing bitrate
 // exactly when the network is already struggling (fix-wave finding 1; see
 // forwardPLIThrottled's doc comment in ingest.go). A var (not const) purely
-// as a test seam, mirroring audioGraceTimeout/captureGracePeriod's
+// as a test seam, mirroring captureGracePeriod's
 // established pattern in this package.
 var pliForwardMinInterval = 750 * time.Millisecond
+
+// mediaStreamID groups the picture and the sound of one capture, so a viewer
+// receives both in one MediaStream.
+const mediaStreamID = "omnipus-browser"
+
+// newAudioTrack builds the sound track that every viewer answer carries. A
+// viewer connection is never renegotiated, so the track must exist before the
+// first answer, whether or not the encoder has sent sound by then.
+//
+// The capability equals what the encoder page negotiates: Chrome offers Opus
+// first, and the ingest answer picks it with these same parameters.
+func newAudioTrack() (*webrtc.TrackLocalStaticRTP, error) {
+	return webrtc.NewTrackLocalStaticRTP(webrtc.RTPCodecCapability{
+		MimeType: webrtc.MimeTypeOpus, ClockRate: 48000, Channels: 2,
+		SDPFmtpLine: "minptime=10;useinbandfec=1",
+	}, webrtc.RTPCodecTypeAudio.String(), mediaStreamID)
+}
 
 // Available reports whether this build compiles in the real Pion-backed
 // Session. Since ADR-067 §10 step 14 retired the `lite` build variant (and
@@ -107,10 +124,11 @@ type Session struct {
 	lastBitratePush time.Time
 	ingestPC        *webrtc.PeerConnection
 	videoTrack      *webrtc.TrackLocalStaticRTP
-	audioTrack      *webrtc.TrackLocalStaticRTP
-	videoSSRC       webrtc.SSRC
-	videoCodec      string
-	audioCodec      string
+	// audioTrack exists from NewSession on; audioFeedID says if it is fed.
+	audioTrack *webrtc.TrackLocalStaticRTP
+	videoSSRC  webrtc.SSRC
+	videoCodec string
+	audioCodec string
 
 	// feedSeq mints the tokens recorded in videoFeedID/audioFeedID — one per
 	// attachIngestTrack invocation, monotonic for the Session's lifetime so a
@@ -185,6 +203,7 @@ type Session struct {
 	videoTargetID   string
 	videoForward    mediaForwarder
 	audioForward    mediaForwarder
+	sound           soundGate
 
 	connSeq atomic.Int64
 
@@ -261,6 +280,13 @@ func NewSession(cfg Config, sink InputSink, logf func(string, ...any)) *Session 
 		logfn:   logf,
 		viewers: make(map[string]*viewerConn),
 	}
+
+	audioTrack, err := newAudioTrack()
+	if err != nil {
+		// prepareViewerCandidate refuses every viewer without this track.
+		s.logf("webrtc: create sound track failed: %v (session will reject all viewer offers)", err)
+	}
+	s.audioTrack = audioTrack
 
 	m := &webrtc.MediaEngine{}
 	if err := m.RegisterDefaultCodecs(); err != nil {
@@ -566,8 +592,7 @@ func (s *Session) Stats() Stats {
 		// Issue #674: liveness, not mere existence. The shared local tracks
 		// are never torn down (see videoFeedID's doc comment), so
 		// `videoTrack != nil` stays true forever after the first ingest — and
-		// this is what the gateway turns into the panel's has_audio and what
-		// an operator reads in a stats dump. Reporting a track that nothing
+		// an operator reads this in a stats dump. Reporting a track that nothing
 		// feeds as present is the same lie waitForTracks used to tell.
 		HasVideo:               s.videoTrack != nil && s.videoFeedID != 0,
 		HasAudio:               s.audioTrack != nil && s.audioFeedID != 0,

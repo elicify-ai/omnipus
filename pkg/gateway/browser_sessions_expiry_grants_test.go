@@ -28,11 +28,17 @@
 package gateway
 
 import (
+	"bytes"
+	"encoding/json"
 	"net/http"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/elicify-ai/omnipus/pkg/audit"
 )
 
 // laneCLibLiveGrants counts one session key's live Library preview grants
@@ -81,6 +87,25 @@ func laneCALiveGrantsTotal(api *restAPI, sessionKey string) int {
 	return laneCLibLiveGrants(api, sessionKey) +
 		laneCMailLiveGrants(api, sessionKey) +
 		laneCAttachLiveGrants(api, sessionKey)
+}
+
+func laneCExpiryEndObservable(api *restAPI, sessionKey, home, id string) bool {
+	if laneCALiveGrantsTotal(api, sessionKey) != 0 {
+		return false
+	}
+
+	// The reader can catch an append in progress; wait for its newline.
+	data, err := os.ReadFile(filepath.Join(home, "system", "audit.jsonl"))
+	if err != nil || len(data) == 0 || data[len(data)-1] != '\n' {
+		return false
+	}
+	for _, line := range bytes.Split(data, []byte{'\n'}) {
+		var entry audit.Entry
+		if json.Unmarshal(line, &entry) == nil && entry.Event == "browser_sign_in.ended" && entry.Details["id"] == id {
+			return true
+		}
+	}
+	return false
 }
 
 // laneCExpiryRowFixture is what a sweep row needs from the shared builder:
