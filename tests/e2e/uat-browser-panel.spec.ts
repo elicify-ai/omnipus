@@ -291,7 +291,7 @@ async function readDisplayError(page: Page): Promise<string | null> {
         s.length > 0 &&
         s.toLowerCase() !== 'retry' &&
         s.toLowerCase() !== 'error' &&
-        /video|error|failed|capture|refused|ambiguous|turned off|isn't|no video/i.test(s),
+        /video|error|failed|capture|refused|ambiguous|turned off|isn't|no video|low on memory/i.test(s),
     )
     .sort((a, b) => b.length - a.length);
   return candidates[0] ?? null;
