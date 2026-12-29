@@ -1,0 +1,5 @@
+{
+  "Replace": {
+    "/workspace/omnipus-mac/pkg/tools/browser/live.go": "/workspace/omnipus-mac/faults/slow-viewport-escalation.go.txt"
+  }
+}

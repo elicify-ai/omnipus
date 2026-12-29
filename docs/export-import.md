@@ -110,10 +110,15 @@ After a finished import, the **Result** says "You can undo this import until {da
 **Earlier imports.** The Import page lists your imports from the last 7 days under **Earlier imports**, newest first, so you can undo one from a new tab or another browser. Each row says "Earlier import · {date}" and one of: "You can undo it until {date}.", "This import was undone.", "This import was partly undone. Some items were kept because they changed after the import." or "An undo of this import is running." A partly undone import is not offered for Undo again. When the 7 days end, Undo is no longer offered for that import; the page goes by what Omnipus answers, not by your device's clock. **Undo this import** asks the same question as on the Result. If the list cannot be read, the box says "Earlier imports could not be loaded." with **Retry**. With no import in the last 7 days the box is not shown.
 
 - Every item the import added is removed, and every item it replaced or merged into is put back.
+- If the import added an MCP server, the undo disconnects it, also in the middle of a connection test. It deletes the server's download folder, unless a server with the same name has been added again, and the keys the import stored for it, unless something else uses them. It also changes your own agents: an agent you assigned to that server since loses the assignment and its saved permissions for it.
+- If the import replaced an MCP server, its earlier settings come back under the same name. The assignments, permissions and download folder stay.
+- If the settings of an MCP server still differ from what the import wrote, the undo keeps the server, together with its assignments.
 - An item you changed after the import is kept, together with anything that holds it, and the result lists it.
 - There is no undo of single items.
 
 When it is done, the heading **Import undone** says "{k} items were put back." If some items were kept: "{j} items were kept because they changed after the import or hold something that did: a, b." A file the import may have added but cannot prove it did is kept too and named with its item's name and its path inside the item, for example `notes/plan.md` in the workspace it belongs to; check it and delete it yourself if you do not want it. At most 50 such files are named, followed by "and {n} more". The same list can appear when a failed import was undone automatically.
+
+A warning box under the heading says if something is left for you to do after a finished undo, for example "The undo finished, but Omnipus could not refresh its agent list. Restart Omnipus to see the final state." Follow what it says; the items themselves are already undone. If the undo cannot finish removing an MCP server, for example because its downloads cannot be deleted or the running settings cannot be refreshed, the page says that the undo is unfinished, and Omnipus tries again the next time it starts.
 
 If the page has to read the state again (after a reload, or when the answer to Undo did not arrive), it shows one of:
 
@@ -125,7 +130,7 @@ If the page has to read the state again (after a reload, or when the answer to U
 
 ## What never travels
 
-**Keys and passwords.** A key, token or password in an MCP server's settings is removed from the bundle. On the other computer the server is marked **Needs a key** with the name of each missing key, and it arrives switched off: "Added switched off. Enter its keys and replaced values in Skills → MCP Servers, then switch it on." Nothing connects until you switch it on.
+**Keys and passwords.** A key, token or password in an MCP server's settings is removed from the bundle. On the other computer the server is marked **Needs a key** with the name of each missing key, and it arrives switched off: "Added switched off." Enter its keys and replaced values in **Skills & Tools → External tools (MCP)**, then switch it on. Agents cannot use the server until you do. You can test it while it is off.
 
 **Installed programs.** Programs Omnipus installed for a workspace (for example LibreOffice) are left out of every export. **Left out of the file** on the Download step lists each one as "installed runtime, reinstalled on the other computer".
 

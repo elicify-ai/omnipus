@@ -1,0 +1,5 @@
+{
+  "Replace": {
+    "/workspace/omnipus-mac/pkg/tools/browser/manager_live_commands.go": "/workspace/omnipus-mac/faults/gate-cancel-error.go.txt"
+  }
+}

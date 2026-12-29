@@ -5,7 +5,6 @@ import {
   ArrowsClockwise,
   CaretLeft,
   ChatCircleDots,
-  Cursor,
   Eye,
   Robot,
   SpeakerHigh,
@@ -19,7 +18,7 @@ import { IconButton } from '@/components/ui/icon-button'
 import { Input } from '@/components/ui/input'
 import { AgentMark } from '@/components/agents/AgentMark'
 import type { Agent } from '@/lib/api'
-import type { DriveMode, LiveStatus, VisualState } from './browserLiveViewModel'
+import type { LiveStatus, VisualState } from './browserLiveViewModel'
 
 // Toolbar icon buttons share ONE shape (operator direction, 2026-08-04: "the
 // buttons should be icons ... it needs to be flatter"). Back, refresh, annotate,
@@ -37,76 +36,37 @@ const TOOLBAR_ICON_BTN =
   'disabled:cursor-not-allowed disabled:opacity-40 ' +
   'pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px]'
 
-type DriveChip = {
-  label: string
-  Icon: typeof Robot
-  textClass: string
-  dotClass: string
-  pulse: boolean
-}
+type StatusChipKey = VisualState | 'watch-only' | 'connecting' | 'disconnected'
 
-// ── ADR-040 D6 — the finite key `resolveDriveChip` switches on below.
-// `visualState` alone decides 4 of the 7 chip states directly; the 5th
-// (`'idle'`) needs `visualDriveMode` too (connecting/reconnecting vs.
-// someone else driving vs. genuinely idle) — this collapses both into ONE
-// discriminant so `resolveDriveChip` can stay a single flat switch instead
-// of delegating to a second dispatcher function from inside a `case`. That
-// avoids a real gap: the design-system colour/spacing locks
-// (scripts/design-system-locks/ts-colors.mjs, spacing.mjs) resolve a
-// dispatcher function's return only when EVERY clause returns an object
-// literal directly from a single, top-level, switch-shaped function — a
-// case clause that itself CALLS another dispatcher, or an if/else chain
-// instead of a switch, is not proven.
-type DriveChipKey = 'agent-working' | 'you-driving' | 'annotating' | 'error' | 'idle-disconnected' | 'idle-other-driving' | 'idle-default'
-
-function driveChipKeyFor(visualState: VisualState, visualDriveMode: DriveMode): DriveChipKey {
-  if (visualState !== 'idle') return visualState
-  if (visualDriveMode === 'disconnected') return 'idle-disconnected'
-  if (visualDriveMode === 'other-driving') return 'idle-other-driving'
-  return 'idle-default'
-}
-
-// ── ADR-040 D6 — header chip config (icon + text label + colour), derived
-// from `visualState`/`visualDriveMode` via driveChipKeyFor above. Words +
-// icon back up the colour for accessibility (never colour alone).
-//
-// Kept LOCAL to this file (not shared from browserLiveViewModel.ts) so the
-// design-system locks can resolve `driveChip.textClass`/`driveChip.dotClass`
-// below back to this function's literal-object returns — cross-file
-// resolution of a pre-computed chip object reads as opaque and is flagged.
-function resolveDriveChip(state: {
+function statusChipKeyFor({ connected, visualState, statusState, watchOnly }: {
+  connected: boolean
   visualState: VisualState
-  visualDriveMode: DriveMode
-  agentDisplayName: string
   statusState: LiveStatus
-}): DriveChip {
-  switch (driveChipKeyFor(state.visualState, state.visualDriveMode)) {
+  watchOnly: boolean
+}): StatusChipKey {
+  if (watchOnly) return 'watch-only'
+  if (visualState !== 'idle' || connected) return visualState
+  return statusState === 'disconnected' ? 'disconnected' : 'connecting'
+}
+
+// Keep the literal class definitions local so the design-system locks can
+// resolve them. Words and icons convey the status without relying on colour.
+function resolveStatusChip(key: StatusChipKey, agentDisplayName: string) {
+  switch (key) {
     case 'agent-working':
-      return { label: `${state.agentDisplayName} is browsing…`, Icon: Robot, textClass: 'text-[var(--color-info)]', dotClass: 'bg-[var(--color-info)]', pulse: true }
-    case 'you-driving':
-      return { label: "You're driving", Icon: Cursor, textClass: 'text-[var(--color-accent)]', dotClass: 'bg-[var(--color-accent)]', pulse: true }
+      return { label: `${agentDisplayName} is browsing…`, Icon: Robot, textClass: 'text-[var(--color-info)]', dotClass: 'bg-[var(--color-info)]', pulse: true }
     case 'annotating':
       return { label: "You're annotating", Icon: ChatCircleDots, textClass: 'text-[var(--color-accent)]', dotClass: 'bg-[var(--color-accent)]', pulse: false }
     case 'error':
       return { label: 'Error', Icon: WarningCircle, textClass: 'text-[var(--color-error)]', dotClass: 'bg-[var(--color-error)]', pulse: false }
-    case 'idle-disconnected':
-      return {
-        label: state.statusState === 'disconnected' ? 'Reconnecting…' : 'Connecting…',
-        Icon: SpinnerGap,
-        textClass: 'text-[var(--color-muted)]',
-        dotClass: 'bg-[var(--color-muted)]',
-        pulse: false,
-      }
-    case 'idle-other-driving':
-      // Informational, NOT a lock-out. Control is shared — this viewer's mouse,
-      // keyboard and omnibox all still work while someone else is also active
-      // (operator directive, 2026-08-03). The old label read "Someone else is
-      // driving", which told the user their input would be ignored — and it
-      // was, because the client and server both gated on the lock. Both gates
-      // are gone; the chip now just says who else is here.
-      return { label: 'Also viewing', Icon: Eye, textClass: 'text-[var(--color-muted)]', dotClass: 'bg-[var(--color-muted)]', pulse: false }
+    case 'connecting':
+      return { label: 'Connecting…', Icon: SpinnerGap, textClass: 'text-[var(--color-muted)]', dotClass: 'bg-[var(--color-muted)]', pulse: false }
+    case 'disconnected':
+      return { label: 'Reconnecting…', Icon: SpinnerGap, textClass: 'text-[var(--color-muted)]', dotClass: 'bg-[var(--color-muted)]', pulse: false }
+    case 'watch-only':
+      return { label: 'Watch only', Icon: Eye, textClass: 'text-[var(--color-muted)]', dotClass: 'bg-[var(--color-muted)]', pulse: false }
     default:
-      return { label: 'Click to drive', Icon: Eye, textClass: 'text-[var(--color-muted)]', dotClass: 'bg-[var(--color-muted)]', pulse: false }
+      return { label: '', Icon: Eye, textClass: 'text-[var(--color-muted)]', dotClass: 'bg-[var(--color-muted)]', pulse: false }
   }
 }
 
@@ -123,8 +83,9 @@ export function BrowserLiveToolbar({
   resolvedAgent,
   agentDisplayName,
   visualState,
-  visualDriveMode,
   statusState,
+  watchOnly,
+  permissionPending,
   canAnnotate,
   onToggleAnnotate,
   showMute,
@@ -143,15 +104,20 @@ export function BrowserLiveToolbar({
   resolvedAgent: Agent | undefined
   agentDisplayName: string
   visualState: VisualState
-  visualDriveMode: DriveMode
   statusState: LiveStatus
+  watchOnly: boolean
+  /** The server has not said yet whether this viewer may use the browser. */
+  permissionPending?: boolean
   canAnnotate: boolean
   onToggleAnnotate: () => void
   showMute: boolean
   videoMuted: boolean
   onToggleMute: () => void
 }) {
-  const driveChip = resolveDriveChip({ visualState, visualDriveMode, agentDisplayName, statusState })
+  const statusKey = statusChipKeyFor({ connected, visualState, statusState, watchOnly })
+  const statusChip = resolveStatusChip(statusKey, agentDisplayName)
+  const addressDisabled = watchOnly || permissionPending
+  const navigationDisabled = !connected || addressDisabled
   return (
     /* == Row B: toolbar ============================================
         [back] [refresh] [address] then the status/identity chips and the
@@ -162,10 +128,10 @@ export function BrowserLiveToolbar({
         Only the address input is wrapped in the <form>. Enter-to-submit is
         all the form was ever for, and keeping the toggles outside it avoids
         implying they take part in submission. */
-    <div className="flex h-chrome-header min-h-chrome-header shrink-0 items-center gap-[var(--space-1)] px-[var(--space-2)]">
+    <div className="flex min-h-chrome-header shrink-0 flex-wrap items-center gap-[var(--space-1)] px-[var(--space-2)]">
       <IconButton
         onClick={() => onToolbarNav('navigate_back')}
-        disabled={!connected} /* not gated on controlledByOther: control is shared (2026-08-03) */
+        disabled={navigationDisabled}
         aria-label="Go back"
         title="Back"
         className={TOOLBAR_ICON_BTN}
@@ -174,7 +140,7 @@ export function BrowserLiveToolbar({
       </IconButton>
       <IconButton
         onClick={() => onToolbarNav('reload')}
-        disabled={!connected} /* not gated on controlledByOther: control is shared (2026-08-03) */
+        disabled={navigationDisabled}
         aria-label="Refresh page"
         title="Refresh"
         className={TOOLBAR_ICON_BTN}
@@ -183,7 +149,7 @@ export function BrowserLiveToolbar({
       </IconButton>
       <IconButton
         onClick={() => onToolbarNav('stop_loading')}
-        disabled={!connected || annotateMode}
+        disabled={navigationDisabled || annotateMode}
         aria-label="Stop loading"
         title="Stop loading"
         className={TOOLBAR_ICON_BTN}
@@ -196,65 +162,76 @@ export function BrowserLiveToolbar({
           takes a min-content:0 item to zero. The floor makes "the address bar
           stays usable" a guarantee instead of an arithmetic coincidence that
           holds only until the next control is added. */}
-      <form onSubmit={onOmniboxSubmit} className="flex min-w-[120px] flex-1 items-center">
-      <Input
-        ref={addressBarRef}
-        type="text"
-        value={urlInput}
-        onChange={(e) => onUrlChange(e.target.value)}
-        onFocus={onUrlFocus}
-        onBlur={onUrlBlur}
-        placeholder="Search or enter a URL…"
-        aria-label="Address bar"
-        className="h-8 flex-1 text-[length:var(--type-utility-xs-size)]"
-      />
-      </form>
-      <span
-        data-testid="browser-live-agent-chip"
-        title={`Driving ${agentDisplayName}'s browser context`}
-        className="flex shrink-0 items-center gap-[var(--space-1)] px-[var(--space-1)] text-[length:var(--type-caption-size)] font-medium text-[var(--color-secondary)] whitespace-nowrap"
+      <form
+        onSubmit={(e) => {
+          if (addressDisabled) e.preventDefault()
+          else onOmniboxSubmit(e)
+        }}
+        className="flex min-w-[120px] flex-1 items-center"
       >
-        <AgentMark agent={resolvedAgent} name={agentDisplayName} size={18} />
-        {/* Avatar always; the NAME yields first when the row is tight —
-            identity survives as the coloured avatar, and the full name is in
-            this chip's own `title`. */}
-        <span className="hidden max-w-[140px] truncate xl:inline">{agentDisplayName}</span>
-      </span>
-      <span
-        data-testid="browser-live-status-chip"
-        className={cn('flex shrink-0 items-center gap-[var(--space-1)] px-[var(--space-1)] text-[length:var(--type-caption-size)] font-medium whitespace-nowrap', driveChip.textClass)}
-      >
-        <span
-          aria-hidden="true"
-          className={cn('h-1.5 w-1.5 shrink-0 rounded-full', driveChip.dotClass, driveChip.pulse && 'motion-safe:animate-pulse')}
+        <Input
+          ref={addressBarRef}
+          type="text"
+          value={urlInput}
+          disabled={addressDisabled}
+          onChange={(e) => onUrlChange(e.target.value)}
+          onFocus={onUrlFocus}
+          onBlur={onUrlBlur}
+          placeholder="Search or enter a URL…"
+          aria-label="Address bar"
+          className="h-8 flex-1 text-[length:var(--type-utility-xs-size)]"
         />
-        <driveChip.Icon size={12} weight={driveChip.pulse ? 'fill' : 'regular'} />
-        {driveChip.label}
-      </span>
-      {canAnnotate && (
-        <IconButton
-          onClick={onToggleAnnotate}
-          disabled={!connected}
-          aria-label={annotateMode ? 'Exit annotate mode' : 'Annotate a region'}
-          title={annotateMode ? 'Exit annotate mode' : 'Drag a region (or click a spot) to comment on it'}
-          aria-pressed={annotateMode}
-          className={cn(TOOLBAR_ICON_BTN, annotateMode ? 'text-[var(--color-accent)]' : undefined)}
+      </form>
+      <div className="flex min-w-0 max-w-full shrink-0 items-center gap-[var(--space-1)]">
+        <span
+          data-testid="browser-live-agent-chip"
+          title={`${agentDisplayName}'s browser`}
+          className="flex shrink-0 items-center gap-[var(--space-1)] px-[var(--space-1)] text-[length:var(--type-caption-size)] font-medium text-[var(--color-secondary)] whitespace-nowrap"
         >
-          <ChatCircleDots size={16} weight={annotateMode ? 'fill' : 'regular'} />
-        </IconButton>
-      )}
-      {showMute && (
-        <IconButton
-          onClick={onToggleMute}
-          aria-label={videoMuted ? 'Unmute audio' : 'Mute audio'}
-          title={videoMuted ? 'Unmute audio' : 'Mute audio'}
-          aria-pressed={!videoMuted}
-          data-testid="browser-live-mute-toggle"
-          className={TOOLBAR_ICON_BTN}
-        >
-          {videoMuted ? <SpeakerSlash size={16} /> : <SpeakerHigh size={16} />}
-        </IconButton>
-      )}
+          <AgentMark agent={resolvedAgent} name={agentDisplayName} size={18} />
+          {/* Avatar always; the NAME yields first when the row is tight —
+              identity survives as the coloured avatar, and the full name is in
+              this chip's own `title`. */}
+          <span className="hidden max-w-[140px] truncate xl:inline">{agentDisplayName}</span>
+        </span>
+        {statusChip.label && (
+          <span
+            data-testid="browser-live-status-chip"
+            className={cn('flex min-w-0 max-w-full items-center gap-[var(--space-1)] px-[var(--space-1)] text-[length:var(--type-caption-size)] font-medium', statusChip.textClass)}
+          >
+            <span
+              aria-hidden="true"
+              className={cn('h-1.5 w-1.5 shrink-0 rounded-full', statusChip.dotClass, statusChip.pulse && 'motion-safe:animate-pulse')}
+            />
+            <statusChip.Icon className="shrink-0" size={12} weight={statusChip.pulse ? 'fill' : 'regular'} />
+            <span className="min-w-0 wrap-anywhere">{statusChip.label}</span>
+          </span>
+        )}
+        {canAnnotate && (
+          <IconButton
+            onClick={onToggleAnnotate}
+            disabled={!connected}
+            aria-label={annotateMode ? 'Exit annotate mode' : 'Annotate a region'}
+            title={annotateMode ? 'Exit annotate mode' : 'Drag a region (or click a spot) to comment on it'}
+            aria-pressed={annotateMode}
+            className={cn(TOOLBAR_ICON_BTN, annotateMode ? 'text-[var(--color-accent)]' : undefined)}
+          >
+            <ChatCircleDots size={16} weight={annotateMode ? 'fill' : 'regular'} />
+          </IconButton>
+        )}
+        {showMute && (
+          <IconButton
+            onClick={onToggleMute}
+            aria-label={videoMuted ? 'Unmute audio' : 'Mute audio'}
+            title={videoMuted ? 'Unmute audio' : 'Mute audio'}
+            aria-pressed={!videoMuted}
+            data-testid="browser-live-mute-toggle"
+            className={TOOLBAR_ICON_BTN}
+          >
+            {videoMuted ? <SpeakerSlash size={16} /> : <SpeakerHigh size={16} />}
+          </IconButton>
+        )}
+      </div>
     </div>
   )
 }

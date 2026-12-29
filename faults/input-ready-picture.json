@@ -1,0 +1,5 @@
+{
+  "Replace": {
+    "/workspace/omnipus-mac/pkg/tools/browser/live_input_context.go": "/workspace/omnipus-mac/faults/input-ready-picture.go.txt"
+  }
+}

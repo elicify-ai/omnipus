@@ -58,17 +58,20 @@ func TestParity_S052_34_CodeFieldUnreadableAfterTyping_M121_CardRefused(t *testi
 	inspectCtx, inspectCancel := context.WithTimeout(tab, 10*time.Second)
 	defer inspectCancel()
 	observed, err := chromedp.Call(inspectCtx, runtime.Evaluate, runtime.EvaluateParams{
-		Expression: `window.s05234Writes === 1 && window.s05234ReadFailures > 0`, ReturnByValue: &yes,
+		Expression: `({wroteOnceThenReadFailed: window.s05234Writes === 1 && window.s05234ReadFailures > 0,
+  rememberStillChecked: document.querySelector('input#remember[type="checkbox"]')?.checked === true})`, ReturnByValue: &yes,
 	})
-	require.NoError(t, err, "fixture: inspect the page's write/read-failure counters")
+	require.NoError(t, err, "fixture: inspect the write, read failure, and device checkbox")
 	require.Nil(t, observed.ExceptionDetails)
 	require.NotNil(t, observed.Result)
-	require.Equal(t, "true", string(observed.Result.Value), "fixture: the real write happened before the forced unreadable result")
+	require.JSONEq(t, `{"wroteOnceThenReadFailed":true,"rememberStillChecked":true}`, string(observed.Result.Value),
+		"the real write preceded the forced read failure, and the checkbox remains present and checked")
 	result := e.w.provider.resultForCall(sid, "s052-34-ask")
 	parityFireNoSecretIn(t, "S-052.34 result", result, "481516")
 	parityFireNoSecretIn(t, "S-052.34 model requests", e.w.provider.promptsJSON(), "481516")
-	require.Equal(t, "browser_type: the field could not be read afterwards. It is not known whether it holds the code",
-		talk51Unframed(t, result), "S-052.34: exact M-121, not a write refusal or a successful fill")
+	require.Equal(t, "browser_type: the field could not be read afterwards. It is not known whether it holds the code"+
+		"\nticked: \"Remember this device\"", talk51Unframed(t, result),
+		"S-052.34: exact M-121 and the retained tick, not a write refusal or a successful fill")
 	require.Equal(t, "refused", step52State(t, e, sid, card.RequestId), "S-052.34: an unread field cannot certify the card")
 	require.Error(t, answerErr, "S-052.34: the submitted code is not certified as filled")
 }
