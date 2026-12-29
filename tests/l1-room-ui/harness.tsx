@@ -232,11 +232,12 @@ export class Network {
 // The fake lives below the REAL WsConnection. It never parses, filters, routes,
 // deduplicates or fabricates a response to a sent frame.
 export class TestSocket {
+  static readonly CONNECTING = 0
   static readonly OPEN = 1
   static readonly CLOSED = 3
   static instances: TestSocket[] = []
   readonly sent: ClientFrame[] = []
-  readyState = 0
+  readyState: number = TestSocket.CONNECTING
   onopen: ((event: Event) => void) | null = null
   onmessage: ((event: MessageEvent) => void) | null = null
   onclose: ((event: CloseEvent) => void) | null = null

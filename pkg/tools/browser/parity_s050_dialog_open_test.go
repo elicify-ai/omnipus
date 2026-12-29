@@ -211,15 +211,11 @@ func TestParity_S050_18_LeaveQuestion_BlocksEveryChange_M99_ThenM100(t *testing.
 	require.Contains(t, read.ForLLM, "The next page is here.", "got: %s", read.ForLLM)
 }
 
-// parityRegistryTakeControl is the parity registry with take-control ON:
-// the state a handover needs to have an effect (the parity registry leaves
-// it off, and on an installation without it a handover does nothing on
-// purpose — its answer then says take-control is disabled, and no
-// handover-pending is set).
+// parityRegistryTakeControl enables the live view and control for handover.
 func parityRegistryTakeControl(t *testing.T) (*tools.ToolRegistry, *BrowserManager) {
 	t.Helper()
 	cfg := parityCfg(t)
-	cfg.TakeControlEnabled = true
+	cfg.LiveViewEnabled, cfg.TakeControlEnabled = true, true
 	ssrf := security.NewSSRFChecker([]string{"127.0.0.1", "localhost", "c.localhost"})
 	registry := tools.NewToolRegistry()
 	mgr := registerToolsForTestAs(t, registry, cfg, ssrf,
@@ -248,20 +244,20 @@ func TestParity_S050_19_AlertInOneOfTwoTabs_PersonInChat(t *testing.T) {
 		res := parityExec(t, registry, "browser_open_tab", map[string]any{"url": pages.serveAt(t, "/s05019-b", s050NextHTML)})
 		require.False(t, res.IsError, "the second tab opens; got: %s", res.ForLLM)
 		// The alert is open in the first of the two tabs.
-		sw := parityExec(t, registry, "browser_switch_tab", map[string]any{"index": 0})
+		sw := parityExec(t, registry, "browser_switch_tab", map[string]any{"tab_id": testTabIDAt(mgr, testSessionID, 0)})
 		require.False(t, sw.IsError, "switching to the first tab; got: %s", sw.ForLLM)
 		s050RaiseAlert(t, registry, mgr, "Held?")
 		// A person is in the chat: their panel is attached.
 		onStatus := func(string) {}
-		_, err := mgr.Live().Attach(testSessionID, "person", onStatus, nil, nil)
+		err := mgr.Live().Attach(testSessionID, "person", onStatus, nil)
 		require.NoError(t, err, "the person's panel attaches")
 		return registry, mgr
 	}
 
 	t.Run("switch to the other tab and read", func(t *testing.T) {
-		registry, _ := setup(t, false)
+		registry, mgr := setup(t, false)
 		sw := s050WithinSeconds(t, func() *tools.ToolResult {
-			return parityExec(t, registry, "browser_switch_tab", map[string]any{"index": 1})
+			return parityExec(t, registry, "browser_switch_tab", map[string]any{"tab_id": testTabIDAt(mgr, testSessionID, 1)})
 		}, limit, "the switch to the other tab")
 		require.False(t, sw.IsError, "the switch works while the alert blocks the other tab; got: %s", sw.ForLLM)
 		read := s050WithinSeconds(t, func() *tools.ToolResult {
@@ -272,9 +268,9 @@ func TestParity_S050_19_AlertInOneOfTwoTabs_PersonInChat(t *testing.T) {
 	})
 
 	t.Run("close the tab with the alert", func(t *testing.T) {
-		registry, _ := setup(t, false)
+		registry, mgr := setup(t, false)
 		closed := s050WithinSeconds(t, func() *tools.ToolResult {
-			return parityExec(t, registry, "browser_close_tab", map[string]any{"index": 0})
+			return parityExec(t, registry, "browser_close_tab", map[string]any{"tab_id": testTabIDAt(mgr, testSessionID, 0)})
 		}, limit, "the close of the tab with the alert")
 		require.False(t, closed.IsError, "the close works while the alert is open; got: %s", closed.ForLLM)
 		tabs := parityExec(t, registry, "browser_list_tabs", map[string]any{})
@@ -286,17 +282,13 @@ func TestParity_S050_19_AlertInOneOfTwoTabs_PersonInChat(t *testing.T) {
 	})
 
 	t.Run("handover", func(t *testing.T) {
-		registry, mgr := setup(t, true)
+		registry, _ := setup(t, true)
+		notices := captureHandoverNotices(t)
 		over := s050WithinSeconds(t, func() *tools.ToolResult {
 			return parityExec(t, registry, "browser_handover", map[string]any{"reason": "the dialog needs a person"})
 		}, limit, "the handover")
 		require.False(t, over.IsError, "the handover works while the alert is open; got: %s", over.ForLLM)
-		lv, ok := mgr.Live().lookup(sessionKey(testKey, testOwner))
-		require.True(t, ok, "the session has a live view")
-		lv.mu.Lock()
-		pending := lv.handoverPending
-		lv.mu.Unlock()
-		require.True(t, pending, "the person has the wheel: the handover is pending on their side")
+		require.Equal(t, "the dialog needs a person", receiveHandoverNotice(t, notices).Reason)
 	})
 }
 

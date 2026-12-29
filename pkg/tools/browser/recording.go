@@ -56,13 +56,14 @@ type recording struct {
 	steps    int
 	pictures int
 	bytes    int64
-	paused   bool // a person drives
-	ended    bool
-	why      string // why it ended by itself, a complete sentence
-	whole    bool   // why names the problem too
-	problem  error  // what could not be written last
-	shown    string // the tab set whose tab was recorded last
-	filmed   string // the tab set that the video shows, "" without a video
+	// persons is how many acts of a person each tab set had seen at the last row.
+	persons map[string]uint64
+	ended   bool
+	why     string // why it ended by itself, a complete sentence
+	whole   bool   // why names the problem too
+	problem error  // what could not be written last
+	shown   string // the tab set whose tab was recorded last
+	filmed  string // the tab set that the video shows, "" without a video
 }
 
 type recordingID struct {
@@ -99,17 +100,19 @@ func recordingOf(id recordingID) *recording {
 var (
 	_ = watchCalls(callWatcher{ended: recordAction})
 	_ = noteResults(recordingNotes)
-	_ = watchWheel(wheelWatcher{name: "recording", changed: pauseRecordings})
 )
 
 // ---------------------------------------------------------------------------
 // Start and stop
 // ---------------------------------------------------------------------------
 
+// recordingShowsPerson is said when a recording starts.
+const recordingShowsPerson = "The recording can also show what a person does and types in these tabs. Say so when you tell them about it."
+
 const (
-	personDrivesRow = "a person drives, nothing is recorded"
-	turnEnded       = "the turn ended"
-	browserGone     = "the browser was restarted or switched off"
+	personActedRow = "a person used the tab too"
+	turnEnded      = "the turn ended"
+	browserGone    = "the browser was restarted or switched off"
 )
 
 // startRecording begins a recording. A refusal is a complete result, and leaves
@@ -144,10 +147,7 @@ func startRecording(ctx context.Context, scope turnScope, aud *audit.Logger, vid
 		return nil, tools.ErrorResult(fmt.Sprintf(
 			"%s: a recording is already running in %s. Stop it first.", recordingTool, place))
 	}
-	if rec.paused = rec.personDrives(scope.sid); rec.paused {
-		// Taken before the recording could hear of it.
-		rec.line("", "", personDrivesRow, "")
-	}
+	rec.personLine(scope.sid)
 	refusal := rec.makeFolder()
 	if refusal != nil {
 		rec.ended = true
@@ -175,14 +175,8 @@ func startRecording(ctx context.Context, scope turnScope, aud *audit.Logger, vid
 		rec.mu.Lock()
 		rec.video = v
 		rec.timer = time.AfterFunc(maxRecordedVideo, func() { rec.reached(videoTime(maxRecordedVideo)) })
-		ended, taken := rec.ended, rec.paused
+		ended := rec.ended
 		rec.mu.Unlock()
-		if taken && !ended { // a person may have taken the wheel before there was a video to pause
-			if err := v.pause(ctx); err != nil {
-				logger.WarnCF("browser", "The video of a recording could not be paused",
-					map[string]any{"folder": rec.folder, "error": err.Error()})
-			}
-		}
 		if ended { // stopped while the video was starting, so nobody else stops it
 			rec.timer.Stop()
 			err := v.stop(ctx)
@@ -224,7 +218,7 @@ func startRecording(ctx context.Context, scope turnScope, aud *audit.Logger, vid
 	if ended { // it reached a limit meanwhile
 		drop()
 	}
-	rec.logEvent("started", hostOfActiveTab(scope.mgr, scope.sid))
+	rec.logEvent("started", hostOfChatTab(ctx, scope.mgr, scope.sid))
 	return rec, nil
 }
 
@@ -318,10 +312,7 @@ func (rec *recording) close(ctx context.Context, why string) error {
 	video, drop, shown := rec.video, rec.dropTurnEnd, rec.shown
 	rec.mu.Unlock()
 	// Asked before the video ends, which takes a moment.
-	host := ""
-	if !rec.personDrives(shown) {
-		host = hostOfActiveTab(rec.scope.mgr, shown)
-	}
+	host := hostOfActiveTab(rec.scope.mgr, shown)
 
 	var videoErr error
 	if video != nil {
@@ -332,6 +323,7 @@ func (rec *recording) close(ctx context.Context, why string) error {
 	if videoErr != nil {
 		rec.line("", "", "the video is not complete: "+videoErr.Error(), "")
 	}
+	rec.personLine(shown)
 	rec.line("", "", "end of the recording: "+why, "")
 	if refusal := rec.writeSteps(); refusal != nil {
 		missing = errors.New(refusal.ContentForLLM())
@@ -430,9 +422,8 @@ func recordAction(ctx context.Context, call browserCall, result *tools.ToolResul
 	full := rec.pictures >= maxRecordedPictures
 	elsewhere := rec.video != nil && rec.filmed != "" && rec.filmed != call.scope.sid
 	rec.mu.Unlock()
-	// While a person drives, the agent works in tabs of its own and comes back.
-	if elsewhere && !rec.personDrives(call.scope.sid) {
-		rec.leaveVideo(ctx)
+	if elsewhere {
+		rec.leaveVideo()
 	}
 	if full {
 		rec.reached(fmt.Sprintf("%d pictures", maxRecordedPictures))
@@ -451,6 +442,11 @@ func recordAction(ctx context.Context, call browserCall, result *tools.ToolResul
 	}
 
 	picture, missing := rec.pictureAfter(ctx, call.scope)
+	rec.mu.Lock()
+	if !rec.ended { // otherwise the end of the recording writes the row
+		rec.personLine(call.scope.sid)
+	}
+	rec.mu.Unlock()
 
 	if end := rec.add(call.tool, target, outcome, picture, missing); end != nil {
 		end()
@@ -459,15 +455,12 @@ func recordAction(ctx context.Context, call browserCall, result *tools.ToolResul
 
 // leaveVideo ends the video, because the agent went on in tabs that it does not
 // show. Steps and pictures go on.
-func (rec *recording) leaveVideo(ctx context.Context) {
+func (rec *recording) leaveVideo() {
 	rec.mu.Lock()
 	video := rec.video
 	rec.filmed = ""
 	rec.mu.Unlock()
 	video.lost(errors.New("the agent went on in other tabs"))
-	// A person may drive the tabs that it showed. That no longer matters here. The
-	// list is saved again with this action, so an error shows there.
-	_ = rec.pause(ctx, false)
 }
 
 // add writes one action down. It returns how the recording ends if this action
@@ -517,101 +510,55 @@ func (rec *recording) addVideo(bytes int64) {
 	}
 }
 
-// personDrives says whether a person has the wheel, of the chat's tabs or of tabSet.
-// Nothing is recorded then.
-func (rec *recording) personDrives(tabSet string) bool {
-	live := rec.scope.mgr.Live()
-	return live.IsStoodDown(rec.id.tabSet) || live.IsStoodDown(tabSet)
+// personLine adds a row when a person has acted in the tab set since the last one,
+// because the pictures and the video show that too. The caller holds rec.mu.
+func (rec *recording) personLine(tabSet string) {
+	acts := rec.scope.mgr.personInputOf(tabSet).acts.Load()
+	before, known := rec.persons[tabSet]
+	if rec.persons == nil {
+		rec.persons = make(map[string]uint64)
+	}
+	rec.persons[tabSet] = acts
+	if known && acts != before {
+		rec.line("", "", personActedRow, "")
+	}
 }
 
 // pictureAfter takes the picture of the visible part, or says why there is none.
 func (rec *recording) pictureAfter(call context.Context, scope turnScope) (picture []byte, missing string) {
-	held := func() bool { return rec.personDrives(scope.sid) }
-	switch {
-	case held():
-		return nil, "no picture: a person drives"
-	case call.Err() != nil:
+	if call.Err() != nil {
 		return nil, "no picture: the turn was stopped"
-	case scope.mgr.PendingDialogOn(scope.sid) != nil:
+	}
+	own := &browserCall{scope: scope} // the action has ended, and with it its use of the tab
+	ownCtx := context.WithValue(call, currentCallKey{}, own)
+	defer func() {
+		for _, end := range own.atEnd {
+			end()
+		}
+	}()
+	tab, err := scope.mgr.chatTab(ownCtx, scope.sid)
+	switch {
+	case err != nil:
+		return nil, "no picture: " + strings.TrimRight(err.Error(), ".")
+	case scope.mgr.PendingDialogOnTab(scope.sid, tab.ctx) != nil:
 		return nil, "no picture: a dialog is open"
 	}
-	tab, err := scope.mgr.activeTabContext(scope.sid)
-	if err != nil {
-		return nil, "no picture: " + err.Error()
-	}
-	ctx, cancel := within(call, tab)
+	scope.mgr.useTab(ownCtx, scope.sid, tab.ctx)
+	ctx, cancel := within(call, tab.ctx)
 	defer cancel()
 	ctx, stop := context.WithTimeout(ctx, recordingPictureLimit)
 	defer stop()
 	picture, err = takePicture(ctx, nil, false)
-	switch {
-	case held(): // taken over while the picture was made: it is the person's now
-		return nil, "no picture: a person drives"
-	case err != nil:
+	if err != nil {
 		return nil, "no picture: " + err.Error()
 	}
 	return picture, ""
-}
-
-// pauseRecordings notes the time in which a person drives. Nothing of it is
-// recorded.
-func pauseRecordings(ctx context.Context, m *BrowserManager, tabSet string, held bool) error {
-	recordings.Lock()
-	var found []*recording
-	for id, rec := range recordings.running {
-		if id.mgr == m {
-			found = append(found, rec)
-		}
-	}
-	recordings.Unlock()
-	var all error
-	for _, rec := range found {
-		rec.mu.Lock()
-		filmed := rec.filmed
-		rec.mu.Unlock()
-		if tabSet != rec.id.tabSet && tabSet != filmed {
-			continue
-		}
-		// Of the chat's tabs and those in the video, one may be given back while a
-		// person still drives the other.
-		still := filmed != "" && rec.personDrives(filmed)
-		all = errors.Join(all, rec.pause(ctx, held || still))
-	}
-	return all
-}
-
-func (rec *recording) pause(ctx context.Context, held bool) error {
-	rec.mu.Lock()
-	if rec.ended || rec.paused == held {
-		rec.mu.Unlock()
-		return nil
-	}
-	rec.paused = held
-	video := rec.video
-	text := "the agent drives again, the recording goes on"
-	if held {
-		text = personDrivesRow
-	}
-	rec.line("", "", text, "")
-	refusal := rec.writeSteps()
-	rec.mu.Unlock()
-	var err error
-	if refusal != nil {
-		err = errors.New(refusal.ContentForLLM())
-	}
-	if video != nil {
-		err = errors.Join(err, video.pause(ctx))
-	}
-	return err
 }
 
 // recordingNotes tells the agent once that its recording ended by itself, or that
 // what the end of the turn left of it is not complete.
 func recordingNotes(ctx context.Context, scope turnScope) []resultNote {
 	id := recordingIDOf(ctx, scope)
-	if scope.mgr.Live().IsStoodDown(id.tabSet) {
-		return nil
-	}
 	recordings.Lock()
 	rec := recordings.untold[id.ofAnyManager()]
 	delete(recordings.untold, id.ofAnyManager())
@@ -671,8 +618,8 @@ func actionTarget(tool string, args map[string]any) (target string, sent []strin
 		}
 		sent = append(sent, textsIn(args["answers"])...)
 	case "browser_switch_tab", "browser_close_tab":
-		if i, ok := args["index"]; ok {
-			target = fmt.Sprintf("tab %v", i)
+		if id, _ := args["tab_id"].(string); id != "" {
+			target = "tab " + id
 		}
 	case "browser_evaluate":
 		sent = textsIn(args["js"])
@@ -791,7 +738,7 @@ func fileLimit(n int64) string { return fmt.Sprintf("%d MB", n>>20) }
 // ---------------------------------------------------------------------------
 
 // logEvent writes that the recording began or ended. host is that of the page the
-// tab showed at that moment, empty when there was none or a person drove.
+// tab showed at that moment, empty when there was none.
 func (rec *recording) logEvent(what, host string) {
 	if rec.audit == nil {
 		return
