@@ -89,7 +89,7 @@ func (m *BrowserManager) liveTabFocus(ctx context.Context, sessionID string, cur
 		stop := context.AfterFunc(ctx, cancel)
 		if ctx.Err() == nil {
 			if activate {
-				foregroundErr = m.runTabFocusCDP(child, activeTabActions(sessionID)...)
+				foregroundErr = m.runTabFocusCDP(child, foregroundTabActions()...)
 			} else {
 				m.releaseTabFocusInChrome(child, sessionID)
 			}
@@ -133,7 +133,9 @@ func (m *BrowserManager) createLiveTab(ctx, parent context.Context) (*tabEntry, 
 // SwitchTabContext changes an existing attached tab set, honoring caller
 // cancellation before mutation and during foreground CDP work. Once committed,
 // the captured model snapshot is broadcast even if its foreground call expires.
-func (m *BrowserManager) SwitchTabContext(caller context.Context, sessionID string, index int) (Tab, error) {
+// A person calls it, so it counts as something they did in that tab. So do
+// OpenTabContext, and CloseTabContext when another tab comes to the front.
+func (m *BrowserManager) SwitchTabContext(caller context.Context, sessionID, tabID string) (Tab, error) {
 	ctx, cancel := context.WithTimeout(caller, liveTabCommandTimeout)
 	defer cancel()
 	release, err := m.acquireLiveTabCommand(ctx, sessionID)
@@ -142,9 +144,10 @@ func (m *BrowserManager) SwitchTabContext(caller context.Context, sessionID stri
 	}
 	defer release()
 	m.mu.Lock()
+	index := 0
 	se, err := m.liveTabSessionLocked(ctx, sessionID)
 	if err == nil {
-		se, err = m.lookupTabLocked(sessionID, index)
+		se, index, err = m.lookupTabIDLocked(sessionID, tabID)
 	}
 	if err != nil {
 		m.mu.Unlock()
@@ -155,6 +158,7 @@ func (m *BrowserManager) SwitchTabContext(caller context.Context, sessionID stri
 	if moved && se.activeIdx >= 0 && se.activeIdx < len(se.tabs) {
 		previous = se.tabs[se.activeIdx].ctx
 	}
+	m.personShows(sessionID, se.tabs[index].ctx)
 	se.activeIdx = index
 	m.touchTabLocked(se.tabs[index])
 	tabs := snapshotTabsLocked(se)
@@ -210,6 +214,7 @@ func (m *BrowserManager) OpenTabContext(caller context.Context, sessionID string
 	if se.activeIdx >= 0 && se.activeIdx < len(se.tabs) {
 		previous = se.tabs[se.activeIdx].ctx
 	}
+	m.personShows(sessionID, tab.ctx)
 	se.tabs = append(se.tabs, tab)
 	se.activeIdx = len(se.tabs) - 1
 	m.installTargetListenerLocked(sessionID, se)
@@ -225,7 +230,7 @@ func (m *BrowserManager) OpenTabContext(caller context.Context, sessionID string
 // CloseTabContext preserves the final target until a replacement is ready to
 // commit. A canceled creation never destroys that last usable target. Already
 // committed closes are not replayed or rolled back after a foreground timeout.
-func (m *BrowserManager) CloseTabContext(caller context.Context, sessionID string, index int) ([]Tab, int, error) {
+func (m *BrowserManager) CloseTabContext(caller context.Context, sessionID, tabID string) ([]Tab, int, error) {
 	ctx, cancel := context.WithTimeout(caller, liveTabCommandTimeout)
 	defer cancel()
 	release, err := m.acquireLiveTabCommand(ctx, sessionID)
@@ -234,9 +239,10 @@ func (m *BrowserManager) CloseTabContext(caller context.Context, sessionID strin
 	}
 	defer release()
 	m.mu.Lock()
+	index := 0
 	se, err := m.liveTabSessionLocked(ctx, sessionID)
 	if err == nil {
-		se, err = m.lookupTabLocked(sessionID, index)
+		se, index, err = m.lookupTabIDLocked(sessionID, tabID)
 	}
 	if err != nil {
 		m.mu.Unlock()
@@ -249,8 +255,13 @@ func (m *BrowserManager) CloseTabContext(caller context.Context, sessionID strin
 			return nil, 0, errMemoryPressureTabOpen
 		}
 		m.mu.Unlock()
-		return m.replaceLastTab(ctx, sessionID, se, closing)
+		tabs, active, closeErr := m.replaceLastTab(ctx, sessionID, se, closing)
+		if front, _, noTab := m.activeTargetSnapshot(sessionID); tabs != nil && noTab == nil {
+			m.personShows(sessionID, front)
+		}
+		return tabs, active, closeErr
 	}
+	inFront := se.activeIdx == index
 	se.tabs = append(se.tabs[:index], se.tabs[index+1:]...)
 	switch {
 	case se.activeIdx == index && index >= len(se.tabs):
@@ -263,6 +274,9 @@ func (m *BrowserManager) CloseTabContext(caller context.Context, sessionID strin
 	tabs := snapshotTabsLocked(se)
 	active := se.activeIdx
 	current := se.tabs[active].ctx
+	if inFront {
+		m.personShows(sessionID, current)
+	}
 	m.mu.Unlock()
 	closing.cancel()
 	err = m.liveTabFocus(ctx, sessionID, current, nil)
