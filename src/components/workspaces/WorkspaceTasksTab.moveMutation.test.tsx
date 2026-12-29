@@ -146,7 +146,7 @@ beforeEach(() => {
 // ── Tests ────────────────────────────────────────────────────────────────────
 
 describe('WorkspaceTasksTab — Board moveMutation wiring (Finding #3: the untested seam)', () => {
-  it('a legal move calls updateTask(task.id, {status}) and invalidates the tasks + workspaces query caches on success', async () => {
+  it('a legal move calls updateTask(task.id, {status}) and invalidates only the tasks query cache on success', async () => {
     const user = userEvent.setup()
     const task = makeTask({ id: 't1', title: 'Write report', status: 'inbox' })
     vi.mocked(fetchTasks).mockResolvedValue([task])
@@ -162,16 +162,16 @@ describe('WorkspaceTasksTab — Board moveMutation wiring (Finding #3: the untes
     // The REAL mutationFn: ({task, status}) => updateTask(task.id, {status}).
     await waitFor(() => expect(updateTask).toHaveBeenCalledWith('t1', { status: 'in_progress' }))
 
-    // The REAL onSuccess: invalidates tasksQueryKeys.list() and
-    // workspacesQueryKeys.list() on the query client from context.
+    // The REAL onSuccess: invalidates tasksQueryKeys.list() on the query
+    // client from context, and no workspace list: a move changes none.
     await waitFor(() => {
       expect(invalidateSpy).toHaveBeenCalledWith(
         expect.objectContaining({ queryKey: expect.arrayContaining(['tasks']) }),
       )
-      expect(invalidateSpy).toHaveBeenCalledWith(
-        expect.objectContaining({ queryKey: expect.arrayContaining(['workspaces']) }),
-      )
     })
+    expect(invalidateSpy).not.toHaveBeenCalledWith(
+      expect.objectContaining({ queryKey: expect.arrayContaining(['workspaces']) }),
+    )
 
     // No error toast on the success path.
     expect(mockAddToast).not.toHaveBeenCalled()
