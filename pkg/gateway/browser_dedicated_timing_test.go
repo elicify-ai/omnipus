@@ -199,7 +199,7 @@ func (h *dedicatedTimingLog) WithAttrs([]slog.Attr) slog.Handler { return h }
 func (h *dedicatedTimingLog) WithGroup(string) slog.Handler      { return h }
 
 func TestDedicatedTimingReportsRealLiveRefusal(t *testing.T) {
-	f := newHandlerContextFixture(t, false)
+	f := newChangedTabTimingFixture(t)
 	t.Setenv("OMNIPUS_BROWSER_INPUT_TIMING", "1")
 	capture := &dedicatedTimingLog{records: make(chan map[string]any, 8)}
 	previous := slog.Default()
@@ -207,7 +207,7 @@ func TestDedicatedTimingReportsRealLiveRefusal(t *testing.T) {
 	t.Cleanup(func() { slog.SetDefault(previous) })
 	source, err := withWebRTCInputRoute(f.original, f.manager, "panel", nil)
 	require.NoError(t, err)
-	// Missing capture claim must reach real live admission and fail before CDP.
+	// Another tab is active, so real live admission must refuse before CDP.
 	newWebRTCContextInputSink(true)(source, "fixture-viewer", []byte(`{"type":"browser_input","kind":"text","text":"PRIVATE","input_epoch":7,"control_epoch":3,"reliable_seq":41}`))
 	select {
 	case record := <-capture.records:

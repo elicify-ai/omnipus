@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { randomInt } from 'node:crypto';
 import { expect, test } from '@playwright/test';
 import { browserLiveFrame, selectAgent } from '../e2e/fixtures/selectors';
-import { installPixels, instrumentRoutes, point, routeEvidence, stateIs, type InputState } from './input-connection-probe';
+import { inputSocketWindows, installPixels, instrumentV2Routes, isV2InputRoute, point, routeEvidence, stateIs, type InputState } from './input-connection-probe';
 
 const fixture = fs.readFileSync(fileURLToPath(new URL('./release-recovery-fixture.html', import.meta.url)), 'utf8');
 const target = new URL(JSON.parse(fs.readFileSync(process.env.BROWSER_INPUT_FIXTURE_CONFIG!, 'utf8')).url);
@@ -16,7 +16,8 @@ test('matching mouse and key releases survive one 1200ms press handler without R
   let state: InputState = { nonce: randomInt(1, 65536), clicks: 0, downs: 0, ups: 0, held: 0, scroll: 0, drags: 0, errors: 0, text: '' };
   const errors: string[] = [], observations: unknown[] = [];
   page.on('pageerror', error => errors.push(error.message));
-  await instrumentRoutes(page);
+  await instrumentV2Routes(page);
+  const socketInput = inputSocketWindows(page);
   const viewer = page.locator('[data-input-mode="dedicated"]');
   const ready = async (timeout = 15000) => {
     await expect(viewer).toHaveAttribute('data-input-state', 'ready', { timeout });
@@ -58,6 +59,7 @@ test('matching mouse and key releases survive one 1200ms press handler without R
       w.__releaseObserver.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['data-input-state'] });
       record();
     });
+    await socketInput.start('mouse and key releases');
     const armMouse = await point(page, .25, .68); await page.mouse.click(armMouse.x, armMouse.y);
     state = { ...state, scroll: 1 }; await observe('mouse-armed');
     const button = await point(page, .73, .68);
@@ -70,13 +72,14 @@ test('matching mouse and key releases survive one 1200ms press handler without R
     await page.keyboard.down('ArrowLeft'); await page.keyboard.up('ArrowLeft');
     state = { ...state, downs: 2, ups: 2 }; await observe('key-released');
     expect(await page.evaluate(() => (window as unknown as { __releaseFailures: string[] }).__releaseFailures)).toEqual([]);
+    await socketInput.end();
     const routes = (await routeEvidence(page)).routes;
     expect(routes.filter(row => row.kind === 'mouse_down')).toHaveLength(3);
     expect(routes.filter(row => row.kind === 'mouse_up')).toHaveLength(3);
     expect(routes.filter(row => row.kind === 'key_down')).toHaveLength(1);
     expect(routes.filter(row => row.kind === 'key_up')).toHaveLength(1);
-    expect(routes.filter(row => row.route === 'websocket')).toEqual([]);
-    expect(routes.every(row => row.encoding === 'binary-v1')).toBe(true); expect(errors).toEqual([]);
+    expect([...routes.filter(row => row.route === 'websocket'), ...socketInput.unexpectedSends()], 'no browser WebSocket sends in input windows').toEqual([]);
+    expect(routes.every(isV2InputRoute), 'native input packets use the v2 layout').toBe(true); expect(errors).toEqual([]);
   } finally {
     const final = await page.evaluate(() => {
       const w = window as unknown as { __releaseFailures?: string[]; __releaseObserver?: MutationObserver; __inputSmoke?: { sample(): { state: InputState } | null } };

@@ -23349,8 +23349,6 @@ export const BrowserInputFrame = z
     text: z.string().max(8192).optional(),
     modifiers: z.number().int().min(0).max(15).optional(),
     url: z.string().max(2048).optional(),
-    capture_generation: z.number().int().min(1).max(9007199254740991).optional(),
-    capture_id: z.string().min(1).max(128).optional(),
     input_epoch: z.number().int().min(0).max(9007199254740991).optional(),
     control_epoch: z.number().int().min(0).max(9007199254740991).optional(),
     reliable_seq: z.number().int().min(1).max(9007199254740991).optional(),
@@ -23457,7 +23455,8 @@ export const BrowserWebRTCStateFrame = z
     type: z.literal("browser_webrtc_state"),
     session_id: z.string().max(255).optional(),
     available: z.boolean(),
-    reason: z.enum(["disabled", "not_capable", "lite_build", "error", "multi_agent_capture_denied", "ingest_timeout"]).optional(),
+    reason: z.enum(["disabled", "not_capable", "lite_build", "error", "multi_agent_capture_denied", "ingest_timeout", "offer_superseded"]).optional(),
+    offer_id: z.number().int().min(1).max(9007199254740991).optional(),
     reason_detail: z.string().max(512).optional(),
     has_audio: z.boolean().optional(),
     active: z.boolean().optional(),
@@ -23824,6 +23823,25 @@ export const BrowserInputStateFrame = z
   })
   .strict();
 
+export const BrowserInputFinishedFrame = z
+  .object({
+    type: z.literal("browser_input_finished"),
+    input_epoch: z.number().int().min(1).max(9007199254740991),
+    control_epoch: z.number().int().min(0).max(9007199254740991),
+    finished_through_seq: z.number().int().min(1).max(9007199254740991),
+  })
+  .strict();
+
+export const BrowserInputDroppedFrame = z
+  .object({
+    type: z.literal("browser_input_dropped"),
+    input_epoch: z.number().int().min(1).max(9007199254740991),
+    control_epoch: z.number().int().min(0).max(9007199254740991),
+    through_seq: z.number().int().min(1).max(9007199254740991),
+    lost_unstarted: z.boolean(),
+  })
+  .strict();
+
 export const BrowserInputControlAckFrame = z
   .object({
     type: z.literal("browser_input_control_ack"),
@@ -24065,6 +24083,8 @@ export const WsFrame = z.discriminatedUnion("type", [
   BrowserInputOfferFrame,
   BrowserInputAnswerFrame,
   BrowserInputStateFrame,
+  BrowserInputFinishedFrame,
+  BrowserInputDroppedFrame,
   BrowserInputControlAckFrame,
   SessionSnapshotFrame,
   CatchUpCompleteFrame,

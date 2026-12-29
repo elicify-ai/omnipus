@@ -33,13 +33,13 @@
 # red for every test behind it. Calls through a method, or of a function kept
 # in a variable or struct, are followed by name too.
 #
-# Real-Chrome tests in other packages use one of two shared helpers (OUTSIDE
+# Real-Chrome tests in other packages use one of three shared helpers (OUTSIDE
 # below). Without a Chrome they fail, except on linux/arm64, where none exists
 # and they skip. For these the guard checks:
 #   - scripts/chrome-tests-outside-browser.txt names exactly the tests that
 #     reach such a helper. chrome-tests-outside-browser.py takes the names from
 #     there: they must pass in the amd64 job, and the arm64 job names each skip.
-#   - only those two helpers use the arm64 skip.
+#   - only those three helpers use the arm64 skip.
 #   - no other test starts a Chrome past them. A test that opens a session on a
 #     browser manager itself (OPENS_SESSION below) starts one too, unless one of
 #     these comes first (NO_OWN_CHROME below): a shared helper, the gateway's own
@@ -134,6 +134,7 @@ EXEMPT = {
 # The other packages with real-Chrome tests: files to read, shared helper.
 OUTSIDE = {
     'pkg/agent': ('*_test.go', 'parityS022ChromePath'),
+    'pkg/gateway': ('*_test.go', 'heldWireChrome'),
     'tests/browserpages': ('*.go', 'RequireChrome'),
 }
 OUTSIDE_LIST = 'scripts/chrome-tests-outside-browser.txt'

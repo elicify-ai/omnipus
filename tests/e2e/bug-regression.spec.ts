@@ -33,6 +33,7 @@ import { assistantReplyChallenge, assertHansReplyPersisted } from './fixtures/as
 import { assertHansSessionUnfiled, provisionHansWorkspaceTeam } from './fixtures/hans-workspace'
 import { GatewayProcess } from './fixtures/gateway-process'
 import { E2E_FALLBACK } from './fixtures/e2e-model'
+import { e2eAgentModelFields } from './fixtures/e2e-agent-model'
 import { startHeldStreamProvider, type HeldStreamProvider } from './fixtures/held-stream-provider'
 
 // ─── Bug-1: Skip onboarding button must be gone ───────────────────────────────
@@ -1236,6 +1237,7 @@ canonicalTest.describe('Bug-Hans: per-agent session resume must not produce "ses
         name: `Hans-${Date.now()}`,
         type: 'Main',
         soul: 'You are Hans, a regression fixture agent for per-agent session resume.',
+        ...e2eAgentModelFields('live'),
         description: 'regression fixture for per-agent session resume',
       },
     })

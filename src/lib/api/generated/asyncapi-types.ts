@@ -1211,8 +1211,6 @@ export interface BrowserInputFrame {
   text?: string;
   modifiers?: number;
   url?: string;
-  capture_generation?: number;
-  capture_id?: string;
   input_epoch?: number;
   control_epoch?: number;
   reliable_seq?: number;
@@ -1299,7 +1297,8 @@ export interface BrowserWebRTCStateFrame {
   type: "browser_webrtc_state";
   session_id?: string;
   available: boolean;
-  reason?: "disabled" | "not_capable" | "lite_build" | "error" | "multi_agent_capture_denied" | "ingest_timeout";
+  reason?: "disabled" | "not_capable" | "lite_build" | "error" | "multi_agent_capture_denied" | "ingest_timeout" | "offer_superseded";
+  offer_id?: number;
   reason_detail?: string;
   has_audio?: boolean;
   active?: boolean;
@@ -1593,6 +1592,21 @@ export interface BrowserInputStateFrame {
   reason?: string;
 }
 
+export interface BrowserInputFinishedFrame {
+  type: "browser_input_finished";
+  input_epoch: number;
+  control_epoch: number;
+  finished_through_seq: number;
+}
+
+export interface BrowserInputDroppedFrame {
+  type: "browser_input_dropped";
+  input_epoch: number;
+  control_epoch: number;
+  through_seq: number;
+  lost_unstarted: boolean;
+}
+
 export interface BrowserInputControlAckFrame {
   type: "browser_input_control_ack";
   session_id: string;
@@ -1806,6 +1820,8 @@ export type WsFrame =
   | BrowserInputOfferFrame
   | BrowserInputAnswerFrame
   | BrowserInputStateFrame
+  | BrowserInputFinishedFrame
+  | BrowserInputDroppedFrame
   | BrowserInputControlAckFrame
   | SessionSnapshotFrame
   | CatchUpCompleteFrame
@@ -1919,6 +1935,8 @@ export type ServerFrame =
   | KnowledgeIndexProgressFrame
   | BrowserInputAnswerFrame
   | BrowserInputStateFrame
+  | BrowserInputFinishedFrame
+  | BrowserInputDroppedFrame
   | BrowserInputControlAckFrame
   | SessionSnapshotFrame
   | CatchUpCompleteFrame

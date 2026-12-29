@@ -907,7 +907,7 @@ func (al *AgentLoop) reviveInactiveInbound(route routing.ResolvedRoute, msg bus.
 		}
 		return savePersonModelPick(msg, store, sessionID)
 	}
-	revived, rerr := al.reviveStoppedSessionWith(context.Background(), sessionID, by, msg.Content, false, strings.TrimSpace(msg.TranscriptEntryID), "", savePick)
+	revived, rerr := al.reviveStoppedSessionWith(secretCardRevivalContext(msg), sessionID, by, msg.Content, false, strings.TrimSpace(msg.TranscriptEntryID), "", savePick)
 	if rerr != nil {
 		undoErr := undoPick()
 		// #1979 C-3 / S-1: the person sees the chat line, as written; no

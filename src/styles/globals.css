@@ -395,6 +395,16 @@ body {
 }
 
 /* ------------------------------------------------------------------ */
+/* Click ring (ClickRing)                                              */
+/* One short ring at a clicked spot: grows a little and fades out once. */
+/* Reduced motion: no animation (motion-reduce:animate-none on the     */
+/* element); the caller removes the still ring after its lifetime.     */
+@keyframes ds-click-ring {
+  from { opacity: 1; scale: 0.6; }
+  to   { opacity: 0; scale: 1.4; }
+}
+
+/* ------------------------------------------------------------------ */
 /* Settings row jump (FR-075)                                          */
 /* A Settings search result or a `?row=` link opens the section and    */
 /* marks the setting row it names. The mark (a left accent bar) stays  */

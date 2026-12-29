@@ -116,7 +116,8 @@ func (r *stepRunner) CheckStep(tool string, args map[string]any) (browser.ToolPe
 func (r *stepRunner) RunStep(limit context.Context, tool string, args map[string]any) browser.StepResult {
 	// The context of a step lives as long as the turn, like that of a single call:
 	// it ends early only when the time of the run is up.
-	ctx, cancel := context.WithCancelCause(r.whole.rx.rr.rq.ri.rf.rt.turnCtx)
+	rt := r.whole.rx.rr.rq.ri.rf.rt
+	ctx, cancel := context.WithCancelCause(rt.turnCtx)
 	stop := context.AfterFunc(limit, func() { cancel(context.Cause(limit)) })
 	defer stop()
 
@@ -138,9 +139,12 @@ func (r *stepRunner) RunStep(limit context.Context, tool string, args map[string
 		ex.guardAndDispatch,
 	} {
 		// The hard cut comes seconds after a Stop. Until then the turn runs on.
-		if r.whole.rx.rr.rq.ri.rf.rt.ts.cancelFired.Load() {
+		if rt.ts.cancelFired.Load() {
+			// Only mark a Stop when it prevented the next stage, not when
+			// the run's context was already done.
+			byStop := rt.ts.stopRequested.Load() && limit.Err() == nil
 			ex.releaseAsyncCallback()
-			return browser.StepResult{Stopped: true}
+			return browser.StepResult{Stopped: true, StoppedByTurn: byStop}
 		}
 		switch stage(tc) {
 		case agentLoopRunTurnToolsExecuteReturn:
@@ -157,7 +161,7 @@ func (r *stepRunner) RunStep(limit context.Context, tool string, args map[string
 	return browser.StepResult{
 		Result: ex.toolResult,
 		Text:   ex.stepText,
-		Held:   ex.toolResult.Deferred != nil && ex.toolResult.Deferred.Gate == browserControlDeferralGate,
+		Held:   ex.toolResult.Deferred != nil && !ex.toolResult.IsError,
 	}
 }
 

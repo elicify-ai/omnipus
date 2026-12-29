@@ -1168,7 +1168,8 @@ var turnRegisteredTestHook func(sessionID string, ts *turnState)
 // function did exactly that and hung a test for its full 10-minute timeout.
 // Mutate is the supported way to get atomicity here: it takes the lock once
 // and hands the caller the record.
-func (al *AgentLoop) dispatchSteeredSessionWithReservation(_ context.Context, sessionID string, gen int, reserved bool, runID string, bootSeq uint64) (steer.DispatchResult, error) {
+func (al *AgentLoop) dispatchSteeredSessionWithReservation(ctx context.Context, sessionID string, gen int, reserved bool, runID string, bootSeq uint64) (steer.DispatchResult, error) {
+	cardRevival, _ := ctx.Value(secretCardRevivalKey{}).(secretCardRevival)
 	lifecycle := al.GetSessionLifecycleStore()
 	if lifecycle == nil {
 		return steer.DispatchResult{}, fmt.Errorf("steer: dispatch: %w: no lifecycle store wired", steer.ErrStoreWrite)
@@ -1223,7 +1224,9 @@ func (al *AgentLoop) dispatchSteeredSessionWithReservation(_ context.Context, se
 	}
 
 	if !reserved {
-		admitted, position, concurrencyLimit, memoryLimited, configuredLimit := gate.tryAdmitRunDetail(sessionID, gen, runID, bootSeq)
+		admitted, position, concurrencyLimit, memoryLimited, configuredLimit := gate.tryAdmitRunDetail(steerQueueEntry{
+			sessionID: sessionID, generation: gen, runID: runID, bootSeq: bootSeq, cardRevival: cardRevival,
+		})
 		if !admitted {
 			if _, commitErr := commitSteeredExecutionState(lifecycle, claim, session.LifecycleQueued, ""); commitErr != nil {
 				gate.removeQueuedExecution(claim)
@@ -1264,7 +1267,7 @@ func (al *AgentLoop) dispatchSteeredSessionWithReservation(_ context.Context, se
 
 	secretInputs := al.queuedSecretWakeItems(claim)
 	hasOrdinaryInput := len(rec.PendingUserMessages) > 0
-	ts, buildErr := al.reconstructSteeredTurn(rec, nil)
+	ts, buildErr := al.reconstructSteeredTurnWithRevival(rec, nil, cardRevival)
 	if buildErr != nil {
 		al.drainSteerQueue(claim)
 		return steer.DispatchResult{}, fmt.Errorf("steer: dispatch: %w: reconstruct: %w", steer.ErrStoreWrite, buildErr)

@@ -14,6 +14,7 @@
 
 import { useSessionStore } from '@/store/session'
 import { isChatViewMounted } from '@/store/chatView'
+import { useUiStore } from '@/store/ui'
 import {
   isLeaveDecisionPending,
   openLibraryAt,
@@ -50,6 +51,7 @@ export function handleOpenInLibraryFrame(frame: Frame, get: () => ChatStore): bo
     tabWatching: isTabWatchingSession(sessionId),
     guardPending: isLeaveDecisionPending(),
     libraryDirty: outgoingPanelNeedsLeaveConfirmation(),
+    liveBrowserOpen: useUiStore.getState().activePanel?.id === 'browser',
     replaying: bucket?.isReplaying === true,
     awaitingCatchUp: bucket?.awaitingCatchUp === true,
     hasSeq: 'seq' in (frame as object),

@@ -30,12 +30,12 @@ func TestLiveInputCallerCancellationStopsDispatch(t *testing.T) {
 		<-bounded.Done()
 		return bounded.Err()
 	})
-	picture := installInputTestPicture(t, lv)
+	installInputTestPicture(t, lv)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	result := make(chan error, 1)
 	go func() {
-		result <- lv.dispatchInputContext(ctx, "a", inputWithTestPicture(picture, LiveInput{Kind: "text", Text: "a"}))
+		result <- lv.dispatchInputContext(ctx, "a", LiveInput{Kind: "text", Text: "a"})
 	}()
 	<-entered
 	cancel()
@@ -59,10 +59,10 @@ func TestLiveInputDetachReleasesOnlyFinalKeyOwner(t *testing.T) {
 		}
 		return nil
 	})
-	picture := installInputTestPicture(t, lv)
+	installInputTestPicture(t, lv)
 	down := LiveInput{Kind: "key_down", Key: "Shift", Code: "ShiftLeft", KeyCode: 16}
 	for _, viewer := range []string{"a", "b"} {
-		if err := lv.dispatchInput(viewer, inputWithTestPicture(picture, down)); err != nil {
+		if err := lv.dispatchInput(viewer, down); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -86,22 +86,22 @@ func TestLiveInputExplicitReleasePreservesOtherOwner(t *testing.T) {
 		}
 		return nil
 	})
-	picture := installInputTestPicture(t, lv)
+	installInputTestPicture(t, lv)
 	down := LiveInput{Kind: "key_down", Key: "Shift", Code: "ShiftLeft"}
 	for _, viewer := range []string{"a", "b"} {
-		if err := lv.dispatchInput(viewer, inputWithTestPicture(picture, down)); err != nil {
+		if err := lv.dispatchInput(viewer, down); err != nil {
 			t.Fatal(err)
 		}
 	}
 	up := down
 	up.Kind = "key_up"
-	if err := lv.dispatchInput("a", inputWithTestPicture(picture, up)); err != nil {
+	if err := lv.dispatchInput("a", up); err != nil {
 		t.Fatal(err)
 	}
 	if len(types) != 2 {
 		t.Fatalf("release from first owner emitted keyUp while second still held it: %v", types)
 	}
-	if err := lv.dispatchInput("b", inputWithTestPicture(picture, up)); err != nil {
+	if err := lv.dispatchInput("b", up); err != nil {
 		t.Fatal(err)
 	}
 	if len(types) != 3 || types[2] != kb.KeyUp {
@@ -148,13 +148,13 @@ func TestLiveInputMouseDragCarriesHeldButtons(t *testing.T) {
 		}
 		return nil
 	})
-	picture := installInputTestPicture(t, lv)
+	installInputTestPicture(t, lv)
 	for _, in := range []LiveInput{
 		{Kind: "mouse_down", Button: "left", HasXY: true, X: 10, Y: 20},
 		{Kind: "mouse_move", Button: "left", HasXY: true, X: 30, Y: 40},
 		{Kind: "mouse_up", Button: "left", HasXY: true, X: 30, Y: 40},
 	} {
-		if err := lv.dispatchInput("a", inputWithTestPicture(picture, in)); err != nil {
+		if err := lv.dispatchInput("a", in); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -172,8 +172,8 @@ func TestLiveInputUncertainPressIsReleasedOnDetach(t *testing.T) {
 		}
 		return nil
 	})
-	picture := installInputTestPicture(t, lv)
-	if err := lv.dispatchInput("a", inputWithTestPicture(picture, LiveInput{Kind: "key_down", Key: "Control", Code: "ControlLeft", KeyCode: 17})); !errors.Is(err, context.DeadlineExceeded) {
+	installInputTestPicture(t, lv)
+	if err := lv.dispatchInput("a", LiveInput{Kind: "key_down", Key: "Control", Code: "ControlLeft", KeyCode: 17}); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("want ambiguous timeout, got %v", err)
 	}
 	lv.detach("a")
@@ -186,8 +186,8 @@ func TestLiveInputRejectedPressDoesNotCreateHeldState(t *testing.T) {
 	calls := 0
 	rejection := &cdproto.Error{Code: -32602, Message: "invalid key parameter"}
 	lv := newNavigateTestLiveView(t, func(context.Context, time.Duration, ...tabAction) error { calls++; return rejection })
-	picture := installInputTestPicture(t, lv)
-	if err := lv.dispatchInput("a", inputWithTestPicture(picture, LiveInput{Kind: "key_down", Key: "Control", Code: "ControlLeft"})); !errors.Is(err, rejection) {
+	installInputTestPicture(t, lv)
+	if err := lv.dispatchInput("a", LiveInput{Kind: "key_down", Key: "Control", Code: "ControlLeft"}); !errors.Is(err, rejection) {
 		t.Fatalf("want rejection, got %v", err)
 	}
 	lv.detach("a")
@@ -204,15 +204,15 @@ func TestLiveInputHeldReleaseSurvivesRatePressure(t *testing.T) {
 		}
 		return nil
 	})
-	picture := installInputTestPicture(t, lv)
+	installInputTestPicture(t, lv)
 	// Existing public limit is100discrete events/second. Releases of tracked
 	// holds must still be accepted after that budget is consumed.
 	for range 100 {
-		if err := lv.dispatchInput("a", inputWithTestPicture(picture, LiveInput{Kind: "key_down", Key: "Shift", Code: "ShiftLeft"})); err != nil {
+		if err := lv.dispatchInput("a", LiveInput{Kind: "key_down", Key: "Shift", Code: "ShiftLeft"}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := lv.dispatchInput("a", inputWithTestPicture(picture, LiveInput{Kind: "key_up", Key: "Shift", Code: "ShiftLeft"})); err != nil {
+	if err := lv.dispatchInput("a", LiveInput{Kind: "key_up", Key: "Shift", Code: "ShiftLeft"}); err != nil {
 		t.Fatalf("held release rejected under rate pressure: %v", err)
 	}
 	if releases != 1 {
@@ -234,14 +234,14 @@ func TestLiveInputFailedReleaseRetriesBeforeNextCommand(t *testing.T) {
 		}
 		return nil
 	})
-	picture := installInputTestPicture(t, lv)
-	if err := lv.dispatchInput("a", inputWithTestPicture(picture, LiveInput{Kind: "key_down", Key: "Shift", Code: "ShiftLeft"})); err != nil {
+	installInputTestPicture(t, lv)
+	if err := lv.dispatchInput("a", LiveInput{Kind: "key_down", Key: "Shift", Code: "ShiftLeft"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := lv.dispatchInput("a", inputWithTestPicture(picture, LiveInput{Kind: "key_up", Key: "Shift", Code: "ShiftLeft"})); !errors.Is(err, context.DeadlineExceeded) {
+	if err := lv.dispatchInput("a", LiveInput{Kind: "key_up", Key: "Shift", Code: "ShiftLeft"}); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("release error: %v", err)
 	}
-	if err := lv.dispatchInput("a", inputWithTestPicture(picture, LiveInput{Kind: "text", Text: "safe"})); err != nil {
+	if err := lv.dispatchInput("a", LiveInput{Kind: "text", Text: "safe"}); err != nil {
 		t.Fatal(err)
 	}
 	want := []string{"rawKeyDown", "keyUp", "keyUp", "text"}
@@ -260,8 +260,8 @@ func TestLiveInputTransportFailurePressIsReleased(t *testing.T) {
 		}
 		return nil
 	})
-	picture := installInputTestPicture(t, lv)
-	if err := lv.dispatchInput("a", inputWithTestPicture(picture, LiveInput{Kind: "key_down", Key: "Shift", Code: "ShiftLeft"})); !errors.Is(err, disconnected) {
+	installInputTestPicture(t, lv)
+	if err := lv.dispatchInput("a", LiveInput{Kind: "key_down", Key: "Shift", Code: "ShiftLeft"}); !errors.Is(err, disconnected) {
 		t.Fatalf("error: %v", err)
 	}
 	lv.detach("a")
@@ -277,12 +277,12 @@ func TestLiveInputCanceledViewportDoesNotPoisonNextInput(t *testing.T) {
 		<-ctx.Done()
 		return ctx.Err()
 	})
-	picture := installInputTestPicture(t, lv)
+	installInputTestPicture(t, lv)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	result := make(chan error, 1)
 	go func() {
-		result <- lv.dispatchInputContext(ctx, "a", inputWithTestPicture(picture, LiveInput{Kind: "mouse_move", HasXY: true, X: 10, Y: 20, CaptureWidth: 800, CaptureHeight: 600}))
+		result <- lv.dispatchInputContext(ctx, "a", LiveInput{Kind: "mouse_move", HasXY: true, X: 10, Y: 20, CaptureWidth: 800, CaptureHeight: 600})
 	}()
 	<-entered
 	cancel()
@@ -342,7 +342,7 @@ func TestLiveInputNavigationAcknowledgesWithoutLoadEvent(t *testing.T) {
 func TestLiveInputQueuedCancellationNeverDispatches(t *testing.T) {
 	calls := 0
 	lv := newNavigateTestLiveView(t, func(context.Context, time.Duration, ...tabAction) error { calls++; return nil })
-	picture := installInputTestPicture(t, lv)
+	installInputTestPicture(t, lv)
 	lv.mu.Lock()
 	gate := lv.inputStateLocked().gate
 	lv.mu.Unlock()
@@ -352,7 +352,7 @@ func TestLiveInputQueuedCancellationNeverDispatches(t *testing.T) {
 	defer cancel()
 	result := make(chan error, 1)
 	go func() {
-		result <- lv.dispatchInputContext(ctx, "a", inputWithTestPicture(picture, LiveInput{Kind: "text", Text: "obsolete"}))
+		result <- lv.dispatchInputContext(ctx, "a", LiveInput{Kind: "text", Text: "obsolete"})
 	}()
 	deadline := time.After(time.Second)
 	for {
@@ -394,10 +394,10 @@ func TestLiveInputDetachCancelsInFlightPressThenReleases(t *testing.T) {
 		}
 		return nil
 	})
-	picture := installInputTestPicture(t, lv)
+	installInputTestPicture(t, lv)
 	result := make(chan error, 1)
 	go func() {
-		result <- lv.dispatchInput("a", inputWithTestPicture(picture, LiveInput{Kind: "key_down", Key: "Shift", Code: "ShiftLeft"}))
+		result <- lv.dispatchInput("a", LiveInput{Kind: "key_down", Key: "Shift", Code: "ShiftLeft"})
 	}()
 	<-entered
 	lv.detach("a")
@@ -421,8 +421,8 @@ func TestLiveInputTabRetirementReleasesOriginalTarget(t *testing.T) {
 		return nil
 	})
 	lv.tabCtx = oldTarget
-	picture := installInputTestPicture(t, lv)
-	if err := lv.dispatchInput("a", inputWithTestPicture(picture, LiveInput{Kind: "key_down", Key: "Shift", Code: "ShiftLeft"})); err != nil {
+	installInputTestPicture(t, lv)
+	if err := lv.dispatchInput("a", LiveInput{Kind: "key_down", Key: "Shift", Code: "ShiftLeft"}); err != nil {
 		t.Fatal(err)
 	}
 	lv.mu.Lock()
@@ -437,9 +437,9 @@ func TestLiveInputTabRetirementReleasesOriginalTarget(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("tab retirement did not release held key")
 	}
-	picture = installInputTestPicture(t, lv)
+	installInputTestPicture(t, lv)
 	// A subsequent request also waits for the cleanup worker's gate to drain.
-	if err := lv.dispatchInput("a", inputWithTestPicture(picture, LiveInput{Kind: "text", Text: "new tab"})); err != nil {
+	if err := lv.dispatchInput("a", LiveInput{Kind: "text", Text: "new tab"}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -457,14 +457,14 @@ func TestLiveInputUnmappedMouseReleaseRetriesBeforeNextCommand(t *testing.T) {
 		}
 		return nil
 	})
-	picture := installInputTestPicture(t, lv)
-	if err := lv.dispatchInput("a", inputWithTestPicture(picture, LiveInput{Kind: "mouse_down", Button: "left", HasXY: true, X: 10, Y: 20})); err != nil {
+	installInputTestPicture(t, lv)
+	if err := lv.dispatchInput("a", LiveInput{Kind: "mouse_down", Button: "left", HasXY: true, X: 10, Y: 20}); err != nil {
 		t.Fatal(err)
 	}
-	if err := lv.dispatchInput("a", inputWithTestPicture(picture, LiveInput{Kind: "mouse_up", Button: "left", HasXY: true, X: 30, Y: 40, CaptureWidth: 800, CaptureHeight: 600})); err == nil {
+	if err := lv.dispatchInput("a", LiveInput{Kind: "mouse_up", Button: "left", HasXY: true, X: 30, Y: 40, CaptureWidth: 800, CaptureHeight: 600}); err == nil {
 		t.Fatal("unknown coordinate mapping should reject pointer position")
 	}
-	if err := lv.dispatchInput("a", inputWithTestPicture(picture, LiveInput{Kind: "text", Text: "next"})); err != nil {
+	if err := lv.dispatchInput("a", LiveInput{Kind: "text", Text: "next"}); err != nil {
 		t.Fatal(err)
 	}
 	want := []string{"mousePressed", "mouseReleased", "text"}
@@ -476,11 +476,11 @@ func TestLiveInputUnmappedMouseReleaseRetriesBeforeNextCommand(t *testing.T) {
 func TestLiveInputKeyCodeIdentitySurvivesKeyCaseChange(t *testing.T) {
 	calls := 0
 	lv := newNavigateTestLiveView(t, func(context.Context, time.Duration, ...tabAction) error { calls++; return nil })
-	picture := installInputTestPicture(t, lv)
-	if err := lv.dispatchInput("a", inputWithTestPicture(picture, LiveInput{Kind: "key_down", Key: "A", KeyCode: 65})); err != nil {
+	installInputTestPicture(t, lv)
+	if err := lv.dispatchInput("a", LiveInput{Kind: "key_down", Key: "A", KeyCode: 65}); err != nil {
 		t.Fatal(err)
 	}
-	if err := lv.dispatchInput("a", inputWithTestPicture(picture, LiveInput{Kind: "key_up", Key: "a", KeyCode: 65})); err != nil {
+	if err := lv.dispatchInput("a", LiveInput{Kind: "key_up", Key: "a", KeyCode: 65}); err != nil {
 		t.Fatal(err)
 	}
 	lv.detach("a")
@@ -492,9 +492,9 @@ func TestLiveInputKeyCodeIdentitySurvivesKeyCaseChange(t *testing.T) {
 func TestLiveInputUnownedReleaseNeverReachesBrowser(t *testing.T) {
 	calls := 0
 	lv := newNavigateTestLiveView(t, func(context.Context, time.Duration, ...tabAction) error { calls++; return nil })
-	picture := installInputTestPicture(t, lv)
+	installInputTestPicture(t, lv)
 	for _, in := range []LiveInput{{Kind: "key_up", Key: "Shift", Code: "ShiftLeft"}, {Kind: "mouse_up", Button: "left", HasXY: true, X: 10, Y: 20}} {
-		if err := lv.dispatchInput("never-pressed", inputWithTestPicture(picture, in)); err != nil {
+		if err := lv.dispatchInput("never-pressed", in); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -509,8 +509,8 @@ func TestLiveInputRepeatedDetachDoesNotRepeatSuccessfulRelease(t *testing.T) {
 		sequence = append(sequence, fixtureCommand[input.DispatchMouseEventParams](actions[0]).Type)
 		return nil
 	})
-	picture := installInputTestPicture(t, lv)
-	if err := lv.dispatchInput("a", inputWithTestPicture(picture, LiveInput{Kind: "mouse_down", Button: "left", HasXY: true, X: 10, Y: 20})); err != nil {
+	installInputTestPicture(t, lv)
+	if err := lv.dispatchInput("a", LiveInput{Kind: "mouse_down", Button: "left", HasXY: true, X: 10, Y: 20}); err != nil {
 		t.Fatal(err)
 	}
 	lv.detach("a")
@@ -528,11 +528,11 @@ func TestLiveInputCleanupUsesSharedPointersLatestPosition(t *testing.T) {
 		}
 		return nil
 	})
-	picture := installInputTestPicture(t, lv)
-	if err := lv.dispatchInput("a", inputWithTestPicture(picture, LiveInput{Kind: "mouse_down", Button: "left", HasXY: true, X: 10, Y: 20})); err != nil {
+	installInputTestPicture(t, lv)
+	if err := lv.dispatchInput("a", LiveInput{Kind: "mouse_down", Button: "left", HasXY: true, X: 10, Y: 20}); err != nil {
 		t.Fatal(err)
 	}
-	if err := lv.dispatchInput("b", inputWithTestPicture(picture, LiveInput{Kind: "mouse_move", HasXY: true, X: 30, Y: 40})); err != nil {
+	if err := lv.dispatchInput("b", LiveInput{Kind: "mouse_move", HasXY: true, X: 30, Y: 40}); err != nil {
 		t.Fatal(err)
 	}
 	lv.detach("a")
@@ -572,11 +572,11 @@ func TestDispatchInput_TransientViewportMiss_StaysBenign(t *testing.T) {
 			return errors.New("simulated one-off CDP hiccup")
 		},
 	}
-	picture := installInputTestPicture(t, lv)
+	installInputTestPicture(t, lv)
 
-	err := lv.dispatchInput("v1", inputWithTestPicture(picture, LiveInput{
+	err := lv.dispatchInput("v1", LiveInput{
 		Kind: "mouse_down", HasXY: true, X: 10, Y: 10, CaptureWidth: 562, CaptureHeight: 562,
-	}))
+	})
 	require.Error(t, err)
 	require.True(t, IsBenignLiveInputError(err),
 		"a FIRST viewport-read miss is routinely transient (a cache invalidated by a legitimate "+
@@ -592,11 +592,11 @@ func TestDispatchInput_SustainedViewportFailure_EscalatesToRealError(t *testing.
 			return errors.New("simulated wedged CDP transport")
 		},
 	}
-	picture := installInputTestPicture(t, lv)
+	installInputTestPicture(t, lv)
 	in := LiveInput{Kind: "mouse_down", HasXY: true, X: 10, Y: 10, CaptureWidth: 562, CaptureHeight: 562}
 
 	// First failure: benign, and it arms the backoff.
-	require.True(t, IsBenignLiveInputError(lv.dispatchInput("v1", inputWithTestPicture(picture, in))))
+	require.True(t, IsBenignLiveInputError(lv.dispatchInput("v1", in)))
 
 	// Clear the backoff so the next event actually retries the fetch, the way
 	// a real client's event would once viewportInputFetchBackoff has elapsed.
@@ -604,7 +604,7 @@ func TestDispatchInput_SustainedViewportFailure_EscalatesToRealError(t *testing.
 	lv.nextFetchAfter = time.Time{}
 	lv.mu.Unlock()
 
-	err := lv.dispatchInput("v1", inputWithTestPicture(picture, in))
+	err := lv.dispatchInput("v1", in)
 	require.Error(t, err)
 	require.False(t, IsBenignLiveInputError(err),
 		"a SECOND consecutive failure is no longer plausibly transient — it must reach the user, "+
