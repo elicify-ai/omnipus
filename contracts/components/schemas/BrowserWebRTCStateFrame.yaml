@@ -94,12 +94,6 @@ properties:
       makes the sentence actionable. Absent when the enum alone fully explains
       the state (disabled / lite_build / not_capable) or on a success frame.
 
-  has_audio:
-    type: boolean
-    description: >-
-      True if the active (or about-to-be-offered) media includes an audio
-      track from the captured tab. Absent/false when audio is unavailable
-      or not yet known.
   active:
     type: boolean
     description: >-

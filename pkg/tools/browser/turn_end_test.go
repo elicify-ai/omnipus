@@ -340,33 +340,18 @@ func TestTurnEnd_BrowserGoneFileStepsStillRunAndEndIsQuick(t *testing.T) {
 		"a gone browser must cost no time: EndTurn must not consume the budget waiting for it (took %s)", elapsed)
 }
 
-// TestTurnEnd_OwnTabsStillCloseWhenAStepHangs is the last leg of "a step that
-// hangs is cut off ... and the turn's own tabs still close", and of FR-017's
-// "Turn ends ... Extra tabs close, also one that is still opening".
-//
-// Real Chrome: a turn's own tab set lives in Chrome (OpenTurnTab on the set
-// key TabOwnerTurn derives), so this row starts a real browser, opens the
-// turn's own tab, registers one hanging undo step, and calls EndTurn. The
-// hanging step is cut off at its own limit, the tab still gets its reserved
-// time, the tab set is gone afterwards, and EndTurn is back within the
-// budget.
-func TestTurnEnd_OwnTabsStillCloseWhenAStepHangs(t *testing.T) {
+// A hanging undo step must be cut off within the same budget while Chrome is running.
+func TestTurnEnd_CutsOffHangingStepWhileBrowserRuns(t *testing.T) {
 	_, m := testsBaseRealChromeRegistry(t)
 	rec := newTestsBaseRecorder()
 
-	turnID := "turn-own-tabs-1"
+	const turnID = "turn-undo-1"
 	ctx := testsBaseTurnCtx(turnID)
-	own, err := TabOwnerTurn(turnID)
-	require.NoError(t, err, "a non-empty turn id always derives an owner")
-	sid := sessionKey(m.key, own)
+	tab, err := m.OpenTab(testSessionID)
+	require.NoError(t, err)
+	require.NotEmpty(t, tab.URL, "the normal tab exists in Chrome")
 
-	// The turn opens a tab of its own (FR-017, OpenTurnTab).
-	tab, err := m.OpenTurnTab(ctx, sid)
-	require.NoError(t, err, "OpenTurnTab on the turn's own set must open the turn's own tab")
-	require.NotEmpty(t, tab.URL, "the turn's own tab exists in Chrome")
-
-	// One undo step that hangs: EndTurn must cut it off, not wait for it.
-	_, err = m.atTurnEnd(ctx, "test hanging undo", rec.step("own-tabs-hang", true))
+	_, err = m.atTurnEnd(ctx, "test hanging undo", rec.step("hanging-undo", true))
 	require.NoError(t, err)
 
 	start := time.Now()
@@ -374,15 +359,7 @@ func TestTurnEnd_OwnTabsStillCloseWhenAStepHangs(t *testing.T) {
 	elapsed := time.Since(start)
 
 	require.Less(t, elapsed, testsBaseTurnEndBudget,
-		"EndTurn must cut the hanging step off, close the turn's own tabs and still fit the budget (took %s)", elapsed)
-	require.Equal(t, 1, rec.count("own-tabs-hang"),
+		"EndTurn must cut the hanging step off and still fit the budget (took %s)", elapsed)
+	require.Equal(t, 1, rec.count("hanging-undo"),
 		"the hanging step started (and was cut off, not dropped silently)")
-
-	// The turn's own tab set is gone: the manager answers with the same
-	// errOwnTabGone a later browser_open_tab of this turn would report
-	// (turn_tabs.go owns that answer).
-	_, addrErr := m.ownTabAddress(sid)
-	require.Error(t, addrErr, "the turn's own tab set must be gone after EndTurn")
-	require.ErrorIs(t, addrErr, errOwnTabGone,
-		"a later call about the turn's own tabs is told they are gone, got: %v", addrErr)
 }

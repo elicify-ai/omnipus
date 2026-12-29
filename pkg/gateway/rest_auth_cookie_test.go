@@ -13,6 +13,8 @@ package gateway
 // multi-account machinery.)
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -69,7 +71,7 @@ func loadDiskUsers(t *testing.T, dir string) []map[string]any {
 // Then Set-Cookie includes omnipus-session (HttpOnly, SameSite=Strict, Path=/,
 // Max-Age=86400) and __Host-csrf (or csrf on plain HTTP).
 // Disk state (FR-100, spec line 287): a browser_sessions.json entry exists
-// whose hash bcrypt-validates against the cookie's secret part (FR-077).
+// whose hash is the hex SHA-256 digest of the cookie's secret part (FR-077).
 // Traces to: path-sandbox-and-capability-tiers-spec.md
 // ---------------------------------------------------------------------------
 
@@ -127,7 +129,7 @@ func TestHandleLogin_IssuesSessionCookie(t *testing.T) {
 	// Disk state (FR-100, spec line 287): the sign-in lives in its own file
 	// browser_sessions.json, never in config.json — the old single-slot
 	// session_token_hash is removed (P3-B, spec line 289), so the login's
-	// persistence oracle is a store entry whose hash bcrypt-validates the
+	// persistence oracle is a store entry whose hash is the hex SHA-256 digest of the
 	// cookie's secret part (FR-077, the `<id>.<secret>` cookie form).
 	entries := browserSessionEntriesOnDisk(t, tmpDir, "cookieuser")
 	require.Len(t, entries, 1, "the login must store its sign-in in browser_sessions.json (FR-100)")
@@ -135,9 +137,13 @@ func TestHandleLogin_IssuesSessionCookie(t *testing.T) {
 	require.True(t, splitOK, "the issued cookie must carry the <id>.<secret> form (FR-077)")
 	require.Equal(t, entries[0]["id"], id, "the store entry's id is the cookie's id prefix")
 	entryHash, _ := entries[0]["hash"].(string)
-	require.NotEmpty(t, entryHash, "the store entry carries the bcrypt hash of the secret part")
-	assert.NoError(t, bcrypt.CompareHashAndPassword([]byte(entryHash), []byte(secret)),
-		"the store entry's hash must bcrypt-validate the cookie's secret part (FR-077)")
+	require.NotEmpty(t, entryHash, "the store entry carries the encoded digest of the secret part")
+	digest := sha256.Sum256([]byte(secret))
+	assert.Equal(t, hex.EncodeToString(digest[:]), entryHash,
+		"the store entry must hold SHA-256 of the cookie's secret part only")
+	wrong, result := api.signInStore().Authenticate(id + "." + laneCWrongSecret(secret))
+	require.Nil(t, wrong, "a correct id alone must not authenticate")
+	require.Equal(t, browsersession.AuthNone, result, "the wrong secret must be refused")
 }
 
 func TestHandleLogin_BothCookiesEmitted(t *testing.T) {

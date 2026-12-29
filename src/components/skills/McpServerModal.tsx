@@ -52,6 +52,8 @@ interface McpServerModalProps {
   onOpenChange: (open: boolean) => void
   /** When provided the modal opens in edit mode, pre-populated from this server. */
   initialServer?: McpServer
+  /** Called once with the new server after it was added. */
+  onAdded?: (server: McpServer) => void
 }
 
 type ConnectMode = 'local' | 'network'
@@ -162,7 +164,7 @@ function invalidateMcpToolCaches(queryClient: ReturnType<typeof useQueryClient>)
   queryClient.invalidateQueries({ queryKey: ['tools'] }) // the plain tool list (GET /tools)
 }
 
-export function McpServerModal({ open, onOpenChange, initialServer }: McpServerModalProps) {
+export function McpServerModal({ open, onOpenChange, initialServer, onAdded }: McpServerModalProps) {
   const queryClient = useQueryClient()
   const { addToast } = useUiStore()
 
@@ -255,6 +257,7 @@ export function McpServerModal({ open, onOpenChange, initialServer }: McpServerM
     },
     onSuccess: (server) => {
       invalidateMcpToolCaches(queryClient)
+      onAdded?.(server)
       // Config write can succeed while the live connect does not — 'error' (bad
       // command/URL, auth, network) and 'disconnected' (e.g. MCP globally
       // disabled, not yet reconciled) both mean "not actually usable yet".
