@@ -21,6 +21,7 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -78,14 +79,19 @@ import (
 // terminal status is written, and the loop's own Close drains the executor at the end of the
 // test. Dispatching again while the previous run still holds its slot is the retryable
 // ErrDispatchCapReached, which the dispatch below retries.
-func runRealUnattendedTask(t *testing.T, al *AgentLoop, agentID, prompt string) string {
+func runRealUnattendedTask(t *testing.T, al *AgentLoop, agentID, prompt string, checked ...bool) string {
+	t.Helper()
+	return runLegacyTaskWithAnswer2305(t, al, agentID, prompt, nil, checked...)
+}
+
+func runLegacyTaskWithAnswer2305(t *testing.T, al *AgentLoop, agentID, prompt string, beforeAnswer func(string), checked ...bool) string {
 	t.Helper()
 	executor := GetTaskExecutor(al)
 	require.NotNil(t, GetTaskStore(al), "fixture: the loop owns the real task store")
 	require.NotNil(t, executor, "fixture: the loop owns the real task executor")
 
 	oneAttempt := 1
-	runner := createTaskWithGoal(t, al, &task.Task{
+	record := &task.Task{
 		Title:       "Unattended run of " + agentID,
 		Prompt:      prompt,
 		Description: "The task whose real run is the unattended turn under test.",
@@ -96,7 +102,14 @@ func runRealUnattendedTask(t *testing.T, al *AgentLoop, agentID, prompt string) 
 		Status:      task.StatusNext,
 		MaxAttempts: &oneAttempt,
 		Criteria:    []task.AcceptanceCriterion{proseCriterion("c1", "The one scripted model turn of this task has run.")},
-	}, "The one scripted model turn of this task has run.")
+	}
+	if len(checked) > 0 && checked[0] {
+		require.NoError(t, json.Unmarshal([]byte(`{"ask_before_approval_steps":true}`), record))
+	}
+	runner := createTaskWithGoal(t, al, record, "The one scripted model turn of this task has run.")
+	if len(checked) > 0 && checked[0] {
+		requireTaskBoxOn2305(t, runner)
+	}
 	// A dispatch whose predecessor on this loop has not yet released its dispatch slot gets
 	// ErrDispatchCapReached ("retry later": the executor's documented, retryable refusal), so
 	// that one error is retried and nothing else is: any other refusal fails the fixture.
@@ -113,6 +126,9 @@ func runRealUnattendedTask(t *testing.T, al *AgentLoop, agentID, prompt string) 
 		time.Sleep(20 * time.Millisecond)
 	}
 
+	if beforeAnswer != nil {
+		beforeAnswer(runner.ID)
+	}
 	final := waitForUnattendedRunEnd(t, al, runner.ID)
 	require.NotEmpty(t, final.SessionID,
 		"fixture: the task run never reached a session, so nothing was observed (task result: %q)", final.Result)
@@ -150,4 +166,16 @@ func waitForUnattendedRunEnd(t *testing.T, al *AgentLoop, taskID string) *task.T
 	t.Fatalf("the task run did not reach a terminal status within 30 s: status %q, %d attempt(s), result %q",
 		got.Status, got.AttemptCount, got.Result)
 	return nil
+}
+
+func settleLegacyTaskCard2305(t *testing.T, al *AgentLoop, a *taskApprovalAnswers2305, id, tool string, yes bool) {
+	t.Helper()
+	req := awaitTaskApprovalRequest2305(t, a)
+	require.Equal(t, tool, req.ToolName)
+	stored, err := GetTaskStore(al).Get(id)
+	require.NoError(t, err)
+	require.Equal(t, task.StatusInProgress, stored.Status)
+	require.Equal(t, stored.SessionID, req.SessionID, "the pending approval belongs to the task run")
+	require.NotEmpty(t, req.ToolCallID)
+	req.answer <- yes
 }
