@@ -115,12 +115,28 @@ func (r twoListResolver) LookupIPAddr(context.Context, string) ([]net.IPAddr, er
 	return addrs, nil
 }
 
+type liveSettingsLookupFunc func(context.Context, string) ([]net.IPAddr, error)
+
+func (lookup liveSettingsLookupFunc) LookupIPAddr(ctx context.Context, host string) ([]net.IPAddr, error) {
+	return lookup(ctx, host)
+}
+
 // TestCheckHost_OneListPerDecision: the host has an address that is not on the
 // first list and another that is not on the second. Neither list allows it, so
 // a change in the middle of the check must not let it through either.
 func TestCheckHost_OneListPerDecision(t *testing.T) {
 	first := []string{"10.1.0.1", "10.2.0.1"}
 	second := []string{"10.3.0.1", "10.2.0.1"}
+	t.Run("list changes during lookup", func(t *testing.T) {
+		checker := NewSSRFChecker(first)
+		checker.SetResolver(liveSettingsLookupFunc(func(_ context.Context, _ string) ([]net.IPAddr, error) {
+			checker.SetAllowInternal(second)
+			return []net.IPAddr{{IP: net.ParseIP("10.1.0.1")}, {IP: net.ParseIP("10.3.0.1")}}, nil
+		}))
+		_, err := checker.CheckHost(t.Context(), "service.example")
+		require.True(t, IsBlockedAddress(err), "got %v", err)
+		require.ErrorContains(t, err, "resolved to blocked IP 10.1.0.1:")
+	})
 	for range 30 {
 		checker := NewSSRFChecker(first)
 		changed := make(chan struct{})
@@ -150,11 +166,19 @@ func TestAllowListNotes(t *testing.T) {
 
 // TestLiveSettings_ChangeWhileInUse is for the race detector.
 func TestLiveSettings_ChangeWhileInUse(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	requestInFlight := make(chan struct{})
+	releaseRequest := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/held" {
+			close(requestInFlight)
+			<-releaseRequest
+		}
 		_, err := io.WriteString(w, "ok")
 		assert.NoError(t, err)
 	}))
-	defer srv.Close()
+	t.Cleanup(srv.Close)
+	release := sync.OnceFunc(func() { close(releaseRequest) })
+	defer release()
 	checker := NewSSRFChecker([]string{"127.0.0.1"})
 	client := checker.SafeClient()
 	guard := NewPromptGuard(StrictnessLow)
@@ -165,11 +189,29 @@ func TestLiveSettings_ChangeWhileInUse(t *testing.T) {
 		close(stop)
 		wg.Wait()
 	})
+
+	heldResult := make(chan error, 1)
+	wg.Go(func() {
+		resp, err := client.Get(srv.URL + "/held")
+		if err == nil {
+			_, err = io.Copy(io.Discard, resp.Body)
+			err = errors.Join(err, resp.Body.Close())
+		}
+		heldResult <- err
+	})
+	select {
+	case <-requestInFlight:
+	case err := <-heldResult:
+		t.Fatalf("held request ended before reaching the server: %v", err)
+	}
+
+	start := make(chan struct{})
 	for range 4 {
 		wg.Add(1)
 		reading.Add(1)
 		go func() {
 			defer wg.Done()
+			<-start
 			for first := true; ; first = false {
 				select {
 				case <-stop:
@@ -190,8 +232,14 @@ func TestLiveSettings_ChangeWhileInUse(t *testing.T) {
 			}
 		}()
 	}
-	reading.Wait() // every reader is at work before the first change
-	for i := range 100 {
+	const changes = 100
+	for i := range changes {
+		switch i {
+		case 1:
+			close(start)
+		case changes - 1:
+			reading.Wait()
+		}
 		if i%2 == 0 {
 			checker.SetAllowInternal(nil)
 			guard.SetStrictness(StrictnessHigh)
@@ -200,4 +248,6 @@ func TestLiveSettings_ChangeWhileInUse(t *testing.T) {
 			guard.SetStrictness(StrictnessLow)
 		}
 	}
+	release()
+	require.NoError(t, <-heldResult)
 }
