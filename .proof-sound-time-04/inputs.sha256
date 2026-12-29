@@ -1,0 +1,12 @@
+6dd84f150bd5cb5f6f5246630f45db7f3e56ad8936821e4c16cd35c641117dcb  .proof-sound-time-04/apply.py
+18dcf2e03b7a52f9a1cac4f854992c0a6e0a398c1ae37321504956a3a26bf4f2  .proof-sound-time-04/relay.go.in
+8d8d9f7ad078d9de8cb73f8fa4291149d9b1ac9aac08cf4277e3e73ea7e970e3  .proof-sound-time-04/relay_test.go.in
+e077137502f78afa0b2a2e333aeafab81780e18c2f75b789aef505c862e39a48  .proof-sound-time-04/opus-frames.json
+541a33e78aa3f827fba9c4a369c67911859c1fc4307b0208adb1c4c27450d37b  .proof-sound-time-04/arithmetic.mjs
+70b1af283279058b01fc3709e451ffb23290b1be2268794a17124c95d94af758  .proof-sound-time-04/playwright-arithmetic.mjs
+8be73b6d484892d61c2e4eece0d68bf9afbefcab2ef75adeb45e955f165f0369  .proof-sound-time-04/start.sh
+7288bc5341b40d107c141cc845012eff4e91d7635908a4697462f11a0fa3cf82  .proof-sound-time-04/score.py
+d14c1f424d609ce9a42f0bbc5cd9ff6e63dc2e29d3f5c5ffac58dd26deb19196  .proof-sound-time-04/check-score.py
+f4515b09f65e0a0ec0dce08d00c4c41bfddd46cab878007510f06d73346b28b8  .proof-sound-time-04/tones.py
+f635e721febbb4d61bb999708f19c525c00a49345ab2cdab566edb508740203a  .proof-sound-time-04/three.sha256
+af50ac2142eeaf459d7cceced297f7d81a3dc33cb83ad67465549b154bcc3d0e  .proof-sound-time-04/relay-base.sha256

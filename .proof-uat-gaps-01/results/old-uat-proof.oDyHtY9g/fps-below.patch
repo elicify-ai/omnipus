@@ -1,0 +1,27 @@
+--- a/tests/e2e/uat-browser-panel.spec.ts
++++ b/tests/e2e/uat-browser-panel.spec.ts
+@@ -582,10 +582,24 @@
+       const stopPresentation = await recordScrollPresentation(video);
+       const decodedBefore = await decodedFrames(video);
+       const started = Date.now();
++      await page.evaluate(() => {
++        const v = document.querySelector('video') as HTMLVideoElement | null;
++        if (!v) throw new Error('audit fault: no video');
++        const pulse = window.setInterval(() => {
++          v.pause();
++          window.setTimeout(() => { void v.play(); }, 40);
++        }, 200);
++        (window as unknown as { __auditPulse?: number }).__auditPulse = pulse;
++      }); // AUDIT FAULT: decoded picture drops to about 6 frames a second while scrolling
+       for (let i = 0; i < 50; i += 1) {
+         await page.mouse.wheel(0, 120);
+         await page.waitForTimeout(180);
+       }
++      await page.evaluate(() => {
++        clearInterval((window as unknown as { __auditPulse?: number }).__auditPulse);
++        const v = document.querySelector('video') as HTMLVideoElement | null;
++        void v?.play();
++      });
+       const scrollSeconds = (Date.now() - started) / 1000;
+       const fps = ((await decodedFrames(video)) - decodedBefore) / scrollSeconds;
+       const presentation = await stopPresentation();

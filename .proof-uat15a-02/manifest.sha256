@@ -1,0 +1,6 @@
+b823f2c213a76e075b5d97bb2352cfca81b4f6fabfde839b55fe573ce9d5e8a3  package-lock.json
+af89f4e68324d3ae601ce9ad5579cbe2e019e9328764e67dda77c327b1e3345e  go.mod
+89e38987501b311dde4c3f54b43f834df0b06fc759e459dfc72dfb2e6008078b  tests/e2e/uat-browser-panel.spec.ts
+0d5f298493d4d939e0720fcc5782de48d00f1b989ec9e3b7713c26aca4c30b28  tests/e2e/fixtures/skip-tracking.ts
+da551846bd243280ac37805c552fd216fa1d9da9fcb20a88fc30d6d078df7361  tests/e2e/fixtures/old-live-panel.config.ts
+ef9923d0482323bc715d25965f266f6dbf519eccc9dd0e799a983562c86d36cb  tests/e2e/fixtures/old-live-panel.ts

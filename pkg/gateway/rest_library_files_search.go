@@ -612,9 +612,7 @@ func emptyFileSearchResponse(opts filegrep.Options) gen.FileSearchResponse {
 // the config backups, entities/ and system/audit.jsonl greppable through this
 // endpoint, excerpt lines and all. That shape is a first-class supported
 // installation ($OMNIPUS_HOME is an env var; /srv/omnipus with a mount on
-// /srv is as valid as ~/.omnipus), and CheckMountTarget's warning promises the
-// operator that "the installation's own secrets remain protected independently
-// of this mount".
+// /srv is as valid as ~/.omnipus).
 //
 // The policy's WorkDir is this workspace's own work tree, so IsCarveOut's
 // own-tree exception keeps the workspace's own files searchable while every

@@ -1,0 +1,236 @@
+package webrtc
+
+import (
+	_ "embed"
+	"encoding/json"
+	"fmt"
+	"os"
+	"strconv"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/pion/rtp"
+	pion "github.com/pion/webrtc/v4"
+)
+
+// This file is compiled only in a disposable proof copy.
+//go:embed sound_proof_opus.json
+var soundProofOpus []byte
+
+const (
+	proofFrame = 20 * time.Millisecond
+	proofClock = 48000
+	proofTicks = 960
+	proofPictureWait = 3 * time.Second
+)
+
+type soundProof struct {
+	mu sync.Mutex
+	active atomic.Bool
+	old, viewer, mode string
+	needed time.Duration
+	frames [][]byte
+	eligible, closed bool
+	next int
+	pulse *proofPulse
+}
+
+type proofPulse struct {
+	id int
+	target string
+	started time.Time
+	first, ready, picture, cancel chan struct{}
+	pictureAt time.Time // Published by closing picture.
+}
+
+type proofPacket struct {
+	at time.Time
+	sequence uint16
+	timestamp uint32
+	bytes int
+}
+
+// ArmSoundProof pins A to the actual fixture target; it never guesses tab order.
+func (s *Session) ArmSoundProof(old, viewer string) error {
+	ms, err := strconv.Atoi(os.Getenv("SOUND_PROOF_MS"))
+	if err != nil { return fmt.Errorf("invalid sound proof duration: %w", err) }
+	return s.proof.arm(old, viewer, os.Getenv("SOUND_PROOF_MODE"), time.Duration(ms)*time.Millisecond)
+}
+
+func (p *soundProof) arm(old, viewer, mode string, duration time.Duration) error {
+	if old == "" || viewer == "" { return fmt.Errorf("sound proof: missing old target or viewer") }
+	if duration != 150*time.Millisecond && !(mode == "old" && duration == 100*time.Millisecond) && !(mode == "early" && duration == 120*time.Millisecond) { return fmt.Errorf("sound proof: unsupported duration for %s", mode) }
+	var hz string
+	switch mode {
+	case "old": hz = "440"
+	case "early": hz = "880"
+	default: return fmt.Errorf("sound proof: direction must be old or early")
+	}
+	var tones map[string][][]byte
+	if err := json.Unmarshal(soundProofOpus, &tones); err != nil { return err }
+	if len(tones[hz]) != 40 { return fmt.Errorf("sound proof: missing 40 packets for %s Hz", hz) }
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.old != "" || p.closed { return fmt.Errorf("sound proof: session not available to arm") }
+	p.old, p.viewer, p.mode, p.needed, p.frames, p.eligible = old, viewer, mode, duration, tones[hz], true
+	return nil
+}
+
+func (s *Session) proofSelected() string {
+	s.sound.mu.Lock()
+	defer s.sound.mu.Unlock()
+	return s.sound.shown
+}
+
+// While a departure is pending, withhold normal audio from the selected
+// target so it cannot produce an independent lead before the proof train.
+func (p *soundProof) allowRealAudio(shown string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.old == "" || (!p.active.Load() && !(p.eligible && shown != "" && shown != p.old))
+}
+
+// Runs outside either media writer lock. Duplicate feeds for the same target
+// wait on the same release; one transition cannot restart the proof clock.
+func (p *soundProof) beforeVideo(s *Session, target string) {
+	if target == "" || s.proofSelected() != target { return }
+	p.mu.Lock()
+	if p.old == "" || p.old == target || p.closed { p.mu.Unlock(); return }
+	x := p.pulse
+	if x == nil && p.eligible {
+		p.next++
+		x = &proofPulse{id:p.next,target:target,started:time.Now(),first:make(chan struct{}),ready:make(chan struct{}),picture:make(chan struct{}),cancel:make(chan struct{})}
+		p.eligible, p.pulse = false, x
+		p.active.Store(true)
+		go p.run(s,x)
+	}
+	mode := p.mode
+	p.mu.Unlock()
+	if x == nil || x.target != target { return }
+	allow := x.first
+	if mode == "early" { allow = x.ready }
+	<-allow
+}
+
+func (p *soundProof) pictureSent(target string, now time.Time) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.old == "" || p.closed { return }
+	if target == p.old && p.pulse == nil { p.eligible = true; return }
+	x := p.pulse
+	if x != nil && x.target == target && x.pictureAt.IsZero() {
+		x.pictureAt = now
+		close(x.picture)
+	}
+}
+
+func (p *soundProof) stop() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !p.closed && p.pulse != nil { close(p.pulse.cancel) }
+	p.closed = true
+}
+
+func (p *soundProof) run(s *Session, x *proofPulse) {
+	var first, ready sync.Once
+	finish := func() {
+		p.mu.Lock()
+		p.active.Store(false)
+		p.pulse = nil
+		p.mu.Unlock()
+		first.Do(func(){close(x.first)})
+		ready.Do(func(){close(x.ready)})
+	}
+	defer finish()
+	packets, err := p.sendTrain(s, x, &first)
+	if err == nil && p.mode == "early" {
+		ready.Do(func(){close(x.ready)})
+		select {
+		case <-x.picture:
+		case <-x.cancel: err = fmt.Errorf("session closed before picture")
+		case <-time.After(proofPictureWait): err = fmt.Errorf("no picture after release")
+		}
+	}
+	if err != nil {
+		fmt.Printf("SOUND_PROOF invalid id=%d mode=%s ms=%d writes=%d error=%q\n", x.id, p.mode, p.needed.Milliseconds(), len(packets), err)
+		return
+	}
+	for _, v := range packets {
+		fmt.Printf("SOUND_PROOF packet id=%d us=%d seq=%d rtp=%d bytes=%d\n", x.id, v.at.Sub(x.started).Microseconds(), v.sequence, v.timestamp, v.bytes)
+	}
+	fmt.Printf("SOUND_PROOF picture id=%d mode=%s ms=%d us=%d\n", x.id, p.mode, p.needed.Milliseconds(), x.pictureAt.Sub(x.started).Microseconds())
+}
+
+func (p *soundProof) sendTrain(s *Session, x *proofPulse, first *sync.Once) ([]proofPacket,error) {
+	deadline := x.started.Add(proofPictureWait)
+	var packets []proofPacket
+	var picture time.Time
+	for {
+		select {
+		case <-x.cancel: return packets, fmt.Errorf("session closed")
+		case <-x.picture: picture = x.pictureAt
+		default:
+		}
+		now := time.Now()
+		if now.After(deadline) || s.proofSelected() != x.target { return packets, fmt.Errorf("selected target changed or picture deadline missed") }
+		count := len(packets)
+		if count > 0 {
+			last := packets[count-1].at
+			if p.mode == "early" {
+				end := packets[0].at.Add(p.needed)
+				if !last.Add(proofFrame).Before(end) && time.Duration(count)*proofFrame >= p.needed {
+					return packets, proofWait(x, end)
+				}
+			} else if !picture.IsZero() && !last.Before(picture) && !last.Add(proofFrame).Before(picture.Add(p.needed)) &&
+				!packets[0].at.Add(time.Duration(count)*proofFrame).Before(picture.Add(p.needed)) {
+				return packets, proofWait(x, last.Add(proofFrame))
+			}
+			if err := proofWait(x, last.Add(proofFrame)); err != nil { return packets, err }
+			// Check again after sleeping, before counting a successful write.
+			if s.proofSelected() != x.target { return packets, fmt.Errorf("selected target changed") }
+		}
+		v, err := s.writeProofPacket(p.viewer, p.frames[count%len(p.frames)], count == 0)
+		if err != nil { return packets, err }
+		packets = append(packets, v)
+		first.Do(func(){close(x.first)})
+	}
+}
+
+func proofWait(x *proofPulse, until time.Time) error {
+	timer := time.NewTimer(time.Until(until))
+	defer timer.Stop()
+	select {
+	case <-timer.C: return nil
+	case <-x.cancel: return fmt.Errorf("session closed")
+	}
+}
+
+// Use the permanent shared audio track, not an ingest token. Both writers
+// share this lock and high-water marks; normal forwarding remaps on return.
+func (s *Session) writeProofPacket(viewer string, payload []byte, first bool) (proofPacket,error) {
+	s.viewersMu.Lock()
+	vc := s.viewers[viewer]
+	s.viewersMu.Unlock()
+	if vc == nil || vc.pc.ConnectionState() != pion.PeerConnectionStateConnected {
+		return proofPacket{}, fmt.Errorf("proof viewer not connected")
+	}
+	f := &s.audioForward
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	now := time.Now()
+	if !f.haveTimestamp { return proofPacket{}, fmt.Errorf("proof needs a prior real audio packet") }
+	ticks := uint32(proofTicks)
+	if first {
+		elapsed := now.Sub(f.lastAt)
+		if elapsed > time.Hour { return proofPacket{}, fmt.Errorf("prior audio clock is stale") }
+		if elapsed > proofFrame { ticks = uint32(elapsed.Seconds()*proofClock) }
+	}
+	pkt := &rtp.Packet{Header:rtp.Header{Version:2, SequenceNumber:uint16(f.lastSeq.Load())+1, Timestamp:f.lastTimestamp+ticks}, Payload:payload}
+	if err := s.audioTrack.WriteRTP(pkt); err != nil { return proofPacket{}, fmt.Errorf("proof audio write: %w",err) }
+	f.lastSeq.Store(uint32(pkt.SequenceNumber))
+	f.seq = seqRewriter{lastOut:&f.lastSeq}
+	f.lastTimestamp, f.lastAt = pkt.Timestamp, now
+	f.offsetReady, f.haveForwarded = false,false
+	return proofPacket{at:time.Now(),sequence:pkt.SequenceNumber,timestamp:pkt.Timestamp,bytes:len(payload)},nil
+}

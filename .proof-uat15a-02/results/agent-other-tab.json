@@ -1,0 +1,200 @@
+{
+  "config": {
+    "argv": [
+      "/opt/hostedtoolcache/node/22.24.0/x64/bin/node",
+      "/home/runner/work/_temp/old-uat-gh.Roqb5YZQ/src/node_modules/.bin/playwright",
+      "test",
+      "tests/e2e/uat-browser-panel.spec.ts",
+      "--config",
+      "tests/e2e/fixtures/old-live-panel.config.ts",
+      "--project",
+      "chromium",
+      "--workers",
+      "1",
+      "--retries",
+      "0",
+      "--repeat-each",
+      "1",
+      "--grep",
+      "UAT-15 \\(agent half\\) —",
+      "--output",
+      "/home/runner/work/_temp/old-uat-gh.Roqb5YZQ/agent-other-tab",
+      "--reporter=list,json"
+    ],
+    "configFile": "/home/runner/work/_temp/old-uat-gh.Roqb5YZQ/src/tests/e2e/fixtures/old-live-panel.config.ts",
+    "rootDir": "/home/runner/work/_temp/old-uat-gh.Roqb5YZQ/src/tests/e2e",
+    "failOnFlakyTests": false,
+    "forbidOnly": false,
+    "fullyParallel": false,
+    "globalSetup": null,
+    "globalTeardown": null,
+    "globalTimeout": 0,
+    "grep": {},
+    "grepInvert": null,
+    "maxFailures": 0,
+    "metadata": {
+      "ci": {
+        "commitHref": "https://github.com/elicify-ai/omnipus/commit/2d8bb45f8fc5ad08354815ce3c4867edb67996fe",
+        "commitHash": "2d8bb45f8fc5ad08354815ce3c4867edb67996fe",
+        "buildHref": "https://github.com/elicify-ai/omnipus/actions/runs/52592449992"
+      },
+      "actualWorkers": 1
+    },
+    "preserveOutput": "always",
+    "projects": [
+      {
+        "outputDir": "/home/runner/work/_temp/old-uat-gh.Roqb5YZQ/agent-other-tab",
+        "repeatEach": 1,
+        "retries": 0,
+        "metadata": {
+          "ci": {
+            "commitHref": "https://github.com/elicify-ai/omnipus/commit/2d8bb45f8fc5ad08354815ce3c4867edb67996fe",
+            "commitHash": "2d8bb45f8fc5ad08354815ce3c4867edb67996fe",
+            "buildHref": "https://github.com/elicify-ai/omnipus/actions/runs/52592449992"
+          },
+          "actualWorkers": 1
+        },
+        "id": "chromium",
+        "name": "chromium",
+        "testDir": "/home/runner/work/_temp/old-uat-gh.Roqb5YZQ/src/tests/e2e",
+        "testIgnore": [],
+        "testMatch": [
+          "**/uat-browser-panel.spec.ts"
+        ],
+        "timeout": 30000
+      }
+    ],
+    "quiet": false,
+    "reporter": [
+      [
+        "list"
+      ],
+      [
+        "json"
+      ]
+    ],
+    "reportSlowTests": {
+      "max": 5,
+      "threshold": 300000
+    },
+    "shard": null,
+    "tags": [],
+    "updateSnapshots": "missing",
+    "updateSourceMethod": "patch",
+    "version": "1.61.1",
+    "workers": 1,
+    "webServer": null
+  },
+  "suites": [
+    {
+      "title": "uat-browser-panel.spec.ts",
+      "file": "uat-browser-panel.spec.ts",
+      "column": 0,
+      "line": 0,
+      "specs": [],
+      "suites": [
+        {
+          "title": "UAT Group C — the live browser panel",
+          "file": "uat-browser-panel.spec.ts",
+          "line": 719,
+          "column": 6,
+          "specs": [
+            {
+              "title": "UAT-15 (agent half) — the agent continues without a prompt and looks after a person switches tabs",
+              "ok": false,
+              "tags": [],
+              "tests": [
+                {
+                  "timeout": 420000,
+                  "annotations": [],
+                  "expectedStatus": "passed",
+                  "projectId": "chromium",
+                  "projectName": "chromium",
+                  "results": [
+                    {
+                      "workerIndex": 0,
+                      "parallelIndex": 0,
+                      "status": "failed",
+                      "duration": 18648,
+                      "error": {
+                        "message": "Error: the agent acts in A after the person’s click, without any handback or new message\n\nthe agent acts in A after the person’s click, without any handback or new message\n\n\u001b[2mexpect(\u001b[22m\u001b[31mreceived\u001b[39m\u001b[2m).\u001b[22mtoEqual\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m) // deep equality\u001b[22m\n\n\u001b[32m- Expected  - 2\u001b[39m\n\u001b[31m+ Received  + 2\u001b[39m\n\n\u001b[2m  Array [\u001b[22m\n\u001b[2m    Object {\u001b[22m\n\u001b[2m      \"kind\": \"agent-click\",\u001b[22m\n\u001b[32m-     \"route\": \"shared-a\",\u001b[39m\n\u001b[32m-     \"value\": \"agent-a\",\u001b[39m\n\u001b[31m+     \"route\": \"shared-b\",\u001b[39m\n\u001b[31m+     \"value\": \"agent-b\",\u001b[39m\n\u001b[2m    },\u001b[22m\n\u001b[2m  ]\u001b[22m\n\nCall Log:\n- Timeout 5000ms exceeded while waiting on the predicate",
+                        "stack": "Error: the agent acts in A after the person’s click, without any handback or new message\n\nthe agent acts in A after the person’s click, without any handback or new message\n\n\u001b[2mexpect(\u001b[22m\u001b[31mreceived\u001b[39m\u001b[2m).\u001b[22mtoEqual\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m) // deep equality\u001b[22m\n\n\u001b[32m- Expected  - 2\u001b[39m\n\u001b[31m+ Received  + 2\u001b[39m\n\n\u001b[2m  Array [\u001b[22m\n\u001b[2m    Object {\u001b[22m\n\u001b[2m      \"kind\": \"agent-click\",\u001b[22m\n\u001b[32m-     \"route\": \"shared-a\",\u001b[39m\n\u001b[32m-     \"value\": \"agent-a\",\u001b[39m\n\u001b[31m+     \"route\": \"shared-b\",\u001b[39m\n\u001b[31m+     \"value\": \"agent-b\",\u001b[39m\n\u001b[2m    },\u001b[22m\n\u001b[2m  ]\u001b[22m\n\nCall Log:\n- Timeout 5000ms exceeded while waiting on the predicate\n    at withOldLivePanel.name (/home/runner/work/_temp/old-uat-gh.Roqb5YZQ/src/tests/e2e/uat-browser-panel.spec.ts:753:136)\n    at withOldLivePanel (/home/runner/work/_temp/old-uat-gh.Roqb5YZQ/src/tests/e2e/fixtures/old-live-panel.ts:269:20)\n    at /home/runner/work/_temp/old-uat-gh.Roqb5YZQ/src/tests/e2e/uat-browser-panel.spec.ts:729:5",
+                        "location": {
+                          "file": "/home/runner/work/_temp/old-uat-gh.Roqb5YZQ/src/tests/e2e/uat-browser-panel.spec.ts",
+                          "column": 136,
+                          "line": 753
+                        },
+                        "snippet": "  751 |       const actionA = { route: 'shared-a', kind: 'agent-click', value: 'agent-a' };\n  752 |       const actionB = { route: 'shared-b', kind: 'agent-click', value: 'agent-b' };\n> 753 |       await expect.poll(agentClicks, { message: 'the agent acts in A after the person’s click, without any handback or new message' }).toEqual([actionA]);\n      |                                                                                                                                        ^\n  754 |       await expectVideoColor(video, 150, 308, '#8744a1', 'the real video shows the agent’s action on the same tab');\n  755 |       await saveFrame(testInfo, 'frame-agent-same-tab.png', await sampleFrame(video));\n  756 |"
+                      },
+                      "errors": [
+                        {
+                          "location": {
+                            "file": "/home/runner/work/_temp/old-uat-gh.Roqb5YZQ/src/tests/e2e/uat-browser-panel.spec.ts",
+                            "column": 136,
+                            "line": 753
+                          },
+                          "message": "Error: the agent acts in A after the person’s click, without any handback or new message\n\nthe agent acts in A after the person’s click, without any handback or new message\n\n\u001b[2mexpect(\u001b[22m\u001b[31mreceived\u001b[39m\u001b[2m).\u001b[22mtoEqual\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m) // deep equality\u001b[22m\n\n\u001b[32m- Expected  - 2\u001b[39m\n\u001b[31m+ Received  + 2\u001b[39m\n\n\u001b[2m  Array [\u001b[22m\n\u001b[2m    Object {\u001b[22m\n\u001b[2m      \"kind\": \"agent-click\",\u001b[22m\n\u001b[32m-     \"route\": \"shared-a\",\u001b[39m\n\u001b[32m-     \"value\": \"agent-a\",\u001b[39m\n\u001b[31m+     \"route\": \"shared-b\",\u001b[39m\n\u001b[31m+     \"value\": \"agent-b\",\u001b[39m\n\u001b[2m    },\u001b[22m\n\u001b[2m  ]\u001b[22m\n\nCall Log:\n- Timeout 5000ms exceeded while waiting on the predicate\n\n  751 |       const actionA = { route: 'shared-a', kind: 'agent-click', value: 'agent-a' };\n  752 |       const actionB = { route: 'shared-b', kind: 'agent-click', value: 'agent-b' };\n> 753 |       await expect.poll(agentClicks, { message: 'the agent acts in A after the person’s click, without any handback or new message' }).toEqual([actionA]);\n      |                                                                                                                                        ^\n  754 |       await expectVideoColor(video, 150, 308, '#8744a1', 'the real video shows the agent’s action on the same tab');\n  755 |       await saveFrame(testInfo, 'frame-agent-same-tab.png', await sampleFrame(video));\n  756 |\n    at withOldLivePanel.name (/home/runner/work/_temp/old-uat-gh.Roqb5YZQ/src/tests/e2e/uat-browser-panel.spec.ts:753:136)\n    at withOldLivePanel (/home/runner/work/_temp/old-uat-gh.Roqb5YZQ/src/tests/e2e/fixtures/old-live-panel.ts:269:20)\n    at /home/runner/work/_temp/old-uat-gh.Roqb5YZQ/src/tests/e2e/uat-browser-panel.spec.ts:729:5"
+                        }
+                      ],
+                      "stdout": [],
+                      "stderr": [],
+                      "retry": 0,
+                      "startTime": "2026-12-29T19:08:05.241Z",
+                      "annotations": [],
+                      "attachments": [
+                        {
+                          "name": "isolated-gateway",
+                          "contentType": "text/plain",
+                          "path": "/home/runner/work/_temp/old-uat-gh.Roqb5YZQ/agent-other-tab/uat-browser-panel-UAT-Grou-147c0-fter-a-person-switches-tabs-chromium/attachments/isolated-gateway-5f7f33ab4eaef3734a1a2002d8b297d95d18b9cf.log"
+                        },
+                        {
+                          "name": "local-fixture-receipt",
+                          "contentType": "application/json",
+                          "body": "eyJldmVudHMiOlt7InJvdXRlIjoic2hhcmVkLWEiLCJraW5kIjoiaHVtYW4tY2xpY2siLCJ2YWx1ZSI6InVzZXJuYW1lIn0seyJyb3V0ZSI6InNoYXJlZC1iIiwia2luZCI6ImFnZW50LWNsaWNrIiwidmFsdWUiOiJhZ2VudC1iIn1dLCJyZXF1ZXN0cyI6WyIvc2hhcmVkLWEiLCIvc2hhcmVkLWIiLCIvc2hhcmVkLWEiXSwicHJvdmlkZXJFcnJvcnMiOltdLCJwYWlkQ2FsbHMiOjB9"
+                        },
+                        {
+                          "name": "screenshot",
+                          "contentType": "image/png",
+                          "path": "/home/runner/work/_temp/old-uat-gh.Roqb5YZQ/agent-other-tab/uat-browser-panel-UAT-Grou-147c0-fter-a-person-switches-tabs-chromium/test-failed-1.png"
+                        },
+                        {
+                          "name": "error-context",
+                          "contentType": "text/markdown",
+                          "path": "/home/runner/work/_temp/old-uat-gh.Roqb5YZQ/agent-other-tab/uat-browser-panel-UAT-Grou-147c0-fter-a-person-switches-tabs-chromium/error-context.md"
+                        },
+                        {
+                          "name": "trace",
+                          "contentType": "application/zip",
+                          "path": "/home/runner/work/_temp/old-uat-gh.Roqb5YZQ/agent-other-tab/uat-browser-panel-UAT-Grou-147c0-fter-a-person-switches-tabs-chromium/trace.zip"
+                        }
+                      ],
+                      "errorLocation": {
+                        "file": "/home/runner/work/_temp/old-uat-gh.Roqb5YZQ/src/tests/e2e/uat-browser-panel.spec.ts",
+                        "column": 136,
+                        "line": 753
+                      }
+                    }
+                  ],
+                  "status": "unexpected"
+                }
+              ],
+              "id": "d7a7e1f432e67d0309fe-3eb77c43ec964ae97f78",
+              "file": "uat-browser-panel.spec.ts",
+              "line": 720,
+              "column": 3
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "errors": [],
+  "stats": {
+    "startTime": "2026-12-29T19:08:04.520Z",
+    "duration": 24341.968999999997,
+    "expected": 0,
+    "skipped": 0,
+    "unexpected": 1,
+    "flaky": 0
+  }
+}

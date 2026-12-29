@@ -21,11 +21,11 @@ func TestBrowserCommandResultUsesAttachmentLifetime(t *testing.T) {
 			case "input_failure":
 				h.handleInputContext(operation, wc, state, attachment, "viewer", []byte(`{"type":"browser_input","kind":"text","text":"test"}`))
 			case "control_invalid":
-				h.handleControlContext(operation, wc, state, attachment, "viewer", "user", []byte(`{`), nil)
+				h.handleControlContext(operation, wc, state, attachment, "viewer", []byte(`{`))
 			case "tab_invalid":
 				h.handleTabActionContext(operation, wc, state, attachment, "viewer", []byte(`{`))
 			case "dispatch_invalid":
-				h.dispatchBrowserCommand(wc, state, "viewer", "user", []byte(`{`), string(generated.WsFrameTypeBrowserInput), nil)
+				h.dispatchBrowserCommand(wc, state, "viewer", []byte(`{`), string(generated.WsFrameTypeBrowserInput))
 			}
 			cancel() // Completion of an operation must not suppress its result.
 			var result browserOutboundFrame

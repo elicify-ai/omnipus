@@ -1,0 +1,3 @@
+c4df9c50443bdccf5559ddd50e6190ce77a3fb8f3142401fa209f14dc2a76a01  pkg/tools/browser/live_view_sound_order_linux_test.go
+313250a534c3342903df2509c8e7af41e8bf58cea5fa2604a09841c9b3d6309a  tests/e2e/browser-live-video.spec.ts
+6ccd7440729ba832b2ef4d9289167610f40b5ac7e572e6dcf9e67c226d4afa6f  tests/e2e/fixtures/live-sound-trace.js
