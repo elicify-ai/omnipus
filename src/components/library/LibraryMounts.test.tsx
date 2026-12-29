@@ -192,10 +192,11 @@ describe('mountNameFromPath', () => {
     expect(mountNameFromPath('/Users/dana/Documents/projects/api/')).toBe('api')
   })
 
-  it('strips characters that could not be a single path segment', () => {
-    // The SERVER owns validity; this only avoids proposing something obviously
-    // unusable, so a slash or a space cannot smuggle in a second segment.
-    expect(mountNameFromPath('/tmp/my project')).toBe('my-project')
+  it('keeps a space in the real folder name and drops a leading dot', () => {
+    // The SERVER owns validity; this only proposes the folder’s real name, so
+    // a space stays and only characters that cannot be a single path segment
+    // are changed.
+    expect(mountNameFromPath('/tmp/my project')).toBe('my project')
     expect(mountNameFromPath('/tmp/.hidden')).toBe('hidden')
   })
 

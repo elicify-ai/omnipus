@@ -47,6 +47,9 @@ Pre-1.0 versions are tracked by the active release branch rather than by tagged 
 
 ### Fixed
 
+- **An agent can no longer delete or move a connected folder itself with a shell command.** Before, a command such as `rm -r Photos/` on a connected folder deleted the files in your own folder. Common commands of this kind are now refused before they start on macOS and Linux, and the agent is told to use the Library to disconnect the folder. The check doesn't look into scripts, other programs or variables, and there is none on Windows. Agents can still delete files and subfolders inside a connected folder. (#2305)
+- **A connected folder keeps its real name in the workspace.** "Fotos für Oma" now appears there under that name and no longer as `Fotos-f-r-Oma`, so what an agent saves by that name lands in your folder. Folders that are already connected keep the name they have. (#2305)
+- **Agents find a connected folder also when its name is spelled differently.** This concerns letters such as "ü", which programs write in two ways, and upper and lower case on a Mac. Before, a command on such a folder could be refused although the folder is connected. (#2305)
 - **The agent's browser now follows the "Internal network addresses" list in Settings.** Addresses already on the list now open there too. (#2306)
 - **Settings shows a stored sandbox change as saved.** When a change was stored but not in use yet, the page kept saying "1 unsaved change".
 - **"Shell workspace limit" stays on the screen after a save.** Its choices could be replaced for a moment by a note that the limit cannot be changed there.

@@ -279,7 +279,7 @@ Opening an attachment from [Mail](mail.md#attachments) previews it here **tempor
 - **Chat attachments are capped** at 100 MB per file.
 - **Mail attachment previews are capped** at 25 MB per file; larger attachments download from Mail instead.
 - **Saved mail HTML keeps its guard.** An HTML file saved from mail keeps its original bytes and renders with scripts off, with a notice saying so; **Allow scripts** turns scripts on for that one file only. An ordinary workspace HTML file is unaffected.
-- **Mounts are real disk.** Edits inside a mounted folder change your actual files, the same ones your other apps open. Deleting one in the Library deletes the real file.
+- **Mounts are real disk.** Edits inside a mounted folder change your actual files, the same ones your other apps open. Deleting one in the Library deletes the real file. On macOS and Linux, Omnipus refuses common shell commands that delete or move a mounted folder itself, but it does not recognize every spelling, and it does not check scripts, Python code or variables. On Windows there is no such check.
 - **A mount's location is recorded once.** If you move or rename the folder on your Mac, its contents disappear from the workspace. Unmount and add the folder again at its new location.
 - **Broad grants are wide.** Mounting your home folder gives every agent on the workspace write access to everything under it. The warning and the second click exist to catch exactly this mistake.
 - **Ordinary deletes are permanent.** Removing a file from the workspace has no trash to recover from. A note inside a knowledge base moves to that knowledge base's trash instead.
