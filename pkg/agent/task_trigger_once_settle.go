@@ -17,7 +17,9 @@
 //     unchanged #1484 boot check.
 //
 // Only this scheduler's own Stop can mark a run interrupted; a person's Stop
-// always wins (onceRunInterruptedByGatewayStop).
+// always wins (runInterruptedByGatewayStop). Runs of other tasks end with the
+// same result text, but hand no job off here, so none of them is replayed
+// (declineKeptFire).
 
 package agent
 
@@ -71,13 +73,12 @@ func (s *TaskTriggerScheduler) onceRunHandedOff(taskID, jobID string) bool {
 	return false
 }
 
-// stoppingDuringOnceRun reports whether Stop has begun while taskID's
-// handed-off one-time run is still going.
-func (s *TaskTriggerScheduler) stoppingDuringOnceRun(taskID string) bool {
+// isStopping reports whether Stop has begun: the gateway is shutting down (a
+// settings reload keeps this scheduler running).
+func (s *TaskTriggerScheduler) isStopping() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	_, ok := s.onceRuns[taskID]
-	return ok && s.stopping
+	return s.stopping
 }
 
 // settleOnceRun is called when taskID's run has ended. A run the gateway
@@ -93,10 +94,11 @@ func (s *TaskTriggerScheduler) settleOnceRun(taskID string) {
 	delete(s.onceRuns, taskID)
 	s.mu.Unlock()
 	if !ok {
+		s.declineKeptFire(taskID)
 		return
 	}
 	t, err := s.store.Get(taskID)
-	if err == nil && t.Status == task.StatusFailed && t.Result == InterruptedTaskResult {
+	if err == nil && t.Status == task.StatusFailed && isInterruptedTaskResult(t.Result) {
 		slog.Info("task_trigger: one-time run interrupted by the gateway stopping; job kept for the next boot",
 			"task_id", taskID, "job_id", jobID)
 		return
@@ -105,6 +107,28 @@ func (s *TaskTriggerScheduler) settleOnceRun(taskID string) {
 		slog.Warn("task_trigger: one-time run settled but its task is unreadable; removing its job",
 			"task_id", taskID, "job_id", jobID, "error", err)
 	}
+	s.cs.RemoveJob(jobID)
+}
+
+// declineKeptFire removes the job of a one-time fire that was kept without a
+// run (bootOwedFire: held at the start-up, or not startable) when another run
+// of the task, such as a Run now, ends as interrupted by the gateway stopping.
+// That run never held the fire and is not replayed, but its result reads like
+// one that is, so the next boot could not tell them apart.
+func (s *TaskTriggerScheduler) declineKeptFire(taskID string) {
+	s.mu.Lock()
+	kept := s.stopping && s.bootOwedFire[taskID]
+	jobID := s.taskToJob[taskID].jobID
+	s.mu.Unlock()
+	if !kept {
+		return
+	}
+	t, err := s.store.Get(taskID)
+	if err != nil || t.Status != task.StatusFailed || !isInterruptedTaskResult(t.Result) {
+		return
+	}
+	slog.Info("task_trigger: kept one-time fire removed: another run of its task was interrupted by the gateway stopping",
+		"task_id", taskID, "job_id", jobID)
 	s.cs.RemoveJob(jobID)
 }
 
@@ -125,27 +149,26 @@ func (te *TaskExecutor) settleTriggeredOnceRun(taskID, redispatchTaskID string) 
 
 // stoppedTurnReason is the result a stopped turn writes on its task:
 // "Stopped: <why>", except when the gateway stopping (not a person)
-// interrupted a one-time fire's run, which is left interrupted so the next
-// boot replays it once.
+// interrupted the run. That result says so, and for a one-time fire's run it
+// is also what makes the next boot replay it once (settleOnceRun).
 func (te *TaskExecutor) stoppedTurnReason(taskID, taskSessionID string, turnErr error) string {
-	if te.onceRunInterruptedByGatewayStop(taskID, taskSessionID) {
+	if te.runInterruptedByGatewayStop(taskID, taskSessionID) {
 		return InterruptedTaskResult
 	}
 	return "Stopped: " + turnErrorUserText(turnErr)
 }
 
-// onceRunInterruptedByGatewayStop reports whether a stopped turn of taskID's
-// run is the gateway stopping, not a person: the trigger scheduler began
-// Stop while this one-time fire's run was going, and no Stop of a person or
-// agent is recorded (no lifecycle Stop note, no task cancel reason). An
-// unreadable record counts as a person's Stop, so a run is never made
-// replayable on doubt.
-func (te *TaskExecutor) onceRunInterruptedByGatewayStop(taskID, taskSessionID string) bool {
+// runInterruptedByGatewayStop reports whether a stopped turn of taskID's run
+// is the gateway stopping, not a person: the trigger scheduler began Stop
+// while the run was going, and no Stop of a person or agent is recorded (no
+// lifecycle Stop note, no task cancel reason). An unreadable record counts as
+// a person's Stop, so a run is never made replayable on doubt.
+func (te *TaskExecutor) runInterruptedByGatewayStop(taskID, taskSessionID string) bool {
 	if te.agentLoop == nil {
 		return false
 	}
 	sched := te.agentLoop.taskTriggerScheduler()
-	if sched == nil || !sched.stoppingDuringOnceRun(taskID) {
+	if sched == nil || !sched.isStopping() {
 		return false
 	}
 	if ls := te.getLifecycleStore(); ls != nil && taskSessionID != "" {
