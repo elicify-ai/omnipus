@@ -122,8 +122,9 @@ func (s *autoStubTool) identity() (session, agent string) {
 // mutate applied last.
 func newAutoTestLoop(t *testing.T, provider providers.LLMProvider, autoApprove bool, mutate func(*config.Config)) *AgentLoop {
 	t.Helper()
-	t.Setenv("OMNIPUS_HOME", t.TempDir())
-	cfg, _ := baseLoopDenialTestConfig(t)
+	cfg, home := baseLoopDenialTestConfig(t)
+	// The task store and the goal lookup must share the same install root.
+	t.Setenv(config.EnvHome, home)
 	cfg.Sandbox.AutoApprove = autoApprove
 	if mutate != nil {
 		mutate(cfg)
