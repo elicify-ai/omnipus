@@ -216,10 +216,7 @@ func (lv *LiveView) applyViewportContextWithConvergence(caller, tabCtx context.C
 			if sizeErr := validateViewport(width, height, scale); sizeErr != nil {
 				return false, sizeErr
 			}
-			lv.mu.Lock()
-			lv.lastRequestedW, lv.lastRequestedH, lv.lastRequestedScale = width, height, scale
-			lv.mu.Unlock()
-			applied, err = lv.applyPageView(caller, tabCtx)
+			applied, err = lv.applyPageView(caller, tabCtx, &viewerSize{width, height, scale})
 		} else {
 			applied, err = lv.applyWindowViewport(caller, tabCtx, width, height, scale, converge)
 		}
@@ -810,6 +807,7 @@ func (av *liveViewApplyViewportAdmitted) resizeWindow() liveViewApplyViewportAdm
 			}
 		}
 	}
+	av.lv.beginSizeChange()
 	boundsAction := windowBoundsAction{width: av.width, height: av.height}
 	if err := av.run(viewportSetTimeout, boundsAction); err != nil {
 		// One retry, and ONLY for a deadline timeout (2026-08-13 UAT: "could
@@ -1066,6 +1064,7 @@ func (av *liveViewApplyViewportAdmitted) cacheMeasurement() (bool, bool, error) 
 		// no way for anything downstream to notice. Zeroing instead makes the
 		// next input event re-fetch from the tab that is actually live.
 		av.lv.cssViewportW, av.lv.cssViewportH = 0, 0
+		av.lv.cssViewportVersion++
 		av.lv.cssViewportScale = 0
 		av.lv.mu.Unlock()
 		logger.WarnCF(
@@ -1084,6 +1083,7 @@ func (av *liveViewApplyViewportAdmitted) cacheMeasurement() (bool, bool, error) 
 	}
 	av.lv.cssViewportW = int(av.actualW)
 	av.lv.cssViewportH = int(av.actualH)
+	av.lv.cssViewportVersion++
 	if av.scaleApplied {
 		av.lv.cssViewportScale = av.deviceScaleFactor
 		// lastAppliedScale survives cache invalidation on purpose: the CDP
@@ -1389,6 +1389,7 @@ func (lv *LiveView) invalidateCSSViewportCache() {
 	lv.mu.Lock()
 	lv.cssViewportW, lv.cssViewportH = 0, 0
 	lv.cssViewportScale = 0
+	lv.cssViewportVersion++
 	lv.mu.Unlock()
 }
 
@@ -1569,7 +1570,7 @@ const viewportInputFetchBackoff = 3 * time.Second
 // empty.
 func (lv *LiveView) rescaleToCSSViewport(tabCtx context.Context, x, y, capW, capH float64) (rx, ry float64, ok bool) {
 	lv.mu.Lock()
-	cssW, cssH := lv.cssViewportW, lv.cssViewportH
+	cssW, cssH, version := lv.cssViewportW, lv.cssViewportH, lv.cssViewportVersion
 	inBackoff := !lv.nextFetchAfter.IsZero() && time.Now().Before(lv.nextFetchAfter)
 	lv.mu.Unlock()
 
@@ -1604,7 +1605,9 @@ func (lv *LiveView) rescaleToCSSViewport(tabCtx context.Context, x, y, capW, cap
 		}
 
 		lv.mu.Lock()
-		lv.cssViewportW, lv.cssViewportH = int(w), int(h)
+		if lv.cssViewportVersion == version {
+			lv.cssViewportW, lv.cssViewportH = int(w), int(h)
+		}
 		// Restore the device scale alongside the dimensions. Page.getLayoutMetrics
 		// cannot report the scale, so this refill used to set width/height and
 		// leave cssViewportScale at zero — meaning that after ANY cache
@@ -1614,7 +1617,9 @@ func (lv *LiveView) rescaleToCSSViewport(tabCtx context.Context, x, y, capW, cap
 		// whose CDP override actually landed on this tab and is still in force
 		// on it, so restoring it here is a statement of fact, not a guess (it is
 		// zero only when no scale was ever successfully applied).
-		lv.cssViewportScale = lv.lastAppliedScale
+		if lv.cssViewportVersion == version {
+			lv.cssViewportScale = lv.lastAppliedScale
+		}
 		lv.nextFetchAfter = time.Time{}
 		lv.viewportFetchFailures = 0
 		lv.mu.Unlock()
@@ -1688,6 +1693,7 @@ func (lv *LiveView) viewportBasisForCapture(tabCtx context.Context, capW, capH, 
 
 	key := viewportBasisKey(capW, capH, cssW, cssH)
 	lv.mu.Lock()
+	version := lv.cssViewportVersion
 	if lv.basisProbeKey == key && !lv.basisProbeAt.IsZero() &&
 		time.Since(lv.basisProbeAt) < viewportBasisProbeTTL {
 		w, h := lv.basisProbeW, lv.basisProbeH
@@ -1747,7 +1753,9 @@ func (lv *LiveView) viewportBasisForCapture(tabCtx context.Context, capW, capH, 
 		// Refresh it from the verified read and map through that — exact ratio
 		// math, with no dependence on a recorded device scale factor.
 		lv.mu.Lock()
-		lv.cssViewportW, lv.cssViewportH = int(tabW), int(tabH)
+		if lv.cssViewportVersion == version {
+			lv.cssViewportW, lv.cssViewportH = int(tabW), int(tabH)
+		}
 		lv.mu.Unlock()
 		lv.warnBasisOnce(key,
 			"live view: input rescale — the remembered browser-tab size was out of date; refreshed it from the tab itself so clicks land where they are aimed",
