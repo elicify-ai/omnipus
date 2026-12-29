@@ -102,8 +102,19 @@ async function checkSignedIn(routeContext: AuthenticatedRouteContext): Promise<v
   // verdict (another caller may have warmed the cache).
   if (!identityRecorded) resetTokenValidationCache()
   let signedInAs: string | undefined
-  const verdict = await checkTokenValidity(async () => {
+  const askWhoIsSignedIn = async () => {
     signedInAs = (await validateToken()).username
+  }
+  const verdict = await checkTokenValidity(async () => {
+    try {
+      await askWhoIsSignedIn()
+    } catch (error) {
+      // Cut off by the page itself, as in the reload that ends a sign-in: no
+      // answer, but no failure either. Ask once more. A page that is going
+      // away never hears back; one that stays gets a real answer.
+      if (!isRequestCancelledError(error)) throw error
+      await askWhoIsSignedIn()
+    }
   })
   if (verdict === 'unauthorized') {
     console.warn('[auth] Session validation failed (401) — redirecting to login')
