@@ -111,11 +111,11 @@ func (t *NavigateTool) Execute(ctx context.Context, args map[string]any) *tools.
 	mgr, key, owner, sid := scope.mgr, scope.key, scope.owner, scope.sid
 	// Keep the browser in use until this call returns so the pool cannot close it.
 	defer mgr.EnterCall()()
-	// Resolve ownership and human control before taking the write lease.
-	if result := controlledResult(ctx, mgr, key, owner, t.Name(), &t.browserAudit); result != nil {
-		return result
+	wait := personWait(t.Name())
+	if rawURL == "" && action == "" {
+		wait = personWaitLimit // the page stays
 	}
-	deferred, release := leaseWrite(ctx, mgr, key, owner, tools.ToolAgentID(ctx), t.Name())
+	deferred, release := leaseWriteWithin(ctx, mgr, key, owner, tools.ToolAgentID(ctx), t.Name(), wait)
 	if deferred != nil {
 		return deferred
 	}
@@ -204,7 +204,7 @@ func (t *NavigateTool) changeTab(ctx context.Context, mgr *BrowserManager, sid s
 	var title, location string
 	err = runTab(tabCtx, tabRead(chromedp.Title(), &title), tabRead(chromedp.Location(), &location))
 	if err != nil {
-		if gone := tabGone(ctx, t.Name(), sid, sessionCtx); gone != nil {
+		if gone := tabGone(ctx, t.Name(), sessionCtx); gone != nil {
 			return gone
 		}
 		if routed, ok := dialogAwareTimeout(mgr, sid, t.Name(), err); ok {
@@ -236,7 +236,7 @@ func (t *NavigateTool) applySetup(
 	if err == nil {
 		return nil
 	}
-	if gone := tabGone(ctx, t.Name(), sid, tab); gone != nil {
+	if gone := tabGone(ctx, t.Name(), tab); gone != nil {
 		return gone
 	}
 	if routed, ok := dialogAwareTimeout(mgr, sid, t.Name(), err); ok {
@@ -251,12 +251,9 @@ const tabClosedMessage = "the tab was closed meanwhile, so nothing was done. Ope
 
 // tabGone is the answer for a tab that was closed during the call, nil if it is
 // still there.
-func tabGone(ctx context.Context, tool, sid string, tab context.Context) *tools.ToolResult {
-	switch {
-	case !closedInChrome(ctx, tab):
+func tabGone(ctx context.Context, tool string, tab context.Context) *tools.ToolResult {
+	if !closedInChrome(ctx, tab) {
 		return nil
-	case isTurnTabSet(sid):
-		return tools.ErrorResult(ownTabGoneMessage(tool, ""))
 	}
 	return tools.ErrorResult(tool + ": " + tabClosedMessage)
 }
@@ -485,6 +482,7 @@ func (t *NavigateTool) openPage(
 	if opened.URL != rawURL && result["asked_for"] == nil {
 		result["redirected_from"] = rawURL
 	}
+	openedAddress(ctx, sessionCtx, began)
 	return jsonResult(result)
 }
 
@@ -579,16 +577,24 @@ type openedPage struct {
 // pageInHistory describes the page that is open now from the history of the tab.
 // While the next page is on its way, the page itself may not answer.
 func pageInHistory(tabCtx context.Context, hops *redirectHopRecorder) (openedPage, error) {
-	history, err := chromedp.Run(tabCtx, chromedp.NavigationEntries())
+	entry, err := entryShown(tabCtx)
 	if err != nil {
 		return openedPage{}, err
 	}
-	if history.CurrentIndex < 0 || int(history.CurrentIndex) >= len(history.Entries) {
-		return openedPage{}, errors.New("the tab has no page")
-	}
 	document := hops.document()
-	entry := history.Entries[history.CurrentIndex]
 	return openedPage{URL: entry.URL, Title: entry.Title, Status: hops.statusOf(document), document: document}, nil
+}
+
+// entryShown is the page that is open now in the history of the tab.
+func entryShown(tabCtx context.Context) (*page.NavigationEntry, error) {
+	history, err := chromedp.Run(tabCtx, chromedp.NavigationEntries())
+	if err != nil {
+		return nil, err
+	}
+	if history.CurrentIndex < 0 || int(history.CurrentIndex) >= len(history.Entries) {
+		return nil, errors.New("the tab has no page")
+	}
+	return history.Entries[history.CurrentIndex], nil
 }
 
 // readShownPage reads the page that is open now. A page that comes back from the browser's
