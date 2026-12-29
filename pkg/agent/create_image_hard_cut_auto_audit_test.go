@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"image/color"
+	"log"
 	"log/slog"
 	"net"
 	"net/http"
@@ -55,8 +56,16 @@ func TestCreateImageHardCutAtAutoApprovalAuditSendsNoRequest(t *testing.T) {
 	held := newLoopImageGate()
 	defer held.unblock()
 	original := slog.Default()
-	slog.SetDefault(slog.New(hardCutAuditRotation{Handler: original.Handler(), held: held, ctx: t.Context(), dir: dir}))
-	t.Cleanup(func() { slog.SetDefault(original) })
+	stdWriter, stdFlags := log.Writer(), log.Flags()
+	// SetDefault bridges the standard logger into slog. Calling the old
+	// default handler from here would route back through that same bridge.
+	sink := slog.NewTextHandler(os.Stderr, nil)
+	slog.SetDefault(slog.New(hardCutAuditRotation{Handler: sink, held: held, ctx: t.Context(), dir: dir}))
+	t.Cleanup(func() {
+		slog.SetDefault(original)
+		log.SetOutput(stdWriter)
+		log.SetFlags(stdFlags)
+	})
 	sid, turn := f.start(t, loopImageChat)
 	loopImageAwait(t, held.arrived, "the real Auto-approval audit write is in progress")
 	require.Equal(t, []string{cutID}, f.started(sid), "the picture tool was already shown as started")
