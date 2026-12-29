@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { E2E_MODEL } from './e2e-model';
-import { PARENT_WAKE_HELPER, PARENT_WAKE_PARTIAL, PARENT_WAKE_TASK, ACTIVITY_HELPERS, describeActivityFocusRequest, startParentWakeProvider } from './parent-wake-provider';
+import { PARENT_WAKE_HELPER, PARENT_WAKE_PARTIAL, PARENT_WAKE_TASK, ACTIVITY_HELPERS, activityFocusUserIndex, describeActivityFocusRequest, startParentWakeProvider } from './parent-wake-provider';
 
 const wakeText = `A delegated session handed back (final): ${PARENT_WAKE_HELPER}`;
 
@@ -115,6 +115,26 @@ describe('Activity focus provider launch diagnostics', () => {
         { role: 'user', content }],
     }, agent);
     expect(diagnostic).toContain(`user_type=${type} user_prefix=${JSON.stringify(ACTIVITY_HELPERS[0].prompt)}`);
-    expect(diagnostic).toContain(`agent_id_set=${agent ? 'yes' : 'no'} delegate_offered=${delegate ? 'yes' : 'no'} launch_match=${match}`);
+    expect(diagnostic).toContain(`delegate_offered=${delegate ? 'yes' : 'no'} agent_id_set=${agent ? 'yes' : 'no'} launch_match=${match}`);
+  });
+});
+
+describe('Activity focus provider prompt selection', () => {
+  it.each([ACTIVITY_HELPERS[0].prompt, ACTIVITY_HELPERS[0].task])('selects %s before the injected tool block', (content) => {
+    expect(activityFocusUserIndex([
+      { role: 'system', content: 'Fixture instructions.' },
+      { role: 'user', content },
+      { role: 'assistant', content: 'Earlier reply.' },
+      { role: 'user', content: '# More tools (load before use)' },
+    ])).toBe(1);
+  });
+
+  it('selects a newer helper hand-back instead of replaying an older launch', () => {
+    expect(activityFocusUserIndex([
+      { role: 'user', content: ACTIVITY_HELPERS[0].prompt },
+      { role: 'tool', content: 'started' },
+      { role: 'user', content: `A delegated session handed back (final): ${ACTIVITY_HELPERS[0].result}` },
+      { role: 'user', content: '# More tools (load before use)' },
+    ])).toBe(2);
   });
 });

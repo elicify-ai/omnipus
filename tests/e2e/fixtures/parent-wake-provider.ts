@@ -175,6 +175,19 @@ export const ACTIVITY_HELPERS = [1, 2].map((n) => ({
   callId: `activity-focus-delegate-${n}`,
 }));
 
+export function activityFocusUserIndex(messages: readonly unknown[]): number {
+  // Gateway tool notes may also arrive as user messages after the fixture turn.
+  for (let index = messages.length - 1; index >= 0; index--) {
+    const message = messages[index];
+    if (!message || typeof message !== 'object' || !('role' in message) || message.role !== 'user' ||
+      !('content' in message) || typeof message.content !== 'string') continue;
+    const { content } = message;
+    if (ACTIVITY_HELPERS.some((helper) => content === helper.prompt || content === helper.task ||
+      content.includes(`A delegated session handed back (final): ${helper.result}`))) return index;
+  }
+  return -1;
+}
+
 export async function startActivityFocusProvider() {
   const launches = ACTIVITY_HELPERS.map((helper) => {
     let release!: () => void;
@@ -185,7 +198,7 @@ export async function startActivityFocusProvider() {
     const messages = (Array.isArray(body.messages) ? body.messages : []) as Array<{
       role?: string; content?: unknown; tool_call_id?: string;
     }>;
-    const userIndex = messages.map((message) => message.role).lastIndexOf('user');
+    const userIndex = activityFocusUserIndex(messages);
     const user = messages[userIndex];
     const reply = (content: string) => res.end(chunk({ role: 'assistant', content }, 'stop') + 'data: [DONE]\n\n');
     const launch = launches.find((helper) => user?.content === helper.prompt);
@@ -244,9 +257,10 @@ export function describeActivityFocusRequest(body: Record<string, unknown>, agen
       && 'text' in part && typeof part.text === 'string' ? [part.text] : []).join(' ')
     : typeof content === 'string' ? content : '';
   const yesNo = (value: boolean) => value ? 'yes' : 'no';
-  return `unexpected Activity focus provider request: user_type=${type} user_prefix=${JSON.stringify(text.slice(0, 80))} ` +
-    `agent_id_set=${yesNo(agentIdSet)} delegate_offered=${yesNo(toolNames(body.tools).includes('delegate'))} ` +
-    `launch_match=${yesNo(ACTIVITY_HELPERS.some((helper) => content === helper.prompt))} already_launched=${yesNo(alreadyLaunched)}`;
+  const selected = messages[activityFocusUserIndex(messages as { role?: string; content?: unknown }[])] as { content?: unknown } | undefined;
+  return `unexpected Activity focus provider request: delegate_offered=${yesNo(toolNames(body.tools).includes('delegate'))} ` +
+    `agent_id_set=${yesNo(agentIdSet)} launch_match=${yesNo(ACTIVITY_HELPERS.some((helper) => selected?.content === helper.prompt))} ` +
+    `already_launched=${yesNo(alreadyLaunched)} user_type=${type} user_prefix=${JSON.stringify(text.slice(0, 80))}`;
 }
 
 function toolNames(tools: unknown): string[] {
