@@ -98,8 +98,7 @@ func TestExecuteReload_KeepsConfigWriteCommittedBetweenLoadAndSwap(t *testing.T)
 	// 2. A login commits its credentials: the bearer token into config.json's
 	// tokens set (HandleLogin's config write, spec line 273) and the sign-in
 	// into browser_sessions.json (FR-100).
-	_, sessionHash, err := middleware.MintSessionToken()
-	require.NoError(t, err)
+	bearerHash := mustBcrypt(t, laneCNewStoreID(t))
 	require.NoError(t, api.safeUpdateConfigJSON(func(m map[string]any) error {
 		gw, ok := m["gateway"].(map[string]any)
 		if !ok {
@@ -116,7 +115,7 @@ func TestExecuteReload_KeepsConfigWriteCommittedBetweenLoadAndSwap(t *testing.T)
 		tokens, _ := admin["tokens"].([]any)
 		tokens = append(tokens, map[string]any{
 			"id":         "reload-lost-upd",
-			"hash":       string(sessionHash),
+			"hash":       bearerHash,
 			"created_at": time.Now().UTC().Format(time.RFC3339),
 		})
 		admin["tokens"] = tokens

@@ -64,9 +64,6 @@ func (t *UploadFileTool) Execute(ctx context.Context, args map[string]any) *tool
 	}
 	// The pool never closes a browser in which a call runs.
 	defer mgr.EnterCall()()
-	if result := controlledResult(ctx, mgr, key, owner, t.Name(), &t.browserAudit); result != nil {
-		return result
-	}
 	deferred, release := leaseWrite(ctx, mgr, key, owner, tools.ToolAgentID(ctx), t.Name())
 	if deferred != nil {
 		return deferred
@@ -90,7 +87,7 @@ func (t *UploadFileTool) Execute(ctx context.Context, args map[string]any) *tool
 	defer cancel()
 
 	result := map[string]any{"success": true}
-	taken := func() bool { return personTookWheel(ctx, mgr, key, owner) }
+	taken := mgr.personActsAfter(sid)
 	want := lookForField
 	if drop {
 		want = lookToAct
@@ -99,10 +96,10 @@ func (t *UploadFileTool) Execute(ctx context.Context, args map[string]any) *tool
 	err = onElement(c, t.Name(), loc, want, drop, func(el *foundElement) (err error) {
 		el.addPlace(result)
 		if drop {
-			err = dropFiles(el, files, taken)
+			err = dropFiles(el, files, taken, c.change.act)
 			unsure = "Whether the page took all of the dropped files can't be checked."
 		} else {
-			field, unsure, err = putFiles(el, t.Name(), files, taken)
+			field, unsure, err = putFiles(el, t.Name(), files, taken, c.change.act)
 		}
 		sent = el.sent
 		return err
@@ -116,7 +113,7 @@ func (t *UploadFileTool) Execute(ctx context.Context, args map[string]any) *tool
 		for _, f := range files {
 			t.recordUploadDecision(ctx, key, owner, f.resolved, pageOrigin, decision, reason, err.Error())
 		}
-		if stopped := stoppedByPerson(ctx, mgr, key, owner, t.Name(), &t.browserAudit, err); stopped != nil {
+		if stopped := stoppedByPerson(t.Name(), err); stopped != nil {
 			return stopped
 		}
 		return tools.ErrorResult(c.inputError(sid, t.Name(), "the upload", loc, sent, err))

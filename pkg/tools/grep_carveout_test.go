@@ -22,9 +22,9 @@ import (
 // var, and /srv/omnipus is as valid as ~/.omnipus) with a workspace mount on
 // its PARENT directory. workspace.CheckMountTarget warns and allows exactly
 // that shape — it hard-refuses only a target that IS or lies INSIDE
-// $OMNIPUS_HOME — and its warning text promises "the installation's own
-// secrets remain protected independently of this mount". This fixture is what
-// holds that promise to grep.
+// $OMNIPUS_HOME — and its warning text says "Agents in this workspace can
+// change files in this whole folder." This fixture is what holds grep to the
+// carve-out in that shape.
 //
 // Returns the agent's work dir, the mount target (the parent), and the home.
 func seedCarveOutFixture(t *testing.T) (work, parent, home string) {

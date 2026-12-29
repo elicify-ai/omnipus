@@ -13,7 +13,10 @@ package browsersession
 import (
 	"bytes"
 	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -27,9 +30,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"golang.org/x/crypto/bcrypt"
-
-	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/fileutil"
 )
 
@@ -43,7 +43,7 @@ const (
 
 	fileVersion = 1
 	idBytes     = 12 // 16 base64url characters (FR-077)
-	secretBytes = 32 // 43 base64url characters, as MintSessionToken
+	secretBytes = 32 // 43 base64url characters
 )
 
 // End causes written to the audit log (FR-088).
@@ -71,7 +71,7 @@ func ValidID(id string) bool { return idPattern.MatchString(id) }
 type Entry struct {
 	ID         string
 	User       string
-	Hash       config.BcryptHash
+	Hash       [sha256.Size]byte // SHA-256 of the cookie's random secret (FR-077)
 	IssuedAt   time.Time
 	Label      string
 	DeviceKind string
@@ -86,6 +86,14 @@ func (e *Entry) ExpiresAt() time.Time { return e.IssuedAt.Add(Lifetime) }
 // ExpiredAt reports whether the entry is refused at now (exactly 24 h old is
 // refused, D-6 row 3).
 func (e *Entry) ExpiredAt(now time.Time) bool { return !now.Before(e.ExpiresAt()) }
+
+// matches reports whether secret is the sign-in's secret, in constant time.
+// A fast digest is enough because the secret is 32 random bytes, not a
+// password somebody chose.
+func (e *Entry) matches(secret string) bool {
+	digest := sha256.Sum256([]byte(secret))
+	return subtle.ConstantTimeCompare(digest[:], e.Hash[:]) == 1
+}
 
 // LastUse returns the in-memory last use, ok=false when none since start.
 func (e *Entry) LastUse() (time.Time, bool) {
@@ -121,6 +129,9 @@ type Hooks struct {
 	OnCreated   func(user, id string)
 	UserExists  func(user string) bool
 	OnPublished func()
+	// CandidateCompared runs once per secret comparison in VerifyCandidate,
+	// match or miss, so a test can count them; nil in the gateway.
+	CandidateCompared func()
 	// Now is the store's clock; nil means time.Now.
 	Now func() time.Time
 }
@@ -230,18 +241,29 @@ func readFile(path string) (map[string][]*Entry, error) {
 		entries := make([]*Entry, 0, len(list))
 		for _, fe := range list {
 			issued, err := time.Parse(time.RFC3339, fe.IssuedAt)
-			if err != nil || !ValidID(fe.ID) || fe.Hash == "" || fe.Label == "" || fe.DeviceKind == "" || seen[fe.ID] {
+			hash, hashOK := parseHash(fe.Hash)
+			if err != nil || !ValidID(fe.ID) || !hashOK || fe.Label == "" || fe.DeviceKind == "" || seen[fe.ID] {
 				return nil, errInvalidShape
 			}
 			seen[fe.ID] = true
 			entries = append(entries, &Entry{
-				ID: fe.ID, User: user, Hash: config.BcryptHash(fe.Hash), IssuedAt: issued.UTC(),
+				ID: fe.ID, User: user, Hash: hash, IssuedAt: issued.UTC(),
 				Label: fe.Label, DeviceKind: fe.DeviceKind,
 			})
 		}
 		set[user] = entries
 	}
 	return set, nil
+}
+
+// parseHash reads a stored digest: exactly 64 hex characters.
+func parseHash(s string) (hash [sha256.Size]byte, ok bool) {
+	raw, err := hex.DecodeString(s)
+	if err != nil || len(raw) != len(hash) {
+		return hash, false
+	}
+	copy(hash[:], raw)
+	return hash, true
 }
 
 // publishLocked replaces the published copy. Caller holds s.mu.
@@ -279,7 +301,7 @@ func SplitCookie(v string) (id, secret string, ok bool) {
 }
 
 // Authenticate resolves a cookie value without taking the registry lock: a
-// lookup by id in the published set, then at most one bcrypt compare
+// lookup by id in the published set, then at most one digest compare
 // (FR-077). A malformed value or unknown id costs no compare. A known id past
 // its lifetime is refused without a compare and its end is handled once
 // (FR-079, FR-084).
@@ -298,7 +320,7 @@ func (s *Store) Authenticate(cookie string) (*Entry, AuthResult) {
 		s.HandleExpired(e)
 		return nil, AuthExpired
 	}
-	if e.Hash.Verify(secret) != nil {
+	if !e.matches(secret) {
 		return nil, AuthNone
 	}
 	e.Touch(now)
@@ -307,7 +329,7 @@ func (s *Store) Authenticate(cookie string) (*Entry, AuthResult) {
 
 // VerifyCandidate checks one cookie value for the planted-cookie recovery
 // (FR-086): verified by its secret, never by the id alone; an expired entry
-// is not valid. It reports whether a bcrypt compare was made.
+// is not valid. It reports whether a secret compare was made.
 func (s *Store) VerifyCandidate(cookie string) (e *Entry, compared bool) {
 	s.ensureLoaded()
 	id, secret, ok := SplitCookie(cookie)
@@ -318,7 +340,11 @@ func (s *Store) VerifyCandidate(cookie string) (e *Entry, compared bool) {
 	if e == nil || e.ExpiredAt(s.now()) {
 		return nil, false
 	}
-	if e.Hash.Verify(secret) != nil {
+	matched := e.matches(secret)
+	if s.hooks.CandidateCompared != nil {
+		s.hooks.CandidateCompared()
+	}
+	if !matched {
 		return nil, true
 	}
 	return e, true
@@ -494,10 +520,6 @@ func (tx *Tx) PrepareSignIn(user, label, kind string) (*Pending, error) {
 	if err != nil {
 		return nil, err
 	}
-	hash, err := bcrypt.GenerateFromPassword([]byte(secret), bcrypt.DefaultCost)
-	if err != nil {
-		return nil, fmt.Errorf("browser sign-ins: hash: %w", err)
-	}
 	live := tx.Live(user)
 	var evicted []Ended
 	if len(live) >= MaxPerUser {
@@ -516,7 +538,7 @@ func (tx *Tx) PrepareSignIn(user, label, kind string) (*Pending, error) {
 		live = kept
 	}
 	entry := &Entry{
-		ID: id, User: user, Hash: config.BcryptHash(hash), IssuedAt: now.UTC().Truncate(time.Second),
+		ID: id, User: user, Hash: sha256.Sum256([]byte(secret)), IssuedAt: now.UTC().Truncate(time.Second),
 		Label: label, DeviceKind: kind,
 	}
 	entry.Touch(now) // issuance counts as use (FR-091)
@@ -739,7 +761,7 @@ func (s *Store) write(set map[string][]*Entry) error {
 				continue
 			}
 			out = append(out, fileEntry{
-				ID: e.ID, Hash: string(e.Hash), IssuedAt: e.IssuedAt.UTC().Format(time.RFC3339),
+				ID: e.ID, Hash: hex.EncodeToString(e.Hash[:]), IssuedAt: e.IssuedAt.UTC().Format(time.RFC3339),
 				Label: e.Label, DeviceKind: e.DeviceKind,
 			})
 		}
