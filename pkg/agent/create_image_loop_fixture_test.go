@@ -22,7 +22,6 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/credentials"
 	"github.com/elicify-ai/omnipus/pkg/media"
-	"github.com/elicify-ai/omnipus/pkg/media/mediatest"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/session"
 	systools "github.com/elicify-ai/omnipus/pkg/sysagent/tools"
@@ -66,6 +65,11 @@ func newLoopImageFixtureWithConfig(t *testing.T, configure func(*config.Config),
 
 func newLoopImageFixtureWithProvider(t *testing.T, configure func(*config.Config), wrap func(providers.LLMProvider) providers.LLMProvider, steps ...truncationScriptStep) *loopImageFixture {
 	t.Helper()
+	return newLoopImageFixtureWithCleanup(t, func(_ string, closeResource func()) { t.Cleanup(closeResource) }, configure, wrap, steps...)
+}
+
+func newLoopImageFixtureWithCleanup(t *testing.T, cleanup func(string, func()), configure func(*config.Config), wrap func(providers.LLMProvider) providers.LLMProvider, steps ...truncationScriptStep) *loopImageFixture {
+	t.Helper()
 	home := t.TempDir()
 	t.Setenv("OMNIPUS_HOME", home)
 	cfg := &config.Config{
@@ -95,9 +99,9 @@ func newLoopImageFixtureWithProvider(t *testing.T, configure func(*config.Config
 		provider = wrap(provider)
 	}
 	mb := bus.NewMessageBus()
-	t.Cleanup(mb.Close)
+	cleanup("message bus", mb.Close)
 	al := mustNewAgentLoop(t, cfg, mb, provider)
-	t.Cleanup(al.Close)
+	cleanup("agent loop", al.Close)
 	agent, ok := al.GetRegistry().GetAgent(loopImageAgent)
 	require.True(t, ok, "fixture: registered agent %s", loopImageAgent)
 	registered, found := agent.Tools.Get("create_image")
@@ -107,10 +111,11 @@ func newLoopImageFixtureWithProvider(t *testing.T, configure func(*config.Config
 	require.IsType(t, &tools.CreateImageTool{}, registered, "fixture must never substitute the real picture tool")
 	cred := credentials.NewStore(filepath.Join(home, "loop-fixture-credentials.json"))
 	require.NoError(t, cred.UnlockWithKey(make([]byte, 32)))
-	t.Cleanup(cred.Close)
+	cleanup("fixture credentials", cred.Close)
 	require.NoError(t, cred.Set(loopImageCredRef, "noncredential-test-value"))
 	al.SetSysagentDeps(&systools.Deps{CredStore: cred})
-	m := mediatest.NewFileMediaStore(t)
+	m := media.NewFileMediaStore()
+	cleanup("media store", m.Stop)
 	al.SetMediaStore(m)
 	workDir, err := workspace.SafeWorkDir(home, testHarnessWorkspaceMembershipID)
 	require.NoError(t, err)
