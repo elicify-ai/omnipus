@@ -613,22 +613,6 @@ type turnState struct {
 	// into a new turn or crosses into another session's turnState.
 	denialLedger turnDenialLedger
 
-	// browserDeferralLedger is ADR-085's per-turn control-gate deferral
-	// state (BROWSER-FR-013/FR-014/FR-017): a plain aggregate count of how
-	// many control-gated browser tool calls this turn has been deferred on
-	// (BROWSER-FR-013), modelled on denialLedger immediately above but
-	// deliberately a SEPARATE counter — the two refusals share this file's
-	// tool-dispatch point and nothing else (see pkg/agent/loop.go's
-	// shared-file-chain doc: E2's cap counts verifier tool-call denials and
-	// refuses at its own ceiling; this counts control-gate deferrals per
-	// turn and refuses at three). Its type and every method that reads/
-	// mutates it are defined in browser_deferral.go. Guarded by mu above,
-	// same discipline as denialLedger. Zero value (used 0) is correct — a
-	// fresh turnState (one per turn) has deferred nothing yet, and a
-	// delegated child turn gets its OWN turnState and therefore its own
-	// independent count (FR-017).
-	browserDeferralLedger turnBrowserDeferralLedger
-
 	// externalLiveOutput is set by the steered external-CLI body
 	// (steer_turn_body.go::runExternalCLISteeredTurn) before the run: each CLI
 	// text segment then goes live through the webchat streamer under the id of
