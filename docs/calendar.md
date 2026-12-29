@@ -43,7 +43,7 @@ Leaving Repeat on Does not repeat, with a time set, creates a one-time task that
 ## How to edit or stop a series
 
 1. In Week or Day, click a chip of the series to open its editor. For a rule-based repeating series, **Upcoming** appears only when future occurrences have loaded. In Month, switch to Week or Day first; clicking a date creates a new event.
-2. Change the title or the agent and save. The schedule stays untouched.
+2. Change the title or the agent and save. Changing only the title or agent leaves the saved schedule intact. Date, time and repetition are saved together.
 3. Change the repeat rule or date/time and save. This starts a fresh occurrence count. A rule-only change to an existing series anchors it at now; a date/time change uses the date/time you selected. The editor warns about restarting the count before you save.
 4. To end a series, edit it and set the end to On date or After N occurrences.
 
@@ -91,6 +91,8 @@ An agent heartbeat is separate from scheduled task work and does not appear on t
 ## Notifications about scheduled runs
 
 A scheduled task that finishes or fails notifies you and pops up by default. A manual **Run now** of a Calendar task counts as an ordinary task result (task finished or task failed), not as a scheduled one. Change this in **Profile → Notifications**; see [notifications](notifications.md).
+
+When a failed scheduled run sends a notice to an agent's chat, the notice says it comes from Omnipus, not from you, and includes the task name and its recorded reason. It asks the agent to report the failure without retrying unless you ask. It does not change the schedule or the stop message in the run's own chat.
 
 ## Limits and things to watch
 

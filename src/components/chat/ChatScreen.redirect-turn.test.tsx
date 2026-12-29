@@ -2,7 +2,7 @@
 // a /stop-redirect turn is a redirect, NOT an interruption. Typed in a chat
 // that is streaming a long answer, the streamed partial text must stay on
 // screen and carry NO "(interrupted)" marker, and the stop sentence must not
-// replace it. A plain Stop keeps "(interrupted)" exactly as before.
+// replace it. A plain Stop keeps its ending sentence.
 // What the gateway really emits when the redirected turn stops: one typed
 // `error` frame (code turn_canceled, message = the catalogue sentence,
 // pkg/gateway/websocket_forward_hub.go::hubError), then `done`
@@ -11,6 +11,7 @@
 // REAL: OmnipusComposer, useSlashMenu, chat/session/connection stores,
 // handleFrame. FAKE: the socket only (and the AssistantUI primitives).
 
+import { llmErrorUserMessages } from '@/lib/api/generated/llm-error-messages'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent } from '@testing-library/react'
 import * as React from 'react'
@@ -258,7 +259,7 @@ describe('S7 live — /stop-redirect on a streaming chat', () => {
     expect(pendingRedirectSids.has(SID), 'flag consumed').toBe(false)
   })
 
-  it('control: a plain Stop keeps the partial text WITH "(interrupted)" and clears a pending redirect', () => {
+  it('control: a plain Stop keeps the partial text with the Stop sentence and clears a pending redirect', () => {
     render(<OmnipusComposer />)
     streamPartial()
     submitCommand('/stop-redirect x')
@@ -269,7 +270,7 @@ describe('S7 live — /stop-redirect on a streaming chat', () => {
 
     const m = assistants().find((a) => a.content === PARTIAL)
     expect(m, 'the partial text survives a plain Stop').toBeDefined()
-    expect(getMessageStatusSuffix(m!)).toBe('(interrupted)')
+    expect(getMessageStatusSuffix(m!)).toBe(llmErrorUserMessages.turn_canceled)
   })
 
   it('idle chat: a redirect with no streaming turn remembers nothing', () => {
@@ -280,7 +281,7 @@ describe('S7 live — /stop-redirect on a streaming chat', () => {
     expect(pendingRedirectSids.has(SID)).toBe(false)
   })
 
-  it('redirect → natural done → a later turn_canceled from another tab shows "(interrupted)"', () => {
+  it('redirect → natural done → a later turn_canceled from another tab shows the Stop sentence', () => {
     render(<OmnipusComposer />)
     streamPartial()
     submitCommand('/stop-redirect x')
@@ -294,7 +295,7 @@ describe('S7 live — /stop-redirect on a streaming chat', () => {
     const m = lastAssistant()
     expect(m.content).toBe('second answer partial')
     expect(m.status).toBe('interrupted')
-    expect(getMessageStatusSuffix(m)).toBe('(interrupted)')
+    expect(getMessageStatusSuffix(m)).toBe(llmErrorUserMessages.turn_canceled)
   })
 
   it('a genuine non-cancel error while a redirect is pending shows the error and clears the flag', () => {
@@ -311,10 +312,10 @@ describe('S7 live — /stop-redirect on a streaming chat', () => {
     deliverTurnStopped() // later Stop from another tab
     const m = lastAssistant()
     expect(m.content).toBe('after the error')
-    expect(getMessageStatusSuffix(m)).toBe('(interrupted)')
+    expect(getMessageStatusSuffix(m)).toBe(llmErrorUserMessages.turn_canceled)
   })
 
-  it('a socket drop mid-redirect forgets the redirect; a later Stop shows "(interrupted)"', () => {
+  it('a socket drop mid-redirect forgets the redirect; a later Stop shows the Stop sentence', () => {
     render(<OmnipusComposer />)
     streamPartial()
     submitCommand('/stop-redirect x')
@@ -324,7 +325,7 @@ describe('S7 live — /stop-redirect on a streaming chat', () => {
 
     startNextTurn('post-reconnect partial')
     deliverTurnStopped()
-    expect(getMessageStatusSuffix(lastAssistant())).toBe('(interrupted)')
+    expect(getMessageStatusSuffix(lastAssistant())).toBe(llmErrorUserMessages.turn_canceled)
   })
 
   it('redirect before the first token: the empty placeholder ends done and invisible — no marker, no stop sentence', () => {

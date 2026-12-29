@@ -20,6 +20,7 @@ func (cs *CaptureSession) beginDocumentTransition(targetID string) (*captureDocu
 // allowed executes under cs.mu and must only inspect immutable identity or
 // cancellation state. It must never acquire manager/view locks or perform I/O.
 func (cs *CaptureSession) beginDocumentTransitionWhen(targetID string, allowed func() bool) (*captureDocumentTransition, error) {
+	tabID := cs.shownTabID(targetID)
 	cs.mu.Lock()
 	if cs.stopped {
 		cs.mu.Unlock()
@@ -33,7 +34,7 @@ func (cs *CaptureSession) beginDocumentTransitionWhen(targetID string, allowed f
 	if scale == 0 {
 		scale = 1
 	}
-	if _, err := cs.frames.beginForced(captureFrameGeometry{TargetID: targetID, Scale: scale}); err != nil {
+	if _, err := cs.frames.beginForced(captureFrameGeometry{TargetID: targetID, TabID: tabID, Scale: scale}); err != nil {
 		cs.mu.Unlock()
 		return nil, err
 	}

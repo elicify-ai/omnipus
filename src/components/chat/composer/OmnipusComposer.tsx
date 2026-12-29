@@ -656,8 +656,8 @@ export function ComposerBody({ conversation, composerRuntime }: { conversation: 
   }
 
   function handleKeyDown(e: React.KeyboardEvent) {
-    if (e.key === 'Escape' && slashMenu.slashOpen && slashMenu.shouldShowSlash) {
-      slashMenu.handleKeyDown(e) // closes the menu (its own Escape branch)
+    if (e.key === 'Escape' && slashMenu.slashOpen && (slashMenu.shouldShowSlash || slashMenu.teamRefreshFailure)) {
+      slashMenu.handleKeyDown(e) // closes the menu and the team warning (its own Escape branch)
       e.preventDefault()
       e.stopPropagation()
       return
