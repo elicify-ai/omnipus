@@ -32,7 +32,6 @@ import {
   fetchTasks,
   fetchPlans,
   tasksQueryKeys,
-  workspacesQueryKeys,
   plansQueryKeys,
   getErrorMessage,
 } from '@/lib/api'
@@ -42,6 +41,7 @@ import { useAuthStore } from '@/store/auth'
 import { useWorkspaceTeamIds } from '@/hooks/useWorkspaceTeamIds'
 import { PriorityBadge } from './PriorityBadge'
 import { TagInput } from './TagInput'
+import { AskBeforeStepsField } from '@/components/workspaces/AskBeforeStepsField'
 import { JoinMemberCheckbox, WriteSetField } from './PlanMemberFields'
 import { AcceptanceCriteriaEditor } from './AcceptanceCriteriaEditor'
 import { DefinitionOfDoneEditor } from './DefinitionOfDoneEditor'
@@ -82,6 +82,8 @@ interface FormState {
   // plan-lint refusals they make actionable.
   writeSet: string[]
   isJoin: boolean
+  // Every step set to Ask waits for a person in the runs of this task.
+  askBeforeSteps: boolean
   // Acceptance criteria (ADR-049 — Definition of Done)
   criteria: AcceptanceCriterion[]
   // Definition of Done (GOAL-FR-003/FR-048) — DISTINCT from `criteria`:
@@ -101,6 +103,7 @@ const INITIAL_FORM: FormState = {
   tags: [],
   writeSet: [],
   isJoin: false,
+  askBeforeSteps: false,
   criteria: [],
   dod: [],
 }
@@ -246,6 +249,11 @@ export function CreateTaskSlideOver({
       dod: form.dod,
     }
 
+    // Absent means off, so only the ticked box is sent.
+    if (form.askBeforeSteps) {
+      body.ask_before_approval_steps = true
+    }
+
     if (form.blockedBy.length > 0) {
       body.blocked_by = form.blockedBy
     }
@@ -327,7 +335,6 @@ export function CreateTaskSlideOver({
     mutationFn: () => createTask(buildBody()),
     onSuccess: (created) => {
       queryClient.invalidateQueries({ queryKey: tasksQueryKeys.list() })
-      queryClient.invalidateQueries({ queryKey: workspacesQueryKeys.list() })
       addToast({ message: 'Task created', variant: 'success' })
       warnIfAssigneeCannotFinish(created)
       resetAndClose()
@@ -343,7 +350,6 @@ export function CreateTaskSlideOver({
     },
     onSuccess: (started) => {
       queryClient.invalidateQueries({ queryKey: tasksQueryKeys.list() })
-      queryClient.invalidateQueries({ queryKey: workspacesQueryKeys.list() })
       addToast({ message: 'Task created and started', variant: 'success' })
       warnIfAssigneeCannotFinish(started)
       resetAndClose()
@@ -675,6 +681,13 @@ export function CreateTaskSlideOver({
               </p>
             )}
           </div>
+
+          <AskBeforeStepsField
+            id="ct-ask-before-steps"
+            checked={form.askBeforeSteps}
+            onCheckedChange={(askBeforeSteps) => setForm((s) => ({ ...s, askBeforeSteps }))}
+            disabled={isPending}
+          />
 
           {/* Trigger — REMOVED (GOAL-FR-060). A normal task has no timer: it
               starts by a human pressing Start, an agent starting it, or a

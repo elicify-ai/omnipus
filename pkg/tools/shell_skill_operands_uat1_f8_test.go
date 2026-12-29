@@ -23,44 +23,23 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/sandbox"
+	"github.com/elicify-ai/omnipus/pkg/security"
 )
 
-type f8Fixture struct {
-	home, agentHome, granted, other string
-}
-
-func f8Setup(t *testing.T) f8Fixture {
+func f8NoSandboxAuto(t *testing.T, f f8Fixture) (*ExecTool, context.Context, *fakeShellApprovalRequester) {
 	t.Helper()
-	home := realTempDir(t)
-	t.Setenv(config.EnvHome, home)
-	f := f8Fixture{home: home, agentHome: filepath.Join(home, "agents", "self")}
-	for _, slug := range []string{"f8-granted", "f8-other"} {
-		dir := filepath.Join(home, "skills", slug)
-		require.NoError(t, os.MkdirAll(filepath.Join(dir, "scripts"), 0o755))
-		require.NoError(t, os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte("---\nname: "+slug+"\ndescription: f8\n---\n\nBody.\n"), 0o644))
-		require.NoError(t, os.WriteFile(filepath.Join(dir, "scripts", "x.sh"), []byte("#!/bin/sh\nexit 0\n"), 0o755))
-	}
-	for _, control := range []string{".staging", ".swap"} {
-		require.NoError(t, os.MkdirAll(filepath.Join(home, "skills", control, "f8-granted"), 0o755))
-		require.NoError(t, os.WriteFile(filepath.Join(home, "skills", control, "f8-granted", "SKILL.md"), []byte("x"), 0o644))
-	}
-	require.NoError(t, os.MkdirAll(filepath.Join(home, "system", "skill-history", "f8-granted", "versions"), 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(home, "system", "skill-history", "f8-granted", "versions", "v1.json"), []byte("{}"), 0o644))
-	realTurnPolicy(t, home, "f8-granted", false) // persists agent "self" granted f8-granted, bound to a stamp
-	f.granted = filepath.Join(home, "skills", "f8-granted")
-	f.other = filepath.Join(home, "skills", "f8-other")
-	return f
-}
-
-func f8Tool(t *testing.T, f f8Fixture, restrict bool) *ExecTool {
-	t.Helper()
-	tool, err := NewExecTool(f.agentHome, restrict)
+	sandbox.RegisterTurnPolicyBase(nil)
+	t.Cleanup(func() { sandbox.RegisterTurnPolicyBase(nil) })
+	requester := &fakeShellApprovalRequester{approve: true}
+	tool, err := NewExecTool(f.agentHome, true)
 	require.NoError(t, err)
-	return tool
+	tool.shellMode = fakeShellModeResolver{mode: ShellModeAuto}
+	tool.approvalRequester = requester
+	tool.approvalGrants = security.NewApprovalGrantStore()
+	ctx := WithTurnID(WithTranscriptSessionID(WithAgentID(context.Background(), "self"), "session-1"), "turn-1")
+	return tool, ctx, requester
 }
-
-func f8Ctx() context.Context { return WithAgentID(context.Background(), "self") }
 
 func TestShellGuard_LoadableSkillFolderRunsAndReads(t *testing.T) {
 	f := f8Setup(t)
@@ -170,7 +149,6 @@ func TestShellGuardSEC2_RgPreprocessorIsNotAReadOfASkill(t *testing.T) {
 	f := f8Setup(t)
 	before := sec2Bytes(t, f)
 	tool := f8Tool(t, f, true)
-	folders := []string{f.granted}
 	target := f.granted + "/SKILL.md"
 	for _, cmd := range []string{
 		"rg --pre=rm x " + target,
@@ -180,7 +158,12 @@ func TestShellGuardSEC2_RgPreprocessorIsNotAReadOfASkill(t *testing.T) {
 		t.Run(cmd, func(t *testing.T) {
 			msg, _ := tool.guardProtectedOperands(f8Ctx(), cmd)
 			assert.NotEmpty(t, msg, "the path guard refuses an rg preprocessor on a skill file")
-			assert.False(t, commandIsNoSandboxReadOnlyFor(cmd, folders), "the no-sandbox gate asks for it")
+			noTool, noCtx, noReq := f8NoSandboxAuto(t, f)
+			perm, res := noTool.enforceShellPermissionMode(noCtx, cmd)
+			assert.Nil(t, perm, "Auto without the lock must refuse the command")
+			assert.NotNil(t, res)
+			assert.True(t, res.IsError, "Auto without the lock must refuse the command")
+			assert.Zero(t, noReq.callCount(), "refusal must show no card")
 		})
 	}
 	assert.Equal(t, before, sec2Bytes(t, f), "the skill file is unchanged")
@@ -195,7 +178,6 @@ func TestShellGuardSEC2_GlobBesideAnUngrantedSiblingIsRefused(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(private, "SKILL.md"), []byte("---\nname: f8-granted-private\ndescription: private\n---\nSECRET\n"), 0o644))
 	skillsDir := filepath.Join(f.home, "skills")
 	tool := f8Tool(t, f, true)
-	folders := []string{f.granted}
 
 	// Control: the plain granted path is still a read.
 	msg, _ := tool.guardProtectedOperands(f8Ctx(), "cat "+f.granted+"/SKILL.md")
@@ -210,7 +192,12 @@ func TestShellGuardSEC2_GlobBesideAnUngrantedSiblingIsRefused(t *testing.T) {
 		t.Run(cmd, func(t *testing.T) {
 			msg, _ := tool.guardProtectedOperands(f8Ctx(), cmd)
 			assert.NotEmpty(t, msg, "the path guard refuses a glob-bearing skill operand")
-			assert.False(t, commandIsNoSandboxReadOnlyFor(cmd, folders), "the no-sandbox gate asks for it")
+			noTool, noCtx, noReq := f8NoSandboxAuto(t, f)
+			perm, res := noTool.enforceShellPermissionMode(noCtx, cmd)
+			assert.Nil(t, perm, "Auto without the lock must refuse the command")
+			assert.NotNil(t, res)
+			assert.True(t, res.IsError, "Auto without the lock must refuse the command")
+			assert.Zero(t, noReq.callCount(), "refusal must show no card")
 		})
 	}
 }
@@ -224,7 +211,6 @@ func TestShellGuardSEC2_ChangeAfterCdIntoASkillIsRefused(t *testing.T) {
 	f := f8Setup(t)
 	before := sec2Bytes(t, f)
 	tool := f8Tool(t, f, true)
-	folders := []string{f.granted}
 	for _, cmd := range []string{
 		"cd " + f.granted + " && chmod 000 SKILL.md",
 		"cd " + f.granted + " && printf x > SKILL.md",
@@ -235,7 +221,12 @@ func TestShellGuardSEC2_ChangeAfterCdIntoASkillIsRefused(t *testing.T) {
 		t.Run(cmd, func(t *testing.T) {
 			msg, _ := tool.guardProtectedOperands(f8Ctx(), cmd)
 			assert.NotEmpty(t, msg, "the path guard refuses a relative change after a skill cd")
-			assert.False(t, commandIsNoSandboxReadOnlyFor(cmd, folders), "the no-sandbox gate asks for it")
+			noTool, noCtx, noReq := f8NoSandboxAuto(t, f)
+			perm, res := noTool.enforceShellPermissionMode(noCtx, cmd)
+			assert.Nil(t, perm, "Auto without the lock must refuse the command")
+			assert.NotNil(t, res)
+			assert.True(t, res.IsError, "Auto without the lock must refuse the command")
+			assert.Zero(t, noReq.callCount(), "refusal must show no card")
 		})
 	}
 	assert.Equal(t, before, sec2Bytes(t, f), "the skill file is unchanged")
