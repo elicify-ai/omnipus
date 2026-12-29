@@ -19,6 +19,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { render, screen, waitFor } from '@testing-library/react'
 import type { ToolCall } from '@/lib/api'
 import type { WsConnection } from '@/lib/ws'
+import { useChatPreferencesStore } from '@/store/chatPreferences'
 import {
   Network, NOW, ROOM_ID, entry, loadRoomScreen, openRoom, resetRealStores, snapshot, stopHarness,
 } from '../../../tests/l1-room-ui/harness'
@@ -115,7 +116,8 @@ describe('#2310 T-39/T-49 — created pictures in a group chat', () => {
     expect(document.body.textContent ?? '', 'no money or cost text in the live group chat').not.toMatch(MONEY_TEXT)
   })
 
-  it('session control: the same waiting call and picture fixture show the waiting frame and Change this picture', () => {
+  it.each(['normal', 'verbose', 'debug'] as const)('picture detail: group has no waiting frame and one-to-one does at %s', (level) => {
+    useChatPreferencesStore.getState().setDetailLevel(level)
     const roomView = render(
       <ConversationKindContext.Provider value="room">
         <CreateImageToolBlock call={waitingCall} messageId="msg-room-wait" running />

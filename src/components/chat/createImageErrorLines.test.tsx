@@ -45,6 +45,7 @@ import type {
   ToolCallStartFrame,
 } from '@/lib/api/generated/asyncapi-types'
 import exampleLines from '../../../pkg/tools/testdata/create_image_result_lines.json'
+import { entry, expectValidPage, page, pos } from '../../../tests/chat-history-paging/fixtures'
 import { OmnipusRuntimeProvider } from './OmnipusRuntimeProvider'
 import { ChatScreen } from './ChatScreen'
 
@@ -170,6 +171,11 @@ interface ErrorRow {
 // Exact sentences from the spec "Error lines" table (with concrete values for
 // the spec's placeholders: provider OpenRouter/OpenAI/ChatGPT, model
 // openai/gpt-image-2.6-flare, n = 2, reason fragments).
+const REFUSED_PICTURE: ErrorRow = {
+  id: 'refused', kind: 'refused',
+  reason: 'OpenRouter declined this picture because of its content rules. Describe it differently and ask again.',
+  action: null,
+}
 const ERROR_ROWS: ErrorRow[] = [
   { id: 'not-set-up-none', kind: 'not_set_up', reason: "I can't make pictures yet: no image model is chosen.", action: { name: 'Choose an image model', target: SETTINGS_IMAGE_MODEL } },
   { id: 'not-set-up-removed', kind: 'not_set_up', reason: "I can't make pictures with OpenRouter: it is no longer connected.", action: { name: 'Choose an image model', target: SETTINGS_IMAGE_MODEL } },
@@ -180,7 +186,7 @@ const ERROR_ROWS: ErrorRow[] = [
   { id: 'sign-in-key-rejected', kind: 'sign_in_again', reason: "OpenAI did not accept the saved key, so I can't make pictures. Enter a new key.", action: { name: 'Open provider settings', target: SETTINGS_PROVIDERS } },
   { id: 'no-credit', kind: 'no_credit', reason: 'OpenRouter says your account is out of credit. Top it up, or choose another image model.', action: { name: 'Choose an image model', target: SETTINGS_IMAGE_MODEL } },
   { id: 'plan-used-up', kind: 'plan_used_up', reason: 'Your OpenAI plan has no pictures left for now. Wait, or choose another image model.', action: { name: 'Choose an image model', target: SETTINGS_IMAGE_MODEL } },
-  { id: 'refused', kind: 'refused', reason: 'OpenRouter declined this picture because of its content rules. Describe it differently and ask again.', action: null },
+  REFUSED_PICTURE,
   { id: 'dropped-not-reached', kind: 'connection_dropped', reason: "I can't reach OpenRouter, so no picture was made. Check your network or proxy.", action: { name: 'Try again' } },
   { id: 'dropped-mid', kind: 'connection_dropped', reason: "The connection to OpenRouter dropped before the picture arrived. It may have been charged, so I didn't try again.", action: { name: 'Try again' } },
   { id: 'dropped-timeout', kind: 'connection_dropped', reason: "The complete picture from OpenRouter did not arrive within 11 minutes. It may have been charged, so I didn't try again.", action: { name: 'Try again' } },
@@ -380,14 +386,16 @@ function settleTurn(): void {
   expect(useChatStore.getState().sessionsById[SID]?.isStreaming, 'the done frame completed the reply').toBe(false)
 }
 
-async function mount(): Promise<void> {
+async function mount() {
+  let view!: ReturnType<typeof render>
   await act(async () => {
-    render(
+    view = render(
       <Providers>
         <ChatScreen />
       </Providers>,
     )
   })
+  return view
 }
 
 async function withVirtualizerMetrics(fn: () => Promise<void>): Promise<void> {
@@ -513,6 +521,80 @@ afterEach(() => {
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
   vi.stubGlobal('ResizeObserver', ResizeObserverStub)
+})
+
+const DETAIL_OUTCOMES = [
+  { kind: 'failure', status: 'error', text: REFUSED_PICTURE.reason, live: imageFailed(REFUSED_PICTURE), saved: savedFailedEnvelope(imageFailed(REFUSED_PICTURE)) },
+  // A cancelled call without admitted output has a null live result but no REST result member.
+  { kind: 'stopped', status: 'cancelled', text: STOPPED_TEXT, live: null, saved: undefined },
+] as const
+
+async function reopenPictureHistory(callId: string, outcome: typeof DETAIL_OUTCOMES[number]) {
+  const saved = page([
+    entry(1, { id: 'saved-picture-request', content: 'Make a picture for me', agent_id: 'agent-1' }),
+    entry(2, {
+      id: 'saved-picture-call', type: 'tool_call', role: 'assistant', agent_id: 'agent-1',
+      turn_id: 'turn-create-image', content: '', tool_calls: [{
+        id: callId, tool: 'create_image', status: outcome.status, content_state: 'full',
+        parameters: startFrame(callId).params,
+        ...(outcome.saved === undefined ? {} : { result: outcome.saved }),
+      }],
+    }),
+  ], { sessionId: SID, rows: 2 })
+  expectValidPage(saved, [pos(1), pos(2)], 2)
+  const savedPath = `/api/v1/sessions/${SID}/messages`
+  const reads: string[] = []
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const url = new URL(input instanceof Request ? input.url : String(input), 'http://localhost')
+    if (url.pathname !== savedPath) return new Response('{}', { status: 404 })
+    reads.push(url.pathname)
+    return new Response(JSON.stringify(saved), { headers: { 'Content-Type': 'application/json' } })
+  }))
+  act(() => useChatStore.setState(useChatStore.getInitialState(), true))
+  expect(useChatStore.getState().sessionsById[SID], 'reload starts without the live session bucket').toBeUndefined()
+  expect(useChatStore.getState().messages, 'reload starts without live messages').toEqual([])
+  await act(async () => { await useChatStore.getState().loadLatestHistory(SID) })
+  expect(reads, 'reload requested the saved session exactly once').toEqual([savedPath])
+  expect(useChatStore.getState().sessionsById[SID]?.history.readerPositions, 'the store applied both saved occurrences').toEqual([pos(1), pos(2)])
+}
+
+async function expectPictureSentence(callId: string, outcome: typeof DETAIL_OUTCOMES[number], phase: string) {
+  await waitFor(() => {
+    const line = lineOf(callId)
+    expect(line, `${phase}: missing picture ${outcome.kind} sentence`).not.toBeNull()
+    if (!line) throw new Error(`Missing picture outcome for ${callId}`)
+    expect(line).toHaveAttribute('data-image-line', outcome.kind)
+    expect(within(line).getByText(outcome.text, { exact: true })).toBeVisible()
+  })
+  expect(screen.queryByTestId('create-image-frame'), `${phase}: no waiting frame survives the result`).toBeNull()
+}
+
+describe.each(['normal', 'verbose', 'debug'] as const)('picture detail at %s', (level) => {
+  for (const outcome of DETAIL_OUTCOMES) {
+    for (const phase of ['live', 'reloaded'] as const) {
+      it(`${outcome.kind} sentence: ${phase}`, async () => {
+        await withVirtualizerMetrics(async () => {
+          useChatPreferencesStore.getState().setDetailLevel(level)
+          seedSession(streamingTurn(), true)
+          const live = await mount()
+          const callId = `${CALL_PREFIX}detail-${outcome.kind}`
+          sendFrames([startFrame(callId), resultFrame(callId, outcome.live, outcome.status)])
+          expect(useChatPreferencesStore.getState().detailLevel).toBe(level)
+          if (phase === 'live') await expectPictureSentence(callId, outcome, 'live')
+          settleTurn()
+          if (phase === 'live') {
+            await expectPictureSentence(callId, outcome, 'after the reply ends')
+          } else {
+            live.unmount()
+            await reopenPictureHistory(callId, outcome)
+            await mount()
+            expect(useChatPreferencesStore.getState().detailLevel).toBe(level)
+            await expectPictureSentence(callId, outcome, 'reloaded')
+          }
+        })
+      })
+    }
+  }
 })
 
 describe('#2310 T-36 — picture error lines and outcome lines', () => {

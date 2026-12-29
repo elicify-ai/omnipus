@@ -359,6 +359,22 @@ afterEach(() => {
 })
 
 describe('#2310 T-39 — waiting frame and picture', () => {
+  it.each(['normal', 'verbose', 'debug'] as const)('picture detail: one-to-one waiting frame at %s', async (level) => {
+    useChatPreferencesStore.getState().setDetailLevel(level)
+    seedSession(streamingTurn(), true)
+    await mountScreen()
+    const callId = 'call-waiting-detail'
+    sendFrames([startFrame(callId, { prompt: 'a red boat', shape: 'portrait' })])
+    expect(useChatPreferencesStore.getState().detailLevel).toBe(level)
+    await waitFor(() => {
+      const frame = frameOf(callId)
+      expect(frame, 'the waiting frame is present at this detail level').not.toBeNull()
+      if (!frame) throw new Error('Missing waiting frame for the picture call')
+      expect(frame).toHaveAttribute('data-image-shape', 'portrait')
+      expect(within(frame).getByText('Making the picture…', { exact: true })).toBeVisible()
+    })
+  })
+
   it('T-39 S-01: waiting frame appears with the asked shape and "Making the picture…"; default is square', async () => {
     seedSession(streamingTurn(), true)
     await mountScreen()
