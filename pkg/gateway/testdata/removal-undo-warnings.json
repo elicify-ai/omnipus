@@ -1,0 +1,15 @@
+{
+  "removalNotRefreshed": {
+    "error": "the server was removed, but the running agents could not be refreshed; restart the gateway to finish",
+    "code": "mcp_server_removal_unfinished"
+  },
+  "undoNotRefreshed": {
+    "code": "reload_failed",
+    "message": "The undo finished, but Omnipus could not refresh its agent list. Restart Omnipus to see the final state."
+  },
+  "undoGrantNotRemoved": {
+    "code": "skill_grant_not_removed",
+    "message": "The undo removed these skills, but an agent it kept may still list them. Remove them from that agent's skills.",
+    "items": ["undo-notes"]
+  }
+}
