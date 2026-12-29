@@ -28,7 +28,6 @@ const (
 	// videoFinishTimeout is what the source gets for the last piece. The end of a
 	// turn gives the whole recording 5 seconds.
 	videoFinishTimeout = 3 * time.Second
-	videoHoldTimeout   = 2 * time.Second
 	// videoPictureTimeout is for the first picture of a capture that runs.
 	videoPictureTimeout = 10 * time.Second
 	videoDropTimeout    = time.Second
@@ -36,8 +35,6 @@ const (
 
 // videoSource delivers the live-view picture of a tab as pieces of one file.
 type videoSource interface {
-	// hold leaves out the picture while held is true. The time is left out too.
-	hold(ctx context.Context, held bool) error
 	// finish ends the video. The last piece is delivered when it returns.
 	finish(ctx context.Context) error
 	// close lets go of the picture. It may be called more than once, and after
@@ -84,9 +81,8 @@ type tabVideo struct {
 	letGo    func()
 }
 
-// startTabVideo records the picture that the live view of the tab set shows. held says
-// that a person drives already.
-func startTabVideo(ctx context.Context, mgr *BrowserManager, tabSet string, held bool, sink videoSink) (videoSource, error) {
+// startTabVideo records the picture that the live view of the tab set shows.
+func startTabVideo(ctx context.Context, mgr *BrowserManager, tabSet string, sink videoSink) (videoSource, error) {
 	start := captureStarter.Load()
 	if start == nil || !mgr.cfg.LiveViewEnabled {
 		return nil, errors.New("the live view is off")
@@ -122,7 +118,7 @@ func startTabVideo(ctx context.Context, mgr *BrowserManager, tabSet string, held
 	_, err = ask(onPage, runtime.AddBinding, runtime.AddBindingParams{Name: videoBinding})
 	done()
 	if err == nil {
-		err = s.tell(limit, fmt.Sprintf("start(%q, %t)", s.id, held), nil)
+		err = s.tell(limit, fmt.Sprintf("start(%q, false)", s.id), nil)
 	}
 	if err != nil && ctx.Err() == nil && limit.Err() != nil {
 		err = fmt.Errorf("no picture arrived within %d seconds", int(videoPictureTimeout/time.Second))
@@ -163,10 +159,6 @@ func (s *tabVideo) hear(ev any) {
 		return
 	}
 	s.sink.piece(n, data)
-}
-
-func (s *tabVideo) hold(ctx context.Context, held bool) error {
-	return s.tell(ctx, fmt.Sprintf("hold(%q, %t)", s.id, held), nil)
 }
 
 func (s *tabVideo) finish(ctx context.Context) error {
@@ -211,9 +203,8 @@ func (s *tabVideo) close() {
 
 // recordingVideo writes the pieces of a source into the folder of a recording.
 type recordingVideo struct {
-	rec     *recording
-	source  videoSource
-	holding sync.Mutex // one hold after the other
+	rec    *recording
+	source videoSource
 
 	mu      sync.Mutex
 	news    *sync.Cond // a piece came in, or none will
@@ -240,10 +231,7 @@ func startRecordingVideo(ctx context.Context, rec *recording) (*recordingVideo, 
 	v.news = sync.NewCond(&v.mu)
 	go v.write()
 
-	rec.mu.Lock()
-	held := rec.paused
-	rec.mu.Unlock()
-	source, err := startVideoSource(ctx, rec.scope.mgr, rec.scope.sid, held, videoSink{piece: v.piece, lost: v.lost})
+	source, err := startVideoSource(ctx, rec.scope.mgr, rec.scope.sid, videoSink{piece: v.piece, lost: v.lost})
 	v.mu.Lock()
 	v.source = source
 	err = errors.Join(err, v.why) // it may be lost already
@@ -371,32 +359,6 @@ func (v *recordingVideo) lost(err error) {
 		source.close()
 		v.rec.note("no video from here on: " + err.Error())
 	}()
-}
-
-// pause leaves out the time in which a person drives. It goes by what the recording
-// says now, so two changes in quick succession end in the right state.
-func (v *recordingVideo) pause(ctx context.Context) error {
-	v.holding.Lock()
-	defer v.holding.Unlock()
-	v.rec.mu.Lock()
-	held := v.rec.paused
-	v.rec.mu.Unlock()
-	v.mu.Lock()
-	source, over := v.source, v.noMore
-	v.mu.Unlock()
-	if source == nil || over {
-		return nil
-	}
-	ctx, cancel := context.WithTimeout(ctx, videoHoldTimeout)
-	defer cancel()
-	err := source.hold(ctx, held)
-	if err != nil && held {
-		// It may still take the picture, and that is the person's now.
-		v.lost(fmt.Errorf("it could not be paused while a person drives: %w", err))
-	} else if err != nil {
-		v.lost(fmt.Errorf("it did not go on after a person drove: %w", err))
-	}
-	return err
 }
 
 // stop ends the video and closes the file. The error says what is missing.

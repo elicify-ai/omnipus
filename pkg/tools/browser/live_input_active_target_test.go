@@ -41,6 +41,7 @@ func TestLiveInputRefusesUnavailableActiveTarget(t *testing.T) {
 				active.cancel()
 				require.ErrorIs(t, active.ctx.Err(), context.Canceled)
 			}
+			lv.mgr.cfg.TakeControlEnabled = true
 			lv.viewers["viewer"] = struct{}{}
 			reg := &LiveViewRegistry{mgr: lv.mgr, views: map[string]*LiveView{lv.sessionID: lv}}
 			cs, _, _ := newPanelPicture(t, lv, lv.sessionID, targetID)
@@ -54,8 +55,8 @@ func TestLiveInputRefusesUnavailableActiveTarget(t *testing.T) {
 			require.Contains(t, stages, "live_entry")
 			require.NotContains(t, stages, "cdp_start")
 			require.Zero(t, browserCalls, "an unsafe tab must not get a Chrome call")
-			require.EqualError(t, err, "browser live: input target changed; retry on the current tab")
-			require.True(t, IsBenignLiveInputError(err))
+			require.EqualError(t, err, "browser live: the tab changed at that moment, so your last click or key may not have arrived; look at the page and do it again if it is still needed")
+			require.False(t, IsBenignLiveInputError(err))
 		})
 	}
 }
@@ -91,6 +92,7 @@ func TestLiveInputNavigationAndOwnedReleasesDoNotRequireActiveTarget(t *testing.
 		}
 		return nil
 	})
+	lv.mgr.cfg.TakeControlEnabled = true
 	lv.viewers["viewer"] = struct{}{}
 	reg := &LiveViewRegistry{mgr: lv.mgr, views: map[string]*LiveView{lv.sessionID: lv}}
 	ctx := context.Background()
