@@ -285,9 +285,9 @@ async function openChatGoalWalk(page: Page): Promise<ChatGoalWalkOpening> {
   // walk carries no model-variance. The cost: the marker path folds the
   // prose into the worker prompt, so turn 1's prompt is bare "please
   // continue" and the model wanders (list_tasks, library_list, a `git log`
-  // that sat on an unapproved ADR-092 D8 network pre-flight card —
-  // preflight.go ClassifyNetworkNeed flags git — and an AskUserQuestion
-  // card). Every one of those turn-1 behaviors is now CONTAINED: the
+  // that sat on the old ADR-092 D8 network pre-flight card — gone under
+  // #2305, where Auto gives every command the internet with no card — and
+  // an AskUserQuestion card). Every one of those turn-1 behaviors is now CONTAINED: the
   // Ask card is cancelled by dismissPendingAsk (loop top), and the claim
   // instruction rides the steer text below, which this verification's runs
   // delivered 5 times out of 5 (pressSequentially + the fail-fast delivery
@@ -301,17 +301,15 @@ async function openChatGoalWalk(page: Page): Promise<ChatGoalWalkOpening> {
   // "please continue" is the first prose after the check marker (the compiler
   // keeps the prose remainder verbatim, goal_compile.go::exciseMarkers), so it
   // sits inside that window even with the worker guidance appended below.
-  // The tail keeps the autonomous goal worker off network-capable binaries.
-  // ADR-092 D8: under Auto-approve (the fresh-install default) a `bash git …`
-  // call still escalates to a network_preflight approval modal — Auto does NOT
-  // waive network access, and no existing setting (global/per-agent/per-chat
-  // Auto, tool_policies) removes it without also loosening approvals for the
-  // whole shard. Release run 36305587114 (job llm-conformance-chat): the worker
-  // ran `bash git log --oneline -20` while the steer was being typed and the
-  // modal swallowed ~380 characters. This test is about the goal/steer walk,
-  // not approvals, so the condition tells the worker the check needs only
-  // `true`. The prefix (check marker + "please continue") is unchanged, so the
-  // aria-label assertion below still holds.
+  // The tail keeps the autonomous goal worker focused on the check's one bash
+  // call. Under Auto-approve (#2305) a network-capable `bash git …` call no
+  // longer raises a network_preflight approval modal; there is no network
+  // permission to ask for. Release run 36305587114 (job llm-conformance-chat,
+  // before #2305): the worker ran `bash git log --oneline -20` while the steer
+  // was being typed and the old modal swallowed ~380 characters. This test is
+  // about the goal/steer walk, so the condition tells the worker the check
+  // needs only `true`. The prefix (check marker + "please continue") is
+  // unchanged, so the aria-label assertion below still holds.
   const condition =
     '[check: true exit:0] please continue — the check needs only bash `true`; ' +
     'do not inspect the repository and do not run git, curl, npm, wget, ssh, docker or gh'
@@ -511,17 +509,17 @@ async function prepareGoalSteering(page: Page, input: Locator): Promise<ChatGoal
   // Grounded evidence, not an echo of the criterion — see the block
   // comment above this loop for why.
   //
-  // RELEASE-FLAKE FIX (run 36305587114): the steer names the same
-  // network-capable binaries preflight.go's ClassifyNetworkNeed flags
-  // (networkCapableBinaries) so a steer-driven bash call cannot land on an
-  // unapproved ADR-092 D8 pre-flight escalation — in the release run three
-  // `bash git` calls ate ~85s each of the steer budget that way. And the
-  // inline card they raise is denied by resolveGoalCheckApproval.
+  // The steer keeps the worker's bash work to the one check command by naming
+  // the binaries it should not run. Under Auto (#2305) those commands get the
+  // internet with no approval card, so this is steering, not a card
+  // workaround. In release run 36305587114 (before #2305) three `bash git`
+  // calls ate ~85s each of the steer budget on the old pre-flight card; any
+  // inline card that still appears is denied by resolveGoalCheckApproval.
   const steerText =
     'Verify the goal\'s check criterion yourself, then claim it. First call the bash tool ' +
     'with the command `true; echo $?` and read the exit code it reports. Do not run git, curl, ' +
-    'npm, wget, ssh, docker or gh — any network-capable bash calls land on an approval card ' +
-    'nobody will answer. Then call the goal_claim tool with status "met" and, for the evidence ' +
+    'npm, wget, ssh, docker or gh — the check needs only `true`. ' +
+    'Then call the goal_claim tool with status "met" and, for the evidence ' +
     'argument, your own one-line statement of what you personally observed from that bash call ' +
     '(for applied work: "ran `true` via bash and observed exit code 0, as the check requires"). ' +
     'Do not pass the criterion text itself as evidence — describe what you verified. ' +
@@ -625,7 +623,7 @@ async function steerToDone(page: Page, steering: ChatGoalSteering): Promise<bool
     await expect(
       input,
       `t0: composer text differs from the typed steer before Enter on attempt ${attempt}/${STEER_ATTEMPTS} — ` +
-        'a blocker (an AskUserQuestion card or the ADR-092 network_preflight tool-approval modal) most likely ' +
+        'a blocker (an AskUserQuestion card or a tool-approval card) most likely ' +
         'took focus mid-typing and swallowed keystrokes, and retyping did not clear it.',
     ).toHaveValue(steerText)
     await input.press('Enter')
