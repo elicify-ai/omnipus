@@ -21,7 +21,6 @@ required:
   - agent_id
   - session_id
   - turn_id
-  - expires_in_ms
   - offered_actions
   - allow_durations
 additionalProperties: false
@@ -76,7 +75,9 @@ properties:
     minimum: 0
     maximum: 86400000
     description: >
-      Relative expiry in milliseconds from receipt. The SPA computes
+      Relative expiry in milliseconds from receipt. Absent means the request
+      has no time limit (the run of a task waits until it is answered or
+      stopped); 0 means it has expired. The SPA computes
       expiresAt = Date.now() + expires_in_ms. Using a relative delta avoids
       clock-skew between server and browser (OBS-004). Minimum 0 (no negative
       expiry); maximum 86400000 (24 hours — prevents absurd expiry windows).
@@ -133,8 +134,8 @@ properties:
       only these (any other action gets 409). Examples: ordinary tool card
       [allow_once, allow_for, deny, cancel]; exact-action tool
       (environment_setup, request_mount, send_email, browser_evaluate,
-      set_config) [allow_once, deny, cancel]; always-ask tool
-      [allow_once, deny, cancel]; skill permission card [allow_once,
+      set_config, set_channel_outbound) [allow_once, deny, cancel];
+      skill permission card [allow_once,
       allow_for, deny, cancel]; skill trust card [approve_version, deny,
       cancel]; skill combined card [approve_version,
       approve_version_allow_for, deny, cancel]; unverified install card
