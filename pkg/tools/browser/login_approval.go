@@ -13,7 +13,7 @@ import (
 // reports whether the fields that are left can be tried again. The tab stays
 // open meanwhile, and other turns can use it: the write lease is not held.
 func (t *TypeTool) loginApproved(ctx context.Context, scope turnScope, ff *formFill, args map[string]any) bool {
-	var refused *loginNotApproved
+	var refused *loginNotApprovedError
 	if !errors.As(ff.stopped, &refused) {
 		return false
 	}

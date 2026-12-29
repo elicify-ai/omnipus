@@ -269,14 +269,23 @@ func grantedUnless(stopped func() bool) placeAnswer {
 // The approval stays counted as waiting until the place is there. The run
 // above therefore keeps holding (holdWhileTreeApprovalWaits) and does not take
 // the place its own helper needs.
-func (al *AgentLoop) askWithPlaceGivenBack(ctx context.Context, sessionID, turnID string, ask func() (bool, string)) (bool, string) {
+func (al *AgentLoop) askWithPlaceGivenBack(ctx context.Context, sessionID, turnID string, ask func(context.Context) (bool, string)) (approved bool, denialReason string) {
+	defer func() {
+		if al.isStopping() && denialReason != "session canceled" {
+			approved, denialReason = false, "restart"
+			al.abortOnSessionStop(ctx, approved, denialReason, sessionID, turnID)
+		}
+	}()
 	defer approvalWaits.begin(approvalWaitSession(ctx, sessionID))() // #2181 F-O1D-1: a task run's goal loop holds while this waits
 	place, run := al.approvalRunPlace(ctx)
 	defer place.keep()
 	gaveBack := place.giveBack()
-	approved, denialReason := ask()
+	waitCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	defer context.AfterFunc(al.inboundRunContext(), cancel)()
+	approved, denialReason = ask(waitCtx)
 	al.abortOnSessionStop(ctx, approved, denialReason, sessionID, turnID)
-	if !gaveBack || denialReason == "restart" { // a closing gateway goes on with nothing
+	if !gaveBack || denialReason == "restart" || al.isStopping() { // a closing gateway goes on with nothing
 		return approved, denialReason
 	}
 
@@ -293,7 +302,7 @@ func (al *AgentLoop) askWithPlaceGivenBack(ctx context.Context, sessionID, turnI
 			al.noteApprovedStepQueued(run.ID, run.AgentID)
 		}
 	}
-	if place.takeAgain(stopped, onQueued, ctx.Done(), ts.cancelWake()) == placeGranted || !approved {
+	if place.takeAgain(stopped, onQueued, waitCtx.Done(), ts.cancelWake()) == placeGranted || !approved {
 		return approved, denialReason
 	}
 	switch {
@@ -321,7 +330,7 @@ func (al *AgentLoop) stopping() <-chan struct{} {
 }
 
 func (al *AgentLoop) isStopping() bool {
-	return al != nil && al.loopCtx != nil && al.loopCtx.Err() != nil
+	return al != nil && ((al.loopCtx != nil && al.loopCtx.Err() != nil) || al.inboundRunContext().Err() != nil)
 }
 
 // stopReached reports whether a Stop or cancel has reached this turn in any

@@ -598,7 +598,7 @@ You see the error in two places, until you fix the file and save it again:
 
 Omnipus keeps its own state — sessions and transcripts, tasks and plans, memory, agent definitions, the skill registry, audit logs, gateway state, `config.json`, saved credentials and the master key — inside its data directory. Generic file tools **deny internal data by default**, except authorized work areas and the reading allowances described above. Named internal files remain protected even in an agent's own working area.
 
-Approval cannot authorize generic access to protected internal files. A general tool approval may appear before the tool checks its path; approving it does not override the later refusal. God Mode does not bypass these application checks. Shell protection also depends on the active kernel sandbox, as the platform table explains.
+Approval cannot authorize generic access to protected internal files. A general tool approval may appear before the tool checks its path; approving it does not override the later refusal. If the shell's Auto-approve check identifies a protected internal path, it refuses the command without asking. The shell reports the same `protected_internal_file` code whether Auto-approve or the final command check finds the path. God Mode does not bypass these application checks. Shell protection also depends on the active kernel sandbox, as the platform table explains.
 
 The application's default-deny rule also covers new internal locations before they exist. Kernel restrictions have the platform limits below. Use Omnipus's dedicated controls instead — conversations through the app, skills through the Skill and `edit_skill` tools, agent definitions through the agent editor.
 
@@ -847,7 +847,7 @@ You can be signed in on several browsers at once: a laptop, a phone and a tablet
 | Up to 10 browsers | Up to 10 browsers stay signed in at once. Signing in on an 11th ends the one used longest ago. Omnipus remembers the last use only while the server runs, so after the server restarts, browsers not used since then are ended first, earliest sign-in first. |
 | 24 hours | A sign-in lasts exactly 24 hours from the moment you signed in. Using it does not extend it. |
 | Sign out ends this browser only | **Sign out** in the account menu ends the browser you are using. Your other browsers stay signed in. |
-| App tokens are separate | Ending a browser never touches app tokens. A sign-in through the API (`POST /auth/login`) still makes an app token; up to 10 are kept and the oldest is dropped. |
+| App tokens are separate | Ending a browser session from the account menu leaves app tokens alone. Signing in makes no app token, in the browser or through the API (`POST /api/v1/auth/login`); a sign-in with a local account (username and password on this server) removes the ones that earlier versions made for that account at sign-in. The token `omnipus onboard` showed for your account and the one in the file `cli.token` keep working. |
 | After an update | A browser that was signed in before this release signs in once more. Old sign-ins are not carried over. |
 
 ### End a browser you no longer use

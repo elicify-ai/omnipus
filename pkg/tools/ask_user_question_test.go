@@ -345,6 +345,17 @@ func TestAskUserQuestion_DescriptionForbidsPlaceholderQuestions(t *testing.T) {
 	}
 }
 
+func TestAskUserQuestion_RecommendationAvoidsConsequentialActions(t *testing.T) {
+	defs := ToolsToProviderDefs([]Tool{NewAskUserQuestionTool(nil)})
+	if len(defs) != 1 {
+		t.Fatalf("got %d model tool definitions, want one", len(defs))
+	}
+	const rule = "Never mark an option as recommended if it spends money, sends something to others or deletes something."
+	if !strings.Contains(defs[0].Function.Description, "never pre-selected. "+rule) {
+		t.Errorf("the model's recommendation guidance must include %q immediately after the recommendation instructions", rule)
+	}
+}
+
 // askQuestionItemProps returns the per-question schema properties map from the
 // tool's Parameters() (properties.questions.items.properties).
 func askQuestionItemProps(t *testing.T, params map[string]any) map[string]any {

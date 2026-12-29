@@ -5,6 +5,7 @@
 package agent
 
 import (
+	"fmt"
 	"log/slog"
 	"slices"
 	"strings"
@@ -58,6 +59,25 @@ func isInterruptedTaskResult(result string) bool {
 
 // abandonedRunResult closes a TaskRun the dead process had opened.
 const abandonedRunResult = "abandoned: gateway restarted mid-execution"
+
+// boundRunInterrupted distinguishes a retired run from a new binding: the
+// task's result can still describe the interruption after a new run is bound.
+func (te *TaskExecutor) boundRunInterrupted(t *task.Task) (bool, error) {
+	if t.Status != task.StatusInProgress || t.SessionID == "" || !isInterruptedTaskResult(t.Result) {
+		return false, nil
+	}
+	runs, err := te.store.ListRuns(t.ID)
+	if err != nil {
+		return false, fmt.Errorf("read task %q run history before starting: %w", t.ID, err)
+	}
+	for _, run := range runs {
+		if run.SessionID == t.SessionID {
+			return run.Status == task.StatusFailed &&
+				(run.Result == abandonedRunResult || isInterruptedTaskResult(run.Result)), nil
+		}
+	}
+	return false, nil
+}
 
 // ReconcileInterruptedTasks resets every task left `in_progress` by a crashed
 // or abandoned previous gateway process to `failed`, so a crash does not

@@ -230,13 +230,15 @@ func (ff *formFill) singleResult() *tools.ToolResult {
 		switch f.what {
 		case "ask_person":
 			result["state"] = string(f.state)
-			if len(f.unticked) > 0 {
-				result["unticked"] = f.unticked
-			}
+			f.remember.addTo(result)
+			f.remember = rememberTick{} // told
 		case "saved_login":
 			result["state"] = string(f.state)
 		default:
 			result["cleared"] = f.emptied
+			if note := ff.unreadNote(); note != "" {
+				result["note"] = note
+			}
 		}
 		if f.hasShows {
 			result["shows"] = f.shows
@@ -247,22 +249,14 @@ func (ff *formFill) singleResult() *tools.ToolResult {
 		if ff.opened != nil {
 			result["dialog"] = ff.dialogNote()
 		}
-		addCheck(result, ff.check)
-		return ff.marked(result, func(result map[string]any) *tools.ToolResult {
-			out := jsonResult(result)
-			if f.what == "ask_person" && f.state == fieldFilled {
-				out.Hint = hintStart + codeDoneHint
-				if len(f.unticked) > 0 {
-					out.Hint += untickedHint
-				}
-				out.Hint += afterCodeHint
-			}
-			return out
-		})
+		maps.Copy(result, ff.after)
+		return ff.marked(result, func(result map[string]any) *tools.ToolResult { return jsonResult(result) })
 	}
 
 	if handed := ff.handOver(stopped); handed != nil {
-		if f.state == fieldFilled {
+		if note := ff.unreadNote(); note != "" {
+			handed.ForLLM += " " + note
+		} else if f.state == fieldFilled {
 			handed.ForLLM += " The field was filled before that."
 		}
 		return handed

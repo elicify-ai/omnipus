@@ -4,10 +4,12 @@ package browser
 // from the encrypted store into the field and appears nowhere else.
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/elicify-ai/omnipus/pkg/audit"
 	"github.com/elicify-ai/omnipus/pkg/credentials"
@@ -58,14 +60,14 @@ func newSavedLogin(ctx, tab context.Context, tool string, res ManagerResolver, k
 	return &savedLogin{tool: tool, ctx: ctx, tab: tab, res: res, key: key, audit: ba, label: label}
 }
 
-// loginNotApproved is the refusal of a login that no person approved for the
+// loginNotApprovedError is the refusal of a login that no person approved for the
 // task. The call can ask for the approval and try again.
-type loginNotApproved struct {
+type loginNotApprovedError struct {
 	error
 	ask tools.LoginApprovalAsk
 }
 
-func (e *loginNotApproved) Unwrap() error { return e.error }
+func (e *loginNotApprovedError) Unwrap() error { return e.error }
 
 func (l *savedLogin) refuse(format string, args ...any) error {
 	return errors.New(l.tool + ": " + fmt.Sprintf(format, args...))
@@ -116,6 +118,11 @@ func (l *savedLogin) fill(el *foundElement, what string) error {
 	// got nothing only where the answer says so.
 	refused := err == nil && (answer.State == "moved" || answer.State == "locked" || answer.State == "other")
 	if what == loginPassword && !refused {
+		site := ""
+		if err == nil && answer.State == "filled" {
+			site = version.site
+		}
+		rememberSignInFill(l.tab, site)
 		l.audit.recordLogin(l.ctx, l.key, audit.EventBrowserPasswordFilled, version.site, "label", version.label)
 	}
 	if err != nil {
@@ -208,7 +215,7 @@ func (l *savedLogin) versionFor(el *foundElement) (*loginVersion, error) {
 		return nil, l.refuse("whether the login %q for %s is approved for this task could not be checked right now, "+
 			"so nothing was typed. Try again once. If it fails again, report this.", to.Label, to.Site)
 	default:
-		return nil, &loginNotApproved{
+		return nil, &loginNotApprovedError{
 			error: l.refuse("the login %q for %s is not approved for this task, so nothing was typed. "+
 				"A person can approve it in the task's Calendar entry under \"Website logins\". Do not try again; report this.", to.Label, to.Site),
 			ask: tools.LoginApprovalAsk{Tool: l.tool, Reference: login.Reference, Site: to.Site, Label: to.Label},
@@ -239,13 +246,7 @@ func (l *savedLogin) choose(access LoginAccess, all []credentials.CardInventoryE
 	}
 	if len(here) == 0 {
 		none := l.noneFor(access, site)
-		if len(elsewhere) > 0 {
-			to := elsewhere[0].Secret.Recipient
-			none = fmt.Sprintf("%s %s", l.wrongSite(site, to.Site, to.Label), none)
-		} else {
-			none = l.tool + ": " + none
-		}
-		return credentials.CardInventoryEntry{}, errors.New(none)
+		return credentials.CardInventoryEntry{}, l.otherSitesRefusal(access, elsewhere, site, none)
 	}
 	if label == "" {
 		if len(here) == 1 {
@@ -261,6 +262,34 @@ func (l *savedLogin) choose(access LoginAccess, all []credentials.CardInventoryE
 	}
 	slices.Sort(labels)
 	return credentials.CardInventoryEntry{}, errors.New(noSuchOption(l.tool, label, labels).ForLLM)
+}
+
+func (l *savedLogin) otherSitesRefusal(access LoginAccess, elsewhere []credentials.CardInventoryEntry, site, none string) error {
+	var usable []credentials.CardRecipient
+	for _, login := range elsewhere {
+		if access.LoginUse(l.ctx, login.Reference) == tools.LoginUsable {
+			usable = append(usable, login.Secret.Recipient)
+		}
+	}
+	switch len(usable) {
+	case 0:
+		return l.refuse("%s", none)
+	case 1:
+		refusal := l.wrongSite(site, usable[0].Site, usable[0].Label)
+		return fmt.Errorf("%w %s", refusal, none)
+	}
+	slices.SortFunc(usable, func(a, b credentials.CardRecipient) int {
+		if bySite := cmp.Compare(a.Site, b.Site); bySite != 0 {
+			return bySite
+		}
+		return cmp.Compare(a.Label, b.Label)
+	})
+	matches := make([]string, len(usable))
+	for i, to := range usable {
+		matches[i] = fmt.Sprintf("%q for %s", to.Label, to.Site)
+	}
+	return l.refuse("the open page is %s. Saved logins are for: %s. Nothing was typed. %s",
+		site, strings.Join(matches, ", "), none)
 }
 
 // noneFor says what the agent can do when no login is stored for the site.

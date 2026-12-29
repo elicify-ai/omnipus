@@ -207,7 +207,7 @@ func net5ProxyTokens(t *testing.T, p *sandbox.EgressProxy) []string {
 		t.Fatal("BLOCKED: egress proxy is nil")
 	}
 	v := reflect.ValueOf(p)
-	if v.Kind() != reflect.Ptr || v.IsNil() {
+	if v.Kind() != reflect.Pointer || v.IsNil() {
 		t.Fatal("BLOCKED: egress proxy is not a non-nil pointer")
 	}
 	elem := v.Elem()
@@ -346,8 +346,11 @@ func net5StartLocalServer(t *testing.T, host string) *net5LocalServer {
 		_ = srv.Close()
 		_ = ln.Close()
 	})
-	port := ln.Addr().(*net.TCPAddr).Port
-	hp := net.JoinHostPort(host, strconv.Itoa(port))
+	addr, ok := ln.Addr().(*net.TCPAddr)
+	if !ok {
+		t.Fatalf("fixture: listener address has type %T, want *net.TCPAddr", ln.Addr())
+	}
+	hp := net.JoinHostPort(host, strconv.Itoa(addr.Port))
 	return &net5LocalServer{hostPort: hp, baseURL: "http://" + hp + "/", hits: hits, mark: mark, ln: ln, srv: srv}
 }
 
@@ -766,8 +769,8 @@ func net5B5UnnamedRefused(t *testing.T, label, target, serverHost string) {
 	net5RequirePython(t)
 	_, work := net5SetupHome(t)
 	srv, bound := net5StartLocalServerOnPort(t, serverHost, 80)
-	cap := &net5ToolsAuditCapture{}
-	proxy, err := sandbox.NewEgressProxy(nil, cap.add)
+	capture := &net5ToolsAuditCapture{}
+	proxy, err := sandbox.NewEgressProxy(nil, capture.add)
 	if err != nil {
 		t.Fatalf("fixture: create egress proxy: %v", err)
 	}
@@ -798,16 +801,16 @@ except Exception:
 	if bound && srv.hits.Load() != 0 {
 		t.Errorf("%s: server saw %d requests, want 0", label, srv.hits.Load())
 	}
-	if got := cap.countEvent("egress_denied"); got != 1 {
+	if got := capture.countEvent("egress_denied"); got != 1 {
 		t.Errorf("%s: egress_denied audits = %d, want 1", label, got)
 	}
-	if reasons := cap.deniedReasons(); len(reasons) != 1 || reasons[0] != net5ToolsReasonInternal {
+	if reasons := capture.deniedReasons(); len(reasons) != 1 || reasons[0] != net5ToolsReasonInternal {
 		t.Errorf("%s: egress_denied reason = %q, want %q", label, reasons, net5ToolsReasonInternal)
 	}
-	if got := cap.countEvent("egress_ssrf_blocked"); got != 0 {
+	if got := capture.countEvent("egress_ssrf_blocked"); got != 0 {
 		t.Errorf("%s: egress_ssrf_blocked audits = %d, want 0", label, got)
 	}
-	if got := cap.countEvent("egress_upstream_error"); got != 0 {
+	if got := capture.countEvent("egress_upstream_error"); got != 0 {
 		t.Errorf("%s: egress_upstream_error audits = %d, want 0", label, got)
 	}
 	if approvals.count() != 0 {
@@ -1401,8 +1404,8 @@ func TestNet5D5AskApprovedPort22Refused(t *testing.T) {
 	net5ClearProxyEnv(t)
 	net5RequirePython(t)
 	_, work := net5SetupHome(t)
-	cap := &net5ToolsAuditCapture{}
-	proxy, err := sandbox.NewEgressProxy(nil, cap.add)
+	capture := &net5ToolsAuditCapture{}
+	proxy, err := sandbox.NewEgressProxy(nil, capture.add)
 	if err != nil {
 		t.Fatalf("fixture: create egress proxy: %v", err)
 	}
@@ -1426,16 +1429,16 @@ func TestNet5D5AskApprovedPort22Refused(t *testing.T) {
 	if net5ProxyRawToken(raw) == "" {
 		t.Errorf("D5 port 22: HTTP_PROXY carries no token, want one (raw=%q)", raw)
 	}
-	if got := cap.countEvent("egress_denied"); got != 1 {
+	if got := capture.countEvent("egress_denied"); got != 1 {
 		t.Errorf("D5 port 22: egress_denied audits = %d, want 1", got)
 	}
-	if reasons := cap.deniedReasons(); len(reasons) != 1 || reasons[0] != net5ToolsReasonNotListed {
+	if reasons := capture.deniedReasons(); len(reasons) != 1 || reasons[0] != net5ToolsReasonNotListed {
 		t.Errorf("D5 port 22: egress_denied reason = %q, want %q", reasons, net5ToolsReasonNotListed)
 	}
-	if got := cap.countEvent("egress_ssrf_blocked"); got != 0 {
+	if got := capture.countEvent("egress_ssrf_blocked"); got != 0 {
 		t.Errorf("D5 port 22: egress_ssrf_blocked audits = %d, want 0", got)
 	}
-	if got := cap.countEvent("egress_upstream_error"); got != 0 {
+	if got := capture.countEvent("egress_upstream_error"); got != 0 {
 		t.Errorf("D5 port 22: egress_upstream_error audits = %d, want 0", got)
 	}
 	if answer.count() != 1 {

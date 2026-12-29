@@ -11,6 +11,7 @@ import (
 type clickTabSnapshot struct {
 	owner   *sessionEntry
 	opener  target.ID
+	tab     context.Context
 	tracked map[target.ID]struct{}
 	// call ends the look for new tabs. A Stop of the agent cancels it.
 	call context.Context
@@ -23,7 +24,7 @@ func (m *BrowserManager) snapshotClickTabs(sessionID string, clicked context.Con
 	if owner == nil || owner.active() == nil || owner.active().ctx != clicked || !m.adoptionSessionCurrentLocked(sessionID, owner) {
 		return nil, errBrowserSessionChanged
 	}
-	snapshot := &clickTabSnapshot{owner: owner, opener: owner.active().targetID, tracked: make(map[target.ID]struct{}, len(owner.tabs))}
+	snapshot := &clickTabSnapshot{owner: owner, opener: owner.active().targetID, tab: clicked, tracked: make(map[target.ID]struct{}, len(owner.tabs))}
 	snapshot.call = context.Background()
 	for _, tab := range owner.tabs {
 		snapshot.tracked[tab.targetID] = struct{}{}

@@ -28,6 +28,11 @@ func TestIsUntrustedToolResult(t *testing.T) {
 		"browser_navigate",
 		"browser_click",
 		"browser_type",
+		// S-050.45: these actions can return the address and title of a page.
+		"browser_press_key",
+		"browser_select_option",
+		"browser_upload_file",
+		"browser_handle_dialog",
 		// browser_screenshot is trusted — its output is base64 PNG image data,
 		// not attacker-controlled text. Sanitizing corrupts the data URL format
 		// needed for the media pipeline to extract and register it.

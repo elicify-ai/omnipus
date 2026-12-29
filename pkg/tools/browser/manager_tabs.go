@@ -14,6 +14,7 @@ import (
 	"github.com/chromedp/cdproto/emulation"
 	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/cdproto/target"
+	"github.com/chromedp/cdproto/webauthn"
 	"github.com/chromedp/chromedp"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/logger"
@@ -124,15 +125,22 @@ func (m *BrowserManager) createTab(parentCtx context.Context, targetID target.ID
 		}
 	}
 
-	// Best-effort, on a bounded timeout CHILD of ctx — safe because
-	// canceling a child of an already-bound target does NOT tear the tab
-	// down. Never fatal to tab creation.
-	removeHeadlessToken(ctx, m.PageTimeout())
-
 	resolvedID := targetID
 	if cc := chromedp.FromContext(ctx); cc != nil && cc.Target != nil && cc.Target.TargetID != "" {
 		resolvedID = cc.Target.TargetID
 	}
+	if m.cfg.CDPURL == "" {
+		// Keep the setting on the tab's own CDP session. Without a virtual
+		// authenticator, Chrome lets the request time out instead of opening
+		// a native passkey prompt that the live view cannot show or control.
+		// Do this before we navigate or publish the tab. An adopted popup
+		// may already have started its own navigation.
+		disablePasskeyPrompt(ctx, resolvedID)
+	}
+	// Best-effort, on a bounded timeout CHILD of ctx — safe because
+	// canceling a child of an already-bound target does NOT tear the tab
+	// down. Never fatal to tab creation.
+	removeHeadlessToken(ctx, m.PageTimeout())
 	m.announceTab(ctx, resolvedID)
 
 	// Land a BRAND-NEW tab on the start page. chromedp.NewContext opens a bare
@@ -161,6 +169,16 @@ func (m *BrowserManager) createTab(parentCtx context.Context, targetID target.ID
 	tab := &tabEntry{ctx: ctx, cancel: cancel, targetID: resolvedID, lastActivity: createdAt}
 	tab.title, tab.url = refreshTabMeta(ctx, m.PageTimeout())
 	return tab, nil
+}
+
+func disablePasskeyPrompt(tabCtx context.Context, id target.ID) {
+	// Limit this best-effort round trip without ending the attached session.
+	ctx, cancel := context.WithTimeout(tabCtx, time.Second)
+	defer cancel()
+	if err := runTab(ctx, newTabCommand(webauthn.Enable, webauthn.EnableParams{EnableUI: new(false)})); err != nil {
+		logger.WarnCF("browser", "Could not turn off the native passkey prompt. The tab is still open.",
+			map[string]any{"target_id": id, "error": err.Error()})
+	}
 }
 
 // navigateNewTabToStartPage lands a BRAND-NEW tab on the configured start page.
@@ -999,9 +1017,24 @@ const (
 	tabAdoptReasonAttachFailed tabAdoptReason = "attach_failed"
 )
 
-// Passive events retain the original session across dispatch and retries. A nil
-// owner preserves direct adoption without an externally retained snapshot.
+// adoptTargetForSession attaches a target when the caller has no opener information.
 func (m *BrowserManager) adoptTargetForSession(sessionID string, targetID target.ID, owner *sessionEntry) (tabAdoptResult, error) {
+	return m.adoptTargetWithAddressFormat(sessionID, targetID, owner, false)
+}
+
+// popupAddressFormat checks the Chrome-reported opener within this tab set.
+// The caller holds m.mu. Only the address format is passed to the new tab.
+func (se *sessionEntry) popupAddressFormat(opener target.ID) (owned, shorten bool) {
+	if se != nil && opener != "" {
+		if index := se.indexOfTarget(opener); index >= 0 {
+			_, shorten = signInFillOf(se.tabs[index].ctx)
+			return true, shorten
+		}
+	}
+	return false, false
+}
+
+func (m *BrowserManager) adoptTargetWithAddressFormat(sessionID string, targetID target.ID, owner *sessionEntry, shortenAddress bool) (tabAdoptResult, error) {
 	if targetID == "" {
 		return tabAdoptResult{}, nil
 	}
@@ -1162,6 +1195,10 @@ func (m *BrowserManager) adoptTargetForSession(sessionID string, targetID target
 	if se.activeIdx >= 0 && se.activeIdx < len(se.tabs) {
 		prevCtx = se.tabs[se.activeIdx].ctx
 	}
+	if shortenAddress {
+		// A popup keeps the address format, not a confirmed fill of its own.
+		rememberSignInFill(newTab.ctx, "")
+	}
 	se.tabs = append(se.tabs, newTab)
 	se.activeIdx = len(se.tabs) - 1 // ADR-041 D2: adopted tabs become active by default
 	// The adopted tab is the one a click just opened, so it is the tab most
@@ -1267,16 +1304,16 @@ func (m *BrowserManager) adoptTargetWithRetry(sessionID string, targetID target.
 	m.mu.Lock()
 	owner := m.sessions[sessionID]
 	m.mu.Unlock()
-	m.adoptTargetWithRetryForSession(sessionID, targetID, owner)
+	m.adoptTargetWithRetryForSession(sessionID, targetID, owner, false)
 }
 
-// Opener membership is historical provenance, checked at event admission. The
+// Opener membership and address format are captured at event admission. The
 // popup may survive its opener, but it cannot migrate to a replacement session.
-func (m *BrowserManager) adoptTargetWithRetryForSession(sessionID string, targetID target.ID, owner *sessionEntry) {
+func (m *BrowserManager) adoptTargetWithRetryForSession(sessionID string, targetID target.ID, owner *sessionEntry, shortenAddress bool) {
 	if owner == nil {
 		return
 	}
-	_, err := m.adoptTargetForSession(sessionID, targetID, owner)
+	_, err := m.adoptTargetWithAddressFormat(sessionID, targetID, owner, shortenAddress)
 	if err == nil || errors.Is(err, errBrowserSessionChanged) {
 		return
 	}
@@ -1300,7 +1337,7 @@ func (m *BrowserManager) adoptTargetWithRetryForSession(sessionID string, target
 		case <-timer.C:
 		}
 		timer.Stop()
-		if _, err = m.adoptTargetForSession(sessionID, targetID, owner); err == nil || errors.Is(err, errBrowserSessionChanged) {
+		if _, err = m.adoptTargetWithAddressFormat(sessionID, targetID, owner, shortenAddress); err == nil || errors.Is(err, errBrowserSessionChanged) {
 			return
 		}
 	}
@@ -1394,7 +1431,10 @@ func (m *BrowserManager) reconcileListedTabs(sessionID string, infos []*target.I
 		if _, openerIsOurs := tracked[info.OpenerID]; !openerIsOurs && (before == nil || info.OpenerID != before.opener) {
 			continue // opened by a target outside this browsing context
 		}
-		result, aerr := m.adoptTargetForSession(sessionID, info.TargetID, owner)
+		m.mu.Lock()
+		_, shortenAddress := owner.popupAddressFormat(info.OpenerID)
+		m.mu.Unlock()
+		result, aerr := m.adoptTargetWithAddressFormat(sessionID, info.TargetID, owner, shortenAddress)
 		if before != nil && report && aerr == nil && result.Adopted == nil && !result.Unadopted {
 			result, aerr = m.completedClickAdoption(sessionID, before, info.TargetID)
 		}
@@ -1514,7 +1554,7 @@ func (m *BrowserManager) handleTargetEvent(sessionID string, ev any) {
 		}
 	}
 	// Discovery is browser-global; another tab set's popup is not ours.
-	ownedOpener := exists && info.OpenerID != "" && se.indexOfTarget(info.OpenerID) >= 0
+	ownedOpener, shortenAddress := se.popupAddressFormat(info.OpenerID)
 	m.mu.Unlock()
 
 	if !ownedOpener {
@@ -1524,7 +1564,7 @@ func (m *BrowserManager) handleTargetEvent(sessionID string, ev any) {
 	// fires exactly once per target, so a single transient failure here used
 	// to strand the tab permanently — see defaultAdoptRetryBackoff's doc
 	// comment for the measurement.
-	go m.adoptTargetWithRetryForSession(sessionID, info.TargetID, se)
+	go m.adoptTargetWithRetryForSession(sessionID, info.TargetID, se, shortenAddress)
 }
 
 // targetInfoFromEvent extracts *target.Info from the two CDP event types

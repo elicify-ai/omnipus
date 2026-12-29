@@ -17,12 +17,9 @@
  *     TaskDetailSlideOver, unchanged (US-2 Acceptance Scenario 6).
  *
  * FR-024 anchor semantics (edit mode, already-RRULE trigger):
- *   - Title/Agent-only edit (Repeat + Date&time untouched) → the saved
- *     trigger is the ORIGINAL trigger object, byte-identical (never
- *     re-serialized) — `buildTriggerForSave` returns `task.trigger` verbatim.
- *   - The Date & time field touched → the rule re-anchors at exactly the
- *     date/time the operator picked.
- *   - Only the Repeat section touched (Date & time left alone) → the rule
+ *   - No change to Repeat or Date & time → omit the trigger from the update.
+ *   - The Date & time changes → the rule re-anchors at the selected date/time.
+ *   - Only Repeat changes → the rule
  *     re-anchors at "now" (DTSTART = save instant), which — once expanded
  *     server-side — lands on the new rule's next occurrence ≥ now without
  *     this component computing any RRULE occurrence math itself (Explicit
@@ -82,7 +79,8 @@ import {
   type RecurrenceValue,
 } from '@/components/calendar/RecurrenceEditor'
 import { useOccurrences } from '@/lib/calendar/useOccurrences'
-import type { TaskOccurrenceSet } from '@/lib/api/generated/openapi-types'
+import type { TaskOccurrenceSet, TaskUpdateRequest } from '@/lib/api/generated/openapi-types'
+import { sameRecurrence } from '@/lib/calendar/recurrence'
 import { resolveRunForOccurrence } from '@/lib/calendar/eventMapping'
 import { formatDateTime } from '@/lib/dateFormat'
 import type { TaskRunOccurrenceContext } from '@/lib/taskRuns'
@@ -135,12 +133,34 @@ const EMPTY_TEAM_SCOPE: Set<string> = new Set()
 
 // ── Trigger classification (local — no client cron/RRULE math) ─────────────
 
-function isRruleTrigger(trigger?: TaskTrigger | null): trigger is TaskTrigger {
+function isRruleTrigger(trigger?: TaskTrigger | null): trigger is TaskTrigger & {
+  config: { rrule: string; dtstart_ms: number }
+} {
   return (
     trigger?.type === 'recurring' &&
     typeof trigger.config?.rrule === 'string' &&
     typeof trigger.config?.dtstart_ms === 'number'
   )
+}
+
+function calendarEventOpeningValues(task: Task) {
+  const trigger = isRruleTrigger(task.trigger) ? task.trigger : undefined
+  const anchor = trigger ? new Date(trigger.config.dtstart_ms) : new Date()
+  const parsed = trigger ? parseRruleString(trigger.config.rrule, anchor.getTime()) : null
+  const recurrence: RecurrenceValue = parsed ? { kind: 'rrule', state: parsed } : { kind: 'none' }
+  return {
+    title: task.title,
+    agentId: task.agent_id ?? '',
+    prompt: task.prompt ?? '',
+    criteria: task.criteria ?? [],
+    dod: task.dod ?? [],
+    runIsolated: task.run_isolated === true,
+    askBeforeSteps: task.ask_before_approval_steps === true,
+    recurrence,
+    anchor,
+    isRrule: !!trigger,
+    timeZone: typeof trigger?.config.tz === 'string' ? trigger.config.tz : undefined,
+  }
 }
 
 // ── Occurrence preview helpers (server-sourced only, FR-020) ───────────────
@@ -175,7 +195,8 @@ export function CalendarEventSlideOver({
   const username = useAuthStore((s) => s.username)
 
   const isEdit = task != null
-  const isEditingExistingRrule = isEdit && isRruleTrigger(task.trigger)
+  const createInitialDate = isEdit ? undefined : initialDate
+  const [opening, setOpening] = useState<ReturnType<typeof calendarEventOpeningValues> | null>(null)
   // H2 fix — see the prop doc comment. Bucket takes precedence if somehow
   // both were set.
   const hasBucketContext = isEdit && selectedBucketDayRange != null
@@ -186,8 +207,7 @@ export function CalendarEventSlideOver({
   const [anchorDate, setAnchorDate] = useState<Date | null>(null)
   const [recurrence, setRecurrence] = useState<RecurrenceValue>({ kind: 'none' })
   const [recurrenceValid, setRecurrenceValid] = useState(true)
-  const [anchorFieldTouched, setAnchorFieldTouched] = useState(false)
-  const [recurrenceFieldTouched, setRecurrenceFieldTouched] = useState(false)
+  const [loginDraftEdited, setLoginDraftEdited] = useState(false)
   // session-core FR-017: forces every run into a fresh independent chat.
   const [runIsolated, setRunIsolated] = useState(false)
   // Every step set to Ask waits for a person in the runs of this task.
@@ -214,54 +234,34 @@ export function CalendarEventSlideOver({
     enabled: open,
   })
 
-  const scheduleTouched = anchorFieldTouched || recurrenceFieldTouched
+  // The date/time picker displays minutes, not seconds. Going back to the
+  // displayed time should not round or re-anchor the stored schedule.
+  const anchorChanged = opening != null && (anchorDate == null ||
+    Math.floor(anchorDate.getTime() / 60_000) !== Math.floor(opening.anchor.getTime() / 60_000))
+  const scheduleChanged = opening != null && (anchorChanged || !sameRecurrence(opening.recurrence, recurrence))
 
-  // ── Load / reset form state whenever the panel opens or its target changes ─
+  // Load a new draft on open or target change, not on a refresh of the same task.
   useEffect(() => {
     if (!open) return
+    const values = task ? calendarEventOpeningValues(task) : null
+    setOpening(values)
+    setTitle(values?.title ?? '')
+    setAgentId(values?.agentId ?? '')
+    setPrompt(values?.prompt ?? '')
+    setCriteria(values?.criteria ?? [])
+    setDod(values?.dod ?? [])
+    setRunIsolated(values?.runIsolated ?? false)
+    setAskBeforeSteps(values?.askBeforeSteps ?? false)
+    setAnchorDate(values?.anchor ?? createInitialDate ?? new Date())
+    setRecurrence(values?.recurrence ?? { kind: 'none' })
     setTitleError('')
     setSaveError(null)
     setCriteriaError('')
     setDodError('')
-    setAnchorFieldTouched(false)
-    setRecurrenceFieldTouched(false)
+    setLoginDraftEdited(false)
     websiteLogins.reset()
-
-    if (task) {
-      setTitle(task.title)
-      setAgentId(task.agent_id || '')
-      setPrompt(task.prompt || '')
-      setCriteria(task.criteria ?? [])
-      setDod(task.dod ?? [])
-      setRunIsolated(task.run_isolated === true)
-      setAskBeforeSteps(task.ask_before_approval_steps === true)
-      if (isRruleTrigger(task.trigger)) {
-        const dtstartMs = task.trigger.config.dtstart_ms as number
-        const rruleBody = task.trigger.config.rrule as string
-        setAnchorDate(new Date(dtstartMs))
-        const parsed = parseRruleString(rruleBody, dtstartMs)
-        setRecurrence(parsed ? { kind: 'rrule', state: parsed } : { kind: 'none' })
-      } else {
-        // Not an RRULE series: no stored anchor is meaningful, so the Date &
-        // time field defaults to "now" like a brand-new rule.
-        setAnchorDate(new Date())
-        setRecurrence({ kind: 'none' })
-      }
-    } else {
-      setTitle('')
-      setAgentId('')
-      setPrompt('')
-      setCriteria([])
-      setDod([])
-      setRunIsolated(false)
-      setAskBeforeSteps(false)
-      setAnchorDate(initialDate ?? new Date())
-      setRecurrence({ kind: 'none' })
-    }
-    // Draft checklist only applies to CREATE mode; always start empty on (re)open.
     setDraftTodos([])
-     
-  }, [open, task?.id, initialDate])
+  }, [open, task?.id, createInitialDate])
 
   // ── Agent roster (mirrors CreateTaskSlideOver / TaskDetailPanel) ───────────
   const { data: agents = [] } = useQuery({
@@ -325,10 +325,6 @@ export function CalendarEventSlideOver({
 
   // ── Trigger construction (FR-024) ───────────────────────────────────────────
   function buildTriggerForSave(): TaskTrigger {
-    if (isEditingExistingRrule && !scheduleTouched) {
-      // Byte-identical: never re-serialize an untouched rule.
-      return task!.trigger!
-    }
     if (recurrence.kind === 'none') {
       return { type: 'once', config: { at_ms: (anchorDate ?? new Date()).getTime() } }
     }
@@ -336,12 +332,10 @@ export function CalendarEventSlideOver({
     // Semantics §1); an existing RRULE series being
     // re-anchored keeps its OWN stored zone instead (FR-024) — re-anchoring
     // dtstart must not silently change the series' timezone too.
-    const anchor =
-      isEditingExistingRrule && !anchorFieldTouched
-        ? new Date() // recurrence-only touch on an existing series → re-anchor to now
-        : (anchorDate ?? new Date())
-    const tz = isEditingExistingRrule ? (task!.trigger!.config!.tz as string) : undefined
-    return { type: 'recurring', config: { ...compileRecurrence(recurrence.state, anchor, tz) } }
+    const anchor = opening?.isRrule && !anchorChanged
+      ? new Date()
+      : (anchorDate ?? new Date())
+    return { type: 'recurring', config: { ...compileRecurrence(recurrence.state, anchor, opening?.timeZone) } }
   }
 
   function invalidateCalendarQueries() {
@@ -384,18 +378,17 @@ export function CalendarEventSlideOver({
   function handleAgentChange(next: string) {
     if (next === agentId) return
     websiteLogins.agentChanged()
+    setLoginDraftEdited(true)
     setAgentId(next)
   }
 
   function handleAnchorChange(d: Date | null) {
     setAnchorDate(d)
-    setAnchorFieldTouched(true)
     setSaveError(null)
   }
 
   function handleRecurrenceChange(v: RecurrenceValue) {
     setRecurrence(v)
-    setRecurrenceFieldTouched(true)
     setSaveError(null)
   }
 
@@ -409,14 +402,51 @@ export function CalendarEventSlideOver({
   const trimmedPrompt = prompt.trim()
   const promptEmpty = trimmedPrompt.length === 0
 
+  function buildEditPatch(current: Task, baseline: NonNullable<typeof opening>, trimmed: string): TaskUpdateRequest {
+    const data: TaskUpdateRequest = {}
+    if (trimmed !== baseline.title.trim()) data.title = trimmed
+    const agentChanged = agentId !== baseline.agentId
+    if (agentChanged) data.agent_id = agentId
+    if (trimmedPrompt !== baseline.prompt.trim()) data.prompt = trimmedPrompt
+    if (runIsolated !== baseline.runIsolated) data.run_isolated = runIsolated
+    if (askBeforeSteps !== baseline.askBeforeSteps) data.ask_before_approval_steps = askBeforeSteps
+
+    const criteriaChanged = JSON.stringify(criteria) !== JSON.stringify(baseline.criteria)
+    const dodChanged = JSON.stringify(dod) !== JSON.stringify(baseline.dod)
+    if (criteriaChanged || dodChanged) {
+      // A paired goal is exposed through DoD and its try limit. Bootstrapping
+      // a missing goal requires both lists in the same request.
+      const needsGoal = current.goal_max_rounds === undefined && !current.dod?.length
+      if (criteriaChanged) data.criteria = criteria
+      else if (needsGoal) data.criteria = current.criteria ?? []
+      if (dodChanged) data.dod = dod
+      else if (needsGoal) data.dod = current.dod ?? []
+    }
+
+    const references = websiteLogins.changedReferences
+    // A refresh alone can change the login list for the saved agent. A real
+    // reassignment clears the old approvals on the server; send only new ticks.
+    if (loginDraftEdited && references !== undefined &&
+      (references.length > 0 || (!agentChanged && agentId === current.agent_id))) {
+      data.approved_login_references = references
+    }
+    return data
+  }
+
   function handleSave() {
+    if (isPending || (task && !opening)) return
+    const trimmed = title.trim()
+    const data = task && opening ? buildEditPatch(task, opening, trimmed) : undefined
+    if (data && !scheduleChanged && !websiteLogins.mustChooseAgain && Object.keys(data).length === 0) {
+      onOpenChange(false)
+      return
+    }
     // F4 defense-in-depth: the Save button is already disabled while the
     // Repeat section reports an invalid state, but don't rely on that alone
     // — re-check here too.
     if (recurrence.kind === 'rrule' && !validateRecurrenceState(recurrence.state).valid) {
       return
     }
-    const trimmed = title.trim()
     if (!trimmed) {
       setTitleError('Title is required')
       return
@@ -434,13 +464,13 @@ export function CalendarEventSlideOver({
     // on the update path. Checked independently so the refusal says which
     // is missing, rather than stopping at the first failure.
     let blockedByCriteria = false
-    if (criteria.length === 0) {
+    if ((data?.criteria ?? criteria).length === 0) {
       setCriteriaError('Add at least one acceptance criterion.')
       blockedByCriteria = true
     } else {
       setCriteriaError('')
     }
-    if (dod.length === 0) {
+    if ((data?.dod ?? dod).length === 0) {
       setDodError('Add at least one definition-of-done item.')
       blockedByCriteria = true
     } else {
@@ -460,38 +490,21 @@ export function CalendarEventSlideOver({
     // F-SFH6: buildTriggerForSave reaches the rrule lib's optionsToString —
     // an exception there must not fire uncaught inside this click handler
     // (which would leave the button silently dead with no feedback).
-    let trigger: TaskTrigger
+    let trigger: TaskTrigger | undefined
     try {
-      trigger = buildTriggerForSave()
+      if (!task || scheduleChanged) trigger = buildTriggerForSave()
     } catch (err) {
       setSaveError(getErrorMessage(err, 'Failed to build the schedule for this event'))
       return
     }
 
-    // Sent only when the ticks changed: without the field the approvals stay.
-    const approvedLogins = websiteLogins.changedReferences
-      ? { approved_login_references: websiteLogins.changedReferences }
-      : {}
-
-    // Absent means off for a new task and "leave it" for a stored one, so the
-    // box is sent only when it differs from what is stored.
-    const askField = askBeforeSteps === (task?.ask_before_approval_steps === true)
-      ? {}
-      : { ask_before_approval_steps: askBeforeSteps }
-
-    if (task) {
-      updateMutation.mutate({ id: task.id, data: {
-        title: trimmed,
-        agent_id: agentId,
-        prompt: trimmedPrompt,
-        criteria,
-        dod,
-        trigger,
-        run_isolated: runIsolated,
-        ...askField,
-        ...approvedLogins,
-      } })
-    } else {
+    if (task && data) {
+      if (trigger) data.trigger = trigger
+      updateMutation.mutate({ id: task.id, data })
+    } else if (trigger) {
+      const approvedLogins = websiteLogins.changedReferences
+        ? { approved_login_references: websiteLogins.changedReferences }
+        : {}
       createMutation.mutate({
         title: trimmed,
         action: 'llm',
@@ -504,7 +517,7 @@ export function CalendarEventSlideOver({
         dod,
         trigger,
         run_isolated: runIsolated,
-        ...askField,
+        ...(askBeforeSteps ? { ask_before_approval_steps: true } : {}),
         ...approvedLogins,
         // Fold the buffered create-mode checklist into the new task; omit when
         // empty to keep the request minimal.
@@ -596,7 +609,10 @@ export function CalendarEventSlideOver({
 
           <TaskWebsiteLogins
             logins={websiteLogins}
-            onToggle={(reference, tick) => { websiteLogins.toggle(reference, tick) }}
+            onToggle={(reference, tick) => {
+              websiteLogins.toggle(reference, tick)
+              setLoginDraftEdited(true)
+            }}
             disabled={isPending}
             locked={loginsBeingSaved}
           />
@@ -678,11 +694,11 @@ export function CalendarEventSlideOver({
               value={recurrence}
               onChange={handleRecurrenceChange}
               anchor={anchorDate ?? new Date()}
-              tz={isRruleTrigger(task?.trigger) ? (task!.trigger!.config!.tz as string) : undefined}
+              tz={opening?.timeZone}
               disabled={isPending}
               onValidityChange={setRecurrenceValid}
             />
-            {isEditingExistingRrule && scheduleTouched && (
+            {opening?.isRrule && scheduleChanged && (
               <p data-testid="reanchor-notice" className="text-[length:var(--type-utility-xs-size)] text-[color:var(--color-warning)]">
                 Changing the schedule restarts the occurrence count, starting from now.
               </p>
@@ -716,12 +732,12 @@ export function CalendarEventSlideOver({
           />
 
           {/* FR-020: upcoming fires preview, server-sourced (edit mode, active RRULE only) */}
-          {isEditingExistingRrule && previewError && (
+          {opening?.isRrule && previewError && (
             <p className="text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)]" data-testid="upcoming-preview-error">
               Couldn't load upcoming run times.
             </p>
           )}
-          {isEditingExistingRrule && !previewError && upcomingPreview.length > 0 && (
+          {opening?.isRrule && !previewError && upcomingPreview.length > 0 && (
             <div className="flex flex-col gap-[var(--space-1)]" data-testid="upcoming-occurrences-preview">
               <span className="text-[length:var(--type-caption-size)] font-semibold uppercase tracking-wider text-[var(--color-muted)]">
                 Upcoming

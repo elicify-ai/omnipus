@@ -264,7 +264,6 @@ type cdFolderSameAnswerRow2305 struct {
 
 type cdFolderSameAnswerCDRow2305 struct {
 	name          string
-	folder        string
 	args          string
 	wantWork      bool
 	wantConnected bool

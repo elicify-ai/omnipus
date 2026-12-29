@@ -105,16 +105,3 @@ var (
 	madeUpHex2291       = strings.Repeat("5a", 16)
 	madeUpOnceLogin2291 = onceEgressTokenPrefix + madeUpHex2291
 )
-
-// requireLoginKeepsWorking2291 probes for as long as the withdrawal rows allow
-// a withdrawal to take.
-func requireLoginKeepsWorking2291(t *testing.T, tool *ExecTool, login, target string) {
-	t.Helper()
-	for deadline := time.Now().Add(3 * time.Second); ; time.Sleep(100 * time.Millisecond) {
-		require.Equal(t, http.StatusOK, loginProbe2291(t, tool.proxy.Addr(), login, target),
-			"the chat-wide login was withdrawn")
-		if !time.Now().Before(deadline) {
-			return
-		}
-	}
-}
