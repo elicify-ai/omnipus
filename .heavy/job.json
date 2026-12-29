@@ -1,0 +1,1 @@
+{"v": 1, "job": "20261229T115424Z-21b516", "team": "ops", "root": "/workspace/omnipus-heavy", "cwd": "", "argv": ["go", "test", "-p", "1", "-run", "HeavyProbe", "./pkg/bus"], "timeout_s": 1800}
