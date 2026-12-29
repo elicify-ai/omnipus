@@ -32,7 +32,7 @@ func TestPopupAttachDoesNotBlockExistingTabCommands(t *testing.T) {
 		go func() { _, adoptionErr := m.adoptTarget(testSessionID, "slow-popup"); done <- adoptionErr }()
 		<-entered
 		caller, cancel := context.WithTimeout(context.Background(), time.Second)
-		_, commandErr := m.SwitchTabContext(caller, testSessionID, 0)
+		_, commandErr := m.SwitchTabContext(caller, testSessionID, testTabIDAt(m, testSessionID, 0))
 		cancel()
 		// Always drain the native boundary, including the expected RED failure.
 		close(finish)

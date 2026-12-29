@@ -64,7 +64,9 @@ func TestDedicatedReleaseCancelsLivePeerSourceBeforeAcknowledgment(t *testing.T)
 	case <-ctx.Done():
 		t.Fatal("server channels did not become ready")
 	}
-	sendDedicatedBinaryJSON(t, reliable, `{"type":"browser_input","kind":"key_down","key":"ArrowLeft","code":"ArrowLeft","input_epoch":1,"control_epoch":0,"reliable_seq":1,"gesture_barrier":1}`)
+	sendDedicatedBinaryJSON(t, reliable, string(inputWithTestTab2334(t,
+		`{"type":"browser_input","kind":"key_down","key":"ArrowLeft","code":"ArrowLeft","input_epoch":1,"control_epoch":0,"reliable_seq":1,"gesture_barrier":1}`,
+		activeInputTabID2334(t, f.manager, "panel"))))
 	var oldSource context.Context
 	select {
 	case oldSource = <-entered:
@@ -72,8 +74,8 @@ func TestDedicatedReleaseCancelsLivePeerSourceBeforeAcknowledgment(t *testing.T)
 		t.Fatal("real key input did not enter server dispatch")
 	}
 	require.NoError(t, oldSource.Err())
-	f.handler.dispatchDedicatedControl(f.conn, f.state, "fixture-viewer", "user",
-		[]byte(`{"type":"browser_control","action":"release","input_epoch":1,"control_epoch":1}`), "browser_control", f.cfg)
+	f.handler.dispatchDedicatedControl(f.conn, f.state, "fixture-viewer",
+		[]byte(`{"type":"browser_control","action":"release","input_epoch":1,"control_epoch":1}`), "browser_control")
 	require.ErrorIs(t, oldSource.Err(), context.Canceled, "socket admission must immediately retire live input")
 	select {
 	case <-ended:
@@ -110,7 +112,7 @@ func TestDedicatedReleaseCancelsLivePeerSourceBeforeAcknowledgment(t *testing.T)
 				require.NoError(t, json.Unmarshal(envelope.data, &ack))
 			}
 		default:
-			require.Equal(t, []string{"browser_status", "browser_input_control_ack"}, types)
+			require.Equal(t, []string{"browser_input_control_ack"}, types, "successful release replies without a status frame")
 			require.True(t, ack.Ok)
 			require.Equal(t, "chat", ack.SessionId)
 			require.Equal(t, 1, ack.InputEpoch)
