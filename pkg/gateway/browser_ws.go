@@ -1831,7 +1831,7 @@ func (h *BrowserWSHandler) handleTabActionContext(ctx context.Context, wc *brows
 			if commandWasSuperseded(ctx, attachment) {
 				return
 			}
-			sendResult(operationErrorStatus(chatSessionID, fmt.Sprintf("browser_tab_action: %s", err)),
+			sendResult(operationErrorStatus(chatSessionID, browserTabActionFailureMessage(frame.Action, err)),
 				dropContext(chatSessionID, viewerID, "tab-close-failed"))
 		} else {
 			markBrowserInputControlSuccess(ctx)
