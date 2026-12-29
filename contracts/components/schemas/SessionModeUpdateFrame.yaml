@@ -44,5 +44,7 @@ properties:
       global default). false — turn Auto-approve OFF for
       this chat (tightens, same as every other scope). null — clear this
       session's modifier; the chat reverts to whatever the global default currently resolves to, and will track future changes to that
-      default rather than staying pinned.
+      default rather than staying pinned. If the chat belongs to a task run,
+      itself or through the helpers above it, Auto-approve is on after that
+      instead.
     example: true

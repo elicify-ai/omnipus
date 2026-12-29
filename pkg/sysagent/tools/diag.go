@@ -7,13 +7,11 @@ package systools
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"time"
 
-	"github.com/elicify-ai/omnipus/pkg/security"
 	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/elicify-ai/omnipus/pkg/tools"
 )
@@ -26,11 +24,11 @@ func NewDoctorRunTool(d *Deps) *DoctorRunTool   { return &DoctorRunTool{deps: d}
 func (t *DoctorRunTool) Name() string           { return "run_doctor" }
 func (t *DoctorRunTool) Scope() tools.ToolScope { return tools.ScopeCore }
 func (t *DoctorRunTool) Description() string {
-	return "Run a narrow set of security diagnostic checks (exec egress config, credentials.json/config.json " +
+	return "Run a narrow set of security diagnostic checks (credentials.json/config.json " +
 		"file permissions, audit log directory presence) and return checks_failed_pct — the percentage of " +
 		"THESE FEW checks that failed — plus actionable recommendations. This is NOT a comprehensive security " +
-		"audit: it never looks at sandbox.mode, god-mode, dev_mode_bypass, or Landlock/seccomp availability, " +
-		"so an install with every real protection disabled can still score 0% (\"no risk\"). A low " +
+		"audit: it never looks at sandbox.mode, god-mode, dev_mode_bypass, Landlock/seccomp availability, or " +
+		"outbound network access, so an install with every real protection disabled can still score 0% (\"no risk\"). A low " +
 		"checks_failed_pct means only these specific checks passed, not that the install is secure. No " +
 		"parameters required."
 }
@@ -49,26 +47,6 @@ func (t *DoctorRunTool) Execute(_ context.Context, _ map[string]any) *tools.Tool
 	var issues []issue
 	checksPassed := 0
 	checksFailed := 0
-
-	// Check exec egress via the existing security.CheckExecEgress function.
-	// ExecProxyEnabled reflects the cfg.Tools.Exec.EnableProxy flag (SEC-28
-	// wiring, Wave 3). The agent loop starts/stops the proxy based on this
-	// field; diagnostics read the same field so the doctor output matches
-	// the enforcement state the operator configured.
-	currentCfg := t.deps.GetCfg()
-	execCfg := security.DiagnosticConfig{
-		// Tools are always registered; policy (allow/ask/deny) decides invocation.
-		ExecToolEnabled:  true,
-		ExecProxyEnabled: currentCfg.Tools.Exec.EnableProxy,
-	}
-	for _, w := range security.CheckExecEgress(execCfg) {
-		issues = append(issues, issue{
-			Severity:       "high",
-			Message:        w.Message,
-			Recommendation: fmt.Sprintf("Address %s by reviewing your security settings", w.Code),
-		})
-		checksFailed++
-	}
 
 	// Check credentials file permissions.
 	credPath := filepath.Join(t.deps.Home, "credentials.json")
