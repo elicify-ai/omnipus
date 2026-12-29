@@ -154,7 +154,7 @@ function useRows(openKey: string, unsupported: boolean): Row[] {
     if (key === openKey) continue
     rows.push({
       id: `queued-${queued.id}`,
-      title: `New chat with ${names.agent(sub.agentId)}, not saved yet`,
+      title: isNewChatKey(key) ? `New chat with ${names.agent(sub.agentId)}, not saved yet` : names.chat(key),
       text: queued.content,
       lines: [],
       actions: ['openAndSend', 'copy', 'discard'],
@@ -173,13 +173,15 @@ function useRows(openKey: string, unsupported: boolean): Row[] {
 function openRow(row: Row, sessionOf: (id: string) => Session | undefined): void {
   const session = useSessionStore.getState()
   const pending = useChatStore.getState().pendingFirstSend
-  if (row.queued) {
+  if (row.queued && isNewChatKey(canonical(row.queued.key))) {
     // 4.11: re-enter K with its original workspace and agent; the queue then drains it.
     enterNewChat(row.queued.workspaceId, row.queued.agentId, undefined, row.queued.key)
     useChatStore.getState().drainOutboundQueue()
     return
   }
-  if (!row.item) {
+  // A waiting message whose chat is saved by now opens that chat, which then sends it.
+  const source = row.queued ?? row.item
+  if (!source) {
     const key = pending?.payload.origin?.new_chat_key
     if (!pending || !key) return
     const info = useChatStore.getState().draftState.newChats[key]
@@ -191,13 +193,13 @@ function openRow(row: Row, sessionOf: (id: string) => Session | undefined): void
     }
     return
   }
-  const key = canonical(row.item.key)
+  const key = canonical(source.key)
   if (isNewChatKey(key)) {
     const info = useChatStore.getState().draftState.newChats[key]
-    enterNewChat(info?.workspaceId ?? row.item.workspaceId, info?.agentId ?? row.item.agentId, undefined, key)
+    enterNewChat(info?.workspaceId ?? source.workspaceId, info?.agentId ?? source.agentId, undefined, key)
   } else {
     const saved = sessionOf(key)
-    openSavedChat({ sessionId: key, workspaceId: row.item.workspaceId ?? saved?.workspace_id ?? null, type: saved?.type, title: saved?.title }, row.item.agentId ?? session.activeAgentId ?? undefined)
+    openSavedChat({ sessionId: key, workspaceId: source.workspaceId ?? saved?.workspace_id ?? null, type: saved?.type, title: saved?.title }, source.agentId ?? session.activeAgentId ?? undefined)
   }
 }
 

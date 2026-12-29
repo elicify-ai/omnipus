@@ -145,9 +145,9 @@ function parseCounts(raw: string | null): UnsentCounts | null {
 // FR-097, one count per forced sign-out: the first forced sign-out counts and
 // stores the notice and sets forcedNoticeSaved; later calls for the same
 // sign-out (a late 1008 or 401, the other socket) store nothing, read or not.
-// By then the sign-out listeners have dropped the drafts while the outbound
-// queue is still there, so a second count would be wrong, and a notice stored
-// after the sign-in screen read the first one would show up later, stale.
+// By then the sign-out listeners have dropped the drafts and the waiting
+// queues, so a second count would be wrong, and a notice stored after the
+// sign-in screen read the first one would show up later, stale.
 // Every sign-in reloads the page, which resets it; the gate letting the
 // person in without a reload resets it in endManualSignOut. No timer.
 let manualSignOutActive = false

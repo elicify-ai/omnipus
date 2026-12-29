@@ -108,7 +108,7 @@ export async function submitAnnotation({ comment, file, point, isPointCurrent, s
   // #1428 step 2 (spec 4.6.1): the panel session, its agent, its workspace and
   // the model are frozen at submit, before the upload.
   const workspaceId = panelSessionWorkspaceId(sessionId)
-  const model = modelChoiceNow()
+  const model = modelChoiceNow(sessionId)
 
   // No client-side vision pre-send warning here (ADR-068 T068-05): the SPA's
   // only model-capability source is the registry-fed catalog
