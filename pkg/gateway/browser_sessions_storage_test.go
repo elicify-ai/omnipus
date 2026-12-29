@@ -47,7 +47,7 @@ import (
 // config.json that still carries the unused old session_token_hash field, and
 // two stored bearer tokens: GET /config contains no `sessions`,
 // `session_token_hash` or `hash` key under any user, and no string matching a
-// bcrypt hash (spec BDD "The configuration read never shows sign-ins").
+// bcrypt hash or browser-secret digest (the configuration must not expose sign-ins).
 func TestGetConfig_NeverServesSessions(t *testing.T) {
 	home := t.TempDir()
 	cfg := laneCFixtureConfigWithBearer(home) // two stored bearer tokens
@@ -106,7 +106,7 @@ func TestGetConfig_NeverServesSessions(t *testing.T) {
 	}
 	leaks := laneCBcryptLeaks(mServed, "$")
 	require.Empty(t, leaks,
-		"GET /config must not serve any bcrypt hash anywhere in the response (FR-100) — "+
+		"GET /config must not serve any credential hash anywhere in the response (FR-100) — "+
 			"release serves gateway.users[].tokens[].hash (bearer bcrypt hashes) because redactSensitiveFields "+
 			"matches no keyword in \"hash\"; found: %v", leaks)
 
@@ -120,14 +120,14 @@ func TestGetConfig_NeverServesSessions(t *testing.T) {
 				map[string]any{
 					"username": "someone",
 					"tokens":   []any{map[string]any{"hash": mustBcrypt(t, "leaking-plain")}},
+					"other":    "prefix " + strings.Repeat("a", 64) + " suffix",
 				},
 			},
 		},
 	}
 	found := laneCBcryptLeaks(leaking, "$")
-	require.Len(t, found, 1, "the instrument control: the deliberately leaking response must be caught")
-	require.Equal(t, "$.gateway.users[0].tokens[0].hash", found[0],
-		"the instrument control: the leak is found at its nested path")
+	require.ElementsMatch(t, []string{"$.gateway.users[0].tokens[0].hash", "$.gateway.users[0].other"}, found,
+		"the instrument control must find both bcrypt and digest leaks, even under an unrelated key")
 
 	// Evidence, not an oracle: the OLD instrument (an anchored regex over the
 	// whole serialized document) matched nothing even on the leaking
@@ -163,6 +163,8 @@ func TestBrowserSessions_Audit(t *testing.T) {
 		srv := laneCStartGatewayCfg(t, cfg, home)
 		a := laneCLogin(t, srv) // browser_sign_in.created
 		_ = a
+		storedBeforeEnd := browserSessionEntriesOnDisk(t, home, laneCUsername)
+		require.Len(t, storedBeforeEnd, 3, "the leak check covers the two seeded sign-ins and the newly created sign-in")
 
 		// End B from A (cause "end").
 		aEntry := laneCMintEntry("aaaaaaaaaaaaaaaa", time.Now().Add(-time.Hour), "Chrome on macOS", "desktop")
@@ -189,6 +191,13 @@ func TestBrowserSessions_Audit(t *testing.T) {
 			raw, _ := json.Marshal(e)
 			require.NotContains(t, string(raw), "omnipus-session=", "FR-088: no cookie value in audit events")
 			assert.NotRegexp(t, regexp.MustCompile(`\$2[aby]\$`), string(raw), "FR-088: no hash in audit events")
+			// The audit envelope has its own integrity digest; compare actual
+			// stored credential hashes without excluding any event field.
+			for _, entry := range storedBeforeEnd {
+				hash, ok := entry["hash"].(string)
+				require.True(t, ok, "each stored sign-in has an encoded credential hash")
+				require.NotContains(t, string(raw), hash, "FR-088: no stored browser hash anywhere in audit events")
+			}
 		}
 	})
 
@@ -414,7 +423,7 @@ func laneCDriveAuditFailedSave(t *testing.T, auditor bool) {
 		require.NotContains(t, rec.render(), banned,
 			"spec line 796: the ERROR carries no cookie value")
 	}
-	require.NotRegexp(t, regexp.MustCompile(`\$2[aby]\$`), rec.render(),
+	require.NotRegexp(t, regexp.MustCompile(`\$2[aby]\$|(?i:[a-f0-9]{64})`), rec.render(),
 		"spec line 796: the ERROR carries no hash")
 
 	if auditor {
@@ -822,11 +831,10 @@ func mustBcrypt(t *testing.T, plain string) string {
 }
 
 // laneCBcryptLeaks walks v recursively (maps, slices, any nesting depth) and
-// returns the path of every string holding a bcrypt-shaped substring
-// (`$2a$`, `$2b$` or `$2y$` — the spec's shape, searched inside the value so
-// a hash embedded in a longer string is seen too; checker F5).
+// returns the path of every string holding a bcrypt hash or a 64-character
+// hexadecimal digest. Embedded hashes are detected under any key.
 func laneCBcryptLeaks(v any, path string) []string {
-	bcryptShape := regexp.MustCompile(`\$2[aby]\$`)
+	bcryptShape := regexp.MustCompile(`\$2[aby]\$|(?i:[a-f0-9]{64})`)
 	var out []string
 	var walk func(node any, at string)
 	walk = func(node any, at string) {
@@ -893,4 +901,30 @@ func laneCAuditOf(events []map[string]any, event string) []map[string]any {
 		}
 	}
 	return out
+}
+
+func TestBrowserSessions_HashLeakScannerRecognizesDigests(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		value string
+		leaks int
+	}{
+		{"below_digest_length", strings.Repeat("a", 63), 0},
+		{"digest_length", strings.Repeat("a", 64), 1},
+		{"embedded_digest", "prefix " + strings.Repeat("a", 64) + " suffix", 1},
+		{"longer_hex_value", strings.Repeat("a", 65), 1},
+		{"uppercase_digest", strings.Repeat("A", 64), 1},
+		{"not_hex", strings.Repeat("z", 64), 0},
+		{"bcrypt_a", "$2a$", 1},
+		{"bcrypt_b", "$2b$", 1},
+		{"bcrypt_y", "$2y$", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			found := laneCBcryptLeaks(map[string]any{"other": []any{tc.value}}, "$")
+			require.Len(t, found, tc.leaks, "the scanner must recognize encoded credential hashes")
+			if tc.leaks != 0 {
+				require.Equal(t, []string{"$.other[0]"}, found, "the scanner must identify the exact nested path")
+			}
+		})
+	}
 }
