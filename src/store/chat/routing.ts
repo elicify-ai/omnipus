@@ -1,7 +1,10 @@
 // routing.ts: Plan/library invalidation, finished-turn tracking, and frame-routing helpers
 
 import { queryClient } from '@/lib/queryClient'
-import { libraryQueryKeys } from '@/lib/api'
+import { reloadAfterRunningRead } from '@/lib/reloadAfterRunningRead'
+import { sessionsQueryOptions } from '@/lib/sessionQueries'
+import { libraryQueryKeys, type Session } from '@/lib/api'
+import { sessionAttention } from '@/lib/nav/sessionCoreSeam'
 import { queryKeyMentionsPlanId } from './frames'
 import { finishedTurnIdsBySession } from './types'
 
@@ -100,6 +103,183 @@ export function scheduleLibraryChangedInvalidate(workspaceId: string): void {
   pendingLibraryChangedWorkspaceIds.add(workspaceId)
   if (libraryChangedInvalidateTimer) return
   libraryChangedInvalidateTimer = setTimeout(flushLibraryChangedInvalidation, LIBRARY_CHANGED_INVALIDATE_DEBOUNCE_MS)
+}
+
+// Chat events that change the session list (a turn ends, a helper changes
+// state, an approval opens or closes) come in bursts, and one reload of the
+// list reads every page of it. The first event reloads the list at once;
+// everything that follows within a second shares one more reload. An approval
+// that opens or closes does not wait for that shared reload: the sidebar's
+// attention mark comes from this list and belongs to the card on the screen.
+//
+// A reload that is still running is never cancelled: with an event every
+// second a long one would restart forever and never finish. It is not enough
+// either, because it may have read the list before the event, and it clears
+// the stale mark when it ends. So the list is loaded once more after it.
+//
+// Search, usage and the open helper lists are kept under the same first key
+// part. They are reloaded with this list, each for itself: a slow one never
+// holds up the list with the attention marks.
+const SESSION_LIST_REFRESH_WINDOW_MS = 1000
+
+/** From the first event of a burst until a second after the last reload brought no other. */
+let sessionListBurstRunning = false
+/** An event came after the last reload started, so that reload may have missed it. */
+let sessionListChanged = false
+let sessionListWindowTimer: ReturnType<typeof setTimeout> | undefined
+/** One more reload is due as soon as the running one ends. */
+let sessionListReloadIsWaiting = false
+
+function markSessionListStale(): void {
+  void queryClient.invalidateQueries({ queryKey: sessionsQueryOptions.queryKey, refetchType: 'none' })
+}
+
+function sessionListIsLoading(): boolean {
+  return queryClient.isFetching({ queryKey: sessionsQueryOptions.queryKey, exact: true }) > 0
+}
+
+function reloadSessionList(): void {
+  sessionListChanged = false
+  void queryClient.invalidateQueries({ queryKey: sessionsQueryOptions.queryKey, exact: true }, { cancelRefetch: false })
+  reloadAfterRunningRead(queryClient, {
+    predicate: ({ queryKey }) => queryKey[0] === sessionsQueryOptions.queryKey[0] && queryKey.length > 1,
+  })
+  clearTimeout(sessionListWindowTimer)
+  sessionListWindowTimer = setTimeout(() => {
+    if (sessionListChanged) reloadSessionListWhenIdle()
+    else sessionListBurstRunning = false
+  }, SESSION_LIST_REFRESH_WINDOW_MS)
+}
+
+function reloadSessionListWhenIdle(): void {
+  if (!sessionListIsLoading()) {
+    reloadSessionList()
+    return
+  }
+  if (sessionListReloadIsWaiting) return
+  sessionListReloadIsWaiting = true
+  whenSessionListHasSettled(() => {
+    sessionListReloadIsWaiting = false
+    if (sessionListChanged) reloadSessionListWhenIdle()
+  })
+}
+
+/** `atOnce`: do not wait for the rest of the second, only for a reload that is still running. */
+export function scheduleSessionListRefresh({ atOnce = false } = {}): void {
+  if ((atOnce || !sessionListBurstRunning) && !sessionListIsLoading()) {
+    sessionListBurstRunning = true
+    reloadSessionList()
+    return
+  }
+  // A screen that opens before the shared reload reads fresh data.
+  markSessionListStale()
+  sessionListChanged = true
+  if (sessionListBurstRunning && !atOnce) return
+  sessionListBurstRunning = true
+  reloadSessionListWhenIdle()
+}
+
+/** Runs when no read of the list is running: now, or once the running one has settled. */
+function whenSessionListHasSettled(run: () => void): void {
+  if (!sessionListIsLoading()) {
+    run()
+    return
+  }
+  const stopWaiting = queryClient.getQueryCache().subscribe(() => {
+    if (sessionListIsLoading()) return
+    stopWaiting()
+    // After the query has finished settling, not from inside its own update.
+    queueMicrotask(run)
+  })
+}
+
+/**
+ * Where the one read for the opened connection stands: it waits for the answer
+ * to the chat that is restored, it started before the answer to the first chat,
+ * or it started with that answer. `none` once that answer has ended.
+ */
+let openingRead: 'none' | 'waits-for-answer' | 'before-answer' | 'with-answer' = 'none'
+/** The list does not depend on the chat, so it waits for the chat's answer only this long. */
+const OPENING_READ_WAIT_MS = 2000
+let openingReadTimer: ReturnType<typeof setTimeout> | undefined
+/** Chats whose running answer tells of a change that was missed. */
+const answersWithMissedChange = new Set<string>()
+
+/**
+ * Starts the read for the opened connection. A read that is still running
+ * belongs to the time before and may never end, so it is replaced, also when
+ * nothing is listed yet. Whoever waits for that read gets the new one.
+ */
+function readSessionListForOpening(): void {
+  const { queryKey } = sessionsQueryOptions
+  const list = queryClient.getQueryCache().find({ queryKey, exact: true })
+  if (sessionListIsLoading() && !list?.isActive()) {
+    // No screen shows the list: a read replaced now would not start again.
+    scheduleSessionListRefresh({ atOnce: true })
+    return
+  }
+  sessionListChanged = false
+  void queryClient.cancelQueries({ queryKey, exact: true }, { silent: true })
+  void queryClient.invalidateQueries({ queryKey })
+}
+
+/**
+ * One read of the list per opened connection. When a chat is restored, the read
+ * starts with the first part of its answer: the server has decided by then what
+ * that answer tells, so the list is never older than a change named in it. If
+ * the answer is late, the list is read without it.
+ */
+export function refreshSessionListForOpenedConnection({ chatIsRestored }: { chatIsRestored: boolean }): void {
+  answersWithMissedChange.clear()
+  clearTimeout(openingReadTimer)
+  if (!chatIsRestored) {
+    openingRead = 'before-answer'
+    readSessionListForOpening()
+    return
+  }
+  openingRead = 'waits-for-answer'
+  openingReadTimer = setTimeout(() => {
+    if (openingRead !== 'waits-for-answer') return
+    openingRead = 'before-answer'
+    readSessionListForOpening()
+  }, OPENING_READ_WAIT_MS)
+}
+
+/** The answer to a chat has started to arrive, or was refused. */
+export function readSessionListWithChatAnswer(): void {
+  if (openingRead !== 'waits-for-answer') return
+  openingRead = 'with-answer'
+  readSessionListForOpening()
+}
+
+export function noteMissedChangeInChatAnswer(sessionId: string): void {
+  answersWithMissedChange.add(sessionId)
+}
+
+/** Whether the read for the opened connection stands for the chat answer that arrives now. */
+export function openingReadCoversChatAnswer(): boolean {
+  return openingRead === 'before-answer' || openingRead === 'with-answer'
+}
+
+/** The answer to a chat has ended. Returns whether it told of a change the list may not have yet. */
+export function endChatAnswer(sessionId: string | null, { isFollowedByAnother }: { isFollowedByAnother: boolean }): boolean {
+  const missedChange = sessionId !== null && answersWithMissedChange.delete(sessionId)
+  const listIsNewer = openingRead === 'with-answer'
+  if (!isFollowedByAnother) openingRead = 'none'
+  return missedChange && !listIsNewer
+}
+
+/**
+ * The server knows that this chat was seen. That changes the list only while
+ * it still marks the chat, and the mark is written just after the answer, so
+ * the list is looked at a moment later. A read that is still running then may
+ * bring the mark from before, so its result is what counts.
+ */
+export function refreshSessionListIfStillMarked(sessionId: string): void {
+  setTimeout(() => whenSessionListHasSettled(() => {
+    const listed = queryClient.getQueryData<Session[]>(sessionsQueryOptions.queryKey)?.find(({ id }) => id === sessionId)
+    if (sessionAttention(listed) === 'on') scheduleSessionListRefresh()
+  }), SESSION_LIST_REFRESH_WINDOW_MS)
 }
 
 // ADR-082 review S2: turn ids whose OWN (non-replay-terminator) `done` has

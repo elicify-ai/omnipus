@@ -28,8 +28,9 @@ import { useUiStore } from '@/store/ui'
 import { leaveGateThen } from '@/components/panel-shell/leaveGate'
 import { useNotificationsStore } from '@/store/notifications'
 import { useWorkspacesStore } from '@/store/workspacesStore'
-import { fetchWorkspaces, createWorkspace, workspacesQueryKeys, fetchSessions, fetchAgents } from '@/lib/api'
+import { fetchWorkspaces, createWorkspace, workspacesQueryKeys, fetchAgents } from '@/lib/api'
 import { activeWorkspacesQueryOptions } from '@/lib/workspaceQueries'
+import { sessionsQueryOptions } from '@/lib/sessionQueries'
 import { currentIdentityMode } from '@/lib/api/identityMode'
 import { signOutHere } from '@/lib/signIn'
 import type { Workspace } from '@/lib/api'
@@ -180,14 +181,10 @@ export function Sidebar() {
   // ADR-052 FR-036: verifier-role adjudication sessions (type "verifier")
   // MUST stay hidden from this list — GET /sessions defaults to excluding
   // them (include_verifier=false) unless the caller explicitly opts in.
-  // fetchSessions() below is called with NO 3rd (opts) argument — the
-  // includeVerifier opt-in exists on the signature (UsageScreen uses it)
-  // but is intentionally omitted here, so this stays the excluded default
-  // by construction — do not add it.
+  // The shared definition never sets fetchSessions' includeVerifier opt-in
+  // (UsageScreen uses it), so this stays the excluded default — do not add it.
   const { data: allSessions = [], isError: sessionsError, data: sessionsData } = useQuery({
-    queryKey: ['sessions'],
-    queryFn: () => fetchSessions(),
-    staleTime: 15_000,
+    ...sessionsQueryOptions,
     // done can precede the server's lifecycle commit; frames alone cannot
     // keep a mounted row fresh after that last signal.
     refetchInterval: isVisible ? 15_000 : false,
