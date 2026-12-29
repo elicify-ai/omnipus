@@ -90,12 +90,15 @@ func TestBrowserSteps_StopStartsNoFurtherStep(t *testing.T) {
 	for _, row := range []struct {
 		name         string
 		during, hook string // the step that runs, or is about to, at the Stop
+		afterGroup   bool
 		done         int
+		wantStatus   string
 	}{
 		{name: "no stop", done: 3},
 		{name: "during the first step", during: "browser_navigate", done: 1},
-		{name: "before the second step starts", hook: "browser_click", done: 1},
+		{name: "before the second step starts", hook: "browser_click", done: 1, wantStatus: "cancelled"},
 		{name: "during the last step", during: "browser_hover", done: 3},
+		{name: "after the last step finishes", afterGroup: true, done: 3, wantStatus: "success"},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			lateHardCut(t)
@@ -123,17 +126,25 @@ func TestBrowserSteps_StopStartsNoFurtherStep(t *testing.T) {
 			if row.hook != "" {
 				require.NoError(t, al.MountHook(NamedHook("stop-at", &stopAtHook{tool: row.hook, press: press})))
 			}
+			if row.afterGroup {
+				// The group's result reaches this hook only after all of its steps have returned.
+				hook := &heldStopAfterToolHook{tool: "browser_steps", press: func() bool {
+					press()
+					return accepted.Load()
+				}}
+				require.NoError(t, al.MountHook(NamedHook("stop-after-group", hook)))
+			}
 
 			var sid string
 			run := runTurnWithSteps(t, al, func() {
-				if row.hook == "" {
+				if row.wantStatus == "" {
 					parityS022Turn(t, al, "three things", "steps-stop")
 					return
 				}
 				sid = runSavedBrowserStepsTurn(t, al)
 			})
 
-			stopped := row.during != "" || row.hook != ""
+			stopped := row.during != "" || row.hook != "" || row.afterGroup
 			require.Equal(t, stopped, accepted.Load(), "the Stop is accepted")
 			for i, name := range names {
 				want := int32(0)
@@ -158,12 +169,17 @@ func TestBrowserSteps_StopStartsNoFurtherStep(t *testing.T) {
 			if stopped {
 				assert.Equal(t, 1, provider.CallCount(), "the model is not asked again")
 			}
-			if row.hook != "" {
+			if row.wantStatus != "" {
 				require.Len(t, run.starts, 1, "only the whole browser_steps call starts in live chat")
 				assert.Equal(t, "browser_steps", run.starts[0].Tool)
 				assert.Equal(t, session.ToolCallID("steps"), run.starts[0].ToolCallID)
 				assert.Equal(t, sid, run.starts[0].SessionID)
-				assertSavedBrowserStepsStop(t, al.GetSessionStore(), sid)
+				assert.Equal(t, row.wantStatus == "cancelled", run.call[0].Cancelled, "the live group status is %s", row.wantStatus)
+				saved := reloadBrowserStepsCall(t, al.GetSessionStore(), sid)
+				assert.Equal(t, row.wantStatus, saved.Status, "the reloaded group has the same status")
+				if row.hook != "" {
+					assertSavedBrowserStepsStop(t, saved)
+				}
 			}
 		})
 	}
@@ -188,7 +204,7 @@ func runSavedBrowserStepsTurn(t *testing.T, al *AgentLoop) string {
 	return meta.ID
 }
 
-func assertSavedBrowserStepsStop(t *testing.T, store *session.UnifiedStore, sid string) {
+func reloadBrowserStepsCall(t *testing.T, store *session.UnifiedStore, sid string) session.ToolCall {
 	t.Helper()
 	reopened, err := session.NewUnifiedStore(store.BaseDir())
 	require.NoError(t, err)
@@ -209,8 +225,12 @@ func assertSavedBrowserStepsStop(t *testing.T, store *session.UnifiedStore, sid 
 	require.Len(t, calls, 1, "only the parent call has a saved display record, not the stopped step")
 	assert.Equal(t, "browser_steps", calls[0].Tool)
 	assert.Equal(t, session.ToolCallID("steps"), calls[0].ID)
-	assert.Equal(t, "success", calls[0].Status)
-	text, ok := calls[0].Result["text"].(string)
+	return calls[0]
+}
+
+func assertSavedBrowserStepsStop(t *testing.T, call session.ToolCall) {
+	t.Helper()
+	text, ok := call.Result["text"].(string)
 	require.True(t, ok, "the parent has a saved result to display")
 	// The page text of a finished step is marked as untrusted, so it stands between the two.
 	assert.Contains(t, text, "1 of 3 steps are done. The turn was stopped.\n1. browser_navigate: done\n")

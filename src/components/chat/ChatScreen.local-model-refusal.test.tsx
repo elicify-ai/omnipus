@@ -10,7 +10,7 @@ import { llmErrorMessageVariants, llmErrorUserMessages } from '@/lib/api/generat
 // Row 11 (FR-9/FR-11): the server selects the variant, not the code's default.
 const model = 'gpt-4.1'
 const providerDisplayName = 'OpenAI'
-const namedRefusal = `${model} from ${providerDisplayName} isn't available, so I didn't answer. Pick a new model in the agent's settings and send your message again.`
+const namedRefusal = `${model} from ${providerDisplayName} isn't available, so I didn't answer. Pick a new model in this chat and send your message again.`
 const shortRefusal = llmErrorMessageVariants.model_unavailable!.no_reply
 const refusalCases = [
   { name: 'the named refusal', message: namedRefusal, assembled: true },

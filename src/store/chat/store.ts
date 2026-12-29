@@ -4,7 +4,6 @@ import { create } from 'zustand'
 import { produce } from 'immer'
 import { generateId } from '@/lib/constants'
 import { useSessionStore } from '@/store/session'
-import { useWorkspacesStore } from '@/store/workspacesStore'
 import { firstDrainableIndex } from './queue-target'
 import { blockSendForWorkspaceEntry } from '@/store/session/workspaceSendGate'
 import { recipientAddressHoldsQueue, setRosterReleaseDrain } from './recipientSend'
@@ -16,13 +15,13 @@ import { EMPTY_BUCKET, replayingClearTimers, replayingStartedAt, sawReplayMessag
 import { applyMessageArray, emptySessionState, omitKeys, rateLimitEventPatch } from './session'
 import { flushHeldClearProjection, retryClearTranscriptRead } from './clear-refetch'
 import type { ChatMessage, ChatStore, OutboundQueueItem, RateLimitEventData, SessionChatState } from './types'
-import type { SessionModelChoice } from './model-choice'
+import { chosenInChat, type SessionModelChoice } from './model-choice'
 import { createOutboundResponseSlice } from './slices/outbound-responses'
 import { createOutboundLifecycleSlice } from './slices/outbound-lifecycle'
 import { createFirstSendActions, firstSendBlocksQueue, getPendingFirstSend } from './first-send'
 import { createFrameSlice } from './slices/frames'
 import { initialDraftState } from './draft-state'
-import { bindDraftHost } from './drafts'
+import { bindDraftHost, openDraftKey } from './drafts'
 import { currentSendCapability, drainSubmission, legacyQueueEntryToItem, observeBoundSendFrame } from '@/lib/bound-send'
 import { withdrawMessage } from './withdraw-message'
 import { createHistorySlice, emptyHistoryState } from './history'
@@ -37,23 +36,24 @@ import { armStopGuard, interruptStreamingInOtherBucket, shownCheckpointFor, type
 // On threshold (5), promotes to a user-visible warning toast.
 const chatRuntime = { unknownFrameCount: 0, agentIdAtLastMintSend: null as string | null }
 
-/** Update only the foreground pending message's preference, never its request.
- *  A choice made in another chat/workspace must not affect this message. */
-function pendingModelChoicePatch(
+/** Records the person's choice under the key of the open chat. An unsaved new
+ *  chat keeps it with its draft, and its waiting first message saves it under
+ *  the real id; the message itself never changes. Choices of a saved chat are
+ *  written to browser storage by the composer. */
+function chosenPatch(
   state: ChatStore,
-  model: string | null,
-  provider: string | null | undefined,
-  effort?: Pick<SessionModelChoice, 'effort' | 'effortByCommand'>,
-): Partial<Pick<ChatStore, 'pendingFirstSend'>> {
+  choice: SessionModelChoice | null,
+): Partial<Pick<ChatStore, 'nextChoiceKey' | 'draftState' | 'pendingFirstSend'>> {
+  const key = openDraftKey()
+  const newChat = state.draftState.newChats[key]
+  if (!newChat) return { nextChoiceKey: key }
   const pending = getPendingFirstSend(state)
-  if (!pending || pending.sessionId !== null
-    || useSessionStore.getState().activeSessionId !== '__pending'
-    || (useWorkspacesStore.getState().activeWorkspaceId || null) !== pending.workspaceId) return {}
   return {
-    pendingFirstSend: {
-      ...pending,
-      modelChoice: model ? { model, provider: provider ?? null, ...(effort?.effort ? { effort: effort.effort, ...(effort.effortByCommand ? { effortByCommand: true } : {}) } : {}) } : undefined,
-    },
+    nextChoiceKey: key,
+    draftState: { ...state.draftState, newChats: { ...state.draftState.newChats, [key]: { ...newChat, choice } } },
+    ...(pending?.sessionId === null && pending.payload.origin?.new_chat_key === key
+      ? { pendingFirstSend: { ...pending, modelChoice: choice ?? undefined } }
+      : {}),
   }
 }
 
@@ -246,11 +246,12 @@ export const useChatStore = create<ChatStore>((set, get) => {
   function maybeDrainNext(): void {
     const { pendingDrainQueue, isStreaming } = get()
     if (pendingDrainQueue.length === 0 || isStreaming || firstSendBlocksQueue(get())) return
-    // #1428 (spec 4.10): no drain while the connection is unconfirmed or
-    // unsupported; items stay queued. bound-send.ts drains again when the
-    // connection reports `supported`. Checked BEFORE the pop, so nothing is lost.
-    const capability = currentSendCapability()
-    if (capability === 'unconfirmed' || capability === 'unsupported') return
+    // #1428 (spec 4.10): no drain while the connection cannot send, which
+    // includes no connection at all. Taken out then, the message would only
+    // come back into the held queue behind newer ones. It keeps its place
+    // here; bound-send.ts drains again when the connection reports
+    // `supported`. Checked BEFORE the pop, so nothing is lost.
+    if (currentSendCapability() !== 'supported') return
     // Gate BEFORE the pop: sendMessage may refuse an unresolved destination.
     if (blockSendForWorkspaceEntry('drain')) return
     // @-recipient hold (founder 2026-10-11 Q1 B) — also BEFORE the pop: a
@@ -327,29 +328,28 @@ export const useChatStore = create<ChatStore>((set, get) => {
     // init. See ChatStore.pendingAutoApproveChoice's doc comment.
     pendingAutoApproveChoice: null,
     setPendingAutoApproveChoice: (choice) => set({ pendingAutoApproveChoice: choice }),
-    // Explicit picks update the same pending chat's latest preference;
-    // restored/derived seeds never change that message-owned preference.
+    // Explicit picks are recorded for the chat they were made in; restored
+    // choices only fill these fields, which are the open chat's working copy.
     nextModel: null,
     nextModelProvider: null,
-    explicitNextModelChoice: null,
-    setNextModel: (model, provider, source) => set((state) => ({
-      nextModel: model, nextModelProvider: provider ?? null,
-      explicitNextModelChoice: source === 'user' && model
-        ? { model, provider: provider ?? null, ...(state.nextEffort ? { effort: state.nextEffort, ...(state.nextEffortByCommand ? { effortByCommand: true } : {}) } : {}) }
-        : null,
-      ...(source === 'user' ? pendingModelChoicePatch(state, model, provider, { effort: state.nextEffort, effortByCommand: state.nextEffortByCommand }) : {}),
-    })),
+    nextChoiceKey: null,
+    setNextModel: (model, provider, source) => set((state) => {
+      // Clearing the model clears the whole choice, its effort included.
+      const choice = source === 'user' && model ? chosenInChat(model, provider, state.nextEffort, state.nextEffortByCommand) : null
+      return {
+        nextModel: model, nextModelProvider: provider ?? null,
+        ...(source === 'user' ? chosenPatch(state, choice) : { nextChoiceKey: openDraftKey() }),
+      }
+    }),
     nextEffort: '',
     nextEffortByCommand: false,
     setNextEffort: (effort, byCommand, source) => set((state) => {
-      // Not set stores nothing extra: a choice without effort keeps its pre-effort shape.
-      const effortFields = effort ? { effort, ...(byCommand ? { effortByCommand: true } : {}) } : {}
-      if (source !== 'user' || !state.nextModel) return { nextEffort: effort, nextEffortByCommand: byCommand }
+      if (source !== 'user') return { nextEffort: effort, nextEffortByCommand: byCommand }
+      const choice = chosenInChat(state.nextModel, state.nextModelProvider, effort, byCommand)
       return {
         nextEffort: effort,
         nextEffortByCommand: byCommand,
-        explicitNextModelChoice: { model: state.nextModel, provider: state.nextModelProvider, ...effortFields },
-        ...pendingModelChoicePatch(state, state.nextModel, state.nextModelProvider, effortFields),
+        ...chosenPatch(state, choice),
       }
     }),
 

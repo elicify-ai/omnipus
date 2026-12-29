@@ -121,6 +121,8 @@ export { Callout, CalloutTitle, CalloutDescription, CalloutActions, calloutVaria
 export type { CalloutProps } from './components/ui/callout'
 export { Spinner } from './components/ui/spinner'
 export type { SpinnerProps } from './components/ui/spinner'
+export { CLICK_RING_LIFETIME_MS, ClickRing } from './components/ui/click-ring'
+export type { ClickRingProps } from './components/ui/click-ring'
 export { Stepper } from './components/ui/stepper'
 export type { StepperProps } from './components/ui/stepper'
 export { CopyButton, COPY_FEEDBACK_MS } from './components/ui/copy-button'

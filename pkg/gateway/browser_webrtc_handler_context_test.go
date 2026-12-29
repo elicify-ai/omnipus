@@ -104,6 +104,11 @@ type handlerContextFixture struct {
 func newHandlerContextFixture(t *testing.T, pending bool, metricsHooks ...func(int, int, float64)) handlerContextFixture {
 	t.Helper()
 	cdpURL, observeViewport, discovered, watchQueried := newViewportCDPEndpoint(t, pending, metricsHooks...)
+	return newHandlerContextAtCDP(t, pending, cdpURL, observeViewport, discovered, watchQueried)
+}
+
+func newHandlerContextAtCDP(t *testing.T, pending bool, cdpURL string, observeViewport func(int, int, float64), discovered, watchQueried <-chan struct{}) handlerContextFixture {
+	t.Helper()
 	dir := t.TempDir()
 	h, al := newBrowserWSTestHandler(t, func(c *config.Config) {
 		c.Tools.Browser.WebRTCEnabled = true

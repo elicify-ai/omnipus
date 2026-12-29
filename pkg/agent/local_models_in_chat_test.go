@@ -26,7 +26,7 @@ const (
 
 // The chat not_sent sentence names the picked model and provider display name.
 func localChatNamedRefusal(model, providerDisplayName string) string {
-	return fmt.Sprintf("%s from %s isn't available, so I didn't answer. Pick a new model in the agent's settings and send your message again.", model, providerDisplayName)
+	return fmt.Sprintf("%s from %s isn't available, so I didn't answer. Pick a new model in this chat and send your message again.", model, providerDisplayName)
 }
 
 func TestLocalModelsInChat_RefusalUsesShortCopyWhenFactsAreUnknown(t *testing.T) {

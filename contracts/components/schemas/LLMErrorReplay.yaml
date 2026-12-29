@@ -217,7 +217,7 @@ x-user-messages:
     # Notifications spec §13.2 and §13.7: the line filled from facts known where the error arose; without them the plain message.
     variants:
       switched: "{model_requested} isn't available right now, so this reply used {model_used}. Check the model in the agent's settings."
-      not_sent: "{model} from {provider} isn't available, so I didn't answer. Pick a new model in the agent's settings and send your message again."
+      not_sent: "{model} from {provider} isn't available, so I didn't answer. Pick a new model in this chat and send your message again."
       no_reply: "The model you picked isn't available. Check the model in Settings."
     neutral_variants:
       switched: "{model_requested} isn't available right now, so this reply used {model_used}. Check the model in the agent's settings."
@@ -330,9 +330,11 @@ x-user-messages:
     variants:
       stream_read: "I couldn't finish the run in {cli}: reading its output failed. Retry the task; if it keeps happening, check that {cli} works on its own."
       start: "I couldn't start {cli}: the program could not be launched. Check the CLI worker's program path in Settings."
+      own_sandbox: "Codex couldn't run any command, because its own sandbox can't start on this computer."
     neutral_variants:
       stream_read: "The run in {cli} ended because reading its output failed. Retry the task; if it keeps happening, check that {cli} works on its own."
       start: "{cli} could not be launched. Check the CLI worker's program path in Settings."
+      own_sandbox: "Codex couldn't run any command, because its own sandbox can't start on this computer."
   external_cli_turn_limit:
     # #1857 (§13.8): founder-approved 2026-11-18 — see docs/internal/specs/notifications-1857-pending-wording.md. W5 (C5).
     message: "I stopped the run in {cli}: it reached its limit of {n} turns for this task. Split the work into smaller steps, or raise the limit in the agent's settings."

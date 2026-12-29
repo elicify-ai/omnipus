@@ -65,13 +65,10 @@ var ErrStreamStalled = errors.New("provider stream stalled: no data received for
 // arrived. Issue #1278.
 var ErrStreamProviderError = errors.New("provider ended the response with an error")
 
-// ErrEmptyStream is the sentinel for a streaming call whose provider ended the
-// stream (EOF or [DONE]) with no finish_reason, no content and no tool call
-// (issue #1664, founder decision 2026-11-07 Q3 A). Nothing arrived that could
-// be an answer, so it is a failed attempt, never a successful empty reply. It
-// is carried by a *StreamProviderError (Code StreamCodeEmptyStream, Cause
-// ErrEmptyStream) so the usage the attempt was billed for stays attached;
-// match with errors.Is(err, ErrEmptyStream).
+// ErrEmptyStream is the sentinel for a streaming call that ended without a
+// usable answer: nothing arrived (issue #1664), or an expected tool call was
+// missing. A *StreamProviderError with this cause keeps the attempt's usage
+// attached; match with errors.Is(err, ErrEmptyStream).
 var ErrEmptyStream = errors.New("provider ended the stream without sending anything")
 
 // StreamCodeEmptyStream is the StreamProviderError code of an empty stream.
@@ -119,6 +116,46 @@ func NewEmptyStreamError(usage *UsageInfo) *StreamProviderError {
 		Usage:   usage,
 		Cause:   ErrEmptyStream,
 	}
+}
+
+// NewIncompleteToolCallsError uses the empty-reply retry policy while carrying
+// the usage and the specific reason the reply could not be used.
+func NewIncompleteToolCallsError(usage *UsageInfo) *StreamProviderError {
+	return &StreamProviderError{
+		Code:    StreamCodeEmptyStream,
+		Message: "the stream ended without delivering all expected tool calls",
+		Usage:   usage,
+		Cause:   ErrEmptyStream,
+	}
+}
+
+// WarnIncompleteToolCalls records counts only, never the reply or tool data.
+func WarnIncompleteToolCalls(component, finishReason string, started, assembled int, usage *UsageInfo) {
+	var completionTokens int
+	if usage != nil {
+		completionTokens = usage.CompletionTokens
+	}
+	logger.WarnCF(component, "provider ended the response without delivering all expected tool calls; reply discarded",
+		map[string]any{
+			"finish_reason": finishReason, "tool_calls_started": started,
+			"tool_calls_assembled": assembled, "completion_tokens": completionTokens,
+		})
+}
+
+// ValidateCompletedToolCalls refuses a reply missing an announced call or a
+// call's name. Argument decoding must have succeeded before this check.
+func ValidateCompletedToolCalls(component, finishReason string, announced bool, calls []ToolCall, usage *UsageInfo) error {
+	assembled := len(calls)
+	for _, call := range calls {
+		if call.Name == "" {
+			assembled--
+		}
+	}
+	if assembled != len(calls) || (announced && len(calls) == 0) {
+		WarnIncompleteToolCalls(component, finishReason, len(calls), assembled, usage)
+		return NewIncompleteToolCallsError(usage)
+	}
+	return nil
 }
 
 // StallError carries the sentinel together with how long the stream had been
@@ -1136,6 +1173,9 @@ func ReadAndParseResponse(resp *http.Response, apiBase string, providerID ...str
 	out, err := ParseResponse(reader, providerID...)
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse JSON response: %w", err)
+	}
+	if validationErr := ValidateCompletedToolCalls("openai_compat", out.FinishReason, out.FinishReason == "tool_calls", out.ToolCalls, out.Usage); validationErr != nil {
+		return nil, validationErr
 	}
 	return out, nil
 }

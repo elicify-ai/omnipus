@@ -1304,6 +1304,10 @@ func (rp *resolvePath) resolveValidatedPath() (*PathHandle, error) {
 		return nil, fmt.Errorf("%w: %w", ErrPathInvalid, err)
 	}
 
+	if !isWithinWorkspace(realAbs, realWorkDir) {
+		realAbs = inRootSpelling(realAbs, rp.policy.AllowedRoots)
+	}
+
 	if denial := rp.protectedPathDenial(realAbs); denial != nil {
 		return nil, denial
 	}
@@ -1658,6 +1662,20 @@ func (rp *resolvePath) ownPlaceHandle(realAbs string) (*PathHandle, bool, error)
 		handle.readOnly = rp.op != FSOpWrite
 	}
 	return handle, true, err
+}
+
+// inRootSpelling returns the resolved path with the root it lies in spelled as
+// in roots. Resolving links keeps the caller's spelling of an accent or of
+// upper and lower case, which macOS accepts for the same folder. A path in
+// none of the roots is returned unchanged.
+func inRootSpelling(resolved string, roots []string) string {
+	if _, ok := matchedAllowedRoot(resolved, roots); ok {
+		return resolved
+	}
+	if root, named := fspolicy.GrantedRootOf(resolved, roots); named > 0 {
+		return root + resolved[named:]
+	}
+	return resolved
 }
 
 // matchedAllowedRoot reports whether candidate falls on or under any of roots
@@ -2225,7 +2243,7 @@ func safeRelPath(workDir, rawPath string) (string, error) {
 		if err != nil {
 			return "", fmt.Errorf("%w: %w", ErrPathInvalid, err)
 		}
-		relDir, err := filepath.Rel(workDir, resolvedDir)
+		relDir, err := filepath.Rel(workDir, inRootSpelling(resolvedDir, []string{workDir}))
 		if err != nil {
 			return "", fmt.Errorf("%w: %w", ErrPathInvalid, err)
 		}

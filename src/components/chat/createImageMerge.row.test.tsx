@@ -852,12 +852,11 @@ describe('Own attachments in the chat transcript', () => {
     })) }
     // A later assistant message proves the history response was applied, not just fetched.
     const restOnlyText = 'I have now read the signed offer.'
-    const latest = attachmentPage([
-      neighbors.before, withList, neighbors.after,
-      entry(12, { role: 'assistant', turn_id: 'signed-offer-read', content: restOnlyText }),
-    ])
+    const restOnlyAnswer = entry(12, { role: 'assistant', turn_id: 'signed-offer-read', content: restOnlyText })
+    const latest = attachmentPage([neighbors.before, withList, neighbors.after, restOnlyAnswer])
     expectValidPage(latest, [pos(9), pos(10), pos(11), pos(12)], 4)
-    const { requests } = installFetch({ latest })
+    const historyFixture = { latest }
+    const { requests } = installFetch(historyFixture)
     const downloads: string[] = []
     const filenames: string[] = []
     const network = globalThis.fetch
@@ -940,6 +939,18 @@ describe('Own attachments in the chat transcript', () => {
         expect(useChatStore.getState().sessionsById[SID]?.history.requests.latest.status).toBe('idle')
         await waitFor(() => expect(screen.getByText(restOnlyText, { exact: true }), 'the history answer reached the reader').toBeVisible())
         await checkFiles('same list delivered again via REST')
+
+        if (!firstHasList) {
+          const repeatedEntryAnswer = entry(13, { role: 'assistant', turn_id: 'documents-checked', content: 'I checked all three documents.' })
+          const withRepeatedFile = { ...withList, attachments: [...withList.attachments, ...withList.attachments.slice(0, 1)] }
+          historyFixture.latest = attachmentPage([neighbors.before, withRepeatedFile, neighbors.after, restOnlyAnswer, repeatedEntryAnswer])
+          expectValidPage(historyFixture.latest, [pos(9), pos(10), pos(11), pos(12), pos(13)], 5)
+          expect(screen.queryByText(repeatedEntryAnswer.content ?? '', { exact: true })).not.toBeInTheDocument()
+          await act(async () => { await useChatStore.getState().loadLatestHistory(SID, OWN_PAGE_SIZE) })
+          expect(historyReads(), 'the repeated entry was delivered by a second history read').toHaveLength(2)
+          await waitFor(() => expect(screen.getByText(repeatedEntryAnswer.content ?? '', { exact: true }), 'the response with a repeated file reached the reader').toBeVisible())
+          await checkFiles('list delivered with the first file repeated')
+        }
       } finally {
         view.unmount()
       }

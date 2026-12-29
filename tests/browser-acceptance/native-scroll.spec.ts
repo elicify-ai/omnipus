@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { randomInt } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
 import { browserLivePanel, selectAgent } from '../e2e/fixtures/selectors';
-import { installPixels, instrumentRoutes, point, routeEvidence, type InputState } from './input-connection-probe';
+import { inputSocketWindows, installPixels, instrumentV2Routes, isV2InputRoute, point, routeEvidence, type InputState } from './input-connection-probe';
 
 const fixture = fs.readFileSync(fileURLToPath(new URL('./native-scroll-fixture.html', import.meta.url)), 'utf8');
 const target = new URL(JSON.parse(fs.readFileSync(process.env.BROWSER_INPUT_FIXTURE_CONFIG!, 'utf8')).url);
@@ -20,7 +20,8 @@ test('native document scrollbar and latest trusted hover remain correct', async 
   const nonce = randomInt(1, 65536), errors: string[] = [];
   const observations: unknown[] = [];
   page.on('pageerror', error => errors.push(error.message));
-  await instrumentRoutes(page);
+  await instrumentV2Routes(page);
+  const socketInput = inputSocketWindows(page);
   const ready = async () => {
     await expect(page.locator('[data-input-mode="dedicated"]')).toHaveAttribute('data-input-state', 'ready');
     await expect(browserLivePanel(page).getByRole('status').filter({ hasText: /Waiting for the current page|Pointer input is unavailable|Browser input is unavailable|Reconnecting video to restore browser input/ })).toHaveCount(0);
@@ -55,6 +56,7 @@ test('native document scrollbar and latest trusted hover remain correct', async 
     const address = page.getByRole('textbox', { name: 'Address bar' });
     await address.fill(url.href); await address.press('Enter');
     await installPixels(page); await scrollIs(0);
+    await socketInput.start('native scroll, hover and text');
     const body = await point(page, .5, .85); await page.mouse.click(body.x, body.y); await ready();
     await hoverAt(.2, .35);
     await page.mouse.wheel(0, 300); await scrollIs(300);
@@ -67,11 +69,12 @@ test('native document scrollbar and latest trusted hover remain correct', async 
     await page.keyboard.insertText('@é');
     await expect.poll(async () => (await sample(page))?.text).toBe('@é');
     await scrollIs(450);
+    await socketInput.end();
     const routes = (await routeEvidence(page)).routes;
     expect(routes.filter(row => row.kind === 'wheel')).toHaveLength(3);
     expect(routes.some(row => row.kind === 'mouse_move' && row.route === 'input-hover')).toBe(true);
-    expect(routes.filter(row => row.route === 'websocket')).toEqual([]);
-    expect(routes.every(row => row.encoding === 'binary-v1')).toBe(true);
+    expect([...routes.filter(row => row.route === 'websocket'), ...socketInput.unexpectedSends()], 'no browser WebSocket sends in input windows').toEqual([]);
+    expect(routes.every(isV2InputRoute), 'native input packets use the v2 layout').toBe(true);
     expect(errors).toEqual([]);
   } finally {
     const output = info.outputPath('native-scroll-evidence.json');

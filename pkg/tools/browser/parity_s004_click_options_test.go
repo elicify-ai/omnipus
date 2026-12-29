@@ -26,6 +26,7 @@ import (
 	"encoding/json"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -44,6 +45,10 @@ func TestParity_S004_1_DoubleClick_TwoSinglesFirst(t *testing.T) {
 	require.NotNil(t, res)
 	require.False(t, res.IsError, "the double click must succeed; got: %s", res.ForLLM)
 
+	// The page's reports land a moment after the tool returns.
+	require.Eventually(t, func() bool {
+		return len(srv.Of("dblclick")) >= 1 && len(srv.Of("click")) >= 2
+	}, 3*time.Second, 100*time.Millisecond, "the page reports two clicks and the double click")
 	recs := srv.Of("click")
 	// The page saw two single clicks before the double click, in order —
 	// as with a person (down-up, down-up, dblclick).

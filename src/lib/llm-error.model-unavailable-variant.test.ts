@@ -5,7 +5,7 @@ import { getLLMErrorDisplay } from './llm-error'
 
 const model = 'gpt-4.1'
 const providerDisplayName = 'OpenAI'
-const namedRefusal = `${model} from ${providerDisplayName} isn't available, so I didn't answer. Pick a new model in the agent's settings and send your message again.`
+const namedRefusal = `${model} from ${providerDisplayName} isn't available, so I didn't answer. Pick a new model in this chat and send your message again.`
 const noReply = llmErrorMessageVariants.model_unavailable!.no_reply
 const standard = llmErrorUserMessages.model_unavailable
 // The two unflagged CLI defaults contain {cli}; the existing #1857 D-A rule

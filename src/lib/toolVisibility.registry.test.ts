@@ -109,6 +109,10 @@ import { ConversationKindContext } from '@/components/chat/conversationSource'
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const TOOLS_DIR = join(__dirname, '..', 'components', 'chat', 'tools')
 
+// #2310, Chief Architect ruling 29 Dec 01:56Z: the picture is the answer,
+// not a step on the way to it. Only this registration bypasses detail level.
+const DETAIL_LEVEL_EXCEPTIONS = [{ file: 'CreateImageToolUI.tsx', toolName: 'create_image' }]
+
 // Matches both `makeAssistantToolUI(` and the generic-parameterized call form
 // `makeAssistantToolUI<Args, Result>(`.
 const CALLS_MAKE_ASSISTANT_TOOL_UI = /makeAssistantToolUI\s*(<[^()]*>)?\s*\(/
@@ -236,16 +240,21 @@ describe('tool-UI registration surface honours shouldRenderToolCall (#494)', () 
     }
   })
 
+  it('allows exactly one detail-level exception in the registry', () => {
+    expect(DETAIL_LEVEL_EXCEPTIONS, 'only the picture answer may bypass detail level').toHaveLength(1)
+    const [exception] = DETAIL_LEVEL_EXCEPTIONS
+    expect(files, 'the exception must refer to a discovered registration file').toContain(exception.file)
+  })
+
   describe.each(files)('%s', (file) => {
     function registrationsFor(f: string): Registration[] {
       return state.registrations.filter((r) => r.file === f)
     }
 
-    // #2310 FR-24/FR-43: picture calls have a dedicated waiting frame, only in one-to-one chat.
-    const dedicatedPicture = file === 'CreateImageToolUI.tsx'
+    const exception = DETAIL_LEVEL_EXCEPTIONS.find(entry => entry.file === file)
 
-    function renderPictureRegistration(regs: Registration[], kind: 'session' | 'room') {
-      expect(regs.map(reg => reg.toolName)).toEqual(['create_image'])
+    function renderPictureRegistration(regs: Registration[], toolName: string, kind: 'session' | 'room') {
+      expect(regs.map(reg => reg.toolName)).toEqual([toolName])
       state.gateCallCount = 0
       return render(createElement(ConversationKindContext.Provider, { value: kind },
         createElement(regs[0].render, {
@@ -254,11 +263,11 @@ describe('tool-UI registration surface honours shouldRenderToolCall (#494)', () 
       ))
     }
 
-    it(dedicatedPicture ? 'renders no picture waiting frame in a group chat' : 'at least one of its registrations renders NOTHING when the gate reports HIDDEN', () => {
-      state.gateResult = dedicatedPicture
+    it(exception ? 'renders no picture waiting frame in a group chat' : 'at least one of its registrations renders NOTHING when the gate reports HIDDEN', () => {
+      state.gateResult = exception !== undefined
       const regs = registrationsFor(file)
-      if (dedicatedPicture) {
-        const { container, unmount } = renderPictureRegistration(regs, 'room')
+      if (exception) {
+        const { container, unmount } = renderPictureRegistration(regs, exception.toolName, 'room')
         expect(container).toBeEmptyDOMElement()
         expect(state.gateCallCount, 'picture display does not consult the generic gate').toBe(0)
         unmount()
@@ -292,11 +301,11 @@ describe('tool-UI registration surface honours shouldRenderToolCall (#494)', () 
       ).toBe(true)
     })
 
-    it(dedicatedPicture ? 'renders the requested picture waiting frame in one-to-one chat' : 'every registration renders real content when the gate reports VISIBLE', () => {
-      state.gateResult = !dedicatedPicture
+    it(exception ? 'renders the requested picture waiting frame in one-to-one chat' : 'every registration renders real content when the gate reports VISIBLE', () => {
+      state.gateResult = !exception
       const regs = registrationsFor(file)
-      if (dedicatedPicture) {
-        const view = renderPictureRegistration(regs, 'session')
+      if (exception) {
+        const view = renderPictureRegistration(regs, exception.toolName, 'session')
         const frame = view.getByTestId('create-image-frame')
         expect(frame).toHaveAttribute('data-image-call-id', GENERIC_PROPS.toolCallId)
         expect(frame).toHaveAttribute('data-image-shape', 'portrait')

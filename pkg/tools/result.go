@@ -104,6 +104,11 @@ type ToolResult struct {
 	// not change the outer badge.
 	Interrupted bool `json:"interrupted,omitempty"`
 
+	// DisplayCancelled marks a confirmed Stop or an enclosing browser_steps
+	// call whose first step was held. It changes only the displayed status;
+	// Deferred still controls browser-control deferral accounting.
+	DisplayCancelled bool `json:"-"`
+
 	// ParksTurn signals that this tool call requires the ENCLOSING turn to
 	// stop immediately, without being treated as an error or an abort. Its
 	// only remaining producer is the owner-session clarification card
@@ -167,12 +172,12 @@ type ToolResult struct {
 	// FR-013) must never do — a wording change to the prose would silently
 	// break the count. A consumer decides "is this a deferral" with a nil
 	// check (Deferred != nil), never a value comparison, and narrows on
-	// Deferred.Gate to distinguish which gate deferred it (only
-	// "browser_control" exists today).
+	// Deferred.Gate when it needs to distinguish human control from write
+	// lease contention.
 	//
 	// MUST be nil on every non-deferred result — every constructor in this
 	// file leaves it at its zero value; only a gate's own result builder
-	// (pkg/tools/browser/tools.go::controlledResult) populates it.
+	// populates it.
 	//
 	// Meaningful ONLY on a SYNCHRONOUS result: it rides the tool's own
 	// *ToolResult pointer back through ToolRegistry.Execute and
@@ -247,7 +252,7 @@ type InspectionPDF struct {
 // ToolDeferral is the structural discriminator a control-gated tool result
 // carries when the underlying gate is held by something else and the call
 // was refused without running (ADR-085 BROWSER-FR-012a). Gate names the
-// held gate ("browser_control" is the only one today); Reason restates —
+// held gate; Reason restates —
 // for a caller that reads the struct instead of ForLLM's prose — why the
 // call was deferred.
 type ToolDeferral struct {

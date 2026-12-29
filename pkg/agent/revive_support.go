@@ -201,23 +201,15 @@ func (al *AgentLoop) runRevivedOrdinaryTurnNotifying(msg bus.InboundMessage, ses
 		// recover, and before endActiveRequest lets the caller see the end.
 		defer al.remindUnansweredRequests(msg.SessionID)
 
-		// #2043 FR-032: a caller with a hook owns this execution until the
-		// hook has classified the turn's end. The hook reads the Main's stop
-		// record; while this execution is not yet retired no waiting message
-		// can be admitted, revive the Main and clear that record first. So the
-		// disposition is finished here, after the hook and the reply, as the
-		// session worker's processTurn does, and never inside processMessage.
-		// A caller without a hook is unchanged.
-		turnCtx := withPendingRedirect(al.inboundRunContext(), pending)
-		if onEnded != nil {
-			var entry *ordinaryExecutionEntry
-			turnCtx, entry = ordinaryExecutionContext(turnCtx)
-			defer func() {
-				if err := al.finishExecutionDisposition(entry.disposition); err != nil {
-					al.reportOrdinarySettlementFailure(msg, err)
-				}
-			}()
-		}
+		// Keep the admitted execution and its reply identity through the
+		// publication tail, as the ordinary worker does. A hook that reads the
+		// Main's Stop record also runs before another admission can clear it.
+		turnCtx, entry := ordinaryExecutionContext(withPendingRedirect(al.inboundRunContext(), pending))
+		defer func() {
+			if err := al.finishExecutionDisposition(entry.disposition); err != nil {
+				al.reportOrdinarySettlementFailure(msg, err)
+			}
+		}()
 
 		// C8 (chat-stream-hang): guarantee a terminal frame on EVERY exit
 		// path, including panic-recover. Registered AFTER the outer recover
@@ -291,6 +283,13 @@ func (al *AgentLoop) runRevivedOrdinaryTurnNotifying(msg bus.InboundMessage, ses
 
 		var err error
 		response, ag, err = al.processMessage(turnCtx, msg)
+		if onEnded == nil {
+			// Without a hook, preserve settlement before publishing the reply
+			// and report its failure through the existing error response path.
+			disposition := entry.disposition
+			entry.disposition = nil
+			err = errors.Join(err, al.finishExecutionDisposition(disposition))
+		}
 		if err != nil {
 			// The message was already accepted; this failure must surface as
 			// an error-level log and the turn's error reply — never as an

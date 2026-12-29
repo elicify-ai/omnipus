@@ -1,7 +1,9 @@
 package gateway
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"path/filepath"
 	"strings"
@@ -89,7 +91,7 @@ func TestWebRTCContextSinkKeepsOriginalRouteAndExactSource(t *testing.T) {
 		}
 		sources = append(sources, newSource(route))
 	}
-	raw := []byte(`{"type":"browser_input","kind":"mouse_down","x":0,"y":27.5,"button":"left","modifiers":3,"capture_width":640,"capture_height":480,"capture_generation":9,"capture_id":"capture-A"}`)
+	raw := []byte(`{"type":"browser_input","kind":"mouse_down","x":0,"y":27.5,"button":"left","modifiers":3,"capture_width":640,"capture_height":480}`)
 	// Creating a second route for the same viewer must not replace the first.
 	for _, source := range sources {
 		sink(source, "same-viewer", raw)
@@ -98,7 +100,7 @@ func TestWebRTCContextSinkKeepsOriginalRouteAndExactSource(t *testing.T) {
 		t.Fatalf("dispatches=%d replies=%v want2 and[1,1]", len(calls), replies)
 	}
 	for index, got := range calls {
-		want := browser.LiveInput{SourceContext: sources[index], Kind: "mouse_down", X: 0, Y: 27.5, HasXY: true, Button: "left", Modifiers: 3, CaptureWidth: 640, CaptureHeight: 480, CaptureGeneration: 9, CaptureID: "capture-A"}
+		want := browser.LiveInput{SourceContext: sources[index], Kind: "mouse_down", X: 0, Y: 27.5, HasXY: true, Button: "left", Modifiers: 3, CaptureWidth: 640, CaptureHeight: 480}
 		if got.ctx != sources[index] || got.manager != []*browser.BrowserManager{first, second}[index] || got.panel != []string{"panel-A", "panel-B"}[index] || got.viewer != "same-viewer" || got.input != want {
 			t.Errorf("dispatch%d changed immutable route/context/input: %+v want input%+v", index, got, want)
 		}
@@ -286,4 +288,30 @@ func TestWebRTCContextSinkProductionWrapperUsesRealManagerErrors(t *testing.T) {
 		t.Fatalf("benign real-manager rejection surfaced: %v", observed.err)
 	default:
 	}
+
+	t.Run("detached input finishes without a socket error", func(t *testing.T) {
+		commands := make(chan string, 2)
+		c := openGatewayInputClient(t, func(method string, _ map[string]json.RawMessage) (bool, string) {
+			commands <- method
+			return false, ""
+		})
+		// Keep the panel open with a separate viewer. The original viewer's
+		// cleanly decoded packet reaches real manager admission but cannot run.
+		registry := c.fixture.manager.Live()
+		_, err := registry.AttachContext(c.ctx, "panel", "fixture-other", nil, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { registry.Detach("panel", "fixture-other") })
+		registry.Detach("panel", "fixture-viewer")
+		c.send(t, 1, 0, `{"kind":"text","text":"must not dispatch"}`)
+		if got := c.next(t); !bytes.Equal(got, gatewayInputReceipt(8, 1, false)) {
+			t.Fatalf("benign refusal sent feedback %x, want a finished receipt for sequence 1", got)
+		}
+		select {
+		case method := <-commands:
+			t.Fatalf("detached input reached Chrome: %s", method)
+		default:
+		}
+	})
 }

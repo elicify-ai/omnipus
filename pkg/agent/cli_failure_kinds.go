@@ -211,6 +211,7 @@ type cliFailure struct {
 const (
 	cliVariantStreamRead  = "stream_read"
 	cliVariantStart       = "start"
+	cliVariantOwnSandbox  = "own_sandbox"
 	cliVariantOutOfCredit = "out_of_credit"
 	// cliVariantNoProgram is external_cli_invalid_config's sentence for the
 	// B16 pre-checks that refuse before any program is known (W19).
@@ -289,6 +290,9 @@ func classifyCLIFailure(message, structuredType string) cliFailure {
 		out.code = CodeExternalCLIInvalidConfig
 	case cliModelUnavailableTypes[structuredType]:
 		out.code = CodeExternalCLIModelUnavailable
+	case structuredType == runner.ErrorTypeCodexOwnSandboxStart:
+		// #1969: no command ran because Codex's own sandbox could not start.
+		out.variant = cliVariantOwnSandbox
 	case cliTurnCapPattern.MatchString(message):
 		out.code = CodeExternalCLITurnLimit
 		if m := cliTurnCapPattern.FindStringSubmatch(message); m != nil {

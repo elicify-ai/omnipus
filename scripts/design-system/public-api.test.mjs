@@ -105,6 +105,8 @@ const reviewedControls = new Set([
   // #1967 B1 (spec Design-System Components; chief-approved option A): the
   // published wizard Stepper is a pure presentational kit composite.
   'stepper',
+  // #2334: the published ClickRing is a pure presentational kit primitive.
+  'click-ring',
 ].map((name) => `src/components/ui/${name}.tsx`))
 const reviewedFoundations = new Set([
   'src/index.ts', 'src/lib/utils.ts', 'src/lib/formatTokens.ts',

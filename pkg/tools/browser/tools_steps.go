@@ -59,12 +59,14 @@ type StepResult struct {
 	// Text is the result as the agent reads it. The tool's text is cut to limit
 	// characters; 0 means whole.
 	Text func(limit int) string
-	// Held: nothing was done because a person is driving.
+	// Held: nothing was done because a person or another agent has the tab.
 	Held bool
 	// TurnOver: the turn has ended, for example with Stop. Nobody reads a result.
 	TurnOver bool
-	// Stopped: a person pressed Stop, so the step was not started.
+	// Stopped: the turn is ending, so the step was not started.
 	Stopped bool
+	// StoppedByTurn: an accepted Stop, not a generic cancellation, prevented the step.
+	StoppedByTurn bool
 }
 
 type stepRunnerKey struct{}
@@ -215,11 +217,11 @@ func stepRefused(number int, tool, reason string) string {
 	return fmt.Sprintf("step %d (%s) %s. No step was run. Call it on its own.", number, tool, reason)
 }
 
-// runSteps runs the steps up to the first one that fails, until a person takes
-// the wheel or writes, or the time is used up.
+// runSteps runs until a step fails or is held, a person takes the wheel or
+// writes, or the time is used up.
 func runSteps(ctx context.Context, runner StepRunner, scope turnScope, steps []*browserStep) *tools.ToolResult {
-	// Only taking the wheel ends the run. If a person drives from the start, the
-	// steps are refused as usual, or they work in a tab of the agent's own.
+	// If a person drives from the start, the steps are refused as usual, or
+	// they work in a tab of the agent's own.
 	driving := func() bool {
 		return personTookWheel(ctx, scope.mgr, scope.key, scope.mgr.focusedTabSet(scope.home))
 	}
@@ -236,7 +238,9 @@ func runSteps(ctx context.Context, runner StepRunner, scope turnScope, steps []*
 			return tools.ErrorResult(StepsToolName + ": the turn has ended.")
 		}
 		if result.Stopped {
-			return stepsResult(steps, "The turn was stopped.", false)
+			out := stepsResult(steps, "The turn was stopped.", false)
+			out.DisplayCancelled = result.StoppedByTurn
+			return out
 		}
 		step.result = &result
 		isDriving := driving()
@@ -253,7 +257,7 @@ func runSteps(ctx context.Context, runner StepRunner, scope turnScope, steps []*
 		case result.Result.IsError:
 			return stepsResult(steps, fmt.Sprintf("The run stopped at step %d.", i+1), true)
 		case result.Held:
-			return stepsResult(steps, "A person is driving the browser.", false)
+			return heldStepsResult(steps, step, i == 0)
 		case last && !step.halfDone():
 			return stepsResult(steps, "", false)
 		case taken:
@@ -267,6 +271,17 @@ func runSteps(ctx context.Context, runner StepRunner, scope turnScope, steps []*
 		}
 	}
 	return stepsResult(steps, "", false)
+}
+
+// heldStepsResult stops the group without counting the inner deferral again.
+func heldStepsResult(steps []*browserStep, held *browserStep, first bool) *tools.ToolResult {
+	why := "A person is driving the browser."
+	if d := held.result.Result.Deferred; d != nil && d.Gate == browserWriteLeaseDeferralGate {
+		why = "An agent is already using the tab."
+	}
+	out := stepsResult(steps, why, false)
+	out.DisplayCancelled = first
+	return out
 }
 
 // stepsResult lists every step. why says what ended the run early.

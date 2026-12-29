@@ -8,8 +8,8 @@
 # once with `go test -c`, partitions the test list into N shards
 # (deterministic: SHA-256 of the test name % N), runs the shards in parallel
 # with disjoint -run regexes, and merges the logs in shard order. The
-# partitioner scripts/gateway-test-shards.py is package-agnostic (it only
-# reads a compiled binary's -test.list output); only its name is historical.
+# partitioner reads the compiled binary's test list and, when requested,
+# the inventory of agent tests run by the dedicated Chrome job.
 #
 # Options:
 #   --shards N     number of shards (default 4)
@@ -21,6 +21,9 @@
 #                  expects the tests of that part. Without it every shard runs.
 #   --serial       run the shards one after the other, each with its own
 #                  timeout: the isolated repeat of a part.
+#   --exclude-agent-chrome FILE
+#                  leave listed agent tests to the dedicated Chrome job
+#                  (non-race agent runs only, without --part)
 #   --out FILE     also write the combined log to FILE
 #   --binary PATH  compile to PATH and keep it
 #
@@ -37,13 +40,10 @@
 #     command's, even under set -euo pipefail): a failed partition meant
 #     zero shards, zero tests, and a green exit. The partitioner output is
 #     now captured, its exit checked, and the shard count asserted.
-#   - HIGH 3: after the run, the partitioner's `verify` subcommand asserts
-#     every runnable listed test has a top-level --- PASS/FAIL/SKIP result
-#     line in the combined log; a missing result fails the run. The
-#     partitioner partitions and verify expects the SAME runnable set
-#     (Test*/Fuzz*/Example*; Benchmark* is listed by -test.list but never
-#     runs without -test.bench — see the partitioner's docstring for the
-#     fixture evidence).
+#   - After the run, the completeness check requires a top-level result
+#     for every runnable test assigned to these shards. The same test list
+#     drives partitioning and verification. Tests left to the Chrome job
+#     must be in the binary but must not run in these shards.
 #   - MEDIUM 5: all temp paths live under a unique `mktemp -d` (the fixed
 #     /tmp/agent.test, /tmp/agent-shard-N.log and /tmp/agent-combined.log
 #     collided across two invocations on one runner) and are cleaned up on
@@ -85,6 +85,7 @@ BINARY=""
 RACE=0
 SERIAL=0
 PART_ARGS=()
+EXCLUSION_ARGS=()
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -96,11 +97,18 @@ while [[ $# -gt 0 ]]; do
     --race) RACE=1; shift ;;
     --serial) SERIAL=1; shift ;;
     --part) PART_ARGS=(--part "$2"); shift 2 ;;
+    --exclude-agent-chrome)
+      if [[ $# -lt 2 || -z "$2" ]]; then echo "--exclude-agent-chrome requires a list file" >&2; exit 64; fi
+      EXCLUSION_ARGS=(--exclude-agent-chrome "$2"); shift 2 ;;
     *) echo "unknown arg: $1" >&2; exit 64 ;;
   esac
 done
 
 if [ -z "$TIMEOUT" ]; then echo "--timeout is required" >&2; exit 64; fi
+if [[ ${#EXCLUSION_ARGS[@]} -gt 0 && ( "$PKG" != agent || "$RACE" -ne 0 || ${#PART_ARGS[@]} -gt 0 ) ]]; then
+  echo "--exclude-agent-chrome is only for the non-race agent run without --part" >&2
+  exit 64
+fi
 
 EXPECTED_FILES="$SHARDS"
 if [ "${#PART_ARGS[@]}" -gt 0 ]; then
@@ -146,7 +154,7 @@ echo "=== $PKG sharded: partition ${SHARDS} ways ===" >&2
 # HIGH 2: capture the partitioner output and CHECK it. The old process
 # substitution swallowed a failing partitioner and produced a green
 # zero-shard run.
-if ! PARTITION_OUT="$(python3 scripts/gateway-test-shards.py chunks "$SHARDS" --binary "$BINARY" --out-dir "$WORKDIR/partitions" "${PART_ARGS[@]}")"; then
+if ! PARTITION_OUT="$(python3 scripts/gateway-test-shards.py chunks "$SHARDS" --binary "$BINARY" --out-dir "$WORKDIR/partitions" "${PART_ARGS[@]}" "${EXCLUSION_ARGS[@]}")"; then
   echo "FATAL: test partitioner failed; refusing to run zero shards (old behavior: green exit with no tests)" >&2
   exit 1
 fi
@@ -274,11 +282,14 @@ if [ "$ANY_FAIL" -ne 0 ]; then
   printf 'FAIL\tgithub.com/elicify-ai/omnipus/%s\t%ss\n' "$PKG_DIR" "$((RUN_END - RUN_START))"
 fi
 
-# HIGH 3: completeness — every runnable listed test must have a result.
-# Runs AFTER the combined log reaches stdout/--out so a failing check still
-# leaves the full output for the workflow's carve-outs to inspect.
-if ! python3 scripts/gateway-test-shards.py verify "$SHARDS" --binary "$BINARY" --log "$COMBINED" "${PART_ARGS[@]}"; then
-  echo "FATAL: completeness check failed — the shards did not produce a result for every runnable listed test" >&2
+# Check completeness after printing the combined log so failures retain
+# their evidence. With an exclusion, also verify that no excluded test ran.
+if ! python3 scripts/gateway-test-shards.py verify "$SHARDS" --binary "$BINARY" --log "$COMBINED" "${PART_ARGS[@]}" "${EXCLUSION_ARGS[@]}"; then
+  if [ "${#EXCLUSION_ARGS[@]}" -gt 0 ]; then
+    echo "FATAL: completeness check failed — see the diagnostics above" >&2
+  else
+    echo "FATAL: completeness check failed — the shards did not produce a result for every runnable listed test" >&2
+  fi
   exit 1
 fi
 

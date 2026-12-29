@@ -168,10 +168,12 @@ func TestHardCutDoesNotWaitForToolStartPublicationOrReceipt(t *testing.T) {
 			// only context cancellation has the fixed budget.
 			close(release)
 			release = nil
-			require.True(t, uat6cReceive(t, startDone, "admitted start after unblocking"))
+			started := uat6cReceive(t, startDone, "start decision after unblocking")
 			startDone = nil
-			require.True(t, uat6cReceive(t, cutDone, "accepted hard cut"))
+			require.False(t, started, "the held tool must not run after the hard cut")
+			accepted := uat6cReceive(t, cutDone, "accepted hard cut")
 			cutDone = nil
+			require.True(t, accepted)
 			f.checkOutcome(t)
 		})
 	}

@@ -1,0 +1,38 @@
+title: BrowserInputFinishedFrame
+description: >
+  Server -> client, only on the ordered input data channel (input-reliable,
+  protocol omnipus.input.v2, binary kind 8); never on the WebSocket. Every
+  ordered input up to finished_through_seq has ended: carried out, cut off
+  after starting, or refused for a reason other than too many at once. It
+  never moves backwards within one control_epoch. Inputs already reported with
+  browser_input_dropped are the exception: they were not carried out, even
+  when a later finished_through_seq passes them.
+type: object
+required:
+  - type
+  - input_epoch
+  - control_epoch
+  - finished_through_seq
+additionalProperties: false
+properties:
+  type:
+    type: string
+    const: browser_input_finished
+  input_epoch:
+    type: integer
+    minimum: 1
+    maximum: 9007199254740991
+    description: >-
+      Input connection this report belongs to.
+  control_epoch:
+    type: integer
+    minimum: 0
+    maximum: 9007199254740991
+    description: >-
+      Control epoch whose reliable_seq numbering is meant.
+  finished_through_seq:
+    type: integer
+    minimum: 1
+    maximum: 9007199254740991
+    description: >-
+      Highest reliable_seq that has ended.

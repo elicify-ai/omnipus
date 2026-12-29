@@ -4,12 +4,13 @@ import { useConnectionStore } from '@/store/connection'
 import { useSessionStore } from '@/store/session'
 import { useUiStore } from '@/store/ui'
 import { generateId } from '@/lib/constants'
-import { sendToChat } from '@/lib/bound-send'
+import { modelChoiceNow, modelChoiceOf, sendToChat } from '@/lib/bound-send'
 import { mediaRefURL } from '@/lib/library-attachment'
 import type { DraftFile } from '@/store/chat/draft-state'
 import type { MessageFrame } from '@/lib/api/generated/asyncapi-types'
 import type { WsConnection } from '@/lib/ws'
 import { applyMessageArray } from './session'
+import { readChatChoice } from './drafts'
 import { markAbandonedQueueItems, withoutQueuedMessage } from './queue-target'
 import type { ChatMessage, ChatStore, FirstSendStatus, MediaAttachment, PendingFirstSend, SessionChatState } from './types'
 
@@ -177,7 +178,8 @@ export function startOrdinaryFirstSend(
   const payload = structuredClone(outbound)
   const attemptGeneration = context.get().firstSendGeneration + 1
   const assistantPlaceholderId = generateId()
-  const choice = context.get().explicitNextModelChoice
+  const newChatKey = payload.origin?.new_chat_key
+  const choice = newChatKey ? readChatChoice(newChatKey).choice : null
   const pending: PendingFirstSend = {
     clientMessageId: payload.client_message_id,
     payload,
@@ -187,9 +189,10 @@ export function startOrdinaryFirstSend(
     assistantPlaceholderId,
     status: 'sending',
     // Initialize a separate message-owned preference. Later same-chat picks
-    // may update it without changing payload or borrowing another chat's pair.
-    ...(choice && choice.model === payload.metadata?.model_name ? { modelChoice: { ...choice } } : {}),
+    // may update it without changing payload or borrowing another chat's choice.
+    ...(choice ? { modelChoice: { ...choice } } : {}),
   }
+  const sentModel = modelChoiceOf(payload.metadata)
   const user: ChatMessage = {
     id: pending.clientMessageId,
     clientMessageId: pending.clientMessageId,
@@ -201,6 +204,7 @@ export function startOrdinaryFirstSend(
     deliveryStatus: 'sending',
     firstSendStatus: 'sending',
     ...(payload.media?.length ? { mediaRefs: [...payload.media] } : {}),
+    ...(sentModel ? { sentModel } : {}),
     ...(attachments.length ? { media: structuredClone(attachments) } : {}),
   }
   const assistant: ChatMessage = {
@@ -327,6 +331,8 @@ export function createFirstSendActions(context: FirstSendContext): Pick<ChatStor
         agentId: useSessionStore.getState().activeAgentId ?? '',
         workspaceId: null,
         files,
+        // A new answer now, so with what the open chat's box shows, unlike Retry.
+        model: modelChoiceNow(sid),
       })
     },
   }

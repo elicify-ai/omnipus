@@ -58,6 +58,9 @@ export function mergeHistoryEntry(entry: SessionHistoryEntry, current: ChatMessa
   // #1452 D2: the saved preview size describes the saved text only. When the
   // current text wins, the row keeps the current text's own size marker.
   if (liveWins) merged.contentOriginalSizeBytes = current.contentOriginalSizeBytes
+  // The saved record does not name the model or the file references a message was sent with; Retry needs them.
+  if (current.sentModel) merged.sentModel = current.sentModel
+  if (current.mediaRefs) merged.mediaRefs = current.mediaRefs
   // REST pages and media frames can both supply ordinary media. An absent
   // list isn't a removal: a full-entry read has no media, and a selected page
   // may leave a file on another source of the combined row.
