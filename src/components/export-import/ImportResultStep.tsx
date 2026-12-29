@@ -230,17 +230,23 @@ interface ImportUndoOutcomeProps {
 
 /**
  * The outcome of "Undo this import" (B8R-27): what was put back, every kept
- * item named (never hidden), and the removed and restored rows. Focus goes to
- * the heading.
+ * item named (never hidden), what the undo could not finish, and the removed
+ * and restored rows. Focus goes to the heading.
  */
 export function ImportUndoOutcome({ result, onStartOver }: ImportUndoOutcomeProps) {
   const kept = result.kept_items.map((item) => item.name)
+  const warnings = result.warnings ?? []
   return (
     <section className="flex flex-col gap-[var(--space-3)]">
       <StepHeading>Import undone</StepHeading>
       <Callout variant={kept.length > 0 ? 'warning' : 'info'}>
         <CalloutDescription>{undoOutcomeText(result.removed_items.length, kept)}</CalloutDescription>
       </Callout>
+      {warnings.length > 0 && (
+        <Callout variant="warning" data-testid="import-undo-warnings">
+          <MessageList rows={warnings} />
+        </Callout>
+      )}
       {result.removed_items.length > 0 && (
         <ItemRows status="ready" tense="done" rows={toItemRows(result.removed_items, 'done')} />
       )}

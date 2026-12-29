@@ -1,3 +1,4 @@
+import { llmErrorUserMessages } from '@/lib/api/generated/llm-error-messages'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ServerFrame } from '@/lib/api/generated/asyncapi-types'
 import type { Message } from '@/lib/api/generated/openapi-types'
@@ -63,7 +64,7 @@ function reply() {
 function expectStopped() {
   const message = reply()
   expect(message.isStreaming, 'the stopped answer is no longer running').not.toBe(true)
-  expect(getMessageStatusSuffix(message), 'instrument: the actual stopped suffix is rendered').toBe('(interrupted)')
+  expect(getMessageStatusSuffix(message), 'instrument: the actual stopped suffix is rendered').toBe(llmErrorUserMessages.turn_canceled)
   expect(convertMessage(message, {}, [], {}, true).status,
     'closes #1671: an interrupted suffix must never conceal a complete runtime status').toEqual({ type: 'incomplete', reason: 'cancelled' })
 }
