@@ -1,0 +1,1 @@
+{"v":1,"job":"20261229T192426Z-7ec667","team":"a","root":"/workspace/wt/a-2305-look","cwd":"","argv":["bash","-c","mkdir -p pkg/gateway/spa; [ -s pkg/gateway/spa/index.html ] || echo stub \u003e pkg/gateway/spa/index.html; CGO_ENABLED=0 go test -p 1 -tags goolm,stdjson -count=1 -timeout 10m -v -run '^TestZZMeasure2305$' ./pkg/tools"],"timeout_s":7200}

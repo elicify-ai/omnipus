@@ -107,7 +107,7 @@ const (
 type att2181AskBashStub struct {
 	tools.BaseTool
 	mu        sync.Mutex
-	wasCalled bool
+	callCount int
 }
 
 func (s *att2181AskBashStub) Name() string { return att2181AskTool }
@@ -122,15 +122,19 @@ func (s *att2181AskBashStub) Parameters() map[string]any {
 func (s *att2181AskBashStub) Scope() tools.ToolScope { return tools.ScopeGeneral }
 func (s *att2181AskBashStub) Execute(_ context.Context, _ map[string]any) *tools.ToolResult {
 	s.mu.Lock()
-	s.wasCalled = true
+	s.callCount++
 	s.mu.Unlock()
 	return &tools.ToolResult{ForLLM: "bash stub executed"}
 }
 
 func (s *att2181AskBashStub) wasCalled2181() bool {
+	return s.executionCount2181() != 0
+}
+
+func (s *att2181AskBashStub) executionCount2181() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.wasCalled
+	return s.callCount
 }
 
 // att2181Approver records every approval request the loop raises.
@@ -458,6 +462,9 @@ func TestAttendance_WhoStartedRoot_Table(t *testing.T) {
 				// person chat it was created from (OriginSessionID).
 				originChat = newTestSteeringSession(t, f.al, att2181Workspace)
 				tk := f.newAtt2181Task(t, "agent-run-task-from-chat", originChat)
+				ask := true
+				_, err := f.tasks.Update(tk.ID, task.Patch{AskBeforeApprovalSteps: &ask})
+				require.NoError(t, err)
 				sess, err := f.te.StartTaskNowAs(context.Background(), tk.ID,
 					&task.Initiator{AgentID: testDefaultAgentID, Depth: 0})
 				require.NoError(t, err)
@@ -537,10 +544,9 @@ func TestAttendance_WhoStartedRoot_Table(t *testing.T) {
 							"approval frame to the session named here); got %q, want the run session %q",
 						reqs[0].SessionID, runSession)
 				case "origin":
-					require.Equal(t, originChat, reqs[0].SessionID,
-						"case (b): the approval must surface in the person chat named by the task's "+
-							"OriginSessionID (US-4 AS-3, CA-B4-1); got %q, want %q",
-						reqs[0].SessionID, originChat)
+					require.Equal(t, runSession, reqs[0].SessionID, "the request belongs to the run")
+					require.Equal(t, originChat, shownApprovalChat(t, f.al, reqs[0].SessionID),
+						"the card is shown in the chat recorded on the task")
 				}
 				// The call waits for the person; nothing is auto-refused.
 				require.NotContains(t, f.att2181ModelFacingDenial(t), "permission_denied",
@@ -683,7 +689,7 @@ func TestHandBackKeepsUnattended_875(t *testing.T) {
 // helper parks inside its first provider call.
 func newAtt2181HandBackTree(t *testing.T, title string) (*att2181Fixture, *task.Task, string) {
 	t.Helper()
-	return newAtt875HandBackTree(t, title, "")
+	return newAtt875HandBackTree(t, title, "", false)
 }
 
 // newAtt2181HandBackTreeAudited is newAtt2181HandBackTree for the #875 audit
@@ -695,7 +701,7 @@ func newAtt2181HandBackTree(t *testing.T, title string) (*att2181Fixture, *task.
 // this pre-start write before every reader.
 func newAtt2181HandBackTreeAudited(t *testing.T, title, auditDir string) (*att2181Fixture, *task.Task, string) {
 	t.Helper()
-	return newAtt875HandBackTree(t, title, auditDir)
+	return newAtt875HandBackTree(t, title, auditDir, false)
 }
 
 // att2181ParkedHelper parks the helper's turn at the process edge (model

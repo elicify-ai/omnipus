@@ -134,8 +134,8 @@ func loginProbe2291(t *testing.T, proxyAddr, login, target string) int {
 	return resp.StatusCode
 }
 
-// #2291: a once-approved login given to a background command is withdrawn
-// when that command ends.
+// #2291: a one-time login given to a background command under Auto is
+// withdrawn when that command ends.
 func TestShellOnceApprovalWithdrawnAfterBackgroundRun2291(t *testing.T) {
 	target, proxied, unexpected := proxyOrigin2291(t, proxyBody2291)
 	tool, ctx, approval := proxyCommandFixture2291(t)
@@ -173,7 +173,7 @@ func TestShellOnceApprovalWithdrawnAfterBackgroundRun2291(t *testing.T) {
 	require.NoError(t, release())
 	result := waitProxyCommand2291(t, completed)
 	require.False(t, result.IsError, "the background command failed")
-	require.Equal(t, 1, approval.callCount(), "expected one one-time approval")
+	require.Zero(t, approval.callCount(), "#2305 FR-009: no card under Auto")
 	require.Equal(t, int32(2), proxied.Load(), "expected the probe and the command's request")
 
 	// Withdrawal may follow the completion report closely; give it a moment.
