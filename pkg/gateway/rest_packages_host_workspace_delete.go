@@ -114,6 +114,9 @@ func (w *packageWorkspaceAccess) deleteWorkspace(ctx context.Context, a *restAPI
 	if err != nil {
 		return out, fmt.Errorf("workspace import: verify delete of %s: %w", id, err)
 	}
+	if rd.loginsRemoveFailed {
+		left = append(left, "saved website logins")
+	}
 	if len(left) == 1 && left[0] == leftWorkspacePlaces {
 		return out, fmt.Errorf("%w: workspace %s: %w", omnpkg.ErrWorkspaceCleanupIncomplete, id, environmentsetup.ErrPlacesRemain)
 	}

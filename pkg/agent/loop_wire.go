@@ -888,6 +888,10 @@ func (rw *registerSharedToolsWire3) registerTaskAndPlanTools(agentID string, age
 		// Founder decision 2026-09-15: refuse assigning a task to an agent
 		// that cannot finish it (task_assignee_readiness.go).
 		taskCreate.SetAssigneeReadinessChecker(rw.rs.al.TaskAssigneeCannotFinish)
+		taskCreate.SetUnaskedReadinessChecker(rw.rs.al.UnaskedTaskAssigneeCannotFinish)
+		taskCreate.SetCallingTaskRunFn(func(ctx context.Context) (string, error) {
+			return rw.rs.al.taskRunOfSession(tools.ToolTranscriptSessionID(ctx))
+		})
 		// D2 rule 5 (FR-017/052, review r1 major M5): reject an all-check
 		// criteria create outright when the assignee's effective bash
 		// policy is deny or ask — structurally unsatisfiable, mirrors
@@ -933,6 +937,7 @@ func (rw *registerSharedToolsWire3) registerTaskAndPlanTools(agentID string, age
 		taskUpdate.SetPlanStore(rw.rs.al.GetPlanStore())
 		taskUpdate.SetPlanningConfigFn(func() config.PlanningConfig { return planningConfigOf(rw.rs.al) })
 		taskUpdate.SetAssigneeReadinessChecker(rw.rs.al.TaskAssigneeCannotFinish)
+		taskUpdate.SetUnaskedReadinessChecker(rw.rs.al.UnaskedTaskAssigneeCannotFinish)
 		// r17 TK-30: a trigger write reconciles the live scheduler under the
 		// task's coordination lock (reconciliation step 3).
 		taskUpdate.SetScheduleReconciler(rw.rs.al.ReconcileTaskScheduleLocked)
@@ -1025,6 +1030,7 @@ type registerSharedToolsWire3RegisterBrowserTools struct {
 	pool         *browser.BrowserPool
 	cfgSnapshot  browser.BrowserConfig
 	ssrfSnapshot *security.SSRFChecker
+	portSnapshot int
 	factory      func(key browser.BrowsingKey) (*browser.BrowserManager, error)
 	key          browser.BrowsingKey
 	keyErr       error
@@ -1032,7 +1038,7 @@ type registerSharedToolsWire3RegisterBrowserTools struct {
 
 // registerBrowserTools registers browser tools and manages browser lifecycle.
 func (rw *registerSharedToolsWire3) registerBrowserTools(agentID string, agent *AgentInstance) {
-	bw := &registerSharedToolsWire3RegisterBrowserTools{rw: rw, agentID: agentID}
+	bw := &registerSharedToolsWire3RegisterBrowserTools{rw: rw, agentID: agentID, portSnapshot: rw.cfg.Gateway.Port}
 
 	{
 		browserCfg, cfgErr := browser.DefaultConfig()
@@ -1094,6 +1100,7 @@ func (rw *registerSharedToolsWire3) registerBrowserTools(agentID string, agent *
 				bw.rw.cfg.Tools.Browser.EffectiveControlIdleReleaseSec(),
 			) * time.Second
 			browserCfg.TakeControlEnabled = bw.rw.cfg.Tools.Browser.TakeControlEnabled
+			browserCfg.LiveViewEnabled = bw.rw.cfg.Tools.Browser.LiveViewEnabled
 			// Start page: an operator override wins; otherwise default to
 			// the gateway's own served start page so a fresh tab lands
 			// somewhere branded and legible instead of about:blank (a blank
@@ -1177,15 +1184,8 @@ func (rw *registerSharedToolsWire3) registerBrowserTools(agentID string, agent *
 			// localhost:<gateway.port> there too — the blanket-loopback
 			// widening the ADR rejected. CloneWithGatewayOrigin returns an
 			// independent checker sharing the singleton's block-lists/allowlist
-			// but carrying its own exception. The SSRF-disabled branch already
-			// mints a fresh per-agent checker, so it takes the exception directly.
-			var browserSSRF *security.SSRFChecker
-			if bw.rw.rs.al.ssrfChecker != nil {
-				browserSSRF = bw.rw.rs.al.ssrfChecker.CloneWithGatewayOrigin("localhost", bw.rw.cfg.Gateway.Port)
-			} else {
-				browserSSRF = security.NewSSRFChecker(nil)
-				browserSSRF.AllowGatewayOrigin("localhost", bw.rw.cfg.Gateway.Port)
-			}
+			// but carrying its own exception.
+			browserSSRF := bw.rw.rs.al.browserAddresses.CloneWithGatewayOrigin("localhost", bw.rw.cfg.Gateway.Port)
 
 			// browser_evaluate registration: the tool is ALWAYS registered,
 			// on every agent, regardless of this flag — registration has
@@ -1375,6 +1375,7 @@ func (bw *registerSharedToolsWire3RegisterBrowserTools) createBrowserManager(key
 		return nil, err
 	}
 	m.AttachPool(bw.pool, key)
+	m.SetAddressRules(bw.rw.rs.al.browserAddresses, bw.portSnapshot)
 	return m, nil
 }
 

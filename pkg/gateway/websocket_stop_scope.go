@@ -36,7 +36,7 @@ func (h *WSHandler) requestScopedStopCounted(wc *wsConn, sessionID string, stopA
 	// Publish an immutable report atomically; never race a timer with appends.
 	var stageReport atomic.Pointer[steer.CancelReport]
 	var stageSent atomic.Bool
-	approvals := h.prepareStopApprovals(sessionID)
+	approvals := h.prepareStopApprovals(sessionID, stopAll)
 	var stopper agent.StopTurnsCanceller
 	if c, ok := gatewaySteerCanceller(h.agentLoop).(agent.StopTurnsCanceller); ok {
 		stopper = c

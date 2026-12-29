@@ -74,13 +74,20 @@ func (a *autoRecordingApprover) countFor(tool string) int {
 }
 
 // autoStubTool stands in for a catalog tool by name. It records whether it
-// ran, whether the loop pinned an Auto decision on its context, and the
-// acting session/agent it ran under.
+// ran and the acting session/agent it ran under.
 type autoStubTool struct {
 	tools.BaseTool
-	name    string
+	name string
+	// params, when set, is returned by Parameters() verbatim; nil keeps the
+	// default empty-properties schema that stubToolCalls' "{}" arguments
+	// validate against. Set it when a test scripts calls with REAL arguments
+	// (parity_s043_auto_approve_whole_program_test.go): the registry
+	// validates every call against the tool's declared schema at call time
+	// (pkg/tools/registry.go::ExecuteToolForAgent → validateToolArgs), so a
+	// stub that declares no properties rejects any argument as "unexpected
+	// property" before the permission layer under test is reached.
+	params  map[string]any
 	calls   atomic.Int32
-	pinned  atomic.Bool
 	mu      sync.Mutex
 	session string
 	agent   string
@@ -89,14 +96,14 @@ type autoStubTool struct {
 func (s *autoStubTool) Name() string        { return s.name }
 func (s *autoStubTool) Description() string { return "ADR-092 D9 loop test stub for " + s.name }
 func (s *autoStubTool) Parameters() map[string]any {
+	if s.params != nil {
+		return s.params
+	}
 	return map[string]any{"type": "object", "properties": map[string]any{}}
 }
 func (s *autoStubTool) Scope() tools.ToolScope { return tools.ScopeGeneral }
 func (s *autoStubTool) Execute(ctx context.Context, _ map[string]any) *tools.ToolResult {
 	s.calls.Add(1)
-	if _, ok := tools.AutoPinFrom(ctx); ok {
-		s.pinned.Store(true)
-	}
 	s.mu.Lock()
 	s.session = tools.ToolTranscriptSessionID(ctx)
 	s.agent = tools.ToolAgentID(ctx)

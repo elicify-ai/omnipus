@@ -92,8 +92,11 @@ func (a *restAPI) HandleSecretRequests(w http.ResponseWriter, r *http.Request) {
 	}
 	// Same lock order as Settings and the approved shared-resource tools:
 	// gateway config lock -> live config snapshot -> card/store operation.
-	a.configMu.Lock()
-	defer a.configMu.Unlock()
+	// A sign-in card touches neither, and its answer waits for the page.
+	if !secretrequest.IsSignInStep(rec) {
+		a.configMu.Lock()
+		defer a.configMu.Unlock()
+	}
 	if rec.Card.State != "pending" {
 		writeJSON(w, http.StatusConflict, secretrequest.State(rec))
 		return

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/chromedp/cdproto"
+	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/input"
 	"github.com/chromedp/cdproto/page"
 	"github.com/elicify-ai/omnipus/pkg/logger"
@@ -403,13 +404,7 @@ func (lv *LiveView) dispatchTrackedInput(ctx, targetCtx context.Context, viewerI
 			action = historyBackInputAction{didNavigate: &historyMoved}
 		}
 	}
-	switch a := action.(type) {
-	case *input.DispatchMouseEventParams:
-		a.Buttons = buttons
-		a.Modifiers = input.Modifier(modifiers)
-	case *input.DispatchKeyEventParams:
-		a.Modifiers = input.Modifier(modifiers)
-	}
+	applyHeldInput(action, buttons, modifiers)
 	in.observeTiming("cdp_start")
 	if in.Timing != nil && in.Timing.ObserveBudget != nil {
 		in.Timing.ObserveBudget("cdp_start", inputRemaining(ctx))
@@ -441,6 +436,18 @@ func (lv *LiveView) dispatchTrackedInput(ctx, targetCtx context.Context, viewerI
 		return realInputError("browser live: input dispatch failed: %w", err)
 	}
 	return nil
+}
+
+// applyHeldInput adds the mouse buttons and modifier keys that are held down
+// to a mouse or key event that is about to be sent.
+func applyHeldInput(action tabAction, buttons int64, modifiers int) {
+	if mouse, ok := commandParams[input.DispatchMouseEventParams](action); ok {
+		mouse.Buttons = buttons
+		mouse.Modifiers = int64(modifiers)
+	}
+	if key, ok := commandParams[input.DispatchKeyEventParams](action); ok {
+		key.Modifiers = int64(modifiers)
+	}
 }
 
 func inputHoldKey(in LiveInput) string {
@@ -715,13 +722,7 @@ func (lv *LiveView) flushPendingInput(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		switch a := action.(type) {
-		case *input.DispatchMouseEventParams:
-			a.Buttons = buttons
-			a.Modifiers = input.Modifier(modifiers)
-		case *input.DispatchKeyEventParams:
-			a.Modifiers = input.Modifier(modifiers)
-		}
+		applyHeldInput(action, buttons, modifiers)
 		commandCtx, cancel := context.WithTimeout(id.target, inputRemaining(ctx))
 		stop := context.AfterFunc(ctx, cancel)
 		err = lv.runCDP(commandCtx, inputRemaining(ctx), action)
@@ -739,34 +740,33 @@ func (lv *LiveView) reportInputCleanup(err error) {
 
 type navigationInputAction struct{ url string }
 
-func (a navigationInputAction) Do(ctx context.Context) error {
-	frameID, loaderID, destinationError, download, err := page.Navigate(a.url).Do(ctx)
-	_ = frameID
-	_ = loaderID
-	_ = download
+func (a navigationInputAction) Do(ctx context.Context, s cdp.Session) error {
+	r, err := cdp.Call(ctx, s, page.Navigate, page.NavigateParams{URL: a.url})
 	if err != nil {
 		return err
 	}
-	if destinationError != "" {
-		return fmt.Errorf("page load error %s", destinationError)
+	if r.ErrorText != "" {
+		return fmt.Errorf("page load error %s", r.ErrorText)
 	}
 	return nil
 }
 
 type historyBackInputAction struct{ didNavigate *bool }
 
-func (a historyBackInputAction) Do(ctx context.Context) error {
-	index, entries, err := page.GetNavigationHistory().Do(ctx)
+func (a historyBackInputAction) Do(ctx context.Context, s cdp.Session) error {
+	history, err := cdp.Call(ctx, s, page.GetNavigationHistory, cdp.Empty{})
 	if err != nil {
 		return err
 	}
+	index, entries := history.CurrentIndex, history.Entries
 	if index <= 0 || index > int64(len(entries)) {
 		return nil
 	}
 	if a.didNavigate != nil {
 		*a.didNavigate = true
 	}
-	return page.NavigateToHistoryEntry(entries[index-1].ID).Do(ctx)
+	_, err = cdp.Call(ctx, s, page.NavigateToHistoryEntry, page.NavigateToHistoryEntryParams{EntryID: entries[index-1].ID})
+	return err
 }
 
 func (in *LiveInput) observeTiming(stage string) {

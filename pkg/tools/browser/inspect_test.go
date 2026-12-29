@@ -152,7 +152,7 @@ func TestInspectPoint_ResolvesElementAtPoint(t *testing.T) {
 	require.NoError(t, err)
 	navCtx, cancel := context.WithTimeout(tabCtx, mgr.PageTimeout())
 	defer cancel()
-	require.NoError(t, chromedp.Run(navCtx, chromedp.Navigate(srv.URL)))
+	require.NoError(t, runTab(navCtx, tabStep(chromedp.Navigate(srv.URL))))
 
 	result, err := mgr.InspectPoint("", 30, 20) // inside the button's [10,10]-[110,50] box
 	require.NoError(t, err)
@@ -184,7 +184,7 @@ func TestInspectPoint_NoElementAtPoint(t *testing.T) {
 	require.NoError(t, err)
 	navCtx, cancel := context.WithTimeout(tabCtx, mgr.PageTimeout())
 	defer cancel()
-	require.NoError(t, chromedp.Run(navCtx, chromedp.Navigate(srv.URL)))
+	require.NoError(t, runTab(navCtx, tabStep(chromedp.Navigate(srv.URL))))
 
 	result, err := mgr.InspectPoint("", 999999, 999999)
 	require.NoError(t, err, "no element at the point is a soft outcome, not an error")
@@ -238,7 +238,7 @@ func TestInspectPoint_BoundedByInspectEvalTimeout_NotPageTimeout(t *testing.T) {
 	require.NoError(t, err)
 	navCtx, cancel := context.WithTimeout(tabCtx, mgr.PageTimeout())
 	defer cancel()
-	require.NoError(t, chromedp.Run(navCtx, chromedp.Navigate(srv.URL)))
+	require.NoError(t, runTab(navCtx, tabStep(chromedp.Navigate(srv.URL))))
 
 	// Occupy the shared CDP command dispatch loop with a synchronous JS busy
 	// loop on the SAME tab — every chromedp.Run for one browser process
@@ -250,7 +250,7 @@ func TestInspectPoint_BoundedByInspectEvalTimeout_NotPageTimeout(t *testing.T) {
 	// contention shape the UAT incident hit.
 	const busyLoopJS = `(function(){var s=Date.now(); while(Date.now()-s<8000){} return true;})()`
 	go func() {
-		_ = chromedp.Run(tabCtx, chromedp.Evaluate(busyLoopJS, nil))
+		_ = runTab(tabCtx, evaluateScript(busyLoopJS, nil))
 	}()
 	time.Sleep(300 * time.Millisecond) // let the busy loop actually start occupying the queue
 
@@ -288,7 +288,7 @@ func TestInspectPoint_PanicDuringCDPCall_RecoversToSoftNoResult(t *testing.T) {
 		key:      testKey,
 		started:  true,
 		sessions: map[string]*sessionEntry{},
-		evalCDP: func(ctx context.Context, actions ...chromedp.Action) error {
+		evalCDP: func(ctx context.Context, actions ...tabAction) error {
 			panic("simulated chromedp/cdproto-internal panic")
 		},
 	}

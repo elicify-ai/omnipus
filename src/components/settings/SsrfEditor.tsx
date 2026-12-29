@@ -81,6 +81,9 @@ export function SsrfEditor({
         Internal network addresses
         {badges}
       </p>
+      <p className="text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)] leading-snug">
+        Allowing 127.0.0.1, ::1 or localhost, also with one of the two loopback buttons below, lets agents open every port on this computer, including Omnipus itself.
+      </p>
 
       <SegmentedControl
         aria-label="SSRF internal-network preset"

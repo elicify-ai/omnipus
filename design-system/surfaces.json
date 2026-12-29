@@ -6879,6 +6879,8 @@
     {"source":"src/components/workspaces/taskExecution.ts","lane":1},
     { "source": "src/components/workspaces/tasksLayoutFixtures.tsx", "lane": 1 },
     { "source": "src/components/workspaces/useTasksBoardLayout.ts", "lane": 1 },
+    { "source": "src/components/workspaces/TaskWebsiteLogins.tsx", "lane": 1 },
+    { "source": "src/components/workspaces/useTaskWebsiteLogins.ts", "lane": 1 },
     { "source": "src/components/agents/agentProfileTestFixtures.ts", "lane": 5 },
     {
       "source": "src/components/agents/AgentCard.tsx",
@@ -8162,10 +8164,6 @@
     },
     {
       "source": "src/components/settings/DiagnosticsSection.tsx",
-      "lane": 6
-    },
-    {
-      "source": "src/components/settings/ExecProxyStatusCard.tsx",
       "lane": 6
     },
     {

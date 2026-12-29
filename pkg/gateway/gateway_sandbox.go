@@ -225,6 +225,11 @@ func buildKnownBuiltinToolNames() map[string]struct{} {
 		} {
 			out[name] = struct{}{}
 		}
+		// Keep sign-in and multi-step tool names in the policy-coverage set so
+		// config reconciliation can add their shipped defaults.
+		for _, name := range []string{"browser_login", "browser_steps"} {
+			out[name] = struct{}{}
+		}
 		knownBuiltinToolNamesCache = out
 	})
 	return knownBuiltinToolNamesCache

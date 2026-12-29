@@ -238,8 +238,10 @@ func TestToolApprovals_TimedActions(t *testing.T) {
 		assert.Equal(t, []string{"allow_once", "deny", "cancel"}, snap.OfferedActions)
 		assert.Empty(t, snap.AllowDurations)
 		w := postToolApprovalRaw(t, h.api, entry.ApprovalID, `{"action":"allow_for","duration":"1h"}`)
-		assert.Equal(t, http.StatusBadRequest, w.Code, "%s", w.Body.String())
-		assert.Contains(t, w.Body.String(), "always asks for approval", "S-125 retains the existing always-ask refusal")
+		assert.Equal(t, http.StatusConflict, w.Code, "%s", w.Body.String())
+		var refusal gen.ErrorResponse
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &refusal))
+		assert.Equal(t, "This choice is not available for this request.", refusal.Error, "S-125 uses the exact-action refusal")
 		assert.Equal(t, entry, h.reg.get(entry.ApprovalID), "refused time choice cannot consume the card")
 		assert.False(t, h.api.agentLoop.ApprovalGrants().IsAllowed(entry.SessionID, entry.AgentID, entry.ToolName, entry.Args))
 	})

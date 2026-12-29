@@ -416,7 +416,7 @@ test.describe('#2063 US-5 — the List layout at real panel widths', () => {
         await expect
           .poll(
             async () => {
-              // Round 15 (CHECK r14 Sonnet R14-F2): never toggle an open
+              // Never toggle an open
               // group closed. Click only when the group is really closed —
               // the component's aria-expanded when it exposes one (the fix
               // branch's ListGroup does), otherwise a tree without the
@@ -517,16 +517,9 @@ test.describe('#2063 US-5 — the List layout at real panel widths', () => {
       suffix,
     );
     let wsId: string | undefined;
-    // Round 12 (lead 21:53Z): on the old build this test measured a list
-    // width of 0 three of three times while the list code is identical on
-    // both builds — a timing race right after the panel/group open, not a
-    // width defect. Round 14 (gate r12 snapshot): the r12 failure state had
-    // the group COLLAPSED — the click was lost at the full-screen face and
-    // the width-only poll passed on the empty container. Wait for CARDS:
-    // the poll clicks only when the group is really closed (round 15,
-    // R14-F2: the aria-expanded attribute when present, otherwise the
-    // card-presence rule) — never a double-toggle — and counts only
-    // laid-out cards.
+    // The full-screen group can still be collapsed after opening the panel.
+    // A nonzero container width alone does not prove the cards are laid out.
+    // Wait for cards and click only when the group is closed.
     // The measurement that passes the poll is RETURNED and used for the width
     // and the column count alike (#1125: a second, later measurement saw 0
     // cards twice in CI after the first one had passed).
@@ -535,7 +528,7 @@ test.describe('#2063 US-5 — the List layout at real panel widths', () => {
       await expect
         .poll(
           async () => {
-            // Round 15 (CHECK r14 Sonnet R14-F2): never toggle an open group
+            // Never toggle an open group
             // closed — the aria-expanded attribute when the component
             // exposes it, otherwise the card-presence rule (click only
             // while no team-card- element exists).

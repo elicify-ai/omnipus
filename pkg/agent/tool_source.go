@@ -32,8 +32,8 @@ import (
 // policy: a name with no exact or wildcard policy entry resolves as any
 // uncatalogued tool does, to deny, and a wildcard entry such as mcp_* applies
 // to a source tool named under it as it does to an MCP tool. Under God Mode
-// the global layer allows it, as for any other tool, while per-agent policy
-// and always-ask still apply. A build that registers a source therefore
+// the global layer allows it, as for any other tool, while an agent's own
+// Deny still applies. A build that registers a source therefore
 // supplies policy entries for its tools. The tool policy write path accepts
 // keys only for catalogued names and for names with the mcp_ prefix, so name
 // source tools mcp_<id>_<tool>, with <id> one of AssignableIDs, and implement

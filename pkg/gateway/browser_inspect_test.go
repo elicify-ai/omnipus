@@ -457,7 +457,7 @@ func TestHandleBrowserInspect_Success_MarshalsTagTextHtml(t *testing.T) {
 	require.NoError(t, err)
 	navCtx, cancel := context.WithTimeout(tabCtx, mgr.PageTimeout())
 	defer cancel()
-	require.NoError(t, chromedp.Run(navCtx, chromedp.Navigate(pageSrv.URL)))
+	require.NoError(t, chromedp.Do(navCtx, chromedp.Navigate(pageSrv.URL)))
 
 	body := inspectRequestBody(t, gen.BrowserInspectRequest{
 		AgentId: defaultAgent.ID, SessionId: "sess-success", X: 30, Y: 20, // inside the button's [10,10]-[110,50] box

@@ -842,13 +842,6 @@
       "count": 1
     },
     {
-      "fingerprint": "bcec787e53fac7037e68f5201adab7dd7c9b833fefbd6665d729602d38fc65a2",
-      "ruleId": "controls/shadcn-low-level-import",
-      "path": "src/components/settings/ExecProxyStatusCard.tsx",
-      "syntax": "import { RestartConfirmDialog } from \"src/components/ui/RestartConfirmDialog\"",
-      "count": 1
-    },
-    {
       "fingerprint": "bdfdb002fb26ea95e989c92821d5a2b87bc51723198273794250c61871dc1266",
       "ruleId": "ts-colors/raw-color",
       "path": "src/components/settings/AuditLogViewer.tsx",

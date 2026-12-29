@@ -379,7 +379,10 @@ func setupAndStartServices(
 	//   3. classify the trigger scheduler's interrupted fires. startSchedulers
 	//      starts its engine later, with the decisions made here.
 	tools.HoldTaskGoalEndedUntilReplay()
-	agent.ReconcileInterruptedTasks(agent.GetTaskStore(stg.agentLoop))
+	// The lifecycle store of this process is created later (setupPlans); this
+	// one only reads which helpers the dead process's runs had.
+	agent.ReconcileInterruptedTasksAtBoot(stg.agentLoop,
+		session.NewLifecycleStore(filepath.Join(stg.homePath, "session_lifecycle")))
 	if err := stg.prepareTaskTrigger(); err != nil {
 		return nil, err
 	}
@@ -835,6 +838,7 @@ func (stg *setupAndStartServicesState) wireInteractiveServices() (*services, boo
 	stg.wsHandler = newWSHandler(stg.msgBus, stg.agentLoop, stg.allowedOrigin)
 	stg.wsHandler.home = stg.homePath
 	stg.wsHandler.notifStore = stg.runningServices.notifStore
+	stg.wsHandler.settleInterruptedCardNotices()
 	// w5-integration (US-2/MC-4): bind W1's ONE Mail panel presence registry
 	// to the WS lifecycle (frames dispatch, teardown revokes), and flip the
 	// pool's retention gate — the production activation the conservative
@@ -896,14 +900,7 @@ func (stg *setupAndStartServicesState) wireInteractiveServices() (*services, boo
 			approvalMaxPending,
 		)
 	}
-	approvalTimeout := stg.cfg.Gateway.ToolApprovalTimeout
-	var approvalTimeoutDur time.Duration
-	if approvalTimeout > 0 {
-		approvalTimeoutDur = time.Duration(approvalTimeout) * time.Second
-	} else {
-		approvalTimeoutDur = defaultToolApprovalTimeout
-	}
-	stg.approvalReg = newApprovalRegistryV2(effectiveCap, approvalTimeoutDur)
+	stg.approvalReg = newApprovalRegistryV2(effectiveCap, stg.cfg.Gateway.TimeToAnswer())
 	stg.wsHandler.approvalRegV2 = stg.approvalReg
 	// Broadcast every pending→terminal transition, whatever caused it (a
 	// decision from any tab, timeout, Stop, agent deletion, shutdown), so no

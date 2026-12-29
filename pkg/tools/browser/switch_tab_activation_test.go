@@ -7,7 +7,6 @@ import (
 
 	"github.com/chromedp/cdproto/emulation"
 	"github.com/chromedp/cdproto/page"
-	"github.com/chromedp/chromedp"
 )
 
 // focusTreatment classifies one tabFocusFn call by the CDP actions it carried,
@@ -15,14 +14,14 @@ import (
 // the foreground (foregroundTabActions) versus releasing the one being left
 // (backgroundTabActions). Both go through the SAME seam — see tabFocusFn's doc
 // comment for why the actions are passed through rather than hidden.
-func focusTreatment(actions []chromedp.Action) string {
+func focusTreatment(actions []tabAction) string {
 	var broughtToFront bool
 	var focusEnabled, focusDisabled bool
 	for _, a := range actions {
-		switch v := a.(type) {
-		case *page.BringToFrontParams:
+		if isPlainCommand(a, page.BringToFront.Method) {
 			broughtToFront = true
-		case *emulation.SetFocusEmulationEnabledParams:
+		}
+		if v, ok := commandParams[emulation.SetFocusEmulationEnabledParams](a); ok {
 			if v.Enabled {
 				focusEnabled = true
 			} else {
@@ -72,7 +71,7 @@ type recordingActivator struct {
 	err       error
 }
 
-func (r *recordingActivator) fn(tabCtx context.Context, actions ...chromedp.Action) error {
+func (r *recordingActivator) fn(tabCtx context.Context, actions ...tabAction) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.ctxs = append(r.ctxs, tabCtx)

@@ -546,7 +546,7 @@ func (c *BrowserCoordinator) LoadExtension(ctx context.Context) (string, error) 
 	// racing-goroutine trick is needed.
 	callCtx, cancel := boundedCallContext(ctx, loadExtensionDefaultTimeout)
 	defer cancel()
-	// WithEnableInIncognito(true) is RETAINED after ADR-075 FR-031 deleted the
+	// EnableInIncognito is RETAINED after ADR-075 FR-031 deleted the
 	// per-agent CDP contexts it was originally added for. It is now harmless
 	// rather than load-bearing: every tab lives in the default context, which
 	// Extensions.loadUnpacked already scopes to. Dropping the flag is a
@@ -564,7 +564,8 @@ func (c *BrowserCoordinator) LoadExtension(ctx context.Context) (string, error) 
 	// specified."), regardless of this flag, and the encoder PAGE itself
 	// cannot even be HOSTED inside one (chrome-extension:// navigation there
 	// fails net::ERR_BLOCKED_BY_CLIENT). Visibility is not capturability.
-	id, err := extensions.LoadUnpacked(dir).WithEnableInIncognito(true).Do(cdp.WithExecutor(callCtx, rc.Browser))
+	incognito := true
+	loaded, err := cdp.Call(callCtx, rc.Browser, extensions.LoadUnpacked, extensions.LoadUnpackedParams{Path: dir, EnableInIncognito: &incognito})
 	if err != nil {
 		// Name the bound when it was OURS that fired. A bare "context deadline
 		// exceeded" leaves an operator unable to tell a wedged CDP transport
@@ -588,9 +589,9 @@ func (c *BrowserCoordinator) LoadExtension(ctx context.Context) (string, error) 
 		return "", fmt.Errorf("browser: coordinator: Extensions.loadUnpacked failed: %w", err)
 	}
 	c.mu.Lock()
-	c.loadedExtensionID = id
+	c.loadedExtensionID = loaded.ID
 	c.mu.Unlock()
-	return id, nil
+	return loaded.ID, nil
 }
 
 // rootContext returns the shared Chrome's pipe root context (nil when Chrome
@@ -1071,15 +1072,11 @@ func cleanStaleSingletons(profileDir string) {
 func readBrowserProduct(rootCtx context.Context) string {
 	ctx, cancel := context.WithTimeout(rootCtx, 3*time.Second)
 	defer cancel()
-	var ver string
-	_ = chromedp.Run(ctx, chromedp.ActionFunc(func(ctx context.Context) error {
-		_, product, _, _, _, gerr := browser.GetVersion().Do(ctx)
-		if gerr == nil {
-			ver = product
-		}
-		return nil
-	}))
-	return ver
+	version, err := chromedp.Call(ctx, browser.GetVersion, cdp.Empty{})
+	if err != nil {
+		return ""
+	}
+	return version.Product
 }
 
 // --- ownership marker (grill M2) ------------------------------------------

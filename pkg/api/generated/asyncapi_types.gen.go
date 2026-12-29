@@ -1475,7 +1475,7 @@ type RoomSnapshotFrame struct {
 	Type string `json:"type"`
 }
 
-// SecretRecipientDisplay — Server-composed, value-free description of where a secret will be used (spec omnipus-system-agent K2; FR-065). Built by the server from the recorded recipient descriptor; a client never supplies it. `lines` are the display lines for the kind: endpoint (provider_key); transport + command or URL (mcp_env); channel instance + field (channel_credential); hosts + username + mailbox id (mailbox_password); workspace + agent + variable (agent_private); for unbound (a stored value with no recipient recorded) exactly the single fixed line "Stored in Settings; no recipient recorded". Mirrored inline in contracts/asyncapi.yaml (components.schemas.SecretRecipientDisplay) — keep both copies in sync by hand.
+// SecretRecipientDisplay — Server-composed, value-free description of where a secret will be used (spec omnipus-system-agent K2; FR-065). Built by the server from the recorded recipient descriptor; a client never supplies it. `lines` are the display lines for the kind: endpoint (provider_key); transport + command or URL (mcp_env); channel instance + field (channel_credential); hosts + username + mailbox id (mailbox_password); workspace + agent + variable (agent_private); for unbound (a stored value with no recipient recorded) exactly the single fixed line "Stored in Settings; no recipient recorded". website_login lines are exactly three, in this order: "Site: <scheme, host and port>", "Agent: <agent name>, workspace <workspace name>", "Name: <label>" (spec browser-agent-parity FR-024). website_step is the second step of a sign-in: exactly two lines, the "Site:" line and the "Agent:" line of a website_login (FR-052). Mirrored inline in contracts/asyncapi.yaml (components.schemas.SecretRecipientDisplay) — keep both copies in sync by hand.
 type SecretRecipientDisplay struct {
 	// Recipient kind.
 	Kind string `json:"kind"`
@@ -1491,6 +1491,8 @@ type SecretRequestField struct {
 	Key string `json:"key"`
 	// Field label shown on the card.
 	Label string `json:"label"`
+	// True for a field that is not a secret, such as a user name: the card shows what is typed, and the field accepts 1 to 200 characters (Unicode code points) instead of 4 to 16,384 bytes. Absent or false: an ordinary secret field (spec browser-agent-parity FR-024). On a card of kind `website_step` (the code of a sign-in, FR-052) it accepts 4 to 200 characters.
+	Plain *bool `json:"plain,omitempty"`
 }
 
 // SecretRequestFrame — Server → client (spec omnipus-system-agent K1; FR-061, FR-078, FR-240). A secure secret card: an agent asks the person to type one or more secret values. The frame is value-free; values travel only in the authenticated REST submit (POST /api/v1/secret-requests/{id}/submit). Every field is server-derived from the request record — the request id is never authority by itself (§6.7). The card renders in the chat whose session id is `root_session_id` (or `session_id` when omitted), the same root-origin rule as approvals (L1-AMENDMENTS-20261013 §1.3, R7). THIS FILE EXISTS for the Constraint #8 5-step process and the pkg/gateway/inboundschemas/ sync — the GENERATING copy is the inline schema in contracts/asyncapi.yaml. Keep both copies in sync by hand. Landing 1, WU-4 produces it.
@@ -1499,7 +1501,7 @@ type SecretRequestFrame struct {
 	ActingAgentId string `json:"acting_agent_id"`
 	// Display name of the agent that asked.
 	ActingAgentName string `json:"acting_agent_name"`
-	// The fields to fill, in order. Never null, never empty.
+	// The fields to fill, in order. Never null. Empty only for kind website_step, when the person only confirms (spec browser-agent-parity FR-052).
 	Fields []SecretRequestField `json:"fields"`
 	// Server-derived turn origin label (§6.18), e.g. "for group <name>" when the work came from a room. Omitted for a plain web turn.
 	OriginLabel *string `json:"origin_label,omitempty"`
@@ -1530,7 +1532,7 @@ type SecretRequestResolvedFrame struct {
 	RootSessionId *string `json:"root_session_id,omitempty"`
 	// The acting session the request belonged to.
 	SessionId *string `json:"session_id,omitempty"`
-	// The terminal state the request reached.
+	// The terminal state the request reached. For kind website_step (spec browser-agent-parity FR-052) `submitted` means that the code is in the page, or the approval is done; `refused` that it did not get there; only this kind can become `expired`, when nobody answered in time.
 	State string `json:"state"`
 	Type  string `json:"type"`
 }
@@ -1638,7 +1640,7 @@ type SessionHistoryState struct {
 
 // SessionModeUpdateFrame — Client → server. Set or clear this session's ADR-092 per-chat Auto-approve modifier — new, session-keyed state (pkg/agent/sessionmode.go), structurally like ApprovalGrantStore, never written into config.json and never a chat_id key on any policy map (Hard Constraint #6). Auto is NOT a tool-policy value — it only has meaning for a tool currently resolved to "ask", and applies to every such tool, not only bash (see SandboxConfig.auto_approve for the full behavioural description). THE ONE EXCEPTION TO TIGHTEN-ONLY in this contract: unlike the global default (SandboxConfig.auto_approve), this frame may LOOSEN — turn Auto ON for this one chat even when the global default has it off — because a human is present in this session to accept that risk. It may also tighten (turn Auto off). Turning Auto on for a chat is deliberately a human-only action: the agent-facing `set_config` tool must never be able to send this frame or reach an equivalent effect (enforced server-side; this frame's shape — a session-scoped WS write, not a config.json path — structurally keeps it outside `set_config`'s reach in the first place). Inherits to a delegated subagent session exactly as approval grants do (ApprovalGrantStore.InheritFrom); OFF is kept across a restart; ON is not.
 type SessionModeUpdateFrame struct {
-	// true — turn Auto-approve ON for this chat (may loosen past the global default). false — turn Auto-approve OFF for this chat (tightens, same as every other scope). null — clear this session's modifier; the chat reverts to whatever the global default currently resolves to, and will track future changes to that default rather than staying pinned.
+	// true — turn Auto-approve ON for this chat (may loosen past the global default). false — turn Auto-approve OFF for this chat (tightens, same as every other scope). null — clear this session's modifier; the chat reverts to whatever the global default currently resolves to, and will track future changes to that default rather than staying pinned. If the chat belongs to a task run, itself or through the helpers above it, Auto-approve is on after that instead.
 	AutoApprove bool   `json:"auto_approve"`
 	SessionId   string `json:"session_id"`
 	Type        string `json:"type"`
@@ -1707,7 +1709,7 @@ type SessionStateFrame struct {
 	ActiveTurn *SessionStateActiveTurn `json:"active_turn,omitempty"`
 	// Optional. The saved outcome/entry order for this main, echoed so a later acknowledgement can name the same number. Not a new counter. This frame is part of both the incremental catch-up and the full snapshot. 0 when the main has no outcome yet; omitted when this emit is not an attach of a main or the saved order could not be read. An omitted value means unknown, never zero. Keep in sync by hand with components/schemas/SessionStateFrame.yaml.
 	AttentionBound *int64 `json:"attention_bound,omitempty"`
-	// ADR-092 — this session's own per-chat Auto-approve modifier (the value last set by session_mode_update and still held by the server), so a reloading or reconnecting SPA re-learns it instead of losing it. Only meaningful when session_id is present (the connection-open emit carries neither). true — Auto-approve forced ON for this chat; false — forced OFF for this chat; null or absent — no per-chat modifier is set, the chat follows the global default (SandboxStatus.auto_approve_effective). Same value space as SessionModeUpdateFrame.auto_approve. The modifier lives in server memory only: after a gateway restart it is gone and this field reads null/absent, so the UI follows the server. Keep in sync by hand with components/schemas/SessionStateFrame.yaml.
+	// ADR-092 — this session's own per-chat Auto-approve modifier (the value last set by session_mode_update and still held by the server), so a reloading or reconnecting SPA re-learns it instead of losing it. Only meaningful when session_id is present (the connection-open emit carries neither). true — Auto-approve forced ON for this chat; false — forced OFF for this chat; null or absent — no per-chat modifier is set, the chat follows the global default (SandboxStatus.auto_approve_effective). Same value space as SessionModeUpdateFrame.auto_approve. The modifier lives in server memory only: after a gateway restart it is gone and this field reads null/absent, so the UI follows the server. The chat of a task run, or of a helper of one, does not follow the global default: there this field is always sent with the value that counts, true unless Auto-approve is off for that chat. Keep in sync by hand with components/schemas/SessionStateFrame.yaml.
 	AutoApproveModifier *bool `json:"auto_approve_modifier,omitempty"`
 	// #823 review finding 7. Stable identifier for this gateway process, minted once at startup. Keep in sync by hand with contracts/components/schemas/SessionStateFrame.yaml.
 	BootId    *string `json:"boot_id,omitempty"`
@@ -1739,8 +1741,9 @@ type SessionStatePendingApproval struct {
 	AllowDurations []string `json:"allow_durations"`
 	ApprovalId     string   `json:"approval_id"`
 	// Same value as ToolApprovalRequiredFrame.args — an object, never null. The snapshot reaches exactly the connections the live frame reaches (same audience rule).
-	Args        map[string]any `json:"args"`
-	ExpiresInMs int            `json:"expires_in_ms"`
+	Args map[string]any `json:"args"`
+	// Relative expiry in milliseconds from receipt. Absent means the request has no time limit; 0 means it has expired.
+	ExpiresInMs *int `json:"expires_in_ms,omitempty"`
 	// Skills & Tools spec C-24, C-26. The answers this card offers, computed by the server when it raises the card; the server accepts only these (any other action gets 409). cancel is listed whenever the card shows Cancel; it stores nothing.
 	OfferedActions []string `json:"offered_actions"`
 	// Spec K7, §6.18. Server-derived turn origin, e.g. "while answering <person> on <connection>", "for group <name>", "asked by <Agent>". Omitted for a plain web turn.
@@ -1930,8 +1933,9 @@ type ToolApprovalRequiredFrame struct {
 	AllowDurations []string `json:"allow_durations"`
 	ApprovalId     string   `json:"approval_id"`
 	// Tool invocation arguments. Always object, never null. Required + object type so the Phase 4 contract test catches any nil regression.
-	Args        map[string]any `json:"args"`
-	ExpiresInMs int            `json:"expires_in_ms"`
+	Args map[string]any `json:"args"`
+	// Relative expiry in milliseconds from receipt. Absent means the request has no time limit; 0 means it has expired.
+	ExpiresInMs *int `json:"expires_in_ms,omitempty"`
 	// Skills & Tools spec C-24, C-26. The answers this card offers, computed by the server when it raises the card; the server accepts only these (any other action gets 409). cancel is listed whenever the card shows Cancel; it stores nothing.
 	OfferedActions []string `json:"offered_actions"`
 	// Spec K7, §6.18. Server-derived turn origin, e.g. "while answering <person> on <connection>", "for group <name>", "asked by <Agent>". Omitted for a plain web turn.

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -114,6 +115,9 @@ func (r *Registry) Recover() error {
 			}
 			for _, rec := range records {
 				recovered := r.entries[rec.Card.RequestId]
+				if rec.Card.State == "pending" && recovered.Card.State == "interrupted" {
+					r.interrupted = append(r.interrupted, rec.Card.RequestId)
+				}
 				if recovered.Card.State == "interrupted" && r.opts.Audit != nil {
 					r.opts.Audit(recovered, "interrupted")
 				}
@@ -131,6 +135,13 @@ func (r *Registry) Recover() error {
 		return r.initErr
 	}
 	return nil
+}
+
+// InterruptedByRestart names the cards that were open when Omnipus last went down.
+func (r *Registry) InterruptedByRestart() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.interrupted)
 }
 
 // recoveryFault is the value-free boot error: a fixed repair sentence whose
@@ -167,8 +178,51 @@ func (r *Registry) Snapshot(owner, sessionID string) []gen.SessionStateSecretReq
 }
 
 // Stop resolves pending requests of the stopped session and every card it
-// owns as a root. Submitted values and receipts are never rolled back.
+// owns as a root. Submitted values and receipts are never rolled back. A sign-in
+// card holds up a running turn, so StopSignIn ends it once that turn is stopped.
 func (r *Registry) Stop(sessionID string) error {
+	return r.StopLeaving(sessionID, nil)
+}
+
+// OwnersInChat lists the sessions, other than sessionID, whose cards stand in
+// the chat sessionID as their root. A Stop of that chat acts on their cards
+// unless the caller names them in StopLeaving.
+func (r *Registry) OwnersInChat(sessionID string) []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var owners []string
+	for _, rec := range r.entries {
+		own := rec.Card.SessionId
+		if own == sessionID || rec.Card.RootSessionId == nil || *rec.Card.RootSessionId != sessionID {
+			continue
+		}
+		if !slices.Contains(owners, own) {
+			owners = append(owners, own)
+		}
+	}
+	return owners
+}
+
+// CardOwners lists the sessions that have a card which a Stop could still act
+// on: a pending one, or a submitted one whose continuation waits.
+func (r *Registry) CardOwners() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var owners []string
+	for _, rec := range r.entries {
+		if state := rec.Card.State; state != "pending" && state != "submitted" {
+			continue
+		}
+		if !slices.Contains(owners, rec.Card.SessionId) {
+			owners = append(owners, rec.Card.SessionId)
+		}
+	}
+	return owners
+}
+
+// StopLeaving is Stop that passes over the cards of the sessions in leave. It
+// never passes over a card of sessionID itself.
+func (r *Registry) StopLeaving(sessionID string, leave []string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	var failures []error
@@ -176,11 +230,17 @@ func (r *Registry) Stop(sessionID string) error {
 		if rec.Card.SessionId != sessionID && (rec.Card.RootSessionId == nil || *rec.Card.RootSessionId != sessionID) {
 			continue
 		}
+		if rec.Card.SessionId != sessionID && slices.Contains(leave, rec.Card.SessionId) {
+			continue
+		}
+		if r.signIns[rec.Card.RequestId] != nil {
+			continue
+		}
 		if rec.Card.State == "pending" {
 			if _, err := r.finishLocked(rec, "stopped"); err != nil {
 				failures = append(failures, err)
 			}
-		} else if rec.Card.State == "submitted" && (!rec.ResumeStopped || r.vetoPending[rec.Card.RequestId]) {
+		} else if rec.Card.State == "submitted" && !IsSignInStep(rec) && (!rec.ResumeStopped || r.vetoPending[rec.Card.RequestId]) {
 			// The veto takes effect in memory at once; it counts as done only
 			// once published. A failed publication stays pending and the
 			// next Stop retries it (never a skip on the cached flag).
@@ -217,6 +277,11 @@ func ResumeMessage(rec Record) string {
 		return fmt.Sprintf("Secret request %s was submitted. The token was stored for %s and its account check is running; the result shows in Settings → Programs. Stored reference names: %s. Do not ask for or repeat secret values.",
 			rec.Card.RequestId, name, strings.Join(rec.Card.ReferenceNames, ", "))
 	}
+	if isWebsiteLogin(rec) {
+		login := rec.Recipients[0]
+		return fmt.Sprintf("Secret request %s was submitted. The login \"%s\" for %s is saved. Go on: open the page and type it with browser_type and saved_login. If the website refuses it, call request_secret again at once and say so in purpose. Don't type the same login twice. Stored reference names: %s. Do not ask for or repeat secret values.",
+			rec.Card.RequestId, login.Label, login.Site, strings.Join(rec.Card.ReferenceNames, ", "))
+	}
 	return fmt.Sprintf("Secret request %s was submitted. Stored reference names: %s. Use these references only for the recipient shown on the card; do not ask for or repeat secret values.", rec.Card.RequestId, strings.Join(rec.Card.ReferenceNames, ", "))
 }
 
@@ -250,7 +315,7 @@ func (r *Registry) RetryResumes() error {
 	defer r.mu.Unlock()
 	var failures []error
 	for _, rec := range r.entries {
-		if rec.Card.State != "submitted" {
+		if rec.Card.State != "submitted" || IsSignInStep(rec) { // a sign-in card's call goes on by itself
 			continue
 		}
 		if r.opts.Stopped != nil {
@@ -350,7 +415,7 @@ func (r *Registry) setUnconfirmedLocked(id string, unconfirmed bool) {
 	}
 }
 
-func ResumeEntryID(id string) string { return "secret-resume-" + id }
+func ResumeEntryID(id string) string { return session.SecretResumeEntryPrefix + id }
 
 // DeferResume releases transport acceptance when downstream worker admission
 // rejected the message. The durable receipt remains the retry source; a full
@@ -378,7 +443,7 @@ func (r *Registry) ClaimResume(id, sessionID string) (Record, bool, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	rec, ok := r.entries[id]
-	if !ok || rec.Card.State != "submitted" || rec.Card.SessionId != sessionID {
+	if !ok || rec.Card.State != "submitted" || rec.Card.SessionId != sessionID || IsSignInStep(rec) {
 		return Record{}, false, errors.New("secret continuation is unavailable")
 	}
 	if rec.ResumeStopped {
@@ -391,7 +456,7 @@ func (r *Registry) ClaimResume(id, sessionID string) (Record, bool, error) {
 			return Record{}, false, errors.New("secret continuation session is stopped or unavailable")
 		}
 		if rec.Card.RootSessionId != nil {
-			rootStopped, rootErr := r.opts.Stopped(*rec.Card.RootSessionId)
+			rootStopped, rootErr := r.opts.Stopped(r.stopChat(rec))
 			if rootErr != nil || rootStopped {
 				delete(r.inFlight, id)
 				return Record{}, false, errors.New("secret continuation root session is stopped or unavailable")

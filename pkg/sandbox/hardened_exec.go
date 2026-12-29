@@ -62,6 +62,7 @@ import (
 	"log/slog"
 	"os/exec"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -190,10 +191,8 @@ func emitRestrictFailure(callsite string, err error) {
 
 // isAllowedChildEnvKey reports whether name passes the allowlist for the
 // hardened-exec child environment. The allowlist itself lives in
-// pkg/childenv (a leaf package) so pkg/security's exec proxy can apply the
-// same closed set without an import cycle — pkg/sandbox's egress proxy
-// imports pkg/security for its SSRF checker, so the reverse edge cannot
-// exist. See the childenv package comment.
+// pkg/childenv (a leaf package) so other packages can apply the same closed
+// set without an import cycle. See the childenv package comment.
 func isAllowedChildEnvKey(name string) bool {
 	return childenv.AllowedKey(name)
 }
@@ -282,19 +281,12 @@ type Limits struct {
 	// is NOT covered. Documented as a trusted-prompt-feature limitation.
 	EgressProxyAddr string
 
-	// EgressProxyToken (D-13 fix, 2026-09-24 security review) is an opaque
-	// per-run or per-session credential, embedded as the proxy URL's
-	// userinfo (`http://<token>@host:port`), that a D8 network-preflight
-	// approval mints so the child's traffic is recognised as the SPECIFIC
-	// approved run/session by EgressProxy.hostAllowed's Proxy-Authorization
-	// check (pkg/sandbox/egress_proxy.go) — the fix for an approved D8
-	// escalation only widening the KERNEL port rule while the egress
-	// proxy's own, separate host allow-list still 403'd every request.
-	// Empty for every non-bash caller of BuildLimits/ResolveLimits (web_
-	// serve, environment_setup, …) and for a bash call with no approved
-	// hosts — those continue to rely solely on the proxy's static,
-	// operator-configured cfg.Sandbox.EgressAllowList, exactly as before
-	// this fix.
+	// EgressProxyToken is the opaque credential of one bash command, carried
+	// in the child's proxy address (ChildProxyURL) so the egress proxy
+	// recognises the command's traffic. Empty for every non-bash caller of
+	// BuildLimits/ResolveLimits (web_serve, environment_setup, …): for those the
+	// proxy applies only its static, operator-configured
+	// cfg.Sandbox.EgressAllowList.
 	EgressProxyToken string
 
 	// Programs is the connected-programs set for the child Run builds
@@ -573,7 +565,10 @@ func runOnCurrentThread(ctx context.Context, argv []string, env []string, lim Li
 	}
 	// After the program variables, which add their own git settings: the
 	// run's proxy login is not given to a credential helper to keep.
-	addProxyLoginNotStored(cmd, lim)
+	AddProxyLoginNotStored(cmd, lim)
+	// The environment is final here. Without CDPATH a relative cd starts in
+	// the working directory, the folder the git guard judged it from.
+	cmd.Env = slices.DeleteFunc(cmd.Env, func(kv string) bool { return strings.HasPrefix(kv, "CDPATH=") })
 
 	// Apply platform-specific hardening (Setpgid+Pdeathsig+prlimit on
 	// Linux, rlimit on darwin, Job Object on windows). Failure to apply
@@ -703,17 +698,10 @@ func mergeEnv(env []string, lim Limits) []string {
 	// honored (npm/node use lowercase, curl uses uppercase, Go's
 	// http.Transport uses both via httpproxy.FromEnvironment).
 	if lim.EgressProxyAddr != "" {
-		proxyURL := "http://" + lim.EgressProxyAddr
+		proxyURL := ChildProxyURL(lim.EgressProxyAddr, lim.EgressProxyToken)
 		if lim.EgressProxyToken != "" {
-			// D-13 fix: userinfo on the proxy URL becomes a Basic
-			// Proxy-Authorization header (RFC 7617) that curl, wget, npm,
-			// and Go's own http.ProxyFromEnvironment all send automatically
-			// — no child-side configuration needed beyond the env var it
-			// was already reading. The empty password (":@") keeps git from
-			// asking for one, and GIT_HTTP_PROXY_AUTHMETHOD=basic makes git
-			// send the header with its first request instead of waiting for
-			// a 407 challenge the proxy never sends (#1979).
-			proxyURL = "http://" + lim.EgressProxyToken + ":@" + lim.EgressProxyAddr
+			// git then sends the token with its first request instead of
+			// waiting for a 407 challenge the proxy never sends (#1979).
 			merged = append(merged, "GIT_HTTP_PROXY_AUTHMETHOD=basic")
 		}
 		merged = append(merged,
@@ -757,11 +745,16 @@ func withProxyLoginNotStored(env []string, lim Limits) []string {
 	return append(env, proxyLoginNotStoredEnv(count, lim.EgressProxyAddr)...)
 }
 
-// addProxyLoginNotStored appends the proxyLoginNotStoredEnv entries to cmd's
+// AddProxyLoginNotStored appends the proxyLoginNotStoredEnv entries to cmd's
 // finished environment when lim has a proxy and a token. It only appends: the
-// environment cmd already has stays as it is, and it never starts cmd.
-func addProxyLoginNotStored(cmd *exec.Cmd, lim Limits) {
-	if lim.EgressProxyAddr == "" || lim.EgressProxyToken == "" {
+// environment cmd already has stays as it is, and it never starts cmd. A cmd
+// with no environment of its own (nil Env, which inherits the gateway's) is
+// left alone: appending would replace the whole inherited environment, and
+// such a child is not given the proxy login in the first place. Run calls it
+// for foreground commands; pkg/tools' background start calls it too, after
+// its own program variables.
+func AddProxyLoginNotStored(cmd *exec.Cmd, lim Limits) {
+	if lim.EgressProxyAddr == "" || lim.EgressProxyToken == "" || cmd.Env == nil {
 		return
 	}
 	count, ok := gitSettingCount(cmd.Env)

@@ -121,9 +121,9 @@ we built + learned. Mine it for reusable pieces (NOT the whole pipeline):
 - **-32000 over the pipe:** `chromedp.WithNewBrowserContext()` fails
   `"-32000 no browser is open"` on full-Chrome new-headless over `--remote-debugging-pipe`;
   **raw** `Target.createBrowserContext` + `createTarget(WithNewWindow(true))` works.
-- **CAPTCHA:** full Chrome + `deHeadlessUA` (UA rewrite) + `navigator.webdriver`
-  override → Google loads with no CAPTCHA. The webdriver override **only sticks on full
-  Chrome**, NOT `chrome-headless-shell`. `bugfixes3` has the earlier stealth commit
+- **CAPTCHA:** full Chrome + `deHeadlessUA` (UA rewrite) → Google loads with no CAPTCHA.
+  The script that also overwrote `navigator.webdriver` is removed (2026-12-26): on full
+  Chrome the launch flag alone gives the normal value `false`. `bugfixes3` has the earlier stealth commit
   `2ff68537` but NOT the full-Chrome switch — that switch is a cherry-pick candidate.
 - **Codec format mismatch:** odd screencast dims (e.g. `1280x577`) made the WebCodecs
   `VideoEncoder` silently fall back to VP8 while the wire had announced H.264 → the SPA

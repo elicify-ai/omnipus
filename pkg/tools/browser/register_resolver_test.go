@@ -95,15 +95,13 @@ func TestRegisterTools_NoBoundManagerField(t *testing.T) {
 // when the surface changes; it is the derived half (the name-by-name equality)
 // that catches a one-sided edit.
 //
-// REGISTRY AND CATALOG ARE NOT THE SAME SET, and the difference is exactly one
-// name. FR-029 holds browser_upload_file OUT of the registry until issue #659
-// closes while keeping it IN the catalog ("held means unregistered, not
-// unseeded" — see register.go and TestUploadFile_NotRegistered). So the
-// assertion is catalog == registry ∪ {browser_upload_file}, which stays exact:
-// any other tool present in one list and not the other still fails, and when
-// #659 closes and the RegisterReplacing line lands, the union is unchanged and
-// this test keeps passing.
-func TestBrowserBuiltinMetadata_ConstructsAllEleven(t *testing.T) {
+// REGISTRY AND CATALOG ARE THE SAME SET since browser_upload_file is registered
+// (FR-029/#659's hold ended; see
+// TestUploadFile_RegisteredAndAsks). FR-036's twenty browser tools are each
+// registered AND catalogued, so the assertion is plain catalog == registry:
+// any tool present in one list and not the other still fails — either
+// invisible in Settings or advertised and uncallable.
+func TestBrowserBuiltinMetadata_ConstructsAllTwenty(t *testing.T) {
 	registry := tools.NewToolRegistry()
 	mgr, err := NewBrowserManager(BrowserConfig{}, security.NewSSRFChecker(nil))
 	require.NoError(t, err)
@@ -115,12 +113,13 @@ func TestBrowserBuiltinMetadata_ConstructsAllEleven(t *testing.T) {
 	}
 
 	metadata := BrowserBuiltinMetadata()
-	require.Len(t, metadata, 18,
-		"the browser catalog is eighteen tools: the eleven that shipped before ADR-075, plus D2's "+
-			"six (select_option, press_key, hover, snapshot, handle_dialog, upload_file), plus "+
-			"ADR-085 D7's browser_handover. Still no take-control tool (FR-070) — ACQUIRING the "+
-			"operator's tab is implicit and has no surface; browser_handover runs the other "+
-			"direction and RELEASES the wheel to the operator, which FR-070 does not speak to")
+	require.Len(t, metadata, 20,
+		"the browser catalog is twenty tools (FR-036): the eleven that shipped before ADR-075, "+
+			"plus D2's six (select_option, press_key, hover, snapshot, handle_dialog, upload_file), "+
+			"plus ADR-085 D7's browser_handover, plus the two new ones (browser_steps, browser_login). "+
+			"Still no take-control tool (FR-070) — ACQUIRING the operator's tab is implicit and has "+
+			"no surface; browser_handover runs the other direction and RELEASES the wheel to the "+
+			"operator, which FR-070 does not speak to")
 
 	catalog := map[string]bool{}
 	for _, tool := range metadata {
@@ -133,21 +132,21 @@ func TestBrowserBuiltinMetadata_ConstructsAllEleven(t *testing.T) {
 		catalog[name] = true
 	}
 
-	// The catalog is the registry plus FR-029's one held name, and nothing
-	// else. Built from `registered` rather than written out by hand so that
-	// adding a tool to both lists needs no edit here, while adding it to only
-	// one still fails.
-	wantCatalog := map[string]bool{"browser_upload_file": true}
+	// The catalog is the registry, and nothing else — FR-029's held name is
+	// registered now, so there is no
+	// exception any more. Built from `registered` rather than written out by
+	// hand so that adding a tool to both lists needs no edit here, while
+	// adding it to only one still fails.
+	wantCatalog := map[string]bool{}
 	for name := range registered {
 		wantCatalog[name] = true
 	}
 	require.Equal(t, wantCatalog, catalog,
-		"the catalog and the per-agent registry must expose the same browser tools, with exactly "+
-			"one documented exception: browser_upload_file is seeded and catalogued but NOT "+
-			"registered while FR-029 holds it for issue #659. Any other tool present in one and "+
-			"not the other is either invisible in Settings or advertised and uncallable")
+		"the catalog and the per-agent registry must expose the same browser tools (FR-036's "+
+			"twenty). Any tool present in one and not the other is either invisible in Settings "+
+			"or advertised and uncallable")
 	require.True(t, catalog["browser_upload_file"],
-		"browser_upload_file must stay in the catalog while it is held out of the registry — "+
-			"held means unregistered, not unseeded, and its name has to reach "+
-			"buildKnownBuiltinToolNames or the policy seed describes a tool nothing knows about")
+		"browser_upload_file must be in BOTH the registry and the catalog (FR-036) "+
+			"— its name has to reach buildKnownBuiltinToolNames or the "+
+			"policy seed describes a tool nothing knows about")
 }

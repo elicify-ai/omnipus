@@ -570,11 +570,17 @@ export function SandboxSection(): React.ReactElement {
   // error) does not list it, so a restart would not apply it: the --sandbox
   // start option or OMNIPUS_SANDBOX_MODE outranks the saved mode. The note
   // then says so instead of asking for a restart.
-  const modeOutranked =
+  const modeUnlisted =
     restartPending &&
     !pendingRestart.isLoading &&
     !pendingRestart.isError &&
     ![...pendingRestart.entries, ...held.left].some((entry) => entry.key === 'sandbox.mode')
+  // After a Save or a restart the configuration held here is marked outdated
+  // until it is read again. Compared with a newer list it proves nothing, so
+  // neither note shows until that answer is here.
+  const configOutdated = queryClient.getQueryState(['sandbox-config'])?.isInvalidated === true
+  const modeOutranked = modeUnlisted && !configOutdated
+  const showModeNote = restartPending && !(modeUnlisted && configOutdated)
 
   // ── ABI v4 banner state ────────────────────────────────────────────────────
   const [bannerDismissed, setBannerDismissed] = useState(() => {
@@ -928,7 +934,7 @@ export function SandboxSection(): React.ReactElement {
     },
   }
 
-  // One Save bar for the section with the proxy switch (CR-02, FR-010).
+  // One Save bar for the section (CR-02, FR-010).
   const { outcome: sandboxOutcome, ownBar } = useSectionSavePart(part)
 
   // ── Allowed paths handlers ─────────────────────────────────────────────────
@@ -1310,7 +1316,7 @@ const WORKSPACE_LIMIT_OPTIONS: Array<{ value: 'on' | 'off'; label: string; desc:
             </p>
 
             {/* Restart pending notice */}
-            {restartPending && (
+            {showModeNote && (
               <div
                 className="flex items-start gap-[var(--space-2)] rounded-md border p-[var(--space-2)]"
                 style={{
