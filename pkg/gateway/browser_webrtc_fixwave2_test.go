@@ -452,15 +452,19 @@ func TestWebrtcInputSink_ValidateInbound_RejectsOversizedTextField(t *testing.T)
 	f := newHandlerContextFixture(t, false)
 	source := inputAdapterRoute(t, f, "viewer-oversized-text")
 	sink := newWebRTCContextInputSink(true)
-	oversized, err := json.Marshal(generated.BrowserInputFrame{Type: "browser_input", Kind: "navigate", Url: strPtr("javascript:alert(1)"), Text: strPtr(strings.Repeat("a", 8193))})
+	tabID := activeInputTabID2334(t, f.manager, "panel")
+	oversized, err := json.Marshal(generated.BrowserInputFrame{Type: "browser_input", Kind: "navigate", TabId: tabID, Url: strPtr("javascript:alert(1)"), Text: strPtr(strings.Repeat("a", 8193))})
 	require.NoError(t, err)
+	reason, unavailable := ValidateInboundFrameJSON("BrowserInputFrame", oversized)
+	require.False(t, unavailable)
+	require.Regexp(t, `at '/text': maxLength: got 8,?193, want 8,?192`, reason, "the named frame must be refused for its text length")
 	sink(source, "viewer-oversized-text", oversized)
 	select {
 	case queued := <-f.conn.sendCh:
 		t.Fatalf("oversized text reached dispatch: %s", queued.data)
 	case <-time.After(200 * time.Millisecond):
 	}
-	valid, err := json.Marshal(generated.BrowserInputFrame{Type: "browser_input", Kind: "navigate", Url: strPtr("javascript:alert(1)"), Text: strPtr("ok")})
+	valid, err := json.Marshal(generated.BrowserInputFrame{Type: "browser_input", Kind: "navigate", TabId: tabID, Url: strPtr("javascript:alert(1)"), Text: strPtr("ok")})
 	require.NoError(t, err)
 	sink(source, "viewer-oversized-text", valid)
 	var status generated.BrowserStatusFrame

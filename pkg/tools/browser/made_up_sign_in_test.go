@@ -66,9 +66,11 @@ func TestSignInStep_ImitatedPage(t *testing.T) {
 		res := parityExec(t, s.registry, "browser_type", askCode(nil))
 		require.Len(t, s.card.asked, 1)
 		require.Equal(t, "here", s.eval(t, "window.more"), "the rule answered")
+		require.Equal(t, "true", s.eval(t, `String(document.querySelector('input#remember[type="checkbox"]')?.checked)`),
+			"the device checkbox is still present and checked after the code was refused")
 		require.True(t, res.IsError, res.ForLLM)
 		require.Equal(t, "browser_type: the page changed after 3 of 6 characters of the code were entered. "+
-			"Look at the page before you ask again\nimitated_answers: 1", res.ForLLM)
+			"Look at the page before you ask again\nticked: \"Remember this device\"\nimitated_answers: 1", res.ForLLM)
 		require.Equal(t, "4,8,1,,,", s.eval(t, "boxes.map(box => box.value).join()"))
 		require.Equal(t, tools.SignInNotTyped, s.card.closed[0])
 	})
