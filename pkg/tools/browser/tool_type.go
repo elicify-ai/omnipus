@@ -147,7 +147,7 @@ func (t *TypeTool) Execute(ctx context.Context, args map[string]any) *tools.Tool
 	if failure != nil {
 		return failure
 	}
-	mgr, key, owner, sid := scope.mgr, scope.key, scope.owner, scope.sid
+	mgr, key, owner := scope.mgr, scope.key, scope.owner
 	// Keep the browser in use until this call returns so the pool cannot close it.
 	defer mgr.EnterCall()()
 	// Resolve ownership and human control before taking the write lease.
@@ -157,6 +157,25 @@ func (t *TypeTool) Execute(ctx context.Context, args map[string]any) *tools.Tool
 	if err := checkFormPermissions(ctx, t.Name(), fields); err != nil {
 		return tools.ErrorResult(err.Error())
 	}
+	label, _ := args["login_label"].(string)
+	clearFirst, _ := args["clear"].(bool)
+	ff := &formFill{single: single, fields: fields, clear: clearFirst, slowly: slowly}
+	// Each round but the first needs a person's answer; without one it ends.
+	for {
+		result := t.fillWithLease(ctx, scope, label, ff)
+		if !t.loginApproved(ctx, scope, ff, args) {
+			return result
+		}
+		if held := controlledResult(ctx, mgr, key, owner, t.Name(), &t.browserAudit); held != nil {
+			return held
+		}
+		ff.tryAgain()
+	}
+}
+
+// fillWithLease fills the fields of ff while no other turn can act in the tab.
+func (t *TypeTool) fillWithLease(ctx context.Context, scope turnScope, label string, ff *formFill) *tools.ToolResult {
+	mgr, key, owner, sid := scope.mgr, scope.key, scope.owner, scope.sid
 	deferred, release := leaseWrite(ctx, mgr, key, owner, tools.ToolAgentID(ctx), t.Name())
 	if deferred != nil {
 		return deferred
@@ -164,15 +183,14 @@ func (t *TypeTool) Execute(ctx context.Context, args map[string]any) *tools.Tool
 	defer release()
 
 	// Log the attempt after admission but before page work, including failures.
-	t.recordBrowserAction(ctx, key, owner, t.Name(), hostOfActiveTab(mgr, sid))
-
+	if !ff.again {
+		t.recordBrowserAction(ctx, key, owner, t.Name(), hostOfActiveTab(mgr, sid))
+	}
 	tabCtx, err := mgr.SessionContext(ctx, sid)
 	if err != nil {
 		return tools.ErrorResult(fmt.Sprintf("%s: %s", t.Name(), err))
 	}
-	label, _ := args["login_label"].(string)
-	clearFirst, _ := args["clear"].(bool)
-	return t.fillIn(ctx, scope, tabCtx, label, &formFill{single: single, fields: fields, clear: clearFirst, slowly: slowly})
+	return t.fillIn(ctx, scope, tabCtx, label, ff)
 }
 
 // fillIn fills the fields of ff in the tab. The caller holds the write lease.
