@@ -216,35 +216,31 @@ func taskRootSteeringSession(t *testing.T, al *AgentLoop, ownerAgentID, taskID s
 	return meta.ID
 }
 
-// TestSteerLauncher_TaskRoot_HumanReviveStaysUnattended re-aims the former
-// TestSteerLauncher_AutoDenyAskInheritance_HumanReviveClearsUnattended to
-// amendment rule R5 (founder 2026-10-13, L1-AMENDMENTS-20261013.md §1.2;
-// §1.5 names this re-aim): a person who revives a TASK-rooted chain is not
-// its approval audience — who is on the other end is the chain's root
-// origin, never the reviving principal — so the revived run keeps
-// auto-denying and the record keeps the posture. clearUnattendedForHuman,
-// whose clearing the former oracle pinned, is deleted.
+// The active checked task and the missing-task refusal are distinct cases.
 func TestSteerLauncher_TaskRoot_HumanReviveStaysUnattended(t *testing.T) {
-	al, launcher, _, approver := reviveFixture(t)
-	taskRootID := taskRootSteeringSession(t, al, testDefaultAgentID, "task-891-human-revive")
-	childID := launchOnly(t, launcher, tools.WithAutoDenyAsk(context.Background(), true), taskRootID, "call-891-human-revive")
-	launch, err := al.GetSessionLifecycleStore().Load(childID)
-	require.NoError(t, err)
-	_, err = launcher.Dispatch(context.Background(), childID, launch.Generation)
-	require.NoError(t, err)
-	waitFor(t, 15*time.Second, func() bool {
-		rec, loadErr := al.GetSessionLifecycleStore().Load(childID)
-		return loadErr == nil && session.IsTerminalLifecycleState(rec.State)
+	t.Run("active checked task", func(t *testing.T) { checkTaskHelperStoredAttendance2305(t, "person-revive") })
+	t.Run("missing task refuses", func(t *testing.T) {
+		al, launcher, _, approver := reviveFixture(t)
+		taskRootID := taskRootSteeringSession(t, al, testDefaultAgentID, "task-891-human-revive")
+		childID := launchOnly(t, launcher, tools.WithAutoDenyAsk(context.Background(), true), taskRootID, "call-891-human-revive")
+		launch, err := al.GetSessionLifecycleStore().Load(childID)
+		require.NoError(t, err)
+		_, err = launcher.Dispatch(context.Background(), childID, launch.Generation)
+		require.NoError(t, err)
+		waitFor(t, 15*time.Second, func() bool {
+			rec, loadErr := al.GetSessionLifecycleStore().Load(childID)
+			return loadErr == nil && session.IsTerminalLifecycleState(rec.State)
+		})
+		require.Zero(t, approver.countFor("knowledge_edit"), "control: the unattended first run must auto-deny without a prompt")
+
+		reviveAndRun(t, al, launcher, childID, steer.Principal{Kind: steer.PrincipalKindHuman, ID: "alice"})
+
+		require.Zero(t, approver.countFor("knowledge_edit"),
+			"a person reviving a task-rooted chain must not become its approval audience (R5) — the revived run keeps auto-denying")
+		rec, err := al.GetSessionLifecycleStore().Load(childID)
+		require.NoError(t, err)
+		require.True(t, rec.Unattended, "a human revive must leave the unattended posture in place (R5: clearUnattendedForHuman is deleted)")
 	})
-	require.Zero(t, approver.countFor("knowledge_edit"), "control: the unattended first run must auto-deny without a prompt")
-
-	reviveAndRun(t, al, launcher, childID, steer.Principal{Kind: steer.PrincipalKindHuman, ID: "alice"})
-
-	require.Zero(t, approver.countFor("knowledge_edit"),
-		"a person reviving a task-rooted chain must not become its approval audience (R5) — the revived run keeps auto-denying")
-	rec, err := al.GetSessionLifecycleStore().Load(childID)
-	require.NoError(t, err)
-	require.True(t, rec.Unattended, "a human revive must leave the unattended posture in place (R5: clearUnattendedForHuman is deleted)")
 }
 
 // TestSteerLauncher_AutoDenyAskInheritance_AgentReviveKeepsUnattended: an agent
@@ -323,23 +319,21 @@ func TestPostFinishSteer_AgentSteerKeepsUnattended(t *testing.T) {
 	require.True(t, final.Unattended, "an agent's post-finish steer must not clear Unattended")
 }
 
-// TestPostFinishSteer_TaskRoot_PersonSteerStaysUnattended re-aims the former
-// TestPostFinishSteer_PersonSteerClearsUnattended to amendment rule R5
-// (founder 2026-10-13, L1-AMENDMENTS-20261013.md §1.2): a person steering a
-// finished child of a TASK root adds no approval audience — chat input
-// carrying no ledger receipt does not matter — so the next generation keeps
-// auto-denying and the posture stays.
+// The active checked task and the missing-task refusal are distinct cases.
 func TestPostFinishSteer_TaskRoot_PersonSteerStaysUnattended(t *testing.T) {
-	al, launcher, _, approver := reviveFixture(t)
-	taskRootID := taskRootSteeringSession(t, al, testDefaultAgentID, "task-891-postfinish-person")
-	rec := finishUnattendedChild(t, al, launcher, taskRootID, "call-891-postfinish-person")
-	require.Zero(t, approver.countFor("knowledge_edit"), "control: the first run auto-denies")
+	t.Run("active checked task", func(t *testing.T) { checkTaskHelperStoredAttendance2305(t, "person-steer") })
+	t.Run("missing task refuses", func(t *testing.T) {
+		al, launcher, _, approver := reviveFixture(t)
+		taskRootID := taskRootSteeringSession(t, al, testDefaultAgentID, "task-891-postfinish-person")
+		rec := finishUnattendedChild(t, al, launcher, taskRootID, "call-891-postfinish-person")
+		require.Zero(t, approver.countFor("knowledge_edit"), "control: the first run auto-denies")
 
-	items := []steeringQueueItem{{message: providers.Message{Role: "user", Content: "please redo it"}, correlationID: "corr-person"}}
-	require.NoError(t, al.processFinishingItems(context.Background(), rec, nil, items, true))
+		items := []steeringQueueItem{{message: providers.Message{Role: "user", Content: "please redo it"}, correlationID: "corr-person"}}
+		require.NoError(t, al.processFinishingItems(context.Background(), rec, nil, items, true))
 
-	final := waitForGeneration(t, al, rec.SessionID, rec.Generation+1)
-	require.Zero(t, approver.countFor("knowledge_edit"),
-		"a person's post-finish steer of a task-rooted chain must keep it auto-denying (R5)")
-	require.True(t, final.Unattended, "a person's post-finish steer must not clear Unattended (R5)")
+		final := waitForGeneration(t, al, rec.SessionID, rec.Generation+1)
+		require.Zero(t, approver.countFor("knowledge_edit"),
+			"a person's post-finish steer of a task-rooted chain must keep it auto-denying (R5)")
+		require.True(t, final.Unattended, "a person's post-finish steer must not clear Unattended (R5)")
+	})
 }

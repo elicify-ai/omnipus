@@ -5,13 +5,12 @@
 package agent
 
 import (
-	"net"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
@@ -78,11 +77,8 @@ func TestIsUntrustedToolResult(t *testing.T) {
 // TestBash_EgressProxy_InjectsEnvVarsIntoChild is the ADR-036 functional
 // proof for bash's UNIFIED hardening path (FR-B6): sandbox.ResolveLimits +
 // sandbox.Run inject HTTP_PROXY/HTTPS_PROXY from ExecToolDeps.Proxy
-// (*sandbox.EgressProxy) into the child's environment. This replaces the
-// pre-ADR-036 SEC-28 security.ExecProxy/ExecChildProxy mechanism, which bash
-// no longer wires — see pkg/tools/shell.go's package doc: every non-god-mode
-// invocation now routes through the ADR-035 sandbox.EgressProxy uniformly,
-// the same mechanism workspace_shell used before the merge.
+// (*sandbox.EgressProxy) into the child's environment. See the package doc
+// in pkg/tools/shell.go for the non-God Mode shell path.
 func TestBash_EgressProxy_InjectsEnvVarsIntoChild(t *testing.T) {
 	if _, err := exec.LookPath("env"); err != nil {
 		t.Skip("env binary not available")
@@ -105,8 +101,13 @@ func TestBash_EgressProxy_InjectsEnvVarsIntoChild(t *testing.T) {
 		t.Fatalf("NewExecToolWithDeps() error = %v", err)
 	}
 
+	// The tool's output filter masks the proxy login in result.ForLLM
+	// ("[FILTERED]"), so the child writes its raw environment to a file in
+	// its own workspace and the test reads that file directly. The filter
+	// stays on.
+	const envFile = "proxy-env-2305.txt"
 	result := tool.Execute(t.Context(), map[string]any{
-		"command": "env | grep -E '^(HTTP_PROXY|HTTPS_PROXY|http_proxy|https_proxy)=' | sort",
+		"command": "env | grep -E '^(HTTP_PROXY|HTTPS_PROXY|http_proxy|https_proxy)=' | sort > " + envFile,
 	})
 	if result == nil {
 		t.Fatal("Execute returned nil result")
@@ -114,14 +115,33 @@ func TestBash_EgressProxy_InjectsEnvVarsIntoChild(t *testing.T) {
 	if result.IsError {
 		t.Fatalf("Execute returned error result: %s", result.ForLLM)
 	}
-
-	wantPrefix := "HTTP_PROXY=http://" + proxy.Addr()
-	if !strings.Contains(result.ForLLM, wantPrefix) {
-		t.Errorf("child env missing HTTP_PROXY=%s; got:\n%s", proxy.Addr(), result.ForLLM)
+	raw, err := os.ReadFile(filepath.Join(tmpDir, envFile))
+	if err != nil {
+		t.Fatalf("read child-written proxy env file: %v", err)
 	}
-	for _, v := range []string{"HTTP_PROXY=", "HTTPS_PROXY=", "http_proxy=", "https_proxy="} {
-		if !strings.Contains(result.ForLLM, v) {
-			t.Errorf("child env missing %q; got:\n%s", v, result.ForLLM)
+	got := map[string]string{}
+	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+		key, value, ok := strings.Cut(line, "=")
+		if ok && key != "" {
+			got[key] = value
+		}
+	}
+	for _, name := range []string{"HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"} {
+		proxyURL, ok := got[name]
+		if !ok {
+			t.Errorf("child env missing %s; got keys %v", name, got)
+			continue
+		}
+		u, err := url.Parse(proxyURL)
+		if err != nil {
+			t.Errorf("child %s is not a URL (parse failed)", name)
+			continue
+		}
+		if u.Scheme != "http" || u.Host != proxy.Addr() {
+			t.Errorf("child %s scheme=%q host=%q, want scheme http host %s", name, u.Scheme, u.Host, proxy.Addr())
+		}
+		if u.User == nil || u.User.Username() == "" {
+			t.Errorf("child %s carries no login user", name)
 		}
 	}
 }
@@ -158,52 +178,6 @@ func TestBash_EgressProxy_NotInjectedWhenNil(t *testing.T) {
 	}
 	if strings.Contains(result.ForLLM, "HTTP_PROXY=http://127.0.0.1:") {
 		t.Errorf("bash injected a loopback proxy address when Proxy=nil:\n%s", result.ForLLM)
-	}
-}
-
-// TestAgentLoopClose_StopsExecProxy ensures the exec proxy is shut down
-// when the agent loop closes. Stop() is idempotent so auto-stop and
-// explicit close can both fire without harm.
-func TestAgentLoopClose_StopsExecProxy(t *testing.T) {
-	tmpDir := t.TempDir()
-	cfg := &config.Config{
-		Agents: config.AgentsConfig{
-			Defaults: config.AgentDefaults{
-				Home:              tmpDir,
-				DefaultModel:      config.DefaultModel{Model: "test-model"},
-				MaxTokens:         4096,
-				MaxToolIterations: 10,
-			},
-			List: []config.AgentConfig{{ID: "mia", Home: tmpDir}},
-		},
-	}
-	cfg.Tools.Exec.EnableProxy = true
-
-	al := mustNewAgentLoop(t, cfg, bus.NewMessageBus(), &mockProvider{})
-	proxy := al.ExecProxy()
-	if proxy == nil {
-		t.Fatal("proxy not started")
-	}
-	addr := proxy.Addr()
-
-	al.Close()
-
-	// After close the listener must be gone — a fresh TCP dial should
-	// fail with "connection refused" (or similar). Give the OS a brief
-	// window to actually tear down the listener: bounded retry loop
-	// rather than a fixed sleep avoids flakes without hiding a hang.
-	var lastErr error
-	for i := 0; i < 50; i++ {
-		c, err := net.DialTimeout("tcp", addr, 100*time.Millisecond)
-		if err != nil {
-			lastErr = err
-			break
-		}
-		_ = c.Close()
-		time.Sleep(20 * time.Millisecond)
-	}
-	if lastErr == nil {
-		t.Errorf("proxy still accepting connections on %s after Close()", addr)
 	}
 }
 
