@@ -436,11 +436,13 @@ class AgentChromeExclusionTests(ShardedRunnerCase):
 
     def test_only_exact_agent_inventory_rows_are_delegated(self):
         self.write_inventory()
-        result, calls, out = self.run_agent(count=4)
+        # A longer name that starts with a listed one must still run here.
+        names = [*self.NAMES, "TestAgentChromeNeighbour"]
+        result, calls, out = self.run_runner("agent", names, extra=self.option, count=4)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assert_every_name_once(calls, ["TestAgentOrdinary", "TestOtherPackageChrome"], "agent")
-        self.assertNotIn("TestAgentChrome", out.read_text())
-        self.assertIn("3 listed by the binary, 2 run here, 1 left to the Chrome job", result.stdout)
+        self.assert_every_name_once(calls, ["TestAgentOrdinary", "TestOtherPackageChrome", "TestAgentChromeNeighbour"], "agent")
+        self.assertNotRegex(out.read_text(), r"\bTestAgentChrome\b")
+        self.assertIn("4 listed by the binary, 3 run here, 1 left to the Chrome job", result.stdout)
         result, calls, _ = self.run_runner("agent", self.NAMES)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assert_every_name_once(calls, self.NAMES, "agent")
