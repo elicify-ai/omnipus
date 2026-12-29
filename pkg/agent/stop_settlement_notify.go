@@ -23,7 +23,7 @@ func (rc *agentLoopRequestCancel) prepareSelectedStopDisposition() (CancelOutcom
 		return CancelOutcome{SkippedNewerGeneration: true}, nil, true
 	}
 	if d == nil || rc.al.activeTurnForCancel(rc.sessionID, rc.scope) == nil {
-		if err := rc.al.cancelPendingAskForScope(rc.sessionID); err != nil {
+		if err := rc.al.cancelPendingAskForScope(rc.ctx, rc.sessionID); err != nil {
 			return CancelOutcome{}, err, true
 		}
 		if rc.hooks.CancelPendingApprovals != nil {

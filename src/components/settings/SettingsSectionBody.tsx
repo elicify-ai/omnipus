@@ -13,7 +13,6 @@ import { SectionSaveScope } from './SectionSaveScope'
 import { SecuritySection } from './SecuritySection'
 import { GodModeControl } from './GodModeControl'
 import { SandboxSection } from './SandboxSection'
-import { ExecProxyStatusCard } from './ExecProxyStatusCard'
 import { GatewaySection } from './GatewaySection'
 import { DataRetentionSection } from './DataRetentionSection'
 import { AboutSection } from './AboutSection'
@@ -63,12 +62,7 @@ export function SettingsSectionBody({ section, prefillOverride, focusGodMode }: 
     case 'sandbox':
       return (
         <SectionSaveScope>
-          <div className="space-y-[var(--space-6)]">
-            <SandboxSection />
-            <Group title="Network proxy for shell commands">
-              <ExecProxyStatusCard />
-            </Group>
-          </div>
+          <SandboxSection />
         </SectionSaveScope>
       )
     case 'keys':
