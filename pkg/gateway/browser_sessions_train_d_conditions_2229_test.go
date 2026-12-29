@@ -85,10 +85,10 @@ func TestBrowserSessions_UserExistsUnreadableConfigKeepsEntries2229(t *testing.T
 	}
 }
 
-// #2229 x #2241: dev-mode logout with a live browser cookie must pay exactly
-// one password comparison for the whole request. Preview, mail-preview and
+// #2229 x #2241: dev-mode logout with a live browser cookie must perform
+// zero bcrypt comparisons for the whole request. Preview, mail-preview and
 // attachment revocation must share the same request-local sign-in lookup.
-func TestBrowserSessions_DevModeLogoutPaysExactlyOneCompare2229(t *testing.T) {
+func TestBrowserSessions_DevModeLogoutPaysNoBcryptCompare2229(t *testing.T) {
 	home := t.TempDir()
 	_, entry := laneCSeedStoreUser(t, home, laneCUsername)
 	api, srv := laneCBypassMintGateway(t, home)
@@ -97,6 +97,9 @@ func TestBrowserSessions_DevModeLogoutPaysExactlyOneCompare2229(t *testing.T) {
 	require.NotNil(t, api.mailAttachmentTokens.Load(), "production registration must wire attachment revocation")
 	_, authResult := api.signInStore().Authenticate(laneCCookieValue(entry))
 	require.Equal(t, browsersession.AuthOK, authResult, "the cookie must authenticate before comparisons are counted")
+	wrong, wrongResult := api.signInStore().Authenticate(entry.ID + "." + laneCWrongSecret(entry.Secret))
+	require.Nil(t, wrong, "a wrong secret must not resolve the known id")
+	require.Equal(t, browsersession.AuthNone, wrongResult, "the secret is still verified even when bcrypt is not used")
 
 	var compares atomic.Int64
 	restore := config.SetCompareHashAndPasswordForTest(func(hashed, password []byte) error {
@@ -108,6 +111,6 @@ func TestBrowserSessions_DevModeLogoutPaysExactlyOneCompare2229(t *testing.T) {
 	res := browser.do(http.MethodPost, "/api/v1/auth/logout", nil, true)
 	defer res.Body.Close()
 	laneCRequireStatus(t, res, http.StatusNoContent, "dev-mode logout must succeed through the complete HTTP middleware chain")
-	require.Equal(t, int64(1), compares.Load(),
-		"dev-mode logout with a valid cookie must pay EXACTLY ONE password compare for the whole request")
+	require.Equal(t, int64(0), compares.Load(),
+		"dev-mode logout with a valid browser cookie must perform zero bcrypt comparisons")
 }
