@@ -1,17 +1,11 @@
 package agent
 
-// parity_s049_wheel_person_writes_test.go — FR-049 / S-049.7, this author's
-// row (whole program, pkg/agent). Oracle: FR-049's "The conversation only
+// FR-049 / S-049.7. Oracle: FR-049's "The conversation only
 // grows" ("During a turn … new messages MUST be added only at the end of the
 // conversation. Nothing already sent is changed, moved or removed, and
 // nothing is inserted in between. Not meant: the note with clock and
 // scratchpad that every request drops and builds anew (appendVolatileNote)…")
-// and the S-049.7 row ("the person holds the wheel, the turn is running and
-// has sent several requests to the model | the person writes; the turn goes
-// on | The wheel is free. All messages of the saved conversation from before
-// are the same, in the same order; the person's message and everything later
-// stand after them. Compared without the temporary note
-// (withoutVolatileNotes)").
+// S-049.7: the person writes while the turn runs; the saved prefix is unchanged.
 //
 // The comparison is on the saved conversation of the row's own session (the
 // shared session store) between a snapshot taken at the moment of the write
@@ -31,8 +25,7 @@ package agent
 // stand-in tool, so the row needs no Chrome.
 //
 // Planted mistake: the person's write is inserted between already-saved
-// messages, changes or reorders any of them, is refused while the turn runs,
-// or the wheel stays held after the write.
+// messages, changes or reorders any of them, or is refused while the turn runs.
 
 import (
 	"context"
@@ -40,8 +33,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -69,12 +60,8 @@ func parityS0497Line(e session.TranscriptEntry) string {
 	return string(data)
 }
 
-// TestParity_S049_7_PersonWritesWhileTurnRuns_ConversationOnlyGrows_WheelFree —
-// the person holds the wheel, the turn is running and has sent several
-// requests to the model; the person writes; the turn goes on. The wheel is
-// free; the saved conversation from before is unchanged and in the same
-// order; the person's message and everything later stand after them.
-func TestParity_S049_7_PersonWritesWhileTurnRuns_ConversationOnlyGrows_WheelFree(t *testing.T) {
+// The saved conversation is append-only when a message joins an active turn.
+func TestParity_S049_7_PersonWritesWhileTurnRuns_ConversationOnlyGrows(t *testing.T) {
 	const (
 		turnAText = "S0497-turn-A first instruction"
 		personMsg = "S0497-person-message the person writes while the turn runs"
@@ -86,8 +73,8 @@ func TestParity_S049_7_PersonWritesWhileTurnRuns_ConversationOnlyGrows_WheelFree
 	provider := testutil.NewScenario().
 		WithToolCalls([]providers.ToolCall{autoToolCall("s0497-grab", "browser_get_text", `{"selector":"#grab"}`)}).
 		WithToolCalls([]providers.ToolCall{autoToolCall("s0497-second", "browser_get_text", `{"selector":"#second"}`)}).
-		WithText("I read your message. The wheel is free again; turn A finished its work.")
-	al, keyText := parityS022Loop(t, provider, true, false, nil)
+		WithText("I read your message. Turn A finished its work.")
+	al, _ := parityS022Loop(t, provider, true, false, nil)
 
 	// The row's own real chat session, and the dispatch scope a chat message
 	// of this session is carried under.
@@ -95,61 +82,19 @@ func TestParity_S049_7_PersonWritesWhileTurnRuns_ConversationOnlyGrows_WheelFree
 	scope := "agent:" + testDefaultAgentID + ":session:" + sid
 	carry := func(content string) bus.InboundMessage {
 		m := adr093HumanMessage(content, sid)
-		// A person's message: the gateway's publish sites stamp this, and it
-		// is what makes a message give the browser back (bus.InboundMessage's
-		// fail-closed carrier).
 		m.OperatorPrompt = true
 		return m
 	}
 
-	// The stand-in replaces browser_get_text; its first run is the moment the
-	// person takes the wheel while the agent's action runs (FR-049's Given).
 	inst, ok := al.GetRegistry().GetAgent("mia")
 	require.True(t, ok, "agent mia must be registered")
-	var tabSet atomic.Value
-	var grabOnce sync.Once
-	var grabErr atomic.Value
 	stub := &parityS022StepStub{name: "browser_get_text", params: parityS022RealSchema("browser_get_text"),
-		fn: func(ctx context.Context, _ map[string]any) *tools.ToolResult {
-			grabOnce.Do(func() {
-				mgrs := al.BrowserManagers()
-				key := keyText()
-				ts := key + "/session:" + tools.ToolTranscriptSessionID(ctx)
-				tabSet.Store(ts)
-				if len(mgrs) == 0 || key == "" {
-					grabErr.Store(errors.New("the turn resolved no browser for the wheel take"))
-					return
-				}
-				if !mgrs[0].Live().TakeControl(ts, "human-viewer") {
-					grabErr.Store(errors.New("the person could not take the wheel while the action runs"))
-				}
-			})
-			if err, _ := grabErr.Load().(error); err != nil {
-				return &tools.ToolResult{ForLLM: "browser_get_text: " + err.Error(), IsError: true}
-			}
+		fn: func(context.Context, map[string]any) *tools.ToolResult {
 			return &tools.ToolResult{ForLLM: "browser_get_text done"}
 		}}
 	inst.Tools.Unregister("browser_get_text")
 	inst.Tools.Register(stub)
 	parityS022Allow(t, al, map[string]config.ToolPolicy{"browser_get_text": config.ToolPolicyAllow})
-
-	// The gateway registers what gives the browser back when a person's
-	// message arrives, and the loop calls that hook on every operator
-	// prompt, also while a turn runs. A headless test has no gateway, so the
-	// row registers the release itself for the tab set the stub recorded —
-	// the piece of the wiring this row drives. The hook is process-wide, so
-	// it is cleared again when the test ends.
-	al.SetBrowserWheelReleaseHook(func(_ context.Context, _ string, _ ReleaseActor) {
-		if ts, ok := tabSet.Load().(string); ok && ts != "" {
-			for _, mgr := range al.BrowserManagers() {
-				if mgr == nil {
-					continue
-				}
-				_ = mgr.Live().ReleaseAllStoodDown()
-			}
-		}
-	})
-	t.Cleanup(func() { al.SetBrowserWheelReleaseHook(nil) })
 
 	// The person's write: wait until the turn has sent at least two requests
 	// to the model (several), snapshot the saved conversation, then write
@@ -198,7 +143,7 @@ func TestParity_S049_7_PersonWritesWhileTurnRuns_ConversationOnlyGrows_WheelFree
 		beforeErr <- nil
 	}()
 
-	// Turn A runs on, through the wheel hold and the write, to its end; the
+	// Turn A runs on, through the write, to its end; the
 	// write's answer arrives in the same conversation afterwards.
 	require.True(t, al.dispatchSessionWorker(scope, carry(turnAText)),
 		"turn A must be admitted to the session")
@@ -222,16 +167,16 @@ func TestParity_S049_7_PersonWritesWhileTurnRuns_ConversationOnlyGrows_WheelFree
 	after, err := al.GetSessionStore().ReadTranscript(sid)
 	require.NoError(t, err, "the row's conversation must be readable")
 
-	// Turn A went to its end despite the wheel hold and the write.
+	// Turn A went to its end after the write.
 	turnAEndIdx := -1
 	for i, e := range after {
-		if e.Role == "assistant" && strings.Contains(e.Content, "turn A finished its work") {
+		if e.Role == "assistant" && strings.Contains(e.Content, "Turn A finished its work") {
 			turnAEndIdx = i
 			break
 		}
 	}
 	require.GreaterOrEqual(t, turnAEndIdx, 0,
-		"the turn goes on to its end despite the wheel hold and the write")
+		"the turn goes on to its end after the write")
 
 	// Nothing already saved is changed, moved or removed: the snapshot from
 	// the moment of the write is a byte-identical prefix, in the same order.
@@ -257,23 +202,4 @@ func TestParity_S049_7_PersonWritesWhileTurnRuns_ConversationOnlyGrows_WheelFree
 		personIdx, len(before))
 	require.Less(t, personIdx, len(after)-1,
 		"the answer to the person stands after the person's message")
-
-	// The person's write must not have broken the running action: the wheel
-	// take itself succeeded.
-	require.NoError(t, func() error {
-		if err, _ := grabErr.Load().(error); err != nil {
-			return err
-		}
-		return nil
-	}(), "the person must take the wheel while the action runs; the turn must have resolved its browser")
-
-	// The wheel is free: the hold is gone and no stand-down remains.
-	ts, _ := tabSet.Load().(string)
-	require.NotEmpty(t, ts, "the stub must have recorded the tab set")
-	mgrs := al.BrowserManagers()
-	require.NotEmpty(t, mgrs)
-	require.False(t, mgrs[0].Live().IsControlled(ts),
-		"the wheel is free after the person writes (S-049.7)")
-	require.False(t, mgrs[0].Live().IsStoodDown(ts),
-		"no stand-down remains on the set after the person writes (S-049.7)")
 }

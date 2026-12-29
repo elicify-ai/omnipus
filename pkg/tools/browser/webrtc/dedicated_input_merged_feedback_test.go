@@ -24,6 +24,7 @@ func TestMergedWheelsFinishThroughLastSequence(t *testing.T) {
 	})
 	require.Equal(t, "ready", f.state(t))
 	first := progressText(0, 1)
+	first.TabId = "t1"
 	f.send(t, first)
 	select {
 	case got := <-seen:
@@ -34,6 +35,7 @@ func TestMergedWheelsFinishThroughLastSequence(t *testing.T) {
 	w, h := 800.0, 600.0
 	for _, wheel := range []generated.BrowserInputFrame{pressureWheel(2, 0, 10), pressureWheel(3, 0, 20)} {
 		wheel.CaptureWidth, wheel.CaptureHeight = &w, &h
+		wheel.TabId = "t1"
 		f.send(t, wheel)
 	}
 	ticker := time.NewTicker(time.Millisecond)
@@ -61,6 +63,7 @@ func TestMergedWheelsFinishThroughLastSequence(t *testing.T) {
 	select {
 	case wheel := <-seen:
 		require.Equal(t, "wheel", wheel.Kind)
+		require.Equal(t, "t1", wheel.TabId)
 		require.Equal(t, 30.0, *wheel.DeltaY, "both pending steps must reach Chrome in the one command")
 	case <-f.ctx.Done():
 		t.Fatal("merged wheel never dispatched")
@@ -83,11 +86,13 @@ func TestMergedWheelsFinishThroughLastSequence(t *testing.T) {
 			t.Fatal("merged wheel did not finish through the last sequence")
 		}
 	}
-	f.send(t, progressText(0, 4))
+	wantFresh := progressText(0, 4)
+	wantFresh.TabId = "t1"
+	f.send(t, wantFresh)
 	f.next(t, feedbackPacket(8, 0, 4, false))
 	select {
 	case fresh := <-seen:
-		require.Equal(t, progressText(0, 4), fresh)
+		require.Equal(t, wantFresh, fresh)
 	case <-f.ctx.Done():
 		t.Fatal("next input did not reach the browser")
 	}
