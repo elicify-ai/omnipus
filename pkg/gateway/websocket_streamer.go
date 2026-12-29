@@ -902,25 +902,24 @@ func (wsf *wsStreamerFinalize) publishDone() {
 		// Close the model's narration before the distinct system row arrives.
 		wsf.publishSystemNotice()
 	}
-	if wsf.s.channel != nil {
-		// Hand the channel this turn's identity BEFORE the markStreamed
-		// decision below, regardless of it: the cases markStreamed skips
-		// (a distinct terminal notice after already-persisted narration; a
-		// turn that streamed no tokens at all) are exactly the ones whose
-		// delivery falls through to Send(), which needs this to stamp its
-		// own frame — see webchatChannel.turnIdentity's doc comment.
-		wsf.s.statsMu.Lock()
-		finalizedID := wsf.s.finalizedMessageID
-		wsf.s.statsMu.Unlock()
-		wsf.s.channel.recordTurnIdentity(wsf.s.chatID, wsf.turnID, finalizedID)
+	wsf.recordOutboundState()
+}
+
+func (wsf *wsStreamerFinalize) recordOutboundState() {
+	c := wsf.s.channel
+	if c == nil {
+		return
 	}
-	// Suppress Send only when streaming already covered the final outcome.
-	// Earlier narration must not suppress a separate terminal notice; nor
-	// should an empty stream suppress the outbound fallback.
-	// Text published past a claimed Stop (#1534) still counts as streamed.
+	wsf.s.statsMu.Lock()
+	finalizedID := wsf.s.finalizedMessageID
+	wsf.s.statsMu.Unlock()
+	// Suppress Send only when streaming covered the outcome. Pair the mark
+	// and turn identity in one write so a cleanup cannot mistake their owner.
 	streamedAny := wsf.accumulated != "" || wsf.publishedAfterCut > 0
-	if wsf.s.channel != nil && (wsf.systemNotice != nil || (streamedAny && wsf.pendingFinalContent == "")) {
-		wsf.s.channel.markStreamed(wsf.s.chatID)
+	if wsf.systemNotice != nil || (streamedAny && wsf.pendingFinalContent == "") {
+		c.markStreamed(wsf.s.chatID, turnIdentity{turnID: wsf.turnID, messageID: finalizedID})
+	} else {
+		c.recordTurnIdentity(wsf.s.chatID, wsf.turnID, finalizedID)
 	}
 }
 

@@ -17,7 +17,8 @@ export function BrowserLiveRetryStatus({
 }: {
   displayError: string | null
   idleMessage: string
-  onRetry: () => void
+  /** Without it no Retry is shown (a message that Retry cannot fix). */
+  onRetry?: () => void
   retryTestId: string
   // The overlay this renders inside (the "waiting for first frame" case) is
   // `pointer-events-none` so it doesn't intercept clicks meant for the video
@@ -30,14 +31,16 @@ export function BrowserLiveRetryStatus({
       <>
         <WarningCircle size={22} className="text-[var(--color-error)]" />
         <p className="max-w-full [overflow-wrap:anywhere] text-[var(--color-error)]">{displayError}</p>
-        <Button
-          variant="outline"
-          onClick={onRetry}
-          data-testid={retryTestId}
-          className={cn(RETRY_BTN, retryButtonPointerEventsAuto && 'pointer-events-auto')}
-        >
-          Retry
-        </Button>
+        {onRetry && (
+          <Button
+            variant="outline"
+            onClick={onRetry}
+            data-testid={retryTestId}
+            className={cn(RETRY_BTN, retryButtonPointerEventsAuto && 'pointer-events-auto')}
+          >
+            Retry
+          </Button>
+        )}
       </>
     )
   }

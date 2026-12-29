@@ -176,7 +176,10 @@ func TestLiveDeathWatcherRetainsOriginalSource(t *testing.T) {
 				if documentWatch == nil {
 					t.Fatal("attachment did not install a document watch for the forced refresh failure")
 				}
-				documentWatch.emitFailure(liveDocumentRefreshFailureMessage)
+				logs := recordDocumentDiagnostics(t)
+				cause := "document refresh failed before the old death watcher was canceled"
+				documentWatch.reportFailure(nil, fmt.Errorf("%s", cause))
+				require.Equal(t, 1, countDocumentDiagnostics(t, logs, documentDiagnosticContains(cause)), "the prior refresh failure must run before testing the old death watcher")
 			}
 			previousCancel() // Its goroutine sees a different installed listen context and exits.
 			if scenario == "current_death_pending_document" {

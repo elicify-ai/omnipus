@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { randomInt } from 'node:crypto';
 import { expect, test } from '@playwright/test';
 import { browserLivePanel, selectAgent } from '../e2e/fixtures/selectors';
-import { installPixels, instrumentRoutes, point, routeEvidence, stateIs, type InputState } from './input-connection-probe';
+import { inputSocketWindows, installPixels, instrumentV2Routes, isV2InputRoute, point, routeEvidence, stateIs, type InputState } from './input-connection-probe';
 
 const fixture = fs.readFileSync(fileURLToPath(new URL('./wheel-continuation-fixture.html', import.meta.url)), 'utf8');
 const target = new URL(JSON.parse(fs.readFileSync(process.env.BROWSER_INPUT_FIXTURE_CONFIG!, 'utf8')).url);
@@ -14,7 +14,8 @@ test('one slow wheel retains every continuation and subsequent input', async ({ 
   let state: InputState = { nonce: randomInt(1, 65536), clicks: 0, downs: 0, ups: 0, held: 0, scroll: 0, drags: 0, errors: 0, text: '' };
   const errors: string[] = [], marks: Array<{ label: string; at: string }> = [];
   page.on('pageerror', error => errors.push(error.message));
-  await instrumentRoutes(page);
+  await instrumentV2Routes(page);
+  const socketInput = inputSocketWindows(page);
   const ready = async () => {
     await expect(page.locator('[data-input-mode="dedicated"]')).toHaveAttribute('data-input-state', 'ready');
     await expect(browserLivePanel(page).getByRole('status').filter({ hasText: /Waiting for the current page|Pointer input is unavailable|Browser input is unavailable|Reconnecting video to restore browser input/ })).toHaveCount(0);
@@ -31,6 +32,7 @@ test('one slow wheel retains every continuation and subsequent input', async ({ 
     const address = page.getByRole('textbox', { name: 'Address bar' });
     await address.fill(url.href); await address.press('Enter');
     await installPixels(page); await stateIs(page, state); await ready();
+    await socketInput.start('wheel continuation, click and text');
     const wheel = await point(page, .25, .86);
     await page.mouse.click(wheel.x, wheel.y);
     state = { ...state, downs: 1, ups: 1 };
@@ -62,10 +64,11 @@ test('one slow wheel retains every continuation and subsequent input', async ({ 
     await page.mouse.click(text.x, text.y); await page.keyboard.insertText('@é');
     state = { ...state, text: '@é', downs: 3, ups: 3 };
     await stateIs(page, state); await ready();
+    await socketInput.end();
     const routes = (await routeEvidence(page)).routes;
     expect(routes.filter(row => row.kind === 'wheel')).toHaveLength(21);
-    expect(routes.filter(row => row.route === 'websocket')).toEqual([]);
-    expect(routes.every(row => row.encoding === 'binary-v1')).toBe(true);
+    expect([...routes.filter(row => row.route === 'websocket'), ...socketInput.unexpectedSends()], 'no browser WebSocket sends in input windows').toEqual([]);
+    expect(routes.every(isV2InputRoute), 'native input packets use the v2 layout').toBe(true);
     const states = await page.evaluate(() => (window as unknown as { __wheelStates: string[] }).__wheelStates);
     expect(states.every(value => value === 'ready')).toBe(true);
     expect(errors).toEqual([]);

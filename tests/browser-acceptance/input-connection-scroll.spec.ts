@@ -1,9 +1,9 @@
 import fs from 'node:fs/promises';
 import { expect, test, type Page } from '@playwright/test';
 import { browserLivePanel, browserLiveVideo, selectAgent } from '../e2e/fixtures/selectors';
-import { installPixels, instrumentRoutes, routeEvidence } from './input-connection-probe';
-type Wheel = { route: string; x: number; y: number };
-type LandingWindow = Window & { __landingProof: { wheels: Wheel[]; url: string } };
+import { installPixels, instrumentRoutes, readV2InputPacket, routeEvidence } from './input-connection-probe';
+type Wheel = { route: string; ordered: boolean; x: number; y: number };
+type LandingWindow = Window & { __landingProof: { url: string } };
 const target = 'https://www.w3.org/TR/2025/REC-webrtc-20250313/';
 async function sample(page: Page) {
   return browserLiveVideo(page).evaluate(node => {
@@ -17,43 +17,31 @@ async function sample(page: Page) {
   });
 }
 const difference = (a: number[], b: number[]) => a.reduce((sum, v, i) => sum + Math.abs(v - b[i]), 0) / a.length;
-for (const mode of ['websocket', 'dedicated'] as const) test(`${mode}: real documentation page scrolls down and returns through the stated input route`, async ({ page }, info) => {
+// #2334 §3a: even the old URL selector cannot opt into a WebSocket input route.
+for (const mode of ['websocket', 'dedicated'] as const) test(`${mode} selector: real documentation page scrolls down and returns via ordered v2 input only`, async ({ page }, info) => {
   const errors: string[] = [], checkpoints: string[] = [];
   let downDifference: number | undefined, returnedDifference: number | undefined;
   let downVisibleChangeMs: number | undefined, returnToInitialPictureMs: number | undefined;
+  let wheels: Wheel[] = [];
+  let baseline: { routes: number; wheels: number; browserSocketSends: number } | undefined;
   page.on('pageerror', error => errors.push(error.message));
   await instrumentRoutes(page);
   await page.addInitScript(() => {
-    const probe = { wheels: [] as Wheel[], url: '' };
+    const probe = { url: '' };
     (window as unknown as LandingWindow).__landingProof = probe;
-    const record = (route: string, data: unknown) => {
-      if (typeof data !== 'string') return;
-      let f; try { f = JSON.parse(data); } catch { return; }
-      if (f.type === 'browser_input' && f.kind === 'wheel') probe.wheels.push({ route, x: f.delta_x, y: f.delta_y });
-    };
-    const NativePeer = window.RTCPeerConnection;
-    window.RTCPeerConnection = class extends NativePeer {
-      createDataChannel(label: string, options?: RTCDataChannelInit) {
-        const channel = super.createDataChannel(label, options), send = channel.send.bind(channel);
-        channel.send = ((data: string) => { send(data); record(label, data); }) as typeof channel.send;
-        return channel;
-      }
-    };
     const NativeSocket = window.WebSocket;
     window.WebSocket = class extends NativeSocket {
-      private browserSocket: boolean;
       constructor(...args: ConstructorParameters<typeof NativeSocket>) {
-        super(...args); this.browserSocket = new URL(String(args[0]), location.href).pathname === '/api/v1/browser/ws';
-        if (this.browserSocket) this.addEventListener('message', event => {
+        super(...args);
+        if (new URL(String(args[0]), location.href).pathname === '/api/v1/browser/ws') this.addEventListener('message', event => {
           let f; try { f = JSON.parse(event.data); } catch { return; }
           if (f.type === 'browser_tabs') probe.url = f.tabs?.[f.active_index]?.url ?? '';
         });
       }
-      send(data: Parameters<WebSocket['send']>[0]) { super.send(data); if (this.browserSocket) record('websocket', data); }
     };
   });
   const ready = async () => {
-    if (mode === 'dedicated') await expect(page.locator('[data-input-mode="dedicated"]')).toHaveAttribute('data-input-state', 'ready');
+    await expect(page.locator('[data-input-mode="dedicated"]')).toHaveAttribute('data-input-state', 'ready');
     await expect(browserLivePanel(page).getByRole('status').filter({ hasText: /Waiting for the current page|Pointer input is unavailable|Browser input is unavailable|Reconnecting video to restore browser input/ })).toHaveCount(0);
     await expect(browserLivePanel(page).getByRole('alert')).toHaveCount(0);
     await expect.poll(() => browserLiveVideo(page).evaluate(v => (v as HTMLVideoElement).readyState)).toBeGreaterThanOrEqual(2);
@@ -75,6 +63,8 @@ for (const mode of ['websocket', 'dedicated'] as const) test(`${mode}: real docu
     const bounds = await browserLiveVideo(page).boundingBox();
     if (!bounds) throw Error('Visible live-video bounds required');
     await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+    const beforeScroll = await routeEvidence(page);
+    baseline = { routes: beforeScroll.routes.length, wheels: beforeScroll.wheelPackets.length, browserSocketSends: beforeScroll.browserSocketSends };
     const downStarted = performance.now();
     await page.mouse.wheel(0, 900); await page.mouse.wheel(0, 900);
     // Luma difference distinguishes a material streamed-picture change from codec noise.
@@ -91,19 +81,31 @@ for (const mode of ['websocket', 'dedicated'] as const) test(`${mode}: real docu
     returnedDifference = difference(original, await sample(page));
     await browserLiveVideo(page).screenshot({ path: info.outputPath('landing-returned.png') });
     checkpoints.push('streamed-content-returned');
-    const wheels = await page.evaluate(() => (window as unknown as LandingWindow).__landingProof.wheels);
-    expect([...new Set(wheels.map(w => w.route))]).toEqual([mode === 'dedicated' ? 'input-reliable' : 'websocket']);
+    const afterScroll = await routeEvidence(page);
+    expect(afterScroll.browserSocketSends, 'no browser WebSocket send during scroll and return').toBe(baseline.browserSocketSends);
+    const packets = afterScroll.wheelPackets.slice(baseline.wheels);
+    expect(afterScroll.routes.slice(baseline.routes).filter(frame => frame.kind === 'wheel').map(({ route, encoding, bytes }) => ({ route, encoding, bytes })),
+      'every wheel observed during scroll and return has a captured v2 packet').toEqual(packets.map(packet => ({ route: packet.route, encoding: 'binary-v2', bytes: packet.bytes.length })));
+    wheels = packets.map(({ route, ordered, bytes }) => {
+      const frame = readV2InputPacket(bytes);
+      if (frame.kind !== 'wheel' || frame.delta_x === undefined || frame.delta_y === undefined) {
+        throw Error('Expected a binary v2 wheel packet with both deltas');
+      }
+      return { route, ordered, x: frame.delta_x, y: frame.delta_y };
+    });
+    expect([...new Set(wheels.map(w => w.route))], 'v2 wheel packets must use only input-reliable').toEqual(['input-reliable']);
+    expect([...new Set(wheels.map(w => w.ordered))], 'the actual native input channel must be ordered').toEqual([true]);
     expect(wheels.every(w => w.x === 0 && Number.isFinite(w.y))).toBe(true);
     expect(wheels.filter(w => w.y > 0).reduce((sum, w) => sum + w.y, 0)).toBe(1800);
     expect(wheels.filter(w => w.y < 0).reduce((sum, w) => sum + w.y, 0)).toBe(-1800);
-    expect((await routeEvidence(page)).sameMedia).toBe(true); expect(errors).toEqual([]);
+    expect(afterScroll.sameMedia).toBe(true); expect(errors).toEqual([]);
     expect(downVisibleChangeMs).toBeGreaterThan(0); expect(returnToInitialPictureMs).toBeGreaterThan(0);
   } finally {
     await fs.mkdir(info.outputDir, { recursive: true });
-    const wheels = await page.evaluate(() => (window as unknown as LandingWindow).__landingProof).catch(() => null);
+    const locationProof = await page.evaluate(() => (window as unknown as LandingWindow).__landingProof).catch(() => null);
     const routes = await routeEvidence(page).catch(() => null);
     let cleanupError: string | null = null;
     try { await page.getByRole('button', { name: 'Close live browser panel', exact: true }).click({ timeout: 5000 }); } catch { cleanupError = 'Panel close failed; context teardown follows'; }
-    await fs.writeFile(info.outputPath('landing-evidence.json'), JSON.stringify({ mode, target, provenance: JSON.parse(await fs.readFile(process.env.BROWSER_INPUT_PROVENANCE!, 'utf8')), checkpoints, errors, cleanupError, wheels, routes, downDifference, returnedDifference, scrollFeedback: { downVisibleChangeMs, returnToInitialPictureMs, clock: 'runner performance.now', pollIntervalsMs: [25, 50, 100] }, limits: ['Visual scroll-and-return feedback; screenshots require review.', 'Outgoing wheel totals do not prove an exact remote scroll offset because page bounds clamp scrolling.', 'Luma threshold is a visual-change heuristic, not OCR or DOM confirmation.', 'Timing starts after navigation, picture readiness and pointer placement; it includes two wheel commands, viewer/runner overhead and sampled-image polling.', 'These are observed visual-feedback/catch-up durations, not pure transport latency, exact scroll-offset completion or a statistical performance gate.'] }, null, 2));
+    await fs.writeFile(info.outputPath('landing-evidence.json'), JSON.stringify({ mode, target, provenance: JSON.parse(await fs.readFile(process.env.BROWSER_INPUT_PROVENANCE!, 'utf8')), checkpoints, errors, cleanupError, wheels: locationProof && { ...locationProof, wheels }, routes, baseline, downDifference, returnedDifference, scrollFeedback: { downVisibleChangeMs, returnToInitialPictureMs, clock: 'runner performance.now', pollIntervalsMs: [25, 50, 100] }, limits: ['Visual scroll-and-return feedback; screenshots require review.', 'Outgoing wheel totals do not prove an exact remote scroll offset because page bounds clamp scrolling.', 'Luma threshold is a visual-change heuristic, not OCR or DOM confirmation.', 'Timing starts after navigation, picture readiness and pointer placement; it includes two wheel commands, viewer/runner overhead and sampled-image polling.', 'These are observed visual-feedback/catch-up durations, not pure transport latency, exact scroll-offset completion or a statistical performance gate.'] }, null, 2));
   }
 });

@@ -8,6 +8,7 @@ var errBrowserSessionChanged = errors.New("browser: session changed during targe
 // waiting for the operation that lifecycle removal is intended to interrupt.
 func (m *BrowserManager) retireTabCommandsLocked(sessionID string) {
 	delete(m.pending, sessionID)
+	m.endOpeningLocked(sessionID, nil)
 	delete(m.pendingTabNotifications, sessionID)
 	if gate := m.tabCommands[sessionID]; gate != nil {
 		gate.retired = true

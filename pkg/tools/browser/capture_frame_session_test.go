@@ -22,11 +22,11 @@ func TestCaptureFrameSessionRejectsReplacementClaims(t *testing.T) {
 	if !first.CommitFrameBoundary(1, "page-a", 0) || !second.CommitFrameBoundary(1, "page-a", 0) {
 		t.Fatal("matching frame boundary was rejected")
 	}
-	if !first.AcceptsInputGeneration(a.CaptureID, 1) || second.AcceptsInputGeneration(a.CaptureID, 1) {
-		t.Fatal("replacement capture accepted an old capture's otherwise matching claim")
+	if got := first.FrameState(); !got.Ready || got.CaptureID != a.CaptureID || got.Generation != a.Generation {
+		t.Fatalf("first published picture lost its identity: %+v", got)
 	}
-	if first.AcceptsInputGeneration("", 1) || first.AcceptsInputGeneration(a.CaptureID, 0) {
-		t.Fatal("missing capture or generation bypassed the gate")
+	if got := second.FrameState(); !got.Ready || got.CaptureID != b.CaptureID || got.Generation != b.Generation {
+		t.Fatalf("replacement published picture with the wrong identity: %+v", got)
 	}
 }
 
@@ -72,8 +72,8 @@ func TestCaptureFrameSessionObserverCanReadState(t *testing.T) {
 	cs.mu.Lock()
 	cs.stopped = true
 	cs.mu.Unlock()
-	if cs.AcceptsInputGeneration(transition.CaptureID, transition.Generation) || cs.CommitFrameBoundary(transition.Generation, "page-a", 124) {
-		t.Fatal("stopped capture authorized input or committed media")
+	if cs.CommitFrameBoundary(transition.Generation, "page-a", 124) {
+		t.Fatal("stopped capture committed media")
 	}
 	if _, err := cs.BeginFrameTransition("page-b", 800, 600, 1); err == nil {
 		t.Fatal("stopped capture accepted transition")

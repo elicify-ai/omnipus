@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"reflect"
+	"slices"
 	"sync"
 	"time"
 
@@ -18,17 +19,31 @@ import (
 // satisfied, which loses nothing — the binary input decoder caps integral
 // fields at math.MaxInt32 on those platforms before a frame reaches this
 // queue, and no legitimate epoch comes near 2^31 counters because every
-// control-epoch pause resets reliable, hover, and barrier to zero.
+// control epoch counts reliable, hover, and barrier from zero.
 const maxInputSequence int64 = 1<<53 - 1
 
-// Bound waiting work independently of the active browser operation deadline.
-const reliableInputMaxWait = time.Second
+// InputLimit is the longest an input may wait, and the longest it may run. It is
+// one limit for every kind of input, also where the input is carried out.
+const InputLimit = 3 * time.Second
+
+const (
+	inputDropExpired  = "reliable input queue expired"
+	inputDropCapacity = "reliable input queue full"
+)
+
+const (
+	heldReleaseAttempts   = 3
+	heldReleaseRetryDelay = 250 * time.Millisecond
+	heldReleaseFailed     = "Previous input release failed. Retry input."
+)
 
 type queuedDedicatedInput struct {
 	frame                                         generated.BrowserInputFrame
 	enqueued                                      time.Time
 	firstReliableSeq, lastReliableSeq, inputCount int
-	continuation                                  bool
+	// refused is set for an input that keeps its place in the order but is
+	// never dispatched.
+	refused bool
 }
 
 // InputQueueTiming describes admitted inputs represented by one serial dispatch.
@@ -40,31 +55,73 @@ type InputQueueTiming struct {
 	InputCount       int
 }
 
-// dedicatedInputQueue merges one reliable FIFO and one replaceable hover slot.
-// Only its worker dispatches browser operations. Epoch retirement cancels that
-// worker before returning; callers join done before applying a control change.
-type dedicatedInputQueue struct {
-	mu                               sync.Mutex
-	parent                           context.Context
-	peer, control                    int
+// inputLane is the numbering of one control epoch. A command and the inputs
+// made after it travel on different connections, so inputs of a later epoch
+// can arrive, and are numbered, before their command is applied.
+type inputLane struct {
 	reliable, hoverSequence, barrier int
 	held                             map[string]bool
-	paused, closed, expired          bool
-	ctx                              context.Context
-	cancel                           context.CancelFunc
-	done                             chan struct{}
-	wake                             chan struct{}
-	frames                           []queuedDedicatedInput
-	hover                            *queuedDedicatedInput
-	sink                             func(context.Context, generated.BrowserInputFrame)
-	fail                             func(string)
-	controlFailure                   func(int, string)
-	activeDispatchBudget             time.Duration
-	active                           *queuedDedicatedInput
-	activeDeadline                   time.Time
-	expiry                           *time.Timer
-	observeQueue                     func(generated.BrowserInputFrame, InputQueueTiming)
-	dropNoted                        map[string]bool // silent-suppression paths already reported (diagnostic)
+}
+
+// inputReport is one message for the panel. finished means that every input up
+// to seq has ended; otherwise the inputs up to seq were dropped, and lost says
+// whether any of them had not started.
+type inputReport struct {
+	control, seq   int
+	finished, lost bool
+}
+
+type inputDropNotice struct {
+	control int
+	reason  string
+	waited  time.Duration
+}
+
+// dedicatedInputQueue merges one reliable FIFO and one replaceable hover slot.
+// Only its worker dispatches browser operations. A control change cancels that
+// worker before returning; callers join done before applying the change. A drop
+// replaces only the input source: the worker releases everything the old source
+// held and then goes on with the same connection.
+type dedicatedInputQueue struct {
+	mu            sync.Mutex
+	parent        context.Context
+	peer, control int
+	inputLane
+	future         map[int]*inputLane // epochs whose command has not been applied
+	paused, closed bool
+
+	work     context.Context // lifetime of the current worker
+	stopWork context.CancelFunc
+	done     chan struct{}
+	wake     chan struct{}
+
+	ctx         context.Context // source of the inputs being dispatched
+	cancel      context.CancelFunc
+	rateRefused *inputRateRefusal
+	retired     context.Context // dropped source whose held input is not released yet
+
+	frames               []queuedDedicatedInput
+	hover                *queuedDedicatedInput
+	active               *queuedDedicatedInput
+	activeDeadline       time.Time
+	cutOff               bool // active reached its limit and its source is canceled
+	renewSource          bool // replace the source once active has ended
+	activeDispatchBudget time.Duration
+	expiry               *time.Timer
+
+	drops   []inputReport // waiting inputs dropped while active still runs
+	refused *inputReport  // refusal for too many at once, still open to merging
+	outbox  []inputReport
+	notices []inputDropNotice
+	flushMu sync.Mutex // keeps reports in outbox order; taken before mu
+
+	sink         func(context.Context, generated.BrowserInputFrame)
+	fail         func(string)
+	send         func(inputReport) error
+	releaseHeld  func(ctx, retired context.Context) error
+	observeDrop  func(control int, reason string, waited time.Duration)
+	observeQueue func(generated.BrowserInputFrame, InputQueueTiming)
+	dropNoted    map[string]bool // silent-suppression paths already reported (diagnostic)
 }
 
 // noteDropLocked reports, at most once per distinct reason per queue, a frame
@@ -75,7 +132,7 @@ type dedicatedInputQueue struct {
 // shard's input failures wore: every hop instrumented and clean, zero frames
 // dispatched, nothing anywhere saying why. One Warn line per reason bounds
 // the noise while making the silent paths observable.
-func (q *dedicatedInputQueue) noteDropLocked(reason string) {
+func (q *dedicatedInputQueue) noteDropLocked(reason, detail string) {
 	if q.dropNoted == nil {
 		q.dropNoted = make(map[string]bool)
 	}
@@ -83,235 +140,386 @@ func (q *dedicatedInputQueue) noteDropLocked(reason string) {
 		return
 	}
 	q.dropNoted[reason] = true
-	dedicatedInputLogf("input frame silently NOT enqueued: %s", reason)
+	dedicatedInputLogf("input frame NOT enqueued: %s (%s) — further ones are not logged", reason, detail)
 }
 
 func newDedicatedInputQueue(parent context.Context, peer, control int, sink func(context.Context, generated.BrowserInputFrame), fail func(string)) *dedicatedInputQueue {
-	q := &dedicatedInputQueue{parent: parent, peer: peer, control: control, held: make(map[string]bool), sink: sink, fail: fail}
+	q := &dedicatedInputQueue{parent: parent, peer: peer, control: control, inputLane: newInputLane(), future: make(map[int]*inputLane), sink: sink, fail: fail}
 	q.startLocked()
 	return q
 }
+
+func newInputLane() inputLane { return inputLane{held: make(map[string]bool)} }
+
 func (q *dedicatedInputQueue) setActiveDispatchBudget(budget time.Duration) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	q.activeDispatchBudget = budget
 }
 
-func (q *dedicatedInputQueue) startLocked() {
-	q.ctx, q.cancel = context.WithCancel(q.parent)
-	q.done = make(chan struct{})
-	q.wake = make(chan struct{}, 1)
-	go q.run(q.ctx, q.done, q.wake)
-}
-func (q *dedicatedInputQueue) run(ctx context.Context, done chan struct{}, wake <-chan struct{}) {
-	defer close(done)
-	for {
-		q.mu.Lock()
-		if ctx.Err() != nil || q.ctx != ctx {
-			q.mu.Unlock()
-			return
-		}
-		var queued queuedDedicatedInput
-		found := false
-		if deadline := q.expiryDeadlineLocked(); !deadline.IsZero() && !time.Now().Before(deadline) {
-			control, handler := q.control, q.controlFailure
-			q.expireLocked()
-			q.mu.Unlock()
-			q.reportExpiry(control, handler)
-			return
-		}
-		if len(q.frames) > 0 {
-			queued = q.frames[0]
-			q.frames[0] = queuedDedicatedInput{}
-			q.frames = q.frames[1:]
-			found = true
-		} else if q.hover != nil {
-			queued = *q.hover
-			q.hover = nil
-			found = true
-		}
-		if found {
-			q.active = &queued
-			q.activeDeadline = time.Time{}
-			if (queued.frame.Kind == "wheel" || inputTransition(queued.frame.Kind)) && q.activeDispatchBudget > 0 {
-				q.activeDeadline = time.Now().Add(q.activeDispatchBudget)
-			}
-			q.armExpiryLocked()
-		}
-		observer := q.observeQueue
-		q.mu.Unlock()
-		if found {
-			if ctx.Err() == nil {
-				if observer != nil {
-					observer(queued.frame, InputQueueTiming{EnqueuedAt: queued.enqueued, FirstReliableSeq: queued.firstReliableSeq, LastReliableSeq: queued.lastReliableSeq, InputCount: queued.inputCount})
-				}
-				if ctx.Err() == nil {
-					q.sink(ctx, queued.frame)
-				}
-			}
-			q.mu.Lock()
-			if q.ctx != ctx || ctx.Err() != nil {
-				q.mu.Unlock()
-				return
-			}
-			if !q.activeDeadline.IsZero() && !time.Now().Before(q.activeDeadline) {
-				control, handler := q.control, q.controlFailure
-				q.expireLocked()
-				q.mu.Unlock()
-				q.reportExpiry(control, handler)
-				return
-			}
-			if q.compatibleContinuationLocked() {
-				q.frames[0].continuation = true
-			}
-			q.active, q.activeDeadline = nil, time.Time{}
-			q.armExpiryLocked()
-			q.mu.Unlock()
-			continue
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-wake:
-		}
-	}
-}
-
-// One compatible wheel or exact press release may wait for its active
-// operation's original deadline. Mixed actions retain the oldest-entry deadline.
-func (q *dedicatedInputQueue) compatibleContinuationLocked() bool {
-	if q.active == nil || q.activeDeadline.IsZero() || len(q.frames) != 1 || len(q.held) != 0 {
-		return false
-	}
-	active := *q.active
-	return mergePendingWheel(&active, q.frames[0].frame) || matchingPressRelease(active.frame, q.frames[0].frame)
-}
-
-// A release exception never merges or replays either event. It only keeps the
-// sole matching release eligible until the active press's existing deadline.
-func matchingPressRelease(press, release generated.BrowserInputFrame) bool {
-	if (press.Kind != "mouse_down" || release.Kind != "mouse_up") && (press.Kind != "key_down" || release.Kind != "key_up") {
-		return false
-	}
-	if press.CaptureId == nil || *press.CaptureId == "" || press.CaptureGeneration == nil || *press.CaptureGeneration <= 0 ||
-		press.ReliableSeq == nil || release.ReliableSeq == nil || *release.ReliableSeq != *press.ReliableSeq+1 ||
-		press.GestureBarrier == nil || release.GestureBarrier == nil || *release.GestureBarrier != *press.GestureBarrier+1 {
-		return false
-	}
-	a, b := press, release
-	if press.Kind == "mouse_down" {
-		if press.Button == nil || (*press.Button != "left" && *press.Button != "middle" && *press.Button != "right") || press.X == nil || press.Y == nil {
-			return false
-		}
-	} else {
-		// Physical identity survives layout-dependent changes to key/keyCode.
-		// Without it, retain the ordinary queue deadline instead of guessing.
-		if press.Code == nil || *press.Code == "" || release.Code == nil || *press.Code != *release.Code {
-			return false
-		}
-		a.Key, b.Key, a.KeyCode, b.KeyCode = nil, nil, nil, nil
-		if release.Text != nil {
-			return false
-		}
-		// Printable text belongs to the press; compare without changing delivery.
-		a.Text = nil
-		modifier := 0
-		switch *press.Code {
-		case "AltLeft", "AltRight":
-			modifier = 1
-		case "ControlLeft", "ControlRight":
-			modifier = 2
-		case "MetaLeft", "MetaRight":
-			modifier = 4
-		case "ShiftLeft", "ShiftRight":
-			modifier = 8
-		}
-		before, after := 0, 0
-		if press.Modifiers != nil {
-			before = *press.Modifiers
-		}
-		if release.Modifiers != nil {
-			after = *release.Modifiers
-		}
-		if before&^modifier != after&^modifier {
-			return false
-		}
-		a.Modifiers, b.Modifiers = nil, nil
-	}
-	a.Kind, b.Kind = "", ""
-	a.ReliableSeq, b.ReliableSeq, a.GestureBarrier, b.GestureBarrier = nil, nil, nil, nil
-	return reflect.DeepEqual(a, b)
-}
-
-func (q *dedicatedInputQueue) expiryDeadlineLocked() time.Time {
-	deadline := q.activeDeadline
-	if len(q.frames) == 0 || q.compatibleContinuationLocked() {
-		return deadline
-	}
-	if len(q.frames) == 1 && q.frames[0].continuation {
-		return deadline
-	}
-	waiting := q.frames[0].enqueued.Add(reliableInputMaxWait)
-	if deadline.IsZero() || waiting.Before(deadline) {
-		return waiting
-	}
-	return deadline
-}
-
-// This timer also bounds hung active wheel/press/release sinks, independently of whether
-// its implementation cooperates with its own browser-operation timeout.
-func (q *dedicatedInputQueue) armExpiryLocked() {
-	q.stopExpiryLocked()
-	deadline := q.expiryDeadlineLocked()
-	if deadline.IsZero() {
-		return
-	}
-	source := q.ctx
-	q.expiry = time.AfterFunc(time.Until(deadline), func() {
-		q.mu.Lock()
-		if q.closed || q.paused || q.ctx != source || source.Err() != nil || q.expiryDeadlineLocked() != deadline {
-			q.mu.Unlock()
-			return
-		}
-		control, handler := q.control, q.controlFailure
-		q.expireLocked()
-		q.mu.Unlock()
-		q.reportExpiry(control, handler)
-	})
-}
-func (q *dedicatedInputQueue) stopExpiryLocked() {
-	if q.expiry != nil {
-		q.expiry.Stop()
-		q.expiry = nil
-	}
-}
-func (q *dedicatedInputQueue) reportExpiry(control int, handler func(int, string)) {
-	if handler != nil {
-		handler(control, "reliable input queue expired")
-	} else if q.fail != nil {
-		q.fail("reliable input queue expired")
-	}
-}
-func (q *dedicatedInputQueue) expireLocked() {
-	q.paused, q.expired = true, true
-	q.cancel()
-	q.frames = nil
-	q.active, q.activeDeadline = nil, time.Time{}
-	q.hover = nil
-	q.stopExpiryLocked()
-}
 func (q *dedicatedInputQueue) setTimingObserver(observer func(generated.BrowserInputFrame, InputQueueTiming)) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	q.observeQueue = observer
 }
 
+func (q *dedicatedInputQueue) startLocked() {
+	q.work, q.stopWork = context.WithCancel(q.parent)
+	q.done = make(chan struct{})
+	q.wake = make(chan struct{}, 1)
+	q.renewSourceLocked()
+	go q.run(q.work, q.done, q.wake)
+}
+
+// renewSourceLocked starts a source for the inputs that follow. All inputs of
+// one source see the same context: held input is recorded under it.
+func (q *dedicatedInputQueue) renewSourceLocked() {
+	q.rateRefused = &inputRateRefusal{}
+	q.ctx, q.cancel = context.WithCancel(context.WithValue(q.work, inputRateRefusalKey{}, q.rateRefused))
+}
+
+func (q *dedicatedInputQueue) run(work context.Context, done chan struct{}, wake <-chan struct{}) {
+	defer close(done)
+	for work.Err() == nil {
+		if !q.releaseRetired(work) {
+			return
+		}
+		if q.dispatchNext(work) {
+			continue
+		}
+		select {
+		case <-work.Done():
+		case <-wake:
+		}
+	}
+}
+
+// dispatchNext runs the next input, if there is one, and settles its reports.
+func (q *dedicatedInputQueue) dispatchNext(work context.Context) bool {
+	q.mu.Lock()
+	if work.Err() != nil {
+		q.mu.Unlock()
+		return false
+	}
+	if q.expireLocked(time.Now()) {
+		q.armExpiryLocked()
+		q.mu.Unlock()
+		q.flush()
+		return true
+	}
+	if q.retired != nil {
+		q.mu.Unlock()
+		return true
+	}
+	next := q.takeLocked()
+	if next == nil {
+		q.mu.Unlock()
+		return false
+	}
+	budget := q.activeDispatchBudget
+	if budget <= 0 {
+		budget = InputLimit
+	}
+	q.active, q.activeDeadline = next, time.Now().Add(budget)
+	q.rateRefused.refused.Store(false)
+	source, observer := q.ctx, q.observeQueue
+	q.armExpiryLocked()
+	q.mu.Unlock()
+	if !next.refused {
+		if observer != nil {
+			observer(next.frame, InputQueueTiming{EnqueuedAt: next.enqueued, FirstReliableSeq: next.firstReliableSeq, LastReliableSeq: next.lastReliableSeq, InputCount: next.inputCount})
+		}
+		if source.Err() == nil {
+			q.sink(source, next.frame)
+		}
+	}
+	q.mu.Lock()
+	q.expireLocked(time.Now())
+	if next.refused && next.frame.Kind == "mouse_up" {
+		// The button it should have let go must not stay pressed.
+		q.renewSource = true
+	}
+	q.endActiveLocked()
+	q.armExpiryLocked()
+	q.mu.Unlock()
+	q.flush()
+	return true
+}
+
+// takeLocked removes the next input of the current control epoch. Inputs whose
+// command has not been applied keep waiting without holding up the others.
+func (q *dedicatedInputQueue) takeLocked() *queuedDedicatedInput {
+	if i := q.nextFrameLocked(); i >= 0 {
+		next := q.frames[i]
+		q.frames = slices.Delete(q.frames, i, i+1)
+		return &next
+	}
+	next := q.hover
+	q.hover = nil
+	return next
+}
+
+func (q *dedicatedInputQueue) nextFrameLocked() int {
+	return slices.IndexFunc(q.frames, func(f queuedDedicatedInput) bool { return *f.frame.ControlEpoch == q.control })
+}
+
+// endActiveLocked settles the input that has just ended, and then every drop
+// that had to wait for it. A control change has already retired an input of the
+// epoch before it: that one gets no report of its own.
+func (q *dedicatedInputQueue) endActiveLocked() {
+	last, cutOff := q.active.lastReliableSeq, q.cutOff
+	q.active, q.activeDeadline, q.cutOff = nil, time.Time{}, false
+	if q.closed {
+		return
+	}
+	if last > 0 && !q.paused {
+		switch {
+		case q.rateRefused.refused.Load() && !cutOff:
+			q.refuseForRateLocked(last)
+		default:
+			q.reportLocked(inputReport{control: q.control, seq: last, finished: true})
+			if cutOff && len(q.drops) == 0 {
+				q.drops = append(q.drops, inputReport{control: q.control, seq: last})
+			}
+		}
+	}
+	q.settleLocked()
+}
+
+// refuseForRateLocked counts an input refused for too many at once as dropped.
+// Its report stays open while more inputs wait, so that a run of refusals gives
+// one report, ahead of the next finished input.
+func (q *dedicatedInputQueue) refuseForRateLocked(seq int) {
+	if q.refused != nil {
+		q.refused.seq = seq
+	} else {
+		q.refused = &inputReport{control: q.control, seq: seq, lost: true}
+	}
+	q.renewSource = true
+}
+
+// settleLocked publishes the drops once no input runs, and replaces their
+// source. While paused, the control change releases held input itself.
+func (q *dedicatedInputQueue) settleLocked() {
+	for _, drop := range q.drops {
+		q.reportLocked(drop)
+	}
+	q.drops = nil
+	if q.refused != nil && (q.paused || q.nextFrameLocked() < 0) {
+		q.outbox = append(q.outbox, *q.refused)
+		q.refused = nil
+	}
+	if !q.renewSource || q.paused {
+		q.renewSource = false
+		return
+	}
+	q.renewSource = false
+	q.cancel()
+	// An earlier source still waiting for its release blocks all dispatch, so
+	// the one replaced here cannot have held anything.
+	if q.retired == nil {
+		q.retired = q.ctx
+	}
+	q.renewSourceLocked()
+	q.wakeLocked()
+}
+
+// reportLocked queues a report behind an open rate refusal, or merges the two
+// when both say that inputs were dropped before they started.
+func (q *dedicatedInputQueue) reportLocked(report inputReport) {
+	if refused := q.refused; refused != nil {
+		q.refused = nil
+		if report.lost && report.control == refused.control {
+			report.seq = max(report.seq, refused.seq)
+		} else {
+			q.outbox = append(q.outbox, *refused)
+		}
+	}
+	q.outbox = append(q.outbox, report)
+}
+
+// flush sends queued reports in order and passes drop notices on. It must run
+// without mu: a failed send closes the connection, which takes mu again.
+func (q *dedicatedInputQueue) flush() {
+	q.flushMu.Lock()
+	var err error
+	for err == nil {
+		q.mu.Lock()
+		if q.closed || len(q.outbox) == 0 {
+			q.outbox = nil
+			q.mu.Unlock()
+			break
+		}
+		report, send := q.outbox[0], q.send
+		q.outbox = q.outbox[1:]
+		q.mu.Unlock()
+		if send != nil {
+			err = send(report)
+		}
+	}
+	q.flushMu.Unlock()
+	if err != nil {
+		dedicatedInputLogf("input report was not sent: %v", err)
+		q.failWith("input data channel failed")
+	}
+	q.mu.Lock()
+	notices, observer := q.notices, q.observeDrop
+	q.notices = nil
+	q.mu.Unlock()
+	for _, n := range notices {
+		if observer != nil {
+			observer(n.control, n.reason, n.waited)
+		} else {
+			dedicatedInputLogf("inputs dropped: control_epoch=%d waited=%s: %s", n.control, n.waited, n.reason)
+		}
+	}
+}
+
+// releaseRetired releases what a dropped source held before any later input
+// runs. It retries without waiting for new input, and gives the connection up
+// when the release keeps failing.
+func (q *dedicatedInputQueue) releaseRetired(work context.Context) bool {
+	for attempt := 1; ; attempt++ {
+		q.mu.Lock()
+		retired, release := q.retired, q.releaseHeld
+		if release == nil {
+			q.retired = nil //nolint:fatcontext // Drops the kept context; no context is derived from an earlier round.
+		}
+		q.mu.Unlock()
+		if retired == nil || release == nil {
+			return true
+		}
+		ctx, cancel := context.WithTimeout(work, InputLimit)
+		err := release(ctx, retired)
+		cancel()
+		if work.Err() != nil {
+			return false
+		}
+		if err == nil {
+			q.mu.Lock()
+			q.retired = nil
+			q.mu.Unlock()
+			return true
+		}
+		dedicatedInputLogf("held input release failed (attempt %d of %d): %v", attempt, heldReleaseAttempts, err)
+		if attempt == heldReleaseAttempts {
+			q.failWith(heldReleaseFailed)
+			return false
+		}
+		select {
+		case <-work.Done():
+			return false
+		case <-time.After(heldReleaseRetryDelay):
+		}
+	}
+}
+
+func (q *dedicatedInputQueue) failWith(reason string) {
+	q.close()
+	if q.fail != nil {
+		q.fail(reason)
+	}
+}
+
+// expiryDeadlineLocked is when the running input or the oldest waiting one
+// reaches its limit. An input canceled earlier has no deadline left.
+func (q *dedicatedInputQueue) expiryDeadlineLocked() time.Time {
+	var deadline time.Time
+	if q.active != nil && !q.cutOff && !q.paused {
+		deadline = q.activeDeadline
+	}
+	if len(q.frames) > 0 {
+		if waiting := q.frames[0].enqueued.Add(InputLimit); deadline.IsZero() || waiting.Before(deadline) {
+			deadline = waiting
+		}
+	}
+	return deadline
+}
+
+// expireLocked applies the limit. A running input that reached it is cut off
+// together with everything that waits. When only a waiting input reached it,
+// the younger running one may finish.
+func (q *dedicatedInputQueue) expireLocked(now time.Time) bool {
+	switch {
+	case q.closed:
+		return false
+	case q.active != nil && !q.cutOff && !q.paused && !now.Before(q.activeDeadline):
+		q.cutOff = true
+		q.cancel()
+		q.dropWaitingLocked(inputDropExpired, now.Sub(q.active.enqueued))
+	case len(q.frames) > 0 && !now.Before(q.frames[0].enqueued.Add(InputLimit)):
+		q.dropWaitingLocked(inputDropExpired, now.Sub(q.frames[0].enqueued))
+	default:
+		return false
+	}
+	return true
+}
+
+// dropWaitingLocked discards everything that waits. The report follows once the
+// running input has ended, because it would otherwise claim an end for it too.
+func (q *dedicatedInputQueue) dropWaitingLocked(reason string, waited time.Duration) {
+	for _, f := range q.frames {
+		q.dropLocked(*f.frame.ControlEpoch, f.lastReliableSeq)
+	}
+	q.frames, q.hover = nil, nil
+	q.held = make(map[string]bool)
+	for _, lane := range q.future {
+		lane.held = make(map[string]bool)
+	}
+	q.renewSource = true
+	q.notices = append(q.notices, inputDropNotice{control: q.control, reason: reason, waited: waited})
+	if q.active == nil {
+		q.settleLocked()
+	}
+}
+
+// dropLocked keeps one report per control epoch, because each counts by itself.
+func (q *dedicatedInputQueue) dropLocked(control, seq int) {
+	for i := range q.drops {
+		if q.drops[i].control == control {
+			q.drops[i].seq, q.drops[i].lost = max(q.drops[i].seq, seq), true
+			return
+		}
+	}
+	q.drops = append(q.drops, inputReport{control: control, seq: seq, lost: true})
+}
+
+// This timer also bounds hung sinks, independently of whether their
+// implementation cooperates with its own browser-operation timeout.
+func (q *dedicatedInputQueue) armExpiryLocked() {
+	q.stopExpiryLocked()
+	deadline := q.expiryDeadlineLocked()
+	if q.closed || deadline.IsZero() {
+		return
+	}
+	var timer *time.Timer
+	timer = time.AfterFunc(time.Until(deadline), func() {
+		q.mu.Lock()
+		if q.expiry != timer {
+			q.mu.Unlock()
+			return
+		}
+		q.expireLocked(time.Now())
+		q.armExpiryLocked()
+		q.mu.Unlock()
+		q.flush()
+	})
+	q.expiry = timer
+}
+
+func (q *dedicatedInputQueue) stopExpiryLocked() {
+	if q.expiry != nil {
+		q.expiry.Stop()
+		q.expiry = nil
+	}
+}
+
 // Only a waiting tail can merge. Comparing the remaining complete frame also
 // fences optional geometry and any otherwise irrelevant claims; nothing crosses
-// an action, capture change, direction reversal, or held-input transition.
+// an action, direction reversal, or held-input transition.
 func mergePendingWheel(tail *queuedDedicatedInput, next generated.BrowserInputFrame) bool {
 	previous := tail.frame
-	if previous.Kind != "wheel" || next.Kind != "wheel" || previous.X == nil || previous.Y == nil || previous.CaptureId == nil || *previous.CaptureId == "" || previous.CaptureGeneration == nil || *previous.CaptureGeneration <= 0 || previous.DeltaX == nil || previous.DeltaY == nil || next.DeltaX == nil || next.DeltaY == nil || (previous.Modifiers != nil && *previous.Modifiers != 0) || (previous.Button != nil && *previous.Button != "none") {
+	if previous.Kind != "wheel" || next.Kind != "wheel" || previous.X == nil || previous.Y == nil || previous.DeltaX == nil || previous.DeltaY == nil || next.DeltaX == nil || next.DeltaY == nil || (previous.Modifiers != nil && *previous.Modifiers != 0) || (previous.Button != nil && *previous.Button != "none") {
 		return false
 	}
 	dx, dy := *previous.DeltaX+*next.DeltaX, *previous.DeltaY+*next.DeltaY
@@ -340,142 +548,236 @@ func validInputCounter(v *int, minimum int) bool {
 func inputTransition(kind string) bool {
 	return kind == "mouse_down" || kind == "mouse_up" || kind == "key_down" || kind == "key_up"
 }
+
 func (q *dedicatedInputQueue) submit(hover bool, f generated.BrowserInputFrame) {
-	q.mu.Lock()
-	reason := q.enqueueLocked(hover, f)
-	if reason != "" {
-		q.closed = true
-		q.cancel()
-		q.frames = nil
-		q.active, q.activeDeadline = nil, time.Time{}
-		q.stopExpiryLocked()
-		q.hover = nil
-	}
-	q.mu.Unlock()
-	if reason != "" && q.fail != nil {
-		q.fail(reason)
-	}
+	q.admit(hover, f, false)
 }
-func (q *dedicatedInputQueue) enqueueLocked(hover bool, f generated.BrowserInputFrame) string {
-	if q.closed || q.paused || q.ctx.Err() != nil {
-		q.noteDropLocked(fmt.Sprintf("queue not accepting (closed=%t paused=%t ctx_err=%v)", q.closed, q.paused, q.ctx.Err()))
+
+// submitRefused gives a faulty pointer input its place in the order without
+// ever dispatching it, so that the inputs around it are not affected.
+func (q *dedicatedInputQueue) submitRefused(hover bool, f generated.BrowserInputFrame) {
+	q.admit(hover, f, true)
+}
+
+func (q *dedicatedInputQueue) admit(hover bool, f generated.BrowserInputFrame, refused bool) {
+	q.mu.Lock()
+	reason := q.enqueueLocked(hover, queuedDedicatedInput{frame: f, enqueued: time.Now(), inputCount: 1, refused: refused})
+	q.mu.Unlock()
+	if reason != "" {
+		q.failWith(reason)
+		return
+	}
+	q.flush()
+}
+
+func (q *dedicatedInputQueue) enqueueLocked(hover bool, in queuedDedicatedInput) string {
+	f := in.frame
+	if q.closed || q.parent.Err() != nil {
+		q.noteDropLocked("connection closed", fmt.Sprintf("closed=%t ctx_err=%v", q.closed, q.parent.Err()))
 		return ""
 	}
 	if !validInputCounter(f.InputEpoch, 1) || !validInputCounter(f.ControlEpoch, 0) || !validInputCounter(f.GestureBarrier, 0) {
 		return "invalid input identity"
 	}
-	if *f.InputEpoch != q.peer || *f.ControlEpoch != q.control {
-		q.noteDropLocked(fmt.Sprintf("identity mismatch: frame(input_epoch=%d control_epoch=%d) queue(peer=%d control=%d)", *f.InputEpoch, *f.ControlEpoch, q.peer, q.control))
+	if *f.InputEpoch != q.peer {
+		q.noteDropLocked("input epoch mismatch", fmt.Sprintf("frame=%d queue=%d", *f.InputEpoch, q.peer))
 		return ""
 	}
 	if hover {
-		if f.Kind != "mouse_move" || f.ReliableSeq != nil || !validInputCounter(f.HoverSeq, 1) || (f.Modifiers != nil && *f.Modifiers != 0) || (f.Button != nil && *f.Button != "none") {
-			return "invalid hover payload"
-		}
-		if *f.GestureBarrier != q.barrier || len(q.held) > 0 || *f.HoverSeq <= q.hoverSequence {
-			q.noteDropLocked(fmt.Sprintf("hover not admitted (barrier frame=%d queue=%d held=%d hover_seq frame=%d queue=%d)", *f.GestureBarrier, q.barrier, len(q.held), *f.HoverSeq, q.hoverSequence))
-			return ""
-		}
-		q.hoverSequence = *f.HoverSeq
-		q.hover = &queuedDedicatedInput{frame: f, enqueued: time.Now(), inputCount: 1}
-	} else {
-		switch f.Kind {
-		case "mouse_move", "mouse_down", "mouse_up", "wheel", "key_down", "key_up", "text":
-		default:
-			return "invalid reliable payload"
-		}
-		if f.HoverSeq != nil || !validInputCounter(f.ReliableSeq, 1) {
-			return "invalid reliable sequence"
-		}
-		if *f.ReliableSeq <= q.reliable {
-			q.noteDropLocked(fmt.Sprintf("reliable seq not advancing (frame=%d last=%d)", *f.ReliableSeq, q.reliable))
-			return ""
-		}
-		if *f.ReliableSeq != q.reliable+1 {
-			return "invalid reliable sequence"
-		}
-		nextBarrier := q.barrier
-		if inputTransition(f.Kind) {
-			nextBarrier++
-		}
-		if int64(nextBarrier) > maxInputSequence || *f.GestureBarrier != nextBarrier {
-			return "invalid gesture barrier"
-		}
-		// A compatible pending wheel adds no waiting work, even at capacity.
-		// Validate sequence/barrier first and retain the oldest queue deadline.
-		if len(q.frames) > 0 && len(q.held) == 0 && mergePendingWheel(&q.frames[len(q.frames)-1], f) {
-			q.reliable = *f.ReliableSeq
-			q.armExpiryLocked()
-			return ""
-		}
-		if len(q.frames) >= inputQueueCapacity {
-			return "reliable input queue full"
-		}
-		q.reliable = *f.ReliableSeq
-		q.barrier = nextBarrier
-		if inputTransition(f.Kind) {
-			q.hover = nil
-			key := "key:"
-			if f.Code != nil {
-				key += *f.Code
-			} else if f.Key != nil {
-				key += *f.Key
-			}
-			if f.Kind == "mouse_down" || f.Kind == "mouse_up" {
-				key = "button:"
-				if f.Button != nil {
-					key += *f.Button
-				}
-			}
-			if f.Kind == "key_down" || f.Kind == "mouse_down" {
-				q.held[key] = true
-			} else {
-				delete(q.held, key)
-			}
-		}
-		q.frames = append(q.frames, queuedDedicatedInput{frame: f, enqueued: time.Now(), firstReliableSeq: *f.ReliableSeq, lastReliableSeq: *f.ReliableSeq, inputCount: 1})
-		q.armExpiryLocked()
+		return q.enqueueHoverLocked(in)
 	}
+	return q.enqueueReliableLocked(in)
+}
+
+func (q *dedicatedInputQueue) enqueueHoverLocked(in queuedDedicatedInput) string {
+	f := in.frame
+	if f.Kind != "mouse_move" || f.ReliableSeq != nil || !validInputCounter(f.HoverSeq, 1) || (f.Modifiers != nil && *f.Modifiers != 0) || (f.Button != nil && *f.Button != "none") {
+		return "invalid hover payload"
+	}
+	if *f.ControlEpoch != q.control || q.paused {
+		q.noteDropLocked("hover outside the current control epoch", fmt.Sprintf("frame=%d queue=%d paused=%t", *f.ControlEpoch, q.control, q.paused))
+		return ""
+	}
+	if *f.GestureBarrier != q.barrier || len(q.held) > 0 || *f.HoverSeq <= q.hoverSequence {
+		q.noteDropLocked("hover not admitted", fmt.Sprintf("barrier frame=%d queue=%d held=%d hover_seq frame=%d queue=%d", *f.GestureBarrier, q.barrier, len(q.held), *f.HoverSeq, q.hoverSequence))
+		return ""
+	}
+	q.hoverSequence = *f.HoverSeq
+	if in.refused {
+		return ""
+	}
+	q.hover = &in
+	q.wakeLocked()
+	return ""
+}
+
+func (q *dedicatedInputQueue) enqueueReliableLocked(in queuedDedicatedInput) string {
+	f := in.frame
+	switch f.Kind {
+	case "mouse_move", "mouse_down", "mouse_up", "wheel", "key_down", "key_up", "text":
+	default:
+		return "invalid reliable payload"
+	}
+	if f.HoverSeq != nil || !validInputCounter(f.ReliableSeq, 1) {
+		return "invalid reliable sequence"
+	}
+	if *f.ControlEpoch < q.control {
+		// Its command round is over and its numbering is gone with it. A running
+		// input belongs to a later epoch, so this report need not wait for it;
+		// a report of the same epoch that still waits takes this one in.
+		q.dropLateLocked(*f.ControlEpoch, *f.ReliableSeq)
+		return ""
+	}
+	lane, reason := q.laneLocked(*f.ControlEpoch)
+	if reason != "" {
+		return reason
+	}
+	if *f.ReliableSeq <= lane.reliable {
+		q.noteDropLocked("reliable sequence not advancing", fmt.Sprintf("frame=%d last=%d", *f.ReliableSeq, lane.reliable))
+		return ""
+	}
+	if *f.ReliableSeq != lane.reliable+1 {
+		return "invalid reliable sequence"
+	}
+	nextBarrier := lane.barrier
+	if inputTransition(f.Kind) {
+		nextBarrier++
+	}
+	if int64(nextBarrier) > maxInputSequence || *f.GestureBarrier != nextBarrier {
+		return "invalid gesture barrier"
+	}
+	lane.reliable = *f.ReliableSeq
+	// A compatible pending wheel adds no waiting work, even at capacity.
+	// Validate sequence/barrier first and retain the oldest queue deadline.
+	if tail := len(q.frames) - 1; tail >= 0 && !in.refused && !q.frames[tail].refused && len(lane.held) == 0 && mergePendingWheel(&q.frames[tail], f) {
+		return ""
+	}
+	lane.barrier = nextBarrier
+	if inputTransition(f.Kind) {
+		if *f.ControlEpoch == q.control {
+			q.hover = nil
+		}
+		lane.holdLocked(f, in.refused)
+	}
+	in.firstReliableSeq, in.lastReliableSeq = *f.ReliableSeq, *f.ReliableSeq
+	q.frames = append(q.frames, in)
+	if len(q.frames) > inputQueueCapacity {
+		q.dropWaitingLocked(inputDropCapacity, time.Since(q.frames[0].enqueued))
+	}
+	q.armExpiryLocked()
+	q.wakeLocked()
+	return ""
+}
+
+func (q *dedicatedInputQueue) dropLateLocked(control, seq int) {
+	q.noteDropLocked("control epoch is over", fmt.Sprintf("frame=%d queue=%d", control, q.control))
+	if slices.ContainsFunc(q.drops, func(r inputReport) bool { return r.control == control }) {
+		q.dropLocked(control, seq)
+		return
+	}
+	q.outbox = append(q.outbox, inputReport{control: control, seq: seq, lost: true})
+}
+
+// laneLocked returns the numbering for a control epoch that is current or still
+// to come. A lane outlives its dropped inputs, so their number is limited here.
+func (q *dedicatedInputQueue) laneLocked(control int) (*inputLane, string) {
+	if control == q.control {
+		return &q.inputLane, ""
+	}
+	if lane := q.future[control]; lane != nil {
+		return lane, ""
+	}
+	if len(q.future) >= inputQueueCapacity {
+		return nil, "invalid input identity"
+	}
+	lane := newInputLane()
+	q.future[control] = &lane
+	return &lane, ""
+}
+
+// holdLocked follows which keys and buttons the accepted inputs leave pressed.
+func (l *inputLane) holdLocked(f generated.BrowserInputFrame, refused bool) {
+	key := "key:"
+	if f.Code != nil {
+		key += *f.Code
+	} else if f.Key != nil {
+		key += *f.Key
+	}
+	if f.Kind == "mouse_down" || f.Kind == "mouse_up" {
+		key = "button:"
+		if f.Button != nil {
+			key += *f.Button
+		}
+	}
+	switch f.Kind {
+	case "key_down", "mouse_down":
+		if !refused {
+			l.held[key] = true
+		}
+	default:
+		delete(l.held, key)
+	}
+}
+
+func (q *dedicatedInputQueue) wakeLocked() {
 	select {
 	case q.wake <- struct{}{}:
 	default:
 	}
-	return ""
 }
+
 func (q *dedicatedInputQueue) close() {
 	q.mu.Lock()
+	defer q.mu.Unlock()
 	q.closed = true
+	q.stopWork()
 	q.cancel()
-	q.frames = nil
-	q.active, q.activeDeadline = nil, time.Time{}
+	q.frames, q.hover = nil, nil
+	q.drops, q.refused, q.outbox = nil, nil, nil
 	q.stopExpiryLocked()
-	q.hover = nil
-	q.mu.Unlock()
 }
+
+// pause retires the current control epoch. Inputs that were waiting for exactly
+// this command, or for a later one, keep waiting.
 func (q *dedicatedInputQueue) pause(next int) (context.Context, <-chan struct{}, error) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	if q.closed || q.parent.Err() != nil || next != q.control+1 || int64(next) > maxInputSequence {
 		return nil, nil, errors.New("invalid control epoch")
 	}
-	q.control = next
-	q.expired = false
-	// Control can overtake packets on the separate data connection. Its new
-	// epoch starts an independent sequence, so abandoned packets leave no gaps.
-	q.reliable, q.hoverSequence, q.barrier = 0, 0, 0
 	q.paused = true
+	q.stopWork()
 	q.cancel()
-	q.frames = nil
-	q.active, q.activeDeadline = nil, time.Time{}
-	q.stopExpiryLocked()
-	q.hover = nil
-	q.held = make(map[string]bool)
+	// The caller releases everything held before it applies the change.
+	q.retired, q.renewSource, q.hover = nil, false, nil
+	kept := make([]queuedDedicatedInput, 0, len(q.frames))
+	for _, f := range q.frames {
+		if *f.frame.ControlEpoch < next {
+			q.dropLocked(*f.frame.ControlEpoch, f.lastReliableSeq)
+		} else {
+			kept = append(kept, f)
+		}
+	}
+	q.frames = kept
+	q.control = next
+	q.inputLane = newInputLane()
+	if lane := q.future[next]; lane != nil {
+		q.inputLane = *lane
+		delete(q.future, next)
+	}
+	if q.active == nil {
+		q.settleLocked()
+		// The caller holds locks that a failed send would need.
+		go q.flush()
+	}
+	q.armExpiryLocked()
 	return q.ctx, q.done, nil
 }
+
 func (q *dedicatedInputQueue) resume(next int) error {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	if q.closed || q.expired || q.parent.Err() != nil || !q.paused || next != q.control {
+	if q.closed || q.parent.Err() != nil || !q.paused || next != q.control {
 		return errors.New("input epoch is not resumable")
 	}
 	select {
@@ -485,5 +787,6 @@ func (q *dedicatedInputQueue) resume(next int) error {
 	}
 	q.paused = false
 	q.startLocked()
+	q.armExpiryLocked()
 	return nil
 }
