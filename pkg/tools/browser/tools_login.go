@@ -130,9 +130,6 @@ func (t *LoginTool) Execute(ctx context.Context, args map[string]any) *tools.Too
 	}
 	c.turnScope = scope
 	defer c.mgr.EnterCall()()
-	if result := controlledResult(ctx, c.mgr, c.key, c.owner, loginToolName, &t.browserAudit); result != nil {
-		return result
-	}
 	access, err := loginAccess(t.res)
 	if err != nil {
 		return c.fail("%s", err)
@@ -160,10 +157,6 @@ func (t *LoginTool) Execute(ctx context.Context, args map[string]any) *tools.Too
 			return c.fail("%s", waitErr)
 		}
 		defer done()
-		// A person may have taken the wheel during the wait.
-		if result := controlledResult(ctx, c.mgr, c.key, c.owner, loginToolName, &t.browserAudit); result != nil {
-			return result
-		}
 	}
 	deferred, release := leaseWrite(ctx, c.mgr, c.key, c.owner, c.agentID, loginToolName)
 	if deferred != nil {

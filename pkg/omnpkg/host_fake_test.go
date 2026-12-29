@@ -15,6 +15,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -116,7 +117,9 @@ func (f *fakeWorkspaces) WorkspaceFootprint(_ context.Context, _ string, _ []str
 type fakeHost struct {
 	mu sync.Mutex
 
-	HomeDir     string
+	HomeDir string
+	// ConfigFile is the chosen config file; "" is config.json in HomeDir.
+	ConfigFile  string
 	ActorName   string
 	Config      *config.Config
 	Credentials []string
@@ -164,7 +167,13 @@ func newFakeHost(t *testing.T) *fakeHost {
 	}
 }
 
-func (h *fakeHost) Home() string                  { return h.HomeDir }
+func (h *fakeHost) Home() string { return h.HomeDir }
+func (h *fakeHost) ConfigPath() string {
+	if h.ConfigFile != "" {
+		return h.ConfigFile
+	}
+	return filepath.Join(h.HomeDir, "config.json")
+}
 func (h *fakeHost) Actor() string                 { return h.ActorName }
 func (h *fakeHost) RunningConfig() *config.Config { return h.Config }
 
