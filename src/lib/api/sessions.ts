@@ -37,6 +37,8 @@ import { carriesHistoryPreviewKey, isMalformedHistoryPreview } from '../historyP
 import type { HistoryPosition, SessionHistoryReadOptions, SessionDetailReadOptions, SessionHistoryPage, SessionHistoryEntry, SessionDetail, AvailableSessionDetail, UnavailableSessionDetail } from './history-types'
 export type { HistoryPosition, SessionHistoryPageInfo, SessionHistoryMetadata, SessionHistoryEntry, SessionHistoryPage, SessionHistoryQuery, SessionHistoryReadOptions, SessionDetailReadOptions, SessionDetail, AvailableSessionDetail, UnavailableSessionDetail } from './history-types'
 import type { UserDeliveryState } from '../userDeliveryState'
+import { unionMedia } from '@/store/chat/media-identity'
+import type { MediaAttachment } from '@/store/chat/types'
 
 // ── Sessions ──────────────────────────────────────────────────────────────────
 
@@ -391,6 +393,13 @@ export interface UserMessage extends MessageBase { // not-wire-format: SPA-inter
    * lib/userDeliveryState.ts, the single source.
    */
   deliveryStatus?: UserDeliveryState
+  /**
+   * The files saved with this message (generated wire `Message.attachments` /
+   * `UserMessageFrame.attachments`), forwarded unchanged. The record names a
+   * stored path, not an address: the row that draws it derives the address,
+   * because only the row knows the chat's workspace.
+   */
+  attachments?: Attachment[]
   tool_calls?: never
 }
 
@@ -399,6 +408,8 @@ export interface AssistantMessage extends MessageBase { // not-wire-format: SPA-
   /** 'streaming' — turn in progress. 'done' — complete. 'error' — agent error. 'interrupted' — user cancelled. */
   status?: 'streaming' | 'done' | 'error' | 'interrupted'
   tool_calls?: ToolCall[]
+  /** Ordinary attachments projected onto this row from the calls on a history page. */
+  media?: MediaAttachment[]
   /**
    * A persisted subagent_start/state/message/end source entry (ADR-091
    * D7/I-4), carried as its generated frame. The row itself draws nothing;
@@ -446,6 +457,8 @@ export interface ToolCall { // not-wire-format: SPA-internal tool call shape. Us
   status: 'running' | 'success' | 'error' | 'cancelled'
   duration_ms?: number
   error?: string
+  /** Ordinary media carried on REST history pages, scoped to this call. */
+  media?: MediaAttachment[]
   /**
    * R4 (fix round 2): when this call was loaded from a saved record whose
    * write time is known, that time verbatim (the record's own ISO timestamp
@@ -561,6 +574,7 @@ interface RawToolCall { // not-wire-format: adapter alias over the generated Too
   parameters?: Record<string, unknown>
   result?: unknown
   error?: WireToolCall['error']
+  media?: WireToolCall['media']
   parent_tool_call_id?: string
 }
 
@@ -730,6 +744,17 @@ function rawToToolCall(raw: RawToolCall): ToolCall {
     result: raw.result,
     duration_ms: raw.duration_ms,
     error: typeof raw.error === 'string' ? displayToolResultText(raw.error) : raw.error,
+    ...(raw.media?.length ? { media: raw.media.map(part => ({
+      type: part.type,
+      url: part.url,
+      filename: part.filename,
+      contentType: part.content_type,
+      ...(part.caption !== undefined ? { caption: part.caption } : {}),
+      ...(part.library_ref ? { libraryRef: part.library_ref } : {}),
+      ...(part.page_number !== undefined ? { pageNumber: part.page_number } : {}),
+      // Match the live/replay identity: screenshots and sent files have no call ID.
+      ...(raw.tool === 'create_image' ? { toolCallId: raw.id } : {}),
+    })) } : {}),
   }
 }
 
@@ -833,6 +858,9 @@ function rawToMessage(raw: RawMessage): Message {
       // unknown disposition leaves the field undefined and today's rendering
       // unchanged.
       ...(raw.input_disposition?.state === 'discarded' ? { deliveryStatus: 'discarded' as const } : {}),
+      // The saved files of a sent message. Without them a reloaded message
+      // shows its text only, although it was sent with a picture or a file.
+      ...(raw.attachments?.length ? { attachments: raw.attachments } : {}),
       // U8/F15/F17 — the server-stamped participant display record. Present
       // on server-written entries only (channel participants, peer requests):
       // the web user's own rows carry none, which is what keeps them
@@ -898,6 +926,15 @@ function rawToMessage(raw: RawMessage): Message {
   // cold-load and WS-replay paths (store/chat.ts's `case 'replay_message'`)
   // derive the same value from the same rule.
   const truncationReason = normalizeTruncationReason(raw.truncated, raw.truncation_reason)
+  // Each call keeps its own saved time, even if its row is folded into another.
+  const toolCalls = raw.tool_calls?.map((call) => ({
+    ...rawToToolCall(call),
+    savedFromHistory: true,
+    ...(raw.timestamp ? { savedAt: raw.timestamp } : {}),
+  }))
+  const media = toolCalls?.some(call => call.media?.length)
+    ? unionMedia(toolCalls.flatMap(call => call.media ?? []))
+    : undefined
   return {
     id: raw.id,
     session_id: undefined,
@@ -912,17 +949,8 @@ function rawToMessage(raw: RawMessage): Message {
     // Wire status is 'ok'→'done' | 'error' | 'interrupted'. 'streaming' is SPA-only
     // (never on persisted wire messages) so this branch guards for undefined only.
     status: (baseStatus === 'done' || baseStatus === 'error' || baseStatus === 'interrupted') ? baseStatus : 'done',
-    // R4 (fix round 2): every call saved in this record carries the record's
-    // own write time as its internal savedAt provenance (see
-    // ToolCall.savedAt/savedFromHistory) — the finished-command window
-    // anchors there instead of at page-load observation. Same-turn folding
-    // keeps call objects, so a folded call keeps its OWN record's time,
-    // never the folded row's or a neighbour's.
-    tool_calls: raw.tool_calls?.map((call) => ({
-      ...rawToToolCall(call),
-      savedFromHistory: true,
-      ...(raw.timestamp ? { savedAt: raw.timestamp } : {}),
-    })),
+    tool_calls: toolCalls,
+    ...(media?.length ? { media } : {}),
     ...(raw.content_original_size_bytes !== undefined ? { contentOriginalSizeBytes: raw.content_original_size_bytes } : {}),
     ...(raw.turn_id ? { turnId: raw.turn_id } : {}),
     ...(modelField ? { model: modelField } : {}),

@@ -157,6 +157,7 @@ type ModelTokens = {
   cache_write?: number | undefined;
   cache_hit_ratio?: (number | null) | undefined;
   reasoning?: number | undefined;
+  pictures?: number | undefined;
   total: number;
 };
 type SessionDetail = {
@@ -488,6 +489,22 @@ type ToolCall = {
   result?: {} | undefined;
   parent_tool_call_id?: string | undefined;
   content_state?: ("full" | "capped" | "emptied") | undefined;
+  media?:
+    | Array<{
+        type: "image" | "audio" | "video" | "file";
+        url: string;
+        filename: string;
+        content_type: string;
+        caption?: string | undefined;
+        page_number?: number | undefined;
+        library_ref?:
+          | {
+              workspace_id: string;
+              path: string;
+            }
+          | undefined;
+      }>
+    | undefined;
 };
 type participant = {
   kind: "human" | "agent";
@@ -4361,6 +4378,58 @@ type RoomInvitationContext = {
   cost_micro_usd?: number | undefined;
   cost_unpriced?: boolean | undefined;
 };
+type RoomHistoryResponse = {
+  entries: Array<{
+    id: string;
+    room_id: string;
+    seq: number;
+    client_message_id?: string | undefined;
+    author: {
+      kind: "user" | "agent";
+      agent_id?: string | undefined;
+    };
+    text: string;
+    attachments?: Array<items> | undefined;
+    addressees: Array<string>;
+    after_pause: boolean;
+    deliveries: Array<{
+      agent_id: string;
+      request_id: string;
+      state:
+        | "recorded"
+        | "awaiting_approval"
+        | "admitted"
+        | "held"
+        | "working"
+        | "waiting_on_user"
+        | "answered"
+        | "refused"
+        | "failed"
+        | "interrupted"
+        | "unavailable"
+        | "cancelled"
+        | "unknown";
+      reason?: string | undefined;
+    }>;
+    timestamp: string;
+  }>;
+  has_older: boolean;
+  next_before_seq?: number | undefined;
+};
+type items = {
+  type: "image" | "audio" | "video" | "file";
+  url: string;
+  filename: string;
+  content_type: string;
+  caption?: string | undefined;
+  page_number?: number | undefined;
+  library_ref?:
+    | {
+        workspace_id: string;
+        path: string;
+      }
+    | undefined;
+};
 type AgentDependencyList = {
   agent_id: string;
   dependencies: Array<AgentDependency>;
@@ -4601,6 +4670,7 @@ export const ModelTokens: z.ZodType<ModelTokens> = z
     cache_write: z.number().int().gte(0).optional(),
     cache_hit_ratio: z.number().gte(0).lte(1).nullish(),
     reasoning: z.number().int().gte(0).optional(),
+    pictures: z.number().int().gte(0).optional(),
     total: z.number().int().gte(0),
   })
   .passthrough();
@@ -4722,6 +4792,22 @@ export const ToolCall: z.ZodType<ToolCall> = z.object({
     .enum(["full", "capped", "emptied"])
     .optional()
     .default("full"),
+  media: z
+    .array(
+      z.object({
+        type: z.enum(["image", "audio", "video", "file"]),
+        url: z.string().min(1),
+        filename: z.string().min(1),
+        content_type: z.string().min(1),
+        caption: z.string().optional(),
+        page_number: z.number().int().gte(1).optional(),
+        library_ref: z
+          .object({ workspace_id: z.string().min(1), path: z.string().min(1) })
+          .optional(),
+      })
+    )
+    .min(1)
+    .optional(),
 });
 export const participant: z.ZodType<participant> = z.object({
   kind: z.enum(["human", "agent"]),
@@ -7151,6 +7237,34 @@ export const DefaultModelUpdateRequest: z.ZodType<DefaultModelUpdateRequest> =
     model: z.string().min(1).max(256),
     reasoning_effort: z.string().max(32).optional(),
   });
+export const ImageModel = z.object({
+  provider: z.string().min(1).max(64),
+  model: z.string().min(1).max(256),
+  state: z.enum(["ready", "unavailable"]),
+  reason: z
+    .enum(["provider_missing", "not_connected", "address_changed"])
+    .optional(),
+});
+export const ImageModelUpdateRequest = z.object({
+  provider: z.string().min(1).max(64),
+  model: z.string().min(1).max(256),
+});
+export const ImageModelList = z.object({
+  groups: z.array(
+    z.object({
+      provider: z.string().min(1).max(64),
+      name: z.string().min(1),
+      list_failed: z.boolean(),
+      models: z.array(
+        z.object({
+          id: z.string().min(1).max(256),
+          name: z.string().min(1),
+          can_change: z.boolean().optional(),
+        })
+      ),
+    })
+  ),
+});
 export const ProviderUpdateRequest = z
   .object({
     protocol: z.enum([
@@ -9412,7 +9526,18 @@ export const RoomMembersUpdateRequest = z.object({
   action: z.enum(["add", "remove", "mute", "unmute"]),
   agent_ids: z.array(z.string().min(1).max(128)).min(1).max(256),
 });
-export const RoomHistoryResponse = z.object({
+export const items: z.ZodType<items> = z.object({
+  type: z.enum(["image", "audio", "video", "file"]),
+  url: z.string().min(1),
+  filename: z.string().min(1),
+  content_type: z.string().min(1),
+  caption: z.string().optional(),
+  page_number: z.number().int().gte(1).optional(),
+  library_ref: z
+    .object({ workspace_id: z.string().min(1), path: z.string().min(1) })
+    .optional(),
+});
+export const RoomHistoryResponse: z.ZodType<RoomHistoryResponse> = z.object({
   entries: z
     .array(
       z.lazy(() => RoomEntry)
@@ -12372,7 +12497,7 @@ Includes session_start events from all agent stores and task lifecycle events.
     method: "put",
     path: "/config",
     alias: "updateConfig",
-    description: `Deep-merges the body into config.json (maps merge one level deep; scalars and arrays replace). Refusals, in order, before anything is written: 503 for a write that touches tools.mcp while dev_mode_bypass is active or the request has no configuration snapshot; 403 for a credential-like field (providers, or a key whose folded name contains api_key, secret or password — a raw GET /config echo is refused here); 403 for a blocked path (sandbox, security, credentials, gateway.users, agents.list, gateway.dev_mode_bypass, …); 400 for a merged result that changes any effective retention value — &quot;retention settings can only be changed through PUT /api/v1/settings/retention&quot; (Settings redesign #1519, FR-044) — or any effective Performance value — &quot;performance settings can only be changed through PUT /api/v1/performance&quot; (FR-100) — or that does not decode into the configuration (&quot;this write does not decode: …&quot;), or that would change the protected agent defaults (#904), or that changes the saved gateway.log_level while OMNIPUS_LOG_LEVEL is set (&quot;the log level is set by the OMNIPUS_LOG_LEVEL environment variable …&quot;, Settings redesign #1519, S-01). The read-only gateway.log_level_env_override is dropped from the body before the merge; it is never stored. A write that stored config.json and then failed to refresh the live settings answers 500 ErrorResponse with code &quot;saved_not_refreshed&quot; and details.keys naming the dotted keys the body changed — saved, not in use — with the keys recorded as apply_failed entries in GET /config/pending-restart inside the write lock, before the response is sent (FR-102). A failure before the write answers 500 without that code. A successful write answers 200 with the configuration map (the GET shape).
+    description: `Deep-merges the body into config.json (maps merge one level deep; scalars and arrays replace). Refusals, in order, before anything is written: 503 for a write that touches tools.mcp while dev_mode_bypass is active or the request has no configuration snapshot; 403 for a credential-like field (providers, or a key whose folded name contains api_key, secret or password — a raw GET /config echo is refused here); 403 for a blocked path (sandbox, security, credentials, gateway.users, agents.list, gateway.dev_mode_bypass, …); 400 for a merged result that changes any effective retention value — &quot;retention settings can only be changed through PUT /api/v1/settings/retention&quot; (Settings redesign #1519, FR-044) — or any effective Performance value — &quot;performance settings can only be changed through PUT /api/v1/performance&quot; (FR-100) — or that does not decode into the configuration (&quot;this write does not decode: …&quot;), or that would change the protected agent defaults (#904), or that changes the saved gateway.log_level while OMNIPUS_LOG_LEVEL is set (&quot;the log level is set by the OMNIPUS_LOG_LEVEL environment variable …&quot;, Settings redesign #1519, S-01). A changed agents.defaults.image_creation_model that fails the check of PUT /providers/image-model is a 400 with the same text and &#x60;field&#x60;. Sending agents.defaults replaces that whole block, so a missing image_creation_model counts as cleared. The read-only gateway.log_level_env_override is dropped from the body before the merge; it is never stored. A write that stored config.json and then failed to refresh the live settings answers 500 ErrorResponse with code &quot;saved_not_refreshed&quot; and details.keys naming the dotted keys the body changed — saved, not in use — with the keys recorded as apply_failed entries in GET /config/pending-restart inside the write lock, before the response is sent (FR-102). A failure before the write answers 500 without that code. A successful write answers 200 with the configuration map (the GET shape).
 `,
     requestFormat: "json",
     parameters: [
@@ -12386,7 +12511,7 @@ Includes session_start events from all agent stores and task lifecycle events.
     errors: [
       {
         status: 400,
-        description: `Retention or Performance guard, protected agent defaults, a log level change while OMNIPUS_LOG_LEVEL is set, or a merged result that does not decode. Nothing was written.
+        description: `Retention or Performance guard, protected agent defaults, a log level change while OMNIPUS_LOG_LEVEL is set, a merged result that does not decode, or a refused image model. Nothing was written.
 `,
         schema: ErrorResponse,
       },
@@ -16538,7 +16663,7 @@ An anonymous response inside that window is REDUCED: &#x60;account_label&#x60; i
     method: "put",
     path: "/providers/:id",
     alias: "updateProvider",
-    description: `Adds or updates an LLM provider entry. On new providers, api_key is required. On existing providers, api_key may be omitted to keep the current key. The API key is stored encrypted (AES-256-GCM) in credentials.json. Available before and after onboarding — while onboarding is incomplete and the instance has no authentication authority the route is reachable without a credential, so the wizard can configure a provider before an admin account exists. Rate-limited: 60 requests per minute per IP -&gt; 429. The call is synchronous through a full agent-registry rebuild. The id must be a catalog id (ADR-067 registry identity) or, when the body carries api_base + protocol (openai-compatible | anthropic), an operator-named custom row (Provider.custom: true); any other id → 400 &#x60;unknown provider &quot;&lt;id&gt;&quot;&#x60;. A tier &quot;unsupported&quot; catalog provider → 400 with its unsupported_reason. The reserved path segments &quot;catalog&quot; and &quot;default-model&quot; are dispatched to their own routes before this one and are never valid provider ids.
+    description: `Adds or updates an LLM provider entry. On new providers, api_key is required. On existing providers, api_key may be omitted to keep the current key. The API key is stored encrypted (AES-256-GCM) in credentials.json. Available before and after onboarding — while onboarding is incomplete and the instance has no authentication authority the route is reachable without a credential, so the wizard can configure a provider before an admin account exists. Rate-limited: 60 requests per minute per IP -&gt; 429. The call is synchronous through a full agent-registry rebuild. The id must be a catalog id (ADR-067 registry identity) or, when the body carries api_base + protocol (openai-compatible | anthropic), an operator-named custom row (Provider.custom: true); any other id → 400 &#x60;unknown provider &quot;&lt;id&gt;&quot;&#x60;. A tier &quot;unsupported&quot; catalog provider → 400 with its unsupported_reason. The reserved path segments &quot;catalog&quot;, &quot;default-model&quot;, &quot;image-model&quot; and &quot;image-models&quot; are dispatched to their own routes before this one and are never valid provider ids.
 `,
     requestFormat: "json",
     parameters: [
@@ -16586,7 +16711,7 @@ An anonymous response inside that window is REDUCED: &#x60;account_label&#x60; i
     method: "delete",
     path: "/providers/:id",
     alias: "deleteProvider",
-    description: `Under the config lock and after recomputing dependents / backs_default (the response, not the dialog, is authoritative), runs in order: (1) clear dependents in the agent entity store (primaries cleared, fallback entries removed — never re-pointed); (2) remove the provider row; (2b) remove ContextSettings.model_overrides rows for the provider; (3) delete the &#x60;&lt;id&gt;_API_KEY&#x60; credential (not-found counts as success); (3b) evict the provider&#x27;s entitlement cache entry; (4) audit &#x60;provider.deleted&#x60;; (5) trigger a reload and wait. 404 when the id is not configured (the reserved literals &quot;catalog&quot; and &quot;default-model&quot; are never provider ids); 503 when the credential store is locked (before any change) or under dev-mode bypass (RequireNotBypass via the inline requireAdminAuthz wrapper); 401 with no authenticated user (no pre-onboarding exception); 409 when the provider backs the default model and no valid new_default is supplied; 400 when new_default names the same id or a provider that is not connected | signed_in. A provider that backs the default is never deleted while it backs it, so the last connected provider can never be removed. On a failed step: 500 with deleted false and a retryable state. There is no Undo and no dry run.
+    description: `Under the config lock and after recomputing dependents / backs_default (the response, not the dialog, is authoritative), runs in order: (1) clear dependents in the agent entity store (primaries cleared, fallback entries removed — never re-pointed); (2) remove the provider row; (2b) remove ContextSettings.model_overrides rows for the provider; (2c) clear agents.defaults.image_creation_model when it names the provider (dependent role &#x60;image&#x60;); (3) delete the &#x60;&lt;id&gt;_API_KEY&#x60; credential (not-found counts as success); (3b) evict the provider&#x27;s entitlement cache entry; (4) audit &#x60;provider.deleted&#x60;; (5) trigger a reload and wait. 404 when the id is not configured (the reserved literals &quot;catalog&quot;, &quot;default-model&quot;, &quot;image-model&quot; and &quot;image-models&quot; are never provider ids); 503 when the credential store is locked (before any change) or under dev-mode bypass (RequireNotBypass via the inline requireAdminAuthz wrapper); 401 with no authenticated user (no pre-onboarding exception); 409 when the provider backs the default model and no valid new_default is supplied; 400 when new_default names the same id or a provider that is not connected | signed_in. A provider that backs the default is never deleted while it backs it, so the last connected provider can never be removed. On a failed step: 500 with deleted false and a retryable state. There is no Undo and no dry run.
 `,
     requestFormat: "json",
     parameters: [
@@ -16951,6 +17076,117 @@ An anonymous response inside that window is REDUCED: &#x60;account_label&#x60; i
       {
         status: 500,
         description: `Internal server error.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 503,
+        description: `dev_mode_bypass is active (RequireNotBypass guard).`,
+        schema: ErrorResponse,
+      },
+    ],
+  },
+  {
+    method: "get",
+    path: "/providers/image-model",
+    alias: "getImageModel",
+    description: `Returns agents.defaults.image_creation_model as a (provider, model) pair with its state, worked out from stored facts without asking the provider. Registered as its own route with adminWrap (withAuth → RequireNotBypass): 401 unauthenticated, 503 under dev-mode bypass. DISPATCH ORDER: &quot;image-model&quot; is a reserved path segment — this route MUST be matched before the /providers/{id} handler, and &quot;image-model&quot; is never a valid provider id.
+`,
+    requestFormat: "json",
+    response: ImageModel,
+    errors: [
+      {
+        status: 401,
+        description: `Authentication required or credentials invalid.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 404,
+        description: `No image model is chosen: &#x60;{&quot;error&quot;:&quot;no image model&quot;}&#x60;.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 503,
+        description: `dev_mode_bypass is active (RequireNotBypass guard).`,
+        schema: ErrorResponse,
+      },
+    ],
+  },
+  {
+    method: "put",
+    path: "/providers/image-model",
+    alias: "updateImageModel",
+    description: `Checks the pair from stored facts only, without asking the provider, and only when it differs from the stored one. Refusals are 400 with &#x60;field&#x60;: provider — &quot;provider is required&quot;, &quot;provider not configured&quot;, &quot;provider cannot make pictures&quot;, &quot;provider not connected&quot;, &quot;provider uses its own address&quot;; model — &quot;model is required&quot;, &quot;model must be at most 256 characters&quot;. The model id is not checked against a list. PUT /config and the set_config tool use the same check and texts. Persists agents.defaults.image_creation_model under the config lock and emits audit provider.image_model.changed. The save puts it in use, without a reload, from the next picture on. A 500 with code saved_not_refreshed means that the change was saved but is not in use yet (details.keys names the changed keys). Any other 500 means that nothing was changed. adminWrap: 401 / 503 under bypass.
+`,
+    requestFormat: "json",
+    parameters: [
+      {
+        name: "body",
+        type: "Body",
+        schema: ImageModelUpdateRequest,
+      },
+    ],
+    response: ImageModel,
+    errors: [
+      {
+        status: 400,
+        description: `Bad request — missing or invalid field.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 401,
+        description: `Authentication required or credentials invalid.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 500,
+        description: `Internal server error.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 503,
+        description: `dev_mode_bypass is active (RequireNotBypass guard).`,
+        schema: ErrorResponse,
+      },
+    ],
+  },
+  {
+    method: "delete",
+    path: "/providers/image-model",
+    alias: "deleteImageModel",
+    description: `Clears agents.defaults.image_creation_model, also when its provider is signed out. Agents then can&#x27;t make pictures. Emits audit provider.image_model.changed. A 500 with code saved_not_refreshed means that it was removed from the file but is still in use (details.keys names the changed keys). Any other 500 means that nothing was changed. When none is chosen, it answers 204 and changes nothing. adminWrap: 401 / 503 under bypass.
+`,
+    requestFormat: "json",
+    response: z.void(),
+    errors: [
+      {
+        status: 401,
+        description: `Authentication required or credentials invalid.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 500,
+        description: `Internal server error.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 503,
+        description: `dev_mode_bypass is active (RequireNotBypass guard).`,
+        schema: ErrorResponse,
+      },
+    ],
+  },
+  {
+    method: "get",
+    path: "/providers/image-models",
+    alias: "listImageModels",
+    description: `Returns the image models of every provider that is connected, uses its original address and can make pictures. OpenRouter&#x27;s list is loaded live; the others are fixed. A live list that fails is list_failed in its group, not an error, and does not affect the other groups. adminWrap: 401 / 503 under bypass, both before any provider is asked. DISPATCH ORDER: &quot;image-models&quot; is a reserved path segment, matched before the /providers/{id} handler and never a valid provider id.
+`,
+    requestFormat: "json",
+    response: ImageModelList,
+    errors: [
+      {
+        status: 401,
+        description: `Authentication required or credentials invalid.`,
         schema: ErrorResponse,
       },
       {
@@ -22547,6 +22783,15 @@ export const BashSessionResult = z
   })
   .strict();
 
+export const CreateImageResult = z
+  .object({
+    path: z.string().min(1),
+    shown: z.boolean(),
+    library_ref: LibraryRef.optional(),
+    saved_as: z.enum(["PNG", "JPEG", "WebP"]).optional(),
+  })
+  .strict();
+
 export const DelegationFailure = z
   .object({
     error: z.literal("delegation_denied"),
@@ -22591,6 +22836,16 @@ export const ToolArgumentRefusal = z
     tool: z.string().min(1).max(128),
     size_chars: z.number().int().min(1),
     cap_chars: z.number().int().min(1),
+  })
+  .strict();
+
+export const ImageFailed = z
+  .object({
+    error: z.literal("image_failed"),
+    kind: z.enum(["not_set_up", "sign_in_again", "no_credit", "plan_used_up", "refused", "connection_dropped", "other"]),
+    reason: z.string().min(1),
+    message: z.string().min(1),
+    tool: z.string().min(1),
   })
   .strict();
 
@@ -22735,6 +22990,14 @@ export const ReplayMessageFrame = z
     reply_to_message_id: z.string().min(1).optional(),
     participant: ChatParticipant.optional(),
     reply_to_participant: ChatParticipant.optional(),
+    attachments: z.array(z
+    .object({
+      type: z.enum(["image", "audio", "video", "file"]),
+      path: z.string(),
+      size: z.number().int(),
+      mime_type: z.string(),
+    })
+    .strict()).optional(),
     timestamp: z.string().optional(),
     agent_id: z.string().optional(),
     model: z.string().max(256).optional(),

@@ -1603,7 +1603,7 @@ export interface paths {
         get: operations["getConfig"];
         /**
          * Update the generic configuration (deep merge, one level)
-         * @description Deep-merges the body into config.json (maps merge one level deep; scalars and arrays replace). Refusals, in order, before anything is written: 503 for a write that touches tools.mcp while dev_mode_bypass is active or the request has no configuration snapshot; 403 for a credential-like field (providers, or a key whose folded name contains api_key, secret or password — a raw GET /config echo is refused here); 403 for a blocked path (sandbox, security, credentials, gateway.users, agents.list, gateway.dev_mode_bypass, …); 400 for a merged result that changes any effective retention value — "retention settings can only be changed through PUT /api/v1/settings/retention" (Settings redesign #1519, FR-044) — or any effective Performance value — "performance settings can only be changed through PUT /api/v1/performance" (FR-100) — or that does not decode into the configuration ("this write does not decode: …"), or that would change the protected agent defaults (#904), or that changes the saved gateway.log_level while OMNIPUS_LOG_LEVEL is set ("the log level is set by the OMNIPUS_LOG_LEVEL environment variable …", Settings redesign #1519, S-01). The read-only gateway.log_level_env_override is dropped from the body before the merge; it is never stored. A write that stored config.json and then failed to refresh the live settings answers 500 ErrorResponse with code "saved_not_refreshed" and details.keys naming the dotted keys the body changed — saved, not in use — with the keys recorded as apply_failed entries in GET /config/pending-restart inside the write lock, before the response is sent (FR-102). A failure before the write answers 500 without that code. A successful write answers 200 with the configuration map (the GET shape).
+         * @description Deep-merges the body into config.json (maps merge one level deep; scalars and arrays replace). Refusals, in order, before anything is written: 503 for a write that touches tools.mcp while dev_mode_bypass is active or the request has no configuration snapshot; 403 for a credential-like field (providers, or a key whose folded name contains api_key, secret or password — a raw GET /config echo is refused here); 403 for a blocked path (sandbox, security, credentials, gateway.users, agents.list, gateway.dev_mode_bypass, …); 400 for a merged result that changes any effective retention value — "retention settings can only be changed through PUT /api/v1/settings/retention" (Settings redesign #1519, FR-044) — or any effective Performance value — "performance settings can only be changed through PUT /api/v1/performance" (FR-100) — or that does not decode into the configuration ("this write does not decode: …"), or that would change the protected agent defaults (#904), or that changes the saved gateway.log_level while OMNIPUS_LOG_LEVEL is set ("the log level is set by the OMNIPUS_LOG_LEVEL environment variable …", Settings redesign #1519, S-01). A changed agents.defaults.image_creation_model that fails the check of PUT /providers/image-model is a 400 with the same text and `field`. Sending agents.defaults replaces that whole block, so a missing image_creation_model counts as cleared. The read-only gateway.log_level_env_override is dropped from the body before the merge; it is never stored. A write that stored config.json and then failed to refresh the live settings answers 500 ErrorResponse with code "saved_not_refreshed" and details.keys naming the dotted keys the body changed — saved, not in use — with the keys recorded as apply_failed entries in GET /config/pending-restart inside the write lock, before the response is sent (FR-102). A failure before the write answers 500 without that code. A successful write answers 200 with the configuration map (the GET shape).
          */
         put: operations["updateConfig"];
         post?: never;
@@ -2155,6 +2155,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/providers/image-model": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the image model
+         * @description Returns agents.defaults.image_creation_model as a (provider, model) pair with its state, worked out from stored facts without asking the provider. Registered as its own route with adminWrap (withAuth → RequireNotBypass): 401 unauthenticated, 503 under dev-mode bypass. DISPATCH ORDER: "image-model" is a reserved path segment — this route MUST be matched before the /providers/{id} handler, and "image-model" is never a valid provider id.
+         */
+        get: operations["getImageModel"];
+        /**
+         * Choose the image model
+         * @description Checks the pair from stored facts only, without asking the provider, and only when it differs from the stored one. Refusals are 400 with `field`: provider — "provider is required", "provider not configured", "provider cannot make pictures", "provider not connected", "provider uses its own address"; model — "model is required", "model must be at most 256 characters". The model id is not checked against a list. PUT /config and the set_config tool use the same check and texts. Persists agents.defaults.image_creation_model under the config lock and emits audit provider.image_model.changed. The save puts it in use, without a reload, from the next picture on. A 500 with code saved_not_refreshed means that the change was saved but is not in use yet (details.keys names the changed keys). Any other 500 means that nothing was changed. adminWrap: 401 / 503 under bypass.
+         */
+        put: operations["updateImageModel"];
+        post?: never;
+        /**
+         * Remove the image model
+         * @description Clears agents.defaults.image_creation_model, also when its provider is signed out. Agents then can't make pictures. Emits audit provider.image_model.changed. A 500 with code saved_not_refreshed means that it was removed from the file but is still in use (details.keys names the changed keys). Any other 500 means that nothing was changed. When none is chosen, it answers 204 and changes nothing. adminWrap: 401 / 503 under bypass.
+         */
+        delete: operations["deleteImageModel"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/providers/image-models": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the image models that can be chosen
+         * @description Returns the image models of every provider that is connected, uses its original address and can make pictures. OpenRouter's list is loaded live; the others are fixed. A live list that fails is list_failed in its group, not an error, and does not affect the other groups. adminWrap: 401 / 503 under bypass, both before any provider is asked. DISPATCH ORDER: "image-models" is a reserved path segment, matched before the /providers/{id} handler and never a valid provider id.
+         */
+        get: operations["listImageModels"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/providers/{id}": {
         parameters: {
             query?: never;
@@ -2165,13 +2213,13 @@ export interface paths {
         get?: never;
         /**
          * Add or update an LLM provider configuration
-         * @description Adds or updates an LLM provider entry. On new providers, api_key is required. On existing providers, api_key may be omitted to keep the current key. The API key is stored encrypted (AES-256-GCM) in credentials.json. Available before and after onboarding — while onboarding is incomplete and the instance has no authentication authority the route is reachable without a credential, so the wizard can configure a provider before an admin account exists. Rate-limited: 60 requests per minute per IP -> 429. The call is synchronous through a full agent-registry rebuild. The id must be a catalog id (ADR-067 registry identity) or, when the body carries api_base + protocol (openai-compatible | anthropic), an operator-named custom row (Provider.custom: true); any other id → 400 `unknown provider "<id>"`. A tier "unsupported" catalog provider → 400 with its unsupported_reason. The reserved path segments "catalog" and "default-model" are dispatched to their own routes before this one and are never valid provider ids.
+         * @description Adds or updates an LLM provider entry. On new providers, api_key is required. On existing providers, api_key may be omitted to keep the current key. The API key is stored encrypted (AES-256-GCM) in credentials.json. Available before and after onboarding — while onboarding is incomplete and the instance has no authentication authority the route is reachable without a credential, so the wizard can configure a provider before an admin account exists. Rate-limited: 60 requests per minute per IP -> 429. The call is synchronous through a full agent-registry rebuild. The id must be a catalog id (ADR-067 registry identity) or, when the body carries api_base + protocol (openai-compatible | anthropic), an operator-named custom row (Provider.custom: true); any other id → 400 `unknown provider "<id>"`. A tier "unsupported" catalog provider → 400 with its unsupported_reason. The reserved path segments "catalog", "default-model", "image-model" and "image-models" are dispatched to their own routes before this one and are never valid provider ids.
          */
         put: operations["updateProvider"];
         post?: never;
         /**
          * Remove a configured provider and its stored key (ADR-068 FR-010)
-         * @description Under the config lock and after recomputing dependents / backs_default (the response, not the dialog, is authoritative), runs in order: (1) clear dependents in the agent entity store (primaries cleared, fallback entries removed — never re-pointed); (2) remove the provider row; (2b) remove ContextSettings.model_overrides rows for the provider; (3) delete the `<id>_API_KEY` credential (not-found counts as success); (3b) evict the provider's entitlement cache entry; (4) audit `provider.deleted`; (5) trigger a reload and wait. 404 when the id is not configured (the reserved literals "catalog" and "default-model" are never provider ids); 503 when the credential store is locked (before any change) or under dev-mode bypass (RequireNotBypass via the inline requireAdminAuthz wrapper); 401 with no authenticated user (no pre-onboarding exception); 409 when the provider backs the default model and no valid new_default is supplied; 400 when new_default names the same id or a provider that is not connected | signed_in. A provider that backs the default is never deleted while it backs it, so the last connected provider can never be removed. On a failed step: 500 with deleted false and a retryable state. There is no Undo and no dry run.
+         * @description Under the config lock and after recomputing dependents / backs_default (the response, not the dialog, is authoritative), runs in order: (1) clear dependents in the agent entity store (primaries cleared, fallback entries removed — never re-pointed); (2) remove the provider row; (2b) remove ContextSettings.model_overrides rows for the provider; (2c) clear agents.defaults.image_creation_model when it names the provider (dependent role `image`); (3) delete the `<id>_API_KEY` credential (not-found counts as success); (3b) evict the provider's entitlement cache entry; (4) audit `provider.deleted`; (5) trigger a reload and wait. 404 when the id is not configured (the reserved literals "catalog", "default-model", "image-model" and "image-models" are never provider ids); 503 when the credential store is locked (before any change) or under dev-mode bypass (RequireNotBypass via the inline requireAdminAuthz wrapper); 401 with no authenticated user (no pre-onboarding exception); 409 when the provider backs the default model and no valid new_default is supplied; 400 when new_default names the same id or a provider that is not connected | signed_in. A provider that backs the default is never deleted while it backs it, so the last connected provider can never be removed. On a failed step: 500 with deleted false and a retryable state. There is no Undo and no dry run.
          */
         delete: operations["deleteProvider"];
         options?: never;
@@ -4818,7 +4866,7 @@ export interface components {
              */
             error: string;
             /**
-             * @description Machine-readable error code for programmatic branching (e.g. "csrf_missing", "rate_limited"). PUT /settings/third-party-agents uses "cli_path_invalid" (field clis.<cli>.path; details.cli, details.check one of not_absolute, not_found, not_regular_file, not_executable, agent_writable_location, location_unverifiable, windows_extension, windows_short_name, windows_stream; the response never carries the path, which goes to the server log only; location_unverifiable means the list of folders agents can write to (the Omnipus home, agent homes, workspace folders, workspace mounts, the extra folders the sandbox lets agents write and the per-user temporary folder) could not be read in full, so the location cannot be checked) and "cli_preset_invalid" (field clis.<cli>.preset_args; details.cli, details.check one of too_long, contains_nul, contains_line_break). "saved_not_refreshed" is a 500 whose write reached disk but whose running settings could not be refreshed; the settings endpoint that answers it is named here: PUT /settings/third-party-agents (existing), PUT /config, PUT /settings/context, PUT /settings/retention and PUT /security/sandbox-config (Settings redesign #1519, C-6 outcome table). A 500 with this code means saved, not in use — never "not saved". The package routes (/packages/export, /packages/import, /packages/import/{staging_id}/apply) use: export_selection_invalid (no ID, more than 500 or a repeated ID), agent_not_found, core_agent_not_exportable, agent_prompt_missing, agent_file_unreadable (details.file, details.check one of link, not_regular, unreadable, too_large); a refusal about one agent of the selection names it in details.agent_id; export_too_large (the bundle would be over the bundle size limit, details.limit_bytes), audit_failed, not_a_package, package_too_new, element_schema_too_new, package_too_large (details.limit one of window, decoded, entries, manifest, agent_file, body), checksum_mismatch (details.file), manifest_mismatch (details.file or details.element), unsafe_path (details.file), unsafe_entry_type (details.file), no_supported_element, too_many_agents (more than 500 agents; details.count, details.limit "500"), element_type_not_supported, invalid_element, element_not_creatable (field, details.reason), external_worker_not_supported_yet, too_many_staged_imports, import_mode_not_available, staging_not_found, import_in_progress, workspace_not_found, default_workspace_missing, name_suffix_exhausted, import_rolled_back and import_rollback_incomplete (details as PackageImportUndoneDetails: details.staging_id, details.removed_with_work, details.failed_step, details.leftovers, details.agent_id, details.removed_items, details.failed_ref, details.reason). Export and import of every kind (epic #1094 landing 1) add: export_selection_invalid details.reason no_roots, too_many_agents, duplicate_root, too_many_roots, scope_roots_mismatch, root_type_not_exportable, exclude_not_in_selection, owner_missing, built_in_skill (400); skill_not_found (404, details.skill); connector_not_found (404, details.connector); workspace_not_found (404); skill_not_exportable (422, details.skill, details.file, details.reason one of link, special_file, file_name, too_large); workspace_not_exportable (422, details.reason one of instructions_too_large, instructions_unreadable (a link or not a regular file; never followed), record_unreadable, delegation_unreadable, file_name, file_changed; details.file); too_many_connectors (422, details.count, details.limit); too_many_elements (422, details.type, details.count, details.limit); export_too_large (422, details.limit size or entries, details.count, details.limit_bytes); invalid_element (details.element_type, details.element, details.file; details.reason may be builtin_claim, delegation_cycle, owner_prefix or marker; the workspace kinds name the element in details.ref with details.reason and a details.detail text; details.reason overwrite_path_too_long with details.ref: a Replace item whose colliding path is over 512 characters, refused before any write, at preview and at apply, never naming the path); element_not_creatable (details.type, details.element; details.reason may be name_not_rewritable; a kind's write that answers this code wrote nothing); manifest_mismatch details.reason ref_mismatch, duplicate_ref, dangling_owner, dangling_requires, owner_not_allowed, owner_mismatch; memory_not_exportable (422, details.owner, details.file, details.reason one of changed_while_reading, folder_unreadable); element_type_not_supported (details.type, details.element); name_suffix_exhausted (409, details.type, details.name); target_ambiguous (422, details.ref, details.reason no_pick or picked_twice); target_not_allowed (422, details.ref, details.target_id); target_changed (409, undone details and details.target); plan_digest_required (400); plan_digest_mismatch (409); plan_stale (409, the export no longer matches its review); payload_changed (422, details.file: a staged file no longer matches its manifest size or checksum); import_not_found (404, POST /packages/import/{staging_id}/undo: no committed import with this ID); import_already_undone (409); insufficient_disk (507, details.needed_bytes, details.free_bytes; on review, export, upload and apply); import_rollback_incomplete with details.deferred true (the journal could not be written when the undo had to start, so nothing was undone yet: the import did not finish and Omnipus undoes it the next time it starts); staging_not_found (404) also on GET /packages/import/{staging_id}; not_built (501, an operation of this build that is not built yet). The signed-in browsers routes (/auth/browser-sessions, #1096) use browser_session_not_found (404: unknown, malformed, removed or expired id), browser_session_is_current (409: the caller's own sign-in; use POST /auth/logout) and browser_session_required (409: sign-out-others called without a browser sign-in, e.g. with a bearer token).
+             * @description Machine-readable error code for programmatic branching (e.g. "csrf_missing", "rate_limited"). PUT /settings/third-party-agents uses "cli_path_invalid" (field clis.<cli>.path; details.cli, details.check one of not_absolute, not_found, not_regular_file, not_executable, agent_writable_location, location_unverifiable, windows_extension, windows_short_name, windows_stream; the response never carries the path, which goes to the server log only; location_unverifiable means the list of folders agents can write to (the Omnipus home, agent homes, workspace folders, workspace mounts, the extra folders the sandbox lets agents write and the per-user temporary folder) could not be read in full, so the location cannot be checked) and "cli_preset_invalid" (field clis.<cli>.preset_args; details.cli, details.check one of too_long, contains_nul, contains_line_break). "saved_not_refreshed" is a 500 whose write reached disk but whose running settings could not be refreshed; the settings endpoint that answers it is named here: PUT /settings/third-party-agents (existing), PUT /config, PUT /settings/context, PUT /settings/retention, PUT /security/sandbox-config (Settings redesign #1519, C-6 outcome table), PUT and DELETE /providers/image-model. A 500 with this code means saved, not in use — never "not saved". The package routes (/packages/export, /packages/import, /packages/import/{staging_id}/apply) use: export_selection_invalid (no ID, more than 500 or a repeated ID), agent_not_found, core_agent_not_exportable, agent_prompt_missing, agent_file_unreadable (details.file, details.check one of link, not_regular, unreadable, too_large); a refusal about one agent of the selection names it in details.agent_id; export_too_large (the bundle would be over the bundle size limit, details.limit_bytes), audit_failed, not_a_package, package_too_new, element_schema_too_new, package_too_large (details.limit one of window, decoded, entries, manifest, agent_file, body), checksum_mismatch (details.file), manifest_mismatch (details.file or details.element), unsafe_path (details.file), unsafe_entry_type (details.file), no_supported_element, too_many_agents (more than 500 agents; details.count, details.limit "500"), element_type_not_supported, invalid_element, element_not_creatable (field, details.reason), external_worker_not_supported_yet, too_many_staged_imports, import_mode_not_available, staging_not_found, import_in_progress, workspace_not_found, default_workspace_missing, name_suffix_exhausted, import_rolled_back and import_rollback_incomplete (details as PackageImportUndoneDetails: details.staging_id, details.removed_with_work, details.failed_step, details.leftovers, details.agent_id, details.removed_items, details.failed_ref, details.reason). Export and import of every kind (epic #1094 landing 1) add: export_selection_invalid details.reason no_roots, too_many_agents, duplicate_root, too_many_roots, scope_roots_mismatch, root_type_not_exportable, exclude_not_in_selection, owner_missing, built_in_skill (400); skill_not_found (404, details.skill); connector_not_found (404, details.connector); workspace_not_found (404); skill_not_exportable (422, details.skill, details.file, details.reason one of link, special_file, file_name, too_large); workspace_not_exportable (422, details.reason one of instructions_too_large, instructions_unreadable (a link or not a regular file; never followed), record_unreadable, delegation_unreadable, file_name, file_changed; details.file); too_many_connectors (422, details.count, details.limit); too_many_elements (422, details.type, details.count, details.limit); export_too_large (422, details.limit size or entries, details.count, details.limit_bytes); invalid_element (details.element_type, details.element, details.file; details.reason may be builtin_claim, delegation_cycle, owner_prefix or marker; the workspace kinds name the element in details.ref with details.reason and a details.detail text; details.reason overwrite_path_too_long with details.ref: a Replace item whose colliding path is over 512 characters, refused before any write, at preview and at apply, never naming the path); element_not_creatable (details.type, details.element; details.reason may be name_not_rewritable; a kind's write that answers this code wrote nothing); manifest_mismatch details.reason ref_mismatch, duplicate_ref, dangling_owner, dangling_requires, owner_not_allowed, owner_mismatch; memory_not_exportable (422, details.owner, details.file, details.reason one of changed_while_reading, folder_unreadable); element_type_not_supported (details.type, details.element); name_suffix_exhausted (409, details.type, details.name); target_ambiguous (422, details.ref, details.reason no_pick or picked_twice); target_not_allowed (422, details.ref, details.target_id); target_changed (409, undone details and details.target); plan_digest_required (400); plan_digest_mismatch (409); plan_stale (409, the export no longer matches its review); payload_changed (422, details.file: a staged file no longer matches its manifest size or checksum); import_not_found (404, POST /packages/import/{staging_id}/undo: no committed import with this ID); import_already_undone (409); insufficient_disk (507, details.needed_bytes, details.free_bytes; on review, export, upload and apply); import_rollback_incomplete with details.deferred true (the journal could not be written when the undo had to start, so nothing was undone yet: the import did not finish and Omnipus undoes it the next time it starts); staging_not_found (404) also on GET /packages/import/{staging_id}; not_built (501, an operation of this build that is not built yet). The signed-in browsers routes (/auth/browser-sessions, #1096) use browser_session_not_found (404: unknown, malformed, removed or expired id), browser_session_is_current (409: the caller's own sign-in; use POST /auth/logout) and browser_session_required (409: sign-out-others called without a browser sign-in, e.g. with a bearer token).
              * @example csrf_missing
              */
             code?: string;
@@ -5212,7 +5260,7 @@ export interface components {
              */
             warning?: string;
         };
-        /** @description Body for POST /onboarding/probe-provider. Validates credentials against a provider and returns the probed model. Non-persistent — nothing is written to disk. CSRF-exempt. Returns 409 once onboarding is complete. ONE shape, owned by ADR-067 (id, api_base, protocol) and ADR-068 (auth, api_key, model) — see ADR-067 FR-023 / ADR-068 FR-036. Runtime rules the schema cannot express: id must be in the served catalog OR be accompanied by both api_base and protocol (a custom row) — otherwise 400 naming the field id with the message 'unknown provider "<id>"' and never a list of accepted ids; the reserved literals "catalog" and "default-model" are never valid ids; api_key is required iff auth is api_key (400 naming api_key) and must be absent with auth sign_in; a tier "unsupported" provider → 400 with its unsupported_reason; any api_base passes the SSRF gate (422 when blocked). */
+        /** @description Body for POST /onboarding/probe-provider. Validates credentials against a provider and returns the probed model. Non-persistent — nothing is written to disk. CSRF-exempt. Returns 409 once onboarding is complete. ONE shape, owned by ADR-067 (id, api_base, protocol) and ADR-068 (auth, api_key, model) — see ADR-067 FR-023 / ADR-068 FR-036. Runtime rules the schema cannot express: id must be in the served catalog OR be accompanied by both api_base and protocol (a custom row) — otherwise 400 naming the field id with the message 'unknown provider "<id>"' and never a list of accepted ids; the reserved literals "catalog", "default-model", "image-model" and "image-models" are never valid ids; api_key is required iff auth is api_key (400 naming api_key) and must be absent with auth sign_in; a tier "unsupported" provider → 400 with its unsupported_reason; any api_base passes the SSRF gate (422 when blocked). */
         ProbeProviderRequest: {
             /**
              * @description Provider id — a catalog id (ADR-067 registry identity, e.g. "zai", "openrouter") or an operator-named custom row id (then api_base and protocol are required). Free string validated at runtime against the served catalog; there is no enum and no pattern.
@@ -5861,6 +5909,8 @@ export interface components {
              * @enum {string}
              */
             content_state: "full" | "capped" | "emptied";
+            /** @description Pictures and other files that this call showed in the chat, for every tool: the parts a replayed MediaFrame of the call carries. Set on the history pages of getSessionMessages and getSession, which send no MediaFrame. Omitted when the call has none, and by getSessionHistoryEntry. Page previews (presentation "page_thumbnails") are never listed here. A file that several calls on one page show is listed once, on the earliest of them. */
+            media?: components["schemas"]["MediaPart"][];
         };
         /** @description File attachment associated with a transcript entry. */
         Attachment: {
@@ -12250,6 +12300,86 @@ export interface components {
             model: string;
             /** @description Stored effort for the default model (effort-levels spec FR-067): "" (Not set), "provider_default", a catalog level name, "on" or "off". Agents riding the default model with no effort of their own use it. Omitted keeps the stored value; null is refused. */
             reasoning_effort?: string;
+        };
+        /**
+         * ImageModel
+         * @description The image model all agents use, as a (provider, model) pair, with whether it can be used now. Body of GET and PUT /api/v1/providers/image-model. The pair is stored as agents.defaults.image_creation_model; state and reason are worked out on every read from stored facts, without asking the provider, and are never stored. When none is chosen the GET answers 404 `{"error":"no image model"}`.
+         */
+        ImageModel: {
+            /**
+             * @description Provider id.
+             * @example openrouter
+             */
+            provider: string;
+            /**
+             * @description Image model id, as chosen or typed. Never checked against a list.
+             * @example openai/gpt-image-2
+             */
+            model: string;
+            /**
+             * @description "ready" when the provider is configured, connected, uses its original address and can make pictures; otherwise "unavailable". A model missing from the provider's list does not change the state.
+             * @example ready
+             * @enum {string}
+             */
+            state: "ready" | "unavailable";
+            /**
+             * @description Present exactly when state is "unavailable" (the server guarantees this cross-field rule). "provider_missing": not configured, or it cannot make pictures. "not_connected": no key or sign-in is stored. "address_changed": it uses its own address instead of the original one. If several apply, the first in this order.
+             * @example not_connected
+             * @enum {string}
+             */
+            reason?: "provider_missing" | "not_connected" | "address_changed";
+        };
+        /**
+         * ImageModelUpdateRequest
+         * @description Body for PUT /api/v1/providers/image-model: exactly the (provider, model) pair. The provider must be configured, connected, able to make pictures and on its original address (400 naming the field otherwise). The model id is not checked against a list, so an id typed while the list could not be loaded is accepted.
+         */
+        ImageModelUpdateRequest: {
+            /** @example openrouter */
+            provider: string;
+            /** @example openai/gpt-image-2 */
+            model: string;
+        };
+        /**
+         * ImageModelList
+         * @description The image models that can be chosen, grouped by provider. Body of GET /api/v1/providers/image-models. Holds only providers that are connected, use their original address and can make pictures, so groups may be empty.
+         */
+        ImageModelList: {
+            /** @description One group per provider. Never null. */
+            groups: {
+                /**
+                 * @description Provider id, as sent in ImageModelUpdateRequest.
+                 * @example openrouter
+                 */
+                provider: string;
+                /**
+                 * @description Provider name for display.
+                 * @example OpenRouter
+                 */
+                name: string;
+                /**
+                 * @description True when the list was not loaded or loading failed. False when models is the complete list, even if it is empty.
+                 * @example false
+                 */
+                list_failed: boolean;
+                /** @description Never null. */
+                models: {
+                    /**
+                     * @description Image model id, as sent in ImageModelUpdateRequest.
+                     * @example openai/gpt-image-2
+                     */
+                    id: string;
+                    /**
+                     * @description Model name for display.
+                     * @example GPT Image 2
+                     */
+                    name: string;
+                    /**
+                     * @description True when the model can change a picture, false when it is known to only create. Absent means unknown, never "no".
+                     * @example true
+                     */
+                    can_change?: boolean;
+                }[];
+            }[];
         };
         /**
          * EntitlementModel
@@ -19449,7 +19579,12 @@ export interface components {
              */
             reasoning?: number;
             /**
-             * @description Authoritative total tokens recorded for this model, as reported by the provider. Additive: total = in + out + cache_read + cache_write once the provider's input/output split has been recorded on an entry (a non-zero in and/or out). Entries predating that split carry 0 in both in and out while total still reflects the full turn (out was not yet split from cache/completion), so always read total directly rather than reconstructing it from the other fields.
+             * @description Pictures created or changed with this model. Absent when there are none. Never present in by_provider. pictures above 0 with total 0 means that the provider reported no tokens.
+             * @example 3
+             */
+            pictures?: number;
+            /**
+             * @description Authoritative total tokens recorded for this model, as reported by the provider. Additive: total = in + out + cache_read + cache_write once the provider's input/output split has been recorded on an entry (a non-zero in and/or out). Entries predating that split carry 0 in both in and out while total still reflects the full turn (out was not yet split from cache/completion). With pictures, total need not be the sum of the parts: an image provider may report a total without a split, or only one part, which then does not enter total. So always read total directly rather than reconstructing it from the other fields.
              * @example 1000
              */
             total: number;
@@ -21449,6 +21584,39 @@ export interface components {
             preview: string;
         };
         /**
+         * LibraryRef
+         * @description Address of a file in a workspace Library (chat-links spec, Contract section). Navigation data only: it never grants access; opening the file still goes through the viewer's own Library access. Mirrored inline in contracts/asyncapi.yaml (components.schemas.LibraryRef), which is the copy the generated Go and Zod types come from — keep both copies in sync by hand.
+         */
+        LibraryRef: {
+            /** @description Workspace whose Library holds the file. */
+            workspace_id: string;
+            /** @description Library path of the file, relative to the workspace Library root. For a file in a mounted folder the mount name comes first. Never empty: the Library root is not a valid target. */
+            path: string;
+        };
+        /**
+         * MediaPart
+         * @description One media attachment within a MediaFrame. Each part maps to a single file stored in the media registry and accessible via /api/v1/media/{ref}.
+         */
+        MediaPart: {
+            /**
+             * @description Media category.
+             * @enum {string}
+             */
+            type: "image" | "audio" | "video" | "file";
+            /** @description Relative URL of the form /api/v1/media/{ref}. The SPA prefixes this with the gateway origin to construct the full URL for <img>, <video>, etc. */
+            url: string;
+            /** @description Original filename as stored in the media registry. */
+            filename: string;
+            /** @description MIME type of the file (e.g., "image/png"). */
+            content_type: string;
+            /** @description Optional human-readable caption for display below the media. Display text only — clients never parse it (for page thumbnails it reads like "report.docx · page 3 of 12"; the page number travels in page_number). */
+            caption?: string;
+            /** @description 1-based page number of the source document this part shows. Present on parts of a MediaFrame whose presentation is "page_thumbnails"; absent otherwise. */
+            page_number?: number;
+            /** @description Library address of the sent file (chat-links spec, R5 and FR-021). Present for a file in a workspace Library or one of its mounted folders, for every media type; the web chat shows "Open in Library" on non-image file cards only. Omitted for a file outside every Library and when the session's workspace is unknown. */
+            library_ref?: components["schemas"]["LibraryRef"];
+        };
+        /**
          * AgentAddress
          * @description A {workspace_id, agent_id} pair addressing one agent within one workspace (session-core C-ADDRESS, FR-045). The server resolves the pair to that agent's computed, eligible main session; a client never builds a main session id. Both parts are required and bounded at the existing 128 characters.
          */
@@ -22023,39 +22191,6 @@ export interface components {
             kind: "user" | "agent";
             /** @description Present iff kind is `agent`. */
             agent_id?: string;
-        };
-        /**
-         * LibraryRef
-         * @description Address of a file in a workspace Library (chat-links spec, Contract section). Navigation data only: it never grants access; opening the file still goes through the viewer's own Library access. Mirrored inline in contracts/asyncapi.yaml (components.schemas.LibraryRef), which is the copy the generated Go and Zod types come from — keep both copies in sync by hand.
-         */
-        LibraryRef: {
-            /** @description Workspace whose Library holds the file. */
-            workspace_id: string;
-            /** @description Library path of the file, relative to the workspace Library root. For a file in a mounted folder the mount name comes first. Never empty: the Library root is not a valid target. */
-            path: string;
-        };
-        /**
-         * MediaPart
-         * @description One media attachment within a MediaFrame. Each part maps to a single file stored in the media registry and accessible via /api/v1/media/{ref}.
-         */
-        MediaPart: {
-            /**
-             * @description Media category.
-             * @enum {string}
-             */
-            type: "image" | "audio" | "video" | "file";
-            /** @description Relative URL of the form /api/v1/media/{ref}. The SPA prefixes this with the gateway origin to construct the full URL for <img>, <video>, etc. */
-            url: string;
-            /** @description Original filename as stored in the media registry. */
-            filename: string;
-            /** @description MIME type of the file (e.g., "image/png"). */
-            content_type: string;
-            /** @description Optional human-readable caption for display below the media. Display text only — clients never parse it (for page thumbnails it reads like "report.docx · page 3 of 12"; the page number travels in page_number). */
-            caption?: string;
-            /** @description 1-based page number of the source document this part shows. Present on parts of a MediaFrame whose presentation is "page_thumbnails"; absent otherwise. */
-            page_number?: number;
-            /** @description Library address of the sent file (chat-links spec, R5 and FR-021). Present for a file in a workspace Library or one of its mounted folders, for every media type; the web chat shows "Open in Library" on non-image file cards only. Omitted for a file outside every Library and when the session's workspace is unknown. */
-            library_ref?: components["schemas"]["LibraryRef"];
         };
         /**
          * RoomDeliveryState
@@ -25994,7 +26129,7 @@ export interface operations {
                     "application/json": components["schemas"]["ConfigView"];
                 };
             };
-            /** @description Retention or Performance guard, protected agent defaults, a log level change while OMNIPUS_LOG_LEVEL is set, or a merged result that does not decode. Nothing was written. */
+            /** @description Retention or Performance guard, protected agent defaults, a log level change while OMNIPUS_LOG_LEVEL is set, a merged result that does not decode, or a refused image model. Nothing was written. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -27650,6 +27785,108 @@ export interface operations {
             400: components["responses"]["400BadRequest"];
             401: components["responses"]["401Unauthorized"];
             500: components["responses"]["500InternalServerError"];
+            503: components["responses"]["503BypassActive"];
+        };
+    };
+    getImageModel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The chosen image model and whether it can be used now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImageModel"];
+                };
+            };
+            401: components["responses"]["401Unauthorized"];
+            /** @description No image model is chosen: `{"error":"no image model"}`. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            503: components["responses"]["503BypassActive"];
+        };
+    };
+    updateImageModel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ImageModelUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description The stored image model. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImageModel"];
+                };
+            };
+            400: components["responses"]["400BadRequest"];
+            401: components["responses"]["401Unauthorized"];
+            500: components["responses"]["500InternalServerError"];
+            503: components["responses"]["503BypassActive"];
+        };
+    };
+    deleteImageModel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No image model is chosen any more. No response body. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["401Unauthorized"];
+            500: components["responses"]["500InternalServerError"];
+            503: components["responses"]["503BypassActive"];
+        };
+    };
+    listImageModels: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The image models, grouped by provider. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImageModelList"];
+                };
+            };
+            401: components["responses"]["401Unauthorized"];
             503: components["responses"]["503BypassActive"];
         };
     };
@@ -33686,6 +33923,9 @@ export type ProviderDeleteRequest = components["schemas"]["ProviderDeleteRequest
 export type ProviderDeleteResponse = components["schemas"]["ProviderDeleteResponse"];
 export type DefaultModel = components["schemas"]["DefaultModel"];
 export type DefaultModelUpdateRequest = components["schemas"]["DefaultModelUpdateRequest"];
+export type ImageModel = components["schemas"]["ImageModel"];
+export type ImageModelUpdateRequest = components["schemas"]["ImageModelUpdateRequest"];
+export type ImageModelList = components["schemas"]["ImageModelList"];
 export type EntitlementModel = components["schemas"]["EntitlementModel"];
 export type EntitlementResponse = components["schemas"]["EntitlementResponse"];
 export type ProvidersCatalog = components["schemas"]["ProvidersCatalog"];

@@ -74,7 +74,54 @@ If browser storage fails, a warning explains whether Omnipus could not **save** 
 Two things to know:
 
 - Some older saved values have no provider record, including recap models saved before Omnipus recorded `recap_provider`. New selections in **Settings → Memory & recaps** save the provider with the model. A model name you typed yourself has none either. With no saved provider, the picker marks a unique match. In chat, if the name matches the agent's model, the picker can use the agent's saved provider to mark its row.
-- When you pick a model from the list in the chat, your message carries both the model and its provider, and Omnipus uses that provider. If Omnipus can't set up that provider, for example because it was removed, it shows an error, stops before asking a model and keeps your message in the chat. Pick a working model and provider so the next reply can use it. If the provider rejects the request, a configured backup model may still answer. If you typed a name without a provider and Omnipus can't switch to it, it shows an error and tries the agent's configured models. A model it can match to one provider can be used directly. A request the provider rejects is a different error. The agent profile, the **Default model** card, and fallback entries also save the chosen provider. There is no create form in the app: new agents are created by asking Omnipus or through the REST API (see [agents](agents.md)).
+- When you pick a model from the list in the chat, your message carries both the model and its provider, and Omnipus uses that provider. With a provider that runs on your own computer or private network, such as Ollama or LM Studio, you can pick any model the list shows, even one that isn't written in the provider's settings. If Omnipus can't set up that provider, for example because it was removed, it shows an error, stops before asking a model and keeps your message in the chat. Pick a working model and provider so the next reply can use it. If the provider rejects the request, a configured backup model may still answer. If you typed a name without a provider and Omnipus can't switch to it, it shows an error and tries the agent's configured models. A model it can match to one provider can be used directly. A request the provider rejects is a different error. The agent profile, the **Default model** card, and fallback entries also save the chosen provider. There is no create form in the app: new agents are created by asking Omnipus or through the REST API (see [agents](agents.md)).
+
+### Keeping a chat on a local model
+
+Set the local model as the agent's own model **and** as the **Default model** under **Settings → Providers**. The default model does most of the work beside the chat, so a cloud model there still receives words from it.
+
+These can send words from the chat to another model or service:
+
+- **The recap.** Auto recap is on by default on a new install. After the chat has been idle, it sends your recent messages to the recap model, or to the default model when no recap model is set. It does not use the model of the chat. Turn off Auto recap in **Settings → Memory & recaps**, or choose a local recap model there and remove cloud models from its fallbacks.
+- **Other agents.** A helper, a teammate in a group chat, the Judge that checks goals and the Plan Supervisor each use their own model, or the default model when they have none.
+- **Fallback models.** If the local model fails, the agent's fallback models are asked. A new agent has none; look under **Fallback models** in the agent's profile.
+- **A second browser.** A model you pick in a chat is remembered only in the browser where you picked it. In another browser the box shows the agent's own model, and that model answers. With the local model set as the agent's own model, the chat stays local there too.
+- **A light model.** If your configuration sends simple messages to a light model, that model can answer a message for which you picked nothing.
+- **Voice messages.** If a voice service is set up, it receives the recording. A Groq provider with a key is used for this too.
+- **Tools.** A web search sends the search words to the search service, and a page the agent opens receives what the agent types there. Connected apps and MCP servers receive what the agent sends them.
+
+**Ollama cloud models are not local.** Ollama can also offer models that run [on Ollama's own servers](https://docs.ollama.com/cloud). You use them through the Ollama program on your computer, but your messages go to Ollama. Omnipus does not mark these models yet. To allow only models that run on your computer, [turn off Ollama's cloud features](https://docs.ollama.com/faq) in Ollama.
+
+Chat titles, shortening a long chat and searching the memory run without a model.
+
+## Choosing an image model
+
+Agents make and change pictures with one image model that all of them share. It is separate from the models agents chat with. Choose it in **Settings → Providers**, on the **Image model** card below **Default model**. Until you choose one, agents can't make pictures.
+
+The list shows only providers that are connected and that Omnipus can make pictures with:
+
+| Provider | What you can choose | What to expect |
+|---|---|---|
+| OpenRouter | The image models OpenRouter lists right now that let Omnipus ask for a shape | Some models can only create pictures, not change them. The card says which |
+| ChatGPT (subscription) | One entry, **ChatGPT images** | Creates and changes pictures. Uses your ChatGPT plan. ChatGPT may choose another shape or quality than the agent asked for |
+| MiniMax (coding plan) | `MiniMax-H3-Image` | Creates and changes pictures |
+| MiniMax (key without a plan) | `MiniMax-H3-Image` | Creates and changes pictures |
+| OpenAI (key) | `gpt-image-2.6-flare`, `gpt-image-2.6-sunburst`, `gpt-image-2.5-flare` or `gpt-image-2.5-sunburst` | Creates and changes pictures. OpenAI may ask you to verify your organization first |
+| Google (key) | Nano Banana 3, Nano Banana 2.1, Nano Banana 2 Lite or Nano Banana Pro | Creates and changes pictures |
+
+The direct connections to OpenAI, Google and MiniMax with a key follow the providers' documentation and haven't been tried with a real account yet.
+
+- **Own addresses.** A provider that you set to its own address (base URL) is not offered. If you change the address of the provider you chose, the image model can't be used any more.
+- **Quality.** Agents can ask for low, medium or high quality. Not every model has this setting. With some models, low and medium give the same picture size.
+- **When OpenRouter's list can't be loaded.** You can enter a model id for OpenRouter instead. Omnipus saves it without checking it.
+- **Size of starting pictures.** An agent can use at most 4 pictures, together at most 40 MB. For OpenAI with a key, each can be at most 14 MB. For Google, all together can be at most 14 MB.
+- **What is sent.** The descriptions and starting pictures go to the provider of the image model, which can be another one than your chat provider. Pictures are sent as they are, including data stored in them, such as the place where a photo was taken.
+
+Removing the provider also removes the image model, and the confirmation says so. Signing out keeps it, but it can't be used until you sign in again.
+
+**With an agent.** An agent can do the same if you give it two tools on its **Tools** tab. `set_config` sets `agents.defaults.image_creation_model` to an object with `provider` and `model`, or to null to remove it. `list_models` shows the chosen image model, whether it can be used, and what can be chosen.
+
+**With a script.** `GET`, `PUT` and `DELETE /api/v1/providers/image-model` read, choose and remove it, and `GET /api/v1/providers/image-models` lists what can be chosen. `PUT /api/v1/config` works too, but it replaces the whole `agents.defaults` block: leaving out `image_creation_model` removes the image model.
 
 ## Model requirements
 

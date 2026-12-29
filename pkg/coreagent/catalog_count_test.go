@@ -193,7 +193,8 @@ import (
 // 123 -> 125 (browser parity #2306 FR-043): +2 browser_login and
 // browser_steps (FR-036's 20-tool browser family; browser_upload_file was
 // already counted).
-const catalogSizeToday = 125
+// 125 -> 126 (create and change images #2310): +1 create_image.
+const catalogSizeToday = 126
 
 // currentKnowledgeToolNames is every knowledge_* tool presently in the
 // catalog: ADR-068 D15.3's original six (the replacement for ADR-067's
@@ -404,7 +405,7 @@ func TestCatalog_MergeArithmetic(t *testing.T) {
 		// alongside (the two knowledge names) their own implementation.
 		// Bump this alongside catalogSizeToday, in the same commit,
 		// whenever a tool is added post-merge.
-		postMergeAdditions = 24 // +1 preview_document (office-preview AD-13); +1 set_channel_outbound (channels FR-032); r15 §10: -2 retired skill verbs +1 get_skill; +9 omnipus-system-agent §6.5 tools (WU-2, 2026-10-13); +1 answer_request (founder Gap 5, 2026-10-11); +3 goal-flow; +2 ADR-090 readback; +1 environment_setup; +1 create_email_draft (email-mail-view spec §2.7 point 6); +3 mail attachment tools (ADR-20261001 F3, w4 spec US-3, founder Q4=A); -4 four *_in_workspace task tools (U9/DEL-23); -1 switch_agent (U8/DEL-07); +3 get_task/get_plan/get_goal and -2 get_agent_tools/read_agent_metadata (T8 r17 7.9, 7.12), +1 reconciling the earlier count; +1 show_to_user (chat-links spec test 12, US-6 / FR-019); +2 browser_login and browser_steps (browser parity #2306 FR-043)
+		postMergeAdditions = 25 // +1 preview_document (office-preview AD-13); +1 set_channel_outbound (channels FR-032); r15 §10: -2 retired skill verbs +1 get_skill; +9 omnipus-system-agent §6.5 tools (WU-2, 2026-10-13); +1 answer_request (founder Gap 5, 2026-10-11); +3 goal-flow; +2 ADR-090 readback; +1 environment_setup; +1 create_email_draft (email-mail-view spec §2.7 point 6); +3 mail attachment tools (ADR-20261001 F3, w4 spec US-3, founder Q4=A); -4 four *_in_workspace task tools (U9/DEL-23); -1 switch_agent (U8/DEL-07); +3 get_task/get_plan/get_goal and -2 get_agent_tools/read_agent_metadata (T8 r17 7.9, 7.12), +1 reconciling the earlier count; +1 show_to_user (chat-links spec test 12, US-6 / FR-019); +2 browser_login and browser_steps (browser parity #2306 FR-043); +1 create_image (#2310)
 	)
 	// Checked against the FROZEN adr068OriginalSixKnowledgeToolNames, not
 	// currentKnowledgeToolNames — this arithmetic is a fact about what the

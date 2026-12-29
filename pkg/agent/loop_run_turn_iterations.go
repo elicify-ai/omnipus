@@ -86,6 +86,7 @@ const (
 
 // runIterations runs provider and tool iterations and incorporates late steering before finalization.
 func (rc *agentLoopRunTurnConductor) runIterations() agentLoopRunTurnConductorFlow {
+	defer rc.rx.rr.rq.ri.rf.rt.ts.settleCancelledTool()
 	er := &agentLoopRunTurnConductorRunIterationsRetryResponse{}
 
 	er.cn = &agentLoopRunTurnConductorRunIterations{rc: rc}

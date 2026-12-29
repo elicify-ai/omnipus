@@ -2825,7 +2825,7 @@ func (al *AgentLoop) HardAbort(sessionKey string) error {
 	ts.Finish(true)
 
 	if ts.session != nil {
-		return ts.restoreSession(ts.agent)
+		return ts.restoreSession(ts.currentAgent())
 	}
 
 	return nil

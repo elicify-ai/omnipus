@@ -187,9 +187,9 @@ Auto-approve only matters for a tool set to **Ask**. Omnipus judges each call on
 
 **Reading, listing and searching run anywhere outside Omnipus's protected files.** `read_file`, `list_directory` and `grep` run without a prompt inside the workspace, inside a mounted folder, and outside both. For example, `read_file` of `/etc/hosts` runs. What they can never reach is described under "What reading, searching and listing can reach" below.
 
-**Writing and sending run only inside the workspace or a mounted folder.** `write_file`, `edit_file` and `append_file` run without a prompt when the path they touch is inside the agent's workspace or a folder you mounted into it. Anything outside asks. For example, `write_file` to `notes/plan.md` runs; `write_file` to your Desktop asks. The same rule applies to the file `send_file` sends. `browser_screenshot` saves its picture into the workspace under a name Omnipus picks, so it normally runs. Omnipus secret files, such as the master key, are never covered.
+**Writing and sending run only inside the workspace or a mounted folder.** `write_file`, `edit_file` and `append_file` run without a prompt when the path they touch is inside the agent's workspace or a folder you mounted into it. Anything outside asks. For example, `write_file` to `notes/plan.md` runs; `write_file` to your Desktop asks. The same rule applies to the file `send_file` sends. `create_image` is an exception: its starting pictures follow the reading rule above, so a picture outside the workspace goes to the image provider without a prompt (see [What is sent to the image provider](#what-is-sent-to-the-image-provider)). `browser_screenshot` saves its picture into the workspace under a name Omnipus picks, so it normally runs. Omnipus secret files, such as the master key, are never covered.
 
-For reading, this matches the shell. Under Auto-approve, the shell command `cat /etc/hosts` runs, because the sandbox lets commands read outside the workspace, and `read_file` of `/etc/hosts` runs too. Only writing and sending keep the workspace rule above.
+For reading, this matches the shell. Under Auto-approve, the shell command `cat /etc/hosts` runs, because the sandbox lets commands read outside the workspace, and `read_file` of `/etc/hosts` runs too. Only writing and sending keep the workspace rule above, apart from the starting pictures of `create_image`.
 
 **Uploads follow their tool permission.** `browser_upload_file` can attach any file the agent may read, also one outside the workspace. On a new installation it is set to Ask; Auto-approve lets it run without a prompt. The website may receive the file as soon as it is chosen, before anything is sent. To stop an agent uploading, set its upload permission to Deny.
 
@@ -414,6 +414,14 @@ The process sandbox offers three modes. **Enforce** blocks violations. **Permiss
 The **Confined** filesystem model limits reads and execution to listed locations. The **Open** model lets agents read and run anything your account can reach, apart from Omnipus secret files. Writes remain limited to the workspace and mounted folders. Changes to the filesystem model take effect after a gateway restart.
 
 **Settings → Sandbox & network** reports the protection available on your current platform (**Show capabilities** lists the details). If kernel-level protection is unavailable, Omnipus falls back to checks in the application. A program that ignores those checks is not contained by the operating system.
+
+## What is sent to the image provider
+
+When an agent makes a picture with `create_image`, Omnipus sends one request to the provider of the image model chosen in **Settings**. The request holds the description, the starting pictures if the agent gave any, the model, and the shape and quality that were asked for. Nothing else from the chat is sent. A starting picture can be any picture the agent can read, also one outside the workspace, and with Auto-approve on it is sent without an approval card. The request goes only to the provider's original address, with the key or sign-in stored in Omnipus for that provider; a provider that you set up with an address of your own is not used for pictures. Right before sending, Omnipus checks again that the provider is still connected.
+
+With OpenRouter, OpenRouter decides which host makes the picture, and the description and the starting pictures go to that host.
+
+From the answer Omnipus takes only the picture and the token numbers. An address in the answer is never opened. The provider's own error text goes only into the gateway log, cleaned of secrets and cut to 300 characters; it is not shown to the agent or in the chat.
 
 ## Shell command rules
 

@@ -241,6 +241,28 @@ Read the gateway diagnostic log. These cron warnings remain visible at the defau
 
 Cron's `failed to save store`, `failed to persist skip-reschedule` and `failed to persist Running reset` diagnostics are logged at **ERROR**, with `job_id` (or `job_ids` for a batch) and the underlying storage error. Work may already have happened even though its latest state was not saved. Resolve the disk, permissions or path problem before relying on the saved state after a restart. The error does not undo completed work, and retrying may repeat earlier actions.
 
+## An agent could not make a picture
+
+When `create_image` makes no picture, the chat shows one fixed line. What to do depends on the line:
+
+| The line says | What to do |
+|---|---|
+| No image model is chosen, the provider is no longer connected, or it uses its own address | Open **Settings**, **Providers**, and choose an image model on the card **Image model**. Pictures work only with a provider's original address |
+| The model can only create pictures, not change them | Choose another image model, or ask for a new picture without a starting picture |
+| The ChatGPT sign-in has ended, the provider is signed out in Omnipus, or the saved key was not accepted | Open the provider's settings and sign in again or enter a new key |
+| The account is out of credit, or the plan has no pictures left for now | Top up or wait, or choose another image model |
+| The provider declined the picture because of its content rules | Describe the picture differently and ask again |
+| The provider can't be reached | Nothing was sent. Check your network or proxy, then use **Try again** |
+| The connection dropped, or the complete picture did not arrive within 11 minutes | The picture may have been charged, so Omnipus did not try again by itself. Use **Try again** if you still want it |
+| Too many requests | Wait a moment, then ask again |
+| The provider answered with an error, or did not send a usable picture | The picture may have been charged. The provider's own text is in the gateway log |
+| The folder can't be written to, or the picture was made but could not be saved | Check that the agent's working folder can be written to and has room |
+| A starting picture can't be used | The line gives the reason: the file can't be opened, it is not a PNG, JPEG or WebP picture, it is too large, or there are more than 4 |
+
+The provider's own error text is never shown in the chat. It is in the gateway log, cleaned of secrets and cut to 300 characters, together with the kind of failure and the status number.
+
+A line that says the picture is saved but was not shown is not a failure: the file is in the folder `images` of the agent's working folder. This happens after **Stop**, or when the chat app could not take the picture.
+
 ## The model provider can't be reached or is busy
 
 When a request to the model provider fails for a reason that usually passes — the connection drops, the name cannot be looked up, the provider is overloaded (429, 503, 529) or it stops in the middle of an answer — Omnipus tries again automatically. It makes up to **5 more attempts**, waiting about **2, 5, 10, 20 and 40 seconds** in between (about a minute and a half in total). When the provider says how long to wait (a `Retry-After` of up to 120 seconds), that wait is used instead.
@@ -339,7 +361,7 @@ The **context-window compression/retry notice** described above — not a failed
 
 ### "This endpoint did not report a context length for this model"
 
-A local or self-hosted model's endpoint did not report how much it can read at once, and no operator override exists. Omnipus refuses to run on a guessed window rather than risk silent overflow. Set the context length explicitly at **Settings → Limits → Model overrides**, then retry.
+A local or self-hosted model's endpoint did not report how much it can read at once, and no operator override exists. Omnipus refuses to run on a guessed window rather than risk silent overflow. Omnipus asks the endpoint for this length when it first needs it: at startup for an agent set to the model, or when a chat first uses it. A message waits up to 10 seconds while that question is on its way. After the endpoint answers without a context length, Omnipus does not ask it again about that model at that address for 15 minutes (a restart asks again), and messages are refused at once during that time. If the endpoint doesn't answer at all, for example because the local program isn't running yet, the message says that the provider can't be reached instead; start the program and send the message again, and Omnipus asks again right away. Set the context length explicitly at **Settings → Limits → Model overrides**, then retry.
 
 ### 404 "No endpoints found that support tool use"
 

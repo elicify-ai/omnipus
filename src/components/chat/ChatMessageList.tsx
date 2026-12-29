@@ -23,6 +23,8 @@ import { cn } from '@/lib/utils'
 import { Skeleton } from '@/components/ui/skeleton'
 import { ThreadRevealContext, useOpenReveal, useRevealCover } from './useOpenReveal'
 import { useConversationSource, type ConversationSource } from './conversationSource'
+import { CreatedImageProjectionContext, useCreatedImageProjection } from './createdImageProjection'
+import { CreatedImageLifecycle } from './CreatedImageLifecycle'
 
 function delegationEventsOutsideRow(events: readonly DelegationEvent[], message: ChatMessage): DelegationEvent[] {
   // The assistant row owns both inline and trailing events using its live-call
@@ -279,6 +281,8 @@ export function VirtualizedMessageList({
   /** #1449: set on a group page (with its ConversationSource provided). */
   room?: RoomListOpening
 }) {
+  const { key, kind, sessionId, capabilities, catchingUp } = useConversationSource()
+  const pictures = useCreatedImageProjection(messages, sessionId, kind === 'session', capabilities.liveToolCalls)
   // Feature-detect ResizeObserver at render time (not module load) so test
   // environments that stub it in beforeEach are detected correctly.
   // iOS < 13.4 and some enterprise Android WebViews lack it — use the plain
@@ -288,9 +292,14 @@ export function VirtualizedMessageList({
       _resizeObserverWarnEmitted = true
       console.warn('[chat] ResizeObserver unavailable — rendering full message list without virtualization')
     }
-    return <PlainMessageList messages={messages} liteMode={liteMode} agentName={agentName} openFailed={openFailed} room={room} />
   }
-  return <VirtualizedMessageListInner messages={messages} liteMode={liteMode} agentName={agentName} openFailed={openFailed} room={room} />
+  const List = typeof ResizeObserver === 'undefined' ? PlainMessageList : VirtualizedMessageListInner
+  const content = <List messages={messages} liteMode={liteMode} agentName={agentName} openFailed={openFailed} room={room} />
+  return (
+    <CreatedImageProjectionContext.Provider value={pictures}>
+      {kind === 'session' ? <CreatedImageLifecycle key={key} catchingUp={catchingUp}>{content}</CreatedImageLifecycle> : content}
+    </CreatedImageProjectionContext.Provider>
+  )
 }
 
 function VirtualizedMessageListInner({

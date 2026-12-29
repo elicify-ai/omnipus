@@ -4178,15 +4178,19 @@ components:
           neutral_variants:
             path: "{agent}'s working folder ({path}) could not be opened: {reason}."
         model_unavailable:
+          # #2366 FR-9/FR-10: the message is for a turn that goes on with the agent's own
+          # model; variant no_reply for a refused turn, which has no reply.
           message: "The model you picked isn't available. Any reply here came from the agent's own model. Check the model in Settings."
           attribution: config
           # Notifications spec §13.2 and §13.7: the line filled from facts known where the error arose; without them the plain message.
           variants:
             switched: "{model_requested} isn't available right now, so this reply used {model_used}. Check the model in the agent's settings."
-            not_sent: "{model} from {provider} isn't available, so I didn't answer. Pick a new model in the agent's settings and send your message again."
+            not_sent: "{model} from {provider} isn't available, so I didn't answer. Pick a new model in this chat and send your message again."
+            no_reply: "The model you picked isn't available. Check the model in Settings."
           neutral_variants:
             switched: "{model_requested} isn't available right now, so this reply used {model_used}. Check the model in the agent's settings."
             not_sent: "{model} from {provider} isn't available, so there is no reply. Pick a new model in the agent's settings and send the message again."
+            no_reply: "The model you picked isn't available. Check the model in Settings."
         model_retired:
           # provider-messages spec D9/D11: a provider retired or refused the configured
           # model DURING a real call (C-24 trigger). Never shares model_unavailable's
@@ -4751,15 +4755,19 @@ components:
           neutral_variants:
             path: "{agent}'s working folder ({path}) could not be opened: {reason}."
         model_unavailable:
+          # #2366 FR-9/FR-10: the message is for a turn that goes on with the agent's own
+          # model; variant no_reply for a refused turn, which has no reply.
           message: "The model you picked isn't available. Any reply here came from the agent's own model. Check the model in Settings."
           attribution: config
           # Notifications spec §13.2 and §13.7: the line filled from facts known where the error arose; without them the plain message.
           variants:
             switched: "{model_requested} isn't available right now, so this reply used {model_used}. Check the model in the agent's settings."
-            not_sent: "{model} from {provider} isn't available, so I didn't answer. Pick a new model in the agent's settings and send your message again."
+            not_sent: "{model} from {provider} isn't available, so I didn't answer. Pick a new model in this chat and send your message again."
+            no_reply: "The model you picked isn't available. Check the model in Settings."
           neutral_variants:
             switched: "{model_requested} isn't available right now, so this reply used {model_used}. Check the model in the agent's settings."
             not_sent: "{model} from {provider} isn't available, so there is no reply. Pick a new model in the agent's settings and send the message again."
+            no_reply: "The model you picked isn't available. Check the model in Settings."
         model_retired:
           # provider-messages spec D9/D11: a provider retired or refused the configured
           # model DURING a real call (C-24 trigger). Never shares model_unavailable's
@@ -5331,6 +5339,42 @@ components:
             When the background command started, Unix seconds
             (ProcessSession.StartTime). Optional: results saved before this field
             existed have none.
+    CreateImageResult:
+      title: CreateImageResult
+      description: >
+        Tool-result payload of a create_image call that saved a picture. It
+        travels as one JSON line at the top of the tool's text for the agent: in a
+        tool_call_result frame's `result` and, after a reload, on ToolCall.result,
+        as a plain text or as the `text` of a saved envelope. Other lines may stand
+        above or below it, so a reader takes the first line that is a valid
+        CreateImageResult. It has no discriminator key and travels inside a text,
+        so it is deliberately NOT a $ref member of ToolCallResultFrame.result's
+        oneOf, like BashSessionResult.
+      type: object
+      required:
+      - path
+      - shown
+      additionalProperties: false
+      properties:
+        path:
+          type: string
+          minLength: 1
+          description: Path of the saved picture, as the agent can use it (e.g. "images/red-boat.png").
+        shown:
+          type: boolean
+          description: >
+            True when the picture was handed over for sending without an error, also
+            with no tab open. False when it is saved but was not handed over.
+        library_ref:
+          $ref: '#/components/schemas/LibraryRef'
+          description: Library address of the picture. Absent when it is not saved in a Library.
+        saved_as:
+          type: string
+          enum:
+          - PNG
+          - JPEG
+          - WebP
+          description: Real file type. Present only when it differs from the asked one.
     DelegationFailure:
       title: DelegationFailure
       description: 'Structured tool-result payload emitted in the `result` field of a tool_call_result frame (status="error")
@@ -5567,6 +5611,61 @@ components:
           minimum: 1
           description: The cap the arguments exceeded — the live builtin success cap at the time of the call
             (quoted so a retry can target it; the cap is operator-editable without restart).
+    ImageFailed:
+      title: ImageFailed
+      description: >
+        Structured tool-result payload emitted when create_image made no usable
+        picture or could not save it. ADR-060 family member: inline schema with a
+        const `error` discriminator, one exported *Code constant in
+        pkg/tools/result.go, a single producer routed through marshalWithinBudget,
+        and an entry in scripts/check-no-handwritten-wire-types.sh's
+        KNOWN_STRUCTURED_FAILURE_DISCRIMINATORS register.
+
+
+        toolResult-channel (ADR-060 D2): it flows through
+        ToolCallResultFrame.result live and ToolCall.Error on replay, hence its
+        entry in that oneOf. No field ever holds text from the provider. A path the
+        agent may not read is a PermissionDenied, not this payload.
+      type: object
+      required:
+      - error
+      - kind
+      - reason
+      - message
+      - tool
+      additionalProperties: false
+      properties:
+        error:
+          type: string
+          const: image_failed
+          description: Fixed discriminator the SPA and the gateway allow-list match on.
+        kind:
+          type: string
+          enum:
+          - not_set_up
+          - sign_in_again
+          - no_credit
+          - plan_used_up
+          - refused
+          - connection_dropped
+          - other
+          description: >
+            What went wrong. It alone decides which link the SPA shows, never the
+            text. Never shrunk.
+        reason:
+          type: string
+          minLength: 1
+          description: The sentence for the person. marshalWithinBudget shrinks it first.
+        message:
+          type: string
+          minLength: 1
+          description: >
+            Model-facing instruction on how to proceed, including whether the
+            picture may already be charged. Shrunk only after reason.
+        tool:
+          type: string
+          minLength: 1
+          description: The tool that failed (create_image).
     ToolResultRecallMark:
       title: ToolResultRecallMark
       description: >
@@ -5688,7 +5787,7 @@ components:
             Fixed here with a real `oneOf`: the single permissive branch is split into (a) an unconditional
             non-object catch-all (array/string/number/boolean/null — the JSON Schema `required` keyword is
             inapplicable to non-object instances, so no exclusion is needed there) and (b) an object catch-all that
-            excludes every reserved discriminator key the ten $refs below use (seven at ADR-060 time; ADR-066 T066-01 added ToolArgumentRefusal and ToolResultRecallMark; #1452 D2 added HistoryResultPreview) — `_truncated`, `_marshal_error`,
+            excludes every reserved discriminator key the eleven $refs below use (seven at ADR-060 time; ADR-066 T066-01 added ToolArgumentRefusal and ToolResultRecallMark; #1452 D2 added HistoryResultPreview; #2310 added ImageFailed) — `_truncated`, `_marshal_error`,
             `_ref`, `_history_preview`, `error` — via `not: {anyOf: [{required: [...]}, ...]}`. With that split, exactly one branch
             matches a plain scalar/array/object and exactly one matches a valid named shape; a payload carrying a
             reserved key but failing its own $ref (e.g. PermissionDenied missing `permanent`) matches none and is
@@ -5740,27 +5839,28 @@ components:
                 properties:
                   error:
                     type: string
-            description: 'Catch-all for an ordinary object tool result carrying none of the ten $refs'' reserved
+            description: 'Catch-all for an ordinary object tool result carrying none of the eleven $refs'' reserved
               discriminator keys (_truncated, _marshal_error, _ref, _history_preview, error) below.
 
 
               The `error` exclusion is keyed on `error` being a STRING (F13 hardening) — matching the
-              const-string discriminator every one of the six `error`-keyed $refs below actually uses
+              const-string discriminator every one of the seven `error`-keyed $refs below actually uses
               (DelegationFailure, FileExistsRefusal, PermissionDenied, ToolAssemblyDuplicate) — not merely on
               `error` being present. `error` is not a reserved key in practice: pkg/agent/approval_transcript.go''s
               settleAskToolCallTranscript and pkg/agent/delegate_result.go''s buildSyncDelegateResult both persist plain
               map[string]any results carrying a BOOLEAN `"error": true` flag (alongside `text`/`reason`/`permanent`),
-              which is a legitimate ordinary object, not an attempted use of any of the six typed discriminator
+              which is a legitimate ordinary object, not an attempted use of any of the seven typed discriminator
               shapes. Excluding on bare presence of `error` made every such object match NO branch of this oneOf
               (excluded from the catch-all, but not shaped like any $ref), so a replayed denied-approval or
               failed-delegation frame was unconditionally schema-invalid. Keying the exclusion on `error` being a
               string lets a boolean-error object fall through to this catch-all (valid, matches only this branch)
-              while a string-`error` object still gets checked against the six typed $refs as before (matches
+              while a string-`error` object still gets checked against the seven typed $refs as before (matches
               this branch only if it also fails every $ref, which is correctly rejected as malformed).
 
               Bash background results are BashSessionResult, matched by this branch, and must not
               be added as a `$ref` (it has no discriminator key, so a `$ref` member would match both
-              branches and break the oneOf).
+              branches and break the oneOf). CreateImageResult travels inside a text and must not be
+              added either.
 
               '
           - $ref: '#/components/schemas/TruncatedResult'
@@ -5773,6 +5873,7 @@ components:
           - $ref: '#/components/schemas/ToolAssemblyDuplicate'
           - $ref: '#/components/schemas/ToolArgumentRefusal'
           - $ref: '#/components/schemas/ToolResultRecallMark'
+          - $ref: '#/components/schemas/ImageFailed'
         status:
           type: string
           enum:
@@ -6261,6 +6362,36 @@ components:
           $ref: '#/components/schemas/ChatParticipant'
         reply_to_participant:
           $ref: '#/components/schemas/ChatParticipant'
+        attachments:
+          type: array
+          description: File attachments associated with this message, as persisted.
+          items:
+            type: object
+            required:
+            - type
+            - path
+            - size
+            - mime_type
+            additionalProperties: false
+            description: >-
+              Inline mirror of components.schemas.Attachment
+              (contracts/components/schemas/Attachment.yaml), kept inline as in
+              UserMessageFrame.attachments. Keep in sync by hand.
+            properties:
+              type:
+                type: string
+                enum:
+                - image
+                - audio
+                - video
+                - file
+              path:
+                type: string
+              size:
+                type: integer
+                format: int64
+              mime_type:
+                type: string
         timestamp:
           type: string
           format: date-time
@@ -7131,7 +7262,8 @@ components:
           description: >
             Id of the tool call that produced these media; grouping key (with the
             message) for page_thumbnails frames. A preview Retry result arrives as
-            a new frame with the same tool_call_id. Absent on ungrouped inline media.
+            a new frame with the same tool_call_id. Also present on pictures made by
+            create_image (presentation "inline"). Absent on all other inline media.
         presentation:
           type: string
           enum:

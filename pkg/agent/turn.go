@@ -120,6 +120,9 @@ type turnState struct {
 	// (Skills & Tools C-15); a zero value keeps the pre-conversion tiers.
 	toolSurface tools.ToolSurface
 
+	// agent is the instance this turn runs on. Only the turn's own goroutine
+	// replaces it, through setAgent; that goroutine reads the field directly.
+	// Any other goroutine reads it through currentAgent.
 	agent *AgentInstance
 	opts  processOptions
 	scope turnEventScope
@@ -971,6 +974,21 @@ func (ts *turnState) setOutcomeRelabel(code LLMErrorCode) {
 		return
 	}
 	ts.outcomeRelabel = code
+}
+
+// setAgent points a registered turn at its private copy of the agent.
+func (ts *turnState) setAgent(agent *AgentInstance) {
+	ts.mu.Lock()
+	defer ts.mu.Unlock()
+	ts.agent = agent
+}
+
+// currentAgent is the read of ts.agent for goroutines other than the turn's
+// own, such as shutdown and hard abort.
+func (ts *turnState) currentAgent() *AgentInstance {
+	ts.mu.RLock()
+	defer ts.mu.RUnlock()
+	return ts.agent
 }
 
 func newTurnState(agent *AgentInstance, opts processOptions, scope turnEventScope) *turnState {

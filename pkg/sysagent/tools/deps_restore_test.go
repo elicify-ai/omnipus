@@ -148,23 +148,23 @@ func TestWithConfigOperation_RemovedMapKeyDoesNotSurvivePublication(t *testing.T
 // file after a committed save).
 func TestWithConfigOperation_ClearedOmitemptyScalarDoesNotSurvivePublication(t *testing.T) {
 	cfg := config.DefaultConfig()
-	cfg.Agents.Defaults.ImageModel = "writer"
+	cfg.Agents.Defaults.RecapModel = "writer"
 	wantMaxTokens := cfg.Agents.Defaults.MaxTokens // the shipped default, read from the fixture, not from the code under test
 	deps, live, _ := publishDeps(t, cfg)
 
 	err := deps.WithConfigOperation(func(m map[string]any) error {
 		defaults := testDocObject(t, m, "agents", "defaults")
-		if defaults["image_model"] != "writer" {
-			t.Fatalf("fixture: the stored agents.defaults.image_model is %v, want writer", defaults["image_model"])
+		if defaults["recap_model"] != "writer" {
+			t.Fatalf("fixture: the stored agents.defaults.recap_model is %v, want writer", defaults["recap_model"])
 		}
-		delete(defaults, "image_model")
+		delete(defaults, "recap_model")
 		return nil
 	})
 	if err != nil {
 		t.Fatalf("the operation must be saved: %v", err)
 	}
-	if live().Agents.Defaults.ImageModel != "" {
-		t.Errorf("image_model = %q after the stored key was removed, want empty", live().Agents.Defaults.ImageModel)
+	if live().Agents.Defaults.RecapModel != "" {
+		t.Errorf("recap_model = %q after the stored key was removed, want empty", live().Agents.Defaults.RecapModel)
 	}
 	if live().Agents.Defaults.MaxTokens != wantMaxTokens {
 		t.Errorf("control: an untouched value changed on publication: max_tokens = %d, want %d",
@@ -201,14 +201,14 @@ func TestWithConfigOperation_PublicationKeepsRuntimeOnlyState(t *testing.T) {
 	deps, live, _ := publishDeps(t, cfg)
 
 	err := deps.WithConfigOperation(func(m map[string]any) error {
-		testDocObject(t, m, "agents", "defaults")["image_model"] = "writer"
+		testDocObject(t, m, "agents", "defaults")["recap_model"] = "writer"
 		return nil
 	})
 	if err != nil {
 		t.Fatalf("the operation must be saved: %v", err)
 	}
-	if live().Agents.Defaults.ImageModel != "writer" {
-		t.Errorf("control: the operation's change was not published: image_model = %q", live().Agents.Defaults.ImageModel)
+	if live().Agents.Defaults.RecapModel != "writer" {
+		t.Errorf("control: the operation's change was not published: recap_model = %q", live().Agents.Defaults.RecapModel)
 	}
 	if gen, ok := live().ChannelOrderGeneration("slack"); !ok || gen != 7 {
 		t.Errorf("channel-order generation for slack = (%d, %v) after publication, want (7, true)", gen, ok)

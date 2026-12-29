@@ -7,17 +7,18 @@
 // fixed manifest tier lists of pkg/tools (FullManifestToolNames, PreviewedLazyToolNames,
 // ToolManifestTier, ToolManifestVisibility), which C-15 deletes: what a tool shows a model is now
 // a stored level, and the only tier-like fact left is the starting level a fresh install gives
-// each tool (Dataset D7 row 18: the 36 tools of the old full tier and request_secret Full, `serve_web` Name and short
-// description, every other static tool Hidden; ToolSearch is locked Full, C-6).
+// each tool (Dataset D7 row 18: the 36 tools of the old full tier and request_secret Full, `serve_web`
+// Name and short description, every other static tool Hidden; ToolSearch is locked Full, C-6).
+// `create_image` also starts at Name and short description (image spec FR-02; ADR-20261227 D1).
 //
 // The two directions that CAN disagree are kept from the tests this replaces:
 //
 //	catalog -> level   every registered builtin gets a stored starting level from the self-heal,
-//	                   and it is the level D7 row 18 names. A tool the heal does not cover has
-//	                   no decided level, and "Hidden by absence" would hide the decision.
-//	list -> catalog    every name D7 row 18 calls Full or Name-and-description is a tool that
-//	                   actually exists, so a retired tool cannot leave a dead entry behind and a
-//	                   typo cannot silently drop the tool it meant into the Hidden residual.
+//	                   and it is the level the starting-level oracle names. A tool the heal does
+//	                   not cover has no decided level, and "Hidden by absence" would hide the decision.
+//	list -> catalog    every name the starting-level oracle calls Full or Name-and-description is
+//	                   a tool that actually exists, so a retired tool cannot leave a dead entry
+//	                   behind and a typo cannot silently drop the tool it meant into the Hidden residual.
 //
 // It lives in pkg/gateway because this is the only package that imports both pkg/tools and the
 // browser and sysagent metadata catalogs, so buildKnownBuiltinToolNames, the real
@@ -67,7 +68,7 @@ func TestToolLevels_EveryCatalogToolHasADecidedStartingLevel(t *testing.T) {
 
 	// list -> catalog: no entry of the oracle outlives its tool, and no name is misspelled.
 	var unregistered []string
-	for _, name := range append(append([]string{"serve_web"}, d7Row18FullTools...), d7Row18BrowserTools...) {
+	for _, name := range append(append([]string{"serve_web", "create_image"}, d7Row18FullTools...), d7Row18BrowserTools...) {
 		if _, ok := catalog[name]; !ok {
 			unregistered = append(unregistered, name)
 		}
@@ -106,7 +107,7 @@ func TestToolLevels_EveryCatalogToolHasADecidedStartingLevel(t *testing.T) {
 		switch {
 		case wantFull[name]:
 			want = config.VisibilityFull
-		case name == "serve_web":
+		case name == "serve_web" || name == "create_image":
 			want = config.VisibilityNameAndDescription
 		}
 		got, ok := stored[name]
@@ -128,5 +129,5 @@ func TestToolLevels_EveryCatalogToolHasADecidedStartingLevel(t *testing.T) {
 	for _, level := range []string{config.VisibilityFull, config.VisibilityNameAndDescription, config.VisibilityHidden} {
 		assert.Positivef(t, counts[level], "no registered builtin tool starts at the %q level", level)
 	}
-	assert.Equal(t, 1, counts[config.VisibilityNameAndDescription], "only serve_web starts at Name and short description")
+	assert.Equal(t, 2, counts[config.VisibilityNameAndDescription], "serve_web and create_image start at Name and short description")
 }

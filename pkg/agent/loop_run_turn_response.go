@@ -545,7 +545,7 @@ func (cr *agentLoopRunTurnResponseCallLLMWithRetries) retryTimeout(retry int) ag
 					cr.rr.rq.ri.messages = resolveMediaRefsForTurn(
 						cr.rr.rq.ri.messages, cr.rr.rq.ri.turnMediaStore, cr.rr.rq.ri.maxMediaSize, retryProvider, retryModel,
 						&offloadSink{workDir: cr.rr.rq.ri.wsDir}, cr.rr.rq.ri.turnCatalog, cr.rr.rq.ri.turnRefcounter,
-						cr.rr.rq.ri.rf.rt.ts.opts.WorkspaceID, cr.rr.rq.ri.rf.rt.turnChatPDFs(),
+						cr.rr.rq.ri.rf.rt.ts.opts.WorkspaceID, cr.rr.rq.ri.rf.rt.turnChatPDFs(), cr.rr.rq.ri.rf.rt.turnAttachedFilePath(),
 					)
 					cr.rr.continuationChain = nil
 					if cr.rr.rq.ri.rf.rt.ts.continuationUnresolved() {

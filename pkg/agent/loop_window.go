@@ -426,6 +426,12 @@ func (al *AgentLoop) handleModelSwitch(
 		} else {
 			candidates := switchCandidates(cfg, pairProvider, modelCfg.Model, agent)
 			windowProvider, windowModel := primaryWindowPair(candidates, cfg.Agents.Defaults.DefaultModel.Provider, modelCfg.Model)
+			// This is the message's first look at the new model's window. A
+			// question nobody answered for an earlier message, or answered with
+			// "model not found", is asked again here (#2366 FR-12), and only
+			// here: the turn's gate does not forget the outcome a second time
+			// (settleUnknownWindow), so one message asks once.
+			retryUnansweredWindowQuery(cfg, windowProvider, windowModel)
 			newContextWindow = ResolveWindow(cfg, windowProvider, windowModel, agent.ID).Window
 		}
 	}

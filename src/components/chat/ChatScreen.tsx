@@ -18,7 +18,7 @@ import {
 import { OMNIPUS_MARK_URL as OmnipusAvatar } from '@/lib/brandAssets'
 import { Wordmark } from '@/components/shared/Wordmark'
 import { GenericToolCall } from './tools/GenericToolCall'
-import { resolvedToolPartStatus } from '@/lib/assistant-tool-status'
+import { resolvedToolPartError, resolvedToolPartStatus } from '@/lib/assistant-tool-status'
 import { detectToolResultSentinels } from './tools/toolResultSentinels'
 import { renderHistoricalToolCall } from './tools/HistoricalToolCallBlock'
 import { classifySetGoalCall } from './tools/SetGoalToolUI'
@@ -82,7 +82,11 @@ import {
 import { useChatAgents } from './useChatAgents'
 import { HistoricalMessageMarkdown } from './historical-markdown'
 import { ChatImage } from './ChatImage'
+import { AttachmentCard } from './AttachmentCard'
+import { messageFiles, useSavedAttachmentMedia } from './savedAttachmentMedia'
 import { AssistantMediaList } from './AssistantMediaList'
+import { CREATE_IMAGE_TOOL, useOrdinaryAssistantMedia } from './createdImageProjection'
+import { CreateImageToolBlock } from './tools/CreateImageToolUI'
 import { PreviewAnnouncer } from './PreviewAnnouncer'
 import {
   AssistantMessageConnectionStatus,
@@ -458,7 +462,8 @@ function AssistantTextPart() {
   const revealed = useContext(ThreadRevealContext)
   return (
     <TextPartErrorBoundary>
-      <div>
+      {/* Marks the text of a live reply for the reading place (useHistoryViewport). */}
+      <div data-live-text>
         <MarkdownText smooth={revealed ? true : CATCH_UP_SMOOTH} />
       </div>
     </TextPartErrorBoundary>
@@ -588,6 +593,20 @@ function FallbackToolUI(props: {
   const goalId = messageGoalIdFromAssistantUi(message)
   const liveCall = storeToolCalls[props.toolCallId]
   const isError = props.isError ?? liveCall?.status === 'error'
+  if (props.toolName === CREATE_IMAGE_TOOL) {
+    const status = resolvedToolPartStatus(props.status, props.artifact)
+    const call = liveCall ?? {
+      id: props.toolCallId,
+      tool: props.toolName,
+      params: (props.args ?? {}) as Record<string, unknown>,
+      result: props.result,
+      error: resolvedToolPartError(props.artifact),
+      status: status.type === 'running' ? 'running' as const
+        : status.type === 'incomplete' && status.reason === 'cancelled' ? 'cancelled' as const
+          : isError || (status.type === 'incomplete' && status.reason === 'error') ? 'error' as const : 'success' as const,
+    }
+    return <CreateImageToolBlock call={call} messageId={message.id} running={status.type === 'running'} />
+  }
 
   // Narrow override: a FAILED call that would otherwise render visibly
   // (respects toolVisibility.ts's hidden-tool contract — a failed
@@ -634,13 +653,13 @@ function InlineMedia() {
   const message = useMessage()
   const messages = useChatStore((s) => s.messages)
   const storeMsg = messages.find((m) => m.id === message.id)
-
-  if (!storeMsg?.media?.length) return null
+  const media = useOrdinaryAssistantMedia(storeMsg?.media)
+  if (!media?.length) return null
 
   // Inline media plus office-preview thumbnail groups (AssistantMediaList).
   return (
     <div className="mt-[var(--space-2)]">
-      <AssistantMediaList media={storeMsg.media} />
+      <AssistantMediaList media={media} />
     </div>
   )
 }
@@ -812,6 +831,10 @@ export function VirtualUserMessageRow({
   const userSessionId = useSessionStore((state) => (sessionRow ? state.activeSessionId : null)) ?? ''
   const userText = useHistoryUserText(message, userSessionId) // #1452 D2: a shortened saved message
 
+  // One set of files per message, see messageFiles.
+  const savedMedia = useSavedAttachmentMedia(message.role === 'user' ? message.attachments : undefined, userSessionId)
+  const sentMedia = messageFiles(message.media, savedMedia)
+
   // U8/F15/F17: a user entry carrying a server-stamped participant is a
   // LEFT-side message from another participant (channel input, peer request) —
   // never the web user's own bubble, which is exactly why the backend stamps
@@ -834,10 +857,14 @@ export function VirtualUserMessageRow({
         {setsGoal && <GoalCommandMarker />}
         {/* Attachments the user sent — image thumbnails + colour-coded file
             cards, shown above the text like ChatGPT. */}
-        {message.media && message.media.length > 0 && (
+        {sentMedia.length > 0 && (
           <div className="flex flex-wrap gap-[var(--space-2)] justify-end">
-            {message.media.map((m, i) =>
-              m.type === 'image' ? (
+            {sentMedia.map((m, i) =>
+              !m.url ? (
+                // No address can be derived for this saved file: its line with
+                // the name, never an empty picture or a download that fails.
+                <AttachmentCard key={`${m.filename}-${i}`} filename={m.filename} contentType={m.contentType} isImage={false} />
+              ) : m.type === 'image' ? (
                 // Sent images (screenshots) get the full ChatImage treatment — hover
                 // toolbar (copy/share/download/enlarge) + click-to-enlarge lightbox.
                 <ChatImage key={`${m.url}-${i}`} src={m.url} alt={m.filename} filename={m.filename} className="max-w-[240px]" />
@@ -1022,7 +1049,7 @@ export const VirtualAssistantMessageRow = React.memo(function VirtualAssistantMe
   const afterPause = message.roomMarks?.afterPause === true
 
   // Render media attachments.
-  const mediaItems = message.media ?? []
+  const mediaItems = useOrdinaryAssistantMedia(message.media) ?? []
 
   // PlainMessageList receives raw messages, bypassing the AssistantUI live
   // projection. Pending calls live separately until turn-end bake: project
@@ -1178,7 +1205,7 @@ export const VirtualAssistantMessageRow = React.memo(function VirtualAssistantMe
               text-segment boundary — so the finished view now matches what
               was on screen while it was still streaming, instead of
               (incorrectly) rendering the paragraph as one unbroken block. */}
-          {partGroups.map(group => <div key={group.key} data-history-part={group.position}>{group.parts.map((part: DisplayPart, idx) => {
+          {partGroups.map(group => <div key={group.key} data-history-part={group.position} data-live-parts={replyStreaming || undefined}>{group.parts.map((part: DisplayPart, idx) => {
             if (part.type === 'text') {
               if (failedReply) return null
               return <HistoricalMessageMarkdown key={`text-${idx}`} content={part.text} chatLinks />
@@ -1195,6 +1222,7 @@ export const VirtualAssistantMessageRow = React.memo(function VirtualAssistantMe
               goalRecordEmpty,
               liteMode,
               historyPosition: historyCallPosition(message, callId),
+              messageId: message.id,
               // A running call is live only when the live store holds it or
               // its row belongs to the active turn; another turn's saved
               // pending call never borrows that turn's Running label.
