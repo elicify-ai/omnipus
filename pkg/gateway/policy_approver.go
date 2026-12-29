@@ -51,6 +51,7 @@ func newPolicyApproverAdapter(reg *approvalRegistryV2, ws *WSHandler) *policyApp
 // It creates a pending approval entry, broadcasts the tool_approval_required WS
 // frame (FR-082) scoped to the session owner (FR-073), then blocks on the result
 // channel until the user approves/denies, the timeout fires, or ctx is canceled.
+// A card of a task run has no timeout; a Stop of the run cancels ctx.
 //
 // Saturation path (FR-016, MAJ-009): if requestApproval returns accepted==false
 // the entry is already in denied_saturated state and resultCh has a pre-delivered
@@ -88,8 +89,10 @@ func (a *policyApproverAdapter) awaitOutcome(ctx context.Context, req agent.Poli
 		req.SessionID,
 		req.TurnID,
 		approvalExtras{
+			Login:   req.Login,
 			RoomRef: roomRef, OriginLabel: originLabel, RoomPreAdmission: req.RoomPreAdmission,
 			Skill: req.Skill, SkillRecheck: req.SkillRecheck,
+			TaskRun: a.wsHandler.sessionInTaskRun(req.SessionID),
 		},
 	)
 	if entry == nil {
