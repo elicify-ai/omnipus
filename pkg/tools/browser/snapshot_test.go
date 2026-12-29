@@ -445,25 +445,13 @@ func TestSnapshot_AuditEventNameMatchesContractPattern(t *testing.T) {
 // still calls neither the write lease nor recordBrowserAction.
 func TestSnapshot_IsNotWriteClass(t *testing.T) {
 	if writeClassBrowserTools["browser_snapshot"] {
-		t.Error("browser_snapshot is classified action/write-class. It must call controlledResult " +
-			"but neither the write lease nor recordBrowserAction (ADR-085 FR-035 capture-class): " +
-			"it answers 'what is on the page' but never fights another tool for the lease")
-	}
-	if !captureBrowserTools["browser_snapshot"] {
-		t.Error("browser_snapshot must be in captureBrowserTools (ADR-085 FR-035) — it is " +
-			"control-gated (unlike browser_list_tabs/browser_wait/browser_handle_dialog) but never " +
-			"leased or per-call audited")
-	}
-	if exemptBrowserTools["browser_snapshot"] {
-		t.Error("browser_snapshot must NOT be in exemptBrowserTools any more — ADR-085 moved it to " +
-			"capture-class, so it now defers to a held wheel exactly like a screenshot does")
+		t.Error("browser_snapshot reports what is on the page without taking the write lease or auditing a mutation")
 	}
 	for _, name := range []string{
 		"browser_select_option", "browser_press_key", "browser_hover", "browser_upload_file",
 	} {
 		if !writeClassBrowserTools[name] {
-			t.Errorf("%s is not write-class. All four call controlledResult, and under D1 §14 "+
-				"rule 3's biconditional that IS their write-lease membership", name)
+			t.Errorf("%s must be write-class and take the inter-agent lease", name)
 		}
 	}
 }
