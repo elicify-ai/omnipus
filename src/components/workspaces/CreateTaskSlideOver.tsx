@@ -32,7 +32,6 @@ import {
   fetchTasks,
   fetchPlans,
   tasksQueryKeys,
-  workspacesQueryKeys,
   plansQueryKeys,
   getErrorMessage,
 } from '@/lib/api'
@@ -336,7 +335,6 @@ export function CreateTaskSlideOver({
     mutationFn: () => createTask(buildBody()),
     onSuccess: (created) => {
       queryClient.invalidateQueries({ queryKey: tasksQueryKeys.list() })
-      queryClient.invalidateQueries({ queryKey: workspacesQueryKeys.list() })
       addToast({ message: 'Task created', variant: 'success' })
       warnIfAssigneeCannotFinish(created)
       resetAndClose()
@@ -352,7 +350,6 @@ export function CreateTaskSlideOver({
     },
     onSuccess: (started) => {
       queryClient.invalidateQueries({ queryKey: tasksQueryKeys.list() })
-      queryClient.invalidateQueries({ queryKey: workspacesQueryKeys.list() })
       addToast({ message: 'Task created and started', variant: 'success' })
       warnIfAssigneeCannotFinish(started)
       resetAndClose()

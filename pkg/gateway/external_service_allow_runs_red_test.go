@@ -149,6 +149,7 @@ type s03World struct {
 	person    *s03Person
 	reloads   *atomic.Int32
 	reloadErr *atomic.Value // the cause of the last failed reload, as a string
+	reload    func() error  // the reload that follows a save; a test may replace it
 }
 
 func newS03World(t *testing.T, serviceWildcardAsk, personApproves bool) *s03World {
@@ -198,7 +199,7 @@ func newS03World(t *testing.T, serviceWildcardAsk, personApproves bool) *s03Worl
 		person: &s03Person{approve: personApproves}, reloads: &atomic.Int32{}, reloadErr: &atomic.Value{},
 	}
 	// What the gateway does after a save: reload the config from disk and rebuild the running agents.
-	loop.SetReloadFunc(func() error {
+	w.reload = func() error {
 		w.reloads.Add(1)
 		loop.MarkReloadPending()
 		defer loop.ClearReloadPending()
@@ -215,7 +216,8 @@ func newS03World(t *testing.T, serviceWildcardAsk, personApproves bool) *s03Worl
 		}
 		api.reloadOutcome.finish(seq, err, api.reloadOutcome.markConfigRead())
 		return nil
-	})
+	}
+	loop.SetReloadFunc(func() error { return w.reload() })
 	loop.SetToolApprover(w.person)
 	// What the gateway does at boot (gateway.go, SetCentralMCPRegistries): the central registries, so the
 	// service's tools are also listed where the External tools tab reads them, as in the other MCP fixtures here.

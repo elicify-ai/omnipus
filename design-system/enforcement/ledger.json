@@ -9116,6 +9116,11 @@
       "reason": "Exact test-only boundary for #2306: mounts the existing application-classified ToastContainer beside the real task panel so a failed save shows the real visible message. The application-only import is confined to this test; no production consumer, public export, scanner rule, or assertion is changed."
     },
     {
+      "path": "src/components/skills/useExternalServices.remove.test.tsx",
+      "kind": "test",
+      "reason": "Exact test-only boundary: mounts the existing application-classified ToastContainer beside the real removal flow so an unfinished removal shows the real visible message. The application-only import is confined to this test; no production consumer, public export, scanner rule, or assertion is changed."
+    },
+    {
       "path": "src/components/chat/composer/ModelPicker.delivery-and-recovery.test.tsx",
       "kind": "test",
       "reason": "Exact test-only boundary for the model box delivery and recovery tests: mounts the existing application-classified ToastContainer beside the real chat screen, picker and stores so the visible warnings a person gets (damaged saved choices, a failed send) are asserted as shown. The application-only import is confined to this test; no production consumer, public export, scanner rule, or assertion is changed."

@@ -22,7 +22,6 @@ const (
 	hintNoCard   = hintLine + "this page has a password field for %s. If your task needs this sign-in, fill the form with "
 	hintCode     = hintLine + "this page asks for a one-time code. "
 	hintApproval = hintLine + "if the page says that nobody is signed in and doesn't show what the person asked for, "
-	hintCodeDone = hintLine + "the code is in the page. Boxes not ticked yet are listed in \"unticked\". "
 	endOfPage    = "[/UNTRUSTED_CONTENT]"
 )
 
@@ -116,7 +115,7 @@ func TestSignInHint_InAScheduledRun(t *testing.T) {
 // The line is part of the saved chat, so the model reads the same after a restart.
 func TestSignInHint_StaysAfterARestart(t *testing.T) {
 	e, sid := hintChat(t)
-	calls := map[string]string{"login": fmt.Sprintf(hintLogin, e.site), "code": hintCode, "fill": hintCodeDone}
+	calls := map[string]string{"login": fmt.Sprintf(hintLogin, e.site), "code": hintCode}
 	hintScript(e.w, sid,
 		hintOpen("open-login", e.pages.MainURL("/login")), autoToolCall("login", "browser_get_text", `{"selector":"body"}`),
 		hintOpen("open-code", e.pages.MainURL("/code")), autoToolCall("code", "browser_get_text", `{"selector":"body"}`),
@@ -130,7 +129,10 @@ func TestSignInHint_StaysAfterARestart(t *testing.T) {
 		requireHint(t, e.w, sid, call, line)
 		before[call] = e.w.provider.resultForCall(sid, call)
 	}
-	require.Contains(t, before["fill"], `"unticked":["Remember this device"]`)
+	before["fill"] = e.w.provider.resultForCall(sid, "fill")
+	require.Contains(t, before["fill"], `"ticked":"Remember this device"`)
+	require.NotContains(t, before["fill"], `"unticked"`)
+	require.NotContains(t, before["fill"], hintLine)
 
 	answers := parityFireAssistantCount(t, e.w.al, sid)
 	e.w = e.w.restartOnSameHome(t)

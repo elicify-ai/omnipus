@@ -13,8 +13,8 @@ package agent
 // expected values are quoted from there — never read off the program.
 //
 //	S-052.1  happy   /code after the password — one card with site, agent and
-//	                 the agent's words; the page got the code; "filled" and
-//	                 M-110 in the result; same turn; page loaded once;
+//	                 the agent's words; the page got the code; "filled" in
+//	                 the result; same turn; page loaded once;
 //	                 /account shows "Hello Mia".
 //	...
 //	(The per-test comment quotes its row.)
@@ -269,15 +269,15 @@ func step52SweepHome(t *testing.T, e *step52World, needle, why string) {
 // ---------------------------------------------------------------------------
 // S-052.1 — happy, the whole way: /code after the password. "ask for the
 // field; the person enters the code; the agent clicks 'Verify'": one card
-// with site, agent and the agent's words; the page got the code; "filled" and
-// M-110 in the result; same turn; the page was loaded once; /account shows
+// with site, agent and the agent's words; the page got the code; "filled" in
+// the result; same turn; the page was loaded once; /account shows
 // "Hello Mia".
 //
 // The measure is this row: a person signs in completely with cards
 // in the chat, without the live view — login card saved first, then the code
-// card with a wrong and then the right code, "Remember this device" ticked by
-// the agent, the account name in the answer, and the code nowhere in the
-// chat, logs, session files or audit.
+// card with a wrong and then the right code, "Remember this device" ticked
+// before the code goes in, the account name in the answer, and the code
+// nowhere in the chat, logs, session files or audit.
 //
 // ---------------------------------------------------------------------------
 
@@ -302,10 +302,8 @@ func TestParity_S052_1_WholeWay_CodeCard_WrongThenRight_TicksRemember_AccountNam
 			`{"selector":"#wrong"}`)}},
 		{ToolCalls: []providers.ToolCall{step52AskCode("s052-1-ask2",
 			"the page says the code was wrong; enter the new code the website sent")}},
-		{ToolCalls: []providers.ToolCall{
-			autoToolCall("s052-1-tick", "browser_click", `{"selector":"#remember"}`),
-			autoToolCall("s052-1-verify2", "browser_click", `{"selector":"#verify"}`),
-		}},
+		{ToolCalls: []providers.ToolCall{autoToolCall("s052-1-verify2", "browser_click",
+			`{"selector":"#verify"}`)}},
 		{ToolCalls: []providers.ToolCall{autoToolCall("s052-1-account", "browser_navigate",
 			fmt.Sprintf(`{"url":%q}`, e.pages.MainURL("/account")))}},
 		{ToolCalls: []providers.ToolCall{autoToolCall("s052-1-greet", "browser_get_text",
@@ -330,8 +328,7 @@ func TestParity_S052_1_WholeWay_CodeCard_WrongThenRight_TicksRemember_AccountNam
 	require.Len(t, card1.Fields, 1, "the code card has one field")
 	require.Equal(t, "code", card1.Fields[0].Key, "the field is \"Code\"")
 
-	// The person enters the wrong code; the fill result says "filled" and
-	// carries M-110, never the value.
+	// The first code is entered and the box is ticked; the result never carries the code.
 	_, err := step52AnswerCode(e, card1, owner, wrong)
 	require.NoError(t, err, "the wrong code is taken (submitted means typed)")
 	require.Eventually(t, func() bool {
@@ -339,8 +336,8 @@ func TestParity_S052_1_WholeWay_CodeCard_WrongThenRight_TicksRemember_AccountNam
 	}, 30*time.Second, 25*time.Millisecond, "the fill returned to the agent")
 	fill1 := e.w.provider.resultForCall(sid, "s052-1-ask1")
 	require.Contains(t, fill1, "filled", "the fill says \"filled\", not the value (S-052.1); got: %s", fill1)
-	require.Contains(t, fill1, "If one is about remembering this device or staying signed in, tick it now; Omnipus always does this, so don't ask.", "the result carries M-110's remember note (S-052.1); got: %s", fill1)
-	require.Contains(t, fill1, "browser_login", "M-110's keep-the-sign-in offer is on the result; got: %s", fill1)
+	require.Contains(t, fill1, `"ticked":"Remember this device"`, "the result names the ticked box (S-052.42)")
+	require.NotContains(t, fill1, hintLine, "no follow-up note behind the code result (S-052.74)")
 	require.NotContains(t, fill1, wrong, "the result never carries the value")
 
 	// The page posts when the agent clicks Verify, the step after the fill.
@@ -358,7 +355,7 @@ func TestParity_S052_1_WholeWay_CodeCard_WrongThenRight_TicksRemember_AccountNam
 	_, err = step52AnswerCode(e, *card2, owner, code)
 	require.NoError(t, err, "the right code is taken")
 
-	// The turn settles: tick, verify, account, greeting, answer — all in the
+	// The turn settles: verify, account, greeting, answer — all in the
 	// same turn.
 	parityFireWaitTurnSettledAfter(t, e.w.al, sid, 0)
 
@@ -796,8 +793,8 @@ func step52AskWatch(id, words string) providers.ToolCall {
 // S-052.4 — happy, three asks: /approve; the card is open; the page then
 // moves on at the same address; to the second site; /approve?denied. The test
 // approves on the server, twice; denies. "The card closes within 3 s as
-// 'Done.' without a click; the agent goes on in the same turn, with M-111 and
-// M-110. M-111 names the address the tab has now, the second time that of the
+// 'Done.' without a click; the agent goes on in the same turn, with M-111.
+// M-111 names the address the tab has now, the second time that of the
 // second site. No result says that the approval was given; after the third
 // the page reads 'Sign-in was denied' and /account shows 'Not signed in'."
 //
@@ -828,7 +825,7 @@ func TestParity_S052_4_ApprovalCards_MoveOn_M111_M110_NeverSaysGiven(t *testing.
 	require.NotContains(t, got, "approved", "no result says that the approval was given (S-052.4)")
 	require.Contains(t, got, "The page has moved on", "M-111 is on the result; got: %s", got)
 	require.Contains(t, got, "/approve-continue", "M-111 names the address the tab has now; got: %s", got)
-	require.Contains(t, got, "if the page now offers to remember this device or to stay signed in, accept it; Omnipus always does this, so don't ask.", "M-110 follows on the result; got: %s", got)
+	require.NotContains(t, got, hintLine, "no follow-up note behind the approval result (S-052.74)")
 	require.Contains(t, e.w.provider.resultForCall(sid, "s052-4-greet"), "Signed in",
 		"the agent goes on in the same turn; got: %s", got)
 	entries, err := e.w.al.GetSessionStore().ReadTranscript(sid)

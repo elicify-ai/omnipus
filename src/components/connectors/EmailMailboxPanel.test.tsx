@@ -105,7 +105,7 @@ function mockUiStore() {
 // mailbox: the edit-target Mailbox wire object passed as a prop directly
 // (the panel no longer self-fetches — its parent, ConnectorsScreen, owns the
 // ['agent-mailboxes'] list query). undefined/null = create mode.
-// workspaces: optional override for the seeded ['workspaces'] cache — tests
+// workspaces: optional override for the seeded active workspace list — tests
 // that need to pick a *different* workspace in the select (the move
 // scenario) pass a multi-workspace list up front instead of waiting on a
 // background refetch to replace the single-workspace default.
@@ -129,7 +129,7 @@ function renderPanel(
     { figure: 'Omnipus', role: 'general', id: 'mia', name: 'Mia', type: 'core', locked: true },
   ])
   client.setQueryData(
-    ['workspaces'],
+    ['workspaces', { status: 'active' }],
     workspaces ?? [{ id: 'ws-1', name: 'My Workspace', status: 'active', pinned: false, pin_order: 0 }],
   )
 
@@ -566,7 +566,7 @@ describe('EmailMailboxPanel — Save calls the (agent, workspace) pair mailbox e
       { id: 'ws-1', name: 'My Workspace', status: 'active', pinned: false, pin_order: 0 },
       { id: 'ws-2', name: 'Other Workspace', status: 'active', pinned: false, pin_order: 0 },
     ]
-    // The panel's ['workspaces'] query has staleTime 0, so it refetches on
+    // The panel's workspace query has staleTime 0, so it refetches on
     // mount via fetchWorkspaces — override the block's single-workspace
     // default so the background refetch doesn't shrink the list back down
     // to one item out from under the open listbox.
@@ -938,7 +938,7 @@ describe('EmailMailboxPanel — create-mode reopen starts blank (stale-form fix)
     // typed values — INCLUDING the password — reappeared on screen.
     const client = makeQueryClient()
     client.setQueryData(['agents'], [{ figure: 'Omnipus', role: 'general', id: 'mia', name: 'Mia', type: 'core', locked: true }])
-    client.setQueryData(['workspaces'], [{ id: 'ws-1', name: 'My Workspace', status: 'active', pinned: false, pin_order: 0 }])
+    client.setQueryData(['workspaces', { status: 'active' }], [{ id: 'ws-1', name: 'My Workspace', status: 'active', pinned: false, pin_order: 0 }])
 
     const { rerender } = render(
       <QueryClientProvider client={client}>
@@ -991,7 +991,7 @@ describe('EmailMailboxPanel — ADR-033 core_team scoping', () => {
       { figure: 'Omnipus', role: 'general', id: 'mia', name: 'Mia', type: 'core', locked: true },
       { figure: 'Omnipus', role: 'general', id: 'ray', name: 'Ray', type: 'core', locked: true },
     ])
-    client.setQueryData(['workspaces'], [
+    client.setQueryData(['workspaces', { status: 'active' }], [
       { id: 'ws-1', name: 'My Workspace', status: 'active', pinned: false, pin_order: 0 },
     ])
     vi.mocked(fetchWorkspace).mockResolvedValue({

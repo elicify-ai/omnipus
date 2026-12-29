@@ -6951,6 +6951,11 @@ paths:
         be changed through PUT /api/v1/performance" (FR-100) — or that does
         not decode into the configuration ("this write does not decode: …"),
         or that would change the protected agent defaults (#904), or that
+        leaves out a configured MCP server ("nothing was saved, because these
+        tool servers are missing from the new settings: …"; a body without
+        tools, or with a tools object without mcp, keeps all servers. With
+        configured servers, null for either one and an mcp object with no or
+        empty servers are refused. DELETE /mcp-servers/{id} removes one), or that
         changes the saved gateway.log_level while OMNIPUS_LOG_LEVEL is set
         ("the log level is set by the OMNIPUS_LOG_LEVEL environment
         variable …", Settings redesign #1519, S-01). A changed
@@ -6988,9 +6993,10 @@ paths:
                 $ref: '#/components/schemas/ConfigView'
         '400':
           description: >
-            Retention or Performance guard, protected agent defaults, a log
-            level change while OMNIPUS_LOG_LEVEL is set, a merged result that
-            does not decode, or a refused image model. Nothing was written.
+            Retention or Performance guard, protected agent defaults, a
+            configured MCP server left out, a log level change while
+            OMNIPUS_LOG_LEVEL is set, a merged result that does not decode,
+            or a refused image model. Nothing was written.
           content:
             application/json:
               schema:
@@ -10687,15 +10693,64 @@ paths:
         schema:
           type: string
         description: MCP server ID.
+      - name: cleanup_only
+        in: query
+        required: false
+        schema:
+          type: boolean
+        description: >
+          When true, the request only finishes the clean-up of a server that is
+          already removed, and never removes a configured server. Without it, a
+          configured server is removed; if none has this name, the request
+          finishes what an earlier removal left, or answers 404.
       responses:
+        '200':
+          description: >
+            The removal is saved, and nothing is left to clean up or refresh.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - status
+                - id
+                properties:
+                  status:
+                    type: string
+                    enum:
+                    - removed
+                  id:
+                    type: string
         '204':
-          description: MCP server deleted.
+          description: Only with `cleanup_only`. Nothing is left to clean up.
         '400':
           $ref: '#/components/responses/400BadRequest'
         '401':
           $ref: '#/components/responses/401Unauthorized'
         '404':
           $ref: '#/components/responses/404NotFound'
+        '409':
+          description: >
+            Only with `cleanup_only`. A server with this name is configured,
+            for example because it was added again. Nothing was changed. Code
+            `mcp_server_configured`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: >
+            The removal could not be saved, or it was saved but something is
+            left to do. The second case has the code
+            `mcp_server_removal_unfinished`, and its message says what is
+            left. Repeating the request with `cleanup_only` tries that again,
+            as long as the gateway was not restarted. A request with
+            `cleanup_only` also answers this code when the settings cannot be
+            read; nothing was changed then.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '503':
           $ref: '#/components/responses/503BypassActive'
     patch:
@@ -15389,9 +15444,8 @@ paths:
         target that is broad but not refused (the operator's own home
         directory, the filesystem root, or a location that CONTAINS
         $OMNIPUS_HOME) still succeeds (201) but returns a non-empty `warning`
-        (FR-7.4/FR-7.6) — the secret set is subtracted from every grant
-        regardless of where it came from, so a broad mount is allowed, but the
-        operator must be told what it covers. Takes effect immediately for
+        (FR-7.4/FR-7.6) that names the folder and says that agents in this
+        workspace can change files in all of it. Takes effect immediately for
         every agent on the workspace — no restart (FR-8.1).
       tags:
       - Workspaces
