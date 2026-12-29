@@ -33,7 +33,7 @@ var defaultRedactor = func() *audit.Redactor {
 // The result is redacted (FR-055) and capped at 2000 runes (FR-050).
 func render(p Provider, workspaceOverride string) string {
 	// Pentest override: emit no preamble at all so the LLM is not steered by
-	// any path/sandbox/network guidance. Kernel-level enforcement is unchanged.
+	// any path/sandbox guidance. Kernel-level enforcement is unchanged.
 	if os.Getenv("OMNIPUS_PENTEST_HIDE_SANDBOX") == "1" {
 		return ""
 	}
@@ -52,13 +52,6 @@ func render(p Provider, workspaceOverride string) string {
 		sandboxMode = "<unknown>"
 	}
 
-	// Network policy.
-	netPolicy := p.NetworkPolicy()
-	networkStr := "outbound-denied"
-	if netPolicy.OutboundAllowed {
-		networkStr = "outbound-allowed"
-	}
-
 	// Active warnings (may be empty).
 	warnings := p.ActiveWarnings()
 
@@ -75,9 +68,8 @@ func render(p Provider, workspaceOverride string) string {
 
 	sb.WriteString(pathsCannotUseSection(sandboxMode))
 
-	sb.WriteString("### Sandbox & network\n")
+	sb.WriteString("### Sandbox\n")
 	fmt.Fprintf(&sb, "- Sandbox: %s\n", sandboxMode)
-	fmt.Fprintf(&sb, "- Network: %s\n", networkStr)
 
 	// Public URL: only rendered when the provider can derive one (e.g. a
 	// wildcard bind with no gateway.public_url configured yields ""). Told

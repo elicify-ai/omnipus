@@ -46,8 +46,10 @@ func ProjectSkillAskText(slug string) string {
 // projectSkillGates lists the gated project skill folders under mountRoots
 // for agentID in workspaceID. A home with no skill values on either side
 // keeps the pre-upgrade rule (no gate). An unreadable mount, record or
-// setting fails closed for the folders it covers and is logged.
-func projectSkillGates(home, agentID, workspaceID string, mountRoots []string) []fspolicy.ProjectSkillGate {
+// setting fails closed for the folders it covers and is logged. asksSettled
+// says that this run settles every Ask about a skill without a person
+// (skillAsksSettled); left out, it does not.
+func projectSkillGates(home, agentID, workspaceID string, mountRoots []string, asksSettled ...bool) []fspolicy.ProjectSkillGate {
 	if home == "" || agentID == "" || workspaceID == "" || len(mountRoots) == 0 {
 		return nil
 	}
@@ -66,6 +68,7 @@ func projectSkillGates(home, agentID, workspaceID string, mountRoots []string) [
 	if settings.Policies == nil && (agentSkills == nil || len(agentSkills.Policies) == 0) {
 		return nil
 	}
+	settled := len(asksSettled) > 0 && asksSettled[0]
 	var gates []fspolicy.ProjectSkillGate
 	for _, root := range mountRoots {
 		found, _ := skills.DiscoverProjectSkills(filepath.Base(root), root)
@@ -78,7 +81,7 @@ func projectSkillGates(home, agentID, workspaceID string, mountRoots []string) [
 					map[string]any{"agent_id": agentID, "skill": key, "error": err.Error()})
 				d = SkillDecision{Outcome: SkillOutcomeDeny, Reason: SkillDenyPermission}
 			}
-			if skillUsableWithoutCard(agentID, key, d) {
+			if skillUsableWithoutCard(agentID, key, d, settled) {
 				continue
 			}
 			gate := fspolicy.ProjectSkillGate{Folder: folder, Slug: ps.ID, Outcome: fspolicy.ProjectSkillGateDeny}
@@ -118,7 +121,8 @@ func projectSkillDecision(home string, settings config.PersistedSkillSettings, a
 	}
 	in := SkillDecisionInput{
 		Key: key, Granted: true, Global: config.ToolPolicy(settings.Policies[key]),
-		Trust: settings.Trust, Verified: false, GodMode: settings.GodMode, TrustApproved: approved,
+		Trust: settings.Trust, Verified: false, TrustApproved: approved,
+		GodMode: settings.GodModeInForce, GodModeSaved: settings.GodMode,
 	}
 	if agentSkills != nil {
 		in.Agent = agentSkills.Policies[key]
