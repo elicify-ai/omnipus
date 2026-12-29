@@ -308,7 +308,7 @@ describe('surface sweep — RollupBadge', () => {
 // ── 10: browser live toolbar ─────────────────────────────────────────────────
 
 describe('surface sweep — BrowserLiveToolbar', () => {
-  it('draws the driving agent mark in the identity chip', async () => {
+  it('draws the browser’s associated agent mark in the identity chip', async () => {
     const { BrowserLiveToolbar } = await import('@/components/browser/BrowserLiveToolbar')
     const addressBarRef = React.createRef<HTMLInputElement>()
     const { container } = render(
@@ -325,7 +325,7 @@ describe('surface sweep — BrowserLiveToolbar', () => {
         resolvedAgent={RIVET}
         agentDisplayName="Rivet"
         visualState="agent-working"
-        visualDriveMode="agent-working"
+        watchOnly={false}
         statusState="connecting"
         canAnnotate={false}
         onToggleAnnotate={() => {}}
