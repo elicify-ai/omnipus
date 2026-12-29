@@ -16,7 +16,14 @@ func (m *BrowserManager) SessionContext(caller context.Context, sessionID string
 		return nil, err
 	}
 	defer release()
-	return m.sessionUnderGate(caller, sessionID)
+	_, _, noTab := m.activeTargetSnapshot(sessionID)
+	tab, err := m.sessionUnderGate(caller, sessionID)
+	call, _ := caller.Value(currentCallKey{}).(*browserCall)
+	// The tab looked at is the one the action gets. In one that opens only now nobody was.
+	if err == nil && noTab == nil && call != nil && writeClassBrowserTools[call.tool] && m.unseenTab(caller, sessionID, tab) {
+		return nil, m.errUnseenTab(sessionID)
+	}
+	return tab, err
 }
 
 // The caller already owns the tab-command gate. Both legacy and contextual

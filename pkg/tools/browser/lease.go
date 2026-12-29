@@ -91,6 +91,55 @@ type writeLeaseTable struct {
 	// a real hollow test in this package, found by the branch review. The
 	// durable count is the only observation that discriminates.
 	takenEver map[string]int
+
+	// began is when the last action in these tabs really began.
+	began map[string]time.Time
+
+	// answered counts the answers to dialogs. They act on the page without the lease.
+	answered map[string]int
+}
+
+// actionBegins notes that the action that holds the lease of lk begins now, after
+// it has waited for the person.
+func (t *writeLeaseTable) actionBegins(lk string) {
+	t.tableMu.Lock()
+	defer t.tableMu.Unlock()
+	if t.began == nil {
+		t.began = make(map[string]time.Time, 2)
+	}
+	t.began[lk] = time.Now()
+}
+
+// actionBegan is when the last action in the tabs of lk began, zero without one.
+func (t *writeLeaseTable) actionBegan(lk string) time.Time {
+	t.tableMu.Lock()
+	defer t.tableMu.Unlock()
+	return t.began[lk]
+}
+
+// dialogAnswered counts the answer to a dialog in the tabs of lk.
+func (t *writeLeaseTable) dialogAnswered(lk string) {
+	t.tableMu.Lock()
+	defer t.tableMu.Unlock()
+	if t.answered == nil {
+		t.answered = make(map[string]int, 2)
+	}
+	t.answered[lk]++
+}
+
+// noDialogAnswered takes the answer back: the browser says that there was no dialog.
+func (t *writeLeaseTable) noDialogAnswered(lk string) {
+	t.tableMu.Lock()
+	defer t.tableMu.Unlock()
+	t.answered[lk]--
+}
+
+// actions is how many calls have acted in the tabs of lk so far, with the lease or by
+// answering a dialog.
+func (t *writeLeaseTable) actions(lk string) int {
+	t.tableMu.Lock()
+	defer t.tableMu.Unlock()
+	return t.takenEver[lk] + t.answered[lk]
 }
 
 // leaseHolderUnknown is what a deferral reports when the holder registered no
@@ -237,22 +286,58 @@ const browserWriteLeaseDeferralGate = "browser_write_lease"
 // here: the lease must be taken on the same set the tool is about to write, and
 // a wrapper that resolved its own owner could disagree with its caller.
 //
-// deferred is nil iff the lease was acquired. When non-nil it is a NON-error
-// result whose body is {"deferred": true, "reason": <text naming the holder>}.
+// deferred is nil iff the action may begin. When another turn holds the lease it is a
+// NON-error result whose body is {"deferred": true, "reason": <text naming the holder>}.
 // release is never nil in either case.
 //
-// The reason text deliberately does NOT match controlledResult's. Both produce
-// the same {"deferred": true} shape, but they mean different things: the
-// human-control branch means STOP, a person is present; this branch means the
-// call ran out of its retry budget behind another turn and retrying is the
-// right response. A model that cannot tell them apart takes the wrong action on
-// one of them.
+// An action first waits for a moment in which no person works in these tabs and then
+// takes the lease: an agent that only waits keeps nobody out. With the lease it looks
+// once more, in what is left of the time.
 func leaseWrite(
 	ctx context.Context, m *BrowserManager, key BrowsingKey, owner TabOwner,
 	agentID, toolName string,
 ) (deferred *tools.ToolResult, release func()) {
+	return leaseWriteWithin(ctx, m, key, owner, agentID, toolName, personWait(toolName))
+}
+
+type stopRequestedKey struct{}
+
+// WithStopRequested gives a call the way to ask whether a person pressed Stop. The
+// context of a turn ends only seconds after that.
+func WithStopRequested(ctx context.Context, asked func() bool) context.Context {
+	return context.WithValue(ctx, stopRequestedKey{}, asked)
+}
+
+func stopRequested(ctx context.Context) bool {
+	asked, ok := ctx.Value(stopRequestedKey{}).(func() bool)
+	return ctx.Err() != nil || ok && asked()
+}
+
+// leaseWriteWithin is leaseWrite for an action that waits for a person for at most limit.
+// A turn that was stopped during the wait begins nothing: the result is an error then.
+func leaseWriteWithin(
+	ctx context.Context, m *BrowserManager, key BrowsingKey, owner TabOwner,
+	agentID, toolName string, limit time.Duration,
+) (refused *tools.ToolResult, release func()) {
+	over := time.Now().Add(limit)
+	m.waitForPerson(ctx, sessionKey(key, owner), limit)
 	rel, ok, holder := m.acquireWrite(ctx, key, owner, agentID)
 	if ok {
+		stillHeld := m.waitForPerson(ctx, sessionKey(key, owner), time.Until(over))
+		if stopRequested(ctx) {
+			rel()
+			return tools.ErrorResult(toolName + ": the call was stopped before the action began. Nothing was done."), func() {}
+		}
+		if acted, ok := ctx.Value(personActedKey{}).(func(string) bool); ok && acted(sessionKey(key, owner)) {
+			rel()
+			waited := tools.ErrorResult(toolName + ": " + errPersonActedFirst.Error() + ". Nothing was done.")
+			waited.Err = errPersonActedFirst
+			return waited, func() {}
+		}
+		if call, known := ctx.Value(currentCallKey{}).(*browserCall); known {
+			call.began, call.buttonHeld = time.Now(), call.buttonHeld || stillHeld
+		}
+		m.writeLeases().actionBegins(sessionKey(key, owner))
 		return nil, rel
 	}
 	if holder == "" {

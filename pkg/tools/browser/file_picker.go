@@ -5,6 +5,7 @@ package browser
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -205,18 +206,18 @@ type fileField struct {
 
 // putFiles puts files into the element, or into the field whose picker a click
 // on it opens. It returns the name of the field and, if nobody can know that the
-// page got all of them, a sentence that says so. taken reports that a person took
-// the wheel; the action then ends before its next step.
-func putFiles(el *foundElement, tool string, files []uploadFile, taken func() bool) (field, unsure string, err error) {
+// page got all of them, a sentence that says so. taken reports that a person acted
+// in the tab; the action then ends before its next step. act runs when the first input
+// goes out: what the page does before that is not caused by the upload.
+func putFiles(
+	el *foundElement, tool string, files []uploadFile, taken func() bool, act func(),
+) (field, unsure string, err error) {
 	var in fileField
 	if fieldErr := el.call(fileFieldJS, &in); fieldErr != nil {
 		return "", "", fieldErr
 	}
 	if in.Is {
-		if stopErr := goOn(el.ctx, taken); stopErr != nil {
-			return "", "", stopErr
-		}
-		return fillFileField(el, tool, el.id, in, files)
+		return fillFileField(el, tool, el.id, in, files, act, func() error { return goOn(el.ctx, taken) })
 	}
 
 	outcome, err := waitElementActionable(el, tool)
@@ -238,6 +239,7 @@ func putFiles(el *foundElement, tool string, files []uploadFile, taken func() bo
 		return "", "", stopErr
 	}
 	el.sent = true
+	act()
 	if clickErr := chromedp.Do(el.ctx, chromedp.Click(el.name(), el.byObject())); clickErr != nil {
 		return "", "", clickErr
 	}
@@ -250,9 +252,6 @@ func putFiles(el *foundElement, tool string, files []uploadFile, taken func() bo
 			"Look at what the click did, then name the file field itself, or use drop: true for a drop area.",
 			tool, el.loc, int(filePickerTimeout/time.Second))
 	}
-	if taken() {
-		return "", "", &wheelTakenError{done: "The button was clicked, no file was attached."}
-	}
 	id, err := resolveNode(el.ctx, el.ctx, opened.BackendNodeID, el.page.group)
 	if err != nil {
 		return "", "", err
@@ -261,16 +260,33 @@ func putFiles(el *foundElement, tool string, files []uploadFile, taken func() bo
 		return "", "", err
 	}
 	in.Multiple = opened.Mode == page.FileChooserOpenedModeSelectMultiple
-	return fillFileField(el, tool, id, in, files)
+	return fillFileField(el, tool, id, in, files, act, func() error {
+		return stoppedAfter(goOn(el.ctx, taken), "The button was clicked, no file was attached.")
+	})
 }
 
+// stoppedAfter adds to an action that a person ended what the page got before that.
+func stoppedAfter(err error, done string) error {
+	var taken *personActedError
+	if errors.As(err, &taken) {
+		return &personActedError{done: done}
+	}
+	return err
+}
+
+// fillFileField puts the files into the field. mayGoOn is asked right before that.
 func fillFileField(
-	el *foundElement, tool string, id runtime.RemoteObjectID, in fileField, files []uploadFile,
+	el *foundElement, tool string, id runtime.RemoteObjectID, in fileField, files []uploadFile, act func(),
+	mayGoOn func() error,
 ) (field, unsure string, err error) {
 	if len(files) > 1 && !in.Multiple {
 		return "", "", fmt.Errorf("%s: this field takes one file, %d were given. No file was attached.", tool, len(files))
 	}
+	if err = mayGoOn(); err != nil {
+		return "", "", err
+	}
 	el.sent = true
+	act()
 	_, err = ask(el.ctx, dom.SetFileInputFiles, dom.SetFileInputFilesParams{Files: resolvedPaths(files), ObjectID: id})
 	if err != nil {
 		return in.Name, "", err
@@ -328,8 +344,9 @@ func checkHandOver(
 		"The site may already have received what was handed to it.", tool, strings.Join(missing, ", "), verb, holds)}
 }
 
-// dropFiles drops files on the element, as if dragged from a folder.
-func dropFiles(el *foundElement, files []uploadFile, taken func() bool) error {
+// dropFiles drops files on the element, as if dragged from a folder. act is as for
+// putFiles.
+func dropFiles(el *foundElement, files []uploadFile, taken func() bool, act func()) error {
 	x, y, err := el.restingPoint()
 	if err != nil {
 		return err
@@ -342,17 +359,27 @@ func dropFiles(el *foundElement, files []uploadFile, taken func() bool) error {
 		})
 		return err
 	}
-	for _, kind := range []input.DispatchDragEventType{input.DispatchDragEventTypeDragEnter, input.DispatchDragEventTypeDragOver} {
+	over := false // the files are held over the page
+	for _, kind := range []input.DispatchDragEventType{
+		input.DispatchDragEventTypeDragEnter, input.DispatchDragEventTypeDragOver, input.DispatchDragEventTypeDrop,
+	} {
+		if err := goOn(el.ctx, taken); err != nil {
+			if !over {
+				return err
+			}
+			done := "The files were held over the page and taken away again, none was dropped."
+			if cancelErr := drag(input.DispatchDragEventTypeDragCancel); cancelErr != nil {
+				logger.WarnCF("browser", "A stopped drop could not be taken back", map[string]any{"error": cancelErr.Error()})
+				done = "None of the files was dropped, but the page may still show them as held over it."
+			}
+			return stoppedAfter(err, done)
+		}
+		act()
+		over = true
+		el.sent = kind == input.DispatchDragEventTypeDrop
 		if err := drag(kind); err != nil {
 			return err
 		}
 	}
-	if err := goOn(el.ctx, taken); err != nil {
-		if cancelErr := drag(input.DispatchDragEventTypeDragCancel); cancelErr != nil {
-			logger.WarnCF("browser", "A stopped drop could not be taken back", map[string]any{"error": cancelErr.Error()})
-		}
-		return err
-	}
-	el.sent = true
-	return drag(input.DispatchDragEventTypeDrop)
+	return nil
 }

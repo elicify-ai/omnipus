@@ -1,6 +1,7 @@
 package webrtc
 
 import (
+	"errors"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -36,7 +37,12 @@ type mediaForwarder struct {
 	boundaryTimestamp  uint32
 	forwardedTimestamp uint32
 	haveForwarded      bool
+	// admit, when set, is asked right before each write, under mu.
+	admit func() bool
 }
+
+// errWithheld reports a packet of the current feed that admit kept back.
+var errWithheld = errors.New("packet withheld")
 
 func (f *mediaForwarder) begin(feed int64, clockRate uint32) {
 	f.beginWithReceipt(feed, clockRate, VideoReceipt{})
@@ -53,6 +59,7 @@ func (f *mediaForwarder) beginWithReceipt(feed int64, clockRate uint32, identity
 func (f *mediaForwarder) beginWithReceiptLocked(feed int64, clockRate uint32, identity VideoReceipt) {
 	f.feed = feed
 	f.audioTiming = nil
+	f.admit = nil
 	f.receiptIdentity = identity
 	f.clockRate = clockRate
 	f.seq = seqRewriter{lastOut: &f.lastSeq}
@@ -111,6 +118,12 @@ func (f *mediaForwarder) write(feed int64, pkt *rtp.Packet, now time.Time, write
 		f.receipt = next
 	}
 	f.receiptMu.Unlock()
+	if f.admit != nil && !f.admit() {
+		// The numbering restarts behind the last packet sent, so viewers do
+		// not count the silence as lost packets.
+		f.seq = seqRewriter{lastOut: &f.lastSeq}
+		return true, errWithheld
+	}
 	if !f.offsetReady {
 		f.timestampOffset = 0
 		if f.haveTimestamp {
