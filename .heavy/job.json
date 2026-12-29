@@ -1,0 +1,1 @@
+{"v":1,"job":"20261229T174701Z-917057","team":"c","root":"/workspace/scratch/devops-keytest-1747","cwd":"","argv":["python3","-I","-c","import os; print(\"key present:\", len(os.environ.get(\"OPENROUTER_API_KEY\", \"\")) \u003e 20); print(\"probe\", file=open(\"probe.log\", \"w\"))"],"timeout_s":7200,"secrets":["OPENROUTER_API_KEY"]}
