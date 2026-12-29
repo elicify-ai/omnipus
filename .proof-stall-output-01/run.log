@@ -1,0 +1,23 @@
+start.sh: OK
+prepare.py: OK
+score.py: OK
+campaign.go.in: OK
+tone-fixture.go.in: OK
+ingest-fixture.go.in: OK
+candidate.patch: OK
+trees.txt: OK
+FREE_KIB 89647264 floor_kib=7340032
+SOURCE 0f08c1b993f142c83073a7b780cd2bd06260c8eb 5b3285e579aa7d25d6cab35ca2c174653b93fbf6ba7d7f53dd48857b30fd45fc
+c0241e568480d8410d03ee0fdaa0cac18d59b42119c69697bd4dee4554e09574  pkg/tools/browser/stall_campaign_linux_test.go
+8fa2e47b914345ee0e6cf5545808c1722e224589a4d10648d7d6b57df2facb73  pkg/tools/browser/stall_ingest_fixture_linux_test.go
+80afed05091c8d3b8b009b8fc41620a68b37a5d868b8b14c166c0516646ce7c5  pkg/tools/browser/stall_tone_fixture_linux_test.go
+SOURCE 0f08c1b993f142c83073a7b780cd2bd06260c8eb 5b3285e579aa7d25d6cab35ca2c174653b93fbf6ba7d7f53dd48857b30fd45fc
+SOURCE 629853241228f5dc2ee0e55cd0261bdb19601438 463b01d7d4e4e09df61573f693c7563d0f7f861f345abd1540c298e63a880ebd
+c0241e568480d8410d03ee0fdaa0cac18d59b42119c69697bd4dee4554e09574  pkg/tools/browser/stall_campaign_linux_test.go
+8fa2e47b914345ee0e6cf5545808c1722e224589a4d10648d7d6b57df2facb73  pkg/tools/browser/stall_ingest_fixture_linux_test.go
+52928a4dacd3549b1dacfa472d6d5263d7cfa633bd2c0393766610740c9167bf  pkg/tools/browser/stall_tone_fixture_linux_test.go
+Google Chrome 159.0.8154.58 
+go version go1.27.5 linux/amd64
+FREE_KIB 89110160 floor_kib=7340032
+STALL_BUILD version=R exit=1
+STALL_JOB_EXIT 1
