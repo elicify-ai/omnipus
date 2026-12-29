@@ -59,6 +59,8 @@ import {
   waitForLiveSink,
 } from "./fixtures/selectors";
 import { createBrowserProbeAgent } from "./fixtures/browser-input-probe";
+import { armSoundTransition, expectToneWithinDeadlines, expectSoundWithinPictureSkew, expectSustainedSwitchTone, pcmWorkletName } from "./fixtures/live-sound-transition";
+import { registerAudioStats, soundDiagnostics, sourceToneTap } from './fixtures/live-sound-stats';
 import {
   installWebrtcDebug,
   logWebrtcDebug,
@@ -326,7 +328,7 @@ function dataUrlToPngBuffer(dataUrl: string): Buffer {
   return Buffer.from(base64, "base64");
 }
 
-async function runLiveProbeSetup(page: Page): Promise<{
+async function runLiveProbeSetup(page: Page, withSecondTone = false, useLateVideo: boolean | 'second-tab' | 'source-onset' = false): Promise<{
   relDir: string;
   input: Locator;
   panel: Locator;
@@ -345,7 +347,42 @@ async function runLiveProbeSetup(page: Page): Promise<{
     relDir,
   );
   fs.mkdirSync(workDir, { recursive: true });
-  fs.writeFileSync(path.join(workDir, "index.html"), FIXTURE_HTML, "utf-8");
+  // The late-playback case plays a real generated video element with its
+  // audio track. Both streams are local and start only on the source click.
+  const lateVideo = FIXTURE_HTML.replace("osc.connect(gain).connect(audioCtx.destination);", `
+        const audio = audioCtx.createMediaStreamDestination();
+        osc.connect(gain).connect(audio);
+        const canvas = document.createElement('canvas');
+        canvas.width = 120; canvas.height = 64;
+        const ctx = canvas.getContext('2d');
+        const paint = () => {
+          ctx.fillStyle = '#101040'; ctx.fillRect(0, 0, 120, 64);
+          ctx.fillStyle = '#ffcc66'; ctx.fillRect(Date.now() % 100, 8, 24, 48);
+        };
+        paint(); setInterval(paint, 60);
+        const player = document.createElement('video');
+        player.style.cssText = 'position:fixed;top:8px;left:8px;width:120px;height:64px';
+        player.playsInline = true;
+        player.srcObject = new MediaStream([...canvas.captureStream(15).getVideoTracks(), ...audio.stream.getAudioTracks()]);
+        document.body.append(player);
+        player.play().catch(err => { throw err; });
+  `);
+  if (withSecondTone) await registerAudioStats(page);
+  const instrument = withSecondTone ? sourceToneTap : (html: string) => html;
+  fs.writeFileSync(path.join(workDir, "index.html"), instrument(useLateVideo === true ? lateVideo : FIXTURE_HTML), "utf-8");
+  if (withSecondTone) {
+    const toneB = (useLateVideo === 'second-tab' ? lateVideo : FIXTURE_HTML)
+      .replace("osc.frequency.value = 440;", "osc.frequency.value = 880;")
+      .replace("background: #222222;", "background: #0033cc;")
+      .replace("'#00ff00' : '#222222'", "'#0044ff' : '#0033cc'");
+    let html = instrument(toneB);
+    if (useLateVideo === 'source-onset') {
+      const marker = fs.readFileSync(new URL('./fixtures/live-sound-source.js', import.meta.url), 'utf8').replace(/^export default /m, '');
+      html = html.replace('osc.start();', `void (${marker})(audioCtx, osc, gain, ${JSON.stringify(pcmWorkletName)}).catch(error => { throw error; });`);
+    }
+    fs.writeFileSync(path.join(workDir, "tone-b.html"), html, "utf-8");
+    fs.copyFileSync(new URL(`./fixtures/${pcmWorkletName}`, import.meta.url), path.join(workDir, pcmWorkletName));
+  }
 
   // ADR-090 deliberately does not give any built-in both serve_web and the
   // browser surface. This integration test therefore uses a disposable custom
@@ -392,15 +429,18 @@ async function driveAgentToProbe(
   input: Locator,
   relDir: string,
   countBefore: number,
+  startSound = true,
 ): Promise<void> {
-  await test.step("drive the agent to serve+navigate+click a deterministic motion+audio page", async () => {
+  await test.step(startSound ? "drive the agent to serve+navigate+click a deterministic motion+audio page"
+    : "serve and navigate to the silent fixture without clicking", async () => {
     await input.fill(
       [
-        "Do these three steps in order, using the tools yourself — do not delegate, do not call any other tool:",
+        startSound ? "Do these three steps in order, using the tools yourself — do not delegate, do not call any other tool:"
+          : "Do these two steps only, in order, using the tools yourself — do not delegate, do not click:",
         `1) Call serve_web with path "${relDir}" and no command parameter.`,
         "2) Call browser_navigate with the exact url the serve_web tool result returned.",
-        '3) Call browser_click with selector "body" exactly once.',
-        "After step 3 finishes, reply with exactly: LIVE_PROBE_READY",
+        ...(startSound ? ['3) Call browser_click with selector "body" exactly once.'] : []),
+        `After step ${startSound ? 3 : 2} finishes, reply with exactly: LIVE_PROBE_READY`,
       ].join(" "),
     );
     await input.press("Enter");
@@ -921,4 +961,455 @@ test.fixme(
   await assertTotalVideoFramesIncrease(page, video);
   await assertAudioSignal(video, testInfo);
   await assertRealtimeInput(page, video, testInfo);
+});
+
+async function assertDisplayedTabTone(video: Locator, wanted: number, unwanted: number) {
+  const { samples, peakHz, hzPerBin } = await video.evaluate(async (element, { wanted, unwanted }) => {
+    const stream = (element as HTMLVideoElement).srcObject as MediaStream | null;
+    const track = stream?.getAudioTracks()[0];
+    if (!track || track.readyState !== "live") throw Error("live view has no live audio track");
+    const context = new AudioContext();
+    try {
+      await context.resume();
+      const source = context.createMediaStreamSource(new MediaStream([track]));
+      const analyser = context.createAnalyser();
+      analyser.fftSize = 16384;
+      analyser.smoothingTimeConstant = 0;
+      const silent = context.createGain();
+      silent.gain.value = 0;
+      source.connect(analyser).connect(silent).connect(context.destination);
+      const waveform = new Float32Array(analyser.fftSize);
+      const spectrum = new Float32Array(analyser.frequencyBinCount);
+      const power = new Float64Array(spectrum.length);
+      const hzPerBin = context.sampleRate / analyser.fftSize;
+      const strongest = (bins: Float32Array | Float64Array) => {
+        let peak = 1;
+        for (let j = 2; j < bins.length; ++j) if (bins[j] > bins[peak]) peak = j;
+        return peak * hzPerBin;
+      };
+      const peakNear = (hz: number) => {
+        const bin = Math.round(hz / hzPerBin);
+        return Math.max(-200, spectrum[bin - 1], spectrum[bin], spectrum[bin + 1]);
+      };
+      const observations = [];
+      // A discrete switch can leave one previous analysis window in flight.
+      // Sample eight consecutive windows after the new picture is presented.
+      await new Promise(resolve => setTimeout(resolve, 500));
+      for (let i = 0; i < 8; ++i) {
+        await new Promise(resolve => setTimeout(resolve, 100));
+        analyser.getFloatTimeDomainData(waveform);
+        analyser.getFloatFrequencyData(spectrum);
+        const rms = Math.sqrt(waveform.reduce((sum, sample) => sum + sample * sample, 0) / waveform.length);
+        // Pool power for one checkpoint spectrum, but keep each window's
+        // separation so a mix or a wrong-tab burst cannot average away.
+        for (let j = 1; j < spectrum.length; ++j) power[j] += 10 ** (spectrum[j] / 10);
+        observations.push({ rms, peakHz: strongest(spectrum), separationDB: peakNear(wanted) - peakNear(unwanted) });
+      }
+      return { samples: observations, peakHz: strongest(power), hzPerBin };
+    } finally {
+      await context.close();
+    }
+  }, { wanted, unwanted });
+  expect(samples).toHaveLength(8);
+  for (const [i, sample] of samples.entries()) {
+    expect(sample.rms, `sample ${i}: the viewer must receive an actual waveform`).toBeGreaterThan(0.01);
+    expect(Math.abs(sample.peakHz - wanted), `sample ${i}: strongest frequency must identify the shown tab`)
+      .toBeLessThan(Math.abs(sample.peakHz - unwanted));
+    expect(sample.separationDB, `sample ${i}: the ${unwanted} Hz background tab must be at least 20 dB weaker`)
+      .toBeGreaterThanOrEqual(20);
+  }
+  expect(Math.abs(peakHz - wanted), `checkpoint spectrum peaks at ${peakHz} Hz, expected ${wanted} Hz`)
+    .toBeLessThanOrEqual(hzPerBin);
+}
+
+function tabButtons(panel: Locator) {
+  return panel.getByRole('group', { name: 'Browser tabs' }).locator('button[aria-pressed]');
+}
+
+async function activeTab(panel: Locator) {
+  const active = panel.getByRole('group', { name: 'Browser tabs' }).getByRole('button', { pressed: true });
+  await expect(active).toHaveCount(1);
+  const key = await active.getAttribute('data-testid');
+  if (!key) throw new Error('test fixture: active tab did not expose a locator');
+  return { key, button: panel.getByTestId(key) };
+}
+
+async function openAnotherTab(panel: Locator, previous: Locator) {
+  const count = await tabButtons(panel).count();
+  await panel.getByRole('button', { name: 'Open new tab' }).click();
+  await expect(tabButtons(panel)).toHaveCount(count + 1);
+  await expect(previous).toHaveAttribute('aria-pressed', 'false');
+  return activeTab(panel);
+}
+
+test("the live sound control follows two playing tabs without a second unmute click", async ({ page }) => {
+  test.setTimeout(720_000);
+  const { relDir, input, panel, addressBar } = await runLiveProbeSetup(page, true);
+  await driveAgentToProbe(page, input, relDir, await assistantMessages(page).count());
+  await openLiveView(page, panel);
+  const video = await assertLiveWebrtcSinkIsVideo(page);
+  const { button: tabA } = await activeTab(panel);
+  const toggle = panel.getByTestId("browser-live-mute-toggle");
+  const frame = browserLiveFrame(page);
+  await expect(tabA).toHaveAttribute("aria-pressed", "true");
+  await expect(addressBar).toHaveValue(/\/preview\//);
+  const addressA = new URL(await addressBar.inputValue());
+  const addressB = new URL(addressA);
+  addressB.pathname = addressB.pathname.replace(/(?:\/index\.html)?\/?$/, "/tone-b.html");
+  const isMuted = () => video.evaluate(el => (el as HTMLVideoElement).muted);
+  await expect(toggle).toBeVisible();
+  expect(await isMuted()).toBe(true);
+  await toggle.click();
+  await expect.poll(isMuted, { message: "the single click unmutes the actual video element" }).toBe(false);
+
+  const shownFixture = async () => {
+    if (!await video.evaluate(el => (el as HTMLVideoElement).readyState >= 2)) return "pending";
+    const { bottom: { r, g, b } } = await sampleFrame(video);
+    if (b > r + 80 && b > g + 80) return "B";
+    if (g > r + 80 && g > b + 80) return "A";
+    // The A fixture alternates bright green and #222 when clicked.
+    if ([r, g, b].every(channel => Math.abs(channel - 34) < 12)) return "A";
+    return "pending";
+  };
+  const { button: tabB } = await openAnotherTab(panel, tabA);
+  await expect(tabB).toHaveAttribute("aria-pressed", "true");
+  await addressBar.fill(addressB.href);
+  await addressBar.press("Enter");
+  await expect.poll(shownFixture, { timeout: 30_000, message: "second tab's blue picture actually presents" }).toBe("B");
+  await frame.click(); // trusted input to the captured tab starts its 880 Hz oscillator; A is still playing
+  await assertDisplayedTabTone(video, 880, 440); // proves the second oscillator started before the A–B–A checks
+
+  for (const { tab, hz, other, blue } of [
+    { tab: tabA, hz: 440, other: 880, blue: false },
+    { tab: tabB, hz: 880, other: 440, blue: true },
+    { tab: tabA, hz: 440, other: 880, blue: false },
+  ]) {
+    await test.step(`the shown ${hz} Hz tab is the only one heard`, async () => {
+      await tab.click();
+      await expect(tab).toHaveAttribute("aria-pressed", "true");
+      await expect(addressBar).toHaveValue(blue ? addressB.href : addressA.href);
+      await expect.poll(shownFixture, { timeout: 30_000, message: `the ${hz} Hz tab picture actually presents` }).toBe(blue ? "B" : "A");
+      await expect(toggle).toBeVisible();
+      expect(await isMuted(), "the same open panel remains unmuted").toBe(false);
+      await assertDisplayedTabTone(video, hz, other);
+    });
+  }
+});
+
+type SoundTransitionResult = {
+  oldControl: number;
+  oldPicture: boolean;
+  newPicture: boolean;
+  blankPicture: boolean;
+  startPicture: boolean;
+  oldAfterNew: number;
+  newBeforePicture: number;
+  oldLastWindowEndMs: number;
+  oldUntilMs: number;
+  newFirstWindowStartMs: number;
+  newFromMs: number;
+  newAfterPicture: number;
+  newWindows: number;
+  quietWindows: number;
+  markedOld: number;
+  markedNew: number;
+  markedQuiet: number;
+  markedWindows: number;
+  markedTrackWindows: number;
+  markedPeakRms: number;
+  markedSpanMs: number;
+  onNewPeakRms: number;
+  onNewSpanMs: number;
+  onNewWindows: number;
+  onNewTrackWindows: number;
+  onNewQuietWindows: number;
+  newOnOld: number;
+  newOnUnknown: number;
+};
+type SoundTransitionProbe = {
+  mark(): void;
+  summary(): SoundTransitionResult;
+  finish(): Promise<SoundTransitionResult>;
+};
+
+async function startSoundTransition(page: Page, video: Locator, oldHz: number, newHz: number, includeStartPage = false) {
+  const source = fs.readFileSync(new URL("./fixtures/live-sound-trace.js", import.meta.url), "utf8");
+  await page.evaluate(`window.createSoundTransition = (${source})`);
+  await video.evaluate(async (element, { oldHz, newHz, includeStartPage }) => {
+    const testWindow = window as Window & {
+      createSoundTransition?: (video: HTMLVideoElement, mode: string, oldHz: number, newHz: number) => Promise<SoundTransitionProbe>;
+      soundTransition?: SoundTransitionProbe;
+    };
+    if (!testWindow.createSoundTransition || !(element instanceof HTMLVideoElement)) {
+      throw new Error("fixture: continuous sound probe was not loaded on the live video element");
+    }
+    testWindow.soundTransition = await testWindow.createSoundTransition(element, includeStartPage ? "probe-start" : "probe", oldHz, newHz);
+  }, { oldHz, newHz, includeStartPage });
+  const invoke = async (method: "mark" | "summary" | "finish") => page.evaluate(async (method) => {
+    const probe = (window as Window & { soundTransition?: SoundTransitionProbe }).soundTransition;
+    if (!probe) throw new Error("fixture: continuous sound probe was not initialized");
+    if (method === "mark") probe.mark();
+    return method === "finish" ? await probe.finish() : probe.summary();
+  }, method);
+  return { mark: () => invoke("mark"), summary: () => invoke("summary"), finish: () => invoke("finish") };
+}
+
+function probeAssetAddress(source: string, asset: string) {
+  const address = new URL(source);
+  address.pathname = address.pathname.replace(/(?:\/(?:index|tone-b)\.html)?\/?$/, `/${asset}`);
+  return address.href;
+}
+
+function secondProbeAddress(source: string) {
+  return probeAssetAddress(source, 'tone-b.html');
+}
+
+async function captureNoSwitchControl(video: Locator, tab: Locator, url: string, hz: number, label: string) {
+  if (!soundDiagnostics) return;
+  const observe = await armSoundTransition(video, tab, probeAssetAddress(url, pcmWorkletName), hz, hz === 440 ? 880 : 440, 'control');
+  await observe(`${label} no-switch control`);
+}
+
+// Sound and picture may be up to 70 ms apart at a tab change.
+const soundPictureSkewLimitMs = 70;
+
+async function expectOpenSoundBoundary(probe: Awaited<ReturnType<typeof startSoundTransition>>) {
+  await expect.poll(async () => (await probe.summary()).newAfterPicture, {
+    message: 'open: new sound actually follows the new picture', timeout: 25_000,
+  }).toBeGreaterThanOrEqual(8);
+  const received = await probe.finish();
+  console.log(`AUDIO_BOUNDARY open ${JSON.stringify(received)}`);
+  const oldSkewMs = received.oldUntilMs; // Timing value used for the verdict.
+  expect(oldSkewMs, `open: old-tab tone lasted ${oldSkewMs} ms after the tab picture changed`).toBeLessThanOrEqual(soundPictureSkewLimitMs);
+  // S9c: a new tab may already be audible over its own blank/loading picture.
+  expect(received.newOnOld, 'open: no new-tab tone over the departed tab picture').toBe(0);
+  expect(received.newOnUnknown, 'open: no new-tab tone over an unidentified picture').toBe(0);
+}
+
+test("S8: video starts on a silent live tab; unmute once, switch away and back", async ({ page }) => {
+  test.setTimeout(720_000);
+  const { relDir, input, panel, addressBar } = await runLiveProbeSetup(page, true, true);
+  await driveAgentToProbe(page, input, relDir, await assistantMessages(page).count(), false);
+  await openLiveView(page, panel);
+  const video = await assertLiveWebrtcSinkIsVideo(page);
+  const toggle = panel.getByTestId("browser-live-mute-toggle");
+  const { button: tabA } = await activeTab(panel);
+  const initial = await startSoundTransition(page, video, 440, 880);
+  await expect.poll(async () => (await initial.summary()).oldPicture, {
+    message: "S8 first picture: silent fixture is already presented", timeout: 20_000,
+  }).toBe(true);
+  await test.step("S8: silent for five seconds with a live picture, then start generated video", async () => {
+    await expect(toggle).toBeVisible();
+    expect(await video.evaluate(v => (v as HTMLVideoElement).muted)).toBe(true);
+    // Measured after the panel has actually decoded the silent page, not after navigation.
+    await new Promise(resolve => setTimeout(resolve, 5_000));
+    const silent = await initial.finish();
+    expect(silent.quietWindows, "S8: observed audio windows before source playback").toBeGreaterThan(20);
+    expect(silent.oldControl, "S8: the source did not play before the trusted action").toBe(0);
+    expect(silent.newWindows, "S8: no alternative tone during the silent observation").toBe(0);
+    await browserLiveFrame(page).click(); // first shared-control gesture starts the source
+  });
+  await test.step("S8: the symbol remains and one click turns on the delayed video sound", async () => {
+    await expect(toggle).toBeVisible();
+    await toggle.click();
+    expect(await video.evaluate(v => (v as HTMLVideoElement).muted)).toBe(false);
+    const started = await startSoundTransition(page, video, 440, 880);
+    await expect.poll(async () => (await started.summary()).oldControl, {
+      timeout: 15_000, message: "S8: delayed 440 Hz video sound arrives without reopening the panel",
+    }).toBeGreaterThanOrEqual(3);
+    await started.finish();
+    await assertDisplayedTabTone(video, 440, 880);
+  });
+  await captureNoSwitchControl(video, tabA, await addressBar.inputValue(), 440, 'S8');
+  await test.step("S8: switch to a silent tab; A is no longer heard in the panel", async () => {
+    const bURL = secondProbeAddress(await addressBar.inputValue());
+    await openAnotherTab(panel, tabA);
+    await addressBar.fill(bURL);
+    await addressBar.press("Enter");
+    await expect(addressBar).toHaveValue(bURL);
+    const away = await startSoundTransition(page, video, 880, 440);
+    await expect.poll(async () => (await away.summary()).oldPicture, { timeout: 25_000, message: "S8: silent B is decoded" }).toBe(true);
+    await away.mark();
+    await expect.poll(async () => (await away.summary()).markedQuiet, { message: "S8: enough quiet audio windows on B" }).toBeGreaterThanOrEqual(8);
+    const silentB = await away.finish();
+    expect(silentB.markedNew, "S8: no 440 Hz from hidden A after B has presented").toBe(0);
+    expect(silentB.markedOld, "S8: B remains silent too").toBe(0);
+  });
+  await test.step("S8: switch back and hear A without a second unmute click", async () => {
+    const observe = await armSoundTransition(video, tabA, probeAssetAddress(await addressBar.inputValue(), pcmWorkletName), 880, 440);
+    await tabA.click();
+    await expect(tabA).toHaveAttribute("aria-pressed", "true");
+    const course = await observe('S8 return');
+    expectSoundWithinPictureSkew(course, 'S8 return');
+    // A's generated looping sound was verified before leaving A above.
+    expectToneWithinDeadlines(course, 'S8 return');
+    await expect(toggle).toBeVisible();
+    expect(await video.evaluate(v => (v as HTMLVideoElement).muted)).toBe(false);
+    await assertDisplayedTabTone(video, 440, 880);
+  });
+});
+
+test("S9: old and new tab sound respect the first picture when opening and switching tabs", async ({ page }) => {
+  test.setTimeout(720_000);
+  const { relDir, input, panel, addressBar } = await runLiveProbeSetup(page, true, 'source-onset');
+  await driveAgentToProbe(page, input, relDir, await assistantMessages(page).count());
+  await openLiveView(page, panel);
+  const video = await assertLiveWebrtcSinkIsVideo(page);
+  const { button: tabA } = await activeTab(panel);
+  await panel.getByTestId("browser-live-mute-toggle").click();
+  await test.step("S9 open: run receiver continuously across B's start page and first fixture picture", async () => {
+    const trace = await startSoundTransition(page, video, 440, 880, true);
+    await expect.poll(async () => (await trace.summary()).oldControl, { message: "S9 open: old A tone control" }).toBeGreaterThanOrEqual(3);
+    await expect.poll(async () => (await trace.summary()).oldPicture).toBe(true);
+    const bURL = secondProbeAddress(await addressBar.inputValue());
+    const observe = await armSoundTransition(video, panel.getByRole('button', { name: 'Open new tab' }),
+      probeAssetAddress(bURL, pcmWorkletName), 440, 880, 'open');
+    await trace.mark();
+    await openAnotherTab(panel, tabA);
+    await expect.poll(async () => (await trace.summary()).startPicture, { message: "S9 open: B's start page actually presented" }).toBe(true);
+    await addressBar.fill(bURL);
+    await addressBar.press("Enter");
+    await expect(addressBar).toHaveValue(bURL);
+    await expect.poll(async () => (await trace.summary()).newPicture, { timeout: 25_000 }).toBe(true);
+    // B's start page and blue fixture are both shown before the source gesture,
+    // so the later source PCM timestamp is the applicable start of the 500 ms rule.
+    const beforeSourceGesture = await page.evaluate(() => performance.timeOrigin + performance.now());
+    await browserLiveFrame(page).click();
+    const course = await observe('S9 open');
+    expect(course.data.sourceEpochMs, 'S9 open: first source PCM was measured after the playback gesture was requested')
+      .toBeGreaterThanOrEqual(beforeSourceGesture);
+    expectToneWithinDeadlines(course, 'S9 open');
+    await expectOpenSoundBoundary(trace);
+  });
+  await test.step("S9 switch: run receiver continuously while both tabs are already playing", async () => {
+    const { button: tabB } = await activeTab(panel);
+    await captureNoSwitchControl(video, tabB, await addressBar.inputValue(), 880, 'S9');
+    const trace = await startSoundTransition(page, video, 880, 440);
+    await expect.poll(async () => (await trace.summary()).oldControl, { message: "S9 switch: old B tone control" }).toBeGreaterThanOrEqual(3);
+    await expect.poll(async () => (await trace.summary()).oldPicture).toBe(true);
+    const observe = await armSoundTransition(video, tabA, probeAssetAddress(await addressBar.inputValue(), pcmWorkletName), 880, 440);
+    await trace.finish();
+    await tabA.click();
+    await expect(tabA).toHaveAttribute("aria-pressed", "true");
+    const course = await observe('S9 switch');
+    expectSoundWithinPictureSkew(course, 'S9 switch');
+    // A was already audible before the S9 opening step left it.
+    expectToneWithinDeadlines(course, 'S9 switch');
+    expectSustainedSwitchTone(course);
+  });
+});
+
+async function observeQuietReceiver(page: Page, video: Locator, pictureHz: number, otherHz: number, label: string) {
+  const probe = await startSoundTransition(page, video, pictureHz, otherHz);
+  await expect.poll(async () => (await probe.summary()).oldPicture, {
+    timeout: 25_000, message: `${label}: the intended fixture is decoded`,
+  }).toBe(true);
+  await probe.mark();
+  await page.waitForTimeout(5_000); // fixed observation, not a readiness delay
+  const received = await probe.finish();
+  assertQuietWindows(label, received.markedWindows, received.markedTrackWindows,
+    received.markedQuiet, received.markedPeakRms, received.markedSpanMs);
+}
+
+function assertQuietWindows(label: string, count: number, trackCount: number, quiet: number, rms: number, spanMs: number) {
+  console.log(`AUDIO_OBSERVATION ${label} windows=${count} liveTrack=${trackCount} quiet=${quiet} peakRms=${rms} spanMs=${spanMs}`);
+  // 16 ms sampling gives about 312 windows in 5 s; allow scheduler jitter,
+  // but do not let an absent/frozen clock masquerade as five seconds of quiet.
+  expect(count, `${label}: receiver window count`).toBeGreaterThanOrEqual(100);
+  expect(spanMs, `${label}: receiver audio clock span in milliseconds`).toBeGreaterThanOrEqual(4_800);
+  expect(trackCount, `${label}: every window had a receiver audio track`).toBe(count);
+  expect(quiet, `${label}: neither tab tone appeared in any complete window`).toBe(count);
+  // One percent of full-scale PCM, the existing audible floor in assertDisplayedTabTone.
+  expect(rms, `${label}: even non-tone receiver output stayed below the audible floor`).toBeLessThan(0.01);
+}
+
+test("a newly opened silent tab can start video later and keeps its one unmute across tabs", async ({ page }) => {
+  test.setTimeout(720_000);
+  const { relDir, input, panel, addressBar } = await runLiveProbeSetup(page, true, 'second-tab');
+  await driveAgentToProbe(page, input, relDir, await assistantMessages(page).count(), false);
+  await openLiveView(page, panel);
+  const video = await assertLiveWebrtcSinkIsVideo(page);
+  const originalVideo = await video.elementHandle();
+  const toggle = panel.getByTestId('browser-live-mute-toggle');
+  const muted = () => video.evaluate(el => (el as HTMLVideoElement).muted);
+  const { button: tabA } = await activeTab(panel);
+  await expect(addressBar).toHaveValue(/\/preview\//);
+  const aURL = await addressBar.inputValue();
+  const bURL = secondProbeAddress(aURL);
+  await test.step('A is silent, with the audio control already present', async () => {
+    await expect(toggle).toBeVisible();
+    expect(await muted()).toBe(true);
+    await observeQuietReceiver(page, video, 440, 880, 'initial A');
+  });
+
+  const tabB = await test.step('open B and observe it silent before starting the generated video', async () => {
+    const opening = await startSoundTransition(page, video, 440, 880, true);
+    await opening.mark();
+    const { button } = await openAnotherTab(panel, tabA);
+    await expect.poll(async () => (await opening.summary()).startPicture, {
+      message: "B's own start page is presented before navigating it",
+    }).toBe(true);
+    await opening.mark();
+    await expect.poll(async () => {
+      const summary = await opening.summary();
+      return summary.markedWindows > 20 && summary.markedTrackWindows === summary.markedWindows;
+    }, { message: 'new B has an observed receiver track' }).toBe(true);
+    const received = await opening.finish();
+    expect(received.markedPeakRms, 'the newly opened B is also silent').toBeLessThan(0.01);
+    await expect(toggle).toBeVisible();
+    await addressBar.fill(bURL);
+    await addressBar.press('Enter');
+    await expect(addressBar).toHaveValue(bURL);
+    await observeQuietReceiver(page, video, 880, 440, 'B before playback');
+    return button;
+  });
+
+  await test.step('start video in B, then use the audio control exactly once', async () => {
+    const started = await startSoundTransition(page, video, 880, 440);
+    await browserLiveFrame(page).click(); // source gesture, not the panel audio control
+    await expect.poll(async () => (await started.summary()).oldControl, {
+      timeout: 15_000, message: 'B sends its late generated video sound while the panel is still muted',
+    }).toBeGreaterThanOrEqual(3);
+    await started.finish();
+    await expect(toggle).toBeVisible();
+    expect(await muted()).toBe(true);
+    await toggle.click();
+    await expect.poll(muted).toBe(false);
+    await assertDisplayedTabTone(video, 880, 440);
+  });
+
+  await captureNoSwitchControl(video, tabB, bURL, 880, 'B-late');
+  await test.step('switch to silent A without muting the panel', async () => {
+    const away = await startSoundTransition(page, video, 880, 440);
+    await expect.poll(async () => (await away.summary()).oldControl).toBeGreaterThanOrEqual(3);
+    await away.mark();
+    await tabA.click();
+    await expect(tabA).toHaveAttribute('aria-pressed', 'true');
+    await expect(addressBar).toHaveValue(aURL);
+    await expect.poll(async () => (await away.summary()).newPicture, {
+      timeout: 25_000, message: 'A is presented after leaving playing B',
+    }).toBe(true);
+    await expect(toggle).toBeVisible();
+    expect(await muted()).toBe(false);
+    await page.waitForTimeout(5_000);
+    const silent = await away.finish();
+    assertQuietWindows('A after leaving playing B', silent.onNewWindows, silent.onNewTrackWindows,
+      silent.onNewQuietWindows, silent.onNewPeakRms, silent.onNewSpanMs);
+  });
+
+  await test.step('return to audible B without another click on the audio control', async () => {
+    const observe = await armSoundTransition(video, tabB, probeAssetAddress(aURL, pcmWorkletName), 440, 880);
+    await tabB.click();
+    await expect(tabB).toHaveAttribute('aria-pressed', 'true');
+    await expect(addressBar).toHaveValue(bURL);
+    const course = await observe('new row return');
+    expectSoundWithinPictureSkew(course, 'new row return');
+    // B starts late on its first visit, but playback has already been
+    // observed above. Do not time its initial source onset from receiver silence.
+    expectToneWithinDeadlines(course, 'new row return');
+    await expect(toggle).toBeVisible();
+    expect(await muted()).toBe(false);
+    expect(await video.evaluate((el, original) => el === original, originalVideo)).toBe(true);
+    await assertDisplayedTabTone(video, 880, 440);
+  });
 });
