@@ -1,0 +1,1 @@
+{"v":1,"job":"20261229T143246Z-fe8b9d","team":"c","root":"/workspace/wt-public-release-check-20261229","cwd":"","argv":["go","test","-count=1","-tags","goolm,stdjson,s1seams","./pkg/session"],"timeout_s":7200}
