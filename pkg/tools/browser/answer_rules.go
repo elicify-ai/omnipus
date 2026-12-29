@@ -2,8 +2,9 @@ package browser
 
 // answer_rules.go — imitated network answers: browser_navigate gives a tab
 // rules, and a request that matches one gets the answer of the rule instead of
-// going out. A page that such a rule could have reached is marked in every
-// result, so that nobody takes it for the real one.
+// going out. Only the agent gets them, not a person who uses the tab. A page that such
+// a rule could have reached is marked in every result, so that nobody takes it for the
+// real one.
 
 import (
 	"context"
@@ -12,7 +13,9 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -25,6 +28,7 @@ import (
 	"github.com/chromedp/chromedp"
 
 	"github.com/elicify-ai/omnipus/pkg/logger"
+	"github.com/elicify-ai/omnipus/pkg/security"
 	"github.com/elicify-ai/omnipus/pkg/tools"
 )
 
@@ -200,23 +204,23 @@ func (m *BrowserManager) setAnswers(ctx context.Context, sid string, tab context
 			return err
 		}
 	}
+	if len(rules) == 0 {
+		return a.use(ctx, nil) // the end of the turn still opens the real page
+	}
 	a.mu.Lock()
 	dropOld := a.release
 	a.release = func() {}
 	a.mu.Unlock()
-	release := func() {}
-	if len(rules) > 0 {
-		var err error
-		if release, err = m.atTurnEnd(ctx, "imitated answers", a.remove); err != nil {
-			dropOld()
-			return err
-		}
-		a.mu.Lock()
-		a.release = release
-		a.mu.Unlock()
+	release, err := m.atTurnEnd(ctx, "imitated answers", a.remove)
+	if err != nil {
+		dropOld()
+		return err
 	}
-	err := a.use(ctx, rules)
-	if len(rules) > 0 && tab.Err() != nil {
+	a.mu.Lock()
+	a.release = release
+	a.mu.Unlock()
+	err = a.use(ctx, rules)
+	if tab.Err() != nil {
 		dropOld()
 		release() // the rules went with the tab
 		return tab.Err()
@@ -228,8 +232,158 @@ func (m *BrowserManager) setAnswers(ctx context.Context, sid string, tab context
 	return nil
 }
 
+// remove ends the rules with the turn, and the pages that they made with them. Those go
+// first: behind a dialog the browser doesn't let go of what it held back.
 func (a *tabAnswers) remove(ctx context.Context) error {
-	return a.use(ctx, nil)
+	a.mu.Lock()
+	a.rules = nil
+	a.mu.Unlock()
+	var err error
+	if !turnGoesOn(ctx) { // the browser is shut down then, and its tabs with it
+		err = a.mgr.openRealPages(ctx, a.sid)
+	}
+	return errors.Join(err, a.use(ctx, nil))
+}
+
+// imitated reports whether the open page, or the one on its way, got an answer from
+// rules that have ended, and whether any page of the tab did.
+func (a *tabAnswers) imitated() (now, ever bool) {
+	if a == nil {
+		return false, false
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if len(a.rules) > 0 {
+		return false, false
+	}
+	for document, mark := range a.marks {
+		now = now || document == a.document && mark.answers > 0
+		ever = ever || mark.answers > 0
+	}
+	return now || a.opening.answers > 0, ever
+}
+
+// openRealPages puts a tab with the real page in the place of each tab of the set whose
+// page rules made. In a new tab nothing is left of it: no history, no dialog, no load
+// under way.
+func (m *BrowserManager) openRealPages(ctx context.Context, sid string) error {
+	m.mu.Lock()
+	var tabs []*tabEntry
+	if se := m.sessions[sid]; se != nil {
+		tabs = slices.Clone(se.tabs)
+	}
+	m.mu.Unlock()
+	made := slices.DeleteFunc(slices.Clone(tabs), func(tab *tabEntry) bool { return !madeByRules(tab.ctx) })
+	var errs error
+	for i, tab := range made {
+		// One that doesn't answer leaves the others their part of the time.
+		share, cancel := context.WithTimeout(ctx, inputRemaining(ctx)/time.Duration(len(made)-i))
+		errs = errors.Join(errs, m.openRealPage(share, sid, tab))
+		cancel()
+	}
+	for _, tab := range tabs {
+		var actions []tabAction
+		if madeByRules(tab.ctx) {
+			// No new tab could be opened for it. An empty page is better than this one.
+			actions = append(actions, tabStep(chromedp.Navigate(BlankPageURL)))
+		}
+		if _, ever := tabAnswersOf(tab.ctx).imitated(); ever || len(actions) > 0 {
+			// "Back" must not show it either.
+			actions = append(actions, newTabCommand(page.ResetNavigationHistory, cdp.Empty{}))
+		}
+		if len(actions) == 0 || tab.ctx.Err() != nil {
+			continue
+		}
+		run, cancel := context.WithTimeout(tab.ctx, endRequestTimeout)
+		errs = errors.Join(errs, runTab(run, actions...))
+		cancel()
+	}
+	return errs
+}
+
+// madeByRules reports whether the open page got an answer from rules that have ended, or
+// was opened by a page with content from rules.
+func madeByRules(tab context.Context) bool {
+	now, _ := tabAnswersOf(tab).imitated()
+	return now || openedByRules(tab)
+}
+
+// openRealPage does that for one tab. It doesn't wait for the page to load.
+func (m *BrowserManager) openRealPage(ctx context.Context, sid string, old *tabEntry) error {
+	release, err := m.acquireTabCommand(ctx, sid)
+	if err != nil {
+		return err
+	}
+	defer release()
+	run, cancel := within(ctx, old.ctx)
+	defer cancel()
+	shown, err := entryShown(run)
+	if err != nil {
+		return err
+	}
+	m.mu.Lock()
+	se, err := m.liveTabSessionLocked(ctx, sid)
+	m.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	putInFront := m.personInputOf(old.ctx).shown.Load()
+	_, _, opened, err := m.replaceTab(ctx, sid, se, old, func() bool { return madeByRules(old.ctx) })
+	if opened == nil {
+		if !madeByRules(old.ctx) {
+			return nil // somebody has opened a real page in it, and that stays
+		}
+		return err
+	}
+	m.personInputOf(opened.ctx).shown.Store(putInFront)
+	if address := realAddress(shown); strings.HasPrefix(address, "http") {
+		go m.loadInNewTab(opened.ctx, address)
+	}
+	return err
+}
+
+// realAddress is what is opened in place of a page that rules made. A link, a script or a
+// form may have led to that page, and its request must not do for real what was only
+// imitated. So the address counts only if it was opened as an address. Else it is the
+// start page of the website.
+func realAddress(shown *page.NavigationEntry) string {
+	if shown.TransitionType == page.TransitionTypeTyped && shown.UserTypedURL != "" {
+		return shown.UserTypedURL
+	}
+	at, err := url.Parse(shown.URL)
+	if err != nil || at.Host == "" {
+		return ""
+	}
+	return at.Scheme + "://" + at.Host + "/"
+}
+
+// loadInNewTab opens the address in a tab that shows nothing yet, with the checks that
+// browser_navigate has.
+func (m *BrowserManager) loadInNewTab(tab context.Context, address string) {
+	ctx, cancel := context.WithTimeout(tab, m.PageTimeout())
+	defer cancel()
+	err := m.checkAddress(ctx, address)
+	if shown, readErr := entryShown(ctx); readErr == nil && shown.URL != "" && shown.URL != BlankPageURL {
+		return // somebody has already opened something else there
+	}
+	if err == nil {
+		err = chromedp.Do(ctx, chromedp.Navigate(address))
+		check, cancelCheck := context.WithTimeout(tab, tabAbandonTimeout)
+		defer cancelCheck()
+		if ctx.Err() != nil {
+			err = errors.Join(err, runTab(check, newTabCommand(page.StopLoading, cdp.Empty{})))
+		}
+		// It can have led somewhere else.
+		shown, readErr := entryShown(check)
+		if readErr == nil && security.IsBlockedAddress(m.checkAddress(check, shown.URL)) {
+			err = errors.Join(errors.New("it led to an address that may not be opened"),
+				runTab(check, navigationInputAction{url: BlankPageURL}))
+		}
+	}
+	if err != nil && tab.Err() == nil {
+		logger.WarnCF("browser", "The real page could not be opened after imitated answers",
+			map[string]any{"host": targetHostForTool(address), "error": err.Error()})
+	}
 }
 
 // use makes the browser hold back the requests that the rules are about. Without
@@ -388,14 +542,14 @@ func (m *BrowserManager) followAnswers(ctx context.Context, sid string, tab cont
 
 // pageShown gives the page that the tab shows now its mark.
 func (a *tabAnswers) pageShown(document cdp.LoaderID, address string) {
-	driven := a.mgr.Live().IsStoodDown(a.sid)
 	leavePage(a.tab)
+	forPerson := a.mgr.personActedLast(a.sid) // the rules don't apply to it then
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if last := a.marks[a.document]; last != nil && madeByPage(address) {
 		a.opening = *last
 	}
-	if a.marks[document] == nil && (a.opening.answers > 0 || len(a.rules) > 0 && !driven) {
+	if a.marks[document] == nil && (a.opening.answers > 0 || len(a.rules) > 0 && !forPerson) {
 		mark := a.opening
 		a.marks[document] = &mark
 	}
@@ -425,6 +579,11 @@ type openedTab struct {
 	// reached: another tab that can reach this page had such content while this page
 	// was open.
 	reached bool
+	// byRules: the opener had content from a rule when it opened this tab, and the tab
+	// has not gone on from the page it was opened with.
+	byRules bool
+	// first is the address of that page, "" while the tab is still empty.
+	first string
 }
 
 // replaceOpener gives a tab whose opener has closed the opener of that one.
@@ -472,8 +631,10 @@ var _ = watchBrowsers(browserWatcher{
 			return err
 		}
 		o := &openedTab{opener: tabs[found.TargetInfo.OpenerID]}
+		hadContent := o.opener == nil || tabAnswersOf(o.opener).madeUp() || openedByRules(o.opener)
 		openedTabs.mu.Lock()
 		o.madeUp = openedTabs.imitated[id]
+		o.byRules = o.madeUp && hadContent
 		openedTabs.byTab[tab] = o
 		openedTabs.mu.Unlock()
 		go func() {
@@ -498,8 +659,25 @@ var _ = watchBrowsers(browserWatcher{
 				openedTabs.mu.Lock()
 				defer openedTabs.mu.Unlock()
 				o.madeUp, o.reached = false, false
+				o.byRules = o.byRules && (o.first == "" || o.first == e.Frame.URL)
+				if o.first == "" && e.Frame.URL != BlankPageURL {
+					o.first = e.Frame.URL
+				}
 			}
 		})
+		if !openedByRules(tab) {
+			return nil
+		}
+		// It can have been there before anybody listened.
+		shown, err := entryShown(ctx)
+		if err != nil {
+			return err
+		}
+		openedTabs.mu.Lock()
+		defer openedTabs.mu.Unlock()
+		if o.first == "" && shown.URL != BlankPageURL {
+			o.first, _, _ = strings.Cut(shown.URL, "#")
+		}
 		return nil
 	},
 })
@@ -514,6 +692,15 @@ func openedByMadeUp(tab context.Context) bool {
 	}
 	openedTabs.mu.Unlock()
 	return o.madeUp || o.opener != nil && hasMadeUpContent(o.opener)
+}
+
+// openedByRules reports whether the tab still shows the page with which a page with
+// content from a rule opened it.
+func openedByRules(tab context.Context) bool {
+	openedTabs.mu.Lock()
+	defer openedTabs.mu.Unlock()
+	o := openedTabs.byTab[tab]
+	return o != nil && o.byRules
 }
 
 // imitatedNextDoor reports whether another tab that can reach this page has content
@@ -569,13 +756,15 @@ func (a *tabAnswers) answer(life context.Context, s cdp.Session, e *fetch.EventR
 		e.Request = &network.Request{} // it still needs an answer
 	}
 	var action tabAction = newTabCommand(fetch.ContinueRequest, fetch.ContinueRequestParams{RequestID: e.RequestID})
-	// While a person drives, the page is theirs and gets the real answers.
-	if !a.mgr.Live().IsStoodDown(a.sid) {
-		if rule := a.take(e); rule != nil {
-			// Harmless for a question before the real request: the list has none.
-			noteImitatedAnswer(target.ID(a.mainFrame), e.NetworkID)
-			action = rule.command(e)
-		}
+	// The rules are for the agent. What a person's act asks for gets the real answer.
+	var rule *answerRule
+	if !a.mgr.personActedLast(a.sid) {
+		rule = a.take(e)
+	}
+	if rule != nil {
+		// Harmless for a question before the real request: the list has none.
+		noteImitatedAnswer(target.ID(a.mainFrame), e.NetworkID)
+		action = rule.command(e)
 	}
 	ctx, cancel := context.WithTimeout(life, answerTimeout)
 	defer cancel()
