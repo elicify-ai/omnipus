@@ -32,6 +32,7 @@ import type { QueryClient } from '@tanstack/react-query'
 import type { ZodType } from 'zod'
 import { BASE_URL, request, requestResponse, type RequestOptions } from './http'
 import { ApiError, isApiError, PLANTED_COOKIE_CLEARED_CODE } from '../api-error'
+import { refreshAgentsAndTeams } from '@/lib/agentAndTeamLists'
 import { importErrorText } from '@/components/export-import/importErrors'
 
 export type {
@@ -503,10 +504,22 @@ export const PACKAGE_IMPORTS_QUERY_KEY = ['package-imports'] as const
  */
 export function invalidateAfterPackageImportChange(client: QueryClient): void {
   void client.invalidateQueries({ queryKey: ['packages', 'catalog'] })
-  void client.invalidateQueries({ queryKey: ['agents'] })
+  // Out of date, but not read here: the Result step reads the agents together
+  // with the teams, and an undo does the same below.
+  void client.invalidateQueries({ queryKey: ['agents'], refetchType: 'none' })
   void client.invalidateQueries({ queryKey: ['agent'] })
   void client.invalidateQueries({ queryKey: ['skills'] })
   void client.invalidateQueries({ queryKey: PACKAGE_IMPORTS_QUERY_KEY })
+}
+
+/**
+ * The refresh after an undo: the same lists, the agents, and every workspace
+ * record, because an undo takes agents off teams and can remove whole
+ * workspaces.
+ */
+export function invalidateAfterPackageImportUndo(client: QueryClient): void {
+  invalidateAfterPackageImportChange(client)
+  refreshAgentsAndTeams(client, { changedHere: true })
 }
 
 /**

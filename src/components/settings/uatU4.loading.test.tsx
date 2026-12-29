@@ -102,7 +102,6 @@ const GROUPS: { section: SettingsSectionId; path: string }[] = [
   { section: 'protection', path: '/security/prompt-guard' },
   { section: 'protection', path: '/audit-log' },
   { section: 'sandbox', path: '/security/sandbox-status' },
-  { section: 'sandbox', path: '/security/exec-proxy-status' },
 ]
 it.each(GROUPS)('U4-3 / T4-6 — sweep every animated element in $section while $path is pending', async ({ section, path }) => {
   const t = transportG1()

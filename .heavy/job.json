@@ -1,0 +1,1 @@
+{"v":1,"job":"20261229T233142Z-bb2335","team":"a","root":"/workspace/wt/a-2305-join-5","cwd":"","argv":["bash","-c","npm ci --no-audit --no-fund \u0026\u0026 npm run typecheck \u0026\u0026 npx vitest run src/components/calendar src/components/workspaces"],"timeout_s":7200}

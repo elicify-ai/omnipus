@@ -10,8 +10,9 @@ package agent
 // the grant check and before any write:
 //
 //	deny          refused; the refusal names the setting
-//	ask_pending   a timed allowance or Auto-approve settles the permission
-//	              check, never the trust check; what stays open raises the
+//	ask_pending   Auto-approve in the steering chat settles both checks and
+//	              records no approval; a timed allowance settles the
+//	              permission check only; what stays open raises the
 //	              Skill card in the steering chat (so the root chat), and a
 //	              card nobody approves refuses the delegation. An unattended
 //	              chain never asks: refused.
@@ -146,15 +147,18 @@ func (l *SteerLauncher) steeringMeta(steeringSessionID string) (*session.Unified
 }
 
 // settleRequestedSkillAsk settles an ask_pending requested skill the way a
-// Skill load settles it (C-12): a timed allowance and Auto-approve settle
-// only the permission check; what stays open asks a person in the steering
-// chat, and an unattended chain, or a launch with no steering chat, refuses.
+// Skill load settles it (C-12): Auto-approve settles both checks, a timed
+// allowance only the permission check; what stays open asks a person in the
+// steering chat, and an unattended chain, or a launch with no steering chat,
+// refuses.
 func (l *SteerLauncher) settleRequestedSkillAsk(
 	ctx context.Context, req steer.LaunchRequest, child *AgentInstance,
 	resolved skills.ResolvedSkill, key string, project bool, d tools.SkillDecision,
 ) error {
-	autoSettles := req.SteeringSessionID != "" && l.al.autoApproveActive(req.SteeringSessionID)
-	permissionOpen := d.PermissionOpen && !autoSettles &&
+	if req.SteeringSessionID != "" && l.al.skillAsksSettled(req.SteeringSessionID) {
+		return nil
+	}
+	permissionOpen := d.PermissionOpen &&
 		!l.al.ApprovalGrants().IsSkillAllowed(req.TargetAgentID, config.NormalizeSkillKey(key))
 	if !permissionOpen && !d.TrustOpen {
 		return nil
