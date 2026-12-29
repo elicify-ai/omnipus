@@ -26,6 +26,7 @@ func TestT8Permissions_RealLoopDefaultHolderGrantedJimAndDeniedMia(t *testing.T)
 			home := t.TempDir()
 			t.Setenv(config.EnvHome, home)
 			cfg := config.DefaultConfig()
+			cfg.Sandbox.AutoApprove = false
 			cfg.Agents.Defaults.Home = filepath.Join(home, "agents")
 			cfg.Agents.Defaults.DefaultModel = config.DefaultModel{Model: "scripted-model"}
 			cfg.Agents.Defaults.MaxTokens = 4096

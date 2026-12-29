@@ -27,17 +27,15 @@ import (
 
 // sandboxLimitsEnv builds the environment for a background session on the
 // non-god-mode path. Starts from sandbox.ScrubGatewayEnv() and layers the
-// Limits-derived injections (HTTP_PROXY, npm_config_cache) on top.
+// Limits-derived injections (HTTP_PROXY with the run's proxy token,
+// npm_config_cache) on top.
 func sandboxLimitsEnv(lim sandbox.Limits) []string {
 	scrubbed := sandbox.ScrubGatewayEnv()
 	if lim.EgressProxyAddr != "" {
-		proxyURL := "http://" + lim.EgressProxyAddr
+		proxyURL := sandbox.ChildProxyURL(lim.EgressProxyAddr, lim.EgressProxyToken)
 		if lim.EgressProxyToken != "" {
-			// Same login form as the foreground runner (sandbox mergeEnv), so
-			// websites approved for this command are reachable here too.
-			proxyURL = "http://" + lim.EgressProxyToken + ":@" + lim.EgressProxyAddr
-			// As in mergeEnv: git sends the login with its first request
-			// instead of waiting for a challenge the proxy never sends.
+			// git then sends the token with its first request instead of
+			// waiting for a 407 challenge the proxy never sends.
 			scrubbed = append(scrubbed, "GIT_HTTP_PROXY_AUTHMETHOD=basic")
 		}
 		scrubbed = append(scrubbed,
