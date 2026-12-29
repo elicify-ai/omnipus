@@ -1,0 +1,5 @@
+{
+  "Replace": {
+    "/workspace/omnipus-mac/pkg/tools/browser/answer_rules.go": "/workspace/omnipus-mac/testdata/proofs-17b/closed-rules.go.txt"
+  }
+}
