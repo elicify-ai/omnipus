@@ -7,9 +7,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
+	"unicode"
 
 	generated "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/bus"
@@ -547,9 +549,13 @@ func (te *TaskExecutor) deliverTaskCompletionUpward(ctx context.Context, t *task
 			}
 			break
 		}
+		text := header + "\n\n" + t.Result
+		if outcome == steer.OutcomeFailed && te.isCalendarRun(t, run) {
+			text = scheduledFailureNotice(t.Title, t.Result)
+		}
 		if err := sm.FromSessionMessageError(generated.SessionMessageError{
 			MessageId: t.ID, SessionId: t.SessionID, CreatedAt: now, Depth: 1,
-			SenderIdentity: t.AgentID, Fatal: true, Text: header + "\n\n" + t.Result,
+			SenderIdentity: t.AgentID, Fatal: true, Text: text,
 		}); err != nil {
 			te.recordNoticeLossAll(t, run, "the notice could not be encoded: "+err.Error())
 			return
@@ -579,6 +585,29 @@ func (te *TaskExecutor) deliverTaskCompletionUpward(ctx context.Context, t *task
 		}
 		reportUndeliveredWake("steer: task completion", event, recipient, generation, delivery)
 	}
+}
+
+// isCalendarRun uses the run's captured trigger, not the task's current schedule.
+func (te *TaskExecutor) isCalendarRun(t *task.Task, run *activeRun) bool {
+	te.origins.mu.Lock()
+	origin := te.origins.m[t.ID]
+	te.origins.mu.Unlock()
+	return origin.calendar() && origin.sessionID == t.SessionID && origin.runID == run.runID
+}
+
+const scheduledFailureNoticePrefix = "Notice from Omnipus, not from the person: the scheduled task "
+
+func scheduledFailureNotice(title, reason string) string {
+	// Like the title, quote and escape reasons that can break out of the
+	// sentence. Keep a plain, single-sentence reason as written.
+	plain := strings.TrimSuffix(reason, ".")
+	if plain == "" || strings.IndexFunc(plain, func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsNumber(r) && !unicode.IsMark(r) && !strings.ContainsRune(" ,:'_-", r)
+	}) >= 0 {
+		plain = strconv.Quote(reason)
+	}
+	return fmt.Sprintf("%s%q failed: %s. Tell the person what happened. Don't do the task again unless they ask.",
+		scheduledFailureNoticePrefix, title, plain)
 }
 
 // recipientStillVisible re-checks, at send time, that a captured recipient is

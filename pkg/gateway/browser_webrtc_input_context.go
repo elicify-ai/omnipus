@@ -92,6 +92,9 @@ func newWebRTCContextInputSinkWithDispatchSampling(validateInbound bool, samplin
 	return func(ctx context.Context, viewerID string, raw []byte) {
 		if ctx == nil || ctx.Err() != nil {
 			dropOnce("source-context-done", viewerID, ctxErrString(ctx))
+			if ctx != nil {
+				webrtc.ReportInputCutOff(ctx, false)
+			}
 			return
 		}
 		if disabled, _ := ctx.Value(disabledMediaInputKey{}).(bool); disabled {
@@ -132,6 +135,7 @@ func newWebRTCContextInputSinkWithDispatchSampling(validateInbound bool, samplin
 			in.Timing = &browser.LiveInputTimingObserver{Observe: probe.mark, ObserveBudget: probe.observeBudget}
 		}
 		in.SourceContext = ctx
+		in.Reached = new(bool)
 		err := dispatch(ctx, route.manager, route.panelSessionID, viewerID, in)
 		// POSITIVE signal. Every other line in this sink reports a FAILURE, so
 		// "0 drops, 0 dispatch failures" is equally consistent with "everything
@@ -155,14 +159,24 @@ func newWebRTCContextInputSinkWithDispatchSampling(validateInbound bool, samplin
 		if browser.IsInputRateLimited(err) {
 			webrtc.ReportInputRefusedForRate(ctx)
 		}
-		if err == nil || ctx.Err() != nil || route.attachment.Err() != nil {
+		// One look at the source decides which message the person gets. The usual one
+		// below also goes out when the source ends after it. The connection is looked at
+		// before, because its end ends the source as well.
+		connectionEnded := route.attachment.Err() != nil
+		if ctx.Err() != nil {
+			if err != nil && webrtc.CountsAsLostInput(frame.Kind) && !browser.IsBenignLiveInputError(err) &&
+				webrtc.ReportInputCutOff(ctx, *in.Reached) && *in.Reached && route.report != nil {
+				route.report(ctx, frame.Kind, errInputMayHaveArrived)
+			}
+			return
+		}
+		if err == nil || connectionEnded {
 			return
 		}
 		if browser.IsBenignLiveInputError(err) {
 			// Benign rejections were Debug-only — invisible at the gateway's
-			// default warn level. Several of them ("displayed frame changed",
-			// "input source retired or another viewer holds control") never
-			// self-correct while both sides keep their own beliefs, so a wedge
+			// default warn level. Some of them (such as "viewer is not attached")
+			// never self-correct while both sides keep their own beliefs, so a wedge
 			// here reads as "input never arrived" with an empty log — the exact
 			// signature of the ui-browser shard's failures. One Warn per reason
 			// per sink keeps the signal bounded exactly like the paths above.
@@ -174,6 +188,17 @@ func newWebRTCContextInputSinkWithDispatchSampling(validateInbound bool, samplin
 			route.report(ctx, frame.Kind, err)
 		}
 	}
+}
+
+// errInputMayHaveArrived is what the person reads when a command of the panel, or the end
+// of the connection, cut off an input that Chrome may have. A second click could do harm,
+// so it never says that the first one was lost.
+var errInputMayHaveArrived error = inputMayHaveArrivedError{}
+
+type inputMayHaveArrivedError struct{}
+
+func (inputMayHaveArrivedError) Error() string {
+	return "Something changed on the page while you clicked or typed. Check whether it worked."
 }
 
 // startWebRTCInputProbe preserves the original queue timing and reliable sequence
