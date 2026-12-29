@@ -1,0 +1,1 @@
+{"v": 1, "job": "20261229T171450Z-761a7d", "team": "mac", "root": "/workspace/omnipus-mac", "cwd": "", "argv": ["bash", "-c", "set -uo pipefail\nexport CGO_ENABLED=0 OMNIPUS_CUT_CHECK=1\nbash scripts/run-agent-sharded.sh --shards 4 --timeout 20m --tags goolm,stdjson,s1seams\n"], "timeout_s": 10800}

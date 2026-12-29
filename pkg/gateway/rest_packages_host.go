@@ -29,6 +29,7 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/credentials"
+	"github.com/elicify-ai/omnipus/pkg/mcp"
 	"github.com/elicify-ai/omnipus/pkg/omnpkg"
 	"github.com/elicify-ai/omnipus/pkg/skills"
 )
@@ -129,17 +130,23 @@ func (h *packageHost) deps() packageHostDeps {
 func (h *packageHost) Home() string  { return h.deps().home }
 func (h *packageHost) Actor() string { return h.actor }
 
+// ConfigPath is the file the config writer of this Host writes.
+func (h *packageHost) ConfigPath() string { return h.deps().configPath }
+
 // RunningConfig is the running config object (the agent loop's, or at boot
 // the boot config); it never reads config.json (ADR D-E4 layer 1).
 func (h *packageHost) RunningConfig() *config.Config { return h.deps().runningConfig() }
 
 // UpdateConfig changes the config through the deps' one config writer: the
-// gateway's (packageUpdateConfig) or at boot bootConfigWriter.
+// gateway's (packageUpdateConfig) or at boot bootConfigWriter. The undo of an
+// added connector calls it after taking the connector out of the stored agent
+// records, so those count as written.
 func (h *packageHost) UpdateConfig(fn func(*config.Config) error) (omnpkg.WriteResult, error) {
 	w := h.deps().configWriter
 	if w == nil {
 		return omnpkg.WriteResult{Persistence: omnpkg.PersistenceNone}, errors.New("update config: no config writer")
 	}
+	h.markAgentsWritten()
 	return w(fn)
 }
 
@@ -302,7 +309,9 @@ func (h *packageHost) CredentialNames() ([]string, error) {
 
 // DeleteCredentials makes the named credentials absent from the running
 // credential store, one Store.Delete per distinct name (CA ruling 113): a
-// name already missing counts as removed, a repeated name is handled once,
+// name already missing counts as removed, a name that the stored settings
+// still use stays and is no error (the settings are locked from that check to
+// the last deletion), a repeated name is handled once,
 // an empty list writes nothing and answers none. Done when every named
 // credential is absent afterwards, even if this call removed none. A
 // program-owned name stops the call with the store's ProgramOwnedError, as
@@ -317,14 +326,22 @@ func (h *packageHost) DeleteCredentials(names []string) (omnpkg.WriteResult, err
 	if store == nil {
 		return omnpkg.WriteResult{Persistence: omnpkg.PersistenceNone}, errPackageNoCredentialStore
 	}
+	if api := h.deps().api; api != nil {
+		api.configMu.Lock()
+		defer api.configMu.Unlock()
+	}
+	used, err := mcp.StoredSecretNames(h.deps().configPath)
+	if err != nil {
+		return omnpkg.WriteResult{Persistence: omnpkg.PersistenceNone}, fmt.Errorf("find out which credentials are still used: %w", err)
+	}
 	seen := make(map[string]bool, len(names))
 	removed := 0
 	for _, name := range names {
-		if seen[name] {
+		if seen[name] || slices.Contains(used, name) {
 			continue
 		}
 		seen[name] = true
-		err := store.Delete(name)
+		err = store.Delete(name)
 		var missing *credentials.NotFoundError
 		switch {
 		case err == nil:
