@@ -22,6 +22,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest'
 import type { Agent, Session, Workspace } from '@/lib/api'
 import { fetchAgents, fetchSessionDetail, fetchSessions, fetchWorkspace } from '@/lib/api'
 import { queryClient } from '@/lib/queryClient'
+import { ApiError } from '@/lib/api-error'
 import { useConnectionStore } from '@/store/connection'
 import { useSessionStore } from '@/store/session'
 import { useWorkspacesStore } from '@/store/workspacesStore'
@@ -109,7 +110,7 @@ beforeEach(() => {
   vi.mocked(fetchSessions).mockResolvedValue([])
   vi.mocked(fetchWorkspace).mockResolvedValue(workspace())
   vi.mocked(fetchAgents).mockResolvedValue([agent()])
-  vi.mocked(fetchSessionDetail).mockRejectedValue(new Error('not found'))
+  vi.mocked(fetchSessionDetail).mockRejectedValue(new ApiError(404, 'not found'))
 })
 
 describe('a known workspace descriptor is never downgraded to the generic chat', () => {

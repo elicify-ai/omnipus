@@ -18,6 +18,7 @@ import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClientProvider } from '@tanstack/react-query'
 import { createHashHistory, createRouter, RouterProvider } from '@tanstack/react-router'
+import { queryClient } from '@/lib/queryClient'
 import { routeTree } from '@/routeTree.gen'
 import { clientG1, jsonG1, transportG1 } from '../../../tests/helpers/settings-gate-g1'
 
@@ -81,7 +82,11 @@ function holdState(transport: ReturnType<typeof transportG1>) {
   })
   return {
     get pending() { return waiting.length },
-    holdOn() { hold = true },
+    holdOn() {
+      hold = true
+      // A recent signed-in answer is reused without a request, so nothing would be held.
+      void queryClient.invalidateQueries({ queryKey: ['app-state'], refetchType: 'none' })
+    },
     async release() {
       hold = false
       const pending = waiting.splice(0)

@@ -37,9 +37,33 @@ function withReservedField(bit: number, offset: number, payload: string) {
 
 // #2334 §3a: shared independent golden bytes; no product round-trip oracle.
 describe('dedicated input v2 binary contract', () => {
-  it('uses the literal v2 subprotocol and all four golden packets', () => {
+  it('encodes the tab-bearing text example exactly as documented', () => {
+    // docs/internal/browser-input-binary-v2.md, Page to server example.
+    const example = packetBytes('4f4249020700841b00010061000000000000f03f0000000000000000000000000000f03f000000000000000002007431')
+    const input = { type: 'browser_input', kind: 'text', text: 'a', tab_id: 't1',
+      input_epoch: 1, control_epoch: 0, reliable_seq: 1, gesture_barrier: 0 } as const
+    expect(example).toHaveLength(48)
+    expect(codec.encodeBrowserInput(input), 'tab_id is bit 20 with a two-byte UTF-8 length after the barrier').toStrictEqual(example)
+    expect(codec.decodeBrowserInput(example)).toStrictEqual(input)
+  })
+
+  it('has a shared authoritative tab-bearing example for every input packet kind', () => {
+    const expected = ['mouse_move', 'mouse_down', 'mouse_up', 'wheel', 'key_down', 'key_up', 'text'].sort()
+    const covered = goldenPackets.flatMap(({ message }) =>
+      message.type === 'browser_input' && 'tab_id' in message && typeof message.tab_id === 'string' && message.tab_id.length > 0
+        ? [message.kind] : [])
+    const present = new Set<string>(covered)
+    const missing = expected.filter(kind => !present.has(kind))
+    expect(missing, 'BLOCKED: shared tab-bearing vectors missing from contracts/testdata/browser-input-v2-packets.json').toEqual([])
+  })
+
+  it('uses the literal v2 subprotocol and retains all four existing golden packets', () => {
     expect(codec.browserInputProtocol).toBe('omnipus.input.v2')
-    expect(goldenPackets.map(({ name, length }) => [name, length])).toEqual([
+    expect(goldenPackets.map(({ name }) => name), 'exact shared packet inventory').toEqual([
+      'finished', 'dropped_unstarted_lost', 'dropped_nothing_unstarted_lost', 'mouse_down',
+      'mouse_move_tab', 'mouse_down_tab', 'mouse_up_tab', 'wheel_tab', 'key_down_tab', 'key_up_tab', 'text_tab',
+    ])
+    expect(goldenPackets.slice(0, 4).map(({ name, length }) => [name, length])).toEqual([
       ['finished', 33], ['dropped_unstarted_lost', 34], ['dropped_nothing_unstarted_lost', 34], ['mouse_down', 79],
     ])
   })
@@ -69,11 +93,11 @@ describe('dedicated input v2 binary contract', () => {
     ['drop report', () => golden('dropped_unstarted_lost')],
     ['missing byte', () => golden('mouse_down').slice(0, -1)],
     ['extra byte', () => Uint8Array.from([...golden('mouse_down'), 0])],
-    // Bits 13 and 14 would follow button and precede input_epoch; bit 20
-    // would follow the last present field, gesture_barrier.
+    // Bits 13 and 14 would follow button and precede input_epoch. Bit 20
+    // now belongs to tab_id; the next unassigned input bit is 21.
     ['reserved bit 13', () => withReservedField(13, 47, '000000000000f03f')],
     ['reserved bit 14', () => withReservedField(14, 47, '010061')],
-    ['reserved bit 20', () => withReservedField(20, 79, '000000000000f03f')],
+    ['reserved bit 21', () => withReservedField(21, golden('mouse_down').length, '000000000000f03f')],
   ] as const)('input reader refuses %s', (_case, bytes) => {
     const packet = bytes()
     expect(() => codec.decodeBrowserInput(packet)).toThrow(Error)
@@ -95,7 +119,7 @@ describe('dedicated input v2 binary contract', () => {
   })
 
   it('input encoder refuses a runtime capture_id instead of silently ignoring it', () => {
-    const legacy = { type: 'browser_input', kind: 'text', text: 'a', capture_id: 'a'.repeat(64) } as const
+    const legacy = { type: 'browser_input', kind: 'text', text: 'a', tab_id: 't1', capture_id: 'a'.repeat(64) } as const
     expect(() => codec.encodeBrowserInput(legacy)).toThrow(Error)
   })
 })

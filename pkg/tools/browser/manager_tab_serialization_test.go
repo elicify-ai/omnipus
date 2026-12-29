@@ -142,7 +142,7 @@ func TestLegacyTabCommandHoldsGateThroughNotification(t *testing.T) {
 	<-entered
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
 	defer cancel()
-	_, switchErr := m.SwitchTabContext(ctx, testSessionID, 1)
+	_, switchErr := m.SwitchTabContext(ctx, testSessionID, testTabIDAt(m, testSessionID, 1))
 	_, active, listErr := m.ListTabs(testSessionID)
 	close(unblock)
 	require.NoError(t, <-legacyDone)
