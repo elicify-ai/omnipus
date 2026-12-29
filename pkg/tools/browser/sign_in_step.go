@@ -568,6 +568,7 @@ func (t *TypeTool) askForCode(ctx context.Context, args map[string]any, words st
 	}
 	result := t.fillIn(ctx, scope, tab, "", ff)
 	f := ff.fields[0]
+	result = f.remember.tell(result)
 	if f.state == fieldFilled {
 		step.close(tools.SignInAnswered)
 		return result
@@ -587,7 +588,7 @@ func (t *TypeTool) askForCode(ctx context.Context, args map[string]any, words st
 		return result
 	}
 	step.close(end)
-	return step.withoutCard(tools.NewSignInAnswer(end, 0, ""))
+	return f.remember.tell(step.withoutCard(tools.NewSignInAnswer(end, 0, "")))
 }
 
 // findAskedField finds the field for the code. It has to be one that can take it
@@ -644,6 +645,7 @@ type approval struct {
 	address   string // where the tab is now
 	// result says how the page went on, nil as long as it hasn't.
 	result map[string]any
+	ticked rememberTick // the box that remembers this device
 }
 
 // look looks at the page once. It returns true when the page has gone on: the
@@ -754,7 +756,19 @@ func (t *WaitTool) askForApproval(ctx context.Context, loc Locator, state, words
 		return tools.ErrorResult(t.Name() + ": " + why)
 	}
 
-	step := &signInStep{tool: t.Name(), ctx: ctx, res: t.res, audit: &t.browserAudit, scope: scope, tab: tab, site: site}
+	if refused := a.tickRemember(); refused != nil {
+		return refused
+	}
+	result := t.waitForApproval(a, site, words)
+	return a.ticked.tell(result)
+}
+
+// waitForApproval shows the card and waits until the person or the page has answered.
+func (t *WaitTool) waitForApproval(a *approval, site, words string) *tools.ToolResult {
+	ctx := a.turn
+	step := &signInStep{
+		tool: t.Name(), ctx: ctx, res: t.res, audit: &t.browserAudit, scope: a.scope, tab: a.tab, site: site,
+	}
 	defer step.close(tools.SignInNotTyped)
 	answer, err := step.ask(words, false, func() tools.SignInEnd {
 		// A look that fails is no news: the page may be loading.
@@ -820,7 +834,7 @@ func (a *approval) movedOnNote() string {
 // done is the result of a wait that is over.
 func (a *approval) done(note string) *tools.ToolResult {
 	a.result["note"] = note
-	result := jsonResult(a.result)
-	result.Hint = hintStart + approvalHint
-	return result
+	a.ticked.addTo(a.result)
+	a.ticked = rememberTick{} // told
+	return jsonResult(a.result)
 }

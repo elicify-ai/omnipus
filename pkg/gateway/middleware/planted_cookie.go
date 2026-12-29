@@ -212,7 +212,7 @@ func WithPlantedCookieAuditLog(auditLog *audit.Logger) PlantedCookieGuardOption 
 // replace it to control time; production keeps time.Now.
 var plantedResendNow = time.Now
 
-// plantedResendMaxComparisons bounds the bcrypt work one planted-cookie
+// plantedResendMaxComparisons bounds the verification work one planted-cookie
 // request can cause before authentication and rate limiting (security review
 // CWE-400): distinct presented session values x users with a session hash.
 // The legitimate case is the genuine value plus one or two plants on a
