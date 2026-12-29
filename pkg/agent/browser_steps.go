@@ -275,7 +275,8 @@ func (ex *agentLoopRunTurnToolsExecute) startCall(tc providers.ToolCall, at time
 		return false, false
 	}
 	ex.sendToolFeedback(tc)
-	return true, false
+	// Sending the tool line can wait for seconds, so the cut is checked again.
+	return !ts.hardAbortRequested() && !ts.abandoned.Load(), false
 }
 
 // settleRefusedCall writes a refusal into the call's transcript record. A step has
