@@ -28,4 +28,4 @@ export default defineConfig({
   } } }],
 });
 CONFIG
-node_modules/.bin/playwright test --config .heavy/activity-focus.config.ts --project default tests/e2e/chat-activity-close-focus.spec.ts
+node_modules/.bin/playwright test tests/e2e/chat-activity-close-focus.spec.ts --config .heavy/activity-focus.config.ts --project default
