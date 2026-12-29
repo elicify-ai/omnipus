@@ -361,10 +361,12 @@ func (p *Provider) ChatStream(
 	// watch so a body that keeps arriving is not cut.
 	if contentTypeIsJSON(resp.Header.Get("Content-Type")) {
 		resp.Body = &stallArmingBody{ReadCloser: body, watch: watch}
-		return acceptNonStreamedJSONReply(ctx, resp, onChunk, watch, p.apiBase, p.providerID)
+		reply, replyErr := acceptNonStreamedJSONReply(ctx, resp, onChunk, watch, p.apiBase, p.providerID)
+		return reply, common.WithEndpointHost(replyErr, p.apiBase)
 	}
 
-	return parseStreamResponse(ctx, resp.Body, onChunk, onProgress, watch, p.providerID)
+	out, err := parseStreamResponse(ctx, resp.Body, onChunk, onProgress, watch, p.providerID)
+	return out, common.WithEndpointHost(err, p.apiBase)
 }
 
 // contentTypeIsJSON reports whether Content-Type is a JSON body

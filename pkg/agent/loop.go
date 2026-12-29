@@ -2239,8 +2239,12 @@ func (al *AgentLoop) typedTurnExit(ts *turnState, iteration int, llmModel string
 // generate the answer again; "This turn was stopped before it finished." beside
 // it would give a second reason and hide that offer.
 func (al *AgentLoop) cutByShutdown(ts *turnState, code LLMErrorCode) bool {
-	return code == CodeTurnCanceled && al.loopCtx != nil && al.loopCtx.Err() != nil &&
-		ts != nil && !ts.cancelFired.Load() && !ts.hardAbortRequested()
+	if code != CodeTurnCanceled || ts == nil || ts.cancelFired.Load() || ts.hardAbortRequested() {
+		return false
+	}
+	// A stop signal cancels the context Run was started with, and the running
+	// turns with it, before the shutdown calls Stop.
+	return al.inboundRunContext().Err() != nil || (al.loopCtx != nil && al.loopCtx.Err() != nil)
 }
 
 // emitTurnErrorFrame emits one EventKindError frame for a turn that ended on a

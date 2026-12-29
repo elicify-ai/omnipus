@@ -93,6 +93,11 @@ type StreamProviderError struct {
 	// Kind reads it as structured policy evidence only.
 	ErrorType string
 	Usage     *UsageInfo
+	// UsageOnly is set when the provider reported no error of its own: this
+	// value only carries the usage that had arrived before the call failed for
+	// the other reason on its chain (a dropped connection, an unreadable
+	// reply).
+	UsageOnly bool
 	// Cause, when set, is a more specific sentinel the error also matches
 	// with errors.Is (ErrEmptyStream). Nil for a provider-reported error.
 	Cause error
