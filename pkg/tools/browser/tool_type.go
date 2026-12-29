@@ -150,10 +150,6 @@ func (t *TypeTool) Execute(ctx context.Context, args map[string]any) *tools.Tool
 	mgr, key, owner, sid := scope.mgr, scope.key, scope.owner, scope.sid
 	// Keep the browser in use until this call returns so the pool cannot close it.
 	defer mgr.EnterCall()()
-	// Resolve ownership and human control before taking the write lease.
-	if result := controlledResult(ctx, mgr, key, owner, t.Name(), &t.browserAudit); result != nil {
-		return result
-	}
 	if err := checkFormPermissions(ctx, t.Name(), fields); err != nil {
 		return tools.ErrorResult(err.Error())
 	}
@@ -164,7 +160,7 @@ func (t *TypeTool) Execute(ctx context.Context, args map[string]any) *tools.Tool
 	defer release()
 
 	// Log the attempt after admission but before page work, including failures.
-	t.recordBrowserAction(ctx, key, owner, t.Name(), hostOfActiveTab(mgr, sid))
+	t.recordBrowserAction(ctx, key, owner, t.Name(), hostOfChatTab(ctx, mgr, sid))
 
 	tabCtx, err := mgr.SessionContext(ctx, sid)
 	if err != nil {
@@ -187,7 +183,7 @@ func (t *TypeTool) fillIn(ctx context.Context, scope turnScope, tab context.Cont
 
 	ff.tool, ff.c, ff.sid, ff.dialog = t.Name(), c, sid, dialog
 	ff.login = newSavedLogin(ctx, c.tab, t.Name(), t.res, key, &t.browserAudit, label)
-	ff.stop = func() bool { return personTookWheel(ctx, mgr, key, owner) }
+	ff.stop = mgr.personActsAfter(sid)
 	ff.handOver = func(err error) *tools.ToolResult {
 		return handOverCheck(ctx, mgr, key, owner, sid, t.Name(), &t.browserAudit, err)
 	}
@@ -195,7 +191,7 @@ func (t *TypeTool) fillIn(ctx context.Context, scope turnScope, tab context.Cont
 		return tools.ErrorResult(err.Error())
 	}
 	if ff.fields[0].state == fieldFilled {
-		mgr.NoteActivation(sid, "typing")
+		mgr.noteActivationIn(sid, tab, "typing")
 	}
 	if ff.single {
 		return ff.singleResult()
@@ -212,13 +208,15 @@ func (ff *formFill) singleResult() *tools.ToolResult {
 		switch f.what {
 		case "ask_person":
 			result["state"] = string(f.state)
-			if len(f.unticked) > 0 {
-				result["unticked"] = f.unticked
-			}
+			f.remember.addTo(result)
+			f.remember = rememberTick{} // told
 		case "saved_login":
 			result["state"] = string(f.state)
 		default:
 			result["cleared"] = f.emptied
+			if note := ff.unreadNote(); note != "" {
+				result["note"] = note
+			}
 		}
 		if f.hasShows {
 			result["shows"] = f.shows
@@ -229,22 +227,14 @@ func (ff *formFill) singleResult() *tools.ToolResult {
 		if ff.opened != nil {
 			result["dialog"] = ff.dialogNote()
 		}
-		addCheck(result, ff.check)
-		return ff.marked(result, func(result map[string]any) *tools.ToolResult {
-			out := jsonResult(result)
-			if f.what == "ask_person" && f.state == fieldFilled {
-				out.Hint = hintStart + codeDoneHint
-				if len(f.unticked) > 0 {
-					out.Hint += untickedHint
-				}
-				out.Hint += afterCodeHint
-			}
-			return out
-		})
+		maps.Copy(result, ff.after)
+		return ff.marked(result, func(result map[string]any) *tools.ToolResult { return jsonResult(result) })
 	}
 
 	if handed := ff.handOver(stopped); handed != nil {
-		if f.state == fieldFilled {
+		if note := ff.unreadNote(); note != "" {
+			handed.ForLLM += " " + note
+		} else if f.state == fieldFilled {
 			handed.ForLLM += " The field was filled before that."
 		}
 		return handed
