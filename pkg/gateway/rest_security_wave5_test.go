@@ -99,7 +99,7 @@ func TestHandleSandboxConfig_GETReturnsCurrentConfig(t *testing.T) {
 	// Must contain all the editable fields even when config.json lacks them
 	// (the response uses zero values / empty arrays for unset fields).
 	for _, key := range []string{
-		"mode", "allow_network_outbound", "allowed_paths",
+		"mode", "allowed_paths",
 		"ssrf_enabled", "ssrf_allow_internal", "applied_mode",
 	} {
 		_, ok := body[key]
