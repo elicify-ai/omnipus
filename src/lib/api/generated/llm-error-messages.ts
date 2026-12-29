@@ -166,6 +166,7 @@ export const llmErrorProviderMessages: Partial<Record<LLMErrorCode, string>> = {
  */
 export const llmErrorMessageVariants: Partial<Record<LLMErrorCode, Record<string, string>>> = {
   external_cli_failed: {
+    own_sandbox: "Codex couldn't run any command, because its own sandbox can't start on this computer.",
     start: "I couldn't start {cli}: the program could not be launched. Check the CLI worker's program path in Settings.",
     stream_read: "I couldn't finish the run in {cli}: reading its output failed. Retry the task; if it keeps happening, check that {cli} works on its own.",
   },
