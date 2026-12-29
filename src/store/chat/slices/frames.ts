@@ -8,6 +8,10 @@ import { useUiStore } from '@/store/ui'
 import { useConnectionStore } from '@/store/connection'
 import { useSessionStore } from '@/store/session'
 import { queryClient } from '@/lib/queryClient'
+import { reloadAfterRunningRead } from '@/lib/reloadAfterRunningRead'
+import { isSupersededAttachFrame } from '@/lib/attach-replay'
+import type { ServerFrame } from '@/lib/api/generated/asyncapi-types'
+import { takeAcknowledgementAnswer } from '@/store/session/foregroundAck'
 import { invalidateAfterAgentCreate, tasksQueryKeys } from '@/lib/api'
 import { logDiagnostic } from '@/lib/telemetry'
 import { normalizeTruncationReason } from '@/lib/truncation'
@@ -19,7 +23,7 @@ import {
   sanitizeLegacyErrorMessage,
 } from '@/lib/llm-error'
 import { advanceEventTime, busyFlagIsUnbacked, clampToolResult, endTurnState, evictMessageFromBucket, findLastAssistantMessageId, findOpenAssistantMessageId, getMessages } from '../messages'
-import { markTurnFinished, scheduleLibraryChangedInvalidate } from '../routing'
+import { markTurnFinished, endChatAnswer, noteMissedChangeInChatAnswer, openingReadCoversChatAnswer, refreshSessionListIfStillMarked, scheduleLibraryChangedInvalidate, scheduleSessionListRefresh } from '../routing'
 import { mergeRecordedSessionTokens } from '../session-usage'
 import { CANCEL_ACK_FRAME_TYPES, EMPTY_BUCKET, GAP_REATTACH_BASE_DELAY_MS, GAP_REATTACH_MAX_DELAY_MS, GAP_REATTACH_TOAST_THRESHOLD, REPLAY_ERROR_BASE_DELAY_MS, REPLAY_ERROR_MAX_DELAY_MS, SESSION_SCOPED_FRAME_TYPES, UNKNOWN_FRAME_TOAST_THRESHOLD, gapReattachRetryAttempts, gapReattachRetryTimers, inFlightReattachSids, pendingCancelAckSids, pendingRedirectSids, replayErrorRetryAttempts, replayErrorRetryTimers, replayingClearTimers, replayingStartedAt, sawReplayMessageThisTurn } from '../runtime-state'
 import { flushHeldClearProjection, forgetClearRefreshForSend, settleClearRefetchAfterTurn } from '../clear-refetch'
@@ -66,10 +70,40 @@ const REPLAY_DEFERRED_REFRESH_FRAMES = new Set(['subagent_start', 'subagent_stat
 // replaying, only the terminators (done / error / catch_up_complete) refresh —
 // once per batch. Live frames still refresh. Kept at module scope so it adds
 // nothing to handleFrame's grandfathered function budget.
-function refreshSessionListForFrame(frameType: string, bucketReplaying: boolean): void {
+function refreshListsForFrame(frame: ServerFrame, bucketReplaying: boolean, sessionId: string | null): void {
+  const frameType = frame.type
+  // A task or scheduler run opened or closed: the activity list shows open runs.
+  if (frameType === 'task_run_status') reloadAfterRunningRead(queryClient, { queryKey: ['agent-activity-runs'] })
   if (!SESSION_LIST_REFRESH_FRAMES.has(frameType)) return
+  if (bucketReplaying && isMissedChange(frame)) {
+    // The end of the answer reads the list, once for everything told in it.
+    if (sessionId !== null) noteMissedChangeInChatAnswer(sessionId)
+    return
+  }
   if (bucketReplaying && REPLAY_DEFERRED_REFRESH_FRAMES.has(frameType)) return
-  void queryClient.invalidateQueries({ queryKey: ['sessions'] })
+  if (chatAnswerNeedsNoListRead(frame, bucketReplaying, sessionId)) return
+  scheduleSessionListRefresh()
+}
+
+// Saved history is delivered without a number. A numbered event inside a chat
+// answer happened while this page was not listening.
+function isMissedChange(frame: ServerFrame): boolean {
+  return frame.type !== 'catch_up_complete' && 'seq' in frame && frame.seq !== undefined
+}
+
+// The answer to a chat that is opened is no event of its own, unless it tells of
+// a change that is newer than the list. The read for the opened connection
+// stands for the first answer. The answer to "this chat was seen" changes the
+// list only if it still marks that chat.
+function chatAnswerNeedsNoListRead(frame: ServerFrame, bucketReplaying: boolean, sessionId: string | null): boolean {
+  if (frame.type === 'done') return bucketReplaying && openingReadCoversChatAnswer()
+  if (frame.type !== 'catch_up_complete') return false
+  const answersSeen = sessionId !== null && takeAcknowledgementAnswer(sessionId)
+  const covered = openingReadCoversChatAnswer()
+  // An answer overtaken by a newer request for the same chat is followed by the real one.
+  const toldOfNewerChange = endChatAnswer(sessionId, { isFollowedByAnother: isSupersededAttachFrame(frame) })
+  if (answersSeen) refreshSessionListIfStillMarked(sessionId)
+  return (answersSeen || covered) && !toldOfNewerChange
 }
 
 type FrameSlice = Pick<ChatStore, 'handleFrame'>
@@ -1159,7 +1193,7 @@ export function createFrameSlice({ set, get, getActiveSid, bucketToForeground, w
         return
       }
 
-      refreshSessionListForFrame(frame.type, get().sessionsById[targetSid ?? '']?.isReplaying === true)
+      refreshListsForFrame(frame, get().sessionsById[targetSid ?? '']?.isReplaying === true, targetSid)
       if (handleJudgeConclusionErrorFrame(frame, withBucket)) {
         syncForeground()
         return
