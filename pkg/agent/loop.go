@@ -2236,8 +2236,8 @@ func (al *AgentLoop) typedTurnExit(ts *turnState, iteration int, llmModel string
 
 // cutByShutdown reports whether the loop's own shutdown ended the turn and
 // nobody stopped it. The chat then shows the restart notice, which offers to
-// generate the answer again; "This turn was stopped before it finished." beside
-// it would give a second reason and hide that offer.
+// generate the answer again; the turn_canceled sentence beside it would give a
+// second reason and hide that offer.
 func (al *AgentLoop) cutByShutdown(ts *turnState, code LLMErrorCode) bool {
 	if code != CodeTurnCanceled || ts == nil || ts.cancelFired.Load() || ts.hardAbortRequested() {
 		return false

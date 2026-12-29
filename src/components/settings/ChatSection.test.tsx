@@ -45,9 +45,18 @@ describe('ChatSection — renders current store state', () => {
     expectPressed('Verbose')
   })
 
-  it('renders the Detail level label and no "Verbose chat" switch', () => {
+  it('renders the Detail level label and full description, without a "Verbose chat" switch', () => {
     render(<ChatSection />)
-    expect(screen.getByText('Detail level')).toBeInTheDocument()
+    const label = screen.getByText('Detail level')
+    expect(label).toBeInTheDocument()
+    // §12.1 specifies the levels, not the paragraph. Pin the on-screen copy from ChatSection.tsx.
+    const description = screen.getByText(
+      "How much of the agent's work the chat shows. Normal shows the conversation, results, " +
+      'requests that need you and a short line for each tool call. Verbose adds tool results, ' +
+      'every delegation step, timings and cost, and technical details on problems. Debug also ' +
+      'shows internal IDs and the full failure details.',
+    )
+    expect(label.nextElementSibling).toBe(description)
     expect(screen.queryByRole('switch')).not.toBeInTheDocument()
     expect(screen.queryByText('Verbose chat')).not.toBeInTheDocument()
   })

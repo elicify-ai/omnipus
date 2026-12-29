@@ -1203,9 +1203,10 @@ func translateTurnFailure(err, failed error) LLMError {
 		}
 		// The provider answered inside the stream: name it with the
 		// provider's own words, as for an HTTP answer. A failed format check
-		// keeps its own sentence (#2333).
+		// keeps its own sentence (#2333). An unreadable reply says "retry in a
+		// moment", so it is saved as retryable too.
 		if code == CodeProviderError && streamErr.Code != common.StreamCodeSchemaEnforcementFailed {
-			applyStreamProviderAnswer(&llm, failed, streamErr.IsServerFault())
+			applyStreamProviderAnswer(&llm, failed, streamErr.IsServerFault() || streamErr.UsageOnly)
 		}
 		// The connection dropped after the usage had arrived: the provider said
 		// nothing, so this is the network line with its host.

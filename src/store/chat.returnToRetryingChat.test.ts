@@ -20,6 +20,7 @@ import type {
   ServerFrame,
   SessionStateFrame,
 } from '@/lib/api/generated/asyncapi-types'
+import { codeToDisplay } from '@/lib/llm-error'
 import { getMessages, useChatStore, type SessionChatState } from '@/store/chat'
 import { useSessionStore } from '@/store/session'
 import { resetRealStores } from '../../tests/l1-room-ui/harness'
@@ -39,7 +40,7 @@ const ANSWER = 'One complete answer.'
 const PARTIAL = 'Half of the answer, '
 const FULL = 'Half of the answer, then the rest of it.'
 const FINAL_ERROR = "I couldn't reach deadend (127.0.0.1): connection refused. Fix: check your network or proxy."
-const STOP_NOTICE = 'This turn was stopped before it finished.'
+const STOP_NOTICE = codeToDisplay.turn_canceled
 const RETRY_CAUSE = "I can't reach deadend: connection refused."
 const RETRY_CAUSE_B = 'Rate limited; retrying.'
 
@@ -264,6 +265,7 @@ describe('#1604 F1 returning to a chat whose retry ended while away', () => {
         sources.push(saved)
         historical.push(replayError(saved, message, stopped ? 'turn_canceled' : 'network', TURN_A.turn_id))
         if (stopped) {
+          expect(STOP_NOTICE, 'instrument: the Stop catalogue sentence is not empty').toMatch(/\S/)
           const marker = entry(3, { id: 'canceled-a', type: 'turn_canceled', turn_id: TURN_A.turn_id, role: undefined, content: '' })
           sources.push(marker)
           historical.push({

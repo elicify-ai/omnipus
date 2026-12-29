@@ -20,8 +20,9 @@ const (
 	restartCutQuestion1604 = "What should I pack for a day hike?"
 	restartCutPartial1604  = "Start with water and a map."
 	restartCutCode1604     = "turn_canceled"
-	restartCutText1604     = "This turn was stopped before it finished."
 )
+
+var restartCutText1604 = UserMessageForCode(CodeTurnCanceled)
 
 type restartCutProvider1604 struct {
 	partial string
@@ -250,6 +251,7 @@ func checkRestartCut1604(t *testing.T, partial string, userStop, shutdown bool) 
 
 func checkRestartCutEntries1604(t *testing.T, entries []session.TranscriptEntry, partial string, userStop bool) {
 	t.Helper()
+	require.NotEmpty(t, restartCutText1604, "instrument: the Stop catalogue sentence is not empty")
 	var codeCount, textCount int
 	type line struct{ role, text string }
 	var visible []line

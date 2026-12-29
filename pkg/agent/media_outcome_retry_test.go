@@ -733,7 +733,8 @@ func TestClassifier_StillReturnsProviderRejected_ForKnownRejections(t *testing.T
 				llm := TranslateLLMError(tc.pe, "")
 				assert.Equal(t, CodeProviderError, llm.Code)
 				assert.True(t, llm.Retryable, "transient HTTP answers remain retryable")
-				assert.Equal(t, "The model provider answered with an error. Retry in a moment; if it repeats, switch model.", llm.Message)
+				assert.NotEmpty(t, llm.Message, "the provider error must carry a user-facing sentence")
+				assert.Equal(t, UserMessageForCode(CodeProviderError), llm.Message)
 			}
 		})
 	}

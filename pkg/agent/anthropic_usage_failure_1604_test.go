@@ -82,7 +82,9 @@ func TestAnthropicStreamUsageFailure1604(t *testing.T) {
 			assert.Equal(t, "api", a.Class, "real SSE error event is a provider answer on attempt %d", i+1)
 			assert.Equal(t, anthropic1604ProviderWords, a.ProviderSays, "incident quotes provider on attempt %d", i+1)
 		}
-		turn.assertNotice(t, "provider_error", `Anthropic (`+turn.host+`) answered with an error: "`+anthropic1604ProviderWords+`". Fix: retry in a moment; if it repeats, switch model.`)
+		savedNotice := turn.assertNotice(t, "provider_error", `Anthropic (`+turn.host+`) answered with an error: "`+anthropic1604ProviderWords+`". Fix: retry in a moment; if it repeats, switch model.`)
+		assert.Equal(t, "api", savedNotice.ErrorFailureClass, "saved failure class for a real SSE error event")
+		assert.Equal(t, turn.host, savedNotice.ErrorHost, "saved host for a real SSE error event")
 	})
 	t.Run("invalid_block_is_api_without_a_provider_quote", func(t *testing.T) {
 		turn := runAnthropic1604Turn(t, anthropic1604InvalidBlock)
@@ -94,6 +96,10 @@ func TestAnthropicStreamUsageFailure1604(t *testing.T) {
 		}
 		savedNotice := turn.assertNotice(t, "provider_error", "Anthropic ("+turn.host+") answered with an error. Fix: retry in a moment; if it repeats, switch model.")
 		assert.Equal(t, "api", savedNotice.ErrorFailureClass, "saved failure class for an unreadable 200 reply")
+		// Notifications spec §13.8 W12 gives Retry for an unparseable 200 reply.
+		wantRetryable := true
+		assert.Equal(t, &wantRetryable, turn.live[0].Retryable, "live unreadable 200 reply is retryable")
+		assert.True(t, savedNotice.ErrorRetryable, "saved unreadable 200 reply is retryable")
 	})
 	t.Run("silence_has_its_own_final_line_and_timeout_reason", func(t *testing.T) {
 		turn := runAnthropic1604Turn(t, anthropic1604Stall)
@@ -102,7 +108,9 @@ func TestAnthropicStreamUsageFailure1604(t *testing.T) {
 			assert.Equal(t, "network", a.Class, "incident class for silent stream on attempt %d", i+1)
 			assert.Equal(t, "timed_out", a.Reason, "incident reason for silent stream on attempt %d", i+1)
 		}
-		turn.assertNotice(t, "provider_stalled", "Anthropic ("+turn.host+") stopped sending data for 1 min, so I ended the call. Fix: retry; if it happens again, switch model.")
+		savedNotice := turn.assertNotice(t, "provider_stalled", "Anthropic ("+turn.host+") stopped sending data for 1 min, so I ended the call. Fix: retry; if it happens again, switch model.")
+		assert.Equal(t, "network", savedNotice.ErrorFailureClass, "saved failure class for a silent stream")
+		assert.Equal(t, turn.host, savedNotice.ErrorHost, "saved host for a silent stream")
 	})
 }
 
