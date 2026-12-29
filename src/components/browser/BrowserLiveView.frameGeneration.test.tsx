@@ -1,3 +1,4 @@
+import { firstBrowserTabs, tabId, tabOperand } from '../../../tests/browser-live-tab-operand'
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { Profiler } from 'react'
 import { act, fireEvent, render, screen } from '@testing-library/react'
@@ -51,7 +52,11 @@ beforeEach(() => {
 
 function connect(onRender: () => void = () => {}) {
   render(<Profiler id="browser" onRender={onRender}><BrowserLiveView sessionId="s1" agentId="a1" mediaStream={{ id: 'peer-stream' } as MediaStream} /></Profiler>)
-  act(() => callbacksRef.current!.onConnected?.())
+  act(() => {
+    callbacksRef.current!.onConnected?.()
+    callbacksRef.current!.onStatus({ type: 'browser_status', state: 'attached' })
+    callbacksRef.current!.onTabs(firstBrowserTabs())
+  })
   const video = screen.getByTestId('browser-live-video') as HTMLVideoElement
   Object.defineProperty(video, 'videoWidth', { configurable: true, value: 1280 })
   Object.defineProperty(video, 'videoHeight', { configurable: true, value: 720 })
@@ -61,7 +66,7 @@ function connect(onRender: () => void = () => {}) {
 function health(captureId: string, generation: number, marker?: number, cssWidth = 1280, cssHeight = 720) {
   act(() => callbacksRef.current!.onVideoHealth({
     type: 'browser_video_health', session_id: 's1', state: marker === undefined ? 'transitioning' : 'recovered',
-    capture_id: captureId, capture_generation: generation, css_width: cssWidth, css_height: cssHeight, ...(marker === undefined ? {} : { rtp_timestamp: marker }),
+    ...tabOperand(tabId.a), capture_id: captureId, capture_generation: generation, css_width: cssWidth, css_height: cssHeight, ...(marker === undefined ? {} : { rtp_timestamp: marker }),
   }))
 }
 function key() {
@@ -71,8 +76,8 @@ function key() {
 }
 
 const keyPair = [
-  [{ kind: 'key_down', key: 'a', code: 'KeyA', key_code: 65, text: 'a', modifiers: 0 }],
-  [{ kind: 'key_up', key: 'a', code: 'KeyA', key_code: 65, modifiers: 0 }],
+  [{ kind: 'key_down', ...tabOperand(tabId.a), key: 'a', code: 'KeyA', key_code: 65, text: 'a', modifiers: 0 }],
+  [{ kind: 'key_up', ...tabOperand(tabId.a), key: 'a', code: 'KeyA', key_code: 65, modifiers: 0 }],
 ]
 function expectNextKeyPair() {
   const previous = [...sendInput.mock.calls]
@@ -93,10 +98,10 @@ function presentFirst(video: HTMLVideoElement) {
 function lostPicture(capture_id?: string) {
   act(() => callbacksRef.current!.onVideoHealth({
     type: 'browser_video_health', session_id: 's1', state: 'lost',
-    ...(capture_id === undefined ? {} : { capture_id, capture_generation: 1 }),
+    ...(capture_id === undefined ? {} : { capture_id, capture_generation: 1, ...tabOperand(tabId.a) }),
   }))
 }
-const moveAt = (x: number, y: number) => [{ kind: 'mouse_move', x, y, modifiers: 0, capture_width: 1280, capture_height: 720 }]
+const moveAt = (x: number, y: number) => [{ kind: 'mouse_move', ...tabOperand(tabId.a), x, y, modifiers: 0, capture_width: 1280, capture_height: 720 }]
 
 describe('BrowserLiveView displayed capture identity', () => {
   // #2334 B1/M3: input admission no longer waits for media; picture proof is separate.
@@ -262,6 +267,8 @@ describe('BrowserLiveView displayed capture identity', () => {
     const view = render(<BrowserLiveView sessionId="s1" agentId="a1" />)
     act(() => {
       callbacksRef.current!.onConnected?.()
+      callbacksRef.current!.onStatus({ type: 'browser_status', state: 'attached' })
+      callbacksRef.current!.onTabs(firstBrowserTabs('s1'))
       streamRef.current!({ id: 's1-video' } as MediaStream, { captureId: 'capture-a', generation: 1, offerId: 1 })
     })
     const video = screen.getByTestId('browser-live-video') as HTMLVideoElement
@@ -275,6 +282,8 @@ describe('BrowserLiveView displayed capture identity', () => {
     expect(screen.getAllByText('Connecting to the live browser…')).toHaveLength(1)
     act(() => {
       callbacksRef.current!.onConnected?.()
+      callbacksRef.current!.onStatus({ type: 'browser_status', state: 'attached' })
+      callbacksRef.current!.onTabs(firstBrowserTabs('s2'))
       streamRef.current!({ id: 's2-video' } as MediaStream, { captureId: 'capture-b', generation: 1, offerId: 1 })
     })
     expectOpeningPicture()
@@ -298,8 +307,8 @@ describe('BrowserLiveView displayed capture identity', () => {
     fireEvent.pointerDown(container, { clientX: 500, clientY: 350, button: 0 })
     fireEvent.pointerUp(container, { clientX: 150, clientY: 350, button: 0 })
     expect(sendInput.mock.calls).toEqual([
-      [{ kind: 'mouse_down', x: 300, y: 200, button: 'left', modifiers: 0, capture_width: 600, capture_height: 400 }],
-      [{ kind: 'mouse_up', x: -50, y: 200, button: 'left', modifiers: 0, capture_width: 600, capture_height: 400 }],
+      [{ kind: 'mouse_down', ...tabOperand(tabId.a), x: 300, y: 200, button: 'left', modifiers: 0, capture_width: 600, capture_height: 400 }],
+      [{ kind: 'mouse_up', ...tabOperand(tabId.a), x: -50, y: 200, button: 'left', modifiers: 0, capture_width: 600, capture_height: 400 }],
     ])
   })
 
@@ -307,14 +316,14 @@ describe('BrowserLiveView displayed capture identity', () => {
     const video = connect()
     const container = screen.getByTestId('browser-live-frame')
     vi.spyOn(container, 'getBoundingClientRect').mockReturnValue({ left: 0, top: 0, width: 1280, height: 720, right: 1280, bottom: 720, x: 0, y: 0, toJSON: () => ({}) })
-    act(() => callbacksRef.current!.onVideoHealth({ type: 'browser_video_health', session_id: 's1', state: 'recovered', capture_id: 'capture-a', capture_generation: 1, rtp_timestamp: 100 }))
+    act(() => callbacksRef.current!.onVideoHealth({ type: 'browser_video_health', session_id: 's1', state: 'recovered', ...tabOperand(tabId.a), capture_id: 'capture-a', capture_generation: 1, rtp_timestamp: 100 }))
     act(() => emitBrowserFrame(video, { rtpTimestamp: 100, expectedDisplayTime: performance.now() - 1 }))
     fireEvent.pointerDown(container, { clientX: 100, clientY: 100, button: 0 })
     expect(sendInput.mock.calls).toEqual([])
     key()
     expect(sendInput.mock.calls).toEqual([
-      [{ kind: 'key_down', key: 'a', code: 'KeyA', key_code: 65, text: 'a', modifiers: 0 }],
-      [{ kind: 'key_up', key: 'a', code: 'KeyA', key_code: 65, modifiers: 0 }],
+      [{ kind: 'key_down', ...tabOperand(tabId.a), key: 'a', code: 'KeyA', key_code: 65, text: 'a', modifiers: 0 }],
+      [{ kind: 'key_up', ...tabOperand(tabId.a), key: 'a', code: 'KeyA', key_code: 65, modifiers: 0 }],
     ])
   })
 
@@ -327,8 +336,8 @@ describe('BrowserLiveView displayed capture identity', () => {
     expect(useUiStore.getState().toasts.map(toast => toast.message)).toEqual(['The page changed before this input arrived.'])
     key()
     expect(sendInput.mock.calls).toEqual([
-      [{ kind: 'key_down', key: 'a', code: 'KeyA', key_code: 65, text: 'a', modifiers: 0 }],
-      [{ kind: 'key_up', key: 'a', code: 'KeyA', key_code: 65, modifiers: 0 }],
+      [{ kind: 'key_down', ...tabOperand(tabId.a), key: 'a', code: 'KeyA', key_code: 65, text: 'a', modifiers: 0 }],
+      [{ kind: 'key_up', ...tabOperand(tabId.a), key: 'a', code: 'KeyA', key_code: 65, modifiers: 0 }],
     ])
   })
 
