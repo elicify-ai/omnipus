@@ -34,13 +34,12 @@ import (
 // layer (tools.RegisterPolicyDefaults), which may answer ask or deny for the
 // names this source registered and no other tool holds. A wildcard entry such
 // as mcp_* applies to a source tool named under it as it does to an MCP tool.
-// Under God Mode the global layer allows it, as for any other tool, while
-// per-agent policy and always-ask still apply. A build that registers a source
-// supplies policy entries or a default layer for its tools. The tool policy
-// write path accepts keys only for catalogued names and names with the mcp_
-// prefix, so name source tools mcp_<id>_<tool>, with <id> one of AssignableIDs,
-// and implement tools.MCPSource with <id> as the server: the policy keys can then be
-// written, and the MCP server assignment check applies to the tools. A
+// Under God Mode only the agent's own Deny still applies. A build that
+// registers a source supplies policy entries or a default layer for its tools.
+// The tool policy write path accepts keys only for catalogued names and names
+// with the mcp_ prefix, so name source tools mcp_<id>_<tool>, with <id> one of
+// AssignableIDs, and implement tools.MCPSource with <id> as the server: the
+// policy keys can then be written, and the MCP server assignment check applies. A
 // source tool's server id must not be a configured MCP server's name: that
 // server's assignment binding and policy keys would cover the source's tools
 // too, and removing the server also removes a source *tools.MCPTool that

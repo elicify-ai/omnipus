@@ -216,7 +216,7 @@ export function PermissionRow({ item, queue, disabled, testIdPrefix, onPolicy, o
                   size="sm"
                   data-choice={choice}
                   pressed={policy === choice}
-                  disabled={disabled || item.refused.includes(choice)}
+                  disabled={disabled}
                   onPressedChange={() => { if (policy !== choice) onPolicy(item, choice) }}
                   className="pointer-coarse:min-h-[var(--target-touch-minimum)] pointer-coarse:min-w-[var(--target-touch-minimum)]"
                 >
