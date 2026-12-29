@@ -29,6 +29,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/elicify-ai/omnipus/pkg/sandbox"
 )
 
 // knownCodexVersionPrefixes lists version-string prefixes validated against
@@ -59,6 +61,64 @@ type codexStreamItem struct {
 	Status   string `json:"status,omitempty"`
 	ExitCode *int   `json:"exit_code,omitempty"`
 	Output   string `json:"output,omitempty"`
+	// AggregatedOutput is a command_execution item's combined output.
+	AggregatedOutput string `json:"aggregated_output,omitempty"`
+}
+
+// codexSandboxStartFailurePrefix begins the output of a command that never
+// ran because Codex's own sandbox (bubblewrap) could not start. It means that
+// only while Codex runs with its own sandbox on (see recordCommand).
+const codexSandboxStartFailurePrefix = "bwrap:"
+
+// ErrorTypeCodexOwnSandboxStart is the ErrorEvent.Type of a run in which every
+// command ended with that start failure. The driver reports the cause; the
+// sentence a person sees comes from the error catalogue.
+const ErrorTypeCodexOwnSandboxStart = "codex.own-sandbox-start"
+
+// codexNoCommandRanMessage is the log text of that fatal error.
+const codexNoCommandRanMessage = "codex: no command ran: every command failed because Codex's own sandbox could not start"
+
+// codexCommandTally counts the completed commands of one run and how many of
+// them never ran because Codex's own sandbox could not start.
+type codexCommandTally struct {
+	completed    int
+	startFailure int
+	firstLine    string // first "bwrap:" output line, for the log only
+}
+
+// noCommandRan reports whether at least one command completed and every one
+// ended with the sandbox start failure. A plain nonzero exit (grep finding
+// nothing, test answering "no") is an ordinary result, not a start failure.
+func (t codexCommandTally) noCommandRan() bool {
+	return t.completed > 0 && t.startFailure == t.completed
+}
+
+// codexCompletionEvent is the terminal event of a run whose stream drained
+// cleanly: the normal End, or a fatal error when no command could run.
+func codexCompletionEvent(runID string, tally codexCommandTally) RunEvent {
+	if tally.noCommandRan() {
+		line := []rune(tally.firstLine)
+		slog.Warn("runner/codex: Codex's own sandbox could not start", "run_id", runID, "output", fmt.Sprintf("%q", string(line[:min(len(line), 200)])))
+		return RunEvent{
+			Kind:      EventKindError,
+			RunID:     runID,
+			Timestamp: time.Now().UTC(),
+			Err:       &ErrorEvent{Message: codexNoCommandRanMessage, Fatal: true, Type: ErrorTypeCodexOwnSandboxStart},
+		}
+	}
+	return RunEvent{Kind: EventKindEnd, RunID: runID, Timestamp: time.Now().UTC()}
+}
+
+// CodexSandboxMode is the value the driver gives Codex's own sandbox, on the
+// first start and on a resumed run alike. Under an installed Enforce
+// system-call filter, mount is refused, so Codex's sandbox cannot start and
+// every command would fail: Codex then runs with danger-full-access. In every
+// other state Codex keeps workspace-write.
+func CodexSandboxMode() string {
+	if sandbox.SeccompEnforceInstalled() {
+		return "danger-full-access"
+	}
+	return "workspace-write"
 }
 
 type codexStreamUsage struct {
@@ -95,6 +155,9 @@ type CodexDriver struct {
 	// resumed conversation preserves its runtime/workspace/model/caps (FR-043).
 	// Zero value until the first Run.
 	lastOpts RunOptions
+	// commands tallies the completed commands of the active run; reset at
+	// every Run and read once its stream has drained.
+	commands codexCommandTally
 }
 
 // NewCodexDriver creates a driver for the codex CLI.
@@ -120,6 +183,7 @@ func (d *CodexDriver) Run(ctx context.Context, opts RunOptions) (<-chan RunEvent
 	}
 	d.runMaxTurns = opts.MaxTurns
 	d.lastOpts = opts
+	d.commands = codexCommandTally{}
 	if opts.resumeNativeID == "" {
 		// A fresh run begins a new native conversation; drop any id captured
 		// from a previous run until this run's stream announces its own.
@@ -273,8 +337,8 @@ func (d *CodexDriver) Run(ctx context.Context, opts RunOptions) (<-chan RunEvent
 			// M4: emit the single terminal End once, at true completion — the
 			// codex stream drained cleanly with no fatal error. turn.completed no
 			// longer emits End (it fires once per turn), so this is the only place
-			// a successful End is produced.
-			ch <- RunEvent{Kind: EventKindEnd, RunID: runID, Timestamp: time.Now().UTC()}
+			// a successful End is produced — unless no command could run at all.
+			ch <- codexCompletionEvent(runID, d.commandTally())
 		}
 	}()
 
@@ -283,9 +347,9 @@ func (d *CodexDriver) Run(ctx context.Context, opts RunOptions) (<-chan RunEvent
 
 // buildArgs constructs the codex CLI argument list (FR-5.2, ADR-032 fix C/D).
 // NOTE: --dangerously-bypass-approvals-and-sandbox is deliberately omitted
-// (FR-5.3); --sandbox workspace-write + --ask-for-approval never is used
-// instead (ADR-032 fix D — workspace-write, non-interactive posture without a
-// full bypass).
+// (FR-5.3); --ask-for-approval never plus the sandbox value from
+// CodexSandboxMode is used instead (ADR-032 fix D — workspace-write, or
+// danger-full-access under an installed Enforce system-call filter).
 //
 // IMPORTANT flag ordering: -a/--ask-for-approval is a GLOBAL codex flag and
 // errors ("unexpected argument '--ask-for-approval' found") when placed AFTER
@@ -294,13 +358,14 @@ func (d *CodexDriver) Run(ctx context.Context, opts RunOptions) (<-chan RunEvent
 // flag and is placed after `exec` alongside the other exec flags.
 func (d *CodexDriver) buildArgs(opts RunOptions) []string {
 	model := strings.TrimSpace(opts.Model)
+	mode := CodexSandboxMode()
 	// Append operator-supplied extra args (ExecutorConfig.cli_args, MAJ-5) before
 	// the trailing "-" so the stdin sentinel stays last. ADR-032 fix M-1: a
 	// flag that could re-enable a full sandbox bypass (--sandbox
 	// danger-full-access) or reintroduce an unanswerable approval gate
 	// (--ask-for-approval) is stripped first — see argsafety.go. This filter
-	// applies to opts.CLIArgs ONLY; the driver's own --sandbox workspace-write
-	// / --ask-for-approval never flags are never touched.
+	// applies to opts.CLIArgs ONLY; the driver's own --sandbox value and
+	// --ask-for-approval never are never touched.
 	kept, dropped := filterDangerousCLIArgs("codex", opts.CLIArgs)
 	logDroppedCLIArgs("runner/codex", "codex", opts.RunID, dropped)
 	// r17 §3.7: the person's preset follows the agent args; only a model
@@ -319,7 +384,7 @@ func (d *CodexDriver) buildArgs(opts RunOptions) []string {
 		args := []string{
 			"--ask-for-approval", "never", "exec", "resume", id,
 			"--json", "--skip-git-repo-check",
-			"-c", `sandbox_mode="workspace-write"`, // the resumed run gets the same work-folder setting as its first run
+			"-c", `sandbox_mode="` + mode + `"`, // the resumed run gets the same sandbox setting as its first run
 		}
 		if model != "" {
 			args = append(args, "-m", model)
@@ -334,7 +399,7 @@ func (d *CodexDriver) buildArgs(opts RunOptions) []string {
 
 	// --ask-for-approval must come before the "exec" subcommand (see doc above).
 	args := []string{
-		"--ask-for-approval", "never", "exec", "--json", "--sandbox", "workspace-write",
+		"--ask-for-approval", "never", "exec", "--json", "--sandbox", mode,
 		"--skip-git-repo-check", "--color", "never",
 	}
 	if model != "" {
@@ -399,6 +464,8 @@ func (d *CodexDriver) parseLine(
 					Output: &OutputEvent{Text: ev.Item.Text},
 				}, true
 			}
+		case "command_execution":
+			d.recordCommand(ev.Item)
 		case "tool_call":
 			// Codex tool_call item — emit as PermissionRequestEvent (FR-5.1).
 			reqID := ev.Item.ID
@@ -476,6 +543,34 @@ func (d *CodexDriver) parseLine(
 		slog.Debug("runner/codex: unknown event type", "run_id", runID, "type", ev.Type)
 		return RunEvent{}, false
 	}
+}
+
+// recordCommand counts one completed command_execution item. It is a start
+// failure when Codex runs with its own sandbox on (workspace-write), the
+// command ended with a nonzero exit code and its output begins with the
+// sandbox start error. With Codex's own sandbox off (danger-full-access),
+// such output comes from the command itself and is an ordinary result. No
+// RunEvent is emitted for it.
+func (d *CodexDriver) recordCommand(item *codexStreamItem) {
+	startFailure := CodexSandboxMode() == "workspace-write" &&
+		item.ExitCode != nil && *item.ExitCode != 0 &&
+		strings.HasPrefix(item.AggregatedOutput, codexSandboxStartFailurePrefix)
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.commands.completed++
+	if startFailure {
+		d.commands.startFailure++
+		if d.commands.firstLine == "" {
+			d.commands.firstLine, _, _ = strings.Cut(item.AggregatedOutput, "\n")
+		}
+	}
+}
+
+// commandTally returns the command counts of the current run.
+func (d *CodexDriver) commandTally() codexCommandTally {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.commands
 }
 
 // codexCommandToolName derives a stable, short tool identifier from a codex

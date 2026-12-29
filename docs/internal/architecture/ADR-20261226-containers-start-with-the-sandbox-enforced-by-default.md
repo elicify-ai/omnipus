@@ -1,6 +1,6 @@
 # ADR-20261226-containers-start-with-the-sandbox-enforced-by-default: Containers start with the sandbox enforced by default
 
-- **Status:** Proposed
+- **Status:** Accepted (28 December 2026)
 - **Date:** 2026-12-26
 - **Issues:** [#2338](https://github.com/elicify-ai/omnipus/issues/2338), [#2343](https://github.com/elicify-ai/omnipus/issues/2343)
 - **Supersedes in part:** [ADR-067 — CI design and build targets](ADR-067-ci-design-and-build-targets.md), section 9
@@ -27,7 +27,7 @@ Two problems follow:
 
 **The reason for Permissive no longer holds.** It was that Docker's default list of allowed system calls breaks commands under Enforce. The current lists we read allow what the sandbox needs. On 26 December 2026, in [run 51994961201](https://github.com/elicify-ai/omnipus/actions/runs/51994961201) both images ran with the sandbox enforced under Docker's own list: shell, background shell, file changes in the work folder and in a mounted folder, a helper agent, PDF pages, an Office preview (published image), and git, npm and Python (heavy image). These also passed after a container restart, except that PDF pages and part of the file changes were not repeated there.
 
-Limits of that evidence: the model was scripted, the mode was set by the environment variable, and the run as a whole is red. See "Not proven yet".
+Limits of that evidence: the model was scripted, the mode was set by the environment variable, and the run as a whole is red. Later runs without these limits: see "Evidence".
 
 **Which container software allows what.** Omnipus needs the `landlock_*` calls for the sandbox and `openat2` to open a command's folders without following links. Read from the published default lists of each version:
 
@@ -58,6 +58,7 @@ The two middle columns were checked for selected versions in each range. The las
 | D6 | The shared folder `/tmp` itself stays closed for writing. Each work folder has a temp folder of its own, closed to other workspaces. Commands get it through `TMPDIR` when their document tools are set up (`pkg/tools/shell_env.go::composeExecutionEnv`), preview servers when Omnipus itself has no `TMPDIR` (`pkg/tools/own_places.go::previewTempFolder`) | High on plain Linux, medium in a container (not measured) |
 | D7 | When Linux confines a local server program, Omnipus fills missing download settings with paths under `cache/mcp` in its data folder. The server's own settings take precedence. An empty cache may require another download. Omnipus tries to remove its cache when the server is removed and logs cleanup failures. Without this, servers started with `npx` or `uvx` do not start under Enforce, because their caches lie in the home folder, which is not writable. Built with this change (`pkg/mcp/manager.go::addServerCache`) | High for the cause and the remedy on plain Linux, medium in a container |
 | D8 | The port limits stay as they are outside a container, and the user docs name them. A port setting for a single server is a separate question | Medium: depends on how many people need git over SSH or a database from a command |
+| D9 | In Enforce, Omnipus tries the data folder under the kernel sandbox before it switches the sandbox on. If the folder works without it and is refused with it, as with a folder that Docker Desktop shares from a Mac, Omnipus starts with its own checks only, as in D4, and says so in the settings and in the log (`pkg/gateway/sandbox_apply.go::dataFolderRefusedUnderLandlock`). The mode stays Enforce. On Linux's own disk file systems a refusal never switches the sandbox off (`pkg/sandbox/sandbox_linux_folder_check.go::keepOnLocalFilesystem`). The guide recommends a Docker volume | High: seen on Docker Desktop with both kinds of folder |
 
 ## Alternatives
 
@@ -93,15 +94,15 @@ The two middle columns were checked for selected versions in each range. The las
 - `OMNIPUS_SANDBOX_MODE=permissive` keeps the old behaviour for anybody who wants it.
 - The temp folder is removed with its workspace or agent, not after each command.
 
-## Not proven yet
+## Evidence (28 December 2026)
 
-- Both images started without any mode setting, from the code of this change.
-- Docker Desktop on a Mac.
-- The browser after a container restart. An earlier run failed with the sandbox on and off; the cause was not established. A fresh page on this build is still to be shown.
-- Temp files inside a container, and a local MCP server in the heavy image.
-- Omnipus on Docker older than 20.10.18.
+| What | Result |
+|---|---|
+| Both images start without any mode setting, also after a restart | Enforced: [run 52170209533](https://github.com/elicify-ai/omnipus/actions/runs/52170209533), job "Both images". The run as a whole is red because of faults that were older than this change (servers started with `npx`, development servers); they were repaired with it |
+| Heavy image of the final change: ordinary start, ARM, a container without Landlock, data on a volume | Green: [run 52265737415](https://github.com/elicify-ai/omnipus/actions/runs/52265737415). It includes a server started with `npx` with the sandbox enforced |
+| Docker Desktop on a Mac with an Intel chip | Works by hand with a volume, the browser included, also after a restart. With a folder shared from the computer it starts with its own checks (D9) |
 
-The first two and the browser are conditions of #2338. If one is red because of the sandbox, the default stays Permissive and this record is changed.
+**Not proven:** Omnipus on Docker older than 20.10.18, Docker Desktop on Windows, Docker Desktop on a Mac with an Apple chip.
 
 ## Affected components
 
