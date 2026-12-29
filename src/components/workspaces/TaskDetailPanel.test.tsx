@@ -104,6 +104,10 @@ vi.mock('@/lib/api', async (importOriginal) => {
     fetchTaskRuns: vi.fn().mockResolvedValue([]),
     runTaskNow: vi.fn().mockResolvedValue(undefined),
     isApiError: vi.fn().mockReturnValue(false),
+    // Browser parity #2306 FR-051 — the panel's "Website logins" field lists
+    // the task's agent's logins. Default double: an empty list, so the tests
+    // below that don't touch the field keep passing once the fetch is wired.
+    listSecrets: vi.fn().mockResolvedValue([]),
     tasksQueryKeys: actual.tasksQueryKeys,
     taskEvidenceQueryKeys: actual.taskEvidenceQueryKeys,
     taskVerdictsQueryKeys: actual.taskVerdictsQueryKeys,
@@ -195,6 +199,7 @@ beforeEach(async () => {
   vi.mocked(api.fetchWorkspaceDelegation).mockReset().mockRejectedValue(new Error('not mocked'))
   vi.mocked(api.fetchTaskRuns).mockReset().mockResolvedValue([])
   vi.mocked(api.runTaskNow).mockReset().mockResolvedValue(undefined)
+  vi.mocked(api.listSecrets).mockReset().mockResolvedValue([])
   mockAddToast.mockReset()
 })
 
@@ -407,7 +412,7 @@ describe('TaskDetailPanel — Runs section (ADR-050 §4.4)', () => {
 
 // ── Start does NOT auto-navigate ──────────────────────────────────────────────
 //
-// FIX B1: Pressing "Start Task" stays on the board — no auto-navigation to
+// Pressing "Start Task" stays on the board — no auto-navigation to
 // the session. The user reaches the session via the "Open in Chat" button that
 // appears once the task has a session_id.
 
@@ -523,7 +528,8 @@ describe('TaskDetailPanel — renders todos checklist', () => {
     renderPanel(task)
     await act(async () => {})
     expect(await screen.findByText(/^todos$/i)).toBeInTheDocument()
-    expect(screen.queryByRole('checkbox')).toBeNull()
+    expect(screen.getAllByRole('checkbox')).toHaveLength(1)
+    expect(screen.getByRole('checkbox', { name: /^Ask me before steps that need approval$/i })).toBeInTheDocument()
   })
 
   it('renders in_progress todo distinctly and does not count it as completed', async () => {
@@ -1043,8 +1049,8 @@ describe('TaskDetailPanel — Trigger control removed for a manual task (GOAL-FR
 
 // ── FR-023 defensive guard ────────────────────────────────────────────────────
 // Board/List already exclude every schedule-bearing task (BoardView/
-// ListView's isScheduledTrigger filter — once/every/recurring alike, per
-// operator ruling 2026-08-07) — this panel should rarely receive one in
+// ListView's isScheduledTrigger filter — once/every/recurring alike) —
+// this panel should rarely receive one in
 // practice (reachable via a dependency chip, subtask row, search result,
 // stale cache, or a race). These tests force-feed one directly as the `task`
 // prop and assert the defensive read-only rendering: a plain-English
@@ -1054,7 +1060,7 @@ describe('TaskDetailPanel — Trigger control removed for a manual task (GOAL-FR
 
 describe('TaskDetailPanel — FR-023 defensive guard for a force-fed scheduled task (once/every/recurring)', () => {
   it('a task already on a "once" schedule shows the calendar-redirect affordance, not an inline DateTimePicker (operator ruling 2026-08-07)', async () => {
-    // Supersedes the pre-ruling test this used to be: picking a date+time via
+    // Earlier behavior picked a date+time via
     // an inline DateTimePicker that PATCHed trigger.config.at_ms directly.
     // `once` is now calendar-only, exactly like every/recurring — same
     // read-only summary + "Edit in workspace calendar" link, no inline
@@ -1135,7 +1141,7 @@ describe('TaskDetailPanel — editable due date', () => {
   })
 
   it('a day→hour→minute pick sequence results in a single PATCH carrying the final composed value', async () => {
-    // Reviewer fix: day, hour, and minute each fire a separate onChange from
+    // Day, hour, and minute each fire a separate onChange from
     // the DateTimePicker. Before debouncing, each one PATCHed independently —
     // 3 sequential requests with intermediate (partially-composed) values,
     // and a risk of them resolving out of order. Now they coalesce into ONE

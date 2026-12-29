@@ -1567,8 +1567,6 @@ components:
       $ref: ./components/schemas/AuditLogToggle.yaml
     RateLimitConfig:
       $ref: ./components/schemas/RateLimitConfig.yaml
-    ExecProxyStatus:
-      $ref: ./components/schemas/ExecProxyStatus.yaml
     PromptGuardResponse:
       $ref: ./components/schemas/PromptGuardResponse.yaml
     PendingRestartEntry:
@@ -2026,6 +2024,8 @@ components:
       $ref: ./components/schemas/TaskCreateRequest.yaml
     TaskUpdateRequest:
       $ref: ./components/schemas/TaskUpdateRequest.yaml
+    TaskApprovedLogin:
+      $ref: ./components/schemas/TaskApprovedLogin.yaml
     Todo:
       $ref: ./components/schemas/Todo.yaml
     TaskTrigger:
@@ -4029,11 +4029,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Agent'
         '400':
-          description: >
-            Bad request — missing or invalid field. Also refused, nothing
-            saved: a tool policy of allow for an always-ask tool —
-            "set_channel_outbound always asks for approval; it can be set to
-            ask or deny, not allow" (channels spec FR-037, T-10 rows 15-16).
+          description: Bad request — missing or invalid field.
           content:
             application/json:
               schema:
@@ -4051,11 +4047,10 @@ paths:
             Spec omnipus-system-agent K12, §6.2 (FR-022; landing 1, WU-2): a
             per-agent tool policy of `ask` for Omnipus is refused — "Omnipus
             takes no per-agent Ask; set Ask globally or use Deny". `deny` is
-            accepted. No writes occurred. To return Omnipus to an always-ask
-            tool such as set_channel_outbound, clear the per-agent entry:
-            inheritance restores always-ask only while the global policy is
-            not deny (with a global deny the tool stays off; channels spec
-            FR-037, T-10 rows 8-9).
+            accepted. No writes occurred. To give Omnipus back a tool such as
+            set_channel_outbound, clear the per-agent entry: Omnipus then
+            inherits the global policy, and the tool works again only while
+            that policy is not deny.
           content:
             application/json:
               schema:
@@ -4328,11 +4323,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/AgentToolsResponse'
         '400':
-          description: >
-            Bad request — missing or invalid field. Also refused, nothing
-            saved: a tool policy of allow for an always-ask tool —
-            "set_channel_outbound always asks for approval; it can be set to
-            ask or deny, not allow" (channels spec FR-037, T-10 rows 15-16).
+          description: Bad request — missing or invalid field.
           content:
             application/json:
               schema:
@@ -4350,11 +4341,10 @@ paths:
             Spec omnipus-system-agent K13, §6.2 (FR-022; landing 1, WU-2): a
             per-agent tool policy of `ask` for Omnipus is refused — "Omnipus
             takes no per-agent Ask; set Ask globally or use Deny". `deny` is
-            accepted. No writes occurred. To return Omnipus to an always-ask
-            tool such as set_channel_outbound, clear the per-agent entry:
-            inheritance restores always-ask only while the global policy is
-            not deny (with a global deny the tool stays off; channels spec
-            FR-037, T-10 rows 8-9).
+            accepted. No writes occurred. To give Omnipus back a tool such as
+            set_channel_outbound, clear the per-agent entry: Omnipus then
+            inherits the global policy, and the tool works again only while
+            that policy is not deny.
           content:
             application/json:
               schema:
@@ -4748,13 +4738,10 @@ paths:
         server accepts only an action listed in the card's offered_actions.
         Effects run in order: (1) trust approval, (2) timed allowance, (3)
         release of the waiting call; the response reports what was stored
-        (applied, expires_at). For an always-ask tool (today exactly
-        set_channel_outbound; channels spec FR-038) allow_for is refused with
-        400 (today's text) before the offered-actions rule and nothing is
-        recorded; no approval of such a tool is ever remembered. An
+        (applied, expires_at). An
         exact-action tool (environment_setup, request_mount, send_email,
-        browser_evaluate, set_config) never offers allow_for; answering
-        allow_for gets 409 and nothing is stored.
+        browser_evaluate, set_config, set_channel_outbound) never offers
+        allow_for; answering allow_for gets 409 and nothing is stored.
       tags:
       - Tools
       parameters:
@@ -4786,15 +4773,25 @@ paths:
             allow_for or approve_version_allow_for without duration or with
             another value → "Choose 1 hour, 3 hours or 1 day."; duration
             with any other action → "A time limit applies only to Allow
-            for."; allow_for for an always-ask tool →
-            "set_channel_outbound always asks for approval; it can be set
-            to ask or deny, not allow".
+            for."
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         '401':
           description: Missing or invalid bearer token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: >
+            The card asks whether a task may use a website login, and the
+            caller approved it without being a signed-in person (CLI token,
+            or development-bypass mode). The ErrorResponse `code` is
+            "person_session_required". Nothing is stored or typed, and the
+            card stays open. Only approving is refused: deny and cancel stay
+            open to every caller who may answer cards.
           content:
             application/json:
               schema:
@@ -4827,9 +4824,11 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         '500':
           description: >
-            The trust approval could not be stored (C-24 step 1): "Could not
+            The trust approval (C-24 step 1), or the approval of a website
+            login for a task, could not be stored: "Could not
             save the approval. Nothing was changed." The card stays open for
-            another answer until the approval times out.
+            another answer until the approval times out, if it has a time
+            limit.
           content:
             application/json:
               schema:
@@ -4889,8 +4888,8 @@ paths:
             named), a null member or value (naming the key), "`<key>` is not
             a known skill.", "`<key>` is listed twice.", "Use allow, ask or
             deny." (skill_trust), "`<tool>` has no permission of its own."
-            (ToolSearch, Skill), a locked level, allow for an always-ask
-            tool, and today's tool-key validation errors.
+            (ToolSearch, Skill), a locked level, and today's tool-key
+            validation errors.
           content:
             application/json:
               schema:
@@ -4919,30 +4918,6 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
               example:
                 error: "The settings were saved, but could not be applied to running agents. Retry applying the change, or restart Omnipus."
-  /security/exec-proxy-status:
-    get:
-      operationId: getExecProxyStatus
-      summary: Get exec SSRF proxy runtime state (SEC-28)
-      description: 'Returns whether the exec proxy is configured and currently bound. Operators use this to distinguish "disabled by config" from "failed to bind" from "running normally".
-
-        '
-      tags:
-      - Security
-      responses:
-        '200':
-          description: Exec proxy runtime state.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ExecProxyStatus'
-        '401':
-          $ref: '#/components/responses/401Unauthorized'
-        '405':
-          description: Method not allowed.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
   /security/prompt-guard:
     get:
       operationId: getPromptGuard
@@ -5074,7 +5049,7 @@ paths:
     put:
       operationId: updateSandboxConfig
       summary: Update sandbox configuration
-      description: "Partial update \u2014 any subset of mode, allow_network_outbound, allowed_paths, ssrf_enabled, ssrf_allow_internal, ssrf.allow_internal, auto_approve. At least one field required. mode and allowed_paths are restart-gated (requires_restart=true). SSRF and auto_approve are hot-reloaded. A 500 with code saved_not_refreshed means the change was saved but is not in use yet (details.keys names the changed keys). Protected by RequireNotBypass middleware (returns 503 when dev_mode_bypass is active).\n"
+      description: "Partial update \u2014 any subset of mode, allowed_paths, ssrf_enabled, ssrf_allow_internal, ssrf.allow_internal, auto_approve. At least one field required. mode and allowed_paths are restart-gated (requires_restart=true). SSRF and auto_approve are hot-reloaded. A 500 with code saved_not_refreshed means the change was saved but is not in use yet (details.keys names the changed keys). Protected by RequireNotBypass middleware (returns 503 when dev_mode_bypass is active).\n"
       tags:
       - Security
       requestBody:
@@ -7071,7 +7046,7 @@ paths:
         sandbox.allowed_paths, sandbox.workspace_path_guard, session.dm_scope,
         gateway.host, gateway.port, gateway.public_url,
         tools.run_in_workspace.warmup_timeout_seconds,
-        sandbox.filesystem_model, tools.exec.enable_proxy,
+        sandbox.filesystem_model,
         security.platform_auth.issuer, security.platform_auth.client_id,
         security.platform_auth.instance_id, security.platform_auth.keys.
         Hot-reload keys (prompt-injection defense level, rate limits,
@@ -9945,6 +9920,11 @@ paths:
       description: >
         Creates a new task. Lands in `inbox` regardless of input (Detail #8 landing
         rule). Workspace-scoped (workspace_id required in the body).
+        Website logins (`approved_login_references`) that were replaced or
+        deleted, or that do not belong to the task's agent and workspace, are
+        refused with 400 "The login you chose was replaced or deleted, or does
+        not belong to this agent and workspace. Nothing was saved. Choose
+        again."
       tags:
       - Tasks
       security:
@@ -9966,6 +9946,17 @@ paths:
           $ref: '#/components/responses/400BadRequest'
         '401':
           $ref: '#/components/responses/401Unauthorized'
+        '403':
+          description: >
+            The body carries `approved_login_references` and the caller is not
+            a signed-in person (CLI token, or development-bypass mode). The
+            ErrorResponse `code` is "person_session_required". Nothing was
+            changed. A body without that field is never refused for this
+            reason (spec browser-agent-parity FR-051).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   /tasks/occurrences:
     get:
       operationId: listTaskOccurrences
@@ -10086,6 +10077,11 @@ paths:
         Partially updates task fields (PATCH semantics — only provided fields
         change). Dragging a card to `in_progress` / Run is a status PATCH; there
         is no separate /start endpoint.
+        Website logins (`approved_login_references`) that were replaced or
+        deleted, or that do not belong to the task's agent and workspace, are
+        refused with 400 "The login you chose was replaced or deleted, or does
+        not belong to this agent and workspace. Nothing was saved. Choose
+        again."
       tags:
       - Tasks
       security:
@@ -10114,6 +10110,17 @@ paths:
           $ref: '#/components/responses/400BadRequest'
         '401':
           $ref: '#/components/responses/401Unauthorized'
+        '403':
+          description: >
+            The body carries `approved_login_references` and the caller is not
+            a signed-in person (CLI token, or development-bypass mode). The
+            ErrorResponse `code` is "person_session_required". Nothing was
+            changed. A body without that field is never refused for this
+            reason (spec browser-agent-parity FR-051).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '404':
           $ref: '#/components/responses/404NotFound'
         '409':
@@ -15920,6 +15927,10 @@ paths:
         field, null, value outside limits, NUL) are 400 with a value-free
         message; a body over 65,536 bytes is 413; a request not pending is
         409 with its current state.
+        A card of kind website_step (spec browser-agent-parity FR-052) stores
+        nothing and starts no turn. It is answered after the attempt to put
+        the value into the page: 200 `submitted` when it is there, 409
+        `refused` when it is not.
       tags:
       - Secrets
       security:
@@ -15939,7 +15950,7 @@ paths:
               $ref: '#/components/schemas/SecretSubmitRequest'
       responses:
         '200':
-          description: Stored (or cancelled). Returns the resulting state.
+          description: Stored, put into the page (website_step), or cancelled. Returns the resulting state.
           content:
             application/json:
               schema:
@@ -16002,7 +16013,10 @@ paths:
       summary: List stored secret names
       description: >
         Spec K6 (FR-073, FR-086, FR-241). Landing 1 of the Omnipus system agent spec (omnipus-system-agent-spec.md); handler arrives with WU-6.
-        Names and metadata only, never a value.
+        Names and metadata only, never a value. Website logins (kind
+        `website_login`) carry their owner and user name; the task screens
+        offer those of the task's agent and workspace whose state is
+        `selected` (spec browser-agent-parity FR-051).
       tags:
       - Secrets
       security:

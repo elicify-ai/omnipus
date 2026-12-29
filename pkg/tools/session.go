@@ -131,6 +131,13 @@ type ProcessSession struct {
 	// (root id plus every live descendant's own id) and passes it to
 	// KillAllForSessions, which cascades over the whole set.
 	OwnerSessionID string
+
+	// withdrawLogin withdraws the one-time proxy login this command was given
+	// (#2291). Set once by runBackground before the session is added and
+	// never changed afterwards; nil for sessions without one. KillAndRelabel
+	// calls it right before the kill, so a child that keeps the output open
+	// after the kill gets no new request through the proxy.
+	withdrawLogin func()
 }
 
 // IsDone reports whether the session has reached any terminal state. "killed"
@@ -310,6 +317,12 @@ func (s *ProcessSession) KillAndRelabel(status SessionStatus) error {
 		return ErrSessionNotFound
 	}
 
+	// #2291: every stop (action=kill, time limit, chat stop, shutdown) ends
+	// the command's one-time proxy login first, also when a child outside
+	// the process group keeps running. Withdrawing twice is harmless.
+	if s.withdrawLogin != nil {
+		s.withdrawLogin()
+	}
 	if err := killProcessGroupFn(pid); err != nil {
 		return err
 	}
@@ -367,10 +380,11 @@ func (s *ProcessSession) Read() string {
 	return data
 }
 
-// maskedEarlierNote is appended to a background completion when a program
-// token was replaced by [FILTERED] in output an earlier read already
-// drained, and the unread rest no longer shows it (S-104).
-const maskedEarlierNote = "Output read earlier showed [FILTERED] where a connected program's token was hidden."
+// maskedEarlierNote is appended to a background completion when a login
+// (a connected program's token or the built-in proxy login) was replaced by
+// [FILTERED] in output an earlier read already drained, and the unread rest
+// no longer shows it (S-104).
+const maskedEarlierNote = "Output read earlier showed [FILTERED] where a login was hidden."
 
 // completionOutputLocked returns the unread output for the completion,
 // adding maskedEarlierNote when the replacement was only in output a read

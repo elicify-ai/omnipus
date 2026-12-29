@@ -1,5 +1,7 @@
 # AskUserQuestion — structured clarification tool spec
 
+Status: Implemented
+
 - **Status:** Draft **v3** (2026-09-05; ADR-080 compatibility note added 2026-09-07). Two grill rounds complete per project standard: r1 (4C/11M — blocking model refuted, rebuilt on the durable park) corrected in v2; r2 (2C/8M — resume contract misdescribed, v1 channel hole) corrected here; the one flagged sign-off (§9.1, channel phasing) was RESOLVED by operator interview #5 — specs complete, zero open sign-offs.
 - **ADR-080 compatibility (no change to this tool):** ADR-080 extends the goal-compile CLEAR branch (adds a restated `definition`, per-criterion `judgment`, and a `dod[]`) and feeds workspace instructions into the compile/Judge. It does **not** touch the AMBIGUOUS branch (`clarity == ambiguous → questions[]`) that drives this card, nor the tool's park/resume mechanics — the goal-compile consumer (§0 note, US-3 goal-loop gate, Test 12) is unchanged. The only downstream effect: after a card is answered, the *resumed* compile now also emits `definition`/`dod` on its clear result (transparent to the card, which only ever renders the `questions[]` it was given). No wire, park, or resume change.
 - **Authoritative parents:** ADR-074 D4b (Accepted; all operator rulings FIXED; visual reference `docs/internal/design/askuserquestion-ui-mock.html` v2). **ADR-053 D2 amendment:** recorded at the ADR itself (D2 row annotation) per the design-first rule — the card supersedes D2's "no per-question reply card" for session owners; the owner-only restriction survives (children ask their parent via `message_parent`).
@@ -25,7 +27,7 @@
 1. Owner-session call, valid → pending persists, card frame emits, turn parks, composer locks with reason. *(FR-1, FR-2)*
 2. Selection on Q1 → tab marks, auto-advance to next unselected, n/M updates. *(FR-10)*
 3. All questions selected/free-texted → Answer press → server-validated submission (FR-6) → registry record updated with answers → **resume turn starts with the correlated answers message (§0.2)** → card collapses to the record → composer unlocks. *(FR-3)*
-4. Cancel at any point → submission-free resume with `{"status":"cancelled"}`, **no answers, selections discarded — uniform on every surface**; card collapses to a "cancelled" record; the agent decides next steps. *(FR-4)*
+4. Cancel at any point → submission-free resume with `{"status":"cancelled","instruction":"…"}`, **no answers, selections discarded — uniform on every surface**; the instruction tells the agent not to do what it asked about, not to pick an option for the person, and to ask what they want instead; card collapses to a "cancelled" record. *(FR-4)*
 5. `multi_select: true` → list answers. (Multi-select visual: mock v3 required before implementation — flagged.)
 
 ### US-2 (P0) — Free text always, via the card

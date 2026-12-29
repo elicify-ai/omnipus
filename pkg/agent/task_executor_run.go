@@ -61,12 +61,10 @@ func (te *TaskExecutor) runTask(
 			// D-08/FR-057: ExecuteTask always stamps kind=RunKindScheduled
 			// internally regardless of what THIS attempt's own kind was — that
 			// is pre-existing, unrelated to attended-ness — but the redispatch
-			// must still carry forward THIS run's own AutoDenyAsk (read off ctx,
-			// the attempt this goroutine was launched with), not silently reset
-			// to attended just because context.Background() has none of its
-			// own: an unattended (Calendar-triggered) run's steering retry must
-			// stay unattended, and a Run-now retry must stay attended.
-			redispatchCtx := tools.WithAutoDenyAsk(context.Background(), tools.ToolAutoDenyAsk(ctx))
+			// must still carry forward THIS run's own mark (read off ctx, the
+			// attempt this goroutine was launched with), not silently lose it
+			// just because context.Background() has none of its own.
+			redispatchCtx := tools.WithScheduledRun(context.Background(), tools.ToolScheduledRun(ctx))
 			if err := te.ExecuteTask(redispatchCtx, redispatchTaskID, occurrenceMs); err != nil && !isRoutineAutoDispatchRefusal(err) {
 				logger.WarnCF("task_executor", "goal-loop: re-dispatch failed",
 					map[string]any{"task_id": redispatchTaskID, "error": err.Error()})
@@ -320,8 +318,8 @@ func (te *TaskExecutor) buildPrompt(t *task.Task) string {
 		"status \"met\" and evidence: one line stating what you verified. A judge then checks the " +
 		"claim against the task's acceptance criteria — the task is only done when the judge upholds it, " +
 		"which may take a moment and may disagree with you.\n")
-	sb.WriteString("  If you cannot proceed and it is not something the operator can answer directly, " +
-		"call goal_claim with status \"blocked\" and the reason as evidence.\n")
+	sb.WriteString("  If you cannot proceed — also when only a person could help — call goal_claim with status \"blocked\" and the reason as evidence. " +
+		"Nobody can answer during this run: the task ends, and the person sees your reason as its result. Then write one short closing line and stop.\n")
 	sb.WriteString("  Do not try to mark this task done any other way while it runs — a status you write " +
 		"yourself is refused. Keep working, and claim when the work is genuinely verified.\n")
 	return sb.String()
@@ -505,11 +503,11 @@ func (te *TaskExecutor) runTaskFromInProgress(
 			// occurrenceMs is always nil here — see this function's own doc
 			// comment (no recurring-fire context reaches StartTaskNow).
 			//
-			// D-08/FR-057: carry this run's own AutoDenyAsk (read off ctx, the
+			// D-08/FR-057: carry this run's own mark (read off ctx, the
 			// attempt this goroutine was launched with — StartTaskNow already
 			// stamped it before detaching) into the redispatch — see runTask's
 			// identical redispatch fix for the full rationale.
-			redispatchCtx := tools.WithAutoDenyAsk(context.Background(), tools.ToolAutoDenyAsk(ctx))
+			redispatchCtx := tools.WithScheduledRun(context.Background(), tools.ToolScheduledRun(ctx))
 			if err := te.ExecuteTask(redispatchCtx, redispatchTaskID, nil); err != nil && !isRoutineAutoDispatchRefusal(err) {
 				logger.WarnCF("task_executor", "goal-loop: re-dispatch failed",
 					map[string]any{"task_id": redispatchTaskID, "error": err.Error()})
@@ -689,11 +687,12 @@ func (al *AgentLoop) runTaskExternalCLIOnce(
 		// workspace.FindForAgentPreferring(..., childTS.opts.WorkspaceID) call
 		// sees it — that field reads ts.opts, not the context.
 		WorkspaceID: tools.ToolWorkspaceID(ctx),
-		// D-08/FR-057: mirrors processTaskDirect's identical field — see its
+		// D-08/FR-057: mirrors processTaskDirect's identical fields — see its
 		// doc comment (task_executor.go) for the full contract.
-		AutoDenyAsk: tools.ToolAutoDenyAsk(ctx),
+		AutoDenyAsk:  tools.ToolAutoDenyAsk(ctx),
+		ScheduledRun: tools.ToolScheduledRun(ctx),
 		// #1765: this dispatch serves task runs, plan wakes and the external-CLI
-		// Judge, all unattended. Declaring the origin lets a session minted
+		// Judge. Declaring the origin lets a session minted
 		// without a lifecycle record (plan owner/supervision, Judge) resolve by
 		// it; a damaged chain without that exception still logs and refuses.
 		OriginKind: session.OriginKindTask,
@@ -707,7 +706,7 @@ func (al *AgentLoop) runTaskExternalCLIOnce(
 		// FR-041 / S-77: as processTaskDirect's identical field.
 		InputOrigin: al.sessionInstructionOrigin(taskChatID),
 	}
-	// #1263 R1/R5: a task run is unattended whatever started it.
+	// #1263 R1: who started the root decides whether somebody is there.
 	al.applyTurnAttendance(&opts)
 	ts := newTurnState(agent, opts, al.newTurnEventScope(agent.ID, sessionKey))
 	if out != nil {

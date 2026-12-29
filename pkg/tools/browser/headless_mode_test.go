@@ -12,11 +12,9 @@ import (
 //
 // Bare `--headless` is still resolved by Chrome to OLD headless: a separate,
 // cut-down engine that (a) is the single strongest automation fingerprint a
-// bot detector can read, (b) sets navigator.webdriver NON-OVERRIDABLY, so
-// neither stealthInitScript nor --disable-blink-features=AutomationControlled
-// can mask it (see stealthInitScript's own "effectiveness caveat" in
-// manager.go), and (c) lacks the full rendering/media stack the WebRTC capture
-// path depends on.
+// bot detector can read, (b) reports navigator.webdriver as true even with
+// --disable-blink-features=AutomationControlled, and (c) lacks the full
+// rendering/media stack the WebRTC capture path depends on.
 //
 // The rest of this package already ASSUMED new headless — live.go's screencast
 // attach path calls it "the WebRTC-capable build ADR-047 D2 switched managed
@@ -62,23 +60,23 @@ func TestManagedChrome_HeadfulOmitsHeadlessFlag(t *testing.T) {
 }
 
 // TestManagedChrome_KeepsAutomationControlledDisabled pins the companion flag.
-// New headless alone does not hide the automation bit; this flag plus
-// stealthInitScript are what make the webdriver override land at all.
+// With it navigator.webdriver is false, as in a normal Chrome. New headless alone
+// does not do that.
 func TestManagedChrome_KeepsAutomationControlledDisabled(t *testing.T) {
 	assert.Contains(t, headlessArgs(t, true), "--disable-blink-features=AutomationControlled",
-		"the automation-controlled blink feature must stay disabled — without it the "+
-			"webdriver override cannot take effect even on new headless")
+		"the automation-controlled blink feature must stay disabled — without the flag "+
+			"navigator.webdriver is true even on new headless")
 }
 
 // --- launch-level User-Agent -------------------------------------------------
 //
 // Chrome's headless User-Agent literally contains the token "HeadlessChrome",
 // which is the single most obvious bot signal a site can read — Google gates on
-// it directly. applyStealth already rewrote it per tab, but measured live on
+// it directly. It was already rewritten per tab, but measured live on
 // UAT v46 the browser STILL reported
 // "…HeadlessChrome/151.0.0.0 Safari/537.36", for two reasons:
 //
-//  1. coverage — applyStealth runs from createTab only, while the coordinator
+//  1. coverage — the rewrite ran from createTab only, while the coordinator
 //     builds each agent's FIRST window through its own CreateTarget path, so
 //     the tab the user actually browses in never got the override; and
 //  2. race — where it does run it lands after the target is bound, so an early
@@ -136,12 +134,14 @@ func TestChromeMajorFromVersionOutput(t *testing.T) {
 	}
 }
 
-// TestDesktopUserAgent_LooksLikeRealChrome — the replacement must be a
-// plausible desktop Chrome UA, not merely "not headless".
+// TestDesktopUserAgent_LooksLikeRealChrome — the replacement must be the UA of
+// a desktop Chrome on the system the program runs on, not merely "not headless".
 func TestDesktopUserAgent_LooksLikeRealChrome(t *testing.T) {
-	ua := desktopUserAgent("151")
-	assert.NotContains(t, ua, "Headless")
-	for _, want := range []string{"Mozilla/5.0", "X11; Linux x86_64", "AppleWebKit/537.36", "Chrome/151.0.0.0", "Safari/537.36"} {
-		assert.Contains(t, ua, want)
+	for _, tc := range []struct{ goos, want string }{
+		{"darwin", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36"},
+		{"windows", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36"},
+		{"linux", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36"},
+	} {
+		assert.Equal(t, tc.want, desktopUserAgent("151", tc.goos), "system %s", tc.goos)
 	}
 }

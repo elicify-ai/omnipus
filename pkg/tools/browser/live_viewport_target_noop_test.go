@@ -6,7 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/chromedp/chromedp"
 	"github.com/stretchr/testify/require"
 )
 
@@ -26,7 +25,7 @@ func TestViewportNewTargetSkipsImpossibleNoopMeasurement(t *testing.T) {
 	f.lv.mu.Unlock()
 	original := f.lv.runCDP
 	firstAction := ""
-	f.lv.runCDP = func(ctx context.Context, timeout time.Duration, actions ...chromedp.Action) error {
+	f.lv.runCDP = func(ctx context.Context, timeout time.Duration, actions ...tabAction) error {
 		for _, a := range actions {
 			switch a.(type) {
 			case viewportFrameGeometryAction:

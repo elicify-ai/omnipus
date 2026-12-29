@@ -3,7 +3,8 @@
 # run-package-sharded.sh — compile-once, run-sharded tests of one package.
 #
 # The one body behind run-gateway-sharded.sh and run-agent-sharded.sh, which
-# only name their package and their default timeout. Compiles ./pkg/<package>
+# only name their package and their default timeout, and of the real-Chrome
+# job, which calls it with "browser" (pkg/tools/browser). Compiles the package
 # once with `go test -c`, partitions the test list into N shards
 # (deterministic: SHA-256 of the test name % N), runs the shards in parallel
 # with disjoint -run regexes, and merges the logs in shard order. The
@@ -72,8 +73,9 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PKG="${1:-}"
 case "$PKG" in
-  gateway|agent) shift ;;
-  *) echo "usage: run-package-sharded.sh gateway|agent --timeout D [options]" >&2; exit 64 ;;
+  gateway|agent) PKG_DIR="pkg/$PKG"; shift ;;
+  browser) PKG_DIR="pkg/tools/browser"; shift ;;
+  *) echo "usage: run-package-sharded.sh gateway|agent|browser --timeout D [options]" >&2; exit 64 ;;
 esac
 SHARDS=4
 TIMEOUT=""
@@ -133,9 +135,9 @@ echo "=== $PKG sharded: compile test binary ===" >&2
 COMPILE_START=$(date +%s)
 if [ "$RACE" -eq 1 ]; then
   # -race requires cgo; force CGO_ENABLED=1 exactly like the race step does.
-  CGO_ENABLED=1 go test -c -race -tags "$TAGS" -o "$BINARY" "./pkg/$PKG/" 2>&1
+  CGO_ENABLED=1 go test -c -race -tags "$TAGS" -o "$BINARY" "./$PKG_DIR/" 2>&1
 else
-  CGO_ENABLED=0 go test -c -tags "$TAGS" -o "$BINARY" "./pkg/$PKG/" 2>&1
+  CGO_ENABLED=0 go test -c -tags "$TAGS" -o "$BINARY" "./$PKG_DIR/" 2>&1
 fi
 COMPILE_END=$(date +%s)
 echo "compile: $((COMPILE_END-COMPILE_START))s" >&2
@@ -195,7 +197,7 @@ for i in "${!CHUNK_FILES[@]}"; do
     set +e
     # HIGH 1: run from the package directory — `go test` runs a package's
     # tests with the package dir as cwd; the compiled binary must too.
-    cd "$ROOT/pkg/$PKG" || exit 1
+    cd "$ROOT/$PKG_DIR" || exit 1
     SHARD_EXIT=0
     # Read the manifest up front so a test reading stdin cannot consume it.
     mapfile -t REGEXES < "${CHUNK_FILES[$i]}"
@@ -269,7 +271,7 @@ cat "$COMBINED"
 # unchanged (run-test review round 2, finding b).
 if [ "$ANY_FAIL" -ne 0 ]; then
   RUN_END=$(date +%s)
-  printf 'FAIL\tgithub.com/elicify-ai/omnipus/pkg/%s\t%ss\n' "$PKG" "$((RUN_END - RUN_START))"
+  printf 'FAIL\tgithub.com/elicify-ai/omnipus/%s\t%ss\n' "$PKG_DIR" "$((RUN_END - RUN_START))"
 fi
 
 # HIGH 3: completeness — every runnable listed test must have a result.

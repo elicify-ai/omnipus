@@ -1,7 +1,6 @@
 // Package cdppipe drives Chromium's DevTools Protocol (CDP) over an inherited
 // OS pipe (Chromium's --remote-debugging-pipe mode) instead of a TCP debugging
-// port, and adapts that pipe so chromedp's high-level actions keep working
-// unchanged.
+// port, and hands that pipe to chromedp.
 //
 // # Why a pipe (the security property — EC-3 / CRIT-001)
 //
@@ -30,25 +29,14 @@
 // Each CDP message is a JSON document written verbatim and terminated by a
 // single NUL byte (0x00). A raw NUL never appears inside well-formed JSON (the
 // grammar requires U+0000 to be escaped as \u0000), so NUL is an unambiguous
-// record separator. See frame.go.
+// record separator.
 //
-// # How chromedp is fed a custom transport
-//
-// chromedp v0.15.1 cannot be handed a custom transport through its public API:
-// chromedp.Browser.conn is unexported, chromedp.NewBrowser hardcodes a gobwas
-// websocket dial, and there is no WithTransport / WithAllocator option. This
-// package bridges that gap using ONLY public seams — no unsafe, no fork:
+// # How chromedp uses the pipe
 //
 //  1. Chrome is launched here with --remote-debugging-pipe and fd 3/4 wired via
-//     exec.Cmd.ExtraFiles. PipeConn (pipeconn.go) implements chromedp.Transport
-//     directly over those fds (NUL-delimited JSON).
-//  2. To satisfy chromedp.NewBrowser's insistence on dialing a ws:// URL, an
-//     IN-MEMORY net.Pipe (no socket, no fd, no port — invisible to other
-//     processes) is bridged to the Chrome pipe by a tiny gobwas websocket
-//     server (allocator.go / dialer.go). chromedp dials a synthetic host that
-//     the ws.DefaultDialer.NetDial hook resolves to that in-memory pipe. The
-//     double framing lives entirely in-process and adds NO externally reachable
-//     surface, preserving the no-TCP guarantee end to end.
+//     exec.Cmd.ExtraFiles. chromedp.PipeConn reads and writes the messages.
+//  2. chromedp.NewBrowserTransport builds the *chromedp.Browser on that
+//     connection. No websocket and no address is involved.
 //  3. The resulting *chromedp.Browser is bound onto a chromedp context via the
 //     exported chromedp.FromContext(ctx).Browser field, so chromedp.Run and
 //     chromedp.NewContext (child contexts multiplexed over the one pipe) work

@@ -58,10 +58,10 @@ func newProgramsTurnFixtureOwned(t *testing.T, token string, configure func(*con
 		List:     []config.AgentConfig{{ID: "dev", Name: "Dev", Type: config.AgentTypeCustom, Programs: []string{"github"}}, {ID: "mia", Name: "Mia", Type: config.AgentTypeCustom}},
 	}}
 	cfg.Sandbox.ToolPolicies = map[string]string{"bash": "allow", "environment_setup": "allow"}
-	// Skills & Tools C-6, D7 row 18: environment_setup, update_plan and
-	// request_secret start Hidden on a fresh install, and this fixture's
+	// Skills & Tools C-6, D7 row 18: environment_setup and update_plan start
+	// Hidden on a fresh install, request_secret starts Full, and this fixture's
 	// subject is program/plan/s1 provenance, not tool discovery. The fixture
-	// stores the fresh-install levels with those three raised to Full (bash
+	// stores the fresh-install levels with those three at Full (bash
 	// keeps its Full start), so the offer gate lets the tools under test
 	// through.
 	cfg.Sandbox.ToolVisibility = freshInstallLevels(map[string]string{

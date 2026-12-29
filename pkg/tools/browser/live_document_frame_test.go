@@ -4,8 +4,6 @@ import (
 	"context"
 	"testing"
 	"time"
-
-	"github.com/chromedp/chromedp"
 )
 
 // FR-004/009/011: page mutation retires the old picture before Chrome sees
@@ -16,7 +14,7 @@ func TestLiveNavigationRetiresPictureBeforeBrowserCommand(t *testing.T) {
 			var cs *CaptureSession
 			var original CaptureFrameState
 			calls := 0
-			lv := newNavigateTestLiveView(t, func(context.Context, time.Duration, ...chromedp.Action) error {
+			lv := newNavigateTestLiveView(t, func(context.Context, time.Duration, ...tabAction) error {
 				calls++
 				if cs.AcceptsInputGeneration(original.CaptureID, original.Generation) {
 					t.Error("old picture still authorizes input when browser receives navigation")
@@ -54,7 +52,7 @@ func TestLiveNavigationRetiresPictureBeforeBrowserCommand(t *testing.T) {
 
 func TestLiveRejectedNavigationPreservesHealthyPicture(t *testing.T) {
 	calls := 0
-	lv := newNavigateTestLiveView(t, func(context.Context, time.Duration, ...chromedp.Action) error { calls++; return nil })
+	lv := newNavigateTestLiveView(t, func(context.Context, time.Duration, ...tabAction) error { calls++; return nil })
 	installInputTestPicture(t, lv)
 	cs := lv.mgr.CaptureSessionForPanel(lv.sessionID)
 	original := cs.FrameState()

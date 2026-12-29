@@ -935,6 +935,9 @@ type Patch struct {
 	// itself a legal target value, not a "no clear" sentinel).
 	CancelReason *CancelReason
 	AgentID      *string
+	// ApprovedLogins, when non-nil, replaces Task.ApprovedLogins; an empty
+	// list removes all. Only the REST surface sets it, for a signed-in person.
+	ApprovedLogins *LoginApprovals
 	// Initiator sets Task.Initiator (double pointer): outer nil = unchanged,
 	// *outer nil = clear, *outer non-nil = set.
 	Initiator   **Initiator
@@ -946,6 +949,10 @@ type Patch struct {
 	Due         *string
 	PlanID      *string
 	Tags        *[]string
+
+	// AskBeforeApprovalSteps sets Task.AskBeforeApprovalSteps; nil = unchanged.
+	AskBeforeApprovalSteps *bool
+
 	// Criteria replaces Task.Criteria atomically, same as every other Patch
 	// field. ADR-086 D5/GOAL-FR-029/FR-030 names this write path as a
 	// consumer to re-point onto the task's paired goal record (pkg/goal) —
@@ -1361,12 +1368,19 @@ func (su *storeUpdateLocked) applyTrigger(newTrigger *Trigger) error {
 	return nil
 }
 
+// setBool stores a patched switch; nil leaves it unchanged.
+func setBool(field, patched *bool) {
+	if patched != nil {
+		*field = *patched
+	}
+}
+
 func (su *storeUpdateLocked) applyRemainingFields() (*Task, bool, error) {
 	if su.patch.Initiator != nil {
 		su.t.Initiator = *su.patch.Initiator
 	}
-	if su.patch.AgentID != nil {
-		su.t.AgentID = *su.patch.AgentID
+	if err := su.applyAgentAndLogins(); err != nil {
+		return nil, true, err
 	}
 	if su.patch.Priority != nil {
 		// Patch.Priority is already a *int, so presence is never ambiguous here:
@@ -1378,9 +1392,8 @@ func (su *storeUpdateLocked) applyRemainingFields() (*Task, bool, error) {
 		}
 		su.t.Priority = *su.patch.Priority
 	}
-	if su.patch.RunIsolated != nil {
-		su.t.RunIsolated = *su.patch.RunIsolated
-	}
+	setBool(&su.t.RunIsolated, su.patch.RunIsolated)
+	setBool(&su.t.AskBeforeApprovalSteps, su.patch.AskBeforeApprovalSteps)
 	if su.patch.BlockedBy != nil {
 		newDeps := *su.patch.BlockedBy
 		if len(newDeps) > 0 {

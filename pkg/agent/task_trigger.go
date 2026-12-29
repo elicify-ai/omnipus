@@ -51,7 +51,6 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/cron"
 	"github.com/elicify-ai/omnipus/pkg/task"
-	"github.com/elicify-ai/omnipus/pkg/tools"
 )
 
 // taskTriggerOwnerSentinel is the AgentID written to cron jobs that belong to
@@ -412,7 +411,7 @@ func (s *TaskTriggerScheduler) markBootOwedFires() map[string]cron.BootReplay {
 			continue
 		}
 		deadClaim := t.Status == task.StatusInProgress
-		interrupted := t.Status == task.StatusFailed && t.Result == InterruptedTaskResult
+		interrupted := t.Status == task.StatusFailed && isInterruptedTaskResult(t.Result)
 		if task.IsTerminal(t.Status) && !interrupted {
 			continue // the run finished and saved its outcome; nothing is owed
 		}
@@ -427,7 +426,7 @@ func (s *TaskTriggerScheduler) markBootOwedFires() map[string]cron.BootReplay {
 		}
 		decision := cron.BootReplayRun
 		if deadClaim {
-			if err := recoverInterruptedTask(s.store, id); err != nil {
+			if err := recoverInterruptedTask(s.store, id, InterruptedTaskResult); err != nil {
 				slog.Error("task_trigger: interrupted one-time fire kept for the next boot: cannot release the dead process's claim",
 					"task_id", id, "job_id", job.ID, "error", err)
 				decision = cron.BootReplayKeep
@@ -1064,10 +1063,9 @@ func (s *TaskTriggerScheduler) runScheduledFire(ctx context.Context, job *cron.C
 	}
 
 	// D-08 (founder decision 2026-09-24, FR-057): a Calendar/task-trigger fire
-	// is an unattended dispatch with no operator present. Stamp the headless
-	// marker so an always-ask tool is refused at once instead of opening a
-	// live approval card; executor.SpawnTriggeredRun preserves ctx values.
-	dispatchCtx := tools.WithAutoDenyAsk(ctx, true)
+	// is a dispatch with no operator present. Its approvals wait in the run's
+	// chat; executor.SpawnTriggeredRun preserves ctx values.
+	dispatchCtx := asTaskRun(ctx)
 	// 6b U2b: a one-time fire keeps its job until the task run settles. It is
 	// registered before the dispatch so that a run which ends at once still
 	// finds it (task_trigger_once_settle.go).
