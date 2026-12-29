@@ -57,7 +57,7 @@ func testWorkspaceScheduledPicturePermission(t *testing.T, policy config.ToolPol
 	if policy == config.ToolPolicyAsk {
 		require.Empty(t, server.Requests(), "an unattended Ask refusal must not send a picture request")
 		saved := f.savedCall(t, meta.ID, id)
-		require.Equal(t, "denied", string(saved.Status), "one terminal refusal, not a pending approval")
+		require.Equal(t, "denied", saved.Status, "one terminal refusal, not a pending approval")
 		require.Contains(t, loopImageModelText(t, f, id), "headless scheduled run with no operator available")
 		f.assertDisk(t, filename, nil)
 		f.assertCount(t, meta.ID, 0)
@@ -67,5 +67,5 @@ func testWorkspaceScheduledPicturePermission(t *testing.T, policy config.ToolPol
 	assertLoopImageRequests(t, server, id)
 	f.assertDisk(t, filename, picture)
 	f.assertCount(t, meta.ID, 1)
-	require.Equal(t, "success", string(f.savedCall(t, meta.ID, id).Status))
+	require.Equal(t, "success", f.savedCall(t, meta.ID, id).Status)
 }
