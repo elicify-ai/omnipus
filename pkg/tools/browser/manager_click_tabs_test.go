@@ -42,11 +42,14 @@ func TestClickTabsReportsCompletedPassiveAdoption(t *testing.T) {
 				outcome, err = m.reconcileClickTabs(testSessionID, before)
 			}
 			require.NoError(t, err)
-			require.Equal(t, ReconcileOutcome{Adopted: true, NewActive: &Tab{Index: 1, Active: true}}, outcome)
+			popupID := m.tabIDOf(testSessionID, "popup")
+			require.NotEmpty(t, popupID, "the passive adoption established a stable ID for the actual popup target")
+			require.Equal(t, ReconcileOutcome{Adopted: true, NewActive: &Tab{Index: 1, ID: popupID, Active: true}}, outcome)
 			result := map[string]any{"success": true}
 			applyReconcileOutcome(result, outcome)
 			require.Equal(t, true, result["opened_new_tab"])
-			require.Equal(t, 1, result["new_tab_index"])
+			require.Equal(t, popupID, result["new_tab_id"])
+			require.NotContains(t, result, "new_tab_index")
 			// Ordinary reconciliation must remain idempotent after reporting the click.
 			outcome, err = m.ReconcileTabs(testSessionID)
 			require.NoError(t, err)
@@ -126,7 +129,9 @@ func TestClickTabsPreservesFreshAndMixedAdoptionReporting(t *testing.T) {
 			m.listTargets = func(context.Context) ([]*target.Info, error) { return infos, nil }
 			outcome, err := m.reconcileClickTabs(testSessionID, before)
 			require.NoError(t, err)
-			want := ReconcileOutcome{Adopted: true, NewActive: &Tab{Index: 1, Active: true}}
+			popupID := m.tabIDOf(testSessionID, "popup")
+			require.NotEmpty(t, popupID, "the adopted popup is listed under its own target")
+			want := ReconcileOutcome{Adopted: true, NewActive: &Tab{ID: popupID, Index: 1, Active: true}}
 			if mixed {
 				want.Unadopted, want.UnadoptedCount, want.Reason = true, 1, tabAdoptReasonMemoryPressure
 			}
