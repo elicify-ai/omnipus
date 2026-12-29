@@ -235,6 +235,18 @@ interface ModelSelectorProps {
    * U8-B start cut stays the last resort.
    */
   popoverWidth?: 'default' | 'wide'
+  /**
+   * Catalog mode: one heading per provider, with its models in the order the
+   * caller gave them. Default: headings per vendor, newest model first.
+   */
+  groupByProvider?: boolean
+  /**
+   * Catalog mode: show each model's `name` instead of its id, in the rows and
+   * on the trigger. The id stays the row's title and the emitted value.
+   */
+  showModelNames?: boolean
+  /** Catalog mode: a short muted note at the end of a model's row. */
+  modelNote?: (model: CatalogModel, providerId: string) => string | undefined
 }
 
 /** One rendered line of catalog mode: a vendor heading or a pickable model. */
@@ -317,7 +329,7 @@ function useFocusAfterSwap(catalogStatus: 'loading' | 'error' | 'ready', open: b
   }
 }
 
-export function ModelSelector({ models, value, valueProvider, onChange, placeholder, disabled, providerGroups, triggerTestId, tabIndex = 0, itemTestIdPrefix, onUnknownModel, onPairChange, showUnresolvedIndicator = true, constrainToCatalog = false, allowFreeTextWhenEmpty = false, emptyCatalogHint, catalogStatus = 'ready', catalogErrorMessage, onRetryCatalog, keepTrigger = false, typedModelFor, variant = 'default', open: controlledOpen, onOpenChange: controlledOnOpenChange, label, catalogGroups, filterProviders, defaultModel, defaultProvider, popoverWidth = 'default' }: ModelSelectorProps) {
+export function ModelSelector({ models, value, valueProvider, onChange, placeholder, disabled, providerGroups, triggerTestId, tabIndex = 0, itemTestIdPrefix, onUnknownModel, onPairChange, showUnresolvedIndicator = true, constrainToCatalog = false, allowFreeTextWhenEmpty = false, emptyCatalogHint, catalogStatus = 'ready', catalogErrorMessage, onRetryCatalog, keepTrigger = false, typedModelFor, variant = 'default', open: controlledOpen, onOpenChange: controlledOnOpenChange, label, catalogGroups, filterProviders, defaultModel, defaultProvider, popoverWidth = 'default', groupByProvider = false, showModelNames = false, modelNote }: ModelSelectorProps) {
   const [internalOpen, setInternalOpen] = React.useState(false)
   const isControlled = controlledOpen !== undefined
   const open = isControlled ? controlledOpen : internalOpen
@@ -408,7 +420,10 @@ export function ModelSelector({ models, value, valueProvider, onChange, placehol
     const multiProvider = visibleCatalogGroups.length > 1
     for (const group of visibleCatalogGroups) {
       const recommended = new Set(recommendedModelIds(group.models))
-      for (const vendorGroup of orderModels(group.models, { fallbackVendor: group.providerName })) {
+      const sections = groupByProvider
+        ? [{ vendor: group.providerName, models: group.models }]
+        : orderModels(group.models, { fallbackVendor: group.providerName })
+      for (const vendorGroup of sections) {
         const vendorLabel = vendorGroup.vendor || group.providerName
         rows.push({
           kind: 'heading',
@@ -432,7 +447,7 @@ export function ModelSelector({ models, value, valueProvider, onChange, placehol
       }
     }
     return rows
-  }, [visibleCatalogGroups])
+  }, [visibleCatalogGroups, groupByProvider])
 
   // The rows actually on screen: the query drops non-matching models, and any
   // heading whose whole group went with them.
@@ -814,7 +829,13 @@ export function ModelSelector({ models, value, valueProvider, onChange, placehol
     showUnresolvedIndicator && !constrainToCatalog && value.trim() !== '' && !isKnownModelSlugInList(value, allModels)
 
   // Combobox mode — searchable dropdown
-  const displayValue = value || placeholder || 'Select a model...'
+  const chosenModel = showModelNames
+    ? visibleCatalogGroups
+        .find((g) => (valueProvider === undefined || g.providerId === valueProvider) && g.models.some((m) => m.id === value))
+        ?.models.find((m) => m.id === value)
+    : undefined
+  const shownValue = chosenModel?.name ?? value
+  const displayValue = shownValue || placeholder || 'Select a model...'
   // queryRaw: exact user input (preserved case) — used for save and display
   // queryLower: lowercased copy — used only for case-insensitive filtering and exactMatch
   const queryRaw = query.trim()
@@ -913,6 +934,7 @@ export function ModelSelector({ models, value, valueProvider, onChange, placehol
     // H6: pair identity — valueProvider narrows the check to the picked
     // provider's row (see matchesValueProvider).
     const chosen = value === row.model.id && matchesValueProvider(row.providerId)
+    const note = modelNote?.(row.model, row.providerId)
     return (
       <CommandItem
         key={row.key}
@@ -952,7 +974,14 @@ export function ModelSelector({ models, value, valueProvider, onChange, placehol
             U8-B: the name is cut at its START (globals.css
             [data-id-start-cut]), so the end that tells models apart stays
             visible and the characters keep their order. */}
-        <span data-id-start-cut="" title={row.model.id} className="min-w-[50%] flex-1 truncate font-mono text-[length:var(--type-utility-xs-size)]">{row.model.id}</span>
+        {showModelNames ? (
+          <span title={row.model.id} className="line-clamp-2 min-w-0 flex-1 break-words text-[length:var(--type-utility-xs-size)] leading-tight">{row.model.name}</span>
+        ) : (
+          <span data-id-start-cut="" title={row.model.id} className="min-w-[50%] flex-1 truncate font-mono text-[length:var(--type-utility-xs-size)]">{row.model.id}</span>
+        )}
+        {note && (
+          <span className="ml-[var(--space-2)] shrink-0 text-[length:var(--type-caption-size)] text-[var(--color-muted)]">{note}</span>
+        )}
         {row.recommended && (
           <span
             className="ml-[var(--space-2)] min-w-0 truncate rounded border px-[var(--space-1)] py-[var(--space-0-5)] text-[length:var(--type-caption-size)] font-semibold uppercase tracking-wider"
@@ -1026,10 +1055,10 @@ export function ModelSelector({ models, value, valueProvider, onChange, placehol
               // FR-029: with no value the accessible name is the caller's label
               // verbatim ("Model for your first agent"), nothing appended.
               ? value
-                ? `${label}, currently ${value}${valueUnresolved ? ' (unresolved)' : ''}`
+                ? `${label}, currently ${shownValue}${valueUnresolved ? ' (unresolved)' : ''}`
                 : label
               : value
-                ? `Model selector, currently ${value}${valueUnresolved ? ' (unresolved)' : ''}`
+                ? `Model selector, currently ${shownValue}${valueUnresolved ? ' (unresolved)' : ''}`
                 : `Model selector, ${displayValue}`
           }
           aria-invalid={valueUnresolved || undefined}

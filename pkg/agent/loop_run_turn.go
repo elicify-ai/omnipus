@@ -138,7 +138,7 @@ func (rz *agentLoopRunTurnFinalize) finalizeTurn() (turnResult, error) {
 			// The strict chat-only write failed. Do not offer its synthetic
 			// prose to the deferred assistant finalizer; keep real narration.
 			rz.rc.rx.rr.rq.ri.rf.rt.ts.SetFinalContent("")
-			notSaved := &messageNotSavedError{role: "system", cause: noticeErr}
+			notSaved := &messageNotSavedError{role: "system", cause: noticeErr, stage: notSavedNoFinalReply}
 			rz.rc.rx.rr.rq.ri.rf.rt.al.reportSessionSaveFailure(rz.rc.rx.rr.rq.ri.rf.rt.ts, notSaved)
 			rz.rc.rx.rr.rq.ri.turnStatus = TurnEndStatusError
 			return turnResult{}, notSaved
@@ -413,6 +413,11 @@ func (rc *agentLoopRunTurnConductor) registerTurnContext() {
 // agentLoopRunTurnPrepare carries the shared state of prepareTurn across its stages.
 type agentLoopRunTurnPrepare struct {
 	rc *agentLoopRunTurnConductor
+
+	// switchAsked names the (provider, model) pair whose context window
+	// question this message's model switch was already free to ask again
+	// (noteSwitchAsked); nil when the message switched no model.
+	switchAsked *[2]string
 }
 
 // prepareTurn emits turn start, resolves workspace and model state, and assembles the initial context.
@@ -460,6 +465,8 @@ func (rp *agentLoopRunTurnPrepare) resolveWorkspaceAndModel() (agentLoopRunTurnC
 	rp.rc.rx.rr.rq.ri.wsDir, wsErr = resolveTurnWorkDirOrRefuse(rp.rc.rx.rr.rq.ri.rf.rt.turnCtx, rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.ID, rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.Home, rp.rc.rx.rr.rq.ri.rf.rt.ts.opts.WorkspaceID)
 	if wsErr != nil {
 		rp.rc.rx.rr.rq.ri.turnStatus = TurnEndStatusError
+		// §13.7: the refusal names the agent.
+		wsErr = withAgentNameFact(wsErr, rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.Name)
 		llm := TranslateTurnError(wsErr)
 		rp.rc.rx.rr.rq.ri.rf.rt.al.emitEvent(
 			EventKindError,
@@ -503,7 +510,7 @@ func (rp *agentLoopRunTurnPrepare) resolveWorkspaceAndModel() (agentLoopRunTurnC
 		// A picked model holds for the whole turn, also when it is the loaded one:
 		// the turn runs on its own copy, which a later change of the shared agent
 		// does not reach. The copy keeps the open provider connections.
-		rp.rc.rx.rr.rq.ri.rf.rt.ts.agent = rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.snapshotForExternalDispatch()
+		rp.rc.rx.rr.rq.ri.rf.rt.ts.setAgent(rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.snapshotForExternalDispatch())
 	}
 	if requested == "" && pairProvider != "" {
 		requested = rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.Model
@@ -557,7 +564,7 @@ func (rp *agentLoopRunTurnPrepare) resolveWorkspaceAndModel() (agentLoopRunTurnC
 				)
 				switchLLM := LLMError{
 					Code:      CodeModelUnavailable,
-					Message:   defaultUserMessage(CodeModelUnavailable),
+					Message:   modelSwitchedMessage(requested, rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.Model),
 					Retryable: isRetryable(CodeModelUnavailable),
 					Detail:    buildDetail(nil, switchFailMsg),
 				}
@@ -584,7 +591,10 @@ func (rp *agentLoopRunTurnPrepare) resolveWorkspaceAndModel() (agentLoopRunTurnC
 				// Re-point the turn at its private copy so subsequent reads
 				// of ts.agent.Model reflect the switch. The shared agent is
 				// unchanged.
-				rp.rc.rx.rr.rq.ri.rf.rt.ts.agent = switchedAgent
+				if switchedAgent != rp.rc.rx.rr.rq.ri.rf.rt.ts.agent {
+					rp.noteSwitchAsked(switchedAgent)
+				}
+				rp.rc.rx.rr.rq.ri.rf.rt.ts.setAgent(switchedAgent)
 			}
 		}
 	}
@@ -682,7 +692,7 @@ func (rp *agentLoopRunTurnPrepare) assembleInitialContext() (agentLoopRunTurnCon
 	rp.rc.rx.rr.rq.ri.messages = resolveMediaRefsForTurn(
 		rp.rc.rx.rr.rq.ri.messages, rp.rc.rx.rr.rq.ri.turnMediaStore, rp.rc.rx.rr.rq.ri.maxMediaSize, turnProvider, turnModel,
 		turnSink, rp.rc.rx.rr.rq.ri.turnCatalog, rp.rc.rx.rr.rq.ri.turnRefcounter,
-		rp.rc.rx.rr.rq.ri.rf.rt.ts.opts.WorkspaceID, rp.rc.rx.rr.rq.ri.rf.rt.turnChatPDFs(),
+		rp.rc.rx.rr.rq.ri.rf.rt.ts.opts.WorkspaceID, rp.rc.rx.rr.rq.ri.rf.rt.turnChatPDFs(), rp.rc.rx.rr.rq.ri.rf.rt.turnAttachedFilePath(),
 	)
 	rp.rc.rx.rr.rq.ri.rf.rt.turnUploadMedia = turnSink.turnMedia
 
@@ -697,8 +707,9 @@ func (rp *agentLoopRunTurnPrepare) assembleInitialContext() (agentLoopRunTurnCon
 	// (SC-010).
 	if needsProvider, unknownProviderID := rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.needsProviderSnapshot(); needsProvider {
 		rp.rc.rx.rr.rq.ri.turnStatus = TurnEndStatusError
-		providerErr := fmt.Errorf("%w: agent_id=%s provider=%s",
-			ErrAgentNeedsProvider, rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.ID, unknownProviderID)
+		providerErr := withErrorFacts(fmt.Errorf("%w: agent_id=%s provider=%s",
+			ErrAgentNeedsProvider, rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.ID, unknownProviderID),
+			rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.Name, unknownProviderID, "")
 		llm := TranslateTurnError(providerErr)
 		logger.WarnCF("agent", "Turn refused: the agent's provider is unknown",
 			map[string]any{"agent_id": rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.ID, "provider": unknownProviderID})
@@ -730,7 +741,8 @@ func (rp *agentLoopRunTurnPrepare) assembleInitialContext() (agentLoopRunTurnCon
 	// (US-3.AC4).
 	if rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.needsModelSnapshot() {
 		rp.rc.rx.rr.rq.ri.turnStatus = TurnEndStatusError
-		modelErr := fmt.Errorf("%w: agent_id=%s", ErrAgentModelUnassigned, rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.ID)
+		modelErr := withErrorFacts(fmt.Errorf("%w: agent_id=%s", ErrAgentModelUnassigned, rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.ID),
+			rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.Name, "", "")
 		llm := TranslateTurnError(modelErr)
 		logger.WarnCF("agent", "Turn refused: the agent has no model assigned",
 			map[string]any{"agent_id": rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.ID})
@@ -759,10 +771,16 @@ func (rp *agentLoopRunTurnPrepare) assembleInitialContext() (agentLoopRunTurnCon
 	// the first budget check so nothing ever computes a budget from W = 0.
 	// Like the workspace gate above, the refusal is a REAL failed turn:
 	// turn.start went out, the LIFO defers fire on return, and the typed
-	// EventKindError is what the SPA renders.
+	// EventKindError is what the SPA renders. A window query that is already
+	// running is waited for first (#2366).
+	if flow, stop := rp.settleUnknownWindow(); stop {
+		return flow, true
+	}
 	if _, windowExempt, windowUnknown := rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.windowSnapshot(); windowUnknown && !windowExempt {
 		rp.rc.rx.rr.rq.ri.turnStatus = TurnEndStatusError
-		windowErr := fmt.Errorf("%w: agent_id=%s model=%s", ErrContextWindowUnknown, rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.ID, rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.Model)
+		windowProvider, windowModel := rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.primaryModelPair()
+		windowErr := withErrorFacts(rp.unknownWindowError(),
+			rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.Name, windowProvider, windowModel)
 		if flow, stop := rp.saveTurnInput(); stop {
 			return flow, true
 		}
@@ -847,7 +865,7 @@ func (rp *agentLoopRunTurnPrepare) selectTurnProvider() agentLoopRunTurnConducto
 			rp.rc.rx.rr.rq.ri.messages = resolveMediaRefsForTurn(
 				rp.rc.rx.rr.rq.ri.messages, rp.rc.rx.rr.rq.ri.turnMediaStore, rp.rc.rx.rr.rq.ri.maxMediaSize, trimProvider, trimModel,
 				trimSink, rp.rc.rx.rr.rq.ri.turnCatalog, rp.rc.rx.rr.rq.ri.turnRefcounter,
-				rp.rc.rx.rr.rq.ri.rf.rt.ts.opts.WorkspaceID, rp.rc.rx.rr.rq.ri.rf.rt.turnChatPDFs(),
+				rp.rc.rx.rr.rq.ri.rf.rt.ts.opts.WorkspaceID, rp.rc.rx.rr.rq.ri.rf.rt.turnChatPDFs(), rp.rc.rx.rr.rq.ri.rf.rt.turnAttachedFilePath(),
 			)
 			rp.rc.rx.rr.rq.ri.rf.rt.turnUploadMedia = trimSink.turnMedia
 		}
@@ -870,8 +888,7 @@ func (rp *agentLoopRunTurnPrepare) selectTurnProvider() agentLoopRunTurnConducto
 	}
 	rt.providerSelectionChecked = true
 	rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.mu.RUnlock()
-	rp.rc.rx.rr.rq.ri.pendingMessages = append([]providers.Message(nil), rp.rc.rx.rr.rq.ri.rf.rt.ts.opts.InitialSteeringMessages...)
-	rp.rc.rx.rr.rq.ri.pendingSteeringReceipts = append([]string(nil), rp.rc.rx.rr.rq.ri.rf.rt.ts.opts.InitialSteeringCorrelationIDs...)
+	rp.queueInitialSteering()
 	return agentLoopRunTurnConductorNext
 }
 
@@ -1406,7 +1423,7 @@ func (ri *agentLoopRunTurnIteration) beginIteration() agentLoopRunTurnIterationF
 			ri.pendingMessages, ri.turnMediaStore, ri.maxMediaSize,
 			candidateProvider(ri.rf.rt.activeCandidates), ri.activeModel,
 			&offloadSink{workDir: ri.wsDir}, ri.turnCatalog, ri.turnRefcounter,
-			ri.rf.rt.ts.opts.WorkspaceID, ri.rf.rt.turnChatPDFs(),
+			ri.rf.rt.ts.opts.WorkspaceID, ri.rf.rt.turnChatPDFs(), ri.rf.rt.turnAttachedFilePath(),
 		)
 		totalContentLen := 0
 		for i, pm := range ri.pendingMessages {
@@ -1610,6 +1627,7 @@ func (rt *agentLoopRunTurn) callProviderOnce(messagesForCall []providers.Message
 	// request holding a PDF is refused before any provider call when no model
 	// list is loaded to decide whether a model reads PDFs (FR-3).
 	rt.pdfAttempts = nil
+	rt.providerFirstFailedAt.Store(0) // a new provider round waits afresh
 	if refusal := rt.refuseUncheckablePDFs(messagesForCall); refusal != nil {
 		return nil, refusal
 	}

@@ -1,5 +1,6 @@
 import { expect, type Page } from '@playwright/test';
 import { test, type ReloadHarness } from './fixtures/chat-history-paging/reload-fixture';
+import { chooseLevel } from './fixtures/detail-level';
 import { CANCEL_INPUT, CANCELLED_ID, CANCELLED_COMMAND, COMPLETED_ID, COMPLETED_MARKER,
   CANCELLED_MARKER, RUNNING_MARKER, EARLIER_TOKENS } from './fixtures/chat-history-paging/reload-provider';
 
@@ -7,8 +8,19 @@ test.use({ storageState: { cookies: [], origins: [] }, viewport: { width: 1280, 
 test.describe.configure({ retries: 0 });
 test.setTimeout(240_000);
 
-const cancelledRow = (page: Page) => page.locator('[data-testid="bash-output-toggle"][data-tool="bash"]')
+const cancelledBashFoldout = (page: Page) => page.locator('[data-testid="bash-output-toggle"][data-tool="bash"]')
   .filter({ has: page.getByText('Cancelled', { exact: true }) });
+
+// Notifications spec §12.2 row L6: at Normal, a cancelled call names the tool and says "Cancelled" on the compact line.
+async function expectCancelledCompactLine(page: Page, stage: string) {
+  const line = page.locator('[data-testid="tool-call-compact-line"][data-tool="bash"]')
+    .filter({ has: page.getByText('Cancelled', { exact: true }) });
+  await expect(line, stage).toHaveCount(1);
+  await expect(line, stage).toBeVisible();
+  await expect(line.getByText('bash', { exact: true }), stage).toBeVisible();
+  await expect(line.getByText('Cancelled', { exact: true }), stage).toBeVisible();
+  await expect(cancelledBashFoldout(page), stage).toHaveCount(0);
+}
 
 async function runAndStop(reload: ReloadHarness) {
   await reload.ready();
@@ -31,25 +43,15 @@ async function runAndStop(reload: ReloadHarness) {
   await expect.poll(async () => (await reload.detail()).session.lifecycle_state,
     { message: 'PREREQUISITE: UI Stop actually ends the native engine turn' }).toBe('stopped');
   await expect.poll(() => reload.nativeRunning(), { message: 'PREREQUISITE: Stop terminated the actual native child, not only the badge' }).toBe(false);
-  await expect(cancelledRow(reload.page), 'PREREQUISITE: the genuinely stopped tool is visibly Cancelled BEFORE reload').toHaveCount(1);
-  await expect(cancelledRow(reload.page)).toBeVisible();
+  await expectCancelledCompactLine(reload.page, 'PREREQUISITE: Normal shows the genuinely stopped bash call as Cancelled BEFORE reload');
   await reload.counter(EARLIER_TOKENS, 'PREREQUISITE: recorded nonzero live counter before reload');
   expect(reload.provider.failures).toEqual([]);
   await reload.record('live-native-cancelled-before-reload');
 }
 
 async function sameCancelledCall(reload: ReloadHarness) {
-  const row = cancelledRow(reload.page);
-  await expect(row, 'T40/#1418: reload must retain the SAME one named Cancelled native tool row, not only interrupted text').toHaveCount(1);
-  await expect(row).toBeVisible();
-  await expect(row).toHaveAttribute('data-tool', 'bash');
-  await expect(row.getByText('bash', { exact: true })).toBeVisible();
-  await row.click();
-  await expect(row.locator('../..').getByRole('region', { name: 'Command', exact: true }),
-    'D16: the specialized bash renderer retains the exact original command').toHaveText(CANCELLED_COMMAND);
-  // The complete parameter object (including timeout) is asserted exactly in
-  // the real REST projection below; bash does not render a generic JSON badge.
-  await expect(reload.page.getByText('(interrupted)', { exact: false }), 'the interrupted assistant reply remains separate from its tool row').toBeVisible();
+  await expectCancelledCompactLine(reload.page, 'T40/#1418: Normal after reload shows the same one bash call as Cancelled');
+  await expect(reload.page.getByText('This turn was stopped before it finished.', { exact: false }), 'the interrupted assistant reply remains separate from its tool row').toBeVisible();
   await reload.counter(EARLIER_TOKENS, 'T40: same live recorded total after reload');
   const body = await reload.read(100);
   const calls = body.entries.flatMap(entry => entry.tool_calls ?? []);
@@ -61,6 +63,14 @@ async function sameCancelledCall(reload: ReloadHarness) {
   const replayed = reload.traffic.frames.filter(frame => frame.type === 'tool_call_result' && frame.call_id === CANCELLED_ID);
   expect(replayed.some(frame => frame.type === 'tool_call_result' && frame.status === 'cancelled'),
     'real reload snapshot/replay preserves cancelled rather than binary error clamping').toBe(true);
+
+  await chooseLevel(reload.page, reload.gateway, 'Verbose');
+  const row = cancelledBashFoldout(reload.page);
+  await expect(row, 'T40/#1418: Verbose shows exactly one Cancelled bash fold-out').toHaveCount(1);
+  await expect(row).toBeVisible();
+  await row.click();
+  await expect(row.locator('../..').getByRole('region', { name: 'Command', exact: true }),
+    'D16: the specialized bash renderer retains the exact original command').toHaveText(CANCELLED_COMMAND);
 }
 
 test('T40 B52 B54: actual Stop-cancelled bash row survives REAL reload with its name, state, identity and completed control', async ({ reload }) => {
@@ -88,8 +98,7 @@ test('T40 B52 B53: real cancelled call survives browser reload and an older-page
   expect(cancelled.map(call => ({ id: call.id, tool: call.tool, status: call.status })),
     'T40/#1418: the real older page containing the completed control must also retain the original cancelled call')
     .toEqual([{ id: CANCELLED_ID, tool: 'bash', status: 'cancelled' }]);
-  await expect(cancelledRow(reload.page), 'T40/#1418: older reconstruction renders the same single Cancelled row').toHaveCount(1);
-  await expect(cancelledRow(reload.page)).toBeVisible();
+  await expectCancelledCompactLine(reload.page, 'T40/#1418: Normal in the older view shows the same one bash call as Cancelled');
   await reload.counter(EARLIER_TOKENS, 'T40: older reader retains the live session-wide counter');
   await reload.noReexecution(receipts, inputs, 1);
   await reload.record('same-cancelled-call-in-reloaded-older-view');

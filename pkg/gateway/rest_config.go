@@ -1175,6 +1175,7 @@ func (a *restAPI) updateConfig(w http.ResponseWriter, r *http.Request) {
 	// Deep merge nested objects so partial updates don't wipe sibling keys
 	// (e.g., updating gateway.port must not delete gateway.users).
 	var changed []configKeyPath
+	var imageBefore, imageAfter *config.ImageCreationModel
 	if err := a.saveConfigBody(removingRetiredToolLoadingKeys(func(m map[string]any) error {
 		// #1519 C-3 / C-7: the effective retention and Performance values
 		// before the merge — the baseline checkConfigEffectUnchanged compares.
@@ -1221,12 +1222,14 @@ func (a *restAPI) updateConfig(w http.ResponseWriter, r *http.Request) {
 		if err := refuseLeftOutMCPServers(stored, m); err != nil {
 			return err
 		}
+		var imageErr error
+		if imageBefore, imageAfter, imageErr = a.checkImageModelInDocument(stored, m); imageErr != nil {
+			return imageErr
+		}
 		changed = changedConfigKeys(stored, m)
 		return nil
 	}), func() []configKeyPath { return changed }); err != nil {
-		var refusal *requestRefusalError
-		if errors.As(err, &refusal) {
-			jsonErr(w, http.StatusBadRequest, refusal.Error())
+		if writeRequestRefusal(w, err) {
 			return
 		}
 		// #995 / FR-102: config.json was written, the live refresh failed —
@@ -1234,6 +1237,7 @@ func (a *restAPI) updateConfig(w http.ResponseWriter, r *http.Request) {
 		// the write lock (safeUpdateConfigJSONRecorded).
 		var refreshErr *configRefreshError
 		if errors.As(err, &refreshErr) {
+			a.auditImageModelChange(imageModelChangeByRequest(r), imageBefore, imageAfter)
 			logsafeError("rest: save config: written but not applied", "error", err)
 			writeSavedNotRefreshed(w, savedNotRefreshedText, changed)
 			return
@@ -1251,6 +1255,7 @@ func (a *restAPI) updateConfig(w http.ResponseWriter, r *http.Request) {
 		jsonServerFailure(w, http.StatusInternalServerError, "could not save config", err)
 		return
 	}
+	a.auditImageModelChange(imageModelChangeByRequest(r), imageBefore, imageAfter)
 
 	a.getConfig(w)
 }

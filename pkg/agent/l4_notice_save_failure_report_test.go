@@ -8,8 +8,9 @@ package agent
 //
 // Repair NEVER depends on the report. The matching answering turn_end event
 // repairs the real obstruction even when M11 removes reportSessionSaveFailure.
-// No transcript-reading helper is called anywhere in this test. The report
-// count is checked after the end/repair barrier and non-transcript task drain.
+// The report count is checked after the end/repair barrier and non-transcript
+// task drain, before any transcript read; the chat's saved lines are read only
+// after it.
 // Existing F4 and O5 deliberately remain unchanged; their report-triggered
 // repairs and earlier transcript reads do not supply this row's oracle.
 
@@ -145,9 +146,16 @@ func TestL4NoticeSaveFailure_ReportsExactlyOnceBeforeAnyTranscriptRead(t *testin
 	require.Equal(t, 1, len(reportIndexes), "M11 / CA F4 15:07Z: exactly one save-failure report before any transcript read")
 	report, ok := captured[reportIndexes[0]].Payload.(ErrorPayload)
 	require.True(t, ok, "M11 instrument: the captured save-failure report must have ErrorPayload type")
-	require.Equal(t, wu22NotSavedNotice, report.Message, "M11 / amendment 4.2: existing exact could-not-save notice")
+	require.Equal(t, wu22NoFinalReplyNotice, report.Message,
+		"notifications spec §13.8.5 row B21: the turn ended without a final reply")
 	// CA 20:20Z a5836b48: require one session_save report and error end, not an implementation-specific Code.
 	require.Equal(t, sid, report.SessionID, "M11 / F4: report addresses the actual answering session")
 	require.Equal(t, []TurnEndStatus{TurnEndStatusError}, statuses, "M11 / CA F4: answering turn ends error")
 	require.Greater(t, endIndexes[0], reportIndexes[0], "M11 / CA F4: save failure reported before the answering turn ends")
+
+	// The fault stays on until the answering turn ends, so that turn's own line
+	// cannot be written here; the two redirect tests check it.
+	entries, err := al.GetSessionStore().ReadTranscript(sid)
+	require.NoError(t, err, "M11: the chat is read after the report checks")
+	requireRedirectSaveFailureLines(t, entries, turnID, false)
 }

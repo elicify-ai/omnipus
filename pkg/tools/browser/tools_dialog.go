@@ -32,6 +32,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/chromedp/cdproto"
 	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/cdproto/runtime"
@@ -45,6 +46,9 @@ import (
 // on purpose: Page.handleJavaScriptDialog is answered by the browser process,
 // not by the wedged renderer, so it does not queue behind the dialog.
 const dialogHandleTimeout = 5 * time.Second
+
+// noDialogMessage is what the browser says to an answer without a dialog.
+const noDialogMessage = "No dialog is showing"
 
 // dialogCheckTimeout is how long a page with a recorded dialog gets to show that
 // the dialog doesn't block it.
@@ -137,8 +141,6 @@ func (t *HandleDialogTool) Execute(ctx context.Context, args map[string]any) *to
 	// and audit.go refuses this tool by name. Answering a dialog changes no
 	// page state — it releases a blocked execution context — so recording it
 	// as an action would be recording something that did not happen.
-	_, _ = key, owner
-
 	tabCtx, dlg, taken, err := mgr.TakePendingDialog(sid, mayAnswer)
 	if err != nil {
 		return tools.ErrorResult(fmt.Sprintf("browser_handle_dialog: %s", err))
@@ -160,6 +162,11 @@ func (t *HandleDialogTool) Execute(ctx context.Context, args map[string]any) *to
 	c, cancel := startTabCallAtOnce(mgr, ctx, tabCtx, dialogHandleTimeout)
 	defer cancel()
 
+	// Counted before it goes out, because the page goes on at once, and before act, so that
+	// it doesn't count against this call itself.
+	tabs := sessionKey(key, owner)
+	mgr.writeLeases().dialogAnswered(tabs)
+	c.change.act()
 	leaves := accept && dlg.Type == string(page.DialogTypeBeforeunload)
 	if leaves {
 		c.change.beginAt(dlg.Leaving) // the page may leave now
@@ -168,13 +175,16 @@ func (t *HandleDialogTool) Execute(ctx context.Context, args map[string]any) *to
 		if leaves {
 			c.change.end() // nothing was answered, so there is no page to wait for
 		}
+		if refused := (*cdproto.Error)(nil); errors.As(err, &refused) && strings.Contains(refused.Message, noDialogMessage) {
+			mgr.writeLeases().noDialogAnswered(tabs)
+		}
 		return tools.ErrorResult(fmt.Sprintf("browser_handle_dialog: answering %s failed: %s", dlg.Summary(), err))
 	}
 
 	answered := map[string]any{
 		"type":    dlg.Type,
 		"message": dlg.Message,
-		"url":     dlg.URL,
+		"url":     pageResultAddress(tabCtx, dlg.URL),
 	}
 	if dlg.DefaultPrompt != "" {
 		answered["default_prompt"] = dlg.DefaultPrompt
@@ -186,6 +196,15 @@ func (t *HandleDialogTool) Execute(ctx context.Context, args map[string]any) *to
 		if c.change.hasLeft() {
 			result["note"] = "Left the page; text that wasn't saved there is lost."
 		}
+	} else {
+		// The script that opened the dialog goes on now, and may send a form.
+		next, stop := watchForDialog(c)
+		if !next.settle(c) && next.opened() == nil {
+			if call, _ := ctx.Value(currentCallKey{}).(*browserCall); call != nil {
+				call.silentTab = tabCtx // it may still be at it, and nobody saw what it did
+			}
+		}
+		stop()
 	}
 	return jsonResult(result)
 }
@@ -244,6 +263,7 @@ func (m *BrowserManager) syncDialogListenersLocked(sessionID string, se *session
 			continue
 		}
 		se.dialogListeners[te.targetID] = struct{}{}
+		rememberAddress(te.ctx, te.url)
 		tid := te.targetID
 		main := cdp.FrameID(tid) // the main page has the id of the tab
 		leaving := false         // events of a tab come one after the other

@@ -12,6 +12,7 @@ import { useUiStore } from "@/store/ui";
 import { startMemoryObserver, addMemoryObserver } from "@/lib/memory-observer";
 import { enterBlockedNoChat } from "@/store/session/newChatKey";
 import { useSessionStore, attachSessionCursorFields, attachAlreadyInFlight, noteAttachSent } from "@/store/session";
+import { trackAttachAnswer } from "@/store/attachRefusal";
 import { WsConnection } from "@/lib/ws";
 import { queryClient } from "@/lib/queryClient";
 import type { Session, SessionDetail } from "@/lib/api";
@@ -35,6 +36,8 @@ import { RunInWorkspaceUI } from "./tools/RunInWorkspaceUI";
 import { SetGoalToolUI } from "./tools/SetGoalToolUI";
 import { CreateTaskToolUI, UpdateTaskToolUI, RunTaskToolUI, DeleteTaskToolUI } from "./tools/TaskToolUI";
 import { ConnectChannelToolUI } from "./tools/ConnectChannelToolUI";
+import { CreateImageToolUI } from "./tools/CreateImageToolUI";
+import { startConnectionOutageReporting } from "@/lib/connection-outage-report";
 import {
   BrowserClickUI, BrowserClickUnderscoreUI,
   BrowserTypeUI, BrowserTypeUnderscoreUI,
@@ -218,9 +221,14 @@ function WsLifecycle() {
   const connectionRef = useRef<WsConnection | null>(null);
 
   useEffect(() => {
+    // Notifications spec §14.4: report a lost connection once it is back.
+    const stopOutageReporting = startConnectionOutageReporting();
     const conn = new WsConnection({
       onFrames: (frames) => {
-        for (const frame of frames) handleFrame(frame)
+        for (const frame of frames) {
+          trackAttachAnswer(frame)
+          handleFrame(frame)
+        }
       },
       onConnected: async () => {
         setConnected(true);
@@ -283,6 +291,7 @@ function WsLifecycle() {
 
     return () => {
       conn.disconnect();
+      stopOutageReporting();
       connectionRef.current = null;
       setConnection(null);
     };
@@ -387,6 +396,7 @@ export function OmnipusRuntimeProvider({ children }: { children: React.ReactNode
       <RunTaskToolUI />
       <DeleteTaskToolUI />
       <ConnectChannelToolUI />
+      <CreateImageToolUI />
       <Suspense fallback={null}>
         <LazyDraftLinkToolUIs />
       </Suspense>

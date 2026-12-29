@@ -193,6 +193,7 @@ func (t *SelectOptionTool) Execute(ctx context.Context, args map[string]any) *to
 	err = onElement(c, t.Name(), loc, lookToAct, true, func(el *foundElement) error {
 		el.addPlace(result)
 		var chooseErr error
+		c.change.act()
 		out, chooseErr = chooseOptions(el, t.Name(), by, wanted)
 		sent = el.sent
 		return chooseErr

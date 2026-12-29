@@ -5,6 +5,7 @@ import type { ChatMessage } from '@/store/chat'
 import type { DelegationEvent } from '@/lib/delegationEvents.types'
 import { useChatStore } from '@/store/chat'
 import { useChatPreferencesStore } from '@/store/chatPreferences'
+import { showsDetailRow } from '@/lib/detail-level'
 import { shouldRenderJudgeVerdictInThread } from '@/lib/toolVisibility'
 import { ROOMS_ENABLED } from '@/lib/featureSwitches'
 import { collectPairedReplyToIds } from './participantLabel'
@@ -17,11 +18,13 @@ import { SystemMessage, VirtualSystemMessageRow } from './SystemMessageRows'
 import { placementOf, useSkillChipData, VirtualUserMessageRow, VirtualAssistantMessageRow, StreamingDelegation, VirtualizerAutoFollow, UserMessage, AssistantMessage } from './ChatScreen'
 import { FloatingReturnToLatest, HistoryBoundary, HistoryReaderStatus } from './HistoryBoundary'
 import { drawnHistoryRows, historyLayoutHeight, useHistoryViewport } from './useHistoryViewport'
-import { getMessageStatusSuffix } from '@/lib/truncation'
+import { getMessageStatusSuffix, indexTurnEndingNotices } from '@/lib/truncation'
 import { cn } from '@/lib/utils'
 import { Skeleton } from '@/components/ui/skeleton'
 import { ThreadRevealContext, useOpenReveal, useRevealCover } from './useOpenReveal'
 import { useConversationSource, type ConversationSource } from './conversationSource'
+import { CreatedImageProjectionContext, useCreatedImageProjection } from './createdImageProjection'
+import { CreatedImageLifecycle } from './CreatedImageLifecycle'
 
 function delegationEventsOutsideRow(events: readonly DelegationEvent[], message: ChatMessage): DelegationEvent[] {
   // The assistant row owns both inline and trailing events using its live-call
@@ -35,8 +38,8 @@ function delegationEventsOutsideRow(events: readonly DelegationEvent[], message:
  * turn-start bookkeeping row every agent turn writes -- is still a counted
  * history source group, but it draws no bubble (not even a name header).
  * Only a POSITIVELY silent record qualifies: a plain successful outcome with
- * no body, tools, media, attachments, summary, status suffix ("(interrupted)",
- * cut off), error, unfinished-turn recovery surface or fallback note. Every
+ * no body, tools, media, attachments, summary, stop/cutoff status, error,
+ * unfinished-turn recovery surface or fallback note. Every
  * other empty row keeps its explanation.
  */
 const SILENT_STATUSES: ReadonlySet<string | undefined> = new Set([undefined, 'ok', 'done'])
@@ -50,6 +53,7 @@ function isSilentHistoryRecord(msg: ChatMessage, ownerIds: ReadonlySet<string> |
   // Not every Message variant declares these optional fields; absent is "none".
   const extra = msg as { summary?: string; attachments?: unknown[]; truncationReason?: string; truncation_reason?: string }
   return msg.role === 'assistant' && msg.type !== 'judge_verdict' && !!msg.historyPosition && !msg.isStreaming
+    // This classifies the record itself, independently of any separate notice.
     && SILENT_STATUSES.has(msg.status) && !msg.confirmedUnfinished && getMessageStatusSuffix(msg) === null
     && !msg.content && !extra.summary && !msg.tool_calls?.length && !extra.attachments?.length && !msg.media?.length && !msg.spans?.length
     && !msg.truncated && !extra.truncationReason && !extra.truncation_reason && !msg.providerFallbackNote && !ownerIds?.has(msg.id)
@@ -172,7 +176,7 @@ function OpenCover() {
 }
 
 /** Plain (non-virtualized) message list — fallback when ResizeObserver is unavailable. */
-function PlainMessageList({ messages, liteMode, agentName, openFailed, room }: { messages: ChatMessage[]; liteMode: boolean; agentName: string; openFailed: boolean; room?: RoomListOpening }) {
+function PlainMessageList({ messages, endingNotices, liteMode, agentName, openFailed, room }: { messages: ChatMessage[]; endingNotices: ReadonlyMap<string, string | null>; liteMode: boolean; agentName: string; openFailed: boolean; room?: RoomListOpening }) {
   const source = useConversationSource()
   const { covered, status: openStatus } = useOpenCover(openFailed, source, room)
   const scrollContainerRef = useRef<HTMLDivElement>(null)
@@ -180,7 +184,7 @@ function PlainMessageList({ messages, liteMode, agentName, openFailed, room }: {
   const { skills, commandLabels } = useSkillChipData()
   // ADR-049 SD-C10: judge-verdict thread visibility (panel-only by default,
   // verbose-only inline) — same store read as every other verbose-gated row.
-  const verboseChatEnabled = useChatPreferencesStore((s) => s.verboseChatEnabled)
+  const verboseChatEnabled = useChatPreferencesStore((s) => showsDetailRow(s.detailLevel, 'L2.verdict'))
   // A group has no session: no delegation events and no tool-call owners (FR-005).
   const sessionId = source.sessionId
   const delegationEvents = useChatDelegationEvents(sessionId)
@@ -234,7 +238,7 @@ function PlainMessageList({ messages, liteMode, agentName, openFailed, room }: {
           } else if (msg.role === 'system') {
             row = <VirtualSystemMessageRow message={msg} />
           } else if (!isSilentHistoryRecord(msg, ownerIds)) {
-            row = <VirtualAssistantMessageRow message={msg} liteMode={liteMode} delegationEvents={delegationEvents} pairedReplyToIds={pairedReplyToIds} />
+            row = <VirtualAssistantMessageRow message={msg} liteMode={liteMode} delegationEvents={delegationEvents} pairedReplyToIds={pairedReplyToIds} endingNoticeOwner={msg.turnId ? endingNotices.get(msg.turnId) : undefined} />
           }
           const trailing = delegationEventsOutsideRow(delegationEvents, msg)
           return (
@@ -265,6 +269,7 @@ let _resizeObserverWarnEmitted = false
  */
 export function VirtualizedMessageList({
   messages,
+  storedMessages = messages,
   liteMode,
   agentName,
   openFailed = false,
@@ -273,11 +278,15 @@ export function VirtualizedMessageList({
   messages: ChatMessage[]
   liteMode: boolean
   agentName: string
+  storedMessages?: readonly ChatMessage[]
   /** The opening read failed outside the store (REST fallback): reveal, never cover forever. */
   openFailed?: boolean
   /** #1449: set on a group page (with its ConversationSource provided). */
   room?: RoomListOpening
 }) {
+  const { key, kind, sessionId, capabilities, catchingUp } = useConversationSource()
+  const pictures = useCreatedImageProjection(messages, sessionId, kind === 'session', capabilities.liveToolCalls)
+  const endingNotices = useMemo(() => indexTurnEndingNotices(storedMessages), [storedMessages])
   // Feature-detect ResizeObserver at render time (not module load) so test
   // environments that stub it in beforeEach are detected correctly.
   // iOS < 13.4 and some enterprise Android WebViews lack it — use the plain
@@ -287,13 +296,19 @@ export function VirtualizedMessageList({
       _resizeObserverWarnEmitted = true
       console.warn('[chat] ResizeObserver unavailable — rendering full message list without virtualization')
     }
-    return <PlainMessageList messages={messages} liteMode={liteMode} agentName={agentName} openFailed={openFailed} room={room} />
   }
-  return <VirtualizedMessageListInner messages={messages} liteMode={liteMode} agentName={agentName} openFailed={openFailed} room={room} />
+  const List = typeof ResizeObserver === 'undefined' ? PlainMessageList : VirtualizedMessageListInner
+  const content = <List messages={messages} endingNotices={endingNotices} liteMode={liteMode} agentName={agentName} openFailed={openFailed} room={room} />
+  return (
+    <CreatedImageProjectionContext.Provider value={pictures}>
+      {kind === 'session' ? <CreatedImageLifecycle key={key} catchingUp={catchingUp}>{content}</CreatedImageLifecycle> : content}
+    </CreatedImageProjectionContext.Provider>
+  )
 }
 
 function VirtualizedMessageListInner({
   messages,
+  endingNotices,
   liteMode,
   agentName,
   openFailed,
@@ -303,6 +318,7 @@ function VirtualizedMessageListInner({
   liteMode: boolean
   agentName: string
   openFailed: boolean
+  endingNotices: ReadonlyMap<string, string | null>
   room?: RoomListOpening
 }) {
   const source = useConversationSource()
@@ -314,7 +330,7 @@ function VirtualizedMessageListInner({
   const viewport = useHistoryViewport(scrollContainerRef, messages, virtualAnchorOffset)
   const { skills, commandLabels } = useSkillChipData()
   // ADR-049 SD-C10: judge-verdict thread visibility (panel-only by default, verbose-only inline).
-  const verboseChatEnabled = useChatPreferencesStore((s) => s.verboseChatEnabled)
+  const verboseChatEnabled = useChatPreferencesStore((s) => showsDetailRow(s.detailLevel, 'L6.result'))
   const sessionId = source.sessionId
   const delegationEvents = useChatDelegationEvents(sessionId)
   const textAtToolCallStart = useChatStore((s) => s.textAtToolCallStart)
@@ -465,7 +481,7 @@ function VirtualizedMessageListInner({
       return <VirtualUserMessageRow message={msg} skills={skills} commandLabels={commandLabels} agentName={agentName} latest={msg.id === latestUserMessageId} />
     if (msg.role === 'system') return <VirtualSystemMessageRow message={msg} />
     if (isSilentHistoryRecord(msg, ownerIds)) return null
-    return <VirtualAssistantMessageRow message={msg} liteMode={liteMode} delegationEvents={delegationEvents} pairedReplyToIds={pairedReplyToIds} />
+    return <VirtualAssistantMessageRow message={msg} liteMode={liteMode} delegationEvents={delegationEvents} pairedReplyToIds={pairedReplyToIds} endingNoticeOwner={msg.turnId ? endingNotices.get(msg.turnId) : undefined} />
   }
 
   // Stick-to-bottom is delegated to assistant-ui's Viewport engine
@@ -571,7 +587,7 @@ function VirtualizedMessageListInner({
                   if (ROOMS_ENABLED && last?.roomRef) return <RoomTrafficMessage message={last} />
                   if (message.role === 'user') return <UserMessage />
                   if (message.role === 'system') return <SystemMessage />
-                  return <AssistantMessage />
+                  return <AssistantMessage endingNoticeOwner={last?.turnId ? endingNotices.get(last.turnId) : undefined} />
                 }}
               </ThreadPrimitive.Messages>
             </div>

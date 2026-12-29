@@ -138,6 +138,8 @@ func historyProjectionClass(err error) string {
 		return "history store unavailable"
 	case "message projection schema unavailable":
 		return "message projection schema unavailable"
+	case "media part schema unavailable":
+		return "media part schema unavailable"
 	case "history tool call projection mismatch":
 		return "history tool call projection mismatch"
 	}

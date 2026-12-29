@@ -53,6 +53,7 @@ export type WsFrameType =
   | "notification_changed"
   | "notification_deleted"
   | "notification_cleared"
+  | "system_line"
   | "browser_attach"
   | "browser_input"
   | "browser_control"
@@ -463,23 +464,32 @@ export interface DoneFrame {
 }
 
 export interface LLMError {
-  code: "media_unsupported" | "media_too_large" | "provider_rejected" | "request_too_large" | "provider_auth_failed" | "rate_limited" | "quota_billing" | "network" | "provider_stalled" | "provider_empty_reply" | "content_policy" | "context_too_long" | "tool_args" | "tool_call_truncated" | "schema" | "agent_not_configured" | "workspace_unavailable" | "model_unavailable" | "model_retired" | "needs_provider" | "model_unassigned" | "turn_canceled" | "turn_timed_out" | "judge_time_limit" | "judge_conclusion_failed" | "delegated_task_limit" | "context_window_unknown" | "bad_model" | "provider_request_rejected" | "model_route_unavailable" | "external_cli_invalid_args" | "external_cli_model_unavailable" | "external_cli_needs_signin" | "external_cli_failed" | "external_cli_turn_limit" | "external_cli_upstream_refused" | "provider_error" | "agent_request_limit" | "tool_assembly_duplicate" | "transcript_save_failed" | "goal_state_unavailable" | "external_cli_not_found" | "external_cli_invalid_config" | "model_list_unavailable" | "delegation_not_resumable" | "unknown";
+  code: "media_unsupported" | "media_too_large" | "provider_rejected" | "request_too_large" | "provider_auth_failed" | "rate_limited" | "quota_billing" | "network" | "provider_stalled" | "provider_empty_reply" | "content_policy" | "context_too_long" | "tool_args" | "tool_call_truncated" | "schema" | "agent_not_configured" | "workspace_unavailable" | "model_unavailable" | "model_retired" | "needs_provider" | "model_unassigned" | "turn_canceled" | "turn_timed_out" | "judge_time_limit" | "judge_conclusion_failed" | "delegated_task_limit" | "context_window_unknown" | "bad_model" | "provider_request_rejected" | "model_route_unavailable" | "external_cli_invalid_args" | "external_cli_model_unavailable" | "external_cli_needs_signin" | "external_cli_failed" | "external_cli_turn_limit" | "external_cli_upstream_refused" | "provider_error" | "agent_request_limit" | "tool_assembly_duplicate" | "transcript_save_failed" | "reply_not_saved" | "goal_state_unavailable" | "external_cli_not_found" | "external_cli_invalid_config" | "model_list_unavailable" | "delegation_not_resumable" | "unknown";
   message: string;
   retryable: boolean;
+  provider_says?: string;
+  failure_class?: "network" | "api";
   detail?: string;
   facts?: {
     provider?: string;
     model?: string;
     request_id?: string;
+    http_status?: number;
+    host?: string;
   };
-  provider_message?: boolean;
+  message_assembled?: boolean;
 }
 
 export interface LLMErrorReplay {
-  code: "media_unsupported" | "media_too_large" | "provider_rejected" | "request_too_large" | "provider_auth_failed" | "rate_limited" | "quota_billing" | "network" | "provider_stalled" | "provider_empty_reply" | "content_policy" | "context_too_long" | "tool_args" | "tool_call_truncated" | "schema" | "agent_not_configured" | "workspace_unavailable" | "model_unavailable" | "model_retired" | "needs_provider" | "model_unassigned" | "turn_canceled" | "turn_timed_out" | "judge_time_limit" | "judge_conclusion_failed" | "delegated_task_limit" | "context_window_unknown" | "bad_model" | "provider_request_rejected" | "model_route_unavailable" | "external_cli_invalid_args" | "external_cli_model_unavailable" | "external_cli_needs_signin" | "external_cli_failed" | "external_cli_turn_limit" | "external_cli_upstream_refused" | "provider_error" | "agent_request_limit" | "tool_assembly_duplicate" | "transcript_save_failed" | "goal_state_unavailable" | "external_cli_not_found" | "external_cli_invalid_config" | "model_list_unavailable" | "delegation_not_resumable" | "unknown";
+  code: "media_unsupported" | "media_too_large" | "provider_rejected" | "request_too_large" | "provider_auth_failed" | "rate_limited" | "quota_billing" | "network" | "provider_stalled" | "provider_empty_reply" | "content_policy" | "context_too_long" | "tool_args" | "tool_call_truncated" | "schema" | "agent_not_configured" | "workspace_unavailable" | "model_unavailable" | "model_retired" | "needs_provider" | "model_unassigned" | "turn_canceled" | "turn_timed_out" | "judge_time_limit" | "judge_conclusion_failed" | "delegated_task_limit" | "context_window_unknown" | "bad_model" | "provider_request_rejected" | "model_route_unavailable" | "external_cli_invalid_args" | "external_cli_model_unavailable" | "external_cli_needs_signin" | "external_cli_failed" | "external_cli_turn_limit" | "external_cli_upstream_refused" | "provider_error" | "agent_request_limit" | "tool_assembly_duplicate" | "transcript_save_failed" | "reply_not_saved" | "goal_state_unavailable" | "external_cli_not_found" | "external_cli_invalid_config" | "model_list_unavailable" | "delegation_not_resumable" | "unknown";
   message: string;
   retryable: boolean;
-  provider_message?: boolean;
+  message_assembled?: boolean;
+  facts?: {
+    host?: string;
+  };
+  provider_says?: string;
+  failure_class?: "network" | "api";
 }
 
 export interface ErrorFrame {
@@ -539,6 +549,13 @@ export interface BashSessionResult {
   startedAt?: number;
 }
 
+export interface CreateImageResult {
+  path: string;
+  shown: boolean;
+  library_ref?: LibraryRef;
+  saved_as?: "PNG" | "JPEG" | "WebP";
+}
+
 export interface DelegationFailure {
   error: "delegation_denied";
   reason: string;
@@ -574,6 +591,14 @@ export interface ToolArgumentRefusal {
   tool: string;
   size_chars: number;
   cap_chars: number;
+}
+
+export interface ImageFailed {
+  error: "image_failed";
+  kind: "not_set_up" | "sign_in_again" | "no_credit" | "plan_used_up" | "refused" | "connection_dropped" | "other";
+  reason: string;
+  message: string;
+  tool: string;
 }
 
 export interface ToolResultRecallMark {
@@ -698,6 +723,12 @@ export interface ReplayMessageFrame {
   reply_to_message_id?: string;
   participant?: ChatParticipant;
   reply_to_participant?: ChatParticipant;
+  attachments?: Array<{
+    type: "image" | "audio" | "video" | "file";
+    path: string;
+    size: number;
+    mime_type: string;
+  }>;
   timestamp?: string;
   agent_id?: string;
   model?: string;
@@ -769,6 +800,10 @@ export interface ProviderRetryFrame {
   attempt: number;
   max_attempts: number;
   error_code: string;
+  reason?: "dns_failure" | "connection_refused" | "network_unreachable" | "tls_failure" | "timed_out" | "connection_dropped" | "http_status" | "invalid_response" | "unknown";
+  http_status?: number;
+  text: string;
+  provider_says?: string;
   seq?: number;
 }
 
@@ -812,6 +847,9 @@ export interface ProviderFallbackFrame {
   answered_model: string;
   unavailable_model: string;
   unavailable_code: "rate_limited" | "model_retired" | "model_not_found";
+  text: string;
+  provider_says?: string;
+  failure_class?: "network" | "api";
   seq?: number;
 }
 
@@ -821,10 +859,13 @@ export interface ProviderFallbackNote {
   session_id: string;
   entry_id: string;
   timestamp: string;
+  turn_id?: string;
   answered_model?: string;
   unavailable_model?: string;
   unavailable_code?: "rate_limited" | "model_retired" | "model_not_found";
   message: string;
+  provider_says?: string;
+  failure_class?: "network" | "api";
 }
 
 export interface LibraryChangedFrame {
@@ -1121,7 +1162,7 @@ export interface NotificationTarget {
 
 export interface Notification {
   id: string;
-  type: "approval_requested" | "question_asked" | "goal_paused" | "task_started" | "task_finished" | "task_failed" | "schedule_finished" | "schedule_failed" | "goal_reached" | "goal_given_up" | "provider_unreachable" | "provider_error" | "provider_quota_exhausted" | "provider_rate_limited" | "provider_connections_failing" | "connection_restored" | "resources_low" | "concurrency_reduced" | "knowledge_drift" | "stop_notice";
+  type: "approval_requested" | "question_asked" | "goal_paused" | "task_started" | "task_finished" | "task_failed" | "schedule_finished" | "schedule_failed" | "goal_reached" | "goal_given_up" | "provider_unreachable" | "provider_error" | "provider_quota_exhausted" | "provider_rate_limited" | "provider_connections_failing" | "connection_restored" | "resources_low" | "concurrency_reduced" | "knowledge_drift";
   category: "needs_you" | "tasks_plans" | "system_wide";
   severity: "info" | "success" | "warning" | "error" | "needs_you";
   title: string;
@@ -1497,6 +1538,22 @@ export interface GoalOutcomeFrameOutcome {
   ended_at: string;
 }
 
+export interface SystemLine {
+  line_id: string;
+  line_type: "info" | "warning" | "error" | "resolved" | "needs_you";
+  text: string;
+  min_level: "normal" | "verbose";
+  created_at: string;
+}
+
+export interface SystemLineFrame {
+  type: "system_line";
+  session_id: string;
+  seq?: number;
+  history_origin?: HistoryEntryOrigin;
+  line: SystemLine;
+}
+
 export interface GoalOutcomeFrame {
   history_origin?: HistoryEntryOrigin;
   type: "goal_outcome";
@@ -1778,6 +1835,7 @@ export type WsFrame =
   | JudgeVerdictFrame
   | BrowserHandoverNoticeFrame
   | HelperEventFrame
+  | SystemLineFrame
   | GoalOutcomeFrame
   | KnowledgeIndexProgressFrame
   | BrowserInputOfferFrame
@@ -1893,6 +1951,7 @@ export type ServerFrame =
   | JudgeVerdictFrame
   | BrowserHandoverNoticeFrame
   | HelperEventFrame
+  | SystemLineFrame
   | GoalOutcomeFrame
   | KnowledgeIndexProgressFrame
   | BrowserInputAnswerFrame

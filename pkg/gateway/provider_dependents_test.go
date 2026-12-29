@@ -161,13 +161,13 @@ func TestProviderDependents(t *testing.T) {
 			Role: gen.ProviderDependentRoleRecap}, deps[0])
 	})
 
-	t.Run("row 10: image_model on the provider → role image", func(t *testing.T) {
+	t.Run("row 10: image_creation_model on the provider → role image", func(t *testing.T) {
 		cfg := depCfg([]*config.ModelConfig{openrouterRow()})
-		cfg.Agents.Defaults.ImageModel = "openrouter/auto" // exact row match
+		cfg.Agents.Defaults.ImageCreationModel = &config.ImageCreationModel{Provider: "openrouter", Model: "auto"}
 		deps := computeProviderDependents(cfg, "openrouter")
 		require.Len(t, deps, 1)
 		assert.Equal(t, gen.ProviderDependent{
-			Id: "agents.defaults.image_model", Name: "Image model",
+			Id: "agents.defaults.image_creation_model", Name: "Image model",
 			Role: gen.ProviderDependentRoleImage}, deps[0])
 	})
 
@@ -259,8 +259,7 @@ func TestProviderDependents_EnumeratesEveryModelField(t *testing.T) {
 	covered := map[string]string{
 		// AgentDefaults
 		"DefaultModel":        "providerBacksDefault (backs_default; DELETE requires new_default)",
-		"ImageModel":          "settings row agents.defaults.image_model, role image",
-		"ImageModelFallbacks": "settings row agents.defaults.image_model_fallbacks, role image",
+		"ImageCreationModel":  "settings row agents.defaults.image_creation_model, role image",
 		"RecapModel":          "settings row agents.defaults.recap_model, role recap",
 		"RecapFallbackModels": "settings row agents.defaults.recap_fallback_models, role recap",
 		// VoiceConfig

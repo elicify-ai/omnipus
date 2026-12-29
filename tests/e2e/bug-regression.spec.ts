@@ -224,8 +224,8 @@ const BUG5A_ANSWER = 'MOCK-REPLY-BUG5A: single-turn scripted answer for the repl
 const BUG5B_ANSWER_ONE = 'MOCK-REPLY-BUG5B-ONE: first turn scripted answer.'
 const BUG5B_ANSWER_TWO = 'MOCK-REPLY-BUG5B-TWO: second turn scripted answer.'
 
-/** Exact suffix the product renders for a cancelled/interrupted turn (src/lib/truncation.ts::INTERRUPTED_SUFFIX_TEXT). */
-const INTERRUPTED_SUFFIX_TEXT = '(interrupted)'
+/** Exact ending sentence for a stopped reply with no separate reason line. */
+const INTERRUPTED_SUFFIX_TEXT = 'This turn was stopped before it finished.'
 
 /**
  * Authenticate the browser against an isolated GatewayProcess gateway by

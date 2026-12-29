@@ -83,6 +83,8 @@ import { ProviderRow, isEntitlementEligible } from './ProviderRow'
 import { SignInDialog } from '@/components/providers/SignInDialog'
 import { ManageSignInDialog } from '@/components/providers/ManageSignInDialog'
 import { DefaultModelCard } from './DefaultModelCard'
+import { ImageModelCard } from './ImageModelCard'
+import { useImageModelSetting } from './useImageModelSetting'
 import { useSectionSavePart } from './SectionSaveScope'
 import { toWriteResponse, checkFormPart, type PartCheck } from './saveOutcome'
 import type { FormSavePart } from './useFormSaveBar'
@@ -776,6 +778,13 @@ export function ProvidersSection() {
   const { addToast } = useUiStore()
   const queryClient = useQueryClient()
   const stepUp = useStepUp()
+  const imageModel = useImageModelSetting()
+  // A provider change can also change the image model's state and the list of
+  // image models, so they are read again together with the rows.
+  const refreshProviders = () => {
+    queryClient.invalidateQueries({ queryKey: ['providers'] })
+    imageModel.refresh()
+  }
 
   // Sheet state
   const [sheetTarget, setSheetTarget] = useState<SheetTarget | null>(null)
@@ -901,7 +910,7 @@ export function ProvidersSection() {
     // PUT actually submitted (BUG #2: previously cleared by mutation `id`,
     // which can diverge from the draft key on alias storage).
     onSuccess: (provider, { draftKey, key }) => {
-      queryClient.invalidateQueries({ queryKey: ['providers'] })
+      refreshProviders()
       // FR-031's eviction rule mirrored client-side: a PUT that actually
       // changed the key invalidates any entitlement result already shown for
       // this row — the previous "Check with my account" result was made
@@ -983,7 +992,7 @@ export function ProvidersSection() {
           setTestValidation((prev) => ({ ...prev, [id]: result.validation }))
         }
         addToast({ message: 'Connection successful', variant: 'success' })
-        queryClient.invalidateQueries({ queryKey: ['providers'] })
+        refreshProviders()
       } else {
         addToast({ message: result.error ?? 'Connection failed', variant: 'error' })
       }
@@ -1053,7 +1062,7 @@ export function ProvidersSection() {
   const { mutate: doSignOut, isPending: isSigningOut } = useMutation({
     mutationFn: (id: string) => signOutProvider(id),
     onSuccess: (result) => {
-      queryClient.invalidateQueries({ queryKey: ['providers'] })
+      refreshProviders()
       if (result.success) {
         addToast({ message: 'Signed out', variant: 'success' })
         // Close the Manage dialog on a real success — a failure leaves it
@@ -1100,7 +1109,7 @@ export function ProvidersSection() {
     onSuccess: (result, { id }) => {
       setRemoveTarget(null)
       setSheetOpen(false)
-      queryClient.invalidateQueries({ queryKey: ['providers'] })
+      refreshProviders()
       // An agent on the default model or on the removed provider reads differently now.
       queryClient.invalidateQueries({ queryKey: ['agents'] })
       if (result.default_changed) {
@@ -1340,6 +1349,9 @@ export function ProvidersSection() {
       />
       {defaultOutcome}
 
+      <ImageModelCard {...imageModel.card} providers={providers} catalog={catalogDoc} />
+      {imageModel.outcome}
+
       {providersError ? (
         <ReadErrorCallout
           title="The providers could not be loaded"
@@ -1554,6 +1566,7 @@ export function ProvidersSection() {
 
       {stepUp.dialogs}
       {ownBar}
+      {imageModel.ownBar}
 
       {signInTarget && (
         <SignInDialog
@@ -1565,7 +1578,7 @@ export function ProvidersSection() {
           providerId={signInTarget.id}
           providerLabel={signInTarget.label}
           onSignedIn={() => {
-            queryClient.invalidateQueries({ queryKey: ['providers'] })
+            refreshProviders()
           }}
         />
       )}

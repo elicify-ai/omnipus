@@ -19,6 +19,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/media"
 	"github.com/elicify-ai/omnipus/pkg/programs"
 	"github.com/elicify-ai/omnipus/pkg/providers"
+	"github.com/elicify-ai/omnipus/pkg/providers/images"
 	"github.com/elicify-ai/omnipus/pkg/security"
 	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/elicify-ai/omnipus/pkg/steer"
@@ -75,12 +76,16 @@ type agentLoopRunTurnToolsExecute struct {
 	// before its card (Channels Q2-B); guardAndDispatch puts it on the
 	// tool's context (tools.WithApprovalPin), never in the arguments. Reset
 	// for every call.
-	approvalPin       any
+	approvalPin any
+	// callArgsJSON is the call's recorded arguments as JSON, kept by
+	// prepareDispatch for the feedback line of announceCall. Set for every call.
+	callArgsJSON      []byte
 	toolCallID        string
 	asyncCallback     func(_ context.Context, result *tools.ToolResult)
 	asyncCallbackGate *asyncToolCallbackGate
 	toolCBSig         string
 	toolResult        *tools.ToolResult
+	pictureKeptInMain bool // set and read within deliverToolOutput (create_image_result.go)
 	toolDuration      time.Duration
 	contentForLLM     string
 	recallDecision    recallInjectionDecision
@@ -570,6 +575,11 @@ func (ex *agentLoopRunTurnToolsExecute) applyQuarantineAndHooks(tc providers.Too
 	// this tool-dispatch point and nothing else (see loop.go's
 	// shared-file-chain doc). Never mixes with turnDenialBudget.
 	if isBrowserControlGatedTool(ex.ledgerToolName) && ex.rx.rr.rq.ri.rf.rt.ts.browserControlGateExhausted() {
+		// A held call is shown with a start and an end. One that Stop skips is not
+		// shown as started (#2310 FR-36), so the Stop comes first.
+		if flow, stop := ex.refuseAfterStop(tc); stop {
+			return flow
+		}
 		ex.rx.rr.rq.ri.rf.rt.al.emitEvent(
 			EventKindToolExecSkipped,
 			ex.rx.rr.rq.ri.rf.rt.ts.eventMeta("runTurn", "turn.tool.skipped"),
@@ -803,6 +813,7 @@ func (ex *agentLoopRunTurnToolsExecute) enforceExecutionPolicy(tc providers.Tool
 		cls, _ := ClassifyDenial(policyDeniedReason)
 		denyMsg := denialPayloadJSON(ex.toolName, policyDeniedReason, cls)
 		ex.rx.rr.rq.ri.rf.rt.al.emitPolicyDenyAudit(ex.rx.rr.rq.ri.rf.rt.ts, ex.toolName, "deny", "mid_turn_policy_change")
+		deniedAsk := ex.settleWaitingCall(tc, policyDeniedReason)
 		// ADR-066 D4: denied results enter through the choke point on the
 		// builtin-failure surface (FR-009); it persists the line itself.
 		if err := ex.admitAndCheckpoint(toolResultAdmission{
@@ -814,8 +825,9 @@ func (ex *agentLoopRunTurnToolsExecute) enforceExecutionPolicy(tc providers.Tool
 			EventKindToolExecSkipped,
 			ex.rx.rr.rq.ri.rf.rt.ts.eventMeta("runTurn", "turn.tool.skipped"),
 			ToolExecSkippedPayload{
-				Tool:   ex.toolName,
-				Reason: "permission_denied (mid-turn policy change)",
+				Tool:      ex.toolName,
+				Reason:    "permission_denied (mid-turn policy change)",
+				DeniedAsk: deniedAsk,
 			},
 		)
 		// ADR-058 fix: policy_denied must NOT quarantine, even
@@ -1195,14 +1207,7 @@ func (ex *agentLoopRunTurnToolsExecute) denyAskedCall(tc providers.ToolCall, den
 			Reason: fmt.Sprintf("permission_denied (ask denied: %s)", denialReason),
 			// #2084: the live chat gets this denial as the call's one
 			// tool_call_result frame, with the text the transcript saved.
-			DeniedAsk: &DeniedAskResult{
-				ToolCallID:        session.ToolCallID(tc.ID),
-				ChatID:            ex.rx.rr.rq.ri.rf.rt.ts.chatID,
-				SessionID:         u9ToolExecSessionIDs(ex.rx.rr.rq.ri.rf.rt.ts),
-				AgentID:           ex.rx.rr.rq.ri.rf.rt.ts.resolveActiveAgentID(),
-				ParentSpawnCallID: session.ToolCallID(ex.rx.rr.rq.ri.rf.rt.ts.parentSpawnCallID),
-				Text:              savedText,
-			},
+			DeniedAsk: ex.deniedAskResult(tc, savedText),
 		},
 	)
 	// ADR-058 §3.5 (R5, Binding Rule 4 — the positive lower
@@ -1217,6 +1222,32 @@ func (ex *agentLoopRunTurnToolsExecute) denyAskedCall(tc providers.ToolCall, den
 		return agentLoopRunTurnToolsExecuteReturn
 	}
 	return agentLoopRunTurnToolsExecuteContinue
+}
+
+// deniedAskResult names the refused call for the live chat; text is what its
+// record says.
+func (ex *agentLoopRunTurnToolsExecute) deniedAskResult(tc providers.ToolCall, text string) *DeniedAskResult {
+	ts := ex.rx.rr.rq.ri.rf.rt.ts
+	return &DeniedAskResult{
+		ToolCallID:        session.ToolCallID(tc.ID),
+		ChatID:            ts.chatID,
+		SessionID:         u9ToolExecSessionIDs(ts),
+		AgentID:           ts.resolveActiveAgentID(),
+		ParentSpawnCallID: session.ToolCallID(ts.parentSpawnCallID),
+		Text:              text,
+	}
+}
+
+// settleWaitingCall settles the record of a call that was approved and is
+// refused before it starts, and returns the refusal for the live chat. It
+// returns nil for a call that never waited for approval, and for a step, whose
+// refusal stands in the list of the whole call.
+func (ex *agentLoopRunTurnToolsExecute) settleWaitingCall(tc providers.ToolCall, reason string) *DeniedAskResult {
+	if ex.step != nil {
+		return nil
+	}
+	cls, _ := ClassifyDenial(reason)
+	return ex.settleWaitingRecord(tc, askDenialText(reason), reason, cls.Permanent)
 }
 
 // finishExhaustedBrowserCall records a call held by the turn's deferral bound,
@@ -1251,19 +1282,34 @@ func (ex *agentLoopRunTurnToolsExecute) finishExhaustedBrowserCall(tc providers.
 	if err != nil {
 		return ex.contextWindowExit(err)
 	}
-	result.emitToolExecStart(tc.ID)
+	result.announceStart(tc) // no line to a chat app
 	result.emitCompletedToolResult(projection)
 	return agentLoopRunTurnToolsExecuteContinue
 }
 
-// emitToolExecStart opens the tool card without sending a separate chat message.
-func (ex *agentLoopRunTurnToolsExecute) emitToolExecStart(callID string) {
+// announceCall shows the call in the chat: the start event and, in a chat
+// app, the tool line. A call that starts is announced by startCall, once its
+// start is admitted, so a call that Stop skips is never shown as started
+// (#2310 FR-36). The refusals that end a prepared call before its start (the
+// rate limit and the repeated-failure breaker) announce it here, as before.
+// A step of browser_steps is not announced: its whole call was.
+func (ex *agentLoopRunTurnToolsExecute) announceCall(tc providers.ToolCall) {
+	if ex.step != nil {
+		return
+	}
+	ex.announceStart(tc)
+	ex.sendToolFeedback(tc)
+}
+
+// announceStart emits the start event of the call. It can wait for a log or a
+// browser, so it is never called with a lock held.
+func (ex *agentLoopRunTurnToolsExecute) announceStart(tc providers.ToolCall) {
 	toolExecSID := u9ToolExecSessionIDs(ex.rx.rr.rq.ri.rf.rt.ts)
 	ex.rx.rr.rq.ri.rf.rt.al.emitEvent(
 		EventKindToolExecStart,
 		ex.rx.rr.rq.ri.rf.rt.ts.eventMeta("runTurn", "turn.tool.start"),
 		ToolExecStartPayload{
-			ToolCallID: session.ToolCallID(callID),
+			ToolCallID: session.ToolCallID(tc.ID),
 			ChatID:     ex.rx.rr.rq.ri.rf.rt.ts.chatID,
 			// ADR-057 FR-011/FR-012 (W4/W5d, U9): see u9ToolExecSessionIDs
 			// and ToolExecStartPayload.SessionID's doc comments (events.go,
@@ -1278,13 +1324,13 @@ func (ex *agentLoopRunTurnToolsExecute) emitToolExecStart(callID string) {
 	)
 }
 
-// announceCall shows the starting call in the chat.
-func (ex *agentLoopRunTurnToolsExecute) announceCall(tc providers.ToolCall, argsJSON []byte) {
+// sendToolFeedback sends the tool line of the call to a chat app. It waits up
+// to 3 seconds for the bus, so it is never called with a lock held.
+func (ex *agentLoopRunTurnToolsExecute) sendToolFeedback(tc providers.ToolCall) {
 	ts := ex.rx.rr.rq.ri.rf.rt.ts
 	feedbackReachesUser := ex.rx.rr.rq.ri.rf.rt.al.toolFeedbackReachesUser(
 		ex.rx.ctx, steer.BoundarySyncToolText, ts,
 	)
-	ex.emitToolExecStart(tc.ID)
 
 	// Per-channel tool feedback routing (agent-form spec §3.3 / F-01):
 	// only messaging channels emit standalone tool-call messages; webchat,
@@ -1296,7 +1342,7 @@ func (ex *agentLoopRunTurnToolsExecute) announceCall(tc providers.ToolCall, args
 		isMessagingChannel(ts.channel) &&
 		!ex.refuseMainConnectorText(tc.Name) {
 		feedbackPreview := utils.Truncate(
-			string(argsJSON),
+			string(ex.callArgsJSON),
 			ex.rx.rr.rq.ri.cfg.Agents.Defaults.GetToolFeedbackMaxArgsLength(),
 		)
 		feedbackMsg := fmt.Sprintf("[tool] `%s`\n```\n%s\n```", tc.Name, feedbackPreview)
@@ -1320,16 +1366,14 @@ func (ex *agentLoopRunTurnToolsExecute) prepareDispatch(tc providers.ToolCall) a
 		logger.WarnCF("agent", "failed to marshal tool args for preview", map[string]any{"tool": ex.toolName, "error": marshalErr.Error()})
 		argsJSON = []byte("{}")
 	}
-	argsPreview := utils.Truncate(string(argsJSON), 200)
+	argsPreview := ex.toolCallLogPreview(argsJSON)
 	logger.InfoCF("agent", fmt.Sprintf("Tool call: %s(%s)", ex.toolName, argsPreview),
 		map[string]any{
 			"agent_id":  ex.rx.rr.rq.ri.rf.rt.ts.agent.ID,
 			"tool":      ex.toolName,
 			"iteration": ex.rx.rr.rq.ri.rf.rt.iteration,
 		})
-	if ex.step == nil {
-		ex.announceCall(tc, argsJSON)
-	}
+	ex.callArgsJSON = argsJSON
 
 	ex.toolCallID = tc.ID
 	toolIteration := ex.rx.rr.rq.ri.rf.rt.iteration
@@ -1358,12 +1402,13 @@ func (ex *agentLoopRunTurnToolsExecute) prepareDispatch(tc providers.ToolCall) a
 			"tool_call",
 		)
 		if toolRLResult := toolWindow.Allow(); !toolRLResult.Allowed {
+			ex.announceCall(tc)
 			ex.rx.rr.rq.ri.rf.rt.al.recordRateLimitDenial(
 				ex.rx.rr.rq.ri.rf.rt.ts,
 				"agent_tool_calls_per_minute",
 				RateLimitPayload{
 					Scope:             string(security.ScopeAgent),
-					Resource:          "tool_call",
+					Resource:          toolCallLimitResource,
 					PolicyRule:        toolRLResult.PolicyRule,
 					RetryAfterSeconds: toolRLResult.RetryAfterSeconds,
 					AgentID:           ex.rx.rr.rq.ri.rf.rt.ts.agent.ID,
@@ -1557,6 +1602,7 @@ func (ex *agentLoopRunTurnToolsExecute) handleAsyncResult(
 func (ex *agentLoopRunTurnToolsExecute) guardAndDispatch(tc providers.ToolCall) agentLoopRunTurnToolsExecuteFlow {
 	ex.toolCBSig = toolCallSignature(ex.toolName, ex.toolArgs)
 	if cbReason, tripped := ex.rx.rr.rq.ri.rf.rt.ts.toolCircuitBreakerTripped(ex.toolCBSig); tripped {
+		ex.announceCall(tc)
 		errMsg := toolCircuitBreakerDenialMessage(ex.toolName, cbReason)
 		if err := ex.admitAndCheckpoint(toolResultAdmission{
 			Tool: tc.Name, ToolCallID: tc.ID, Content: errMsg, IsError: true, ParallelN: len(ex.rx.rr.normalizedToolCalls),
@@ -1643,6 +1689,14 @@ func (ex *agentLoopRunTurnToolsExecute) guardAndDispatch(tc providers.ToolCall) 
 	// Channels Q2-B: the state a tool checked and showed on its card rides
 	// the context, so the approved arguments are never rewritten (S1).
 	execCtx = tools.WithApprovalPin(execCtx, ex.approvalPin)
+	// A file the call registers for the chat goes into the store this turn
+	// reads from (#2310).
+	execCtx = tools.WithTurnMediaStore(execCtx, ex.rx.rr.rq.ri.turnMediaStore)
+	// The picture connection must not send a request after an accepted Stop;
+	// the turn's context ends only at the hard cut (#2310 FR-16). create_image
+	// builds its sending context from this one, so the value gets through.
+	execCtx = images.WithStopAccepted(execCtx, ex.rx.rr.rq.ri.rf.rt.ts.cancelFired.Load)
+	execCtx = images.WithSendAdmission(execCtx, ex.rx.rr.rq.ri.rf.rt.ts.admitUnlessStopped)
 	if ex.toolName == "create_task" || ex.toolName == "create_plan" {
 		// #2181 B4 / FR-020 (CA-B4-1): a helper's new task or plan (and a
 		// task run's new plan) carries the root person chat, resolved once
@@ -1656,19 +1710,30 @@ func (ex *agentLoopRunTurnToolsExecute) guardAndDispatch(tc providers.ToolCall) 
 		// skill key, checked again by PathHandle.WriteFile.
 		execCtx = tools.WithSkillWriteApproval(execCtx, ex.skillWriteKey)
 	}
-	if ex.autoPin.Run && ex.toctouPolicy == "ask" {
-		// ADR-092 D9 §5.3/§5.5: Auto ran this call without a prompt. Pin the
-		// decision so a RUNS-IF tool re-checks its final path against it,
-		// and record exactly one tool.auto_approved row.
+	if flow, stop := ex.refuseAfterStop(tc); stop {
+		return flow
+	}
+	autoApproved := ex.autoPin.Run && ex.toctouPolicy == "ask"
+	if autoApproved {
+		// ADR-092 D9 §5.3/§5.5: Auto runs this call without a prompt. Pin the
+		// decision so a RUNS-IF tool re-checks its final path against it.
 		execCtx = tools.WithAutoApproved(execCtx, tools.AutoPinForVerdict(ex.toolName, ex.autoPin))
-		ex.rx.rr.rq.ri.rf.rt.al.emitToolAutoApprovedAudit(execCtx, ex.rx.rr.rq.ri.rf.rt.ts, ex.toolName, ex.autoPin)
 	}
 	execCtx = ex.withOtherTools(execCtx, tc)
-	if !ex.startCall(tc, toolStart) {
+	started, stopped := ex.startCall(tc, toolStart)
+	if stopped {
+		return ex.skipAfterStop(tc)
+	}
+	if !started {
 		ex.rx.rr.rq.ri.turnStatus = TurnEndStatusAborted
 		ex.rx.ret0, ex.rx.ret1 = ex.rx.rr.rq.ri.rf.rt.al.abortTurn(ex.rx.rr.rq.ri.rf.rt.ts, "before_tool_exec", hardInterruptAbortReason)
 		ex.ret0 = agentLoopRunTurnToolsReturn
 		return agentLoopRunTurnToolsExecuteReturn
+	}
+	if autoApproved {
+		// Exactly one tool.auto_approved row, and only for a call whose start
+		// was admitted: a call that Stop skipped did not run under Auto.
+		ex.rx.rr.rq.ri.rf.rt.al.emitToolAutoApprovedAudit(execCtx, ex.rx.rr.rq.ri.rf.rt.ts, ex.toolName, ex.autoPin)
 	}
 	ex.toolResult = ex.executeOrPreRefused(execCtx)
 	ex.toolDuration = time.Since(toolStart)
@@ -1872,6 +1937,7 @@ func (ex *agentLoopRunTurnToolsExecute) deliverToolOutput() {
 			WorkspaceID: ex.rx.rr.rq.ri.rf.rt.ts.opts.WorkspaceID,
 			SessionID:   ex.rx.rr.rq.ri.rf.rt.ts.transcriptSessionID,
 			Parts:       parts,
+			ToolCallID:  ex.createdPictureCallID(),
 		}
 		// ADR-091 boundary 4 (FR-B-001): a steered
 		// session's media is persisted to its own transcript (untouched
@@ -1880,7 +1946,10 @@ func (ex *agentLoopRunTurnToolsExecute) deliverToolOutput() {
 		// audienceFor also calls steer.BoundaryObserver.Observe before this
 		// decision is acted on (FR-B-014).
 		mediaAudience := ex.rx.rr.rq.ri.rf.rt.al.audienceFor(ex.rx.ctx, steer.BoundaryMedia, ex.rx.rr.rq.ri.rf.rt.ts.transcriptSessionID)
-		if mediaAudience != steer.AudienceUser {
+		if !ex.admitHandover() {
+			logger.InfoCF("agent", "Created picture not handed over: Stop was accepted",
+				map[string]any{"tool": ex.toolName, "tool_call_id": ex.toolCallID})
+		} else if mediaAudience != steer.AudienceUser {
 			logger.DebugCF("agent", "Steered session: media contained (not sent to a channel)",
 				map[string]any{"tool": ex.toolName, "session_id": ex.rx.rr.rq.ri.rf.rt.ts.transcriptSessionID})
 		} else if ts := ex.rx.rr.rq.ri.rf.rt.ts; ex.rx.rr.rq.ri.rf.rt.al.mainConnectorTurn(ts.channel, ts.transcriptSessionID) {
@@ -1896,10 +1965,11 @@ func (ex *agentLoopRunTurnToolsExecute) deliverToolOutput() {
 				note = base + "\n" + note
 			}
 			ex.toolResult.ForLLM = note
+			ex.pictureKeptInMain = ex.toolResult.CreatedPicture != nil
 			logger.DebugCF("agent", "Main connector turn: media kept in the conversation (not sent)",
 				map[string]any{"tool": ex.toolName, "channel": ts.channel, "session_id": ts.transcriptSessionID})
 		} else if ex.rx.turnChannelManager != nil && ex.rx.rr.rq.ri.rf.rt.ts.channel != "" && !constants.IsInternalChannel(ex.rx.rr.rq.ri.rf.rt.ts.channel) {
-			if err := ex.rx.turnChannelManager.SendMedia(ex.rx.ctx, outboundMedia); err != nil {
+			if err := ex.rx.turnChannelManager.SendMedia(ex.handoverContext(), outboundMedia); err != nil {
 				logger.WarnCF("agent", "Failed to deliver tool media",
 					map[string]any{
 						"agent_id": ex.rx.rr.rq.ri.rf.rt.ts.agent.ID,
@@ -1908,14 +1978,21 @@ func (ex *agentLoopRunTurnToolsExecute) deliverToolOutput() {
 						"chat_id":  ex.rx.rr.rq.ri.rf.rt.ts.chatID,
 						"error":    err.Error(),
 					})
-				ex.toolResult = tools.ErrorResult(fmt.Sprintf("failed to deliver attachment: %v", err)).WithError(err)
+				if !ex.pictureNotShown() {
+					ex.toolResult = tools.ErrorResult(fmt.Sprintf("failed to deliver attachment: %v", err)).WithError(err)
+				}
+			} else {
+				ex.pictureHandedOver()
 			}
 		} else if ex.rx.rr.rq.ri.rf.rt.al.bus != nil {
-			ex.rx.rr.rq.ri.rf.rt.al.bus.PublishOutboundMedia(ex.rx.ctx, outboundMedia)
+			ex.mediaPublished(ex.rx.rr.rq.ri.rf.rt.al.bus.PublishOutboundMedia(ex.handoverContext(), outboundMedia))
 		}
-		ex.toolResult.ArtifactTags = buildArtifactTags(ex.rx.rr.rq.ri.turnMediaStore, ex.toolResult.Media)
+		if ex.toolResult.CreatedPicture == nil {
+			ex.toolResult.ArtifactTags = buildArtifactTags(ex.rx.rr.rq.ri.turnMediaStore, ex.toolResult.Media)
+		}
 	}
 	ex.deliverPreviewThumbnails()
+	ex.writeCreatedPictureLine()
 
 	userContent := toolResultUserContent(
 		ex.toolName,

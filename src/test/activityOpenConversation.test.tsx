@@ -336,6 +336,7 @@ describe('Activity Open (#2424)', () => {
   it('offers Try again when the child detail never answers, then opens that same child', async () => {
     const { socket, since, attempts } = await openChildWithNoDetailAnswer()
     await advanceDetailClock(SESSION_DETAIL_WAIT_MS)
+    expect(attempts[0]?.aborted, 'the 20,000 ms deadline must abort the original child detail request before Retry').toBe(true)
     expectDetailTimeout()
     const retry = within(screen.getByRole('main')).getByRole('button', { name: /^Try again$/u })
     expect(retry).toBeVisible()

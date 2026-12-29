@@ -4,6 +4,7 @@
 // The real app/frame owner/merger must commit that snapshot and draw nothing for
 // the bookkeeping record -- but an empty row that carries an outcome (e.g. a
 // saved interrupted reply) must keep its explanation. Both list implementations.
+import { llmErrorUserMessages } from '@/lib/api/generated/llm-error-messages'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, render, screen } from '@testing-library/react'
 import { QueryClientProvider } from '@tanstack/react-query'
@@ -26,7 +27,7 @@ let layout: ReturnType<typeof installHistoryLayout> | undefined
 afterEach(async () => {
   await stopHistory(app); app = undefined
   layout?.restore(); layout = undefined
-  act(() => useChatPreferencesStore.setState({ verboseChatEnabled: false }))
+  act(() => useChatPreferencesStore.setState({ detailLevel: 'normal' }))
   await drainVirtualScrollTimer()
 })
 
@@ -49,13 +50,17 @@ describe('content-less sources in a WS snapshot', () => {
   for (const list of ['plain', 'virtual'] as const) {
     for (const verbose of [false, true]) {
       it(`${list} list: a turn-start bookkeeping record draws no bubble (Verbose ${verbose ? 'on' : 'off'})`, async () => {
-        act(() => useChatPreferencesStore.setState({ verboseChatEnabled: verbose }))
-        const row = await open(entry(2, { role: 'assistant', content: '' }), list)
+        await open(entry(2, { role: 'assistant', content: '' }), list)
+        // Opening the app puts the level back to Normal, so set it once the rows are drawn.
+        act(() => useChatPreferencesStore.setState({ detailLevel: verbose ? 'verbose' : 'normal' }))
+        expect(useChatPreferencesStore.getState().detailLevel, 'positive control: the level is in force').toBe(verbose ? 'verbose' : 'normal')
+        const row = screen.getByRole('region', { name: 'Conversation history' }).querySelector(`[data-history-position="${pos(2)}"]`)!
+        expect(row, 'positive instrument: the middle group still has its reader row').not.toBeNull()
         expect(row.textContent?.trim(), 'the turn-start record draws no visible text').toBe('')
         expect(row.querySelector('button'), 'no Copy or other control for an empty record').toBeNull()
       })
     }
-    it(`${list} list: an empty saved REST reply that was interrupted keeps its "(interrupted)" explanation`, async () => {
+    it(`${list} list: an empty saved REST reply that was interrupted keeps its Stop explanation`, async () => {
       // REST adapter -> renderer: status survives without a truncated flag.
       resetStage1App()
       const network = new Stage1Network()
@@ -75,7 +80,7 @@ describe('content-less sources in a WS snapshot', () => {
         expect(screen.getByText('LATER_ANSWER'), 'positive instrument: the REST page rendered').toBeTruthy()
         const row = screen.getByRole('region', { name: 'Conversation history' }).querySelector(`[data-history-position="${pos(2)}"]`)
         expect(row, 'positive instrument: the interrupted group has its own reader row').not.toBeNull()
-        expect(row!.textContent, 'an outcome-bearing empty row is not silent').toContain('(interrupted)')
+        expect(row!.textContent, 'an outcome-bearing empty row is not silent').toContain(llmErrorUserMessages.turn_canceled)
       } finally {
         await stopStage1App()
         if (list === 'plain') vi.unstubAllGlobals()

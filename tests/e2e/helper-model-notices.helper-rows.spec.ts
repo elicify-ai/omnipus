@@ -65,7 +65,7 @@ for (const duplicateNames of [false, true]) {
       expect(ownBefore?.retry_after_seconds).toBe(20);
       await recoverHelper(scene);
       const ownIndicator = page.getByTestId('provider-retry-indicator').first();
-      await expectPainted(ownIndicator, /^openrouter is rate-limiting.*attempt/);
+      await expectPainted(ownIndicator, /^OpenRouter answered with an error: "main model is temporarily rate limited"\. Retrying in .*attempt/);
       expect(scene.traffic.frames.filter(f => f.type === 'provider_retry' && !f.child_session_id && f.session_id === scene.root.id), 'helper recovery cannot restart the root retry time').toEqual([ownBefore]);
       scene.provider.finish[0].resolve();
       await expect.poll(() => ended(scene), { timeout: 40_000 }).toBe('done');
@@ -98,7 +98,7 @@ test('four helpers: first-three order, truthful summary and promotion; 320px com
     await expect.poll(() => visibleNamed(page, 'Helper 3', 'Retrying')).toEqual([]);
     await expectPainted(page.getByText('1 more helper has a model notice', { exact: true }), '1 more helper has a model notice');
     await page.setViewportSize({ width: 320, height: 800 });
-    const measured = await visibleNamedRows(page, longName, 'Retrying automatically');
+    const measured = await visibleNamedRows(page, longName, 'Retrying in');
     expect(measured, 'FR-009: one painted long-name row before reflow measurement').toHaveLength(1);
     const lineCount = measured[0].lines;
     expect(lineCount, 'FR-009: the maximum-length helper name wraps onto multiple lines at 320px').toBeGreaterThan(1);
@@ -152,7 +152,7 @@ for (const roster of ['missing', 'loading', 'failed'] as const) {
       if (roster === 'loading') expect(heldRosterRequests, 'one real roster query remains pending').toBe(1);
       await scene.releaseFailures();
       await expectNamed(scene, 'Helper');
-      const rows = await visibleNamed(page, 'Helper', 'Retrying automatically');
+      const rows = await visibleNamed(page, 'Helper', 'Retrying in');
       expect(rows, 'FR-005: exact fallback prefix belongs to one visible notice').toHaveLength(1);
       for (const id of [scene.agents[0].id, scene.children[0].id]) expect(rows[0], 'FR-005: named notice never exposes an identity').not.toContain(id);
     } finally { await scene.close(); }
@@ -210,12 +210,12 @@ test('ordered real held end removes only its helper; two rows become one and rep
   const scene = await createNoticeScene(page, info, { script: 'retry', helperWaits: [60, 120], count: 2, duplicateNames: true });
   try {
     await scene.releaseFailures();
-    await expect.poll(() => visibleNamed(page, 'Researcher', 'Retrying automatically'), {
+    await expect.poll(() => visibleNamed(page, 'Researcher', 'Retrying in'), {
       message: 'FR-005/007: two real same-name helper turns are separately visible', timeout: 2_000,
     }).toHaveLength(2);
     await afterRealWait(scene, 2);
-    const oldClause = 'Retrying automatically in 0:[0-5][0-9] ';
-    const survivorClause = 'Retrying automatically in (?:1:[0-5][0-9]|2:00) ';
+    const oldClause = 'Retrying in 0:[0-5][0-9] ';
+    const survivorClause = 'Retrying in (?:1:[0-5][0-9]|2:00) ';
     await expectNamed(scene, 'Researcher', oldClause);
     await expectNamed(scene, 'Researcher', survivorClause);
     const old = scene.traffic.frames.find(f => f.type === 'provider_retry' && f.child_session_id === scene.children[0].id);
@@ -230,14 +230,14 @@ test('ordered real held end removes only its helper; two rows become one and rep
       'positive delivery instrument: both real retries were forwarded to the page').toEqual(scene.children.map(c => c.id));
     expect(scene.link.forwarded.filter(f => f.type === 'provider_status' && f.state === 'ended' && f.turn_id === old!.turn_id),
       'FR-006 delivery control: no old end is forwarded on ANY owned socket before release').toEqual([]);
-    await expect.poll(() => visibleNamed(page, 'Researcher', 'Retrying automatically'),
+    await expect.poll(() => visibleNamed(page, 'Researcher', 'Retrying in'),
       { message: 'FR-005/006: both rows remain until ordered ended delivery', timeout: 2_000 }).toHaveLength(2);
     const suffix = scene.link.deliverHeldEnd();
     const end = suffix.find(f => f.type === 'provider_status' && f.state === 'ended' && f.turn_id === old!.turn_id);
     expect(end?.seq, 'positive control: the real held end retains its original server sequence').toEqual(expect.any(Number));
     expect(scene.link.forwarded.filter(f => f.type === 'provider_status' && f.state === 'ended' && f.turn_id === old!.turn_id),
       'FR-006 delivery control: the exact original end is forwarded once, only on release').toEqual([end]);
-    await expect.poll(() => visibleNamed(page, 'Researcher', 'Retrying automatically'),
+    await expect.poll(() => visibleNamed(page, 'Researcher', 'Retrying in'),
       { message: 'FR-006/007: ordered end leaves exactly the other helper turn', timeout: 2_000 }).toHaveLength(1);
     expect(await visibleNamed(page, 'Researcher', oldClause)).toEqual([]);
     await expectNamed(scene, 'Researcher', survivorClause);
@@ -249,7 +249,7 @@ test('ordered real held end removes only its helper; two rows become one and rep
     await reloadCountdownPair(scene, info, 'ordered-survivor', [1], 1);
     await expect.poll(() => scene.traffic.frames.slice(before).filter(f => f.type === 'catch_up_complete').length,
       { message: 'positive control: actual server replay completed after reload' }).toBeGreaterThan(0);
-    await expect.poll(() => visibleNamed(scene.page, 'Researcher', 'Retrying automatically'),
+    await expect.poll(() => visibleNamed(scene.page, 'Researcher', 'Retrying in'),
       { message: 'FR-008: replay retains exactly the still-active turn', timeout: 2_000 }).toHaveLength(1);
     expect(await visibleNamed(scene.page, 'Researcher', oldClause)).toEqual([]);
     await expectNamed(scene, 'Researcher', survivorClause);

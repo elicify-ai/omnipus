@@ -36,7 +36,7 @@ func TestPDFCatalogError_ModelIdentityReachesDisplayContract(t *testing.T) {
 	// getLLMErrorDisplay consumes the code catalogue unless this existing
 	// explicit trust marker is set. Merely naming the model in Message does
 	// not prove the bubble can show it. Never broaden raw-provider trust.
-	assert.Equal(t, true, wire.ProviderMessage != nil && *wire.ProviderMessage, "M1: live C1 must be marked as controller-authored display copy, not replaced with 'this model'")
+	assert.Equal(t, true, wire.MessageAssembled != nil && *wire.MessageAssembled, "M1: live C1 must be marked as controller-authored display copy, not replaced with 'this model'")
 	fresh, err := session.NewUnifiedStoreWithHome(filepath.Join(home, "sessions"), home)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, fresh.Close()) })

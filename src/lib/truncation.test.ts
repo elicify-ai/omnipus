@@ -1,8 +1,8 @@
+import { llmErrorUserMessages } from '@/lib/api/generated/llm-error-messages'
 import { describe, it, expect } from 'vitest'
 import {
   normalizeTruncationReason,
   getMessageStatusSuffix,
-  INTERRUPTED_SUFFIX_TEXT,
   CUT_OFF_SUFFIX_TEXT,
 } from './truncation'
 
@@ -36,16 +36,16 @@ describe('getMessageStatusSuffix (ADR-087 D1)', () => {
     expect(getMessageStatusSuffix({ role: 'assistant', status: 'done' })).toBeNull()
   })
 
-  it('returns the interrupted suffix for status:"interrupted" (FR-21, pre-existing)', () => {
+  it('returns the Stop sentence for status:"interrupted" (FR-21, pre-existing)', () => {
     expect(getMessageStatusSuffix({ role: 'assistant', status: 'interrupted' })).toBe(
-      INTERRUPTED_SUFFIX_TEXT,
+      llmErrorUserMessages.turn_canceled,
     )
   })
 
-  it('returns the interrupted suffix for truncationReason:"cancelled" even when status is not "interrupted"', () => {
+  it('returns the Stop sentence for truncationReason:"cancelled" even when status is not "interrupted"', () => {
     expect(
       getMessageStatusSuffix({ role: 'assistant', status: 'done', truncationReason: 'cancelled' }),
-    ).toBe(INTERRUPTED_SUFFIX_TEXT)
+    ).toBe(llmErrorUserMessages.turn_canceled)
   })
 
   it('returns the cut-off suffix for truncationReason:"max_output_tokens"', () => {
@@ -61,7 +61,7 @@ describe('getMessageStatusSuffix (ADR-087 D1)', () => {
       status: 'interrupted',
       truncationReason: 'max_output_tokens',
     })
-    expect(suffix).toBe(INTERRUPTED_SUFFIX_TEXT)
+    expect(suffix).toBe(llmErrorUserMessages.turn_canceled)
     expect(suffix).not.toBe(CUT_OFF_SUFFIX_TEXT)
   })
 })

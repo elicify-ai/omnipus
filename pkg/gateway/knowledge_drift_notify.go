@@ -129,11 +129,11 @@ func knowledgeDriftMessage(r knowledge.DriftReport) (title, body string) {
 	title = fmt.Sprintf("Search index for %q was out of date", folder)
 
 	var b strings.Builder
-	b.WriteString("Omnipus checks each knowledge base against its folder on a schedule. ")
+	b.WriteString("Each knowledge base is checked against its folder on a schedule. ")
 	fmt.Fprintf(&b, "This check found that its search index for %s no longer matched the folder: ", r.Root)
 	b.WriteString(knowledgeDriftFindingsSentence(r))
-	b.WriteString(" Your files were not changed — only Omnipus's own index of them was wrong. ")
-	b.WriteString("It is re-reading the folder now; search results for this knowledge base may be incomplete until that finishes.")
+	b.WriteString(" Your files were not changed — only the search index of them was wrong. ")
+	b.WriteString("The folder is being re-read now; search results for this knowledge base may be incomplete until that finishes.")
 	return title, b.String()
 }
 

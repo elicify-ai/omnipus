@@ -1,48 +1,100 @@
 package gateway
 
 import (
-	"log/slog"
+	"fmt"
 
-	"github.com/elicify-ai/omnipus/pkg/notifications"
+	"github.com/elicify-ai/omnipus/pkg/agent"
+	"github.com/elicify-ai/omnipus/pkg/api/generated"
+	"github.com/elicify-ai/omnipus/pkg/session"
 )
 
-// publishStopNotice reports a Stop operation, never the end of a chat turn.
-// It is the existing Stop outcome notice, kept as it works today until
-// landing 2 replaces it with the §11.2 chat line (Chief Architect ruling
-// 2026-12-02 on D68; spec §1.6 Out). It goes through the notification router
-// as a stop_notice entry for the person who pressed Stop only, opening the
-// chat it concerns. It has no coalesce key: every failed Stop makes its own
-// new unread entry (Chief Architect ruling 2026-12-02 12:33Z); the session hub must not turn it into a chat error or
-// attach a session sequence number.
-func (h *WSHandler) publishStopNotice(wc *wsConn, sessionID, class, title, body, severity string) {
-	if wc == nil || wc.userID == "" {
-		// No authenticated recipient: do not replace it with a broadcast or
-		// widen the audience of this Stop. Its original outcome still returns
-		// through the calling Stop path; keep the operational trace.
-		logsafeWarn("ws: Stop notice has no recipient", "session_id", sessionID, "class", class, "message", body)
-		return
+// Stop outcome sentences (notifications spec §11.2, §13.2; landing-2 spec
+// FR-L2-1). Each Stop outcome is one warning line in the chat where Stop
+// was pressed, never a centre entry or a pop-up (§6/D68).
+const (
+	stopLinePartial = "I couldn't stop all of this reply's work: some of it could not be reached and may still be running. Press Stop again."
+	stopLineSettled = "I couldn't finish stopping this reply because its state could not be saved. Press Stop again; if this repeats, check the server's storage."
+	stopLineLatch   = "I found nothing running to stop before the Stop request ran out of time. If this reply is still working, press Stop again."
+	stopLineFailed  = "I couldn't complete the Stop request. Press Stop again; if it repeats, please report it to the Omnipus.ai team."
+)
+
+// stopLineApproved is the outcome sentence for n tool requests Stop could
+// not withdraw because they were already approved.
+func stopLineApproved(n int) string {
+	return fmt.Sprintf("Stop couldn't withdraw tool requests you had already approved: %d of them may already have run. Check their results in this chat.", n)
+}
+
+// publishStopLine reports a Stop outcome as one warning system line in the
+// chat where Stop was pressed (notifications spec §7.5, §11.2; FR-L2-1…3).
+// The line is created once and saved to that chat's transcript first, then
+// that same line is published through the chat's hub, so every tab on the
+// chat sees it in order and a reload shows it. Only the line waits for its
+// own save; the Stop has already acted. A save failure leaves one ERROR
+// naming the session, the line and the outcome class, and the live line
+// still goes out (FR-L2-2). The line belongs to the chat, not to a person:
+// it is sent with or without a signed-in user. A Stop with no session has
+// no chat to tell: nothing is stored or sent, and one ERROR names who
+// pressed Stop and the class.
+func (h *WSHandler) publishStopLine(wc *wsConn, sessionID, class, text string) {
+	recipient := ""
+	if wc != nil {
+		recipient = wc.userID
 	}
 	if sessionID == "" {
-		// A Stop with no session (a latch expiry with no session) has no chat
-		// to open: store nothing, push nothing, and leave one ERROR naming who
-		// would have been told and which Stop outcome it was (Chief Architect
-		// ruling 2026-12-02 14:13Z).
-		slog.Error("ws: Stop notice has no session; no centre entry",
-			"recipient", wc.userID, "class", class, "title", title, "message", body)
+		logsafeError("ws: Stop outcome has no chat to show it in; no line sent",
+			"recipient", recipient, "class", class)
 		return
 	}
-	if h.notifStore == nil {
-		logsafeError("ws: Stop notification store unavailable; no centre entry",
-			"session_id", sessionID, "recipient", wc.userID, "class", class, "message", body)
+	line := agent.NewSystemLine("warning", "normal", text)
+	var store *session.UnifiedStore
+	if h.agentLoop != nil {
+		store = h.agentLoop.ResolveSessionStore(sessionID)
+	}
+	if err := agent.SaveSystemLine(store, sessionID, line); err != nil {
+		logsafeError("ws: Stop line not saved to the chat transcript",
+			"session_id", sessionID, "line_id", line.LineId, "line_type", line.LineType, "class", class, "error", err)
+	}
+	h.publishSystemLineFrame(sessionID, line)
+}
+
+// publishSystemLineFrame sends line live to the chat sessionID through its
+// hub, which numbers the frame.
+func (h *WSHandler) publishSystemLineFrame(sessionID string, line generated.SystemLine) {
+	h.hubPublishFrame(sessionID, string(generated.WsFrameTypeSystemLine), generated.SystemLineFrame{
+		Type:      string(generated.WsFrameTypeSystemLine),
+		SessionId: sessionID,
+		Line:      line,
+	}, nil)
+}
+
+// hubSystemLine sends a line the agent created and saved
+// (agent.EventKindSystemLine) to its chat.
+func (h *WSHandler) hubSystemLine(evt agent.Event) {
+	p, ok := evt.Payload.(agent.SystemLinePayload)
+	if !ok {
+		logsafeWarn("ws: system_line dropped: unexpected payload type",
+			"payload_type", fmt.Sprintf("%T", evt.Payload), "turn_id", evt.Meta.TurnID, "session_key", evt.Meta.SessionKey)
 		return
 	}
-	ev := notifications.Event{
-		Kind:     notifications.TypeStopNotice,
-		Title:    title,
-		Body:     body,
-		Severity: severity,
-		Target:   notifications.Target{Screen: notifications.ScreenChat, SessionID: sessionID},
-		Audience: notifications.Audience{Scope: notifications.AudienceUser, Owner: wc.userID},
+	if p.SessionID == "" {
+		logsafeWarn("ws: system_line dropped: no chat for the line",
+			"line_id", p.Line.LineId, "line_type", p.Line.LineType, "turn_id", evt.Meta.TurnID)
+		return
 	}
-	deliverNotifications(h.notificationEmitter(), h.notifStore.Notify(ev))
+	h.publishSystemLineFrame(p.SessionID, p.Line)
+}
+
+// savedSystemLineFrame turns a saved system line back into the frame that
+// was sent live, with the same line_id and content, so history and a reload
+// show the line once with its live content (notifications spec §7.5, S-55).
+func savedSystemLineFrame(sessionID string, entry session.TranscriptEntry) (generated.SystemLineFrame, bool) {
+	line, ok := agent.SystemLineFromEntry(entry)
+	if !ok {
+		return generated.SystemLineFrame{}, false
+	}
+	return generated.SystemLineFrame{
+		Type:      string(generated.WsFrameTypeSystemLine),
+		SessionId: sessionID,
+		Line:      line,
+	}, true
 }

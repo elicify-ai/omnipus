@@ -320,9 +320,22 @@ func writeSavedNotRefreshed(w http.ResponseWriter, text string, keys []configKey
 func (a *restAPI) safeUpdateConfigJSONRecorded(
 	source applyFailedSource, mutate func(m map[string]any) error, changedKeys func() []configKeyPath,
 ) (applyFailedTicket, error) {
+	return a.safeUpdateConfigJSONRecordedAfter(source, nil, mutate, changedKeys)
+}
+
+// safeUpdateConfigJSONRecordedAfter is safeUpdateConfigJSONRecorded with a
+// first step: first runs under configMu, before config.json is locked. A
+// writer reads there what is in use now, so that what it read and what it
+// writes belong to one turn among the writers. nil runs nothing.
+func (a *restAPI) safeUpdateConfigJSONRecordedAfter(
+	source applyFailedSource, first func(), mutate func(m map[string]any) error, changedKeys func() []configKeyPath,
+) (applyFailedTicket, error) {
 	store := a.pairingOrderStore()
 	a.configMu.Lock()
 	defer a.configMu.Unlock()
+	if first != nil {
+		first()
+	}
 	return a.updateConfigJSONRecordedLocked(store, source, mutate, changedKeys)
 }
 
