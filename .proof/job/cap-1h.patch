@@ -1,0 +1,13 @@
+--- a/pkg/tools/browser/webrtc/media_forward.go	2026-12-29 13:25:08.223906739 +0000
++++ b/pkg/tools/browser/webrtc/media_forward.go	2026-12-29 13:25:34.892909926 +0000
+@@ -133,8 +133,8 @@
+ 			}
+ 			// A long idle period must not jump by half the RTP serial space
+ 			// (or wrap several times), which makes old frames compare newer.
+-			if elapsed > time.Second {
+-				elapsed = time.Second
++			if elapsed > time.Hour {
++				elapsed = time.Hour
+ 			}
+ 			ticks := uint32(elapsed.Seconds() * float64(f.clockRate))
+ 			if ticks == 0 {
