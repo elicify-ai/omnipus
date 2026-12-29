@@ -1,0 +1,236 @@
+const causeWindow = 5 * time.Second
+const causeRefusal = "Cannot capture a tab with an active stream."
+
+type causeEvent struct {
+ T int64 `json:"t"`
+ Ticket int `json:"ticket"`
+ TabID int `json:"tabId"`
+ Stage string `json:"stage"`
+ API string `json:"api,omitempty"`
+ Name string `json:"name,omitempty"`
+ Message string `json:"message,omitempty"`
+ SampledAt int64 `json:"sampledAt,omitempty"`
+ ChromeEventTime float64 `json:"chromeEventTime,omitempty"`
+ Blank bool `json:"blank,omitempty"`
+ Rows []struct { TabID int `json:"tabId"`; Status string `json:"status"` } `json:"rows,omitempty"`
+}
+
+type causePage struct { Found bool `json:"found"`; TabID int `json:"tabId"`; Events []causeEvent `json:"events"`; ReadError string `json:"read_error,omitempty"` }
+
+func causeReadPage(cs *CaptureSession, target string, start int64) causePage {
+ cs.mu.Lock(); tab := cs.tabCtx; cs.mu.Unlock()
+ if tab == nil { return causePage{ReadError:"encoder target absent"} }
+ targetJS, _ := json.Marshal(target)
+ script := fmt.Sprintf(`(async()=>{
+   if (!window.__stallCause) return {found:false,events:[]};
+   const eventList = [...window.__stallCause.events];
+   const target = (await chrome.debugger.getTargets()).find(e=>e.id===%s);
+   if (!target) return {found:false, events:[]};
+   return {found:true,tabId:target.tabId,events:eventList.filter(e=>e.t >= %d && (e.tabId===target.tabId || e.tabId===-1))};
+ })()`, string(targetJS), start)
+ ctx, stop := context.WithTimeout(tab, 1800*time.Millisecond); defer stop()
+ var page causePage
+ if runTab(ctx, evaluateScript(script,&page,chromedp.EvalAwaitPromise)) != nil { page.ReadError = "encoder history CDP read failed" }
+ return page
+}
+
+func causeNotice(t *testing.T, label string, data map[string]any) {
+ t.Helper()
+ encoded, err := json.Marshal(data); require.NoError(t,err)
+ fmt.Printf("CAUSE_%s %s\n", label, encoded)
+}
+
+func causeArm(t *testing.T, v stallToneViewer) {
+ t.Helper()
+ runStallToneCDP(t,v.tab,evaluateScript(stallViewerWatch,nil))
+}
+
+func causeMeter(v stallToneViewer) (stallMeter,error) {
+ p, stop := context.WithTimeout(v.tab, 1200*time.Millisecond); defer stop()
+ var m stallMeter
+ err := runTab(p, evaluateScript("window.stallMeter",&m))
+ return m,err
+}
+
+func causeReadUntil(v stallToneViewer, deadline time.Time, want int) (stallMeter,error) {
+ var m stallMeter
+ for {
+  var err error; m,err = causeMeter(v)
+  if err != nil { return m,err }
+  if (want==880 && m.Blue!=0)||(want==440 && m.Red!=0)||(want==-1 && m.Blank!=0)||!time.Now().Before(deadline) { return m,nil }
+  time.Sleep(80*time.Millisecond)
+ }
+}
+
+func causeMode(rep int) string {
+ if forced:=os.Getenv("CAUSE_MODE"); forced!="" { return forced }
+ if rep%8==4 { return "panel_blank" }
+ if rep%8==5 { return "link" }
+ if rep%8==6 { return "agent" }
+ if rep%8==7 { return "agent_unanswered" }
+ return "race"
+}
+
+func stallOpenCase(t *testing.T, f *stallToneFixture, panel string, v stallToneViewer, trace *stallSignals, n int) bool {
+ t.Helper()
+ mode, arm, block := causeMode(n), os.Getenv("CAUSE_ARM"), os.Getenv("STALL_BLOCK")
+ causeArm(t,v)
+ start := time.Now()
+ ctx, done := context.WithTimeout(context.Background(), 20*time.Second); defer done()
+ var target context.Context
+ var tabID string
+ want := 880
+ navigationStart := int64(0)
+ switch mode {
+ case "race", "panel_blank":
+  opened, err := f.manager.OpenTabContext(ctx,panel); require.NoError(t,err); require.True(t,opened.Active)
+  tabID=opened.ID
+  target,err=f.manager.Session(panel); require.NoError(t,err)
+  if mode=="race" {
+    navigationStart=time.Now().UnixMilli()
+    runStallToneCDP(t,target,tabStep(chromedp.Navigate(f.fixtureSite+"/b-loading")))
+    startStallTone(t,target,"b-loading")
+    runStallToneCDP(t,target,evaluateScript(`document.body.style.background="#2020d0"`,nil))
+  } else { want=-1 }
+ case "agent", "agent_unanswered":
+  opened,err:=f.manager.openTab(ctx,panel); require.NoError(t,err); tabID,target=opened.ID,opened.entry.ctx
+  navigationStart=time.Now().UnixMilli()
+  if mode=="agent" { runStallToneCDP(t,target,tabStep(chromedp.Navigate(f.fixtureSite+"/b"))); startStallTone(t,target,"b") } else {
+    want=-1
+    url,_:=json.Marshal(f.fixtureSite+"/unanswered")
+    // Leave the browser alive while the new address never commits a document.
+    runStallToneCDP(t,target,evaluateScript(`void setTimeout(()=>location.href=`+string(url)+`,0)`,nil))
+  }
+ case "link":
+  old,err:=f.manager.Session(panel); require.NoError(t,err)
+  navigationStart=time.Now().UnixMilli()
+  runStallToneCDP(t,old,evaluateScript(`(()=>{let a=document.createElement('a');a.id='stall-link';a.href='/b';a.target='_blank';a.textContent='fixture link';document.body.appendChild(a)})()`,nil),tabStep(chromedp.Click(chromedp.CSS("#stall-link"))))
+  var oldTarget=chromedp.FromContext(old).Target.TargetID
+  for limit:=time.Now().Add(4*time.Second); time.Now().Before(limit); time.Sleep(40*time.Millisecond) {
+    active,id,e:=f.manager.activeTargetSnapshot(panel)
+    if e==nil && id!=oldTarget { target=active; tabID=f.manager.tabIDOf(panel,string(id)); break }
+  }
+  require.NotEmpty(t,tabID,"the genuine target=_blank must be adopted before it counts")
+ default: t.Fatalf("unknown opening mode: %s",mode)
+ }
+ targetIdentity := string(chromedp.FromContext(target).Target.TargetID)
+ meter,err := causeReadUntil(v,start.Add(causeWindow),want)
+ require.NoError(t,err,"viewer observer is responsive")
+ pageTrace:=causeReadPage(v.capture,targetIdentity,start.UnixMilli())
+ trace.mu.Lock(); offers,requests:=stallTimes(trace.offers[targetIdentity], start),stallTimes(trace.requests[targetIdentity], start); trace.mu.Unlock()
+ picture:=meter.Blue
+ if want==-1 {
+   picture=meter.Blank
+   if !causeTargetOfferBefore(offers,picture,start) { picture=0 }
+ }
+ status:="ok"
+ refusals:=0
+ for _,e:=range pageTrace.Events { if e.API=="getMediaStreamId" && e.Message==causeRefusal { refusals++ } }
+ if picture==0 { status="no_picture"; if refusals>=2 && len(offers)==0 {status="registry_refusal_no_picture"} }
+ if !pageTrace.Found {status="observer_incomplete"}
+ row:=map[string]any{"arm":arm,"block":block,"repeat":n,"mode":mode,"status":status,"start":start.UnixMilli(),"navigation_call":navigationStart,
+   "picture_ms":stallField(picture,start.UnixMilli()),"blank_ms":stallField(meter.Blank,start.UnixMilli()),"offer_ms":offers,"request_ms":requests,"capture_page":pageTrace}
+ causeNotice(t,"ROW",row)
+ if status=="registry_refusal_no_picture" && arm=="base" {
+   kind:=os.Getenv("CAUSE_RECOVERY")
+   if kind=="" { v,_:=strconv.Atoi(block); kind=[]string{"retry","close_open","reload"}[v%3] }
+   causeRecovery(t,f,panel,v,trace,tabID,target,targetIdentity,kind,arm,block,n)
+ }
+ if status!="ok" { return false }
+ tabs,_,err:=f.manager.ListTabs(panel); require.NoError(t,err); require.NotEmpty(t,tabs)
+ _,err=f.manager.SwitchTabContext(ctx,panel,tabs[0].ID); require.NoError(t,err)
+ _,_,err=f.manager.CloseTabContext(ctx,panel,tabID); require.NoError(t,err)
+ return true
+}
+
+func causeTargetOfferBefore(offers [][]int64,picture int64,start time.Time) bool {
+ if picture==0 { return false }
+ elapsed:=picture-start.UnixMilli()
+ for _,offer:=range offers { if offer[0]<=elapsed { return true } }
+ return false
+}
+
+func causeRecovery(t *testing.T, f *stallToneFixture, panel string, v stallToneViewer, trace *stallSignals, tabID string, target context.Context, identity, kind, arm, block string, n int) {
+ t.Helper()
+ start:=time.Now()
+ ctx, cancel:=context.WithTimeout(context.Background(),8*time.Second); defer cancel()
+ var err error
+ want:=880
+ recoveredIdentity:=identity
+ if kind != "retry" { causeArm(t,v) }
+ switch kind {
+ case "retry":
+  v,err=causeRetryViewer(ctx,f,panel,v)
+  if err==nil { causeArm(t,v) }
+ case "reload":
+  // Same qualified dispatcher as the panel's reload, ending in CDP Page.reload.
+  err=f.manager.live.InputContext(ctx,panel,"stall-viewer",LiveInput{Kind:"reload",TabID:tabID})
+  if err==nil { err=runTab(ctxOnTab(ctx,target),evaluateScript(`document.body.style.background="#2020d0"`,nil)) }
+ case "switch_back":
+  var tabs []Tab
+  tabs,_,err=f.manager.ListTabs(panel)
+  if err==nil && (len(tabs)==0 || tabs[0].ID==tabID) { err=fmt.Errorf("no separate control tab") }
+  if err==nil { _,err=f.manager.SwitchTabContext(ctx,panel,tabs[0].ID) }
+  if err==nil {
+    var control stallMeter
+    control,err=causeReadUntil(v,start.Add(3*time.Second),440)
+    if err==nil && control.Red==0 { err=fmt.Errorf("separate control picture not observed") }
+  }
+  if err==nil { _,err=f.manager.SwitchTabContext(ctx,panel,tabID) }
+ case "close_open":
+  _,_,err=f.manager.CloseTabContext(ctx,panel,tabID)
+  if err==nil { _,err=f.manager.OpenTabContext(ctx,panel) }
+  if err==nil {
+    _,id,targetErr:=f.manager.activeTargetSnapshot(panel)
+    err=targetErr
+    recoveredIdentity=string(id)
+  }
+  want=-1 // new tab, intentionally no immediate nav; this is a different target
+ default:
+  t.Fatalf("unknown recovery: %s",kind)
+ }
+ var picture int64
+ if err==nil {
+  m,probeErr:=causeReadUntil(v,start.Add(8*time.Second),want)
+  err=probeErr
+  picture=m.Blue; if want==-1 { picture=m.Blank }
+ }
+ trace.mu.Lock(); offers:=stallTimes(trace.offers[recoveredIdentity],start); trace.mu.Unlock()
+ proved:=causeTargetOfferBefore(offers,picture,start) && (kind!="close_open" || recoveredIdentity!=identity)
+ row:=map[string]any{"arm":arm,"block":block,"repeat":n,"action":kind,"success":err==nil && proved,
+   "elapsed_ms":stallField(picture,start.UnixMilli()),"observed_ms":time.Since(start).Milliseconds(),"operation_error":err!=nil,
+   "recovery_offer_ms":offers,"replacement_target":recoveredIdentity!=identity,
+   "original_capture_page":causeReadPage(v.capture,identity,start.UnixMilli())}
+ causeNotice(t,"RECOVERY",row)
+}
+
+func ctxOnTab(parent, tab context.Context) context.Context {
+ // Preserve the actual target executor while enforcing the recovery deadline.
+ deadline,_:=parent.Deadline()
+ ctx,cancel:=context.WithDeadline(tab,deadline)
+ context.AfterFunc(parent,cancel)
+ return ctx
+}
+
+func causeRetryViewer(ctx context.Context, f *stallToneFixture, panel string, original stallToneViewer) (stallToneViewer,error) {
+ // Product Retry opens a new panel connection; the gateway cleans up the
+ // previous handle, reattaches, refreshes geometry, then waits for a picture.
+ cs:=original.capture
+ m:=f.manager
+ m.live.Detach(panel,"stall-viewer"); cs.CleanupViewerOffer(original.handle)
+ if err:=m.live.AttachContext(ctx,panel,"stall-retry",nil,nil);err!=nil {return stallToneViewer{capture:cs},err}
+ if err:=m.live.RefreshCaptureFrameContext(ctx,panel,cs);err!=nil {return stallToneViewer{capture:cs},err}
+ if _,err:=cs.WaitConfirmedFrame(ctx,"",0);err!=nil {return stallToneViewer{capture:cs},err}
+ owner,err:=TabOwnerSession("stall-retry"); if err!=nil {return stallToneViewer{capture:cs},err}
+ tab,err:=f.viewer.Session(sessionKey(f.viewer.BrowsingKey(),owner)); if err!=nil {return stallToneViewer{capture:cs},err}
+ out:=stallToneViewer{tab:tab,capture:cs}
+ bound:=ctxOnTab(ctx,tab)
+ if err=runTab(bound,tabStep(chromedp.Navigate(f.fixtureSite+"/viewer")),tabStep(chromedp.Click(chromedp.CSS("#listen"))));err!=nil {return out,err}
+ var offer string
+ if err=runTab(bound,evaluateScript("window.viewerOffer",&offer,chromedp.EvalAwaitPromise));err!=nil {return out,err}
+ answer,handle,err:=cs.HandleViewerOfferContext(bound,"stall-retry",offer,cs.AddViewer("stall-retry")); if err!=nil {return out,err}
+ if handle!=nil { context.AfterFunc(ctx,func(){cs.CleanupViewerOffer(handle)}) }
+ sdp,_:=json.Marshal(answer)
+ err=runTab(bound,evaluateScript("window.acceptViewerAnswer("+string(sdp)+")",nil,chromedp.EvalAwaitPromise))
+ return out,err
+}

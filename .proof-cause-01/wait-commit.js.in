@@ -1,0 +1,19 @@
+// DIAGNOSTIC ARM ONLY: measure a 300 ms initial-document grace; do not land this permission change.
+const causeSeenTabs = new Set();
+const causeBlank = (url) => !url || url === 'about:blank' || url === 'chrome://newtab/';
+chrome.tabs.onRemoved.addListener((tabId) => causeSeenTabs.delete(tabId));
+function waitForFirstCaptureNavigation(tabId) {
+  if (causeSeenTabs.has(tabId)) return Promise.resolve();
+  causeSeenTabs.add(tabId);
+  return new Promise((resolve) => {
+    const finish = () => { clearTimeout(timer); chrome.webNavigation.onCommitted.removeListener(onCommit); resolve(); };
+    const onCommit = (details) => {
+      if (details.tabId === tabId && details.frameId === 0 && !causeBlank(details.url)) finish();
+    };
+    const timer = setTimeout(finish, 300);
+    chrome.webNavigation.onCommitted.addListener(onCommit);
+    chrome.webNavigation.getFrame({tabId, frameId: 0}).then((frame) => {
+      if (frame && !causeBlank(frame.url)) finish();
+    }, () => {});
+  });
+}
