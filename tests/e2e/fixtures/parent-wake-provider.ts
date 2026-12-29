@@ -24,6 +24,12 @@ export interface ParentWakeProvider {
  * hand-back sentence starts the held partial wake response.
  */
 export async function startParentWakeProvider(): Promise<ParentWakeProvider> {
+  return startProvider();
+}
+
+type Script = (body: Record<string, unknown>, res: http.ServerResponse, agentId: string, failures: string[]) => void;
+
+async function startProvider(script?: Script): Promise<ParentWakeProvider> {
   let agentId = '';
   let delegated = false;
   let helperDone = false;
@@ -66,6 +72,11 @@ export async function startParentWakeProvider(): Promise<ParentWakeProvider> {
           choices: [{ index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }],
           usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
         }));
+        return;
+      }
+      if (script) {
+        res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+        script(body, res, agentId, failures);
         return;
       }
       const names = toolNames(body.tools);
@@ -150,6 +161,73 @@ export async function startParentWakeProvider(): Promise<ParentWakeProvider> {
         server.close((err) => (err ? reject(err) : resolve()));
         server.closeAllConnections();
       });
+    },
+  };
+}
+
+// Two distinct user turns, call ids, helper tasks and result gates. The default
+// Test 26 provider still uses its original single helper and held parent wake.
+export const ACTIVITY_HELPERS = [1, 2].map((n) => ({
+  prompt: `Launch Activity helper ${n}.`,
+  label: `Activity helper ${n}`,
+  task: `Return just ACTIVITY_HELPER_${n}_DONE.`,
+  result: `ACTIVITY_HELPER_${n}_DONE`,
+  callId: `activity-focus-delegate-${n}`,
+}));
+
+export async function startActivityFocusProvider() {
+  const launches = ACTIVITY_HELPERS.map((helper) => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    return { ...helper, held, release, launched: false, requested: false };
+  });
+  const provider = await startProvider((body, res, agentId, failures) => {
+    const messages = (Array.isArray(body.messages) ? body.messages : []) as Array<{
+      role?: string; content?: unknown; tool_call_id?: string;
+    }>;
+    const userIndex = messages.map((message) => message.role).lastIndexOf('user');
+    const user = messages[userIndex];
+    const reply = (content: string) => res.end(chunk({ role: 'assistant', content }, 'stop') + 'data: [DONE]\n\n');
+    const launch = launches.find((helper) => user?.content === helper.prompt);
+    const child = launches.find((helper) => user?.content === helper.task);
+    if (launch) {
+      if (messages.slice(userIndex + 1).some((message) =>
+        message.role === 'tool' && message.tool_call_id === launch.callId)) {
+        reply(`Launched ${launch.label}.`);
+        return;
+      }
+      if (agentId && toolNames(body.tools).includes('delegate') && !launch.launched) {
+        launch.launched = true;
+        res.end(chunk({ tool_calls: [{ index: 0, id: launch.callId, type: 'function', function: {
+          name: 'delegate',
+          arguments: JSON.stringify({ action: 'run', agent_id: agentId, label: launch.label, task: launch.task }),
+        } }] }, null) + chunk({}, 'tool_calls') + 'data: [DONE]\n\n');
+        return;
+      }
+    } else if (child?.launched && !child.requested) {
+      child.requested = true;
+      void child.held.then(() => reply(child.result));
+      return;
+    } else if (typeof user?.content === 'string') {
+      const text = user.content;
+      const wake = launches.find((helper) => text.includes(`A delegated session handed back (final): ${helper.result}`));
+      if (wake) {
+        reply(`Acknowledged ${wake.label}.`);
+        return;
+      }
+    }
+    failures.push('unexpected Activity focus provider request');
+    reply('FIXTURE_ERROR: unexpected Activity focus provider request');
+  });
+  return {
+    url: provider.url,
+    setAgentId: provider.setAgentId,
+    failures: provider.failures,
+    requestedHelpers: () => launches.filter((helper) => helper.requested).map((helper) => helper.label),
+    releaseHelper: (index: 0 | 1) => launches[index].release(),
+    close: async () => {
+      for (const helper of launches) helper.release();
+      await provider.close();
     },
   };
 }

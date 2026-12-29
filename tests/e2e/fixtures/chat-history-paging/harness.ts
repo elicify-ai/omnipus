@@ -8,6 +8,8 @@ import type { AgentCreateRequestMain, WorkspaceCreateRequest, SessionCreateReque
 import { WsFrame } from '../../../../src/lib/api/generated/ws-schemas';
 import { GatewayProcess } from '../gateway-process';
 import { startTerminalOutcomeProvider } from '../terminal-outcome-provider';
+import { startActivityFocusProvider } from '../parent-wake-provider';
+import { E2E_FALLBACK } from '../e2e-model';
 import { createTerminalSession } from '../terminal-outcome-acceptance';
 import { openSessionByDeepLink } from '../session-setup';
 import { chatInput, waitForConnected } from '../selectors';
@@ -252,6 +254,43 @@ export const test = base.extend<{ history: HistoryHarness; historyControlKind: '
     }
   },
 });
+/** Opt-in private gateway for the Activity sheet spec; paging defaults stay unchanged. */
+export const activityFocusTest = base.extend<{
+  activityChat: { origin: string; sessionId: string; provider: Awaited<ReturnType<typeof startActivityFocusProvider>> };
+}>({
+  activityChat: async ({ context }, use, info) => {
+    const provider = await startActivityFocusProvider();
+    let gateway: GatewayProcess | undefined;
+    try {
+      fs.mkdirSync(info.outputDir, { recursive: true });
+      gateway = await GatewayProcess.start({ apiBase: provider.url, model: E2E_FALLBACK.model,
+        adminUsername: 'activity-focus', env: { OMNIPUS_LOG_FILE: info.outputPath('activity-gateway.jsonl') } });
+      const agentResult = await gateway.apiFetch('POST', '/api/v1/agents', {
+        type: 'Main', name: 'Activity focus', soul: 'Launch the requested helper without polling.',
+        tool_policy_changes: { set: { delegate: 'allow', message_parent: 'allow' } },
+        ...e2eAgentModelFields('mock'),
+      } satisfies AgentCreateRequestMain);
+      expect(agentResult.status, agentResult.raw).toBe(201);
+      const agent = Agent.parse(agentResult.body);
+      provider.setAgentId(agent.id);
+      const workspaceResult = await gateway.apiFetch('POST', '/api/v1/workspaces', {
+        name: 'Activity focus', core_team: [agent.id],
+      } satisfies WorkspaceCreateRequest);
+      expect(workspaceResult.ok, workspaceResult.raw).toBe(true);
+      const workspace = Workspace.parse(workspaceResult.body);
+      const sessionResult = await gateway.apiFetch('POST', '/api/v1/sessions', {
+        type: 'chat', agent_id: agent.id, workspace_id: workspace.id,
+      } satisfies SessionCreateRequest);
+      expect(sessionResult.status, sessionResult.raw).toBe(201);
+      await context.addCookies((await gateway.browserStorageState()).cookies);
+      await use({ origin: gateway.baseURL, sessionId: Session.parse(sessionResult.body).id, provider });
+    } finally {
+      try { await gateway?.stop(); }
+      finally { await provider.close(); }
+    }
+  },
+});
+
 // Per-file test.use/retries are explicit in each spec: module caching means
 // top-level configuration in this shared import only reaches its first importer.
 
