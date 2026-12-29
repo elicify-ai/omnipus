@@ -125,10 +125,10 @@ func TestBrowserSessions_NewSignInEndsPendingExpiry(t *testing.T) {
 		t.Fatal("the login POST did not complete after the lock was released")
 	}
 
-	// Bounded poll for the end of A, then the oracles.
+	// Revocation can be visible before the audit append.
 	deadline := time.Now().Add(6 * time.Second)
 	for time.Now().Before(deadline) {
-		if laneCALiveGrantsTotal(fx.env.api, fx.aKey) == 0 {
+		if laneCExpiryEndObservable(fx.env.api, fx.aKey, fx.env.home, aID) {
 			break
 		}
 		time.Sleep(250 * time.Millisecond)

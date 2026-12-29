@@ -30,8 +30,8 @@ func TestDedicatedControlJoinsRetiredPeerWithoutCancelingReplacement(t *testing.
 	d.mu.Lock()
 	d.epoch, d.offer, d.peer, d.cancel, d.controlChanged = 2, 2, old, cancel, changed
 	d.mu.Unlock()
-	f.handler.dispatchDedicatedControl(f.conn, f.state, "fixture-viewer", "user",
-		[]byte(`{"type":"browser_control","action":"release","input_epoch":2,"control_epoch":1}`), "browser_control", f.cfg)
+	f.handler.dispatchDedicatedControl(f.conn, f.state, "fixture-viewer",
+		[]byte(`{"type":"browser_control","action":"release","input_epoch":2,"control_epoch":1}`), "browser_control")
 	f.handler.Wait()
 	require.NoError(t, replacement.Err(), "the retired queue must not cancel its replacement offer")
 	select {
@@ -65,7 +65,7 @@ func TestDedicatedControlJoinsRetiredPeerWithoutCancelingReplacement(t *testing.
 				require.NoError(t, json.Unmarshal(envelope.data, &ack))
 			}
 		default:
-			require.Equal(t, []string{"browser_status", "browser_input_control_ack"}, replies)
+			require.Equal(t, []string{"browser_input_control_ack"}, replies, "successful release replies without a status frame")
 			require.True(t, ack.Ok)
 			require.Equal(t, "chat", ack.SessionId)
 			require.Equal(t, 2, ack.InputEpoch)

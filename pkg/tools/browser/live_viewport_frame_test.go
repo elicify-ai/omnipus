@@ -38,14 +38,6 @@ func newViewportFrameFixture(t *testing.T) *viewportFrameFixture {
 	tabCtx, err := m.Session(testSessionID)
 	require.NoError(t, err)
 	lv := &LiveView{mgr: m, sessionID: testSessionID, tabCtx: tabCtx, viewers: make(map[string]struct{})}
-	// newTestManagerWithFakeTabs wires a real registry, and every real registry
-	// owns an FR-031a sweeper goroutine that only ITS Shutdown stops. Swapping
-	// m.live to the hand-built one below would orphan the original sweeper —
-	// m.Shutdown then stops the replacement (a nil-stop-channel no-op) while
-	// the real one stays parked in its select, which synctest reports as a
-	// bubble deadlock at teardown. Shut the original down too.
-	prev := m.live
-	t.Cleanup(prev.Shutdown)
 	reg := &LiveViewRegistry{views: map[string]*LiveView{testSessionID: lv}}
 	m.live = reg
 	cs, _ := adapterFixture(t)
@@ -112,9 +104,7 @@ func TestViewportFrameInvalidatesBeforeWriteAndSendsMeasuredOnce(t *testing.T) {
 		if release != nil {
 			release()
 		}
-		f.lv.mu.Lock()
-		gate := f.lv.inputStateLocked().gate
-		f.lv.mu.Unlock()
+		gate := testViewerInputGate(f.lv, "viewer")
 		select {
 		case gate <- struct{}{}:
 			<-gate
@@ -228,7 +218,7 @@ func TestViewportSameTabCommandRecapturesOnlyOriginalPanel(t *testing.T) {
 			f.mgr.tabFocusFn = func(context.Context, ...tabAction) error { return nil }
 			var err error
 			if route == "context" {
-				_, err = f.mgr.SwitchTabContext(context.Background(), testSessionID, 0)
+				_, err = f.mgr.SwitchTabContext(context.Background(), testSessionID, testTabIDAt(f.mgr, testSessionID, 0))
 			} else {
 				_, err = f.mgr.SwitchTab(testSessionID, 0)
 			}
