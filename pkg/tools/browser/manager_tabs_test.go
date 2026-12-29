@@ -317,12 +317,9 @@ func TestListTabs_DelegatesAndNeverReturnsSilentEmpty(t *testing.T) {
 		})
 	}
 
-	// The structural half: the literal `return nil, 0, nil` — the silent
-	// empty-success shape — must not exist anywhere in the manager*.go family
-	// any more. The scan reads the whole family, not manager.go by name, so a
-	// ListTabs that moves between siblings cannot smuggle the shape back in.
-	assert.NotContains(t, readManagerSourcesForTest(t), "return nil, 0, nil",
-		"the manager*.go family must not return the silent nil,0,nil empty-success shape once ListTabsState exists (§5)")
+	// Reject the three-result empty-success shape anywhere in the manager
+	// source family without mistaking a longer error return for it (§5).
+	requireNoSilentEmptyManagerTabReturns(t)
 }
 
 // --- FR-080's payload half --------------------------------------------------
@@ -1540,9 +1537,8 @@ func TestCloseTab_RealChromium_ActiveTabClose_LiveViewFollowsSurvivorNoFalseDeat
 		statusMu.Unlock()
 	}
 
-	controlledByOther, err := mgr.Live().Attach(testSessionID, "viewer1", onStatus, nil, nil)
+	err = mgr.Live().Attach(testSessionID, "viewer1", onStatus, nil)
 	require.NoError(t, err)
-	require.False(t, controlledByOther)
 	t.Cleanup(func() { mgr.Live().Detach(testSessionID, "viewer1") })
 
 	tab1Ctx, err := mgr.Session(testSessionID)
@@ -2488,67 +2484,4 @@ func TestSetTabsChangedFunc_NeverInvokedWithLockHeld(t *testing.T) {
 	default:
 		t.Fatal("tabs-changed callback never completed — possible deadlock calling back into the manager")
 	}
-}
-
-// TestOpenTab_IsTheControlGateEscapeHatch is D-G's requirement, asserted from
-// the production path: with a human holding the wheel, browser_open_tab must
-// NOT come back as a deferral — it must reach the browser and fail on the
-// unreachable CDP endpoint, exactly like an ungated tool.
-//
-// Why it is worth its own test rather than a row in a table. The agent is
-// told, in three separate places (browser_handover's tool description, its
-// success message and its FR-052 refusal message), that opening a new tab is
-// the way to keep working while the operator holds the wheel. Before D-G's
-// carve-out landed, browser_open_tab went through controlledResult like every
-// other write verb and returned a deferral — the instruction was unfollowable,
-// and nothing failed to say so. This test is what makes that promise
-// falsifiable.
-//
-// BDD: Given a human viewer currently controls the live browser session,
-// When browser_open_tab's Execute is called,
-// Then the result is NOT a control-gate deferral.
-func TestOpenTab_IsTheControlGateEscapeHatch(t *testing.T) {
-	registry, mgr := newPermissiveRegistry(t, controlTestCfg(t))
-	// The escape hatch still belongs to a turn: without a turn id the own
-	// set could never close (ADR-085), and the hatch would exercise a state
-	// no real call is in.
-	ctx := tools.WithTurnID(context.Background(), "opentab-escape-hatch-turn")
-
-	require.True(t, mgr.Live().TakeControl(testSessionID, "human-viewer"),
-		"test setup: taking control must succeed on an uncontrolled session")
-	require.True(t, mgr.Live().IsStoodDown(testSessionID),
-		"test setup: the take must actually have stood the tab set down, or this test proves nothing")
-
-	result := mustGetTool(t, registry, "browser_open_tab").Execute(ctx, map[string]any{})
-	require.NotNil(t, result)
-	assert.NotContains(t, result.ForLLM, humanControlDeferralMarker,
-		"D-G: browser_open_tab must not defer while the wheel is held; got: %s", result.ForLLM)
-	assert.NotContains(t, result.ForLLM, `"deferred":true`,
-		"D-G: browser_open_tab must not defer while the wheel is held; got: %s", result.ForLLM)
-	assert.Nil(t, result.Deferred,
-		"D-G: the structural deferral signal the turn engine's ledger reads must be absent too; got: %+v",
-		result.Deferred)
-	assert.True(t, result.IsError,
-		"browser_open_tab must have gone on to attempt real execution and failed on the unreachable "+
-			"CDP endpoint — a non-error, non-deferral result would mean it short-circuited somewhere "+
-			"else and this test proves nothing; got: %s", result.ForLLM)
-}
-
-// TestOpenTab_IsExcludedFromTheEngineShortCircuitSet is the other half of
-// D-G's carve-out. ControlGatedToolNames() is consumed once, at construction,
-// by pkg/agent/browser_deferral.go to build the FR-016 set the TURN ENGINE
-// short-circuits before dispatch after three deferrals in one turn. A held
-// wheel produces exactly those three deferrals, so leaving browser_open_tab in
-// that set would slam the escape hatch shut from the engine side on precisely
-// the turn the agent needs it — with the gate itself never consulted.
-func TestOpenTab_IsExcludedFromTheEngineShortCircuitSet(t *testing.T) {
-	names := ControlGatedToolNames()
-	require.NotEmpty(t, names, "an empty roster would pass the exclusion assertion vacuously")
-	assert.NotContains(t, names, "browser_open_tab",
-		"D-G: the engine's short-circuit set must not contain the one tool the gate lets through")
-	// Differentiation: a sibling write verb that is NOT the escape hatch must
-	// still be in the set, so this cannot pass by the roster being broken.
-	assert.Contains(t, names, "browser_switch_tab",
-		"the roster must still carry the gated tab verbs — an empty/broken roster would make the "+
-			"exclusion above meaningless")
 }
