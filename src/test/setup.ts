@@ -1,11 +1,27 @@
 import '@testing-library/jest-dom'
-import { afterAll, afterEach, expect } from 'vitest'
+import { afterAll, afterEach, expect, vi } from 'vitest'
 import { cleanup, configure } from '@testing-library/react'
 import {
   installTestIntersectionObserver,
   resetTestIntersectionObservers,
 } from './intersectionObserver'
 import { installTeardownGuard } from './teardownGuard'
+
+// TanStack leaves a scroll reset timer pending when a list closes. The app's
+// window stays alive, but jsdom can tear its window down before that callback.
+vi.mock('@tanstack/react-virtual', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@tanstack/react-virtual')>()
+  const useVirtualizer: typeof actual.useVirtualizer = (options) => actual.useVirtualizer({
+    ...options,
+    observeElementOffset(instance, notify) {
+      let stopped = false
+      const observe = options.observeElementOffset ?? actual.observeElementOffset
+      const stop = observe(instance, (offset, scrolling) => { if (!stopped) notify(offset, scrolling) })
+      return () => { stopped = true; stop?.() }
+    },
+  })
+  return { ...actual, useVirtualizer }
+})
 
 // Async-settlement budget for @testing-library's async utils (findBy*/waitFor).
 // nav-load2 dispatch (2026-10-11): the default 1000ms was never configured

@@ -3,7 +3,7 @@
 import type { Message, ToolCall } from '@/lib/api'
 import type { StoreApi } from 'zustand'
 import type { DraftState } from './draft-state'
-import type { Submission } from '@/lib/bound-send'
+import type { ModelChoice, Submission } from '@/lib/bound-send'
 import type { SessionHistoryQuery, SessionHistoryMetadata, SessionHistoryEntry, HistoryPosition } from '@/lib/api/history-types'
 import type { WsConnection } from '@/lib/ws'
 import type {
@@ -249,6 +249,12 @@ export type ChatMessage = Message & {
    * silently dropping them.
    */
   mediaRefs?: string[]
+  /**
+   * The model and effort this user message was first sent with; absent when it
+   * named neither. In-memory only: Retry sends the same choice again, whatever
+   * is chosen in the open chat by then.
+   */
+  sentModel?: ModelChoice
   spans?: SubagentSpan[]
   /** Agent that produced this message (assistant messages only). */
   agentId?: string
@@ -1219,44 +1225,43 @@ export interface ChatStore extends HistorySlice {
    * `metadata.model_name` in the WS frame). Never cleared after a send —
    * a pick stays sticky for the conversation's page life; on navigating
    * away and back (or a reload), the picker restores the session's latest
-   * explicit choice (#1436, src/store/chat/model-choice.ts) or, when the
-   * session has none, re-derives the seed from transcript history or the
-   * agent's `model` config (per spec §18 Q3).
+   * explicit choice (#1436, src/store/chat/model-choice.ts). null = nothing
+   * picked: the picker shows the agent's present model and the message names
+   * no model (spec phase-1-chat-model-and-errors, FR-009 and Q3).
    */
   nextModel: string | null
   /**
    * H6 (provider hotfix 2026-10-13): the provider id `nextModel` was picked
    * under — the ModelSelector's (provider, model) selection identity, so the
    * picker shows the check on ONLY the picked provider's row when two
-   * providers serve the same model slug. null = the value was seeded from
-   * transcript/agent-default, not picked; the picker then derives the
-   * display provider via `resolveUniqueModelProvider` — a row only when
-   * exactly ONE usable provider serves the slug, no row when several do
-   * (H6 R2: the old first-provider lookup presented list order as if it
-   * were a recorded choice). Today this is consumed
-   * by the DISPLAY only — `MessageFrame.metadata` has no provider sibling
-   * for `model_name` on the wire; if the contract gains one
-   * (`metadata.provider`), this is the value to send with it.
+   * providers serve the same model slug. null = no model is picked, or the
+   * name was typed without a provider; the picker then derives the display
+   * provider via `resolveUniqueModelProvider` — a row only when exactly ONE
+   * usable provider serves the slug, no row when several do. Sent as
+   * `metadata.provider` together with the model name.
    */
   nextModelProvider: string | null
-  /** The current user pick, not a restored/derived seed. Snapshotted into an ordinary first send. */
-  explicitNextModelChoice: SessionModelChoice | null
+  /** The key of the chat that nextModel, nextModelProvider and nextEffort belong to.
+   *  A send for another chat reads that chat's own choice instead. null = not opened yet. */
+  nextChoiceKey: string | null
   /**
-   * Set the next-turn pair. source='user' records an explicit selector action;
-   * restored choices and transcript/agent seeds omit it. Only the explicit
-   * choice is eligible to travel with a new chat's pending first message.
+   * Set the pair for the open chat's next message and note whose it is
+   * (nextChoiceKey). source='user' marks the person's own pick or clear: in a
+   * new chat it is also kept with that chat and with its first message on the
+   * way. A restored choice omits it.
    */
   setNextModel: (model: string | null, provider?: string | null, source?: 'user') => void
   /**
    * Effort levels FR-055: the chat's effort for the next message, kept with
    * the per-chat model choice (same lifetime, SessionModelChoice.effort).
-   * '' = Not set (the agent's setting applies). Sent as
+   * '' = Not set (the agent's setting applies). Kept and sent without a
+   * picked model too; the agent's present model then uses it. Sent as
    * `metadata.reasoning_effort` when set.
    */
   nextEffort: string
   /** The value was set by `/effort` in this conversation (gold dot, "set for this conversation", S-41). */
   nextEffortByCommand: boolean
-  /** Set the chat's effort. source='user' records it with the explicit choice so a new chat's first send keeps it. */
+  /** Set the chat's effort. source='user' marks the person's own choice, kept as for setNextModel. */
   setNextEffort: (effort: string, byCommand: boolean, source?: 'user') => void
 
   // ── Actions that operate on the foreground session ───────────────────────────
@@ -1382,7 +1387,7 @@ export interface ChatStore extends HistorySlice {
    * only `content` (a plain string) was threaded through, silently dropped
    * any attachments the original message carried. `resendMessage` instead
    * looks the existing message up BY ID, resends its exact original content
-   * AND `mediaRefs` under the SAME client_message_id, and flips its
+   * AND `mediaRefs` and model choice under the SAME client_message_id, and flips its
    * deliveryStatus back to 'sending' IN PLACE — no second bubble, no
    * dropped attachments. A no-op if messageId does not resolve to an
    * existing, resend-eligible (role:'user') message.

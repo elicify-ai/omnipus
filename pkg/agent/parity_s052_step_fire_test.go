@@ -93,7 +93,7 @@ func step52Snapshot(t *testing.T, e *step52World, sessionID string) []gen.Sessio
 // step52WaitCard waits until one pending sign-in-step card stands for the
 // session and returns its record. The card is raised by the waiting call on
 // the session worker, so the test polls the registry the way a person's chat
-// does.
+// does. Chrome has to start and open the pages first, so the wait is long.
 func step52WaitCard(t *testing.T, e *step52World, sessionID string) gen.SessionStateSecretRequest {
 	t.Helper()
 	var rec gen.SessionStateSecretRequest
@@ -105,7 +105,7 @@ func step52WaitCard(t *testing.T, e *step52World, sessionID string) gen.SessionS
 			}
 		}
 		return false
-	}, 30*time.Second, 25*time.Millisecond, "the sign-in step card is pending")
+	}, 90*time.Second, 25*time.Millisecond, "the sign-in step card is pending")
 	return rec
 }
 
