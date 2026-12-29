@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { randomInt } from 'node:crypto';
 import { expect, test } from '@playwright/test';
 import { browserLiveFrame, browserLivePanel, selectAgent } from '../e2e/fixtures/selectors';
-import { installPixels, instrumentRoutes, point, routeEvidence, stateIs, type InputState } from './input-connection-probe';
+import { inputSocketWindows, installPixels, instrumentV2Routes, isV2InputRoute, point, routeEvidence, stateIs, type InputState } from './input-connection-probe';
 
 // User acceptance: at least twenty minutes of real mixed input with an independent video oracle.
 // Expected counters derive from authored gestures, independently of dispatch logs.
@@ -38,7 +38,8 @@ test(`${seconds}-second continuous mixed input endurance (${diagnosticMode})`, a
   const clientBrowserVersion = page.context().browser()?.version() ?? 'unavailable';
   const errors: string[] = [], marks: Array<{ label: string; at: string; ms?: number }> = [];
   page.on('pageerror', error => errors.push(error.message));
-  await instrumentRoutes(page, audioInactive);
+  await instrumentV2Routes(page, audioInactive);
+  const socketInput = inputSocketWindows(page);
   if (audioStimulus) await installAudioPressureProbe(page);
   const ready = async () => {
     await expect(page.locator('[data-input-mode="dedicated"]')).toHaveAttribute('data-input-state', 'ready');
@@ -119,6 +120,7 @@ test(`${seconds}-second continuous mixed input endurance (${diagnosticMode})`, a
       await browserLiveFrame(page).focus();
       await expect(browserLivePanel(page).getByRole('textbox', { name: 'Remote browser text input' })).toBeFocused();
       await ready();
+      await socketInput.start(`round ${round} input`);
       let start = performance.now();
       // Preserve every repeat: eight presses of one held physical key, one release.
       for (let i = 0; i < 8; i++) { await page.keyboard.down('ArrowLeft'); await page.waitForTimeout(180); }
@@ -142,6 +144,7 @@ test(`${seconds}-second continuous mixed input endurance (${diagnosticMode})`, a
       const a = await point(page, .6, .86), b = await point(page, .87, .86);
       await page.mouse.move(a.x, a.y); await page.mouse.down(); await page.mouse.move(b.x, b.y, { steps: 12 }); await page.mouse.up();
       state = { ...state, drags: state.drags + 1, downs: state.downs + 1, ups: state.ups + 1 }; await stateIs(page, state); await ready();
+      await socketInput.end();
       mediaStats.push(await page.evaluate(async () => ({ at: new Date().toISOString(), stats: await (window as unknown as { __inputSmoke: { mediaStats(): Promise<unknown> } }).__inputSmoke.mediaStats() })));
       if (audioStimulus) {
         let stimulus: Awaited<ReturnType<typeof sampleAudioPressure>> = null;
@@ -177,8 +180,8 @@ test(`${seconds}-second continuous mixed input endurance (${diagnosticMode})`, a
     expect(routes.filter(row => row.kind === 'key_up')).toHaveLength(rounds + (rounds-1)*2);
     expect(routes.filter(row => row.kind === 'text')).toHaveLength(rounds);
     expect(routes.some(row => row.kind === 'mouse_move' && row.route === 'input-hover')).toBe(true);
-    expect(routes.filter(row => row.route === 'websocket')).toEqual([]);
-    expect(routes.every(row => row.encoding === 'binary-v1')).toBe(true);
+    expect([...routes.filter(row => row.route === 'websocket'), ...socketInput.unexpectedSends()], 'no browser WebSocket sends in input windows').toEqual([]);
+    expect(routes.every(isV2InputRoute), 'native input packets use the v2 layout').toBe(true);
     const states = await page.evaluate(() => (window as unknown as {__enduranceStates:Array<{at:number;text:string;alerts:string[]}>}).__enduranceStates);
     expect(states.filter(s=>s.alerts.length>0)).toEqual([]);
     expect(states.filter(s => /input=(?:failed|paused)|Retry input|Resume input|Input connection failed|Browser fell behind|deadline exceeded|dispatch failed/i.test(s.text))).toEqual([]);

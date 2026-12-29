@@ -558,7 +558,10 @@ type BrowserManager struct {
 	// of also calling chromedp.NewContext/Run for that ID (which would
 	// create and leak a second tab, and corrupt the tab count). Lazily
 	// initialized; nil is a valid empty state.
-	pending      map[string]chan struct{}
+	pending map[string]chan struct{}
+	// opening marks the tab sets that are getting their first tab, from before
+	// Chrome starts. Guarded by mu; see tab_set_opening.go.
+	opening      map[string]*openingTabSet
 	started      bool
 	localStartup *startupCohort
 
@@ -1717,6 +1720,9 @@ func (m *BrowserManager) Shutdown() {
 	// cancelBounded and ReapIdleSessions for the same discipline.
 	var pending []func()
 	m.mu.Lock()
+	for id := range m.opening {
+		m.endOpeningLocked(id, errBrowserSessionChanged)
+	}
 	for id := range m.tabCommands {
 		m.retireTabCommandsLocked(id)
 	}
@@ -1806,6 +1812,7 @@ func (m *BrowserManager) invalidateConnection() {
 	// agent on this manager.
 	var pending []func()
 	m.mu.Lock()
+	m.stopOpeningsLocked(ErrBrowserRestarting)
 	for id, se := range m.sessions {
 		for _, t := range se.tabs {
 			pending = append(pending, t.cancel)

@@ -1760,7 +1760,7 @@ func (al *AgentLoop) runAgentLoopBody(
 	if opts.InitialDelegationDepth > 0 {
 		ts.depth = opts.InitialDelegationDepth
 	}
-	result, err := al.runTurn(ctx, ts)
+	result, err := al.runTurnForReply(ctx, ts)
 	// Snapshot the result for test observability (lastTurnResult field).
 	// This is the only writer; production callers never read lastTurnResult.
 	al.lastTurnResultMu.Lock()

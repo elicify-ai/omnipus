@@ -653,8 +653,18 @@ func parityS014Rows(registry *tools.ToolRegistry, catPath string) []parityS014Ro
 				map[string]any{"role": "region", "name": "Log C", "scroll": "bottom"}),
 			want: []parityRec{{"scroll", ""}},
 			check: func(t *testing.T, srv *browserpages.Server, place string, _ *tools.ToolResult) {
-				scrolls := waitS014Record(t, srv, "scroll", "the page's scroll record arrives")
-				require.True(t, scrolls[len(scrolls)-1].Bool("atEnd"),
+				// The box scrolls in steps and the page reports each one, so the
+				// first report can come from the way. The newest one counts; the
+				// reports can arrive in any order, their seq tells which it is.
+				require.Eventually(t, func() bool {
+					newest, atEnd := -1.0, false
+					for _, r := range srv.Of("scroll") {
+						if seq := r.Num("seq"); seq > newest {
+							newest, atEnd = seq, r.Bool("atEnd")
+						}
+					}
+					return atEnd
+				}, 3*time.Second, 100*time.Millisecond,
 					"the box is at its end (hover scroll: bottom)")
 			},
 		},

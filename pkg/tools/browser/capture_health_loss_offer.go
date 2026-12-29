@@ -12,7 +12,7 @@ type captureLostOffer struct {
 
 // onIngestLostForOffer retains the cleared peer's immutable identity.
 func (cs *CaptureSession) onIngestLostForOffer(bindingToken, offerID, generation uint64, targetID string) {
-	cs.reportIngestLossClaim(nil, &captureLostOffer{bindingToken, offerID, generation, targetID})
+	cs.reportIngestLossClaim(nil, &captureLostOffer{bindingToken, offerID, generation, targetID}, nil)
 }
 
 // Caller holds cs.mu. The relay snapshot briefly takes its own state lock,

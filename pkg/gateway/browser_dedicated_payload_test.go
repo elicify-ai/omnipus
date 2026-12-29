@@ -2,8 +2,10 @@ package gateway
 
 import (
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -24,7 +26,7 @@ import (
 func TestDedicatedPayloadUsesRealSchemaAndChannelAdmission(t *testing.T) {
 	cases := []struct {
 		name, kind, text, failure string
-		hover                     bool
+		hover, refuseOnly         bool
 		modifiers                 *int
 	}{
 		{name: "empty text", kind: "text"},
@@ -32,7 +34,7 @@ func TestDedicatedPayloadUsesRealSchemaAndChannelAdmission(t *testing.T) {
 		{name: "oversized text", kind: "text", text: strings.Repeat("a", 8193), failure: "invalid input payload"},
 		{name: "negative modifiers", kind: "text", text: "a", modifiers: payloadInt(-1), failure: "invalid input payload"},
 		{name: "overflow modifiers", kind: "text", text: "a", modifiers: payloadInt(16), failure: "invalid input payload"},
-		{name: "button missing coordinates", kind: "mouse_down", failure: "button input requires coordinates"},
+		{name: "button missing coordinates", kind: "mouse_down", refuseOnly: true},
 		{name: "text on hover", kind: "text", text: "a", hover: true, failure: "invalid hover payload"},
 		{name: "key on hover", kind: "key_down", hover: true, failure: "invalid hover payload"},
 		{name: "wheel on hover", kind: "wheel", hover: true, failure: "invalid hover payload"},
@@ -78,6 +80,11 @@ func TestDedicatedPayloadUsesRealSchemaAndChannelAdmission(t *testing.T) {
 			if tc.hover {
 				channel = hover
 			}
+			var receipts chan pion.DataChannelMessage
+			if tc.refuseOnly {
+				receipts = make(chan pion.DataChannelMessage, 4)
+				reliable.OnMessage(func(msg pion.DataChannelMessage) { receipts <- msg })
+			}
 			opened := make(chan struct{})
 			channel.OnOpen(func() { close(opened) })
 			offer, err := client.CreateOffer(nil)
@@ -105,12 +112,15 @@ func TestDedicatedPayloadUsesRealSchemaAndChannelAdmission(t *testing.T) {
 			}
 			frame := generated.BrowserInputFrame{Type: "browser_input", Kind: tc.kind, Text: &tc.text, Modifiers: tc.modifiers,
 				InputEpoch: payloadInt(1), ControlEpoch: payloadInt(0), ReliableSeq: payloadInt(1), GestureBarrier: payloadInt(0)}
+			if tc.refuseOnly {
+				frame.GestureBarrier = payloadInt(1)
+			}
 			if tc.hover {
 				frame.ReliableSeq, frame.HoverSeq = nil, payloadInt(1)
 				// Keep button coordinates valid so the channel-kind guard is
 				// the sole intended refusal for the button-on-hover case.
-				x, y := 1.0, 2.0
-				frame.X, frame.Y = &x, &y
+				x, y, width, height := 1.0, 2.0, 800.0, 600.0
+				frame.X, frame.Y, frame.CaptureWidth, frame.CaptureHeight = &x, &y, &width, &height
 			}
 			raw, err := json.Marshal(frame)
 			require.NoError(t, err)
@@ -119,7 +129,24 @@ func TestDedicatedPayloadUsesRealSchemaAndChannelAdmission(t *testing.T) {
 			packet, err := webrtc.EncodeInputPacket(wireFrame)
 			require.NoError(t, err)
 			require.NoError(t, channel.Send(packet))
-			if tc.failure == "" {
+			if tc.refuseOnly {
+				good := frame
+				good.ReliableSeq, good.GestureBarrier = payloadInt(2), payloadInt(2)
+				x, y, width, height := 1.0, 2.0, 800.0, 600.0
+				good.X, good.Y, good.CaptureWidth, good.CaptureHeight = &x, &y, &width, &height
+				packet, err = webrtc.EncodeInputPacket(good)
+				require.NoError(t, err)
+				require.NoError(t, reliable.Send(packet))
+				requirePointerRefusalProgress(t, ctx, states, receipts)
+				select {
+				case got := <-delivered:
+					require.Equal(t, good, got, "only the valid successor reaches the input sink")
+				default:
+					t.Fatal("finished cursor advanced without delivering the valid input")
+				}
+				require.Equal(t, pion.DataChannelStateOpen, reliable.ReadyState())
+				peer.Close()
+			} else if tc.failure == "" {
 				select {
 				case got := <-delivered:
 					require.Equal(t, frame, got, "accepted payload must survive actual channel decoding exactly")
@@ -150,6 +177,32 @@ func TestDedicatedPayloadUsesRealSchemaAndChannelAdmission(t *testing.T) {
 			default:
 			}
 		})
+	}
+}
+
+func requirePointerRefusalProgress(t *testing.T, ctx context.Context, states <-chan string, receipts <-chan pion.DataChannelMessage) {
+	t.Helper()
+	last := 0
+	for last < 2 {
+		select {
+		case state := <-states:
+			t.Fatalf("refusing one pointer failed the connection: %q", state)
+		case msg := <-receipts:
+			// The v2 finished message carries epoch 1, control 0, and a
+			// monotonic cumulative sequence. Either packet may advance it.
+			require.False(t, msg.IsString)
+			require.Len(t, msg.Data, 33)
+			require.Equal(t, []byte{'O', 'B', 'I', 2, 8, 0, 0x80, 0x11, 0}, msg.Data[:9])
+			require.Equal(t, math.Float64bits(1), binary.LittleEndian.Uint64(msg.Data[9:17]))
+			require.Zero(t, binary.LittleEndian.Uint64(msg.Data[17:25]))
+			bits := binary.LittleEndian.Uint64(msg.Data[25:])
+			require.Contains(t, []uint64{math.Float64bits(1), math.Float64bits(2)}, bits)
+			seq := int(math.Float64frombits(bits))
+			require.Greater(t, seq, last)
+			last = seq
+		case <-ctx.Done():
+			t.Fatalf("finished cursor ended at %d, want 2", last)
+		}
 	}
 }
 

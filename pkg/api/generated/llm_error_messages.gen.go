@@ -218,6 +218,7 @@ var LLMErrorProviderMessages = map[string]string{
 // half is llmErrorMessageVariants in src/lib/api/generated/llm-error-messages.ts.
 var LLMErrorMessageVariants = map[string]map[string]string{
 	"external_cli_failed": {
+		"own_sandbox": "Codex couldn't run any command, because its own sandbox can't start on this computer.",
 		"start":       "I couldn't start {cli}: the program could not be launched. Check the CLI worker's program path in Settings.",
 		"stream_read": "I couldn't finish the run in {cli}: reading its output failed. Retry the task; if it keeps happening, check that {cli} works on its own.",
 	},
@@ -260,6 +261,7 @@ var LLMErrorNeutralMessages = map[string]string{
 // LLMErrorMessageVariants for that code (#1857, design note D-B B1).
 var LLMErrorNeutralVariants = map[string]map[string]string{
 	"external_cli_failed": {
+		"own_sandbox": "Codex couldn't run any command, because its own sandbox can't start on this computer.",
 		"start":       "{cli} could not be launched. Check the CLI worker's program path in Settings.",
 		"stream_read": "The run in {cli} ended because reading its output failed. Retry the task; if it keeps happening, check that {cli} works on its own.",
 	},
