@@ -34,7 +34,7 @@ A Save ends in one of four ways, shown next to each setting:
 | **Saved at** and the time | Stored and in use |
 | **Saved, but not in use yet. Restart the gateway to apply it.** | Stored; the running gateway still uses the old value |
 | An error under the setting, and "N changes could not be saved" | Nothing was stored for that setting; your change stays on the page |
-| "N changes may not have been saved", with **Retry** | The answer was lost; Settings checks what was stored and tells you |
+| "N changes may not have been saved", with **Retry** | A lost reply, a connection failure, or a server error (for example, from a proxy in front of the gateway) can leave the save unconfirmed. Settings checks what was stored. If that check cannot confirm the result, **Retry** checks again without resending the changes. |
 
 **Sandbox list exception.** In **Sandbox & network**, a recognizable refused new entry can return from **Allowed folders** or **Internal network addresses** to that list's add box, with its reason. Text there is not part of the next Save until you press **Add**. A list back at its saved value no longer counts as an unsaved or failed change; if no other draft remains, the Save bar closes. Other drafts in the refused sandbox request stay. If the entry cannot be matched, its row changed while saving, or its add box holds newer text, the lists and input stay unchanged and the reason appears below the sandbox settings. An already-saved entry is not moved. The network proxy saves separately and can still succeed. See [Documents in chat, What previews need](documents.md#what-previews-need) for the details.
 
