@@ -48,7 +48,7 @@ func TestStop_WhileTheOnlyTabIsReplaced(t *testing.T) {
 			}
 			done := make(chan *tools.ToolResult, 1)
 			tool := &CloseTabTool{res: newFixedResolver(m)}
-			go func() { done <- tool.Execute(ctx, map[string]any{"index": float64(0)}) }()
+			go func() { done <- tool.Execute(ctx, map[string]any{"tab_id": before[0].ID}) }()
 			<-opens
 			stop()
 			var res *tools.ToolResult
@@ -84,7 +84,7 @@ func TestCloseTab_TheOnlyOne_StaysWhenNoneCanReplaceIt(t *testing.T) {
 	require.NoError(t, err)
 	m.createTabFn = func(context.Context, target.ID) (*tabEntry, error) { return nil, errors.New("no room") }
 
-	res := (&CloseTabTool{res: newFixedResolver(m)}).Execute(context.Background(), map[string]any{"index": float64(0)})
+	res := (&CloseTabTool{res: newFixedResolver(m)}).Execute(context.Background(), map[string]any{"tab_id": testTabIDAt(m, testSessionID, 0)})
 	require.True(t, res.IsError)
 	require.Contains(t, res.ForLLM,
 		"browser_close_tab: the last tab was not closed, because no new one could be opened in its place: ")

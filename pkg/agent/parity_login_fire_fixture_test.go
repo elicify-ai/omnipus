@@ -610,17 +610,15 @@ func (w *parityFireWorld) taskStatus(t *testing.T, taskID string) task.Status {
 	return tk.Status
 }
 
-// personTakesWheel has the person take the wheel over the tab set the named
-// session browses in (the live-view take; the person's message is a different
-// path and is never used here).
-func (w *parityFireWorld) personTakesWheel(t *testing.T, sessionID string) string {
+// personActsInTab records browser activity in the named session, not a chat message.
+func (w *parityFireWorld) personActsInTab(t *testing.T, sessionID string) string {
 	t.Helper()
 	mgrs := w.al.BrowserManagers()
-	require.NotEmpty(t, mgrs, "the turn must have resolved its browser before the wheel take")
+	require.NotEmpty(t, mgrs, "the turn must have resolved its browser before recording browser activity")
 	key := w.keyText()
 	require.NotEmpty(t, key, "the factory must have seen the browsing key")
 	tabSet := key + "/session:" + sessionID
-	require.True(t, mgrs[0].Live().TakeControl(tabSet, "parity-person"), "the person takes the wheel")
+	mgrs[0].PersonActedInTabs(tabSet)
 	return tabSet
 }
 
