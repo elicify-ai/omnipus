@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/elicify-ai/omnipus/pkg/agent/testutil"
 	"github.com/elicify-ai/omnipus/pkg/config"
@@ -143,7 +144,7 @@ func TestApprovedRefusalWithReplacementReadFailurePublishesRefusalAndWarning(t *
 			}))
 			live := al.SubscribeEvents(128)
 			t.Cleanup(func() { al.UnsubscribeEvents(live.ID) })
-			ctx, cancel := context.WithTimeout(t.Context(), loopImageWait)
+			ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
 			defer cancel()
 			_, runErr := al.runAgentLoop(ctx, inst, processOptions{
 				SessionKey: "agent:mia:session:" + sid, Channel: "webchat", ChatID: sid,
