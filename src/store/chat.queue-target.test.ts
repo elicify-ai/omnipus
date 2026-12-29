@@ -9,6 +9,7 @@
 import { act } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { WsConnection } from '@/lib/ws'
+import { captureForOpenKey, sendBound } from '@/lib/bound-send'
 import { useChatStore } from '@/store/chat'
 import { useConnectionStore } from '@/store/connection'
 import { useSessionStore } from '@/store/session'
@@ -132,10 +133,11 @@ describe('#1428 step 1 (CHECK round 1): follow-ups, full queue, order, shown row
   it('F1: a follow-up typed under a pending first message stays with that chat after the ack', async () => {
     const sender = connect()
     openNewChat()
-    act(() => { useChatStore.getState().sendMessage('first message') })
+    const submit = (text: string) => sendBound(captureForOpenKey('Composer Send', openedKey, { text, files: [], libraryPicks: [] }))
+    await act(async () => { await submit('first message') })
     expect(sentFrames(sender)[0], 'spec 4.6.1: the first frame names the new chat').toMatchObject({ origin: { kind: 'new_chat', new_chat_key: openedKey } })
     const first = sentFrames(sender)[0] as { client_message_id?: string }
-    act(() => { useChatStore.getState().sendMessage('follow-up while pending') })
+    await act(async () => { await submit('follow-up while pending') })
     expect(sentFrames(sender), 'fixture: follow-up is held, only the first went out').toHaveLength(1)
     act(() => {
       useChatStore.getState().handleFrame({
@@ -150,6 +152,12 @@ describe('#1428 step 1 (CHECK round 1): follow-ups, full queue, order, shown row
     act(() => { useChatStore.getState().drainOutboundQueue() })
     await flush()
     expect(sentFrames(sender).filter((frame) => frame.content === 'follow-up while pending')).toStrictEqual([])
+    openChat('chat-a')
+    act(() => { useChatStore.getState().handleFrame({ type: 'done', session_id: 'chat-a' }) })
+    await flush()
+    expect(sentFrames(sender).filter((frame) => frame.content === 'follow-up while pending'),
+      'the outgoing follow-up names the saved chat confirmed for its first message',
+    ).toStrictEqual([expect.objectContaining({ session_id: 'chat-a' })])
   })
 
   it('F2: an accepted message bouncing back is kept at the cap; a brand-new one is still refused', () => {

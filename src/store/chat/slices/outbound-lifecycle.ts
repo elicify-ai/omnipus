@@ -31,7 +31,7 @@ import { mergeDrainBatch, stampQueuedMessage } from '../queue-target'
 import { getPendingFirstSend, isOrphanedFirstSendMessage, refuseOrphanedFirstSendRetry, startOrdinaryFirstSend } from '../first-send'
 import { discardHistoryStaging } from '../history'
 import { settleAllCancelAcks, shownCheckpointFor } from '../stop-checkpoint'
-import { buildMessageFrame, originForTarget, refuseNoChatOpen, sendCommand, submissionForMessage, type Submission } from '@/lib/bound-send'
+import { buildMessageFrame, modelChoiceOf, originForTarget, refuseNoChatOpen, sendCommand, submissionForMessage, type ModelChoice, type Submission } from '@/lib/bound-send'
 import { useDraftStore } from '@/store/chat/drafts'
 import { noteAssertedWorkspaceSend } from '@/lib/asserted-workspace-refusal'
 
@@ -71,8 +71,9 @@ function refuseAgentlessNewChat(agentId: string | null | undefined, where: strin
  * two payload build sites of sendMessage stay in sync. The frame omits
  * `metadata` entirely when no field is present (an empty object would be
  * sent otherwise, which the server treats the same but is noise on the
- * wire). Effort levels FR-045/FR-055: the picked pair's provider and the
- * chat's effort travel with the model name. */
+ * wire). Effort levels FR-045/FR-055: the picked pair's provider travels
+ * with the model name; the chat's effort also goes out without one, for the
+ * agent's own model. */
 function buildMetadataFrame(
   modelName: string,
   opts: { provider?: string; reasoning_effort?: string } | undefined,
@@ -81,7 +82,7 @@ function buildMetadataFrame(
   const metadata: NonNullable<MessageFrame['metadata']> = {}
   if (modelName.length > 0) metadata.model_name = modelName
   if (modelName.length > 0 && opts?.provider) metadata.provider = opts.provider
-  if (modelName.length > 0 && opts?.reasoning_effort) metadata.reasoning_effort = opts.reasoning_effort
+  if (opts?.reasoning_effort) metadata.reasoning_effort = opts.reasoning_effort
   if (workspaceId.length > 0) metadata.workspace_id = workspaceId
   return Object.keys(metadata).length > 0 ? { metadata } : {}
 }
@@ -100,6 +101,7 @@ function beginSend(content: string, opts?: { clientMessageId?: string; queuedAt?
  * (review finding 17) is stored alongside the display-only `media` so a
  * later `resendMessage` call can resend the SAME attachments — `media`
  * alone carries no wire-usable ref, see ChatMessage.mediaRefs' doc comment.
+ * `sentModel` is kept for the same reason: a resend names the same model.
  * Founder ruling 2026-10-11: a /clear shows as QUEUED from the moment it is
  * sent — idle or mid-turn — and stays queued until the server's clear lands
  * and the fresh view replaces the screen (or the "/clear was not performed"
@@ -111,6 +113,7 @@ function buildQueuedUserMessage(
   queuedAt: string,
   attachments: MediaAttachment[] = [],
   mediaRefs: string[] = [],
+  sentModel?: ModelChoice,
 ): ChatMessage {
   const isClear = isClearCommandText(content)
   return {
@@ -123,6 +126,7 @@ function buildQueuedUserMessage(
     deliveryStatus: isClear ? 'queued' : 'sending',
     ...(attachments.length > 0 ? { media: attachments } : {}),
     ...(mediaRefs.length > 0 ? { mediaRefs } : {}),
+    ...(sentModel ? { sentModel } : {}),
   }
 }
 
@@ -381,7 +385,8 @@ function performResendMessage(
     session_id: targetSid === '__pending' ? undefined : targetSid,
     client_message_id: messageId,
     agent_id: targetAgentId,
-    ...(workspaceId ? { metadata: { workspace_id: workspaceId } } : {}),
+    // The choice this message was first sent with, never the open chat's.
+    ...buildMetadataFrame(existing.sentModel?.model_name ?? '', existing.sentModel, workspaceId),
     ...(mediaRefs.length > 0 ? { media: mediaRefs } : {}),
     // Recipient re-derived from the kept content at resend time; a '__pending'
     // target has no session for the pair to ride on (the
@@ -668,7 +673,7 @@ export function createOutboundLifecycleSlice({ set, get, getActiveSid, withBucke
         return
       }
       if (activeSessionId !== null) {
-        const userMsg: ChatMessage = buildQueuedUserMessage(activeSessionId, content, clientMessageId, queuedAt, attachments, mediaRefs)
+        const userMsg: ChatMessage = buildQueuedUserMessage(activeSessionId, content, clientMessageId, queuedAt, attachments, mediaRefs, modelChoiceOf(metadataFrame.metadata))
 
         // Mid-turn steering send: a turn is already streaming, so this
         // message does NOT start a new turn — the gateway injects it into
@@ -875,9 +880,9 @@ export function createOutboundLifecycleSlice({ set, get, getActiveSid, withBucke
         // composer selector snapped back to the agent default and the pick had
         // to be re-made every message). Keeping it means the composer keeps
         // showing the chosen model and the NEXT message defaults to the same
-        // one — matching ChatControls' re-seed-from-last-used-model intent. A
-        // failed send already kept it (for Retry); switching session/agent
-        // re-seeds it from that session's last-used model.
+        // one. A failed send keeps it too. The pick belongs to its chat: opening
+        // another chat restores that chat's own saved pick, and a chat without
+        // one follows its agent's present model.
 
         if (!sent) {
           // #253 (P0 data loss): the user turn must NEVER be silently dropped.
@@ -1185,9 +1190,9 @@ export function createOutboundLifecycleSlice({ set, get, getActiveSid, withBucke
       })
       // The stream was just force-terminated (WS close/terminal error) — if a
       // drained message is waiting, try it now. If the connection is in fact
-      // down, sendMessage's own disconnected-WS branch will put it back on
-      // outboundQueue (visible in the UI) rather than leaving it stranded and
-      // invisible in pendingDrainQueue.
+      // down, maybeDrainNext leaves it in pendingDrainQueue, in its place and
+      // still shown as waiting; it goes out when the connection reports that
+      // it takes messages again.
       maybeDrainNext()
     },
 

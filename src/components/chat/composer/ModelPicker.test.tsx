@@ -28,6 +28,7 @@ import { act } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { useChatStore, type ChatMessage } from '@/store/chat'
 import { useSessionStore } from '@/store/session'
+import { enterNewChat } from '@/store/session/newChatKey'
 import { useUiStore } from '@/store/ui'
 import { useConnectionStore } from '@/store/connection'
 import { fetchAgents } from '@/lib/api'
@@ -235,35 +236,38 @@ describe('ModelPicker — nextModel/setNextModel store contract', () => {
 // ── transcriptLastModel / lastSeedKey re-seed effect ────────────────────────────
 
 describe('ModelPicker — transcriptLastModel/lastSeedKey re-seed effect', () => {
-  it('re-seeds nextModel from the transcript\'s last assistant model on mount', async () => {
+  it('mounting a chat with a historical model shows the agent model with no own pick', async () => {
     act(() => {
       useChatStore.setState({ messages: [assistantMsg('m1', 'z-ai/glm-5-turbo')] })
     })
     renderPicker()
     await vi.waitFor(() => {
-      expect(useChatStore.getState().nextModel).toBe('z-ai/glm-5-turbo')
+      expect(screen.getByTestId('composer-model-selector')).toHaveAttribute('aria-label', 'Model selector, z-ai/glm-5.2')
+      expect(useChatStore.getState().nextModelProvider).toBeNull()
+      expect(useChatStore.getState().nextModel).toBeNull()
     })
   })
 
-  it('re-seeds to a DIFFERENT value when navigating to a session with a DIFFERENT transcript last model', async () => {
+  it('navigating to another chat with different history does not set a model pick', async () => {
     act(() => {
       useChatStore.setState({ messages: [assistantMsg('m1', 'z-ai/glm-5-turbo')] })
     })
     renderPicker()
     await vi.waitFor(() => {
-      expect(useChatStore.getState().nextModel).toBe('z-ai/glm-5-turbo')
+      expect(screen.getByTestId('composer-model-selector')).toHaveAttribute('aria-label', 'Model selector, z-ai/glm-5.2')
+      expect(useChatStore.getState().nextModelProvider).toBeNull()
+      expect(useChatStore.getState().nextModel).toBeNull()
     })
 
-    // Navigate: new session id + new agent id + a different transcript.
-    // Differentiation: session A seeds 'z-ai/glm-5-turbo', session B seeds
-    // 'openai/gpt-4o' — two different seed keys must produce two different
-    // re-seeded values, proving the effect is not a no-op / hardcoded seed.
+    // Navigate to a different transcript with the same agent; the agent model still answers.
     act(() => {
       useSessionStore.setState({ activeSessionId: 'sess_2', activeAgentId: 'mia' })
       useChatStore.setState({ messages: [assistantMsg('m2', 'openai/gpt-4o')] })
     })
     await vi.waitFor(() => {
-      expect(useChatStore.getState().nextModel).toBe('openai/gpt-4o')
+      expect(screen.getByTestId('composer-model-selector')).toHaveAttribute('aria-label', 'Model selector, z-ai/glm-5.2')
+      expect(useChatStore.getState().nextModelProvider).toBeNull()
+      expect(useChatStore.getState().nextModel).toBeNull()
     })
   })
 
@@ -300,10 +304,11 @@ describe('ModelPicker — transcriptLastModel/lastSeedKey re-seed effect', () =>
   })
 
   it('does not re-seed while the session id is transitioning through the "__pending" bucket', async () => {
+    act(() => { enterNewChat(null, 'mia', 'core') })
     renderPicker()
     await vi.waitFor(() => screen.getByTestId('composer-model-selector'))
     act(() => {
-      useChatStore.getState().setNextModel('openai/gpt-4o')
+      useChatStore.getState().setNextModel('openai/gpt-4o', null, 'user')
     })
 
     // A fresh chat's first send transiently sets activeSessionId to '__pending'.
@@ -392,16 +397,14 @@ describe('ModelPicker — activeAgentId-only change (same session, mid-conversat
     expect(last?.metadata?.model_name).toBe('z-ai/glm-5-turbo')
   })
 
-  it('with NO explicit pick, an activeAgentId change within the same session DOES re-seed to the new agent\'s default — the clobber must not be "fixed" by freezing the picker', async () => {
+  it('with no pick an agent change in the same session updates the visible model without sending an override', async () => {
     renderPicker()
     await waitForLoadedTrigger()
 
-    // Simulate whatever value the auto-seed had previously produced, WITHOUT
-    // going through the picker's onChange (no explicit user pick was made —
-    // this mirrors the store-level seeding the effect itself performs).
-    act(() => {
-      useChatStore.getState().setNextModel('z-ai/glm-5.2')
-    })
+    // No picker action occurred; Mia is shown as the agent, not as a saved pick.
+    expect(screen.getByTestId('composer-model-selector')).toHaveAttribute('aria-label', 'Model selector, z-ai/glm-5.2')
+    expect(useChatStore.getState().nextModel).toBeNull()
+    expect(useChatStore.getState().nextModelProvider).toBeNull()
 
     // Agent switches mid-conversation, same session, no explicit pick in force.
     act(() => {
@@ -411,7 +414,10 @@ describe('ModelPicker — activeAgentId-only change (same session, mid-conversat
     // jim has no configured model and there is no transcript — nextModel
     // must follow the new agent's (absent) default, not stay pinned.
     await vi.waitFor(() => expect(useChatStore.getState().nextModel).toBeNull())
+    expect(screen.getByTestId('composer-model-selector')).toHaveAttribute('aria-label', 'Model selector, Select a model…')
+    // The text a sighted person reads follows too, not only the accessible name.
     expect(screen.getByTestId('composer-model-selector').textContent).toMatch(/select a model/i)
+    expect(screen.getByTestId('composer-model-selector').textContent, 'nothing of the previous agent model stays visible').not.toContain('z-ai/glm-5.2')
 
     // WIRE PROOF: no override reaches the wire either — the server falls
     // back to jim's own configured model, matching what the UI shows.
@@ -502,20 +508,15 @@ describe('ModelPicker — modelSelectorOpen/setModelSelectorOpen ui-store wiring
 
 // ── activeAgentModel placeholder fallback ────────────────────────────────────────
 
-// Waits until ModelSelector has left its transient "catalogEmpty" loading
-// state — the providers query starts empty on first render, so the trigger
-// briefly renders as a disabled placeholder <div> (no role, "Connect a
-// provider…" text) at the SAME testid before switching to the real
-// interactive <button role="combobox"> once fetchProviders resolves. That
-// switch is a different DOM element (div → button), so any reference
-// captured before this settles is stale — callers must re-query
-// screen.getByTestId(...) fresh after this resolves, not reuse an earlier
-// handle.
+// The combobox can already be present while its agent model is still loading.
+// Wait for that transient label to leave, not for any specific model or default.
 async function waitForLoadedTrigger(): Promise<HTMLElement> {
-  await vi.waitFor(() => {
-    expect(screen.getByTestId('composer-model-selector').getAttribute('role')).toBe('combobox')
+  return vi.waitFor(() => {
+    const trigger = screen.getByTestId('composer-model-selector')
+    expect(trigger.getAttribute('role')).toBe('combobox')
+    expect(trigger, 'the model box must not stay on "Loading model…"').not.toHaveTextContent('Loading model…')
+    return trigger
   })
-  return screen.getByTestId('composer-model-selector')
 }
 
 describe('ModelPicker — activeAgentModel fallback', () => {
@@ -757,14 +758,15 @@ describe('ModelPicker — H6 same model under two providers: only the picked pro
     expect(rows[1]).not.toHaveAttribute('data-chosen') // openai-chatgpt's row
   })
 
-  it('a SEEDED value offered by TWO providers shows NO chosen row — list order is not a recorded choice', async () => {
+  it('an earlier answer offered by two providers does not select either row', async () => {
     act(() => {
       useChatStore.setState({ messages: [assistantMsg('m1', 'gpt-6.1-sol')] })
     })
     renderPicker()
     await waitForLoadedTrigger()
+    expect(screen.getByTestId('composer-model-selector')).toHaveAttribute('aria-label', 'Model selector, z-ai/glm-5.2')
     await vi.waitFor(() => {
-      expect(useChatStore.getState().nextModel).toBe('gpt-6.1-sol')
+      expect(useChatStore.getState().nextModel).toBeNull()
       expect(useChatStore.getState().nextModelProvider).toBeNull()
     })
 
@@ -772,36 +774,31 @@ describe('ModelPicker — H6 same model under two providers: only the picked pro
     await vi.waitFor(() => screen.getAllByText('gpt-6.1-sol'))
     const rows = dualProviderRows('gpt-6.1-sol')
     expect(rows).toHaveLength(2)
-    // H6 R2 (review round 1 — F3): a provider-less seed resolves a row only
-    // when EXACTLY ONE provider serves the slug. Two providers → ambiguous →
-    // no row chosen. The old first-wins lookup presented list order (grok-
-    // local first) as if it were the provider that served the last turn.
+    // An earlier answer is not a pick, even when both providers offer its model.
     expect(rows[0]).not.toHaveAttribute('data-chosen')
     expect(rows[1]).not.toHaveAttribute('data-chosen')
   })
 
-  it('a SEEDED value offered by exactly ONE provider marks that provider\'s row', async () => {
+  it('an earlier answer offered by one provider does not select its row', async () => {
     act(() => {
       useChatStore.setState({ messages: [assistantMsg('m1', 'grok-4')] })
     })
     renderPicker()
     await waitForLoadedTrigger()
+    expect(screen.getByTestId('composer-model-selector')).toHaveAttribute('aria-label', 'Model selector, z-ai/glm-5.2')
     await vi.waitFor(() => {
-      expect(useChatStore.getState().nextModel).toBe('grok-4')
+      expect(useChatStore.getState().nextModel).toBeNull()
     })
 
     act(() => { useUiStore.getState().setModelSelectorOpen(true) })
     await vi.waitFor(() => screen.getAllByText('grok-4'))
     const rows = dualProviderRows('grok-4')
     expect(rows).toHaveLength(1)
-    expect(rows[0]).toHaveAttribute('data-chosen')
+    expect(rows[0]).not.toHaveAttribute('data-chosen')
   })
 
-  it('an AGENT-DEFAULT seed carries the agent\'s own provider — the check lands on the agent\'s provider row, not the first listing', async () => {
-    // The agent response has an explicit `provider` field; the seed must
-    // pass it through (H6 R2 F3). Mirror the reviewed scenario: agent data
-    // already loaded, then navigate to an EMPTY conversation — the seed
-    // comes from the agent default, transcript-less.
+  it('the agent default badge marks the exact provider without choosing a row', async () => {
+    // An empty chat shows its agent model; its Default badge must identify the exact pair.
     vi.mocked(fetchAgents).mockResolvedValue([
       {
         figure: 'Omnipus', role: 'general',
@@ -821,19 +818,22 @@ describe('ModelPicker — H6 same model under two providers: only the picked pro
       useSessionStore.setState({ activeSessionId: 'sess_empty', activeAgentId: 'mia' })
     })
     await vi.waitFor(() => {
-      expect(useChatStore.getState().nextModel).toBe('gpt-6.1-sol')
-      expect(useChatStore.getState().nextModelProvider).toBe('openai-chatgpt')
+      expect(useChatStore.getState().nextModel).toBeNull()
+      expect(useChatStore.getState().nextModelProvider).toBeNull()
     })
 
+    expect(screen.getByTestId('composer-model-selector')).toHaveAttribute('aria-label', 'Model selector, gpt-6.1-sol')
     act(() => { useUiStore.getState().setModelSelectorOpen(true) })
     await vi.waitFor(() => screen.getAllByText('gpt-6.1-sol'))
     const rows = dualProviderRows('gpt-6.1-sol')
     expect(rows).toHaveLength(2)
     expect(rows[0]).not.toHaveAttribute('data-chosen') // grok-local — first listing, NOT the agent's provider
-    expect(rows[1]).toHaveAttribute('data-chosen') // openai-chatgpt — the agent's own provider
+    expect(rows[1]).not.toHaveAttribute('data-chosen')
+    expect(rows[0]).not.toHaveTextContent('Default')
+    expect(rows[1]).toHaveTextContent('Default')
   })
 
-  it('navigating to a different session re-seeds and releases the picked provider', async () => {
+  it('navigating to a different session releases the old pick and follows that chat’s agent', async () => {
     renderPicker()
     await waitForLoadedTrigger()
 
@@ -846,15 +846,14 @@ describe('ModelPicker — H6 same model under two providers: only the picked pro
       expect(useChatStore.getState().nextModelProvider).toBe('openai-chatgpt')
     })
 
-    // Genuine navigation: a different session whose transcript seeds a
-    // different model — the pick (and its provider) was scoped to the
-    // conversation it was made in.
+    // A different chat has its own history but no saved pick; the old pair must not leak.
     act(() => {
       useSessionStore.setState({ activeSessionId: 'sess_2', activeAgentId: 'mia' })
       useChatStore.setState({ messages: [assistantMsg('m2', 'grok-4')] })
     })
     await vi.waitFor(() => {
-      expect(useChatStore.getState().nextModel).toBe('grok-4')
+      expect(screen.getByTestId('composer-model-selector')).toHaveAttribute('aria-label', 'Model selector, z-ai/glm-5.2')
+      expect(useChatStore.getState().nextModel).toBeNull()
       expect(useChatStore.getState().nextModelProvider).toBeNull()
     })
   })

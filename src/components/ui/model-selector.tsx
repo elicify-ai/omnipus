@@ -167,6 +167,21 @@ interface ModelSelectorProps {
   /** Retry action for the `catalogStatus === 'error'` state. Omit to render the error with no retry control. */
   onRetryCatalog?: () => void
   /**
+   * Keeps the trigger, with the current model or `placeholder`, when the list
+   * failed to load or is empty. The reason, Retry and Enter manually are then
+   * inside the opened list instead of in place of the trigger, and a mark on
+   * the trigger tells that the list failed. For narrow places such as the chat composer.
+   */
+  keepTrigger?: boolean
+  /**
+   * For a picker that switches a live setting. A model typed by hand is then
+   * taken once, on Enter or on leaving the field, and Escape or going back to
+   * the list drops it; the keyboard focus follows into the field and back. The
+   * value names what is being edited: text typed for one key never reaches
+   * another. Omit it in forms, where every letter is part of the draft.
+   */
+  typedModelFor?: string
+  /**
    * Visual style of the trigger button.
    * - `'default'` (the default) — bordered form-field look: solid border, filled
    *   background, h-10, full-width. Preserves the existing appearance for all
@@ -242,7 +257,67 @@ const CATALOG_ROW_HEIGHT = 32
  */
 const CATALOG_TOUCH_ROW_HEIGHT = 44
 
-export function ModelSelector({ models, value, valueProvider, onChange, placeholder, disabled, providerGroups, triggerTestId, tabIndex = 0, itemTestIdPrefix, onUnknownModel, onPairChange, showUnresolvedIndicator = true, constrainToCatalog = false, allowFreeTextWhenEmpty = false, emptyCatalogHint, catalogStatus = 'ready', catalogErrorMessage, onRetryCatalog, variant = 'default', open: controlledOpen, onOpenChange: controlledOnOpenChange, label, catalogGroups, filterProviders, defaultModel, defaultProvider, popoverWidth = 'default' }: ModelSelectorProps) {
+/** The hand-typed model: per letter without `entryKey`, else kept here until it is confirmed. */
+function useTypedModel(entryKey: string | undefined, value: string, tabIndex: number, onChange: (model: string) => void) {
+  const [draft, setDraft] = React.useState<{ key: string; text: string } | null>(null)
+  if (entryKey === undefined) {
+    return { drop: () => {}, area: {}, field: { value, onChange: (event: React.ChangeEvent<HTMLInputElement>) => onChange(event.target.value) } }
+  }
+  const text = draft?.key === entryKey ? draft.text : null
+  const take = () => {
+    if (text === null) return
+    setDraft(null)
+    if (text.trim() !== value) onChange(text.trim())
+  }
+  return {
+    drop: () => setDraft(null),
+    // On the area, not the field: moving on to "Back to catalogue picker" does not take the text yet.
+    area: {
+      onBlur: (event: React.FocusEvent<HTMLElement>) => {
+        const windowLeft = !document.hasFocus() && document.activeElement === event.target
+        if (!windowLeft && !event.currentTarget.contains(event.relatedTarget)) take()
+      },
+    },
+    field: {
+      value: text ?? value,
+      autoFocus: true,
+      // The same tab slot as "Back to catalogue picker", so Tab goes there next.
+      tabIndex,
+      onChange: (event: React.ChangeEvent<HTMLInputElement>) => setDraft({ key: entryKey, text: event.target.value }),
+      onKeyDown: (event: React.KeyboardEvent) => {
+        if (event.nativeEvent.isComposing || (event.key !== 'Enter' && (event.key !== 'Escape' || text === null))) return
+        event.preventDefault()
+        event.stopPropagation()
+        if (event.key === 'Enter') take()
+        else setDraft(null)
+      },
+    },
+  }
+}
+
+/** Puts the focus on what replaced a pressed control: the box after going back,
+ *  the search field after Retry, or the box when Retry ends without a list. */
+function useFocusAfterSwap(catalogStatus: 'loading' | 'error' | 'ready', open: boolean) {
+  const box = React.useRef<HTMLButtonElement | null>(null)
+  const search = React.useRef<HTMLInputElement | null>(null)
+  const next = React.useRef<'box' | 'list' | null>(null)
+  React.useEffect(() => {
+    // The person closed the list before Retry ended: the focus stays where they went.
+    if (next.current === 'list' && !open) next.current = null
+    if (next.current === null || (next.current === 'list' && catalogStatus !== 'ready')) return
+    const lost = document.activeElement === null || document.activeElement === document.body
+    if (next.current === 'box' || (lost && !search.current)) box.current?.focus()
+    next.current = null
+  })
+  return {
+    box,
+    search,
+    toBox: () => { next.current = 'box' },
+    toList: () => { next.current = 'list'; search.current?.focus() },
+  }
+}
+
+export function ModelSelector({ models, value, valueProvider, onChange, placeholder, disabled, providerGroups, triggerTestId, tabIndex = 0, itemTestIdPrefix, onUnknownModel, onPairChange, showUnresolvedIndicator = true, constrainToCatalog = false, allowFreeTextWhenEmpty = false, emptyCatalogHint, catalogStatus = 'ready', catalogErrorMessage, onRetryCatalog, keepTrigger = false, typedModelFor, variant = 'default', open: controlledOpen, onOpenChange: controlledOnOpenChange, label, catalogGroups, filterProviders, defaultModel, defaultProvider, popoverWidth = 'default' }: ModelSelectorProps) {
   const [internalOpen, setInternalOpen] = React.useState(false)
   const isControlled = controlledOpen !== undefined
   const open = isControlled ? controlledOpen : internalOpen
@@ -279,7 +354,17 @@ export function ModelSelector({ models, value, valueProvider, onChange, placehol
   // free-for-all. It is reachable ONLY from the two states where the
   // catalogue could not be produced; a picker whose catalogue loaded fine
   // still refuses free text exactly as before.
-  const [manualOverride, setManualOverride] = React.useState(false)
+  const [manualEntry, setManualEntry] = React.useState<{ key: string | undefined } | null>(null)
+  const manualOverride = manualEntry !== null
+  const setManualOverride = (on: boolean) => setManualEntry(on ? { key: typedModelFor } : null)
+  const typedModel = useTypedModel(typedModelFor, value, tabIndex, onChange)
+  const endManualEntry = () => {
+    typedModel.drop()
+    setManualOverride(false)
+  }
+  // Another chat never gets the field, or the unfinished text, of this one.
+  if (manualEntry !== null && manualEntry.key !== typedModelFor) endManualEntry()
+  const focusAfter = useFocusAfterSwap(catalogStatus, open)
 
   // ---------------------------------------------------------------------
   // ADR-068 FR-030 / FR-019 — catalog mode.
@@ -416,14 +501,15 @@ export function ModelSelector({ models, value, valueProvider, onChange, placehol
   // Runs after every render while open until it has scrolled, because the
   // rows can arrive after the list element mounts (catalogue still loading).
   // A virtualised catalogue keeps only a window of rows in the DOM, so there
-  // the virtualiser scrolls to the row's index instead.
+  // the virtualiser scrolls to the row's index instead. With nothing chosen the
+  // plain list opens on the agent's default row, which then carries no tick.
   const scrolledToChosenRef = React.useRef(false)
   React.useEffect(() => {
     if (!open) {
       scrolledToChosenRef.current = false
       return
     }
-    if (scrolledToChosenRef.current || !catalogListElement || value === '') return
+    if (scrolledToChosenRef.current || !catalogListElement || (value === '' && !defaultModel)) return
     if (virtualiseCatalog) {
       const index = visibleCatalogRows.findIndex((row) =>
         row.kind === 'model'
@@ -435,7 +521,8 @@ export function ModelSelector({ models, value, valueProvider, onChange, placehol
       }
       return
     }
-    const chosenRow = catalogListElement.querySelector<HTMLElement>('[cmdk-item][data-chosen]')
+    const chosenRow = catalogListElement.querySelector<HTMLElement>(
+      value === '' ? '[cmdk-item][data-agent-default]' : '[cmdk-item][data-chosen]')
     if (chosenRow) {
       chosenRow.scrollIntoView({ block: 'center' })
       scrolledToChosenRef.current = true
@@ -473,7 +560,7 @@ export function ModelSelector({ models, value, valueProvider, onChange, placehol
   // fixed the lie and left the swallowed click untouched. Rendering one
   // trigger in every state is what actually fixes it.
 
-  if (catalogStatus === 'error' && !manualOverride) {
+  if (catalogStatus === 'error' && !manualOverride && !keepTrigger) {
     const isGhost = variant === 'ghost'
     return (
       <div
@@ -543,6 +630,9 @@ export function ModelSelector({ models, value, valueProvider, onChange, placehol
     (!effectiveProviderGroups || effectiveProviderGroups.every((g) => g.models.length === 0)) &&
     catalogModelCount === 0
 
+  // The list has arrived and replaces the field: typing for a live setting ends here.
+  if (manualOverride && typedModelFor !== undefined && !catalogEmpty) endManualEntry()
+
   // Constrained empty-catalogue state. The operator decision is that a
   // non-catalogue model must not be selectable, so when there is nothing to
   // pick we render a disabled, non-editable placeholder rather than a
@@ -571,7 +661,7 @@ export function ModelSelector({ models, value, valueProvider, onChange, placehol
   // visible without leaving this screen. This does not reopen the no-free-
   // text rule: retrying can only ever populate the catalogue with real
   // entries, never make an arbitrary slug selectable.
-  if (catalogEmpty && constrainToCatalog && !allowFreeTextWhenEmpty && !manualOverride && catalogStatus !== 'loading') {
+  if (catalogEmpty && constrainToCatalog && !allowFreeTextWhenEmpty && !manualOverride && !keepTrigger && catalogStatus !== 'loading') {
     const isGhost = variant === 'ghost'
     const hint = emptyCatalogHint ?? 'No models available — connect a provider first'
     return (
@@ -621,6 +711,7 @@ export function ModelSelector({ models, value, valueProvider, onChange, placehol
             visibly-flagged way out — never a silent reopening of free text
             for a picker whose catalogue is simply working fine. */}
         <Button
+          ref={focusAfter.box}
           type="button"
           variant="ghost"
           onClick={() => setManualOverride(true)}
@@ -640,7 +731,9 @@ export function ModelSelector({ models, value, valueProvider, onChange, placehol
   // `models` during the fetch means "not here YET", and falling into free-text
   // entry mid-load would swap the control out from under a user who is
   // waiting for a list — a second way to lose their interaction.
-  if (catalogEmpty && catalogStatus !== 'loading') {
+  // Typing for a live setting stays open while the list is asked for again.
+  const typingWhileLoading = manualOverride && typedModelFor !== undefined
+  if (catalogEmpty && (!keepTrigger || manualOverride) && (catalogStatus !== 'loading' || typingWhileLoading)) {
     // W6-C4 / G12: in text-input mode the trigger is just an <input>; we
     // surface the unresolved state via a small inline note beneath the
     // input when a non-empty value isn't in the supplied flat list (which
@@ -660,10 +753,9 @@ export function ModelSelector({ models, value, valueProvider, onChange, placehol
     const valueUnresolved =
       showUnresolvedIndicator && (!constrainToCatalog || overriding) && value.trim() !== ''
     return (
-      <div className="space-y-[var(--space-1)]">
+      <div className="space-y-[var(--space-1)]" {...typedModel.area}>
         <Input
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
+          {...typedModel.field}
           placeholder={placeholder ?? 'Enter model slug (e.g. MiniMax-M2.7)'}
           aria-label="Model slug"
           aria-invalid={valueUnresolved || undefined}
@@ -676,7 +768,12 @@ export function ModelSelector({ models, value, valueProvider, onChange, placehol
           <Button
             type="button"
             variant="ghost"
-            onClick={() => setManualOverride(false)}
+            // Pressing it must not take the text by leaving the field first.
+            onMouseDown={typedModelFor === undefined ? undefined : (event) => event.preventDefault()}
+            onClick={() => {
+              if (typedModelFor !== undefined) focusAfter.toBox()
+              endManualEntry()
+            }}
             tabIndex={tabIndex}
             data-testid={triggerTestId ? `${triggerTestId}-use-catalog` : undefined}
             className="h-auto w-auto p-0 text-[length:var(--type-caption-size)] font-medium underline underline-offset-2 hover:bg-transparent hover:opacity-80"
@@ -908,11 +1005,17 @@ export function ModelSelector({ models, value, valueProvider, onChange, placehol
   )
 
   const isGhost = variant === 'ghost'
+  const listFailed = catalogStatus === 'error' && keepTrigger
+  const listFailedText = catalogErrorMessage ?? 'Failed to load providers'
+  // The list picks its marked row on every Enter inside it; on a button Enter presses the button.
+  // Its buttons follow the search field in the normal tab order, not the trigger's place in the page.
+  const keepEnterOnButton = (event: React.KeyboardEvent) => { if (event.key === 'Enter') event.stopPropagation() }
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <Button
+          ref={focusAfter.box}
           type="button"
           role="combobox"
           variant="ghost"
@@ -930,7 +1033,7 @@ export function ModelSelector({ models, value, valueProvider, onChange, placehol
                 : `Model selector, ${displayValue}`
           }
           aria-invalid={valueUnresolved || undefined}
-          aria-describedby={valueUnresolved ? `${descriptionId}-unresolved` : undefined}
+          aria-describedby={valueUnresolved ? `${descriptionId}-unresolved` : listFailed ? `${descriptionId}-list-failed` : undefined}
           disabled={disabled}
           tabIndex={tabIndex}
           data-testid={triggerTestId}
@@ -966,6 +1069,12 @@ export function ModelSelector({ models, value, valueProvider, onChange, placehol
               >
                 <WarningCircle size={10} weight="fill" aria-hidden="true" />
                 Unresolved
+              </span>
+            )}
+            {listFailed && (
+              <span id={`${descriptionId}-list-failed`} title={listFailedText} className="inline-flex shrink-0" style={{ color: 'var(--color-warning)' }}>
+                <WarningCircle size={12} weight="fill" aria-hidden="true" />
+                <span className="sr-only">{listFailedText}</span>
               </span>
             )}
           </span>
@@ -1016,11 +1125,36 @@ export function ModelSelector({ models, value, valueProvider, onChange, placehol
               as the chat textarea inside the composer card. Operator-requested
               2026-08-13. */}
           <CommandInput
+            ref={focusAfter.search}
             data-no-focus-ring
             placeholder="Search models..."
             value={query}
             onValueChange={setQuery}
           />
+          {/* Above the scrolling rows: the list opens on the marked row, which would hide it. */}
+          {listFailed && (
+            <div
+              role="alert"
+              className="flex items-center gap-[var(--space-2)] px-[var(--space-2-5)] py-[var(--space-2)] text-[length:var(--type-body-compact-size)]"
+              style={{ color: 'var(--color-warning)' }}
+            >
+              <WarningCircle size={14} weight="fill" className="shrink-0" aria-hidden="true" />
+              <span className="min-w-0 flex-1">{listFailedText}</span>
+              {onRetryCatalog && (
+                <Button
+                  type="button"
+                  variant="link"
+                  size="sm"
+                  onClick={() => { focusAfter.toList(); onRetryCatalog() }}
+                  onKeyDown={keepEnterOnButton}
+                  tabIndex={0}
+                  data-testid={triggerTestId ? `${triggerTestId}-retry` : undefined}
+                >
+                  Retry
+                </Button>
+              )}
+            </div>
+          )}
           <CommandList ref={setCatalogListElement} style={{ maxHeight: 300 }}>
             {catalogStatus === 'loading' ? (
               <div
@@ -1033,8 +1167,21 @@ export function ModelSelector({ models, value, valueProvider, onChange, placehol
                 <CircleNotch size={14} className="animate-spin shrink-0" aria-hidden="true" />
                 <span>Loading models…</span>
               </div>
-            ) : (
+            ) : !listFailed && (
               <CommandEmpty>No models found.</CommandEmpty>
+            )}
+            {keepTrigger && catalogEmpty && catalogStatus !== 'loading' && (
+              <Button
+                type="button"
+                variant="link"
+                size="sm"
+                onClick={() => { setOpen(false); setManualOverride(true) }}
+                onKeyDown={keepEnterOnButton}
+                tabIndex={0}
+                data-testid={triggerTestId ? `${triggerTestId}-enter-manually` : undefined}
+              >
+                Enter manually
+              </Button>
             )}
             {catalogMode ? (
               catalogList
@@ -1067,6 +1214,7 @@ export function ModelSelector({ models, value, valueProvider, onChange, placehol
                           value={`${group.providerId ?? group.providerName}:${model}`}
                           onSelect={() => handleSelect(model, group.providerId)}
                           data-chosen={chosen || undefined}
+                          data-agent-default={isAgentDefaultRow(model, group.providerId) || undefined}
                           {...(itemTestIdPrefix ? { 'data-testid': `${itemTestIdPrefix}${model}` } : {})}
                         >
                           <Check
@@ -1108,6 +1256,7 @@ export function ModelSelector({ models, value, valueProvider, onChange, placehol
                         value={model}
                         onSelect={() => handleSelect(model)}
                         data-chosen={chosen || undefined}
+                        data-agent-default={isAgentDefaultRow(model, undefined) || undefined}
                         {...(itemTestIdPrefix ? { 'data-testid': `${itemTestIdPrefix}${model}` } : {})}
                       >
                         <Check
