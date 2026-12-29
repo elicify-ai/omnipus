@@ -8,7 +8,7 @@
 // a purely-successful idle history still unmounts, and the spinner only
 // ever appears while something is running.
 
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach, onTestFinished } from 'vitest'
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { act } from 'react'
@@ -18,6 +18,9 @@ import { useRunningActivity } from '@/hooks/useRunningActivity'
 import { useChatStore } from '@/store/chat'
 import type { ChatMessage, SubagentSpan } from '@/store/chat'
 import { useJudgeActivityStore } from '@/store/judgeActivity'
+import { useSessionStore } from '@/store/session'
+import { makeBucketMessages, syncChatForeground } from '@/store/chat'
+import { emptySessionState } from '@/store/chat/session'
 
 vi.mock('@/lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/api')>()
@@ -408,11 +411,29 @@ describe('ActivityBar — Fix 1: a retained failure keeps the pill mounted at id
 describe('ActivityBar — #2313: idle entry to retained history', () => {
   it('opens the existing Activity sheet by keyboard when a completed helper is retained and no pills are visible', async () => {
     const user = userEvent.setup()
+    const sessionId = 'activity-bar-idle-chat'
+    const priorSessionId = useSessionStore.getState().activeSessionId
+    const priorBuckets = useChatStore.getState().sessionsById
     act(() => {
+      useSessionStore.setState({ activeSessionId: sessionId })
       useChatStore.setState({
-        messages: [makeAssistantMessage([
-          finishedSpan({ agentId: 'ray', status: 'success', lifecycleState: 'completed', taskLabel: 'summarized the logs' }),
-        ])],
+        sessionsById: {
+          ...priorBuckets,
+          [sessionId]: {
+            ...emptySessionState(),
+            ...makeBucketMessages([makeAssistantMessage([
+              finishedSpan({ agentId: 'ray', status: 'success', lifecycleState: 'completed', taskLabel: 'summarized the logs' }),
+            ])]),
+          },
+        },
+      })
+      syncChatForeground()
+    })
+    onTestFinished(() => {
+      act(() => {
+        useSessionStore.setState({ activeSessionId: priorSessionId })
+        useChatStore.setState({ sessionsById: priorBuckets })
+        syncChatForeground()
       })
     })
     renderBar()
