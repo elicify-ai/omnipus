@@ -277,6 +277,13 @@ var validEventNames = map[EventName]struct{}{
 	// ADR-075 D2 — the two per-call browser events with their own shapes.
 	EventBrowserUploadFile:          {},
 	EventBrowserSnapshot:            {},
+	EventBrowserDownload:            {},
+	EventBrowserRecording:           {},
+	EventBrowserLoginSaved:          {},
+	EventBrowserLoginLoaded:         {},
+	EventBrowserLoginCleared:        {},
+	EventBrowserLoginDeleted:        {},
+	EventBrowserPasswordFilled:      {},
 	EventBrowserLiveControlTaken:    {},
 	EventBrowserLiveControlReleased: {},
 	// ADR-085 browser control handover vocabulary (events.go's
@@ -335,6 +342,11 @@ var validEventNames = map[EventName]struct{}{
 	// the global default (provider, model) pair (ADR-068 FR-018, T068-11);
 	// details carry the old and new pairs.
 	"provider.default_model.changed": {},
+	// "provider.image_model.changed" is emitted once for every change of
+	// the image model: PUT and DELETE /providers/image-model, PUT /config,
+	// set_config, and removing the provider the image model names; details
+	// carry the old and new pairs.
+	"provider.image_model.changed": {},
 	// "provider.deleted" is emitted once per COMPLETED
 	// DELETE /providers/{id} run (ADR-068 FR-010 step 4, T068-09);
 	// details carry the credential REF NAME (never the value), the
@@ -403,6 +415,9 @@ var validEventNames = map[EventName]struct{}{
 	EventRoomChanged: {},
 	// 6b U2b: a held scheduled task fire that could not start. See events.go.
 	EventTaskTriggerFireNotStarted: {},
+	// Website logins approved for a task. See task_login_events.go.
+	EventTaskLoginApproved: {},
+	EventTaskLoginRemoved:  {},
 	// Settings -> Third-party agents: a changed program path or standard
 	// parameters for one external command-line tool. See events.go. The
 	// gateway passes these names through a helper parameter, so the
@@ -1188,9 +1203,9 @@ func (l *Logger) recoverCorruption() {
 
 	// #nosec G706 -- path is l.auditPath() (deployment-controlled, see the
 	// nosec above openCurrentFile); lastLineStart is an int64 offset. Both are
-	// passed as discrete slog fields, escaped by both log sinks (see the
-	// justification on execproxy.go's SSRF-blocked log lines for the sink
-	// detail) — no injection surface either way.
+	// passed as discrete slog fields, escaped by both log sinks (see
+	// pkg/sandbox/egress_proxy.go::handleConnect for the sink detail) — no
+	// injection surface either way.
 	slog.Warn("Audit log: truncating malformed last line", "path", path, "truncate_at", lastLineStart)
 	if err := f.Truncate(lastLineStart); err != nil {
 		// Truncate failure is rare (read-only mount, EPERM). Log and move on

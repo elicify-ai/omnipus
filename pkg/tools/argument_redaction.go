@@ -36,6 +36,43 @@ func RecordArguments(tool Tool, args map[string]any) (map[string]any, error) {
 	return redactor.RedactArguments(args)
 }
 
+// logArgumentHider is the opt-in step for arguments that every record may
+// carry but the gateway log may not, such as the person's own text.
+type logArgumentHider interface {
+	LogHiddenArguments() []string
+}
+
+// LogArguments returns the copy of args that a log line may carry, and
+// whether it differs from args. Tools without the step get args back
+// unchanged (no copy). A hidden argument keeps its name and gets
+// RedactedValue as its value, in any letter case of the name; args itself
+// is never changed.
+func LogArguments(tool Tool, args map[string]any) (map[string]any, bool) {
+	hider, enabled := tool.(logArgumentHider)
+	if !enabled {
+		return args, false
+	}
+	var shown map[string]any
+	for _, hidden := range hider.LogHiddenArguments() {
+		for name := range args {
+			if !strings.EqualFold(name, hidden) {
+				continue
+			}
+			if shown == nil {
+				shown = make(map[string]any, len(args))
+				for k, v := range args {
+					shown[k] = v
+				}
+			}
+			shown[name] = RedactedValue
+		}
+	}
+	if shown == nil {
+		return args, false
+	}
+	return shown, true
+}
+
 // RedactionRefusal is the model-facing result of a call whose arguments could
 // not be made safe to record. It names no value.
 func RedactionRefusal(tool Tool, err error) *ToolResult {

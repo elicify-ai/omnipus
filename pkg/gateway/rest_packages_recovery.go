@@ -217,7 +217,7 @@ func (o *packageRecoveryOps) RemoveAgentGuarded(agentID, revision string, check 
 	if err != nil {
 		return fmt.Errorf("open the shared session store: %w", err)
 	}
-	if err = removeAgentGuarded(o.home, store, nil, agentID, revision, check); err != nil {
+	if err = removeAgentGuarded(o.home, store, nil, agentID, revision, check, o.loginCleanup()); err != nil {
 		return err
 	}
 	o.removed = append(o.removed, agentID)
@@ -369,7 +369,7 @@ func (o *packageRecoveryOps) RemovePublished(agentID string) error {
 	if err != nil {
 		return fmt.Errorf("open the shared session store: %w", err)
 	}
-	if _, err = removeImportedAgent(o.home, agentID, store, nil); err != nil {
+	if _, err = removeImportedAgent(o.home, agentID, store, nil, o.loginCleanup()); err != nil {
 		return err
 	}
 	o.removed = append(o.removed, agentID)
@@ -470,21 +470,43 @@ func (o *packageRecoveryOps) writeAudit(agentID, outcome, stagingID, message str
 		}
 		return packageT5.AuditWrite("recovery", strs)
 	}
-	if o.cfg == nil || !o.cfg.Sandbox.AuditLog {
-		// Audit logging is off (ARCH-RULING-T5-A-D, Decision D): no entry.
+	lg, err := o.auditLogger()
+	if err != nil {
+		return err
+	}
+	if lg == nil {
 		slog.Info("packages: audit entry not written: audit log is off", "operation", "recovery")
 		return nil
+	}
+	return writePackageAuditDetails(lg, "recovery", "", agentID, fields)
+}
+
+// auditLogger opens the audit log on first use. It is nil while audit logging
+// is off.
+func (o *packageRecoveryOps) auditLogger() (*audit.Logger, error) {
+	if o.cfg == nil || !o.cfg.Sandbox.AuditLog {
+		return nil, nil //nolint:nilnil // audit logging is off, see above
 	}
 	if o.logger == nil {
 		l, err := audit.NewLogger(audit.LoggerConfig{
 			Dir: filepath.Join(o.home, "system"), RedactEnabled: true, AuditLogRequested: true, RetentionDays: 90,
 		})
 		if err != nil {
-			return fmt.Errorf("open audit log: %w", err)
+			return nil, fmt.Errorf("open audit log: %w", err)
 		}
 		o.logger = l
 	}
-	return writePackageAuditDetails(o.logger, "recovery", "", agentID, fields)
+	return o.logger, nil
+}
+
+// loginCleanup is the clean-up of an agent's website logins. No person ends
+// their approvals here. Without an audit log it cleans up all the same.
+func (o *packageRecoveryOps) loginCleanup() systools.AgentCleanup {
+	lg, err := o.auditLogger()
+	if err != nil {
+		slog.Error("packages: approvals of website logins that end now get no audit entry", "error", err)
+	}
+	return systools.WebsiteLoginCleanup(o.hostDeps.creds, o.home, lg, "", "")
 }
 
 // journalItemCount is the number of items in the journal of stagingID, read

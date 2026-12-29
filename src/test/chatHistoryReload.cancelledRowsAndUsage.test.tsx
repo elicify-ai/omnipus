@@ -12,6 +12,7 @@ import { DoneStats as StatsSchema, SessionStateFrame as StateSchema, ToolCallRes
 import { useOmnipusRuntime } from '@/lib/omnipus-runtime'
 import { queryClient } from '@/lib/queryClient'
 import { useChatStore } from '@/store/chat'
+import { useChatPreferencesStore } from '@/store/chatPreferences'
 import { __resetFinishedTurnIdsForTests } from '@/store/chat/frames'
 import { useSessionStore } from '@/store/session'
 import { useWorkspacesStore } from '@/store/workspacesStore'
@@ -122,6 +123,12 @@ function expectPendingNotExecuted() {
 }
 
 describe.each(['normal', 'virtual-row', 'plain'] as const)('T39 real generated REST -> history owner -> %s renderer', surface => {
+  // Notifications spec §12.2 row L6 (D75 a): at Normal a bash call is one
+  // name-only line, so these checks of the full rows run at Verbose.
+  beforeEach(() => {
+    useChatPreferencesStore.setState({ detailLevel: 'verbose' })
+  })
+
   it('retains original cancelled/completed/pending identities and one exact Cancelled label, without executing anything', async () => {
     await loadSavedPage()
     await showRows(surface)
@@ -223,6 +230,12 @@ function expectCounter(total: number) {
 }
 
 describe.each(['normal', 'virtual-row', 'plain'] as const)('T39 generated cancelled WS snapshot -> %s renderer', surface => {
+  // Notifications spec §12.2 row L6 (D75 a): at Normal a bash call is one
+  // name-only line, so these checks of the full rows run at Verbose.
+  beforeEach(() => {
+    useChatPreferencesStore.setState({ detailLevel: 'verbose' })
+  })
+
   it('bakes the original cancelled status/identity beside a completed call, not a generic error or lost row', async () => {
     transport = historyTransport()
     transport.attach(MAIN_ID)

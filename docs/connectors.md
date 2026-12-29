@@ -32,7 +32,7 @@ If a connection finishes starting after a newer settings change has cancelled th
 
 ### Connecting from chat
 
-You can also ask Omnipus in chat to connect a platform. First it confirms the proposed connection with you. For a new connection, it saves the non-secret settings before requesting credentials, so the secure card can name an existing destination. Under the shipped policy, that initial configuration save asks for approval; it does not enable a new connection. You then enter the credentials on the secure card, never in the conversation. A separate final connect approval selects the saved references, binds the connection to the named workspace and main agent, enables it and starts it. Cancelling the secret card stores no secret values, but leaves any non-secret settings already saved.
+You can also ask Omnipus in chat to connect a platform. First it confirms the proposed connection with you. For a new connection, it saves the non-secret settings before requesting credentials, so the secure card can name an existing destination. Under the shipped policy, that initial configuration save asks for approval while Auto-approve is off; it does not enable a new connection. You then enter the credentials on the secure card, never in the conversation. A separate final connect approval selects the saved references, binds the connection to the named workspace and main agent, enables it and starts it. Cancelling the secret card stores no secret values, but leaves any non-secret settings already saved.
 
 - The main agent must already be on that workspace's team, and the workspace must not be archived. Otherwise the final connect call reports **failed: nothing saved** and makes no change. Any provisional non-secret entry saved earlier in setup remains.
 - The result separates what was proven from what was not tested. **Working** means only that the connection started after saving with the saved settings and credentials; incoming message delivery and outgoing replies are listed as not tested.
@@ -193,6 +193,18 @@ Use **Configure** on a row to change its settings. The stored password is never 
 Under **Folder names**, **Sent folder name** and **Drafts folder name** tell Omnipus which folders to use for sent mail and drafts. Leave a field empty to let Omnipus find the folder automatically (the placeholder says **Automatic**); enter a value to use exactly that folder name on your mail server. Saving with a field cleared removes the override. A name Omnipus cannot confirm on your server shows a warning beside that field — check the spelling or clear the field back to automatic; the name is never silently ignored. A name saved by an older version stays as the field's value until you clear it yourself.
 
 Back in the workspace, select **Mail** to open the [mailbox panel](mail.md#set-up-and-open-mail) and choose the agent's address. Email is not set up through the chat-connector **Configure** flow above.
+
+## Pictures an agent creates
+
+A picture an agent makes with `create_image` is always saved in the folder `images` of the agent's working folder, whatever the chat app does with it. What arrives in the chat app depends on the app:
+
+- Apps that carry pictures, such as Telegram, Discord and Slack, get the picture.
+- LINE gets one line of text with the file name in place of the picture.
+- WeCom may show a placeholder in place of the picture.
+- DingTalk, Google Chat, IRC, WhatsApp and Feishu on a 32-bit system do not get the picture.
+- In a main conversation fed by a chat app, the picture stays in that conversation and is visible in the web chat; it is not sent to the app on its own.
+
+Where the picture may not arrive, the agent is told that it is saved and does not claim that you received it. You find the file in `images`.
 
 ## Limits and things to watch
 

@@ -5,7 +5,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/chromedp/chromedp"
 	"github.com/stretchr/testify/require"
 )
 
@@ -32,7 +31,7 @@ import (
 // viewerB (the human) acts, and viewerB's input must reach the page.
 func TestSharedControl_SecondViewerInputStillDispatches(t *testing.T) {
 	var dispatched int
-	lv := newNavigateTestLiveView(t, func(context.Context, time.Duration, ...chromedp.Action) error {
+	lv := newNavigateTestLiveView(t, func(context.Context, time.Duration, ...tabAction) error {
 		dispatched++
 		return nil
 	})
@@ -52,7 +51,7 @@ func TestSharedControl_SecondViewerInputStillDispatches(t *testing.T) {
 // both expected to steer the same tab. Neither may lock the other out.
 func TestSharedControl_BothViewersActConcurrently(t *testing.T) {
 	var dispatched int
-	lv := newNavigateTestLiveView(t, func(context.Context, time.Duration, ...chromedp.Action) error {
+	lv := newNavigateTestLiveView(t, func(context.Context, time.Duration, ...tabAction) error {
 		dispatched++
 		return nil
 	})
@@ -71,7 +70,7 @@ func TestSharedControl_BothViewersActConcurrently(t *testing.T) {
 // be spent acquiring a lock.
 func TestSharedControl_NoViewerHoldsControl(t *testing.T) {
 	var dispatched int
-	lv := newNavigateTestLiveView(t, func(context.Context, time.Duration, ...chromedp.Action) error {
+	lv := newNavigateTestLiveView(t, func(context.Context, time.Duration, ...tabAction) error {
 		dispatched++
 		return nil
 	})
@@ -106,7 +105,7 @@ func TestSharedControl_RateLimitStillApplies(t *testing.T) {
 // anyone else's input dispatches.
 func TestSharedControl_ControllerRemainsPresentational(t *testing.T) {
 	var dispatched int
-	lv := newNavigateTestLiveView(t, func(context.Context, time.Duration, ...chromedp.Action) error {
+	lv := newNavigateTestLiveView(t, func(context.Context, time.Duration, ...tabAction) error {
 		dispatched++
 		return nil
 	})

@@ -6,10 +6,12 @@ import (
 )
 
 // SessionContext permits cold creation within the caller's operation lifetime.
+// Every browser tool uses it, so a Stop also ends a call that waits for the
+// browser to start.
 // Queued tab commands join startup only after admission; accepted targets retain
 // their own lifetime after this call returns.
 func (m *BrowserManager) SessionContext(caller context.Context, sessionID string) (context.Context, error) {
-	release, err := m.acquireLiveTabCommand(caller, sessionID)
+	release, err := m.acquireTabCommand(caller, sessionID)
 	if err != nil {
 		return nil, err
 	}
@@ -37,13 +39,18 @@ func (m *BrowserManager) startupContextUnderGate(caller context.Context, session
 		gate.lifetime, gate.stop = context.WithCancelCause(context.Background())
 	}
 	lifetime := gate.lifetime
-	retired := gate.retired
-	m.mu.Unlock()
-	if retired {
+	if gate.retired {
+		m.mu.Unlock()
 		return nil, nil, errBrowserSessionChanged
 	}
+	opened := func() {}
+	if tab := m.sessions[sessionID].active(); tab == nil || tab.ctx == nil || tab.ctx.Err() != nil {
+		// Before Chrome starts, so that everybody who chooses a tab set meanwhile sees it.
+		opened = m.markOpeningLocked(sessionID)
+	}
+	m.mu.Unlock()
 	ctx, stop := sessionStartupContext(caller, lifetime)
-	return ctx, stop, nil
+	return ctx, func() { stop(); opened() }, nil
 }
 
 func sessionStartupContext(caller, lifetime context.Context) (context.Context, func()) {

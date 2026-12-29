@@ -300,7 +300,7 @@ func (nal *newAgentLoop) initializeAudit() (*AgentLoop, bool, error) {
 	return nil, false, nil
 }
 
-// initializeSecurity builds sandboxing, prompt protection, and the exec proxy.
+// initializeSecurity builds sandboxing, prompt protection, and the SSRF checker.
 func (nal *newAgentLoop) initializeSecurity() {
 	// SEC-01/02/03: Select the best-available sandbox backend. This never
 	// fails: on unsupported kernels SelectBackend returns a FallbackBackend.
@@ -341,23 +341,9 @@ func (nal *newAgentLoop) initializeSecurity() {
 				"egress_allow_cidrs_count": len(nal.cfg.Sandbox.EgressAllowCIDRs),
 			})
 	}
-
-	// SEC-28: Start the loopback SSRF proxy for exec child processes when
-	// enabled. On bind failure we log and fall back to degraded mode (child
-	// processes run without HTTP_PROXY env vars — LIM-02) rather than
-	// failing startup, because exec is a core tool and a proxy bind failure
-	// on a shared port should not take the whole agent loop down.
-	if nal.cfg.Tools.Exec.EnableProxy {
-		// Reuse the singleton SSRF checker (which may be nil when SSRF is disabled).
-		proxy := security.NewExecProxy(nal.al.ssrfChecker, nil)
-		if err := proxy.Start(); err != nil {
-			logger.ErrorCF("agent", "Failed to start exec SSRF proxy; child processes will run without proxy env vars",
-				map[string]any{"error": err.Error()})
-		} else {
-			nal.al.execProxy = proxy
-			logger.InfoCF("agent", "Exec SSRF proxy started",
-				map[string]any{"addr": proxy.Addr()})
-		}
+	nal.al.browserAddresses = nal.al.ssrfChecker
+	if nal.al.browserAddresses == nil {
+		nal.al.browserAddresses = security.NewSSRFChecker(allowedInternalAddresses(nal.cfg))
 	}
 }
 

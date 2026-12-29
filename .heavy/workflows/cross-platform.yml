@@ -1,0 +1,449 @@
+name: Cross-Platform
+
+# Required blocking matrix: Linux amd64 + arm64. macOS is OFF.
+# macOS arm64 leg removed 2026-10-13 (founder: GitHub billing problem on macOS runners).
+# To turn it back on, restore the `os: macos-latest` / `arch: arm64` matrix entry and the
+# NODE_OPTIONS heap pin in "Build SPA" (a 7 GB macOS runner needs --max-old-space-size=4096).
+#
+# WINDOWS IS NOT IN THIS MATRIX, and until 2026-08-22 this comment said it was
+# "covered by cross-platform-extra.yml (informational only)" — a file that has
+# never existed in this repository, not in the tree and not anywhere in its
+# history (`git log --all -- '.github/workflows/cross-platform-extra.yml'`
+# returns nothing). The one place a reader would look for Windows coverage
+# pointed at a file that does not exist, which reads as coverage and is not.
+#
+# What actually exists today, named so it can be checked:
+#   * This workflow's `windows-compile` job cross-compiles production code for
+#     windows/amd64 on Linux. It does not compile or run Windows test files.
+#   * This workflow's `windows-daemon-tests` job runs pkg/daemon tests on a
+#     windows-latest runner, including daemon_windows_test.go.
+#   * This workflow's `windows-tools-tests` job runs ONLY the #920 read-boundary
+#     Windows path tests in pkg/tools (TestReadBoundary_Windows, subtests
+#     W1-W8, readboundary_windows_test.go) on a windows-latest runner, and
+#     fails unless all eight subtests report PASS
+#     (read-boundary-consistency-spec.md FR-031, founder decision D12). The
+#     rest of pkg/tools does not run on Windows.
+#   * This workflow's `windows-filegrep-created-tests` job runs ONLY the
+#     #2205 creation-date test in pkg/filegrep (TestCreatedTime_Windows) on a
+#     windows-latest runner and fails unless it reports PASS.
+#   * Makefile → `make vet-windows` can type-check the full module and its test
+#     files for windows/amd64, but no workflow calls it today.
+#
+# The full suite still does not run on Windows: ~15+ POSIX-specific test
+# assumptions block a fully-green Windows leg (#113). When #113 closes, add a
+# windows leg to the matrix below — there is no "extra file" to fold in.
+
+on:
+  pull_request:
+    branches: [main, release/v0.1.1]
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
+    paths:
+      - '**.go'
+      - 'go.mod'
+      - 'go.sum'
+      - '.github/workflows/cross-platform.yml'
+  push:
+    branches: [main, release/v0.1.1]
+
+jobs:
+  matrix:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            arch: amd64
+          # ubuntu-24.04-arm is GA as of October 2024 per GitHub's ARM64 announcement.
+          # https://github.blog/2024-10-31-arm64-on-github-actions-powering-faster-more-efficient-build-systems/
+          - os: ubuntu-24.04-arm
+            arch: arm64
+
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 100
+
+    env:
+      CGO_ENABLED: "0"
+      # Tests that need the real PDF renderer hand over
+      # to the job named here instead of failing BLOCKED. Only normal Go jobs
+      # set this; the dedicated job must not, and refuses to run if it is set.
+      OMNIPUS_OFFICE_REAL_TESTS_JOB: "Office preview real programs"
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+
+      - name: Setup Python for the Office inspector tests
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Install the Office inspector test packages
+        run: bash scripts/office-preview-real/python-test-deps.sh
+
+      - name: State which Office preview tests belong to the dedicated job
+        run: bash scripts/office-preview-real/notice.sh
+
+      - name: Build SPA
+        shell: bash
+        run: |
+          npm ci
+          npm run build
+          rm -rf pkg/gateway/spa
+          cp -r dist/spa pkg/gateway/spa
+
+      - name: Build
+        shell: bash
+        run: go build -tags goolm,stdjson ./...
+
+      - name: Prepare native history fixture tools
+        shell: bash
+        run: python3 -I deploy/ci-worker/chat-history-ci.py fixtures
+
+      - name: Test
+        # Platform-gated tests skip cleanly via pkg/testutil.SkipIfNotLinux et al.
+        # The suite runs on all combinations to catch build-time breakage.
+        #
+        # Timeout history (the latest dated entry gives the current limits).
+        # #1184, calibrated 2026-10-04. The hang was disproven and these budgets
+        # are calibrated to measurement — do not tighten them back. The goroutine
+        # dump at the old deadline showed no blocked operation: 62 idle selects
+        # and 9 channel receives (normal background workers), nothing deadlocked.
+        # The one real defect was a test instrument, fixed in b7b48144a: its
+        # memory meter forced a full runtime.GC on a 2ms tick (4,664 collections
+        # to measure one bound); that subtest went 103.92s → 4.24s. Measured on
+        # real macOS/ARM runners: pkg/agent 566s and 610s on identical code
+        # (runners vary ~50%), 541.7s after the instrument fix inside this job;
+        # pkg/gateway 579.763s of test time alone and 602.0s under full-suite
+        # contention, so it missed the 10m per-package cap from contention, not
+        # from being stuck; every other package finished in under 95s. This step
+        # ran `go test -short ./...`: 127 packages sharing 3 macOS cores. One
+        # verification run was cancelled at the 20-minute job limit. -timeout
+        # 20m was the per-test-binary deadline (~2× the 602s worst case; a genuine
+        # hang would still trip it). The job's timeout-minutes was 45 so the SPA build,
+        # the Go build, and those two packages fit under one ceiling.
+        #
+        # 2026-10-29: pkg/gateway alone was taking about 20 minutes on the 4-core
+        # ubuntu runners (release b7d4483c9: amd64 hit the 20m deadline, arm64
+        # passed just under it; the previous release run passed). The package
+        # grew; nothing was stuck. -timeout was raised to 30m pending work to
+        # identify and cut the slow tests (founder 2026-10-29: find out why they
+        # are slow). A real hang would still trip it; the job limit stayed 45.
+        #
+        # 2026-11-25 (S1, #1991): the s1seams tag turns on the S1 runtime
+        # tests, which start real gateways and git repositories; pkg/gateway
+        # then needed more than 30m on the 4-core runners (amd64 and arm64 both
+        # hit the deadline with nothing stuck: one test was running at the
+        # alarm). -timeout was raised to 50m and the job limit to 65 while
+        # the slow S1 tests were still to be measured and cut.
+        # 2026-12-24: the package needed up to 2,819 s of the 3,000 s limit on healthy runs and
+        # hit it once on a slow runner with nothing stuck; -timeout was raised to 65m,
+        # job limit to 85.
+        #
+        # 2026-12-28: On release e4c05ca6b5, pkg/gateway needed 3,474 s of the
+        # 3,900 s limit on amd64 with nothing stuck (one unrelated test failed).
+        # -timeout is 80m, job limit 100. The slowest tests are to be measured next.
+        #
+        # -count=1 (#1137): setup-go restores Go's build cache, which also holds
+        # stored test passes. Without the flag, 83 of 156 packages on arm64 were
+        # reported `ok ... (cached)` and did not run. Keep it.
+        shell: bash
+        run: go test -tags goolm,stdjson,s1seams -count=1 -short -timeout 80m ./...
+
+      - name: Name the real-Chrome tests this machine skips
+        # Without -v the step above does not show a skip. The same tests have to
+        # pass in pr.yml's job "Real-Chrome tests outside pkg/tools/browser".
+        if: ${{ !cancelled() && matrix.arch == 'arm64' }}
+        shell: bash
+        run: python3 scripts/chrome-tests-outside-browser.py may-skip
+
+      - name: Smoke boot + /health
+        # Run the compiled binary once with --allow-empty on the local runner
+        # to catch any platform-specific boot path (ARM64 assembly, etc.) that
+        # goes wrong before we even reach the test suite.
+        shell: bash
+        run: |
+          set -euo pipefail
+          go build -tags goolm,stdjson -o omnipus ./cmd/omnipus/
+          OMNIPUS_HOME="$(mktemp -d)"
+          export OMNIPUS_HOME
+          # Supply a deterministic master key so the credential store unlocks
+          # without prompting (Plan 3 §1 locked-decision: env takes priority).
+          export OMNIPUS_MASTER_KEY="0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20"
+          ./omnipus start --allow-empty > omnipus.log 2>&1 &
+          PID=$!
+          echo "gateway pid=$PID"
+
+          # Discover the bound host:port from the log — the datamodel first-run
+          # path writes "localhost:3000" into a default config, while a preset
+          # config might bind 127.0.0.1:18790 or any other host/port. Match
+          # both (host is any non-whitespace up to the colon). Poll with a
+          # 30 s budget (boot SLO is <1 s but runner cold-start varies).
+          HOSTPORT=""
+          for i in $(seq 1 30); do
+            if [ -z "$HOSTPORT" ]; then
+              HOSTPORT=$(grep -oE 'Gateway started on [^[:space:]]+:[0-9]+' omnipus.log 2>/dev/null | sed 's/^Gateway started on //' | head -1 || true)
+            fi
+            if [ -n "$HOSTPORT" ] && curl -sf "http://${HOSTPORT}/health" > /dev/null 2>&1; then
+              echo "health ok on ${HOSTPORT} after ${i}s"
+              kill "$PID" || true
+              exit 0
+            fi
+            sleep 1
+          done
+
+          echo "gateway did not become ready within 30 s; log follows:" >&2
+          cat omnipus.log >&2
+          # Diagnose: check if the process is still running and capture exit code.
+          if kill -0 "$PID" 2>/dev/null; then
+            echo "process $PID is still running — killing" >&2
+            kill "$PID" || true
+          else
+            wait "$PID" 2>/dev/null && EXIT_CODE=$? || EXIT_CODE=$?
+            echo "process $PID already exited with code $EXIT_CODE" >&2
+          fi
+          # Dump panic log if present.
+          PANIC_LOG="${OMNIPUS_HOME}/logs/gateway_panic.log"
+          if [ -f "$PANIC_LOG" ]; then
+            echo "=== panic log ===" >&2
+            cat "$PANIC_LOG" >&2
+          fi
+          # Dump dmesg for seccomp/signal kills (requires no password on GH runners).
+          echo "=== recent dmesg ===" >&2
+          dmesg | grep -i -E "seccomp|sigsys|killed|oom" | tail -5 >&2 || true
+          exit 1
+
+  # ADR-067 §7 states the Windows sandbox code "stays compiling, untested and
+  # unshipped" — compiling was the explicitly RETAINED half of the Windows
+  # descope. Reducing Makefile::build-all to four targets deleted the only
+  # GOOS=windows compile in the repo, leaving nine Windows-specific files
+  # (pkg/sandbox/hardened_exec_windows.go, pkg/sandbox/hardened_exec_cancel_windows.go,
+  # pkg/fileutil/flock_windows.go, pkg/daemon/daemon_windows.go,
+  # pkg/agent/runner/procgroup_windows.go, pkg/logger/panic_win.go,
+  # pkg/tools/session_process_windows.go, pkg/tools/shell_process_windows.go,
+  # and daemon_windows_test.go) compiling nowhere: go vet, golangci-lint and
+  # every go build in pr.yml run under the host GOOS and never see them.
+  #
+  # This job restores exactly that commitment and nothing more. It needs no
+  # Windows runner — cross-compiling from Linux is enough to prove the code
+  # still builds. It deliberately does NOT run `go vet ./...`, which also
+  # compiles test files: several of those call syscall.Kill or set
+  # SysProcAttr.Setpgid without a !windows constraint, and gating them cascades
+  # because they define helpers other ungated test files use. Making the TEST
+  # tree Windows-clean is separate, larger work; the ADR only ever promised the
+  # production code compiles.
+  windows-compile:
+    name: Windows cross-compile (ADR-067 §7)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      # go:embed all:spa needs the directory to exist. A placeholder is enough
+      # for a compile check — we are proving the Go code builds, not shipping
+      # a binary, and building the real SPA here would cost minutes for nothing.
+      - name: Placeholder SPA for go:embed
+        run: |
+          mkdir -p pkg/gateway/spa
+          [ -f pkg/gateway/spa/index.html ] || echo '<!doctype html>' > pkg/gateway/spa/index.html
+
+      - name: Cross-compile for windows/amd64
+        run: |
+          set -euo pipefail
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 \
+            go build -tags "goolm stdjson" ./...
+
+      # Proves the job is actually exercising the Windows halves rather than
+      # silently compiling the same files a Linux build would. If a rename ever
+      # orphans them, this fails loudly instead of passing over nothing.
+      - name: Assert the Windows-specific files were in the build
+        run: |
+          set -euo pipefail
+          files=$(CGO_ENABLED=0 GOOS=windows GOARCH=amd64 \
+            go list -tags "goolm stdjson" -f '{{join .GoFiles " "}}' \
+            ./pkg/sandbox/ ./pkg/fileutil/ ./pkg/daemon/ | tr ' ' '\n' | grep -c '_windows\.go' || true)
+          echo "windows-specific files compiled: $files"
+          if [ "$files" -lt 3 ]; then
+            echo "ERROR: expected at least 3 *_windows.go files in the build, saw $files." >&2
+            echo "The Windows halves are no longer being compiled — this job would" >&2
+            echo "otherwise report green while covering nothing." >&2
+            exit 1
+          fi
+
+  windows-daemon-tests:
+    name: Windows daemon tests
+    runs-on: windows-latest
+    env:
+      CGO_ENABLED: "0"
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Run pkg/daemon tests
+        run: go test -tags goolm,stdjson -count=1 -p 1 ./pkg/daemon/
+
+  # #920 (docs/internal/specs/read-boundary-consistency-spec.md FR-031, founder
+  # decision D12): the DS-4 Windows path cases (drive, forward-slash drive, UNC,
+  # backslash-relative, mount shorthand with `\`, `..\`, drive-relative,
+  # volume root) must execute on a REAL Windows runner. They cannot run in
+  # `windows-compile`: that job runs on ubuntu-latest, where the
+  # `_windows_test.go` filename constraint excludes the file, so `-run` would
+  # match nothing and exit 0 — a false green. The step below therefore proves
+  # the tests ran: exit code captured without a pipe, "no tests to run" is a
+  # failure, and each of the eight `--- PASS: TestReadBoundary_Windows/W<n>`
+  # lines must be present (a SKIP counts as missing). pkg/tools does not import
+  # pkg/gateway, so no SPA embed placeholder is needed. The rest of the Windows
+  # suite stays on #113.
+  windows-tools-tests:
+    name: Windows read-boundary tests (#920)
+    runs-on: windows-latest
+    env:
+      CGO_ENABLED: "0"
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Run the #920 Windows path tests (DS-4 W1-W8)
+        shell: bash
+        run: |
+          set -uo pipefail
+          log="$RUNNER_TEMP/readboundary-windows.log"
+          if go test -tags goolm,stdjson -count=1 -p 1 -v -run '^TestReadBoundary_Windows$' ./pkg/tools/ > "$log" 2>&1; then
+            status=0
+          else
+            status=$?
+          fi
+          cat "$log"
+          if [ "$status" -ne 0 ]; then
+            echo "::error::go test exited $status" >&2
+            exit 1
+          fi
+          if grep -q "no tests to run" "$log"; then
+            echo "::error::TestReadBoundary_Windows did not run (no tests to run) — refusing a false green" >&2
+            exit 1
+          fi
+          missing=0
+          for n in 1 2 3 4 5 6 7 8; do
+            if ! grep -q -- "--- PASS: TestReadBoundary_Windows/W$n " "$log"; then
+              echo "::error::missing '--- PASS: TestReadBoundary_Windows/W$n' (a SKIP or FAIL counts as missing)" >&2
+              missing=1
+            fi
+          done
+          if [ "$missing" -ne 0 ]; then
+            exit 1
+          fi
+          echo "all eight DS-4 subtests passed on Windows"
+
+  windows-omnpkg-tests:
+    name: Windows bundle extraction and name tests (#1094)
+    # spec-large-files-jobs.md LJ-24 / LJT-30: the bundle name rules, the
+    # canonical (case and Unicode) keys, the disk extraction with exclusive
+    # create and the free-disk call run on a real Windows file system. The job
+    # fails unless every test named below reports PASS (a SKIP, FAIL or a
+    # test that did not run counts as missing: no zero-test green).
+    runs-on: windows-latest
+    env:
+      CGO_ENABLED: "0"
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Run the #1094 Windows bundle tests (LJ-24)
+        shell: bash
+        run: |
+          set -uo pipefail
+          log="$RUNNER_TEMP/omnpkg-windows.log"
+          if go test -tags goolm,stdjson -count=1 -p 1 -v -run '^TestLJ(Names|Canonical|Extract|Exclusive|FreeBytes|Rooted|CaptureFileIn|PrivateStoreWriteReopenRemove|PrivateStoreNames|ListDirIn)' ./pkg/omnpkg/ > "$log" 2>&1; then
+            status=0
+          else
+            status=$?
+          fi
+          cat "$log"
+          if [ "$status" -ne 0 ]; then
+            echo "::error::go test exited $status" >&2
+            exit 1
+          fi
+          if grep -q "no tests to run" "$log"; then
+            echo "::error::the #1094 Windows tests did not run (no tests to run) — refusing a false green" >&2
+            exit 1
+          fi
+          missing=0
+          for name in \
+            TestLJNamesRefusedWithReason TestLJNamesAcceptedControls TestLJNamesThroughExtract TestLJNamesThroughExtractTrailingSlash \
+            TestLJCanonicalKeyPairs TestLJCanonicalClashSet \
+            TestLJExtractWritesListedFiles TestLJExtractVerifyModeWritesNothing TestLJExtractClashBeforeListing \
+            TestLJExtractUnlistedDeferred TestLJExtractHashAndSkip TestLJExtractEntryTypeAndCap \
+            TestLJExtractReservesManifestTotal TestLJExtractManifestTotalChecked TestLJExtractCancelled TestLJExclusiveCreate \
+            TestLJFreeBytesReal TestLJFreeBytesSeam \
+            TestLJRootedReadsNestedFile TestLJRootedBadNames TestLJRootedLeafLinkRefused TestLJRootedFolderLinkRefused \
+            TestLJRootedSwapBeforeOpen TestLJCaptureFileIn TestLJPrivateStoreWriteReopenRemove TestLJPrivateStoreNames \
+            TestLJListDirInPlain TestLJListDirInLinkEntryDescribedAsItself TestLJListDirInFolderLinkRefused; do
+            if ! grep -q -- "--- PASS: $name " "$log"; then
+              echo "::error::missing '--- PASS: $name' (a SKIP or FAIL counts as missing)" >&2
+              missing=1
+            fi
+          done
+          if [ "$missing" -ne 0 ]; then
+            exit 1
+          fi
+          echo "all #1094 Windows bundle tests passed"
+
+  windows-filegrep-created-tests:
+    name: Windows file creation-date test (#2205)
+    # library-search-2205-spec.md 16.5: the Windows creation-date branch of
+    # the Library search filters runs on a real Windows file system. The job
+    # fails unless TestCreatedTime_Windows reports PASS (a SKIP, FAIL or a
+    # test that did not run counts as missing: no zero-test green).
+    runs-on: windows-latest
+    env:
+      CGO_ENABLED: "0"
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Run the #2205 Windows creation-date test
+        shell: bash
+        run: |
+          set -uo pipefail
+          log="$RUNNER_TEMP/filegrep-created-windows.log"
+          if go test -tags goolm,stdjson -count=1 -p 1 -v -run '^TestCreatedTime_Windows$' ./pkg/filegrep/ > "$log" 2>&1; then
+            status=0
+          else
+            status=$?
+          fi
+          cat "$log"
+          if [ "$status" -ne 0 ]; then
+            echo "::error::go test exited $status" >&2
+            exit 1
+          fi
+          if ! grep -q -- "--- PASS: TestCreatedTime_Windows " "$log"; then
+            echo "::error::missing '--- PASS: TestCreatedTime_Windows' (a SKIP, FAIL or no run counts as missing)" >&2
+            exit 1
+          fi
+          echo "TestCreatedTime_Windows passed on Windows"

@@ -9,10 +9,12 @@ package agent
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -314,8 +316,10 @@ func TestJudgeUnavailable_ConclusionSaveFailureIsVisibleAndStillDurable(t *testi
 	noJudgeWait(t)
 	orig := appendGoalConclusionFn
 	t.Cleanup(func() { appendGoalConclusionFn = orig })
+	// The operating system's out-of-space error: the one known cause the line
+	// names in plain words.
 	appendGoalConclusionFn = func(*AgentLoop, *session.UnifiedStore, string, string, string) error {
-		return errors.New("disk full")
+		return fmt.Errorf("disk full: %w", syscall.ENOSPC)
 	}
 	al, agentInst, _, sid := newChannelGoal(t, "webchat", "c1")
 	sub := al.SubscribeEvents(256)
@@ -326,8 +330,10 @@ func TestJudgeUnavailable_ConclusionSaveFailureIsVisibleAndStillDurable(t *testi
 		agentInst: agentInst, sessionID: sid, claimText: "RESULT-1306-SAVE all tests pass",
 	})
 
-	// Accepted architect R2-3 safe-text decision: ordinary Message is
-	// catalogue-only; the same specific cause survives in internal/Verbose Detail.
+	// Notifications spec §13.2 (judge_conclusion_failed with its reason) and
+	// §11.4 item 4: the line names the cause in plain words and is marked as
+	// assembled; the raw cause survives in the internal and Verbose Detail.
+	const want = "I couldn't save the Judge's conclusion: the disk is full. Reload the chat; if it repeats, check disk space."
 	payloads := r3DrainConclusionPayloads(sub)
 	if len(payloads) == 0 {
 		t.Fatal("a failed conclusion save was not raised visibly; no goal_conclusion payload")
@@ -337,8 +343,11 @@ func TestJudgeUnavailable_ConclusionSaveFailureIsVisibleAndStillDurable(t *testi
 		if p.Code != r3ConclusionFailedCode || wire.Code != r3ConclusionFailedCode {
 			t.Errorf("save-failure payload/wire Code=%q/%q, want judge_conclusion_failed", p.Code, wire.Code)
 		}
-		if want := r3ConclusionCatalogueCopy(t); p.Message != want || wire.Message != want {
-			t.Errorf("save-failure Message must be catalogue-only: payload=%q wire=%q want=%q", p.Message, wire.Message, want)
+		if p.Message != want || wire.Message != want {
+			t.Errorf("save-failure Message: payload=%q wire=%q want=%q", p.Message, wire.Message, want)
+		}
+		if assembled := wireJSON(t, wire)["message_assembled"]; assembled != true {
+			t.Errorf("save-failure message_assembled=%v, want true", assembled)
 		}
 		detail := r3InternalConclusionDetail(t, p)
 		if !strings.Contains(detail, "could not be saved") || !strings.Contains(detail, "disk full") {

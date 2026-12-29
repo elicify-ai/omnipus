@@ -6,7 +6,6 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/chromedp/chromedp"
 	"github.com/stretchr/testify/require"
 )
 
@@ -16,7 +15,7 @@ func TestNewTargetViewportConvergesBeforeRecapture(t *testing.T) {
 		f.measuredW, f.measuredH, f.measuredScale = 1426, 575, 2
 		contentsCalls := 0
 		original := f.lv.runCDP
-		f.lv.runCDP = func(ctx context.Context, timeout time.Duration, actions ...chromedp.Action) error {
+		f.lv.runCDP = func(ctx context.Context, timeout time.Duration, actions ...tabAction) error {
 			for _, action := range actions {
 				if _, ok := action.(windowContentsSizeAction); ok {
 					require.Empty(t, f.commands, "temporary geometry reached capture before convergence")
@@ -42,7 +41,7 @@ func TestNewTargetViewportPersistentMismatchNeverRecaptures(t *testing.T) {
 		f.measuredW, f.measuredH, f.measuredScale = 1426, 575, 2
 		contentsCalls := 0
 		original := f.lv.runCDP
-		f.lv.runCDP = func(ctx context.Context, timeout time.Duration, actions ...chromedp.Action) error {
+		f.lv.runCDP = func(ctx context.Context, timeout time.Duration, actions ...tabAction) error {
 			for _, action := range actions {
 				if _, ok := action.(windowContentsSizeAction); ok {
 					contentsCalls++
@@ -65,7 +64,7 @@ func TestNewTargetViewportCancellationStopsConvergence(t *testing.T) {
 		caller, cancel := context.WithCancel(context.Background())
 		defer cancel()
 		original := f.lv.runCDP
-		f.lv.runCDP = func(ctx context.Context, timeout time.Duration, actions ...chromedp.Action) error {
+		f.lv.runCDP = func(ctx context.Context, timeout time.Duration, actions ...tabAction) error {
 			err := original(ctx, timeout, actions...)
 			for _, action := range actions {
 				if _, ok := action.(viewportFrameGeometryAction); ok {
@@ -89,7 +88,7 @@ func TestNewTargetViewportSupersededStopsConvergence(t *testing.T) {
 		next, cancel := context.WithCancel(context.Background())
 		t.Cleanup(cancel)
 		original := f.lv.runCDP
-		f.lv.runCDP = func(ctx context.Context, timeout time.Duration, actions ...chromedp.Action) error {
+		f.lv.runCDP = func(ctx context.Context, timeout time.Duration, actions ...tabAction) error {
 			err := original(ctx, timeout, actions...)
 			for _, action := range actions {
 				if _, ok := action.(viewportFrameGeometryAction); ok {
@@ -123,7 +122,7 @@ func TestPanelViewportShrinkIgnoredByWindowBoundsRetriesContentsSize(t *testing.
 		f.measuredW, f.measuredH, f.measuredScale = 2560, 1297, 1
 		contentsCalls := 0
 		original := f.lv.runCDP
-		f.lv.runCDP = func(ctx context.Context, timeout time.Duration, actions ...chromedp.Action) error {
+		f.lv.runCDP = func(ctx context.Context, timeout time.Duration, actions ...tabAction) error {
 			for _, action := range actions {
 				if _, ok := action.(windowContentsSizeAction); ok {
 					contentsCalls++
@@ -155,7 +154,7 @@ func TestPanelViewportShrinkIgnoredByBothLeversAcceptsMeasuredSize(t *testing.T)
 		f.measuredW, f.measuredH, f.measuredScale = 2560, 1297, 1
 		contentsCalls := 0
 		original := f.lv.runCDP
-		f.lv.runCDP = func(ctx context.Context, timeout time.Duration, actions ...chromedp.Action) error {
+		f.lv.runCDP = func(ctx context.Context, timeout time.Duration, actions ...tabAction) error {
 			for _, action := range actions {
 				if _, ok := action.(windowContentsSizeAction); ok {
 					contentsCalls++

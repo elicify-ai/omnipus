@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { randomInt } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
 import { browserLiveFrame, browserLivePanel, selectAgent } from '../e2e/fixtures/selectors';
-import { installPixels, instrumentRoutes, point, routeEvidence, type InputState } from './input-connection-probe';
+import { inputSocketWindows, installPixels, instrumentV2Routes, isV2InputRoute, point, routeEvidence, type InputState } from './input-connection-probe';
 
 const fixture = fs.readFileSync(fileURLToPath(new URL('./new-tab-fixture.html', import.meta.url)), 'utf8');
 const target = new URL(JSON.parse(fs.readFileSync(process.env.BROWSER_INPUT_FIXTURE_CONFIG!, 'utf8')).url);
@@ -65,7 +65,7 @@ test('new remote tab replaces the popout picture before typing and resizing', as
         } catch { /* Ignore non-tab protocol messages; never infer cleanup ownership from them. */ }
       });
     });
-    await instrumentRoutes(popup); await popup.reload(); await ready(popup);
+    await instrumentV2Routes(popup); await popup.reload(); await ready(popup);
     await expect(browserLivePanel(source)).toHaveCount(0);
     const address = popup.getByRole('textbox', { name: 'Address bar' });
     await address.fill(parent.href); await address.press('Enter');
@@ -74,15 +74,20 @@ test('new remote tab replaces the popout picture before typing and resizing', as
       return !!video && video.srcObject instanceof MediaStream && video.srcObject.getVideoTracks().some(track => track.readyState === 'live') && video.readyState >= 2 && video.videoWidth > 0;
     })).toBe(true);
     await installPixels(popup); await geometry(popup, nonce, '');
+    const socketInput = inputSocketWindows(popup);
     const link = await point(popup, .73, .68);
+    await socketInput.start('native target-blank click');
     await popup.mouse.click(link.x, link.y); // Real target=_blank link inside the received page.
+    await socketInput.end();
     await expect(address).toHaveValue(child.href);
     await expect.poll(async () => (await sample(popup!))?.nonce, { timeout: 5000 }).toBe(nonce + 1);
     await ready(popup); await geometry(popup, nonce + 1, '');
     observations.push({ at: new Date().toISOString(), checkpoint: 'child-picture-before-input', expectedNonce: nonce + 1, actual: await sample(popup) });
+    await socketInput.start('child click and text');
     const button = await point(popup, .73, .68); await popup.mouse.click(button.x, button.y);
     await popup.keyboard.insertText('@é');
     await expect.poll(async () => (await sample(popup!))?.text, { timeout: 5000 }).toBe('@é');
+    await socketInput.end();
     for (const size of [{ width: 1000, height: 700 }, { width: 1700, height: 1100 }, { width: 1440, height: 1000 }]) {
       await popup.setViewportSize(size); await geometry(popup, nonce + 1, '@é');
       await expect(browserLivePanel(source)).toHaveCount(0);
@@ -91,8 +96,8 @@ test('new remote tab replaces the popout picture before typing and resizing', as
     expect(routes.filter(row => row.kind === 'mouse_down')).toHaveLength(2);
     expect(routes.filter(row => row.kind === 'mouse_up')).toHaveLength(2);
     expect(routes.filter(row => row.kind === 'text')).toHaveLength(1);
-    expect(routes.filter(row => row.route === 'websocket')).toEqual([]);
-    expect(routes.every(row => row.encoding === 'binary-v1')).toBe(true);
+    expect([...routes.filter(row => row.route === 'websocket'), ...socketInput.unexpectedSends()], 'no browser WebSocket sends in input windows').toEqual([]);
+    expect(routes.every(isV2InputRoute), 'native input packets use the v2 layout').toBe(true);
     expect(errors).toEqual([]);
   } finally {
     if (popup && !popup.isClosed()) await popup.screenshot({ path: info.outputPath('popout-final.png'), timeout: 5000 }).catch(() => {});

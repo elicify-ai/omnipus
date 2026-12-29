@@ -23,7 +23,8 @@ import {
 } from '@assistant-ui/react'
 import type { ComposerRuntime } from '@assistant-ui/react'
 import { PaperPlaneRight, Stop, Plus, WarningCircle } from '@phosphor-icons/react'
-import { UnavailableChatNotice } from '../UnavailableChatNotice'
+import { useUnavailableChatLine } from '../UnavailableChatNotice'
+import { SystemLine } from '../SystemLine'
 import { ActivityBar } from '../ActivityBar'
 import { ModelPicker } from './ModelPicker'
 import { AutoApprovePicker } from './AutoApprovePicker'
@@ -344,6 +345,7 @@ export function ComposerBody({ conversation, composerRuntime }: { conversation: 
     cancelState, goalRunning, slashMenu,
   } = conversation
   const sendEnabled = conversation.sendEnabled ?? inputEnabled
+  const unavailableLine = useUnavailableChatLine()
 
   // Tracks whether we already warned for the current large-input threshold crossing,
   // so we only fire one toast per paste/input event that exceeds 1MB.
@@ -735,7 +737,9 @@ export function ComposerBody({ conversation, composerRuntime }: { conversation: 
       onDragLeave={attachDisabled ? undefined : fileUpload.onDragLeave}
       onDrop={attachDisabled ? undefined : fileUpload.onDrop}
     >
-      {profile.unavailableNotice && <UnavailableChatNotice />}
+      {profile.unavailableNotice && unavailableLine && (
+        <SystemLine line={unavailableLine.line} provenance="live" button={unavailableLine.button} testId="unavailable-chat-notice" />
+      )}
       {conversation.notices}
       {binding && <UnsentNotice focusComposer={focusChatInput} />}
       {/* a11y HIGH (Fix 2, restored with the menu — founder decision

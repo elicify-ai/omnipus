@@ -1,30 +1,7 @@
-// cancel_latch_expired_notice_test.go — closes the last gap in the cancel-
-// acknowledgement chain: handleCancel already tells the user "acknowledged"
-// (cancel_stage "graceful") the instant CancelOutcome.Armed is true
-// (cancel_armed_ack_test.go). But a pre-registration cancel latch
-// (pkg/agent/cancel_prearm.go) armed in response to that click can age out
-// (cancelPreArmTTL) with no turn ever registering to consume it — the user
-// was told "acknowledged" and then never told it didn't happen. This file
-// proves the fix: buildCancelHooks' OnLatchExpired wiring sends an honest
-// stop_notice ("did not take effect"), never a terminal chat error or a second
-// cancel_stage frame. The latter's closed {graceful, hard, detached} enum has
-// no member for this case. The historical test identifier is retained below.
-//
-// Two tests, matching the two failure modes CancelHooks.OnLatchExpired must
-// avoid:
-//
-//   - TestHandleCancel_LatchExpiredUnfired_SendsHonestErrorFrame proves the
-//     fix: a latch armed for a session that never registers a turn, once it
-//     ages past cancelPreArmTTL, produces an honest stop_notice — not silence,
-//     not a second "graceful" claiming progress that never happened.
-//
-//   - TestHandleCancel_FiredImmediately_NoLatchExpiredFalseAlarm is the
-//     over-signaling guard: an ordinary, immediately-successful cancel
-//     (Fired:true from the start — a live turn was found, no latch ever
-//     armed) must NEVER produce this false-alarm notice, across the whole real
-//     graceful→hard→detached escalation. Without this test, a wiring bug
-//     that called OnLatchExpired (or an equivalent frame) on every cancel
-//     would ship a false alarm on every successful Stop click.
+// Cancel-latch fixtures for FR-L2-3/§13.2: an unconsumed expired latch
+// produces its warning system line, not a centre entry or a terminal error.
+// An immediately fired Stop must never produce the latch-expiry sentence,
+// across the full graceful/hard/detached escalation window.
 package gateway
 
 import (
@@ -59,6 +36,9 @@ type genericWSTestFrame struct {
 	SessionID        string `json:"session_id,omitempty"`
 	Body             string `json:"body,omitempty"`
 	NotificationType string `json:"notification_type,omitempty"`
+	Line             *struct {
+		Text string `json:"text"`
+	} `json:"line,omitempty"`
 	// Notification is the WP-0/1 centre carrier's nested entry
 	// (notification_created/changed frames, §7.2) — the fields the wording
 	// guard reads.

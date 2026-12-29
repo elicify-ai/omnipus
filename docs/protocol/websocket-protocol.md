@@ -306,7 +306,7 @@ Session-scoped attach state can also carry optional generated `session_tokens_to
 |-------|------|----------|-------------|
 | type | string | yes | Always `"session_mode_updated"` |
 | session_id | string | yes | Non-empty ID of the session whose setting was updated |
-| auto_approve_effective | boolean | yes | Resolved Auto-approve setting for **this session** after applying or clearing the choice. Unlike the gateway-wide default in `SandboxStatus.auto_approve_effective`, this value includes the per-chat modifier. It is not a kernel-enforcement signal; tool-specific Auto checks can still require a prompt. |
+| auto_approve_effective | boolean | yes | Resolved Auto-approve setting for **this session** after applying or clearing the choice. Unlike the gateway-wide default in `SandboxStatus.auto_approve_effective`, this value includes the per-chat modifier. It is not a kernel-enforcement signal; a call that still asks under Auto, such as `delete_task`, can still require a prompt. |
 
 **Schema**: `contracts/asyncapi.yaml::SessionModeUpdatedFrame`
 **Producer**: `pkg/gateway/ws_session_mode.go::handleSessionModeUpdateFrame`
@@ -566,7 +566,7 @@ The notification centre sends four frame types. Each is delivered only to the co
 | S→C | `rate_limit` | Rate-limit denial applied to an agent action (SEC-26) |
 | S→C | `media` | One or more media attachments from a tool (parts array, never null) |
 | S→C | `open_in_library` | A request from `show_to_user` to open the Library at `workspace_id`/`path`. Live only: no `seq`, not in the journal, never replayed on reconnect or reload; sent only to connections attached to that session when the call succeeds. The client de-duplicates on `session_id` + `request_id` (32 lowercase hex characters) and decides once, on arrival, whether to open the Library or show a notice. |
-| S→C | `tool_approval_required` | Tool call paused for ask-policy approval (FR-011, FR-082); `args` always an object, never null |
+| S→C | `tool_approval_required` | Tool call paused for ask-policy approval (FR-011, FR-082); `args` always an object, never null. `session_id` is the session that asks. `root_session_id`, when present, is the chat where the card is shown (omitted when equal to `session_id`): for a task run that an agent started from a chat with a person it is a chat of that person (the chat the task was created in, or else the chat the run was started from), otherwise the run's own session. A plan member follows who started the plan. `expires_in_ms` is absent for a card of a task run or one of its helpers: such a request has no time limit |
 | S→C | `tool_approval_resolved` | A pending tool approval was resolved (approved, denied, or expired) — sent to every connected tab so all of them drop the request together |
 | S→C | `session_state` | One-shot approval-state snapshot on every WS reconnect (FR-052, FR-073, FR-081) |
 | S→C | `system_overload` | System at capacity — an agent action was blocked (FR-016, MAJ-009) |

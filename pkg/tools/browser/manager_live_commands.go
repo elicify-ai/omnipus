@@ -89,7 +89,7 @@ func (m *BrowserManager) liveTabFocus(ctx context.Context, sessionID string, cur
 		stop := context.AfterFunc(ctx, cancel)
 		if ctx.Err() == nil {
 			if activate {
-				foregroundErr = m.runTabFocusCDP(child, foregroundTabActions()...)
+				foregroundErr = m.runTabFocusCDP(child, activeTabActions(sessionID)...)
 			} else {
 				m.releaseTabFocusInChrome(child, sessionID)
 			}
@@ -248,32 +248,15 @@ func (m *BrowserManager) CloseTabContext(caller context.Context, sessionID strin
 			m.mu.Unlock()
 			return nil, 0, errMemoryPressureTabOpen
 		}
-		expected, parent := se, se.browserCtx
 		m.mu.Unlock()
-		replacement, createErr := m.createLiveTab(ctx, parent)
-		if createErr != nil {
-			return nil, 0, createErr
-		}
-		m.mu.Lock()
-		se, err = m.liveTabSessionLocked(ctx, sessionID)
-		if err == nil && (se != expected || len(se.tabs) != 1 || se.tabs[0] != closing) {
-			err = fmt.Errorf("browser: tab set changed while preparing final-tab replacement")
-		}
-		if err != nil {
-			m.mu.Unlock()
-			replacement.cancel()
-			return nil, 0, err
-		}
-		se.tabs = []*tabEntry{replacement}
-		se.activeIdx = 0
-	} else {
-		se.tabs = append(se.tabs[:index], se.tabs[index+1:]...)
-		switch {
-		case se.activeIdx == index && index >= len(se.tabs):
-			se.activeIdx = len(se.tabs) - 1
-		case se.activeIdx > index:
-			se.activeIdx--
-		}
+		return m.replaceLastTab(ctx, sessionID, se, closing)
+	}
+	se.tabs = append(se.tabs[:index], se.tabs[index+1:]...)
+	switch {
+	case se.activeIdx == index && index >= len(se.tabs):
+		se.activeIdx = len(se.tabs) - 1
+	case se.activeIdx > index:
+		se.activeIdx--
 	}
 	m.installTargetListenerLocked(sessionID, se)
 	m.syncDialogListenersLocked(sessionID, se)
@@ -285,4 +268,37 @@ func (m *BrowserManager) CloseTabContext(caller context.Context, sessionID strin
 	err = m.liveTabFocus(ctx, sessionID, current, nil)
 	m.notifyTabsChanged(sessionID, tabs, active)
 	return tabs, active, err
+}
+
+// replaceLastTab closes closing, the only tab of se. The tab that takes its place is
+// opened first: when ctx ends before that, no tab appears later and the old one stays.
+// tabs is nil unless the old tab was closed; an error after that is about bringing the
+// new one to the front. The caller owns the tab-command gate and holds no lock.
+func (m *BrowserManager) replaceLastTab(
+	ctx context.Context, sessionID string, se *sessionEntry, closing *tabEntry,
+) (tabs []Tab, active int, err error) {
+	replacement, err := m.createLiveTab(ctx, se.browserCtx)
+	if err != nil {
+		return nil, 0, err
+	}
+	m.mu.Lock()
+	now, err := m.liveTabSessionLocked(ctx, sessionID)
+	if err == nil && (now != se || len(se.tabs) != 1 || se.tabs[0] != closing) {
+		err = fmt.Errorf("browser: tab set changed while preparing final-tab replacement")
+	}
+	if err != nil {
+		m.mu.Unlock()
+		replacement.cancel()
+		return nil, 0, err
+	}
+	se.tabs = []*tabEntry{replacement}
+	se.activeIdx = 0
+	m.installTargetListenerLocked(sessionID, se)
+	m.syncDialogListenersLocked(sessionID, se)
+	tabs = snapshotTabsLocked(se)
+	m.mu.Unlock()
+	closing.cancel()
+	err = m.liveTabFocus(ctx, sessionID, replacement.ctx, nil)
+	m.notifyTabsChanged(sessionID, tabs, 0)
+	return tabs, 0, err
 }

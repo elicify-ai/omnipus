@@ -1,5 +1,31 @@
 # ADR-066: Context overflow — the sliding window extended mid-turn, tool results emptied with a recall mark, and a per-result cap at the door
 
+## Amended 2026-12-28 — a local model's unknown window (D2, D3; #2366)
+
+A turn normally never waits for the window: the ladder of D2 answers from what is already known, and the live provider query runs in the background. There is one exception. When the turn's model runs on a local provider and its window is not known yet, the turn waits for the running query, at most as long as one query may take (10 seconds), and then resolves once more (spec `docs/internal/specs/local-models-in-chat-spec.md`, FR-12). A query that nobody answered, or that was answered with "model not found", is asked again by the next message; a query the server answered without a window is not repeated for 15 minutes. D3 stands: without a window the turn is refused, never run on a guess.
+
+The query for a local provider goes to the saved connection the turn's request uses, with that connection's own key (FR-13). The connection of a (provider, model) pair is chosen in one place, `pkg/modelresolve` (`Rows`, `Connection`), for the approval of a picked model, the chat client and this query.
+
+## Amended 2026-12-26 — text that a tool has cut itself (D4)
+
+**Scope.** This adds one case to D4, for `browser_get_text`, `browser_snapshot` and `browser_evaluate` ([browser agent parity spec](../specs/browser-agent-parity-spec.md), FR-021 and FR-029). The configured caps, the budget clamp, its formula and every other result stay as they are.
+
+**Why.** These tools return a long text in parts and name the position to go on from (`from: 64000`). Two rules of D4 worked against that. The cap counted the whole message, so a part of exactly 64,000 characters was over it as soon as the JSON around it was added. And the cut in the middle left a hole that no position describes.
+
+**What changed.**
+
+| Point | Before | Now, for a result that says its tool has cut the text (`pkg/tools/cut_text.go::CutText`) |
+|---|---|---|
+| What the built-in success cap counts | Everything in the message | The text alone. What the tool puts around it is counted by the tool and comes on top, with 2,000 characters for notes that are added later (`pkg/agent/tool_result_cut_text.go::capFor`) |
+| The clamp to the budget, also with parallel calls | Counts everything | The same. It is never raised, and it wins when it is the smaller one |
+| A budget with less room than the cap | Head and tail with a mark | The tool learns its limits before it runs (`pkg/tools/cut_text.go::WithTextLimits`), returns a shorter part and names the right position |
+| The rest of the text | In the archive | Not in the archive: the tool never returned it. The agent reads it with `from`, as long as the page is unchanged |
+| Data of a picture inside the text | Taken out as an attachment | Left as text. A page or script that returns such a text gets it back |
+
+**What it costs.** One such message can be longer than 64,000 characters: by the names of the fields, the signs that JSON puts before quotes and line breaks, and the notes. A text of nothing but quotes doubles in length. The budget clamp bounds this, so the guarantee of D4 holds: no single result takes more than half of the budget.
+
+**Who may claim it.** Only a tool that has cut its text to the limits of the call. The claim is a field in the program and is not part of any message or file. An error result never makes it, and results of connected (MCP) servers and failures ignore it.
+
 ## Amended 2026-10-21 — supported model context minimum
 
 The founder raised the minimum supported context window from 8,192 to **16,384 tokens** because the approved 2026-10-21 harness instructions exceed an 8,192-token window. The small-window acceptance in §17.4b now uses 16,384. Smaller reported capabilities remain truthful resolver inputs, not supported-turn-readiness promises: no new minimum-window refusal, inflated window or budget formula is introduced. Historical 8k capability examples below do not define the supported minimum.

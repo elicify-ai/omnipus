@@ -1,3 +1,4 @@
+import { chooseLevel } from './fixtures/detail-level';
 import { expect } from '@playwright/test';
 import type { Message } from '../../src/lib/api/generated/openapi-types';
 import { SessionHistoryResponse } from '../../src/lib/api/generated/schemas';
@@ -150,7 +151,16 @@ test('XSS F3 tool result: the actual expanded saved tool output retains exact ho
     .map(frame => frame.type === 'tool_call_result' ? { tool: frame.tool, status: frame.status, result: frame.result } : undefined),
   'the actual native result carries exactly the hostile object, not ordinary text or a fabricated DOM pane')
     .toEqual([{ tool: 'grep', status: 'success', result }]);
-  const badge = assistantRow(page, entryId).getByTestId('tool-call-badge');
+  // Notifications spec :1048,2234: the named row is visible at Normal, the exact output at Verbose.
+  const row = assistantRow(page, entryId);
+  const compact = row.getByTestId('tool-call-compact-line');
+  await expect(compact).toHaveCount(1);
+  await expect(compact).toHaveAttribute('data-tool', 'grep');
+  await expect(compact).toHaveText('Grep');
+  await expect(compact).toBeVisible();
+  await expect(row.getByTestId('tool-call-toggle')).toHaveCount(0);
+  await chooseLevel(page, canonicalGateway, 'Verbose');
+  const badge = row.getByTestId('tool-call-badge');
   await expect(badge, 'the actual addressed saved tool is rendered once').toHaveCount(1);
   await expect(badge).toHaveAttribute('data-tool', 'grep');
   await badge.getByTestId('tool-call-toggle').click();

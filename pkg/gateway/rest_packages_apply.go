@@ -1034,7 +1034,7 @@ func (p *packageApplyRun) removePublished(g *packageApplyAgent) (row gen.Package
 	}
 	res, err := removeImportedAgent(p.a.homePath, g.id(), p.a.deleteCascadeStore(), func(sessionID string) string {
 		return p.a.stopBeforeDeleteFor(ctx, sessionID, p.actor)
-	})
+	}, systools.WebsiteLoginCleanup(p.a.credStore, p.a.homePath, p.a.packageAuditLogger(), p.actor, ""))
 	row = gen.PackageImportRemovedAgent{
 		NewId: g.id(), Name: g.plan.Name,
 		SessionsDeleted: res.SessionsDeleted, SessionsKeptShared: res.SessionsPreservedShared,
@@ -1198,7 +1198,7 @@ func packageAuditWork(rows []gen.PackageImportRemovedAgent) (string, error) {
 // agent. Then the import's own files go (AGENT.md; SOUL.md if the record
 // delete left it) and the folder when it is empty: files a person put there
 // stay with the folder (the normal delete keeps them).
-func removeImportedAgent(home, id string, sessions systools.AgentSessionStore, stop func(string) string) (systools.AgentDeleteCascadeResult, error) {
+func removeImportedAgent(home, id string, sessions systools.AgentSessionStore, stop func(string) string, more ...systools.AgentCleanup) (systools.AgentDeleteCascadeResult, error) {
 	store := agentstore.New(home)
 	var res systools.AgentDeleteCascadeResult
 	const attempts = 3
@@ -1208,7 +1208,7 @@ func removeImportedAgent(home, id string, sessions systools.AgentSessionStore, s
 		if err != nil && !missing {
 			return res, fmt.Errorf("read the agent revision: %w", err)
 		}
-		res = systools.RunAgentDeleteCascade(home, id, rev, sessions, stop)
+		res = systools.RunAgentDeleteCascade(home, id, rev, sessions, stop, more...)
 		if res.CleanupFailed {
 			return res, fmt.Errorf("delete cascade cleanup failed: %s", strings.Join(res.Warnings, "; "))
 		}

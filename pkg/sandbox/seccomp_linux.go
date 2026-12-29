@@ -20,6 +20,21 @@ import (
 // is a no-op there.
 var processSeccompInstalled atomic.Bool
 
+// processSeccompEnforceInstalled latches to true when the filter that Install
+// put in place returns EPERM for blocked calls (Enforce mode). It is set only
+// together with processSeccompInstalled, so it describes the filter this
+// process really carries, never the saved setting.
+var processSeccompEnforceInstalled atomic.Bool
+
+// SeccompEnforceInstalled reports whether this process has installed its
+// system-call filter in Enforce mode. The filter refuses mount, and every
+// child process inherits it. It is false with no filter and with a Permissive
+// filter (which only logs). A changed setting takes effect only after a
+// restart, so this reports what is installed, not what is configured.
+func SeccompEnforceInstalled() bool {
+	return processSeccompEnforceInstalled.Load()
+}
+
 // syscallNrByName maps syscall names to Linux syscall numbers for the current
 // architecture. Entries that do not exist on every arch (create_module,
 // kexec_file_load, etc.) are populated at init() via the optional constants
@@ -124,6 +139,7 @@ func (sp *SeccompProgram) Install() error {
 		return fmt.Errorf("seccomp: filter not installed: thread %d could not take it", unsynced)
 	}
 
+	processSeccompEnforceInstalled.Store(sp.Mode() == ModeEnforce)
 	processSeccompInstalled.Store(true)
 	slog.Info("Seccomp BPF filter installed",
 		"blocked_syscalls", len(nrs), "tsync", sp.useTSync, "mode", string(sp.Mode()))

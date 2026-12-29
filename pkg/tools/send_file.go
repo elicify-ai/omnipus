@@ -12,7 +12,6 @@ import (
 	"github.com/h2non/filetype"
 
 	"github.com/elicify-ai/omnipus/pkg/config"
-	"github.com/elicify-ai/omnipus/pkg/fspolicy"
 	"github.com/elicify-ai/omnipus/pkg/media"
 )
 
@@ -90,19 +89,6 @@ func (t *SendFileTool) SetMediaStore(store media.MediaStore) {
 	t.mediaStore = store
 }
 
-// AutoApproveVerdict implements AutoApproveClassifier: send_file runs under
-// Auto only for a file inside the workspace or a mount (ADR-092 D9, founder
-// decision 2026-09-23). Such a file then leaves the machine to the chat
-// channel with no prompt; a file anywhere else asks.
-func (t *SendFileTool) AutoApproveVerdict(ctx context.Context, args map[string]any) AutoVerdict {
-	path, _ := args["path"].(string)
-	if strings.TrimSpace(path) == "" {
-		return autoAsks("send_file: path argument missing")
-	}
-	return autoWorkspaceVerdict(ctx, t.agentHome, t.restrict, t.Name(), FSOpSend, path, t.allowPaths,
-		fspolicy.PathGrantAccessRead)
-}
-
 func (t *SendFileTool) Execute(ctx context.Context, args map[string]any) *ToolResult {
 	path, _ := args["path"].(string)
 	if strings.TrimSpace(path) == "" {
@@ -138,7 +124,7 @@ func (t *SendFileTool) Execute(ctx context.Context, args map[string]any) *ToolRe
 	// carries no additional path restriction (FR-2.3: the operator rejected
 	// a path-based "publish" gate here as bypassable and misleading; tool
 	// policy is the real gate).
-	handle, err := resolveAutoCheckedPath(ctx, policy, t.Name(), FSOpSend, path, t.allowPaths, fspolicy.PathGrantAccessRead)
+	handle, err := ResolvePathAllowingPatterns(ctx, policy, t.Name(), "", FSOpSend, path, t.allowPaths)
 	if err != nil {
 		return PermissionDeniedResult(t.Name(), err, err.Error())
 	}
@@ -172,43 +158,61 @@ func (t *SendFileTool) Execute(ctx context.Context, args map[string]any) *ToolRe
 		filename = filepath.Base(resolved)
 	}
 
-	mediaType := detectMediaType(resolved)
-	scope := fmt.Sprintf("%s%s:%s", media.SentFileScopePrefix, channel, chatID)
+	ref, err := registerChatFile(t.mediaStore, chatFile{
+		Path: resolved, Filename: filename, Source: "tool:send_file", Channel: channel, ChatID: chatID,
+	})
+	if err != nil {
+		return ErrorResult(err.Error())
+	}
+	return MediaResult(sendFileResultText(ctx, channel, filename, resolved), []string{ref})
+}
+
+// chatFile is a file on disk that a tool shows in a chat.
+type chatFile struct {
+	Path     string // real path on disk
+	Filename string
+	Source   string // the tool, e.g. "tool:send_file"
+	Channel  string
+	ChatID   string
+}
+
+// registerChatFile registers the file and keeps it as long as a sent file. A
+// file that is registered already keeps its reference.
+func registerChatFile(store media.MediaStore, f chatFile) (ref string, err error) {
+	scope := fmt.Sprintf("%s%s:%s", media.SentFileScopePrefix, f.Channel, f.ChatID)
 
 	// If this exact path is already registered (e.g. browser.screenshot
 	// stored an inline copy and the LLM is now telling us to deliver
 	// that same file), reuse the existing ref instead of minting a
 	// second one. Without this, the SPA receives two media frames for
 	// one image and the user sees the screenshot twice.
-	sent := sendFileResultText(ctx, channel, filename, resolved)
 	// A reused ref must get the sent-file lifetime too: a ref from an
 	// unpinned scope (the person's upload) would otherwise expire and take
 	// the sent card with it. A store that cannot pin, or a ref that expired
 	// before the pin, gets a fresh pinned ref below instead.
-	if existingRef, ok := t.mediaStore.RefByPath(resolved); ok {
-		pinner, canPin := t.mediaStore.(sentFilePinner)
+	if existingRef, ok := store.RefByPath(f.Path); ok {
+		pinner, canPin := store.(sentFilePinner)
 		if canPin {
 			pinErr := pinner.PinRef(existingRef, scope)
 			if pinErr == nil {
-				return MediaResult(sent, []string{existingRef})
+				return existingRef, nil
 			}
 			if !errors.Is(pinErr, media.ErrNotFound) {
-				return ErrorResult(fmt.Sprintf("failed to keep the sent file available: %v", pinErr))
+				return "", fmt.Errorf("failed to keep the sent file available: %w", pinErr)
 			}
 		}
 	}
 
-	ref, err := t.mediaStore.Store(resolved, media.MediaMeta{
-		Filename:      filename,
-		ContentType:   mediaType,
-		Source:        "tool:send_file",
+	ref, err = store.Store(f.Path, media.MediaMeta{
+		Filename:      f.Filename,
+		ContentType:   detectMediaType(f.Path),
+		Source:        f.Source,
 		CleanupPolicy: media.CleanupPolicyForgetOnly,
 	}, scope)
 	if err != nil {
-		return ErrorResult(fmt.Sprintf("failed to register media: %v", err))
+		return "", fmt.Errorf("failed to register media: %w", err)
 	}
-
-	return MediaResult(sent, []string{ref})
+	return ref, nil
 }
 
 // sentFilePinner is the media store's optional PinRef (FileMediaStore

@@ -580,10 +580,11 @@ export class BrowserLiveWsConnection {
     return this.inputOptions.beforeControl()
   }
 
-  /** ADR-047 (WebRTC build) — sends this connection's non-trickle SDP offer
-   * (all ICE candidates already gathered by the caller — browserWebRTC.ts's
-   * `BrowserWebRTCSession` waits for `iceGatheringState === 'complete'`
-   * before calling this). Carries session_id/agent_id explicitly like
+  /** ADR-047 (WebRTC build) — sends this connection's non-trickle SDP offer.
+   * The caller decides when the offer is worth sending (browserWebRTC.ts's
+   * `waitForIceGatheringComplete`): shortly after the first usable address,
+   * when the address search ends, or at its time bound — never without a
+   * usable address. Addresses found later are not sent. Carries session_id/agent_id explicitly like
    * `sendTabAction`, since both are required fields on the wire frame. */
   sendWebRTCOffer(offer: Pick<BrowserWebRTCOfferFrame, 'sdp' | 'offer_id' | 'capture_id' | 'capture_generation'>): boolean {
     const frame: BrowserWebRTCOfferFrame = {

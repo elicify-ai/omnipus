@@ -53,8 +53,8 @@ func TestIssue1280_RetryCauseClassifiesEveryProviderFailure(t *testing.T) {
 		{"tls handshake", errors.New("net/http: TLS handshake timeout"), "network"},
 		{"http2 connection lost", errors.New("http2: client connection lost"), "network"},
 		{"http2 protocol error", errors.New("stream error: stream ID 3; PROTOCOL_ERROR"), "network"},
-		{"request timeout 408", peFromBoundaryErr(408, `{"error":{"message":"request timeout"}}`), "network"},
 		// Overloaded.
+		{"request timeout 408", peFromBoundaryErr(408, `{"error":{"message":"request timeout"}}`), "overloaded"},
 		{"rate limited 429", peFromBoundaryErr(429, `{"error":{"message":"rate limited"}}`), "rate_limited"},
 		{"overloaded 503", peFromBoundaryErr(503, `{"error":{"message":"service unavailable"}}`), "overloaded"},
 		{"overloaded 529", peFromBoundaryErr(529, `{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}`), "overloaded"},

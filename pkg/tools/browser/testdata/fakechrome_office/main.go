@@ -4,7 +4,7 @@
 
 // fakechrome is a Chrome test double at the process edge: it speaks the
 // Chromium --remote-debugging-pipe protocol (NUL-delimited JSON over fd 3 in
-// / fd 4 out — pkg/tools/browser/cdppipe frame.go) well enough for a chromedp
+// / fd 4 out — pkg/tools/browser/cdppipe doc.go) well enough for a chromedp
 // driver to connect, create a page, navigate, evaluate expressions and capture
 // screenshots. It is NOT a mock of any Omnipus package: the code under test
 // (the stage-2 preview_document Chrome branch) runs for real and is observed
@@ -462,7 +462,7 @@ func emitOn(sessionID, method string, params any) {
 // writeFrame writes one NUL-delimited CDP frame to fd 4 (cdppipe framing).
 func writeFrame(payload []byte) {
 	if bytes.IndexByte(payload, 0x00) >= 0 {
-		return // refuse to corrupt the stream (frame.go's invariant)
+		return // refuse to corrupt the stream: a NUL ends a message
 	}
 	writeMu.Lock()
 	defer writeMu.Unlock()

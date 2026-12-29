@@ -65,9 +65,11 @@ const unmeasurableHostAgentFloor = 2
 // The last two collapse to the same answer on purpose. "I know this host is
 // short of memory" and "I cannot tell whether this host is short of memory"
 // are the same instruction to an admission gate: do not add load.
-func memoryAdmissionCap() (int, bool) {
-	high, ok := config.MemoryPressureHigh()
-	if !ok || high {
+//
+// The caller passes config.MemoryPressureHigh's one reading in, so the same
+// reading also feeds the D74 resource incidents (reportMemoryState).
+func memoryAdmissionCap(high, measured bool) (int, bool) {
+	if !measured || high {
 		return unmeasurableHostAgentFloor, true
 	}
 	return 0, false
@@ -81,12 +83,18 @@ func memoryAdmissionCap() (int, bool) {
 // a healthy host and 1 on an unmeasurable one; the floor is a ceiling for
 // the memory mechanism, never a floor that raises an operator's explicit
 // choice above what they asked for.
+//
+// Every decision also reports the measured memory state and whether the
+// memory cap binds to the incident feed (D74); only a change is sent.
 func applyMemoryCap(configured int) (effective int, memoryBinding bool) {
-	memCap, imposed := memoryAdmissionCap()
-	if !imposed || memCap >= configured {
-		return configured, false
+	high, measured := config.MemoryPressureHigh()
+	memCap, imposed := memoryAdmissionCap(high, measured)
+	effective, memoryBinding = configured, false
+	if imposed && memCap < configured {
+		effective, memoryBinding = memCap, true
 	}
-	return memCap, true
+	reportMemoryState(high, measured, memoryBinding, effective)
+	return effective, memoryBinding
 }
 
 // AdmissionController is a soft-cap gate for concurrent session workers.
@@ -298,7 +306,8 @@ type steerQueueEntry struct {
 	bootSeq     uint64
 	disposition *executionDisposition
 	// Native pending wake identities belong to this full admission owner.
-	wakeInputs []steeringQueueItem
+	wakeInputs  []steeringQueueItem
+	cardRevival secretCardRevival
 }
 
 func (entry steerQueueEntry) executionClaim() executionClaim {
@@ -317,6 +326,11 @@ type steerAdmission struct {
 	active     map[string]steerQueueEntry
 	queue      []steerQueueEntry
 	resolveCap func() int
+	// returns holds the active entries that gave their place back while they
+	// wait for an approval (task_run_place.go). Such an entry stays in active,
+	// so its owner, its Stop and its duplicate check do not change; it only
+	// stops counting toward the cap (runningLocked).
+	returns placeReturns
 	// resolveCapDetail, when non-nil, replaces resolveCap and also reports
 	// the configured limit and whether the live memory floor
 	// (applyMemoryCap) is what sets the cap (#2181 B2). Production wiring
@@ -355,7 +369,7 @@ func (g *steerAdmission) tryAdmit(sessionID string, gen int) (admitted bool, que
 // tryAdmitRun is tryAdmit with the admission's execution identity: the
 // queue entry it appends copies runID unchanged (execution_identity.go).
 func (g *steerAdmission) tryAdmitRun(sessionID string, gen int, runID string, bootSeq uint64) (admitted bool, queuePosition, concurrencyLimit int) {
-	admitted, queuePosition, concurrencyLimit, _, _ = g.tryAdmitRunDetail(sessionID, gen, runID, bootSeq)
+	admitted, queuePosition, concurrencyLimit, _, _ = g.tryAdmitRunDetail(steerQueueEntry{sessionID: sessionID, generation: gen, runID: runID, bootSeq: bootSeq})
 	return admitted, queuePosition, concurrencyLimit
 }
 
@@ -364,14 +378,16 @@ func (g *steerAdmission) tryAdmitRun(sessionID string, gen int, runID string, bo
 // configured limit (#2181 B2), so the caller can name memory as the reason;
 // configuredLimit is then the configured limit the floor replaced (0
 // otherwise). Both are zero values whenever the session was admitted.
-func (g *steerAdmission) tryAdmitRunDetail(sessionID string, gen int, runID string, bootSeq uint64) (admitted bool, queuePosition, concurrencyLimit int, memoryLimited bool, configuredLimit int) {
+func (g *steerAdmission) tryAdmitRunDetail(entry steerQueueEntry) (admitted bool, queuePosition, concurrencyLimit int, memoryLimited bool, configuredLimit int) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 
 	effectiveCap, configured, memoryBound := g.capDetailLocked()
-	entry := steerQueueEntry{sessionID: sessionID, generation: gen, runID: runID, bootSeq: bootSeq}
-	_, sameSessionActive := g.active[sessionID]
-	if len(g.active) >= effectiveCap || sameSessionActive {
+	_, sameSessionActive := g.active[entry.sessionID]
+	// An answered run goes before work that has not started, also when the cap
+	// has just grown.
+	g.grantReturnsLocked(effectiveCap)
+	if g.runningLocked() >= effectiveCap || sameSessionActive {
 		g.queue = append(g.queue, entry)
 		// A same-session requeue is not a cap decision, so it never names
 		// memory even when the floor is in effect.
@@ -380,7 +396,7 @@ func (g *steerAdmission) tryAdmitRunDetail(sessionID string, gen int, runID stri
 		}
 		return false, len(g.queue), effectiveCap, false, 0
 	}
-	g.active[sessionID] = entry
+	g.active[entry.sessionID] = entry
 	return true, 0, effectiveCap, false, 0
 }
 
@@ -411,13 +427,38 @@ func (g *steerAdmission) releaseExecution(claim executionClaim) (steerQueueEntry
 }
 
 func (g *steerAdmission) releaseLocked(sessionID string) (steerQueueEntry, bool) {
+	if entry, ok := g.active[sessionID]; ok {
+		g.returns.drop(entry.executionClaim())
+	}
 	delete(g.active, sessionID)
+	return g.fillFreePlaceLocked()
+}
+
+// runningLocked is the number of admitted sessions that hold a place now:
+// every active one except those that gave their place back.
+func (g *steerAdmission) runningLocked() int {
+	return len(g.active) - len(g.returns.away)
+}
+
+// grantReturnsLocked gives every place free under limit to the answered runs,
+// first answer first.
+func (g *steerAdmission) grantReturnsLocked(limit int) {
+	for len(g.returns.order) > 0 && g.runningLocked() < limit {
+		g.returns.grantFirst()
+	}
+}
+
+// fillFreePlaceLocked passes a freed place on: to the answered runs first,
+// then to the oldest queued entry, which the caller dispatches.
+func (g *steerAdmission) fillFreePlaceLocked() (steerQueueEntry, bool) {
+	limit := g.capLocked()
+	g.grantReturnsLocked(limit)
 	// r17 §7.14.8 (r6): a queued entry is promoted only while the number
 	// running is below the cap in effect now — the same cap tryAdmitRun
 	// applies, memory folded in. Otherwise it keeps its place in line and the
 	// next release re-checks. The cap is never below 1, so when the last
 	// running turn ends the head of the queue always starts.
-	if len(g.active) >= g.capLocked() {
+	if g.runningLocked() >= limit {
 		return steerQueueEntry{}, false
 	}
 	for i, entry := range g.queue {
@@ -432,7 +473,7 @@ func (g *steerAdmission) releaseLocked(sessionID string) (steerQueueEntry, bool)
 }
 
 // capLocked is the cap in effect for this gate now: the resolver's value,
-// minimum 1. Called with g.mu held by tryAdmitRun and releaseLocked.
+// minimum 1. Called with g.mu held.
 func (g *steerAdmission) capLocked() int {
 	c, _, _ := g.capDetailLocked()
 	return c
@@ -455,6 +496,54 @@ func (g *steerAdmission) capDetailLocked() (capped, configured int, memoryBound 
 		}
 	}
 	return 1, 0, false
+}
+
+// giveBackPlace stops counting claim's active entry while claim waits for an
+// approval. gave is false when claim is not the active owner of its session or
+// gave its place back already. The caller dispatches next, as after a release.
+func (g *steerAdmission) giveBackPlace(claim executionClaim) (next steerQueueEntry, hasNext, gave bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	entry, ok := g.active[claim.SessionID]
+	if !ok || entry.executionClaim() != claim || !g.returns.giveBack(claim) {
+		return steerQueueEntry{}, false, false
+	}
+	next, hasNext = g.fillFreePlaceLocked()
+	return next, hasNext, true
+}
+
+// takePlaceAgain counts claim's entry again, or puts it in the row of
+// answered runs when no place is free. A claim that is no longer the active
+// owner of its session gets no place.
+func (g *steerAdmission) takePlaceAgain(claim executionClaim) *placeReturn {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if entry, ok := g.active[claim.SessionID]; !ok || entry.executionClaim() != claim {
+		return endedPlaceReturn(claim)
+	}
+	ret := g.returns.comeBack(claim)
+	if ret == nil {
+		return nil
+	}
+	g.grantReturnsLocked(g.capLocked())
+	if ret.granted {
+		return nil
+	}
+	return ret
+}
+
+// keepPlace counts claim's entry again without waiting for a free place.
+func (g *steerAdmission) keepPlace(claim executionClaim) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.returns.drop(claim)
+}
+
+// refillPlaces re-checks the cap for the answered runs.
+func (g *steerAdmission) refillPlaces() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.grantReturnsLocked(g.capLocked())
 }
 
 // hasReservation reports whether release promoted this exact generation into
@@ -516,12 +605,12 @@ func (g *steerAdmission) removeQueuedSession(sessionID string) int {
 	return removed
 }
 
-// activeCount reports the number of turns this gate currently holds a slot
-// for — test/observability seam.
+// activeCount reports the number of turns that hold a slot of this gate now
+// (a run that waits for an approval holds none) — test/observability seam.
 func (g *steerAdmission) activeCount() int {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	return len(g.active)
+	return g.runningLocked()
 }
 
 // queueLen reports the number of sessions currently queued — test/
@@ -588,7 +677,8 @@ func (al *AgentLoop) drainSteerQueue(claim executionClaim) {
 
 func (al *AgentLoop) promoteSteeredExecution(next steerQueueEntry) {
 	al.goSteeredTurn(func() {
-		if _, err := al.dispatchSteeredSessionReserved(context.Background(), next.sessionID, next.generation, next.runID, next.bootSeq); err != nil {
+		ctx := context.WithValue(context.Background(), secretCardRevivalKey{}, next.cardRevival)
+		if _, err := al.dispatchSteeredSessionReserved(ctx, next.sessionID, next.generation, next.runID, next.bootSeq); err != nil {
 			// NEW-6: the promoted admission never reached a turn body, so no
 			// disposal will retire an external revival's hold bound to it.
 			al.retireExternalReservations(next.sessionID, next.executionClaim())

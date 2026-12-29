@@ -42,6 +42,10 @@ func omnipusGracefulShutdown(
 	// to shorten the active-turn wait); kept so callers stay unchanged.
 	_ *config.Config,
 ) {
+	// A sign-in card keeps its turn waiting for a person: end these now.
+	if cards := agentLoop.SecretRequests(); cards != nil {
+		cards.InterruptSignIns()
+	}
 	runGracefulShutdown(runningServices, agentLoop, provider, defaultShutdownBudget, backgroundStopsOf(runningServices))
 }
 

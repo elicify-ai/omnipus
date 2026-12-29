@@ -9,33 +9,50 @@ import (
 	"github.com/chromedp/cdproto/runtime"
 )
 
-// A paint opportunity is necessary before requesting a new capture. Input
+// A paint opportunity is necessary before requesting a new capture. The picture
 // still waits for the capture's media boundary; this action never marks it ready.
 type documentPaintAction struct {
 	frameID  cdp.FrameID
 	loaderID cdp.LoaderID
 }
 
-func (a documentPaintAction) Do(ctx context.Context) error {
-	if err := a.checkDocument(ctx); err != nil {
+func (a documentPaintAction) Do(ctx context.Context, s cdp.Session) error {
+	if err := a.checkDocument(ctx, s); err != nil {
 		return err
 	}
-	world, err := page.CreateIsolatedWorld(a.frameID).WithWorldName("omnipus-document-frame").Do(ctx)
+	world, err := cdp.Call(ctx, s, page.CreateIsolatedWorld, page.CreateIsolatedWorldParams{
+		FrameID:   a.frameID,
+		WorldName: "omnipus-document-frame",
+	})
 	if err != nil {
 		return err
 	}
-	_, exception, err := runtime.Evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))").WithContextID(world).WithAwaitPromise(true).Do(ctx)
+	awaitPromise := true
+	painted, err := cdp.Call(ctx, s, runtime.Evaluate, runtime.EvaluateParams{
+		Expression:   "new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))",
+		ContextID:    world.ExecutionContextID,
+		AwaitPromise: &awaitPromise,
+	})
 	if err != nil {
 		return err
 	}
-	if exception != nil {
-		return fmt.Errorf("browser live: document paint evaluation failed: %s", exception.Text)
+	if painted.ExceptionDetails != nil {
+		return fmt.Errorf("browser live: document paint evaluation failed: %s", painted.ExceptionDetails.Text)
 	}
-	return a.checkDocument(ctx)
+	return a.checkDocument(ctx, s)
 }
 
-func (a documentPaintAction) checkDocument(ctx context.Context) error {
-	tree, err := page.GetFrameTree().Do(ctx)
+// readFrameTree returns the frames of the page.
+func readFrameTree(ctx context.Context, s cdp.Session) (*page.FrameTree, error) {
+	r, err := cdp.Call(ctx, s, page.GetFrameTree, cdp.Empty{})
+	if err != nil {
+		return nil, err
+	}
+	return r.FrameTree, nil
+}
+
+func (a documentPaintAction) checkDocument(ctx context.Context, s cdp.Session) error {
+	tree, err := readFrameTree(ctx, s)
 	if err != nil {
 		return err
 	}

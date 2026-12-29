@@ -67,13 +67,19 @@ func (cs *CaptureSession) SetOnFrameState(fn func(CaptureFrameState)) {
 
 func (cs *CaptureSession) CommitFrameBoundary(generation uint64, targetID string, timestamp uint32) bool {
 	cs.mu.Lock()
+	first := !cs.frames.snapshot().Ready
 	if cs.stopped || cs.documentPendingLocked() || !cs.frames.commit(generation, targetID, timestamp) {
 		cs.mu.Unlock()
 		return false
 	}
 	state := cs.frameStateLocked()
 	fn := cs.onFrameState
-	event := cs.claimFramePublicationLocked()
+	var event VideoHealthEvent
+	if first && cs.endRecoveryForPictureLocked() {
+		event = cs.videoHealthEventLocked(VideoHealthRecovered, 0, "")
+	} else {
+		event = cs.claimFramePublicationLocked()
+	}
 	cs.mu.Unlock()
 	if event.Version != 0 {
 		cs.emitVideoHealth(event)

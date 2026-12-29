@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/chromedp"
 )
@@ -55,14 +56,18 @@ func TestPipeAllocator_RealChrome_Smoke(t *testing.T) {
 
 	// Page.navigate + Runtime.evaluate + addScriptToEvaluateOnNewDocument.
 	var sum int
-	if err := chromedp.Run(
+	if err := chromedp.Do(
 		ctx,
-		chromedp.ActionFunc(func(ctx context.Context) error {
-			_, err := page.AddScriptToEvaluateOnNewDocument("window.__omnipus=1").Do(ctx)
+		chromedp.Func(func(ctx context.Context, tab *chromedp.Target) error {
+			_, err := cdp.Call(ctx, tab, page.AddScriptToEvaluateOnNewDocument,
+				page.AddScriptToEvaluateOnNewDocumentParams{Source: "window.__omnipus=1"})
 			return err
 		}),
 		chromedp.Navigate("about:blank"),
-		chromedp.Evaluate(`1+1`, &sum),
+		chromedp.Func(func(ctx context.Context, tab *chromedp.Target) (err error) {
+			sum, err = chromedp.Evaluate[int](`1+1`)(ctx, tab)
+			return err
+		}),
 	); err != nil {
 		t.Fatalf("chromedp.Run: %v", err)
 	}
@@ -83,11 +88,13 @@ func TestPipeAllocator_RealChrome_Smoke(t *testing.T) {
 	// attachToTarget), proving concurrent in-process sessions share the pipe.
 	childCtx, childCancel := chromedp.NewContext(ctx)
 	defer childCancel()
-	var title string
-	if err := chromedp.Run(
+	if err := chromedp.Do(
 		childCtx,
 		chromedp.Navigate("about:blank"),
-		chromedp.Evaluate(`document.title || "blank"`, &title),
+		chromedp.Func(func(ctx context.Context, tab *chromedp.Target) error {
+			_, err := chromedp.Evaluate[string](`document.title || "blank"`)(ctx, tab)
+			return err
+		}),
 	); err != nil {
 		t.Fatalf("child context Run: %v", err)
 	}
@@ -96,9 +103,8 @@ func TestPipeAllocator_RealChrome_Smoke(t *testing.T) {
 	// never hangs. Just confirm startScreencast is accepted over the pipe.
 	scCtx, scCancel := context.WithTimeout(ctx, 5*time.Second)
 	defer scCancel()
-	_ = chromedp.Run(scCtx, chromedp.ActionFunc(func(ctx context.Context) error {
-		return page.StartScreencast().WithFormat(page.ScreencastFormatJpeg).Do(ctx)
-	}))
+	_, _ = chromedp.Call(scCtx, page.StartScreencast,
+		page.StartScreencastParams{Format: page.StartScreencastFormatJpeg})
 
 	// No TCP debugging surface: the common CDP ports must not be listening for
 	// this launch (we passed no --remote-debugging-port).

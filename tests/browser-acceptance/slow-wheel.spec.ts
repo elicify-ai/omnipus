@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { randomInt } from 'node:crypto';
 import { expect, test } from '@playwright/test';
 import { browserLiveFrame, browserLivePanel, selectAgent } from '../e2e/fixtures/selectors';
-import { installPixels, instrumentRoutes, point, routeEvidence, stateIs, type InputState } from './input-connection-probe';
+import { inputSocketWindows, installPixels, instrumentRoutes, point, routeEvidence, stateIs, type InputState } from './input-connection-probe';
 const fixture = fs.readFileSync(fileURLToPath(new URL('./slow-wheel-fixture.html', import.meta.url)), 'utf8');
 const target = new URL(JSON.parse(fs.readFileSync(process.env.BROWSER_INPUT_FIXTURE_CONFIG!, 'utf8')).url);
 if (target.origin !== 'https://uat-omnipus.fly.dev' || !target.pathname.startsWith('/preview/') || target.search || target.hash || target.username || target.password) throw Error('Exact approved fixture URL required');
@@ -16,6 +16,7 @@ test('native wheel overload preserves 900 delta through 75ms target handler and 
   const marks: unknown[] = [], errors: string[] = [], dispatchErrors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
   await instrumentRoutes(page);
+  const socketInput = inputSocketWindows(page);
   await page.addInitScript(() => {
     const sent: Array<{ at: number; delta: number }> = [];
     const native = RTCPeerConnection.prototype.createDataChannel;
@@ -39,6 +40,7 @@ test('native wheel overload preserves 900 delta through 75ms target handler and 
     const url = new URL(target); url.searchParams.set('nonce', String(nonce));
     const address = page.getByRole('textbox', { name: 'Address bar' }); await address.fill(url.href); await address.press('Enter');
     await installPixels(page); await stateIs(page, state); await ready();
+    await socketInput.start('slow wheel and subsequent input');
     await browserLiveFrame(page).focus();
     const wheel = await point(page, .25, .86); await page.mouse.move(wheel.x, wheel.y);
     const start = performance.now(); marks.push({ label: 'burst-start', at: new Date().toISOString() });
@@ -61,7 +63,8 @@ test('native wheel overload preserves 900 delta through 75ms target handler and 
     const click = await point(page, .73, .68); await page.mouse.click(click.x, click.y); state = { ...state, clicks: 1, downs: 1, ups: 1 }; await stateIs(page, state);
     const text = await point(page, .25, .68); await page.mouse.click(text.x, text.y); await page.keyboard.type('x');
     state = { ...state, downs: 2, ups: 2, text: 'x' }; await stateIs(page, state);
-    expect((await routeEvidence(page)).routes.filter(row => row.route === 'websocket')).toEqual([]); expect(errors).toEqual([]);
+    await socketInput.end();
+    expect([...(await routeEvidence(page)).routes.filter(row => row.route === 'websocket'), ...socketInput.unexpectedSends()], 'no browser WebSocket sends in input windows').toEqual([]); expect(errors).toEqual([]);
   } finally {
     const final = await page.evaluate(() => (window as unknown as WheelWindow).__inputSmoke?.sample()?.state).catch(() => null);
     const sent = await page.evaluate(() => (window as unknown as WheelWindow).__slowWheel).catch(() => null);

@@ -19,6 +19,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/media"
 	"github.com/elicify-ai/omnipus/pkg/programs"
 	"github.com/elicify-ai/omnipus/pkg/providers"
+	"github.com/elicify-ai/omnipus/pkg/providers/images"
 	"github.com/elicify-ai/omnipus/pkg/security"
 	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/elicify-ai/omnipus/pkg/steer"
@@ -60,8 +61,8 @@ type agentLoopRunTurnToolsExecute struct {
 	// tool enforces the same decision. Empty for every non-bash call.
 	shellModePin tools.ShellMode
 	// autoPin is the ADR-092 D9 Auto-approve verdict resolveAskPolicy
-	// reached for this call; when it ran the call, guardAndDispatch pins it
-	// on the tool's context (tools.WithAutoApproved). Reset for every call.
+	// reached for this call; when it ran the call, guardAndDispatch writes the
+	// audit row. Reset for every call.
 	autoPin tools.AutoVerdict
 	// ruleAskSettled is true when this bash call's one upfront prompt also
 	// settled an operator D3 ask rule (§5.7); guardAndDispatch pins it so
@@ -75,12 +76,16 @@ type agentLoopRunTurnToolsExecute struct {
 	// before its card (Channels Q2-B); guardAndDispatch puts it on the
 	// tool's context (tools.WithApprovalPin), never in the arguments. Reset
 	// for every call.
-	approvalPin       any
+	approvalPin any
+	// callArgsJSON is the call's recorded arguments as JSON, kept by
+	// prepareDispatch for the feedback line of announceCall. Set for every call.
+	callArgsJSON      []byte
 	toolCallID        string
 	asyncCallback     func(_ context.Context, result *tools.ToolResult)
 	asyncCallbackGate *asyncToolCallbackGate
 	toolCBSig         string
 	toolResult        *tools.ToolResult
+	pictureKeptInMain bool // set and read within deliverToolOutput (create_image_result.go)
 	toolDuration      time.Duration
 	contentForLLM     string
 	recallDecision    recallInjectionDecision
@@ -89,6 +94,11 @@ type agentLoopRunTurnToolsExecute struct {
 	tcRecord          session.ToolCall
 	started           *startedToolOutcome
 	ret0              agentLoopRunTurnToolsFlow
+	// step is set when this call is a step of browser_steps (browser_steps.go).
+	step *stepCall
+	// turnEndedInStep: a step of this call ended the turn and left the outcome in
+	// rx, as a call of its own would have.
+	turnEndedInStep bool
 }
 
 // asyncToolCallbackGate keeps an executor that completes inline from publishing
@@ -530,7 +540,7 @@ func (ex *agentLoopRunTurnToolsExecute) applyQuarantineAndHooks(tc providers.Too
 		// handles that "no placeholder" case by appending directly
 		// (the same shape the headless auto-deny site below relies
 		// on for the identical reason).
-		settleAskToolCallTranscript(ex.rx.rr.rq.ri.rf.rt.ts, session.ToolCallID(tc.ID), ex.toolName, ex.recordArgs, qReason)
+		ex.settleRefusedCall(tc, qReason)
 		// ADR-066 D4: denied results enter through the choke point on the
 		// builtin-failure surface (FR-009); it persists the line itself.
 		if err := ex.admitAndCheckpoint(toolResultAdmission{
@@ -565,6 +575,11 @@ func (ex *agentLoopRunTurnToolsExecute) applyQuarantineAndHooks(tc providers.Too
 	// this tool-dispatch point and nothing else (see loop.go's
 	// shared-file-chain doc). Never mixes with turnDenialBudget.
 	if isBrowserControlGatedTool(ex.ledgerToolName) && ex.rx.rr.rq.ri.rf.rt.ts.browserControlGateExhausted() {
+		// A held call is shown with a start and an end. One that Stop skips is not
+		// shown as started (#2310 FR-36), so the Stop comes first.
+		if flow, stop := ex.refuseAfterStop(tc); stop {
+			return flow
+		}
 		ex.rx.rr.rq.ri.rf.rt.al.emitEvent(
 			EventKindToolExecSkipped,
 			ex.rx.rr.rq.ri.rf.rt.ts.eventMeta("runTurn", "turn.tool.skipped"),
@@ -573,14 +588,7 @@ func (ex *agentLoopRunTurnToolsExecute) applyQuarantineAndHooks(tc providers.Too
 				Reason: "browser_control_gate_exhausted",
 			},
 		)
-		exhaustedMsg := browserControlGateExhaustedMessage(ex.toolName)
-		settleAskToolCallTranscript(ex.rx.rr.rq.ri.rf.rt.ts, session.ToolCallID(tc.ID), ex.toolName, ex.recordArgs, exhaustedMsg)
-		if err := ex.admitAndCheckpoint(toolResultAdmission{
-			Tool: tc.Name, ToolCallID: tc.ID, Content: exhaustedMsg, IsError: false, ParallelN: len(ex.rx.rr.normalizedToolCalls),
-		}); err != nil {
-			return ex.contextWindowExit(err)
-		}
-		return agentLoopRunTurnToolsExecuteContinue
+		return ex.finishExhaustedBrowserCall(tc)
 	}
 
 	if ex.rx.rr.rq.ri.rf.rt.al.hooks != nil {
@@ -805,6 +813,7 @@ func (ex *agentLoopRunTurnToolsExecute) enforceExecutionPolicy(tc providers.Tool
 		cls, _ := ClassifyDenial(policyDeniedReason)
 		denyMsg := denialPayloadJSON(ex.toolName, policyDeniedReason, cls)
 		ex.rx.rr.rq.ri.rf.rt.al.emitPolicyDenyAudit(ex.rx.rr.rq.ri.rf.rt.ts, ex.toolName, "deny", "mid_turn_policy_change")
+		deniedAsk := ex.settleWaitingCall(tc, policyDeniedReason)
 		// ADR-066 D4: denied results enter through the choke point on the
 		// builtin-failure surface (FR-009); it persists the line itself.
 		if err := ex.admitAndCheckpoint(toolResultAdmission{
@@ -816,8 +825,9 @@ func (ex *agentLoopRunTurnToolsExecute) enforceExecutionPolicy(tc providers.Tool
 			EventKindToolExecSkipped,
 			ex.rx.rr.rq.ri.rf.rt.ts.eventMeta("runTurn", "turn.tool.skipped"),
 			ToolExecSkippedPayload{
-				Tool:   ex.toolName,
-				Reason: "permission_denied (mid-turn policy change)",
+				Tool:      ex.toolName,
+				Reason:    "permission_denied (mid-turn policy change)",
+				DeniedAsk: deniedAsk,
 			},
 		)
 		// ADR-058 fix: policy_denied must NOT quarantine, even
@@ -867,6 +877,7 @@ func (ex *agentLoopRunTurnToolsExecute) resolveAskPolicy(tc providers.ToolCall) 
 	}
 	ex.stageInstallOnAllow(tc)
 	if ex.toctouPolicy != "ask" {
+		ex.prepareOutboundWithoutCard(tc) // a stored Allow, or God Mode in force
 		return agentLoopRunTurnToolsExecuteNext
 	}
 	// ADR-092 Auto-approve: a bash call resolved to Auto skips the upfront
@@ -874,8 +885,10 @@ func (ex *agentLoopRunTurnToolsExecute) resolveAskPolicy(tc providers.ToolCall) 
 	// pre-flights and asks, through the same approver, only for what the
 	// kernel sandbox cannot confine (shellModePin carries this decision onto
 	// the tool's context, guardAndDispatch). Every other tool asks the
-	// Auto-approve classifier (autoApproveFor); a RUNS verdict is pinned on
-	// the call and never reads or records a grant. D3 operator rules that
+	// Auto-approve table (autoApproveFor); a RUNS verdict never reads or
+	// records a grant. For a skill it settles the open checks of the skill
+	// too, also for a version nobody has approved, and it records no
+	// approval of that version. D3 operator rules that
 	// already settle a bash call (all segments allowed, or any denied) skip
 	// the prompt too.
 	//
@@ -883,12 +896,6 @@ func (ex *agentLoopRunTurnToolsExecute) resolveAskPolicy(tc providers.ToolCall) 
 	// §3.4), so it must NOT write a pending placeholder — that would render
 	// an "awaiting approval" card for a call nobody was asked about.
 	ex.autoPin = ex.autoApproveFor()
-	if ex.skillTrustOpen {
-		if ex.autoPin.Run {
-			ex.skillCard.settlePermission() // Auto settles only the permission check (C-12)
-		}
-		ex.autoPin = tools.AutoVerdict{Class: tools.AutoVerdictClassAsks, Reason: "an unapproved skill version needs a person's trust approval"}
-	}
 	rules := bashCommandRuleVerdict(rt.ts, ex.toolName, ex.toolArgs)
 	ruleSettled := rules.settlesPrompt()
 	// §5.7 fix: the standing-grant lookup MUST fingerprint against the same
@@ -935,13 +942,17 @@ func (ex *agentLoopRunTurnToolsExecute) resolveAskPolicy(tc providers.ToolCall) 
 			// enforcement does not ask a second time for this call.
 			ex.ruleAskSettled = true
 		}
+		ex.prepareOutboundWithoutCard(tc) // Auto-approve
 		return agentLoopRunTurnToolsExecuteNext
 	}
+	if ex.step != nil {
+		return ex.refuseStepApproval()
+	}
 	if rt.ts.opts.AutoDenyAsk {
-		// Headless auto-deny (issue #264, FR-009): a scheduled run has no
-		// operator to approve, so a call that still needs a human is denied
-		// without ever issuing an approval request — the run must never
-		// stall.
+		// Headless auto-deny (issue #264, FR-009): a heartbeat, a /loop tick
+		// or a schedule must never stall, so a call that still needs a human
+		// is denied without ever issuing an approval request. The run of a
+		// task is not among them: it asks below and waits.
 		return ex.autoDenyHeadlessAsk(tc)
 	}
 	return ex.requestAskApproval(tc, rules)
@@ -1002,15 +1013,11 @@ func (ex *agentLoopRunTurnToolsExecute) requestAskApproval(tc providers.ToolCall
 	// branch records "Always Allow" grants via the separate
 	// rest_tool_registry.go::approvalGrantRecorder mechanism, driven directly
 	// by the wire action.
-	// #2181 B4: an attended task root raises the approval in the chat a
-	// person reads: the run's own chat (a) or the person chat the task or
-	// plan came from (b). Every other turn asks in its own session.
-	approvalSessionID := rt.ts.transcriptSessionID
-	if routed := rt.al.askApprovalSessionFor(rt.ts); routed != "" {
-		approvalSessionID = routed
-	}
+	// Every turn asks in its own session, a helper too: the approver shows
+	// the card in the chat at the root of the chain, for a task run and its
+	// helpers the chat of the run.
 	approved, denialReason, _ := rt.al.CheckGrantOrRequestApproval(
-		withSkillCard(rt.turnCtx, ex.skillCard), approvalSessionID, rt.ts.agentID, ex.toolName, tc.ID, rt.ts.turnID, requestArgs,
+		withSkillCard(rt.turnCtx, ex.skillCard), rt.ts.transcriptSessionID, rt.ts.agentID, ex.toolName, tc.ID, rt.ts.turnID, requestArgs,
 	)
 	if ex.toolName == "bash" {
 		// Review finding #8(b) (LOW): the classic ask-policy human decision
@@ -1120,8 +1127,7 @@ func (ex *agentLoopRunTurnToolsExecute) autoDenyHeadlessAsk(tc providers.ToolCal
 	// simply never been called, with the reason living only in
 	// the audit log. settleAskToolCallTranscript appends when it
 	// finds no placeholder, which is exactly this case.
-	settleAskToolCallTranscript(
-		ex.rx.rr.rq.ri.rf.rt.ts, session.ToolCallID(tc.ID), ex.toolName, ex.recordArgs, transcriptReason)
+	ex.settleRefusedCall(tc, transcriptReason)
 	// ADR-066 D4: denied results enter through the choke point on the
 	// builtin-failure surface (FR-009); it persists the line itself.
 	if err := ex.admitAndCheckpoint(toolResultAdmission{
@@ -1195,14 +1201,7 @@ func (ex *agentLoopRunTurnToolsExecute) denyAskedCall(tc providers.ToolCall, den
 			Reason: fmt.Sprintf("permission_denied (ask denied: %s)", denialReason),
 			// #2084: the live chat gets this denial as the call's one
 			// tool_call_result frame, with the text the transcript saved.
-			DeniedAsk: &DeniedAskResult{
-				ToolCallID:        session.ToolCallID(tc.ID),
-				ChatID:            ex.rx.rr.rq.ri.rf.rt.ts.chatID,
-				SessionID:         u9ToolExecSessionIDs(ex.rx.rr.rq.ri.rf.rt.ts),
-				AgentID:           ex.rx.rr.rq.ri.rf.rt.ts.resolveActiveAgentID(),
-				ParentSpawnCallID: session.ToolCallID(ex.rx.rr.rq.ri.rf.rt.ts.parentSpawnCallID),
-				Text:              savedText,
-			},
+			DeniedAsk: ex.deniedAskResult(tc, savedText),
 		},
 	)
 	// ADR-058 §3.5 (R5, Binding Rule 4 — the positive lower
@@ -1219,25 +1218,86 @@ func (ex *agentLoopRunTurnToolsExecute) denyAskedCall(tc providers.ToolCall, den
 	return agentLoopRunTurnToolsExecuteContinue
 }
 
-// prepareDispatch records dispatch metadata and prepares asynchronous result handling.
-func (ex *agentLoopRunTurnToolsExecute) prepareDispatch(tc providers.ToolCall) agentLoopRunTurnToolsExecuteFlow {
+// deniedAskResult names the refused call for the live chat; text is what its
+// record says.
+func (ex *agentLoopRunTurnToolsExecute) deniedAskResult(tc providers.ToolCall, text string) *DeniedAskResult {
 	ts := ex.rx.rr.rq.ri.rf.rt.ts
-	feedbackReachesUser := ex.rx.rr.rq.ri.rf.rt.al.toolFeedbackReachesUser(
-		ex.rx.ctx, steer.BoundarySyncToolText, ts,
-	)
-
-	argsJSON, marshalErr := json.Marshal(ex.recordArgs)
-	if marshalErr != nil {
-		logger.WarnCF("agent", "failed to marshal tool args for preview", map[string]any{"tool": ex.toolName, "error": marshalErr.Error()})
-		argsJSON = []byte("{}")
+	return &DeniedAskResult{
+		ToolCallID:        session.ToolCallID(tc.ID),
+		ChatID:            ts.chatID,
+		SessionID:         u9ToolExecSessionIDs(ts),
+		AgentID:           ts.resolveActiveAgentID(),
+		ParentSpawnCallID: session.ToolCallID(ts.parentSpawnCallID),
+		Text:              text,
 	}
-	argsPreview := utils.Truncate(string(argsJSON), 200)
-	logger.InfoCF("agent", fmt.Sprintf("Tool call: %s(%s)", ex.toolName, argsPreview),
-		map[string]any{
-			"agent_id":  ex.rx.rr.rq.ri.rf.rt.ts.agent.ID,
-			"tool":      ex.toolName,
-			"iteration": ex.rx.rr.rq.ri.rf.rt.iteration,
-		})
+}
+
+// settleWaitingCall settles the record of a call that was approved and is
+// refused before it starts, and returns the refusal for the live chat. It
+// returns nil for a call that never waited for approval, and for a step, whose
+// refusal stands in the list of the whole call.
+func (ex *agentLoopRunTurnToolsExecute) settleWaitingCall(tc providers.ToolCall, reason string) *DeniedAskResult {
+	if ex.step != nil {
+		return nil
+	}
+	cls, _ := ClassifyDenial(reason)
+	return ex.settleWaitingRecord(tc, askDenialText(reason), reason, cls.Permanent)
+}
+
+// finishExhaustedBrowserCall records a call held by the turn's deferral bound,
+// without going through dispatch or touching the deferral counter again.
+func (ex *agentLoopRunTurnToolsExecute) finishExhaustedBrowserCall(tc providers.ToolCall) agentLoopRunTurnToolsExecuteFlow {
+	text := browserControlGateExhaustedMessage(ex.toolName)
+	if ex.step != nil {
+		ex.step.refuse(text, false) // Only the enclosing browser_steps owns a card.
+		return agentLoopRunTurnToolsExecuteContinue
+	}
+
+	rt := ex.rx.rr.rq.ri.rf.rt
+	admitted := rt.al.admitToolResult(rt.ts, toolResultAdmission{
+		Tool: tc.Name, ToolCallID: tc.ID, Content: text, ParallelN: len(ex.rx.rr.normalizedToolCalls),
+	})
+	if admitted.Err != nil {
+		return ex.contextWindowExit(admitted.Err)
+	}
+	result := &agentLoopRunTurnToolsExecute{
+		rx: ex.rx, toolName: ex.toolName, toolCallID: tc.ID, recordArgs: ex.recordArgs,
+		toolResult: tools.NewToolResult(text), admitted: admitted,
+		toolResultMsg: admitted.Message, contentForLLM: admitted.Archived.Content,
+		tcRecord: session.ToolCall{
+			ID:               session.ToolCallID(tc.ID),
+			Tool:             ex.toolName,
+			Status:           "cancelled",
+			Parameters:       cloneEventArguments(ex.recordArgs),
+			ParentToolCallID: session.ToolCallID(rt.ts.parentSpawnCallID),
+		},
+	}
+	projection, err := result.persistToolResult()
+	if err != nil {
+		return ex.contextWindowExit(err)
+	}
+	result.announceStart(tc) // no line to a chat app
+	result.emitCompletedToolResult(projection)
+	return agentLoopRunTurnToolsExecuteContinue
+}
+
+// announceCall shows the call in the chat: the start event and, in a chat
+// app, the tool line. A call that starts is announced by startCall, once its
+// start is admitted, so a call that Stop skips is never shown as started
+// (#2310 FR-36). The refusals that end a prepared call before its start (the
+// rate limit and the repeated-failure breaker) announce it here, as before.
+// A step of browser_steps is not announced: its whole call was.
+func (ex *agentLoopRunTurnToolsExecute) announceCall(tc providers.ToolCall) {
+	if ex.step != nil {
+		return
+	}
+	ex.announceStart(tc)
+	ex.sendToolFeedback(tc)
+}
+
+// announceStart emits the start event of the call. It can wait for a log or a
+// browser, so it is never called with a lock held.
+func (ex *agentLoopRunTurnToolsExecute) announceStart(tc providers.ToolCall) {
 	toolExecSID := u9ToolExecSessionIDs(ex.rx.rr.rq.ri.rf.rt.ts)
 	ex.rx.rr.rq.ri.rf.rt.al.emitEvent(
 		EventKindToolExecStart,
@@ -1256,6 +1316,15 @@ func (ex *agentLoopRunTurnToolsExecute) prepareDispatch(tc providers.ToolCall) a
 			AgentID:           ex.rx.rr.rq.ri.rf.rt.ts.resolveActiveAgentID(), // Bug 1: runtime-current agent
 		},
 	)
+}
+
+// sendToolFeedback sends the tool line of the call to a chat app. It waits up
+// to 3 seconds for the bus, so it is never called with a lock held.
+func (ex *agentLoopRunTurnToolsExecute) sendToolFeedback(tc providers.ToolCall) {
+	ts := ex.rx.rr.rq.ri.rf.rt.ts
+	feedbackReachesUser := ex.rx.rr.rq.ri.rf.rt.al.toolFeedbackReachesUser(
+		ex.rx.ctx, steer.BoundarySyncToolText, ts,
+	)
 
 	// Per-channel tool feedback routing (agent-form spec §3.3 / F-01):
 	// only messaging channels emit standalone tool-call messages; webchat,
@@ -1267,7 +1336,7 @@ func (ex *agentLoopRunTurnToolsExecute) prepareDispatch(tc providers.ToolCall) a
 		isMessagingChannel(ts.channel) &&
 		!ex.refuseMainConnectorText(tc.Name) {
 		feedbackPreview := utils.Truncate(
-			string(argsJSON),
+			string(ex.callArgsJSON),
 			ex.rx.rr.rq.ri.cfg.Agents.Defaults.GetToolFeedbackMaxArgsLength(),
 		)
 		feedbackMsg := fmt.Sprintf("[tool] `%s`\n```\n%s\n```", tc.Name, feedbackPreview)
@@ -1282,6 +1351,23 @@ func (ex *agentLoopRunTurnToolsExecute) prepareDispatch(tc providers.ToolCall) a
 		}
 		fbCancel()
 	}
+}
+
+// prepareDispatch records dispatch metadata and prepares asynchronous result handling.
+func (ex *agentLoopRunTurnToolsExecute) prepareDispatch(tc providers.ToolCall) agentLoopRunTurnToolsExecuteFlow {
+	argsJSON, marshalErr := json.Marshal(ex.recordArgs)
+	if marshalErr != nil {
+		logger.WarnCF("agent", "failed to marshal tool args for preview", map[string]any{"tool": ex.toolName, "error": marshalErr.Error()})
+		argsJSON = []byte("{}")
+	}
+	argsPreview := ex.toolCallLogPreview(argsJSON)
+	logger.InfoCF("agent", fmt.Sprintf("Tool call: %s(%s)", ex.toolName, argsPreview),
+		map[string]any{
+			"agent_id":  ex.rx.rr.rq.ri.rf.rt.ts.agent.ID,
+			"tool":      ex.toolName,
+			"iteration": ex.rx.rr.rq.ri.rf.rt.iteration,
+		})
+	ex.callArgsJSON = argsJSON
 
 	ex.toolCallID = tc.ID
 	toolIteration := ex.rx.rr.rq.ri.rf.rt.iteration
@@ -1310,12 +1396,13 @@ func (ex *agentLoopRunTurnToolsExecute) prepareDispatch(tc providers.ToolCall) a
 			"tool_call",
 		)
 		if toolRLResult := toolWindow.Allow(); !toolRLResult.Allowed {
+			ex.announceCall(tc)
 			ex.rx.rr.rq.ri.rf.rt.al.recordRateLimitDenial(
 				ex.rx.rr.rq.ri.rf.rt.ts,
 				"agent_tool_calls_per_minute",
 				RateLimitPayload{
 					Scope:             string(security.ScopeAgent),
-					Resource:          "tool_call",
+					Resource:          toolCallLimitResource,
 					PolicyRule:        toolRLResult.PolicyRule,
 					RetryAfterSeconds: toolRLResult.RetryAfterSeconds,
 					AgentID:           ex.rx.rr.rq.ri.rf.rt.ts.agent.ID,
@@ -1509,6 +1596,7 @@ func (ex *agentLoopRunTurnToolsExecute) handleAsyncResult(
 func (ex *agentLoopRunTurnToolsExecute) guardAndDispatch(tc providers.ToolCall) agentLoopRunTurnToolsExecuteFlow {
 	ex.toolCBSig = toolCallSignature(ex.toolName, ex.toolArgs)
 	if cbReason, tripped := ex.rx.rr.rq.ri.rf.rt.ts.toolCircuitBreakerTripped(ex.toolCBSig); tripped {
+		ex.announceCall(tc)
 		errMsg := toolCircuitBreakerDenialMessage(ex.toolName, cbReason)
 		if err := ex.admitAndCheckpoint(toolResultAdmission{
 			Tool: tc.Name, ToolCallID: tc.ID, Content: errMsg, IsError: true, ParallelN: len(ex.rx.rr.normalizedToolCalls),
@@ -1543,7 +1631,7 @@ func (ex *agentLoopRunTurnToolsExecute) guardAndDispatch(tc providers.ToolCall) 
 	// Inject the current tool call's ID into the context so that tools like
 	// spawn can read it as their parentSpawnCallID when they in turn call
 	// SpawnSubTurn (FR-H-003).
-	execCtx := withSpawnToolCallID(ex.rx.rr.rq.ri.rf.rt.turnCtx, tc.ID)
+	execCtx := withSpawnToolCallID(ex.callContext(), tc.ID)
 	// Also expose it via the pkg/tools-level accessor (W2): DelegateTool
 	// cannot see the agent-package-private spawnToolCallIDKey above, so
 	// it reads its OWN call ID this way at task-creation time to record
@@ -1561,17 +1649,18 @@ func (ex *agentLoopRunTurnToolsExecute) guardAndDispatch(tc providers.ToolCall) 
 	// minLength:1 on turn_id causes the SPA to silently drop on arrival —
 	// see tools.WithTurnID's doc comment for the full chain.
 	execCtx = tools.WithTurnID(execCtx, ex.rx.rr.rq.ri.rf.rt.ts.turnID)
+	// A tool that cuts a long text itself has to know how much fits.
+	execCtx = tools.WithTextLimits(execCtx, ex.rx.rr.rq.ri.rf.rt.al.textLimitsFor(
+		ex.rx.rr.rq.ri.rf.rt.ts, len(ex.rx.rr.normalizedToolCalls)))
 	// #1449 C-I6: a question raised now records the turn's origin at
 	// creation (the same origin an approval raised now carries).
 	execCtx = tools.WithApprovalProvenance(execCtx, ex.rx.rr.rq.ri.rf.rt.ts.approvalProvenance)
-	// Carry the turn's EXISTING AutoDenyAsk onto the tool context.
-	// The loop already uses it to auto-deny `ask`-policy calls; a
-	// tool that must refuse one ARGUMENT rather than the whole call
-	// (browser_handle_dialog{accept:true}) has no other way to know
-	// whether anyone is there to approve. Deliberately the same
-	// field, not a second discriminator: two independently-computed
-	// answers to "is anyone there" would eventually disagree.
+	// Carry the turn's two facts onto the tool context: whether an approval
+	// is refused at once, for a tool that asks for one itself (the shell),
+	// and whether somebody is there at all, for a tool that needs a person
+	// for something else (a question, a code, a page's dialog).
 	execCtx = tools.WithAutoDenyAsk(execCtx, ex.rx.rr.rq.ri.rf.rt.ts.opts.AutoDenyAsk)
+	execCtx = tools.WithScheduledRun(execCtx, ex.rx.rr.rq.ri.rf.rt.ts.opts.ScheduledRun)
 	if ex.rx.rr.rq.ri.rf.rt.ts.opts.AutoDenyAsk && ex.rx.rr.rq.ri.rf.rt.ts.opts.askRefusalReason == autoDenyTaskPlanReason {
 		// #1263 R4 / gate round 1 SF-03: a tool that refuses its OWN
 		// escalation (the shell's pre-flights) refuses with the task/plan
@@ -1592,6 +1681,14 @@ func (ex *agentLoopRunTurnToolsExecute) guardAndDispatch(tc providers.ToolCall) 
 	// Channels Q2-B: the state a tool checked and showed on its card rides
 	// the context, so the approved arguments are never rewritten (S1).
 	execCtx = tools.WithApprovalPin(execCtx, ex.approvalPin)
+	// A file the call registers for the chat goes into the store this turn
+	// reads from (#2310).
+	execCtx = tools.WithTurnMediaStore(execCtx, ex.rx.rr.rq.ri.turnMediaStore)
+	// The picture connection must not send a request after an accepted Stop;
+	// the turn's context ends only at the hard cut (#2310 FR-16). create_image
+	// builds its sending context from this one, so the value gets through.
+	execCtx = images.WithStopAccepted(execCtx, ex.rx.rr.rq.ri.rf.rt.ts.cancelFired.Load)
+	execCtx = images.WithSendAdmission(execCtx, ex.rx.rr.rq.ri.rf.rt.ts.admitUnlessStopped)
 	if ex.toolName == "create_task" || ex.toolName == "create_plan" {
 		// #2181 B4 / FR-020 (CA-B4-1): a helper's new task or plan (and a
 		// task run's new plan) carries the root person chat, resolved once
@@ -1605,23 +1702,35 @@ func (ex *agentLoopRunTurnToolsExecute) guardAndDispatch(tc providers.ToolCall) 
 		// skill key, checked again by PathHandle.WriteFile.
 		execCtx = tools.WithSkillWriteApproval(execCtx, ex.skillWriteKey)
 	}
-	if ex.autoPin.Run && ex.toctouPolicy == "ask" {
-		// ADR-092 D9 §5.3/§5.5: Auto ran this call without a prompt. Pin the
-		// decision so a RUNS-IF tool re-checks its final path against it,
-		// and record exactly one tool.auto_approved row.
-		execCtx = tools.WithAutoApproved(execCtx, tools.AutoPinForVerdict(ex.toolName, ex.autoPin))
-		ex.rx.rr.rq.ri.rf.rt.al.emitToolAutoApprovedAudit(execCtx, ex.rx.rr.rq.ri.rf.rt.ts, ex.toolName, ex.autoPin)
+	if flow, stop := ex.refuseAfterStop(tc); stop {
+		return flow
 	}
-	if !ex.beginStartedTool(tc, toolStart) {
+	autoApproved := ex.autoPin.Run && ex.toctouPolicy == "ask"
+	execCtx = ex.withOtherTools(execCtx, tc)
+	started, stopped := ex.startCall(tc, toolStart)
+	if stopped {
+		return ex.skipAfterStop(tc)
+	}
+	if !started {
 		ex.rx.rr.rq.ri.turnStatus = TurnEndStatusAborted
 		ex.rx.ret0, ex.rx.ret1 = ex.rx.rr.rq.ri.rf.rt.al.abortTurn(ex.rx.rr.rq.ri.rf.rt.ts, "before_tool_exec", hardInterruptAbortReason)
 		ex.ret0 = agentLoopRunTurnToolsReturn
 		return agentLoopRunTurnToolsExecuteReturn
 	}
+	if autoApproved {
+		// Exactly one tool.auto_approved row, and only for a call whose start
+		// was admitted: a call that Stop skipped did not run under Auto.
+		ex.rx.rr.rq.ri.rf.rt.al.emitToolAutoApprovedAudit(execCtx, ex.rx.rr.rq.ri.rf.rt.ts, ex.toolName, ex.autoPin)
+	}
 	ex.toolResult = ex.executeOrPreRefused(execCtx)
 	ex.toolDuration = time.Since(toolStart)
 	noteGoalExecutedTool(ex.rx.rr.rq.ri.rf.rt.ts, ex.toolName, ex.toolResult)
 
+	if ex.turnEndedInStep {
+		ex.releaseAsyncCallback()
+		ex.ret0 = agentLoopRunTurnToolsReturn
+		return agentLoopRunTurnToolsExecuteReturn
+	}
 	if ex.rx.rr.rq.ri.rf.rt.ts.hardAbortRequested() {
 		ex.releaseAsyncCallback()
 		ex.rx.rr.rq.ri.turnStatus = TurnEndStatusAborted
@@ -1687,6 +1796,12 @@ func (ex *agentLoopRunTurnToolsExecute) guardAndDispatch(tc providers.ToolCall) 
 	// parsing ForLLM's prose — and, on exactly the call that reaches
 	// BROWSER-FR-014's bound (the third), append FR-015's terminal
 	// instruction to this one result's own ForLLM.
+	if ex.toolName == browserOpenTabTool {
+		// The agent has a tab to go on in; a refused address or a failed opening
+		// doesn't count.
+		ts := ex.rx.rr.rq.ri.rf.rt.ts
+		ts.forgetBrowserRefusalsAfterNewTab(ex.rx.rr.rq.ri.rf.rt.al.browserTabsOpenedInTurn(ts.turnID))
+	}
 	if ex.toolResult.Deferred != nil && ex.toolResult.Deferred.Gate == browserControlDeferralGate {
 		if _, justReachedBound := ex.rx.rr.rq.ri.rf.rt.ts.recordBrowserControlDeferral(); justReachedBound {
 			ex.toolResult.ForLLM += browserControlGateBoundReachedNote
@@ -1750,11 +1865,16 @@ func (ex *agentLoopRunTurnToolsExecute) guardAndDispatch(tc providers.ToolCall) 
 	return agentLoopRunTurnToolsExecuteNext
 }
 
-// deliverToolOutput delivers loop notices, media, and user-facing tool output.
-func (ex *agentLoopRunTurnToolsExecute) deliverToolOutput() {
+// noteCallLoop warns the agent about repeated calls.
+func (ex *agentLoopRunTurnToolsExecute) noteCallLoop() {
 	if loopNotice := ex.rx.rr.rq.ri.rf.rt.ts.recordToolCallForLoopDetection(ex.toolCBSig); loopNotice != "" {
 		ex.toolResult.ForLLM = ex.toolResult.ContentForLLM() + loopNotice
 	}
+}
+
+// deliverToolOutput delivers loop notices, media, and user-facing tool output.
+func (ex *agentLoopRunTurnToolsExecute) deliverToolOutput() {
+	ex.noteCallLoop()
 	// Always deliver any media the tool produced AND tag the result with
 	// artifact references so the LLM can reason about them in the
 	// follow-up call. The follow-up call itself is now unconditional —
@@ -1804,6 +1924,7 @@ func (ex *agentLoopRunTurnToolsExecute) deliverToolOutput() {
 			WorkspaceID: ex.rx.rr.rq.ri.rf.rt.ts.opts.WorkspaceID,
 			SessionID:   ex.rx.rr.rq.ri.rf.rt.ts.transcriptSessionID,
 			Parts:       parts,
+			ToolCallID:  ex.createdPictureCallID(),
 		}
 		// ADR-091 boundary 4 (FR-B-001): a steered
 		// session's media is persisted to its own transcript (untouched
@@ -1812,7 +1933,10 @@ func (ex *agentLoopRunTurnToolsExecute) deliverToolOutput() {
 		// audienceFor also calls steer.BoundaryObserver.Observe before this
 		// decision is acted on (FR-B-014).
 		mediaAudience := ex.rx.rr.rq.ri.rf.rt.al.audienceFor(ex.rx.ctx, steer.BoundaryMedia, ex.rx.rr.rq.ri.rf.rt.ts.transcriptSessionID)
-		if mediaAudience != steer.AudienceUser {
+		if !ex.admitHandover() {
+			logger.InfoCF("agent", "Created picture not handed over: Stop was accepted",
+				map[string]any{"tool": ex.toolName, "tool_call_id": ex.toolCallID})
+		} else if mediaAudience != steer.AudienceUser {
 			logger.DebugCF("agent", "Steered session: media contained (not sent to a channel)",
 				map[string]any{"tool": ex.toolName, "session_id": ex.rx.rr.rq.ri.rf.rt.ts.transcriptSessionID})
 		} else if ts := ex.rx.rr.rq.ri.rf.rt.ts; ex.rx.rr.rq.ri.rf.rt.al.mainConnectorTurn(ts.channel, ts.transcriptSessionID) {
@@ -1828,10 +1952,11 @@ func (ex *agentLoopRunTurnToolsExecute) deliverToolOutput() {
 				note = base + "\n" + note
 			}
 			ex.toolResult.ForLLM = note
+			ex.pictureKeptInMain = ex.toolResult.CreatedPicture != nil
 			logger.DebugCF("agent", "Main connector turn: media kept in the conversation (not sent)",
 				map[string]any{"tool": ex.toolName, "channel": ts.channel, "session_id": ts.transcriptSessionID})
 		} else if ex.rx.turnChannelManager != nil && ex.rx.rr.rq.ri.rf.rt.ts.channel != "" && !constants.IsInternalChannel(ex.rx.rr.rq.ri.rf.rt.ts.channel) {
-			if err := ex.rx.turnChannelManager.SendMedia(ex.rx.ctx, outboundMedia); err != nil {
+			if err := ex.rx.turnChannelManager.SendMedia(ex.handoverContext(), outboundMedia); err != nil {
 				logger.WarnCF("agent", "Failed to deliver tool media",
 					map[string]any{
 						"agent_id": ex.rx.rr.rq.ri.rf.rt.ts.agent.ID,
@@ -1840,14 +1965,21 @@ func (ex *agentLoopRunTurnToolsExecute) deliverToolOutput() {
 						"chat_id":  ex.rx.rr.rq.ri.rf.rt.ts.chatID,
 						"error":    err.Error(),
 					})
-				ex.toolResult = tools.ErrorResult(fmt.Sprintf("failed to deliver attachment: %v", err)).WithError(err)
+				if !ex.pictureNotShown() {
+					ex.toolResult = tools.ErrorResult(fmt.Sprintf("failed to deliver attachment: %v", err)).WithError(err)
+				}
+			} else {
+				ex.pictureHandedOver()
 			}
 		} else if ex.rx.rr.rq.ri.rf.rt.al.bus != nil {
-			ex.rx.rr.rq.ri.rf.rt.al.bus.PublishOutboundMedia(ex.rx.ctx, outboundMedia)
+			ex.mediaPublished(ex.rx.rr.rq.ri.rf.rt.al.bus.PublishOutboundMedia(ex.handoverContext(), outboundMedia))
 		}
-		ex.toolResult.ArtifactTags = buildArtifactTags(ex.rx.rr.rq.ri.turnMediaStore, ex.toolResult.Media)
+		if ex.toolResult.CreatedPicture == nil {
+			ex.toolResult.ArtifactTags = buildArtifactTags(ex.rx.rr.rq.ri.turnMediaStore, ex.toolResult.Media)
+		}
 	}
 	ex.deliverPreviewThumbnails()
+	ex.writeCreatedPictureLine()
 
 	userContent := toolResultUserContent(
 		ex.toolName,
@@ -2071,12 +2203,17 @@ func (ex *agentLoopRunTurnToolsExecute) recordToolResult(tc providers.ToolCall) 
 	// message otherwise. A no-op for every other tool.
 	ex.recallDecision = ex.rx.rr.rq.ri.rf.rt.al.decideRecallInjection(ex.rx.rr.rq.ri.rf.rt.ts, tc.Name, ex.rx.rr.rq.ri.messages, ex.contentForLLM)
 	ex.contentForLLM = ex.recallDecision.content
+	if ex.toolResult.Hint != "" {
+		// Behind everything else, so that it is the last line in every form.
+		ex.contentForLLM += "\n" + ex.toolResult.Hint
+	}
 	ex.admitted = ex.rx.rr.rq.ri.rf.rt.al.admitToolResult(ex.rx.rr.rq.ri.rf.rt.ts, toolResultAdmission{
 		Tool:       tc.Name,
 		ToolCallID: ex.toolCallID,
 		Content:    ex.contentForLLM,
 		Media:      mediaMsg.Media,
 		IsError:    ex.toolResult.IsError,
+		CutText:    ex.toolResult.CutText,
 		ParallelN:  len(ex.rx.rr.normalizedToolCalls),
 	})
 	if ex.admitted.Err != nil {
@@ -2169,6 +2306,8 @@ func (ex *agentLoopRunTurnToolsExecute) recordToolResult(tc providers.ToolCall) 
 		// here) and today's unchanged live behavior for the outer
 		// badge.
 		tcStatus = "interrupted"
+	case ex.toolResult.DisplayCancelled, ex.toolResult.Deferred != nil && !ex.toolResult.IsError:
+		tcStatus = "cancelled"
 	case ex.toolResult.IsError:
 		tcStatus = "error"
 	}
@@ -2239,26 +2378,40 @@ func (ex *agentLoopRunTurnToolsExecute) recordToolResult(tc providers.ToolCall) 
 	return nil
 }
 
-// finishCall persists the call outcome and handles post-call turn control.
-func (ex *agentLoopRunTurnToolsExecute) finishCall(i int) agentLoopRunTurnToolsExecuteFlow {
+// persistToolResult checkpoints the model's result and saves the tool card
+// before any terminal event is published.
+func (ex *agentLoopRunTurnToolsExecute) persistToolResult() (*windowProjectionChange, error) {
 	if ex.admitted.Err != nil {
-		return ex.contextWindowExit(ex.admitted.Err)
+		return nil, ex.admitted.Err
 	}
 	if err := ex.checkpointRecordedResult(); err != nil {
-		return ex.contextWindowExit(err)
+		return nil, err
 	}
 	ex.projectRecordedResult()
 	projection, err := ex.recordedProjection()
 	if err != nil && !errors.Is(err, ErrNoWindowProjection) {
-		return ex.contextWindowExit(err)
+		return nil, err
 	}
 	if err := ex.recordAdmittedTranscript(); err != nil {
-		return ex.contextWindowExit(err)
+		return nil, err
 	}
+	return projection, nil
+}
+
+func (ex *agentLoopRunTurnToolsExecute) emitCompletedToolResult(projection *windowProjectionChange) {
 	ex.emitAdmittedToolResult()
 	if projection != nil {
 		ex.rx.rr.rq.ri.rf.rt.al.emitWindowProjection(ex.rx.rr.rq.ri.rf.rt.ts, *projection)
 	}
+}
+
+// finishCall persists the call outcome and handles post-call turn control.
+func (ex *agentLoopRunTurnToolsExecute) finishCall(i int) agentLoopRunTurnToolsExecuteFlow {
+	projection, err := ex.persistToolResult()
+	if err != nil {
+		return ex.contextWindowExit(err)
+	}
+	ex.emitCompletedToolResult(projection)
 	ex.releaseAsyncCallback()
 	// The checkpoint already installed the candidate before the event or
 	// transcript record. Never append that result a second time.

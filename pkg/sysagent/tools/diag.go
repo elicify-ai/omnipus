@@ -7,13 +7,11 @@ package systools
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"time"
 
-	"github.com/elicify-ai/omnipus/pkg/security"
 	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/elicify-ai/omnipus/pkg/tools"
 )
@@ -26,11 +24,11 @@ func NewDoctorRunTool(d *Deps) *DoctorRunTool   { return &DoctorRunTool{deps: d}
 func (t *DoctorRunTool) Name() string           { return "run_doctor" }
 func (t *DoctorRunTool) Scope() tools.ToolScope { return tools.ScopeCore }
 func (t *DoctorRunTool) Description() string {
-	return "Run a narrow set of security diagnostic checks (exec egress config, credentials.json/config.json " +
+	return "Run a narrow set of security diagnostic checks (credentials.json/config.json " +
 		"file permissions, audit log directory presence) and return checks_failed_pct — the percentage of " +
 		"THESE FEW checks that failed — plus actionable recommendations. This is NOT a comprehensive security " +
-		"audit: it never looks at sandbox.mode, god-mode, dev_mode_bypass, or Landlock/seccomp availability, " +
-		"so an install with every real protection disabled can still score 0% (\"no risk\"). A low " +
+		"audit: it never looks at sandbox.mode, god-mode, dev_mode_bypass, Landlock/seccomp availability, or " +
+		"outbound network access, so an install with every real protection disabled can still score 0% (\"no risk\"). A low " +
 		"checks_failed_pct means only these specific checks passed, not that the install is secure. No " +
 		"parameters required."
 }
@@ -49,26 +47,6 @@ func (t *DoctorRunTool) Execute(_ context.Context, _ map[string]any) *tools.Tool
 	var issues []issue
 	checksPassed := 0
 	checksFailed := 0
-
-	// Check exec egress via the existing security.CheckExecEgress function.
-	// ExecProxyEnabled reflects the cfg.Tools.Exec.EnableProxy flag (SEC-28
-	// wiring, Wave 3). The agent loop starts/stops the proxy based on this
-	// field; diagnostics read the same field so the doctor output matches
-	// the enforcement state the operator configured.
-	currentCfg := t.deps.GetCfg()
-	execCfg := security.DiagnosticConfig{
-		// Tools are always registered; policy (allow/ask/deny) decides invocation.
-		ExecToolEnabled:  true,
-		ExecProxyEnabled: currentCfg.Tools.Exec.EnableProxy,
-	}
-	for _, w := range security.CheckExecEgress(execCfg) {
-		issues = append(issues, issue{
-			Severity:       "high",
-			Message:        w.Message,
-			Recommendation: fmt.Sprintf("Address %s by reviewing your security settings", w.Code),
-		})
-		checksFailed++
-	}
 
 	// Check credentials file permissions.
 	credPath := filepath.Join(t.deps.Home, "credentials.json")
@@ -153,7 +131,8 @@ func (t *UsageQueryTool) Description() string {
 		"  by       — grouping dimension: agent (default), model, or session\n" +
 		"  agent_id — optional: restrict to a single agent\n" +
 		"  session_id — optional: restrict to a single session\n" +
-		"Returns input, output, cache-read, cache-write, and total token counts.\n" +
+		"Returns input, output, cache-read, cache-write, and total token counts, and pictures: how many were created or changed.\n" +
+		"pictures above 0 with total 0 means the provider reported no tokens for them.\n" +
 		"No dollar amounts — token counts only.\n" +
 		"External CLI subagents (subagent_3p) run on a separate engine and are excluded.\n" +
 		"If some sessions could not be read the response sets partial=true with " +
@@ -268,6 +247,7 @@ func (t *UsageQueryTool) Execute(_ context.Context, args map[string]any) *tools.
 		CacheRead  int    `json:"cache_read"`
 		CacheWrite int    `json:"cache_write"`
 		Total      int    `json:"total"`
+		Pictures   int    `json:"pictures"`
 	}
 	breakdown := make([]bucketJSON, 0, len(report.Buckets))
 	for _, b := range report.Buckets {
@@ -279,6 +259,7 @@ func (t *UsageQueryTool) Execute(_ context.Context, args map[string]any) *tools.
 			CacheRead:  b.CacheRead,
 			CacheWrite: b.CacheWrite,
 			Total:      b.Total,
+			Pictures:   b.Pictures,
 		})
 	}
 
@@ -298,6 +279,7 @@ func (t *UsageQueryTool) Execute(_ context.Context, args map[string]any) *tools.
 			"cache_read":  report.Total.CacheRead,
 			"cache_write": report.Total.CacheWrite,
 			"total":       report.Total.Total,
+			"pictures":    report.Total.Pictures,
 		},
 		"breakdown": breakdown,
 	}

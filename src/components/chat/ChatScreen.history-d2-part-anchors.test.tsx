@@ -7,6 +7,7 @@ import type { Message } from '@/lib/api/generated/openapi-types'
 import type { ServerFrame } from '@/lib/api/generated/asyncapi-types'
 import { useChatStore } from '@/store/chat'
 import { useConnectionStore } from '@/store/connection'
+import { useChatPreferencesStore } from '@/store/chatPreferences'
 import { deferred, entry, page, pos, replay, snapshot, STAMP } from '../../../tests/chat-history-paging/fixtures'
 import { sendFrames, stopHistory } from '../../../tests/chat-history-paging/application'
 import { MAIN_ID, fullPath, json, openPreviewApp, replaceRows, type PreviewApp } from '../../../tests/chat-history-paging/d2-preview-harness'
@@ -29,6 +30,10 @@ function selected(): Message[] {
 }
 async function witnessAndSettle(liveWins = false) {
   app = await openPreviewApp([])
+  // Notifications spec §12.2 row L6 (D75 a): at Normal a tool row is a
+  // name-only line, so the checks of the full row run at Verbose. Set it here:
+  // opening the app resets the preference to Normal.
+  act(() => useChatPreferencesStore.setState({ detailLevel: 'verbose' }))
   const live: ServerFrame[] = [
     // TokenFrame limits each chunk to65536 characters; the witnessed reply
     // is built from legal chunks, not one oversized malformed test frame.
@@ -75,6 +80,7 @@ function relativeAnchorContent() {
   const row = b.messagesById[b.historySourceAliases![pos(1)]]
   return { row, offsets: row.tool_calls?.map(tc => Reflect.get(tc, 'textOffset')) }
 }
+
 for (const order of [[0, 1], [1, 0]]) {
   it(`T66 S9/S10: expands parts in order${order.join('->')} without double-shifting joiners or tool anchors`, async () => {
     const saved = await witnessAndSettle()

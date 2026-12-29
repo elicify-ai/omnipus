@@ -5,9 +5,9 @@ package gateway
 // Order 64 / CHECK F15: C-26 point 9, S-129, D17#21–25.
 // Drive real model calls through AgentLoop.Run -> resolveAskPolicy -> the
 // production policyApproverAdapter -> approval registry -> HTTP answer.
-// Never insert a pending approval from this test. Auto is ON and the global
+// Never insert a pending approval from this test. Auto is OFF and the global
 // policy is Ask; a second variant plants a real standing grant to prove the
-// exact-action exclusion wins over both early-release paths.
+// exact-action exclusion wins over the standing-grant early-release path.
 // Only the paid model and tool side effects (email, installer, browser,
 // config mutation and mount) are replaced. Ask resolution, classification,
 // offered-action construction, registry, handler and grant store are real.
@@ -122,7 +122,7 @@ func newExactActionHarness(t *testing.T, row exactActionRow) *exactActionHarness
 	cfg.Agents.Defaults.DefaultModel = config.DefaultModel{Model: "exact-action-script"}
 	cfg.Agents.Defaults.MaxToolIterations = 3
 	cfg.Agents.List = []config.AgentConfig{{ID: "mia", Name: "Mia"}}
-	cfg.Sandbox.AutoApprove = true
+	cfg.Sandbox.AutoApprove = false
 	cfg.Sandbox.GodMode = false
 	cfg.Sandbox.ToolPolicies[row.tool] = "ask"
 	// Make the five scripted calls callable before exercising Ask; discovery
@@ -150,7 +150,7 @@ func newExactActionHarness(t *testing.T, row exactActionRow) *exactActionHarness
 	al.SetToolApprover(newPolicyApproverAdapter(reg, handler))
 	meta, err := al.GetSessionStore().NewSession(session.SessionTypeChat, "web", "mia")
 	require.NoError(t, err)
-	require.True(t, al.SessionAutoApprove(meta.ID), "fixture: Auto is ON")
+	require.False(t, al.SessionAutoApprove(meta.ID), "fixture: Auto is OFF")
 	events := al.SubscribeEvents(128)
 	t.Cleanup(func() { al.UnsubscribeEvents(events.ID) })
 	runCtx, cancel := context.WithCancel(context.Background())
@@ -238,10 +238,10 @@ func assertExactActionCard(t *testing.T, h *exactActionHarness, entry *approvalE
 }
 
 func TestToolApprovals_ExactActionNoTimeChoice(t *testing.T) {
-	t.Run("C-26 exact-action list contains exactly five names", func(t *testing.T) {
+	t.Run("C-26 exact-action list contains exactly six names", func(t *testing.T) {
 		path := nativebinding.Require(t, "pkg/tools", exactActionToolsOf, "C-26 point 9/D17#21–25: pkg/tools/exact_action.go::ExactActionTools")
-		require.Contains(t, path, "pkg/tools/exact_action.go::github.com/elicify-ai/omnipus/pkg/tools.ExactActionTools", "read the spec-named production catalog, not a test-owned five-name list")
-		require.ElementsMatch(t, []string{"browser_evaluate", "environment_setup", "request_mount", "send_email", "set_config"}, exactActionToolsOf())
+		require.Contains(t, path, "pkg/tools/exact_action.go::github.com/elicify-ai/omnipus/pkg/tools.ExactActionTools", "read the spec-named production catalog, not a test-owned six-name list")
+		require.ElementsMatch(t, []string{"browser_evaluate", "environment_setup", "request_mount", "send_email", "set_config", "set_channel_outbound"}, exactActionToolsOf())
 	})
 	rows := []exactActionRow{
 		{"environment_setup", "1d", "command", "apt-get install -y poppler-utils", map[string]any{"command": "apt-get install -y poppler-utils"}},
@@ -251,7 +251,7 @@ func TestToolApprovals_ExactActionNoTimeChoice(t *testing.T) {
 		{"set_config", "1d", "key", "gateway.preview_enabled", map[string]any{"key": "gateway.preview_enabled", "value": true}},
 	}
 	for _, row := range rows {
-		t.Run(row.tool+"/Auto on, rejected time choice writes no allowance, Once releases only one call", func(t *testing.T) {
+		t.Run(row.tool+"/Auto off, rejected time choice writes no allowance, Once releases only one call", func(t *testing.T) {
 			h := newExactActionHarness(t, row)
 			h.call(t, "first")
 			entry := h.pending(t)

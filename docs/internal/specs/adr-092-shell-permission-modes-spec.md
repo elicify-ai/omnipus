@@ -10,6 +10,8 @@ Status: Draft
 - **Repo rule honoured throughout:** greenfield — no migration, no shims. `file::symbol` citations, never line numbers.
 - **Revision note:** this pass resolves 14 confirmed blockers from two independent grills (`/tmp/squads/grill-spec-opus.md`, 9 findings + 5 confirmed second-pass; and the untracked `adr-092-shell-permission-modes-spec-review.md`, 49 findings) plus the highest-value MAJOR/minor findings from both. Where the two disagreed, the architect's own code re-verification (cited inline) is followed. The untracked review file is scratch, not a deliverable, and is deleted at the end of this pass.
 
+**Correction 2026-12-28:** `ExecProxy`, named in FR-044 next to `SSRFChecker`, was removed. FR-044 does not change otherwise.
+
 ---
 
 ## 1. Purpose and scope

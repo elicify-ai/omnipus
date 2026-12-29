@@ -11,6 +11,7 @@ import type { Message } from '@/lib/api/generated/openapi-types'
 import { useOmnipusRuntime } from '@/lib/omnipus-runtime'
 import { queryClient } from '@/lib/queryClient'
 import { useChatStore } from '@/store/chat'
+import { useChatPreferencesStore } from '@/store/chatPreferences'
 import { VirtualizedMessageList } from './ChatMessageList'
 import { MAIN_ID, json } from '../../../tests/l1-room-ui/harness'
 import { resetStage1App, Stage1Network, stopStage1App } from '../../../tests/l1-room-ui/stage1-harness'
@@ -144,6 +145,12 @@ afterEach(async () => {
   layout.restore()
   vi.restoreAllMocks()
   expect(network.unexpected, 'all network edges remain declared').toStrictEqual([])
+})
+
+// Notifications spec §12.2 row L6 (D75 a): at Normal a
+// tool row is a name-only line, so the checks of the full row run at Verbose.
+beforeEach(() => {
+  useChatPreferencesStore.setState({ detailLevel: 'verbose' })
 })
 
 describe('I1 protected reader edges and F6 explicit deferral — D8/D9', () => {

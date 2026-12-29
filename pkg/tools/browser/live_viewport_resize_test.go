@@ -23,18 +23,14 @@ import (
 	"time"
 
 	"github.com/chromedp/cdproto/emulation"
-	"github.com/chromedp/chromedp"
 	"github.com/stretchr/testify/require"
 )
 
 // isScaleAction reports whether a CDP action is the cosmetic device-scale
 // override (set or clear), as opposed to the load-bearing window resize.
-func isScaleAction(a chromedp.Action) bool {
-	switch a.(type) {
-	case *emulation.SetDeviceMetricsOverrideParams, *emulation.ClearDeviceMetricsOverrideParams:
-		return true
-	}
-	return false
+func isScaleAction(a tabAction) bool {
+	_, set := commandParams[emulation.SetDeviceMetricsOverrideParams](a)
+	return set || isPlainCommand(a, emulation.ClearDeviceMetricsOverride.Method)
 }
 
 // When the video frame's shape disagrees with the remembered tab size, the tab
@@ -57,7 +53,7 @@ func TestViewportBasis_TabBacksTheCache_KeepsMappingAndRequestsRecapture(t *test
 		sessionID: "s1",
 		mgr:       mgr,
 		viewers:   make(map[string]struct{}),
-		runCDP: func(_ context.Context, _ time.Duration, actions ...chromedp.Action) error {
+		runCDP: func(_ context.Context, _ time.Duration, actions ...tabAction) error {
 			if lm, ok := actions[0].(layoutMetricsAction); ok {
 				probes++
 				*lm.w, *lm.h = 633, 686 // the tab backs the cache
@@ -105,7 +101,7 @@ func TestViewportBasis_TabBacksTheCapture_RefreshesTheStaleCache(t *testing.T) {
 	lv := &LiveView{
 		sessionID: "s1",
 		viewers:   make(map[string]struct{}),
-		runCDP: func(_ context.Context, _ time.Duration, actions ...chromedp.Action) error {
+		runCDP: func(_ context.Context, _ time.Duration, actions ...tabAction) error {
 			if lm, ok := actions[0].(layoutMetricsAction); ok {
 				*lm.w, *lm.h = 633, 686 // the tab backs the capture's shape
 			}
@@ -169,7 +165,7 @@ func TestOnTabsChanged_ReAppliesTheViewportToTheNewlyActiveTab(t *testing.T) {
 		lastRequestedScale: 2,
 	}
 	lv.cssViewportW, lv.cssViewportH = 633, 686 // describes the tab we are LEAVING
-	lv.runCDP = func(ctx context.Context, _ time.Duration, actions ...chromedp.Action) error {
+	lv.runCDP = func(ctx context.Context, _ time.Duration, actions ...tabAction) error {
 		switch a := actions[0].(type) {
 		case windowBoundsAction:
 			got.bounds = append(got.bounds, a)
@@ -221,7 +217,7 @@ func TestRescaleCacheRefillRestoresTheAppliedScale(t *testing.T) {
 		sessionID:        "s1",
 		viewers:          make(map[string]struct{}),
 		lastAppliedScale: 2,
-		runCDP: func(_ context.Context, _ time.Duration, actions ...chromedp.Action) error {
+		runCDP: func(_ context.Context, _ time.Duration, actions ...tabAction) error {
 			if lm, ok := actions[0].(layoutMetricsAction); ok {
 				*lm.w, *lm.h = 640, 360
 			}

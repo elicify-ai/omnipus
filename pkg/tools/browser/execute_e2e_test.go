@@ -23,6 +23,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -145,6 +146,20 @@ func decodeJSON(t *testing.T, s string) map[string]any {
 	return m
 }
 
+// decodeFirstJSON unmarshals the FIRST JSON value of a result's model-facing
+// text. A screenshot result carries its JSON object and then one line of the
+// GENERAL tool layer — "[Tool returned inline media content; omitted from
+// model context.]" — which is not part of the browser tool's payload, so
+// whole-string decoding would fail every picture row on a line the browser
+// code does not own (S-009.1/.2 and S-014.6 shot-box).
+func decodeFirstJSON(t *testing.T, s string) map[string]any {
+	t.Helper()
+	dec := json.NewDecoder(strings.NewReader(s))
+	var m map[string]any
+	require.NoError(t, dec.Decode(&m), "the result's first JSON value must decode; got: %s", s)
+	return m
+}
+
 // ---------------------------------------------------------------------------
 // Case 1 — Happy chain: navigate → wait → click → get_text
 //
@@ -192,7 +207,7 @@ func TestExecute_HappyChain_NavigateWaitClickGetText(t *testing.T) {
 
 	// Navigate back to fixture for the rest of the chain.
 	backResult := navTool.Execute(ctx, map[string]any{"url": srv.URL})
-	require.False(t, backResult.IsError, "navigate back must succeed")
+	require.False(t, backResult.IsError, "navigate back must succeed; got: %s", backResult.ForLLM)
 
 	// 2. browser_wait ────────────────────────────────────────────────────────
 	waitTool := mustGetTool(t, registry, "browser_wait")
@@ -230,7 +245,7 @@ func TestExecute_HappyChain_NavigateWaitClickGetText(t *testing.T) {
 	// Differentiation: get_text on a DIFFERENT selector returns a DIFFERENT value.
 	headingResult := getTextTool.Execute(ctx, map[string]any{"selector": "#heading"})
 	require.NotNil(t, headingResult)
-	assert.False(t, headingResult.IsError, "get_text on #heading must succeed")
+	assert.False(t, headingResult.IsError, "get_text on #heading must succeed; got: %s", headingResult.ForLLM)
 	headingData := decodeJSON(t, headingResult.ForLLM)
 	headingText, ok := headingData["text"].(string)
 	require.True(t, ok)
@@ -322,7 +337,7 @@ func TestExecute_Evaluate_Edges(t *testing.T) {
 	})
 
 	// 2e. DOM node reference — CDP cannot serialize DOM node; expects error ──
-	// PRODUCTION GAP NOTE: chromedp.Evaluate with AwaitPromise=false may
+	// PRODUCTION GAP NOTE: evaluateScript with AwaitPromise=false may
 	// silently return null for non-serializable values like DOM nodes rather
 	// than an error. This test documents the current behavior: if it returns
 	// null we accept it; if it returns an error we accept it. What is NOT
@@ -517,15 +532,17 @@ func TestExecute_Navigate_PostRedirectSSRF(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// Case 5 — browser_get_text 64,000-char cap (ADR-066 FR-014 / B-15)
+// Case 5 — browser_get_text 64,000-character cap (FR-029)
 //
 // BDD: Given a fixture page with a >100 KB element,
 //
 //	When browser_get_text.Execute is called on that element,
-//	Then the returned text is capped at 64,000 chars and ends with the truncation suffix.
+//	Then the returned text is capped at 64,000 CHARACTERS and the result says
+//	it was cut: truncated: true, total, and the `from` to read on with.
 //
-// Traces to: tools.go maxGetTextChars / capGetText
-// Issue #445 §3.18 case 5
+// FR-029 changed the marker: it is the own field pair (truncated, total) and
+// the part string, never a suffix glued into the text; and the limit counts
+// characters, never bytes.
 // ---------------------------------------------------------------------------
 
 func TestExecute_GetText_64000CharCap(t *testing.T) {
@@ -550,10 +567,30 @@ func TestExecute_GetText_64000CharCap(t *testing.T) {
 	text, ok := data["text"].(string)
 	require.True(t, ok, "get_text result must contain a string 'text' field")
 
-	assert.LessOrEqual(t, len(text), maxGetTextChars+len(getTextTruncationSuffix),
-		"get_text result must not exceed 64,000 chars + truncation suffix")
-	assert.Contains(t, text, getTextTruncationSuffix,
-		"get_text must append truncation suffix when content exceeds 64,000 chars")
+	// FR-029: "truncated: true and total" are their own fields, and the part
+	// names the `from` that goes with them. The total being BIGGER than the
+	// cap proves the cap fired rather than the page happening to be short.
+	truncated, ok := data["truncated"].(bool)
+	require.True(t, ok,
+		"a result over the cap must carry a boolean 'truncated' field (FR-029); got: %v", data["truncated"])
+	assert.True(t, truncated, "the #bigtext fixture is over the cap, so truncated must be true")
+	totalF, ok := data["total"].(float64)
+	require.True(t, ok,
+		"a cut result must carry a numeric 'total' field (FR-029); got: %v", data["total"])
+	assert.Greater(t, totalF, float64(64_000),
+		"total is the full length: bigger than the cap proves the cap engaged")
+	part, ok := data["part"].(string)
+	require.True(t, ok,
+		"a cut result must carry a 'part' string naming the from (FR-029); got: %v", data["part"])
+	assert.Contains(t, part, "go on with from: ",
+		"the part must name the `from` to read on with (FR-029)")
+
+	// The limit counts the text alone, in characters.
+	assert.LessOrEqual(t, utf8.RuneCountInString(text), 64_000,
+		"get_text is capped at 64,000 CHARACTERS (FR-029), not bytes")
+	assert.NotContains(t, text, "\n[truncated at 64,000 chars]",
+		"FR-029 moved the marker out of the text: truncated/total are fields now, and a suffix "+
+			"glued into the text would corrupt it")
 }
 
 // ---------------------------------------------------------------------------
@@ -587,19 +624,21 @@ func TestExecute_Screenshot_ReturnsDataURL(t *testing.T) {
 	assert.False(t, result.IsError,
 		"browser_screenshot must succeed; got ForLLM: %s", result.ForLLM)
 
-	// Verify the ForLLM contains a valid data URL with base64-encoded image
-	// data. browser_screenshot prepends "Current page URL:"/"Page title:"
-	// context lines before the data URL (see ScreenshotTool.Execute), so the
-	// data URL is embedded, not at the very start.
-	imgIdx := strings.Index(result.ForLLM, "data:image/")
-	require.GreaterOrEqual(t, imgIdx, 0,
-		"screenshot ForLLM must contain a 'data:image/' URL; got: %.120s", result.ForLLM)
-	dataURL := result.ForLLM[imgIdx:]
-	// Strip the data URL prefix and check the base64 is decodable.
-	commaIdx := strings.Index(dataURL, ",")
-	require.Greater(t, commaIdx, 0, "data URL must contain a comma separator")
-	b64 := dataURL[commaIdx+1:]
-	decoded, decErr := base64.StdEncoding.DecodeString(b64)
+	// The picture is the JSON payload's own "picture" field — a data URL —
+	// not text appended after the context lines. The payload is the FIRST
+	// JSON value of ForLLM; the general tool layer appends its own line after
+	// it, so decoding the whole string would read that line as picture data
+	// and fail on bytes the browser tool does not own.
+	data := decodeFirstJSON(t, result.ForLLM)
+	dataURL, ok := data["picture"].(string)
+	require.True(t, ok, "screenshot result must carry a string 'picture' field; got: %v", data)
+
+	// Strip the data URL prefix and check the base64 is decodable — all of it,
+	// not just up to the next brace.
+	const prefix = "data:image/jpeg;base64,"
+	require.True(t, strings.HasPrefix(dataURL, prefix),
+		"the picture must be a jpeg data URL; got: %.60s", dataURL)
+	decoded, decErr := base64.StdEncoding.DecodeString(strings.TrimPrefix(dataURL, prefix))
 	require.NoError(t, decErr, "screenshot base64 payload must be decodable")
 	assert.Greater(t, len(decoded), 100,
 		"decoded screenshot bytes must be non-trivial (>100 bytes)")

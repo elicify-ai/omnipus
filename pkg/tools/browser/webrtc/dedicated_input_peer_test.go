@@ -8,11 +8,11 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	"github.com/elicify-ai/omnipus/pkg/api/generated"
 	pion "github.com/pion/webrtc/v4"
+	"github.com/stretchr/testify/require"
 )
 
 func TestDedicatedInputPeerGathersOnSharedMediaMux(t *testing.T) {
@@ -147,7 +147,7 @@ func TestDedicatedInputPeerChannelsAndRetirement(t *testing.T) {
 			}
 			protocol := InputBinaryProtocol
 			if invalid == "wrong-protocol" {
-				protocol = "omnipus.input.v2"
+				protocol = "omnipus.input.v3"
 			}
 			label := "input-hover"
 			if invalid == "wrong-label" {
@@ -196,9 +196,9 @@ func TestDedicatedInputPeerChannelsAndRetirement(t *testing.T) {
 							case <-ctx.Done():
 								t.Fatal(ctx.Err())
 							}
-							// Fixed v1 vector: text field (bit 10), epochs (15/16),
+							// Fixed v2 vector: text field (bit 10), epochs (15/16),
 							// reliable sequence (17), barrier (19), all little-endian.
-							payload, err := hex.DecodeString("4f4249010700840b00010061000000000000f03f0000000000000000000000000000f03f0000000000000000")
+							payload, err := hex.DecodeString("4f4249020700840b00010061000000000000f03f0000000000000000000000000000f03f0000000000000000")
 							if err != nil {
 								t.Fatal(err)
 							}
@@ -209,7 +209,7 @@ func TestDedicatedInputPeerChannelsAndRetirement(t *testing.T) {
 									err = reliable.SendText(`{"type":"browser_input","kind":"text","text":"a"}`)
 								} else {
 									if invalid == "unknown-version" {
-										payload[3] = 2
+										payload[3] = 1
 									} else {
 										payload = payload[:len(payload)-1]
 									}
@@ -279,60 +279,38 @@ func TestDedicatedInputPeerChannelsAndRetirement(t *testing.T) {
 }
 
 func TestDedicatedInputPeerExpiryPreservesPeerAndCapturesControl(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		entered, notify, releaseNotify := make(chan struct{}), make(chan struct{}), make(chan struct{})
-		var releaseOnce sync.Once
-		release := func() { releaseOnce.Do(func() { close(releaseNotify) }) }
-		defer release()
-		callbacks := make(chan int, 1)
-		peer := NewDedicatedInputPeer(context.Background(), Config{}, 1, 4, func(ctx context.Context, frame generated.BrowserInputFrame) {
-			if *frame.ControlEpoch == 4 {
-				close(entered)
-				<-ctx.Done()
-			}
-		}, nil, func(reason string) { t.Errorf("recoverable expiry called fatal state: %s", reason) })
-		defer peer.Close()
-		peer.SetControlFailureHandler(func(control int, reason string) {
-			close(notify)
-			<-releaseNotify
-			if reason != "reliable input queue expired" {
-				t.Errorf("reason=%q", reason)
-			}
-			callbacks <- control
-		})
-		first, second := pressureWheel(1, 0, 10), pressureWheel(2, 0, 10)
-		control := 4
-		first.ControlEpoch, second.ControlEpoch = &control, &control
-		peer.queue.submit(false, first)
-		<-entered
-		peer.queue.submit(false, second)
-		time.Sleep(time.Second)
-		<-notify
-		if peer.ctx.Err() != nil {
-			t.Fatal("queue expiry destroyed the peer")
-		}
-		<-peer.queue.done
-		if err := peer.ResumeControl(4); err == nil {
-			t.Fatal("joined expired source resumed without a fresh control epoch")
-		}
-		source, done, err := peer.PauseControl(5)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if source.Err() == nil {
-			t.Fatal("expired source is live")
-		}
-		<-done
-		if err := peer.ResumeControl(5); err != nil {
-			t.Fatal(err)
-		}
-		release()
-		synctest.Wait()
-		if got := <-callbacks; got != 4 {
-			t.Fatalf("expired callback relabeled with new control: %d", got)
-		}
-		if peer.ctx.Err() != nil {
-			t.Fatal("late expiry callback canceled resumed peer")
+	seen := make(chan [2]int, 4)
+	f := openInputFeedbackConnection(t, InputBinaryProtocol, func(ctx context.Context, frame generated.BrowserInputFrame) {
+		identity := [2]int{*frame.ControlEpoch, *frame.ReliableSeq}
+		seen <- identity
+		if identity == [2]int{4, 1} {
+			<-ctx.Done()
 		}
 	})
+	require.Equal(t, "ready", f.state(t))
+	for control := 1; control <= 4; control++ {
+		f.advance(t, control)
+	}
+	f.peer.SetActiveDispatchBudget(3 * time.Second)
+	f.send(t, progressText(4, 1))
+	select {
+	case got := <-seen:
+		require.Equal(t, [2]int{4, 1}, got)
+	case <-f.ctx.Done():
+		t.Fatal("first input did not start")
+	}
+	f.send(t, progressText(4, 2))
+	f.next(t, feedbackPacket(8, 4, 1, false))
+	f.next(t, feedbackPacket(9, 4, 2, true))
+	f.send(t, progressText(4, 3))
+	f.next(t, feedbackPacket(8, 4, 3, false))
+	select {
+	case got := <-seen:
+		require.Equal(t, [2]int{4, 3}, got)
+	case <-f.ctx.Done():
+		t.Fatal("next input did not start without a new control")
+	}
+	require.Empty(t, seen)
+	require.Equal(t, pion.DataChannelStateOpen, f.reliable.ReadyState())
+	require.Equal(t, pion.DataChannelStateOpen, f.hover.ReadyState())
 }

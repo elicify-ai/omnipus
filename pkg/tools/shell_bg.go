@@ -27,11 +27,17 @@ import (
 
 // sandboxLimitsEnv builds the environment for a background session on the
 // non-god-mode path. Starts from sandbox.ScrubGatewayEnv() and layers the
-// Limits-derived injections (HTTP_PROXY, npm_config_cache) on top.
+// Limits-derived injections (HTTP_PROXY with the run's proxy token,
+// npm_config_cache) on top.
 func sandboxLimitsEnv(lim sandbox.Limits) []string {
 	scrubbed := sandbox.ScrubGatewayEnv()
 	if lim.EgressProxyAddr != "" {
-		proxyURL := "http://" + lim.EgressProxyAddr
+		proxyURL := sandbox.ChildProxyURL(lim.EgressProxyAddr, lim.EgressProxyToken)
+		if lim.EgressProxyToken != "" {
+			// git then sends the token with its first request instead of
+			// waiting for a 407 challenge the proxy never sends.
+			scrubbed = append(scrubbed, "GIT_HTTP_PROXY_AUTHMETHOD=basic")
+		}
 		scrubbed = append(scrubbed,
 			"HTTP_PROXY="+proxyURL,
 			"HTTPS_PROXY="+proxyURL,
@@ -73,6 +79,19 @@ func (t *ExecTool) runBackground(
 	ownerSessionID string,
 	cb AsyncCallback,
 ) *ToolResult {
+	// #2291: the one-time proxy login in lim is withdrawn by default when
+	// this function returns, so every failed start (hardening, program
+	// variables, the God floor, the start itself) ends it, and so does any
+	// early return added later. Once the command is really running, the
+	// default is skipped and the completion goroutine withdraws it after
+	// cmd.Wait instead.
+	commandRunning := false
+	defer func() {
+		if !commandRunning {
+			t.withdrawOnceProxyLogin(lim.EgressProxyToken)
+		}
+	}()
+
 	started := time.Now()
 	sessionID := generateSessionID()
 	session := &ProcessSession{
@@ -82,6 +101,8 @@ func (t *ExecTool) runBackground(
 		StartTime:      started.Unix(),
 		Status:         StatusRunning,
 		OwnerSessionID: ownerSessionID,
+		// A stop withdraws the one-time proxy login (see KillAndRelabel).
+		withdrawLogin: func() { t.withdrawOnceProxyLogin(lim.EgressProxyToken) },
 	}
 
 	argv := buildShellArgv(command)
@@ -125,6 +146,10 @@ func (t *ExecTool) runBackground(
 		closePipes()
 		return ErrorResult(fmt.Sprintf("failed to start command: %v", err))
 	}
+	// #2291 row A: after the program variables, which add their own git
+	// settings — git is not to hand this command's proxy login to a
+	// credential helper to keep, as on the foreground path (sandbox.Run).
+	sandbox.AddProxyLoginNotStored(cmd, lim)
 
 	session.outputBuffer = &bytes.Buffer{}
 	session.programMasked = len(set.Tokens) > 0
@@ -150,6 +175,8 @@ func (t *ExecTool) runBackground(
 		return ErrorResult(fmt.Sprintf("failed to start command: %v", startErr))
 	}
 
+	// The command is running: its own end withdraws the one-time login.
+	commandRunning = true
 	session.PID = cmd.Process.Pid
 	// FR-011: report the spawned background child to the scheduled-run
 	// process tracker (if the caller installed one) so it can be
@@ -248,6 +275,11 @@ func (t *ExecTool) runBackground(
 	// misleading generic-failure summary, see that function's doc comment).
 	go func() {
 		waitErr := cmd.Wait() // returns once the child's output is copied through
+		// #2291: the command's output has closed — it ended by itself, or a
+		// stop reached here after KillAndRelabel had already withdrawn the
+		// login — so its one-time login ends too. A program the command
+		// started that still holds the output keeps it until then.
+		t.withdrawOnceProxyLogin(lim.EgressProxyToken)
 		closePipes()
 		pipeWG.Wait()
 
