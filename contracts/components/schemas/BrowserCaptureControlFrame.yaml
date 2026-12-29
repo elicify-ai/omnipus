@@ -71,7 +71,7 @@ properties:
     description: >-
       recapture only, server → extension: the deviceScaleFactor the captured
       tab renders at (Emulation.setDeviceMetricsOverride, driven by the
-      controlling viewer's window.devicePixelRatio). The encoder multiplies
+      window.devicePixelRatio of the viewer who changed the size last). The encoder multiplies
       its tabCapture width/height constraints by this so the captured frames
       carry PHYSICAL pixels, not CSS pixels. Absent or 1 = capture at CSS
       resolution. Without it a Retina (dpr=2) viewer receives a 1x capture
