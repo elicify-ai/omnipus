@@ -28,6 +28,8 @@
 import React from 'react'
 import type { UseSlashMenuResult } from '@/hooks/useSlashMenu'
 import { AgentMark } from '@/components/agents/AgentMark'
+import { Button } from '@/components/ui/button'
+import { Callout, CalloutActions, CalloutDescription } from '@/components/ui/callout'
 import { cn } from '@/lib/utils'
 
 export interface ComposerMenuProps {
@@ -48,8 +50,17 @@ const SECTION_LABELS: Record<UseSlashMenuResult['slashItems'][number]['section']
   agents: 'Agents',
 }
 
-export function ComposerMenu({ slashMenu, menuIsRendered, clampedSlashHighlight, footerCopy, focusChatInput }: ComposerMenuProps) {
-  if (!menuIsRendered) return null
+export function ComposerMenu({ menuIsRendered, ...list }: ComposerMenuProps) {
+  return (
+    <>
+      {/* Also without a match: the member who is typed may be missing from an old team. */}
+      {list.slashMenu.slashOpen && <TeamRefreshNotice slashMenu={list.slashMenu} focusChatInput={list.focusChatInput} />}
+      {menuIsRendered && <MenuList {...list} />}
+    </>
+  )
+}
+
+function MenuList({ slashMenu, clampedSlashHighlight, footerCopy, focusChatInput }: Omit<ComposerMenuProps, 'menuIsRendered'>) {
   return (
     <div
       data-testid="slash-menu"
@@ -211,5 +222,48 @@ export function ComposerMenu({ slashMenu, menuIsRendered, clampedSlashHighlight,
         )
       })}
     </div>
+  )
+}
+
+/**
+ * Stands above the list, not in it: a list of options may not hold a button.
+ * Pressing Retry leaves the message field focused. By keyboard, Retry is one
+ * Shift+Tab before that field, and the list stays open while it has the focus.
+ */
+function TeamRefreshNotice({ slashMenu, focusChatInput }: Pick<ComposerMenuProps, 'slashMenu' | 'focusChatInput'>) {
+  const failure = slashMenu.teamRefreshFailure
+  if (!failure) return null
+  return (
+    <Callout
+      variant="warning"
+      className="mb-[var(--space-2)] items-center"
+      onMouseDown={(event) => event.preventDefault()}
+      onFocus={failure.keepMenuOpen}
+      onBlur={slashMenu.onInputBlur}
+      // With the focus on Retry: closes the warning only, as in the message field, and does not stop the reply.
+      onKeyDown={(event) => {
+        if (event.key !== 'Escape') return
+        slashMenu.handleKeyDown(event)
+        event.preventDefault()
+        event.stopPropagation()
+        focusChatInput()
+      }}
+    >
+      <CalloutDescription>Could not refresh the team. This list may be out of date.</CalloutDescription>
+      <CalloutActions>
+        <Button
+          variant="ghost"
+          size="sm"
+          // The message field's own place in the tab order: this button comes before it in the page.
+          tabIndex={2}
+          onClick={() => {
+            failure.retry()
+            focusChatInput()
+          }}
+        >
+          Retry
+        </Button>
+      </CalloutActions>
+    </Callout>
   )
 }

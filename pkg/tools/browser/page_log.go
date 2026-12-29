@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -89,6 +90,9 @@ type pageRequest struct {
 	// next request.
 	redirected bool
 	imitated   bool
+	// byPerson: a person may have caused it. What they typed can be in the address
+	// and in the answer, so neither is kept in full.
+	byPerson bool
 }
 
 // pageLog holds what the page that a tab shows now wrote and loaded.
@@ -124,77 +128,26 @@ type pageLog struct {
 	// failed is the reason why the browser could not be asked for the messages.
 	failed error
 
-	// drives are the times in which a person drove the browser with this page
-	// open. What the page wrote and loaded then is not kept.
-	drives []drive
-	// personal holds the numbers of the last requests of these times, over all
-	// pages, and nothing else is kept of them.
-	personal []int
+	// person says when a person last clicked or typed in this tab.
+	person *personInput
 }
 
-// drive is one time in which a person drove. until is zero while they still do.
-type drive struct{ from, until time.Time }
+// personNote goes with a list in which addresses are cut.
+const personNote = "a person used the page too; addresses from those moments end before the question mark"
 
-// personDroveNote goes with a list that leaves such a time out.
-const personDroveNote = "a person was driving the browser for a while; " +
-	"what the page wrote and loaded in that time is not listed"
-
-var _ = watchWheel(wheelWatcher{
-	name: "page messages and requests",
-	changed: func(ctx context.Context, m *BrowserManager, tabSet string, held bool) error {
-		at, _ := ctx.Value(wheelChangeKey{}).(time.Time)
-		sets, _ := m.tabSetsByTarget()
-		for tab, set := range sets {
-			if l := pageLogOf(tab); l != nil && set == tabSet {
-				l.driven(held, at)
-			}
-		}
-		return nil
-	},
-})
-
-// driven notes that a person took the browser or gave it back, and drops what was
-// recorded meanwhile.
-func (l *pageLog) driven(held bool, at time.Time) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	last := len(l.drives) - 1
-	switch open := last >= 0 && l.drives[last].until.IsZero(); {
-	case held && !open:
-		// Chrome's times are in milliseconds.
-		l.drives = append(l.drives, drive{from: at.Truncate(time.Millisecond)})
-	case !held && open:
-		l.drives[last].until = at
-	case !held:
-		l.drives = append(l.drives, drive{until: at}) // the tab was opened meanwhile
-	}
-	l.messages = slices.DeleteFunc(l.messages, func(m pageMessage) bool { return l.isPersonal(m.at) })
-	l.requests = slices.DeleteFunc(l.requests, func(r *pageRequest) bool {
-		if !l.isPersonal(r.at) {
-			return false
-		}
-		if l.byID[r.id] == r {
-			delete(l.byID, r.id)
-		}
-		l.leaveOut(r.number)
-		return true
-	})
+// byPerson reports whether something at that time may come from what a person did.
+// The events of the browser arrive a moment later, so a person who goes on typing
+// can already have done more by then.
+func (l *pageLog) byPerson(at time.Time) bool {
+	last := l.person.last.Load()
+	return last != 0 && at.Sub(time.Unix(0, last)).Abs() <= formSentTime
 }
 
-// leaveOut keeps the number of a request that is not listed. The caller holds l.mu.
-func (l *pageLog) leaveOut(number int) {
-	if len(l.personal) == maxPageRequests {
-		l.personal = slices.Delete(l.personal, 0, 1)
-	}
-	l.personal = append(l.personal, number)
-}
+// longAddresses finds the addresses in a text that have a part behind the path.
+var longAddresses = regexp.MustCompile(`(https?://[^\s'"<>?#]+)[?#][^\s'"<>]*`)
 
-// isPersonal reports whether a person drove at that time. The caller holds l.mu.
-func (l *pageLog) isPersonal(at time.Time) bool {
-	return slices.ContainsFunc(l.drives, func(d drive) bool {
-		return !at.Before(d.from) && (d.until.IsZero() || !at.After(d.until))
-	})
-}
+// withoutValues cuts every address in the text before the question mark.
+func withoutValues(text string) string { return longAddresses.ReplaceAllString(text, "$1") }
 
 // seenMessages holds the time of the last message of the two lists that the browser
 // keeps: what scripts wrote, and what the browser itself wrote about the page.
@@ -208,8 +161,10 @@ var pageLogs = struct {
 
 var _ = watchBrowsers(browserWatcher{
 	name: "page messages and requests",
-	tabOpened: func(ctx context.Context, _ *BrowserManager, tab context.Context, id target.ID) error {
+	tabOpened: func(ctx context.Context, m *BrowserManager, tab context.Context, id target.ID) error {
 		l := newPageLog()
+		l.person = m.personInputOf(tab)
+		l.person.last.Store(m.lastPersonActAnywhere()) // their click may have opened this tab
 		pageLogs.mu.Lock()
 		pageLogs.byTab[id] = l
 		pageLogs.mu.Unlock()
@@ -237,6 +192,7 @@ func newPageLog() *pageLog {
 		byID:     make(map[network.RequestID]*pageRequest),
 		imitated: make(map[network.RequestID]bool),
 		seen:     make(map[cdp.FrameID]seenMessages),
+		person:   &personInput{},
 	}
 }
 
@@ -354,10 +310,13 @@ func (s *logSource) message(ev any) {
 		m, at, chrome = chromeMessage(e.Entry), e.Entry.Timestamp, true
 	}
 	m.at = time.UnixMicro(int64(at.Float64() * 1000))
+	l := s.log
+	if l.byPerson(m.at) {
+		m.text, m.file = withoutValues(m.text), withoutValues(m.file)
+	}
 	m.text = shorten(m.text, maxMessageChars)
 	m.file = shorten(withoutUser(m.file), maxShownAddress)
 
-	l := s.log
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	seen, before := l.seen[s.page], s.before.scripts
@@ -367,7 +326,7 @@ func (s *logSource) message(ev any) {
 		seen.scripts = max(seen.scripts, at)
 	}
 	l.seen[s.page] = seen
-	if at <= before || l.isPersonal(m.at) {
+	if at <= before {
 		return
 	}
 	// An embedded page that is attached late brings messages that are older than
@@ -397,7 +356,6 @@ func (l *pageLog) newPage(frame *cdp.Frame, cameBack bool) {
 	}
 	l.messages, l.droppedMessages, l.droppedProblems = nil, 0, 0
 	l.cameBack = cameBack
-	l.drives = slices.DeleteFunc(l.drives, func(d drive) bool { return !d.until.IsZero() })
 
 	old := l.requests
 	l.requests, l.droppedRequests, l.droppedFiles = nil, 0, 0
@@ -436,12 +394,8 @@ func (l *pageLog) sent(source context.Context, e *network.EventRequestWillBeSent
 		kind: e.Type, started: e.Timestamp, imitated: l.imitated[e.RequestID],
 	}
 	delete(l.imitated, e.RequestID)
-	// Sent on from a request that is not here: that one was the person's.
-	sentOn := first == nil && e.RedirectResponse != nil && len(l.drives) > 0
-	if sentOn || l.isPersonal(r.at) {
-		delete(l.byID, r.id)
-		l.leaveOut(r.number)
-		return
+	if r.byPerson = l.byPerson(r.at) || first != nil && first.byPerson; r.byPerson {
+		r.address = shorten(bareAddress(e.Request.URL), maxKeptAddress)
 	}
 	l.byID[r.id] = r
 	if len(l.requests) == maxPageRequests {
@@ -738,9 +692,6 @@ func (l *pageLog) showMessages(all bool) logText {
 	if l.cameBack {
 		out.notes = append(out.notes, "the browser showed this page again as it was left; what happened before that is not listed")
 	}
-	if len(l.drives) > 0 {
-		out.notes = append(out.notes, personDroveNote)
-	}
 	if l.failed != nil {
 		out.notes = append(out.notes, "messages may be missing, the browser did not send all of them: "+l.failed.Error())
 	}
@@ -787,8 +738,8 @@ func readRequests(c tabCall, tool string, all bool) (logText, error) {
 	if l.cameBack {
 		out.notes = append(out.notes, "the browser showed this page again as it was left; what happened before that is not listed")
 	}
-	if len(l.drives) > 0 {
-		out.notes = append(out.notes, personDroveNote)
+	if slices.ContainsFunc(l.requests, func(r *pageRequest) bool { return r.byPerson }) {
+		out.notes = append(out.notes, personNote)
 	}
 	if l.site != "" && lines.Len() > 0 {
 		out.notes = append(out.notes, "addresses that begin with / belong to "+l.site)
@@ -884,19 +835,20 @@ func requestDetails(c tabCall, tool string, number int) (text string, about map[
 			break
 		}
 	}
-	known, personal := number <= l.lastNumber, slices.Contains(l.personal, number)
+	known := number <= l.lastNumber
 	l.mu.Unlock()
 	switch {
 	case !known:
 		return "", nil, noSuchRequestErr(tool, number)
-	case personal:
-		return "", nil, fmt.Errorf("%s: request %d was sent while a person was driving the browser, so it is not shown.", tool, number)
 	case r.number == 0:
 		return "", nil, answerGoneErr(tool, number)
 	}
 
 	about = map[string]any{"request": r.line(""), "address": r.address}
 	switch {
+	case r.byPerson:
+		about["note"] = "this request was sent right after a person clicked or typed, so its answer is not shown. Read the page instead"
+		return "", about, nil
 	case r.redirected:
 		about["note"] = "this answer has no text: it sent the page on to another address, which is a request of its own"
 		return "", about, nil
