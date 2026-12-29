@@ -1816,7 +1816,7 @@ func (h *BrowserWSHandler) handleTabActionContext(ctx context.Context, wc *brows
 			if commandWasSuperseded(ctx, attachment) {
 				return
 			}
-			sendResult(operationErrorStatus(chatSessionID, fmt.Sprintf("browser_tab_action: %s", err)),
+			sendResult(operationErrorStatus(chatSessionID, browserTabActionFailureMessage(frame.Action, err)),
 				dropContext(chatSessionID, viewerID, "tab-switch-failed"))
 		} else {
 			markBrowserInputControlSuccess(ctx)
@@ -1841,7 +1841,7 @@ func (h *BrowserWSHandler) handleTabActionContext(ctx context.Context, wc *brows
 			if commandWasSuperseded(ctx, attachment) {
 				return
 			}
-			sendResult(operationErrorStatus(chatSessionID, fmt.Sprintf("browser_tab_action: %s", err)),
+			sendResult(operationErrorStatus(chatSessionID, browserTabActionFailureMessage(frame.Action, err)),
 				dropContext(chatSessionID, viewerID, "tab-open-failed"))
 		} else {
 			markBrowserInputControlSuccess(ctx)
@@ -2247,6 +2247,20 @@ func sendBrowserOffRefusal(wc *browserWSConn, state *browserConnState, request b
 		dropCtx, request.ctx)
 }
 
+const browserMemoryRefusalMessage = "The browser can't continue because this machine is low on memory; close a browser tab you don't need, then retry."
+
+func isBrowserMemoryRefusal(err error) bool {
+	return errors.Is(err, browser.ErrBrowserMemoryRefused) || errors.Is(err, browser.ErrBrowserTabMemoryRefused)
+}
+
+func browserTabActionFailureMessage(action string, err error) string {
+	if isBrowserMemoryRefusal(err) {
+		slog.Error("browser: tab action failed", "action", action, "error", err)
+		return browserMemoryRefusalMessage
+	}
+	return fmt.Sprintf("browser_tab_action: %s", err)
+}
+
 // browserAttachFailureMessage is the fixed, classified browser_status text for
 // a failed attach. The cause (a profile or launch-lock path, an OS error) goes
 // to the log only. The typed off refusal is recognised FIRST and returned
@@ -2257,13 +2271,16 @@ func browserAttachFailureMessage(err error) string {
 		return browser.ErrBrowsingDisabled.Error()
 	}
 	slog.Error("browser: attach failed", "error", err)
+	if isBrowserMemoryRefusal(err) {
+		return browserMemoryRefusalMessage
+	}
 	if errors.Is(err, context.DeadlineExceeded) || strings.Contains(strings.ToLower(err.Error()), "timed out") {
-		return "browser_attach failed: the browser did not respond in time. Try again; details are in the server log."
+		return "The browser did not respond in time. Try again; details are in the server log."
 	}
 	if errors.Is(err, browser.ErrBrowserRestarting) {
-		return "browser_attach failed: the browser was restarting. Try again; details are in the server log."
+		return "The browser was restarting. Try again; details are in the server log."
 	}
-	return "browser_attach failed: the browser could not be started or attached. " +
+	return "The browser could not be started or attached. " +
 		"Check disk space and permissions; details are in the server log."
 }
 
