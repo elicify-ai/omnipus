@@ -422,6 +422,9 @@ func (p *DedicatedInputPeer) handleInputMessage(dc *pion.DataChannel, hover bool
 		p.fail("invalid input payload")
 		return
 	}
+	if frame.TabId == "" {
+		frame.TabId = NoTabID
+	}
 	if p.validate != nil {
 		raw, err := json.Marshal(frame)
 		if err != nil {

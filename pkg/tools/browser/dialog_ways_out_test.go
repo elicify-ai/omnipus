@@ -23,7 +23,8 @@ func TestDialogOpen_WaysOutDontWaitForThePage(t *testing.T) {
 	const pageLimit = 2 * time.Minute
 	start := func(t *testing.T) (*tools.ToolRegistry, *BrowserManager, *a16Pages) {
 		cfg := parityCfgProfile(t, t.TempDir())
-		cfg.PageTimeout, cfg.TakeControlEnabled = pageLimit, true
+		cfg.PageTimeout = pageLimit
+		cfg.LiveViewEnabled, cfg.TakeControlEnabled = true, true
 		registry := tools.NewToolRegistry()
 		mgr, err := registerToolsForTest(t, registry, cfg, security.NewSSRFChecker([]string{"127.0.0.1"}), true, t.TempDir(), true)
 		require.NoError(t, err)
@@ -65,10 +66,10 @@ func TestDialogOpen_WaysOutDontWaitForThePage(t *testing.T) {
 
 		quick(t, registry, "browser_open_tab", map[string]any{"url": pages.serveAt(t, "/other", s050NextHTML)})
 		quick(t, registry, "browser_list_tabs", map[string]any{})
-		quick(t, registry, "browser_switch_tab", map[string]any{"index": 0})
+		quick(t, registry, "browser_switch_tab", map[string]any{"tab_id": testTabIDAt(mgr, testSessionID, 0)})
 		other := tab(mgr, 1)
 		shown(t, other, "hidden") // Chrome shows the tab with the dialog now
-		quick(t, registry, "browser_switch_tab", map[string]any{"index": 1})
+		quick(t, registry, "browser_switch_tab", map[string]any{"tab_id": testTabIDAt(mgr, testSessionID, 1)})
 		require.NoError(t, mgr.runTabFocusCDP(other, backgroundTabActions()...))
 		shown(t, other, "visible")
 		require.NoError(t, mgr.runTabFocusCDP(other, focusedTabActions()...))
@@ -82,17 +83,18 @@ func TestDialogOpen_WaysOutDontWaitForThePage(t *testing.T) {
 	t.Run("close", func(t *testing.T) {
 		registry, mgr, pages := start(t)
 		quick(t, registry, "browser_open_tab", map[string]any{"url": pages.serveAt(t, "/other", s050NextHTML)})
-		quick(t, registry, "browser_switch_tab", map[string]any{"index": 0})
+		quick(t, registry, "browser_switch_tab", map[string]any{"tab_id": testTabIDAt(mgr, testSessionID, 0)})
 		s050RaiseAlert(t, registry, mgr, "Held?")
-		quick(t, registry, "browser_close_tab", map[string]any{"index": 0})
+		quick(t, registry, "browser_close_tab", map[string]any{"tab_id": testTabIDAt(mgr, testSessionID, 0)})
 		quick(t, registry, "browser_get_text", map[string]any{"selector": "#there"})
 	})
 
 	t.Run("hand over", func(t *testing.T) {
+		notices := captureHandoverNotices(t)
 		registry, mgr, _ := start(t)
 		s050RaiseAlert(t, registry, mgr, "Held?")
 		quick(t, registry, "browser_handover", map[string]any{"reason": "the dialog needs a person"})
-		require.True(t, mgr.Live().IsStoodDown(testSessionID), "the person has the browser")
+		require.Equal(t, "the dialog needs a person", receiveHandoverNotice(t, notices).Reason)
 	})
 }
 

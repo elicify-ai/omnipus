@@ -99,6 +99,19 @@ type LiveInput struct {
 	// at all).
 	CaptureWidth, CaptureHeight float64
 
+	// Reached is set to true once Chrome has got the input and did not refuse it, also
+	// when a later step then fails. It may be nil.
+	// "Back" without an earlier page sends nothing, so it stays false.
+	Reached *bool
+
+	// TabID names the tab the person saw when they acted, see Tab.ID. Only that tab gets
+	// the input. The panel always names one; with "" the caller leaves it open.
+	TabID string
+
+	// ReceivedAt is when the server got the input, zero if that is not known. It is
+	// for the page size that the person had at that moment.
+	ReceivedAt time.Time
+
 	// Timing is an optional in-process diagnostic observer. It receives
 	// fixed stage names only, never input contents, and must not block or reenter.
 	Timing *LiveInputTimingObserver
@@ -143,45 +156,11 @@ type StatusSink func(message string)
 // a session with a single tab may never emit one during this viewer's whole
 // attachment) and again on every subsequent tab-set change
 // (open/close/switch/adopt/title-url-update). Same non-blocking contract as
-// StatusSink/ControlSink: the LiveView invokes every registered sink
+// StatusSink: the LiveView invokes every registered sink
 // synchronously with no lock held, so a slow consumer must hand off to its
 // own buffered channel exactly like the gateway's per-connection sendCh
 // already does.
 type TabsSink func(tabs []Tab, activeIdx int)
-
-// ControlSink receives a control-ownership change notification for one
-// attached viewer (ADR-039 UAT BE-1: "two viewers of the same live session
-// disagree about who's driving"). The server already single-controller-locks
-// (takeControl/releaseControl below) — this sink is what fixes the DISPLAY
-// side: every viewer OTHER than the one that just took/released control is
-// invoked with the freshly-computed controlledByOther value so it can update
-// its own status pill instead of continuing to show stale "Agent driving" /
-// "You're driving" state. Invoked with true when a DIFFERENT viewer just
-// took control (this viewer is not — and was never — the new controller);
-// invoked with false when control was released. The acting viewer itself is
-// never sent a ControlSink notification for its own take/release — it
-// already gets an authoritative browser_status frame as the direct response
-// to its own browser_control request (handleControl, browser_ws.go). Same
-// non-blocking contract as StatusSink: the LiveView invokes every registered
-// sink synchronously with no lock held (see takeControl/releaseControl), so
-// a slow consumer must hand off to its own buffered channel exactly like the
-// gateway's per-connection sendCh already does for status frames.
-type ControlSink func(controlledByOther bool)
-
-// ReleaseNotifySink is invoked, addressed to exactly ONE viewer — the former
-// holder — when the registry performs a release that viewer did NOT itself
-// request (ADR-085 FR-031b): an FR-029 prompt release, an FR-031a idle
-// expiry, an FR-047 handover clear, an FR-052 disabled-release sweep, or a
-// session teardown. Unlike ControlSink (broadcast to every OTHER viewer,
-// excluding the actor), this is addressed to the actor itself, because here
-// the SERVER is the actor and the former holder never gets an "own request"
-// browser_status reply the way a self-initiated release does
-// (pkg/gateway/browser_ws.go::handleControl's case "release"). Registered
-// separately from Attach's callback quartet via SetReleaseNotifySink, so
-// every existing Attach call site is untouched. Same non-blocking contract
-// as StatusSink/ControlSink: invoked with no LiveView lock held; a slow
-// consumer must hand off to its own buffered channel.
-type ReleaseNotifySink func()
 
 // LiveViewRegistry manages one LiveView per tab set for a single
 // BrowserManager. Safe for concurrent use.
@@ -198,58 +177,7 @@ type LiveViewRegistry struct {
 
 	mu    sync.Mutex
 	views map[string]*LiveView
-
-	// --- ADR-085 FR-031a: the idle-release sweeper ---
-	//
-	// hooksMu guards hooks. It exists because the hooks are no longer
-	// necessarily installed before the sweeper goroutine starts: the gateway
-	// registers its observer through SetGlobalControlReleaseHooks at wiring
-	// time, and a per-registry override may be installed by a test at any
-	// point, while sweepTick reads the field every 30s on its own goroutine.
-	// Reading and writing an interface-bearing struct field across two
-	// goroutines with no lock is a data race `go test -race` reports.
-	hooksMu   sync.RWMutex
-	hooks     ControlIdleReleaseHooks
-	sweepStop chan struct{}
-	sweepDone chan struct{}
 }
-
-// ControlIdleReleaseHooks lets the gateway observe every release the
-// FR-031a/FR-052 sweeper performs, without pkg/tools/browser importing
-// pkg/gateway or pkg/audit's higher-level record shapes. Registered once via
-// LiveViewRegistry.SetControlIdleReleaseHooks at wiring time
-// (pkg/gateway/browser_ws.go). Both fields are nil-checked individually — a
-// caller that only cares about one outcome may leave the other unset.
-type ControlIdleReleaseHooks struct {
-	// OnIdleRelease fires after the sweeper releases a stood-down tab set
-	// whose liveness window elapsed (audited browser_control_idle_release).
-	// sessionID is the resolved tab-set key; formerHolder is the released
-	// viewerID ("" for a handover-only/latch-only release with no
-	// interactive holder).
-	OnIdleRelease func(sessionID, formerHolder string)
-	// OnDisabledRelease fires instead of OnIdleRelease when the release was
-	// forced by tools.browser.take_control_enabled being false (FR-052),
-	// regardless of the idle window.
-	OnDisabledRelease func(sessionID, formerHolder string)
-}
-
-// --- ADR-085 FR-041/FR-044: the stand-down notice seam -----------------
-
-// StandDownNoticeProducer names WHICH of the two stand-down producers raised
-// a notice. The wire frame does not distinguish them (see
-// contracts/components/schemas/BrowserHandoverNoticeFrame.yaml) — this exists
-// so the gateway can choose the sentence and the audit reason, not so the SPA
-// can branch.
-type StandDownNoticeProducer string
-
-const (
-	// StandDownByTake is a HUMAN take: browser_control{take} through the
-	// panel, or the click-to-drive EnsureControlForInput path.
-	StandDownByTake StandDownNoticeProducer = "take"
-	// StandDownByHandover is the AGENT's own browser_handover call
-	// (BROWSER-FR-046/FR-048).
-	StandDownByHandover StandDownNoticeProducer = "handover"
-)
 
 // newLiveViewRegistry constructs a registry bound to mgr. Unexported —
 // callers get one via BrowserManager.Live().
@@ -260,7 +188,6 @@ const (
 func newLiveViewRegistry(mgr *BrowserManager) *LiveViewRegistry {
 	r := &LiveViewRegistry{mgr: mgr, views: make(map[string]*LiveView)}
 	mgr.SetTabsChangedFunc(r.handleTabsChanged)
-	r.startControlIdleSweeper() // ADR-085 FR-031a/FR-052
 	return r
 }
 
@@ -324,23 +251,21 @@ func (r *LiveViewRegistry) view(sessionID string) *LiveView {
 	lv, ok := r.views[sessionID]
 	if !ok {
 		lv = &LiveView{
-			mgr:          r.mgr,
-			sessionID:    sessionID,
-			viewers:      make(map[string]struct{}),
-			statusSinks:  make(map[string]StatusSink),
-			controlSinks: make(map[string]ControlSink),
-			tabsSinks:    make(map[string]TabsSink),
-			runCDP:       runCDPWithTimeout,
+			mgr:         r.mgr,
+			sessionID:   sessionID,
+			viewers:     make(map[string]struct{}),
+			statusSinks: make(map[string]StatusSink),
+			tabsSinks:   make(map[string]TabsSink),
+			runCDP:      runCDPWithTimeout,
 		}
 		r.views[sessionID] = lv
 	}
 	return lv
 }
 
-// lookup returns the LiveView for sessionID without creating one — used by
-// read-only queries (Controller/IsControlled) and by browser tools checking
-// the control-lock (ADR-038 D6) so a plain tool call never has the side
-// effect of allocating live-view state for a session nobody is watching.
+// lookup returns the LiveView for sessionID without creating one, so a plain
+// tool call never has the side effect of allocating live-view state for a session
+// nobody is watching.
 func (r *LiveViewRegistry) lookup(sessionID string) (*LiveView, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -351,36 +276,22 @@ func (r *LiveViewRegistry) lookup(sessionID string) (*LiveView, bool) {
 // Attach binds viewerID to sessionID's live view, starting to watch the
 // session's active tab for unexpected death if this is the first viewer of
 // that session (ref-counted). Video for the panel is carried exclusively by
-// WebRTC (ADR-061) — this registry's job is session/tab/control-lock
-// bookkeeping only, no frame delivery.
+// WebRTC (ADR-061) — this registry's job is session and tab bookkeeping only, no
+// frame delivery.
 //
 // onStatus (ADR-038 finding #2, may be nil) is invoked if the underlying tab
-// context dies unexpectedly before Detach(sessionID, viewerID) is called;
-// onControl (ADR-039 UAT BE-1, may be nil) is invoked whenever some OTHER
-// viewer takes or releases control after this call returns. onTabs
-// (ADR-041 D4, may be nil) is invoked once immediately with the CURRENT tab
+// context dies unexpectedly before Detach(sessionID, viewerID) is called.
+// onTabs (ADR-041 D4, may be nil) is invoked once immediately with the CURRENT tab
 // set and again on every subsequent tab-set change.
 // Resolves the manager's session tab itself, so callers only need a session
 // ID, not a chromedp context.
-//
-// Returns controlledByOther: true when, AT THE MOMENT OF THIS ATTACH,
-// sessionID is already controlled by a viewer other than viewerID — so a
-// newly-attaching connection (a second panel, a pop-out) can render the
-// correct "someone else is driving" state on its very first status frame
-// instead of only learning about it on the NEXT take/release broadcast.
-func (r *LiveViewRegistry) Attach(
-	sessionID, viewerID string,
-	onStatus StatusSink,
-	onControl ControlSink,
-	onTabs TabsSink,
-) (bool, error) {
-	return r.AttachContext(context.Background(), sessionID, viewerID, onStatus, onControl, onTabs)
+func (r *LiveViewRegistry) Attach(sessionID, viewerID string, onStatus StatusSink, onTabs TabsSink) error {
+	return r.AttachContext(context.Background(), sessionID, viewerID, onStatus, onTabs)
 }
 
 // Detach unbinds viewerID from sessionID's live view. When this was the last
-// viewer, the death watch on the session's tab is stopped. Also releases
-// control if viewerID currently holds it, so a departing viewer never
-// leaves the lock dangling for everyone else.
+// viewer, the death watch on the session's tab is stopped. Keys and mouse
+// buttons that this viewer still holds down are let go.
 func (r *LiveViewRegistry) Detach(sessionID, viewerID string) {
 	sessionID = r.resolveSessionID(sessionID)
 	lv, ok := r.lookup(sessionID)
@@ -434,8 +345,7 @@ func (r *LiveViewRegistry) RetireAllForDisabledBrowsing(message string) {
 }
 
 // broadcastStatus fans a status message out to every attached viewer's
-// StatusSink, one goroutine per sink for the same reason broadcastControl uses
-// one (a slow consumer must never stall the caller — here that caller is a
+// StatusSink, one goroutine per sink (a slow consumer must never stall the caller — here that caller is a
 // viewport apply, holding viewportMu). Callers must hold no LiveView lock.
 func broadcastStatus(sinks []StatusSink, message string) {
 	for _, sink := range sinks {
@@ -443,90 +353,9 @@ func broadcastStatus(sinks []StatusSink, message string) {
 	}
 }
 
-// TakeControl grants viewerID exclusive interactive control of sessionID's
-// live view. Returns false if another viewer already holds control — v1 is
-// cooperative, first-come, no preemption (ADR-038 D6). Creates the LiveView
-// entry if one doesn't exist yet (control can be requested before/without an
-// attached viewer, though the SPA flow always attaches first).
-func (r *LiveViewRegistry) TakeControl(sessionID, viewerID string) bool {
-	sessionID = r.resolveSessionID(sessionID)
-	if viewerID == "" {
-		return false
-	}
-	return r.view(sessionID).takeControl(viewerID)
-}
-
-// EnsureControlForInput grants viewerID control when a human viewer sends
-// input, unless a DIFFERENT, STILL-ATTACHED viewer genuinely holds the lock.
-// Returns whether viewerID holds control afterwards.
-//
-// Product model (operator, 2026-07-30): "the user is driving per default
-// unless the agent is evidently driving, and even then the user can click
-// into the browser to take over." The lock's original design was the
-// inverse — nobody drives until an explicit take frame arrives — which made
-// a human's input silently invalid whenever client and server disagreed
-// about who held it.
-//
-// Two concrete failures this closes, both seen in the 2026-07-30 UAT:
-//
-//  1. STALE LOCK. lv.controller is cleared in detach(), which only runs on a
-//     CLEAN WebSocket close. A mobile/VPN client that vanishes abruptly
-//     leaves its viewerID owning the lock forever, and every later
-//     connection is locked out of a browser nobody is driving. Checking
-//     lv.viewers membership distinguishes a live holder from a ghost.
-//  2. LOST TAKE ACROSS RECONNECT. The client kept believing it was driving
-//     across a WS reconnect, so it never re-sent the take under its NEW
-//     viewerID; the server rejected all 448 of its inputs while the panel
-//     read "You're driving".
-//
-// The agent is not a viewer and never holds this lock (its activity is the
-// separate agent-working axis), so "a different attached viewer" here always
-// means another human — the one case where refusing is correct.
-func (r *LiveViewRegistry) EnsureControlForInput(sessionID, viewerID string) bool {
-	sessionID = r.resolveSessionID(sessionID)
-	if viewerID == "" {
-		return false
-	}
-	return r.view(sessionID).ensureControlForInput(viewerID)
-}
-
-// ReleaseControl releases viewerID's control of sessionID's live view, if it
-// currently holds it. A no-op (not an error) if viewerID isn't the current
-// controller — releasing twice, or after already losing it (e.g. on detach),
-// is always safe.
-func (r *LiveViewRegistry) ReleaseControl(sessionID, viewerID string) {
-	sessionID = r.resolveSessionID(sessionID)
-	lv, ok := r.lookup(sessionID)
-	if !ok {
-		return
-	}
-	lv.releaseControl(viewerID)
-}
-
-// Controller returns the viewerID currently holding control of sessionID's
-// live view, or "" if uncontrolled (including when no live view exists yet).
-func (r *LiveViewRegistry) Controller(sessionID string) string {
-	sessionID = r.resolveSessionID(sessionID)
-	lv, ok := r.lookup(sessionID)
-	if !ok {
-		return ""
-	}
-	return lv.getController()
-}
-
-// IsControlled reports whether sessionID currently has a human viewer holding
-// interactive control. This is the turn-coordination gate (ADR-038 D6): the
-// agent's own browser tools (pkg/tools/browser/tools.go) consult this before
-// driving the page, and defer with a soft result instead of fighting the
-// viewer for the cursor. There is deliberately no mid-tool preemption in v1 —
-// a tool call already in flight when a human takes control finishes normally.
-func (r *LiveViewRegistry) IsControlled(sessionID string) bool {
-	return r.Controller(sessionID) != ""
-}
-
 // LiveView is a session-tracking + input-injection engine bound to one
 // browser session (one Chromium tab). Video is carried exclusively by
-// WebRTC (ADR-061); this type owns viewer/control-lock bookkeeping and a
+// WebRTC (ADR-061); this type owns viewer bookkeeping and a
 // death watch on the session's tab. Reference-counted by attached viewers:
 // the death watch starts on the first Attach and stops on the last Detach.
 // Safe for concurrent use — all state is guarded by mu.
@@ -535,7 +364,7 @@ type LiveView struct {
 	sessionID string
 
 	mu         sync.Mutex
-	inputState *liveInputState // bookkeeping under mu; commands serialize through its gate
+	inputState *liveInputState // bookkeeping under mu; commands of one viewer serialize through its gate
 	tabCtx     context.Context
 	listenCtx  context.Context // child of tabCtx; canceling it stops the death watch without touching the tab
 	stopListen context.CancelFunc
@@ -557,80 +386,20 @@ type LiveView struct {
 	// StatusSink per attached viewerID, notified on unexpected session death
 	// or failed document refresh, never on a clean Detach.
 	statusSinks map[string]StatusSink
-	// controlSinks parallels viewers (ADR-039 UAT BE-1): one optional
-	// ControlSink per attached viewerID, notified whenever some OTHER
-	// viewer takes or releases control (takeControl/releaseControl below).
-	controlSinks map[string]ControlSink
 	// tabsSinks parallels viewers (ADR-041 D4): one optional TabsSink per
 	// attached viewerID, notified once on attach with the current tab set
 	// and again on every subsequent tab-set change (see onTabsChanged).
-	tabsSinks  map[string]TabsSink
-	controller string // viewerID holding control; "" = uncontrolled
+	tabsSinks map[string]TabsSink
 
-	// --- ADR-085 browser control handover state (BROWSER-FR-020/026a/031a/047) ---
-	//
-	// releaseSinks parallels viewers/controlSinks: one optional
-	// ReleaseNotifySink per attached viewerID, invoked ONLY when the
-	// registry performs a server-initiated release that viewer did NOT
-	// itself request (FR-031b) — a prompt release, an idle expiry, a
-	// handover clear or a disabled-release sweep. Unlike ControlSink (fanned
-	// out to every OTHER viewer, excluding the actor), this is addressed
-	// directly to the former holder, because here the server is the actor
-	// and the holder never gets an "own request" reply the way a
-	// self-initiated release does.
-	releaseSinks  map[string]ReleaseNotifySink
-	acquiredSinks map[string]func()
+	// sizes is the window size that each viewer asked for, and sizeFrom the viewer
+	// whose size the tab has now.
+	sizes    map[string]viewerSize
+	sizeFrom string
 
-	// standDownUntilPrompt is the FR-026a stand-down latch: set on every
-	// transition INTO a stood-down state (a human take, or an agent
-	// handover) and consulted by the tool gate ALONGSIDE lv.controller so
-	// that releasing the interactive lock by a means other than a prompt or
-	// an idle expiry — Escape, entering annotate mode, closing the panel, a
-	// WS disconnect, the end of a turn — does NOT silently re-open the gate.
-	// Cleared ONLY by clearStandDownLocked (the FR-029 prompt release and
-	// the FR-031a idle expiry) and VOIDED (not cleared) alongside the
-	// control lock whenever the gate finds a ghost controller (FR-031),
-	// EXCEPT that a live handoverPending is never voided by that rule
-	// (FR-047's explicit exemption) — see isStoodDownLocked.
-	standDownUntilPrompt bool
-
-	// handoverPending is the FR-047 agent-initiated handover state: distinct
-	// from lv.controller because browser_handover (B6's tool) may have no
-	// attached viewer to grant the lock to. Defers tools exactly as a held
-	// wheel does and is explicitly exempt from the FR-031 ghost rule (there
-	// is no "ghost" for a state with no holder in the first place).
-	handoverPending bool
-
-	// wheelAnnounced is what the wheel watchers were told last, wheelNews that
-	// message (see wheel_watch.go).
-	wheelAnnounced bool
-	wheelNews      *wheelNews
-	// handoverReason is the FR-048a model-authored reason passed to
-	// browser_handover, truncated to 200 runes by the caller before it
-	// reaches here. Surfaced in the FR-041 waiting line and the FR-062
-	// audit record for a handover; irrelevant (and left as the previous
-	// hold's stale value, harmlessly) once handoverPending is false again.
-	handoverReason string
-
-	// holdStartedAtUnixNano is the FR-044 idempotency key: a wall-clock
-	// nanosecond timestamp minted at the transition INTO a stood-down state
-	// and reused verbatim for every FR-041 waiting-surface emission within
-	// that one unbroken hold, so a second take with no intervening release
-	// (or a re-delivered frame after a reconnect) never produces a second
-	// visible line. Zero means "no stood-down period is currently open".
-	holdStartedAtUnixNano int64
-
-	// lastControlActivity is the FR-031a liveness clock: reset by viewer
-	// input, an attach or detach, a manager.ViewerHeartbeat-adjacent touch
-	// (the live panel's WS pong, wired from pkg/gateway/browser_ws.go), or
-	// (best-effort) an active WebRTC media track — see TouchControlActivity.
-	// A stood-down state with no attached viewer (a handover nobody came
-	// to, a latch left behind after the operator closed the panel) has no
-	// liveness signal by construction and runs its window from the
-	// transition that set the state, which is why this is stamped
-	// unconditionally on entry too. Consulted by the registry-level FR-031a
-	// sweeper, never inside the hot tool-gate path.
-	lastControlActivity time.Time
+	// askedFor holds the reasons that the person was asked for in the turn askedTurn
+	// (AskPerson).
+	askedTurn string
+	askedFor  map[string]bool
 
 	// cssViewportW/cssViewportH cache the tab's actual CSS layout viewport
 	// (Page.getLayoutMetrics' cssLayoutViewport ClientWidth/ClientHeight),
@@ -646,6 +415,12 @@ type LiveView struct {
 	// than an empty one, since it passes rescaleToCSSViewport's cache-hit
 	// guard and silently mis-maps input by the old/new ratio.
 	cssViewportW, cssViewportH int
+	// cssViewportVersion moves on when a resize sets or clears that size. Input goes
+	// on during a resize, and a size it read before must not replace the newer one.
+	cssViewportVersion uint64
+
+	// pageSize follows the changes of the page size.
+	pageSize shownPageSize
 
 	// cssViewportScale records the deviceScaleFactor SetViewport last applied
 	// (Emulation.setDeviceMetricsOverride), so rescaleToCSSViewport can derive
@@ -762,9 +537,7 @@ type LiveView struct {
 	// genuinely dead tab still reaches the user.
 	viewportFetchFailures int
 
-	// Rate limiting: input can only ever come from the single controller at a
-	// time, so one shared counter per LiveView is sufficient — no per-viewer
-	// bookkeeping needed.
+	// Rate limiting: one shared counter for all viewers of this LiveView.
 	inputWindowStart time.Time
 	inputRateClock   func() time.Time // nil means time.Now; set only by tests
 	inputCount       int              // coalescible kinds (mouse_move, wheel)
@@ -830,34 +603,19 @@ func (lv *LiveView) hasEpochLocked() bool {
 // now registers its watches under one lv.mu acquisition without waiting for
 // CDP. The document watch discovers the current page asynchronously after
 // registration; its failures are only logged.
-//
-// Returns controlledByOther (ADR-039 UAT BE-1): true when sessionID is
-// already controlled by a viewer other than viewerID at the moment of this
-// attach.
-func (lv *LiveView) attach(
-	tabCtx context.Context,
-	viewerID string,
-	onStatus StatusSink,
-	onControl ControlSink,
-	onTabs TabsSink,
-) (bool, error) {
+func (lv *LiveView) attach(tabCtx context.Context, viewerID string, onStatus StatusSink, onTabs TabsSink) {
 	lv.mu.Lock()
 	defer lv.mu.Unlock()
 	lv.viewers[viewerID] = struct{}{}
 	if lv.inputState != nil {
 		delete(lv.inputState.retired, tabCtx)
 	}
-	lv.lastControlActivity = time.Now() // FR-031a liveness: an attach resets the idle clock.
 	if onStatus != nil {
 		lv.statusSinks[viewerID] = onStatus
-	}
-	if onControl != nil {
-		lv.controlSinks[viewerID] = onControl
 	}
 	if onTabs != nil {
 		lv.tabsSinks[viewerID] = onTabs
 	}
-	controlledByOther := lv.controller != "" && lv.controller != viewerID
 
 	if lv.isActiveLocked() {
 		// Already watching this session — this viewer piggybacks on it. Only a
@@ -866,7 +624,7 @@ func (lv *LiveView) attach(
 			w.cancel()
 			lv.installDocumentWatchLocked(lv.listenCtx, lv.tabCtx, true)
 		}
-		return controlledByOther, nil
+		return
 	}
 
 	lv.tabCtx = tabCtx
@@ -885,8 +643,6 @@ func (lv *LiveView) attach(
 	// listenCtx); it self-identifies as stale once a clean detach or a
 	// fresh attach cycle has moved lv.listenCtx on.
 	go lv.watchForUnexpectedDeath(listenCtx)
-
-	return controlledByOther, nil
 }
 
 // onTabsChanged is invoked (ADR-041 D4, via LiveViewRegistry.handleTabsChanged
@@ -903,13 +659,22 @@ func (lv *LiveView) onTabsChanged(tabs []Tab, activeIdx int) {
 	}
 	lv.mu.Unlock()
 
+	// The notifying operation already owns target admission. A callback must
+	// only read the active target, never re-enter admission or recreate Chrome.
+	newCtx, target, err := lv.mgr.activeTargetSnapshot(lv.sessionID)
+	if err == nil {
+		// Before the viewers learn of the new tab, and not only with the next
+		// frame generation: that one is measured after this operation ends,
+		// and the left tab would be heard until then.
+		if cs := lv.mgr.CaptureSessionForPanel(lv.sessionID); cs != nil {
+			cs.showSoundOf(string(target))
+		}
+	}
+
 	for _, s := range sinks {
 		s(tabs, activeIdx)
 	}
 
-	// The notifying operation already owns target admission. A callback must
-	// only read the active target, never re-enter admission or recreate Chrome.
-	newCtx, _, err := lv.mgr.activeTargetSnapshot(lv.sessionID)
 	if err != nil {
 		// Nothing to rebind to — e.g. the browsing context is mid-recreation
 		// after a crash. watchForUnexpectedDeath already handles notifying
@@ -1143,22 +908,10 @@ func (lv *LiveView) detach(viewerID string) {
 	lv.mu.Lock()
 	delete(lv.viewers, viewerID)
 	delete(lv.statusSinks, viewerID)
-	delete(lv.controlSinks, viewerID)
 	delete(lv.tabsSinks, viewerID)
-	delete(lv.releaseSinks, viewerID)
-	delete(lv.acquiredSinks, viewerID)
-	lv.lastControlActivity = time.Now() // FR-031a liveness: a detach resets the idle clock too.
-	wasController := lv.controller == viewerID
-	if wasController {
-		lv.controller = ""
-	}
-	var otherSinks []ControlSink
-	if wasController {
-		// The departing viewer held control — every other attached viewer
-		// must learn the lock is now free (ADR-039 UAT BE-1), same as an
-		// explicit release. viewerID was already removed from controlSinks
-		// above, so this snapshot naturally excludes it.
-		otherSinks = lv.snapshotControlSinksExceptLocked(viewerID)
+	delete(lv.sizes, viewerID)
+	if lv.sizeFrom == viewerID {
+		lv.sizeFrom = ""
 	}
 
 	var stopListen context.CancelFunc
@@ -1173,151 +926,11 @@ func (lv *LiveView) detach(viewerID string) {
 	}
 	lv.mu.Unlock()
 
-	// No lock held here — see the takeControl() convention this mirrors.
-	// Fired unconditionally (independent of whether this was the last
-	// viewer) so a departing controller's implicit release is broadcast even
-	// when other viewers remain attached. Dispatched via broadcastControl
-	// (B2) so a slow OTHER viewer's sink can never stall this connection's
-	// own detach/disconnect cleanup path — see broadcastControl's doc
-	// comment.
-	broadcastControl(otherSinks, false)
 	lv.detachInput(viewerID)
 
 	if stopListen != nil {
 		stopListen()
 	}
-}
-
-// takeControl grants viewerID control if uncontrolled or already the
-// controller; returns false if someone else holds it. On a successful grant,
-// every OTHER attached viewer's ControlSink is invoked with true (ADR-039
-// UAT BE-1: "two viewers disagree about who's driving") — the server has
-// always single-controller-locked here, this is what makes every OTHER
-// connection's display agree with that lock instead of continuing to show
-// stale state. The sinks are dispatched via broadcastControl (no lock held).
-// ensureControlForInput is EnsureControlForInput's per-view half — see that
-// method's doc comment for the model and the two failures it closes.
-func (lv *LiveView) ensureControlForInput(viewerID string) bool {
-	return lv.ensureControlForInputContext(context.Background(), nil, nil, viewerID)
-}
-
-// A dedicated input source must still own an attached target when it takes
-// control. Checking under the same lock as detach prevents a retired viewer
-// from recreating a human hold after its attachment was removed.
-func (lv *LiveView) ensureControlForInputContext(ctx context.Context, targetCtx, sourceCtx context.Context, viewerID string) bool {
-	lv.mu.Lock()
-	if targetCtx != nil {
-		_, attached := lv.viewers[viewerID]
-		if ctx.Err() != nil || inputSourceEnded(sourceCtx) || !attached || lv.tabCtx != targetCtx || lv.inputStateLocked().retired[targetCtx] {
-			lv.mu.Unlock()
-			return false
-		}
-	}
-	if lv.controller == viewerID {
-		lv.mu.Unlock()
-		return true
-	}
-	if lv.controller != "" {
-		if _, stillAttached := lv.viewers[lv.controller]; stillAttached {
-			// A real, live viewer is driving — refuse. This is the only case
-			// where denying a human's input is correct, and it is what keeps
-			// two simultaneous humans from fighting over the same page.
-			lv.mu.Unlock()
-			return false
-		}
-		// Holder is a ghost: it owns the lock but is no longer attached, so
-		// it can never release it. Steal rather than stay wedged forever.
-	}
-	lv.controller = viewerID
-	// ADR-085 D3/FR-026a: a human hold stands the agent down.
-	transitioned, holdStart := lv.enterStandDownLocked()
-	notice := lv.noticeFor(StandDownByTake, "", holdStart)
-	otherSinks := lv.snapshotControlSinksExceptLocked(viewerID)
-	acquired := lv.acquiredSinks[viewerID]
-	lv.announceWheelLocked()
-	lv.mu.Unlock()
-
-	if targetCtx != nil && acquired != nil {
-		go acquired()
-	}
-
-	// FR-041/FR-044: exactly one waiting line per unbroken hold — only the
-	// TRANSITION emits (see emitStandDownNotice; no lock is held here).
-	if transitioned {
-		emitStandDownNotice(notice)
-	}
-	broadcastControl(otherSinks, true)
-	return true
-}
-
-func (lv *LiveView) takeControl(viewerID string) bool {
-	lv.mu.Lock()
-	if lv.controller != "" && lv.controller != viewerID {
-		lv.mu.Unlock()
-		return false
-	}
-	lv.controller = viewerID
-	// ADR-085 D3/FR-026a: a human hold stands the agent down.
-	transitioned, holdStart := lv.enterStandDownLocked()
-	notice := lv.noticeFor(StandDownByTake, "", holdStart)
-	otherSinks := lv.snapshotControlSinksExceptLocked(viewerID)
-	lv.announceWheelLocked()
-	lv.mu.Unlock()
-
-	// FR-041/FR-044 — see ensureControlForInput's identical call above.
-	if transitioned {
-		emitStandDownNotice(notice)
-	}
-	broadcastControl(otherSinks, true)
-	return true
-}
-
-// releaseControl clears the control lock only if viewerID currently holds
-// it. On an actual release, every OTHER attached viewer's ControlSink is
-// invoked with false (ADR-039 UAT BE-1) so a stale "someone else is driving"
-// display clears the moment the lock is actually freed. No-op (and no
-// broadcast) if viewerID isn't the current controller.
-func (lv *LiveView) releaseControl(viewerID string) {
-	lv.mu.Lock()
-	if lv.controller != viewerID {
-		lv.mu.Unlock()
-		return
-	}
-	lv.controller = ""
-	otherSinks := lv.snapshotControlSinksExceptLocked(viewerID)
-	lv.mu.Unlock()
-
-	broadcastControl(otherSinks, false)
-}
-
-// broadcastControl dispatches controlledByOther to every sink in sinks, each
-// on its own goroutine (B2, 7-reviewer finding: reintroduced-deadlock-hazard
-// class per the ADR-038 postmortem documented above attach()). handleControl
-// (browser_ws.go) runs in the acting connection's single-goroutine readLoop,
-// and each sink's underlying delivery (the gateway's sendCritical) can block
-// up to 2s waiting for a slow/wedged peer connection's send buffer to drain.
-// Invoking N sinks synchronously in a loop — as takeControl/releaseControl/
-// detach used to — would therefore freeze the ACTING viewer's own connection
-// for up to N*2s whenever other viewers are slow, even though the actor's
-// own take/release/detach has nothing to do with how fast anyone else is
-// draining their socket. Firing each sink on its own goroutine bounds the
-// caller's wait to O(1) regardless of N or how slow any individual sink is —
-// the same "never let a slow consumer stall the actor" contract
-// StatusSink/ControlSink's doc comments already require, just not previously
-// honored at THIS fan-out site. Callers must still invoke this with no
-// LiveView lock held (sinks may themselves call back into LiveView methods
-// that take lv.mu).
-func broadcastControl(sinks []ControlSink, controlledByOther bool) {
-	for _, sink := range sinks {
-		go sink(controlledByOther)
-	}
-}
-
-// getController returns the current controller viewerID, or "".
-func (lv *LiveView) getController() string {
-	lv.mu.Lock()
-	defer lv.mu.Unlock()
-	return lv.controller
 }
 
 // snapshotStatusSinksLocked returns every registered StatusSink — used by
@@ -1327,22 +940,6 @@ func (lv *LiveView) snapshotStatusSinksLocked() []StatusSink {
 	sinks := make([]StatusSink, 0, len(lv.statusSinks))
 	for _, s := range lv.statusSinks {
 		sinks = append(sinks, s)
-	}
-	return sinks
-}
-
-// snapshotControlSinksExceptLocked returns every registered ControlSink
-// except excludeViewerID's own (ADR-039 UAT BE-1: the acting viewer gets its
-// outcome via its own direct browser_status response, not a broadcast — see
-// ControlSink's doc comment). Must be called with mu held; the returned
-// sinks must be invoked with no lock held (mirrors broadcastControl's callers).
-func (lv *LiveView) snapshotControlSinksExceptLocked(excludeViewerID string) []ControlSink {
-	sinks := make([]ControlSink, 0, len(lv.controlSinks))
-	for id, sink := range lv.controlSinks {
-		if id == excludeViewerID {
-			continue
-		}
-		sinks = append(sinks, sink)
 	}
 	return sinks
 }
