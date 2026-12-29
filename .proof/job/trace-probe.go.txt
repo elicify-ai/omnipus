@@ -1,0 +1,113 @@
+package browser
+
+import (
+    "context"
+    "encoding/json"
+    "os"
+    "sync"
+    "time"
+
+    "github.com/chromedp/cdproto/cdp"
+    "github.com/chromedp/cdproto/tracing"
+    "github.com/chromedp/chromedp"
+    "golang.org/x/sys/unix"
+)
+
+var pitchTraced sync.Map
+var pitchTraceFileMu sync.Mutex
+
+func pitchTraceEmit(row any) {
+    path := os.Getenv("LV_TRACE_STOP")
+    if path == "" { return }
+    pitchTraceFileMu.Lock()
+    defer pitchTraceFileMu.Unlock()
+    f, err := os.OpenFile(path+".jsonl",os.O_CREATE|os.O_APPEND|os.O_WRONLY,0600)
+    if err != nil { return }
+    defer f.Close()
+    _=json.NewEncoder(f).Encode(row)
+}
+
+var pitchTraceNames = map[string]bool{
+    "SnooperNode Drift":true, "SnooperNode Correction FPS":true,
+    "DelayBuffer::Read underrun":true, "DelayBuffer::Read gap":true,
+    "SnooperNode Input Gap":true, "SnooperNode Render Skip":true,
+    "SnooperNode::SnooperNode":true, "GenerateMoreAudio Is Behind":true,
+    "OutputController::RecreateStream_FakeAllocation":true,
+    "OutputController::RecreateStream_ManagedAllocation":true,
+    "OutputController::RecreateStream_ProxyAllocation":true,
+    "Worker::DoRead":true,"Worker post":true,
+}
+
+func pitchTraceClock(status string) {
+    var mono unix.Timespec
+    from := time.Now().UnixMicro()
+    err := unix.ClockGettime(unix.CLOCK_MONOTONIC, &mono)
+    to := time.Now().UnixMicro()
+    if err != nil { return }
+    pitchTraceEmit(map[string]any{"station":"trace","event":status,"wall_before_us":from,"wall_after_us":to,"mono_us":mono.Nano()/1000})
+}
+
+func startPitchTrace(root context.Context) {
+    stopPath := os.Getenv("LV_TRACE_STOP")
+    if stopPath == "" { return }
+    scoped := chromedp.FromContext(root)
+    if scoped == nil || scoped.Browser == nil { return }
+    b := scoped.Browser
+    if _, exists := pitchTraced.LoadOrStore(b, true); exists { return }
+    life, stop := context.WithCancel(root)
+    done := make(chan struct{},1)
+    if err := chromedp.ListenBrowser(life,func(ev any) {
+        switch ev := ev.(type) {
+        case *tracing.EventDataCollected:
+            raw, err := json.Marshal(ev)
+            if err != nil { return }
+            var batch struct { Value []struct {
+                Name string `json:"name"`; Cat string `json:"cat"`; Phase string `json:"ph"`; TS float64 `json:"ts"`; PID int `json:"pid"`; TID int `json:"tid"`; ID any `json:"id"`; ID2 any `json:"id2"`; Args map[string]any `json:"args"`
+            } `json:"value"` }
+            if json.Unmarshal(raw,&batch) != nil { return }
+            for _, row := range batch.Value {
+                if !pitchTraceNames[row.Name] { continue }
+                numeric := map[string]float64{}
+                for k,v := range row.Args { if n,ok:=v.(float64);ok {numeric[k]=n} }
+                pitchTraceEmit(map[string]any{"station":"trace", "event":row.Name, "category":row.Cat,"phase":row.Phase,"ts_us":row.TS,
+                    "pid":row.PID,"tid":row.TID,"id":row.ID,"id2":row.ID2,"numeric":numeric})
+            }
+        case *tracing.EventTracingComplete:
+            raw, _ := json.Marshal(ev)
+            var result struct { DataLoss bool `json:"dataLossOccurred"` }
+            _ = json.Unmarshal(raw,&result)
+            pitchTraceEmit(map[string]any{"station":"trace","event":"complete","data_loss":result.DataLoss,"epochMs":time.Now().UnixMilli()})
+            select { case done <- struct{}{}: default: }
+        }
+    }); err != nil { stop(); pitchTraceClock("listen-error"); return }
+    begin, cancel := context.WithTimeout(life,3*time.Second)
+    _, err := cdp.Call(begin,b,tracing.Start,tracing.StartParams{
+        TransferMode:tracing.StartTransferModeReportEvents,
+        TraceConfig:&tracing.TraceConfig{RecordMode:tracing.TraceConfigRecordModeRecordUntilFull,
+            TraceBufferSizeInKb:32768, IncludedCategories:[]string{"audio","disabled-by-default-audio"}},
+    })
+    cancel()
+    if err != nil {stop();pitchTraceClock("start-error");return}
+    pitchTraceClock("started")
+    go func() {
+        defer stop()
+        tick := time.NewTicker(200*time.Millisecond)
+        defer tick.Stop()
+        for {
+            select {
+            case <-life.Done(): return
+            case <-tick.C:
+                if _,err:=os.Stat(stopPath);err!=nil {continue}
+                pitchTraceClock("ending")
+                end,endCancel:=context.WithTimeout(life,15*time.Second)
+                _,err:=cdp.Call(end,b,tracing.End,cdp.Empty{})
+                if err!=nil {pitchTraceClock("end-error")} else {
+                    select { case <-done: case <-end.Done(): pitchTraceClock("flush-timeout") }
+                }
+                endCancel()
+                _=os.WriteFile(stopPath+".done",[]byte("complete\n"),0600)
+                return
+            }
+        }
+    }()
+}

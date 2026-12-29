@@ -20,7 +20,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { X } from '@phosphor-icons/react'
-import { createWorkspace, fetchAgents, isWorker, isApiError, workspacesQueryKeys } from '@/lib/api'
+import { createWorkspace, fetchAgents, isWorker, isApiError } from '@/lib/api'
 import { useUiStore } from '@/store/ui'
 
 interface NewWorkspaceSlideOverProps {
@@ -56,7 +56,7 @@ export function NewWorkspaceSlideOver({ open, onOpenChange }: NewWorkspaceSlideO
         core_team: form.core_team.length > 0 ? form.core_team : undefined,
       }),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: workspacesQueryKeys.list() })
+      queryClient.invalidateQueries({ queryKey: ['workspaces'] })
       addToast({ message: 'Workspace created', variant: 'success' })
       setForm(INITIAL_FORM)
       setFieldErrors({})

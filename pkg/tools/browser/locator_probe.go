@@ -218,6 +218,17 @@ func (f *pageFrame) search(ctx context.Context, q findQuery, given ...runtime.Re
 	return m, nil
 }
 
+// plainName is a name without the spaces at its ends and with one space for
+// every other run of spaces and line breaks. Some versions of Chrome report
+// "Search plants " for a field inside its label. A name of nothing but spaces
+// stays as it is, so that it doesn't match every element.
+func plainName(name string) string {
+	if plain := onOneLine(name); plain != "" {
+		return plain
+	}
+	return name
+}
+
 // searchRole looks for the elements with a role and an accessible name in one
 // page. hidden is how many are hidden from assistive technology and can't be
 // found this way.
@@ -227,7 +238,9 @@ func (f *pageFrame) searchRole(ctx context.Context, role, name string) (m *pageM
 		return nil, 0, err
 	}
 	// Asked for both at once, the browser misses a file field: it compares another name
-	// than the one that it returns.
+	// than the one that it returns. Asked for a name alone, it leaves out spaces in the
+	// text of a label, but not those in the name that it is asked for.
+	name = plainName(name)
 	query := accessibility.QueryAXTreeParams{ObjectID: f.doc, Role: role}
 	if role == "" {
 		query.AccessibleName = name
@@ -240,7 +253,7 @@ func (f *pageFrame) searchRole(ctx context.Context, role, name string) (m *pageM
 	for _, n := range tree.Nodes {
 		switch {
 		case n == nil || n.BackendDOMNodeID == 0:
-		case role != "" && name != "" && axValueString(n.Name) != name:
+		case role != "" && name != "" && plainName(axValueString(n.Name)) != name:
 		case n.FrameID != "" && about.Node != nil && about.Node.FrameID != "" && n.FrameID != about.Node.FrameID:
 			// Part of an embedded page, which is searched by itself.
 		case n.Ignored:
@@ -273,7 +286,7 @@ func (f *pageFrame) searchRole(ctx context.Context, role, name string) (m *pageM
 // from assistive technology.
 func (f *pageFrame) countHidden(ctx context.Context, role, name string) int {
 	most := 0
-	for _, q := range []accessibility.QueryAXTreeParams{{Role: role}, {AccessibleName: name}} {
+	for _, q := range []accessibility.QueryAXTreeParams{{Role: role}, {AccessibleName: plainName(name)}} {
 		if q.Role == "" && q.AccessibleName == "" {
 			continue
 		}

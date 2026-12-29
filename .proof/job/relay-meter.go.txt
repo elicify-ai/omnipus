@@ -1,0 +1,100 @@
+package webrtc
+
+import (
+    "encoding/binary"
+    "encoding/json"
+    "hash/fnv"
+    "os"
+    "sync"
+    "sync/atomic"
+    "time"
+
+    "github.com/pion/rtp"
+)
+
+var pitchFile = os.Getenv("LV_DIAG_FILE")
+var pitchQueue = make(chan any, 4096)
+var pitchOnce sync.Once
+var pitchDropped atomic.Uint64
+
+func LVPitchEnabled() bool { return pitchFile != "" }
+
+func pitchEmit(row any) {
+    if !LVPitchEnabled() { return }
+    pitchOnce.Do(func() { go func() {
+        f, err := os.OpenFile(pitchFile, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
+        if err != nil { return }
+        defer f.Close()
+        enc := json.NewEncoder(f)
+        for row := range pitchQueue {
+            if n := pitchDropped.Swap(0); n != 0 {
+                _ = enc.Encode(map[string]any{"station":"relay", "event":"diagnostic-drop", "count":n})
+            }
+            if err := enc.Encode(row); err != nil { return }
+        }
+    }() })
+    select { case pitchQueue <- row: default: pitchDropped.Add(1) }
+}
+
+// Browser-to-host transport for synthetic, numeric-only probe messages.
+func LVPitchCapture(raw string) {
+    if len(raw) > 1600 { return }
+    var c struct {
+        Event string `json:"event"`
+        Target string `json:"target"`
+        Generation uint64 `json:"generation"`
+        ChromeTab int `json:"chromeTab"`
+        LocalTrack uint64 `json:"localTrack"`
+        Epoch float64 `json:"epochMs"`
+        Mono float64 `json:"monoMs"`
+        Context float64 `json:"contextMs"`
+        SampleRate float64 `json:"sampleRate"`
+        BaseLatency *float64 `json:"baseLatency"`
+        OutputLatency *float64 `json:"outputLatency"`
+        OutputMono *float64 `json:"outputMonoMs"`
+        OutputContext *float64 `json:"outputContextMs"`
+        TrackRate *float64 `json:"trackRate"`
+        Hz *float64 `json:"hz"`
+        RMS *float64 `json:"rms"`
+        State string `json:"state"`
+        Muted bool `json:"muted"`
+    }
+    if json.Unmarshal([]byte(raw), &c) != nil { return }
+    switch c.Event {
+    case "pcm", "capture-request", "release-unmuted", "track-open":
+    default:
+        pitchEmit(map[string]any{"station":"capture", "event":"probe-error", "epochMs":time.Now().UnixMilli()})
+        return
+    }
+    switch c.State { case "running", "closed", "suspended", "interrupted": default: c.State = "unknown" }
+    pitchEmit(struct { Station string `json:"station"`; Received int64 `json:"receivedMs"`; Data any `json:"data"` }{"capture",time.Now().UnixMilli(),c})
+}
+
+type pitchPacket struct {
+    Seq uint16 `json:"seq"`
+    Stamp uint32 `json:"timestamp"`
+    SSRC uint32 `json:"ssrc"`
+    Bytes int `json:"bytes"`
+    Digest string `json:"fingerprint"`
+    Success bool `json:"ok"`
+}
+
+func pitchPacketOf(p *rtp.Packet) pitchPacket {
+    h := fnv.New64a()
+    _, _ = h.Write(p.Payload)
+    code := make([]byte, 8)
+    binary.BigEndian.PutUint64(code, h.Sum64())
+    // JSON encodes the string safely; hex avoids number precision loss in readers.
+    const hex = "0123456789abcdef"
+    var fingerprint [16]byte
+    for i, b := range code { fingerprint[2*i], fingerprint[2*i+1] = hex[b>>4], hex[b&15] }
+    return pitchPacket{p.SequenceNumber, p.Timestamp, p.SSRC, len(p.Payload), string(fingerprint[:]), true}
+}
+
+func pitchRecordRTP(feed int64, generation uint64, target string, rate uint32, from, to time.Time, p pitchPacket, out *pitchPacket, accepted bool, err error) {
+    egress := int64(0)
+    if !to.IsZero() { egress = to.UnixMicro() }
+    pitchEmit(map[string]any{"station":"relay", "event":"packet", "epochMs":from.UnixMilli(), "in_us":from.UnixMicro(),
+        "out_us":egress, "target":target, "generation":generation, "feed":feed, "clockRate":rate,
+        "accepted":accepted, "writeError":err != nil, "in":p, "out":out})
+}
