@@ -1,12 +1,9 @@
 package webrtc
 
-// In-package unit tests for waitForTracks' audio-grace behavior (UAT
-// 2026-07-18: the first viewer's offer raced the ingest audio track's
-// OnTrack and was answered video-only forever — the viewer leg has no
-// renegotiation, so answer-time track presence is final for that viewer).
-// The full Go<->Go media paths are covered by session_test.go (external
-// package); these hit the unexported wait loop directly so the ordering
-// cases are deterministic and fast.
+// In-package unit tests for viewer track readiness. The viewer leg has no
+// renegotiation; its first answer must reserve sound even when the source
+// has not sent any. These tests drive the wait loop; real offers and delayed
+// RTP are covered in viewer_first_answer_audio_test.go.
 
 import (
 	"testing"
@@ -47,13 +44,6 @@ func setLiveTrack(t *testing.T, s *Session, kind string) {
 	s.videoTrack, s.videoFeedID = tr, feedID
 }
 
-func setGrace(t *testing.T, d time.Duration) {
-	t.Helper()
-	old := audioGraceTimeout
-	audioGraceTimeout = d
-	t.Cleanup(func() { audioGraceTimeout = old })
-}
-
 func TestWaitForTracksBothPresentReturnsImmediately(t *testing.T) {
 	s := NewSession(Config{}, nil, nil)
 	t.Cleanup(func() { _ = s.Close() })
@@ -70,51 +60,46 @@ func TestWaitForTracksBothPresentReturnsImmediately(t *testing.T) {
 	}
 }
 
-func TestWaitForTracksWaitsOutTheAudioRace(t *testing.T) {
-	// The UAT regression: video bound, audio's OnTrack a beat behind. The
-	// wait must NOT answer video-only the instant video exists — it must
-	// pick up the audio track that lands within the grace window.
-	setGrace(t, 2*time.Second)
+func TestWaitForTracksReturnsTheOriginalReservedAudioTrack(t *testing.T) {
+	// This is track identity, not delayed source delivery. The real peers in
+	// TestViewerFirstAnswerReservesAudioBeforeIngestSendsIt verify that audio
+	// arriving after the first answer is forwarded on the original connection.
 	s := NewSession(Config{}, nil, nil)
 	t.Cleanup(func() { _ = s.Close() })
+	s.mu.Lock()
+	reserved := s.audioTrack
+	s.mu.Unlock()
+	if reserved == nil {
+		t.Fatal("new session has no outgoing audio track before ingest")
+	}
 	setLiveTrack(t, s, "video")
-
-	go func() {
-		time.Sleep(150 * time.Millisecond)
-		setLiveTrack(t, s, "audio")
-	}()
 
 	v, a, ok := s.waitForTracks(time.Second)
 	if !ok || v == nil {
 		t.Fatalf("waitForTracks = (v=%v ok=%v), want video present", v != nil, ok)
 	}
-	if a == nil {
-		t.Fatal("waitForTracks returned video-only even though audio arrived within the grace window")
+	if a != reserved {
+		t.Fatalf("waitForTracks audio = %p, want original reserved track %p", a, reserved)
 	}
 }
 
-func TestWaitForTracksVideoOnlyAfterGrace(t *testing.T) {
-	// Genuinely audio-less ingest: still tolerated (W1-C), just delayed by
-	// the (shortened) grace rather than blocked forever.
-	setGrace(t, 100*time.Millisecond)
+func TestWaitForTracksReservesAudioWithoutWaitingForIngest(t *testing.T) {
 	s := NewSession(Config{}, nil, nil)
 	t.Cleanup(func() { _ = s.Close() })
-	setLiveTrack(t, s, "video")
+	setLiveTrack(t, s, "video") // No audio ingest runs at all in this case.
 
 	start := time.Now()
 	v, a, ok := s.waitForTracks(time.Second)
-	if !ok || v == nil {
-		t.Fatalf("waitForTracks = (v=%v ok=%v), want ok with video", v != nil, ok)
+	if !ok || v == nil || a == nil {
+		t.Fatalf("waitForTracks = (v=%v a=%v ok=%v), want both tracks ready with only live video ingest", v != nil, a != nil, ok)
 	}
-	if a != nil {
-		t.Fatal("waitForTracks returned an audio track that was never set")
+	if got := a.Codec().MimeType; got != pion.MimeTypeOpus {
+		t.Errorf("reserved track codec = %s, want %s", got, pion.MimeTypeOpus)
 	}
-	if elapsed := time.Since(start); elapsed < 100*time.Millisecond {
-		t.Errorf(
-			"waitForTracks returned after %s, want it to wait out the %s audio grace first",
-			elapsed,
-			100*time.Millisecond,
-		)
+	// Same scheduler margin as the both-ready case. It does not permit the
+	// retired two-second grace or a wait for this call's one-second timeout.
+	if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
+		t.Errorf("waitForTracks took %s with live video and no source audio, want immediate readiness", elapsed)
 	}
 }
 
