@@ -287,23 +287,40 @@ func TestOperatorTakeover_DefersWhileAHumanDrivesTheOperatorsTab(t *testing.T) {
 	// (2026-09-11): while the wheel is held the agent opens a new tab rather
 	// than waiting, so this call must SUCCEED where every sibling defers.
 	//
-	// HAZARD, recorded deliberately rather than asserted away: the control
-	// lock is per TAB SET, not per tab (see controlGateEscapeHatchTools'
-	// doc comment), and OpenTab activates what it opens — so this is the agent
-	// changing the active tab of a set a human is driving. That is the cost of
-	// honouring D-G against a per-tab-set lock, and it is why the tab count
-	// below goes UP rather than staying put.
+	// ADR-085: the escape hatch's new tab goes to the set of the TURN, and
+	// the call carries its turn id (without one the call is refused). The turn-owned
+	// set is a set of its own — it is not the
+	// set a human is driving, so the old per-tab-set HAZARD above does not
+	// arise: opening the tab changes nothing the person is looking at.
 	openTab := &OpenTabTool{res: res}
-	openResult := openTab.Execute(tools.WithAgentID(context.Background(), "jim"), map[string]any{})
+	_, ownTabsBefore, _, err := m.ListTabsState(testSessionID)
+	require.NoError(t, err)
+	openResult := openTab.Execute(
+		tools.WithTurnID(tools.WithAgentID(context.Background(), "jim"), "takeover-turn"),
+		map[string]any{})
 	require.NotNil(t, openResult)
 	assert.NotContains(t, openResult.ForLLM, humanControlDeferralMarker,
 		"D-G: browser_open_tab is the escape hatch and must not defer while the wheel is held")
 	assert.False(t, openResult.IsError, "%s", openResult.ForLLM)
+	// FR-017: the new tab goes to the TURN's own set, never into the
+	// person's set a human is driving.
+	turnOwner, err := TabOwnerTurn("takeover-turn")
+	require.NoError(t, err, "the call's turn resolves to a tab-set owner")
+	_, turnTabs, _, err := m.ListTabsState(sessionKey(testKey, turnOwner))
+	require.NoError(t, err)
+	assert.Len(t, turnTabs, 1,
+		"D-G: the escape hatch's tab exists — in the set of the TURN")
+	// The person's set stays exactly as it was.
 	_, opTabsAfter, _, err := m.ListTabsState(operatorSet)
 	require.NoError(t, err)
-	assert.Len(t, opTabsAfter, 4,
-		"D-G: the escape hatch must really have produced a tab — a non-deferral that opened nothing "+
-			"would leave the agent exactly as stuck, with no error saying so")
+	assert.Len(t, opTabsAfter, 3,
+		"FR-017: the person's set must not grow — the escape hatch's tab is not theirs")
+	// And the agent's own session set is untouched too: the tab is the
+	// turn's, not the chat session's.
+	_, ownTabsAfter, _, err := m.ListTabsState(testSessionID)
+	require.NoError(t, err)
+	assert.Len(t, ownTabsAfter, len(ownTabsBefore),
+		"FR-017: the escape hatch's tab is the TURN's — the chat session's own set stays as it was")
 
 	// Once the human lets go, the take-over proceeds.
 	m.Live().ReleaseStoodDown(operatorSet) // ADR-085 FR-026a: a genuine release, not a bare lock release

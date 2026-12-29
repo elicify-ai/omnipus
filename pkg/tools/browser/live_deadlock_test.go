@@ -170,7 +170,7 @@ func stubLiveViewDocumentProtocol(lv *LiveView) *liveViewProtocolStub {
 		stub.record(method)
 		switch method {
 		case "Page.getFrameTree":
-			fixtureValue[*page.GetFrameTreeReturns](result).FrameTree = &page.FrameTree{
+			fixtureValue[*page.GetFrameTreeResult](result).FrameTree = &page.FrameTree{
 				Frame: &cdp.Frame{ID: "fixture-main", LoaderID: "fixture-loader"},
 			}
 		default:
@@ -178,9 +178,9 @@ func stubLiveViewDocumentProtocol(lv *LiveView) *liveViewProtocolStub {
 		}
 		return nil
 	})
-	lv.runCDP = func(ctx context.Context, _ time.Duration, actions ...chromedp.Action) error {
+	lv.runCDP = func(ctx context.Context, _ time.Duration, actions ...tabAction) error {
 		for _, action := range actions {
-			if err := action.Do(cdp.WithExecutor(ctx, executor)); err != nil {
+			if err := action.Do(ctx, executor); err != nil {
 				return err
 			}
 		}

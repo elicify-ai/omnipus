@@ -213,7 +213,6 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchEntry[] = [
   S('sandbox', 'Shell workspace limit', 'Where shell commands may run.'),
   S('sandbox', 'Allowed folders', 'Folders agents may use outside their working folder.'),
   S('sandbox', 'Internal network addresses', 'Private addresses agents may reach (SSRF protection).'),
-  S('sandbox', 'Network proxy for shell commands', 'Routes network calls from shell commands through the address rules.'),
   S('keys', 'Stored keys', 'Keys and secrets for agents and connectors.'),
   S('keys', 'Master key', 'Encrypts every stored key.'),
   // Programs keeps S1's layout and behaviour; its three setting rows carry

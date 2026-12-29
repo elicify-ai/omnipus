@@ -83,7 +83,6 @@ func pgLiveMuxRows() []pgLiveMuxRow {
 /api/v1/secrets
 /api/v1/secrets/
 /api/v1/security/audit-log
-/api/v1/security/exec-proxy-status
 /api/v1/security/permissions
 /api/v1/security/prompt-guard
 /api/v1/security/rate-limits

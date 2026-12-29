@@ -48,7 +48,6 @@ import (
 
 	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/page"
-	"github.com/chromedp/chromedp"
 	"github.com/stretchr/testify/require"
 )
 
@@ -92,9 +91,9 @@ func newDiscoveryFrameTreeStub() *discoveryFrameTreeStub {
 // pre-create it via the registry (create-or-reuse, live.go::view) exactly
 // like the second-registry fixture-isolation fix in live_deadlock_test.go.
 func (s *discoveryFrameTreeStub) bind(lv *LiveView) {
-	lv.runCDP = func(ctx context.Context, _ time.Duration, actions ...chromedp.Action) error {
+	lv.runCDP = func(ctx context.Context, _ time.Duration, actions ...tabAction) error {
 		for _, action := range actions {
-			if err := action.Do(cdp.WithExecutor(ctx, liveInputExecutor(s.serve))); err != nil {
+			if err := action.Do(ctx, liveInputExecutor(s.serve)); err != nil {
 				return err
 			}
 		}
@@ -113,7 +112,7 @@ func (s *discoveryFrameTreeStub) serve(_ context.Context, method string, _, resu
 	if failing {
 		return errors.New("discoveryFrameTreeStub: Page.getFrameTree discovery failed")
 	}
-	fixtureValue[*page.GetFrameTreeReturns](result).FrameTree = &page.FrameTree{
+	fixtureValue[*page.GetFrameTreeResult](result).FrameTree = &page.FrameTree{
 		Frame: &cdp.Frame{ID: "fixture-main", LoaderID: "fixture-loader"},
 	}
 	s.once.Do(func() { close(s.firstServe) })

@@ -6,9 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/page"
-	"github.com/chromedp/chromedp"
 )
 
 // Navigation is an escape from an unavailable picture, so Back must reach
@@ -21,11 +19,11 @@ func TestLiveInputBackWorksWithoutReadyPicture(t *testing.T) {
 				methods = append(methods, method)
 				switch method {
 				case "Page.getNavigationHistory":
-					r := fixtureValue[*page.GetNavigationHistoryReturns](result)
+					r := fixtureValue[*page.GetNavigationHistoryResult](result)
 					r.CurrentIndex = 1
 					r.Entries = []*page.NavigationEntry{{ID: 17}, {ID: 23}}
 				case "Page.navigateToHistoryEntry":
-					if id := fixtureValue[*page.NavigateToHistoryEntryParams](params).EntryID; id != 17 {
+					if id := fixtureValue[page.NavigateToHistoryEntryParams](params).EntryID; id != 17 {
 						t.Fatalf("Back chose entry %d, want 17", id)
 					}
 				default:
@@ -33,9 +31,9 @@ func TestLiveInputBackWorksWithoutReadyPicture(t *testing.T) {
 				}
 				return nil
 			})
-			lv := newNavigateTestLiveView(t, func(ctx context.Context, _ time.Duration, actions ...chromedp.Action) error {
+			lv := newNavigateTestLiveView(t, func(ctx context.Context, _ time.Duration, actions ...tabAction) error {
 				for _, action := range actions {
-					if err := action.Do(cdp.WithExecutor(ctx, executor)); err != nil {
+					if err := action.Do(ctx, executor); err != nil {
 						return err
 					}
 				}

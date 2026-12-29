@@ -11,6 +11,8 @@ package tools
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sort"
@@ -76,6 +78,19 @@ type memoryRateLimiterAware interface {
 // Precedent: mediaStoreAware/auditLoggerAware/memoryRateLimiterAware above.
 type argsNormalizer interface {
 	NormalizeArgs(args map[string]any) map[string]any
+}
+
+// argumentRefuser is implemented by a tool family that words the refusal of an
+// unknown option itself. nil means nothing to refuse; the general check runs
+// afterwards either way.
+type argumentRefuser interface {
+	RefuseArguments(tool Tool, args map[string]any) *ToolResult
+}
+
+// toolExecutor is implemented by a tool family that adds something around every
+// call of its tools. It calls tool.Execute itself, exactly once.
+type toolExecutor interface {
+	ExecuteTool(ctx context.Context, tool Tool, args map[string]any) *ToolResult
 }
 
 func NewToolRegistry() *ToolRegistry {
@@ -554,6 +569,107 @@ func RetiredToolMessage(name, canonical string) string {
 	return fmt.Sprintf("tool %q was renamed to %q — call %q instead", name, canonical, canonical)
 }
 
+// CheckArguments runs the argument checks of ExecuteWithContext without running
+// the tool. It returns the refusal the call would get, or nil.
+func (r *ToolRegistry) CheckArguments(name string, args map[string]any) *ToolResult {
+	tool, ok := r.Get(name)
+	if !ok {
+		return unknownTool(name)
+	}
+	if refusal := ToolArgumentRefusal(tool, args); refusal != nil {
+		return refusal
+	}
+	if _, err := RecordArguments(tool, args); err != nil {
+		return RedactionRefusal(tool, err)
+	}
+	_, refusal := prepareArguments(tool, name, args)
+	return refusal
+}
+
+// unknownTool is the result for a name that is not registered.
+func unknownTool(name string) *ToolResult {
+	if canonical, retired := retiredToolCanonicalNames[name]; retired {
+		logger.WarnCF("tool", "Tool call used a retired name",
+			map[string]any{
+				"tool":      name,
+				"canonical": canonical,
+			})
+		return ErrorResult(RetiredToolMessage(name, canonical)).
+			WithError(fmt.Errorf("tool %q was renamed to %q", name, canonical))
+	}
+	logger.ErrorCF("tool", "Tool not found",
+		map[string]any{
+			"tool": name,
+		})
+	return ErrorResult(fmt.Sprintf("tool %q not found", name)).WithError(fmt.Errorf("tool not found"))
+}
+
+// prepareArguments returns the arguments the tool will run with, or the refusal
+// that stands in for the run.
+func prepareArguments(tool Tool, name string, args map[string]any) (map[string]any, *ToolResult) {
+	// Give the tool a chance to normalise a near-miss in its own arguments
+	// BEFORE schema validation runs (argsNormalizer, see its doc above) —
+	// opt-in per tool, no effect on any tool that does not implement it.
+	if normalizer, ok := tool.(argsNormalizer); ok {
+		args = normalizer.NormalizeArgs(args)
+	}
+
+	// Recover arguments corrupted by a model that leaked its tool-call
+	// template control tokens into a string value (A1 — see argrepair.go).
+	// Runs before validation so a recoverable call (e.g. op="create_view"
+	// with `type` swallowed into op's value) is repaired into the call the
+	// model meant, rather than rejected with an unusable enum error. A no-op
+	// for every well-formed call: nothing fires unless a value carries BOTH a
+	// literal <arg_key>/<arg_value> template tag AND a per-call hex sentinel —
+	// the fingerprint of a genuine leak, so a legitimate value that merely
+	// mentions the tag is left untouched (A1).
+	if repaired, ok := repairLeakedToolArgs(args); ok {
+		if name == channelOutboundToolName {
+			// The approval card of this tool shows exactly this one setting,
+			// so what runs must be what the card showed. A repair here would
+			// run a change nobody saw; the model has to make a new,
+			// well-formed call.
+			logger.WarnCF("tool", "refused repair of a call that runs only exactly as asked",
+				map[string]any{"tool": name})
+			return nil, exactArgumentsRepairRefusal(tool, name)
+		}
+		args = repaired
+		logger.WarnCF("tool", "repaired leaked tool-call template tokens in arguments",
+			map[string]any{"tool": name})
+	}
+
+	// A read tool's `fields` argument is checked by the one shared helper
+	// before generic schema validation, so the agent sees the §7.13 text
+	// (tool-parity spec r17, scenario 20.10) rather than the generic refusal,
+	// and the tool's Execute is not reached on a bad selection.
+	if selecting, ok := tool.(FieldSelecting); ok {
+		if _, refusal := ValidateFieldsArg(args, selecting.FieldSpecFor(args)); refusal != nil {
+			return nil, refusal
+		}
+	}
+
+	if refuser, ok := tool.(argumentRefuser); ok {
+		if refusal := refuser.RefuseArguments(tool, args); refusal != nil {
+			return nil, refusal
+		}
+	}
+
+	// Validate arguments against the tool's declared schema.
+	if err := validateToolArgs(tool.Parameters(), args); err != nil {
+		logger.WarnCF("tool", "Tool argument validation failed",
+			map[string]any{"tool": name, "error": err.Error()})
+		refusal := ErrorResult(fmt.Sprintf("invalid arguments for tool %q: %s", name, err)).
+			WithError(fmt.Errorf("argument validation failed: %w", err))
+		if _, isChange := tool.(ChangeTool); isChange {
+			// The tool never ran, so nothing was saved: a change tool's refusal
+			// carries the FR-030 envelope here too (WU-3 CHECK F01).
+			refusal = FinalizeChangeResult(name, refusal)
+		}
+		return nil, refusal
+	}
+	return args, nil
+}
+
 // ExecuteWithContext executes a tool with channel/chatID context and optional async callback.
 // If the tool implements AsyncExecutor and a non-nil callback is provided,
 // ExecuteAsync is called instead of Execute — the callback is a parameter,
@@ -595,74 +711,11 @@ func (r *ToolRegistry) ExecuteWithContext(
 	r.mu.RUnlock()
 
 	if !ok {
-		if canonical, retired := retiredToolCanonicalNames[name]; retired {
-			logger.WarnCF("tool", "Tool call used a retired name",
-				map[string]any{
-					"tool":      name,
-					"canonical": canonical,
-				})
-			return ErrorResult(RetiredToolMessage(name, canonical)).
-				WithError(fmt.Errorf("tool %q was renamed to %q", name, canonical))
-		}
-		logger.ErrorCF("tool", "Tool not found",
-			map[string]any{
-				"tool": name,
-			})
-		return ErrorResult(fmt.Sprintf("tool %q not found", name)).WithError(fmt.Errorf("tool not found"))
+		return unknownTool(name)
 	}
 
-	// Give the tool a chance to normalise a near-miss in its own arguments
-	// BEFORE schema validation runs (argsNormalizer, see its doc above) —
-	// opt-in per tool, no effect on any tool that does not implement it.
-	if normalizer, ok := tool.(argsNormalizer); ok {
-		args = normalizer.NormalizeArgs(args)
-	}
-
-	// Recover arguments corrupted by a model that leaked its tool-call
-	// template control tokens into a string value (A1 — see argrepair.go).
-	// Runs before validation so a recoverable call (e.g. op="create_view"
-	// with `type` swallowed into op's value) is repaired into the call the
-	// model meant, rather than rejected with an unusable enum error. A no-op
-	// for every well-formed call: nothing fires unless a value carries BOTH a
-	// literal <arg_key>/<arg_value> template tag AND a per-call hex sentinel —
-	// the fingerprint of a genuine leak, so a legitimate value that merely
-	// mentions the tag is left untouched (A1).
-	if repaired, ok := repairLeakedToolArgs(args); ok {
-		if IsAlwaysAsk(name) {
-			// Channels security S1: an always-ask call executes exactly the
-			// arguments the person approved. A repair here would run an
-			// operation nobody saw on the card, so refuse it; the model must
-			// make a new, well-formed call that gets its own fresh approval.
-			logger.WarnCF("tool", "refused repair of an approved always-ask call",
-				map[string]any{"tool": name})
-			return alwaysAskRepairRefusal(tool, name)
-		}
-		args = repaired
-		logger.WarnCF("tool", "repaired leaked tool-call template tokens in arguments",
-			map[string]any{"tool": name})
-	}
-
-	// A read tool's `fields` argument is checked by the one shared helper
-	// before generic schema validation, so the agent sees the §7.13 text
-	// (tool-parity spec r17, scenario 20.10) rather than the generic refusal,
-	// and the tool's Execute is not reached on a bad selection.
-	if selecting, ok := tool.(FieldSelecting); ok {
-		if _, refusal := ValidateFieldsArg(args, selecting.FieldSpecFor(args)); refusal != nil {
-			return refusal
-		}
-	}
-
-	// Validate arguments against the tool's declared schema.
-	if err := validateToolArgs(tool.Parameters(), args); err != nil {
-		logger.WarnCF("tool", "Tool argument validation failed",
-			map[string]any{"tool": name, "error": err.Error()})
-		refusal := ErrorResult(fmt.Sprintf("invalid arguments for tool %q: %s", name, err)).
-			WithError(fmt.Errorf("argument validation failed: %w", err))
-		if _, isChange := tool.(ChangeTool); isChange {
-			// The tool never ran, so nothing was saved: a change tool's refusal
-			// carries the FR-030 envelope here too (WU-3 CHECK F01).
-			refusal = FinalizeChangeResult(name, refusal)
-		}
+	args, refusal := prepareArguments(tool, name, args)
+	if refusal != nil {
 		return refusal
 	}
 
@@ -703,6 +756,9 @@ func (r *ToolRegistry) ExecuteWithContext(
 				})
 			invoked = true
 			result = asyncExec.ExecuteAsync(ctx, args, asyncCallback)
+		} else if family, ok := tool.(toolExecutor); ok {
+			invoked = true
+			result = family.ExecuteTool(ctx, tool, args)
 		} else {
 			invoked = true
 			result = tool.Execute(ctx, args)
@@ -1106,4 +1162,32 @@ func (r *ToolRegistry) GetAll() []Tool {
 		}
 	}
 	return tools
+}
+
+// channelOutboundToolName is the one tool whose damaged arguments are refused
+// instead of repaired (prepareArguments).
+const channelOutboundToolName = "set_channel_outbound"
+
+// exactArgumentsRepairRefusal is the refusal of a call that runs only exactly
+// as asked when its arguments would need template-token repair: nothing runs
+// and nothing is saved. A change tool's refusal carries the outcome envelope.
+func exactArgumentsRepairRefusal(tool Tool, name string) *ToolResult {
+	const message = "the arguments contain leaked tool-call template text and would have to be rewritten " +
+		"before it runs; this tool runs only exactly what was asked for, so nothing was saved"
+	raw, err := json.Marshal(map[string]any{
+		"success": false,
+		"error": map[string]any{
+			"code":       "INVALID_INPUT",
+			"message":    message,
+			"suggestion": "Make the call again with clean arguments",
+		},
+	})
+	if err != nil {
+		raw = []byte(`{"success":false,"error":{"code":"INVALID_INPUT"}}`)
+	}
+	refusal := ErrorResult(string(raw)).WithError(errors.New("arguments of an exact call needed repair"))
+	if _, isChange := tool.(ChangeTool); isChange {
+		refusal = FinalizeChangeResult(name, refusal)
+	}
+	return refusal
 }

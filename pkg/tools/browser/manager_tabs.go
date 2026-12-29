@@ -6,9 +6,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/emulation"
 	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/cdproto/target"
@@ -107,7 +109,7 @@ func (m *BrowserManager) createTab(parentCtx context.Context, targetID target.ID
 		// openNewTab works around was measured on targets created over CDP, not
 		// on these.
 		ctx, cancel = chromedp.NewContext(parentCtx, chromedp.WithTargetID(targetID))
-		if err := runFirstAttachContext(parentCtx, func() error { return chromedp.Run(ctx) }, firstAttachTimeout); err != nil {
+		if err := runFirstAttachContext(parentCtx, func() error { return chromedp.Do(ctx) }, firstAttachTimeout); err != nil {
 			cancel()
 			return nil, err
 		}
@@ -122,15 +124,16 @@ func (m *BrowserManager) createTab(parentCtx context.Context, targetID target.ID
 		}
 	}
 
-	// Best-effort stealth on a bounded timeout CHILD of ctx — safe because
+	// Best-effort, on a bounded timeout CHILD of ctx — safe because
 	// canceling a child of an already-bound target does NOT tear the tab
 	// down. Never fatal to tab creation.
-	applyStealth(ctx, m.PageTimeout())
+	removeHeadlessToken(ctx, m.PageTimeout())
 
 	resolvedID := targetID
 	if cc := chromedp.FromContext(ctx); cc != nil && cc.Target != nil && cc.Target.TargetID != "" {
 		resolvedID = cc.Target.TargetID
 	}
+	m.announceTab(ctx, resolvedID)
 
 	// Land a BRAND-NEW tab on the start page. chromedp.NewContext opens a bare
 	// about:blank, which reads as a broken panel on this surface (see
@@ -192,7 +195,7 @@ func (m *BrowserManager) navigateNewTabToStartPage(ctx context.Context, targetID
 		err = fn(ctx, start) // test seam — see navigateFn's doc comment
 	} else {
 		navCtx, navCancel := context.WithTimeout(ctx, m.PageTimeout())
-		err = chromedp.Run(navCtx, chromedp.Navigate(start))
+		err = chromedp.Do(navCtx, chromedp.Navigate(start))
 		navCancel()
 	}
 	if err != nil {
@@ -208,14 +211,8 @@ func (m *BrowserManager) navigateNewTabToStartPage(ctx context.Context, targetID
 func refreshTabMeta(tabCtx context.Context, timeout time.Duration) (title, url string) {
 	ctx, cancel := context.WithTimeout(tabCtx, timeout)
 	defer cancel()
-	_ = chromedp.Run(
-		ctx,
-		chromedp.ActionFunc(func(ctx context.Context) error {
-			_ = chromedp.Title(&title).Do(ctx)
-			_ = chromedp.Location(&url).Do(ctx)
-			return nil
-		}),
-	)
+	_ = runTab(ctx, tabRead(chromedp.Title(), &title))
+	_ = runTab(ctx, tabRead(chromedp.Location(), &url))
 	return title, url
 }
 
@@ -294,9 +291,9 @@ const (
 	// TabStateOpen — a live tab set with at least one tab in it.
 	TabStateOpen TabState = "open"
 	// TabStateEmpty — a live tab set that currently holds no tabs. Reachable
-	// in production through CloseTab's last-tab path (it empties se.tabs and
-	// then calls createFirstTab to restore the never-zero invariant; a failed
-	// replacement leaves the entry live and empty until the reaper takes it).
+	// in production when the tabs of the set were closed in Chrome itself: the
+	// entry stays live and empty until the next call opens a tab or the reaper
+	// takes it.
 	TabStateEmpty TabState = "empty"
 )
 
@@ -349,7 +346,11 @@ func (m *BrowserManager) ListTabs(sessionID string) (tabs []Tab, activeIdx int, 
 // (live-measured 2026-08-03; the three-way desync where the tab strip said one
 // tab, the URL bar said another, and the pixels showed a third).
 func (m *BrowserManager) SwitchTab(sessionID string, index int) (Tab, error) {
-	release, admissionErr := m.acquireLegacyTabCommand(sessionID)
+	return m.switchTab(context.Background(), sessionID, index)
+}
+
+func (m *BrowserManager) switchTab(caller context.Context, sessionID string, index int) (Tab, error) {
+	release, admissionErr := m.acquireTabCommand(caller, sessionID)
 	if admissionErr != nil {
 		return Tab{}, admissionErr
 	}
@@ -462,8 +463,11 @@ func (m *BrowserManager) recaptureForTabChange(sessionID string) {
 // WebRTC capture's own tab resolution degrades to its previous behavior.
 // Runs with NO BrowserManager lock held — the same ADR-038 rule every other
 // CDP call in this file follows.
+//
+// A turn's own extra tab only gets the second half, focus: the tab in front stays
+// the one the person looks at (see bringPersonTabToFront).
 func (m *BrowserManager) activateTabInChrome(tabCtx context.Context, sessionID string, index int) {
-	if err := m.runTabFocusCDP(tabCtx, foregroundTabActions()...); err != nil {
+	if err := m.runTabFocusCDP(tabCtx, activeTabActions(sessionID)...); err != nil {
 		logger.WarnCF(
 			"browser",
 			"switch tab: bring new active tab to front failed (WebRTC capture may keep streaming the previous tab)",
@@ -516,10 +520,24 @@ func (m *BrowserManager) releaseTabFocusInChrome(tabCtx context.Context, session
 // makes the tab the encoder re-binds to indistinguishable from the tab capture
 // started on. The measured win is on the other side: see
 // releaseTabFocusInChrome.
-func foregroundTabActions() []chromedp.Action {
-	return []chromedp.Action{
-		page.BringToFront(),
-		emulation.SetFocusEmulationEnabled(true),
+func foregroundTabActions() []tabAction {
+	return append([]tabAction{newTabCommand(page.BringToFront, cdp.Empty{})}, focusedTabActions()...)
+}
+
+// activeTabActions is what the active tab of sessionID gets. A turn's own tabs
+// work without coming to front, because a person looks at another one.
+func activeTabActions(sessionID string) []tabAction {
+	if isTurnTabSet(sessionID) {
+		return focusedTabActions()
+	}
+	return foregroundTabActions()
+}
+
+// focusedTabActions makes a tab draw and take input as if it were in front,
+// without bringing it there.
+func focusedTabActions() []tabAction {
+	return []tabAction{
+		newTabCommand(emulation.SetFocusEmulationEnabled, emulation.SetFocusEmulationEnabledParams{Enabled: true}),
 	}
 }
 
@@ -527,9 +545,9 @@ func foregroundTabActions() []chromedp.Action {
 // half — see releaseTabFocusInChrome. There is deliberately no
 // "send to back" counterpart to Page.bringToFront: Chrome has no such call,
 // and bringing the NEW tab to front is what backgrounds the old one.
-func backgroundTabActions() []chromedp.Action {
-	return []chromedp.Action{
-		emulation.SetFocusEmulationEnabled(false),
+func backgroundTabActions() []tabAction {
+	return []tabAction{
+		newTabCommand(emulation.SetFocusEmulationEnabled, emulation.SetFocusEmulationEnabledParams{Enabled: false}),
 	}
 }
 
@@ -538,9 +556,9 @@ func backgroundTabActions() []chromedp.Action {
 // call in this file follows). A dead or nil tab context is skipped rather than
 // dispatched: in production that is a guaranteed PageTimeout stall for a tab
 // that cannot be focused anyway.
-func (m *BrowserManager) runTabFocusCDP(tabCtx context.Context, actions ...chromedp.Action) error {
+func (m *BrowserManager) runTabFocusCDP(tabCtx context.Context, actions ...tabAction) error {
 	if tabCtx == nil || tabCtx.Err() != nil {
-		return nil
+		return nil //nolint:nilerr // A tab that is gone needs no focus, see above.
 	}
 	m.mu.Lock()
 	fn := m.tabFocusFn
@@ -570,9 +588,54 @@ func (m *BrowserManager) runTabFocusCDP(tabCtx context.Context, actions ...chrom
 	if c == nil || c.Target == nil {
 		return nil
 	}
-	runCtx, cancel := context.WithTimeout(tabCtx, m.PageTimeout())
-	defer cancel()
-	return chromedp.Run(runCtx, actions...)
+	run := func(tab context.Context, actions []tabAction) error {
+		runCtx, cancel := context.WithTimeout(tab, m.PageTimeout())
+		defer cancel()
+		return runTab(runCtx, actions...)
+	}
+	later := actions
+	if missingPage(tabCtx) == nil {
+		if !m.dialogOpenIn(c.Target.TargetID) {
+			return run(tabCtx, actions)
+		}
+		// The browser itself puts a tab in front. The focus is up to the page, and a page
+		// behind a dialog answers only when the dialog closes.
+		focus := slices.IndexFunc(actions, func(a tabAction) bool {
+			_, ok := commandParams[emulation.SetFocusEmulationEnabledParams](a)
+			return ok
+		})
+		if focus < 0 {
+			return run(tabCtx, actions)
+		}
+		if focus > 0 {
+			if err := run(tabCtx, actions[:focus]); err != nil {
+				return err
+			}
+		}
+		later = actions[focus:]
+	}
+	// The browser does it when the next page of that tab is there or the dialog closes.
+	// Nobody waits for it: the agent may be leaving the tab because of that. So it
+	// must not end with the call either.
+	go func() {
+		if err := run(context.WithoutCancel(tabCtx), later); err != nil {
+			logger.DebugCF("browser", "A tab that doesn't answer now has not confirmed its change of focus",
+				map[string]any{"error": err.Error()})
+		}
+	}()
+	return nil
+}
+
+// dialogOpenIn reports whether a dialog holds up the page of tab id.
+func (m *BrowserManager) dialogOpenIn(id target.ID) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, se := range m.sessions {
+		if se != nil && se.pendingDialogs[id] != nil {
+			return true
+		}
+	}
+	return false
 }
 
 // CloseTab closes tab `index` in sessionID's browsing context (cancels its
@@ -586,55 +649,102 @@ func (m *BrowserManager) runTabFocusCDP(tabCtx context.Context, actions ...chrom
 // the new last tab if the closed tab was the set's last). NEVER leaves the
 // browsing context with zero tabs (ADR-041 D3/Consequences) — closing the
 // last remaining tab opens a fresh blank replacement in the SAME
-// still-running browser instead (via createFirstTab's reuse path — see its
-// doc comment), which DOES talk to CDP and therefore runs with no
-// BrowserManager lock held, mirroring Session()'s discipline.
+// still-running browser first (replaceLastTab), which DOES talk to CDP and
+// therefore runs with no BrowserManager lock held, mirroring Session()'s
+// discipline.
 func (m *BrowserManager) CloseTab(sessionID string, index int) (tabs []Tab, activeIdx int, err error) {
-	release, admissionErr := m.acquireLegacyTabCommand(sessionID)
+	return m.closeTab(context.Background(), sessionID, index)
+}
+
+func (m *BrowserManager) closeTab(
+	caller context.Context, sessionID string, index int,
+) (tabs []Tab, activeIdx int, err error) {
+	return m.closeTabWhere(caller, sessionID, func(*sessionEntry) int { return index }, nil)
+}
+
+// tabsBefore is what a tab set held before a call opened a tab in it.
+type tabsBefore struct {
+	tabs   []*tabEntry
+	active *tabEntry
+}
+
+func (m *BrowserManager) tabsBeforeOpening(sessionID string) tabsBefore {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	se := m.sessions[sessionID]
+	if se == nil {
+		return tabsBefore{}
+	}
+	return tabsBefore{slices.Clone(se.tabs), se.active()}
+}
+
+// closeOpenedTab closes the tab of opened again, which a call has just opened, and
+// goes back to the tab that was active before. It reports whether it did: a tab
+// that was there before stays open.
+func (m *BrowserManager) closeOpenedTab(opened context.Context, sessionID string, before tabsBefore) bool {
+	_, _, err := m.closeTabWhere(context.Background(), sessionID, func(se *sessionEntry) int {
+		return slices.IndexFunc(se.tabs, func(t *tabEntry) bool { return t.ctx == opened && !slices.Contains(before.tabs, t) })
+	}, before.active)
+	if err != nil {
+		logger.WarnCF("browser", "The tab that a call had just opened could not be closed",
+			map[string]any{"session_id": sessionID, "error": err.Error()})
+	}
+	return err == nil
+}
+
+// closeTabWhere closes the tab whose index find returns; find runs with m.mu
+// held. If that was the active tab, next becomes active when it is still there.
+func (m *BrowserManager) closeTabWhere(
+	caller context.Context, sessionID string, find func(*sessionEntry) int, next *tabEntry,
+) (tabs []Tab, activeIdx int, err error) {
+	if isTurnTabSet(sessionID) {
+		defer m.bringPersonTabToFront() // the replacement of a last tab comes up in front
+	}
+	release, admissionErr := m.acquireTabCommand(caller, sessionID)
 	if admissionErr != nil {
 		return nil, 0, admissionErr
 	}
 	defer release()
 
 	m.mu.Lock()
+	index := -1
+	if se := m.sessions[sessionID]; se != nil {
+		index = find(se)
+	}
 	se, lerr := m.lookupTabLocked(sessionID, index)
 	if lerr != nil {
 		m.mu.Unlock()
 		return nil, 0, lerr
 	}
 
+	closing := se.tabs[index]
 	if len(se.tabs) == 1 {
-		closing := se.tabs[0]
-		// Clear the tab set but keep the sessionEntry — and, critically, its
-		// still-running se.browserCtx/browserCancel — in m.sessions. The
-		// ADR-041 D3 "never leaves zero tabs" invariant is restored by
-		// createFirstTab below, which REUSES this same browserCtx instead of
-		// tearing the whole browsing context down and relaunching a second
-		// Chromium on the fixed debug port (which would fail to bind — see
-		// bootstrapBrowserCtx's doc comment). A concurrent OpenTab/Session()
-		// call that observes se.tabs momentarily empty converges on the same
-		// createFirstTab pending-dedup gate (ADR-041 fix F1) instead of racing
-		// this replacement.
-		se.tabs = nil
 		m.mu.Unlock()
-
-		closing.cancel() // closes only THIS target; the browser (browserCtx) lives on
-		if cerr := m.createFirstTab(sessionID); cerr != nil {
-			return nil, 0, fmt.Errorf("browser: closed last tab but failed to open a replacement: %w", cerr)
+		// Without asking for memory: closing a page is how it is freed, and the number
+		// of tabs stays the same.
+		ctx, stop, err := m.startupContextUnderGate(caller, sessionID)
+		if err != nil {
+			return nil, 0, err
 		}
-
-		m.mu.Lock()
-		newSE := m.sessions[sessionID]
-		tabs = snapshotTabsLocked(newSE)
-		activeIdx = newSE.activeIdx
-		m.mu.Unlock()
-
+		defer stop()
+		tabs, activeIdx, err = m.replaceLastTab(ctx, sessionID, se, closing)
+		switch {
+		case tabs == nil && sessionStartupError(ctx) != nil:
+			return nil, 0, sessionStartupError(ctx)
+		case tabs == nil:
+			return nil, 0, fmt.Errorf("the last tab was not closed, because no new one could be opened in its place: %w", err)
+		case err != nil && ctx.Err() == nil:
+			logger.WarnCF("browser", "The tab that replaced a closed one could not be brought to the front",
+				map[string]any{"session_id": sessionID, "error": err.Error()})
+		}
 		return tabs, activeIdx, nil
 	}
 
-	closing := se.tabs[index]
 	se.tabs = append(se.tabs[:index], se.tabs[index+1:]...)
+	back := slices.Index(se.tabs, next)
 	switch {
+	case se.activeIdx == index && back >= 0:
+		se.activeIdx = back
 	case se.activeIdx == index && index >= len(se.tabs):
 		// Closed the active tab AND it was the set's last slot — fall back
 		// to the new last tab.
@@ -647,7 +757,7 @@ func (m *BrowserManager) CloseTab(sessionID string, index int) (tabs []Tab, acti
 	}
 	// ADR-041 fix F3: if the closed tab was tab 0, the tab that slid into
 	// index 0 needs the passive Target.targetCreated listener re-armed on
-	// it — chromedp.ListenTarget's registration is scoped to the ctx it was
+	// it — listenTab's registration is scoped to the ctx it was
 	// given, so closing tab 0 silently ended the listener forever otherwise.
 	// A no-op (cheap targetID comparison) when index != 0.
 	m.installTargetListenerLocked(sessionID, se)
@@ -688,12 +798,23 @@ func (m *BrowserManager) CloseTab(sessionID string, index int) (tabs []Tab, acti
 // it active, subject to the FR-060 memory gate (ADR-041 D3). Creates the browsing context
 // if it doesn't exist yet, mirroring Session()'s lazy-creation semantics.
 func (m *BrowserManager) OpenTab(sessionID string) (Tab, error) {
-	release, admissionErr := m.acquireLegacyTabCommand(sessionID)
+	return m.openTab(context.Background(), sessionID)
+}
+
+// openTab is OpenTab with a caller: when caller ends, a tab that is still
+// opening is closed again instead of being added to the set.
+func (m *BrowserManager) openTab(caller context.Context, sessionID string) (Tab, error) {
+	if isTurnTabSet(sessionID) {
+		// The tab opens in the background. This is for a browser that shows it in
+		// front all the same, also when it then fails to open.
+		defer m.bringPersonTabToFront()
+	}
+	release, admissionErr := m.acquireTabCommand(caller, sessionID)
 	if admissionErr != nil {
 		return Tab{}, admissionErr
 	}
 	defer release()
-	startupCtx, stopStartup, startupErr := m.startupContextUnderGate(context.Background(), sessionID)
+	startupCtx, stopStartup, startupErr := m.startupContextUnderGate(caller, sessionID)
 	if startupErr != nil {
 		return Tab{}, startupErr
 	}
@@ -716,7 +837,7 @@ func (m *BrowserManager) OpenTab(sessionID string) (Tab, error) {
 		// last-tab-replacement race for this sessionID can't each
 		// independently create a tab and blindly overwrite
 		// m.sessions[sessionID] (ADR-041 fix F1).
-		if err := m.createFirstTab(sessionID); err != nil {
+		if err := m.createFirstTab(startupCtx, sessionID); err != nil {
 			return Tab{}, err
 		}
 		return m.activeTabSnapshot(sessionID)
@@ -751,7 +872,7 @@ func (m *BrowserManager) OpenTab(sessionID string) (Tab, error) {
 		// concurrent recreation/reuse (ADR-041 fix F1, extended for
 		// browserCtx reuse — see createFirstTab's doc comment).
 		m.mu.Unlock()
-		if err := m.createFirstTab(sessionID); err != nil {
+		if err := m.createFirstTab(startupCtx, sessionID); err != nil {
 			return Tab{}, err
 		}
 		return m.activeTabSnapshot(sessionID)
@@ -759,7 +880,7 @@ func (m *BrowserManager) OpenTab(sessionID string) (Tab, error) {
 	browserCtx := se.browserCtx
 	m.mu.Unlock()
 
-	newTab, err := m.createTab(browserCtx, "")
+	newTab, err := m.createLiveTab(startupCtx, browserCtx)
 	m.mu.Lock()
 	se = m.sessions[sessionID]
 	if se != expected {
@@ -806,6 +927,22 @@ func (m *BrowserManager) OpenTab(sessionID string) (Tab, error) {
 
 	m.notifyTabsChanged(sessionID, tabs, activeIdx)
 	return tabs[activeIdx], nil
+}
+
+// activeTabContext is the context of the active tab of sessionID. Unlike Session
+// it opens no tab: a tab that is gone is an error.
+func (m *BrowserManager) activeTabContext(sessionID string) (context.Context, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	se, ok := m.sessions[sessionID]
+	if !ok {
+		return nil, fmt.Errorf("no browser session %q", sessionID)
+	}
+	tab := se.active()
+	if tab == nil || tab.ctx == nil || tab.ctx.Err() != nil {
+		return nil, fmt.Errorf("the tab is no longer alive")
+	}
+	return tab.ctx, nil
 }
 
 // activeTabSnapshot returns the current active-tab snapshot for sessionID.
@@ -867,6 +1004,10 @@ const (
 func (m *BrowserManager) adoptTargetForSession(sessionID string, targetID target.ID, owner *sessionEntry) (tabAdoptResult, error) {
 	if targetID == "" {
 		return tabAdoptResult{}, nil
+	}
+	if isTurnTabSet(sessionID) {
+		// The browser shows a new window in front, also one that can't be adopted.
+		defer m.bringPersonTabToFront()
 	}
 
 	m.mu.Lock()
@@ -1226,15 +1367,11 @@ type ReconcileOutcome struct {
 // (see ReconcileOutcome's doc comment) — a click that spawns two new targets
 // where one adopts and the other is stranded reports BOTH.
 func (m *BrowserManager) ReconcileTabs(sessionID string) (ReconcileOutcome, error) {
-	return m.reconcileTabs(sessionID, nil)
-}
-
-func (m *BrowserManager) reconcileTabs(sessionID string, before *clickTabSnapshot) (ReconcileOutcome, error) {
 	infos, tracked, owner, err := m.reconcileTargetSnapshot(sessionID)
 	if err != nil {
 		return ReconcileOutcome{}, err
 	}
-	return m.reconcileListedTabs(sessionID, infos, tracked, owner, before)
+	return m.reconcileListedTabs(sessionID, infos, tracked, owner, nil)
 }
 
 func (m *BrowserManager) reconcileListedTabs(sessionID string, infos []*target.Info, tracked map[target.ID]struct{}, owner *sessionEntry, before *clickTabSnapshot) (ReconcileOutcome, error) {
@@ -1311,7 +1448,7 @@ func (m *BrowserManager) reconcileListedTabs(sessionID string, infos []*target.I
 // target-created listener to se's CURRENT root tab (se.tabs[0]) if it isn't
 // already installed there. Installed once at browsing-context creation and
 // RE-ARMED whenever tab 0 itself is closed (ADR-041 fix F3 — see
-// sessionEntry.listenerTarget's doc comment for why: chromedp.ListenTarget's
+// sessionEntry.listenerTarget's doc comment for why: listenTab's
 // registration is scoped to the ctx it was given, so closing the tab that
 // ctx belongs to silently ends the listener forever unless something
 // re-installs it on whichever tab becomes the new tab 0). chromedp enables
@@ -1319,9 +1456,8 @@ func (m *BrowserManager) reconcileListedTabs(sessionID string, infos []*target.I
 // browser-global, so installing this listener on every tab would multiply
 // duplicate (idempotently-handled by adoptTarget, but wasteful) events for
 // the same new target — hence exactly one tab at a time. Must be called with
-// m.mu held — chromedp.ListenTarget itself is a cheap, non-blocking,
-// lock-free append (mirrors how live.go's attach() calls it), never a CDP
-// round trip. A no-op (cheap targetID comparison) on every call site except
+// m.mu held — listenTab only registers on a tab that is already attached,
+// so it never waits for the browser. A no-op (cheap targetID comparison) on every call site except
 // the one where tab 0 actually just changed.
 func (m *BrowserManager) installTargetListenerLocked(sessionID string, se *sessionEntry) {
 	if len(se.tabs) == 0 {
@@ -1332,12 +1468,12 @@ func (m *BrowserManager) installTargetListenerLocked(sessionID string, se *sessi
 		return
 	}
 	se.listenerTarget = root.targetID
-	chromedp.ListenTarget(root.ctx, func(ev any) {
+	listenTab(root.ctx, func(ev any) {
 		m.handleTargetEvent(sessionID, ev)
 	})
 }
 
-// handleTargetEvent is the chromedp.ListenTarget callback for a browsing
+// handleTargetEvent is the listenTab callback for a browsing
 // context's currently-listener-holding tab (ADR-041 D2/D4). Per chromedp's
 // contract this runs SYNCHRONOUSLY on the CDP event-dispatch goroutine and
 // must never block or
@@ -1417,51 +1553,22 @@ func deHeadlessUA(ua string) string {
 	return strings.ReplaceAll(s, "Headless", "")
 }
 
-// stealthInitScript runs before any page script on every new document, hiding
-// the residual automation tells that survive the launch flags. Kept minimal
-// and side-effect-free so it can never break a page.
-// Each override is independently try/catch-wrapped so one failing (e.g. a
-// non-configurable property on a given Chrome build) never aborts the rest,
-// and webdriver is also deleted off the prototype as a fallback for builds
-// where the accessor lives there.
-//
-// Effectiveness caveat: the webdriver override lands on full-Chrome
-// --headless=new, but NOT on the bundled chrome-headless-shell (--headless=old,
-// what the installer fetches) — there navigator.webdriver is set
-// non-overridably by the shell, so it still reads true regardless of this
-// script or --disable-blink-features=AutomationControlled. Verified in the wild
-// that Google still loads without a CAPTCHA anyway (UA + IP dominate); a
-// hardcore detector could still flag the webdriver bit. Fully closing it would
-// require shipping full Chrome new-headless instead of chrome-headless-shell.
-const stealthInitScript = `(function(){` +
-	`try{Object.defineProperty(navigator,'webdriver',{get:function(){return undefined},configurable:true})}catch(e){}` +
-	`try{delete Navigator.prototype.webdriver}catch(e){}` +
-	`try{window.chrome=window.chrome||{runtime:{}}}catch(e){}` +
-	`try{Object.defineProperty(navigator,'languages',{get:function(){return['en-US','en']},configurable:true})}catch(e){}` +
-	`})();`
-
-// applyStealth best-effort reduces automation fingerprints on an already-bound
-// tab (see Session): it de-Headlesses the User-Agent and installs
-// stealthInitScript so navigator.webdriver et al. read like a normal browser.
-// Every step is best-effort — a failure must NEVER break tab creation, so the
-// whole thing runs on a bounded timeout child and only logs on failure. This
-// lowers the odds of a CAPTCHA but cannot beat datacenter-IP reputation.
-func applyStealth(tabCtx context.Context, timeout time.Duration) {
+// removeHeadlessToken takes the headless word out of the User-Agent of an
+// already-bound tab (see Session). It matters when the launch flag could not be
+// set because the browser's version is unknown. A failure must NEVER break tab
+// creation, so it runs on a bounded timeout child and only logs.
+func removeHeadlessToken(tabCtx context.Context, timeout time.Duration) {
 	ctx, cancel := context.WithTimeout(tabCtx, timeout)
 	defer cancel()
 	var ua string
-	if err := chromedp.Run(
-		ctx,
-		chromedp.ActionFunc(func(ctx context.Context) error {
-			_ = chromedp.Evaluate(`navigator.userAgent`, &ua).Do(ctx)
-			if clean := deHeadlessUA(ua); clean != "" && clean != ua {
-				_ = emulation.SetUserAgentOverride(clean).Do(ctx)
-			}
-			_, _ = page.AddScriptToEvaluateOnNewDocument(stealthInitScript).Do(ctx)
-			return nil
-		}),
-	); err != nil {
-		logger.WarnCF("browser", "stealth setup best-effort failed (tab still usable)",
+	if err := runTab(ctx, tabActionFunc(func(ctx context.Context, s cdp.Session) error {
+		_ = evaluateScript(`navigator.userAgent`, &ua).Do(ctx, s)
+		if clean := deHeadlessUA(ua); clean != "" && clean != ua {
+			_, _ = cdp.Call(ctx, s, emulation.SetUserAgentOverride, emulation.SetUserAgentOverrideParams{UserAgent: clean})
+		}
+		return nil
+	})); err != nil {
+		logger.WarnCF("browser", "removing the headless word from the user agent failed (tab still usable)",
 			map[string]any{"error": err.Error()})
 	}
 }

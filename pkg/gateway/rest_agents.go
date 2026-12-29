@@ -1378,7 +1378,7 @@ func (a *restAPI) deleteAgent(w http.ResponseWriter, r *http.Request, id string)
 	cascade := systools.RunAgentDeleteCascade(a.homePath, id, revision, a.deleteCascadeStore(),
 		func(sessionID string) string {
 			return a.stopBeforeDeleteFor(r.Context(), sessionID, actorUsername(r))
-		})
+		}, systools.WebsiteLoginCleanup(a.credStore, a.homePath, a.auditor, requestUsername(r), ""))
 	if cascade.CleanupFailed {
 		writeAgentDeletePartial(w, id, "cleanup", cascade.Warnings)
 		return
@@ -1397,8 +1397,7 @@ func (a *restAPI) deleteAgent(w http.ResponseWriter, r *http.Request, id string)
 		writeConfigurationMutationFailure(w, deletion)
 		return
 	}
-	// C-26: a deleted agent's timed allowances end with it, and its live
-	// egress tokens are revoked.
+	// C-26: a deleted agent's timed allowances end with it.
 	a.agentLoop.EndAgentAllowances(id)
 	// Tell the roster regression guard this shrink was INTENTIONAL before the
 	// reload below re-reads the store. Deleting the last agent legitimately

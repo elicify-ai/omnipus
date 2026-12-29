@@ -201,10 +201,12 @@ All keys in the table below are **whole seconds, written as a plain number** —
 | Config | Type | Default | Description |
 |--------|------|---------|-------------|
 | `tools.browser.idle_ttl` | int (seconds) | `300` (5 minutes) | How long one TAB may sit with nobody watching it and no tool touching it before it is closed. A negative value turns per-tab reaping off. |
-| `tools.browser.idle_close_ttl` | int (seconds) | `900` (15 minutes) | How long a whole BROWSER may sit with no tabs, nobody watching and nothing running before the Chrome process itself is closed. The profile stays on disk, so the workspace is still signed in next time. There is no way to switch this off: `0` and any negative value both mean "use the default", never "never close". |
+| `tools.browser.idle_close_ttl` | int (seconds) | `900` (15 minutes) | How long a whole BROWSER may sit with no tabs, nobody watching and nothing running before the Chrome process itself is closed. The profile stays on disk, but a website can expire its sign-in. There is no way to switch this off: `0` and any negative value both mean "use the default", never "never close". |
 | `tools.browser.cache_trim_interval` | int (seconds) | `3600` (1 hour) | How often closed profiles are swept for disposable browser cache. This is a sweep frequency, not a size limit — see [browser](../browser.md). |
 
 Both `tools.browser.idle_close_ttl` and `tools.browser.cache_trim_interval` take effect when you save settings; the gateway does not need a restart. Changing `tools.browser.idle_close_ttl` does not disturb a browser that is already open — it changes how long the next idle one is given. A change to `tools.browser.cache_trim_interval` is picked up by the running sweep within about fifteen seconds, including when you shorten it below the time already elapsed since the last sweep — in that case the next sweep runs almost immediately rather than waiting out the old, longer interval.
+
+Saving a changed setting under `tools.browser`, or a changed `gateway.port`, closes the open tabs if it changes the setup the browser runs with. These browser settings leave them open: `persist_session`, `idle_close_ttl`, `cache_trim_interval`, `actionability_gate`, and those that start with `webrtc_` or `warm_`. Setting `enabled` to `false` closes the browser. The profile is kept, but websites can expire a sign-in. A change of `profile_dir` takes effect after a restart and uses whatever is already stored there. Removing the last agent allowed to browse also closes the workspace's browser.
 
 ## Bash tool
 

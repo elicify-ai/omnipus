@@ -6,6 +6,7 @@ package browser
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 )
 
@@ -98,7 +99,7 @@ var ErrBrowsingDisabled = errors.New(
 // This type is the explicit carrier of the SESSION dimension that used to live
 // only in the accident of one BrowserManager per agent — FR-080.
 //
-// Two shapes, and deliberately no third:
+// Three shapes:
 //
 //	TabOwnerSession(transcriptSessionID)
 //	                        the tabs opened in that chat.  Visible and
@@ -110,9 +111,14 @@ var ErrBrowsingDisabled = errors.New(
 //	                        drivable by the operator, and by an agent that
 //	                        simply ACTS on it — acquisition is IMPLICIT and
 //	                        has no surface (FR-070, §0.7).
+//	TabOwnerTurn(turnID)    the tabs an agent opened for itself while a
+//	                        person was driving.  They belong to that one
+//	                        turn, are visible to nobody else, and close
+//	                        when the turn ends.
 //
 // It resolves to the manager's sessions-map key, so the map holds one entry
-// per SESSION that has browsed plus at most one workspace entry. There is no
+// per SESSION that has browsed, at most one workspace entry, and one per
+// running turn that opened a tab of its own. There is no
 // "all tabs" owner: a tool that wants both sets asks for both and says which
 // is which, because "whose tab is this" is exactly the question ADR-075 §1.1
 // records an agent getting wrong.
@@ -141,6 +147,7 @@ type TabOwner struct{ s string }
 const (
 	tabOwnerWorkspaceMarker = "operator"
 	tabOwnerSessionPrefix   = "session:"
+	tabOwnerTurnPrefix      = "turn:"
 )
 
 // ErrNoTabOwner is returned when the turn carries no transcriptSessionID and
@@ -164,6 +171,17 @@ func TabOwnerSession(transcriptSessionID string) (TabOwner, error) {
 	return TabOwner{s: tabOwnerSessionPrefix + transcriptSessionID}, nil
 }
 
+// TabOwnerTurn names the tabs an agent opened for itself, in one turn, while a
+// person was driving the browser. A helper has a turn of its own and therefore
+// its own set or none. A call that belongs to no turn gets errNoTurn: nothing
+// would ever close a tab opened for it.
+func TabOwnerTurn(turnID string) (TabOwner, error) {
+	if turnID == "" {
+		return TabOwner{}, fmt.Errorf("%w, so it can't have a tab of its own", errNoTurn)
+	}
+	return TabOwner{s: tabOwnerTurnPrefix + turnID}, nil
+}
+
 // TabOwnerWorkspace names the tab set the OPERATOR owns — the tabs opened
 // through the live panel. Visible to every agent on the workspace. Total: it
 // cannot fail, because it names no id.
@@ -173,6 +191,9 @@ func TabOwnerWorkspace() TabOwner { return TabOwner{s: tabOwnerWorkspaceMarker} 
 // rather than one session's own.
 func (o TabOwner) IsWorkspace() bool { return o.s == tabOwnerWorkspaceMarker }
 
+// IsTurn reports whether this owner is one turn's own extra tabs.
+func (o TabOwner) IsTurn() bool { return strings.HasPrefix(o.s, tabOwnerTurnPrefix) }
+
 // IsZero reports whether this owner was never constructed. A zero TabOwner is
 // not a usable owner — it is what TabOwnerSession("") returns alongside
 // ErrNoTabOwner.
@@ -181,6 +202,13 @@ func (o TabOwner) IsZero() bool { return o.s == "" }
 // String renders the owner for logs and for sessionKey. Not a stable wire
 // format.
 func (o TabOwner) String() string { return o.s }
+
+// isTurnTabSet reports whether sessionID, rendered by sessionKey, names one
+// turn's own extra tabs. A workspace id never contains a slash.
+func isTurnTabSet(sessionID string) bool {
+	_, owner, _ := strings.Cut(sessionID, "/")
+	return strings.HasPrefix(owner, tabOwnerTurnPrefix)
+}
 
 // sessionKey is the manager-level lookup: one BrowsingKey plus one TabOwner.
 // It is what replaces the deleted shared constant at every call site (FR-002b) — NOT the

@@ -141,7 +141,7 @@ export interface WorkflowStart {
 }
 
 export interface SecretRecipientDisplay {
-  kind: "provider_key" | "mcp_env" | "channel_credential" | "mailbox_password" | "agent_private" | "program" | "unbound";
+  kind: "provider_key" | "mcp_env" | "channel_credential" | "mailbox_password" | "agent_private" | "program" | "website_login" | "website_step" | "unbound";
   lines: Array<string>;
   program_id?: string;
 }
@@ -149,6 +149,7 @@ export interface SecretRecipientDisplay {
 export interface SecretRequestField {
   key: string;
   label: string;
+  plain?: boolean;
 }
 
 export interface SecretRequestFrame {
@@ -172,7 +173,7 @@ export interface SecretRequestFrame {
 export interface SecretRequestResolvedFrame {
   type: "secret_request_resolved";
   request_id: string;
-  state: "submitted" | "cancelled" | "stopped" | "interrupted" | "refused";
+  state: "submitted" | "cancelled" | "stopped" | "interrupted" | "refused" | "expired";
   session_id?: string;
   root_session_id?: string;
 }
@@ -181,7 +182,7 @@ export interface SessionStateSecretRequest {
   request_id: string;
   session_id: string;
   root_session_id?: string;
-  state: "pending" | "submitted" | "cancelled" | "stopped" | "interrupted" | "refused";
+  state: "pending" | "submitted" | "cancelled" | "stopped" | "interrupted" | "refused" | "expired";
   program_generation?: number;
   continuation_unconfirmed?: boolean;
   acting_agent_id: string;
@@ -889,7 +890,7 @@ export interface ToolApprovalRequiredFrame {
   agent_id: string;
   session_id: string;
   turn_id: string;
-  expires_in_ms: number;
+  expires_in_ms?: number;
   workspace_id?: string;
   segments?: Array<CommandSegmentInfo>;
   offered_actions: Array<"allow_once" | "allow_for" | "deny" | "cancel" | "approve_version" | "approve_version_allow_for">;
@@ -970,7 +971,7 @@ export interface SessionStatePendingApproval {
   session_id: string;
   tool_name: string;
   agent_id: string;
-  expires_in_ms: number;
+  expires_in_ms?: number;
   workspace_id?: string;
   offered_actions: Array<"allow_once" | "allow_for" | "deny" | "cancel" | "approve_version" | "approve_version_allow_for">;
   allow_durations: Array<"1h" | "3h" | "1d">;

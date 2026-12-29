@@ -48,7 +48,8 @@ func (h *WSHandler) chatLabel(sessionID string) string {
 }
 
 // notifyApprovalRequested raises approval_requested for a pending approval.
-// The entry opens the root chat, where the card is shown.
+// The entry opens the chat where the card is shown (ctx.RootSessionID) and goes
+// to the owner of that chat.
 func (h *WSHandler) notifyApprovalRequested(entry *approvalEntry, ctx approvalContext) {
 	if h == nil || entry == nil {
 		return
@@ -74,7 +75,7 @@ func (h *WSHandler) notifyApprovalRequested(entry *approvalEntry, ctx approvalCo
 		CoalesceKey: "approval:" + entry.ApprovalID,
 		WorkspaceID: ctx.WorkspaceID,
 		AgentID:     entry.AgentID,
-		Audience:    h.notificationAudience(entry.SessionID),
+		Audience:    h.notificationAudience(ctx.RootSessionID),
 	}))
 }
 
@@ -140,18 +141,23 @@ func (h *WSHandler) notifyQuestionCard(set *askuser.PendingSet) {
 	if h == nil || set == nil {
 		return
 	}
+	h.notifyQuestion("ask:"+set.CardID, set.TranscriptSessionID, set.AgentID, set.Status == askuser.StatusPending)
+}
+
+// notifyQuestion raises question_asked for a card that waits for the person, and
+// resolves it when the card is closed. key names the card.
+func (h *WSHandler) notifyQuestion(key, sessionID, agentID string, waiting bool) {
 	if h.notifStore == nil {
-		slog.Error("ws: question notification store unavailable; no centre entry", "card_id", set.CardID)
+		slog.Error("ws: question notification store unavailable; no centre entry", "card", key)
 		return
 	}
-	key := "ask:" + set.CardID
-	if set.Status != askuser.StatusPending {
+	if !waiting {
 		deliverNotifications(h.notificationEmitter(), h.notifStore.Resolve(notifications.TypeQuestionAsked, key))
 		return
 	}
-	ctx := h.approvalSessionContext(set.TranscriptSessionID)
+	ctx := h.approvalSessionContext(sessionID)
 	agentName := "An agent"
-	if name := h.approvalActingAgentName(set.AgentID); name != nil {
+	if name := h.approvalActingAgentName(agentID); name != nil {
 		agentName = *name
 	}
 	deliverNotifications(h.notificationEmitter(), h.notifStore.Notify(notifications.Event{
@@ -161,8 +167,8 @@ func (h *WSHandler) notifyQuestionCard(set *askuser.PendingSet) {
 		Target:      notifications.Target{Screen: notifications.ScreenChat, SessionID: ctx.RootSessionID},
 		CoalesceKey: key,
 		WorkspaceID: ctx.WorkspaceID,
-		AgentID:     set.AgentID,
-		Audience:    h.notificationAudience(set.TranscriptSessionID),
+		AgentID:     agentID,
+		Audience:    h.notificationAudience(sessionID),
 	}))
 }
 
@@ -209,7 +215,7 @@ func taskNotifier(store *notifications.Store, emitter notificationEmitter, getCf
 		deliverNotifications(emitter, store.Notify(notifications.Event{
 			Kind:        kind,
 			Title:       title,
-			Body:        ev.Cause,
+			Body:        taskFailureBody(kind, ev),
 			Target:      target,
 			CoalesceKey: key,
 			WorkspaceID: ev.WorkspaceID,
@@ -218,6 +224,25 @@ func taskNotifier(store *notifications.Store, emitter notificationEmitter, getCf
 		}))
 	}
 }
+
+// taskFailureBody is the body of a task's entry (§13.6): the reason the agent
+// gave when it reported itself that it could not go on, on one line, at most 160
+// characters, in quotation marks; otherwise the neutral cause sentence, "" for a
+// run that did not fail. The whole reason is masked before it is shortened
+// (§15.1).
+func taskFailureBody(kind string, ev agent.TaskNotificationEvent) string {
+	if strings.TrimSpace(ev.AgentReason) == "" {
+		return ev.Cause // no reason, so there is nothing to mask
+	}
+	reason := strings.Join(strings.Fields(maskBeforeShortening(kind, ev.TaskID, ev.AgentReason)), " ")
+	if reason == "" {
+		return ev.Cause
+	}
+	return `"` + truncateRunes(reason, agentReasonMaxRunes) + `"`
+}
+
+// agentReasonMaxRunes bounds an agent's reason in a task entry (§13.6).
+const agentReasonMaxRunes = 160
 
 // planStateNotifier turns an engine plan transition into its centre entry
 // (§8.1): the first running → task_started, done → task_finished, failed →

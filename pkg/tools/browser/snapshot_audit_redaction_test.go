@@ -82,7 +82,14 @@ func secretBearingSnapshot(t *testing.T) snapshotRender {
 		axNode("4", "textbox", "API key", pageSecrets[2], false),
 		axNode("5", "button", "Pay now", "", false),
 	}
-	render := renderSnapshot(nodes)
+	page := &pageFrame{}
+	outline := &outliner{
+		trees:      map[*pageFrame][]*accessibility.Node{page: nodes},
+		occurrence: make(map[string]int),
+	}
+	outline.page(page, 0, -1)
+	render, err := outlinePart("browser_snapshot", outline.lines, 0, 64_000)
+	require.NoError(t, err)
 	for _, secret := range pageSecrets {
 		require.Contains(t, render.Text, secret,
 			"the snapshot the AGENT receives must contain %q, or this test proves nothing about the "+
@@ -98,10 +105,9 @@ func secretBearingSnapshot(t *testing.T) snapshotRender {
 // REAL audit.jsonl, with a render that genuinely carries three secrets, and
 // asserts none of them appears anywhere in the bytes on disk.
 //
-// Everything here is the production path except the CDP call that would have
-// produced the nodes: renderSnapshot is the real renderer, recordSnapshot is
-// the real emitter, audit.Logger is the real writer with its real Entry
-// serialisation and HMAC chaining.
+// Only the CDP nodes are supplied by the fixture. The actual outliner builds
+// the lines and outlinePart returns the agent's part; recordSnapshot and the
+// audit writer keep their normal metadata-only path.
 func TestSnapshotAudit_PageSecretsNeverReachTheAuditRecord(t *testing.T) {
 	h := newAuditHarness(t)
 	tool := &SnapshotTool{}

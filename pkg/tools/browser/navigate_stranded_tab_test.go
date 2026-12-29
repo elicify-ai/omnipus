@@ -80,7 +80,7 @@ func TestNavigate_FailedLoad_DoesNotStrandTheTabOnTheTarget(t *testing.T) {
 	defer cancel()
 
 	var location string
-	require.NoError(t, chromedp.Run(readCtx, chromedp.Location(&location)))
+	require.NoError(t, runTab(readCtx, tabRead(chromedp.Location(), &location)))
 	require.NotContains(t, location, "/stall",
 		"tab was left parked on the failed target — a follow-up browser_get_text would read it")
 	require.Equal(t, "about:blank", location,
@@ -114,7 +114,7 @@ type abandonStep struct {
 // makes exactly two round trips, read then navigate, in that order) blocks
 // until its context is done, simulating a renderer that answers nothing.
 func recordAbandonSteps(m *BrowserManager, steps *[]abandonStep, mu *sync.Mutex) {
-	m.abandonCDPFn = func(ctx context.Context, _ ...chromedp.Action) error {
+	m.abandonCDPFn = func(ctx context.Context, _ ...tabAction) error {
 		mu.Lock()
 		idx := len(*steps)
 		_, hasDeadline := ctx.Deadline()
@@ -168,7 +168,7 @@ func TestAbandonTabAfterFailedLoad_AbandonNavigationGetsItsOwnBudget(t *testing.
 // still holding the internal page.
 func TestAbandonTabAfterFailedLoad_FailedAbandonIsReportedToTheCaller(t *testing.T) {
 	m := &BrowserManager{}
-	m.abandonCDPFn = func(context.Context, ...chromedp.Action) error {
+	m.abandonCDPFn = func(context.Context, ...tabAction) error {
 		return errors.New("target closed")
 	}
 

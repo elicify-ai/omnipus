@@ -529,7 +529,7 @@ Kind ids are stable strings — the one vocabulary for the centre, preferences, 
 | Kind id | Category | Event (centre label) | Notify | Pop-up | Severity | Chat line | Ext. (P2) | Coalesce key / resolve trigger | Target screen |
 |---|---|---|---|---|---|---|---|---|---|
 | `approval_requested` | needs_you | Agent needs your approval | On (locked, D69) | Always (locked) | needs_you | unchanged (inline card) | Yes | `approval:<approval_id>`; resolved by every path that emits `tool_approval_resolved` (decision from any tab, timeout, Stop, agent deletion, shutdown) | chat |
-| `question_asked` | needs_you | Agent asked a question and is waiting | On (locked) | Always (locked) | needs_you | unchanged (inline card) | Yes | `ask:<card_id>`; resolved on the card's terminal transition (answered, cancelled, auto-resolved) | chat |
+| `question_asked` | needs_you | Agent asked a question and is waiting | On (locked) | Always (locked) | needs_you | unchanged (inline card) | Yes | `ask:<card_id>`; resolved on the card's terminal transition (answered, cancelled, auto-resolved). (2026-12-26, #2306) A secure card for a website, login or second step of a sign-in: `secret:<request_id>`; resolved when the card ends, however it ends, a restart included | chat |
 | `goal_paused` | needs_you (D67) | Goal paused — waiting for you or blocked | On (locked) | Always (locked) | needs_you (sticky) | its own session (existing) | Yes | `goal_paused:<goal_id>` (existing); resolved when the goal resumes or ends | chat |
 | `task_started` | tasks_plans | Task or plan started | Off | Off | info | its own session | No | none; info, auto-handled | task / plan |
 | `task_finished` | tasks_plans | Task or plan finished (not scheduled) | Off | Off | success | its own session | No | `task:<task_id>` / `plan:<plan_id>`; info, auto-handled | task / plan |
@@ -727,7 +727,7 @@ Every kind has exactly one producing source in today's code. Producers listen to
 | Kind(s) | Producing source (verified symbol) | Classification rule | Recipient |
 |---|---|---|---|
 | `approval_requested` | `pkg/gateway/policy_approver.go` → `WSHandler.broadcastToolApprovalRequired` (`pkg/gateway/ws_tool_approval.go`) | every pending approval | root session owner (rule R1 below) |
-| `question_asked` | `WSHandler.broadcastAskUserCard` (`pkg/gateway/ws_ask_user.go`) with a `pending` card | every pending card | R1 |
+| `question_asked` | `WSHandler.broadcastAskUserCard` (`pkg/gateway/ws_ask_user.go`) with a `pending` card. (2026-12-26, #2306) Second source: `WSHandler.broadcastSecretRequest` (`pkg/gateway/ws_secret_requests.go`) with a `pending` card for a website login or the second step of a sign-in | every pending card; the other kinds of secure card raise nothing | R1 |
 | `goal_paused` | `AgentLoop.notifyGoalPaused` (`pkg/agent/goal_pause_notify.go`) → `goalPausedNotifier` (`pkg/gateway/goal_pause_notify.go`) — existing | existing | R1 (keeps today's unreadable-owner rule) |
 | `goal_reached`, `goal_given_up` | goal outcome event (`pkg/agent/events.go::EventKindGoalOutcome`, `pkg/agent/goal_outcome.go`) | `met` → reached; `rounds_exhausted`, `other` → given up; `stopped_by_user` → nothing (own action) | R1 |
 | `schedule_finished`, `schedule_failed` (Calendar task) | `TaskTriggerScheduler.RunScheduled` (`pkg/agent/task_trigger.go`) → `TaskExecutor.SpawnTriggeredRun` → `ExecuteTask` → `TaskExecutor.runTask` (dispatch origin captured) → `TaskExecutor.completeTaskWithResult` (`pkg/agent/task_executor_judge.go`, outcome applied) — see "Task outcome source" below | by the **dispatch origin**: run kind `TaskRunKindScheduled` **and** trigger type `once` or `recurring` at dispatch → schedule kind; status `done` → finished, `failed` without `CancelReason` → failed; a run the user stopped (`Task.CancelReason` set) → nothing | R2 (workspace object) |
@@ -1125,8 +1125,8 @@ A unit test fails if any manifest id has no disposition, if a surviving id has n
 | `approval_requested` | {agent} is waiting for your approval | {tool}: {short summary} in {chat} |
 | `question_asked` | {agent} asked you a question | in {chat} |
 | `goal_paused` | Goal paused in {chat} | {reason sentence, neutral} |
-| `task_started` / `task_finished` / `task_failed` | Task "{task}" started / finished / failed | failed: {cause sentence, neutral} |
-| `schedule_finished` / `schedule_failed` | Scheduled task "{name}" finished / failed | failed: {cause sentence, neutral, masked}; never the raw run error |
+| `task_started` / `task_finished` / `task_failed` | Task "{task}" started / finished / failed | failed: {cause sentence, neutral}. 2026-12-26: if the run ended because the agent itself reported that it cannot go on, and gave a reason: "{reason}", masked first, then one line of at most 160 chars, plain text; only the reason, never the whole result. No reason, or another writer ended the task: the neutral sentence |
+| `schedule_finished` / `schedule_failed` | Scheduled task "{name}" finished / failed | failed: {cause sentence, neutral, masked}; never the raw run error. 2026-12-26: the agent's own "{reason}" by the same rule as `task_failed` |
 | `goal_reached` / `goal_given_up` | Goal reached / Goal given up in {chat} | {goal text, ≤ 160 chars} |
 | `provider_unreachable` | {provider} can't be reached: {reason} | {affected_chat_count} chats waiting |
 | `provider_error` | {provider} returned an error | "{provider_says}" |

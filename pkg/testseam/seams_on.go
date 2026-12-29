@@ -18,10 +18,9 @@ type mintObserver struct{ fn func(kind string) }
 var mintHook atomic.Pointer[mintObserver]
 
 // ObserveEgressTokenMints registers fn to be called, synchronously, at the
-// entry of every egress-token mint (kind is EgressTokenOnce or
-// EgressTokenSession). It is called before the random bytes are drawn, so a
-// mint that later fails or whose token is discarded is still counted. fn never
-// receives token bytes. restore puts back the previous registration; call it
+// entry of every egress-token mint (kind is EgressTokenOnce). It is called
+// before the random bytes are drawn, so a mint that later fails or whose token
+// is discarded is still counted. fn never receives token bytes. restore puts back the previous registration; call it
 // in t.Cleanup.
 func ObserveEgressTokenMints(fn func(kind string)) (restore func()) {
 	prev := mintHook.Swap(&mintObserver{fn: fn})

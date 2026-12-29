@@ -6,6 +6,8 @@
 **Size**: Feature (spec-driven; 5-reviewer gate; every engine/WebSocket bundle needs hands-on UAT by a tester and an independent validator on the exact landing commit — root `CLAUDE.md`, "Definition of Done")
 **Release**: v0.1.1 (founder answer R1 A, 2026-10-12, relayed by team-lead)
 
+**Correction 2026-12-28:** the exec proxy, named below as a spawn site (among others in FR-239), was removed. FR-239 applies unchanged to every remaining spawn site.
+
 | Source | Link | Role |
 |---|---|---|
 | ADR | [ADR-20261011 — The Omnipus system agent](../architecture/ADR-20261011-omnipus-system-agent.md), including its dated sections "Founder answers after correction (FQ-17, FQ-18)" and "Founder answers to specification questions" | Architectural authority; decisions **OSA-n**, code facts **C-n** |
@@ -782,7 +784,7 @@ An agent may hold more than one mailbox in a workspace (for example support@ and
 | Connectors page → connection Configure side panel (routing, person table, steering flags, mode, stranger status) | Loading | "Not bound" warning | Error + Retry | — | Save "not confirmed" | Bound pair shown; in "main chat" mode the Conversations tab shows the shared-chat warning (Q9) | Save without workspace + agent |
 | Requests tab (strangers, pending groups, ids awaiting confirmation) | Loading | "No requests" | Error + Retry | Cached + hint | Confirm / Add "not confirmed" + Retry | Row moved to People | — |
 
-Keyboard and focus (FR-109): every listed control is reachable by Tab/arrow keys and operable by Enter/Space; menus open on focus/Enter, not hover; the secret card takes initial focus on its first field, Enter submits only from the last field, keystrokes never reach the chat composer, errors are associated with fields and announced, terminal states are announced and focus returns to the composer; Go is never pre-selected; attention has a text/shape cue besides colour and respects reduced motion; layouts reflow at narrow widths and work by touch.
+Keyboard and focus (FR-109): every listed control is reachable by Tab/arrow keys and operable by Enter/Space; menus open on focus/Enter, not hover; the secret card takes initial focus on its first field, Enter submits only from the last field, keystrokes never reach the chat composer, errors are associated with fields and announced, terminal states are announced and focus returns to the composer; Go is never pre-selected; attention has a text/shape cue besides colour and respects reduced motion; layouts reflow at narrow widths and work by touch. A secret card that appears while a chat message has been begun leaves the cursor in the message box.
 
 ### 6.4 No-default-agent: per-caller oracle (MAJ-005)
 

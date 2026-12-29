@@ -13,6 +13,10 @@ package task
 // element, "{}" for a map value. A rule row names a top-level property; a
 // mapping or excluded row names a leaf.
 
+// AskBeforeApprovalStepsLabel is the name people see for
+// Task.AskBeforeApprovalSteps.
+const AskBeforeApprovalStepsLabel = "Ask me before steps that need approval"
+
 // FieldGroup is the §7.7 authority group a task property belongs to.
 type FieldGroup string
 
@@ -76,6 +80,7 @@ var taskFieldRules = []FieldRule{
 	{Row: "TK-06", Property: "action", Person: "create (llm only)", Group: GroupExcluded, Reason: "single value: every task is an llm task"},
 	{Row: "TK-07", Property: "agent_id", Person: "create, update", Tool: "create_task, update_task (delegation gate)", Group: GroupOrganisation},
 	{Row: "TK-08", Property: "run_isolated", Person: "create, update", Tool: "create_task, update_task", Group: GroupOrganisation},
+	{Row: "TK-33", Property: "ask_before_approval_steps", Person: "create, update", Tool: "create_task; update_task (on only)", Group: GroupOrganisation, Reason: "only a person may switch it off, otherwise an agent could switch off its own questions; a task created from a run that has it on starts with it on"},
 	{Row: "TK-09", Property: "priority", Person: "create, update", Tool: "create_task, update_task", Group: GroupOrganisation},
 	{Row: "TK-09", Property: "blocked_by", Person: "create, update", Tool: "create_task, update_task", Group: GroupOrganisation},
 	{Row: "TK-10", Property: "tags", Person: "create, update", Tool: "create_task, update_task", Group: GroupOrganisation},
@@ -95,6 +100,7 @@ var taskFieldRules = []FieldRule{
 	{Row: "TK-19", Property: "completed_at", Person: "update", Group: GroupExcluded, Reason: "engine record"},
 	{Row: "TK-20", Property: "parent_task_id", Person: "create", Tool: "create_task", Group: GroupOrganisation},
 	{Row: "TK-21", Property: "workspace_id", Person: "create; immutable", Tool: "create_task; assertion only on update_task", Group: GroupOrganisation},
+	{Row: "TK-32", Property: "approved_login_references", Person: "create, update; signed-in person only", Group: GroupExcluded, Reason: "only a signed-in person may approve a website login for unattended runs"},
 	{Row: "TK-30", Property: "trigger", Person: "create, update", Tool: "create_task, update_task", Group: GroupOrganisation},
 }
 
@@ -166,7 +172,7 @@ const (
 func sharedTaskLeaves() []string {
 	leaves := make([]string, 0, 20+2*len(criterionLeaves))
 	leaves = append(leaves, []string{
-		"agent_id", "blocked_by[]", "description", "due", "is_join", "max_attempts", "plan_id", "priority",
+		"agent_id", "ask_before_approval_steps", "blocked_by[]", "description", "due", "is_join", "max_attempts", "plan_id", "priority",
 		"prompt", "run_isolated", "stream", "tags[]", "title", "write_set[]",
 		"trigger.type", "trigger.config.at_ms", "trigger.config.dtstart_ms", "trigger.config.rrule", "trigger.config.tz",
 	}...)
@@ -209,6 +215,7 @@ func ExcludedRows() []FieldExclusion {
 		{Side: "REST", Path: "source_chat_id", Ops: OpCreate, Reason: "TK-18: provenance, the tool records the calling turn's chat"},
 		{Side: "REST", Path: "started_at", Ops: OpUpdate, Reason: "TK-19: engine record"},
 		{Side: "REST", Path: "completed_at", Ops: OpUpdate, Reason: "TK-19: engine record"},
+		{Side: "REST", Path: "approved_login_references[]", Ops: OpBoth, Reason: "TK-32: only a signed-in person may approve a website login for unattended runs"},
 		{Side: "tool", Path: "task_id", Ops: OpUpdate, Reason: "addresses the task; REST carries it in the path /tasks/{id}"},
 		{Side: "tool", Path: "workspace_id", Ops: OpUpdate, Reason: "TK-21: assertion only, the workspace is immutable after create"},
 	}...)

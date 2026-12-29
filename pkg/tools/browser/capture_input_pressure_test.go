@@ -5,7 +5,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/chromedp/chromedp"
 	"github.com/stretchr/testify/require"
 )
 
@@ -43,7 +42,7 @@ func TestCaptureInputPressureThresholdAndAdmission(t *testing.T) {
 }
 
 func TestCaptureInputPressureWiredToChromeDispatch(t *testing.T) {
-	lv := newNavigateTestLiveView(t, func(context.Context, time.Duration, ...chromedp.Action) error {
+	lv := newNavigateTestLiveView(t, func(context.Context, time.Duration, ...tabAction) error {
 		time.Sleep(110 * time.Millisecond)
 		return nil
 	})
