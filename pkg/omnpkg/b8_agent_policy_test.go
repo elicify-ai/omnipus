@@ -46,7 +46,7 @@ func TestB8AgentReplace_PolicyMatrix(t *testing.T) {
 		{name: "bundle_absent", tool: "read_file", target: policies{"read_file": "deny"}, want: "deny"},
 		{name: "both_absent_ceiling_ask", tool: "read_file", global: policies{"read_file": "ask"}, want: "ask"},
 		{name: "unknown_carried_tool", tool: "mcp_new_read", target: policies{"mcp_*": "deny"}, bundle: policies{"mcp_new_read": "ask"}, want: "deny"},
-		{name: "always_ask_tool", tool: "set_channel_outbound", target: policies{"set_channel_outbound": "allow"}, bundle: policies{"set_channel_outbound": "allow"}, want: "allow"},
+		{name: "outbound_allow_stays_allow", tool: "set_channel_outbound", target: policies{"set_channel_outbound": "allow"}, bundle: policies{"set_channel_outbound": "allow"}, want: "allow"},
 		{name: "renamed_mcp", tool: "mcp_local_read", target: policies{"mcp_local_*": "deny"}, bundle: policies{"mcp_local_read": "ask"}, want: "deny"},
 		{name: "wildcard_deny_exact_ask", tool: "mcp_local_read", target: policies{"mcp_*": "deny"}, bundle: policies{"mcp_local_read": "ask"}, want: "deny"},
 		{name: "wildcard_ask_exact_allow", tool: "mcp_local_read", target: policies{"mcp_*": "ask"}, bundle: policies{"mcp_local_read": "allow"}, want: "ask"},

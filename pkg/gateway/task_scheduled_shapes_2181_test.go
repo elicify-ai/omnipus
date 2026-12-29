@@ -137,7 +137,7 @@ func TestScheduledTask2181_NestedHelpers_LeafAsksInRunChat(t *testing.T) {
 	counting.requireOneCall(t)
 }
 
-// Auto leaves an always-ask deletion to the person. A No preserves the victim.
+// Auto leaves this destructive action to the person. A No preserves the victim.
 func TestScheduledTask2181_AutoOnAskList_NoPreservesVictim(t *testing.T) {
 	gate := newL11263Latch()
 	worker := l11263Script()

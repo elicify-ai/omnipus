@@ -10,8 +10,10 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -64,6 +66,37 @@ func TestShellProxyAddressKeepsAddressButHidesLogin2291(t *testing.T) {
 	want := "http://[FILTERED]:@" + tool.proxy.Addr() + "\n"
 	equalProxyOutput2291(t, "foreground result", result.ForLLM, want)
 	equalProxyOutput2291(t, "foreground feedback", result.ForUser, want)
+}
+
+// T-BC-4 / #2305 FR-009: Auto gives the command a real one-time login, but
+// the printed address hides that login from both the model and the person.
+func TestShellForegroundAutoMasksObservedOneTimeProxyLogin2291(t *testing.T) {
+	target, proxied, unexpected := proxyOrigin2291(t, proxyBody2291)
+	tool, ctx, approval := proxyCommandFixture2291(t)
+	writeProxyFixture2291(t, tool, "save-and-show-address.sh", `printf '%s\n' "$http_proxy" > address.txt && printf '%s\n' "$http_proxy"`+"\n")
+	result := runProxyCommand2291(t, tool, ctx, "sh save-and-show-address.sh && "+curl2291+"-o response.txt "+target)
+	require.Zero(t, approval.callCount(), "#2305 FR-009: no card under Auto")
+	require.Equal(t, int32(1), proxied.Load(), "exactly one request must reach the origin through the proxy")
+	require.Zero(t, unexpected.Load(), "the origin must not see a direct or malformed request")
+
+	address, err := os.ReadFile(filepath.Join(tool.workingDir, "address.txt"))
+	require.True(t, err == nil, "the workspace file with the actual proxy address must be readable")
+	// Never pass the raw address, parser error, login, or unfiltered output to a failure diagnostic.
+	require.False(t, bytes.Contains(address, []byte("[FILTERED]")), "the saved address must not be masked")
+	parsed, err := url.Parse(strings.TrimSpace(string(address)))
+	require.True(t, err == nil && parsed != nil && parsed.User != nil, "the saved address must be a URL with a login")
+	require.True(t, parsed.Scheme == "http" && parsed.Host == tool.proxy.Addr(), "the saved address must point to the fixture proxy")
+	login := parsed.User.Username()
+	require.True(t, regexp.MustCompile(`^once-[0-9a-f]+$`).MatchString(login), "the saved proxy login must be a one-time login")
+
+	want := "http://[FILTERED]:@" + tool.proxy.Addr() + "\n"
+	for _, output := range []struct{ surface, text string }{
+		{"foreground model output", result.ForLLM},
+		{"foreground user output", result.ForUser},
+	} {
+		equalProxyOutput2291(t, output.surface, output.text, want)
+		require.False(t, strings.Contains(output.text, login), "%s still contains the actual proxy login", output.surface)
+	}
 }
 
 func checkVerboseProxyOutput2291(t *testing.T, result *ToolResult, login string) {

@@ -73,7 +73,7 @@ import { expectPermissionPatches, useSkillPermissionNetwork } from '../../../tes
 const permissions = useSkillPermissionNetwork(() => ({
   policies: Object.fromEntries([
     ...FILE_TOOLS.map(({ name }) => [name, 'deny'] as const),
-    ...CHANNEL_TOOLS.map(({ name }) => [name, name === ALWAYS_ASK_TOOL ? 'ask' : 'deny'] as const),
+    ...CHANNEL_TOOLS.map(({ name }) => [name, name === OUTBOUND_TOOL ? 'ask' : 'deny'] as const),
     ['execute_plan', 'ask'], ['fetch_url', 'ask'], ['ToolSearch', 'allow'],
   ]),
   skill_policies: {},
@@ -101,9 +101,9 @@ const FILE_TOOLS = Array.from({ length: 12 }, (_, i) => makeTool(`file_tool_${i 
 // S-84 / Dataset D4 row 7: a group of 12 rows, one of them
 // set_channel_outbound. The group's label comes from the existing category map
 // (src/lib/toolCategories.ts: channels → "Channels").
-const ALWAYS_ASK_TOOL = 'set_channel_outbound'
+const OUTBOUND_TOOL = 'set_channel_outbound'
 const CHANNEL_TOOLS = [
-  makeTool(ALWAYS_ASK_TOOL, 'channels'),
+  makeTool(OUTBOUND_TOOL, 'channels'),
   ...Array.from({ length: 11 }, (_, i) => makeTool(`channel_tool_${i + 1}`, 'channels')),
 ]
 const PLANS_TOOLS = [makeTool('execute_plan', 'plans')]

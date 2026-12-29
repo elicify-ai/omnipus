@@ -473,6 +473,7 @@ func TestLoginInScheduledRun_HelperIsRefusedWithoutCard(t *testing.T) {
 	root := h.awaitTaskRunSession(t, id)
 	want := fmt.Sprintf("the login %q for %s can only be used by the task's own agent, not by a helper, so nothing was typed. Report this to the agent that started you; it can sign in itself.", "Main account", site)
 	require.Contains(t, requireToolReceipt2305(t, child, fillID), want, "S-34: M-76, not M-56 or a prompt")
+	awaitL11263Receipt2305(t, parent, "delegate-"+l11263Leaf)
 	h.requireParent(t, l11263DelegateSession(t, parent, l11263Leaf), root)
 	h.awaitTaskAnswered(t, id)
 	h.reg.mu.Lock()

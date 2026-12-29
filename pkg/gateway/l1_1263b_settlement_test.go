@@ -132,6 +132,6 @@ func TestL11263B_AutoDoesNotApproveAskListPlanRunWaits(t *testing.T) {
 	require.Equal(t, run, final.SessionID)
 	h.requireOneApprovalEntryTotal(t)
 	preserved, err := h.api.taskStore.Get(victim.Id)
-	require.NoError(t, err, "always-ask destructive tool must not execute under Auto")
+	require.NoError(t, err, "the destructive call must not execute after Deny under Auto")
 	require.Equal(t, victim.Id, preserved.ID)
 }

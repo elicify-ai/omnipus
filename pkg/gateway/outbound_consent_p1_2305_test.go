@@ -24,7 +24,7 @@ func TestP12305OutboundChatNoCardRowsPersist(t *testing.T) {
 		{"GodMode", "ask", "ask", "", true, false},
 		{"Auto", "ask", "ask", "", false, true},
 		{"InheritedGrantGodAndAuto", "ask", "ask", "inherited", true, true},
-		{"StoredAllowStillAsksInGodMode", "allow", "allow", "", true, false},
+		{"StoredAllowInGodMode", "allow", "allow", "", true, false},
 	}
 	omnipus := []p12305OutboundSaveCase{
 		{"R02_GodMode", "ask", "", "", true, false},

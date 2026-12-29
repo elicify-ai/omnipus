@@ -97,6 +97,7 @@ func startTwoWaitingCalls2305(t *testing.T, dir string) {
 	require.NoError(t, h.api.agentLoop.SetSessionAutoApprove(chat, &auto))
 	startGate.release()
 	leafCard := awaitTaskCard2305(t, h, leaf, leafCall2305, "write_file")
+	awaitL11263Receipt2305(t, root, "delegate-"+l11263Leaf)
 	helper := l11263DelegateSession(t, root, l11263Leaf)
 	h.requireParent(t, helper, chat)
 	require.NotEqual(t, helper, chat)
