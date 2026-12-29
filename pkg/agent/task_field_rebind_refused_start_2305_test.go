@@ -67,8 +67,16 @@ func TestTaskField_RefusedStartBoxChange_CountsFromNextRun(t *testing.T) {
 
 			wl := &m9cLauncher{inner: NewSteerLauncher(al), dispatchErr: fmt.Errorf("launch: %w", ErrExecutorDraining)}
 			al.taskExecutor.SetSessionLauncher(wl)
-			_, err := al.taskExecutor.StartTaskNow(context.Background(), stored.ID)
+			// StartTaskNow is the dispatcher: its caller commits In Progress
+			// before dispatch and rolls that status back on a transient refusal.
+			active, next := task.StatusInProgress, task.StatusNext
+			_, err := store.Update(stored.ID, task.Patch{Status: &active})
+			require.NoError(t, err)
+			_, err = al.taskExecutor.StartTaskNow(context.Background(), stored.ID)
 			require.ErrorIs(t, err, ErrExecutorDraining, "the first start is refused before any run opens")
+			emptyStarted := ""
+			_, err = store.Update(stored.ID, task.Patch{Status: &next, StartedAt: &emptyStarted})
+			require.NoError(t, err)
 			bound, err := store.Get(stored.ID)
 			require.NoError(t, err)
 			require.NotEmpty(t, bound.SessionID, "the refused start bound the task chat")
@@ -77,6 +85,8 @@ func TestTaskField_RefusedStartBoxChange_CountsFromNextRun(t *testing.T) {
 
 			setBox(asks)
 			wl.dispatchErr = nil
+			_, err = store.Update(stored.ID, task.Patch{Status: &active})
+			require.NoError(t, err)
 			chat, err := al.taskExecutor.StartTaskNow(context.Background(), stored.ID)
 			require.NoError(t, err,
 				"the second start after the box changed must start the task (the earlier runs of the task could not be read must not refuse it)")

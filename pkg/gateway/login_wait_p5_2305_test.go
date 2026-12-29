@@ -461,6 +461,7 @@ func countLoginFills2305(t *testing.T, h *l11263Harness, chat string) int {
 // S-34: having a login of its own does not let a helper use it while
 // doing a scheduled run's work. A separate provider owns each turn.
 func TestLoginInScheduledRun_HelperIsRefusedWithoutCard(t *testing.T) {
+	t.Setenv("OMNIPUS_BROWSER_TEST_CHROME", heldWireChrome(t))
 	pages := browserpages.Start(t)
 	const fillID = "approval-write" // closes the existing model receipt latch
 	child := l11263Script(

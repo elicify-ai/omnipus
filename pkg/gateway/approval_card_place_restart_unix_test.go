@@ -4,6 +4,7 @@ package gateway
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -17,6 +18,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/credentials"
+	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/task"
 	"github.com/elicify-ai/omnipus/pkg/tools"
 )
@@ -78,8 +80,11 @@ func verifyPlacementAfterRestart(t *testing.T, dir string) {
 	before := readRestartReady2305(t, dir)
 	require.NotEqual(t, before.PID, os.Getpid(), "the verification runs in a newly started process")
 	require.Len(t, before.ApprovalIDs, 1)
-	worker := l11263Script(l11263Write(), l11263Claim())
-	h := bootPlacementProcess(t, dir, worker)
+	write := l11263Write()
+	write.ID = "restart-fresh-placement-write"
+	worker := l11263Script(write, l11263Claim())
+	scoped := newRestartTaskScript2305(worker, before)
+	h := bootPlacementProcess(t, dir, scoped)
 	stored, err := h.api.taskStore.Get(before.TaskID)
 	require.NoError(t, err)
 	require.Equal(t, task.StatusFailed, stored.Status, "a waiting task cannot continue by itself after restart")
@@ -96,19 +101,32 @@ func verifyPlacementAfterRestart(t *testing.T, dir string) {
 	}
 	placementAnswer(t, h, before.ApprovalIDs[0], "allow_once", http.StatusNotFound)
 
-	var run, shown string
+	var fromTool, shown string
 	if filepath.Base(dir) == "chat" {
-		caller := l11263Script(placementRunCall(before.TaskID))
+		call := placementRunCall(before.TaskID)
+		call.ID = "restart-fresh-placement-start"
+		caller := l11263Script(call)
 		sendPlacementChat(t, h, caller, before.HelperChat, placementWorkspace)
-		run = placementRunFromReceipt(t, h, before.TaskID, caller)
+		raw := placementReceipt(t, caller, call.ID)
+		var started map[string]any
+		require.NoError(t, json.Unmarshal([]byte(raw), &started), "the new run_task must succeed: %s", raw)
+		require.Equal(t, before.TaskID, started["task_id"])
+		require.IsType(t, "", started["session_id"], "the new run_task receipt must name a chat: %s", raw)
+		fromTool = started["session_id"].(string)
+		require.NotEmpty(t, fromTool)
+		require.NotEqual(t, before.RunChat, fromTool, "run_task must not reuse the stopped chat")
 		shown = before.HelperChat
 	} else {
 		h.startCalendar(t, before.TaskID)
-		run = h.awaitTaskRunSession(t, before.TaskID)
+	}
+	run := awaitFreshRestartRun2305(t, h, before).SessionID
+	if fromTool != "" {
+		require.Equal(t, run, fromTool, "the new tool receipt must name the persisted new run's chat")
+	} else {
 		shown = run
 	}
-	require.NotEqual(t, before.RunChat, run, "starting again creates a fresh run chat")
-	entry := placementEntry(t, h, worker, "approval-write", "write_file", run)
+	entry := placementEntry(t, h, worker, write.ID, "write_file", run)
+	scoped.requireRunChat(t, run)
 	require.NotEqual(t, before.ApprovalIDs[0], entry.ApprovalID, "starting again cannot reuse the old approval")
 	placementLive(t, h, entry, shown, placementWorkspace, false)
 	placementSnapshot(t, h, run, entry, shown, placementWorkspace)
@@ -116,7 +134,7 @@ func verifyPlacementAfterRestart(t *testing.T, dir string) {
 	h.awaitTaskAnswered(t, before.TaskID)
 }
 
-func bootPlacementProcess(t *testing.T, dir string, worker *l11263Provider) *l11263Harness {
+func bootPlacementProcess(t *testing.T, dir string, worker providers.LLMProvider) *l11263Harness {
 	t.Helper()
 	home := filepath.Join(dir, "home")
 	require.NoError(t, os.MkdirAll(home, 0o700))

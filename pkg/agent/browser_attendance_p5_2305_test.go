@@ -2,11 +2,13 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -244,12 +246,21 @@ func TestNobodyThere_CheckIsNotHandedOver(t *testing.T) {
 }
 
 // The #2306 S-050 fixture pattern, with a page-owned dialog for each type.
-// The timed beforeunload is armed by a click, but is raised after that call.
-func browserAttendanceDialogPage2305(t *testing.T, kind string) string {
+// The page may begin its delayed navigation only after the click returns and
+// the provider observes the actual click receipt.
+func browserAttendanceDialogPage2305(t *testing.T, kind string, mayLeave *atomic.Bool) string {
 	t.Helper()
 	mux := http.NewServeMux()
 	mux.HandleFunc("/next", func(w http.ResponseWriter, _ *http.Request) {
 		fmt.Fprint(w, `<html><p id="there">The next page is here.</p></html>`)
+	})
+	mux.HandleFunc("/may-leave", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		if mayLeave.Load() {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		w.WriteHeader(http.StatusAccepted)
 	})
 	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -259,7 +270,11 @@ func browserAttendanceDialogPage2305(t *testing.T, kind string) string {
 		}
 		actions := map[string]string{
 			"alert": `alert('page alert')`, "confirm": `confirm('page confirm')`, "prompt": `prompt('page prompt')`,
-			"beforeunload": `setTimeout(()=>location.href='/next',250)`,
+			"beforeunload": `const leave=async()=>{
+					const response=await fetch('/may-leave');
+					if(response.status===204) location.href='/next';
+					else setTimeout(leave,50);
+				}; setTimeout(leave,50);`,
 		}
 		if action := actions[kind]; action != "" {
 			fmt.Fprintf(w, `document.querySelector('#raise').onclick=()=>{%s};`, action)
@@ -279,9 +294,10 @@ func TestNobodyThere_OnlyOwnLeavePageDialogIsAccepted(t *testing.T) {
 				e.w.allow(t, "browser_handle_dialog")
 				inst, ok := e.w.al.GetRegistry().GetAgent("mia")
 				require.True(t, ok)
-				inst.Provider = &dialogModel2305{parityFireScripted: e.w.provider, al: e.w.al}
+				probe := &dialogModel2305{parityFireScripted: e.w.provider, al: e.w.al, kind: kind}
+				inst.Provider = probe
 				offerToolLevels(e.w.al.GetConfig(), "browser_handle_dialog")
-				url := browserAttendanceDialogPage2305(t, kind)
+				url := browserAttendanceDialogPage2305(t, kind, &probe.mayLeave)
 				selector := "#raise"
 				if kind == "own" {
 					selector = "#go"
@@ -314,11 +330,33 @@ func TestNobodyThere_OnlyOwnLeavePageDialogIsAccepted(t *testing.T) {
 // an answer instead of betting that the page timer has already fired.
 type dialogModel2305 struct {
 	*parityFireScripted
-	al *AgentLoop
+	al       *AgentLoop
+	kind     string
+	mayLeave atomic.Bool
+	opened   time.Time // one scripted provider/turn per case
 }
 
 func (p *dialogModel2305) Chat(ctx context.Context, messages []providers.Message, defs []providers.ToolDefinition, model string, opts map[string]any) (*providers.LLMResponse, error) {
-	if len(messages) > 0 && messages[len(messages)-1].ToolCallID == "2305-raise" {
+	i := len(messages) - 1
+	for i >= 0 && messages[i].Volatile {
+		i--
+	}
+	if i < 0 || messages[i].Role != "tool" {
+		return p.parityFireScripted.Chat(ctx, messages, defs, model, opts)
+	}
+	last := messages[i]
+	if p.kind == "beforeunload" && last.ToolCallID == "2305-raise" {
+		var clicked map[string]any
+		if err := json.Unmarshal([]byte(last.Content), &clicked); err != nil {
+			return nil, fmt.Errorf("real click produced no success receipt: %w", err)
+		}
+		if clicked["success"] != true || clicked["dialog"] != nil {
+			return nil, fmt.Errorf("fixture click must finish successfully before the page asks to leave")
+		}
+		p.mayLeave.Store(true)
+	}
+	afterRefusal := p.kind == "beforeunload" && last.ToolCallID == "2305-yes"
+	if last.ToolCallID == "2305-raise" || afterRefusal {
 		owner, err := browser.TabOwnerSession(tools.ToolTranscriptSessionID(ctx))
 		if err != nil {
 			return nil, err
@@ -330,9 +368,23 @@ func (p *dialogModel2305) Chat(ctx context.Context, messages []providers.Message
 		defer poll.Stop()
 		for {
 			for _, manager := range p.al.BrowserManagers() {
-				if manager.PendingDialogOn(key) != nil {
-					return p.parityFireScripted.Chat(ctx, messages, defs, model, opts)
+				dialog := manager.PendingDialogOn(key)
+				if dialog == nil {
+					continue
 				}
+				if p.kind == "beforeunload" {
+					if dialog.Type != "beforeunload" || dialog.ByAgent || dialog.OpenedAt.IsZero() {
+						return nil, fmt.Errorf("fixture expected a real page-owned beforeunload dialog")
+					}
+					if afterRefusal && !p.opened.Equal(dialog.OpenedAt) {
+						return nil, fmt.Errorf("the refused accept did not leave the original dialog pending")
+					}
+					p.opened = dialog.OpenedAt
+				}
+				return p.parityFireScripted.Chat(ctx, messages, defs, model, opts)
+			}
+			if afterRefusal {
+				return nil, fmt.Errorf("the refused accept removed the original dialog")
 			}
 			select {
 			case <-deadline.C:

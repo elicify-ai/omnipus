@@ -12,13 +12,16 @@ import (
 	"path/filepath"
 	"regexp"
 	"strconv"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/elicify-ai/omnipus/pkg/agent"
+	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/credentials"
@@ -41,15 +44,15 @@ const (
 
 // not-wire-format: private subprocess receipt derived from live and persisted state.
 type restartReceipt2305 struct {
-	PID         int
-	TaskID      string
-	TaskDir     string
-	VictimID    string
-	RunID       string
-	RunChat     string
-	HelperChat  string
-	ApprovalIDs []string
-	FirstAt     int64
+	PID         int      `json:"PID"`
+	TaskID      string   `json:"TaskID"`
+	TaskDir     string   `json:"TaskDir"`
+	VictimID    string   `json:"VictimID"`
+	RunID       string   `json:"RunID"`
+	RunChat     string   `json:"RunChat"`
+	HelperChat  string   `json:"HelperChat"`
+	ApprovalIDs []string `json:"ApprovalIDs"`
+	FirstAt     int64    `json:"FirstAt"`
 }
 
 // S-51(7): one physical crash test
@@ -125,9 +128,13 @@ func verifyTwoCrashedCards2305(t *testing.T, dir string) {
 	m := readRestartReady2305(t, dir)
 	require.NotEqual(t, m.PID, os.Getpid(), "verification is a second process")
 	gate := newL11263Latch()
-	root := l11263Script(l11263Delegate(l11263Leaf), l11263Claim())
+	delegate := l11263Delegate(l11263Leaf)
+	delegate.ID = "restart-fresh-delegate"
+	root := l11263Script(delegate, l11263Claim())
 	root.steps[1].wait = gate.ch
-	h, _ := bootRestartGateway2305(t, dir, root, l11263Script())
+	worker := newRestartTaskScript2305(root, m)
+	h, _ := bootRestartGateway2305(t, dir, worker, l11263Script())
+	t.Cleanup(gate.release)
 	current, err := h.api.taskStore.Get(m.TaskID)
 	require.NoError(t, err)
 	require.Equal(t, task.StatusFailed, current.Status)
@@ -148,19 +155,81 @@ func verifyTwoCrashedCards2305(t *testing.T, dir string) {
 	require.Equal(t, want, current.Result, "S-51: name only the first pending tool in chat order, not the earliest request by timestamp")
 
 	h.startCalendar(t, m.TaskID)
-	requireToolReceipt2305(t, root, "delegate-"+l11263Leaf)
-	newHelper := l11263DelegateSession(t, root, l11263Leaf)
-	require.NotEqual(t, m.HelperChat, newHelper, "Run now reaches the original first tool again, starting a fresh helper")
-	runs, err = h.api.taskStore.ListRuns(m.TaskID)
+	raw := requireToolReceipt2305(t, root, delegate.ID)
+	var receipt gen.DelegateSessionResponse
+	require.NoError(t, json.Unmarshal([]byte(raw), &receipt), "the new run must really start a helper: %s", raw)
+	newRun := awaitFreshRestartRun2305(t, h, m)
+	worker.requireRunChat(t, newRun.SessionID)
+	require.NotEmpty(t, receipt.SessionId)
+	require.NotEqual(t, m.HelperChat, receipt.SessionId, "Run now must start a fresh helper")
+	require.NotEqual(t, newRun.SessionID, receipt.SessionId, "the helper must have its own chat")
+	h.requireParent(t, receipt.SessionId, newRun.SessionID)
+	helper, err := h.api.agentLoop.GetSessionLifecycleStore().Load(receipt.SessionId)
 	require.NoError(t, err)
-	require.Len(t, runs, 2)
-	for _, run := range runs {
-		if run.RunID != m.RunID {
-			require.NotEqual(t, m.RunChat, run.SessionID, "Run now opens a fresh run chat")
-			h.requireParent(t, newHelper, run.SessionID)
-		}
-	}
+	require.Equal(t, delegate.ID, helper.Origin.CallID, "the stored helper belongs to this post-boot delegate call")
 	gate.release()
+}
+
+// A reconnect, notification, or recovered old turn must not consume the new
+// run's script. Keep the actual transcript observed at the provider edge.
+type restartTaskScript2305 struct {
+	*l11263Provider
+	before restartReceipt2305
+	first  sync.Once
+	chat   chan string
+}
+
+func newRestartTaskScript2305(script *l11263Provider, before restartReceipt2305) *restartTaskScript2305 {
+	return &restartTaskScript2305{l11263Provider: script, before: before, chat: make(chan string, 1)}
+}
+
+func (p *restartTaskScript2305) Chat(ctx context.Context, msgs []providers.Message, defs []providers.ToolDefinition, model string, opts map[string]any) (*providers.LLMResponse, error) {
+	sid := tools.ToolTranscriptSessionID(ctx)
+	if tools.ToolRunningTaskID(ctx) != p.before.TaskID || sid == "" || sid == p.before.RunChat {
+		return &providers.LLMResponse{Content: "Restart notification observed."}, nil
+	}
+	p.first.Do(func() { p.chat <- sid })
+	return p.l11263Provider.Chat(ctx, msgs, defs, model, opts)
+}
+
+func (p *restartTaskScript2305) requireRunChat(t *testing.T, sid string) {
+	t.Helper()
+	select {
+	case observed := <-p.chat:
+		require.Equal(t, sid, observed, "the new persisted run drove the post-boot tool script")
+	default:
+		t.Fatal("the post-boot tool script never saw a fresh task chat")
+	}
+}
+
+func awaitFreshRestartRun2305(t *testing.T, h *l11263Harness, before restartReceipt2305) task.TaskRun {
+	t.Helper()
+	var runs []task.TaskRun
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		var err error
+		runs, err = h.api.taskStore.ListRuns(before.TaskID)
+		if !assert.NoError(c, err) || !assert.Len(c, runs, 2) {
+			return
+		}
+		for _, r := range runs {
+			if r.RunID != before.RunID {
+				assert.NotEmpty(c, r.SessionID)
+				return
+			}
+		}
+		c.Errorf("there is no new persisted run for %s", before.TaskID)
+	}, 10*time.Second, 10*time.Millisecond, "exactly one additional task run must be stored with a linked chat")
+	old, fresh := separateRestartRuns2305(t, runs, before.RunID)
+	require.False(t, old.IsOpen())
+	require.Equal(t, before.RunChat, old.SessionID)
+	require.Equal(t, task.RunKindManual, fresh.Kind, "starting again is a manual run, not a calendar replay")
+	require.NotEmpty(t, fresh.SessionID)
+	require.NotEqual(t, before.RunChat, fresh.SessionID, "starting again creates a fresh run chat")
+	h.requireTaskOrigin(t, fresh.SessionID)
+	meta, err := h.api.agentLoop.GetSessionStore().GetMeta(fresh.SessionID)
+	require.NoError(t, err)
+	require.Equal(t, before.TaskID, meta.TaskID)
+	return fresh
 }
 
 // Unlike the crash row, the first model call is held without requesting any
@@ -264,8 +333,8 @@ func stopRestartChild2305(t *testing.T, dir, testName string, sig syscall.Signal
 		}
 	}()
 	require.Eventually(t, func() bool {
-		_, err := os.Stat(filepath.Join(dir, "ready.json"))
-		return err == nil
+		_, statErr := os.Stat(filepath.Join(dir, "ready.json"))
+		return statErr == nil
 	}, 25*time.Second, 10*time.Millisecond, "initial process never established a real running fixture; see child log")
 	m := readRestartReady2305(t, dir)
 	require.Equal(t, cmd.Process.Pid, m.PID, "the receipt must belong to this owned process")
@@ -348,8 +417,8 @@ func bootRestartGateway2305(t *testing.T, dir string, worker, leaf providers.LLM
 		// so a hung fixture cannot reach the following minutely occurrence.
 		runGracefulShutdown(running, al, fallback, shutdownBudget{total: 15 * time.Second, margin: 10 * time.Second}, backgroundStopsOf(running))
 		select {
-		case err := <-loopDone:
-			require.NoError(t, err, "real agent loop must exit cleanly")
+		case loopErr := <-loopDone:
+			require.NoError(t, loopErr, "real agent loop must exit cleanly")
 		case <-time.After(5 * time.Second):
 			t.Error("agent loop did not exit after graceful shutdown")
 		}

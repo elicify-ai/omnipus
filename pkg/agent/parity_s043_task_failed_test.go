@@ -13,6 +13,7 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -31,8 +32,9 @@ func TestParity_S043_4_BoxOff_ScheduledTaskEndsDone(t *testing.T) {
 		WithToolCalls([]providers.ToolCall{autoToolCall("s043-4f-claim", "goal_claim",
 			`{"status":"met","evidence":"all four browser calls ran"}`)}).
 		WithText("done")
-	al := newAutoTestLoop(t, provider, false, parityS043BrowserOn)
+	al := newLegacy6ScheduledLoop(t, provider, false)
 	legacy6AllowGoalClaim(t, al)
+	offerToolLevels(al.GetConfig(), "goal_claim")
 	stubs := installAutoStubs(t, al, "mia", parityS043FourNames)
 	parityS043SetStubSchemas(stubs)
 	legacy6SetS043Policies(t, al)
@@ -52,6 +54,8 @@ func TestParity_S043_4_BoxOff_ScheduledTaskEndsDone(t *testing.T) {
 
 	require.NoError(t, al.taskExecutor.ExecuteTask(context.Background(), tk.ID, nil))
 	final := waitForUnattendedRunEnd(t, al, tk.ID)
+	sid := requireLegacy6ScheduledRun(t, al, tk.ID)
+	requireScheduledMetClaim2305(t, al, sid, "s043-4f-claim")
 
 	require.Equal(t, task.StatusDone, final.Status,
 		"S-043.4 box off: the scheduled task ends Done once the script claims the goal; status %q, result %q",
@@ -68,4 +72,27 @@ func TestParity_S043_4_BoxOff_ScheduledTaskEndsDone(t *testing.T) {
 		require.NotContains(t, text, "nobody can answer an approval in this run",
 			"%s: the old nobody-can-answer sentence must not reach the model; got: %s", id, text)
 	}
+}
+
+func requireScheduledMetClaim2305(t *testing.T, al *AgentLoop, sid, callID string) {
+	t.Helper()
+	rows, err := al.GetSessionStore().ReadTranscript(sid)
+	require.NoError(t, err)
+	var receipts []string
+	for _, row := range rows {
+		for _, call := range row.ToolCalls {
+			if string(call.ID) != callID || call.Tool != "goal_claim" {
+				continue
+			}
+			require.Equal(t, "success", call.Status, "the task's recorded claim must not be refused")
+			text, ok := call.Result["text"].(string)
+			require.True(t, ok, "the recorded claim must have result text")
+			receipts = append(receipts, text)
+		}
+	}
+	require.Len(t, receipts, 1, "the same run's transcript must contain exactly one successful claim")
+	var result map[string]any
+	require.NoError(t, json.Unmarshal([]byte(receipts[0]), &result), "the successful claim must record its result")
+	require.Equal(t, "met", result["status"])
+	require.Equal(t, "all four browser calls ran", result["evidence"])
 }

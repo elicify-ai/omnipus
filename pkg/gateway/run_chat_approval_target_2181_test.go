@@ -223,21 +223,20 @@ func driveH3aRunChatApproval(t *testing.T, answerFromRunChat bool) {
 			"SETUP: the helper's ask-policy bash call never raised an approval in the production registry")
 		return reg.pendingApprovals()[0]
 	}()
-	// SETUP facts, as production actually stores them: the delegated
-	// helper's subturn runs under the PARENT's session identity —
-	// steer.launch subturn model, session_key = run session, label = child:
-	// the ask surfaces under the RUN session's identity, and the run session
-	// is itself a child of mia's main — the ParentSessionID chain whose walk
-	// (approvalSessionContext) today lands the card in the MAIN chat, the
-	// observed defect.
+	// The helper asks in its own session. The card's display target below
+	// is a separate assertion, and the main chat comes from persisted ancestry.
 	actingSession := entry.SessionID
-	require.Equal(t, runSession, actingSession,
-		"SETUP: the ask must surface under the run session's identity (the delegated "+
-			"helper's subturn runs under the parent session; the live topology)")
+	require.NotEmpty(t, actingSession)
+	require.NotEqual(t, runSession, actingSession, "the helper cannot be the run itself")
+	actor, err := al.GetSessionStore().GetMeta(actingSession)
+	require.NoError(t, err)
+	require.NotNil(t, actor)
+	require.Equal(t, runSession, actor.ParentSessionID, "the helper that asked belongs to this run")
 	runMeta, merr := al.GetSessionStore().GetMeta(runSession)
 	require.NoError(t, merr, "SETUP: the run session meta is unreadable")
-	require.NotEmpty(t, runMeta.ParentSessionID,
-		"SETUP: the run session must be a child of mia's main (the chain the card walk follows)")
+	require.NotNil(t, runMeta)
+	mainChatID := runMeta.ParentSessionID
+	require.NotEmpty(t, mainChatID, "SETUP: the run session must be a child of mia's main")
 
 	// The card, as PRODUCTION announces it: exactly one tool_approval_required
 	// per client for this approval, then — after the answer — exactly one
@@ -250,13 +249,6 @@ func driveH3aRunChatApproval(t *testing.T, answerFromRunChat bool) {
 	raw := h3aReadApprovalFrame(t, wcRun, entry, "the run chat", false)
 	h3aReadApprovalFrame(t, wcMain, entry, "the main chat", false)
 	require.Equal(t, actingSession, raw["session_id"], "the acting session is the session the ask surfaced under")
-	// The two chats' ids, as the frame names them: the run chat is the run
-	// session; the main chat is the frame's current target (today the walk
-	// root, post-fix wherever production points the card).
-	mainChatID, _ := raw["root_session_id"].(string)
-	if mainChatID == "" {
-		mainChatID, _ = raw["session_id"].(string)
-	}
 	// Instrument check: BEFORE the answer, a fresh fetch (session_state) for
 	// each chat must show the card in its pending list — otherwise the
 	// gone-after assertions further down would be vacuous.
