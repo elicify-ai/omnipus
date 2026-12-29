@@ -285,6 +285,10 @@ func (p *pointer) keyEventsOf(ctx context.Context, key string) error {
 			if shortcut {
 				continue
 			}
+			// Chrome's answer to the key took time. A person may be in another field now.
+			if err := goOn(ctx, p.taken); err != nil {
+				return err
+			}
 			p.sign = nil
 		case kb.KeyUp:
 			p.key = nil

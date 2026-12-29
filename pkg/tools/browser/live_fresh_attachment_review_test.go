@@ -63,7 +63,7 @@ func TestFreshLiveAttachmentFirstSwitchRecapturesMeasuredTarget(t *testing.T) {
 		}
 		return nil
 	}
-	_, err = m.live.AttachContext(context.Background(), testSessionID, "fresh-viewer", nil, nil, nil)
+	err = m.live.AttachContext(context.Background(), testSessionID, "fresh-viewer", nil, nil)
 	require.NoError(t, err)
 	_, exists = m.live.lookup(testSessionID)
 	require.True(t, exists)
@@ -133,7 +133,7 @@ func TestLiveDeathWatcherRetainsOriginalSource(t *testing.T) {
 			m := newTestManagerWithFakeTabs(t)
 			m.memoryPressureFn = func(int) (bool, bool) { return false, true }
 			t.Cleanup(m.Shutdown)
-			_, err := m.live.AttachContext(context.Background(), testSessionID, "original-viewer", nil, nil, nil)
+			err := m.live.AttachContext(context.Background(), testSessionID, "original-viewer", nil, nil)
 			require.NoError(t, err)
 			lv, exists := m.live.lookup(testSessionID)
 			require.True(t, exists)
