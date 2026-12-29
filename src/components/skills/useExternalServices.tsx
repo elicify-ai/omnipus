@@ -7,12 +7,16 @@
 import { useId, useState, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { CircleNotch, PencilSimple, PlugsConnected, Plus, Trash } from '@phosphor-icons/react'
-import { deleteMcpServer, fetchMcpServers, isApiError, testMcpServer, updateMcpServer, type McpServer } from '@/lib/api'
+import {
+  deleteMcpServer, fetchMcpServers, finishMcpServerRemoval, isApiError, MCP_SERVER_CONFIGURED_CODE,
+  MCP_SERVER_REMOVAL_UNFINISHED_CODE, testMcpServer, updateMcpServer, type McpServer,
+} from '@/lib/api'
 import { Button } from '@/components/ui/button'
 import { Callout, CalloutActions, CalloutDescription } from '@/components/ui/callout'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { IconButton } from '@/components/ui/icon-button'
 import { Switch } from '@/components/ui/switch'
+import { parseServerErrorField } from '@/lib/api-error'
 import { useDevModeBypassKnown } from '@/hooks/useDevModeBypassKnown'
 import { useUiStore } from '@/store/ui'
 import { McpServerModal } from './McpServerModal'
@@ -42,6 +46,20 @@ function reasonOf(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
 }
 
+/** For a 5xx the server names what went wrong; the general text would hide it. */
+function serverReasonOf(err: unknown): string {
+  const named = isApiError(err) && err.isServerError() ? parseServerErrorField(err.body) : undefined
+  return (named || reasonOf(err)).replace(/\.+$/, '')
+}
+
+const removalTopic = (serverId: string) => `mcp-server-removal:${serverId}`
+
+/** The id is in use again, so an older removal message with Retry must not stay on the screen. */
+function closeRemovalMessages({ id }: McpServer): void {
+  const { toasts, removeToast } = useUiStore.getState()
+  for (const toast of toasts) if (toast.topic === removalTopic(id)) removeToast(toast.id)
+}
+
 export function useExternalServices(disabled: boolean) {
   const client = useQueryClient()
   const addToast = useUiStore((s) => s.addToast)
@@ -55,6 +73,8 @@ export function useExternalServices(disabled: boolean) {
   const [removing, setRemoving] = useState<McpServer | null>(null)
   const [testing, setTesting] = useState<ReadonlySet<string>>(() => new Set())
 
+  // The older rows stay readable, but a service can have been removed and added again since.
+  const rowsDisabled = writesDisabled || serversQuery.isError
   const servers = serversQuery.data ?? []
   const byGroup = new Map(servers.map((server) => [serviceGroupId(server.id), server]))
 
@@ -75,14 +95,58 @@ export function useExternalServices(disabled: boolean) {
     },
   })
 
+  // The message stays until it is used or closed: the service can be gone from
+  // the list already, and then only this message can finish its removal.
+  const offerFinish = (server: McpServer, err: unknown) => {
+    addToast({
+      message: `Removing ${server.name} did not finish: ${serverReasonOf(err)}.`,
+      variant: 'error',
+      duration: 0,
+      topic: removalTopic(server.id),
+      action: { label: 'Retry', onClick: () => finish.mutate(server) },
+    })
+  }
+
   const remove = useMutation({
     mutationFn: (server: McpServer) => deleteMcpServer(server.id),
+    // Not repeated by itself: a failed answer can come after the service is
+    // already gone, and each attempt can take over a minute.
+    retry: false,
+    onSettled: refresh,
     onSuccess: (_answer, server) => {
-      refresh()
       addToast({ message: `Removed ${server.name}.`, variant: 'success' })
     },
     onError: (err: unknown, server) => {
-      addToast({ message: `Could not remove ${server.name}: ${reasonOf(err).replace(/\.+$/, '')}.`, variant: 'error' })
+      if (isApiError(err) && err.isNotFound()) {
+        addToast({ message: `${server.name} was already removed.`, variant: 'success' })
+      } else if (isApiError(err) && err.code === MCP_SERVER_REMOVAL_UNFINISHED_CODE) {
+        offerFinish(server, err)
+      } else {
+        // Whether the service is gone is not known here; the list that is read now shows it.
+        // No Retry: later it could remove a service that was added again under this id.
+        addToast({ message: `Removing ${server.name} did not finish: ${serverReasonOf(err)}.`, variant: 'error' })
+      }
+    },
+  })
+
+  // The message it is started from can be old: a service with this id may have
+  // been added since, here, in another tab or by an agent. The server refuses then.
+  const finish = useMutation({
+    mutationFn: (server: McpServer) => finishMcpServerRemoval(server.id),
+    retry: false,
+    onSettled: refresh,
+    onSuccess: (_answer, server) => {
+      addToast({ message: `Removed ${server.name}.`, variant: 'success' })
+    },
+    onError: (err: unknown, server) => {
+      if (isApiError(err) && err.code === MCP_SERVER_CONFIGURED_CODE) {
+        addToast({
+          message: `Nothing was removed, because ${server.name} is in the list again. To remove it, use its Remove button.`,
+          variant: 'default',
+        })
+        return
+      }
+      offerFinish(server, err)
     },
   })
 
@@ -129,7 +193,7 @@ export function useExternalServices(disabled: boolean) {
           )}
           <Switch
             checked={on}
-            disabled={writesDisabled || toggle.isPending}
+            disabled={rowsDisabled || toggle.isPending}
             onCheckedChange={(checked) => toggle.mutate({ id: server.id, enabled: checked })}
             aria-label={`${server.name} on`}
             aria-describedby={describedBy}
@@ -139,16 +203,16 @@ export function useExternalServices(disabled: boolean) {
           <IconButton
             aria-label={`Test ${server.name}`}
             aria-describedby={describedBy}
-            disabled={writesDisabled || isTesting}
+            disabled={rowsDisabled || isTesting}
             onClick={() => void test(server)}
             className={ICON_CLASS}
           >
             {isTesting ? <CircleNotch size={14} className="animate-spin" /> : <PlugsConnected size={14} />}
           </IconButton>
-          <IconButton aria-label={`Edit ${server.name}`} aria-describedby={describedBy} disabled={writesDisabled} onClick={() => edit(server)} className={ICON_CLASS}>
+          <IconButton aria-label={`Edit ${server.name}`} aria-describedby={describedBy} disabled={rowsDisabled} onClick={() => edit(server)} className={ICON_CLASS}>
             <PencilSimple size={14} />
           </IconButton>
-          <IconButton aria-label={`Remove ${server.name}`} aria-describedby={describedBy} disabled={writesDisabled} onClick={() => setRemoving(server)} className={ICON_CLASS}>
+          <IconButton aria-label={`Remove ${server.name}`} aria-describedby={describedBy} disabled={rowsDisabled} onClick={() => setRemoving(server)} className={ICON_CLASS}>
             <Trash size={14} />
           </IconButton>
         </div>
@@ -173,8 +237,8 @@ export function useExternalServices(disabled: boolean) {
       <Callout variant="error" className="my-[var(--space-2)]">
         <CalloutDescription className={PROSE_MEASURE}>{server.status_reason ?? `${server.name} cannot connect.`}</CalloutDescription>
         <CalloutActions>
-          <Button size="sm" variant="outline" aria-describedby={describedBy} disabled={writesDisabled || testing.has(server.id)} onClick={() => void test(server)}>Retry</Button>
-          <Button size="sm" variant="ghost" aria-describedby={describedBy} disabled={writesDisabled} onClick={() => edit(server)}>Edit</Button>
+          <Button size="sm" variant="outline" aria-describedby={describedBy} disabled={rowsDisabled || testing.has(server.id)} onClick={() => void test(server)}>Retry</Button>
+          <Button size="sm" variant="ghost" aria-describedby={describedBy} disabled={rowsDisabled} onClick={() => edit(server)}>Edit</Button>
         </CalloutActions>
       </Callout>
     )
@@ -209,6 +273,7 @@ export function useExternalServices(disabled: boolean) {
           if (!open) setEditing(null)
         }}
         initialServer={editing ?? undefined}
+        onAdded={closeRemovalMessages}
       />
       <ConfirmDialog
         open={removing !== null}
