@@ -1,0 +1,5 @@
+{
+  "Replace": {
+    "pkg/tools/browser/live_input_dispatch.go": "pkg/tools/browser/testdata/live-key-native-overlay/live_input_dispatch.go"
+  }
+}
