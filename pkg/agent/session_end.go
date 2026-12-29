@@ -41,25 +41,6 @@ func (al *AgentLoop) CloseSession(sessionID, trigger string) {
 	// — the same key that manifestSessionID returns when transcriptID != "".
 	al.forgetSession(sessionID)
 
-	// D-13 fix (2026-09-24 security review): revoke this session's egress-
-	// proxy token(s) — one per agent that used one — BEFORE ClearSession
-	// wipes ApprovalGrantStore's own copy below, so pkg/agent (which can
-	// see both pkg/security's store and pkg/sandbox's proxy, unlike either
-	// package on its own — see ApprovalGrantStore.ClearSession's doc
-	// comment) is the one place this cross-package cleanup can happen.
-	// al.sandboxEgressProxy is nil-safe (every EgressProxy method no-ops on
-	// a nil receiver) when no egress proxy started at boot.
-	for _, tok := range al.approvalGrants.NetworkTokensForSession(sessionID) {
-		al.sandboxEgressProxy.RevokeRunToken(tok)
-	}
-
-	// Clear every "Always Allow" tool-approval grant recorded for this
-	// session (all agents), unconditionally — same reasoning as
-	// forgetSession above: this is bounded per-session cleanup, not gated on
-	// the recap feature. al.approvalGrants is always non-nil after
-	// NewAgentLoop, but ClearSession is nil-receiver-safe regardless (e.g.
-	// AgentLoop literals built directly in tests without NewAgentLoop).
-	al.approvalGrants.ClearSession(sessionID)
 	// ADR-092: the per-chat Auto-approve modifier ends with the chat too,
 	// except a stored OFF, which is kept (#1604 Q2).
 	al.endSessionAutoApprove(sessionID)
@@ -69,15 +50,15 @@ func (al *AgentLoop) CloseSession(sessionID, trigger string) {
 	// increment fired during the turn's resolveMediaRefs pass; without this
 	// decrement orphan GC would never reach refcount==0 on a file that is no
 	// longer referenced. Runs unconditionally (same reasoning as
-	// forgetSession/ClearSession above) and is nil-receiver-safe.
+	// forgetSession above) and is nil-receiver-safe.
 	// [Merge-review fix 4, ab1c1aad review: release's call site here was
 	// dropped when ours won this region — restored verbatim; without it
 	// decrementSessionMediaRefcounts was defined but never called.]
 	//
 	// Bug fix (staticcheck SA5011): this used to be gated behind `if al !=
-	// nil`, but al.forgetSession(sessionID) and al.approvalGrants above both
-	// already dereference al unconditionally — if al were ever nil, CloseSession
-	// would already have panicked on those lines. The guard here was dead
+	// nil`, but al.forgetSession(sessionID) above already dereferences al
+	// unconditionally — if al were ever nil, CloseSession would already have
+	// panicked on that line. The guard here was dead
 	// code that could never evaluate false, which misleadingly implied al's
 	// receiver (as opposed to its fields, which genuinely can be nil in bare
 	// AgentLoop{} test literals) needed nil-tolerance. Call unconditionally,
@@ -86,7 +67,7 @@ func (al *AgentLoop) CloseSession(sessionID, trigger string) {
 
 	// FR-064/FR-033: force any pending in-memory-only stats delta (the
 	// FR-061 throttle) to disk, THEN evict this session's metaCache entry —
-	// same reasoning as forgetSession/approvalGrants.ClearSession above: this
+	// same reasoning as forgetSession above: this
 	// is bounded per-session cleanup, not gated on the recap feature. Order
 	// matters: flush BEFORE evict, mirroring FR-064's DeleteSession sequence
 	// (flush-then-remove) — evicting first would drop the cache entry
