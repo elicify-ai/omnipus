@@ -10,6 +10,7 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { act } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { ActivityBar } from './ActivityBar'
@@ -277,6 +278,7 @@ describe('ActivityBar — opens the panel on click', () => {
     renderBar()
     expect(screen.queryByTestId('activity-bar')).not.toBeInTheDocument()
     expect(screen.queryByText('Running now')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Open Activity' })).not.toBeInTheDocument()
   })
 })
 
@@ -403,15 +405,44 @@ describe('ActivityBar — Fix 1: a retained failure keeps the pill mounted at id
   })
 })
 
-describe('ActivityBar — Fix 1: a purely-successful idle history still unmounts', () => {
-  it('renders nothing when recentlyFinished contains only success items and nothing is running', () => {
+describe('ActivityBar — #2313: idle entry to retained history', () => {
+  it('opens the existing Activity sheet by keyboard when a completed helper is retained and no pills are visible', async () => {
+    const user = userEvent.setup()
     act(() => {
       useChatStore.setState({
-        messages: [makeAssistantMessage([finishedSpan({ agentId: 'ray', status: 'success' })])],
+        messages: [makeAssistantMessage([
+          finishedSpan({ agentId: 'ray', status: 'success', lifecycleState: 'completed', taskLabel: 'summarized the logs' }),
+        ])],
       })
     })
     renderBar()
     expect(screen.queryByTestId('activity-bar')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('activity-pill-commands')).not.toBeInTheDocument()
+    expect(screen.queryByRole('dialog', { name: 'Activity' })).not.toBeInTheDocument()
+
+    const openActivity = screen.getByRole('button', { name: 'Open Activity' })
+    await user.tab()
+    expect(openActivity).toHaveFocus()
+    await user.keyboard('{Enter}')
+
+    const sheet = await screen.findByRole('dialog', { name: 'Activity' })
+    expect(within(sheet).getByRole('heading', { name: 'Recently finished' })).toBeInTheDocument()
+    const row = within(sheet).getByText('summarized the logs').closest('[data-testid="activity-row"]')
+    expect(row).toHaveAttribute('data-status', 'success')
+  })
+
+  it('keeps the Agents pill as the entry point when a helper is running alongside retained history', () => {
+    act(() => {
+      useChatStore.setState({
+        messages: [makeAssistantMessage([
+          finishedSpan({ spanId: 'finished', parentCallId: 'finished-call', agentId: 'ray', status: 'success', lifecycleState: 'completed' }),
+          runningSpan({ agentId: 'ray' }),
+        ])],
+      })
+    })
+    renderBar()
+    expect(screen.getByTestId('activity-bar')).toHaveTextContent('1 running')
+    expect(screen.queryByRole('button', { name: 'Open Activity' })).not.toBeInTheDocument()
   })
 })
 
@@ -688,6 +719,7 @@ describe('ActivityBar — an unmet judge verdict is not an agent failure (M4)', 
     // The verdict is still held, so the pill did not unmount because the judge feed went empty.
     expect(screen.getByTestId('failed-judge-count')).toHaveTextContent('1')
     expect(screen.queryByText('1 failed')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Open Activity' })).not.toBeInTheDocument()
   })
 })
 
