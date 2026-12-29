@@ -75,7 +75,7 @@ func TestBrowserOffNote_FollowsTheSwitchFromTheNextTurn(t *testing.T) {
 			require.Less(t, controls, note, "the note must come after the instructions it overrules")
 			require.Contains(t, off[note:], "not even one named in your instructions")
 			require.Contains(t, off[note:], "an operator can turn it on again")
-			require.Contains(t, off[note:], "do not search for browser tools")
+			require.Contains(t, off[note:], "don't search any further.")
 
 			switchBrowser(t, al, provider, true)
 			again := browserNoteTurn(t, al, provider, id, "sales")
@@ -83,6 +83,19 @@ func TestBrowserOffNote_FollowsTheSwitchFromTheNextTurn(t *testing.T) {
 			require.NotContains(t, again, "\n## Mode\n")
 		})
 	}
+}
+
+func TestBrowserOffNote_OffersConnectedBrowserAndOneSearch(t *testing.T) {
+	provider := testutil.NewScenario().WithText("one")
+	al, _, _ := l1WU2RealTurnLoop(t, "mia", provider)
+	switchBrowser(t, al, provider, false)
+
+	system := browserNoteTurn(t, al, provider, "mia", "sales")
+	_, mode, found := strings.Cut(system, "\n## Mode\n")
+	require.True(t, found, "the browser-off turn must carry a mode note")
+	note, _, _ := strings.Cut(mode, "\n")
+	const want = "The built-in browser is switched off in Settings, so its browser_* tools aren't available, not even one named in your instructions. If a connected tool server offers a browser, use that one; if you don't see it, search for it once. If there is none, tell the person that the browser is switched off in Settings and that an operator can turn it on again, ask them to write to you when it is on again, and don't search any further."
+	require.Equal(t, want, note, "the mode note must match M-144 exactly")
 }
 
 // TestBrowserOffNote_OnlyTheSwitchCounts: an agent that may not use the browser
