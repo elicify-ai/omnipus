@@ -185,14 +185,24 @@ export function activityFocusMatch(text: string) {
   return undefined;
 }
 
+function activityFocusText(content: unknown): string {
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content)) return '';
+  return (content as unknown[]).flatMap((part) => part && typeof part === 'object' && 'type' in part && part.type === 'text'
+    && 'text' in part && typeof part.text === 'string' ? [part.text] : []).join('');
+}
+
+function activityFocusContentType(content: unknown): string {
+  return Array.isArray(content) ? 'array' : content === null ? 'null' : typeof content;
+}
+
 export function activityFocusUserIndex(messages: readonly unknown[]): number {
   // Gateway tool notes may also arrive as user messages after the fixture turn.
   for (let index = messages.length - 1; index >= 0; index--) {
     const message = messages[index];
     if (!message || typeof message !== 'object' || !('role' in message) || message.role !== 'user' ||
-      !('content' in message) || typeof message.content !== 'string') continue;
-    const { content } = message;
-    if (activityFocusMatch(content)) return index;
+      !('content' in message)) continue;
+    if (activityFocusMatch(activityFocusText(message.content))) return index;
   }
   return -1;
 }
@@ -210,7 +220,7 @@ export async function startActivityFocusProvider() {
     const userIndex = activityFocusUserIndex(messages);
     const user = messages[userIndex];
     const reply = (content: string) => res.end(chunk({ role: 'assistant', content }, 'stop') + 'data: [DONE]\n\n');
-    const match = typeof user?.content === 'string' ? activityFocusMatch(user.content) : undefined;
+    const match = activityFocusMatch(activityFocusText(user?.content));
     const launch = match?.kind === 'launch' ? launches[match.helperIndex] : undefined;
     const child = match?.kind === 'child' ? launches[match.helperIndex] : undefined;
     if (launch) {
@@ -240,8 +250,8 @@ export async function startActivityFocusProvider() {
     // tool results, non-text parts, or the request body into CI logs.
     console.error('[activity-focus fixture mismatch]', detail, JSON.stringify(messages.map((message) => ({
       role: message?.role,
-      fixtureUserPrefix: message?.role === 'user' && typeof message.content === 'string'
-        ? message.content.slice(0, 200) : undefined,
+      contentType: activityFocusContentType(message?.content),
+      fixtureUserPrefix: message?.role === 'user' ? activityFocusText(message.content).slice(0, 200) : undefined,
     }))));
     failures.push(detail);
     reply(`FIXTURE_ERROR: ${detail}`);
@@ -264,15 +274,12 @@ export function describeActivityFocusRequest(body: Record<string, unknown>, agen
   const user = messages.slice().reverse().find((message): message is { role: 'user'; content?: unknown } =>
     !!message && typeof message === 'object' && 'role' in message && message.role === 'user');
   const content = user?.content;
-  const type = Array.isArray(content) ? 'array' : content === null ? 'null' : typeof content;
-  const text = Array.isArray(content)
-    ? (content as unknown[]).flatMap((part) => part && typeof part === 'object' && 'type' in part && part.type === 'text'
-      && 'text' in part && typeof part.text === 'string' ? [part.text] : []).join(' ')
-    : typeof content === 'string' ? content : '';
+  const type = activityFocusContentType(content);
+  const text = activityFocusText(content);
   const yesNo = (value: boolean) => value ? 'yes' : 'no';
   const selected = messages[activityFocusUserIndex(messages)] as { content?: unknown } | undefined;
   return `unexpected Activity focus provider request: delegate_offered=${yesNo(toolNames(body.tools).includes('delegate'))} ` +
-    `agent_id_set=${yesNo(agentIdSet)} launch_match=${yesNo(typeof selected?.content === 'string' && activityFocusMatch(selected.content)?.kind === 'launch')} ` +
+    `agent_id_set=${yesNo(agentIdSet)} launch_match=${yesNo(activityFocusMatch(activityFocusText(selected?.content))?.kind === 'launch')} ` +
     `already_launched=${yesNo(alreadyLaunched)} user_type=${type} user_prefix=${JSON.stringify(text.slice(0, 80))}`;
 }
 

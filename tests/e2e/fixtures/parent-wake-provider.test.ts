@@ -103,7 +103,7 @@ describe('parent-wake browser provider', () => {
 
 describe('Activity focus provider launch diagnostics', () => {
   it.each([
-    { shape: 'multipart prompt', content: [{ type: 'text', text: ACTIVITY_HELPERS[0].prompt }], agent: true, delegate: true, type: 'array', match: 'no' },
+    { shape: 'multipart prompt', content: [{ type: 'text', text: ACTIVITY_HELPERS[0].prompt }], agent: true, delegate: true, type: 'array', match: 'yes' },
     { shape: 'missing agent', content: ACTIVITY_HELPERS[0].prompt, agent: false, delegate: true, type: 'string', match: 'yes' },
     { shape: 'missing delegate', content: ACTIVITY_HELPERS[0].prompt, agent: true, delegate: false, type: 'string', match: 'yes' },
   ])('distinguishes $shape in a four-message request', ({ content, agent, delegate, type, match }) => {
@@ -120,6 +120,18 @@ describe('Activity focus provider launch diagnostics', () => {
 });
 
 describe('Activity focus provider prompt selection', () => {
+  it.each([
+    ACTIVITY_HELPERS[0].prompt,
+    ACTIVITY_HELPERS[0].task,
+    `A delegated session handed back (final): ${ACTIVITY_HELPERS[0].result}`,
+  ])('finds multipart fixture text before the trailing tool note: %s', (text) => {
+    const messages = [
+      { role: 'system', content: 'Fixture instructions.' },
+      { role: 'user', content: [{ type: 'text', text: text.slice(0, 10) }, { type: 'text', text: text.slice(10) }] },
+      { role: 'user', content: '# More tools (load before use)' },
+    ];
+    expect(activityFocusUserIndex(messages)).toBe(1);
+  });
   it.each([ACTIVITY_HELPERS[0].prompt, ACTIVITY_HELPERS[0].task])('selects %s before the injected tool block', (content) => {
     expect(activityFocusUserIndex([
       { role: 'system', content: 'Fixture instructions.' },
