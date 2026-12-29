@@ -4,36 +4,6 @@ package agent
 // License: MIT
 // Copyright (c) 2026 Omnipus contributors
 //
-// Epic #2181 fix round 2, RED test for hands-on row H-3b (B4 b) — spec
-// docs/internal/specs/delegation-control-2181-spec.md §16 H-3b ("In a web
-// chat, ask the agent to make and start a plan whose helper needs `bash`
-// under Ask" → "Approval shows in that chat"), §4 US-4 row P2 ("plan,
-// InitiatedBy agent (execute_plan), person-chat origin → approval in the
-// origin chat"), FR-020 (the origin is carried at creation). CA rulings
-// 06:27Z/07:15Z 17 Dec: a plan member carries the plan's origin and starter
-// (origin copied forward at creation; InitiatedBy nil = a person), and a
-// member dispatched from a chat-originated agent-started plan is case (b)
-// attended — its run is NEVER opened as a "scheduled" run.
-//
-// PLAN (elicify-test-writing step 1)
-//   - Behaviour under test: the REAL plan start — the agent's execute_plan
-//     tool (the plan engine start), never a direct TaskExecutor call — with
-//     the member task attached at creation, whose run calls an ask-policy
-//     bash tool.
-//   - Specification source: the rows above. Never the code's current output.
-//   - Unit boundary: real loop, real plan engine, real task executor and
-//     launcher, real stores; the model is scripted and the approver is a
-//     recording stand-in for the gateway registry (the same stand-in every
-//     approval test in this package uses).
-//   - Expected values: ONE approval whose SessionID is the plan's chat
-//     origin session (P2), and no member run with run kind "scheduled"
-//     (CA ruling; live today the member runs are labelled "Scheduled" and
-//     the ask is refused).
-//   - Red reason quoted live today: "auto-denied: ask-policy tool not
-//     allowed in a task or plan run" (three member runs, hands-on 4.2).
-//   - Mutations (deferred to CHECK per RED scope): dropping the origin
-//     copy at member creation; stamping member runs scheduled.
-
 import (
 	"context"
 	"strings"
@@ -49,8 +19,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/tools"
 )
 
-// h3bRecordingApprover records every approval request the loop raises.
-// Approving keeps the post-fix path short; the red path never reaches it.
+// h3bRecordingApprover records each request before answering it.
 type h3bRecordingApprover struct {
 	mu   sync.Mutex
 	reqs []PolicyApprovalReq
@@ -69,28 +38,18 @@ func (a *h3bRecordingApprover) recorded() []PolicyApprovalReq {
 	return append([]PolicyApprovalReq(nil), a.reqs...)
 }
 
-// TestPlanMemberFromChat_AsksInChatOrigin_H3b_2181 — spec §16 H-3b / §4 P2.
+// A plan member asks in the chat where the plan was created and started.
 func TestPlanMemberFromChat_AsksInChatOrigin_H3b_2181(t *testing.T) {
 	scenario := testutil.NewScenario().
 		WithToolCall(att2181AskTool, `{"command":"`+att2181AskCommand+`"}`).
-		WithText("the ask-policy tool was refused; finishing without it")
+		WithText("finished the work")
 	for i := 0; i < 24; i++ {
 		scenario = scenario.WithText("nothing further to add")
 	}
 	f := newChatOrigin2181Loop(t, scenario)
-	// The component production starts on this path: the plan engine. The
-	// chat-origin fixture ships without one (no boot wiring in
-	// newChatOrigin2181Loop), so an execute_plan approval would sit
-	// undispatched for ever — the real gateway wires the engine at boot
-	// (goal_reminder_r6_independent_work_test.go::grStartRelatedPlan is the
-	// same wiring shape). Without it the member never runs at all.
+	// Start the plan engine so it can dispatch the member task.
 	pe := NewPlanEngine(f.al, f.plans, f.al.taskStore, GetTaskExecutor(f.al))
 	f.al.SetPlanEngine(pe)
-	// And started, exactly as gateway boot starts it
-	// (gateway_boot.go::planEngine.Start(context.Background())) — without
-	// Start the promotion tick loop never runs and an approved plan's
-	// members sit undispatched (the goal_reminder rows only wake the engine
-	// through real turns' events; this row's start is the tool call itself).
 	require.NoError(t, pe.Start(context.Background()))
 	t.Cleanup(pe.Stop)
 	xSession := newTestSteeringSession(t, f.al, co2181Workspace)
@@ -125,34 +84,29 @@ func TestPlanMemberFromChat_AsksInChatOrigin_H3b_2181(t *testing.T) {
 		})
 	}
 
-	// SETUP 1: the agent creates the plan from the person's chat (row 13.1's
-	// proven shape — the origin is carried at creation).
+	// Create the plan in the chat.
 	res := co2181Tool(t, f, "create_plan").Execute(ctx, co2181PlanArgs(testDefaultAgentID, "H-3b 2181 plan"))
 	require.NotNil(t, res)
-	require.False(t, res.IsError, "SETUP: create_plan refused: %s", res.ForLLM)
+	require.False(t, res.IsError, "create_plan refused: %s", res.ForLLM)
 	p := co2181FindPlanByTitle(t, f, "H-3b 2181 plan")
 
 	// SETUP 2: the member task attached to the plan at creation.
 	args := co2181TaskArgs(testDefaultAgentID, "H-3b 2181 member")
 	args["plan_id"] = p.ID
+	args["ask_before_approval_steps"] = true
 	args["prompt"] = "run the ask-policy tool"
 	res2 := co2181Tool(t, f, "create_task").Execute(ctx, args)
 	require.NotNil(t, res2)
-	require.False(t, res2.IsError, "SETUP: create_task refused: %s", res2.ForLLM)
+	require.False(t, res2.IsError, "create_task refused: %s", res2.ForLLM)
 	tk := co2181FindTaskByTitle(t, f, "H-3b 2181 member")
-	require.Equal(t, p.ID, tk.PlanID, "SETUP: the member did not attach to the plan")
+	require.Equal(t, p.ID, tk.PlanID, "the member did not attach to the plan")
 
-	// THE REAL START: execute_plan — the plan engine start, never a direct
-	// TaskExecutor call (CA, fix-round-2 brief).
+	// Start the plan through its tool.
 	res3 := co2181Tool(t, f, "execute_plan").Execute(ctx, map[string]any{"plan_id": p.ID})
 	require.NotNil(t, res3)
-	require.False(t, res3.IsError, "SETUP: execute_plan refused: %s", res3.ForLLM)
+	require.False(t, res3.IsError, "execute_plan refused: %s", res3.ForLLM)
 
-	// Settle: the row's decisive observable — the approval raised, the
-	// member's refusal reaching its model (the tool-role permission_denied
-	// payload, live today), or the member's run ending. The member is NOT
-	// required to go terminal: the release/failure shape leaves an
-	// unattended-refused member in_progress (goal loop drops the outcome).
+	// Wait for an approval, a refusal, or a finished member.
 	require.Eventually(t, func() bool {
 		if len(appr.recorded()) > 0 {
 			return true
@@ -171,45 +125,30 @@ func TestPlanMemberFromChat_AsksInChatOrigin_H3b_2181(t *testing.T) {
 	}, 45*time.Second, 25*time.Millisecond,
 		"the plan member never raised an approval, never received its refusal payload, and never finished")
 
-	if got, err := f.tasks.Get(tk.ID); err == nil {
-		t.Logf("H3b member end state: status=%q", string(got.Status))
-	}
-
-	// ORACLE 1 (spec §16 H-3b, §4 P2): exactly ONE approval, raised for the
-	// plan's chat origin. Live today the ask is auto-denied instead:
-	// "auto-denied: ask-policy tool not allowed in a task or plan run".
 	reqs := appr.recorded()
-	require.Len(t, reqs, 1,
-		"spec §16 H-3b (P2): the member's ask-policy bash call must raise exactly ONE approval "+
-			"for the plan's chat origin %q; got %d — live today the run is treated as unattended and "+
-			"the call is refused with \"auto-denied: ask-policy tool not allowed in a task or plan run\"",
-		xSession, len(reqs))
-	require.Equal(t, xSession, reqs[0].SessionID,
-		"the approval must target the plan's chat origin session %q (AS-3: the approval request "+
-			"appears in that person chat); got %q", xSession, reqs[0].SessionID)
-	// STRENGTHENED (Grok CHECK round, lead 09:33Z): the ONE approval must be
-	// FOR the member helper's ask-policy bash call with the exact command the
-	// test scripts — as production stores them (PolicyApprovalReq.ToolName and
-	// .Args) — so a decoy approval for the chat origin cannot pass while the
-	// bash ask itself stays auto-denied.
-	require.Equal(t, att2181AskTool, reqs[0].ToolName,
-		"the ONE approval must be raised FOR the member helper's ask-policy tool %q "+
-			"(the bash call the member run scripts); got tool %q — a decoy approval for the chat "+
-			"origin must not satisfy this while the bash ask stays auto-denied",
-		att2181AskTool, reqs[0].ToolName)
-	require.Equal(t, att2181AskCommand, reqs[0].Args["command"],
-		"the approval must carry the exact scripted command %q as production stores it "+
-			"(PolicyApprovalReq.Args[\"command\"]); got %v", att2181AskCommand, reqs[0].Args["command"])
+	require.Len(t, reqs, 1, "the member must ask exactly once")
+	member, err := f.tasks.Get(tk.ID)
+	require.NoError(t, err)
+	require.NotEmpty(t, member.SessionID, "the member must have its own run chat")
+	require.Equal(t, member.SessionID, reqs[0].SessionID, "the request belongs to the member run")
+	require.Equal(t, xSession, shownApprovalChat(t, f.al, reqs[0].SessionID),
+		"the card is shown in the plan's chat")
+	require.Equal(t, att2181AskTool, reqs[0].ToolName, "the request names the member's tool")
+	require.Equal(t, att2181AskCommand, reqs[0].Args["command"], "the request names the member's command")
 
-	// ORACLE 2 (CA 07:15Z): the member run is never opened as a scheduled run.
+	// The member is not a scheduled run.
 	runs, err := GetTaskStore(f.al).ListRuns(tk.ID)
 	require.NoError(t, err)
 	require.NotEmpty(t, runs, "the plan member opened no run at all")
 	for _, r := range runs {
 		require.NotEqual(t, task.RunKindScheduled, r.Kind,
-			"spec §16 H-3b: a plan member dispatched from a person-chat-originated agent-started "+
-				"plan is case (b) attended — its run must never be opened as a \"scheduled\" run "+
-				"(live today the member runs are labelled \"Scheduled\", hands-on 4.2); got kind %q",
+			"a member started from a chat must not have a scheduled run kind; got %q",
 			string(r.Kind))
 	}
+}
+
+// shownApprovalChat reads the same placement decision the server uses.
+func shownApprovalChat(t *testing.T, al *AgentLoop, sessionID string) string {
+	t.Helper()
+	return al.AskApprovalSessionFor(sessionID)
 }

@@ -252,6 +252,7 @@ type auditRow struct {
 	AgentID   string         `json:"agent_id"`
 	SessionID string         `json:"session_id"`
 	Tool      string         `json:"tool"`
+	Command   string         `json:"command,omitempty"`
 	Details   map[string]any `json:"details"`
 }
 
