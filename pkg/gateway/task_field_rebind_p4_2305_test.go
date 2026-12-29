@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/elicify-ai/omnipus/pkg/agent"
 	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/task"
 	"github.com/stretchr/testify/require"
@@ -40,6 +41,8 @@ func TestTaskField_RerunAfterFailedRun_BoxChangeCounts(t *testing.T) {
 			secondWorker := l11263Script(taskMailCall2305(secondMail, "Second run"), l11263Claim())
 			h, mail := taskMailHarness2305(t, false, map[string]*l11263Provider{l11263Agent: firstWorker})
 			id := h.createTask(t, "").Id
+			runs := h.api.agentLoop.SubscribeEvents(256)
+			t.Cleanup(func() { h.api.agentLoop.UnsubscribeEvents(runs.ID) })
 			if tc.firstBoxOn {
 				p := patchTask(t, h.api, id, `{"ask_before_approval_steps":true}`)
 				require.Equal(t, http.StatusOK, p.Code, "prepare the checked first run: %s", p.Body.String())
@@ -56,7 +59,9 @@ func TestTaskField_RerunAfterFailedRun_BoxChangeCounts(t *testing.T) {
 			}
 			require.Contains(t, requireToolReceipt2305(t, firstWorker, firstMail), `"sent":true`,
 				"the first run sends once its card (if any) is answered")
-			final := awaitTerminalNoDrain2305(t, h, id, "the first run must end Failed before Run now")
+			requireSettledRunEvent2305(t, h, runs.C, id, oldChat)
+			final, err := h.api.taskStore.Get(id)
+			require.NoError(t, err)
 			require.Equal(t, task.StatusFailed, final.Status)
 			require.Equal(t, oldChat, final.SessionID, "the ended first run's chat")
 			requireRunClosed2305(t, h, id, oldChat)
@@ -95,6 +100,7 @@ func TestTaskField_RerunAfterFailedRun_BoxChangeCounts(t *testing.T) {
 			}
 			require.Contains(t, requireToolReceipt2305(t, secondWorker, secondMail), `"sent":true`,
 				"the second run sends once its card (if any) is answered")
+			requireSettledRunEvent2305(t, h, runs.C, id, newChat)
 			awaitTerminalNoDrain2305(t, h, id, "the second run must settle after its answer")
 			require.Len(t, mail.snapshot(), 2, "one send per run")
 			requireRunCount2305(t, h, id, oldChat, 1)
@@ -102,6 +108,40 @@ func TestTaskField_RerunAfterFailedRun_BoxChangeCounts(t *testing.T) {
 			requireRunClosed2305(t, h, id, newChat)
 			requireNoNewApproval2305(t, h, 1)
 		})
+	}
+}
+
+// The task status becomes terminal before the run-history write. The run
+// event, unlike the task status, is emitted only after CloseRun succeeds.
+func requireSettledRunEvent2305(t *testing.T, h *l11263Harness, events <-chan agent.Event, id, chat string) {
+	t.Helper()
+	deadline := time.NewTimer(20 * time.Second)
+	defer deadline.Stop()
+	for {
+		select {
+		case event, open := <-events:
+			require.True(t, open, "the task event stream closed before run settlement")
+			if event.Kind != agent.EventKindTaskRunStatus {
+				continue
+			}
+			status, ok := event.Payload.(agent.TaskRunStatusPayload)
+			require.True(t, ok, "the run status event must carry its task and run IDs")
+			if status.TaskID != id || !task.IsTerminal(task.Status(status.Status)) {
+				continue
+			}
+			runs, err := h.api.taskStore.ListRuns(id)
+			require.NoError(t, err)
+			for _, run := range runs {
+				if run.RunID == status.RunID && run.SessionID == chat {
+					require.False(t, run.IsOpen(), "a terminal run event must follow the durable close")
+					require.Equal(t, status.Status, string(run.Status))
+					return
+				}
+			}
+			t.Fatal("terminal run event has no durable record for the expected chat")
+		case <-deadline.C:
+			t.Fatal("the run did not publish its terminal status after closing")
+		}
 	}
 }
 

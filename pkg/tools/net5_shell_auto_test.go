@@ -1835,7 +1835,9 @@ def code():
         return e.code
     except Exception:
         return 0
-print("START=%d" % code(), flush=True)
+# Supply another line so the stream masker can release the complete START
+# line while the process is still alive; its seven-byte buffer is not a timer.
+print("START=%d\nnet5-ready" % code(), flush=True)
 time.sleep(65)
 print("END=%d" % code(), flush=True)
 `, 0o600)

@@ -447,6 +447,10 @@ func TestAttendance_WhoStartedRoot_Table(t *testing.T) {
 				// StartTaskNowAs(ctx, id, nil): nil initiator = a person (the
 				// REST Run now / Start Task handlers).
 				tk := f.newAtt2181Task(t, "person-run-now", "")
+				ask := true
+				stored, err := f.tasks.Update(tk.ID, task.Patch{AskBeforeApprovalSteps: &ask})
+				require.NoError(t, err)
+				requireTaskBoxOn2305(t, stored)
 				sess, err := f.te.StartTaskNowAs(context.Background(), tk.ID, nil)
 				require.NoError(t, err)
 				require.NotEmpty(t, sess)
@@ -456,6 +460,10 @@ func TestAttendance_WhoStartedRoot_Table(t *testing.T) {
 			case "occurrence":
 				// Calendar "Run now": StartOccurrenceRun, run kind manual.
 				tk := f.newAtt2181Task(t, "calendar-run-now", "")
+				ask := true
+				stored, err := f.tasks.Update(tk.ID, task.Patch{AskBeforeApprovalSteps: &ask})
+				require.NoError(t, err)
+				requireTaskBoxOn2305(t, stored)
 				require.NoError(t, f.te.StartOccurrenceRun(context.Background(), tk.ID, nil))
 				f.att2181AwaitRunFor(t, tk.ID, 2, tc.wantRaised)
 				runSession = f.att2181RunSession(t, tk.ID)
@@ -499,8 +507,10 @@ func TestAttendance_WhoStartedRoot_Table(t *testing.T) {
 				require.NoError(t, err)
 				tk := f.newAtt2181Task(t, "member-of-person-plan", "")
 				planID := p.ID
-				_, err = f.tasks.Update(tk.ID, task.Patch{PlanID: &planID})
+				ask := true
+				stored, err := f.tasks.Update(tk.ID, task.Patch{PlanID: &planID, AskBeforeApprovalSteps: &ask})
 				require.NoError(t, err)
+				requireTaskBoxOn2305(t, stored)
 				require.NoError(t, f.te.ExecuteTask(context.Background(), tk.ID, nil))
 				f.att2181AwaitRunFor(t, tk.ID, 2, tc.wantRaised)
 				runSession = f.att2181RunSession(t, tk.ID)
@@ -600,12 +610,15 @@ func TestAttendance_OpenApprovalKeepsWaiting(t *testing.T) {
 	f.approver.mode = "block"
 
 	tk := f.newAtt2181Task(t, "open-approval-waits", "")
+	ask := true
+	stored, err := f.tasks.Update(tk.ID, task.Patch{AskBeforeApprovalSteps: &ask})
+	require.NoError(t, err)
+	requireTaskBoxOn2305(t, stored)
 	sess, err := f.te.StartTaskNowAs(context.Background(), tk.ID, nil)
 	require.NoError(t, err)
 	require.NotEmpty(t, sess)
 
-	// The approval must be raised (case (a)) — on release this fails,
-	// because the run is auto-denied instead of asking.
+	// A checked run must raise its approval before we can observe the wait.
 	require.Eventually(t, func() bool { return len(f.approver.recorded()) >= 1 },
 		15*time.Second, 20*time.Millisecond,
 		"SETUP: no approval was raised (case (a) missing on release) — there is no open "+

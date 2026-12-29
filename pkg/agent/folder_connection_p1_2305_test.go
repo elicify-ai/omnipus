@@ -255,15 +255,15 @@ func p1MountResult(t *testing.T, p *testutil.ScenarioProvider, id string) string
 func p1AssertListedMount(t *testing.T, p *testutil.ScenarioProvider, call, folder string) {
 	t.Helper()
 	var out struct {
-		Workspace string `json:"workspace_id"`
-		Mounts    []struct {
+		WorkspaceID string `json:"workspace_id"`
+		Mounts      []struct {
 			HostPath string `json:"host_path"`
 			Grants   string `json:"grants"`
 			Status   string `json:"status"`
 		} `json:"mounts"`
 	}
 	require.NoError(t, json.Unmarshal([]byte(p1MountResult(t, p, call)), &out))
-	require.Equal(t, p1FolderWorkspace, out.Workspace)
+	require.Equal(t, p1FolderWorkspace, out.WorkspaceID)
 	require.Len(t, out.Mounts, 1)
 	assert.Equal(t, folder, out.Mounts[0].HostPath)
 	assert.Equal(t, "write", out.Mounts[0].Grants)

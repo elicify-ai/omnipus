@@ -22,6 +22,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/elicify-ai/omnipus/pkg/api/generated"
+	"github.com/elicify-ai/omnipus/pkg/programs"
 	"github.com/elicify-ai/omnipus/pkg/sandbox"
 )
 
@@ -254,7 +255,14 @@ func TestShellApprovedRequestPreservesOrdinaryOutput2291(t *testing.T) {
 func TestShellWithoutProxyLoginLeavesOutputUnchanged2291(t *testing.T) {
 	tool, ctx, _ := proxyCommandFixture2291(t)
 	writeProxyFixture2291(t, tool, "ordinary.sh", `echo "$http_proxy" && printf '%s' '`+ordinaryProxyOutput2291+"'\n")
-	result := runProxyCommand2291(t, tool, ctx, "sh ordinary.sh")
+	// Ordinary Auto calls now mint a login (FR-009). Exercise real foreground
+	// execution with the address configured but no login at the spawn boundary.
+	lim, err := sandbox.BuildLimits(tool.workingDir, tool.proxy, 20)
+	require.NoError(t, err)
+	require.Empty(t, lim.EgressProxyToken)
+	result := tool.runForeground(ctx, "sh ordinary.sh", lim, 20, nil, programs.ResolvedPrograms{})
+	require.NotNil(t, result)
+	require.False(t, result.IsError, "the no-login fixture command must execute")
 	want := "http://" + tool.proxy.Addr() + "\n" + ordinaryProxyOutput2291
 	equalProxyOutput2291(t, "result without a login", result.ForLLM, want)
 	equalProxyOutput2291(t, "feedback without a login", result.ForUser, want)
