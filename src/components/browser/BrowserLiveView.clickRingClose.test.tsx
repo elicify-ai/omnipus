@@ -5,7 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { CLICK_RING_LIFETIME_MS } from '@/components/ui/click-ring'
 import type { BrowserLiveWsCallbacks } from '@/lib/browserLiveWs'
 import { BrowserLiveView } from './BrowserLiveView'
-import { confirmBrowserFrame, installBrowserFrameCallbacks } from './browserFrameTestUtils'
+import { confirmBrowserFrame } from '../../../tests/browser-live-picture-fixture'
+import { installBrowserFrameCallbacks } from './browserFrameTestUtils'
 
 const wsCallbacksRef = vi.hoisted(() => ({ current: null as BrowserLiveWsCallbacks | null }))
 
@@ -86,7 +87,10 @@ function ClosableLiveView() {
 
 function openLiveView(view = <ClosableLiveView />) {
   const { unmount } = render(view)
-  act(() => wsCallbacksRef.current?.onConnected?.())
+  act(() => {
+    wsCallbacksRef.current?.onConnected?.()
+    wsCallbacksRef.current?.onStatus?.({ type: 'browser_status', state: 'attached' })
+  })
   const video = screen.getByTestId('browser-live-video') as HTMLVideoElement
   Object.defineProperties(video, {
     videoWidth: { value: frameWidth, configurable: true },
