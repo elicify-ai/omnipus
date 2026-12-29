@@ -6,6 +6,7 @@ import { useSessionStore } from '@/store/session'
 import { useUiStore } from '@/store/ui'
 import { useWorkspacesStore } from '@/store/workspacesStore'
 import { runWorkspaceEntry } from './workspaceEntryFlow'
+import { queryClient } from '@/lib/queryClient'
 
 vi.mock('@/lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/api')>()
@@ -17,6 +18,7 @@ vi.mock('@/lib/api', async (importOriginal) => {
 })
 
 beforeEach(() => {
+  queryClient.clear()
   localStorage.clear()
   useUiStore.setState({ toasts: [] })
   useSessionStore.setState({
@@ -31,6 +33,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  queryClient.clear()
   for (const toast of useUiStore.getState().toasts) {
     useUiStore.getState().removeToast(toast.id)
   }

@@ -199,6 +199,10 @@ type ToolResult struct {
 	// CutText, when non-nil, says that ForLLM is text that the tool has already
 	// cut to the limit. Nil on every other result.
 	CutText *CutText `json:"-"`
+
+	// Lead is a short line that also stands in ForLLM. It is kept when the rest of
+	// ForLLM is left out because it looks like encoded data.
+	Lead string `json:"-"`
 }
 
 // LibraryOpenTarget is the open request show_to_user hands the gateway. Not
