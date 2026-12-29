@@ -149,6 +149,10 @@ type restAPI struct {
 	pendingApply  performancePendingApply
 	reloadOutcome *reloadOutcomeTracker
 
+	// mcpRemovalReload is the reload the agents of removed MCP servers still
+	// need (reloadAgentsOfRemoval).
+	mcpRemovalReload owedReload
+
 	// liveTaskActivity (founder decision 2026-09-14) is the read seam
 	// Task.last_activity_at is stamped from: the live progress stamp of a
 	// running task's turn (advancing on streamed reasoning as well as

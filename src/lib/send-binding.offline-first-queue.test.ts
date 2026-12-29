@@ -1,7 +1,7 @@
 // #1428 step 2, UAT-16 repro (spec C r9 4.11, B-17, BR-13b, Q2 = A).
 // The socket is DOWN (not a connected socket whose write fails): the first
 // message of new chat K is queued, then another chat is opened.
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
   apiMocks,
   connection,
@@ -23,7 +23,18 @@ import { useChatStore } from '@/store/chat'
 import { useSessionStore } from '@/store/session'
 import { useConnectionStore } from '@/store/connection'
 import { useWorkspacesStore } from '@/store/workspacesStore'
-import { runWorkspaceEntry } from '@/store/session/workspaceEntryFlow'
+import { runWorkspaceEntry, supersedeNavigationIntent } from '@/store/session/workspaceEntryFlow'
+import { queryClient } from '@/lib/queryClient'
+
+beforeEach(() => {
+  supersedeNavigationIntent()
+  queryClient.clear()
+})
+
+afterEach(() => {
+  supersedeNavigationIntent()
+  queryClient.clear()
+})
 
 async function queueFirstWhileOffline(text: string): Promise<string> {
   resetBindingWorld()

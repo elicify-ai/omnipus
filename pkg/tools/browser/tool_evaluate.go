@@ -86,6 +86,7 @@ func (t *EvaluateTool) Execute(ctx context.Context, args map[string]any) *tools.
 
 	var value scriptValue
 	if frame, _ := args["frame"].(string); frame == "" {
+		c.change.act()
 		value, err = runScript(c.call, js, "")
 	} else {
 		var pages *pageFrames
@@ -98,6 +99,7 @@ func (t *EvaluateTool) Execute(ctx context.Context, args map[string]any) *tools.
 				world, err = pages.worldOf(page)
 			}
 			if err == nil {
+				c.change.act()
 				value, err = runScript(page.ctx, js, world)
 			}
 		}
