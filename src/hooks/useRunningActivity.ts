@@ -807,6 +807,9 @@ function activityStatusForSpan(span: SubagentSpan): ActivityStatus {
   }
 }
 
+const OPEN_RUNS_POLL_MS = 5_000
+const IDLE_POLL_MS = 30_000
+
 export function useRunningActivity(): RunningActivity {
   const messages = useChatStore((s) => s.messages)
   const toolCalls = useChatStore((s) => s.toolCalls)
@@ -822,12 +825,16 @@ export function useRunningActivity(): RunningActivity {
 
   // FR-033: the active agent's open task/scheduler runs. Polled while the
   // activity surface is mounted; a failed poll leaves the last rows in place.
+  // The server returns open runs only, so rows mean something is changing.
+  // With none, the slow poll is a backstop: a run that opens or closes is
+  // announced, and the announcement reloads this list at once
+  // (chat/slices/frames.ts::refreshListsForFrame).
   const activeAgentId = useSessionStore((s) => s.activeAgentId)
   const { data: activityRuns, isError: activityRunsFailed } = useQuery({
     queryKey: ['agent-activity-runs', activeAgentId],
     queryFn: () => fetchAgentActivityRuns(activeAgentId as string),
     enabled: !!activeAgentId,
-    refetchInterval: 5_000,
+    refetchInterval: (query) => (query.state.data?.length ? OPEN_RUNS_POLL_MS : IDLE_POLL_MS),
     staleTime: 2_000,
   })
 

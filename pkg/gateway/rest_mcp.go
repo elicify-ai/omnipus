@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -320,17 +321,7 @@ func (a *restAPI) addMCPServer(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, status, msg)
 		return
 	}
-	// Duplicate-name pre-check, BEFORE any credential-store write (mirrors the
-	// add_mcp_server tool fix, pkg/sysagent/tools/mcp.go): without this, a name
-	// collision was only discovered inside the config-write closure below,
-	// AFTER every env value had already been written to the credential store
-	// under mcp_<name>_<key> — silently overwriting the existing server's live
-	// credentials with the (rejected) request's values. This read is a
-	// snapshot, not a lock — the in-closure check further down stays as the
-	// authoritative concurrency guard for the race window between this check
-	// and the write.
-	if _, exists := a.agentLoop.MCPServersSnapshot()[req.Name]; exists {
-		jsonErr(w, http.StatusConflict, fmt.Sprintf("mcp server %q already exists", req.Name))
+	if !a.mayAddMCPServer(w, req.Name) {
 		return
 	}
 	// Route env secrets into the encrypted credential store instead of
@@ -473,6 +464,30 @@ func (a *restAPI) addMCPServer(w http.ResponseWriter, r *http.Request) {
 		ToolCount:    toolCount,
 	}
 	jsonCreated(w, resp)
+}
+
+// mayAddMCPServer checks, before addMCPServer stores anything, that name is
+// free and that no running agent still needs the reload of an earlier
+// removal; otherwise it answers the request and returns false.
+func (a *restAPI) mayAddMCPServer(w http.ResponseWriter, name string) bool {
+	// Duplicate-name pre-check, BEFORE any credential-store write (mirrors the
+	// add_mcp_server tool fix, pkg/sysagent/tools/mcp.go): without this, a name
+	// collision was only discovered inside addMCPServer's config-write closure,
+	// AFTER every env value had already been written to the credential store
+	// under mcp_<name>_<key> — silently overwriting the existing server's live
+	// credentials with the (rejected) request's values. This read is a
+	// snapshot, not a lock — the in-closure check stays as the authoritative
+	// concurrency guard for the race window between this check and the write.
+	if _, exists := a.agentLoop.MCPServersSnapshot()[name]; exists {
+		jsonErr(w, http.StatusConflict, fmt.Sprintf("mcp server %q already exists", name))
+		return false
+	}
+	if err := a.reloadAgentsOfRemoval(false); err != nil {
+		logsafeError("rest: add mcp server: agents of an earlier removal not reloaded", "server", name, "error", err)
+		jsonErr(w, http.StatusInternalServerError, mcpAddNotReloadedText)
+		return false
+	}
+	return true
 }
 
 // mcpServerCreateEntry builds the config.json entry of a new server.
@@ -681,111 +696,53 @@ func bindHeaderCredentialRefs(serverID string, current *config.MCPServerConfig, 
 }
 
 // deleteMCPServer handles DELETE /api/v1/mcp-servers/{id}. Removes the server
-// from config, then live-reconciles the MCP manager (AgentLoop.ReconcileMCP) so
-// a connected server is actually disconnected and its tools evicted from the
-// central/per-agent registries, rather than lingering live until restart.
+// from config together with the agents' assignments and permission entries for
+// it (removeMCPServer), then live-reconciles the MCP manager
+// (AgentLoop.ReconcileMCP) so a connected server is actually disconnected and
+// its tools evicted from the central/per-agent registries, rather than
+// lingering live until restart, and reloads the agents whose record changed.
+// All of that also follows a removal that is saved but could not be taken
+// into the running config; the reload then loads the saved one.
+//
+// With the query parameter cleanup_only it removes no server: see
+// finishMCPServerRemoval.
 func (a *restAPI) deleteMCPServer(w http.ResponseWriter, r *http.Request, id string) {
 	if err := validateEntityID(id); err != nil {
 		jsonErr(w, http.StatusBadRequest, "invalid server id")
 		return
 	}
-	found := false
-	// removedEnvRefs captures the outgoing entry's EnvRefs (credential-store
-	// keys, mcp_<name>_<envKey>) so they can be cleaned up AFTER the config
-	// write succeeds — mirrors remove_mcp_server's (the tool) own ordering:
-	// deleting the credential entries before the config write is confirmed
-	// would risk destroying secrets for a removal that then fails to persist.
-	var removedEnvRefs map[string]string
-	// Issue #638: the server's ref-backed header secrets are cleaned up
-	// exactly like its env secrets below — after the config write confirms.
-	var removedHeaderRefs map[string]string
-	if err := a.safeUpdateConfigJSON(func(m map[string]any) error {
-		// The change runs once, inside the config.json lock; start from a
-		// clean state anyway so the captured results come from that run only.
-		found, removedEnvRefs, removedHeaderRefs = false, nil, nil
-		tools, _ := m["tools"].(map[string]any)
-		if tools == nil {
-			return nil
+	if query := r.URL.Query(); query.Has("cleanup_only") {
+		cleanupOnly, err := strconv.ParseBool(query.Get("cleanup_only"))
+		if err != nil {
+			jsonErr(w, http.StatusBadRequest, "cleanup_only must be true or false")
+			return
 		}
-		mcp, _ := tools["mcp"].(map[string]any)
-		if mcp == nil {
-			return nil
+		if cleanupOnly {
+			a.finishMCPServerRemoval(w, r, id)
+			return
 		}
-		servers, _ := mcp["servers"].(map[string]any)
-		if servers == nil {
-			return nil
+	}
+	agents, removed, err := a.removeMCPServer(id)
+	if errors.Is(err, errMCPServerNotFound) {
+		if !a.repeatMCPServerRemoval(w, r, id) {
+			jsonErr(w, http.StatusNotFound, fmt.Sprintf("mcp server %q not found", id))
 		}
-		if existing, exists := servers[id]; exists {
-			// Round-trip through the typed struct to pull out EnvRefs and
-			// HeaderRefs cleanly (mirrors patchMCPServer's own existing-entry
-			// round-trip). A failed round-trip now FAILS the delete — the
-			// server's env/header secrets live only in the credential store,
-			// keyed by refs that die with this config entry, where deleting on
-			// a corrupt round-trip silently orphaned the stored bearer with no
-			// log (gate finding: silent-failure #3). Nothing is removed and
-			// the request answers 500 instead.
-			raw, mErr := json.Marshal(existing)
-			if mErr != nil {
-				return fmt.Errorf("marshal existing entry: %w", mErr)
-			}
-			var current config.MCPServerConfig
-			if uErr := json.Unmarshal(raw, &current); uErr != nil {
-				return fmt.Errorf("unmarshal existing entry: %w", uErr)
-			}
-			removedEnvRefs = current.EnvRefs
-			removedHeaderRefs = current.HeaderRefs
-			delete(servers, id)
-			found = true
-		}
-		return nil
-	}); err != nil {
+		return
+	}
+	var refreshErr *configRefreshError
+	notRefreshed := errors.As(err, &refreshErr)
+	if notRefreshed {
+		logsafeError("rest: delete mcp server: saved but not applied", "id", id, "error", err)
+	} else if err != nil {
 		logsafeError("rest: delete mcp server", "id", id, "error", err)
-		if writeRequestRefusal(w, err) {
+		if writeRequestRefusal(w, err) || writeUnreadableAgentRecords(w, err) {
 			return
 		}
 		jsonServerFailure(w, http.StatusInternalServerError, "could not save config", err)
 		return
 	}
-	if !found {
-		jsonErr(w, http.StatusNotFound, fmt.Sprintf("mcp server %q not found", id))
-		return
-	}
-	if err := mcp.CancelRetries(a.homePath, id); err != nil {
-		logsafeWarn("rest: delete mcp server: a running test did not end", "server", id, "error", err)
-	}
-	// Config write succeeded — clean up any credential-store entries this
-	// server's env values were stored under (BUG 2 fix). Without this, every
-	// server added via add_mcp_server/addMCPServer (which only ever populate
-	// EnvRefs, never plaintext Env) left its secrets permanently orphaned in
-	// the credential store on delete — remove_mcp_server (the tool) already
-	// does this cleanup; the REST path did not. Best-effort: a cleanup
-	// failure does not undo the already-committed config removal, it only
-	// means an orphaned credential-store entry survives under a name nothing
-	// references any more.
-	for envKey, credKey := range removedEnvRefs {
-		if err := a.removeStoredCredential(credKey); err != nil {
-			slog.Warn("rest: delete mcp server: failed to delete env credential",
-				"server", id, "env_key", envKey, "cred_key", credKey, "error", err)
-		}
-	}
-	// Issue #638: same cleanup for the ref-backed header secrets.
-	for headerName, credKey := range removedHeaderRefs {
-		if err := a.removeStoredCredential(credKey); err != nil {
-			logsafeWarn("rest: delete mcp server: failed to delete header credential",
-				"server", id, "header", headerName, "cred_key", credKey, "error", err)
-		}
-	}
-	// Config write succeeded — reconcile the live manager so the removed server is
-	// actually disconnected (DisconnectServer) and its tools evicted from the
-	// central/per-agent registries, rather than lingering connected until restart.
-	rctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
-	if err := a.agentLoop.ReconcileMCP(rctx); err != nil {
-		slog.Warn("rest: delete mcp server: live reconcile failed", "server", id, "error", err)
-	}
-	cancel()
-	// After the reconcile, so that the server no longer writes there.
-	a.removeMCPServerCache(id)
-	jsonOK(w, map[string]string{"status": "removed", "id": id})
+	left := a.cleanUpRemovedMCPServer(r.Context(), id, removed)
+	writeMCPServerRemoved(w, id, agents, left, a.reloadAgentsOfRemoval(notRefreshed || len(agents) > 0, id))
 }
 
 // testMCPServer handles POST /api/v1/mcp-servers/{id}/test (G7).
@@ -926,9 +883,6 @@ var (
 	mcpTestAnswerSlack = 90 * time.Second
 )
 
-// mcpCacheRemoveLimit bounds the wait for a start that uses the folder.
-const mcpCacheRemoveLimit = 20 * time.Second
-
 // tryMCPServer starts or reaches the server and returns its tool names. A
 // server removed meanwhile leaves no download folder behind.
 func (a *restAPI) tryMCPServer(id string, srv config.MCPServerConfig, limit time.Duration) ([]string, error) {
@@ -943,7 +897,7 @@ func (a *restAPI) tryMCPServer(id string, srv config.MCPServerConfig, limit time
 	if exists() {
 		return toolNames, err
 	}
-	a.removeMCPServerCache(id)
+	a.deleteMCPServerDownloads(id)
 	return nil, mcp.ErrServerRemoved
 }
 
@@ -951,16 +905,6 @@ func (a *restAPI) tryMCPServer(id string, srv config.MCPServerConfig, limit time
 func (a *restAPI) mcpServerExists(id string) bool {
 	_, ok := a.agentLoop.MCPServersSnapshot()[id]
 	return ok
-}
-
-// removeMCPServerCache deletes the download folder of a removed server, unless
-// one was added again under the same name. Best-effort: a failure is logged.
-func (a *restAPI) removeMCPServerCache(id string) {
-	ctx, cancel := context.WithTimeout(context.Background(), mcpCacheRemoveLimit)
-	defer cancel()
-	if err := mcp.RemoveServerCache(ctx, a.homePath, id, func() bool { return a.mcpServerExists(id) }); err != nil {
-		logsafeWarn("rest: failed to delete the download folder of a removed mcp server", "server", id, "error", err)
-	}
 }
 
 // connectTestedMCPServer connects a server that just passed its test, if it is
