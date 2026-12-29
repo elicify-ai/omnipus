@@ -27,17 +27,17 @@ properties:
     items:
       type: object
       required:
-        - index
+        - id
       additionalProperties: false
       properties:
-        index:
-          type: integer
-          minimum: 0
+        id:
+          type: string
+          minLength: 1
+          maxLength: 64
           description: >-
-            0-based position of this tab in the CURRENT tab list. NOT a
-            persistent identifier — indices shift down when an earlier tab
-            closes; always re-read from the latest browser_tabs / browser_list_tabs
-            before acting on a specific index.
+            Names this tab for as long as it is open. No other tab ever gets the
+            same id, also not after a restart. Send it back as tab_id in
+            browser_tab_action.
         title:
           type: string
           maxLength: 512
