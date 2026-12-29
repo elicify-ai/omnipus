@@ -231,13 +231,15 @@ func epCheckE5AskInteractive(t *testing.T, row epRow) {
 	require.NotContains(t, w.allRequestText(), epSentinel, "E5 ask_pending (FR-066): the child gets no instructions before the person approves")
 }
 
-// epCheckE5AskUnattended: a task run delegates with requested_skill naming a skill
-// whose outcome for the child is ask_pending. A chain with no person never asks,
-// so the delegation is refused (order of 2026-11-27).
+// epCheckE5AskUnattended: a no-person turn outside a task run delegates with
+// requested_skill naming a skill whose outcome for the child is ask_pending.
+// A real checked task can wait; this separate no-person control cannot.
 func epCheckE5AskUnattended(t *testing.T, row epRow) {
 	t.Helper()
 	w := newEPWorld(t, row, epOptions{})
-	d := newEPDelegation(t, w, true)
+	d := newEPDelegation(t, w, false)
+	d.root = newTestSteeringSessionOwnedBy(t, w.al, testHarnessWorkspaceMembershipID, epAgent)
+	d.ctx = tools.WithAutoDenyAsk(d.ctx, true)
 
 	res, err := d.launch(w.slug)
 

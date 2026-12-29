@@ -4,9 +4,11 @@ package tools
 
 import (
 	"context"
+	cryptorand "crypto/rand"
 	"net/url"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -14,6 +16,7 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/documentruntime"
 	"github.com/elicify-ai/omnipus/pkg/sandbox"
+	"github.com/elicify-ai/omnipus/pkg/shellrule"
 )
 
 // approvalHook2291 runs beforeReply while the person "decides", then answers
@@ -32,8 +35,7 @@ func (a *approvalHook2291) RequestShellApproval(
 	return a.fakeShellApprovalRequester.RequestShellApproval(ctx, sessionID, agentID, toolName, toolCallID, turnID, args)
 }
 
-// earlyReturn2291 is one way executeRun returns after the website login has
-// been granted and before the background command is started.
+// earlyReturn2291 names a refusal after mint and before the background start.
 type earlyReturn2291 struct {
 	name string
 	// arrange prepares the tool and returns the command and the text that
@@ -57,11 +59,15 @@ func earlyReturns2291() []earlyReturn2291 {
 			tool.auditFailClosed = true
 			return curl2291 + target, "audit log write failed"
 		}},
-		{name: "limits_error", arrange: func(t *testing.T, tool *ExecTool, _ *approvalHook2291, target string) (string, string) {
-			// #2305 FR-009: no card; the working folder turns into a plain file
-			// before the command starts.
-			require.NoError(t, os.Rename(tool.workingDir, tool.workingDir+".moved"))
-			require.NoError(t, os.WriteFile(tool.workingDir, nil, 0o600))
+		{name: "limits_error", arrange: func(t *testing.T, tool *ExecTool, approval *approvalHook2291, target string) (string, string) {
+			// Use a genuine operator rule as a deterministic seam: cwd has
+			// already resolved, but limits have not been built. An ordinary
+			// website command no longer asks (FR-009 / FR-011).
+			tool.commandRules = []shellrule.Rule{{Action: shellrule.ActionAsk, Binary: "curl"}}
+			approval.beforeReply = func() {
+				require.NoError(t, os.Rename(tool.workingDir, tool.workingDir+".moved"))
+				require.NoError(t, os.WriteFile(tool.workingDir, nil, 0o600))
+			}
 			return curl2291 + target, "sandbox limits error"
 		}},
 		{name: "kernel_policy_error", arrange: func(t *testing.T, tool *ExecTool, _ *approvalHook2291, target string) (string, string) {
@@ -77,33 +83,57 @@ func earlyReturns2291() []earlyReturn2291 {
 	}
 }
 
-// runEarlyReturn2291 runs one background command that is refused after the
-// website was approved.
+// observeEarlyReturnRandom2291 records the fixture reader's one-time mint
+// request. No outputs or generated credentials are captured in diagnostics.
+type observeEarlyReturnRandom2291 struct{ reads atomic.Int32 }
+
+func (r *observeEarlyReturnRandom2291) Read(p []byte) (int, error) {
+	if len(p) == 16 {
+		r.reads.Add(1)
+	}
+	return (fixedRandom2291{}).Read(p)
+}
+
+// runEarlyReturn2291 starts at the Ask execution boundary after the ordinary
+// tool approval, so the two guards under test are the post-mint checks, not
+// the earlier Auto refusals (which FR-010 deliberately keeps before mint).
 func runEarlyReturn2291(t *testing.T, tc earlyReturn2291) (tool *ExecTool, ctx context.Context, target string) {
 	t.Helper()
 	target, proxied, unexpected := proxyOrigin2291(t, proxyBody2291)
 	tool, ctx, approval := proxyCommandFixture2291(t)
+	tool.shellMode = fakeShellModeResolver{mode: ShellModeAsk}
+	approval.recordGrant = false
 	hook := &approvalHook2291{fakeShellApprovalRequester: approval}
 	tool.approvalRequester = hook
 	command, wantRefusal := tc.arrange(t, tool, hook, target)
 
 	var result *ToolResult
-	withFixedRandom2291(func() {
+	random := &observeEarlyReturnRandom2291{}
+	func() {
+		saved := cryptorand.Reader
+		cryptorand.Reader = random
+		defer func() { cryptorand.Reader = saved }()
 		result = tool.ExecuteAsync(ctx, map[string]any{
 			"action": "run", "command": command, "run_in_background": true, "timeout_seconds": float64(20),
 		}, func(context.Context, *ToolResult) { t.Error("a refused command must not report completion") })
-	})
+	}()
+	require.Equal(t, int32(1), random.reads.Load(), "fixture: this early-return path must really mint its one-time login")
 	require.NotNil(t, result)
 	require.True(t, result.IsError, "fixture: the command must be refused")
 	require.Contains(t, result.ForLLM, wantRefusal, "fixture: refused on a different path")
-	require.Zero(t, approval.callCount(), "#2305 FR-009: no card under Auto")
+	if tc.name == "limits_error" {
+		require.Equal(t, 1, approval.callCount(), "the operator rule alone must supply the timing seam")
+		require.Equal(t, map[string]any{"command": command, "adr092_kind": "rule_ask"}, approval.lastArg)
+	} else {
+		require.Zero(t, approval.callCount(), "there is no extra card at this execution boundary")
+	}
 	require.Zero(t, proxied.Load(), "a refused command must not reach the website")
 	require.Zero(t, unexpected.Load())
 	return tool, ctx, target
 }
 
-// #2291: a once-approved login granted for a background command that is then
-// refused before it starts is withdrawn.
+// #2291: a one-time login for a background command that is refused after
+// mint and before start is withdrawn.
 func TestShellOnceApprovalWithdrawnOnEarlyReturn2291(t *testing.T) {
 	for _, tc := range earlyReturns2291() {
 		t.Run(tc.name, func(t *testing.T) {

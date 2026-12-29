@@ -79,8 +79,8 @@ func TestApprovalCardPlaceNestedSidebarClearsAfterAnswer(t *testing.T) {
 	runMain, err := store.GetOrCreateMainSession(placementWorkspace, l11263Agent)
 	require.NoError(t, err)
 	require.NotEqual(t, personMain.ID, runMain.ID)
-	clear := map[string]bool{personMain.ID: false, runMain.ID: false}
-	require.Equal(t, clear, placementSidebar(t, h, personMain.ID, runMain.ID), "neither chat is marked before the request")
+	unmarked := map[string]bool{personMain.ID: false, runMain.ID: false}
+	require.Equal(t, unmarked, placementSidebar(t, h, personMain.ID, runMain.ID), "neither chat is marked before the request")
 
 	chat, run := startPlacementTaskFromChat(t, h, id)
 	acting := placementHelperChain(t, h, run, root, middle)
@@ -92,7 +92,7 @@ func TestApprovalCardPlaceNestedSidebarClearsAfterAnswer(t *testing.T) {
 	placementAnswer(t, h, entry.ApprovalID, "allow_once", http.StatusOK)
 	placementResolved(t, h, entry, chat)
 	require.Equal(t, "sidebar-check", strings.TrimSpace(placementReceipt(t, leaf, call)))
-	require.Equal(t, clear, placementSidebar(t, h, personMain.ID, runMain.ID), "the answer clears the sidebar mark")
+	require.Equal(t, unmarked, placementSidebar(t, h, personMain.ID, runMain.ID), "the answer clears the sidebar mark")
 	h.awaitHelperTerminal(t, acting)
 	release()
 	h.awaitTaskAnswered(t, id)
@@ -114,6 +114,9 @@ func TestApprovalCardPlaceHelperCardKindsOpenStartingChat(t *testing.T) {
 				leaf = l11263Script(l11263Call(call, tool, map[string]any{"name": placementSkill}))
 				configure = append(configure, func(cfg *config.Config) {
 					cfg.Sandbox.ToolPolicies["Skill"] = "allow"
+					cfg.Sandbox.SkillPolicies = map[string]string{placementSkill: "ask"}
+					cfg.Sandbox.SkillTrust = config.SkillTrustAllow
+					cfg.Sandbox.SkillVisibility = map[string]string{placementSkill: config.VisibilityFull}
 					offerToolLevels(cfg, "Skill")
 				})
 			case "destructive":
@@ -135,6 +138,9 @@ func TestApprovalCardPlaceHelperCardKindsOpenStartingChat(t *testing.T) {
 			var scratchFile string
 			if kind == "skill" {
 				seedPlacementSkill(t, h)
+				live := h.api.agentLoop.GetConfig()
+				require.Equal(t, "ask", live.Sandbox.SkillPolicies[placementSkill], "the running loop must see the skill-specific Ask")
+				require.Equal(t, config.SkillTrustAllow, live.Sandbox.EffectiveSkillTrust(), "the skill card must be for permission, not trust")
 			}
 			if kind == "destructive" {
 				scratchFile = prepareJudgeScratchRepo2305(t, h.workDir)
@@ -178,6 +184,7 @@ func TestApprovalCardPlaceHelperCardKindsOpenStartingChat(t *testing.T) {
 // A saved-website-login question from the run appears in the chat that
 // started it before anything is typed on the website.
 func TestApprovalCardPlaceLoginOpensStartingChat(t *testing.T) {
+	t.Setenv("OMNIPUS_BROWSER_TEST_CHROME", heldWireChrome(t))
 	pages := browserpages.Start(t)
 	model := loginBrowserScript2305(pages)
 	h := loginModeHarness2305(t, model, "allow")

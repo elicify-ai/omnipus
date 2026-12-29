@@ -314,6 +314,9 @@ describe('#2305 ask-before-steps rows', () => {
     ).toBe(true)
   })
 
+})
+
+describe('#2305 ask-before-steps calendar and task updates', () => {
   it('CalendarEventSlideOver leaves ask_before_approval_steps out of an unchanged save', async () => {
     renderCalendar(calendarTask(true))
     const box = await screen.findByRole('checkbox', { name: new RegExp(`^${BOX_NAME}$`, 'i') })
@@ -401,6 +404,9 @@ describe('#2305 ask-before-steps rows', () => {
     ).toBe(true)
   })
 
+})
+
+describe('#2305 ask-before-steps save recovery', () => {
   it('CalendarEventSlideOver refused save keeps the error line and the ticked box, and a second Save sends true again', async () => {
     let rejectSave!: (reason: Error) => void
     const save = new Promise((_resolve, reject) => { rejectSave = reject })
@@ -461,6 +467,9 @@ describe('#2305 ask-before-steps rows', () => {
     ).toBe(true)
   })
 
+})
+
+describe('#2305 ask-before-steps keyboard and help', () => {
   it('TaskDetailPanel space key switches the ask-before-steps box', async () => {
     const user = userEvent.setup()
     renderPanel(makeTask())

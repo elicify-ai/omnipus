@@ -28,6 +28,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -39,6 +40,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/audit"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/providers"
+	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/elicify-ai/omnipus/pkg/task"
 	"github.com/elicify-ai/omnipus/pkg/tools"
 )
@@ -228,6 +230,35 @@ func TestParity_S043_3_AutoApproveOn_RealToolsRegisteredAndNobodyAsked(t *testin
 const legacy6HeadlessRefusalSentence = "This is a headless scheduled run with no operator available to approve ask-policy tools. " +
 	"Do not retry; stop and report the blocker."
 
+// newLegacy6ScheduledLoop wires the same lifecycle stores as the gateway.
+// ExecuteTask must mint a real task origin before the run can use its own box.
+func newLegacy6ScheduledLoop(t *testing.T, provider providers.LLMProvider, auto bool) *AgentLoop {
+	t.Helper()
+	al := newAutoTestLoop(t, provider, auto, parityS043BrowserOn)
+	home := t.TempDir()
+	lifecycle := session.NewLifecycleStore(filepath.Join(home, "session_lifecycle"))
+	al.SetSessionMessagingStores(session.NewMessageInboxStore(filepath.Join(home, "session_messages")), lifecycle)
+	al.taskExecutor.SetLifecycleStore(lifecycle)
+	mintGenuineBootEpochForLoop(t, al)
+	return al
+}
+
+func requireLegacy6ScheduledRun(t *testing.T, al *AgentLoop, id string) string {
+	t.Helper()
+	runs, err := GetTaskStore(al).ListRuns(id)
+	require.NoError(t, err)
+	require.Len(t, runs, 1, "the fixture must run one real task occurrence")
+	require.Equal(t, task.RunKindScheduled, runs[0].Kind)
+	sid := runs[0].SessionID
+	require.NotEmpty(t, sid)
+	rec, err := al.GetSessionLifecycleStore().Load(sid)
+	require.NoError(t, err)
+	require.NotNil(t, rec.Origin)
+	require.Equal(t, session.OriginKindTask, rec.Origin.Kind)
+	require.Equal(t, id, rec.Origin.TaskID)
+	return sid
+}
+
 // legacy6AllowGoalClaim makes goal_claim runnable in the plain auto-test
 // fixture, whose ceiling is otherwise empty, and limits the goal loop to one
 // try. Call it before storing agent policies: a config reload replaces the
@@ -344,7 +375,7 @@ func TestParity_S043_4_BoxOff_RunsTheFourWithoutACard(t *testing.T) {
 		WithToolCalls([]providers.ToolCall{autoToolCall("s043-4w-claim", "goal_claim",
 			`{"status":"blocked","evidence":"the four browser calls have run"}`)}).
 		WithText("blocked: the browser calls ran without a card")
-	al := newAutoTestLoop(t, provider, false, parityS043BrowserOn) // Auto-approve OFF everywhere
+	al := newLegacy6ScheduledLoop(t, provider, false) // Global Auto is off; the run uses its own box.
 	legacy6AllowGoalClaim(t, al)
 	stubs := installAutoStubs(t, al, "mia", parityS043FourNames)
 	parityS043SetStubSchemas(stubs)
@@ -362,6 +393,7 @@ func TestParity_S043_4_BoxOff_RunsTheFourWithoutACard(t *testing.T) {
 
 	require.NoError(t, al.taskExecutor.ExecuteTask(context.Background(), tk.ID, nil))
 	final := waitForUnattendedRunEnd(t, al, tk.ID)
+	requireLegacy6ScheduledRun(t, al, tk.ID)
 	require.NotEmpty(t, final.Status, "fixture: the task reached a terminal status")
 
 	assert.Empty(t, approver.requests(), "box off, Auto off: a task run asks nobody")

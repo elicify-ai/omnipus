@@ -1,7 +1,9 @@
 package tools
 
 import (
+	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -45,11 +47,33 @@ func TestEnforceShellPermissionMode_NoSandbox_NonReadOnlyCommandsRunWithoutCard(
 		})
 	}
 	t.Run("destructive_still_asks", func(t *testing.T) {
-		tool, ctx, requester, _ := permTestFixtureNoSandbox(t, ShellModeAuto, true)
-		perm, result := tool.enforceShellPermissionMode(ctx, "rm -rf x")
-		require.Nil(t, result, "an approved destructive step runs")
-		require.NotNil(t, perm)
-		assert.Equal(t, 1, requester.callCount(), "a destructive step still asks under Auto")
+		tool, ctx, requester, _ := permTestFixtureNoSandbox(t, ShellModeAuto, false)
+		outside, err := filepath.EvalSymlinks(t.TempDir())
+		require.NoError(t, err)
+		victim := filepath.Join(outside, "fixture.txt")
+		require.NoError(t, os.WriteFile(victim, []byte("keep"), 0o600))
+		command := "rm " + strconv.Quote(victim)
+		result := tool.Execute(ctx, map[string]any{"command": command})
+		require.Equal(t, 1, requester.callCount(), "a full-path outside delete still asks without the lock")
+		require.Equal(t, command, requester.lastArg["command"])
+		require.Equal(t, "destructive", requester.lastArg["adr092_kind"])
+		require.True(t, result.IsError, "the person denied this outside delete")
+		require.Nil(t, result.ExitCode, "the denied command did not start")
+		got, err := os.ReadFile(victim)
+		require.NoError(t, err)
+		require.Equal(t, "keep", string(got))
+	})
+	t.Run("inside_delete_runs_without_card", func(t *testing.T) {
+		tool, ctx, requester, work := permTestFixtureNoSandbox(t, ShellModeAuto, false)
+		victim := filepath.Join(work, "fixture.txt")
+		require.NoError(t, os.WriteFile(victim, []byte("inside"), 0o600))
+		result := tool.Execute(ctx, map[string]any{"command": "rm fixture.txt"})
+		require.False(t, result.IsError, "the disposable inside delete must actually run")
+		require.NotNil(t, result.ExitCode)
+		require.Equal(t, 0, *result.ExitCode)
+		require.Zero(t, requester.callCount(), "deleting inside asks nothing under Auto")
+		_, err := os.Stat(victim)
+		require.ErrorIs(t, err, os.ErrNotExist)
 	})
 }
 

@@ -18,6 +18,7 @@ import (
 // nothing is saved, the waiting browser_type ends with M-56, and the model's
 // following click submits an empty password field.
 func TestLoginAgentChangedWhileCardOpen_B_RefusesYesAndReportsM56(t *testing.T) {
+	t.Setenv("OMNIPUS_BROWSER_TEST_CHROME", heldWireChrome(t))
 	pages := browserpages.Start(t)
 	model := loginBrowserScript2305(pages)
 	h := loginWaitHarness2305(t, model)

@@ -115,9 +115,9 @@ func TestApprovalCardPlaceStopDoesNotWithdrawTaskCard(t *testing.T) {
 	entry := placementEntry(t, h, worker, "approval-write", "write_file", run)
 	placementLive(t, h, entry, chat, placementWorkspace, false)
 
-	_, _, outcome, _, err := h.ws.requestScopedStop(h.tab, chat, false)
+	_, cascaded, outcome, _, err := h.ws.requestScopedStop(h.tab, chat, false)
 	require.NoError(t, err)
-	require.True(t, outcome.Fired, "Stop must reach the running chat turn")
+	require.True(t, outcome.Fired, "Stop must reach the running chat turn (cascade=%t)", cascaded)
 	require.True(t, h.reg.isPending(entry.ApprovalID), "the task request still waits for an answer")
 	placementSnapshot(t, h, chat, entry, chat, placementWorkspace)
 	placementAnswer(t, h, entry.ApprovalID, "deny", http.StatusOK)
