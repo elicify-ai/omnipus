@@ -1,3 +1,4 @@
+import { llmErrorUserMessages } from '@/lib/api/generated/llm-error-messages'
 import { act } from 'react'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { getMessageStatusSuffix } from '@/lib/truncation'
@@ -51,11 +52,11 @@ describe('S7 reload (WS replay) — redirected vs plain-stopped turn', () => {
     expect(msgs.filter((m) => m.role === 'user').map((m) => m.content)).toEqual(['write a long answer', 'now just say the word mango'])
   })
 
-  it('control: a turn followed by an ordinary user message keeps "(interrupted)"', () => {
+  it('control: a turn followed by an ordinary user message keeps the Stop sentence', () => {
     const msgs = replayCancelledTurn('u-second')
     const a = msgs.find((m) => m.role === 'assistant')
     expect(a, 'assistant exists').toBeDefined()
-    expect(getMessageStatusSuffix(a!)).toBe('(interrupted)')
+    expect(getMessageStatusSuffix(a!)).toBe(llmErrorUserMessages.turn_canceled)
   })
 
   it('Stop, then a later unrelated user message, then a redirect: the earlier Stop marker stays', () => {
@@ -68,7 +69,7 @@ describe('S7 reload (WS replay) — redirected vs plain-stopped turn', () => {
     const msgs = getMessages(useChatStore.getState().sessionsById[SID])
     const a1 = msgs.find((m) => m.id === 'a-1')
     expect(a1, 'a-1 exists').toBeDefined()
-    expect(getMessageStatusSuffix(a1!), 'genuine Stop marker survives').toBe('(interrupted)')
+    expect(getMessageStatusSuffix(a1!), 'genuine Stop marker survives').toBe(llmErrorUserMessages.turn_canceled)
   })
 
   it('turn_canceled stored AFTER the redirect instruction still leaves no marker', () => {
@@ -91,7 +92,7 @@ describe('S7 reload (WS replay) — redirected vs plain-stopped turn', () => {
     feed({ type: 'replay_message', role: 'user', id: 'redirect-2', content: 'redirect' })
     const a = getMessages(useChatStore.getState().sessionsById[SID]).find((m) => m.id === 'a-1')
     expect(a, 'a-1 exists').toBeDefined()
-    expect(getMessageStatusSuffix(a!)).toBe('(interrupted)')
+    expect(getMessageStatusSuffix(a!)).toBe(llmErrorUserMessages.turn_canceled)
     expect(a!.status).toBe('interrupted')
   })
 

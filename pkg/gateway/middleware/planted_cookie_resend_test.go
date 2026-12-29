@@ -21,17 +21,17 @@ package middleware
 // The budget, refusal and expiry-ordering properties are unchanged.
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
-	"golang.org/x/crypto/bcrypt"
 
-	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/gateway/browsersession"
 )
 
@@ -64,6 +64,9 @@ func mintResendSignIn(t *testing.T, store *browsersession.Store, user string) (s
 		return nil
 	}))
 	require.NotEmpty(t, cookie, "the fixture sign-in must mint its plaintext cookie")
+	_, secret, ok := strings.Cut(cookie, ".")
+	require.True(t, ok, "the fixture cookie carries an id and secret")
+	require.True(t, entry.Hash == sha256.Sum256([]byte(secret)), "the in-memory hash is the secret's fixed-length digest")
 	return cookie, entry
 }
 
@@ -140,48 +143,44 @@ func clearLineCount(t *testing.T, resp http.Header) int {
 	return n
 }
 
-// countComparisons installs the BcryptHash.Verify seam with a counting
-// wrapper around the real bcrypt compare. The store's VerifyCandidate
-// verifies through the same seam, so the budget rows count the store branch's
-// comparisons too.
-func countComparisons(t *testing.T) *int {
+// newCountedResendStore counts actual VerifyCandidate comparisons, not
+// bcrypt calls or clock reads. The comparison itself remains real.
+func newCountedResendStore(t *testing.T) (*browsersession.Store, *atomic.Int64) {
 	t.Helper()
-	n := 0
-	restore := config.SetCompareHashAndPasswordForTest(func(h, p []byte) error {
-		n++
-		return bcrypt.CompareHashAndPassword(h, p)
+	var n atomic.Int64
+	store := browsersession.New(t.TempDir(), browsersession.Hooks{
+		CandidateCompared: func() { n.Add(1) },
 	})
-	t.Cleanup(restore)
-	return &n
+	return store, &n
 }
 
 // TestPlantedCookieResend_VerificationBudget — security review CWE-400: the
-// re-send must not turn a pre-authentication request into unbounded bcrypt
+// re-send must not turn a pre-authentication request into unbounded verification
 // work. Repeated copies of one value are verified once; a request presenting
 // more distinct values than the budget is not verified at all (fail-closed:
 // the clear lines are still sent, nothing is re-sent).
 func TestPlantedCookieResend_VerificationBudget(t *testing.T) {
-	store := newResendStore(t)
+	store, n := newCountedResendStore(t)
 	cookie, _ := mintResendSignIn(t, store, "alice")
 
 	t.Run("control_genuine_plus_one_plant", func(t *testing.T) {
-		n := countComparisons(t)
+		n.Store(0)
 		resp := guardResponse(t, store, "omnipus-session="+cookie+"; omnipus-session=PLANTED")
 		require.Len(t, resentSessionCookies(t, resp), 1, "the genuine session is re-sent")
-		require.LessOrEqual(t, *n, 2, "at most one comparison per distinct candidate")
+		require.Equal(t, int64(1), n.Load(), "the live candidate is compared once; the malformed plant is not compared")
 	})
 
 	t.Run("many_duplicates_of_one_invalid_value_compared_once", func(t *testing.T) {
-		n := countComparisons(t)
+		n.Store(0)
 		resp := guardResponse(t, store, strings.TrimSuffix(strings.Repeat("omnipus-session=BAD; ", 50), "; "))
 		require.Positive(t, clearLineCount(t, resp), "instrument check: the duplicate was detected")
 		require.Empty(t, resentSessionCookies(t, resp))
-		require.LessOrEqual(t, *n, 1,
-			"50 copies of one value cost at most one comparison, not 50 (the store's id-shape prefilter may refuse it before any compare)")
+		require.Equal(t, int64(0), n.Load(),
+			"malformed duplicate values must be refused before any secret comparison")
 	})
 
 	t.Run("many_distinct_values_over_budget_not_verified", func(t *testing.T) {
-		n := countComparisons(t)
+		n.Store(0)
 		parts := []string{"omnipus-session=" + cookie}
 		for i := 0; i < 50; i++ {
 			parts = append(parts, fmt.Sprintf("omnipus-session=PLANT-%d", i))
@@ -189,48 +188,88 @@ func TestPlantedCookieResend_VerificationBudget(t *testing.T) {
 		resp := guardResponse(t, store, strings.Join(parts, "; "))
 		require.Positive(t, clearLineCount(t, resp), "fail-closed: the clear lines are still sent")
 		require.Empty(t, resentSessionCookies(t, resp), "over budget: nothing is re-sent")
-		require.Equal(t, 0, *n, "over budget: no bcrypt comparison runs at all (FR-086 refuses before any compare)")
+		require.Equal(t, int64(0), n.Load(), "over budget: no candidate comparison runs at all")
 	})
+
+	for _, candidates := range []int{3, 4, 5} {
+		t.Run(fmt.Sprintf("known_id_candidates_%d", candidates), func(t *testing.T) {
+			n.Store(0)
+			id, secret, ok := strings.Cut(cookie, ".")
+			require.True(t, ok)
+			parts := make([]string, 0, candidates)
+			for i := 0; i < candidates-1; i++ {
+				wrong := fmt.Sprintf("%042dA", i)
+				if wrong == secret {
+					wrong = "x" + wrong[1:]
+				}
+				parts = append(parts, "omnipus-session="+id+"."+wrong)
+			}
+			parts = append(parts, "omnipus-session="+cookie)
+			resp := guardResponse(t, store, strings.Join(parts, "; "))
+			require.Positive(t, clearLineCount(t, resp), "duplicate-cookie recovery must run")
+			if candidates > 4 {
+				require.Equal(t, int64(0), n.Load(), "five distinct candidates exceed the four-comparison budget")
+				require.Empty(t, resentSessionCookies(t, resp), "over budget, even a genuine last candidate is not re-sent")
+			} else {
+				require.Equal(t, int64(candidates), n.Load(), "each known-id candidate must reach exactly one real comparison")
+				resent := resentSessionCookies(t, resp)
+				require.Len(t, resent, 1, "only the candidate with the correct secret validates")
+				require.Equal(t, cookie, resent[0].Value, "the verified genuine value, not a wrong-secret candidate, is re-sent")
+			}
+		})
+	}
 }
 
 // TestPlantedCookieResend_ExpiryCheckedAfterVerification — security review
-// CWE-613: the original expiry is checked with a clock read AFTER the bcrypt
+// CWE-613: the original expiry is checked with a clock read AFTER the secret-verification
 // work, and the re-send carries only the absolute Expires (no Max-Age, which
 // a jar would count from receipt and so could outlive the original). The
 // original expiry is the sign-in's issued_at + 24 h (FR-079, Q112 A).
 func TestPlantedCookieResend_ExpiryCheckedAfterVerification(t *testing.T) {
-	store := newResendStore(t)
-	cookie, entry := mintResendSignIn(t, store, "alice")
-	deadline := entry.IssuedAt.Add(24 * time.Hour) // the sign-in lifetime (FR-079)
-	require.Equal(t, deadline, store.Get(entry.ID).ExpiresAt(),
-		"fixture precondition: the store entry's expiry is issued_at + 24 h to the second")
-
-	fake := deadline.Add(-2 * time.Second)
+	fake := time.Now().UTC().Truncate(time.Second)
+	var deadline time.Time
+	crossDeadline := false
+	reads := 0
+	var comparisons atomic.Int64
+	store := browsersession.New(t.TempDir(), browsersession.Hooks{
+		Now: func() time.Time {
+			before := fake
+			if crossDeadline {
+				reads++
+				fake = deadline.Add(5 * time.Second)
+			}
+			return before
+		},
+		CandidateCompared: func() { comparisons.Add(1) },
+	})
+	cookie, entry := mintResendSignIn(t, store, "account")
+	deadline = entry.IssuedAt.Add(24 * time.Hour)
+	require.Equal(t, deadline, store.Get(entry.ID).ExpiresAt(), "the original expiry is issued_at plus 24 hours")
 	prevNow := plantedResendNow
 	plantedResendNow = func() time.Time { return fake }
 	t.Cleanup(func() { plantedResendNow = prevNow })
 
 	t.Run("verification_crosses_the_original_deadline_no_resend", func(t *testing.T) {
 		fake = deadline.Add(-2 * time.Second)
-		restore := config.SetCompareHashAndPasswordForTest(func(h, p []byte) error {
-			fake = deadline.Add(5 * time.Second) // the comparison takes us past the deadline
-			return bcrypt.CompareHashAndPassword(h, p)
-		})
-		t.Cleanup(restore)
+		crossDeadline = true
+		reads = 0
+		comparisons.Store(0)
 		resp := guardResponse(t, store, "omnipus-session="+cookie+"; omnipus-session=PLANTED")
-		require.Empty(t, resentSessionCookies(t, resp),
-			"the original expiry passed during verification: no re-send")
+		require.Positive(t, reads, "the real store clock must be used during candidate verification")
+		require.Equal(t, int64(1), comparisons.Load(), "the genuine candidate was compared before the re-send decision")
+		require.Empty(t, resentSessionCookies(t, resp), "the original expiry passed during verification: no re-send")
 	})
 
 	t.Run("expires_only_at_the_original_expiry", func(t *testing.T) {
+		crossDeadline = false
 		fake = deadline.Add(-time.Hour)
-		restore := config.SetCompareHashAndPasswordForTest(nil)
-		t.Cleanup(restore)
+		comparisons.Store(0)
 		resp := guardResponse(t, store, "omnipus-session="+cookie+"; omnipus-session=PLANTED")
+		require.Equal(t, int64(1), comparisons.Load(), "the positive control compares the genuine secret")
 		resent := resentSessionCookies(t, resp)
 		require.Len(t, resent, 1)
-		require.True(t, resent[0].Expires.Equal(deadline),
-			"Expires is issued_at + 24 h to the second: want %s, got %s", deadline, resent[0].Expires)
+		require.Equal(t, cookie, resent[0].Value, "the original genuine cookie is re-sent")
+		require.True(t, resent[0].Expires.Equal(deadline), "Expires must remain the original absolute expiry")
 		require.Zero(t, resent[0].MaxAge, "no Max-Age attribute on the re-send")
 		for _, raw := range resp.Values("Set-Cookie") {
 			if strings.HasPrefix(raw, SessionCookieName+"="+cookie) {
