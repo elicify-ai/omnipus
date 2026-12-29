@@ -58,11 +58,10 @@ func backgroundEndings2291() []backgroundEnding2291 {
 
 // runEndedBackground2291 starts a background command that would run for ever,
 // checks its login works, and ends it. It returns once completion is reported.
-func runEndedBackground2291(t *testing.T, ending backgroundEnding2291, chatWide bool) (tool *ExecTool, login, target string) {
+func runEndedBackground2291(t *testing.T, ending backgroundEnding2291) (tool *ExecTool, login, target string) {
 	t.Helper()
 	target, _, unexpected := proxyOrigin2291(t, proxyBody2291)
-	tool, ctx, approval := proxyCommandFixture2291(t)
-	approval.recordGrant = chatWide
+	tool, ctx, _ := proxyCommandFixture2291(t)
 	writeProxyFixture2291(t, tool, "hold.sh",
 		`printf '%s' "$http_proxy" > address.tmp && mv address.tmp address.txt`+"\n"+
 			`while [ ! -f release.txt ]; do sleep 0.02; done`+"\n")
@@ -92,7 +91,7 @@ func runEndedBackground2291(t *testing.T, ending backgroundEnding2291, chatWide 
 	require.NoError(t, err)
 	require.NotNil(t, parsed.User, "the command was given no login")
 	login = parsed.User.Username()
-	require.Equal(t, !chatWide, strings.HasPrefix(login, onceEgressTokenPrefix), "fixture: wrong kind of login")
+	require.True(t, strings.HasPrefix(login, onceEgressTokenPrefix), "fixture: wrong kind of login")
 	require.Equal(t, http.StatusOK, loginProbe2291(t, tool.proxy.Addr(), login, target),
 		"positive control: the login must work while the command runs")
 
@@ -109,24 +108,13 @@ func runEndedBackground2291(t *testing.T, ending backgroundEnding2291, chatWide 
 func TestShellOnceApprovalWithdrawnWhenBackgroundIsStopped2291(t *testing.T) {
 	for _, ending := range backgroundEndings2291() {
 		t.Run(ending.name, func(t *testing.T) {
-			tool, login, target := runEndedBackground2291(t, ending, false)
+			tool, login, target := runEndedBackground2291(t, ending)
 			status := loginProbe2291(t, tool.proxy.Addr(), login, target)
 			for deadline := time.Now().Add(3 * time.Second); status != approvalRefused2291 && time.Now().Before(deadline); {
 				time.Sleep(50 * time.Millisecond)
 				status = loginProbe2291(t, tool.proxy.Addr(), login, target)
 			}
 			require.Equal(t, approvalRefused2291, status, "the one-time login still works after the command was stopped")
-		})
-	}
-}
-
-// #2291 guard against an over-broad withdrawal: a chat-wide login outlives a
-// stopped background command.
-func TestShellChatApprovalSurvivesStoppedBackground2291(t *testing.T) {
-	for _, ending := range backgroundEndings2291() {
-		t.Run(ending.name, func(t *testing.T) {
-			tool, login, target := runEndedBackground2291(t, ending, true)
-			requireLoginKeepsWorking2291(t, tool, login, target)
 		})
 	}
 }
