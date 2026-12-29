@@ -96,11 +96,11 @@ HITS="$(grep -rnE "$PATTERN" \
 # the desired outcome, not a violation.
 # drop_comments keeps grep -n hits whose code is not a // comment.
 drop_comments() {
-  grep -v '^\s*$' \
-  | awk -F: '{ line=""; for (i=3; i<=NF; i++) line = line (i>3 ? ":" : "") $i;
-               sub(/^[ \t]+/, "", line);
-               if (line ~ /^\/\//) next;
-               print }'
+  awk -F: '/^[[:space:]]*$/ { next }
+           { line=""; for (i=3; i<=NF; i++) line = line (i>3 ? ":" : "") $i;
+             sub(/^[ \t]+/, "", line);
+             if (line ~ /^\/\//) next;
+             print }'
 }
 
 OFFENDERS="$(printf '%s\n' "$HITS" | drop_comments || true)"
@@ -120,22 +120,50 @@ if [ -z "$GO_FILES" ]; then
   exit 2
 fi
 
-DEFAULTS_HITS="$(printf '%s\n' "$GO_FILES" \
-  | grep -v '_test\.go$' \
-  | xargs grep -nHE 'RegisterPolicyDefaults|SetPolicyDefaultsForTest' 2>/dev/null \
-  | grep -vE '^pkg/tools/policy_defaults\.go:[0-9]+:(func (RegisterPolicyDefaults|SetPolicyDefaultsForTest)\(|[[:space:]]*panic\("tools: RegisterPolicyDefaults called )' \
-  || true)"
+# Normalize grep's no-match status per batch, before xargs combines the
+# statuses. Do not mask read failures, even if a different batch finds a hit.
+scan_tracked_go() {
+  local pattern="$1"
+  shift
+  git ls-files -z -- '*.go' ':(exclude,glob)**/*_test.go' "$@" \
+    | xargs -0 bash -c '
+        pattern="$1"
+        shift
+        [ "$#" -gt 0 ] || exit 0
+        grep -nHE "$pattern" -- "$@"
+        case $? in
+          0|1) exit 0 ;;
+          *) exit 2 ;;
+        esac
+      ' bash "$pattern"
+}
+
+DEFAULTS_HITS="$(scan_tracked_go 'RegisterPolicyDefaults|SetPolicyDefaultsForTest')" || {
+  echo "check-no-fail-closed-backfill: failed to scan tracked Go files for policy defaults" >&2
+  exit 2
+}
 # Only the two definitions, and RegisterPolicyDefaults' own panic messages, are
 # allowed in policy_defaults.go; a call planted anywhere else in that file is an
-# offender like any other.
-DEFAULTS_OFFENDERS="$(printf '%s\n' "$DEFAULTS_HITS" | drop_comments || true)"
+# offender like any other. Filter only after confirming the scan succeeded.
+DEFAULTS_HITS="$(printf '%s\n' "$DEFAULTS_HITS" \
+  | grep -vE '^pkg/tools/policy_defaults\.go:[0-9]+:(func (RegisterPolicyDefaults|SetPolicyDefaultsForTest)\(|[[:space:]]*panic\("tools: RegisterPolicyDefaults called )')"
+case $? in
+  0|1) ;;
+  *) echo "check-no-fail-closed-backfill: failed to filter policy default matches" >&2; exit 2 ;;
+esac
+DEFAULTS_OFFENDERS="$(printf '%s\n' "$DEFAULTS_HITS" | drop_comments)" || {
+  echo "check-no-fail-closed-backfill: failed to filter policy default comments" >&2
+  exit 2
+}
 
-SOURCE_NAMES_HITS="$(printf '%s\n' "$GO_FILES" \
-  | grep -v '_test\.go$' \
-  | grep -vE '^pkg/(agent|tools)/' \
-  | xargs grep -nHE 'SetToolSourceNames' 2>/dev/null \
-  || true)"
-SOURCE_NAMES_OFFENDERS="$(printf '%s\n' "$SOURCE_NAMES_HITS" | drop_comments || true)"
+SOURCE_NAMES_HITS="$(scan_tracked_go 'SetToolSourceNames' ':(exclude)pkg/agent' ':(exclude)pkg/tools')" || {
+  echo "check-no-fail-closed-backfill: failed to scan tracked Go files for tool-source names" >&2
+  exit 2
+}
+SOURCE_NAMES_OFFENDERS="$(printf '%s\n' "$SOURCE_NAMES_HITS" | drop_comments)" || {
+  echo "check-no-fail-closed-backfill: failed to filter tool-source name comments" >&2
+  exit 2
+}
 
 DEFAULTS_ALL="$(printf '%s\n%s' "$DEFAULTS_OFFENDERS" "$SOURCE_NAMES_OFFENDERS" | sed '/^$/d')"
 

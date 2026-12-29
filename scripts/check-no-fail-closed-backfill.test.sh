@@ -93,6 +93,13 @@ skeleton; plant cmd/omnipus/main.go 'tools.SetToolSourceNames(nil)'; expect "Set
 skeleton; plant internal/tool/main.go 'tools.SetToolSourceNames(nil)'; expect "SetToolSourceNames in internal/ (rejected)" 1
 skeleton; plant pkg/gateway/boot.go 'tools.SetToolSourceNames(nil)'; expect "SetToolSourceNames in pkg/gateway (rejected)" 1
 
+# --- Structural: tracked path absent on disk ---
+# Add an index entry without creating its working-tree file.
+skeleton
+blob=$(git -C "$TMP_DIR" rev-parse :pkg/tools/policy_defaults.go) || exit 2
+git -C "$TMP_DIR" update-index --add --cacheinfo "100644,$blob,cmd/omnipus/missing.go" || exit 2
+expect "a tracked Go file is missing" 2
+
 # --- Worktree under .worktrees/ not scanned ---
 skeleton
 # Plant an offender only inside a linked worktree subdirectory. The guard

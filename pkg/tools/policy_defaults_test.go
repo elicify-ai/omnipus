@@ -216,6 +216,7 @@ func TestPolicyDefaults_ExplicitEntriesWin(t *testing.T) {
 		{"global exact allow", ToolPolicyCfg{GlobalPolicies: p(sourcedName, "allow")}, config.ToolPolicyAllow},
 		{"global exact deny", ToolPolicyCfg{GlobalPolicies: p(sourcedName, "deny")}, config.ToolPolicyDeny},
 		{"agent exact allow", ToolPolicyCfg{Policies: p(sourcedName, "allow")}, config.ToolPolicyAllow},
+		{"agent exact deny", ToolPolicyCfg{Policies: p(sourcedName, "deny")}, config.ToolPolicyDeny},
 		{"global mcp_* allow", ToolPolicyCfg{GlobalPolicies: p("mcp_*", "allow")}, config.ToolPolicyAllow},
 		{"the Judge's mcp_* deny", ToolPolicyCfg{Policies: p("mcp_*", "deny")}, config.ToolPolicyDeny},
 		{"a user's account wildcard deny", ToolPolicyCfg{Policies: p("mcp_src_k3f9_*", "deny")}, config.ToolPolicyDeny},
