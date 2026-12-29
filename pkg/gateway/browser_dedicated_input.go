@@ -58,6 +58,7 @@ func (d *browserDedicatedInput) close() {
 		peer.Close()
 	}
 }
+
 func (d *browserDedicatedInput) current(epoch, offer int) bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -216,9 +217,21 @@ func (h *BrowserWSHandler) dispatchDedicatedInputOffer(wc *browserWSConn, state 
 			}
 		}
 		var queueTiming webrtc.InputQueueTiming
-		sink := newWebRTCContextInputSinkWithSampling(true, sampling, func() webrtc.InputQueueTiming { return queueTiming })
+		sink := newWebRTCContextInputSinkWithDispatchSampling(true, sampling, func(ctx context.Context, mgr *browser.BrowserManager, panel, viewer string, in browser.LiveInput) error {
+			in.ReceivedAt = queueTiming.EnqueuedAt
+			return h.sendPersonInput(ctx, mgr, panel, viewer, in)
+		}, func() webrtc.InputQueueTiming { return queueTiming })
 		route, err := withWebRTCInputRoute(source, mgr, a.panelSessionID, func(origin context.Context, kind string, err error) {
-			wc.sendCriticalScopedGen(operationErrorStatus(a.sessionID, fmt.Sprintf("browser input failed: %s", err)), dropContext(a.sessionID, viewer, "dedicated-input-error"), origin, current)
+			if errors.Is(err, errInputMayHaveArrived) {
+				// Its source has ended, so only the panel itself still has to be there.
+				wc.sendCriticalScopedGen(operationErrorStatus(a.sessionID, err.Error()), dropContext(a.sessionID, viewer, "dedicated-input-cut-off"), a.ctx, nil)
+				return
+			}
+			message := fmt.Sprintf("browser input failed: %s", err)
+			if !state.shouldSendInputFailure(a, kind, message, time.Now()) {
+				return // the same message has just been shown
+			}
+			wc.sendCriticalScopedGen(operationErrorStatus(a.sessionID, message), dropContext(a.sessionID, viewer, "dedicated-input-error"), origin, current)
 		})
 		if err != nil {
 			cancel()
@@ -259,9 +272,7 @@ func (h *BrowserWSHandler) dispatchDedicatedInputOffer(wc *browserWSConn, state 
 			flushFailure(reason)
 			d.stateSender(wc, request, viewer, f, source, control)(reason)
 		})
-		if h.inputTimingEnabled {
-			peer.SetQueueTimingObserver(func(_ generated.BrowserInputFrame, timing webrtc.InputQueueTiming) { queueTiming = timing })
-		}
+		peer.SetQueueTimingObserver(func(_ generated.BrowserInputFrame, timing webrtc.InputQueueTiming) { queueTiming = timing })
 		defer func() { peer.Close(); <-peer.Closed() }()
 		answer, err := peer.Answer(ctx, f.Sdp)
 		if err != nil {
@@ -280,7 +291,7 @@ func (h *BrowserWSHandler) dispatchDedicatedInputOffer(wc *browserWSConn, state 
 
 // Dedicated control admission advances the epoch on socket arrival. The serial
 // job then joins old input before applying the command; it never blocks reads.
-func (h *BrowserWSHandler) dispatchDedicatedControl(wc *browserWSConn, state *browserConnState, viewer, user string, data []byte, typ string, cfg *config.Config) {
+func (h *BrowserWSHandler) dispatchDedicatedControl(wc *browserWSConn, state *browserConnState, viewer string, data []byte, typ string) {
 	d := state.dedicatedInput()
 	if d == nil {
 		return
@@ -424,7 +435,7 @@ func (h *BrowserWSHandler) dispatchDedicatedControl(wc *browserWSConn, state *br
 			case "browser_input":
 				h.handleInputContext(operation, wc, state, a, viewer, data)
 			case "browser_control":
-				h.handleControlContext(operation, wc, state, a, viewer, user, data, cfg)
+				h.handleControlContext(operation, wc, state, a, viewer, data)
 			case "browser_tab_action":
 				h.handleTabActionContext(operation, wc, state, a, viewer, data)
 			case "browser_viewport":

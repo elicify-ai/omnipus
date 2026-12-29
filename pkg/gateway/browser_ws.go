@@ -21,7 +21,6 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/agent"
 	"github.com/elicify-ai/omnipus/pkg/api/generated"
-	"github.com/elicify-ai/omnipus/pkg/audit"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/gateway/browsersession"
 	"github.com/elicify-ai/omnipus/pkg/gateway/middleware"
@@ -210,6 +209,9 @@ type browserConnState struct { // not-wire-format: internal connection bookkeepi
 	// just because it landed inside the same 2s window. See handleInput's
 	// doc comment.
 	lastInputErrorMessage string
+	// resizeFailed is the attachment whose last resize failed, nil when it worked. The
+	// person hears of that once, not at every further try.
+	resizeFailed context.Context
 	// lastViewportAt throttles browser_viewport handling (review finding).
 	// The SPA debounces at 400ms, but that is client-side and any
 	// authenticated client can send raw frames faster. Each accepted frame
@@ -222,16 +224,6 @@ type browserConnState struct { // not-wire-format: internal connection bookkeepi
 	// handleViewport would also have double-counted — dispatch stamps it,
 	// then the worker would re-check it and drop its own frame.
 	lastViewportAt time.Time
-
-	// lastViewportRefusalAt / lastViewportRefusalMessage throttle the
-	// not-the-controller viewport refusal message (FIX WAVE B finding B),
-	// exactly as lastInputErrorSentAt/lastInputErrorMessage do for input
-	// errors and for the same reason: a user dragging a resize handle emits
-	// a frame every SPA debounce interval for as long as they drag, and each
-	// one is refused identically. Guarded by attachMu because handleViewport
-	// now runs on the worker goroutine. See minInputErrorInterval.
-	lastViewportRefusalAt      time.Time
-	lastViewportRefusalMessage string
 
 	// work is this connection's serial worker for the slow frame handlers
 	// (browser_attach, browser_viewport). See browserConnWorkQueue.
@@ -250,7 +242,7 @@ type browserConnState struct { // not-wire-format: internal connection bookkeepi
 	// go through the methods below, never the bare fields.
 	webrtcMu sync.Mutex
 	// webrtc tracks this connection's attached WebRTC viewer (ADR-047 D4,
-	// wave-plan W2-A) — separate from the session/control-lock attachment
+	// wave-plan W2-A) — separate from the session attachment
 	// above (sessionID/mgr), since both are established independently on the
 	// SAME connection (handleAttach binds sessionID/mgr; a subsequent
 	// browser_webrtc_offer is what populates this field). A single nullable pointer rather
@@ -373,22 +365,6 @@ func (s *browserConnState) clearAttachment() (mgr *browser.BrowserManager, sessi
 	s.sessionID = ""
 	s.panelSessionID = ""
 	return mgr, sessionID, panelSessionID
-}
-
-// shouldSendViewportRefusal reports whether the not-the-controller viewport
-// refusal message should be sent to this viewer now, recording it when so.
-// Content-aware like handleInput's cooldown: only a byte-identical repeat
-// inside minInputErrorInterval is suppressed, so a genuinely different
-// refusal reason is never swallowed by an earlier one.
-func (s *browserConnState) shouldSendViewportRefusal(message string, now time.Time) bool {
-	s.attachMu.Lock()
-	defer s.attachMu.Unlock()
-	if message == s.lastViewportRefusalMessage && now.Sub(s.lastViewportRefusalAt) < minInputErrorInterval {
-		return false
-	}
-	s.lastViewportRefusalAt = now
-	s.lastViewportRefusalMessage = message
-	return true
 }
 
 // browserConnWorkKind identifies which slow frame handler a queued job runs.
@@ -743,27 +719,12 @@ type BrowserWSHandler struct {
 	// to use.
 	viewerConns sync.Map
 
-	// tabSetChats maps a RESOLVED tab-set key (mgr.PanelTabSetID's return,
-	// what every live-view call on this connection uses) to the CHAT session
-	// id the panel that resolved it is watching. Written at attach, read by
-	// onStandDownNotice.
-	//
-	// It exists because the two ids genuinely differ and only the gateway
-	// ever sees both. A stand-down notice is raised deep inside
-	// pkg/tools/browser, which holds only the tab-set key; for the operator's
-	// WORKSPACE-owned set ("ws:<id>/operator") that key names no chat at all,
-	// so without this the one notice an operator most needs — "a person took
-	// the wheel", raised on the very set the panel is attached to — would
-	// have nowhere to land. StandDownNotice.OwnerSessionID is the fallback
-	// for a session-owned set nobody has a panel on (the agent-initiated
-	// handover case). An entry is overwritten by the next attach on the same
-	// tab set and deliberately NOT deleted on detach: a second viewer may
-	// still be attached, and a stale entry can only name a chat that no longer
-	// has a panel open — which is the right place for the notice anyway, since
-	// the transcript entry is what that chat shows on reload. Bounded by the
-	// number of distinct tab sets a panel has ever attached to in this
-	// process, which is bounded by the workspace's own tab sets.
-	tabSetChats sync.Map
+	// panelPeople holds the person of each open connection (*browserPanelPerson), by
+	// viewerID.
+	panelPeople sync.Map
+
+	// handoverNoticeMu lets one request to the person into the chat after the other.
+	handoverNoticeMu sync.Mutex
 }
 
 // newBrowserWSHandler constructs a BrowserWSHandler. allowedOrigin is the
@@ -783,38 +744,8 @@ func newBrowserWSHandler(agentLoop *agent.AgentLoop, allowedOrigin string) *Brow
 	// #1096: remember the home in force now (see newWSHandler).
 	h.signInHome = config.OmnipusHomeDir()
 
-	// --- ADR-085 wiring. Everything below was BUILT and never CONNECTED ---
-	//
-	// This constructor is the ADR-085 spec's own nominated registration point
-	// ("registered on the loop inside pkg/gateway/browser_ws.go::
-	// newBrowserWSHandler, which is already handed the *agent.AgentLoop — no
-	// pkg/gateway/gateway.go edit is required", spec FR-029's action
-	// paragraph). Until these three calls existed, every seam they fill had
-	// ZERO production call sites and the features they carry were unreachable:
-	//
-	//  1. FR-029's release hook. pkg/agent/loop.go::processMessage already
-	//     invokes it on every operator-originated prompt; nothing registered
-	//     it, so the "the operator resumes your driving by sending a new
-	//     message" promise the agent is told in three separate tool messages
-	//     was connected to nothing. With tools.browser.control_idle_release
-	//     set to 0 (documented as "expiry disabled") that locked the agent out
-	//     of the browser for the rest of the process's life.
-	//  2. FR-031a/FR-052's sweeper observer, so a server-initiated release
-	//     leaves an audit record instead of the trail showing deferrals and
-	//     handovers but never a release.
-	//  3. FR-041/FR-042's waiting surface, so a browser_handover the agent
-	//     performs for a sign-in is something the operator can actually SEE.
-	//
-	// agentLoop is nil in a couple of narrow test constructions; each call
-	// below is nil-safe either here or at the seam.
-	if agentLoop != nil {
-		agentLoop.SetBrowserWheelReleaseHook(h.ReleaseBrowserWheelForPrompt)
-	}
-	browser.SetGlobalControlReleaseHooks(browser.ControlIdleReleaseHooks{
-		OnIdleRelease:     h.onSweeperIdleRelease,
-		OnDisabledRelease: h.onSweeperDisabledRelease,
-	})
-	browser.SetStandDownNoticeSink(h.onStandDownNotice)
+	// An agent's request to the person (browser_handover) reaches the chat here.
+	browser.SetHandoverNoticeSink(h.onHandoverNotice)
 
 	return h
 }
@@ -918,6 +849,8 @@ func (h *BrowserWSHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		signIn: signInSock,
 	}
 	viewerID := uuid.New().String()
+	h.panelPeople.Store(viewerID, &browserPanelPerson{user: userID})
+	defer h.panelPeople.Delete(viewerID)
 
 	go h.writePump(wc)
 	go h.pingPump(wc)
@@ -1153,9 +1086,9 @@ func (h *BrowserWSHandler) pingPump(wc *browserWSConn) {
 
 // readLoop processes client frames until the connection closes, dispatching
 // each on its "type" discriminator. On return, it detaches any live-view
-// attachment this connection still held (also releasing control, if held) so
+// attachment this connection still held, so
 // a disconnect without an explicit browser_detach never leaves a dangling
-// viewer or a stuck control lock.
+// viewer or a held key.
 func (h *BrowserWSHandler) readLoop(
 	conn *websocket.Conn,
 	wc *browserWSConn,
@@ -1217,7 +1150,7 @@ func (h *BrowserWSHandler) readLoop(
 		state.commands.close()
 		state.invalidateAttach()
 		if mgr, sessionID, panelSessionID := state.clearAttachment(); mgr != nil && sessionID != "" {
-			h.detach(mgr, sessionID, panelSessionID, viewerID, userID)
+			mgr.Live().Detach(panelSessionID, viewerID)
 		}
 		// detachWebRTCViewer is called unconditionally (not gated on
 		// state.webrtc != nil): a browser_webrtc_offer dispatched via
@@ -1251,6 +1184,10 @@ func (h *BrowserWSHandler) readLoop(
 				Message: "invalid frame: not JSON",
 			}, dropContext("", viewerID, "invalid-json"))
 			continue
+		}
+
+		if typ.Type == string(generated.WsFrameTypeBrowserInput) {
+			data = inputWithTab(data)
 		}
 
 		// Inbound schema validation (ADR-038 finding #3), mirroring
@@ -1296,7 +1233,7 @@ func (h *BrowserWSHandler) readLoop(
 		if state.dedicatedInput() != nil {
 			switch typ.Type {
 			case "browser_input", "browser_control", "browser_tab_action", "browser_viewport":
-				h.dispatchDedicatedControl(wc, &state, viewerID, userID, data, typ.Type, cfg)
+				h.dispatchDedicatedControl(wc, &state, viewerID, data, typ.Type)
 				continue
 			}
 		}
@@ -1311,13 +1248,13 @@ func (h *BrowserWSHandler) readLoop(
 			// outright). Run inline that starved every Pong and the panel
 			// accepted no clicks, keys, tab actions or detach for the
 			// duration. See browserConnWorkQueue and beginAttach.
-			h.dispatchAttach(wc, &state, viewerID, userID, data, cfg)
+			h.dispatchAttach(wc, &state, viewerID, data, cfg)
 		case string(generated.WsFrameTypeBrowserInput):
-			h.dispatchBrowserCommand(wc, &state, viewerID, userID, data, typ.Type, cfg, receivedAt)
+			h.dispatchBrowserCommand(wc, &state, viewerID, data, typ.Type, receivedAt)
 		case string(generated.WsFrameTypeBrowserControl):
-			h.dispatchBrowserCommand(wc, &state, viewerID, userID, data, typ.Type, cfg)
+			h.dispatchBrowserCommand(wc, &state, viewerID, data, typ.Type)
 		case string(generated.WsFrameTypeBrowserTabAction):
-			h.dispatchBrowserCommand(wc, &state, viewerID, userID, data, typ.Type, cfg)
+			h.dispatchBrowserCommand(wc, &state, viewerID, data, typ.Type)
 		case string(generated.WsFrameTypeBrowserViewport):
 			// FIX WAVE B finding A, same reasoning as browser_attach above.
 			// handleViewport -> SetViewport was MEASURED at 6.95s against a
@@ -1327,7 +1264,7 @@ func (h *BrowserWSHandler) readLoop(
 			h.dispatchViewport(wc, &state, viewerID, data)
 		case string(generated.WsFrameTypeBrowserDetach):
 			state.commands.discard()
-			h.handleDetach(wc, &state, viewerID, userID)
+			h.handleDetach(wc, &state, viewerID)
 			// Unconditional for the same reason as readLoop's own cleanup
 			// defer above: an in-flight background offer (dispatchWebRTCOffer)
 			// may not have committed to state.webrtc yet, but this explicit
@@ -1379,7 +1316,7 @@ func (h *BrowserWSHandler) readLoop(
 func (h *BrowserWSHandler) dispatchAttach(
 	wc *browserWSConn,
 	state *browserConnState,
-	viewerID, userID string,
+	viewerID string,
 	data []byte,
 	cfg *config.Config,
 ) {
@@ -1391,7 +1328,7 @@ func (h *BrowserWSHandler) dispatchAttach(
 		state.setDedicatedInput(false)
 	}
 	state.work.submit(&h.activeConns, workKindAttach, func() {
-		h.handleAttach(wc, state, viewerID, userID, data, cfg, epoch)
+		h.handleAttach(wc, state, viewerID, data, cfg, epoch)
 	})
 }
 
@@ -1434,7 +1371,7 @@ func (h *BrowserWSHandler) dispatchViewport(
 
 // handleAttach binds this connection to the target agent's live browser
 // (ADR-038 D3, video path retired per ADR-061): resolves the agent's
-// BrowserManager and starts (or joins) watching its session for control-lock
+// BrowserManager and starts (or joins) watching its session for viewer
 // and tab-strip bookkeeping until detach. Video for the panel is carried
 // exclusively by WebRTC (announceWebRTCAvailability below) — there is no
 // screencast frame stream on this path any more. A second browser_attach on
@@ -1449,10 +1386,7 @@ func (h *BrowserWSHandler) dispatchViewport(
 // frame.SessionId is the client's chat session id. ADR-038 found it being
 // passed straight to mgr.Live().Attach(), which lazily created a brand-new,
 // blank tab keyed by that chat UUID, distinct from the tab the agent was
-// navigating: the live view showed an unrelated blank tab, and
-// browser_control{take} locked a session the agent's own tools (which check
-// IsControlled on their own resolved owner) never consulted — "take control"
-// was a no-op from the agent's perspective. Hardwiring the operator's set
+// navigating: the live view showed an unrelated blank tab. Hardwiring the operator's set
 // instead fixed that, and introduced #671's mirror image: with an EMPTY
 // operator set the agent browses in the chat's own tab set, so the panel
 // lazily created a workspace-owned tab parked on /browser-start and showed
@@ -1477,7 +1411,7 @@ func (h *BrowserWSHandler) dispatchViewport(
 func (h *BrowserWSHandler) handleAttach(
 	wc *browserWSConn,
 	state *browserConnState,
-	viewerID, userID string,
+	viewerID string,
 	data []byte,
 	cfg *config.Config,
 	epoch uint64,
@@ -1489,7 +1423,7 @@ func (h *BrowserWSHandler) handleAttach(
 		return
 	}
 	if prev != nil && prevSession != "" {
-		h.detach(prev, prevSession, prevPanel, viewerID, userID)
+		prev.Live().Detach(prevPanel, viewerID)
 	}
 	request := state.attachmentRequest()
 	if request.epoch != epoch || request.ctx == nil || request.ctx.Err() != nil {
@@ -1556,9 +1490,8 @@ func (h *BrowserWSHandler) handleAttach(
 		return
 	}
 	defer opened()
-	onStatus, onControl, onTabs := browserAttachCallbacks(wc, request.ctx, chatSessionID, viewerID)
-	controlledByOther, err := mgr.Live().AttachContext(workCtx, panelSessionID, viewerID, onStatus, onControl, onTabs)
-	if err != nil {
+	onStatus, onTabs := browserAttachCallbacks(wc, request.ctx, chatSessionID, viewerID)
+	if err := mgr.Live().AttachContext(workCtx, panelSessionID, viewerID, onStatus, onTabs); err != nil {
 		sendFailure(sessionErrorStatus(chatSessionID, browserAttachFailureMessage(err)),
 			dropContext(chatSessionID, viewerID, "attach-failed"))
 		return
@@ -1572,7 +1505,7 @@ func (h *BrowserWSHandler) handleAttach(
 	// and a viewer registered after it is detached here rather than left
 	// holding a live panel on a switched-off family.
 	if h.agentLoop.BrowsingDisabled() {
-		h.detach(mgr, chatSessionID, panelSessionID, viewerID, userID)
+		mgr.Live().Detach(panelSessionID, viewerID)
 		sendBrowserOffRefusal(wc, state, request, chatSessionID, viewerID, "attach-family-off")
 		return
 	}
@@ -1581,46 +1514,22 @@ func (h *BrowserWSHandler) handleAttach(
 	// take seconds — long enough for a newer browser_attach, an explicit
 	// browser_detach, or the connection closing to have superseded this one
 	// while it ran. If that happened, tear down the LiveView attachment this
-	// call just created rather than leaving a viewer (and possibly a control
-	// lock) registered against a connection that no longer wants it, and send
+	// call just created rather than leaving a viewer registered against a connection that no longer wants it, and send
 	// nothing: an "attached" status frame for an attachment we just threw
 	// away would be a lie the SPA would act on.
 	if !state.bindAttachment(epoch, mgr, chatSessionID, panelSessionID) {
 		slog.Debug("browser-ws: attach superseded before commit — detaching what it built",
 			"viewer_id", browserLogValue(viewerID), "session_id", browserLogValue(chatSessionID), "panel_session_id", browserLogValue(panelSessionID))
-		h.detach(mgr, chatSessionID, panelSessionID, viewerID, userID)
+		mgr.Live().Detach(panelSessionID, viewerID)
 		return
 	}
 
-	// ADR-085 FR-031b/FR-057: register the unsolicited-release notifier for
-	// THIS viewer on THIS tab set. Every server-initiated release (the FR-029
-	// prompt release, the FR-031a idle expiry, the FR-052 switch-off, an
-	// FR-047 handover clear) goes through LiveViewRegistry.ReleaseStoodDown,
-	// which invokes this sink addressed to the former holder alone. Without it
-	// the panel keeps `isControlling === true` forever after such a release —
-	// it only clears on a server `released` status, and `takeWheelIfNeeded`'s
-	// first guard returns early while that flag is set, so the operator could
-	// never re-take a wheel the server had already given back.
-	//
-	// ControlOnly is deliberately NOT set: the SPA's `if (f.control_only)`
-	// branch applies only the control-ownership axis and returns, so a
-	// control_only frame cannot clear the holder's OWN isControlling — it
-	// would look delivered and change nothing (spec FR-031b).
-	acquired, released := browserControlLifecycleCallbacks(wc, mgr, panelSessionID, chatSessionID, viewerID, userID, request.ctx)
-	mgr.Live().SetControlAcquiredSink(panelSessionID, viewerID, acquired)
-	mgr.Live().SetReleaseNotifySink(panelSessionID, viewerID, released)
-
-	// Remember which chat this tab set is being watched from, so an ADR-085
-	// stand-down notice raised inside pkg/tools/browser — which holds only the
-	// tab-set key — can be placed in the right thread. See tabSetChats.
-	h.tabSetChats.Store(panelSessionID, chatSessionID)
-
-	cbo := controlledByOther
+	watchOnly := mgr.Live().WatchOnly()
 	wc.sendCriticalScopedGen(generated.BrowserStatusFrame{
-		Type:              string(generated.WsFrameTypeBrowserStatus),
-		State:             "attached",
-		SessionId:         &chatSessionID,
-		ControlledByOther: &cbo,
+		Type:      string(generated.WsFrameTypeBrowserStatus),
+		State:     "attached",
+		SessionId: &chatSessionID,
+		WatchOnly: &watchOnly,
 	}, dropContext(chatSessionID, viewerID, "attach-ok"), request.ctx, nil)
 
 	// Issue #674: register the live-video health observer on the manager. Done
@@ -1641,31 +1550,19 @@ func (h *BrowserWSHandler) handleAttach(
 	h.announceWebRTCAvailabilityContext(request.ctx, wc, mgr, chatSessionID, viewerID, cfg)
 }
 
-// handleControl processes a take/release control request (ADR-038 D6).
-// take is refused (audited as deny) when tools.browser.take_control_enabled
-// is off, or when another viewer already controls the session — v1 is
-// cooperative/first-come, no preemption. Every take/release outcome is
-// audit-logged per the ADR's "take/release control is audit-logged"
-// requirement.
-func (h *BrowserWSHandler) handleControl(
-	wc *browserWSConn,
-	state *browserConnState,
-	viewerID, userID string,
-	data []byte,
-	cfg *config.Config,
-) {
+// handleControl lets go of the keys and mouse buttons that this viewer holds down.
+// What another viewer or an agent holds stays held.
+func (h *BrowserWSHandler) handleControl(wc *browserWSConn, state *browserConnState, viewerID string, data []byte) {
 	attachment := state.commandAttachment()
-	h.handleControlContext(attachment.ctx, wc, state, attachment, viewerID, userID, data, cfg)
+	h.handleControlContext(attachment.ctx, wc, state, attachment, viewerID, data)
 }
 
-func (h *BrowserWSHandler) handleControlContext(ctx context.Context, wc *browserWSConn, state *browserConnState, attachment browserAttachmentSnapshot, viewerID, userID string, data []byte, cfg *config.Config) {
+func (h *BrowserWSHandler) handleControlContext(ctx context.Context, wc *browserWSConn, state *browserConnState, attachment browserAttachmentSnapshot, viewerID string, data []byte) {
 	// One snapshot under attachMu for the whole handler — see handleInput.
 	//
-	// chatSessionID is echoed on outgoing frames / audit entries; every call
-	// into mgr.Live() below uses panelSessionID, the tab set this connection
-	// resolved at attach (issue #671) — see handleAttach's doc comment. The
-	// control lock therefore runs on the SAME owner the panel is showing and
-	// the agent's tools consult, never split across two tab sets.
+	// chatSessionID is echoed on outgoing frames; the call into mgr.Live()
+	// below uses panelSessionID, the tab set this connection resolved at
+	// attach (issue #671) — see handleAttach's doc comment.
 	if ctx.Err() != nil || attachment.ctx.Err() != nil {
 		return
 	}
@@ -1674,7 +1571,7 @@ func (h *BrowserWSHandler) handleControlContext(ctx context.Context, wc *browser
 	}
 	mgr, chatSessionID, panelSessionID := attachment.mgr, attachment.sessionID, attachment.panelSessionID
 	if mgr == nil || chatSessionID == "" {
-		sendResult(operationErrorStatus("", "browser_control: attach before requesting control"),
+		sendResult(operationErrorStatus("", "browser_control: attach first"),
 			dropContext("", viewerID, "control-not-attached"))
 		return
 	}
@@ -1685,58 +1582,25 @@ func (h *BrowserWSHandler) handleControlContext(ctx context.Context, wc *browser
 		return
 	}
 
-	switch frame.Action {
-	case "take":
-		if !cfg.Tools.Browser.TakeControlEnabled {
-			h.auditControl(userID, chatSessionID, viewerID, audit.SeverityWarn, "take_control_disabled")
-			sendResult(operationErrorStatus(chatSessionID, "take-control is disabled by the operator"),
-				dropContext(chatSessionID, viewerID, "control-take-disabled"))
-			return
-		}
-		granted := false
-		if !state.withCommandAttachment(ctx, attachment, func() { granted = mgr.Live().TakeControl(panelSessionID, viewerID) }) {
-			return
-		}
-		if !granted {
-			h.auditControl(userID, chatSessionID, viewerID, audit.SeverityWarn, "already_controlled")
-			sendResult(operationErrorStatus(chatSessionID, "another viewer already controls this browser"),
-				dropContext(chatSessionID, viewerID, "control-take-denied"))
-			return
-		}
-		markBrowserInputControlSuccess(ctx)
-		h.auditControl(userID, chatSessionID, viewerID, audit.SeverityInfo, "take")
-		controller := userID
-		sendResult(generated.BrowserStatusFrame{
-			Type:       string(generated.WsFrameTypeBrowserStatus),
-			State:      "controlling",
-			SessionId:  &chatSessionID,
-			Controller: &controller,
-		}, dropContext(chatSessionID, viewerID, "control-take-ok"))
-	case "release":
-		// Release the handover latch as well as the presentation controller,
-		// but only while this command still owns its viewer attachment.
-		releaseDenied := false
-		if !state.withCommandAttachment(ctx, attachment, func() {
-			releaseDenied = !mgr.Live().ReleaseStoodDownForViewer(panelSessionID, viewerID)
-		}) {
-			return
-		}
-		if releaseDenied {
-			sendResult(sessionErrorStatus(chatSessionID, "another viewer is driving — only they can release control"),
-				dropContext(chatSessionID, viewerID, "control-release-not-controller"))
-			return
-		}
-		markBrowserInputControlSuccess(ctx)
-		h.auditRelease(userID, chatSessionID, viewerID)
-		sendResult(generated.BrowserStatusFrame{
-			Type:      string(generated.WsFrameTypeBrowserStatus),
-			State:     "released",
-			SessionId: &chatSessionID,
-		}, dropContext(chatSessionID, viewerID, "control-release-ok"))
-	default:
+	if frame.Action != "release" {
 		sendResult(operationErrorStatus("", fmt.Sprintf("browser_control: unknown action %q", frame.Action)),
 			dropContext(chatSessionID, viewerID, "control-unknown-action"))
+		return
 	}
+	var err error
+	if !state.withCommandAttachment(ctx, attachment, func() {
+		err = mgr.Live().ReleaseViewerInputContext(ctx, panelSessionID, viewerID)
+	}) {
+		return
+	}
+	if err != nil {
+		slog.Warn("browser-ws: could not let go of held keys or buttons",
+			"error", browserLogValue(err.Error()), "viewer_id", browserLogValue(viewerID))
+		sendResult(operationErrorStatus(chatSessionID, "browser_control: the held keys and buttons could not be let go"),
+			dropContext(chatSessionID, viewerID, "control-release-failed"))
+		return
+	}
+	markBrowserInputControlSuccess(ctx)
 }
 
 // handleTabAction processes a browser_tab_action frame (ADR-041 D3/D4):
@@ -1747,24 +1611,11 @@ func (h *BrowserWSHandler) handleControlContext(ctx context.Context, wc *browser
 // BrowserManager.tabsChanged → LiveView.onTabsChanged → TabsSink fan-out
 // wired at attach time (see handleAttach's onTabs callback) — this handler's
 // only DIRECT response to the caller is a browser_status(error) frame on
-// failure (an out-of-range index, no live session attached, an unknown
-// action, or the F3 control-lock rejection below). Unlike browser_control's
-// take/release, a tab action has no "who acted" distinction that needs
-// excluding the actor from the broadcast, so there is no direct success
-// response either.
+// failure (a tab that is no longer open, no live session attached, an unknown
+// action, or a panel that may only watch).
 //
-// F3 control-lock gate (7-reviewer MAJOR, ADR-041 fix wave): honored only
-// when the acting viewer currently holds the control lock, OR nobody holds
-// it (idle) — mirroring browser_input's dispatchInput gate exactly, via the
-// SAME accessor (LiveViewRegistry.Controller, the pure-read counterpart of
-// the getController() dispatchInput/controlledResult consult). Before this
-// fix, any merely-attached (non-controlling) viewer — a second panel or a
-// pop-out — could switch/close/open tabs with no check at all, yanking the
-// active tab out from under whoever DOES hold control (human or, per ADR-040,
-// the agent's own turn) or fighting the agent's own tab tools mid-flight.
-// The agent's own tab tools (browser_list_tabs/switch_tab/close_tab,
-// tabs.go) are UNAFFECTED — they call BrowserManager.SwitchTab/CloseTab/
-// OpenTab directly, never through this WS handler.
+// Every viewer may do this, also while an agent works. The agent hears of it with
+// its next action (PersonActedInTabs).
 func (h *BrowserWSHandler) handleTabAction(wc *browserWSConn, state *browserConnState, viewerID string, data []byte) {
 	attachment := state.commandAttachment()
 	h.handleTabActionContext(attachment.ctx, wc, state, attachment, viewerID, data)
@@ -1797,59 +1648,60 @@ func (h *BrowserWSHandler) handleTabActionContext(ctx context.Context, wc *brows
 	// attach (ADR-038 finding #1 / ADR-041, amended by issue #671) — see
 	// handleAttach's doc comment.
 
-	if controller := mgr.Live().Controller(panelSessionID); controller != "" && controller != viewerID {
-		sendResult(
-			operationErrorStatus(chatSessionID, "another viewer is driving — take control first to manage tabs"),
-			dropContext(chatSessionID, viewerID, "tab-action-not-controller"),
-		)
+	if mgr.Live().WatchOnly() {
+		h.auditPersonInput(viewerID, panelSessionID, true)
+		markBrowserInputControlSuccess(ctx) // the input connection is fine
+		sendResult(operationErrorStatus(chatSessionID, browserWatchOnlyMessage),
+			dropContext(chatSessionID, viewerID, "tab-action-watch-only"))
 		return
 	}
 
+	var err error
+	var reached bool // the tabs have changed, also when a later step fails
 	switch frame.Action {
-	case "switch":
-		if frame.Index == nil {
-			sendResult(operationErrorStatus(chatSessionID, "browser_tab_action: index is required for switch"),
-				dropContext(chatSessionID, viewerID, "tab-switch-missing-index"))
+	case "switch", "close":
+		if frame.TabId == nil {
+			sendResult(operationErrorStatus(chatSessionID, fmt.Sprintf("browser_tab_action: tab_id is required for %s", frame.Action)),
+				dropContext(chatSessionID, viewerID, "tab-"+frame.Action+"-missing-id"))
 			return
 		}
-		if _, err := mgr.SwitchTabContext(ctx, panelSessionID, *frame.Index); err != nil {
-			if commandWasSuperseded(ctx, attachment) {
-				return
-			}
-			sendResult(operationErrorStatus(chatSessionID, fmt.Sprintf("browser_tab_action: %s", err)),
-				dropContext(chatSessionID, viewerID, "tab-switch-failed"))
-		} else {
-			markBrowserInputControlSuccess(ctx)
+		mgr.PersonActedInTabs(panelSessionID) // an agent waits from now on
+		if frame.Action == "close" {
+			var left []browser.Tab
+			left, _, err = mgr.CloseTabContext(ctx, panelSessionID, *frame.TabId)
+			reached = left != nil
+			break
 		}
-	case "close":
-		if frame.Index == nil {
-			sendResult(operationErrorStatus(chatSessionID, "browser_tab_action: index is required for close"),
-				dropContext(chatSessionID, viewerID, "tab-close-missing-index"))
-			return
-		}
-		if _, _, err := mgr.CloseTabContext(ctx, panelSessionID, *frame.Index); err != nil {
-			if commandWasSuperseded(ctx, attachment) {
-				return
-			}
-			sendResult(operationErrorStatus(chatSessionID, fmt.Sprintf("browser_tab_action: %s", err)),
-				dropContext(chatSessionID, viewerID, "tab-close-failed"))
-		} else {
-			markBrowserInputControlSuccess(ctx)
-		}
+		var tab browser.Tab
+		tab, err = mgr.SwitchTabContext(ctx, panelSessionID, *frame.TabId)
+		reached = tab.ID != ""
 	case "open":
-		if _, err := mgr.OpenTabContext(ctx, panelSessionID); err != nil {
-			if commandWasSuperseded(ctx, attachment) {
-				return
-			}
-			sendResult(operationErrorStatus(chatSessionID, fmt.Sprintf("browser_tab_action: %s", err)),
-				dropContext(chatSessionID, viewerID, "tab-open-failed"))
-		} else {
-			markBrowserInputControlSuccess(ctx)
-		}
+		mgr.PersonActedInTabs(panelSessionID)
+		var tab browser.Tab
+		tab, err = mgr.OpenTabContext(ctx, panelSessionID)
+		reached = tab.ID != ""
 	default:
 		sendResult(operationErrorStatus("", fmt.Sprintf("browser_tab_action: unknown action %q", frame.Action)),
 			dropContext(chatSessionID, viewerID, "tab-action-unknown"))
+		return
 	}
+	if reached {
+		h.auditPersonInput(viewerID, panelSessionID, false)
+	}
+	if err == nil {
+		markBrowserInputControlSuccess(ctx)
+	} else if !commandWasSuperseded(ctx, attachment) {
+		sendResult(operationErrorStatus(chatSessionID, tabActionRefusal(err)),
+			dropContext(chatSessionID, viewerID, "tab-"+frame.Action+"-failed"))
+	}
+}
+
+// tabActionRefusal is what the person reads when a tab action did not work.
+func tabActionRefusal(err error) string {
+	if errors.Is(err, browser.ErrTabNotOpen) {
+		return "That tab is no longer open."
+	}
+	return fmt.Sprintf("browser_tab_action: %s", err)
 }
 
 // browserTabWire is the exact anonymous shape oapi-codegen generated for
@@ -1862,7 +1714,7 @@ func (h *BrowserWSHandler) handleTabActionContext(ctx context.Context, wc *brows
 // rest_executor_preview.go's executorPreviewDroppedArg convention.
 type browserTabWire = struct { // not-wire-format: type alias of generated.BrowserTabsFrame.Tabs' inlined element shape, not a new wire type
 	Active *bool   `json:"active,omitempty"`
-	Index  int     `json:"index"`
+	Id     string  `json:"id"`
 	Title  *string `json:"title,omitempty"`
 	Url    *string `json:"url,omitempty"`
 }
@@ -1880,13 +1732,13 @@ func tabsToBrowserTabsWire(tabs []browser.Tab) []browserTabWire {
 		active := t.Active
 		title := t.Title
 		url := t.URL
-		out[i] = browserTabWire{Active: &active, Index: t.Index, Title: &title, Url: &url}
+		out[i] = browserTabWire{Active: &active, Id: t.ID, Title: &title, Url: &url}
 	}
 	return out
 }
 
 // handleDetach unbinds this connection from its current live view.
-func (h *BrowserWSHandler) handleDetach(wc *browserWSConn, state *browserConnState, viewerID, userID string) {
+func (h *BrowserWSHandler) handleDetach(wc *browserWSConn, state *browserConnState, viewerID string) {
 	state.setDedicatedInput(false)
 	// Unconditional, and BEFORE the clear — the same discipline
 	// detachWebRTCViewer applies with invalidateWebRTCOffer, for the same
@@ -1899,7 +1751,7 @@ func (h *BrowserWSHandler) handleDetach(wc *browserWSConn, state *browserConnSta
 	if mgr == nil || chatSessionID == "" {
 		return
 	}
-	h.detach(mgr, chatSessionID, panelSessionID, viewerID, userID)
+	mgr.Live().Detach(panelSessionID, viewerID)
 	wc.sendCriticalGen(generated.BrowserStatusFrame{
 		Type:      string(generated.WsFrameTypeBrowserStatus),
 		State:     "detached",
@@ -1907,199 +1759,32 @@ func (h *BrowserWSHandler) handleDetach(wc *browserWSConn, state *browserConnSta
 	}, dropContext(chatSessionID, viewerID, "detach-ok"))
 }
 
-// detach releases viewerID from the live view (stopping the death watch on
-// its tab if it was the last viewer) and audits a control release if this
-// viewer was the controller — used both by explicit browser_detach and by
-// readLoop's disconnect cleanup, so a dropped connection is indistinguishable
-// from a clean detach for audit and resource-cleanup purposes. chatSessionID
-// is used only for the audit entry / log context; panelSessionID is the
-// RESOLVED tab set the attachment was bound to (issue #671), and detaching
-// must run on exactly the one Attach ran on — otherwise a departing viewer
-// leaves its control lock dangling on a set nobody releases.
-func (h *BrowserWSHandler) detach(
-	mgr *browser.BrowserManager, chatSessionID, panelSessionID, viewerID, userID string,
-) {
-	wasController := mgr.Live().Controller(panelSessionID) == viewerID
-	mgr.Live().Detach(panelSessionID, viewerID)
-	if wasController {
-		h.auditRelease(userID, chatSessionID, viewerID)
-	}
-}
+// browserWatchOnlyMessage answers a viewer who wants to use a browser that people
+// may only watch.
+const browserWatchOnlyMessage = "On this installation people can watch the browser but not use it."
 
-// auditControl logs a take-control attempt (allowed or denied). ADR-038
-// finding #6b: audit.EventBrowserLiveControlTaken's doc comment claims
-// INFO/WARN severity, but audit.Entry (the al.Log wire shape this used to go
-// through) has no Severity field at all — the claim was never actually true
-// on the wire. audit.Emit is the shape that DOES carry Severity, so this now
-// goes through Emit with the severity the comment always claimed: INFO for
-// an allowed take, WARN for a denied one — appropriate for a remote-control
-// security surface.
-func (h *BrowserWSHandler) auditControl(userID, sessionID, viewerID string, sev audit.Severity, reason string) {
-	al := h.agentLoop.AuditLogger()
-	if al == nil {
-		return
-	}
-	audit.Emit(context.Background(), al, audit.EventBrowserLiveControlTaken, sev, map[string]any{
-		"session_id": sessionID,
-		"user":       userID,
-		"viewer_id":  viewerID,
-		"reason":     reason,
-	})
-}
-
-// auditRelease logs a control release (explicit or implicit via detach).
-// Always INFO (see auditControl's doc comment) — a release is never itself a
-// denied action.
-func (h *BrowserWSHandler) auditRelease(userID, sessionID, viewerID string) {
-	al := h.agentLoop.AuditLogger()
-	if al == nil {
-		return
-	}
-	audit.Emit(context.Background(), al, audit.EventBrowserLiveControlReleased, audit.SeverityInfo, map[string]any{
-		"session_id": sessionID,
-		"user":       userID,
-		"viewer_id":  viewerID,
-	})
-}
-
-// --- ADR-085: the release, the audit trail and the waiting surface ------
-
-// ReleaseBrowserWheelForPrompt is BROWSER-FR-029's release ACTION: the agent
-// loop calls it (through the hook registered in newBrowserWSHandler) exactly
-// once per operator-originated prompt, BEFORE the turn begins. sessionID is
-// the chat the prompt landed on; actor carries FR-030's attribution.
-//
-// This is the ONLY thing that ends a hold the operator took deliberately. The
-// FR-026a latch is cleared by exactly two things (spec §FR-026a): this, and
-// the FR-031a idle timer — and an operator who sets
-// tools.browser.control_idle_release to 0 has turned the second one off, as
-// the setting's own documentation invites them to.
-//
-// Reachability (FR-050): the release must cover "every tab set reachable from
-// the root chat session". The gateway cannot enumerate that set — a delegated
-// child's tab set is keyed by the CHILD's transcript session id, which never
-// reaches here — so the release runs across every manager whose workspace is
-// the one this chat belongs to, via LiveViewRegistry.ReleaseAllStoodDown (see
-// that method's doc comment for why a whole registry is the right bound). A
-// chat whose workspace cannot be resolved falls back to releasing across every
-// live manager: that is the fail-OPEN direction on purpose, because the state
-// being cleared only ever BLOCKS the agent, and a prompt the operator just
-// typed is unambiguous consent to hand the browser back.
-func (h *BrowserWSHandler) ReleaseBrowserWheelForPrompt(
-	ctx context.Context, sessionID string, actor agent.ReleaseActor,
-) {
+// onHandoverNotice puts an agent's request to the person into the chat: live and
+// saved, from the same call and with the SAME message id (FR-044), so a reload
+// renders the identical line in the identical place. One request after the other, so
+// that two of them stand in the same order live and after a reload. The error says that
+// the request is not saved in the chat, so that the agent has to ask itself.
+func (h *BrowserWSHandler) onHandoverNotice(n browser.HandoverNotice) error {
 	if h == nil || h.agentLoop == nil {
-		return
+		return errors.New("the chat is not available")
 	}
-	workspaceID := h.sessionWorkspaceID(sessionID)
-	for _, mgr := range h.agentLoop.BrowserManagers() {
-		if mgr == nil {
-			continue
-		}
-		if workspaceID != "" && mgr.BrowsingKey().WorkspaceID() != workspaceID {
-			continue
-		}
-		for _, rel := range mgr.Live().ReleaseAllStoodDown() {
-			h.auditServerRelease(ctx, audit.EventBrowserLiveControlReleased, rel.SessionID, rel.FormerHolder,
-				map[string]any{
-					"reason":               "operator_prompt",
-					"root_chat_session_id": sessionID,
-					"user":                 actor.GatewayUserID,
-					"acting_user":          releaseActorID(actor),
-				})
-		}
-	}
-}
-
-// releaseActorID renders FR-030's actor: the WS-authenticated gateway
-// principal when there is one, otherwise the platform sender id for a
-// channel-originated prompt. A platform handle is NEVER stamped as a gateway
-// user, which is why the caller writes GatewayUserID into the record's `user`
-// field separately and leaves it empty on every channel path.
-func releaseActorID(actor agent.ReleaseActor) string {
-	if actor.GatewayUserID != "" {
-		return actor.GatewayUserID
-	}
-	return actor.SenderCanonicalID
-}
-
-// onSweeperIdleRelease audits an FR-031a idle-expiry release. Registered
-// process-wide in newBrowserWSHandler; before that registration existed the
-// sweeper released holds and left no record at all, so the audit trail showed
-// deferrals and handovers but never a release and read as though the wheel was
-// never given back (SF-3).
-func (h *BrowserWSHandler) onSweeperIdleRelease(tabSetID, formerHolder string) {
-	h.auditServerRelease(context.Background(), audit.EventBrowserControlIdleRelease, tabSetID, formerHolder, nil)
-}
-
-// onSweeperDisabledRelease audits an FR-052 release forced by
-// tools.browser.take_control_enabled being switched off mid-hold. A separately
-// named outcome from the idle one on purpose — conflating them loses the
-// ability to tell "nobody was watching" from "an operator disabled the
-// feature" (see EventBrowserControlDisabledRelease's doc comment).
-func (h *BrowserWSHandler) onSweeperDisabledRelease(tabSetID, formerHolder string) {
-	h.auditServerRelease(context.Background(), audit.EventBrowserControlDisabledRelease, tabSetID, formerHolder, nil)
-}
-
-// auditServerRelease writes one server-initiated-release audit record. extra
-// is merged over the two fields every such record carries; an empty value in
-// extra is dropped rather than written, so a channel-originated prompt does
-// not stamp an empty `user`.
-func (h *BrowserWSHandler) auditServerRelease(
-	ctx context.Context, event, tabSetID, formerHolder string, extra map[string]any,
-) {
-	if h == nil || h.agentLoop == nil {
-		return
-	}
-	al := h.agentLoop.AuditLogger()
-	if al == nil {
-		return
-	}
-	details := map[string]any{
-		"session_id":    tabSetID,
-		"former_holder": formerHolder,
-	}
-	for k, v := range extra {
-		if s, isStr := v.(string); isStr && s == "" {
-			continue
-		}
-		details[k] = v
-	}
-	audit.Emit(ctx, al, event, audit.SeverityInfo, details)
-}
-
-// onStandDownNotice is BROWSER-FR-041/FR-042/FR-043's waiting surface: the
-// ONE operator-visible signal that the agent has stopped driving the browser
-// and that sending a message returns it. Registered process-wide in
-// newBrowserWSHandler; until it was, nothing in the module wrote a
-// `browser_handover_notice` transcript entry or emitted a
-// BrowserHandoverNoticeFrame, so an agent that handed the browser over for a
-// sign-in left the operator looking at a chat where nothing had happened
-// (SF-2). pkg/gateway/replay.go has been reading that subtype since this
-// delivery landed — it had nothing to read.
-//
-// Both halves are delivered, live and persisted, from the same call and with
-// the SAME message id (FR-044), so a reload renders the identical line in the
-// identical place rather than a second one that merely reads alike.
-func (h *BrowserWSHandler) onStandDownNotice(n browser.StandDownNotice) {
-	if h == nil || h.agentLoop == nil {
-		return
-	}
-	chatSessionID := h.chatSessionForTabSet(n)
+	h.handoverNoticeMu.Lock()
+	defer h.handoverNoticeMu.Unlock()
+	chatSessionID := n.ChatSessionID
 	if chatSessionID == "" {
-		// Nothing to place the line against: a workspace-owned tab set that
-		// no panel has ever attached to. Not an error — the wheel state is
-		// still correct, there is simply no thread that owns this browser.
-		slog.Debug("browser-ws: stand-down notice has no chat session to land in",
-			"tab_set", n.TabSetID, "producer", string(n.Producer))
-		return
+		return errors.New("there is no chat to ask in")
 	}
-	messageID := standDownNoticeID(chatSessionID, n.HoldStartedAtUnixNano)
-	text := standDownNoticeText(n)
+	messageID := handoverNoticeID(chatSessionID, n.AskedAtUnixNano)
+	text := handoverNoticeText(n)
 
 	// FR-043 + its missing-session rule: persist, but never create a session
 	// directory for a chat that has been deleted — ResolveSessionStore
 	// returning nil IS that case, and the live frame below still goes out.
+	var notSaved error
 	if store := h.agentLoop.ResolveSessionStore(chatSessionID); store != nil {
 		if err := store.AppendTranscriptStrict(chatSessionID, session.TranscriptEntry{
 			ID:            messageID,
@@ -2111,62 +1796,42 @@ func (h *BrowserWSHandler) onStandDownNotice(n browser.StandDownNotice) {
 		}); err != nil {
 			slog.Warn("browser-ws: browser handover notice transcript write failed",
 				"session_id", chatSessionID, "error", err)
+			notSaved = errors.New("the request could not be saved in the chat")
 		}
 	} else {
 		slog.Debug("browser-ws: no session store for browser handover notice — live frame only",
 			"session_id", chatSessionID)
+		notSaved = errors.New("the chat no longer exists")
 	}
 
-	h.broadcastStandDownNotice(generated.BrowserHandoverNoticeFrame{
+	h.broadcastHandoverNotice(generated.BrowserHandoverNoticeFrame{
 		Type:      string(generated.WsFrameTypeBrowserHandoverNotice),
 		SessionId: chatSessionID,
 		MessageId: messageID,
 		Text:      text,
 	})
+	return notSaved
 }
 
-// chatSessionForTabSet resolves the chat thread a stand-down notice belongs
-// in: the chat a panel attached this tab set from, if one ever did, else the
-// transcript session the tab set itself belongs to (a session-owned set — the
-// agent-initiated handover case, where there may be no panel at all).
-func (h *BrowserWSHandler) chatSessionForTabSet(n browser.StandDownNotice) string {
-	if v, ok := h.tabSetChats.Load(n.TabSetID); ok {
-		if s, isStr := v.(string); isStr && s != "" {
-			return s
-		}
+// handoverNoticeID derives BROWSER-FR-044's notice id from the chat session and the
+// time of the request in nanoseconds. It is no counter, so it survives a restart of
+// the gateway, and the live frame and the saved transcript entry carry the same id
+// and become ONE message in the SPA.
+func handoverNoticeID(chatSessionID string, askedAtUnixNano int64) string {
+	return fmt.Sprintf("browser-handover-%s-%d", chatSessionID, askedAtUnixNano)
+}
+
+// handoverNoticeText is what the person reads. Plain text, always: the reason comes
+// from the model, so it is never treated as markup.
+func handoverNoticeText(n browser.HandoverNotice) string {
+	ask := "The agent asks for your help in the browser"
+	if reason := strings.TrimRight(strings.TrimSpace(n.Reason), ". "); reason != "" {
+		ask += ": " + reason
 	}
-	return n.OwnerSessionID
+	return ask + ". Send a message when you are done."
 }
 
-// standDownNoticeID derives BROWSER-FR-044's deterministic notice id from
-// (chat session, hold-start nanosecond). Deterministic — not a counter — so it
-// survives a gateway restart without colliding with the next hold's line, and
-// so the live frame and the persisted transcript entry carry the same id and
-// converge on ONE message in the SPA (whose reducer drops a notice whose id it
-// already holds).
-func standDownNoticeID(chatSessionID string, holdStartedAtUnixNano int64) string {
-	return fmt.Sprintf("browser-handover-%s-%d", chatSessionID, holdStartedAtUnixNano)
-}
-
-// standDownNoticeText renders BROWSER-FR-041's body. Plain text, always —
-// FR-048a's reason is model-authored and reaches an operator-facing surface,
-// so it is never treated as markup. An empty or whitespace-only reason
-// produces no empty parenthetical; the body falls back to the agent-neutral
-// copy (FR-048a's own rule).
-func standDownNoticeText(n browser.StandDownNotice) string {
-	if n.Producer == browser.StandDownByHandover {
-		if reason := strings.TrimSpace(n.Reason); reason != "" {
-			return "The agent handed the browser over to you (" + reason +
-				"). It has stopped driving — send a message when you are done and it will pick it back up."
-		}
-		return "The agent handed the browser over to you. It has stopped driving — " +
-			"send a message when you are done and it will pick it back up."
-	}
-	return "A person has taken control of the browser. The agent has stopped driving it — " +
-		"send a message to give it back."
-}
-
-// broadcastStandDownNotice pushes the FR-042 frame to every connected CHAT WS
+// broadcastHandoverNotice pushes the FR-042 frame to every connected CHAT WS
 // client (single-user model — the same fan-out broadcastAskUserCard and
 // broadcastToolApprovalRequired use; the SPA routes by the frame's own
 // session_id, which is required and min-length-1 on this type).
@@ -2182,7 +1847,7 @@ func standDownNoticeText(n browser.StandDownNotice) string {
 // constructor change. If gateway.go is ever opened for another reason, passing
 // the WSHandler in directly is the tidier shape and this helper should be
 // replaced by a field.
-func (h *BrowserWSHandler) broadcastStandDownNotice(frame generated.BrowserHandoverNoticeFrame) {
+func (h *BrowserWSHandler) broadcastHandoverNotice(frame generated.BrowserHandoverNoticeFrame) {
 	ws := h.chatWSHandler()
 	if ws == nil {
 		slog.Debug("browser-ws: no chat WS handler for browser handover notice — persisted only",
@@ -2328,31 +1993,22 @@ func (h *BrowserWSHandler) handleViewportContext(ctx context.Context, wc *browse
 	sendFailure := func(message, reason string) {
 		wc.sendCriticalScopedGen(operationErrorStatus(sessionID, message), dropContext(sessionID, viewerID, reason), attachment.ctx, nil)
 	}
-	if controller := mgr.Live().Controller(panelSessionID); controller != "" && controller != viewerID {
-		const message = "Another viewer is driving this browser, so the shared tab keeps their window size. " +
-			"The picture will fit your panel once they release control."
-		// Only the window size is refused, so the input connection must stay
-		// open (#2334). Today the control lock still drops this viewer's
-		// clicks and typing; ADR-085 says it should not. The message must not
-		// promise that they work.
-		markBrowserInputControlSuccess(ctx)
-		if state.shouldSendViewportRefusal(message, time.Now()) {
-			sendFailure(message, "viewport-not-controller")
-		}
-		return
-	}
 	dsf := 1.0
 	if frame.DeviceScaleFactor != nil {
 		dsf = float64(*frame.DeviceScaleFactor)
 	}
 	dsf = max(1, min(dsf, maxDeviceScaleFactor))
-	_, err := mgr.Live().SetViewportContext(ctx, panelSessionID, frame.Width, frame.Height, dsf)
-	if err == nil {
-		markBrowserInputControlSuccess(ctx)
+	_, err := mgr.Live().SetViewerSizeContext(ctx, panelSessionID, viewerID, frame.Width, frame.Height, dsf)
+	if err != nil && commandWasSuperseded(ctx, attachment) {
+		return
 	}
-	if err != nil && !commandWasSuperseded(ctx, attachment) {
+	markBrowserInputControlSuccess(ctx) // the input connection is fine, also when the size isn't
+	first := state.noteResize(attachment, err == nil)
+	if err != nil {
 		slog.Warn("browser-ws: viewport resize failed", "error", browserLogValue(err.Error()), "viewer_id", browserLogValue(viewerID))
-		sendFailure("could not resize the browser viewport", "viewport-failed")
+		if first {
+			sendFailure("could not resize the browser viewport", "viewport-failed")
+		}
 	}
 }
 
@@ -2442,25 +2098,6 @@ func browserResolveReason(outcome agent.BrowserResolveOutcome, agentID string) s
 		return ""
 	}
 	return fmt.Sprintf("the browser for agent %q could not be resolved", agentID)
-}
-
-// Ownership may change after a notification is queued. Check it again at the
-// socket writer, as well as when publishing, so queued lifecycle messages do
-// not put the viewer back into a hold that has already ended.
-func browserControlLifecycleCallbacks(wc *browserWSConn, mgr *browser.BrowserManager, panelSessionID, chatSessionID, viewerID, userID string, scope context.Context) (acquired, released func()) {
-	owns := func() bool { return mgr.Live().Controller(panelSessionID) == viewerID }
-	acquired = func() {
-		wc.sendCriticalScopedGen(generated.BrowserStatusFrame{
-			Type: string(generated.WsFrameTypeBrowserStatus), State: "controlling",
-			SessionId: &chatSessionID, Controller: &userID,
-		}, dropContext(chatSessionID, viewerID, "control-acquired-input"), scope, owns)
-	}
-	released = func() {
-		wc.sendCriticalScopedGen(generated.BrowserStatusFrame{
-			Type: string(generated.WsFrameTypeBrowserStatus), State: "released", SessionId: &chatSessionID,
-		}, dropContext(chatSessionID, viewerID, "control-released-unsolicited"), scope, func() bool { return !owns() })
-	}
-	return acquired, released
 }
 
 // browserWSPath is the live-browser socket route (#1096 registration

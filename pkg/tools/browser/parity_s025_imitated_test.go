@@ -8,8 +8,8 @@ package browser
 //     `fail: true` is "no connection";
 //   - the mark belongs to the LOADED PAGE, not to the rules: a page loaded,
 //     or given any answer, while rules were active stays marked until it is
-//     loaded again without rules — also after `answers: []`, after a
-//     handover, and in the next turn;
+//     loaded again without rules — also after `answers: []` and after a
+//     handover; the end of the turn loads the real page;
 //   - every browser result about such a page carries
 //     `imitated_answers: <number>`;
 //   - `url` is checked first (FR-042): an imitated answer does not make a
@@ -23,7 +23,6 @@ package browser
 
 import (
 	"context"
-	"strings"
 	"testing"
 	"time"
 
@@ -231,7 +230,9 @@ func TestParity_S025_4_RefusedAddressWithRuleSaysM50(t *testing.T) {
 // and gives it back; the read is still marked.
 func TestParity_S025_5_MarkSurvivesHandover(t *testing.T) {
 	srv := parityPages(t)
-	w := newParityWheel(t)
+	cfg := parityCfg(t)
+	cfg.TakeControlEnabled = true
+	w := newParityWheelWithConfig(t, cfg)
 
 	res := w.exec(t, w.regAgent, parityTurnAgent, "browser_navigate", map[string]any{
 		"url":     srv.MainURL("/imitated"),
@@ -245,9 +246,8 @@ func TestParity_S025_5_MarkSurvivesHandover(t *testing.T) {
 		map[string]any{"answers": []any{}})
 	require.False(t, res.IsError, "got: %s", res.ForLLM)
 
-	// The person takes the wheel and gives it back.
-	w.personTakeWheel(t)
-	w.giveWheelBack(t)
+	// A real click in the shared tab must not erase the imitated-answer marker.
+	w.personActivityClick(t)
 
 	res = w.exec(t, w.regAgent, parityTurnAgent, "browser_get_text",
 		map[string]any{"selector": "#basket"})
@@ -256,94 +256,52 @@ func TestParity_S025_5_MarkSurvivesHandover(t *testing.T) {
 		"still marked after the handover; got: %s", res.ForLLM)
 }
 
-// TestParity_S025_6_PersonReloadSeesRealAnswer: a rule active; a person
-// takes the wheel and RELOADS — while they hold the wheel the rules do not
-// apply to what they themselves load, so the page is loaded again without
-// rules and the person sees the real answer. The reload is the person's own
-// act on the live view: the input path's "reload" on the set they hold, as
-// the panel sends it. A browser_navigate through a person-side registry is
-// NOT that: while the person holds the wheel the control gate defers every
-// action on the set they hold (the gate asks the set, not the sender), and a
-// person never sends tool calls at all — the deferred navigate loaded
-// nothing and no answer ever arrived.
-func TestParity_S025_6_PersonReloadSeesRealAnswer(t *testing.T) {
-	srv := parityPages(t)
-	w := newParityWheel(t)
-
-	res := w.exec(t, w.regAgent, parityTurnAgent, "browser_navigate", map[string]any{
-		"url":     srv.MainURL("/imitated"),
-		"answers": []any{basketRule()},
-	})
-	require.False(t, res.IsError, "got: %s", res.ForLLM)
-	require.Equal(t, `{"items":2}`, waitBasketAnswer(t, srv, 0), "premise: imitated first")
-
-	// The person takes the wheel over the set the page lives in (the wheel's
-	// calls act in the session's set — see basketShown) and reloads its
-	// active tab through the live input path.
-	sid := testSessionID
-	live := w.mgr.Live()
-	_, err := live.Attach(sid, "person",
-		func(string) {}, func(bool) {}, func([]Tab, int) {})
-	require.NoError(t, err, "the person's panel attaches to the set")
-	require.True(t, live.TakeControl(sid, "person"), "the person took the wheel")
-	require.NoError(t, live.Input(sid, "person", LiveInput{Kind: "reload"}),
-		"the person's reload input")
-
-	// The page is loaded again while the person drives: the real answer,
-	// no rules — and the tab they drive shows it.
-	require.Equal(t, `{"error":"basket gone"}`, waitBasketAnswer(t, srv, 1),
-		"the person's reload got the real answer")
-	require.Equal(t, `{"error":"basket gone"}`,
-		basketShownIn(t, w, sid),
-		"the person sees the real answer in the tab they drive")
-
-	// The wheel goes back: the hold and the stand-down it caused end.
-	live.ReleaseControl(sid, "person")
-	live.ReleaseAllStoodDown()
-
-	// The mark-gone-after-a-clean-load side of the spec is S-025.3's and
-	// S-025.7's oracle; this row's subject is the person's own reload.
-}
-
-// TestParity_S025_7_MarkSurvivesTurnEnd: /imitated shows an imitated answer;
-// the turn ends (the rules go with it); the next turn reads the page — the
-// same page, not loaded again: imitated contents, still marked; then it
-// opens the address again and gets the real answer without a mark.
+// S-025.7: the next turn reads the real page without opening it again.
 func TestParity_S025_7_MarkSurvivesTurnEnd(t *testing.T) {
 	srv := parityPages(t)
 	w := newParityWheel(t)
-
+	address := srv.MainURL("/imitated")
 	res := w.exec(t, w.regAgent, parityTurnAgent, "browser_navigate", map[string]any{
-		"url":     srv.MainURL("/imitated"),
-		"answers": []any{basketRule()},
+		"url": address, "answers": []any{basketRule()},
 	})
 	require.False(t, res.IsError, "got: %s", res.ForLLM)
 	require.Equal(t, `{"items":2}`, waitBasketAnswer(t, srv, 0), "premise: imitated first")
+	require.Contains(t, res.ForLLM, "imitated_answers", "the initial result is marked")
+	arrivals := func() int {
+		n := 0
+		for _, request := range srv.Of("request") {
+			if request.Page == "/api/basket" {
+				n++
+			}
+		}
+		return n
+	}
+	require.Zero(t, arrivals(), "no real request before the turn ends")
+	before, slot, err := w.mgr.ListTabs(testSessionID)
+	require.NoError(t, err)
+	require.GreaterOrEqual(t, slot, 0)
+	require.Less(t, slot, len(before))
+	require.NotEmpty(t, before[slot].ID)
 
-	// The turn ends: the rules hold only until the turn ends.
 	w.mgr.EndTurn(parityTurnAgent)
 
-	// The next turn reads the same page, not loaded again. The read's text
-	// is decoded first: ForLLM is JSON, so the body's quotes arrive escaped
-	// and a literal Contains can never match them (S-025.7).
-	res = w.exec(t, w.regAgent, parityTurnAgent2, "browser_get_text",
-		map[string]any{"selector": "#basket"})
+	after, active, err := w.mgr.ListTabs(testSessionID)
+	require.NoError(t, err)
+	require.Len(t, after, len(before))
+	require.Equal(t, slot, active)
+	require.NotEmpty(t, after[slot].ID)
+	require.NotEqual(t, before[slot].ID, after[slot].ID, "turn end replaces the tab at its old slot")
+	const realAnswer = `{"error":"basket gone"}`
+	require.Equal(t, realAnswer, waitBasketAnswer(t, srv, 1), "the real answer arrives without another navigation")
+	ctx, err := w.mgr.Session(testSessionID)
+	require.NoError(t, err)
+	require.Equal(t, address, sharedTargetAddress(t, ctx), "the replacement opened the same address")
+	res = w.exec(t, w.regAgent, parityTurnAgent2, "browser_get_text", map[string]any{"selector": "#basket"})
 	require.False(t, res.IsError, "got: %s", res.ForLLM)
-	text, _ := decodeJSON(t, res.ForLLM)["text"].(string)
-	require.Contains(t, text, `{"items":2}`,
-		"the imitated contents are still what the page shows; got: %s", res.ForLLM)
-	require.Contains(t, res.ForLLM, "imitated_answers",
-		"still marked in the next turn; got: %s", res.ForLLM)
-
-	// Then it opens the address again: the real answer, without a mark.
-	res = w.exec(t, w.regAgent, parityTurnAgent2, "browser_navigate", map[string]any{"url": srv.MainURL("/imitated")})
-	require.False(t, res.IsError, "got: %s", res.ForLLM)
-	require.Equal(t, `{"error":"basket gone"}`, waitBasketAnswer(t, srv, 1),
-		"the real answer after the re-open")
-	require.NotContains(t, res.ForLLM, "imitated_answers",
-		"the fresh load is not marked; got: %s", res.ForLLM)
-	require.False(t, strings.Contains(basketShown(t, w), `"items":2`),
-		"the page really reloaded to the real answer")
+	require.Equal(t, realAnswer, decodeJSON(t, res.ForLLM)["text"])
+	require.NotContains(t, res.ForLLM, "imitated_answers", "the next read is unmarked")
+	require.Equal(t, realAnswer, basketShown(t, w), "the actual page shows the real answer")
+	require.Equal(t, 1, arrivals(), "the server received exactly one real request")
 }
 
 // TestParity_S025_8_RuleMatchingNothing_ImitatedAnswersZero: navigate to /a
