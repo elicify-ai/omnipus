@@ -8,105 +8,58 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// ADR-085: deliberate human input stands the agent down before Chrome sees
-// it; stale sources and pointer hover must never create that human hold.
+// Use the live registry admission path, with only the Chrome dispatch boundary replaced.
 func TestDedicatedInputHandoverAdmission(t *testing.T) {
 	for _, tc := range []struct {
-		name                                   string
-		kind                                   string
-		disabled, stale, detached, otherHolder bool
-		wantDispatch, wantHold                 bool
+		name, kind                 string
+		watchOnly, stale, detached bool
+		wantDispatch, wantAct      bool
 	}{
-		{name: "text claims", kind: "text", wantDispatch: true, wantHold: true},
-		{name: "key claims", kind: "key_down", wantDispatch: true, wantHold: true},
-		{name: "click claims", kind: "mouse_down", wantDispatch: true, wantHold: true},
-		{name: "wheel claims", kind: "wheel", wantDispatch: true, wantHold: true},
-		{name: "hover does not claim", kind: "mouse_move", wantDispatch: true},
-		{name: "disabled does not claim", kind: "text", disabled: true, wantDispatch: true},
-		{name: "stale source does not claim", kind: "text", stale: true},
-		{name: "detached viewer does not claim", kind: "text", detached: true},
-		{name: "other live holder is not stolen", kind: "text", otherHolder: true},
+		{name: "text arrives", kind: "text", wantDispatch: true, wantAct: true},
+		{name: "key arrives", kind: "key_down", wantDispatch: true, wantAct: true},
+		{name: "click arrives", kind: "mouse_down", wantDispatch: true, wantAct: true},
+		{name: "wheel arrives", kind: "wheel", wantDispatch: true, wantAct: true},
+		{name: "hover is not an act", kind: "mouse_move", wantDispatch: true},
+		{name: "watch only refuses text", kind: "text", watchOnly: true},
+		{name: "retired source cannot type", kind: "text", stale: true},
+		{name: "detached viewer cannot type", kind: "text", detached: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			const viewer = "person"
 			var lv *LiveView
 			commands := 0
 			lv = newNavigateTestLiveView(t, func(context.Context, time.Duration, ...tabAction) error {
 				commands++
-				lv.mu.Lock()
-				held := lv.controller == "human" && lv.isStoodDownLocked()
-				lv.mu.Unlock()
-				require.Equal(t, tc.wantHold, held, "ownership must be established before browser dispatch")
+				require.Equal(t, tc.wantAct, !lv.mgr.lastPersonAct(lv.sessionID).IsZero(), "activity must be noted by dispatch")
 				return nil
 			})
 			installInputTestPicture(t, lv)
-			lv.mgr.cfg.TakeControlEnabled = !tc.disabled
+			lv.mgr.cfg.TakeControlEnabled = !tc.watchOnly
 			if !tc.detached {
-				lv.viewers["human"] = struct{}{}
-			}
-			if tc.otherHolder {
-				lv.viewers["other"] = struct{}{}
-				require.True(t, lv.takeControl("other"))
+				lv.viewers[viewer] = struct{}{}
 			}
 			lv.cssViewportW, lv.cssViewportH = 800, 600
-			before := time.Now().Add(-time.Minute)
-			lv.lastControlActivity = before
+			reg := lv.mgr.Live()
+			reg.views[lv.sessionID] = lv
 			source, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			if tc.stale {
 				cancel()
 			}
-			in := LiveInput{Kind: tc.kind, Text: "x", Key: "a", Code: "KeyA", KeyCode: 65, Button: "left", HasXY: true, X: 10, Y: 10, CaptureWidth: 800, CaptureHeight: 600, DeltaY: 1, SourceContext: source}
-			err := lv.dispatchInputContext(context.Background(), "human", in)
+			in := LiveInput{Kind: tc.kind, Text: "x", Key: "a", Code: "KeyA", KeyCode: 65, Button: "left",
+				HasXY: true, X: 10, Y: 10, CaptureWidth: 800, CaptureHeight: 600, DeltaY: 1, SourceContext: source}
+			err := reg.InputContext(context.Background(), lv.sessionID, viewer, in)
 			if tc.wantDispatch {
 				require.NoError(t, err)
 				require.Equal(t, 1, commands)
 			} else {
 				require.Error(t, err)
-				require.Zero(t, commands)
+				require.Zero(t, commands, "refused input reached Chrome")
 			}
-			lv.mu.Lock()
-			holder, stoodDown, activity := lv.controller, lv.isStoodDownLocked(), lv.lastControlActivity
-			lv.mu.Unlock()
-			if tc.wantHold {
-				require.Equal(t, "human", holder)
-				require.True(t, stoodDown)
-				require.True(t, activity.After(before))
-			} else if tc.otherHolder {
-				require.Equal(t, "other", holder)
-				require.True(t, stoodDown)
-			} else {
-				require.Empty(t, holder)
-				require.False(t, stoodDown)
+			if tc.watchOnly {
+				require.ErrorIs(t, err, ErrWatchOnly)
 			}
+			require.Equal(t, tc.wantAct, !lv.mgr.lastPersonAct(lv.sessionID).IsZero(), "only admitted deliberate input counts")
 		})
 	}
-}
-
-func TestDedicatedInputHandoverNotifiesOwnViewerAcrossRelease(t *testing.T) {
-	lv := newNavigateTestLiveView(t, func(context.Context, time.Duration, ...tabAction) error { return nil })
-	installInputTestPicture(t, lv)
-	lv.mgr.cfg.TakeControlEnabled = true
-	lv.viewers["human"] = struct{}{}
-	lv.mgr.live.views[lv.sessionID] = lv
-	events := make(chan string, 8)
-	lv.mgr.Live().SetControlAcquiredSink(lv.sessionID, "human", func() { events <- "controlling" })
-	lv.mgr.Live().SetReleaseNotifySink(lv.sessionID, "human", func() { events <- "released" })
-	next := func(want string) {
-		t.Helper()
-		select {
-		case got := <-events:
-			require.Equal(t, want, got)
-		case <-time.After(time.Second):
-			t.Fatalf("missing %s notification", want)
-		}
-	}
-	in := LiveInput{Kind: "text", Text: "x", SourceContext: context.Background()}
-	require.NoError(t, lv.dispatchInputContext(context.Background(), "human", in))
-	next("controlling")
-	require.NoError(t, lv.dispatchInputContext(context.Background(), "human", in))
-	require.True(t, lv.mgr.Live().ReleaseStoodDownForViewer(lv.sessionID, "human"))
-	next("released") // A repeated input in the same hold must not notify again.
-	require.False(t, lv.mgr.Live().IsStoodDown(lv.sessionID))
-	require.NoError(t, lv.dispatchInputContext(context.Background(), "human", in))
-	next("controlling")
 }

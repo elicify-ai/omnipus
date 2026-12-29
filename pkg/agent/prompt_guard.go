@@ -30,9 +30,13 @@ var untrustedToolResults = map[string]struct{}{
 	// Web fetch — body is fully attacker-controlled.
 	"fetch_url": {},
 	// Browser automation — page DOM is attacker-controlled.
-	"browser_navigate": {},
-	"browser_click":    {},
-	"browser_type":     {},
+	"browser_navigate":      {},
+	"browser_click":         {},
+	"browser_type":          {},
+	"browser_press_key":     {},
+	"browser_select_option": {},
+	"browser_upload_file":   {},
+	"browser_handle_dialog": {},
 	// browser_screenshot is intentionally EXCLUDED — its output is base64 PNG
 	// image data, not attacker-controlled text. Sanitizing it corrupts the JSON
 	// structure and prevents the frontend from rendering the inline preview.
