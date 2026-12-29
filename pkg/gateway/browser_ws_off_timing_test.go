@@ -163,6 +163,14 @@ func TestBrowserWS_OffThenOn_NewAttachmentSucceedsAndStaysOpen(t *testing.T) {
 	sendWSAuthFrameDevMode(t, conn)
 	agentID := primaryChatAgent(al.GetRegistry()).ID
 
+	// The server refuses and closes a connection whose sign-in it handles while
+	// the browser is off. Wait until this one is in before switching off.
+	probe, err := json.Marshal(generated.BrowserAttachFrame{Type: string(generated.WsFrameTypeBrowserAttach)})
+	require.NoError(t, err)
+	require.NoError(t, conn.WriteMessage(websocket.TextMessage, probe))
+	require.Contains(t, readBrowserStatusFrame(t, conn, 5*time.Second).Message, "required",
+		"instrument: the server must have accepted the connection before the switch-off")
+
 	// Off, then on again: the saved tool policies were never touched, so the
 	// family comes back under exactly the posture it had — and a NEW
 	// attachment must work against the re-opened gate.
@@ -186,15 +194,14 @@ func TestBrowserWS_OffThenOn_NewAttachmentSucceedsAndStaysOpen(t *testing.T) {
 	data, err := json.Marshal(attach)
 	require.NoError(t, err)
 	require.NoError(t, conn.WriteMessage(websocket.TextMessage, data))
-	require.Equal(t, "attached", readBrowserStatusFrame(t, conn, 30*time.Second).State,
-		"after off then on, a new attachment must succeed outright")
+	first := readBrowserStatusFrame(t, conn, 30*time.Second)
+	require.Equal(t, "attached", first.State,
+		"after off then on, a new attachment must succeed outright; the server said: %q", first.Message)
 	require.NotEmpty(t, al.BrowserManagers(),
 		"the recovered family must have minted a real manager for the new attach")
 
 	// The connection stays open: a follow-up frame is still answered on the
 	// same connection — no terminal close followed the success.
-	probe, err := json.Marshal(generated.BrowserAttachFrame{Type: string(generated.WsFrameTypeBrowserAttach)})
-	require.NoError(t, err)
 	require.NoError(t, conn.WriteMessage(websocket.TextMessage, probe))
 	again := readBrowserStatusFrame(t, conn, 5*time.Second)
 	require.Contains(t, again.Message, "required",

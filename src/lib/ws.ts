@@ -385,6 +385,8 @@ export interface ConnectionEvent { // not-wire-format: in-browser connection lif
   connection: WsConnection
   generation: number
   capability: SendCapability
+  /** `close` only: the socket's close code (notifications spec §14.4 tells a sign-out or catch-up close from an outage). */
+  code?: number
 }
 
 const connectionListeners = new Set<(event: ConnectionEvent) => void>()
@@ -396,7 +398,14 @@ export function subscribeConnectionEvents(listener: (event: ConnectionEvent) => 
 }
 
 function emitConnectionEvent(event: ConnectionEvent): void {
-  for (const listener of [...connectionListeners]) listener(event)
+  for (const listener of [...connectionListeners]) {
+    try {
+      listener(event)
+    } catch (error) {
+      // Report the original error without interrupting other listeners or the socket lifecycle.
+      queueMicrotask(() => { throw error })
+    }
+  }
 }
 
 /** Classifies the first application frame of a socket (spec 4.10, in order). */
@@ -444,6 +453,8 @@ export class WsConnection {
   private _capabilityDecided = false
   /** This socket generation's send capability (spec 4.10). */
   get sendCapability(): SendCapability { return this._sendCapability }
+  /** Client-clock time of the last frame or pong received; set on open too (§14.4). */
+  get lastReceivedAt(): number | null { return this._lastReceivedAt }
   /** Fast-phase attempt counter — resets on successful connect. */
   private reconnectAttempts = 0
   /** Slow-phase attempt counter — resets on successful connect. */
@@ -467,6 +478,9 @@ export class WsConnection {
   private missedPingCount = 0
   /** True when at least one server frame arrived since the last ping sent. */
   private _receivedSinceLastPing = false
+  // Notifications spec §14.4: when this connection last received anything, on
+  // the client clock (the outage report's last_confirmed_at).
+  private _lastReceivedAt: number | null = null
 
   // ── Frame batching ──────────────────────────────────────────────────────────
   // Parsed frames queue into _inboundBatch; a single rAF (or setTimeout fallback
@@ -810,6 +824,7 @@ export class WsConnection {
       // needed or possible — the SPA never holds a JS-visible token. The
       // gateway's authenticateWS resolves identity from that cookie on the
       // handshake; a missing/invalid cookie closes with 1008 (handled below).
+      this._lastReceivedAt = Date.now()
       this._startHeartbeat()
       // Spec 4.10: unconfirmed is set before onConnected runs (F-bb).
       this._sendCapability = 'unconfirmed'
@@ -831,6 +846,7 @@ export class WsConnection {
         if (sniff && typeof sniff.type === 'string') {
           // Any parseable frame with a type field counts as "alive".
           this._receivedSinceLastPing = true
+          this._lastReceivedAt = Date.now()
           this.missedPingCount = 0
           if (sniff.type === 'pong') maybePong = true
           else if (!this._capabilityDecided) this._decideCapability(sniff)
@@ -902,7 +918,7 @@ export class WsConnection {
     const closedGeneration = this._socketGeneration
     this._sendCapability = 'unconfirmed'
     this._capabilityDecided = false
-    emitConnectionEvent({ type: 'close', connection: this, generation: closedGeneration, capability: 'unconfirmed' })
+    emitConnectionEvent({ type: 'close', connection: this, generation: closedGeneration, capability: 'unconfirmed', code: event.code })
 
     // An incomplete attach must not survive into the next socket generation.
     // Existing disconnect/reconnect reducers expose reachability and release

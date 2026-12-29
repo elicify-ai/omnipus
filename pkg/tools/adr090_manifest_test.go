@@ -78,7 +78,7 @@ func TestADR090_GlobalVisibility37(t *testing.T) {
 	if !reflect.DeepEqual(gotFull, wantFull) {
 		t.Fatalf("tools starting at full = %#v, want the literal 37-tool set %#v", gotFull, wantFull)
 	}
-	if want := []string{"serve_web"}; !reflect.DeepEqual(gotListed, want) {
+	if want := []string{"create_image", "serve_web"}; !reflect.DeepEqual(gotListed, want) {
 		t.Fatalf("tools starting at name_and_description = %#v, want %#v", gotListed, want)
 	}
 	if got := InfraManifestToolNames(); !reflect.DeepEqual(got, []string{"ToolSearch"}) {

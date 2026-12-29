@@ -1218,6 +1218,20 @@ type activeRun struct {
 	// recipients are the run's captured recipient sessions (FR-019), read back
 	// from the stored run record; the terminal notice goes to exactly these.
 	recipients []string
+	// failureErr is the typed turn error that ended this run, when one did
+	// (a refusal only an operator can fix, or the failure that used the last
+	// attempt). The task result holds only its plain sentence; the centre
+	// entry reads the error itself so it names the same failure kind
+	// (notifications spec §8.1, §13.8.4). nil when no turn error ended it.
+	failureErr error
+}
+
+// recordFailure keeps err as the turn error that ended the run. A nil run
+// (no run is being tracked) keeps nothing.
+func (r *activeRun) recordFailure(err error) {
+	if r != nil {
+		r.failureErr = err
+	}
 }
 
 // StartTaskNow creates the task session, sets session_id on the task, registers

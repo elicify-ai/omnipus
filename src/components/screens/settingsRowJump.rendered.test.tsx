@@ -420,6 +420,7 @@ async function portRow(): Promise<HTMLElement> {
 const WITNESS_PHRASES: Record<string, string[]> = {
   'model-providers': ['Model providers'], // The row is witnessed by its own "Model providers" block heading.
   'default-model': ['Change'],
+  'image-model': ['Image model'],
   'active-transcriber': ['Active transcriber'],
   'voice-input': ['Voice input'],
   'auto-recap': ['Auto recap'],
@@ -606,6 +607,7 @@ const WITNESS_KINDS: Record<string, WitnessKind> = {
   storage: 'heading', // §2 read-only displays (line 170): the "Storage" heading
   // name-line rows — the row's/group's own name line or a read-only value;
   // the ONLY rows the own-text leg may witness (CHECK R10-01)
+  'image-model': 'name-line', // Create and change pictures, US-5.1: the named card.
   'shell-workspace-limit': 'name-line', // row 44: the row's own name line
   'allowed-folders': 'name-line', // row 45: the row's own name line
   'internal-network-addresses': 'name-line', // row 46: the row's own name line

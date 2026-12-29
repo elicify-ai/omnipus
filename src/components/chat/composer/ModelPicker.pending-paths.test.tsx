@@ -342,7 +342,7 @@ afterEach(() => {
 // ── The non-ordinary pending pass and the agent-only change — GUARD ──────────
 
 describe('ModelPicker — a kickoff-style pending pass without a first-send record', () => {
-  it('keeps the automatic model through the pending pass and the materialization, then an agent-only change applies the new agent\'s default', async () => {
+  it('follows the agent without a pick through kickoff materialization and an agent change', async () => {
     const client = makeClient()
     await stageWarmCache(client)
     openChat('sess-nonordinary-start')
@@ -351,8 +351,9 @@ describe('ModelPicker — a kickoff-style pending pass without a first-send reco
     // The chat started on the agent's automatic model — no picker choice was
     // made (instrument: nothing stored for this chat).
     await waitForChip()
-    expect(useChatStore.getState().nextModel).toBe('z-ai/glm-5.2')
-    expect(useChatStore.getState().nextModelProvider).toBe('openrouter')
+    expect(screen.getByTestId('composer-model-selector')).toHaveAttribute('aria-label', 'Model selector, z-ai/glm-5.2')
+    expect(useChatStore.getState().nextModel).toBeNull()
+    expect(useChatStore.getState().nextModelProvider).toBeNull()
     expect(useChatStore.getState().nextEffort).toBe('')
     expect(localStorage.getItem('omnipus.sessionModelChoice.v1'), 'instrument: nobody picked').toBeNull()
 
@@ -361,15 +362,17 @@ describe('ModelPicker — a kickoff-style pending pass without a first-send reco
     openChat('__pending')
     expect(useChatStore.getState().pendingFirstSend, 'instrument: no ordinary record').toBeNull()
     // The pass itself changes nothing.
-    expect(useChatStore.getState().nextModel).toBe('z-ai/glm-5.2')
-    expect(useChatStore.getState().nextModelProvider).toBe('openrouter')
+    expect(screen.getByTestId('composer-model-selector')).toHaveAttribute('aria-label', 'Model selector, z-ai/glm-5.2')
+    expect(useChatStore.getState().nextModel).toBeNull()
+    expect(useChatStore.getState().nextModelProvider).toBeNull()
 
     // Materialize its real chat (the kickoff's attach: attachedSessionType is
     // null — instrument the precondition). The existing model must remain.
     expect(useSessionStore.getState().attachedSessionType, 'instrument: the kickoff precondition').toBeNull()
     openChat('sess-nonordinary')
-    expect(useChatStore.getState().nextModel).toBe('z-ai/glm-5.2')
-    expect(useChatStore.getState().nextModelProvider).toBe('openrouter')
+    expect(screen.getByTestId('composer-model-selector')).toHaveAttribute('aria-label', 'Model selector, z-ai/glm-5.2')
+    expect(useChatStore.getState().nextModel).toBeNull()
+    expect(useChatStore.getState().nextModelProvider).toBeNull()
     expect(screen.getByTestId('effort-chip')).toBeInTheDocument()
 
     // Now change ONLY the agent in that same real chat. setActiveSession
@@ -384,12 +387,12 @@ describe('ModelPicker — a kickoff-style pending pass without a first-send reco
     expect(useSessionStore.getState().activeAgentId, 'instrument: the agent really changed').toBe('rex')
     // Nobody picked a model, so the NEW agent's default must apply — model
     // and provider.
-    expect(useChatStore.getState().nextModel).toBe('openai/gpt-4o')
-    expect(useChatStore.getState().nextModelProvider).toBe('openrouter')
+    expect(useChatStore.getState().nextModel).toBeNull()
+    expect(useChatStore.getState().nextModelProvider).toBeNull()
     // S-41: an effort value does not carry over with the agent change either.
     expect(useChatStore.getState().nextEffort).toBe('')
     expect(screen.getByTestId('composer-model-selector').getAttribute('aria-label')).toBe(
-      'Model selector, currently openai/gpt-4o',
+      'Model selector, openai/gpt-4o',
     )
   })
 })
@@ -397,7 +400,7 @@ describe('ModelPicker — a kickoff-style pending pass without a first-send reco
 // ── A draft left elsewhere must not stop another chat's first read — RED ─────
 
 describe('ModelPicker — a pending draft in another chat, and an existing chat without a saved choice', () => {
-  it('derives the chat\'s own first loaded history model although a draft is outstanding and an older send timestamp sits in the bucket', async () => {
+  it('another draft and an older send do not prevent history loading or override the agent model', async () => {
     const client = makeClient()
     // Chat B exists, inactive, built through the real reducers: one saved
     // user row (no model — the transcript has no last MODEL yet) delivered
@@ -441,8 +444,9 @@ describe('ModelPicker — a pending draft in another chat, and an existing chat 
     // The person opens B while that receipt is still outstanding. No saved
     // choice, no loaded history: the interim value is the agent default.
     openChat('sess-draft-left')
-    expect(useChatStore.getState().nextModel).toBe('z-ai/glm-5.2')
-    expect(useChatStore.getState().nextModelProvider).toBe('openrouter')
+    expect(useChatStore.getState().nextModel).toBeNull()
+    expect(useChatStore.getState().nextModelProvider).toBeNull()
+    expect(screen.getByTestId('composer-model-selector')).toHaveAttribute('aria-label', 'Model selector, z-ai/glm-5.2')
     expect(historyLoaded('sess-draft-left')).toBe(false)
 
     // B's FIRST successful history arrives, ending on a DIFFERENT model.
@@ -451,12 +455,11 @@ describe('ModelPicker — a pending draft in another chat, and an existing chat 
     await settleWithinAct()
     expect(historyLoaded('sess-draft-left'), 'instrument: the first read really loaded').toBe(true)
 
-    // The requirement: B derives its OWN history model — neither the draft
-    // nor the older timestamp suppresses the initial read. Provider null is
-    // the oracle that it came from the transcript, not from the agent default.
-    expect(useChatStore.getState().nextModel).toBe('openai/gpt-4o')
+    // The history loads while the draft is pending; its model does not become an override.
+    expect(useChatStore.getState().nextModel).toBeNull()
     expect(useChatStore.getState().nextModelProvider).toBeNull()
     expect(screen.getByTestId('effort-chip')).toBeInTheDocument()
+    expect(screen.getByTestId('composer-model-selector')).toHaveAttribute('aria-label', 'Model selector, z-ai/glm-5.2')
   })
 })
 
@@ -496,7 +499,9 @@ describe('ModelPicker — a model picked in a new chat stays there; opening anot
     await waitForChip()
     expect(useSessionStore.getState().activeSessionId, 'instrument: new chat has no session yet').toBeNull()
     expect(useSessionStore.getState().newChatKey, 'instrument: the new-chat key was minted').not.toBeNull()
-    expect(useChatStore.getState().nextModel, 'instrument: default seeded before the pick').toBe('z-ai/glm-5.2')
+    expect(useChatStore.getState().nextModel, 'instrument: no own pick yet').toBeNull()
+    expect(useChatStore.getState().nextModelProvider).toBeNull()
+    expect(screen.getByTestId('composer-model-selector')).toHaveAttribute('aria-label', 'Model selector, z-ai/glm-5.2')
 
     // Choose X = openai/gpt-4o in the new chat before it is real; X is shown
     // there and stays there (a pick belongs to the chat it was made in).

@@ -13,6 +13,7 @@
 
 import { useSessionStore } from '@/store/session'
 import type { SendOrigin } from '@/lib/api/generated/asyncapi-types'
+import { readSessionModelChoice } from '@/store/chat/model-choice'
 import type { UseBoundStore, StoreApi } from 'zustand'
 import type { ChatStore } from '@/store/chat/types'
 import { NO_CHAT_KEY, initialDraftState } from '@/store/chat/draft-state'
@@ -259,8 +260,17 @@ export function mirrorText(text: string): void {
 
 // ── Keys and aliases ────────────────────────────────────────────────────────
 
-export function registerNewChat(key: string, info: NewChatInfo): void {
-  useDraftStore.setState((state) => ({ newChats: { ...state.newChats, [key]: info } }))
+export function registerNewChat(key: string, info: Omit<NewChatInfo, 'choice'>): void {
+  // Opening an unsaved new chat again keeps the choice made in it.
+  useDraftStore.setState((state) => ({ newChats: { ...state.newChats, [key]: { ...info, choice: state.newChats[key]?.choice } } }))
+}
+
+/** The person's model or effort choice in one chat, saved or not, by its key. */
+export function readChatChoice(key: string): ReturnType<typeof readSessionModelChoice> {
+  const own = canonical(key)
+  const newChat = useDraftStore.getState().newChats[own]
+  if (newChat) return { choice: newChat.choice ?? null }
+  return own === NO_CHAT_KEY ? { choice: null } : readSessionModelChoice(own)
 }
 
 export function isNewChatKey(key: string): boolean {

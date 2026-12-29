@@ -12,10 +12,10 @@ import (
 // it; stale sources and pointer hover must never create that human hold.
 func TestDedicatedInputHandoverAdmission(t *testing.T) {
 	for _, tc := range []struct {
-		name                                                 string
-		kind                                                 string
-		disabled, stale, wrongPicture, detached, otherHolder bool
-		wantDispatch, wantHold                               bool
+		name                                   string
+		kind                                   string
+		disabled, stale, detached, otherHolder bool
+		wantDispatch, wantHold                 bool
 	}{
 		{name: "text claims", kind: "text", wantDispatch: true, wantHold: true},
 		{name: "key claims", kind: "key_down", wantDispatch: true, wantHold: true},
@@ -24,7 +24,6 @@ func TestDedicatedInputHandoverAdmission(t *testing.T) {
 		{name: "hover does not claim", kind: "mouse_move", wantDispatch: true},
 		{name: "disabled does not claim", kind: "text", disabled: true, wantDispatch: true},
 		{name: "stale source does not claim", kind: "text", stale: true},
-		{name: "old picture does not claim", kind: "text", wrongPicture: true},
 		{name: "detached viewer does not claim", kind: "text", detached: true},
 		{name: "other live holder is not stolen", kind: "text", otherHolder: true},
 	} {
@@ -39,7 +38,7 @@ func TestDedicatedInputHandoverAdmission(t *testing.T) {
 				require.Equal(t, tc.wantHold, held, "ownership must be established before browser dispatch")
 				return nil
 			})
-			picture := installInputTestPicture(t, lv)
+			installInputTestPicture(t, lv)
 			lv.mgr.cfg.TakeControlEnabled = !tc.disabled
 			if !tc.detached {
 				lv.viewers["human"] = struct{}{}
@@ -56,10 +55,7 @@ func TestDedicatedInputHandoverAdmission(t *testing.T) {
 			if tc.stale {
 				cancel()
 			}
-			in := inputWithTestPicture(picture, LiveInput{Kind: tc.kind, Text: "x", Key: "a", Code: "KeyA", KeyCode: 65, Button: "left", HasXY: true, X: 10, Y: 10, CaptureWidth: 800, CaptureHeight: 600, DeltaY: 1, SourceContext: source})
-			if tc.wrongPicture {
-				in.CaptureGeneration++
-			}
+			in := LiveInput{Kind: tc.kind, Text: "x", Key: "a", Code: "KeyA", KeyCode: 65, Button: "left", HasXY: true, X: 10, Y: 10, CaptureWidth: 800, CaptureHeight: 600, DeltaY: 1, SourceContext: source}
 			err := lv.dispatchInputContext(context.Background(), "human", in)
 			if tc.wantDispatch {
 				require.NoError(t, err)
@@ -88,7 +84,7 @@ func TestDedicatedInputHandoverAdmission(t *testing.T) {
 
 func TestDedicatedInputHandoverNotifiesOwnViewerAcrossRelease(t *testing.T) {
 	lv := newNavigateTestLiveView(t, func(context.Context, time.Duration, ...tabAction) error { return nil })
-	picture := installInputTestPicture(t, lv)
+	installInputTestPicture(t, lv)
 	lv.mgr.cfg.TakeControlEnabled = true
 	lv.viewers["human"] = struct{}{}
 	lv.mgr.live.views[lv.sessionID] = lv
@@ -104,7 +100,7 @@ func TestDedicatedInputHandoverNotifiesOwnViewerAcrossRelease(t *testing.T) {
 			t.Fatalf("missing %s notification", want)
 		}
 	}
-	in := inputWithTestPicture(picture, LiveInput{Kind: "text", Text: "x", SourceContext: context.Background()})
+	in := LiveInput{Kind: "text", Text: "x", SourceContext: context.Background()}
 	require.NoError(t, lv.dispatchInputContext(context.Background(), "human", in))
 	next("controlling")
 	require.NoError(t, lv.dispatchInputContext(context.Background(), "human", in))

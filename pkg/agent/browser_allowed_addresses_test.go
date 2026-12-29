@@ -40,6 +40,11 @@ func TestBrowserAllowedAddresses_WithTheGeneralCheckOff(t *testing.T) {
 			require.False(t, cfg.Sandbox.SSRF.Enabled, "the premise: the general check is off")
 			cfg.Gateway.Port = 54321
 			al := mustNewAgentLoop(t, cfg, bus.NewMessageBus(), &mockProvider{})
+			t.Cleanup(func() {
+				if err := releaseSharedSessionStore(al.GetSessionStore()); err != nil {
+					t.Errorf("close shared session store: %v", err)
+				}
+			})
 			open := func() *browser.BrowserManager {
 				mgr, outcome := al.BrowserManagerForAgent(context.Background(), al.GetRegistry().ListAgentIDs()[0], "")
 				require.Equal(t, BrowserResolveOK, outcome)
@@ -87,6 +92,11 @@ func TestBrowserAllowedAddresses_AllowedAtStart(t *testing.T) {
 	cfg := minimalTestConfig(t)
 	cfg.Sandbox.SSRF.AllowInternal = []string{"10.1.2.3"}
 	al := mustNewAgentLoop(t, cfg, bus.NewMessageBus(), &mockProvider{})
+	t.Cleanup(func() {
+		if err := releaseSharedSessionStore(al.GetSessionStore()); err != nil {
+			t.Errorf("close shared session store: %v", err)
+		}
+	})
 	mgr, outcome := al.BrowserManagerForAgent(context.Background(), al.GetRegistry().ListAgentIDs()[0], "")
 	require.Equal(t, BrowserResolveOK, outcome)
 	assert.NoError(t, mgr.ValidateURL(context.Background(), "http://10.1.2.3/"))

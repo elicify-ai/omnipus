@@ -322,7 +322,7 @@ func (te *TaskExecutor) completeTaskWithResult(
 	te.recordEvidenceBoundary(final)
 	te.onTaskCompleteAfterUpwardDelivery(final)
 	te.notifySourceChannel(final)
-	te.publishTaskOutcome(final, result, why.agent)
+	te.publishTaskOutcomeForRun(final, result, run, why.agent)
 	return true
 }
 

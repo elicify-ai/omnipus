@@ -131,6 +131,7 @@ func historyD16ReplayCalls(t *testing.T, sid string, frames [][]byte, wants []hi
 				if result.CallId != want.id || result.HistoryOrigin == nil {
 					continue
 				}
+				assert.Equal(t, 1, starts, "saved result follows exactly one start for %s", want.id)
 				results++
 				assert.Equal(t, sid, result.SessionId)
 				assert.Equal(t, historyD16ToolName, result.Tool)
@@ -150,7 +151,12 @@ func historyD16ReplayCalls(t *testing.T, sid string, frames [][]byte, wants []hi
 		assert.Equal(t, 1, results, "whole saved terminal result exactly once: %s", want.id)
 	}
 	for _, raw := range frames {
-		if historyD16Type(t, raw) == "tool_call_result" {
+		switch historyD16Type(t, raw) {
+		case "tool_call_start":
+			var start generated.ToolCallStartFrame
+			require.NoError(t, json.Unmarshal(raw, &start))
+			assert.NotEqual(t, historyD16QueuedID, start.CallId, "the queued call that lost to Stop cannot acquire a start on reload")
+		case "tool_call_result":
 			var result generated.ToolCallResultFrame
 			require.NoError(t, json.Unmarshal(raw, &result))
 			assert.NotEqual(t, historyD16QueuedID, result.CallId, "unexecuted queued tool cannot gain a fabricated terminal result")

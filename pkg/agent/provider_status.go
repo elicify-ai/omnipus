@@ -206,6 +206,8 @@ func (w *providerSilenceWatch) stop() {
 func (rt *agentLoopRunTurn) noteProviderRecovered(retries int) {
 	if retries > 0 {
 		rt.emitProviderStatus(ProviderStatusPayload{State: ProviderStatusRecovered, Retries: retries})
+		// FR-L2-4: the same turn records its one resolved line.
+		rt.recordProviderRecovery(retries)
 	}
 }
 

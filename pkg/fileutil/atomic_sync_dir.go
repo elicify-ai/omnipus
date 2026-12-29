@@ -77,6 +77,15 @@ func SyncDir(dir string) error {
 //   - On Windows a rename fails while any handle is open on the destination.
 //     That error is returned.
 func WriteFileAtomicSyncDir(path string, data []byte, perm os.FileMode) error {
+	err := writeFileAtomicSyncDir(path, data, perm)
+	// Every outcome goes to the non-blocking disk observer (notifications
+	// spec §14.3, D73), exactly like WriteFileAtomic.
+	observeWrite(path, err)
+	return err
+}
+
+// writeFileAtomicSyncDir is WriteFileAtomicSyncDir's body.
+func writeFileAtomicSyncDir(path string, data []byte, perm os.FileMode) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("fileutil: create directory %q: %w", dir, err)

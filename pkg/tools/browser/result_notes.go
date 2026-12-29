@@ -52,6 +52,8 @@ type browserCall struct {
 	// audit may be nil. It is for something that ends after the call, such as a
 	// download.
 	audit *audit.Logger
+	// atEnd runs once when the call has ended, also after a crash.
+	atEnd []func()
 }
 
 // callWatcher follows browser calls. Both functions are optional. A watcher
@@ -88,6 +90,11 @@ func (b *browserAudit) ExecuteTool(ctx context.Context, tool tools.Tool, args ma
 	var result *tools.ToolResult
 	func() {
 		defer func() { callEnded(ctx, call, result) }() // also when the tool panics
+		defer func() {
+			for _, end := range call.atEnd {
+				end()
+			}
+		}()
 		result = tool.Execute(context.WithValue(ctx, currentCallKey{}, call), args)
 	}()
 	if result == nil || call.scope.mgr == nil {
@@ -129,6 +136,17 @@ func rememberCallScope(ctx context.Context, scope turnScope) {
 			guardWatcher(call.tool, func() { w.started(ctx, *call) })
 		}
 	}
+}
+
+// atCallEnd runs end when the browser call of ctx has ended, or at once when ctx
+// belongs to none.
+func atCallEnd(ctx context.Context, end func()) {
+	call, ok := ctx.Value(currentCallKey{}).(*browserCall)
+	if !ok {
+		end()
+		return
+	}
+	call.atEnd = append(call.atEnd, end)
 }
 
 func callEnded(ctx context.Context, call *browserCall, result *tools.ToolResult) {

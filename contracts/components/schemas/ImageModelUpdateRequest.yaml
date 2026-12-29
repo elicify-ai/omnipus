@@ -1,0 +1,23 @@
+title: ImageModelUpdateRequest
+description: >
+  Body for PUT /api/v1/providers/image-model: exactly the (provider, model)
+  pair. The provider must be configured, connected, able to make pictures and
+  on its original address (400 naming the field otherwise). The model id is
+  not checked against a list, so an id typed while the list could not be
+  loaded is accepted.
+type: object
+required:
+  - provider
+  - model
+additionalProperties: false
+properties:
+  provider:
+    type: string
+    minLength: 1
+    maxLength: 64
+    example: "openrouter"
+  model:
+    type: string
+    minLength: 1
+    maxLength: 256
+    example: "openai/gpt-image-2"

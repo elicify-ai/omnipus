@@ -180,6 +180,7 @@ const S = (section: SettingsSectionId, label: string, description = '', row = se
 export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchEntry[] = [
   ...SETTINGS_SECTIONS.map((s): SettingsSearchEntry => ({ section: s.id, label: s.label, description: s.description })),
   S('providers', 'Default model', 'Used by every agent that has no model of its own.'),
+  S('providers', 'Image model', 'The model all agents use to make and change pictures.'),
   S('providers', 'Model providers', 'Connect a provider, API keys, sign-in.'),
   S('providers', 'Active transcriber', 'Voice input: turns your voice messages into text.'),
   S('providers', 'Voice input', 'Voice services and their keys.'),
@@ -245,7 +246,7 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchEntry[] = [
   { label: 'Tool permissions', description: 'Allow, Ask or Deny for each tool.', note: 'Moved to Skills & Tools.', href: '/skills' },
   { label: 'Skill trust', description: 'Whether unverified skills may load.', note: 'Moved to Skills & Tools.', href: '/skills' },
   { label: 'Load tools on demand', description: 'Send tool definitions only when needed.', note: 'Replaced by levels in Skills & Tools.', href: '/skills' },
-  { label: 'Verbose chat', description: 'Show every tool call in the transcript.', note: 'Moved to Profile → Chat display.', href: '/profile' },
+  { label: 'Verbose chat', description: 'How much of the agent\'s work the chat shows.', note: 'Replaced by Detail level in Profile → Chat display.', href: '/profile' },
   { label: 'Device pairing', description: 'Pair a device.', note: 'Device pairing is not available in Settings at the moment.' },
 ]
 

@@ -10,6 +10,7 @@ export const MAX_REPLAY_BUFFER_BYTES = 8 * 1024 * 1024
 const MAX_REPLAY_BUFFER_FRAMES = 4096
 const supersededAttachFrames = new WeakSet<object>()
 const progressiveAttachFrames = new WeakSet<object>()
+const refusedAttachFrames = new WeakSet<object>()
 
 /** Local delivery provenance, not a serialized field or a successful page claim. */
 export function isProgressiveAttachFrame(frame: unknown): boolean {
@@ -19,6 +20,11 @@ export function isProgressiveAttachFrame(frame: unknown): boolean {
 /** Transport-local provenance: never serialized or added to generated frames. */
 export function isSupersededAttachFrame(frame: unknown): boolean {
   return typeof frame === 'object' && frame !== null && supersededAttachFrames.has(frame)
+}
+
+/** True for the error that answers the newest attach of its session. */
+export function isRefusedAttachFrame(frame: unknown): boolean {
+  return typeof frame === 'object' && frame !== null && refusedAttachFrames.has(frame)
 }
 
 function markSuperseded(frame: ServerFrame): void {
@@ -130,6 +136,7 @@ export class AttachReplayBuffer {
     const refused = ownsGeneration && !request.started && refusal
     const delivered = refused && !explicitSessionId ? { ...frame, session_id: sessionId } : frame
     if (ownsGeneration && request.generation !== replay.latestGeneration) markSuperseded(delivered)
+    else if (refused) refusedAttachFrames.add(delivered)
     if (ownsGeneration && failed) this.discardFailedHistory(replay)
     const ready = this.retain(sessionId, replay, delivered)
     if (!ownsGeneration || (frame.type !== 'catch_up_complete' && !refused && !failed)) return ready

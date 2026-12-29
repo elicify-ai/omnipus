@@ -1,3 +1,4 @@
+import { chooseLevel } from './fixtures/detail-level'
 /**
  * multi-turn-render.spec.ts — T1.10
  *
@@ -48,7 +49,7 @@ async function getBadgeAncestorMessageIds(page: Page): Promise<(string | null)[]
 
 test(
   'turn1_badges_remain_in_turn1_bubble_after_replay',
-  async ({ page }) => {
+  async ({ page, canonicalGateway }) => {
     // Seed a 2-turn session: each assistant turn has one tool call.
     // Turn 1: "shell" tool call
     // Turn 2: "fs.list" tool call
@@ -115,6 +116,17 @@ test(
     const assistants = assistantMessages(page)
     await expect(assistants).toHaveCount(2, { timeout: 15_000 })
 
+    // Notifications spec :1048,2234: check exact Normal ownership before reapplying the Verbose ancestry oracle.
+    const expectNormal = async () => {
+      const rows = assistants.getByTestId('tool-call-compact-line')
+      await expect(rows).toHaveCount(2, { timeout: 10_000 })
+      await expect(rows).toHaveText(['Shell', 'List'])
+      await expect(assistants.nth(0).locator('[data-testid="tool-call-compact-line"][data-tool="shell"]')).toBeVisible()
+      await expect(assistants.nth(1).locator('[data-testid="tool-call-compact-line"][data-tool="fs.list"]')).toBeVisible()
+      await expect(assistants.getByTestId('tool-call-badge')).toHaveCount(0)
+    }
+    await expectNormal()
+    await chooseLevel(page, canonicalGateway, 'Verbose')
     const badges = page.locator('[data-testid="tool-call-badge"]')
     await expect(badges).toHaveCount(2, { timeout: 10_000 })
 
@@ -195,8 +207,11 @@ test(
     // deep link is a genuine cold attach + replay — mirroring the pattern
     // replay-fidelity.spec.ts uses before its own reopen (goto('/') then
     // openSession) to force the same real remount.
+    await chooseLevel(page, canonicalGateway, 'Normal')
     await page.goto('/')
     await openSessionByDeepLink(page, sessionId)
+    await expectNormal()
+    await chooseLevel(page, canonicalGateway, 'Verbose')
 
     // Step 4: After replay, re-assert badge DOM ancestry
     await expect(assistants).toHaveCount(2, { timeout: 15_000 })

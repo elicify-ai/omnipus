@@ -9,7 +9,10 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"strings"
+
+	"golang.org/x/text/unicode/norm"
 
 	"github.com/elicify-ai/omnipus/pkg/workspace"
 )
@@ -234,29 +237,45 @@ func requestMountHostPath(args map[string]any) string {
 	return strings.TrimSpace(hostPath)
 }
 
+// Mount name limits: characters, and bytes as file systems count them.
+const (
+	maxMountNameChars = 64
+	maxMountNameBytes = 255
+)
+
+var (
+	mountNameInvisible  = regexp.MustCompile(`[\p{Cf}\p{Zl}\p{Zp}]`)
+	mountNameSeparators = regexp.MustCompile(`[/\\\p{Cc}]`)
+	mountNameDots       = regexp.MustCompile(`\.{2,}`)
+	mountNameEnds       = regexp.MustCompile(`^[\p{Zs}.-]+|\p{Zs}+$`)
+)
+
 // mountNameFromHostPath derives the mount's single path segment inside work/
 // from the folder's own name.
 //
 // The agent does not choose this name. Letting it pick one invites a name that
 // misrepresents what the folder is ("notes" pointing at a source tree), and the
 // operator approved a PATH, not a label.
+//
+// The name stays the folder's real one, so that a person and the model can type
+// it: accents are joined into one character (NFC), invisible characters go, and
+// only what cannot be in a name, or would hide it, is changed. The page derives the same name in
+// src/components/library/libraryMountName.ts; both follow the examples in
+// src/components/library/testdata/mount-names.json.
 func mountNameFromHostPath(hostPath string) string {
 	base := filepath.Base(filepath.Clean(hostPath))
 	if base == "." || base == string(filepath.Separator) {
 		return ""
 	}
-	var b strings.Builder
-	for _, r := range base {
-		switch {
-		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '.', r == '_', r == '-':
-			b.WriteRune(r)
-		default:
-			b.WriteRune('-')
-		}
+	name := mountNameInvisible.ReplaceAllString(string([]rune(base)), "") // []rune: a byte that is no text becomes U+FFFD, as in JSON
+	name = norm.NFC.String(name)
+	name = mountNameSeparators.ReplaceAllString(name, "-")
+	name = mountNameDots.ReplaceAllString(name, ".")
+	name = mountNameEnds.ReplaceAllString(name, "")
+	chars := []rune(name)
+	chars = chars[:min(len(chars), maxMountNameChars)]
+	for len(string(chars)) > maxMountNameBytes {
+		chars = chars[:len(chars)-1]
 	}
-	out := strings.TrimLeft(b.String(), ".")
-	if len(out) > 64 {
-		out = out[:64]
-	}
-	return out
+	return mountNameEnds.ReplaceAllString(string(chars), "")
 }

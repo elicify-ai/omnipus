@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef } from 'react'
+import { useCallback, useLayoutEffect, useRef } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { ModelSelector } from '@/components/ui/model-selector'
 import { useChatStore } from '@/store/chat'
@@ -6,31 +6,22 @@ import { useSessionStore } from '@/store/session'
 import { useUiStore } from '@/store/ui'
 import { fetchAgents, fetchProviders } from '@/lib/api'
 import { isProviderUsable } from '@/lib/providerStatus'
-import { resolveUniqueModelProvider } from '@/lib/agents/modelToProvider'
-import { readSessionModelChoice, writeSessionModelChoice, warnModelChoiceStorageFailure } from '@/store/chat/model-choice'
+import { agentModelPair, resolveUniqueModelProvider } from '@/lib/agents/modelToProvider'
+import { writeSessionModelChoice, warnModelChoiceStorageFailure } from '@/store/chat/model-choice'
+import { NO_CHAT_KEY, readChatChoice } from '@/store/chat/drafts'
 import { cn } from '@/lib/utils'
+import { useOpenDraftKey } from './useSessionDraftBinding'
 import { ComposerEffortChip, useComposerEffort } from './ComposerEffortChip'
 import { saveChatChoice } from '@/lib/effort/chatEffortChoice'
-
-// In-page selection bookkeeping only; never persisted or sent to the gateway.
-interface ModelOpening {
-  key: string
-  source: 'auto' | 'user' | 'sent'
-  pendingMessageId: string | null
-  historyComplete: boolean
-  modelFilled: boolean
-  lastUserMessageAt: number | null
-}
 
 /**
  * ModelPicker — the per-message model selector + its data wiring.
  *
- * Extracted with logic unchanged from ChatControls. Carries the model-only state: the
- * connected-providers query (`availableModels` / `providerGroups`), the
- * `nextModel` / `setNextModel` chat-store slice, the `transcriptLastModel`
- * + `activeAgentModel` memos, and the navigation-aware re-seed effect that
- * makes a model pick sticky within a conversation. Same testid
- * (`composer-model-selector`).
+ * The box follows one rule: a model the person picked in this chat is shown,
+ * kept and sent; without such a pick the box shows the agent's present model
+ * as its placeholder and nothing is written to the store, so the message names
+ * no model and the agent's own model answers. The value is never taken from
+ * earlier answers. Same testid (`composer-model-selector`).
  */
 export function ModelPicker({
   className,
@@ -45,16 +36,10 @@ export function ModelPicker({
 }) {
   const activeAgentId = useSessionStore((s) => s.activeAgentId)
   const activeSessionId = useSessionStore((s) => s.activeSessionId)
-  const messages = useChatStore((s) => s.messages)
-  // Read the named bucket: navigation publishes its key before projecting the
-  // foreground chat, and a live-send baseline must never belong to the old one.
-  const historyLoaded = useChatStore((s) => activeSessionId
-    ? s.sessionsById[activeSessionId]?.history.historyLoaded ?? false : false)
-  const lastUserMessageAt = useChatStore((s) => activeSessionId
-    ? s.sessionsById[activeSessionId]?.lastUserMessageAt ?? null : null)
   const nextModel = useChatStore((s) => s.nextModel)
+  const nextEffort = useChatStore((s) => s.nextEffort)
   // H6 (provider hotfix 2026-10-13): the provider row an explicit pick was
-  // made under — the (provider, model) selection identity. null = seeded.
+  // made under — the (provider, model) selection identity. null = none recorded.
   const nextModelProvider = useChatStore((s) => s.nextModelProvider)
   const setNextModel = useChatStore((s) => s.setNextModel)
   const setNextEffort = useChatStore((s) => s.setNextEffort)
@@ -62,9 +47,11 @@ export function ModelPicker({
   const modelSelectorOpen = useUiStore((s) => s.modelSelectorOpen)
   const setModelSelectorOpen = useUiStore((s) => s.setModelSelectorOpen)
 
-  const { data: agents = [] } = useQuery({ queryKey: ['agents'], queryFn: fetchAgents })
+  const agentsQuery = useQuery({ queryKey: ['agents'], queryFn: fetchAgents })
+  const { data: agents = [] } = agentsQuery
 
-  const { data: providers = [] } = useQuery({ queryKey: ['providers'], queryFn: fetchProviders })
+  const providersQuery = useQuery({ queryKey: ['providers'], queryFn: fetchProviders })
+  const { data: providers = [] } = providersQuery
   // Subscription providers (openai-chatgpt et al.) are `signed_in`, never
   // `connected` (ADR-068 FR-034) — filter on USABILITY (connected OR
   // signed_in, via the one predicate in providerStatus.ts), not on a key
@@ -82,140 +69,50 @@ export function ModelPicker({
       providerId: p.id,
       models: p.models ?? [],
     }))
-  // Display-provider resolution for SEEDED
-  // values resolves a provider only when EXACTLY ONE usable provider serves
-  // the slug. First-wins (the old lookup) presented list order as if it were
-  // a recorded choice — the wrong row showed the check whenever two
-  // providers advertise the same model. Ambiguous → no row chosen (unknown).
-  // The AGENT-default seed no longer goes through this at all: the agent
-  // response carries an explicit provider, passed through in the seed below.
+  const activeAgent = agents.find((a) => a.id === activeAgentId)
+  const agentPair = agentModelPair(activeAgent)
 
-  const transcriptLastModel = useMemo<string | null>(() => {
-    for (let i = messages.length - 1; i >= 0; i--) {
-      const m = messages[i]
-      if (m.role !== 'assistant') continue
-      const model = m.model
-      if (typeof model === 'string' && model.trim().length > 0) {
-        return model.trim()
-      }
+  // Opening another chat, saved or not, shows the choice the person made there,
+  // or none. Later messages, history and agent lists never touch the choice.
+  // A layout effect, so the box never paints the previous chat's choice.
+  const chatKey = useOpenDraftKey()
+  const opened = useRef({ chatKey: '', sessionId: null as string | null, agentId: null as string | null, pendingMessageId: null as string | null })
+  useLayoutEffect(() => {
+    // A placeholder screen without a chat of its own cannot send and has no choice.
+    if (activeSessionId === '__pending' && chatKey === NO_CHAT_KEY) return
+    const previous = opened.current
+    if (previous.chatKey === chatKey && previous.sessionId === activeSessionId && previous.agentId === activeAgentId) return
+    opened.current = {
+      chatKey, sessionId: activeSessionId, agentId: activeAgentId,
+      pendingMessageId: activeSessionId === '__pending' ? useChatStore.getState().pendingFirstSend?.clientMessageId ?? null : null,
     }
-    return null
-  }, [messages])
-
-  const activeAgentModel = useMemo<string | null>(() => {
-    const agent = agents.find((a) => a.id === activeAgentId)
-    if (!agent || typeof agent.model !== 'string') return null
-    const trimmed = agent.model.trim()
-    return trimmed.length > 0 ? trimmed : null
-  }, [agents, activeAgentId])
-
-  // The agent's own provider routing key. The
-  // Agent response carries an explicit `provider` field; an agent-default
-  // seed must carry it through instead of dropping it and letting the
-  // display guess.
-  const activeAgentProvider = useMemo<string | null>(() => {
-    const agent = agents.find((a) => a.id === activeAgentId)
-    if (!agent || typeof agent.provider !== 'string') return null
-    const trimmed = agent.provider.trim()
-    return trimmed.length > 0 ? trimmed : null
-  }, [agents, activeAgentId])
-
-  // Open immediately: restore this chat's choice, or its transcript/default.
-  // Agents may fill a missing default later. The first successful history load
-  // may replace an automatic default once; an empty page also completes it.
-  // Picks and live sends win; later messages, pages and reconnects never re-seed.
-  const modelOpening = useRef<ModelOpening>({
-    key: '', source: 'auto', pendingMessageId: null,
-    historyComplete: false, modelFilled: false, lastUserMessageAt: null,
-  })
-  useEffect(() => {
-    const opening = modelOpening.current
-    const seedKey = `${activeSessionId ?? ''}::${activeAgentId ?? ''}`
-    if (seedKey !== opening.key) {
-      const prevSession = opening.key.split('::')[0]
-      opening.key = seedKey
-      if (activeSessionId === '__pending') {
-        opening.pendingMessageId = useChatStore.getState().pendingFirstSend?.clientMessageId ?? null
-        return
-      }
-      const wasOrdinaryFirstSend = opening.pendingMessageId !== null
-      opening.pendingMessageId = null
-      // Only a correlated ordinary-first-send receipt saves the draft choice.
-      // Non-ordinary kickoff materialization keeps its existing in-page pair.
-      if (prevSession === '__pending' && activeSessionId && !wasOrdinaryFirstSend
-        && useSessionStore.getState().attachedSessionType === null) {
-        opening.historyComplete = true
-        opening.modelFilled = true
-        opening.lastUserMessageAt = lastUserMessageAt
-        return
-      }
-      if (activeSessionId !== prevSession) opening.source = 'auto'
-      else if (opening.source !== 'auto') return
-
-      opening.historyComplete = historyLoaded
-      opening.lastUserMessageAt = lastUserMessageAt
-      opening.modelFilled = false
-      const { choice: storedChoice, failure } = readSessionModelChoice(activeSessionId)
-      warnModelChoiceStorageFailure(failure)
-      if (storedChoice) {
-        opening.source = 'user'
-        opening.modelFilled = true
-        setNextModel(storedChoice.model, storedChoice.provider)
-        setNextEffort(storedChoice.effort ?? '', storedChoice.effortByCommand === true)
-        return
-      }
-      // A new conversation never inherits another chat's effort (S-41).
+    if (previous.chatKey === chatKey) {
+      // A change of agent keeps the person's choice in a saved chat or under a
+      // message on its way. A new chat without a message starts afresh.
+      if (activeSessionId || previous.agentId === activeAgentId) return
+      setNextModel(null, null, 'user')
       setNextEffort('', false)
-      const model = transcriptLastModel ?? activeAgentModel
-      opening.modelFilled = model !== null
-      // Agent defaults carry their provider; transcripts have no recorded one.
-      setNextModel(model, transcriptLastModel ? null : activeAgentProvider)
       return
     }
-    if (activeSessionId === '__pending' || opening.source !== 'auto') return
-
-    const sentSinceOpening = lastUserMessageAt !== null && lastUserMessageAt !== opening.lastUserMessageAt
-    if (sentSinceOpening && nextModel) {
-      opening.source = 'sent'
-      return
-    }
-    if (opening.historyComplete && opening.modelFilled) return
-    const { choice: storedChoice, failure } = readSessionModelChoice(activeSessionId)
-    warnModelChoiceStorageFailure(failure)
-    if (storedChoice || useChatStore.getState().explicitNextModelChoice) {
-      opening.source = 'user'
-      return
-    }
-    // A send without a loaded agents list still uses the agent's default;
-    // fill that default when known, but never substitute an older history model.
-    if (sentSinceOpening) opening.historyComplete = true
-    if (!opening.historyComplete && historyLoaded) {
-      opening.historyComplete = true
-      if (transcriptLastModel) {
-        opening.modelFilled = true
-        setNextModel(transcriptLastModel, null)
-        return
-      }
-    }
-    if (!opening.modelFilled && !nextModel && activeAgentModel) {
-      opening.modelFilled = true
-      setNextModel(activeAgentModel, activeAgentProvider)
-    }
-  }, [activeSessionId, activeAgentId, transcriptLastModel, historyLoaded, lastUserMessageAt,
-    nextModel, activeAgentModel, activeAgentProvider, setNextModel, setNextEffort, modelOpening])
+    // A chat the server opened on its own, without the person's first message,
+    // keeps the choice made while it was opening. Nothing else is carried over.
+    const openedByServer = previous.sessionId === '__pending' && !!activeSessionId && previous.pendingMessageId === null
+      && useSessionStore.getState().attachedSessionType === null
+    const own = readChatChoice(chatKey)
+    warnModelChoiceStorageFailure(own.failure)
+    const choice = own.choice ?? (openedByServer ? readChatChoice(previous.chatKey).choice : null)
+    setNextModel(choice?.model ?? null, choice?.provider ?? null)
+    // A chat never inherits another chat's effort (S-41).
+    setNextEffort(choice?.effort ?? '', choice?.effortByCommand === true)
+  }, [chatKey, activeSessionId, activeAgentId, setNextModel, setNextEffort])
 
   function clearModelField() {
     setNextModel(null, null, 'user')
-    // Clearing is the user's own action, not a derived seed. Return to
-    // auto-follow so a later agent-only change may apply its default.
-    modelOpening.current.source = 'auto'
     // Clear the session's explicit choice at once; no send or response required.
-    // Keep the field empty, using the agent default on send.
-    // History and late agents must not refill it during this opening.
     warnModelChoiceStorageFailure(writeSessionModelChoice(activeSessionId, null))
-    modelOpening.current.historyComplete = true
-    modelOpening.current.modelFilled = true
     setNextEffort('', false)
+    // The note of an earlier switch speaks of an effort that is gone now.
+    effort.setNote(null)
     addToast({ message: 'Reverted to agent default for next message', variant: 'default' })
   }
 
@@ -223,25 +120,30 @@ export function ModelPicker({
   // record which provider row it was made under so only that row shows the
   // check when two providers serve the same slug. NOT called for free-text
   // picks (none exist here — the picker is constrained to the catalog).
-  // The wire carries model only today (`metadata.model_name`); see the
-  // nextModelProvider store comment for the field this becomes if the
-  // contract gains `metadata.provider`.
   // Effort levels FR-047/FR-055: every pick goes through the shared
   // model-and-effort switch (map, note or the blocked step); this commits the
   // chosen pair once the switch completes. The effort is set right after and
   // saved with the pair by saveChatChoice.
   const commitPair = useCallback((pair: { model: string; provider: string }) => {
     if (!pair.model) return
-    modelOpening.current.source = 'user'
     setNextModel(pair.model, pair.provider || null, 'user')
-  }, [setNextModel, modelOpening])
+  }, [setNextModel])
 
-  const activeAgent = agents.find((a) => a.id === activeAgentId)
-  const displayProvider = nextModelProvider ?? resolveUniqueModelProvider(usableProviders, nextModel ?? '')
+  // The model that answers the next message: the person's pick, else the
+  // agent's. A provider that was never recorded resolves only when exactly one
+  // usable provider serves the model; otherwise it stays unknown. One case is
+  // known all the same: a saved model without a provider that is the agent's
+  // own model is answered by the agent's provider, because the server changes
+  // nothing for a message that names the loaded model and no provider. Shown
+  // only; the saved choice is not touched.
+  const ownProvider = nextModelProvider ?? (nextModel === agentPair.model ? agentPair.provider : null)
+  const answering = nextModel ? { model: nextModel, provider: ownProvider } : agentPair
+  const answeringModel = answering.model ?? ''
+  const displayProvider = answering.provider ?? resolveUniqueModelProvider(usableProviders, answeringModel)
   const effort = useComposerEffort({
     agent: activeAgent,
-    model: nextModel ?? '',
-    provider: displayProvider ?? '',
+    model: answeringModel,
+    provider: displayProvider,
     commitPair: (pair) => {
       commitPair(pair)
       // #1436: the grouped pick's (provider, model) pair is the recorded
@@ -251,13 +153,63 @@ export function ModelPicker({
     },
   })
 
+  // Without a known model the box says why. A list that failed to load, or to
+  // refresh, keeps the known model on screen and offers Retry in the list.
+  const placeholder = agentPair.model
+    ?? (agentsQuery.isPending ? 'Loading model…' : agentsQuery.isError ? 'Could not load models' : 'Select a model…')
+  const listFailed = agentsQuery.isError || providersQuery.isError
+  const mayBeOutdated = agentsQuery.isError && !nextModel && !!agentPair.model
+  function retryLists() {
+    if (agentsQuery.isError) void agentsQuery.refetch()
+    if (providersQuery.isError) void providersQuery.refetch()
+  }
+
+  // The agent's own model stays on offer when no usable provider lists it: as
+  // the first row, with the usual default mark. It is added only once both
+  // lists are loaded, so a list that is late or failed never looks as if the
+  // model were missing from it. A listed agent model is left exactly as it is,
+  // and so is an empty list: its hint and the way to type a name stay.
+  // The agent's default is a pair: with a known provider only that provider's
+  // listing counts, so the same name under another provider does not hide the
+  // row. Without a known provider the name under any provider counts.
+  const listsLoaded = !listFailed && !agentsQuery.isPending && !providersQuery.isPending
+  const agentModel = agentPair.model ?? ''
+  const nameListed = availableModels.includes(agentModel)
+  const agentModelListed = agentPair.provider
+    ? usableProviders.some((p) => p.id === agentPair.provider && (p.models ?? []).includes(agentModel))
+    : nameListed
+  const unlistedAgentModel = listsLoaded && availableModels.length > 0 && agentPair.model && !agentModelListed
+    ? agentPair.model
+    : null
+  const offeredGroups = unlistedAgentModel
+    ? [{ providerName: '', providerId: agentPair.provider ?? undefined, models: [unlistedAgentModel] }, ...providerGroups]
+    : providerGroups
+
   function onSelectorChange(model: string) {
-    // An empty pick hands the chat back to auto-follow (no switch to map).
+    // An empty pick hands the chat back to the agent's model (no switch to map).
     if (model === '') {
       clearModelField()
       return
     }
+    // The unlisted agent model cannot be stored as a pick of this chat: its
+    // provider does not offer it. Choosing its row hands the chat back to the
+    // agent. When another provider lists the same name, only the row's
+    // provider tells the two apart, so the pair decides below.
+    if (model === unlistedAgentModel) {
+      if (!nameListed && (nextModel || nextEffort)) clearModelField()
+      return
+    }
     effort.switcher.selectorHandlers.onChange(model)
+  }
+  function onSelectorPairChange(pair: { model: string; provider: string }) {
+    if (pair.model === unlistedAgentModel) {
+      if (!nameListed) return
+      if (pair.provider === agentPair.provider) {
+        if (nextModel || nextEffort) clearModelField()
+        return
+      }
+    }
+    effort.switcher.selectorHandlers.onPairChange(pair)
   }
 
   return (
@@ -275,26 +227,32 @@ export function ModelPicker({
         variant="ghost"
         models={availableModels}
         value={nextModel ?? ''}
-        // H6: the picked provider when there is one (explicit pick, or the
-        // agent-default seed's carried provider); a provider-less seed
-        // resolves a row only when exactly one provider serves the slug —
-        // ambiguous seeds show NO chosen row instead of a first-listed guess.
         valueProvider={displayProvider}
         onChange={onSelectorChange}
-        onPairChange={effort.switcher.selectorHandlers.onPairChange}
+        onPairChange={onSelectorPairChange}
         // #1436: mark the agent's default row so the user can see which model
         // is the default and switch back to it deliberately. The mark follows
         // the (provider, model) pair, not the bare slug.
-        defaultModel={activeAgentModel}
-        defaultProvider={activeAgentProvider}
-        placeholder={activeAgentModel ?? 'Select a model…'}
-        providerGroups={providerGroups}
+        defaultModel={agentPair.model}
+        defaultProvider={agentPair.provider}
+        placeholder={placeholder}
+        providerGroups={offeredGroups}
         triggerTestId="composer-model-selector"
         // #2062 (visual audit F14): a 28rem list so long vendor/model ids
         // read in full instead of being cut at their start.
         popoverWidth="wide"
         constrainToCatalog
         emptyCatalogHint="Connect a provider to pick a model"
+        // The hint replaces the box only when no provider is connected; in every
+        // other case, also with an empty list, the box shows the model that answers.
+        keepTrigger={listFailed || providersQuery.isPending || usableProviders.length > 0}
+        catalogStatus={listFailed ? 'error' : providersQuery.isPending ? 'loading' : 'ready'}
+        catalogErrorMessage={mayBeOutdated
+          ? 'Could not refresh the model list. The model shown may be out of date.'
+          : 'Could not load the model list.'}
+        onRetryCatalog={listFailed ? retryLists : undefined}
+        // A typed name switches this chat's model, so it is taken only when confirmed.
+        typedModelFor={chatKey}
         open={modelSelectorOpen}
         onOpenChange={setModelSelectorOpen}
         disabled={disabled}
@@ -304,8 +262,8 @@ export function ModelPicker({
     {/* Effort chip: same tab slot as the model button, next in DOM order. */}
     <ComposerEffortChip
       effort={effort}
-      model={nextModel ?? ''}
-      provider={displayProvider ?? ''}
+      model={answeringModel}
+      provider={displayProvider}
       disabled={disabled}
       tabIndex={tabIndex}
       onSaved={() => saveChatChoice(activeSessionId)}

@@ -150,7 +150,8 @@ func TestL4AnswerSaveFailure_NoticeErrorIsReportedBeforeHeldStopWithoutFallbackA
 		if p, ok := event.Payload.(ErrorPayload); ok && event.Kind == EventKindError && p.Stage == "session_save" {
 			saveIndexes = append(saveIndexes, i)
 			saveTurnID = event.Meta.TurnID
-			require.Equal(t, wu22NotSavedNotice, p.Message, "F4 / amendment 4.2: existing could-not-save notice, not raw filesystem detail")
+			require.Equal(t, wu22NoFinalReplyNotice, p.Message,
+				"notifications spec §13.8.5 row B21: the fixed sentence, not raw filesystem detail")
 			// CA 20:55Z 28c3fdbe: require the session_save report and error end, not a translated Code.
 		}
 	}
@@ -171,9 +172,8 @@ func TestL4AnswerSaveFailure_NoticeErrorIsReportedBeforeHeldStopWithoutFallbackA
 	classified, outcomeIndex := []int{}, -1
 	notices, assistantCopies := 0, 0
 	for i, entry := range entries {
-		if entry.Status == "error" && entry.Content == wu22NotSavedNotice {
+		if entry.Status == "error" && entry.TurnID == saveTurnID {
 			classified = append(classified, i)
-			// CA 20:55Z 28c3fdbe: this predicate and the count below already require the exact saved-row text.
 		}
 		if entry.SystemSubtype == session.SystemSubtypeGoalOutcome {
 			outcomeIndex = i
@@ -185,7 +185,10 @@ func TestL4AnswerSaveFailure_NoticeErrorIsReportedBeforeHeldStopWithoutFallbackA
 			assistantCopies++
 		}
 	}
-	require.Len(t, classified, 1, "F4: one durable classified save failure after report-time repair")
+	require.Len(t, classified, 1, "F4: exactly one saved error line for the turn")
+	require.Equal(t, wu22NoFinalReplyNotice, entries[classified[0]].Content,
+		"notifications spec §13.8.5 row B21: the saved error line")
+	requireRedirectSaveFailureLines(t, entries, saveTurnID, true)
 	require.Greater(t, outcomeIndex, classified[0], "F4 / Q1 A: reported failure precedes the held-Stop goal outcome")
 	require.Equal(t, 0, notices, "F4: failed engine notice write did not persist its unsaved text")
 	require.Equal(t, 0, assistantCopies, "F4 / CA 15:07Z: no fallback assistant copy, even after the writer is repaired")
