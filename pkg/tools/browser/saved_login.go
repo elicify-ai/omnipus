@@ -58,6 +58,15 @@ func newSavedLogin(ctx, tab context.Context, tool string, res ManagerResolver, k
 	return &savedLogin{tool: tool, ctx: ctx, tab: tab, res: res, key: key, audit: ba, label: label}
 }
 
+// loginNotApprovedError is the refusal of a login that no person approved for the
+// task. The call can ask for the approval and try again.
+type loginNotApprovedError struct {
+	error
+	ask tools.LoginApprovalAsk
+}
+
+func (e *loginNotApprovedError) Unwrap() error { return e.error }
+
 func (l *savedLogin) refuse(format string, args ...any) error {
 	return errors.New(l.tool + ": " + fmt.Sprintf(format, args...))
 }
@@ -199,8 +208,11 @@ func (l *savedLogin) versionFor(el *foundElement) (*loginVersion, error) {
 		return nil, l.refuse("whether the login %q for %s is approved for this task could not be checked right now, "+
 			"so nothing was typed. Try again once. If it fails again, report this.", to.Label, to.Site)
 	default:
-		return nil, l.refuse("the login %q for %s is not approved for this task, so nothing was typed. "+
-			"A person can approve it in the task's Calendar entry under \"Website logins\". Do not try again; report this.", to.Label, to.Site)
+		return nil, &loginNotApprovedError{
+			error: l.refuse("the login %q for %s is not approved for this task, so nothing was typed. "+
+				"A person can approve it in the task's Calendar entry under \"Website logins\". Do not try again; report this.", to.Label, to.Site),
+			ask: tools.LoginApprovalAsk{Tool: l.tool, Reference: login.Reference, Site: to.Site, Label: to.Label},
+		}
 	}
 	password, err := store.Get(login.Reference)
 	if err != nil {
@@ -254,7 +266,7 @@ func (l *savedLogin) choose(access LoginAccess, all []credentials.CardInventoryE
 // noneFor says what the agent can do when no login is stored for the site.
 func (l *savedLogin) noneFor(access LoginAccess, site string) string {
 	switch {
-	case tools.ToolAutoDenyAsk(l.ctx):
+	case tools.ToolScheduledRun(l.ctx):
 		return fmt.Sprintf("no login is saved for %s, and nobody can be asked in this run. "+
 			"A person can enter it in a chat with you and approve it in the task's Calendar entry. Do not try again; report this.", site)
 	case access.MayAskForLogin(l.ctx):
