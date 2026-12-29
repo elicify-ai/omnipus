@@ -54,6 +54,11 @@ export interface ApiErrorOptions { // not-wire-format: constructor options for t
    * how long its congestion/rate-limit condition is expected to last.
    */
   retryAfterMs?: number
+  /**
+   * The server answered, but the page went away before the answer's body had
+   * arrived. A write that ends this way may already be done.
+   */
+  answerCutOff?: boolean
 }
 
 /**
@@ -160,6 +165,8 @@ export class ApiError extends Error {
    * response header. See `ApiErrorOptions.retryAfterMs`.
    */
   readonly retryAfterMs?: number
+  /** See `ApiErrorOptions.answerCutOff`. */
+  readonly answerCutOff?: boolean
 
   constructor(status: number, userMessage?: string, options?: ApiErrorOptions) {
     const message =
@@ -179,6 +186,7 @@ export class ApiError extends Error {
     this.userMessage = message
     this.body = options?.body
     this.retryAfterMs = options?.retryAfterMs
+    this.answerCutOff = options?.answerCutOff
     // Stabilise prototype for `instanceof` to work across realms / when minified.
     Object.setPrototypeOf(this, ApiError.prototype)
   }

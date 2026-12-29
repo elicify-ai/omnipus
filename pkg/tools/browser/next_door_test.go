@@ -28,7 +28,7 @@ func (n *nextDoorTest) openSecond(t *testing.T) {
 	t.Helper()
 	n.must(t, "browser_click", map[string]any{"selector": "#second"})
 	n.waitForTab(t)
-	n.must(t, "browser_switch_tab", map[string]any{"index": 1})
+	n.must(t, "browser_switch_tab", map[string]any{"tab_id": n.listedID(t, 1)})
 	require.Equal(t, "connected", n.js(t, "window.opener ? 'connected' : 'alone'"))
 }
 
@@ -43,7 +43,7 @@ func (n *nextDoorTest) imitate(t *testing.T, address string) {
 // firstTakesLogin goes to the first tab and types the password there.
 func (n *nextDoorTest) firstTakesLogin(t *testing.T) (typed bool, text string) {
 	t.Helper()
-	n.must(t, "browser_switch_tab", map[string]any{"index": 0})
+	n.must(t, "browser_switch_tab", map[string]any{"tab_id": n.listedID(t, 0)})
 	return n.typesPassword(t)
 }
 
@@ -85,7 +85,7 @@ func TestSavedLogin_ImitatedPageNextDoor(t *testing.T) {
 		n := startNextDoorTest(t)
 		n.openSecond(t)
 		n.imitate(t, n.form)
-		n.must(t, "browser_close_tab", map[string]any{"index": 1})
+		n.must(t, "browser_close_tab", map[string]any{"tab_id": n.listedID(t, 1)})
 		n.firstRefuses(t)
 		n.reloadedTakesLogin(t)
 	})
@@ -94,7 +94,7 @@ func TestSavedLogin_ImitatedPageNextDoor(t *testing.T) {
 		n.openSecond(t)
 		n.imitate(t, n.form)
 		n.js(t, "setTimeout(() => window.close(), 300); 'x'")
-		n.must(t, "browser_switch_tab", map[string]any{"index": 0})
+		n.must(t, "browser_switch_tab", map[string]any{"tab_id": n.listedID(t, 0)})
 		require.Eventually(t, func() bool { return n.js(t, "String(window.opened.closed)") == "true" },
 			10*time.Second, 100*time.Millisecond)
 		n.firstRefuses(t)
@@ -119,7 +119,7 @@ func TestSavedLogin_OtherTabsThatDoNoHarm(t *testing.T) {
 		n := startNextDoorTest(t)
 		n.must(t, "browser_open_tab", map[string]any{"url": n.form})
 		n.waitForTab(t)
-		n.must(t, "browser_switch_tab", map[string]any{"index": 1})
+		n.must(t, "browser_switch_tab", map[string]any{"tab_id": n.listedID(t, 1)})
 		require.Equal(t, "alone", n.js(t, "window.opener ? 'connected' : 'alone'"))
 		n.imitate(t, n.form)
 		typed, text := n.firstTakesLogin(t)
@@ -142,12 +142,15 @@ func TestSignInStep_ImitatedPageNextDoor(t *testing.T) {
 		all, _ := decodeJSON(t, do("browser_list_tabs", nil))["tabs"].([]any)
 		return len(all) == 2
 	}, 15*time.Second, 100*time.Millisecond)
-	do("browser_switch_tab", map[string]any{"index": 1})
+	tabID := func(pos int) string {
+		return testListedTabIDAt(t, decodeJSON(t, do("browser_list_tabs", nil)), "tabs", pos)
+	}
+	do("browser_switch_tab", map[string]any{"tab_id": tabID(1)})
 	address := s.pages.url + "/imitated"
 	do("browser_navigate", map[string]any{"url": address, "answers": []any{
 		map[string]any{"address": address, "type": "text/html", "body": "<!doctype html>"},
 	}})
-	do("browser_switch_tab", map[string]any{"index": 0})
+	do("browser_switch_tab", map[string]any{"tab_id": tabID(0)})
 
 	res := parityExec(t, s.registry, "browser_type", askCode(nil))
 	require.Empty(t, s.card.asked)

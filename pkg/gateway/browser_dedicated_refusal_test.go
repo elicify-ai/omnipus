@@ -55,7 +55,7 @@ func TestDedicatedControlRefusalHasUnambiguousBoundedIdentity(t *testing.T) {
 			}
 			raw, err := json.Marshal(frame)
 			require.NoError(t, err)
-			f.handler.dispatchDedicatedControl(f.conn, f.state, "fixture-viewer", "user", raw, "browser_control", f.cfg)
+			f.handler.dispatchDedicatedControl(f.conn, f.state, "fixture-viewer", raw, "browser_control")
 			select {
 			case envelope := <-f.conn.sendCh:
 				require.True(t, f.conn.canSendFrame(envelope))
