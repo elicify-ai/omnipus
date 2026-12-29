@@ -25,4 +25,15 @@ func TestSignInTexts(t *testing.T) {
 
 	require.Contains(t, (&LoginTool{}).Description(), `"list" shows names, sites and dates of these sign-ins, not the user names `+
 		"and passwords a person stored. ")
+
+	for _, row := range []struct{ name, description, advice string }{
+		{"accept_remember_this_device", navigate, "Accept a website's offer to remember this device."},
+		{"do_not_repeat_the_code", (&TypeTool{}).Description(), "Don't repeat the code."},
+		{"offer_to_keep_the_sign_in", (&LoginTool{}).Description(), "After a sign-in, offer the person to keep it."},
+		{"do_not_send_to_find_out", navigate, "If you aren't sure whether something was sent, look at the page or ask the person. Don't send it again to find out."},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			require.Contains(t, row.description, row.advice, "the agent reads this advice before making the call")
+		})
+	}
 }

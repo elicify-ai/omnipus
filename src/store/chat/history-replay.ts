@@ -48,7 +48,7 @@ function sourceProjection(groups: Stage['groups'], cancellations: ReadonlySet<st
       for (const call of Object.values(group.toolCalls)) tools.set(call.id, { ...call, textOffset: group.textAtToolCallStart[call.id]?.length })
       // #1452 S11d: the source's own recorded turn (history_origin.turn_id);
       // a cancellation source ends its turn segment (S11a).
-      const turnId = row.role === 'assistant' ? turns.get(position) ?? row.turnId : row.turnId
+      const turnId = row.role === 'user' ? row.turnId : turns.get(position) ?? row.turnId
       entries.push({ ...row, historyPosition: position, ...(tools.size ? { tool_calls: [...tools.values()] } : {}),
         ...(turnId ? { turnId } : {}), ...(cancellations.has(position) ? { historyBoundary: 'turn_canceled' as const } : {}) } as SessionHistoryEntry)
       if (!cancellations.has(position)) rowCount += Number(!!row.content || tools.size === 0) + tools.size
@@ -95,7 +95,7 @@ function publishProgressiveProjection(context: HistorySliceContext, sid: string,
   if (hadReader) return // A real cached/detached reader never becomes a partial latest page.
   context.withBucket(sid, b => {
     if (b.history.viewGeneration !== stage.generation || b.history.viewMode !== 'latest' || (stage.published && b.history.historyLoaded)) return {}
-    const { entries, positions } = sourceProjection(stage.groups)
+    const { entries, positions } = sourceProjection(stage.groups, undefined, stage.turns)
     const ids = new Set(entries.map(row => row.id))
     const pending = retainedPending(b).filter(row => !row.historyPosition && !ids.has(row.id))
     const rows = [...entries, ...pending]
