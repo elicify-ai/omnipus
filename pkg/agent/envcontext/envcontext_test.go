@@ -129,7 +129,7 @@ func TestEnvironmentProvider_SandboxModeFromBackend(t *testing.T) {
 func TestEnvironmentProvider_PromptOmitsNetworkLine(t *testing.T) {
 	// Keep the operator's home path out of the text scanned for network wording.
 	t.Setenv(config.EnvHome, t.TempDir())
-	p := envcontext.NewDefaultProvider(minimalConfig(), nil, "/workspace")
+	p := envcontext.NewDefaultProvider(minimalConfig(), nil, t.TempDir())
 	out := envcontext.Render(p, "")
 	if out == "" {
 		t.Fatal("Render() returned empty preamble — must contain the environment prompt")

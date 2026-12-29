@@ -167,7 +167,7 @@ func TestQ7T35_GlobalRegisteredWriterStoresAskAndDeny(t *testing.T) {
 	}
 }
 
-func TestQ7T35_PerAgentWriterMatrixUsesTheAlwaysAskAndExistingOmnipusRules(t *testing.T) {
+func TestQ7T35_PerAgentWriterAcceptsOutboundPoliciesExceptOmnipusAsk(t *testing.T) {
 	for _, endpoint := range []string{"tools", "tools_roundtrip", "agent_sparse", "agent_tools_cfg"} {
 		for _, id := range []string{"mia", "omnipus"} {
 			for _, policy := range []string{"allow", "ask", "deny"} {

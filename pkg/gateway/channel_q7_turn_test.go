@@ -148,7 +148,7 @@ func q7WaitTurn(t *testing.T, f *wu6Fixture, events agent.EventSubscription, sid
 	}
 }
 
-func TestQ7T22_RealTurnsAlwaysAskAndApproveOnceRepeatsIdentically(t *testing.T) {
+func TestQ7T22_RealTurnsAskOnlyWhenRequiredAndApproveOnceDoesNotPersist(t *testing.T) {
 	for _, tc := range []struct {
 		name, global, grant string
 		god, auto           bool
@@ -180,7 +180,7 @@ func TestQ7T22_RealTurnsAlwaysAskAndApproveOnceRepeatsIdentically(t *testing.T) 
 			q7TurnPolicy(t, f, tc.global, "", tc.god, tc.auto)
 			sid := q7TurnSession(t, f)
 			// Identical no-op saves keep the same valid revision. No test-side
-			// revision substitution can hide failure to ask on an identical call.
+			// revision substitution can hide failure to ask on an identical call when Ask applies.
 			args := q7Args("telegram", "reply_only", t14Read(t, f, "telegram").Revision, []string{})
 			grants := f.al.ApprovalGrants()
 			if tc.grant == "exact" {

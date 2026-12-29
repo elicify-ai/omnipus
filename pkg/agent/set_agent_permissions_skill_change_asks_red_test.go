@@ -15,7 +15,6 @@ package agent
 //	Then an approval card for a person is raised before anything is stored
 //	And until the person approves, Mia's record has no plan override
 //
-// The Chief Architect's riders ruling makes this a test only, with no new rule.
 // #2305 §1 puts set_agent_permissions on the runs class, so the Auto-on rows
 // prove no card and a stored change; the Auto-off rows prove the card and the
 // refusal path.

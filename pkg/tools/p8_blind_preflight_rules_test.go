@@ -2,9 +2,8 @@
 
 package tools
 
-// Carryover of T-BC-9a and T-BC-9c from p8_blind_preflight_test.go (order 15,
-// condition 4): the rules-refuse-first and protected-app demands are not about
-// the internet and stay here after the old combined-card file goes.
+// T-BC-9a and T-BC-9c cover operator rules and protection for application files,
+// independently of network access.
 // The human decision is the only fake; rules, the guard and Execute remain real.
 import (
 	"context"

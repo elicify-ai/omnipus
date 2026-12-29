@@ -231,7 +231,7 @@ func TestToolApprovals_TimedActions(t *testing.T) {
 		assertTimedDecisionIdentity(t, readAllAuditEntries(t, filepath.Join(h.api.homePath, "system")), entry, "allow_for", "3h", start.Add(3*time.Hour))
 	})
 	t.Run("S-124 each retired or malformed answer preserves the same card", testTimedCardMalformed)
-	t.Run("S-125 always-ask keeps one-request actions and refuses time", func(t *testing.T) {
+	t.Run("S-125 exact-action keeps one-request actions and refuses time", func(t *testing.T) {
 		h := newTimedCardHarness(t)
 		entry, _ := h.card(t, "set_channel_outbound")
 		snap := h.handler.pendingApprovalSnapshot(entry)

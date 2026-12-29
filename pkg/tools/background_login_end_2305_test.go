@@ -2,10 +2,7 @@
 
 package tools
 
-// Order 20 item 5: the rule is "one login per command, invalid after it ends".
-// These rows are marked with the exact note below because they need the join
-// with the other team's proxy login: they are red before that join is possible
-// and green is required after it. Each row starts one real background command,
+// The proxy login lasts only for its command. Each row starts a real background command,
 // captures the proxy login its child actually received, shows that login works
 // while the command runs (502 from the proxy's outside path, not 403), then
 // ends the command and requires the proxy to refuse that same login (403) and

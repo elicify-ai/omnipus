@@ -2,8 +2,7 @@
 // License: MIT
 // Copyright (c) 2026 Omnipus contributors
 
-// Helpers extracted unchanged from the v12 legacy-task-attendance patch so the
-// card-owned attendance_2181_test.go wins as order 21 requires.
+// Helpers for the finished-task hand-back checks in attendance_2181_test.go.
 
 package agent
 

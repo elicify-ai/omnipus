@@ -4,10 +4,9 @@
 
 package agent
 
-// Order-legacy-25 items 1, 3 and 4 (secret card of a helper inside a task's
-// run; two tasks in one main chat; restart recovery). Expected values come
-// from docs/security.md, paragraph "The first Stop in a chat leaves the task's
-// card alone":
+// Stop rules for a helper of a task run, two tasks in one main chat, and
+// restart recovery (docs/security.md, "The first Stop in a chat leaves the
+// task's card alone"):
 //
 //   - a helper inside a task's run with an open secret card standing in the
 //     main chat keeps it on the first Stop there, the answer is accepted and
@@ -23,9 +22,8 @@ package agent
 //     through the real ClaimResume path; when the run was stopped before the
 //     restart, it does not go on.
 //
-// Items 2 (a helper's sign-in card) and 5 (a helper's card in a chat without a
-// task) are already shown by the order-24 rows named in report-legacy-25.md;
-// no duplicate row is written here.
+// A helper's sign-in card and a helper in a chat without a task are covered
+// by the sign-in and direct-chat Stop tests.
 
 import (
 	"context"

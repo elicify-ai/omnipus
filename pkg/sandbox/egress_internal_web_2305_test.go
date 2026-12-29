@@ -1,6 +1,6 @@
 package sandbox_test
 
-// Order 20 item 6: an unnamed internal address on a WEB port (80 or 443) must
+// An unnamed internal address on a WEB port (80 or 443) must
 // be refused by the address check, with its own reason in the audit entry,
 // not only by the proxy's port rule. A real peer on port 80/443 would need
 // root to bind, so this drives EgressProxy.ServeHTTP directly with its real

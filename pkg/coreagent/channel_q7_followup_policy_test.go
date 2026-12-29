@@ -12,10 +12,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Founder 2026-11-03 Q4: Omnipus, Mia, Jim and custom chat agents start on
+// Omnipus, Mia, Jim and custom chat agents start on
 // Ask; active God Mode lifts it (#2305 §1). Hidden Judge/Plan Supervisor are
 // the explicit background-system exception.
-func TestQ7FollowupQ4_ChatCapableAgentsAlwaysAskOnFreshInstall(t *testing.T) {
+func TestQ7FollowupQ4_ChatCapableAgentsInheritAskOnFreshInstall(t *testing.T) {
 	cfg := config.DefaultConfig()
 	coreagent.SeedConfig(cfg)
 	cfg.Agents.List = append(cfg.Agents.List, config.AgentConfig{ID: "q4-custom", Type: config.AgentTypeCustom, Tools: coreagent.NewCustomAgentToolsCfg()})

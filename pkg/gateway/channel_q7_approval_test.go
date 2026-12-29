@@ -74,7 +74,7 @@ func TestQ7T22_LastingAllowIsRefusedBeforePendingApprovalResolves(t *testing.T) 
 	}
 }
 
-func TestQ7T22_GrantRecorderCannotRememberTheAlwaysAskTool(t *testing.T) {
+func TestQ7T22_GrantRecorderCannotRememberTheExactActionTool(t *testing.T) {
 	for _, scope := range []gen.ToolApprovalActionRequestScope{gen.ToolApprovalActionRequestScopeExact, gen.ToolApprovalActionRequestScopePrefix} {
 		t.Run(string(scope), func(t *testing.T) {
 			api, reg := newTestRestAPIWithApprovalReg(t)

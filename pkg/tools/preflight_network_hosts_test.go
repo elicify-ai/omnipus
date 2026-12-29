@@ -2,8 +2,8 @@
 // License: MIT
 // Copyright (c) 2026 Omnipus contributors
 
-// The D8 classifier extracts the literal hosts a command names (founder
-// decision B, point 1); the per-call proxy grant still needs this extraction.
+// The D8 classifier extracts literal hosts from a command for the per-call
+// proxy grant.
 package tools
 
 import "testing"

@@ -15,7 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestQ7T35_AlwaysAskNearMissesAreUnmarked_PositiveControl(t *testing.T) {
+func TestQ7T35_ExactActionNearMissesAreUnmarked_PositiveControl(t *testing.T) {
 	require.True(t, security.IsExactActionTool("set_channel_outbound"), "#2305 §1: the exact name remains an exact action")
 	for _, name := range []string{"", "connect_channel", "SET_CHANNEL_OUTBOUND", "set_channel_outbound.extra", "set_channel_outbound_", " set_channel_outbound", "set_channel_outbound "} {
 		t.Run(name, func(t *testing.T) {

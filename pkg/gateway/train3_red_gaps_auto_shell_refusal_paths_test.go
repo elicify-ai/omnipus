@@ -1,6 +1,8 @@
 package gateway
 
 import (
+	"context"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -8,8 +10,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/elicify-ai/omnipus/pkg/agent"
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/elicify-ai/omnipus/pkg/shellrule"
+	"github.com/elicify-ai/omnipus/pkg/tools"
 	"github.com/stretchr/testify/require"
 )
 
@@ -48,21 +53,28 @@ func observeScheduledTouch2305(t *testing.T) string {
 	return receipt
 }
 
+const ruleAskReceipt2305, ruleAskMarker2305 = "rule-ask-receipt.txt", "scheduled-rule-probe"
+
+// Both task states use the same command and operator rule, including on Windows.
+func scheduledShellRuleAskProbe2305() (string, shellrule.Rule) {
+	bin, command := "echo", "echo "+ruleAskMarker2305+">>"+ruleAskReceipt2305
+	if runtime.GOOS == "windows" {
+		bin, command = "cmd.exe", "cmd.exe /c 'echo "+ruleAskMarker2305+">>"+ruleAskReceipt2305+"'"
+	}
+	return command, shellrule.Rule{Binary: bin, Action: shellrule.ActionAsk}
+}
+
 func TestTrain3Fix1_ScheduledTaskShellRuleAskRunsOnceAfterYes(t *testing.T) {
 	pinNoKernelSandboxFor2181(t)
 	const callID = "ruleask-shell"
-	const receipt, marker = "rule-ask-receipt.txt", "scheduled-rule-probe"
-	bin, command := "echo", "echo "+marker+">>"+receipt
-	if runtime.GOOS == "windows" {
-		bin, command = "cmd.exe", "cmd.exe /c 'echo "+marker+">>"+receipt+"'"
-	}
+	command, rule := scheduledShellRuleAskProbe2305()
 	worker := l11263Script(l11263Call(callID, "bash", map[string]any{"command": command}), l11263Claim())
 	h := newL11263Harness(t, true, config.ToolPolicyAsk, map[string]*l11263Provider{l11263Agent: worker},
 		func(cfg *config.Config) {
 			cfg.Sandbox.ToolPolicies["bash"] = "allow"
-			cfg.Sandbox.CommandRules = []shellrule.Rule{{Binary: bin, Action: shellrule.ActionAsk}}
+			cfg.Sandbox.CommandRules = []shellrule.Rule{rule}
 		})
-	file := filepath.Join(h.workDir, receipt)
+	file := filepath.Join(h.workDir, ruleAskReceipt2305)
 	require.NoFileExists(t, file, "the receipt must start absent")
 	created := h.createCheckedTask2305(t)
 	h.startScheduled(t, created)
@@ -82,6 +94,68 @@ func TestTrain3Fix1_ScheduledTaskShellRuleAskRunsOnceAfterYes(t *testing.T) {
 	h.requireTaskOrigin(t, final.SessionID)
 	data, err := os.ReadFile(file)
 	require.NoError(t, err, "Yes must release the real shell call")
-	require.Equal(t, marker+"\n", strings.ReplaceAll(string(data), "\r\n", "\n"), "an append for each execution detects duplicate runs")
+	require.Equal(t, ruleAskMarker2305+"\n", strings.ReplaceAll(string(data), "\r\n", "\n"), "an append for each execution detects duplicate runs")
 	h.requireOneApprovalEntryTotal(t)
+}
+
+// A finished task's system wake has nobody to answer the same operator Ask.
+func TestTrain3Fix1_FinishedSystemWakeRefusesShellRuleAsk(t *testing.T) {
+	pinNoKernelSandboxFor2181(t)
+	const callID = "approval-shell" // the scripted provider signals receipt of this result
+	command, rule := scheduledShellRuleAskProbe2305()
+	initial := l11263Script(l11263Claim())
+	h := newL11263Harness(t, true, config.ToolPolicyAsk, map[string]*l11263Provider{l11263Agent: initial},
+		func(cfg *config.Config) {
+			cfg.Sandbox.CommandRules = []shellrule.Rule{rule}
+		})
+	created := h.createTask(t, "") // the task's Ask box is off, so Auto stays on
+	h.startScheduled(t, created)
+	final := h.awaitTaskNoDrain(t, created.Id)
+	h.requireFinishedBeforeSystemWake2305(t, final)
+	gate := &agent.ShellPermissionGate{Loop: h.api.agentLoop}
+	require.Equal(t, tools.ShellModeAuto, gate.ResolveShellMode(context.Background(), l11263Agent, final.SessionID),
+		"Auto must let bash evaluate the rule itself, not refuse at the upfront tool-policy gate")
+	file := filepath.Join(h.workDir, ruleAskReceipt2305)
+	_, err := os.Lstat(file)
+	require.ErrorIs(t, err, os.ErrNotExist, "the receipt must be absent before the wake")
+
+	args := map[string]any{"command": command}
+	probe := l11263Script(l11263Call(callID, "bash", args))
+	inst, ok := h.api.agentLoop.GetRegistry().GetAgent(l11263Agent)
+	require.True(t, ok)
+	inst.Provider = probe
+	h.startPump(t)
+	h.reenter(t, "system", final.SessionID, l11263Agent)
+	h.awaitObservedWithoutPrompt(t, probe)
+	h.awaitTurnSettled(t, final.SessionID)
+	h.requireSameFinishedMember2305(t, final, "after the system wake")
+	h.requireNoApprovals(t)
+	_, err = os.Lstat(file)
+	require.ErrorIs(t, err, os.ErrNotExist, "the refused bash call must not create the receipt")
+
+	result, ok := probe.result(callID)
+	require.True(t, ok, "the woken model must receive the shell result")
+	var denial map[string]any
+	require.NoError(t, json.Unmarshal([]byte(result), &denial), "the shell refusal must be structured: %s", result)
+	require.Equal(t, map[string]any{
+		"error": "permission_denied", "tool": "bash", "reason": l11263Reason,
+		"permanent": true, "message": l11263UnattendedRefusalMessage("bash", args),
+	}, denial, "the woken model must get the exact task-run refusal and command")
+
+	entries, err := h.api.agentLoop.GetSessionStore().ReadTranscript(final.SessionID)
+	require.NoError(t, err)
+	var calls []session.ToolCall
+	for _, entry := range entries {
+		for _, call := range entry.ToolCalls {
+			if string(call.ID) == callID {
+				calls = append(calls, call)
+			}
+		}
+	}
+	require.Len(t, calls, 1, "the refused shell call must have exactly one visible row")
+	require.Equal(t, "bash", calls[0].Tool)
+	require.Equal(t, "denied", calls[0].Status)
+	require.Equal(t, map[string]any{"error": true, "text": l11263Transcript, "reason": l11263Reason, "permanent": true}, calls[0].Result)
+	require.Equal(t, []string{final.SessionID}, l1AskDeniedSessionIDs(t, h, "bash"),
+		"the bash refusal must be audited exactly once against the session that acted")
 }

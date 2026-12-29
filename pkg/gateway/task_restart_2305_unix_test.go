@@ -52,7 +52,7 @@ type restartReceipt2305 struct {
 	FirstAt     int64
 }
 
-// S-51(7), row 13b, CA row 3 and order 3 point 3: one physical crash test
+// S-51(7): one physical crash test
 // covers both old IDs and the reason. The helper asks first in time, so
 // reversing precedence to use request chronology cannot pass.
 func TestRestart_WaitingTaskFailsWithReason_TwoCards(t *testing.T) {
@@ -97,6 +97,7 @@ func startTwoWaitingCalls2305(t *testing.T, dir string) {
 	require.NoError(t, h.api.agentLoop.SetSessionAutoApprove(chat, &auto))
 	startGate.release()
 	leafCard := awaitTaskCard2305(t, h, leaf, leafCall2305, "write_file")
+	awaitL11263Receipt2305(t, root, "delegate-"+l11263Leaf)
 	helper := l11263DelegateSession(t, root, l11263Leaf)
 	h.requireParent(t, helper, chat)
 	require.NotEqual(t, helper, chat)

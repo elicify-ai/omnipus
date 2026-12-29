@@ -45,12 +45,15 @@ func TestApprovalReconnect_NoTimeLimit(t *testing.T) {
 			caller.steps = []l11263ModelStep{{call: l11263Write()}}
 			id := startTaskWait2305(t, h, kind)
 			chat := h.awaitTaskRunSession(t, id)
+			entry := awaitTaskCard2305(t, h, worker, "approval-write", "delete_task")
 			acting := chat
 			if kind == "scheduled-helper" {
+				// The card proves the helper started; its parent may still be
+				// receiving the launch result in its own model turn.
+				awaitL11263Receipt2305(t, root, "delegate-"+l11263Leaf)
 				acting = l11263DelegateSession(t, root, l11263Leaf)
 				h.requireParent(t, acting, chat)
 			}
-			entry := awaitTaskCard2305(t, h, worker, "approval-write", "delete_task")
 			live := receive2305ApprovalFrame(t, h.tab, "tool_approval_required")
 			require.Equal(t, entry.ApprovalID, live["approval_id"])
 			require.Equal(t, acting, live["session_id"])

@@ -4,9 +4,7 @@
 
 package agent
 
-// Order-legacy-23 items 6 and 9 (secret card of a task): join-all order-5.md
-// step 1 builds the same rule for a task's request_secret card as for its
-// sign-in card (report-5.md "For the test author"):
+// Stop follows the same rules for a task's request_secret and sign-in cards:
 //
 //   - first Stop in the main chat keeps the card pending and the task's turn
 //     alone, and the card can still be answered;
@@ -66,7 +64,7 @@ func (w *taskCard2305World) submitSecret(t *testing.T, cardID string) {
 		if lrec, lerr := w.al.GetSessionLifecycleStore().Load(w.root); lerr == nil {
 			mainState = fmt.Sprintf("%v (stopped=%v)", lrec.State, lrec.Stopped())
 		}
-		t.Fatalf("FINDING (order-legacy-23 #6; join-all order-5 step 1): the first Stop in the main chat kept the task's request_secret card pending, but answering it is refused: %v; card state %q reason %q; the main chat's lifecycle record is %s — the first Stop stamped the main chat stopped, so Submit's root-session check refuses (and ends) the task's run card as \"root session is stopped or unavailable\". The rule requires that the card can still be answered after the first Stop.",
+		t.Fatalf("the first Stop in the main chat kept the task's request_secret card pending, but answering it is refused: %v; card state %q reason %q; the main chat's lifecycle record is %s — the first Stop stamped the main chat stopped, so Submit's root-session check refuses (and ends) the task's run card as \"root session is stopped or unavailable\". The rule requires that the card can still be answered after the first Stop.",
 			err, state, reason, mainState)
 	}
 	require.Equal(t, "submitted", submitted.Card.State, "the answer to the kept secret card must be accepted")
@@ -88,7 +86,7 @@ func (w *taskCard2305World) takeWake(t *testing.T, cardID string) bus.InboundMes
 	}
 }
 
-// Row 1 (order-legacy-23 item 6): pending request_secret card of a task's run
+// Row 1: pending request_secret card of a task's run
 // in the main chat, first Stop there: card stays pending, run's turn stays
 // alive, and the card can still be answered.
 //
@@ -133,7 +131,7 @@ func TestTaskSecretCard2305_FirstStopInMainKeepsCardAndItCanBeAnswered(t *testin
 		"the task's run receives the secret-submitted continuation so it can go on")
 }
 
-// Row 2 (order-legacy-23 item 6): the same card already submitted, its
+// Row 2: the same card already submitted, its
 // continuation waiting: the first Stop does not veto the continuation.
 //
 // Fault that must turn it red: StopLeaving without the first-Stop leave list
@@ -154,7 +152,7 @@ func TestTaskSecretCard2305_FirstStopInMainDoesNotVetoSubmittedContinuation(t *t
 	require.False(t, w.stopped(t, sid), "the task's run is not stopped by a first Stop in the main chat")
 }
 
-// Row 3 (order-legacy-23 item 6): Stop all in the main chat ends both the
+// Row 3: Stop all in the main chat ends both the
 // task's secret card and its turn.
 //
 // Fault that must turn it red: a firstStop mark surviving on the context of
@@ -178,7 +176,7 @@ func TestTaskSecretCard2305_StopAllInMainEndsCardAndTurn(t *testing.T) {
 	w.requireClosedCardRefusesAnswer(t, rec.Card.RequestId)
 }
 
-// Row 4 (order-legacy-23 item 6): Stop on the task ends both its secret card
+// Row 4: Stop on the task ends both its secret card
 // and its turn.
 //
 // Fault that must turn it red: leaving the stopped session's own card out of
@@ -201,7 +199,7 @@ func TestTaskSecretCard2305_StopOnTaskEndsCardAndTurn(t *testing.T) {
 	w.requireClosedCardRefusesAnswer(t, rec.Card.RequestId)
 }
 
-// Row 5 (order-legacy-23 item 6; order-5 step 1): a helper of the chat itself
+// Row 5: a helper of the chat itself
 // (no task) still ends on the first Stop in that chat.
 //
 // Fault that must turn it red: inOtherTaskRun returning true for a helper with
@@ -216,7 +214,7 @@ func TestTaskSecretCard2305_HelperOfChatWithoutTaskEndsOnFirstStop(t *testing.T)
 		"a helper of the chat itself (no task) ends as before on a first Stop")
 }
 
-// Row 6 (order-legacy-23 item 6; order-5 step 1): a chain of parents that
+// Row 6: a chain of parents that
 // cannot be read still ends the card as before, with a warning.
 //
 // Fault that must turn it red: treating an inOtherTaskRun read error as
@@ -235,7 +233,7 @@ func TestTaskSecretCard2305_UnreadableChainEndsCardOnFirstStop(t *testing.T) {
 		"a chain of parents that cannot be read ends the helper's secret card as before, with a warning")
 }
 
-// Item 9 (order-legacy-23): a continued Stop (req.Continue) counts as NOT a
+// A continued Stop (req.Continue) is not a
 // first Stop: the task's secret card ends.
 //
 // Fault that must turn it red: StopRequest.firstStop() ignoring req.Continue

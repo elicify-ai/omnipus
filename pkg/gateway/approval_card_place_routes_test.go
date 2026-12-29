@@ -254,7 +254,7 @@ func TestApprovalCardPlaceOrdinaryHelperKeepsChatAndTimeLimit(t *testing.T) {
 // A question the task asks itself still belongs to the task's chat; moving
 // approval cards must not move either this question or its notification.
 // An isolated task run is its own audience; boot-wired question routing
-// must keep its card and notification in its own chat (Order 29b, ADR-053 D2).
+// must keep its card and notification in its own chat (ADR-053 D2).
 func TestApprovalCardPlaceRunQuestionKeepsRunChat(t *testing.T) {
 	question := "Which report should I prepare?"
 	worker := l11263Script(l11263Call("placement-question", tools.AskUserQuestionToolName, map[string]any{

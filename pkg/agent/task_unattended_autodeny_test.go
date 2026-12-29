@@ -10,7 +10,7 @@
 //
 // Before this fix, TaskTriggerScheduler.RunScheduled -> TaskExecutor.
 // ExecuteTask -> processTaskDirect never set AutoDenyAsk on the dispatched
-// turn's processOptions, so an always-ask tool (delete_task) opened a live
+// turn's processOptions, so an Ask-policy call to delete_task opened a live
 // approval card and stalled a headless run indefinitely if nobody happened to
 // be watching, or silently reached a human "who happened to be online" if
 // someone was — audit showed tool.policy.deny.attempted with context="user"
