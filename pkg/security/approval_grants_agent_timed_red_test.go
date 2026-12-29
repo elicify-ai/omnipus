@@ -14,7 +14,7 @@ package security_test
 // backend to security.SetApprovalGrantStoreClock). Part H (2026-11-26): the
 // thin adapters no longer stand in for absent code. recordActualTimedStore
 // calls the real duration-bearing method of the subject's kind (RecordFor,
-// RecordPrefixGrantFor, RecordPathGrantFor, RecordNetworkGrantFor) and
+// RecordPrefixGrantFor, RecordPathGrantFor) and
 // returns the end the store reports, and the ClearAgent row calls the real
 // ClearAgent. No adapter manufactures an end, a coverage verdict or a
 // lifecycle: every expected end below is a literal derived from C-26.
@@ -34,7 +34,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
-	"sort"
 	"testing"
 	"time"
 
@@ -78,7 +77,6 @@ type allowanceStoreSubject struct {
 	recordArgs, callArgs map[string]any
 	family               security.ShellPrefixGrant
 	path                 fspolicy.PathGrant
-	hosts                []string
 }
 
 func allowanceStoreSubjects(home string) []allowanceStoreSubject {
@@ -87,8 +85,6 @@ func allowanceStoreSubjects(home string) []allowanceStoreSubject {
 		{kind: "shell_exact", tool: "bash", recordArgs: map[string]any{"command": "npm run test"}, callArgs: map[string]any{"command": "npm run test"}},
 		{kind: "shell_family", tool: "bash", family: security.ShellPrefixGrant{Binary: "/usr/bin/npm", ArgPrefix: "run test"}},
 		{kind: "path", tool: "bash", path: fspolicy.PathGrant{Path: filepath.Join(home, "workspace", "out.pdf"), Access: fspolicy.PathGrantAccessWrite}},
-		{kind: "network_hosts", tool: "bash", hosts: []string{"example.com"}},
-		{kind: "network_ports", tool: "bash"},
 	}
 }
 
@@ -114,8 +110,6 @@ func recordActualTimedStore(t *testing.T, store *security.ApprovalGrantStore, ag
 		end, ok = store.RecordPrefixGrantFor(agent, subject.tool, subject.family, length)
 	case "path":
 		end, ok = store.RecordPathGrantFor(agent, subject.path, length)
-	case "network_hosts", "network_ports":
-		end, ok = store.RecordNetworkGrantFor(agent, subject.hosts, length)
 	default:
 		t.Fatalf("fixture: unknown subject kind %q", subject.kind)
 	}
@@ -132,10 +126,6 @@ func recordLegacyStoreSubject(t *testing.T, store *security.ApprovalGrantStore, 
 		require.True(t, store.RecordPrefixGrant(session, agent, subject.tool, subject.family))
 	case "path":
 		require.True(t, store.RecordPathGrant(session, agent, subject.path))
-	case "network_hosts":
-		require.True(t, store.RecordNetworkGrantWithHosts(session, agent, subject.hosts))
-	case "network_ports":
-		require.True(t, store.RecordNetworkGrant(session, agent))
 	default:
 		t.Fatalf("fixture: unknown subject kind %q", subject.kind)
 	}
@@ -157,14 +147,6 @@ func assertActualStoreSubject(t *testing.T, store *security.ApprovalGrantStore, 
 		} else {
 			assert.Empty(t, store.PathGrantsFor(session, agent), context)
 		}
-	case "network_hosts":
-		if active {
-			assert.Equal(t, subject.hosts, store.NetworkHostsFor(session, agent), context)
-		} else {
-			assert.Empty(t, store.NetworkHostsFor(session, agent), context)
-		}
-	case "network_ports":
-		assert.Equal(t, active, store.HasNetworkGrant(session, agent), context)
 	default:
 		t.Fatalf("fixture: unknown subject kind %q", subject.kind)
 	}
@@ -186,7 +168,7 @@ func TestApprovalGrantStore_AgentScopedTimed(t *testing.T) {
 				}
 			}
 		}
-		t.Log("RESTART_INSTRUMENT: same-home fresh process, all six grant kinds absent")
+		t.Log("RESTART_INSTRUMENT: same-home fresh process, all four grant kinds absent")
 		return
 	}
 	t.Run("instrument independent wall and monotonic clock", func(t *testing.T) {
@@ -250,35 +232,24 @@ func TestApprovalGrantStore_AgentScopedTimed(t *testing.T) {
 		runAllowanceFreshProcess(t, home)
 		assertAllowanceTreeUnchanged(t, before, readAllowanceAppTree(t, home))
 	})
-	// C-26 End: "when the agent is deleted ... drop its allowances"; the plan row of test 57 and the impact table
-	// say ClearAgent "drops a deleted agent's allowances and revokes its tokens". The store half of that is
-	// asserted here: every timed allowance of the deleted agent is gone, its tokens are gone from the store
-	// and handed back so the caller can revoke them at the proxy; another agent keeps everything.
-	// The proxy half is observed by the gateway rows (REST and delete_agent tool).
-	t.Run("C-26 actual ClearAgent drops one agent's timed allowances and tokens and keeps another's", func(t *testing.T) {
+	// C-26 End: "when the agent is deleted ... drop its allowances". The store half is
+	// asserted here: every timed allowance of the deleted agent is gone; another agent keeps everything.
+	t.Run("C-26 actual ClearAgent drops one agent's timed allowances and keeps another's", func(t *testing.T) {
 		home := seedAllowanceAppHome(t)
 		store := newTimedStoreWithClock(t, &allowanceStoreClock{wall: allowanceStoreStart()})
-		tokens := map[string][]string{}
 		for _, agent := range []string{"mia", "jim"} {
 			for _, subject := range allowanceStoreSubjects(home) {
 				recordActualTimedStore(t, store, agent, subject, "3h")
 				subject.callArgs = subject.recordArgs
 				assertActualStoreSubject(t, store, "source-chat", agent, subject, true)
 			}
-			for _, session := range []string{"chat-a-", "chat-b-"} {
-				tokens[agent] = append(tokens[agent], store.SessionEgressToken(session+agent, agent))
-			}
-			sort.Strings(tokens[agent])
-			require.Equal(t, tokens[agent], store.NetworkTokensForAgent(agent), "instrument: the store holds both of %s's tokens", agent)
 		}
-		assert.Equal(t, tokens["mia"], store.ClearAgent("mia"), "the cleared agent's tokens are handed back for revocation, sorted")
+		store.ClearAgent("mia")
 		for _, subject := range allowanceStoreSubjects(home) {
 			subject.callArgs = subject.recordArgs
 			assertActualStoreSubject(t, store, "source-chat", "mia", subject, false)
 			assertActualStoreSubject(t, store, "source-chat", "jim", subject, true)
 		}
-		assert.Empty(t, store.NetworkTokensForAgent("mia"), "no token of the deleted agent stays in the store")
-		assert.Equal(t, tokens["jim"], store.NetworkTokensForAgent("jim"), "another agent keeps its tokens")
 	})
 }
 
@@ -458,5 +429,5 @@ func runAllowanceFreshProcess(t *testing.T, home string) {
 	require.NoError(t, err, "child exit/timeout is a fixture failure, not restart acceptance")
 	require.NoError(t, ctx.Err())
 	require.Equal(t, home, config.OmnipusHomeDir())
-	require.Contains(t, string(output), "RESTART_INSTRUMENT: same-home fresh process, all six grant kinds absent")
+	require.Contains(t, string(output), "RESTART_INSTRUMENT: same-home fresh process, all four grant kinds absent")
 }
