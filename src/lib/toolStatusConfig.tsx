@@ -72,7 +72,7 @@ export function statusDot(colorClass: string): ReactNode {
 
 // ── Inline style — ToolCallBadge, GenericToolCall ─────────────────────────────
 
-export type ToolBadgeStatus = 'running' | 'success' | 'error' | 'cancelled'
+export type ToolBadgeStatus = 'running' | 'success' | 'error' | 'cancelled' | 'unfinished'
 
 export interface ToolBadgeStatusConfig { // not-wire-format: SPA-internal render config for the "inline" tool-badge status indicator (indicator node, label text) consumed only by ToolCallBadge/GenericToolCall — never serialized
   /** An 8px status dot (via statusDot) for terminal states, or the spinning
@@ -129,6 +129,12 @@ export function getToolBadgeStatusConfig(
       return {
         indicator: statusDot('bg-[var(--color-error)]'),
         label: 'Failed',
+      }
+    case 'unfinished':
+      // Part of the call went through (a dialog cut it short): no success, no failure.
+      return {
+        indicator: statusDot('bg-[var(--color-warning)]'),
+        label: 'Not finished',
       }
     case 'cancelled':
       return cancelledVariant === 'muted'

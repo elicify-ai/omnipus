@@ -66,10 +66,8 @@ func (c *cancelTracker) count(id target.ID) int {
 }
 
 // trackedTabFactory mirrors tabs_test.go's fakeTabFactory (a real-but-
-// undialed chromedp context — installTargetListenerLocked's
-// chromedp.ListenTarget panics on anything that isn't FromContext-
-// recognizable, so the fake can't just be a bare context.WithCancel), but
-// records cancel invocations per target ID instead of one aggregate counter.
+// undialed chromedp context, as in production), but records cancel invocations
+// per target ID instead of one aggregate counter.
 func trackedTabFactory(tracker *cancelTracker) func(context.Context, target.ID) (*tabEntry, error) {
 	var n int64
 	return func(_ context.Context, targetID target.ID) (*tabEntry, error) {
@@ -571,10 +569,10 @@ func TestReapIdleSessions_Idempotent_SurvivingTabsUnaffectedBySecondSweep(t *tes
 // invokes one tabEntry's cancel more than once) and, worse, isn't even safe
 // to model directly — chromedp.NewContext's returned CancelFunc is NOT a
 // plain, idempotent stdlib context.CancelFunc despite superficially looking
-// like one: on a "first" context (chromedp.go:122-220) its second
-// invocation blocks forever on `<-c.allocated` (chromedp.go:217), because
+// like one: on a "first" context its second
+// invocation blocks forever on `<-c.allocated`, because
 // the buffered allocation token was already drained by the first call and
-// nothing ever refills it outside a real chromedp.Run(). A first draft of
+// nothing ever refills it outside a real runTab(). A first draft of
 // this test called the wrapper twice and hung for the full test timeout —
 // confirmed by reproducing it and reading the chromedp source, not assumed.
 //

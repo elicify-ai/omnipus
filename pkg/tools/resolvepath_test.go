@@ -845,17 +845,13 @@ func TestResolvePath_MidStringDotDotReentry_Read_NowOpen(t *testing.T) {
 // merges two call sites incorrectly) fails this test immediately rather
 // than only surfacing once the P2 ask-flow starts keying off op for real.
 //
-// Re-pointed 2026-09-24 (ADR-092 D9 Auto path check): read_file, write_file,
-// list_directory, edit_file/append_file and send_file no longer call
-// ResolvePathAllowingPatterns directly — they now go through
-// resolveAutoCheckedPath (auto_approve.go), which wraps that same
-// ResolvePathAllowingPatterns call with the post-resolution RecheckAutoPin
-// step and passes the identical, still-correct FSOp value straight through.
-// browser_screenshot's own call site was reworded from a literal
-// "browser_screenshot" tool name and a `filename` parameter to t.Name() and
-// screenshotFilename() in the same lane (still FSOpWrite, unchanged
-// semantics) — see 8c4e33e07/88df6af3a. These snippets are re-pointed to
-// that new, equally strict form; none of the pinned FSOp values changed.
+// #2305 §1 removed the Auto-approve pin; the tools call
+// ResolvePathAllowingPatterns directly with the same FSOp value (read_file
+// and list_directory in filesystem.go, write_file in filesystem.go,
+// edit_file/append_file in edit.go, send_file in send_file.go).
+// browser_screenshot delegates its save to page_picture.go::saveInWorkFolder.
+// Pin both that delegation and the helper's FSOpWrite call: a correct helper
+// that the screenshot no longer uses must not make this guard pass.
 func TestGenericTools_PassDocumentedFSOp(t *testing.T) {
 	_, thisFile, _, ok := runtime.Caller(0)
 	if !ok {
@@ -870,7 +866,7 @@ func TestGenericTools_PassDocumentedFSOp(t *testing.T) {
 		tool    string
 		snippet string
 		// family true reads the whole shell*.go family (readShellSourcesForTest)
-		// instead of the single named file, so the pin survives the shell.go
+		// instead of the single named file, so the check survives the shell.go
 		// split moving a call site between siblings.
 		family bool
 	}{
@@ -878,26 +874,25 @@ func TestGenericTools_PassDocumentedFSOp(t *testing.T) {
 			dir:     toolsDir,
 			file:    "filesystem.go",
 			tool:    "read_file",
-			snippet: `resolveAutoCheckedPath(ctx, policy, t.Name(), FSOpRead, path, t.patterns, fspolicy.PathGrantAccessRead)`,
+			snippet: `ResolvePathAllowingPatterns(ctx, policy, t.Name(), "", FSOpRead, path, t.patterns)`,
 		},
 		{
 			dir:     toolsDir,
 			file:    "filesystem.go",
 			tool:    "write_file",
-			snippet: `resolveAutoCheckedPath(ctx, policy, t.Name(), FSOpWrite, path, t.patterns, fspolicy.PathGrantAccessWrite)`,
+			snippet: `ResolvePathAllowingPatterns(ctx, policy, t.Name(), "", FSOpWrite, path, t.patterns)`,
 		},
 		{
 			dir:     toolsDir,
 			file:    "filesystem.go",
 			tool:    "list_directory",
-			snippet: `resolveAutoCheckedPath(ctx, policy, t.Name(), FSOpList, path, t.patterns, fspolicy.PathGrantAccessRead)`,
+			snippet: `ResolvePathAllowingPatterns(ctx, policy, t.Name(), "", FSOpList, path, t.patterns)`,
 		},
 		{
-			dir:  toolsDir,
-			file: "edit.go",
-			tool: "edit_file / append_file",
-			snippet: "resolveAutoCheckedPath(ctx, policy, t.Name(), FSOpWrite, path, t.patterns,\n" +
-				"\t\tfspolicy.PathGrantAccessRead|fspolicy.PathGrantAccessWrite)",
+			dir:     toolsDir,
+			file:    "edit.go",
+			tool:    "edit_file / append_file",
+			snippet: `ResolvePathAllowingPatterns(ctx, policy, t.Name(), "", FSOpWrite, path, t.patterns)`,
 		},
 		{
 			// FR-2.3a (ADR-063 / spec unified-file-access-and-mounts):
@@ -907,7 +902,7 @@ func TestGenericTools_PassDocumentedFSOp(t *testing.T) {
 			dir:     toolsDir,
 			file:    "send_file.go",
 			tool:    "send_file",
-			snippet: `resolveAutoCheckedPath(ctx, policy, t.Name(), FSOpSend, path, t.allowPaths, fspolicy.PathGrantAccessRead)`,
+			snippet: `ResolvePathAllowingPatterns(ctx, policy, t.Name(), "", FSOpSend, path, t.allowPaths)`,
 		},
 		{
 			dir:     toolsDir,
@@ -924,9 +919,15 @@ func TestGenericTools_PassDocumentedFSOp(t *testing.T) {
 		},
 		{
 			dir:     browserDir,
-			file:    "tools.go",
+			file:    "page_picture.go",
 			tool:    "browser_screenshot",
-			snippet: `tools.ResolvePath(ctx, policy, t.Name(), "", tools.FSOpWrite, screenshotFilename())`,
+			snippet: `tools.ResolvePath(ctx, policy, tool, "", tools.FSOpWrite, name)`,
+		},
+		{
+			dir:     browserDir,
+			file:    "tool_screenshot.go",
+			tool:    "browser_screenshot delegates the save",
+			snippet: `saveInWorkFolder(ctx, t.Name(), scope.files, name, data)`,
 		},
 		// "workspace_read (REST handler)" (pkg/gateway/rest_workspace.go
 		// HandleWorkspace, FR-2.3c) is deliberately NOT pinned here anymore.

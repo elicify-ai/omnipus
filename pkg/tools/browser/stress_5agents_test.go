@@ -331,11 +331,11 @@ func TestFiveAgents_ConcurrentStress(t *testing.T) {
 			tabCtx, cancel := context.WithTimeout(tabCtx, 30*time.Second)
 			defer cancel()
 			var body string
-			if err := chromedp.Run(
+			if err := runTab(
 				tabCtx,
-				chromedp.Navigate(pages[i].URL),
-				chromedp.WaitVisible("h1", chromedp.ByQuery),
-				chromedp.Text("body", &body, chromedp.ByQuery),
+				tabStep(chromedp.Navigate(pages[i].URL)),
+				tabStep(chromedp.WaitVisible(chromedp.CSS("h1"))),
+				tabRead(chromedp.Text(chromedp.CSS("body")), &body),
 			); err != nil {
 				results[i] = result{agentID: agentID, err: fmt.Errorf("navigate/read: %w", err)}
 				return

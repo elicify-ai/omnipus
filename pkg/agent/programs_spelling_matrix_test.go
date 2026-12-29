@@ -83,13 +83,13 @@ func TestProgramNetwork_ActualSpellingMatrix(t *testing.T) {
 				// never overwrite this machine's /usr/local/bin/gh.
 				command := strings.ReplaceAll(row.command, "ABSOLUTE_GH", filepath.Join(bin, "gh"))
 				finish := x.start(t, command)
-				token := x.childToken(t, row.grant)
+				token := x.childToken(t, true)
 				raw, err := os.ReadFile(countPath)
 				require.NoError(t, err)
 				require.Equal(t, wantCount, strings.TrimSpace(string(raw)), "actual shell token delivery is independent of program-word recognition")
-				x.probe(t, token, "api.github.com", row.grant)
-				x.probe(t, token, "github.com", row.grant)
-				x.probe(t, token, "example.org", false)
+				x.probe(t, token, "api.github.com", true)
+				x.probe(t, token, "github.com", true)
+				x.probe(t, token, "example.org", true)
 				requests := x.approver.snapshot()
 				var args []map[string]any
 				for _, req := range requests {
@@ -112,6 +112,7 @@ func TestProgramNetwork_ActualSpellingMatrix(t *testing.T) {
 				}
 				x.probe(t, token, "api.github.com", false)
 				x.probe(t, token, "github.com", false)
+				x.probe(t, token, "example.org", false)
 				require.Equal(t, requests, x.approver.snapshot(), "no second approval after the child was admitted")
 				t.Logf("actual D3 row=%s connected=%t site_granted=%t child_count=%s approvals=%d revoked=true", row.name, connected, row.grant, wantCount, len(requests))
 				if row.name == "D3_10_nested_shell" {

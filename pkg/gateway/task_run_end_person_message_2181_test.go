@@ -78,7 +78,7 @@ func TestTaskRunEnd2181_PersonMessageWhileRunEnds_RunIsRevived(t *testing.T) {
 	t.Cleanup(releaseOnce)
 	h.api.taskExecutor.SetMainSessionResolver(res)
 
-	created := h.createTask(t, "")
+	created := h.createCheckedTask2305(t)
 	res.mu.Lock()
 	res.taskID = created.Id
 	res.mu.Unlock()

@@ -38,16 +38,27 @@ import (
 // bearer authentication has attached the user and the CLI-token marker.
 func RequirePersonSession(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if reason := personSessionRefusal(r); reason != "" {
-			slog.Warn("gateway.person_session_required",
-				"path", pathredact.RequestPath(r.URL.Path),
-				"remote_addr", r.RemoteAddr,
-				"reason", reason)
-			writePersonSessionRefusal(w)
-			return
+		if AdmitPersonSession(w, r) {
+			next(w, r)
 		}
-		next(w, r)
 	}
+}
+
+// AdmitPersonSession is RequirePersonSession's check for a handler that needs
+// a signed-in person only for part of its requests, such as one field of a
+// body. It reports true for a signed-in person; otherwise it has answered 403
+// and the handler must stop.
+func AdmitPersonSession(w http.ResponseWriter, r *http.Request) bool {
+	reason := personSessionRefusal(r)
+	if reason == "" {
+		return true
+	}
+	slog.Warn("gateway.person_session_required",
+		"path", pathredact.RequestPath(r.URL.Path),
+		"remote_addr", r.RemoteAddr,
+		"reason", reason)
+	writePersonSessionRefusal(w)
+	return false
 }
 
 // personSessionRefusal returns the log reason for refusing r, or "" when r

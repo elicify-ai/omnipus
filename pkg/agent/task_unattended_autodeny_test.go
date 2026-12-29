@@ -18,9 +18,8 @@
 //
 // These tests drive the real dispatch primitives end to end (no test seam
 // stands in for the AutoDenyAsk propagation itself):
-//   - TestTaskTrigger_RunScheduled_StampsAutoDenyAsk proves the exact D-08
-//     entry point (TaskTriggerScheduler.RunScheduled) now stamps the
-//     headless marker onto the context it hands its dispatch function.
+//   - TestTaskTrigger_RunScheduled_DoesNotStampAutoDenyAsk proves a Calendar
+//     task dispatch no longer sets the blanket approval refusal (#2305 §3).
 //   - TestProcessTaskDirect_UnattendedAskTool_AutoDeniedAtOnce_ZeroApproverCalls
 //     proves an ask-policy tool call made from an unattended dispatch context
 //     (the same context shape RunScheduled/CheckQueuedTasks/
@@ -63,20 +62,18 @@ func (a *countingApproveApprover) RequestApproval(context.Context, PolicyApprova
 	return true, "approved", false
 }
 
-// TestTaskTrigger_RunScheduled_StampsAutoDenyAsk drives a real due-job fire
-// through TaskTriggerScheduler.RunScheduled (the exact D-08 entry point) and
-// asserts the context handed to the dispatch function carries
-// tools.ToolAutoDenyAsk == true. Unlike newTriggerSchedulerForTest's stock
-// dispatchRecorder (which discards ctx), this test's own capturing dispatch
-// function is the ONLY way to observe the stamp task_trigger.go's
-// RunScheduled now applies before calling s.dispatch.
-func TestTaskTrigger_RunScheduled_StampsAutoDenyAsk(t *testing.T) {
+// TestTaskTrigger_RunScheduled_DoesNotStampAutoDenyAsk drives one real
+// due-job fire and observes its dispatch context. #2305 §3 reserves the
+// approval-refusal flag for turns that still refuse; a task can ask.
+func TestTaskTrigger_RunScheduled_DoesNotStampAutoDenyAsk(t *testing.T) {
 	sched, store, clk, _ := newTriggerSchedulerForTest(t)
 
 	var capturedCtx context.Context
+	var dispatchedID string
 	var callCount int
 	sched.dispatch = func(ctx context.Context, taskID string, occurrenceMs *int64) error {
 		capturedCtx = ctx //nolint:fatcontext // Retains an original context for ownership or observation; it does not derive a context from an earlier iteration.
+		dispatchedID = taskID
 		callCount++
 		return nil
 	}
@@ -93,10 +90,10 @@ func TestTaskTrigger_RunScheduled_StampsAutoDenyAsk(t *testing.T) {
 	sched.WaitForLane()
 
 	require.Equal(t, 1, callCount, "expected exactly one dispatch call")
+	require.Equal(t, tsk.ID, dispatchedID, "dispatch belongs to the stored Calendar task")
 	require.NotNil(t, capturedCtx, "dispatch must have been called with a non-nil context")
-	assert.True(t, tools.ToolAutoDenyAsk(capturedCtx),
-		"D-08: a Calendar/task-trigger fire must stamp AutoDenyAsk=true onto the "+
-			"context it hands its dispatch function — RunScheduled has no operator, ever")
+	assert.False(t, tools.ToolAutoDenyAsk(capturedCtx),
+		"#2305 §3: a Calendar task dispatch must not stamp blanket approval refusal")
 }
 
 // TestProcessTaskDirect_UnattendedAskTool_AutoDeniedAtOnce_ZeroApproverCalls

@@ -10,19 +10,16 @@ import (
 	"testing"
 
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/security"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-func TestQ7T35_AlwaysAskMarkIsExactlyTheSpecifiedTool(t *testing.T) {
-	require.Equal(t, []string{"set_channel_outbound"}, AlwaysAskTools, "FR-036: the fixed list has one exact name")
-	require.True(t, IsAlwaysAsk("set_channel_outbound"), "FR-036: WP-0's false shell is not an implemented mark")
-}
-
 func TestQ7T35_AlwaysAskNearMissesAreUnmarked_PositiveControl(t *testing.T) {
+	require.True(t, security.IsExactActionTool("set_channel_outbound"), "#2305 §1: the exact name remains an exact action")
 	for _, name := range []string{"", "connect_channel", "SET_CHANNEL_OUTBOUND", "set_channel_outbound.extra", "set_channel_outbound_", " set_channel_outbound", "set_channel_outbound "} {
 		t.Run(name, func(t *testing.T) {
-			require.False(t, IsAlwaysAsk(name), "FR-036: no prefix, whitespace or case folding for %q", name)
+			require.False(t, security.IsExactActionTool(name), "FR-036: no prefix, whitespace or case folding for %q", name)
 		})
 	}
 }
@@ -35,11 +32,11 @@ func TestQ7T35_StoredPolicyTruthTable(t *testing.T) {
 		god, cleared, control    bool
 	}{
 		{"R01_shipped_ask", "ask", "", "ask", false, false, true},
-		{"R02_GodMode_shipped_ask", "ask", "", "ask", true, false, false},
-		{"R03_hand_edited_allow_off", "allow", "", "ask", false, false, false},
-		{"R03_hand_edited_allow_on", "allow", "", "ask", true, false, false},
+		{"R02_GodMode_shipped_ask", "ask", "", "allow", true, false, false},
+		{"R03_hand_edited_allow_off", "allow", "", "allow", false, false, false},
+		{"R03_hand_edited_allow_on", "allow", "", "allow", true, false, false},
 		{"R04_global_deny_off", "deny", "", "deny", false, false, true},
-		{"R05_global_deny_on", "deny", "", "deny", true, false, false},
+		{"R05_global_deny_on", "deny", "", "allow", true, false, false},
 		{"R06_deny_agent_global_ask_off", "ask", "deny", "deny", false, false, true},
 		{"R06_deny_agent_global_ask_on", "ask", "deny", "deny", true, false, true},
 		{"R06_deny_agent_global_allow_off", "allow", "deny", "deny", false, false, true},
@@ -47,19 +44,19 @@ func TestQ7T35_StoredPolicyTruthTable(t *testing.T) {
 		{"R06_deny_agent_global_deny_off", "deny", "deny", "deny", false, false, true},
 		{"R06_deny_agent_global_deny_on", "deny", "deny", "deny", true, false, true},
 		{"R07_ask_agent_global_ask_off", "ask", "ask", "ask", false, false, true},
-		{"R07_ask_agent_global_ask_on", "ask", "ask", "ask", true, false, true},
+		{"R07_ask_agent_global_ask_on", "ask", "ask", "allow", true, false, true},
 		{"R07_ask_agent_global_allow_off", "allow", "ask", "ask", false, false, true},
-		{"R07_ask_agent_global_allow_on", "allow", "ask", "ask", true, false, true},
+		{"R07_ask_agent_global_allow_on", "allow", "ask", "allow", true, false, true},
 		{"R07b_global_deny_agent_ask_off", "deny", "ask", "deny", false, false, true},
-		{"R07b_global_deny_agent_ask_on", "deny", "ask", "deny", true, false, false},
+		{"R07b_global_deny_agent_ask_on", "deny", "ask", "allow", true, false, false},
 		{"R08_cleared_agent_global_deny_off", "deny", "", "deny", false, true, true},
-		{"R08_cleared_agent_global_deny_on", "deny", "", "deny", true, true, false},
+		{"R08_cleared_agent_global_deny_on", "deny", "", "allow", true, true, false},
 		{"R09_cleared_agent_global_ask_off", "ask", "", "ask", false, true, true},
-		{"R09_cleared_agent_global_ask_on", "ask", "", "ask", true, true, false},
+		{"R09_cleared_agent_global_ask_on", "ask", "", "allow", true, true, false},
 		{"R10_deny_before_Auto_off", "deny", "", "deny", false, false, true},
-		{"R10_deny_before_Auto_on", "deny", "", "deny", true, false, false},
+		{"R10_deny_before_Auto_on", "deny", "", "allow", true, false, false},
 		{"R12_deny_before_grant_off", "deny", "", "deny", false, false, true},
-		{"R12_deny_before_grant_on", "deny", "", "deny", true, false, false},
+		{"R12_deny_before_grant_on", "deny", "", "allow", true, false, false},
 	}
 	for _, row := range rows {
 		name := row.row
@@ -103,11 +100,11 @@ func TestQ7T35_OtherToolsKeepTheGodModeFloor_PositiveControl(t *testing.T) {
 	}
 }
 
-func TestQ7T35_AutoClassificationHasAnExplicitAskEntry(t *testing.T) {
+func TestQ7T35_AutoClassificationHasAnExplicitRunsEntry(t *testing.T) {
 	class, present := AutoApproveClassTable()["set_channel_outbound"]
-	require.True(t, present, "FR-032/T-10 R11: an unknown-name fallback must not masquerade as explicit AutoAsks registration")
-	require.Equal(t, AutoAsks, class)
+	require.True(t, present, "FR-032/T-10 R11: an unknown-name fallback must not masquerade as explicit AutoRuns registration")
+	require.Equal(t, AutoRuns, class)
 	verdict := ClassifyAutoApprove(context.Background(), "set_channel_outbound", nil, nil)
-	require.False(t, verdict.Run, "FR-033: Auto cannot settle this call")
-	require.Equal(t, AutoVerdictClassAsks, verdict.Class)
+	require.True(t, verdict.Run, "#2305 FR-001: Auto settles this call")
+	require.Equal(t, AutoVerdictClassRuns, verdict.Class)
 }

@@ -11693,6 +11693,7 @@ const (
 	SecretNameEntryKindProgram           SecretNameEntryKind = "program"
 	SecretNameEntryKindProviderKey       SecretNameEntryKind = "provider_key"
 	SecretNameEntryKindUnbound           SecretNameEntryKind = "unbound"
+	SecretNameEntryKindWebsiteLogin      SecretNameEntryKind = "website_login"
 )
 
 // Valid indicates whether the value is a known member of the SecretNameEntryKind enum.
@@ -11712,6 +11713,8 @@ func (e SecretNameEntryKind) Valid() bool {
 		return true
 	case SecretNameEntryKindUnbound:
 		return true
+	case SecretNameEntryKindWebsiteLogin:
+		return true
 	default:
 		return false
 	}
@@ -11726,6 +11729,8 @@ const (
 	SecretNameEntryRecipientKindProgram           SecretNameEntryRecipientKind = "program"
 	SecretNameEntryRecipientKindProviderKey       SecretNameEntryRecipientKind = "provider_key"
 	SecretNameEntryRecipientKindUnbound           SecretNameEntryRecipientKind = "unbound"
+	SecretNameEntryRecipientKindWebsiteLogin      SecretNameEntryRecipientKind = "website_login"
+	SecretNameEntryRecipientKindWebsiteStep       SecretNameEntryRecipientKind = "website_step"
 )
 
 // Valid indicates whether the value is a known member of the SecretNameEntryRecipientKind enum.
@@ -11744,6 +11749,10 @@ func (e SecretNameEntryRecipientKind) Valid() bool {
 	case SecretNameEntryRecipientKindProviderKey:
 		return true
 	case SecretNameEntryRecipientKindUnbound:
+		return true
+	case SecretNameEntryRecipientKindWebsiteLogin:
+		return true
+	case SecretNameEntryRecipientKindWebsiteStep:
 		return true
 	default:
 		return false
@@ -11774,6 +11783,7 @@ func (e SecretNameEntryState) Valid() bool {
 // Defines values for SecretRequestStateState.
 const (
 	SecretRequestStateStateCancelled   SecretRequestStateState = "cancelled"
+	SecretRequestStateStateExpired     SecretRequestStateState = "expired"
 	SecretRequestStateStateInterrupted SecretRequestStateState = "interrupted"
 	SecretRequestStateStatePending     SecretRequestStateState = "pending"
 	SecretRequestStateStateRefused     SecretRequestStateState = "refused"
@@ -11785,6 +11795,8 @@ const (
 func (e SecretRequestStateState) Valid() bool {
 	switch e {
 	case SecretRequestStateStateCancelled:
+		return true
+	case SecretRequestStateStateExpired:
 		return true
 	case SecretRequestStateStateInterrupted:
 		return true
@@ -14515,9 +14527,8 @@ func (e ToolPolicyChangesSet) Valid() bool {
 
 // Defines values for ToolRegistryEntryAutoApprove.
 const (
-	ToolRegistryEntryAutoApproveAsks       ToolRegistryEntryAutoApprove = "asks"
-	ToolRegistryEntryAutoApproveRuns       ToolRegistryEntryAutoApprove = "runs"
-	ToolRegistryEntryAutoApproveRunsIfArgs ToolRegistryEntryAutoApprove = "runs_if_args"
+	ToolRegistryEntryAutoApproveAsks ToolRegistryEntryAutoApprove = "asks"
+	ToolRegistryEntryAutoApproveRuns ToolRegistryEntryAutoApprove = "runs"
 )
 
 // Valid indicates whether the value is a known member of the ToolRegistryEntryAutoApprove enum.
@@ -14526,8 +14537,6 @@ func (e ToolRegistryEntryAutoApprove) Valid() bool {
 	case ToolRegistryEntryAutoApproveAsks:
 		return true
 	case ToolRegistryEntryAutoApproveRuns:
-		return true
-	case ToolRegistryEntryAutoApproveRunsIfArgs:
 		return true
 	default:
 		return false
@@ -19940,7 +19949,7 @@ type EvidenceRecord struct {
 	// Output Redacted, size-capped captured output (default cap e.g. 64 KiB). See `truncated`.
 	Output string `json:"output"`
 
-	// PolicyDenied True when the assignee's effective `bash` policy for this command was `deny`, or `ask` (which resolves to deny unattended) — criterion is scored `unmet` (fail-closed, ADR D2 rule 2).
+	// PolicyDenied True when the assignee's effective `bash` policy for this command was `deny`, or `ask` without Auto-approve or God Mode, because nobody can answer a check. The check of a task with ask_before_approval_steps off runs as under Auto-approve, also where the global switch is off. The criterion is scored `unmet` (fail-closed, ADR D2 rule 2).
 	PolicyDenied bool `json:"policy_denied"`
 
 	// RecordedAt RFC 3339 UTC timestamp when this evidence was recorded.
@@ -19954,18 +19963,6 @@ type EvidenceRecord struct {
 
 	// Truncated True when `output` was cut to the size cap; a `"...[truncated N bytes]"` marker is appended in that case.
 	Truncated bool `json:"truncated"`
-}
-
-// ExecProxyStatus Runtime state of the exec SSRF proxy returned by GET /api/v1/security/exec-proxy-status (SEC-28).
-type ExecProxyStatus struct {
-	// Address Bound address in "host:port" format. Present only when running is true. Backend handler enforces this invariant; OpenAPI 3.0.3 cannot express conditional required fields.
-	Address *string `json:"address,omitempty"`
-
-	// Enabled Whether the exec proxy is configured to run (cfg.Tools.Exec.EnableProxy).
-	Enabled bool `json:"enabled"`
-
-	// Running Whether the proxy listener is currently bound and running.
-	Running bool `json:"running"`
 }
 
 // ExecutorCommandPreviewRequest Stateless request to preview the REAL command line Omnipus would spawn for a subagent_3p external-CLI worker with these settings — computed by calling the same buildArgs() logic each driver uses at real dispatch time (pkg/agent/runner/driver_{claude,codex,opencode}.go via the BuildClaudeArgs/BuildCodexArgs/BuildOpencodeArgs cross-package export), not a hand-maintained approximation. Body-driven and agent-agnostic (mirrors POST /system/cli-validate), so it needs no existing agent id. The web app uses it for the command preview on an existing external worker's Runtime tab. There is no cli_path member (T11 C-B1): the program for the CLI is the path a person saved in Settings -> Third-party agents, and a request that carries cli_path is refused with 400 in every inbound-validation mode.
@@ -24934,7 +24931,7 @@ type PackageImportPreview struct {
 	// StagingId ID of the staged upload; pass it to the apply operation.
 	StagingId string `json:"staging_id"`
 
-	// Warnings Items the import changes or leaves out (for example skill_dropped, mcp_binding_dropped, tool_policy_tightened, provider_not_configured, field_not_carried, unfinished_import_found).
+	// Warnings Items the import changes or leaves out (for example skill_dropped, mcp_binding_dropped, provider_not_configured, field_not_carried, unfinished_import_found).
 	Warnings []struct {
 		// Code Machine-readable warning code.
 		Code string `json:"code"`
@@ -25195,7 +25192,7 @@ type PackageImportResult struct {
 	// UndoUntil Until when "Undo this import" is offered: the apply time plus the server's UndoWindow of 7 days (founder Q139).
 	UndoUntil *time.Time `json:"undo_until,omitempty"`
 
-	// Warnings Items the import changed or left out. code is a free string; each warning carries a plain-language message written by the server. Codes emitted today - changed_since_preview: the install changed after the preview, the import used the current state; main_chat_pending: an imported agent's main chat could not be created yet; audit_off: audit logging was switched off when the import ran, so nothing was written to the audit log; audit_failed: audit logging was on but the write failed (never both, CA ruling 70); skill_bound_local: an agent uses the skill of the same name already installed here; skill_dropped: an agent's skill is neither in the package nor installed here, so it is left out; skill_renamed: a skill was added under a new name because the name was taken here; skill_kept_yours: the skill installed here differs from the package and is kept as it is; connector_renamed: a connector was added under a new name because the name was taken here; mcp_binding_dropped: connector assignments are not imported; tool_policy_dropped: tool policies for tools this install does not have were left out; tool_policy_tightened: an allow on an always-ask tool became ask; provider_not_configured: the agent's model provider is not set up here; field_not_carried: a legacy field was left out; runtime_settings_removed: a worker's environment overrides and extra CLI arguments were not imported; memory_kept_yours: memory files already here were kept as they are; member_not_available: team members not on this install were left out with their delegation lines; member_not_allowed: team members not allowed on this workspace's team were left out with their delegation lines; member_unaccounted: team members not part of this import were left out with their delegation lines; heartbeats_off: team members' heartbeats arrive turned off; delegation_depth_lowered: delegation lines deeper than this install allows were shortened to its limit; after_commit_failed: the import is complete but a finishing step for an item did not run; result_unavailable: an item's result could not be read, the list shows the plan.
+	// Warnings Items the import changed or left out. code is a free string; each warning carries a plain-language message written by the server. Codes emitted today - changed_since_preview: the install changed after the preview, the import used the current state; main_chat_pending: an imported agent's main chat could not be created yet; audit_off: audit logging was switched off when the import ran, so nothing was written to the audit log; audit_failed: audit logging was on but the write failed (never both, CA ruling 70); skill_bound_local: an agent uses the skill of the same name already installed here; skill_dropped: an agent's skill is neither in the package nor installed here, so it is left out; skill_renamed: a skill was added under a new name because the name was taken here; skill_kept_yours: the skill installed here differs from the package and is kept as it is; connector_renamed: a connector was added under a new name because the name was taken here; mcp_binding_dropped: connector assignments are not imported; tool_policy_dropped: tool policies for tools this install does not have were left out; provider_not_configured: the agent's model provider is not set up here; field_not_carried: a legacy field was left out; runtime_settings_removed: a worker's environment overrides and extra CLI arguments were not imported; memory_kept_yours: memory files already here were kept as they are; member_not_available: team members not on this install were left out with their delegation lines; member_not_allowed: team members not allowed on this workspace's team were left out with their delegation lines; member_unaccounted: team members not part of this import were left out with their delegation lines; heartbeats_off: team members' heartbeats arrive turned off; delegation_depth_lowered: delegation lines deeper than this install allows were shortened to its limit; after_commit_failed: the import is complete but a finishing step for an item did not run; result_unavailable: an item's result could not be read, the list shows the plan.
 	Warnings []struct {
 		// Code Machine-readable warning code.
 		Code string `json:"code"`
@@ -25592,7 +25589,7 @@ type PendingRestartEntry struct {
 	// AppliedValue Value currently in force. For "restart_required", the boot-time snapshot value; for "apply_failed", the value still in force, or null when unknown.
 	AppliedValue interface{} `json:"applied_value"`
 
-	// Key Dotted config key path (e.g. "sandbox.mode", "gateway.port"). Restart-gated keys: sandbox.mode, sandbox.audit_log, sandbox.allowed_paths, sandbox.workspace_path_guard, session.dm_scope, gateway.host, gateway.port, gateway.public_url, tools.run_in_workspace.warmup_timeout_seconds, sandbox.filesystem_model, tools.exec.enable_proxy, security.platform_auth.issuer, security.platform_auth.client_id, security.platform_auth.instance_id, security.platform_auth.keys. For reason "apply_failed", the key is a hot-reloaded key whose last save did not apply since boot (for example sandbox.prompt_injection_level, a rate limit, or a key named in a saved_not_refreshed answer). God Mode keys never appear.
+	// Key Dotted config key path (e.g. "sandbox.mode", "gateway.port"). Restart-gated keys: sandbox.mode, sandbox.audit_log, sandbox.allowed_paths, sandbox.workspace_path_guard, session.dm_scope, gateway.host, gateway.port, gateway.public_url, tools.run_in_workspace.warmup_timeout_seconds, sandbox.filesystem_model, security.platform_auth.issuer, security.platform_auth.client_id, security.platform_auth.instance_id, security.platform_auth.keys. For reason "apply_failed", the key is a hot-reloaded key whose last save did not apply since boot (for example sandbox.prompt_injection_level, a rate limit, or a key named in a saved_not_refreshed answer). God Mode keys never appear.
 	Key string `json:"key"`
 
 	// PersistedValue Value currently on disk (what will be applied after restart). Read from config.json at request time.
@@ -28039,16 +28036,13 @@ type RunnerTestResponseReason string
 
 // SandboxConfig Sandbox configuration returned by GET /api/v1/security/sandbox-config and as part of PUT /api/v1/security/sandbox-config responses.
 type SandboxConfig struct {
-	// AllowNetworkOutbound Whether outbound network access is permitted from the sandbox.
-	AllowNetworkOutbound *bool `json:"allow_network_outbound,omitempty"`
-
 	// AllowedPaths File system paths the sandboxed process may access. Empty array means use only default allowed paths.
 	AllowedPaths *[]string `json:"allowed_paths,omitempty"`
 
 	// AppliedMode The mode the gateway is currently enforcing. Differs from `mode` when the operator saved a change but has not restarted yet.
 	AppliedMode *string `json:"applied_mode,omitempty"`
 
-	// AutoApprove ADR-092's global default for Auto-approve (fresh-install default: true). Auto is NOT a tool-policy value — every tool, including bash, keeps the ordinary three-value policy ("allow" runs unprompted with none of this machinery, "deny" makes the tool invisible to the agent, "ask" is where Auto applies). For every tool currently resolved to "ask", Auto-approve ON auto-approves the cases the pre-flight/rule matcher can positively clear (ADR-092 D3/D7/D8) and still prompts for everything else; Auto-approve OFF means an "ask" tool always prompts. Auto never touches an "allow" or "deny" tool. [2026-09-24, founder decision] Auto no longer additionally requires an enforcing kernel sandbox: it applies to bash and every other tool whether or not a kernel sandbox is confining spawned children (see SandboxStatus.kernel_sandbox_active, now purely informational for this purpose). Without a kernel sandbox, the D7/D8 pre-flights and the surviving text-based guards are the only checks on what a bash command touches — a disguised command can slip past a text-based check where a kernel boundary would have caught it; this is the accepted, founder-approved risk, not an oversight.
+	// AutoApprove ADR-092's global default for Auto-approve (fresh-install default: true). Auto is NOT a tool-policy value — every tool, including bash, keeps the ordinary three-value policy ("allow" runs unprompted with none of this machinery, "deny" makes the tool invisible to the agent, "ask" is where Auto applies). For every tool currently resolved to "ask", Auto-approve ON runs the call without a prompt, except a call that destroys something and a shell command that an operator's ask rule names; Auto-approve OFF means an "ask" tool always prompts in a chat. Auto never touches an "allow" or "deny" tool. The runs of a task, and the helpers they start, do not follow this switch: Auto-approve is on for them, unless the task has ask_before_approval_steps on or Auto-approve was turned off in the chat of the run. [2026-09-24, founder decision] Auto no longer additionally requires an enforcing kernel sandbox: it applies to bash and every other tool whether or not a kernel sandbox is confining spawned children (see SandboxStatus.kernel_sandbox_active, now purely informational for this purpose). Without a kernel sandbox, the D7/D8 pre-flights and the surviving text-based guards are the only checks on what a bash command touches — a disguised command can slip past a text-based check where a kernel boundary would have caught it; this is the accepted, founder-approved risk, not an oversight.
 	// This is the GLOBAL default only. One narrower scope layers on top, not stored here: a per-chat session modifier (SessionModeUpdateFrame, asyncapi.yaml) that may turn Auto ON OR OFF for that one chat — deliberately allowed to loosen, since a human is present in that session; every other scope in this contract is tighten-only.
 	// Deliberately named `auto_approve`, not `mode` — this schema's existing `mode` field is the unrelated kernel sandbox enforcement mode (off/permissive/enforce); reusing that key for a different value domain would collide. Hot-reloaded, like the rest of this handler's fields — no restart required.
 	AutoApprove *bool `json:"auto_approve,omitempty"`
@@ -28084,7 +28078,7 @@ type SandboxConfig struct {
 	// SsrfEnabled Whether SSRF (server-side request forgery) protection is active.
 	SsrfEnabled *bool `json:"ssrf_enabled,omitempty"`
 
-	// WorkspacePathGuard ADR-068 §6. Whether the bash tool confines filesystem paths to the agent's working directory. This is NOT the kernel sandbox (`mode`) — it is a separate, app-layer guard that runs in-process before any child is spawned, and the two were previously confusable because only the kernel one had a control (UAT defect 002). When true, a WRITE outside the working directory needs an approved workspace mount; reads outside it are allowed either way. Resolves into AgentDefaults.RestrictToWorkspace. Defaults to true (fail-closed) when unset.
+	// WorkspacePathGuard ADR-068 §6. Whether the bash tool confines filesystem paths to the agent's working directory. This is NOT the kernel sandbox (`mode`) — it is a separate, app-layer guard that runs in-process before any child is spawned, and the two were previously confusable because only the kernel one had a control (UAT defect 002). When true, a WRITE outside the working directory needs a folder connected to the workspace; reads outside it are allowed either way. Resolves into AgentDefaults.RestrictToWorkspace. Defaults to true (fail-closed) when unset.
 	WorkspacePathGuard *bool `json:"workspace_path_guard,omitempty"`
 
 	// WorkspacePathGuardEnvOverride True when OMNIPUS_AGENTS_DEFAULTS_RESTRICT_TO_WORKSPACE is set in the gateway's environment and is therefore outranking the saved value. While it is true a change to workspace_path_guard would persist and change nothing at runtime, so the UI must present the control as locked rather than offering a write that silently does nothing.
@@ -28100,9 +28094,6 @@ type SandboxConfigMode string
 
 // SandboxConfigUpdate Partial-update body for PUT /security/sandbox-config. All fields are optional — only fields present in the request are updated. At least one field must be supplied (the server returns 400 otherwise). Flat fields take precedence over nested equivalents when both are present in the same request body. mode and allowed_paths are restart-gated (the response includes requires_restart=true when either changes). ssrf.allow_internal and auto_approve are hot-reloaded. This endpoint is the routing target for ADR-092's global Auto-approve default write (auto_approve below) specifically because it already gates every write behind requireReAuth (see putSandboxConfig -> authenticateAndDecode in pkg/gateway/rest_sandbox_config.go) — the same password step-up God Mode and credential writes use. No new auth mechanism; the requirement is routing the write through this handler rather than a bespoke endpoint that bypasses it.
 type SandboxConfigUpdate struct {
-	// AllowNetworkOutbound Allow agent tool calls to make outbound network connections.
-	AllowNetworkOutbound *bool `json:"allow_network_outbound,omitempty"`
-
 	// AllowedPaths List of host filesystem paths the agent is allowed to read/write. Restart-gated. Must be absolute paths; empty list clears all exceptions.
 	AllowedPaths *[]string `json:"allowed_paths,omitempty"`
 
@@ -28129,7 +28120,7 @@ type SandboxConfigUpdate struct {
 	// SsrfEnabled Enable SSRF (server-side request forgery) protection for HTTP tool calls.
 	SsrfEnabled *bool `json:"ssrf_enabled,omitempty"`
 
-	// WorkspacePathGuard ADR-068 §6. Turns the IN-PROCESS bash workspace path guard on or off. Distinct from `mode`, which is the kernel sandbox — the two are separate boundaries and setting one has no effect on the other (UAT defect 002 was operators expecting otherwise). When true, a WRITE outside the agent's working directory needs an approved workspace mount; reads outside it are allowed either way. Restart-gated: it resolves into AgentDefaults.RestrictToWorkspace at boot. Ignored at runtime while OMNIPUS_AGENTS_DEFAULTS_RESTRICT_TO_WORKSPACE is set, which outranks it — see workspace_path_guard_env_override on the GET response.
+	// WorkspacePathGuard ADR-068 §6. Turns the IN-PROCESS bash workspace path guard on or off. Distinct from `mode`, which is the kernel sandbox — the two are separate boundaries and setting one has no effect on the other (UAT defect 002 was operators expecting otherwise). When true, a WRITE outside the agent's working directory needs a folder connected to the workspace; reads outside it are allowed either way. Restart-gated: it resolves into AgentDefaults.RestrictToWorkspace at boot. Ignored at runtime while OMNIPUS_AGENTS_DEFAULTS_RESTRICT_TO_WORKSPACE is set, which outranks it — see workspace_path_guard_env_override on the GET response.
 	WorkspacePathGuard *bool `json:"workspace_path_guard,omitempty"`
 }
 
@@ -28148,7 +28139,7 @@ type SandboxStatus struct {
 	// AuditOnly True when the sandbox is in permissive (audit-only) mode — policy violations are logged but not blocked.
 	AuditOnly *bool `json:"audit_only,omitempty"`
 
-	// AutoApproveEffective The gateway-wide Auto-approve DEFAULT: exactly the live SandboxConfig.auto_approve value, reported here so the chat-header badge needs no second request. It is NOT combined with kernel_sandbox_active and NOT resolved for any agent or chat (this endpoint has no agent or session context). Auto actually takes effect for a call when the tool resolves to "ask", the resolved Auto-approve for that chat is on (this default, overridden either way by the chat's own modifier — SessionModeUpdatedFrame / SessionStateFrame.auto_approve_modifier), and god_mode_active is false. [2026-09-24, founder decision] Auto no longer also requires kernel_sandbox_active — it now means exactly what the agent loop's autoApproveActive predicate computes (God Mode off, Auto resolved on), independent of kernel enforcement. Badge reading, before the per-agent and per-chat layers are folded in: god_mode_active=true shows "God Mode" whatever the other two fields say; else auto_approve_effective=false shows "Ask"; else kernel_sandbox_active= true shows "Auto"; else kernel_sandbox_active=false shows "Auto — no sandbox" with a warning tooltip (Auto is on and DOES clear "ask" calls for every tool except the shell; a shell command now asks first unless it is read-only or fully covered by an operator allow rule — there is no kernel confining what a disguised command can reach either way). There is no more "Auto → Ask" degraded state: Auto never silently becomes Ask for lack of a kernel sandbox. Always present from this gateway.
+	// AutoApproveEffective The gateway-wide Auto-approve DEFAULT: exactly the live SandboxConfig.auto_approve value, reported here so the chat-header badge needs no second request. It is NOT combined with kernel_sandbox_active and NOT resolved for any agent or chat (this endpoint has no agent or session context). Auto actually takes effect for a call when the tool resolves to "ask", the resolved Auto-approve for that chat is on (this default, overridden either way by the chat's own modifier — SessionModeUpdatedFrame / SessionStateFrame.auto_approve_modifier), and god_mode_active is false. A chat that belongs to a task run, itself or through the helpers above it, does not follow this default: without a choice of its own, Auto is on there. [2026-09-24, founder decision] Auto no longer also requires kernel_sandbox_active — it now means exactly what the agent loop's autoApproveActive predicate computes (God Mode off, Auto resolved on), independent of kernel enforcement. Badge reading, before the per-agent and per-chat layers are folded in: god_mode_active=true shows "God Mode" whatever the other two fields say; else auto_approve_effective=false shows "Ask"; else kernel_sandbox_active= true shows "Auto"; else kernel_sandbox_active=false shows "Auto — no sandbox" with a warning tooltip (Auto is on and clears "ask" calls for the shell too; a shell command asks only if one of its parts visibly destroys something or an operator's ask rule names it — there is no kernel confining what a disguised command can reach either way). There is no more "Auto → Ask" degraded state: Auto never silently becomes Ask for lack of a kernel sandbox. Always present from this gateway.
 	AutoApproveEffective *bool `json:"auto_approve_effective,omitempty"`
 
 	// Available Whether the backend is available on this platform.
@@ -28178,7 +28169,7 @@ type SandboxStatus struct {
 	// KernelLevel Whether the backend can enforce at the kernel level. True for Landlock on Linux 5.13+. False for the fallback (app-level) backend.
 	KernelLevel bool `json:"kernel_level"`
 
-	// KernelSandboxActive Whether a kernel sandbox is confining the processes agents spawn right now (sandbox.TurnPolicyBaseInstalled: the gateway registers a per-turn kernel policy base only once a kernel backend is enforcing for spawned children). Linux: true when Landlock was applied in enforce mode and not degraded (false in permissive mode). macOS: true when the Seatbelt boot profile was installed, so every spawned child is wrapped (policy_applied above reports the gateway's OWN confinement and is documented false on macOS by design). Windows, sandbox mode off, and the app-level fallback backend: always false. God Mode does not change this value, but under God Mode agents' children run without the per-turn kernel policy; see god_mode_active. [2026-09-24, founder decision] This no longer gates Auto-approve: Auto applies to every tool, bash included, whether or not this value is true. It is now purely informational — the input the UI uses to show the "Auto — no sandbox" warning badge/tooltip: without a kernel sandbox, shell commands under Auto now ask first (the D7/D8 pre-flights plus the founder-decision-A no-sandbox gate, pkg/tools/shell_no_sandbox_gate.go) unless the command is read-only or fully covered by an operator allow rule. Always present from this gateway.
+	// KernelSandboxActive Whether a kernel sandbox is confining the processes agents spawn right now (sandbox.TurnPolicyBaseInstalled: the gateway registers a per-turn kernel policy base only once a kernel backend is enforcing for spawned children). Linux: true when Landlock was applied in enforce mode and not degraded (false in permissive mode). macOS: true when the Seatbelt boot profile was installed, so every spawned child is wrapped (policy_applied above reports the gateway's OWN confinement and is documented false on macOS by design). Windows, sandbox mode off, and the app-level fallback backend: always false. God Mode does not change this value, but under God Mode agents' children run without the per-turn kernel policy; see god_mode_active. [2026-09-24, founder decision] This no longer gates Auto-approve: Auto applies to every tool, bash included, whether or not this value is true. It is now purely informational — the input the UI uses to show the "Auto — no sandbox" warning badge/tooltip: without a kernel sandbox, a shell command under Auto runs too; it asks only if one of its parts visibly destroys something or an operator's ask rule names it. Always present from this gateway.
 	KernelSandboxActive *bool `json:"kernel_sandbox_active,omitempty"`
 
 	// LandlockEnforced Whether Landlock file-system access rules are enforced.
@@ -28540,6 +28531,9 @@ type SecretNameEntry struct {
 	// Kind Recorded recipient kind. `unbound` is a stored value with no recipient recorded (stored via Settings or boot configuration); it never carries `owner` or `available_in_channel_turns`, its version is 1, and where it is used is stated only by `consumers`. Not the retired unbound-channel routing mode.
 	Kind SecretNameEntryKind `json:"kind"`
 
+	// Label website_login kind only: the login's name. Set in every state, also for a replaced (superseded) login.
+	Label *string `json:"label,omitempty"`
+
 	// Owner A {workspace_id, agent_id} pair addressing one agent within one workspace (session-core C-ADDRESS, FR-045). The server resolves the pair to that agent's computed, eligible main session; a client never builds a main session id. Both parts are required and bounded at the existing 128 characters.
 	Owner *struct {
 		// AgentId The addressed (recipient) agent. Never the author.
@@ -28549,7 +28543,7 @@ type SecretNameEntry struct {
 		WorkspaceId string `json:"workspace_id"`
 	} `json:"owner,omitempty"`
 
-	// Recipient Server-composed, value-free description of where a secret will be used (spec omnipus-system-agent K2; FR-065). Built by the server from the recorded recipient descriptor; a client never supplies it. `lines` are the display lines for the kind: endpoint (provider_key); transport + command or URL (mcp_env); channel instance + field (channel_credential); hosts + username + mailbox id (mailbox_password); workspace + agent + variable (agent_private); for unbound (a stored value with no recipient recorded) exactly the single fixed line "Stored in Settings; no recipient recorded". Mirrored inline in contracts/asyncapi.yaml (components.schemas.SecretRecipientDisplay) — keep both copies in sync by hand.
+	// Recipient Server-composed, value-free description of where a secret will be used (spec omnipus-system-agent K2; FR-065). Built by the server from the recorded recipient descriptor; a client never supplies it. `lines` are the display lines for the kind: endpoint (provider_key); transport + command or URL (mcp_env); channel instance + field (channel_credential); hosts + username + mailbox id (mailbox_password); workspace + agent + variable (agent_private); for unbound (a stored value with no recipient recorded) exactly the single fixed line "Stored in Settings; no recipient recorded". website_login lines are exactly three, in this order: "Site: <scheme, host and port>", "Agent: <agent name>, workspace <workspace name>", "Name: <label>" (spec browser-agent-parity FR-024). website_step is the second step of a sign-in: exactly two lines, the "Site:" line and the "Agent:" line of a website_login (FR-052). Mirrored inline in contracts/asyncapi.yaml (components.schemas.SecretRecipientDisplay) — keep both copies in sync by hand.
 	Recipient struct {
 		// Kind Recipient kind.
 		Kind SecretNameEntryRecipientKind `json:"kind"`
@@ -28562,9 +28556,17 @@ type SecretNameEntry struct {
 	} `json:"recipient"`
 
 	// Reference Reference name of this version.
-	Reference string               `json:"reference"`
-	State     SecretNameEntryState `json:"state"`
-	Version   int64                `json:"version"`
+	Reference string `json:"reference"`
+
+	// Site website_login kind only: scheme, host and, if not the usual one, port of the website. Set in every state, also for a replaced (superseded) login.
+	Site *string `json:"site,omitempty"`
+
+	// State For website_login, `selected` is the login that is typed now and `superseded` is one that a newer login replaced.
+	State SecretNameEntryState `json:"state"`
+
+	// Username website_login kind only: the user name of the login, shown so a person or an agent can tell two logins apart. Not a secret. The password is never returned (spec browser-agent-parity FR-024).
+	Username *string `json:"username,omitempty"`
+	Version  int64   `json:"version"`
 }
 
 // SecretNameEntryKind Recorded recipient kind. `unbound` is a stored value with no recipient recorded (stored via Settings or boot configuration); it never carries `owner` or `available_in_channel_turns`, its version is 1, and where it is used is stated only by `consumers`. Not the retired unbound-channel routing mode.
@@ -28573,7 +28575,7 @@ type SecretNameEntryKind string
 // SecretNameEntryRecipientKind Recipient kind.
 type SecretNameEntryRecipientKind string
 
-// SecretNameEntryState defines model for SecretNameEntry.State.
+// SecretNameEntryState For website_login, `selected` is the login that is typed now and `superseded` is one that a newer login replaced.
 type SecretNameEntryState string
 
 // SecretOptionsUpdateRequest Body of PATCH /api/v1/secrets/{reference}/options (spec omnipus-system-agent K49; FR-241). Private kind only; authenticated web user only; audited.
@@ -28587,7 +28589,7 @@ type SecretRequestState struct {
 	// ProgramGeneration Present when the request is `submitted` and its recipient kind is `program`: the program credential generation the submission committed (spec cli-credentials FR-051).
 	ProgramGeneration *int64 `json:"program_generation,omitempty"`
 
-	// ReferenceNames Reference names the values were stored under. Present only when state is `submitted`.
+	// ReferenceNames Reference names the values were stored under. Present only when state is `submitted`. A card of kind website_step stores nothing, so it has none.
 	ReferenceNames *[]string               `json:"reference_names,omitempty"`
 	RequestId      string                  `json:"request_id"`
 	State          SecretRequestStateState `json:"state"`
@@ -28597,12 +28599,12 @@ type SecretRequestState struct {
 // SecretRequestStateState defines model for SecretRequestState.State.
 type SecretRequestStateState string
 
-// SecretSubmitRequest Body of POST /api/v1/secret-requests/{id}/submit (spec omnipus-system-agent K5; FR-062, FR-063). Exactly one of `values` or `cancel: true`. The only place secret values ever travel. Semantic rules enforced by the handler with inbound validation on AND off (§7.2): the keys of `values` must equal the request's field keys; each value is 4–16,384 bytes of UTF-8 without NUL; the whole body is at most 65,536 bytes (413). The schema's character limits are deliberately no stricter than those byte rules. Errors never echo a value.
+// SecretSubmitRequest Body of POST /api/v1/secret-requests/{id}/submit (spec omnipus-system-agent K5; FR-062, FR-063). Exactly one of `values` or `cancel: true`. The only place secret values ever travel. Semantic rules enforced by the handler with inbound validation on AND off (§7.2): the keys of `values` must equal the request's field keys; each value is 4–16,384 bytes of UTF-8 without NUL, or 1–200 characters without NUL for a field the card marks `plain` (4–200 for kind website_step); the whole body is at most 65,536 bytes (413). The schema's character limits are deliberately no stricter than those byte rules. Errors never echo a value.
 type SecretSubmitRequest struct {
 	// Cancel The person cancelled the card; nothing is stored.
 	Cancel *SecretSubmitRequestCancel `json:"cancel,omitempty"`
 
-	// Values Field key → typed value. Keys are the card's field keys (`^[a-z][a-z0-9_]{0,31}$`); the handler refuses any other key.
+	// Values Field key → typed value. Keys are the card's field keys (`^[a-z][a-z0-9_]{0,31}$`); the handler refuses any other key. Empty only for a card of kind website_step without a field, where it means that the person has confirmed; for any other card 400.
 	Values *map[string]string `json:"values,omitempty"`
 	union  json.RawMessage
 }
@@ -30179,8 +30181,29 @@ type Task struct {
 	// AgentName Display name of the assigned agent. Read-time only (resolved from the agent registry; never authoritative storage).
 	AgentName *string `json:"agent_name,omitempty"`
 
+	// ApprovedLogins Website logins a person approved for the runs of this task that start without a person (spec browser-agent-parity FR-051). Changed only by a signed-in person: through `approved_login_references` in the create and update requests, or by approving the card with which such a run asks for a login. All approvals end when the task gets another agent. Absent when there are none.
+	ApprovedLogins *[]struct {
+		// ApprovedAt When the person approved it (RFC 3339 UTC).
+		ApprovedAt time.Time `json:"approved_at"`
+
+		// Label The login's name.
+		Label string `json:"label"`
+
+		// Reference Reference name of the approved version (SecretNameEntry.reference).
+		Reference string `json:"reference"`
+
+		// Site Scheme, host and, if not the usual one, port of the website.
+		Site string `json:"site"`
+
+		// Valid False when that login was replaced or deleted since: the approval has ended. Also false while the encrypted store can't be read; the approval holds again once it can. Nothing is typed while it is false. Worked out on read, never stored.
+		Valid bool `json:"valid"`
+	} `json:"approved_logins,omitempty"`
+
 	// Artifacts Paths to output files / artifact references produced by the task.
 	Artifacts *[]string `json:"artifacts,omitempty"`
+
+	// AskBeforeApprovalSteps True: in every run of this task, and in the helpers it starts, each step set to Ask waits for a person, as in a chat with Auto-approve off. False or absent: the task runs by itself, also where Auto-approve is off, and waits only before steps that ask under Auto-approve too. A tool or shell command set to Deny is refused either way. A change counts from the next run. An agent can turn this on, never off.
+	AskBeforeApprovalSteps *bool `json:"ask_before_approval_steps,omitempty"`
 
 	// AssigneeWarning Read-time only, never stored (founder decision 2026-09-15): present when the task is not done or failed and its assigned agent cannot finish it as configured — a native agent whose tool policy denies `goal_claim` can never report the task as done, and a task with a `check` criterion or Definition of Done item needs the agent's `bash` policy to be `allow`, because the Judge runs checks with nobody there to approve them. Saving such a task is not refused on this API: an operator may assign first and fix the agent's permissions afterwards (ADR-049 D2 rule 5 — agent tool paths reject, the UI warns). A run of the task in this state ends `failed` at once with this same message, using no attempt. Absent when the task has no agent, is done or failed, or nothing knowable stops the agent.
 	AssigneeWarning *struct {
@@ -30531,6 +30554,24 @@ type Task_Trigger_Config struct {
 // TaskTriggerType The trigger kind (discriminator). Tier 2 ships time-only kinds; future growth adds event kinds (`on_task`/`on_agent`/`on_message`/`webhook`/`on_condition`) additively.
 type TaskTriggerType string
 
+// TaskApprovedLogin One website login a person approved for a task, so that a run of that task that starts without a person may type it (spec browser-agent-parity FR-051). It names exactly one stored version of the login: replacing or deleting that login ends the approval, and it never passes to the new version. Never carries a password.
+type TaskApprovedLogin struct {
+	// ApprovedAt When the person approved it (RFC 3339 UTC).
+	ApprovedAt time.Time `json:"approved_at"`
+
+	// Label The login's name.
+	Label string `json:"label"`
+
+	// Reference Reference name of the approved version (SecretNameEntry.reference).
+	Reference string `json:"reference"`
+
+	// Site Scheme, host and, if not the usual one, port of the website.
+	Site string `json:"site"`
+
+	// Valid False when that login was replaced or deleted since: the approval has ended. Also false while the encrypted store can't be read; the approval holds again once it can. Nothing is typed while it is false. Worked out on read, never stored.
+	Valid bool `json:"valid"`
+}
+
 // TaskCreateRequest Request body for POST /tasks — the ONE unified create form (Detail #8) that replaces the two legacy create bodies (`TaskCreateRequest` and `BoardTaskCreateRequest`). No back-compat aliases.
 // Landing rule (Detail #8): every created task lands in `inbox`. Nothing auto-lands in `next`; only a fully-captured task can be manually triaged to `next` via PATCH. `status` is therefore NOT a create-time field — the server always seeds `inbox`.
 // Start semantics (Detail #8): a task with no trigger (`manual`) starts when dragged to `in_progress` / Run; a task with a time trigger fires itself. The "Create & Run now" UX (create + start immediately) is a client action layered on top of this create + a subsequent start, not a distinct request field.
@@ -30540,6 +30581,12 @@ type TaskCreateRequest struct {
 
 	// AgentId Optional agent to assign the task to.
 	AgentId *string `json:"agent_id,omitempty"`
+
+	// ApprovedLoginReferences Website logins this task may use when it runs by itself, by reference name (spec browser-agent-parity FR-051). Omitted or empty: none. Only a signed-in person may send this field: with the CLI token or in development-bypass mode the request is refused with 403 `person_session_required`. Each name must be a current login of the task's agent in the task's workspace, otherwise 400. A refused request changes nothing, not even its other fields. The answer carries `approved_logins`.
+	ApprovedLoginReferences *[]string `json:"approved_login_references,omitempty"`
+
+	// AskBeforeApprovalSteps Optional. True: every step set to Ask waits for a person in the runs of this task; see `Task.ask_before_approval_steps`. Omitted means false.
+	AskBeforeApprovalSteps *bool `json:"ask_before_approval_steps,omitempty"`
 
 	// BlockedBy Task IDs this task depends on (depends-on / blocked_by). Each must exist and must not create a cycle (validated at creation).
 	BlockedBy *[]string `json:"blocked_by,omitempty"`
@@ -30957,8 +31004,14 @@ type TaskUpdateRequest struct {
 	// AgentId Re-assign the task to this agent.
 	AgentId *string `json:"agent_id,omitempty"`
 
+	// ApprovedLoginReferences Replacement list of website logins this task may use when it runs by itself, by reference name (spec browser-agent-parity FR-051). Omitted: unchanged, unless the task gets another agent, which ends all earlier approvals. A list replaces the whole list; an empty one removes all. When `agent_id` changes in the same request, the names are checked against the new agent. Only a signed-in person may send this field: with the CLI token or in development-bypass mode the request is refused with 403 `person_session_required`. Each name must be a current login of the task's agent in the task's workspace, otherwise 400. A refused request changes nothing, not even its other fields. The answer carries `approved_logins`.
+	ApprovedLoginReferences *[]string `json:"approved_login_references,omitempty"`
+
 	// Artifacts Replacement list of artifact paths produced by the task.
 	Artifacts *[]string `json:"artifacts,omitempty"`
+
+	// AskBeforeApprovalSteps Optional. True: every step set to Ask waits for a person in the runs of this task; false clears it; see `Task.ask_before_approval_steps`. Counts from the next run. Omitted leaves it unchanged.
+	AskBeforeApprovalSteps *bool `json:"ask_before_approval_steps,omitempty"`
 
 	// BlockedBy Replacement dependency set (replaces the current `blocked_by` atomically). Write-time cycle validator rejects self-edges and cycles; max depth 50.
 	BlockedBy *[]string `json:"blocked_by,omitempty"`
@@ -31483,7 +31536,7 @@ type TokenUsageSummary struct {
 
 // ToolApprovalActionRequest Request body for POST /api/v1/tool-approvals/{approval_id}. Resolves a pending tool call approval (ADR-092 D4; Skills & Tools spec C-24, C-26). The server accepts only an action listed in the card's offered_actions (ToolApprovalRequiredFrame / SessionStatePendingApproval); any other action gets 409 "This choice is not available for this request." and nothing is stored. The body carries only the action, duration and the bash scope; the client never sends a skill key or revision (they come from the pending approval).
 type ToolApprovalActionRequest struct {
-	// Action Action to take on this approval. deny — reject this single invocation. allow_once — allow this single invocation only; nothing is recorded. allow_for — allow this invocation AND record a timed allowance for the agent named on the card, for `duration` (C-26). On an ordinary tool card it covers the whole tool; on a bash card the exact command or command family per `scope`; on a pre-flight card the path or addresses the card named; on a skill permission card the skill's permission part. Never offered for an always-ask tool (today exactly set_channel_outbound; answered with 400, checked first) or for an exact-action tool (environment_setup, request_mount, send_email, browser_evaluate, set_config; answered with 409). cancel — dismiss this approval without approving the invocation; distinct from deny, stores nothing. approve_version — store a trust approval of the card's skill revision and release this load (skill trust card). approve_version_allow_for — store the trust approval and a timed allowance of the skill's permission part for `duration`, then release the load (skill combined card). The former value "allow" is refused with 400 "This choice is no longer offered. Choose Approve Once or a time limit."
+	// Action Action to take on this approval. deny — reject this single invocation. allow_once — allow this single invocation only; nothing is recorded. allow_for — allow this invocation AND record a timed allowance for the agent named on the card, for `duration` (C-26). On an ordinary tool card it covers the whole tool; on a bash card the exact command or command family per `scope`; on a pre-flight card the path or addresses the card named; on a skill permission card the skill's permission part. Never offered for an exact-action tool (environment_setup, request_mount, send_email, browser_evaluate, set_config, set_channel_outbound; answered with 409). cancel — dismiss this approval without approving the invocation; distinct from deny, stores nothing. approve_version — store a trust approval of the card's skill revision and release this load (skill trust card). approve_version_allow_for — store the trust approval and a timed allowance of the skill's permission part for `duration`, then release the load (skill combined card). The former value "allow" is refused with 400 "This choice is no longer offered. Choose Approve Once or a time limit."
 	Action ToolApprovalActionRequestAction `json:"action"`
 
 	// Duration How long a timed allowance from an approval card lasts (Skills & Tools spec C-26, founder R2-Q1): 1h, 3h or 1d (24 hours), measured on the server from the moment it is recorded. A timed allowance belongs to the agent named on the card, covers all its sessions and the helpers it starts for itself, lives in memory only and also ends at a gateway restart or when the permission it answers changes.
@@ -31495,7 +31548,7 @@ type ToolApprovalActionRequest struct {
 	Scope *ToolApprovalActionRequestScope `json:"scope,omitempty"`
 }
 
-// ToolApprovalActionRequestAction Action to take on this approval. deny — reject this single invocation. allow_once — allow this single invocation only; nothing is recorded. allow_for — allow this invocation AND record a timed allowance for the agent named on the card, for `duration` (C-26). On an ordinary tool card it covers the whole tool; on a bash card the exact command or command family per `scope`; on a pre-flight card the path or addresses the card named; on a skill permission card the skill's permission part. Never offered for an always-ask tool (today exactly set_channel_outbound; answered with 400, checked first) or for an exact-action tool (environment_setup, request_mount, send_email, browser_evaluate, set_config; answered with 409). cancel — dismiss this approval without approving the invocation; distinct from deny, stores nothing. approve_version — store a trust approval of the card's skill revision and release this load (skill trust card). approve_version_allow_for — store the trust approval and a timed allowance of the skill's permission part for `duration`, then release the load (skill combined card). The former value "allow" is refused with 400 "This choice is no longer offered. Choose Approve Once or a time limit."
+// ToolApprovalActionRequestAction Action to take on this approval. deny — reject this single invocation. allow_once — allow this single invocation only; nothing is recorded. allow_for — allow this invocation AND record a timed allowance for the agent named on the card, for `duration` (C-26). On an ordinary tool card it covers the whole tool; on a bash card the exact command or command family per `scope`; on a pre-flight card the path or addresses the card named; on a skill permission card the skill's permission part. Never offered for an exact-action tool (environment_setup, request_mount, send_email, browser_evaluate, set_config, set_channel_outbound; answered with 409). cancel — dismiss this approval without approving the invocation; distinct from deny, stores nothing. approve_version — store a trust approval of the card's skill revision and release this load (skill trust card). approve_version_allow_for — store the trust approval and a timed allowance of the skill's permission part for `duration`, then release the load (skill combined card). The former value "allow" is refused with 400 "This choice is no longer offered. Choose Approve Once or a time limit."
 type ToolApprovalActionRequestAction string
 
 // ToolApprovalActionRequestScope Allowance scope for a bash card (ADR-092 D4/FR-024; C-26). Present only when action is "allow_for"; ignored otherwise. "exact" (default when omitted) — command text + cwd. "prefix" — a new {binary, arg_prefix} grant, ignores cwd, token-boundary matched (e.g. "npm run test" does not match "npm run testfoo"). run_in_background is a separate match dimension for both scopes and is not carried here — it is read from the pending approval's own recorded tool-call args.
@@ -31603,7 +31656,7 @@ type ToolPolicyChangesSet string
 
 // ToolRegistryEntry A single entry in the central tool registry snapshot returned by GET /api/v1/tools (FR-027).
 type ToolRegistryEntry struct {
-	// AutoApprove ADR-092 D9: this tool's verdict when Auto-approve is active and the tool's effective policy is "ask". "runs" = always runs with no prompt. "runs_if_args" = runs only when this call's arguments meet the tool's own condition (e.g. a file path resolves inside the workspace or a mount); otherwise it asks. "asks" = always asks under Auto, and is auto-denied in an unattended run. For source="builtin" this is read from the static classifier table (tools.AutoApproveClassOf); "bash" is excluded (its own per-command mechanism, D3/D7/D8) and never appears with this field set. For source="mcp" this reflects the server's tool annotations: "runs" when the server marks the tool read-only or explicitly not destructive, "asks" otherwise (including tools with no annotations at all).
+	// AutoApprove ADR-092 D9: this tool's verdict when Auto-approve is active and the tool's effective policy is "ask". "runs" = runs with no prompt, whatever its arguments; the tool still refuses a path it may not use. "asks" = asks under Auto too, because the tool destroys something; the run of a task then waits for an answer, and a turn nobody can be asked in is refused. For source="builtin" this is read from the static classifier table (tools.AutoApproveClassOf); "bash" is excluded (it decides per command) and never appears with this field set. For source="mcp" this reflects the server's tool annotations: "asks" when the server marks the tool destructive and not also read-only, "runs" otherwise (including tools with no annotations at all).
 	AutoApprove *ToolRegistryEntryAutoApprove `json:"auto_approve,omitempty"`
 
 	// Category Tool domain category (e.g. "filesystem", "shell", "web", "browser", "communication", "delegation", "memory", "tasks", "skills", "tool_discovery", "agents", "workspaces", "channels", "providers", "platform", "mcp"). Legacy values "core" and "system" may appear for un-recategorized tools.
@@ -31634,7 +31687,7 @@ type ToolRegistryEntry struct {
 	VisibilityLocked bool `json:"visibility_locked"`
 }
 
-// ToolRegistryEntryAutoApprove ADR-092 D9: this tool's verdict when Auto-approve is active and the tool's effective policy is "ask". "runs" = always runs with no prompt. "runs_if_args" = runs only when this call's arguments meet the tool's own condition (e.g. a file path resolves inside the workspace or a mount); otherwise it asks. "asks" = always asks under Auto, and is auto-denied in an unattended run. For source="builtin" this is read from the static classifier table (tools.AutoApproveClassOf); "bash" is excluded (its own per-command mechanism, D3/D7/D8) and never appears with this field set. For source="mcp" this reflects the server's tool annotations: "runs" when the server marks the tool read-only or explicitly not destructive, "asks" otherwise (including tools with no annotations at all).
+// ToolRegistryEntryAutoApprove ADR-092 D9: this tool's verdict when Auto-approve is active and the tool's effective policy is "ask". "runs" = runs with no prompt, whatever its arguments; the tool still refuses a path it may not use. "asks" = asks under Auto too, because the tool destroys something; the run of a task then waits for an answer, and a turn nobody can be asked in is refused. For source="builtin" this is read from the static classifier table (tools.AutoApproveClassOf); "bash" is excluded (it decides per command) and never appears with this field set. For source="mcp" this reflects the server's tool annotations: "asks" when the server marks the tool destructive and not also read-only, "runs" otherwise (including tools with no annotations at all).
 type ToolRegistryEntryAutoApprove string
 
 // ToolRegistryEntryScope Tool visibility scope.

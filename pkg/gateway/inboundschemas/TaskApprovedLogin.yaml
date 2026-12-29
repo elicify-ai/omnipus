@@ -1,0 +1,48 @@
+title: TaskApprovedLogin
+description: >
+  One website login a person approved for a task, so that a run of that task
+  that starts without a person may type it (spec browser-agent-parity
+  FR-051). It names
+  exactly one stored version of the login: replacing or deleting that login
+  ends the approval, and it never passes to the new version. Never carries a
+  password.
+type: object
+required:
+  - reference
+  - site
+  - label
+  - approved_at
+  - valid
+additionalProperties: false
+properties:
+  reference:
+    type: string
+    minLength: 1
+    maxLength: 256
+    description: Reference name of the approved version (SecretNameEntry.reference).
+    example: "website_login_3f9a1c2b7d10.v1"
+  site:
+    type: string
+    minLength: 1
+    maxLength: 300
+    description: Scheme, host and, if not the usual one, port of the website.
+    example: "https://shop.example"
+  label:
+    type: string
+    minLength: 1
+    maxLength: 40
+    description: The login's name.
+    example: "Main account"
+  approved_at:
+    type: string
+    format: date-time
+    description: When the person approved it (RFC 3339 UTC).
+    example: "2026-12-25T17:00:00Z"
+  valid:
+    type: boolean
+    description: >
+      False when that login was replaced or deleted since: the approval has
+      ended. Also false while the encrypted store can't be read; the approval
+      holds again once it can. Nothing is typed while it is false. Worked out
+      on read, never stored.
+    example: true

@@ -61,7 +61,7 @@ func TestRemoteBootstrapConnectsBeforeActivatedAttachment(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	alloc, cancelAllocator := chromedp.NewRemoteAllocator(context.Background(), "ws"+strings.TrimPrefix(server.URL, "http")+"/devtools/browser/fixture", chromedp.NoModifyURL)
+	alloc, cancelAllocator := newRemoteBrowserContext(context.Background(), "ws"+strings.TrimPrefix(server.URL, "http")+"/devtools/browser/fixture")
 	defer cancelAllocator()
 	caller, cancelCaller := context.WithCancel(context.Background())
 	mgr := &BrowserManager{}
@@ -101,7 +101,7 @@ func TestRemoteBootstrapCancelledDialReturnsWithoutTab(t *testing.T) {
 		<-r.Context().Done()
 	}))
 	defer server.Close()
-	alloc, cancelAllocator := chromedp.NewRemoteAllocator(context.Background(), "ws"+strings.TrimPrefix(server.URL, "http")+"/devtools/browser/fixture", chromedp.NoModifyURL)
+	alloc, cancelAllocator := newRemoteBrowserContext(context.Background(), "ws"+strings.TrimPrefix(server.URL, "http")+"/devtools/browser/fixture")
 	defer cancelAllocator()
 	caller, cancelCaller := context.WithCancel(context.Background())
 	defer cancelCaller()
