@@ -40,10 +40,12 @@ properties:
     minimum: 1
     maximum: 9007199254740991
     description: >-
-      Every input up to this reliable_seq is settled. With lost_unstarted
-      false nothing was dropped.
+      Every input up to this reliable_seq is settled.
   lost_unstarted:
     type: boolean
     description: >-
-      True when at least one input that had not started was dropped. False
-      when only a running input was cut off.
+      True when an input that had not started was dropped, or when a control
+      command cut off a running one before it reached the browser. A release or a
+      mouse movement dropped by a control command does not count. False also when
+      the server tells the person in a browser_status to check the page, because
+      the browser may have the input that was cut off.
