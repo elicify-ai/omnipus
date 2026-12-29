@@ -1,0 +1,520 @@
+diff --git a/pkg/tools/browser/capture_ingest_adapter.go b/pkg/tools/browser/capture_ingest_adapter.go
+index 374947cfc80..629ea651a55 100644
+--- a/pkg/tools/browser/capture_ingest_adapter.go
++++ b/pkg/tools/browser/capture_ingest_adapter.go
+@@ -154,7 +154,7 @@ func (cs *CaptureSession) cancelIngestBindingLocked() {
+ func (cs *CaptureSession) replaceFrameLifetimeLocked() {
+ 	if target := cs.frames.snapshot().Geometry.TargetID; target != cs.soundTarget {
+ 		cs.soundTarget = target
+-		cs.showSoundOf(target)
++		cs.showSoundOf(target, "frame_generation")
+ 	}
+ 	if cs.ingestOfferCancel != nil {
+ 		cs.ingestOfferCancel()
+diff --git a/pkg/tools/browser/capture_session.go b/pkg/tools/browser/capture_session.go
+index d67c553988f..29169c6dc05 100644
+--- a/pkg/tools/browser/capture_session.go
++++ b/pkg/tools/browser/capture_session.go
+@@ -53,6 +53,7 @@ import (
+ 
+ 	"github.com/chromedp/cdproto/cdp"
+ 	"github.com/chromedp/cdproto/page"
++	"github.com/chromedp/cdproto/runtime"
+ 	"github.com/chromedp/cdproto/target"
+ 	"github.com/chromedp/chromedp"
+ 
+@@ -222,7 +223,8 @@ type soundTargeter interface {
+ 
+ // showSoundOf stops the sound of every other tab at once. The sound of targetID
+ // starts with its first picture.
+-func (cs *CaptureSession) showSoundOf(targetID string) {
++func (cs *CaptureSession) showSoundOf(targetID, caller string) {
++	webrtc.LVDiagShowSoundOf(targetID, caller)
+ 	if relay, ok := cs.relay.(soundTargeter); ok && targetID != "" {
+ 		relay.ShowSoundOf(targetID)
+ 	}
+@@ -760,6 +762,9 @@ func startEncoderWithFrame(ctx context.Context, mgr *BrowserManager, panelSessio
+ 		if err != nil {
+ 			return nil, fmt.Errorf("capture session: create encoder target: %w", err)
+ 		}
++		if webrtc.LVDiagEnabled() {
++			listenTab(tab.ctx, receiveLVCaptureDiag)
++		}
+ 		return tab, nil
+ 	}, func(runCtx context.Context) error {
+ 		// Re-focus the captured tab BEFORE the encoder page loads: the encoder
+@@ -783,6 +788,9 @@ func startEncoderWithFrame(ctx context.Context, mgr *BrowserManager, panelSessio
+ 				"error":     err.Error(),
+ 			})
+ 		}
++		if webrtc.LVDiagEnabled() {
++			installLVCaptureDiag(runCtx)
++		}
+ 		err := runTab(runCtx,
+ 			newTabCommand(page.AddScriptToEvaluateOnNewDocument, page.AddScriptToEvaluateOnNewDocumentParams{Source: injectScript}),
+ 			tabStep(chromedp.Navigate("chrome-extension://"+captureext.ExtensionID+"/encoder.html")),
+@@ -794,6 +802,20 @@ func startEncoderWithFrame(ctx context.Context, mgr *BrowserManager, panelSessio
+ 	})
+ }
+ 
++const lvCaptureDiagBinding = "__lvAudioDiag"
++
++func receiveLVCaptureDiag(ev any) {
++	if call, ok := ev.(*runtime.EventBindingCalled); ok && call.Name == lvCaptureDiagBinding {
++		webrtc.LVDiagCapture(call.Payload)
++	}
++}
++
++func installLVCaptureDiag(ctx context.Context) {
++	if err := runTab(ctx, newTabCommand(runtime.AddBinding, runtime.AddBindingParams{Name: lvCaptureDiagBinding})); err != nil {
++		logger.WarnCF("browser", "LV_DIAG_FILE: encoder diagnostic binding unavailable", map[string]any{"error": err.Error()})
++	}
++}
++
+ // Start idempotently begins this capture session's encoder-page lifecycle.
+ // Concurrent Start calls (two viewer offers racing to be "first" — a real
+ // possibility, since HandleWebRTCOffer runs per-connection) share one
+diff --git a/pkg/tools/browser/captureext/embedded/encoder.js b/pkg/tools/browser/captureext/embedded/encoder.js
+index 5dc9cde1ed8..0081c6b86e7 100644
+--- a/pkg/tools/browser/captureext/embedded/encoder.js
++++ b/pkg/tools/browser/captureext/embedded/encoder.js
+@@ -125,7 +125,7 @@ function isExtensionUrl(url) {
+ // Resolve the backend's CDP page identity directly. Managed Chrome already
+ // belongs to the backend; debugger permission is used only for this read-only
+ // identity list, never to attach another debugger or guess from focus/URL.
+-async function findActiveTargetTab(targetID) {
++async function findActiveTargetTab(targetID, onMatch) {
+   if (typeof targetID !== 'string' || targetID.length === 0 || targetID.length > 128) {
+     throw new TypeError('capture target_id must be a nonempty string of at most 128 characters');
+   }
+@@ -138,6 +138,7 @@ async function findActiveTargetTab(targetID) {
+     const matches = targets.filter((target) => target.id === targetID && target.type === 'page' &&
+       Number.isSafeInteger(target.tabId) && target.tabId >= 0);
+     if (matches.length !== 1) throw new Error('requested capture target is unavailable');
++    if (onMatch) onMatch(matches[0]);
+     return matches[0].tabId;
+   } finally {
+     clearTimeout(timer);
+@@ -1641,12 +1642,96 @@ function waitIceGatheringComplete(pc) {
+   });
+ }
+ 
++let lvDiagSelection;
++
++function emitLVCapture(event, fields, wallMs = Date.now()) {
++  try {
++    window.__lvAudioDiag(JSON.stringify({ station: 'capture', event, wall_ms: wallMs, ...fields }));
++  } catch (_) { /* Diagnostics cannot stop capture. */ }
++}
++
++function noteLVSelection(command, matched, captured, attempt) {
++  let host = null;
++  let path = null;
++  try {
++    const url = new URL(captured.url);
++    if (url.protocol === 'http:' || url.protocol === 'https:') {
++      host = url.host.slice(0, 256);
++      // Some local preview credentials live in path segments, not the query.
++      // Preserve fixture route/file names without recording those credentials.
++      const parts = url.pathname.split('/');
++      const route = decodeURIComponent(parts[1] || '').toLowerCase();
++      if (route === 'library-preview') {
++        parts[2] = '<redacted>';
++      } else if (['preview', 'serve', 'dev', 'mail-preview'].includes(route)) {
++        parts[3] = '<redacted>';
++      }
++      path = parts.join('/').slice(0, 1024);
++    }
++  } catch (_) { /* URL unavailable. */ }
++  lvDiagSelection = { generation: command.capture_generation, attempt,
++    target_id: command.target_id, found_tab_id: matched.tabId, tab_id: captured.tabId,
++    captured_target_id: captured.id, host, path };
++  emitLVCapture('selection', lvDiagSelection);
++}
++
++function startLVAudioSamples(pc, stream, attempt) {
++  const selection = lvDiagSelection;
++  if (!selection || selection.attempt !== attempt) return;
++  const offerId = currentOfferID;
++  let sampling = false;
++  const current = () => currentPC === pc && currentStream === stream && captureGeneration === attempt && !shuttingDown;
++  const timer = setInterval(async () => {
++    if (!current()) {
++      clearInterval(timer);
++      return;
++    }
++    if (sampling) return; // At most one getStats request per capture in flight.
++    sampling = true;
++    const wallMs = Date.now();
++    const row = { ...selection, offer_id: offerId, muted: null, enabled: null, readyState: null,
++      audioLevel: null, totalAudioEnergy: null, bytesSent: null, packetsSent: null, ssrc: null,
++      stats_error: false };
++    try {
++      const track = stream.getAudioTracks()[0];
++      if (track) {
++        row.muted = track.muted;
++        row.enabled = track.enabled;
++        row.readyState = track.readyState;
++        const sender = pc.getSenders().find((candidate) => candidate.track === track);
++        if (sender) {
++          const stats = await sender.getStats();
++          let outbound, source;
++          stats.forEach((value) => {
++            if (value.type === 'outbound-rtp' && value.kind === 'audio') outbound = value;
++            if (value.type === 'media-source' && value.trackIdentifier === track.id) source = value;
++          });
++          source = (outbound && stats.get(outbound.mediaSourceId)) || source;
++          row.audioLevel = source?.audioLevel ?? null;
++          row.totalAudioEnergy = source?.totalAudioEnergy ?? null;
++          row.bytesSent = outbound?.bytesSent ?? null;
++          row.packetsSent = outbound?.packetsSent ?? null;
++          row.ssrc = outbound?.ssrc ?? null;
++        }
++      }
++    } catch (_) {
++      row.stats_error = true;
++    } finally {
++      sampling = false;
++      if (current()) emitLVCapture('audio_sample', row, wallMs);
++    }
++  }, 100);
++}
++
+ async function captureActiveTabStream(command) {
+   const generation = captureGeneration;
+   const current = () => !shuttingDown && captureGeneration === generation;
+   if (!current()) return null;
+-  const tabId = await findActiveTargetTab(command.target_id);
++  let matched;
++  const tabId = await findActiveTargetTab(command.target_id, typeof window.__lvAudioDiag === 'function'
++    ? (target) => { matched = target; } : undefined);
+   if (!current()) return null;
++  if (matched) noteLVSelection(command, matched, matched, generation);
+   const commandScale = command.capture_scale;
+   record('captureActiveTabStream: targetTabId=' + tabId);
+ 
+@@ -1930,6 +2015,7 @@ async function runCaptureAndOfferOnce(command, initial = false) {
+           await queueSenderParams(() => sender.replaceTrack(track));
+         }
+         if (shuttingDown || currentPC !== existing || captureGeneration !== generation) return;
++        startLVAudioSamples(existing, replacement, generation);
+         applyVideoSenderConstraints(existing, { context: 'track-replacement', recordSuccess: true });
+         currentCaptureCommand = command;
+         setStatus('connected');
+@@ -1965,6 +2051,7 @@ async function runCaptureAndOfferOnce(command, initial = false) {
+     if (!Number.isSafeInteger(offerID)) throw new RangeError('capture offer_id exhausted');
+     currentOfferID = offerID;
+     stream.getTracks().forEach((t) => pc.addTrack(t, stream));
++    startLVAudioSamples(pc, stream, generation);
+     // Prefer H.264 over VP8 (measured 2026-08-13): software VP8 at the 2x
+     // capture size (1122x1416) tops out at 4-12fps on a 4-core mobile Intel -
+     // the encoder, not bitrate or transport, is the ceiling (proven by
+diff --git a/pkg/tools/browser/live.go b/pkg/tools/browser/live.go
+index f38a538c6e4..ac0897c58d1 100644
+--- a/pkg/tools/browser/live.go
++++ b/pkg/tools/browser/live.go
+@@ -667,7 +667,7 @@ func (lv *LiveView) onTabsChanged(tabs []Tab, activeIdx int) {
+ 		// frame generation: that one is measured after this operation ends,
+ 		// and the left tab would be heard until then.
+ 		if cs := lv.mgr.CaptureSessionForPanel(lv.sessionID); cs != nil {
+-			cs.showSoundOf(string(target))
++			cs.showSoundOf(string(target), "tabs_changed")
+ 		}
+ 	}
+ 
+diff --git a/pkg/tools/browser/webrtc/ingest.go b/pkg/tools/browser/webrtc/ingest.go
+index ad5fe34d44f..a2733bbeec3 100644
+--- a/pkg/tools/browser/webrtc/ingest.go
++++ b/pkg/tools/browser/webrtc/ingest.go
+@@ -586,6 +586,8 @@ func (s *Session) attachIngestTrack(prefix string, pc *webrtc.PeerConnection, re
+ 	}
+ 	var live func()
+ 	var boundary func(uint64, string, uint32)
++	var diag *lvAudioFeed
++	var withheldReason string
+ 	switch kind {
+ 	case webrtc.RTPCodecTypeVideo:
+ 		s.videoSSRC = remote.SSRC()
+@@ -604,8 +606,21 @@ func (s *Session) attachIngestTrack(prefix string, pc *webrtc.PeerConnection, re
+ 			logAudioTiming(feedID, codec.ClockRate, summary)
+ 		})
+ 		forward.admit = func() bool { return s.sound.open(targetID) }
++		if LVDiagEnabled() {
++			diag = &lvAudioFeed{target: targetID, generation: generation, id: feedID, ssrc: uint32(remote.SSRC()), done: make(chan struct{})}
++			forward.lvDiag = diag
++			// Only this feed's reader invokes its admission closure.
++			forward.admit = func() bool {
++				withheldReason = s.sound.diagnosticWithholdReason(targetID)
++				return withheldReason == ""
++			}
++		}
+ 	}
+ 	release()
++	if diag != nil {
++		diag.start(codec.ClockRate)
++		defer close(diag.done)
++	}
+ 	// From here on this goroutine OWNS the feed token, so every exit path must
+ 	// retire it — including the RTCP-drain/forward loop's `return`s below.
+ 	defer s.endFeed(prefix, kind, feedID)
+@@ -701,7 +716,22 @@ func (s *Session) attachIngestTrack(prefix string, pc *webrtc.PeerConnection, re
+ 			s.logf("%s dropping unparseable RTP packet: kind=%s err=%v", prefix, kind, parseErr)
+ 			continue
+ 		}
++		payloadBytes := 0
++		if diag != nil {
++			payloadBytes = len(pkt.Payload)
++			diag.arrived(payloadBytes)
++		}
+ 		accepted, err := forward.write(feedID, &pkt, time.Now(), send)
++		if diag != nil {
++			switch {
++			case !accepted:
++				diag.outcome(payloadBytes, "retired_feed", false)
++			case err == errWithheld:
++				diag.outcome(payloadBytes, withheldReason, false)
++			default:
++				diag.outcome(payloadBytes, "", err != nil)
++			}
++		}
+ 		if !accepted {
+ 			return
+ 		}
+diff --git a/pkg/tools/browser/webrtc/media_forward.go b/pkg/tools/browser/webrtc/media_forward.go
+index 396937aee4b..7d38d28f614 100644
+--- a/pkg/tools/browser/webrtc/media_forward.go
++++ b/pkg/tools/browser/webrtc/media_forward.go
+@@ -17,6 +17,7 @@ import (
+ // this lock while holding Session.mu. Receipt publication uses its own short lock.
+ type mediaForwarder struct {
+ 	audioTiming     *audioTiming
++	lvDiag          *lvAudioFeed
+ 	mu              mediaWriterLock
+ 	feed            int64
+ 	seq             seqRewriter
+@@ -59,6 +60,7 @@ func (f *mediaForwarder) beginWithReceipt(feed int64, clockRate uint32, identity
+ func (f *mediaForwarder) beginWithReceiptLocked(feed int64, clockRate uint32, identity VideoReceipt) {
+ 	f.feed = feed
+ 	f.audioTiming = nil
++	f.lvDiag = nil
+ 	f.admit = nil
+ 	f.receiptIdentity = identity
+ 	f.clockRate = clockRate
+@@ -144,6 +146,9 @@ func (f *mediaForwarder) write(feed int64, pkt *rtp.Packet, now time.Time, write
+ 		}
+ 		f.offsetReady = true
+ 		f.boundaryTimestamp = pkt.Timestamp + f.timestampOffset
++		if f.lvDiag != nil {
++			f.lvDiag.boundary(now, f.lastAt, f.haveTimestamp, f.boundaryTimestamp, f.lastTimestamp, f.clockRate)
++		}
+ 	}
+ 	pkt.SequenceNumber = f.seq.rewrite(pkt.SequenceNumber)
+ 	pkt.Timestamp += f.timestampOffset
+diff --git a/pkg/tools/browser/webrtc/sound_gate.go b/pkg/tools/browser/webrtc/sound_gate.go
+index 6a2eb06d62d..592ee749f22 100644
+--- a/pkg/tools/browser/webrtc/sound_gate.go
++++ b/pkg/tools/browser/webrtc/sound_gate.go
+@@ -37,6 +37,23 @@ func (g *soundGate) open(targetID string) bool {
+ 	return g.picture == targetID && (g.shown == "" || g.shown == targetID)
+ }
+ 
++// diagnosticWithholdReason checks the same gate under the same lock, naming
++// which identity did not match at the exact admission decision.
++func (g *soundGate) diagnosticWithholdReason(targetID string) string {
++	if targetID == "" {
++		return ""
++	}
++	g.mu.Lock()
++	defer g.mu.Unlock()
++	if g.shown != "" && g.shown != targetID {
++		return "other_tab_shown"
++	}
++	if g.picture != targetID {
++		return "awaiting_target_picture"
++	}
++	return ""
++}
++
+ // ShowSoundOf names the tab the live view shows from now on. Sound of every
+ // other tab stops here; sound of this tab starts with its first picture. It
+ // only sets a value and never waits for a packet, so callers may hold locks.
+diff --git a/pkg/tools/browser/webrtc/lv_diag.go b/pkg/tools/browser/webrtc/lv_diag.go
+new file mode 100644
+index 00000000000..5b063702da3
+--- /dev/null
++++ b/pkg/tools/browser/webrtc/lv_diag.go
+@@ -0,0 +1,174 @@
++package webrtc
++
++import (
++	"encoding/json"
++	"log"
++	"os"
++	"sync"
++	"sync/atomic"
++	"time"
++)
++
++var lvDiagPath = os.Getenv("LV_DIAG_FILE")
++var lvDiagQueue chan any
++var lvDiagOnce sync.Once
++var lvDiagDropped atomic.Uint64
++
++// LVDiagEnabled is shared with the encoder's CDP listener. The path never
++// leaves the Go process; there is no new HTTP or signaling endpoint.
++func LVDiagEnabled() bool { return lvDiagPath != "" }
++
++// LVDiagCapture queues a JSON reading from the local encoder tab only.
++func LVDiagCapture(payload string) {
++	if len(payload) <= 8192 && json.Valid([]byte(payload)) {
++		queueLVDiag(json.RawMessage(payload))
++	} else {
++		lvDiagDropped.Add(1)
++	}
++}
++
++// LVDiagShowSoundOf records callers even when the relay has no sound targeter.
++func LVDiagShowSoundOf(targetID, caller string) {
++	if LVDiagEnabled() {
++		queueLVDiag(map[string]any{"station": "server", "event": "show_sound_of", "wall_ms": time.Now().UnixMilli(), "target_id": targetID, "caller": caller})
++	}
++}
++
++func queueLVDiag(row any) {
++	lvDiagOnce.Do(func() {
++		lvDiagQueue = make(chan any, 1024)
++		go writeLVDiag()
++	})
++	select {
++	case lvDiagQueue <- row:
++	default:
++		lvDiagDropped.Add(1)
++	}
++}
++
++func writeLVDiag() {
++	f, err := os.OpenFile(lvDiagPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
++	if err != nil {
++		log.Printf("LV_DIAG_FILE: %v", err)
++		return
++	}
++	defer f.Close()
++	out := json.NewEncoder(f)
++	for row := range lvDiagQueue {
++		if n := lvDiagDropped.Swap(0); n != 0 {
++			if err := out.Encode(map[string]any{"station": "server", "event": "diagnostic_drop", "wall_ms": time.Now().UnixMilli(), "rows": n}); err != nil {
++				log.Printf("LV_DIAG_FILE: %v", err)
++				return
++			}
++		}
++		if err := out.Encode(row); err != nil {
++			log.Printf("LV_DIAG_FILE: %v", err)
++			return
++		}
++	}
++}
++
++type lvPayloadCount struct {
++	Packets int `json:"packets"`
++	Bytes   int `json:"bytes"`
++}
++
++func (c *lvPayloadCount) add(n int) {
++	c.Packets++
++	c.Bytes += n
++}
++
++type lvAudioWindow struct {
++	arrived, admitted, withheld, writeErrors lvPayloadCount
++	reasons                                  map[string]lvPayloadCount
++}
++
++type lvAudioFeed struct {
++	target     string
++	generation uint64
++	id         int64
++	ssrc       uint32
++	mu         sync.Mutex
++	window     lvAudioWindow
++	done       chan struct{}
++}
++
++func (d *lvAudioFeed) emit(at time.Time, event string, fields map[string]any) {
++	fields["station"], fields["event"], fields["wall_ms"] = "server", event, at.UnixMilli()
++	fields["target_id"], fields["generation"], fields["feed_id"], fields["ssrc"] = d.target, d.generation, d.id, d.ssrc
++	queueLVDiag(fields)
++}
++
++func (d *lvAudioFeed) start(clockRate uint32) {
++	start := time.Now()
++	d.emit(start, "feed_open", map[string]any{"clock_rate": clockRate})
++	go func() {
++		last := start
++		ticker := time.NewTicker(100 * time.Millisecond)
++		defer ticker.Stop()
++		for {
++			select {
++			case <-ticker.C:
++				now := time.Now()
++				d.flush(last, now)
++				last = now
++			case <-d.done:
++				now := time.Now()
++				d.flush(last, now)
++				d.emit(now, "feed_end", map[string]any{})
++				return
++			}
++		}
++	}()
++}
++
++func (d *lvAudioFeed) arrived(bytes int) {
++	d.mu.Lock()
++	d.window.arrived.add(bytes)
++	d.mu.Unlock()
++}
++
++// Count payload bytes, not RTP headers. A relay write failure is a separate
++// outcome from gate withholding and can indicate partial viewer fanout.
++func (d *lvAudioFeed) outcome(bytes int, reason string, writeFailed bool) {
++	d.mu.Lock()
++	defer d.mu.Unlock()
++	w := &d.window
++	if reason == "" {
++		w.admitted.add(bytes)
++		if writeFailed {
++			w.writeErrors.add(bytes)
++		}
++		return
++	}
++	w.withheld.add(bytes)
++	if w.reasons == nil {
++		w.reasons = make(map[string]lvPayloadCount, 3)
++	}
++	c := w.reasons[reason]
++	c.add(bytes)
++	w.reasons[reason] = c
++}
++
++func (d *lvAudioFeed) flush(from, to time.Time) {
++	d.mu.Lock()
++	w := d.window
++	d.window = lvAudioWindow{}
++	d.mu.Unlock()
++	d.emit(to, "audio_window", map[string]any{"window_ms": float64(to.Sub(from)) / float64(time.Millisecond),
++		"arrived": w.arrived, "admitted": w.admitted, "withheld": w.withheld, "write_errors": w.writeErrors, "reasons": w.reasons})
++}
++
++func (d *lvAudioFeed) boundary(now, previous time.Time, havePrevious bool, start, previousRTP, clockRate uint32) {
++	fields := map[string]any{"real_gap_ms": nil, "rtp_jump_ticks": nil, "rtp_jump_ms": nil,
++		"first_rtp_timestamp": start, "clock_rate": clockRate}
++	if havePrevious {
++		jump := uint32(start - previousRTP)
++		fields["real_gap_ms"] = float64(now.Sub(previous)) / float64(time.Millisecond)
++		fields["rtp_jump_ticks"] = jump
++		if clockRate > 0 {
++			fields["rtp_jump_ms"] = float64(jump) * 1000 / float64(clockRate)
++		}
++	}
++	d.emit(now, "feed_start", fields)
++}
