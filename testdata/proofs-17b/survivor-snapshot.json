@@ -1,0 +1,5 @@
+{
+  "Replace": {
+    "/workspace/omnipus-mac/pkg/tools/browser/manager_lifecycle_fencing.go": "/workspace/omnipus-mac/testdata/proofs-17b/survivor-snapshot.go.txt"
+  }
+}

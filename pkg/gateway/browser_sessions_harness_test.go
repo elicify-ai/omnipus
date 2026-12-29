@@ -19,7 +19,9 @@ package gateway
 import (
 	"bytes"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -289,17 +291,22 @@ type laneCSignInEntry struct {
 }
 
 // laneCMintEntry mints a sign-in entry whose cookie `<id>.<secret>` will
-// authenticate (hash is bcrypt over the secret part only; spec C-1 Storage).
+// authenticate (hash is the hex SHA-256 digest of the secret part only).
 func laneCMintEntry(id string, issuedAt time.Time, label, deviceKind string) laneCSignInEntry {
-	secret := strings.Repeat("s", 43) // MintSessionToken's 43-char base64url secret shape
-	hash, err := bcrypt.GenerateFromPassword([]byte(secret), bcrypt.MinCost)
-	if err != nil {
-		panic(err) // fixture minting cannot fail on a sane host
-	}
-	return laneCSignInEntry{ID: id, Hash: string(hash), IssuedAt: issuedAt, Label: label, DeviceKind: deviceKind, Secret: secret}
+	secret := strings.Repeat("s", 43) // browser secret's base64url length
+	hash := sha256.Sum256([]byte(secret))
+	return laneCSignInEntry{ID: id, Hash: hex.EncodeToString(hash[:]), IssuedAt: issuedAt, Label: label, DeviceKind: deviceKind, Secret: secret}
 }
 
 func laneCCookieValue(e laneCSignInEntry) string { return e.ID + "." + e.Secret }
+
+// laneCWrongSecret changes one base64url character without changing length.
+func laneCWrongSecret(secret string) string {
+	if secret[0] == 'A' {
+		return "B" + secret[1:]
+	}
+	return "A" + secret[1:]
+}
 
 // laneCWriteSessionsFile writes browser_sessions.json for user with entries.
 func laneCWriteSessionsFile(t *testing.T, home, user string, entries []laneCSignInEntry) {

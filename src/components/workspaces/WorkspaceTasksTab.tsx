@@ -14,7 +14,7 @@ import { WorkspaceGraphTab } from './WorkspaceGraphTab'
 import { TaskDetailSlideOver } from './TaskDetailSlideOver'
 import { CreateTaskSlideOver } from './CreateTaskSlideOver'
 import { useTasksBoardLayout } from './useTasksBoardLayout'
-import { fetchTasks, fetchPlans, fetchAgents, updateTask, deletePlan, isApiError, taskMoveErrorMessage, tasksQueryKeys, plansQueryKeys, workspacesQueryKeys } from '@/lib/api'
+import { fetchTasks, fetchPlans, fetchAgents, updateTask, deletePlan, isApiError, taskMoveErrorMessage, tasksQueryKeys, plansQueryKeys } from '@/lib/api'
 import type { Plan, Task } from '@/lib/api'
 import { filterByTags, distinctTags, PLAN_FILTER_UNTAGGED } from '@/lib/planFilter'
 import { filterTasks } from '@/lib/taskFilters'
@@ -51,7 +51,6 @@ export function WorkspaceTasksTab({ workspaceId }: WorkspaceTasksTabProps) {
     mutationFn: ({ task, status }: { task: Task; status: Task['status'] }) => updateTask(task.id, { status }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: tasksQueryKeys.list() })
-      queryClient.invalidateQueries({ queryKey: workspacesQueryKeys.list() })
     },
     // Same message mapper as Board's confirmed drag-outcome live region.
     onError: (err) => addToast({ message: taskMoveErrorMessage(err, plans), variant: 'error' }),

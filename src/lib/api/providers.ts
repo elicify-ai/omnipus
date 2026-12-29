@@ -74,7 +74,7 @@ import type {
   ExecutorSmokeTestResponse,
 } from '@/lib/api/generated/openapi-types'
 import { REAUTH_HEADER } from './auth'
-import { ApiSchemaError, BASE_URL, _recordApiSchemaError, buildHeaders, isAbortedBodyRead, request } from './http'
+import { ApiSchemaError, BASE_URL, _recordApiSchemaError, answerCutOffByLeaving, buildHeaders, currentUnloadGeneration, isAbortedBodyRead, request } from './http'
 
 // ── Providers ─────────────────────────────────────────────────────────────────
 
@@ -130,6 +130,7 @@ export async function fetchProvidersCatalog(): Promise<ProvidersCatalog> {
 async function fetchProvidersCatalogOnce(mayRetryWithoutETag: boolean): Promise<ProvidersCatalog> {
   const path = '/providers/catalog'
   const conditional = providersCatalogETag !== null && providersCatalogDocument !== null
+  const startedAtGeneration = currentUnloadGeneration()
   let res: Response
   try {
     res = await fetch(`${BASE_URL}/api/v1${path}`, {
@@ -159,6 +160,8 @@ async function fetchProvidersCatalogOnce(mayRetryWithoutETag: boolean): Promise<
   } catch (cause) {
     // A cancelled read is not a malformed response (#1794).
     if (isAbortedBodyRead(cause)) throw cause
+    const cutOff = answerCutOffByLeaving(cause, startedAtGeneration)
+    if (cutOff) throw cutOff
     _recordApiSchemaError(`GET /api/v1${path}`, 1)
     const schemaErr = new ApiSchemaError(
       `GET /api/v1${path}`,
