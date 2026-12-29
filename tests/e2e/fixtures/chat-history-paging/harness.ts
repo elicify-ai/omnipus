@@ -33,7 +33,7 @@ export type Seed = { label: string; count: number; start?: number; shape?: 'text
 export type Traffic = ReturnType<typeof observeTraffic>;
 
 /** Observe real network delivery. No WebSocket replacement and no synthetic frames. */
-export function observeTraffic(page: Page) {
+export function observeTraffic(page: Page, onReceived?: (frame: unknown) => void) {
   const frames: WsFrame[] = [];
   const attaches: Extract<WsFrame, { type: 'attach_session' }>[] = [];
   const failures: string[] = [];
@@ -44,7 +44,9 @@ export function observeTraffic(page: Page) {
     // gateway socket, not unrelated development-server protocol messages.
     if (!new URL(socket.url()).pathname.startsWith('/api/')) return;
     socket.on('framereceived', ({ payload }) => {
-      const parsed = WsFrame.safeParse(JSON.parse(payload.toString()));
+      const raw: unknown = JSON.parse(payload.toString());
+      onReceived?.(raw);
+      const parsed = WsFrame.safeParse(raw);
       if (!parsed.success) {
         failures.push(`gateway frame violates generated paging contract: ${parsed.error.message}`);
       } else frames.push(parsed.data);
@@ -256,15 +258,28 @@ export const test = base.extend<{ history: HistoryHarness; historyControlKind: '
 });
 /** Opt-in private gateway for the Activity sheet spec; paging defaults stay unchanged. */
 export const activityFocusTest = base.extend<{
-  activityChat: { origin: string; sessionId: string; provider: Awaited<ReturnType<typeof startActivityFocusProvider>> };
+  activityChat: { origin: string; sessionId: string; provider: Awaited<ReturnType<typeof startActivityFocusProvider>>; observe: (page: Page) => Traffic };
 }>({
   activityChat: async ({ context }, use, info) => {
     const provider = await startActivityFocusProvider();
+    const logPath = info.outputPath('activity-gateway.jsonl');
+    const received: { page: number; index: number; type: string | null; session_id: string | null; task_label: string | null }[] = [];
+    let pageCount = 0;
+    let receivedCount = 0;
+    const observe = (page: Page) => {
+      const pageNumber = ++pageCount;
+      return observeTraffic(page, (raw) => {
+        const frame = raw && typeof raw === 'object' ? raw as Record<string, unknown> : {};
+        const field = (name: string) => typeof frame[name] === 'string' ? frame[name].slice(0, 160) : null;
+        received.push({ page: pageNumber, index: ++receivedCount, type: field('type'), session_id: field('session_id'), task_label: field('task_label') });
+        if (received.length > 400) received.shift();
+      });
+    };
     let gateway: GatewayProcess | undefined;
     try {
       fs.mkdirSync(info.outputDir, { recursive: true });
       gateway = await GatewayProcess.start({ apiBase: provider.url, model: E2E_FALLBACK.model,
-        adminUsername: 'activity-focus', env: { OMNIPUS_LOG_FILE: info.outputPath('activity-gateway.jsonl') } });
+        adminUsername: 'activity-focus', env: { OMNIPUS_LOG_FILE: logPath, OMNIPUS_LOG_LEVEL: 'info' } });
       const agentResult = await gateway.apiFetch('POST', '/api/v1/agents', {
         type: 'Main', name: 'Activity focus', soul: 'Launch the requested helper without polling.',
         tool_policy_changes: { set: { delegate: 'allow', message_parent: 'allow' } },
@@ -283,10 +298,24 @@ export const activityFocusTest = base.extend<{
       } satisfies SessionCreateRequest);
       expect(sessionResult.status, sessionResult.raw).toBe(201);
       await context.addCookies((await gateway.browserStorageState()).cookies);
-      await use({ origin: gateway.baseURL, sessionId: Session.parse(sessionResult.body).id, provider });
+      await use({ origin: gateway.baseURL, sessionId: Session.parse(sessionResult.body).id, provider, observe });
     } finally {
-      try { await gateway?.stop(); }
-      finally { await provider.close(); }
+      try {
+        if (gateway && info.status !== info.expectedStatus) {
+          const summary = [
+            `Captured ${receivedCount} received frames; showing the last ${received.length} across ${pageCount} pages.`,
+            ...received.map((frame) => JSON.stringify(frame)),
+          ].join('\n');
+          try {
+            console.error(gateway.diagnosticTail(logPath, summary));
+          } catch {
+            console.error('Activity gateway diagnostics unavailable; raw output withheld.');
+          }
+        }
+      } finally {
+        try { await gateway?.stop(); }
+        finally { await provider.close(); }
+      }
     }
   },
 });
