@@ -2,9 +2,10 @@ title: BrowserTabActionFrame
 description: >
   Client → server. A tab-management action on a live-browser session: switch the
   active tab, close a tab, or open a new (blank) tab. Honoured the same way as
-  browser_input/browser_control — the switch/close target the active browsing
-  context's tab set. `index` is required for switch/close, ignored for open.
-  See ADR-041.
+  browser_input — the switch/close target the active browsing
+  context's tab set. `tab_id` is required for switch/close, ignored for open. When
+  that tab is no longer open, nothing is done and the server answers with
+  browser_status(error). See ADR-041.
 type: object
 required:
   - type
@@ -24,10 +25,11 @@ properties:
       - switch
       - close
       - open
-  index:
-    type: integer
-    minimum: 0
-    description: Tab index for switch/close (ignored for open).
+  tab_id:
+    type: string
+    minLength: 1
+    maxLength: 64
+    description: The id of the tab from browser_tabs, for switch/close (ignored for open).
   input_epoch:
     type: integer
     minimum: 0
