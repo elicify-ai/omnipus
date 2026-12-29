@@ -1,0 +1,1 @@
+{"v": 1, "job": "20261229T115420Z-928a7b", "team": "ops", "root": "/workspace/omnipus-heavy", "cwd": "", "argv": ["sh", "-c", "npm ci && npm run typecheck"], "timeout_s": 1800}
