@@ -2,7 +2,7 @@ set -euo pipefail
 [ -x /usr/bin/google-chrome ]
 node --version
 npm ci
-NODE_OPTIONS=--max-old-space-size=4096 npm run build
+NODE_OPTIONS=--max-old-space-size=4096 npx vite build
 test -d dist/spa/assets
 mkdir -p pkg/gateway/spa
 cp -R dist/spa/. pkg/gateway/spa/
