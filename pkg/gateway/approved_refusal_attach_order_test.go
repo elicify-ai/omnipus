@@ -1,3 +1,5 @@
+//go:build s1seams
+
 package gateway
 
 import (
