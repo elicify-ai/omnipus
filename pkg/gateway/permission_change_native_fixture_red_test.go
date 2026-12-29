@@ -3,8 +3,8 @@
 package gateway
 
 // C-26/D17 observers are concrete calls to the loop-owned store and its actual
-// next-call approval gate. No assignable boolean decides allowance coverage or
-// token revocation. The running allowance each ending row starts from is seeded
+// next-call approval gate. No assignable boolean decides allowance coverage.
+// The running allowance each ending row starts from is seeded
 // through the store's own duration-bearing recording API (fix round 4, part E):
 // the same methods a card answer reaches, so the seed fabricates no coverage or
 // expiry, and every observer below reads the loop's own store.
@@ -40,8 +40,8 @@ const permissionChangeAllowanceLength = 3 * time.Hour
 
 // seedNativePermissionAllowance records one running allowance of agentID for subject, lasting d,
 // through the store's real duration-bearing recording API (C-26: an allowance belongs to the agent,
-// so no session is passed). The subject names are the observers' own: an exact tool, the skill, one
-// named address, or one command family. A refusal by the store is returned, never ignored, so a
+// so no session is passed). The subject names are the observers' own: an exact tool, the skill, or
+// one command family. A refusal by the store is returned, never ignored, so a
 // seed that recorded nothing cannot make a later "ended" assertion pass.
 func seedNativePermissionAllowance(al *agent.AgentLoop, agentID, subject string, d time.Duration) error {
 	store := al.ApprovalGrants()
@@ -52,8 +52,6 @@ func seedNativePermissionAllowance(al *agent.AgentLoop, agentID, subject string,
 	switch subject {
 	case permissionChangeSkill:
 		_, recorded = store.RecordSkillAllowance(agentID, subject, d)
-	case "bash addresses example.com":
-		_, recorded = store.RecordNetworkGrantFor(agentID, []string{"example.com"}, d)
 	case "bash family npm run test":
 		_, recorded = store.RecordPrefixGrantFor(agentID, "bash", security.ShellPrefixGrant{Binary: "/usr/bin/npm", ArgPrefix: "run test"}, d)
 	default:
@@ -74,8 +72,6 @@ func seedRunningAllowance(t *testing.T, api *restAPI, agentID, subject string) {
 
 func permissionChangeCall(subject string) (string, map[string]any) {
 	switch subject {
-	case "bash addresses example.com":
-		return "bash", map[string]any{"command": "curl https://example.com"}
 	case "bash family npm run test":
 		return "bash", map[string]any{"command": "npm run test"}
 	default:
@@ -99,13 +95,6 @@ func assertPermissionAllowance(t *testing.T, api *restAPI, agentID, subject stri
 			// The skill's own reader: the store method the Skill load decision consults
 			// (pkg/agent/skill_load_policy.go), agent-scoped, so both chats see the same answer.
 			require.Equal(t, active, store.IsSkillAllowed(agentID, subject), "agent=%s session=%s skill allowance", agentID, sid)
-		case "bash addresses example.com":
-			require.Equal(t, active, store.HasNetworkGrant(sid, agentID), "agent=%s session=%s network grant", agentID, sid)
-			if active {
-				require.Equal(t, []string{"example.com"}, store.NetworkHostsFor(sid, agentID))
-			} else {
-				require.Empty(t, store.NetworkHostsFor(sid, agentID), "the actual named-host record ended")
-			}
 		case "bash family npm run test":
 			require.Equal(t, active, store.IsPrefixAllowed(sid, agentID, "bash", "/usr/bin/npm", []string{"run", "test", "--", "--watch"}, false), "agent=%s session=%s command-family grant", agentID, sid)
 		default:
@@ -259,7 +248,7 @@ func useLoopAuditor(t *testing.T, api *restAPI) string {
 // exact tools, one named address, one command family.
 var (
 	permissionChangeSessions = []string{permissionChangeSession, "permission-change-next-chat"}
-	permissionChangeSubjects = []string{"delete_task", "plan", "serve_web", "bash addresses example.com", "bash family npm run test"}
+	permissionChangeSubjects = []string{"delete_task", "plan", "serve_web", "bash family npm run test"}
 )
 
 // permissionChangeUnanswered is an exact tool no seed ever records. An allowance
@@ -280,8 +269,6 @@ func seedLegacySessionAllowances(t *testing.T, store *security.ApprovalGrantStor
 			case permissionChangeSkill:
 				_, recorded := store.RecordSkillAllowance(agentID, subject, time.Hour)
 				require.True(t, recorded)
-			case "bash addresses example.com":
-				require.True(t, store.RecordNetworkGrantWithHosts(sid, agentID, []string{"example.com"}))
 			case "bash family npm run test":
 				require.True(t, store.RecordPrefixGrant(sid, agentID, "bash", security.ShellPrefixGrant{Binary: "/usr/bin/npm", ArgPrefix: "run test"}))
 			default:
@@ -293,7 +280,7 @@ func seedLegacySessionAllowances(t *testing.T, store *security.ApprovalGrantStor
 }
 
 // Instrument, not timed RED: legacy session records are only a stand-in for live
-// store state, so that EVERY observer branch (exact, named-host, command-family)
+// store state, so that EVERY observer branch (exact, skill, command-family)
 // and the next-call gate (no card, card) are shown against both outcomes. The
 // inactive half is real state that was never seeded — another agent, and a subject
 // the same agent never answered — and never a chat close: C-26 says closing a chat
@@ -318,27 +305,14 @@ func TestPermissionChangeObservers_Fixture(t *testing.T) {
 	assertPermissionNextGateIn(t, api, meta.ID, "mia", "delete_task", true)               // a standing allowance settles it: no card
 	assertPermissionNextGateIn(t, api, meta.ID, "mia", permissionChangeUnanswered, false) // the same chat, a subject never answered: the card
 	assertPermissionNextGate(t, api, "jim", "plan", false)                                // a fresh chat of an agent holding nothing: a card
-
-	// A real token witness uses a fresh connection and complete upstream bytes,
-	// so transport errors and a merely changed boolean cannot imitate revocation.
-	proxy, request, host := newLifecycleProxy(t)
-	token := store.SessionEgressToken(permissionChangeSession, "mia")
-	require.NotEmpty(t, token)
-	proxy.GrantRunHosts(token, []string{host})
-	request(token, true)
-	proxy.RevokeRunToken(token)
-	request(token, false)
 }
 
 // C-26, "Lifetime and scope" (End): an allowance ends at its time, at a restart,
 // when the agent is deleted or when the permission it answers changes — closing a
-// chat is not on that list — and the ClearSession impact row: "no longer clears
-// allowances (they belong to the agent)". This closes a real chat through the
-// product's own path (AgentLoop.CloseSession, which calls the store's ClearSession),
-// then reads the allowance through the same real-store observers and next-call gate
-// the ending rows use. Only the closed chat's own egress tokens stay session-specific
-// (pkg/security's token test requires that). RED today: the close wipes the chat's
-// records, so the observer finds the allowance gone.
+// chat is not on that list. This closes a real chat through the product's own path
+// (AgentLoop.CloseSession), then reads the allowance through the same real-store
+// observers and next-call gate the ending rows use. The ClearSession function and
+// the egress-token half were removed with #2305.
 func TestPermissionChangeObservers_ChatCloseKeepsTheAgentAllowance(t *testing.T) {
 	api := newPermissionChangeAPI(t)
 	store := api.agentLoop.ApprovalGrants()
@@ -356,34 +330,4 @@ func TestPermissionChangeObservers_ChatCloseKeepsTheAgentAllowance(t *testing.T)
 	assertPermissionAllowance(t, api, "mia", permissionChangeUnanswered, false, "closing a chat widens nothing: "+permissionChangeUnanswered)
 	assertPermissionNextGate(t, api, "mia", "delete_task", true)               // a brand-new chat of the agent after the close: no card
 	assertPermissionNextGate(t, api, "mia", permissionChangeUnanswered, false) // a subject never answered still asks
-}
-
-// C-26, the same ClearSession impact row, second half: the close "still revokes the
-// session's egress tokens (NetworkTokensForSession -> RevokeRunToken)". A token
-// authorises one chat's running shell, not the agent, so it is the one thing that
-// stays per chat. This is the control that keeps the survival test above from being
-// satisfied by dropping the whole close-time cleanup: it runs on a real egress
-// proxy wired into the loop, through the loop's own CloseSession, with a fresh
-// connection and complete upstream bytes as the witness, and it shows another chat's
-// token is untouched. It holds on today's product and must keep holding.
-func TestPermissionChangeObservers_ChatCloseRevokesOnlyThatChatsEgressToken(t *testing.T) {
-	api := newPermissionChangeAPI(t)
-	store := api.agentLoop.ApprovalGrants()
-	proxy, request, host := newLifecycleProxy(t)
-	api.agentLoop.WireTier13Deps(agent.Tier13Deps{EgressProxy: proxy})
-
-	closing := store.SessionEgressToken(permissionChangeSession, "mia")
-	otherChat := store.SessionEgressToken("permission-change-next-chat", "mia")
-	require.NotEmpty(t, closing, "actual issued token, never a test-owned revoked verdict")
-	require.NotEmpty(t, otherChat, "actual issued token for another chat")
-	require.NotEqual(t, closing, otherChat, "one token per chat")
-	for _, token := range []string{closing, otherChat} {
-		proxy.GrantRunHosts(token, []string{host})
-		request(token, true)
-	}
-
-	api.agentLoop.CloseSession(permissionChangeSession, "test-chat-close")
-
-	request(closing, false)  // the closed chat's exact token opens no new connection
-	request(otherChat, true) // another chat's token is not the closed chat's
 }

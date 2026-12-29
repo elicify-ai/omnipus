@@ -11,7 +11,7 @@
 //        helpers until the time ends or Omnipus restarts. Other agents
 //        still ask."
 //   S-125/S-129 card half: a card the server offers without allow_for
-//        (always-ask tool, exact-action tool) shows NO time choices —
+//        (for example, an exact-action card) shows NO time choices —
 //        what the server computes (offered_actions / allow_durations,
 //        C-24) decides the buttons.
 //
@@ -114,7 +114,7 @@ describe('ApprovalCard — C-26 time choices (order 62)', () => {
     // Control: pins the wiring GREEN adds — the buttons are the server's
     // offered_actions/allow_durations, never a component default. Today it
     // passes because no time buttons render at all; once they do, this leg
-    // must KEEP passing for the always-ask and exact-action cards.
+    // must KEEP passing when the card offers no time choices.
     act(() => {
       useToolApprovalStore.setState({ queue: [cardWithoutTimeChoices()] })
     })
