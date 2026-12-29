@@ -3,10 +3,14 @@ import type { Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { User } from '@phosphor-icons/react'
 import { ToolCallBadge } from './ToolCallBadge'
+import { groupToolSteps, hasStepFailureResult, isGenericStepCall, type StepRow } from './tools/ChatToolStep'
+import { shouldRenderToolCall } from '@/lib/toolVisibility'
+import { classifySetGoalCall } from './tools/SetGoalToolUI'
 import { ModelFooter, TurnEffortNote } from './ModelFooter'
 import { AgentMark } from '@/components/agents/AgentMark'
 import type { ChatMessage, PositionedToolCall } from '@/store/chat'
 import { useChatStore } from '@/store/chat'
+import { useSessionStore } from '@/store/session'
 import { useChatPreferencesStore } from '@/store/chatPreferences'
 import { showsDetailRow } from '@/lib/detail-level'
 import { cn } from '@/lib/utils'
@@ -119,7 +123,7 @@ const USER_AVATAR_STYLE: React.CSSProperties = {
 export function MessageItem({ message }: MessageItemProps) {
   // The whole-store subscription is pre-existing (the component re-renders on
   // every store change regardless); messages feeds the reply-chip pairing set.
-  const { toolCalls, messages } = useChatStore()
+  const { toolCalls, messages, sessionsById } = useChatStore()
   // ADR-051 — read once unconditionally at the top (Rules of Hooks: this
   // component takes no other conditionally-skipped hooks below). The
   // disclosure is mounted ONLY when verbose is on AND the message carries
@@ -127,8 +131,13 @@ export function MessageItem({ message }: MessageItemProps) {
   const verboseChatEnabled = useChatPreferencesStore((s) => showsDetailRow(s.detailLevel, 'L9'))
   // §12.2 L3/L9 (FR-041): Technical details are collapsed at Verbose and open at Debug.
   const technicalDetailsOpen = useChatPreferencesStore((s) => s.detailLevel === 'debug')
+  const normal = useChatPreferencesStore((s) => s.detailLevel === 'normal')
   const isUser = message.role === 'user'
   const isSystem = message.role === 'system'
+  const normalAssistant = normal && message.role === 'assistant'
+  const activeSessionId = useSessionStore((s) => s.activeSessionId)
+  const sessionId = message.session_id ?? activeSessionId ?? undefined
+  const bucket = sessionId ? sessionsById[sessionId] : undefined
 
   // Look up agent for assistant messages that carry an agentId, plus the
   // label parts the U8 reply header resolves against. Same cached ['agents']
@@ -255,25 +264,42 @@ export function MessageItem({ message }: MessageItemProps) {
             finished. Each text slice now renders as its own bubble and
             each tool call as its own badge, alternating in true stream
             order — see splitMessageParts's doc comment for the exact
-            offset/fallback semantics. A tool call is only rendered if the
-            live store still has a resolvable (call_id-bearing) entry for
-            it — ToolCallBadge requires that shape; this mirrors the
-            pre-existing lookup-miss guard (`.filter(Boolean)`), unchanged
-            by this fix. */}
-        {messageParts.map((part, idx) => {
-          if (part.type === 'text') {
-            // §11.2 row 1: a failed reply's sentence is drawn by SystemLine below.
-            if (message.status === 'error') return null
-            return <MessageBubble key={`text-${idx}`} text={part.text} isUser={isUser} />
-          }
-          const resolved = toolCalls[part.call.id]
-          if (!resolved) return null
-          return (
-            <div key={`tool-${part.call.id}`} className="w-full">
-              <ToolCallBadge toolCall={resolved} />
-            </div>
-          )
-        })}
+            offset/fallback semantics. Normal Steps also use the reply's
+            saved generic calls when the matching live entry is absent. */}
+        {(() => {
+          const seenCalls = new Set<string>()
+          const rows = messageParts.map((part, idx): StepRow | null => {
+            if (part.type === 'text') {
+              // §11.2 row 1: a failed reply's sentence is drawn by SystemLine below.
+              if (message.status === 'error') return null
+              return { key: `text-${idx}`, node: <MessageBubble key={`text-${idx}`} text={part.text} isUser={isUser} /> }
+            }
+            const { id } = part.call
+            const key = `tool-${id}`
+            const resolved = toolCalls[id]
+            if (normalAssistant && seenCalls.has(id)) return null
+            seenCalls.add(id)
+            const owner = bucket?.toolCallOwnerMessageId?.[id]
+            const live = owner === undefined || owner === message.id
+              ? (bucket?.toolCalls[id] ?? (sessionId === activeSessionId ? resolved : undefined))
+              : undefined
+            const call = normalAssistant
+              ? live ?? (isGenericStepCall(part.call.tool, part.call.params, part.call.result) ? { ...part.call, call_id: id } : undefined)
+              : resolved
+            if (!call) return null
+            const row = { key, node: <div key={key} className="w-full"><ToolCallBadge toolCall={call} /></div> }
+            if (!normalAssistant) return row
+            const { tool, params, result, error, status } = call
+            const failed = status === 'error' || hasStepFailureResult(result)
+            if (tool === 'set_goal') {
+              return classifySetGoalCall({ args: params, result, isRunning: status === 'running', isError: failed, verboseChatEnabled: false }) === 'hidden' ? null : row
+            }
+            if (!shouldRenderToolCall(tool, params, false, failed)) return null
+            if (!isGenericStepCall(tool, params, result)) return row
+            return { ...row, call: { tool, result, error, failed, running: !!message.isStreaming && status === 'running' && !call.savedFromHistory, sessionId } }
+          })
+          return normalAssistant ? groupToolSteps([rows])[0] : rows.map(row => row?.node)
+        })()}
         {message.status === 'error' && <FailedReplyLine message={message} />}
 
         {/* Footer */}

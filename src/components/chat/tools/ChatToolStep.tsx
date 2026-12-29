@@ -1,0 +1,105 @@
+import { Fragment, useId, useState, type ReactNode } from 'react'
+import { DisclosureRow } from '@/components/ui/disclosure-row'
+import { humanizeToolName } from '@/lib/humanizeToolName'
+import { statusDot } from '@/lib/toolStatusConfig'
+import { rendersCompactToolLine } from '@/lib/toolVisibility'
+import { displayToolResultText } from '@/lib/untrustedToolContent'
+import { savedResultText } from '@/lib/savedToolResult'
+import { CREATE_IMAGE_TOOL } from '../createdImageProjection'
+import { isBashToolName } from './BashOutput'
+import { detectToolResultSentinels, isHistoryResultPreview } from './toolResultSentinels'
+import { isMarshalErrorResult, resolveToolResult, ToolResultSentinelBody } from './toolResultDisplay'
+
+export function hasStepFailureResult(result: unknown): boolean {
+  return isMarshalErrorResult(result) || detectToolResultSentinels(result).any
+}
+
+// L6 compact rows qualify only when they are generic, not when a dedicated
+// renderer or a saved-result preview owns the call's presentation.
+export function isGenericStepCall(tool: string, params: Record<string, unknown> | undefined, result: unknown): boolean {
+  return rendersCompactToolLine(tool, 'normal', params)
+    && !isBashToolName(tool)
+    && tool !== 'connect_channel'
+    && tool !== CREATE_IMAGE_TOOL
+    && !isHistoryResultPreview(result)
+}
+
+interface StepCall { // not-wire-format: render-only projection of an eligible call
+  tool: string
+  running: boolean
+  failed: boolean
+  error?: string
+  result: unknown
+  sessionId?: string
+}
+
+export interface StepRow { // not-wire-format: render-only grouping input
+  key: string
+  node: ReactNode
+  call?: StepCall
+}
+
+function ChatToolStep({ rows }: { rows: readonly (StepRow & { call: StepCall })[] }) {
+  const [expanded, setExpanded] = useState(false)
+  const bodyId = useId()
+  const failed = rows.some(({ call }) => call.failed)
+  const running = rows.filter(({ call }) => call.running)
+  const label = failed ? 'Step failed' : running.length
+    ? `Step · ${humanizeToolName(running[0].call.tool)}${running.length > 1 ? ` +${running.length - 1} more` : ''}`
+    : 'Step'
+
+  return (
+    <div>
+      <DisclosureRow expanded={expanded} onExpandedChange={setExpanded} expandable aria-controls={bodyId} className="w-full">
+        {failed && statusDot('bg-[var(--color-error)]')}
+        <span aria-live="polite" className={failed ? 'text-[var(--color-error)]' : 'text-[var(--color-muted)]'}>{label}</span>
+      </DisclosureRow>
+      <div id={bodyId} hidden={!expanded} className="pl-[var(--space-2-5)]">
+        {expanded && rows.map(({ key, node, call }) => {
+          const detail = call.failed ? resolveToolResult(call.result, call.error) : undefined
+          const reason = call.error?.trim() || savedResultText(call.result)
+          return (
+            <Fragment key={key}>
+              {node}
+              {call.failed && (
+                <div className="whitespace-pre-wrap break-words text-[length:var(--type-caption-size)] text-[var(--color-error)]">
+                  <span>Failed</span>
+                  {detail && detail.kind !== 'text' && detail.kind !== 'json' && detail.kind !== 'empty'
+                    ? (detail.kind !== 'ref' || call.sessionId) && <ToolResultSentinelBody resolved={detail} sessionId={call.sessionId} />
+                    : typeof reason === 'string' && reason && <div>{displayToolResultText(reason)}</div>}
+                </div>
+              )}
+            </Fragment>
+          )
+        })}
+      </div>
+    </div>
+  )
+}
+
+/** One reply at a time. Keep source-position wrappers, but a wrapper edge
+ * is not itself a boundary. Invisible rows supply no entry. */
+export function groupToolSteps(sections: readonly (readonly (StepRow | null)[])[]): ReactNode[][] {
+  const grouped: ReactNode[][] = sections.map(() => [])
+  let start = 0
+  let run: (StepRow & { call: StepCall })[] = []
+  function flush() {
+    if (!run.length) return
+    grouped[start].push(<ChatToolStep key={`step-${run[0].key}`} rows={run} />)
+    run = []
+  }
+  sections.forEach((rows, section) => {
+    for (const row of rows) {
+      if (!row) continue
+      if (row.call) {
+        if (!run.length) start = section
+        run.push({ ...row, call: row.call })
+      } else {
+        flush()
+        grouped[section].push(<Fragment key={row.key}>{row.node}</Fragment>)
+      }
+    }
+  })
+  flush()
+  return grouped
+}
