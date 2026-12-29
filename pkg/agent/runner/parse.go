@@ -83,7 +83,7 @@ func ParseCodexStreamJSON(data []byte, runID string, maxTurns int) []RunEvent {
 	// End at true completion. A detected stream-read failure is fatal and must
 	// never be masked by a success End.
 	if !emittedFatal {
-		events = append(events, RunEvent{Kind: EventKindEnd, RunID: runID, Timestamp: time.Now().UTC()})
+		events = append(events, codexCompletionEvent(runID, d.commandTally()))
 	}
 	return events
 }
