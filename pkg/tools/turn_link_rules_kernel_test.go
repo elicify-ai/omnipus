@@ -617,7 +617,7 @@ func TestWebServeLinkedDocCacheLeftOutChildClosed(t *testing.T) {
 
 	linkRuleRegisterBase(t, f.Home)
 	authored := fspolicy.FSPolicy{WorkDir: f.Work, Scope: fspolicy.FSScopeConfined}
-	policy, err := devServerKernelPolicy(authored)
+	policy, err := devServerKernelPolicy(authored, nil)
 	if err != nil {
 		t.Fatalf("the dev-server policy must still be derived with a linked document cache — "+
 			"the design leaves the link out, it does not refuse the server: %v", err)
@@ -1317,7 +1317,7 @@ func TestWebServeLinkedDocCacheToNeighbourInsideDataClosed(t *testing.T) {
 
 	linkRuleRegisterBase(t, f.Home)
 	authored := fspolicy.FSPolicy{WorkDir: f.Work, Scope: fspolicy.FSScopeConfined}
-	policy, err := devServerKernelPolicy(authored)
+	policy, err := devServerKernelPolicy(authored, nil)
 	if err != nil {
 		t.Fatalf("the dev-server policy must still be derived with a linked document cache — "+
 			"the design leaves the link out, it does not refuse the server: %v", err)

@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"net/http"
 	"os"
 	"path/filepath"
 	"testing"
@@ -18,7 +19,12 @@ func TestL11263B_UnresolvedAncestryNeverPrompts(t *testing.T) {
 		t.Run(evidence, func(t *testing.T) {
 			initial := l11263Script(l11263Claim())
 			h := newL11263Harness(t, false, config.ToolPolicyAsk, map[string]*l11263Provider{l11263Agent: initial})
-			id := h.startRoute(t, "board")
+			created := h.createTask(t, "")
+			id := created.Id
+			checked := patchTask(t, h.api, id, `{"ask_before_approval_steps":true}`)
+			require.Equal(t, http.StatusOK, checked.Code, "%s", checked.Body.String())
+			readTaskField2305(t, h, id, true)
+			h.startBoard(t, created)
 			final := h.awaitTask(t, id)
 			h.requireTaskOrigin(t, final.SessionID)
 			lifecycle := h.api.agentLoop.GetSessionLifecycleStore()

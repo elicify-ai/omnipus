@@ -12,20 +12,21 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Founder 2026-11-03 Q4: Omnipus, Mia, Jim and custom chat agents always ask.
-// Hidden Judge/Plan Supervisor are the explicit background-system exception.
-func TestQ7FollowupQ4_ChatCapableAgentsAlwaysAskOnFreshInstall(t *testing.T) {
+// Omnipus, Mia, Jim and custom chat agents start on
+// Ask; active God Mode lifts it (#2305 §1). Hidden Judge/Plan Supervisor are
+// the explicit background-system exception.
+func TestQ7FollowupQ4_ChatCapableAgentsInheritAskOnFreshInstall(t *testing.T) {
 	cfg := config.DefaultConfig()
 	coreagent.SeedConfig(cfg)
 	cfg.Agents.List = append(cfg.Agents.List, config.AgentConfig{ID: "q4-custom", Type: config.AgentTypeCustom, Tools: coreagent.NewCustomAgentToolsCfg()})
-	require.Equal(t, "ask", cfg.Sandbox.ToolPolicies["set_channel_outbound"], "Q4: shipped global ceiling always asks")
+	require.Equal(t, "ask", cfg.Sandbox.ToolPolicies["set_channel_outbound"], "Q4: shipped global ceiling starts on Ask")
 	for _, id := range []string{"omnipus", "mia", "jim", "q4-custom"} {
 		t.Run(id, func(t *testing.T) {
 			policy, _ := tools.BuildFallbackPolicyCfg(cfg, id)
 			require.NotNil(t, policy)
 			assert.Equal(t, "ask", tools.ResolveEffectivePolicy(policy, "set_channel_outbound"), "Q4: a new chat-capable agent is usable with consent, never Allow or default Deny")
 			policy.GodMode = true
-			assert.Equal(t, "ask", tools.ResolveEffectivePolicy(policy, "set_channel_outbound"), "T-10 R2 applies to every chat-capable agent")
+			assert.Equal(t, "allow", tools.ResolveEffectivePolicy(policy, "set_channel_outbound"), "#2305 FR-006: God Mode lifts the inherited Ask")
 		})
 	}
 }
@@ -60,7 +61,10 @@ func TestQ7FollowupQ4_ChatCapableUpgradeInheritsAskAndPreservesStoredDeny(t *tes
 				}
 				for _, god := range []bool{false, true} {
 					policy.GodMode = god
-					assert.Equal(t, want, tools.ResolveEffectivePolicy(policy, "set_channel_outbound"), "Q4 upgrade / T-10: missing inherits Ask; stored Deny survives all modes")
+					if god && stored == "missing" {
+						want = "allow"
+					}
+					assert.Equal(t, want, tools.ResolveEffectivePolicy(policy, "set_channel_outbound"), "#2305 FR-006: missing inherits Ask unless God Mode lifts it; stored Deny survives all modes")
 				}
 			})
 		}

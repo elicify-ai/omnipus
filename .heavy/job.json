@@ -1,0 +1,1 @@
+{"v":1,"job":"20261229T184526Z-1e24f3","team":"a","root":"/workspace/wt/a-2305-join-3","cwd":"","argv":["bash","-c","npm ci --no-audit --no-fund \u003e /dev/null; bash scripts/check-function-budget.sh \u003e f.log 2\u003e\u00261; R=$?; grep -vE \"^WARN\" f.log | head -60; exit $R"],"timeout_s":7200}
