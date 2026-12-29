@@ -144,7 +144,7 @@ describe('Train 1 Row 4 — honest failed member main', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
     try {
-      expect(vi.mocked(fetchWorkspace).mock.calls).toEqual([[WS], [WS]])
+      await waitFor(() => expect(vi.mocked(fetchWorkspace).mock.calls).toEqual([[WS], [WS]]))
       expect(screen.queryByText(READY, { exact: true })).not.toBeInTheDocument()
       expect(screen.getByTestId('composer-input')).toBeDisabled()
       expect(screen.getByTestId('chat-send')).toBeDisabled()
