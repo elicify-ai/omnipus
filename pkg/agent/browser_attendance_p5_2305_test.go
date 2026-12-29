@@ -346,11 +346,24 @@ func (p *dialogModel2305) Chat(ctx context.Context, messages []providers.Message
 	}
 	last := messages[i]
 	if p.kind == "beforeunload" && last.ToolCallID == "2305-raise" {
-		var clicked map[string]any
-		if err := json.Unmarshal([]byte(last.Content), &clicked); err != nil {
+		// Browser tool results cross the real prompt guard before Chat sees
+		// them. Decode only the tool's payload; never bypass the guard.
+		payload := strings.TrimSpace(last.Content)
+		if _, framed, ok := strings.Cut(payload, "[UNTRUSTED_CONTENT]"); ok {
+			var closed bool
+			payload, _, closed = strings.Cut(framed, "[/UNTRUSTED_CONTENT]")
+			if !closed {
+				return nil, fmt.Errorf("real click receipt has an unterminated untrusted-content frame")
+			}
+		}
+		var clicked struct {
+			Success bool            `json:"success"`
+			Dialog  json.RawMessage `json:"dialog"`
+		}
+		if err := json.Unmarshal([]byte(payload), &clicked); err != nil {
 			return nil, fmt.Errorf("real click produced no success receipt: %w", err)
 		}
-		if clicked["success"] != true || clicked["dialog"] != nil {
+		if !clicked.Success || (len(clicked.Dialog) > 0 && string(clicked.Dialog) != "null") {
 			return nil, fmt.Errorf("fixture click must finish successfully before the page asks to leave")
 		}
 		p.mayLeave.Store(true)

@@ -1318,7 +1318,13 @@ func (te *TaskExecutor) StartTaskNowAs(ctx context.Context, taskID string, initi
 	// taken and gets the running session (or a refusal), never a second launch.
 	if !te.reserveRunSlot(t.ID) {
 		if fresh, rerr := te.store.Get(t.ID); rerr == nil && fresh.SessionID != "" {
-			return fresh.SessionID, nil
+			interrupted, err := te.boundRunInterrupted(fresh)
+			if err != nil {
+				return "", err
+			}
+			if !interrupted {
+				return fresh.SessionID, nil
+			}
 		}
 		return "", fmt.Errorf("task_executor: StartTaskNow: task %q is already running (or starting)", t.ID)
 	}
@@ -1377,7 +1383,11 @@ func newSteeringRefusalError(err error) error {
 // already-authorized initiator (nil = a person or the scheduler) onto the
 // launch request, so the child's record carries InitiatedBy.
 func (te *TaskExecutor) startTaskNowViaLauncherAs(ctx context.Context, t *task.Task, initiatedBy *session.InitiatedBy) (string, error) {
-	if t.SessionID != "" {
+	interrupted, err := te.boundRunInterrupted(t)
+	if err != nil {
+		return "", err
+	}
+	if t.SessionID != "" && !interrupted {
 		// S1: an already-bound session is dispatched again only when its
 		// durable record exists and the task is not Failed; otherwise refuse
 		// and start nothing (never return (sessionID, nil) for it).

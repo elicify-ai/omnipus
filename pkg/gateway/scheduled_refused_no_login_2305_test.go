@@ -13,6 +13,8 @@ package gateway
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"sync"
@@ -21,6 +23,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/elicify-ai/omnipus/pkg/agent"
+	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/shellrule"
 	"github.com/elicify-ai/omnipus/pkg/task"
@@ -33,21 +36,35 @@ func TestScheduledRefusedTurnNoChildNoCardNoLogin_2305(t *testing.T) {
 	const callID = "approval-shell" // the model harness signals receipt for this ID
 	command, rule := scheduledShellRuleAskProbe2305()
 	args := map[string]any{"command": command}
-	initial := l11263Script(l11263Claim())
-	h := newL11263Harness(t, true, config.ToolPolicyAsk, map[string]*l11263Provider{l11263Agent: initial},
+	initial := l11263Script(l11263Write(), l11263Call("2305-wake-setup-met", "goal_claim",
+		map[string]any{"status": "met", "evidence": "Wrote the fixture file."}))
+	h := newL11263Harness(t, true, config.ToolPolicyAllow, map[string]*l11263Provider{l11263Agent: initial},
 		func(cfg *config.Config) {
 			cfg.Sandbox.CommandRules = []shellrule.Rule{rule}
+			cfg.Sandbox.ToolPolicies["write_file"] = string(config.ToolPolicyAllow)
+			offerToolLevels(cfg, "write_file", "goal_claim", "bash")
 		})
-	created := h.createTask(t, "") // Box off, so Bash reaches its operator rule under Auto.
-	h.startScheduled(t, created)
+	// Let the real adjudicator prove the setup work; a blocked claim cannot
+	// create the finished successful run that this wake probe needs.
+	const criterion = `[{"kind":"behavior","text":"Write the setup fixture once","behavior":{"tool":"write_file","min_count":1,"max_count":1,"scope":"task_session"},"author":{"kind":"user","id":"tester"}}]`
+	response := postTask(t, h.api, fmt.Sprintf(`{"title":"Finished wake fixture","action":"llm","agent_id":%q,"workspace_id":%q,"criteria":%s,"dod":%s}`,
+		l11263Agent, testHarnessWorkspaceMembershipID, criterion, criterion))
+	require.Equal(t, http.StatusCreated, response.Code, "create the task with a deterministic completion check: %s", response.Body.String())
+	var created gen.Task
+	require.NoError(t, json.Unmarshal(response.Body.Bytes(), &created))
+	advanceTaskToNext(t, h.api, created.Id)
+	h.startScheduled(t, created) // Box off, so Bash reaches its operator rule under Auto on wake.
 	final := h.awaitTaskNoDrain(t, created.Id)
 	require.Equal(t, task.StatusDone, final.Status, "the initial run must finish successfully")
+	wrote, err := os.ReadFile(filepath.Join(h.workDir, l11263File))
+	require.NoError(t, err, "the setup must perform the real write before the wake")
+	require.Equal(t, l11263Content, string(wrote))
 	h.requireFinishedBeforeSystemWake2305(t, final)
 	gate := &agent.ShellPermissionGate{Loop: h.api.agentLoop}
 	require.Equal(t, tools.ShellModeAuto, gate.ResolveShellMode(context.Background(), l11263Agent, final.SessionID),
 		"Bash must reach the operator rule, not be refused by the upfront tool policy")
 	marker := filepath.Join(h.workDir, ruleAskReceipt2305)
-	_, err := os.Lstat(marker)
+	_, err = os.Lstat(marker)
 	require.ErrorIs(t, err, os.ErrNotExist, "the marker must start absent")
 
 	mgr := tools.GetSharedSessionManager()

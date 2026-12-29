@@ -214,6 +214,7 @@ const placementMainStopWait = 15 * time.Second
 
 type placementStopModelEntry struct {
 	session     string
+	sessionKey  string
 	toolResults map[string]string
 }
 
@@ -242,7 +243,9 @@ func (p *placementStopHeldModel) Chat(ctx context.Context, msgs []providers.Mess
 		return &providers.LLMResponse{ToolCalls: []providers.ToolCall{*p.beforeHold}}, nil
 	}
 	p.finish.Do(func() {
-		observed := placementStopModelEntry{session: tools.ToolTranscriptSessionID(ctx), toolResults: map[string]string{}}
+		observed := placementStopModelEntry{
+			session: tools.ToolTranscriptSessionID(ctx), sessionKey: tools.ToolSessionKey(ctx), toolResults: map[string]string{},
+		}
 		for _, msg := range msgs {
 			if msg.Role == "tool" {
 				observed.toolResults[msg.ToolCallID] = msg.Content
@@ -280,11 +283,13 @@ func (p *placementMainStopRouter) Chat(ctx context.Context, msgs []providers.Mes
 }
 
 type placementMainStopFixture struct {
-	h        *l11263Harness
-	conn     *websocket.Conn
-	browser  *laneCBrowser
-	main     string
-	mainEdge *placementStopHeldModel
+	h           *l11263Harness
+	conn        *websocket.Conn
+	browser     *laneCBrowser
+	main        string
+	mainEdge    *placementStopHeldModel
+	mainTurnKey string
+	mainTurnID  string
 }
 
 func newPlacementMainStopFixture(t *testing.T, model *placementStopHeldModel, taskModel *l11263Provider, helpers map[string]*l11263Provider) *placementMainStopFixture {
@@ -344,6 +349,12 @@ func (f *placementMainStopFixture) awaitMainModel(t *testing.T) placementStopMod
 	select {
 	case current := <-f.mainEdge.entered:
 		require.Equal(t, f.main, current.session, "the held model request must belong to this standing chat")
+		require.NotEmpty(t, current.sessionKey)
+		turn := f.h.api.agentLoop.GetActiveTurnBySession(current.sessionKey)
+		require.NotNil(t, turn, "the model's held request must still be registered")
+		require.Equal(t, current.sessionKey, turn.SessionKey)
+		require.NotEmpty(t, turn.TurnID)
+		f.mainTurnKey, f.mainTurnID = current.sessionKey, turn.TurnID
 		return current
 	case <-time.After(placementMainStopWait):
 		t.Fatal("the model never reached the held request in the standing chat")
@@ -354,7 +365,11 @@ func (f *placementMainStopFixture) awaitMainModel(t *testing.T) placementStopMod
 func (f *placementMainStopFixture) awaitMainStop(t *testing.T) {
 	t.Helper()
 	placementStopWait(t, f.mainEdge.stopped, "Stop must cancel the standing chat's live model request")
-	f.h.awaitTurnSettled(t, f.main)
+	require.NotEmpty(t, f.mainTurnID, "the stopped turn must have been observed at the provider before Stop")
+	require.Eventually(t, func() bool {
+		turn := f.h.api.agentLoop.GetActiveTurnBySession(f.mainTurnKey)
+		return turn == nil || turn.TurnID != f.mainTurnID
+	}, placementMainStopWait, 10*time.Millisecond, "the exact stopped turn must leave the active registry")
 }
 
 func placementStopWait(t *testing.T, edge <-chan struct{}, why string) {
