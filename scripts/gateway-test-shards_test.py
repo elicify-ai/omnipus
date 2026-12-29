@@ -238,7 +238,7 @@ class ShardedRunnerCase(unittest.TestCase):
         })
         self.run_number = 0
 
-    def run_runner(self, package, names, *, race=False, count=1, mode="pass", part=None, serial=False):
+    def run_runner(self, package, names, *, race=False, count=1, mode="pass", part=None, serial=False, extra=()):
         self.run_number += 1
         audit = self.root / f"audit-{self.run_number}"
         audit.mkdir()
@@ -257,6 +257,7 @@ class ShardedRunnerCase(unittest.TestCase):
             argv += ["--part", part]
         if serial:
             argv.append("--serial")
+        argv.extend(extra)
         result = bounded.run(argv, RUNNER_SECONDS, f"run-{package}-sharded.sh", env=self.env, stdin=subprocess.DEVNULL)
         calls = [json.loads(p.read_text()) for p in audit.glob("*.json")]
         return result, calls, out
@@ -416,6 +417,93 @@ class ShardedRunnerTests(ShardedRunnerCase):
         self.assertEqual(result.returncode, 2)
         self.assertEqual(result.stdout, "")
         self.assertIn("-test.run regex is 120013 UTF-8 bytes; limit is 100000 bytes", result.stderr)
+
+
+class AgentChromeExclusionTests(ShardedRunnerCase):
+    NAMES = ["TestAgentOrdinary", "TestAgentChrome", "TestOtherPackageChrome"]
+
+    def setUp(self):
+        super().setUp()
+        self.inventory = self.root / "scripts" / "chrome-tests-outside-browser.txt"
+        self.option = ("--exclude-agent-chrome", str(self.inventory))
+
+    def write_inventory(self):
+        self.inventory.write_text("# package and test name\n\npkg/agent TestAgentChrome\n"
+                                  "tests/browserpages TestOtherPackageChrome\n")
+
+    def run_agent(self, **kwargs):
+        return self.run_runner("agent", self.NAMES, extra=self.option, **kwargs)
+
+    def test_only_exact_agent_inventory_rows_are_delegated(self):
+        self.write_inventory()
+        # A longer name that starts with a listed one must still run here.
+        names = [*self.NAMES, "TestAgentChromeNeighbour"]
+        result, calls, out = self.run_runner("agent", names, extra=self.option, count=4)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_every_name_once(calls, ["TestAgentOrdinary", "TestOtherPackageChrome", "TestAgentChromeNeighbour"], "agent")
+        self.assertNotRegex(out.read_text(), r"\bTestAgentChrome\b")
+        self.assertIn("4 listed by the binary, 3 run here, 1 left to the Chrome job", result.stdout)
+        result, calls, _ = self.run_runner("agent", self.NAMES)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_every_name_once(calls, self.NAMES, "agent")
+
+    def test_stale_listed_name_that_ran_nowhere_fails(self):
+        self.inventory.write_text("pkg/agent TestAgentRemoved\n")
+        self.assert_bad_inventory("TestAgentRemoved is not runnable in the compiled binary")
+
+    def assert_bad_inventory(self, diagnostic):
+        result, calls, _ = self.run_agent()
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn(diagnostic, result.stderr)
+        self.assertEqual(calls, [], "invalid inventory must stop before shard execution")
+
+    def test_missing_inventory_fails(self):
+        self.assert_bad_inventory(f"cannot read Chrome test list {self.inventory}")
+
+    def test_unreadable_inventory_fails(self):
+        self.inventory.mkdir()  # A directory is unreadable as a file, even as root.
+        self.assert_bad_inventory(f"cannot read Chrome test list {self.inventory}")
+
+    def test_inventory_without_agent_tests_fails(self):
+        self.inventory.write_text("pkg/agent/subpackage TestAgentChrome\n"
+                                  "tests/browserpages TestOtherPackageChrome\n")
+        self.assert_bad_inventory(f"{self.inventory} names no pkg/agent tests")
+
+    def test_an_ordinary_test_without_a_result_still_fails(self):
+        self.write_inventory()
+        result, calls, _ = self.run_agent(mode="missing")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assert_every_name_once(calls, ["TestAgentOrdinary", "TestOtherPackageChrome"], "agent")
+        self.assertIn("MISSING RESULT: TestAgentOrdinary", result.stderr)
+
+    def test_a_delegated_test_that_ran_is_red_even_without_a_result(self):
+        self.write_inventory()
+        binary = self.root / "bin" / "go-test-fixture"
+        shutil.copyfile(self.root / "bin" / "go", binary)
+        binary.chmod(0o755)
+        Path(self.env["FAKE_NAMES"]).write_text(json.dumps(self.NAMES))
+        for index, unexpected in enumerate(("--- PASS: TestAgentChrome (0.00s)", "=== RUN   TestAgentChrome")):
+            with self.subTest(unexpected=unexpected):
+                log = self.root / f"unexpected-{index}.log"
+                log.write_text(f"--- PASS: TestAgentOrdinary (0.00s)\n"
+                               f"--- PASS: TestOtherPackageChrome (0.00s)\n{unexpected}\n")
+                result = bounded.run(
+                    [sys.executable, str(self.root / "scripts" / "gateway-test-shards.py"), "verify",
+                     "--binary", str(binary), "--log", str(log), *self.option],
+                    RUNNER_SECONDS, "verify Chrome exclusion", env=self.env,
+                )
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn("EXCLUDED TEST RAN: TestAgentChrome", result.stderr)
+
+    def test_option_is_refused_before_compiling_non_agent_or_race(self):
+        self.write_inventory()
+        for package, race in (("gateway", False), ("browser", False), ("agent", True)):
+            with self.subTest(package=package, race=race):
+                result, calls, _ = self.run_runner(package, self.NAMES, race=race, extra=self.option)
+                self.assertEqual(result.returncode, 64, result.stderr)
+                self.assertIn("--exclude-agent-chrome is only for the non-race agent run", result.stderr)
+                self.assertEqual(calls, [])
+                self.assertFalse(Path(self.env["FAKE_COMPILE"]).exists())
 
 
 class GatewayPartTests(ShardedRunnerCase):
