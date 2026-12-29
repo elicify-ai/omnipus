@@ -425,6 +425,8 @@ export interface WsConnectionCallbacks { // not-wire-format: SPA-only callback i
   onError: (error: string) => void
   /** Informational history fallback, not a transport failure or reconnect action. */
   onReplayNotice?: (sessionId: string, message: string) => void
+  /** The answer to a requested chat has started to arrive, or was refused. May be called more than once per answer. */
+  onChatAnswer?: () => void
   /** Reconnect progress. phase=null when connected; gave_up when all retries exhausted. */
   onReconnectStateChange?: (phase: 'reconnecting' | 'slow' | 'gave_up' | null, attempt: number) => void
 }
@@ -489,6 +491,7 @@ export class WsConnection {
   /** Validated frames waiting for the next rAF/microtask flush. */
   private _inboundBatch: ServerFrame[] = []
   private readonly _attachReplay = new AttachReplayBuffer({
+    onAnswer: () => this.callbacks.onChatAnswer?.(),
     onLimit: (sessionId) => this.callbacks.onReplayNotice?.(sessionId, 'Saved history is large. Showing messages as they load.'),
   })
   /** True when a rAF/setTimeout flush is already scheduled for this batch. */
