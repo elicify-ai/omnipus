@@ -752,3 +752,55 @@ func TestGetUsageTool_BasicBehaviour(t *testing.T) {
 		}
 	})
 }
+
+// A header secret goes with the server, as its environment secrets do, and
+// one that cannot be deleted is reported. The secret of another server stays.
+func TestMCPRemove_DeletesHeaderSecrets(t *testing.T) {
+	servers := func() map[string]config.MCPServerConfig {
+		return map[string]config.MCPServerConfig{
+			"wiki": {Enabled: true, Type: "http", URL: "https://wiki.example.invalid/mcp",
+				HeaderRefs: map[string]string{"Authorization": "mcp_wiki_Authorization"}},
+			"other": {Enabled: true, Type: "http", URL: "https://other.example.invalid/mcp",
+				HeaderRefs: map[string]string{"Authorization": "mcp_other_Authorization"}},
+		}
+	}
+	remove := func(t *testing.T, deps *systools.Deps) map[string]any {
+		t.Helper()
+		tool := systools.NewMCPRemoveTool(deps)
+		res := tool.Execute(context.Background(), systools.WithCurrentRevisionForTest(tool, map[string]any{"name": "wiki", "confirm": true}))
+		m := resultJSON(t, res.ForLLM)
+		if m["removed"] != true {
+			t.Fatalf("remove failed: %s", res.ForLLM)
+		}
+		return m
+	}
+
+	t.Run("deleted", func(t *testing.T) {
+		deps, cfg := newTestDepsWithCredStore(t)
+		cfg.Tools.MCP.Servers = servers()
+		for _, ref := range []string{"mcp_wiki_Authorization", "mcp_other_Authorization"} {
+			if err := deps.CredStore.Set(ref, "header-value"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		m := remove(t, deps)
+		if warning, ok := m["cred_cleanup_warning"]; ok {
+			t.Fatalf("unexpected warning: %v", warning)
+		}
+		if _, err := deps.CredStore.Get("mcp_wiki_Authorization"); err == nil {
+			t.Fatal("the header secret of the removed server is still stored")
+		}
+		if value, err := deps.CredStore.Get("mcp_other_Authorization"); err != nil || value != "header-value" {
+			t.Fatalf("the header secret of the other server is gone (err=%v)", err)
+		}
+	})
+	t.Run("not deleted", func(t *testing.T) {
+		deps, cfg := newTestDeps(t) // CredStore is nil
+		cfg.Tools.MCP.Servers = servers()
+		m := remove(t, deps)
+		warning, _ := m["cred_cleanup_warning"].(string)
+		if !strings.Contains(warning, "stored header credentials") {
+			t.Fatalf("want a warning that names the header credentials, got %q", warning)
+		}
+	})
+}
