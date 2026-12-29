@@ -2,9 +2,10 @@ package browser
 
 // pointer.go: the mouse and the held keys of one action. Whatever an action
 // presses goes through a pointer, and the pointer lets go of it again, however
-// the action ends: done, failed, stopped, or because a person took the wheel.
+// the action ends: done, failed, stopped, or because a person acted in the tab.
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -265,34 +266,30 @@ func (el *foundElement) facts() (map[string]any, error) {
 // The pointer
 // ---------------------------------------------------------------------------
 
-// wheelTakenError ends an action because a person took the wheel. done says
-// what the page got before that, "" when it got nothing.
-type wheelTakenError struct{ done string }
+// personActedError ends an action with several parts because a person clicked or
+// typed in the tab. done says what the page got before that, "" when it got nothing.
+type personActedError struct{ done string }
 
-func (e *wheelTakenError) Error() string {
-	if e.done == "" {
-		return personDrivingReason
-	}
-	return "a person took the wheel while this was running, so it stopped. " + e.done +
-		" Open a tab of your own with browser_open_tab to go on, or wait for the person's message."
+func (e *personActedError) Error() string {
+	return errPersonActed.Error() + ". " + cmp.Or(e.done, "Nothing was done.")
 }
 
+// errPersonHoldsButton ends an action that needs the mouse button that a person
+// holds down.
+var errPersonHoldsButton = errors.New("a person is holding the mouse button down in this tab, so it could not be pressed. " +
+	"Try again in a moment")
+
+// never is the check of an action with one input: it ends as a whole.
+func never() bool { return false }
+
 // stoppedByPerson returns the result of an action that ended because a person
-// took the wheel, nil for every other error.
-func stoppedByPerson(ctx context.Context, mgr *BrowserManager, key BrowsingKey, owner TabOwner,
-	tool string, aud *browserAudit, err error,
-) *tools.ToolResult {
-	var taken *wheelTakenError
-	if !errors.As(err, &taken) {
+// acted in the tab, nil for every other error.
+func stoppedByPerson(tool string, err error) *tools.ToolResult {
+	var acted *personActedError
+	if !errors.As(err, &acted) {
 		return nil
 	}
-	if taken.done == "" {
-		// Nothing was done, so this is the same as a call that came too late.
-		if refused := controlledResult(ctx, mgr, key, owner, tool, aud); refused != nil {
-			return refused
-		}
-	}
-	return tools.ErrorResult(tool + ": " + taken.Error())
+	return tools.ErrorResult(tool + ": " + acted.Error())
 }
 
 // elementParams are the options that name an element, as every tool that acts on
@@ -335,9 +332,11 @@ var dropEvents = []string{"drop", "dragend", "pointerup", "mouseup"}
 type pointer struct {
 	page *chromedp.Target // gets the mouse and the keys
 	tab  *chromedp.Target // gets the events of a drag that the page started
-	// taken reports that a person took the wheel. It is asked before every input
+	// taken reports that a person acted in the tab. It is asked before every input
 	// except those that let go.
 	taken func() bool
+	// shared is the mouse of the tab, with what people hold down.
+	shared sharedMouse
 
 	// dialog notices a dialog that the page opens because of an input.
 	dialog dialogWatch
@@ -375,13 +374,13 @@ func newPointer(page, tab context.Context, taken func() bool, dialog dialogWatch
 }
 
 // goOn is asked before every part of an action. It ends the action when its time
-// is over or a person took the wheel.
+// is over or a person acted in the tab.
 func goOn(ctx context.Context, taken func() bool) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	if taken() {
-		return &wheelTakenError{}
+		return &personActedError{}
 	}
 	return nil
 }
@@ -392,6 +391,7 @@ func (p *pointer) mayGoOn(ctx context.Context) error {
 		return err
 	}
 	p.sent = true
+	p.dialog.change.act()
 	return nil
 }
 
@@ -433,17 +433,13 @@ func (p *pointer) hold(ctx context.Context, mods []chromedp.Modifier) error {
 func (p *pointer) mouse(kind input.DispatchMouseEventType, button input.MouseButton) tabAction {
 	params := input.DispatchMouseEventParams{
 		Type: kind, X: p.at.own.X, Y: p.at.own.Y, Modifiers: p.mods, Button: button,
+		Buttons: p.shared.people(),
 	}
 	if kind != chromedp.MouseMoved {
 		params.ClickCount = p.nth
 	}
 	if kind != chromedp.MouseReleased {
-		switch button {
-		case input.MouseButtonLeft:
-			params.Buttons = 1
-		case input.MouseButtonRight:
-			params.Buttons = 2
-		}
+		params.Buttons |= buttonBits(string(button))
 	}
 	return mouseCommand(params)
 }
@@ -451,18 +447,29 @@ func (p *pointer) mouse(kind input.DispatchMouseEventType, button input.MouseBut
 // press presses the button and keeps it down. nth is 2 for the second click of
 // a double click.
 func (p *pointer) press(ctx context.Context, at spot, button input.MouseButton, nth int) error {
-	if err := p.mayGoOn(ctx); err != nil {
+	if err := goOn(ctx, p.taken); err != nil {
 		return err
 	}
+	if bits := buttonBits(string(button)); p.shared.agentHolds(bits)&bits != 0 {
+		// It is down already, and letting go of it would end what the person drags.
+		return errPersonHoldsButton
+	}
+	p.sent = true
+	p.dialog.change.act()
 	// Remembered first: without an answer the button may be down all the same.
 	p.at, p.button, p.nth = at, button, int64(nth)
 	p.pressed++
 	return p.mouse(chromedp.MousePressed, button).Do(ctx, p.page)
 }
 
-// lift lets go of the button where the mouse is. It doesn't ask for the wheel:
-// a button that is down has to come up.
+// lift lets go of the button where the mouse is. It doesn't ask about the person:
+// a button that is down has to come up. Only when they have pressed the same button
+// meanwhile does it stay down, until they let go of it.
 func (p *pointer) lift(ctx context.Context) error {
+	if p.shared.agentHolds(0)&buttonBits(string(p.button)) != 0 {
+		p.button = ""
+		return &personActedError{}
+	}
 	return p.release().Do(ctx, p.page)
 }
 
@@ -483,7 +490,7 @@ func (p *pointer) move(ctx context.Context, to spot) error {
 	return p.mouse(chromedp.MouseMoved, p.button).Do(ctx, p.page)
 }
 
-// click clicks count times at one point. A person who takes the wheel stops it
+// click clicks count times at one point. A person who acts in the tab stops it
 // between two clicks. Each click has to arrive: the first one of a double click
 // can already change the page.
 func (p *pointer) click(ctx context.Context, at spot, button input.MouseButton, count int, deliver delivery) error {
@@ -538,9 +545,10 @@ func (p *pointer) stillDown() []lastEvent {
 		add(p.dragCommand(input.DispatchDragEventTypeDragCancel), p.tab)
 		p.drag = nil
 	}
-	if p.button != "" {
+	if p.button != "" && p.shared.agentHolds(0)&buttonBits(string(p.button)) == 0 {
 		add(p.release(), p.page)
 	}
+	p.button = ""
 	if p.pulled {
 		// While a page drags something it gets no mouse and no keys, also not a
 		// person's. The cancel comes after the release: with the answer to that, the
