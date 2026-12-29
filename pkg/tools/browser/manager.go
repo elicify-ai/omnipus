@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -129,36 +130,10 @@ type BrowserConfig struct {
 	// branded and actionable rather than on a blank void that reads as broken.
 	StartPageURL string `json:"start_page_url,omitempty"`
 
-	// --- ADR-085 browser control handover (BROWSER-FR-031a/FR-052) ---
-
-	// ControlIdleRelease is the LiveViewRegistry idle-release sweeper's
-	// window (tools.browser.control_idle_release), ALREADY resolved to its
-	// effective value by config.BrowserToolConfig.EffectiveControlIdleReleaseSec
-	// before it reaches here (registerSharedTools' translation) — this
-	// field never sees the raw "0 means unset" config zero value, only the
-	// resolved default (900s) or an explicit override. Zero here means the
-	// operator explicitly disabled expiry (an indefinite hold, opt-in only).
-	// Named to match this field's own config key rather than the
-	// IdleTTL/IdleCloseTTL naming above, because it governs a DIFFERENT
-	// thing (a held control lock, not a browsing context).
-	//
-	// It carries NO "Sec" suffix even though its config counterpart does:
-	// this one is a time.Duration (the suffix would be a lie, and
-	// staticcheck's ST1011 says so), while config.BrowserToolConfig's
-	// ControlIdleReleaseSec is an int of seconds and earns it. Two
-	// differently-typed fields, one config key — the translation between
-	// them is loop.go's registerSharedTools.
-	ControlIdleRelease time.Duration `json:"control_idle_release,omitempty"`
 	// TakeControlEnabled mirrors config.BrowserToolConfig.TakeControlEnabled
-	// (tools.browser.take_control_enabled). Read by the sweeper on every
-	// tick (BROWSER-FR-052): with this false, no take can succeed
-	// (pkg/gateway/browser_ws.go's own check), and this field is what lets
-	// the sweeper release an ALREADY-held wheel left over from before the
-	// flag flipped, on its own regardless of whether the panel is even
-	// attached — see LiveViewRegistry.sweepTick. A config reload that changes
-	// it replaces this manager (SameSetup), so this value is as "live" as every
-	// other field on this struct: current as of the last reload, not baked in
-	// at process start.
+	// (tools.browser.take_control_enabled). While it is false, people can only
+	// watch the browser. A config reload that changes it replaces this manager
+	// (SameSetup).
 	TakeControlEnabled bool `json:"take_control_enabled,omitempty"`
 	// LiveViewEnabled mirrors config.BrowserToolConfig.LiveViewEnabled
 	// (tools.browser.live_view_enabled). Without the live view nobody can see
@@ -224,6 +199,8 @@ type tabEntry struct {
 	ctx      context.Context
 	cancel   context.CancelFunc
 	targetID target.ID
+	// id names the tab for people and agents; see publicID.
+	id string
 	// title/url are a best-effort, occasionally-stale cache (refreshed on
 	// creation/adoption via refreshTabMeta, and opportunistically on
 	// target.EventTargetInfoChanged via handleTargetEvent) — cosmetic only,
@@ -247,6 +224,18 @@ type tabEntry struct {
 	// leaving says that the tab had started to go to another page when its last
 	// dialog opened.
 	leaving bool
+	// byChat says that a chat or its page opened the tab, and not a person.
+	byChat bool
+	// chat is the one that opened the tab, and before the tab that it was in until then.
+	chat   chatName
+	before context.Context
+	// opener is the tab that this one came out of, "" when it is not known.
+	opener target.ID
+	// inUse is how many calls work in the tab now.
+	inUse int
+	// actor is the chat that acted in the tab last, and several says that others did, too.
+	actor   chatName
+	several bool
 }
 
 // sessionEntry is a browsing context: an ordered set of tabs (chromedp
@@ -370,11 +359,6 @@ type sessionEntry struct {
 	// A second concurrent tool on the same tab overwrites it, which is fine
 	// for wording and would not be for a decision.
 	lastActivation map[target.ID]string
-
-	// inUse is only meaningful for a turn's own extra tabs: the agent switched
-	// to one of them after the person had given the browser back, so its calls
-	// keep going there. Guarded by m.mu.
-	inUse bool
 }
 
 // PendingDialog is one JavaScript dialog blocking one tab.
@@ -418,6 +402,14 @@ func (se *sessionEntry) active() *tabEntry {
 	return se.tabs[se.activeIdx]
 }
 
+// indexOf returns where tab is in the set now, or -1 when it is not there.
+func (se *sessionEntry) indexOf(tab *tabEntry) int {
+	if se == nil || tab == nil {
+		return -1
+	}
+	return slices.Index(se.tabs, tab)
+}
+
 // indexOfTarget returns the tab-set index of targetID, or -1 if this
 // browsing context doesn't already track it.
 func (se *sessionEntry) indexOfTarget(id target.ID) int {
@@ -438,10 +430,14 @@ func (se *sessionEntry) indexOfTarget(id target.ID) int {
 // context resolve it via BrowserManager.Session (which always returns the
 // ACTIVE tab's context — ADR-041 D1).
 type Tab struct {
+	// ID names the tab for as long as it is open; no other tab ever gets it.
+	ID     string
 	Index  int
 	Title  string
 	URL    string
 	Active bool
+	// nobodyMoved says that no chat went into this new tab: it isn't certain whose it is.
+	nobodyMoved bool
 }
 
 // BrowserManager manages the Chromium lifecycle and tab pool.
@@ -478,11 +474,8 @@ type BrowserManager struct {
 	// tab_watch.go.
 	turnEnds        turnEnds
 	startedBrowsers startedBrowsers
-	// heldTabSets has the tab sets whose wheel a person holds. It is for the
-	// goroutine that reads the events of a tab, which must not take the locks of
-	// the live view; everybody else asks Live().IsStoodDown. Set by
-	// announceWheelLocked.
-	heldTabSets sync.Map
+	// personInputs is what people did in the tabs of each tab set, and in each tab (person_input.go).
+	personInputs sync.Map
 	// instanceAudited is FR-027's once-only latch for the
 	// browser_instance_created audit event: the first tool call to resolve
 	// this manager records that the workspace's browser came into existence,
@@ -521,10 +514,6 @@ type BrowserManager struct {
 	// puts the session back on its own tabs instead of silently resurrecting
 	// a workspace-owned one.
 	tabFocus map[string]TabOwner
-	// turnTabsOpened counts, per running turn, the tabs browser_open_tab really
-	// opened. The turn engine reads it to end a turn's block on browser calls.
-	// Guarded by m.mu; CloseTurnTabs drops the turn's entry.
-	turnTabsOpened map[string]int
 	// inFlight counts browser tool calls currently executing against this
 	// manager. Guarded by m.mu — see InFlight()'s doc comment for why it is
 	// deliberately not an atomic.
@@ -1056,6 +1045,9 @@ var firstAttachTimeout = 20 * time.Second
 var errMemoryPressureTabOpen = errors.New(
 	"this machine is low on memory, so no further browser tab can be opened right now. " +
 		"Close a tab with browser_close_tab, or wait for memory to free up, and retry")
+
+// ErrBrowserTabMemoryRefused identifies a tab denied by the memory gate.
+var ErrBrowserTabMemoryRefused = errMemoryPressureTabOpen
 
 // tabAdoptReason is a machine-readable reason code explaining why
 // adoptTarget detected a genuinely new CDP target but did NOT adopt it
@@ -1701,10 +1693,6 @@ func (m *BrowserManager) Shutdown() {
 	// First, while the tabs and the captures are still there: the last piece of a
 	// video comes from them.
 	m.endOpenTurns()
-
-	if m.live != nil {
-		m.live.Shutdown()
-	}
 
 	// Encoder targets outlive the tab contexts below. Stop every panel capture
 	// first, outside manager locks: Stop can perform I/O and its callback removes

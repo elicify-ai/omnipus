@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/elicify-ai/omnipus/pkg/api/generated"
-	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/gorilla/websocket"
 	"github.com/stretchr/testify/require"
 )
@@ -23,13 +22,17 @@ func TestBrowserQueuedCommandCannotMigrateAfterAdmission(t *testing.T) {
 		typ, data string
 	}{
 		{"input", workKindInput, string(generated.WsFrameTypeBrowserInput), `{"type":"browser_input","kind":"text","text":"old attachment"}`},
-		{"tab", workKindTabAction, string(generated.WsFrameTypeBrowserTabAction), `{"type":"browser_tab_action","action":"switch","index":99}`},
+		{"tab", workKindTabAction, string(generated.WsFrameTypeBrowserTabAction), `{"type":"browser_tab_action","action":"switch","tab_id":"closed-tab"}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			wc, state := newTabActionTestFixtures(t)
 			h := &BrowserWSHandler{}
 			entered, release := blockSlowHandler(t, tc.kind)
-			h.dispatchBrowserCommand(wc, state, "viewer", "user", []byte(tc.data), tc.typ, &config.Config{})
+			raw := []byte(tc.data)
+			if tc.kind == workKindInput {
+				raw = inputWithTestTab2334(t, tc.data, independentInputTabID2334(t))
+			}
+			h.dispatchBrowserCommand(wc, state, "viewer", raw, tc.typ)
 			<-entered
 			mgr, _, panel := state.attachment()
 			epoch := state.beginAttach()
@@ -110,7 +113,7 @@ func TestBrowserCommandFailurePreservesAttachmentWithTypedStatus(t *testing.T) {
 	wc, state := newTabActionTestFixtures(t)
 	before, chat, panel := state.attachment()
 	h := &BrowserWSHandler{}
-	h.handleInput(wc, state, "viewer", []byte(`{"type":"browser_input","kind":"text","text":"test"}`))
+	h.handleInput(wc, state, "viewer", inputWithTestTab2334(t, `{"type":"browser_input","kind":"text","text":"test"}`, independentInputTabID2334(t)))
 	var status generated.BrowserStatusFrame
 	select {
 	case queued := <-wc.sendCh:
