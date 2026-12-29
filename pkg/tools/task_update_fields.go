@@ -58,8 +58,29 @@ func (tu *taskUpdateToolExecute) checkDefinitionAuthority() (*ToolResult, bool) 
 	return nil, false
 }
 
+// approvalTurnOffText refuses an agent that tries to switch off
+// ask_before_approval_steps.
+const approvalTurnOffText = `Only a person can turn off "` + task.AskBeforeApprovalStepsLabel + `". Nothing was changed.`
+
+// checkApprovalSetting refuses the whole call, before anything is written, when
+// it switches ask_before_approval_steps off; switching it on is allowed.
+func (tu *taskUpdateToolExecute) checkApprovalSetting() (*ToolResult, bool) {
+	raw, sent := tu.args["ask_before_approval_steps"]
+	if !sent || raw == nil {
+		return nil, false
+	}
+	asks, ok := raw.(bool)
+	if !ok {
+		return ErrorResult("ask_before_approval_steps must be true or false"), true
+	}
+	if !asks && tu.existing.AskBeforeApprovalSteps {
+		return ErrorResult(approvalTurnOffText), true
+	}
+	return nil, false
+}
+
 // applyOrganisationFields adds title, description, prompt, tags,
-// run_isolated and due / clear_due to the patch. The store validates every
+// run_isolated, ask_before_approval_steps and due / clear_due to the patch. The store validates every
 // bound under its own lock; a refused value writes nothing.
 func (tu *taskUpdateToolExecute) applyOrganisationFields() (*ToolResult, bool) {
 	if raw, present := tu.args["title"]; present && raw != nil {
@@ -94,6 +115,14 @@ func (tu *taskUpdateToolExecute) applyOrganisationFields() (*ToolResult, bool) {
 		}
 		tu.patch.RunIsolated = &isolated
 		tu.updatedFields = append(tu.updatedFields, "run_isolated")
+	}
+	if asks, sent := tu.args["ask_before_approval_steps"].(bool); sent {
+		// false is only accepted on a task that has it off. It is not written,
+		// so it cannot undo a person who switches it on at the same moment.
+		if asks {
+			tu.patch.AskBeforeApprovalSteps = &asks
+		}
+		tu.updatedFields = append(tu.updatedFields, "ask_before_approval_steps")
 	}
 	return tu.applyDue()
 }
