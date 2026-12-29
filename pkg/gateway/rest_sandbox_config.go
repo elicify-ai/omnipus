@@ -43,7 +43,7 @@ var validSandboxModes = map[string]bool{
 // for the exact response and request shapes.
 //
 // PUT accepts a partial body — any subset of
-// {mode, allow_network_outbound, allowed_paths, ssrf_enabled,
+// {mode, allowed_paths, ssrf_enabled,
 // ssrf_allow_internal, ssrf.allow_internal, auto_approve}. On validation
 // success each changed field is persisted atomically via safeUpdateConfigJSON.
 // mode and allowed_paths are restart-gated (requires_restart=true).
@@ -90,7 +90,6 @@ func (a *restAPI) getSandboxConfig(w http.ResponseWriter, r *http.Request) {
 
 	// Collect scalar values into pointers for the generated type.
 	resolvedMode := gen.SandboxConfigMode(a.shownSandboxMode(cfg))
-	allowNetOut := cfg.Sandbox.AllowNetworkOutbound
 	ssrfEnabled := cfg.Sandbox.SSRF.Enabled
 
 	// O14 god-mode state for the UI. enabled is reported false when god mode is
@@ -132,16 +131,15 @@ func (a *restAPI) getSandboxConfig(w http.ResponseWriter, r *http.Request) {
 	autoApprove := cfg.Sandbox.AutoApprove
 
 	jsonOK(w, gen.SandboxConfig{
-		Mode:                 &resolvedMode,
-		FilesystemModel:      &resolvedFsModel,
-		AllowNetworkOutbound: &allowNetOut,
-		AllowedPaths:         &allowedPaths,
-		SsrfEnabled:          &ssrfEnabled,
-		SsrfAllowInternal:    &allowInternal,
-		AppliedMode:          &applied,
-		AutoApprove:          &autoApprove,
-		GodMode:              &godModeOn,
-		GodModeAvailable:     &godModeAvail,
+		Mode:              &resolvedMode,
+		FilesystemModel:   &resolvedFsModel,
+		AllowedPaths:      &allowedPaths,
+		SsrfEnabled:       &ssrfEnabled,
+		SsrfAllowInternal: &allowInternal,
+		AppliedMode:       &applied,
+		AutoApprove:       &autoApprove,
+		GodMode:           &godModeOn,
+		GodModeAvailable:  &godModeAvail,
 
 		WorkspacePathGuard:            &workspacePathGuard,
 		WorkspacePathGuardEnvOverride: &workspaceGuardEnvLocked,
@@ -158,20 +156,19 @@ func (a *restAPI) getSandboxConfig(w http.ResponseWriter, r *http.Request) {
 
 // restAPIPutSandboxConfig carries the shared state of putSandboxConfig across its stages.
 type restAPIPutSandboxConfig struct {
-	a                           *restAPI
-	w                           http.ResponseWriter
-	r                           *http.Request
-	body                        gen.SandboxConfigUpdate
-	changedMode                 bool
-	changedAllowNetworkOutbound bool
-	changedAllowedPaths         bool
-	changedSSRFEnabled          bool
-	resolvedAllowInternal       *[]string
-	changedAllowInternal        bool
-	changedFilesystemModel      bool
-	changedWorkspacePathGuard   bool
-	changedAutoApprove          bool
-	ssrfWarnings                []string
+	a                         *restAPI
+	w                         http.ResponseWriter
+	r                         *http.Request
+	body                      gen.SandboxConfigUpdate
+	changedMode               bool
+	changedAllowedPaths       bool
+	changedSSRFEnabled        bool
+	resolvedAllowInternal     *[]string
+	changedAllowInternal      bool
+	changedFilesystemModel    bool
+	changedWorkspacePathGuard bool
+	changedAutoApprove        bool
+	ssrfWarnings              []string
 }
 
 func (a *restAPI) putSandboxConfig(w http.ResponseWriter, r *http.Request) {
@@ -228,9 +225,6 @@ func (a *restAPI) putSandboxConfig(w http.ResponseWriter, r *http.Request) {
 			// applying it live would leave config and enforcement disagreeing —
 			// the precise condition the restart gate exists to prevent.
 			sandbox["filesystem_model"] = string(*ps.body.FilesystemModel)
-		}
-		if ps.changedAllowNetworkOutbound {
-			sandbox["allow_network_outbound"] = *ps.body.AllowNetworkOutbound
 		}
 		if ps.changedAllowedPaths {
 			if raw, ok := sandbox["allowed_paths"].([]any); ok {
@@ -403,7 +397,6 @@ func (ps *restAPIPutSandboxConfig) resolveAndValidate() bool {
 	// Resolve which fields are being updated. Flat ssrf_allow_internal takes
 	// precedence over nested ssrf.allow_internal when both are present.
 	ps.changedMode = ps.body.Mode != nil
-	ps.changedAllowNetworkOutbound = ps.body.AllowNetworkOutbound != nil
 	ps.changedAllowedPaths = ps.body.AllowedPaths != nil
 	ps.changedSSRFEnabled = ps.body.SsrfEnabled != nil
 
@@ -433,7 +426,7 @@ func (ps *restAPIPutSandboxConfig) resolveAndValidate() bool {
 	// free, the same password gate God Mode and credential writes use.
 	ps.changedAutoApprove = ps.body.AutoApprove != nil
 
-	if !ps.changedMode && !ps.changedAllowNetworkOutbound && !ps.changedAllowedPaths &&
+	if !ps.changedMode && !ps.changedAllowedPaths &&
 		!ps.changedSSRFEnabled && !ps.changedAllowInternal &&
 		!ps.changedFilesystemModel && !ps.changedWorkspacePathGuard && !ps.changedAutoApprove {
 		jsonErr(
@@ -520,19 +513,17 @@ func (ps *restAPIPutSandboxConfig) respond() {
 			updatedApplied = string(ps.a.sandboxResult.ApplyState.Mode)
 		}
 		updatedMode := gen.SandboxConfigMode(ps.a.shownSandboxMode(updatedCfg))
-		updatedAllowNetOut := updatedCfg.Sandbox.AllowNetworkOutbound
 		updatedSsrfEnabled := updatedCfg.Sandbox.SSRF.Enabled
 		updatedAutoApprove := updatedCfg.Sandbox.AutoApprove
 		jsonOK(ps.w, gen.SandboxConfig{
-			Saved:                &saved,
-			Mode:                 &updatedMode,
-			AllowNetworkOutbound: &updatedAllowNetOut,
-			AllowedPaths:         &updatedAllowedPaths,
-			SsrfEnabled:          &updatedSsrfEnabled,
-			SsrfAllowInternal:    &updatedAllowInternal,
-			AppliedMode:          &updatedApplied,
-			AutoApprove:          &updatedAutoApprove,
-			RequiresRestart:      &partialRestartRequired,
+			Saved:             &saved,
+			Mode:              &updatedMode,
+			AllowedPaths:      &updatedAllowedPaths,
+			SsrfEnabled:       &updatedSsrfEnabled,
+			SsrfAllowInternal: &updatedAllowInternal,
+			AppliedMode:       &updatedApplied,
+			AutoApprove:       &updatedAutoApprove,
+			RequiresRestart:   &partialRestartRequired,
 			Ssrf: &struct {
 				AllowInternal *[]string `json:"allow_internal,omitempty"`
 				Enabled       *bool     `json:"enabled,omitempty"`

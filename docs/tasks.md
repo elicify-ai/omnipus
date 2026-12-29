@@ -48,9 +48,26 @@ Task tags are shown in the info panel and List, not on Board cards or Graph node
 
 To start a saved task later, press **Run** on its card (a play symbol), drag it into **In Progress**, or press **Start Task** in the panel. The engine then drives it: the agent works toward the goal, each run is judged against your criteria, and the card's status follows.
 
-### Task runs ask for approval only when someone can answer
+### Tasks run by themselves
 
-Tool calls that Auto-approve, an operator `command_rules` rule or a running time allowance for that agent cover run as usual. Any other call that needs approval goes to whoever started the run. If you started it (**Run**, **Start Task**, **Create & Run now**, dragging it into **In Progress**, or the Calendar's **Run now**), the approval card appears in the task's own conversation. If an agent started it with `run_task` from a chat with you, the card appears in that chat. If nobody can be asked — the task's own Calendar trigger, the queue, an auto-advance, or an agent with no chat behind it — the call is refused at once: the task's conversation shows "Not run: needs approval, and nobody can be asked in this run.", the agent reports what was blocked, and the task ends **Failed** with that explanation. Helpers the agent starts follow the same rule, and writing into the task's conversation does not change it. To let a task use such a tool, turn Auto-approve on, add a rule, or set the tool to Allow — see [security](security.md#task-plan-scheduled-and-other-unattended-runs). On a host without an enforcing kernel sandbox, Auto-approve runs only read-only shell commands and rule-covered ones, so more runs end blocked there.
+A task runs by itself. Tasks don't follow the Auto-approve switch. Each task has its own setting. The **Auto** button of the chat a task came from doesn't count either.
+
+The setting is the box **Ask me before steps that need approval** in the task detail panel. It says how every run of the task starts.
+
+| Box | What the task does |
+|---|---|
+| Off (the default) | The run starts with Auto-approve on, also when the switch in Settings is off. It waits only at a step that still asks with Auto-approve on, such as deleting an agent, a workspace or a task |
+| On | The run starts with Auto-approve off, as in a chat with Auto-approve off. It waits at a step set to **Ask**, unless an approval you gave earlier still covers that step |
+
+An existing task follows its own box; a task saved before this setting existed has it off. A task that a run creates takes the box over when the task of that run has it on; only a person can turn it off. In the run's own conversation, the **Auto** button shows what counts for that run, and you can change it there for that one run. A **Deny** refuses the step in a task too; the task does not wait for you there. A shell command that matches an `ask` command rule makes the task wait. A website login is a separate yes; see [the Calendar](calendar.md#how-to-let-a-scheduled-task-sign-in-to-a-website).
+
+**A waiting task has no time limit.** It shows an approval card and a notification, and nothing happens before your answer. While a task waits for your approval, other tasks can run. An approved step waits for a free place if all are in use. The conversation then says so.
+
+**Where the card appears.** If an agent started the task from a chat with you: in the chat where the task was created; if it wasn't created in a chat, in the chat where the agent started it. If the chat where it was created was deleted: in your chat where the agent started the run, if there is one, and otherwise in the task's own conversation. If an agent started it with no chat with a person behind it, for example an agent working from a schedule: in the task's own conversation. If you, the Calendar, the queue or an automatic start after another task started it: in the task's own conversation. Helpers the agent starts follow the same rule. A task in a plan follows who started the plan. The first **Stop** in a chat leaves the task's card alone, also in the agent's main chat; Stop all in the agent's main chat, or Stop on the task, withdraws it. A task's sign-in card follows the same rule: the first Stop leaves the card and the task's turn alone, so you can still sign in; Stop all in the agent's main chat, or Stop on the task, ends both.
+
+**After a restart.** A task that waits when Omnipus restarts ends **Failed**: "Omnipus restarted before this task was finished, so the task was stopped. Start it again to run it from the beginning." The result can also name the tool that was waiting. You can ask an agent in chat to start the task again. The new run has its own conversation and asks again if it reaches a step that needs your approval. A one-time Calendar task that was interrupted can start again by itself.
+
+See [security](security.md#tasks-plans-and-scheduled-runs).
 
 ### If the task conversation cannot be created
 
