@@ -94,6 +94,8 @@ beforeAll(async () => {
 })
 
 beforeEach(() => {
+  // Each fullscreen mount must obtain its own sign-in answer, not reuse the previous case's.
+  applicationQueryClient.removeQueries({ queryKey: ['app-state'], exact: true })
   for (const edge of Object.values(api)) edge.mockReset()
   api.fetchWorkspace.mockResolvedValue(WORKSPACE)
   // FR-102 cards read workspace membership for the other-workspaces label.
