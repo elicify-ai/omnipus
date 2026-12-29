@@ -17,7 +17,8 @@ import { useEffect, useState, useSyncExternalStore } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { GearSix } from '@phosphor-icons/react'
-import { fetchAgents, fetchSessions } from '@/lib/api'
+import { fetchAgents } from '@/lib/api'
+import { sessionsQueryOptions } from '@/lib/sessionQueries'
 import { activeWorkspacesQueryOptions } from '@/lib/workspaceQueries'
 import { OMNIPUS_AGENT_ID, omnipusMainSessionId } from '@/lib/omnipus'
 import { openOmnipusChat } from '@/store/omnipusChat'
@@ -55,7 +56,7 @@ export function OmnipusChatScreen() {
     ...activeWorkspacesQueryOptions,
     staleTime: 30_000,
   })
-  const sessionsQuery = useQuery({ queryKey: ['sessions'], queryFn: () => fetchSessions(), staleTime: 15_000 })
+  const sessionsQuery = useQuery(sessionsQueryOptions)
   const agentsQuery = useQuery({ queryKey: ['agents'], queryFn: fetchAgents, staleTime: 30_000 })
   const omnipus = agentsQuery.data?.find((agent) => agent.id === OMNIPUS_AGENT_ID)
 

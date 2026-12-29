@@ -90,11 +90,9 @@ func TestBuildInputAction_ClampsModifiers(t *testing.T) {
 }
 
 // TestBuildInputAction_KeyEventCarriesVirtualKeyCode guards the UAT keyboard
-// fix: an editing/navigation key (Backspace, Delete, Enter, arrows) and
-// modifier shortcuts (Ctrl+A) only PERFORM their action in the page when the
-// CDP Input.dispatchKeyEvent carries the Windows/native virtual key code —
-// key/code alone deliver an event that does nothing. Assert the built action's
-// params thread KeyCode through to both fields for key_down and key_up.
+// fix: editing/navigation keys and shortcuts keep the Windows virtual key
+// code in CDP Input.dispatchKeyEvent on both press and release. The native
+// virtual key code stays zero: it can cause phantom repeats on macOS.
 func TestBuildInputAction_KeyEventCarriesVirtualKeyCode(t *testing.T) {
 	for _, kind := range []string{"key_down", "key_up"} {
 		action, err := buildInputAction(LiveInput{Kind: kind, Key: "Backspace", Code: "Backspace", KeyCode: 8})
@@ -102,7 +100,7 @@ func TestBuildInputAction_KeyEventCarriesVirtualKeyCode(t *testing.T) {
 		p, ok := commandParams[input.DispatchKeyEventParams](action)
 		require.True(t, ok, "%s must build a *input.DispatchKeyEventParams", kind)
 		require.Equal(t, int64(8), p.WindowsVirtualKeyCode, "%s WindowsVirtualKeyCode", kind)
-		require.Equal(t, int64(8), p.NativeVirtualKeyCode, "%s NativeVirtualKeyCode", kind)
+		require.Zero(t, p.NativeVirtualKeyCode, "%s NativeVirtualKeyCode must be zero", kind)
 	}
 }
 

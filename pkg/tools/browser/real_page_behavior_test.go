@@ -179,7 +179,7 @@ func TestOpenTab_RealPage_PictureFollowsTheNewTab(t *testing.T) {
 	require.NoError(t, err)
 	ingest.setSession(cs)
 	t.Cleanup(cs.Stop)
-	_, err = mgr.live.AttachContext(context.Background(), panel, "viewer", nil, nil, nil)
+	err = mgr.live.AttachContext(context.Background(), panel, "viewer", nil, nil)
 	require.NoError(t, err)
 	_, err = cs.Start(context.Background(), "ws"+strings.TrimPrefix(srv.URL, "http")+"/api/v1/browser/capture-ingest")
 	require.NoError(t, err)

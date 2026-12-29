@@ -184,6 +184,7 @@ let pingBeaconTimer = null;
 let reconnectTimer = null;
 let reconnectDelayMs = 1000;
 const RECONNECT_MAX_DELAY_MS = 30000;
+const CAPTURE_RETRY_DELAY_MS = 100;
 const ICE_BAD_GRACE_MS = 10000;
 const PING_BEACON_INTERVAL_MS = 15000;
 
@@ -235,14 +236,6 @@ function budgetedCaptureDims(cssW, cssH, scale) {
   h = Math.min(h, Math.floor(CAPTURE_PIXEL_BUDGET / w / 12) * 12);
   return { w, h, clamped: k < 1 };
 }
-
-// Tab id of the CURRENTLY captured tab — recorded at capture time so the
-// shutdown handler can tab-mute it. Tab-level mute (chrome.tabs.update
-// muted:true) only touches LOCAL speaker output; it is applied strictly
-// while NO capture exists (capture is torn down in the same shutdown), so it
-// can never repeat the --mute-audio incident, where a browser-level flag
-// silenced what tabCapture itself received (rmsMean 0.30258 -> 0).
-let capturedTabId = null;
 
 // lastPinnedCapDims records what captureActiveTabStream actually pinned the
 // running stream to, and selfHealBudget bounds the post-connect
@@ -1732,38 +1725,6 @@ async function captureActiveTabStream(command) {
   // Self-consume: no processing constraints needed — tabCapture's defaults
   // are clean (AGC/EC/NS default OFF), unlike getDisplayMedia. See
   // wv1-spike-results.md Q2.
-  capturedTabId = tabId;
-  // Undo any shutdown-time local mute from a previous session of this tab:
-  // while captured, local audibility is governed by the panel, not the tab.
-  //
-  // AWAITED (fix-wave F12, external review 2026-08-13): this call used to be
-  // fire-and-forget -- chrome.tabs.update() invoked without await, inside a
-  // SYNCHRONOUS try/catch that can never observe a promise rejection (MV3's
-  // chrome.tabs.update returns a Promise). If the tab's mute flag was still
-  // applied when getUserMedia below created the capture, the tabCapture
-  // stream started SILENT -- the same rmsMean 0.30258 -> 0 failure class the
-  // --mute-audio incident (see capturedTabId's own doc comment above) says
-  // must never repeat, just triggered from the opposite direction
-  // (unmute-not-yet-applied instead of a browser-level mute flag). Awaiting
-  // means getUserMedia never starts until Chrome has actually processed the
-  // unmute.
-  try {
-    await chrome.tabs.update(tabId, { muted: false });
-  } catch (e) {
-    warn('captureActiveTabStream: tab unmute failed (tab may already be closed)', e);
-  }
-  if (!current()) {
-    // Shutdown may have muted before Chrome finished the pending unmute.
-    // Restore local silence after that operation, on the same exact tab.
-    if (shuttingDown) {
-      try {
-        await chrome.tabs.update(tabId, { muted: true });
-      } catch (e) {
-        warn('captureActiveTabStream: shutdown mute compensation failed', e);
-      }
-    }
-    return null;
-  }
   const stream = await navigator.mediaDevices.getUserMedia({
     audio: { mandatory: { chromeMediaSource: 'tab', chromeMediaSourceId: streamId } },
     video: {
@@ -1939,6 +1900,7 @@ async function runCaptureAndOfferOnce(command, initial = false) {
   command = captureCommandFrom(command || desiredCaptureCommand || readConfig());
   const forWs = ws;
   let generation = captureGeneration;
+  let retryingCapture = false;
   try {
     captureScale = command.capture_scale;
     const existing = currentPC;
@@ -1988,7 +1950,28 @@ async function runCaptureAndOfferOnce(command, initial = false) {
     if (initial) initialCaptureAttempt = { command, generation, socket: ws };
     setStatus('capturing');
 
-    const stream = await captureActiveTabStream(command);
+    let stream;
+    try {
+      stream = await captureActiveTabStream(command);
+    } catch (error) {
+      const canRetry = () => !shuttingDown && captureGeneration === generation &&
+        ws === forWs && forWs?.readyState === WebSocket.OPEN;
+      if (error?.name !== 'AbortError' || error.message !== 'Failed due to shutdown' || !canRetry()) throw error;
+
+      // Chrome can abort a new tab's capture before it is ready. Wait briefly
+      // and acquire again so Chrome issues a fresh stream ID.
+      record(`Tab capture failed: ${error}. Retrying once in ${CAPTURE_RETRY_DELAY_MS} ms (attempt 2 of 2).`);
+      await new Promise((resolve) => setTimeout(resolve, CAPTURE_RETRY_DELAY_MS));
+      if (ws?.readyState !== WebSocket.OPEN) {
+        // Reconnect will pick up the latest command.
+        captureRerunRequested = false;
+      }
+      if (!canRetry()) return;
+      command = desiredCaptureCommand || command;
+      retryingCapture = true;
+      stream = await captureActiveTabStream(command);
+      retryingCapture = false;
+    }
     if (!stream) return;
     if (shuttingDown || captureGeneration !== generation) {
       stream.getTracks().forEach((track) => track.stop());
@@ -2057,11 +2040,12 @@ async function runCaptureAndOfferOnce(command, initial = false) {
     // A queued pass can execute on a replacement socket while an older
     // callback still awaits the loop. Publish and terminate the failing
     // pass here; throwing to that callback would blame its retired socket.
+    if (retryingCapture) record('capture attempt FAILED: retry: ' + error);
     if (shuttingDown || captureGeneration !== generation || ws !== forWs) return;
     if (!forWs) throw error;
     window.__omnipusState.lastError = String(error);
     setStatus('error');
-    record('capture attempt FAILED: ' + error);
+    if (!retryingCapture) record('capture attempt FAILED: ' + error);
     forWs.close();
   }
 }
@@ -2164,28 +2148,6 @@ async function handleControlFrame(msg) {
     stopWatchdog();
     stopPingBeacon();
     teardownCapture();
-    // Phantom-audio fix (live report, macOS 2026-08-13): the human closed
-    // the panel, every viewer detached, the grace timer stopped the capture
-    // — and the captured tab KEPT PLAYING, audibly, from a browser with no
-    // visible window. Shutdown now tab-mutes the captured tab (local output
-    // only; there is no capture left to affect). The next capture start
-    // unmutes it symmetrically.
-    if (capturedTabId != null) {
-      // AWAITED (fix-wave F12, external review 2026-08-13): chrome.tabs.update
-      // returns a Promise in MV3, so the previous synchronous try/catch never
-      // caught anything -- a closed tab produced an UNHANDLED promise
-      // rejection while this line's record() unconditionally logged
-      // "shutdown: tab-muted" regardless of whether the mute actually
-      // applied. Awaiting makes the rejection real and catchable, so success
-      // and failure are both logged honestly.
-      try {
-        await chrome.tabs.update(capturedTabId, { muted: true });
-        record('shutdown: tab-muted ' + capturedTabId);
-      } catch (e) {
-        warn('shutdown tab-mute failed', e);
-        record('shutdown: tab-mute FAILED for ' + capturedTabId + ': ' + e);
-      }
-    }
     try {
       ws.close();
     } catch (e) {
