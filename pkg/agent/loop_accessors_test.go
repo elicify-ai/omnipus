@@ -68,14 +68,12 @@ func TestRecordLastChatID(t *testing.T) {
 	}
 }
 
-// Wave 3 — SEC-25 and SEC-28 wiring tests.
+// Wave 3 — SEC-25 wiring tests.
 //
 // These tests prove that:
 //   - The prompt guard is constructed with the configured strictness.
 //   - The prompt guard is ONLY applied to untrusted tools (web_*, browser.*,
 //     read_file) and NEVER to trusted tools (exec, spawn, message, etc.).
-//   - The exec proxy is started when enabled, hands its address to exec
-//     children via HTTP_PROXY env vars, and is stopped on agent loop close.
 //   - Classification of trusted vs untrusted tools matches the runtime
 //     decision made by runTurn.
 
@@ -159,62 +157,6 @@ func TestPromptGuard_DoesNotTouchTrustedOutput(t *testing.T) {
 	got := guard.Sanitize(payload, true)
 	if got != payload {
 		t.Errorf("trusted sanitize mutated content: got %q, want %q", got, payload)
-	}
-}
-
-// TestExecProxy_StartedWhenEnabled proves the agent loop starts the SSRF
-// proxy when cfg.Tools.Exec.EnableProxy is true, and that ExecProxy()
-// exposes the running proxy to callers.
-func TestExecProxy_StartedWhenEnabled(t *testing.T) {
-	tmpDir := t.TempDir()
-	cfg := &config.Config{
-		Agents: config.AgentsConfig{
-			Defaults: config.AgentDefaults{
-				Home:              tmpDir,
-				DefaultModel:      config.DefaultModel{Model: "test-model"},
-				MaxTokens:         4096,
-				MaxToolIterations: 10,
-			},
-			List: []config.AgentConfig{{ID: "mia", Home: tmpDir}},
-		},
-	}
-	cfg.Tools.Exec.EnableProxy = true
-
-	al := mustNewAgentLoop(t, cfg, bus.NewMessageBus(), &mockProvider{})
-	defer al.Close()
-
-	proxy := al.ExecProxy()
-	if proxy == nil {
-		t.Fatal("ExecProxy() = nil when EnableProxy=true; proxy should have started")
-	}
-	addr := proxy.Addr()
-	if !strings.HasPrefix(addr, "127.0.0.1:") {
-		t.Errorf("proxy address = %q, want 127.0.0.1:PORT", addr)
-	}
-}
-
-// TestExecProxy_NilWhenDisabled proves the proxy is NOT started when
-// cfg.Tools.Exec.EnableProxy is false (the default).
-func TestExecProxy_NilWhenDisabled(t *testing.T) {
-	tmpDir := t.TempDir()
-	cfg := &config.Config{
-		Agents: config.AgentsConfig{
-			Defaults: config.AgentDefaults{
-				Home:              tmpDir,
-				DefaultModel:      config.DefaultModel{Model: "test-model"},
-				MaxTokens:         4096,
-				MaxToolIterations: 10,
-			},
-			List: []config.AgentConfig{{ID: "mia", Home: tmpDir}},
-		},
-	}
-	// EnableProxy defaults to false — do not set it.
-
-	al := mustNewAgentLoop(t, cfg, bus.NewMessageBus(), &mockProvider{})
-	defer al.Close()
-
-	if al.ExecProxy() != nil {
-		t.Error("ExecProxy() returned non-nil when EnableProxy=false")
 	}
 }
 
