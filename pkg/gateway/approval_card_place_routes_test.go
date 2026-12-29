@@ -17,6 +17,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/credentials"
 	"github.com/elicify-ai/omnipus/pkg/notifications"
+	"github.com/elicify-ai/omnipus/pkg/task"
 	"github.com/elicify-ai/omnipus/pkg/tools"
 	"github.com/elicify-ai/omnipus/tests/browserpages"
 )
@@ -181,30 +182,57 @@ func TestApprovalCardPlaceHelperCardKindsOpenStartingChat(t *testing.T) {
 	}
 }
 
-// A saved-website-login question from the run appears in the chat that
-// started it before anything is typed on the website.
+// An attended start from a chat can use the saved login. A Calendar fire
+// instead needs its own approval before any typing, in the new run's chat.
 func TestApprovalCardPlaceLoginOpensStartingChat(t *testing.T) {
 	t.Setenv("OMNIPUS_BROWSER_TEST_CHROME", heldWireChrome(t))
-	pages := browserpages.Start(t)
-	model := loginBrowserScript2305(pages)
-	h := loginModeHarness2305(t, model, "allow")
-	h.api.taskExecutor.SetMainSessionResolver(taskMainResolver{api: h.api})
-	site, err := credentials.WebsiteOf(pages.MainURL("/login"))
-	require.NoError(t, err)
-	seedWaitLogin2305(t, h.api.credStore, l11263Agent, site, "first")
-	id := createPlacementTask(t, h)
-	chat, run := startPlacementTaskFromChat(t, h, id)
-	entry := placementEntry(t, h, model, "2305-login-fill", "browser_type", run)
-	require.Equal(t, site, entry.Args["website"])
-	require.Equal(t, "Main account", entry.Args["login_label"])
-	placementLive(t, h, entry, chat, placementWorkspace, false)
-	placementNotification(t, h, notifications.TypeApprovalRequested, "approval:"+entry.ApprovalID, chat, placementWorkspace)
-	assertPasswordField2305(t, h, run, pages.MainURL("/login"), false)
-	answer := answerLoginCard2305(h, entry.ApprovalID, "deny", false)
-	require.Equal(t, http.StatusOK, answer.Code, "%s", answer.Body.String())
-	placementReceipt(t, model, "2305-login-submit")
-	assertLoginPageSubmission2305(t, pages, false, 1)
-	h.awaitTaskAnswered(t, id)
+	for _, start := range []string{"attended-starting-chat", "scheduled-run-chat"} {
+		t.Run(start, func(t *testing.T) {
+			pages := browserpages.Start(t)
+			model := loginBrowserScript2305(pages)
+			h := loginModeHarness2305(t, model, "allow")
+			site, err := credentials.WebsiteOf(pages.MainURL("/login"))
+			require.NoError(t, err)
+			seedWaitLogin2305(t, h.api.credStore, l11263Agent, site, "first")
+			if start == "attended-starting-chat" {
+				h.api.taskExecutor.SetMainSessionResolver(taskMainResolver{api: h.api})
+				id := createPlacementTask(t, h)
+				chat, run := startPlacementTaskFromChat(t, h, id)
+				require.NotEqual(t, chat, run, "the chat has started a separate task run")
+				placementReceipt(t, model, "2305-login-fill")
+				placementReceipt(t, model, "2305-login-submit")
+				assertLoginPageSubmission2305(t, pages, true, 1)
+				h.awaitTaskAnswered(t, id)
+				h.reg.mu.Lock()
+				cards := len(h.reg.entries)
+				h.reg.mu.Unlock()
+				require.Zero(t, cards, "an attended run must not raise a saved-login card, even one that already resolved")
+				return
+			}
+
+			id := fireLoginTask2305(t, h)
+			run := h.awaitTaskRunSession(t, id)
+			h.requireTaskOrigin(t, run)
+			entry := placementEntry(t, h, model, "2305-login-fill", "browser_type", run)
+			runs, err := h.api.taskStore.ListRuns(id)
+			require.NoError(t, err)
+			require.Len(t, runs, 1)
+			require.Equal(t, task.RunKindScheduled, runs[0].Kind)
+			require.Equal(t, run, runs[0].SessionID)
+			require.Equal(t, site, entry.Args["website"])
+			require.Equal(t, "Main account", entry.Args["login_label"])
+			placementLive(t, h, entry, run, placementWorkspace, false)
+			placementSnapshot(t, h, run, entry, run, placementWorkspace)
+			placementNotification(t, h, notifications.TypeApprovalRequested, "approval:"+entry.ApprovalID, run, placementWorkspace)
+			assertPasswordField2305(t, h, run, pages.MainURL("/login"), false)
+			require.Empty(t, pages.Of("login"), "the login form must not be submitted while approval is pending")
+			answer := answerLoginCard2305(h, entry.ApprovalID, "deny", false)
+			require.Equal(t, http.StatusOK, answer.Code, "%s", answer.Body.String())
+			placementReceipt(t, model, "2305-login-submit")
+			assertLoginPageSubmission2305(t, pages, false, 1)
+			h.awaitTaskAnswered(t, id)
+		})
+	}
 }
 
 // Helpers of a person-started or scheduled task ask in that run's chat.
