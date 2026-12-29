@@ -49,9 +49,6 @@ func (t *HoverTool) Execute(ctx context.Context, args map[string]any) *tools.Too
 	}
 	// Keep the browser in use until this call returns so the pool cannot close it.
 	defer mgr.EnterCall()()
-	if result := controlledResult(ctx, mgr, key, owner, t.Name(), &t.browserAudit); result != nil {
-		return result
-	}
 	deferred, release := leaseWrite(ctx, mgr, key, owner, tools.ToolAgentID(ctx), t.Name())
 	if deferred != nil {
 		return deferred
@@ -70,7 +67,10 @@ func (t *HoverTool) Execute(ctx context.Context, args map[string]any) *tools.Too
 	if !loc.empty() {
 		result["selector"] = displayLocator(loc)
 	}
-	taken := func() bool { return personTookWheel(ctx, mgr, key, owner) }
+	taken := never // one movement ends as a whole
+	if scrolls {
+		taken = mgr.personActsAfter(sid)
+	}
 	sent, action := false, "the movement of the pointer"
 	if scrolls {
 		run := scrollRun{scrollCall: scroll, tool: t.Name(), loc: loc, taken: taken, result: result}
@@ -94,11 +94,13 @@ func (t *HoverTool) Execute(ctx context.Context, args map[string]any) *tools.Too
 			// clicks is indistinguishable from a click the agent did not ask
 			// for, and on a delete button that is unrecoverable.
 			el.sent, sent = true, true
-			return runTab(el.ctx, mouseCommand(input.DispatchMouseEventParams{Type: chromedp.MouseMoved, X: x, Y: y}))
+			return runTab(el.ctx, mouseCommand(input.DispatchMouseEventParams{
+				Type: chromedp.MouseMoved, X: x, Y: y, Buttons: c.mouse(sid).people(),
+			}))
 		})
 	}
 	if err != nil {
-		if stopped := stoppedByPerson(ctx, mgr, key, owner, t.Name(), &t.browserAudit, err); stopped != nil {
+		if stopped := stoppedByPerson(t.Name(), err); stopped != nil {
 			return stopped
 		}
 		if handedOver := handOverCheck(ctx, mgr, key, owner, sid, t.Name(), &t.browserAudit, err); handedOver != nil {
@@ -365,9 +367,9 @@ func (s *scrollRun) scroll(ctx context.Context, box runtime.RemoteObjectID) erro
 	return nil
 }
 
-// stopped says how far the box got before a person took the wheel.
+// stopped says how far the box got before a person acted in the tab.
 func (s *scrollRun) stopped(err error, start float64, now scrollState) error {
-	var taken *wheelTakenError
+	var taken *personActedError
 	if s.sent && errors.As(err, &taken) {
 		at, full, _ := s.axis(now)
 		taken.done = fmt.Sprintf("Before that it scrolled %.0f pixels, to position %.0f of %.0f.",

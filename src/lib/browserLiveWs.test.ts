@@ -14,6 +14,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { BrowserControlFrame } from '@/lib/api/generated/ws-schemas'
 import {
   BrowserLiveWsConnection,
   parseBrowserFrame,
@@ -165,7 +166,7 @@ describe('BrowserLiveWsConnection — inbound frame dispatch', () => {
     conn.connect()
     openSocket()
 
-    const frame = { type: 'browser_status', state: 'controlling' }
+    const frame = { type: 'browser_status', state: 'attached', watch_only: true }
     lastWsInstance.onmessage?.({ data: JSON.stringify(frame) })
 
     expect(callbacks.onStatus).toHaveBeenCalledWith(frame)
@@ -199,7 +200,7 @@ describe('BrowserLiveWsConnection — inbound frame dispatch', () => {
       data: JSON.stringify({ type: 'error', message: 'browser_control: attach before requesting control' }),
     })
 
-    expect(callbacks.onError).toHaveBeenCalledWith('Reconnect to the live browser before taking control.')
+    expect(callbacks.onError).toHaveBeenCalledWith("The live browser isn't connected. Reopen the panel.")
     expect(callbacks.onError).not.toHaveBeenCalledWith(
       expect.stringContaining('browser_control:'),
     )
@@ -259,7 +260,7 @@ describe('BrowserLiveWsConnection — inbound frame dispatch', () => {
     conn.connect()
     openSocket()
 
-    const frame = { type: 'browser_webrtc_state', available: true, has_audio: true, active: true }
+    const frame = { type: 'browser_webrtc_state', available: true, active: true }
     lastWsInstance.onmessage?.({ data: JSON.stringify(frame) })
 
     expect(callbacks.onWebRTCState).toHaveBeenCalledWith(frame)
@@ -301,15 +302,12 @@ describe('BrowserLiveWsConnection — outbound sends', () => {
     conn.close()
   })
 
-  it('sendControl("take") sends a browser_control frame with action:take', () => {
-    const conn = new BrowserLiveWsConnection('sess-1', 'agent-1', makeCallbacks())
-    conn.connect()
-    openSocket()
-    lastWsInstance.send.mockClear()
-
-    conn.sendControl('take')
-
-    expect(sentFrames()).toEqual([{ type: 'browser_control', action: 'take' }])
+  it('rejects the retired browser_control action take but still accepts release in the wire schema', () => {
+    const release = { type: 'browser_control', action: 'release' }
+    expect(BrowserControlFrame.parse(release)).toEqual(release)
+    expect(BrowserControlFrame.safeParse({ ...release, action: 'take' }).error?.issues).toEqual([
+      expect.objectContaining({ code: 'invalid_literal', path: ['action'], expected: 'release', received: 'take' }),
+    ])
   })
 
   it('sendControl("release") sends a browser_control frame with action:release', () => {
@@ -508,9 +506,8 @@ describe('BrowserLiveWsConnection — close / reconnect', () => {
 // The refusal is recognised by isBrowserDisabledStatus — ONE frame-aware
 // classifier shared by this connection and BrowserLiveView, so the two can
 // never disagree about what the same frame means. It requires ALL of: state
-// 'error', neither operation_only nor control_only (the frame contract says a
-// scoped operation/control frame never asserts browser death —
-// contracts/components/schemas/BrowserStatusFrame.yaml), and the message
+// 'error', no operation_only flag set (a scoped operation never asserts browser
+// death), and the message
 // EXACTLY equal to the gateway's refusal. Exact equality — never a substring —
 // is what keeps the setting text inside unrelated diagnostic text (an echoed
 // invalid URL) from latching the connection into
@@ -532,12 +529,6 @@ describe('browser-off refusal — #1302 (tools.browser.enabled=false)', () => {
     it('does NOT recognise an operation_only error — the contract says a failed command never asserts browser death', () => {
       expect(
         isBrowserDisabledStatus({ type: 'browser_status', state: 'error', message: BROWSER_OFF_MESSAGE, operation_only: true }),
-      ).toBe(false)
-    })
-
-    it('does NOT recognise a control_only error — a control-ownership frame has no lifecycle meaning', () => {
-      expect(
-        isBrowserDisabledStatus({ type: 'browser_status', state: 'error', message: BROWSER_OFF_MESSAGE, control_only: true }),
       ).toBe(false)
     })
 
@@ -568,8 +559,8 @@ describe('browser-off refusal — #1302 (tools.browser.enabled=false)', () => {
       expect(
         isBrowserDisabledStatus({ type: 'browser_status', state: 'error', message: 'live browser view is disabled (tools.browser.live_view_enabled=false)' }),
       ).toBe(false)
-      expect(isBrowserDisabledStatus({ type: 'browser_status', state: 'error', message: 'take-control is disabled by the operator' })).toBe(false)
-      expect(isBrowserDisabledStatus({ type: 'browser_status', state: 'error', message: 'another viewer already controls this browser' })).toBe(false)
+      expect(isBrowserDisabledStatus({ type: 'browser_status', state: 'error', message: 'browser tools are not registered for agent "a1"' })).toBe(false)
+      expect(isBrowserDisabledStatus({ type: 'browser_status', state: 'error', message: 'the browser for agent "a1" could not be resolved' })).toBe(false)
       expect(
         isBrowserDisabledStatus({
           type: 'browser_status',
@@ -627,9 +618,8 @@ describe('browser-off refusal — #1302 (tools.browser.enabled=false)', () => {
     conn.close()
   })
 
-  // Part 2 of 3: the same refusal text on a control_only frame — no lifecycle
-  // meaning, so it must not stop the reconnect schedule either.
-  it('reconnects after a control_only error carrying the refusal text, then an abnormal close', () => {
+  // A retired control_only frame is rejected before lifecycle classification.
+  it('drops a retired control_only error carrying the refusal text and still reconnects on an abnormal close', () => {
     const callbacks = makeCallbacks()
     const conn = new BrowserLiveWsConnection('sess-1', 'agent-1', callbacks)
     conn.connect()
@@ -638,7 +628,7 @@ describe('browser-off refusal — #1302 (tools.browser.enabled=false)', () => {
     lastWsInstance.onmessage?.({
       data: JSON.stringify({ type: 'browser_status', state: 'error', message: BROWSER_OFF_MESSAGE, control_only: true }),
     })
-    expect(callbacks.onStatus).toHaveBeenCalledTimes(1)
+    expect(callbacks.onStatus).not.toHaveBeenCalled()
 
     lastWsInstance.onclose?.({ code: 1006, reason: 'abnormal' })
     const wsInstanceCountBefore = MockWebSocket.mock.calls.length
@@ -647,7 +637,7 @@ describe('browser-off refusal — #1302 (tools.browser.enabled=false)', () => {
     conn.close()
   })
 
-  // Part 3 of 3: no scoping flags at all, but the message only CONTAINS the
+  // No scoping flags at all, but the message only CONTAINS the
   // refusal text (the echoed address again). The old matcher matched this —
   // exact equality is what kills the false positive.
   it('reconnects after an unscoped error that merely contains the setting text, then an abnormal close', () => {
@@ -723,6 +713,20 @@ describe('parseBrowserFrame', () => {
     expect(parseBrowserFrame(JSON.stringify({ type: 'browser_status', state: 'not_a_real_state' }))).toBeNull()
   })
 
+  it.each(['controlling', 'released'])('rejects the retired browser_status state %s', (state) => {
+    expect(parseBrowserFrame(JSON.stringify({ type: 'browser_status', state }))).toBeNull()
+  })
+
+  it.each([
+    ['controller', 'previous viewer'],
+    ['controlled_by_other', true],
+    ['control_only', true],
+  ] as const)('rejects the retired browser_status field %s on an otherwise valid frame', (field, value) => {
+    const attached = { type: 'browser_status', state: 'attached', watch_only: true }
+    expect(parseBrowserFrame(JSON.stringify(attached))).toEqual(attached)
+    expect(parseBrowserFrame(JSON.stringify({ ...attached, [field]: value }))).toBeNull()
+  })
+
   it('rejects a client-direction frame type (browser_input) — this socket never receives one', () => {
     expect(
       parseBrowserFrame(JSON.stringify({ type: 'browser_input', kind: 'mouse_move', modifiers: 0 })),
@@ -744,8 +748,8 @@ describe('parseBrowserFrame', () => {
     expect(parseBrowserFrame(JSON.stringify({ type: 'browser_webrtc_answer', session_id: 's1' }))).toBeNull()
   })
 
-  it('accepts a valid browser_webrtc_state payload (available:true with audio/active)', () => {
-    const payload = { type: 'browser_webrtc_state', available: true, has_audio: true, active: true }
+  it('accepts a valid browser_webrtc_state payload (available:true with active)', () => {
+    const payload = { type: 'browser_webrtc_state', available: true, active: true }
     expect(parseBrowserFrame(JSON.stringify(payload))).toEqual(payload)
   })
 
@@ -762,6 +766,12 @@ describe('parseBrowserFrame', () => {
     expect(
       parseBrowserFrame(JSON.stringify({ type: 'browser_webrtc_state', available: false, reason: 'not_a_real_reason' })),
     ).toBeNull()
+  })
+
+  it('rejects the retired has_audio field on a browser_webrtc_state frame', () => {
+    const active = { type: 'browser_webrtc_state', available: true, active: true }
+    expect(parseBrowserFrame(JSON.stringify(active))).toEqual(active)
+    expect(parseBrowserFrame(JSON.stringify({ ...active, has_audio: true }))).toBeNull()
   })
 
   it('rejects a browser_webrtc_state payload with an unknown extra property (schema is .strict())', () => {
@@ -838,9 +848,9 @@ describe('translateBrowserErrorMessage — D5 protocol-internal closed set', () 
     expect(translated).not.toMatch(/^(frame schema validation failed|invalid frame|unknown frame type|browser_attach:|browser_control:|browser_tab_action:)/)
   })
 
-  it('maps browser_control: attach before requesting control (:861) to its own tailored copy', () => {
+  it('maps the attach-before-release browser_control error to connection guidance without takeover wording', () => {
     expect(translateBrowserErrorMessage('browser_control: attach before requesting control')).toBe(
-      'Reconnect to the live browser before taking control.',
+      "The live browser isn't connected. Reopen the panel.",
     )
   })
 
@@ -854,11 +864,11 @@ describe('translateBrowserErrorMessage — D5 protocol-internal closed set', () 
     // These are hand-written, human-readable strings from browser_ws.go's
     // sessionErrorStatus() calls — deliberately NOT translated (see the
     // function's doc comment).
-    expect(translateBrowserErrorMessage('another viewer already controls this browser')).toBe(
-      'another viewer already controls this browser',
+    expect(translateBrowserErrorMessage('browser tools are not registered for agent "a1"')).toBe(
+      'browser tools are not registered for agent "a1"',
     )
-    expect(translateBrowserErrorMessage('take-control is disabled by the operator')).toBe(
-      'take-control is disabled by the operator',
+    expect(translateBrowserErrorMessage('the browser for agent "a1" could not be resolved')).toBe(
+      'the browser for agent "a1" could not be resolved',
     )
     expect(translateBrowserErrorMessage('no browser manager for agent "a1" (browser tools may not be registered for this agent)')).toBe(
       'no browser manager for agent "a1" (browser tools may not be registered for this agent)',
@@ -900,9 +910,9 @@ describe('dedicated input attachment', () => {
     conn.connect(); openSocket()
     expect(sentFrames()).toEqual([{ type: 'browser_attach', session_id: 's', agent_id: 'a', input_mode: 'dedicated' }])
     expect(conn.sendInput({ kind: 'text', text: 'no fallback' })).toBe(false)
-    conn.sendControl('take'); conn.sendTabAction('open'); conn.sendViewport(800, 600, 1); conn.sendInput({ kind: 'navigate', url: 'https://example.com' })
+    conn.sendControl('release'); conn.sendTabAction('open'); conn.sendViewport(800, 600, 1); conn.sendInput({ kind: 'navigate', url: 'https://example.com' })
     expect(sentFrames().slice(1)).toEqual([
-      { type: 'browser_control', action: 'take', input_epoch: 3, control_epoch: 1 },
+      { type: 'browser_control', action: 'release', input_epoch: 3, control_epoch: 1 },
       { type: 'browser_tab_action', session_id: 's', agent_id: 'a', action: 'open', input_epoch: 3, control_epoch: 2 },
       { type: 'browser_viewport', session_id: 's', agent_id: 'a', width: 800, height: 600, device_scale_factor: 1, input_epoch: 3, control_epoch: 3 },
       { type: 'browser_input', kind: 'navigate', url: 'https://example.com', input_epoch: 3, control_epoch: 4 },

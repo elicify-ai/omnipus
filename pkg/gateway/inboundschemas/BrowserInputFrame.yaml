@@ -1,8 +1,8 @@
 title: BrowserInputFrame
 description: >
   Client -> server. A viewer input event to inject into the live browser via
-  CDP Input.dispatch*. Only honoured while the viewer holds control
-  (browser_control action=take). Gestures travel only on the two dedicated
+  CDP Input.dispatch*. Refused only when the panel is watch-only
+  (browser_status watch_only). Gestures travel only on the two dedicated
   input data channels (protocol omnipus.input.v2); navigate, navigate_back,
   reload and stop_loading travel on the WebSocket. For mouse_move, mouse_down,
   mouse_up and wheel the server requires x, y, capture_width and
@@ -106,8 +106,7 @@ properties:
     description: >-
       Destination URL for the navigate kind (user-driven address bar). The
       server applies the same SSRF/scheme validation as the browser_navigate
-      tool before dispatching page.Navigate, and only while the viewer holds
-      control. See ADR-039.
+      tool before dispatching page.Navigate. See ADR-039.
   input_epoch:
     type: integer
     minimum: 0
