@@ -16,7 +16,7 @@
 //     job is kept, so the next physical boot replays it once through the
 //     unchanged #1484 boot check.
 //
-// Only this scheduler's own Stop can mark a run interrupted; a person's Stop
+// The loop or scheduler stopping can mark a run interrupted; a person's Stop
 // always wins (runInterruptedByGatewayStop). Runs of other tasks end with the
 // same result text, but hand no job off here, so none of them is replayed
 // (declineKeptFire).
@@ -159,7 +159,7 @@ func (te *TaskExecutor) stoppedTurnReason(taskID, taskSessionID string, turnErr 
 }
 
 // runInterruptedByGatewayStop reports whether a stopped turn of taskID's run
-// is the gateway stopping, not a person: the trigger scheduler began Stop
+// is the gateway stopping, not a person: the loop or trigger scheduler began Stop
 // while the run was going, and no Stop of a person or agent is recorded (no
 // lifecycle Stop note, no task cancel reason). An unreadable record counts as
 // a person's Stop, so a run is never made replayable on doubt.
@@ -168,12 +168,12 @@ func (te *TaskExecutor) runInterruptedByGatewayStop(taskID, taskSessionID string
 		return false
 	}
 	sched := te.agentLoop.taskTriggerScheduler()
-	if sched == nil || !sched.isStopping() {
+	if !te.agentLoop.isStopping() && (sched == nil || !sched.isStopping()) {
 		return false
 	}
 	if ls := te.getLifecycleStore(); ls != nil && taskSessionID != "" {
 		rec, err := ls.Load(taskSessionID)
-		if err != nil || rec == nil || rec.StopNote != nil {
+		if err != nil || rec == nil || rec.StopNote != nil || lifecycleInFlightStopFence(rec) {
 			return false
 		}
 	}

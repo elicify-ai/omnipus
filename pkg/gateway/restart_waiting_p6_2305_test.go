@@ -237,6 +237,8 @@ func p62305Run(t *testing.T, dir, row string, liveCard bool) {
 	}
 	t8WriteReplayReceipt(t, filepath.Join(dir, "ready.json"), receipt)
 	<-stopping.Done() // SIGKILL never reaches this point; SIGTERM is an ordinary shutdown.
+
+	t8StoppedServices.Store(rs, struct{}{}) // this stop is the only one; the cleanup must not repeat it
 	runGracefulShutdown(rs, al, provider, shutdownBudget{total: 15 * time.Second, margin: 5 * time.Second}, backgroundStopsOf(rs))
 }
 

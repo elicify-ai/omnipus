@@ -59,7 +59,7 @@ func (r *agentLoopBrowserResolver) AskLoginApproval(ctx context.Context, ask too
 	req := r.al.policyApprovalReq(ctx, sessionID, tools.ToolAgentID(ctx), ask.Tool, tools.ToolCallID(ctx), turnID, args)
 	req.Login = &TaskLoginApproval{TaskID: taskID, Reference: ask.Reference}
 	approver := r.al.loadToolApprover()
-	approved, reason := r.al.askWithPlaceGivenBack(ctx, sessionID, turnID, func() (bool, string) {
+	approved, reason := r.al.askWithPlaceGivenBack(ctx, sessionID, turnID, func(ctx context.Context) (bool, string) {
 		ok, why, _ := approver.RequestApproval(ctx, req)
 		return ok, why
 	})

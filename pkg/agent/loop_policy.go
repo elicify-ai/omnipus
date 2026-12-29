@@ -401,7 +401,7 @@ func (al *AgentLoop) CheckGrantOrRequestApproval(
 		return true, "", false
 	}
 	approver := al.loadToolApprover()
-	approved, denialReason = al.askWithPlaceGivenBack(ctx, sessionID, turnID, func() (ok bool, reason string) {
+	approved, denialReason = al.askWithPlaceGivenBack(ctx, sessionID, turnID, func(ctx context.Context) (ok bool, reason string) {
 		ok, reason, recordGrant = approver.RequestApproval(ctx, al.policyApprovalReq(ctx, sessionID, agentID, toolName, toolCallID, turnID, args))
 		return ok, reason
 	})
@@ -422,7 +422,7 @@ func (al *AgentLoop) requestApprovalFor(
 	}
 	req := al.policyApprovalReq(ctx, sessionID, agentID, toolName, toolCallID, turnID, args)
 	approver := al.loadToolApprover()
-	approved, denialReason = al.askWithPlaceGivenBack(ctx, sessionID, turnID, func() (ok bool, reason string) {
+	approved, denialReason = al.askWithPlaceGivenBack(ctx, sessionID, turnID, func(ctx context.Context) (ok bool, reason string) {
 		if timed, isTimed := approver.(AllowanceApprover); isTimed {
 			ok, reason, allowFor = timed.RequestApprovalFor(ctx, req)
 		} else {
@@ -466,14 +466,14 @@ func (al *AgentLoop) policyApprovalReq(
 }
 
 // abortOnSessionStop ends the exact waiting execution when its approval was
-// withdrawn by a session Stop.
+// withdrawn by a session Stop or gateway shutdown.
 func (al *AgentLoop) abortOnSessionStop(ctx context.Context, approved bool, denialReason, sessionID, turnID string) {
 	// A session Stop is control, not an ordinary refusal for the model to
 	// interpret. The owning chat may have withdrawn this helper's approval
 	// without targeting any of its already-running siblings. End only the
 	// exact execution that was waiting; user Deny/Cancel still just refuse
 	// the call. This also covers shell pre-flight approvals through this gate.
-	if !approved && denialReason == "session canceled" {
+	if !approved && (denialReason == "session canceled" || (denialReason == "restart" && al.isStopping())) {
 		if ts := turnStateFromContext(ctx); ts != nil && ts.transcriptSessionID == sessionID && ts.turnID == turnID {
 			ts.requestHardAbort()
 		}
