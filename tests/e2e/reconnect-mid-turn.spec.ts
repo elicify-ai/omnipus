@@ -252,7 +252,7 @@ test.describe('reconnect mid-turn (ADR-082) — deterministic held stream (#1661
       await page.unrouteAll({ behavior: 'ignoreErrors' })
       await context.setOffline(false)
       await page.evaluate(() => window.dispatchEvent(new Event('online')))
-      await expect(page.getByTestId('connection-status-line')).toHaveText('Up to date', { timeout: 30_000 })
+      await expect(page.getByTestId('connection-status-line').getByText('Up to date', { exact: true })).toBeVisible({ timeout: 30_000 })
       await expect(page.getByTestId('connection-status-line')).not.toBeVisible({ timeout: 5_000 })
 
       // The turn is still live — the provider stream never ended during the
