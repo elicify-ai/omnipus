@@ -1,0 +1,11 @@
+--- a/tests/e2e/uat-browser-panel.spec.ts
++++ b/tests/e2e/uat-browser-panel.spec.ts
+@@ -779,7 +779,7 @@
+         case 0: return { name: 'browser_snapshot', args: {} };
+         case 1:
+           expect(results[0], 'agent’s initial snapshot shows A').toContain('Shared page A');
+-          await humanClicked.reached;
++          // AUDIT FAULT: the agent acts before the person clicked
+           return agentButton;
+         case 2:
+           await personSwitched.reached;
