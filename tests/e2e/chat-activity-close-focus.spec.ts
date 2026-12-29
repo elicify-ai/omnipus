@@ -42,6 +42,7 @@ async function openWithKeyboard(page: Page, trigger: Locator) {
   await expect(trigger).toBeVisible();
   await expect(trigger).toBeEnabled();
   const opener = await trigger.elementHandle();
+  if (!opener) throw new Error('Activity opener detached before keyboard activation');
   // Use the browser's actual tab order, not locator.press() (which focuses the
   // target for you) or an injected focus call. Stop after a bounded traversal.
   const isOpenerFocused = () => opener.evaluate((node) => node === document.activeElement);
@@ -51,6 +52,7 @@ async function openWithKeyboard(page: Page, trigger: Locator) {
   await expect(sheet(page)).toBeVisible();
   await expect(sheet(page)).toHaveAttribute('data-state', 'open');
   const dialog = await sheet(page).elementHandle();
+  if (!dialog) throw new Error('Activity sheet detached before taking focus');
   await expect.poll(() => dialog.evaluate((node) => node.contains(document.activeElement)),
     { message: 'the real sheet takes focus from the opening button' }).toBe(true);
   return { opener, dialog };
@@ -75,7 +77,7 @@ async function escapeSheet(page: Page, dialog: Awaited<ReturnType<typeof openWit
 
 for (const motion of ['no-preference', 'reduce'] as const) {
   test.describe(`Activity sheet close (${motion})`, () => {
-    test.use({ reducedMotion: motion });
+    test.use({ contextOptions: { reducedMotion: motion } });
 
     test('Escape focuses the exact surviving opener in chat A', async ({ page, activityChat }) => {
       const { origin, sessionId, provider } = activityChat;
