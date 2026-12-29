@@ -1,13 +1,18 @@
 package gateway
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"log/slog"
+	"sync"
 	"sync/atomic"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/elicify-ai/omnipus/pkg/api/generated"
@@ -57,6 +62,16 @@ func TestIssue1155BrowserAttachFailureUsesPlainCopy(t *testing.T) {
 
 // #1155
 func TestIssue1155PanelOpenTabReportsMemoryRefusal(t *testing.T) {
+	checkIssue1155PanelTabRefusal(t, "open", nil)
+}
+
+func TestIssue1155PanelCloseLastTabReportsMemoryRefusal(t *testing.T) {
+	index := 0
+	checkIssue1155PanelTabRefusal(t, "close", &index)
+}
+
+func checkIssue1155PanelTabRefusal(t *testing.T, action string, index *int) {
+	t.Helper()
 	mgr, pressure := newIssue1155Manager(t)
 	sessionID := "s1"
 	panelID := mgr.PanelTabSetID(sessionID)
@@ -65,12 +80,37 @@ func TestIssue1155PanelOpenTabReportsMemoryRefusal(t *testing.T) {
 	before, activeBefore, err := mgr.ListTabs(panelID)
 	require.NoError(t, err)
 	require.Len(t, before, 1)
+	require.Zero(t, activeBefore, "the only tab must be active before the action")
 
 	wc := &browserWSConn{sendCh: make(chan browserOutboundFrame, 1), doneCh: make(chan struct{})}
 	state := &browserConnState{mgr: mgr, sessionID: sessionID, panelSessionID: panelID}
+	var logs bytes.Buffer
+	var logMu sync.Mutex
+	previousLogger := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&sf1LockedWriter{mu: &logMu, w: &logs}, nil)))
+	t.Cleanup(func() { slog.SetDefault(previousLogger) })
 	pressure.Store(true)
-	(&BrowserWSHandler{}).handleTabAction(wc, state, "viewer", marshalTabActionFrame(t, "open", nil))
+	(&BrowserWSHandler{}).handleTabAction(wc, state, "viewer", marshalTabActionFrame(t, action, index))
 
+	status := readIssue1155TabActionStatus(t, wc)
+	want := issue1155MemorySentence
+	operationOnly := true
+	assert.Equal(t, generated.BrowserStatusFrame{
+		Type: string(generated.WsFrameTypeBrowserStatus), State: "error", SessionId: &sessionID,
+		Message: &want, OperationOnly: &operationOnly,
+	}, status, "%s must send the exact memory sentence in a scoped tab-action error", action)
+	after, activeAfter, err := mgr.ListTabs(panelID)
+	require.NoError(t, err)
+	assert.Equal(t, before, after, "a refused tab must not change the open tabs")
+	assert.Equal(t, activeBefore, activeAfter, "a refused tab must not change the active tab")
+	logMu.Lock()
+	captured := bytes.Clone(logs.Bytes())
+	logMu.Unlock()
+	assertIssue1155TabActionLog(t, captured, action)
+}
+
+func readIssue1155TabActionStatus(t *testing.T, wc *browserWSConn) generated.BrowserStatusFrame {
+	t.Helper()
 	var status generated.BrowserStatusFrame
 	select {
 	case queued := <-wc.sendCh:
@@ -78,16 +118,25 @@ func TestIssue1155PanelOpenTabReportsMemoryRefusal(t *testing.T) {
 	default:
 		t.Fatal("missing tab action failure frame")
 	}
-	want := issue1155MemorySentence
-	operationOnly := true
-	require.Equal(t, generated.BrowserStatusFrame{
-		Type: string(generated.WsFrameTypeBrowserStatus), State: "error", SessionId: &sessionID,
-		Message: &want, OperationOnly: &operationOnly,
-	}, status, "memory ruling must be a scoped tab-action error, not an attachment failure")
-	after, activeAfter, err := mgr.ListTabs(panelID)
-	require.NoError(t, err)
-	require.Equal(t, before, after, "a refused tab must not change the open tabs")
-	require.Equal(t, activeBefore, activeAfter, "a refused tab must not change the active tab")
+	return status
+}
+
+func assertIssue1155TabActionLog(t *testing.T, logs []byte, action string) {
+	t.Helper()
+	decoder := json.NewDecoder(bytes.NewReader(logs))
+	var causes []any
+	for {
+		var entry map[string]any
+		err := decoder.Decode(&entry)
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		require.NoError(t, err)
+		if entry["action"] == action {
+			causes = append(causes, entry["error"])
+		}
+	}
+	assert.Contains(t, causes, browser.ErrBrowserTabMemoryRefused.Error(), "server log must keep the memory cause with action %q", action)
 }
 
 func newIssue1155Manager(t *testing.T) (*browser.BrowserManager, *atomic.Bool) {

@@ -1,7 +1,7 @@
 import { createMemoryHistory, createRouter, RouterProvider } from '@tanstack/react-router'
 import { QueryClientProvider } from '@tanstack/react-query'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { RouteErrorFallback } from '@/components/shared/RouteErrorFallback'
 import { RouteFallback } from '@/components/shared/RouteFallback'
 import type { ServerFrame, SubagentStateFrame } from '@/lib/api/generated/asyncapi-types'
@@ -22,6 +22,8 @@ const SECOND_TEXT = 'The second conversation has the receipt summary.'
 const RESTORING = 'Restoring your conversation…'
 const OPENING = 'Opening chat…'
 const LOAD_ERROR = 'Something went wrong loading this page.'
+const DETAIL_TIMEOUT_ERROR = 'This chat is taking too long to open. Try again.'
+const SESSION_DETAIL_WAIT_MS = 20_000
 const SESSION_LIST = '/api/v1/sessions'
 const mainPage = transcript(MAIN, 1, MAIN_TEXT)
 const firstPage = transcript(FIRST, 2, FIRST_TEXT)
@@ -45,6 +47,7 @@ beforeEach(() => {
 })
 
 afterEach(async () => {
+  vi.useRealTimers()
   await stopStage1App()
   expect(network.unexpected, 'every HTTP request is declared at the gateway boundary').toStrictEqual([])
 })
@@ -108,15 +111,18 @@ async function openAgents() {
   fireEvent.click(await screen.findByRole('button', { name: /^Agents — /u }))
 }
 
-async function clickOpen(child: Session, section?: HTMLElement) {
+function activityOpenButton(child: Session, section?: HTMLElement) {
   // Resolve by label, not row order. Multiple children may be visible together.
-  const button = await waitFor(() => {
+  return waitFor(() => {
     const rows = (section ? within(section) : screen).queryAllByTestId('activity-row')
     const matching = rows.filter(candidate => within(candidate).queryByText(child.title, { exact: true }))
     expect(matching, `exactly one Activity row for ${child.title}`).toHaveLength(1)
     return within(matching[0]!).getByRole('button', { name: /^Open$/u })
   })
-  fireEvent.click(button)
+}
+
+async function clickOpen(child: Session, section?: HTMLElement) {
+  fireEvent.click(await activityOpenButton(child, section))
 }
 
 async function showConversation(socket: TestSocket, since: number, history: ReturnType<typeof transcript>, text: string, previous: string) {
@@ -145,6 +151,58 @@ function expectTextNotVisible(text: string, reason: string) {
   for (const match of screen.queryAllByText(text, { exact: true })) {
     expect(match, reason).not.toBeVisible()
   }
+}
+
+function stallChildDetail() {
+  const detailPath = `${SESSION_LIST}/${FIRST.id}`
+  network.respond('GET', detailPath, () => new Promise<Response>(() => {}))
+  const gatewayFetch = globalThis.fetch
+  const requested = deferred<void>()
+  const attempts: Array<AbortSignal | null> = []
+  // Keep the gateway fixture at fetch, where an aborted HTTP read actually rejects.
+  vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => {
+    const response = gatewayFetch(input, init)
+    const request = input instanceof Request ? input : undefined
+    const url = new URL(request?.url ?? String(input), window.location.origin)
+    if ((init?.method ?? request?.method ?? 'GET').toUpperCase() !== 'GET' || url.pathname !== detailPath) return response
+    const signal = init?.signal ?? request?.signal ?? null
+    attempts.push(signal)
+    requested.resolve()
+    if (!signal) return response
+
+    let abort: () => void
+    return new Promise<Response>((resolve, reject) => {
+      abort = () => reject(new DOMException('The operation was aborted.', 'AbortError'))
+      if (signal.aborted) abort()
+      else signal.addEventListener('abort', abort, { once: true })
+      void response.then(resolve, reject)
+    }).finally(() => signal.removeEventListener('abort', abort))
+  })
+  return { requested, attempts }
+}
+
+async function openChildWithNoDetailAnswer() {
+  const detail = stallChildDetail()
+  const app = await startInMainChat()
+  await announceChild(app.socket, FIRST, 'running')
+  await openAgents()
+  const open = await activityOpenButton(FIRST)
+  const since = app.socket.sent.length
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+  await act(async () => {
+    fireEvent.click(open)
+    await detail.requested.promise
+  })
+  return { ...app, since, attempts: detail.attempts }
+}
+
+async function advanceDetailClock(ms: number) {
+  await act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+}
+
+function expectDetailTimeout() {
+  expectTextNotVisible(OPENING, 'Opening chat… must be gone at the 20,000 ms detail deadline')
+  expect(within(screen.getByRole('main')).getByText(DETAIL_TIMEOUT_ERROR, { exact: true })).toBeVisible()
 }
 
 describe('Activity Open (#2424)', () => {
@@ -273,6 +331,63 @@ describe('Activity Open (#2424)', () => {
     expect(await screen.findByText(FIRST_TEXT, { exact: true }), 'the selected transcript renders after the detail arrives').toBeVisible()
     expectTextNotVisible(MAIN_TEXT, 'the previous transcript is no longer visible')
     expectTextNotVisible(OPENING, 'the opening notice is gone once the child is visible')
+  })
+
+  it('offers Try again when the child detail never answers, then opens that same child', async () => {
+    const { socket, since, attempts } = await openChildWithNoDetailAnswer()
+    await advanceDetailClock(SESSION_DETAIL_WAIT_MS)
+    expectDetailTimeout()
+    const retry = within(screen.getByRole('main')).getByRole('button', { name: /^Try again$/u })
+    expect(retry).toBeVisible()
+    expect(retry).toBeEnabled()
+    expectTextNotVisible(FIRST_TEXT, 'the first detail request never supplied the transcript')
+    const stalledReads = attempts.length
+
+    vi.useRealTimers()
+    serveTranscript({ ...FIRST, ...STATES.running }, firstPage)
+    fireEvent.click(retry)
+    await waitFor(() => expect(attempts.length, 'Try again must issue a fresh GET for the same child').toBeGreaterThan(stalledReads))
+    await showConversation(socket, since, firstPage, FIRST_TEXT, MAIN_TEXT)
+    expectTextNotVisible(DETAIL_TIMEOUT_ERROR, 'the timeout message clears when the child opens')
+  })
+
+  it('still shows Opening chat just before 20 seconds and times out at the deadline', async () => {
+    await openChildWithNoDetailAnswer()
+    await advanceDetailClock(SESSION_DETAIL_WAIT_MS - 1)
+    const statuses = openingStatuses()
+    expect(statuses, 'the chat must still be opening at 19,999 ms').toHaveLength(1)
+    expect(statuses[0]).toBeVisible()
+    expectTextNotVisible(DETAIL_TIMEOUT_ERROR, 'no timeout message before the deadline')
+
+    await advanceDetailClock(1)
+    expectDetailTimeout()
+  })
+
+  it('aborts a pending child detail when leaving and shows no late timeout', async () => {
+    const { history, attempts } = await openChildWithNoDetailAnswer()
+    await advanceDetailClock(500)
+    const statuses = openingStatuses()
+    expect(statuses, 'the child is still loading before leaving').toHaveLength(1)
+    expect(statuses[0]).toBeVisible()
+    const signal = attempts[0]
+    expect(signal?.aborted, 'the child detail request is still live before Back').toBe(false)
+
+    await act(async () => { history.back() })
+    expect(signal?.aborted, 'Back must abort the outgoing child request before its deadline').toBe(true)
+    await advanceDetailClock(SESSION_DETAIL_WAIT_MS)
+    expect(history.location.pathname).toBe(MAIN_PATH)
+    expect(screen.getByText(MAIN_TEXT, { exact: true }), 'the destination chat is visible after the old deadline').toBeVisible()
+    expectTextNotVisible(OPENING, 'the abandoned child is no longer opening')
+    expectTextNotVisible(DETAIL_TIMEOUT_ERROR, 'the abandoned child cannot show a late timeout')
+
+    // A fresh visit must be able to show the notice that the abandoned visit could not.
+    const readsBeforeReturn = attempts.length
+    await act(async () => { history.forward() })
+    await advanceDetailClock(500)
+    expect(attempts.length, 'Forward starts a new child detail request').toBeGreaterThan(readsBeforeReturn)
+    expectTextNotVisible(DETAIL_TIMEOUT_ERROR, 'Forward must not reuse the abandoned visit’s deadline')
+    await advanceDetailClock(SESSION_DETAIL_WAIT_MS - 500)
+    expect(screen.queryByText(DETAIL_TIMEOUT_ERROR, { exact: true }), 'the fresh stalled visit must show its own timeout').toBeVisible()
   })
 
   it('shows a message and Try again when child detail returns 500, then opens that child on retry', async () => {
