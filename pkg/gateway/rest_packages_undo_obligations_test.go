@@ -286,6 +286,9 @@ func TestPackageUndoObligations(t *testing.T) {
 		assert.Equal(t, []string{undoRaceSkill}, *warning.Items, "warning identifies the removed skill whose grant remains")
 		assert.Nil(t, warning.ElementSourceId)
 		require.NotEmpty(t, warning.Message, "the failure needs a human-readable explanation")
+		wire, err := json.Marshal(warning)
+		require.NoError(t, err)
+		requireWarningFixture(t, "undoGrantNotRemoved", wire)
 	})
 
 	for _, failGrant := range []bool{false, true} {

@@ -22,6 +22,10 @@ import (
 type Host interface { //nolint:interfacebloat // one registration contract for every bundle kind (CA F2); splitting would hand each kind N interfaces
 	// Home is $OMNIPUS_HOME.
 	Home() string
+	// ConfigPath is the config file that UpdateConfig of this same Host
+	// writes. At start-up that is the file Omnipus was started with, which
+	// need not be the config.json in Home.
+	ConfigPath() string
 	// Actor is the audit actor of the request ("" at boot).
 	Actor() string
 	// RunningConfig is the running config; it never opens config.json (ADR
@@ -46,7 +50,8 @@ type Host interface { //nolint:interfacebloat // one registration contract for e
 	// error, a repeated name is handled once, an empty list writes nothing
 	// and answers none with no error, and otherwise the answer is done when
 	// every named credential is absent afterwards, even if this call removed
-	// none; a program-owned name keeps its ProgramOwnedError.
+	// none; a program-owned name keeps its ProgramOwnedError. A name that the
+	// stored settings use when it would be deleted stays, without an error.
 	DeleteCredentials(names []string) (WriteResult, error)
 	// CredentialInUse reports whether anything in the config references the
 	// credential name (B4 request R4, B4C-29; Chief Architect ruling 51 G1),
