@@ -409,8 +409,7 @@ describe('ActivityBar — Fix 1: a retained failure keeps the pill mounted at id
 })
 
 describe('ActivityBar — #2313: idle entry to retained history', () => {
-  it('opens the existing Activity sheet by keyboard when a completed helper is retained and no pills are visible', async () => {
-    const user = userEvent.setup()
+  function selectChatWithHelper(span: SubagentSpan) {
     const sessionId = 'activity-bar-idle-chat'
     const priorSessionId = useSessionStore.getState().activeSessionId
     const priorBuckets = useChatStore.getState().sessionsById
@@ -421,9 +420,7 @@ describe('ActivityBar — #2313: idle entry to retained history', () => {
           ...priorBuckets,
           [sessionId]: {
             ...emptySessionState(),
-            ...makeBucketMessages([makeAssistantMessage([
-              finishedSpan({ agentId: 'ray', status: 'success', lifecycleState: 'completed', taskLabel: 'summarized the logs' }),
-            ])]),
+            ...makeBucketMessages([makeAssistantMessage([span])]),
           },
         },
       })
@@ -436,6 +433,18 @@ describe('ActivityBar — #2313: idle entry to retained history', () => {
         syncChatForeground()
       })
     })
+  }
+
+  it('does not offer idle Activity for a retained helper without an explicit terminal lifecycle', () => {
+    selectChatWithHelper(finishedSpan({ agentId: 'ray', status: 'success' }))
+    renderBar()
+    expect(screen.queryByTestId('activity-bar')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Open Activity' })).not.toBeInTheDocument()
+  })
+
+  it('opens the existing Activity sheet by keyboard when a completed helper is retained and no pills are visible', async () => {
+    const user = userEvent.setup()
+    selectChatWithHelper(finishedSpan({ agentId: 'ray', status: 'success', lifecycleState: 'completed', taskLabel: 'summarized the logs' }))
     renderBar()
     expect(screen.queryByTestId('activity-bar')).not.toBeInTheDocument()
     expect(screen.queryByTestId('activity-pill-commands')).not.toBeInTheDocument()
