@@ -13,9 +13,8 @@
 // That is exactly what ADR-061 deleted the JPEG fallback to prevent. The
 // fallback hid failures because a 30fps <img> is indistinguishable from
 // video; a visible error that names no cause hides the SAME information one
-// level up. The browser_attach path already does this right
-// (browser_ws.go's "browser_attach failed: %s" carries the full chain as
-// free text), which is the inconsistency these tests close.
+// level up. These tests cover the video-start reason. Browser attach failures
+// use fixed messages and leave the underlying error chain in the server log.
 package gateway
 
 import (

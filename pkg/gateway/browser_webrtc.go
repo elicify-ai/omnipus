@@ -1370,10 +1370,9 @@ var webrtcReasonDetailWhitespace = regexp.MustCompile(`\s+`)
 // timed out after 20s waiting for the browser to attach the tab (target may
 // be unresponsive)" reached the operator as "The live browser reported an
 // error starting video" — the enum was all the wire could carry, so the one
-// fact worth acting on stayed in gateway.log. The browser_attach path never
-// had this problem (browser_ws.go sends "browser_attach failed: %s" as free
-// text on browser_status), which is why the two routes reported the same
-// underlying condition at completely different resolutions.
+// fact worth acting on stayed in gateway.log. This is separate from attach
+// failures: those use fixed messages on browser_status and keep the error
+// chain in the server log.
 //
 // Returns "" for a nil error, which callers use to mean "omit the field" —
 // the ordinary capability-gate reasons (disabled / lite_build / not_capable)

@@ -1057,6 +1057,9 @@ var errMemoryPressureTabOpen = errors.New(
 	"this machine is low on memory, so no further browser tab can be opened right now. " +
 		"Close a tab with browser_close_tab, or wait for memory to free up, and retry")
 
+// ErrBrowserTabMemoryRefused identifies a tab denied by the memory gate.
+var ErrBrowserTabMemoryRefused = errMemoryPressureTabOpen
+
 // tabAdoptReason is a machine-readable reason code explaining why
 // adoptTarget detected a genuinely new CDP target but did NOT adopt it
 // (ADR-041 fix F2). Threaded through ReconcileTabs and surfaced by
