@@ -531,6 +531,8 @@ test.describe('G-04 — phone layout (US-1 AS9, US-9 AS5; FR-008, FR-070)', () =
     const stateResponse = page.waitForResponse((response) => (
       response.url().includes('/api/v1/state') && response.request().method() === 'GET' && response.ok()
     ))
+    // Expire the 30-second sign-in answer on the page clock without delaying the click.
+    await page.clock.setSystemTime(await page.evaluate(() => Date.now() + 31_000))
     await back.click()
     await expect.poll(() => held, { message: 'Back must request app state before the list is checked' }).toBe(true)
     await expect.poll(() => page.evaluate(readCommittedSettings), {
