@@ -23,6 +23,6 @@ func TestSignInStep_ApprovalWhenThePageGivesNoAnswer(t *testing.T) {
 	require.False(t, res.IsError, res.ForLLM)
 	require.Equal(t, map[string]any{"note": "The person says it is done, but the page could not be read, so it is not known " +
 		"whether it has changed. Look at the page before you go on."}, decodeJSON(t, res.ForLLM))
-	require.Equal(t, lineApproval, res.Hint)
+	require.Empty(t, res.Hint)
 	require.Len(t, s.card.asked, 1)
 }
