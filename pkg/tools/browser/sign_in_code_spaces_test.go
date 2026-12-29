@@ -75,11 +75,53 @@ func TestSignInStep_Code_InGroups_WhatThePageHolds(t *testing.T) {
 // The page opens a dialog when it has the last character. All of the code went
 // out, so the person reads that it is in the page.
 func TestSignInStep_Code_InGroups_ADialogAtTheEnd(t *testing.T) {
-	s := newSignInTest(t, codeBoxes(`<input type="text">`, `box.addEventListener('input', () => { if (i === 5) { alert('Thank you'); } });`))
+	s := newSignInTest(t, codeBoxes(`<input type="text">`, `
+	  box.addEventListener('input', () => {
+	    received.push((i + 1) + ':' + box.value);
+	    if (i === boxes.length - 1) {
+	      received.push('dialog');
+	      confirm('Thank you');
+	    }
+	  });`)+`<script>
+	const received = [];
+	const checkbox = document.querySelector('#remember');
+	const nativeChecked = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'checked').get;
+	let sawChecked = false;
+	Object.defineProperty(checkbox, 'checked', {get() {
+	  const checked = nativeChecked.call(this);
+	  if (checked && !sawChecked) {
+	    received.push('read-checked');
+	    sawChecked = true;
+	  }
+	  return checked;
+	}});
+	</script>`)
+	require.Equal(t, "false", s.eval(t, "String(nativeChecked.call(checkbox))"), "the device box starts unchecked")
 	s.card.open = answered(tools.SignInAnswered, "481 516")
 	res := parityExec(t, s.registry, "browser_type", askCode(nil))
-	require.Contains(t, res.ForLLM, "Thank you")
+
+	pending := s.mgr.PendingDialogOnTab(testSessionID, newPageEvidenceTab(t, s.mgr))
+	require.NotNil(t, pending, "Chrome opened a real confirmation on the last character")
+	require.Equal(t, "confirm", pending.Type)
+	require.Equal(t, "Thank you", pending.Message)
+	closed := parityExec(t, s.registry, "browser_handle_dialog", map[string]any{"accept": false})
+	require.False(t, closed.IsError, "dismiss the confirmation to inspect the original page: %s", closed.ForLLM)
+	require.Equal(t, false, decodeFirstJSON(t, closed.ForLLM)["accepted"])
+	require.Equal(t, "read-checked,1:4,2:8,3:1,4:5,5:1,6:6,dialog", s.eval(t, "received.join()"),
+		"the tick was read before any input, and each character arrived once before the dialog")
+	require.Equal(t, "4,8,1,5,1,6", s.eval(t, "boxes.map(box => box.value).join()"))
+	require.Equal(t, "true", s.eval(t, "String(checkbox.isConnected && nativeChecked.call(checkbox))"),
+		"the original device box is still present and checked")
+
+	require.False(t, res.IsError, res.ForLLM)
+	got := decodeFirstJSON(t, res.ForLLM)
+	require.Contains(t, got["dialog"], `confirm dialog saying "Thank you"`)
+	require.Equal(t, "filled", got["state"])
+	require.Equal(t, true, got["success"])
 	require.NotContains(t, res.ForLLM, "characters were typed")
 	require.NotContains(t, res.ForLLM, testCode)
+	require.NotEmpty(t, s.card.closed)
 	require.Equal(t, tools.SignInAnswered, s.card.closed[0])
+	require.Equal(t, "Remember this device", got["ticked"], "the confirmation must not erase an already verified tick: %s", res.ForLLM)
+	require.NotContains(t, res.ForLLM, "Omnipus could not check whether the page offers to remember this device.")
 }

@@ -51,6 +51,17 @@ export function deleteMcpServer(id: string): Promise<void> {
   return request<void>(`/mcp-servers/${encodeURIComponent(id)}`, { method: 'DELETE' })
 }
 
+/** The server is removed, but its removal left something to finish. */
+export const MCP_SERVER_REMOVAL_UNFINISHED_CODE = 'mcp_server_removal_unfinished'
+/** A server with this id is configured, so finishing an older removal was refused. */
+export const MCP_SERVER_CONFIGURED_CODE = 'mcp_server_configured'
+
+/** Finishes an earlier removal. It never removes a server that is configured now. */
+export function finishMcpServerRemoval(id: string): Promise<void> {
+  // no-schema: void response; DELETE has no body.
+  return request<void>(`/mcp-servers/${encodeURIComponent(id)}?cleanup_only=true`, { method: 'DELETE' })
+}
+
 export async function fetchMcpServerTools(id: string): Promise<string[]> {
   const resp = await request<McpServerToolsResponse>(`/mcp-servers/${encodeURIComponent(id)}/tools`, undefined, McpServerToolsResponseSchema as ZodType<McpServerToolsResponse>)
   return resp.tools

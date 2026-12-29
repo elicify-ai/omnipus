@@ -1,0 +1,5 @@
+{
+  "Replace": {
+    "/workspace/omnipus-mac/pkg/tools/browser/live_document_frame.go": "/workspace/omnipus-mac/testdata/proofs-17b/history-restore.go.txt"
+  }
+}

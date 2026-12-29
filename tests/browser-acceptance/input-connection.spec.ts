@@ -69,7 +69,7 @@ for (const mode of ['normal-url', 'legacy-websocket-selector'] as const) {
       }
       console.log(`[input-smoke] ${mode}: input-gate-ready`);
       const tabA = await page.locator('[data-testid^="browser-tab-"][aria-pressed="true"]').getAttribute('data-testid');
-      expect(tabA).toMatch(/^browser-tab-\d+$/);
+      expect(tabA).toMatch(/^browser-tab-t[1-9]\d*-[a-z2-7]{10}$/);
       await socketInput.start('click, Unicode, wheel and drag');
       for (let i = 0; i < 10; i++) {
         const start = performance.now();

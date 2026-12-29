@@ -20,7 +20,10 @@ import (
 func TestLiveInputBackWaitsForDroppedSourceRelease(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	t.Cleanup(cancel)
-	const viewer = "viewer"
+	const (
+		viewer = "viewer"
+		tabID  = "t1"
+	)
 	var commands orderLog
 	stalled, releaseEntered, answerRelease := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	var answerOnce sync.Once
@@ -35,9 +38,10 @@ func TestLiveInputBackWaitsForDroppedSourceRelease(t *testing.T) {
 		}
 		return nil
 	})
+	lv.mgr.cfg.TakeControlEnabled = true
 	lv.viewers[viewer] = struct{}{}
 	lv.cssViewportW, lv.cssViewportH = 800, 600
-	lv.mgr.sessions[lv.sessionID] = &sessionEntry{tabs: []*tabEntry{{ctx: lv.tabCtx, targetID: "input-fixture-target"}}}
+	lv.mgr.sessions[lv.sessionID] = &sessionEntry{tabs: []*tabEntry{{ctx: lv.tabCtx, targetID: "input-fixture-target", id: tabID}}}
 	reg := &LiveViewRegistry{mgr: lv.mgr, views: map[string]*LiveView{lv.sessionID: lv}}
 
 	results := make(chan backReleaseDispatchResult, 5)
@@ -48,7 +52,7 @@ func TestLiveInputBackWaitsForDroppedSourceRelease(t *testing.T) {
 	send := func(seq, barrier int, frame generated.BrowserInputFrame) {
 		inputEpoch, controlEpoch := 1, 0
 		frame.Type, frame.InputEpoch, frame.ControlEpoch = "browser_input", &inputEpoch, &controlEpoch
-		frame.ReliableSeq, frame.GestureBarrier = &seq, &barrier
+		frame.ReliableSeq, frame.GestureBarrier, frame.TabId = &seq, &barrier, tabID
 		packet, err := webrtc.EncodeInputPacket(frame)
 		require.NoError(t, err)
 		require.NoError(t, reliable.Send(packet))
@@ -75,7 +79,7 @@ func TestLiveInputBackWaitsForDroppedSourceRelease(t *testing.T) {
 	backEntered, backDone := make(chan struct{}), make(chan error, 1)
 	go func() {
 		backDone <- reg.InputContext(ctx, lv.sessionID, viewer, LiveInput{
-			Kind: "navigate_back",
+			Kind: "navigate_back", TabID: tabID,
 			Timing: &LiveInputTimingObserver{Observe: func(stage string) {
 				if stage == "tab_gate_wait" {
 					close(backEntered)
@@ -184,7 +188,7 @@ func openBackReleaseInputChannel(t *testing.T, ctx context.Context, reg *LiveVie
 	// Use the original admitted source for both dispatch and registry cleanup,
 	// just as the live gateway does. Only the Chrome endpoint is faked.
 	peer := webrtc.NewDedicatedInputPeer(ctx, webrtc.Config{}, 1, 0, func(source context.Context, frame generated.BrowserInputFrame) {
-		in := LiveInput{Kind: frame.Kind, SourceContext: source}
+		in := LiveInput{Kind: frame.Kind, TabID: frame.TabId, SourceContext: source}
 		if frame.X != nil && frame.Y != nil {
 			in.HasXY, in.X, in.Y = true, *frame.X, *frame.Y
 			in.CaptureWidth, in.CaptureHeight, in.Button = *frame.CaptureWidth, *frame.CaptureHeight, *frame.Button

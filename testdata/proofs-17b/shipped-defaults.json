@@ -1,0 +1,5 @@
+{
+  "Replace": {
+    "/workspace/omnipus-mac/pkg/config/defaults.go": "/workspace/omnipus-mac/testdata/proofs-17b/shipped-defaults.go.txt"
+  }
+}
