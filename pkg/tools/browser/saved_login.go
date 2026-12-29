@@ -4,10 +4,12 @@ package browser
 // from the encrypted store into the field and appears nowhere else.
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/elicify-ai/omnipus/pkg/audit"
 	"github.com/elicify-ai/omnipus/pkg/credentials"
@@ -227,13 +229,7 @@ func (l *savedLogin) choose(access LoginAccess, all []credentials.CardInventoryE
 	}
 	if len(here) == 0 {
 		none := l.noneFor(access, site)
-		if len(elsewhere) > 0 {
-			to := elsewhere[0].Secret.Recipient
-			none = fmt.Sprintf("%s %s", l.wrongSite(site, to.Site, to.Label), none)
-		} else {
-			none = l.tool + ": " + none
-		}
-		return credentials.CardInventoryEntry{}, errors.New(none)
+		return credentials.CardInventoryEntry{}, l.otherSitesRefusal(access, elsewhere, site, none)
 	}
 	if label == "" {
 		if len(here) == 1 {
@@ -249,6 +245,33 @@ func (l *savedLogin) choose(access LoginAccess, all []credentials.CardInventoryE
 	}
 	slices.Sort(labels)
 	return credentials.CardInventoryEntry{}, errors.New(noSuchOption(l.tool, label, labels).ForLLM)
+}
+
+func (l *savedLogin) otherSitesRefusal(access LoginAccess, elsewhere []credentials.CardInventoryEntry, site, none string) error {
+	var usable []credentials.CardRecipient
+	for _, login := range elsewhere {
+		if access.LoginUse(l.ctx, login.Reference) == tools.LoginUsable {
+			usable = append(usable, login.Secret.Recipient)
+		}
+	}
+	switch len(usable) {
+	case 0:
+		return l.refuse("%s", none)
+	case 1:
+		return fmt.Errorf("%w %s", l.wrongSite(site, usable[0].Site, usable[0].Label), none)
+	}
+	slices.SortFunc(usable, func(a, b credentials.CardRecipient) int {
+		if bySite := cmp.Compare(a.Site, b.Site); bySite != 0 {
+			return bySite
+		}
+		return cmp.Compare(a.Label, b.Label)
+	})
+	matches := make([]string, len(usable))
+	for i, to := range usable {
+		matches[i] = fmt.Sprintf("%q for %s", to.Label, to.Site)
+	}
+	return l.refuse("the open page is %s. Saved logins are for: %s. Nothing was typed. %s",
+		site, strings.Join(matches, ", "), none)
 }
 
 // noneFor says what the agent can do when no login is stored for the site.
