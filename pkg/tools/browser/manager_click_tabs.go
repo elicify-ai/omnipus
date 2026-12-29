@@ -11,6 +11,7 @@ import (
 type clickTabSnapshot struct {
 	owner   *sessionEntry
 	opener  target.ID
+	tab     context.Context
 	tracked map[target.ID]struct{}
 	// call ends the look for new tabs. A Stop of the agent cancels it.
 	call context.Context
@@ -20,10 +21,11 @@ func (m *BrowserManager) snapshotClickTabs(sessionID string, clicked context.Con
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	owner := m.sessions[sessionID]
-	if owner == nil || owner.active() == nil || owner.active().ctx != clicked || !m.adoptionSessionCurrentLocked(sessionID, owner) {
+	opener := owner.tabOf(clicked)
+	if opener == nil || !m.adoptionSessionCurrentLocked(sessionID, owner) {
 		return nil, errBrowserSessionChanged
 	}
-	snapshot := &clickTabSnapshot{owner: owner, opener: owner.active().targetID, tracked: make(map[target.ID]struct{}, len(owner.tabs))}
+	snapshot := &clickTabSnapshot{owner: owner, opener: opener.targetID, tab: clicked, tracked: make(map[target.ID]struct{}, len(owner.tabs))}
 	snapshot.call = context.Background()
 	for _, tab := range owner.tabs {
 		snapshot.tracked[tab.targetID] = struct{}{}
@@ -75,6 +77,7 @@ func (m *BrowserManager) completedClickAdoption(sessionID string, before *clickT
 	if index < 0 {
 		return tabAdoptResult{}, nil
 	}
-	tab := before.owner.tabs[index]
-	return tabAdoptResult{Adopted: &Tab{Index: index, Title: tab.title, URL: tab.url, Active: index == before.owner.activeIdx}}, nil
+	adopted := snapshotTabsLocked(before.owner)[index]
+	adopted.nobodyMoved = before.owner.tabs[index].nobodyMoved
+	return tabAdoptResult{Adopted: &adopted}, nil
 }

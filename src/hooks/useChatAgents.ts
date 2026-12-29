@@ -16,8 +16,9 @@
 // owns what a blank composer does next). This hook still refreshes the team
 // list when agentSelectorOpen flips on, which /agents still sets.
 
-import { useEffect, useMemo } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import { useQuery } from '@tanstack/react-query'
+import { refreshAgentsAndTeams } from '@/lib/agentAndTeamLists'
 import { queryClient } from '@/lib/queryClient'
 import { useUiStore } from '@/store/ui'
 import { useWorkspacesStore } from '@/store/workspacesStore'
@@ -50,6 +51,8 @@ export interface UseChatAgentsResult {
   chatAgents: Agent[]
   /** True when the latest fetch of the active workspace's team list failed. The last successfully fetched team stays in `workspaces` (React Query retains previous data on a failed refetch), so `chatAgents` may be scoped by a team that failed to refresh — surfaces of the open picker show a "could not be refreshed" line instead of letting that list read as current. */
   teamRefreshFailed: boolean
+  /** Reads the team list again after that failure. */
+  retryTeamRefresh: () => void
   isError: boolean
   refetch: () => void
 }
@@ -69,7 +72,7 @@ export function useChatAgents(): UseChatAgentsResult {
   // Query KEEPS the previous `data` — so `workspaces` alone makes a stale team
   // indistinguishable from a fresh one. `teamRefreshFailed` is the signal
   // AgentPicker renders so the last known team never reads as current.
-  const { data: workspaces = EMPTY_WORKSPACES, isError: teamRefreshFailed } = useQuery({
+  const { data: workspaces = EMPTY_WORKSPACES, isError: teamRefreshFailed, refetch: refetchTeam } = useQuery({
     ...activeWorkspacesQueryOptions,
     staleTime: 30_000,
     enabled: !!activeWorkspaceId,
@@ -77,27 +80,27 @@ export function useChatAgents(): UseChatAgentsResult {
   const activeWorkspace = workspaces.find((w) => w.id === activeWorkspaceId)
   const teamIds = activeWorkspace?.core_team
 
-  // Focus recovery and agent_created both refresh ['agents'], but team
-  // membership can change separately. Refresh the workspace query too, even
-  // when structural sharing preserves the same agents array after a refetch.
-  // That refresh is too early for a membership PUT that lands AFTER
-  // agent_created: the team list is read again when the picker opens.
+  // Only a CHANGE of the workspace reads the team list again here. An agents
+  // answer never does: whatever changes agents or teams refreshes both lists
+  // itself (refreshAgentsAndTeams), so reading one because the other arrived
+  // would only repeat it. A membership change that lands after agent_created
+  // is picked up when the picker opens.
+  const agentsLoaded = agentsUpdatedAt > 0
+  const seenWorkspaceId = useRef(activeWorkspaceId)
   useEffect(() => {
-    if (activeWorkspaceId && agentsUpdatedAt > 0) {
-      void queryClient.invalidateQueries({
-        queryKey: workspacesQueryKeys.list({ status: 'active' }),
-      })
-    }
-  }, [activeWorkspaceId, agentsUpdatedAt])
+    const before = seenWorkspaceId.current
+    seenWorkspaceId.current = activeWorkspaceId
+    if (!before || !activeWorkspaceId || before === activeWorkspaceId || !agentsLoaded) return
+    void queryClient.invalidateQueries({
+      queryKey: workspacesQueryKeys.list({ status: 'active' }),
+    })
+  }, [activeWorkspaceId, agentsLoaded])
 
   useEffect(() => {
     if (!activeWorkspaceId || !pickerOpen) return
     // Creation can finish after the initial agents fetch. Re-read discovery
     // as well as membership instead of relying on a delivered WS frame.
-    void queryClient.invalidateQueries({ queryKey: ['agents'] })
-    void queryClient.invalidateQueries({
-      queryKey: workspacesQueryKeys.list({ status: 'active' }),
-    })
+    refreshAgentsAndTeams(queryClient)
   }, [activeWorkspaceId, pickerOpen])
 
   // Fix 10: memoize the filter chain. This hook is shared (AgentPicker AND
@@ -134,5 +137,6 @@ export function useChatAgents(): UseChatAgentsResult {
     [agents, teamIds],
   )
 
-  return { agents, chatAgents, teamRefreshFailed, isError, refetch }
+  const retryTeamRefresh = () => void refetchTeam()
+  return { agents, chatAgents, teamRefreshFailed, retryTeamRefresh, isError, refetch }
 }

@@ -10,6 +10,7 @@ import (
 // captureFrameGeometry identifies the page and CSS layout represented by video.
 type captureFrameGeometry struct { // not-wire-format: internal capture identity.
 	TargetID string
+	TabID    string // the short id of the tab, see Tab.ID
 	Width    int
 	Height   int
 	Scale    float64
@@ -46,6 +47,9 @@ func (f *captureFrameTracker) beginTransition(geometry captureFrameGeometry, for
 		(geometry.Width == 0) != (geometry.Height == 0) ||
 		math.IsNaN(geometry.Scale) || geometry.Scale < 1 || geometry.Scale > 4 {
 		return f.current, fmt.Errorf("invalid capture target or geometry")
+	}
+	if geometry.TabID == "" && geometry.TargetID == f.current.Geometry.TargetID {
+		geometry.TabID = f.current.Geometry.TabID // it stays the same, also once the tab is closed
 	}
 	if !force && f.current.Generation != 0 && f.current.Geometry == geometry {
 		return f.current, nil
