@@ -17,6 +17,10 @@
 // 'max_output_tokens'`) are the generated `Message` / `ReplayMessageFrame`
 // fields (src/lib/api/generated/*), per CLAUDE.md hard-constraint #8.
 
+import { llmErrorUserMessages } from './api/generated/llm-error-messages'
+import type { SystemLineFrame } from './api/generated/asyncapi-types'
+import { isClearContextMarker } from './clearMarker'
+
 export type TruncationReason = 'cancelled' | 'max_output_tokens'
 
 /**
@@ -37,10 +41,16 @@ export interface StatusSuffixInput { // not-wire-format: render-layer pick of Ch
   role?: string
   status?: string
   truncationReason?: TruncationReason
+  id?: string
+  turnId?: string
+  content?: string
+  errorCode?: string
+  historyBoundary?: 'turn_canceled' | 'terminal_outcome'
+  systemLine?: SystemLineFrame['line']
 }
 
-/** Exact suffix text D1 requires for a cancelled/interrupted turn. */
-export const INTERRUPTED_SUFFIX_TEXT = '(interrupted)'
+/** Catalogue copy shared with the stopped-turn info line. */
+export const INTERRUPTED_SUFFIX_TEXT = llmErrorUserMessages.turn_canceled
 /** Exact suffix text D1 requires for a provider output-token-limit cutoff. */
 export const CUT_OFF_SUFFIX_TEXT = '(cut off at the output limit)'
 
@@ -52,23 +62,46 @@ export const CUT_OFF_SUFFIX_TEXT = '(cut off at the output limit)'
  * `status` — a reloaded or replayed cancelled turn carries only the latter.
  * Either one alone is sufficient. The single rule shared by the suffix below
  * and the row status (`omnipus-runtime.ts::buildTerminalMessageStatus`), so
- * a row can never show "(interrupted)" while reporting itself complete (#1671).
+ * a row can never show a stop note while reporting itself complete (#1671).
  */
 export function isCancelledTurn(message: Pick<StatusSuffixInput, 'status' | 'truncationReason'>): boolean {
   return message.status === 'interrupted' || message.truncationReason === 'cancelled'
 }
 
+/** A row that already explains the end, rather than a silent history marker. */
+function isTurnEndingLine(message: StatusSuffixInput): boolean {
+  const line = message.systemLine
+  if (line) {
+    return line.min_level === 'normal' && (line.line_type === 'info' || line.line_type === 'error') && !!line.text.trim()
+  }
+  if (!message.content?.trim() || message.historyBoundary === 'turn_canceled') return false
+  return message.status === 'error' || message.historyBoundary === 'terminal_outcome' || isClearContextMarker(message)
+    || (message.errorCode === 'turn_canceled' && message.content === INTERRUPTED_SUFFIX_TEXT)
+}
+
 /**
- * ADR-087 D1 — the muted-footer status suffix for an assistant message, or
- * `null` when neither applies.
- *
- * Precedence is fixed and load-bearing: an interrupted/cancelled turn ALWAYS
- * wins over an output-token-limit cutoff — render exactly one suffix, never
- * both. What counts as cancelled is {@link isCancelledTurn}.
+ * One pass over loaded, stored messages (before visibility/virtualization).
+ * A turn maps to null if it already has a line, otherwise to its last stopped
+ * reply. A row without a turn id can never change another row's footer.
  */
-export function getMessageStatusSuffix(message: StatusSuffixInput): string | null {
+export function indexTurnEndingNotices(messages: readonly StatusSuffixInput[]): ReadonlyMap<string, string | null> {
+  const endings = new Map<string, string | null>()
+  for (const message of messages) {
+    const turn = message.turnId
+    if (!turn || message.role === 'user' || endings.get(turn) === null) continue
+    if (isTurnEndingLine(message)) endings.set(turn, null)
+    else if (message.id && message.role === 'assistant' && isCancelledTurn(message)) endings.set(turn, message.id)
+  }
+  return endings
+}
+
+/** ADR-087 D1: a stop wins over a cutoff, even when a line owns the stop note. */
+export function getMessageStatusSuffix(message: StatusSuffixInput, endingNoticeOwner?: string | null): string | null {
   if (message.role !== 'assistant') return null
   if (isCancelledTurn(message)) {
+    // The reply itself can have become the notice, including when it has no turn id.
+    if (isTurnEndingLine(message)) return null
+    if (message.turnId && (endingNoticeOwner === null || (endingNoticeOwner !== undefined && endingNoticeOwner !== message.id))) return null
     return INTERRUPTED_SUFFIX_TEXT
   }
   if (message.truncationReason === 'max_output_tokens') {

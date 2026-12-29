@@ -110,7 +110,7 @@ func TestDedicatedPayloadUsesRealSchemaAndChannelAdmission(t *testing.T) {
 			case <-ctx.Done():
 				t.Fatal("client channel did not open")
 			}
-			frame := generated.BrowserInputFrame{Type: "browser_input", Kind: tc.kind, Text: &tc.text, Modifiers: tc.modifiers,
+			frame := generated.BrowserInputFrame{Type: "browser_input", Kind: tc.kind, TabId: "fixture-tab", Text: &tc.text, Modifiers: tc.modifiers,
 				InputEpoch: payloadInt(1), ControlEpoch: payloadInt(0), ReliableSeq: payloadInt(1), GestureBarrier: payloadInt(0)}
 			if tc.refuseOnly {
 				frame.GestureBarrier = payloadInt(1)

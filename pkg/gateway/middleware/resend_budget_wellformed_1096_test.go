@@ -21,22 +21,26 @@ import (
 )
 
 func TestPlantedCookieResend_WellFormedDuplicateComparedOnce(t *testing.T) {
-	store := newResendStore(t)
+	store, n := newCountedResendStore(t)
 	cookie, _ := mintResendSignIn(t, store, "alice")
 
 	// A well-formed cookie value with a WRONG secret: the id passes the
 	// store's id-shape prefilter (it is the minted entry's real id), so the
 	// value reaches the comparison; the secret is not the minted one, so the
 	// comparison fails (FR-077: the secret is the proof).
-	id, _, found := strings.Cut(cookie, ".")
+	id, secret, found := strings.Cut(cookie, ".")
 	require.True(t, found, "fixture precondition: the minted cookie is <id>.<secret>")
 	require.NotEmpty(t, id, "fixture precondition: the minted cookie carries an id")
-	wrong := id + ".not-the-minted-secret"
+	changed := "A" + secret[1:]
+	if secret[0] == 'A' {
+		changed = "B" + secret[1:]
+	}
+	wrong := id + "." + changed
 
-	n := countComparisons(t)
+	n.Store(0)
 	resp := guardResponse(t, store, strings.TrimSuffix(strings.Repeat("omnipus-session="+wrong+"; ", 50), "; "))
 
-	require.Equal(t, 1, *n,
+	require.Equal(t, int64(1), n.Load(),
 		"50 copies of one well-formed value cost exactly one comparison, not 50 — the dedup bounds the work (FR-086)")
 	require.Empty(t, resentSessionCookies(t, resp),
 		"the repeated value carries a wrong secret: nothing authenticates, nothing is re-sent (FR-086)")
