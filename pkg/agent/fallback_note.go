@@ -13,6 +13,7 @@ package agent
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -43,7 +44,11 @@ var fallbackNoteSuppressed atomic.Uint64
 func fallbackNoteText(answeredModel, unavailableModel, unavailableCode string, attemptErr error) string {
 	quote := ""
 	if says := attemptProviderSays(attemptErr); says != "" {
-		quote = `: "` + says + `"`
+		var b strings.Builder
+		b.WriteString(`: "`)
+		b.WriteString(says)
+		b.WriteByte('"')
+		quote = b.String()
 	}
 	if fallbackAttemptBadModel(attemptErr) {
 		return fmt.Sprintf("Answered by the Fallback model (%s) because %s was not found or is not offered by its provider%s.", answeredModel, unavailableModel, quote)

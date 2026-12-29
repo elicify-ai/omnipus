@@ -37,7 +37,8 @@ const delegationDenied = {
 }
 
 describe('GenericToolCall — isRunning/isCancelled beat sentinel detection (F1)', () => {
-  // Notifications spec §12.2 row L6: the status words show from Verbose.
+  // Notifications spec §12.2 row L6: use Verbose for full-row precedence;
+  // at Normal a cancelled call says "Cancelled" on the compact line.
   beforeEach(() => {
     useChatPreferencesStore.setState({ detailLevel: 'verbose' })
   })

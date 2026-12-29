@@ -76,6 +76,6 @@ func failedStreamUsage(err error, msg *anthropic.Message, opening *anthropic.Usa
 		message = streamEnvelope(apiErr).Error.Message
 	}
 	return errors.Join(err, &common.StreamProviderError{
-		Code: code, Message: message, Usage: usage,
+		Code: code, Message: message, Usage: usage, UsageOnly: apiErr == nil,
 	})
 }

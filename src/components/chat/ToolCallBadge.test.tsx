@@ -626,8 +626,8 @@ describe('ToolCallBadge — verbose chat gate', () => {
     expect(screen.getByTestId('tool-call-compact-line').textContent).toBe(humanizeToolName('bash'))
   })
 
-  // Outcome signals, the `_marshal_error` sentinel included, do not change
-  // what Normal draws: a name-only line (§12.2 row L6, S-65).
+  // Notifications spec §12.2 row L6 (S-65): `_marshal_error` does not change
+  // the compact line at Normal. A cancelled call adds "Cancelled" on that line.
   it('at Normal a delegate status poll with a _marshal_error result is a name-only line', () => {
     render(
       <ToolCallBadge

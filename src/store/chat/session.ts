@@ -3,6 +3,7 @@
 import { useUiStore } from '@/store/ui'
 import { emptyHistoryState } from './history-state'
 import type { ToolCall } from '@/lib/api'
+import { newestToolLimitLineIndex, rateLimitLabel } from '@/lib/system-line-adapter'
 import { logDiagnostic } from '@/lib/telemetry'
 import { MAX_MESSAGES_PER_SESSION } from './messages'
 import { evictSpanIndexEntries } from './types'
@@ -25,7 +26,30 @@ export function rateLimitEventDrawsNoLine(event: RateLimitEventData): boolean {
 export function rateLimitEventPatch(bucket: SessionChatState, event: RateLimitEventData): Partial<SessionChatState> {
   const shown = bucket.rateLimitEvent
   if (shown && !rateLimitEventDrawsNoLine(shown) && rateLimitEventDrawsNoLine(event)) return {}
-  return { rateLimitEvent: { ...event, receivedAt: event.receivedAt ?? Date.now() } }
+  return {
+    rateLimitEvent: {
+      ...event,
+      receivedAt: event.receivedAt ?? Date.now(),
+      earlierLineId: earlierLimitLineId(bucket, event),
+    },
+  }
+}
+
+/**
+ * The saved limit line that tells an earlier denial than this event. A saved
+ * copy is only ever read with the history, so a line that is already here when
+ * its notice first goes up is an earlier one. A repeat while the same notice
+ * is still up can meet its own copy, unless the person has written since.
+ */
+function earlierLimitLineId(bucket: SessionChatState, event: RateLimitEventData): string | undefined {
+  const text = rateLimitLabel(event.resource, event.tool)
+  const messages = bucket.messageOrder.map((id) => bucket.messagesById[id])
+  const at = newestToolLimitLineIndex(messages, text)
+  if (at < 0) return undefined
+  const shown = bucket.rateLimitEvent
+  const sameNotice = shown !== null && rateLimitLabel(shown.resource, shown.tool) === text
+  if (sameNotice && !messages.slice(at + 1).some((m) => m.role === 'user')) return shown.earlierLineId
+  return messages[at].id
 }
 
 export function emptySessionState(): SessionChatState {

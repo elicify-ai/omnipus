@@ -87,9 +87,9 @@ export interface ProviderRetryIndicatorProps {
 /**
  * Plain-English cause clause per `provider_retry` `error_code`. The code set
  * is the backend's own retry-cause vocabulary (pkg/providers/retry_plan.go):
- * `network` (DNS, refused, reset, TLS, connection lost, 408), `rate_limited`
+ * `network` (DNS, refused, reset, TLS, connection lost), `rate_limited`
  * (429; the gateway's providerRetryErrorCode maps the C-8 `rate_limit`
- * spelling onto this before the frame ships), `overloaded` (5xx/529) and
+ * spelling onto this before the frame ships), `overloaded` (408, 5xx/529) and
  * `stream_interrupted` (provider error mid-answer). Anything else — a code a
  * newer backend adds that this build doesn't know, or an older frame without
  * the field — gets the generic clause. NEVER the raw code text.

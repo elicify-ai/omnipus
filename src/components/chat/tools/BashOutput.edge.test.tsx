@@ -596,10 +596,7 @@ describe('bash — verbose chat gate', () => {
   })
 
   it('at Normal a background bash run is a name-only line', () => {
-    if (!captured.bashRender) {
-      expect(BashOutputUI).toBeDefined()
-      return
-    }
+    if (!captured.bashRender) throw new Error('the bash renderer was not registered')
     const element = captured.bashRender({
       args: { command: 'tail -f log', run_in_background: true },
       result: null,

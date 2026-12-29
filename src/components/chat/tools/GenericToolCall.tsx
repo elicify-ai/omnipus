@@ -64,8 +64,9 @@ interface GenericToolCallProps {
 
 /**
  * Notifications spec §12.2 row L6 at Normal: one compact line per tool call
- * that names the tool and nothing else ("name only", D75) — no outcome text,
- * no status icon, no command, no result, nothing to expand. A failure that
+ * that names the tool ("name only", D75) — no command, no result, nothing to
+ * expand. The one outcome it shows is "Cancelled": a stopped call must stay
+ * recognisable live and after a reload (chat history paging). A failure that
  * stops or changes the reply is row L3 and the running step is row L4, so
  * neither is repeated here. Shared by GenericToolCall, ToolCallBadge and
  * BashOutputBlock so the line looks the same live, after a reload and in
@@ -74,19 +75,25 @@ interface GenericToolCallProps {
 export function ToolCallCompactLine({
   toolName,
   label,
+  isCancelled = false,
 }: {
   /** Wire tool name, kept on data-tool for tests and diagnostics. */
   toolName: string
   /** The readable tool name shown on the line. */
   label: string
+  /** A stopped call says so at every detail level, live and after a reload. */
+  isCancelled?: boolean
 }) {
+  const cancelled = isCancelled ? getToolBadgeStatusConfig('cancelled') : null
   return (
     <div
       data-testid="tool-call-compact-line"
       data-tool={toolName}
       className="mt-[var(--space-2)] flex items-center gap-[var(--space-2)] text-[length:var(--type-utility-xs-size)] font-mono"
     >
+      {cancelled?.indicator}
       <span className="text-[var(--color-secondary)] font-medium">{label}</span>
+      {cancelled && <span className="text-[var(--color-muted)]">{cancelled.label}</span>}
     </div>
   )
 }
@@ -247,7 +254,7 @@ export function GenericToolCall({
   // §12.2 L6 at Normal: one compact line naming the tool. The duration is
   // left out (timings are row L10, Verbose and Debug only).
   if (rendersCompactToolLine(toolName, detailLevel, args as Record<string, unknown> | undefined)) {
-    return <ToolCallCompactLine toolName={toolName} label={humanizeToolName(toolName)} />
+    return <ToolCallCompactLine toolName={toolName} label={humanizeToolName(toolName)} isCancelled={isCancelled} />
   }
 
   const hasDetail = !!(!isRunning && (args !== undefined || result !== undefined || error))

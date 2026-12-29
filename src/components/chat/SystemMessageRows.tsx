@@ -182,6 +182,9 @@ function SystemRow({
       </Frame>
     )
   }
+  // A saved row without text has nothing to say: a sign alone is not a line.
+  // After a reload, the record that a hand-back was received arrives so.
+  if (text.trim() === '') return null
   // Every other system row (a started chat, the command list, a refused
   // command) is a plain grey info line with no action, on both paths. It was
   // never announced and still is not. The text wraps and is never cut.

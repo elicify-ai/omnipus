@@ -1190,6 +1190,11 @@ func translateTurnFailure(err, failed error) LLMError {
 		if streamErr.Code == common.StreamCodeSchemaEnforcementFailed {
 			code = CodeProviderError
 		}
+		// A reply that arrived but could not be read is an answer of the
+		// provider too: the connection was fine.
+		if streamErr.UsageOnly && providerFailureClass(nil, failed) == string(providers.FailureClassAPI) {
+			code = CodeProviderError
+		}
 		llm := LLMError{
 			Code:      code,
 			Message:   defaultUserMessage(code),
@@ -1198,9 +1203,16 @@ func translateTurnFailure(err, failed error) LLMError {
 		}
 		// The provider answered inside the stream: name it with the
 		// provider's own words, as for an HTTP answer. A failed format check
-		// keeps its own sentence (#2333).
+		// keeps its own sentence (#2333). An unreadable reply says "retry in a
+		// moment", so it is saved as retryable too.
 		if code == CodeProviderError && streamErr.Code != common.StreamCodeSchemaEnforcementFailed {
-			applyStreamProviderAnswer(&llm, failed, streamErr.IsServerFault())
+			applyStreamProviderAnswer(&llm, failed, streamErr.IsServerFault() || streamErr.UsageOnly)
+		}
+		// The connection dropped after the usage had arrived: the provider said
+		// nothing, so this is the network line with its host.
+		if code == CodeNetwork && streamErr.UsageOnly {
+			applyN2Final(&llm, nil, failed)
+			llm.FailureClass = providerFailureClass(nil, failed)
 		}
 		return llm
 	}

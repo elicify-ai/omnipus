@@ -882,6 +882,14 @@ func (al *AgentLoop) recordRateLimitDenial(
 			savedAgentRequestLimitLLMError(payload.RetryAfterSeconds))
 		return
 	}
+	if payload.Resource == toolCallLimitResource {
+		// A denied tool call does not end the reply. It is saved as the
+		// warning the page shows live for the rate_limit frame, not as an
+		// error record: the page shows such a record with its code's
+		// sentence, and that one blames the model provider.
+		ts.saveToolCallLimitLine(payload.Tool)
+		return
+	}
 	ts.appendClassifiedError(EventKindRateLimit.String(), "rate_limit", LLMError{
 		Code:      code,
 		Message:   rlMsg,
@@ -2216,7 +2224,9 @@ func (al *AgentLoop) typedTurnExit(ts *turnState, iteration int, llmModel string
 	}
 	llm := typedExitError(code, cause)
 
-	al.emitTurnExitFrame(ts, ts.eventMeta("runTurn", "turn.error"), "llm", "runTurn", llm) // #1775: transcript write deferred
+	if !al.cutByShutdown(ts, code) {
+		al.emitTurnExitFrame(ts, ts.eventMeta("runTurn", "turn.error"), "llm", "runTurn", llm) // #1775: transcript write deferred
+	}
 	level("agent", "Turn exited: "+string(code), map[string]any{
 		"agent_id":  ts.agent.ID,
 		"iteration": iteration,
@@ -2225,6 +2235,19 @@ func (al *AgentLoop) typedTurnExit(ts *turnState, iteration int, llmModel string
 		"cause":     cause.Error(),
 	})
 	return turnResult{status: status}, status, fmt.Errorf("%w: %w", sentinel, cause)
+}
+
+// cutByShutdown reports whether the loop's own shutdown ended the turn and
+// nobody stopped it. The chat then shows the restart notice, which offers to
+// generate the answer again; the turn_canceled sentence beside it would give a
+// second reason and hide that offer.
+func (al *AgentLoop) cutByShutdown(ts *turnState, code LLMErrorCode) bool {
+	if code != CodeTurnCanceled || ts == nil || ts.cancelFired.Load() || ts.hardAbortRequested() {
+		return false
+	}
+	// A stop signal cancels the context Run was started with, and the running
+	// turns with it, before the shutdown calls Stop.
+	return al.inboundRunContext().Err() != nil || (al.loopCtx != nil && al.loopCtx.Err() != nil)
 }
 
 // emitTurnErrorFrame emits one EventKindError frame for a turn that ended on a

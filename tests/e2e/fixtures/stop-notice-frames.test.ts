@@ -19,15 +19,6 @@ const OWNER = inputs.owner_session_id
 const OTHER = 'stop-notice-other-live-chat'
 const PARTIAL = 'A newer reply is still running.'
 const CONTINUATION = ' It continued after the notice.'
-// The system-lines store (§7.5). import.meta.glob matches only files that
-// exist, so a tree without the module fails the rows by name instead of the
-// whole file failing to load.
-const systemLines = Object.values(
-  import.meta.glob<{
-    getSystemLines?: (sessionId: string) => unknown
-    useSystemLinesStore?: { setState(state: { bySession: Record<string, never> }): void }
-  }>('/src/store/chat/system-lines.ts', { eager: true }),
-)[0]
 const socket = { send: vi.fn<WsConnection['send']>() }
 const STAMP = '2026-10-22T08:00:00Z'
 const LATCH = 'I found nothing running to stop before the Stop request ran out of time. If this reply is still working, press Stop again.'
@@ -56,7 +47,6 @@ function reset() {
     useSessionStore.setState(useSessionStore.getInitialState(), true)
     useConnectionStore.setState(useConnectionStore.getInitialState(), true)
     useNotificationsStore.setState({ byId: {}, wire: {}, order: [], unreadCount: 0, floorRevision: 0, floorList: null })
-    systemLines?.useSystemLinesStore?.setState({ bySession: {} })
     useWorkspacesStore.setState({ activeWorkspaceId: 'stop-notice-workspace' })
     localStorage.clear()
     sessionStorage.clear()
@@ -86,22 +76,12 @@ function deliver(raw: unknown) {
   act(() => useChatStore.getState().handleFrame(requireServerFrame(frame)))
 }
 
-// Test observation seam, not a second store or wire type. Missing support is
-// an explicit failure, never an empty-list fallback or skipped test.
-function linesFor(sid: string): Record<string, unknown>[] {
-  const getter: unknown = systemLines?.getSystemLines
-  if (typeof getter !== 'function') {
-    throw new Error('BLOCKED: getSystemLines observation seam not implemented — required to test §7.5/FR-L2-3')
-  }
-  const result: unknown = getter(sid)
-  if (!Array.isArray(result)) throw new Error('getSystemLines must return the session line list')
-  return result.map((line: unknown) => {
-    if (typeof line !== 'object' || line === null) throw new Error('a system-line entry must be an object')
-    return line as Record<string, unknown>
-  })
-}
-function lineContent(line: Record<string, unknown>) {
-  return Object.fromEntries(['line_id', 'line_type', 'text', 'min_level', 'created_at'].map((key) => [key, line[key]]))
+// Notifications spec :1001,1009,2157–2162: lines are ordinary rows of their owning chat.
+function linesFor(sid: string) {
+  return getMessages(useChatStore.getState().sessionsById[sid]).flatMap(row => row.systemLine ? [{
+    id: row.id, sessionId: row.session_id, role: row.role, status: row.status,
+    content: row.content, timestamp: row.timestamp, announce: row.announceSystemLine, line: row.systemLine,
+  }] : [])
 }
 function beginReply(sid: string, turn: string) {
   act(() => useSessionStore.getState().setActiveSession(sid, 'mia'))
@@ -119,7 +99,7 @@ function replyState(sid: string) {
   const bucket = useChatStore.getState().sessionsById[sid]
   return structuredClone({
     isStreaming: bucket.isStreaming, activeTurnId: bucket.activeTurnId, activeTurnAgentId: bucket.activeTurnAgentId,
-    messages: getMessages(bucket), toolCalls: bucket.toolCalls, toolCallOrder: bucket.toolCallOrder,
+    messages: getMessages(bucket).filter(row => !row.systemLine), toolCalls: bucket.toolCalls, toolCallOrder: bucket.toolCallOrder,
     sessionTokens: bucket.sessionTokens, sessionCost: bucket.sessionCost,
   })
 }
@@ -139,6 +119,9 @@ describe('Stop outcomes are warning lines only in their chat (§6/D68, FR-L2-3)'
           act(() => useSessionStore.getState().setActiveSession(active, 'mia'))
           const beforeOwner = replyState(OWNER)
           const beforeOther = replyState(OTHER)
+          const priorOwnerIds = useChatStore.getState().sessionsById[OWNER].messageOrder.slice()
+          expect(linesFor(OWNER)).toStrictEqual([])
+          expect(linesFor(OTHER)).toStrictEqual([])
           const frames = inputs.cases[name]
           expect(frames, 'fixture case count is independently specified').toHaveLength(texts.length)
           for (const raw of frames) deliver(raw)
@@ -150,7 +133,14 @@ describe('Stop outcomes are warning lines only in their chat (§6/D68, FR-L2-3)'
           const want = texts.map((text, index) => ({
             line_id: `${name}-${String.fromCharCode(97 + index)}`, line_type: 'warning', text, min_level: 'normal', created_at: STAMP,
           }))
-          expect(linesFor(OWNER).map(lineContent), '§13.2: frozen sentences and all semantic fields').toStrictEqual(want)
+          const expectedRows = want.map(line => ({
+            id: line.line_id, sessionId: OWNER, role: 'system', status: 'done', content: line.text,
+            timestamp: STAMP, announce: active === OWNER, line,
+          }))
+          expect(linesFor(OWNER), '§13.2: exact warning rows, order and live announcement provenance').toStrictEqual(expectedRows)
+          expect(useChatStore.getState().sessionsById[OWNER].messageOrder).toStrictEqual([
+            ...priorOwnerIds, ...want.map(line => line.line_id),
+          ])
           expect(linesFor(OTHER)).toStrictEqual([])
           expect(created, 'FR-L2-3: no centre-created event, so no event-driven pop-up').toStrictEqual([])
           expect(useNotificationsStore.getState().order).toStrictEqual([])
@@ -164,7 +154,7 @@ describe('Stop outcomes are warning lines only in their chat (§6/D68, FR-L2-3)'
           const reload = NotificationList.parse({ items: [], unread_count: 0, revision: 0 })
           act(() => useNotificationsStore.getState().hydrate(reload))
           expect(useNotificationsStore.getState().order).toStrictEqual([])
-          expect(linesFor(OWNER).map(lineContent)).toStrictEqual(want)
+          expect(linesFor(OWNER)).toStrictEqual(expectedRows)
           expect(replyState(OWNER)).toStrictEqual(beforeOwner)
           expect(useChatStore.getState().sessionsById[OTHER].isStreaming).toBe(true)
         } finally {
@@ -182,7 +172,7 @@ describe('Stop outcomes are warning lines only in their chat (§6/D68, FR-L2-3)'
       line: { ...inputs.cases.latch_expired[0].line, line_id: 'latch_expired-b' },
     }
     deliver(again)
-    expect(linesFor(OWNER).map((line) => [line.line_id, line.text])).toStrictEqual([
+    expect(linesFor(OWNER).map(({ line }) => [line.line_id, line.text])).toStrictEqual([
       ['latch_expired-a', LATCH], ['latch_expired-b', LATCH],
     ])
     expect(useNotificationsStore.getState().order).toStrictEqual([])

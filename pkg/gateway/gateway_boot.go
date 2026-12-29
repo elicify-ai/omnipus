@@ -305,6 +305,9 @@ type setupAndStartServicesState struct {
 	// startSchedulers starts any task producer; startSchedulers then starts
 	// it. nil when the agent loop has no task store.
 	taskTrigger *agent.TaskTriggerScheduler
+	// notifStore is created before prepareTaskTrigger, whose boot sweep
+	// already writes entries; startSchedulers hands it to runningServices.
+	notifStore *notifications.Store
 }
 
 func setupAndStartServices(
@@ -382,6 +385,11 @@ func setupAndStartServices(
 	//      starts its engine later, with the decisions made here.
 	tools.HoldTaskGoalEndedUntilReplay()
 	agent.ReconcileInterruptedTasks(agent.GetTaskStore(stg.agentLoop))
+	// Step 3 also raises the missed-run entries (FR-L2-8), so the notification
+	// store and its receiver are set up first: an event without a receiver is
+	// dropped.
+	stg.notifStore = notifications.NewStore(filepath.Join(stg.homePath, "notifications"))
+	stg.agentLoop.SetTaskNotificationHook(taskNotifier(stg.notifStore, stg.agentLoop, stg.agentLoop.GetConfig))
 	if err := stg.prepareTaskTrigger(); err != nil {
 		return nil, err
 	}
@@ -526,7 +534,7 @@ func (stg *setupAndStartServicesState) startSchedulers() (*services, bool, error
 
 	// Per-user notification store (#264). Backs schedule-failure notifications and
 	// the header notification center.
-	stg.runningServices.notifStore = notifications.NewStore(filepath.Join(stg.homePath, "notifications"))
+	stg.runningServices.notifStore = stg.notifStore
 
 	stg.runningServices.CronService, stg.err = setupCronTool(
 		stg.agentLoop,
@@ -1540,7 +1548,6 @@ func (stg *setupAndStartServicesState) buildRESTAPI() {
 	stg.agentLoop.SetGoalOutcomeHook(goalOutcomeNotifier(stg.runningServices.notifStore, stg.agentLoop,
 		stg.agentLoop.GetConfig, stg.agentLoop.ResolveSessionStore))
 	stg.agentLoop.SetGoalResumedHook(goalResumedNotifier(stg.runningServices.notifStore, stg.agentLoop))
-	stg.agentLoop.SetTaskNotificationHook(taskNotifier(stg.runningServices.notifStore, stg.agentLoop, stg.agentLoop.GetConfig))
 	startNotificationRetention(stg.runningServices.notifStore, stg.agentLoop, stg.ctx.Done())
 	// The §14.3 incident tracker: one per gateway, seeded from the store's
 	// open incident entries, fed by every provider attempt, the memory state
