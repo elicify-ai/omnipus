@@ -216,8 +216,9 @@ export async function startActivityFocusProvider() {
         return;
       }
     }
-    failures.push('unexpected Activity focus provider request');
-    reply('FIXTURE_ERROR: unexpected Activity focus provider request');
+    const detail = describeActivityFocusRequest(body, Boolean(agentId), launch?.launched ?? false);
+    failures.push(detail);
+    reply(`FIXTURE_ERROR: ${detail}`);
   });
   return {
     url: provider.url,
@@ -230,6 +231,22 @@ export async function startActivityFocusProvider() {
       await provider.close();
     },
   };
+}
+
+export function describeActivityFocusRequest(body: Record<string, unknown>, agentIdSet: boolean, alreadyLaunched = false): string {
+  const messages: unknown[] = Array.isArray(body.messages) ? body.messages : [];
+  const user = messages.slice().reverse().find((message): message is { role: 'user'; content?: unknown } =>
+    !!message && typeof message === 'object' && 'role' in message && message.role === 'user');
+  const content = user?.content;
+  const type = Array.isArray(content) ? 'array' : content === null ? 'null' : typeof content;
+  const text = Array.isArray(content)
+    ? (content as unknown[]).flatMap((part) => part && typeof part === 'object' && 'type' in part && part.type === 'text'
+      && 'text' in part && typeof part.text === 'string' ? [part.text] : []).join(' ')
+    : typeof content === 'string' ? content : '';
+  const yesNo = (value: boolean) => value ? 'yes' : 'no';
+  return `unexpected Activity focus provider request: user_type=${type} user_prefix=${JSON.stringify(text.slice(0, 80))} ` +
+    `agent_id_set=${yesNo(agentIdSet)} delegate_offered=${yesNo(toolNames(body.tools).includes('delegate'))} ` +
+    `launch_match=${yesNo(ACTIVITY_HELPERS.some((helper) => content === helper.prompt))} already_launched=${yesNo(alreadyLaunched)}`;
 }
 
 function toolNames(tools: unknown): string[] {

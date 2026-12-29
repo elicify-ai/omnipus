@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { E2E_MODEL } from './e2e-model';
-import { PARENT_WAKE_HELPER, PARENT_WAKE_PARTIAL, PARENT_WAKE_TASK, startParentWakeProvider } from './parent-wake-provider';
+import { PARENT_WAKE_HELPER, PARENT_WAKE_PARTIAL, PARENT_WAKE_TASK, ACTIVITY_HELPERS, describeActivityFocusRequest, startParentWakeProvider } from './parent-wake-provider';
 
 const wakeText = `A delegated session handed back (final): ${PARENT_WAKE_HELPER}`;
 
@@ -98,5 +98,23 @@ describe('parent-wake browser provider', () => {
     } finally {
       await provider.close();
     }
+  });
+});
+
+describe('Activity focus provider launch diagnostics', () => {
+  it.each([
+    { shape: 'multipart prompt', content: [{ type: 'text', text: ACTIVITY_HELPERS[0].prompt }], agent: true, delegate: true, type: 'array', match: 'no' },
+    { shape: 'missing agent', content: ACTIVITY_HELPERS[0].prompt, agent: false, delegate: true, type: 'string', match: 'yes' },
+    { shape: 'missing delegate', content: ACTIVITY_HELPERS[0].prompt, agent: true, delegate: false, type: 'string', match: 'yes' },
+  ])('distinguishes $shape in a four-message request', ({ content, agent, delegate, type, match }) => {
+    const names = [delegate ? 'delegate' : 'other_tool', ...Array.from({ length: 36 }, (_, i) => `fixture_tool_${i}`)];
+    const diagnostic = describeActivityFocusRequest({ model: E2E_MODEL, stream: true,
+      tools: names.map((name) => ({ type: 'function', function: { name } })),
+      messages: [{ role: 'system', content: 'Fixture instructions.' },
+        { role: 'user', content: 'Earlier turn.' }, { role: 'assistant', content: 'Acknowledged.' },
+        { role: 'user', content }],
+    }, agent);
+    expect(diagnostic).toContain(`user_type=${type} user_prefix=${JSON.stringify(ACTIVITY_HELPERS[0].prompt)}`);
+    expect(diagnostic).toContain(`agent_id_set=${agent ? 'yes' : 'no'} delegate_offered=${delegate ? 'yes' : 'no'} launch_match=${match}`);
   });
 });
