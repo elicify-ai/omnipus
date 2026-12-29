@@ -155,6 +155,8 @@ const RETRYABLE_MUTATION_4XX_STATUSES = new Set([408, 429])
  */
 export function shouldRetryMutation(failureCount: number, err: unknown): boolean {
   if (err instanceof ApiSchemaError) return false
+  // The server had already answered: sending the write again could do it twice.
+  if (err instanceof ApiError && err.answerCutOff) return false
   if (
     err instanceof ApiError &&
     err.status >= 400 &&

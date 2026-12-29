@@ -38,7 +38,7 @@
  * edge (REST helpers, the WebSocket constructor) is replaced.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { Session, Workspace } from '@/lib/api'
+import type { Session, SessionDetail, Workspace } from '@/lib/api'
 import { fetchAgents, fetchSessionDetail, fetchSessions, fetchWorkspace } from '@/lib/api'
 import { ApiError } from '@/lib/api-error'
 import { WsConnection } from '@/lib/ws'
@@ -47,6 +47,7 @@ import { queryClient } from '@/lib/queryClient'
 import { logDiagnostic } from '@/lib/telemetry'
 import { supersedeNavigationIntent } from '@/store/session/workspaceEntryFlow'
 import { MIA } from '../../tests/omnipus-l1-ui-red/fixtures'
+import { availableHistoryDetail } from '../../tests/chat-history-paging/legacy-fixtures'
 import { useChatStore } from './chat'
 import { useConnectionStore } from './connection'
 import { readPersistedSessionByWorkspace, useSessionStore } from './session'
@@ -221,11 +222,15 @@ beforeEach(() => {
   vi.mocked(fetchWorkspace).mockResolvedValue(workspace())
   // The CI fixture answers /agents with a 500 (the oracle of the failed-roster warning).
   vi.mocked(fetchAgents).mockRejectedValue(new ApiError(500, 'agents unavailable'))
-  vi.mocked(fetchSessionDetail).mockRejectedValue(new ApiError(404, 'not found'))
+  vi.mocked(fetchSessionDetail).mockReset().mockImplementation(async (id) => {
+    if (id === MAIN) return availableHistoryDetail(mainSession())
+    throw new ApiError(404, 'Session not found')
+  })
   rememberMain()
 })
 
 afterEach(() => {
+  queryClient.clear()
   // Releases any entry still waiting, then stops the connections' own timers.
   supersedeNavigationIntent()
   for (const conn of connections) conn.disconnect()
@@ -422,13 +427,13 @@ describe('workspace entry while the chat socket is still opening', () => {
   it('an entry superseded while its loads were still in flight never starts waiting for the socket', async () => {
     vi.useFakeTimers()
     const socket = publishConnectingSocket()
-    let releaseSessions!: (sessions: Session[]) => void
-    vi.mocked(fetchSessions).mockImplementationOnce(() => new Promise((resolve) => { releaseSessions = resolve }))
+    let releaseDetail!: (detail: SessionDetail) => void
+    vi.mocked(fetchSessionDetail).mockImplementationOnce(() => new Promise((resolve) => { releaseDetail = resolve }))
     const entry = enterWorkspace()
     await vi.advanceTimersByTimeAsync(0)
 
     supersedeNavigationIntent()
-    releaseSessions([mainSession()])
+    releaseDetail(availableHistoryDetail(mainSession()))
     await vi.advanceTimersByTimeAsync(AT_ONCE_MS)
 
     // A wait registered after the supersede could only end by the socket opening or by the bound.
@@ -438,15 +443,24 @@ describe('workspace entry while the chat socket is still opening', () => {
     expect(useSessionStore.getState().workspaceEntry).toBeNull()
   })
 
-  it('an entry that will not attach reports its failed load at once, without waiting for the socket', async () => {
+  it.each(['sessions', 'workspace', 'agents', 'detail'] as const)('an entry that will not attach reports its failed %s load at once, without waiting for the socket', async (resource) => {
     vi.useFakeTimers()
     const socket = publishConnectingSocket()
-    vi.mocked(fetchSessions).mockRejectedValue(new ApiError(503, 'sessions unavailable'))
+    vi.mocked(fetchAgents).mockResolvedValue([MIA])
+    if (resource === 'detail') {
+      vi.mocked(fetchSessionDetail).mockRejectedValueOnce(new ApiError(503, 'session unavailable'))
+    } else {
+      vi.mocked(fetchSessionDetail).mockRejectedValueOnce(new ApiError(404, 'Session not found'))
+      const failure = new ApiError(503, `${resource} unavailable`)
+      if (resource === 'sessions') vi.mocked(fetchSessions).mockRejectedValueOnce(failure)
+      else if (resource === 'workspace') vi.mocked(fetchWorkspace).mockRejectedValueOnce(failure)
+      else vi.mocked(fetchAgents).mockRejectedValueOnce(failure)
+    }
 
     const entry = enterWorkspace()
     await vi.advanceTimersByTimeAsync(AT_ONCE_MS)
 
-    expect(useSessionStore.getState().workspaceEntry, 'reported before the 15 s bound could have fired').toEqual(FAILED_ATTEMPT)
+    expect(useSessionStore.getState().workspaceEntry, 'one failed required read is reported before the 15 s bound could have fired').toEqual(FAILED_ATTEMPT)
     await entry
     expect(useUiStore.getState().toasts).toEqual([
       expect.objectContaining({ message: RESTORE_FAILED_TOAST, variant: 'warning', action: expect.objectContaining({ label: 'Retry' }) }),
@@ -519,8 +533,8 @@ describe('workspace entry while the chat socket is still opening, with another c
   // A still-open chat keeps receiving its own frames after the socket reopens: the reconnect
   // re-binds A's transport even though the entry for B is what the user asked for.
   it.each([
-    ['B\'s list load fails and settles BEFORE the socket opens', 'fail-then-open'],
-    ['the socket opens while B loads, then B\'s list load fails', 'open-then-fail'],
+    ['B\'s individual load fails and settles BEFORE the socket opens', 'fail-then-open'],
+    ['the socket opens while B loads, then B\'s individual load fails', 'open-then-fail'],
   ] as const)('%s: A stays the coherent, live chat and B keeps its own remembered pointer', async (_label, order) => {
     const BEFORE = 'Jim said this before the connection dropped'
     const AFTER = 'Jim says this after the socket reopened'
@@ -528,15 +542,15 @@ describe('workspace entry while the chat socket is still opening, with another c
     useSessionStore.getState().setWorkspaceSessionDescriptor(PRIOR_WS, PRIOR_DESCRIPTOR)
     useSessionStore.setState({ activeSessionId: PRIOR, activeAgentId: 'jim', attachedSessionType: 'main', attachedTaskTitle: PRIOR_DESCRIPTOR.title })
     useChatStore.getState().appendMessage({ id: 'a-before', role: 'user', content: BEFORE, timestamp: '2026-10-29T12:00:00Z' })
-    let failSessions!: (reason: Error) => void
-    vi.mocked(fetchSessions).mockImplementationOnce(() => new Promise<Session[]>((_resolve, reject) => { failSessions = reject }))
+    let failDetail!: (reason: Error) => void
+    vi.mocked(fetchSessionDetail).mockImplementationOnce(() => new Promise<SessionDetail>((_resolve, reject) => { failDetail = reject }))
     const socket = publishConnectingSocket(intoChatStore)
 
     useWorkspacesStore.setState({ activeWorkspaceId: WS })
     const entry = enterWorkspace()
     await settle()
     if (order === 'fail-then-open') {
-      failSessions(new ApiError(503, 'sessions unavailable'))
+      failDetail(new ApiError(503, 'session unavailable'))
       await entry
       expect(useSessionStore.getState().workspaceEntry?.status, 'precondition: B failed before the socket opened').toBe('failed-attempt')
       expect(useSessionStore.getState().resolvingSessionForWorkspace[WS], 'precondition: B is no longer loading').toBeUndefined()
@@ -544,7 +558,7 @@ describe('workspace entry while the chat socket is still opening, with another c
     } else {
       expect(useSessionStore.getState().resolvingSessionForWorkspace[WS], 'precondition: B is still loading').toBe(true)
       socket.open()
-      failSessions(new ApiError(503, 'sessions unavailable'))
+      failDetail(new ApiError(503, 'session unavailable'))
       await entry
     }
 
