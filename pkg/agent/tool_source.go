@@ -30,14 +30,16 @@ import (
 //
 // Registration grants no access. A source's tools go through the normal tool
 // policy: a name with no exact or wildcard policy entry resolves as any
-// uncatalogued tool does, to deny, and a wildcard entry such as mcp_* applies
-// to a source tool named under it as it does to an MCP tool. Under God Mode
-// the global layer allows it, as for any other tool, while per-agent policy
-// and always-ask still apply. A build that registers a source therefore
-// supplies policy entries for its tools. The tool policy write path accepts
-// keys only for catalogued names and for names with the mcp_ prefix, so name
-// source tools mcp_<id>_<tool>, with <id> one of AssignableIDs, and implement
-// tools.MCPSource with <id> as the server: the policy keys can then be
+// uncatalogued tool does, to deny, unless the build registered a default
+// layer (tools.RegisterPolicyDefaults), which may answer ask or deny for the
+// names this source registered and no other tool holds. A wildcard entry such
+// as mcp_* applies to a source tool named under it as it does to an MCP tool.
+// Under God Mode the global layer allows it, as for any other tool, while
+// per-agent policy and always-ask still apply. A build that registers a source
+// supplies policy entries or a default layer for its tools. The tool policy
+// write path accepts keys only for catalogued names and names with the mcp_
+// prefix, so name source tools mcp_<id>_<tool>, with <id> one of AssignableIDs,
+// and implement tools.MCPSource with <id> as the server: the policy keys can then be
 // written, and the MCP server assignment check applies to the tools. A
 // source tool's server id must not be a configured MCP server's name: that
 // server's assignment binding and policy keys would cover the source's tools
@@ -50,13 +52,22 @@ import (
 //
 // After a full reload the source's tools are registered again once the MCP
 // reconcile pass has finished, which can include MCP connect timeouts. Until
-// then the rebuilt registries do not hold them.
+// then the rebuilt registries do not hold them. A single-agent rebuild
+// (UpsertAgentFast) clears the tool-source names for every agent, so other
+// agents' source tools resolve to deny (fail closed) until the next successful
+// refresh completes. That refresh normally runs immediately after the rebuild
+// publishes; if Tools panics, the deny lasts until a later refresh succeeds.
+// No stored policy entry is affected.
 //
 // A panic in Start, Tools or AssignableIDs is recovered and logged. A panic in
 // Start ends the source's goroutine. A panic in Tools skips that refresh and
 // leaves the registries as they were. A panic in AssignableIDs counts as no
 // assignable ids. A tool whose Name panics is logged and left off every
 // agent, and withdrawn if the source had registered it.
+// A registration panic rolls back any insert under the registry lock. Each
+// refresh withholds the policy default on every agent for a name whose
+// registration panicked or that another tool held on any agent. A registration
+// panic is logged once per name while it keeps recurring.
 type ToolSource interface {
 	// Name identifies the source in logs.
 	Name() string
@@ -141,6 +152,12 @@ type toolSourceState struct {
 	// refresh, so each is logged once while it keeps panicking. Guarded by
 	// al.mcp.initMu.
 	panicked map[string]struct{}
+	// namesRegistry is the *AgentRegistry the published tool-source names
+	// (tools.SetToolSourceNames) were computed from. Guarded by al.mcp.initMu.
+	// reconcileLocked and registerLiveMCPTools clear the names before any MCP
+	// tool registration when their captured registry is not this one, so a stale
+	// name set never covers a tool another MCP server registered first.
+	namesRegistry *AgentRegistry
 }
 
 // ToolSourceRegistered reports whether a build registered a tool source.
@@ -307,6 +324,7 @@ func (al *AgentLoop) refreshToolSource() {
 		refusedBefore:  al.toolSrc.refused,
 		panicked:       make(map[string]struct{}),
 		panickedBefore: al.toolSrc.panicked,
+		held:           make(map[string]struct{}),
 	}
 	next := make(map[*tools.ToolRegistry]map[string]tools.Tool)
 	for _, id := range registry.ListAgentIDs() {
@@ -322,6 +340,40 @@ func (al *AgentLoop) refreshToolSource() {
 	al.toolSrc.owned = next
 	al.toolSrc.refused = refused
 	al.toolSrc.panicked = pass.panicked
+	tools.SetToolSourceNames(ownedNames(next, pass.held))
+	al.toolSrc.namesRegistry = registry
+}
+
+// clearStaleToolSourceNames clears published names when the captured registry
+// receiving MCP tools differs from the one those names came from. A rebuild
+// can replace the live registry independently. Callers MUST hold al.mcp.initMu.
+func (al *AgentLoop) clearStaleToolSourceNames(registry *AgentRegistry) {
+	if al.toolSrc.namesRegistry == nil {
+		return // nothing recorded (open build, or before the first refresh)
+	}
+	if registry != al.toolSrc.namesRegistry {
+		tools.SetToolSourceNames(nil)
+		al.toolSrc.namesRegistry = nil
+	}
+}
+
+// ownedNames returns the names this source registered on some agent, excluding
+// names held by another tool or whose registration panicked on any agent.
+func ownedNames(owned map[*tools.ToolRegistry]map[string]tools.Tool, held map[string]struct{}) []string {
+	seen := make(map[string]struct{})
+	var names []string
+	for _, byName := range owned {
+		for name := range byName {
+			if _, other := held[name]; other {
+				continue
+			}
+			if _, dup := seen[name]; !dup {
+				seen[name] = struct{}{}
+				names = append(names, name)
+			}
+		}
+	}
+	return names
 }
 
 // toolSourcePass is one refresh's view of the source's list, applied to each
@@ -336,6 +388,7 @@ type toolSourcePass struct {
 	refusedBefore  map[string]struct{} // the last refresh's, already logged
 	panicked       map[string]struct{} // names whose registration panicked
 	panickedBefore map[string]struct{} // the last refresh's, already logged
+	held           map[string]struct{} // names excluded from defaults across all agents
 }
 
 // apply registers the listed tools on reg, withdraws the ones the source no
@@ -373,12 +426,14 @@ func (p *toolSourcePass) apply(reg *tools.ToolRegistry, owned map[string]tools.T
 		if got, present := reg.GetIncludingHidden(name); present {
 			if mine, ours := owned[name]; ours && sameTool(got, mine) {
 				newOwned[name] = mine
+			} else {
+				p.held[name] = struct{}{}
 			}
 			continue
 		}
 		if panicked := registerSourceTool(reg, tool); panicked != nil {
-			// The registry took the tool out again under its lock, so it is
-			// skipped for this refresh and not tracked.
+			// The registry already rolled back any insert under its lock.
+			// Do not unregister anything here.
 			p.registerPanicked(i, name, panicked)
 			continue
 		}
@@ -389,6 +444,8 @@ func (p *toolSourcePass) apply(reg *tools.ToolRegistry, owned map[string]tools.T
 		case !present:
 			// RegisterMCP refuses an absent name only for the name itself.
 			p.refuse(name, "reserved tool name")
+		default:
+			p.held[name] = struct{}{}
 		}
 	}
 	return newOwned
@@ -404,9 +461,10 @@ func (p *toolSourcePass) refuse(name, reason string) {
 	}
 }
 
-// registerPanicked records a tool whose registration panicked, logged once
-// while it keeps panicking.
+// registerPanicked withholds the default for this name across all agents in
+// this refresh, even when the panic has already been logged.
 func (p *toolSourcePass) registerPanicked(index int, name string, panicked any) {
+	p.held[name] = struct{}{}
 	if _, seen := p.panicked[name]; seen {
 		return
 	}
@@ -415,7 +473,7 @@ func (p *toolSourcePass) registerPanicked(index int, name string, panicked any) 
 		return
 	}
 	logger.ErrorCF("agent", "Tool source tool panicked while being registered; skipped",
-		map[string]any{"source": toolSourceName(p.source), "index": index, "name": name, "panic_type": fmt.Sprintf("%T", panicked)})
+		map[string]any{"source": toolSourceName(p.source), "index": index, "name": name, "panic_type": fmt.Sprintf("%T", panicked), "default_withheld": true})
 }
 
 // withdrawOwned removes a name this source holds on reg, for a name refused
