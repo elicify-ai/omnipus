@@ -62,7 +62,7 @@ func TestBrowserAttachReplacementCancelsPendingCDP(t *testing.T) {
 		t.Fatal(err)
 	}
 	done := make(chan struct{})
-	go func() { defer close(done); h.handleAttach(wc, state, "viewer", "user", data, loop.GetConfig(), epoch) }()
+	go func() { defer close(done); h.handleAttach(wc, state, "viewer", data, loop.GetConfig(), epoch) }()
 	t.Cleanup(func() { state.clearAttachment(); mgr.Shutdown(); <-done })
 	var conn *websocket.Conn
 	select {

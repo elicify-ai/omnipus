@@ -41,14 +41,12 @@ properties:
     description: >
       Present only when the resolved target is broad but not refused (FR-7.4/
       FR-7.6) — e.g. the operator's home directory, the filesystem root, or a
-      folder that CONTAINS $OMNIPUS_HOME. Names exactly what the grant covers.
-      Absent (not an empty string) when the target warranted no warning.
+      folder that CONTAINS $OMNIPUS_HOME. Names the folder and
+      says that agents in this workspace can change files in all of it. Absent
+      (not an empty string) when the target warranted no warning.
     example: >-
-      mounting "/Users/operator" contains this Omnipus installation's own
-      data directory (/Users/operator/.omnipus) — the installation's own
-      secrets remain protected independently of this mount, but every OTHER
-      file under /Users/operator becomes writable by any agent on this
-      workspace
+      "/Users/operator" is a large folder. Agents in this workspace can change
+      files in this whole folder. Attach a smaller folder if you can.
   skills_count:
     type: integer
     minimum: 1

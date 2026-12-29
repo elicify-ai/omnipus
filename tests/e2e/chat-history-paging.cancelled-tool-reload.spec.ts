@@ -51,7 +51,7 @@ async function runAndStop(reload: ReloadHarness) {
 
 async function sameCancelledCall(reload: ReloadHarness) {
   await expectCancelledCompactLine(reload.page, 'T40/#1418: Normal after reload shows the same one bash call as Cancelled');
-  await expect(reload.page.getByText('(interrupted)', { exact: false }), 'the interrupted assistant reply remains separate from its tool row').toBeVisible();
+  await expect(reload.page.getByText('This turn was stopped before it finished.', { exact: false }), 'the interrupted assistant reply remains separate from its tool row').toBeVisible();
   await reload.counter(EARLIER_TOKENS, 'T40: same live recorded total after reload');
   const body = await reload.read(100);
   const calls = body.entries.flatMap(entry => entry.tool_calls ?? []);
