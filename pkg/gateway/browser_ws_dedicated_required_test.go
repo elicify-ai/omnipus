@@ -14,11 +14,12 @@ import (
 // The authenticated socket and readLoop remain real; each rejection is an
 // explicit completion witness rather than a timeout with no observed input.
 func TestBrowserWSRejectsGesturesBeforeDedicatedOffer(t *testing.T) {
+	tabID := independentPanelInputTabID(t)
 	conn := dialAuthedBrowserWS(t)
 	for _, kind := range []string{"mouse_move", "mouse_down", "mouse_up", "wheel", "key_down", "key_up", "text"} {
 		t.Run(kind, func(t *testing.T) {
 			require.NoError(t, conn.WriteJSON(map[string]any{
-				"type": "browser_input", "kind": kind,
+				"type": "browser_input", "kind": kind, "tab_id": tabID,
 				"x": 12, "y": 34, "button": "left", "key": "ArrowLeft", "text": "hello",
 			}))
 			require.NoError(t, conn.SetReadDeadline(time.Now().Add(5*time.Second)))
@@ -44,7 +45,10 @@ func TestBrowserMediaOfferCannotEnableLegacyGestures(t *testing.T) {
 		dispatched++
 		return nil
 	})
-	sink(source, "media-only-viewer", []byte(`{"type":"browser_input","kind":"key_down","key":"ArrowLeft"}`))
+	key := "ArrowLeft"
+	a := f.state.commandAttachment()
+	tabID := observePanelInputTabID(t, a.ctx, a.mgr, a.panelSessionID, a.sessionID, "tab-list-observer")
+	sink(source, "media-only-viewer", marshalPanelInput(t, generated.BrowserInputFrame{Kind: "key_down", Key: &key, TabId: tabID}))
 	require.Zero(t, dispatched, "a real admitted media offer must not authorize the legacy input sink")
 	require.NoError(t, source.Err(), "refused media input must preserve media lifetime")
 }

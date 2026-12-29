@@ -5,23 +5,34 @@ import "testing"
 func TestEncoderShutdownOwnsLateCaptureSideEffects(t *testing.T) {
 	runEncoderReliabilityJS(t, `
  (async()=>{
-  for(const stage of ['lookup','unmute']) {
-   let release, entered;const reached=new Promise(r=>entered=r);let muted=true,mediaCalls=0;
-   const writes=[];
-   sandbox.chrome.debugger={getTargets:()=>stage==='lookup'?new Promise(r=>{release=()=>r([{id:'fixture',type:'page',tabId:7}]);entered()}):Promise.resolve([{id:'fixture',type:'page',tabId:7}])};
-   sandbox.chrome.tabs={update:async(id,o)=>{writes.push([id,o.muted]);if(stage==='unmute'&&!o.muted){await new Promise(r=>{release=r;entered()})}muted=o.muted},get:async()=>({width:633,height:741})};
+  for(const initiallyMuted of [false,true]) for(const stage of ['lookup','media']) {
+   const label=stage+' starting muted='+initiallyMuted;
+   let release, entered;const reached=new Promise(r=>entered=r);
+   let muted=initiallyMuted,mediaCalls=0;
+   const writes=[],stopped=[],frames=[];
+   const hold=value=>new Promise(r=>{release=()=>r(value);entered()});
+   const tabs=[{id:'fixture',type:'page',tabId:7}];
+   sandbox.chrome.debugger={getTargets:async()=>stage==='lookup'?hold(tabs):tabs};
+   sandbox.chrome.tabs={update:async(id,o)=>{if(Object.hasOwn(o,'muted')){writes.push([id,o.muted]);muted=o.muted}},get:async()=>({width:633,height:741})};
    sandbox.chrome.tabCapture={getMediaStreamId:async()=> 'stream'};
-   const track={kind:'video',stop(){},getSettings:()=>({width:624,height:732})};
-   sandbox.navigator={mediaDevices:{getUserMedia:async()=>{mediaCalls++;return {getTracks:()=>[track],getVideoTracks:()=>[track],getAudioTracks:()=>[]}}}};
-   sandbox.socket={close(){}};
+   const tracks=['video','audio'].map(kind=>({kind,stop(){stopped.push(kind)},getSettings:()=>({width:624,height:732})}));
+   const stream={getTracks:()=>tracks,getVideoTracks:()=>[tracks[0]],getAudioTracks:()=>[tracks[1]]};
+   sandbox.navigator={mediaDevices:{getUserMedia:async()=>{mediaCalls++;return stage==='media'?hold(stream):stream}}};
+   sandbox.socket={readyState:1,send:frame=>frames.push(JSON.parse(frame)),close(){}};
    run('shuttingDown=false;capturedTabId=7;ws=socket;');
-   const pending=run('runCaptureAndOfferOnce(desiredCaptureCommand)');await reached;
+   const pending=run('runCaptureAndOfferOnce(desiredCaptureCommand)');
+   let timer;
+   try {
+    await Promise.race([reached,pending.then(()=>assert.fail(label+': capture ended before the planned block')),
+      new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error(label+': fixture did not reach the block')),2000)})]);
+   } finally {clearTimeout(timer)}
    await run("handleControlFrame({action:'shutdown'})");release();await pending;
-   assert.equal(mediaCalls,0,stage+': retired capture must not acquire media');
-   assert.equal(muted,true,stage+': shutdown must remain locally muted');
+   assert.equal(mediaCalls,stage==='lookup'?0:1,label+': shutdown must not start another media request');
+   assert.deepEqual(stopped,stage==='lookup'?[]:['video','audio'],label+': media granted after shutdown must be stopped exactly once per track');
+   assert.deepEqual(frames.filter(frame=>frame.type==='browser_capture_offer'),[],label+': retired capture must not offer');
+   assert.deepEqual(writes,[],label+': capture and shutdown must never write tab mute state');
+   assert.equal(muted,initiallyMuted,label+': shutdown must preserve the initial tab mute state');
    assert.equal(run('window.__omnipusState.status'),'shutdown');
-   if(stage==='lookup')assert.deepEqual(writes,[[7,true]],'lookup retirement must not unmute');
-   else assert.deepEqual(writes,[[7,false],[7,true],[7,true]],'late unmute must be compensated on exact tab');
   }
  })().catch(e=>{console.error(e);process.exitCode=1});
  `)

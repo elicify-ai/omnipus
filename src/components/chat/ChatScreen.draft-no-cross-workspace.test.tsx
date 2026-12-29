@@ -44,6 +44,7 @@ import {
   Network, TestSocket, json, resetRealStores, stopHarness, workspace, NOW,
 } from '../../../tests/l1-room-ui/harness'
 import { expectValidPage, page, snapshot } from '../../../tests/chat-history-paging/fixtures'
+import { availableHistoryDetail } from '../../../tests/chat-history-paging/legacy-fixtures'
 
 const WS_A = 'ws-alpha'
 const WS_B = 'ws-beta'
@@ -85,7 +86,7 @@ const QUEUED_SUBMIT_FLUSH_MS = 3_600_000
 
 const originalScrollTo = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTo')
 let net: Network
-// The workspace entry's FIRST session-list read is held until the hub socket
+// The workspace entry's FIRST individual chat read is held until the hub socket
 // is open, so the initial attach cannot race a socket that is still
 // connecting (the real entry waits for exactly that through waitForSocketOpen).
 // Later entries (the workspace switch) run on an open socket and pass freely.
@@ -132,13 +133,16 @@ beforeEach(() => {
   net.workspaces = [workspaceRecord(WS_A, 'Alpha', SESSION_A), workspaceRecord(WS_B, 'Beta', SESSION_B)]
   net.respond('GET', `/api/v1/workspaces/${WS_A}`, () => json(workspaceRecord(WS_A, 'Alpha', SESSION_A)))
   net.respond('GET', `/api/v1/workspaces/${WS_B}`, () => json(workspaceRecord(WS_B, 'Beta', SESSION_B)))
-  net.respond('GET', '/api/v1/sessions', async () => {
-    if (entryGateArmed) await new Promise<void>((resolve) => { entryGates.push(resolve) })
+  net.respond('GET', '/api/v1/sessions', () => {
     // SessionPage envelope (contract): {sessions, next_cursor?, partial_errors?}.
     return json({ sessions: [sessionRecord(SESSION_A, WS_A), sessionRecord(SESSION_B, WS_B)] })
   })
-  net.respond('GET', `/api/v1/sessions/${SESSION_A}`, () => json({ session: sessionRecord(SESSION_A, WS_A) }))
-  net.respond('GET', `/api/v1/sessions/${SESSION_B}`, () => json({ session: sessionRecord(SESSION_B, WS_B) }))
+  for (const [id, workspaceId] of [[SESSION_A, WS_A], [SESSION_B, WS_B]]) {
+    net.respond('GET', `/api/v1/sessions/${id}`, async () => {
+      if (entryGateArmed) await new Promise<void>((resolve) => { entryGates.push(resolve) })
+      return json(availableHistoryDetail({ ...sessionRecord(id, workspaceId), message_count: 0 }))
+    })
+  }
   net.respond('GET', `/api/v1/sessions/${SESSION_A}/messages`, () => json(historyFor(SESSION_A)))
   net.respond('GET', `/api/v1/sessions/${SESSION_B}/messages`, () => json(historyFor(SESSION_B)))
   net.respond('GET', '/api/v1/skills', () => json([]))
@@ -228,6 +232,8 @@ async function mountAndOpen() {
     if (!TestSocket.instances[0]) throw new Error('WsLifecycle did not open its hub socket')
   })
   const socket = TestSocket.instances[0]
+  await waitFor(() => expect(net.requests.filter((request) => request.method === 'GET'
+    && request.path === `/api/v1/sessions/${SESSION_A}`)).toHaveLength(1))
   act(() => socket.open())
   // The gateway's first frame on every connection (#1428 spec 4.10,
   // contracts/asyncapi.yaml ServerCapabilitiesFrame: "First frame on every

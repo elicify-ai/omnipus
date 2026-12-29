@@ -1,7 +1,7 @@
 import { useEffect } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { fetchSessions } from '@/lib/api'
 import { queryClient } from '@/lib/queryClient'
+import { sessionsQueryOptions } from '@/lib/sessionQueries'
 import { useChatStore } from '@/store/chat'
 import { useSessionStore } from '@/store/session'
 
@@ -21,15 +21,13 @@ import { useSessionStore } from '@/store/session'
  */
 function useSavedLifecycle(sessionId: string | null) {
   const { data, isFetching } = useQuery({
-    queryKey: ['sessions'],
-    queryFn: () => fetchSessions(),
-    staleTime: 15_000,
+    ...sessionsQueryOptions,
     enabled: !!sessionId && sessionId !== '__pending',
     select: (list) => list.find((session) => session.id === sessionId),
   }, queryClient)
   return {
     state: data?.lifecycle_state, stopCause: data?.stop_note?.cause,
-    version: queryClient.getQueryState(['sessions'])?.dataUpdateCount ?? 0,
+    version: queryClient.getQueryState(sessionsQueryOptions.queryKey)?.dataUpdateCount ?? 0,
     settled: !isFetching,
   }
 }

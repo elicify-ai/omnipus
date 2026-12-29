@@ -62,6 +62,8 @@ type ShownCommit = {
 let generation = 0
 let commit: ShownCommit | null = null
 const snapshotBySession = new Map<string, unknown>()
+/** Chats whose acknowledgement was sent and not answered yet, with the socket it went out on. */
+const answersDue = new Map<string, number | undefined>()
 let cacheWatcher: (() => void) | null = null
 
 function documentIsHidden(): boolean {
@@ -122,7 +124,17 @@ function sendCaptured(sessionId: string, fields: Record<string, unknown>): boole
     ...attachSessionCursorFields(sessionId),
     ...fields,
   } as AttachSessionFrame
-  return connection.send(frame)
+  const sent = connection.send(frame)
+  if (sent) answersDue.set(sessionId, connection.socketGeneration)
+  return sent
+}
+
+/** True once per acknowledgement: this completion answers it, not an opened chat. */
+export function takeAcknowledgementAnswer(sessionId: string): boolean {
+  if (!answersDue.has(sessionId)) return false
+  const sentOn = answersDue.get(sessionId)
+  answersDue.delete(sessionId)
+  return sentOn === useConnectionStore.getState().connection?.socketGeneration
 }
 
 /**
