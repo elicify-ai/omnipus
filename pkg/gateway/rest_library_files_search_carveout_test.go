@@ -7,11 +7,10 @@
 // (pkg/tools/grep_carveout_test.go). This file holds the HUMAN search bar to
 // the same contract, in the same installation shape: a non-dotted
 // $OMNIPUS_HOME with a workspace mount on its PARENT, which
-// workspace.CheckMountTarget warns about and allows — its warning promising
-// that "the installation's own secrets remain protected independently of this
-// mount".
+// workspace.CheckMountTarget warns about and allows — its warning saying
+// "Agents in this workspace can change files in this whole folder."
 //
-// Expected values come from that promise and from fspolicy's secret set
+// Expected values come from fspolicy's secret set
 // (pkg/fspolicy/secretset.go's SecretEntriesAlways/PerTurn), never from what
 // the handler happens to return.
 
