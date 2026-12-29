@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { randomInt } from 'node:crypto';
 import { expect, test } from '@playwright/test';
 import { browserLiveFrame, browserLivePanel, browserLiveVideo, selectAgent } from '../e2e/fixtures/selectors';
-import { installPixels, instrumentRoutes, point, routeEvidence, stateIs, type InputState } from './input-connection-probe';
+import { inputSocketWindows, installPixels, instrumentRoutes, point, routeEvidence, stateIs, type InputState } from './input-connection-probe';
 const fixture = fs.readFileSync(fileURLToPath(new URL('./queue-pause-fixture.html', import.meta.url)), 'utf8');
 const target = new URL(JSON.parse(fs.readFileSync(process.env.BROWSER_INPUT_FIXTURE_CONFIG!, 'utf8')).url);
 if (target.origin !== 'https://uat-omnipus.fly.dev' || !target.pathname.startsWith('/preview/') || target.search || target.hash || target.username || target.password) throw Error('Exact approved fixture URL required');
@@ -14,6 +14,7 @@ for (const automatic of [false, true]) test(`renderer queue expiry preserves pee
   const errors: string[] = [], marks: Array<{ label: string; at: string }> = [];
   page.on('pageerror', error => errors.push(error.message));
   await instrumentRoutes(page);
+  const socketInput = inputSocketWindows(page);
   const ready = async () => {
     await expect(page.locator('[data-input-mode="dedicated"]')).toHaveAttribute('data-input-state', 'ready');
     await expect(browserLivePanel(page).getByRole('status').filter({ hasText: /Waiting for the current page|Pointer input is unavailable|Browser input is unavailable|Reconnecting video to restore browser input/ })).toHaveCount(0);
@@ -27,9 +28,11 @@ for (const automatic of [false, true]) test(`renderer queue expiry preserves pee
     const url = new URL(target); url.searchParams.set('nonce', String(nonce));
     const address = page.getByRole('textbox', { name: 'Address bar' }); await address.fill(url.href); await address.press('Enter');
     await installPixels(page); await stateIs(page, state); await ready();
+    await socketInput.start('focus click');
     const chat = await point(page, .25, .68); await page.mouse.click(chat.x, chat.y);
     await expect(browserLivePanel(page).getByRole('textbox', { name: 'Remote browser text input' })).toBeFocused();
     await ready();
+    await socketInput.end();
     const before = await routeEvidence(page);
     expect(before.peers.filter(peer => peer.labels.includes('input-reliable'))).toHaveLength(1);
     await page.evaluate(() => {
@@ -41,9 +44,11 @@ for (const automatic of [false, true]) test(`renderer queue expiry preserves pee
       };
     });
     marks.push({ label: 'busy-key-start', at: new Date().toISOString() });
+    await socketInput.start('input during busy key');
     await page.keyboard.down('b'); await page.waitForTimeout(250);
     await page.keyboard.down('a'); await page.keyboard.up('a');
     if (automatic) await page.keyboard.up('b');
+    await socketInput.end();
     const resume = page.getByRole('button', { name: 'Resume input', exact: true });
     if (automatic) {
       await expect(page.getByText('Input resumed. Some recent actions were not sent; they were not replayed.', { exact: true })).toBeVisible();
@@ -52,7 +57,9 @@ for (const automatic of [false, true]) test(`renderer queue expiry preserves pee
     } else {
       await expect(page.locator('[data-input-mode="dedicated"]')).toHaveAttribute('data-input-state', 'paused');
       await expect(resume).toBeEnabled();
+      await socketInput.start('release while paused');
       await page.keyboard.up('b');
+      await socketInput.end();
     }
     state = { ...state, downs: 1, ups: 1, held: 0 }; await stateIs(page, state);
     await page.waitForTimeout(400); await stateIs(page, state);
@@ -62,13 +69,15 @@ for (const automatic of [false, true]) test(`renderer queue expiry preserves pee
     expect(await page.evaluate(() => (window as unknown as { __queuePauseNewChannels: number }).__queuePauseNewChannels)).toBe(0);
     if (!automatic) await resume.click();
     await ready();
+    await socketInput.start('recovered input');
     await browserLiveFrame(page).focus();
     await page.keyboard.down('c'); state = { ...state, downs: 2, clicks: 1, held: 1 }; await stateIs(page, state);
     await page.keyboard.up('c'); state = { ...state, ups: 2, held: 0 }; await stateIs(page, state);
+    await socketInput.end();
     const routes = (await routeEvidence(page)).routes;
     expect(routes.length).toBeGreaterThan(0);
     expect(routes.every(row => row.encoding === 'binary-v1')).toBe(true);
-    expect(routes.filter(row => row.route === 'websocket')).toEqual([]);
+    expect([...routes.filter(row => row.route === 'websocket'), ...socketInput.unexpectedSends()], 'no browser WebSocket sends in input windows').toEqual([]);
     expect(await page.evaluate(() => (window as unknown as { __queuePauseNewChannels: number }).__queuePauseNewChannels)).toBe(0);
     expect(errors).toEqual([]);
   } finally {

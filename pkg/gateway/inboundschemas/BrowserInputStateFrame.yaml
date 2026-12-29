@@ -1,5 +1,11 @@
 title: BrowserInputStateFrame
-description: ADR-081 attachment-scoped dedicated input signaling. Never starts or replaces media capture.
+description: >
+  ADR-081 attachment-scoped dedicated input signaling. Never starts or
+  replaces media capture. A page opened before an update offers protocol
+  omnipus.input.v1 and gets state failed with a reason that asks to reload; it
+  reads that reason only in this shape, so no field may be renamed or become
+  required. Dropped inputs are not reported here but with
+  browser_input_dropped.
 type: object
 required:
   - type

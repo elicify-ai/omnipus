@@ -476,15 +476,10 @@ func marshalViewportFrame(t *testing.T, width, height int) []byte {
 	return data
 }
 
-// TestBrowserWS_HandleViewport_NonControllingViewer_ExplainsRefusal is the
-// regression test for fix B.
-//
-// BDD: Given viewer A holds control of the shared tab,
-// When viewer B (attached, not controlling) sends browser_viewport,
-// Then viewer B receives a browser_status(error) explaining that another
-// viewer is driving, that their input still works, and what will change when
-// control is released — instead of the previous silence, which left them
-// watching a mis-shaped picture with no explanation anywhere in the product.
+// When another viewer holds control, the viewport refusal explains why the
+// picture will not fit until they release it. Today the control lock drops
+// the other viewer's clicks and typing. ADR-085 says it should not, so the
+// message must not promise that this input works.
 func TestBrowserWS_HandleViewport_NonControllingViewer_ExplainsRefusal(t *testing.T) {
 	handler, _ := newBrowserWSTestHandler(t, nil)
 	wc, state := newControlTestFixtures(t)
@@ -498,10 +493,10 @@ func TestBrowserWS_HandleViewport_NonControllingViewer_ExplainsRefusal(t *testin
 	resp := readWCFrame(t, wc, 2*time.Second)
 	assert.Equal(t, "browser_status", resp.Type)
 	assert.Equal(t, "error", resp.State)
-	assert.Contains(t, resp.Message, "another viewer is driving",
-		"the refused viewer must be told WHY their panel is the wrong shape")
-	assert.Contains(t, resp.Message, "clicks and typing still work",
-		"the message must reflect the deliberate policy split — input is NOT control-gated, resize is")
+	assert.Contains(t, resp.Message, "Another viewer is driving",
+		"the refused viewer must be told why their panel is the wrong shape")
+	assert.Contains(t, resp.Message, "The picture will fit your panel once they release control")
+	assert.NotRegexp(t, `(?i)clicks|typing`, resp.Message, "the refusal must not promise input that the control lock drops")
 	require.LessOrEqual(t, len(resp.Message), 512,
 		"BrowserStatusFrame.message has a 512-char contract maximum")
 }

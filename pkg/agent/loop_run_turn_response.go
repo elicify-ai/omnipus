@@ -46,6 +46,7 @@ func (rr *agentLoopRunTurnResponse) callLLMWithRetries() agentLoopRunTurnRespons
 	cr := &agentLoopRunTurnResponseCallLLMWithRetries{rr: rr}
 
 	cr.rr.rq.ri.rf.callLLM = func(messagesForCall []providers.Message, toolDefsForCall []providers.ToolDefinition) (*providers.LLMResponse, error) {
+		cr.rr.rq.secretCardDelivery.finalCandidate = false
 		cr.rr.rq.ri.rf.callMessages = messagesForCall
 		cr.rr.rq.ri.rf.providerToolDefs = toolDefsForCall
 		if err := cr.rr.rq.checkpointRequest(true); err != nil {
@@ -59,6 +60,7 @@ func (rr *agentLoopRunTurnResponse) callLLMWithRetries() agentLoopRunTurnRespons
 			// #1537 FR-006: the model answered after an announced retry
 			// with no recovered note (fallback first call, outer retry).
 			cr.rr.rq.ri.rf.rt.noteProviderAnswered()
+			cr.rr.rq.recordSecretCardResponse(resp)
 		}
 		return resp, err
 	}
@@ -555,7 +557,7 @@ func (cr *agentLoopRunTurnResponseCallLLMWithRetries) retryTimeout(retry int) ag
 						cr.rr.continuationChain = continuationChainMessages(cr.rr.rq.ri.rf.rt.ts.continuationAccumulated())
 						cr.rr.rq.ri.messages = append(cr.rr.rq.ri.messages, cr.rr.continuationChain...)
 					}
-					cr.rr.rq.ri.rf.callMessages = cr.rr.rq.ri.messages
+					cr.rr.rq.ri.rf.callMessages = cr.rr.rq.keepSecretCardNoteOnRetry(cr.rr.rq.ri.messages)
 					if cr.rr.rq.ri.gracefulTerminal {
 						cr.rr.rq.ri.rf.callMessages = append(append([]providers.Message(nil), cr.rr.rq.ri.messages...), cr.rr.rq.ri.rf.rt.ts.interruptHintMessage())
 					}

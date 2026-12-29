@@ -214,6 +214,9 @@ type OutboundMessage struct {
 	Content          string `json:"content"`
 	ReplyToMessageID string `json:"reply_to_message_id,omitempty"`
 
+	// ExplicitSendMessage marks send_message text, not an automatic turn reply.
+	ExplicitSendMessage bool `json:"-"`
+
 	// ProgressNotice marks a nonterminal status sentence, not a completed reply.
 	// Text channels may deliver Content; webchat must not turn it into token/done.
 	// In-process only: this is not a gateway/SPA wire field.

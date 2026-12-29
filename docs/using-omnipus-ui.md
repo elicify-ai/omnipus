@@ -455,6 +455,8 @@ A turn stopped by `/stop-redirect` keeps its partial reply but is not labelled (
 
 The `/clear` row appears in the chat immediately as a queued message. If a reply is being written when you send it, Omnipus does not refuse it: the running reply is stopped first, and then the clear runs. While Omnipus is stopping the agent's running reply so the clear can apply — a few seconds, and at most about 30 — the row shows **Not sent yet, will be sent automatically**; it appears only during that wait. A `/clear` sent to an idle or stopped agent applies at once. When the reply has stopped, the clear executes and the fresh view replaces the screen.
 
+After you cancel a secure card in a main or extra web chat, you can send `/clear` right away. You do not need to ask the agent to reply first or reload the page.
+
 While the clear is held, or when the server cannot carry it out, your `/clear` row leaves the plain queued look and says why. Nothing is ever deleted, and every outcome is safe:
 
 | The row shows | When it happens | What it means and what you can do |

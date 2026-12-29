@@ -575,6 +575,11 @@ func (ex *agentLoopRunTurnToolsExecute) applyQuarantineAndHooks(tc providers.Too
 	// this tool-dispatch point and nothing else (see loop.go's
 	// shared-file-chain doc). Never mixes with turnDenialBudget.
 	if isBrowserControlGatedTool(ex.ledgerToolName) && ex.rx.rr.rq.ri.rf.rt.ts.browserControlGateExhausted() {
+		// A held call is shown with a start and an end. One that Stop skips is not
+		// shown as started (#2310 FR-36), so the Stop comes first.
+		if flow, stop := ex.refuseAfterStop(tc); stop {
+			return flow
+		}
 		ex.rx.rr.rq.ri.rf.rt.al.emitEvent(
 			EventKindToolExecSkipped,
 			ex.rx.rr.rq.ri.rf.rt.ts.eventMeta("runTurn", "turn.tool.skipped"),
@@ -583,14 +588,7 @@ func (ex *agentLoopRunTurnToolsExecute) applyQuarantineAndHooks(tc providers.Too
 				Reason: "browser_control_gate_exhausted",
 			},
 		)
-		exhaustedMsg := browserControlGateExhaustedMessage(ex.toolName)
-		ex.settleRefusedCall(tc, exhaustedMsg)
-		if err := ex.admitAndCheckpoint(toolResultAdmission{
-			Tool: tc.Name, ToolCallID: tc.ID, Content: exhaustedMsg, IsError: false, ParallelN: len(ex.rx.rr.normalizedToolCalls),
-		}); err != nil {
-			return ex.contextWindowExit(err)
-		}
-		return agentLoopRunTurnToolsExecuteContinue
+		return ex.finishExhaustedBrowserCall(tc)
 	}
 
 	if ex.rx.rr.rq.ri.rf.rt.al.hooks != nil {
@@ -1250,6 +1248,43 @@ func (ex *agentLoopRunTurnToolsExecute) settleWaitingCall(tc providers.ToolCall,
 	}
 	cls, _ := ClassifyDenial(reason)
 	return ex.settleWaitingRecord(tc, askDenialText(reason), reason, cls.Permanent)
+}
+
+// finishExhaustedBrowserCall records a call held by the turn's deferral bound,
+// without going through dispatch or touching the deferral counter again.
+func (ex *agentLoopRunTurnToolsExecute) finishExhaustedBrowserCall(tc providers.ToolCall) agentLoopRunTurnToolsExecuteFlow {
+	text := browserControlGateExhaustedMessage(ex.toolName)
+	if ex.step != nil {
+		ex.step.refuse(text, false) // Only the enclosing browser_steps owns a card.
+		return agentLoopRunTurnToolsExecuteContinue
+	}
+
+	rt := ex.rx.rr.rq.ri.rf.rt
+	admitted := rt.al.admitToolResult(rt.ts, toolResultAdmission{
+		Tool: tc.Name, ToolCallID: tc.ID, Content: text, ParallelN: len(ex.rx.rr.normalizedToolCalls),
+	})
+	if admitted.Err != nil {
+		return ex.contextWindowExit(admitted.Err)
+	}
+	result := &agentLoopRunTurnToolsExecute{
+		rx: ex.rx, toolName: ex.toolName, toolCallID: tc.ID, recordArgs: ex.recordArgs,
+		toolResult: tools.NewToolResult(text), admitted: admitted,
+		toolResultMsg: admitted.Message, contentForLLM: admitted.Archived.Content,
+		tcRecord: session.ToolCall{
+			ID:               session.ToolCallID(tc.ID),
+			Tool:             ex.toolName,
+			Status:           "cancelled",
+			Parameters:       cloneEventArguments(ex.recordArgs),
+			ParentToolCallID: session.ToolCallID(rt.ts.parentSpawnCallID),
+		},
+	}
+	projection, err := result.persistToolResult()
+	if err != nil {
+		return ex.contextWindowExit(err)
+	}
+	result.announceStart(tc) // no line to a chat app
+	result.emitCompletedToolResult(projection)
+	return agentLoopRunTurnToolsExecuteContinue
 }
 
 // announceCall shows the call in the chat: the start event and, in a chat
@@ -2284,6 +2319,8 @@ func (ex *agentLoopRunTurnToolsExecute) recordToolResult(tc providers.ToolCall) 
 		// here) and today's unchanged live behavior for the outer
 		// badge.
 		tcStatus = "interrupted"
+	case ex.toolResult.DisplayCancelled, ex.toolResult.Deferred != nil && !ex.toolResult.IsError:
+		tcStatus = "cancelled"
 	case ex.toolResult.IsError:
 		tcStatus = "error"
 	}
@@ -2354,26 +2391,40 @@ func (ex *agentLoopRunTurnToolsExecute) recordToolResult(tc providers.ToolCall) 
 	return nil
 }
 
-// finishCall persists the call outcome and handles post-call turn control.
-func (ex *agentLoopRunTurnToolsExecute) finishCall(i int) agentLoopRunTurnToolsExecuteFlow {
+// persistToolResult checkpoints the model's result and saves the tool card
+// before any terminal event is published.
+func (ex *agentLoopRunTurnToolsExecute) persistToolResult() (*windowProjectionChange, error) {
 	if ex.admitted.Err != nil {
-		return ex.contextWindowExit(ex.admitted.Err)
+		return nil, ex.admitted.Err
 	}
 	if err := ex.checkpointRecordedResult(); err != nil {
-		return ex.contextWindowExit(err)
+		return nil, err
 	}
 	ex.projectRecordedResult()
 	projection, err := ex.recordedProjection()
 	if err != nil && !errors.Is(err, ErrNoWindowProjection) {
-		return ex.contextWindowExit(err)
+		return nil, err
 	}
 	if err := ex.recordAdmittedTranscript(); err != nil {
-		return ex.contextWindowExit(err)
+		return nil, err
 	}
+	return projection, nil
+}
+
+func (ex *agentLoopRunTurnToolsExecute) emitCompletedToolResult(projection *windowProjectionChange) {
 	ex.emitAdmittedToolResult()
 	if projection != nil {
 		ex.rx.rr.rq.ri.rf.rt.al.emitWindowProjection(ex.rx.rr.rq.ri.rf.rt.ts, *projection)
 	}
+}
+
+// finishCall persists the call outcome and handles post-call turn control.
+func (ex *agentLoopRunTurnToolsExecute) finishCall(i int) agentLoopRunTurnToolsExecuteFlow {
+	projection, err := ex.persistToolResult()
+	if err != nil {
+		return ex.contextWindowExit(err)
+	}
+	ex.emitCompletedToolResult(projection)
 	ex.releaseAsyncCallback()
 	// The checkpoint already installed the candidate before the event or
 	// transcript record. Never append that result a second time.

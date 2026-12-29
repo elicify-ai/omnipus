@@ -1,21 +1,4 @@
-// BrowserLiveView.firstFrameTimeout.test.tsx — regression coverage for the
-// silent "waiting forever" failure measured live on UAT (2026-08-03).
-//
-// The panel can be fully connected — WS open, WebRTC stream attached, ZERO
-// console errors — while no real frame ever decodes, because the capture
-// bound to a tab that is no longer the one being shown. Before this fix the
-// panel showed "Waiting for the first frame…" indefinitely and then fell to
-// indistinguishable black, with nothing anywhere telling the user it had
-// failed. The silence WAS the bug: that state was visually identical to
-// "still loading".
-//
-// Mocks BrowserLiveWsConnection entirely, matching the sibling suites. Video
-// attachment is driven via the `mediaStream` test/override seam (see
-// BrowserLiveView.webrtcSink.test.tsx) — the video "decoding a real frame"
-// signal is `onLoadedMetadata`, fired manually here after stubbing
-// videoWidth/videoHeight, mirroring how a real browser reports intrinsic
-// size once metadata loads.
-
+// #2334: the opening clock measures absence of a presented picture, not SDP progress.
 import { installBrowserFrameCallbacks, confirmBrowserFrame } from './browserFrameTestUtils'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent } from '@testing-library/react'
@@ -48,6 +31,17 @@ vi.mock('@/lib/browserLiveWs', async (importOriginal) => {
   }
 })
 
+// The input transport is already negotiated in the picture-recovery case.
+vi.mock('@/lib/browserInputWebRTC', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/browserInputWebRTC')>()
+  const { dedicatedInputSessionStub } = await import('./dedicatedInputTestUtils')
+  const NegotiatedInput = dedicatedInputSessionStub(() => true)
+  return { ...actual, BrowserInputWebRTCSession: class extends NegotiatedInput {
+    constructor(private options: ConstructorParameters<typeof actual.BrowserInputWebRTCSession>[0]) { super() }
+    override start() { super.start(); this.options.onState('ready') }
+  } }
+})
+
 import { BrowserLiveView } from './BrowserLiveView'
 installBrowserFrameCallbacks()
 
@@ -59,7 +53,20 @@ installBrowserFrameCallbacks()
  * browserWebRTC.ts's own cold-start answer budget without any test catching
  * it. Deriving this mirror from the SAME imported constant BrowserLiveView.tsx
  * now uses keeps this file honest about what it's actually asserting against. */
-const FIRST_FRAME_TIMEOUT_MS = DEFAULT_FIRST_ANSWER_TIMEOUT_MS + 15_000
+const FIRST_FRAME_TIMEOUT_MS = DEFAULT_FIRST_ANSWER_TIMEOUT_MS + 15_000 // legacy timing in the untouched companion cases
+const P1 = 'Connecting to the live browser…'
+const P3 = "The live view isn't connected."
+const tick = (ms: number) => act(() => vi.advanceTimersByTime(ms))
+function expectOpening() {
+  expect(screen.getAllByText(P1)).toHaveLength(1)
+  expect(screen.queryAllByText(P3)).toEqual([])
+  expect(screen.queryAllByRole('button', { name: 'Retry' })).toEqual([])
+}
+function expectP3() {
+  expect(screen.queryByText(P1)).not.toBeInTheDocument()
+  expect(screen.getAllByText(P3)).toHaveLength(1)
+  expect(screen.getAllByRole('button', { name: 'Retry' })).toHaveLength(1)
+}
 
 /** Stand-in MediaStream — jsdom has no real WebRTC/MediaStream. */
 function fakeMediaStream(id = 'stream-1'): MediaStream {
@@ -92,60 +99,33 @@ afterEach(() => {
 })
 
 describe('BrowserLiveView — first-frame timeout', () => {
-  // Bugfix (MED, external review F6, 2026-08-13): FIRST_FRAME_TIMEOUT_MS
-  // used to be a fixed 15_000, shorter than browserWebRTC.ts's own
-  // DEFAULT_FIRST_ANSWER_TIMEOUT_MS (30_000) cold-start budget — which this
-  // timer sits strictly DOWNSTREAM of (a decoded frame can only happen after
-  // the answer round trip completes). A healthy cold start could still be
-  // legitimately negotiating its first answer at the 30s mark; the panel
-  // must not have already declared failure by then.
-  it('does not fire before the WebRTC cold-start answer budget elapses (must never be shorter than DEFAULT_FIRST_ANSWER_TIMEOUT_MS)', () => {
+  it('uses the 15-second opening clock independently of the media answer budget', () => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
-    act(() => {
-      callbacksRef.current?.onConnected?.()
-    })
-
-    act(() => {
-      vi.advanceTimersByTime(DEFAULT_FIRST_ANSWER_TIMEOUT_MS - 1)
-    })
-
-    // A cold start can legitimately still be waiting on its FIRST answer at
-    // this point — the panel must still be honestly "waiting", never already
-    // claiming failure.
-    expect(screen.getByText('Waiting for the first frame…')).toBeInTheDocument()
-    expect(screen.queryByText(/No video received/i)).not.toBeInTheDocument()
+    act(() => callbacksRef.current?.onConnected?.())
+    tick(14_999)
+    expectOpening()
+    tick(1)
+    expectP3()
+    expect(DEFAULT_FIRST_ANSWER_TIMEOUT_MS).toBeGreaterThan(15_000)
   })
 
-  it('surfaces an actionable error when connected and attached but no frame ever decodes', () => {
+  it('shows P3 and one Retry when attached but the first frame never presents', () => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
-    act(() => {
-      callbacksRef.current?.onConnected?.()
-    })
-
-    // Before the deadline the spinner is the honest state.
-    expect(screen.getByText('Waiting for the first frame…')).toBeInTheDocument()
-
-    act(() => {
-      vi.advanceTimersByTime(FIRST_FRAME_TIMEOUT_MS + 100)
-    })
-
-    expect(screen.queryByText('Waiting for the first frame…')).not.toBeInTheDocument()
-    expect(screen.getByText(/No video received from the live browser/i)).toBeInTheDocument()
-    // The message must point somewhere useful, not just say "error".
-    expect(screen.getByText(/tab that is no longer active/i)).toBeInTheDocument()
-    // And it must offer a way forward, not just describe the failure.
-    expect(screen.getByRole('button', { name: /retry/i })).toBeInTheDocument()
+    act(() => callbacksRef.current?.onConnected?.())
+    expectOpening()
+    tick(14_999)
+    expectOpening()
+    tick(1)
+    expectP3()
+    expect(screen.queryByText(/tab that is no longer active/i)).not.toBeInTheDocument()
   })
 
-  it('does not fire while still connecting — a slow connect is not a first-frame failure', () => {
+  it('counts from opening even when the socket has not connected', () => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" />)
-    // Never call onConnected, never attach a stream: the panel is still dialing.
-    act(() => {
-      vi.advanceTimersByTime(FIRST_FRAME_TIMEOUT_MS * 3)
-    })
-
-    expect(screen.getByText('Connecting to the live browser…')).toBeInTheDocument()
-    expect(screen.queryByText(/No video received/i)).not.toBeInTheDocument()
+    tick(14_999)
+    expectOpening()
+    tick(1)
+    expectP3()
   })
 
   it('never fires when a frame decodes before the deadline', () => {
@@ -165,37 +145,35 @@ describe('BrowserLiveView — first-frame timeout', () => {
     expect(screen.queryByText(/No video received/i)).not.toBeInTheDocument()
   })
 
-  it('clears the timeout error when a later frame recovers the stream', () => {
+  it('clears P3 after the current picture presents with input ready', () => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
-    act(() => {
-      callbacksRef.current?.onConnected?.()
-    })
-    act(() => {
-      vi.advanceTimersByTime(FIRST_FRAME_TIMEOUT_MS + 100)
-    })
-    expect(screen.getByText(/No video received/i)).toBeInTheDocument()
-
-    // A recapture (e.g. the tab-activation fix landing a rebind) delivers a
-    // frame after all — the panel must recover rather than stay stuck on a
-    // stale error.
+    act(() => callbacksRef.current?.onConnected?.())
+    act(() => callbacksRef.current?.onWebRTCState?.({ type: 'browser_webrtc_state', available: true, active: false }))
+    expect(screen.getByTestId('browser-live-frame').closest('[data-input-mode]')).toHaveAttribute('data-input-state', 'ready')
+    tick(15_000)
+    expectP3()
+    const video = screen.getByTestId('browser-live-video')
+    fireEvent.loadedMetadata(video)
+    expectP3()
     decodeFirstFrame()
-
-    expect(screen.queryByText(/No video received/i)).not.toBeInTheDocument()
+    expect(screen.queryAllByText(P3)).toEqual([])
+    expect(screen.queryAllByRole('button', { name: 'Retry' })).toEqual([])
   })
 
-  it('lets a real transport error win over the generic timeout message', () => {
-    render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
-    act(() => {
-      callbacksRef.current?.onConnected?.()
-      callbacksRef.current?.onError?.('session not found')
-    })
-    act(() => {
-      vi.advanceTimersByTime(FIRST_FRAME_TIMEOUT_MS + 100)
-    })
-
-    // The specific cause is strictly more useful than "no video received".
-    expect(screen.getByText('session not found')).toBeInTheDocument()
-    expect(screen.queryByText(/No video received/i)).not.toBeInTheDocument()
+  it('logs a late transport error without restarting the opening deadline', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
+      act(() => callbacksRef.current?.onConnected?.())
+      tick(10_000)
+      act(() => callbacksRef.current?.onError?.('session not found'))
+      expect(warn.mock.calls.some(args => args.includes('session not found'))).toBe(true)
+      tick(4_999)
+      expectOpening()
+      tick(1)
+      expectP3()
+      expect(screen.queryByText('session not found')).not.toBeInTheDocument()
+    } finally { warn.mockRestore() }
   })
 
   it('lets a browser_status error win over the generic timeout message', () => {
@@ -215,15 +193,17 @@ describe('BrowserLiveView — first-frame timeout', () => {
     expect(screen.getByText('This session already has a controller.')).toBeInTheDocument()
     expect(screen.queryByText(/No video received/i)).not.toBeInTheDocument()
   })
-  it('does not treat metadata as a displayed frame or cancel the first-frame deadline', () => {
+  it('does not treat metadata as a displayed frame or cancel P3', () => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
     act(() => callbacksRef.current?.onConnected?.())
     const video = screen.getByTestId('browser-live-video') as HTMLVideoElement
     Object.defineProperty(video, 'videoWidth', { configurable: true, value: 1280 })
     Object.defineProperty(video, 'videoHeight', { configurable: true, value: 720 })
     fireEvent.loadedMetadata(video)
-    act(() => vi.advanceTimersByTime(FIRST_FRAME_TIMEOUT_MS + 1))
-    expect(screen.getByText(/No video received from the live browser/i)).toBeInTheDocument()
+    tick(14_999)
+    expectOpening()
+    tick(1)
+    expectP3()
   })
 
 })

@@ -786,7 +786,7 @@ jobs:
 
   browser-e2e-outside:
     name: "Real-Chrome tests outside pkg/tools/browser"
-    # tests/browserpages and pkg/agent have real-Chrome tests of their own. On
+    # tests/browserpages, pkg/agent and pkg/gateway have real-Chrome tests of their own. On
     # linux/arm64 there is no Chrome and they skip; this job is where each of
     # them has to pass by name (scripts/chrome-tests-outside-browser.txt).
     runs-on: ubuntu-latest
@@ -814,6 +814,10 @@ jobs:
         uses: browser-actions/setup-chrome@v2
         with:
           chrome-version: stable
+
+      - name: Stub the SPA folder pkg/gateway embeds
+        run: |
+          mkdir -p pkg/gateway/spa/assets && echo '<!doctype html>' > pkg/gateway/spa/index.html && touch pkg/gateway/spa/assets/.keep
 
       - name: Run them and require a pass from each
         env:
@@ -1017,8 +1021,8 @@ jobs:
           node --input-type=module -e '
             import { readFileSync } from "node:fs";
             const { stats } = JSON.parse(readFileSync("input-fixture-results.json", "utf8"));
-            if (stats.expected !== 4 || stats.unexpected !== 0 || stats.skipped !== 0 || stats.flaky !== 0) {
-              throw new Error("Expected four passing local fixture tests: " + JSON.stringify(stats));
+            if (stats.expected !== 7 || stats.unexpected !== 0 || stats.skipped !== 0 || stats.flaky !== 0) {
+              throw new Error("Expected seven passing local fixture tests: " + JSON.stringify(stats));
             }
           '
 
@@ -1040,6 +1044,24 @@ jobs:
             }
           '
 
+      - name: Run live view Retry button test in Playwright
+        # #2334: real mouse and key presses on Retry in the live browser view.
+        # The spec builds and serves its own harness page and has its own
+        # config; it is not collected by the shared playwright.config.ts.
+        # Chromium is already installed by the step above.
+        if: matrix.group == 'lib-store'
+        env:
+          PLAYWRIGHT_JSON_OUTPUT_NAME: ${{ github.workspace }}/retry-press-results.json
+        run: |
+          npx playwright test --config=tests/browser-acceptance/retry-press.config.ts --reporter=list,json
+          node --input-type=module -e '
+            import { readFileSync } from "node:fs";
+            const { stats } = JSON.parse(readFileSync("retry-press-results.json", "utf8"));
+            if (stats.expected !== 3 || stats.unexpected !== 0 || stats.skipped !== 0 || stats.flaky !== 0) {
+              throw new Error("Expected three passing Retry button tests: " + JSON.stringify(stats));
+            }
+          '
+
       - name: Upload local input fixture failure evidence
         if: failure() && matrix.group == 'lib-store'
         uses: actions/upload-artifact@v7
@@ -1048,6 +1070,7 @@ jobs:
           path: |
             input-fixture-results.json
             agent-profile-sheet-results.json
+            retry-press-results.json
             test-results/
           retention-days: 7
 

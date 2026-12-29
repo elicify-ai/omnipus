@@ -5625,6 +5625,27 @@
     },
     {
       "ruleId": "ts-colors/extension-boundary",
+      "path": "src/components/ui/click-ring.tsx",
+      "syntax": "ClickRing#className",
+      "owner": "caller pass-through exception registry",
+      "reason": "Caller pass-through: ClickRing forwards its own className unchanged through cn to the ring element it renders, for layout and stacking classes only. The exact caller classes are scanned at their source; this exception covers no literal values or transformed class data."
+    },
+    {
+      "ruleId": "typography/extension-boundary",
+      "path": "src/components/ui/click-ring.tsx",
+      "syntax": "ClickRing#className",
+      "owner": "caller pass-through exception registry",
+      "reason": "Caller pass-through: ClickRing forwards its own className unchanged through cn to the ring element it renders, for layout and stacking classes only. The exact caller classes are scanned at their source; this exception covers no literal values or transformed class data."
+    },
+    {
+      "ruleId": "spacing/extension-boundary",
+      "path": "src/components/ui/click-ring.tsx",
+      "syntax": "ClickRing#className",
+      "owner": "caller pass-through exception registry",
+      "reason": "Caller pass-through: ClickRing forwards its own className unchanged through cn to the ring element it renders, for layout and stacking classes only. The exact caller classes are scanned at their source; this exception covers no literal values or transformed class data."
+    },
+    {
+      "ruleId": "ts-colors/extension-boundary",
       "path": "src/components/ui/tooltip.tsx",
       "syntax": "TooltipContent#className",
       "owner": "frontend-lead \u2014 W2-1 shared component kit",

@@ -1,5 +1,24 @@
 # ADR-081 — Dedicated browser input connection
 
+## Amendment, 27 December 2026 (#2334)
+
+Decided by the product owner on 27 December 2026. Where it differs from older text in this record, this section applies.
+
+**Input no longer depends on a picture number.**
+Before: both input channels fed a "current-frame" guard, and input paused when the current picture was unsafe. A page change, "Back", a resize or a dropped picture could stop input for good.
+Now: a click carries its position together with the size of the picture it was made on, and the server places it by that size. Two things decide whether input is accepted: who is driving, and whether the input connection is open. A click may be made on the last picture while the video reconnects.
+
+**A busy browser doesn't pause input.**
+Inputs that haven't started wait in order for at most 3 s; then they are dropped together, and every held button and key is released. A single input that has started is cut off after 3 s as well, and everything waiting at that moment is dropped with it. If something was waiting, the person is told once that the last clicks and keys were not carried out. A new picture does not cancel a running input. The next input works without a new connection. An input the browser had already started is never reported as lost, because it may still take effect. Dropped or uncertain clicks and text are never sent again.
+
+**The input connection reconnects by itself,** with the same retry times as the picture. This replaces "must remain visibly unavailable with explicit recovery". If picture or input is not back 15 s after the first sign of trouble (the network reports a break, the picture feed stops, or input gets no answer), the person sees one message with one Retry button for both connections. While the view opens, and after Retry, the 15 s count from that start. Time in a hidden tab does not count. Anything that recovers sooner shows no message.
+
+**The server answers on the ordered input channel** (protocol `omnipus.input.v2`): up to which input it is finished, also for refused ones, and whether waiting ones were dropped. An open page with the old protocol is told to reload.
+
+**Unchanged:** two connections per viewer, one ordered channel and one for hover positions; no input through the WebSocket or the media connection; no fallback and no double sending; drag movement stays ordered with the buttons; scroll steps may be added up, never thrown away except by the 3 s rule, the limit on inputs per second, a full queue or a command such as "Back"; the input connection gives no additional rights.
+
+**Catch:** while the picture is interrupted, the page may already look different from what the person sees. A click can then hit something else. This was accepted so that the view always reacts; the picture is dimmed once it has been missing for 2 s.
+
 ## User-directed amendment — 2026-09-13
 
 Dedicated WebRTC gesture input is mandatory on this branch. The user explicitly revoked the A/B/default-WebSocket rollout after a misleading manual handoff. Normal URLs and any legacy `browserInput=websocket` query must select dedicated input. Mouse movement, buttons, keys, text and wheel must never execute through WebSocket or the media peer's legacy data channel, including before dedicated negotiation and after failure. There is no fallback. WebSocket remains solely for authenticated setup, navigation/tab/viewport intent and control/release coordination. Missing or failed dedicated input must remain visibly unavailable with explicit recovery.

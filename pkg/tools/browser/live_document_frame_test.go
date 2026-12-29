@@ -16,8 +16,8 @@ func TestLiveNavigationRetiresPictureBeforeBrowserCommand(t *testing.T) {
 			calls := 0
 			lv := newNavigateTestLiveView(t, func(context.Context, time.Duration, ...tabAction) error {
 				calls++
-				if cs.AcceptsInputGeneration(original.CaptureID, original.Generation) {
-					t.Error("old picture still authorizes input when browser receives navigation")
+				if frame := cs.FrameState(); frame.Ready || frame.Generation <= original.Generation {
+					t.Errorf("old picture still ready when browser receives navigation: %+v", frame)
 				}
 				return nil
 			})
@@ -40,11 +40,11 @@ func TestLiveNavigationRetiresPictureBeforeBrowserCommand(t *testing.T) {
 			if frame := cs.FrameState(); frame.Ready || frame.Generation <= original.Generation {
 				t.Fatalf("command acknowledgement reopened old picture: original=%+v current=%+v", original, frame)
 			}
-			if err := lv.dispatchInputContext(context.Background(), "viewer", inputWithTestPicture(original, LiveInput{Kind: "text", Text: "stale"})); err == nil || !IsBenignLiveInputError(err) {
-				t.Fatalf("old-picture text after navigation was not rejected: %v", err)
+			if err := lv.dispatchInputContext(context.Background(), "viewer", LiveInput{Kind: "text", Text: "after navigation"}); err != nil {
+				t.Fatalf("text after navigation was refused while the new picture was pending: %v", err)
 			}
-			if calls != 1 {
-				t.Fatalf("old-picture text reached browser: commands=%d", calls)
+			if calls != 2 {
+				t.Fatalf("navigation and text dispatched %d commands, want 2", calls)
 			}
 		})
 	}

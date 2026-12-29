@@ -948,29 +948,78 @@ func TestTextSel_TypeTool_PseudoSelector_TypesIntoContentEditable(t *testing.T) 
 func TestTextSel_ResolveThenActRace_ErrorNamesOriginalLocator(t *testing.T) {
 	skipIfNoBrowser(t)
 
-	srv := onePageServer(t, `<!doctype html><html><body>
-	  <button id="confirm">Confirm</button>
-	  <script>
-	    setTimeout(function () {
-	      var b = document.getElementById('confirm');
-	      if (b) { b.remove(); }
-	    }, 250);
-	  </script>
-	</body></html>`)
-	registry, _ := newPermissiveRegistry(t, testBrowserCfg(t))
-	nav := mustGetTool(t, registry, "browser_navigate")
-	require.False(t, nav.Execute(context.Background(), map[string]any{"url": srv.URL}).IsError)
+	t.Run("removed when the click measures it", func(t *testing.T) {
+		srv := onePageServer(t, `<!doctype html><html><body>
+		  <button id="confirm">Confirm</button>
+		  <script>
+		    window.__looks = 0; window.__searchedAtRemoval = 0; window.__removed = 0; window.__hits = 0;
+		    window.addEventListener('click', function () { window.__hits++; }, true);
+		    var rects = Element.prototype.getClientRects;
+		    Element.prototype.getClientRects = function () {
+		      if (this.id === 'confirm' && this.isConnected) { window.__looks++; }
+		      return rects.apply(this, arguments);
+		    };
+		    var rect = Element.prototype.getBoundingClientRect;
+		    Element.prototype.getBoundingClientRect = function () {
+		      var r = rect.apply(this, arguments);
+		      if (this.id === 'confirm' && this.isConnected && window.__looks > 0 && window.__removed === 0) {
+		        window.__searchedAtRemoval = window.__looks;
+		        window.__removed++;
+		        this.remove();
+		      }
+		      return r;
+		    };
+		  </script>
+		</body></html>`)
+		registry, mgr := newPermissiveRegistry(t, testBrowserCfg(t))
+		nav := mustGetTool(t, registry, "browser_navigate")
+		require.False(t, nav.Execute(context.Background(), map[string]any{"url": srv.URL}).IsError)
 
-	// The element is gone by now: a miss that must still name the locator.
-	time.Sleep(400 * time.Millisecond)
-	res := mustGetTool(t, registry, "browser_click").Execute(context.Background(), map[string]any{"text": "Confirm"})
-	require.NotNil(t, res)
-	require.True(t, res.IsError, "the element was removed — the follow-up must fail")
-	assert.Contains(t, res.ForLLM, "Confirm", "the final error message must name the ORIGINAL locator")
-	assert.NotContains(t, res.ForLLM, "data-omnipus-tsel",
-		"the final error message must NEVER leak a retired internal marker attribute name")
-	assert.NotContains(t, res.ForLLM, "context deadline exceeded",
-		"a bare timeout tells the agent nothing about what it asked for")
+		// The page takes the button out the moment the click measures it:
+		// the element is found first, then gone before the action.
+		res := mustGetTool(t, registry, "browser_click").Execute(context.Background(), map[string]any{"text": "Confirm"})
+		require.NotNil(t, res)
+		require.True(t, res.IsError, "the element was removed before the click acted — the call must fail")
+		assert.Contains(t, res.ForLLM, "Confirm", "the final error message must name the ORIGINAL locator")
+		assert.NotContains(t, res.ForLLM, "data-omnipus-tsel",
+			"the final error message must NEVER leak a retired internal marker attribute name")
+		assert.NotContains(t, res.ForLLM, "context deadline exceeded",
+			"a bare timeout tells the agent nothing about what it asked for")
+
+		tab, err := mgr.Session(testSessionID)
+		require.NoError(t, err)
+		var searchedAtRemoval, removed, hits int
+		require.NoError(t, runTab(tab,
+			evaluateScript(`window.__searchedAtRemoval`, &searchedAtRemoval),
+			evaluateScript(`window.__removed`, &removed),
+			evaluateScript(`window.__hits`, &hits)))
+		require.Equal(t, 1, removed, "test set-up: the page did not remove the button once")
+		assert.Positive(t, searchedAtRemoval,
+			"test set-up: the removal must come after the button was searched for")
+		assert.Zero(t, hits, "the button was gone before the click acted — nothing was clicked")
+	})
+
+	t.Run("removed before the click starts", func(t *testing.T) {
+		srv := onePageServer(t, `<!doctype html><html><body>
+		  <button id="confirm">Confirm</button>
+		  <script>
+		    document.getElementById('confirm').remove();
+		  </script>
+		</body></html>`)
+		registry, _ := newPermissiveRegistry(t, testBrowserCfg(t))
+		nav := mustGetTool(t, registry, "browser_navigate")
+		require.False(t, nav.Execute(context.Background(), map[string]any{"url": srv.URL}).IsError)
+
+		// The element is already gone: a miss that must still name the locator.
+		res := mustGetTool(t, registry, "browser_click").Execute(context.Background(), map[string]any{"text": "Confirm"})
+		require.NotNil(t, res)
+		require.True(t, res.IsError, "the element was removed — the follow-up must fail")
+		assert.Contains(t, res.ForLLM, "Confirm", "the final error message must name the ORIGINAL locator")
+		assert.NotContains(t, res.ForLLM, "data-omnipus-tsel",
+			"the final error message must NEVER leak a retired internal marker attribute name")
+		assert.NotContains(t, res.ForLLM, "context deadline exceeded",
+			"a bare timeout tells the agent nothing about what it asked for")
+	})
 }
 
 // TestTextSel_DangerousTextAndScopeAreSearchedNeverRun — moved from
