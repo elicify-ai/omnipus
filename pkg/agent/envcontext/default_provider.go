@@ -25,9 +25,9 @@ type DefaultProvider struct {
 // NewDefaultProvider constructs a DefaultProvider from the live config, the
 // active sandbox backend, and the agent workspace.
 //
-// cfg MUST be non-nil — the env preamble's NetworkPolicy and ActiveWarnings
+// cfg MUST be non-nil — the env preamble's PublicURL and ActiveWarnings
 // fields both read live config values, and a nil cfg would silently produce a
-// misleading preamble (outbound-denied, no warnings). We panic at construction
+// misleading preamble (no warnings). We panic at construction
 // time so wiring bugs surface during boot rather than at first agent turn.
 //
 // backend may be nil — DescribeBackend handles that explicitly.
@@ -126,12 +126,6 @@ func (p *DefaultProvider) SandboxMode() (mode string, retErr error) {
 
 	status := sandbox.DescribeBackend(p.backend)
 	return renderSandboxMode(status), nil
-}
-
-// NetworkPolicy implements Provider. Returns OutboundAllowed from the sandbox
-// config (FR-045). cfg is guaranteed non-nil by NewDefaultProvider.
-func (p *DefaultProvider) NetworkPolicy() NetworkPolicy {
-	return NetworkPolicy{OutboundAllowed: p.cfg.Sandbox.AllowNetworkOutbound}
 }
 
 // WorkspacePath implements Provider. Returns the workspace path that was
