@@ -104,21 +104,11 @@ func (us *UnifiedStore) AppendTranscriptStrict(sessionID string, entry Transcrip
 // exact-id precedent at GetOrCreateScheduledSession (pkg/session/unified.go).
 //
 // FR-082 — the read -> RELEASE -> create protocol (grill finding C-6).
-// Copying the parent's Owner makes this look like a single operation
-// touching two sessions, which FR-050 forbids by default (two session
-// shards must never be held simultaneously, with only the ClearAll/
-// RetentionSweep all-64-shards exception). This function honours the
-// prohibition literally rather than being exempted from it: it reads the
-// parent's meta under lockSession(parentID), releases that shard COMPLETELY,
-// and only THEN acquires lockSession(childID) to create the child. At no
-// instant are two session shards held at once — this is a *sequential*
-// two-step operation, not a nested one. Acquiring both at once would use
-// HASH order (shard(child) may sort below or above shard(parent)
-// arbitrarily), inverting against ClearAll/RetentionSweep's fixed INDEX
-// order — the exact defect ADR-057 names as R-19. The resulting TOCTOU on
-// Owner (the parent's Owner could in principle change between the read and
-// the child's creation) is accepted and documented per FR-082: the field is
-// immutable after a session is created.
+// FR-050 allows at most one session shard at a time. Read the parent's
+// metadata under lockSession(parentID), release it completely, then acquire
+// lockSession(childID) to create the child. The two holds are sequential,
+// not nested. FR-082 accepts the gap between the read and create because
+// the parent's Owner is immutable after creation.
 //
 // This two-step "create, then patch under a second, later lockSession
 // acquisition" shape is not new to this store: NewChannelSession

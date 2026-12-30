@@ -116,6 +116,7 @@ func TestIntegration_RetroSweep180Split(t *testing.T) {
 	sessDir := t.TempDir()
 	sessStore, err := session.NewUnifiedStore(sessDir)
 	require.NoError(t, err, "NewUnifiedStore must succeed")
+	closeStoreAtCleanup(t, sessStore)
 
 	// Session file aged 100 days: should be DELETED by RetentionSweep(90)
 	staleSession := retroIT_createSessionFile(t, sessDir, "sess-aged", "2026-01-01.jsonl", 100*24*time.Hour)
