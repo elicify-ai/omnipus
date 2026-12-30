@@ -173,6 +173,7 @@
       "port": 6077,
       "specs": [
         "tests/e2e/chat-history-paging.cancelled-tool-reload.spec.ts",
+        "tests/e2e/tool-calls-together.spec.ts",
         "tests/e2e/chat-history-paging.reconnect-retention-retry.spec.ts",
         "tests/e2e/mcp-add.spec.ts",
         "tests/e2e/notifications-centre.spec.ts",
