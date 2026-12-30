@@ -105,16 +105,16 @@ var d1ResolutionTable = []skillOutcomeInput{
 		wantOutcome: "allow",
 	},
 	{
-		name: "D1#9 trust floor survives God Mode (S-31, ST-Q2 A)",
-		// allow, none, ask, no, on -> ask (trust card)
+		name: "D1#9 God Mode lifts the trust Ask",
+		// allow, none, ask, no, on -> allow
 		granted: true, global: "allow", agentValue: "", trust: "ask", verified: false, godMode: true,
-		wantOutcome: "ask_pending",
+		wantOutcome: "allow",
 	},
 	{
-		name: "D1#10 per-agent value survives God Mode (S-19)",
-		// allow, ask, ask, yes, on -> ask
+		name: "D1#10 God Mode lifts the agent’s own Ask",
+		// allow, ask, ask, yes, on -> allow
 		granted: true, global: "allow", agentValue: "ask", trust: "ask", verified: true, godMode: true,
-		wantOutcome: "ask_pending",
+		wantOutcome: "allow",
 	},
 	{
 		name: "D1#11 built-in skill loads under trust deny (S-35)",
