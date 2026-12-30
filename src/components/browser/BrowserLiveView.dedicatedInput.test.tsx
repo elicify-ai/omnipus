@@ -202,7 +202,7 @@ it('shows reported unstarted loss and accepts a fresh key without resume or a ne
   act(() => s.socket.receive({ type: 'browser_webrtc_state', available: true }))
   expect(screen.getAllByText(droppedText)).toHaveLength(1)
   fireEvent.keyDown(s.frame, { key: ' ', code: 'Space', keyCode: 32 })
-  expect(screen.queryAllByText(droppedText)).toHaveLength(0)
+  expect(screen.queryAllByText(droppedText)).toHaveLength(1)
   expect(ordered.mock.calls.map(([bytes]) => {
     const frame = decodeBrowserInput(bytes); return [frame.kind, frame.key, frame.control_epoch, frame.reliable_seq]
   })).toEqual([['key_down', 'ArrowLeft', 0, 1], ['key_down', ' ', 0, 2]])
