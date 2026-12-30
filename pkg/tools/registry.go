@@ -17,7 +17,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"time"
 
 	"github.com/elicify-ai/omnipus/pkg/audit"
 	"github.com/elicify-ai/omnipus/pkg/logger"
@@ -693,170 +692,11 @@ func (r *ToolRegistry) ExecuteWithContext(
 	channel, chatID string,
 	asyncCallback AsyncCallback,
 ) *ToolResult {
-	tool, ok := r.Get(name)
-	logArgs := args
-	if ok {
-		// Rejected secret-shaped inputs never enter the args log below.
-		if refusal := ToolArgumentRefusal(tool, args); refusal != nil {
-			return refusal
-		}
-		// r17 SR-3: the log carries the record copy; execution keeps args.
-		recorded, err := RecordArguments(tool, args)
-		if err != nil {
-			return RedactionRefusal(tool, err)
-		}
-		logArgs = recorded
-	}
-	logArgs, _ = LogArguments(tool, logArgs)
-	logger.InfoCF("tool", "Tool execution started",
-		map[string]any{
-			"tool": name,
-			"args": logArgs,
-		})
-
-	// Capture the registry's injected dependencies once, under a single read
-	// lock, so this execution sees a consistent snapshot and neither field
-	// races with its setter (SetAuditLogger / SetMediaStore, which both take
-	// the write lock). Deliberately one RLock for both, not one each.
-	r.mu.RLock()
-	auditLog := r.auditLogger
-	mediaStore := r.mediaStore
-	r.mu.RUnlock()
-
-	if !ok {
-		return unknownTool(name)
-	}
-
-	args, refusal := prepareArguments(tool, name, args)
+	call, refusal := r.prepareExecution(ctx, name, args, channel, chatID, true)
 	if refusal != nil {
 		return refusal
 	}
-
-	// Inject channel/chatID into ctx so tools read them via ToolChannel(ctx)/ToolChatID(ctx).
-	// Always inject — tools validate what they require.
-	ctx = WithToolContext(ctx, channel, chatID)
-
-	// If tool implements AsyncExecutor and callback is provided, use ExecuteAsync.
-	// The callback is a call parameter, not mutable state on the tool instance.
-	var result *ToolResult
-	invoked := false
-	start := time.Now()
-
-	// Use recover to catch any panics during tool execution
-	// This prevents tool crashes from killing the entire agent
-	func() {
-		defer func() {
-			if re := recover(); re != nil {
-				errMsg := fmt.Sprintf("Tool '%s' crashed with panic: %v", name, re)
-				logger.ErrorCF("tool", "Tool execution panic recovered",
-					map[string]any{
-						"tool":  name,
-						"panic": fmt.Sprintf("%v", re),
-					})
-				result = &ToolResult{
-					ForLLM:  errMsg,
-					ForUser: errMsg,
-					IsError: true,
-					Err:     fmt.Errorf("panic: %v", re),
-				}
-			}
-		}()
-
-		if asyncExec, ok := tool.(AsyncExecutor); ok && asyncCallback != nil {
-			logger.DebugCF("tool", "Executing async tool via ExecuteAsync",
-				map[string]any{
-					"tool": name,
-				})
-			invoked = true
-			result = asyncExec.ExecuteAsync(ctx, args, asyncCallback)
-		} else if family, ok := tool.(toolExecutor); ok {
-			invoked = true
-			result = family.ExecuteTool(ctx, tool, args)
-		} else {
-			invoked = true
-			result = tool.Execute(ctx, args)
-		}
-	}()
-
-	// Handle nil result (should not happen, but defensive)
-	if result == nil {
-		result = &ToolResult{
-			ForLLM:  fmt.Sprintf("Tool '%s' returned nil result unexpectedly", name),
-			ForUser: fmt.Sprintf("Tool '%s' returned nil result unexpectedly", name),
-			IsError: true,
-			Err:     fmt.Errorf("nil result from tool"),
-		}
-	}
-
-	// Own the per-call live fact rather than mutating a tool's reusable result.
-	ownedResult := *result
-	ownedResult.invoked = invoked
-	result = &ownedResult
-
-	// mediaStore is the snapshot taken at entry, not a fresh r.mediaStore
-	// read — see the capture block above.
-	result = normalizeToolResult(ctx, result, name, mediaStore, channel, chatID)
-
-	duration := time.Since(start)
-
-	// Log based on result type
-	if result.IsError {
-		logger.ErrorCF("tool", "Tool execution failed",
-			map[string]any{
-				"tool":     name,
-				"duration": duration.Milliseconds(),
-				"error":    result.ForLLM,
-			})
-	} else if result.Async {
-		logger.InfoCF("tool", "Tool started (async)",
-			map[string]any{
-				"tool":     name,
-				"duration": duration.Milliseconds(),
-			})
-	} else {
-		logger.InfoCF("tool", "Tool execution completed",
-			map[string]any{
-				"tool":          name,
-				"duration_ms":   duration.Milliseconds(),
-				"result_length": len(result.ContentForLLM()),
-			})
-	}
-
-	// SEC-15: Write structured audit entry for every tool execution.
-	// Audit logging is best-effort — errors are logged via slog but never
-	// propagate to the caller. The audit logger handles its own degraded-mode
-	// recovery internally.
-	if auditLog != nil {
-		agentID := ToolAgentID(ctx)
-		decision := audit.DecisionAllow
-		if result.IsError {
-			decision = audit.DecisionError
-		}
-		// UAT 2026-09-13 D-85: carry WHAT the call acted on (path, id,
-		// operation, property — the identifying keys only, never content) and
-		// which session it ran in, so an auditor can reconstruct which note
-		// changed and how, not merely that a tool ran. audit.SalientToolArgs
-		// owns the allowlist.
-		details := map[string]any{
-			"duration_ms": duration.Milliseconds(),
-		}
-		if salient := audit.SalientToolArgs(name, args); salient != nil {
-			details["args"] = salient
-		}
-		if err := auditLog.Log(&audit.Entry{
-			Event:     audit.EventToolCall,
-			Decision:  decision,
-			AgentID:   agentID,
-			SessionID: ToolTranscriptSessionID(ctx),
-			Tool:      name,
-			Details:   details,
-		}); err != nil {
-			slog.Error("SEC-15: audit log write failed for tool execution",
-				"tool", name, "agent", agentID, "error", err)
-		}
-	}
-
-	return result
+	return call.Finish(call.Invoke(asyncCallback))
 }
 
 // sortedToolNames returns tool names in sorted order for deterministic iteration.

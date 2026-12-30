@@ -42,7 +42,7 @@ var cancelHardAbortDelay = 3 * time.Second
 // the forced stop is abandoned (its later writes suppressed) and audited.
 // 3 s like every other stop wait (founder one-stop decision, 2026-10-05).
 // Declared as a var for the same test-shrinking reason as cancelHardAbortDelay.
-var cancelDetachDelay = 3 * time.Second
+var cancelDetachDelay = startedToolCutLimit
 
 // CancelScope identifies what to cancel.
 // At least one of SessionID or (Channel + ChatID) must be set; if both are
@@ -890,6 +890,7 @@ func (rc *agentLoopRequestCancel) scheduleEscalation() {
 			// something — the armed latch (if any) is this branch's own
 			// complete protection for whatever is still pending.
 		}
+		hardAt := time.Now()
 		if _, err := rc.interruptCancelTargets(true); err != nil {
 			slog.Warn("agent: RequestCancel: hard abort failed",
 				"session_id", rc.sessionID, "error", err)
@@ -907,8 +908,7 @@ func (rc *agentLoopRequestCancel) scheduleEscalation() {
 		// --- PHASE C: detach timer, measured from PHASE B's own hard abort →
 		// detach any turn CURRENTLY live in sessionID's tree (same fresh
 		// re-scan discipline as PHASE B; see above) ---
-		hardAt := time.Now()
-		time.AfterFunc(detachDelay, func() {
+		time.AfterFunc(time.Until(hardAt.Add(detachDelay)), func() {
 			defer func() {
 				if r := recover(); r != nil {
 					slog.Error("agent: RequestCancel: timer panic",

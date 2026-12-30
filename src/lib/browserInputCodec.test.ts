@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { decodeBrowserInput, encodeBrowserInput } from './browserInputCodec'
 
-const golden = Uint8Array.from([79,66,73,2,7,0,132,11,0,1,0,97,0,0,0,0,0,0,240,63,0,0,0,0,0,0,0,0,0,0,0,0,0,0,240,63,0,0,0,0,0,0,0,0])
-const frame = { type: 'browser_input' as const, kind: 'text' as const, text: 'a', input_epoch: 1, control_epoch: 0, reliable_seq: 1, gesture_barrier: 0 }
+const golden = Uint8Array.from([79,66,73,2,7,0,132,27,0,1,0,97,0,0,0,0,0,0,240,63,0,0,0,0,0,0,0,0,0,0,0,0,0,0,240,63,0,0,0,0,0,0,0,0,2,0,116,49])
+const frame = { type: 'browser_input' as const, kind: 'text' as const, text: 'a', input_epoch: 1, control_epoch: 0, reliable_seq: 1, gesture_barrier: 0, tab_id: 't1' }
+const tabIdBit = 1 << 20 // browser-input-binary-v2.md; after all previously assigned fields
+const tabBytes = [2,0,116,49] // uint16 LE byte length, then UTF-8 't1'
 describe('input binary v2', () => {
   it('matches the independent documented golden vector in both directions', () => {
     expect(encodeBrowserInput(frame)).toEqual(golden)
@@ -41,9 +43,9 @@ it.each([
  ['input_epoch',15,1], ['control_epoch',16,1], ['reliable_seq',17,1],
  ['hover_seq',18,1], ['gesture_barrier',19,1],
 ] as const)('assigns %s its independent v2 bit', (field, bit, value) => {
- const mask = 2 ** bit
- const bytes = Uint8Array.from([79,66,73,2,7,mask & 255,(mask >>> 8) & 255,(mask >>> 16) & 255,0,...(typeof value === 'string' ? [1,0,97] : [0,0,0,0,0,0,240,63])])
- const expected = { type: 'browser_input' as const, kind: 'text' as const, [field]: value }
+ const mask = (2 ** bit) | tabIdBit
+ const bytes = Uint8Array.from([79,66,73,2,7,mask & 255,(mask >>> 8) & 255,(mask >>> 16) & 255,0,...(typeof value === 'string' ? [1,0,97] : [0,0,0,0,0,0,240,63]), ...tabBytes])
+ const expected = { type: 'browser_input' as const, kind: 'text' as const, tab_id: 't1', [field]: value }
  expect(decodeBrowserInput(bytes)).toEqual(expected)
  expect(encodeBrowserInput(expected)).toEqual(bytes)
 })
@@ -55,15 +57,15 @@ it.each([
 ] as const)('rejects retired %s at bit %i on decode and encode', (field, bit, value, payload) => {
   const mask = 2 ** bit
   const bytes = Uint8Array.from([79,66,73,2,7,0,mask >>> 8,0,0,...payload])
-  const withRetiredField = { type: 'browser_input' as const, kind: 'text' as const, [field]: value }
+  const withRetiredField = { type: 'browser_input' as const, kind: 'text' as const, tab_id: 't1', [field]: value }
   expect(() => decodeBrowserInput(bytes)).toThrow('Invalid browser input binary packet')
   expect(() => encodeBrowserInput(withRetiredField)).toThrow('Invalid browser input binary packet')
 })
 
 it('preserves leading U+FEFF and an explicitly empty text field', () => {
  for (const [text, payload] of [['\uFEFFa', [4,0,239,187,191,97]], ['', [0,0]]] as const) {
-  const expected = { type: 'browser_input' as const, kind: 'text' as const, text }
-  const bytes = Uint8Array.from([79,66,73,2,7,0,4,0,0,...payload])
+  const expected = { type: 'browser_input' as const, kind: 'text' as const, text, tab_id: 't1' }
+  const bytes = Uint8Array.from([79,66,73,2,7,0,4,tabIdBit >>> 16,0,...payload, ...tabBytes])
   expect(decodeBrowserInput(bytes)).toEqual(expected)
   expect(encodeBrowserInput(expected)).toEqual(bytes)
  }
