@@ -509,6 +509,9 @@ type turnState struct {
 	// Transcript recording fields (nil transcriptStore disables recording)
 	transcriptSessionID string
 	transcriptStore     *session.UnifiedStore
+	nativeChatWrites    atomic.Bool // explicit opt-in belongs to the native turn
+	saveBoundaryPassed  atomic.Bool // closes opt-in for later terminal writes
+	saveBoundaryErr     error       // owned by the turn finalizer
 
 	// pendingFallbackNotes holds this turn's queued fallback-note transcript
 	// entries (provider-messages §7.4): queued by
