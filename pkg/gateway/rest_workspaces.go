@@ -28,6 +28,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/fileutil"
 	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/omnpkg"
+	"github.com/elicify-ai/omnipus/pkg/sandbox"
 	"github.com/elicify-ai/omnipus/pkg/session"
 	systools "github.com/elicify-ai/omnipus/pkg/sysagent/tools"
 	"github.com/elicify-ai/omnipus/pkg/task"
@@ -1636,6 +1637,7 @@ type restAPIHandleWorkspaceDelete struct {
 	installRunning     bool // the reason: an installation is running there
 	mainsReleaseFailed bool
 	loginsRemoveFailed bool
+	previewStopWarning string
 	// expectedRevision is the combined revision an import's Undo expects
 	// (B6 D6-11); "" for every ordinary delete. checkBeforeRemoval compares
 	// it inside removeRecord's LockID hold.
@@ -1768,6 +1770,16 @@ func (rd *restAPIHandleWorkspaceDelete) removeRecord(guard *omnpkg.UndoGuard) bo
 
 // releaseRuntimeResources releases heartbeat jobs, sessions, and mailboxes after the record is gone.
 func (rd *restAPIHandleWorkspaceDelete) releaseRuntimeResources() {
+	if rd.a.devServers != nil {
+		if err := rd.a.devServers.StopWorkspace(rd.id); err != nil {
+			rd.previewStopWarning = "a development preview may still be running. End it on the computer running Omnipus."
+			if errors.Is(err, sandbox.ErrDevServerStillRunning) {
+				rd.previewStopWarning = "a development preview is still running. End it on the computer running Omnipus."
+			}
+			logsafeWarn("workspace delete: preview stop not confirmed", "workspace_id", rd.id, "error", err)
+		}
+	}
+
 	// Best-effort cascade (order preserved from before this restructure):
 	// (1) heartbeat cron jobs → (2) heartbeat sessions →
 	// (3) mailboxes → (4) workspace directory. Milestones (formerly step 3)
@@ -2040,6 +2052,9 @@ func (rd *restAPIHandleWorkspaceDelete) auditAndRespond() {
 		if rd.placesRemoveFailed && stage != "remove_installed_programs" {
 			msg += ". Its installed programs or document cache could not be fully removed either" + placesReason
 		}
+		if rd.previewStopWarning != "" {
+			msg += "; " + rd.previewStopWarning
+		}
 		writeJSON(rd.w, http.StatusInternalServerError, gen.ConfigurationMutationState{
 			PersistenceStatus: gen.ConfigurationMutationStatePersistenceStatusPartial,
 			ActivationStatus:  gen.ConfigurationMutationStateActivationStatusNotAttempted,
@@ -2050,7 +2065,13 @@ func (rd *restAPIHandleWorkspaceDelete) auditAndRespond() {
 		})
 		return
 	}
+	var message *string
+	if rd.previewStopWarning != "" {
+		msg := "Workspace deleted, but " + rd.previewStopWarning
+		message = &msg
+	}
 	writeJSON(rd.w, http.StatusOK, gen.ConfigurationMutationState{
+		Message:           message,
 		PersistenceStatus: gen.ConfigurationMutationStatePersistenceStatusComplete,
 		ActivationStatus:  gen.ConfigurationMutationStateActivationStatusActive,
 		Revision:          workspace.EmptyRevision(),

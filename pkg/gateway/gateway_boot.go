@@ -775,6 +775,7 @@ func (stg *setupAndStartServicesState) wireInteractiveServices() (*services, boo
 	// Dev mode requires the DevServerRegistry; the tool itself gates to Linux.
 	servedSubdirs := agent.NewServedSubdirs()
 	devServers := sandbox.NewDevServerRegistry()
+	devServers.SetWorkspaceLookup(func(id string) bool { return workspace.Exists(stg.homePath, id) })
 	stg.runningServices.servedSubdirs = servedSubdirs
 	stg.runningServices.devServers = devServers
 
