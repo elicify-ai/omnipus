@@ -64,16 +64,13 @@ func (t *UploadFileTool) Execute(ctx context.Context, args map[string]any) *tool
 	}
 	// The pool never closes a browser in which a call runs.
 	defer mgr.EnterCall()()
-	if result := controlledResult(ctx, mgr, key, owner, t.Name(), &t.browserAudit); result != nil {
-		return result
-	}
 	deferred, release := leaseWrite(ctx, mgr, key, owner, tools.ToolAgentID(ctx), t.Name())
 	if deferred != nil {
 		return deferred
 	}
 	defer release()
 
-	pageOrigin := hostOfActiveTab(mgr, sid)
+	pageOrigin := hostOfChatTab(ctx, mgr, sid)
 	t.recordBrowserAction(ctx, key, owner, t.Name(), pageOrigin)
 
 	files, refusal := readableFiles(ctx, t.Name(), fileAccess{agentHome: t.agentHome, restrict: t.restrict}, paths)
@@ -90,7 +87,7 @@ func (t *UploadFileTool) Execute(ctx context.Context, args map[string]any) *tool
 	defer cancel()
 
 	result := map[string]any{"success": true}
-	taken := func() bool { return personTookWheel(ctx, mgr, key, owner) }
+	taken := mgr.personActsAfter(sid)
 	want := lookForField
 	if drop {
 		want = lookToAct
@@ -116,7 +113,7 @@ func (t *UploadFileTool) Execute(ctx context.Context, args map[string]any) *tool
 		for _, f := range files {
 			t.recordUploadDecision(ctx, key, owner, f.resolved, pageOrigin, decision, reason, err.Error())
 		}
-		if stopped := stoppedByPerson(ctx, mgr, key, owner, t.Name(), &t.browserAudit, err); stopped != nil {
+		if stopped := stoppedByPerson(t.Name(), err); stopped != nil {
 			return stopped
 		}
 		return tools.ErrorResult(c.inputError(sid, t.Name(), "the upload", loc, sent, err))
