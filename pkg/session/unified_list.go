@@ -375,7 +375,13 @@ func (us *UnifiedStore) DeleteSession(sessionID string) error {
 	if err := validateSessionID(sessionID); err != nil {
 		return err
 	}
-	h := us.lockSession(sessionID)
+	owner := us.historyOwner(sessionID)
+	owner.mu.Lock()
+	defer owner.mu.Unlock()
+	h, drainErr := us.lockDrainedChat(sessionID)
+	if drainErr != nil {
+		return drainErr
+	}
 	defer h.Unlock()
 
 	dir := filepath.Join(us.baseDir, sessionID)

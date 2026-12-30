@@ -27,46 +27,102 @@ type ContextWindowStore interface {
 }
 
 func (us *UnifiedStore) CommitWindow(ctx context.Context, key string, before, after memory.WindowState) error {
-	return us.backend.CommitWindow(ctx, key, before, after)
+	return us.commitChatWindow(ctx, key, before, after, false)
 }
+
 func (us *UnifiedStore) RestoreWindow(ctx context.Context, key string, before, after memory.WindowState) error {
-	return us.backend.RestoreWindow(ctx, key, before, after)
+	return us.commitChatWindow(ctx, key, before, after, true)
+}
+
+func (us *UnifiedStore) commitChatWindow(ctx context.Context, key string, before, after memory.WindowState, restore bool) error {
+	w, err := us.beginChatWrite(ctx, key, false)
+	if err != nil {
+		return err
+	}
+	return w.finish(ctx, us.backend.commitWindowLocked(key, before, after, restore, &w.batch))
 }
 
 func (us *UnifiedStore) RollbackWindow(ctx context.Context, key string, start memory.WindowState) error {
-	return us.backend.RollbackWindow(ctx, key, start)
+	w, err := us.beginChatWrite(ctx, key, false)
+	if err != nil {
+		return err
+	}
+	return w.finish(ctx, us.backend.rollbackWindowLocked(key, start, &w.batch))
 }
 
 func (us *UnifiedStore) WindowView(ctx context.Context, key string) (WindowView, error) {
-	return us.backend.WindowView(ctx, key)
+	if err := ctx.Err(); err != nil {
+		return WindowView{}, err
+	}
+	store, err := us.archiveStore(owningSessionID(key))
+	if err != nil {
+		return WindowView{}, err
+	}
+	gate := us.backend.chatGate(key)
+	gate.Lock()
+	if saveErr := us.saver.failure(store); saveErr != nil {
+		gate.Unlock()
+		return WindowView{}, saveErr
+	}
+	if !us.saver.enterWriter() {
+		gate.Unlock()
+		return WindowView{}, errChatStorageClosing
+	}
+	var batch chatSaveBatch
+	view, err := us.backend.viewLocked(key, &batch)
+	if err != nil || batch.empty() {
+		us.saver.leaveWriter()
+		gate.Unlock()
+		return view, err
+	}
+	state, cut, err := us.saver.admit(store, batch, true)
+	us.saver.leaveWriter()
+	gate.Unlock()
+	if err != nil {
+		return WindowView{}, err
+	}
+	if err := us.saver.wait(ctx, state, cut); err != nil {
+		return WindowView{}, err
+	}
+	return view, nil
 }
 
 func (us *UnifiedStore) AppendModelMessage(ctx context.Context, key string, in ModelAppend) (ModelSlot, WindowView, error) {
-	us.prepareHistoryAppend(owningSessionID(key))
-	// Effects design D2: a model append is a write to the session archive, so it
-	// takes the session shard first (shard, then backend, then store lock).
-	h := us.lockSession(owningSessionID(key))
-	defer h.Unlock()
-	return us.backend.AppendModelMessage(ctx, key, in)
-}
-
-func (us *UnifiedStore) PlaceSavedInput(ctx context.Context, key string, source ArchiveAddress) (ModelSlot, WindowView, error) {
-	us.prepareHistoryAppend(owningSessionID(key))
-	// Effects design D2: a model append is a write to the session archive, so it
-	// takes the session shard first (shard, then backend, then store lock).
-	sessionID := owningSessionID(key)
-	h := us.lockSession(sessionID)
-	defer h.Unlock()
-	fromOrdinal, indexed, err := us.savedInputFromOrdinalLocked(sessionID, source)
+	w, err := us.beginChatWrite(ctx, key, true)
 	if err != nil {
 		return ModelSlot{}, WindowView{}, err
 	}
-	if !indexed {
-		return us.backend.PlaceSavedInput(ctx, key, source)
+	slot, view, err := us.backend.appendModelAndViewLocked(key, in, &w.batch)
+	if err = w.finish(ctx, err); err != nil {
+		return ModelSlot{}, WindowView{}, err
 	}
-	slot, view, err := us.backend.placeSavedInput(ctx, key, source, fromOrdinal)
-	if err == nil || errors.Is(err, ErrAlreadyConsumed) {
-		// Placed now or earlier: it leaves the pending directory either way.
+	return slot, view, nil
+}
+
+func (us *UnifiedStore) PlaceSavedInput(ctx context.Context, key string, source ArchiveAddress) (ModelSlot, WindowView, error) {
+	sessionID := owningSessionID(key)
+	w, err := us.beginChatWrite(ctx, key, true)
+	if err != nil {
+		return ModelSlot{}, WindowView{}, err
+	}
+	fromOrdinal, indexed, err := us.savedInputFromOrdinalLocked(sessionID, source)
+	if err != nil {
+		w.unlock()
+		return ModelSlot{}, WindowView{}, err
+	}
+	if !indexed {
+		fromOrdinal = 0
+	}
+	slot, view, err := us.backend.placeSavedInputLocked(key, source, fromOrdinal, &w.batch)
+	if saveErr := w.finish(context.Background(), err); saveErr != nil && !errors.Is(saveErr, ErrAlreadyConsumed) {
+		return ModelSlot{}, WindowView{}, saveErr
+	}
+	if indexed {
+		h := us.lockSession(sessionID)
+		defer h.Unlock()
+		if _, metaErr := us.readMetaLocked(sessionID); metaErr != nil {
+			return ModelSlot{}, WindowView{}, metaErr
+		}
 		if retireErr := us.retireSavedInputByAddressLocked(sessionID, source); retireErr != nil {
 			return slot, view, errors.Join(err, retireErr)
 		}

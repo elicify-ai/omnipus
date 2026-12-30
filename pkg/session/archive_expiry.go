@@ -326,8 +326,9 @@ func (b *archiveBackend) expireSession(sessionID string, retentionDays int) (Exp
 	if retentionDays <= 0 {
 		return ExpiryNotice{}, nil
 	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
+	gate := b.chatGate(sessionID)
+	gate.Lock()
+	defer gate.Unlock()
 	store, err := b.store(sessionID)
 	if err != nil {
 		return ExpiryNotice{}, err
@@ -371,7 +372,7 @@ func expiryNoteText(newSkip, n int) string {
 // advancePastExpiredLocked moves meta.Skip to the first retained COMPLETE model
 // slot after the last live slot whose record is gone, and drops an anchor whose
 // record is gone. A slot is gone only when its partition is provably absent; any
-// other failure returns an error and changes nothing. b.mu must be held.
+// other failure returns an error and changes nothing. the chat gate must be held.
 func (b *archiveBackend) advancePastExpiredLocked(key string, store *ArchiveDayStore) (windowExpiry, error) {
 	meta, err := b.loadMetaLocked(key)
 	if err != nil {

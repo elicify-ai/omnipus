@@ -289,22 +289,33 @@ func (us *UnifiedStore) ReadTranscript(sessionID string) ([]TranscriptEntry, err
 // the addressed archive (session-core Decision D; the .context backend is gone)
 // and forwards its error (#1178, amendment §4.2).
 func (us *UnifiedStore) AddMessage(sessionKey, role, content string) error {
-	h := us.lockSession(owningSessionID(sessionKey))
-	defer h.Unlock()
-	return us.backend.AddMessage(sessionKey, role, content)
+	return us.AddFullMessage(sessionKey, providers.Message{Role: role, Content: content})
 }
 
-// AddFullMessage implements SessionStore — appends a complete message to the
-// addressed archive and forwards its error (#1178, amendment §4.2).
+// AddFullMessage appends one complete legacy model message strictly.
 func (us *UnifiedStore) AddFullMessage(sessionKey string, msg providers.Message) error {
-	h := us.lockSession(owningSessionID(sessionKey))
-	defer h.Unlock()
-	return us.backend.AddFullMessage(sessionKey, msg)
+	return us.AddFullMessageContext(context.Background(), sessionKey, msg)
+}
+
+// AddFullMessageContext admits the same legacy model record with an explicit save mode.
+func (us *UnifiedStore) AddFullMessageContext(ctx context.Context, sessionKey string, msg providers.Message) error {
+	w, err := us.beginChatWrite(ctx, sessionKey, true)
+	if err != nil {
+		return err
+	}
+	_, err = us.backend.appendLegacyLocked(sessionKey, msg, &w.batch)
+	return w.finish(ctx, err)
 }
 
 // GetHistory implements SessionStore — returns the live model window.
 func (us *UnifiedStore) GetHistory(sessionKey string) []providers.Message {
-	return us.backend.GetHistory(sessionKey)
+	view, err := us.WindowView(context.Background(), sessionKey)
+	if err != nil {
+		slog.Error("archive_backend: get history", "key", sessionKey, "error", err)
+		return []providers.Message{}
+	}
+	msgs, _ := view.History()
+	return msgs
 }
 
 // Projection implements SessionStore.
@@ -315,7 +326,15 @@ func (us *UnifiedStore) Projection(sessionKey string) memory.ProjectionMeta {
 // SetProjectionState implements SessionStore and forwards the backend's
 // validation, metadata-read or metadata-write error (#1178, amendment §4.2).
 func (us *UnifiedStore) SetProjectionState(sessionKey string, pk memory.ProjectionKey, state memory.ProjectionState) error {
-	return us.backend.SetProjectionState(sessionKey, pk, state)
+	if err := validateArchiveProjection(pk, state); err != nil {
+		return err
+	}
+	ctx := context.Background()
+	w, err := us.beginChatWrite(ctx, sessionKey, false)
+	if err != nil {
+		return err
+	}
+	return w.finish(ctx, us.backend.setProjectionLocked(sessionKey, pk, state, &w.batch))
 }
 
 // ReadArchive implements SessionStore — returns the full archived log for
