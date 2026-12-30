@@ -55,6 +55,7 @@ import { useChatStore, makeBucketMessages } from '@/store/chat'
 import type { ChatMessage, PositionedToolCall } from '@/store/chat'
 import { useSessionStore } from '@/store/session'
 import { useConnectionStore } from '@/store/connection'
+import { useChatPreferencesStore } from '@/store/chatPreferences'
 import type { DelegationFailure } from '@/lib/api/generated/asyncapi-types'
 
 vi.mock('@assistant-ui/react', async () => (await import('@/test/assistantUiMock')).createAssistantUiMock({
@@ -260,6 +261,12 @@ function ownText(el: HTMLElement): string {
     .trim()
 }
 
+// Notifications spec §12.2 row L6 (D75 a): at Normal a
+// tool row is a name-only line, so the checks of the full row run at Verbose.
+beforeEach(() => {
+  useChatPreferencesStore.setState({ detailLevel: 'verbose' })
+})
+
 describe('R2-4 — harness controls: the screen shows a saved row, and the generic badge is detectable in it', () => {
   it('a saved bash call renders its dedicated block (the harness can show a saved row at all)', async () => {
     seedSavedCall('bash', { command: 'git status --porcelain' }, { result: 'M file.go\n' })
@@ -289,6 +296,7 @@ describe('R2-4 / D1 — a saved task call on the real ChatScreen is the task car
     expect(within(card).getByTestId('task-tool-schedule').textContent ?? '').toMatch(/berlin/i)
     expect(card.textContent ?? '').toContain('Weekly report')
     expect(screen.queryByTestId('tool-call-badge')).toBeNull()
+    expect(screen.queryByTestId('tool-call-compact-line')).toBeNull()
   })
 
   it('update_task: "I updated the task"', async () => {
@@ -300,6 +308,7 @@ describe('R2-4 / D1 — a saved task call on the real ChatScreen is the task car
     await renderScreen()
     expect((within(screen.getByTestId('task-tool-card')).getByTestId('task-tool-verb').textContent ?? '').trim()).toBe('I updated the task')
     expect(screen.queryByTestId('tool-call-badge')).toBeNull()
+    expect(screen.queryByTestId('tool-call-compact-line')).toBeNull()
   })
 
   it('run_task: "I started the task"; a result that says the task was already running says so instead', async () => {
@@ -311,6 +320,7 @@ describe('R2-4 / D1 — a saved task call on the real ChatScreen is the task car
     await renderScreen()
     expect((within(screen.getByTestId('task-tool-card')).getByTestId('task-tool-verb').textContent ?? '').trim()).toBe('I started the task')
     expect(screen.queryByTestId('tool-call-badge')).toBeNull()
+    expect(screen.queryByTestId('tool-call-compact-line')).toBeNull()
   })
 
   it('run_task whose result says it was already running: "The task is already running"', async () => {
@@ -322,6 +332,7 @@ describe('R2-4 / D1 — a saved task call on the real ChatScreen is the task car
     await renderScreen()
     expect((within(screen.getByTestId('task-tool-card')).getByTestId('task-tool-verb').textContent ?? '').trim()).toBe('The task is already running')
     expect(screen.queryByTestId('tool-call-badge')).toBeNull()
+    expect(screen.queryByTestId('tool-call-compact-line')).toBeNull()
   })
 
   it('delete_task: "I deleted the task"', async () => {
@@ -329,6 +340,7 @@ describe('R2-4 / D1 — a saved task call on the real ChatScreen is the task car
     await renderScreen()
     expect((within(screen.getByTestId('task-tool-card')).getByTestId('task-tool-verb').textContent ?? '').trim()).toBe('I deleted the task')
     expect(screen.queryByTestId('tool-call-badge')).toBeNull()
+    expect(screen.queryByTestId('tool-call-compact-line')).toBeNull()
   })
 })
 
@@ -350,6 +362,7 @@ describe('R2-4 / D5 + D8 — a saved failed task call on the real ChatScreen', (
     expect(screen.queryByTestId('task-tool-link-open'), NO_LINK_WHY).toBeNull()
     expect(screen.queryByText(NO_REASON_RE)).toBeNull()
     expect(screen.queryByTestId('tool-call-badge')).toBeNull()
+    expect(screen.queryByTestId('tool-call-compact-line')).toBeNull()
     expect(screen.queryByTestId('task-tool-schedule')).toBeNull()
     expect(screen.queryByText(SUCCESS_HEADING_RE)).toBeNull()
   }
@@ -402,6 +415,7 @@ describe('R2-4 / D5 + D8 — a saved failed task call on the real ChatScreen', (
     expect(screen.queryByText(/^I couldn't update the task\. /)).toBeNull()
     expect(screen.queryByTestId('task-tool-card')).toBeNull()
     expect(screen.queryByTestId('tool-call-badge')).toBeNull()
+    expect(screen.queryByTestId('tool-call-compact-line')).toBeNull()
     // RE-AIMED (CA ruling 2026-12-04): no error and no result — no workspace
     // anywhere — so no link (WORKSPACE_ARGS' ws_1 is never a fallback).
     expect(screen.queryByTestId('task-tool-link-open'), NO_LINK_WHY).toBeNull()
@@ -461,6 +475,7 @@ describe('RE-AIMED — a saved call whose result names no workspace draws no lin
       const sentence = screen.getByText(reason, { exact: false })
       expect(sentence.closest('[role="alert"]'), 'the reason sits in the catalogued error region').not.toBeNull()
       expect(screen.queryByTestId('tool-call-badge')).toBeNull()
+      expect(screen.queryByTestId('tool-call-compact-line')).toBeNull()
     },
   )
 
@@ -472,6 +487,7 @@ describe('RE-AIMED — a saved call whose result names no workspace draws no lin
       const sentence = screen.getByText(`I couldn't ${verb} the task, and no reason was given. Try again.`)
       expect(sentence.closest('[role="alert"]')).not.toBeNull()
       expect(screen.queryByTestId('tool-call-badge')).toBeNull()
+      expect(screen.queryByTestId('tool-call-compact-line')).toBeNull()
       expectNoTaskLinks()
     },
   )
@@ -491,6 +507,7 @@ describe('RE-AIMED — a saved call whose result names no workspace draws no lin
       ).toBeNull()
       expect(within(card).queryByTestId('task-tool-link-calendar')).toBeNull()
       expect(screen.queryByTestId('tool-call-badge')).toBeNull()
+      expect(screen.queryByTestId('tool-call-compact-line')).toBeNull()
     },
   )
 })
@@ -512,6 +529,7 @@ describe('RE-AIMED — a saved failed call whose result carries no workspace off
     expect(screen.queryByTestId('task-tool-link-calendar'), 'a failed call has no calendar link').toBeNull()
     expect(screen.queryByText(/open calendar/i), 'a failed call says nothing about opening the calendar').toBeNull()
     expect(screen.queryByTestId('tool-call-badge')).toBeNull()
+    expect(screen.queryByTestId('tool-call-compact-line')).toBeNull()
     // RE-AIMED-36 fix (lead 06:20Z): the removed `actions toEqual(['Open tasks'])`
     // was the only pin of the card's whole action list — restore it for the
     // workspace-less failure card. Oracle (never the implementation): the ruling
@@ -664,5 +682,6 @@ describe('Round 6 / R3-3 — a full stop closes every schedule line, saved, on t
     expect(schedule, 'R3-3: one full stop closes the schedule line').toMatch(/[^.]\.$/)
     expect(schedule).toBe(line)
     expect(screen.queryByTestId('tool-call-badge')).toBeNull()
+    expect(screen.queryByTestId('tool-call-compact-line')).toBeNull()
   })
 })

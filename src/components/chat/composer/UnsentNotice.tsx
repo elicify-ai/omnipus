@@ -19,7 +19,9 @@ import { Button } from '@/components/ui/button'
 import { CopyButton } from '@/components/ui/copy-button'
 import { DisclosureRow } from '@/components/ui/disclosure-row'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
-import { fetchAgents, fetchSessions, fetchWorkspaces, type Session } from '@/lib/api'
+import { fetchAgents, type Session } from '@/lib/api'
+import { sessionsQueryOptions } from '@/lib/sessionQueries'
+import { activeWorkspacesQueryOptions } from '@/lib/workspaceQueries'
 import { sessionDisplayTitle } from '@/lib/nav/sessionDisplayTitle'
 import { SEND_TEXT, currentSendCapability } from '@/lib/bound-send'
 import { subscribeConnectionEvents } from '@/lib/ws'
@@ -90,8 +92,8 @@ function preview(text: string): string {
 
 function useNames() {
   const { data: agents = [] } = useQuery({ queryKey: ['agents'], queryFn: fetchAgents, staleTime: 30_000 })
-  const { data: workspaces = [] } = useQuery({ queryKey: ['workspaces'], queryFn: () => fetchWorkspaces(), staleTime: 30_000 })
-  const { data: sessions = [] } = useQuery({ queryKey: ['sessions'], queryFn: () => fetchSessions(), staleTime: 15_000 })
+  const { data: workspaces = [] } = useQuery({ ...activeWorkspacesQueryOptions, staleTime: 30_000 })
+  const { data: sessions = [] } = useQuery(sessionsQueryOptions)
   return {
     agent: (id: string | null) => agents.find((a) => a.id === id)?.name ?? id ?? 'the agent',
     workspace: (id: string | null) => workspaces.find((w) => w.id === id)?.name ?? id ?? 'this workspace',
@@ -152,7 +154,7 @@ function useRows(openKey: string, unsupported: boolean): Row[] {
     if (key === openKey) continue
     rows.push({
       id: `queued-${queued.id}`,
-      title: `New chat with ${names.agent(sub.agentId)}, not saved yet`,
+      title: isNewChatKey(key) ? `New chat with ${names.agent(sub.agentId)}, not saved yet` : names.chat(key),
       text: queued.content,
       lines: [],
       actions: ['openAndSend', 'copy', 'discard'],
@@ -171,13 +173,15 @@ function useRows(openKey: string, unsupported: boolean): Row[] {
 function openRow(row: Row, sessionOf: (id: string) => Session | undefined): void {
   const session = useSessionStore.getState()
   const pending = useChatStore.getState().pendingFirstSend
-  if (row.queued) {
+  if (row.queued && isNewChatKey(canonical(row.queued.key))) {
     // 4.11: re-enter K with its original workspace and agent; the queue then drains it.
     enterNewChat(row.queued.workspaceId, row.queued.agentId, undefined, row.queued.key)
     useChatStore.getState().drainOutboundQueue()
     return
   }
-  if (!row.item) {
+  // A waiting message whose chat is saved by now opens that chat, which then sends it.
+  const source = row.queued ?? row.item
+  if (!source) {
     const key = pending?.payload.origin?.new_chat_key
     if (!pending || !key) return
     const info = useChatStore.getState().draftState.newChats[key]
@@ -189,13 +193,13 @@ function openRow(row: Row, sessionOf: (id: string) => Session | undefined): void
     }
     return
   }
-  const key = canonical(row.item.key)
+  const key = canonical(source.key)
   if (isNewChatKey(key)) {
     const info = useChatStore.getState().draftState.newChats[key]
-    enterNewChat(info?.workspaceId ?? row.item.workspaceId, info?.agentId ?? row.item.agentId, undefined, key)
+    enterNewChat(info?.workspaceId ?? source.workspaceId, info?.agentId ?? source.agentId, undefined, key)
   } else {
     const saved = sessionOf(key)
-    openSavedChat({ sessionId: key, workspaceId: row.item.workspaceId ?? saved?.workspace_id ?? null, type: saved?.type, title: saved?.title }, row.item.agentId ?? session.activeAgentId ?? undefined)
+    openSavedChat({ sessionId: key, workspaceId: source.workspaceId ?? saved?.workspace_id ?? null, type: saved?.type, title: saved?.title }, source.agentId ?? session.activeAgentId ?? undefined)
   }
 }
 

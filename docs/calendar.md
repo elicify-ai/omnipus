@@ -43,7 +43,7 @@ Leaving Repeat on Does not repeat, with a time set, creates a one-time task that
 ## How to edit or stop a series
 
 1. In Week or Day, click a chip of the series to open its editor. For a rule-based repeating series, **Upcoming** appears only when future occurrences have loaded. In Month, switch to Week or Day first; clicking a date creates a new event.
-2. Change the title or the agent and save. The schedule stays untouched.
+2. Change the title or the agent and save. Changing only the title or agent leaves the saved schedule intact. Date, time and repetition are saved together.
 3. Change the repeat rule or date/time and save. This starts a fresh occurrence count. A rule-only change to an existing series anchors it at now; a date/time change uses the date/time you selected. The editor warns about restarting the count before you save.
 4. To end a series, edit it and set the end to On date or After N occurrences.
 
@@ -108,6 +108,7 @@ A scheduled task that finishes or fails notifies you and pops up by default. A m
   - Each of these cases is recorded as a warning in the audit log, with the task and a short reason, such as `task_unreadable`, `dispatch_failed`, `agent_missing` or `task_deleted`. The full error is in the gateway log.
 - A fire that came due while the server was down is marked **missed** on the Calendar (in the occurrence's chip status), so the gap is visible instead of silent. One record per missed instant, at most the 20 most recent per task per boot; the run itself is never replayed. A one-time task's missed fire shows on the task's run history (the Calendar grid renders recurring schedules).
 - If the task was created in a chat app such as Telegram, Omnipus also sends one line to that chat for each day it recorded as missed. It tries this once, at the next start. Tasks created in the web chat get no message; look at the Calendar.
+- A one-time run that a restart interrupted runs again. If that run makes pictures with `create_image`, it may make them again, and your image provider may charge them again.
 - A failed run does not stop the series. The next occurrence fires anyway; the failure is shown on its Week/Day chip.
 - The fastest repeat is once a minute.
 - Monthly on day 29, 30, or 31 lands on the last day of shorter months, so nothing is skipped in February.

@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -28,6 +29,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/knowledge"
 	"github.com/elicify-ai/omnipus/pkg/plan"
 	"github.com/elicify-ai/omnipus/pkg/steer"
+	"github.com/elicify-ai/omnipus/pkg/tools/browser"
 )
 
 // Round 7 (REVIEW-mainfix-r6): the remaining client-visible causes. Same rule as
@@ -69,18 +71,34 @@ func TestR7_F1_HealthReloadDegradedReasonIsFixedText(t *testing.T) {
 
 // F1: a failed browser attach is reported as classified fixed text.
 func TestR7_F1_BrowserAttachFailureMessageIsFixedText(t *testing.T) {
-	for name, cause := range map[string]error{
-		"path and OS error": errors.New("browser: profile launch lock /secret/home/browser/profile/.lock: permission denied"),
-		"timeout":           errors.New("capture: timed out after 20s waiting for /secret/home/tab"),
+	for name, tc := range map[string]struct {
+		cause error
+		want  string
+	}{
+		"path and OS error": {
+			cause: errors.New("browser: profile launch lock /secret/home/browser/profile/.lock: permission denied"),
+			want:  "The browser could not be started or attached. Check disk space and permissions; details are in the server log.",
+		},
+		"timeout": {
+			cause: errors.New("capture: timed out after 20s waiting for /secret/home/tab"),
+			want:  "The browser did not respond in time. Try again; details are in the server log.",
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			msg := browserAttachFailureMessage(cause)
-			assert.Contains(t, msg, "browser_attach failed", "the failure is still reported")
+			msg := browserAttachFailureMessage(tc.cause)
+			assert.Equal(t, tc.want, msg, "the failure is still reported")
 			r5AssertClean(t, msg, "secret", ".lock", "profile")
 		})
 	}
 	assert.Contains(t, browserAttachFailureMessage(context.DeadlineExceeded), "did not respond in time",
 		"a timeout keeps its class")
+
+	restart := fmt.Errorf("browser live: cannot resolve session %q: %w", "/secret/home", browser.ErrBrowserRestarting)
+	msg := browserAttachFailureMessage(restart)
+	assert.Equal(t, "The browser was restarting. Try again; details are in the server log.", msg,
+		"a wrapped restart keeps its class")
+	assert.NotContains(t, msg, "disk space", "a restart is not a storage failure")
+	r5AssertClean(t, msg, "secret")
 }
 
 // F1: a local model endpoint that is down surfaces a fixed warning on the
@@ -152,7 +170,7 @@ func TestR7_F3_BroadMountWarningDoesNotPrintServerHome(t *testing.T) {
 	var resp gen.WorkspaceMountCreateResponse
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
 	require.NotNil(t, resp.Warning, "the broad-mount risk warning stays")
-	assert.Contains(t, *resp.Warning, "writable by any agent on this workspace")
+	assert.Contains(t, *resp.Warning, "Agents in this workspace can change files in this whole folder.")
 	resolvedHome, err := filepath.EvalSymlinks(api.homePath)
 	require.NoError(t, err)
 	assert.NotContains(t, *resp.Warning, api.homePath)

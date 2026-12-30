@@ -173,7 +173,7 @@ func TestRequestMount_BroadTargetWarnsInsteadOfRefusing(t *testing.T) {
 func TestMountNameFromHostPath(t *testing.T) {
 	assert.Equal(t, "api", mountNameFromHostPath("/Users/dana/projects/api"))
 	assert.Equal(t, "api", mountNameFromHostPath("/Users/dana/projects/api/"))
-	assert.Equal(t, "my-project", mountNameFromHostPath("/tmp/my project"))
+	assert.Equal(t, "my project", mountNameFromHostPath("/tmp/my project"))
 	assert.Equal(t, "hidden", mountNameFromHostPath("/tmp/.hidden"))
 	assert.Equal(t, "", mountNameFromHostPath("/"))
 

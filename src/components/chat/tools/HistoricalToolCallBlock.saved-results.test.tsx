@@ -46,7 +46,7 @@ function openAll(container: HTMLElement): void {
 }
 
 beforeEach(() => {
-  act(() => { useChatPreferencesStore.setState({ verboseChatEnabled: true }) })
+  act(() => { useChatPreferencesStore.setState({ detailLevel: 'verbose' }) })
 })
 
 afterEach(() => {
@@ -80,6 +80,7 @@ describe('#2059 round 10 -- a reloaded navigation reaches its own card', () => {
 
       const { container } = render(<>{dispatch(savedCall(tool, args, text))}</>)
       expect(screen.queryByTestId('tool-call-badge'), 'not the generic card').toBeNull()
+      expect(screen.queryByTestId('tool-call-compact-line'), 'no name-only generic line either').toBeNull()
       openAll(container)
       expect(container.innerHTML, 'the reloaded call renders exactly as the live card').toBe(liveHtml)
     })
@@ -115,6 +116,7 @@ describe('#2059 round 10 -- a reloaded email draft reaches its own card', () => 
       render(<>{dispatch(savedCall(tool, args, text))}</>)
       expect(await screen.findByTestId('draft-link-toggle'), 'the draft card, not the generic one').toBeInTheDocument()
       expect(screen.queryByTestId('tool-call-badge')).toBeNull()
+      expect(screen.queryByTestId('tool-call-compact-line')).toBeNull()
       expect(screen.getByText('Open draft'), 'the created draft can be opened, as live').toBeInTheDocument()
     })
   }

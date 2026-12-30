@@ -4,7 +4,6 @@ import { create } from 'zustand'
 import { produce } from 'immer'
 import { generateId } from '@/lib/constants'
 import { useSessionStore } from '@/store/session'
-import { useWorkspacesStore } from '@/store/workspacesStore'
 import { firstDrainableIndex } from './queue-target'
 import { blockSendForWorkspaceEntry } from '@/store/session/workspaceSendGate'
 import { recipientAddressHoldsQueue, setRosterReleaseDrain } from './recipientSend'
@@ -12,17 +11,17 @@ import { registerWorkspaceEntryQueueResume } from '@/store/session/workspaceEntr
 import type { Message } from '@/lib/api'
 import { logDiagnostic } from '@/lib/telemetry'
 import { endTurnState, findLastAssistantMessageId, findOpenAssistantMessageId, getMessages } from './messages'
-import { EMPTY_BUCKET, RATE_LIMIT_CLEAR_MS, rateLimitClearTimers, replayingClearTimers, replayingStartedAt, sawReplayMessageThisTurn } from './runtime-state'
-import { applyMessageArray, emptySessionState, omitKeys } from './session'
+import { EMPTY_BUCKET, replayingClearTimers, replayingStartedAt, sawReplayMessageThisTurn } from './runtime-state'
+import { applyMessageArray, emptySessionState, omitKeys, rateLimitEventPatch } from './session'
 import { flushHeldClearProjection, retryClearTranscriptRead } from './clear-refetch'
 import type { ChatMessage, ChatStore, OutboundQueueItem, RateLimitEventData, SessionChatState } from './types'
-import type { SessionModelChoice } from './model-choice'
+import { chosenInChat, type SessionModelChoice } from './model-choice'
 import { createOutboundResponseSlice } from './slices/outbound-responses'
 import { createOutboundLifecycleSlice } from './slices/outbound-lifecycle'
 import { createFirstSendActions, firstSendBlocksQueue, getPendingFirstSend } from './first-send'
 import { createFrameSlice } from './slices/frames'
 import { initialDraftState } from './draft-state'
-import { bindDraftHost } from './drafts'
+import { bindDraftHost, openDraftKey } from './drafts'
 import { currentSendCapability, drainSubmission, legacyQueueEntryToItem, observeBoundSendFrame } from '@/lib/bound-send'
 import { withdrawMessage } from './withdraw-message'
 import { createHistorySlice, emptyHistoryState } from './history'
@@ -37,23 +36,24 @@ import { armStopGuard, interruptStreamingInOtherBucket, shownCheckpointFor, type
 // On threshold (5), promotes to a user-visible warning toast.
 const chatRuntime = { unknownFrameCount: 0, agentIdAtLastMintSend: null as string | null }
 
-/** Update only the foreground pending message's preference, never its request.
- *  A choice made in another chat/workspace must not affect this message. */
-function pendingModelChoicePatch(
+/** Records the person's choice under the key of the open chat. An unsaved new
+ *  chat keeps it with its draft, and its waiting first message saves it under
+ *  the real id; the message itself never changes. Choices of a saved chat are
+ *  written to browser storage by the composer. */
+function chosenPatch(
   state: ChatStore,
-  model: string | null,
-  provider: string | null | undefined,
-  effort?: Pick<SessionModelChoice, 'effort' | 'effortByCommand'>,
-): Partial<Pick<ChatStore, 'pendingFirstSend'>> {
+  choice: SessionModelChoice | null,
+): Partial<Pick<ChatStore, 'nextChoiceKey' | 'draftState' | 'pendingFirstSend'>> {
+  const key = openDraftKey()
+  const newChat = state.draftState.newChats[key]
+  if (!newChat) return { nextChoiceKey: key }
   const pending = getPendingFirstSend(state)
-  if (!pending || pending.sessionId !== null
-    || useSessionStore.getState().activeSessionId !== '__pending'
-    || (useWorkspacesStore.getState().activeWorkspaceId || null) !== pending.workspaceId) return {}
   return {
-    pendingFirstSend: {
-      ...pending,
-      modelChoice: model ? { model, provider: provider ?? null, ...(effort?.effort ? { effort: effort.effort, ...(effort.effortByCommand ? { effortByCommand: true } : {}) } : {}) } : undefined,
-    },
+    nextChoiceKey: key,
+    draftState: { ...state.draftState, newChats: { ...state.draftState.newChats, [key]: { ...newChat, choice } } },
+    ...(pending?.sessionId === null && pending.payload.origin?.new_chat_key === key
+      ? { pendingFirstSend: { ...pending, modelChoice: choice ?? undefined } }
+      : {}),
   }
 }
 
@@ -216,32 +216,14 @@ export const useChatStore = create<ChatStore>((set, get) => {
   }
 
   /**
-   * Sets a session's rate-limit event and arms the shared auto-clear timer:
-   * cancels any existing timer for the session, stores the new event, then
-   * after RATE_LIMIT_CLEAR_MS clears it — but only if the bucket's event is
-   * still referentially the one just set (a newer rate_limit event that
-   * replaced it before the timer fired is left alone). Shared by
-   * setRateLimitEvent and the 'rate_limit' WS-frame handler so the
-   * "set + timeout + clear" logic isn't implemented twice.
+   * Stores a session's rate-limit event (rateLimitEventPatch). Its line
+   * turns grey once the wait is over and never goes away by itself. Shared
+   * by setRateLimitEvent and the 'rate_limit' frame handler; the handler
+   * passes the frame owner's write, so the event lands in the same state the
+   * frame is reduced into while the person reads earlier messages.
    */
-  function armRateLimitClear(sid: string, event: RateLimitEventData): void {
-    if (rateLimitClearTimers[sid] != null) {
-      clearTimeout(rateLimitClearTimers[sid])
-      delete rateLimitClearTimers[sid]
-    }
-    withBucket(sid, () => ({ rateLimitEvent: event }))
-    rateLimitClearTimers[sid] = setTimeout(() => {
-      delete rateLimitClearTimers[sid]
-      set((state) => {
-        const bucket = state.sessionsById[sid]
-        if (!bucket || bucket.rateLimitEvent !== event) return {}
-        const updated: SessionChatState = { ...bucket, rateLimitEvent: null }
-        const sessionsById = { ...state.sessionsById, [sid]: updated }
-        const activeSid = getActiveSid()
-        const fg = (activeSid ? sessionsById[activeSid] : null) ?? EMPTY_BUCKET
-        return { sessionsById, ...bucketToForeground(fg) }
-      })
-    }, RATE_LIMIT_CLEAR_MS)
+  function showRateLimitEvent(sid: string, event: RateLimitEventData, write = withBucket): void {
+    write(sid, b => rateLimitEventPatch(b, event))
   }
 
   /**
@@ -264,11 +246,12 @@ export const useChatStore = create<ChatStore>((set, get) => {
   function maybeDrainNext(): void {
     const { pendingDrainQueue, isStreaming } = get()
     if (pendingDrainQueue.length === 0 || isStreaming || firstSendBlocksQueue(get())) return
-    // #1428 (spec 4.10): no drain while the connection is unconfirmed or
-    // unsupported; items stay queued. bound-send.ts drains again when the
-    // connection reports `supported`. Checked BEFORE the pop, so nothing is lost.
-    const capability = currentSendCapability()
-    if (capability === 'unconfirmed' || capability === 'unsupported') return
+    // #1428 (spec 4.10): no drain while the connection cannot send, which
+    // includes no connection at all. Taken out then, the message would only
+    // come back into the held queue behind newer ones. It keeps its place
+    // here; bound-send.ts drains again when the connection reports
+    // `supported`. Checked BEFORE the pop, so nothing is lost.
+    if (currentSendCapability() !== 'supported') return
     // Gate BEFORE the pop: sendMessage may refuse an unresolved destination.
     if (blockSendForWorkspaceEntry('drain')) return
     // @-recipient hold (founder 2026-10-11 Q1 B) — also BEFORE the pop: a
@@ -289,7 +272,7 @@ export const useChatStore = create<ChatStore>((set, get) => {
   }
 
   const historyFrames = createHistoryFrameOwner({ set, get, withBucket })
-  const frameSlice = createFrameSlice({ set, get: historyFrames.get, getActiveSid, bucketToForeground, withBucket: historyFrames.withBucket, syncForeground, armRateLimitClear, maybeDrainNext, runtime: chatRuntime })
+  const frameSlice = createFrameSlice({ set, get: historyFrames.get, getActiveSid, bucketToForeground, withBucket: historyFrames.withBucket, syncForeground, showRateLimitEvent: (sid, event) => showRateLimitEvent(sid, event, historyFrames.withBucket), maybeDrainNext, runtime: chatRuntime })
   return {
     sessionsById: {},
 
@@ -311,7 +294,9 @@ export const useChatStore = create<ChatStore>((set, get) => {
         return applyHistoryPageToBucket(b, page, 'latest', baseline)
       })
       // #1452 D2 A2.4: an authoritative commit voids older full-content reads.
-      if (committed) advanceHistoryEntryGenerations(sid, page.entries.map(entry => entry.historyPosition))
+      if (committed) {
+        advanceHistoryEntryGenerations(sid, page.entries.map(entry => entry.historyPosition))
+      }
     },
 
     // Foreground selectors — derived from sessionsById[activeSessionId].
@@ -343,29 +328,28 @@ export const useChatStore = create<ChatStore>((set, get) => {
     // init. See ChatStore.pendingAutoApproveChoice's doc comment.
     pendingAutoApproveChoice: null,
     setPendingAutoApproveChoice: (choice) => set({ pendingAutoApproveChoice: choice }),
-    // Explicit picks update the same pending chat's latest preference;
-    // restored/derived seeds never change that message-owned preference.
+    // Explicit picks are recorded for the chat they were made in; restored
+    // choices only fill these fields, which are the open chat's working copy.
     nextModel: null,
     nextModelProvider: null,
-    explicitNextModelChoice: null,
-    setNextModel: (model, provider, source) => set((state) => ({
-      nextModel: model, nextModelProvider: provider ?? null,
-      explicitNextModelChoice: source === 'user' && model
-        ? { model, provider: provider ?? null, ...(state.nextEffort ? { effort: state.nextEffort, ...(state.nextEffortByCommand ? { effortByCommand: true } : {}) } : {}) }
-        : null,
-      ...(source === 'user' ? pendingModelChoicePatch(state, model, provider, { effort: state.nextEffort, effortByCommand: state.nextEffortByCommand }) : {}),
-    })),
+    nextChoiceKey: null,
+    setNextModel: (model, provider, source) => set((state) => {
+      // Clearing the model clears the whole choice, its effort included.
+      const choice = source === 'user' && model ? chosenInChat(model, provider, state.nextEffort, state.nextEffortByCommand) : null
+      return {
+        nextModel: model, nextModelProvider: provider ?? null,
+        ...(source === 'user' ? chosenPatch(state, choice) : { nextChoiceKey: openDraftKey() }),
+      }
+    }),
     nextEffort: '',
     nextEffortByCommand: false,
     setNextEffort: (effort, byCommand, source) => set((state) => {
-      // Not set stores nothing extra: a choice without effort keeps its pre-effort shape.
-      const effortFields = effort ? { effort, ...(byCommand ? { effortByCommand: true } : {}) } : {}
-      if (source !== 'user' || !state.nextModel) return { nextEffort: effort, nextEffortByCommand: byCommand }
+      if (source !== 'user') return { nextEffort: effort, nextEffortByCommand: byCommand }
+      const choice = chosenInChat(state.nextModel, state.nextModelProvider, effort, byCommand)
       return {
         nextEffort: effort,
         nextEffortByCommand: byCommand,
-        explicitNextModelChoice: { model: state.nextModel, provider: state.nextModelProvider, ...effortFields },
-        ...pendingModelChoicePatch(state, state.nextModel, state.nextModelProvider, effortFields),
+        ...chosenPatch(state, choice),
       }
     }),
 
@@ -551,7 +535,9 @@ export const useChatStore = create<ChatStore>((set, get) => {
       // in the same synchronous step (stop-checkpoint.ts).
       let shown: CancelShown | undefined
       let frozen: ChatMessage | undefined
+      let activeTurnId: string | undefined
       withLiveHistoryBucket(withBucket, sid, (b) => {
+        activeTurnId = b.activeTurnId ?? undefined
         // ADR-070 §2.7 (grill-spec round 2, NEW-001): a bare
         // findLastAssistantMessageId scan would resolve to an already-closed
         // closedBySteer bubble if Stop/Escape/`/cancel` fires in the window
@@ -590,7 +576,9 @@ export const useChatStore = create<ChatStore>((set, get) => {
             timestamp: new Date().toISOString(),
             status: 'interrupted',
             isStreaming: false,
+            ...(activeTurnId ? { turnId: activeTurnId } : {}),
           }
+          frozen = placeholder
           const msgs = [...getMessages(b), placeholder]
           // S7: clear any ADR-082 active-turn announcement alongside
           // isStreaming — see the produce() branch below for why.
@@ -610,7 +598,7 @@ export const useChatStore = create<ChatStore>((set, get) => {
         // rather than creating a second placeholder or overwriting the interrupted status.
         return produce(b, (draft) => {
           const m = draft.messagesById[lastMsgId!]
-          if (m) { m.isStreaming = false; m.status = 'interrupted'; m.pendingTextBoundary = false }
+          if (m) { m.isStreaming = false; m.status = 'interrupted'; m.pendingTextBoundary = false; m.turnId ??= activeTurnId }
           // #1787: keep the stopped turn's agent on the row before endTurnState clears it,
           // so a stop notice made from an empty row still names its owner.
           if (m && !m.agentId && draft.activeTurnAgentId) m.agentId = draft.activeTurnAgentId
@@ -647,7 +635,7 @@ export const useChatStore = create<ChatStore>((set, get) => {
       // site, where a message can land in a bucket other than the one
       // `getActiveSid()` currently names (e.g. a race in test scaffolding).
       // Skip it whenever the caller named a specific target.
-      if (sid) armStopGuard(sid, shown, frozen)
+      if (sid) armStopGuard(sid, shown, frozen, activeTurnId)
       if (sessionId !== undefined) {
         maybeDrainNext()
         return shown
@@ -728,26 +716,18 @@ export const useChatStore = create<ChatStore>((set, get) => {
     setRateLimitEvent: (event) => {
       const sid = getActiveSid()
       if (!sid) return
-      armRateLimitClear(sid, event)
+      showRateLimitEvent(sid, event)
     },
 
     clearRateLimitEvent: () => {
       const sid = getActiveSid()
       if (!sid) return
-      if (rateLimitClearTimers[sid] != null) {
-        clearTimeout(rateLimitClearTimers[sid])
-        delete rateLimitClearTimers[sid]
-      }
       withBucket(sid, () => ({ rateLimitEvent: null }))
     },
 
     resetSession: () => {
       const sid = getActiveSid()
       if (!sid) return
-      if (rateLimitClearTimers[sid] != null) {
-        clearTimeout(rateLimitClearTimers[sid])
-        delete rateLimitClearTimers[sid]
-      }
       // Cancel any pending deferred replay-clear timer for this session, or it
       // later fires withBucket(sid, {isReplaying:false}) on the freshly-reset
       // bucket. Mirror the sibling timer maps above.

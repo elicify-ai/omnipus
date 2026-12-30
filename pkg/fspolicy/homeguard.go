@@ -206,16 +206,19 @@ func agentHomeInternalDeny(cleanPath string, policy FSPolicy) bool {
 	if !CoversForGrant(work, cleanPath) {
 		return false
 	}
-	rel, err := filepath.Rel(work, cleanPath)
-	if err != nil {
-		// Unrelatable to the own tree: deny (fail closed).
-		return true
+	// The first name below the own tree, found by identity: cleanPath may
+	// spell the tree itself in another way than work does.
+	head := ""
+	for p := cleanPath; !SameLocationForDeny(p, work); p = filepath.Dir(p) {
+		if p == filepath.Dir(p) {
+			// Unrelatable to the own tree: deny (fail closed).
+			return true
+		}
+		head = strings.ToLower(filepath.Base(p))
 	}
-	rel = filepath.ToSlash(rel)
-	if rel == "." {
+	if head == "" {
 		return false // the work dir itself stays operable
 	}
-	head := strings.ToLower(strings.SplitN(rel, "/", 2)[0])
 	for _, name := range AgentHomeInternalFiles {
 		if head == strings.ToLower(name) {
 			return true

@@ -15,6 +15,11 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/api/generated"
 )
 
+// The turn ended without a final reply, so every copy of the save failure says
+// so (notifications spec §13.8.5 row B21).
+const noFinalReplySentence = "I couldn't save the record of this turn, which ended without a final reply. " +
+	"Check what already ran before deciding to repeat anything."
+
 // SFH HIGH: fail the actual notice append once, then permit the deferred
 // finalizer's writes. Permanent write failures would hide the provenance bug.
 // Preserve the real gateway tap rather than replacing delivery with a recorder.
@@ -46,7 +51,7 @@ func TestIterationLimitNoticeSaveFailure(t *testing.T) {
 			h.tool.open(0)
 			h.awaitTool(t, 1)
 			h.tool.open(1)
-			wantOutbound := agent.MessageNotSavedReply
+			wantOutbound := noFinalReplySentence
 			if followUp {
 				wantOutbound = ceilingLiveAnswer
 			}
@@ -71,7 +76,7 @@ func TestIterationLimitNoticeSaveFailure(t *testing.T) {
 			require.NoError(t, state.setupErr, "fault setup and recovery must not manufacture the failure")
 			require.True(t, state.restored, "later writes must be possible, exposing any unjustified assistant fallback")
 			assert.Equal(t, 1, state.saveErrors, "one save failure is surfaced, not swallowed or silently retried")
-			assert.Equal(t, agent.MessageNotSavedReply, state.errorText)
+			assert.Equal(t, noFinalReplySentence, state.errorText)
 			require.NotEmpty(t, state.errorTurn)
 			entries, err := h.store.ReadTranscript(h.sid)
 			require.NoError(t, err)
@@ -103,7 +108,7 @@ func TestIterationLimitNoticeSaveFailure(t *testing.T) {
 				case "error":
 					var notice generated.ErrorFrame
 					require.NoError(t, json.Unmarshal(frame.Raw, &notice))
-					if notice.Message == agent.MessageNotSavedReply {
+					if notice.Message == noFinalReplySentence {
 						visibleErrors++
 					}
 				case "done":

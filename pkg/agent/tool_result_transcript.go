@@ -84,7 +84,7 @@ func (ex *agentLoopRunTurnToolsExecute) recordedProjection() (*windowProjectionC
 // status, arguments, parent identity and duration supplied by normal recording.
 func (ex *agentLoopRunTurnToolsExecute) projectRecordedResult() {
 	text := ex.toolResultMsg.Content
-	if ex.toolResult.IsError && ex.tcRecord.Result == nil {
+	if ex.toolResult.IsError && ex.tcRecord.Status != "cancelled" && ex.tcRecord.Result == nil {
 		ex.tcRecord.Error = text
 	} else {
 		result := make(map[string]any)

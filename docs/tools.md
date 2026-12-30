@@ -78,6 +78,16 @@ Both `list_secrets` and `request_secret` are implemented built-in tools. Main ag
 
 `request_secret` opens a secure card in an interactive web conversation. Enter the value on the card, never in chat or a tool argument. Channel-triggered turns and unattended runs cannot open a card, even in God Mode. Ordinary helpers must ask their parent; a helper with permission under an Omnipus-rooted conversation can show its card in the Omnipus main chat. Submitting stores a version for the destination shown on the card and lets the agent continue with reference names only. Storing an integration secret does not select it for use: that still needs the integration's approved configuration tool. See [Entering a secret from a chat](security.md#entering-a-secret-from-a-chat).
 
+`create_image` makes a picture from a description, or changes up to four existing pictures into a new one. It uses the image model chosen in **Settings**. On a new installation every agent you chat with has it, except Omnipus. On an existing installation Omnipus can make pictures too. Set the tool to Deny for Omnipus if you don't want that. The picture is saved as a new file in the folder `images` of the agent's working folder; no file is replaced. The tool is allowed by default and runs without an approval card. So an agent that works alone, for example in a scheduled task, can make pictures without a question, and each picture can cost money with your image provider.
+
+You can change the setting of `create_image` for one agent or for everyone. What each setting does:
+
+- **Deny:** the agent can't make pictures.
+- **Ask, with Auto-approve on:** the agent still makes pictures without an approval card. Auto-approve runs `create_image` whatever the description is.
+- **Ask, with Auto-approve off:** the normal approval rules apply. A picture needs your approval on a card, unless a time choice you made on an earlier `create_image` card is still running. After **Allow for 1 hour**, **3 hours** or **1 day**, that agent makes pictures without a card until the time choice ends, and each of them can cost money. A scheduled task or another run that nobody watches has no one to approve a card, so a call that needs one is refused there.
+
+To stop pictures you did not ask for, use Deny, or use Ask and turn Auto-approve off. Turning Auto-approve off does not end a time choice that is still running. It ends when its time is up or when Omnipus restarts. To end it at once, set `create_image` to Deny for that agent or for everyone: a change of the tool's stored permission ends it. Then set the tool back to Ask if you want cards again. See [What a time choice covers](security.md#what-a-time-choice-covers).
+
 | Tool or group | Main | Worker |
 |---|---|---|
 | Ask the user and communicate upward: `AskUserQuestion`, `send_message`, `message_parent` | Allow | Allow |
@@ -100,6 +110,7 @@ Both `list_secrets` and `request_secret` are implemented built-in tools. Main ag
 | Read and find files: `read_file`, `list_directory`, `grep`, `list_mounts`, `library_list`, `library_read` | Allow | Allow |
 | Write and send files: `write_file`, `edit_file`, `append_file`, `send_file` | Allow | Allow |
 | Open the Library beside this chat: `show_to_user` (Main Allow, Worker Off) | Allow | Off |
+| Create and change pictures: `create_image` | Allow | Allow |
 | Request access to a folder: `request_mount` | Ask | Ask |
 | Serve a web preview: `serve_web` | Allow | Allow |
 | Read mail, draft messages and read or download received attachments: `read_inbox`, `search_email`, `read_message`, `create_email_draft`, `list_email_attachments`, `read_email_attachment`, `download_email_attachment` | Allow | Allow |
@@ -254,7 +265,7 @@ To connect one:
 3. Choose **A network address** (an https address, for hosted services) or **A local program** (a command that runs on your server). A local program first asks "This runs a program on your server", with **Use a network address instead** as the main button.
 4. Save. The service appears as its own group on the tab, and every tool it has, now or later, starts at Ask unless a broader global rule already covers it.
 
-Each service's group header has an on/off switch that acts at once, **Test** (checks whether the service answers and counts its tools; a service that is switched off stays off), **Edit** and **Remove**. Remove asks "Remove this service? Agents that use it lose its tools." first. A service that cannot connect shows the reason inside its group, with **Retry** and **Edit**.
+Each service's group header has an on/off switch that acts at once, **Test** (checks whether the service answers and counts its tools; a service that is switched off stays off), **Edit** and **Remove**. Remove asks "Remove this service? Agents that use it lose its tools." first. Removing a service also removes its assignment and its saved permissions from every agent. Omnipus deletes its downloads too, unless a service with the same name has been added again, and its stored secrets, except those that your settings still use. If the message says that the server could not be disconnected or that something could not be deleted, select **Retry** in the message to finish. If you have added a service with the same name again, Retry changes nothing and that service stays. If the message offers no **Retry**, check the list, which is loaded again. If the list could not be loaded, select **Retry** above it first; until then, the services in it cannot be changed. Then select **Remove** again if the service is still there. After a restart, Omnipus no longer remembers what was left, and it can stay in the data folder. If you add it again, assign it to your agents and set its permissions again. If the message says that the server was removed but the running agents could not be refreshed, restart Omnipus before you add the service again. A service that cannot connect shows the reason inside its group, with **Retry** and **Edit**.
 
 When you use **Test** or **Retry** on a local program, its group says it is starting and that the first download can take up to 2 minutes. The message stays visible if you close the group and disappears when the test ends.
 
@@ -262,7 +273,7 @@ While `gateway.dev_mode_bypass` is on, the **External tools (MCP)** tab disables
 
 Server tools carry the server's name, so you can tell where a tool came from. In an agent's **Tools & Permissions** panel, they sit in their own group under that name. One Allow, Ask or Deny control covers every tool from that server. Existing global policies still apply: the stricter-wins rule is the same as for any other tool.
 
-From a script, `GET /api/v1/mcp-servers` answers to the gateway's command-line token (sent as `Authorization: Bearer <token>`) as well as to a signed-in session; without either it answers 401.
+From a script, `GET /api/v1/mcp-servers` answers to the gateway's command-line token (sent as `Authorization: Bearer <token>`) as well as to a signed-in session; without either it answers 401. `PUT /api/v1/config` refuses a `tools.mcp` section that leaves out a service you have added, also one that is switched off, and then saves nothing: send all services along, or leave `mcp` out. To remove a service, use `DELETE /api/v1/mcp-servers/{id}`.
 
 ### Loaded tools stay with the conversation
 

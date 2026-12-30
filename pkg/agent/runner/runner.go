@@ -344,6 +344,12 @@ type CurrentOptionsResumer interface {
 	ResumeWith(ctx context.Context, opts RunOptions) (<-chan RunEvent, error)
 }
 
+// ErrNoNativeConversation is a driver's resume refusal when its CLI never
+// announced a native conversation id (FR-043): the continuation cannot reach
+// the conversation and no fresh one is started. Callers select it by
+// identity (errors.Is), never by text.
+var ErrNoNativeConversation = errors.New("no native conversation id was captured from the prior run")
+
 // ResumeCurrent continues driver's native conversation under opts. Only a test
 // double lacks ResumeWith; it gets the plain Resume call.
 func ResumeCurrent(ctx context.Context, driver ExternalAgentRunner, opts RunOptions) (<-chan RunEvent, error) {

@@ -4,22 +4,24 @@
 // seconds reads "1m 30s", 120 reads "2m", 45 reads "45s".
 
 import { afterEach, describe, it, expect, vi } from 'vitest'
-import { cleanup, render } from '@testing-library/react'
+import { cleanup, render, screen } from '@testing-library/react'
 import { RateLimitIndicator } from './RateLimitIndicator'
 
 afterEach(() => cleanup())
 
+// Only the tool-call form of the limit draws a line (notifications spec §11.1
+// LK-7); the countdown is read from the visible line.
 function renderBanner(retryAfterSeconds: number) {
-  const { container } = render(
+  render(
     <RateLimitIndicator
       scope="agent"
-      resource="llm_call"
-      policyRule="agent_max_llm_per_hour"
+      resource="tool_call"
+      policyRule="agent_max_tool_calls_per_minute"
       retryAfterSeconds={retryAfterSeconds}
       onDismiss={vi.fn()}
     />,
   )
-  return container.querySelector('[role="status"]') as HTMLElement
+  return screen.getByTestId('rate-limit-line')
 }
 
 describe('#1857 RateLimitIndicator shows whole seconds', () => {

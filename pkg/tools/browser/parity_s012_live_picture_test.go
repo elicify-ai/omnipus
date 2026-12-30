@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/elicify-ai/omnipus/pkg/tools/browser/webrtc"
@@ -77,6 +78,7 @@ func TestParity_S012_9_LivePictureShowsTheFullPhoneWidth(t *testing.T) {
 // and the person is not told that it failed. The size change and the page change
 // follow each other at once, so the page that films is interrupted.
 func TestParity_S012_9_PhoneViewWithTheLivePictureOpenReportsNoFailure(t *testing.T) {
+	logs := recordDocumentDiagnostics(t)
 	registry, mgr, _ := parityS026VideoRegistry(t)
 	srv := parityPages(t)
 	parityNavigate(t, registry, srv.MainURL("/a"))
@@ -123,5 +125,6 @@ func TestParity_S012_9_PhoneViewWithTheLivePictureOpenReportsNoFailure(t *testin
 		require.False(t, res.IsError, "the phone view ends; got: %s", res.ForLLM)
 		frame = pictureShows(frame.Generation, false)
 	}
-	require.Empty(t, told, "the picture came each time, but the person was told of a failure")
+	assert.Empty(t, told, "the picture came each time, but the person was told of a failure")
+	assert.Empty(t, documentRefreshFailureCauses(t, logs), "logged a document refresh failure although the phone picture came each time")
 }

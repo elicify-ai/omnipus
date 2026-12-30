@@ -9,6 +9,7 @@ import type { Message, SessionHistoryResponse } from '@/lib/api/generated/openap
 import type { ServerFrame } from '@/lib/api/generated/asyncapi-types'
 import { SessionStateFrame as StateSchema } from '@/lib/api/generated/ws-schemas'
 import { useChatStore, getMessages } from '@/store/chat'
+import { useChatPreferencesStore } from '@/store/chatPreferences'
 import { __resetFinishedTurnIdsForTests } from '@/store/chat/frames'
 import { useSessionStore } from '@/store/session'
 import { queryClient } from '@/lib/queryClient'
@@ -221,6 +222,12 @@ function noExecution() {
 }
 
 describe.each(SURFACES)('T39 supplemental %s — confirmed terminal cancellation', surface => {
+  // Notifications spec §12.2 row L6 (D75 a): at Normal a bash call is one
+  // name-only line, so these checks of the full rows run at Verbose.
+  beforeEach(() => {
+    useChatPreferencesStore.setState({ detailLevel: 'verbose' })
+  })
+
   it.each(['live', 'baked'] as const)('%s call ignores late success without changing original result/duration or completed companion', async phase => {
     beginTools(); confirmCancelled(); expectCancellationTruth()
     if (phase === 'baked') {

@@ -93,7 +93,7 @@ func TestOperatorOnly_BillingAndRetiredAreOperatorOnly(t *testing.T) {
 		{
 			name:       "503 outage stays temporary",
 			err:        opOnlyBoundary(t, 503, `{"error":{"message":"unavailable"}}`),
-			wantCode:   CodeNetwork,
+			wantCode:   CodeProviderError,
 			wantOpOnly: false,
 		},
 		{

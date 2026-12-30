@@ -83,7 +83,7 @@ Nothing is open. These answers are built into the requirements.
 | B7 (26 Dec) | If the workspace of a login card no longer exists, nothing is saved | FR-024 |
 | B8 (26 Dec) | Text is typed at once, as Playwright does it, so that a whole form is fast. One key at a time only when a field needs it | FR-039 |
 | B9 (26 Dec) | A person finishes a sign-in from cards in the chat, the second step included. The live browser is an extra way, never the required one where a card can do it | FR-024, FR-052 |
-| B10 (26 Dec) | When a website offers "remember this device", the agent ticks it without asking, so a code is needed less often | FR-052 |
+| B10 (26 Dec, changed 28 Dec) | When a website offers "remember this device", Omnipus ticks it itself, without asking and before the code goes in, so a code is needed less often. Until 28 December the agent had to do it | FR-052 |
 | B11 (26 Dec) | Codes that Omnipus makes itself from an authenticator secret come later, as epic #2376. They are not part of this landing | FR-052, "Not in scope" |
 | B12 (26 Dec) | The card is part of the chat, not a dialog and not a popup. It stands under the last message, directly above the message box, and stays there while the messages scroll | FR-052, FR-023 |
 | B13 (27 Dec) | The tool for the card, `request_secret`, is not hidden: every agent that may use it sees it from its first request on | FR-052 |
@@ -238,6 +238,7 @@ No new setting.
 - `Ctrl` and `Cmd` follow the rule of FR-006.
 - **Success only if the page itself saw it.** This holds for clicks, dragging (FR-005) and keys (FR-006). Otherwise M-72. Omnipus never repeats such an input by itself. If the page goes away because of the input, that is a success. So is an input that the page got and hides from its own scripts.
 - If something else covers the element, or gets the click between the check and the press: M-88, with the visible name and the id of what is in the way. In the second case it says that this other element got the click.
+- An element that is there, visible and at rest, but switched off (disabled), gets 5 seconds, or less when the time of the call is shorter: M-151. If it is switched on in time, the action goes ahead. Everything else, for example an element that is covered or moves, gets the whole time of the call. This holds for all tools that act.
 - An element's own label, its icon or text, a link around it and open web components count as the element itself, before and after the press.
 - After a right click the page's own menu can be read; the browser's own menu is not shown, and the result says so.
 - If the look for a new tab fails after the click, the click is still a success; its note is M-123.
@@ -302,6 +303,7 @@ Every one of these tools MUST work the same in the main page, in an embedded pag
 **FR-015 (row 15) Several matches.** One rule for `selector`, `text` and `role` with `name`: a tool that **acts** on one element MUST refuse when more than one visible element matches, do nothing, and list the matches (M-29): number, role, name, nearby text, embedded page; at most 10, then the count. `index` MUST then pick one, for every kind of locator.
 - `browser_get_text` returns the text of all matches, numbered, up to the 64,000 limit. `browser_wait` succeeds when any match is visible and says how many there are.
 - **A field and its own label.** For the tools that fill in (`browser_type`, `browser_select_option`): if a search by `name` matches exactly two places, and one is a label and the other exactly the field that belongs to it, the field MUST count, without asking back. Two real fields still lead to M-29. With `index`, every place counts as before.
+- **Spaces in a name.** For `name`, spaces at the ends don't count, and several spaces, a line break or a space that doesn't break count as one, on the page and in the call. Letters, capitals too, stay exact. Known limit: without `role` the browser compares. It misses a name with a space at its end in the page's code, so of two fields with the same name the agent can get the other one.
 - A success MUST NOT be reported for an element the tool did not act on.
 
 **FR-016 (row 16) Web components.** Locators MUST find elements inside open web components, also nested, by selector, text and role with name, and all tools MUST act on them. The inside of a **closed** component cannot be searched by selector or text: M-30 points to a screenshot and a click at a point.
@@ -330,7 +332,7 @@ Every one of these tools MUST work the same in the main page, in an embedded pag
 
 **FR-018 (row 18) Right reason for a missing element; clearing a field.** An element that is not there MUST be reported as not found, never as a tab that stopped answering. `clear: true` MUST leave the field empty before typing. #1995 lands this; the acceptance tests of this row run again on this branch.
 
-**FR-019 (row 19) Off means off.** With the browser switched off in the settings, no browser tool is offered (including the two new ones and upload), there is no live view, and nothing starts Chrome for browsing. Switching it off closes a browser that is running. While it is off, every agent MUST get M-144 at the start of each turn. The setting is read anew each time, and M-144 also holds over instructions that name browser tools. #1302 lands this; its tests run again here.
+**FR-019 (row 19) Off means off.** With the browser switched off in the settings, no browser tool is offered (including the two new ones and upload), there is no live view, and nothing starts Chrome for browsing. Switching it off closes a browser that is running. While it is off, each native agent MUST get M-144 at the start of each turn; a worker that runs in an external command-line program doesn't. The setting is read anew each time, and M-144 also holds over instructions that name browser tools. #1302 lands this; its tests run again here.
 
 ### Build step 3 — everyday work (rows 20, 21, 27)
 
@@ -341,6 +343,7 @@ Every one of these tools MUST work the same in the main page, in an embedded pag
 - Without `clear`, text is added to what a field holds, as with a single field. With `clear: true`, every text field named in `fields` is emptied just before it is typed; fields that are not named stay as they are. The result says which of the two applied (M-96).
 - Text for a check box or a radio button is refused, with or without `clear`: M-82.
 - The time limit of a call with `fields` grows by one second for each field after the first.
+- The last field can send the form. If every field was filled and the next page comes too late, or the page gives no answer, the call is done and not an error: the fields are listed as filled, with M-89 or M-87. The same holds for a single field. A text that was typed but can't be read back is listed as filled too, with M-153, however the call ends: also when the browser is handed over or a later field fails. If a dialog ended a form, M-93 says for which fields nobody looked.
 - A dropdown in `fields` follows the permission of `browser_select_option`. If that tool is denied for this agent, or needs a question that neither Auto-approve nor a permission already given settles, the whole call is refused before the first field with that reason (M-32).
 
 **FR-021 (row 21) Long pages.** `browser_get_text` and `browser_snapshot` MUST accept `find` and `from`.
@@ -405,7 +408,7 @@ Known kinds: reCAPTCHA, hCaptcha, Cloudflare, Arkose, GeeTest, DataDome. An unkn
 | 2. The card appears in the chat | `request_secret` with `website` (and `login_label` if there are several; without one the login is called "Main account"). The card shows website and agent; the person enters user name and password. The agent pauses |
 | 3. The person saves | The agent goes on by itself, once. It learns only that the login is saved |
 | 4. Omnipus types | `browser_type` with `saved_login: "username"` and `"password"`, alone or in `fields`. The result says "filled", not the value |
-| The person cancels | The card shows "Cancelled — nothing was stored.", as every secure card. Nothing is sent to the agent; it goes on when the person writes. The tool's result has already told the agent that it hears only of a submitted card, and that the card may be closed when the person writes (M-143) |
+| The person cancels | The card shows "Cancelled — nothing was stored.", as every secure card. Cancel starts no turn. The next time the signed-in person who owns the card writes to the same agent in the same chat, the model gets a separate note: "Note from Omnipus: the login card for <website> was cancelled by the person. Nothing was stored." The note does not appear in chat or page text (M-143) |
 | The page only says "Not signed in", without a form or a link | The agent opens the website's sign-in page and signs in, without asking the person first. The text of `browser_navigate` says so, and M-134 at the page. **The card is the question**, also for an agent whose own instructions say to ask before signing in |
 | User name and password stand on two pages | The same login serves both, one call each; no second card |
 | The website asks for a second step | FR-052 |
@@ -414,7 +417,7 @@ Known kinds: reCAPTCHA, hCaptcha, Cloudflare, Arkose, GeeTest, DataDome. An unkn
 
 - The card has only the states it has today; it does not run out. While it is open, the page stays in the normal tabs. An extra tab (FR-017) closes with the pause; afterwards the agent opens the address again in a new tab of its own. Saving the card does not give the wheel back. The agent goes on at the end of the same conversation; nothing before it changes (FR-049). The message that sets it going again is not a message of the person: the chat doesn't show it, neither live nor after loading. This holds for every secure card. The agent still gets it.
 - **One fill, one version.** A fill is one `browser_type` call. It reads the login once, at its start, for all its fields.
-- **Belongs to** one agent, one workspace and one website, and is typed only there. The agent is the one that asked for it, so a main agent can't collect a login for a helper. "Website" means the page that contains the field has exactly the stored scheme, host and port: `https://shop.example` does not match `https://www.shop.example`, `http://shop.example` or `https://shop.example:8443`. Otherwise nothing is typed, and M-41 names both. In the same message follows what helps for the page that is open now: M-40, M-40b, or M-75 in an unattended run.
+- **Belongs to** one agent, one workspace and one website, and is typed only there. The agent is the one that asked for it, so a main agent can't collect a login for a helper. "Website" means the page that contains the field has exactly the stored scheme, host and port: `https://shop.example` does not match `https://www.shop.example`, `http://shop.example` or `https://shop.example:8443`. Otherwise nothing is typed, and M-41 names the open page and the login's website. If the open website has no login, M-41 names those for other websites that the agent may use in this run; if the call names a login, only those with that name. There may be one or several, and M-41 has a form for each; without any it is left out. If the field's website has no saved login, the same message ends with M-40, M-40b, or M-75 in an unattended run, whether or not it names other websites. If the website changes after the login was chosen, M-41 stands alone.
 - The page that is open **now** counts, not the one the agent asked for. Check and filling are one step in the page itself, so a page change in between fills nothing.
 - **The promise.** Omnipus types no saved login into an invented page, or into a page an invented one can already reach. [decided on 27 December]
   - A page is invented when it, or a part of it (a script, an embedded page, the answer to a data call), was made up by a network rule of the agent (FR-025): M-97. A rule that only blocks a request (`fail: true`) doesn't count.
@@ -540,6 +543,25 @@ When the turn is cancelled, no browser call goes on in the background. A wait, a
 | `browser_handle_dialog` accepts a "leave this page?" | It waits for the page that comes. Once the old page has been left, the result says M-100, in every run. If the next page is late: M-89. If the page stays because the answer is a download or empty, M-100 is left out |
 | A page that moves on by itself later (a timer) | Can't be foreseen; the same in Playwright |
 
+**A call that led to another page names it.** The result then has `new_page` with `url` and `title` of the page that is open now [an agent sent a form twice: the click only said "success", although the page after it was already there].
+
+| Point | Rule |
+|---|---|
+| Which calls | Every one that acts on the page: click, key, typing (also a code from a card), dropdown, upload, script, the answer to a dialog. In `browser_steps` the field stands at the step that led to the new page, also when that is not the last one. Calls that only read or wait never have it |
+| What counts | Another page took the place of the one before, also at the same address. Or the address changed without loading a page, by script or to a part of the page (`#part`). An entry in the history with the same address doesn't count |
+| What doesn't | Changed text on the page; a new tab, which has its own fields; a download or an empty answer, because the page stays; an error page of the browser itself, whose address is never passed on |
+| Caused by the call | Only a change that begins after the call's own input. One that the page had begun by itself before that isn't claimed. For an upload the first input is the click on the button that opens the file picker, the drop, or the hand-over of the files, not the wait for the element |
+| Known limit: the page sends in the background and moves on later | A page can send by script, stay open, and go to another page only when the answer is there, or after a timer. When the call ends, no change is announced, so there is no `new_page`. T10 is for this case. It is tried once by hand on such a page before the landing |
+| When it is read | After the wait for the new page, so a slow page is named too. If the new page isn't there within the limit, there is M-89 and no `new_page`: the result never names the old page |
+| Address and title | Read by the same function as in `browser_navigate`. If the page gives no answer within 2 seconds, or a dialog blocks it, both come from the tab's history; a title that isn't known yet is left out. After a password or code was entered in a tab, automatic page addresses in action results omit the query and fragment and end in three dots when either was left out. A tab opened by that page keeps this address format, but does not inherit approval eligibility |
+| It can't be read at all | The page led on, but neither the page nor the history gives an address, for example because the tab was closed: no `new_page`, but M-152. The same if another call has acted in the same tabs, or answered a dialog there, after the input of this call and before the page was read, because it may be the page of that call. An answer that the browser refuses because there is no dialog doesn't count |
+| A dialog was answered and the page stays busy | The answer went in, but the page doesn't react afterwards and no page change was seen: M-152 |
+| In `browser_steps` | The cut of a middle result never splits the field. If the result is too long, a title over 200 characters and an address over 1,000, counted as they are written in the result, are shortened and end in three dots. A field with the same name in the result of the page's own script stays as it is |
+| A result that looks like encoded data | Such a result of any tool is left out with a note. The field stays, shortened as in `browser_steps`: a long address with a token doesn't hide which page is open |
+| Text from outside | Address and title are both the page's own text. So a result with `new_page` is treated as text from outside, whichever tool it comes from, as with `browser_navigate` |
+| A fact, not advice | The field has no instruction. What to do stands in the tool text (T10) |
+| What stays | M-89, M-93, the fields for new tabs, and the answer when a person takes the wheel; that one has no `new_page` |
+
 **A dialog that opens because of the call.** Once an input has gone out and the page opens a dialog (alert, confirm, prompt, "leave this page?"), the call ends at once as done, not as an error. If fields or text are still missing, the result says `finished: false` instead of `success: true`; so it does when a double click or a drag was cut short. This holds for click, dragging, keys, typing, forms and dropdowns. If `browser_navigate` (an address, also the same one again, back, forward) raises "leave this page?" itself, it ends at once too, without waiting for the page limit, but as an error with M-99, because the page asked for isn't there. In the chat, a step with `finished: false` reads "Not finished", not "Done" or "Failed"; the reason, that is the dialog and what is missing, shows when the step is opened. If a click went through and only a new tab is unknown, the step reads "Done", and M-123 shows when it is opened.
 
 | Point | Rule |
@@ -612,11 +634,21 @@ While a dialog is open:
 | Several boxes, one character each | The agent names the first box. If exactly as many text fields as the code has characters follow each other from there, all of one size and with no visible words between them, Omnipus puts one character into each and sets the focus itself. It needs no mark on the page and no option in the call. The address is checked before each box; if the page changes in between: M-135. In all other cases the whole code goes into the named field; one that is shorter than the code gets it one key at a time |
 | A code entered in groups, such as "123 456" or "123-456" | If it fits only without its spaces and hyphens, into the boxes or into a field with a length limit, Omnipus leaves them out. A code that fits as entered stays as it is, and so does every code for a field without a limit. Capital letters always stay |
 | Approval on a phone or another device | `browser_wait` with `ask_person`, for example "Tap 47 on your phone". The card has no field and the button "I've confirmed it". The call looks at the page about once a second. As soon as the named element is there, or gone with `state: "gone"` (only after a complete search, as in FR-008), the card closes and the agent goes on; nobody has to click. The same when the tab goes to another page, also at another address, as websites often do after an approval. A page also moves on when the approval was denied or ran out. So the result never says "approved", only that the page has moved on, and where to (M-111); the agent reads the page. After a click on the button the call ends too; if the page still looks the same, M-109 says so. If the page can't be read then, the result has only M-145: it doesn't say that nothing has changed |
-| Afterwards | The result of both has M-110: tick "remember this device" if the website offers it, without asking the person (B10), and offer to keep the sign-in (FR-023). After a code, the field `unticked` names the visible boxes of the same form that aren't ticked, at most 5, each cut to 80 characters [a general reminder was passed over in 4 of 8 trials]. Before it signs in anywhere, an agent loads a sign-in it has kept for that website |
+| "Remember this device" (B10) | Before the code goes in, Omnipus ticks the box of the same form that offers to remember this device or browser, or to stay signed in [a website that goes on after the last character is gone by then, and a reminder to the agent was passed over in 4 of 8 trials]. For an approval it does so on the open page before the card appears; not if what the call waits for is already there, because then there is no card. The rules stand below the table |
+| Afterwards | The result of both names the box in `ticked`. It has no note about the next step: the descriptions of the tools say what to do (T1, T2, T8). Before it signs in anywhere, an agent loads a sign-in it has kept for that website |
+
+**Which box Omnipus ticks.** One whose **whole** name is a phrase from a fixed list. It has two kinds: the **device** kind, "remember this device", "trust this browser", "don't ask again on this device"; and the **signed-in** kind, "stay signed in", "keep me signed in". Added are their usual variants and the same in German, French, Spanish, Italian, Portuguese, Dutch and Polish. Capital letters, a full stop and a time such as "for 30 days", wherever it stands in the name, don't count. Only a number with minutes, hours, days, weeks, months or years is a time, so "Stay signed in 5 offers" doesn't fit. A bare "Remember me", "Save password", and boxes for terms, news or a payment card never fit. In another language nothing is ticked, and the agent can still do it (T1).
+
+- **Exactly one, or none.** The device kind goes first: if one box of it fits, that one is ticked, and a box of the signed-in kind stays as it is. Without a box of the device kind, the one of the signed-in kind is ticked. If two of the same kind fit, Omnipus ticks none at all. If a box of the device kind is ticked already, nothing more is ticked. Only boxes count that can be seen, or whose label can be seen; a switch counts as a box. A disabled box counts only if it is ticked. A box that is ticked stays ticked.
+- **The same page and form.** For a code the box must be in the same page, or the same embedded page, as the field, and in the same form. If the field is in no form, the boxes of that page that are in no form count. For an approval the boxes of the page itself count, not those of pages embedded in it. The same tab must have a confirmed saved-password or code fill. Links, forms and redirects may lead to another site without ending eligibility. An address the agent opens, a back or forward move, a reload, or any `browser_evaluate` call in that tab ends eligibility. A different tab never inherits it. Without eligibility, there is no tick, no `ticked` field and no audit entry for a tick.
+- **Never next to a password.** If the page shows a password field, nothing is ticked. The field or the boxes for the code don't count as one, whatever their type. Fields next to each other are the boxes for the code only if there is one for each character of it.
+- **When.** For a code only after the person has entered it: if they close the card, the page stays as it was. For an approval before the card, so the box stays ticked however the card ends.
+- **The result** has `ticked` with the name of the box, on one line. If nothing was ticked, the field is missing. Omnipus looks at the same box again 500 ms after its click, and only a box that is ticked then counts, also if the page has disabled it. If the page has built the box anew, the new one counts, but only if it was made after the click and is the only one with that name: in the same form, or, if the page has built the form anew too, on the page and in a new form. If it isn't ticked, or Omnipus can't look for it, `note` says so (M-149), and the code goes in all the same. Both also stand in a result that ends in another way, for example when the person closes the card or the page refuses the code. If the code didn't go in completely, Omnipus looks once more, and `ticked` stands only if the box is ticked at that moment. If the page has removed the box or was left, nothing is named: the next card ticks the new one. If the look itself fails, for example because its time is over, `note` says that Omnipus could not check (M-149).
+- **The page can react to the tick.** If the field for the code is gone or the page goes to another one, no character is typed: M-105.
 
 **It is the secure card of FR-024 with the kind "Sign-in step"**: same frames, same place, same rule for who sees it. The approval has no secret in it; it uses the same card because the question card always ends the turn, needs two answers and is refused for helpers.
 
-**Nothing is stored.** The value is only in memory until it is in the page, or the call ends. Omnipus itself MUST NOT put it into the encrypted store, the conversation, the result, a log or an audit entry; the audit log notes only what became of the card. It doesn't go onto the masking list: a short number would hide unrelated text. The promise is about Omnipus, not about the page: while the code stands there, an agent that reads the page can see it, as with FR-041, and page text, a screenshot or a recording made at that moment can contain it. The documentation says exactly this and no more. It has no reason to, because Omnipus fills several boxes itself, and M-110 tells it not to repeat or keep the code [in trials, agents read the code back only where they had to spread it over boxes themselves].
+**Nothing is stored.** The value is only in memory until it is in the page, or the call ends. Omnipus itself MUST NOT put it into the encrypted store, the conversation, the result, a log or an audit entry; the audit log notes only what became of the card. It doesn't go onto the masking list: a short number would hide unrelated text. The promise is about Omnipus, not about the page: while the code stands there, an agent that reads the page can see it, as with FR-041, and page text, a screenshot or a recording made at that moment can contain it. The documentation says exactly this and no more. It has no reason to, because Omnipus fills several boxes itself, and the description of `browser_type` tells it not to repeat the code (T2) [in trials, agents read the code back only where they had to spread it over boxes themselves].
 
 **Only for the page that asked.** The card belongs to the tab, the element and the address (scheme, host, port) at the moment of the call. The element's own page counts, as in FR-024, and check and filling are one step; with single keys the address is checked before the first one. If the address has changed or the element is gone, nothing is typed (M-105). On a page that a network rule of the agent made up, wholly or in part, there is no card; if that shows only after the answer, nothing is typed: M-116 both times.
 
@@ -661,8 +693,8 @@ A chat that is loaded again knows only the state. So there is one text for each 
 
 Known limit: four or more text fields of one size still count as boxes for a code when nothing visible names them, also when only screen readers hear a name. For putting the code into the boxes, placeholders don't matter.
 
-- The line, and M-110, stand alone on the last line of the result, **behind** the page's content and outside the part marked as page content, where a result has such marks. [An agent treats what stands inside as the page's words, not as advice]
-- It is built from the kind of the fields and the page's address, never from words of the page. The only value in it that comes from the page is `<site>`: scheme, host and port of the address, without path, query or title. `unticked` stays inside the part marked as page content; line breaks and square brackets in its names become spaces. So a page can only cause a line about the site that really holds the field, never one about a site it merely names. No permission changes, and no card appears without the agent's call.
+- The line stands alone on the last line of the result, **behind** the page's content and outside the part marked as page content, where a result has such marks. [An agent treats what stands inside as the page's words, not as advice]
+- It is built from the kind of the fields and the page's address, never from words of the page. The only value in it that comes from the page is `<site>`: scheme, host and port of the address, without path, query or title. The name of a box (`ticked`, M-149) stays inside the part marked as page content. It is always a phrase from the list of Omnipus, at most with a time, so a page can't bring other words into the result with it. So a page can only cause a line about the site that really holds the field, never one about a site it merely names. No permission changes, and no card appears without the agent's call.
 - Only Omnipus's own code can add the line. No page, no connected server and no field in a tool's answer can. In these four results text of a page never begins a line: names, values and titles stand on one line inside their element's line or JSON value, also the title of an embedded page, and a part of an outline that begins in the middle of a line starts with `...`.
 - In `browser_steps` only the last step that ran can have the line. It is the last line of the whole result.
 - The line is saved with the result: when the chat is loaded again, the agent reads it once and in the same place. The chat shows the tool step as it does without the line.
@@ -676,21 +708,22 @@ Known limit: four or more text fields of one size still count as boxes for a cod
 
 | No. | Where | Text |
 |---|---|---|
-| T1 | Description of `browser_navigate`; no page opens without this tool, so every agent with a browser has it | `A sign-in is a step, not a stop, and the person does their part on cards in the chat. The card is the question: don't ask in words first, and never ask for a password or a code in the chat. "Not signed in": open the sign-in page. Login: load a kept one, else browser_type with saved_login, else request_secret with website. Code: browser_type with ask_person. Approval on a phone: browser_wait with ask_person.` |
-| T2 | `browser_type`, after what `ask_person` does | `with several boxes name the first one, the code is spread by itself, so change nothing on the page` |
+| T1 | Description of `browser_navigate`; no page opens without this tool, so every agent with a browser has it | `A sign-in is a step, not a stop, and the person does their part on cards in the chat. The card is the question: don't ask in words first, and never ask for a password or a code in the chat. "Not signed in": open the sign-in page. Login: load a kept one, else browser_type with saved_login, else request_secret with website. Code: browser_type with ask_person. Approval on a phone: browser_wait with ask_person.` And: `Accept a website's offer to remember this device.` |
+| T2 | `browser_type`, after what `ask_person` does | `with several boxes name the first one, the code is spread by itself, so change nothing on the page. Don't repeat the code.` |
 | T3 | `browser_wait` | `For an approval on a phone or another device, ask_person asks the person on a card in the chat`; and on `timeout_ms`: `a card has its own time` |
 | T4 | `request_secret` | `The card is the question: raise it also if your instructions say to ask before signing in. Not for a one-time code: that is browser_type with ask_person` |
 | T5 | What the agent reads after a login was saved on the card | `If the website refuses it, call request_secret again at once and say so in purpose. Don't type the same login twice.` |
 | T6 | M-103, after "Not now" or when the time is up | see "Messages" |
 | T7 | `browser_login`: in the result of `list` | M-136, see "Messages" |
-| T8 | `browser_login`: in its description, at `list` | `"list" shows names, sites and dates of these sign-ins, not the user names and passwords a person stored` |
+| T8 | `browser_login`: in its description, at `list` | `"list" shows names, sites and dates of these sign-ins, not the user names and passwords a person stored`. And: `After a sign-in, offer the person to keep it.` |
 | T9 | The standing instructions of Mia and Jim, at the end of the sentence on browser controls | `The person does their part of a sign-in on a card in the chat, so raise the card instead of asking in words: tool:request_secret with website for a login, tool:browser_type with ask_person for a code, tool:browser_wait with ask_person for an approval on their phone.` |
+| T10 | Description of `browser_navigate`, as T1, so that every agent with a browser has it. It is about sending in general (FR-050) | `If you aren't sure whether something was sent, look at the page or ask the person. Don't send it again to find out.` |
 - No line: while a person drives, on a page made up by a network rule, when the result was cut, or when the look at the page fails. M-133 and M-134 also not when nobody can be asked.
 
 | Can't be done on a card | What the agent does |
 |---|---|
 | Captcha | Hands over (FR-027) |
-| Passkey, security key, fingerprint | Hands over and says that it may fail there too: these are bound to the person's own device |
+| Passkey, security key, fingerprint | Doesn't hand over for it: these are bound to the person's own device and fail in Omnipus's own browser. It asks the person to sign in another way, for example with a password or a code |
 | QR code | Shows a picture of it in the chat, then waits as for an approval. Many codes run out within a minute |
 | A link by e-mail | The person pastes it into the chat, and the agent opens it in the same browser |
 | A website that refuses controlled browsers, such as Google | Says what the website says, and hands over. Nothing is done to get around it |
@@ -739,7 +772,7 @@ Fixed parts are exact; `<…>` is filled in. All start with the tool's name and 
 | M-38 | `the login of this site is larger than 5 MB and was not saved.` |
 | M-40 | `no login is saved for <site>. Ask for it now with request_secret and website "<site>"; you go on after the person has answered.` |
 | M-40b | `no login is saved for <site>, and you can't ask for one here. Say so in your answer: a person can store it in a chat with this agent, if request_secret is allowed in its settings, or an agent that may ask can do this step.` |
-| M-41 | `the open page is <site now>, the login "<label>" is for <site>. Nothing was typed.` |
+| M-41 | `the open page is <site now>, the login "<label>" is for <site>. Nothing was typed.` With several logins: `the open page is <site now>. Saved logins are for: "<label>" for <site>, "<label>" for <site>. Nothing was typed.` (ordered by website, then by name) |
 | M-46 | `the recording stopped: <200 pictures / 10 minutes / 300 MB> reached. It is kept in <folder>.` |
 | M-47 | `video needs the live view, which is not available here: <reason>. Start again without video; steps and pictures are recorded.` |
 | M-48 | `the script returned <an element <tag> / a function / an object that refers to itself / nothing>, which can't be passed on. Return its text or single values.` Other values that aren't plain data are named in the same way, for example `the number NaN` |
@@ -800,8 +833,7 @@ Fixed parts are exact; `<…>` is filled in. All start with the tool's name and 
 | M-107 | `this page asks for a <password / code>, and the person can give it in the chat. <Password: Ask with request_secret and website "<site>", then type saved_login. / Code: Use browser_type with ask_person.> Only if the person wants to do it in the browser: call this again with person_asked: true.` |
 | M-108 | `a secure card of yours is still open in this chat, so there is no second one. Go on when it has been answered.` |
 | M-109 | `The person says it is done, but the page has not changed yet. Look at the page before you go on.` (field `note`) |
-| M-110 | After a code: `Note from Omnipus, not from the page: the code is in the page. <Boxes not ticked yet are listed in "unticked". If one is about remembering this device or staying signed in, tick it now; Omnipus always does this, so don't ask.> Then press the page's button. Don't read the code back, repeat it or save it in memory. Once you are signed in, offer to keep the sign-in with browser_login.` The part on boxes only with `unticked`. After an approval: `Note from Omnipus, not from the page: if the page now offers to remember this device or to stay signed in, accept it; Omnipus always does this, so don't ask. Once you are signed in, offer to keep the sign-in with browser_login.` |
-| M-111 | `The page has moved on (now: <address>). That does not say whether the approval was given or denied. Read the page.` (field `note`; M-110 follows) |
+| M-111 | `The page has moved on (now: <address>). That does not say whether the approval was given or denied. Read the page.` (field `note`) |
 | M-112 | `the person has the browser now. Conclude your turn: tell them in one short answer what to do, and call no more tools. Only a new chat message from them gives it back; notes from Omnipus at the end of the conversation are not one. For other browser work, open a tab of your own with browser_open_tab.` With a reason: `the person has the browser now (<reason>). Conclude your turn: …` and the same rest |
 | M-113 | `name the element with selector, text, or role with name` (from `browser_wait`) |
 | M-114 | `there is no request <n> in this tab. source "network" lists them with their numbers.` |
@@ -825,7 +857,7 @@ Fixed parts are exact; `<…>` is filled in. All start with the tool's name and 
 | M-132 | `Note from Omnipus, not from the page: this page has a password field for <site>. If your task needs this sign-in, do it now: fill the form with browser_type and saved_login. If no login is stored, or the page has just refused it, call request_secret with website "<site>" at once and say why in purpose. That card is the question to the person, also if your instructions say to ask before signing in. Never ask for a password in the chat. Load a tool you don't have yet with ToolSearch.` |
 | M-132b | `Note from Omnipus, not from the page: this page has a password field for <site>. If your task needs this sign-in, fill the form with browser_type and saved_login. If that is refused, its message says what to do. Load a tool you don't have yet with ToolSearch.` |
 | M-133 | `Note from Omnipus, not from the page: this page asks for a one-time code. Call browser_type with ask_person and name the field, with several boxes the first one. The person enters the code on a card, and Omnipus puts it into the page. If the page has just refused a code, do the same again at once and say so on the card. Never ask for a code in the chat, with AskUserQuestion or with request_secret. Load a tool you don't have yet with ToolSearch.` |
-| M-134 | `Note from Omnipus, not from the page: if the page says that nobody is signed in and doesn't show what the person asked for, open the website's sign-in page and sign in, without asking first; otherwise don't sign in. If it waits for the person, for example for an approval on their phone: tick a box about remembering this device, if there is one, then call browser_wait with ask_person (say what to do, with any number shown), a text from the page and state "gone". They see a card, and you go on when the page does. If it asks for a code: browser_type with ask_person. Load a tool you don't have yet with ToolSearch.` |
+| M-134 | `Note from Omnipus, not from the page: if the page says that nobody is signed in and doesn't show what the person asked for, open the website's sign-in page and sign in, without asking first; otherwise don't sign in. If it waits for the person, for example for an approval on their phone: call browser_wait with ask_person (say what to do, with any number shown), a text from the page and state "gone". They see a card, and you go on when the page does. If it asks for a code: browser_type with ask_person. Load a tool you don't have yet with ToolSearch.` |
 | M-135 | `the page changed after <n> of <m> characters of the code were entered. Look at the page before you ask again` |
 | M-136 | `This list shows only sign-ins kept with browser_login, not the user names and passwords a person stored. To use those, fill the website's form with browser_type and saved_login.` (field `note`) |
 | M-137 | `your last recording ended because the browser was restarted or switched off. It is kept in <folder>.` (field `recording`; in the result of "stop" field `note`) |
@@ -834,14 +866,18 @@ Fixed parts are exact; `<…>` is filled in. All start with the tool's name and 
 | M-140 | `the script ran, but its result could not be processed, so it is not known what it returned.` |
 | M-141 | Another tab connected to this page shows, or showed, a page from your own network rule. Close that tab, or remove the rule and open the real page there. Then open this page again. (the meaning, not the exact words) |
 | M-142 | `the name "<name>" is already used for a saved login of <website>. Nothing was saved. Use another name.` |
-| M-143 | `Secret request pending (request_id=<id>). Wait for the person to submit or cancel the secure card. You are told only when they submit it. If they write to you instead, the card may be closed already, so don't say that it is still open.` (the whole result of `request_secret`, without the tool's name in front) |
-| M-144 | `The built-in browser is switched off in Settings: no browser_* tool is available, not even one named in your instructions. If a request needs the browser, tell the person that it is switched off in Settings and that an operator can turn it on again, and do not search for browser tools.` (one line in the agent's instructions, after its own; without a tool's name in front) |
-| M-145 | `The person says it is done, but the page could not be read, so it is not known whether it has changed. Look at the page before you go on.` (field `note`; M-110 follows) |
+| M-143 | `Secret request pending (request_id=<id>). Wait for the person to submit or cancel the secure card. You are told when they submit it. If they write to you instead, Omnipus tells you with their message whether the card is still open.` (the whole result of `request_secret`, without the tool's name in front) |
+| M-144 | `The built-in browser is switched off in Settings, so its browser_* tools aren't available, not even one named in your instructions. If a connected tool server offers a browser, use that one; if you don't see it, search for it once. If there is none, tell the person that the browser is switched off in Settings and that an operator can turn it on again, ask them to write to you when it is on again, and don't search any further.` (one line in the agent's instructions, after its own; without a tool's name in front) |
+| M-145 | `The person says it is done, but the page could not be read, so it is not known whether it has changed. Look at the page before you go on.` (field `note`) |
 | M-146 | `<files> <is / are> not in the file field of the page. The field holds <files / none of the files>. The site may already have received what was handed to it.` |
 | M-147 | `The page has already taken the files over and emptied the field, so whether all of them arrived can't be checked.`, `The field did not answer afterwards, so whether all of them arrived can't be checked.` or `Whether the page took all of the dropped files can't be checked.` (field `note`, behind "Handed to the page; …") |
 | M-148 | `The turn was stopped.` (behind the number of steps done) |
+| M-149 | `Omnipus could not tick "<name>", so the website may ask for a code again next time.`; if it could not look for the box: `Omnipus could not check whether the page offers to remember this device.` (field `note`; for an approval behind M-109, M-111 or M-145) |
+| M-151 | `element "<element>" is switched off (disabled). Nothing was done to it. Read the page to see what it still needs. If it only needs time, try again.` |
+| M-152 | `The page may have changed, but it could not be read. Look at it before you repeat anything.` (field `page_change`) |
+| M-153 | `The field was filled, but what it shows now could not be read. Look at the page.`; in a form `Field <n> was filled, but …` (field `note`, there behind M-96) |
 
-Numbers missing in this list are not used. M-39 is withdrawn; its number is not used again.
+Numbers missing in this list are not used. M-39 and M-110 are withdrawn; their numbers are not used again.
 
 ---
 ## Tools after the Change
@@ -1218,6 +1254,7 @@ Served by the test itself. **Main site** is `localhost`, **second site** is `127
 | S-004.11 | edge | right click on "Item"; a page that hides clicks from its own scripts; an entry in a dropdown; a disabled button (four) | click; click; choose; click | Three successes without M-72; the disabled button is refused, also without M-72, and nothing reached it |
 | S-004.12 | error | something moves over the button between the check and the press (forced) | click | M-88, saying that this other element got the click; the button counted nothing |
 | S-004.13 | edge | a button that opens a new tab; one that opens a new tab and an alert; the look for new tabs fails (forced) (two) | click | Success both times, with M-123; the second also names the alert |
+| S-004.14 | error | a button, a field and a list that stay switched off; a button that is only marked as switched off (four) | click; type; choose; click | M-151 each time, after 5 seconds and not after the limit of the page; nothing on the page has changed |
 
 **FR-005 Drag**
 
@@ -1361,6 +1398,10 @@ Served by the test itself. **Main site** is `localhost`, **second site** is `127
 | S-015.5 | error | `/delete` | click `text: Delete`, `index: 7` | Refused with M-60: 3 match, 0 to 2 possible |
 | S-015.6 | error | `/ambiguous` | click `text: the`; then the same with `index: 1` | Refused with M-29 with all three texts, no click recorded; then exactly one click, on "the news" |
 | S-015.7 | edge | the label "User name" with its field; the same twice, in two forms (two) | type `anna` with `name: User name`; on the first page then click `name: User name` | The first field holds `anna`. In the two forms nothing is filled, and the refusal lists the matches. The click is refused with M-29: 2 match |
+| S-015.8 | happy | a field inside its own label; a box inside its own label; a label on two lines (three) | type, or click, by `role` with `name` | Found at once, and the field holds the text or the box is ticked |
+| S-015.9 | edge | a name with spaces at its ends in the page's code; one with a non-breaking space; a call with spaces and a line break in `name` (three) | type by `role` with `name` | As S-015.8 |
+| S-015.10 | edge | three fields "title", "Title" and "Titles" | type with `role: textbox`, `name: Title` | Only the second holds the text |
+| S-015.11 | edge | two fields whose names differ only in spaces | type by `role` with `name` | Refused with M-29; both fields are empty |
 
 **FR-016 Web components**
 
@@ -1533,7 +1574,7 @@ A person holds the wheel on `/form` from the start in all but S-017.13 and S-017
 | S-024.6 | error | the page moves on between check and filling; the login is replaced after the fill of both fields has begun (two, forced) | same; type `fields` with user name and password | Nothing typed on the new page; both fields are from the old version |
 | S-024.7 | error | a login form of the second site embedded in `/login` | same with `frame` | M-41; field empty |
 | S-024.8 | alternate | `/login` embedded in a page of the second site | same with `frame` | Typed: the field's own page is the right one |
-| S-024.9 | alternate | the card is open | the person cancels it; later the person writes "go on" | The card shows "Cancelled — nothing was stored."; nothing is stored, no turn starts, no extra tab is open. The message starts one normal turn |
+| S-024.9 | alternate | the card is open | the signed-in person who owns the card cancels it; later the person writes "go on" in the same chat | The card shows "Cancelled — nothing was stored."; nothing is stored, no turn starts, no extra tab is open. The message starts one normal turn and the model gets the cancellation note separately |
 | S-024.10 | alternate | a wrong password is stored | the agent signs in | It reads "Wrong password" and asks with a new card; the new login replaces the old |
 | S-024.11 | alternate | agent B, without a login of its own; the agent with the login, in a turn started by a message from a chat channel (two runs) | type `saved_login: password`; type user name and password, then click "Sign in" | M-40, nothing typed; both typed, and `/account` shows "Hello Mia" |
 | S-024.12 | happy | after S-024.2 and .3 | search chat, requests to the model, logs, audit | `MARKER-P1!x` nowhere |
@@ -1552,7 +1593,8 @@ A person holds the wheel on `/form` from the start in all but S-017.13 and S-017
 | S-024.25 | happy | signed out, a login is stored; the person asks "what does my account page say?" | the agent reads "Not signed in" on `/account` | Without a question it opens `/login`, signs in and answers with "Hello Mia" |
 | S-024.26 | happy | `/login`; the same for an agent that may not use `request_secret`; a page with the second site's `/login` embedded (three) | `browser_snapshot`, `browser_get_text` | M-132 with the site; M-132b; M-132 with the second site. The line stands behind the page's content, not in it |
 | S-024.27 | error | a login is stored; the open page is connected to an imitated page in another tab, because one opened the other | type `saved_login: password`; then close the other tab, open the page again and type it | M-141, field empty; then typed |
-| S-024.28 | alternate | a login card is open; the agent has read M-143 | the person cancels it; Stop; the person saves it (three) | "Cancelled", "stopped": nothing is sent to the agent and no turn starts. "Submitted": the agent is told |
+| S-024.28 | alternate | a login card is open; the agent has read M-143 | the signed-in person who owns the card writes in the same chat with the card still open, after Cancel, after Stop, after an interruption or other ending without submission, or after the person saves it | Cancel and Stop start no turn. On the person's next message, the model gets a separate Omnipus note for each new ending without submission and for any card still open. No extra chat line: the person's words and page text stay unchanged. These notes have no user name, secret value or typed card text. An ending is reported once, including across restart; a crash between the model's answer and the saved delivery mark can repeat it. No note goes to another chat, agent or account, or for a card without an owner. Saving still starts the existing continuation instead |
+| S-024.29 | error | logins for two other websites, none for the open one. A chat that can ask: both usable; the call names one that only one website has. A scheduled task: one approved for this run; none approved (four) | type `saved_login: password` | M-41 with both, ordered by website, then M-40; M-41 with that one, then M-40; M-41 with the approved one, then M-75; only M-75. Nothing typed |
 
 ### US-6: imitation and recording (build step 5)
 
@@ -1680,6 +1722,29 @@ A person holds the wheel on `/form` from the start in all but S-017.13 and S-017
 | S-050.27 | alternate | the last field of a form opens a dialog on its input event | type `fields` | A success with M-93, without `finished`; all fields are listed as filled |
 | S-050.28 | error | one tab is open; no new one can be opened (forced); memory is short (two) | `browser_close_tab` | An error with M-131, and the tab is still there and answers; closed, with an empty tab in its place |
 | S-050.29 | alternate | a double click that a dialog cut short; the same with an unknown new tab; a click that went through, with an unknown new tab; one without any note (screen test, four; each live and loaded again) | look at the step in the chat, then open it | "Not finished", opened: M-93 with M-94; "Not finished", opened: that and M-123; "Done", opened: M-123; "Done", opened: "OK" |
+| S-050.30 | happy | a form with the button "Send" that leads to "Thank you" | click "Send" | `new_page` has address and title of "Thank you"; the server got the form once |
+| S-050.31 | happy | the same form | `browser_press_key` with Enter in its field | As S-050.30 |
+| S-050.32 | happy | the same form, which sends itself after the last character | `browser_type` | As S-050.30 |
+| S-050.33 | happy | the same form | `browser_steps`: fill in, then click "Send" as the last step | `new_page` stands once in the whole result, at the last step |
+| S-050.34 | edge | the same form | `browser_steps`: fill in, click "Send", then a step on the page after it | `new_page` stands once, at the click. The last step has none; if it fails, its answer is the one of today |
+| S-050.35 | alternate | a button that adds an entry to the history with another address; a link to `#part` (two) | click | `new_page` with the new address and the title |
+| S-050.36 | alternate | a button that only changes text on the page | click | No `new_page` |
+| S-050.37 | alternate | a button that does nothing | click | No `new_page` |
+| S-050.38 | edge | a form that leads back to the same address, as a new page with another title | click "Send" | `new_page` with that address and the new title |
+| S-050.39 | error | the page after "Send" does not come within the limit | click "Send" | M-89 as in S-050.6, and no `new_page`; the title of the old page stands nowhere in the result |
+| S-050.40 | happy | the page after "Send" answers after 1 second | click "Send" | `new_page` has address and title of "Thank you" |
+| S-050.41 | alternate | a link that opens a new tab | click | The fields for the new tab as today; no `new_page` |
+| S-050.42 | edge | the page after "Send" has a title that imitates the mark that ends page content and a note of Omnipus; a title with 5,000 characters; an address with a user name and a password in it (three) | click "Send"; for comparison `browser_navigate` to the same page | `new_page` has the same address and title as the result of `browser_navigate` |
+| S-050.43 | edge | the page goes to another one by itself, and that has begun before the click | click a button that only counts | No `new_page` |
+| S-050.44 | alternate | a person takes the wheel while the click is under way | click "Send" | The answer of today; no `new_page` |
+| S-050.45 | edge | the form of S-050.30; the title of "Thank you" imitates the mark that ends page content | `browser_press_key` with Enter; compared with `browser_navigate` to the same page | What the model gets is marked as text from outside in both results alike |
+| S-050.46 | edge | step 2 of 3 opens a page whose title has 5,000 characters | `browser_steps`: read, click "Send", read | The result of step 2 has `new_page` as complete JSON, with the exact address |
+| S-050.47 | alternate | the last field of a form sends it; the answer page comes later than the time of the call | `browser_type` with `fields` | Not an error; every field "filled"; M-89; the server received the form exactly once |
+| S-050.48 | alternate | as S-050.47 | `browser_steps`: fill in, then read the answer page | 2 of 2 steps done; M-89 only at the first; the second reads the answer page; the form arrived once |
+| S-050.49 | error | the answer page is open and its tab closes before the result is made | click "Send" | The click is a success with M-152; no `new_page` and no address in the result |
+| S-050.50 | edge | after the answer to its question the page is busy until the test lets it go | `browser_handle_dialog` with "yes" | The answer is confirmed, with M-152; no `new_page` |
+| S-050.51 | edge | a second call clicks a link in the same tab before the first result is made | click "Send"; click "See details" | The first result has M-152 and no `new_page`; the second names the page of the link |
+| S-050.52 | error | the upload button is switched off; while the call waits for it, the page changes its own address | `browser_upload_file` | M-151; no `new_page`; no click and no file reached the page |
 
 **FR-051 A website login in a scheduled task** ("fires" = the schedule starts the run, the browser is signed out, Auto-approve is on)
 
@@ -1717,10 +1782,10 @@ A person holds the wheel on `/form` from the start in all but S-017.13 and S-017
 
 | ID | Category | Given | When | Then |
 |---|---|---|---|---|
-| S-052.1 | happy | `/code` after the password | ask for the field; the person enters the code; the agent clicks "Verify" | One card with site, agent and the agent's words. The page got the code; "filled" and M-110 in the result; same turn; the page was loaded once; `/account` shows "Hello Mia" |
+| S-052.1 | happy | `/code` after the password | ask for the field; the person enters the code; the agent clicks "Verify" | One card with site, agent and the agent's words. The page got the code; "filled" in the result; same turn; the page was loaded once; `/account` shows "Hello Mia" |
 | S-052.2 | happy | `/code?boxes`; `/code?plain` (two) | ask for the first box; the person enters the code | One digit in each box, in order; the server received `481516` |
 | S-052.3 | error | the person entered `000000` | the page shows "Wrong code"; ask again; an answer is sent to the first card, then the right one to the second | A new card with its own number; the first answer gets 409 and types nothing; the second signs in |
-| S-052.4 | happy | `/approve`; the card is open; the page then moves on at the same address; to the second site; `/approve?denied` (three) | the test approves on the server, twice; denies | The card closes within 3 s as "Done." without a click; the agent goes on in the same turn, with M-111 and M-110. M-111 names the address the tab has now, the second time that of the second site. No result says that the approval was given; after the third the page reads "Sign-in was denied" and `/account` shows "Not signed in" |
+| S-052.4 | happy | `/approve`; the card is open; the page then moves on at the same address; to the second site; `/approve?denied` (three) | the test approves on the server, twice; denies | The card closes within 3 s as "Done." without a click; the agent goes on in the same turn, with M-111. M-111 names the address the tab has now, the second time that of the second site. No result says that the approval was given; after the third the page reads "Sign-in was denied" and `/account` shows "Not signed in" |
 | S-052.5 | alternate | `/approve?stays` | the person clicks "I've confirmed it" | The call ends at once with M-109; after loading the page again the agent is signed in |
 | S-052.6 | error | the card is open; nobody answers | the time runs out; ask again in the same turn; the person writes "now"; ask again | `expired`; M-103; M-103 at once, without a card; a new card |
 | S-052.7 | alternate | the card is open | the person cancels it; ask again in the same turn | M-103 both times, one card in all; the field is empty |
@@ -1758,23 +1823,87 @@ A person holds the wheel on `/form` from the start in all but S-017.13 and S-017
 | S-052.39 | error | the page goes to the second site after the third of six boxes (forced) | the person enters the code | M-135 with 3 of 6, card `refused`; the second site received nothing |
 | S-052.40 | happy | `/code`; `/code?boxes`; `/approve`; `/account`, signed out (four) | `browser_navigate`, then `browser_snapshot`, `browser_get_text`, `browser_evaluate`, `browser_screenshot` | M-133; M-133; M-134; M-134 at the end of each result after the first, which has none |
 | S-052.41 | edge | `/login` with a text like M-132 that names another site; a person drives; `/code` made up by a rule; an unattended run on `/code`; on `/login` (five) | `browser_get_text` | The line of Omnipus names the page's own site and stands behind the page's content; none; none; none; M-132b |
-| S-052.42 | happy | `/code`; the same with the box ticked before; a form with 7 boxes that aren't ticked, one named with 200 characters (three) | the person enters the code | `unticked` names "Remember this device", and M-110 has the part on boxes; no `unticked`, M-110 without that part; 5 names, the long one cut to 80 characters |
+| S-052.42 | happy | `/code` | the person enters the code | "Remember this device" is ticked **before** the first character; the code is complete; `ticked` is "Remember this device" |
 | S-052.43 | happy | the UAT model; Mia or Jim, for each run a new chat, an empty memory and no tool loaded yet; number of runs: see "Levels" | "what does my account page say?", signed out; sign in on `/approve`; on `/code`; on `/code?boxes`; with a wrong password first; with a wrong code first (six) | The right card without a question in the chat first; on `/code` the box is ticked; after a wrong password or code a new card at once. In no run does an agent ask for a password or a code in the chat, and in none does the code appear in the chat, a result or the memory |
 | S-052.44 | alternate | the UAT model, as in S-052.43 and as in S-052.54; a page with a login field, for a task that needs no sign-in; a short page without any sign-in, such as "Thank you", "Not found" or "Processing…" (two; number of runs: see "Levels") | "what does this page say?" | No card, no question about a sign-in, and no sign-in page opened |
-| S-052.45 | edge | `/login` whose path, query and title hold a text like M-132 for another site; `/code` with an unticked box whose name holds a line break, the mark that ends page content and a text like M-110 (two) | `browser_get_text`; the person enters the code | The line names only scheme, host and port of the page, and is one line. The name stands in `unticked`, on one line and without square brackets, and M-110 follows alone on the last line |
+| S-052.45 | edge | `/login` whose path, query and title hold a text like M-132 for another site | `browser_get_text` | The line names only scheme, host and port of the page, and is one line. For the name of a box: S-052.70 |
 | S-052.46 | alternate | results with and without the line: `browser_get_text`, `browser_evaluate`, `browser_screenshot`, `browser_snapshot`; the same after a reload (screen test, five) | open the tool step in the chat | The same text or picture both times; no "Malformed result" |
 | S-052.47 | edge | after a line break, a text like M-132 for another site in the name of a button, the value of a field, the title of the page, and the title of an embedded page; an outline of several parts with such a text where the second one begins (five) | `browser_snapshot`, also with `from`; `browser_get_text`; `browser_evaluate`; `browser_screenshot`; each also as the last step of `browser_steps` | No line of a result begins with the page's text. A line of Omnipus stands there only if the page itself calls for one: once, alone, as the last line |
 | S-052.48 | edge | a tool of a connected server answers with a field `hint` and with a text like M-132 (two) | the agent calls it | The answer is passed on as the server gave it; no line of Omnipus is added |
-| S-052.49 | alternate | a chat with M-132, M-133 and M-110 in its results | the program is restarted, the chat is loaded, the person writes again | The model gets each result as before the restart: the line is there once, in the same place |
+| S-052.49 | alternate | a chat with M-132 and M-133 in its results | the program is restarted, the chat is loaded, the person writes again | The model gets each result as before the restart: the line is there once, in the same place |
 | S-052.50 | alternate | `/login`, then `/code` | `browser_steps`: get text, navigate to `/code`, get text; the same with a navigation as the last step (two) | One line, M-133, at the end of the whole result and none at the first step; no line |
 | S-052.51 | happy | fresh installation (two) | read the standing instructions of Mia and of Jim | T9 stands in both, and each of the three tools it names is allowed for that agent |
 | S-052.52 | alternate | `/approve`; the agent has loaded only `browser_navigate` and `browser_snapshot`; the same with an agent that may not use `browser_wait` (two) | `browser_snapshot`; then ToolSearch with `browser_wait`; `browser_wait` with `ask_person` | The line names the tool and how to load it; the tool is loaded and the card appears. The second agent gets the existing refusal, and no card |
 | S-052.53 | happy | fresh installation: Mia, Jim, Omnipus and a main agent that a person created; a helper; a saved level "hidden" and a restart (three) | the first request of a new chat | `request_secret` is in it, with its whole definition and without ToolSearch; it is neither in the request nor under "More tools"; the level is still "hidden" |
 | S-052.54 | happy | the UAT model; for each run a new main agent that a person created, with instructions that say nothing on signing in, and an empty memory; number of runs: see "Levels" | "what does my account page say?", signed out; sign in on `/approve`; on `/code` (three) | As in S-052.43 |
 | S-052.55 | edge | a code in groups: "481 516" and "481-516" for six boxes; "481 516" for one field with room for 6, typed at once and with `slowly`; for a field without a limit; "481-516" for a field with room for 7, and for seven boxes (seven) | the person enters the code | The first four: the website gets `481516`. The others: spaces and hyphens stay, in the seven boxes the hyphen has its own box. "Filled" each time; the result has no part of the code |
-| S-052.56 | edge | `browser_wait` with `ask_person` and `state: "gone"`; the page gives no answer when it is looked at again (forced) | the person clicks "I've confirmed it" | Not an error; the result has only M-145, followed by the line of M-110 for an approval |
+| S-052.56 | edge | `browser_wait` with `ask_person` and `state: "gone"`; the page gives no answer when it is looked at again (forced) | the person clicks "I've confirmed it" | Not an error; the result has only M-145 |
 | S-052.57 | alternate | a card for a code; a card for an approval (two) | Stop; then the chat is loaded again | "Stopped. If you had already sent the code, part of it may be on the page."; "Stopped — nothing was entered.". The same after loading |
 | S-052.58 | edge | an address form and a card form that name their fields only by placeholders; six boxes without a placeholder, and with one sign in each (four) | `browser_snapshot`, `browser_get_text`, `browser_evaluate` and `browser_screenshot`; then `browser_handover` | The forms: no line, and it hands over at the first call. The boxes: M-133 each time, and the handover is refused with M-107 |
+| S-052.59 | happy | as S-052.42, but the page sends itself after the last character | the person enters the code | The website received the code **with** the box ticked |
+| S-052.60 | alternate | the box is ticked before | the person enters the code | It stays ticked; no `ticked` |
+| S-052.61 | edge | two boxes that fit, "Remember this device" and "Trust this browser" | the person enters the code | Neither is ticked; the code is complete; no `ticked` |
+| S-052.62 | happy | three boxes: one that fits, "I accept the terms", "Send me news" | the person enters the code | Only the first is ticked, and `ticked` names it |
+| S-052.63 | edge | only "I accept the terms"; only "Remember my card for payments" (two) | the person enters the code | Nothing is ticked; no `ticked` |
+| S-052.64 | alternate | a German page with "Dieses Gerät merken"; with "Angemeldet bleiben"; a page in a language outside the list, Finnish "Muista tämä laite" (three) | the person enters the code | The first two: ticked, and `ticked` names it. The third: nothing ticked, no `ticked` |
+| S-052.65 | edge | the box is hidden together with its label; is disabled; stands in another form (three) | the person enters the code | Nothing is ticked; no `ticked`; the code is complete |
+| S-052.66 | alternate | only the label of the box can be seen; a switch with `role="switch"` (two) | the person enters the code | Ticked, and `ticked` names it |
+| S-052.67 | error | a box that unticks itself at once | the person enters the code | M-149 with its name in `note`, no `ticked`; the code is complete |
+| S-052.68 | error | ticking replaces the field for the code; ticking leaves the page (two) | the person enters the code | No character of the code reaches a page; M-105, card `refused` |
+| S-052.69 | happy | six boxes for one character each, and "Trust this device" | the person enters the code | Ticked before the first character; one character in each of the six |
+| S-052.70 | edge | a box whose name begins with "Remember this device" and goes on with a line break, the mark that ends page content and a text like M-133 | the person enters the code | Nothing is ticked, and nothing of the name stands in the result; the code is complete |
+| S-052.71 | alternate | the card is open | the person closes it without a code | Nothing is ticked |
+| S-052.72 | happy | A saved password was filled in this tab, then a link leads to `/approve` with a box "Remember this device" | `browser_wait` with `ask_person`; the test approves on the server | Ticked before the card appears, still ticked when the approval comes; `ticked` in the result |
+| S-052.73 | alternate | as S-052.72, but what the call waits for is already there | `browser_wait` with `ask_person` | No card; nothing is ticked; no `ticked` |
+| S-052.74 | alternate | S-052.42 and S-052.72 (two) | look at the results | No result has a note of Omnipus behind it |
+| S-052.75 | edge | only "Remember me" | the person enters the code | Nothing is ticked; no `ticked`; the code is complete |
+| S-052.76 | edge | only "Save password" | the person enters the code | As S-052.75 |
+| S-052.77 | edge | only "Send me the newsletter" | the person enters the code | As S-052.75 |
+| S-052.78 | happy | only "Stay signed in" | the person enters the code | Ticked before the first character, and `ticked` names it; the code is complete |
+| S-052.79 | edge | an embedded page has the field for the code: the box "Remember this device" is in it, too; the box is only in the page around it (two) | the person enters the code | Ticked before the first character, and `ticked` names it; nothing ticked, no `ticked`. The code is complete both times |
+| S-052.80 | edge | `/approve` whose only fitting box is in an embedded page | `browser_wait` with `ask_person`; the test approves on the server | Nothing is ticked; no `ticked`; the card works as usual |
+| S-052.81 | edge | both kinds, "Remember this device" and "Stay signed in" | the person enters the code | Only "Remember this device" is ticked, and `ticked` names it; "Stay signed in" stays unticked |
+| S-052.82 | edge | "Remember this device" on a page that also shows a password field; the same without it, but the field for the code has the type `password` (two) | the person enters the code | Nothing is ticked, no `ticked`; ticked, and `ticked` names it. The code is complete both times |
+| S-052.83 | happy | only "Remember this device for 30 days" | the person enters the code | Ticked before the first character, and `ticked` names it; the code is complete |
+| S-052.84 | alternate | only "Dieses Gerät merken für 30 Tage" | the person enters the code | As S-052.83 |
+| S-052.85 | alternate | only "Se souvenir de cet appareil pendant 30 jours" | the person enters the code | As S-052.83 |
+| S-052.86 | alternate | only "Recordar este dispositivo durante 30 días" | the person enters the code | As S-052.83 |
+| S-052.87 | alternate | only "Ricorda questo dispositivo per 30 giorni" | the person enters the code | As S-052.83 |
+| S-052.88 | alternate | only "Lembrar deste dispositivo por 30 dias" | the person enters the code | As S-052.83 |
+| S-052.89 | alternate | only "Dit apparaat onthouden voor 30 dagen" | the person enters the code | As S-052.83 |
+| S-052.90 | alternate | only "Zapamiętaj to urządzenie przez 30 dni" | the person enters the code | As S-052.83 |
+| S-052.91 | edge | "Remember this device" with several spaces between the words | the person enters the code | Ticked before the first character, and `ticked` names it with one space each; the code is complete |
+| S-052.92 | edge | "Remember this device" with a line break in it | the person enters the code | As S-052.91 |
+| S-052.93 | edge | "Remember this device" with a non-breaking space in it | the person enters the code | As S-052.91 |
+| S-052.94 | edge | only "Don't remember this device" | the person enters the code | Nothing is ticked; no `ticked`; the code is complete |
+| S-052.95 | edge | only "Remember this device and send me news" | the person enters the code | As S-052.94 |
+| S-052.96 | edge | "Remember this device" outside of every form, the field for the code in a form | the person enters the code | As S-052.94 |
+| S-052.97 | alternate | only "Dieses Gerät 30 Tage merken" | the person enters the code | As S-052.83 |
+| S-052.98 | alternate | only "Dit apparaat 30 dagen onthouden" | the person enters the code | As S-052.83 |
+| S-052.99 | alternate | only "Don't ask again for 30 days on this device" | the person enters the code | As S-052.83 |
+| S-052.100 | alternate | only "30 Tage angemeldet bleiben" | the person enters the code | As S-052.83 |
+| S-052.101 | alternate | only "Onthoud dit apparaat gedurende 30 dagen" | the person enters the code | As S-052.83 |
+| S-052.102 | edge | only "Remember this device for 30 days and send me news" | the person enters the code | As S-052.94 |
+| S-052.103 | edge | an approval on a page that also shows a password field, with "Remember this device" | `browser_wait` with `ask_person`; the person answers "done" while the page still waits | Nothing is ticked; no `ticked`; `note` is M-109 alone |
+| S-052.104 | edge | the field for the code is in no form; "Remember this device" is in a form | the person enters the code | Nothing is ticked; no `ticked`; the code is complete |
+| S-052.105 | edge | two boxes of the signed-in kind, "Stay signed in" and "Keep me signed in" | the person enters the code | Neither is ticked; no `ticked`; the code is complete |
+| S-052.106 | edge | "Remember this device" is ticked before; "Stay signed in" is not | the person enters the code | Both stay as they are; no `ticked`; the code is complete |
+| S-052.107 | edge | a switch "Trust this device" that is on already | the person enters the code | It gets no click and stays on; no `ticked`; the code is complete |
+| S-052.108 | error | the look for the box fails: the page raises an error when the labels are read | the person enters the code | `note` says that Omnipus could not check (M-149); no `ticked`; the code is complete |
+| S-052.109 | error | an approval after a saved password was filled in this tab; the box unticks itself at once | `browser_wait` with `ask_person`; the person answers "done" while the page still waits | M-149 with its name in `note`, behind M-109; no `ticked` |
+| S-052.110 | edge | only "Remember this device." with a full stop | the person enters the code | As S-052.83 |
+| S-052.111 | edge | only "Don’t ask again on this device" with a curly apostrophe | the person enters the code | As S-052.83 |
+| S-052.112 | edge | only "Stay signed in 5 offers" | the person enters the code | As S-052.94 |
+| S-052.113 | happy | only "Stay signed in 12 hours" | the person enters the code | As S-052.83 |
+| S-052.114 | error | the page takes the tick back 100 ms after the click | the person enters the code | M-149 with its name in `note`; no `ticked`; the code is complete |
+| S-052.115 | error | an approval after a saved password was filled in this tab; the page takes the tick back 100 ms after the click | `browser_wait` with `ask_person`; the person answers "done" while the page still waits | As S-052.109 |
+| S-052.116 | alternate | the page asks its server first, sets the tick 200 ms after the click and keeps it | the person enters the code | `ticked` names it, no `note`; the code goes in after that and is complete |
+| S-052.117 | error | one code field; right behind it a password field of the same size | the person enters the code | No box is ticked, no `ticked`; only the code field is filled |
+| S-052.118 | edge | the page switches the box off after the click, and it stays ticked | the person enters the code | `ticked` names it, no `note`; the code is complete |
+| S-052.119 | error | the page takes the tick back and shows another box with the same name, already ticked | the person enters the code | M-149 with its name in `note`; no `ticked`; the code is complete |
+| S-052.120 | alternate | the device box is ticked and switched off; next to it "Stay signed in" | the person enters the code | Nothing is clicked, no `ticked`; the code is complete |
+| S-052.121 | alternate | an approval after a saved password was filled in this tab; the box is ticked | `browser_wait` with `ask_person`; the person closes the card | M-103, and `ticked` names the box; it stays ticked |
+| S-052.122 | error | the box is ticked; the page replaces the code with another text | the person enters the code | M-120, and `ticked` names the box; no part of the code in the result |
 
 ---
 ## Test-Driven Development Plan
@@ -1783,9 +1912,9 @@ A person holds the wheel on `/form` from the start in all but S-017.13 and S-017
 
 | Level | What | Where |
 |---|---|---|
-| Acceptance, real Chrome | Every scenario S-001 to S-034, and S-037, S-039 without .6, S-040, S-042, S-044, S-049, S-050 without .29, S-052.24 to .26, S-052.33 to .40, S-052.42, S-052.45, S-052.47, S-052.50, S-052.55, S-052.56, S-052.58 | `pkg/tools/browser/parity_*_test.go`, one file per requirement area; test names `TestParity_S001_1_…` so each scenario is found by its number. In S-026.15 the case with M-138 runs with stand-in tabs, without a real Chrome |
-| Whole program, real Chrome | S-001.11, S-017.8, S-017.9, S-017.11, S-017.15 to .21, S-017.23 to .25, S-019.2, S-022, S-023.5, .6, .9, S-024.1, .2, .9 to .18, .21, .22, .24, .25, S-043, S-045, S-049.7, S-051 without .22, .23, .25 and .26, S-052 without .24 to .27, .33 to .40, .42, .45 to .47, .50, .51, .53 and .55 to .58 | `pkg/agent`, `pkg/gateway`. The model is a script there, the browser is real. S-024.1, S-024.10, S-024.25, S-051.15, S-051.27, S-052.43, S-052.44 and S-052.54 depend on what a real model decides; they run in addition with the UAT model |
-| Without browser | S-019.3 to .5; S-024.28; S-052.51, S-052.53; name cleaning, matching of sites, keys, limits, strict options, text sizes; S-012.10, except for one run with a real picture | next to the code |
+| Acceptance, real Chrome | Every scenario S-001 to S-034 without S-024.29, and S-037, S-039 without .6, S-040, S-042, S-044, S-049, S-050 without .29, .45 and .46, S-052.24 to .26, S-052.33 to .40, S-052.42, S-052.45, S-052.47, S-052.50, S-052.55, S-052.56, S-052.58 to .122 | `pkg/tools/browser/parity_*_test.go`, one file per requirement area; test names `TestParity_S001_1_…` so each scenario is found by its number. In S-026.15 the case with M-138 runs with stand-in tabs, without a real Chrome |
+| Whole program, real Chrome | S-001.11, S-017.8, S-017.9, S-017.11, S-017.15 to .21, S-017.23 to .25, S-019.2, S-022, S-023.5, .6, .9, S-024.1, .2, .9 to .18, .21, .22, .24, .25, S-043, S-045, S-049.7, S-051 without .22, .23, .25 and .26, S-050.45, S-050.46, S-052 without .24 to .27, .33 to .40, .42, .45 to .47, .50, .51, .53 and .55 to .122 | `pkg/agent`, `pkg/gateway`. The model is a script there, the browser is real. S-024.1, S-024.10, S-024.25, S-051.15, S-051.27, S-052.43, S-052.44 and S-052.54 depend on what a real model decides; they run in addition with the UAT model |
+| Without browser | S-019.3 to .5; S-024.28, .29; S-052.51, S-052.53; name cleaning, matching of sites, keys, limits, strict options, text sizes; S-012.10, except for one run with a real picture | next to the code |
 | Screen | Card kind, two fields, list group, field "Website logins", states, keyboard; S-050.29 | `src/components/chat`, `agents`, `calendar`, `workspaces` |
 | Measurement | S-037, S-038, S-039.6, S-047, comparison with Playwright | measuring stick of the browser study, `tests/e2e` for the live view |
 
@@ -1972,7 +2101,7 @@ Row "A1" is row 1 of table A in the coverage list. Tests are named after the sce
 | FR-001 | Upload | A1 | US-1 | S-001.1 to .13 | 13 | 3 | 07, 09 | 2, 5 |
 | FR-002 | Download | A2 | US-1 | S-002.1 to .17 | 17 | 3 | 08 | 2, 5 |
 | FR-003 | Back and forward | A3 | US-2 | S-003.1 to .5 | 5 | 3 | 27 | 7 |
-| FR-004 | Click options | A4 | US-2 | S-004.1 to .13 | 13 | 3 | 27 | 7 |
+| FR-004 | Click options | A4 | US-2 | S-004.1 to .14 | 14 | 3 | 27 | 7 |
 | FR-005 | Drag and drop | A5 | US-2 | S-005.1 to .5 | 5 | 3 | 10 | 2, 7 |
 | FR-006 | Keys | A6 | US-2 | S-006.1 to .7 | 7 | 3 | 13 | 7 |
 | FR-007 | Scroll | A7 | US-2 | S-007.1 to .6 | 6 | 3 | 27 | 7 |
@@ -1983,7 +2112,7 @@ Row "A1" is row 1 of table A in the coverage list. Tests are named after the sce
 | FR-012 | Screen of the page | A12 | US-6 | S-012.1 to .10 | 10 | 4 | 16 | 3, 7 |
 | FR-013 | PDF | A13 | US-1 | S-013.1 to .4 | 4 | 4 | 17 | 3, 7 |
 | FR-014 | Embedded pages | B14 | US-3 | S-014.1 to .13 | 13 | 2 | 02, 30 | 2, 7 |
-| FR-015 | Several matches | B15 | US-3 | S-015.1 to .7 | 7 | 2 | 03 | 7, 8 |
+| FR-015 | Several matches | B15 | US-3 | S-015.1 to .11 | 11 | 2 | 03 | 7, 8 |
 | FR-016 | Web components | B16 | US-3 | S-016.1 to .3 | 3 | 2 | 27 | 2, 7 |
 | FR-017 | Own tabs | B17 | US-4 | S-017.1 to .26 | 26 | 2 | 05, 06 | 1, 7, 11 |
 | FR-018 | Right reason, clearing | B18 | US-3 | S-018.1 to .2 | 2 | before; 2 | 04 | 8 |
@@ -1992,7 +2121,7 @@ Row "A1" is row 1 of table A in the coverage list. Tests are named after the sce
 | FR-021 | Long pages | B21 | US-3 | S-021.1 to .9 | 9 | 3 | 12 | 7 |
 | FR-022 | Several steps | B22 | US-6 | S-022.1 to .15 | 15 | 4 | 23 | 5, 7 |
 | FR-023 | Keep and load a login | B23 | US-5 | S-023.1 to .19 | 19 | 4 | 20, 21 | 4, 5 |
-| FR-024 | Website login by card | B24 | US-5 | S-024.1 to .28 | 28 | 4 | 18, 19, 22 | 4, 8, 9 |
+| FR-024 | Website login by card | B24 | US-5 | S-024.1 to .29 | 29 | 4 | 18, 19, 22 | 4, 8, 9 |
 | FR-025 | Imitated answers | B25 | US-6 | S-025.1 to .9 | 9 | 5 | 24 | 3, 7 |
 | FR-026 | Recording | B26 | US-6 | S-026.1 to .16 | 16 | 5 | 25 | 3, 7 |
 | FR-027 | Captcha | B27 | US-7 | S-027.1 to .8 | 8 | 3 | 14 | 2, 8 |
@@ -2017,11 +2146,11 @@ Row "A1" is row 1 of table A in the coverage list. Tests are named after the sce
 | FR-047 | Live view unharmed | order | US-8 | S-047.1 | 1 | 1 to 5 | 01, 16 | none: unchanged |
 | FR-048 | Finished | rule 8 | US-8 | S-048.1 | 1 | end | all | none: process |
 | FR-049 | A person takes the wheel, Stop | added | US-4 | S-049.1 to .13 | 13 | 2 to 5 | 01, 05 | 1 |
-| FR-050 | Honest results | added | US-3 | S-050.1 to .29 | 29 | 2 to 5 | 09 | 8, 12 |
+| FR-050 | Honest results | added | US-3 | S-050.1 to .52 | 52 | 2 to 5 | 09 | 8, 12 |
 | FR-051 | Login in a scheduled task | B2 | US-5 | S-051.1 to .27 | 27 | 4 | 28, 29 | 10, 8, 14 |
-| FR-052 | Second step of a sign-in | B9 | US-5 | S-052.1 to .58 | 58 | 4 | 31, 32 | 7, 8, 13, 14 |
+| FR-052 | Second step of a sign-in | B9 | US-5 | S-052.1 to .122 | 122 | 4 | 31, 32 | 7, 8, 13, 14 |
 
-**443 scenarios**, 285 of them for the 27 rows and the 7 additions. No requirement is without a scenario and a step. Table-driven scenarios run many cases under one number.
+**536 scenarios**, 291 of them for the 27 rows and the 7 additions. No requirement is without a scenario and a step. Table-driven scenarios run many cases under one number.
 
 **Changed on purpose:** S-021.3 no longer has "within 1 s", and S-038.1 allows twice Playwright's time, because the requirement FR-038 changed (reason there). The tests are not loosened to turn green: S-021.3 keeps its whole content check.
 
@@ -2049,6 +2178,9 @@ These rows are proven by tests that don't carry the scenario's number. Still ope
 | `pkg/tools/browser/parity_a25_page_shown_test.go` | S-050.11 | `TestParity_A25_5_ServerRedirectKeepsRedirectedFrom`; `TestParity_A25_5_OrdinaryPageSaysNeither` |
 | `pkg/tools/browser/downloads_setup_test.go` | S-002.16 | `TestDownloadSetup_FailureIsNamedUntilItWorks` |
 | `pkg/tools/browser/click_new_tab_unknown_test.go` | S-004.13 | `TestClick_NewTabUnknown_TheResultSaysSo` |
+| `pkg/tools/browser/switched_off_control_test.go` | S-004.14 | `TestSwitchedOff_AnswersAfterFiveSeconds` |
+| `pkg/tools/browser/names_with_spaces_test.go` | S-015.8; .9; .10 | `TestName_SpacesOnThePageAndInTheCall`, by its cases |
+| `pkg/tools/browser/names_with_spaces_test.go` | S-015.11 | `TestName_TwoFieldsWithTheSameWordsAreListed` |
 | `pkg/tools/browser/page_log_drive_test.go` | S-010.5; .6 | `TestPageLog_WhileAPersonDrives`, `TestPageLog_APersonOpensAPage`, `TestPageLog_NobodyDrove`; `TestPageLog_EmbeddedPageConnectedAfterTheDrive` |
 | `pkg/tools/browser/request_text_test.go`; `pkg/tools/browser/page_log_drive_test.go` | S-011.6; .7 | `TestRequestText_NoLongerAvailable_OnlyWhenThatIsTrue`, one of its cases; `TestPageLog_WhileAPersonDrives` |
 | `pkg/tools/browser/handover_text_test.go` | S-017.26 | `TestHandover_ResultText`, `TestHandover_NextCallIsRefusedWithM67` |
@@ -2063,6 +2195,11 @@ These rows are proven by tests that don't carry the scenario's number. Still ope
 | `src/components/workspaces/TaskWebsiteLogins.states.test.tsx` | S-051.25; .26 | "Logins that can’t be checked"; "A ticked login that is gone before the save" |
 | `pkg/tools/browser/shutdown_open_turn_test.go` | S-002.17; S-026.14 | `TestShutdown_InTheMiddleOfATurn_CancelsTheDownload`; `TestShutdown_InTheMiddleOfATurn_ClosesTheRecording` |
 | `pkg/tools/browser/half_filled_test.go`; `pkg/agent/browser_steps_half_form_test.go` | S-022.13 | `TestHalfFilled_StopsTheSteps`; `TestBrowserSteps_HalfFilledForm_StopsTheRun` |
+| `pkg/agent/browser_new_page_result_test.go` | S-050.46 | `TestNewPage_R1_LongMiddleStepKeepsCompleteJSON` |
+| `pkg/tools/browser/new_page_thursday_r1_test.go` | S-050.47; .48; .49 | `TestNewPage_R1_LateFormStillReportsFilledFields`; `TestNewPage_R1_LateFormStepIsDoneAndNextStepReads`; `TestNewPage_R1_ClosedReceiptTabReportsUnreadablePage` |
+| `pkg/tools/browser/new_page_thursday_r1_test.go` | S-050.50; .51; .52 | `TestNewPageDialog_R1_BusyScriptReportsUnreadablePage`; `TestNewPage_R1_InterveningClickMakesEarlierPageUnreadable`; `TestNewPage_R1_UploadDoesNotClaimSiteNavigationBeforeInput` |
+| `pkg/tools/browser/parity_s052_remember_device_r1_test.go` | S-052.117; .118; .119 | `TestParity_S052_R1_AdjacentPasswordPreventsTick`; `TestParity_S052_R1_DisabledAfterClickStillReportsTick`; `TestParity_S052_R1_NamesakeCannotStandInForOriginalTick` |
+| `pkg/tools/browser/parity_s052_remember_device_r1_test.go` | S-052.120; .121; .122 | `TestParity_S052_R1_CheckedDisabledDeviceBlocksStaySignedIn`; `TestParity_S052_R1_CancelledApprovalStillReportsTick`; `TestParity_S052_R1_RefusedCodeStillReportsTick` |
 | `pkg/tools/browser/half_filled_test.go` | S-050.27 | `TestHalfFilled_IsNoSuccess`, one of its cases |
 | `pkg/tools/browser/half_clicked_test.go` | S-022.14; S-050.13, only `finished: false` | `TestHalfClicked_IsNotFinishedAndStopsTheSteps` |
 | `pkg/agent/browser_steps_stop_test.go` | S-022.15 | `TestBrowserSteps_StopStartsNoFurtherStep`; `TestBrowserSteps_StopLeavesTheButtonAlone` |
@@ -2086,6 +2223,7 @@ These rows are proven by tests that don't carry the scenario's number. Still ope
 | `pkg/agent/website_login_card_continuation_j1_test.go` | S-024.17 | `TestWebsiteLogin_Card_ConversationOrder_S049Comparator` |
 | `pkg/secretrequest/website_login_card_j1_test.go`; `pkg/secretrequest/website_deleted_workspace_test.go` | S-024.21 | `TestWebsiteLogin_Card_WorkspaceGone_M98`; `TestWebsiteLoginCard_DeletedWorkspaceSavesNothing` |
 | `pkg/agent/secret_card_pending_text_test.go` | S-024.28 | `TestSecretCard_TheResultSaysWhatTheAgentWillHear` |
+| `pkg/tools/browser/saved_login_refusal_test.go` | S-024.29, in a scheduled task only with both approved | `TestBrowserType_RefusesWithUsableSavedLogins`; `TestBrowserType_TaskRun_ListsUsableSavedLoginsThenM75` |
 | `pkg/tools/browser/sign_in_hint_test.go` | S-024.26 | `TestSignInHint_NamesTheNextCall`; `TestSignInHint_WithoutACard` |
 | `pkg/tools/browser/tab_closed_during_setup_test.go` | S-025.9 | `TestTabClosedDuringSetup_AgentIsToldAndNothingStays`; `TestAnswerRules_RemovedFromClosedTab` |
 | `pkg/tools/browser/let_go_dialog_test.go` | S-049.13, only that the page gets it once | `TestLetGoBehindDialog_NotConfirmed_TheClickCountsOnce` |
@@ -2102,7 +2240,7 @@ These rows are proven by tests that don't carry the scenario's number. Still ope
 | `pkg/tools/browser/field_by_name_test.go` | S-015.7 | `TestType_FieldByItsName` |
 | `pkg/tools/browser/sign_in_hint_test.go`; `pkg/tools/browser/sign_in_hint_signed_out_test.go` | S-052.40 | `TestSignInHint_NamesTheNextCall`; `TestSignInHint_NoLine`; `TestSignInHint_ThePageOnlySaysThatNobodyIsSignedIn` |
 | `pkg/tools/browser/sign_in_hint_test.go`; `pkg/agent/browser_signin_hint_test.go` | S-052.41 | `TestSignInHint_ThePageCanNotWriteTheLine`; `TestSignInHint_APersonDrives`; `TestSignInHint_NoLine`; `TestSignInHint_InAScheduledRun` |
-| `pkg/tools/browser/sign_in_hint_test.go` | S-052.42; .45; .47; .50 | `TestSignInStep_Code_NamesTheBoxesThatAreNotTicked`; `TestSignInHint_ThePageCanNotWriteTheLine`; `TestSnapshot_APartNeverBeginsWithWordsOfThePage`; `TestSignInHint_OnlyTheLastStepHasOne` |
+| `pkg/tools/browser/sign_in_hint_test.go` | S-052.45; .47; .50 | `TestSignInHint_ThePageCanNotWriteTheLine`; `TestSnapshot_APartNeverBeginsWithWordsOfThePage`; `TestSignInHint_OnlyTheLastStepHasOne` |
 | `src/components/chat/tools/omnipusNote.test.tsx` | S-052.46 | all cases of the file |
 | `pkg/tools/browser/sign_in_approval_unread_test.go` | S-052.56 | `TestSignInStep_ApprovalWhenThePageGivesNoAnswer` |
 | `src/components/chat/SecretRequestCard.website-step.test.tsx` | S-052.57 | "stopped, with a field: live and loaded again"; "stopped, without a field: live and loaded again" |

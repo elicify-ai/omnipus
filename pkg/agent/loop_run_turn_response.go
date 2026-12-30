@@ -46,6 +46,7 @@ func (rr *agentLoopRunTurnResponse) callLLMWithRetries() agentLoopRunTurnRespons
 	cr := &agentLoopRunTurnResponseCallLLMWithRetries{rr: rr}
 
 	cr.rr.rq.ri.rf.callLLM = func(messagesForCall []providers.Message, toolDefsForCall []providers.ToolDefinition) (*providers.LLMResponse, error) {
+		cr.rr.rq.secretCardDelivery.finalCandidate = false
 		cr.rr.rq.ri.rf.callMessages = messagesForCall
 		cr.rr.rq.ri.rf.providerToolDefs = toolDefsForCall
 		if err := cr.rr.rq.checkpointRequest(true); err != nil {
@@ -59,6 +60,7 @@ func (rr *agentLoopRunTurnResponse) callLLMWithRetries() agentLoopRunTurnRespons
 			// #1537 FR-006: the model answered after an announced retry
 			// with no recovered note (fallback first call, outer retry).
 			cr.rr.rq.ri.rf.rt.noteProviderAnswered()
+			cr.rr.rq.recordSecretCardResponse(resp)
 		}
 		return resp, err
 	}
@@ -543,7 +545,7 @@ func (cr *agentLoopRunTurnResponseCallLLMWithRetries) retryTimeout(retry int) ag
 					cr.rr.rq.ri.messages = resolveMediaRefsForTurn(
 						cr.rr.rq.ri.messages, cr.rr.rq.ri.turnMediaStore, cr.rr.rq.ri.maxMediaSize, retryProvider, retryModel,
 						&offloadSink{workDir: cr.rr.rq.ri.wsDir}, cr.rr.rq.ri.turnCatalog, cr.rr.rq.ri.turnRefcounter,
-						cr.rr.rq.ri.rf.rt.ts.opts.WorkspaceID, cr.rr.rq.ri.rf.rt.turnChatPDFs(),
+						cr.rr.rq.ri.rf.rt.ts.opts.WorkspaceID, cr.rr.rq.ri.rf.rt.turnChatPDFs(), cr.rr.rq.ri.rf.rt.turnAttachedFilePath(),
 					)
 					cr.rr.continuationChain = nil
 					if cr.rr.rq.ri.rf.rt.ts.continuationUnresolved() {
@@ -555,7 +557,7 @@ func (cr *agentLoopRunTurnResponseCallLLMWithRetries) retryTimeout(retry int) ag
 						cr.rr.continuationChain = continuationChainMessages(cr.rr.rq.ri.rf.rt.ts.continuationAccumulated())
 						cr.rr.rq.ri.messages = append(cr.rr.rq.ri.messages, cr.rr.continuationChain...)
 					}
-					cr.rr.rq.ri.rf.callMessages = cr.rr.rq.ri.messages
+					cr.rr.rq.ri.rf.callMessages = cr.rr.rq.keepSecretCardNoteOnRetry(cr.rr.rq.ri.messages)
 					if cr.rr.rq.ri.gracefulTerminal {
 						cr.rr.rq.ri.rf.callMessages = append(append([]providers.Message(nil), cr.rr.rq.ri.messages...), cr.rr.rq.ri.rf.rt.ts.interruptHintMessage())
 					}
@@ -730,6 +732,8 @@ func (rr *agentLoopRunTurnResponse) handleProviderResponse() agentLoopRunTurnRes
 				Code:          string(llm.Code),
 				Message:       llm.Message,
 				Detail:        llm.Detail,
+				ProviderSays:  llm.ProviderSays,
+				Retryable:     &llm.Retryable,
 				ProviderError: pe,
 				SessionID:     string(rr.rq.ri.rf.rt.ts.routingSessionID),
 			},
@@ -740,7 +744,7 @@ func (rr *agentLoopRunTurnResponse) handleProviderResponse() agentLoopRunTurnRes
 		// (MAJ-001/C-13) and persistErrorTranscript flags the entry
 		// (MAJ-104/C-14). pe threaded through so the classifier sees
 		// status/body, not the stringified err.
-		rr.rq.ri.rf.rt.ts.appendClassifiedError(EventKindError.String(), "provider", llm)
+		rr.rq.ri.rf.rt.ts.appendFinalFailureError(llm)
 		logger.ErrorCF("agent", "LLM call failed",
 			map[string]any{
 				"agent_id":  rr.rq.ri.rf.rt.ts.agent.ID,
@@ -748,6 +752,8 @@ func (rr *agentLoopRunTurnResponse) handleProviderResponse() agentLoopRunTurnRes
 				"model":     rr.rq.ri.rf.rt.llmModel,
 				"error":     rr.rq.ri.rf.err.Error(),
 				"code":      string(llm.Code),
+				// §14.2: the final failure names its class too.
+				"failure_class": llm.FailureClass,
 			})
 		// ADR-087 D6.8: exhausted retries make no further provider call —
 		// runTurn's deferred preserveTruncatedAccumulator keeps a D6
@@ -1035,6 +1041,7 @@ func (cr *agentLoopRunTurnResponseCallLLMWithRetries) timeoutRetryPayload(retry 
 		MaxAttempts:    cr.maxRetries + 1,
 		SessionID:      sessionID,
 		ChildSessionID: child,
+		Text:           providerRetryText(provider, cr.rr.rq.ri.rf.err),
 	}
 }
 

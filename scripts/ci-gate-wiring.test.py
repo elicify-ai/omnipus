@@ -469,7 +469,7 @@ class AgentRaceHalvesTest(GatewayRaceHalvesTest):
 
 
 class AgentUnitStepTest(RaceHalvesCase):
-    """The ordinary "Go Tests (agent)" job: one job, but the same two parts."""
+    """The ordinary agent job: the sharded root and the small subpackages."""
 
     JOB = 'test-shards'
     MODE = 'test'
@@ -478,10 +478,15 @@ class AgentUnitStepTest(RaceHalvesCase):
     PACKAGE = AgentRaceHalvesTest.PACKAGE
     SUBPACKAGES = AgentRaceHalvesTest.SUBPACKAGES
 
-    def assert_step(self, root, sub, code, go_runs):
+    EXCLUSION = '--exclude-agent-chrome scripts/chrome-tests-outside-browser.txt'
+    FIRST_RUN = f'--shards 4 --timeout 10m --tags goolm,stdjson,s1seams {EXCLUSION}'
+    REPEAT = f'--shards 1 --timeout 20m --tags goolm,stdjson,s1seams {EXCLUSION}'
+
+    def assert_step(self, root, sub, code, go_runs, *, root_repeat=False):
         result, calls, _ = self.run_half('agent', runner_does=root, go_does=sub)
-        self.assertEqual(calls['runner'], ['--shards 4 --timeout 10m --tags goolm,stdjson,s1seams'])
+        self.assertEqual(calls['runner'], [self.FIRST_RUN, self.REPEAT] if root_repeat else [self.FIRST_RUN])
         self.assertEqual((result.returncode, len(calls['go'])), (code, go_runs), result.stdout + result.stderr)
+        self.assertFalse(any(self.PACKAGE in call.split() for call in calls['go']), 'whole agent package ran')
         return result.stdout
 
     def test_a_part_without_a_fail_line_is_not_cleared_by_the_other_parts_repeat(self):
@@ -494,8 +499,15 @@ class AgentUnitStepTest(RaceHalvesCase):
         self.assert_step(':', ':', 0, 1)
         self.assert_step(self.ROOT_INCOMPLETE, ':', 1, 1)
         self.assert_step(':', self.SUB_FAILS_ONCE, 0, 2)
-        self.assert_step(self.ROOT_FAILS_ONCE, ':', 0, 2)  # the repeat is `go test` of the whole package
-        self.assert_step(self.ROOT_FAILS_ONCE, self.SUB_FAILS_ONCE, 0, 3)
+
+    def test_isolated_repeat_uses_the_same_exclusion(self):
+        self.assert_step(self.ROOT_FAILS_ONCE, ':', 0, 1, root_repeat=True)
+        self.assert_step(self.ROOT_FAILS_ONCE, self.SUB_FAILS_ONCE, 0, 2, root_repeat=True)
+
+    def test_exclusion_error_cannot_be_cleared_by_an_isolated_repeat(self):
+        failure = 'echo "CHROME EXCLUSION ERROR: EXCLUDED TEST RAN: TestUnexpectedChrome"; '
+        output = self.assert_step('if [ $first ]; then ' + failure + 'fi; ' + self.ROOT_FAILS_ONCE, ':', 1, 1)
+        self.assertIn('EXCLUDED TEST RAN: TestUnexpectedChrome', output)
 
 
 class ChromeTestsOutsideBrowserTest(unittest.TestCase):
@@ -521,6 +533,47 @@ class ChromeTestsOutsideBrowserTest(unittest.TestCase):
         self.assertNotIn('continue-on-error', job)
         self.assertNotIn('if', step)
         self.assertNotIn('continue-on-error', step)
+
+    def test_the_chrome_job_is_eligible_whenever_the_agent_shards_are(self):
+        jobs, _ = self.uses('pr.yml')
+        shard, chrome = jobs['test-shards'], jobs['browser-e2e-outside']
+        self.assertEqual(shard['needs'], ['changes', 'setup', 'go-test-plan'])
+        self.assertEqual(shard['if'], "success() && needs.changes.outputs.code == 'true' && needs.changes.outputs.go == 'true'")
+        self.assertEqual(chrome['needs'], ['changes', 'fast-tier'])
+        # The Go condition must be sufficient even after an unrelated fast-tier failure.
+        self.assertEqual(' '.join(chrome['if'].split()),
+                         "!cancelled() && needs.changes.outputs.code == 'true' && needs.changes.result == 'success' && "
+                         "(needs.changes.outputs.go == 'true' || needs.fast-tier.result == 'success')")
+
+    def test_failed_cancelled_or_missing_chrome_job_blocks_both_summaries(self):
+        jobs, _ = self.uses('pr.yml')
+        tests = jobs['test']
+        self.assertIn('browser-e2e-outside', tests['needs'])
+        self.assertEqual(tests['if'], 'always()')
+        self.assertEqual(jobs['ci-required']['if'], 'always()')
+        self.assertIn('test', jobs['ci-required']['needs'])
+        [step] = tests['steps']
+        self.assertEqual(step['env']['CHROME_RESULT'], '${{ needs.browser-e2e-outside.result }}')
+        case = fixtures.QuarantineTest('test_unlisted_job_failure_blocks_alongside_quarantine')
+        case.setUp()
+        self.addCleanup(case.doCleanups)
+        for go_changed, shards_result, chrome_result, expected in (
+                ('true', 'success', 'success', 0), ('true', 'success', 'failure', 1),
+                ('true', 'success', 'cancelled', 1), ('true', 'success', 'skipped', 1),
+                ('true', 'success', '', 1), ('false', 'skipped', 'skipped', 0)):
+            with self.subTest(go=go_changed, chrome=chrome_result):
+                verdict = bounded.run(['bash', '-e', '-o', 'pipefail', '-c', step['run']], 120, 'Tests summary',
+                                      cwd=ROOT, env=dict(os.environ, CHANGES_RESULT='success', CODE_CHANGED='true',
+                                                         GO_CHANGED=go_changed, SHARDS_RESULT=shards_result,
+                                                         CHROME_RESULT=chrome_result))
+                self.assertEqual(verdict.returncode, expected, verdict.stdout + verdict.stderr)
+                if expected:
+                    self.assertIn(f'Real-Chrome tests outside the browser package: {chrome_result} (expected success)',
+                                  verdict.stderr)
+                case.needs = {name: {'result': 'success'} for name in jobs['ci-required']['needs']}
+                case.needs['test']['result'] = 'failure' if verdict.returncode else 'success'
+                case.needs['browser-e2e-outside']['result'] = chrome_result or 'skipped'
+                self.assertEqual(case.invoke(), expected, case.output)
 
     def test_only_the_arm64_leg_names_its_skips(self):
         jobs, uses = self.uses('cross-platform.yml')

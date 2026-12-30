@@ -17,8 +17,10 @@ deny on either side beats everything; then ask; "allow" only when both
 sides are allow. A per-agent allow NEVER overrides a global deny — nor a
 global ask. When only ONE side has an entry, that side alone decides
 (coverage requires an entry on one side, not both); when both are empty:
-logged Error + fail-closed deny; nil cfg → deny. There is no hardcoded
-default anywhere (Hard Constraint #6): `DefaultPolicy`/
+logged Error + fail-closed deny, except for a tool-source tool when a build
+registered a default layer (`policy_defaults.go::RegisterPolicyDefaults`,
+ask or deny only; Hard Constraint #6's dated exception); nil cfg → deny.
+There is no hardcoded default anywhere else (Hard Constraint #6): `DefaultPolicy`/
 `GlobalDefaultPolicy` were removed project-wide, and the retired
 fail-closed per-agent deny backfill (`RepairIncompleteToolPolicyCoverage`,
 `ValidateAgentOwnToolPolicyCoverage` — ADR-077) must not come back

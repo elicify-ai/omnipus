@@ -188,12 +188,12 @@ func checkBearerAuth(ctx context.Context, w http.ResponseWriter, r *http.Request
 		// identity stays devBypassUser and ViaSessionCookie stays false, so
 		// person-only routes keep refusing. No cookie, or one that does not
 		// resolve to a live sign-in, leaves the result exactly as before.
-		// The lookup is deferred: it includes a deliberately slow secret
-		// compare, and only preview minting and callerSignIn need the
-		// sign-in, so it runs once on first use (middleware.BrowserSignInFrom)
-		// and never for any other request. It captures this request, its
-		// store and this config's users, and lives only as long as the
-		// request. An error or a nil user yields no sign-in (fail closed).
+		// The lookup is deferred: only preview minting and callerSignIn need
+		// the sign-in, so it runs once on first use
+		// (middleware.BrowserSignInFrom) and never for any other request. It
+		// captures this request, its store and this config's users, and lives
+		// only as long as the request. An error or a nil user yields no
+		// sign-in (fail closed).
 		store, users := signInStoreFromContext(ctx), cfg.Gateway.Users
 		return AuthResult{
 			Authenticated: true,

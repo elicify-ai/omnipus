@@ -148,6 +148,7 @@ var autoApproveClasses = map[string]AutoApproveClass{
 	"grep":           AutoRuns,
 	"library_list":   AutoRuns,
 	"library_read":   AutoRuns,
+	"create_image":   AutoRuns,
 	"list_mounts":    AutoRuns,
 	"request_mount":  AutoAsks,
 	// preview_document only reads the file it is given (office-preview spec

@@ -29,6 +29,7 @@ func (acceptedResume) DispatchResume(*askuser.PendingSet, string) error { return
 func TestCancelQuestionCard_ReloadShowsSameCardAndNoRawText(t *testing.T) {
 	store, err := session.NewUnifiedStore(t.TempDir())
 	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	meta, err := store.NewSession(session.SessionTypeChat, "webchat", "mia")
 	require.NoError(t, err)
 	sid := meta.ID

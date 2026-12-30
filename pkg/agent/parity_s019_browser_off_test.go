@@ -50,6 +50,11 @@ func TestParity_S019_2_BrowserSwitchedOff_NoChromeProcessLeft(t *testing.T) {
 	cfg.Tools.Browser.ProfileDir = configured
 
 	al := mustNewAgentLoop(t, cfg, bus.NewMessageBus(), &mockProvider{})
+	t.Cleanup(func() {
+		if closeErr := releaseSharedSessionStore(al.GetSessionStore()); closeErr != nil {
+			t.Errorf("close shared session store: %v", closeErr)
+		}
+	})
 	agent := al.GetRegistry().primaryChatAgentForTest()
 	require.NotNil(t, agent, "test setup: the loop has an agent")
 	mgr, outcome := al.BrowserManagerForAgent(context.Background(), agent.ID, "")

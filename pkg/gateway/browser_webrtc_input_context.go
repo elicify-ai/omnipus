@@ -152,6 +152,9 @@ func newWebRTCContextInputSinkWithDispatchSampling(validateInbound bool, samplin
 				probe.benignReason = browserTimingBenignReason(err.Error())
 			}
 		}
+		if browser.IsInputRateLimited(err) {
+			webrtc.ReportInputRefusedForRate(ctx)
+		}
 		if err == nil || ctx.Err() != nil || route.attachment.Err() != nil {
 			return
 		}

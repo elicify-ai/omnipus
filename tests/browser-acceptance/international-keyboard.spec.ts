@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { randomInt } from 'node:crypto';
 import { expect, test } from '@playwright/test';
 import { browserLivePanel, browserLiveVideo, selectAgent } from '../e2e/fixtures/selectors';
-import { installPixels, instrumentRoutes, point, routeEvidence, stateIs, type InputState } from './input-connection-probe';
+import { inputSocketWindows, installPixels, instrumentV2Routes, isV2InputRoute, point, routeEvidence, stateIs, type InputState } from './input-connection-probe';
 const fixture = fs.readFileSync(fileURLToPath(new URL('./international-keyboard-fixture.html', import.meta.url)), 'utf8');
 const target = new URL(JSON.parse(fs.readFileSync(process.env.BROWSER_INPUT_FIXTURE_CONFIG!, 'utf8')).url);
 if (target.origin !== 'https://uat-omnipus.fly.dev' || !target.pathname.startsWith('/preview/') || target.search || target.hash || target.username || target.password) throw Error('Exact approved fixture URL required');
@@ -13,7 +13,8 @@ test('native composition commits Unicode once and discards canceled or blurred c
   let state: InputState = { nonce, clicks: 0, downs: 0, ups: 0, held: 0, scroll: 0, drags: 0, errors: 0, text: '' };
   const errors: string[] = [], marks: Array<{ label: string; at: string }> = [];
   page.on('pageerror', error => errors.push(error.message));
-  await instrumentRoutes(page);
+  await instrumentV2Routes(page);
+  const socketInput = inputSocketWindows(page);
   await page.addInitScript(() => {
     const counts = { starts: 0, ends: 0, canceled: 0, lifecycle: [] as Array<{ type: string; trusted: boolean }> };
     Object.assign(window, { __internationalComposition: counts });
@@ -33,6 +34,7 @@ test('native composition commits Unicode once and discards canceled or blurred c
     const url = new URL(target); url.searchParams.set('nonce', String(nonce));
     const address = page.getByRole('textbox', { name: 'Address bar' }); await address.fill(url.href); await address.press('Enter');
     await installPixels(page); await stateIs(page, state); await ready();
+    await socketInput.start('native Unicode and composition');
     const chat = await point(page, .25, .68); await page.mouse.click(chat.x, chat.y);
     await page.keyboard.down('a'); state = { ...state, downs: 1, held: 1, clicks: 1, text: 'a' }; await stateIs(page, state);
     await page.keyboard.up('a'); state = { ...state, ups: 1, held: 0 }; await stateIs(page, state);
@@ -79,10 +81,11 @@ test('native composition commits Unicode once and discards canceled or blurred c
     expect(composition.lifecycle).toEqual(Array.from({ length: 3 }, () => [
       { type: 'start', trusted: true }, { type: 'end', trusted: false },
     ]).flat());
+    await socketInput.end();
     const routes = (await routeEvidence(page)).routes;
-    expect(routes.filter(row => row.route === 'websocket')).toEqual([]);
+    expect([...routes.filter(row => row.route === 'websocket'), ...socketInput.unexpectedSends()], 'no browser WebSocket sends in input windows').toEqual([]);
     expect(routes.length).toBeGreaterThan(0);
-    expect(routes.every(row => row.encoding === 'binary-v1')).toBe(true);
+    expect(routes.every(isV2InputRoute), 'native input packets use the v2 layout').toBe(true);
     expect(errors).toEqual([]);
   } finally {
     const final = await page.evaluate(() => (window as unknown as { __inputSmoke?: { sample(): { state: InputState } | null } }).__inputSmoke?.sample()?.state).catch(() => null);

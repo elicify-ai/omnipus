@@ -8,6 +8,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -73,6 +74,42 @@ func TestToolSourceAssignableIDs(t *testing.T) {
 	require.NotPanics(t, func() { require.Nil(t, ToolSourceAssignableIDs()) })
 }
 
+func TestToolSource_PanicTypesLoggedWithoutValues(t *testing.T) {
+	badSetter := &setterPanicsTool{toolSourceTestTool{name: "ext_setter"}}
+	source := newFakeToolSource(&panicNameTool{}, badSetter)
+	setToolSourceForTest(t, source)
+	al, _ := newToolSourceTestLoopSingleAgent(t)
+	regs := toolSourceRegistries(t, al)
+	regs[testDefaultAgentID].SetMediaStore(media.NewFileMediaStore())
+
+	logPath := filepath.Join(t.TempDir(), "source.log")
+	require.NoError(t, logger.EnableFileLogging(logPath))
+	t.Cleanup(logger.DisableFileLogging)
+
+	source.setPanic("AssignableIDs")
+	ToolSourceAssignableIDs()
+	source.setPanic("Tools")
+	al.refreshToolSource()
+	source.setPanic("")
+	al.refreshToolSource()
+	source.setPanic("Start")
+	synctest.Test(t, func(t *testing.T) {
+		al.startToolSource(t.Context())
+	})
+
+	cases := map[string]string{
+		"Tool source panicked in AssignableIDs; no ids assignable":  "fake source: AssignableIDs",
+		"Tool source panicked in Tools; refresh skipped":            "fake source: Tools",
+		"Tool source tool panicked in Name; skipped":                "source tool: Name",
+		"Tool source tool panicked while being registered; skipped": "source tool: SetMediaStore",
+		"Tool source panicked in Start; it no longer refreshes":     "fake source: Start",
+	}
+	for message, value := range cases {
+		require.Equal(t, 1, countLogLines(t, logPath, message, `"panic_type":"string"`), message)
+		require.Zero(t, countLogLines(t, logPath, value), "panic value reached the log")
+	}
+}
+
 // countLogLines counts the lines of a log file that contain every part.
 func countLogLines(t *testing.T, path string, parts ...string) int {
 	t.Helper()
@@ -95,6 +132,10 @@ func countLogLines(t *testing.T, path string, parts ...string) int {
 // on any agent, it is logged once over several refreshes, and nothing is asked
 // to register it again. A name the source drops is forgotten.
 func TestToolSource_RefusesBuiltinAndReservedNames(t *testing.T) {
+	// The counts below read WARN lines, so the level is pinned for this test.
+	previous := logger.GetLevel()
+	logger.SetLevel(logger.WARN)
+	t.Cleanup(func() { logger.SetLevel(previous) })
 	refreshThrice := func(t *testing.T, al *AgentLoop, names []string, ok tools.Tool) string {
 		t.Helper()
 		logPath := filepath.Join(t.TempDir(), "refused.log")
@@ -297,7 +338,9 @@ func (s *stagedToolSource) Tools() []tools.Tool {
 }
 
 // Refreshes are serialised: a refresh that fetched an older list cannot
-// overwrite one that started later with a newer list.
+// overwrite one that started later with a newer list. The first refresh holds
+// refreshMu while its Tools call runs, and a later refresh started meanwhile
+// does not finish until the first has.
 func TestToolSource_OlderListNeverOverwritesNewer(t *testing.T) {
 	older := &toolSourceTestTool{name: "ext_old"}
 	newer := &toolSourceTestTool{name: "ext_new"}
@@ -317,6 +360,14 @@ func TestToolSource_OlderListNeverOverwritesNewer(t *testing.T) {
 	case <-source.entered:
 	case <-time.After(10 * time.Second):
 		t.Fatal("first refresh did not call Tools")
+	}
+	// The first refresh holds the serialising lock while its Tools call runs,
+	// so a later refresh waits for it instead of fetching the newer list and
+	// finishing first.
+	if al.toolSrc.refreshMu.TryLock() {
+		al.toolSrc.refreshMu.Unlock()
+		close(source.released)
+		t.Fatal("refreshMu is not held while Tools runs")
 	}
 	go func() {
 		al.refreshToolSource()
@@ -370,11 +421,15 @@ func TestToolSource_RefreshRacesReloadRebuildAndClose(t *testing.T) {
 		}()
 		go func() {
 			defer wg.Done()
-			_ = al.ReloadProviderAndConfig(context.Background(), provider, reloadCfgs[i])
+			if err := al.ReloadProviderAndConfig(context.Background(), provider, reloadCfgs[i]); err != nil {
+				t.Errorf("ReloadProviderAndConfig: %v", err)
+			}
 		}()
 		go func() {
 			defer wg.Done()
-			_, _ = al.UpsertAgentFast(upsertCfgs[i], testDefaultAgentID)
+			if _, err := al.UpsertAgentFast(upsertCfgs[i], testDefaultAgentID); err != nil {
+				t.Errorf("UpsertAgentFast: %v", err)
+			}
 		}()
 	}
 	waitOrFail(t, &wg, "refreshes racing reloads and rebuilds")
@@ -493,6 +548,13 @@ func (*setterPanicsTool) SetMediaStore(media.MediaStore) { panic("source tool: S
 // not leave the tool registered: the refresh completes, the tool is on no
 // agent, untracked and not refused, and the source's other tools register.
 func TestToolSource_PanicInASetterAfterInsertLeavesNothingRegistered(t *testing.T) {
+	previous := logger.GetLevel()
+	logger.SetLevel(logger.WARN)
+	t.Cleanup(func() { logger.SetLevel(previous) })
+	logPath := filepath.Join(t.TempDir(), "panics.log")
+	require.NoError(t, logger.EnableFileLogging(logPath))
+	t.Cleanup(logger.DisableFileLogging)
+
 	bad := &setterPanicsTool{toolSourceTestTool{name: "ext_setter"}}
 	good := &toolSourceTestTool{name: "ext_good"}
 	source := newFakeToolSource(bad, good)
@@ -501,14 +563,85 @@ func TestToolSource_PanicInASetterAfterInsertLeavesNothingRegistered(t *testing.
 	for _, reg := range toolSourceRegistries(t, al) {
 		reg.SetMediaStore(mediatest.NewFileMediaStore(t))
 	}
-	require.NotPanics(t, al.refreshToolSource)
-	requireToolSourceTool(t, al, good)
-	for id, reg := range toolSourceRegistries(t, al) {
-		_, held := reg.GetIncludingHidden("ext_setter")
-		require.False(t, held, "agent %s holds a tool whose registration panicked", id)
-		require.NotContains(t, al.toolSrc.owned[reg], "ext_setter")
+	for range 3 {
+		require.NotPanics(t, al.refreshToolSource)
+		requireToolSourceTool(t, al, good)
+		for id, reg := range toolSourceRegistries(t, al) {
+			_, held := reg.GetIncludingHidden("ext_setter")
+			require.False(t, held, "agent %s holds a tool whose registration panicked", id)
+			require.NotContains(t, al.toolSrc.owned[reg], "ext_setter")
+		}
+		require.NotContains(t, al.toolSrc.refused, "ext_setter")
 	}
-	require.NotContains(t, al.toolSrc.refused, "ext_setter")
+	logger.DisableFileLogging()
+	require.Equal(t, 1, countLogLines(t, logPath, "panicked while being registered", "ext_setter"),
+		"a tool that keeps panicking is logged once over three refreshes")
+}
+
+// valueSetterPanicsTool is a value tool whose SetMediaStore panics after
+// RegisterMCP inserted it. The engine cannot compare value tools, so only the
+// registry's own rollback takes it out again.
+type valueSetterPanicsTool struct{ toolSourceValueTool }
+
+func (valueSetterPanicsTool) SetMediaStore(media.MediaStore) { panic("source tool: SetMediaStore") }
+
+// A value tool whose setter panics after the insert is not left registered
+// either, on any refresh.
+func TestToolSource_ValueToolWhoseSetterPanicsIsNotLeftRegistered(t *testing.T) {
+	bad := valueSetterPanicsTool{toolSourceValueTool{name: "ext_value_setter"}}
+	good := &toolSourceTestTool{name: "ext_good"}
+	source := newFakeToolSource(bad, good)
+	setToolSourceForTest(t, source)
+	al, _ := newToolSourceTestLoop(t)
+	for _, reg := range toolSourceRegistries(t, al) {
+		reg.SetMediaStore(media.NewFileMediaStore())
+	}
+	for range 2 {
+		require.NotPanics(t, al.refreshToolSource)
+		requireToolSourceTool(t, al, good)
+		for id, reg := range toolSourceRegistries(t, al) {
+			_, held := reg.GetIncludingHidden("ext_value_setter")
+			require.False(t, held, "agent %s holds a value tool whose registration panicked", id)
+		}
+	}
+	require.NotContains(t, al.toolSrc.refused, "ext_value_setter")
+}
+
+func TestToolSource_PartialRegistrationPanicWithholdsDefault(t *testing.T) {
+	t.Cleanup(tools.SetPolicyDefaultsForTest(func(string) (config.ToolPolicy, bool) {
+		return config.ToolPolicyAsk, true
+	}))
+	userTool := tools.NewMCPTool(nil, "user_server", &sdkmcp.Tool{Name: "send"})
+	name := userTool.Name()
+	sourced := &setterPanicsTool{toolSourceTestTool{name: name}}
+	good := &toolSourceTestTool{name: "ext_good"}
+	setToolSourceForTest(t, newFakeToolSource(sourced, good))
+	al, _ := newToolSourceTestLoop(t)
+	regs := toolSourceRegistries(t, al)
+	regs["second"].SetMediaStore(media.NewFileMediaStore())
+
+	logPath := filepath.Join(t.TempDir(), "source.log")
+	require.NoError(t, logger.EnableFileLogging(logPath))
+	t.Cleanup(logger.DisableFileLogging)
+	al.refreshToolSource()
+	require.Equal(t, 1, countLogLines(t, logPath,
+		"Tool source tool panicked while being registered", `"default_withheld":true`))
+
+	got, present := regs[testDefaultAgentID].Get(name)
+	require.True(t, present, "registration succeeded on the first agent")
+	require.Same(t, sourced, got)
+	_, present = regs["second"].GetIncludingHidden(name)
+	require.False(t, present, "the setter panic withdrew the source tool")
+	regs["second"].RegisterMCP(userTool)
+	got, present = regs["second"].Get(name)
+	require.True(t, present)
+	require.Same(t, userTool, got)
+
+	cfg := &tools.ToolPolicyCfg{}
+	require.Equal(t, string(config.ToolPolicyDeny), tools.ResolveEffectivePolicy(cfg, got.Name()),
+		"the user's tool must resolve to deny before the next refresh")
+	require.Equal(t, string(config.ToolPolicyAsk), tools.ResolveEffectivePolicy(cfg, good.Name()),
+		"the failed registration only withholds defaults for that name")
 }
 
 // Removing an MCP server removes only that server's tools: a source tool that
@@ -618,5 +751,55 @@ func TestToolSource_AssignmentGovernsSourceToolsAcrossRefreshes(t *testing.T) {
 	for id, reg := range toolSourceRegistries(t, al) {
 		require.True(t, offered(reg, bound), "agent %s: the source's tool must return to a bound agent", id)
 		require.False(t, offered(reg, unbound), "agent %s: an agent without the binding must not get it", id)
+	}
+}
+
+// Every recovery logs the panic value's type, never its text, which is the
+// source's data. The five recoveries run here (a tool's Name, a tool's
+// registration, AssignableIDs, Tools and Start), each with a panic whose text
+// must not reach the log.
+func TestToolSource_RecoveriesLogThePanicTypeNotItsText(t *testing.T) {
+	previous := logger.GetLevel()
+	logger.SetLevel(logger.WARN)
+	t.Cleanup(func() { logger.SetLevel(previous) })
+	logPath := filepath.Join(t.TempDir(), "recoveries.log")
+	require.NoError(t, logger.EnableFileLogging(logPath))
+	t.Cleanup(logger.DisableFileLogging)
+
+	nameless := &panicNameTool{toolSourceTestTool{name: "ext_nameless"}}
+	setter := &setterPanicsTool{toolSourceTestTool{name: "ext_setter"}}
+	source := newFakeToolSource(nameless, setter)
+	setToolSourceForTest(t, source)
+	al, _ := newToolSourceTestLoop(t)
+	for _, reg := range toolSourceRegistries(t, al) {
+		reg.SetMediaStore(media.NewFileMediaStore())
+	}
+	al.refreshToolSource() // the Name and the registration recoveries
+	source.setPanic("AssignableIDs")
+	require.Nil(t, ToolSourceAssignableIDs())
+	source.setPanic("Tools")
+	al.refreshToolSource()
+	source.setPanic("Start")
+	al.startToolSource(context.Background())
+	// Start's recovery logs after the source's own deferred close, so wait
+	// for the line itself.
+	require.Eventually(t, func() bool {
+		return countLogLines(t, logPath, "panicked in Start", "panic_type") == 1
+	}, 10*time.Second, 10*time.Millisecond)
+	logger.DisableFileLogging()
+
+	for _, msg := range []string{
+		"panicked in Name", "panicked while being registered", "panicked in AssignableIDs",
+		"panicked in Tools", "panicked in Start",
+	} {
+		require.Equal(t, 1, countLogLines(t, logPath, msg, "panic_type"), "%s must log the panic value's type", msg)
+	}
+	raw, err := os.ReadFile(logPath)
+	require.NoError(t, err)
+	for _, text := range []string{
+		"source tool: Name", "source tool: SetMediaStore", "fake source: AssignableIDs",
+		"fake source: Tools", "fake source: Start",
+	} {
+		require.NotContains(t, string(raw), text, "a panic's text must not be logged")
 	}
 }

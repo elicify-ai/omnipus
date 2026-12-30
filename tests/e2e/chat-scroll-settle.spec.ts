@@ -679,7 +679,7 @@ async function runVerboseCase(
       expect(own!.height, `the asserted code row (window ${oneCase.codeIndex}) must not be clipped by overflow:hidden: its box (${own!.height} px) must show its whole content (${own!.scrollHeight} px) — with a misindexed pin the row wears another entry's fixed height:overflow:hidden pin and its code cannot grow or render`).toBeGreaterThanOrEqual(own!.scrollHeight - 2)
       expect(own!.preInsideRow, `the asserted code row's highlighted code must sit fully inside the row's own box (window ${oneCase.codeIndex}) — a clipped row hides its code`).toBe(true)
     }
-    await page.evaluate(() => window.__prefs.getState().setVerboseChatEnabled(true))
+    await page.evaluate(() => window.__prefs.getState().setDetailLevel('verbose'))
     await page.waitForTimeout(400)
     const settle = await page.evaluate((req: SettleRequest) => window.__scrollSettle(req), {
       listSel: LIST_SEL,

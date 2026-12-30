@@ -558,7 +558,10 @@ type BrowserManager struct {
 	// of also calling chromedp.NewContext/Run for that ID (which would
 	// create and leak a second tab, and corrupt the tab count). Lazily
 	// initialized; nil is a valid empty state.
-	pending      map[string]chan struct{}
+	pending map[string]chan struct{}
+	// opening marks the tab sets that are getting their first tab, from before
+	// Chrome starts. Guarded by mu; see tab_set_opening.go.
+	opening      map[string]*openingTabSet
 	started      bool
 	localStartup *startupCohort
 
@@ -1053,6 +1056,9 @@ var firstAttachTimeout = 20 * time.Second
 var errMemoryPressureTabOpen = errors.New(
 	"this machine is low on memory, so no further browser tab can be opened right now. " +
 		"Close a tab with browser_close_tab, or wait for memory to free up, and retry")
+
+// ErrBrowserTabMemoryRefused identifies a tab denied by the memory gate.
+var ErrBrowserTabMemoryRefused = errMemoryPressureTabOpen
 
 // tabAdoptReason is a machine-readable reason code explaining why
 // adoptTarget detected a genuinely new CDP target but did NOT adopt it
@@ -1717,6 +1723,9 @@ func (m *BrowserManager) Shutdown() {
 	// cancelBounded and ReapIdleSessions for the same discipline.
 	var pending []func()
 	m.mu.Lock()
+	for id := range m.opening {
+		m.endOpeningLocked(id, errBrowserSessionChanged)
+	}
 	for id := range m.tabCommands {
 		m.retireTabCommandsLocked(id)
 	}
@@ -1806,6 +1815,7 @@ func (m *BrowserManager) invalidateConnection() {
 	// agent on this manager.
 	var pending []func()
 	m.mu.Lock()
+	m.stopOpeningsLocked(ErrBrowserRestarting)
 	for id, se := range m.sessions {
 		for _, t := range se.tabs {
 			pending = append(pending, t.cancel)

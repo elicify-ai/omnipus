@@ -468,6 +468,36 @@ it('keeps reading when Tab reveals a chat control after a sideways table turn, t
   await expectFollow(reader, 'a fresh downward turn after the focus scroll starts exactly one latest read')
 })
 
+it('clears the blank room at the start without ending the hold or fetching latest', async () => {
+  const reader = await open()
+  await pointer(reader, 'pointerdown')
+  await move(reader, 0)
+  const content = reader.region.querySelector<HTMLElement>('[data-history-content]')!
+  // Model the temporary space a live reply can leave above the first row at
+  // the top edge (D8 signed layout correction). The reader is asking for the
+  // start, not asking to keep that correction or to return to the newest row.
+  const blankRoom = `${rowHeight}px`
+  content.style.marginTop = blankRoom
+  expect(content.style.marginTop, 'fixture: temporary room exists before the upward request').toBe(blankRoom)
+  const before = reader.events()
+  await wheel(reader.region, -wheelNotch, 0, { buttons: 1 })
+  expect(reader.events(), 'the reader asked to go up but there was no scroll event')
+    .toStrictEqual({ wheel: before.wheel + 1, scroll: before.scroll })
+  expect(content.style.marginTop, 'asking for the start removes the temporary blank room').toBe('')
+  expect(reader.region.scrollTop, 'the reader stays at the start').toBe(0)
+  stillReading(reader, 'asking for the start never reads the newest page')
+
+  // D8: position changes during historical reading are not permission to
+  // follow latest. Exercise both ways the app observes the transient end.
+  await wheel(reader.region, wheelNotch, 0, { buttons: 1 })
+  await move(reader, reader.end)
+  stillReading(reader, 'arrival at the end must not fetch latest during the same hold')
+  await wheel(reader.region, wheelNotch, 0, { buttons: 1 })
+  stillReading(reader, 'pressed-button input at the end is still part of the hold')
+  await pointer(reader, 'pointerup', pressY - 3)
+  stillReading(reader, 'an upward release is not a request for the newest page')
+})
+
 it('loads earlier messages near the top while the thumb is held without pulling the reader to the end', async () => {
   const reader = await open({ hasOlder: true })
   await pointer(reader, 'pointerdown')
