@@ -6,11 +6,11 @@ package tools
 
 // The per-skill decision of Skills & Tools C-11, computed once per agent and
 // turn beside resolveEffectivePolicyWith: grant (or project authority) ->
-// global skill value x agent override (strictest wins) -> God Mode floor on
-// the global side -> trust floor for an unverified skill. Its outcome is one
+// global skill value x agent override (strictest wins) -> God Mode ->
+// trust floor for an unverified skill. Its outcome is one
 // of deny, ask_pending, allow; every entry point (load, menu, search, /name,
 // delegation, folder authority, Full injection, unified search) consumes it.
-// The trust floor and the God Mode floor are resolution-time rules, not
+// The trust floor and God Mode are resolution-time rules, not
 // stored layers (C-0).
 
 import (
@@ -40,6 +40,12 @@ const (
 
 // SkillDecisionInput is everything the decision reads. Global and Agent are
 // the stored values ("" = no entry on that side).
+//
+// God Mode counts in two ways. In force (GodMode) it lifts every question:
+// the global value, the agent's own Ask and the trust check of an unapproved
+// version. The agent's own Deny and a Deny for unapproved skills hold. Only
+// saved in the settings (GodModeSaved), for a reader that cannot tell
+// whether it is in force, it lifts the global value and nothing else.
 type SkillDecisionInput struct {
 	Key           string
 	Granted       bool
@@ -48,6 +54,7 @@ type SkillDecisionInput struct {
 	Trust         config.SkillTrustLevel
 	Verified      bool
 	GodMode       bool
+	GodModeSaved  bool
 	TrustApproved bool // the current revision has a person's trust approval (C-24)
 }
 
@@ -71,9 +78,12 @@ func ResolveSkillDecision(in SkillDecisionInput) SkillDecision {
 	if !in.Granted {
 		return SkillDecision{Outcome: SkillOutcomeDeny, Reason: SkillDenyNotGranted}
 	}
-	g := in.Global
-	if in.GodMode {
+	g, own := in.Global, in.Agent
+	if in.GodMode || in.GodModeSaved {
 		g = config.ToolPolicyAllow
+	}
+	if in.GodMode && own == config.ToolPolicyAsk {
+		own = config.ToolPolicyAllow
 	}
 	if g == "" && in.Agent == "" {
 		// The C-2 self-heal keeps the global skill map complete, so this is
@@ -81,7 +91,7 @@ func ResolveSkillDecision(in SkillDecisionInput) SkillDecision {
 		slog.Error("tools: no permission entry (global or agent) for skill; failing closed to deny",
 			"skill", in.Key)
 	}
-	merged := config.MergeStoredPolicyLayers(g, in.Agent)
+	merged := config.MergeStoredPolicyLayers(g, own)
 	if merged == config.ToolPolicyDeny {
 		return SkillDecision{Outcome: SkillOutcomeDeny, Reason: SkillDenyPermission}
 	}
@@ -91,7 +101,7 @@ func ResolveSkillDecision(in SkillDecisionInput) SkillDecision {
 		case config.SkillTrustDeny:
 			return SkillDecision{Outcome: SkillOutcomeDeny, Reason: SkillDenyTrust}
 		case config.SkillTrustAsk:
-			d.TrustOpen = !in.TrustApproved
+			d.TrustOpen = !in.TrustApproved && !in.GodMode
 		}
 	}
 	if d.PermissionOpen || d.TrustOpen {
