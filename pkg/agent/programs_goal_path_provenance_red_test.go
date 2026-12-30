@@ -58,6 +58,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/coreagent"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/elicify-ai/omnipus/pkg/steer"
@@ -159,11 +160,11 @@ func programsGoalPathFixture(t *testing.T) (*wu5Fixture, string, string, *captur
 // may advance the goal (checkGoalLoopAfterTurn's origin gate) — is admitted.
 // The launch turn counts the program token: the row's positive control that
 // this helper's own (non-check) turn really receives what its lineage allows.
-func programsGoalPathLaunch(t *testing.T, f *wu5Fixture, judge *capturingJudgeProvider, parent, work, label string, lineage bus.Provenance, goal *steer.GoalSpec) string {
+func programsGoalPathLaunch(t *testing.T, f *wu5Fixture, judge *capturingJudgeProvider, parent, work, label string, lineage joborigin.Value, goal *steer.GoalSpec) string {
 	t.Helper()
 	origin := tools.NewTurnOrigin()
 	if len(lineage.Origins()) > 0 {
-		origin.AddProvenance(lineage)
+		origin.SetProgramOrigin(lineage)
 	}
 	child, err := NewSteerLauncher(f.al).Launch(tools.WithTurnOrigin(context.Background(), origin), steer.LaunchRequest{
 		SteeringSessionID: parent, TargetAgentID: "dev",
@@ -466,7 +467,7 @@ func TestProgramsGoalCheckProvenance_WebHelperCheckGetsToken(t *testing.T) {
 	checkMarker := filepath.Join(work, label+"-check-ran")
 	command := fmt.Sprintf("printf 'GOAL_CHECK_RAN' > %q; printenv GH_TOKEN | wc -c > %q; grep -qx 16 %q", checkMarker, checkCount, checkCount)
 
-	helper := programsGoalPathLaunch(t, f, judge, parent, work, label, bus.NewProvenance(bus.OriginWeb),
+	helper := programsGoalPathLaunch(t, f, judge, parent, work, label, joborigin.Web,
 		programsGoalPathF1Goal(command, 0))
 	programsGoalPathRequireCheck(t, f, helper, command, 0)
 
@@ -497,7 +498,7 @@ func TestProgramsGoalCheckProvenance_EmptyLineageCheckStaysUnresolved(t *testing
 	checkMarker := filepath.Join(work, label+"-check-ran")
 	command := fmt.Sprintf("printf 'GOAL_CHECK_RAN' > %q; printenv GH_TOKEN | wc -c > %q; grep -qx 16 %q", checkMarker, checkCount, checkCount)
 
-	helper := programsGoalPathLaunch(t, f, judge, parent, work, label, bus.Provenance{},
+	helper := programsGoalPathLaunch(t, f, judge, parent, work, label, joborigin.Value{},
 		programsGoalPathF1Goal(command, 0))
 
 	rec, err := f.al.GetSessionLifecycleStore().Load(helper)
@@ -534,7 +535,7 @@ func TestProgramsGoalCheckProvenance_ConnectorGoalCheckKeepsConnectionNotice(t *
 	checkMarker := filepath.Join(work, label+"-check-ran")
 	command := fmt.Sprintf("printf 'GOAL_CHECK_RAN' > %q; printenv GH_TOKEN | wc -c > %q; grep -qx 16 %q", checkMarker, checkCount, checkCount)
 
-	helper := programsGoalPathLaunch(t, f, judge, parent, work, label, bus.NewProvenance(bus.ConnectorOrigin("telegram")),
+	helper := programsGoalPathLaunch(t, f, judge, parent, work, label, joborigin.Connector("telegram"),
 		programsGoalPathF1Goal(command, 0))
 
 	count, launchResult := programsGoalPathLaunchCount(t, f, helper, work, label)
@@ -570,7 +571,7 @@ func TestProgramsGoalCheckProvenance_ConnectorGoalCheckKeepsConnectionNotice(t *
 func TestProgramsGoalVerdictWake_WebHelperFollowUpGetsToken(t *testing.T) {
 	f, parent, work, judge, adjudicated := programsGoalPathFixture(t)
 	label := "s1f2-web"
-	helper := programsGoalPathLaunch(t, f, judge, parent, work, label, bus.NewProvenance(bus.OriginWeb), programsGoalPathF2Goal())
+	helper := programsGoalPathLaunch(t, f, judge, parent, work, label, joborigin.Web, programsGoalPathF2Goal())
 	programsGoalPathRequireCheck(t, f, helper, "exit 3", 0)
 
 	count, _ := programsGoalPathLaunchCount(t, f, helper, work, label)
@@ -592,7 +593,7 @@ func TestProgramsGoalVerdictWake_WebHelperFollowUpGetsToken(t *testing.T) {
 func TestProgramsGoalVerdictWake_EmptyLineageStaysUnresolved(t *testing.T) {
 	f, parent, work, judge, adjudicated := programsGoalPathFixture(t)
 	label := "s1f2-empty"
-	helper := programsGoalPathLaunch(t, f, judge, parent, work, label, bus.Provenance{}, programsGoalPathF2Goal())
+	helper := programsGoalPathLaunch(t, f, judge, parent, work, label, joborigin.Value{}, programsGoalPathF2Goal())
 	programsGoalPathRequireCheck(t, f, helper, "exit 3", 0)
 
 	rec, err := f.al.GetSessionLifecycleStore().Load(helper)
@@ -620,7 +621,7 @@ func TestProgramsGoalVerdictWake_EmptyLineageStaysUnresolved(t *testing.T) {
 func TestProgramsGoalVerdictWake_ConnectorHelperKeepsConnectionNotice(t *testing.T) {
 	f, parent, work, judge, adjudicated := programsGoalPathFixture(t)
 	label := "s1f2-tg"
-	helper := programsGoalPathLaunch(t, f, judge, parent, work, label, bus.NewProvenance(bus.ConnectorOrigin("telegram")), programsGoalPathF2Goal())
+	helper := programsGoalPathLaunch(t, f, judge, parent, work, label, joborigin.Connector("telegram"), programsGoalPathF2Goal())
 	programsGoalPathRequireCheck(t, f, helper, "exit 3", 0)
 
 	count, launchResult := programsGoalPathLaunchCount(t, f, helper, work, label)
@@ -644,7 +645,7 @@ func TestProgramsGoalVerdictWake_ConnectorHelperKeepsConnectionNotice(t *testing
 func TestProgramsGoalVerdictWake_SenderIsGoalLoopSentinel(t *testing.T) {
 	f, parent, work, judge, adjudicated := programsGoalPathFixture(t)
 	label := "s1f2-sentinel"
-	helper := programsGoalPathLaunch(t, f, judge, parent, work, label, bus.NewProvenance(bus.OriginWeb), programsGoalPathF2Goal())
+	helper := programsGoalPathLaunch(t, f, judge, parent, work, label, joborigin.Web, programsGoalPathF2Goal())
 	programsGoalPathRequireCheck(t, f, helper, "exit 3", 0)
 	programsGoalPathLaunchCount(t, f, helper, work, label)
 
@@ -657,7 +658,7 @@ func TestProgramsGoalVerdictWake_SenderIsGoalLoopSentinel(t *testing.T) {
 		"the verdict wake's sender is the system:goal_loop sentinel the fix adopts provenance by")
 	assert.Equal(t, goalID, inboundMetadata(wake, "goal_id"), "the wake names the goal it continues")
 	require.NotEmpty(t, inboundMetadata(wake, "steer_message_id"), "the wake is a steered system wake with its own message id")
-	assert.Equal(t, bus.NewProvenance(bus.OriginWeb), wake.Provenance,
+	assert.Equal(t, joborigin.Web, wake.Provenance,
 		"the goal-loop wake carries the goal's wake provenance (I-2/S-109) — the value the fix adopts into the woken turn")
 }
 
@@ -677,7 +678,7 @@ func TestProgramsGoalVerdictWake_SenderIsGoalLoopSentinel(t *testing.T) {
 func TestProgramsGoalVerdictWake_ParentIdleGetsHelperLineage(t *testing.T) {
 	f, parent, work, judge, adjudicated := programsGoalPathFixture(t)
 	label := "s1f2-parent"
-	helper := programsGoalPathLaunch(t, f, judge, parent, work, label, bus.NewProvenance(bus.OriginWeb), programsGoalPathF2Goal())
+	helper := programsGoalPathLaunch(t, f, judge, parent, work, label, joborigin.Web, programsGoalPathF2Goal())
 	programsGoalPathRequireCheck(t, f, helper, "exit 3", 0)
 	recorder := programsRecordOrigins(t, f, "dev")
 
@@ -688,7 +689,7 @@ func TestProgramsGoalVerdictWake_ParentIdleGetsHelperLineage(t *testing.T) {
 	programsGoalPathAwaitAdjudication(t, adjudicated, helper)
 
 	wake := programsGoalPathTakeParentStatusWake(t, f, parent)
-	require.Equal(t, bus.NewProvenance(bus.OriginWeb), wake.Provenance,
+	require.Equal(t, joborigin.Web, wake.Provenance,
 		"4A: the goal verdict's upward wake carries the reporting helper's saved origin")
 
 	f.provider.setScript(parent, []providers.LLMResponse{

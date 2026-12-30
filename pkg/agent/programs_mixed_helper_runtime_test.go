@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/elicify-ai/omnipus/pkg/bus"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/stretchr/testify/assert"
@@ -75,7 +76,7 @@ func TestProgramProvenance_ActualMixedHelperSteering(t *testing.T) {
 			assert.Contains(t, result, "Connected programs were not used for this command: programs are off for the web chat. A person can switch them on in Settings → Programs.", "S123: exact web-off notice, never unresolved or Telegram-off")
 			actual := x.observer.observed(child)[observedBefore:]
 			require.GreaterOrEqual(t, len(actual), 2)
-			expected := bus.NewProvenance(bus.OriginWeb, bus.ConnectorOrigin("telegram"))
+			expected := bus.NewProvenance(joborigin.Web, joborigin.Connector("telegram"))
 			for _, origin := range actual[:2] {
 				assert.Equal(t, expected, origin, "S123: exact real receiving command/result provenance, not a test-joined carrier")
 			}

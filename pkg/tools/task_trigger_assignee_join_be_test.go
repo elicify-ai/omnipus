@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/elicify-ai/omnipus/pkg/bus"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/task"
 )
 
@@ -19,12 +20,12 @@ import (
 // same write; an unresolved turn joins an empty set (fail closed). A change to
 // a non-instruction field (priority) joins nothing.
 func TestUpdateTask_TriggerOrAssigneeOnlyEditJoinsTheTurnsProvenance(t *testing.T) {
-	telegram := bus.NewProvenance(bus.ConnectorOrigin("telegram"))
+	telegram := joborigin.Connector("telegram")
 	futureOnce := triggerArg("once", map[string]any{"at_ms": int64(4102444800000)})
 	rows := []struct {
 		name   string
 		args   map[string]any
-		writer bus.Provenance
+		writer joborigin.Value
 		want   []string
 	}{
 		{"trigger-only edit from a Telegram turn", map[string]any{"trigger": futureOnce}, telegram, []string{"connector:telegram", "web"}},
@@ -43,7 +44,7 @@ func TestUpdateTask_TriggerOrAssigneeOnlyEditJoinsTheTurnsProvenance(t *testing.
 			ctx := WithWorkspaceID(WithAgentID(context.Background(), "mia"), "ws-1")
 			// Given: a web turn creates the task, so the task records {web}.
 			webTurn := NewTurnOrigin()
-			webTurn.AddProvenance(bus.NewProvenance(bus.OriginWeb))
+			webTurn.SetProgramOrigin(joborigin.Web)
 			created := newProvenanceTool(t, store).Execute(WithTurnOrigin(ctx, webTurn), map[string]any{
 				"title": "S-111 trigger/assignee task", "prompt": "do the work", "agent_id": "jim",
 				"criteria": validCriteriaArg(), "dod": validDoDArg(), "max_attempts": float64(3),
@@ -62,7 +63,7 @@ func TestUpdateTask_TriggerOrAssigneeOnlyEditJoinsTheTurnsProvenance(t *testing.
 
 			// When: the agent edits only the row's field from the row's turn.
 			origin := NewTurnOrigin()
-			origin.AddProvenance(row.writer)
+			origin.SetProgramOrigin(row.writer)
 			args := map[string]any{"task_id": taskID}
 			for k, v := range row.args {
 				args[k] = v

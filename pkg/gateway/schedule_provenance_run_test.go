@@ -10,25 +10,26 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/cron"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/stretchr/testify/require"
 )
 
 func TestScheduleProvenance_RunUsesTheStoredProvenance(t *testing.T) {
-	telegram := bus.Origin("connector:telegram")
+	telegram := joborigin.Value("connector:telegram")
 	require.True(t, bus.IsConnectorOrigin(telegram), "instrument: the row uses a real connector origin")
 	for _, row := range []struct {
 		name       string
 		provenance []string
 		createdBy  string
-		want       bus.Provenance
+		want       joborigin.Value
 	}{
-		{"agent_created_from_telegram_runs_as_connector_telegram", []string{string(telegram)}, "", bus.NewProvenance(telegram)},
-		{"person_created_runs_as_independent", []string{string(bus.OriginIndependent)}, "alice", bus.NewProvenance(bus.OriginIndependent)},
+		{"agent_created_from_telegram_runs_as_connector_telegram", []string{string(telegram)}, "", telegram},
+		{"person_created_runs_as_independent", []string{string(joborigin.Web)}, "alice", joborigin.Web},
 		// Legacy partitions (ruling "S-111 writers"): a job stored before
 		// provenance existed. A person-created one (CreatedBy set) runs as
 		// independent; one with no creator stays unresolved (fail closed).
-		{"legacy_person_created_without_provenance_runs_as_independent", nil, "alice", bus.NewProvenance(bus.OriginIndependent)},
+		{"legacy_person_created_without_provenance_runs_as_independent", nil, "alice", joborigin.Web},
 		{"legacy_unattributed_without_provenance_stays_unresolved", nil, "", bus.UnresolvedProvenance()},
 	} {
 		t.Run(row.name, func(t *testing.T) {

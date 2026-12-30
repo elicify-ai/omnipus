@@ -39,7 +39,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/elicify-ai/omnipus/pkg/api/generated"
-	"github.com/elicify-ai/omnipus/pkg/bus"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/task"
 )
 
@@ -310,7 +310,7 @@ func anyStrings(v any) []string {
 func TestF1_DoDProvenance_CannotChangeTaskLevelProvenance(t *testing.T) {
 	webTurn := func() context.Context {
 		origin := NewTurnOrigin()
-		origin.AddProvenance(bus.NewProvenance(bus.OriginWeb))
+		origin.SetProgramOrigin(joborigin.Web)
 		return WithTurnOrigin(goalLifecycleCtx(), origin)
 	}
 

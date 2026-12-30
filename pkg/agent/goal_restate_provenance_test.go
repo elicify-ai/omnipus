@@ -12,6 +12,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/goal"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/tools"
 )
 
@@ -21,11 +22,11 @@ import (
 // prose restate. An unresolved restating message makes the record unresolved;
 // it is never skipped.
 func TestGoalRestate_JoinsTheRestatingMessagesProvenance(t *testing.T) {
-	telegram := bus.NewProvenance(bus.ConnectorOrigin("telegram"))
+	telegram := joborigin.Connector("telegram")
 	rows := []struct {
 		name    string
 		restate string
-		writer  bus.Provenance
+		writer  joborigin.Value
 		want    []string
 	}{
 		{"marker restate from Telegram joins connector:telegram", "/goal [search: 2] [tests pass]", telegram, []string{"connector:telegram", "web"}},

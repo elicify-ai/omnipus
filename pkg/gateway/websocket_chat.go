@@ -18,6 +18,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/media"
 	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/elicify-ai/omnipus/pkg/validation"
@@ -1169,7 +1170,7 @@ func (hcm *wsHandlerHandleChatMessage) buildInboundMessage() {
 	hcm.msg = bus.InboundMessage{
 		Channel: "webchat",
 		// The web-chat handler is a provenance producer (I-2): a person typing.
-		Provenance: bus.NewProvenance(bus.OriginWeb),
+		Provenance: joborigin.Web,
 		Sender: bus.SenderInfo{
 			CanonicalID: "webchat_user",
 		},
@@ -1203,7 +1204,8 @@ func (hcm *wsHandlerHandleChatMessage) buildInboundMessage() {
 		// the question-card resume path, where a release would hand the
 		// browser back mid-drive — see ws_ask_user.go, which must NOT set
 		// this field).
-		OperatorPrompt: true,
+		OperatorPrompt:   true,
+		WebPersonMessage: true,
 	}
 	if hcm.targetAgentID != "" {
 		// The resolved turn agent: the frame's agent_id (format validated up

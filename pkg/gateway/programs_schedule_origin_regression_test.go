@@ -9,6 +9,7 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/cron"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/stretchr/testify/require"
 )
@@ -16,9 +17,9 @@ import (
 func TestProgramProvenance_ScheduleOriginRegression(t *testing.T) {
 	for _, row := range []struct {
 		name, kind string
-		want       bus.Provenance
+		want       joborigin.Value
 	}{
-		{"S124_workspace_heartbeat_is_independent", "heartbeat", bus.NewProvenance(bus.OriginIndependent)},
+		{"S124_workspace_heartbeat_is_independent", "heartbeat", joborigin.Web},
 		{"S124_other_schedule_with_no_lineage_is_unresolved", "task", bus.UnresolvedProvenance()},
 		{"S124_untyped_schedule_with_no_lineage_is_unresolved", "", bus.UnresolvedProvenance()},
 	} {

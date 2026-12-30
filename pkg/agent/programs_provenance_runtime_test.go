@@ -16,6 +16,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/credentials"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/session"
 	systools "github.com/elicify-ai/omnipus/pkg/sysagent/tools"
@@ -46,11 +47,11 @@ func programsCountInput(t *testing.T, f *wu5Fixture, sid, label string, input bu
 }
 
 func programsWebInput() bus.InboundMessage {
-	return bus.InboundMessage{Channel: "webchat", Content: "count the program token bytes", Provenance: bus.NewProvenance(bus.OriginWeb)}
+	return bus.InboundMessage{Channel: "webchat", Content: "count the program token bytes", Provenance: joborigin.Web}
 }
 
 func programsConnectorInput() bus.InboundMessage {
-	return bus.InboundMessage{Channel: "telegram", InstanceID: "telegram", Content: "count the program token bytes", Sender: bus.SenderInfo{DisplayName: "S1 person", CanonicalID: "telegram:s1"}, Provenance: bus.NewProvenance(bus.ConnectorOrigin("telegram"))}
+	return bus.InboundMessage{Channel: "telegram", InstanceID: "telegram", Content: "count the program token bytes", Sender: bus.SenderInfo{DisplayName: "S1 person", CanonicalID: "telegram:s1"}, Provenance: joborigin.Connector("telegram")}
 }
 
 // Close the actual loop and reopen sessions and the encrypted store from disk,
@@ -117,7 +118,6 @@ func TestProgramProvenance_RootLineageRuntime(t *testing.T) {
 					}
 					record, err := f.al.GetSessionLifecycleStore().Load(sid)
 					require.NoError(t, err)
-					require.Equal(t, session.ProvenanceModeRoot, record.ProvenanceMode)
 					require.Empty(t, record.Provenance, "I-2: root records do not accumulate connector/web provenance")
 				}
 			})
@@ -152,7 +152,7 @@ func TestProgramProvenance_RootLineageRuntime(t *testing.T) {
 					origin.TaskID = "s143-task"
 					require.NoError(t, f.al.GetSessionStore().SetMeta(meta.ID, session.MetaPatch{TaskID: &origin.TaskID}))
 				}
-				require.NoError(t, f.al.GetSessionLifecycleStore().Persist(&session.LifecycleRecord{SessionID: meta.ID, Generation: 1, State: session.LifecycleRunning, OwnerScopeKind: session.OwnerScopeHuman, WorkspaceID: "sales", AgentID: "dev", Origin: origin, ProvenanceMode: session.ProvenanceModeLineage, Provenance: row.provenance}))
+				require.NoError(t, f.al.GetSessionLifecycleStore().Persist(&session.LifecycleRecord{SessionID: meta.ID, Generation: 1, State: session.LifecycleRunning, OwnerScopeKind: session.OwnerScopeHuman, WorkspaceID: "sales", AgentID: "dev", Origin: origin, Provenance: row.provenance}))
 				for phase := 0; phase < 2; phase++ {
 					if phase == 1 {
 						f, closeLoop = programsReopenLoop(t, f, closeLoop)

@@ -12,8 +12,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/cron"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/workspace"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -22,7 +22,7 @@ import (
 // programsRealHeartbeatCount fires Ops's real workspace heartbeat once and
 // returns the counted token length, the command result and the provenance of the
 // two model requests the heartbeat turn made.
-func programsRealHeartbeatCount(t *testing.T, x *programsTaskFixture, call string) (string, string, []bus.Provenance) {
+func programsRealHeartbeatCount(t *testing.T, x *programsTaskFixture, call string) (string, string, []joborigin.Value) {
 	t.Helper()
 	ws, err := readWorkspaceFile(x.home, "sales")
 	require.NoError(t, err)
@@ -74,7 +74,7 @@ func TestProgramProvenance_ActualHeartbeatSession(t *testing.T) {
 			x.al.GetConfig().Programs.WebChatAllowed = tc.webAllowed
 			count, result, origins := programsRealHeartbeatCount(t, x, "s144-heartbeat")
 			for _, actual := range origins {
-				assert.Equal(t, bus.NewProvenance(bus.OriginIndependent), actual, "S144: the real heartbeat's turn is {independent}, never web or a connector")
+				assert.Equal(t, joborigin.Web, actual, "S144: the real heartbeat's turn is {independent}, never web or a connector")
 			}
 			assert.Equal(t, tc.count, count, "S144/A-1: the heartbeat follows the web-chat setting")
 			if tc.notice == "" {

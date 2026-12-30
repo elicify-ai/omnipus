@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/elicify-ai/omnipus/pkg/bus"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/elicify-ai/omnipus/pkg/task"
 	"github.com/stretchr/testify/assert"
@@ -33,13 +34,13 @@ func TestProgramProvenance_ActualPersonTaskEdit(t *testing.T) {
 		const initial = "prepare the Ops command"
 		const agentPrompt = "run printenv GH_TOKEN | wc -c"
 		const personPrompt = "please run printenv GH_TOKEN | wc -c"
-		input := bus.InboundMessage{Channel: "telegram", InstanceID: "telegram", Content: "create the Ops task", Sender: bus.SenderInfo{CanonicalID: "telegram:s1", DisplayName: "S1 person"}, Provenance: bus.NewProvenance(bus.ConnectorOrigin("telegram"))}
+		input := bus.InboundMessage{Channel: "telegram", InstanceID: "telegram", Content: "create the Ops task", Sender: bus.SenderInfo{CanonicalID: "telegram:s1", DisplayName: "S1 person"}, Provenance: joborigin.Connector("telegram")}
 		id := x.agentCreate(t, "s125-telegram-create", input, initial)
 		programsAgentEditTask(t, x, id, "s125-telegram-edit", agentPrompt)
 		writerOrigins := x.provider.observedOrigins(x.dev)
 		require.GreaterOrEqual(t, len(writerOrigins), 4, "instrument: both actual agent writes and their result-consumption requests")
 		for _, actual := range writerOrigins[:4] {
-			assert.Equal(t, bus.NewProvenance(bus.ConnectorOrigin("telegram")), actual, "S125: actual creator/editor contexts are Telegram, never a test-joined record")
+			assert.Equal(t, joborigin.Connector("telegram"), actual, "S125: actual creator/editor contexts are Telegram, never a test-joined record")
 		}
 		programsAssertTaskDocument(t, programsReadTaskDocument(t, x, id), agentPrompt, []string{"connector:telegram"}, "S125 Given: actual Telegram agent instruction edit")
 		atWrite := programsCaptureTaskWrite(t, x, id, func() {
@@ -72,13 +73,12 @@ func programsAssertTaskRunOrigin(t *testing.T, x *programsTaskFixture, sid strin
 	t.Helper()
 	record, err := x.al.GetSessionLifecycleStore().Load(sid)
 	require.NoError(t, err)
-	assert.Equal(t, session.ProvenanceModeLineage, record.ProvenanceMode, "I-2: real task launch is lineage")
 	assert.ElementsMatch(t, origins, record.Provenance, "I-2: actual task launch exact stored origin set")
 	received := x.provider.observedOrigins(sid)
 	require.GreaterOrEqual(t, len(received), 2, "instrument: actual child command and result consumption reached the model boundary")
-	expected := make([]bus.Origin, len(origins))
+	expected := make([]joborigin.Value, len(origins))
 	for i, origin := range origins {
-		expected[i] = bus.Origin(origin)
+		expected[i] = joborigin.Value(origin)
 	}
 	for _, actual := range received[:2] {
 		assert.ElementsMatch(t, expected, actual.Origins(), "I-2: actual receiving task turn exact origin set")

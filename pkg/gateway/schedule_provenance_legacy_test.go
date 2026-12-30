@@ -20,16 +20,17 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/cron"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 )
 
 // Partition table over the pure decision, every partition separately.
 func TestScheduleProvenance_LegacyFallbackPartitions(t *testing.T) {
-	independent := bus.NewProvenance(bus.OriginIndependent)
+	independent := joborigin.Web
 	for _, row := range []struct {
 		name string
 		job  cron.CronJob
-		want bus.Provenance
+		want joborigin.Value
 	}{
 		{"legacy_person_created_no_stored_origin_is_independent",
 			cron.CronJob{CreatedBy: "alice", Payload: cron.CronPayload{Kind: "agent_turn"}}, independent},
@@ -41,7 +42,7 @@ func TestScheduleProvenance_LegacyFallbackPartitions(t *testing.T) {
 			cron.CronJob{Provenance: []string{}, Payload: cron.CronPayload{Kind: "agent_turn"}}, bus.UnresolvedProvenance()},
 		{"stored_origin_wins_over_a_person_creator",
 			cron.CronJob{CreatedBy: "alice", Provenance: []string{"connector:telegram"}, Payload: cron.CronPayload{Kind: "agent_turn"}},
-			bus.NewProvenance(bus.ConnectorOrigin("telegram"))},
+			joborigin.Connector("telegram")},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			job := row.job
@@ -56,9 +57,9 @@ func TestScheduleProvenance_LegacyJobRunsWithTheFallbackProvenance(t *testing.T)
 	for _, row := range []struct {
 		name      string
 		createdBy string
-		want      bus.Provenance
+		want      joborigin.Value
 	}{
-		{"legacy_person_created_schedule_runs_as_independent", "alice", bus.NewProvenance(bus.OriginIndependent)},
+		{"legacy_person_created_schedule_runs_as_independent", "alice", joborigin.Web},
 		{"legacy_unattributed_schedule_runs_unresolved", "", bus.UnresolvedProvenance()},
 	} {
 		t.Run(row.name, func(t *testing.T) {

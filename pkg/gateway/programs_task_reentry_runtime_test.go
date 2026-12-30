@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/elicify-ai/omnipus/pkg/bus"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/stretchr/testify/assert"
@@ -40,7 +41,7 @@ import (
 // and fails. A re-entry with no prior run to release (the root twin) passes 0.
 // The test side has no signal for the gate's reservation (it lives in unexported
 // pkg/agent state), so the refusals are counted instead of waited out.
-func programsTaskReentry(t *testing.T, x *programsTaskFixture, sid, call string, maxRefused int) (string, string, []bus.Provenance) {
+func programsTaskReentry(t *testing.T, x *programsTaskFixture, sid, call string, maxRefused int) (string, string, []joborigin.Value) {
 	t.Helper()
 	before := len(x.provider.observedOrigins(sid))
 	path := filepath.Join(x.work, call+"-count")
@@ -49,7 +50,7 @@ func programsTaskReentry(t *testing.T, x *programsTaskFixture, sid, call string,
 		{ToolCalls: []providers.ToolCall{{ID: call, Type: "function", Name: "bash", Arguments: map[string]any{"command": command}}}},
 		wu5StopGW("task re-entry count completed"),
 	})
-	input := bus.InboundMessage{Channel: "webchat", SessionID: sid, ChatID: sid, Content: "web follow-up into the task session", Provenance: bus.NewProvenance(bus.OriginWeb)}
+	input := bus.InboundMessage{Channel: "webchat", SessionID: sid, ChatID: sid, Content: "web follow-up into the task session", Provenance: joborigin.Web}
 	// A task is terminal a moment before its run releases the session's
 	// admission, and a message sent in that window is refused as a stale
 	// generation (steer_execution_admission.go) and dropped: no turn starts.
@@ -88,11 +89,11 @@ func TestProgramProvenance_ActualTaskSessionReentry(t *testing.T) {
 	t.Run("S143_telegram_task_session_keeps_restriction_on_web_reentry_and_restart", func(t *testing.T) {
 		x := newProgramsTaskFixture(t)
 		const prompt = "run printenv GH_TOKEN | wc -c"
-		telegram := bus.InboundMessage{Channel: "telegram", InstanceID: "telegram", Content: "create the counted task for Ops", Sender: bus.SenderInfo{CanonicalID: "telegram:s1", DisplayName: "S1 person"}, Provenance: bus.NewProvenance(bus.ConnectorOrigin("telegram"))}
+		telegram := bus.InboundMessage{Channel: "telegram", InstanceID: "telegram", Content: "create the counted task for Ops", Sender: bus.SenderInfo{CanonicalID: "telegram:s1", DisplayName: "S1 person"}, Provenance: joborigin.Connector("telegram")}
 		id := x.agentCreate(t, "s143-agent-create", telegram, prompt)
 		creator := x.provider.observedOrigins(x.dev)
 		require.NotEmpty(t, creator, "instrument: the actual creator turn reached the registered task tool")
-		require.Equal(t, bus.NewProvenance(bus.ConnectorOrigin("telegram")), creator[0], "Given: T was created by a Telegram turn of Dev")
+		require.Equal(t, joborigin.Connector("telegram"), creator[0], "Given: T was created by a Telegram turn of Dev")
 
 		// When: T's real Board run executes the command, in its own task session.
 		count, result, sid := x.runBoard(t, id)
@@ -104,7 +105,6 @@ func TestProgramProvenance_ActualTaskSessionReentry(t *testing.T) {
 			t.Helper()
 			record, loadErr := x.al.GetSessionLifecycleStore().Load(sid)
 			require.NoError(t, loadErr, "S143 %s: the lifecycle record loads", label)
-			assert.Equal(t, session.ProvenanceModeLineage, record.ProvenanceMode, "S143 %s: a parentless task session is lineage", label)
 			assert.Equal(t, []string{"connector:telegram"}, record.Provenance, "S143 %s: the record keeps the Telegram producer's exact origin set", label)
 		}
 		assertRecord("after the real run")
@@ -113,7 +113,7 @@ func TestProgramProvenance_ActualTaskSessionReentry(t *testing.T) {
 
 		// Then a web message goes into T's task session: still withheld, and the
 		// turn is {connector:telegram, web}, never web alone.
-		both := []bus.Origin{bus.OriginWeb, bus.ConnectorOrigin("telegram")}
+		both := []joborigin.Value{joborigin.Web, joborigin.Connector("telegram")}
 		count, result, origins := programsTaskReentry(t, x, sid, "s143-web-reentry", 1)
 		assert.Equal(t, "0", count, "S143: the web re-entry turn prints 0")
 		assert.Contains(t, result, programsPeerTelegramNotice, "S143: the web re-entry is withheld for the Telegram origin it inherits")
@@ -144,7 +144,6 @@ func TestProgramProvenance_ActualTaskSessionReentry(t *testing.T) {
 		require.NoError(t, x.al.GetSessionLifecycleStore().Persist(&session.LifecycleRecord{
 			SessionID: meta.ID, Generation: 1, State: session.LifecycleRunning, OwnerScopeKind: session.OwnerScopeHuman,
 			WorkspaceID: "sales", AgentID: "ops", Origin: &session.Origin{Kind: session.OriginKindTask, TaskID: taskID},
-			ProvenanceMode: session.ProvenanceModeRoot,
 		}))
 		count, result, _ := programsTaskReentry(t, x, meta.ID, "s143-root-twin", 0)
 		assert.Equal(t, "16", count, "S143 instrument: a parentless task record the classifier called root lets the web re-entry reach the token, so the scenario above fails on that regression")

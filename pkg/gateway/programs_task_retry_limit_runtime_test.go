@@ -22,6 +22,7 @@ import (
 	"testing"
 
 	"github.com/elicify-ai/omnipus/pkg/bus"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -36,7 +37,7 @@ func (x *programsTaskFixture) agentCreateWithRetryLimit(t *testing.T, call, prom
 		{ToolCalls: []providers.ToolCall{{ID: call, Type: "function", Name: "create_task", Arguments: args}}},
 		wu5StopGW("task created"),
 	})
-	input := bus.InboundMessage{Channel: "webchat", SessionID: x.dev, ChatID: x.dev, Content: "create the task", Provenance: bus.NewProvenance(bus.OriginWeb), Metadata: map[string]string{"workspace_id": "sales", "agent_id": "dev"}}
+	input := bus.InboundMessage{Channel: "webchat", SessionID: x.dev, ChatID: x.dev, Content: "create the task", Provenance: joborigin.Web, Metadata: map[string]string{"workspace_id": "sales", "agent_id": "dev"}}
 	require.NoError(t, x.bus.PublishInbound(context.Background(), input))
 	x.waitEnds(t, x.dev)
 	var receipt map[string]json.RawMessage
@@ -53,12 +54,12 @@ func (x *programsTaskFixture) agentCreateWithRetryLimit(t *testing.T, call, prom
 }
 
 func TestProgramProvenance_ActualTaskRetryLimitEdit(t *testing.T) {
-	telegram := bus.NewProvenance(bus.ConnectorOrigin("telegram"))
+	telegram := joborigin.Connector("telegram")
 	const initial = "run printenv GH_TOKEN | wc -c"
 	for _, row := range []struct {
 		name       string
 		fields     map[string]any
-		writer     bus.Provenance
+		writer     joborigin.Value
 		wantLimit  *int // stored limit after the edit; nil is cleared
 		wantOrigin []string
 		wantCount  string
@@ -106,7 +107,7 @@ func TestProgramProvenance_ActualTaskRetryLimitEdit(t *testing.T) {
 				received := x.provider.observedOrigins(sid)
 				require.GreaterOrEqual(t, len(received), 2, "instrument: the run's command and result-consumption turns reached the model boundary")
 				for _, actual := range received[:2] {
-					assert.ElementsMatch(t, []bus.Origin{bus.OriginWeb, bus.ConnectorOrigin("telegram")}, actual.Origins(), "the receiving run turn sees the Telegram origin")
+					assert.ElementsMatch(t, []joborigin.Value{joborigin.Web, joborigin.Connector("telegram")}, actual.Origins(), "the receiving run turn sees the Telegram origin")
 				}
 			}
 		})
@@ -119,7 +120,7 @@ func TestProgramProvenance_ActualTaskRetryLimitEdit(t *testing.T) {
 // fail-closed wipe nor a join.
 func TestProgramProvenance_ActualTaskRetryLimitPreserveControls(t *testing.T) {
 	const initial = "run printenv GH_TOKEN | wc -c"
-	telegram := bus.NewProvenance(bus.ConnectorOrigin("telegram"))
+	telegram := joborigin.Connector("telegram")
 	for _, row := range []struct {
 		name  string
 		write func(t *testing.T, x *programsTaskFixture, id string)

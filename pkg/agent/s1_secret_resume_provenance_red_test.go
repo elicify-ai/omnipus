@@ -25,6 +25,7 @@ import (
 	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/secretrequest"
 	"github.com/stretchr/testify/require"
@@ -116,13 +117,13 @@ func s1ResumeRunWake(t *testing.T, f *wu5Fixture, sid string, wake bus.InboundMe
 }
 
 func s1ResumeWebInput() bus.InboundMessage {
-	return bus.InboundMessage{Channel: "webchat", Content: "connect GitHub", Provenance: bus.NewProvenance(bus.OriginWeb)}
+	return bus.InboundMessage{Channel: "webchat", Content: "connect GitHub", Provenance: joborigin.Web}
 }
 
 // A turn carried by the web chat whose work came from the telegram
 // connection (no channel person on the turn, so request_secret admits it).
 func s1ResumeTelegramWorkInput() bus.InboundMessage {
-	return bus.InboundMessage{Channel: "webchat", Content: "connect GitHub", Provenance: bus.NewProvenance(bus.ConnectorOrigin("telegram"))}
+	return bus.InboundMessage{Channel: "webchat", Content: "connect GitHub", Provenance: joborigin.Connector("telegram")}
 }
 
 // Test (a): raised from web chat -> the continuation is web provenance and the
@@ -135,7 +136,7 @@ func TestS1ResumeProvenance_WebChatCardResumesWithWebProvenanceAndToken(t *testi
 	_, wake := s1ResumeRaise(t, f, sid, s1ResumeWebInput())
 
 	count, result := s1ResumeRunWake(t, f, sid, wake)
-	require.Equal(t, bus.NewProvenance(bus.OriginWeb), wake.Provenance,
+	require.Equal(t, joborigin.Web, wake.Provenance,
 		"the continuation inbound message carries the web-chat provenance of the turn that raised the card, not unresolved")
 	require.NotContains(t, result, programsUnresolvedNotice, "the web-chat card is not withheld as unconfirmed")
 	require.Equal(t, "16", count, "the first resumed bash command gets the program token the person just saved")
@@ -152,7 +153,7 @@ func TestS1ResumeProvenance_ConnectionWorkCardStaysWithheldWithConnectionNotice(
 	_, wake := s1ResumeRaise(t, f, sid, s1ResumeTelegramWorkInput())
 
 	count, result := s1ResumeRunWake(t, f, sid, wake)
-	require.Equal(t, bus.NewProvenance(bus.ConnectorOrigin("telegram")), wake.Provenance,
+	require.Equal(t, joborigin.Connector("telegram"), wake.Provenance,
 		"the continuation keeps the telegram origin of the turn that raised the card")
 	require.Equal(t, "0", count, "no widening: submitting the card in the web app does not turn telegram work into web work")
 	require.Contains(t, result, programsTelegramNotice, "withheld with the origin's own notice")

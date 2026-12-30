@@ -34,6 +34,7 @@ import (
 	generated "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/askuser"
 	"github.com/elicify-ai/omnipus/pkg/bus"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -93,7 +94,7 @@ func s1AskDispatchResume(t *testing.T, set *askuser.PendingSet) bus.InboundMessa
 func TestS1AskQuestionProvenance_ResumePublishesStoredWebOrigin(t *testing.T) {
 	set := s1AskPlantedSet(t, []string{"web"})
 	got := s1AskDispatchResume(t, set)
-	require.Equal(t, bus.NewProvenance(bus.OriginWeb), got.Provenance,
+	require.Equal(t, joborigin.Web, got.Provenance,
 		"the resume publishes the asking turn's stored web origin, not unresolved")
 	require.Equal(t, "webchat", got.Channel, "instrument: the resume still routes on the SPA channel")
 	require.Equal(t, "session_owner_1", got.SessionID, "instrument: the resume still reaches the owner session")
@@ -145,7 +146,7 @@ func TestS1AskQuestionProvenance_PersistedSetKeepsOriginAcrossRestart(t *testing
 	require.True(t, ok, "instrument: the reloaded registry serves the pending set")
 
 	got := s1AskDispatchResume(t, reloaded)
-	require.Equal(t, bus.NewProvenance(bus.OriginWeb), got.Provenance,
+	require.Equal(t, joborigin.Web, got.Provenance,
 		"the persisted origin survives the restart and the resumed turn keeps it")
 }
 

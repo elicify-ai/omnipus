@@ -24,6 +24,7 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/plan"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 )
@@ -71,7 +72,7 @@ func (x *programsPlanFixture) updatePlanTitle(planID, title string, input bus.In
 }
 
 func TestPlanUpdateProvenance_AgentInstructionWriterJoinsTheWritersOrigin(t *testing.T) {
-	webAndTelegram := bus.NewProvenance(bus.OriginWeb, bus.ConnectorOrigin("telegram"))
+	webAndTelegram := bus.NewProvenance(joborigin.Web, joborigin.Connector("telegram"))
 
 	t.Run("telegram_turn_updating_a_web_plan_stores_the_union_and_owner_and_supervision_reads_see_it", func(t *testing.T) {
 		x := newProgramsPlanUpdateFixture(t)

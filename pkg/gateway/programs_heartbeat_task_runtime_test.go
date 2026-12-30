@@ -8,6 +8,7 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/agent"
 	"github.com/elicify-ai/omnipus/pkg/bus"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -39,7 +40,7 @@ func TestProgramProvenance_ActualHeartbeatTask(t *testing.T) {
 			writerOrigins := x.provider.observedOrigins(x.dev)
 			require.GreaterOrEqual(t, len(writerOrigins), 2, "instrument: actual Telegram creator edit and result consumption")
 			for _, actual := range writerOrigins[:2] {
-				assert.Equal(t, bus.NewProvenance(bus.ConnectorOrigin("telegram")), actual, "S124: actual editor turn is Telegram, not a manually joined carrier")
+				assert.Equal(t, joborigin.Connector("telegram"), actual, "S124: actual editor turn is Telegram, not a manually joined carrier")
 			}
 			expected := []string{"independent", "connector:telegram"}
 			programsAssertTaskDocument(t, atWrite, edited, expected, "S124 accepted creator edit's same in-lock persisted write")
@@ -73,7 +74,7 @@ func TestProgramProvenance_ActualPersonTaskAuthority(t *testing.T) {
 			{ToolCalls: []providers.ToolCall{{ID: call, Type: "function", Name: "update_task", Arguments: map[string]any{"task_id": id, "prompt": "unapproved Telegram replacement"}}}},
 			wu5StopGW("person task edit refused"),
 		})
-		input := bus.InboundMessage{Channel: "telegram", InstanceID: "telegram", SessionID: x.dev, ChatID: x.dev, Content: "change the person's Ops task prompt", Sender: bus.SenderInfo{CanonicalID: "telegram:s1", DisplayName: "S1 person"}, Metadata: map[string]string{"workspace_id": "sales", "agent_id": "dev"}, Provenance: bus.NewProvenance(bus.ConnectorOrigin("telegram"))}
+		input := bus.InboundMessage{Channel: "telegram", InstanceID: "telegram", SessionID: x.dev, ChatID: x.dev, Content: "change the person's Ops task prompt", Sender: bus.SenderInfo{CanonicalID: "telegram:s1", DisplayName: "S1 person"}, Metadata: map[string]string{"workspace_id": "sales", "agent_id": "dev"}, Provenance: joborigin.Connector("telegram")}
 		require.NoError(t, x.bus.PublishInbound(context.Background(), input))
 		x.waitEnds(t, x.dev)
 		var matched []agent.ToolExecEndPayload
@@ -103,7 +104,7 @@ func TestProgramProvenance_ActualPersonTaskAuthority(t *testing.T) {
 		origins := x.provider.observedOrigins(x.dev)
 		require.GreaterOrEqual(t, len(origins), 2)
 		for _, actual := range origins[:2] {
-			assert.Equal(t, bus.NewProvenance(bus.ConnectorOrigin("telegram")), actual, "instrument: the actual refused caller was Telegram")
+			assert.Equal(t, joborigin.Connector("telegram"), actual, "instrument: the actual refused caller was Telegram")
 		}
 		t.Logf("actual person task authority refused=%v cancelled=%v byte_identical=%v", matched[0].IsError, matched[0].Cancelled, string(before) == string(after))
 	})

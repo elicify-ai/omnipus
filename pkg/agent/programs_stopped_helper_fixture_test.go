@@ -15,6 +15,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/credentials"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/steer"
 	systools "github.com/elicify-ai/omnipus/pkg/sysagent/tools"
@@ -32,7 +33,7 @@ type programsStoppedHelperProvider struct {
 	resumed             bool
 	held                chan string
 	release             chan struct{}
-	origins             map[string][]bus.Provenance
+	origins             map[string][]joborigin.Value
 }
 
 func (p *programsStoppedHelperProvider) Chat(ctx context.Context, messages []providers.Message, definitions []providers.ToolDefinition, model string, options map[string]any) (*providers.LLMResponse, error) {
@@ -75,10 +76,10 @@ func (p *programsStoppedHelperProvider) Chat(ctx context.Context, messages []pro
 	return response, err
 }
 
-func (p *programsStoppedHelperProvider) observed(sid string) []bus.Provenance {
+func (p *programsStoppedHelperProvider) observed(sid string) []joborigin.Value {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return append([]bus.Provenance(nil), p.origins[sid]...)
+	return append([]joborigin.Value(nil), p.origins[sid]...)
 }
 
 type programsStoppedHelperFixture struct {
@@ -111,7 +112,7 @@ func (x *programsStoppedHelperFixture) wire(t *testing.T, child string, resumed 
 	programsWireMessaging(t, f)
 	f.al.SetSteerAudienceDeps(NewSteerAudienceResolver(NewSteerRecordClassifier(f.al.GetSessionLifecycleStore(), f.al.GetSessionStore())), steer.NopBoundaryObserver{}, NewSteerUpwardDeliverer())
 	f.al.SetSteerSessionLauncher(NewSteerLauncher(f.al))
-	x.provider = &programsStoppedHelperProvider{wu5ScriptedProvider: f.provider, parent: x.parent, child: child, work: x.work, resumed: resumed, held: make(chan string, 1), release: make(chan struct{}), origins: map[string][]bus.Provenance{}}
+	x.provider = &programsStoppedHelperProvider{wu5ScriptedProvider: f.provider, parent: x.parent, child: child, work: x.work, resumed: resumed, held: make(chan string, 1), release: make(chan struct{}), origins: map[string][]joborigin.Value{}}
 	release := x.provider.release // Capture this runtime, not x's later replacement.
 	t.Cleanup(sync.OnceFunc(func() { close(release) }))
 	inst, ok := f.al.GetRegistry().GetAgent("dev")

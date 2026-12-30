@@ -12,7 +12,7 @@ import (
 	"time"
 
 	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
-	"github.com/elicify-ai/omnipus/pkg/bus"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/stretchr/testify/require"
@@ -36,7 +36,6 @@ func programsStoppedHelperRecord(t *testing.T, f *wu5Fixture, child string, gene
 	require.Equal(t, child, record.SessionID)
 	require.Equal(t, generation, record.Generation, "S78v2: Stop/boot/respond never starts the next generation")
 	require.Equal(t, state, record.State)
-	require.Equal(t, session.ProvenanceModeLineage, record.ProvenanceMode)
 	require.Equal(t, []string{"connector:telegram"}, record.Provenance, "S78/I-2: durable launch origin, not a web/independent/unresolved substitute")
 	require.Nil(t, record.NeedsInput, "H49v2: the question is ordinary; actual Stop is the only pause")
 	return record
@@ -119,7 +118,7 @@ func TestProgramProvenance_ActualStoppedHelperBoot(t *testing.T) {
 		origins := x.provider.observed(child)
 		require.Len(t, origins, 2, "the same real observer sees the admitted resumed command and its result")
 		for _, provenance := range origins {
-			require.Equal(t, []bus.Origin{bus.ConnectorOrigin("telegram")}, provenance.Origins(), "actual receiving turn provenance, not joined/stamped by the fixture")
+			require.Equal(t, []joborigin.Value{joborigin.Connector("telegram")}, provenance.Origins(), "actual receiving turn provenance, not joined/stamped by the fixture")
 		}
 		question, err = al.GetMessageInboxStore().LookupCorrelation(x.parent, child, programsStoppedCorrelation)
 		require.NoError(t, err)

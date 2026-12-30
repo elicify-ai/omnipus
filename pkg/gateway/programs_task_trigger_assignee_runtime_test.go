@@ -21,6 +21,7 @@ import (
 	"testing"
 
 	"github.com/elicify-ai/omnipus/pkg/bus"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/task"
 	"github.com/stretchr/testify/assert"
@@ -38,7 +39,7 @@ func (x *programsTaskFixture) agentCreateFor(t *testing.T, call, assignee, promp
 		{ToolCalls: []providers.ToolCall{{ID: call, Type: "function", Name: "create_task", Arguments: args}}},
 		wu5StopGW("task created"),
 	})
-	input := bus.InboundMessage{Channel: "webchat", SessionID: x.dev, ChatID: x.dev, Content: "create the task", Provenance: bus.NewProvenance(bus.OriginWeb), Metadata: map[string]string{"workspace_id": "sales", "agent_id": "dev"}}
+	input := bus.InboundMessage{Channel: "webchat", SessionID: x.dev, ChatID: x.dev, Content: "create the task", Provenance: joborigin.Web, Metadata: map[string]string{"workspace_id": "sales", "agent_id": "dev"}}
 	require.NoError(t, x.bus.PublishInbound(context.Background(), input))
 	x.waitEnds(t, x.dev)
 	var receipt map[string]json.RawMessage
@@ -55,7 +56,7 @@ func (x *programsTaskFixture) agentCreateFor(t *testing.T, call, assignee, promp
 
 // agentUpdate drives the REGISTERED update_task tool through one real turn with
 // the given inbound origin and exactly the given arguments (plus task_id).
-func (x *programsTaskFixture) agentUpdate(t *testing.T, id, call string, fields map[string]any, origin bus.Provenance) {
+func (x *programsTaskFixture) agentUpdate(t *testing.T, id, call string, fields map[string]any, origin joborigin.Value) {
 	t.Helper()
 	args := map[string]any{"task_id": id}
 	for k, v := range fields {
@@ -78,13 +79,13 @@ func (x *programsTaskFixture) agentUpdate(t *testing.T, id, call string, fields 
 
 func TestProgramProvenance_ActualTaskTriggerAndAssigneeEdit(t *testing.T) {
 	manual := map[string]any{"type": "manual", "config": map[string]any{}}
-	telegram := bus.NewProvenance(bus.ConnectorOrigin("telegram"))
+	telegram := joborigin.Connector("telegram")
 	const initial = "run printenv GH_TOKEN | wc -c"
 	for _, row := range []struct {
 		name       string
 		assignee   string // assignee at creation
 		fields     map[string]any
-		writer     bus.Provenance
+		writer     joborigin.Value
 		wantOrigin []string
 		wantCount  string
 		wantNotice string
@@ -129,7 +130,7 @@ func TestProgramProvenance_ActualTaskTriggerAndAssigneeEdit(t *testing.T) {
 				received := x.provider.observedOrigins(sid)
 				require.GreaterOrEqual(t, len(received), 2, "instrument: the run's command and result-consumption turns reached the model boundary")
 				for _, actual := range received[:2] {
-					assert.ElementsMatch(t, []bus.Origin{bus.OriginWeb, bus.ConnectorOrigin("telegram")}, actual.Origins(), "the receiving run turn sees the Telegram origin")
+					assert.ElementsMatch(t, []joborigin.Value{joborigin.Web, joborigin.Connector("telegram")}, actual.Origins(), "the receiving run turn sees the Telegram origin")
 				}
 			}
 		})

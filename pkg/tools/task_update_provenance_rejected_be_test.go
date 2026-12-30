@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/elicify-ai/omnipus/pkg/bus"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/task"
 )
 
@@ -57,7 +58,7 @@ func seedResolvedWebTask(t *testing.T, store *task.Store) *task.Task {
 
 func telegramWriterCtx() context.Context {
 	origin := NewTurnOrigin()
-	origin.AddProvenance(bus.NewProvenance(bus.ConnectorOrigin("telegram")))
+	origin.SetProgramOrigin(joborigin.Connector("telegram"))
 	return WithTurnOrigin(WithAgentID(context.Background(), "agent-a"), origin)
 }
 
@@ -113,11 +114,11 @@ func TestTaskUpdate_SameAgentResendWithStatusOnlyLeavesResolvedProvenanceUntouch
 
 // F9 at the tool layer: the retry limit is a definition field.
 func TestTaskUpdate_RetryLimitOnlyEditJoinsTheTurnsProvenance(t *testing.T) {
-	telegram := bus.NewProvenance(bus.ConnectorOrigin("telegram"))
+	telegram := joborigin.Connector("telegram")
 	rows := []struct {
 		name   string
 		args   map[string]any
-		writer bus.Provenance
+		writer joborigin.Value
 		want   []string
 	}{
 		{"max_attempts-only edit from a Telegram turn", map[string]any{"max_attempts": float64(2)}, telegram, []string{"connector:telegram", "web"}},
@@ -131,7 +132,7 @@ func TestTaskUpdate_RetryLimitOnlyEditJoinsTheTurnsProvenance(t *testing.T) {
 			store := task.New(t.TempDir())
 			tk := seedResolvedWebTask(t, store)
 			origin := NewTurnOrigin()
-			origin.AddProvenance(row.writer)
+			origin.SetProgramOrigin(row.writer)
 			args := map[string]any{"task_id": tk.ID}
 			for k, v := range row.args {
 				args[k] = v

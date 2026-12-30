@@ -39,6 +39,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/askuser"
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/steer"
 	"github.com/elicify-ai/omnipus/pkg/tools"
@@ -198,7 +199,7 @@ func TestProgramsHelperQuestionResumeProvenance_WebAskResumeDelegatesHelperWithW
 		{Header: "Scope", Selected: []string{"Only unanswered"}},
 	}))
 	resume := programsAskResumeTake(t, f, parent)
-	require.Equal(t, bus.NewProvenance(bus.OriginWeb), resume.Provenance,
+	require.Equal(t, joborigin.Web, resume.Provenance,
 		"the resume turn keeps the asking turn's origin, not unresolved")
 
 	child := programsDelegateFromInput(t, f, parent, "s1b-delegate", resume)

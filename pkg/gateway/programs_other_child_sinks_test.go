@@ -18,6 +18,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/audit"
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/omnpkg"
 	"github.com/elicify-ai/omnipus/pkg/programs"
 	"github.com/elicify-ai/omnipus/pkg/providers"
@@ -53,7 +54,7 @@ func TestProgramMasking_ActualOtherChildSinks(t *testing.T) {
 		// tool results or tokens, change the expected22, or infer a cause from
 		// a later PASS. Preserve the real provider's observed trusted origins.
 		observedOrigins := x.provider.observedOrigins(x.dev)
-		origins := make([][]bus.Origin, 0, len(observedOrigins))
+		origins := make([][]joborigin.Value, 0, len(observedOrigins))
 		for _, provenance := range observedOrigins {
 			origins = append(origins, provenance.Origins())
 		}
@@ -127,7 +128,7 @@ func pgOtherToolTurn(t *testing.T, x *programsSentinelFixture, call, tool string
 		wu5StopGW("S106 actual " + call + " response"),
 		wu5StopGW("S106 actual asynchronous continuation"),
 	})
-	require.NoError(t, x.bus.PublishInbound(context.Background(), bus.InboundMessage{Channel: "webchat", SessionID: x.dev, ChatID: x.dev, Content: "S106 real child campaign " + call, Provenance: bus.NewProvenance(bus.OriginWeb)}))
+	require.NoError(t, x.bus.PublishInbound(context.Background(), bus.InboundMessage{Channel: "webchat", SessionID: x.dev, ChatID: x.dev, Content: "S106 real child campaign " + call, Provenance: joborigin.Web}))
 	x.waitEnds(t, x.dev)
 	x.provider.waitFor(x.dev, 2, "actual "+tool+" model-consumed result", t)
 	result := x.provider.result(x.dev, call)

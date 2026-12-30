@@ -63,7 +63,30 @@ import (
 // An agent that is not registered returns "": every assignment and dispatch
 // path already refuses an unknown agent in its own words, and this check must
 // not invent a second message for it.
+//
+// This is the answer for a task that asks before steps that need approval,
+// where the global Auto-approve switch decides whether a check command runs
+// with bash on Ask. TaskCannotBeFinished picks the answer for a stored task.
 func (al *AgentLoop) TaskAssigneeCannotFinish(agentID string, judged []task.AcceptanceCriterion) string {
+	return al.assigneeCannotFinish(agentID, judged, false)
+}
+
+// UnaskedTaskAssigneeCannotFinish is TaskAssigneeCannotFinish for a task that
+// does not ask before steps that need approval: its check commands run with
+// bash on Ask as under Auto-approve.
+func (al *AgentLoop) UnaskedTaskAssigneeCannotFinish(agentID string, judged []task.AcceptanceCriterion) string {
+	return al.assigneeCannotFinish(agentID, judged, true)
+}
+
+// TaskCannotBeFinished returns why t's agent cannot finish a run of t started
+// now, judged against judged, or "".
+func (al *AgentLoop) TaskCannotBeFinished(t *task.Task, judged []task.AcceptanceCriterion) string {
+	return al.assigneeCannotFinish(t.AgentID, judged, !t.AskBeforeApprovalSteps)
+}
+
+// assigneeCannotFinish is the shared answer; checksRunUnasked is
+// machineCheckAskPolicyAcceptable's runsUnasked.
+func (al *AgentLoop) assigneeCannotFinish(agentID string, judged []task.AcceptanceCriterion, checksRunUnasked bool) string {
 	agentID = strings.TrimSpace(agentID)
 	if al == nil || agentID == "" {
 		return ""
@@ -95,7 +118,7 @@ func (al *AgentLoop) TaskAssigneeCannotFinish(agentID string, judged []task.Acce
 		// itself applies — this pre-run gate and the Judge must never
 		// disagree, see TestTaskReadiness_CheckRunnerPolicyMatchesTheJudge.
 		if policy := machineCheckRunnerPolicy(inst); policy != string(config.ToolPolicyAllow) &&
-			!al.machineCheckAskPolicyAcceptable(policy) {
+			!al.machineCheckAskPolicyAcceptable(policy, checksRunUnasked) {
 			problems = append(problems, assigneeCannotRunChecksText(name, policy))
 		}
 	}
@@ -186,7 +209,7 @@ func (te *TaskExecutor) preRunCannotFinishReason(t *task.Task, taskSessionID str
 	} else {
 		judged = append(judged, dod...)
 	}
-	return te.agentLoop.TaskAssigneeCannotFinish(t.AgentID, judged), nil
+	return te.agentLoop.TaskCannotBeFinished(t, judged), nil
 }
 
 // endTaskAssigneeCannotFinish ends a task whose agent cannot finish it, before

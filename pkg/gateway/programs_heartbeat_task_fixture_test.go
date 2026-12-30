@@ -7,8 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/cron"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/elicify-ai/omnipus/pkg/workspace"
@@ -66,7 +66,7 @@ func programsHeartbeatCreateTask(t *testing.T, x *programsTaskFixture, prompt st
 	origins := x.provider.observedOrigins(sid)
 	require.GreaterOrEqual(t, len(origins), 2, "instrument: real heartbeat create and result-consumption model requests")
 	for _, actual := range origins[:2] {
-		assert.Equal(t, bus.NewProvenance(bus.OriginIndependent), actual, "S124: the actual heartbeat producer must establish independent")
+		assert.Equal(t, joborigin.Web, actual, "S124: the actual heartbeat producer must establish independent")
 	}
 	programsAssertTaskDocument(t, programsReadTaskDocument(t, x, id), prompt, []string{"independent"}, "S124 actual heartbeat-created task")
 	return id

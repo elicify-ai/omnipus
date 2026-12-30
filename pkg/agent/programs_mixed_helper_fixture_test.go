@@ -14,6 +14,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/credentials"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/steer"
 	systools "github.com/elicify-ai/omnipus/pkg/sysagent/tools"
@@ -25,7 +26,7 @@ import (
 
 type programsMixedHelperProvider struct {
 	*programsHelperProvider
-	origins map[string][]bus.Provenance
+	origins map[string][]joborigin.Value
 }
 
 func (p *programsMixedHelperProvider) Chat(ctx context.Context, messages []providers.Message, definitions []providers.ToolDefinition, model string, options map[string]any) (*providers.LLMResponse, error) {
@@ -36,10 +37,10 @@ func (p *programsMixedHelperProvider) Chat(ctx context.Context, messages []provi
 	return p.programsHelperProvider.Chat(ctx, messages, definitions, model, options)
 }
 
-func (p *programsMixedHelperProvider) observed(sid string) []bus.Provenance {
+func (p *programsMixedHelperProvider) observed(sid string) []joborigin.Value {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return append([]bus.Provenance(nil), p.origins[sid]...)
+	return append([]joborigin.Value(nil), p.origins[sid]...)
 }
 
 type programsMixedHelperFixture struct {
@@ -72,7 +73,7 @@ func (x *programsMixedHelperFixture) wire(t *testing.T) {
 	programsWireMessaging(t, f)
 	f.al.SetSteerAudienceDeps(NewSteerAudienceResolver(NewSteerRecordClassifier(f.al.GetSessionLifecycleStore(), f.al.GetSessionStore())), steer.NopBoundaryObserver{}, NewSteerUpwardDeliverer())
 	f.al.SetSteerSessionLauncher(NewSteerLauncher(f.al))
-	x.observer = &programsMixedHelperProvider{programsHelperProvider: &programsHelperProvider{wu5ScriptedProvider: f.provider, parent: x.parent, work: x.work}, origins: map[string][]bus.Provenance{}}
+	x.observer = &programsMixedHelperProvider{programsHelperProvider: &programsHelperProvider{wu5ScriptedProvider: f.provider, parent: x.parent, work: x.work}, origins: map[string][]joborigin.Value{}}
 	inst, ok := f.al.GetRegistry().GetAgent("dev")
 	require.True(t, ok)
 	inst.Provider = x.observer

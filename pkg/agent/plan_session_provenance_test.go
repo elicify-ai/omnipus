@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/elicify-ai/omnipus/pkg/bus"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/plan"
 )
 
@@ -16,14 +17,14 @@ import (
 // written before the field existed) stays unresolved (fail closed), and a
 // later join into the plan is seen on the next turn.
 func TestPlanSessionProvenance_OwnerAndSupervisionCarryThePlans(t *testing.T) {
-	telegram := bus.Origin("connector:telegram")
+	telegram := joborigin.Value("connector:telegram")
 	for _, row := range []struct {
 		name       string
 		provenance []string
-		want       bus.Provenance
+		want       joborigin.Value
 	}{
-		{"telegram_created_plan_runs_as_connector_telegram", []string{string(telegram)}, bus.NewProvenance(telegram)},
-		{"person_created_plan_runs_as_independent", []string{string(bus.OriginIndependent)}, bus.NewProvenance(bus.OriginIndependent)},
+		{"telegram_created_plan_runs_as_connector_telegram", []string{string(telegram)}, telegram},
+		{"person_created_plan_runs_as_independent", []string{string(joborigin.Web)}, joborigin.Web},
 		{"legacy_plan_without_provenance_is_unresolved", nil, bus.UnresolvedProvenance()},
 	} {
 		t.Run(row.name, func(t *testing.T) {
@@ -65,11 +66,11 @@ func TestPlanSessionProvenance_OwnerAndSupervisionCarryThePlans(t *testing.T) {
 		require.NoError(t, h.plans.Create(p))
 		ownerID, err := h.pe.mintPlanSession(testPlanOwnerAgentID, "Plan: owner")
 		require.NoError(t, err)
-		web := []string{string(bus.OriginWeb)}
+		web := []string{string(joborigin.Web)}
 		_, err = h.plans.Update(p.ID, plan.Patch{OwnerSessionID: &ownerID, Provenance: &web})
 		require.NoError(t, err)
 		stored, lineage := h.al.sessionLineageProvenance(ownerID, "")
 		require.True(t, lineage)
-		require.Equal(t, bus.NewProvenance(telegram, bus.OriginWeb), stored)
+		require.Equal(t, bus.NewProvenance(telegram, joborigin.Web), stored)
 	})
 }

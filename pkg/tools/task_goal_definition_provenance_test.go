@@ -12,6 +12,7 @@ import (
 	generated "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/goal"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/task"
 )
 
@@ -21,11 +22,11 @@ import (
 // read), in the same reconciled write. An unresolved turn joins an empty set
 // and makes both unresolved (fail closed).
 func TestUpdateTask_CriteriaOrDoDEditJoinsTheTurnsProvenance(t *testing.T) {
-	telegram := bus.NewProvenance(bus.ConnectorOrigin("telegram"))
+	telegram := joborigin.Connector("telegram")
 	rows := []struct {
 		name   string
 		args   map[string]any
-		writer bus.Provenance
+		writer joborigin.Value
 		want   []string
 	}{
 		{"criteria edit from a Telegram turn", map[string]any{"criteria": []any{map[string]any{"kind": "prose", "text": "the report is filed"}}}, telegram, []string{"connector:telegram", "web"}},
@@ -38,7 +39,7 @@ func TestUpdateTask_CriteriaOrDoDEditJoinsTheTurnsProvenance(t *testing.T) {
 			ctx := WithWorkspaceID(WithAgentID(context.Background(), "mia"), "ws-1")
 			// Given: a web turn creates the task, so the task records {web}.
 			webTurn := NewTurnOrigin()
-			webTurn.AddProvenance(bus.NewProvenance(bus.OriginWeb))
+			webTurn.SetProgramOrigin(joborigin.Web)
 			created := newProvenanceTool(t, store).Execute(WithTurnOrigin(ctx, webTurn), map[string]any{
 				"title": "S-111 task", "prompt": "do the work", "agent_id": "jim",
 				"criteria": validCriteriaArg(), "dod": validDoDArg(),
@@ -69,7 +70,7 @@ func TestUpdateTask_CriteriaOrDoDEditJoinsTheTurnsProvenance(t *testing.T) {
 
 			// When: the agent edits criteria/DoD from the row's turn.
 			origin := NewTurnOrigin()
-			origin.AddProvenance(row.writer)
+			origin.SetProgramOrigin(row.writer)
 			args := map[string]any{"task_id": taskID}
 			for k, v := range row.args {
 				args[k] = v

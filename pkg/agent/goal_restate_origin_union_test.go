@@ -27,12 +27,12 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/goal"
-	"github.com/elicify-ai/omnipus/pkg/session"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/tools"
 )
 
 func TestGoalRestateProvenance_WriterOriginJoinsTheRecord(t *testing.T) {
-	telegram := bus.ConnectorOrigin("telegram")
+	telegram := joborigin.Connector("telegram")
 	for _, restate := range []struct {
 		name     string
 		command  string
@@ -45,18 +45,18 @@ func TestGoalRestateProvenance_WriterOriginJoinsTheRecord(t *testing.T) {
 		for _, row := range []struct {
 			name       string
 			recorded   []string
-			writer     bus.Provenance
+			writer     joborigin.Value
 			wantRecord []string // stored form: sorted union, nil when unresolved
-			wantWake   bus.Provenance
+			wantWake   joborigin.Value
 		}{
-			{"web_goal_restated_from_telegram_stores_the_union", []string{"web"}, bus.NewProvenance(telegram),
-				[]string{"connector:telegram", "web"}, bus.NewProvenance(bus.OriginWeb, telegram)},
-			{"telegram_goal_restated_from_web_stores_the_union", []string{"connector:telegram"}, bus.NewProvenance(bus.OriginWeb),
-				[]string{"connector:telegram", "web"}, bus.NewProvenance(bus.OriginWeb, telegram)},
+			{"web_goal_restated_from_telegram_stores_the_union", []string{"web"}, telegram,
+				[]string{"connector:telegram", "web"}, bus.NewProvenance(joborigin.Web, telegram)},
+			{"telegram_goal_restated_from_web_stores_the_union", []string{"connector:telegram"}, joborigin.Web,
+				[]string{"connector:telegram", "web"}, bus.NewProvenance(joborigin.Web, telegram)},
 			{"unresolved_writer_makes_the_record_unresolved", []string{"web"}, bus.UnresolvedProvenance(),
 				nil, bus.UnresolvedProvenance()},
-			{"instrument_same_origin_keeps_the_record", []string{"web"}, bus.NewProvenance(bus.OriginWeb),
-				[]string{"web"}, bus.NewProvenance(bus.OriginWeb)},
+			{"instrument_same_origin_keeps_the_record", []string{"web"}, joborigin.Web,
+				[]string{"web"}, joborigin.Web},
 		} {
 			t.Run(restate.name+"/"+row.name, func(t *testing.T) {
 				al, _ := newGoalLoopTestLoop(t, &noCallProvider{t: t}, nil)
@@ -70,7 +70,6 @@ func TestGoalRestateProvenance_WriterOriginJoinsTheRecord(t *testing.T) {
 				// with nothing stored, hence unresolved whatever the goal holds.
 				rootRec, rerr := al.ensureOrdinaryRootRecord(al.GetSessionLifecycleStore(), sid, store)
 				require.NoError(t, rerr)
-				require.Equal(t, session.ProvenanceModeRoot, rootRec.ProvenanceMode, "instrument: the session is a root")
 				opts := processOptions{
 					TranscriptStore: store, TranscriptSessionID: sid,
 					Channel: "webchat", ChatID: "c-prov", SessionKey: "sk-prov", UserInitiated: true,
