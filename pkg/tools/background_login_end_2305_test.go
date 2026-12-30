@@ -16,8 +16,10 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"sync"
 	"testing"
 	"time"
+	"unsafe"
 
 	"github.com/stretchr/testify/require"
 )
@@ -63,21 +65,33 @@ func proxyStatusForToken2305(t *testing.T, proxy interface {
 
 // proxyRunGrantCount2305 reads the proxy's own live run-login table (the
 // unexported runHosts map) through reflection: test-only observation, no
-// product seam or product edit. A map's Len is valid on an unexported field.
+// product seam or product edit. The read takes the proxy's own lock, the
+// same one the withdrawal takes.
 func proxyRunGrantCountRaw2305(proxy any) int {
-	v := reflect.ValueOf(proxy).Elem().FieldByName("runHosts")
-	if !v.IsValid() || v.Kind() != reflect.Map {
+	elem := reflect.ValueOf(proxy).Elem()
+	muField := elem.FieldByName("mu")
+	runField := elem.FieldByName("runHosts")
+	if !muField.IsValid() || !runField.IsValid() || runField.Kind() != reflect.Map {
 		return -1
 	}
-	return v.Len()
+	mu := (*sync.Mutex)(unsafe.Pointer(muField.UnsafeAddr()))
+	mu.Lock()
+	defer mu.Unlock()
+	return runField.Len()
 }
 
 func proxyRunGrantCount2305(t *testing.T, proxy any) int {
 	t.Helper()
-	v := reflect.ValueOf(proxy).Elem().FieldByName("runHosts")
-	require.True(t, v.IsValid(), "EgressProxy must have its runHosts field")
-	require.Equal(t, reflect.Map, v.Kind(), "EgressProxy.runHosts must be a map")
-	return v.Len()
+	elem := reflect.ValueOf(proxy).Elem()
+	muField := elem.FieldByName("mu")
+	runField := elem.FieldByName("runHosts")
+	require.True(t, muField.IsValid(), "EgressProxy must have its mu field")
+	require.True(t, runField.IsValid(), "EgressProxy must have its runHosts field")
+	require.Equal(t, reflect.Map, runField.Kind(), "EgressProxy.runHosts must be a map")
+	mu := (*sync.Mutex)(unsafe.Pointer(muField.UnsafeAddr()))
+	mu.Lock()
+	defer mu.Unlock()
+	return runField.Len()
 }
 
 // assertBackgroundLoginRefused2305 waits briefly for the completion path to
@@ -90,8 +104,8 @@ func assertBackgroundLoginRefused2305(t *testing.T, proxy interface {
 	t.Helper()
 	header := "Basic " + proxyLoginHeader1979(t, credential)
 	require.Eventually(t, func() bool {
-		return proxyRunGrantCountRaw2305(proxy) == 0 &&
-			proxyStatusForHeader2305(proxy, header) == http.StatusForbidden
+		return proxyStatusForHeader2305(proxy, header) == http.StatusForbidden &&
+			proxyRunGrantCountRaw2305(proxy) == 0
 	}, 3*time.Second, 50*time.Millisecond, "%s: old login must be refused (403) with no run grant", because)
 	require.Equal(t, http.StatusForbidden, proxyStatusForHeader2305(proxy, header), because)
 	require.Zero(t, proxyRunGrantCountRaw2305(proxy), because)

@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -222,18 +223,33 @@ func browserAttendanceKnownCaptchaPage2305(t *testing.T) string {
 func TestNobodyThere_CheckIsNotHandedOver(t *testing.T) {
 	for _, start := range []string{"scheduled", "heartbeat", "person"} {
 		t.Run(start, func(t *testing.T) {
+			var mu sync.Mutex
+			var notices []browser.HandoverNotice
+			browser.SetHandoverNoticeSink(func(n browser.HandoverNotice) error {
+				mu.Lock()
+				notices = append(notices, n)
+				mu.Unlock()
+				return nil
+			})
+			t.Cleanup(func() { browser.SetHandoverNoticeSink(nil) })
 			e := step52Start(t)
 			enableBrowserAttendanceHandover2305(t, e)
 			sid := browserAttendanceStart2305(t, e, start, browserAttendanceOpen2305(browserAttendanceKnownCaptchaPage2305(t)))
 			got := browserAttendanceReceipt2305(t, e, sid, "2305-open")
 			const prefix = "browser_navigate: this page asks to prove that a person is there (reCAPTCHA). "
 			rows := auditRowsFor(e.readAudit(), audit.EventBrowserHandover, "")
+			mu.Lock()
+			asked := append([]browser.HandoverNotice(nil), notices...)
+			mu.Unlock()
 			if start == "person" {
-				require.Equal(t, prefix+"I stopped and handed the browser over.", got, "S-67: M-34")
+				require.Equal(t, prefix+"I stopped and asked the person to answer it in the browser. Conclude your turn: tell them in one short answer what to do and to write to you when it is done, and call no more tools. Notes from Omnipus at the end of the conversation are not a message from them.", got, "S-67: M-34")
+				require.Len(t, asked, 1, "the person run asks exactly once")
+				require.Equal(t, sid, asked[0].ChatSessionID, "the request belongs to the started task")
 				require.Len(t, rows, 1, "one real handover was recorded")
 				require.Equal(t, sid, rows[0]["session_id"], "handover belongs to the started task")
 			} else {
 				require.Equal(t, prefix+"Nobody is there in this run, so I stopped.", got, "S-67: M-35")
+				require.Empty(t, asked, "a run with nobody there does not ask")
 				require.Empty(t, rows, "no browser handover occurred")
 			}
 		})
