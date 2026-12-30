@@ -22,6 +22,7 @@ package session
 
 import (
 	"bytes"
+	"context"
 	crand "crypto/rand"
 	"encoding/json"
 	"errors"
@@ -35,22 +36,6 @@ import (
 
 	"github.com/oklog/ulid/v2"
 )
-
-// appendArchiveRecordLocked appends one record to the session's archive through
-// the store every writer of the session directory shares, and returns its exact
-// address. The caller holds the session shard (lock order: shard, then the
-// store's own lock).
-func (us *UnifiedStore) appendArchiveRecordLocked(sessionID string, rec ArchiveRecord) (ArchiveAddress, error) {
-	store, err := us.archiveStore(sessionID)
-	if err != nil {
-		return ArchiveAddress{}, err
-	}
-	addr, err := store.Append(rec)
-	if err == nil {
-		us.historyAccepted(sessionID, addr, rec)
-	}
-	return addr, err
-}
 
 // truncateBack removes bytes a failed append left after pre. They were never
 // published (no address was returned), so this is not a rewrite of retained
@@ -107,94 +92,88 @@ func newEffectRecord(effect ToolCallEffect) (ArchiveRecord, error) {
 	}, nil
 }
 
-// appendEffectLocked validates and appends one effect record.
-func (us *UnifiedStore) appendEffectLocked(sessionID string, effect ToolCallEffect) (ArchiveAddress, error) {
-	rec, err := newEffectRecord(effect)
-	if err != nil {
-		return ArchiveAddress{}, err
-	}
-	if err := rec.Validate(); err != nil {
-		return ArchiveAddress{}, err
-	}
-	return us.appendArchiveRecordLocked(sessionID, rec)
-}
-
-// SettleToolCall settles one tool call of the chat record at target to tc (a
-// wholesale post-image; tc.ID names the call). When ifStatus is non-empty the
-// settle applies only if the call's merged status equals it, which makes a
-// double settle a no-op evaluated on read. It returns the effect's own address.
+// SettleToolCall appends an exact, addressed replacement for an earlier tool call.
 func (us *UnifiedStore) SettleToolCall(sessionID string, target ArchiveAddress, ifStatus string, tc ToolCall) (ArchiveAddress, error) {
-	if err := validateSessionID(sessionID); err != nil {
-		return ArchiveAddress{}, err
-	}
-	us.prepareHistoryAppend(sessionID)
-	h := us.lockSession(sessionID)
-	defer h.Unlock()
-	if err := us.checkToolCallTarget(sessionID, target, tc.ID); err != nil {
-		return ArchiveAddress{}, fmt.Errorf("unified_store: settle tool call: %w", err)
-	}
-	addr, err := us.appendEffectLocked(sessionID, ToolCallEffect{Settle: &ToolCallSettle{Target: target, IfStatus: ifStatus, ToolCall: tc}})
-	if err != nil {
-		return ArchiveAddress{}, fmt.Errorf("unified_store: settle tool call: %w", err)
-	}
-	return addr, nil
+	return us.SettleToolCallContext(context.Background(), sessionID, target, ifStatus, tc)
 }
 
-// ProjectToolCalls records a batch of projection edits as ONE effect, so the
-// batch is atomic. Every edit's target is verified first.
-func (us *UnifiedStore) ProjectToolCalls(sessionID string, edits []ToolCallProjectionEdit) (ArchiveAddress, error) {
-	if err := validateSessionID(sessionID); err != nil {
+func (us *UnifiedStore) SettleToolCallContext(ctx context.Context, sessionID string, target ArchiveAddress, ifStatus string, tc ToolCall) (ArchiveAddress, error) {
+	w, err := us.beginChatWrite(ctx, sessionID, true)
+	if err != nil {
 		return ArchiveAddress{}, err
 	}
+	if err := us.checkToolCallTarget(sessionID, target, tc.ID); err != nil {
+		w.unlock()
+		return ArchiveAddress{}, fmt.Errorf("unified_store: settle tool call: %w", err)
+	}
+	return w.appendEffect(ctx, ToolCallEffect{Settle: &ToolCallSettle{Target: target, IfStatus: ifStatus, ToolCall: tc}})
+}
+
+// ProjectToolCalls records one atomic batch of checked edits.
+func (us *UnifiedStore) ProjectToolCalls(sessionID string, edits []ToolCallProjectionEdit) (ArchiveAddress, error) {
+	return us.ProjectToolCallsContext(context.Background(), sessionID, edits)
+}
+
+func (us *UnifiedStore) ProjectToolCallsContext(ctx context.Context, sessionID string, edits []ToolCallProjectionEdit) (ArchiveAddress, error) {
 	if len(edits) == 0 {
 		return ArchiveAddress{}, errors.New("unified_store: project tool calls: no edits")
 	}
-	us.prepareHistoryAppend(sessionID)
-	h := us.lockSession(sessionID)
-	defer h.Unlock()
-	for _, e := range edits {
-		if err := us.checkToolCallTarget(sessionID, e.Target, e.ToolCallID); err != nil {
+	w, err := us.beginChatWrite(ctx, sessionID, true)
+	if err != nil {
+		return ArchiveAddress{}, err
+	}
+	for _, edit := range edits {
+		if err := us.checkToolCallTarget(sessionID, edit.Target, edit.ToolCallID); err != nil {
+			w.unlock()
 			return ArchiveAddress{}, fmt.Errorf("unified_store: project tool calls: %w", err)
 		}
 	}
-	addr, err := us.appendEffectLocked(sessionID, ToolCallEffect{Projections: append([]ToolCallProjectionEdit(nil), edits...)})
-	if err != nil {
-		return ArchiveAddress{}, fmt.Errorf("unified_store: project tool calls: %w", err)
-	}
-	return addr, nil
+	return w.appendEffect(ctx, ToolCallEffect{Projections: append([]ToolCallProjectionEdit(nil), edits...)})
 }
 
-// RetractToolCallEffects retracts earlier Projections effects so the values they
-// changed read as before them. Every address must be a Projections effect.
+// RetractToolCallEffects reverts only the named projection effects.
 func (us *UnifiedStore) RetractToolCallEffects(sessionID string, effects []ArchiveAddress) (ArchiveAddress, error) {
-	if err := validateSessionID(sessionID); err != nil {
-		return ArchiveAddress{}, err
-	}
+	return us.RetractToolCallEffectsContext(context.Background(), sessionID, effects)
+}
+
+func (us *UnifiedStore) RetractToolCallEffectsContext(ctx context.Context, sessionID string, effects []ArchiveAddress) (ArchiveAddress, error) {
 	if len(effects) == 0 {
 		return ArchiveAddress{}, errors.New("unified_store: retract tool call effects: nothing to retract")
 	}
-	us.prepareHistoryAppend(sessionID)
-	h := us.lockSession(sessionID)
-	defer h.Unlock()
+	w, err := us.beginChatWrite(ctx, sessionID, true)
+	if err != nil {
+		return ArchiveAddress{}, err
+	}
 	for _, a := range effects {
 		rec, err := us.readRecordAtLocked(sessionID, a)
 		if err != nil {
+			w.unlock()
 			return ArchiveAddress{}, fmt.Errorf("unified_store: retract tool call effects: %w", err)
 		}
 		if rec.ToolCallEffect == nil || len(rec.ToolCallEffect.Projections) == 0 {
+			w.unlock()
 			return ArchiveAddress{}, fmt.Errorf("unified_store: retract tool call effects: record %s is not a projection effect", a.EntryID)
 		}
 	}
-	addr, err := us.appendEffectLocked(sessionID, ToolCallEffect{Retracts: append([]ArchiveAddress(nil), effects...)})
+	return w.appendEffect(ctx, ToolCallEffect{Retracts: append([]ArchiveAddress(nil), effects...)})
+}
+
+func (w *chatWrite) appendEffect(ctx context.Context, effect ToolCallEffect) (ArchiveAddress, error) {
+	rec, err := newEffectRecord(effect)
 	if err != nil {
-		return ArchiveAddress{}, fmt.Errorf("unified_store: retract tool call effects: %w", err)
+		w.unlock()
+		return ArchiveAddress{}, err
+	}
+	addr, err := w.appendRecord(rec)
+	if err == nil {
+		w.us.backend.kept.drop(w.store)
+	}
+	if err = w.finish(ctx, err); err != nil {
+		return ArchiveAddress{}, err
 	}
 	return addr, nil
 }
 
-// applyProjectionText sets a tool call's projected text: for an error-bearing
-// record with no result the text replaces the error; otherwise it replaces
-// Result["text"] (and the error too when one is recorded).
 func applyProjectionText(tc *ToolCall, text string) {
 	if tc.Result == nil && (tc.Error != "" || tc.Status == "error") {
 		tc.Error = text
@@ -265,6 +244,9 @@ func (us *UnifiedStore) readTranscriptEffective(sessionID string) ([]TranscriptE
 		// whole one and silently hide retained history, so the failure surfaces.
 		return nil, nil, fmt.Errorf("unified_store: read transcript: list partitions: %w", err)
 	}
+	us.archiveMu.Lock()
+	archive := us.archives[sessionID]
+	us.archiveMu.Unlock()
 	entries := []TranscriptEntry{}
 	index := map[ArchiveAddress]int{}
 	var effects []pendingEffect
@@ -275,6 +257,11 @@ func (us *UnifiedStore) readTranscriptEffective(sessionID string) ([]TranscriptE
 				continue
 			}
 			return nil, nil, fmt.Errorf("unified_store: read transcript: %w", err)
+		}
+		if archive != nil {
+			if limit, refused := us.saver.refusedLimit(part.key, archive); refused && limit < int64(len(data)) {
+				data = data[:limit]
+			}
 		}
 		for pos := 0; pos < len(data); {
 			end := bytes.IndexByte(data[pos:], '\n')

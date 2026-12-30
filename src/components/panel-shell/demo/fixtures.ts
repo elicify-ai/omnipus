@@ -85,7 +85,7 @@ export function fixtureKnowledgeInfo(workspaceId: string, path: string): Knowled
 export const DEMO_BROWSER_TABS: BrowserTabStripState = {
   activeIndex: 0,
   tabs: [
-    { index: 0, title: 'Omnipus docs', url: 'https://omnipus.ai/docs', active: true },
-    { index: 1, title: 'Example', url: 'https://example.com' },
+    { id: 'docs', title: 'Omnipus docs', url: 'https://omnipus.ai/docs', active: true },
+    { id: 'example', title: 'Example', url: 'https://example.com' },
   ],
 }
