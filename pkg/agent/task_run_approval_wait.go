@@ -151,37 +151,44 @@ func (te *TaskExecutor) afterApprovalHold(ctx context.Context, t *task.Task, tas
 		place.away = true // the pool knows whether it is; taking or keeping a held place changes nothing
 	}
 	defer place.keep()
-	stopped := func() bool { return !te.heldRunMayGoOn(ctx, execution, t.ID) }
-	readFailed := false
+	check, release := te.approvalTask(t.ID, taskSessionID)
+	defer release()
+	defer check.beginWait()()
+	stopped := func() bool { return check.ended.Err() != nil || te.heldRunEnd(ctx, execution) != heldRunLive }
 	executionOver := false
 	for {
-		current, err := te.store.Get(t.ID)
-		end := te.heldRunEnd(ctx, execution)
-		if end == heldRunLive && executionOver {
-			end = heldRunStopped
+		var current *task.Task
+		if !executionOver && te.heldRunEnd(ctx, execution) == heldRunLive {
+			var retry bool
+			current, retry, _ = check.inspect()
+			if retry {
+				place.giveBack()
+				current = check.awaitRead(ctx, te.agentLoop.stopping())
+			}
 		}
-		switch {
-		case err == nil:
-			readFailed = false
-		case errors.Is(err, task.ErrNotFound):
-			te.closeRun(t.ID, run, task.StatusFailed, taskNotReReadReason(err))
-			return nil, false
-		case end == heldRunStopped:
-			current = t // a Stop does not wait for the record
-		case end == heldRunInterrupted:
-			te.endRunTaskUnreadable(t, taskSessionID, run, InterruptedTaskResult, err)
-			return nil, false
-		case readFailed:
-			te.appendRunErrorTranscript(t, taskSessionID, te.agentLoop.GetSessionStore(), taskUnreadableNotice)
-			te.endRunTaskUnreadable(t, taskSessionID, run, taskNotReReadReason(err), err)
-			return nil, false
-		default:
-			readFailed = true
-			logger.WarnCF("task_executor", "task run: the task record could not be read after an approval wait — the run reads it once more",
-				map[string]any{"task_id": t.ID, "session_id": taskSessionID, "error": err.Error()})
-			place.giveBack()
-			pauseForRecheck(ctx, te.agentLoop.stopping())
-			continue
+		end := te.heldRunEnd(ctx, execution)
+		if end == heldRunLive {
+			// The task check can wake the queue without a person stopping it.
+			if te.settleApprovalTaskProblem(t, taskSessionID, run, check.failure()) {
+				return nil, false
+			}
+			if executionOver {
+				end = heldRunStopped
+			}
+		}
+		if end != heldRunLive {
+			var err error
+			current, err = te.store.Get(t.ID)
+			switch {
+			case errors.Is(err, task.ErrNotFound):
+				te.closeRun(t.ID, run, task.StatusFailed, taskNotReReadReason(err))
+				return nil, false
+			case err != nil && end == heldRunStopped:
+				current = t // a Stop does not wait for the record
+			case err != nil:
+				te.endRunTaskUnreadable(t, taskSessionID, run, InterruptedTaskResult, err)
+				return nil, false
+			}
 		}
 		if !te.runGoesOnAfterHold(current, taskSessionID, run, end) {
 			return nil, false
@@ -197,7 +204,7 @@ func (te *TaskExecutor) afterApprovalHold(ctx context.Context, t *task.Task, tas
 			return current, true // read, and asked for a Stop, while the run holds its place
 		}
 		// Granted or stopped, everything is asked again before work starts.
-		executionOver = place.takeAgain(stopped, nil, ctx.Done(), te.agentLoop.stopping()) == placeEnded
+		executionOver = place.takeAgain(stopped, nil, ctx.Done(), te.agentLoop.stopping(), check.ended.Done()) == placeEnded
 	}
 }
 
@@ -247,13 +254,6 @@ func (te *TaskExecutor) heldRunEnd(ctx context.Context, execution *executionDisp
 	}
 }
 
-// heldRunMayGoOn reports whether a waiting run may go on: nothing ended it,
-// and its task is readable and still in progress. false only ends the wait;
-// what follows is afterApprovalHold's decision, also for an unreadable record.
-func (te *TaskExecutor) heldRunMayGoOn(ctx context.Context, execution *executionDisposition, taskID string) bool {
-	return te.heldRunEnd(ctx, execution) == heldRunLive && te.taskVerdictStillApplicable(taskID)
-}
-
 // runGoesOnAfterHold settles a run that ended during a hold, and reports
 // whether there was nothing to settle. A redirect's own Stop leaves the task
 // to that redirect, as for a stopped turn (task_redirect_stop.go).
@@ -293,18 +293,6 @@ func (te *TaskExecutor) runGoesOnAfterHold(current *task.Task, taskSessionID str
 	return true
 }
 
-// pauseForRecheck waits one re-check interval, or less when ctx ends or the
-// gateway shuts down.
-func pauseForRecheck(ctx context.Context, stopping <-chan struct{}) {
-	recheck := time.NewTimer(treeApprovalRecheck)
-	defer recheck.Stop()
-	select {
-	case <-recheck.C:
-	case <-stopping:
-	case <-ctx.Done():
-	}
-}
-
 // holdWhileTreeApprovalWaits blocks while an approval card in the run's
 // helper tree is waiting, and reports whether it held at all. It returns
 // when no card in the tree waits any more, when the run is stopped, when the
@@ -330,13 +318,15 @@ func (te *TaskExecutor) holdWhileTreeApprovalWaits(ctx context.Context, t *task.
 			place.keep()
 		}
 	}()
+	check, release := te.approvalTask(t.ID, taskSessionID)
+	defer release()
 	ownCard := false
-	stopped := func() bool { return !te.heldRunMayGoOn(ctx, execution, t.ID) }
+	stopped := func() bool { return check.ended.Err() != nil || te.heldRunEnd(ctx, execution) != heldRunLive }
 	for {
 		waiting, changed := approvalWaits.anyWaiting(te.runTreeSessionIDs(taskSessionID))
 		// The last question before the run goes on, with or without a card. It
 		// comes after the helper tree was read from disk, which takes time.
-		if executionStopPending(execution) {
+		if executionStopPending(execution) || check.ended.Err() != nil {
 			handedOver = true
 			return true
 		}
@@ -346,7 +336,7 @@ func (te *TaskExecutor) holdWhileTreeApprovalWaits(ctx context.Context, t *task.
 				if ownCard { // for a helper's card the helper wrote its own line
 					onQueued = func() { te.agentLoop.noteApprovedStepQueued(taskSessionID, t.AgentID) }
 				}
-				if place.takeAgain(stopped, onQueued, ctx.Done(), te.agentLoop.stopping()) != placeGranted {
+				if place.takeAgain(stopped, onQueued, ctx.Done(), te.agentLoop.stopping(), check.ended.Done()) != placeGranted {
 					handedOver = true
 					return held
 				}
@@ -365,17 +355,17 @@ func (te *TaskExecutor) holdWhileTreeApprovalWaits(ctx context.Context, t *task.
 		}
 		if !held {
 			held = true
+			defer check.beginWait()()
 			logger.InfoCF("task_executor", "task run: an approval in the helper tree is waiting for a person — no new goal turn, no try spent",
 				map[string]any{"task_id": t.ID, "session_id": taskSessionID})
 		}
-		recheck := time.NewTimer(treeApprovalRecheck)
 		select {
 		case <-changed:
-		case <-recheck.C:
+		case <-check.nextCheck():
+		case <-check.ended.Done():
 		case <-te.agentLoop.stopping():
 		case <-ctx.Done():
 		}
-		recheck.Stop()
 		if stopped() {
 			handedOver = true
 			return held

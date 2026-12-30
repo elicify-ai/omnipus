@@ -358,7 +358,7 @@ func (t *ExecTool) Description() string {
 		"characters, a FAILING one only 10,000 (the failure cap is smaller, so a large error command's output " +
 		"is cut harder than a successful one's); redirect to a file and read it with read_file/offset when you " +
 		"need all of it. Commands pass a path-use check and the session's permission mode — command rules, " +
-		"and, under Auto, a check for writes outside the workspace — before they run; " +
+		"and, under Auto, a check for commands that delete outside the workspace or throw away work in git — before they run; " +
 		"writing outside your workspace requires a mount first (see list_mounts / request_mount); " +
 		"a \"blocked\" error means the guard refused the command, not that it failed to run. " +
 		"Document runtime provisioning goes through the environment_setup tool, not a bash command."
