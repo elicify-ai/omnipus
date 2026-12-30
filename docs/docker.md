@@ -343,7 +343,7 @@ curl -fsS -H "Authorization: Bearer <token>" \
 
 It reports the active backend and mode. The gateway also logs the outcome at boot as `sandbox.applied` with `backend` and `mode` fields — but that is an informational-level line and the default log level is `warn`, so raise `gateway.log_level` to `info` if you want to see it in `gateway.log`. Two other outcomes are logged at warning level and appear at the default level: `sandbox.degraded` when only Omnipus's own checks apply, and `sandbox.permissive` when the mode is Permissive. `sandbox.degraded` carries a `reason`: the kernel or the container does not offer the sandbox, or, with `data_folder_not_supported`, programs could not open the data folder under it (see [Data folder on Docker Desktop](#data-folder-on-docker-desktop)). The sandbox status shows the same as a note.
 
-**Internal preview / `web_serve` ports.** Agent-generated dev servers bind temporary ports in the range `18000–18999` inside the container. You do not need to publish them — previews are served back through `/preview/` on the main port.
+**Internal preview / `serve_web` ports.** Agent-generated dev servers bind temporary ports in the range `18000–18999` inside the container. You do not need to publish them — previews are served back through `/preview/` on the main port.
 
 ### Data folder on Docker Desktop
 
