@@ -13,8 +13,7 @@ import (
 
 // goalRetentionSweepFn is a package-level, swappable hook (GOAL-FR-043,
 // C-26, wave S3) that RetentionSweep invokes as a SEPARATE pass, strictly
-// AFTER its own lockAllSessionShards hold has been fully released — never
-// nested inside it. It receives the exact retentionDays RetentionSweep
+// AFTER its session locks have been released — never nested inside them. It receives the exact retentionDays RetentionSweep
 // itself was called with ("same schedule, same retention-days argument",
 // C-26's own words), so a goal record ages out under precisely the rule
 // this method already applies to session transcripts.
@@ -73,257 +72,168 @@ func SetGoalRetentionSweepFn(fn func(retentionDays int) (removed int, err error)
 // level filesystems update to "now" the moment a child file is removed
 // (making any post-deletion mtime check incorrect).
 //
-// Locking (ADR-057 W15b, FR-050(a)): this method takes ALL 64 session shards,
-// in strictly ascending index order, via lockAllSessionShards — the SAME
-// FR-050(a) exception ClearAll uses, and for the same reason: this is a
-// full-store operation that can touch metaCache for an arbitrary number of
-// sessions, and FR-050 forbids ever holding two session shards in any order
-// OTHER than the fixed ascending-index one. This replaces the old narrow
-// us.mu.Lock()/Unlock() that used to wrap only the second pass's
-// directory-removal step. Holding every shard for the WHOLE sweep (including
-// the first-pass filesystem walk, not just the second pass) is a bigger
-// declared full-store stall than before, and it is DELIBERATELY accepted,
-// not an oversight: the spec's own resolution (ADR-057 Ambiguity item 13)
-// is "accept the stall; assert no deadlock and no dropped session — the
-// operation is already effectively store-global today [ClearAll already
-// holds one lock for its entire call], so 64-in-index-order is not a
-// regression" — and batching the shard acquisition would reintroduce the
-// exact lock-order question this design closes.
-//
-// Cross-package lock order (ADR-086, C-26, this file's own contribution to
-// the chain documented authoritatively in unified_lock.go): goalLock ->
-// sessionLock -> cacheMu, one-directional. This method therefore unlocks
-// its own session shards EXPLICITLY (not via a deferred call reaching all
-// the way to function return) before ever invoking goalRetentionSweepFn,
-// on every return path — nothing inside the lockAllSessionShards hold may
-// call into a goal store, in either direction.
+// Drain each chat before any of its files can expire. No other chat's shard
+// is held while waiting, and the goal store is called after all locks release.
 func (us *UnifiedStore) RetentionSweep(retentionDays int) (int, error) {
 	if retentionDays <= 0 {
 		return 0, nil
 	}
-
-	unlock := us.lockAllSessionShards()
-
+	entries, err := os.ReadDir(us.baseDir)
+	if err != nil {
+		return 0, fmt.Errorf("session: retention_sweep: list sessions: %w", err)
+	}
 	cutoff := time.Now().Add(-time.Duration(retentionDays) * 24 * time.Hour)
 	removed := 0
-	// Track session dirs we touched so we can decide which to remove entirely.
-	touchedSessionDirs := make(map[string]struct{})
-
-	// Rolled day partitions expire through the archive's own path, which also
-	// moves each session's window past the expired content. The generic walk
-	// below never deletes them.
 	var notices []expiryNotice
-	expiryErr := us.expireArchiveSessions(retentionDays, &removed, touchedSessionDirs, &notices)
-
-	// A main chat is deleted only with its agent (founder rule). Retention still
-	// expires a main chat's old rolled content above (FR-007), but never deletes
-	// its live partition, its identity (meta.json) or its directory.
-	protectedMain := make(map[string]bool)
-	isProtected := func(sessionID string) bool {
-		if p, ok := protectedMain[sessionID]; ok {
-			return p
+	var expiryErr error
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
 		}
-		p := us.retentionProtected(sessionID)
-		protectedMain[sessionID] = p
-		return p
+		if entry.Name() == ".context" {
+			count, contextErr := sweepAgedTranscripts(filepath.Join(us.baseDir, entry.Name()), cutoff, true)
+			removed += count
+			expiryErr = errors.Join(expiryErr, contextErr)
+			continue
+		}
+		if strings.HasPrefix(entry.Name(), ".") {
+			continue
+		}
+		count, note, sweepErr := us.expireArchiveSession(entry, retentionDays, cutoff)
+		removed += count
+		if note != "" {
+			notices = append(notices, expiryNotice{sessionID: entry.Name(), note: note})
+		}
+		if sweepErr != nil {
+			expiryErr = errors.Join(expiryErr, fmt.Errorf("session %s: %w", entry.Name(), sweepErr))
+		}
 	}
 
-	err := filepath.WalkDir(us.baseDir, func(path string, d os.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			if path == us.baseDir {
-				return walkErr
-			}
-			slog.Warn("session: retention_sweep: walk error", "path", path, "error", walkErr)
-			return nil
+	// Reconcile even on a zero-removal pass, outside every session shard.
+	expiryErr = errors.Join(expiryErr, us.reconcileExistingChatHistory(context.Background()))
+	expiryErr = errors.Join(expiryErr, us.recordExpiryNotices(notices))
+	if goalRetentionSweepFn != nil {
+		goalRemoved, goalErr := goalRetentionSweepFn(retentionDays)
+		if goalErr != nil {
+			slog.Warn("session: retention_sweep: goal sweep failed", "error", goalErr)
+		} else if goalRemoved > 0 {
+			slog.Info("session: retention_sweep: goal records removed", "removed", goalRemoved, "retention_days", retentionDays)
 		}
+	}
+	return removed, expiryErr
+}
 
-		if d.IsDir() {
-			if path == us.baseDir {
-				return nil
-			}
-			return nil
+func (us *UnifiedStore) expireArchiveSession(entry os.DirEntry, retentionDays int, cutoff time.Time) (int, string, error) {
+	id := entry.Name()
+	dir := filepath.Join(us.baseDir, id)
+	observed, err := entry.Info()
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return 0, "", nil
 		}
-
-		if !strings.HasSuffix(d.Name(), ".jsonl") {
-			return nil
+		return 0, "", err
+	}
+	lock, err := us.lockDrainedChat(id)
+	if errors.Is(err, os.ErrNotExist) {
+		// A directory without identity cannot admit a chat write, but its
+		// aged files still belong to retention. Recheck under its shard.
+		lock = us.lockSession(id)
+		if _, metaErr := us.readMetaLocked(id); !errors.Is(metaErr, os.ErrNotExist) {
+			lock.Unlock()
+			return 0, "", metaErr
 		}
+	} else if err != nil {
+		return 0, "", err
+	}
+	defer lock.Unlock()
+	current, err := os.Stat(dir)
+	if errors.Is(err, os.ErrNotExist) || (err == nil && !os.SameFile(observed, current)) {
+		return 0, "", nil
+	}
+	if err != nil {
+		return 0, "", err
+	}
 
-		rel, err := filepath.Rel(us.baseDir, path)
+	notice, expiryErr := us.backend.expireSession(id, retentionDays)
+	// A main chat keeps its active transcript and identity, but not aged
+	// rolled content. Do not touch a directory whose identity cannot be read.
+	if expiryErr != nil || us.retentionProtected(id) {
+		return notice.RemovedPartitions, notice.Note, expiryErr
+	}
+	aged, sweepErr := sweepAgedTranscripts(dir, cutoff, false)
+	if aged > 0 {
+		us.DropKeptWindow(id)
+	}
+	removed := notice.RemovedPartitions + aged
+	if removed > 0 && sweepErr == nil {
+		sweepErr = us.removeEmptyRetentionChat(id, dir)
+	}
+	return removed, notice.Note, sweepErr
+}
+
+func sweepAgedTranscripts(dir string, cutoff time.Time, legacyContext bool) (int, error) {
+	removed := 0
+	err := filepath.WalkDir(dir, func(path string, entry os.DirEntry, err error) error {
 		if err != nil {
-			return err
-		}
-		parts := strings.SplitN(rel, string(filepath.Separator), 3)
-		if len(parts) < 2 {
+			if path == dir {
+				return err
+			}
+			slog.Warn("session: retention_sweep: walk error", "path", path, "error", err)
 			return nil
 		}
-		if parts[0] != ".context" && transcriptDayPattern.MatchString(d.Name()) {
-			return nil // a rolled day partition: owned by expireArchiveSessions
-		}
-		if parts[0] != ".context" && isProtected(parts[0]) {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".jsonl") ||
+			(!legacyContext && transcriptDayPattern.MatchString(entry.Name())) {
 			return nil
 		}
-
-		info, err := d.Info()
+		info, err := entry.Info()
 		if err != nil {
 			slog.Warn("session: retention_sweep: stat failed", "file", path, "error", err)
 			return nil
 		}
-
-		if info.ModTime().Before(cutoff) {
-			if delErr := os.Remove(path); delErr != nil {
-				slog.Warn("session: retention_sweep: delete failed", "file", path, "error", delErr)
-			} else {
-				removed++
-				// Only track session dirs for empty-dir cleanup; .context/ is a
-				// shared archive container — do not queue it for removal.
-				if parts[0] != ".context" {
-					touchedSessionDirs[filepath.Join(us.baseDir, parts[0])] = struct{}{}
-				} else {
-					// The .context/ entry is a memory.JSONLStore file:
-					// each <key>.jsonl has a sibling <key>.meta.json holding
-					// the Skip/Count offset. Remove the meta file alongside
-					// the archive so that a recycled session key never reads a
-					// stale Skip/Count against a now-empty .jsonl (phantom
-					// offset bug). Failure to remove the meta is logged at
-					// Warn but does NOT revert the removed count — the .jsonl
-					// is already gone and the meta file on its own is harmless
-					// (readMeta returns defaults when the .jsonl is absent).
-					metaPath := strings.TrimSuffix(path, ".jsonl") + ".meta.json"
-					if metaDelErr := os.Remove(metaPath); metaDelErr != nil && !errors.Is(metaDelErr, os.ErrNotExist) {
-						slog.Warn("session: retention_sweep: delete context meta failed",
-							"file", metaPath, "error", metaDelErr)
-					}
-				}
+		if !info.ModTime().Before(cutoff) {
+			return nil
+		}
+		if err := os.Remove(path); err != nil {
+			slog.Warn("session: retention_sweep: delete failed", "file", path, "error", err)
+			return nil
+		}
+		removed++
+		if legacyContext {
+			metaPath := strings.TrimSuffix(path, ".jsonl") + ".meta.json"
+			if err := os.Remove(metaPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+				slog.Warn("session: retention_sweep: delete context meta failed", "file", metaPath, "error", err)
 			}
 		}
-
 		return nil
 	})
-	if err != nil {
-		unlock()
-		return removed, errors.Join(err, expiryErr)
-	}
-
-	// Second pass: remove session directories that lost all their transcripts
-	// to the sweep. An empty session folder (no .jsonl files remaining) is
-	// junk regardless of any sidecar metadata's age — ListSessions enumerates
-	// the folder on disk, so leaving it behind surfaces a content-less ghost
-	// session in the UI. This check is mtime-independent because filesystems
-	// (ext4, xfs) bump the parent directory's mtime to "now" the moment a
-	// child file is removed, breaking any post-deletion mtime comparison.
-	uploadsRoot := us.uploadsRoot() // home-rooted per ADR-017 D5 / N-B fix
-	for sessDir := range touchedSessionDirs {
-		if isProtected(filepath.Base(sessDir)) {
-			continue
-		}
-		entries, readErr := os.ReadDir(sessDir)
-		if readErr != nil {
-			continue
-		}
-		hasTranscript := false
-		for _, ent := range entries {
-			if !ent.IsDir() && strings.HasSuffix(ent.Name(), ".jsonl") {
-				hasTranscript = true
-				break
-			}
-		}
-		if hasTranscript {
-			continue
-		}
-		// Removing sessDir also removes its meta.json — with metaCache in
-		// play, an unguarded os.RemoveAll here would leave a stale cache
-		// entry pointing at a directory that no longer exists on disk
-		// (a phantom session that ListSessions/GetMeta would keep serving
-		// forever). The whole method already holds every session shard (see
-		// this function's doc comment, W15b) so no OTHER goroutine can be
-		// mid-mutation on sessID concurrently; the cache delete itself still
-		// goes through cacheMu, same as every other metaCache access. The
-		// first pass above (aged .jsonl file removal) never touches
-		// meta.json, so it needed no lock either, before or after W15b.
-		sessID := filepath.Base(sessDir)
-		dirRmErr := os.RemoveAll(sessDir)
-		if dirRmErr == nil {
-			us.cacheMu.Lock()
-			delete(us.metaCache, sessID)
-			delete(us.dirtyStats, sessID) // ADR-057 U6 W24: no dangling flush target
-			us.cacheMu.Unlock()
-			us.u4IndexEvict(sessID) // FR-097
-		}
-		if dirRmErr != nil {
-			slog.Warn("session: retention_sweep: dir remove failed", "dir", sessDir, "error", dirRmErr)
-		}
-		// Cascade-delete uploads for this session so disk space is reclaimed.
-		uploadsDir := filepath.Join(uploadsRoot, sessID)
-		if rmErr := os.RemoveAll(uploadsDir); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
-			slog.Warn("session: retention_sweep: cascade-delete uploads failed",
-				"session_id", sessID, "error", rmErr)
-		}
-	}
-
-	// Cross-package lock order (see this method's doc comment and
-	// unified_lock.go's authoritative copy): every session shard is
-	// released here, BEFORE the goal retention pass — never nested inside
-	// lockAllSessionShards's hold, in either direction.
-	unlock()
-
-	// Reconcile persisted catalogs even after a zero-removal pass, outside all
-	// session shards so suffix content I/O never holds canonical writers.
-	expiryErr = errors.Join(expiryErr, us.reconcileExistingChatHistory(context.Background()))
-
-	// FR-007: tell each session whose window moved. Written after the shards
-	// are released (the append takes its own shard).
-	expiryErr = errors.Join(expiryErr, us.recordExpiryNotices(notices))
-
-	if goalRetentionSweepFn != nil {
-		goalRemoved, goalErr := goalRetentionSweepFn(retentionDays)
-		if goalErr != nil {
-			slog.Warn("session: retention_sweep: goal sweep failed",
-				"error", goalErr)
-		} else if goalRemoved > 0 {
-			slog.Info("session: retention_sweep: goal records removed",
-				"removed", goalRemoved, "retention_days", retentionDays)
-		}
-	}
-
-	return removed, expiryErr
+	return removed, err
 }
 
-// expireArchiveSessions runs the archive expiry path over every session
-// directory, adding the removed partition count to *removed and marking each
-// touched directory for the empty-directory pass. A session whose expiry fails
-// is skipped and its error joined into the result; the others still run.
-func (us *UnifiedStore) expireArchiveSessions(retentionDays int, removed *int, touched map[string]struct{}, notices *[]expiryNotice) error {
-	entries, err := os.ReadDir(us.baseDir)
+// The caller still holds the identity shard. Never evict the live identity
+// or cascade to uploads unless the chat directory itself was removed.
+func (us *UnifiedStore) removeEmptyRetentionChat(id, dir string) error {
+	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return fmt.Errorf("session: retention_sweep: list sessions: %w", err)
+		return err
 	}
-	var errs error
-	for _, ent := range entries {
-		if !ent.IsDir() || strings.HasPrefix(ent.Name(), ".") {
-			continue
-		}
-		notice, expErr := us.backend.expireSession(ent.Name(), retentionDays)
-		// Account for what happened even when part of the expiry failed: the
-		// partitions that were removed are gone and the window moved past them.
-		if notice.Note != "" {
-			*notices = append(*notices, expiryNotice{sessionID: ent.Name(), note: notice.Note})
-		}
-		if notice.RemovedPartitions > 0 {
-			*removed += notice.RemovedPartitions
-			touched[filepath.Join(us.baseDir, ent.Name())] = struct{}{}
-		}
-		if expErr != nil {
-			slog.Warn("session: retention_sweep: archive expiry failed", "session_id", ent.Name(), "error", expErr)
-			errs = errors.Join(errs, fmt.Errorf("session %s: %w", ent.Name(), expErr))
+	for _, entry := range entries {
+		if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".jsonl") {
+			return nil
 		}
 	}
-	return errs
+	if err := os.RemoveAll(dir); err != nil {
+		return err
+	}
+	us.cacheMu.Lock()
+	delete(us.metaCache, id)
+	delete(us.dirtyStats, id)
+	us.cacheMu.Unlock()
+	us.u4IndexEvict(id)
+	return os.RemoveAll(filepath.Join(us.uploadsRoot(), id))
 }
 
-// retentionProtected reports whether retention must leave a session's files and
-// directory alone: a main chat, or a session whose identity cannot be read (an
-// unknown session is never deleted on a guess). The caller holds every session
-// shard.
+// retentionProtected reports whether retention must leave the active partition
+// and identity alone. The caller holds this session's shard.
 func (us *UnifiedStore) retentionProtected(sessionID string) bool {
 	meta, err := us.readMetaLocked(sessionID)
 	if err != nil {
