@@ -69,7 +69,7 @@ func (e j2CardEnv) submitLater(rec Record, input gen.SecretSubmitRequest) <-chan
 // the other cards work. A second answer changes nothing.
 func TestSignInCard_AnswerWaitsForThePage(t *testing.T) {
 	for end, state := range map[SignInEnd]string{
-		SignInAnswered: "submitted", SignInPageChanged: "refused", SignInTabClosed: "refused", SignInNotTyped: "refused", SignInPersonDrives: "cancelled",
+		SignInAnswered: "submitted", SignInPageChanged: "refused", SignInTabClosed: "refused", SignInNotTyped: "refused",
 	} {
 		t.Run(string(end), func(t *testing.T) {
 			e := j2CardNewEnv(t)

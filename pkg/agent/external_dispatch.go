@@ -932,8 +932,8 @@ func filterExternalString(al *AgentLoop, toolName, s string) string {
 	if al == nil || s == "" {
 		return s
 	}
-	if toolName != "" && al.promptGuard != nil && isUntrustedToolResult(toolName) {
-		s = al.promptGuard.Sanitize(s, false)
+	if replaceAtHigh, untrusted := untrustedToolResults[toolName]; al.promptGuard != nil && untrusted {
+		s, _ = al.promptGuard.SanitizeToolResult(s, replaceAtHigh)
 	}
 	if cfg := al.GetConfig(); cfg != nil && cfg.Tools.IsFilterSensitiveDataEnabled() {
 		s = cfg.SensitiveDataReplacer().Replace(s)

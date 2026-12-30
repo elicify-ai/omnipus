@@ -11,7 +11,7 @@ import (
 // than recreating its input routing or error-publication callback in the test.
 func admittedInputRoute(t *testing.T, f handlerContextFixture, viewer string) (context.Context, webRTCInputRoute) {
 	t.Helper()
-	_, err := f.manager.Live().AttachContext(context.Background(), "panel", viewer, nil, nil, nil)
+	err := f.manager.Live().AttachContext(context.Background(), "panel", viewer, nil, nil)
 	require.NoError(t, err)
 	t.Cleanup(func() { f.manager.Live().Detach("panel", viewer) })
 	epoch := f.state.beginWebRTCOffer()
