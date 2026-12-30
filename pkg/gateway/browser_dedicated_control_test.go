@@ -19,8 +19,7 @@ func TestDedicatedControlAcknowledgesOnlyActualSuccess(t *testing.T) {
 		success         bool
 	}{
 		{"release", "control", `{"type":"browser_control","action":"release"}`, true},
-		{"disabled-take", "control", `{"type":"browser_control","action":"take"}`, false},
-		{"invalid-tab", "tab", `{"type":"browser_tab_action","action":"switch","index":999}`, false},
+		{"invalid-tab", "tab", `{"type":"browser_tab_action","action":"switch","tab_id":"closed-tab"}`, false},
 		{"resize", "viewport", `{"type":"browser_viewport","width":640,"height":480}`, true},
 		{"bad-navigation", "input", `{"type":"browser_input","kind":"navigate","url":"javascript:alert(1)"}`, false},
 	} {
@@ -28,14 +27,14 @@ func TestDedicatedControlAcknowledgesOnlyActualSuccess(t *testing.T) {
 			got := runBrowserInputControl(a.ctx, func(ctx context.Context) {
 				switch tc.kind {
 				case "control":
-					f.cfg.Tools.Browser.TakeControlEnabled = false
-					f.handler.handleControlContext(ctx, f.conn, f.state, a, "fixture-viewer", "user", []byte(tc.raw), f.cfg)
+					f.handler.handleControlContext(ctx, f.conn, f.state, a, "fixture-viewer", []byte(tc.raw))
 				case "tab":
 					f.handler.handleTabActionContext(ctx, f.conn, f.state, a, "fixture-viewer", []byte(tc.raw))
 				case "viewport":
 					f.handler.handleViewportContext(ctx, f.conn, f.state, a, "fixture-viewer", []byte(tc.raw))
 				case "input":
-					f.handler.handleInputContext(ctx, f.conn, f.state, a, "fixture-viewer", []byte(tc.raw))
+					f.handler.handleInputContext(ctx, f.conn, f.state, a, "fixture-viewer",
+						inputWithTestTab2334(t, tc.raw, activeInputTabID2334(t, f.manager, "panel")))
 				}
 			})
 			if got != tc.success {
@@ -81,8 +80,15 @@ func TestDedicatedTabActionDuringCaptureReconnectKeepsInput(t *testing.T) {
 	d.epoch, d.offer, d.peer, d.cancel = 1, 1, peer, cancel
 	d.mu.Unlock()
 
-	f.handler.dispatchDedicatedControl(f.conn, f.state, "fixture-viewer", "user",
-		[]byte(`{"type":"browser_tab_action","action":"switch","index":0,"input_epoch":1,"control_epoch":1}`), "browser_tab_action", f.cfg)
+	tabs, _, err := f.manager.ListTabs("panel")
+	require.NoError(t, err)
+	require.NotEmpty(t, tabs)
+	require.NotEmpty(t, tabs[0].ID, "the tab previously selected by index has a stable ID")
+	raw, err := json.Marshal(generated.BrowserTabActionFrame{
+		Type: "browser_tab_action", Action: "switch", TabId: strPtr(tabs[0].ID), InputEpoch: payloadInt(1), ControlEpoch: payloadInt(1),
+	})
+	require.NoError(t, err)
+	f.handler.dispatchDedicatedControl(f.conn, f.state, "fixture-viewer", raw, "browser_tab_action")
 	f.handler.Wait()
 
 	frame := cs.FrameState()

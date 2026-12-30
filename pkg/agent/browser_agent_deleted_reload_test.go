@@ -126,17 +126,11 @@ func TestParity_S017_20_AgentDeletedReloadKeepsPersonsBrowser(t *testing.T) {
 		return reg.ExecuteWithContext(tools.WithTurnID(ctx, turn), name, args, "", "", nil)
 	}
 
-	// Premise: the person's tab; the wheel held; the agent's own tab.
+	// Premise: the person and the agent each have a normal tab.
 	res := exec(t, regPerson, "s017-20-person-turn", "browser_navigate", map[string]any{"url": srv.MainURL("/keys")})
 	require.False(t, res.IsError, "got: %s", res.ForLLM)
-	require.True(t, mgr.Live().TakeControl(mgr.OperatorSessionID(), "human-viewer"),
-		"the person holds the wheel")
-	t.Cleanup(func() {
-		mgr.Live().ReleaseControl(mgr.OperatorSessionID(), "human-viewer")
-		mgr.Live().ReleaseAllStoodDown()
-	})
 	res = exec(t, regAgent, "s017-20-agent-turn", "browser_open_tab", map[string]any{"url": srv.MainURL("/a")})
-	require.False(t, res.IsError, "the agent's own tab opens while the person drives; got: %s", res.ForLLM)
+	require.False(t, res.IsError, "the agent's normal tab opens; got: %s", res.ForLLM)
 
 	// The agent is deleted: the SAME reload of the configuration that a
 	// deletion triggers, with only Agents.List changed — nothing the browser
@@ -149,19 +143,15 @@ func TestParity_S017_20_AgentDeletedReloadKeepsPersonsBrowser(t *testing.T) {
 		"the real deletion reload")
 
 	// A24: the workspace's running browser is KEPT — the same manager, still
-	// started, with its tabs and the person's wheel.
+	// started, with the person's tabs.
 	require.Contains(t, loop.BrowserManagers(), mgr,
 		"the same manager stays registered for the workspace after the reload")
 	require.True(t, mgr.Started(), "the person's browser keeps running")
-	require.True(t, mgr.Live().IsControlled(mgr.OperatorSessionID()), "the person keeps the wheel")
 	state, tabs, _, err := mgr.ListTabsState(mgr.OperatorSessionID())
 	require.NoError(t, err, "the person's tab set is readable after the reload")
 	require.Equal(t, browser.TabStateOpen, state, "the person's tab set stays")
 	require.NotEmpty(t, tabs, "the person's tabs stay")
 
-	// The deleted agent's sessions stop and its turn ends: its own tab goes.
-	mgr.EndTurn("s017-20-agent-turn")
-	res = exec(t, regAgent, "s017-20-agent-turn", "browser_list_tabs", map[string]any{})
-	require.False(t, res.IsError, "got: %s", res.ForLLM)
-	require.NotContains(t, res.ForLLM, "/a", "the deleted agent's own tab is gone")
+	require.Equal(t, srv.MainURL("/keys"), tabs[0].URL,
+		"the person's actual page remains open; a replacement blank tab is not enough")
 }

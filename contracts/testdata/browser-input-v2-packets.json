@@ -54,6 +54,133 @@
         "reliable_seq": 18,
         "gesture_barrier": 2
       }
+    },
+    {
+      "name": "mouse_move_tab",
+      "length": 76,
+      "hex": "4f424902010f801d00000000000000f03f000000000000004000000000000010400000000000002040000000000000f03f000000000000104000000000000008400000000000000040010074",
+      "message": {
+        "type": "browser_input",
+        "kind": "mouse_move",
+        "x": 1,
+        "y": 2,
+        "capture_width": 4,
+        "capture_height": 8,
+        "input_epoch": 1,
+        "control_epoch": 4,
+        "hover_seq": 3,
+        "gesture_barrier": 2,
+        "tab_id": "t"
+      }
+    },
+    {
+      "name": "mouse_down_tab",
+      "length": 86,
+      "hex": "4f424902021f801b000000000000c0794000000000000058400000000000009440000000000080864004006c656674000000000000f03f0000000000001040000000000000324000000000000000400500615f422d32",
+      "message": {
+        "type": "browser_input",
+        "kind": "mouse_down",
+        "x": 412,
+        "y": 96,
+        "capture_width": 1280,
+        "capture_height": 720,
+        "button": "left",
+        "input_epoch": 1,
+        "control_epoch": 4,
+        "reliable_seq": 18,
+        "gesture_barrier": 2,
+        "tab_id": "a_B-2"
+      }
+    },
+    {
+      "name": "mouse_up_tab",
+      "length": 83,
+      "hex": "4f424902031f801b00000000000000f03f00000000000000400000000000001040000000000000204004006c656674000000000000f03f00000000000010400000000000003340000000000000004002007431",
+      "message": {
+        "type": "browser_input",
+        "kind": "mouse_up",
+        "x": 1,
+        "y": 2,
+        "capture_width": 4,
+        "capture_height": 8,
+        "button": "left",
+        "input_epoch": 1,
+        "control_epoch": 4,
+        "reliable_seq": 19,
+        "gesture_barrier": 2,
+        "tab_id": "t1"
+      }
+    },
+    {
+      "name": "wheel_tab",
+      "length": 93,
+      "hex": "4f424902046f801b00000000000000f03f000000000000004000000000000010400000000000002040000000000000000000000000000000c0000000000000f03f00000000000010400000000000003440000000000000084002007431",
+      "message": {
+        "type": "browser_input",
+        "kind": "wheel",
+        "x": 1,
+        "y": 2,
+        "capture_width": 4,
+        "capture_height": 8,
+        "delta_x": 0,
+        "delta_y": -2,
+        "input_epoch": 1,
+        "control_epoch": 4,
+        "reliable_seq": 20,
+        "gesture_barrier": 3,
+        "tab_id": "t1"
+      }
+    },
+    {
+      "name": "key_down_tab",
+      "length": 70,
+      "hex": "4f42490205808b1b0001006104004b65794100000000004050400000000000000000000000000000f03f00000000000010400000000000003540000000000000084002007431",
+      "message": {
+        "type": "browser_input",
+        "kind": "key_down",
+        "key": "a",
+        "code": "KeyA",
+        "key_code": 65,
+        "modifiers": 0,
+        "input_epoch": 1,
+        "control_epoch": 4,
+        "reliable_seq": 21,
+        "gesture_barrier": 3,
+        "tab_id": "t1"
+      }
+    },
+    {
+      "name": "key_up_tab",
+      "length": 132,
+      "hex": "4f42490206808b1b0001006104004b65794100000000004050400000000000000000000000000000f03f000000000000104000000000000036400000000000000840400061616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161",
+      "message": {
+        "type": "browser_input",
+        "kind": "key_up",
+        "key": "a",
+        "code": "KeyA",
+        "key_code": 65,
+        "modifiers": 0,
+        "input_epoch": 1,
+        "control_epoch": 4,
+        "reliable_seq": 22,
+        "gesture_barrier": 3,
+        "tab_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "name": "text_tab",
+      "length": 48,
+      "hex": "4f4249020700841b00010061000000000000f03f0000000000000000000000000000f03f000000000000000002007431",
+      "message": {
+        "type": "browser_input",
+        "kind": "text",
+        "text": "a",
+        "input_epoch": 1,
+        "control_epoch": 0,
+        "reliable_seq": 1,
+        "gesture_barrier": 0,
+        "tab_id": "t1"
+      }
     }
   ]
 }
