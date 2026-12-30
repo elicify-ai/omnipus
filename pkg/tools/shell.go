@@ -129,8 +129,8 @@ type ExecToolDeps struct {
 
 	// ApprovalGrants is the session-scoped grant store (pkg/security).
 	// ADR-092's D7/D8 escalation flows consult and record directly against
-	// this reference (prefix/path-widening/network-widening — none of which
-	// fit the classic exact-fingerprint IsAllowed check ApprovalRequester's
+	// this reference (prefix/path-widening — neither of which fits
+	// the classic exact-fingerprint IsAllowed check ApprovalRequester's
 	// own fallback still performs for its own, narrower purpose). Wired by
 	// pkg/agent to the SAME store instance AgentLoop.ApprovalGrants()
 	// returns, so a grant recorded here is visible to (and inherited by)
@@ -358,7 +358,7 @@ func (t *ExecTool) Description() string {
 		"characters, a FAILING one only 10,000 (the failure cap is smaller, so a large error command's output " +
 		"is cut harder than a successful one's); redirect to a file and read it with read_file/offset when you " +
 		"need all of it. Commands pass a path-use check and the session's permission mode — command rules, " +
-		"and, under Auto, a check for writes outside the workspace and network access — before they run; " +
+		"and, under Auto, a check for commands that delete outside the workspace or throw away work in git — before they run; " +
 		"writing outside your workspace requires a mount first (see list_mounts / request_mount); " +
 		"a \"blocked\" error means the guard refused the command, not that it failed to run. " +
 		"Document runtime provisioning goes through the environment_setup tool, not a bash command."
@@ -556,13 +556,14 @@ func (t *ExecTool) executeRun(ctx context.Context, args map[string]any, cb Async
 
 	// ADR-092 D1/D3/D7/D8: resolve the effective shell mode, evaluate the
 	// unified operator rule engine (every mode), and — Auto mode only — run
-	// the filesystem/network pre-flights, escalating and recording any
-	// newly-approved grant. This is the fix for the B-1 reachability defect:
+	// the filesystem pre-flight. A command that may run then gets its
+	// internet access.
+	// This is the fix for the B-1 reachability defect:
 	// grant consultation now runs from the real execution path, not only
 	// from the classic "ask" tool-policy branch upstream of Execute.
 	// FR-076: the owner pair's selected private variables, and (FR-011) the
 	// turn's connected programs, resolved once per call before the
-	// pre-flight: Auto grants the sites of a visible program word (FR-015).
+	// pre-flight: the sites of a visible program word are granted (FR-015).
 	privateVars, privateNotice := privateEnvFor(ctx, t.privateEnv)
 	var turnPrograms *programs.TurnPrograms
 	if !isDocumentProbe {
@@ -578,14 +579,14 @@ func (t *ExecTool) executeRun(ctx context.Context, args map[string]any, cb Async
 			return permErr
 		}
 	}
-	// #2291: from here on this call may hold a one-time proxy login (minted
-	// by the pre-flight above, or for Ask further down). It is withdrawn by
+	// #2291: from here on this call may hold a one-time proxy login, made in
+	// one place (networkForCall, at the end of the check above). It is withdrawn by
 	// default however this function returns — a refusal, an error, or the
 	// end of a foreground run — so a new early return cannot forget it. The
 	// one exception is a background command: the login is handed to
 	// runBackground, which withdraws it on a failed start or when the
 	// command ends (withdrawOnceProxyLogin). perm and its token are read
-	// when the function returns, so a login minted below is covered too.
+	// when the function returns.
 	loginHandedOver := false
 	defer func() {
 		if !loginHandedOver && perm != nil {
@@ -679,25 +680,11 @@ func (t *ExecTool) executeRun(ctx context.Context, args map[string]any, cb Async
 		lim.KernelPolicy = &floor
 	}
 	lim.WorkspaceDir = cwd
-	// D-13 fix (2026-09-24 security review): a D8 network escalation that
-	// widened this call's kernel port rule also (grantEgressHosts) pushed
-	// its named hosts onto the shared egress proxy's dynamic allow-list
-	// under a token — embed that SAME token into THIS child's own proxy
-	// URL (hardened_exec.go's Limits.EgressProxyToken) so its traffic is
-	// recognised. perm is nil for the document probe and for Ask/God Mode
-	// (never Auto), so egressToken is "" there — unaffected, exactly as
-	// before this fix.
-	if perm != nil && perm.mode == ShellModeAsk {
-		// FR-016: in Ask the person already permitted this command; the
-		// sites of its visible program words are granted for this run only.
-		if sites, _ := programSiteSplit(turnPrograms, command); len(sites) > 0 && t.proxy != nil {
-			perm.egressToken = newOnceEgressToken()
-			t.proxy.GrantRunHosts(perm.egressToken, sites)
-		}
-	}
+	// The child's own proxy URL carries the run's token, so the proxy
+	// recognises its traffic. perm is nil for the document probe.
 	if perm != nil {
-		// D-13 fix: a single-use "Approve Once" token is scoped to exactly
-		// this one run; the deferred withdrawal above ends it (#2291).
+		// The token belongs to exactly this one run; the deferred withdrawal
+		// above ends it (#2291).
 		lim.EgressProxyToken = perm.egressToken
 	}
 
@@ -780,8 +767,9 @@ func (t *ExecTool) executeRun(ctx context.Context, args map[string]any, cb Async
 
 // proxyLoginHiddenForms returns every form of a command's proxy login that
 // output hiding replaces (#2291): the plain token, and the Basic form verbose
-// clients print for it — with an empty password, as the proxy address sends
-// it today, and with sandbox.ProxyLoginPassword. Nil for an empty token.
+// clients print for it — with sandbox.ProxyLoginPassword, as the proxy
+// address sends it (sandbox.ChildProxyURL), and with an empty password. Nil
+// for an empty token.
 func proxyLoginHiddenForms(token string) []string {
 	if token == "" {
 		return nil
@@ -938,9 +926,10 @@ func escapeSweepMountsUnresolvedNote() string {
 // single derivation through sandbox.KernelPolicyForTurnWithNetwork
 // (turnNetwork): under Auto the returned policy's PathGrants render the D7
 // widenings already resolved this call (via ResolveTurnFSPolicy's
-// grant-overlay parameter) and its network posture is D8's — deny-by-default
-// unless perm.networkGranted; under Ask and a granted Auto call the egress
-// proxy's actual listener port is also reachable (#1044).
+// grant-overlay parameter) and its network posture is D8's — the usual ports
+// when perm.networkGranted, as every resolved Auto call has it; under Ask and
+// a granted Auto call the egress proxy's actual listener port is also
+// reachable (#1044).
 func (t *ExecTool) turnKernelPolicy(ctx context.Context, cwd string, rt environmentsetup.RuntimeEnv, doc documentEnvLayer, perm *shellPermissionResult) (*sandbox.SandboxPolicy, error) {
 	if !sandbox.TurnPolicyBaseInstalled() {
 		return nil, nil
@@ -1147,6 +1136,9 @@ func (t *ExecTool) emitAuditOrDeny(ctx context.Context, command, cwd string, per
 	}
 	if perm != nil {
 		details["mode"] = string(perm.mode)
+	}
+	if id := ToolCallID(ctx); id != "" {
+		details["tool_call_id"] = id
 	}
 	logErr := t.auditLogger.Log(&audit.Entry{
 		Event:    audit.EventExec,
