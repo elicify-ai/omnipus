@@ -22,7 +22,7 @@ func TestOpenedTab_BrowserGivesNoInformation(t *testing.T) {
 	m.allocCtx, m.allocCancel, m.started = root, func() {}, true
 	m.mu.Unlock()
 	t.Cleanup(m.Shutdown)
-	_, err = m.OpenTurnTab(context.Background(), testSessionID)
+	_, err = m.OpenTab(testSessionID)
 	require.NoError(t, err)
 	require.Positive(t, sent("Target.getTargetInfo"))
 	require.Len(t, m.sessions[testSessionID].tabs, 1)
