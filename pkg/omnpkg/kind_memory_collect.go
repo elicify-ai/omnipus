@@ -9,6 +9,7 @@ package omnpkg
 // only.
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -17,9 +18,11 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/elicify-ai/omnipus/pkg/memrooms"
 	"github.com/elicify-ai/omnipus/pkg/workspace"
@@ -35,6 +38,9 @@ const (
 	memoryLeftUnreadable  = "unreadable"
 	memoryLeftWrongFormat = "wrong_format"
 	memoryLeftNotInBundle = "agent_not_in_bundle"
+	// memoryLeftSummaryTooLarge is an end-of-chat summary over
+	// CapMemorySummaryBytes: an import would not take it, so it stays here.
+	memoryLeftSummaryTooLarge = "summary_too_large"
 
 	// memoryLeftOutShown caps the items of one left-out row (B5-05).
 	memoryLeftOutShown = 50
@@ -48,7 +54,7 @@ const (
 // memoryLeftOutOrder is the order of an owner's left-out rows.
 var memoryLeftOutOrder = []string{
 	LeftOutReasonLink, LeftOutReasonSpecialFile, memoryLeftTooLarge,
-	memoryLeftUnreadable, memoryLeftWrongFormat, memoryLeftNotInBundle,
+	memoryLeftUnreadable, memoryLeftWrongFormat, memoryLeftNotInBundle, memoryLeftSummaryTooLarge,
 }
 
 // Owned adds agent_memory:<owner ref> for an agent or workspace owner when
@@ -68,14 +74,16 @@ func (memoryKind) Owned(_ Host, owner ElementRef, types []string) ([]ElementRef,
 // Collect captures the memory of every memory ref (B5-02 to B5-07, B5-26):
 // one review row per owner (also with zero files), one element per owner
 // with at least one file, one left-out row per owner and reason, and one
-// memory_copied disclosure naming the refs that carry a file (B5-09).
+// memory_copied disclosure naming the refs that carry a file (B5-09). Memory
+// of a built-in agent that can't be read is left out by name instead of
+// stopping the full backup it is part of.
 func (memoryKind) Collect(ctx context.Context, h Host, refs []ElementRef) (KindCapture, error) {
 	var capt KindCapture
 	var sel *ResolvedSelection
 	if r := h.Run(); r != nil {
 		sel = r.Selection
 	}
-	travels := memberTravels(sel)
+	travels := summaryTravels(h, sel)
 	var disclosed []string
 	for _, ref := range refs {
 		if err := ctx.Err(); err != nil {
@@ -89,6 +97,13 @@ func (memoryKind) Collect(ctx context.Context, h Host, refs []ElementRef) (KindC
 			return KindCapture{}, fmt.Errorf("omnpkg: memory ref %s has no agent or workspace owner", refText(ref))
 		}
 		mc, err := collectMemoryOwner(ctx, h, owner, travels)
+		if name, builtIn := builtInMemoryName(owner); builtIn && memoryFolderUnreadable(err) {
+			capt.LeftOut = append(capt.LeftOut, LeftOutItem{
+				Type: ElementTypeAgentMemory, Reason: CheckUnreadable, SourceID: ref.ID, Ref: refText(ref),
+				Items: []string{builtInMemoryLabel(name)}, Message: memoryAgentUnlisted,
+			})
+			continue
+		}
 		if err != nil {
 			return KindCapture{}, err
 		}
@@ -107,12 +122,45 @@ func (memoryKind) Collect(ctx context.Context, h Host, refs []ElementRef) (KindC
 	return capt, nil
 }
 
+// summaryTravels answers whether the end-of-chat summaries of an agent go
+// into the file: the agent travels, or it is a built-in agent whose memories
+// a full backup takes along. A built-in agent whose own memory the selection
+// leaves out leaves its summaries out too: they are one memory to a person.
+func summaryTravels(h Host, sel *ResolvedSelection) func(string) bool {
+	member := memberTravels(sel)
+	if sel == nil || sel.Scope != ScopeEverything {
+		return member
+	}
+	builtIn := fullBackupSummaryAgents(h, sel.Excluded)
+	return func(id string) bool { return builtIn[id] || member(id) }
+}
+
+// fullBackupSummaryAgents is the one rule for the end-of-chat summaries of
+// built-in agents in a full backup: the built-in agents whose memory it takes
+// along, each true unless its own memory is in excluded. The file
+// (summaryTravels) and the catalog's overview row both read it.
+func fullBackupSummaryAgents(h Host, excluded []ElementRef) map[string]bool {
+	out := map[string]bool{}
+	for _, owner := range exportableBuiltIns(h) {
+		out[owner.ID] = !slices.Contains(excluded, memoryRef(owner))
+	}
+	return out
+}
+
+// memoryFolderUnreadable reports the refusal of a memory folder that can't be
+// listed. Memory that changed during the read is not that: it still refuses.
+func memoryFolderUnreadable(err error) bool {
+	var pe *PackageError
+	return errors.As(err, &pe) && pe.Code == CodeMemoryNotExportable && pe.Detail["reason"] == MemoryReasonFolderUnreadable
+}
+
 // memoryCollected is one owner's capture.
 type memoryCollected struct {
 	owner    ElementRef
 	ownerRef string
 	ref      string // agent_memory:<owner ref>
 	name     string // the owner's name
+	label    string // "Memory of <name>" of a built-in agent, else empty
 	files    map[memoryPart][]BundleFile
 	left     map[string][]string // left-out reason → room-relative paths or agent ids
 }
@@ -129,11 +177,15 @@ func collectMemoryOwner(ctx context.Context, h Host, owner ElementRef, travels f
 		owner: owner, ownerRef: refText(owner), ref: refText(memoryRef(owner)),
 		files: map[memoryPart][]BundleFile{}, left: map[string][]string{},
 	}
-	name, err := memoryOwnerName(h, owner)
-	if err != nil {
-		return nil, err
+	if name, builtIn := builtInMemoryName(owner); builtIn {
+		mc.name, mc.label = name, builtInMemoryLabel(name)
+	} else {
+		name, err := memoryOwnerName(h, owner)
+		if err != nil {
+			return nil, err
+		}
+		mc.name = name
 	}
-	mc.name = name
 	room, err := mc.openRoom(h)
 	if errors.Is(err, errMemoryNoRoom) {
 		return mc, nil
@@ -155,6 +207,46 @@ func collectMemoryOwner(ctx context.Context, h Host, owner ElementRef, travels f
 		}
 	}
 	return mc, nil
+}
+
+// errMemoryNotReached answers surveyMemory for an owner whose only memory is
+// behind a link or in the place of a folder: Collect reads none of it.
+var errMemoryNotReached = errors.New("omnpkg: memory: only links or special files in the room")
+
+// surveyMemory answers whether owner has memory and how many bytes of it
+// can travel, for the catalog. It opens the same room and lists the same
+// candidates as Collect but opens no file, so a file Collect rejects by its
+// content still counts. Summaries of agents outside exportable never travel
+// and do not count.
+func surveyMemory(h Host, owner ElementRef, exportable map[string]bool) (found bool, size int64, err error) {
+	mc := &memoryCollected{owner: owner, ownerRef: refText(owner), left: map[string][]string{}}
+	room, err := mc.openRoom(h)
+	var cands []memoryCandidate
+	if err == nil {
+		defer room.Close()
+		cands, err = mc.candidates(room)
+	}
+	if err != nil && !errors.Is(err, errMemoryNoRoom) {
+		return false, 0, err
+	}
+	for _, c := range cands {
+		part, ok := memoryPartOf(owner.Type, c.rel)
+		if !ok || (part == memoryPartSummary && !exportable[memorySummaryAgent(c.rel)]) {
+			continue
+		}
+		if !c.mode.IsRegular() {
+			mc.leave(LeftOutReasonLink, c.rel)
+			continue
+		}
+		found = true
+		if c.size <= CapMemoryFileBytes {
+			size += c.size
+		}
+	}
+	if !found && len(mc.left) > 0 {
+		return false, 0, errMemoryNotReached
+	}
+	return found, size, nil
 }
 
 // memoryOwnerName is the owner's name: an agent's record name, a
@@ -243,6 +335,28 @@ func (mc *memoryCollected) openRoom(h Host) (*os.Root, error) {
 		return nil, newErr(CodeMemoryNotExportable, "owner", mc.ownerRef, "reason", MemoryReasonChangedWhileReading)
 	}
 	return room, nil
+}
+
+// MemoryNotExportableText is the sentence for pe, a memory_not_exportable
+// refusal: whose memory it is, by name, and what happened to it. The codes
+// stay in the details.
+func MemoryNotExportableText(h Host, pe *PackageError) string {
+	whose, folder := "A memory", "A memory folder"
+	if owner, ok := splitOwnerRef(pe.Detail["owner"]); ok {
+		name, builtIn := builtInMemoryName(owner)
+		if !builtIn {
+			name = ownerDisplayName(h, owner)
+		}
+		if owner.Type == ElementTypeWorkspace {
+			whose, folder = "The shared memory of "+name, "The shared memory folder of "+name
+		} else {
+			whose, folder = name+"’s memory", name+"’s memory folder"
+		}
+	}
+	if pe.Detail["reason"] == MemoryReasonChangedWhileReading {
+		return whose + " changed while it was being read. Try again."
+	}
+	return folder + " could not be read. Check the permissions of the folder, or leave this memory out, and try again."
 }
 
 // refuse is the B5-25 refusal of the owner naming the room-relative file.
@@ -353,28 +467,75 @@ func (mc *memoryCollected) take(h Host, room *os.Root, c memoryCandidate, travel
 			mc.leave(memoryLeftNotInBundle, agent)
 			return nil
 		}
+		// A summary has a limit of its own, whatever its size: it is never
+		// called a saved note over the note's limit.
+		if c.size > CapMemorySummaryBytes {
+			mc.leave(memoryLeftSummaryTooLarge, memorySummaryOwnerShown(h, c.rel))
+			return nil
+		}
 	}
 	if c.size > CapMemoryFileBytes {
 		mc.leave(memoryLeftTooLarge, c.rel)
 		return nil
 	}
-	bf, err := CaptureFileInOpts(h, room, c.rel, memoryPackagePath(mc.owner, c.rel), memoryFileMode, StableReadOptions{
+	pkgPath := memoryPackagePath(mc.owner, c.rel)
+	opts := StableReadOptions{
 		File: c.rel, MaxBytes: CapMemoryFileBytes, Code: CodeMemoryNotExportable, Detail: []string{"owner", mc.ownerRef},
-	})
-	if err != nil {
-		return mc.captureRefused(room, c.rel, err)
+	}
+	// The file's own time travels with it. A file that can't be looked at
+	// now is sorted by the capture below; its time then stays the export's.
+	var own time.Time
+	if fi, serr := room.Lstat(filepath.FromSlash(c.rel)); serr == nil {
+		own = fi.ModTime()
 	}
 	if part == memoryPartNote {
-		good, err := memoryNoteWellFormed(bf, c.rel)
-		if err != nil {
-			return err
-		}
-		if !good {
-			mc.leave(memoryLeftWrongFormat, c.rel)
+		return mc.takeNote(h, room, c.rel, pkgPath, opts, own)
+	}
+	if part == memoryPartSummary {
+		opts.MaxBytes = CapMemorySummaryBytes
+	}
+	bf, err := CaptureFileInOpts(h, room, c.rel, pkgPath, memoryFileMode, opts)
+	if err != nil {
+		var pe *PackageError
+		if part == memoryPartSummary && errors.As(err, &pe) && pe.Code == CodeMemoryNotExportable && pe.Detail["check"] == CheckTooLarge {
+			// It grew past the cap since the listing.
+			mc.leave(memoryLeftSummaryTooLarge, memorySummaryOwnerShown(h, c.rel))
 			return nil
 		}
+		return mc.captureRefused(room, c.rel, err)
 	}
+	bf.ModTime = own
 	mc.files[part] = append(mc.files[part], bf)
+	return nil
+}
+
+// takeNote reads the note rel once, checks it while its bytes are at hand,
+// and only then hands them to the capture. A capture may keep no bytes it
+// can give back (a review past its memory budget), so the check never opens
+// a captured note again.
+func (mc *memoryCollected) takeNote(h Host, room *os.Root, rel, pkgPath string, opts StableReadOptions, own time.Time) error {
+	var raw []byte
+	present, err := ReadStableIn(room, rel, opts, func(r io.Reader) error {
+		b, rerr := io.ReadAll(r)
+		raw = b // a second call after a change replaces the first read
+		return rerr
+	})
+	if err == nil && !present {
+		err = stableRefusal(opts, CheckUnreadable)
+	}
+	if err != nil {
+		return mc.captureRefused(room, rel, err)
+	}
+	if !memoryNoteWellFormed(raw, rel) {
+		mc.leave(memoryLeftWrongFormat, rel)
+		return nil
+	}
+	bf, err := CaptureBytes(h, pkgPath, raw, memoryFileMode)
+	if err != nil {
+		return err
+	}
+	bf.ModTime = own
+	mc.files[memoryPartNote] = append(mc.files[memoryPartNote], bf)
 	return nil
 }
 
@@ -410,24 +571,12 @@ func (mc *memoryCollected) captureRefused(room *os.Root, rel string, err error) 
 	return nil
 }
 
-// memoryNoteWellFormed reads the captured note and checks its front matter
-// and id (B5-04 wrong_format): front matter present and closed, id equal
-// to the file name without .md. The check reads no value into any message
-// or log.
-func memoryNoteWellFormed(bf BundleFile, rel string) (bool, error) {
-	r, err := bf.Open()
-	if err != nil {
-		return false, fmt.Errorf("omnpkg: memory: read captured %s: %w", rel, err)
-	}
-	raw, err := io.ReadAll(r)
-	if cerr := r.Close(); err == nil {
-		err = cerr
-	}
-	if err != nil {
-		return false, fmt.Errorf("omnpkg: memory: read captured %s: %w", rel, err)
-	}
+// memoryNoteWellFormed checks the front matter and id of the note raw
+// (B5-04 wrong_format): front matter present and closed, id equal to the
+// file name without .md. The check reads no value into any message or log.
+func memoryNoteWellFormed(raw []byte, rel string) bool {
 	_, id, perr := memoryRewriteNote(raw, nil)
-	return perr == nil && id == memoryNoteID(rel), nil
+	return perr == nil && id == memoryNoteID(rel)
 }
 
 // element is the owner's bundle element (B5-07): notes by name, then
@@ -445,7 +594,7 @@ func (mc *memoryCollected) element() (BundleElement, bool) {
 	}
 	el := ManifestElement{
 		Type: ElementTypeAgentMemory, Schema: memorySchema, SourceID: mc.ownerRef,
-		Ref: mc.ref, Owner: mc.ownerRef, Name: mc.name,
+		Ref: mc.ref, Owner: mc.ownerRef, Name: cmp.Or(mc.label, mc.name),
 	}
 	for _, f := range files {
 		el.Files = append(el.Files, f.Path)
@@ -469,7 +618,7 @@ func (mc *memoryCollected) row() ItemRow {
 	}
 	return ItemRow{
 		Ref: mc.ref, Kind: ElementTypeAgentMemory, KindLabel: "Memory", SourceID: mc.ownerRef,
-		Name: "Memory", Action: RowActionExport, Owner: mc.ownerRef, Bytes: bytes, FileCount: files,
+		Name: cmp.Or(mc.label, "Memory"), Action: RowActionExport, Owner: mc.ownerRef, Bytes: bytes, FileCount: files,
 		Counts: counts, Details: []string{memoryRowDetail(counts, bytes)},
 	}
 }
@@ -510,6 +659,12 @@ func memorySize(n int64) string {
 	return strconv.FormatFloat(float64(n)/(1024*1024), 'f', 1, 64) + " MB"
 }
 
+// memoryLimit is a size limit as a person reads it: a whole number is
+// written without ".0" ("64 KB").
+func memoryLimit(n int64) string {
+	return strings.Replace(memorySize(n), ".0 ", " ", 1)
+}
+
 // leftOutRows is one row per reason (B5-05): at most 50 items, the message
 // gives the rest as "and N more". Items are room-relative paths or agent
 // ids, never note text.
@@ -534,15 +689,28 @@ func (mc *memoryCollected) leftOutRows() []LeftOutItem {
 	return rows
 }
 
+// memorySummaryOwnerShown names the agent of the summary file rel for a
+// person: a built-in agent by its fixed name, any other by the name it has
+// on this install.
+func memorySummaryOwnerShown(h Host, rel string) string {
+	agent := ElementRef{Type: ElementTypeAgent, ID: memorySummaryAgent(rel)}
+	if name, ok := builtInMemoryName(agent); ok {
+		return name
+	}
+	return shownName(ownerDisplayName(h, agent))
+}
+
 // memoryLeftOutText is the screen text of a left-out row (spec screen texts).
 func memoryLeftOutText(reason, owner, items string) string {
 	switch reason {
+	case memoryLeftSummaryTooLarge:
+		return "End-of-chat summaries over " + memoryLimit(CapMemorySummaryBytes) + " are not included: " + items + ". They stay on this install."
 	case LeftOutReasonLink:
 		return "Links in the memory of " + owner + " are not included: " + items + "."
 	case LeftOutReasonSpecialFile:
 		return "Items in the memory of " + owner + " that are not ordinary files are not included: " + items + "."
 	case memoryLeftTooLarge:
-		return "Saved notes over " + memorySize(CapMemoryFileBytes) + " are not included: " + items + ". They stay on this install."
+		return "Saved notes over " + memoryLimit(CapMemoryFileBytes) + " are not included: " + items + ". They stay on this install."
 	case memoryLeftUnreadable:
 		return "These memory files of " + owner + " could not be opened and are not included: " + items + "."
 	case memoryLeftWrongFormat:

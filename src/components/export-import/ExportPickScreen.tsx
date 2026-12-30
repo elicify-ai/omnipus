@@ -420,7 +420,7 @@ export function ExportPickScreen({ scope, preselect, notice, initialSelection, o
         {sharedRows && <p className={muted}>{EXPORT_PICK_TEXT.sharedNote}</p>}
       </div>
       <p className={muted}>{EXPORT_PICK_TEXT.keysNote}</p>
-      <InlineError text={plan.isError ? packageErrorMessage(plan.error, 'export') : null} />
+      <InlineError text={plan.isError ? packageErrorMessage(plan.error, 'export', undefined, catalog) : null} />
       {busy && <BusyNotice>{EXPORT_PICK_TEXT.preparing}</BusyNotice>}
       <div className="flex flex-wrap items-center gap-[var(--space-2-5)]">
         <Button disabled={!exportable || busy} onClick={() => plan.mutate(sel)}>

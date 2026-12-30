@@ -38,6 +38,49 @@ type Warning struct {
 	Ref string
 }
 
+// fileLeftOutNouns are the kinds LeftOutAtExportWarnings names, in the order
+// of its sentence.
+var fileLeftOutNouns = []struct{ typ, noun string }{
+	{ElementTypeWorkspace, "workspaces"},
+	{ElementTypeAgent, "agents"},
+	{ElementTypeSkill, "skills"},
+	{ElementTypeConnector, "MCP servers"},
+	{ElementTypeKnowledge, "knowledge bases"},
+	{ElementTypeWorkFiles, "work files"},
+	{ElementTypeAgentMemory, "memory"},
+}
+
+// LeftOutAtExportWarnings is the import preview's line about what was left
+// out when m's file was made; nil when no row says so. It reads the rows
+// that manifestLeftOut writes without names, and any excluded_by_user row.
+// The line gives the kinds in its own words and never repeats a row's text,
+// names or refs, so a file that still names what was left out isn't quoted.
+// Rows every export has (chats, team, a part that was not chosen) and rows
+// about an item that is in the file give no line.
+func LeftOutAtExportWarnings(m *Manifest) []Warning {
+	if m == nil {
+		return nil
+	}
+	left := map[string]bool{}
+	for _, r := range m.LeftOut {
+		unnamed := r.Ref == "" && r.SourceID == "" && len(r.Items) == 0 && r.Reason != LeftOutReasonTypeNotExport
+		if unnamed || r.Reason == LeftOutReasonExcludedByUser {
+			left[r.Type] = true
+		}
+	}
+	var kinds []string
+	for _, k := range fileLeftOutNouns {
+		if left[k.typ] {
+			kinds = append(kinds, k.noun)
+		}
+	}
+	if len(kinds) == 0 {
+		return nil
+	}
+	return []Warning{{Code: WarnLeftOutAtExport, Message: "Some things were left out when this file was made: " + joinNames(kinds) +
+		". If you need them, export again on the install the file came from."}}
+}
+
 // ImportRenames is the rename map of one import (base S7): every kind's
 // KindPlan.Renames merged by the apply loop before agents are mapped.
 type ImportRenames struct {
@@ -61,6 +104,8 @@ const (
 	// (items: old, new); the agent's assignment follows the new name.
 	WarnSkillRenamed     = "skill_renamed"
 	WarnConnectorRenamed = "connector_renamed"
+	// WarnLeftOutAtExport: something was left out when the file was made.
+	WarnLeftOutAtExport = "left_out_at_export"
 )
 
 // runtimeSettingsRemovedMessage points to the per-agent destination, never to

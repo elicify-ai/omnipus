@@ -10,6 +10,7 @@ package omnpkg
 import (
 	"fmt"
 	"io"
+	"path"
 	"strconv"
 	"strings"
 
@@ -43,7 +44,8 @@ func (memoryKind) Check(el ManifestElement, m *Manifest, payload PayloadSource) 
 
 // memoryCheckOwner applies the owner rules of B5-10: source_id equals
 // owner, the owner is an agent or workspace ref, and that element travels
-// in the bundle. Any failure is manifest_mismatch, reason owner_mismatch.
+// in the bundle (or is a built-in agent format 4 may leave out,
+// mayMissOwner). Any failure is manifest_mismatch, reason owner_mismatch.
 func memoryCheckOwner(el ManifestElement, m *Manifest) (ElementRef, error) {
 	mismatch := newErr(CodeManifestMismatch, "reason", ManifestReasonOwnerMismatch, "element", el.Ref)
 	if el.SourceID != el.Owner {
@@ -54,7 +56,7 @@ func memoryCheckOwner(el ManifestElement, m *Manifest) (ElementRef, error) {
 		return ElementRef{}, mismatch
 	}
 	owner := ElementRef{Type: typ, ID: id}
-	if !memoryBundleHas(m, typ, id) {
+	if !memoryBundleHas(m, typ, id) && (m == nil || !mayMissOwner(m.FormatVersion, el)) {
 		return ElementRef{}, mismatch
 	}
 	return owner, nil
@@ -90,14 +92,15 @@ func memoryCheckFile(el ManifestElement, owner ElementRef, m *Manifest, payload 
 	if !present {
 		return memoryInvalid(el, memoryInvalidMissing, f)
 	}
-	if size > CapMemoryFileBytes {
-		return memoryTooLarge(f)
+	if part != memoryPartSummary && size > CapMemoryFileBytes {
+		return memoryTooLarge(f, CapMemoryFileBytes)
 	}
 	switch part {
 	case memoryPartNote:
 		return memoryCheckNote(el, payload, f, rel)
 	case memoryPartSummary:
-		if !memoryBundleHas(m, ElementTypeAgent, memorySummaryAgent(rel)) {
+		id := memorySummaryAgent(rel)
+		if !memoryBundleHas(m, ElementTypeAgent, id) && (m == nil || !mayMissSummaryAgent(m.FormatVersion, id)) {
 			return memoryInvalid(el, memoryInvalidAgentAbsent, f)
 		}
 	}
@@ -136,7 +139,7 @@ func memoryCheckNote(el ManifestElement, payload PayloadSource, f, rel string) e
 		return fmt.Errorf("omnpkg: memory: read %s: %w", f, err)
 	}
 	if int64(len(raw)) > CapMemoryFileBytes {
-		return memoryTooLarge(f)
+		return memoryTooLarge(f, CapMemoryFileBytes)
 	}
 	mf, _, err := memrooms.ParseMemoryFileQuiet(raw)
 	if err != nil || mf.Frontmatter.ID != memoryNoteID(rel) {
@@ -158,12 +161,55 @@ func memoryInvalid(el ManifestElement, reason, file string) *PackageError {
 		"element", ref, "file", file, "reason", reason)
 }
 
+// memoryIsSummary reports an end-of-chat summary by its package path. One over
+// its limit never refuses a file: the import leaves it out by name
+// (memoryPlanFiles) and never reads it, so only the limits of the whole
+// archive bound it.
+func memoryIsSummary(pkgPath string) bool {
+	owner, rel, ok := memoryRoomPath(pkgPath)
+	if !ok {
+		return false
+	}
+	part, ok := memoryPartOf(owner.Type, rel)
+	return ok && part == memoryPartSummary
+}
+
+// checkMemoryFileSizes refuses the first memory file of m over the per-file
+// limit, by name; a summary is not refused (memoryIsSummary). The in-memory
+// reader has no per-kind limit of its own, so the offline check and the upload
+// give one answer for the same file.
+func checkMemoryFileSizes(m *Manifest, payload map[string][]byte) error {
+	for _, el := range m.Elements {
+		if el.Type != ElementTypeAgentMemory {
+			continue
+		}
+		for _, f := range el.Files {
+			if int64(len(payload[f])) > CapMemoryFileBytes && !memoryIsSummary(f) {
+				return memoryTooLarge(f, CapMemoryFileBytes)
+			}
+		}
+	}
+	return nil
+}
+
 // memoryTooLarge is the reader's cap-row refusal for one memory file
 // (package_too_large, limit "file", type agent_memory: the row CapForElement
 // gives a registered memory kind from Info().MaxFileBytes), naming the
 // file. Built directly so it holds before the kind is registered.
-func memoryTooLarge(file string) *PackageError {
-	pe := EntryCap{MaxBytes: CapMemoryFileBytes, Limit: limitFile, Type: ElementTypeAgentMemory}.refusal()
+func memoryTooLarge(file string, maxBytes int64) *PackageError {
+	pe := EntryCap{MaxBytes: maxBytes, Limit: limitFile, Type: ElementTypeAgentMemory}.refusal()
 	pe.Detail["file"] = file
 	return pe
+}
+
+// MemoryFileTooLargeText is the reason for a package refused because one
+// memory file in it is over the limit for a single note: it names the file
+// and that limit, which is not the limit of the whole package. The upload
+// and the offline check both say it in these words.
+func MemoryFileTooLargeText(pe *PackageError) (string, bool) {
+	if pe == nil || pe.Code != CodePackageTooLarge || pe.Detail["type"] != ElementTypeAgentMemory || pe.Detail["file"] == "" {
+		return "", false
+	}
+	return fmt.Sprintf("the memory file %s in the package is larger than %d MB, the limit for one note",
+		path.Base(pe.Detail["file"]), CapMemoryFileBytes>>20), true
 }
