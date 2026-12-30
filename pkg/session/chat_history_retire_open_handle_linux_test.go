@@ -47,6 +47,7 @@ func TestChatHistoryRetention_RetiresNoGenerationTheStoreStillHoldsOpen(t *testi
 		historyDayRows("2026-01-01", "expired", 1, &oldTime),
 		historyDayRows("2026-01-02", "current", 1, nil),
 	})
+	settleChatPages(t, s, sid)
 	dir := filepath.Join(s.BaseDir(), sid)
 	resolved, err := filepath.EvalSymlinks(dir)
 	require.NoError(t, err)
