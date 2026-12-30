@@ -131,7 +131,7 @@ func TestRegistryR6ResultOwnership(t *testing.T) {
 		const body = "r6 ownership fixture deferred"
 		cache := &ToolResult{
 			ForLLM:   body,
-			Deferred: &ToolDeferral{Gate: "browser_control", Reason: "fixture gate held"},
+			Deferred: &ToolDeferral{Gate: "browser_write_lease", Reason: "fixture gate held"},
 		}
 		tool := r6OwnTool("r6_result_ownership_deferred", cache)
 		registry := r6OwnRegister(tool)
@@ -141,9 +141,9 @@ func TestRegistryR6ResultOwnership(t *testing.T) {
 		require.Equal(t, int64(1), tool.entered.Load(), "deferral still enters Execute")
 		r6OwnAssertSplit(t, got, cache, body, true)
 		require.NotNil(t, got.Deferred, "structural deferral survives onto the owned result")
-		assert.Equal(t, "browser_control", got.Deferred.Gate)
+		assert.Equal(t, "browser_write_lease", got.Deferred.Gate)
 		require.NotNil(t, cache.Deferred, "ownership must not strip the tool-owned deferral")
-		assert.Equal(t, "browser_control", cache.Deferred.Gate)
+		assert.Equal(t, "browser_write_lease", cache.Deferred.Gate)
 		assert.False(t, cache.WasInvoked(), "entered-but-deferred must not be stamped onto the cache")
 	})
 
