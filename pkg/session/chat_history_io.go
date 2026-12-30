@@ -60,8 +60,8 @@ func historyIndexBytes(ctx context.Context, n int64) {
 	}
 }
 func historyReadEvent(ctx context.Context, e chatHistoryReadEvent) error {
-	if chatHistoryReadHook != nil {
-		if err := chatHistoryReadHook(ctx, e); err != nil {
+	if hook := historyPageReadHook(ctx); hook != nil {
+		if err := hook(ctx, e); err != nil {
 			return err
 		}
 	}

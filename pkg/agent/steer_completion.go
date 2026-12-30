@@ -69,7 +69,7 @@ func (al *AgentLoop) completeSteeredTurnDurably(ctx context.Context, snapshot *s
 	// the helper has finished and reported, so it must not be failed (and its
 	// parent sent a second notice). A goal-bearing session is excluded: the claim/
 	// Judge loop owns how it ends.
-	if activeGoal == nil && errors.Is(runErr, context.DeadlineExceeded) {
+	if activeGoal == nil && !session.IsChatSaveRefused(runErr) && errors.Is(runErr, context.DeadlineExceeded) {
 		if handedBack, ok := rec.FinalHandbackThisExecution(); ok {
 			runErr = nil
 			answer = strings.TrimSpace(handedBack)
@@ -757,6 +757,8 @@ func completionDisposition(result turnResult, runErr error, answer string) (stee
 	// provider/network request timeout — an ordinary failure, reported with
 	// its real cause below, never "exceeded its lifetime limit".
 	switch {
+	case session.IsChatSaveRefused(runErr):
+		return steer.OutcomeFailed, session.LifecycleFailed, "failed: " + session.ChatSaveRefusedReply
 	case errors.Is(runErr, context.Canceled), result.status == TurnEndStatusAborted:
 		return steer.OutcomeInterrupted, session.LifecycleStopped, "interrupted: the session was cancelled"
 	case errors.As(runErr, new(*externalCLIRunError)):
