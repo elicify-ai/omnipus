@@ -283,13 +283,14 @@ func (p *placementMainStopRouter) Chat(ctx context.Context, msgs []providers.Mes
 }
 
 type placementMainStopFixture struct {
-	h           *l11263Harness
-	conn        *websocket.Conn
-	browser     *laneCBrowser
-	main        string
-	mainEdge    *placementStopHeldModel
-	mainTurnKey string
-	mainTurnID  string
+	h                     *l11263Harness
+	conn                  *websocket.Conn
+	browser               *laneCBrowser
+	main                  string
+	mainEdge              *placementStopHeldModel
+	mainTurnKey           string
+	mainTurnID            string
+	mainStopNoticePending bool
 }
 
 func newPlacementMainStopFixture(t *testing.T, model *placementStopHeldModel, taskModel *l11263Provider, helpers map[string]*l11263Provider) *placementMainStopFixture {
@@ -414,9 +415,9 @@ func (f *placementMainStopFixture) read(t *testing.T, kind string) []byte {
 		if header.Type == kind {
 			return raw
 		}
-		if kind == "pong" && header.Type == "error" {
-			// The released Stop notice is a typed, session-scoped error frame.
-			// It is not the synchronization barrier: still require the pong.
+		if f.mainStopNoticePending && header.Type == "error" {
+			// The first main-chat Stop can publish this notice before or after
+			// the pong. It never substitutes for the frame being awaited.
 			const stopped = "This turn was stopped before it finished."
 			var notice gen.ErrorFrame
 			require.NoError(t, json.Unmarshal(raw, &notice))
@@ -428,6 +429,7 @@ func (f *placementMainStopFixture) read(t *testing.T, kind string) []byte {
 			require.Equal(t, "turn_canceled", notice.Payload.LlmError.Code)
 			require.Equal(t, stopped, notice.Payload.LlmError.Message)
 			require.False(t, notice.Payload.LlmError.Retryable)
+			f.mainStopNoticePending = false
 			continue
 		}
 		require.NotContains(t, []string{"error", "send_refused"}, header.Type, "waiting for %s, got %s", kind, raw)
@@ -451,6 +453,9 @@ func (f *placementMainStopFixture) stop(t *testing.T, sessionID, clickID string,
 	frame := gen.CancelFrame{
 		Type: "cancel", SessionId: sessionID, ClientFrameId: &clickID, Scope: scope,
 		Origin: &gen.SendOrigin{Kind: "chat", SessionId: &sessionID},
+	}
+	if sessionID == f.main && scope == nil {
+		f.mainStopNoticePending = true
 	}
 	if freeze {
 		// These scripted model turns have not displayed any answer text yet.
