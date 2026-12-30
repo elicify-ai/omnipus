@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/elicify-ai/omnipus/pkg/fspolicy"
 	"github.com/elicify-ai/omnipus/pkg/tools"
 )
 
@@ -133,34 +132,6 @@ func screenshotFilename() string {
 	return fmt.Sprintf("omnipus-screenshot-%d.jpg", time.Now().UnixMilli())
 }
 
-var _ tools.AutoApproveClassifier = (*ScreenshotTool)(nil)
-
-// AutoApproveVerdict lets a call run without a question when its files go into the
-// workspace or a mounted folder (ADR-092). saveInWorkFolder checks that again when
-// it writes.
-func (t *ScreenshotTool) AutoApproveVerdict(ctx context.Context, args map[string]any) tools.AutoVerdict {
-	file := screenshotFilename()
-	if format, _ := args["format"].(string); format == "pdf" {
-		file = pdfFilename()
-	}
-	if record, _ := args["record"].(string); record != "" {
-		file = recordingsFolder
-	}
-	pinned, ok, reason := tools.AutoWorkspacePath(
-		ctx, t.agentHome, t.restrict, t.Name(), tools.FSOpWrite,
-		file, nil, fspolicy.PathGrantAccessWrite,
-	)
-	if !ok {
-		return tools.AutoVerdict{Run: false, Class: tools.AutoVerdictClassAsks, Reason: reason}
-	}
-	return tools.AutoVerdict{
-		Run:    true,
-		Class:  tools.AutoVerdictClassRunsIfArgs,
-		Reason: "screenshot destination resolves inside the workspace or a mount",
-		Paths:  []tools.PinnedPath{pinned},
-	}
-}
-
 func (t *ScreenshotTool) Execute(ctx context.Context, args map[string]any) *tools.ToolResult {
 	call, refusal := t.parse(args)
 	if refusal != nil {
@@ -171,11 +142,6 @@ func (t *ScreenshotTool) Execute(ctx context.Context, args map[string]any) *tool
 		return failure
 	}
 	mgr, sid := scope.mgr, scope.sid
-	// The human-control check comes before anything is saved, and again
-	// before anything is handed over.
-	if result := controlledResult(ctx, mgr, scope.key, scope.owner, t.Name(), &t.browserAudit); result != nil {
-		return result
-	}
 	// The pool never closes a browser in which a call runs.
 	defer mgr.EnterCall()()
 	scope.files = fileAccess{agentHome: t.agentHome, restrict: t.restrict}
@@ -186,7 +152,9 @@ func (t *ScreenshotTool) Execute(ctx context.Context, args map[string]any) *tool
 		if notStarted != nil {
 			return notStarted
 		}
-		return jsonResult(map[string]any{"success": true, "recording": rec.place, "video": call.video})
+		return jsonResult(map[string]any{
+			"success": true, "recording": rec.place, "video": call.video, "note": recordingShowsPerson,
+		})
 	case "stop":
 		return stopRecording(ctx, scope)
 	}
@@ -233,11 +201,6 @@ func (t *ScreenshotTool) Execute(ctx context.Context, args map[string]any) *tool
 	if err != nil {
 		return t.failed(ctx, scope, c, element, now.URL, err)
 	}
-	// A person took the wheel meanwhile: the picture may show what they do.
-	if refused := controlledResult(ctx, mgr, scope.key, scope.owner, t.Name(), &t.browserAudit); refused != nil {
-		return refused
-	}
-
 	path, refusal := saveInWorkFolder(ctx, t.Name(), scope.files, name, data)
 	if refusal != nil {
 		return refusal
@@ -258,20 +221,14 @@ func (t *ScreenshotTool) Execute(ctx context.Context, args map[string]any) *tool
 // that it could not draw. loc is empty unless the picture is of an element.
 func (t *ScreenshotTool) failed(ctx context.Context, scope turnScope, c tabCall, loc Locator, address string, err error,
 ) *tools.ToolResult {
-	if taken := controlledResult(ctx, scope.mgr, scope.key, scope.owner, t.Name(), &t.browserAudit); taken != nil {
-		return taken
-	}
 	if closedInChrome(ctx, c.tab) {
-		if scope.owner.IsTurn() {
-			return tools.ErrorResult(ownTabGoneMessage(t.Name(), address))
-		}
 		return tools.ErrorResult(t.Name() + ": the tab was closed before it was finished, so nothing was saved. " +
 			"Look at the open tabs with browser_list_tabs.")
 	}
 	if loc != (Locator{}) {
 		return tools.ErrorResult(readError(c, scope.sid, t.Name(), loc, err, true))
 	}
-	if routed, ok := dialogAwareTimeout(scope.mgr, scope.sid, t.Name(), err); ok {
+	if routed, ok := dialogTimeoutIn(scope.mgr, scope.sid, c.tab, t.Name(), err); ok {
 		return tools.ErrorResult(routed.Error())
 	}
 	if text := err.Error(); strings.HasPrefix(text, t.Name()+":") {

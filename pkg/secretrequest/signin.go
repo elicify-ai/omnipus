@@ -48,11 +48,10 @@ const (
 	SignInStopped SignInEnd = "stopped"
 
 	// The ends a tool gives to Close: the page went on by itself or changed,
-	// its tab was closed, or a person took the wheel.
-	SignInMovedOn      SignInEnd = "moved_on"
-	SignInPageChanged  SignInEnd = "page_changed"
-	SignInTabClosed    SignInEnd = "tab_closed"
-	SignInPersonDrives SignInEnd = "person_drives"
+	// or its tab was closed.
+	SignInMovedOn     SignInEnd = "moved_on"
+	SignInPageChanged SignInEnd = "page_changed"
+	SignInTabClosed   SignInEnd = "tab_closed"
 	// Typing the code failed for another reason.
 	SignInNotTyped SignInEnd = "not_typed"
 
@@ -68,7 +67,7 @@ func signInState(end SignInEnd) string {
 	switch end {
 	case SignInAnswered, SignInMovedOn:
 		return "submitted"
-	case SignInCancelled, SignInPersonWrote, SignInPersonDrives:
+	case SignInCancelled, SignInPersonWrote:
 		return "cancelled"
 	case SignInExpired:
 		return "expired"
@@ -215,8 +214,9 @@ func (r *Registry) PersonWrote(sessionID string) {
 	}
 }
 
-// SignInWaits lists the sessions with an open card that a Stop of sessionID ends:
-// that session, and the helpers in its chat.
+// SignInWaits lists the sessions with an open card that a Stop of sessionID can
+// end: that session, and every session whose card stands in its chat. Among the
+// latter the caller leaves the run of a task alone when the Stop does not mean it.
 func (r *Registry) SignInWaits(sessionID string) []string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -227,6 +227,17 @@ func (r *Registry) SignInWaits(sessionID string) []string {
 		}
 	}
 	return waits
+}
+
+// SignInOwners lists the sessions with an open sign-in card.
+func (r *Registry) SignInOwners() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	owners := make([]string, 0, len(r.signIns))
+	for id := range r.signIns {
+		owners = append(owners, r.entries[id].Card.SessionId)
+	}
+	return owners
 }
 
 // StopSignIn ends the open card of a session whose turn is stopped. The waiting

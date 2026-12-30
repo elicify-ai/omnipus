@@ -13,7 +13,9 @@ import (
 	"context"
 
 	"github.com/elicify-ai/omnipus/pkg/audit"
+	"github.com/elicify-ai/omnipus/pkg/coreagent"
 	"github.com/elicify-ai/omnipus/pkg/sandbox"
+	systools "github.com/elicify-ai/omnipus/pkg/sysagent/tools"
 	"github.com/elicify-ai/omnipus/pkg/tools"
 )
 
@@ -57,12 +59,19 @@ func (al *AgentLoop) autoApproveActiveFor(ts *turnState) bool {
 	return al.autoApproveActive(ts.transcriptSessionID)
 }
 
-// autoApproveFor returns the Auto verdict for one call whose effective
-// policy has already resolved to "ask". It returns an "asks" verdict for
-// bash (bash has its own ADR-092 shell mode) and whenever Auto is not
-// active; otherwise it consults pkg/tools' classifier with the agent's own
-// registered instance and the turn context the tool will execute under, so
-// the classifier resolves paths exactly as the tool will.
+// skillAsksSettled reports whether every question about a skill is settled in
+// sessionID without a person: God Mode is in force, or Auto-approve is on.
+// One answer for loading a skill and for the files in its folder. A Deny is
+// never settled by it, and nothing is recorded as approved.
+func (al *AgentLoop) skillAsksSettled(sessionID string) bool {
+	if al == nil {
+		return false
+	}
+	return GodModeActive(al.GetConfig()) || al.autoApproveActive(sessionID)
+}
+
+// autoApproveFor returns the Auto verdict for a call whose effective policy
+// is Ask. It applies the runtime exceptions before consulting the tool table.
 func (ex *agentLoopRunTurnToolsExecute) autoApproveFor() tools.AutoVerdict {
 	rt := ex.rx.rr.rq.ri.rf.rt
 	ts := rt.ts
@@ -71,6 +80,19 @@ func (ex *agentLoopRunTurnToolsExecute) autoApproveFor() tools.AutoVerdict {
 	}
 	if !rt.al.autoApproveActiveFor(ts) {
 		return tools.AutoVerdict{Class: tools.AutoVerdictClassAsks, Reason: "Auto-approve is not active"}
+	}
+	if name := ex.toolName; name != "create_workspace" &&
+		(coreagent.IsManagementTool(name) || name == systools.ChannelOutboundToolName) &&
+		coreagent.CoreAgentID(ts.agentID) != coreagent.IDOmnipus {
+		var policy *tools.ToolPolicyCfg
+		if registry := rt.al.GetRegistry(); registry != nil {
+			if current, ok := registry.GetAgent(ts.agentID); ok {
+				policy = current.LoadToolPolicy()
+			}
+		}
+		if !policy.HasOwnPolicy(name) {
+			return tools.AutoVerdict{Class: tools.AutoVerdictClassAsks, Reason: "No matching permission is set for this agent"}
+		}
 	}
 	var instance tools.Tool
 	if ts.agent != nil && ts.agent.Tools != nil {
@@ -91,10 +113,6 @@ func (al *AgentLoop) emitToolAutoApprovedAudit(ctx context.Context, ts *turnStat
 	if ts == nil {
 		return
 	}
-	var paths []string
-	for _, p := range verdict.Paths {
-		paths = append(paths, p.Real)
-	}
-	audit.EmitToolAutoApproved(ctx, al.auditLogger, ts.agentID, ts.sessionKey, toolName, string(verdict.Class), verdict.Reason, paths,
+	audit.EmitToolAutoApproved(ctx, al.auditLogger, ts.agentID, ts.sessionKey, toolName, string(verdict.Class), verdict.Reason, nil,
 		sandbox.TurnPolicyBaseInstalled())
 }

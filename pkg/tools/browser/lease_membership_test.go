@@ -46,7 +46,7 @@ import (
 // parameter validation and as far as the two gates. They are deliberately
 // minimal — this test is about which gate answers, never about what the tool
 // does afterwards.
-func minimalArgsFor(name string) map[string]any {
+func minimalArgsFor(name, tabID string) map[string]any {
 	switch name {
 	case "browser_navigate":
 		return map[string]any{"url": "http://127.0.0.1/whatever"}
@@ -57,7 +57,7 @@ func minimalArgsFor(name string) map[string]any {
 	case "browser_evaluate":
 		return map[string]any{"js": "1+1"}
 	case "browser_switch_tab", "browser_close_tab":
-		return map[string]any{"index": float64(0)}
+		return map[string]any{"tab_id": tabID}
 	// ADR-075 D2. These must get PAST their own parameter validation, or the
 	// tool returns an argument error before reaching either gate and the
 	// biconditional below reads "does not defer" for a tool that in fact does.
@@ -214,24 +214,8 @@ const seededGateTestTargetID target.ID = "seeded-for-gate-test"
 func TestWriteLease_EveryActionToolIsLeased(t *testing.T) {
 	owner := TabOwnerWorkspace()
 
-	// The login call consults its store on the way to its lease write, so
-	// both passes need the resolver that carries one (browser_login is
-	// action-class and must be SEEN to defer, not die earlier on a store
-	// refusal).
+	// Login reaches the lease only when its store is available.
 	store := credentials.NewStore(t.TempDir() + "/credentials.json")
-
-	// Pass 1 — a human holds the control lock.
-	lockRegistry := tools.NewToolRegistry()
-	lockMgr := registerToolsForTestAs(t, lockRegistry, controlTestCfg(t),
-		security.NewSSRFChecker([]string{"127.0.0.1"}),
-		func(m *BrowserManager) ManagerResolver {
-			return &leaseLoginResolver{fixedResolver: newOperatorResolver(m), store: store}
-		})
-	t.Cleanup(lockMgr.Shutdown)
-	seedOperatorTabForGateTest(t, lockMgr, owner)
-	require.True(t, lockMgr.Live().TakeControl(sessionKey(testKey, owner), "human-viewer"))
-
-	// Pass 2 — another turn holds the write lease.
 	leaseRegistry := tools.NewToolRegistry()
 	leaseMgr := registerToolsForTestAs(t, leaseRegistry, controlTestCfg(t),
 		security.NewSSRFChecker([]string{"127.0.0.1"}),
@@ -240,13 +224,14 @@ func TestWriteLease_EveryActionToolIsLeased(t *testing.T) {
 		})
 	t.Cleanup(leaseMgr.Shutdown)
 	seedOperatorTabForGateTest(t, leaseMgr, owner)
+	tabID := testTabIDAt(leaseMgr, sessionKey(testKey, owner), 0)
 	leaseMgr.cfg.LeaseWait = 20 * time.Millisecond
 	release, ok, _ := leaseMgr.acquireWrite(context.Background(), testKey, owner, "another-turn")
 	require.True(t, ok)
 	t.Cleanup(release)
 
 	names := map[string]bool{}
-	for _, tool := range lockRegistry.GetAll() {
+	for _, tool := range leaseRegistry.GetAll() {
 		names[tool.Name()] = true
 	}
 	// FR-036: 20 browser tools after this landing — the 17 offered before,
@@ -256,43 +241,16 @@ func TestWriteLease_EveryActionToolIsLeased(t *testing.T) {
 	// ended with #659.
 	require.Len(t, names, 20, "the browser tool surface is twenty registered tools (FR-036)")
 
-	// The order is deterministic, and browser_handover runs LAST, on purpose.
-	//
-	// It is the one registered tool whose Execute MUTATES the state both gates
-	// read: on a build where take-control is enabled it calls
-	// LiveView.SetHandoverPending, which isStoodDownLocked then treats exactly
-	// like a held wheel. Under Go's randomised map order that would make every
-	// tool sequenced after it in the LEASE pass defer under the CONTROL gate
-	// instead — reading as "not leased" for a tool that is — and the suite
-	// would fail on roughly half its runs for a reason with no visible
-	// connection to the lease.
-	//
-	// controlTestCfg leaves TakeControlEnabled at false today, so handover
-	// takes its FR-052 refusal path and mutates nothing; this ordering is
-	// insurance against that fixture changing, not a description of it.
 	ordered := make([]string, 0, len(names))
 	for name := range names {
-		if name != "browser_handover" {
-			ordered = append(ordered, name)
-		}
+		ordered = append(ordered, name)
 	}
 	sort.Strings(ordered)
-	require.True(t, names["browser_handover"],
-		"browser_handover is registered unconditionally (ADR-085 D7 / BROWSER-FR-046); if it is "+
-			"absent the append below silently drops a tool from this enumeration")
-	ordered = append(ordered, "browser_handover")
-
-	var lockedCount, leasedCount int
-	var nonLocking, nonLeasing []string
+	var leasedCount int
+	var nonLeasing []string
 	for _, name := range ordered {
 		t.Run(name, func(t *testing.T) {
-			args := minimalArgsFor(name)
-
-			lockTool, found := lockRegistry.Get(name)
-			require.True(t, found)
-			lockResult := lockTool.Execute(context.Background(), args)
-			require.NotNil(t, lockResult)
-			defersUnderLock := strings.Contains(lockResult.ForLLM, humanControlDeferralMarker)
+			args := minimalArgsFor(name, tabID)
 
 			leaseTool, found := leaseRegistry.Get(name)
 			require.True(t, found)
@@ -311,41 +269,6 @@ func TestWriteLease_EveryActionToolIsLeased(t *testing.T) {
 					"lets two turns interleave CDP commands on one page. The tool answered: %s",
 				name, defersUnderLease, wantLeased, leaseResult.ForLLM)
 
-			// What survives the FR-036 amendment from the original
-			// biconditional: every leased tool is still control-gated
-			// (action ⊆ gated), MINUS ADR-085 D-G's single named escape
-			// hatch. What does not survive: the converse — a capture-class
-			// tool is gated (defers under lock) without ever being leased.
-			//
-			// browser_open_tab is action-class (two turns must not interleave
-			// tab creation on one browsing context, so it still takes the
-			// lease) and is deliberately NOT control-gated: D-G's ruling is
-			// that an agent whose wheel is held opens a NEW TAB rather than
-			// waiting, and three separate prompts tell it so. Before the
-			// carve-out it returned a deferral instead of a tab, making the
-			// instruction unfollowable. The exception is read from
-			// controlGateEscapeHatchTools rather than written out here, so a
-			// second name added to that map cannot quietly acquire an
-			// exemption this test never noticed.
-			switch {
-			case controlGateEscapeHatchTools[name]:
-				require.False(t, defersUnderLock,
-					"%s is in controlGateEscapeHatchTools, so the control gate must let it "+
-						"through unconditionally (ADR-085 D-G) — a deferral here is the escape "+
-						"hatch being shut on exactly the turn the agent needs it", name)
-			case defersUnderLease:
-				require.True(t, defersUnderLock,
-					"%s takes the write lease but does not defer under the control lock — every "+
-						"leased (action-class) tool must also be control-gated, unless it is a "+
-						"declared D-G escape hatch. Under the lock the tool answered: %s",
-					name, lockResult.ForLLM)
-			}
-
-			if defersUnderLock {
-				lockedCount++
-			} else {
-				nonLocking = append(nonLocking, name)
-			}
 			if defersUnderLease {
 				leasedCount++
 			} else {
@@ -354,40 +277,6 @@ func TestWriteLease_EveryActionToolIsLeased(t *testing.T) {
 		})
 	}
 
-	// FOURTEEN defer under the control lock: ELEVEN of the twelve
-	// action-class tools (navigate, click, type, evaluate, switch_tab,
-	// close_tab, select_option, press_key, hover, login, upload_file) PLUS
-	// ADR-085's three newly-gated capture-class tools (screenshot, get_text,
-	// snapshot). The twelfth action-class tool, browser_open_tab, is
-	// action-class and therefore LEASED but is D-G's escape hatch and
-	// therefore NOT control-gated — this is the one place the two sets
-	// differ in that direction, and the switch inside the loop is what holds
-	// it to exactly that one place. browser_login and browser_upload_file
-	// are among the counted only because they carry their smallest arguments
-	// and the store access; without either they stop at their own earlier
-	// checks and the counts silently shrink below the rosters.
-	// FIVE registered tools defer under NEITHER gate, each for its own
-	// reason: browser_list_tabs and browser_wait (genuinely read-only, no
-	// ADR-085 exposure); browser_handle_dialog, exempt because it is the
-	// recovery verb (D2 FR-035) and gating it behind the mechanisms the wedge
-	// disables is a deadlock, not a safety property; browser_handover
-	// (ADR-085 D7 / BROWSER-FR-046), exempt because it is the tool that GIVES
-	// the wheel away — gating it on who currently holds the wheel is circular,
-	// so the agent could not hand over at the moment handing over is what it
-	// needs to do; and browser_steps, which does nothing itself (every step
-	// is a call of its own, with its own gate and its own entry) and with no
-	// steps argument stops at its own parameter check first. None of the
-	// five is action-class, so the leased count is unchanged by their
-	// arrival.
-	//
-	// They are asserted so that a build in which BOTH gates stopped working
-	// cannot pass the per-tool assertions above by agreeing on "never
-	// defers".
-	require.Equal(t, 14, lockedCount,
-		"fourteen registered tools defer under a held control lock: eleven of the twelve "+
-			"action-class tools (all but browser_open_tab, the one D-G escape hatch) plus the "+
-			"three capture tools. The tools that did not defer: %s",
-		strings.Join(nonLocking, ", "))
 	require.Equal(t, 12, leasedCount,
 		"twelve registered tools are action-class and therefore leased. "+
 			"The tools that did not take the lease: %s",
@@ -435,11 +324,8 @@ func TestRegister_NoTakeControlTool(t *testing.T) {
 		}
 	}
 
-	require.Contains(t, exemptBrowserTools, "browser_handover",
-		"browser_handover is carved out of the FR-070 word list above on the grounds that it RELEASES "+
-			"the wheel rather than taking it. A tool that consulted the control gate would be one that "+
-			"can be refused while a human drives — i.e. one that competes for the wheel — so the "+
-			"carve-out only holds while it is on the exempt roster")
+	_, found := registry.Get("browser_handover")
+	require.True(t, found, "browser_handover remains registered")
 	require.NotContains(t, writeClassBrowserTools, "browser_handover",
 		"browser_handover is action-class, meaning it takes the write lease and is audited as a page "+
 			"mutation. FR-070's concern is exactly a tool that seizes the shared tab; the carve-out "+

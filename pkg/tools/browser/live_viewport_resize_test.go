@@ -157,7 +157,6 @@ func TestOnTabsChanged_ReAppliesTheViewportToTheNewlyActiveTab(t *testing.T) {
 		sessionID:          "s1",
 		viewers:            make(map[string]struct{}),
 		statusSinks:        make(map[string]StatusSink),
-		controlSinks:       make(map[string]ControlSink),
 		tabsSinks:          make(map[string]TabsSink),
 		lastKnownActiveCtx: tabOld,
 		lastRequestedW:     633,

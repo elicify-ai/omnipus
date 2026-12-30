@@ -506,21 +506,6 @@ func (w *parityFireWorld) cardLogin(t *testing.T, site string) string {
 	return ref
 }
 
-// taskSession creates the task record and mints its run session the way
-// production dispatch does.
-func (w *parityFireWorld) taskSession(t *testing.T, taskID string) string {
-	t.Helper()
-	taskStore := GetTaskStore(w.al)
-	require.NotNil(t, taskStore, "test setup: the loop must expose its task store")
-	tk := &task.Task{ID: taskID, AgentID: "mia", WorkspaceID: testHarnessWorkspaceMembershipID,
-		Title: "scheduled website work", Status: task.StatusNext}
-	require.NoError(t, taskStore.Create(tk), "fixture: create the task record")
-	sessionID, err := w.al.taskExecutor.createTaskSessionSync(tk)
-	require.NoError(t, err, "fixture: mint the task session as production dispatch does")
-	require.NotEmpty(t, sessionID)
-	return sessionID
-}
-
 // taskWithGoal creates the task and its paired goal, without inventing a run
 // session. The executor owns both session creation and the final Done write.
 // Behavior criteria are judged from the real run's tool-call record.
@@ -580,28 +565,6 @@ func (w *parityFireWorld) approveLogin(t *testing.T, taskID, ref, site string) {
 	require.NoError(t, err, "fixture: the person ticks the login for this task")
 }
 
-// fire runs the scheduled run: the unattended stamp, then processTaskDirect.
-func (w *parityFireWorld) fire(t *testing.T, taskID, sessionID, prompt string) {
-	t.Helper()
-	require.NoError(t, <-w.fireAsync(taskID, sessionID, prompt),
-		"the scheduled run must run to its end")
-}
-
-// fireAsync is fire on its own goroutine, for the row whose fired run blocks
-// on an in-flight call while the test drives a helper's session from the
-// main goroutine — the product shape: the run's turn waits inside its tool
-// call, the helper's session turns on its own worker. The error comes back
-// on the channel; every require stays on the test's goroutine.
-func (w *parityFireWorld) fireAsync(taskID, sessionID, prompt string) <-chan error {
-	errs := make(chan error, 1)
-	go func() {
-		ctx := tools.WithAutoDenyAsk(context.Background(), true)
-		_, err := w.al.processTaskDirect(ctx, "mia", prompt, taskID, sessionID)
-		errs <- err
-	}()
-	return errs
-}
-
 // taskStatus reads the task record's status back.
 func (w *parityFireWorld) taskStatus(t *testing.T, taskID string) task.Status {
 	t.Helper()
@@ -610,17 +573,15 @@ func (w *parityFireWorld) taskStatus(t *testing.T, taskID string) task.Status {
 	return tk.Status
 }
 
-// personTakesWheel has the person take the wheel over the tab set the named
-// session browses in (the live-view take; the person's message is a different
-// path and is never used here).
-func (w *parityFireWorld) personTakesWheel(t *testing.T, sessionID string) string {
+// personActsInTab records browser activity in the named session, not a chat message.
+func (w *parityFireWorld) personActsInTab(t *testing.T, sessionID string) string {
 	t.Helper()
 	mgrs := w.al.BrowserManagers()
-	require.NotEmpty(t, mgrs, "the turn must have resolved its browser before the wheel take")
+	require.NotEmpty(t, mgrs, "the turn must have resolved its browser before recording browser activity")
 	key := w.keyText()
 	require.NotEmpty(t, key, "the factory must have seen the browsing key")
 	tabSet := key + "/session:" + sessionID
-	require.True(t, mgrs[0].Live().TakeControl(tabSet, "parity-person"), "the person takes the wheel")
+	mgrs[0].PersonActedInTabs(tabSet)
 	return tabSet
 }
 

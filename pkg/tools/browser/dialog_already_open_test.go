@@ -266,7 +266,7 @@ func TestDialogOpenBefore_RunWithoutAPerson_AcceptsOnlyItsOwnLeaving(t *testing.
 		registry, mgr := parityRegistry(t)
 		return run{registry, mgr, func(tool string, args map[string]any) *tools.ToolResult {
 			t.Helper()
-			return parityExecCtx(t, registry, tool, tools.WithAutoDenyAsk(context.Background(), true), args)
+			return parityExecCtx(t, registry, tool, tools.WithScheduledRun(context.Background(), true), args)
 		}}
 	}
 	requireAcceptRefused := func(t *testing.T, r run, kind string) {
@@ -376,7 +376,7 @@ func TestDialogOpenBefore_RunWithoutAPerson_KeepsAPersonsLeaving(t *testing.T) {
 	registry, mgr := parityRegistry(t)
 	pages := a16PageServer(t)
 	alone := func(tool string, args map[string]any) *tools.ToolResult {
-		return parityExecCtx(t, registry, tool, tools.WithAutoDenyAsk(context.Background(), true), args)
+		return parityExecCtx(t, registry, tool, tools.WithScheduledRun(context.Background(), true), args)
 	}
 	parityNavigate(t, registry, pages.serveAt(t, "/persons-text",
 		`<!doctype html><html><body><input id="name"><a id="next" href="/gone">next</a>`+dialogOpenAsksToLeave+`</body></html>`))
@@ -406,7 +406,7 @@ func TestDialogOpenBefore_RunWithoutAPerson_KeepsAPersonsLeaving(t *testing.T) {
 		return err == nil && runs
 	}, 5*time.Second, 20*time.Millisecond, "the step of the agent runs")
 
-	require.True(t, mgr.Live().EnsureControlForInput(sid, "person"), "the person takes the wheel with the click")
+	mgr.personActed(sid, nil, "mouse_down")
 	require.True(t, mgr.writeLeases().isHeld(sid), "the step still runs when the person clicks")
 	click, stopClick := context.WithTimeout(tab, 10*time.Second)
 	defer stopClick()
@@ -423,7 +423,6 @@ func TestDialogOpenBefore_RunWithoutAPerson_KeepsAPersonsLeaving(t *testing.T) {
 	res = alone("browser_handle_dialog", map[string]any{"accept": false})
 	require.False(t, res.IsError, "dismissing always works; got: %s", res.ForLLM)
 	<-stepOver
-	mgr.Live().ReleaseStoodDown(sid)
 	res = alone("browser_evaluate", map[string]any{"js": "location.pathname + ' ' + document.getElementById('name').value"})
 	require.False(t, res.IsError, "the page answers; got: %s", res.ForLLM)
 	require.Equal(t, "/persons-text typed", decodeJSON(t, res.ForLLM)["result"], "the page and its text are still there")
@@ -549,19 +548,20 @@ func TestDialogOpenBefore_ToolsThatDoNotNeedThePage_KeepWorking(t *testing.T) {
 	})
 
 	exec("browser_open_tab", map[string]any{"url": pages.url + "/gone"})
-	res = exec("browser_list_tabs", map[string]any{})
-	require.Len(t, decodeJSON(t, res.ForLLM)["tabs"], 2, "both tabs are listed; got: %s", res.ForLLM)
+	tabs := exec("browser_list_tabs", map[string]any{})
+	require.Len(t, decodeJSON(t, tabs.ForLLM)["tabs"], 2, "both tabs are listed; got: %s", tabs.ForLLM)
 
 	// The dialog of one tab doesn't block another one.
 	res = exec("browser_get_text", map[string]any{"selector": "body"})
 	require.Contains(t, res.ForLLM, "gone", "the new tab can be read; got: %s", res.ForLLM)
 
-	exec("browser_switch_tab", map[string]any{"index": 0})
+	firstID := testListedTabIDAt(t, decodeJSON(t, tabs.ForLLM), "tabs", 0)
+	exec("browser_switch_tab", map[string]any{"tab_id": firstID})
 	res = parityExec(t, registry, "browser_get_text", map[string]any{"selector": "#words"})
 	require.True(t, res.IsError, "the first tab is still blocked; got: %s", res.ForLLM)
 	require.Contains(t, res.ForLLM, "Held?", "the refusal names the dialog; got: %s", res.ForLLM)
 
-	exec("browser_close_tab", map[string]any{"index": 0})
+	exec("browser_close_tab", map[string]any{"tab_id": firstID})
 	res = exec("browser_get_text", map[string]any{"selector": "body"})
 	require.Contains(t, res.ForLLM, "gone", "the other tab is left; got: %s", res.ForLLM)
 }
