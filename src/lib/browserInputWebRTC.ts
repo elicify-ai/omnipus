@@ -275,10 +275,10 @@ export class BrowserInputWebRTCSession {
     return true
   }
 
-  sendInput(input: Input): boolean {
+  sendInput(input: Input, ordered = false): boolean {
     if (this.currentState !== 'ready' || !this.pc) return false
     const transition = ['mouse_down', 'mouse_up', 'key_down', 'key_up'].includes(input.kind)
-    const hover = input.kind === 'mouse_move' && this.held.size === 0 && (input.modifiers ?? 0) === 0
+    const hover = !ordered && input.kind === 'mouse_move' && this.held.size === 0 && (input.modifiers ?? 0) === 0
     const channel = hover ? this.hover : this.reliable
     if (!channel || channel.readyState !== 'open') { this.fail('Input channel is not open.'); return false }
     if (channel.bufferedAmount >= 64 * 1024) {
