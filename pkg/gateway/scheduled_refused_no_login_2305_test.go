@@ -47,8 +47,9 @@ func TestScheduledRefusedTurnNoChildNoCardNoLogin_2305(t *testing.T) {
 	// Let the real adjudicator prove the setup work; a blocked claim cannot
 	// create the finished successful run that this wake probe needs.
 	const criterion = `[{"kind":"behavior","text":"Write the setup fixture once","behavior":{"tool":"write_file","min_count":1,"max_count":1,"scope":"task_session"},"author":{"kind":"user","id":"tester"}}]`
+	const done = `[{"kind":"behavior","text":"The completed task session records one fixture file write","behavior":{"tool":"write_file","min_count":1,"max_count":1,"scope":"task_session"},"author":{"kind":"user","id":"tester"}}]`
 	response := postTask(t, h.api, fmt.Sprintf(`{"title":"Finished wake fixture","action":"llm","agent_id":%q,"workspace_id":%q,"criteria":%s,"dod":%s}`,
-		l11263Agent, testHarnessWorkspaceMembershipID, criterion, criterion))
+		l11263Agent, testHarnessWorkspaceMembershipID, criterion, done))
 	require.Equal(t, http.StatusCreated, response.Code, "create the task with a deterministic completion check: %s", response.Body.String())
 	var created gen.Task
 	require.NoError(t, json.Unmarshal(response.Body.Bytes(), &created))
