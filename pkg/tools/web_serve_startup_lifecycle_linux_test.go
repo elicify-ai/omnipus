@@ -159,6 +159,8 @@ func TestPreviewStartup_CancelStopsWaitingGroupAndFreesPort(t *testing.T) {
 	// Startup cancellation may take up to the full group-stop budget.
 	result := p.await(t, 8*time.Second)
 	require.True(t, result.IsError, "a cancelled start must be reported as a failure")
+	require.Equal(t, "I stopped the preview before it was ready.", result.ForUser, "a stopped start needs its own card sentence")
+	require.True(t, result.Silent, "the stopped start should appear only on the card")
 	require.Equal(t, "web_serve: the turn was stopped while the dev server was starting, so the server was stopped too. Start the dev server again when it is needed.", result.ForLLM)
 	require.True(t, parent.Exited(), "leader must be gone when cancellation is reported")
 	require.True(t, child.Exited(), "descendant must be gone when cancellation is reported")

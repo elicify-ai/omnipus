@@ -32,6 +32,8 @@ const (
 	watchdog = 25 * time.Second
 	// Setup is bounded separately from the product's measured deadlines.
 	SetupLimit = 3 * time.Second
+	// A race-instrumented listener can take longer to answer on a busy runner.
+	listenerStartupLimit = 30 * time.Second
 )
 
 func init() {
@@ -151,7 +153,11 @@ func serve(dir, port, body string, listening chan<- struct{}) error {
 		return err
 	}
 	defer ln.Close()
-	if err := writeNumber(filepath.Join(dir, "port"), ln.Addr().(*net.TCPAddr).Port); err != nil {
+	addr, ok := ln.Addr().(*net.TCPAddr)
+	if !ok {
+		return fmt.Errorf("fixture expected a TCP listener address, got %T", ln.Addr())
+	}
+	if err := writeNumber(filepath.Join(dir, "port"), addr.Port); err != nil {
 		return err
 	}
 	if listening != nil {
@@ -494,7 +500,7 @@ func (f *Fixture) recoverProcess(role string, pid int) *Process {
 	fd, err := unix.PidfdOpen(pid, 0)
 	if err != nil {
 		// An exited, unreaped process can return EINVAL instead of ESRCH; verify it has no live threads.
-		if !errors.Is(err, unix.ESRCH) && !(errors.Is(err, unix.EINVAL) && unreapedExitedProcess(pid)) {
+		if !errors.Is(err, unix.ESRCH) && (!errors.Is(err, unix.EINVAL) || !unreapedExitedProcess(pid)) {
 			f.t.Errorf("open owned process handle for PID %d: %v", pid, err)
 		}
 		return nil
@@ -525,11 +531,14 @@ func FreePort(t *testing.T) int32 {
 	if err != nil {
 		t.Fatalf("allocate a port from the OS: %v", err)
 	}
-	port := int32(ln.Addr().(*net.TCPAddr).Port)
+	addr, ok := ln.Addr().(*net.TCPAddr)
 	if err := ln.Close(); err != nil {
-		t.Fatalf("release fixture port %d before start: %v", port, err)
+		t.Fatalf("release fixture listener before start: %v", err)
 	}
-	return port
+	if !ok {
+		t.Fatalf("fixture expected a TCP listener address, got %T", ln.Addr())
+	}
+	return int32(addr.Port)
 }
 
 func BindError(port int32) error {
@@ -544,7 +553,7 @@ func BindError(port int32) error {
 // begins measuring the product operation.
 func RequireListening(t *testing.T, port int32, want string) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), SetupLimit)
+	ctx, cancel := context.WithTimeout(t.Context(), listenerStartupLimit)
 	defer cancel()
 	var body string
 	var probeErr error

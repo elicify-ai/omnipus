@@ -110,6 +110,11 @@ func startWorkspaceDeletePreview(t *testing.T, api *restAPI, reg *sandbox.DevSer
 	t.Helper()
 	work := filepath.Join(workspace.WorkspaceDir(api.homePath, id), "work")
 	require.NoError(t, os.MkdirAll(work, 0o700))
+	return startWorkspaceDeletePreviewIn(t, reg, id, agentID, mode, work)
+}
+
+func startWorkspaceDeletePreviewIn(t *testing.T, reg *sandbox.DevServerRegistry, id, agentID, mode, work string) (<-chan *tools.ToolResult, int32) {
+	t.Helper()
 	fixture := previewprocess.New(t, t.TempDir())
 	port := previewprocess.FreePort(t)
 	cmd := fixture.Command(mode, "PORT", "", "workspace preview")
