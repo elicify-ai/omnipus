@@ -2,36 +2,37 @@ package agent
 
 import (
 	"context"
-	"sync"
 	"time"
 
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/session"
+	"github.com/elicify-ai/omnipus/pkg/tools"
 )
 
-// startedToolOutcome serializes the display receipt with confirmed cancellation.
-// It owns only a dispatched call, never the remaining advertised/queued calls.
-// Normal model admission and its generation/abandonment fences remain separate.
+type startedToolState uint8
+
+const (
+	toolReserved startedToolState = iota
+	toolEntered
+	toolEndByTurn
+	toolEndByCut
+	toolEndFinished
+)
+
+// A receipt is reserved once, in reply order. State and the terminal write's
+// result are owned under ts.mu. Neither that lock nor the Stop admission lock
+// covers a transcript write, tool body or publication.
 type startedToolOutcome struct {
-	// mu orders the writes of the call's record. It can be held for as long as
-	// the disk takes, so nothing is published while it is held, and a hard cut
-	// ends the contexts of the turn before it takes it.
-	mu        sync.Mutex
 	ts        *turnState
 	al        *AgentLoop
 	call      session.ToolCall
 	startedAt time.Time
-	settled   bool
-	cancelled bool
-
-	// showMu orders the live start and the live end of a cancelled call. It
-	// guards memory only.
-	showMu     sync.Mutex
-	startShown bool
-	showEnd    func() // the end that was ready before the start was out
-	// cancelDone is closed when the cancelled end is out, or its save failure
-	// is reported.
-	cancelDone chan struct{}
+	startDone chan struct{}
+	endDone   chan struct{}
+	state     startedToolState
+	endErr    error
+	cutOwned  bool
+	picture   *tools.PreparedToolExecution
 }
 
 func (ex *agentLoopRunTurnToolsExecute) beginStartedTool(tc providers.ToolCall, at time.Time) bool {
@@ -39,167 +40,139 @@ func (ex *agentLoopRunTurnToolsExecute) beginStartedTool(tc providers.ToolCall, 
 	if o == nil {
 		return false
 	}
-	o.markStartShown()
 	o.writeStartedReceipt()
 	return true
 }
 
-// reserveStartedTool makes the call the turn's started call, in memory only.
-// It returns nil after a hard abort or abandonment. The caller then shows the
-// start (markStartShown) and writes the running record (writeStartedReceipt).
 func (ex *agentLoopRunTurnToolsExecute) reserveStartedTool(tc providers.ToolCall, at time.Time) *startedToolOutcome {
-	ts := ex.rx.rr.rq.ri.rf.rt.ts
-	ts.mu.Lock()
-	defer ts.mu.Unlock()
-	if ts.hardAbort || ts.abandoned.Load() {
-		return nil
-	}
+	rt := ex.rx.rr.rq.ri.rf.rt
+	ts := rt.ts
 	o := &startedToolOutcome{
-		ts: ts, al: ex.rx.rr.rq.ri.rf.rt.al, startedAt: at,
+		ts: ts, al: rt.al, startedAt: at,
 		call: session.ToolCall{
 			ID: session.ToolCallID(tc.ID), Tool: ex.toolName,
 			Parameters:       cloneEventArguments(ex.recordArgs),
 			ParentToolCallID: session.ToolCallID(ts.parentSpawnCallID),
 		},
-		cancelDone: make(chan struct{}),
+		startDone: make(chan struct{}), endDone: make(chan struct{}), picture: ex.pictureBody,
 	}
-	ts.startedTool = o
+	ts.mu.Lock()
+	defer ts.mu.Unlock()
+	if ts.hardAbort || ts.abandoned.Load() {
+		return nil
+	}
+	ts.startedTools = append(ts.startedTools, o)
 	ex.started = o
 	return o
 }
 
-// markStartShown says that the live start of the call is out. A cancel that
-// was ready before left its end here, and it follows now.
-func (o *startedToolOutcome) markStartShown() {
-	o.showMu.Lock()
-	o.startShown = true
-	showEnd := o.showEnd
-	o.showEnd = nil
-	o.showMu.Unlock()
-	if showEnd != nil {
-		showEnd()
-	}
-}
-
-// showAfterStart runs showEnd once the live start is out: now, or later in
-// markStartShown. It never waits for the start.
-func (o *startedToolOutcome) showAfterStart(showEnd func()) {
-	o.showMu.Lock()
-	if !o.startShown {
-		o.showEnd = showEnd
-		o.showMu.Unlock()
-		return
-	}
-	o.showMu.Unlock()
-	showEnd()
-}
-
-// writeStartedReceipt writes the running record of a reserved call, unless a
-// cancel has already written the record of the call.
+// writeStartedReceipt attempts the running write after the live start and
+// before body entry. A failed start is reported, but does not stop the body.
+// A hard cut must join this attempt before updating the record in place.
 func (o *startedToolOutcome) writeStartedReceipt() {
-	ts := o.ts
-	o.mu.Lock()
-	if o.settled {
-		o.mu.Unlock()
-		return
-	}
-	// 6c UAT U-D1-6 / AC-D1-6: the call's transcript record is written now, at
-	// dispatch, so its saved position is the live order (A, tool, a steer
-	// accepted while it runs, B). Its outcome settles this record in place.
-	// Holding mu across the write makes a racing cancel() settle that record
-	// instead of adding a second one.
 	running := o.call
 	running.Status = toolCallStatusRunning
-	err := ts.appendToolCallTranscript(running)
-	o.mu.Unlock()
+	err := o.ts.appendToolCallTranscript(running)
+	close(o.startDone)
 	if err != nil {
-		// 6c CHECK F1: a refused dispatch receipt is reported through the same
-		// visible session-save channel as cancel(), outside o.mu like there.
-		// The tool still runs: its execution is unaffected, and its outcome is
-		// then appended as a fresh record, so the call is never lost.
-		o.al.reportSessionSaveFailure(ts, &messageNotSavedError{role: "tool", cause: err})
-	}
-}
-
-// cancelStartedTool settles the turn's started call as cancelled. It waits for
-// a write of the call's record that is under way, so a hard cut ends the
-// contexts of the turn first.
-func (ts *turnState) cancelStartedTool() {
-	if o := ts.currentStartedTool(); o != nil {
-		o.cancel()
-	}
-}
-
-func (ts *turnState) currentStartedTool() *startedToolOutcome {
-	ts.mu.RLock()
-	defer ts.mu.RUnlock()
-	return ts.startedTool
-}
-
-// settleCancelledTool runs on the turn's own goroutine when the turn is done
-// with its calls. After a hard cut it returns once the cancelled call is saved
-// and its end is out, so both come before the end of the turn. The hard cut
-// itself waits for neither.
-func (ts *turnState) settleCancelledTool() {
-	o := ts.currentStartedTool()
-	if o == nil || !ts.hardAbortRequested() {
-		return
-	}
-	o.markStartShown() // also after a panic, or an end left here would never go out
-	o.cancel()
-	o.mu.Lock()
-	cancelled := o.cancelled
-	o.mu.Unlock()
-	if cancelled {
-		<-o.cancelDone
-	}
-}
-
-func (o *startedToolOutcome) cancel() {
-	o.mu.Lock()
-	if o.settled {
-		o.mu.Unlock()
-		return
-	}
-	o.settled, o.cancelled = true, true
-	call := o.call
-	call.Status = "cancelled"
-	duration := time.Since(o.startedAt)
-	call.DurationMS = duration.Milliseconds()
-	// No archive line/model admission is invented. This reuses the addressed
-	// append/guarded pending settlement used by ordinary display receipts.
-	err := o.ts.appendToolCallTranscript(call)
-	o.mu.Unlock()
-	if err != nil {
-		defer close(o.cancelDone)
-		// Surface failure through the existing failed-turn/save-error channel,
-		// not only a log, and never publish a successful durability claim.
 		o.al.reportSessionSaveFailure(o.ts, &messageNotSavedError{role: "tool", cause: err})
-		return
 	}
-	o.showAfterStart(func() {
-		defer close(o.cancelDone)
-		o.al.emitEvent(EventKindToolExecEnd, o.ts.eventMeta("runTurn", "turn.tool.cancelled"), ToolExecEndPayload{
-			ToolCallID: call.ID, Tool: call.Tool, ChatID: o.ts.chatID,
-			SessionID: u9ToolExecSessionIDs(o.ts), Duration: duration,
-			IsError: true, Cancelled: true, ParentSpawnCallID: call.ParentToolCallID,
-			AgentID: o.ts.resolveActiveAgentID(),
+}
+
+// enter records the irrevocable body-entry decision using only memory. The
+// tool is invoked by the caller after the admission locks are released.
+func (o *startedToolOutcome) enter(ctx context.Context) bool {
+	entered := false
+	o.al.admitBeforeToolSteering(o.ts.sessionKey, func() {
+		o.ts.admitUnlessStopped(func() {
+			o.ts.mu.Lock()
+			defer o.ts.mu.Unlock()
+			if ctx.Err() == nil && !o.ts.hardAbort && !o.ts.abandoned.Load() && o.state == toolReserved {
+				o.state = toolEntered
+				entered = true
+			}
 		})
 	})
+	return entered
+}
+
+// claimEnd makes the terminal decision before any result checkpoint. A cut
+// that comes second joins endDone; a late body never takes over that write.
+func (o *startedToolOutcome) claimEnd() (bool, error) {
+	return o.claimEndWithResultAppend(nil)
+}
+
+func (o *startedToolOutcome) claimEndWithResultAppend(cancel context.CancelCauseFunc) (bool, error) {
+	o.ts.mu.Lock()
+	defer o.ts.mu.Unlock()
+	if o.ts.hardAbort || o.ts.abandoned.Load() || o.cutOwned {
+		return false, context.Canceled
+	}
+	if o.state == toolEndFinished {
+		return false, o.endErr
+	}
+	if o.state == toolEndByTurn {
+		return false, context.Canceled
+	}
+	o.state = toolEndByTurn
+	if cancel != nil {
+		o.ts.toolResultAppendCancel = cancel
+	}
+	return true, nil
+}
+
+// finishEnd publishes the outcome to any joined cut. A failed end stays
+// closed in the live set so a racing cut cannot overlook it or retry it.
+func (o *startedToolOutcome) finishEnd(err error) {
+	ts := o.ts
+	ts.mu.Lock()
+	defer ts.mu.Unlock()
+	o.state, o.endErr = toolEndFinished, err
+	if err == nil {
+		for i, call := range ts.startedTools {
+			if call == o {
+				copy(ts.startedTools[i:], ts.startedTools[i+1:])
+				ts.startedTools[len(ts.startedTools)-1] = nil
+				ts.startedTools = ts.startedTools[:len(ts.startedTools)-1]
+				break
+			}
+		}
+	}
+	close(o.endDone)
 }
 
 func (o *startedToolOutcome) complete(write func() error) error {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	if o.cancelled || o.ts.hardAbortRequested() || o.ts.abandoned.Load() {
-		return context.Canceled
-	}
-	if o.settled {
-		return nil
-	}
-	if err := write(); err != nil {
+	claimed, err := o.claimEnd()
+	if !claimed {
 		return err
 	}
-	o.settled = true
-	return nil
+	err = write()
+	o.finishEnd(err)
+	return err
+}
+
+// allowEndPublication is checked immediately before emitting a saved result.
+// A timed-out hard cut cannot be followed by a late success card.
+func (o *startedToolOutcome) allowEndPublication() bool {
+	o.ts.mu.RLock()
+	defer o.ts.mu.RUnlock()
+	cut := o.ts.toolCut
+	return !o.ts.abandoned.Load() && (cut == nil || (cut.ctx.Err() == nil && !cut.expiredOrdinarySave(o.ts)))
+}
+
+func (o *startedToolOutcome) terminalRecord(status, message string) session.ToolCall {
+	call := o.call
+	call.Status = status
+	call.Error = message
+	call.DurationMS = time.Since(o.startedAt).Milliseconds()
+	return call
+}
+
+func (o *startedToolOutcome) emitTerminal(call session.ToolCall, result string) {
+	o.al.emitEvent(EventKindToolExecEnd, o.ts.eventMeta("runTurn", "turn.tool.end"), ToolExecEndPayload{
+		ToolCallID: call.ID, Tool: call.Tool, ChatID: o.ts.chatID,
+		SessionID: u9ToolExecSessionIDs(o.ts), Duration: time.Duration(call.DurationMS) * time.Millisecond,
+		IsError: true, Cancelled: call.Status == "cancelled", ParentSpawnCallID: call.ParentToolCallID,
+		AgentID: o.ts.resolveActiveAgentID(), Result: result,
+	})
 }
