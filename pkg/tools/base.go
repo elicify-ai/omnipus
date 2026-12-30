@@ -370,6 +370,21 @@ func WithTurnWorkspaceDir(ctx context.Context, dir string) context.Context {
 	return context.WithValue(ctx, ctxKeyTurnWorkspaceDir, dir)
 }
 
+var ctxKeyResolvedTurnWorkspace = &toolCtxKey{"resolvedTurnWorkspace"}
+
+// WithResolvedTurnWorkspace carries the directory and workspace chosen by the
+// turn's filesystem resolution, without changing its conversation scope.
+func WithResolvedTurnWorkspace(ctx context.Context, dir, workspaceID string) context.Context {
+	return context.WithValue(WithTurnWorkspaceDir(ctx, dir), ctxKeyResolvedTurnWorkspace, workspaceID)
+}
+
+func previewWorkspaceID(ctx context.Context) string {
+	if id, _ := ctx.Value(ctxKeyResolvedTurnWorkspace).(string); id != "" {
+		return id
+	}
+	return ToolWorkspaceID(ctx)
+}
+
 // TurnWorkspaceDir extracts the per-turn workspace filesystem root from ctx, or
 // "" if unset. "" means no re-rooting: file/exec tools use their fixed agent
 // root exactly as before the flag existed.

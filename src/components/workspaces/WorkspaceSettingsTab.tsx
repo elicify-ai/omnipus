@@ -394,10 +394,11 @@ export function WorkspaceSettingsTab({ workspace }: WorkspaceSettingsTabProps) {
 
   const deleteMutation = useMutation({
     mutationFn: () => deleteWorkspace(workspace.id, workspace.revision),
-    onSuccess: async () => {
+    onSuccess: async (state) => {
       // Item 6: see the identity saveFn's comment above.
       await queryClient.invalidateQueries({ queryKey: ['workspaces'] })
-      addToast({ message: 'Workspace deleted', variant: 'success' })
+      if (state.message) addToast({ message: state.message, variant: 'warning' })
+      else addToast({ message: 'Workspace deleted', variant: 'success' })
       setConfirmDelete(false)
       void navigate({ to: '/' })
     },

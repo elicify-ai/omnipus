@@ -28,7 +28,7 @@
  *   run_in_workspace (back-compat replay alias)
  */
 
-import { makeAssistantToolUI } from '@/lib/assistant-tool-status'
+import { makeAssistantToolUI, resolvedToolPartError } from '@/lib/assistant-tool-status'
 import { Globe, Terminal } from '@phosphor-icons/react'
 import { type ServeWorkspaceResult as ServeWorkspaceIframeResult, type RunInWorkspaceResult as RunInWorkspaceIframeResult } from '@/lib/api'
 import { hasPreviewShape } from '@/lib/preview-url'
@@ -142,6 +142,21 @@ function isWebServeResult(value: unknown): value is WebServeResult {
   )
 }
 
+/** Prefer the same person-facing text in live and saved results. Older
+ * cards keep their original wording, minus the leading tool/registry names.
+ */
+function startProblemText(error: string | undefined, result: unknown): string | undefined {
+  const fields = result !== null && typeof result === 'object' ? result as Record<string, unknown> : undefined
+  const display = fields?.display_text
+  if (typeof display === 'string' && display.trim() !== '') return display
+  for (const candidate of [error, result, fields?.text]) {
+    if (typeof candidate !== 'string') continue
+    const text = candidate.replace(/^\s*(?:(?:web_serve|dev_servers):\s*)+/, '')
+    if (text.trim() !== '') return text
+  }
+  return undefined
+}
+
 // ── Block component ───────────────────────────────────────────────────────────
 
 // ── Malformed result block (B1.3e) ────────────────────────────────────────────
@@ -184,6 +199,7 @@ function MalformedResultBlock({ raw }: { raw: unknown }) {
 export function WebServeBlock({
   args,
   result: rawResult,
+  error,
   isRunning,
   isError,
   isCancelled,
@@ -191,6 +207,12 @@ export function WebServeBlock({
 }: {
   args: WebServeArgs
   result: unknown
+  /**
+   * The saved call's own error text, when the store has one (a reloaded
+   * failed or stopped start can have no result at all). The live path has
+   * no separate field: there the text is the result itself.
+   */
+  error?: string
   isRunning: boolean
   /**
    * Issue #617: the tool call's real error outcome. Previously
@@ -232,8 +254,20 @@ export function WebServeBlock({
   // B1.3e: when the type guard rejects the result and the tool is no longer
   // running, render the malformed block instead of crashing or rendering nothing.
   // We allow null result while running (tool not done yet — normal state).
+  // A failed or stopped start is not a preview: its payload is not judged
+  // against the result shape (no "malformed" block), and no link, address
+  // check or warm-up is rendered below. Its text is shown instead.
+  const startProblem = !isRunning && (!!isError || !!isCancelled)
+  const stoppedStart = isCancelled &&
+    ((typeof args.command === 'string' && args.command.trim() !== '') || toolName === 'run_in_workspace')
+  // A hard Stop can settle the card before the tool finishes cleaning up.
+  // Say the start was stopped, not that the server process has already ended.
+  const problemText = startProblem
+    ? startProblemText(error, rawResult) ?? (stoppedStart ? 'I stopped the preview start before it was ready.' : undefined)
+    : undefined
+
   const result = unwrapServeWebResult(rawResult)
-  if (result !== null && result !== undefined && !isRunning && !isWebServeResult(result)) {
+  if (!startProblem && result !== null && result !== undefined && !isRunning && !isWebServeResult(result)) {
     return <MalformedResultBlock raw={result} />
   }
 
@@ -322,7 +356,16 @@ export function WebServeBlock({
         isCancelled={!!isCancelled}
       />
 
-      {isDevMode ? (
+      {startProblem ? (
+        problemText !== undefined && (
+          <div
+            data-testid="webserve-start-problem"
+            className="text-[var(--color-error)] text-[length:var(--type-caption-size)] font-body whitespace-pre-wrap break-words"
+          >
+            {problemText}
+          </div>
+        )
+      ) : isDevMode ? (
         <IframePreview
           kind="run_in_workspace"
           result={iframeResult as RunInWorkspaceIframeResult | null}
@@ -347,10 +390,11 @@ export function WebServeBlock({
 export function makeWebServeUI(toolName: string) {
   return makeAssistantToolUI<WebServeArgs, unknown>({
     toolName,
-    render: ({ args, result, status, isError }) => (
+    render: ({ args, result, status, isError, artifact }) => (
       <WebServeBlock
         args={args ?? {}}
         result={result}
+        error={resolvedToolPartError(artifact)}
         isRunning={status.type === 'running'}
         isError={isError}
         isCancelled={isCancelledStatus(status)}
