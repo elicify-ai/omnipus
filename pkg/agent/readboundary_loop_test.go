@@ -2,15 +2,13 @@
 // docs/internal/specs/read-boundary-consistency-spec.md, at the LOOP level.
 //
 // MIN-004 (ADR-092 correction note) requires the D8 behaviour to be proved
-// through the real agent loop's own pin path — pkg/agent/
-// loop_run_turn_tools.go attaches tools.WithAutoApproved(execCtx,
-// tools.AutoPinForVerdict(...)) to every Auto-run call on an Ask policy —
-// never through a hand-built pin. These tests therefore drive real turns
-// (NewAgentLoop via mustNewAgentLoop, a scripted provider, the agent's REAL
-// read_file / list_directory / grep instances registered by the production
-// wiring) and observe only what a user could: the approval cards (one
-// RequestApproval call on the recording approver = one card), the tool
-// results the model received, and the tool.auto_approved audit rows.
+// through real agent turns (NewAgentLoop via mustNewAgentLoop, a scripted
+// provider, the agent's REAL read_file / list_directory / grep instances
+// registered by the production wiring) and observe only what a user could:
+// the approval cards (one RequestApproval call on the recording approver =
+// one card), the tool results the model received, and the tool.auto_approved
+// audit rows. #2305 §1 removed the Auto-approve pin; the loop dispatches the
+// real tools, which resolve their own path at execution.
 //
 // Oracles: DS-2 (every row), decisions D2, D3, D8, FR-017..FR-019. Never the
 // current code's output.
@@ -35,6 +33,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/audit"
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/media"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/workspace"
 )
@@ -252,7 +251,7 @@ func rbAssertOutcome(t *testing.T, lt *rbLoopTurn, rows []map[string]any, tool s
 // (the full 18-cell policy x Auto x location grid plus the two ask/on/<EXT>
 // modifiers), every row for all three reading tools, each row one real
 // turn; plus R2/R3 for the write and send tools. Row 13 (image) is in test
-// 13; R1 and R4/R5 are pin-level (readboundary_autopin_test.go in
+// 13; R1 and R4/R5 are direct tool checks (readboundary_autopin_test.go in
 // pkg/tools).
 //
 // Traces: S-3.1, S-3.6, S-3.7, S-3.8; FR-017, FR-019.
@@ -326,7 +325,7 @@ func TestReadBoundary_AutoPolicyMatrix(t *testing.T) {
 		}
 	})
 
-	t.Run("DS-2 R2 write and send tools keep asking outside the workspace (S-3.6)", func(t *testing.T) {
+	t.Run("DS-2 R2 outside writes are refused without asking while send_file runs (#2305 FR-004)", func(t *testing.T) {
 		writers := []string{"write_file", "edit_file", "append_file", "send_file"}
 		lt := newRBLoopTurn(t, "allow", true, nil, writers, func(env rbLoopEnv) *testutil.ScenarioProvider {
 			target := filepath.Join(env.ext, "ext", "notes.txt")
@@ -337,12 +336,23 @@ func TestReadBoundary_AutoPolicyMatrix(t *testing.T) {
 				rbCall(t, "w-send_file", "send_file", map[string]any{"path": target}),
 			}).WithText("done")
 		})
+		store := media.NewFileMediaStore()
+		t.Cleanup(store.Stop)
+		lt.al.SetMediaStore(store)
 		lt.run(t, "rb-writers")
 		for _, tool := range writers {
-			if got := lt.approver.countFor(tool); got != 1 {
-				t.Errorf("DS-2 R2: %s outside the workspace under Ask + Auto on must show exactly 1 approval card, got %d", tool, got)
+			require.Zero(t, lt.approver.countFor(tool), "%s must not show a card", tool)
+			result := toolResultText(t, lt.provider, "w-"+tool)
+			if tool == "send_file" {
+				require.Contains(t, result, `File "notes.txt" sent to user`)
+			} else {
+				require.Contains(t, result, "permission_denied")
 			}
 		}
+		require.NoFileExists(t, filepath.Join(lt.env.ext, "new.txt"))
+		data, err := os.ReadFile(filepath.Join(lt.env.ext, "ext", "notes.txt"))
+		require.NoError(t, err)
+		require.Equal(t, "needle outside\n", string(data))
 	})
 
 	t.Run("DS-2 R3 send_file inside the workspace runs without a card (control)", func(t *testing.T) {
@@ -359,17 +369,15 @@ func TestReadBoundary_AutoPolicyMatrix(t *testing.T) {
 }
 
 // TestReadBoundary_AutoAskRunsThroughLoop is test 13 (MIN-004): with the
-// three reading tools on Ask and Auto-approve on, the REAL loop pins each
-// call and dispatches the REAL tool. Inside and outside the workspace all
-// six calls return content with no card and one tool.auto_approved row of
-// class "runs" each (S-3.2, US-3 Independent Test); a PNG outside the
-// workspace is inspected (S-3.3 / DS-2 row 13); master.key is refused.
-// Without the D8 fix, the class move alone would make every one of these
-// fail on the empty pin's re-check — exactly what this test would show.
+// three reading tools on Ask and Auto-approve on, the REAL loop dispatches
+// the REAL tool. Inside and outside the workspace all six calls return
+// content with no card and one tool.auto_approved row of class "runs" each
+// (S-3.2, US-3 Independent Test); a PNG outside the workspace is inspected
+// (S-3.3 / DS-2 row 13); master.key is refused.
 //
 // DS-2 R1 (write_file swap) cannot be placed deterministically between the
 // loop's decision and its dispatch without a loop seam; it is driven through
-// the same pin API in pkg/tools TestAutoPin_WritePinStillCatchesSwap.
+// the real write tool in pkg/tools TestWriteFile_WriteStillCatchesSwap.
 //
 // Traces: S-3.2, S-3.3; FR-017, FR-018.
 func TestReadBoundary_AutoAskRunsThroughLoop(t *testing.T) {
@@ -393,7 +401,7 @@ func TestReadBoundary_AutoAskRunsThroughLoop(t *testing.T) {
 			_, success := lt.env.rbArgs(tool, loc)
 			result := toolResultText(t, lt.provider, prefix+"-"+tool)
 			if !strings.Contains(result, success) {
-				t.Errorf("S-3.2: %s %s under Ask + Auto on must return %q — not a moved/re-check refusal; the model got:\n%s",
+				t.Errorf("S-3.2: %s %s under Ask + Auto on must return %q; the model got:\n%s",
 					tool, loc, success, result)
 			}
 		}
