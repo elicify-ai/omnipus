@@ -551,10 +551,7 @@ const (
 // reason}. Falls back to slog.Warn when no closure is wired so denials are
 // always visible in logs even in tests/development.
 func (p *EgressProxy) deny(w http.ResponseWriter, host, reason string) {
-	// #nosec G706 -- host/p.allowList are discrete slog fields; escaped by
-	// both log sinks (see the sink detail in handleConnect), no forgery
-	// surface.
-	slog.Info("egress_proxy: denied", "host", host, "reason", reason, "allow_list", p.allowList)
+	slog.Info("egress_proxy: denied", "internal_address", reason == denyReasonInternal, "allow_list_entries", len(p.allowList))
 	if p.audit != nil {
 		p.audit(&audit.Entry{
 			Event:    "egress_denied",
