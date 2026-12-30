@@ -18,6 +18,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 )
 
 // Element types of landing 1 (ElementTypeAgent is in format.go). Reserved
@@ -230,6 +231,9 @@ type CatalogItem struct {
 	// install when this item is left out (r3 I12).
 	ExcludeEffect string
 	Bytes         int64 // size when cheap to know; 0 = unknown (r3 I13)
+	// EverythingOnly marks an owned part that only a full backup carries:
+	// its overview counts it, picking single items does not offer it.
+	EverythingOnly bool
 }
 
 // OwnedSourceID is the owner-qualified source ID "<ownerID>/<localID>" of an
@@ -347,6 +351,9 @@ type BundleFile struct {
 	Size   int64
 	SHA256 string // lowercase hex of the captured bytes
 	Open   func() (io.ReadCloser, error)
+	// ModTime is the file's own time for its archive entry (memory files:
+	// the app orders notes by it). Zero: the time of the export.
+	ModTime time.Time
 }
 
 // PayloadSource is the read side of a bundle's files (S6). The base

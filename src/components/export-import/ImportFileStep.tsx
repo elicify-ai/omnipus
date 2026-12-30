@@ -1,7 +1,7 @@
 // ImportFileStep — choosing the bundle file (spec "Import · Choose file").
 //
-// A catalogued Button opens a visually hidden file input. A file over the
-// 64 MB limit is refused here and never sent. The upload is sent once and
+// A catalogued Button opens a visually hidden file input. A file over
+// MAX_BUNDLE_BYTES is refused here and never sent. The upload is sent once and
 // never resent (retry off here, both transport replay layers off in the
 // client); a refusal shows its mapped text in one alert and the step stays,
 // and an answer that proves nothing gets the did-not-confirm text. An answer
@@ -13,6 +13,7 @@ import {
   classifyUploadOutcome,
   hasUnknownPackageCode,
   isSessionRefusal,
+  MAX_BUNDLE_BYTES,
   packageErrorMessage,
   packageErrorText,
   packageServerErrorText,
@@ -25,9 +26,6 @@ import { Button } from '@/components/ui/button'
 import { Callout, CalloutDescription } from '@/components/ui/callout'
 import { Spinner } from '@/components/ui/spinner'
 import { BusyNotice, InlineError, StepHeading } from './shared'
-
-/** The most a bundle may weigh (spec: 64 MB); larger files are never sent. */
-export const MAX_BUNDLE_BYTES = 67_108_864
 
 interface ImportFileStepProps {
   /** Notices carried in from a reload or an earlier step, shown above the button. */
