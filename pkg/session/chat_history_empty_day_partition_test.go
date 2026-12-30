@@ -142,14 +142,44 @@ func TestChatHistoryEmptyEarlierPartition_ExactLayoutIsKnownAndEmpty(t *testing.
 	dir := filepath.Join(s.BaseDir(), sid)
 
 	historyArchiveDay(t, s, sid, historyLaterDay)
-	_, err := s.AppendTranscriptAddressed(sid, historyUserEntry("only", "only message", 0))
+	firstAddr, err := s.AppendTranscriptAddressed(sid, historyUserEntry("only", "only message", 0))
 	require.NoError(t, err)
+
+	// FR-001 publishes pages separately from canonical acceptance. Arrange and
+	// prove the intended published baseline before introducing the earlier
+	// empty partition.
+	var baseline ChatHistoryPage
+	require.Eventually(t, func() bool {
+		page, readErr := s.ReadChatHistoryPage(context.Background(), sid, historyOptions(100))
+		if readErr != nil || len(page.Entries) != 1 {
+			return false
+		}
+		baseline = page
+		return true
+	}, 5*time.Second, 5*time.Millisecond,
+		"the intended published baseline must contain the strict append before the empty earlier partition is introduced")
+	require.Equal(t, "only", baseline.Entries[0].Entry.ID)
+	require.Equal(t, historyExpectedPosition(sid, firstAddr), baseline.Entries[0].Position)
+	baselineCheckpoint := historyCheckpointOf(t, s, sid)
+	require.Equal(t, historyLaterDay, baselineCheckpoint.CurrentKey)
+	require.Contains(t, baselineCheckpoint.ArchiveEnds, historyLaterDay)
+	require.NotContains(t, baselineCheckpoint.ArchiveEnds, historyEarlierDay)
+	seedBytes := int64(0)
+	for _, content := range partitionBytes(t, s, sid) {
+		seedBytes += int64(len(content))
+	}
+	coveredBytes := int64(0)
+	for _, end := range baselineCheckpoint.ArchiveEnds {
+		coveredBytes += end
+	}
+	require.Equal(t, seedBytes, coveredBytes, "published baseline must cover the exact canonical seed bytes")
 
 	rolled := filepath.Join(dir, historyEarlierDay+".jsonl")
 	require.NoError(t, os.WriteFile(rolled, nil, 0o600))
 
 	before := historyCheckpointOf(t, s, sid)
 	require.Equal(t, historyLaterDay, before.CurrentKey)
+	require.Equal(t, baselineCheckpoint.ArchiveEnds, before.ArchiveEnds)
 	require.NotContains(t, before.ArchiveEnds, historyEarlierDay, "the earlier partition is unknown to the checkpoint")
 
 	historyRequireAvailable(t, s.CheckChatHistoryReadiness(context.Background(), sid))
