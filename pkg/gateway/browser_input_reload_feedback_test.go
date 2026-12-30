@@ -64,8 +64,8 @@ func TestOldBrowserInputProtocolPublishesScopedReloadState(t *testing.T) {
 		t.Fatal("old protocol failed silently: no scoped reload state")
 	}
 
-	f.handler.dispatchDedicatedControl(f.conn, f.state, "fixture-viewer", "user",
-		[]byte(`{"type":"browser_control","action":"release","input_epoch":5,"control_epoch":1}`), "browser_control", f.cfg)
+	f.handler.dispatchDedicatedControl(f.conn, f.state, "fixture-viewer",
+		[]byte(`{"type":"browser_control","action":"release","input_epoch":5,"control_epoch":1}`), "browser_control")
 	for {
 		select {
 		case out := <-f.conn.sendCh:
