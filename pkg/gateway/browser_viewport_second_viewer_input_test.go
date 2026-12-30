@@ -8,7 +8,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/chromedp/chromedp"
+	"github.com/elicify-ai/omnipus/pkg/agent"
 	"github.com/elicify-ai/omnipus/pkg/api/generated"
+	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/tools/browser"
 	"github.com/elicify-ai/omnipus/pkg/tools/browser/webrtc"
 	pion "github.com/pion/webrtc/v4"
 	"github.com/stretchr/testify/require"
@@ -19,38 +23,11 @@ const (
 	viewport2334Other  = "fixture-viewer"
 	viewport2334Panel  = "panel"
 	viewport2334Chat   = "chat"
-	viewport2334Notice = "Another viewer is driving this browser, so the shared tab keeps their window size. " +
-		"The picture will fit your panel once they release control."
 )
-
-func TestSecondViewerViewportRefusalKeepsInputAndDriverSize2334(t *testing.T) {
-	c := openViewport2334Client(t, nil)
-	addViewport2334Driver(t, c.fixture)
-	live := c.fixture.manager.Live()
-	const width, height = 1000, 700
-	applied, err := live.SetViewportContext(c.ctx, viewport2334Panel, width, height, 1)
-	require.NoError(t, err)
-	require.True(t, applied, "the starting window size was not applied")
-	w, h, measured := live.CSSViewport(viewport2334Panel)
-	require.True(t, measured, "the starting tab size was not measured")
-	require.Equal(t, [2]int{width, height}, [2]int{w, h})
-	peer := viewport2334Peer(c)
-	require.NotNil(t, peer, "the input offer did not install a peer")
-
-	r := refuseViewport2334(t, c, 1, 900, 600)
-	requireViewport2334Status(t, r, viewport2334Notice, true)
-	requireViewport2334Open(t, c, peer, r, 1)
-	w, h, measured = live.CSSViewport(viewport2334Panel)
-	require.True(t, measured, "the refusal invalidated the shared tab's measured size")
-	require.Equal(t, [2]int{width, height}, [2]int{w, h}, "the refused size changed the shared tab")
-	size := c.fixture.capture.FrameState()
-	require.Equal(t, [2]int{width, height}, [2]int{size.Width, size.Height}, "the refused size changed the shared picture")
-	require.Equal(t, viewport2334Driver, live.Controller(viewport2334Panel))
-}
 
 type viewport2334Input struct{ kind, x, text string }
 
-func TestSecondViewerInputResumesAfterDriverLetsGo2334(t *testing.T) {
+func TestBothViewersInputArrivesBeforeAndAfterReleaseOrDetach2334(t *testing.T) {
 	for _, ending := range []string{"release", "detach"} {
 		t.Run(ending, func(t *testing.T) {
 			commands := make(chan viewport2334Input, 16)
@@ -68,8 +45,8 @@ func TestSecondViewerInputResumesAfterDriverLetsGo2334(t *testing.T) {
 			peer := viewport2334Peer(other)
 			require.NotNil(t, peer)
 			const round = 1
-			r := refuseViewport2334(t, other, round, 900, 600)
-			requireViewport2334Status(t, r, viewport2334Notice, true)
+			r := resizeViewport2334(t, other, viewport2334Other, round, 800, 600)
+			require.Empty(t, r.statuses, "a valid size does not warn because another viewer is attached")
 			requireViewport2334Open(t, other, peer, r, round)
 			source := peer.RetiredSource()
 
@@ -79,13 +56,12 @@ func TestSecondViewerInputResumesAfterDriverLetsGo2334(t *testing.T) {
 				{kind: `"mousePressed"`, x: "10"}, {kind: `"mouseReleased"`, x: "10"}, {kind: "Input.insertText", text: `"amber"`},
 			})
 
-			// Finished receipts join the browser dispatch attempt, even for an
-			// input the ownership lock drops. Absence at CDP is measured only then.
+			// Check the browser commands, not just the input receipts.
 			viewport2334Click(t, other, round, 1, 1, 30)
 			viewport2334Send(t, other, round, 3, 2, generated.BrowserInputFrame{Kind: "text", Text: strPtr("cobalt")})
-			require.Empty(t, commands, "the second viewer's input reached the tab while the driver still held control")
-			live := other.fixture.manager.Live()
-			require.Equal(t, viewport2334Driver, live.Controller(viewport2334Panel))
+			requireViewport2334Inputs(t, commands, []viewport2334Input{
+				{kind: `"mousePressed"`, x: "30"}, {kind: `"mouseReleased"`, x: "30"}, {kind: "Input.insertText", text: `"cobalt"`},
+			})
 			requireViewport2334Open(t, other, peer, r, round)
 
 			if ending == "release" {
@@ -93,17 +69,15 @@ func TestSecondViewerInputResumesAfterDriverLetsGo2334(t *testing.T) {
 					InputEpoch: payloadInt(driver.inputEpoch), ControlEpoch: payloadInt(1)}
 				released := viewport2334Control(t, driver, viewport2334Driver, frame.Type, frame)
 				requireViewport2334Ack(t, driver, released, 1)
-				require.Len(t, released.statuses, 1)
-				require.Equal(t, "released", released.statuses[0].State)
+				require.Empty(t, released.statuses, "successful release has no status frame")
 			} else {
 				f := driver.fixture
-				f.handler.handleDetach(f.conn, f.state, viewport2334Driver, viewport2334Driver)
+				f.handler.handleDetach(f.conn, f.state, viewport2334Driver)
 				f.handler.detachWebRTCViewer(f.state, viewport2334Driver)
 				detached := readWCFrame(t, f.conn, 2*time.Second)
 				require.Equal(t, "browser_status", detached.Type)
 				require.Equal(t, "detached", detached.State)
 			}
-			require.Empty(t, live.Controller(viewport2334Panel), "the tab is still controlled after the driver left the wheel")
 			require.True(t, source == peer.RetiredSource(), "the second viewer's input source was replaced")
 
 			viewport2334Click(t, other, round, 4, 3, 30)
@@ -113,7 +87,6 @@ func TestSecondViewerInputResumesAfterDriverLetsGo2334(t *testing.T) {
 				want = append(want, viewport2334Input{kind: "Input.insertText", text: `"indigo"`})
 			}
 			requireViewport2334Inputs(t, commands, want)
-			require.Equal(t, viewport2334Other, live.Controller(viewport2334Panel))
 			requireViewport2334Open(t, other, peer, r, round)
 			require.True(t, source == peer.RetiredSource(), "the second viewer's input recovered by reopening its source")
 		})
@@ -133,6 +106,7 @@ func viewport2334Click(t *testing.T, c *gatewayInputClient, round, seq, barrier 
 func viewport2334Send(t *testing.T, c *gatewayInputClient, round, seq, barrier int, frame generated.BrowserInputFrame) {
 	t.Helper()
 	frame.Type, frame.InputEpoch, frame.ControlEpoch = "browser_input", payloadInt(c.inputEpoch), &round
+	frame.TabId = activeInputTabID2334(t, c.fixture.manager, viewport2334Panel)
 	frame.ReliableSeq, frame.GestureBarrier = &seq, &barrier
 	packet, err := webrtc.EncodeInputPacket(frame)
 	require.NoError(t, err)
@@ -140,6 +114,45 @@ func viewport2334Send(t *testing.T, c *gatewayInputClient, round, seq, barrier i
 	finished := gatewayInputReceiptForEpoch(8, c.inputEpoch, seq, false)
 	binary.LittleEndian.PutUint64(finished[17:25], math.Float64bits(float64(round)))
 	require.Equal(t, finished, c.next(t), "input %s did not finish in control round %d", frame.Kind, round)
+}
+
+func activeInputTabID2334(t *testing.T, manager *browser.BrowserManager, panel string) string {
+	t.Helper()
+	tabs, active, err := manager.ListTabs(panel)
+	require.NoError(t, err)
+	// Use a separate output queue so obtaining the published tab list does
+	// not consume frames that are part of the test's own assertions.
+	out := newTestBrowserWSConn()
+	_, publishTabs := browserAttachCallbacks(out, context.Background(), "fixture-chat", "fixture-reader")
+	publishTabs(tabs, active)
+	data, ok := out.takeLatest()
+	require.True(t, ok, "server must publish the tab list")
+	var published generated.BrowserTabsFrame
+	require.NoError(t, json.Unmarshal(data, &published))
+	require.Equal(t, string(generated.WsFrameTypeBrowserTabs), published.Type)
+	require.GreaterOrEqual(t, published.ActiveIndex, 0, "the panel must have a selected tab")
+	require.Less(t, published.ActiveIndex, len(published.Tabs))
+	require.NotEmpty(t, published.Tabs[published.ActiveIndex].Id)
+	return published.Tabs[published.ActiveIndex].Id
+}
+
+// A valid tab ID for input sent to a different, deliberately unattached route.
+func independentInputTabID2334(t *testing.T) string {
+	t.Helper()
+	f := newHandlerContextFixture(t, false)
+	return activeInputTabID2334(t, f.manager, "panel")
+}
+
+func inputWithTestTab2334(t *testing.T, raw string, tabID string) []byte {
+	t.Helper()
+	var frame map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal([]byte(raw), &frame))
+	id, err := json.Marshal(tabID)
+	require.NoError(t, err)
+	frame["tab_id"] = id
+	data, err := json.Marshal(frame)
+	require.NoError(t, err)
+	return data
 }
 
 func requireViewport2334Inputs(t *testing.T, commands <-chan viewport2334Input, want []viewport2334Input) {
@@ -151,12 +164,23 @@ func requireViewport2334Inputs(t *testing.T, commands <-chan viewport2334Input, 
 	require.Equal(t, want, got, "tab input in dispatch order")
 }
 
-func TestDriverViewportErrorKeepsNegativeInputAck2334(t *testing.T) {
-	c := openViewport2334Client(t, nil)
-	f := c.fixture
-	require.True(t, f.manager.Live().TakeControl(viewport2334Panel, viewport2334Other))
-	require.Equal(t, viewport2334Other, f.manager.Live().Controller(viewport2334Panel))
-	// The frame is wire-valid, but the combined size exceeds the tab's physical-pixel limit.
+func TestRefusedViewportKeepsInputAimedAtTheShownPicture2334(t *testing.T) {
+	chrome := heldWireChrome(t)
+	old, next := [2]int{800, 600}, [2]int{960, 720}
+	c, page := openViewportRefusalPage2334(t, chrome, old)
+	peer := viewport2334Peer(c)
+	require.NotNil(t, peer)
+	assertGeometry := func(want [2]int) {
+		t.Helper()
+		actual := viewportRefusalPageSize2334(t, page)
+		require.Equal(t, want, actual, "Chrome page size")
+		picture := c.fixture.capture.FrameState()
+		require.Equal(t, want, [2]int{picture.Width, picture.Height}, "size of the shared picture")
+	}
+	assertGeometry(old)
+
+	// These dimensions are valid on the wire, but together at 2× they
+	// exceed the browser's physical-pixel budget.
 	scale := 2.0
 	frame := generated.BrowserViewportFrame{Type: "browser_viewport", Width: 4096, Height: 3072,
 		DeviceScaleFactor: &scale, InputEpoch: payloadInt(c.inputEpoch), ControlEpoch: payloadInt(1)}
@@ -164,21 +188,141 @@ func TestDriverViewportErrorKeepsNegativeInputAck2334(t *testing.T) {
 	require.NoError(t, err)
 	validation, unavailable := ValidateInboundFrameJSON("BrowserViewportFrame", raw)
 	require.False(t, unavailable)
-	require.Empty(t, validation, "must reach SetViewportContext rather than fail wire admission")
+	require.Empty(t, validation, "must reach viewport execution rather than fail wire admission")
 	r := viewport2334Control(t, c, viewport2334Other, frame.Type, frame)
+	requireViewport2334Open(t, c, peer, r, 1)
 	requireViewport2334Status(t, r, "could not resize the browser viewport", true)
-	requireViewport2334Denied(t, c, r)
+	assertGeometry(old)
+	frame.ControlEpoch = payloadInt(2)
+	r = viewport2334Control(t, c, viewport2334Other, frame.Type, frame)
+	requireViewport2334Open(t, c, peer, r, 2)
+	require.Empty(t, r.statuses, "the same refusal is reported only once")
+	assertGeometry(old)
+
+	// Place a small target at the chosen point in the retained picture.
+	// Count clicks on the surrounding page too so a mis-aimed click is not
+	// mistaken for an input that never ran.
+	installed, err := chromedp.Run(page, chromedp.Evaluate[bool](`(() => {
+		const marker = document.createElement('button');
+		marker.id = 'retained-picture-target';
+		marker.style.cssText = 'position:fixed;left:190px;top:290px;width:20px;height:20px;padding:0';
+		document.body.append(marker);
+		window.viewportClicks = [];
+		document.addEventListener('click', e => window.viewportClicks.push({id:e.target.id, x:e.clientX, y:e.clientY}), true);
+		return true;
+	})()`))
+	require.NoError(t, err)
+	require.True(t, installed)
+	x, y := 200.0, 300.0
+	picture := c.fixture.capture.FrameState()
+	width, height := float64(picture.Width), float64(picture.Height)
+	click := generated.BrowserInputFrame{Kind: "mouse_down", X: &x, Y: &y, CaptureWidth: &width, CaptureHeight: &height, Button: strPtr("left")}
+	viewport2334Send(t, c, 2, 1, 1, click)
+	click.Kind = "mouse_up"
+	viewport2334Send(t, c, 2, 2, 2, click)
+	type pageClick struct {
+		ID string `json:"id"`
+		X  int    `json:"x"`
+		Y  int    `json:"y"`
+	}
+	clicks, err := chromedp.Run(page, chromedp.Evaluate[[]pageClick](`window.viewportClicks`))
+	require.NoError(t, err)
+	require.Equal(t, []pageClick{{ID: "retained-picture-target", X: int(x), Y: int(y)}}, clicks,
+		"the real page click must land on the target in the retained picture")
+
+	r = resizeViewport2334(t, c, viewport2334Other, 3, next[0], next[1])
+	requireViewport2334Open(t, c, peer, r, 3)
+	require.Empty(t, r.statuses, "a valid resize after refusal does not warn")
+	assertGeometry(next)
 }
 
-func TestSecondViewerReleaseKeepsNegativeInputAck2334(t *testing.T) {
-	c := openViewport2334Client(t, nil)
-	addViewport2334Driver(t, c.fixture)
+// A real page and real input channel make the click observable after Chrome
+// handles it. The capture object carries geometry without starting an encoder.
+func openViewportRefusalPage2334(t *testing.T, chrome string, size [2]int) (*gatewayInputClient, context.Context) {
+	t.Helper()
+	require.NotEmpty(t, chrome)
+	h, al := newBrowserWSTestHandler(t, func(cfg *config.Config) {
+		b := &cfg.Tools.Browser
+		b.ExecPath, b.ProfileDir, b.StartPageURL = chrome, t.TempDir(), "about:blank"
+		b.Headless, b.TrustPathChrome, b.WebRTCEnabled = true, true, true
+	})
+	agentID := primaryChatAgent(al.GetRegistry()).ID
+	mgr, outcome := al.BrowserManagerForAgent(context.Background(), agentID, "")
+	require.Equal(t, agent.BrowserResolveOK, outcome)
+	require.NotNil(t, mgr)
+	t.Cleanup(mgr.Shutdown)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	t.Cleanup(cancel)
+	live := mgr.Live()
+	require.NoError(t, live.AttachContext(ctx, viewport2334Panel, viewport2334Other, nil, nil))
+	t.Cleanup(func() { live.Detach(viewport2334Panel, viewport2334Other) })
+	changed, err := live.SetViewportContext(ctx, viewport2334Panel, size[0], size[1], 1)
+	require.NoError(t, err, "establish the initial real viewport")
+	require.True(t, changed)
+	page, err := mgr.SessionContext(ctx, viewport2334Panel)
+	require.NoError(t, err)
+	require.Equal(t, size, viewportRefusalPageSize2334(t, page))
+
+	relay := &handlerContextRelay{}
+	var starts int32
+	capture, err := browser.NewCaptureSessionWithDeps(nil, agentID, relay, fakeEncoderStarter(&starts, nil), nil)
+	require.NoError(t, err)
+	t.Cleanup(capture.Stop)
+	target := chromedp.FromContext(page).Target
+	require.NotNil(t, target, "Chrome established the page's DevTools target")
+	_, err = capture.BeginFrameTransition(string(target.TargetID), size[0], size[1], 1)
+	require.NoError(t, err)
+	_, err = mgr.EnsureCaptureSessionForPanel(viewport2334Panel, func() (*browser.CaptureSession, error) { return capture, nil })
+	require.NoError(t, err)
+	h.captures.set(mgr.BrowsingKey().String(), capture)
+	state := &browserConnState{}
+	require.True(t, state.bindAttachment(state.beginAttach(), mgr, viewport2334Chat, viewport2334Panel))
+	state.setDedicatedInput(true)
+	t.Cleanup(func() { state.setDedicatedInput(false); state.clearAttachment(); h.Wait() })
+	f := handlerContextFixture{handler: h, cfg: al.GetConfig(), manager: mgr, capture: capture, relay: relay,
+		state: state, conn: newTestBrowserWSConn(), agentID: agentID, original: state.attachmentRequest().ctx}
+	return offerGatewayInputClient(t, f, 1, 1), page
+}
+
+func viewportRefusalPageSize2334(t *testing.T, page context.Context) [2]int {
+	t.Helper()
+	size, err := chromedp.Run(page, chromedp.Evaluate[[2]int](`[window.innerWidth,window.innerHeight]`))
+	require.NoError(t, err)
+	return size
+}
+
+func TestReleaseDispatchErrorKeepsNegativeInputAck2334(t *testing.T) {
+	attempts := make(chan string, 1)
+	c := openViewport2334Client(t, func(method string, params map[string]json.RawMessage) (bool, string) {
+		if method == "Input.dispatchKeyEvent" && string(params["type"]) == `"keyUp"` {
+			select {
+			case attempts <- string(params["code"]):
+			default:
+			}
+			return false, "cannot release key"
+		}
+		return false, ""
+	})
+	// Seed a hold outside the dedicated input source so the failing key-up
+	// comes from the explicit viewer release, not source retirement.
+	require.NoError(t, c.fixture.manager.Live().Input(viewport2334Panel, viewport2334Other,
+		browser.LiveInput{Kind: "key_down", Key: "a", Code: "KeyA"}))
 	frame := generated.BrowserControlFrame{Type: "browser_control", Action: "release",
 		InputEpoch: payloadInt(c.inputEpoch), ControlEpoch: payloadInt(1)}
 	r := viewport2334Control(t, c, viewport2334Other, frame.Type, frame)
-	requireViewport2334Status(t, r, "another viewer is driving — only they can release control", false)
+	select {
+	case code := <-attempts:
+		require.Equal(t, `"KeyA"`, code, "the browser rejected the held key's release")
+	default:
+		t.Fatal("the release never reached the browser")
+	}
+	require.Len(t, r.statuses, 1, "the real release failure is surfaced")
+	require.Equal(t, "error", r.statuses[0].State)
+	require.Equal(t, strPtr(viewport2334Chat), r.statuses[0].SessionId)
+	require.Equal(t, boolPtr(true), r.statuses[0].OperationOnly)
+	require.NotNil(t, r.statuses[0].Message)
+	require.NotEmpty(t, *r.statuses[0].Message)
 	requireViewport2334Denied(t, c, r)
-	require.Equal(t, viewport2334Driver, c.fixture.manager.Live().Controller(viewport2334Panel), "refused release changed ownership")
 }
 
 func TestUnreadableViewportRefusesDedicatedInput2334(t *testing.T) {
@@ -222,24 +366,15 @@ func TestViewportWithoutBrowserOrSessionDoesNotSucceed2334(t *testing.T) {
 	require.False(t, apply(withoutSession), "a viewport without a session is not successful")
 }
 
-func TestRepeatedSecondViewerViewportRefusalSilencesNoticeNotInput2334(t *testing.T) {
-	c := openViewport2334Client(t, nil)
-	addViewport2334Driver(t, c.fixture)
-	peer := viewport2334Peer(c)
-	require.NotNil(t, peer)
-
-	first := refuseViewport2334(t, c, 1, 900, 600)
-	firstPeer, firstOpen := viewport2334Peer(c), c.reliable.ReadyState()
-	firstSourceErr := peer.RetiredSource().Err()
-	second := refuseViewport2334(t, c, 2, 920, 600)
-
-	requireViewport2334Status(t, first, viewport2334Notice, true)
-	require.Same(t, peer, firstPeer, "the first refusal replaced the peer")
-	require.NoError(t, firstSourceErr, "the first refusal retired the input source")
-	require.Equal(t, pion.DataChannelStateOpen, firstOpen, "the first refusal closed the data channel")
-	requireViewport2334Ack(t, c, first, 1)
-	require.Empty(t, second.statuses, "the identical refusal message should be suppressed")
-	requireViewport2334Open(t, c, peer, second, 2)
+func TestRepeatedViewportRefusalThrottlesOperationNotice2334(t *testing.T) {
+	f := newHandlerContextFixture(t, false)
+	bad := oversizedViewportFrame2334(t)
+	f.handler.handleViewport(f.conn, f.state, viewport2334Other, bad)
+	var status generated.BrowserStatusFrame
+	require.NoError(t, json.Unmarshal(drainOneFrame(t, f.conn), &status))
+	requireViewport2334Status(t, viewport2334Result{statuses: []generated.BrowserStatusFrame{status}}, "could not resize the browser viewport", true)
+	f.handler.handleViewport(f.conn, f.state, viewport2334Other, bad)
+	require.Empty(t, f.conn.sendCh, "a second identical resize error must not warn immediately")
 }
 
 func openViewport2334Client(t *testing.T, hook fixtureCDPInputHook) *gatewayInputClient {
@@ -256,11 +391,9 @@ func addViewport2334Driver(t *testing.T, f handlerContextFixture) {
 	ctx, cancel := context.WithTimeout(f.original, 5*time.Second)
 	defer cancel()
 	live := f.manager.Live()
-	_, err := live.AttachContext(ctx, viewport2334Panel, viewport2334Driver, nil, nil, nil)
+	err := live.AttachContext(ctx, viewport2334Panel, viewport2334Driver, nil, nil)
 	require.NoError(t, err)
 	t.Cleanup(func() { live.Detach(viewport2334Panel, viewport2334Driver) })
-	require.True(t, live.TakeControl(viewport2334Panel, viewport2334Driver))
-	require.Equal(t, viewport2334Driver, live.Controller(viewport2334Panel))
 }
 
 func openViewport2334DriverInput(t *testing.T, f handlerContextFixture) *gatewayInputClient {
@@ -312,11 +445,11 @@ type viewport2334Result struct {
 	failed   []generated.BrowserInputStateFrame
 }
 
-func refuseViewport2334(t *testing.T, c *gatewayInputClient, epoch, width, height int) viewport2334Result {
+func resizeViewport2334(t *testing.T, c *gatewayInputClient, viewer string, epoch, width, height int) viewport2334Result {
 	t.Helper()
 	frame := generated.BrowserViewportFrame{Type: "browser_viewport", Width: width, Height: height,
 		InputEpoch: payloadInt(c.inputEpoch), ControlEpoch: payloadInt(epoch)}
-	return viewport2334Control(t, c, viewport2334Other, frame.Type, frame)
+	return viewport2334Control(t, c, viewer, frame.Type, frame)
 }
 
 func viewport2334Control(t *testing.T, c *gatewayInputClient, viewer, typ string, frame any) viewport2334Result {
@@ -324,7 +457,7 @@ func viewport2334Control(t *testing.T, c *gatewayInputClient, viewer, typ string
 	f := c.fixture
 	raw, err := json.Marshal(frame)
 	require.NoError(t, err)
-	f.handler.dispatchDedicatedControl(f.conn, f.state, viewer, viewer, raw, typ, f.cfg)
+	f.handler.dispatchDedicatedControl(f.conn, f.state, viewer, raw, typ)
 	// An ACK alone can arrive before failure cleanup. A trailing job proves
 	// the entire control operation has returned before the frames are read.
 	done := make(chan struct{})
@@ -391,18 +524,18 @@ func requireViewport2334Ack(t *testing.T, c *gatewayInputClient, r viewport2334R
 		require.Equal(t, viewport2334Chat, ack.SessionId)
 		require.Equal(t, c.inputEpoch, ack.InputEpoch)
 		require.Equal(t, epoch, ack.ControlEpoch)
-		require.True(t, ack.Ok, "the sizing refusal failed input control round %d", epoch)
+		require.True(t, ack.Ok, "input control round %d was negatively acknowledged", epoch)
 	}
 	require.Len(t, r.acks, 1)
-	require.Empty(t, r.failed, "the sizing refusal announced an input failure")
+	require.Empty(t, r.failed, "successful operation announced an input failure")
 }
 
 func requireViewport2334Open(t *testing.T, c *gatewayInputClient, peer *webrtc.DedicatedInputPeer, r viewport2334Result, epoch int) {
 	t.Helper()
 	requireViewport2334Ack(t, c, r, epoch)
-	require.Same(t, peer, viewport2334Peer(c), "the sizing refusal replaced the input peer")
-	require.NoError(t, peer.RetiredSource().Err(), "the sizing refusal retired the input source")
-	require.Equal(t, pion.DataChannelStateOpen, c.reliable.ReadyState(), "the sizing refusal closed the input channel")
+	require.Same(t, peer, viewport2334Peer(c), "the operation replaced the input peer")
+	require.NoError(t, peer.RetiredSource().Err(), "the operation retired the input source")
+	require.Equal(t, pion.DataChannelStateOpen, c.reliable.ReadyState(), "the operation closed the input channel")
 }
 
 func requireViewport2334Denied(t *testing.T, c *gatewayInputClient, r viewport2334Result) {
@@ -414,4 +547,16 @@ func requireViewport2334Denied(t *testing.T, c *gatewayInputClient, r viewport23
 		require.Equal(t, 1, ack.ControlEpoch)
 		require.False(t, ack.Ok, "a real control failure was acknowledged as success")
 	}
+}
+
+func oversizedViewportFrame2334(t *testing.T) []byte {
+	t.Helper()
+	scale := 2.0
+	frame := generated.BrowserViewportFrame{Type: "browser_viewport", Width: 4096, Height: 3072, DeviceScaleFactor: &scale}
+	raw, err := json.Marshal(frame)
+	require.NoError(t, err)
+	validation, unavailable := ValidateInboundFrameJSON("BrowserViewportFrame", raw)
+	require.False(t, unavailable)
+	require.Empty(t, validation, "must reach viewport execution rather than fail wire admission")
+	return raw
 }

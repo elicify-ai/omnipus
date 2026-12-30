@@ -29,7 +29,7 @@ func TestDocumentRecoveryStartedByConnectedCommandRefusal(t *testing.T) {
 					require.NoError(t, err)
 					expectedTarget = string(target)
 					require.NotEqual(t, f.before.TargetID, expectedTarget)
-					_, err = f.mgr.SwitchTabContext(context.Background(), testSessionID, 0)
+					_, err = f.mgr.SwitchTabContext(context.Background(), testSessionID, testTabIDAt(f.mgr, testSessionID, 0))
 					require.NoError(t, err)
 					require.Empty(t, documentRecaptures(f), "tab setup must not use the transport under test")
 				}
@@ -45,7 +45,7 @@ func TestDocumentRecoveryStartedByConnectedCommandRefusal(t *testing.T) {
 					applied, err = f.reg.SetViewportContext(context.Background(), testSessionID, f.measuredW, f.measuredH, f.measuredScale)
 					require.True(t, applied, "Chrome must acknowledge the new browser size before ingest refuses it")
 				} else {
-					chosen, switchErr := f.mgr.SwitchTabContext(context.Background(), testSessionID, idx)
+					chosen, switchErr := f.mgr.SwitchTabContext(context.Background(), testSessionID, testTabIDAt(f.mgr, testSessionID, idx))
 					require.NoError(t, switchErr)
 					require.Equal(t, idx, chosen.Index)
 					require.True(t, chosen.Active)
