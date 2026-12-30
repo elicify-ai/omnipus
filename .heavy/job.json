@@ -1,0 +1,1 @@
+{"v":1,"job":"20261230T004856Z-67156b","team":"a","root":"/workspace/wt/a-2305-fix-4","cwd":"","argv":["bash","-c","test \"$GITHUB_ACTIONS\" = true || exit 78; npm ci --no-audit --no-fund \u0026\u0026 { sha256sum design-system/surfaces.json src/components/agents/approvalPreviews/BashApprovalPreview.tsx; node --test scripts/design-system/catalog.test.mjs; }"],"timeout_s":7200}
