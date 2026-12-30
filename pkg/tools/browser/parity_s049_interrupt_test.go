@@ -208,6 +208,16 @@ func TestParity_S049_3_ScrollStopsWithPosition(t *testing.T) {
 	res := w.exec(t, w.regPerson, parityTurnPerson, "browser_navigate", map[string]any{"url": srv.MainURL("/scroll")})
 	require.False(t, res.IsError, "got: %s", res.ForLLM)
 	w.personCaptureReady(t)
+	// Every part of the way takes the page 25 ms. On a fast machine the whole way
+	// is over in a few milliseconds, before the person's click can land in it.
+	require.NoError(t, runTab(w.personTabCtx(t), evaluateScript(`(() => {
+	  const move = Element.prototype.scrollBy;
+	  Element.prototype.scrollBy = function(...way) {
+	    move.apply(this, way);
+	    const end = performance.now() + 25;
+	    while (performance.now() < end) {}
+	  };
+	})()`, nil)))
 
 	attempt := func() stopAttempt {
 		requireClick := w.watchS049MarginClick(t)

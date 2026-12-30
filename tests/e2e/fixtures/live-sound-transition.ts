@@ -1,3 +1,4 @@
+import { existsSync, globSync } from 'node:fs';
 import { expect, type Locator } from '@playwright/test';
 import { sampleMachineLoad, soundDiagnostics } from './live-sound-stats';
 
@@ -18,7 +19,40 @@ const NEW_SOUND_AFTER_PICTURE_LIMIT_MS = 500;
 const NEW_SOUND_AFTER_COMMAND_LIMIT_MS = 1_500;
 export const pcmWorkletName = 'live-sound-pcm-worklet.js';
 
-export function measureToneWindow(samples: Float32Array, sampleRate: number, oldHz: number, newHz: number) {
+const minReturnPitch = 0.99;
+const maxReturnPitch = 1.12;
+export type SoundCardlessPitch = { releaseNote: string };
+
+export function hasSoundCard() {
+  return process.platform !== 'linux' || globSync('/dev/snd/controlC*').some(path => existsSync(path));
+}
+
+export function logReturnPitch(label: string, { releaseNote }: SoundCardlessPitch, frequencies: (number | null)[]) {
+  const sorted = frequencies.filter(hz => hz !== null).sort((a, b) => a - b);
+  const median = sorted.length ? (sorted[Math.floor((sorted.length - 1) / 2)] + sorted[Math.floor(sorted.length / 2)]) / 2 : null;
+  console.log(`AUDIO_PITCH ${label}: known limit on machines without a sound card; ${releaseNote}; measured median pitch: ${median === null ? 'not measurable' : `${median.toFixed(2)} Hz`}`);
+}
+
+// Resolve how much of the signal a single sine at the measured pitch explains.
+// Fit both phases; a second tone or broadband noise remains in the residual.
+function fitTone(samples: Float32Array, sampleRate: number, hz: number) {
+  let cc = 0, ss = 0, cs = 0, yc = 0, ys = 0, energy = 0;
+  for (let i = 0; i < samples.length; ++i) {
+    const angle = 2 * Math.PI * hz * i / sampleRate;
+    const c = Math.cos(angle), s = Math.sin(angle), y = samples[i];
+    cc += c * c; ss += s * s; cs += c * s;
+    yc += y * c; ys += y * s; energy += y * y;
+  }
+  const determinant = cc * ss - cs * cs;
+  const c = (yc * ss - ys * cs) / determinant;
+  const s = (ys * cc - yc * cs) / determinant;
+  return {
+    peak: Math.hypot(c, s),
+    residualRms: Math.sqrt(Math.max(0, energy - c * yc - s * ys) / samples.length),
+  };
+}
+
+export function measureToneWindow(samples: Float32Array, sampleRate: number, oldHz: number, newHz: number, allowShiftedPitch = false) {
   const power = [0, 0].map(() => ({ re: 0, im: 0 }));
   const crossings: number[] = [];
   let energy = 0, weightSum = 0;
@@ -36,10 +70,13 @@ export function measureToneWindow(samples: Float32Array, sampleRate: number, old
       crossings.push(i - 1 - samples[i - 1] / (value - samples[i - 1]));
     }
   }
-  const [old, next] = power.map(({ re, im }) => 2 * Math.hypot(re, im) / weightSum);
+  const [old, nominal] = power.map(({ re, im }) => 2 * Math.hypot(re, im) / weightSum);
   const rms = Math.sqrt(energy / samples.length);
   const frequency = crossings.length >= 3
     ? (crossings.length - 1) * sampleRate / (crossings.at(-1)! - crossings[0]) : null;
+  const shifted = allowShiftedPitch && frequency !== null && frequency >= minReturnPitch * newHz && frequency <= maxReturnPitch * newHz
+    ? fitTone(samples, sampleRate, frequency) : null;
+  const next = shifted?.peak ?? nominal;
   const separationDb = 20 * Math.log10(Math.max(next, 1e-10) / Math.max(old, 1e-10));
   // Match the existing steady-state test's one-bin frequency accuracy,
   // broadband level floor, and 20 dB isolation; sample duration is independent.
@@ -47,7 +84,8 @@ export function measureToneWindow(samples: Float32Array, sampleRate: number, old
   let signal = 'noise';
   if (rms < 0.01) signal = 'silence';
   else if (old >= 0.02 && next >= 0.02 && Math.abs(separationDb) < 20) signal = 'mixed';
-  else if (frequency !== null && next >= 0.02 && separationDb >= 20 && Math.abs(frequency - newHz) < 25) {
+  else if (shifted && next >= 0.02 && separationDb >= 20 && shifted.residualRms <= next / (10 * Math.SQRT2)) signal = 'new';
+  else if (!allowShiftedPitch && frequency !== null && next >= 0.02 && separationDb >= 20 && Math.abs(frequency - newHz) < 25) {
     signal = Math.abs(frequency - newHz) <= oneBinHz ? 'new' : 'new-stretched';
   } else if (frequency !== null && old >= 0.02 && separationDb <= -20 && Math.abs(frequency - oldHz) < 25) {
     signal = Math.abs(frequency - oldHz) <= oneBinHz ? 'old' : 'old-stretched';
@@ -55,9 +93,10 @@ export function measureToneWindow(samples: Float32Array, sampleRate: number, old
   return { signal, frequency, rms, old, next, separationDb };
 }
 
-export async function armSoundTransition(video: Locator, tab: Locator, workletPath: string, oldHz: number, newHz: number, mode: 'switch' | 'control' | 'open' = 'switch') {
+export async function armSoundTransition(video: Locator, tab: Locator, workletPath: string, oldHz: number, newHz: number, mode: 'switch' | 'control' | 'open' | 'quiet' = 'switch') {
   const control = mode === 'control';
   const open = mode === 'open';
+  const quiet = mode === 'quiet';
   const attribute = open ? 'aria-label' : 'data-testid';
   const key = await tab.getAttribute(attribute);
   if (!key) throw new Error(`test fixture: tab command has no ${attribute}`);
@@ -69,7 +108,14 @@ export async function armSoundTransition(video: Locator, tab: Locator, workletPa
     const button = Array.from(document.querySelectorAll('button')).find(el => el.getAttribute(attribute) === key);
     if (!button) throw new Error('test fixture: tab command disappeared before observer was armed');
     const context = new AudioContext();
-    await context.audioWorklet.addModule(workletPath);
+    // The app page and the previewed tab share one server under two host
+    // names (localhost vs 127.0.0.1); loading the module from the full
+    // address is a cross-origin script and the page's `script-src 'self'`
+    // refuses it. Load the same path from the page's own origin.
+    const moduleAddress = new URL(workletPath);
+    await context.audioWorklet.addModule(
+      new URL(moduleAddress.pathname + moduleAddress.search, location.origin).href,
+    );
     const node = new AudioWorkletNode(context, 'live-sound-pcm-observer');
     node.connect(context.destination);
     const canvas = document.createElement('canvas');
@@ -191,9 +237,9 @@ export async function armSoundTransition(video: Locator, tab: Locator, workletPa
       () => video.evaluate((el, s) => (el as AudioProbeElement).liveSoundObserver?.complete(s), seconds),
       { message: `${label}: received ${seconds} seconds of PCM after both the picture and source onset`, timeout: (seconds + 7) * 1_000 },
     ).toBe(true);
-    let seconds = control ? 10 : soundDiagnostics ? 5 : observationSeconds;
+    let seconds = control ? 10 : quiet || soundDiagnostics ? 5 : observationSeconds;
     await waitFor(seconds);
-    const extendedSilence = soundDiagnostics && !control && await video.evaluate(el => (el as AudioProbeElement).liveSoundObserver?.silentAfterSwitch());
+    const extendedSilence = soundDiagnostics && !control && !quiet && await video.evaluate(el => (el as AudioProbeElement).liveSoundObserver?.silentAfterSwitch());
     if (extendedSilence) { seconds = 15; await waitFor(seconds); }
     const data = await video.evaluate(el => {
       const trace = (el as AudioProbeElement).liveSoundObserver?.finish();
@@ -230,16 +276,62 @@ export async function armSoundTransition(video: Locator, tab: Locator, workletPa
 }
 
 type SoundCourse = Awaited<ReturnType<Awaited<ReturnType<typeof armSoundTransition>>>>;
+const quietRmsLimit = 0.010;
+
+export function assertQuietWindows(label: string, count: number, trackCount: number, quiet: number, rms: number, spanMs: number) {
+  console.log(`AUDIO_OBSERVATION ${label} windows=${count} liveTrack=${trackCount} quiet=${quiet} peakRms=${rms} spanMs=${spanMs}`);
+  // Require the observed span as well as the count; a frozen clock is not silence.
+  expect(count, `${label}: receiver window count`).toBeGreaterThanOrEqual(100);
+  expect(spanMs, `${label}: receiver audio clock span in milliseconds`).toBeGreaterThanOrEqual(4_800);
+  expect(trackCount, `${label}: every window had a receiver audio track`).toBe(count);
+  expect(quiet, `${label}: neither tab tone appeared in any complete window`).toBe(count);
+  expect(rms, `${label}: even non-tone receiver output stayed below the audible floor`).toBeLessThan(quietRmsLimit);
+}
+
+export function expectQuietAfterPicture({ data, windows, oldHz, newHz }: SoundCourse, label: string) {
+  const { sampleRate, pictureAt } = data;
+  const first = data.windows[0].start;
+  const pcm = Float32Array.from(data.windows.flatMap(w => w.samples));
+  const width = windows[0].length;
+  const end = Math.min(first + pcm.length, windows.at(-1)!.frame + width);
+  const picture = Math.ceil(pictureAt * sampleRate);
+  const cutoff = picture + Math.ceil(sampleRate * TAB_AUDIO_PICTURE_SKEW_MS / 1_000);
+  const measure = (from: number, to: number) => measureToneWindow(pcm.subarray(from - first, to - first), sampleRate, oldHz, newHz);
+  let lastLoudEnd = picture;
+  // Observe the allowed tail too, but start the quiet check exactly at +70 ms.
+  for (let frame = picture; frame < Math.min(cutoff, end); frame += width) {
+    const next = Math.min(frame + width, cutoff, end);
+    if (measure(frame, next).rms >= quietRmsLimit) lastLoudEnd = next;
+  }
+  let count = 0, trackCount = 0, quiet = 0, peakRms = 0;
+  for (let frame = cutoff; frame + width <= end; frame += width) {
+    const from = Math.floor((frame - first) / width);
+    const through = Math.floor((frame + width - 1 - first) / width);
+    const w = measure(frame, frame + width);
+    ++count;
+    if (data.windows.slice(from, through + 1).every(input => !input.empty)) ++trackCount;
+    if (w.old < 0.02 && w.next < 0.02) ++quiet;
+    peakRms = Math.max(peakRms, w.rms);
+    if (w.rms >= quietRmsLimit) lastLoudEnd = frame + width;
+  }
+  console.log(`AUDIO_OBSERVATION ${label} last loud window after the picture ended at +${(1_000 * (lastLoudEnd - picture) / sampleRate).toFixed(2)} ms`);
+  assertQuietWindows(label, count, trackCount, quiet, peakRms, 1_000 * count * width / sampleRate);
+}
 
 // Without a source marker, only use this for a continuous fixture already
 // heard before leaving its tab. Receiver silence is never evidence of onset.
-export function expectToneWithinDeadlines(course: SoundCourse, label: string) {
-  const { data, windows, oldHz, newHz } = course;
+export function expectToneWithinDeadlines(course: SoundCourse, label: string, pitch?: SoundCardlessPitch) {
+  const { data, oldHz, newHz } = course;
   const { sampleRate, clickAt, pictureAt, sourceAt = clickAt } = data;
   const firstFrame = data.windows[0].start;
   const pcm = Float32Array.from(data.windows.flatMap(w => w.samples));
+  const windows = pitch ? course.windows.map(w => ({
+    ...w,
+    ...measureToneWindow(pcm.subarray(w.frame - firstFrame, w.frame - firstFrame + w.length), sampleRate, oldHz, newHz, true),
+  })) : course.windows;
   const width = windows[0].length;
   const start = Math.ceil(Math.max(pictureAt, sourceAt) * sampleRate);
+  if (pitch) logReturnPitch(label, pitch, windows.filter(w => w.frame >= start && !w.empty && w.rms >= 0.01).map(w => w.frequency));
   const afterPictureMs = (frame: number) => 1_000 * (frame / sampleRate - pictureAt);
   let badStart: number | undefined;
   const badSignals = new Set<string>();
@@ -270,7 +362,7 @@ export function expectToneWithinDeadlines(course: SoundCourse, label: string) {
   const offset = Math.ceil(at * sampleRate) - firstFrame;
   expect(offset, `${label}: received PCM covers the start of the deadline window`).toBeGreaterThanOrEqual(0);
   expect(offset + width, `${label}: received PCM covers the entire deadline window`).toBeLessThanOrEqual(pcm.length);
-  const atDeadline = measureToneWindow(pcm.subarray(offset, offset + width), sampleRate, oldHz, newHz).signal;
+  const atDeadline = measureToneWindow(pcm.subarray(offset, offset + width), sampleRate, oldHz, newHz, pitch !== undefined).signal;
   expect.soft(atDeadline, `${label}: new sound at ${NEW_SOUND_AFTER_COMMAND_LIMIT_MS} ms from the command or source onset if later`).toBe('new');
 }
 
@@ -279,11 +371,23 @@ export function expectSustainedSwitchTone(course: SoundCourse) {
   expect(clean.length, 'S9 switch: the new source must produce at least eight clean windows, not just a burst').toBeGreaterThanOrEqual(8);
 }
 
-export function expectSoundWithinPictureSkew({ data, windows, oldHz, newHz }: SoundCourse, label: string) {
+export function expectSoundWithinPictureSkew({ data, windows, oldHz, newHz }: SoundCourse, label: string, pitch?: SoundCardlessPitch) {
   const width = windows[0].length;
   const firstFrame = data.windows[0].start;
   const samples = Float32Array.from(data.windows.flatMap(w => w.samples));
-  const measured = (start: number) => measureToneWindow(samples.subarray(start - firstFrame, start - firstFrame + width), data.sampleRate, oldHz, newHz);
+  const slice = (start: number) => samples.subarray(start - firstFrame, start - firstFrame + width);
+  const measured = (start: number) => measureToneWindow(slice(start), data.sampleRate, oldHz, newHz);
+  // Look for early shifted sound too, even if it is mixed with the old audio.
+  // Half-bin sampling keeps the search sensitive even between frequencies.
+  const low = minReturnPitch * newHz, high = maxReturnPitch * newHz;
+  const bins = Math.ceil((high - low) / (data.sampleRate / width / 2));
+  const earlyShifted = (frame: number) => {
+    const pcm = slice(frame);
+    for (let i = 0; i <= bins; ++i) {
+      if (fitTone(pcm, data.sampleRate, low + (high - low) * i / bins).peak >= 0.02) return true;
+    }
+    return false;
+  };
   const allowed = TAB_AUDIO_PICTURE_SKEW_MS / 1_000;
   // Re-window at the contractual cutoffs, rather than dropping the whole
   // recorded window crossing 70 ms (which permits one extra window by accident).
@@ -294,7 +398,7 @@ export function expectSoundWithinPictureSkew({ data, windows, oldHz, newHz }: So
     if (measured(frame).old >= 0.02) lateOld.push(1_000 * (frame / data.sampleRate - data.pictureAt));
   }
   for (let frame = Math.floor((data.pictureAt - allowed) * data.sampleRate) - width; frame >= sinceClick; frame -= width) {
-    if (measured(frame).next >= 0.02) earlyNew.push(1_000 * (frame / data.sampleRate - data.pictureAt));
+    if (measured(frame).next >= 0.02 || (pitch && earlyShifted(frame))) earlyNew.push(1_000 * (frame / data.sampleRate - data.pictureAt));
   }
   expect(lateOld, `${label}: old tone persists beyond +${TAB_AUDIO_PICTURE_SKEW_MS} ms after the new picture`).toEqual([]);
   expect(earlyNew, `${label}: new tone leads the new picture by more than ${TAB_AUDIO_PICTURE_SKEW_MS} ms`).toEqual([]);

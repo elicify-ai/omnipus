@@ -1787,7 +1787,7 @@ func (h *BrowserWSHandler) onHandoverNotice(n browser.HandoverNotice) error {
 			Timestamp:     time.Now().UTC(),
 		}); err != nil {
 			slog.Warn("browser-ws: browser handover notice transcript write failed",
-				"session_id", chatSessionID, "error", err)
+				"session_id", chatSessionID, "error", browserLogValue(err.Error()))
 			notSaved = errors.New("the request could not be saved in the chat")
 		}
 	} else {

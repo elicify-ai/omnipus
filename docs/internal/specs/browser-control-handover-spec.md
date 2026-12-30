@@ -1,3 +1,5 @@
+Status: Superseded
+
 # Feature Specification: Browser control handover without turn cancellation
 
 **Created**: 2026-09-09

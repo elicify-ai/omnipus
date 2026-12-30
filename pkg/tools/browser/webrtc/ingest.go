@@ -456,7 +456,7 @@ func describeSDPCandidates(sdp string) string {
 	if total == 0 {
 		return "none"
 	}
-	parts := make([]string, 0, len(order)+1)
+	parts := make([]string, 0, len(order))
 	for _, typ := range order {
 		parts = append(parts, fmt.Sprintf("%s=%d", typ, counts[typ]))
 	}
