@@ -168,9 +168,15 @@ func (te *TaskExecutor) executeTaskRun(
 		prompt = instruction
 	}
 	redirect := redirectAnswerFrom(ctx)
+	check, release := te.approvalTask(t.ID, taskSessionID)
+	defer release()
 	for {
 		state.turns++
 		resp, err := turn(prompt)
+		if te.heldRunEnd(ctx, taskExecutionFor(ctx, taskSessionID)) == heldRunLive &&
+			te.settleApprovalTaskProblem(t, taskSessionID, run, check.failure()) {
+			return ""
+		}
 		// CA ruling Q1 A: a redirect's one answering turn is the whole
 		// continuation; the task then ends as the redirect's Stop would have.
 		// A stopped answering turn is a Stop (or a new redirect) of its own
@@ -372,7 +378,10 @@ func (te *TaskExecutor) finishRunTurn(
 
 	te.saveRunTurnAnswer(t, taskSessionID, resp, sessStore, state)
 
-	current, lerr := te.store.Get(t.ID)
+	current, lerr, live := te.readTaskAfterRunTurn(ctx, t, taskSessionID, run)
+	if !live {
+		return runStepEnded, "", ""
+	}
 	if lerr != nil {
 		logger.WarnCF("task_executor", "Could not re-read task after execution",
 			map[string]any{"task_id": t.ID, "error": lerr.Error()})

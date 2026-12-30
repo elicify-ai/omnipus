@@ -213,9 +213,9 @@ const (
 // takeAgain waits until the execution holds a place again. Only placeGranted
 // lets it go on, and stopped is asked once more after every grant, also after
 // one that needed no wait. onQueued runs once, after the execution has joined
-// the row, only when no place is free. ended and woken (either may be nil)
+// the row, only when no place is free. The wake channels (each may be nil)
 // make the wait ask stopped at once.
-func (p *runPlace) takeAgain(stopped func() bool, onQueued func(), ended, woken <-chan struct{}) placeAnswer {
+func (p *runPlace) takeAgain(stopped func() bool, onQueued func(), ended, woken, taskEnded <-chan struct{}) placeAnswer {
 	if p == nil {
 		return placeGranted
 	}
@@ -246,6 +246,7 @@ func (p *runPlace) takeAgain(stopped func() bool, onQueued func(), ended, woken 
 			return grantedUnless(stopped)
 		case <-ended:
 		case <-woken:
+		case <-taskEnded:
 		case <-recheck.C:
 			p.pool.refillPlaces()
 		}
@@ -283,26 +284,85 @@ func (al *AgentLoop) askWithPlaceGivenBack(ctx context.Context, sessionID, turnI
 	waitCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	defer context.AfterFunc(al.inboundRunContext(), cancel)()
+	ts := turnStateFromContext(ctx)
+	var check *approvalTaskCheck
+	var taskEnded <-chan struct{}
+	if run != nil && al.taskExecutor != nil {
+		var release func()
+		check, release = al.taskExecutor.approvalTask(run.TaskID, run.ID)
+		taskEnded = check.ended.Done()
+		defer release()
+		defer check.beginWait()()
+		defer context.AfterFunc(check.ended, func() {
+			problem := check.failure()
+			// A status change keeps an already-open helper card as before;
+			// the run stands down and the answer below cannot start the step.
+			// A deleted or unreadable task withdraws every card.
+			if problem != nil && (problem.err != nil || ts.transcriptSessionID == run.ID) {
+				cancel()
+			}
+		})()
+		if check.failure() != nil {
+			ts.requestHardAbort()
+			return false, "cancel"
+		}
+	}
 	approved, denialReason = ask(waitCtx)
 	al.abortOnSessionStop(ctx, approved, denialReason, sessionID, turnID)
-	if !gaveBack || denialReason == "restart" || al.isStopping() { // a closing gateway goes on with nothing
+	if check != nil && check.failure() != nil {
+		ts.requestHardAbort()
+		return false, "cancel"
+	}
+	if denialReason == "restart" || al.isStopping() { // a closing gateway goes on with nothing
+		return approved, denialReason
+	}
+	if !gaveBack {
+		if approved && check != nil && check.awaitRead(waitCtx, al.stopping()) == nil {
+			ts.requestHardAbort()
+			return false, "cancel"
+		}
 		return approved, denialReason
 	}
 
-	ts := turnStateFromContext(ctx)
 	// A Stop is accepted on the execution before it reaches the turn's flags,
 	// and a freed place can wake this wait in between: ask both.
 	stopAccepted := func() bool { return ts.stopReached() || executionStopPending(ts.opts.executionDisposition) }
 	// A shutdown ends only the wait in the row: a free place is taken as usual.
 	queued := false
-	stopped := func() bool { return ctx.Err() != nil || stopAccepted() || queued && al.isStopping() }
+	stopped := func() bool {
+		return ctx.Err() != nil || stopAccepted() || queued && al.isStopping() || check != nil && check.ended.Err() != nil
+	}
 	onQueued := func() {
-		queued = true
-		if approved {
+		if !queued && approved {
 			al.noteApprovedStepQueued(run.ID, run.AgentID)
 		}
+		queued = true
 	}
-	if place.takeAgain(stopped, onQueued, waitCtx.Done(), ts.cancelWake()) == placeGranted || !approved {
+	for place.takeAgain(stopped, onQueued, waitCtx.Done(), ts.cancelWake(), taskEnded) == placeGranted {
+		if check == nil || !approved {
+			return approved, denialReason
+		}
+		// Queue in answer order, then read the task even on an immediate grant:
+		// a Yes can beat the next scheduled check after deletion.
+		current, retry, _ := check.inspect()
+		if current != nil && !stopped() {
+			return approved, denialReason
+		}
+		if !retry || stopped() {
+			break
+		}
+		// A read first failed at the grant. Do not hold a place during its
+		// retry; enter the answered queue again only if the task recovers.
+		place.giveBack()
+		if check.awaitRead(waitCtx, al.stopping()) == nil {
+			break
+		}
+	}
+	if check != nil && check.failure() != nil {
+		ts.requestHardAbort()
+		return false, "cancel"
+	}
+	if !approved {
 		return approved, denialReason
 	}
 	switch {
@@ -402,25 +462,30 @@ func (al *AgentLoop) taskRunAbove(sessionID string) *session.UnifiedMeta {
 // noteApprovedStepQueued saves approvedStepQueuedNotice in the run's chat and
 // shows it to anyone watching. A failed save is logged; the step still runs.
 func (al *AgentLoop) noteApprovedStepQueued(sessionID, agentID string) {
+	al.noteApprovalWaitInChat(sessionID, agentID, approvedStepQueuedNotice, "queued")
+}
+
+// noteApprovalWaitInChat emits the same system line live and on replay.
+func (al *AgentLoop) noteApprovalWaitInChat(sessionID, agentID, notice, kind string) {
 	entry := session.TranscriptEntry{
 		ID: uuid.NewString(), Type: session.EntryTypeSystem, Role: "system",
-		Content: approvedStepQueuedNotice, AgentID: agentID, Timestamp: time.Now().UTC(),
+		Content: notice, AgentID: agentID, Timestamp: time.Now().UTC(),
 		ViewMembership: session.ViewMembershipChat,
 	}
 	store := al.ResolveSessionStore(sessionID)
 	if store == nil {
-		logger.WarnCF("agent", "approval: the line about the queued step could not be saved",
+		logger.WarnCF("agent", "approval: the line about the wait could not be saved",
 			map[string]any{"session_id": sessionID, "reason": "transcript store unavailable"})
 		return
 	}
 	if err := store.AppendTranscriptStrict(sessionID, entry); err != nil {
-		logger.WarnCF("agent", "approval: the line about the queued step could not be saved",
+		logger.WarnCF("agent", "approval: the line about the wait could not be saved",
 			map[string]any{"session_id": sessionID, "error": err.Error()})
 		return
 	}
 	stamp := entry.Timestamp.Format(time.RFC3339Nano)
-	al.emitEvent(EventKindError, EventMeta{SessionKey: sessionID, TracePath: "approval.queued"}, ErrorPayload{
-		Stage: "approval_queued", SessionID: sessionID, Message: entry.Content,
+	al.emitEvent(EventKindError, EventMeta{SessionKey: sessionID, TracePath: "approval." + kind}, ErrorPayload{
+		Stage: "approval_" + kind, SessionID: sessionID, Message: entry.Content,
 		ChatNotice: &generated.ReplayMessageFrame{
 			Type: string(generated.WsFrameTypeReplayMessage), SessionId: sessionID,
 			Id: &entry.ID, Role: entry.Role, Content: entry.Content, AgentId: &entry.AgentID, Timestamp: &stamp,

@@ -84,6 +84,7 @@ type TaskExecutor struct {
 	planeExpected bool
 	mu            sync.Mutex
 	running       map[string]*taskSlot
+	approvalTasks map[string]*approvalTaskCheck // by run session; guarded by mu
 	// dispatchSema is the ONLY concurrency gate on task dispatch. It bounds
 	// the total number of concurrently dispatched tasks across all agents and
 	// resolves from the single central authority
@@ -2114,6 +2115,14 @@ func (al *AgentLoop) processTaskDirect(
 
 	if taskChatID == "" {
 		taskChatID = "task:" + sessionKey
+	}
+	if taskID := tools.ToolRunningTaskID(taskCtx); taskID != "" && al.taskExecutor != nil {
+		check, release := al.taskExecutor.approvalTask(taskID, taskChatID)
+		defer release()
+		var cancel context.CancelFunc
+		taskCtx, cancel = context.WithCancel(taskCtx)
+		defer cancel()
+		defer context.AfterFunc(check.ended, cancel)()
 	}
 
 	// Fix C: a task assigned to a subagent_3p (external-CLI) worker must
