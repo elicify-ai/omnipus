@@ -11,8 +11,6 @@ import (
 	"io"
 	"path/filepath"
 	"strings"
-
-	"github.com/elicify-ai/omnipus/pkg/fspolicy"
 )
 
 // answerFileMaxBytes is the per-file limit of an answer's files (TD-3): the
@@ -83,7 +81,7 @@ func (t *SendFileTool) resolveAnswerPath(ctx context.Context, raw string) (answe
 	if err != nil {
 		return answerPathFile{}, fmt.Errorf("the file access rules could not be read: %w", err)
 	}
-	handle, err := resolveAutoCheckedPath(ctx, policy, t.Name(), FSOpSend, raw, t.allowPaths, fspolicy.PathGrantAccessRead)
+	handle, err := ResolvePathAllowingPatterns(ctx, policy, t.Name(), "", FSOpSend, raw, t.allowPaths)
 	if err != nil {
 		return answerPathFile{}, fmt.Errorf("the file is outside what you may send: %w", err)
 	}
@@ -103,7 +101,7 @@ func (t *SendFileTool) resolveAnswerPath(ctx context.Context, raw string) (answe
 		return answerPathFile{}, fmt.Errorf("the file path could not be resolved: %w", err)
 	}
 	open := func() (io.ReadCloser, error) {
-		h, err := resolveAutoCheckedPath(ctx, policy, t.Name(), FSOpSend, raw, t.allowPaths, fspolicy.PathGrantAccessRead)
+		h, err := ResolvePathAllowingPatterns(ctx, policy, t.Name(), "", FSOpSend, raw, t.allowPaths)
 		if err != nil {
 			return nil, fmt.Errorf("the file is outside what you may send: %w", err)
 		}

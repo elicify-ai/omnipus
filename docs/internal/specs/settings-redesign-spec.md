@@ -2,6 +2,8 @@ Status: Approved
 
 ADR: none — no open design decision. The founder settled the design in the wireframe answers (S-Q1 to S-Q14, #1096 Q1 to Q4). The contract shapes this spec needs, including the B4 choice, are architect decisions recorded in "Contract Changes" below. One existing ADR needs a dated correction because of S-Q11 B: [ADR-022 — Re-auth Consent Gate: Credential-Vault Scope Expansion to v0.1.0](../architecture/ADR-022-credential-vault-reauth.md) (see FQ-2 and DOC-012).
 
+**Correction 2026-12-28:** the settings `tools.exec.enable_proxy` ("Network proxy for shell commands") and `sandbox.allow_network_outbound` were removed, because neither had an effect. Every row, scenario and requirement below that names one of them no longer applies, including that part of FR-036. An older `config.json` that still holds them loads, and the keys are ignored.
+
 # Feature Specification: Settings redesign (page G)
 
 **Created**: 2026-11-20
