@@ -270,7 +270,7 @@ func TestReconcileStuckTasksEndsItsGoalRecord_GOALFR015(t *testing.T) {
 		"reconcileStuckTasks writes a terminal status to every task a crash left in_progress, so it "+
 			"must end their goal records too. CancelReason is empty here (a crash is not a user "+
 			"Stop), which is what makes the ending `exhausted` rather than `cleared`.")
-	assert.Contains(t, rec.TerminalReason, "interrupted",
+	assert.Equal(t, "owning task reached failed: Omnipus restarted before this task was finished, so the task was stopped. Start it again to run it from the beginning.", rec.TerminalReason,
 		"the record must retain WHY it ended — the reconciler's own reason text, not a generic one")
 }
 

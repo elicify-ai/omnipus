@@ -168,9 +168,15 @@ func (te *TaskExecutor) executeTaskRun(
 		prompt = instruction
 	}
 	redirect := redirectAnswerFrom(ctx)
+	check, release := te.approvalTask(t.ID, taskSessionID)
+	defer release()
 	for {
 		state.turns++
 		resp, err := turn(prompt)
+		if te.heldRunEnd(ctx, taskExecutionFor(ctx, taskSessionID)) == heldRunLive &&
+			te.settleApprovalTaskProblem(t, taskSessionID, run, check.failure()) {
+			return ""
+		}
 		// CA ruling Q1 A: a redirect's one answering turn is the whole
 		// continuation; the task then ends as the redirect's Stop would have.
 		// A stopped answering turn is a Stop (or a new redirect) of its own
@@ -372,7 +378,10 @@ func (te *TaskExecutor) finishRunTurn(
 
 	te.saveRunTurnAnswer(t, taskSessionID, resp, sessStore, state)
 
-	current, lerr := te.store.Get(t.ID)
+	current, lerr, live := te.readTaskAfterRunTurn(ctx, t, taskSessionID, run)
+	if !live {
+		return runStepEnded, "", ""
+	}
 	if lerr != nil {
 		logger.WarnCF("task_executor", "Could not re-read task after execution",
 			map[string]any{"task_id": t.ID, "error": lerr.Error()})
@@ -573,6 +582,13 @@ func (te *TaskExecutor) adjudicateRunClaim(
 	}
 	if err := te.recordRunClaim(t, taskSessionID, generated.GoalLatestClaimStatusMet, evidence); err != nil {
 		return te.pauseRunForGoalError(t, taskSessionID, err)
+	}
+
+	// A Stop accepted since the worker's turn ended found no turn to cancel, so
+	// it is asked for here, after everything above was read from disk.
+	if executionStopPending(taskExecutionFor(ctx, taskSessionID)) {
+		te.runGoesOnAfterHold(t, taskSessionID, run, heldRunStopped)
+		return runStepEnded, "", ""
 	}
 
 	var result JudgeCriteriaResult
@@ -986,7 +1002,7 @@ func (te *TaskExecutor) endTaskOnAgentReport(
 // person, not as a failure (#2181 F1, CA ruling 21 Dec 2026 16:51Z; founder
 // 21 Dec 2026 16:16Z). The Result text stays reason, unchanged. A person's
 // Stop is told apart the way the existing person-vs-gateway check does
-// (onceRunInterruptedByGatewayStop): not the gateway-stop result, and a
+// (runInterruptedByGatewayStop): not the gateway-stop result, and a
 // person's Stop recorded on the run's lifecycle record (runStopRecorded). A
 // turn cancelled with no recorded Stop, or stopped by an agent, ends as
 // before, with no cancel reason (CA ruling 21 Dec 2026 21:05Z).

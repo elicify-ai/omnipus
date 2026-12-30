@@ -50,9 +50,15 @@ type attentionApprovalSource interface {
 // pendingApprovalMainsFor reads the pending approvals once and assigns each to
 // its main: the approval's own session when that is a main, otherwise the first
 // main ancestor reached through ParentSessionID (a helper's approval blocks its
-// main). store resolves a session's metadata. A nil registry, or a meta that
+// main). getMeta resolves a session's metadata. A nil registry, or a meta that
 // cannot be read mid-walk, marks the result unknown.
-func pendingApprovalMainsFor(reg attentionApprovalSource, getMeta func(string) (*session.UnifiedMeta, error)) pendingApprovalMains {
+//
+// shownIn names the chat that shows the card of a session in a task run ("" =
+// the chat of the run). When the walk reaches the run it goes on from that
+// chat, so the mark is on the main of the chat where the card is.
+func pendingApprovalMainsFor(
+	reg attentionApprovalSource, getMeta func(string) (*session.UnifiedMeta, error), shownIn ...func(string) string,
+) pendingApprovalMains {
 	out := pendingApprovalMains{mains: map[string]struct{}{}}
 	if reg == nil {
 		// A missing approval registry is a wiring fault, never "nothing
@@ -62,6 +68,7 @@ func pendingApprovalMainsFor(reg attentionApprovalSource, getMeta func(string) (
 	}
 	for _, e := range reg.pendingApprovals() {
 		id := e.SessionID
+		atRun := false
 		for depth := 0; id != "" && depth < maxAttentionParentWalk; depth++ {
 			meta, err := getMeta(id)
 			if err != nil || meta == nil {
@@ -70,6 +77,13 @@ func pendingApprovalMainsFor(reg attentionApprovalSource, getMeta func(string) (
 				attentionReadFailures.Add(1)
 				out.unknown = true
 				break
+			}
+			if meta.TaskID != "" && !atRun && len(shownIn) > 0 {
+				atRun = true
+				if chat := shownIn[0](e.SessionID); chat != "" && chat != id {
+					id = chat
+					continue
+				}
 			}
 			if meta.Type == session.SessionTypeMain {
 				out.mains[meta.ID] = struct{}{}
@@ -140,7 +154,7 @@ func (a *restAPI) pendingApprovalMains() pendingApprovalMains {
 			return nil, fmt.Errorf("session %q: no store: %w", id, os.ErrNotExist)
 		}
 		return store.GetMeta(id)
-	})
+	}, a.agentLoop.AskApprovalSessionFor)
 }
 
 // mainNeedsAttention computes needs_attention for one session. It returns nil
