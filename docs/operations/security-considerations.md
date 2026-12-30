@@ -32,7 +32,7 @@ have no port limit.
 
 This means an agent calling `bash` with `npx vite --host 0.0.0.0 --port 5173` will
 fail at the bind syscall, regardless of the agent's tool policy. The only
-legal way for an agent to expose a website is through the `web_serve` tool,
+legal way for an agent to expose a website is through the `serve_web` tool,
 which auto-picks a port from the allow-listed range and routes traffic
 through `/preview/<agent>/<token>/` with the bearer-token contract above.
 
@@ -41,7 +41,7 @@ this enforcement is silently inactive. The gateway probes runtime capability
 at boot via `probeLandlockABIPlatform()` (`pkg/sandbox/sandbox_linux.go:132`).
 In `/health`, `landlock_enforced` describes the file rules, not the port rules:
 an older kernel can enforce files without enforcing ports. Operators on such
-kernels still get tool-layer port-range validation (the `web_serve` tool
+kernels still get tool-layer port-range validation (the `serve_web` tool
 refuses out-of-range ports), but a shell-spawned process can technically bind
 anywhere. Plan to upgrade to kernel
 6.8+ for the full enforcement story.
@@ -55,7 +55,7 @@ On Linux kernels with Landlock ABI v4 (kernel 6.8 and later for the gateway's te
 - **`{53, 80, 443}`** — DNS, HTTP, HTTPS. Defined as `sandbox.DefaultConnectPorts` in `pkg/sandbox/sandbox.go`.
 - **`cfg.Sandbox.DevServerPortRange`** — every port in the configured range (default `[18000, 18999]`). Lets children connect back to gateway-owned dev servers and other agents' running web_serve sessions.
 - **Omnipus's own service ports** — the gateway port and, if configured, the port for browser video and the one for the sign-in through the platform (`pkg/gateway/sandbox_apply.go::sandboxExtraPorts`).
-- **The egress proxy's own port** — the proxy listens on `127.0.0.1:0`, so the operating system assigns its loopback port when the gateway starts (`pkg/sandbox/egress_proxy.go::NewEgressProxy`; on Linux in enforce mode the listener is reserved at boot, before Landlock restricts binds, in `pkg/sandbox/egress_reserve_linux.go`). That port is not inside the dev-server range, and it is added for `bash` commands, `environment_setup` runs and development servers started by `serve_web`. For a `bash` command in Ask mode it is always added. Under Auto-approve it is added only after a network prompt was approved, and that approved command then gets exactly `{53, 80, 443}` plus the proxy port, not the dev-server range. An unapproved Auto command gets no outbound ports at all. Like every rule here it is port-level, so it also matches that port number on other hosts; because the port is random and usually high, the extra exposure is negligible (ADR-092 D8 correction, 2026-11-29).
+- **The egress proxy's own port** — the proxy listens on `127.0.0.1:0`, so the operating system assigns its loopback port when the gateway starts (`pkg/sandbox/egress_proxy.go::NewEgressProxy`; on Linux in enforce mode the listener is reserved at boot, before Landlock restricts binds, in `pkg/sandbox/egress_reserve_linux.go`). That port is not inside the dev-server range, and it is added for `bash` commands, `environment_setup` runs and development servers started by `serve_web`. For a `bash` command in Ask mode it is always added. Under Auto-approve it is added for every command that may run, and that command gets exactly `{53, 80, 443}` plus the proxy port, not the dev-server range. A command that is refused does not start, so it gets no ports at all. Like every rule here it is port-level, so it also matches that port number on other hosts; because the port is random and usually high, the extra exposure is negligible (ADR-092 D8 correction, 2026-11-29).
 
 Any `connect(2)` to a destination port outside that union returns `EACCES` from the kernel. This closes the raw-TCP-egress hole documented as threat **C4** in the insider-pentest report: a child issuing `socket() + connect()` directly (bypassing `HTTP_PROXY` env vars) can no longer reach unauthorised ports — including SSH (22), MySQL (3306), Redis (6379), or arbitrary backdoor channels on uncommon ports such as the redteam test target `127.0.0.1:1`.
 
@@ -63,7 +63,7 @@ Any `connect(2)` to a destination port outside that union returns `EACCES` from 
 
 - A child can still `connect()` to **`192.168.1.1:443`**, **`10.0.0.5:443`**, or **`169.254.169.254:80`** (cloud metadata, on AWS/GCP) — the destination port is allowed for legitimate HTTPS traffic, and the kernel does not inspect the IP.
 - For HTTP clients the **gateway** controls (`pkg/web` search clients, MCP fetches, the skills installer), CIDR-level blocking is enforced by `pkg/security/SSRFChecker` when `cfg.Sandbox.SSRF.Enabled = true`. Operators with a legitimate internal-service requirement add CIDRs to `cfg.Sandbox.EgressAllowCIDRs` (or the SSRF allow_internal list) to bypass the deny.
-- For compiled binaries spawned via `bash` (ADR-036 merged the former `exec`/`workspace_shell`/`workspace_shell_bg` into `bash`; e.g. `curl`, `wget`, custom Go programs), the SSRFChecker does not apply — only the kernel port allow-list does. CIDR-level enforcement for these binaries would require eBPF cgroup `BPF_CGROUP_INET4_CONNECT` and is deferred. Operators concerned about RFC1918 access from compiled children should set `bash`'s tool-policy to `deny` or `ask` (CLAUDE.md hard constraint 6 — `bash` has no feature-flag gate, only an explicit per-agent tool-policy entry) on agents that handle untrusted content.
+- On Linux with the sandbox enforcing, the shell's network proxy blocks requests to internal addresses when applying the public web access policy. To keep an agent that handles untrusted content away from internal addresses altogether, set `bash` to Deny for it.
 
 **Graceful degradation:** on kernels with Landlock ABI < 4 (no `NET_CONNECT_TCP`), the connect rules are computed but ignored by the kernel. The `pkg/security/SSRFChecker` Go-side defence still runs for HTTP clients the gateway controls; raw-TCP egress is unrestricted on these older kernels. Plan to upgrade to kernel 6.8+ for full kernel enforcement.
 
