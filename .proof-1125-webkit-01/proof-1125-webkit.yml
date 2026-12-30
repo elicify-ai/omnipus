@@ -1,0 +1,106 @@
+# Trial workflow only. Operator installs at .github/workflows/proof-1125-webkit.yml
+# on fix/1125-playwright-20261230. This must not land on the release branch.
+name: Proof 1125 - WebKit A/B
+on:
+  push:
+    branches: [fix/1125-playwright-20261230]
+    paths:
+      - '.github/workflows/proof-1125-webkit.yml'
+      - '.proof-1125-webkit-01/**'
+permissions:
+  contents: read
+env:
+  PIN: dbec1bfaf00899cda2df5d41e3399e7003d2d88f
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 38
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.PIN }}
+          path: pinned-source
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: pinned-source/go.mod
+      - name: Build the release SPA and gateway once
+        shell: bash
+        run: |
+          bash .proof-1125-webkit-01/run.sh build "$GITHUB_WORKSPACE/pinned-source" \
+            "$RUNNER_TEMP/1125-build-$GITHUB_RUN_ATTEMPT" "$RUNNER_TEMP/1125-binary-$GITHUB_RUN_ATTEMPT"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: webkit-gateway-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/1125-binary-${{ github.run_attempt }}/
+          if-no-files-found: error
+          compression-level: 1
+  measure:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 38
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+    env:
+      PART: ${{ matrix.part }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.PIN }}
+          path: pinned-source
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - uses: actions/download-artifact@v7
+        with:
+          name: webkit-gateway-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/1125-binary
+      - name: Run alternating pairs, one WebKit worker
+        timeout-minutes: 35
+        shell: bash
+        run: |
+          chmod +x "$RUNNER_TEMP/1125-binary/"{omnipus-ci,chat-history-fixture.test,chat-history-seed}
+          receipt="$RUNNER_TEMP/1125-receipt-$PART-$GITHUB_RUN_ATTEMPT.log"
+          rc=0
+          bash .proof-1125-webkit-01/run.sh part "$GITHUB_WORKSPACE/pinned-source" \
+            "$RUNNER_TEMP/1125-part-$PART-$GITHUB_RUN_ATTEMPT" "$RUNNER_TEMP/1125-binary" "$PART" \
+            >"$receipt" 2>&1 || rc=$?
+          grep -E '^([0-9a-f]{64} |(ENV|SOURCE|STEP|BROWSER|LAUNCH|HOST-LIBSOUP|REPEAT|CASE|OTHER-FAIL|SUMMARY|UNMEASURED|DIAGNOSTIC) |libsoup)' "$receipt" || true
+          printf 'measurement_exit=%d\n' "$rc"
+          exit "$rc"
+      - name: Preserve classified results even when a test is red
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: webkit-part-${{ github.run_attempt }}-${{ matrix.part }}
+          path: |
+            ${{ runner.temp }}/1125-receipt-${{ matrix.part }}-${{ github.run_attempt }}.log
+            ${{ runner.temp }}/1125-part-${{ matrix.part }}-${{ github.run_attempt }}/output/r*-*/classified.json
+          if-no-files-found: error
+  summary:
+    needs: measure
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: webkit-part-${{ github.run_attempt }}-*
+          path: ${{ runner.temp }}/1125-results
+      - name: Report both full denominators (missing parts make the measurement incomplete)
+        if: always()
+        run: python3 -I .proof-1125-webkit-01/report.py summary "$RUNNER_TEMP/1125-results" 1 40
