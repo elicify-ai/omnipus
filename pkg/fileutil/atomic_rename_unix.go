@@ -21,12 +21,12 @@ func renameReplacingDurable(tmpPath, path string) error {
 
 // syncParentDir persists the rename's directory entry. Both the open and the
 // sync are returned; neither is warned and ignored.
-func syncParentDir(dir string) error {
+func syncParentDir(dir string, confirm func(*os.File) error) error {
 	dirFile, err := os.Open(dir)
 	if err != nil {
 		return fmt.Errorf("fileutil: open dir for sync %q: %w", dir, err)
 	}
-	syncErr := dirFile.Sync()
+	syncErr := confirm(dirFile)
 	closeErr := dirFile.Close()
 	if syncErr != nil || closeErr != nil {
 		return fmt.Errorf("fileutil: sync dir after rename %q: %w", dir, errors.Join(syncErr, closeErr))
