@@ -149,12 +149,12 @@ function renderPanel(task: Task) {
 
 const START = new Date(2026, 6, 20, 9, 0, 0)
 
-function renderCalendar(task: Task | null) {
+function renderCalendar(task: Task | null, onOpenChange: (open: boolean) => void = vi.fn()) {
   return render(
     <QueryClientProvider client={makeClient()}>
       <CalendarEventSlideOver
         open
-        onOpenChange={vi.fn()}
+        onOpenChange={onOpenChange}
         workspaceId="ws-1"
         initialDate={START}
         selectedOccurrenceMs={null}
@@ -247,8 +247,9 @@ describe('#2305 ask-before-steps rows', () => {
     const box = await screen.findByRole('checkbox', { name: new RegExp(`^${BOX_NAME}$`, 'i') })
     expect(box).not.toBeChecked()
     fireEvent.click(box)
-    expect(api.updateTask).toHaveBeenCalledWith('task-ask-1', { ask_before_approval_steps: true })
     expect(box).toBeChecked()
+    // React Query starts the request after the click; keep its response held until the lock is checked.
+    await waitFor(() => expect(api.updateTask).toHaveBeenCalledExactlyOnceWith('task-ask-1', { ask_before_approval_steps: true }))
     expect(
       box.hasAttribute('disabled'),
       'TaskDetailPanel td-ask-before-steps must be locked while the save runs',
@@ -317,14 +318,32 @@ describe('#2305 ask-before-steps rows', () => {
 })
 
 describe('#2305 ask-before-steps calendar and task updates', () => {
-  it('CalendarEventSlideOver leaves ask_before_approval_steps out of an unchanged save', async () => {
-    renderCalendar(calendarTask(true))
+  it('CalendarEventSlideOver closes without a write when nothing changed', async () => {
+    const onOpenChange = vi.fn()
+    renderCalendar(calendarTask(true), onOpenChange)
     const box = await screen.findByRole('checkbox', { name: new RegExp(`^${BOX_NAME}$`, 'i') })
     expect(box).toBeChecked()
+    const saveButton = screen.getByRole('button', { name: /^save$/i })
+    expect(saveButton).toBeEnabled()
+    expect(onOpenChange).not.toHaveBeenCalled()
+    await act(async () => { fireEvent.click(saveButton) })
+    expect(onOpenChange).toHaveBeenCalledExactlyOnceWith(false)
+    expect(api.updateTask).not.toHaveBeenCalled()
+    expect(api.createTask).not.toHaveBeenCalled()
+  })
+
+  it('CalendarEventSlideOver saves only the new title when the box is unchanged', async () => {
+    const onOpenChange = vi.fn()
+    renderCalendar(calendarTask(true), onOpenChange)
+    const box = await screen.findByRole('checkbox', { name: new RegExp(`^${BOX_NAME}$`, 'i') })
+    expect(box).toBeChecked()
+    const title = 'Revised weekly report'
+    fireEvent.change(screen.getByLabelText(/title/i), { target: { value: title } })
+    expect(box).toBeChecked()
     fireEvent.click(screen.getByRole('button', { name: /^save$/i }))
-    await waitFor(() => expect(api.updateTask).toHaveBeenCalledTimes(1))
-    const sent = vi.mocked(api.updateTask).mock.calls[0][1] as unknown as Record<string, unknown>
-    expect(Object.prototype.hasOwnProperty.call(sent, 'ask_before_approval_steps')).toBe(false)
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledExactlyOnceWith(false))
+    expect(vi.mocked(api.updateTask).mock.calls).toStrictEqual([['task-cal-1', { title }]])
+    expect(api.createTask).not.toHaveBeenCalled()
   })
 
   it('CalendarEventSlideOver sends ask_before_approval_steps true when ticked before saving', async () => {
@@ -334,9 +353,9 @@ describe('#2305 ask-before-steps calendar and task updates', () => {
     fireEvent.click(box)
     expect(box).toBeChecked()
     fireEvent.click(screen.getByRole('button', { name: /^save$/i }))
-    await waitFor(() => expect(api.updateTask).toHaveBeenCalledTimes(1))
-    const sent = vi.mocked(api.updateTask).mock.calls[0][1] as unknown as Record<string, unknown>
-    expect(sent.ask_before_approval_steps).toBe(true)
+    await waitFor(() => expect(vi.mocked(api.updateTask).mock.calls).toStrictEqual([
+      ['task-cal-1', { ask_before_approval_steps: true }],
+    ]))
   })
 
   it('TaskDetailPanel sends ask_before_approval_steps false when the box is ticked off', async () => {
@@ -372,12 +391,10 @@ describe('#2305 ask-before-steps calendar and task updates', () => {
       'Calendar ces-ask-before-steps must show unticked at once after the click',
     ).toBe('false')
     fireEvent.click(screen.getByRole('button', { name: /^save$/i }))
-    await waitFor(() => expect(api.updateTask).toHaveBeenCalledTimes(1))
-    const sent = vi.mocked(api.updateTask).mock.calls[0][1] as unknown as Record<string, unknown>
-    expect(
-      sent.ask_before_approval_steps,
+    await waitFor(() => expect(
+      vi.mocked(api.updateTask).mock.calls,
       'Calendar ces-ask-before-steps must send ask_before_approval_steps false when ticked off',
-    ).toBe(false)
+    ).toStrictEqual([['task-cal-1', { ask_before_approval_steps: false }]]))
   })
 
   it('CalendarEventSlideOver new entry with the box sends ask_before_approval_steps true', async () => {
