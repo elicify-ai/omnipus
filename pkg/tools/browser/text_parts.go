@@ -237,7 +237,7 @@ func (c tabCall) pageError(sessionID, tool string, err error) string {
 		if dlg := c.mgr.PendingDialogOnTab(sessionID, c.tab); dlg != nil {
 			return dialogBlockedError(tool, dlg).Error()
 		}
-		return stuckTabError(c.mgr, sessionID, tool).Error()
+		return stuckTabError(c.mgr, sessionID, c.tab, tool).Error()
 	}
 	return withToolName(tool, err)
 }
