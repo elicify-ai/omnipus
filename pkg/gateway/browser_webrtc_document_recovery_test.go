@@ -621,10 +621,11 @@ func (f documentVideoOfferFixture) requirePageFollowed(t *testing.T, cs *browser
 	w, h := float64(picture.Width), float64(picture.Height)
 	const inputEpoch, controlEpoch = 1, 0 // This viewer's first dedicated input connection.
 	reliable := f.openRecoveryInput(t, inputEpoch, controlEpoch)
+	tabID := activeInputTabID2334(t, f.manager, f.panel())
 	for i, gesture := range []struct{ kind, cdp string }{{"mouse_down", "mousePressed"}, {"mouse_up", "mouseReleased"}} {
 		seq := i + 1
 		packet, err := webrtc.EncodeInputPacket(generated.BrowserInputFrame{
-			Type: "browser_input", Kind: gesture.kind, Button: &button, X: &x, Y: &y, CaptureWidth: &w, CaptureHeight: &h,
+			Type: "browser_input", Kind: gesture.kind, TabId: tabID, Button: &button, X: &x, Y: &y, CaptureWidth: &w, CaptureHeight: &h,
 			InputEpoch: payloadInt(inputEpoch), ControlEpoch: payloadInt(controlEpoch), ReliableSeq: &seq, GestureBarrier: &seq,
 		})
 		require.NoError(t, err)
