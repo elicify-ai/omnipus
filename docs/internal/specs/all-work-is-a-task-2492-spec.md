@@ -396,3 +396,83 @@ These are acceptance cases, not closure claims. Each row joins a shared solution
 | #2483 | **I2483** Set to-dos from task form, agent and ordinary chat. Reload: real checklist, correct current step and completed count, no synthetic task in tasks/board/retention. |
 | #1083 (inspection only) | **I1083** After Activity eviction, authorized Sessions still exposes the saved history while retained. Opening changes no execution/Stop state (H06); broader Resume behavior is H07/M12, not claimed solved. |
 | #1094 (restore dependency) | **I1094** Conditional R54: restore old backup and run §5's B3 conversation/occurrence and publication tests; this is not a claim about unrelated backup features. |
+
+## 12. Acceptance and test plan
+
+Tests below are planned, not executed. Build the first layer before the joined layer. Save failing-first evidence with the exact command, revision, exit and named assertion; keep the positive control and run the same assertion against a planted defect. Count exact task/run/worker effects. Do not rely on sleeps, log absence, mocked success of the unit under test or visibility alone. Capture exact-cut evidence for the joined and hands-on layers. Stop a lane whose requirement is unresolved; never report it as passing or skip its unresolved proof silently. §11 supplies additional issue-specific Given/When/Then cases.
+
+### Layer 1 — Single parts (unit)
+
+| Test | Given / When / Then and representative inputs | Planted defect / oracle |
+|---|---|---|
+| U01 `TestTaskAdmissionEligibility` | With Inbox, Next, assigned and unassigned cards across two agents and mixed priority/ties, tick the drain. Only eligible Next can enter; pick priority then age and at most one per agent per tick. Feed started work to capacity 1 and 2, assert oldest eligible and no special answer queue. | Treat Inbox as eligible or sort the execution queue by card priority; emitted run IDs reveal the error. |
+| U02 `TestTaskQuestionTransition` | Generate exact, old, duplicate and wrong-sender question identities, with Stop before/after answer. A valid answer saves pending wake for the matching generation; no duplicate, refused answer cannot advance, matched state remains readable. | Swap question identity or ignore Stop fence; assertions count transitions and writes. |
+| U03 `TestTaskCriteriaRevisionGate` | With Check on/off, no criteria, explicit criteria and optional command, compare eligible launch and verdict with current/stale revisions. An unchecked command is not executed. An edited list cannot be settled by an old verdict. | Accept an old revision or admit after activation error; spy on actual admission/check count. |
+| U04 `TestTaskEditableFieldAgentToolParity` / `TestWorkObjectAgentToolParity` | Drive registered create/edit controls with each approved field and explicit false, omitted, empty, null, maximum and out-of-range values where defined. Validate clear/reset, authorization and documented exceptions; match tools, form and generated contract. | Omit skill or references in update, or permit disabling inherited approval from a tool. Test checks saved value and exact no-write refusal. |
+| U05 `TestTaskOccurrenceAndAttemptIdentity` | Same date twice, two dates, manual/no-date, skipped overlap, rebinding a retry, storage/read failure. One current occurrence owner; honest failure/unavailable; no new run for the same attempt. R65 behavior conditional. | Rebind the calendar link to newest card chat or reset attempts on boot. Assert exact IDs and attempt count. |
+| U06 `TestTaskCleanupOwnership` | Fixtures: age below/equal/above approved cutoff; shared chat, enabled schedule, parent/child, ordinary chat, active/waiting/blocked work, absent/unreadable refs, reserved artifact. Only approved owned data is eligible; reserved cannot bind. | Invert cutoff or ignore surviving reference; address exact surviving and removed IDs. |
+| U07 `TestWorkflowNameAndPermissions` | Semantic path/field rename including workflow restart, no-op for package-export plan and ordinary planning text. Explicit Allow/Ask/Deny in both policy layers, collisions, sparse overrides; #2488 approval survives. | Let one Deny become Allow or rename package plan; fail on actual effective decision or route shape. |
+| U08 `TestTaskProjectionAndActivity` | Table of raw card/run/lifecycle/occurrence combinations, blank vs unreadable, stop/fail/queue/wait/done, A→B→C, multiple chats and no starter. Assert per-surface labels, actions, counts and opener eligibility. P10/H07 cases conditional. | Treat queued or archived as Running or Done; compare against §9, not implementation output. |
+| U09 `TestCriteriaAndTodosRoundTrip` | Save suggestions and edit title/criterion; preserve user-authored old goal text. Keep task and ordinary-chat checklist distinct through reload. Test Unicode, empty/omitted values, attachment-only messages and order of list items. | Reintroduce a built-in content rule, discard old authored item or save to-dos on a synthetic card. |
+
+### Layer 2 — Joined code paths (integration)
+
+Use real store, admission, routing, verification integration and browser subscriptions where relevant; fake only the model/external process, wall clock or controlled crash point. Use a disposable home and protected fixtures. Exercise normal, negative and recovery branches, not only successful stubs.
+
+| Test | Given / When / Then |
+|---|---|
+| J01 `TestTaskSourcesUseOneAdmission` | Given real task catalog, REST/Board, Calendar, Next drain and workflow sources, when simultaneous eligible requests arrive, then one execution capacity limit applies, each has the right run/chat/authority, and B1.1 and I1275 hold. Run the A→B exchange with one place and the ten-wait/two-place case. Remove one source's admission call as a planted fault. |
+| J02 `TestTaskSingleJudgeAndCheckpoint` | Given checked work on native and each external runtime adapter, when claims, steering and Stop race, then B1.2–B1.4 pass; actual Judge calls are counted, Play reads the saved checkpoint and no stale closure applies. Plant a second Judge call, missing checkpoint and terminal-before-steer cases independently. |
+| J03 `TestTaskAnswerFromSaveThroughWorkerDelivery` | Given a known question recipient and scheduled occurrence, when sending an authorized answer through each supported surface and resuming its worker, then B2 and I2489 pass. Include gateway restart after a/b/c if R46 approved, explicit duplicate, unavailable wake and date races. Plant both dropped handoff and duplicated consumption (not just duplicate transcript). |
+| J04 `TestTaskApprovalDoesNotBecomeTextAnswer` | Given a held permission and ordinary question, when answered, denied, stopped or restarted, then H05 action and origin persist, capacity is returned, the wrong kind cannot answer, and a live old approval is never replayed into a new step. Preserve #2488's separate scheduling/Stop contract and distinguish deliberate restart behavior changes. |
+| J05 `TestTaskRemovalKeepsLiveReferences` | Given shared artifacts and allowed cleanup, when start or reservation wins, reset the process after the reservation, then B4 holds: a surviving run can still open its chat, recurring card stays enabled and only approved records are removed. Check I2335 in two windows and a later reopen. Plant lost reservation and a missing deletion invalidation. |
+| J06 `TestOfflineWorkflowConversionRecovery` | Given a stopped old home and matched fixture counts, when conversion stops at each boundary or restores an old backup, then B3 and B5 hold if R54 approved; fresh setup and old/incomplete formats are distinct. Verify explicit lost Allow entries in the global and per-agent report. Plant early done marker and blind owed-date replay. |
+| J07 `TestWorkflowActivityStartsInVerifiedChat` | Given owner A, starter B and a cold browser, when queuing, admitting, stopping and restarting from verified/no-chat surfaces, then I2093 and H/P/A rows hold, including focus and rejected attribution. Plant a persistent stale starting chat and a false running count. |
+| J08 `TestTaskDeliveryAndPatchOrdering` | Given two views, mixed attachment and text steering, checked activation failure and concurrent PATCH responses, when final turn or save order races, then I2286/I2433/I2400/I2444/I2296 hold. Count real worker input, preserve unrelated committed fields and refuse a stale list. |
+| J09 `TestTaskToolReachabilityAndAuthority` | Given configured permitted and denied agents, when invoking each new/renamed tool and matching person action, then §7 parity/permissions and I2421/I1261 pass. Exercise inactive, missing, unauthorized and historical targets plus optional domain refusal. Plant a registry omission and one role policy omission. |
+| J10 `TestTaskReadPathsAtScale` | Given 5,000 mixed tasks, measure cold and repeated real Board and Activity reads, separating timing and memory. E§9 target: 95 out of 100 under 100 ms for each path on the stated environment; report actual results and failures/unreadable rows. Add only a measured, scoped index if needed; no full in-memory copies by default. Check filtering correctness with known off-board, unrelated-workspace and unreadable rows before trusting timings. |
+| J11 `TestTasksAndGoalsUseOneList` | Given task and `/goal` current/history views, when saving, judging, rejecting stale input and reading the terminal line, then users see one list and authentic evidence; no authored criterion or ordinary goal check disappears. Exercise approval boundaries for optional commands and no command call when off. |
+| J12 `TestCalendarLinksToOwningRun` | Given two dates for a recurring task and manual runs on the same card, when an active run waits through a date, is stopped, or retries, then only its occurrence links to its chat; skipped date has its explanation. Never label an unreadable run Done. Covers I2436, I2443, I1240 and I1559. |
+
+Preserve existing behavior in `pkg/task/run_store_test.go::TestOpenRun_IdempotentSameKey`, `TestOpenRun_DifferentOccurrenceMsAreDistinctRuns`, `pkg/agent/task_executor_adjudicate_claim_test.go::TestTaskExecutor_AdjudicateClaim_FR014_DropsStaleVerdictAfterConcurrentStop` and `pkg/agent/task_external_live_done_r2_test.go::TestR2T2_ExternalTaskTurnEndsWithExactlyOneDone`. Preserve the #2495 browser cases “Escape focuses the exact surviving opener in chat A” and “Escape focuses chat A’s enabled message box when the idle opener is replaced.” #2488's restart approval fixtures distinguish live wait from post-restart behavior; retain the assertions for H05 and document any specifically superseded expected outcome against the approved requirement before updating tests. Do not keep retired-engine implementation assertions masquerading as product coverage.
+
+### Layer 3 — Hands-on on the exact landing candidate
+
+Use a consented real model with an agreed spending stop; record model, commit, screenshots of relevant state, outcome and cost. Independently validate the rows. Setup and a model call alone are not evidence of reachability. If an external runtime or paid path cannot be tried, record it as not tried; do not mark it green. On phone width and by keyboard, also verify state/feedback and focus.
+
+| Case | What a person verifies in the real product |
+|---|---|
+| HN1 — Make and hand over work | Save without an agent/title/criteria; observe Inbox and no execution. Assign and start, and compare agent immediate handoff and Next automatic start. Suggest/edit title and criteria, choose workflow/parent/skill, and tell checked from unchecked. An agent uses its own tools on a small substep rather than creating a task. |
+| HN2 — Wait and answer | Person, calendar and agent start equivalent tasks. Answer distinct fixtures from card, chat and notification, observe same chat/result and all views closing; have one question go to a missing starter's fallback. Deny a permission and observe it as a different control. Start other work while one waits. |
+| HN3 — Calendar and recovery | Wait past the next scheduled date, inspect skip and remaining work, then answer. Compare pre/post-restart cut on supported rows and confirm user Stop is never replayed. Try the approved scheduled-chat setting; read correct chat and history. |
+| HN4 — Chat and Activity | A → B → C, queued/Running/stopped counts, workflow start from another chat and accepted/refused restart, cold reload, old history and same-chat focus. Check open with no pill, eligible recent work only, and no trigger with no eligible work. |
+| HN5 — Steer and settle | Send an attachment and new instruction near completion; inspect one saved result, read it as starter and continue eligible work in its saved chat. Try supported external worker variants with live steering. Test real Stop, Stop All and isolation. |
+| HN6 — Edit, remove and read help | Two windows edit separate fields, inspect stale criteria refusal where editing is allowed, delete while another view is open and reopen cold. Check one goal criteria list on active/finished/historical chat rows. Verify docs direct a person and agent to working controls. |
+
+### Requirement-to-proof trace
+
+Every decided main row and carried H/P/A row is named below. R48's settled subset gets a proof, without approving the open subset. Open table rows have conditional case targets, not build approval. B1–B5, U/J tests, HN cases and I issue proofs are acceptance identifiers, not test runs.
+
+| Requirement IDs | Primary proof |
+|---|---|
+| R01, R02, R03 | J01, B1.1/B1.4, HN1 (task/card/assignment, separate workflow) |
+| R04, R10, R11 | J03/J08/J09, I1011/I2491/I2489, HN2/HN5 |
+| R05, R06 | U03/J02/J11, I2286, HN1 (checked default, no light-type or handoff for a small substep) |
+| R07, R09 | U04/J09, HN1 (connection preserves authorization, same approved form) |
+| R12, R13 | U01/U08, J01, HN1/HN4 (Board vs immediate chat work) |
+| R15, R16, R17, R18, R19, R20, R21, R22, R23 | U03/U04/U09, J08/J11, HN1 and I2483 |
+| R25, R26, R27, R28 | U04/U08/U09, J11/J12, HN1/HN3: scheduled fields only; forbidden fields absent; only trusted app label; plain criteria |
+| R33, R34, R35, R38 | U03/U09, J11, HN1/HN6 |
+| R39, R40 | U04/U07, J09/I1261 (real creator, person and denial branches) |
+| R42, R43, R44, R45, R61 | U02/U05, J03/J04/J12, I2489/I2298, HN2/HN3 |
+| R47, R48 (settled subset), R51 | U06, J05, HN6 (one age, preserve ordinary chat rule) |
+| R53 | U07/J06 (offline portion conditional), J07; keep package Export plan |
+| R55, R56, R57, R58, R60, R62, R63 | §10 process evidence and §11 issue proof; one cut/landing, verified decision before build, compare actual elapsed time with three weeks, confirm rider coverage, file-owner manifest and #2427 ordering |
+| R64, H01, H02, H03, H04, H05, H06 | U08/J04/J07, B5, I1083, HN4/HN5 |
+| P01, P02, P03, P04, P05, P06, P07, P08, P09 | J07/I2093, HN4, including accepted/refused/no-chat restart |
+| A01, A02, A03, A04 | U08/J07, HN4; #2495 focus and idle cases |
+| R08, R14, R24, R29, R30, R31, R32, R36, R37, R41 | Conditional: U01/U03/U04/U07/U08, J01/J08/J09/J11, HN1/HN6 |
+| R46, R48 (open subset), R49, R50, R52, R54 | Conditional: B2–B5, U05/U06, J03/J05/J06/J12, HN3/HN6 |
+| R59, R65, R66, R67, R68, R69, R70, H07, P10 | Conditional: I2465/I2435/I2431/I1083, U01/U02/U04/U05/U06/U08, J01/J03/J05/J07/J09/J12, HN1–HN5 |
+
+Acceptance is separate on two lines: code correct and tested on the exact candidate; and reachable by a person or agent with the expected permission. Neither has been established by this text.
