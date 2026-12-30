@@ -88,7 +88,7 @@ func TestCreateAgent_WizardRealMuxRoundTrip(t *testing.T) {
 				assert.Equal(t, body.Soul, state.Soul)
 				assert.Equal(t, string(color), state.Agent.Color)
 				require.NotNil(t, state.Agent.Tools)
-				assert.Equal(t, "ask", string(state.Agent.Tools.Builtin.Policies["set_channel_outbound"]), "Q-A / FR-037: the wizard's always-ask policy must persist unchanged")
+				assert.Equal(t, "ask", string(state.Agent.Tools.Builtin.Policies["set_channel_outbound"]), "Q-A / FR-037: the wizard's stored Ask policy must persist unchanged")
 			}
 
 			// Same identity, model and instructions; only optional tools_cfg

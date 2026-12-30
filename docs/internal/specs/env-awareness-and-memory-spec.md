@@ -1,7 +1,8 @@
 # Env-Awareness + Agent Memory Architecture Spec (v7)
 
 **Created**: 2026-04-24 (v5), extended 2026-04-23 (v6), revised 2026-04-24 (v7 post-grill).
-**Status**: Superseded. The memory sections below describe the pre-rooms design and must not be treated as current behavior. The implemented direction is [Spec-5 — Memory Rooms](v01-spec5-memory-tasks-calendar-spec.md): per-memory files in private/shared `.omnipus/` rooms; the old `MEMORY.md` store is not read or migrated.
+**Status**: Superseded
+The memory sections below describe the pre-rooms design and must not be treated as current behavior. The implemented direction is [Spec-5 — Memory Rooms](v01-spec5-memory-tasks-calendar-spec.md): per-memory files in private/shared `.omnipus/` rooms; the old `MEMORY.md` store is not read or migrated.
 **Scope**: One PR. Parallel subagent implementation. Full-codebase tests + new tests. 6 PR-review agents gate the merge (strict pass).
 
 ## v7 change log (one line per CRIT/MAJ resolved, each with file:line verification)
@@ -647,7 +648,7 @@ Unchanged from v5. Plus v6 addition:
 - **FR-042**: `Provider` reads runtime-derived fields via its interface methods; no I/O beyond `/proc/version` + `runtime.*` + in-process config.
 - **FR-043**: `DefaultProvider.Platform() (Platform, error)` returns `{GOOS, GOARCH, Kernel}`. On Linux: parse `/proc/version` (via `os.ReadFile`, `sync.Once`-memoized per process); extract release token (e.g., `"6.8.0-107-generic"`) → displayed short form `"6.8"`. On non-Linux: Kernel = `""`; error nil. On Linux with `/proc/version` unreadable: return `(Platform{GOOS, GOARCH, Kernel: ""}, err)` — caller's FR-054 handling renders the sub-field as `<unknown>`.
 - **FR-044**: `DefaultProvider.SandboxMode() (string, error)` returns the result of `envcontext.renderSandboxMode(sandbox.DescribeBackend(backend))`. Mapping pinned in the Integration Boundaries section above. Error returned only if an underlying registered backend's `DescribeBackend` panics (recovered; returned as error). The `SandboxBackend` interface itself is NOT modified — v7 uses the existing package-level function `DescribeBackend(SandboxBackend) Status` at `pkg/sandbox/sandbox.go:618`.
-- **FR-045**: `DefaultProvider.NetworkPolicy()` returns `{OutboundAllowed: cfg.Sandbox.AllowNetworkOutbound}`. **No `AllowedHostCount` field** in v7 (CRIT-001 resolution — the config field `AllowedHosts` doesn't exist yet). When a future PR adds sandbox allow-list support, re-introduce the field + extend rendering (`outbound-allowlist:N`). Follow-up issue filed.
+- **FR-045**: `DefaultProvider.NetworkPolicy()` returns `{OutboundAllowed: cfg.Sandbox.AllowNetworkOutbound}`. **No `AllowedHostCount` field** in v7 (CRIT-001 resolution — the config field `AllowedHosts` doesn't exist yet). When a future PR adds sandbox allow-list support, re-introduce the field + extend rendering (`outbound-allowlist:N`). Follow-up issue filed. *Removed 2026-12-27: the preamble no longer has a network line.*
 - **FR-046**: `DefaultProvider.WorkspacePath()` returns `agent.Workspace` (absolute, resolved). Cannot fail — field is a plain `string` on `AgentInstance` at `pkg/agent/instance.go:34`.
 - **FR-047**: `DefaultProvider.OmnipusHome()` returns `config.OmnipusHomeDir()` (absolute). `OmnipusHomeDir()` is the canonical helper (verified in code — introduced as part of earlier OMNIPUS_HOME leak fix). Cannot fail.
 - **FR-048**: **DROPPED per Q3 decision (C).** Provider + model identity no longer included in env preamble. No `LLMProvider.Identity()` method is added. The preamble stays minimal: paths + sandbox + network + warnings only. Follow-up issue tracks adding model-capability info (tool_use support) once the framework has a clean way to report it.
