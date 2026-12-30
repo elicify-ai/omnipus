@@ -1,3 +1,4 @@
+import { tabId, tabOperand } from '../../../tests/browser-live-tab-operand'
 // BrowserLiveView.fillContainer.test.tsx — BUG 1 fix (live UAT re-run
 // 2026-07-28): the fullscreen pop-out route rendered the live video tiny and
 // letterboxed (measured live: 639×316 inside a 1600×880 window) because the
@@ -23,7 +24,8 @@
 //      false in-content coordinate the way the pre-fix, uncorrected
 //      `rect` math would.
 
-import { installBrowserFrameCallbacks, confirmBrowserFrame, emitBrowserFrame } from './browserFrameTestUtils'
+import { confirmBrowserFrame } from '../../../tests/browser-live-picture-fixture'
+import { installBrowserFrameCallbacks, emitBrowserFrame } from './browserFrameTestUtils'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent } from '@testing-library/react'
 import { act } from 'react'
@@ -37,7 +39,7 @@ const { mockSendControl, mockSendInput, mockSendViewport, inputStateCallback, ca
     return true
   }),
   mockSendViewport: vi.fn(() => true),
-  inputStateCallback: { current: null as ((state: 'ready' | 'paused' | 'failed', reason?: string) => void) | null },
+  inputStateCallback: { current: null as ((state: 'ready' | 'failed', reason?: string) => void) | null },
   callbacksRef: { current: null as BrowserLiveWsCallbacks | null },
 }))
 
@@ -45,7 +47,16 @@ vi.mock('@/lib/browserInputWebRTC', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/browserInputWebRTC')>()
   const { dedicatedInputSessionStub } = await import('./dedicatedInputTestUtils')
   return { ...actual, BrowserInputWebRTCSession: class extends dedicatedInputSessionStub(mockSendInput) {
-    constructor(options: { onState(state: 'ready' | 'paused' | 'failed', reason?: string): void }) { super(); inputStateCallback.current = (state, reason) => { this.state = state; options.onState(state, reason) }; queueMicrotask(() => options.onState('ready')) }
+    constructor(options: ConstructorParameters<typeof actual.BrowserInputWebRTCSession>[0]) {
+      super()
+      inputStateCallback.current = (state, reason) => {
+        this.state = state
+        options.onState(state, reason)
+        // Simulate the negotiated transport reporting retirement as well as state.
+        if (state === 'failed') options.onFailure?.()
+      }
+      queueMicrotask(() => { if (this.state === 'ready') options.onState('ready') })
+    }
     cancelAutomaticRecovery() {}
   } }
 })
@@ -98,13 +109,13 @@ function decodeFirstFrame() {
     confirmBrowserFrame(callbacksRef.current, video)
 }
 
-function connectFrameAndDrive() {
+function connectAndDecodeFrame() {
   act(() => {
     callbacksRef.current?.onConnected?.()
+    callbacksRef.current?.onStatus?.({ type: 'browser_status', state: 'attached' })
   })
   act(() => {
     decodeFirstFrame()
-    callbacksRef.current?.onStatus?.({ type: 'browser_status', state: 'controlling' })
   })
 }
 
@@ -141,6 +152,7 @@ function classTokens(el: Element): Set<string> {
 function emitFirstFrame() {
   act(() => {
     callbacksRef.current?.onConnected?.()
+    callbacksRef.current?.onStatus?.({ type: 'browser_status', state: 'attached' })
     decodeFirstFrame()
   })
 }
@@ -150,23 +162,22 @@ beforeEach(() => {
   callbacksRef.current = null
 })
 
-describe('BrowserLiveView — control hand-back survives input failure', () => {
-  it('releases control on Escape even after the dedicated input connection fails', () => {
+describe('BrowserLiveView — keyboard exit survives input failure', () => {
+  it('retires the failed input once and lets F6 focus the address', () => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
-    connectFrameAndDrive()
+    connectAndDecodeFrame()
     const frame = screen.getByTestId('browser-live-frame')
     act(() => inputStateCallback.current?.('failed', 'Input connection failed. Retry input.'))
-    mockSendControl.mockClear()
-
-    act(() => fireEvent.keyDown(frame, { key: 'Escape' }))
-
+    expect(mockSendControl).toHaveBeenCalledExactlyOnceWith('release')
+    fireEvent.keyDown(frame, { key: 'F6', code: 'F6', keyCode: 117 })
+    fireEvent.keyUp(frame, { key: 'F6', code: 'F6', keyCode: 117 })
     expect(mockSendControl).toHaveBeenCalledExactlyOnceWith('release')
     expect(screen.getByLabelText('Address bar')).toHaveFocus()
   })
 
   it('keeps IME cancellation local after the dedicated input connection fails', () => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
-    connectFrameAndDrive()
+    connectAndDecodeFrame()
     const sink = screen.getByRole('textbox', { name: 'Remote browser text input' })
     act(() => sink.focus())
     fireEvent.compositionStart(sink)
@@ -249,7 +260,7 @@ describe('BrowserLiveView — letterbox-corrected coordinate mapping (BUG 1 reve
   // Padding is outside the page; it cannot authorize a remote click.
   it('ignores a click inside the pillarboxed dead zone', () => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} fillContainer />)
-    connectFrameAndDrive()
+    connectAndDecodeFrame()
     const container = stubMismatchedContainerRect()
     // A 1280×720 page contained in a 1000×500 box starts at x=55.56.
     // A click at x=20 is padding and must never become a page-edge click.
@@ -261,7 +272,7 @@ describe('BrowserLiveView — letterbox-corrected coordinate mapping (BUG 1 reve
 
   it('maps a click at the exact box center to the exact content center (sanity check both pre- and post-fix agree here)', () => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} fillContainer />)
-    connectFrameAndDrive()
+    connectAndDecodeFrame()
     const container = stubMismatchedContainerRect()
 
     mockSendInput.mockClear()
@@ -274,7 +285,7 @@ describe('BrowserLiveView — letterbox-corrected coordinate mapping (BUG 1 reve
 
   it('maps a click just inside the visible content edge to a small-but-correct offset (not the raw-box offset)', () => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} fillContainer />)
-    connectFrameAndDrive()
+    connectAndDecodeFrame()
     const container = stubMismatchedContainerRect()
 
     // 10 CSS px into the visible content past its left edge (55.56):
@@ -681,7 +692,7 @@ describe('BrowserLiveView — resize preserves active input', () => {
     vi.useFakeTimers()
     try {
       render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
-      connectFrameAndDrive()
+      connectAndDecodeFrame()
       const frame = screen.getByTestId('browser-live-frame')
       let width = 1280
       frame.getBoundingClientRect = () => ({ width, height: 720, top: 0, left: 0, right: width, bottom: 720, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect
@@ -721,7 +732,7 @@ describe('BrowserLiveView — resize preserves active input', () => {
     vi.useFakeTimers()
     try {
       render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
-      connectFrameAndDrive()
+      connectAndDecodeFrame()
       const frame = screen.getByTestId('browser-live-frame')
       let width = 1280
       frame.getBoundingClientRect = () => ({ width, height: 720, top: 0, left: 0, right: width, bottom: 720, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect
@@ -734,7 +745,7 @@ describe('BrowserLiveView — resize preserves active input', () => {
       const video = screen.getByTestId('browser-live-video') as HTMLVideoElement
       act(() => {
         callbacksRef.current?.onInputControlAck?.({ type: 'browser_input_control_ack', session_id: 's1', input_epoch: 1, control_epoch: 0, ok: true, capture_id: 'capture-test', capture_generation: 2 })
-        callbacksRef.current?.onVideoHealth({ type: 'browser_video_health', session_id: 's1', state: 'recovered', capture_id: 'capture-test', capture_generation: 3, rtp_timestamp: 300, css_width: 1360, css_height: 720 })
+        callbacksRef.current?.onVideoHealth({ type: 'browser_video_health', session_id: 's1', state: 'recovered', ...tabOperand(tabId.a), capture_id: 'capture-test', capture_generation: 3, rtp_timestamp: 300, css_width: 1360, css_height: 720 })
         Object.defineProperty(video, 'videoWidth', { value: 1360, configurable: true })
         fireEvent.loadedMetadata(video)
         emitBrowserFrame(video, { rtpTimestamp: 300, expectedDisplayTime: performance.now() })
@@ -752,7 +763,7 @@ describe('BrowserLiveView — resize preserves active input', () => {
     vi.useFakeTimers()
     try {
       render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
-      connectFrameAndDrive()
+      connectAndDecodeFrame()
       const frame = screen.getByTestId('browser-live-frame')
       let width = 1280
       frame.getBoundingClientRect = () => ({ width, height: 720, top: 0, left: 0, right: width, bottom: 720, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect
@@ -793,7 +804,7 @@ describe('BrowserLiveView — resize preserves active input', () => {
     vi.useFakeTimers()
     try {
       render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
-      connectFrameAndDrive()
+      connectAndDecodeFrame()
       const frame = screen.getByTestId('browser-live-frame')
       let width = 1280
       frame.getBoundingClientRect = () => ({ width, height: 720, top: 0, left: 0, right: width, bottom: 720, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect
