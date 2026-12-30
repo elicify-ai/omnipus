@@ -41,7 +41,8 @@ vi.mock('@/lib/browserInputWebRTC', async (importOriginal) => {
 })
 
 import { BrowserLiveView } from './BrowserLiveView'
-import { installBrowserFrameCallbacks, confirmBrowserFrame, emitBrowserFrame } from './browserFrameTestUtils'
+import { confirmBrowserFrame } from '../../../tests/browser-live-picture-fixture'
+import { installBrowserFrameCallbacks, emitBrowserFrame } from './browserFrameTestUtils'
 installBrowserFrameCallbacks()
 
 const P3 = "The live view isn't connected."
