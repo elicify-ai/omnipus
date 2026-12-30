@@ -375,22 +375,23 @@ func (us *UnifiedStore) DeleteSession(sessionID string) error {
 	if err := validateSessionID(sessionID); err != nil {
 		return err
 	}
-	owner := us.historyOwner(sessionID)
-	owner.mu.Lock()
-	defer owner.mu.Unlock()
-	h, drainErr := us.lockDrainedChat(sessionID)
-	if drainErr != nil {
-		return drainErr
-	}
-	defer h.Unlock()
-
 	dir := filepath.Join(us.baseDir, sessionID)
-	if _, err := os.Stat(dir); err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("unified_store: session %q not found", sessionID)
-		}
+	observed, err := os.Stat(dir)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("unified_store: stat session %q: %w", sessionID, err)
 	}
+	if err != nil {
+		return fmt.Errorf("unified_store: session %q not found", sessionID)
+	}
+	h, err := us.lockDrainedChat(sessionID, observed, false)
+	if !IsChatSaveRefused(err) && errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("unified_store: session %q not found", sessionID)
+	}
+	if err != nil {
+		return err
+	}
+	defer h.unlock()
+
 	// ADR-057 U6 W24 (FR-064) — DeleteSession's stated ordered sequence,
 	// step 2 of 6 ("flush the session's dirty stats under that shard"),
 	// BEFORE the directory removal in step 3. This still holds sessionID's
@@ -408,7 +409,7 @@ func (us *UnifiedStore) DeleteSession(sessionID string) error {
 	if err := os.RemoveAll(dir); err != nil {
 		return fmt.Errorf("unified_store: delete session %q: %w", sessionID, err)
 	}
-	us.DropKeptWindow(sessionID)
+	h.forget()
 	us.cacheMu.Lock()
 	delete(us.metaCache, sessionID)
 	delete(us.dirtyStats, sessionID) // step 5: drop the dirty-set entry too
@@ -429,13 +430,10 @@ func (us *UnifiedStore) DeleteSession(sessionID string) error {
 // --- ADR-057 FR-097: in-memory session parent index (surface) ---
 //
 // See UnifiedStore's parentIndex/childToParent field doc comment above for
-// the full design. Every method below assumes it is called OUTSIDE any
-// cacheMu critical section (it takes cacheMu itself) and OUTSIDE
-// lockAllSessionShards' held-shards window is NOT required —
-// DeleteSession/ClearAll/RetentionSweep call these after releasing cacheMu
-// but while still holding the relevant session shard(s), which is fine: the
-// lock order is sessionLock -> cacheMu, and these methods only ever take
-// cacheMu.
+// the full design. These methods take only cacheMu; callers must not already
+// hold it. DeleteSession drains before taking the chat's shard for removal,
+// and RetentionSweep processes one chat at a time. When a shard is held, the
+// lock order is sessionLock -> cacheMu.
 
 // u4IndexAddChild registers childID as a direct child of parentID in the
 // FR-097 parent index. A no-op when parentID is empty (a root has no parent

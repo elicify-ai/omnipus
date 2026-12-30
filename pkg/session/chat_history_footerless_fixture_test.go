@@ -31,20 +31,15 @@ func gate0SavedNodeTailFixture(t *testing.T, pending int) gate0SavedNodeTail {
 	t.Helper()
 	s, sid := newEffectsSession(t)
 	base := historyRows(t, s, sid, "base", 2)
-	// FR-001 publishes pages separately from canonical acceptance. Close the
-	// producer so its page queue is drained, then reopen with no pending page
-	// work before proving the published seed baseline.
-	root := s.BaseDir()
-	require.NoError(t, s.Close(), "fixture: close drains any queued page publication from the seed appends")
-	s, err := NewUnifiedStore(root)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = s.Close() })
+	// FR-001 publishes pages separately from canonical acceptance. One passive
+	// wait for the seed publication, then the published baseline is proven.
+	settleChatPages(t, s, sid)
 	page := historyRead(t, s, sid, historyOptions(100))
 	require.Len(t, page.Entries, len(base), "baseline page must contain both seed rows before indexing it")
 	for i, a := range base {
 		require.Equal(t, historyExpectedPosition(sid, a), page.Entries[i].Position)
 	}
-	dir := filepath.Join(root, sid)
+	dir := filepath.Join(s.BaseDir(), sid)
 	cp, err := historyLoadCheckpoint(context.Background(), dir, sid)
 	require.NoError(t, err)
 	path := filepath.Join(dir, ChatHistoryIndexDirectory, "generations", cp.File)

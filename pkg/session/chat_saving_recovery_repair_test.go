@@ -17,6 +17,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/elicify-ai/omnipus/pkg/fileutil"
 	"github.com/elicify-ai/omnipus/pkg/memory"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 )
@@ -36,6 +37,7 @@ func savingRestart(t *testing.T, dir string, old *UnifiedStore) *UnifiedStore {
 	}
 	s, err := NewUnifiedStore(dir)
 	require.NoError(t, err)
+	closeStoreAtCleanup(t, s)
 	s.stopStatsFlusher()
 	return s
 }
@@ -716,6 +718,15 @@ func TestReopenKeepsErrorForDamagedLineBeforeGoodLines(t *testing.T) {
 	require.NoError(t, err)
 
 	transcriptPath := filepath.Join(savingSessionDir(s, sid), archiveCurrentFile)
+	damagedLineFile, err := os.OpenFile(transcriptPath, os.O_WRONLY|os.O_APPEND, 0)
+	require.NoError(t, err)
+	_, err = damagedLineFile.WriteString("{damaged-json-before-good-lines\n")
+	require.NoError(t, err)
+	require.NoError(t, damagedLineFile.Close())
+	plain2Addr, err := archive.Append(ArchiveRecord{TranscriptEntry: TranscriptEntry{
+		ID: "plain-later-2", Role: "user", Content: "plain later line two", ViewMembership: ViewMembershipChat, Timestamp: savingDay().Add(40 * time.Minute), AgentID: "mia",
+	}})
+	require.NoError(t, err)
 	corruptFrom := s2.Addr.ByteOffset
 	corruptTo := s3.Addr.ByteOffset - 1 // keep line 3's newline framing, corrupt only line 2's body
 	require.Greater(t, corruptTo, corruptFrom)
@@ -744,6 +755,9 @@ func TestReopenKeepsErrorForDamagedLineBeforeGoodLines(t *testing.T) {
 	plainRec, err := archive.ReadAt(plainAddr)
 	require.NoError(t, err, "a valid later unindexed plain line must stay readable")
 	require.Equal(t, "plain later line", plainRec.Content)
+	plain2Rec, err := archive.ReadAt(plain2Addr)
+	require.NoError(t, err, "a valid line after a damaged line must stay readable")
+	require.Equal(t, "plain later line two", plain2Rec.Content)
 
 	require.Equal(t, archiveBytes, savingReadFile(t, transcriptPath), "interior damage must not cut archive bytes")
 	require.Equal(t, rowsBytes, savingReadFile(t, archive.ordinalRowsPath()), "interior damage must not remove or rewrite order records")
@@ -1158,6 +1172,22 @@ func TestReopenHealsPageIndexFarBehindWithEffectsAndDispositions(t *testing.T) {
 	owner := s.historyOwner(sid)
 	lagAddrs := make([]ArchiveAddress, 0, 66)
 	lagIDs := make([]string, 0, 66)
+	// Keep the real live page publication failing through the existing
+	// publication seam so the 66 accepted records stay unindexed even though
+	// the page writer is no longer limited to catching up in setup.
+	planted := errors.New("repair fixture: derived page publication unavailable")
+	injected := 0
+	oldHook := chatHistoryPublicationHook
+	chatHistoryPublicationHook = func(e chatHistoryPublicationEvent) error {
+		if e.SessionID == sid && e.Operation == "append" && e.Point == "canonical_synced" {
+			injected++
+			return planted
+		}
+		if oldHook != nil {
+			return oldHook(e)
+		}
+		return nil
+	}
 	var setupErr error
 	func() {
 		owner.mu.Lock()
@@ -1175,7 +1205,7 @@ func TestReopenHealsPageIndexFarBehindWithEffectsAndDispositions(t *testing.T) {
 			setupErr = dayErr
 			return
 		}
-		for i := 0; i < 66; i++ {
+		for i := 0; i < 65; i++ {
 			if i == 33 {
 				if dayErr := setDay(dayNext); dayErr != nil {
 					setupErr = dayErr
@@ -1218,6 +1248,18 @@ func TestReopenHealsPageIndexFarBehindWithEffectsAndDispositions(t *testing.T) {
 				}
 			}
 		}
+		// The final backlog append is admitted while the publication seam is
+		// hooked, so its queued live publication step takes the failing hook.
+		lastTS := dayTime.Add(65 * time.Minute)
+		lastAddr, lastErr := s.AppendTranscriptAddressed(sid, TranscriptEntry{
+			ID: "lag-065", Role: "assistant", Content: "lag message 65", AgentID: "mia", Timestamp: lastTS,
+		})
+		if lastErr != nil {
+			setupErr = lastErr
+			return
+		}
+		lagAddrs = append(lagAddrs, lastAddr)
+		lagIDs = append(lagIDs, "lag-065")
 
 		// A model-only entry must stay hidden from the chat page even while it is
 		// part of the unindexed canonical suffix.
@@ -1236,7 +1278,15 @@ func TestReopenHealsPageIndexFarBehindWithEffectsAndDispositions(t *testing.T) {
 			return
 		}
 	}()
+	restoreHook := func() { chatHistoryPublicationHook = oldHook }
+	restoreHook()
 	require.NoError(t, setupErr, "the lag setup writes must succeed")
+	require.Len(t, lagAddrs, 66)
+	// Let the queued live publication step run and fail with the planted error;
+	// the derived index stays far behind instead of catching up in setup.
+	s.saver.signal()
+	settleChatPagesExpect(t, s, sid, planted)
+	require.Positive(t, injected, "positive control: the live page publisher reached the planted failure hook")
 
 	for i, a := range lagAddrs {
 		wantDay := dayEarly
@@ -1605,7 +1655,7 @@ func TestOlderWindowReplacementChecksDirectoryConfirmation(t *testing.T) {
 	var mu sync.Mutex
 	dirCalls := 0
 	var metaAtDirConfirm []byte
-	s.SetSyncChatFileForTest(func(f *os.File) error {
+	s.SetSyncChatFileForTest(func(f *os.File, syncFn func() error) error {
 		if filepath.Clean(f.Name()) == filepath.Clean(sessionDir) {
 			mu.Lock()
 			dirCalls++
@@ -1621,7 +1671,7 @@ func TestOlderWindowReplacementChecksDirectoryConfirmation(t *testing.T) {
 				return errors.New("planted directory confirmation failure")
 			}
 		}
-		return nil
+		return syncFn()
 	})
 
 	view, err := s.WindowView(ctx, sid)
@@ -1723,36 +1773,27 @@ func TestFirstAppendOfDamagedChatWaitsForRepairConfirmation(t *testing.T) {
 	// instead of rolling the partition with the wall clock.
 	s.archiveNow = func() time.Time { return savingDay() }
 
-	type releaseSample struct {
-		transcript []byte
-		rows       []byte
-	}
-	held := make(chan string, 1)
-	release := make(chan struct{})
-	sampleAtRelease := make(chan releaseSample, 1)
-	var first sync.Once
-	var mu sync.Mutex
-	hookCalls := 0
-	under := savingUnderDir(sessionDir)
-	s.SetSyncChatFileForTest(func(f *os.File) error {
-		name := f.Name()
-		if !under(name) {
+	// The repair runs synchronously while the archive opens, before the append
+	// stages its line: it cuts the transcript and the dangling order row (each
+	// with a raw file Sync), then rebuilds the derived offsets with
+	// WriteFileAtomic before returning. Hold that repair write through the
+	// existing file fault seam to prove the append writes no line until the
+	// repair and its confirmation finish.
+	offsetsPath := filepath.Join(sessionDir, ordinalOffsetsFile)
+	repairEntered := make(chan string, 1)
+	repairRelease := make(chan struct{})
+	var repairHold sync.Once
+	restoreWriteFault := fileutil.SetWriteFaultForTest(func(path string, data []byte) error {
+		if filepath.Clean(path) != filepath.Clean(offsetsPath) {
 			return nil
 		}
-		mu.Lock()
-		hookCalls++
-		mu.Unlock()
-		firstCall := false
-		first.Do(func() { firstCall = true })
-		if firstCall {
-			held <- name
-			<-release
-			transcriptNow, _ := os.ReadFile(transcriptPath)
-			rowsNow, _ := os.ReadFile(rowsPath)
-			sampleAtRelease <- releaseSample{transcript: transcriptNow, rows: rowsNow}
-		}
+		repairHold.Do(func() {
+			repairEntered <- path
+			<-repairRelease
+		})
 		return nil
 	})
+	t.Cleanup(restoreWriteFault)
 
 	appendDone := make(chan savingAppendResult, 1)
 	go func() {
@@ -1762,48 +1803,40 @@ func TestFirstAppendOfDamagedChatWaitsForRepairConfirmation(t *testing.T) {
 		appendDone <- savingAppendResult{sid: sid, slot: slot, view: view, err: appendErr}
 	}()
 
-	var heldName string
+	var heldPath string
 	select {
-	case heldName = <-held:
+	case heldPath = <-repairEntered:
 	case res := <-appendDone:
-		t.Fatalf("the first append finished without its repair confirmation ever being held; the confirmation seam was not reached (write error: %v)", res.err)
+		t.Fatalf("the first append finished without the repair's offsets rebuild ever being held; the repair seam was not reached (write error: %v)", res.err)
 	case <-time.After(savingGuard):
-		t.Fatalf("the repair confirmation for the first append was never reached")
+		t.Fatalf("the repair's offsets rebuild for the first append was never reached")
 	}
 
 	select {
 	case res := <-appendDone:
 		require.NoError(t, res.err)
-		t.Fatalf("the first append returned while its repair confirmation %s was still held", heldName)
+		t.Fatalf("the first append returned while the repair write %s was still held", heldPath)
 	case <-time.After(300 * time.Millisecond):
 	}
 	heldTranscript, readErr := os.ReadFile(transcriptPath)
 	if readErr != nil {
-		t.Fatalf("the transcript %s could not be read while the first confirmation %s was held: %v", transcriptPath, heldName, readErr)
+		t.Fatalf("the transcript %s could not be read while the repair write %s was held: %v", transcriptPath, heldPath, readErr)
 	}
-	require.Equal(t, seedTranscript, heldTranscript, "the first append must not write its line before the repair confirmation is released")
+	require.Equal(t, seedTranscript, heldTranscript, "the first append must not write its line before the repair and its confirmation finish")
 	rowsHeld := savingSplitLines(savingReadFile(t, rowsPath))
-	require.Len(t, rowsHeld, 2, "the repair must remove the dangling row before its confirmation is released")
+	require.Len(t, rowsHeld, 2, "the repair must remove the dangling row before its write is released")
 	require.NotContains(t, strings.Join(rowsHeld, "\n"), "ghost-entry")
 
-	close(release)
-	var sampled releaseSample
-	select {
-	case sampled = <-sampleAtRelease:
-	case <-time.After(savingGuard):
-		t.Fatalf("the repair confirmation did not reach its release sample")
-	}
-	require.Equal(t, seedTranscript, sampled.transcript, "the first append must land only after the repair confirmation returns")
-	require.Len(t, savingSplitLines(sampled.rows), 2, "the repaired rows must be the only rows when the repair confirmation returns")
+	close(repairRelease)
 
 	var res savingAppendResult
 	select {
 	case res = <-appendDone:
-		require.NoError(t, res.err, "the first append must succeed once the repair confirmation returns")
+		require.NoError(t, res.err, "the first append must succeed once the repair finishes and confirms")
 		require.Equal(t, 2, res.slot.Ordinal, "the new entry must land after the repaired rows")
 		require.Equal(t, "after repair", res.slot.Message.Content)
 	case <-time.After(savingGuard):
-		t.Fatalf("the first append did not finish after the repair confirmation returned")
+		t.Fatalf("the first append did not finish after the repair write returned")
 	}
 	require.Len(t, res.view.Live, 3)
 	savingRequireLive(t, res.view.Live,
@@ -1855,7 +1888,7 @@ func TestReopenKeepsLaterValidLineAfterBrokenSeparator(t *testing.T) {
 	garbagePath := filepath.Join(savingSessionDir(s, sid), archiveCurrentFile)
 	gf, err := os.OpenFile(garbagePath, os.O_WRONLY|os.O_APPEND, 0)
 	require.NoError(t, err)
-	_, err = gf.Write([]byte("damaged-separator-garbage\n"))
+	_, err = gf.WriteString("damaged-separator-garbage\n")
 	require.NoError(t, err)
 	require.NoError(t, gf.Close())
 	plainAddr, err := archive.Append(ArchiveRecord{TranscriptEntry: TranscriptEntry{

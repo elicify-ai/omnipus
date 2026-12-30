@@ -4,7 +4,9 @@ import type { ServerFrame, SessionSnapshotFrame } from '@/lib/api/generated/asyn
 import type { HistorySliceContext } from './types'
 import type { SessionHistoryEntry, SessionHistoryPage } from '@/lib/api/history-types'
 import type { ChatMessage, PositionedToolCall, SessionChatState } from './types'
-import { isProgressiveAttachFrame, isSupersededAttachFrame } from '@/lib/attach-replay'
+import { isProgressiveAttachFrame, isSupersededAttachFrame, snapshotRefusalMessage } from '@/lib/attach-replay'
+import { sanitizeLegacyErrorMessage } from '@/lib/llm-error'
+import { appendSystemErrorNotice } from './slices/error-notice-frames'
 import { detachedLivePatch, liveProjectionBucket, withLiveHistoryBucket } from './history-live'
 import { bakeToolCallsByOwner, emptySessionState } from './session'
 import { clampToolResult, getMessages } from './messages'
@@ -518,10 +520,12 @@ export function createHistoryFrameOwner(context: HistorySliceContext) {
       publishProgressiveProjection(context, sid, stage)
       return
     }
+    let refusal: string | undefined
     if (sid && stage && frame.type === 'catch_up_complete') {
       stages.delete(sid)
       const outcome = finish(sid, stage)
       if (outcome !== 'committed') { completeUncommittedSnapshot(context, sid, frame, outcome); return }
+      refusal = snapshotRefusalMessage(frame)
     }
     const before = sid ? context.get().sessionsById[sid] : undefined
     let answerEnded = false
@@ -534,6 +538,13 @@ export function createHistoryFrameOwner(context: HistorySliceContext) {
         answerEnded = before.isStreaming && !projected.isStreaming
       } finally { active = null }
     } else reduce(frame)
+    if (sid && stage && refusal !== undefined && sid === useSessionStore.getState().activeSessionId) {
+      const message = sanitizeLegacyErrorMessage(refusal)
+      // Publish behind the confirmed page, not as part of the active answer or
+      // a saved source. A replacement snapshot rebuilds this local notice.
+      withLiveHistoryBucket(context.withBucket, sid, b => b.history.viewGeneration === stage.generation && b.history.historyLoaded
+        ? appendSystemErrorNotice(b, message, undefined) : {})
+    }
     // While older messages are shown, the frame is worked on a copy. The drain
     // at the answer's end then still read the store's busy flag and took
     // nothing out, so the next waiting message of the open chat goes out here,

@@ -157,24 +157,24 @@ func cloneKeptMessage(msg providers.Message) providers.Message {
 	msg.SystemParts = slices.Clone(msg.SystemParts)
 	for i := range msg.SystemParts {
 		if control := msg.SystemParts[i].CacheControl; control != nil {
-			copy := *control
-			msg.SystemParts[i].CacheControl = &copy
+			cloned := *control
+			msg.SystemParts[i].CacheControl = &cloned
 		}
 	}
 	msg.ToolCalls = slices.Clone(msg.ToolCalls)
 	for i := range msg.ToolCalls {
 		tc := &msg.ToolCalls[i]
 		if call := tc.Function; call != nil {
-			copy := *call
-			tc.Function = &copy
+			cloned := *call
+			tc.Function = &cloned
 		}
 		if extra := tc.ExtraContent; extra != nil {
-			copy := *extra
+			cloned := *extra
 			if extra.Google != nil {
 				google := *extra.Google
-				copy.Google = &google
+				cloned.Google = &google
 			}
-			tc.ExtraContent = &copy
+			tc.ExtraContent = &cloned
 		}
 		tc.Arguments = cloneKeptArguments(tc.Arguments)
 	}

@@ -12,27 +12,41 @@ import (
 
 type chatDayRoll struct{ from, to string }
 
+type chatWriteIdentity uint8
+
+const (
+	chatIdentityRequired chatWriteIdentity = iota
+	chatIdentityForModel
+	chatIdentityOrArchive
+)
+
 // beginChatWrite takes the identity shard and the chat gate for bounded disk
 // writes. It never returns with either lock taken while a cut is awaited.
 func (us *UnifiedStore) beginChatWrite(ctx context.Context, key string, dayNeeded bool) (*chatWrite, error) {
-	return us.beginChatWriteMode(ctx, key, dayNeeded, false, false)
+	return us.beginChatWriteMode(ctx, key, dayNeeded, false, chatIdentityRequired)
 }
 
-// Legacy model-only contexts can have a key but no persisted chat identity.
-// They keep their strict writes without making a missing named chat writable.
+// The model store also serves task and chat contexts without a persisted
+// identity. This does not change the identity requirement of chat mutations.
 func (us *UnifiedStore) beginModelWrite(ctx context.Context, key string, dayNeeded, drain bool) (*chatWrite, error) {
-	return us.beginChatWriteMode(ctx, key, dayNeeded, drain, owningSessionID(key) == key)
+	return us.beginChatWriteMode(ctx, key, dayNeeded, drain, chatIdentityForModel)
+}
+
+// Addressed archive effects already verify their exact saved target. They
+// can append to an existing archive without interpreting chat metadata.
+func (us *UnifiedStore) beginExistingArchiveWrite(ctx context.Context, key string) (*chatWrite, error) {
+	return us.beginChatWriteMode(ctx, key, true, false, chatIdentityOrArchive)
 }
 
 // A protected window change cannot stage its replacement until the earlier
 // prefix is confirmed. Recheck the same identity and prefix on every retake.
-func (us *UnifiedStore) beginChatWriteMode(ctx context.Context, key string, dayNeeded, drain, modelOnly bool) (*chatWrite, error) {
+func (us *UnifiedStore) beginChatWriteMode(ctx context.Context, key string, dayNeeded, drain bool, identityMode chatWriteIdentity) (*chatWrite, error) {
 	id := owningSessionID(key)
 	var identity *UnifiedMeta
 	if drain {
 		var err error
 		identity, err = us.GetMeta(id)
-		if err != nil && (!modelOnly || !errors.Is(err, os.ErrNotExist)) {
+		if err != nil && (identityMode != chatIdentityForModel || !errors.Is(err, os.ErrNotExist)) {
 			return nil, err
 		}
 	}
@@ -53,19 +67,17 @@ func (us *UnifiedStore) beginChatWriteMode(ctx context.Context, key string, dayN
 			return nil, err
 		}
 		current, metaErr := us.readMetaLocked(id)
-		if metaErr != nil && (!modelOnly || store.hadIdentity || !errors.Is(metaErr, os.ErrNotExist)) {
-			w.unlock()
-			return nil, metaErr
-		}
-		if current != nil {
-			store.hadIdentity = true
+		if metaErr != nil {
+			legacyModelOnly := identityMode == chatIdentityForModel && errors.Is(metaErr, os.ErrNotExist)
+			if !legacyModelOnly && (!dayNeeded || identityMode == chatIdentityRequired || !store.hasExistingArchive()) {
+				w.unlock()
+				return nil, metaErr
+			}
+			w.strict = true
 		}
 		if drain && ((identity == nil) != (current == nil) || identity != nil && !identity.CreatedAt.Equal(current.CreatedAt)) {
 			w.unlock()
 			return nil, errors.New("chat changed while waiting for its save")
-		}
-		if current == nil {
-			w.strict = true
 		}
 		if store.rolling != nil {
 			rolling := store.rolling
@@ -141,6 +153,9 @@ func (w *chatWrite) finish(ctx context.Context, writeErr error) error {
 		w.batch.pageHooks = snapshotPageSaveHooks()
 	}
 	state, cut, err := w.us.saver.admitEntry(w.store, w.batch, wait, w.entryID)
+	if err == nil && w.strict {
+		w.store.modelWriteWithoutIdentity = true
+	}
 	w.unlock()
 	if err != nil {
 		return errors.Join(writeErr, err)

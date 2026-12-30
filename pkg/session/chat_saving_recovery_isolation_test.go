@@ -36,7 +36,7 @@ func newSavingSyncHold(match func(string) bool) *savingSyncHold {
 	return &savingSyncHold{match: match, held: make(chan string, 1), release: make(chan struct{})}
 }
 
-func (h *savingSyncHold) hook(f *os.File) error {
+func (h *savingSyncHold) hook(f *os.File, syncFn func() error) error {
 	name := f.Name()
 	h.mu.Lock()
 	h.seen = append(h.seen, name)
@@ -54,7 +54,7 @@ func (h *savingSyncHold) hook(f *os.File) error {
 			<-h.release
 		}
 	}
-	return nil
+	return syncFn()
 }
 
 func (h *savingSyncHold) confirmedNames() []string {
@@ -208,11 +208,11 @@ func (g *savingHealthyGate) coreChatFor(name string) (string, bool) {
 	return "", false
 }
 
-func (g *savingHealthyGate) hook(f *os.File) error {
+func (g *savingHealthyGate) hook(f *os.File, syncFn func() error) error {
 	name := f.Name()
 	sid, ok := g.coreChatFor(name)
 	if !ok {
-		return nil
+		return syncFn()
 	}
 	clean := filepath.Clean(name)
 	g.mu.Lock()
@@ -221,6 +221,9 @@ func (g *savingHealthyGate) hook(f *os.File) error {
 	g.mu.Unlock()
 	g.arrived <- call
 	<-call.release
+	if err := syncFn(); err != nil {
+		return err
+	}
 	g.mu.Lock()
 	g.completed[sid] = append(g.completed[sid], *call)
 	g.mu.Unlock()
@@ -344,25 +347,6 @@ func TestOneHeldConfirmationDoesNotBlockOtherChats(t *testing.T) {
 			}
 			require.True(t, savingUnderDir(filepath.Join(s.BaseDir(), heldSID))(heldName), "the held confirmation must be for the held chat's file")
 
-			// Reading the held chat itself must not wait for its save.
-			readHeld := make(chan savingViewResult, 1)
-			go func() {
-				view, viewErr := s.WindowView(ctx, heldSID)
-				readHeld <- savingViewResult{view: view, err: viewErr}
-			}()
-			select {
-			case got := <-readHeld:
-				require.NoError(t, got.err)
-				require.Len(t, got.view.Live, 2, "the held chat reads its new entry while its save is unconfirmed")
-				require.Equal(t, "held message", got.view.Live[1].Message.Content)
-				require.Equal(t, 1, got.view.Live[1].Ordinal)
-				require.Equal(t, "seed on held chat", got.view.Live[0].Message.Content)
-				require.Equal(t, seedHeld.Addr, got.view.Live[0].Addr)
-			case <-time.After(savingGuard):
-				hold.shut()
-				t.Fatal("reading the held chat blocked on its own unconfirmed save")
-			}
-
 			// Every other chat reads its seed while the held confirmation stays open;
 			// each read has its own bound so a wrong lock fails instead of hanging.
 			for _, sid := range otherSIDs {
@@ -400,6 +384,25 @@ func TestOneHeldConfirmationDoesNotBlockOtherChats(t *testing.T) {
 					hold.shut()
 					t.Fatalf("an other chat could not write while chat %s's confirmation was held", heldSID)
 				}
+			}
+
+			// Reading the held chat itself must not wait for its save.
+			readHeld := make(chan savingViewResult, 1)
+			go func() {
+				view, viewErr := s.WindowView(ctx, heldSID)
+				readHeld <- savingViewResult{view: view, err: viewErr}
+			}()
+			select {
+			case got := <-readHeld:
+				require.NoError(t, got.err)
+				require.Len(t, got.view.Live, 2, "the held chat reads its new entry while its save is unconfirmed")
+				require.Equal(t, "held message", got.view.Live[1].Message.Content)
+				require.Equal(t, 1, got.view.Live[1].Ordinal)
+				require.Equal(t, "seed on held chat", got.view.Live[0].Message.Content)
+				require.Equal(t, seedHeld.Addr, got.view.Live[0].Addr)
+			case <-time.After(savingGuard):
+				hold.shut()
+				t.Fatal("reading the held chat blocked on its own unconfirmed save")
 			}
 
 			// Release the held confirmation: all healthy cuts finish.
@@ -555,11 +558,27 @@ func TestOneHeldPageRepairDoesNotBlockAnotherChatAppend(t *testing.T) {
 	wantContents := []string{"first message"}
 	lagAddrs := make([]ArchiveAddress, 0, 66)
 	owner := s.historyOwner(sidA)
+	// Build the backlog the same way a busy page writer leaves it: keep the
+	// real publication step failing through the existing publication seam for
+	// this chat while the 66 unindexed records are accepted.
+	planted := errors.New("saving fixture: derived page publication unavailable")
+	injected := 0
+	oldHook := chatHistoryPublicationHook
+	chatHistoryPublicationHook = func(e chatHistoryPublicationEvent) error {
+		if e.SessionID == sidA && e.Operation == "append" && e.Point == "canonical_synced" {
+			injected++
+			return planted
+		}
+		if oldHook != nil {
+			return oldHook(e)
+		}
+		return nil
+	}
 	var setupErr error
 	func() {
 		owner.mu.Lock()
 		defer owner.mu.Unlock()
-		for i := 0; i < 66; i++ {
+		for i := 0; i < 65; i++ {
 			id := fmt.Sprintf("behind-%03d", i)
 			content := fmt.Sprintf("behind message %02d", i)
 			addr, appendErr := s.AppendTranscriptAddressed(sidA, TranscriptEntry{
@@ -573,9 +592,30 @@ func TestOneHeldPageRepairDoesNotBlockAnotherChatAppend(t *testing.T) {
 			wantIDs = append(wantIDs, id)
 			wantContents = append(wantContents, content)
 		}
+		// The final backlog append is admitted while the publication seam is
+		// hooked, so its queued live publication step takes the failing hook.
+		id := "behind-065"
+		content := "behind message 65"
+		addr, appendErr := s.AppendTranscriptAddressed(sidA, TranscriptEntry{
+			ID: id, Role: "user", Content: content, AgentID: "mia", Timestamp: savingDay().Add(65 * time.Minute),
+		})
+		if appendErr != nil {
+			setupErr = appendErr
+			return
+		}
+		lagAddrs = append(lagAddrs, addr)
+		wantIDs = append(wantIDs, id)
+		wantContents = append(wantContents, content)
 	}()
+	restoreHook := func() { chatHistoryPublicationHook = oldHook }
+	restoreHook()
 	require.NoError(t, setupErr)
 	require.Len(t, lagAddrs, 66)
+	// Let the queued live publication step run and fail with the planted error;
+	// the derived index stays at the first record rather than catching up.
+	s.saver.signal()
+	settleChatPagesExpect(t, s, sidA, planted)
+	require.Positive(t, injected, "positive control: the live page publisher reached the planted failure hook")
 	_, err = s.reconcileChatHistoryIndex(ctx, sidA)
 	historyRequireUnavailable(t, err, "catchup_limit")
 
@@ -703,7 +743,7 @@ func TestRefusedConfirmationDoesNotBlockOtherChats(t *testing.T) {
 			var refusedMu sync.Mutex
 			refusedCalls := 0
 			refusedAtFirst := 0
-			s.SetSyncChatFileForTest(func(f *os.File) error {
+			s.SetSyncChatFileForTest(func(f *os.File, syncFn func() error) error {
 				name := f.Name()
 				if refusing(name) {
 					refusedMu.Lock()
@@ -714,7 +754,7 @@ func TestRefusedConfirmationDoesNotBlockOtherChats(t *testing.T) {
 					refusedMu.Unlock()
 					return errors.New("planted refused confirmation")
 				}
-				return gate.hook(f)
+				return gate.hook(f, syncFn)
 			})
 
 			refusedDone := make(chan savingAppendResult, 1)

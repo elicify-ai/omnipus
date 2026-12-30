@@ -238,16 +238,13 @@ func (m *UnifiedMeta) Clone() *UnifiedMeta {
 //     call (FR-049) — every cacheMu critical section is a tight map
 //     read/write with no I/O inside it.
 //
-// Lock order (FR-050): sessionLock(id) -> cacheMu, one-directional. Two
-// session shards are never held simultaneously except by ClearAll/
-// RetentionSweep (which take all 64 in ascending index order via
-// lockAllSessionShards) and by U2's CreateSessionWithID parent-Owner copy
-// (FR-082: read under lockSession(parent), Unlock, THEN lockSession(child)).
-// See unified_lock.go's doc comment for the full design and the FR-101
-// lock-order observation seam.
+// Lock order (FR-050): sessionLock(id) -> cacheMu, one-directional. A
+// production operation holds at most one session shard at a time.
+// CreateSessionWithID releases the parent's shard before taking the child's
+// (FR-082). See unified_lock.go for the FR-101 lock-order observation seam.
 type UnifiedStore struct {
-	// sessionLocks is the FR-048(a) 64-shard per-session mutex pool. See
-	// unified_lock.go's lockSession/lockAllSessionShards.
+	// sessionLocks is the FR-048(a) 64-shard per-session mutex pool.
+	// lockAllSessionShards is test instrumentation only.
 	sessionLocks u4SessionStripedLock
 	baseDir      string // {workspace}/sessions/
 	homePath     string // ~/.omnipus/ — uploads cascade-delete root (home-rooted per rest.go:4352)

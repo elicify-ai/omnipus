@@ -35,6 +35,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/elicify-ai/omnipus/pkg/fileutil"
@@ -66,14 +67,15 @@ type ArchiveDayStore struct {
 	onRead func(kind string, addr ArchiveAddress)
 	// UnifiedStore reserves a new archive before repairing it. Closing this
 	// channel publishes the repair result without holding the registry lock.
-	opened         chan struct{}
-	openErr        error
-	rolling        chan struct{}       // protected by the chat gate
-	windowImage    *archiveBackendMeta // protected by the chat gate
-	windowEpoch    uint64              // protected by the kept-window cache mutex
-	initiallyEmpty bool                // set during first-open repair, immutable after publication
-	hadIdentity    bool                // protected by the identity shard
-	rowGap         error               // protected by the chat gate
+	removed                   atomic.Bool // no further writes through a detached store
+	opened                    chan struct{}
+	openErr                   error
+	rolling                   chan struct{} // protected by the chat gate
+	windowSave                windowSaveState
+	windowEpoch               uint64 // protected by the kept-window cache mutex
+	initiallyEmpty            bool   // set during first-open repair, immutable after publication
+	modelWriteWithoutIdentity bool   // protected by the chat gate
+	rowGap                    error  // protected by the chat gate
 }
 
 // NewArchiveDayStore binds a store to one session directory. The session id must

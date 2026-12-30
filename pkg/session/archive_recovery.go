@@ -30,7 +30,9 @@ type recoveryStart struct {
 // repairChatOnOpen runs with exclusive ownership of a newly reserved archive,
 // before the store is handed to a reader or writer. It does not take the
 // archive mutex: nobody can use this instance until its open result is ready.
-func (s *ArchiveDayStore) repairChatOnOpen() error {
+func (s *ArchiveDayStore) repairChatOnOpen() (err error) {
+	report := chatRepairReport{step: "inspect partitions"}
+	defer func() { report.log(s.sessionID, err) }()
 	parts, err := s.recoveryPartitions()
 	if err != nil {
 		return err
@@ -47,10 +49,15 @@ func (s *ArchiveDayStore) repairChatOnOpen() error {
 	if len(parts) == 0 {
 		return nil
 	}
-	count, err := s.ordinalCountLocked()
+	report.step = "repair order rows"
+	if repairErr := s.repairOrdinalIndexLocked(&report); repairErr != nil {
+		return repairErr
+	}
+	count, err := s.ordinalCountOnDisk()
 	if err != nil {
 		return err
 	}
+	report.step = "verify archive tail"
 	start, err := s.recoveryStart(parts, count)
 	if err != nil || start.partition == len(parts) {
 		return err
@@ -67,32 +74,39 @@ func (s *ArchiveDayStore) repairChatOnOpen() error {
 	// A missing partition might have expired. Only a row at or past the
 	// proved end of the last present partition can be dropped here.
 	for n := start.rows; n < count; n++ {
-		row, err := s.readOrdinalRowLocked(n)
-		if err != nil {
-			return err
+		row, rowErr := s.readOrdinalRowLocked(n)
+		if rowErr != nil {
+			return rowErr
 		}
 		if row.Slot.PartitionKey != last.key || row.Slot.ByteOffset < end {
 			return nil // leave the existing corruption error on addressed reads
 		}
 	}
 	if end < last.size {
-		if err := confirmRecoveryCut(last.path, end); err != nil {
-			return err
+		report.step = "cut archive tail"
+		if cutErr := confirmRecoveryCut(last.path, end, tail.lines, &report); cutErr != nil {
+			return cutErr
 		}
 	}
 	if start.rows < count {
-		off, err := s.readOffsetLocked(start.rows)
-		if err != nil {
-			return err
+		report.step = "cut order tail"
+		off, offsetErr := s.readOffsetLocked(start.rows)
+		if offsetErr != nil {
+			return offsetErr
 		}
-		if err := confirmRecoveryCut(s.ordinalRowsPath(), off); err != nil {
-			return err
+		if cutErr := confirmRecoveryCut(s.ordinalRowsPath(), off, count-start.rows, &report); cutErr != nil {
+			return cutErr
 		}
-		if err := s.rebuildOffsetsLocked(); err != nil {
-			return err
+		if rebuildErr := s.rebuildOffsetsReportingLocked(&report); rebuildErr != nil {
+			return rebuildErr
 		}
 	}
-	return s.publishRecoveredRows(parts[start.partition:], tail.rows)
+	report.step = "publish recovered order rows"
+	err = s.publishRecoveredRows(parts[start.partition:], tail.rows)
+	if err == nil && len(tail.rows) > 0 {
+		report.markFixed()
+	}
+	return err
 }
 
 func (s *ArchiveDayStore) recoveryPartitions() ([]recoveryPartition, error) {
@@ -215,6 +229,7 @@ func readRecoveryFrame(reader *bufio.Reader) (ArchiveRecord, int64, bool, error)
 
 type recoveryTail struct {
 	cut            int64 // -1 unless the last partition ends in invalid bytes
+	lines          int   // invalid frames in that suffix, including a partial last line
 	interiorDamage bool
 	rows           []ordinalRow
 }
@@ -258,8 +273,11 @@ func (s *ArchiveDayStore) inspectRecoveryPartition(p recoveryPartition, offset i
 		case !valid && !last, valid && tail.cut >= 0:
 			tail.interiorDamage = true
 			return nil
-		case !valid && tail.cut < 0:
-			tail.cut = offset
+		case !valid:
+			if tail.cut < 0 {
+				tail.cut = offset
+			}
+			tail.lines++
 		case valid && rec.holdsModelSlot():
 			row, err := s.recoverOrdinalRow(ArchiveAddress{PartitionKey: p.key, ByteOffset: offset, EntryID: rec.ID}, rec)
 			if err != nil {
@@ -346,7 +364,7 @@ func (s *ArchiveDayStore) publishRecoveredRows(parts []recoveryPartition, rows [
 		return nil
 	}
 	for _, p := range parts {
-		if err := confirmRecoveryCut(p.path, -1); err != nil {
+		if err := confirmRecoveryCut(p.path, -1, 0, nil); err != nil {
 			return err
 		}
 	}
@@ -362,15 +380,22 @@ func (s *ArchiveDayStore) publishRecoveredRows(parts []recoveryPartition, rows [
 }
 
 // A negative size confirms the recovered bytes without modifying them.
-func confirmRecoveryCut(path string, size int64) error {
+func confirmRecoveryCut(path string, size int64, lines int, report *chatRepairReport) error {
 	f, err := os.OpenFile(path, os.O_RDWR, 0)
 	if err != nil {
 		return fmt.Errorf("archive recovery: open %s: %w", path, err)
 	}
 	defer f.Close()
 	if size >= 0 {
+		before, err := f.Stat()
+		if err != nil {
+			return fmt.Errorf("archive recovery: inspect cut size: %w", err)
+		}
 		if err := f.Truncate(size); err != nil {
 			return fmt.Errorf("archive recovery: cut %s at %d: %w", path, size, err)
+		}
+		if removed := before.Size() - size; removed > 0 {
+			report.recordCut(removed, lines)
 		}
 	}
 	if err := f.Sync(); err != nil {

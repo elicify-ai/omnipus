@@ -177,6 +177,7 @@ func TestReply_SourceWorkspaceChangeRefuses(t *testing.T) {
 		// an old cached identity that would make this negative test meaningless.
 		reopened, err := session.NewUnifiedStore(store.BaseDir())
 		require.NoError(t, err)
+		closeLoopAndStoreAtCleanup(t, f.al)
 		f.al.sharedSessionStore = reopened
 		meta, err := reopened.GetMeta(src)
 		require.NoError(t, err)

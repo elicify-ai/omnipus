@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 )
 
 const historyFormatMarker = "omnipus-chat-history-index/1\n"
@@ -71,12 +72,28 @@ type historySpanRef struct { // not-wire-format: actual persisted span fact refe
 	End     uint64 `json:"End"`
 	HasRun  *bool  `json:"HasRun"`
 }
+
+// Release wakes the publisher after the owner is available. A worker that
+// skips a busy owner leaves the work queued and never polls the lock.
+type chatHistoryOwnerLock struct {
+	sync.Mutex
+	wake func()
+}
+
+func (m *chatHistoryOwnerLock) Unlock() {
+	m.Mutex.Unlock()
+	if m.wake != nil {
+		m.wake()
+	}
+}
+
 type chatHistoryOwner struct {
-	mu      sync.Mutex
-	failure error
-	refsMu  sync.Mutex
-	refs    map[string]int
-	retired map[string]bool
+	mu           chatHistoryOwnerLock
+	failure      error
+	coldOverflow atomic.Bool // a later live append does not make a known cold gap live
+	refsMu       sync.Mutex
+	refs         map[string]int
+	retired      map[string]bool
 	// loggedReason/loggedCause are the reason and the cause of the failure
 	// already logged for this owner, so one failure episode logs once.
 	loggedReason, loggedCause string
@@ -111,7 +128,7 @@ func (us *UnifiedStore) historyOwner(id string) *chatHistoryOwner {
 	}
 	o := us.historyOwners[id]
 	if o == nil {
-		o = &chatHistoryOwner{refs: map[string]int{}, retired: map[string]bool{}}
+		o = &chatHistoryOwner{mu: chatHistoryOwnerLock{wake: us.saver.signal}, refs: map[string]int{}, retired: map[string]bool{}}
 		us.historyOwners[id] = o
 	}
 	return o
@@ -175,7 +192,7 @@ func historyOpenTree(ctx context.Context, dir string, cp historyCheckpoint, writ
 		f.Close()
 		return nil, errors.New("history published index truncated")
 	}
-	t := &chatHistoryIndexTree{ctx: ctx, file: f, end: cp.MutationEnd, root: cp.Root, sid: cp.SessionID}
+	t := &chatHistoryIndexTree{ctx: ctx, file: f, end: cp.MutationEnd, root: cp.Root, sid: cp.SessionID, readOnly: !write}
 	if cp.Root != 0 {
 		if _, err = t.node(cp.Root); err != nil {
 			f.Close()
@@ -282,6 +299,11 @@ func historyPublish(dir string, t *chatHistoryIndexTree, cp *historyCheckpoint, 
 	return historyPublishRoot(dir, t, *cp, e)
 }
 func historyPublishRoot(dir string, t *chatHistoryIndexTree, cp historyCheckpoint, e chatHistoryPublicationEvent) error {
+	runtime := runtimePageSave(t.ctx)
+	rebuild := e.Operation == "repair" && runtime != nil
+	if rebuild {
+		runtime.yieldRebuildConfirmation()
+	}
 	for _, point := range []string{"lookups_staged", "generation_verified", "before_checkpoint_publish"} {
 		e.Point = point
 		if err := historyPagePublication(t.ctx, e); err != nil {
@@ -290,6 +312,11 @@ func historyPublishRoot(dir string, t *chatHistoryIndexTree, cp historyCheckpoin
 	}
 	if cp.Root != 0 {
 		if _, err := t.node(cp.Root); err != nil {
+			return err
+		}
+	}
+	if rebuild {
+		if err := reserveRebuildPublication(t.ctx); err != nil {
 			return err
 		}
 	}

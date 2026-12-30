@@ -1,4 +1,4 @@
-Status: Approved with changes 1 to 6 (2026-12-30); implementation in verification, not released.
+Status: Approved
 ADR: accepted second saving decision and 30 December spec check.
 
 # Saving a chat no longer holds up the agent or other chats (#2487)
@@ -6,6 +6,8 @@ ADR: accepted second saving decision and 30 December spec check.
 **Created:** 2026-12-30. **Release inspected:** `dbec1bfaf0`. **Riders:** #2486 lands first and consumes only `WaitSaved`; #2472 keeps its once-only read without a save wait. Dates stay.
 
 ## Overview
+
+Approved with changes 1 to 6 (2026-12-30). The implementation is in verification, not released.
 
 The agent writes entries as it goes; readers can see them right away while the drive confirms them in the background. A person's message, protected changes and a successful finish still wait for confirmation. Stop interrupts the running tool right away; only the final stopped result waits for the save.
 
@@ -59,7 +61,7 @@ No new wire fields, controls, settings, tool policies, retention duration or acc
 
 **One worker per store.** Before admitting live or boot work, start the worker. Wake on the first mark (no timer); freeze the ready chats and their completed cuts at round start, bounded by each earliest registered fence. Pick a chat with a waiter first, oldest-ready within each class, one pass per chat in that round. Finish the frozen round before serving newly ready chats or growth in a serviced chat. Thus new waiters cannot starve an unwaited chat if sync calls return. A kernel sync that never returns can still block all confirmations with one worker, not ordinary access to other chats. No second queue or preemption of an in-flight sync. Keep pinned cuts and exact images at fences; coalesce the unfenced tail.
 
-Confirm archive bytes and necessary names first, then order rows and name, then confirm the window temp file **before** replacement and confirm the directory where supported. Check close and directory errors; durable sidecars follow their sources. Do not credit later bytes that happen to flush in the same sync. Page index and offsets are not confirmation prerequisites. Only start page publication when no chat has unconfirmed lines waiting; run one captured page update and recheck before the next. Keep existing reader/page semantics and use repair (c) for excessive lag. `pkg/session/chat_history_index.go::historyAccepted`, `::historyDispositionAccepted` and `::prepareHistoryAppend` must not publish/reconcile on ordinary appends. A page error is not proof an earlier confirmed cut failed. A refused sync, including a page sync, invokes the latch.
+Confirm archive bytes and necessary names first, then order rows and name, then confirm the window temp file **before** replacement and confirm the directory where supported. Check close and directory errors; durable sidecars follow their sources. Do not credit later bytes that happen to flush in the same sync. Page index and offsets are not confirmation prerequisites. Only start page publication when no chat has unconfirmed lines waiting; run one captured page update and recheck before the next. Publish a live backlog in steps of at most 64 confirmed facts. While live publication is queued or a save is unconfirmed, a reader uses the published tree and applies facts through the original captured ends in chunks of at most 64, keeping at most 8 MiB of held nodes across all chunks in one read-only tree. In that budget it does not wait for later saves or for publication, and reading staged data does not confirm it. If the held-node budget is exceeded or a changed retained set needs a new published root, the reader waits without holding a lock or preparation slot. On a save refusal it trims and reuses the original cut and returns only the confirmed part plus the known error. Without confirmed live work queued before refusal, apply the existing 64-fact recovery limit; a refused write is not evidence that an older gap is live. If the confirmed suffix exceeds the applicable limit, return the last published page plus that error, never a rebuild for live lag. Keep repair (c) for cold recovery. `pkg/session/chat_history_index.go::historyAccepted`, `::historyDispositionAccepted` and `::prepareHistoryAppend` must not publish/reconcile on ordinary appends. A page error is not proof an earlier confirmed cut failed. A refused sync, including a page sync, invokes the latch.
 
 ## FR-002 · Strict writes, Stop and first final signals
 

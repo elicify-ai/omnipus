@@ -22,11 +22,24 @@ func (ts *turnState) ClaimCancel() bool {
 // turn goroutine that ignored hard abort. Callers include the gateway cancel
 // watchdog and the delegated-turn timeout detach path.
 func (ts *turnState) MarkAbandoned() {
-	// The controller, not the abandoned goroutine, preserves the started
-	// call's terminal display evidence before the late-write fence closes.
-	ts.cancelStartedTool()
-	ts.persistCancelOutcome("hard")
-	ts.abandoned.Store(true)
+	ts.mu.Lock()
+	if ts.abandoned.Swap(true) {
+		ts.mu.Unlock()
+		return
+	}
+	started, persist := ts.startedTool, ts.onCancelPersist
+	ts.mu.Unlock()
+	if started != nil {
+		started.cancel()
+	}
+	if persist != nil {
+		go func() {
+			if started != nil {
+				<-started.writeDone
+			}
+			ts.persistCancelOutcome("hard")
+		}()
+	}
 }
 
 // markTurnFailed records that this turn did NOT end in a real, successful model
@@ -59,6 +72,10 @@ func (ts *turnState) markTurnFailed() {
 func (al *AgentLoop) reportSessionSaveFailure(ts *turnState, wrapped error) LLMError {
 	ts.markTurnFailed()
 	llm := TranslateTurnError(wrapped)
+	refused := session.IsChatSaveRefused(wrapped)
+	if refused && !ts.saveRefusalReported.CompareAndSwap(false, true) {
+		return llm
+	}
 	al.emitEvent(
 		EventKindError,
 		ts.eventMeta("runTurn", "turn.error"),
@@ -70,7 +87,9 @@ func (al *AgentLoop) reportSessionSaveFailure(ts *turnState, wrapped error) LLME
 	)
 	// US-1: persist the save failure to the JSONL transcript so the replay
 	// path re-renders it after reload (see appendErrorTranscript docstring).
-	ts.appendClassifiedError(EventKindError.String(), "runTurn", llm)
+	if !refused {
+		ts.appendClassifiedError(EventKindError.String(), "runTurn", llm)
+	}
 	return llm
 }
 
@@ -178,9 +197,8 @@ func (ts *turnState) requestHardAbort() bool {
 	providerCancel := ts.providerCancel
 	ts.mu.Unlock()
 
-	// hardAbort already keeps a late result from replacing the cancelled one
-	// (startedToolOutcome.complete), so the contexts end first. Saving and
-	// showing the cancelled call can wait for the disk, a log or a browser.
+	// hardAbort already prevents a late result from replacing cancellation.
+	// End compute first; publish the live outcome without joining its save.
 	if providerCancel != nil {
 		providerCancel()
 	}

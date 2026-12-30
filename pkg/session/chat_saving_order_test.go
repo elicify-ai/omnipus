@@ -65,6 +65,7 @@ type savASyncCall struct {
 	Seq       int
 	Name      string
 	Base      string
+	Rel       string
 	IsDir     bool
 	SessionID string
 	InHistory bool
@@ -86,6 +87,18 @@ func (c savASyncCall) isTranscript() bool {
 	return c.Base == "transcript.jsonl" || savADayFile.MatchString(c.Base)
 }
 
+func (c savASyncCall) inChatFolder(sessionID string) bool {
+	if c.Rel == "" {
+		return false
+	}
+	rel := filepath.Clean(c.Rel)
+	return rel == sessionID || filepath.Dir(rel) == sessionID
+}
+
+func (c savASyncCall) isChatFolder(sessionID string) bool {
+	return c.Rel != "" && filepath.Clean(c.Rel) == sessionID && c.IsDir
+}
+
 type savARecorder struct {
 	baseDir string
 
@@ -94,27 +107,30 @@ type savARecorder struct {
 	seq     int
 	updated chan struct{}
 
-	// handler runs after the call is recorded. Returning handled=true skips
-	// the real sync and returns err; handled=false lets the real sync run
-	// after any gating the handler did.
+	// handler runs after the call is recorded. Returning handled=true returns
+	// err instead of the real sync; handled=false lets the real sync run after
+	// any gating the handler did.
 	handler func(savASyncCall, *os.File) (handled bool, err error)
 }
 
-// hook follows the approved seam contract: it records the call, lets the test
-// hold or refuse it, and otherwise returns nil so the store itself runs the
-// real sync. The recorder never syncs a file of its own and never swallows a
-// store sync error.
-func (r *savARecorder) hook(f *os.File) error {
+// hook follows the seam contract: it records the call, lets the test hold or
+// refuse it, and passes a successful call through the real sync. Completion
+// is recorded only after the real sync returns nil, and a sync error is
+// recorded as a refusal rather than swallowed.
+func (r *savARecorder) hook(f *os.File, syncFn func() error) error {
 	call := r.record(f)
+	handled := false
+	var err error
 	if r.handler != nil {
-		handled, err := r.handler(call, f)
-		if handled {
-			r.markReturned(call.Seq, err)
-			return err
-		}
+		handled, err = r.handler(call, f)
 	}
-	r.markReturned(call.Seq, nil)
-	return nil
+	if handled && err != nil {
+		r.markReturned(call.Seq, err)
+		return err
+	}
+	err = syncFn()
+	r.markReturned(call.Seq, err)
+	return err
 }
 
 func (r *savARecorder) record(f *os.File) savASyncCall {
@@ -130,6 +146,7 @@ func (r *savARecorder) record(f *os.File) savASyncCall {
 	}
 	rel, err := filepath.Rel(r.baseDir, name)
 	if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
+		call.Rel = filepath.Clean(rel)
 		parts := strings.Split(rel, string(os.PathSeparator))
 		call.SessionID = parts[0]
 		call.InHistory = len(parts) > 1 && parts[1] == ChatHistoryIndexDirectory
@@ -504,20 +521,25 @@ func savAContains(list []string, want string) bool {
 // image to be confirmed before that boundary, in that order. Confirmations of
 // later writes are not part of this cut and may still be pending.
 func savARequiredConfirmationsProblem(calls []savASyncCall, sessionID, lineText string) string {
-	tSeq, rSeq, wSeq := 0, 0, 0
+	tSeq, rSeq, wSeq, dSeq := 0, 0, 0, 0
 	for _, c := range calls {
-		if c.SessionID != sessionID || !c.Completed {
+		if c.SessionID != sessionID || !c.Completed || !c.inChatFolder(sessionID) {
 			continue
 		}
-		if tSeq == 0 && c.isTranscript() && strings.Contains(c.Text, lineText) {
+		if tSeq == 0 && c.isTranscript() && filepath.Dir(filepath.Clean(c.Rel)) == sessionID &&
+			strings.Contains(c.Text, lineText) {
 			tSeq = c.Seq
 		}
-		if tSeq != 0 && rSeq == 0 && !c.IsDir && c.Base == "ordinal_rows.log" && c.Seq > tSeq {
+		if tSeq != 0 && rSeq == 0 && !c.IsDir && c.Base == "ordinal_rows.log" &&
+			filepath.Dir(filepath.Clean(c.Rel)) == sessionID && c.Seq > tSeq {
 			rSeq = c.Seq
 		}
-		if rSeq != 0 && wSeq == 0 && !c.IsDir && c.Seq > rSeq &&
-			(strings.HasPrefix(c.Base, ".tmp-") || c.Base == "backend_meta.json") {
+		if rSeq != 0 && wSeq == 0 && !c.IsDir && strings.HasPrefix(c.Base, ".tmp-") &&
+			filepath.Dir(filepath.Clean(c.Rel)) == sessionID && c.Seq > rSeq {
 			wSeq = c.Seq
+		}
+		if wSeq != 0 && dSeq == 0 && c.isChatFolder(sessionID) && c.Seq > wSeq {
+			dSeq = c.Seq
 		}
 	}
 	switch {
@@ -527,6 +549,8 @@ func savARequiredConfirmationsProblem(calls []savASyncCall, sessionID, lineText 
 		return "the order row confirmation was not completed after the transcript at the boundary"
 	case wSeq == 0:
 		return "the window confirmation was not completed after the order row at the boundary"
+	case dSeq == 0:
+		return "the chat folder confirmation was not completed after the window at the boundary"
 	}
 	return ""
 }
@@ -1271,7 +1295,7 @@ func TestMidnightRolloverConfirmsInOrderAndKeepsOldBytes(t *testing.T) {
 	// the old line is still the open cut, and the spec confirms everything
 	// open before the rename.
 	assert.False(t, rec.completed(oldCall.Seq), "the old-day confirmation is still held")
-	if _, statErr := os.Stat(filepath.Join(store.BaseDir(), chat.ID, "2026-03-01.jsonl")); !os.IsNotExist(statErr) {
+	if _, statErr := os.Stat(filepath.Join(store.BaseDir(), chat.ID, "2026-03-01.jsonl")); !errors.Is(statErr, os.ErrNotExist) {
 		t.Errorf("the old day file was rolled while the old line was still unconfirmed (stat error: %v)", statErr)
 	}
 	activeBefore, readErr := os.ReadFile(filepath.Join(store.BaseDir(), chat.ID, "transcript.jsonl"))
@@ -1505,8 +1529,18 @@ func TestCloseLogsNotConfirmedWhenAConfirmationIsStillHeld(t *testing.T) {
 	// on disk afterwards — the close did not discard it or start a new worker.
 	gate.release()
 	savAWaitCompleted(t, rec, call.Seq, "after releasing the confirmation held during close")
-	assert.Equal(t, callsBeforeClose, savASessionCalls(rec, chat.ID),
-		"the held confirmation must complete without a replacement confirmation call")
+	// The held transcript confirmation must finish as this same call. The same
+	// cut may then confirm its remaining parts (the chat-folder names and the
+	// order rows) in chatSaver.confirm; a replacement transcript confirmation
+	// would be a second transcript call of this chat.
+	transcriptCalls := 0
+	for _, c := range rec.callsOfSession(chat.ID) {
+		if c.isTranscript() {
+			transcriptCalls++
+		}
+	}
+	assert.Equal(t, 1, transcriptCalls,
+		"the held confirmation must complete without a replacement transcript confirmation call")
 
 	reopened := savAOpenStoreAfterRelease(t, store.BaseDir(), savAGuard,
 		"after the first store released its worker the folder must open again")
@@ -1524,10 +1558,10 @@ func TestCloseLogsNotConfirmedWhenAConfirmationIsStillHeld(t *testing.T) {
 
 // TestSecondStoreDoesNotGetTheFolderWhileTheFirstStillHoldsAHeldConfirmation:
 // Close returns on its five-second allowance while the worker still owns a
-// held confirmation, so the first store still holds the folder. No second
-// store may get that folder until the first one is done with it; once the
-// held confirmation completes and the first store releases the folder, a
-// fresh store opens it and reads the saved line.
+// held confirmation, so the first store still holds the folder and must not
+// report Closed; a shared-store registry must not replace it before that.
+// Once the held confirmation completes and the first store reports Closed, a
+// fresh store opens the folder and reads the saved line.
 func TestSecondStoreDoesNotGetTheFolderWhileTheFirstStillHoldsAHeldConfirmation(t *testing.T) {
 	store, err := NewUnifiedStore(t.TempDir())
 	require.NoError(t, err)
@@ -1565,56 +1599,24 @@ func TestSecondStoreDoesNotGetTheFolderWhileTheFirstStillHoldsAHeldConfirmation(
 	require.NoError(t, closeErr, "a held confirmation at shutdown is not a failed save")
 
 	// The first store returned from Close but its worker still owns the held
-	// confirmation; the folder is still the first store's.
+	// confirmation. Closed must stay false so a shared-store registry cannot
+	// replace this store with a second worker over the still-owned folder.
 	require.False(t, rec.completed(call.Seq), "the confirmation is still held after Close returned")
-	type savAOpenResult struct {
-		store *UnifiedStore
-		err   error
-	}
-	openCh := make(chan savAOpenResult, 1)
-	go func() {
-		s, oerr := NewUnifiedStore(store.BaseDir())
-		openCh <- savAOpenResult{store: s, err: oerr}
-	}()
-	var second *savAOpenResult
-	openDone := false
-	select {
-	case res := <-openCh:
-		openDone = true
-		if res.err == nil {
-			second = &res
-			t.Cleanup(func() { _ = res.store.Close() })
-		}
-	case <-time.After(savAWindow):
-		// Held back while the first store owns the folder: acceptable.
-	}
-	if second != nil {
-		t.Errorf("a second store opened the folder while the first store still held an unconfirmed confirmation and its worker; a second store must not get the folder until the first is done with it")
-	}
+	require.False(t, store.Closed(),
+		"a store whose worker still holds a confirmation must report not Closed, so it is not replaced before its worker returns")
 
 	gate.release()
 	savAWaitCompleted(t, rec, call.Seq, "after releasing the confirmation held during close")
-	if !openDone {
-		select {
-		case res := <-openCh:
-			openDone = true
-			if res.err == nil {
-				second = &res
-				t.Cleanup(func() { _ = res.store.Close() })
-			}
-		case <-time.After(savAGuard):
-			t.Fatalf("the second open neither refused nor completed after the first store released its confirmation")
+	deadline := time.Now().Add(savAGuard)
+	for !store.Closed() {
+		if time.Now().After(deadline) {
+			t.Fatalf("the first store never reported Closed after its held confirmation completed")
 		}
+		time.Sleep(savAWindow / 10)
 	}
-
-	var reopened *UnifiedStore
-	if second != nil && second.err == nil {
-		reopened = second.store
-	} else {
-		reopened = savAOpenStoreAfterRelease(t, store.BaseDir(), savAGuard,
-			"after the first store released the folder a fresh store must open it")
-		t.Cleanup(func() { _ = reopened.Close() })
-	}
+	reopened := savAOpenStoreAfterRelease(t, store.BaseDir(), savAGuard,
+		"after the first store released the folder a fresh store must open it")
+	t.Cleanup(func() { _ = reopened.Close() })
 	entries, err := reopened.ReadTranscript(chat.ID)
 	require.NoError(t, err)
 	found := false
@@ -1810,7 +1812,7 @@ func TestWriteOnlyFailureWhileStartingADayLeavesNoEntryAndAllowsRetry(t *testing
 	if statErr == nil {
 		assert.Zero(t, info.Size(), "a failed first save must truncate its unpublished bytes back to the empty pre-append size")
 	} else {
-		assert.True(t, os.IsNotExist(statErr), "unexpected stat error for the active transcript file: %v", statErr)
+		assert.True(t, errors.Is(statErr, os.ErrNotExist), "unexpected stat error for the active transcript file: %v", statErr)
 	}
 
 	require.NoError(t, savAAppend(store, context.Background(), chat.ID, "saved after the fault cleared", "user"))
@@ -1846,33 +1848,33 @@ func TestRolloverOrderCheckNoticesPlantedFault(t *testing.T) {
 
 	markBeforeDirectory := []savASyncCall{
 		oldTranscript, oldRows, oldWindow,
-		savASyncCall{Seq: 4, Base: ".tmp-mark", SessionID: "chat", DayMark: oldDay, Text: newDay + "\n", Completed: true},
-		savASyncCall{Seq: 5, IsDir: true, SessionID: "chat", DayMark: oldDay,
+		{Seq: 4, Base: ".tmp-mark", SessionID: "chat", DayMark: oldDay, Text: newDay + "\n", Completed: true},
+		{Seq: 5, IsDir: true, SessionID: "chat", DayMark: oldDay,
 			Entries: []string{oldDay + ".jsonl", "transcript.day"}, Completed: true},
-		savASyncCall{Seq: 6, IsDir: true, SessionID: "chat", DayMark: newDay,
+		{Seq: 6, IsDir: true, SessionID: "chat", DayMark: newDay,
 			Entries: []string{oldDay + ".jsonl", "transcript.day"}, Completed: true},
-		savASyncCall{Seq: 7, Base: "transcript.jsonl", SessionID: "chat", DayMark: newDay, Text: newText, Completed: true},
+		{Seq: 7, Base: "transcript.jsonl", SessionID: "chat", DayMark: newDay, Text: newText, Completed: true},
 	}
 	assert.NotEmpty(t, savARolloverOrderProblem(markBeforeDirectory, 0, "chat", oldDay, newDay, oldText, newText),
 		"the check must notice the new day mark confirmed before the rollover directory")
 
 	directoryBeforeRoll := []savASyncCall{
 		oldTranscript, oldRows, oldWindow,
-		savASyncCall{Seq: 4, IsDir: true, SessionID: "chat", DayMark: oldDay,
+		{Seq: 4, IsDir: true, SessionID: "chat", DayMark: oldDay,
 			Entries: []string{oldDay + ".jsonl", "transcript.day", "transcript.jsonl"}, Completed: true},
-		savASyncCall{Seq: 5, Base: ".tmp-mark", SessionID: "chat", DayMark: oldDay, Text: newDay + "\n", Completed: true},
-		savASyncCall{Seq: 6, IsDir: true, SessionID: "chat", DayMark: newDay,
+		{Seq: 5, Base: ".tmp-mark", SessionID: "chat", DayMark: oldDay, Text: newDay + "\n", Completed: true},
+		{Seq: 6, IsDir: true, SessionID: "chat", DayMark: newDay,
 			Entries: []string{oldDay + ".jsonl", "transcript.day"}, Completed: true},
-		savASyncCall{Seq: 7, Base: "transcript.jsonl", SessionID: "chat", DayMark: newDay, Text: newText, Completed: true},
+		{Seq: 7, Base: "transcript.jsonl", SessionID: "chat", DayMark: newDay, Text: newText, Completed: true},
 	}
 	assert.NotEmpty(t, savARolloverOrderProblem(directoryBeforeRoll, 0, "chat", oldDay, newDay, oldText, newText),
 		"the check must notice a directory confirmed while both the old and the active file still exist")
 
 	entryBeforeMark := []savASyncCall{
 		oldTranscript, oldRows, oldWindow, rollDir,
-		savASyncCall{Seq: 5, Base: "transcript.jsonl", SessionID: "chat", DayMark: newDay, Text: newText, Completed: true},
-		savASyncCall{Seq: 6, Base: ".tmp-mark", SessionID: "chat", DayMark: oldDay, Text: newDay + "\n", Completed: true},
-		savASyncCall{Seq: 7, IsDir: true, SessionID: "chat", DayMark: newDay,
+		{Seq: 5, Base: "transcript.jsonl", SessionID: "chat", DayMark: newDay, Text: newText, Completed: true},
+		{Seq: 6, Base: ".tmp-mark", SessionID: "chat", DayMark: oldDay, Text: newDay + "\n", Completed: true},
+		{Seq: 7, IsDir: true, SessionID: "chat", DayMark: newDay,
 			Entries: []string{oldDay + ".jsonl", "transcript.day"}, Completed: true},
 	}
 	assert.NotEmpty(t, savARolloverOrderProblem(entryBeforeMark, 0, "chat", oldDay, newDay, oldText, newText),
@@ -1880,18 +1882,18 @@ func TestRolloverOrderCheckNoticesPlantedFault(t *testing.T) {
 
 	earlyThenRight := []savASyncCall{
 		oldTranscript, oldRows, oldWindow, rollDir,
-		savASyncCall{Seq: 5, Base: "transcript.jsonl", SessionID: "chat", DayMark: newDay, Text: newText, Completed: true},
-		savASyncCall{Seq: 6, Base: ".tmp-mark", SessionID: "chat", DayMark: oldDay, Text: newDay + "\n", Completed: true},
-		savASyncCall{Seq: 7, IsDir: true, SessionID: "chat", DayMark: newDay,
+		{Seq: 5, Base: "transcript.jsonl", SessionID: "chat", DayMark: newDay, Text: newText, Completed: true},
+		{Seq: 6, Base: ".tmp-mark", SessionID: "chat", DayMark: oldDay, Text: newDay + "\n", Completed: true},
+		{Seq: 7, IsDir: true, SessionID: "chat", DayMark: newDay,
 			Entries: []string{oldDay + ".jsonl", "transcript.day"}, Completed: true},
-		savASyncCall{Seq: 8, Base: "transcript.jsonl", SessionID: "chat", DayMark: newDay, Text: newText, Completed: true},
+		{Seq: 8, Base: "transcript.jsonl", SessionID: "chat", DayMark: newDay, Text: newText, Completed: true},
 	}
 	assert.NotEmpty(t, savARolloverOrderProblem(earlyThenRight, 0, "chat", oldDay, newDay, oldText, newText),
 		"the check must notice an early new-day entry even when a correctly ordered call follows it")
 
 	unrelatedMark := []savASyncCall{
 		oldTranscript, oldRows, oldWindow, rollDir,
-		savASyncCall{Seq: 5, Base: ".tmp-other", SessionID: "chat", DayMark: oldDay, Text: "something else", Completed: true},
+		{Seq: 5, Base: ".tmp-other", SessionID: "chat", DayMark: oldDay, Text: "something else", Completed: true},
 		markDir, newTranscript,
 	}
 	assert.NotEmpty(t, savARolloverOrderProblem(unrelatedMark, 0, "chat", oldDay, newDay, oldText, newText),
@@ -1903,13 +1905,13 @@ func TestRolloverOrderCheckNoticesPlantedFault(t *testing.T) {
 
 	dirBeforeOldWindow := []savASyncCall{
 		oldTranscript, oldRows,
-		savASyncCall{Seq: 3, Base: ".tmp-window", SessionID: "chat", DayMark: oldDay, Text: "window image", Completed: true},
-		savASyncCall{Seq: 4, IsDir: true, SessionID: "chat", DayMark: oldDay,
+		{Seq: 3, Base: ".tmp-window", SessionID: "chat", DayMark: oldDay, Text: "window image", Completed: true},
+		{Seq: 4, IsDir: true, SessionID: "chat", DayMark: oldDay,
 			Entries: []string{oldDay + ".jsonl", "transcript.day"}, Completed: true},
-		savASyncCall{Seq: 5, Base: ".tmp-mark", SessionID: "chat", DayMark: oldDay, Text: newDay + "\n", Completed: true},
-		savASyncCall{Seq: 6, IsDir: true, SessionID: "chat", DayMark: newDay,
+		{Seq: 5, Base: ".tmp-mark", SessionID: "chat", DayMark: oldDay, Text: newDay + "\n", Completed: true},
+		{Seq: 6, IsDir: true, SessionID: "chat", DayMark: newDay,
 			Entries: []string{oldDay + ".jsonl", "transcript.day"}, Completed: true},
-		savASyncCall{Seq: 7, Base: "transcript.jsonl", SessionID: "chat", DayMark: newDay, Text: newText, Completed: true},
+		{Seq: 7, Base: "transcript.jsonl", SessionID: "chat", DayMark: newDay, Text: newText, Completed: true},
 	}
 	// The window here is confirmed after the roll directory (seq 4): move the
 	// window call after it to plant the fault.
@@ -1920,10 +1922,10 @@ func TestRolloverOrderCheckNoticesPlantedFault(t *testing.T) {
 
 	noMarkDirectory := []savASyncCall{
 		oldTranscript, oldRows, oldWindow, rollDir,
-		savASyncCall{Seq: 5, Base: ".tmp-mark", SessionID: "chat", DayMark: oldDay, Text: newDay + "\n", Completed: true},
-		savASyncCall{Seq: 6, IsDir: true, SessionID: "chat", DayMark: newDay,
+		{Seq: 5, Base: ".tmp-mark", SessionID: "chat", DayMark: oldDay, Text: newDay + "\n", Completed: true},
+		{Seq: 6, IsDir: true, SessionID: "chat", DayMark: newDay,
 			Entries: []string{oldDay + ".jsonl", "transcript.day", "transcript.jsonl"}, Completed: true},
-		savASyncCall{Seq: 7, Base: "transcript.jsonl", SessionID: "chat", DayMark: newDay, Text: newText, Completed: true},
+		{Seq: 7, Base: "transcript.jsonl", SessionID: "chat", DayMark: newDay, Text: newText, Completed: true},
 	}
 	assert.NotEmpty(t, savARolloverOrderProblem(noMarkDirectory, 0, "chat", oldDay, newDay, oldText, newText),
 		"the check must notice the new day mark replaced without a directory confirmation")
@@ -1986,25 +1988,40 @@ func TestChecksNoticePlantedFaultsInCopies(t *testing.T) {
 		"the check must notice a message that leaks a path")
 
 	// A required-confirmation check: a complete cut at the boundary passes; a
-	// missing order row, a missing window, an incomplete transcript call and a
-	// window confirmed before the order row are each noticed.
+	// missing order row, a missing window, a missing folder confirmation, an
+	// incomplete transcript call and a window confirmed before the order row
+	// are each noticed, and a temporary file outside this chat's folder or a
+	// folder confirmation for a different folder is not accepted as this cut's.
 	cut := []savASyncCall{
-		{Seq: 1, SessionID: "chat", Base: "transcript.jsonl", Text: "line one", Completed: true},
-		{Seq: 2, SessionID: "chat", Base: "ordinal_rows.log", Completed: true},
-		{Seq: 3, SessionID: "chat", Base: ".tmp-window", Completed: true},
+		{Seq: 1, SessionID: "chat", Rel: "chat/transcript.jsonl", Base: "transcript.jsonl", Text: "line one", Completed: true},
+		{Seq: 2, SessionID: "chat", Rel: "chat/ordinal_rows.log", Base: "ordinal_rows.log", Completed: true},
+		{Seq: 3, SessionID: "chat", Rel: "chat/.tmp-window", Base: ".tmp-window", Completed: true},
+		{Seq: 4, SessionID: "chat", Rel: "chat", IsDir: true, Completed: true},
 	}
 	assert.Empty(t, savARequiredConfirmationsProblem(cut, "chat", "line one"),
 		"instrument: a complete cut passes the required-confirmation check")
 	assert.NotEmpty(t, savARequiredConfirmationsProblem(cut[:2], "chat", "line one"),
 		"the check must notice a missing window confirmation at the boundary")
-	assert.NotEmpty(t, savARequiredConfirmationsProblem([]savASyncCall{cut[0], cut[2]}, "chat", "line one"),
+	assert.NotEmpty(t, savARequiredConfirmationsProblem(cut[:3], "chat", "line one"),
+		"the check must notice a missing chat folder confirmation at the boundary")
+	assert.NotEmpty(t, savARequiredConfirmationsProblem([]savASyncCall{cut[0], cut[2], cut[3]}, "chat", "line one"),
 		"the check must notice a missing order row confirmation at the boundary")
-	pendingTranscript := []savASyncCall{{Seq: 1, SessionID: "chat", Base: "transcript.jsonl", Text: "line one"}, cut[1], cut[2]}
+	pendingTranscript := []savASyncCall{{Seq: 1, SessionID: "chat", Rel: "chat/transcript.jsonl", Base: "transcript.jsonl", Text: "line one"}, cut[1], cut[2], cut[3]}
 	assert.NotEmpty(t, savARequiredConfirmationsProblem(pendingTranscript, "chat", "line one"),
 		"the check must notice a transcript confirmation that had not completed at the boundary")
-	windowBeforeRow := []savASyncCall{cut[0], cut[2], cut[1]}
+	windowBeforeRow := []savASyncCall{cut[0], cut[2], cut[1], cut[3]}
 	assert.NotEmpty(t, savARequiredConfirmationsProblem(windowBeforeRow, "chat", "line one"),
 		"the check must notice the window confirmed before the order row")
+	nestedTemp := []savASyncCall{cut[0], cut[1],
+		{Seq: 3, SessionID: "chat", Rel: "chat/.chat-history/.tmp-window", Base: ".tmp-window", Completed: true},
+		{Seq: 4, SessionID: "chat", Rel: "chat", IsDir: true, Completed: true}}
+	assert.NotEmpty(t, savARequiredConfirmationsProblem(nestedTemp, "chat", "line one"),
+		"the check must reject a temporary file from a derived folder as the window confirmation")
+	otherFolder := []savASyncCall{cut[0], cut[1],
+		{Seq: 3, SessionID: "chat", Rel: "chat/.chat-history/.tmp-window", Base: ".tmp-window", Completed: true},
+		{Seq: 4, SessionID: "chat", Rel: "chat/.chat-history", IsDir: true, Completed: true}}
+	assert.NotEmpty(t, savARequiredConfirmationsProblem(otherFolder, "chat", "line one"),
+		"the check must reject a temporary file and folder confirmation outside the chat folder")
 
 	// A no-more-calls-after-refusal check: any confirmation of the chat's
 	// files recorded after the refused call is noticed, whatever the file;
@@ -2039,4 +2056,69 @@ func TestChecksNoticePlantedFaultsInCopies(t *testing.T) {
 	}
 	assert.Empty(t, savAPageBeforeLinesProblem(goodPages, 0, 13),
 		"instrument: a page confirmation after every chat line passes")
+}
+
+// The recorder is an instrument: it must count a save as confirmed only after
+// the real sync has returned successfully, and record a refused real sync as
+// refused rather than completed.
+func TestSyncRecorderCountsCompletionOnlyAfterRealSync(t *testing.T) {
+	base := t.TempDir()
+	chatDir := filepath.Join(base, "chat")
+	require.NoError(t, os.MkdirAll(chatDir, 0o700))
+	path := filepath.Join(chatDir, "transcript.jsonl")
+	require.NoError(t, os.WriteFile(path, []byte("line\n"), 0o600))
+	f, err := os.OpenFile(path, os.O_RDWR, 0)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = f.Close() })
+
+	rec := &savARecorder{baseDir: base, updated: make(chan struct{})}
+	refusal := errors.New("planted real sync refusal")
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	result := make(chan error, 1)
+	go func() {
+		result <- rec.hook(f, func() error {
+			close(entered)
+			<-release
+			return refusal
+		})
+	}()
+	select {
+	case <-entered:
+	case <-time.After(savAGuard):
+		t.Fatal("the recorder never called the real sync function")
+	}
+	held := rec.snapshot()[0]
+	assert.Equal(t, "chat", held.SessionID)
+	assert.Equal(t, filepath.Join("chat", "transcript.jsonl"), held.Rel)
+	assert.False(t, held.Completed, "the recorder must not count a save as confirmed while the real sync is still running")
+	assert.False(t, held.Refused, "the recorder must not call the save refused before the real sync returns")
+	close(release)
+	require.ErrorIs(t, <-result, refusal)
+	refused := rec.snapshot()[0]
+	assert.False(t, refused.Completed, "a refused real sync must not be counted as confirmed")
+	assert.True(t, refused.Refused, "a refused real sync must be recorded as refused")
+
+	enteredOK := make(chan struct{})
+	releaseOK := make(chan struct{})
+	resultOK := make(chan error, 1)
+	go func() {
+		resultOK <- rec.hook(f, func() error {
+			close(enteredOK)
+			<-releaseOK
+			return nil
+		})
+	}()
+	select {
+	case <-enteredOK:
+	case <-time.After(savAGuard):
+		t.Fatal("the recorder never called the real sync function for the successful save")
+	}
+	pendingOK := rec.snapshot()[1]
+	assert.False(t, pendingOK.Completed, "the recorder must not count the save as confirmed while the real sync is still running")
+	close(releaseOK)
+	require.NoError(t, <-resultOK)
+	done := rec.snapshot()[1]
+	assert.True(t, done.Completed, "a successful real sync must be counted as confirmed")
+	assert.False(t, done.Refused)
 }

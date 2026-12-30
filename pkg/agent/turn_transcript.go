@@ -129,7 +129,7 @@ func (ts *turnState) warnAbandonedTranscriptWrite(writer string) {
 //
 // The AgentID on the entry is the turn's own agent (a session has one immutable
 // owner and there is no mid-turn agent switch).
-func (ts *turnState) appendToolCallTranscript(tc session.ToolCall, archiveLine ...int) (err error) {
+func (ts *turnState) appendToolCallTranscript(tc session.ToolCall, archiveLine ...int) error {
 	if ts.abandoned.Load() {
 		abandonedWritesSuppressed.Add(1)
 		ts.warnAbandonedTranscriptWrite("appendToolCallTranscript")
@@ -138,6 +138,10 @@ func (ts *turnState) appendToolCallTranscript(tc session.ToolCall, archiveLine .
 		}
 		return nil
 	}
+	return ts.writeToolCallTranscript(tc, archiveLine...)
+}
+
+func (ts *turnState) writeToolCallTranscript(tc session.ToolCall, archiveLine ...int) (err error) {
 	if ts.transcriptStore == nil || ts.transcriptSessionID == "" {
 		return nil
 	}
@@ -292,6 +296,7 @@ func (ts *turnState) appendIntermediateAssistantTranscriptImpl(content, truncati
 	}
 	if err := ts.persistAssistantAccounting(entry); err != nil {
 		transcriptWriteFailures.Add(1)
+		ts.noteLateSaveRefusal("assistant", err)
 		logger.WarnCF("agent", "could not record intermediate assistant message to transcript",
 			map[string]any{"session_id": ts.transcriptSessionID, "error": err.Error()})
 	}
@@ -432,6 +437,7 @@ func (ts *turnState) appendAssistantTranscriptImpl(entryID, content string, allo
 	}
 	if err := ts.persistAssistantAccounting(entry); err != nil {
 		transcriptWriteFailures.Add(1)
+		ts.noteLateSaveRefusal("assistant", err)
 		logger.WarnCF("agent", "could not record assistant message to transcript",
 			map[string]any{"session_id": ts.transcriptSessionID, "error": err.Error()})
 	}
@@ -790,6 +796,7 @@ func (ts *turnState) persistErrorTranscript(kind, stage string, llm LLMError, co
 	}
 	if err := ts.appendOwnTurnTranscript(entry); err != nil {
 		transcriptWriteFailures.Add(1)
+		ts.noteLateSaveRefusal("system", err)
 		logger.WarnCF("agent", "could not record error to transcript",
 			map[string]any{
 				"session_id": ts.transcriptSessionID,

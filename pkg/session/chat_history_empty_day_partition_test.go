@@ -148,16 +148,10 @@ func TestChatHistoryEmptyEarlierPartition_ExactLayoutIsKnownAndEmpty(t *testing.
 	// FR-001 publishes pages separately from canonical acceptance. Arrange and
 	// prove the intended published baseline before introducing the earlier
 	// empty partition.
-	var baseline ChatHistoryPage
-	require.Eventually(t, func() bool {
-		page, readErr := s.ReadChatHistoryPage(context.Background(), sid, historyOptions(100))
-		if readErr != nil || len(page.Entries) != 1 {
-			return false
-		}
-		baseline = page
-		return true
-	}, 5*time.Second, 5*time.Millisecond,
-		"the intended published baseline must contain the strict append before the empty earlier partition is introduced")
+	settleChatPages(t, s, sid)
+	baseline, err := s.ReadChatHistoryPage(context.Background(), sid, historyOptions(100))
+	historyRequireAvailable(t, err)
+	require.Len(t, baseline.Entries, 1, "the intended published baseline must contain the strict append before the empty earlier partition is introduced")
 	require.Equal(t, "only", baseline.Entries[0].Entry.ID)
 	require.Equal(t, historyExpectedPosition(sid, firstAddr), baseline.Entries[0].Position)
 	baselineCheckpoint := historyCheckpointOf(t, s, sid)

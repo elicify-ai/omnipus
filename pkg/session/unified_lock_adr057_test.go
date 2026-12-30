@@ -418,11 +418,11 @@ func TestLockAllSessionShards_AcquiresInStrictAscendingIndexOrder(t *testing.T) 
 	}
 }
 
-// TestRetentionSweep_AcquiresAllShardsInIndexOrder keeps its historical name,
-// but the approved retention contract is the opposite: RetentionSweep must
-// never hold all shards. It drains each chat without locks and retakes only
-// the relevant chats' own session shards to recheck identity and expiry.
-func TestRetentionSweep_AcquiresAllShardsInIndexOrder(t *testing.T) {
+// TestRetentionSweep_HoldsOnlyOneChatLockAtATime proves the approved retention
+// contract: RetentionSweep must never hold all shards. It drains each chat
+// without locks and retakes only the relevant chats' own session shards to
+// recheck identity and expiry.
+func TestRetentionSweep_HoldsOnlyOneChatLockAtATime(t *testing.T) {
 	store := newTestStoreForLockTests(t)
 	metaA, err := store.NewSession(SessionTypeChat, "", "agent-1")
 	require.NoError(t, err)
@@ -621,8 +621,12 @@ func TestUnifiedStore_ConcurrentSessionWritesGenuinelyOverlapAcrossShards(t *tes
 	var lastIntervals []shardInterval
 	var lastShards map[uint32]bool
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
-		store := newTestStoreForLockTests(t)
+		// The recorder swaps the package-global FR-101 lock seam, which the
+		// store's background writer reads: install it BEFORE the store exists,
+		// and close the store (ending its goroutines) BEFORE the recorder is
+		// taken away again.
 		events, restore := installLockRecorder(t)
+		store := newTestStoreForLockTests(t)
 
 		var wg sync.WaitGroup
 		wg.Add(n)
@@ -644,6 +648,7 @@ func TestUnifiedStore_ConcurrentSessionWritesGenuinelyOverlapAcrossShards(t *tes
 			}(i)
 		}
 		wg.Wait()
+		require.NoError(t, store.Close(), "close the store before the recorder is taken away")
 		restore()
 
 		recorded := *events

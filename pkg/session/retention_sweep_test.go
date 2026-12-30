@@ -292,6 +292,102 @@ func TestRetention_ContextMetaRemovedWithJsonl(t *testing.T) {
 	assert.NoError(t, err, "active .context/<key>.meta.json must not be removed")
 }
 
+// TestRetentionSweep_ActivatedChatStaysWithEverythingWritten proves the second
+// look during retention clean-up. Retention may hold only one chat's lock at a
+// time, so another chat can become active between the sweep's first look and
+// the deletion. A chat that becomes active in that window must stay, with all
+// of its written entries readable afterwards.
+func TestRetentionSweep_ActivatedChatStaysWithEverythingWritten(t *testing.T) {
+	store := newUnifiedStoreForTest(t)
+	now := time.Now().UTC()
+	old := now.AddDate(0, 0, -400)
+
+	idA := "chat-a-retention-second-look"
+	idB := "chat-b-retention-second-look"
+	for u4ShardFor(idA) == u4ShardFor(idB) {
+		idB += "x"
+	}
+	parent, err := store.NewSession(SessionTypeChat, "webchat", "mia")
+	require.NoError(t, err)
+	_, err = store.CreateSessionWithID(idA, parent.ID, SessionTypeChat, "webchat", "mia")
+	require.NoError(t, err)
+	_, err = store.CreateSessionWithID(idB, parent.ID, SessionTypeChat, "webchat", "mia")
+	require.NoError(t, err)
+
+	// Chat A has an aged rolled day partition, so its clean-up runs first and
+	// reaches the partition-removal step.
+	day := old
+	setArchiveDay(store, &day)
+	_, err = store.AppendTranscriptAddressed(idA, TranscriptEntry{
+		ID: "a-old", Role: "user", Content: "old day content", Timestamp: old,
+	})
+	require.NoError(t, err)
+	day = now
+	setArchiveDay(store, &day)
+	_, err = store.AppendTranscriptAddressed(idA, TranscriptEntry{
+		ID: "a-now", Role: "user", Content: "current content", Timestamp: now,
+	})
+	require.NoError(t, err)
+	rolledA := filepath.Join(store.baseDir, idA, old.Format("2006-01-02")+".jsonl")
+	ageFileTo(t, rolledA, old)
+
+	// Chat B looks idle and deletable at the first look: it has only an aged
+	// legacy transcript file and no live content.
+	agedB := filepath.Join(store.baseDir, idB, "old.jsonl")
+	require.NoError(t, os.WriteFile(agedB, []byte("{}\n"), 0o600))
+	ageFileTo(t, agedB, old)
+
+	// While A is cleaned up, B becomes active and writes two entries, and that
+	// write completes before B's own deletion is attempted.
+	written := []TranscriptEntry{
+		{ID: "b-first", Role: "user", Content: "first entry written while another chat was cleaned", Timestamp: now},
+		{ID: "b-second", Role: "assistant", Content: "second entry written while another chat was cleaned", Timestamp: now},
+	}
+	oldRemove := removePartitionFn
+	t.Cleanup(func() { removePartitionFn = oldRemove })
+	activatedDuringCleanup := false
+	var activationErr error
+	removePartitionFn = func(path string) error {
+		if path != rolledA {
+			return oldRemove(path)
+		}
+		done := make(chan error, 1)
+		go func() {
+			for _, entry := range written {
+				if _, werr := store.AppendTranscriptAddressed(idB, entry); werr != nil {
+					done <- werr
+					return
+				}
+			}
+			done <- nil
+		}()
+		select {
+		case activationErr = <-done:
+			activatedDuringCleanup = activationErr == nil
+		case <-time.After(5 * time.Second):
+			activationErr = errors.New("chat B could not be used while chat A was cleaned up: write stayed blocked")
+		}
+		return oldRemove(path)
+	}
+
+	_, err = store.RetentionSweep(90)
+	require.NoError(t, err)
+	require.True(t, activatedDuringCleanup,
+		"chat B must be usable between the first look and the deletion; write error: %v", activationErr)
+
+	_, statErr := os.Stat(filepath.Join(store.baseDir, idB))
+	require.NoError(t, statErr, "an activated chat must not be deleted by the sweep")
+	entries, err := store.ReadTranscript(idB)
+	require.NoError(t, err)
+	require.Len(t, entries, len(written))
+	for i, want := range written {
+		require.Equal(t, want.ID, entries[i].ID)
+		require.Equal(t, want.Content, entries[i].Content)
+	}
+	_, removedErr := os.Stat(rolledA)
+	require.True(t, errors.Is(removedErr, os.ErrNotExist), "instrument check: chat A's aged partition was swept")
+}
+
 // --- GOAL-FR-043 / C-26 / wave S3: the goalRetentionSweepFn hook ---
 
 // installGoalRetentionSweepFn sets goalRetentionSweepFn for the duration of

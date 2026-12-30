@@ -27,7 +27,11 @@ func WithTurnWaitsLater(ctx context.Context) context.Context {
 // ChatSaveRefusedReply is the chat message for a confirmation refusal, not an ordinary write failure.
 const ChatSaveRefusedReply = "Sorry, I couldn't save this chat. Repair the storage and restart Omnipus, then send your message again."
 
-type chatSaveRefusedError struct{ cause error }
+type chatSaveRefusedError struct {
+	cause        error
+	windowRepair bool
+	queuedPage   bool // a confirmed live queue existed before the latch closed it
+}
 
 func (e *chatSaveRefusedError) Error() string { return ChatSaveRefusedReply }
 func (e *chatSaveRefusedError) Unwrap() error { return e.cause }
@@ -44,17 +48,20 @@ type chatSaveBatch struct {
 	day                   string
 	archive, rows, marker bool
 	archiveBytes          int // exact encoded bytes of the currently admitted record
+	firstRow              int // first staged model ordinal when rows is set
 	disposition           bool
 	dispositionStart      int64
 	pageHooks             pageSaveHooks
 	names                 bool
-	start                 int64 // first unconfirmed byte in archiveCurrentFile
-	image                 []byte
+	start                 int64  // first unconfirmed byte in archiveCurrentFile
+	expiryWindow          []byte // addressed window replacement, before the model cursor
+	image                 *stagedWindowImage
+	repairWindow          bool
 	roll                  *chatDayRoll
 }
 
 func (b chatSaveBatch) empty() bool {
-	return !b.archive && !b.rows && !b.marker && !b.disposition && b.image == nil && b.roll == nil
+	return !b.archive && !b.rows && !b.marker && !b.disposition && b.expiryWindow == nil && b.image == nil && b.roll == nil
 }
 
 func (b *chatSaveBatch) merge(next chatSaveBatch) {
@@ -63,6 +70,9 @@ func (b *chatSaveBatch) merge(next chatSaveBatch) {
 	}
 	b.seq = next.seq
 	b.archive = b.archive || next.archive
+	if !b.rows && next.rows {
+		b.firstRow = next.firstRow
+	}
 	b.rows = b.rows || next.rows
 	if !b.disposition && next.disposition {
 		b.dispositionStart = next.dispositionStart
@@ -73,8 +83,12 @@ func (b *chatSaveBatch) merge(next chatSaveBatch) {
 	}
 	b.marker = b.marker || next.marker
 	b.names = b.names || next.names
+	if next.expiryWindow != nil {
+		b.expiryWindow = next.expiryWindow
+	}
 	if next.image != nil {
 		b.image = next.image
+		b.repairWindow = next.repairWindow
 	}
 }
 
@@ -90,10 +104,13 @@ type pendingChatSave struct {
 	changed             chan struct{}
 	failure             error
 	refusedFrom         map[string]int64
-	pageReady           uint64
-	pageBusy            bool
-	pageHooks           pageSaveHooks
-	firstDay            string // known from the first stamped active partition
+	page                *pendingPageSave
+	pageErr             error         // last finished page result, until a new page is queued
+	pageBusy            bool          // a history owner has a fixed read or publication cut
+	pageAllowsRollover  bool          // a rebuild detects a moving source rather than pinning its paths
+	pageConfirming      bool          // a demand page write excludes same-chat canonical confirmation
+	pageWriteDone       chan struct{} // non-nil until the active derived publication finishes
+	firstDay            string        // known from the first stamped active partition
 	refusedDisposition  *int64
 }
 
@@ -106,7 +123,7 @@ type chatSaver struct {
 	done    chan struct{}
 	closed  bool
 	writers int
-	hook    atomic.Pointer[func(*os.File) error]
+	hook    atomic.Pointer[func(*os.File, func() error) error]
 }
 
 func newChatSaver(us *UnifiedStore) *chatSaver {
@@ -138,6 +155,9 @@ func (s *chatSaver) admit(store *ArchiveDayStore, batch chatSaveBatch, wait bool
 func (s *chatSaver) admitEntry(store *ArchiveDayStore, batch chatSaveBatch, wait bool, id string) (*pendingChatSave, uint64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if store.removed.Load() {
+		return nil, 0, os.ErrNotExist
+	}
 	state := s.stateLocked(store)
 	if state.failure != nil {
 		state.exclude(batch)
@@ -197,6 +217,9 @@ func (s *chatSaver) wait(ctx context.Context, state *pendingChatSave, cut uint64
 func (s *chatSaver) failure(store *ArchiveDayStore) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if store.removed.Load() {
+		return os.ErrNotExist
+	}
 	if state := s.chats[store]; state != nil && state.failure != nil {
 		return state.failure
 	}
@@ -231,7 +254,12 @@ func (s *chatSaver) round() []*pendingChatSave {
 	defer s.mu.Unlock()
 	var ready []*pendingChatSave
 	for _, state := range s.chats {
-		if len(state.pending) == 0 || state.failure != nil || state.pageBusy {
+		if len(state.pending) == 0 || state.failure != nil || state.pageConfirming {
+			continue
+		}
+		if state.pageBusy && !state.pageAllowsRollover && state.pending[0].roll != nil {
+			// Reading a fixed suffix can overlap append confirmation, but
+			// its active partition must not be moved out from under it.
 			continue
 		}
 		state.frozen = state.accepted
@@ -286,21 +314,25 @@ func (s *chatSaver) serve(state *pendingChatSave) {
 		return
 	}
 	err := s.confirm(state.store, batch)
+	var previous *archiveBackendMeta
+	var refusedRepair bool
+	if err == nil && batch.image != nil {
+		previous, err = s.confirmWindow(state.store, batch.image)
+		refusedRepair = err != nil && batch.repairWindow
+	}
 	s.mu.Lock()
 	if err != nil {
 		state.exclude(batch)
-		state.refuse(err)
+		state.refuse(err, previous, refusedRepair)
+		s.us.backend.kept.drop(state.store)
 	} else {
+		state.store.windowSave.confirmed(batch.image)
 		state.confirmed = batch.seq
 		if batch.archive && (batch.marker || state.store.initiallyEmpty) && batch.day != "" && state.firstDay == "" {
 			state.firstDay = batch.day
 		}
 		if batch.archive || batch.disposition || batch.roll != nil {
-			if state.pageReady == 0 {
-				s.next++
-				state.pageReady = s.next
-			}
-			state.pageHooks = batch.pageHooks
+			s.queuePageLocked(state, batch.pageHooks)
 		}
 		for id, seq := range state.entries {
 			if seq <= state.confirmed {
@@ -354,17 +386,15 @@ func (s *chatSaver) confirm(store *ArchiveDayStore, b chatSaveBatch) error {
 			return err
 		}
 	}
-	if b.image != nil {
-		return fileutil.WriteFileAtomicConfirmed(filepath.Join(dir, archiveBackendMetaFile), b.image, 0o600, s.syncFile)
+	if b.expiryWindow != nil {
+		return fileutil.WriteFileAtomicConfirmed(filepath.Join(dir, archiveWindowFile), b.expiryWindow, 0o600, s.syncFile)
 	}
 	return nil
 }
 
 func (s *chatSaver) syncFile(f *os.File) error {
 	if hook := s.hook.Load(); hook != nil {
-		if err := (*hook)(f); err != nil {
-			return err
-		}
+		return (*hook)(f, f.Sync)
 	}
 	return f.Sync()
 }
@@ -384,13 +414,67 @@ func (s *chatSaver) confirmDirectory(dir string) error {
 	return fileutil.SyncDirWith(dir, s.syncFile)
 }
 
-// SetSyncChatFileForTest observes a store's actual confirmation handle. A nil
-// callback result still performs the real sync; a non-nil result refuses it.
-func (us *UnifiedStore) SetSyncChatFileForTest(fn func(*os.File) error) {
+// SetSyncChatFileForTest lets a test wrap the store's actual file or directory
+// sync. The callback runs the supplied sync itself or returns a refusal.
+// A nil callback restores the normal sync.
+func (us *UnifiedStore) SetSyncChatFileForTest(fn func(f *os.File, sync func() error) error) {
 	if fn == nil {
 		us.saver.hook.Store(nil)
 	} else {
 		us.saver.hook.Store(&fn)
+	}
+}
+
+// WaitChatPagesForTest waits for queued or running page publication and reports
+// its failure or the chat's save refusal. It does not request work.
+func (us *UnifiedStore) WaitChatPagesForTest(ctx context.Context, sessionID string) error {
+	id := owningSessionID(sessionID)
+	s := us.saver
+	for {
+		var done <-chan struct{}
+		var observed *pendingChatSave
+		var work *pendingPageSave
+		s.mu.Lock()
+		for store, state := range s.chats {
+			if store.sessionID != id {
+				continue
+			}
+			err := state.failure
+			if err == nil {
+				err = state.pageErr
+			}
+			if err != nil {
+				s.mu.Unlock()
+				return err
+			}
+			done = state.pageWriteDone
+			if state.page != nil {
+				work = state.page
+				done = work.done
+			}
+			if done != nil {
+				observed = state
+				break
+			}
+		}
+		s.mu.Unlock()
+		if done == nil {
+			return nil
+		}
+		select {
+		case <-done:
+			s.mu.Lock()
+			err := observed.failure
+			if err == nil && work != nil {
+				err = work.err // the next queue entry may already have cleared pageErr
+			}
+			s.mu.Unlock()
+			if err != nil {
+				return err
+			}
+		case <-ctx.Done():
+			return ctx.Err()
+		}
 	}
 }
 
@@ -436,6 +520,9 @@ func (s *chatSaver) refusedLimit(day string, store *ArchiveDayStore) (int64, boo
 }
 
 func (state *pendingChatSave) exclude(b chatSaveBatch) {
+	if b.rows {
+		state.store.windowSave.excludeFrom(b.firstRow)
+	}
 	if b.disposition && (state.refusedDisposition == nil || b.dispositionStart < *state.refusedDisposition) {
 		start := b.dispositionStart
 		state.refusedDisposition = &start

@@ -380,7 +380,7 @@ func (b *ChatHistoryIndexBuild) publish(ctx context.Context, retire func(generat
 	if !reflect.DeepEqual(source, b.source) {
 		return historyBuildFailure("source_changed", errors.New("canonical source changed during offline operation"))
 	}
-	if err = historyPageStillCurrent(ctx); err != nil {
+	if err = reserveRebuildPublication(ctx); err != nil {
 		return err
 	}
 	if b.summary.Action == "unchanged" {

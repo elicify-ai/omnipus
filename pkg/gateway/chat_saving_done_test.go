@@ -121,6 +121,7 @@ func savAGatewayGuidanceProblem(msg string, forbidden ...string) string {
 type savAGwCall struct {
 	Seq       int
 	Path      string
+	Rel       string
 	Text      string
 	IsDir     bool
 	SessionID string
@@ -151,14 +152,14 @@ func (l *savAGatewayLedger) install(store *session.UnifiedStore) {
 	store.SetSyncChatFileForTest(l.hook)
 }
 
-func (l *savAGatewayLedger) hook(f *os.File) error {
+func (l *savAGatewayLedger) hook(f *os.File, syncFn func() error) error {
 	if l == nil {
-		return nil
+		return syncFn()
 	}
 	l.mu.Lock()
 	l.seq++
 	seq := l.seq
-	path, text, isDir, sid := "", "", false, ""
+	path, rel, text, isDir, sid := "", "", "", false, ""
 	if f != nil {
 		path = f.Name()
 		if st, err := f.Stat(); err == nil {
@@ -170,12 +171,13 @@ func (l *savAGatewayLedger) hook(f *os.File) error {
 			}
 		}
 		if l.storageBase != "" {
-			if rel, err := filepath.Rel(l.storageBase, path); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
+			if r, err := filepath.Rel(l.storageBase, path); err == nil && r != ".." && !strings.HasPrefix(r, ".."+string(os.PathSeparator)) {
+				rel = r
 				sid = strings.Split(rel, string(os.PathSeparator))[0]
 			}
 		}
 	}
-	call := savAGwCall{Seq: seq, Path: path, Text: text, IsDir: isDir, SessionID: sid}
+	call := savAGwCall{Seq: seq, Path: path, Rel: rel, Text: text, IsDir: isDir, SessionID: sid}
 	l.calls = append(l.calls, call)
 	l.notifyLocked()
 	handle := l.handle
@@ -184,6 +186,9 @@ func (l *savAGatewayLedger) hook(f *os.File) error {
 	var err error
 	if handle != nil {
 		err = handle(call, f)
+	}
+	if err == nil {
+		err = syncFn()
 	}
 	l.markReturned(seq, err)
 	return err
@@ -266,38 +271,141 @@ func savAGwNoCallAfterProblem(calls []savAGwCall, sessionID string, refusalSeq i
 }
 
 // savAGwRequiredCutProblem checks the confirmations recorded for one chat at a
-// boundary instant (the publication of the final done frame). The saving spec
-// requires the cut's transcript bytes, its order row and its window image to
-// be confirmed before that boundary, in that order. Later confirmations are
-// not part of this cut.
+// boundary instant (the publication of the final done frame). The record
+// holding lineText must be confirmed at that instant, and it must be this
+// chat's own file or folder (a direct child of this chat's folder, never a
+// nested index path or another chat's folder). When that record is a model
+// record (it carries a model_message or model_ref payload), the spec's cut
+// also confirms its order row and its window image, in that order, then the
+// chat folder itself after the window. A window confirmation is the temporary
+// `.tmp-*` file written in this chat's folder; the renamed published name is
+// not a confirmation of the window save. A chat-only transcript record (the
+// streamed assistant answer entry) has no order row or window image of its
+// own, so only its transcript confirmation belongs to the cut. Later
+// confirmations are not part of this cut.
 func savAGwRequiredCutProblem(calls []savAGwCall, sessionID, lineText string) string {
-	tSeq, rSeq, wSeq := 0, 0, 0
-	for _, c := range calls {
-		if !c.Completed || c.SessionID != sessionID {
+	tIdx := -1
+	for i, c := range calls {
+		if c.SessionID != sessionID || c.IsDir || !savAGwCallInChatFolder(c, sessionID) {
 			continue
 		}
 		base := filepath.Base(c.Path)
-		isTranscript := !c.IsDir && (base == "transcript.jsonl" || savAGwDayFile.MatchString(base))
-		if tSeq == 0 && isTranscript && strings.Contains(c.Text, lineText) {
-			tSeq = c.Seq
+		if base != "transcript.jsonl" && !savAGwDayFile.MatchString(base) {
+			continue
 		}
-		if tSeq != 0 && rSeq == 0 && !c.IsDir && base == "ordinal_rows.log" && c.Seq > tSeq {
-			rSeq = c.Seq
+		if strings.Contains(c.Text, lineText) {
+			tIdx = i
+			break
 		}
-		if rSeq != 0 && wSeq == 0 && !c.IsDir && c.Seq > rSeq &&
-			(strings.HasPrefix(base, ".tmp-") || base == "backend_meta.json") {
-			wSeq = c.Seq
+	}
+	if tIdx < 0 {
+		return "the confirmation of this chat's transcript holding " + lineText + " was not recorded at the boundary"
+	}
+	t := calls[tIdx]
+	if !t.Completed {
+		return "the confirmation of the transcript holding " + lineText + " was not completed at the boundary"
+	}
+	if !savAGwModelLine(t.Text, lineText) {
+		return ""
+	}
+	step := func(c savAGwCall, sessionID string) savAGwStep {
+		if savAGwCallIsChatFolder(c, sessionID) {
+			return savAGwStepDir
+		}
+		if c.IsDir || !savAGwCallInChatFolder(c, sessionID) {
+			return savAGwStepOther
+		}
+		base := filepath.Base(c.Path)
+		switch {
+		case base == "ordinal_rows.log":
+			return savAGwStepRows
+		case strings.HasPrefix(base, ".tmp-"):
+			return savAGwStepWindow
+		}
+		return savAGwStepOther
+	}
+	rSeq, wSeq, dSeq := 0, 0, 0
+	for _, c := range calls[tIdx+1:] {
+		if c.SessionID != sessionID {
+			break
+		}
+		base := filepath.Base(c.Path)
+		if !c.IsDir && savAGwCallInChatFolder(c, sessionID) &&
+			(base == "transcript.jsonl" || savAGwDayFile.MatchString(base)) {
+			break
+		}
+		st := step(c, sessionID)
+		if st == savAGwStepOther {
+			continue
+		}
+		if !c.Completed {
+			return "the " + base + " confirmation of the cut holding " + lineText + " was not completed at the boundary"
+		}
+		switch st {
+		case savAGwStepRows:
+			if rSeq == 0 && c.Seq > t.Seq {
+				rSeq = c.Seq
+			}
+		case savAGwStepWindow:
+			if rSeq != 0 && wSeq == 0 && c.Seq > rSeq {
+				wSeq = c.Seq
+			}
+		case savAGwStepDir:
+			if wSeq != 0 && dSeq == 0 && c.Seq > wSeq {
+				dSeq = c.Seq
+			}
 		}
 	}
 	switch {
-	case tSeq == 0:
-		return "the confirmation of the transcript holding " + lineText + " was not completed at the boundary"
 	case rSeq == 0:
-		return "the order row confirmation was not completed after the transcript at the boundary"
+		return "the order row confirmation in this chat's folder was not completed after the transcript at the boundary"
 	case wSeq == 0:
-		return "the window confirmation was not completed after the order row at the boundary"
+		return "this chat's .tmp-* window confirmation was not completed after the order row at the boundary"
+	case dSeq == 0:
+		return "this chat's folder confirmation was not completed after the window at the boundary"
 	}
 	return ""
+}
+
+// savAGwCallInChatFolder reports whether the recorded call is a direct child
+// of this chat's own folder, never a nested path such as .chat-history.
+func savAGwCallInChatFolder(c savAGwCall, sessionID string) bool {
+	if c.Rel == "" || sessionID == "" {
+		return false
+	}
+	return filepath.Dir(filepath.Clean(c.Rel)) == sessionID
+}
+
+// savAGwCallIsChatFolder reports whether the recorded directory confirmation
+// is this chat's own folder.
+func savAGwCallIsChatFolder(c savAGwCall, sessionID string) bool {
+	return c.IsDir && c.Rel != "" && sessionID != "" && filepath.Clean(c.Rel) == sessionID
+}
+
+type savAGwStep int
+
+const (
+	savAGwStepOther savAGwStep = iota
+	savAGwStepDir
+	savAGwStepRows
+	savAGwStepWindow
+)
+
+// savAGwModelLine reports whether the line holding lineText that the cut wrote
+// is a model record (it carries a model payload or model reference). The file
+// can already hold an earlier line with the same text (a hidden model record
+// of an earlier append), so the cut's own record is the LAST matching line.
+func savAGwModelLine(text, lineText string) bool {
+	last := ""
+	for _, line := range strings.Split(text, "\n") {
+		if strings.Contains(line, lineText) {
+			last = line
+		}
+	}
+	if last == "" {
+		return false
+	}
+	return strings.Contains(last, `"model_message"`) || strings.Contains(last, `"model_ref"`)
 }
 
 // savAGwObserver is a hub connection that captures every frame published to
@@ -706,20 +814,54 @@ func TestGatewayGuidanceCheckNoticesPlantedFaults(t *testing.T) {
 		"the check must notice a leaked raw cause")
 
 	// A required-cut check at the done's publication boundary.
+	modelLine := `{"id":"m1","content":"line one","model_message":{"role":"assistant"}}`
 	cut := []savAGwCall{
-		{Seq: 1, SessionID: "chat", Path: "/base/chat/transcript.jsonl", Text: "line one", Completed: true},
-		{Seq: 2, SessionID: "chat", Path: "/base/chat/ordinal_rows.log", Completed: true},
-		{Seq: 3, SessionID: "chat", Path: "/base/chat/.tmp-window", Completed: true},
+		{Seq: 1, SessionID: "chat", Path: "/base/chat/transcript.jsonl", Rel: "chat/transcript.jsonl", Text: modelLine, Completed: true},
+		{Seq: 2, SessionID: "chat", Path: "/base/chat/ordinal_rows.log", Rel: "chat/ordinal_rows.log", Completed: true},
+		{Seq: 3, SessionID: "chat", Path: "/base/chat/.tmp-window", Rel: "chat/.tmp-window", Completed: true},
+		{Seq: 4, SessionID: "chat", Path: "/base/chat", Rel: "chat", IsDir: true, Completed: true},
 	}
 	assert.Empty(t, savAGwRequiredCutProblem(cut, "chat", "line one"),
-		"instrument: a complete cut at the publication boundary passes")
+		"instrument: a complete model cut at the publication boundary passes")
 	assert.NotEmpty(t, savAGwRequiredCutProblem(cut[:2], "chat", "line one"),
 		"the check must notice a missing window confirmation at the boundary")
-	assert.NotEmpty(t, savAGwRequiredCutProblem([]savAGwCall{cut[0], cut[2]}, "chat", "line one"),
+	assert.NotEmpty(t, savAGwRequiredCutProblem(cut[:3], "chat", "line one"),
+		"the check must notice a missing folder confirmation after the window at the boundary")
+	assert.NotEmpty(t, savAGwRequiredCutProblem([]savAGwCall{cut[0], cut[2], cut[3]}, "chat", "line one"),
 		"the check must notice a missing order row confirmation at the boundary")
-	pending := []savAGwCall{{Seq: 1, SessionID: "chat", Path: "/base/chat/transcript.jsonl", Text: "line one"}, cut[1], cut[2]}
+	pending := []savAGwCall{{Seq: 1, SessionID: "chat", Path: "/base/chat/transcript.jsonl", Rel: "chat/transcript.jsonl", Text: modelLine}, cut[1], cut[2], cut[3]}
 	assert.NotEmpty(t, savAGwRequiredCutProblem(pending, "chat", "line one"),
 		"the check must notice an uncompleted transcript confirmation at the boundary")
+	publishedNameWindow := append([]savAGwCall(nil), cut...)
+	publishedNameWindow[2] = savAGwCall{Seq: 3, SessionID: "chat", Path: "/base/chat/backend_meta.json", Rel: "chat/backend_meta.json", Completed: true}
+	assert.NotEmpty(t, savAGwRequiredCutProblem(publishedNameWindow, "chat", "line one"),
+		"the check must reject the renamed backend_meta.json as the window confirmation")
+	nestedTemp := append([]savAGwCall(nil), cut...)
+	nestedTemp[2] = savAGwCall{Seq: 3, SessionID: "chat", Path: "/base/chat/.chat-history/.tmp-window", Rel: "chat/.chat-history/.tmp-window", Completed: true}
+	assert.NotEmpty(t, savAGwRequiredCutProblem(nestedTemp, "chat", "line one"),
+		"the check must reject a temporary file nested below the chat folder")
+	otherFolderTemp := append([]savAGwCall(nil), cut...)
+	otherFolderTemp[2] = savAGwCall{Seq: 3, SessionID: "chat", Path: "/base/other/.tmp-window", Rel: "other/.tmp-window", Completed: true}
+	assert.NotEmpty(t, savAGwRequiredCutProblem(otherFolderTemp, "chat", "line one"),
+		"the check must reject another folder's temporary file")
+	otherFolderDir := append([]savAGwCall(nil), cut...)
+	otherFolderDir[3] = savAGwCall{Seq: 4, SessionID: "chat", Path: "/base/other", Rel: "other", IsDir: true, Completed: true}
+	assert.NotEmpty(t, savAGwRequiredCutProblem(otherFolderDir, "chat", "line one"),
+		"the check must reject another folder's directory confirmation")
+	nestedTranscript := []savAGwCall{
+		{Seq: 1, SessionID: "chat", Path: "/base/chat/.chat-history/transcript.jsonl", Rel: "chat/.chat-history/transcript.jsonl", Text: modelLine, Completed: true},
+		cut[1], cut[2], cut[3],
+	}
+	assert.NotEmpty(t, savAGwRequiredCutProblem(nestedTranscript, "chat", "line one"),
+		"the check must reject a transcript nested below the chat folder")
+	chatOnly := []savAGwCall{{Seq: 1, SessionID: "chat", Path: "/base/chat/transcript.jsonl", Rel: "chat/transcript.jsonl",
+		Text: `{"id":"c1","content":"line one"}`, Completed: true}}
+	assert.Empty(t, savAGwRequiredCutProblem(chatOnly, "chat", "line one"),
+		"instrument: a chat-only transcript record's cut is its archive bytes, with no order row or window image")
+	nestedChatOnly := []savAGwCall{{Seq: 1, SessionID: "chat", Path: "/base/chat/.chat-history/transcript.jsonl", Rel: "chat/.chat-history/transcript.jsonl",
+		Text: `{"id":"c1","content":"line one"}`, Completed: true}}
+	assert.NotEmpty(t, savAGwRequiredCutProblem(nestedChatOnly, "chat", "line one"),
+		"the check must require the transcript to be a direct child of this chat's folder")
 
 	// A no-calls-after-refusal check.
 	ref := []savAGwCall{{Seq: 1, SessionID: "chat", Path: "/base/chat/transcript.jsonl", Refused: true}}

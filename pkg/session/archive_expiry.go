@@ -69,6 +69,12 @@ type ExpiryNotice struct {
 // pkg/session/retention_sweep.go::RetentionSweep exactly, so a disabled install
 // deletes nothing and manufactures no repair.
 func (s *ArchiveDayStore) SweepExpired(retentionDays int) (ExpiryNotice, error) {
+	return s.sweepExpired(retentionDays, s.saveWindowLocked)
+}
+
+// The live caller stages the repaired image here and confirms it after it has
+// released the retention locks. The standalone archive uses its own writer.
+func (s *ArchiveDayStore) sweepExpired(retentionDays int, save func(AddressedWindow) error) (ExpiryNotice, error) {
 	if retentionDays <= 0 {
 		return ExpiryNotice{}, nil
 	}
@@ -83,26 +89,21 @@ func (s *ArchiveDayStore) SweepExpired(retentionDays int) (ExpiryNotice, error) 
 		return ExpiryNotice{RemovedPartitions: removed}, err
 	}
 
+	// A failed window read or repair cannot undo partition removal. Keep
+	// that fact so the live path invalidates kept lines even on error.
+	notice := ExpiryNotice{RemovedPartitions: removed, Expired: removed > 0}
 	w, found, err := s.loadWindowLocked()
-	if err != nil {
-		return ExpiryNotice{}, err
-	}
-
-	notice := ExpiryNotice{RemovedPartitions: removed}
-	if !found {
-		// No window yet: partitions may still have been removed, but there is no
-		// mark to repair and no retained content to report.
-		notice.Expired = removed > 0
-		return notice, nil
+	if err != nil || !found {
+		return notice, err
 	}
 
 	repaired, first, emptied, changed, err := s.repairWindowLocked(w)
 	if err != nil {
-		return ExpiryNotice{}, err
+		return notice, err
 	}
 	if changed {
-		if err := s.saveWindowLocked(repaired); err != nil {
-			return ExpiryNotice{}, err
+		if err := save(repaired); err != nil {
+			return notice, err
 		}
 	}
 	notice.WindowEmptied = emptied
@@ -317,30 +318,31 @@ func sourcesForSlotsLocked(s *ArchiveDayStore, slots []ArchiveAddress) ([]Archiv
 	return out, nil
 }
 
-// expireSession is the ONE retention-expiry path for a session: it deletes the
-// aged rolled partitions (SweepExpired), then moves the live backend cursor past
-// every model slot whose record was expired, so the next window read resolves.
-// UnifiedStore.RetentionSweep calls it for every session directory and no other
-// code deletes a rolled day partition. The caller holds the session shard.
-func (b *archiveBackend) expireSession(sessionID string, retentionDays int) (ExpiryNotice, error) {
+// expireSessionLocked deletes aged rolled partitions and stages the addressed
+// window followed by the live cursor. The caller holds the session shard and
+// chat gate and must admit the staged images before releasing them.
+func (b *archiveBackend) expireSessionLocked(store *ArchiveDayStore, retentionDays int, batch *chatSaveBatch) (ExpiryNotice, error) {
 	if retentionDays <= 0 {
 		return ExpiryNotice{}, nil
 	}
-	gate := b.chatGate(sessionID)
-	gate.Lock()
-	defer gate.Unlock()
-	store, err := b.store(sessionID)
-	if err != nil {
-		return ExpiryNotice{}, err
+	if store.openErr != nil {
+		return ExpiryNotice{}, store.openErr
 	}
 	// A failed removal must not stop the cursor following the partitions that
 	// WERE removed (delta review R1 #6): advance whatever the sweep did, and
 	// return both failures.
-	notice, sweepErr := store.SweepExpired(retentionDays)
+	notice, sweepErr := store.sweepExpired(retentionDays, func(w AddressedWindow) error {
+		data, err := json.Marshal(w)
+		if err != nil {
+			return fmt.Errorf("archive: encode window: %w", err)
+		}
+		batch.expiryWindow = data
+		return nil
+	})
 	if notice.Expired || notice.RemovedPartitions > 0 {
 		b.kept.drop(store)
 	}
-	moved, advErr := b.advancePastExpiredLocked(sessionID, store)
+	moved, advErr := b.advancePastExpiredLocked(store, batch)
 	if err := errors.Join(sweepErr, advErr); err != nil && !moved.moved {
 		return notice, err
 	}
@@ -375,21 +377,26 @@ func expiryNoteText(newSkip, n int) string {
 // advancePastExpiredLocked moves meta.Skip to the first retained COMPLETE model
 // slot after the last live slot whose record is gone, and drops an anchor whose
 // record is gone. A slot is gone only when its partition is provably absent; any
-// other failure returns an error and changes nothing. the chat gate must be held.
-func (b *archiveBackend) advancePastExpiredLocked(key string, store *ArchiveDayStore) (windowExpiry, error) {
-	meta, err := b.loadMetaLocked(key)
+// other failure returns an error and changes nothing. The chat gate must be held.
+func (b *archiveBackend) advancePastExpiredLocked(store *ArchiveDayStore, batch *chatSaveBatch) (windowExpiry, error) {
+	meta, err := b.loadMetaLocked(store.sessionID)
 	if err != nil {
 		return windowExpiry{}, err
 	}
-	n, err := store.OrdinalCount()
+	n, err := store.expiryOrdinalCount()
 	if err != nil || n == 0 {
 		return windowExpiry{}, err
+	}
+	readRows := func(from, to int) ([]ordinalRow, error) {
+		store.mu.Lock()
+		defer store.mu.Unlock()
+		return store.readOrdinalSpan(from, to)
 	}
 	present := make(map[string]bool)
 	skip := clampSkip(meta.Skip, n)
 	lastGone := -1
 	for from := skip; from < n; from += scanChunk {
-		rows, err := store.readOrdinalRows(from, min(n, from+scanChunk))
+		rows, err := readRows(from, min(n, from+scanChunk))
 		if err != nil {
 			return windowExpiry{}, err
 		}
@@ -411,7 +418,7 @@ func (b *archiveBackend) advancePastExpiredLocked(key string, store *ArchiveDayS
 		newSkip = lastGone + 1
 		// A tool result cannot begin a complete group: trim leading orphans.
 		for newSkip < n {
-			rows, err := store.readOrdinalRows(newSkip, newSkip+1)
+			rows, err := readRows(newSkip, newSkip+1)
 			if err != nil {
 				return windowExpiry{}, err
 			}
@@ -423,7 +430,7 @@ func (b *archiveBackend) advancePastExpiredLocked(key string, store *ArchiveDayS
 	}
 	anchorGone := false
 	if a := meta.AnchorLine; a != nil && *a >= 0 && *a < n {
-		rows, err := store.readOrdinalRows(*a, *a+1)
+		rows, err := readRows(*a, *a+1)
 		if err != nil {
 			return windowExpiry{}, err
 		}
@@ -445,7 +452,7 @@ func (b *archiveBackend) advancePastExpiredLocked(key string, store *ArchiveDayS
 		// agent is told once, here, why its window starts later.
 		out = windowExpiry{moved: true, emptied: newSkip >= n, note: expiryNoteText(newSkip, n)}
 		if newSkip < n {
-			rows, err := store.readOrdinalRows(newSkip, newSkip+1)
+			rows, err := readRows(newSkip, newSkip+1)
 			if err != nil {
 				return windowExpiry{}, err
 			}
@@ -461,8 +468,55 @@ func (b *archiveBackend) advancePastExpiredLocked(key string, store *ArchiveDayS
 	if anchorGone {
 		meta.AnchorLine = nil
 	}
-	b.kept.drop(store)
-	return out, b.saveMetaLocked(key, meta)
+	return out, b.stageMetaLocked(store, meta, batch)
+}
+
+// Expiry reads the drained row cut. First open repairs the ordinal tail; do
+// not trigger a second, synchronous repair while the chat gate is held.
+func (s *ArchiveDayStore) expiryOrdinalCount() (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	offsets, err := os.Stat(s.ordinalOffsetsPath())
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return 0, err
+	}
+	n := 0
+	if offsets != nil {
+		if offsets.Size()%ordinalOffsetSize != 0 {
+			return 0, errOrdinalTable
+		}
+		n = int(offsets.Size() / ordinalOffsetSize)
+	}
+	rows, err := os.Open(s.ordinalRowsPath())
+	if n == 0 && errors.Is(err, fs.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+	info, err := rows.Stat()
+	if err != nil {
+		return 0, err
+	}
+	if n == 0 && info.Size() == 0 {
+		return 0, nil
+	}
+	if n == 0 {
+		return 0, errOrdinalTable
+	}
+	last, err := s.readOffsetLocked(n - 1)
+	if err != nil {
+		return 0, err
+	}
+	row, width, err := readRowAt(rows, last)
+	if err != nil {
+		return 0, errors.Join(errOrdinalTable, err)
+	}
+	if row.Ordinal != n-1 || last+int64(width) != info.Size() {
+		return 0, errOrdinalTable
+	}
+	return n, nil
 }
 
 // rowResolvable reports whether the partitions a model slot reads from (the slot

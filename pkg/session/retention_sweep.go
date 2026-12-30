@@ -133,40 +133,61 @@ func (us *UnifiedStore) expireArchiveSession(entry os.DirEntry, retentionDays in
 		}
 		return 0, "", err
 	}
-	lock, err := us.lockDrainedChat(id)
+	lock, err := us.lockDrainedChat(id, observed, true)
 	if errors.Is(err, os.ErrNotExist) {
-		// A directory without identity cannot admit a chat write, but its
-		// aged files still belong to retention. Recheck under its shard.
-		lock = us.lockSession(id)
-		if _, metaErr := us.readMetaLocked(id); !errors.Is(metaErr, os.ErrNotExist) {
-			lock.Unlock()
-			return 0, "", metaErr
-		}
-	} else if err != nil {
-		return 0, "", err
-	}
-	defer lock.Unlock()
-	current, err := os.Stat(dir)
-	if errors.Is(err, os.ErrNotExist) || (err == nil && !os.SameFile(observed, current)) {
 		return 0, "", nil
 	}
 	if err != nil {
 		return 0, "", err
 	}
+	if !us.saver.enterWriter() {
+		lock.unlock()
+		return 0, "", errChatStorageClosing
+	}
+	var batch chatSaveBatch
+	notice, expiryErr := us.backend.expireSessionLocked(lock.store, retentionDays, &batch)
+	if batch.empty() {
+		us.saver.leaveWriter()
+		return us.finishArchiveExpiryLocked(lock, dir, cutoff, notice, expiryErr)
+	}
+	state, cut, admitErr := us.saver.admit(lock.store, batch, true)
+	us.saver.leaveWriter()
+	lock.unlock()
+	if admitErr != nil {
+		return notice.RemovedPartitions, "", errors.Join(expiryErr, admitErr)
+	}
+	if waitErr := us.saver.wait(context.Background(), state, cut); waitErr != nil {
+		return notice.RemovedPartitions, "", errors.Join(expiryErr, waitErr)
+	}
+	if expiryErr != nil {
+		return notice.RemovedPartitions, notice.Note, expiryErr
+	}
+	// Confirmation releases the gate. Before any further removal, make
+	// sure this is still the same chat and no newer save needs its files.
+	lock, err = us.lockDrainedChat(id, observed, true)
+	if errors.Is(err, os.ErrNotExist) {
+		return notice.RemovedPartitions, "", nil
+	}
+	if err != nil {
+		return notice.RemovedPartitions, "", err
+	}
+	return us.finishArchiveExpiryLocked(lock, dir, cutoff, notice, nil)
+}
 
-	notice, expiryErr := us.backend.expireSession(id, retentionDays)
+func (us *UnifiedStore) finishArchiveExpiryLocked(lock *drainedChat, dir string, cutoff time.Time, notice ExpiryNotice, expiryErr error) (int, string, error) {
+	defer lock.unlock()
 	// A main chat keeps its active transcript and identity, but not aged
 	// rolled content. Do not touch a directory whose identity cannot be read.
-	if expiryErr != nil || us.retentionProtected(id) {
+	if expiryErr != nil || us.retentionProtected(lock.store.sessionID) {
 		return notice.RemovedPartitions, notice.Note, expiryErr
 	}
 	aged, sweepErr := sweepAgedTranscripts(dir, cutoff, false)
 	if aged > 0 {
-		us.DropKeptWindow(id)
+		us.backend.kept.drop(lock.store)
 	}
 	removed := notice.RemovedPartitions + aged
 	if removed > 0 && sweepErr == nil {
-		sweepErr = us.removeEmptyRetentionChat(id, dir)
+		sweepErr = us.removeEmptyRetentionChat(lock, dir)
 	}
 	return removed, notice.Note, sweepErr
 }
@@ -211,7 +232,8 @@ func sweepAgedTranscripts(dir string, cutoff time.Time, legacyContext bool) (int
 
 // The caller still holds the identity shard. Never evict the live identity
 // or cascade to uploads unless the chat directory itself was removed.
-func (us *UnifiedStore) removeEmptyRetentionChat(id, dir string) error {
+func (us *UnifiedStore) removeEmptyRetentionChat(lock *drainedChat, dir string) error {
+	id := lock.store.sessionID
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return err
@@ -224,6 +246,7 @@ func (us *UnifiedStore) removeEmptyRetentionChat(id, dir string) error {
 	if err := os.RemoveAll(dir); err != nil {
 		return err
 	}
+	lock.forget()
 	us.cacheMu.Lock()
 	delete(us.metaCache, id)
 	delete(us.dirtyStats, id)

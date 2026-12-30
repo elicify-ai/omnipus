@@ -512,6 +512,8 @@ type turnState struct {
 	nativeChatWrites    atomic.Bool // explicit opt-in belongs to the native turn
 	saveBoundaryPassed  atomic.Bool // closes opt-in for later terminal writes
 	saveBoundaryErr     error       // owned by the turn finalizer
+	lateSaveRefusal     atomic.Pointer[messageNotSavedError]
+	saveRefusalReported atomic.Bool
 
 	// pendingFallbackNotes holds this turn's queued fallback-note transcript
 	// entries (provider-messages §7.4): queued by

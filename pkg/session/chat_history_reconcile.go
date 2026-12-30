@@ -82,16 +82,15 @@ func historyCaptureStreams(dir string, cp historyCheckpoint) ([]historyCapturedS
 	}
 	streams := make([]historyCapturedStream, 0, len(actual))
 	for key, s := range actual {
-		if _, known := cp.ArchiveEnds[key]; !known && cp.CurrentKey != "" && key < cp.CurrentKey {
+		end, known := cp.ArchiveEnds[key]
+		if end == 0 && cp.CurrentKey != "" && key < cp.CurrentKey {
+			// A past day with no recorded addresses cannot start receiving rows.
+			// The checkpoint's current day is excluded: it can still grow.
 			if s.end != 0 {
 				return nil, 0, nil, "", errors.New("archive catalog repointed")
 			}
-			// An earlier day partition that is EMPTY holds no record address, so
-			// it cannot re-point one. It is known-and-empty, exactly as the
-			// offline builder records it (chat_history_build.go records every
-			// stream end, empty ones included); the reconcile records its end
-			// (0) on the next publish.
-			s.emptyKnown = true
+			// Only an uncatalogued empty day needs an empty coverage fact.
+			s.emptyKnown = !known
 		}
 		streams = append(streams, s)
 	}
@@ -110,7 +109,7 @@ func historyCaptureStreams(dir string, cp historyCheckpoint) ([]historyCapturedS
 	return streams, dispEnd, expired, current, nil
 }
 func historyReadSuffix(ctx context.Context, s historyCapturedStream, offset int64, sid, stream, purpose string) (b []byte, err error) {
-	f, err := os.Open(s.path)
+	f, err := historyOpenReadSource(ctx, s.path, s.key)
 	if err != nil {
 		return nil, err
 	}
@@ -219,61 +218,80 @@ func historyCollectMutations(ctx context.Context, dir string, cp historyCheckpoi
 			return items, result, historyUnavailable("catchup_limit", nil)
 		}
 	}
+	purpose := func() string {
+		if len(items) == chatHistoryRecoveryMaxItems {
+			return "overflow"
+		}
+		return "suffix"
+	}
+	err := historyWalkSuffix(ctx, dir, cp, streams, dispEnd, purpose, func(m historyMutation) error {
+		if m.empty != "" {
+			// Catalog-only facts do not spend the canonical catch-up allowance.
+			empty = append(empty, m)
+		} else if add(m) {
+			return historyUnavailable("catchup_limit", nil)
+		}
+		return nil
+	})
+	if err != nil {
+		if len(items) > chatHistoryRecoveryMaxItems {
+			return items, result, err
+		}
+		return nil, result, err
+	}
+	items = append(items, empty...)
+	result.ObservedItems = len(items)
+	return items, result, nil
+}
+
+// historyWalkSuffix visits fixed source ends in reducer order. A caller may
+// stop early, but cannot move the ends or need to re-read the next chunk's
+// first record. Catalog-only empty partitions come last.
+func historyWalkSuffix(ctx context.Context, dir string, cp historyCheckpoint, streams []historyCapturedStream, dispEnd int64, purpose func() string, visit func(historyMutation) error) error {
 	for _, s := range streams {
 		if s.emptyKnown {
-			// A known-empty earlier partition is a catalog fact, not canonical
-			// content: it carries no bytes to walk and does not consume the
-			// bounded catch-up allowance.
-			empty = append(empty, historyMutation{empty: s.key})
 			continue
 		}
-		off := cp.ArchiveEnds[s.key]
-		for off < s.end {
-			purpose := "suffix"
-			if len(items) == chatHistoryRecoveryMaxItems {
-				purpose = "overflow"
-			}
-			b, err := historyReadSuffix(ctx, s, off, cp.SessionID, "archive", purpose)
+		for off := cp.ArchiveEnds[s.key]; off < s.end; {
+			b, err := historyReadSuffix(ctx, s, off, cp.SessionID, "archive", purpose())
 			if err != nil {
-				return nil, result, err
+				return err
 			}
 			rec, err := historyDecodeArchive(b)
 			if err != nil {
-				return nil, result, err
+				return err
 			}
 			a := ArchiveAddress{PartitionKey: s.key, ByteOffset: off, EntryID: rec.ID}
-			if add(historyMutation{record: &rec, address: a, bytes: b}) {
-				return items, result, historyUnavailable("catchup_limit", nil)
+			if err := visit(historyMutation{record: &rec, address: a, bytes: b}); err != nil {
+				return err
 			}
 			off += int64(len(b))
 		}
 	}
 	stream := historyCapturedStream{path: filepathJoinDisposition(dir), end: dispEnd}
 	for off := cp.DispositionEnd; off < dispEnd; {
-		purpose := "suffix"
-		if len(items) == chatHistoryRecoveryMaxItems {
-			purpose = "overflow"
-		}
-		b, err := historyReadSuffix(ctx, stream, off, cp.SessionID, "disposition", purpose)
+		b, err := historyReadSuffix(ctx, stream, off, cp.SessionID, "disposition", purpose())
 		if err != nil {
-			return nil, result, err
+			return err
 		}
 		var rec InputDisposition
 		if err = json.Unmarshal(b, &rec); err != nil {
-			return nil, result, err
+			return err
 		}
 		ref := historyDispositionRef{Offset: off, Length: int64(len(b)), Digest: historyDigest(b)}
-		if add(historyMutation{disposition: &rec, dispositionRef: ref}) {
-			return items, result, historyUnavailable("catchup_limit", nil)
+		if err := visit(historyMutation{disposition: &rec, dispositionRef: ref}); err != nil {
+			return err
 		}
 		off += int64(len(b))
 	}
-	// The known-empty coverage facts are appended last: they are catalog facts
-	// with no canonical content, so they never consume the bounded catch-up
-	// allowance that counts the archive and disposition facts above.
-	items = append(items, empty...)
-	result.ObservedItems = len(items)
-	return items, result, nil
+	for _, s := range streams {
+		if s.emptyKnown {
+			if err := visit(historyMutation{empty: s.key}); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 func historyApplyMutations(t *chatHistoryIndexTree, cp *historyCheckpoint, items []historyMutation) error {
 	for _, m := range items {
@@ -285,21 +303,29 @@ func historyApplyMutations(t *chatHistoryIndexTree, cp *historyCheckpoint, items
 			if err := historyReduceArchive(t, cp, m.address, m.bytes, *m.record); err != nil {
 				return err
 			}
-			cp.Facts = append(cp.Facts, historyAddressKey(m.address))
+			if !t.readOnly {
+				cp.Facts = append(cp.Facts, historyAddressKey(m.address))
+			}
 		case m.disposition != nil:
 			if err := historyReduceDisposition(t, cp, m.dispositionRef, *m.disposition); err != nil {
 				return err
 			}
-			cp.Facts = append(cp.Facts, historyRankKey("disposition/", uint64(m.dispositionRef.Offset)))
+			if !t.readOnly {
+				cp.Facts = append(cp.Facts, historyRankKey("disposition/", uint64(m.dispositionRef.Offset)))
+			}
 		case m.expired != "":
 			delete(cp.ArchiveEnds, m.expired)
-			cp.Facts = append(cp.Facts, "expired/"+m.expired)
+			if !t.readOnly {
+				cp.Facts = append(cp.Facts, "expired/"+m.expired)
+			}
 		case m.empty != "":
 			// A known-empty earlier partition carries no record address. The
 			// checkpoint records its end (0), exactly as the offline builder
 			// records every stream end.
 			cp.ArchiveEnds[m.empty] = 0
-			cp.Facts = append(cp.Facts, "empty/"+m.empty)
+			if !t.readOnly {
+				cp.Facts = append(cp.Facts, "empty/"+m.empty)
+			}
 		}
 	}
 	return nil
@@ -321,12 +347,21 @@ func (us *UnifiedStore) reconcileHistoryOwned(ctx context.Context, sid string) (
 	if runtime := runtimePageSave(ctx); runtime != nil {
 		us.saver.mu.Lock()
 		unsafe := runtime.state.accepted != runtime.state.confirmed || runtime.state.failure != nil
+		// Confirmed live work can arrive even after demand reserved a cold
+		// read. Do not collect it as cold lag or wait for its publication.
+		liveQueue := runtime.readDemand && runtime.state.page != nil
 		if catalog.CurrentKey == "" {
 			catalog.CurrentKey = runtime.state.firstDay
 		}
 		us.saver.mu.Unlock()
-		if unsafe {
+		if unsafe || liveQueue {
 			h.Unlock()
+			if runtime.background {
+				// A canonical write was admitted after reservation. Leave the
+				// queue intact and let the worker confirm it before retrying.
+				result.more = true
+				return result, nil
+			}
 			return us.readPublishedPageRoot(ctx, sid)
 		}
 	}
@@ -365,12 +400,29 @@ func (us *UnifiedStore) reconcileHistoryOwned(ctx context.Context, sid string) (
 	if _, _, err = historyValidateIndexTail(t, cp, false); err != nil {
 		return result, historyUnavailable("index_inconsistent", err)
 	}
+	owner := us.historyOwner(sid)
 	items, result, err := historyCollectMutations(ctx, dir, cp, streams, dispEnd, expired)
+	if len(items) > chatHistoryRecoveryMaxItems && historyFailureReason(err) == "catchup_limit" {
+		if runtime := runtimePageSave(ctx); runtime != nil && runtime.background && !owner.coldOverflow.Load() {
+			// The extra fact proves live work needs another step. A known
+			// cold gap stays bounded even if a new live append queues work.
+			items = items[:chatHistoryRecoveryMaxItems]
+			expired = expired[:min(len(expired), len(items))]
+			result.more, err = true, nil
+		} else {
+			owner.coldOverflow.Store(true)
+		}
+	}
 	if err != nil {
 		if errors.Is(err, ErrChatHistoryUnavailable) || ctx.Err() != nil {
 			return result, err
 		}
 		return result, historyUnavailable("index_inconsistent", err)
+	}
+	if runtime := runtimePageSave(ctx); runtime != nil && !runtime.reservePublication() {
+		// A newer cut has started confirming. Keep serving the published
+		// root; a later live step can consume this fixed suffix with it.
+		return us.readPublishedPageRoot(ctx, sid)
 	}
 	saved, hasSaved, err := historyValidateIndexTail(t, cp, true)
 	if err != nil {
@@ -383,16 +435,15 @@ func (us *UnifiedStore) reconcileHistoryOwned(ctx context.Context, sid string) (
 		return result, historyUnavailable("storage_error", err)
 	}
 	if len(items) == 0 {
+		owner.coldOverflow.Store(false)
 		return result, nil
 	}
 	candidate := historyCloneCheckpoint(cp)
-	candidate.CurrentKey = current
-	candidate.DispositionEnd = dispEnd
-	// Build against the old root; the reducer advances coverage using each fact.
-	candidate.ArchiveEnds = make(map[string]int64, len(cp.ArchiveEnds))
-	for k, v := range cp.ArchiveEnds {
-		candidate.ArchiveEnds[k] = v
+	if !result.more {
+		candidate.CurrentKey = current
 	}
+	// The reducers advance archive and disposition coverage only through the
+	// facts in this cut. In particular, a partial cut must not skip a day.
 	if len(expired) > 0 {
 		t, candidate, err = us.historyCompact(ctx, dir, t, candidate, expired)
 		if err != nil {
@@ -461,6 +512,9 @@ func (us *UnifiedStore) reconcileHistoryOwned(ctx context.Context, sid string) (
 	}
 	result.AppliedItems = len(items)
 	result.Published = true
+	if !result.more {
+		owner.coldOverflow.Store(false)
+	}
 	result.IndexGeneration = candidate.Generation
 	result.RetentionGeneration = candidate.RetentionGeneration
 	if len(expired) > 0 {

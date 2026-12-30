@@ -46,7 +46,7 @@ func (ts *turnState) confirmTurnSave() (err error, first bool) {
 		return ts.saveBoundaryErr, false
 	}
 	if ts.transcriptStore != nil && ts.transcriptSessionID != "" {
-		ts.saveBoundaryErr = ts.transcriptStore.WaitSaved(context.Background(), ts.transcriptSessionID)
+		ts.saveBoundaryErr = ts.transcriptStore.WaitSavedIfPresent(context.Background(), ts.transcriptSessionID)
 	}
 	return ts.saveBoundaryErr, true
 }
@@ -84,6 +84,15 @@ func (ts *turnState) addOwnTurnModelMessage(msg providers.Message) error {
 }
 
 func (al *AgentLoop) confirmBeforeTurnEnd(ts *turnState, status *TurnEndStatus, result *turnResult, runErr *error) {
+	ts.mu.RLock()
+	_, streamerOwnsSave := ts.lastStreamer.(streamerChatSaveBoundary)
+	ts.mu.RUnlock()
+	// For a live stream, done is the chat's terminal frame. Its finalizer
+	// writes the answer and exit notices before capturing the only save cut.
+	// Keep turn.end in its existing position for internal bookkeeping.
+	if streamerOwnsSave && !ts.abandoned.Load() && ts.transcriptStore != nil && ts.transcriptSessionID != "" {
+		return
+	}
 	err, first := ts.confirmTurnSave()
 	if err == nil {
 		return
@@ -95,7 +104,21 @@ func (al *AgentLoop) confirmBeforeTurnEnd(ts *turnState, status *TurnEndStatus, 
 	*status = TurnEndStatusError
 }
 
+// A late strict write does not rewrite the end signal, but it must still
+// report the refusal and prevent a later result from claiming success.
+func (ts *turnState) noteLateSaveRefusal(role string, err error) {
+	if ts.saveBoundaryPassed.Load() && session.IsChatSaveRefused(err) {
+		ts.lateSaveRefusal.CompareAndSwap(nil, &messageNotSavedError{role: role, cause: err})
+	}
+}
+
 func (al *AgentLoop) finishFallbackNotes(ts *turnState, result *turnResult, runErr *error) {
+	if refusal := ts.lateSaveRefusal.Load(); refusal != nil {
+		if ts.saveBoundaryErr == nil && !session.IsChatSaveRefused(*runErr) {
+			al.reportSessionSaveFailure(ts, refusal)
+		}
+		ts.applySaveFailure(result, runErr, refusal)
+	}
 	err := ts.writePendingFallbackNotes()
 	if err == nil {
 		return

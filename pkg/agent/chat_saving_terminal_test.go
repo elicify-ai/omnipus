@@ -186,7 +186,9 @@ type savACall struct {
 	Seq       int
 	Name      string
 	Base      string
+	Rel       string
 	SessionID string
+	InHistory bool
 	IsDir     bool
 	Text      string
 	Completed bool
@@ -202,9 +204,9 @@ func (c savACall) isTranscript() bool {
 
 // savALedger records every confirmation call of a real store, lets a test
 // hold or refuse transcript confirmations by signal, and keeps whether each
-// confirmation call completed or was refused. It follows the approved seam
-// contract: it never syncs a file of its own and never swallows an error; a
-// nil handle result lets the store run its own real sync.
+// confirmation call completed or was refused. It follows the seam contract:
+// a nil handle result passes through the real sync, completion is recorded
+// only after that sync succeeds, and a sync error is never swallowed.
 type savALedger struct {
 	baseDir string
 
@@ -216,7 +218,7 @@ type savALedger struct {
 
 	// handle runs for each transcript confirmation of a chat folder with the
 	// chat-folder transcript call number (1-based). A non-nil return refuses
-	// the confirmation; nil lets the store run its own real sync.
+	// the confirmation; nil lets the real sync run.
 	handle func(call savACall, f *os.File, nth int) error
 }
 
@@ -229,7 +231,7 @@ func (l *savALedger) install(store *session.UnifiedStore) {
 	store.SetSyncChatFileForTest(l.hook)
 }
 
-func (l *savALedger) hook(f *os.File) error {
+func (l *savALedger) hook(f *os.File, syncFn func() error) error {
 	call := l.record(f)
 	var err error
 	if l.handle != nil && call.Base == "transcript.jsonl" {
@@ -238,6 +240,9 @@ func (l *savALedger) hook(f *os.File) error {
 		nth := l.perSess[call.SessionID]
 		l.mu.Unlock()
 		err = l.handle(call, f, nth)
+	}
+	if err == nil {
+		err = syncFn()
 	}
 	l.markReturned(call.Seq, err)
 	return err
@@ -256,8 +261,10 @@ func (l *savALedger) record(f *os.File) savACall {
 	}
 	if l.baseDir != "" {
 		if rel, err := filepath.Rel(l.baseDir, name); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
+			call.Rel = filepath.Clean(rel)
 			parts := strings.Split(rel, string(os.PathSeparator))
 			call.SessionID = parts[0]
+			call.InHistory = len(parts) > 1 && parts[1] == session.ChatHistoryIndexDirectory
 		}
 	}
 	l.mu.Lock()
@@ -287,17 +294,6 @@ func (l *savALedger) markReturned(seq int, err error) {
 	}
 	l.notifyLocked()
 	l.mu.Unlock()
-}
-
-func (l *savALedger) completed(seq int) bool {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	for _, c := range l.calls {
-		if c.Seq == seq {
-			return c.Completed
-		}
-	}
-	return false
 }
 
 // snapshot returns the recorded calls and the notification channel in one
@@ -355,35 +351,99 @@ func savANoCallAfterProblem(calls []savACall, sessionID string, refusalSeq int) 
 
 // savARequiredCutProblem checks the confirmations recorded for one chat at a
 // boundary instant (a WaitSaved return or an end signal's emission). The
-// saving spec requires the cut's transcript bytes, its order row and its
-// window image to be confirmed before that boundary, in that order. Later
-// writes are not part of this cut.
+// record holding lineText must be confirmed at that instant. When that record
+// is a model record (it carries a model_message or model_ref payload), the
+// spec's cut also confirms its order row and its window image, after the
+// archive bytes, in that order. A chat-only transcript record (an error note,
+// a chat answer entry, a marker) has no order row or window image of its own,
+// so only its transcript confirmation belongs to the cut. Later writes are
+// not part of this cut.
 func savARequiredCutProblem(calls []savACall, sessionID, lineText string) string {
-	tSeq, rSeq, wSeq := 0, 0, 0
-	for _, c := range calls {
-		if !c.Completed || c.SessionID != sessionID {
+	tIdx := -1
+	for i, c := range calls {
+		if c.SessionID != sessionID || !c.isTranscript() {
 			continue
 		}
-		if tSeq == 0 && c.isTranscript() && strings.Contains(c.Text, lineText) {
-			tSeq = c.Seq
+		if strings.Contains(c.Text, lineText) {
+			tIdx = i
+			break
 		}
-		if tSeq != 0 && rSeq == 0 && !c.IsDir && c.Base == "ordinal_rows.log" && c.Seq > tSeq {
+	}
+	if tIdx < 0 {
+		return "the confirmation of the transcript holding " + lineText + " was not recorded at the boundary"
+	}
+	t := calls[tIdx]
+	if !t.Completed {
+		return "the confirmation of the transcript holding " + lineText + " was not completed at the boundary"
+	}
+	if !savAModelLine(t.Text, lineText) {
+		return ""
+	}
+	rSeq, wSeq := 0, 0
+	for _, c := range calls[tIdx+1:] {
+		if c.SessionID != sessionID || c.isTranscript() {
+			break
+		}
+		// Derived page publication runs after the canonical cut and is not
+		// part of the required cut checked at this boundary.
+		if c.InHistory {
+			continue
+		}
+		if !c.Completed {
+			return "the " + c.Base + " confirmation of the cut holding " + lineText + " was not completed at the boundary"
+		}
+		if rSeq == 0 && !c.IsDir && c.Base == "ordinal_rows.log" {
 			rSeq = c.Seq
 		}
-		if rSeq != 0 && wSeq == 0 && !c.IsDir && c.Seq > rSeq &&
+		if rSeq != 0 && wSeq == 0 && !c.IsDir &&
 			(strings.HasPrefix(c.Base, ".tmp-") || c.Base == "backend_meta.json") {
 			wSeq = c.Seq
 		}
 	}
 	switch {
-	case tSeq == 0:
-		return "the confirmation of the transcript holding " + lineText + " was not completed at the boundary"
 	case rSeq == 0:
 		return "the order row confirmation was not completed after the transcript at the boundary"
 	case wSeq == 0:
 		return "the window confirmation was not completed after the order row at the boundary"
 	}
 	return ""
+}
+
+// savAModelLine reports whether the line in text holding lineText is a model
+// record (it carries a model payload or model reference).
+func savAModelLine(text, lineText string) bool {
+	for _, line := range strings.Split(text, "\n") {
+		if !strings.Contains(line, lineText) {
+			continue
+		}
+		return strings.Contains(line, `"model_message"`) || strings.Contains(line, `"model_ref"`)
+	}
+	return false
+}
+
+// savAChatAnswerCount returns how many chat transcript lines (records with no
+// model payload) in the latest transcript confirmation of the session hold
+// text. A model window record of the same message is not a second chat entry.
+func savAChatAnswerCount(calls []savACall, sessionID, text string) int {
+	latest := ""
+	latestSeq := 0
+	for _, c := range calls {
+		if c.SessionID == sessionID && c.isTranscript() && c.Seq > latestSeq {
+			latestSeq = c.Seq
+			latest = c.Text
+		}
+	}
+	n := 0
+	for _, line := range strings.Split(latest, "\n") {
+		if line == "" || !strings.Contains(line, text) {
+			continue
+		}
+		if strings.Contains(line, `"model_message"`) || strings.Contains(line, `"model_ref"`) {
+			continue
+		}
+		n++
+	}
+	return n
 }
 
 func (l *savALedger) waitCompleted(t *testing.T, seq int, what string) {
@@ -523,6 +583,29 @@ func (r *savATurnEndTap) tap(evt Event) {
 	}
 }
 
+// statusesOnly returns the recorded end-of-turn statuses at this instant.
+func (r *savATurnEndTap) statusesOnly() []TurnEndStatus {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]TurnEndStatus(nil), r.statuses...)
+}
+
+// guidanceErrors returns only the recorded error messages that read as the
+// spec's save error (repair and restart guidance), so an ordinary stopped-turn
+// notice is not mistaken for a save error.
+func (r *savATurnEndTap) guidanceErrors() []string {
+	r.mu.Lock()
+	errs := append([]string(nil), r.errors...)
+	r.mu.Unlock()
+	var out []string
+	for _, m := range errs {
+		if savATextGuidanceProblem(m) == "" {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
 // snapshot returns the recorded statuses, errors, emission-time confirmation
 // records and the notification channel in one locked step so an event that
 // arrives right after the check cannot be lost.
@@ -658,7 +741,7 @@ waitHeld:
 			break waitHeld
 		}
 	}
-	statuses, _, _, _ := tap.snapshot()
+	statuses := tap.statusesOnly()
 	require.Empty(t, statuses, "no end-of-turn signal may be emitted while the error note's confirmation is held")
 
 	releaseGate()
@@ -711,11 +794,14 @@ func TestRefusedLaterSaveAfterEndSignalShowsExistingSaveError(t *testing.T) {
 
 	beforeEntries, berr := store.ReadTranscript(sessionID)
 	require.NoError(t, berr)
-	require.NotEmpty(t, beforeEntries,
-		"instrument: the chat must have a confirmed predecessor entry before the later refusal")
+	// The spec leaves open whether any readable bytes precede the refused
+	// later write; whatever was confirmed before the refusal must still be
+	// there after it.
 	textPath := filepath.Join(store.BaseDir(), sessionID, "transcript.jsonl")
 	preData, rerr := os.ReadFile(textPath)
-	require.NoError(t, rerr, "instrument: the confirmed predecessor must be on disk before the refusal")
+	if rerr != nil && !errors.Is(rerr, os.ErrNotExist) {
+		require.NoError(t, rerr, "reading the chat file before the refusal")
+	}
 	preText := string(preData)
 
 	refusal := errors.New("simulated disk refusal")
@@ -900,8 +986,7 @@ func TestStopAcknowledgedAndRepeatedWhileASaveHangsInAnotherChat(t *testing.T) {
 	assert.Equal(t, TurnEndStatusAborted, status, "a stopped turn must report the aborted status")
 	assert.Empty(t, savARequiredCutProblem(endSnap, sessionID, "work until stopped"),
 		"at the moment the stopped turn's end signal went out, the confirmations of its required cut (transcript, order row and window) must be complete")
-	_, errsAtEnd, _, _ := tap.snapshot()
-	assert.Empty(t, errsAtEnd, "a save error must not appear merely because another chat's drive is slow")
+	assert.Empty(t, tap.guidanceErrors(), "a save error must not appear merely because another chat's drive is slow")
 
 	releaseGate()
 	require.NoError(t, savARun(t, func() error {
@@ -910,9 +995,9 @@ func TestStopAcknowledgedAndRepeatedWhileASaveHangsInAnotherChat(t *testing.T) {
 	require.NoError(t, savARun(t, func() error {
 		return store.WaitSaved(context.Background(), sessionID)
 	}, 8*time.Second, "the stopped turn's save must be confirmed after release"))
-	statuses, errs, _, _ := tap.snapshot()
+	statuses := tap.statusesOnly()
 	assert.Len(t, statuses, 1, "exactly one end-of-turn signal may be emitted for the stopped turn")
-	assert.Empty(t, errs, "a save error must not appear merely because another chat's drive is slow")
+	assert.Empty(t, tap.guidanceErrors(), "a save error must not appear merely because another chat's drive is slow")
 }
 
 // ---------------------------------------------------------------------------
@@ -1418,15 +1503,10 @@ func TestBackgroundTaskAgentEndWaitsForItsCutAndRefusalIsNotSuccess(t *testing.T
 				"when the background task run returned, the confirmations of its required cut (transcript, order row and window) must be complete")
 			assert.Empty(t, savARequiredCutProblem(endSnap, sessionID, answer),
 				"at the moment the background task agent's end signal went out, the confirmations of its required cut must be complete")
-			statuses, _, _, _ := tap.snapshot()
+			statuses := tap.statusesOnly()
 			assert.Len(t, statuses, 1, "exactly one end-of-turn signal may be emitted for the background task run")
-			count := 0
-			for _, c := range out.snap {
-				if c.SessionID == sessionID && c.isTranscript() && strings.Contains(c.Text, answer) {
-					count++
-				}
-			}
-			assert.Equal(t, 1, count, "the answer must be written and confirmed once (one wait for one cut)")
+			assert.Equal(t, 1, savAChatAnswerCount(out.snap, sessionID, answer),
+				"the answer must be written and confirmed once (one wait for one cut)")
 		} else {
 			require.Error(t, out.err, "a refused background task run must not return as success")
 			assert.Empty(t, out.reply, "a refused background task run must not hand back a successful reply")
@@ -1440,7 +1520,7 @@ func TestBackgroundTaskAgentEndWaitsForItsCutAndRefusalIsNotSuccess(t *testing.T
 				"from the injected refusal on, no further confirmation of any of the chat's files may run")
 			assert.Empty(t, ledger.callsAfter(sessionID, refusedSeq),
 				"from the injected refusal on, no further confirmation of any of the chat's files may run")
-			statuses, _, _, _ := tap.snapshot()
+			statuses := tap.statusesOnly()
 			assert.Len(t, statuses, 1, "exactly one end-of-turn signal may be emitted for the refused background task run")
 		}
 	}
@@ -1516,15 +1596,10 @@ func TestRunWithoutChatWindowWaitsForItsCutAndRefusalIsNotSuccess(t *testing.T) 
 				"when the headless run returned, the confirmations of its required cut (transcript, order row and window) must be complete")
 			assert.Empty(t, savARequiredCutProblem(endSnap, sessionID, answer),
 				"at the moment the headless run's end signal went out, the confirmations of its required cut must be complete")
-			statuses, _, _, _ := tap.snapshot()
+			statuses := tap.statusesOnly()
 			assert.Len(t, statuses, 1, "exactly one end-of-turn signal may be emitted for the run without a chat window")
-			count := 0
-			for _, c := range out.snap {
-				if c.SessionID == sessionID && c.isTranscript() && strings.Contains(c.Text, answer) {
-					count++
-				}
-			}
-			assert.Equal(t, 1, count, "the answer must be written and confirmed once (one wait for one cut)")
+			assert.Equal(t, 1, savAChatAnswerCount(out.snap, sessionID, answer),
+				"the answer must be written and confirmed once (one wait for one cut)")
 		} else {
 			require.Error(t, out.err, "a refused run without a chat window must not return as success")
 			assert.Empty(t, out.reply, "a refused run without a chat window must not hand back a successful reply")
@@ -1538,7 +1613,7 @@ func TestRunWithoutChatWindowWaitsForItsCutAndRefusalIsNotSuccess(t *testing.T) 
 				"from the injected refusal on, no further confirmation of any of the chat's files may run")
 			assert.Empty(t, ledger.callsAfter(sessionID, refusedSeq),
 				"from the injected refusal on, no further confirmation of any of the chat's files may run")
-			statuses, _, _, _ := tap.snapshot()
+			statuses := tap.statusesOnly()
 			assert.Len(t, statuses, 1, "exactly one end-of-turn signal may be emitted for the refused run without a chat window")
 		}
 	}
@@ -1578,6 +1653,10 @@ func TestExternalWorkerReturnsAnswerOnlyAfterWaitAndRefusalIsNotSuccess(t *testi
 		al, agent, _ := u10bTaskFixture(t)
 		store := al.GetSessionStore()
 		require.NotNil(t, store)
+		parent, perr := store.NewSession(session.SessionTypeChat, "webchat", u10bAgentID)
+		require.NoError(t, perr)
+		_, cerr := store.CreateSessionWithID(u10bTaskChat, parent.ID, session.SessionTypeChat, "webchat", u10bAgentID)
+		require.NoError(t, cerr, "the task chat session must exist so its transcript can be written")
 		driver := &savAExternalAnswerDriver{answer: answer}
 		prev := newExternalDriver
 		newExternalDriver = func(string, runner.ConsentHandler) (runner.ExternalAgentRunner, error) { return driver, nil }
@@ -1647,13 +1726,8 @@ func TestExternalWorkerReturnsAnswerOnlyAfterWaitAndRefusalIsNotSuccess(t *testi
 				"when the external worker returned, the confirmations of its required cut (transcript, order row and window) must be complete")
 			assert.False(t, late,
 				"the external answer must be confirmed once: a second transcript confirmation after the first cut would be a second wait")
-			count := 0
-			for _, c := range out.snap {
-				if c.SessionID == u10bTaskChat && c.isTranscript() && strings.Contains(c.Text, answer) {
-					count++
-				}
-			}
-			assert.Equal(t, 1, count, "the external answer must be written and confirmed once (one wait for one cut)")
+			assert.Equal(t, 1, savAChatAnswerCount(out.snap, u10bTaskChat, answer),
+				"the external answer must be written and confirmed once (one wait for one cut)")
 		} else {
 			require.Error(t, out.err, "a refused external worker must not return as success")
 			assert.Empty(t, out.resp, "a refused external worker must not hand back a successful reply")
@@ -1682,20 +1756,29 @@ func TestAgentChecksNoticePlantedFaults(t *testing.T) {
 		"the check must notice a leaked path")
 
 	// A required-cut check at an end signal's emission boundary.
+	modelLine := `{"id":"m1","content":"line one","model_message":{"role":"assistant"}}`
 	cut := []savACall{
-		{Seq: 1, SessionID: "s1", Base: "transcript.jsonl", Text: "line one", Completed: true},
+		{Seq: 1, SessionID: "s1", Base: "transcript.jsonl", Text: modelLine, Completed: true},
 		{Seq: 2, SessionID: "s1", Base: "ordinal_rows.log", Completed: true},
 		{Seq: 3, SessionID: "s1", Base: ".tmp-window", Completed: true},
 	}
 	assert.Empty(t, savARequiredCutProblem(cut, "s1", "line one"),
-		"instrument: a complete cut at the emission boundary passes")
+		"instrument: a complete model cut at the emission boundary passes")
+	withPendingPage := append(append([]savACall{}, cut...),
+		savACall{Seq: 4, SessionID: "s1", Base: "page-node", InHistory: true})
+	assert.Empty(t, savARequiredCutProblem(withPendingPage, "s1", "line one"),
+		"instrument: a derived page confirmation after the canonical cut is not part of the required cut")
 	assert.NotEmpty(t, savARequiredCutProblem(cut[:2], "s1", "line one"),
 		"the check must notice a missing window confirmation at the boundary")
 	assert.NotEmpty(t, savARequiredCutProblem([]savACall{cut[0], cut[2]}, "s1", "line one"),
 		"the check must notice a missing order row confirmation at the boundary")
-	pending := []savACall{{Seq: 1, SessionID: "s1", Base: "transcript.jsonl", Text: "line one"}, cut[1], cut[2]}
+	pending := []savACall{{Seq: 1, SessionID: "s1", Base: "transcript.jsonl", Text: modelLine}, cut[1], cut[2]}
 	assert.NotEmpty(t, savARequiredCutProblem(pending, "s1", "line one"),
 		"the check must notice an uncompleted transcript confirmation at the boundary")
+	chatOnly := []savACall{{Seq: 1, SessionID: "s1", Base: "transcript.jsonl",
+		Text: `{"id":"c1","content":"line one"}`, Completed: true}}
+	assert.Empty(t, savARequiredCutProblem(chatOnly, "s1", "line one"),
+		"instrument: a chat-only transcript record's cut is its archive bytes, with no order row or window image")
 
 	// A no-calls-after-refusal check.
 	ref := []savACall{{Seq: 1, SessionID: "s1", Base: "transcript.jsonl", Refused: true}}
@@ -1710,7 +1793,7 @@ func TestAgentChecksNoticePlantedFaults(t *testing.T) {
 	// snapshot.
 	ledger := newSavALedger()
 	ledger.calls = []savACall{
-		{Seq: 1, SessionID: "s1", Base: "transcript.jsonl", Text: "line one", Completed: true},
+		{Seq: 1, SessionID: "s1", Base: "transcript.jsonl", Text: modelLine, Completed: true},
 		{Seq: 2, SessionID: "s1", Base: "ordinal_rows.log", Completed: true},
 		{Seq: 3, SessionID: "s1", Base: ".tmp-window", Completed: true},
 	}

@@ -13,7 +13,7 @@ const ChatHistoryIndexFormatVersion = 1
 
 type chatHistoryReconcileResult struct {
 	ObservedItems, AppliedItems, ArchiveRecords, DispositionRecords, ExpiredPartitions int
-	Published                                                                          bool
+	Published, more                                                                    bool
 	IndexGeneration, RetentionGeneration                                               string
 }
 
@@ -41,7 +41,10 @@ func historyFailureCause(err error) string {
 // gateway uses it for journal-only control catch-up. It is a demand path: an
 // index too far behind for the bounded catch-up may self-heal here.
 func (us *UnifiedStore) CheckChatHistoryReadiness(ctx context.Context, sessionID string) error {
-	_, err := us.reconcileChatHistoryIndexOnDemand(ctx, sessionID)
+	if err := validateSessionID(sessionID); err != nil {
+		return err
+	}
+	_, err := us.readChatHistoryPage(ctx, sessionID, nil)
 	return err
 }
 
@@ -68,29 +71,59 @@ func (us *UnifiedStore) reconcileChatHistoryIndexWith(ctx context.Context, sessi
 	if err != nil {
 		return chatHistoryReconcileResult{}, err
 	}
-	owner := us.historyOwner(sessionID)
-	// A demand read can reuse a published root during a pending canonical
-	// cut, but must not claim that a stale root is current just because
-	// another publisher for this same chat is still finishing the page.
-	owner.mu.Lock()
-	defer owner.mu.Unlock()
-	defer owner.logFailure(sessionID)
 	us.saver.mu.Lock()
 	state := us.saver.stateLocked(store)
 	us.saver.mu.Unlock()
-	runtime := us.saver.reservePage(state, false, snapshotPageSaveHooks())
-	if runtime == nil {
-		return us.readPublishedPageRoot(ctx, sessionID)
+	owner := us.historyOwner(sessionID)
+	var runtime *pageSaveRuntime
+	for {
+		if !heal || owner.coldOverflow.Load() {
+			if waitErr := us.saver.waitLivePages(ctx, state); waitErr != nil && historyFailureReason(waitErr) != "catchup_limit" {
+				return chatHistoryReconcileResult{}, waitErr
+			}
+		}
+		if !owner.mu.TryLock() {
+			us.saver.mu.Lock()
+			liveQueue := state.page != nil && !owner.coldOverflow.Load()
+			us.saver.mu.Unlock()
+			if heal && liveQueue {
+				return chatHistoryReconcileResult{}, nil
+			}
+			owner.mu.Lock()
+		}
+		runtime = us.saver.reserveDemandPage(state, snapshotPageSaveHooks())
+		if runtime != nil {
+			break
+		}
+		us.saver.mu.Lock()
+		queued := !us.saver.closed && state.page != nil && state.accepted == state.confirmed
+		us.saver.mu.Unlock()
+		if !queued {
+			defer owner.mu.Unlock()
+			return us.readPublishedPageRoot(ctx, sessionID)
+		}
+		liveQueue := !owner.coldOverflow.Load()
+		owner.mu.Unlock()
+		if heal && liveQueue {
+			// Publication was queued since the reader's cold check. Let the
+			// reader capture that live cut instead of parking behind the job.
+			return chatHistoryReconcileResult{}, nil
+		}
 	}
+	defer owner.mu.Unlock()
+	defer owner.logFailure(sessionID)
 	defer runtime.release()
+	runtime.readDemand = heal && !owner.coldOverflow.Load()
 	ctx = context.WithValue(ctx, pageSaveKey{}, runtime)
 	result, err := us.reconcileHistoryOwned(ctx, sessionID)
 	if heal && historyFailureReason(err) == "catchup_limit" {
+		runtime.allowRebuildRollover()
 		result, err = us.healChatHistoryOwned(ctx, sessionID, owner, err)
 	}
 	owner.failure = err
 	return result, err
 }
+
 func (us *UnifiedStore) initEmptyChatHistoryIndexLocked(sessionID string) error {
 	dir := filepath.Join(us.baseDir, sessionID)
 	// This entry point is only called by the new-identity publication path.

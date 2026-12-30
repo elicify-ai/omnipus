@@ -3,6 +3,7 @@ package session
 import (
 	"context"
 	"errors"
+	"io/fs"
 
 	"github.com/elicify-ai/omnipus/pkg/memory"
 )
@@ -66,7 +67,13 @@ func (us *UnifiedStore) WindowView(ctx context.Context, key string) (WindowView,
 	gate := us.backend.chatGate(key)
 	gate.Lock()
 	if saveErr := us.saver.failure(store); saveErr != nil {
-		gate.Unlock()
+		defer gate.Unlock()
+		var refusal *chatSaveRefusedError
+		if errors.As(saveErr, &refusal) && !refusal.windowRepair {
+			// A normal refused save leaves a usable confirmed window. A
+			// refused read repair never established that window as usable.
+			return us.backend.viewLocked(key, nil, true)
+		}
 		return WindowView{}, saveErr
 	}
 	if !us.saver.enterWriter() {
@@ -74,12 +81,14 @@ func (us *UnifiedStore) WindowView(ctx context.Context, key string) (WindowView,
 		return WindowView{}, errChatStorageClosing
 	}
 	var batch chatSaveBatch
-	view, err := us.backend.viewLocked(key, &batch)
+	view, err := us.backend.viewLocked(key, &batch, true)
 	if err != nil || batch.empty() {
 		us.saver.leaveWriter()
 		gate.Unlock()
 		return view, err
 	}
+	// A WindowView batch can only contain the older image's replacement.
+	batch.repairWindow = true
 	state, cut, err := us.saver.admit(store, batch, true)
 	us.saver.leaveWriter()
 	gate.Unlock()
@@ -106,7 +115,7 @@ func (us *UnifiedStore) AppendModelMessage(ctx context.Context, key string, in M
 
 func (us *UnifiedStore) PlaceSavedInput(ctx context.Context, key string, source ArchiveAddress) (ModelSlot, WindowView, error) {
 	sessionID := owningSessionID(key)
-	w, err := us.beginChatWrite(ctx, key, true)
+	w, err := us.beginExistingArchiveWrite(ctx, key)
 	if err != nil {
 		return ModelSlot{}, WindowView{}, err
 	}
@@ -125,7 +134,10 @@ func (us *UnifiedStore) PlaceSavedInput(ctx context.Context, key string, source 
 	if indexed {
 		h := us.lockSession(sessionID)
 		defer h.Unlock()
-		if _, metaErr := us.readMetaLocked(sessionID); metaErr != nil {
+		if w.store.removed.Load() {
+			return ModelSlot{}, WindowView{}, fs.ErrNotExist
+		}
+		if _, metaErr := us.readMetaLocked(sessionID); metaErr != nil && !w.store.hasExistingArchive() {
 			return ModelSlot{}, WindowView{}, metaErr
 		}
 		if retireErr := us.retireSavedInputByAddressLocked(sessionID, source); retireErr != nil {

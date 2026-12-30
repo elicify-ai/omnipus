@@ -98,7 +98,7 @@ func (us *UnifiedStore) SettleToolCall(sessionID string, target ArchiveAddress, 
 }
 
 func (us *UnifiedStore) SettleToolCallContext(ctx context.Context, sessionID string, target ArchiveAddress, ifStatus string, tc ToolCall) (ArchiveAddress, error) {
-	w, err := us.beginChatWrite(ctx, sessionID, true)
+	w, err := us.beginExistingArchiveWrite(ctx, sessionID)
 	if err != nil {
 		return ArchiveAddress{}, err
 	}
@@ -118,7 +118,7 @@ func (us *UnifiedStore) ProjectToolCallsContext(ctx context.Context, sessionID s
 	if len(edits) == 0 {
 		return ArchiveAddress{}, errors.New("unified_store: project tool calls: no edits")
 	}
-	w, err := us.beginChatWrite(ctx, sessionID, true)
+	w, err := us.beginExistingArchiveWrite(ctx, sessionID)
 	if err != nil {
 		return ArchiveAddress{}, err
 	}
@@ -140,7 +140,7 @@ func (us *UnifiedStore) RetractToolCallEffectsContext(ctx context.Context, sessi
 	if len(effects) == 0 {
 		return ArchiveAddress{}, errors.New("unified_store: retract tool call effects: nothing to retract")
 	}
-	w, err := us.beginChatWrite(ctx, sessionID, true)
+	w, err := us.beginExistingArchiveWrite(ctx, sessionID)
 	if err != nil {
 		return ArchiveAddress{}, err
 	}
