@@ -51,6 +51,7 @@ func selfHealSeed(t *testing.T) *selfHealFixture {
 	info, err := os.Stat(filepath.Join(s.BaseDir(), sid, historyEarlierDay+".jsonl"))
 	require.NoError(t, err, "the first next-day append must really roll yesterday's empty transcript")
 	require.Zero(t, info.Size(), "the earlier day carries no record address")
+	settleChatPages(t, s, sid)
 	cp := historyCheckpointOf(t, s, sid)
 	require.Equal(t, historyLaterDay, cp.CurrentKey)
 	require.NotContains(t, cp.ArchiveEnds, historyEarlierDay)
