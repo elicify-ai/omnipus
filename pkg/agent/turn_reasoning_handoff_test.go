@@ -82,6 +82,7 @@ func TestFinalizeStreamer_TurnReasoningHandoffCoversFlushedMidTurnCall(t *testin
 
 	store, err := session.NewUnifiedStore(filepath.Join(t.TempDir(), "sessions"))
 	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	meta, err := store.NewSession(session.SessionTypeChat, "webchat", "handoff-agent")
 	require.NoError(t, err)
 
