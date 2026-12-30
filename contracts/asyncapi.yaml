@@ -5211,7 +5211,7 @@ components:
           type: string
           minLength: 1
           maxLength: 80
-          pattern: "^[^\\r\\n\u0085\u2028\u2029]+$"
+          pattern: "^[^\\r\\n\\x85]+$"
           description: >-
             Sanitized, single-line display text for this tool call, not an invocation
             argument. Omitted when unavailable.
@@ -5798,7 +5798,7 @@ components:
           type: string
           minLength: 1
           maxLength: 80
-          pattern: "^[^\\r\\n\u0085\u2028\u2029]+$"
+          pattern: "^[^\\r\\n\\x85]+$"
           description: >-
             Sanitized, single-line display text for this tool call, not an invocation
             argument. Omitted when unavailable.
