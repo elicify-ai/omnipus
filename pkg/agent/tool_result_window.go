@@ -38,6 +38,7 @@ func admitResultWindow(ts *turnState, adm toolResultAdmission, archived provider
 		if !known {
 			return providers.Message{}, -1, "", fmt.Errorf("context admission: tool result %q has no recorded issuing assistant", adm.ToolCallID)
 		}
+		ctx = ts.modelChatWriteContext(ctx, store)
 		slot, appended, err := store.AppendModelMessage(ctx, ts.sessionKey, session.ModelAppend{
 			Message: archived, ViewMembership: session.ViewMembershipModel,
 			Source: session.EntrySource{Kind: "tool"}, ToolResultFor: &issuer, AgentID: ts.agent.ID,
