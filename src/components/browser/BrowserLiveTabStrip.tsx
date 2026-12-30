@@ -29,8 +29,8 @@ export function BrowserLiveTabStrip({
 }: {
   tabState: BrowserTabStripState | null
   connected: boolean
-  onTabSwitch: (index: number) => void
-  onTabClose: (index: number) => void
+  onTabSwitch: (id: string) => void
+  onTabClose: (id: string) => void
   onTabOpen: () => void
   onPopOut?: () => void
   onClose?: () => void
@@ -62,12 +62,12 @@ export function BrowserLiveTabStrip({
           className="flex min-w-0 flex-1 items-center gap-[var(--space-1)] overflow-x-auto"
           style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' } as CSSProperties}
         >
-          {tabState.tabs.map((tab) => {
-            const active = tab.index === tabState.activeIndex
+          {tabState.tabs.map((tab, place) => {
+            const active = place === tabState.activeIndex
             const label = tabLabel(tab)
             return (
               <div
-                key={tab.index}
+                key={tab.id}
                 className={cn(
                   'flex shrink-0 max-w-[180px] items-center gap-[var(--space-1)] rounded-t-md border-b-2 py-[var(--space-1)] pl-[var(--space-2)] pr-[var(--space-1)] text-[length:var(--type-utility-xs-size)] transition-colors',
                   // Active tab: Forge-Gold underline + full opacity + a
@@ -82,9 +82,9 @@ export function BrowserLiveTabStrip({
                   variant="ghost"
                   aria-pressed={active}
                   disabled={!connected}
-                  onClick={() => onTabSwitch(tab.index)}
+                  onClick={() => onTabSwitch(tab.id)}
                   title={tab.title || tab.url || 'New tab'}
-                  data-testid={`browser-tab-${tab.index}`}
+                  data-testid={`browser-tab-${tab.id}`}
                   className={cn(
                     'h-auto w-auto justify-start rounded-none p-0 text-[length:inherit] font-[var(--font-weight-regular)] disabled:opacity-100',
                     'flex min-w-0 flex-1 items-center gap-[var(--space-1)]',
@@ -96,11 +96,11 @@ export function BrowserLiveTabStrip({
                   <span className={cn('min-w-0 flex-1 truncate', active ? 'font-medium' : undefined)}>{label}</span>
                 </Button>
                 <IconButton
-                  onClick={() => onTabClose(tab.index)}
+                  onClick={() => onTabClose(tab.id)}
                   disabled={!connected}
                   aria-label={`Close tab: ${label}`}
                   title="Close tab"
-                  data-testid={`browser-tab-close-${tab.index}`}
+                  data-testid={`browser-tab-close-${tab.id}`}
                   className="h-auto w-auto shrink-0 rounded p-[var(--space-0-5)] text-[var(--color-muted)] hover:bg-[var(--color-surface-1)] hover:text-[var(--color-secondary)] disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   <X size={10} weight="bold" />
