@@ -30,7 +30,6 @@ func isolateStartupRestartEnvironment(t *testing.T) {
 		"OMNIPUS_AGENTS_DEFAULTS_RESTRICT_TO_WORKSPACE",
 		"OMNIPUS_AGENTS_DEFAULTS_ALLOW_READ_OUTSIDE_WORKSPACE",
 		"OMNIPUS_AGENTS_DEFAULTS_MAX_TOOL_ITERATIONS",
-		"OMNIPUS_TOOLS_EXEC_ENABLE_PROXY",
 		"OMNIPUS_GATEWAY_HOST",
 		"OMNIPUS_GATEWAY_PORT",
 		"OMNIPUS_GATEWAY_PUBLIC_URL",
@@ -259,7 +258,6 @@ func TestStartupSnapshotPreservesEveryRestartSetting(t *testing.T) {
 			},
 			"session": map[string]any{"dm_scope": "per-channel-peer"},
 			"tools": map[string]any{
-				"exec":             map[string]any{"enable_proxy": true},
 				"run_in_workspace": map[string]any{"warmup_timeout_seconds": 61},
 			},
 			"gateway": map[string]any{
