@@ -453,7 +453,6 @@ const WITNESS_PHRASES: Record<string, string[]> = {
   'shell-workspace-limit': ['Shell workspace limit'],
   'allowed-folders': ['Allowed folders'],
   'internal-network-addresses': ['Internal network addresses'],
-  'network-proxy-for-shell-commands': ['Network proxy for shell commands'],
   'connected-programs': ['Connected programs'], // retained S1 heading, Settings FR-075
   'custom-programs': ['Add a custom program'], // S1 UI state table's action
   'programs-in-web-chat': ['Agents may use connected programs for work that comes from the web chat'], // S1 FR-009
@@ -605,7 +604,6 @@ const WITNESS_KINDS: Record<string, WitnessKind> = {
   'god-mode': 'heading', // row 59; D-9 row 8: "God Mode" (the action button carries "…")
   'prompt-injection-defense': 'heading', // row 41: the row's own h3 name
   'rate-limits': 'heading', // row 47: "Rate limits per agent"
-  'network-proxy-for-shell-commands': 'heading', // row 40: h3
   storage: 'heading', // §2 read-only displays (line 170): the "Storage" heading
   // name-line rows — the row's/group's own name line or a read-only value;
   // the ONLY rows the own-text leg may witness (CHECK R10-01)
@@ -1929,7 +1927,7 @@ describe('FR-075 — reaching one setting row from a search result or a deep lin
 // Part 63: literal commissioned setting names, NOT filtered by e.row. A missing
 // row is precisely the defect: the generic metadata sweep must not erase it.
 describe.each([false, true])('FR-075 Programs search destinations — reduce=%s', (reduce) => {
-  it.each(['Connected programs', 'Custom programs', 'Programs in web chat'])(
+  it.each(['Connected programs', 'Custom programs'])(
     'search for "%s" opens Programs and scrolls/marks that setting, without taking focus', async (label) => {
       stubMatchMedia(reduce)
       await openSettings('?tab=gateway')
@@ -1937,9 +1935,7 @@ describe.each([false, true])('FR-075 Programs search destinations — reduce=%s'
       expect(await screen.findByRole('heading', { name: 'Programs', level: 2 })).toBeVisible()
       const witness = label === 'Connected programs'
         ? await screen.findByRole('heading', { name: 'Connected programs' })
-        : label === 'Custom programs'
-          ? await screen.findByRole('button', { name: 'Add a custom program' })
-          : await screen.findByRole('switch', { name: 'Agents may use connected programs for work that comes from the web chat' })
+        : await screen.findByRole('button', { name: 'Add a custom program' })
       const row = witness.closest<HTMLElement>('[data-settings-row]')
       expect(row, `RED FR-075: ${label}'s own setting needs a reachable row, not just section navigation`).not.toBeNull()
       expect(row, 'a whole-section marker is not a setting-row mark').not.toBe(screen.getByTestId('programs-section'))

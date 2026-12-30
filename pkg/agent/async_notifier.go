@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/elicify-ai/omnipus/pkg/bus"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/programs"
 	"github.com/elicify-ai/omnipus/pkg/session"
@@ -84,10 +85,8 @@ type AsyncNotifyEvent struct {
 	// field to goalLoopFollowUpSenderID on the goal-loop's own dispatches
 	// (pkg/agent/goal_triggers.go's dispatchGoalAsyncFollowUp) is the fix.
 	SenderCanonicalID string
-	// Provenance is the provenance of the turn that started the background
-	// work (I-2); Notify copies it onto the reconstructed inbound message so
-	// the continuation turn joins it. Zero value = unresolved.
-	Provenance bus.Provenance
+	// Provenance is supplied only by a saved job or a helper report.
+	Provenance joborigin.Value
 	// Content is the text to relay back into the conversation as a new turn.
 	// May be empty (e.g. a silent kill with nothing to report) — Notify does
 	// not treat empty Content as an error, only empty Channel/ChatID are
@@ -546,9 +545,6 @@ func (n *asyncNotifierImpl) WakeParent(ctx context.Context, kind string, event t
 	}
 
 	return n.Notify(ctx, AsyncNotifyEvent{
-		// A child-to-parent wake carries the reporting helper's saved origin
-		// (its caller fills it from wakeProvenance); a zero value stays
-		// unresolved, so a missing lineage never gains program access (I-2).
 		Provenance:          event.Provenance,
 		Channel:             event.Channel,
 		ChatID:              event.ChatID,
@@ -577,9 +573,6 @@ func (n *asyncNotifierImpl) WakeParentAlways(ctx context.Context, kind string, e
 			event.Channel, event.ChatID)
 	}
 	return n.Notify(ctx, AsyncNotifyEvent{
-		// A child-to-parent wake carries the reporting helper's saved origin
-		// (its caller fills it from wakeProvenance); a zero value stays
-		// unresolved, so a missing lineage never gains program access (I-2).
 		Provenance:          event.Provenance,
 		Channel:             event.Channel,
 		ChatID:              event.ChatID,
