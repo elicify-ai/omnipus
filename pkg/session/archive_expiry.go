@@ -322,21 +322,21 @@ func sourcesForSlotsLocked(s *ArchiveDayStore, slots []ArchiveAddress) ([]Archiv
 // every model slot whose record was expired, so the next window read resolves.
 // UnifiedStore.RetentionSweep calls it for every session directory and no other
 // code deletes a rolled day partition. The caller holds the session shard.
-func (b *archiveBackend) expireSession(sessionID string, retentionDays int) (ExpiryNotice, error) {
+func (b *archiveBackend) expireSessionLocked(store *ArchiveDayStore, retentionDays int) (ExpiryNotice, error) {
 	if retentionDays <= 0 {
 		return ExpiryNotice{}, nil
 	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	store, err := b.store(sessionID)
-	if err != nil {
-		return ExpiryNotice{}, err
+	if store.openErr != nil {
+		return ExpiryNotice{}, store.openErr
 	}
 	// A failed removal must not stop the cursor following the partitions that
 	// WERE removed (delta review R1 #6): advance whatever the sweep did, and
 	// return both failures.
 	notice, sweepErr := store.SweepExpired(retentionDays)
-	moved, advErr := b.advancePastExpiredLocked(sessionID, store)
+	if notice.Expired || notice.RemovedPartitions > 0 {
+		b.kept.drop(store)
+	}
+	moved, advErr := b.advancePastExpiredLocked(store.sessionID, store)
 	if err := errors.Join(sweepErr, advErr); err != nil && !moved.moved {
 		return notice, err
 	}
@@ -371,7 +371,7 @@ func expiryNoteText(newSkip, n int) string {
 // advancePastExpiredLocked moves meta.Skip to the first retained COMPLETE model
 // slot after the last live slot whose record is gone, and drops an anchor whose
 // record is gone. A slot is gone only when its partition is provably absent; any
-// other failure returns an error and changes nothing. b.mu must be held.
+// other failure returns an error and changes nothing. the chat gate must be held.
 func (b *archiveBackend) advancePastExpiredLocked(key string, store *ArchiveDayStore) (windowExpiry, error) {
 	meta, err := b.loadMetaLocked(key)
 	if err != nil {
@@ -457,6 +457,7 @@ func (b *archiveBackend) advancePastExpiredLocked(key string, store *ArchiveDayS
 	if anchorGone {
 		meta.AnchorLine = nil
 	}
+	b.kept.drop(store)
 	return out, b.saveMetaLocked(key, meta)
 }
 
