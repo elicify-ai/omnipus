@@ -945,7 +945,7 @@ func (gl *agentLoopCheckGoalLoopAfterTurn) handleOutcome() {
 					"Its verdict will arrive on its own — there is no need to claim again right now.",
 				SessionID: gl.sessionID, SessionKey: gl.opts.SessionKey,
 				ContinuesChat: true,
-				Provenance:    tools.ToolTurnProvenance(gl.ctx),
+				Provenance:    tools.ToolJobOrigin(gl.ctx),
 			})
 			return
 		}

@@ -4,7 +4,6 @@ import type { ProgramList } from '../../src/lib/api/generated/openapi-types'
 
 export const programsR63: ProgramList = {
   revision: '6'.repeat(64),
-  web_chat_allowed: true, // S1 FR-009 fresh-install default
   entries: [
     { id: 'github', kind: 'preset', display_name: 'GitHub', program_words: ['gh', 'git'],
       token_variables: ['GH_TOKEN'], network_sites: ['api.github.com'], enabled_agent_ids: [], revision: 0,
