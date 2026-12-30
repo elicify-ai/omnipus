@@ -318,7 +318,7 @@ An agent-started task’s card goes to its creation chat if the agent created it
 |---|---|---|---|
 | `pkg/agent/browser_signin_card.go::OpenSignInCard`, the second step of a sign-in | No card, no waiting, M-106 at once | A card; the call waits for the answer | A scheduled task shows a card nobody sees and waits until `gateway.tool_approval_timeout` is over |
 | `pkg/tools/browser/captcha.go::handOverCheck`, a check that a person is there | No handover, M-35 at once | The browser is handed over, M-34 | A scheduled task hands the browser to nobody |
-| `pkg/tools/browser/saved_login.go::noneFor`, no login is saved for the website | M-75: nobody can be asked | M-40: ask for it with `request_secret` | The agent is told to ask with `request_secret`, which is refused in this run |
+| `pkg/tools/browser/saved_login.go::noneFor`, no login is saved for the website | Scheduled and heartbeat: M-75; nobody can be asked, no card | A task a person started: M-40b, no card. An eligible ordinary web chat: M-40, ask with `request_secret` | Do not tell a task to call `request_secret` for a missing login. Save it on a secure card in an eligible ordinary web chat with the same agent and workspace, then restart the task. Never enter credentials in a chat message |
 
 **The list isn't the proof.** Once #2306 has landed, and before package 5 is built, all readers of the old signal are searched again (`ToolAutoDenyAsk` and `opts.AutoDenyAsk`). Each one found is either about an approval and stays, or means "nobody is there" and switches.
 
@@ -667,7 +667,7 @@ No new screen. The existing approval card puts the shell command first and keeps
 | S-46 | error | the box in the task panel; saving fails | the person ticks it, then tries again | The stored value comes back with the error; the second try is saved |
 | S-66 | error | after #2306: a page asks for the second step of a sign-in. A scheduled task; a heartbeat; a task a person started (three) | the agent asks for it with `ask_person` | The first two: no card, no waiting, M-106 at once. The third: the card appears and the call waits; after the answer the agent goes on, as in #2306 |
 | S-67 | error | after #2306: a page with a known check that a person is there; live view and handover are allowed. The same three runs | the agent opens the page | The first two: M-35 at once, "Nobody is there in this run", the browser isn't handed over. The third: M-34, the browser is handed over, as in #2306 |
-| S-68 | error | after #2306: a login page, no login saved for it; the agent may use `request_secret`. The same three runs | the agent types the saved login | Nothing typed in any. The first two: M-75 at once, no card. The third: M-40, and the card appears when the agent asks with `request_secret`, as in #2306 |
+| S-68 | error | after #2306: a login page, no login saved for it; the agent may use `request_secret`. The same three runs | the agent types the saved login | Nothing typed and no card in any. The scheduled run and heartbeat receive exact M-75. The task a person started receives exact M-40b. In an eligible ordinary web chat the same agent can request and save the login on a secure card in the same workspace before the person restarts the task |
 | S-69 | error | after #2306: a heartbeat, Auto on; a login is saved for the page and nobody approved it | the agent types the saved login, then does another step | Refused at once with M-56, nothing typed, no card, nothing waits. The turn goes on and the other step runs |
 | S-70 | happy | after #2306: a run with nobody there; text was typed on a page that asks "leave this page?"; the agent's own step opens another page and causes the dialog. A scheduled task; a heartbeat (two) | `browser_handle_dialog` with `accept: true` | Accepted, M-100, the other page is there |
 | S-71 | error | after #2306: the same two runs; an alert, a confirm, a prompt, a "leave this page?" that the page caused itself (four dialogs) | `accept: true`; then `accept: false` | Accepting is refused and the dialog is still open; dismissing works |
@@ -771,7 +771,7 @@ The failing tests come first. The names are proposals.
 | 12 | `TestAskStaysRefused` | integration | S-35, S-36 |
 | 12b | `TestNobodyThere_SecondStepShowsNoCard` | integration | S-66 |
 | 12c | `TestNobodyThere_CheckIsNotHandedOver` | integration | S-67 |
-| 12d | `TestNobodyThere_MissingLoginIsNotAskedFor` | integration | S-68 |
+| 12d | `TestNobodyThere_MissingLoginIsNotAskedFor`: `/person` checks exact M-40b, no card and nothing typed; `/scheduled` and `/heartbeat` check exact M-75, no card and nothing typed. Preserve the ordinary helper refusal and the saved-login reuse and helper controls | integration | S-68 |
 | 12e | `TestNobodyThere_OnlyOwnLeavePageDialogIsAccepted` | integration | S-70, S-71 |
 | 13 | `TestRestart_WaitingTaskFailsWithReason`, stop and start for real: the rows without a waiting question. Due with package 6 | whole program | S-51 |
 | 13b | The rows of the same test with a waiting question: the card rows, and the person who presses Stop. Due with package 5, because no run of a task waits before it; red until then | whole program | S-51 |
