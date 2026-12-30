@@ -47,7 +47,7 @@ func TestReservePort_SkipsRegisteredPort(t *testing.T) {
 	r := NewDevServerRegistry()
 	defer r.Close()
 
-	if _, err := r.Register("explicit", testPortLo, 1, "next dev", 10); err != nil {
+	if _, err := r.Register("explicit", testPortLo, devServerFixturePID, "next dev", 10); err != nil {
 		t.Fatalf("Register: %v", err)
 	}
 	_, port, err := r.ReservePort("auto", 0, testPortLo, testPortHi, 10)
@@ -86,10 +86,10 @@ func TestReservePort_ConfirmReservationSetsPID(t *testing.T) {
 	if got := r.Lookup(token); got == nil || got.PID != 0 {
 		t.Fatalf("reservation entry = %+v; want PID 0", got)
 	}
-	r.ConfirmReservation(token, 4242, "next dev")
+	r.ConfirmReservation(token, devServerFixturePID, "next dev")
 	got := r.Lookup(token)
-	if got == nil || got.PID != 4242 || got.Command != "next dev" {
-		t.Fatalf("after confirm = %+v; want PID 4242, command 'next dev'", got)
+	if got == nil || got.PID != devServerFixturePID || got.Command != "next dev" {
+		t.Fatalf("after confirm = %+v; want PID %d, command 'next dev'", got, devServerFixturePID)
 	}
 }
 

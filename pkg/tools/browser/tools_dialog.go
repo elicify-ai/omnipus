@@ -130,7 +130,7 @@ func (t *HandleDialogTool) Execute(ctx context.Context, args map[string]any) *to
 	//
 	// The question whether to leave the page is the exception when a step of the
 	// agent raised it: accepting only finishes that step.
-	unattended := accept && tools.ToolAutoDenyAsk(ctx)
+	unattended := accept && tools.ToolScheduledRun(ctx)
 	var unseen bool
 	mayAnswer := func(dlg *PendingDialog, front context.Context) bool {
 		unseen = mgr.unseenTab(ctx, sid, front)
