@@ -60,10 +60,6 @@ func (t *ClickTool) Execute(ctx context.Context, args map[string]any) *tools.Too
 	}
 	// Keep the browser in use until this call returns so the pool cannot close it.
 	defer mgr.EnterCall()()
-	// Resolve ownership and human control before taking the write lease.
-	if result := controlledResult(ctx, mgr, key, owner, t.Name(), &t.browserAudit); result != nil {
-		return result
-	}
 	deferred, release := leaseWrite(ctx, mgr, key, owner, tools.ToolAgentID(ctx), t.Name())
 	if deferred != nil {
 		return deferred
@@ -71,7 +67,7 @@ func (t *ClickTool) Execute(ctx context.Context, args map[string]any) *tools.Too
 	defer release()
 
 	// Log the attempt after admission but before page work, including failures.
-	t.recordBrowserAction(ctx, key, owner, t.Name(), hostOfActiveTab(mgr, sid))
+	t.recordBrowserAction(ctx, key, owner, t.Name(), hostOfChatTab(ctx, mgr, sid))
 
 	tabCtx, err := mgr.SessionContext(ctx, sid)
 	if err != nil {
@@ -82,9 +78,13 @@ func (t *ClickTool) Execute(ctx context.Context, args map[string]any) *tools.Too
 	defer cancel()
 	result := map[string]any{"success": true}
 	var beforeClick *clickTabSnapshot
+	taken := never // one click ends as a whole
+	if call.count > 1 || call.drag {
+		taken = mgr.personActsAfter(sid)
+	}
 	run := clickRun{
 		clickCall: call, tool: t.Name(), tab: c, result: result,
-		taken: func() bool { return personTookWheel(ctx, mgr, key, owner) },
+		taken: taken, mouse: c.mouse(sid),
 		before: func(el *foundElement) error {
 			if err := refuseCheck(c.call, el); err != nil {
 				return err
@@ -98,7 +98,7 @@ func (t *ClickTool) Execute(ctx context.Context, args map[string]any) *tools.Too
 		},
 	}
 	if err := run.run(); err != nil {
-		if stopped := stoppedByPerson(ctx, mgr, key, owner, t.Name(), &t.browserAudit, err); stopped != nil {
+		if stopped := stoppedByPerson(t.Name(), err); stopped != nil {
 			return stopped
 		}
 		if handedOver := handOverCheck(ctx, mgr, key, owner, sid, t.Name(), &t.browserAudit, err); handedOver != nil {
@@ -123,7 +123,7 @@ func (t *ClickTool) Execute(ctx context.Context, args map[string]any) *tools.Too
 	// Advisory only: a later timeout on this tab can then say
 	// "stopped answering after a click", which is strictly more useful than
 	// "stopped answering". Nothing branches on it.
-	mgr.NoteActivation(sid, "a click")
+	mgr.noteActivationIn(sid, tabCtx, "a click")
 	if result["dialog"] != nil {
 		if err := nameNewTab(mgr, sid, beforeClick, run.newTab, result); err != nil {
 			noteNewTabUnknown(result, err)
@@ -203,12 +203,13 @@ func applyReconcileOutcome(result map[string]any, outcome ReconcileOutcome) {
 
 	if outcome.Adopted && outcome.NewActive != nil {
 		result["opened_new_tab"] = true
-		result["new_tab_index"] = outcome.NewActive.Index
+		result["new_tab_id"] = outcome.NewActive.ID
 		result["new_tab_url"] = outcome.NewActive.URL
-		notes = append(
-			notes,
-			fmt.Sprintf("opened and switched to new tab %d: %s", outcome.NewActive.Index, outcome.NewActive.URL),
-		)
+		done := "opened and switched to"
+		if outcome.NewActive.nobodyMoved {
+			done = "opened a"
+		}
+		notes = append(notes, fmt.Sprintf("%s new tab %s: %s", done, outcome.NewActive.ID, outcome.NewActive.URL))
 	}
 
 	if outcome.Unadopted {
@@ -376,8 +377,9 @@ type clickRun struct {
 	clickCall
 	tool string
 	tab  tabCall
-	// taken reports that a person took the wheel.
+	// taken reports that a person acted in the tab.
 	taken func() bool
+	mouse sharedMouse
 	// before runs right before the first input, with the element that gets it.
 	before func(el *foundElement) error
 	// result collects what the agent should know.
@@ -531,11 +533,12 @@ func (c *clickRun) press(ctx context.Context, target *foundElement, at spot) (er
 	if err != nil {
 		return err
 	}
+	p.shared = c.mouse
 	p.touch = c.taps()
 	defer func() {
 		err = errors.Join(err, p.letGo(ctx))
 		c.sent = p.sent
-		var taken *wheelTakenError
+		var taken *personActedError
 		done := "Before that, " + count(p.clicks, "click") + " of " + strconv.Itoa(c.count) + " went out."
 		switch {
 		case p.sent && errors.As(err, &taken):
@@ -680,10 +683,11 @@ func (c *clickRun) dragBetween(page *pageFrame, start, target dragEnd, grabbed *
 	if err != nil {
 		return err
 	}
+	p.shared = c.mouse
 	defer func() {
 		err = errors.Join(err, p.letGo(ctx))
 		c.sent = p.sent
-		var taken *wheelTakenError
+		var taken *personActedError
 		if p.sent && errors.As(err, &taken) {
 			taken.done = "The drag had begun and did not reach its target; the mouse button was let go."
 		}
