@@ -22,6 +22,7 @@ func historyRetentionFixture(t *testing.T, expired int) (*UnifiedStore, string, 
 		days[expired].MTime = &old
 	}
 	addresses := buildChatHistoryDayFixture(t, s, sid, days)
+	settleChatPages(t, s, sid)
 	return s, sid, addresses
 }
 
@@ -106,6 +107,7 @@ func historyRetentionSpecialCases(t *testing.T) {
 		days[0].Entries[0].Content = "EXPIRED_BODY_CANARY"
 		days[0].Entries[0].Timestamp = time.Date(2001, 2, 3, 4, 5, 6, 0, time.UTC)
 		a := buildChatHistoryDayFixture(t, s, sid, days)
+		settleChatPages(t, s, sid)
 		_, err := s.RetentionSweep(90)
 		require.NoError(t, err)
 		first, found, err := s.lookupChatHistoryTombstone(context.Background(), sid, historyExpectedPosition(sid, a[0]))
@@ -138,6 +140,7 @@ func historyRetentionSpecialCases(t *testing.T) {
 		s, sid := newEffectsSession(t)
 		old := time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)
 		buildChatHistoryDayFixture(t, s, sid, []chatHistoryFixtureDay{historyDayRows("2026-01-01", "a", 1, &old), historyDayRows("2026-01-02", "b", 1, &old), historyDayRows("2026-01-03", "c", 1, nil)})
+		settleChatPages(t, s, sid)
 		before := historyState(t, s, sid)
 		remove := removePartitionFn
 		removePartitionFn = func(path string) error {
