@@ -110,7 +110,13 @@ func TestOpenCodeGateSFH1_SaveFailureSurvivesSuccessfulQueuedContinuation(t *tes
 		})
 	}
 	opencode1895ProbePaused(t, resumed)
-	opencodeFix1895Finish(t, al, child, resumed)
+	opencodeFix1895AwaitTerminal(t, al, child, resumed)
+	rec, err := al.GetSessionLifecycleStore().Load(child.SessionID)
+	require.NoError(t, err)
+	opencode226R5WaitForParentDelivery(t, al, rec.SteeringSessionID(), child)
+	opencodeGateAssertR2ParentAnswer(t, al, reader, child.SessionID, failedPath)
+	al.Close()
+	opencodeGateAssertNoLateParentDelivery(t, al, child.SessionID, rec.SteeringSessionID())
 	entries := opencodeGateReopen(t, store, child.SessionID)
 	var answers, savedWarnings []string
 	for _, entry := range entries {
@@ -147,7 +153,6 @@ func TestOpenCodeGateSFH1_SaveFailureSurvivesSuccessfulQueuedContinuation(t *tes
 			}
 		}
 	}
-	opencodeGateAssertR2ParentAnswer(t, al, reader, child.SessionID, failedPath)
 	opencodeGateAssertSaveFailureLog(t, logPath, child.SessionID, failedPath)
 	assert.Equal(t, observed[0].raw, observed[1].raw)
 }
@@ -174,7 +179,11 @@ func opencodeGateAssertR2ParentAnswer(t *testing.T, al *agent.AgentLoop, reader 
 		assert.Equal(t, want, final.ResultSoFar, "neutral warning comes first, verbatim and exactly once")
 		assert.NotContains(t, final.ResultSoFar, failedPath)
 	}
-	result := reader.Execute(tools.WithTranscriptSessionID(context.Background(), rec.SteeringSessionID()), map[string]any{
+	require.Equal(t, 1, opencodeGateParentFinalCopies(t, al, rec.SteeringSessionID(), sid),
+		"the parent holds exactly one final hand-back before the loop closes")
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	result := reader.Execute(tools.WithTranscriptSessionID(ctx, rec.SteeringSessionID()), map[string]any{
 		"action": "result", "session_id": sid,
 	})
 	require.NotNil(t, result)
@@ -182,6 +191,51 @@ func opencodeGateAssertR2ParentAnswer(t *testing.T, al *agent.AgentLoop, reader 
 	assert.True(t, strings.HasSuffix(result.ForLLM, want), "delegate result must expose the exact same warning plus answer: %s", result.ForLLM)
 	assert.Equal(t, 1, strings.Count(result.ForLLM, opencodeGateSaveParent))
 	assert.NotContains(t, result.ForLLM, failedPath)
+}
+
+// opencodeGateParentFinalCopies counts every final hand-back for childID that
+// was appended to the parent's inbox, acknowledged or not.
+func opencodeGateParentFinalCopies(t *testing.T, al *agent.AgentLoop, parent, childID string) int {
+	t.Helper()
+	entries, err := al.GetMessageInboxStore().Entries(parent)
+	require.NoError(t, err)
+	copies := 0
+	for _, entry := range entries {
+		if entry.Kind != session.InboxEntryMessage || entry.Message == nil {
+			continue
+		}
+		raw, err := json.Marshal(*entry.Message)
+		require.NoError(t, err)
+		var id struct {
+			MessageID string `json:"message_id"`
+			Kind      string `json:"kind"`
+		}
+		require.NoError(t, json.Unmarshal(raw, &id))
+		if id.Kind == "handback" && strings.HasPrefix(id.MessageID, childID+":") && strings.HasSuffix(id.MessageID, ":final") {
+			copies++
+		}
+	}
+	return copies
+}
+
+// opencodeGateAssertNoLateParentDelivery checks, after the loop closes, that
+// no second copy of the final hand-back reached the parent during or after
+// closing: the durable inbox still holds exactly one final, nothing is left
+// unacknowledged, and the lifecycle record still names one successful final.
+func opencodeGateAssertNoLateParentDelivery(t *testing.T, al *agent.AgentLoop, sid, parent string) {
+	t.Helper()
+	rec, err := al.GetSessionLifecycleStore().Load(sid)
+	require.NoError(t, err)
+	assert.Equal(t, session.LifecycleCompleted, rec.State, "closing the loop must not change the committed outcome")
+	if assert.NotNil(t, rec.FinalDelivery, "the committed final stays recorded") {
+		assert.Equal(t, "final_answer", rec.FinalDelivery.Outcome)
+	}
+	assert.Equal(t, 1, opencodeGateParentFinalCopies(t, al, parent, sid),
+		"a second final hand-back must not arrive during or after closing")
+	inbox, _, more, err := al.GetMessageInboxStore().Drain(parent, sid, "", 10)
+	require.NoError(t, err)
+	require.False(t, more)
+	assert.Empty(t, inbox, "no unacknowledged copy of the parent result may arrive during or after closing")
 }
 
 func opencodeGateAssertSaveFailureLog(t *testing.T, path, sid, cause string) {

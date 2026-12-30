@@ -25,6 +25,7 @@ func TestChatHistoryIndex_HealthyCutAndBoundedReads(t *testing.T) {
 		t.Run(fmt.Sprintf("pending%d", pending), func(t *testing.T) {
 			s, sid := newEffectsSession(t)
 			historyRows(t, s, sid, "base", 1)
+			settleChatPages(t, s, sid)
 			before := historyState(t, s, sid)
 			files := historyTree(t, historyIndexDir(s, sid))
 			addresses := historyUnpublishedArchive(t, s, sid, pending)
@@ -64,6 +65,7 @@ func TestChatHistoryIndex_HealthyCutAndBoundedReads(t *testing.T) {
 	t.Run("missing_baseline_is_not_empty", func(t *testing.T) {
 		s, sid := newEffectsSession(t)
 		historyRows(t, s, sid, "base", 1)
+		settleChatPages(t, s, sid)
 		require.NoError(t, os.RemoveAll(historyIndexDir(s, sid)))
 		_, err := s.ReadChatHistoryPage(context.Background(), sid, historyOptions(40))
 		historyRequireUnavailable(t, err, "index_missing")
@@ -90,6 +92,7 @@ func historyHealthyCutAndBoundedReads(t *testing.T, prefix, limit int) {
 		days[89].Entries = append(days[89].Entries, TranscriptEntry{ID: fmt.Sprintf("suffix-%03d", i), Role: "user", Content: "same suffix", AgentID: "mia", Timestamp: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)})
 	}
 	buildChatHistoryDayFixture(t, s, sid, days)
+	settleChatPages(t, s, sid)
 	s.stopStatsFlusher()
 	require.NoError(t, s.FlushSessionStats(sid))
 	var reads historyReadRecorder
