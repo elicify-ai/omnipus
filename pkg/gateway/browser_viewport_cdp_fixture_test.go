@@ -397,3 +397,14 @@ func newViewportCDPEndpointURLWithHolds(t *testing.T, holdMethods []string) (str
 	_ = watchQueried
 	return endpoint, hold
 }
+
+// newViewportCDPEndpointURLWithTarget exposes the URL and hold for tests
+// that provide per-tab targets but don't wait on the viewport signals.
+func newViewportCDPEndpointURLWithTarget(t *testing.T, holdMethods []string, inputHook fixtureCDPInputHook, targetID func() string) (string, *cdpAnswerHold) {
+	t.Helper()
+	endpoint, observe, discovered, watchQueried, hold := newViewportCDPEndpointWithTarget(t, false, holdMethods, inputHook, targetID)
+	_ = observe
+	_ = discovered
+	_ = watchQueried
+	return endpoint, hold
+}

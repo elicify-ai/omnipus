@@ -116,8 +116,6 @@ func (s *signInStep) lookAtTab() tools.SignInEnd {
 		return "" // the card ends by itself
 	case closedInChrome(s.ctx, s.tab):
 		return tools.SignInTabClosed
-	case personTookWheel(s.ctx, s.scope.mgr, s.scope.key, s.scope.owner):
-		return tools.SignInPersonDrives
 	}
 	s.scope.mgr.keepTabInUse(s.tab)
 	return ""
@@ -149,15 +147,7 @@ func (s *signInStep) withoutCard(answer tools.SignInAnswer) *tools.ToolResult {
 		text = fmt.Sprintf("the page has changed since the card was shown (now: %s), so nothing was entered. Look at the page.",
 			s.address())
 	case tools.SignInTabClosed:
-		if isTurnTabSet(s.scope.sid) {
-			return tools.ErrorResult(ownTabGoneMessage(s.tool, ""))
-		}
 		text = tabClosedMessage
-	case tools.SignInPersonDrives:
-		if held := controlledResult(s.ctx, s.scope.mgr, s.scope.key, s.scope.owner, s.tool, s.audit); held != nil {
-			return held
-		}
-		text = personDrivingReason // they have given it back in the meantime
 	case tools.SignInNobodyInRun, tools.SignInNobodyFromChannel:
 		where := "in this run"
 		if answer.End == tools.SignInNobodyFromChannel {
@@ -429,11 +419,7 @@ func (a *askedField) fillBoxes(el *foundElement, boxes []runtime.RemoteObjectID,
 // put writes text into one element if its page is still the asked website, and
 // returns how many characters went out.
 func (a *askedField) put(el *foundElement, p *pointer, text string, slowly bool) (typed int, err error) {
-	if err = p.mayGoOn(el.ctx); err != nil {
-		var taken *wheelTakenError
-		if errors.As(err, &taken) {
-			err = errPersonTookWheel
-		}
+	if err = p.mayChange(el.ctx); err != nil {
 		return 0, err
 	}
 	if why := notFullyReal(a.tab, "Nothing was entered. "); why != "" {
@@ -445,6 +431,9 @@ func (a *askedField) put(el *foundElement, p *pointer, text string, slowly bool)
 		if isPageGone(err) {
 			err = errFieldChanged
 		}
+		return 0, err
+	}
+	if err = p.mayChange(el.ctx); err != nil {
 		return 0, err
 	}
 	var became string
@@ -516,9 +505,6 @@ func (t *TypeTool) askForCode(ctx context.Context, args map[string]any, words st
 	}
 	mgr, key, owner, sid := scope.mgr, scope.key, scope.owner, scope.sid
 	defer mgr.EnterCall()()
-	if held := controlledResult(ctx, mgr, key, owner, t.Name(), &t.browserAudit); held != nil {
-		return held
-	}
 	tab, err := mgr.SessionContext(ctx, sid)
 	if err != nil {
 		return tools.ErrorResult(fmt.Sprintf("%s: %s", t.Name(), err))
@@ -576,7 +562,7 @@ func (t *TypeTool) askForCode(ctx context.Context, args map[string]any, words st
 	}
 	var check *personCheckError
 	if f.sent || errors.As(ff.stopped, &check) {
-		return result // it says what is known, or that the browser was handed over
+		return result // it says what is known, or that the person was asked
 	}
 	end := step.lookAtTab()
 	if end == "" && errors.Is(ff.stopped, errFieldChanged) {
@@ -732,9 +718,6 @@ func (t *WaitTool) askForApproval(ctx context.Context, loc Locator, state, words
 	}
 	mgr, sid := scope.mgr, scope.sid
 	defer mgr.EnterCall()()
-	if held := controlledResult(ctx, mgr, scope.key, scope.owner, t.Name(), &t.browserAudit); held != nil {
-		return held
-	}
 	tab, err := mgr.SessionContext(ctx, sid)
 	if err != nil {
 		return tools.ErrorResult(fmt.Sprintf("%s: %s", t.Name(), err))
