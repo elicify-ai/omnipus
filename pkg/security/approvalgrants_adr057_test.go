@@ -365,8 +365,8 @@ func TestApprovalGrants_ConcurrentAgentKeyedSafe(t *testing.T) {
 				return
 			}
 			for j := 0; j < rounds; j++ {
-				// A delegation to the neighbouring agent and a close of the
-				// helper's chat, interleaved with every other worker's calls.
+				// A delegation to the neighbouring agent, interleaved with every
+				// other worker's calls. ClearSession was removed with #2305.
 				s.InheritFrom(chat, agent, helper, neighbour)
 				if s.IsAllowed(helper, neighbour, tool, nil) {
 					fail(w, j, "the delegate %s must never hold %s's tool %q", neighbour, agent, tool)
@@ -374,7 +374,6 @@ func TestApprovalGrants_ConcurrentAgentKeyedSafe(t *testing.T) {
 				if !s.IsAllowed(helper, agent, tool, nil) {
 					fail(w, j, "agent %s must hold its own tool %q in its helper's chat %s", agent, tool, helper)
 				}
-				s.ClearSession(helper)
 			}
 		}(w)
 	}
@@ -394,7 +393,7 @@ func TestApprovalGrants_ConcurrentAgentKeyedSafe(t *testing.T) {
 		for _, chat := range []string{chatOf(w), helperChatOf(w)} {
 			if !s.IsAllowed(chat, agent, tool, nil) {
 				t.Errorf("after the concurrent run, agent %s must still hold %q in chat %s "+
-					"(the allowance belongs to the agent and no chat close ends it)", agent, tool, chat)
+					"(the allowance belongs to the agent across its chats)", agent, tool, chat)
 			}
 		}
 		for v := 0; v < workers; v++ {
