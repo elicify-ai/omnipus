@@ -216,6 +216,9 @@ func (t *SwitchTabTool) Execute(ctx context.Context, args map[string]any) *tools
 	// failed acquired nothing.
 	mgr.focusTabSet(home, owner)
 	mgr.personInputOf(sid).seen.Store(agentInChat(ctx), lastLook{wanted.ctx, chosen.UnixNano()})
+	if call, ok := ctx.Value(currentCallKey{}).(*browserCall); ok {
+		call.switchedSet = sid
+	}
 	return jsonResult(map[string]any{
 		"success": true,
 		"tab_id":  tab.ID,
