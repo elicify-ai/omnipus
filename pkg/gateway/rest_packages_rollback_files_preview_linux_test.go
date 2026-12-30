@@ -10,12 +10,52 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/elicify-ai/omnipus/pkg/agentstore"
+	"github.com/elicify-ai/omnipus/pkg/omnpkg"
 	"github.com/elicify-ai/omnipus/pkg/sandbox"
 	"github.com/elicify-ai/omnipus/tests/helpers/previewprocess"
 )
+
+func TestPreviewDeletion_PersonUndoStopsPreviewDespiteLaterFileError(t *testing.T) {
+	f, id, reloads := undoRaceImported(t)
+	before := *reloads
+	reg := sandbox.NewDevServerRegistry()
+	t.Cleanup(reg.Close)
+	wirePreviewDeletionRegistry(f.api, reg)
+	fixture := previewprocess.New(t, t.TempDir())
+	process, _ := fixture.Start("serve", "0", "", id)
+	preview := registerPreviewForDelete(t, reg, id, process, fixture.Port())
+	require.NotNil(t, reg.Lookup(preview.Token), "control: the preview resolves before undo")
+
+	// Allow lookup and removal of the approved files and the record, but
+	// refuse the later directory listing that checks for leftover files.
+	require.NotZero(t, os.Getuid(), "fixture needs a non-root runner")
+	folder := filepath.Join(f.api.homePath, "agents", id)
+	blocker := filepath.Join(folder, "keep.txt")
+	require.NoError(t, os.WriteFile(blocker, []byte("keep"), 0o600))
+	require.NoError(t, os.Chmod(folder, 0o300))
+	t.Cleanup(func() { require.NoError(t, os.Chmod(folder, 0o700)) })
+
+	got := undoRaceCall(t, f, http.MethodPost, "/api/v1/packages/import/"+f.id+"/undo", nil)
+	er := requirePackageStatus(t, got, http.StatusInternalServerError, "import_rollback_incomplete")
+	require.Equal(t, "remove", packageDetail(er, "failed_step"))
+	require.Equal(t, id, packageDetail(er, "agent_id"))
+	assert.Equal(t, []string{omnpkg.LeftoverAgentFolder}, packageDetailStrings(er, "leftovers"))
+	assert.Empty(t, (*er.Details)["removed_items"], "the answer must not claim a clean removal")
+	require.NoFileExists(t, filepath.Join(agentstore.RecordsDir(f.api.homePath), id+".json"))
+	require.FileExists(t, blocker)
+	assert.Equal(t, before+1, *reloads, "the removed record must no longer appear in the live agent list")
+
+	ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
+	defer cancel()
+	require.NoError(t, previewprocess.Until(ctx, func() bool {
+		return reg.Lookup(preview.Token) == nil && process.Exited()
+	}), "a person undo must stop the preview even if folder cleanup fails")
+	require.NoError(t, previewprocess.BindError(preview.Port), "the preview port must be reusable")
+}
 
 func TestPreviewDeletion_ImportUndoStopsPreviewDespiteLaterFileError(t *testing.T) {
 	reg := sandbox.NewDevServerRegistry()
