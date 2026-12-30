@@ -203,7 +203,7 @@ func (al *AgentLoop) checkpointWindow(ctx context.Context, ts *turnState, messag
 			changed = p.slideOldest()
 		}
 		if !changed {
-			changed, err = p.shortenNext()
+			changed, err = p.shortenNext(force)
 		}
 		if err != nil {
 			return messages, false, err
