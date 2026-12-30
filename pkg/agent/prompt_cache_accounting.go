@@ -218,7 +218,7 @@ func (ts *turnState) persistAssistantAccounting(entry session.TranscriptEntry) e
 	}
 	if len(pending) > 0 {
 		for _, older := range pending[:len(pending)-1] {
-			if err := ts.transcriptStore.AppendTranscriptStrict(ts.transcriptSessionID, older); err != nil {
+			if err := ts.appendOwnTurnTranscript(older); err != nil {
 				ts.setCallAccountingError(err)
 				return err
 			}
@@ -228,7 +228,7 @@ func (ts *turnState) persistAssistantAccounting(entry session.TranscriptEntry) e
 	if entry.Role == "assistant" && entry.TurnReasoningTokens == nil {
 		entry.TurnReasoningTokens = ts.turnReasoningTokens()
 	}
-	if err := ts.transcriptStore.AppendTranscriptStrict(ts.transcriptSessionID, entry); err != nil {
+	if err := ts.appendOwnTurnTranscript(entry); err != nil {
 		ts.setCallAccountingError(err)
 		return err
 	}
@@ -251,7 +251,7 @@ func (ts *turnState) persistLatestCallAccounting() error {
 	entry := ts.callAccounting.pending[0]
 	ts.callAccounting.pending = nil
 	ts.mu.Unlock()
-	if err := ts.transcriptStore.AppendTranscriptStrict(ts.transcriptSessionID, entry); err != nil {
+	if err := ts.appendOwnTurnTranscript(entry); err != nil {
 		ts.setCallAccountingError(err)
 		return err
 	}
