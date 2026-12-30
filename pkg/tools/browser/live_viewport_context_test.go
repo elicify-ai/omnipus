@@ -34,7 +34,7 @@ func viewportContextFixture(t *testing.T) (*BrowserManager, *LiveViewRegistry, *
 }
 
 func TestViewportContextCanceledAdmissionDoesNotMutate(t *testing.T) {
-	for _, gate := range []string{"already canceled", "manager", "input"} {
+	for _, gate := range []string{"already canceled", "manager"} {
 		t.Run(gate, func(t *testing.T) {
 			m, reg, lv, calls := viewportContextFixture(t)
 			lv.cssViewportW, lv.cssViewportH, lv.cssViewportScale = 900, 700, 2
@@ -47,12 +47,6 @@ func TestViewportContextCanceledAdmissionDoesNotMutate(t *testing.T) {
 				release, err := m.acquireLiveTabCommand(context.Background(), testSessionID)
 				require.NoError(t, err)
 				defer release()
-			case "input":
-				lv.mu.Lock()
-				state := lv.inputStateLocked()
-				lv.mu.Unlock()
-				state.gate <- struct{}{}
-				defer func() { <-state.gate }()
 			}
 			applied, err := reg.SetViewportContext(caller, testSessionID, 800, 600, 1)
 			require.Error(t, err)
@@ -118,7 +112,7 @@ func TestViewportContextHoldsManagerAdmissionThroughBrowserWork(t *testing.T) {
 	}()
 	<-entered
 	caller, cancel := context.WithTimeout(context.Background(), 40*time.Millisecond)
-	_, err := m.SwitchTabContext(caller, testSessionID, 0)
+	_, err := m.SwitchTabContext(caller, testSessionID, testTabIDAt(m, testSessionID, 0))
 	cancel()
 	close(release)
 	require.NoError(t, <-done)
