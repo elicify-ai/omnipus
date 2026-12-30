@@ -1737,7 +1737,8 @@ type wsStreamer struct {
 	stopLimitSet bool
 	// beforeDone runs once in Finalize after the answer is saved and before
 	// done is published (#1524, SetBeforeDone). Guarded by statsMu.
-	beforeDone func()
+	beforeDone       func()
+	chatSaveBoundary streamChatSaveBoundary
 
 	// producedModel is the model string that produced this streamed response.
 	// Set by the agent loop via SetProducedModel before Finalize so the
