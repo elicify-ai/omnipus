@@ -47,6 +47,8 @@ type packageHost struct {
 	// checkpoint persists the import journal with the loop's current items
 	// (S8 W2); set by the apply's loop, nil outside an apply.
 	checkpoint func() error
+	// onWorkspaceDeleteWarning sends live Undo warnings back to the person.
+	onWorkspaceDeleteWarning func(string)
 	// chain is the apply's workspace revision chain (CA ruling 164), set by
 	// the apply's loop; nil outside an apply.
 	chain packageWorkspaceChain
@@ -496,7 +498,7 @@ func (h *packageHost) Checkpoint(it *omnpkg.JournalItem) error {
 
 // Workspaces returns the workspace services (rest_packages_host_workspace.go).
 func (h *packageHost) Workspaces() omnpkg.WorkspaceAccess {
-	wa := &packageWorkspaceAccess{d: h.d, actor: h.actor}
+	wa := &packageWorkspaceAccess{d: h.d, actor: h.actor, onDeleteWarning: h.onWorkspaceDeleteWarning}
 	if h.chain != nil {
 		return &packageChainedWorkspaceAccess{packageWorkspaceAccess: wa, chain: h.chain}
 	}

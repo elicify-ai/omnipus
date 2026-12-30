@@ -72,6 +72,7 @@ vi.mock('@/lib/api', async (importOriginal) => {
     fetchWorkspaceInstructions: vi.fn(),
     updateWorkspaceInstructions: vi.fn(),
     updateWorkspace: vi.fn(),
+    deleteWorkspace: vi.fn(),
     getNotificationPreferences: vi.fn(() => Promise.resolve(makePreferences())),
   }
 })
@@ -903,6 +904,21 @@ describe('WorkspaceSettingsTab — Archive / Delete protection for default works
       ).not.toBeInTheDocument()
     })
   })
+})
+
+it('shows a preview stop warning after deleting the workspace', async () => {
+  const message = 'Workspace deleted, but a development preview is still running. End it on the computer running Omnipus.'
+  vi.mocked(api.deleteWorkspace).mockResolvedValue({
+    ...savedInstructions(), changed_fields: ['workspace'], message,
+  })
+  renderTab()
+
+  fireEvent.click(await screen.findByRole('button', { name: 'Delete workspace' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Delete' }))
+
+  await waitFor(() => expect(mockAddToast).toHaveBeenCalledWith({ message, variant: 'warning' }))
+  expect(api.deleteWorkspace).toHaveBeenCalledWith(mockWorkspace.id, mockWorkspace.revision)
+  expect(mockNavigate).toHaveBeenCalledWith({ to: '/' })
 })
 
 describe('WorkspaceSettingsTab — instructions revision (FR-007)', () => {
