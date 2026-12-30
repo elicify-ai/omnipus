@@ -74,6 +74,18 @@ func (f *toolHardCutFixture) start() bool {
 	return started && !stopped
 }
 
+// waitCancelledReceipt waits for the real cancelled receipt save to finish and
+// for the store to confirm it. The live cancelled end is shown first and says
+// nothing about disk; the checks below read the settled receipt, and a refused
+// save fails the test here instead of leaving an older record on disk.
+func (f *toolHardCutFixture) waitCancelledReceipt(t *testing.T) {
+	t.Helper()
+	started := f.ex.started
+	require.NotNil(t, started, "the hard-cut call installed its outcome")
+	uat6cReceive(t, started.writeDone, "cancelled receipt save")
+	require.NoError(t, f.store.WaitSaved(context.Background(), f.sid), "the cancelled receipt must be confirmed")
+}
+
 func (f *toolHardCutFixture) checkOutcome(t *testing.T) {
 	t.Helper()
 	var lifecycle []string
@@ -94,6 +106,7 @@ func (f *toolHardCutFixture) checkOutcome(t *testing.T) {
 			}
 		default:
 			require.Equal(t, []string{"start", "cancelled"}, lifecycle, "live start precedes exactly one cancelled end")
+			f.waitCancelledReceipt(t)
 			calls := toolCallsFor(t, f.store, f.sid, uat6cCall)
 			require.Len(t, calls, 1, "saved history contains one source for the live call")
 			require.Equal(t, "cancelled", calls[0].Status)
@@ -225,6 +238,7 @@ func TestHardCutLateOrdinaryToolSuccessCannotReplaceCancellation(t *testing.T) {
 	require.True(t, f.start())
 	require.True(t, f.ts.requestHardAbort())
 	hardCutWaitContexts(t, f)
+	f.waitCancelledReceipt(t)
 	before := f.archiveBytes(t)
 	f.ex.tcRecord = uat6cCompletedCall("success")
 	require.ErrorIs(t, f.ex.recordAdmittedTranscript(), context.Canceled, "late success cannot be admitted after the cut")
