@@ -360,7 +360,7 @@ func memoryNoteWithoutOrigin(raw []byte, id string, asRead memrooms.MemoryFile) 
 	inHeader := true
 	for i, line := range bytes.SplitAfter(raw, []byte("\n")) {
 		if i > 0 && inHeader {
-			text := strings.TrimSuffix(string(line), "\n")
+			text := strings.TrimSuffix(strings.TrimSuffix(string(line), "\n"), "\r")
 			if text == "---" {
 				inHeader = false
 			}

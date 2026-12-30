@@ -42,7 +42,8 @@ func TestExportMemoryReview_UnreadableKnowledgeCanBeLeftOutButNotSilentlySkipped
 				assert.Equal(t, "Knowledge bases of "+badTitle, row.Name)
 				assert.False(t, row.Exportable)
 				if assert.NotNil(t, row.Reason, "name the knowledge read problem before download") {
-					assert.Regexp(t, `(?i)\b(read\w*|list\w*|access\w*)\b`, *row.Reason)
+					assert.Equal(t, "The knowledge bases of this workspace could not be read, so they can't be exported now.", *row.Reason,
+						"the catalog names the knowledge read problem in full, with no invented cause")
 				}
 			} else if row.Exportable {
 				healthyBases++
@@ -74,13 +75,28 @@ func TestExportMemoryReview_UnreadableKnowledgeCanBeLeftOutButNotSilentlySkipped
 		for name, data := range files {
 			assert.NotContains(t, string(data), obstructingBytes, "unreadable work-root contents must not travel via %s", name)
 		}
-		for _, row := range plan.LeftOut {
-			if row.Type == "knowledge" && strings.Contains(exportMemoryLeftOutText(row.Message, row.Items), badTitle) {
-				assert.NotEqual(t, "excluded_by_user", row.Reason, "the workspace's knowledge was unavailable, not left out by choice")
-				return
+		const blockedRef = "knowledge:" + badID + "/"
+		var matched []int
+		for i := range plan.LeftOut {
+			row := plan.LeftOut[i]
+			if row.Ref != nil && *row.Ref == blockedRef {
+				matched = append(matched, i)
 			}
 		}
-		t.Fatal("Left out must name the workspace whose knowledge bases could not be read")
+		require.Len(t, matched, 1, "exactly one Left out omission for the blocked knowledge item")
+		row := plan.LeftOut[matched[0]]
+		assert.Equal(t, "knowledge", row.Type)
+		assert.Equal(t, "unreadable", row.Reason,
+			"#1094 FR-5: unavailable knowledge carries the export's unreadable classification, not a user choice or generic omission")
+		require.NotNil(t, row.Items, "the omission names the blocked knowledge item")
+		assert.Equal(t, []string{"Knowledge bases of " + badTitle}, *row.Items)
+		// #1094 FR-5: unavailable knowledge is named with its real cause,
+		// never as something the person chose not to include.
+		text := exportMemoryLeftOutText(row.Message, row.Items)
+		assert.Equal(t, "The knowledge bases of this workspace could not be read, so they can't be exported now.", row.Message,
+			"the left-out row must state the complete knowledge read failure itself, not a generic, opt-out or invented cause")
+		assert.NotRegexp(t, `(?i)(you chose|chose not to include|opted to leave out)`, text,
+			"the left-out row must never tell the person they chose not to include unreadable knowledge")
 	})
 }
 
@@ -94,8 +110,16 @@ func TestExportMemoryReview_DownloadNamesUnavailableItemsWithRealReasons(t *test
 	bad := s.seedAgent(t, specSourceID, promptName, "")
 	reviewWriteFile(t, filepath.Join(bad, "SOUL.md"), " \n")
 	memoryOwner := s.seedAgent(t, badMemoryID, memoryName, "")
-	reviewWriteFile(t, memrooms.ResolveAgentPrivateRoom(memoryOwner).MemoriesDir, "Cannot be listed as a directory.\n")
+	const memoryObstructing = "Cannot be listed as a directory."
+	reviewWriteFile(t, memrooms.ResolveAgentPrivateRoom(memoryOwner).MemoriesDir, memoryObstructing+"\n")
 	s.seedAgent(t, omittedID, omittedName, "")
+
+	catalog, _ := s.catalog(t)
+	unreadableRows := exportMemoryRows(catalog, "agent:"+badMemoryID)
+	require.Len(t, unreadableRows, 1, "the unreadable memory is still listed as one row")
+	require.NotNil(t, unreadableRows[0].reason)
+	assert.NotContains(t, *unreadableRows[0].reason, memoryObstructing,
+		"#1094 FR-3 row 17: the decoded catalog reason must not carry the unreadable file's content")
 
 	request := exportMemoryEverything()
 	// Use the three documented ref shapes directly to isolate the server's
@@ -135,6 +159,10 @@ func TestExportMemoryReview_DownloadNamesUnavailableItemsWithRealReasons(t *test
 				} else {
 					assert.NotEqual(t, "excluded_by_user", row.Reason, "a real availability problem is not a user's choice")
 					assert.Regexp(t, tc.cause, row.Message, "the server must explain the real reason")
+					assert.NotContains(t, row.Message, memoryObstructing,
+						"#1094 FR-3 row 17: the decoded Download message must not carry memory content")
+					assert.NotContains(t, row.Reason, memoryObstructing,
+						"#1094 FR-3 row 17: the decoded Download reason must not carry memory content")
 				}
 			}
 			assert.Equal(t, 1, matched, "exactly one Download omission for %s", tc.ref)

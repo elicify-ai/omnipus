@@ -136,6 +136,13 @@ func TestExportMemoryCatalog_UnreadableRoomHasSafeReasonAndKeepsOtherRows(t *tes
 	t.Run("catalog", func(t *testing.T) {
 		assert.Len(t, exportMemoryRows(catalog, "agent:"+goodID), 1, "the healthy owner's memory row must remain")
 		expectExportMemoryRow(t, catalog, "agent:"+specSourceID, "Agent memory", false)
+		rows := exportMemoryRows(catalog, "agent:"+specSourceID)
+		require.Len(t, rows, 1)
+		require.NotNil(t, rows[0].reason)
+		assert.NotContains(t, *rows[0].reason, s.api.homePath,
+			"#1094 FR-3: the catalog reason must not expose a host absolute path")
+		assert.NotContains(t, *rows[0].reason, room.MemoriesDir,
+			"#1094 FR-3: the catalog reason must not expose the memory room's host path")
 	})
 	t.Run("pick_healthy_agent", func(t *testing.T) {
 		root := exportMemoryRoot(t, catalog, "agent", goodID)
@@ -153,8 +160,21 @@ func TestExportMemoryCatalog_UnreadableRoomHasSafeReasonAndKeepsOtherRows(t *tes
 		require.NotNil(t, er.Details)
 		assert.Equal(t, "agent:"+specSourceID, (*er.Details)["owner"])
 		assert.Equal(t, "folder_unreadable", (*er.Details)["reason"])
-		assert.NotContains(t, string(got.Body), content)
-		assert.NotContains(t, string(got.Body), secret)
+		refusalText := make([]string, 0, 1+len(*er.Details))
+		refusalText = append(refusalText, er.Error)
+		for _, value := range *er.Details {
+			refusalText = append(refusalText, decodedDetailStrings(value)...)
+		}
+		for _, text := range refusalText {
+			assert.NotContains(t, text, content,
+				"#1094 FR-3: the decoded refusal message and details must not expose unreadable memory content")
+			assert.NotContains(t, text, secret,
+				"#1094 FR-3: the decoded refusal message and details must not expose a secret from unreadable memory")
+			assert.NotContains(t, text, s.api.homePath,
+				"#1094 FR-3: the decoded refusal message and details must not expose a host absolute path")
+			assert.NotContains(t, text, room.MemoriesDir,
+				"#1094 FR-3: the decoded refusal message and details must not expose the memory room's host path")
+		}
 	})
 	t.Run("backup", func(t *testing.T) {
 		request := exportMemoryEverything()
@@ -215,6 +235,30 @@ func (s exportMemoryServer) catalog(t *testing.T) (gen.PackageCatalog, []byte) {
 	var catalog gen.PackageCatalog
 	require.NoError(t, json.Unmarshal(got.Body, &catalog))
 	return catalog, got.Body
+}
+
+// decodedDetailStrings returns every string inside a decoded error-detail
+// value, so leak checks inspect the semantic message and details rather than
+// a raw JSON body.
+func decodedDetailStrings(value any) []string {
+	switch v := value.(type) {
+	case string:
+		return []string{v}
+	case []any:
+		var out []string
+		for _, item := range v {
+			out = append(out, decodedDetailStrings(item)...)
+		}
+		return out
+	case map[string]any:
+		var out []string
+		for _, item := range v {
+			out = append(out, decodedDetailStrings(item)...)
+		}
+		return out
+	default:
+		return nil
+	}
 }
 
 func exportMemoryRoot(t *testing.T, catalog gen.PackageCatalog, kind, id string) gen.PackageElementRef {

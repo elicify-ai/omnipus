@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -217,7 +218,7 @@ func TestBuiltInMemoryMissingTargetLeavesOutNamedNotesAndSummaryOnly(t *testing.
 			require.NoFileExists(t, filepath.Join(destShared.Root, "carry-forward", decoyID+".md"))
 			builtInRequireLine(t, builtInResultLines(result), "names missing Mia and the reason for omitting her notes", builtInMiaLabel, builtInMissing)
 			builtInRequireLine(t, builtInResultLines(result), "names Mia's omitted workspace summary", regexp.MustCompile(`\bMia\b`), regexp.MustCompile(`(?i)\bsummar\w*\b`), builtInLeftOut)
-			if entries, err := os.ReadDir(filepath.Join(destShared.Root, "carry-forward")); !os.IsNotExist(err) {
+			if entries, err := os.ReadDir(filepath.Join(destShared.Root, "carry-forward")); !errors.Is(err, os.ErrNotExist) {
 				require.NoError(t, err)
 				require.Empty(t, entries, "the missing owner's only summary was not reassigned to any agent")
 			}

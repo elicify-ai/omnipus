@@ -49,8 +49,8 @@ import {
   replanPackageImport,
   type PackageImportDecision,
   type PackageImportPreview,
-  type PackageImportRemovedAgent,
   type PackageImportResult,
+  type PackageImportUndoneDetails,
 } from '@/lib/api/packages'
 import { Button } from '@/components/ui/button'
 import { Callout, CalloutDescription } from '@/components/ui/callout'
@@ -74,11 +74,8 @@ interface ImportConfirmStepProps {
   stagingId: string
   preview: PackageImportPreview
   onApplied: (result: PackageImportResult, workspaceName: string) => void
-  /**
-   * The apply was undone (500 import_rolled_back): the agents the undo
-   * removed, from the answer's details (empty when it names none).
-   */
-  onUndone?: (removed: PackageImportRemovedAgent[]) => void
+  /** The apply was undone; the details can name removed agents and kept files. */
+  onUndone?: (details: PackageImportUndoneDetails | undefined) => void
   onBack: () => void
   /**
    * The step sends the person back to File (the upload is gone, or Start
@@ -294,7 +291,7 @@ export function ImportConfirmStep({
       if (code === 'import_rolled_back' || code === 'target_changed') {
         clearImportRecord()
         if (onUndone) {
-          onUndone(packageUndoneDetails(err)?.removed_with_work ?? [])
+          onUndone(packageUndoneDetails(err))
           return
         }
         setOutcome({ kind: 'rolled_back' })

@@ -97,7 +97,7 @@ Omnipus adds the agents one after another. If any step fails before the last age
 - an agent that was already visible is deleted the same way as **Delete** on an agent, even if someone used or changed it in the meantime. Chats only that agent took part in are deleted, chats shared with another agent are kept, its task assignments are cleared, and it is taken off every workspace team and every delegation line. Files you put in an agent's folder are kept;
 - an agent someone already deleted counts as removed.
 
-The **Result** then says "The import failed and was undone. Nothing was added." When agents had already been added, it lists each one removed with its work and the counts: chats deleted, chats kept because shared, tasks unassigned, workspaces updated and delegation lines removed. If the undo cannot finish, the result says so; restart Omnipus to finish the clean-up.
+The **Result** then says "The import failed and was undone." If no files were kept, it also says "Nothing was added." If files were kept, it lists them so you can check them and delete any you do not need. When agents had already been added, it lists each one removed with its work and the counts: chats deleted, chats kept because shared, tasks unassigned, workspaces updated and delegation lines removed. If the undo cannot finish, the result says so; restart Omnipus to finish the clean-up.
 
 If Omnipus stops in the middle of an import, the next start settles it before anything else runs: when every agent had been added, the import is simply finished; otherwise it is undone the same way.
 

@@ -232,20 +232,24 @@ func TestBuiltInMemoryFollowsTheRealMemoryEnabledRoster(t *testing.T) {
 // rows. An unreadable built-in's memory cannot block healthy parts of a backup.
 func TestBuiltInMemoryUnreadableMiaIsNamedAndOthersStillBackUp(t *testing.T) {
 	s := newExportMemoryServer(t)
+	logPath := b5GatewayLogCapture(t, s.api.homePath)
 	builtInSeedAgent(t, s, builtInMiaID)
 	builtInSeedAgent(t, s, builtInJimID, builtInSecond)
 	s.seedAgent(t, specSourceID, "Healthy own writer", "")
-	const body = "Synthetic obstructing bytes, not a disclosure.\n"
+	const canary = "Synthetic obstructing bytes, not a disclosure."
+	const body = canary + "\n"
 	broken := builtInRoom(s, builtInMiaID).MemoriesDir
 	reviewWriteFile(t, broken, body)
 	_, err := os.ReadDir(broken)
 	require.Error(t, err, "fixture cannot be listed even under a privileged test process")
 	catalog, raw := s.catalog(t)
-	require.NotContains(t, string(raw), body)
+	require.NotContains(t, string(raw), body, "raw response must not carry the file content")
 	mia := builtInCatalogMemory(t, catalog, builtInMiaID, "Memory of Mia", false)
 	require.NotNil(t, mia.reason, "unavailable is not an unexplained disabled row")
 	readCause := regexp.MustCompile(`(?i)\b(read\w*|list\w*|access\w*)\b`)
 	require.Regexp(t, readCause, *mia.reason)
+	require.NotContains(t, *mia.reason, canary,
+		"#1094 FR-3 row 28: the decoded catalog reason must not carry memory content")
 	builtInCatalogMemory(t, catalog, builtInJimID, "Memory of Jim", true)
 
 	req := exportMemoryEverything()
@@ -262,9 +266,19 @@ func TestBuiltInMemoryUnreadableMiaIsNamedAndOthersStillBackUp(t *testing.T) {
 	for _, line := range p.LeftOut {
 		if line.Ref != nil && *line.Ref == builtInMiaRef {
 			require.NotEqual(t, "excluded_by_user", line.Reason, "failure to read is not a user decision")
+			require.NotContains(t, line.Message, canary,
+				"#1094 FR-3 row 28: the decoded Download message must not carry memory content")
+			require.NotContains(t, line.Reason, canary,
+				"#1094 FR-3 row 28: the decoded Download reason must not carry memory content")
 			omitted = append(omitted, exportMemoryLeftOutText(line.Message, line.Items))
 		}
 	}
 	require.Len(t, omitted, 1)
 	builtInRequireLine(t, omitted, "backup review names the unavailable memory and why", builtInMiaLabel, readCause)
+	logged, err := os.ReadFile(logPath)
+	require.NoError(t, err)
+	require.Contains(t, string(logged), "B5_NATIVE_READER_CONTROL", "prove the log capture can see native logger output")
+	require.Contains(t, string(logged), "B5_SLOG_READER_CONTROL", "prove the log capture can see slog output")
+	require.NotContains(t, string(logged), canary,
+		"#1094 FR-3 row 28: the decoded log must not carry memory content")
 }

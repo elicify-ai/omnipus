@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -66,7 +67,7 @@ func builtInRoomBytes(t *testing.T, room memrooms.Room) map[string]string {
 	t.Helper()
 	out := map[string]string{}
 	entries, err := os.ReadDir(room.MemoriesDir)
-	if os.IsNotExist(err) {
+	if errors.Is(err, os.ErrNotExist) {
 		return out
 	}
 	require.NoError(t, err)

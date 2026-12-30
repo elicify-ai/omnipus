@@ -79,24 +79,27 @@ export async function startExportMemoryGateway(
     await waitForHealth(baseURL, BOOT_HEALTH_TIMEOUT_MS, child);
     const username = `backup-${label}`;
     const password = randomUUID(); // synthetic, isolated fixture credential
-    const onboard = await fetch(`${baseURL}/api/v1/onboarding/complete`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
+    const onboard = await context.request.post(`${baseURL}/api/v1/onboarding/complete`, {
+      data: {
         provider: { auth_method: 'api_key', id: E2E_FALLBACK.provider, model: E2E_FALLBACK.model,
           api_key: 'sk-test-placeholder', endpoint: providerURL },
         admin: { username, password },
-      }),
-      signal: AbortSignal.timeout(30_000),
+      },
+      timeout: 30_000,
     });
-    if (onboard.status !== 200) throw new Error(`New ${label} gateway onboarding returned ${onboard.status}`);
-    const login = await context.request.post(`${baseURL}/api/v1/auth/login`, { data: { username, password } });
-    if (!login.ok()) throw new Error(`New ${label} gateway login returned ${login.status()}`);
-    const csrf = (await context.cookies(baseURL)).find(({ name }) => name === 'csrf' || name === '__Host-csrf');
+    if (onboard.status() !== 200) throw new Error(`New ${label} gateway onboarding returned ${onboard.status()}`);
+    const cookies = await context.cookies(baseURL);
+    if (!cookies.some(({ name }) => name === 'omnipus-session')) throw new Error(`New ${label} gateway did not set a session cookie`);
+    const csrf = cookies.find(({ name }) => name === 'csrf' || name === '__Host-csrf');
     if (!csrf) throw new Error(`New ${label} gateway did not set a CSRF cookie`);
     return { baseURL, port, home, csrf: csrf.value, stop: () => stopChild(child) };
   } catch (error) {
+    let stopFailure: { error: unknown } | undefined;
     try { await stopChild(child); }
-    catch (stopError) { throw new AggregateError([error, stopError], `Could not start or stop ${label} gateway; log: ${log}`); }
+    catch (stopError) { stopFailure = { error: stopError }; }
+    if (stopFailure) {
+      throw new AggregateError([error, stopFailure.error], `Could not start or stop ${label} gateway; log: ${log}`, { cause: error });
+    }
     throw new Error(`Could not start ${label} gateway; log: ${log}`, { cause: error });
   }
 }

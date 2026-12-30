@@ -11,6 +11,7 @@ package gateway
 // at least one kept item (CA ruling 77); there is no other journal state.
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -39,9 +40,9 @@ const (
 	packageUndoSuffix = "/undo"
 )
 
-// packageUndoMu lets one person undo run at a time in this gateway process
-// (one install runs in one process, as for omnpkg.AcquirePackageOp). A
-// second Undo while one runs answers 409 import_in_progress (B8R-22).
+// packageUndoMu serializes imports and person-initiated undos in this gateway
+// process. An import holds it through automatic rollback. A competing apply
+// or undo answers 409 import_in_progress instead of waiting.
 var packageUndoMu sync.Mutex
 
 // recordUndoBaseline writes every agent's undo baseline (U2g for the agents)
@@ -634,10 +635,12 @@ func (u *packageUndoRun) undoAgent(g *packageUndoAgent) {
 		u.fail(packageUndoStepRemove, g.ref(), id, fmt.Errorf("remove agent %s: %w", id, err), omnpkg.LeftoverAgentRecord)
 		return
 	}
-	nid := id
-	u.removed = append(u.removed, gen.PackageItemRow{Ref: g.ref(), Kind: omnpkg.ElementTypeAgent,
-		KindLabel: packageAgentKindLabel, SourceId: g.base.SourceID, Name: g.base.Name, NewId: &nid,
-		Action: gen.PackageItemRowActionRemoved})
+	u.removed = append(u.removed, packageRemovedAgentRow(g.ref(), g.base.SourceID, g.base.Name, id))
+}
+
+func packageRemovedAgentRow(ref, sourceID, name, id string) gen.PackageItemRow {
+	return gen.PackageItemRow{Ref: ref, Kind: omnpkg.ElementTypeAgent, KindLabel: packageAgentKindLabel,
+		SourceId: sourceID, Name: name, NewId: &id, Action: gen.PackageItemRowActionRemoved}
 }
 
 // settleAgent applies a guard outcome on an agent: a late change keeps it
@@ -761,21 +764,13 @@ func (u *packageUndoRun) rows() (removed []gen.PackageItemRow, kept []packageKep
 			continue
 		}
 		seen[it.Ref] = true
-		_, src, _ := strings.Cut(it.Ref, ":")
-		name := it.Target
-		if label, ok := omnpkg.BuiltInMemoryItemName(it); ok {
-			name = label
-		}
+		row := packageUndoneItemRow(it, omnpkg.ItemRow{})
 		if it.State == omnpkg.ItemStateKept {
-			kept = append(kept, packageKeptRow{ref: it.Ref, kind: it.Kind, name: name, target: it.Target, reason: it.KeptReason,
+			kept = append(kept, packageKeptRow{ref: it.Ref, kind: it.Kind, name: row.Name, target: it.Target, reason: it.KeptReason,
 				holds: u.heldBy(it.Ref)})
 			continue
 		}
-		action := gen.PackageItemRowActionRemoved
-		if it.Action != omnpkg.ItemActionAdd {
-			action = gen.PackageItemRowActionRestore
-		}
-		removed = append(removed, gen.PackageItemRow{Ref: it.Ref, Kind: it.Kind, SourceId: src, Name: name, Action: action})
+		removed = append(removed, row)
 	}
 	removed = append(removed, u.removed...)
 	for _, g := range u.agents {
@@ -788,6 +783,20 @@ func (u *packageUndoRun) rows() (removed []gen.PackageItemRow, kept []packageKep
 		removed = []gen.PackageItemRow{}
 	}
 	return removed, kept
+}
+
+// packageUndoneItemRow is shared by automatic rollback and explicit Undo.
+func packageUndoneItemRow(it omnpkg.JournalItem, planned omnpkg.ItemRow) gen.PackageItemRow {
+	_, src, _ := strings.Cut(it.Ref, ":")
+	action, name := gen.PackageItemRowActionRestore, planned.TargetName
+	if it.Action == omnpkg.ItemActionAdd {
+		action, name = gen.PackageItemRowActionRemoved, planned.ProposedName
+	}
+	if label, ok := omnpkg.BuiltInMemoryItemName(it); ok {
+		name = label
+	}
+	return gen.PackageItemRow{Ref: it.Ref, Kind: it.Kind, KindLabel: planned.KindLabel, SourceId: src,
+		Name: cmp.Or(strings.TrimSpace(name), planned.Name, it.Target), Action: action}
 }
 
 // packageKeptRow is one kept item before it is put on the wire (internal).
@@ -869,7 +878,7 @@ func (u *packageUndoRun) answerIncomplete(w http.ResponseWriter, removed []gen.P
 	// entries (which never made this incomplete); capped at 50 with the full
 	// number of both (ruling 80).
 	leftovers, count := omnpkg.ListLeftovers(append(append([]string{}, u.leftovers...), u.loop.UnverifiedAdditions()...))
-	details := gen.PackageImportUndoneDetails{StagingId: u.id, Leftovers: &leftovers, LeftoverCount: &count}
+	details := gen.PackageImportUndoneDetails{StagingId: u.id, Leftovers: &leftovers, LeftoverCount: &count, RemovedItems: &removed}
 	if u.failedStep != "" {
 		details.FailedStep = &u.failedStep
 	}
@@ -885,9 +894,7 @@ func (u *packageUndoRun) answerIncomplete(w http.ResponseWriter, removed []gen.P
 		deferred := true
 		details.Deferred = &deferred
 	}
-	out := packageUndoneDetails(details)
-	out["removed_items"] = removed
-	writePackageError(w, packageErr(omnpkg.CodeImportRollbackIncomplete), out)
+	writePackageError(w, packageErr(omnpkg.CodeImportRollbackIncomplete), packageUndoneDetails(details))
 }
 
 // answerNotStarted answers a rolling_back write that failed twice: nothing

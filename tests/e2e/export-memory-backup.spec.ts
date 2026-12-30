@@ -141,7 +141,16 @@ async function importInBrowser(page: Page, destination: Gateway, downloadedPath:
   expect(applied.status()).toBe(200);
   const result = PackageImportResult.parse(await applied.json());
   expect(result.mode).toBe('new');
-  await expect(page.getByRole('heading', { name: 'Import finished' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Result', exact: true })).toBeVisible();
+  const writerItem = page.getByRole('listitem').filter({ hasText: WRITER });
+  await expect(writerItem.getByText('Added: 2 saved notes.', { exact: true })).toBeVisible();
+  const workspaceItem = page.getByRole('listitem').filter({ hasText: WORKSPACE });
+  await expect(workspaceItem.getByText('Added: 1 saved note.', { exact: true })).toBeVisible();
+  const added = page.getByText(`${WRITER} was added to ${WORKSPACE}.`, { exact: true });
+  await expect(added).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Import finished', exact: true })).toBeVisible();
+  await expect(added).toBeVisible();
   return result;
 }
 
@@ -160,7 +169,7 @@ test('row 11: browser backup restores the same private and shared notes on a sec
   test.setTimeout(240_000); // Two private boots, then real browser download/import.
   const provider = await startScriptedReplyProvider(() => { throw new Error('Export/import must not start a model turn'); });
   const close: Array<() => Promise<void>> = [() => provider.close()];
-  let originalFailure: unknown;
+  let originalFailure: { error: unknown } | undefined;
   try {
     const artifactDirectory = info.outputPath('export-memory-row-11');
     await mkdir(artifactDirectory, { recursive: true });
@@ -199,17 +208,17 @@ test('row 11: browser backup restores the same private and shared notes on a sec
     expect(provider.state().calls, 'no turn reaches the onboarding-only scripted provider').toBe(0);
     expect(provider.failures()).toEqual([]);
   } catch (error) {
-    originalFailure = error;
-    throw error;
-  } finally {
-    const teardownFailures: unknown[] = [];
-    for (const finish of close.reverse()) {
-      try { await finish(); }
-      catch (error) { teardownFailures.push(error); }
-    }
-    if (teardownFailures.length) {
-      throw new AggregateError(originalFailure ? [originalFailure, ...teardownFailures] : teardownFailures,
-        'Export-memory fixture teardown failed; any earlier failure is retained');
-    }
+    originalFailure = { error };
   }
+  const teardownFailures: unknown[] = [];
+  for (const finish of close.reverse()) {
+    try { await finish(); }
+    catch (error) { teardownFailures.push(error); }
+  }
+  if (teardownFailures.length) {
+    const failures = originalFailure ? [originalFailure.error, ...teardownFailures] : teardownFailures;
+    throw new AggregateError(failures, 'Export-memory fixture teardown failed; any earlier failure is retained',
+      { cause: failures[0] });
+  }
+  if (originalFailure) throw originalFailure.error;
 });

@@ -78,6 +78,7 @@ export const MAX_BUNDLE_BYTES = 8 * 1024 ** 3
 const DAMAGED = 'This bundle is damaged: a file does not match its record. Export it again.'
 const UNSAFE = 'This bundle contains something unsafe and was refused.'
 const NOTHING_IMPORTABLE = 'This bundle contains nothing this version can import.'
+const IMPORT_UNDONE = 'The import failed and was undone.'
 
 export const packageBaseErrorText: Record<string, string> = {
   not_a_package: 'This file is not an Omnipus bundle.',
@@ -101,7 +102,7 @@ export const packageBaseErrorText: Record<string, string> = {
   workspace_not_found: 'That workspace no longer exists. Choose another.',
   default_workspace_missing: 'Choose a workspace to import into.',
   name_suffix_exhausted: 'Every "(imported N)" name is taken. Rename one of the existing agents, then try again.',
-  import_rolled_back: 'The import failed and was undone. Nothing was added.',
+  import_rolled_back: `${IMPORT_UNDONE} Nothing was added.`,
   import_rollback_incomplete: 'The import failed and could not be fully undone. Restart Omnipus to finish the clean-up.',
   core_agent_not_exportable: 'Built-in agents are on every install and cannot be exported.',
   agent_prompt_missing: 'This agent has no prompt, so it cannot be exported.',
@@ -136,8 +137,8 @@ export const PACKAGE_TEXT = {
     'Items are added one after another. While the import runs you may briefly see some of them. If something fails, everything added is removed again automatically.',
   lossWarning:
     "If this import fails partway, Omnipus removes every agent it already added, together with chats, task assignments and delegation lines made with them in the meantime. Files you put in an agent's folder are kept.",
-  undoneWithWork:
-    'The import failed and was undone. Nothing was added. Some agents had already been used or changed, and were removed together with their work:',
+  importWasUndone: IMPORT_UNDONE,
+  undoRemovedWork: 'Some agents had already been used or changed, and were removed together with their work:',
 } as const
 
 /**
