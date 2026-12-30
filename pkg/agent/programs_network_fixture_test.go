@@ -216,9 +216,9 @@ func (x *programsNetworkFixture) childToken(t *testing.T, wantToken bool) string
 		token = u.User.Username()
 	}
 	if wantToken {
-		require.NotEmpty(t, token, "actual child's proxy must carry its own run grant")
+		require.NotEmpty(t, token, "every command that may run must carry its own run grant token")
 	} else {
-		require.Empty(t, token, "unmatched program must not receive an automatically granted proxy token")
+		require.Empty(t, token, "no caller should pass wantToken=false any more (see table 3); every command that may run gets a run grant token")
 	}
 	return token
 }
