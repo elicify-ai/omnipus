@@ -83,11 +83,18 @@ type processOptions struct {
 	WorkspaceID string
 
 	// AutoDenyAsk, when true, makes every `ask`-policy tool call auto-DENIED
-	// without ever requesting human approval (issue #264, FR-009). Scheduled
-	// runs are headless — there is no operator to approve, so blocking on an
-	// approval prompt would stall the run forever. Only ProcessScheduled sets
-	// this; interactive paths leave it false so `ask` keeps prompting.
+	// without ever requesting human approval (issue #264, FR-009): heartbeats,
+	// /loop, schedules made through the API, the Judge, turns that wake a
+	// plan's owner, finished runs the system wakes. The run of a task leaves
+	// it false, its approvals wait for a person. applyTurnAttendance has the
+	// last word.
 	AutoDenyAsk bool
+
+	// ScheduledRun says that nobody is there in this turn: no question, no
+	// secure card and no handover reaches a person now. It is set wherever
+	// AutoDenyAsk is, and also in the run of a task that no person started.
+	// applyTurnAttendance works it out from who started the root.
+	ScheduledRun bool
 
 	// WebchatLiveStream marks a turn whose live view is the webchat session
 	// hub even though no channel owns the turn (#1442): ProcessScheduled sets
@@ -114,7 +121,8 @@ type processOptions struct {
 	// plan root has no person driving it and is refused, case (c).
 	systemWake bool
 	// rootFinishedRefusal is set by applyTurnAttendance when it refused this
-	// turn under the systemWake rule above (a finished task or plan root).
+	// turn under the systemWake rule above (a finished task or plan root that
+	// a person was there for).
 	rootFinishedRefusal bool
 
 	// approvalOrigin is the server-derived origin every approval this turn

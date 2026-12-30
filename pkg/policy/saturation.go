@@ -35,11 +35,6 @@ import (
 // event to a specific knob.
 const SaturationConfigKey = "gateway.tool_approval_max_pending"
 
-// SaturationDefault is the spec default (FR-016, FR-078). All variants
-// (open-source / desktop / cloud) share this value until Cloud bring-up;
-// FR-078 explicitly drops the per-variant override.
-const SaturationDefault = 64
-
 // SaturationSentinelUnlimited is the operator-facing "unlimited" value.
 // FR-016: setting the cap to 0 disables the saturation guard entirely
 // and emits `gateway.startup.guard_disabled` WARN at boot.
