@@ -92,6 +92,9 @@ func (al *AgentLoop) recordImageCall(agentID string) tools.ImageRecorder {
 		if asking == "" {
 			asking = agentID
 		}
+		if ts := turnStateFromContext(ctx); ts != nil && ts.transcriptStore == store {
+			ctx = ts.toolChatWriteContext(ctx, sessionID)
+		}
 		return store.AppendImageCall(ctx, sessionID, session.ImageCall{
 			CallID:   call.CallID,
 			AgentID:  asking,

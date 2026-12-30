@@ -32,8 +32,9 @@ func (us *UnifiedStore) LocateToolResult(ctx context.Context, key, id string, wa
 }
 
 func (b *archiveBackend) locateToolResult(ctx context.Context, key, id string, wantLine int) (ToolResultLocation, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
+	gate := b.chatGate(key)
+	gate.Lock()
+	defer gate.Unlock()
 	store, err := b.store(key)
 	if err != nil {
 		return ToolResultLocation{}, err
