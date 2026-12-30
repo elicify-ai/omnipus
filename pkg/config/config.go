@@ -2122,9 +2122,8 @@ type BrowserToolConfig struct {
 	LiveViewEnabled bool `json:"live_view_enabled" env:"OMNIPUS_TOOLS_BROWSER_LIVE_VIEW_ENABLED"`
 	// TakeControlEnabled gates interactive input injection on top of
 	// LiveViewEnabled (ADR-038 D6). Defaults to true. Setting this false
-	// keeps the live view watch-only: browser_control{action:"take"} is
-	// refused with browser_status(error) even though the screencast itself
-	// still streams.
+	// keeps the live view watch-only: every input, tab and address command is
+	// refused with browser_status(error) while the picture goes on.
 	TakeControlEnabled bool `json:"take_control_enabled" env:"OMNIPUS_TOOLS_BROWSER_TAKE_CONTROL_ENABLED"`
 	// WebRTCEnabled gates the ADR-047 WebRTC media path (audio+video via the
 	// gateway's Pion SFU relay) on top of LiveViewEnabled. Defaults to true.
@@ -2338,35 +2337,6 @@ type BrowserToolConfig struct {
 	// with CPU to spare — see WarmCaptureAtBoot's cost note. Ignored entirely
 	// when WarmCaptureAtBoot is false.
 	WarmCaptureIdleSec int `json:"warm_capture_idle_sec" env:"OMNIPUS_TOOLS_BROWSER_WARM_CAPTURE_IDLE_SEC"`
-
-	// ControlIdleReleaseSec (ADR-085 FR-031a) is how long a held browser
-	// wheel may sit with no proof of life — no input, no attach/detach, no
-	// ViewerHeartbeat, no live media track — before the registry's sweeper
-	// releases it back to the agent. Matches LeaseWaitSec / IdleTTLSec's
-	// naming directly above in this same block. Default 900 seconds.
-	//
-	// Like IdleTTLSec, an unset (zero) field means the shipped default —
-	// "unset means 0" is never the rule this package uses (see
-	// EffectiveIdleCloseTTL / EffectiveCacheTrimInterval above and
-	// EffectiveLeaseWaitSec in lease_wait_clamp.go, none of which have a
-	// pkg/config/defaults.go entry either — the browser-control-handover
-	// spec's own §"Deployment / runtime" is explicit that this key follows
-	// the same "translation happens at the reader" rule and takes NO
-	// defaults.go entry, unlike the judge budget keys below).
-	//
-	// The spec's prose also says "0 disables expiry, for an operator who
-	// genuinely wants an indefinite hold" — but a plain Go int cannot tell
-	// an omitted key apart from an explicit 0 (both decode to the zero
-	// value), so treating 0 as "disable" would silently disable the safety
-	// window on every fresh install (no defaults.go entry means a
-	// freshly-seeded config.json carries exactly 0 here) and defeat the
-	// entire point of FR-031a. EffectiveControlIdleReleaseSec below resolves
-	// that tension by using a NEGATIVE value as the explicit "disable
-	// expiry" sentinel instead of 0 — an operator who wants an indefinite
-	// hold sets e.g. -1. This is a deliberate deviation from the spec's
-	// literal wording, reported as a spec defect rather than silently
-	// implemented either way.
-	ControlIdleReleaseSec int `json:"control_idle_release" env:"OMNIPUS_TOOLS_BROWSER_CONTROL_IDLE_RELEASE"`
 }
 
 type SearchCacheConfig struct {

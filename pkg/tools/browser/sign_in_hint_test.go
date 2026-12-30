@@ -151,14 +151,6 @@ func TestSignInHint_NoLine(t *testing.T) {
 	require.Empty(t, s.read(t, context.Background()), "a page made up by a rule")
 }
 
-func TestSignInHint_APersonDrives(t *testing.T) {
-	s := newSignInTest(t, codeField)
-	s.mgr.Live().SetHandoverPending(testSessionID, "test")
-	res := s.chat(t, context.Background(), "browser_get_text", pageCalls["browser_get_text"])
-	require.NotNil(t, res.Deferred)
-	require.Empty(t, res.Hint)
-}
-
 // The words of a page can't change the line, and no line of a result begins with
 // them.
 func TestSignInHint_ThePageCanNotWriteTheLine(t *testing.T) {

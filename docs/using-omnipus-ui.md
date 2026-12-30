@@ -308,7 +308,7 @@ While the full content loads, the preview stays visible. If loading fails for a 
 
 Full content you load is kept only while you stay in the chat. Leaving the chat releases it, and opening the item again reads it afresh. When the chat's history is refreshed or reloaded, an open item is read again so you always see the current saved version.
 
-If a result shows the label **Hidden** or the sentence **This text is hidden because Protection is set to High.**, loading did not fail and nothing needs a retry. With the **Defense level** at **High**, text from files, web pages and searches is hidden from you and from the agent. Opening the row does not bring it back. To read such text again, an admin chooses **Low** or **Medium** under **Settings → Protection** and clicks **Save changes**. The new level is in use as soon as the save is confirmed, without a restart. The agent then repeats the step to create a new result. Results that are already hidden stay hidden.
+If a result shows the label **Hidden** or the sentence **This text is hidden because Protection is set to High.**, loading did not fail and nothing needs a retry. At **High**, results from tools such as file reads, web searches and browser navigation are hidden from you and from the agent. Page snapshots and tab details stay visible; the agent receives them marked as text from outside the chat, just as at **Medium**. Opening the row does not bring it back. To read such text again, an admin chooses **Low** or **Medium** under **Settings → Protection** and clicks **Save changes**. The new level is in use as soon as the save is confirmed, without a restart. The agent then repeats the step to create a new result. Results that are already hidden stay hidden.
 
 ### Answering a question card
 
@@ -391,7 +391,7 @@ Chat follows the current gateway connection. Once a replacement connection opens
 
 When a native chat turn reaches its tool-step limit without a final answer, Omnipus shows one saved system notice explaining the limit. It is separate from any earlier narration and has no model attribution. The notice stays visible at the **Normal** detail level, including after reconnecting, reopening the conversation or reloading the page.
 
-**Open browser** at the top of the chat shows the agent's [live browser](browser.md) (not on a group page). Library is in the sidebar, and opens every workspace's files. When an agent builds something reviewable, like a small site, the chat links to it ([previews](previews.md)).
+**Open browser** at the top of the chat shows the agent's [live browser](browser.md) (not on a group page). The page fits the panel. Unless you see **Watch only**, you and the agent can use it at the same time. The speaker starts muted. Select **Unmute audio** to hear the tab shown in the panel. Library is in the sidebar, and opens every workspace's files. When an agent builds something reviewable, like a small site, the chat links to it ([previews](previews.md)).
 
 While a turn is running, the message box stays yours:
 
@@ -637,5 +637,5 @@ Each server page has a **4 MiB soft projected-size target**. Whole groups and th
 - [tasks](tasks.md) — the board, list, and graph views, and plans.
 - [tools](tools.md) — what agents can do, and the permissions that gate them.
 - [mail](mail.md) — read, compose, and manage drafts in the Mail panel.
-- [browser](browser.md) — watch or drive an agent's live browser in its panel.
+- [browser](browser.md) — watch the agent work or use the same page alongside it.
 - [settings](settings.md) — every settings tab in detail.

@@ -1,3 +1,4 @@
+import { tabId, tabOperand } from '../../tests/browser-live-tab-operand'
 import { browserInputProtocol, decodeBrowserInput } from './browserInputCodec'
 import { describe, it, expect, vi } from 'vitest'
 import { BrowserInputWebRTCSession } from './browserInputWebRTC'
@@ -26,7 +27,7 @@ function setup(onFailure?: () => boolean, onInputsDropped?: (report: Drop) => vo
     machine.applyAnswer({ type: 'browser_input_answer', session_id: 'session', offer_id: 1, input_epoch: 1, control_epoch: 0, sdp: 'answer-sdp' })
     await vi.waitFor(() => expect(machine.state).toBe('ready'))
   }
-  const input = { kind: 'mouse_move' as const, x: 12, y: 24, modifiers: 0 }
+  const input = { ...tabOperand(tabId.a), kind: 'mouse_move' as const, x: 12, y: 24, modifiers: 0 }
   const sent = (label: string) => channels[label].send.mock.calls.map(([data]) => decodeBrowserInput(data as Uint8Array))
   function drop(control_epoch: number, through_seq: number, lost_unstarted = true, input_epoch = 1) {
     channels['input-reliable'].onmessage?.(new MessageEvent('message', {
@@ -513,16 +514,17 @@ it('ignores transport failure while ordered retirement awaits its own acknowledg
 })
 
 // #2334 §3a: OBI/version 2/text kind, presence mask,
-// UTF-8 length + "a", followed by input/control/sequence/barrier doubles.
+// UTF-8 length + "a", input/control/sequence/barrier doubles, then tab_id.
 it('sends versioned binary bytes on the actual reliable transport', async () => {
   const s = setup(); await s.connect()
-  expect(s.machine.sendInput({ kind: 'text', text: 'a' })).toBe(true)
+  expect(s.machine.sendInput({ tab_id: 't1', kind: 'text', text: 'a' })).toBe(true)
   const packet = s.channels['input-reliable'].send.mock.calls[0][0]
   expect(packet).toBeInstanceOf(Uint8Array)
   expect(Array.from(packet as Uint8Array)).toEqual([
-    79,66,73,2,7,0,132,11,0,1,0,97,
+    79,66,73,2,7,0,132,27,0,1,0,97,
     0,0,0,0,0,0,240,63, 0,0,0,0,0,0,0,0,
     0,0,0,0,0,0,240,63, 0,0,0,0,0,0,0,0,
+    2,0,116,49,
   ])
   s.machine.stop()
 })
@@ -614,22 +616,22 @@ it.each(['key held', 'button held', 'identity changed', 'eligibility lost', 'int
   const release = vi.fn(() => true)
   const s = setup(release, notice)
   await s.connect(); s.pc.connectionState = 'connected'
-  const input = scenario === 'key held' ? { kind: 'key_down', key: 'a', code: 'KeyA' } as const
+  const input = scenario === 'key held' ? { ...tabOperand(tabId.a), kind: 'key_down', key: 'a', code: 'KeyA' } as const
     : scenario === 'button held' ? { ...s.input, kind: 'mouse_down', button: 'left' } as const
-    : { kind: 'text', text: 'settled, never replay' } as const
+    : { ...tabOperand(tabId.a), kind: 'text', text: 'settled, never replay' } as const
   expect(s.machine.sendInput(input)).toBe(true)
   if (scenario === 'identity changed' || scenario === 'additional control') expect(s.machine.beginControl()).toBe(1)
   const lost = scenario !== 'eligibility lost'
   s.drop(0, 1, lost)
   if (scenario === 'identity changed' || scenario === 'additional control') {
     expect(s.machine.state).toBe('switching')
-    expect(s.machine.sendInput({ kind: 'text', text: 'not sent' })).toBe(false)
+    expect(s.machine.sendInput({ ...tabOperand(tabId.a), kind: 'text', text: 'not sent' })).toBe(false)
     expect(s.machine.applyControlAck({ ...pressureAck, ...(scenario === 'identity changed' && { capture_generation: 2 }) })).toBe(true)
   }
   expect(s.machine.state).toBe('ready')
   expect(notice).toHaveBeenCalledExactlyOnceWith({ lostUnstarted: lost, stillHeld: new Set<string>() })
   expect(release).not.toHaveBeenCalled()
-  expect(s.machine.sendInput({ kind: 'text', text: 'fresh' })).toBe(true)
+  expect(s.machine.sendInput({ ...tabOperand(tabId.a), kind: 'text', text: 'fresh' })).toBe(true)
   const round = scenario === 'identity changed' || scenario === 'additional control' ? 1 : 0
   expect(s.sent('input-reliable').map(f => [f.kind, f.control_epoch, f.reliable_seq])).toEqual([
     [input.kind, 0, 1], ['text', round, round ? 1 : 2],
@@ -642,7 +644,7 @@ it('handles two independent M2 reports on the same peer without a pause or repla
   const s = setup(undefined, notice)
   await s.connect(); s.pc.connectionState = 'connected'
   for (const seq of [1, 2]) {
-    expect(s.machine.sendInput({ kind: 'text', text: `attempt ${seq}` })).toBe(true)
+    expect(s.machine.sendInput({ ...tabOperand(tabId.a), kind: 'text', text: `attempt ${seq}` })).toBe(true)
     s.drop(0, seq, seq === 1)
     expect(s.machine.state).toBe('ready')
   }

@@ -1,5 +1,6 @@
 // #2334: the opening clock measures absence of a presented picture, not SDP progress.
-import { installBrowserFrameCallbacks, confirmBrowserFrame } from './browserFrameTestUtils'
+import { confirmBrowserFrame } from '../../../tests/browser-live-picture-fixture'
+import { installBrowserFrameCallbacks } from './browserFrameTestUtils'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent } from '@testing-library/react'
 import { act } from 'react'

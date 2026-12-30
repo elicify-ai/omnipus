@@ -23598,6 +23598,7 @@ export const BrowserInputFrame = z
   .object({
     type: z.literal("browser_input"),
     kind: z.enum(["mouse_move", "mouse_down", "mouse_up", "wheel", "key_down", "key_up", "text", "navigate", "navigate_back", "reload", "stop_loading"]),
+    tab_id: z.string().min(1).max(64),
     x: z.number().optional(),
     y: z.number().optional(),
     capture_width: z.number().min(1).max(16384).optional(),
@@ -23622,7 +23623,7 @@ export const BrowserInputFrame = z
 export const BrowserControlFrame = z
   .object({
     type: z.literal("browser_control"),
-    action: z.enum(["take", "release"]),
+    action: z.literal("release"),
     input_epoch: z.number().int().min(0).max(9007199254740991).optional(),
     control_epoch: z.number().int().min(0).max(9007199254740991).optional(),
   })
@@ -23638,11 +23639,9 @@ export const BrowserDetachFrame = z
 export const BrowserStatusFrame = z
   .object({
     type: z.literal("browser_status"),
-    state: z.enum(["attached", "idle", "controlling", "released", "detached", "error"]),
+    state: z.enum(["attached", "idle", "detached", "error"]),
     message: z.string().max(512).optional(),
-    controller: z.string().max(128).optional(),
-    controlled_by_other: z.boolean().optional(),
-    control_only: z.boolean().optional(),
+    watch_only: z.boolean().optional(),
     session_id: z.string().optional(),
     operation_only: z.boolean().optional(),
   })
@@ -23667,7 +23666,7 @@ export const BrowserTabActionFrame = z
     session_id: z.string().max(255).optional(),
     agent_id: z.string().max(128).optional(),
     action: z.enum(["switch", "close", "open"]),
-    index: z.number().int().min(0).optional(),
+    tab_id: z.string().min(1).max(64).optional(),
     input_epoch: z.number().int().min(0).max(9007199254740991).optional(),
     control_epoch: z.number().int().min(0).max(9007199254740991).optional(),
   })
@@ -23680,7 +23679,7 @@ export const BrowserTabsFrame = z
     active_index: z.number().int().min(0),
     tabs: z.array(z
     .object({
-      index: z.number().int().min(0),
+      id: z.string().min(1).max(64),
       title: z.string().max(512).optional(),
       url: z.string().max(4096).optional(),
       active: z.boolean().optional(),
@@ -23720,7 +23719,6 @@ export const BrowserWebRTCStateFrame = z
     reason: z.enum(["disabled", "not_capable", "lite_build", "error", "multi_agent_capture_denied", "ingest_timeout", "offer_superseded"]).optional(),
     offer_id: z.number().int().min(1).max(9007199254740991).optional(),
     reason_detail: z.string().max(512).optional(),
-    has_audio: z.boolean().optional(),
     active: z.boolean().optional(),
     ice_servers: z.array(z
     .object({
@@ -23742,6 +23740,7 @@ export const BrowserVideoHealthFrame = z
     detail: z.string().max(512).optional(),
     capture_generation: z.number().int().min(1).max(9007199254740991).optional(),
     target_id: z.string().min(1).max(128).optional(),
+    tab_id: z.string().min(1).max(64).optional(),
     rtp_timestamp: z.number().int().min(0).max(4294967295).optional(),
     capture_id: z.string().min(1).max(128).optional(),
     css_width: z.number().int().min(1).max(16384).optional(),

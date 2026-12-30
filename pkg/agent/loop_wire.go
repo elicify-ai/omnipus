@@ -1092,13 +1092,6 @@ func (rw *registerSharedToolsWire3) registerBrowserTools(agentID string, agent *
 			// pkg/tools/browser/pool_ttl_config_reachability_test.go.
 			browserCfg.IdleCloseTTL = bw.rw.cfg.Tools.Browser.EffectiveIdleCloseTTL()
 			browserCfg.CacheTrimInterval = bw.rw.cfg.Tools.Browser.EffectiveCacheTrimInterval()
-			// ADR-085 BROWSER-FR-031a/FR-052: the LiveViewRegistry
-			// idle-release sweeper's window and the take-control
-			// enablement flag it reads on every tick — see
-			// browser.BrowserConfig's doc comments on both fields.
-			browserCfg.ControlIdleRelease = time.Duration(
-				bw.rw.cfg.Tools.Browser.EffectiveControlIdleReleaseSec(),
-			) * time.Second
 			browserCfg.TakeControlEnabled = bw.rw.cfg.Tools.Browser.TakeControlEnabled
 			browserCfg.LiveViewEnabled = bw.rw.cfg.Tools.Browser.LiveViewEnabled
 			// Start page: an operator override wins; otherwise default to

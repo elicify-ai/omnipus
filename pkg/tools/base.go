@@ -283,35 +283,17 @@ func ToolTranscriptSessionID(ctx context.Context) string {
 
 // WithToolRootChatSessionID returns a child context carrying the ROOT chat
 // turn's routing session id (pkg/agent/turn.go::turnState.routingSessionID,
-// ADR-057 FR-011) — the browser control gate's answer to "which chat's panel
-// would hold the lock for this call" (ADR-085 FR-020/FR-021).
+// ADR-057 FR-011), which a delegated helper's turn has too: the id of the chat that
+// the person sees.
 //
-// Deliberately a sibling of WithTranscriptSessionID / ctxKeyTranscriptSessionID
-// rather than a change to the ManagerResolver interface: the root chat id is a
-// property of the TURN, exactly like the transcript session id already carried
-// here, not of manager resolution. Routing it through ManagerResolver.ManagerFor
-// instead would change an exported interface (breaking every fake implementing
-// it in pkg/tools/browser's test files) and would put register.go — which must
-// stay wholly owned by the browser_handover registration wave — into a second
-// wave for no reason.
-//
-// pkg/agent stamps this where it already builds the tool context for a turn,
-// using the ROOT chat's routingSessionID even for a delegated child's own
-// sub-turn (a delegated worker driving its own tab set must still defer while
-// the operator holds the wheel on the chat that spawned it — ADR-085 FR-023).
-// pkg/tools/browser reads it via ToolRootChatSessionID; it never imports
-// pkg/agent to get there.
+// pkg/agent stamps it where it builds the tool context for a turn. The tools read it
+// through ToolRootChatSessionID and never import pkg/agent.
 func WithToolRootChatSessionID(ctx context.Context, id string) context.Context {
 	return context.WithValue(ctx, ctxKeyToolRootChatSessionID, id)
 }
 
 // ToolRootChatSessionID extracts the root chat turn's routing session id from
-// ctx, or "" if unset. An empty result means the caller has no root chat to
-// check the browser control gate against — e.g. a cron/heartbeat/task turn
-// with no chat origin at all — and per ADR-085 FR-020 the second (root-chat
-// panel) half of the gate's two-key evaluation is then skipped entirely
-// rather than failing closed: inventing a root chat id here would make every
-// non-chat turn defer forever.
+// ctx, or "" if unset: a cron, heartbeat or task turn has no chat.
 func ToolRootChatSessionID(ctx context.Context) string {
 	v, _ := ctx.Value(ctxKeyToolRootChatSessionID).(string)
 	return v

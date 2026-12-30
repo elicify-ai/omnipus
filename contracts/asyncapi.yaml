@@ -938,10 +938,9 @@ operations:
       $ref: '#/channels/chat'
     summary: >
       ADR-085 BROWSER-FR-041/FR-042 — the visible waiting surface. Emitted
-      live when a human takes the browser wheel, when the agent calls
-      `browser_handover`, or by the FR-031a idle sweeper, through the one
-      shared `WaitingSurfaceEmitter` seam. Session-scoped. Exactly one
-      notice per unbroken held period (FR-044); the same line is also
+      live when the agent calls `browser_handover` or meets a check that only a
+      person can solve. Session-scoped. Exactly one notice per request
+      (FR-044); the same line is also
       persisted as a transcript entry and re-emitted as this same frame
       type on replay (FR-043a).
     messages:
@@ -1014,7 +1013,7 @@ operations:
     action: send
     channel:
       $ref: '#/channels/browser'
-    summary: 'Bind this browser-live connection to a session''s browser and start watching it for control-lock and tab-strip
+    summary: 'Bind this browser-live connection to a session''s browser and start watching it for input and tab-strip
       bookkeeping. Sent after the auth frame. The server responds with browser_status(attached), then browser_tabs and
       browser_webrtc_state — video is carried exclusively by WebRTC (ADR-047/ADR-061), offered once browser_webrtc_state
       reports available=true.
@@ -1026,8 +1025,8 @@ operations:
     action: send
     channel:
       $ref: '#/channels/browser'
-    summary: 'Inject a viewer input event (mouse/wheel/key/text) into the live browser. Honoured only while the viewer holds
-      control (browser_control action=take).
+    summary: 'Inject a viewer input event (mouse/wheel/key/text) into the live browser. Refused only when the
+      panel is watch-only (browser_status watch_only).
 
       '
     messages:
@@ -1036,8 +1035,8 @@ operations:
     action: send
     channel:
       $ref: '#/channels/browser'
-    summary: 'Take or release interactive control of the live browser. The server replies with browser_status(controlling)
-      or browser_status(released).
+    summary: 'Let go of the mouse buttons and keys that this viewer holds down in the live browser. The server confirms with
+      browser_input_control_ack.
 
       '
     messages:
@@ -1077,7 +1076,7 @@ operations:
     action: receive
     channel:
       $ref: '#/channels/browser'
-    summary: 'Lifecycle / control status for the live browser (attached, controlling, released, detached, idle, error).
+    summary: 'Lifecycle status for the live browser (attached, idle, detached, error).
 
       '
     messages:
@@ -1693,7 +1692,7 @@ components:
     BrowserControlFrame:
       name: BrowserControlFrame
       title: browser_control
-      summary: Take or release control of the live browser (client → server).
+      summary: Let go of what this viewer holds down in the live browser (client → server).
       contentType: application/json
       payload:
         $ref: '#/components/schemas/BrowserControlFrame'
@@ -8975,7 +8974,7 @@ components:
     BrowserAttachFrame:
       title: BrowserAttachFrame
       description: 'Client → server. Binds this browser-live WebSocket connection to a workspace''s browser and starts watching
-        it for control-lock and tab-strip bookkeeping (video is carried exclusively by WebRTC — see BrowserWebRTCStateFrame,
+        it for input and tab-strip bookkeeping (video is carried exclusively by WebRTC — see BrowserWebRTCStateFrame,
         ADR-061). Per ADR-075 a browser belongs to a WORKSPACE, not to an agent: one workspace, one Chrome, one profile
         directory, one cookie jar, shared by every agent on that workspace''s team. session_id RESOLVES the browsing context
         — the gateway reads the named chat session''s own workspace_id from the session meta, server-side, and attaches to
@@ -9012,8 +9011,8 @@ components:
       title: BrowserInputFrame
       description: >
         Client -> server. A viewer input event to inject into the live browser
-        via CDP Input.dispatch*. Only honoured while the viewer holds control
-        (browser_control action=take). Gestures travel only on the two
+        via CDP Input.dispatch*. Refused only when the panel is
+        watch-only (browser_status watch_only). Gestures travel only on the two
         dedicated input data channels (protocol omnipus.input.v2); navigate,
         navigate_back, reload and stop_loading travel on the WebSocket. For
         mouse_move, mouse_down, mouse_up and wheel the server requires x, y,
@@ -9027,6 +9026,7 @@ components:
       required:
       - type
       - kind
+      - tab_id
       additionalProperties: false
       properties:
         type:
@@ -9046,6 +9046,18 @@ components:
           - navigate_back
           - reload
           - stop_loading
+        tab_id:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: >-
+            The tab this input is meant for: the id from browser_tabs of the tab the
+            person saw when they acted. For navigate, navigate_back, reload and
+            stop_loading it is the tab marked active in the tab strip. The server
+            carries the input out only while that tab is the open one. Letting
+            go of a key or button names the tab in which it was pressed. It is
+            accepted with that tab or without a tab, and refused with any
+            other.
         x:
           type: number
         y:
@@ -9122,8 +9134,8 @@ components:
           maximum: 9007199254740991
     BrowserControlFrame:
       title: BrowserControlFrame
-      description: 'Client → server. Take or release interactive control of the live browser. While a viewer holds control,
-        the agent''s own browser tools defer (cooperative turn-coordination, ADR-038 D6).
+      description: 'Client → server. Lets go of the mouse buttons and keys that THIS viewer holds down in the live browser,
+        for example when its input connection failed. What another viewer or an agent holds stays held.
 
         '
       type: object
@@ -9138,7 +9150,6 @@ components:
         action:
           type: string
           enum:
-          - take
           - release
         input_epoch:
           type: integer
@@ -9167,8 +9178,8 @@ components:
           maxLength: 255
     BrowserStatusFrame:
       title: BrowserStatusFrame
-      description: 'Server → client. Lifecycle / control status for the live browser connection. state=controlling means this
-        viewer holds interactive control; released means control was dropped; error carries a human-readable message.
+      description: 'Server → client. Lifecycle status for the live browser connection. error carries a human-readable
+        message.
 
         '
       type: object
@@ -9185,35 +9196,26 @@ components:
           enum:
           - attached
           - idle
-          - controlling
-          - released
           - detached
           - error
         message:
           type: string
           maxLength: 512
-        controller:
-          type: string
-          maxLength: 128
-        controlled_by_other:
+        watch_only:
           type: boolean
-          description: 'Server-computed per-connection: true when some OTHER connection on this session holds interactive
-            control. Keeps the docked panel and the pop-out window in agreement about who is driving.'
-        control_only:
-          type: boolean
-          description: True on a frame whose sole purpose is to update control-ownership on other viewers (take/release/detach)
-            — carries no lifecycle/error meaning; the SPA applies only controlled_by_other and leaves its status/error banner
-            untouched.
+          description: Sent with state=attached. True when people can watch the live browser on this installation but not use
+            it (tools.browser.take_control_enabled is false). The server then refuses every input, tab and address command,
+            and the panel says so. Absent/false means that the viewer can use the browser, also while an agent or another
+            viewer does.
         session_id:
           type: string
         operation_only:
           type: boolean
           description: >-
             True only with state=error for a failed input or tab command. Show the
-            operation error without changing attachment, control ownership, capture
-            health or displayed-frame authorization. It does not assert browser death
-            and must not be combined with control_only. Absent/false retains ordinary
-            lifecycle status semantics.
+            operation error without changing attachment, capture health or
+            displayed-frame authorization. It does not assert browser death.
+            Absent/false retains ordinary lifecycle status semantics.
 
     BrowserViewportFrame:
       title: BrowserViewportFrame
@@ -9269,8 +9271,9 @@ components:
     BrowserTabActionFrame:
       title: BrowserTabActionFrame
       description: 'Client → server. A tab-management action on a live-browser session: switch the active tab, close a tab,
-        or open a new (blank) tab. Honoured the same way as browser_input/browser_control — switch/close target the active
-        browsing context''s tab set. index is required for switch/close, ignored for open. See ADR-041.
+        or open a new (blank) tab. Honoured the same way as browser_input — switch/close target the active
+        browsing context''s tab set. tab_id is required for switch/close, ignored for open. When that tab is no longer
+        open, nothing is done and the server answers with browser_status(error). See ADR-041.
 
         '
       type: object
@@ -9294,10 +9297,11 @@ components:
           - switch
           - close
           - open
-        index:
-          type: integer
-          minimum: 0
-          description: Tab index for switch/close (ignored for open).
+        tab_id:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: The id of the tab from browser_tabs, for switch/close (ignored for open).
         input_epoch:
           type: integer
           minimum: 0
@@ -9337,15 +9341,15 @@ components:
           items:
             type: object
             required:
-            - index
+            - id
             additionalProperties: false
             properties:
-              index:
-                type: integer
-                minimum: 0
-                description: 0-based position of this tab in the CURRENT tab list. NOT a persistent identifier — indices shift
-                  down when an earlier tab closes; always re-read from the latest browser_tabs / browser_list_tabs before
-                  acting on a specific index.
+              id:
+                type: string
+                minLength: 1
+                maxLength: 64
+                description: Names this tab for as long as it is open. No other tab ever gets the same id, also not after a
+                  restart. Send it back as tab_id in browser_tab_action.
               title:
                 type: string
                 maxLength: 512
@@ -9554,10 +9558,6 @@ components:
             hex runs — the capture token''s shape) and length-bounded before it is sent; URLs, CDP target ids, ports and
             timeouts are deliberately KEPT, because they are what makes the sentence actionable. Absent when the enum alone
             fully explains the state (disabled / lite_build / not_capable) or on a success frame.'
-        has_audio:
-          type: boolean
-          description: True if the active (or about-to-be-offered) media includes an audio track from the captured tab. Absent/false
-            when audio is unavailable or not yet known.
         active:
           type: boolean
           description: 'True while a WebRTC PeerConnection for this viewer is currently connected and flowing media. False
@@ -9668,6 +9668,13 @@ components:
           description: >-
             CDP page target identity for this capture generation. The encoder must
             verify its selected Chrome tab maps to this identity before offering.
+        tab_id:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: >-
+            The tab this picture belongs to: its id from browser_tabs, not the CDP
+            target identity. Always present together with capture_generation.
         rtp_timestamp:
           type: integer
           minimum: 0
@@ -9823,7 +9830,7 @@ components:
       title: BrowserCaptureControlFrame
       description: 'Bidirectional control frame on the /api/v1/browser/capture-ingest channel. Server (gateway) → client (extension)
         for `recapture` (the agent''s active tab changed — chrome.tabs.query({active:true}) must be re-bound; triggered by
-        the same live.go onTabsChanged/rebindWatch tab-follow logic that also drives the live-view session/control-lock
+        the same live.go onTabsChanged/rebindWatch tab-follow logic that also drives the live-view session
         bookkeeping, ADR-047 D2) and `shutdown` (the capture session is ending — last viewer detached past
         the grace period, or the gateway is stopping the stream); client (extension) → server (gateway) for `ping`, the encoder
         page''s periodic health beacon / reconnect-watchdog signal. `reason` is an optional human-readable note (e.g. why
@@ -9879,7 +9886,7 @@ components:
           minimum: 1
           maximum: 4
           description: 'recapture only, server → extension: the deviceScaleFactor the captured tab renders at (driven by
-            the controlling viewer''s window.devicePixelRatio via the viewport frame). The encoder multiplies its
+            the window.devicePixelRatio of the viewer who changed the size last, via the viewport frame). The encoder multiplies its
             tabCapture width/height constraints by this so captured frames carry PHYSICAL pixels, not CSS pixels. Absent
             or 1 = CSS resolution. Without it a Retina (dpr=2) viewer gets a 1x capture stretched over 2x display pixels
             — uniformly blurry video (live report, macOS 2026-08-12). The tabs.get convergence check stays in CSS px;
@@ -10560,10 +10567,9 @@ components:
           type: string
           minLength: 1
           description: >
-            BROWSER-FR-044 — deterministic id from (sessionID,
-            holdStartedAtUnixNano), reused verbatim for every emission
-            within one unbroken hold; the SAME id is stamped onto the
-            persisted transcript entry.
+            BROWSER-FR-044 — deterministic id from the session and the time
+            of the request; the SAME id is stamped onto the persisted
+            transcript entry.
         text:
           type: string
           maxLength: 2000
@@ -11192,13 +11198,15 @@ components:
           minimum: 1
           maximum: 9007199254740991
           description: >-
-            Every input up to this reliable_seq is settled. With lost_unstarted
-            false nothing was dropped.
+            Every input up to this reliable_seq is settled.
         lost_unstarted:
           type: boolean
           description: >-
-            True when at least one input that had not started was dropped. False
-            when only a running input was cut off.
+            True when an input that had not started was dropped, or when a control
+            command cut off a running one before it reached the browser. A release or a
+            mouse movement dropped by a control command does not count. False also when
+            the server tells the person in a browser_status to check the page, because
+            the browser may have the input that was cut off.
     BrowserInputControlAckFrame:
       title: BrowserInputControlAckFrame
       description: ADR-081 attachment-scoped dedicated input signaling. Never starts or replaces media capture.
