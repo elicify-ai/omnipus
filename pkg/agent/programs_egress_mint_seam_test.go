@@ -40,7 +40,7 @@ func TestProgramNetwork_ActualMintHistory(t *testing.T) {
 		control := snapshot()
 		require.Contains(t, control, testseam.EgressTokenOnce, "instrument: the observer reached the real once-token mint before its later revocation")
 		for _, kind := range control {
-			require.Contains(t, []string{testseam.EgressTokenOnce, testseam.EgressTokenSession}, kind, "mint observer carries kind only")
+			require.Equal(t, testseam.EgressTokenOnce, kind, "mint observer carries kind only")
 		}
 
 		// Nothing is unregistered between the positive and negative controls.
@@ -51,7 +51,7 @@ func TestProgramNetwork_ActualMintHistory(t *testing.T) {
 		god := newProgramsNetworkFixture(t, true, true, false)
 		require.Equal(t, "16", programsChildCount(t, god.f, "GH_TOKEN", "s25-mint-history"), "S25: the actual God Mode printenv child receives the fifteen-byte token plus newline")
 		require.Empty(t, god.approver.snapshot(), "S25: the actual God Mode command did not depend on approval")
-		require.Empty(t, snapshot(), "S25/FR017: no once OR session egress token was ever minted, not even one later discarded or revoked")
+		require.Empty(t, snapshot(), "S25/FR017: no egress token was ever minted, not even one later discarded or revoked")
 		t.Logf("actual Auto mint-entry control kinds=%v; actual God Mode child_count=16; God Mode mint_entries=0", control)
 	})
 }

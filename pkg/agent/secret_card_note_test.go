@@ -27,6 +27,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/credentials"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/secretrequest"
 	"github.com/elicify-ai/omnipus/pkg/session"
@@ -187,7 +188,7 @@ func cardNoteTurn(t *testing.T, f *secretWakeAcceptanceFixture, sessionID, agent
 		GatewayUserID:  owner,
 		UserInitiated:  true,
 		OperatorPrompt: true,
-		Provenance:     bus.NewProvenance(bus.OriginWeb),
+		Provenance:     joborigin.Web,
 		Sender:         bus.SenderInfo{CanonicalID: "webchat_user"},
 		Metadata:       map[string]string{"agent_id": agentID},
 	}

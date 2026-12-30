@@ -29,8 +29,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/elicify-ai/omnipus/pkg/tools"
@@ -61,21 +61,21 @@ const (
 type redirectOriginRecorder struct {
 	*wu5ScriptedProvider
 	mu      sync.Mutex
-	origins map[string][]bus.Provenance
+	origins map[string][]joborigin.Value
 }
 
 func (p *redirectOriginRecorder) Chat(ctx context.Context, messages []providers.Message, definitions []providers.ToolDefinition, model string, options map[string]any) (*providers.LLMResponse, error) {
 	sid := tools.ToolTranscriptSessionID(ctx)
 	p.mu.Lock()
-	p.origins[sid] = append(p.origins[sid], tools.ToolTurnProvenance(ctx))
+	p.origins[sid] = append(p.origins[sid], tools.ToolJobOrigin(ctx))
 	p.mu.Unlock()
 	return p.wu5ScriptedProvider.Chat(ctx, messages, definitions, model, options)
 }
 
-func (p *redirectOriginRecorder) observed(sid string) []bus.Provenance {
+func (p *redirectOriginRecorder) observed(sid string) []joborigin.Value {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return append([]bus.Provenance(nil), p.origins[sid]...)
+	return append([]joborigin.Value(nil), p.origins[sid]...)
 }
 
 // redirectOrigin2024Fixture is the programs turn fixture (real saved GitHub
@@ -107,7 +107,7 @@ func redirectOrigin2024Fixture(t *testing.T, bindTelegram bool) (*wu5Fixture, *r
 	wireSteerCompletionDeps(t, f.al)
 	inst, ok := f.al.GetRegistry().GetAgent("dev")
 	require.True(t, ok)
-	recorder := &redirectOriginRecorder{wu5ScriptedProvider: f.provider, origins: map[string][]bus.Provenance{}}
+	recorder := &redirectOriginRecorder{wu5ScriptedProvider: f.provider, origins: map[string][]joborigin.Value{}}
 	inst.Provider = recorder
 	return f, recorder
 }
@@ -155,7 +155,7 @@ func TestStopRedirectOrigin_WebRedirectInMainRunsWebOrigin(t *testing.T) {
 	result := redirectOrigin2024AssertRan(t, f, sid, "t1-redirect-count", redirectOrigin2024WebMarker)
 	turn := recorder.observed(sid)
 	require.NotEmpty(t, turn, "instrument: the continuation turn requested a model decision")
-	require.Equal(t, []string{"web"}, provenanceOrigins(turn[0]),
+	require.Equal(t, joborigin.Web, turn[0],
 		"ruling test 1: a web redirect in a Main runs with the web origin")
 	raw, err := os.ReadFile(countPath)
 	require.NoError(t, err, "the continuation's command wrote the token count")
@@ -199,12 +199,12 @@ func TestStopRedirectOrigin_ConnectorRedirectIntoMainKeepsConnectorOrigin(t *tes
 	result := redirectOrigin2024AssertRan(t, f, sid, "t2-redirect-count", redirectOrigin2024ConnMarker)
 	turn := recorder.observed(sid)
 	require.NotEmpty(t, turn, "instrument: the admitted continuation turn requested a model decision")
-	origins := provenanceOrigins(turn[0])
+	origin := turn[0]
 	// The oracle rows are assert so one red run reports the whole wrong
 	// picture (origin, token, notice), not just its first row.
-	assert.Equal(t, []string{"connector:telegram"}, origins,
+	assert.Equal(t, joborigin.Connector("telegram"), origin,
 		"ruling test 2: the redirect typed in the connector keeps that connector's origin")
-	assert.NotContains(t, origins, "web",
+	assert.NotEqual(t, joborigin.Web, origin,
 		"ruling test 2: never the web origin")
 	raw, err := os.ReadFile(countPath)
 	require.NoError(t, err, "the continuation's command wrote the token count")
@@ -244,7 +244,7 @@ func TestStopRedirectOrigin_WebViewRedirectOfConnectorChatKeepsConnectorOrigin(t
 	result := redirectOrigin2024AssertRan(t, f, meta.ID, "t3-redirect-count", redirectOrigin2024ViewMarker)
 	turn := recorder.observed(meta.ID)
 	require.NotEmpty(t, turn, "instrument: the continued turn requested a model decision")
-	require.Equal(t, []string{"connector:telegram"}, provenanceOrigins(turn[0]),
+	require.Equal(t, joborigin.Connector("telegram"), turn[0],
 		"ruling test 3: the web view redirect keeps the connector origin S1 gives it today (the more restricted origin; pinned, founder Q2)")
 	raw, err := os.ReadFile(countPath)
 	require.NoError(t, err, "the continuation's command wrote the token count")

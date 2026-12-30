@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/stretchr/testify/assert"
@@ -25,7 +26,7 @@ func TestProgramProvenance_ActualExistingHelperSteer(t *testing.T) {
 		child := programsDelegateFromInput(t, f, parent, "s110-web-launch", programsWebInput())
 		before, err := f.al.GetSessionLifecycleStore().Load(child)
 		require.NoError(t, err)
-		require.Equal(t, []string{"web"}, before.Provenance, "Given: actual helper launched from the web, not a fixture-stamped carrier")
+		require.Equal(t, joborigin.Web, before.Provenance, "Given: actual helper launched from the web, not a fixture-stamped carrier")
 		require.Equal(t, session.LifecycleCompleted, before.State, "Given: the real initial turn is finished and no helper turn is active")
 
 		const childCall, steerCall = "s110-steered-count", "s110-parent-steer"
@@ -48,8 +49,8 @@ func TestProgramProvenance_ActualExistingHelperSteer(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, child, after.SessionID, "steering keeps the actual child identity")
 		t.Logf("actual steered helper child_ran=true count=%s before=%v after=%v", strings.TrimSpace(string(count)), before.Provenance, after.Provenance)
-		assert.ElementsMatch(t, []string{"web", "connector:telegram"}, after.Provenance, "I-2: the actual instruction-changing steer monotonically adds its Telegram origin")
-		assert.Equal(t, "0", strings.TrimSpace(string(count)), "S110: the real Telegram-fed helper gets no program token")
-		assert.Contains(t, result, programsTelegramNotice, "S110: exact inherited Telegram-off notice; unresolved is not the specified outcome")
+		assert.Equal(t, joborigin.Web, after.Provenance, "the steer does not change the helper's launch origin")
+		assert.Equal(t, "16", strings.TrimSpace(string(count)), "the real helper still runs with its web launch origin")
+		assert.NotContains(t, result, "Connected programs were not used for this command:")
 	})
 }
