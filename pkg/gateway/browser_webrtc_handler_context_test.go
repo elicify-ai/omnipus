@@ -123,7 +123,7 @@ func newHandlerContextAtCDP(t *testing.T, pending bool, cdpURL string, observeVi
 		t.Fatal("fixture browser manager is not capture capable")
 	}
 	attachContext, cancelAttach := context.WithTimeout(context.Background(), 5*time.Second)
-	_, attachErr := mgr.Live().AttachContext(attachContext, "panel", "fixture-viewer", nil, nil, nil)
+	attachErr := mgr.Live().AttachContext(attachContext, "panel", "fixture-viewer", nil, nil)
 	cancelAttach()
 	if attachErr != nil {
 		t.Fatalf("attach measured CDP fixture: %v", attachErr)
