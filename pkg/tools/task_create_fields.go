@@ -51,31 +51,40 @@ func (tc *taskCreateToolExecute) resolveApprovalSetting() (*ToolResult, bool) {
 		}
 		tc.asksBeforeApproval = asks
 	}
-	runTaskID := ToolRunningTaskID(tc.ctx)
-	if runTaskID == "" && tc.t.callingTaskRunFn != nil {
-		found, err := tc.t.callingTaskRunFn(tc.ctx)
-		if err != nil {
-			// As everywhere, a chain that cannot be read counts as no task run.
-			slog.Warn("create_task: could not tell whether the calling chat belongs to a task run; the new task "+
-				"does not take over ask_before_approval_steps", "agent_id", tc.callerID, "error", err)
-		}
-		runTaskID = found
-	}
-	if runTaskID == "" || tc.t.store == nil {
-		return nil, false
-	}
-	running, err := tc.t.store.Get(runTaskID)
-	if errors.Is(err, task.ErrNotFound) {
-		return nil, false
-	}
+	inherited, err := callingRunAsksBeforeApproval(tc.ctx, tc.t.store, tc.t.callingTaskRunFn, tc.t.Name(), tc.callerID)
 	if err != nil {
-		return ErrorResult(fmt.Sprintf("create_task failed: could not read whether the running task asks before "+
-			"steps that need approval, so no task was created: %v", err)), true
+		return ErrorResult("create_task failed: " + err.Error()), true
 	}
-	if running.AskBeforeApprovalSteps {
+	if inherited {
 		tc.asksBeforeApproval, tc.asksInherited = true, true
 	}
 	return nil, false
+}
+
+// callingRunAsksBeforeApproval is the inheritance rule for tools that create tasks.
+func callingRunAsksBeforeApproval(ctx context.Context, store *task.Store, lookup CallingTaskRunFn, toolName, callerID string) (bool, error) {
+	runTaskID := ToolRunningTaskID(ctx)
+	if runTaskID == "" && lookup != nil {
+		found, err := lookup(ctx)
+		if err != nil {
+			// As everywhere, a chain that cannot be read counts as no task run.
+			slog.Warn(toolName+": could not tell whether the calling chat belongs to a task run; the new task "+
+				"does not take over ask_before_approval_steps", "agent_id", callerID, "error", err)
+		}
+		runTaskID = found
+	}
+	if runTaskID == "" || store == nil {
+		return false, nil
+	}
+	running, err := store.Get(runTaskID)
+	if errors.Is(err, task.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("could not read whether the running task asks before "+
+			"steps that need approval, so no task was created: %w", err)
+	}
+	return running.AskBeforeApprovalSteps, nil
 }
 
 // approvalAndNoteFields renders the trailing fields of create_task's answer:

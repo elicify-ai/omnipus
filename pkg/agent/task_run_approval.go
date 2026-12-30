@@ -9,6 +9,7 @@
 package agent
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -16,7 +17,13 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/elicify-ai/omnipus/pkg/task"
+	"github.com/elicify-ai/omnipus/pkg/tools"
 )
+
+// callingTaskRunForTool is the shared session fallback for task-creating tools.
+func (al *AgentLoop) callingTaskRunForTool(ctx context.Context) (string, error) {
+	return al.taskRunOfSession(tools.ToolTranscriptSessionID(ctx))
+}
 
 // taskRunOfSession returns the id of the task whose run sessionID belongs to:
 // its own run chat, or a helper's chat whose chain of parents leads to one.

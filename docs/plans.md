@@ -62,6 +62,8 @@ Use a plan when several tasks depend on each other and you can state a checkable
 
 After Execute, tasks run, are checked, and are retried on their own. Each member task follows its own box **Ask me before steps that need approval**: with the box off its run starts with Auto-approve on and waits only at a step that still asks then, such as deleting a task; with the box on its run starts with Auto-approve off and waits at a step set to Ask that no earlier approval covers. A denied step is refused, not waited for. A waiting member shows an approval card and has no time limit. See [tasks](tasks.md#tasks-run-by-themselves).
 
+A task added during a plan correction starts with **Ask me before steps that need approval** on if the task it replaces or the task whose run made the correction has it on.
+
 ### Agents reading and changing a plan
 
 An agent can read a plan with `get_plan` and change it with `update_plan`. `get_plan` returns the plan record the web app shows, narrowed to the properties the agent names in `fields` (or `["all"]`); the plan’s id always comes back. A plan read carries no revision — `update_plan` addresses the plan by `plan_id`.
