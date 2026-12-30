@@ -57,6 +57,7 @@ func (al *AgentLoop) loadSkillActivation(
 		audit.SkillCallModeLoad, audit.SkillCallOutcomeLoaded, string(shelf))
 	return tools.SkillLoadOutcome{
 		Status: tools.SkillLoadLoaded, Content: res.Content, Shelf: shelf, CanonicalSlug: res.Slug,
-		Folder: filepath.Dir(resolved.Path),
+		Folder:           filepath.Dir(resolved.Path),
+		InstructionStart: res.InstructionStart, InstructionEnd: res.InstructionEnd,
 	}
 }

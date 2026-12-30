@@ -86,6 +86,9 @@ type SkillLoadOutcome struct {
 	// folder it was served from), populated only when Status ==
 	// SkillLoadLoaded. Document-skill guidance names it (r15 §11).
 	Folder string
+	// Byte span of the instruction body in Content. A zero span means all
+	// of Content is instructions (for example, project skills).
+	InstructionStart, InstructionEnd int
 }
 
 // SkillSearchDoc is one entry of the corpus SkillTool's search mode ranks
@@ -144,8 +147,15 @@ type SkillTool struct {
 	// which has direct access to per-outcome shelf/slug detail this tool
 	// does not resolve itself; this field exists so the search path — owned
 	// entirely inside this file — can audit itself the same way (S67).
-	auditLogger     *audit.Logger
-	documentRuntime *documentruntime.Layout
+	auditLogger        *audit.Logger
+	documentRuntime    *documentruntime.Layout
+	filterInstructions func(string) string
+}
+
+// SetInstructionFilter installs the live sensitive-data filter. Apply it to
+// the whole body, before an offset could split a sensitive value across parts.
+func (t *SkillTool) SetInstructionFilter(filter func(string) string) {
+	t.filterInstructions = filter
 }
 
 func (t *SkillTool) SetDocumentRuntime(layout documentruntime.Layout) {
@@ -213,6 +223,11 @@ func (t *SkillTool) Parameters() map[string]any {
 				"type":        "string",
 				"description": "Describe what you need — searches your installed skills. Used only when 'name' is absent or empty.",
 			},
+			"offset": map[string]any{
+				"type":        "integer",
+				"minimum":     0,
+				"description": "Zero-based character offset in the skill instructions. Use the next offset shown in a partial result. Requires 'name'.",
+			},
 		},
 	}
 }
@@ -223,8 +238,19 @@ func (t *SkillTool) Parameters() map[string]any {
 func (t *SkillTool) Execute(ctx context.Context, args map[string]any) *ToolResult {
 	name, _ := args["name"].(string)
 	name = strings.TrimSpace(name)
+	offset := 0
+	if raw, supplied := args["offset"]; supplied {
+		if name == "" {
+			return ErrorResult("Skill: an offset requires the skill's exact slug in 'name'.")
+		}
+		n, err := toIntArg(raw)
+		if err != nil || n < 0 {
+			return ErrorResult("Skill: use a whole-number character offset of zero or greater.")
+		}
+		offset = n
+	}
 	if name != "" {
-		return t.execLoad(ctx, name)
+		return t.execLoad(ctx, name, offset)
 	}
 
 	query, _ := args["query"].(string)
@@ -237,7 +263,7 @@ func (t *SkillTool) Execute(ctx context.Context, args map[string]any) *ToolResul
 
 // ── load path ────────────────────────────────────────────────────────────
 
-func (t *SkillTool) execLoad(ctx context.Context, name string) *ToolResult {
+func (t *SkillTool) execLoad(ctx context.Context, name string, offset int) *ToolResult {
 	if !skills.ValidSlug(name) {
 		return ErrorResult(fmt.Sprintf(
 			"Skill: %q is not a valid skill identifier — expected alphanumeric segments joined by single hyphens, at most %d characters",
@@ -251,11 +277,7 @@ func (t *SkillTool) execLoad(ctx context.Context, name string) *ToolResult {
 	outcome := t.load(ctx, name)
 	switch outcome.Status {
 	case SkillLoadLoaded:
-		content := outcome.Content
-		if t.documentRuntime != nil && documentruntime.IsDocumentSkill(name) {
-			content = appendDocumentRuntimeGuidance(ctx, content, outcome.Folder, *t.documentRuntime)
-		}
-		return SilentResult(content)
+		return t.pageLoadedSkill(ctx, name, offset, outcome)
 	case SkillLoadDenied:
 		return skillPermissionDeniedResult(name)
 	case SkillLoadRefused:
