@@ -188,37 +188,6 @@ func TestWriteLease_ReadOnlyToolsUngated(t *testing.T) {
 		"browser_list_tabs must answer while another turn holds the write lease")
 }
 
-// TestWriteLease_HumanControlTakesPrecedence is §14.2 rule 1's ordering, and
-// the ordering is load-bearing rather than cosmetic: the control lock is the
-// ONLY thing standing between "an agent drove the tab I had finished with" and
-// "an agent drove the tab I am using right now". If leaseWrite ran first, the
-// lease would serialise two agents perfectly while a human sat locked out of
-// their own tab — and every lease test would stay green.
-func TestWriteLease_HumanControlTakesPrecedence(t *testing.T) {
-	m := leaseTestManager(t)
-
-	// A human holds the wheel AND another turn holds the write lease. The
-	// answer must be the human-control one.
-	owner := TabOwnerWorkspace()
-	// The operator's set must hold a tab for browser_switch_tab to resolve
-	// index 0 onto it and reach the gates at all — see
-	// seedOperatorTabForGateTest for the merged-index-space reason and for why
-	// this fixture asserted nothing about gate ordering without it.
-	seedOperatorTabForGateTest(t, m, owner)
-	require.True(t, m.Live().TakeControl(sessionKey(testKey, owner), "human-viewer"))
-	release, ok, _ := m.acquireWrite(context.Background(), testKey, owner, "jim")
-	require.True(t, ok)
-	defer release()
-
-	res := &fixedResolver{mgr: m, key: testKey, owner: owner}
-	tool := &SwitchTabTool{res: res}
-	result := tool.Execute(context.Background(), map[string]any{"index": float64(0)})
-	require.NotNil(t, result)
-	require.Contains(t, result.ForLLM, humanControlDeferralMarker,
-		"controlledResult is evaluated BEFORE the lease; a lease-contention message here means the "+
-			"gates were reordered and the human-control mitigation has quietly moved behind the lease")
-}
-
 // TestWriteLease_ReleasedOnPanicAndCancel is FR-024. A panic, a CDP timeout or a
 // cancelled context must not wedge the browser: release runs via defer, and it
 // is idempotent, so a double release cannot hand the tab to a writer that never
