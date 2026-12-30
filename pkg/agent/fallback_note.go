@@ -257,24 +257,27 @@ func (ts *turnState) queueProviderFallbackNote(answeredModel string, attempts []
 // finalizeStreamer defer, so LIFO runs it AFTER finalizeStreamer — the note
 // lands after the assistant answer entry (MIN-103/FB-2), on the streaming
 // and non-streaming paths alike.
-func (ts *turnState) writePendingFallbackNotes() {
+func (ts *turnState) writePendingFallbackNotes() error {
 	ts.mu.Lock()
 	pending := ts.pendingFallbackNotes
 	ts.pendingFallbackNotes = nil
 	ts.mu.Unlock()
 	if len(pending) == 0 {
-		return
+		return nil
 	}
+	var saveErr error
 	for _, note := range pending {
 		if ts.abandoned.Load() {
-			return
+			return saveErr
 		}
 		if err := ts.transcriptStore.AppendTranscriptStrict(ts.transcriptSessionID, note); err != nil {
 			transcriptWriteFailures.Add(1)
 			logger.WarnCF("agent", "could not record fallback note to transcript",
 				map[string]any{"session_id": ts.transcriptSessionID, "error": err.Error()})
+			saveErr = errors.Join(saveErr, err)
 		}
 	}
+	return saveErr
 }
 
 // sessionTranscriptHasFallbackNote reports whether the session transcript
