@@ -1,9 +1,12 @@
 package browser
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/chromedp/cdproto"
@@ -25,13 +28,16 @@ const navigationInputTimeout = 2 * time.Second
 const InteractiveInputDispatchBudget = interactiveInputTimeout
 const maxHeldInputsPerViewer = 256
 
-// liveInputState uses LiveView.mu for bookkeeping. gate separately serializes
-// browser commands and held-state transitions without holding mu during I/O.
+// liveInputState uses LiveView.mu for bookkeeping. A gate serializes the browser
+// commands of one viewer without holding mu during I/O. Viewers never wait for each
+// other: what they share is only the note of who holds what.
 type liveInputState struct {
-	gate           chan struct{}
+	gates          map[string]chan struct{} // by viewer
 	requests       map[*liveInputRequest]struct{}
 	held           map[heldInputID]LiveInput
+	agentHolds     map[context.Context]int64 // the mouse buttons that an agent holds down, by tab
 	pendingRelease map[heldInputID]bool
+	skipped        map[heldInputID]bool // by tab and key: somebody let go, but another one still held it
 	retired        map[context.Context]bool
 	abandoned      map[string]bool
 	cleaning       bool
@@ -52,10 +58,12 @@ type heldInputID struct {
 func (lv *LiveView) inputStateLocked() *liveInputState {
 	if lv.inputState == nil {
 		lv.inputState = &liveInputState{
-			gate:           make(chan struct{}, 1),
+			gates:          make(map[string]chan struct{}),
 			requests:       make(map[*liveInputRequest]struct{}),
 			held:           make(map[heldInputID]LiveInput),
+			agentHolds:     make(map[context.Context]int64),
 			pendingRelease: make(map[heldInputID]bool),
+			skipped:        make(map[heldInputID]bool),
 			retired:        make(map[context.Context]bool),
 			abandoned:      make(map[string]bool),
 			sources:        make(map[context.Context]bool),
@@ -64,13 +72,97 @@ func (lv *LiveView) inputStateLocked() *liveInputState {
 	return lv.inputState
 }
 
+// enterInput waits until the viewer's inputs before this one are done. leave is nil
+// with an error.
+func (lv *LiveView) enterInput(ctx context.Context, viewer string) (leave func(), err error) {
+	lv.mu.Lock()
+	state := lv.inputStateLocked()
+	gate := state.gates[viewer]
+	if gate == nil {
+		gate = make(chan struct{}, 1)
+		state.gates[viewer] = gate
+	}
+	lv.mu.Unlock()
+	if err := acquireInputGate(ctx, gate); err != nil {
+		return nil, err
+	}
+	return func() { <-gate }, nil
+}
+
+// dueLocked reports whether a hold has to end without its viewer letting go.
+func (s *liveInputState) dueLocked(id heldInputID) bool {
+	return id.target.Err() != nil || s.retired[id.target] || s.abandoned[id.viewer] || s.pendingRelease[id] || inputSourceEnded(id.source)
+}
+
+// othersHold reports whether somebody else holds the same key or button in the tab.
+func (s *liveInputState) othersHold(id heldInputID) bool {
+	for other, held := range s.held {
+		if other != id && other.target == id.target && other.key == id.key {
+			return true
+		}
+		if other == id && held.Kind == "mouse_down" && s.agentHolds[id.target]&buttonBits(held.Button) != 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// endHold ends a hold that is over for its viewer. If it was the last one and somebody's
+// release was skipped because of it, the page still has to get one: then it is due.
+func (s *liveInputState) endHold(id heldInputID) {
+	if s.skipped[heldInputID{target: id.target, key: id.key}] && !s.othersHold(id) {
+		s.pendingRelease[id] = true
+		return
+	}
+	delete(s.held, id)
+	delete(s.pendingRelease, id)
+}
+
+// agentLetsGo ends the hold of the agent. It sends the release itself, unless a person
+// holds the same button.
+func (s *liveInputState) agentLetsGo(tab context.Context) {
+	for id, held := range s.held {
+		if id.target == tab && held.Kind == "mouse_down" && s.agentHolds[tab]&buttonBits(held.Button) != 0 {
+			s.skipped[heldInputID{target: tab, key: id.key}] = true
+		}
+	}
+	delete(s.agentHolds, tab)
+}
+
+// releaseDueInput lets go of what each of these viewers holds and should not any more,
+// every viewer in their turn.
+func (lv *LiveView) releaseDueInput(ctx context.Context, viewers []string) error {
+	errs := make([]error, 0, len(viewers))
+	for _, viewer := range viewers {
+		leave, err := lv.enterInput(ctx, viewer)
+		if err == nil {
+			err = lv.flushPendingInput(ctx, viewer)
+			leave()
+		}
+		errs = append(errs, err)
+	}
+	return errors.Join(errs...)
+}
+
+// viewersWith returns the viewers with a hold that fits.
+func (s *liveInputState) viewersWith(fits func(heldInputID) bool) (viewers []string) {
+	for id := range s.held {
+		if fits(id) && !slices.Contains(viewers, id.viewer) {
+			viewers = append(viewers, id.viewer)
+		}
+	}
+	return viewers
+}
+
 // InputContext binds an attached viewer's input to its caller and attachment.
-// Attachment is independent of the presentation-only control indicator.
 func (r *LiveViewRegistry) InputContext(ctx context.Context, sessionID, viewerID string, in LiveInput) error {
 	sessionID = r.resolveSessionID(sessionID)
 	lv, ok := r.lookup(sessionID)
 	if !ok {
 		return realInputError("browser live: no active live view for session %q", sessionID)
+	}
+	if in.Kind != "key_up" && in.Kind != "mouse_up" && r.WatchOnly() {
+		return benignInputError("%w", ErrWatchOnly)
 	}
 	scope, cancel := context.WithCancel(ctx)
 	request := &liveInputRequest{viewer: viewerID, cancel: cancel}
@@ -119,6 +211,13 @@ func (lv *LiveView) dispatchInputContext(caller context.Context, viewerID string
 		}
 		return realInputError("browser live: session is not attached")
 	}
+	defer func() {
+		// Leaving or closing the tab ends what is on its way to it.
+		if (errors.Is(result, context.Canceled) || targetCtx.Err() != nil) && result != nil && caller.Err() == nil &&
+			!inputSourceEnded(in.SourceContext) && lv.inputTargetRetired(targetCtx) {
+			result = inputTargetChangedError(in.Kind)
+		}
+	}()
 	ctx, cancel := context.WithTimeout(targetCtx, budget)
 	if in.Timing != nil && in.Timing.ObserveBudget != nil {
 		in.Timing.ObserveBudget("live_budget", inputRemaining(ctx))
@@ -132,7 +231,10 @@ func (lv *LiveView) dispatchInputContext(caller context.Context, viewerID string
 	state.requests[request] = struct{}{}
 	lv.mu.Unlock()
 	defer func() { stop(); cancel(); lv.mu.Lock(); delete(state.requests, request); lv.mu.Unlock() }()
-	if lv.mgr != nil {
+	// A person's click, key or turn of the wheel does not wait for a resize or for an
+	// operation on the tabs. It keeps the tab of the moment it arrived: when that one is
+	// left meanwhile, the input is refused below and never goes to the next one.
+	if lv.mgr != nil && navigationInputKind(in.Kind) {
 		in.observeTiming("tab_gate_wait")
 		release, err := lv.mgr.acquireLiveTabCommand(ctx, lv.sessionID)
 		if err != nil {
@@ -142,56 +244,67 @@ func (lv *LiveView) dispatchInputContext(caller context.Context, viewerID string
 		in.observeTiming("tab_gate_acquired")
 	}
 	in.observeTiming("input_gate_wait")
-	if err := acquireInputGate(ctx, state.gate); err != nil {
+	leave, err := lv.enterInput(ctx, viewerID)
+	if err != nil {
 		return realInputError("browser live: input canceled while queued: %w", err)
 	}
-	defer func() { <-state.gate }()
+	defer leave()
 	in.observeTiming("input_gate_acquired")
-	if err := caller.Err(); err != nil {
-		return realInputError("browser live: input canceled: %w", err)
-	}
-	if err := ctx.Err(); err != nil {
+	if err = cmp.Or(caller.Err(), ctx.Err()); err != nil {
 		return realInputError("browser live: input canceled: %w", err)
 	}
 	if inputSourceEnded(in.SourceContext) {
 		return realInputError("browser live: input source canceled: %w", in.SourceContext.Err())
 	}
-	if err := lv.flushPendingInput(ctx); err != nil {
+	if err = lv.flushPendingInput(ctx, viewerID); err != nil {
 		return realInputError("browser live: held input cleanup failed: %w", err)
 	}
-	lv.mu.Lock()
-	retired := state.retired[targetCtx] || lv.tabCtx != targetCtx
-	lv.mu.Unlock()
-	if retired {
+	if in.Kind != "mouse_move" {
+		lv.startInputCleanup() // what others should have let go of; nobody waits for that
+	}
+	if lv.inputTargetRetired(targetCtx) {
 		return inputTargetChangedError(in.Kind)
 	}
 	lv.mu.Lock()
 	_, tracked := state.held[heldInputID{target: targetCtx, viewer: viewerID, key: inputHoldKey(in), source: in.SourceContext}]
-	releasing := in.Kind == "key_up" || in.Kind == "mouse_up"
 	lv.mu.Unlock()
+	releasing := in.Kind == "key_up" || in.Kind == "mouse_up"
+	ownRelease := tracked && releasing && (in.TabID == webrtc.NoTabID || lv.namesTab(in, targetCtx))
+	// Input is only for the tab that the person saw. A tab keeps its id, so what passes
+	// here cannot end in another one. Letting go of what is held also works without an id.
+	//
 	// The displayed picture never decides whether input runs: a page change or a
 	// missing capture leaves it on the same tab. Navigation controls and an
 	// already-owned release do not depend on which tab is active either.
-	if (!tracked || !releasing) && !navigationInputKind(in.Kind) && lv.inputTargetReplaced(targetCtx) {
+	if !ownRelease && (!lv.namesTab(in, targetCtx) || !navigationInputKind(in.Kind) && lv.inputTargetReplaced(targetCtx)) {
 		return inputTargetChangedError(in.Kind)
 	}
 	lv.mu.Lock()
-	allowed := tracked && releasing || lv.allowInputLocked(in.Kind)
-	if allowed {
-		lv.lastControlActivity = time.Now()
-	}
+	allowed := ownRelease || lv.allowInputLocked(in.Kind)
 	lv.mu.Unlock()
 	if !allowed {
 		return inputRateLimitError(in.Kind)
 	}
 	in.observeTiming("admission_done")
-	err := lv.dispatchInputCommand(ctx, targetCtx, viewerID, in)
+	err = lv.dispatchInputCommand(ctx, targetCtx, viewerID, in)
 	if err != nil && releasing {
 		// A release rejected before command delivery (for example, unavailable
 		// coordinate mapping) still owes cleanup of any previously accepted hold.
 		lv.recordHeldInput(targetCtx, viewerID, in, false)
 	}
 	return err
+}
+
+// inputTargetRetired reports whether this view has left target for another tab.
+func (lv *LiveView) inputTargetRetired(target context.Context) bool {
+	lv.mu.Lock()
+	defer lv.mu.Unlock()
+	return lv.inputStateLocked().retired[target] || lv.tabCtx != target
+}
+
+// namesTab reports whether in is for the tab target.
+func (lv *LiveView) namesTab(in LiveInput, target context.Context) bool {
+	return in.TabID == "" || lv.mgr != nil && lv.mgr.tabHasID(lv.sessionID, target, in.TabID)
 }
 
 // inputTargetReplaced reports whether target is no longer known to be the
@@ -293,17 +406,42 @@ func (lv *LiveView) preflightNavigate(caller context.Context, viewerID string, i
 	return lv.validateNavigateURL(caller, viewerID, target, in)
 }
 
-// inputTargetChangedError refuses input whose tab changed before dispatch.
-// Ordinary input keeps the quiet benign refusal (a stray pointer event after
-// a tab switch is routine). A navigate is one deliberate submission: its
-// refusal is a real error so the gateway shows the user why their address
-// was not opened and what to do (docs/browser.md, "Limits and things to
-// watch"), instead of only logging it.
-func inputTargetChangedError(kind string) error {
-	if kind == "navigate" {
-		return realInputError("browser live: navigation canceled because the active tab changed while the address was being checked; enter the address again on the tab you want")
+// lostInputError refuses an input that does not reach the page. The person hears of
+// everything but the mouse moving and letting go. Those are routine: what was held is
+// let go of by itself.
+func lostInputError(kind string, lost error) error {
+	switch kind {
+	case "mouse_move", "mouse_up", "key_up":
+		return benignInputError("%w", lost)
 	}
-	return benignInputError("browser live: input target changed; retry on the current tab")
+	return realInputError("%w", lost)
+}
+
+// otherTabError says that an input was for a tab that is not in front any more.
+type otherTabError string
+
+func (e otherTabError) Error() string { return string(e) }
+
+// IsOtherTabError reports whether err refused an input only because of its tab. The
+// connection that brought it is fine.
+func IsOtherTabError(err error) bool {
+	var other otherTabError
+	return errors.As(err, &other)
+}
+
+// inputTargetChangedError refuses input whose tab changed before dispatch.
+// A navigate is one deliberate submission: its refusal says why the address was not
+// opened and what to do (docs/browser.md, "Limits and things to watch").
+// Letting go is no error: leaving a tab lets go of all that is held there.
+func inputTargetChangedError(kind string) error {
+	if kind == "key_up" || kind == "mouse_up" {
+		return nil
+	}
+	if kind == "navigate" {
+		return lostInputError(kind, otherTabError("browser live: navigation canceled because the active tab changed while the address was being checked; enter the address again on the tab you want"))
+	}
+	return lostInputError(kind, otherTabError("browser live: the tab changed at that moment, so your last click or key may not have arrived; "+
+		"look at the page and do it again if it is still needed"))
 }
 
 // inputTargetLocked is the tab an input is dispatched to. A validated
@@ -387,6 +525,10 @@ func (lv *LiveView) dispatchTrackedInput(ctx, targetCtx context.Context, viewerI
 	if canceledErr := ctx.Err(); canceledErr != nil {
 		return realInputError("browser live: input canceled: %w", canceledErr)
 	}
+	hold := heldInputID{target: targetCtx, viewer: viewerID, key: inputHoldKey(in), source: in.SourceContext}
+	lv.mu.Lock()
+	_, heldBefore := lv.inputStateLocked().held[hold]
+	lv.mu.Unlock()
 	skip, buttons, modifiers, err := lv.prepareHeldInput(targetCtx, viewerID, in)
 	if err != nil {
 		return realInputError("%w", err)
@@ -394,16 +536,9 @@ func (lv *LiveView) dispatchTrackedInput(ctx, targetCtx context.Context, viewerI
 	if skip {
 		return nil
 	}
-	// The input connection itself establishes human ownership after source,
-	// coordinate and action validation. A separate WS take could race
-	// the first data-channel event. Hover and matching releases never take over.
-	if in.SourceContext != nil && lv.mgr.cfg.TakeControlEnabled {
-		switch in.Kind {
-		case "mouse_down", "key_down", "text", "wheel":
-			if !lv.ensureControlForInputContext(ctx, targetCtx, in.SourceContext, viewerID) {
-				return benignInputError("browser live: input source retired or another viewer holds control")
-			}
-		}
+	if lv.mgr != nil {
+		// Before it goes out: what the page does then is theirs.
+		lv.mgr.personActed(lv.sessionID, targetCtx, in.Kind)
 	}
 	var documentWatch *liveDocumentWatch
 	var documentWork *liveDocumentWork
@@ -411,7 +546,10 @@ func (lv *LiveView) dispatchTrackedInput(ctx, targetCtx context.Context, viewerI
 	if navigationInputKind(in.Kind) {
 		documentWatch, documentWork, err = lv.beginInputDocument(targetCtx)
 		if err != nil {
-			return realInputError("browser live: cannot retire previous page picture: %w", err)
+			// Right after a tab change the picture can still be that of another tab. The
+			// command is for the page, so it goes out all the same.
+			logger.WarnCF("browser", "live view: the picture could not be marked as out of date before a page change",
+				map[string]any{"session_id": lv.sessionID, "kind": in.Kind, "error": err.Error()})
 		}
 		if in.Kind == "navigate_back" {
 			action = historyBackInputAction{didNavigate: &historyMoved}
@@ -433,14 +571,25 @@ func (lv *LiveView) dispatchTrackedInput(ctx, targetCtx context.Context, viewerI
 	// Other transport failures have uncertain delivery; remember the possible
 	// hold for cleanup without replaying the press or typed content.
 	var rejection *cdproto.Error
-	if errors.As(err, &rejection) || err == nil && in.Kind == "navigate_back" && !historyMoved {
+	refused := errors.As(err, &rejection)
+	if in.Reached != nil {
+		*in.Reached = !refused && (in.Kind != "navigate_back" || historyMoved)
+	}
+	if refused || err == nil && in.Kind == "navigate_back" && !historyMoved {
 		documentWatch.resumeUnchanged(documentWork)
 	}
 	if err == nil && in.Kind == "stop_loading" {
 		documentWatch.resumeStopped(documentWork)
 	}
-	if err == nil || !errors.As(err, &rejection) || in.Kind == "key_up" || in.Kind == "mouse_up" {
+	if !refused || in.Kind == "key_up" || in.Kind == "mouse_up" {
 		lv.recordHeldInput(targetCtx, viewerID, in, err == nil)
+	} else if !heldBefore {
+		lv.mu.Lock()
+		lv.inputState.endHold(hold)
+		lv.mu.Unlock()
+	}
+	if in.Kind != "mouse_move" {
+		lv.startInputCleanup() // a release can be due now, see endHold
 	}
 	if err == nil {
 		err = ctx.Err()
@@ -459,6 +608,11 @@ func applyHeldInput(action tabAction, buttons int64, modifiers int) {
 		mouse.Modifiers = int64(modifiers)
 	}
 	if key, ok := commandParams[input.DispatchKeyEventParams](action); ok {
+		// Windows reports AltGr as Ctrl and Alt. The panel sends text with both only for a
+		// character typed with AltGr, and Chrome on Linux drops text that comes with Ctrl.
+		if key.Text != "" && key.Text != "\r" && modifiers&3 == 3 {
+			modifiers &^= 3
+		}
 		key.Modifiers = int64(modifiers)
 	}
 }
@@ -499,6 +653,8 @@ func buttonBits(button string) int64 {
 }
 func keyModifier(in LiveInput) int {
 	switch in.Key {
+	case "AltGraph":
+		return 0 // it chooses another character, a held one isn't Alt
 	case "Alt":
 		return 1
 	case "Control":
@@ -521,8 +677,8 @@ func keyModifier(in LiveInput) int {
 	return 0
 }
 
-// Called with the command gate held. Successful release ownership changes and
-// the actual browser command remain in one serialized operation.
+// Called with the gate of the viewer held. A press is noted here, before it goes out:
+// somebody else's release would end it otherwise.
 func (lv *LiveView) prepareHeldInput(target context.Context, viewer string, in LiveInput) (bool, int64, int, error) {
 	lv.mu.Lock()
 	defer lv.mu.Unlock()
@@ -534,8 +690,16 @@ func (lv *LiveView) prepareHeldInput(target context.Context, viewer string, in L
 			return true, 0, 0, nil
 		}
 	}
-	ownCount := 0
-	var buttons int64
+	if others, key := state.othersHold(id), (heldInputID{target: target, key: id.key}); !others {
+		delete(state.skipped, key)
+	} else if release {
+		// It comes up when the last one lets go of it.
+		state.skipped[key] = true
+		delete(state.held, id)
+		delete(state.pendingRelease, id)
+		return true, 0, 0, nil
+	}
+	ownCount, buttons := 0, state.agentHolds[target]
 	mods := clampModifiers(in.Modifiers)
 	if in.Kind == "key_up" {
 		mods &^= keyModifier(in)
@@ -547,16 +711,13 @@ func (lv *LiveView) prepareHeldInput(target context.Context, viewer string, in L
 		if heldID.target != target {
 			continue
 		}
-		if release && heldID.key == id.key && heldID != id {
-			delete(state.held, id)
-			delete(state.pendingRelease, id)
-			return true, 0, 0, nil
-		}
 		if release && heldID == id {
 			continue
 		}
 		buttons |= buttonBits(held.Button)
-		mods |= keyModifier(held)
+		if heldID.viewer == viewer {
+			mods |= keyModifier(held) // a key that somebody else holds changes nothing here
+		}
 	}
 	if (in.Kind == "key_down" || in.Kind == "mouse_down") && id.key != "" {
 		if _, exists := state.held[id]; !exists && ownCount >= maxHeldInputsPerViewer {
@@ -564,6 +725,11 @@ func (lv *LiveView) prepareHeldInput(target context.Context, viewer string, in L
 		}
 		buttons |= buttonBits(in.Button)
 		mods |= keyModifier(in)
+		state.held[id] = LiveInput{SourceContext: in.SourceContext, Kind: in.Kind, Key: in.Key, Code: in.Code, KeyCode: in.KeyCode, Button: in.Button, X: in.X, Y: in.Y, HasXY: in.HasXY}
+		if in.SourceContext != nil && !state.sources[in.SourceContext] {
+			state.sources[in.SourceContext] = true
+			context.AfterFunc(in.SourceContext, func() { lv.releaseInputSource(in.SourceContext) })
+		}
 	}
 	return false, buttons, mods, nil
 }
@@ -573,18 +739,9 @@ func (lv *LiveView) recordHeldInput(target context.Context, viewer string, in Li
 	state := lv.inputStateLocked()
 	id := heldInputID{target: target, viewer: viewer, key: inputHoldKey(in), source: in.SourceContext}
 	switch in.Kind {
-	case "key_down", "mouse_down":
-		if id.key != "" {
-			state.held[id] = LiveInput{SourceContext: in.SourceContext, Kind: in.Kind, Key: in.Key, Code: in.Code, KeyCode: in.KeyCode, Button: in.Button, X: in.X, Y: in.Y, HasXY: in.HasXY}
-			if in.SourceContext != nil && !state.sources[in.SourceContext] {
-				state.sources[in.SourceContext] = true
-				context.AfterFunc(in.SourceContext, func() { lv.releaseInputSource(in.SourceContext) })
-			}
-		}
 	case "key_up", "mouse_up":
 		if confirmed {
-			delete(state.held, id)
-			delete(state.pendingRelease, id)
+			state.endHold(id)
 		} else if _, exists := state.held[id]; exists {
 			state.pendingRelease[id] = true
 		}
@@ -618,65 +775,66 @@ func (lv *LiveView) detachInput(viewer string) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), interactiveInputTimeout)
 	defer cancel()
-	err := acquireInputGate(ctx, state.gate)
-	if err == nil {
-		err = lv.flushPendingInput(ctx)
-		<-state.gate
-	}
-	if err != nil {
+	if err := lv.releaseDueInput(ctx, []string{viewer}); err != nil {
 		lv.reportInputCleanup(err)
+		return
 	}
+	lv.mu.Lock()
+	delete(state.gates, viewer)
+	lv.mu.Unlock()
 }
 
-// Tab notifications can originate from event callbacks. A single bounded worker
-// releases retired-target holds without blocking the browser's event reader.
+// Tab notifications can originate from event callbacks: what is held in the old tab is
+// let go of without blocking the browser's event reader.
 func (lv *LiveView) retireInputTarget(oldTarget, newTarget context.Context) {
 	lv.mu.Lock()
 	state := lv.inputStateLocked()
+	maps.DeleteFunc(state.retired, func(tab context.Context, _ bool) bool { return tab.Err() != nil })
+	maps.DeleteFunc(state.skipped, func(id heldInputID, _ bool) bool { return id.target.Err() != nil })
 	state.retired[oldTarget] = true
 	delete(state.retired, newTarget)
+	for id := range state.held {
+		if id.target == oldTarget {
+			state.pendingRelease[id] = true // also when the tab comes back before that
+		}
+	}
 	var cancels []context.CancelFunc
 	for request := range state.requests {
 		if request.target == oldTarget {
 			cancels = append(cancels, request.cancel)
 		}
 	}
-	start := !state.cleaning
-	state.cleaning = true
 	lv.mu.Unlock()
 	for _, cancel := range cancels {
 		cancel()
 	}
-	if !start {
+	lv.startInputCleanup()
+}
+
+// startInputCleanup lets go of every hold that is due. There is one bounded worker at
+// a time, and it ends when nothing is due any more.
+func (lv *LiveView) startInputCleanup() {
+	lv.mu.Lock()
+	defer lv.mu.Unlock()
+	state := lv.inputStateLocked()
+	if state.cleaning || len(state.viewersWith(state.dueLocked)) == 0 {
 		return
 	}
+	state.cleaning = true
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), interactiveInputTimeout)
 		defer cancel()
-		err := acquireInputGate(ctx, state.gate)
-		if err == nil {
-			for {
-				err = lv.flushPendingInput(ctx)
-				lv.mu.Lock()
-				pending := false
-				for id := range state.held {
-					if state.retired[id.target] || state.abandoned[id.viewer] || state.pendingRelease[id] {
-						pending = true
-						break
-					}
-				}
-				if err != nil || !pending {
-					state.cleaning = false
-					lv.mu.Unlock()
-					break
-				}
-				lv.mu.Unlock()
-			}
-			<-state.gate
-		} else {
+		var err error
+		for {
 			lv.mu.Lock()
-			state.cleaning = false
+			due := state.viewersWith(state.dueLocked)
+			if err != nil || len(due) == 0 {
+				state.cleaning = false
+				lv.mu.Unlock()
+				break
+			}
 			lv.mu.Unlock()
+			err = lv.releaseDueInput(ctx, due)
 		}
 		if err != nil {
 			lv.reportInputCleanup(err)
@@ -684,9 +842,10 @@ func (lv *LiveView) retireInputTarget(oldTarget, newTarget context.Context) {
 	}()
 }
 
-// flushPendingInput runs with the command gate held. Failed releases remain
-// pending for the next operation; they are surfaced rather than silently lost.
-func (lv *LiveView) flushPendingInput(ctx context.Context) error {
+// flushPendingInput runs with the gate of the viewer held and lets go of what is due
+// of theirs. Failed releases remain pending for the next operation; they are surfaced
+// rather than silently lost.
+func (lv *LiveView) flushPendingInput(ctx context.Context, viewer string) error {
 	for {
 		lv.mu.Lock()
 		state := lv.inputStateLocked()
@@ -694,18 +853,13 @@ func (lv *LiveView) flushPendingInput(ctx context.Context) error {
 		var held LiveInput
 		found := false
 		for candidate, value := range state.held {
-			if state.retired[candidate.target] || state.abandoned[candidate.viewer] || state.pendingRelease[candidate] || inputSourceEnded(candidate.source) {
+			if candidate.viewer == viewer && state.dueLocked(candidate) {
 				id, held, found = candidate, value, true
 				break
 			}
 		}
 		if !found {
-			clear(state.abandoned)
-			for target := range state.retired {
-				if target.Err() != nil {
-					delete(state.retired, target)
-				}
-			}
+			delete(state.abandoned, viewer)
 			lv.mu.Unlock()
 			return nil
 		}
@@ -790,8 +944,8 @@ func (in *LiveInput) observeTiming(stage string) {
 
 // --- moved from live.go 2026-09-15 ---
 
-// Input dispatches an attached viewer's event with a bounded lifetime. Human
-// viewers share input; the presentation-only control label is not a gate.
+// Input dispatches an attached viewer's event with a bounded lifetime. All
+// viewers and the agent share the tab.
 func (r *LiveViewRegistry) Input(sessionID, viewerID string, in LiveInput) error {
 	return r.InputContext(context.Background(), sessionID, viewerID, in)
 }
@@ -806,9 +960,8 @@ func (e *LiveInputError) Error() string { return e.err.Error() }
 func (e *LiveInputError) Unwrap() error { return e.err }
 
 const (
-	// LiveInputErrorBenign covers expected, high-frequency rejections: the
-	// viewer doesn't currently hold control (e.g. a stray event sent just
-	// after losing control) or the per-second rate limit was hit. These are
+	// LiveInputErrorBenign covers expected, high-frequency rejections: people may
+	// only watch here, or the per-second rate limit was hit. These are
 	// routine and NOT worth a status frame — the previous behavior (Debug
 	// log only, no status frame) is preserved for this kind.
 	LiveInputErrorBenign LiveInputErrorKind = iota
@@ -833,27 +986,13 @@ func benignInputError(format string, args ...any) error {
 	return &LiveInputError{Kind: LiveInputErrorBenign, err: fmt.Errorf(format, args...)}
 }
 
-// ErrViewerNotController is the specific benign rejection meaning "this
-// viewer sent input but does not hold the session's control lock".
-//
-// 2026-07-30 UAT — why this needs to be distinguishable from every other
-// benign rejection: it is the only one that indicates the CLIENT'S BELIEF IS
-// WRONG rather than that the input was merely unwanted. A rate-limit
-// rejection is self-correcting (slow down and the next event lands); this
-// one never self-corrects, because the client goes on believing it is
-// driving and the server goes on discarding everything it sends. The
-// operator hit exactly that: the panel read "You're driving" while 448
-// consecutive inputs were rejected and silently dropped at debug level.
-// Callers use IsNotControllerLiveInputError to detect it and push the
-// authoritative control state back to that viewer so the UI can correct
-// itself. See pkg/gateway/browser_webrtc.go's data-channel input handler.
-var ErrViewerNotController = errors.New("browser live: viewer does not hold control of this session")
+// ErrWatchOnly refuses input while the settings let people only watch the browser
+// (tools.browser.take_control_enabled is false). The panel knows it from
+// browser_status.watch_only.
+var ErrWatchOnly = errors.New("browser live: people can only watch this browser")
 
-// IsNotControllerLiveInputError reports whether err is the "viewer does not
-// hold control" rejection — see ErrViewerNotController.
-func IsNotControllerLiveInputError(err error) bool {
-	return errors.Is(err, ErrViewerNotController)
-}
+// WatchOnly reports whether people may only watch the browser and not use it.
+func (r *LiveViewRegistry) WatchOnly() bool { return !r.mgr.cfg.TakeControlEnabled }
 
 func realInputError(format string, args ...any) error {
 	return &LiveInputError{Kind: LiveInputErrorReal, err: fmt.Errorf(format, args...)}
@@ -889,9 +1028,8 @@ func isCoalescibleInputKind(kind string) bool {
 // into two budgets by event kind, because a single shared one made the limiter
 // itself a source of the bug it was meant to be neutral about.
 //
-// The budget is per SESSION, not per connection — and since the exclusive
-// controller lock was removed (2026-08-03) so a human and the agent can drive
-// together, several senders now draw from it concurrently. Under one shared
+// The budget is per SESSION, not per connection — and since
+// several people can use the browser together, several senders now draw from it concurrently. Under one shared
 // counter a sustained pointer stream could consume the whole allowance and the
 // NEXT mouse_up would be refused. A dropped mouse_move is self-healing (the
 // following one supersedes it); a dropped mouse_up is not — the remote page
