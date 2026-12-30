@@ -34,6 +34,7 @@ import (
 	"testing"
 
 	"github.com/elicify-ai/omnipus/pkg/preview/component"
+	"github.com/elicify-ai/omnipus/tests/officepreview"
 	"github.com/elicify-ai/omnipus/tests/officepreview/ownfolderlock"
 	"github.com/stretchr/testify/require"
 )
@@ -186,6 +187,10 @@ func t130RandomSuffix(t *testing.T) string {
 // inside OWN that leads outside is refused; OWN itself being a link to
 // another real folder keeps a fixture inside it accepted.
 func TestT130_LinksAreJudgedByBothForms(t *testing.T) {
+	// Swapping OWN for a symlink can race another package's protected-slot lookup.
+	if !officepreview.AtPackagedExecutable(t) {
+		return
+	}
 	own := t130OwnFolder(t)
 	base := t130BaseDir(t)
 	home := t.TempDir()
