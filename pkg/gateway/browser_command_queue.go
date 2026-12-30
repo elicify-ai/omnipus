@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/elicify-ai/omnipus/pkg/api/generated"
-	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/gorilla/websocket"
 )
 
@@ -143,7 +142,7 @@ func notifyDiscardedBrowserCommands(jobs []browserCommand) {
 	}
 }
 
-func (h *BrowserWSHandler) dispatchBrowserCommand(wc *browserWSConn, state *browserConnState, viewerID, userID string, data []byte, typ string, cfg *config.Config, arrival ...time.Time) {
+func (h *BrowserWSHandler) dispatchBrowserCommand(wc *browserWSConn, state *browserConnState, viewerID string, data []byte, typ string, arrival ...time.Time) {
 	attachment := state.commandAttachment()
 	var in generated.BrowserInputFrame
 	if typ == string(generated.WsFrameTypeBrowserInput) {
@@ -185,7 +184,7 @@ func (h *BrowserWSHandler) dispatchBrowserCommand(wc *browserWSConn, state *brow
 			case string(generated.WsFrameTypeBrowserInput):
 				h.handleInputContext(commandCtx, wc, state, attachment, viewerID, data, probe)
 			case string(generated.WsFrameTypeBrowserControl):
-				h.handleControlContext(commandCtx, wc, state, attachment, viewerID, userID, data, cfg)
+				h.handleControlContext(commandCtx, wc, state, attachment, viewerID, data)
 			case string(generated.WsFrameTypeBrowserTabAction):
 				h.handleTabActionContext(commandCtx, wc, state, attachment, viewerID, data)
 			}
