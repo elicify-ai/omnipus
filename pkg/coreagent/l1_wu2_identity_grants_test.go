@@ -129,12 +129,7 @@ func TestL1WU2OmnipusPolicies_ExactSupportSetAndNoPerAgentAsk(t *testing.T) {
 			if slices.Contains(support, name) {
 				godWant = "allow"
 			}
-			// Channels FR-033/036, Q22 B: this single tool bypasses the floor;
-			// all previously supported tools retain their original God Mode oracle.
-			if name == "set_channel_outbound" {
-				godWant = "ask"
-			}
-			assert.Equal(t, godWant, tools.ResolveEffectivePolicy(pc, name), "FR-023 plus channels FR-036: only set_channel_outbound always asks")
+			assert.Equal(t, godWant, tools.ResolveEffectivePolicy(pc, name), "FR-023 plus channels FR-036: active God Mode lifts ordinary Ask for supported tools; only Deny stays")
 			pc.GodMode = false
 		})
 	}
@@ -215,7 +210,7 @@ func TestL1WU2SecretAndManagementGrants_AllNativeRolesAndCustomMain(t *testing.T
 		customCfg := config.DefaultConfig()
 		customCfg.Agents.List = []config.AgentConfig{{ID: "q4-custom", Type: config.AgentTypeCustom, Tools: custom}}
 		customPolicy, _ := tools.BuildFallbackPolicyCfg(customCfg, "q4-custom")
-		assert.Equal(t, "ask", tools.ResolveEffectivePolicy(customPolicy, "set_channel_outbound"), "Q4: custom chat agents always ask, not management Deny")
+		assert.Equal(t, "ask", tools.ResolveEffectivePolicy(customPolicy, "set_channel_outbound"), "Q4: custom chat agents start on Ask by default, not management Deny")
 		assert.Equal(t, config.ToolPolicyAsk, custom.Builtin.Policies["edit_skill"], "r15 §10 Main editing")
 		assert.Equal(t, config.ToolPolicyAllow, custom.Builtin.Policies["get_skill"], "r15 §10 read access")
 		for _, retired := range []string{"create_skill", "remove_skill"} {
