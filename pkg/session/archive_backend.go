@@ -64,12 +64,13 @@ import (
 const archiveBackendMetaFile = "backend_meta.json"
 
 // archiveBackend is the archive-backed session store. It is safe for concurrent
-// use; one backend-level mutex serializes its read-modify-write operations, and
-// each ArchiveDayStore serializes its own file writes.
+// use; each chat has its own gate for read-modify-write operations.
 type archiveBackend struct {
-	mu      sync.Mutex
-	baseDir string
-	stores  map[string]*ArchiveDayStore
+	registry sync.Mutex
+	kept     keptWindows
+	gates    sync.Map
+	baseDir  string
+	stores   map[string]*ArchiveDayStore
 	// provider, when set, hands out the one ArchiveDayStore per session id that
 	// the owning UnifiedStore shares with its transcript writers.
 	provider func(sessionID string) (*ArchiveDayStore, error)
@@ -92,6 +93,8 @@ func (b *archiveBackend) store(key string) (*ArchiveDayStore, error) {
 	if b.provider != nil {
 		return b.provider(id)
 	}
+	b.registry.Lock()
+	defer b.registry.Unlock()
 	if s, ok := b.stores[id]; ok {
 		return s, nil
 	}
@@ -110,6 +113,21 @@ func (b *archiveBackend) store(key string) (*ArchiveDayStore, error) {
 // (a plain session id, a chat-scoped key, or a compound key that merely contains
 // ":session:" in a non-canonical position) is left unchanged. This uses the same
 // strict parser as steering.go's sessionIDFromScopeKey.
+func (b *archiveBackend) chatGate(key string) *sync.Mutex {
+	id := owningSessionID(key)
+	if gate, loaded := b.gates.Load(id); loaded {
+		if mu, ok := gate.(*sync.Mutex); ok {
+			return mu
+		}
+	}
+	gate, _ := b.gates.LoadOrStore(id, &sync.Mutex{})
+	mu, ok := gate.(*sync.Mutex)
+	if !ok {
+		panic("archive backend: invalid chat gate")
+	}
+	return mu
+}
+
 func owningSessionID(key string) string {
 	parsed := routing.ParseAgentSessionKey(key)
 	if parsed == nil {
@@ -192,8 +210,9 @@ func (b *archiveBackend) ReadArchive(_ context.Context, key string) ([]memory.Ar
 
 // Projection returns the persisted projection state.
 func (b *archiveBackend) Projection(key string) memory.ProjectionMeta {
-	b.mu.Lock()
-	defer b.mu.Unlock()
+	gate := b.chatGate(key)
+	gate.Lock()
+	defer gate.Unlock()
 	meta, err := b.loadMetaLocked(key)
 	if err != nil {
 		slog.Error("archive_backend: get projection", "key", key, "error", err)
@@ -229,8 +248,17 @@ func (b *archiveBackend) SetProjectionState(key string, pk memory.ProjectionKey,
 		slog.Error("archive_backend: set projection", "key", key, "error", err)
 		return err
 	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
+	gate := b.chatGate(key)
+	gate.Lock()
+	defer gate.Unlock()
+	return b.setProjectionLocked(key, pk, state, nil)
+}
+
+func (b *archiveBackend) setProjectionLocked(key string, pk memory.ProjectionKey, state memory.ProjectionState, batch *chatSaveBatch) error {
+	store, err := b.store(key)
+	if err != nil {
+		return err
+	}
 	meta, err := b.loadMetaLocked(key)
 	if err != nil {
 		slog.Error("archive_backend: set projection: read meta", "key", key, "error", err)
@@ -242,7 +270,7 @@ func (b *archiveBackend) SetProjectionState(key string, pk memory.ProjectionKey,
 		pm.SourceRunes[pk] = 0
 	}
 	meta.Projection = metaFromProjection(pm)
-	if err := b.saveMetaLocked(key, meta); err != nil {
+	if err := b.stageMetaLocked(store, meta, batch); err != nil {
 		slog.Error("archive_backend: set projection: write meta", "key", key, "error", err)
 		return err
 	}
@@ -270,8 +298,13 @@ func (b *archiveBackend) commitWindow(ctx context.Context, key string, before, a
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
+	gate := b.chatGate(key)
+	gate.Lock()
+	defer gate.Unlock()
+	return b.commitWindowLocked(key, before, after, restore, nil)
+}
+
+func (b *archiveBackend) commitWindowLocked(key string, before, after memory.WindowState, restore bool, batch *chatSaveBatch) error {
 	store, err := b.store(key)
 	if err != nil {
 		return err
@@ -306,7 +339,7 @@ func (b *archiveBackend) commitWindow(ctx context.Context, key string, before, a
 	meta.ClearFloor = after.ClearFloor
 	meta.AnchorLine = cloneIntPtr(after.AnchorLine)
 	meta.Projection = metaFromProjection(after.Projection)
-	if err := b.saveMetaLocked(key, meta); err != nil {
+	if err := b.stageMetaLocked(store, meta, batch); err != nil {
 		return err
 	}
 	return nil
@@ -319,8 +352,13 @@ func (b *archiveBackend) RollbackWindow(ctx context.Context, key string, start m
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
+	gate := b.chatGate(key)
+	gate.Lock()
+	defer gate.Unlock()
+	return b.rollbackWindowLocked(key, start, nil)
+}
+
+func (b *archiveBackend) rollbackWindowLocked(key string, start memory.WindowState, batch *chatSaveBatch) error {
 	store, err := b.store(key)
 	if err != nil {
 		return err
@@ -342,7 +380,7 @@ func (b *archiveBackend) RollbackWindow(ctx context.Context, key string, start m
 	meta.ClearFloor = start.ClearFloor
 	meta.AnchorLine = cloneIntPtr(start.AnchorLine)
 	meta.Projection = metaFromProjection(start.Projection)
-	return b.saveMetaLocked(key, meta)
+	return b.stageMetaLocked(store, meta, batch)
 }
 
 // --- bounded window surface (U2 caller-migration step 1) ---
@@ -354,9 +392,10 @@ func (b *archiveBackend) WindowView(ctx context.Context, key string) (WindowView
 	if err := ctx.Err(); err != nil {
 		return WindowView{}, err
 	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.viewLocked(key)
+	gate := b.chatGate(key)
+	gate.Lock()
+	defer gate.Unlock()
+	return b.viewLocked(key, nil)
 }
 
 // AppendModelMessage is the checked model append: the producer chooses the
@@ -368,13 +407,18 @@ func (b *archiveBackend) AppendModelMessage(ctx context.Context, key string, in 
 	if err := ctx.Err(); err != nil {
 		return ModelSlot{}, WindowView{}, err
 	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	slot, err := b.appendModelLocked(key, in)
+	gate := b.chatGate(key)
+	gate.Lock()
+	defer gate.Unlock()
+	return b.appendModelAndViewLocked(key, in, nil)
+}
+
+func (b *archiveBackend) appendModelAndViewLocked(key string, in ModelAppend, batch *chatSaveBatch) (ModelSlot, WindowView, error) {
+	slot, err := b.appendModelLocked(key, in, batch)
 	if err != nil {
 		return ModelSlot{}, WindowView{}, err
 	}
-	view, err := b.viewLocked(key)
+	view, err := b.viewLocked(key, batch)
 	if err != nil {
 		return ModelSlot{}, WindowView{}, err
 	}
@@ -398,8 +442,13 @@ func (b *archiveBackend) placeSavedInput(ctx context.Context, key string, source
 	if err := ctx.Err(); err != nil {
 		return ModelSlot{}, WindowView{}, err
 	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
+	gate := b.chatGate(key)
+	gate.Lock()
+	defer gate.Unlock()
+	return b.placeSavedInputLocked(key, source, fromOrdinal, nil)
+}
+
+func (b *archiveBackend) placeSavedInputLocked(key string, source ArchiveAddress, fromOrdinal int, batch *chatSaveBatch) (ModelSlot, WindowView, error) {
 	store, err := b.store(key)
 	if err != nil {
 		return ModelSlot{}, WindowView{}, err
@@ -433,19 +482,19 @@ func (b *archiveBackend) placeSavedInput(ctx context.Context, key string, source
 	if err != nil {
 		return ModelSlot{}, WindowView{}, err
 	}
-	addr, row, err := store.AppendIndexed(rec)
+	addr, row, err := b.appendWindowRecord(store, rec, batch)
 	if err != nil {
 		return ModelSlot{}, WindowView{}, err
 	}
 	meta.Count = row.Ordinal + 1
-	if saveErr := b.saveMetaLocked(key, meta); saveErr != nil {
+	if saveErr := b.stageMetaLocked(store, meta, batch); saveErr != nil {
 		return ModelSlot{}, WindowView{}, saveErr
 	}
 	msg, err := DecodeModelPayload(*src.ModelMessage)
 	if err != nil {
 		return ModelSlot{}, WindowView{}, err
 	}
-	view, err := b.viewLocked(key)
+	view, err := b.viewLocked(key, batch)
 	if err != nil {
 		return ModelSlot{}, WindowView{}, err
 	}
@@ -460,8 +509,9 @@ func (b *archiveBackend) ReadModelSlots(ctx context.Context, key string, from, t
 	if from < 0 || to < from {
 		return fmt.Errorf("archive_backend: archive_range must have 0 <= from <= to, got [%d,%d]", from, to)
 	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
+	gate := b.chatGate(key)
+	gate.Lock()
+	defer gate.Unlock()
 	store, err := b.store(key)
 	if err != nil {
 		return err
@@ -501,8 +551,9 @@ const scanChunk = 128
 // explicit recall read: it walks the index in chunks and loads one slot at a
 // time, never materializing the archive.
 func (b *archiveBackend) ScanArchive(ctx context.Context, key string, fn func(idx int, msg memory.ArchivedMessage) bool) error {
-	b.mu.Lock()
-	defer b.mu.Unlock()
+	gate := b.chatGate(key)
+	gate.Lock()
+	defer gate.Unlock()
 	store, err := b.store(key)
 	if err != nil {
 		return err
@@ -543,9 +594,10 @@ func (b *archiveBackend) ScanArchiveRange(ctx context.Context, key string, from,
 
 // ScanEvictedArchive streams the evicted prefix (ordinals below Skip).
 func (b *archiveBackend) ScanEvictedArchive(ctx context.Context, key string, fn func(int, []byte, memory.ArchivedMessage) error) (int, error) {
-	b.mu.Lock()
+	gate := b.chatGate(key)
+	gate.Lock()
 	meta, err := b.loadMetaLocked(key)
-	b.mu.Unlock()
+	gate.Unlock()
 	if err != nil {
 		return 0, err
 	}
@@ -563,13 +615,14 @@ func (b *archiveBackend) ScanEvictedArchive(ctx context.Context, key string, fn 
 // assistant found among the window's rows. The explicit AppendModelMessage seam
 // is the replacement; this stays until every producer has moved to it.
 func (b *archiveBackend) appendMessage(key string, msg providers.Message) error {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	_, err := b.appendLegacyLocked(key, msg)
+	gate := b.chatGate(key)
+	gate.Lock()
+	defer gate.Unlock()
+	_, err := b.appendLegacyLocked(key, msg, nil)
 	return err
 }
 
-func (b *archiveBackend) appendLegacyLocked(key string, msg providers.Message) (ModelSlot, error) {
+func (b *archiveBackend) appendLegacyLocked(key string, msg providers.Message, batch *chatSaveBatch) (ModelSlot, error) {
 	in := ModelAppend{
 		Message:        msg,
 		ViewMembership: ViewMembershipModel,
@@ -582,7 +635,7 @@ func (b *archiveBackend) appendLegacyLocked(key string, msg providers.Message) (
 		}
 		in.ToolResultFor = &issuer
 	}
-	return b.appendModelLocked(key, in)
+	return b.appendModelLocked(key, in, batch)
 }
 
 // issuerAddrLocked finds the assistant record that issued callID among the
@@ -619,8 +672,8 @@ func (b *archiveBackend) issuerAddrLocked(key, callID string) (ArchiveAddress, e
 }
 
 // appendModelLocked appends one checked model message and publishes its ordinal.
-// b.mu must be held.
-func (b *archiveBackend) appendModelLocked(key string, in ModelAppend) (ModelSlot, error) {
+// the chat gate must be held.
+func (b *archiveBackend) appendModelLocked(key string, in ModelAppend, batch *chatSaveBatch) (ModelSlot, error) {
 	if err := in.validate(); err != nil {
 		return ModelSlot{}, err
 	}
@@ -632,7 +685,7 @@ func (b *archiveBackend) appendModelLocked(key string, in ModelAppend) (ModelSlo
 	if err != nil {
 		return ModelSlot{}, err
 	}
-	addr, row, err := store.AppendIndexed(rec)
+	addr, row, err := b.appendWindowRecord(store, rec, batch)
 	if err != nil {
 		return ModelSlot{}, err
 	}
@@ -644,17 +697,34 @@ func (b *archiveBackend) appendModelLocked(key string, in ModelAppend) (ModelSlo
 		return ModelSlot{}, err
 	}
 	meta.Count = row.Ordinal + 1
-	if err := b.saveMetaLocked(key, meta); err != nil {
+	if err := b.stageMetaImageLocked(store, meta, batch); err != nil {
+		b.kept.drop(store)
 		return ModelSlot{}, err
 	}
-	return ModelSlot{Ordinal: row.Ordinal, Addr: addr, Message: in.Message, TS: row.TS, UserTurn: row.UserTurn}, nil
+	slot := ModelSlot{Ordinal: row.Ordinal, Addr: addr, Message: in.Message, TS: row.TS, UserTurn: row.UserTurn}
+	if batch != nil {
+		if growErr := b.growKeptWindow(store, slot, rec, batch.archiveBytes); growErr != nil {
+			return ModelSlot{}, growErr
+		}
+	}
+	return slot, nil
 }
 
-// viewLocked builds the bounded WindowView. b.mu must be held.
-func (b *archiveBackend) viewLocked(key string) (WindowView, error) {
+// viewLocked builds the bounded WindowView. the chat gate must be held.
+func (b *archiveBackend) viewLocked(key string, batch *chatSaveBatch) (WindowView, error) {
 	store, err := b.store(key)
 	if err != nil {
 		return WindowView{}, err
+	}
+	var charge *windowCharge
+	var epoch uint64
+	if batch != nil {
+		kept, token, found := b.kept.get(store)
+		if found {
+			return cloneKeptView(kept.view), nil
+		}
+		epoch = token
+		charge = &windowCharge{}
 	}
 	meta, err := b.loadMetaLocked(key)
 	if err != nil {
@@ -664,12 +734,8 @@ func (b *archiveBackend) viewLocked(key string) (WindowView, error) {
 	if err != nil {
 		return WindowView{}, err
 	}
-	if meta.Count != n {
-		meta.Count = n
-		if saveErr := b.saveMetaLocked(key, meta); saveErr != nil {
-			return WindowView{}, saveErr
-		}
-	}
+	repairCount := meta.Count != n
+	meta.Count = n
 	if meta.Skip < 0 || meta.Skip > n {
 		return WindowView{}, errors.New("archive_backend: invalid context window cursor")
 	}
@@ -698,14 +764,14 @@ func (b *archiveBackend) viewLocked(key string) (WindowView, error) {
 		if retractedOrdinal(meta.Retracted, row.Ordinal) {
 			continue
 		}
-		slot, _, err := loadSlot(store, row)
+		slot, _, err := loadChargedSlot(store, row, charge)
 		if err != nil {
 			return WindowView{}, err
 		}
 		view.Live = append(view.Live, slot)
 	}
 	if meta.Skip > 0 {
-		lead, err := b.leadLocked(store, meta.Skip)
+		lead, err := b.leadLocked(store, meta.Skip, charge)
 		if err != nil {
 			return WindowView{}, err
 		}
@@ -716,11 +782,25 @@ func (b *archiveBackend) viewLocked(key string) (WindowView, error) {
 		if err != nil {
 			return WindowView{}, err
 		}
-		slot, _, err := loadSlot(store, arows[0])
+		slot, _, err := loadChargedSlot(store, arows[0], charge)
 		if err != nil {
 			return WindowView{}, err
 		}
 		view.Anchor = &slot
+	}
+	if repairCount {
+		// Confirm the replacement before publishing it. Neither the cursor nor
+		// protected exclusions and projections are inferred from the row count.
+		if batch == nil {
+			if err := b.writeMetaLocked(key, meta, fileutil.WriteFileAtomicSyncDir); err != nil {
+				return WindowView{}, err
+			}
+		} else if err := b.stageMetaImageLocked(store, meta, batch); err != nil {
+			return WindowView{}, err
+		}
+	}
+	if charge != nil && charge.bytes <= keptWindowChatLimit {
+		b.kept.keep(store, epoch, keptWindow{view: cloneKeptView(view), bytes: charge.bytes})
 	}
 	return view, nil
 }
@@ -729,7 +809,7 @@ func (b *archiveBackend) viewLocked(key string) (WindowView, error) {
 // directly before skip, back to and including the nearest user or assistant slot
 // (at most leadLimit). The walk uses index rows only; only the slots it keeps are
 // loaded.
-func (b *archiveBackend) leadLocked(store *ArchiveDayStore, skip int) ([]ModelSlot, error) {
+func (b *archiveBackend) leadLocked(store *ArchiveDayStore, skip int, charge *windowCharge) ([]ModelSlot, error) {
 	lo := max(0, skip-leadLimit)
 	rows, err := store.readOrdinalRows(lo, skip)
 	if err != nil {
@@ -755,7 +835,7 @@ func (b *archiveBackend) leadLocked(store *ArchiveDayStore, skip int) ([]ModelSl
 		if !ok {
 			continue
 		}
-		slot, _, err := loadSlot(store, row)
+		slot, _, err := loadChargedSlot(store, row, charge)
 		if err != nil {
 			return nil, err
 		}
@@ -767,8 +847,9 @@ func (b *archiveBackend) leadLocked(store *ArchiveDayStore, skip int) ([]ModelSl
 // payloadLines enumerates this session's model slots as content lines, in
 // ordinal order. It is an explicit full read (recall, tests, the dense snapshot).
 func (b *archiveBackend) payloadLines(key string) ([]payloadLine, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
+	gate := b.chatGate(key)
+	gate.Lock()
+	defer gate.Unlock()
 	return b.payloadLinesLocked(key)
 }
 
@@ -799,6 +880,14 @@ func (b *archiveBackend) payloadLinesLocked(key string) ([]payloadLine, error) {
 // loadSlot reads one slot's record (following a model_ref to its source) and
 // decodes its message. raw is the literal stored model_message JSON.
 func loadSlot(store *ArchiveDayStore, row ordinalRow) (ModelSlot, []byte, error) {
+	slot, raw, err := loadChargedSlot(store, row, nil)
+	if err != nil {
+		return ModelSlot{}, nil, err
+	}
+	return slot, literalModelMessage(raw), nil
+}
+
+func loadChargedSlot(store *ArchiveDayStore, row ordinalRow, charge *windowCharge) (ModelSlot, []byte, error) {
 	raw, rec, err := store.ReadAtRaw(row.content())
 	if err != nil {
 		return ModelSlot{}, nil, fmt.Errorf("window: read model slot %d: %w", row.Ordinal, err)
@@ -810,8 +899,9 @@ func loadSlot(store *ArchiveDayStore, row ordinalRow) (ModelSlot, []byte, error)
 	if err != nil {
 		return ModelSlot{}, nil, fmt.Errorf("window: decode model slot %d: %w", row.Ordinal, err)
 	}
+	charge.add(row.content(), len(raw))
 	return ModelSlot{Ordinal: row.Ordinal, Addr: row.Slot, Message: msg, TS: row.TS, UserTurn: row.UserTurn,
-		Origin: rec.ModelOrigin}, literalModelMessage(raw), nil
+		Origin: rec.ModelOrigin}, raw, nil
 }
 
 func clampSkip(skip, n int) int {
@@ -839,6 +929,9 @@ func (b *archiveBackend) loadMetaLocked(key string) (archiveBackendMeta, error) 
 	if err != nil {
 		return archiveBackendMeta{}, err
 	}
+	if store.windowImage != nil {
+		return *store.windowImage, nil
+	}
 	data, err := os.ReadFile(filepath.Join(store.dir(), archiveBackendMetaFile))
 	if errors.Is(err, fs.ErrNotExist) {
 		return archiveBackendMeta{}, nil
@@ -853,7 +946,36 @@ func (b *archiveBackend) loadMetaLocked(key string) (archiveBackendMeta, error) 
 	return m, nil
 }
 
+func (b *archiveBackend) appendWindowRecord(store *ArchiveDayStore, rec ArchiveRecord, batch *chatSaveBatch) (ArchiveAddress, *ordinalRow, error) {
+	if batch == nil {
+		return store.AppendIndexed(rec)
+	}
+	return store.appendIndexed(rec, batch)
+}
+
+func (b *archiveBackend) stageMetaLocked(store *ArchiveDayStore, m archiveBackendMeta, batch *chatSaveBatch) error {
+	b.kept.drop(store)
+	return b.stageMetaImageLocked(store, m, batch)
+}
+
+func (b *archiveBackend) stageMetaImageLocked(store *ArchiveDayStore, m archiveBackendMeta, batch *chatSaveBatch) error {
+	if batch == nil {
+		return b.saveMetaLocked(store.sessionID, m)
+	}
+	data, err := json.Marshal(m)
+	if err != nil {
+		return err
+	}
+	store.windowImage = &m
+	batch.image = data
+	return nil
+}
+
 func (b *archiveBackend) saveMetaLocked(key string, m archiveBackendMeta) error {
+	return b.writeMetaLocked(key, m, fileutil.WriteFileAtomic)
+}
+
+func (b *archiveBackend) writeMetaLocked(key string, m archiveBackendMeta, write func(string, []byte, os.FileMode) error) error {
 	store, err := b.store(key)
 	if err != nil {
 		return err
@@ -866,9 +988,10 @@ func (b *archiveBackend) saveMetaLocked(key string, m archiveBackendMeta) error 
 	if err != nil {
 		return fmt.Errorf("archive_backend: encode meta: %w", err)
 	}
-	if err := fileutil.WriteFileAtomic(filepath.Join(dir, archiveBackendMetaFile), data, 0o600); err != nil {
+	if err := write(filepath.Join(dir, archiveBackendMetaFile), data, 0o600); err != nil {
 		return fmt.Errorf("archive_backend: write meta: %w", err)
 	}
+	store.windowImage = nil
 	return nil
 }
 
