@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -40,6 +41,10 @@ const (
 	rootCall2305     = "crash-root-delete"
 	leafCall2305     = "crash-leaf-write"
 	leafFile2305     = "restart-approval-probe.txt"
+	// Two minutes leave room for the full 70-second process shutdown and a
+	// separate boot before the unchanged, next stored Calendar occurrence.
+	restartRecurrenceRule2305 = "FREQ=MINUTELY;INTERVAL=2"
+	restartRecurrenceStep2305 = 2 * time.Minute
 )
 
 // not-wire-format: private subprocess receipt derived from live and persisted state.
@@ -247,21 +252,29 @@ func TestRestart_OrdinaryStopKeepsNextRecurrenceWithoutACard(t *testing.T) {
 		stop := make(chan os.Signal, 1)
 		signal.Notify(stop, syscall.SIGTERM)
 		defer signal.Stop(stop)
-		provider := &t8OnceReplayProvider{block: true}
-		h, shutdown := bootRestartGateway2305(t, dir, provider, nil)
+		provider := newRestartHeldTask2305()
+		h, shutdown := bootRestartGatewayWithDrain2305(t, dir, provider, nil, true)
 		id := createRestartTask2305(t, h, "Keep the next planned execution")
-		at := armRestartRecurring2305(t, h, id, "FREQ=MINUTELY")
-		require.Eventually(t, func() bool { return provider.calls.Load() == 1 }, cancelTestTurnStartDeadline, 10*time.Millisecond,
-			"first Calendar occurrence must reach the held model")
+		provider.taskID.Store(&id)
+		at := armRestartRecurring2305(t, h, id, restartRecurrenceRule2305)
+		opened := provider.awaitEntry(t, cancelTestTurnStartDeadline)
 		requireNoRestartCards2305(t, h.reg)
 		m := writeRestartReady2305(t, dir, h, id, at, nil)
+		require.Equal(t, m.RunChat, opened.chat, "the held request belongs to the original run")
+		current, err := h.api.taskStore.Get(id)
+		require.NoError(t, err)
+		next, ok := task.TriggerNextOccurrence(current.Trigger, at)
+		require.True(t, ok, "the original schedule has a next date before any restart")
+		require.Equal(t, time.UnixMilli(at).Add(restartRecurrenceStep2305).UnixMilli(), next)
 		require.Equal(t, syscall.SIGTERM, <-stop, "the parent stops the whole process, not the task")
+		require.EqualValues(t, 1, provider.inFlight.Load(), "the original model request is still open when SIGTERM arrives")
+		require.EqualValues(t, 1, provider.calls.Load(), "the original model was called only once when SIGTERM arrives")
+		t.Log("ordinary SIGTERM received while the original model request was open")
 		shutdown()
 		runs, err := h.api.taskStore.ListRuns(id)
 		require.NoError(t, err)
-		require.Len(t, runs, 1, "no second run can start during the shutdown")
+		require.Len(t, runs, 1, "no second run may start during shutdown")
 		require.Equal(t, m.RunID, runs[0].RunID)
-		require.False(t, runs[0].IsOpen(), "the graceful path closes the original run before process exit")
 	case "verify":
 		verifyNextRecurrence2305(t, restartHomeDir2305(t))
 	default:
@@ -269,17 +282,87 @@ func TestRestart_OrdinaryStopKeepsNextRecurrenceWithoutACard(t *testing.T) {
 	}
 }
 
+type restartModelEntry2305 struct {
+	chat string
+	at   time.Time
+}
+
+// Track only the task's calls. The main-chat restart notice can call this
+// provider too; it is not a replay of the scheduled occurrence.
+type restartHeldTask2305 struct {
+	taskID   atomic.Pointer[string]
+	calls    atomic.Int32
+	inFlight atomic.Int32
+	entered  chan restartModelEntry2305
+}
+
+func newRestartHeldTask2305() *restartHeldTask2305 {
+	return &restartHeldTask2305{entered: make(chan restartModelEntry2305, 1)}
+}
+
+func (*restartHeldTask2305) GetDefaultModel() string { return "restart-held-task-fixture" }
+
+func (p *restartHeldTask2305) Chat(ctx context.Context, _ []providers.Message, _ []providers.ToolDefinition, _ string, _ map[string]any) (*providers.LLMResponse, error) {
+	id := p.taskID.Load()
+	if id == nil || tools.ToolRunningTaskID(ctx) != *id {
+		return &providers.LLMResponse{Content: "Restart notification observed."}, nil
+	}
+	p.inFlight.Add(1)
+	defer p.inFlight.Add(-1)
+	if p.calls.Add(1) == 1 {
+		p.entered <- restartModelEntry2305{chat: tools.ToolTranscriptSessionID(ctx), at: time.Now()}
+	}
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+func (p *restartHeldTask2305) awaitEntry(t *testing.T, timeout time.Duration) restartModelEntry2305 {
+	t.Helper()
+	select {
+	case entry := <-p.entered:
+		return entry
+	case <-time.After(timeout):
+		t.Fatal("the real scheduler did not deliver the task to its held model")
+		return restartModelEntry2305{}
+	}
+}
+
+func requireRecoveredOrdinaryRun2305(t *testing.T, store *task.Store, m restartReceipt2305) {
+	t.Helper()
+	runs, err := store.ListRuns(m.TaskID)
+	require.NoError(t, err)
+	require.Len(t, runs, 1, "boot must not create another record of the old occurrence")
+	old := runs[0]
+	require.Equal(t, m.RunID, old.RunID)
+	require.Equal(t, m.RunChat, old.SessionID)
+	require.False(t, old.IsOpen(), "the restarted process must close the original run before the next date")
+	require.Equal(t, task.StatusFailed, old.Status)
+	require.Equal(t, task.RunKindScheduled, old.Kind)
+	require.NotNil(t, old.OccurrenceMs)
+	require.Equal(t, m.FirstAt, *old.OccurrenceMs)
+	current, err := store.Get(m.TaskID)
+	require.NoError(t, err)
+	require.Equal(t, task.StatusFailed, current.Status)
+	require.Zero(t, current.AttemptCount, "restart consumes no attempt")
+	const reason = "Omnipus restarted before this task was finished, so the task was stopped. Start it again to run it from the beginning."
+	require.Equal(t, reason, current.Result, "the task gives the base restart reason without naming an approval")
+}
+
 func verifyNextRecurrence2305(t *testing.T, dir string) {
 	t.Helper()
 	m := readRestartReady2305(t, dir)
 	require.NotEqual(t, m.PID, os.Getpid(), "verification is a second process")
-	next := time.UnixMilli(m.FirstAt).Add(time.Minute) // Exact next FREQ=MINUTELY UTC instant.
-	provider := &t8OnceReplayProvider{block: true}
+	next := time.UnixMilli(m.FirstAt).Add(restartRecurrenceStep2305)
+	provider := newRestartHeldTask2305()
+	provider.taskID.Store(&m.TaskID)
 	h, _ := bootRestartGateway2305(t, dir, provider, nil)
 	require.True(t, time.Now().Before(next), "instrument: reboot must finish before the next Calendar instant")
+	requireRecoveredOrdinaryRun2305(t, h.api.taskStore, m)
+	requireNoRestartCards2305(t, h.reg)
 	require.Zero(t, provider.calls.Load(), "boot must not replay the prior occurrence")
-	require.Eventually(t, func() bool { return provider.calls.Load() >= 1 }, time.Until(next)+cancelTestTurnStartDeadline,
-		10*time.Millisecond, "the unmodified production scheduler must deliver the next occurrence after restart")
+	t.Log("new process recovered the original failed run before the next Calendar date")
+	entry := provider.awaitEntry(t, time.Until(next)+cancelTestTurnStartDeadline)
+	require.False(t, entry.at.Before(next), "the task's model was not called before the next date")
 	require.EqualValues(t, 1, provider.calls.Load(), "only the next scheduled occurrence reaches the model")
 	runs, err := h.api.taskStore.ListRuns(m.TaskID)
 	require.NoError(t, err)
@@ -296,7 +379,9 @@ func verifyNextRecurrence2305(t *testing.T, dir string) {
 	require.False(t, started.Before(next), "a boot-time run labeled with a future occurrence is not a timed delivery")
 	require.NotEmpty(t, newer.SessionID)
 	require.NotEqual(t, m.RunChat, newer.SessionID)
+	require.Equal(t, newer.SessionID, entry.chat, "the fresh run's chat made the only model request")
 	requireNoRestartCards2305(t, h.reg)
+	t.Log("one fresh run reached the model at the original next Calendar date, without a card")
 }
 
 func restartHomeDir2305(t *testing.T) string {
@@ -315,7 +400,12 @@ func restartCommand2305(ctx context.Context, dir, testName, phase string) *exec.
 
 func stopRestartChild2305(t *testing.T, dir, testName string, sig syscall.Signal) restartReceipt2305 {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 55*time.Second) // Test-child deadlock guard, below the next recurrence.
+	budget := 55 * time.Second
+	if sig == syscall.SIGTERM {
+		// Allow the real shutdown budget after receipt, without crossing the next date.
+		budget = 25*time.Second + omnipusShutdownTimeout + 5*time.Second
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), budget)
 	defer cancel()
 	cmd := restartCommand2305(ctx, dir, testName, "start")
 	log, err := os.Create(filepath.Join(dir, "start-process.log"))
@@ -345,7 +435,10 @@ func stopRestartChild2305(t *testing.T, dir, testName string, sig syscall.Signal
 	require.NoError(t, err)
 	if sig == syscall.SIGTERM {
 		require.NoError(t, waitErr, "SIGTERM must take the graceful path and exit normally:\n%s", output)
+		require.Contains(t, string(output), "ordinary SIGTERM received while the original model request was open")
+		require.Contains(t, string(output), "shutdown: complete")
 		require.Contains(t, string(output), "--- PASS: "+testName+" (", "the child had to finish the shutdown assertions")
+		t.Log("ordinary SIGTERM: model request open at signal; shutdown completed; process exit 0")
 	} else {
 		var exitErr *exec.ExitError
 		require.ErrorAs(t, waitErr, &exitErr, "the owned child must really die from SIGKILL:\n%s", output)
@@ -358,14 +451,26 @@ func stopRestartChild2305(t *testing.T, dir, testName string, sig syscall.Signal
 
 func runRestartCheck2305(t *testing.T, dir, testName string) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Second) // One minutely tick plus boot and cleanup slack.
+	budget := 100 * time.Second
+	if testName == recurTest2305 {
+		budget = restartRecurrenceStep2305 + 30*time.Second
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), budget)
 	defer cancel()
 	output, err := restartCommand2305(ctx, dir, testName, "verify").CombinedOutput()
 	require.NoError(t, err, "post-restart assertions failed:\n%s", output)
 	require.Contains(t, string(output), "--- PASS: "+testName+" (", "zero exit without the named test is not a result")
+	if testName == recurTest2305 {
+		t.Log("new process verified both recovery before the next date and exactly one on-time fresh run")
+	}
 }
 
 func bootRestartGateway2305(t *testing.T, dir string, worker, leaf providers.LLMProvider) (*l11263Harness, func()) {
+	t.Helper()
+	return bootRestartGatewayWithDrain2305(t, dir, worker, leaf, false)
+}
+
+func bootRestartGatewayWithDrain2305(t *testing.T, dir string, worker, leaf providers.LLMProvider, fullDrain bool) (*l11263Harness, func()) {
 	t.Helper()
 	home := filepath.Join(dir, "home")
 	require.NoError(t, os.MkdirAll(home, 0o700))
@@ -413,9 +518,12 @@ func bootRestartGateway2305(t *testing.T, dir string, worker, leaf providers.LLM
 		}
 		stopped = true
 		stopRun()
-		// Real production sequence; only the outer drain budget is shortened
-		// so a hung fixture cannot reach the following minutely occurrence.
-		runGracefulShutdown(running, al, fallback, shutdownBudget{total: 15 * time.Second, margin: 10 * time.Second}, backgroundStopsOf(running))
+		if fullDrain {
+			omnipusGracefulShutdown(running, al, fallback, cfg)
+		} else {
+			// Preserve the shorter cleanup for the crash row and the verifier.
+			runGracefulShutdown(running, al, fallback, shutdownBudget{total: 15 * time.Second, margin: 10 * time.Second}, backgroundStopsOf(running))
+		}
 		select {
 		case loopErr := <-loopDone:
 			require.NoError(t, loopErr, "real agent loop must exit cleanly")
