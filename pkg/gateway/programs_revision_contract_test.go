@@ -26,7 +26,7 @@ func TestProgramsRevision_MatchesContractPattern(t *testing.T) {
 
 	// The token still follows the state it guards.
 	before := programsRevision(cfg)
-	cfg.Programs.WebChatAllowed = !cfg.Programs.WebChatAllowed
+	cfg.Programs.Entries = []config.ProgramEntryConfig{{ID: "custom-revision-probe"}}
 	if programsRevision(cfg) == before {
 		t.Error("programsRevision did not change when the programs settings changed")
 	}

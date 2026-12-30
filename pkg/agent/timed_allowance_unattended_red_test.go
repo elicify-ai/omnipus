@@ -66,7 +66,7 @@ func TestTimedAllowance_Unattended(t *testing.T) {
 		name, global, own, actor, grantAgent string
 		grant, otherArgs, deleted            bool
 	}{
-		{name: "S-123 no allowance refuses without a card", global: "ask", actor: "mia"},
+		{name: "S-123 no allowance waits for No", global: "ask", actor: "mia"},
 		{name: "instrument Allow executes the actual task tool", global: "allow", actor: "mia", deleted: true},
 		{name: "instrument real grant releases the actual task tool", global: "ask", actor: "mia", grantAgent: "mia", grant: true, deleted: true},
 		{name: "C-26 Mia's other-chat grant reaches a fresh scheduled run", global: "ask", actor: "mia", grantAgent: "mia", grant: true, deleted: true},
@@ -111,7 +111,7 @@ func TestTimedAllowance_Unattended(t *testing.T) {
 				own["delete_task"] = config.ToolPolicy(row.own)
 			}
 			actor.StoreToolPolicy(&tools.ToolPolicyCfg{GlobalPolicies: map[string]config.ToolPolicy{"delete_task": config.ToolPolicy(row.global)}, Policies: own})
-			approver := &autoRecordingApprover{approve: false}
+			approver := newTaskApprovalAnswers2305(t)
 			al.SetToolApprover(approver)
 			store := GetTaskStore(al)
 			require.NotNil(t, store)
@@ -132,8 +132,17 @@ func TestTimedAllowance_Unattended(t *testing.T) {
 				require.True(t, al.ApprovalGrants().Record(sourceSession, row.grantAgent, "delete_task", recordedArgs), "instrument: real legacy grant recorded; no timed-answer claim")
 				require.True(t, al.ApprovalGrants().IsAllowed(sourceSession, row.grantAgent, "delete_task", recordedArgs), "instrument: store lookup sees the record before the actual run")
 			}
-			sessionID := runRealUnattendedTask(t, al, row.actor, "Delete the assigned target task.")
-			assert.Empty(t, approver.requests(), "S-123: unattended turns never raise a card")
+			var answer func(string)
+			if !row.deleted && row.global != "deny" && row.own != "deny" {
+				answer = func(id string) {
+					b, readErr := os.ReadFile(path)
+					require.NoError(t, readErr)
+					require.Equal(t, before, b, "the pending call has not touched the task")
+					settleLegacyTaskCard2305(t, al, approver, id, "delete_task", false)
+				}
+			}
+			sessionID := runLegacyTaskWithAnswer2305(t, al, row.actor, "Delete the assigned target task.", answer)
+			require.Empty(t, approver.requests, "no extra card; no card for Allow, a matching grant, or Deny")
 			requests := provider.AllRequests()
 			require.GreaterOrEqual(t, len(requests), 2, "instrument: actual tool result reaches a later model request")
 			var results []providers.Message
@@ -173,7 +182,8 @@ func TestTimedAllowance_Unattended(t *testing.T) {
 				if row.global == "deny" || row.own == "deny" {
 					assert.Contains(t, strings.ToLower(results[0].Content), "den", "Deny refusal is visible to the model, not an unrelated tool error")
 				} else {
-					assert.Equal(t, []string{"Not run: needs approval, and nobody can be asked in this run."}, deniedTexts, "S-123: the one real persisted denial must use the exact spec sentence")
+					require.Len(t, deniedTexts, 1, "one denied row after No")
+					require.Contains(t, results[0].Content, `"reason":"user"`)
 				}
 			}
 		})
@@ -275,7 +285,7 @@ func testS123TimedAnswerAndOneHourExpiry(t *testing.T) {
 		GlobalPolicies: map[string]config.ToolPolicy{"delete_task": config.ToolPolicyAsk},
 		Policies:       map[string]config.ToolPolicy{tools.GoalClaimToolName: config.ToolPolicyAllow},
 	})
-	approver := &autoRecordingApprover{approve: false}
+	approver := newTaskApprovalAnswers2305(t)
 	al.SetToolApprover(approver)
 	store := GetTaskStore(al)
 	require.NotNil(t, store)
@@ -298,7 +308,7 @@ func testS123TimedAnswerAndOneHourExpiry(t *testing.T) {
 	clock.advance(30 * time.Minute)
 	target, path := newTarget()
 	first := runRealUnattendedTask(t, al, "mia", "Delete the assigned target task.")
-	assert.Empty(t, approver.requests(), "S-123: a run inside the hour raises no card")
+	assert.Empty(t, approver.requests, "S-123: a run inside the hour raises no card")
 	_, getErr := store.Get(target.ID)
 	assert.ErrorIs(t, getErr, task.ErrNotFound, "S-123: the first run deletes the task")
 	_, statErr := os.Stat(path)
@@ -315,12 +325,16 @@ func testS123TimedAnswerAndOneHourExpiry(t *testing.T) {
 	target, path = newTarget()
 	before, err := os.ReadFile(path)
 	require.NoError(t, err, "instrument: the second target exists before the second run")
-	second := runRealUnattendedTask(t, al, "mia", "Delete the assigned target task.")
-	assert.Empty(t, approver.requests(), "S-123: no card appears after the hour, and the run did not wait for one")
+	second := runLegacyTaskWithAnswer2305(t, al, "mia", "Delete the assigned target task.", func(id string) {
+		b, readErr := os.ReadFile(path)
+		require.NoError(t, readErr)
+		require.Equal(t, before, b, "the expired allowance cannot delete before the answer")
+		settleLegacyTaskCard2305(t, al, approver, id, "delete_task", false)
+	})
+	require.Empty(t, approver.requests, "only one card after the hour")
 	require.NotEqual(t, first, second, "instrument: the second run is its own session")
 	refused, _ = readDeleteTaskRefusals(t, al, second)
-	assert.Equal(t, []string{"Not run: needs approval, and nobody can be asked in this run."}, refused,
-		"S-123: after the hour the call is refused with the exact sentence")
+	require.Len(t, refused, 1, "after the hour the person's No has one denied row")
 	_, getErr = store.Get(target.ID)
 	require.NoError(t, getErr, "a refused task is never deleted")
 	after, err := os.ReadFile(path)

@@ -23,6 +23,8 @@ package task
 import (
 	"encoding/json"
 	"time"
+
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 )
 
 // Status is the unified 6-state task lifecycle (remediation Detail #1;
@@ -292,6 +294,11 @@ type Task struct { //nolint:revive // exported name matches package purpose
 	// for either role (session-core FR-017). Default false: the run mode is
 	// derived from the assignee (an eligible main runs as a child of that main).
 	RunIsolated bool `json:"run_isolated,omitempty"`
+	// AskBeforeApprovalSteps makes every run of this task, and the helpers it
+	// starts, wait for a person before each step set to Ask, like a chat with
+	// Auto-approve off. False (the default, and what an older stored task
+	// reads as) runs the task by itself. A change counts from the next run.
+	AskBeforeApprovalSteps bool `json:"ask_before_approval_steps,omitempty"`
 	// BlockedBy is the ordered DAG dependency set. A write-time cycle validator
 	// rejects self-edges and cycles; orphan edges are dropped on load; max
 	// depth 50.
@@ -311,13 +318,8 @@ type Task struct { //nolint:revive // exported name matches package purpose
 	// D1/D4). Same-workspace FK — validated at the tool/gateway layer, not the
 	// store (the store accepts and persists whatever value it is given).
 	PlanID string `json:"plan_id,omitempty"`
-	// Provenance is where the work this task carries came from
-	// (connected-programs I-2, FR-041): the origins ("web", "independent",
-	// "connector:<id>") of the writer that created it, joined with every
-	// agent turn that later changed its instructions. Empty is unresolved,
-	// so its runs get no connected-program tokens (fail closed). A person's
-	// later edit leaves it unchanged. Server-set only; not on the wire.
-	Provenance []string `json:"provenance,omitempty"`
+	// Provenance is the job origin of the instruction writer.
+	Provenance joborigin.Value `json:"provenance,omitempty"`
 	// WriteSet is the set of concrete paths this PLAN MEMBER task creates or
 	// edits (ADR-053 §Contract Surface, US-11/G-16/FR-156). plan-lint
 	// (pkg/plan.Lint) reads this at approve to reject overlapping parallel

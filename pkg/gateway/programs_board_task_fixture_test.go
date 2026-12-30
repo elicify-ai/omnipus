@@ -18,6 +18,7 @@ import (
 	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/task"
 	"github.com/elicify-ai/omnipus/pkg/tools"
@@ -74,7 +75,7 @@ func newProgramsTaskFixture(t *testing.T) *programsTaskFixture {
 	api := &restAPI{agentLoop: f.al, homePath: f.home, taskStore: agent.GetTaskStore(f.al), taskLock: task.TaskFileLock, taskExecutor: te}
 	x := &programsTaskFixture{programsPeerFixture: f, api: api}
 	controlPath := f.scriptCount(f.ops, "task-connected-control")
-	require.NoError(t, f.bus.PublishInbound(context.Background(), bus.InboundMessage{Channel: "webchat", SessionID: f.ops, ChatID: f.ops, Content: "connected Ops control", Provenance: bus.NewProvenance(bus.OriginWeb)}))
+	require.NoError(t, f.bus.PublishInbound(context.Background(), bus.InboundMessage{Channel: "webchat", SessionID: f.ops, ChatID: f.ops, Content: "connected Ops control", Provenance: joborigin.Web}))
 	f.waitEnds(t, f.ops)
 	control, result := programsPeerCount(t, f, controlPath, "task-connected-control")
 	require.Equal(t, "16", control, "instrument: this actual Ops child receives the real checked program before any task runs")
