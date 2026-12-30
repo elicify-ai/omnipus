@@ -66,21 +66,18 @@ func TestLiveView_RebindWatch_NoFalseDeathBroadcast(t *testing.T) {
 	}
 
 	lv := &LiveView{
-		mgr:          mgr,
-		sessionID:    "s1",
-		viewers:      make(map[string]struct{}),
-		statusSinks:  make(map[string]StatusSink),
-		controlSinks: make(map[string]ControlSink),
-		tabsSinks:    make(map[string]TabsSink),
-		runCDP:       runCDPWithTimeout,
+		mgr:         mgr,
+		sessionID:   "s1",
+		viewers:     make(map[string]struct{}),
+		statusSinks: make(map[string]StatusSink),
+		tabsSinks:   make(map[string]TabsSink),
+		runCDP:      runCDPWithTimeout,
 	}
 
 	oldTabCtx, oldCancel := chromedp.NewContext(context.Background())
 	defer oldCancel()
 
-	controlledByOther, err := lv.attach(oldTabCtx, "viewer1", onStatus, nil, nil)
-	require.NoError(t, err)
-	require.False(t, controlledByOther)
+	lv.attach(oldTabCtx, "viewer1", onStatus, nil)
 
 	lv.mu.Lock()
 	oldListenCtx := lv.listenCtx
@@ -234,9 +231,8 @@ func TestLiveView_CloseActiveTab_NoFalseDeathAndRebindsToSurvivor(t *testing.T) 
 		statusMu.Unlock()
 	}
 
-	controlledByOther, err := reg.Attach(testSessionID, "viewer1", onStatus, nil, nil)
+	err = reg.Attach(testSessionID, "viewer1", onStatus, nil)
 	require.NoError(t, err)
-	require.False(t, controlledByOther)
 
 	lv := reg.view(testSessionID)
 	lv.mu.Lock()

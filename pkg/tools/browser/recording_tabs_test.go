@@ -7,7 +7,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -21,16 +20,9 @@ import (
 type countedVideo struct {
 	mu     sync.Mutex
 	tabSet string
-	holds  []bool
 	closed bool
 }
 
-func (v *countedVideo) hold(_ context.Context, held bool) error {
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	v.holds = append(v.holds, held)
-	return nil
-}
 func (v *countedVideo) finish(context.Context) error { return nil }
 func (v *countedVideo) close() {
 	v.mu.Lock()
@@ -44,19 +36,11 @@ func (v *countedVideo) isClosed() bool {
 	return v.closed
 }
 
-func (v *countedVideo) wasHeld(want ...bool) func() bool {
-	return func() bool {
-		v.mu.Lock()
-		defer v.mu.Unlock()
-		return slices.Equal(v.holds, want)
-	}
-}
-
 func countVideo(t *testing.T) *countedVideo {
 	t.Helper()
 	v, before := &countedVideo{}, startVideoSource
 	t.Cleanup(func() { startVideoSource = before })
-	startVideoSource = func(_ context.Context, _ *BrowserManager, tabSet string, _ bool, sink videoSink) (videoSource, error) {
+	startVideoSource = func(_ context.Context, _ *BrowserManager, tabSet string, sink videoSink) (videoSource, error) {
 		v.tabSet = tabSet
 		sink.piece(0, []byte("a piece"))
 		return v, nil
@@ -120,7 +104,7 @@ func (r *recordingTabs) do(t *testing.T, tool string, args map[string]any) strin
 // goToWorkspaceTab makes the agent work in the tab of the workspace.
 func (r *recordingTabs) goToWorkspaceTab(t *testing.T) {
 	t.Helper()
-	require.Contains(t, r.do(t, "browser_switch_tab", map[string]any{"index": 1}), "workspace_operator")
+	require.Contains(t, r.do(t, "browser_switch_tab", map[string]any{"tab_id": testTabIDAt(r.mgr, testOperatorSessionID, 0)}), "workspace_operator")
 	r.do(t, "browser_navigate", map[string]any{"url": r.url + "/red"})
 }
 
@@ -174,38 +158,4 @@ func TestRecordingVideo_EndsWhenTheAgentGoesOnInOtherTabs(t *testing.T) {
 	require.Contains(t, stopped, why)
 	require.Contains(t, stopped, recordingVideoFile, "what there is of the video is kept")
 	require.Contains(t, r.list(t), why)
-}
-
-// The person takes the tab that the video shows, which is not the chat's own.
-func TestRecordingVideo_PausesWhileAPersonDrivesTheTabItShows(t *testing.T) {
-	r := newRecordingTabs(t)
-	r.goToWorkspaceTab(t)
-	video := countVideo(t)
-	r.record(t, map[string]any{"record": "start", "video": true})
-	require.Equal(t, testOperatorSessionID, video.tabSet)
-
-	require.True(t, r.mgr.Live().TakeControl(testOperatorSessionID, "human-viewer"))
-	require.Eventually(t, video.wasHeld(true), 5*time.Second, 20*time.Millisecond)
-	r.mgr.Live().ReleaseControl(testOperatorSessionID, "human-viewer")
-	r.mgr.Live().ReleaseAllStoodDown()
-	require.Eventually(t, video.wasHeld(true, false), 5*time.Second, 20*time.Millisecond)
-	r.do(t, "browser_navigate", map[string]any{"url": r.url + "/red"})
-	require.NotContains(t, r.record(t, map[string]any{"record": "stop"}), "problem")
-	require.Contains(t, r.list(t), personDrivesRow)
-}
-
-// While a person drives, the agent works in a tab of its own. The video waits for it.
-func TestRecordingVideo_GoesOnAfterAPersonDrove(t *testing.T) {
-	r := newRecordingTabs(t)
-	video := countVideo(t)
-	r.record(t, map[string]any{"record": "start", "video": true})
-	require.True(t, r.mgr.Live().TakeControl(testSessionID, "human-viewer"))
-	require.Eventually(t, video.wasHeld(true), 5*time.Second, 20*time.Millisecond)
-	r.do(t, "browser_open_tab", map[string]any{"url": r.url + "/red"})
-	r.mgr.Live().ReleaseControl(testSessionID, "human-viewer")
-	r.mgr.Live().ReleaseAllStoodDown()
-	r.do(t, "browser_navigate", map[string]any{"url": r.url + "/blue"})
-	require.False(t, video.isClosed())
-	require.True(t, video.wasHeld(true, false)())
-	require.NotContains(t, r.record(t, map[string]any{"record": "stop"}), "problem")
 }
