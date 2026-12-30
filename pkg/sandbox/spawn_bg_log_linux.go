@@ -7,6 +7,7 @@
 package sandbox
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -56,6 +57,11 @@ func openChildLog(root, dir, name string) (*os.File, error) {
 	flags := unix.O_RDWR | unix.O_APPEND | unix.O_CREAT | unix.O_NOFOLLOW | unix.O_NONBLOCK | unix.O_CLOEXEC
 	logFD, err := unix.Openat(fd, name, flags, 0o600)
 	if err != nil {
+		// These errors refer to the final name in the held folder, not a
+		// parent path or an inability to read an ordinary file.
+		if errors.Is(err, unix.EISDIR) || errors.Is(err, unix.ELOOP) {
+			return nil, fmt.Errorf("%s: %w: %w", name, errChildLogNotOrdinary, err)
+		}
 		return nil, &os.PathError{Op: "openat", Path: name, Err: err}
 	}
 	var st unix.Stat_t
@@ -63,9 +69,13 @@ func openChildLog(root, dir, name string) (*os.File, error) {
 		closeUnwritten(logFD)
 		return nil, &os.PathError{Op: "fstat", Path: name, Err: statErr}
 	}
-	if st.Mode&unix.S_IFMT != unix.S_IFREG || st.Nlink != 1 {
+	if st.Mode&unix.S_IFMT != unix.S_IFREG {
 		closeUnwritten(logFD)
 		return nil, fmt.Errorf("%s: %w", name, errChildLogNotOrdinary)
+	}
+	if st.Nlink != 1 {
+		closeUnwritten(logFD)
+		return nil, fmt.Errorf("%s: expected one name for the log file, found %d", name, st.Nlink)
 	}
 	// The child gets this handle as its output: without the no-wait flag.
 	if _, flagErr := unix.FcntlInt(uintptr(logFD), unix.F_SETFL, unix.O_APPEND); flagErr != nil {

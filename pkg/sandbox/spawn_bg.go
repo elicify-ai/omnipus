@@ -95,8 +95,8 @@ func SpawnBackgroundChild(
 // SpawnBackgroundChildWithLog is SpawnBackgroundChild for a caller that shows
 // the child's output: it also returns the child's open output (BackgroundLog),
 // which reads back what this child wrote and nothing else. The caller closes
-// it when the child has ended. It is nil when there is no log: the output is
-// then discarded.
+// it when the child has ended. When output is discarded, the handle may be
+// nil or may describe why no output was kept.
 //
 // logRoot is the allowed folder that contains workspaceDir (it can be
 // workspaceDir itself). It is opened by its path; from there down to the log
@@ -220,6 +220,9 @@ func spawnBackgroundChild(
 			f, err := openChildLog(logRoot, workspaceDir, backgroundLogName)
 			switch {
 			case err != nil:
+				if readBack && errors.Is(err, errChildLogNotOrdinary) {
+					childLog = &BackgroundLog{notOrdinary: true}
+				}
 				slog.Warn("spawn_bg: dev-server log file could not be opened — output will be discarded",
 					"path", filepath.Join(workspaceDir, backgroundLogName), "error", err)
 			case readBack:

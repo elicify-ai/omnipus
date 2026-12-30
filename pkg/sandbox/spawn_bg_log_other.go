@@ -46,9 +46,17 @@ func openChildLog(root, dir, name string) (*os.File, error) {
 		return nil, err
 	}
 	atName, err := r.Lstat(p)
-	if err != nil || !opened.Mode().IsRegular() || !atName.Mode().IsRegular() || !os.SameFile(opened, atName) {
+	if err != nil {
+		closeUnwritten(f)
+		return nil, err
+	}
+	if !atName.Mode().IsRegular() {
 		closeUnwritten(f)
 		return nil, fmt.Errorf("%s: %w", name, errChildLogNotOrdinary)
+	}
+	if !opened.Mode().IsRegular() || !os.SameFile(opened, atName) {
+		closeUnwritten(f)
+		return nil, fmt.Errorf("%s: log file changed while opening it", name)
 	}
 	return f, nil
 }

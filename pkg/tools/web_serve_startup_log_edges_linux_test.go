@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -55,6 +56,15 @@ func TestPreviewStartup_ReplacedLogNameDoesNotEnterResult(t *testing.T) {
 	require.True(t, parent.Exited(), "the program must have ended when its output is reported")
 }
 
+func TestPreviewStartup_MissingLogDoesNotSuggestRemovingAFile(t *testing.T) {
+	// No log was opened (for instance, the folder could not be opened).
+	// The absence of captured output says nothing about the pathname's type.
+	text, output := devLogSince(nil)
+	require.Empty(t, output)
+	require.Contains(t, text, "output could not be read back")
+	require.NotContains(t, strings.ToLower(text), "remove")
+}
+
 func TestPreviewStartup_UnreadableLogSaysSo(t *testing.T) {
 	_, work, agentHome := cacheToolFixture(t)
 	const hidden = "output written where readback cannot read it"
@@ -70,6 +80,7 @@ func TestPreviewStartup_UnreadableLogSaysSo(t *testing.T) {
 	require.Contains(t, result.ForLLM, "output could not be read back")
 	require.Contains(t, result.ForLLM, ".dev-server.log")
 	require.NotContains(t, result.ForLLM, "It wrote no output")
+	require.NotContains(t, strings.ToLower(result.ForLLM), "remove", "the hardlink is an ordinary file")
 	require.NotContains(t, result.ForLLM, hidden)
 	require.NoError(t, previewprocess.BindError(p.port), "port must be free after the early exit")
 }
@@ -96,6 +107,7 @@ func TestPreviewStartup_DiscardedOutputWithHolderReportsEndPromptly(t *testing.T
 		fmt.Sprintf("the dev server command ended before port %d answered (exit code 3).", p.port),
 		"the start must report the command end, not the time limit")
 	require.Contains(t, result.ForLLM, "output could not be read back")
+	require.Contains(t, result.ForLLM, "Remove .dev-server.log", "the log name really is a directory")
 	require.NotContains(t, result.ForLLM, "did not answer within")
 	require.NotContains(t, result.ForLLM, "still running")
 	require.NoError(t, previewprocess.BindError(p.port), "port must be free after the command ended")

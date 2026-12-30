@@ -107,8 +107,11 @@ func devLogSince(log *sandbox.BackgroundLog) (agentText, lastOutput string) {
 			"To see it, start again when the other one has ended. ", ""
 	}
 	if !ok {
-		return " Its output could not be read back from " + webServeDevLogName + " in the served folder. " +
-			"If that is not an ordinary file, remove it. ", ""
+		text := " Its output could not be read back from " + webServeDevLogName + " in the served folder. "
+		if log.NotOrdinary() {
+			text += "Remove " + webServeDevLogName + " before trying again; it is not an ordinary file. "
+		}
+		return text, ""
 	}
 	out := strings.TrimSpace(strings.ToValidUTF8(string(tail), ""))
 	if out == "" {

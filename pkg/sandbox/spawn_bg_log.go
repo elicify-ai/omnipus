@@ -18,9 +18,9 @@ import (
 // folder the child runs in.
 const backgroundLogName = ".dev-server.log"
 
-// errChildLogNotOrdinary: what stands at the log's name is not an ordinary
-// file with a single name.
-var errChildLogNotOrdinary = errors.New("not an ordinary file with a single name")
+// errChildLogNotOrdinary means the log name was observed to be a directory,
+// link, or other non-regular file, not just unavailable for an unknown reason.
+var errChildLogNotOrdinary = errors.New("not an ordinary file")
 
 // errChildLogNoRoot: no root was named for the log's folder, or the folder
 // does not lie in the root that was named.
@@ -69,6 +69,7 @@ type BackgroundLog struct {
 	claim       *childLogClaim // this start's claim on the folder's log
 	folder      *os.File       // the folder's log, when another start has it
 	folderInUse bool           // not kept: another start has the folder's log
+	notOrdinary bool           // not kept: the log name is not an ordinary file
 }
 
 // childLogClaim is one start's claim on its folder's log: until it ends, only
@@ -247,6 +248,9 @@ func readEnd(f *os.File, from, limit int64) (out []byte, cut bool, err error) {
 // FolderInUse reports that this start's output is not kept, because another
 // start writes to the folder's log and no separate file could be made.
 func (l *BackgroundLog) FolderInUse() bool { return l != nil && l.folderInUse }
+
+// NotOrdinary reports that the log name was not a regular file at open time.
+func (l *BackgroundLog) NotOrdinary() bool { return l != nil && l.notOrdinary }
 
 // Close releases the handles; call it when the child has ended. Safe on nil
 // and more than once. The end of a start's own file (at most backgroundLogKeep
