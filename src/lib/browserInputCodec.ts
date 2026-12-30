@@ -14,10 +14,11 @@ const kinds = ['mouse_move', 'mouse_down', 'mouse_up', 'wheel', 'key_down', 'key
 const FINISHED_KIND = 8
 const DROPPED_KIND = 9
 // Bit order of the input frame. Bits 13 and 14 held the picture number in
-// version 1; they are refused when set.
-const fields = ['x', 'y', 'capture_width', 'capture_height', 'button', 'delta_x', 'delta_y', 'key', 'code', 'key_code', 'text', 'modifiers', 'url', null, null, 'input_epoch', 'control_epoch', 'reliable_seq', 'hover_seq', 'gesture_barrier'] as const
+// version 1; they are refused when set. Bit 20 is another field in the reports
+// below, which have their own masks.
+const fields = ['x', 'y', 'capture_width', 'capture_height', 'button', 'delta_x', 'delta_y', 'key', 'code', 'key_code', 'text', 'modifiers', 'url', null, null, 'input_epoch', 'control_epoch', 'reliable_seq', 'hover_seq', 'gesture_barrier', 'tab_id'] as const
 type FieldKey = Exclude<typeof fields[number], null>
-const strings = new Set<string>(['button', 'key', 'code', 'text', 'url'])
+const strings = new Set<string>(['button', 'key', 'code', 'text', 'url', 'tab_id'])
 const INPUT_MASK = fields.reduce((mask, key, bit) => (key === null ? mask : mask | (1 << bit)), 0) >>> 0
 // Reports have one fixed set of fields each.
 const BIT_INPUT_EPOCH = 15
