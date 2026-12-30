@@ -345,6 +345,7 @@ func (t *PlanCorrectTool) Execute(ctx context.Context, args map[string]any) *Too
 		return ErrorResult(fmt.Sprintf("plan_correct rejected: %v", vErr))
 	}
 
+	req.Provenance = ToolJobOrigin(ctx)
 	caller := CorrectionCaller{AgentID: callerID, SessionID: ToolTranscriptSessionID(ctx)}
 	revisionID, honestExit, cErr := t.appendCorrection(ctx, planID, caller, req)
 	if cErr != nil {
