@@ -4,11 +4,7 @@
 
 package agent
 
-// Skills & Tools C-26: ending timed allowances. pkg/agent sees both the
-// allowance store (pkg/security) and the egress proxy (pkg/sandbox), so it
-// is the one place that can end an agent's bash allowances AND revoke the
-// agent's live egress tokens, so a running command opens no new connection
-// to an address that is no longer allowed.
+// Skills & Tools C-26: ending timed allowances.
 
 import (
 	"context"
@@ -23,9 +19,6 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/security"
 )
 
-// bashTool is the tool whose allowances carry egress tokens.
-const bashTool = "bash"
-
 // PermissionChange is one changed stored permission: the tool name, MCP
 // wildcard mcp_<server>_* or "skill:<key>" (security.EndFor's key), its old
 // and new value, and the agents it affects (nil = every agent).
@@ -36,11 +29,10 @@ type PermissionChange struct {
 }
 
 // EndAllowancesFor ends the running allowances that answer a changed
-// permission (C-26 point 7), writes one approval.allowance_ended entry per
-// ended allowance and, for bash, revokes the affected agents' live egress
-// tokens. It runs after the change is durable and before the response. The
-// returned error joins every audit write that failed; the allowances are
-// ended either way.
+// permission (C-26 point 7) and writes one approval.allowance_ended entry per
+// ended allowance. It runs after the change is durable and before the
+// response. The returned error joins every audit write that failed; the
+// allowances are ended either way.
 func (al *AgentLoop) EndAllowancesFor(ctx context.Context, logger *audit.Logger, c PermissionChange) error {
 	if c.Old == c.New {
 		return nil
@@ -50,7 +42,6 @@ func (al *AgentLoop) EndAllowancesFor(ctx context.Context, logger *audit.Logger,
 	// Audit): a skill's bare key, without the store's "skill:" prefix.
 	changedKey := strings.TrimPrefix(c.Key, security.AllowanceSubjectSkillPrefix)
 	var errs []error
-	revoked := map[string]bool{}
 	for _, e := range ended {
 		if err := audit.EmitAllowanceEnded(ctx, logger, audit.AllowanceEnded{
 			AgentID: e.AgentID, Kind: e.Kind, Subject: e.Subject,
@@ -58,59 +49,13 @@ func (al *AgentLoop) EndAllowancesFor(ctx context.Context, logger *audit.Logger,
 		}); err != nil {
 			errs = append(errs, err)
 		}
-		if c.Key == bashTool && !revoked[e.AgentID] {
-			revoked[e.AgentID] = true
-			al.revokeAgentEgress(e.AgentID)
-		}
 	}
 	return errors.Join(errs...)
 }
 
-// EndAgentAllowances drops every allowance of a deleted agent and revokes
-// its live egress tokens (C-26 "End").
+// EndAgentAllowances drops every allowance of a deleted agent (C-26 "End").
 func (al *AgentLoop) EndAgentAllowances(agentID string) {
-	for _, tok := range al.approvalGrants.ClearAgent(agentID) {
-		al.sandboxEgressProxy.RevokeRunToken(tok)
-	}
-}
-
-// allowanceSweepInterval is how often RunAllowanceExpirySweep looks for
-// ended timed network allowances.
-const allowanceSweepInterval = time.Second
-
-// SweepEndedAllowances revokes the live egress tokens of every agent whose
-// timed network allowance has ended (C-26, Dataset D17 row 9): a running
-// command's next new connection is refused, and the command keeps running.
-// The tokens stay registered, so the agent's next command re-pushes the
-// addresses still allowed.
-func (al *AgentLoop) SweepEndedAllowances() {
-	for _, tok := range al.approvalGrants.SweepEndedNetwork() {
-		al.sandboxEgressProxy.RevokeRunToken(tok)
-	}
-}
-
-// RunAllowanceExpirySweep calls SweepEndedAllowances every
-// allowanceSweepInterval until ctx ends.
-func (al *AgentLoop) RunAllowanceExpirySweep(ctx context.Context) {
-	ticker := time.NewTicker(allowanceSweepInterval)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			al.SweepEndedAllowances()
-		}
-	}
-}
-
-// revokeAgentEgress revokes every live egress token of agentID. The tokens
-// stay registered in the store, so the agent's next command re-pushes the
-// addresses still allowed onto its token.
-func (al *AgentLoop) revokeAgentEgress(agentID string) {
-	for _, tok := range al.approvalGrants.NetworkTokensForAgent(agentID) {
-		al.sandboxEgressProxy.RevokeRunToken(tok)
-	}
+	al.approvalGrants.ClearAgent(agentID)
 }
 
 // endAllowancesOnReload ends the allowances whose stored permission a
