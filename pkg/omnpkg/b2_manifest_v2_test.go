@@ -19,11 +19,10 @@ func TestB2ManifestVersionRules(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, "agents", m.Scope, "FR-016: legacy custom is read as agents")
 	})
-	// Re-pointed at BE2's format-3 switch (spec-base I20, BASE-01): readers
-	// accept 1 to 3, so the first too-new version is 4.
-	t.Run("v4_is_too_new", func(t *testing.T) {
-		_, err := omnpkg.Verify(bytes.NewReader(b2Bundle(t, 1, 4)))
-		b2WantError(t, err, "package_too_new", map[string]string{"format_version": "4"})
+	// The reader accepts formats 1 to 4, so the first too-new version is 5.
+	t.Run("v5_is_too_new", func(t *testing.T) {
+		_, err := omnpkg.Verify(bytes.NewReader(b2Bundle(t, 1, 5)))
+		b2WantError(t, err, "package_too_new", map[string]string{"format_version": "5"})
 	})
 	t.Run("frozen_B1_refuses_v2", func(t *testing.T) {
 		// Frozen copy of the B1 version-check rule from reader.go::parseManifest

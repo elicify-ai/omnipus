@@ -270,7 +270,8 @@
       "key_slot": "a",
       "port": 6086,
       "specs": [
-        "tests/e2e/chat-crash-roundtrip.spec.ts"
+        "tests/e2e/chat-crash-roundtrip.spec.ts",
+        "tests/e2e/export-memory-backup.spec.ts"
       ]
     },
     {
