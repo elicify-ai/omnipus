@@ -76,79 +76,13 @@ func (h *l11263Harness) awaitPersonApprovalFor2181(t *testing.T, runSession, too
 	return entry
 }
 
-// B4 (a) + U1 (CA 13:58Z sort: board + Auto ON/ask-list -> the approval is
-// raised in the run chat, pending the person; HC6: Auto is never a refusal
-// reason; rule citations at this file's header): a person's Board run whose
-// bash call needs an Auto-mode escalation (network / filesystem pre-flight,
-// or the no-kernel-sandbox gate) raises exactly ONE approval in the run's
-// OWN chat and WAITS for the person — never a refusal. The person's approve
-// lets the bash call return its result to the model and the run settles.
-// The probe curls a CLOSED LOCAL port (127.0.0.1:9) so the approved command
-// exercises no external egress and stays deterministic; the escalation
-// class (a curl command) is unchanged from the refusal-era twin, which the
-// landing head keeps byte-for-byte for scheduled roots.
-func TestTrain3Fix1Person_AutoShellEscalationInATaskAsksInRunChat(t *testing.T) {
-	pinNoKernelSandboxFor2181(t)
-	call := l11263Call("approval-shell", "bash", map[string]any{"command": "curl -s --max-time 3 http://127.0.0.1:9/train3-fix1"})
-	worker := l11263Script(call, l11263Claim())
-	h := newL11263Harness(t, true, config.ToolPolicyAsk, map[string]*l11263Provider{l11263Agent: worker})
-	// The gateway's REAL main resolver — the card-target oracle must be
-	// exercised with the live parent chain present, not a parentless run
-	// session that lands the card on the run chat trivially.
-	h.api.taskExecutor.SetMainSessionResolver(taskMainResolver{api: h.api})
-	created := h.createTask(t, "")
-	h.startBoard(t, created)
-	runSession := h.awaitTaskRunSession(t, created.Id)
-	entry := h.awaitPersonApprovalFor2181(t, runSession, "bash")
-	h.requireApprovalFrameTargets(t, entry, runSession,
-		"B4 (a)+U1: the shell escalation asks in the person-started run's own chat")
-	_, resolvedBeforeAnswer := worker.result("approval-shell")
-	require.False(t, resolvedBeforeAnswer,
-		"the escalation must stay pending the person, not resolve itself before the answer")
-	h.answerApproval(t, entry, ApprovalActionApprove)
-	final := h.awaitTaskAnswered(t, created.Id)
-	h.requireTaskOrigin(t, final.SessionID)
-	_, ok := worker.result("approval-shell")
-	require.True(t, ok, "the person's approve lets the bash call return its result to the model")
-	h.requireOneApprovalEntryTotal(t)
+// #2305 §10 L883: these non-destructive Board shell calls run without a card.
+func TestTrain3Fix1Person_AutoShellNetworkRunsWithoutCard(t *testing.T) {
+	shellTaskNoCard2305(t, true, true)
 }
 
-// B4 (a) + U1, no-kernel-sandbox gate (founder decision A, 2026-09-24): the
-// same one approval in the run's OWN chat, pending the person (rule
-// citations at this file's header). The probe keeps "touch notes/x": a
-// relative-path write outside the read-only allowlist, with no absolute
-// path for D7 and no network need for D8. The l11263 harness never runs a
-// real sandbox apply, so the no-sandbox gate remains active. The refusal-era
-// twin is the landing head's
-// TestTrain3Fix1_AutoShellNoSandboxEscalationInATaskIsTheTaskPlanRefusal,
-// kept byte-for-byte for scheduled roots.
-func TestTrain3Fix1Person_AutoShellNoSandboxEscalationInATaskAsksInRunChat(t *testing.T) {
-	// This row's ask comes from the no-kernel-sandbox gate alone (a
-	// relative-path write: no absolute path for D7, no network need for D8),
-	// so the pin is decisive here — the gate must actually be active.
-	pinNoKernelSandboxFor2181(t)
-	call := l11263Call("nosandbox-shell", "bash", map[string]any{"command": "touch notes/x"})
-	worker := l11263Script(call, l11263Claim())
-	h := newL11263Harness(t, true, config.ToolPolicyAsk, map[string]*l11263Provider{l11263Agent: worker})
-	// The gateway's REAL main resolver — the card-target oracle must be
-	// exercised with the live parent chain present, not a parentless run
-	// session that lands the card on the run chat trivially.
-	h.api.taskExecutor.SetMainSessionResolver(taskMainResolver{api: h.api})
-	created := h.createTask(t, "")
-	h.startBoard(t, created)
-	runSession := h.awaitTaskRunSession(t, created.Id)
-	entry := h.awaitPersonApprovalFor2181(t, runSession, "bash")
-	h.requireApprovalFrameTargets(t, entry, runSession,
-		"B4 (a)+U1: the no-sandbox gate's ask is answerable in the person-started run's own chat")
-	_, resolvedBeforeAnswer := worker.result("nosandbox-shell")
-	require.False(t, resolvedBeforeAnswer,
-		"the escalation must stay pending the person, not resolve itself before the answer")
-	h.answerApproval(t, entry, ApprovalActionApprove)
-	final := h.awaitTaskAnswered(t, created.Id)
-	h.requireTaskOrigin(t, final.SessionID)
-	_, ok := worker.result("nosandbox-shell")
-	require.True(t, ok, "the person's approve lets the bash call return its result to the model")
-	h.requireOneApprovalEntryTotal(t)
+func TestTrain3Fix1Person_AutoShellTouchRunsWithoutCard(t *testing.T) {
+	shellTaskNoCard2305(t, true, false)
 }
 
 // B4 (a) + U1, operator D3 {action: ask} command rule (ADR-092 D3): the
@@ -206,7 +140,7 @@ func TestTrain3Fix1Person_TaskRunAuditHasNoAutoDenyRowForThePersonRun(t *testing
 	// exercised with the live parent chain present, not a parentless run
 	// session that lands the card on the run chat trivially.
 	h.api.taskExecutor.SetMainSessionResolver(taskMainResolver{api: h.api})
-	created := h.createTask(t, "")
+	created := h.createCheckedTask2305(t)
 	h.startBoard(t, created)
 	runSession := h.awaitTaskRunSession(t, created.Id)
 	entry := h.awaitPersonApproval(t, runSession)
@@ -245,7 +179,7 @@ func TestTrain3Fix1Person_HelperAuditHasNoAutoDenyRowForThePersonRun(t *testing.
 	// session that lands the card on the run chat trivially.
 	h.api.taskExecutor.SetMainSessionResolver(taskMainResolver{api: h.api})
 	t.Cleanup(gate.release)
-	created := h.createTask(t, "")
+	created := h.createCheckedTask2305(t)
 	h.startBoard(t, created)
 	runSession := h.awaitTaskRunSession(t, created.Id)
 	entry := h.awaitOneAskApproval(t)
