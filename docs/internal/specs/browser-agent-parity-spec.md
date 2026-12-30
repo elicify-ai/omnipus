@@ -4,6 +4,8 @@ ADR: none — no open design decision. This spec replaces the "explicitly out of
 
 # Feature Specification: Agents use the browser as well as Playwright does
 
+> **Amended 2026-12-29 (founder decision, #2334): there is no control lock any more.** A person and the agent use the same browser tab at the same time. The rules stand in the note at the top of [ADR-085, Browser control handover](../architecture/ADR-085-browser-control-handover.md). In this spec that replaces FR-017 and US-4, the table at the top of FR-049, and every other place that speaks of the wheel, of giving the browser back, or of the agent's own extra tabs (scenario groups S-017 and S-049, S-012.4, S-022.6, S-026.5, S-027 and S-052.21 to .25 where they do; messages M-31, M-67 and M-112). What FR-049 says about Stop, letting go and the growing conversation still applies.
+
 **Created**: 2026-12-25
 **Input**: the founder's order of 25 December 2026 (all 27 gaps are built), the gap coverage list of the same day, a measured comparison with Playwright, and the finished design for #695. The founder's answers stand under "Founder decisions".
 **Epic**: #2306 (one landing, branch `landing/browser-2306`; build steps are not landings)
@@ -310,7 +312,7 @@ Every one of these tools MUST work the same in the main page, in an embedded pag
 
 ### Build step 2 — own tabs (row 17)
 
-**FR-017 (row 17) Own tabs while a person drives.** While a person holds the wheel, `browser_open_tab` MUST open a tab in a second set that belongs to this agent and this turn, and the agent MUST be able to read, type, click and navigate there.
+**FR-017 (row 17) Own tabs while a person drives.** [Removed on 2026-12-29, see the note at the top.] While a person holds the wheel, `browser_open_tab` MUST open a tab in a second set that belongs to this agent and this turn, and the agent MUST be able to read, type, click and navigate there.
 
 | Point | Rule (final; rulings of 25 December 2026, 14:41 UTC) |
 |---|---|
@@ -357,7 +359,7 @@ Every one of these tools MUST work the same in the main page, in an embedded pag
 | The whole page is a check ("verify you are human") | Handed over right after the page opened |
 | A visible check box or picture puzzle inside a form | The first result names it. The agent may fill the other fields. Any try to click or type inside it, or a puzzle opening after a click, hands over |
 | An invisible check (a badge without a task) | Nothing happens; the result does not mention it |
-| Nobody is there (scheduled run), the live view is off, or this agent may not hand over | No handover; M-35. "Off" means that the live view or taking over is switched off in the settings. If it isn't known whether the agent may hand over, it may not |
+| Nobody is there (scheduled run), the live view is off, people can only watch, or this agent may not hand over | No handover; M-35. The live view and using the browser are two settings, and M-35 names the one that is off; when both are off, the live view. If it isn't known whether the agent may hand over, it may not |
 | The agent drives an extra tab (FR-017) | Like `browser_handover` there: M-31 with the address; nothing is handed over, and the person's tab doesn't change |
 | The page gives no answer to the look for a check within 2 seconds after an input that arrived | The call stays a success; its field `person_check` says that it isn't known: M-87 |
 
@@ -431,8 +433,8 @@ Known kinds: reCAPTCHA, hCaptcha, Cloudflare, Arkose, GeeTest, DataDome. An unkn
 **FR-025 (row 25) Imitated answers.** `browser_navigate` MUST accept `answers`, with or without `url`: up to 20 rules, each with `address` (`*` stands for anything), optional `method`, and either `status` (default 200), `type` and `body` (at most 256 KB), or `fail: true` for "no connection".
 - A matching request is not sent; the page gets the given answer. The first matching rule counts. `answers: []` removes them.
 - They hold in the agent's current tab until removed, the tab closes or the turn ends. While a person holds the wheel they do not apply in the shared tabs.
-- If the tab closes while a call sets rules or a `view` (FR-012), or only removes them, the call is an error with M-101 and nothing stays noted for that tab; only for the clean-up at the end of the turn does a closed tab count as done.
-- **The mark belongs to the loaded page, not to the rules.** A page that was loaded, or got any answer, while rules were active stays marked until it is loaded again without rules: also after `answers: []`, after a handover, and in the next turn. Every browser result about such a page carries `imitated_answers: <number>`, the answers imitated for it since it was loaded; 0 is shown too. So an imitated result is never mistaken for a real one. A saved login is not typed into a page if it or a part of it was made up by a rule; a rule that only blocks a request doesn't count (FR-024, M-97). The same holds for the card of FR-052 (M-116).
+- If the tab closes while a call sets rules or a `view` (FR-012), or only removes them, the call is an error with M-101 and nothing stays noted for that tab. One exception: when the call only removes rules (`answers: []`), no rule is left right after the tab closed, but the clean-up step for the imitated answers may stay until the turn ends, and is gone then. Only for the clean-up at the end of the turn does a closed tab count as done.
+- **The mark belongs to the loaded page, not to the rules.** A page that was loaded, or got any answer, while rules were active stays marked until it is loaded again without rules: also after `answers: []` and after a handover. When the turn ends, a tab whose page got an imitated answer, or was opened by a page that had made-up contents at that moment, is replaced by a new tab at the same place with the real website, without the mark. A page that was opened by its address is opened at that address again; one that a link, a script or a form led to, or where that isn't known, is replaced by the start page of the website (scheme and host only). A tab that shows a real page by then stays. If no new tab can be opened, the old one shows an empty page. The end of the turn doesn't wait for the page to load. Until then `browser_handover` is refused for a page with made-up contents. Every browser result about such a page carries `imitated_answers: <number>`, the answers imitated for it since it was loaded; 0 is shown too. So an imitated result is never mistaken for a real one. A saved login is not typed into a page if it or a part of it was made up by a rule; a rule that only blocks a request doesn't count (FR-024, M-97). The same holds for the card of FR-052 (M-116).
 - `url` is checked first, as always (FR-042). An imitated answer does not make a refused address usable.
 
 **FR-026 (row 26) Record a run.** `browser_screenshot` MUST accept `record: "start"` and `"stop"`, and `video: true` with "start".
@@ -506,7 +508,7 @@ Known kinds: reCAPTCHA, hCaptcha, Cloudflare, Arkose, GeeTest, DataDome. An unkn
 
 **FR-048 Finished.** All three parts under "When is it finished" are green. Part 1 counts on the exact version that lands. For the comparison with Playwright (parts 2 and 3) this holds [decided on 27 December 2026, 18:17 UTC]: it counts from the version of the second push. On the final version only the checks and tasks whose tool files changed run again, a check three times as before. If a shared part changed (finding elements, clicking and typing, starting Chrome), all 67 short checks run once, not three times; the 12 tasks run again only where their own tool files changed. S-038.1 follows the same rule as the comparison.
 
-**FR-049 A person takes the wheel, or presses Stop, while an action runs.** First the wheel:
+**FR-049 A person takes the wheel, or presses Stop, while an action runs.** First the wheel [replaced on 2026-12-29, see the note at the top; now an action with several parts stops when the person clicks or types, and pictures are kept]:
 
 | Moment | Rule |
 |---|---|
@@ -767,7 +769,7 @@ Fixed parts are exact; `<…>` is filled in. All start with the tool's name and 
 | M-32 | `field <n> (<locator>): <reason>. No field was filled.` (reasons: M-29, M-52, M-65, or `browser_select_option is not allowed here` / `browser_select_option needs a person's approval; call it on its own`) |
 | M-33 | `"<words>" does not occur. The text has <total> characters.` |
 | M-34 | `this page asks to prove that a person is there (<kind>). I stopped and handed the browser over.` |
-| M-35 | `this page asks to prove that a person is there (<kind>). <Nobody is there in this run / The live view is off / You may not hand over the browser>, so I stopped.` |
+| M-35 | `this page asks to prove that a person is there (<kind>). <Nobody is there in this run / The live view is off / Nobody can do it here: people can only watch the browser on this installation (tools.browser.take_control_enabled is off) / You may not ask a person to do it>, so I stopped.` |
 | M-36 | `step <n> (<tool>) <needs a person's approval / is not allowed / can't be a step>. No step was run. Call it on its own.` |
 | M-38 | `the login of this site is larger than 5 MB and was not saved.` |
 | M-40 | `no login is saved for <site>. Ask for it now with request_secret and website "<site>"; you go on after the person has answered.` |
@@ -967,6 +969,8 @@ As a user I want the agent to handle embedded payment forms and to tell me the r
 3. **Given** an address that does not exist, **when** I ask for it, **then** the agent says that it does not exist, not that it is forbidden.
 
 ### US-4 Work next to me (P0) — FR-017, FR-049
+[Replaced on 2026-12-29: the agent works in the same tab, see the note at the top.]
+
 As a user I drive the browser while my agent goes on working in a tab of its own.
 **Independent test**: take the wheel, type in a form, and ask the agent to look something up.
 1. **Given** I hold the wheel and am typing, **when** the agent opens its own tab, **then** no letter of mine is lost and I still see my tab.
@@ -1348,7 +1352,7 @@ Served by the test itself. **Main site** is `localhost`, **second site** is `127
 | S-027.5 | error | scheduled run | navigate to `/robot` | M-35; no handover |
 | S-027.6 | alternate | extra tab, a person drives | navigate to `/robot` | M-31 with the address, not as an error; nothing is handed over; the person's tab unchanged. As a step of `browser_steps`: the run stops there |
 | S-027.7 | edge | a page that stops answering right after a click (forced) | click | Success; after about 2 s `person_check` has M-87 |
-| S-027.8 | alternate | the live view is on but taking over is switched off; it isn't known whether this agent may hand over (two) | navigate to `/robot` | M-35 with "The live view is off"; with "You may not hand over the browser". No handover |
+| S-027.8 | alternate | the live view is on but people can only watch; the live view is off; it isn't known whether this agent may hand over (three) | navigate to `/robot` | M-35 with "Nobody can do it here: people can only watch the browser on this installation (tools.browser.take_control_enabled is off)"; with "The live view is off"; with "You may not ask a person to do it". No handover |
 
 ### US-3, US-4: finding things and own tabs (build step 2)
 
@@ -1608,9 +1612,9 @@ A person holds the wheel on `/form` from the start in all but S-017.13 and S-017
 | S-025.4 | error | — | navigate to a refused address with a rule for it | M-50; no imitated page |
 | S-025.5 | alternate | `answers: []`, page not loaded again; a person takes the wheel and gives it back | get text | Still marked |
 | S-025.6 | alternate | a rule active | a person takes the wheel and reloads | The person sees the real answer |
-| S-025.7 | alternate | `/imitated` shows an imitated answer | the turn ends; the next turn reads the page; then it opens the address again | The same page, not loaded again: imitated contents, still marked; then the real answer without mark |
+| S-025.7 | alternate | `/imitated` shows an imitated answer | the turn ends; the next turn reads the page | `/imitated` was opened by its address: a new tab at the same place shows it for real: the server got exactly one new request; the real answer, without mark. If a link on it led to another page before the turn ended: the start page of the website, and no further request for that other page |
 | S-025.8 | alternate | — | navigate to `/a` with a rule for an address that the page never asks for | The result says `imitated_answers: 0` |
-| S-025.9 | error | the tab is closed while the call sets it up: with `view`; with `answers`; each alone and with an address (four); `view` alone in a tab of the agent's own; the tab is closed while the call only removes them: `answers: []`; `view: {off: true}` (two) | navigate | M-101 each time, in the agent's own tab its own sentence; the server got no request for the address; nothing stays noted for that tab, and the end of the turn has nothing to undo |
+| S-025.9 | error | the tab is closed while the call sets it up: with `view`; with `answers`; each alone and with an address (four); `view` alone in a tab of the agent's own; the tab is closed while the call only removes them: `answers: []`; `view: {off: true}` (two) | navigate | M-101 each time, in the agent's own tab its own sentence; the server got no request for the address; nothing stays noted for that tab, and the end of the turn has nothing to undo. Exception, only with `answers: []`: no rule is left right after the tab closed; the clean-up step for the imitated answers may stay until the turn ends, and is gone then |
 
 **FR-026 Recording**
 

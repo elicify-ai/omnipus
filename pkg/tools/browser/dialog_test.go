@@ -21,6 +21,7 @@ import (
 	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/cdproto/target"
 	"github.com/chromedp/chromedp"
+	"github.com/stretchr/testify/require"
 
 	"github.com/elicify-ai/omnipus/pkg/tools"
 )
@@ -91,33 +92,25 @@ func newDialogManager(t *testing.T) *BrowserManager {
 
 // --- FR-035: the exemptions ---------------------------------------------
 
-// TestDialog_RecoversWhileHumanControls — controlledResult defers every gated
-// tool while a human holds the live view. A human looking at a wedged tab has
-// no button to press, so if the dialog verb deferred too, the tab would be
-// stuck for BOTH of them. It must not defer.
-func TestDialog_RecoversWhileHumanControls(t *testing.T) {
+func TestDialog_DismissesAfterPersonActivity(t *testing.T) {
 	mgr := newDialogManager(t)
 	fakeSession(t, mgr, testOperatorSessionID)
+	seedDialogOnActiveTab(t, mgr, testOperatorSessionID, &PendingDialog{Type: "confirm", Message: "Proceed?"})
+	mgr.personActed(testOperatorSessionID, nil, "mouse_down")
 
-	if !mgr.Live().TakeControl(testOperatorSessionID, "human-viewer") {
-		t.Fatal("test setup: taking control must succeed")
-	}
+	var decisions []bool
+	swapDialogSeam(t, func(_ context.Context, accept bool, _ string, _ bool) error {
+		decisions = append(decisions, accept)
+		return nil
+	})
 
 	tool := newDialogToolForTest(t, newOperatorResolver(mgr))
 	result := tool.Execute(context.Background(), map[string]any{"accept": false})
 
-	if result == nil {
-		t.Fatal("no result")
-	}
-	if strings.Contains(result.ForLLM, humanControlDeferralMarker) {
-		t.Fatalf("browser_handle_dialog must NOT be gated by controlledResult — it is the verb that "+
-			"unwedges a tab, and a human holding the live view is exactly when it is needed. Got: %s",
-			result.ForLLM)
-	}
-	if result.Deferred != nil {
-		t.Fatalf("browser_handle_dialog must carry no structural deferral either; got gate %q",
-			result.Deferred.Gate)
-	}
+	require.NotNil(t, result)
+	require.Nil(t, result.Deferred, "the dialog recovery tool must not defer after a person acts")
+	require.False(t, result.IsError, "%s", result.ForLLM)
+	require.Equal(t, []bool{false}, decisions, "Chrome must receive exactly one dismiss decision")
 }
 
 // TestDialog_RecoversWhileLeaseHeld — the click that RAISED the dialog is
@@ -403,18 +396,12 @@ func TestDialog_AcceptDefaultsToDismiss(t *testing.T) {
 	}
 }
 
-// TestDialog_AcceptAllowedWhenApproverPresent, and FR-044's dialog half: with
-// a human holding the live view on an ATTENDED turn, accept SUCCEEDS. The
-// exemption is from the human-control gate, never from FR-041. This exposure
-// is pinned so narrowing it later has to be a deliberate edit.
-func TestDialog_AcceptSucceedsWhileHumanControls_AttendedTurn(t *testing.T) {
+// Recent person activity does not prevent an attended turn from accepting a dialog.
+func TestDialog_AcceptSucceedsAfterPersonActivity_AttendedTurn(t *testing.T) {
 	mgr := newDialogManager(t)
 	fakeSession(t, mgr, testOperatorSessionID)
 	seedDialogOnActiveTab(t, mgr, testOperatorSessionID, &PendingDialog{Type: "confirm", Message: "Proceed?"})
-
-	if !mgr.Live().TakeControl(testOperatorSessionID, "human-viewer") {
-		t.Fatal("test setup: taking control must succeed")
-	}
+	mgr.personActed(testOperatorSessionID, nil, "mouse_down")
 
 	var acceptSeen bool
 	restore := swapDialogSeam(t, func(_ context.Context, accept bool, _ string, _ bool) error {
@@ -428,7 +415,7 @@ func TestDialog_AcceptSucceedsWhileHumanControls_AttendedTurn(t *testing.T) {
 	result := tool.Execute(context.Background(), map[string]any{"accept": true})
 
 	if result.IsError {
-		t.Fatalf("an attended turn may accept a dialog even while a human holds the live view; got: %s", result.ForLLM)
+		t.Fatalf("an attended turn may accept a dialog after a person uses the tab; got: %s", result.ForLLM)
 	}
 	if !acceptSeen {
 		t.Error("accept:true on an attended turn must reach CDP as an accept")
@@ -632,17 +619,11 @@ func TestDialog_NonTimeoutErrorsPassThrough(t *testing.T) {
 
 // --- Structural ----------------------------------------------------------
 
-// TestDialog_ExecuteTakesNeitherGate reads the source. Both exemptions are
-// invisible at runtime in the happy path — a tool that DID call
-// controlledResult and leaseWrite would still work whenever neither was
-// engaged — so the absence is asserted where it lives.
-func TestDialog_ExecuteTakesNeitherGate(t *testing.T) {
+// Check the source too: a dialog tool could take the lease and still pass with no other agent using it.
+func TestDialog_ExecuteTakesNoWriteLease(t *testing.T) {
 	src := readSourceForTest(t, "tools_dialog.go")
-	for _, banned := range []string{"controlledResult(", "leaseWrite("} {
-		if strings.Contains(src, banned) {
-			t.Errorf("browser_handle_dialog must not call %s — it is a recovery verb, and gating it behind "+
-				"the mechanisms the fault disables is a deadlock (FR-035)", banned)
-		}
+	if strings.Contains(src, "leaseWrite(") {
+		t.Error("browser_handle_dialog must not take the write lease: recovery would deadlock behind the action that opened the dialog (FR-035)")
 	}
 }
 
