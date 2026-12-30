@@ -5,6 +5,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
@@ -15,6 +16,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/elicify-ai/omnipus/pkg/tools"
+	"github.com/elicify-ai/omnipus/pkg/workspace"
 	"github.com/elicify-ai/omnipus/tests/officepreview"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -76,22 +78,34 @@ func Test2313ToolStepTimingEndpoints(t *testing.T) {
 	})
 
 	t.Run("background_launch_ack_is_not_measured", func(t *testing.T) {
-		// The child blocks until killed by cleanup; the command and its fallback
-		// timeout keep the process bounded, not establish any elapsed oracle.
+		// Keep the child running until the receipt has been checked. Polling
+		// only observes the release file; the loop limit is a self-exit fallback
+		// if cleanup cannot release the child, not a timing oracle.
+		const releaseFile = "timing-2313-release"
+		const completionMarker = "endpoint-background-2313-released"
+		command := `i=0; while [ ! -f ` + releaseFile + ` ]; do
+			[ "$i" -lt 200 ] || exit 1
+			i=$((i + 1))
+			sleep 0.1 || exit 1
+		done; printf '%s\n' ` + completionMarker
+		args, err := json.Marshal(map[string]any{"command": command, "run_in_background": true, "timeout_seconds": 30})
+		require.NoError(t, err)
 		provider := testutil.NewScenario().WithToolCalls([]providers.ToolCall{
-			autoToolCall(string(uat6cCall), "bash", `{"command":"exec sleep 60","run_in_background":true,"timeout_seconds":30}`),
+			autoToolCall(string(uat6cCall), "bash", string(args)),
 		}).WithText(finished)
-		t.Setenv(config.EnvHome, t.TempDir())
+		home := t.TempDir()
+		t.Setenv(config.EnvHome, home)
 		al, mb, bash := newBashAsyncTestLoop(t, provider)
 		t.Cleanup(mb.Close)
+		workDir, err := workspace.EnsureWorkDir(home, testHarnessWorkspaceMembershipID)
+		require.NoError(t, err)
 		t.Cleanup(func() {
+			require.NoError(t, os.WriteFile(filepath.Join(workDir, releaseFile), nil, 0o600), "release the background child")
 			if child := bash.capturedSessionID(); child != "" {
-				owner := tools.WithTranscriptSessionID(context.Background(), bash.capturedOwnerTranscriptSessionID())
-				stopped := bash.Execute(owner, map[string]any{"action": "kill", "session_id": child})
-				if assert.NotNil(t, stopped) && assert.False(t, stopped.IsError, "cleanup must terminate the test's child") {
-					wake := uat6cReceive(t, mb.InboundChan(), "background child completion after cleanup")
-					assert.Equal(t, "async:bash", wake.Sender.CanonicalID)
-				}
+				wake := uat6cReceive(t, mb.InboundChan(), "background child completion after release")
+				assert.Equal(t, "async:bash", wake.Sender.CanonicalID)
+				assert.Contains(t, wake.Content, "Background session "+child+" finished (exit code 0).")
+				assert.Contains(t, wake.Content, completionMarker, "child must exit naturally after observing the release file")
 			}
 		})
 		answer, err := al.processDirectWithChannelPrimaryForTest(context.Background(), "launch the timing fixture", "timing-2313-background", "telegram", "12345")
