@@ -24,11 +24,8 @@ type TurnOrigin struct {
 	channelPerson string
 	connection    string
 	peerAgent     string
-	// provenance is the join of every consumed input's provenance (I-2);
-	// provenanceSeen is false until the first input is recorded, so a turn
-	// that consumed nothing reports unresolved.
-	provenance     bus.Provenance
-	provenanceSeen bool
+	// provenance is the current job origin, independent of approval labels.
+	provenance bus.Provenance
 }
 
 // NewTurnOrigin returns an empty origin (a web-user turn until inputs are added).
@@ -70,32 +67,20 @@ func (o *TurnOrigin) AddPeer(agentName string) {
 	}
 }
 
-// AddProvenance joins one consumed input's provenance into the turn's (I-2).
-// An unresolved input makes the whole turn unresolved (join absorbs).
+// AddProvenance installs the origin at job start or on a live web message.
 func (o *TurnOrigin) AddProvenance(p bus.Provenance) {
-	if o == nil {
-		return
-	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	if !o.provenanceSeen {
-		o.provenance, o.provenanceSeen = p, true
-		return
-	}
-	o.provenance = bus.Join(o.provenance, p)
+	o.provenance = p
 }
 
-// Provenance returns the join of every input the turn consumed; unresolved
-// when none was recorded (a turn with no consumed input is never eligible).
+// Provenance returns the current job's origin.
 func (o *TurnOrigin) Provenance() bus.Provenance {
 	if o == nil {
 		return bus.UnresolvedProvenance()
 	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	if !o.provenanceSeen {
-		return bus.UnresolvedProvenance()
-	}
 	return o.provenance
 }
 

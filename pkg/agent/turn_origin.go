@@ -28,11 +28,9 @@ type inputOrigin struct {
 	secretCardWriter secretCardWriter
 	// approval retains the ranked room-aware approval provenance alongside
 	// the channel provenance used by secret policy. Private, never wire data.
-	approval approvalOrigin
-	// provenance is the input message's provenance (I-2), joined into the
-	// turn's. Zero = unresolved: an input recorded without one makes the
-	// turn ineligible for connected programs.
+	approval   approvalOrigin
 	provenance bus.Provenance
+	webPerson  bool
 }
 
 // inboundInputOrigin derives an input's origin from the inbound message. A
@@ -42,6 +40,7 @@ type inputOrigin struct {
 func inboundInputOrigin(msg bus.InboundMessage) inputOrigin {
 	o := inputOrigin{
 		provenance:  msg.Provenance,
+		webPerson:   msg.WebPersonMessage,
 		gatewayUser: strings.TrimSpace(msg.GatewayUserID),
 		channel:     msg.Channel,
 		chatID:      msg.ChatID,
@@ -73,7 +72,6 @@ func firstNonBlank(values ...string) string {
 
 // recordInto adds this input to a turn's origin.
 func (o inputOrigin) recordInto(al *AgentLoop, origin *tools.TurnOrigin) {
-	origin.AddProvenance(o.provenance)
 	if o.channelPerson != "" {
 		origin.AddChannelPerson(o.channelPerson, o.connection)
 	}
@@ -86,24 +84,25 @@ func (o inputOrigin) recordInto(al *AgentLoop, origin *tools.TurnOrigin) {
 	}
 }
 
-// recordTurnInputs starts a turn's origin from its inputs (§6.18 / FR-240,
-// I-2: a turn's provenance is the join of the inputs it consumes): the
-// triggering input, then the queued inputs a continuation turn was started to
-// consume. A continuation that only consumes queued inputs has no triggering
-// input of its own (no message, a zero InputOrigin); recording that zero
-// value would join an input that never existed, as unresolved, and so make
-// a person's queued web message unresolved whenever it arrived just as the
-// previous turn was retiring. Every consumed input is still recorded, so one
-// without provenance keeps the turn unresolved (fail closed).
+// recordTurnInputs initializes the job from the first input. Queued inputs
+// consumed at start follow the same rule as inputs read during execution.
 func (al *AgentLoop) recordTurnInputs(opts *processOptions, origin *tools.TurnOrigin) {
 	own := opts.InputOrigin
-	continuationOnly := opts.UserMessage == "" && len(opts.ConsumedInputOrigins) > 0 &&
-		own.provenance.IsUnresolved() && own.channelPerson == "" && own.peerAgentID == ""
-	if !continuationOnly {
-		own.recordInto(al, origin)
+	queued := opts.ConsumedInputOrigins
+	if opts.UserMessage == "" && own.provenance.IsUnresolved() && len(queued) > 0 {
+		own, queued = queued[0], queued[1:]
 	}
-	for _, consumed := range opts.ConsumedInputOrigins {
-		consumed.recordInto(al, origin)
+	origin.AddProvenance(own.provenance)
+	own.recordInto(al, origin)
+	for _, input := range queued {
+		input.recordWhileRunning(al, origin)
+	}
+}
+
+func (o inputOrigin) recordWhileRunning(al *AgentLoop, origin *tools.TurnOrigin) {
+	o.recordInto(al, origin)
+	if o.webPerson {
+		origin.AddProvenance(bus.NewProvenance(bus.OriginWeb))
 	}
 }
 
@@ -120,7 +119,7 @@ func (al *AgentLoop) recordConsumedInputOrigins(scope string, items []steeringQu
 		return
 	}
 	for _, item := range items {
-		item.origin.recordInto(al, ts.origin)
+		item.origin.recordWhileRunning(al, ts.origin)
 	}
 }
 

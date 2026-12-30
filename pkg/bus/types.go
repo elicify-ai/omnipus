@@ -106,6 +106,9 @@ type InboundMessage struct {
 	// or joins the provenance of the turn that produced it. The zero value is
 	// unresolved, which never makes a turn eligible (fail closed).
 	Provenance Provenance `json:"provenance,omitzero"`
+	// WebPersonMessage is set by the web message producers, not by card
+	// answers or server wakes. Only a person's message can upgrade live work.
+	WebPersonMessage bool `json:"web_person_message,omitempty"`
 	// AsyncTranscriptSessionID is the transcript-store session ID the
 	// originating turn was persisting to (turnState.transcriptSessionID). Set
 	// ONLY by AsyncNotifier.Notify (FIX 5d), mirroring AsyncOriginAgentID

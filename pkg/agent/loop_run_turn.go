@@ -253,13 +253,6 @@ func (rc *agentLoopRunTurnConductor) registerTurnContext() {
 		rc.rx.rr.rq.ri.rf.rt.ts.origin = tools.NewTurnOrigin()
 	}
 	rc.rx.rr.rq.ri.rf.rt.al.recordTurnInputs(&rc.rx.rr.rq.ri.rf.rt.ts.opts, rc.rx.rr.rq.ri.rf.rt.ts.origin)
-	// I-2: a lineage session's stored provenance is joined into every turn
-	// (wake, restart, a person's message into a task session); a root
-	// stores none, so only the inputs this turn consumed count.
-	if stored, lineage := rc.rx.rr.rq.ri.rf.rt.al.sessionLineageProvenance(
-		attendanceSessionID(&rc.rx.rr.rq.ri.rf.rt.ts.opts), rc.rx.rr.rq.ri.rf.rt.ts.opts.OriginKind); lineage {
-		rc.rx.rr.rq.ri.rf.rt.ts.origin.AddProvenance(stored)
-	}
 	rc.rx.rr.rq.ri.rf.rt.turnCtx = tools.WithTurnOrigin(rc.rx.rr.rq.ri.rf.rt.turnCtx, rc.rx.rr.rq.ri.rf.rt.ts.origin)
 	// Inject the session key so tools can address the session.
 	if rc.rx.rr.rq.ri.rf.rt.ts.sessionKey == "" {

@@ -107,13 +107,15 @@ func (al *AgentLoop) ordinaryRedirectMessage(sessionID, instruction, userID, rep
 			agentID = rec.AgentID
 		}
 	}
+	provenance := redirectProvenance(replyChannel, instanceID)
 	msg := bus.InboundMessage{
 		Channel: channel, ChatID: chatID, InstanceID: instanceID, SessionID: sessionID, Content: instruction,
 		Sender: bus.SenderInfo{CanonicalID: userID}, GatewayUserID: userID, UserInitiated: true,
 		// The redirect has no field for a model, so the person could not pick
 		// one here: the chat's pick stays.
-		ContinuesChat: true,
-		Provenance:    redirectProvenance(replyChannel, instanceID),
+		ContinuesChat:    true,
+		Provenance:       provenance,
+		WebPersonMessage: provenance.Eligible(func(o bus.Origin) bool { return o == bus.OriginWeb }),
 	}
 	if agentID != "" {
 		msg.Metadata = map[string]string{"agent_id": agentID}

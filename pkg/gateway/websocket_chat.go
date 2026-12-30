@@ -1203,7 +1203,8 @@ func (hcm *wsHandlerHandleChatMessage) buildInboundMessage() {
 		// the question-card resume path, where a release would hand the
 		// browser back mid-drive — see ws_ask_user.go, which must NOT set
 		// this field).
-		OperatorPrompt: true,
+		OperatorPrompt:   true,
+		WebPersonMessage: true,
 	}
 	if hcm.targetAgentID != "" {
 		// The resolved turn agent: the frame's agent_id (format validated up
