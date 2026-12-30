@@ -9,7 +9,8 @@ package sandbox_test
 // for other hosts are stored and given as before.
 //
 // Everything stays on this machine and every login here is a made-up word.
-// cloneToken1979 stands in for the run's proxy login.
+// cloneToken1979 stands in for the run's proxy login; the child receives it
+// through sandbox.ChildProxyURL.
 
 import (
 	"context"
@@ -101,16 +102,16 @@ func wantLoginSettingsKept1979(t *testing.T, vars, login map[string]string) {
 func newLoginRemote1979(t *testing.T) *cloneRemote1979 {
 	t.Helper()
 	src := t.TempDir()
-	git1979Repo(t, src)
+	gitNet1979Repo(t, src)
 	if err := os.WriteFile(filepath.Join(src, "readme.txt"), []byte("one\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	git1979(t, src, "add", "readme.txt")
-	git1979(t, src, "-c", "user.email=fixture@example.invalid", "-c", "user.name=Fixture", "commit", "-q", "-m", "one")
+	gitNet1979(t, src, "add", "readme.txt")
+	gitNet1979(t, src, "-c", "user.email=fixture@example.invalid", "-c", "user.name=Fixture", "commit", "-q", "-m", "one")
 	root := t.TempDir()
 	bare := filepath.Join(root, "project.git")
-	git1979(t, root, "clone", "-q", "--bare", src, bare)
-	git1979(t, bare, "update-server-info")
+	gitNet1979(t, root, "clone", "-q", "--bare", src, bare)
+	gitNet1979(t, bare, "update-server-info")
 
 	remote := &cloneRemote1979{}
 	files := http.FileServer(http.Dir(root))
@@ -271,7 +272,7 @@ func TestGitProxyLogin_1979_FetchWithTheRepositorysOwnHelperStoresNoProxyLogin(t
 	home := t.TempDir()
 	dest := loginClone1979(t, remote, proxy, home)
 	store := filepath.Join(home, "repository-logins")
-	git1979(t, dest, "config", "credential.helper", loginStore1979(store))
+	gitNet1979(t, dest, "config", "credential.helper", loginStore1979(store))
 
 	before := remote.proxied.Load()
 	loginRun1979(t, home, loginEnv1979(home),
