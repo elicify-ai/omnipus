@@ -43,9 +43,9 @@ func refuseOrdinaryIfStale(err error) error {
 // response and typing-stop tails. A direct processMessage owns its own carrier.
 type ordinaryExecutionEntry struct {
 	disposition *executionDisposition
-	// The producer's identity travels to the worker's outbound decision.
-	// Successive steering turns can share a disposition but never a turn ID.
-	replyTurnID string
+	// The exact producer and its settled live-end decision travel together.
+	// Successive steering turns can share a disposition but never a turn.
+	replyTurn *turnState
 }
 type ordinaryExecutionEntryKey struct{}
 
@@ -60,8 +60,8 @@ func ordinaryExecutionFromContext(ctx context.Context) *ordinaryExecutionEntry {
 }
 
 func ordinaryReplyTurnID(ctx context.Context) string {
-	if entry := ordinaryExecutionFromContext(ctx); entry != nil {
-		return entry.replyTurnID
+	if entry := ordinaryExecutionFromContext(ctx); entry != nil && entry.replyTurn != nil {
+		return entry.replyTurn.turnID
 	}
 	return ""
 }
@@ -273,6 +273,11 @@ func (al *AgentLoop) newTurnStateForAdmission(agent *AgentInstance, opts process
 	ts.generation = d.claim.Generation
 	if err := ts.setExecutionIdentity(d.claim.RunID, d.claim.BootSeq); err != nil {
 		return nil, withOrdinaryGoalPreTurn(opts, err)
+	}
+	if !d.steered && opts.ordinaryChatAudience && opts.ordinarySavedInputID != "" &&
+		opts.Channel == "webchat" && opts.ChatID != "" && !opts.NoHistory && !opts.SendResponse &&
+		ts.transcriptSessionID == d.claim.SessionID && ts.transcriptStore != nil {
+		ts.toolSaveTerminal = &ordinaryToolSaveTerminal{}
 	}
 	if !al.registerTurnIfAbsent(ts) {
 		return nil, withOrdinaryGoalPreTurn(opts, refuseOrdinaryAdmission(fmt.Errorf("ordinary admission: %w: registration was already claimed", steer.ErrStaleGeneration)))
