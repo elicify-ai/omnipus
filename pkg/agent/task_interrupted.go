@@ -5,22 +5,79 @@
 package agent
 
 import (
+	"fmt"
 	"log/slog"
+	"slices"
+	"strings"
 	"time"
 
+	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/elicify-ai/omnipus/pkg/task"
 	"github.com/elicify-ai/omnipus/pkg/tools"
 )
 
 // InterruptedTaskResult is the result text written on a task whose run the
-// previous gateway process left in_progress when it stopped. Boot recovery
-// recognises it: a one-time trigger fire that process had started is still
-// owed its rerun (TaskTriggerScheduler.StartAfterPhysicalBoot), and this
-// marker is how that fire is told apart from a run that really failed.
-const InterruptedTaskResult = "interrupted: gateway restarted while task was running"
+// gateway stopping or crashing cut off. The start-up adds one sentence when it
+// can name the step that waited (interruptedTaskResultFor).
+//
+// The text is also a mark: a one-time trigger fire the dead process had
+// started is still owed its rerun (TaskTriggerScheduler.StartAfterPhysicalBoot),
+// and this is how it is told apart from a run that really failed. Compare a
+// saved result with isInterruptedTaskResult, not with this constant.
+const InterruptedTaskResult = "Omnipus restarted before this task was finished, so the task was stopped. " +
+	"Start it again to run it from the beginning."
+
+// earlierInterruptedTaskResult is the text older versions saved. A one-time
+// task interrupted by the update itself still carries it.
+const earlierInterruptedTaskResult = "interrupted: gateway restarted while task was running"
+
+// The sentence about the waiting step: these two around the tool's name.
+const (
+	waitedForToolPrefix = ` It was waiting for your approval to use "`
+	waitedForToolSuffix = `".`
+)
+
+// interruptedTaskResultFor is the interrupted result, naming the tool whose
+// approval was waiting. An empty name adds nothing.
+func interruptedTaskResultFor(waitingTool string) string {
+	if waitingTool == "" {
+		return InterruptedTaskResult
+	}
+	return InterruptedTaskResult + waitedForToolPrefix + waitingTool + waitedForToolSuffix
+}
+
+// isInterruptedTaskResult reports whether a saved result is the mark of an
+// interrupted run: with or without the sentence about the waiting step, or the
+// text of an older version.
+func isInterruptedTaskResult(result string) bool {
+	if result == InterruptedTaskResult || result == earlierInterruptedTaskResult {
+		return true
+	}
+	tool, named := strings.CutPrefix(result, InterruptedTaskResult+waitedForToolPrefix)
+	return named && strings.HasSuffix(tool, waitedForToolSuffix)
+}
 
 // abandonedRunResult closes a TaskRun the dead process had opened.
 const abandonedRunResult = "abandoned: gateway restarted mid-execution"
+
+// boundRunInterrupted distinguishes a retired run from a new binding: the
+// task's result can still describe the interruption after a new run is bound.
+func (te *TaskExecutor) boundRunInterrupted(t *task.Task) (bool, error) {
+	if t.Status != task.StatusInProgress || t.SessionID == "" || !isInterruptedTaskResult(t.Result) {
+		return false, nil
+	}
+	runs, err := te.store.ListRuns(t.ID)
+	if err != nil {
+		return false, fmt.Errorf("read task %q run history before starting: %w", t.ID, err)
+	}
+	for _, run := range runs {
+		if run.SessionID == t.SessionID {
+			return run.Status == task.StatusFailed &&
+				(run.Result == abandonedRunResult || isInterruptedTaskResult(run.Result)), nil
+		}
+	}
+	return false, nil
+}
 
 // ReconcileInterruptedTasks resets every task left `in_progress` by a crashed
 // or abandoned previous gateway process to `failed`, so a crash does not
@@ -40,6 +97,22 @@ const abandonedRunResult = "abandoned: gateway restarted mid-execution"
 // best-effort closes that task's own open TaskRun(s) to `failed`, bounding
 // the orphaned-run gap to "next restart" (MED-#M2 in the ADR).
 func ReconcileInterruptedTasks(store *task.Store) {
+	reconcileInterruptedTasks(store, func(string) string { return "" })
+}
+
+// ReconcileInterruptedTasksAtBoot is ReconcileInterruptedTasks with access to
+// the chats of the dead process: a task whose run, or a helper of it, waited
+// for an approval names that step in its result. lifecycles is only read.
+func ReconcileInterruptedTasksAtBoot(al *AgentLoop, lifecycles *session.LifecycleStore) {
+	chats := al.GetSessionStore()
+	reconcileInterruptedTasks(GetTaskStore(al), func(taskSessionID string) string {
+		return toolWaitingAtRestart(chats, lifecycles, taskSessionID)
+	})
+}
+
+// reconcileInterruptedTasks asks waitingTool, per task, for the tool whose
+// approval waited in the run of that session ("" when there is none).
+func reconcileInterruptedTasks(store *task.Store, waitingTool func(taskSessionID string) string) {
 	if store == nil {
 		return
 	}
@@ -50,7 +123,8 @@ func ReconcileInterruptedTasks(store *task.Store) {
 	}
 	reset := 0
 	for i := range tasks {
-		if err := recoverInterruptedTask(store, tasks[i].ID); err != nil {
+		result := interruptedTaskResultFor(waitingTool(tasks[i].SessionID))
+		if err := recoverInterruptedTask(store, tasks[i].ID, result); err != nil {
 			slog.Error("task: reconcile interrupted tasks: reset failed", "id", tasks[i].ID, "error", err)
 			continue
 		}
@@ -61,13 +135,72 @@ func ReconcileInterruptedTasks(store *task.Store) {
 	}
 }
 
+// toolWaitingAtRestart names the tool whose approval waited when the previous
+// process died, read from what the chats hold: the chat of the run first, then
+// its helpers in the order they were started. Only the first one is named.
+// A chat that cannot be read names nothing; the task still ends.
+func toolWaitingAtRestart(chats *session.UnifiedStore, lifecycles *session.LifecycleStore, taskSessionID string) string {
+	if chats == nil || taskSessionID == "" {
+		return ""
+	}
+	if tool := firstPendingTool(chats, taskSessionID); tool != "" {
+		return tool
+	}
+	helpers, err := CollectDescendantSessionIDs(lifecycles, taskSessionID)
+	if err != nil {
+		slog.Warn("task: reconcile interrupted tasks: helpers read incompletely, a waiting step may go unnamed",
+			"session_id", taskSessionID, "error", err)
+	}
+	started := make([]*session.UnifiedMeta, 0, len(helpers))
+	for _, id := range helpers {
+		meta, err := chats.GetMeta(id)
+		if err != nil {
+			slog.Warn("task: reconcile interrupted tasks: helper chat unreadable, its waiting step goes unnamed",
+				"session_id", id, "error", err)
+			continue
+		}
+		started = append(started, meta)
+	}
+	slices.SortStableFunc(started, func(a, b *session.UnifiedMeta) int { return a.CreatedAt.Compare(b.CreatedAt) })
+	for _, helper := range started {
+		if tool := firstPendingTool(chats, helper.ID); tool != "" {
+			return tool
+		}
+	}
+	return ""
+}
+
+// firstPendingTool names the first call of a chat that still waits for an
+// approval. A later record with the same id settles an earlier one
+// (settleAskToolCallTranscript appends when it cannot replace the waiting one).
+func firstPendingTool(chats *session.UnifiedStore, sessionID string) string {
+	entries, err := chats.ReadTranscript(sessionID)
+	if err != nil {
+		slog.Warn("task: reconcile interrupted tasks: chat unreadable, its waiting step goes unnamed",
+			"session_id", sessionID, "error", err)
+		return ""
+	}
+	var waiting []session.ToolCall
+	for i := range entries {
+		for _, call := range entries[i].ToolCalls {
+			waiting = slices.DeleteFunc(waiting, func(w session.ToolCall) bool { return w.ID == call.ID })
+			if call.Status == toolCallStatusPending && call.Tool != "" {
+				waiting = append(waiting, call)
+			}
+		}
+	}
+	if len(waiting) == 0 {
+		return ""
+	}
+	return waiting[0].Tool
+}
+
 // recoverInterruptedTask turns one dead in_progress claim into failed with
-// InterruptedTaskResult, closes the task's open runs and ends its paired goal
-// record. The caller has established that the claim belongs to a dead
-// process.
-func recoverInterruptedTask(store *task.Store, taskID string) error {
+// result (interruptedTaskResultFor), closes the task's open runs and ends its
+// paired goal record. The caller has established that the claim belongs to a
+// dead process.
+func recoverInterruptedTask(store *task.Store, taskID, result string) error {
 	failed := task.StatusFailed
-	result := InterruptedTaskResult
 	now := time.Now().UTC().Format(time.RFC3339)
 	if _, err := store.Update(taskID, task.Patch{
 		Status:      &failed,

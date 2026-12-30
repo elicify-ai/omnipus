@@ -1,7 +1,6 @@
 /**
  * ProgramsSection — Settings → Programs (spec cli-credentials S1: US-1, US-4,
- * US-7, FR-002, FR-009 web-chat setting, FR-019, FR-023; UI table rows
- * "Settings → Programs tab", "Row state badge", "Web-chat setting").
+ * US-7, FR-002, FR-019, FR-023).
  *
  * Lists every program (presets and custom entries) with its words, state and
  * account, and offers paste / replace, check again, disconnect, and for
@@ -14,7 +13,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Plug } from '@phosphor-icons/react'
 import type { ProgramEntry, ProgramList } from '@/lib/api/generated/openapi-types'
-import { fetchPrograms, programsQueryKeys, recheckProgram, updateProgramSettings } from '@/lib/api'
+import { fetchPrograms, programsQueryKeys, recheckProgram } from '@/lib/api'
 import {
   anyChecking,
   connectionBadgeText,
@@ -24,10 +23,8 @@ import {
 import { Badge, type BadgeProps } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Callout, CalloutActions, CalloutDescription } from '@/components/ui/callout'
-import { Card } from '@/components/ui/card'
 import { ErrorState } from '@/components/ui/error-state'
 import { Skeleton } from '@/components/ui/skeleton'
-import { Switch } from '@/components/ui/switch'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { ProgramPasteDialog, replaceProgramEntry } from './ProgramPasteDialog'
 import { ProgramCustomDialog } from './ProgramCustomDialog'
@@ -159,53 +156,6 @@ function ProgramRows({ entries, actions }: { entries: ProgramEntry[]; actions: R
   )
 }
 
-/** The web-chat setting (FR-009, founder Q1 = A: work with no starting message follows it). */
-function WebChatSetting({ list }: { list: ProgramList }) {
-  const queryClient = useQueryClient()
-  const [failedValue, setFailedValue] = useState<boolean | null>(null)
-  const save = useMutation({
-    // One attempt per action: the person retries, nothing is re-sent on its own.
-    retry: false,
-    mutationFn: (allowed: boolean) => updateProgramSettings({ web_chat_allowed: allowed, revision: list.revision }),
-    onSuccess: (saved) => {
-      setFailedValue(null)
-      queryClient.setQueryData(programsQueryKeys.list, saved)
-    },
-    onError: (_failure, allowed) => {
-      setFailedValue(allowed)
-      void queryClient.invalidateQueries({ queryKey: programsQueryKeys.list })
-    },
-  })
-  const checked = save.isPending && save.variables !== undefined ? save.variables : list.web_chat_allowed
-  return (
-    <Card className="p-[var(--space-3)] space-y-[var(--space-2)]" aria-busy={save.isPending || undefined} {...settingsRow('Programs in web chat')}>
-      <div className="flex items-start justify-between gap-[var(--space-3)]">
-        <div className="flex-1 min-w-0">
-          <p id="programs-web-chat-label" className="text-[length:var(--type-body-compact-size)] text-[var(--color-secondary)]">
-            Agents may use connected programs for work that comes from the web chat
-          </p>
-          <p className="text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)] mt-[var(--space-0-5)]">
-            On by default. Work that has no starting message, such as a heartbeat, follows this setting too.
-            Each chat channel has its own switch on the Connectors page.
-          </p>
-        </div>
-        <Switch
-          checked={checked}
-          aria-labelledby="programs-web-chat-label"
-          data-testid="programs-web-chat-switch"
-          onCheckedChange={(next) => { if (!save.isPending) save.mutate(next) }}
-        />
-      </div>
-      {failedValue !== null && !save.isPending && (
-        <p className="flex items-center gap-[var(--space-2)] text-[length:var(--type-caption-size)]">
-          <span className="text-[var(--color-error)]">Not confirmed</span>
-          <Button type="button" size="sm" variant="ghost" onClick={() => save.mutate(failedValue)}>Retry</Button>
-        </p>
-      )}
-    </Card>
-  )
-}
-
 /** Announces each row's state change politely (Accessibility and Keyboard). */
 function useStateAnnouncement(entries: ProgramEntry[] | undefined): string {
   const previous = useRef(new Map<string, string>())
@@ -286,7 +236,6 @@ export function ProgramsSection(): React.ReactElement {
               Add a custom program
             </Button>
           </div>
-          <WebChatSetting list={list} />
         </>
       )}
 
