@@ -1,6 +1,7 @@
 package session
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"time"
@@ -15,6 +16,12 @@ func (us *UnifiedStore) AppendTranscriptAddressed(sessionID string, entry Transc
 	return us.appendTranscript(sessionID, entry, "append transcript strict", nil)
 }
 
+// AppendTranscriptAddressedContext uses the same addressed append, with an
+// explicit per-call option for an own-turn write.
+func (us *UnifiedStore) AppendTranscriptAddressedContext(ctx context.Context, sessionID string, entry TranscriptEntry) (ArchiveAddress, error) {
+	return us.appendTranscriptAdmitted(ctx, sessionID, entry, "append transcript strict", nil, nil)
+}
+
 // appendTranscript is the single locked transcript-append body shared by
 // AppendTranscript, AppendTranscriptStrict and AppendTranscriptAddressed.
 // provenance is nil for every ordinary caller; when non-nil
@@ -24,7 +31,7 @@ func (us *UnifiedStore) AppendTranscriptAddressed(sessionID string, entry Transc
 // saved together or neither is — there is no second file, no write-phase
 // marker and no rewrite. See MessageProvenance for the trust contract.
 func (us *UnifiedStore) appendTranscript(sessionID string, entry TranscriptEntry, what string, provenance *MessageProvenance) (ArchiveAddress, error) {
-	return us.appendTranscriptAdmitted(sessionID, entry, what, provenance, nil)
+	return us.appendTranscriptAdmitted(context.Background(), sessionID, entry, what, provenance, nil)
 }
 
 // errAppendNotAdmitted is what appendTranscriptAdmitted returns when admit
@@ -36,7 +43,7 @@ var errAppendNotAdmitted = errors.New("append not admitted")
 // written only if it says yes. A caller that stopped waiting for the lock
 // says no there, so its entry is not written afterwards. nil always admits.
 func (us *UnifiedStore) appendTranscriptAdmitted(
-	sessionID string, entry TranscriptEntry, what string, provenance *MessageProvenance, admit func() bool,
+	ctx context.Context, sessionID string, entry TranscriptEntry, what string, provenance *MessageProvenance, admit func() bool,
 ) (ArchiveAddress, error) {
 	if err := validateSessionID(sessionID); err != nil {
 		return ArchiveAddress{}, err
@@ -47,13 +54,19 @@ func (us *UnifiedStore) appendTranscriptAdmitted(
 	if entry.Timestamp.IsZero() {
 		entry.Timestamp = time.Now().UTC()
 	}
-	us.prepareHistoryAppend(sessionID)
-	h := us.lockSession(sessionID)
-	defer h.Unlock()
-	if admit != nil && !admit() {
-		return ArchiveAddress{}, fmt.Errorf("unified_store: %s: %w", what, errAppendNotAdmitted)
+	w, err := us.beginChatWrite(ctx, sessionID, true)
+	if err != nil {
+		return ArchiveAddress{}, fmt.Errorf("unified_store: %s: %w", what, err)
 	}
-	return us.appendTranscriptLocked(sessionID, entry, what, provenance)
+	if (admit != nil && !admit()) || (admit == nil && ctx.Err() != nil) {
+		w.unlock()
+		return ArchiveAddress{}, fmt.Errorf("unified_store: %s: %w", what, errors.Join(errAppendNotAdmitted, ctx.Err()))
+	}
+	addr, err := us.appendTranscriptLocked(w, entry, what, provenance)
+	if err = w.finish(ctx, err); err != nil {
+		return ArchiveAddress{}, err
+	}
+	return addr, nil
 }
 
 // AppendTranscriptOnce appends entry unless the transcript already holds an
@@ -73,19 +86,23 @@ func (us *UnifiedStore) AppendTranscriptOnce(sessionID string, entry TranscriptE
 	if entry.Timestamp.IsZero() {
 		entry.Timestamp = time.Now().UTC()
 	}
-	us.prepareHistoryAppend(sessionID)
-	h := us.lockSession(sessionID)
-	defer h.Unlock()
+	ctx := context.Background()
+	w, err := us.beginChatWrite(ctx, sessionID, true)
+	if err != nil {
+		return false, err
+	}
 	existing, err := us.ReadTranscript(sessionID)
 	if err != nil {
+		w.unlock()
 		return false, fmt.Errorf("unified_store: append transcript once: %w", err)
 	}
 	for _, e := range existing {
 		if e.ID == entry.ID {
-			return false, nil
+			return false, w.waitForExisting(ctx, e.ID)
 		}
 	}
-	if _, err := us.appendTranscriptLocked(sessionID, entry, "append transcript once", nil); err != nil {
+	_, err = us.appendTranscriptLocked(w, entry, "append transcript once", nil)
+	if err = w.finish(ctx, err); err != nil {
 		return false, err
 	}
 	return true, nil
@@ -93,7 +110,8 @@ func (us *UnifiedStore) AppendTranscriptOnce(sessionID string, entry TranscriptE
 
 // appendTranscriptLocked is appendTranscript's body; the caller holds the
 // session shard.
-func (us *UnifiedStore) appendTranscriptLocked(sessionID string, entry TranscriptEntry, what string, provenance *MessageProvenance) (ArchiveAddress, error) {
+func (us *UnifiedStore) appendTranscriptLocked(w *chatWrite, entry TranscriptEntry, what string, provenance *MessageProvenance) (ArchiveAddress, error) {
+	sessionID := w.store.sessionID
 	// Existence is resolved before any write, including the append's MkdirAll.
 	meta, err := us.readMetaLocked(sessionID)
 	if err != nil {
@@ -128,7 +146,7 @@ func (us *UnifiedStore) appendTranscriptLocked(sessionID string, entry Transcrip
 		}
 		rec.Source = &EntrySource{Kind: kind, Principal: provenance.Principal}
 	}
-	addr, err := us.appendArchiveRecordLocked(sessionID, rec)
+	addr, err := w.appendRecord(rec)
 	if err != nil {
 		return ArchiveAddress{}, fmt.Errorf("unified_store: %s: %w", what, err)
 	}
