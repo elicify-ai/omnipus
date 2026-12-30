@@ -31,7 +31,11 @@ func gate0SavedNodeTailFixture(t *testing.T, pending int) gate0SavedNodeTail {
 	t.Helper()
 	s, sid := newEffectsSession(t)
 	base := historyRows(t, s, sid, "base", 2)
+	// FR-001 publishes pages separately from canonical acceptance. One passive
+	// wait for the seed publication, then the published baseline is proven.
+	settleChatPages(t, s, sid)
 	page := historyRead(t, s, sid, historyOptions(100))
+	require.Len(t, page.Entries, len(base), "baseline page must contain both seed rows before indexing it")
 	for i, a := range base {
 		require.Equal(t, historyExpectedPosition(sid, a), page.Entries[i].Position)
 	}
@@ -42,6 +46,15 @@ func gate0SavedNodeTailFixture(t *testing.T, pending int) gate0SavedNodeTail {
 	prefix, err := os.ReadFile(path)
 	require.NoError(t, err)
 	require.EqualValues(t, cp.MutationEnd, len(prefix))
+	seedBytes := int64(0)
+	for _, content := range partitionBytes(t, s, sid) {
+		seedBytes += int64(len(content))
+	}
+	indexedBytes := int64(0)
+	for _, end := range cp.ArchiveEnds {
+		indexedBytes += end
+	}
+	require.Equal(t, seedBytes, indexedBytes, "published baseline must cover the exact canonical seed bytes")
 	fixture := gate0SavedNodeTail{store: s, sid: sid, path: path, checkpoint: cp, prefix: prefix, addresses: base}
 	if pending > 0 {
 		written := min(pending, 64) // D1a unique canonical mutations, NOT tree-node count.

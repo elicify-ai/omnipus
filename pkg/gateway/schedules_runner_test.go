@@ -75,6 +75,7 @@ func newRunnerHarness(
 	t.Helper()
 	store, err := session.NewUnifiedStore(t.TempDir())
 	require.NoError(t, err)
+	closeStoreAtCleanup(t, store)
 	exec := &fakeExecutor{store: store, cfg: cfg, reply: "ok"}
 	msgBus := bus.NewMessageBus()
 	notifs := notifications.NewStore(t.TempDir())
@@ -460,6 +461,7 @@ func TestRunner_Failure_PersistFailure_PushesNothing(t *testing.T) {
 	cfg := baseConfig()
 	store, err := session.NewUnifiedStore(t.TempDir())
 	require.NoError(t, err)
+	closeStoreAtCleanup(t, store)
 	exec := &fakeExecutor{store: store, cfg: cfg, err: fmt.Errorf("boom")}
 	mb := bus.NewMessageBus()
 	go func() {

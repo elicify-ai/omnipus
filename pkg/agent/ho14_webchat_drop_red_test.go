@@ -121,6 +121,7 @@ func TestHO14_ASecondStopDropsTheWaitingInstructionAndSavesOneNotRunLine(t *test
 	// It survives a reload: a fresh store over the same data reads it too.
 	reloaded, err := session.NewUnifiedStore(store.BaseDir())
 	require.NoError(t, err, "arrange: open a fresh store for the reload read")
+	closeLoopAndStoreAtCleanup(t, nil, reloaded)
 	reloadedEntries, err := reloaded.ReadTranscript(m.ID)
 	require.NoError(t, err, "read the reloaded transcript")
 	reloadedSaved := 0
