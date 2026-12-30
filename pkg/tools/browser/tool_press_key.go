@@ -68,9 +68,6 @@ func (t *PressKeyTool) Execute(ctx context.Context, args map[string]any) *tools.
 	}
 	// Keep the browser in use until this call returns so the pool cannot close it.
 	defer mgr.EnterCall()()
-	if result := controlledResult(ctx, mgr, key, owner, t.Name(), &t.browserAudit); result != nil {
-		return result
-	}
 	// The no-locator call takes the lease exactly like the located one. Only
 	// the actionability check is skipped — a keystroke to the document
 	// is still a page mutation and still contends with another writer.
@@ -79,7 +76,7 @@ func (t *PressKeyTool) Execute(ctx context.Context, args map[string]any) *tools.
 		return deferred
 	}
 	defer release()
-	t.recordBrowserAction(ctx, key, owner, t.Name(), hostOfActiveTab(mgr, sid))
+	t.recordBrowserAction(ctx, key, owner, t.Name(), hostOfChatTab(ctx, mgr, sid))
 
 	sessionCtx, err := mgr.SessionContext(ctx, sid)
 	if err != nil {
@@ -89,12 +86,16 @@ func (t *PressKeyTool) Execute(ctx context.Context, args map[string]any) *tools.
 	defer cancel()
 
 	result := map[string]any{"success": true, "key": spec, "target": "the focused element"}
+	taken := never // the key goes to whatever has the focus
+	if !loc.empty() {
+		taken = mgr.personActsAfter(sid)
+	}
 	run := keyRun{
 		tool: t.Name(), action: "the key " + spec, key: sign, mods: mods, loc: loc, tab: c, result: result,
-		taken: func() bool { return personTookWheel(ctx, mgr, key, owner) },
+		taken: taken, mouse: c.mouse(sid),
 	}
 	if err := run.run(); err != nil {
-		if stopped := stoppedByPerson(ctx, mgr, key, owner, t.Name(), &t.browserAudit, err); stopped != nil {
+		if stopped := stoppedByPerson(t.Name(), err); stopped != nil {
 			return stopped
 		}
 		if handedOver := handOverCheck(ctx, mgr, key, owner, sid, t.Name(), &t.browserAudit, err); handedOver != nil {
@@ -132,8 +133,9 @@ type keyRun struct {
 	mods   []chromedp.Modifier
 	loc    Locator
 	tab    tabCall
-	// taken reports that a person took the wheel.
+	// taken reports that a person acted in the tab.
 	taken func() bool
+	mouse sharedMouse
 	// result collects what the agent should know.
 	result map[string]any
 	// sent is set with the first input: from then on something was done.
@@ -216,10 +218,11 @@ func (k *keyRun) press(ctx context.Context, target *foundElement,
 	if err != nil {
 		return err
 	}
+	p.shared = k.mouse
 	defer func() { err = dialog.conclude(k.tool, p.pressed > 0, "", k.result, err) }()
 	err = p.stroke(ctx, k.key, k.mods, el.delivery(k.tool, k.action))
 	k.sent = p.sent
-	var taken *wheelTakenError
+	var taken *personActedError
 	if p.sent && errors.As(err, &taken) {
 		taken.done = "The held keys were pressed and let go; the key itself did not go out."
 	}
