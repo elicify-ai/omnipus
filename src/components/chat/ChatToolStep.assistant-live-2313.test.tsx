@@ -115,7 +115,15 @@ function expectSharedLabel(reply: ReturnType<typeof within>, label: string) {
   return step
 }
 
+// AssistantUI's viewport observes content size; jsdom does not provide this API.
+class ResizeObserverStub {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+}
+
 beforeEach(() => {
+  vi.stubGlobal('ResizeObserver', ResizeObserverStub)
   useSessionStore.setState({ activeSessionId: SESSION })
   useChatStore.getState().resetSession()
   useChatPreferencesStore.setState({ detailLevel: 'normal' })
@@ -124,7 +132,11 @@ beforeEach(() => {
 })
 
 afterEach(() => {
-  cleanup()
+  try {
+    cleanup()
+  } finally {
+    vi.unstubAllGlobals()
+  }
   queryClient.removeQueries({ queryKey: ['current-todo-history', SESSION] })
   useChatStore.getState().resetSession()
   useSessionStore.setState(useSessionStore.getInitialState(), true)
