@@ -5,6 +5,9 @@ package tools
 import (
 	"context"
 	"encoding/base64"
+	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -30,14 +33,14 @@ func TestShellOutputHidesBasicFormOfLoginWithRunPassword2291(t *testing.T) {
 			name = "background"
 		}
 		t.Run(name, func(t *testing.T) {
-			target, proxied, unexpected := proxyOrigin2291(t, proxyBody2291)
+			_, proxied, unexpected := proxyOrigin2291(t, proxyBody2291)
 			tool, ctx, approval := proxyCommandFixture2291(t)
 			approval.recordGrant = false
 			writeProxyFixture2291(t, tool, "printed.txt", printed)
-			// The second command never runs; naming the website is what makes
-			// this command ask for it and be given a login.
+			// Auto mints without a card. Capture the actual child address in a
+			// private fixture file before printing the forms to be masked.
 			args := map[string]any{
-				"action": "run", "command": "cat printed.txt || " + curl2291 + target,
+				"action": "run", "command": `printf '%s' "$http_proxy" > address.txt && cat printed.txt`,
 				"run_in_background": background, "timeout_seconds": float64(20),
 			}
 			completed := make(chan *ToolResult, 1)
@@ -51,7 +54,14 @@ func TestShellOutputHidesBasicFormOfLoginWithRunPassword2291(t *testing.T) {
 				result = waitProxyCommand2291(t, completed)
 				require.False(t, result.IsError, "background command failed")
 			}
-			require.Equal(t, []string{"127.0.0.1"}, approval.lastArg["hosts"], "fixture: the website was not approved")
+			require.Zero(t, approval.callCount(), "ordinary Auto makes no card")
+			address, err := os.ReadFile(filepath.Join(tool.workingDir, "address.txt"))
+			require.True(t, err == nil, "the real child must write its proxy address")
+			parsed, err := url.Parse(string(address))
+			require.True(t, err == nil && parsed != nil && parsed.User != nil, "the child must receive an authenticated proxy URL")
+			password, present := parsed.User.Password()
+			require.True(t, present && password == "run" && parsed.Host == tool.proxy.Addr() &&
+				parsed.User.Username() == madeUpOnceLogin2291, "fixture: the command did not receive the login whose forms it prints")
 			require.Zero(t, proxied.Load(), "the fixture must not use the network")
 			require.Zero(t, unexpected.Load())
 

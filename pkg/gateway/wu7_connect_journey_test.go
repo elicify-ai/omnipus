@@ -35,6 +35,27 @@ func TestWU7ConnectJourney_RejectedToken401_CountedProbe_SavedButNotWorking(t *t
 	wu7RequireRejectedCredential(t, f, attempt)
 }
 
+func TestWU7ConnectJourney_AutoApprove_SecureFormAndVerifiedOutcome(t *testing.T) {
+	for _, row := range []struct {
+		name     string
+		access   string
+		rejected bool
+	}{
+		{name: "wrong_token", access: issue1277UnauthorizedAccess, rejected: true},
+		{name: "good_token", access: issue1277ConnectAccess},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			f := newWU7LiveFixtureWithAuto(t, true)
+			attempt := wu7ConnectJourney(t, f, "mia", row.access)
+			if row.rejected {
+				wu7RequireRejectedCredential(t, f, attempt)
+			} else {
+				wu7RequireWorking(t, f, attempt)
+			}
+		})
+	}
+}
+
 func wu7RequireWorking(t *testing.T, f *wu7LiveFixture, attempt wu7ConnectAttempt) {
 	t.Helper()
 	// The distinct bearer is used only by THIS attempted connection: a boot
