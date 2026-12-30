@@ -73,7 +73,7 @@ func (a *restAPI) streamPackageExport(w http.ResponseWriter, r *http.Request, he
 		omnpkg.ExportOptions{PlanDigest: held.digest, Now: packageNow(),
 			Ledger: a.packageLedger(), SizeEstimate: packageSizeEstimate(held.wire)})
 	if err != nil {
-		writePackageErr(w, "export download", err)
+		a.writeExportErr(w, "export download", err)
 		return
 	}
 	f, err := os.Open(ef.Path)

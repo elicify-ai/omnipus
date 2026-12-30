@@ -213,6 +213,37 @@ export function undoOutcomeText(putBack: number, kept: string[]): string {
   return `${lead} ${itemsWere(kept.length)} kept because ${why}: ${kept.join(', ')}.`
 }
 
+const KEPT_FILE_PREFIX = 'unverified_addition:'
+
+/**
+ * The files an undo kept and lists by their place (the answer's leftovers,
+ * "unverified_addition:<ref>/<path>"; the ref never holds a "/"): each path
+ * with the name its item has in the answer. count is the full number, the list
+ * holds at most 50. Undefined when there is none.
+ */
+export function undoKeptFilesText(
+  leftovers: string[] | undefined,
+  count: number | undefined,
+  items: readonly { ref: string; name: string }[],
+): string | undefined {
+  const names = new Map(items.map((item) => [item.ref, item.name]))
+  const files = (leftovers ?? [])
+    .filter((entry) => entry.startsWith(KEPT_FILE_PREFIX))
+    .map((entry) => {
+      const rest = entry.slice(KEPT_FILE_PREFIX.length)
+      const slash = rest.indexOf('/')
+      const name = names.get(rest.slice(0, slash))
+      const path = rest.slice(slash + 1)
+      return name ? `${path} (${name})` : path
+    })
+  if (files.length === 0) return undefined
+  const rest = Math.max(0, (count ?? 0) - (leftovers?.length ?? 0))
+  const more = rest > 0 ? ` and ${rest} more` : ''
+  return files.length + rest === 1
+    ? `This file was kept too: ${files[0]}. Check it, and delete it yourself if you don't need it.`
+    : `These files were kept too: ${files.join(', ')}${more}. Check them, and delete the ones you don't need yourself.`
+}
+
 /** Fixed group headings and state texts. */
 export const ITEM_ROWS_TEXT = {
   leftOut: 'Left out',
