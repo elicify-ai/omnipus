@@ -8,7 +8,7 @@
 // literals where every branch sets a real literal, which spacing.mjs /
 // typography.mjs / ts-colors.mjs cannot all prove from the ORIGINAL shape —
 // each scanner's finite-dispatcher proof has a different, narrower AST shape
-// it can follow (documented per-site below). This codemod closes the 12 of
+// it can follow (documented per-site below). This codemod originally closed the 12 of
 // 13 P8 findings that have an INVISIBLE fix (identical rendered DOM, class
 // list and behaviour) reachable by reshaping the SOURCE, never the scanners.
 // One finding — TablePart.tsx's `inertProps.className` at the ts-colors
@@ -17,9 +17,8 @@
 //
 // Design (COMMON-RULES, dist/design-system-baseline/cli-lanes/fanout/
 // COMMON-RULES.md): "the smallest INVISIBLE rewrite all three [scanners]
-// can prove" per site — never a scanner change. This is FIVE bespoke site
-// recipes, not one generic pattern-matcher: P8's five sites (BrowserLiveView
-// IIFE, GoalIndicator/GoalPillTray destructuring escapes, FileWriteConfirm's
+// can prove" per site — never a scanner change. These four bespoke site
+// recipes (GoalIndicator/GoalPillTray destructuring escapes, FileWriteConfirm's
 // mixed-value ternary, TablePart's template-literal member read) each need a
 // structurally different rewrite, so — like the reference implementation
 // (codemod-dead-textclass-read.mjs, which is pinned to two named functions
@@ -455,191 +454,6 @@ export function planTablePartInertProps(source, text) {
   return refuse('could not find the expected `inertProps` ternary-of-objects shape — site has changed')
 }
 
-// ── Site 5 — BrowserLiveView.tsx ────────────────────────────────────────────
-// `const driveChip = (() => { if (visualState === 'agent-working') return
-// {...}; ... if (visualDriveMode === 'disconnected') return {...}; ...
-// })()` — an if-chain IIFE. typography.mjs's finiteCallReturns already
-// follows an IIFE with if-chain guards directly (no rewrite needed there),
-// but spacing.mjs's dispatcher (resolveDispatcherMember /
-// collectFiniteDispatcherReturns) only ever follows a CALL to a NAMED,
-// top-level, switch-shaped function — never an inline IIFE, and never an
-// if-chain. Pulling this out into a named top-level function with a
-// `switch` closes spacing.mjs — but a first attempt that kept the original
-// TWO-LEVEL branching (an outer switch on `visualState` whose default case
-// CALLS a second named dispatcher for the `visualDriveMode` sub-branches)
-// broke ts-colors.mjs instead: its lexical-binding resolver
-// (absenceLexicalBinding) treats a switch's CaseBlock as an opaque wall for
-// ANY identifier lookup inside a case — including a plain function-call
-// reference that has nothing to do with a declaration inside the switch —
-// so a case that itself CALLS another top-level dispatcher can never be
-// resolved by ts-colors.mjs (spacing.mjs has dedicated, documented support
-// for exactly this shape; ts-colors.mjs does not). The fix that satisfies
-// all three: collapse `visualState` + `visualDriveMode` into ONE finite
-// composite key (`driveChipKeyFor`, itself a plain if-chain — never
-// referenced FROM inside a switch case) so `driveChipConfig` stays a
-// SINGLE flat switch with every clause returning a literal object directly,
-// no call anywhere inside any case.
-//
-// This recipe matches the ORIGINAL IIFE by exact source text (not a partial
-// AST shape) — the rewrite is a bespoke restructuring unique to this one
-// component, and a text-exact match means ANY future edit to the chip logic
-// (even a single label change) makes this recipe refuse instead of silently
-// reproducing stale behaviour.
-const DRIVE_CHIP_ANCHOR_BEFORE =
-  `/** Presentation state; only annotation and connectivity gate input. */\ntype DriveMode = 'annotating' | 'agent-working' | 'you-driving' | 'disconnected' | 'other-driving' | 'idle'\n`
-
-const DRIVE_CHIP_IIFE_ORIGINAL = `// ── ADR-040 D6 — header chip config (icon + text label + colour), derived
-  // from \`visualState\`. Words + icon back up the colour for accessibility
-  // (never colour alone). The 'idle' bucket further distinguishes connection
-  // lifecycle (connecting/reconnecting) from a genuinely idle, ready-to-drive
-  // frame — the old corner pill's connecting/disconnected states still need
-  // SOME visible home now that the pill itself is gone.
-  const driveChip = (() => {
-    if (visualState === 'agent-working') {
-      return { label: \`\${agentDisplayName} is browsing…\`, Icon: Robot, textClass: 'text-[var(--color-info)]', dotClass: 'bg-[var(--color-info)]', pulse: true }
-    }
-    if (visualState === 'you-driving') {
-      return { label: "You're driving", Icon: Cursor, textClass: 'text-[var(--color-accent)]', dotClass: 'bg-[var(--color-accent)]', pulse: true }
-    }
-    if (visualState === 'annotating') {
-      return { label: "You're annotating", Icon: ChatCircleDots, textClass: 'text-[var(--color-accent)]', dotClass: 'bg-[var(--color-accent)]', pulse: false }
-    }
-    if (visualState === 'error') {
-      return { label: 'Error', Icon: WarningCircle, textClass: 'text-[var(--color-error)]', dotClass: 'bg-[var(--color-error)]', pulse: false }
-    }
-    // 'idle' visualState — visualDriveMode further distinguishes
-    // disconnected/other-driving/genuinely-idle, reading the SAME display
-    // source of truth \`visualState\` itself derives from, instead of
-    // re-deriving \`!connected\`/\`controlledByOther\` here too.
-    if (visualDriveMode === 'disconnected') {
-      return {
-        label: statusState === 'disconnected' ? 'Reconnecting…' : 'Connecting…',
-        Icon: SpinnerGap,
-        textClass: 'text-[var(--color-muted)]',
-        dotClass: 'bg-[var(--color-muted)]',
-        pulse: false,
-      }
-    }
-    if (visualDriveMode === 'other-driving') {
-      // Informational, NOT a lock-out. Control is shared — this viewer's mouse,
-      // keyboard and omnibox all still work while someone else is also active
-      // (operator directive, 2026-08-03). The old label read "Someone else is
-      // driving", which told the user their input would be ignored — and it
-      // was, because the client and server both gated on the lock. Both gates
-      // are gone; the chip now just says who else is here.
-      return { label: 'Also viewing', Icon: Eye, textClass: 'text-[var(--color-muted)]', dotClass: 'bg-[var(--color-muted)]', pulse: false }
-    }
-    return { label: 'Click to drive', Icon: Eye, textClass: 'text-[var(--color-muted)]', dotClass: 'bg-[var(--color-muted)]', pulse: false }
-  })()`
-
-const DRIVE_CHIP_TOP_LEVEL_DECLARATIONS = `
-// ── ADR-040 D6 — the finite key \`driveChipConfig\` switches on below.
-// \`visualState\` alone decides 4 of the 7 chip states directly; the 5th
-// (\`'idle'\`) needs \`visualDriveMode\` too (connecting/reconnecting vs.
-// someone else driving vs. genuinely idle) — this collapses both into ONE
-// discriminant so \`driveChipConfig\` can stay a single flat switch instead
-// of delegating to a second dispatcher function from inside a \`case\`. That
-// avoids a real gap: ts-colors.mjs's lexical-binding resolver
-// (absenceLexicalBinding) treats a \`switch\`'s CaseBlock as an opaque wall
-// for identifier lookups — by design, since it has no
-// case-delegates-to-another-dispatcher support the way spacing.mjs's
-// resolveDispatcherMember does — so a case clause that itself CALLS another
-// top-level function can never be proven by ts-colors.mjs, only by
-// spacing.mjs. A single switch with only literal-object-returning clauses
-// has no such call for either scanner to trip on.
-type DriveChipKey = 'agent-working' | 'you-driving' | 'annotating' | 'error' | 'idle-disconnected' | 'idle-other-driving' | 'idle-default'
-
-function driveChipKeyFor(visualState: VisualState, visualDriveMode: DriveMode): DriveChipKey {
-  if (visualState !== 'idle') return visualState
-  if (visualDriveMode === 'disconnected') return 'idle-disconnected'
-  if (visualDriveMode === 'other-driving') return 'idle-other-driving'
-  return 'idle-default'
-}
-
-// ── ADR-040 D6 — header chip config (icon + text label + colour), derived
-// from \`visualState\`/\`visualDriveMode\` via driveChipKeyFor above. Words +
-// icon back up the colour for accessibility (never colour alone).
-//
-// Top-level named function (not the inline IIFE this replaces) with a
-// single \`switch\` on the finite \`DriveChipKey\` union, every clause
-// returning a plain object literal — behaviourally identical to the
-// original if-chain (each key maps to exactly the same returned literal
-// the removed inline branch returned for that same visualState/
-// visualDriveMode combination). This shape is required, not stylistic:
-// none of the three design-system scanners can resolve a member read
-// (\`driveChip.textClass\`, \`driveChip.dotClass\`) off a \`const\` bound to an
-// inline IIFE's if-chain — spacing.mjs's finite-dispatcher proof
-// (resolveDispatcherMember/collectFiniteDispatcherReturns) only follows a
-// CALL to a top-level, switch-shaped function whose clauses return object
-// literals directly (or delegate via a call OUTSIDE any case block); and
-// ts-colors.mjs's calleeDeclaration/absenceFactory path needs that same
-// named-top-level-call shape, with every clause a literal (see
-// driveChipKeyFor's comment for why a two-function, call-from-inside-a-
-// case version breaks ts-colors.mjs specifically).
-function driveChipConfig(visualState: VisualState, visualDriveMode: DriveMode, statusState: LiveStatus, agentDisplayName: string) {
-  switch (driveChipKeyFor(visualState, visualDriveMode)) {
-    case 'agent-working':
-      return { label: \`\${agentDisplayName} is browsing…\`, Icon: Robot, textClass: 'text-[var(--color-info)]', dotClass: 'bg-[var(--color-info)]', pulse: true }
-    case 'you-driving':
-      return { label: "You're driving", Icon: Cursor, textClass: 'text-[var(--color-accent)]', dotClass: 'bg-[var(--color-accent)]', pulse: true }
-    case 'annotating':
-      return { label: "You're annotating", Icon: ChatCircleDots, textClass: 'text-[var(--color-accent)]', dotClass: 'bg-[var(--color-accent)]', pulse: false }
-    case 'error':
-      return { label: 'Error', Icon: WarningCircle, textClass: 'text-[var(--color-error)]', dotClass: 'bg-[var(--color-error)]', pulse: false }
-    case 'idle-disconnected':
-      return {
-        label: statusState === 'disconnected' ? 'Reconnecting…' : 'Connecting…',
-        Icon: SpinnerGap,
-        textClass: 'text-[var(--color-muted)]',
-        dotClass: 'bg-[var(--color-muted)]',
-        pulse: false,
-      }
-    case 'idle-other-driving':
-      // Informational, NOT a lock-out. Control is shared — this viewer's mouse,
-      // keyboard and omnibox all still work while someone else is also active
-      // (operator directive, 2026-08-03). The old label read "Someone else is
-      // driving", which told the user their input would be ignored — and it
-      // was, because the client and server both gated on the lock. Both gates
-      // are gone; the chip now just says who else is here.
-      return { label: 'Also viewing', Icon: Eye, textClass: 'text-[var(--color-muted)]', dotClass: 'bg-[var(--color-muted)]', pulse: false }
-    default:
-      return { label: 'Click to drive', Icon: Eye, textClass: 'text-[var(--color-muted)]', dotClass: 'bg-[var(--color-muted)]', pulse: false }
-  }
-}
-`
-
-const DRIVE_CHIP_CALL_REPLACEMENT =
-  `// ── ADR-040 D6 — header chip config; see driveChipConfig's top-level\n` +
-  `  // definition (module scope, above) for why this is a named function call\n` +
-  `  // and not an inline IIFE — none of the three design-system scanners can\n` +
-  `  // resolve a member read off a \`const\` bound to an inline IIFE's if-chain.\n` +
-  `  const driveChip = driveChipConfig(visualState, visualDriveMode, statusState, agentDisplayName)`
-
-export function planBrowserLiveViewDriveChip(source, text) {
-  const anchorIdx = text.indexOf(DRIVE_CHIP_ANCHOR_BEFORE)
-  const iifeIdx = text.indexOf(DRIVE_CHIP_IIFE_ORIGINAL)
-
-  if (iifeIdx === -1) {
-    // The applied shape (a single top-level switch on `driveChipKeyFor`,
-    // every clause returning a literal object) lives in BrowserLiveToolbar.tsx
-    // under the name `resolveDriveChip` — accept either that name or the
-    // original `driveChipConfig` name, since both denote the same shape.
-    if ((text.includes('function driveChipConfig(') || text.includes('function resolveDriveChip(')) && text.includes('function driveChipKeyFor(')) {
-      return noop(['already rewritten (driveChipKeyFor/driveChipConfig-or-resolveDriveChip top-level functions present)'])
-    }
-    return refuse('could not find the exact original driveChip IIFE text — site has changed; refusing rather than guess at a partial match')
-  }
-  if (anchorIdx === -1) return refuse('could not find the DriveMode type-declaration anchor to insert the new top-level functions after')
-
-  const edits = [
-    { start: anchorIdx + DRIVE_CHIP_ANCHOR_BEFORE.length, end: anchorIdx + DRIVE_CHIP_ANCHOR_BEFORE.length, replacement: DRIVE_CHIP_TOP_LEVEL_DECLARATIONS },
-    { start: iifeIdx, end: iifeIdx + DRIVE_CHIP_IIFE_ORIGINAL.length, replacement: DRIVE_CHIP_CALL_REPLACEMENT },
-  ]
-  return ok(edits, [
-    'inline IIFE if-chain replaced with a call to a new top-level `driveChipConfig`, itself switching on a new composite `driveChipKeyFor(visualState, visualDriveMode)` key so every switch clause returns a literal object directly (no case-internal call, which ts-colors.mjs cannot resolve) — closes spacing.mjs\'s two `driveChip.textClass`/`driveChip.dotClass` unsupported findings; ts-colors.mjs and typography.mjs were already clean on this site before and after.',
-  ])
-}
-
 // ── Site registry + driver ──────────────────────────────────────────────────
 
 export const SITES = [
@@ -647,10 +461,6 @@ export const SITES = [
   { id: 'goal-pill-tray-icon-and-pulse', file: 'src/components/chat/GoalPillTray.tsx', plan: planGoalPillTrayIconAndPulse },
   { id: 'file-write-confirm-text-class', file: 'src/components/chat/tools/FileWriteConfirm.tsx', plan: planFileWriteConfirmTextClass },
   { id: 'table-part-inert-props', file: 'src/components/library/preview/viewparts/TablePart.tsx', plan: planTablePartInertProps },
-  // The drive-chip logic this recipe targets lives in BrowserLiveToolbar.tsx
-  // (see planBrowserLiveViewDriveChip's already-applied check for the
-  // accompanying `resolveDriveChip`/`driveChipConfig` name note).
-  { id: 'browser-live-view-drive-chip', file: 'src/components/browser/BrowserLiveToolbar.tsx', plan: planBrowserLiveViewDriveChip },
 ]
 
 export function planSite(repoRoot, site) {
