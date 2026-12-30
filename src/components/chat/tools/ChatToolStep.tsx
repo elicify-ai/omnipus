@@ -48,15 +48,28 @@ export interface StepRow { // not-wire-format: render-only grouping input
   call?: StepCall
 }
 
+/** Select only eligible rows, in the order this surface renders them. */
+export function runningStepLabel(rows: readonly (Pick<StepRow, 'key' | 'call'> | null)[]): string | null {
+  const running = new Set<string>()
+  let firstTool: string | undefined
+  for (const row of rows) {
+    if (!row?.call?.running || running.has(row.key)) continue
+    running.add(row.key)
+    firstTool ??= row.call.tool
+  }
+  if (firstTool === undefined) return null
+  const suffix = running.size > 1 ? ` +${running.size - 1} more` : ''
+  const name = humanizeToolName(firstTool).replace(/\s+/gu, ' ').trim() || 'Tool'
+  return `${Array.from(name).slice(0, 80 - suffix.length).join('').trimEnd()}${suffix}`
+}
+
 function ChatToolStep({ rows }: { rows: readonly (StepRow & { call: StepCall })[] }) {
   const [expanded, setExpanded] = useState(false)
   const bodyId = useId()
   const failed = rows.some(({ call }) => call.failed)
-  const running = rows.filter(({ call }) => call.running)
   const failureLabel = failed ? 'Step failed' : ''
-  const label = failureLabel || (running.length
-    ? `Step · ${humanizeToolName(running[0].call.tool)}${running.length > 1 ? ` +${running.length - 1} more` : ''}`
-    : 'Step')
+  const actionLabel = failed ? null : runningStepLabel(rows)
+  const label = failureLabel || (actionLabel ? `Step · ${actionLabel}` : 'Step')
 
   return (
     <div>
