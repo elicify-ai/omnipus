@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/elicify-ai/omnipus/pkg/fspolicy"
 	"github.com/elicify-ai/omnipus/pkg/tools"
 )
 
@@ -131,34 +130,6 @@ func (t *ScreenshotTool) parse(args map[string]any) (screenshotCall, *tools.Tool
 // can't choose it.
 func screenshotFilename() string {
 	return fmt.Sprintf("omnipus-screenshot-%d.jpg", time.Now().UnixMilli())
-}
-
-var _ tools.AutoApproveClassifier = (*ScreenshotTool)(nil)
-
-// AutoApproveVerdict lets a call run without a question when its files go into the
-// workspace or a mounted folder (ADR-092). saveInWorkFolder checks that again when
-// it writes.
-func (t *ScreenshotTool) AutoApproveVerdict(ctx context.Context, args map[string]any) tools.AutoVerdict {
-	file := screenshotFilename()
-	if format, _ := args["format"].(string); format == "pdf" {
-		file = pdfFilename()
-	}
-	if record, _ := args["record"].(string); record != "" {
-		file = recordingsFolder
-	}
-	pinned, ok, reason := tools.AutoWorkspacePath(
-		ctx, t.agentHome, t.restrict, t.Name(), tools.FSOpWrite,
-		file, nil, fspolicy.PathGrantAccessWrite,
-	)
-	if !ok {
-		return tools.AutoVerdict{Run: false, Class: tools.AutoVerdictClassAsks, Reason: reason}
-	}
-	return tools.AutoVerdict{
-		Run:    true,
-		Class:  tools.AutoVerdictClassRunsIfArgs,
-		Reason: "screenshot destination resolves inside the workspace or a mount",
-		Paths:  []tools.PinnedPath{pinned},
-	}
 }
 
 func (t *ScreenshotTool) Execute(ctx context.Context, args map[string]any) *tools.ToolResult {
