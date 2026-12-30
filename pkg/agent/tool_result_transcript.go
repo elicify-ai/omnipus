@@ -50,8 +50,9 @@ func (ex *agentLoopRunTurnToolsExecute) recordAdmittedTranscript() error {
 	ts := ex.rx.rr.rq.ri.rf.rt.ts
 	record := ex.tcRecord
 	if ex.started != nil {
-		// Settlement replaces the receipt, so carry the admitted start forward.
+		// Settlement replaces the receipt, so carry its display metadata forward.
 		record.StartedAt = ex.started.call.StartedAt
+		record.ActivityDescription = ex.started.call.ActivityDescription
 	}
 	write := func() error {
 		if ts.opts.NoHistory || ex.admitted.ArchiveLine < 0 {

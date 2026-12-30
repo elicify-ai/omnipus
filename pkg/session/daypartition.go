@@ -740,6 +740,8 @@ type ToolCall struct {
 	// StartedAt is the admitted execution start, not the transcript write time.
 	// It is absent when the execution start is unknown or the call did not start.
 	StartedAt *time.Time `json:"started_at,omitempty"`
+	// ActivityDescription is sanitized display metadata, separate from parameters.
+	ActivityDescription string `json:"activity_description,omitempty"`
 	// ParentToolCallID is set on tool calls that execute inside a sub-turn.
 	// It equals the parent spawn tool call's ID, which is the correlation anchor
 	// for the subagent span (FR-H-001). Empty for top-level tool calls.

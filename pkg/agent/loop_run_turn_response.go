@@ -46,6 +46,7 @@ func (rr *agentLoopRunTurnResponse) callLLMWithRetries() agentLoopRunTurnRespons
 	cr := &agentLoopRunTurnResponseCallLLMWithRetries{rr: rr}
 
 	cr.rr.rq.ri.rf.callLLM = func(messagesForCall []providers.Message, toolDefsForCall []providers.ToolDefinition) (*providers.LLMResponse, error) {
+		cr.rr.activityDescriptions = toolActivityDescriptions{}
 		cr.rr.rq.secretCardDelivery.finalCandidate = false
 		cr.rr.rq.ri.rf.callMessages = messagesForCall
 		// Augment the final definitions (after filtering and BeforeLLM), then
@@ -63,7 +64,7 @@ func (rr *agentLoopRunTurnResponse) callLLMWithRetries() agentLoopRunTurnRespons
 		cr.rr.rq.ri.rf.rt.ts.setStopShown("", false)
 		resp, err := cr.rr.rq.ri.rf.rt.callProviderOnce(cr.rr.rq.ri.rf.callMessages, advertised)
 		if err == nil {
-			stripActivityDescriptions(resp, added)
+			cr.rr.activityDescriptions = stripActivityDescriptions(resp, added, cr.rr.rq.ri.cfg)
 			// #1537 FR-006: the model answered after an announced retry
 			// with no recovered note (fallback first call, outer retry).
 			cr.rr.rq.ri.rf.rt.noteProviderAnswered()
@@ -781,6 +782,7 @@ func (rr *agentLoopRunTurnResponse) handleProviderResponse() agentLoopRunTurnRes
 		switch decision.normalizedAction() {
 		case HookActionContinue, HookActionModify:
 			if llmResp != nil && llmResp.Response != nil {
+				rr.activityDescriptions = rr.activityDescriptions.afterHook(rr.rq.ri.rf.response, llmResp.Response)
 				rr.rq.ri.rf.response = llmResp.Response
 			}
 		case HookActionAbortTurn:

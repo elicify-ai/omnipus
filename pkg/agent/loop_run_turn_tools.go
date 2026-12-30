@@ -39,6 +39,8 @@ type agentLoopRunTurnToolsExecute struct {
 	recordArgs     map[string]any
 	ledgerToolName string
 	toctouPolicy   string
+
+	activityDescription string // Separate from tool arguments and approval inputs.
 	// skillWriteKey is the skill key a file-tool write into a skill folder
 	// targets (skills spec r15 §10.1), set by enforceExecutionPolicy's
 	// composition step; it rides the tool's context as the backstop marker
@@ -170,6 +172,7 @@ func (rx *agentLoopRunTurnTools) executeToolCalls() agentLoopRunTurnToolsFlow {
 agentLoopRunTurnToolsExecuteLoop1:
 	for i, tc := range ex.rx.rr.normalizedToolCalls {
 		ex.started = nil
+		ex.activityDescription = ex.rx.rr.activityDescriptions.forCall(ex.rx.rr.rq.ri.rf.response, i)
 		switch ex.validateCall(i, tc) {
 		case agentLoopRunTurnToolsExecuteReturn:
 			return ex.ret0
@@ -1305,6 +1308,10 @@ func (ex *agentLoopRunTurnToolsExecute) announceCall(tc providers.ToolCall) {
 // browser, so it is never called with a lock held.
 func (ex *agentLoopRunTurnToolsExecute) announceStart(tc providers.ToolCall) {
 	toolExecSID := u9ToolExecSessionIDs(ex.rx.rr.rq.ri.rf.rt.ts)
+	var description string
+	if ex.started != nil {
+		description = ex.started.call.ActivityDescription
+	}
 	ex.rx.rr.rq.ri.rf.rt.al.emitEvent(
 		EventKindToolExecStart,
 		ex.rx.rr.rq.ri.rf.rt.ts.eventMeta("runTurn", "turn.tool.start"),
@@ -1315,11 +1322,12 @@ func (ex *agentLoopRunTurnToolsExecute) announceStart(tc providers.ToolCall) {
 			// and ToolExecStartPayload.SessionID's doc comments (events.go,
 			// U23) for the full rationale. The session ID is always the
 			// tool-producing session's own transcript identity.
-			SessionID:         toolExecSID,
-			Tool:              ex.toolName,
-			Arguments:         cloneEventArguments(ex.recordArgs),
-			ParentSpawnCallID: session.ToolCallID(ex.rx.rr.rq.ri.rf.rt.ts.parentSpawnCallID),
-			AgentID:           ex.rx.rr.rq.ri.rf.rt.ts.resolveActiveAgentID(), // Bug 1: runtime-current agent
+			SessionID:           toolExecSID,
+			Tool:                ex.toolName,
+			Arguments:           cloneEventArguments(ex.recordArgs),
+			ActivityDescription: description,
+			ParentSpawnCallID:   session.ToolCallID(ex.rx.rr.rq.ri.rf.rt.ts.parentSpawnCallID),
+			AgentID:             ex.rx.rr.rq.ri.rf.rt.ts.resolveActiveAgentID(), // Bug 1: runtime-current agent
 		},
 	)
 }

@@ -7,8 +7,10 @@ package agent
 import (
 	"encoding/json"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/logger"
@@ -118,12 +120,36 @@ func activityDescriptionSchema(fn providers.ToolFunctionDefinition) (map[string]
 	return out, !defined
 }
 
-// stripActivityDescriptions consumes only arguments added to this provider
-// request. Until live/history transport is contracted, retain no display text
-// for these calls, and don't pass it to hooks, validators or tool invocations.
-func stripActivityDescriptions(resp *providers.LLMResponse, added map[string]bool) {
+// toolActivityDescriptions belongs to a single response. Its text is keyed by
+// occurrence, not tool-call ID (which a provider can reuse).
+type toolActivityDescriptions struct {
+	response *providers.LLMResponse
+	text     map[int]string
+}
+
+func (d toolActivityDescriptions) forCall(resp *providers.LLMResponse, index int) string {
+	if d.response != resp {
+		return ""
+	}
+	return d.text[index]
+}
+
+// afterHook allows the ordinary response clone to retain its sidecar but does
+// not attach a label to a different batch of tool calls supplied by a hook.
+func (d toolActivityDescriptions) afterHook(before, after *providers.LLMResponse) toolActivityDescriptions {
+	if len(d.text) == 0 || d.response != before || !reflect.DeepEqual(cloneProviderToolCalls(before.ToolCalls), after.ToolCalls) {
+		return toolActivityDescriptions{}
+	}
+	d.response = after
+	return d
+}
+
+// stripActivityDescriptions removes only the synthetic inputs advertised on
+// this request, before hooks and provider history see the response.
+func stripActivityDescriptions(resp *providers.LLMResponse, added map[string]bool, cfg *config.Config) toolActivityDescriptions {
+	var descriptions toolActivityDescriptions
 	if resp == nil || len(added) == 0 {
-		return
+		return descriptions
 	}
 	for i, call := range resp.ToolCalls {
 		name := call.Name
@@ -138,11 +164,11 @@ func stripActivityDescriptions(resp *providers.LLMResponse, added map[string]boo
 			call.Function = &fn
 		}
 		call = providers.NormalizeToolCall(call)
-		if _, present := call.Arguments[activityDescriptionArg]; !present {
-			continue
+		value, present := call.Arguments[activityDescriptionArg]
+		if present {
+			call.Arguments = maps.Clone(call.Arguments)
+			delete(call.Arguments, activityDescriptionArg)
 		}
-		call.Arguments = maps.Clone(call.Arguments)
-		delete(call.Arguments, activityDescriptionArg)
 		raw, err := json.Marshal(call.Arguments)
 		if err != nil {
 			// Never leave the unsanitized raw payload as a second argument source.
@@ -150,7 +176,41 @@ func stripActivityDescriptions(resp *providers.LLMResponse, added map[string]boo
 		}
 		call.Function.Arguments = string(raw)
 		resp.ToolCalls[i] = call
+		if text := sanitizeActivityDescription(value, cfg); text != "" {
+			if descriptions.text == nil {
+				descriptions.response = resp
+				descriptions.text = make(map[int]string)
+			}
+			descriptions.text[i] = text
+		}
 	}
+	return descriptions
+}
+
+func sanitizeActivityDescription(value any, cfg *config.Config) string {
+	text, ok := value.(string)
+	if !ok || text == "" {
+		return ""
+	}
+	mask := func(s string) string {
+		if cfg != nil {
+			s = cfg.SensitiveDataReplacer().Replace(s)
+		}
+		return logger.ScrubSensitiveValues(s)
+	}
+	text = mask(text)
+	text = mask(strings.Join(strings.FieldsFunc(text, func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsControl(r)
+	}), " "))
+	const maxRunes = 80
+	n := 0
+	for i := range text {
+		if n == maxRunes {
+			return strings.TrimSpace(text[:i])
+		}
+		n++
+	}
+	return text
 }
 
 func bashDisplayArguments(name string, args map[string]any, cfg *config.Config) map[string]any {
