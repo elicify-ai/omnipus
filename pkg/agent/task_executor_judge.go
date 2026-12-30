@@ -17,7 +17,6 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/elicify-ai/omnipus/pkg/steer"
 	"github.com/elicify-ai/omnipus/pkg/task"
-	"github.com/elicify-ai/omnipus/pkg/tools"
 )
 
 // supersedeTaskSession closes out a retry-attempt's own session when the
@@ -120,7 +119,7 @@ func (te *TaskExecutor) wakeOwnerAttemptsExhausted(t *task.Task, taskSessionID, 
 		SourceKind:          "task_goal_loop",
 		Content:             content,
 		// The task record stores no provenance yet: unresolved (I-2).
-		Provenance: bus.UnresolvedProvenance(),
+
 	}); notifyErr != nil {
 		logger.WarnCF("task_executor", "goal-loop: could not wake owner on attempts-exhausted",
 			map[string]any{"task_id": t.ID, "error": notifyErr.Error()})
@@ -693,7 +692,7 @@ func (te *TaskExecutor) advanceBlockedTasks(ctx context.Context, completedTaskID
 	// dispatch, regardless of how completedTaskID itself was started. Stamp
 	// unconditionally at this one chokepoint (advanceBlockedTasks' sole caller
 	// is onTaskComplete).
-	ctx = tools.WithAutoDenyAsk(ctx, true)
+	ctx = asTaskRun(ctx)
 	for _, taskID := range te.readyBlockedCandidates(completedTaskID) {
 		if err := te.ExecuteTask(ctx, taskID, nil); err != nil {
 			if !isRoutineAutoDispatchRefusal(err) {

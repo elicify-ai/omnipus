@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/elicify-ai/omnipus/pkg/bus"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/session"
 )
 
@@ -45,7 +46,7 @@ func checkRestartSignal1604(t *testing.T, userStop bool) {
 	msg := bus.InboundMessage{
 		Channel: "webchat", ChatID: "webchat:restart-signal-1604", SessionID: meta.ID,
 		Content: restartCutQuestion1604, TranscriptEntryID: questionID,
-		Provenance: bus.NewProvenance(bus.OriginWeb), Sender: bus.SenderInfo{CanonicalID: "webchat_user"},
+		Provenance: joborigin.Web, Sender: bus.SenderInfo{CanonicalID: "webchat_user"},
 		GatewayUserID: "fixture-account", UserInitiated: true, OperatorPrompt: true,
 		Metadata: map[string]string{"agent_id": testDefaultAgentID},
 	}

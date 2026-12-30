@@ -4,59 +4,10 @@
 
 package bus
 
-// Spec: docs/internal/specs/cli-credentials-s1-s2-spec.md rev 8.
-// Traces to: scenario S-111 (TestProgramProvenance_ProducerGuard — the I-2
-// producer guard and fail-closed default), FR-041 (provenance required on
-// turn-feeding messages), FR-045.
-//
-// Oracle from the SPEC (S-111's Given): the guard covers constructions of
-// `bus.InboundMessage`, the steer message, the peer request record,
-// `AsyncNotifyEvent`, and the task, plan, schedule, goal and lifecycle write
-// requests. The table below enumerates every carrier class that EXISTS at
-// RED, by its real Go type; each gains its Provenance field at GREEN (I-2:
-// "Durable writers take provenance as a required field of their write
-// request"; the producer table names `LifecycleRecord.Provenance` verbatim):
-//
-//   - bus.InboundMessage                 — the web/channel inbound face
-//   - bus.SessionMessageEvent            — the steer transport: parent_to_child
-//     kinds (steer, respond) ride this event (pkg/bus/session_message.go)
-//   - agent.AsyncNotifyEvent             — the background completion carrier
-//     (declared in pkg/agent/async_notifier.go; the earlier "bus" row named a
-//     type pkg/bus does not declare — CHECK R11's dead-row finding)
-//   - tools.PeerRequest                  — the peer request record
-//   - tools.TaskWriteRequest             — the task write request
-//   - plan.CorrectionRequest             — the plan write request: the real
-//     plan write boundary is the correction request (pkg/plan/plan.go,
-//     consumed by pkg/agent/plan_engine_correction.go::AppendCorrection),
-//     aliased identically in pkg/agent and pkg/tools (CHECK R11: aliases are
-//     mapped, not copied)
-//   - agent.CorrectionRequest            — the same type through pkg/agent's
-//     alias declaration (constructions via the alias are the same write)
-//   - tools.CorrectionRequest            — and through pkg/tools' own alias
-//     (pkg/tools/plan_correct.go), found by the inventory enumeration
-//   - session.LifecycleRecord            — every work session's lifecycle record
-//
-// This is a bounded source guard, not a complete write-boundary analysis.
-// The declaration inventory detects known carriers and new *WriteRequest
-// declarations. It cannot establish completeness for arbitrarily named
-// carriers or mutation closures. Current plan.Store.Create/Update,
-// goal.Store.Create/Update and cron.CronService.UpdateJob write records or
-// patches directly. Their individually named executable AST assertions below
-// check the required-provenance input shape (I-2), with positive/omitted-field
-// instruments in programs_required_write_contract_test.go. These are structural
-// contract tests, not runtime producer or arbitrary-carrier completeness proof.
-//
-// Matching resolves the file's own import table (an alias `bb` importing
-// github.com/.../pkg/bus matches bus constructions; a same-named qualifier
-// from a NON-omnipus path never matches) and catches the package's OWN
-// bare-Ident constructions. Parse errors fail the guard naming the file — a
-// file the guard cannot read is not a file the guard passed (CHECK F11).
-//
-// RED expects failures today: the Provenance fields do not exist yet, so
-// every construction is unset and the guard names every producer file. The
-// scenario's runtime half (a producer without provenance starts a turn →
-// withheld with the unresolved notice) is covered by the integration slice
-// (TestProgramProvenance_HandOn).
+// The declaration inventory and named store boundaries remain source guards.
+// A peer request carries its sender job's origin when it wakes the recipient.
+// Other carriers also represent ordinary notices or status-only writes, so a
+// missing Provenance key is not a universal error (one-origin rules 4 and 5).
 
 import (
 	"fmt"
@@ -72,7 +23,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// producerGuardTargets lists the turn-feeding carrier types the guard scans
+// producerGuardTargets lists the turn-feeding carrier declarations the inventory checks
 // for: canonical package dir suffix under /pkg/ plus the type name. The
 // inventory leaf enumerates this vocabulary from the TREE — the table must
 // cover every declared carrier type and every row must resolve to a real
@@ -93,11 +44,11 @@ var producerGuardTargets = []struct {
 }
 
 func TestProgramProvenance_ProducerGuard(t *testing.T) {
-	t.Run("every_turn_feeding_construction_carries_provenance", func(t *testing.T) {
+	t.Run("every_peer_request_carries_origin", func(t *testing.T) {
 		root := repoRootForGuard()
 		violations := scanProvenanceProducerViolations(t, root, nil)
 		require.Empty(t, violations,
-			"every turn-feeding message construction must carry Provenance (FR-041/I-2): %v", violations)
+			"every peer request construction must carry its sender job origin: %v", violations)
 	})
 
 	t.Run("instrument_bare_ident_and_alias_and_foreign_qualifier", func(t *testing.T) {
@@ -107,10 +58,10 @@ func TestProgramProvenance_ProducerGuard(t *testing.T) {
 		// resolves to a non-omnipus import path (no false positives from
 		// same-named external types). Nothing is written to the repository.
 		root := repoRootForGuard()
-		ownPkg := "package bus\n\ntype probe struct{ m InboundMessage }\n\nvar p = probe{m: InboundMessage{Channel: \"telegram\"}}\n"
-		aliased := "package probe\n\nimport bb \"github.com/elicify-ai/omnipus/pkg/bus\"\n\nvar msg = bb.InboundMessage{Channel: \"telegram\"}\n"
-		foreign := "package probe\n\nimport \"example.com/other/pkg/bus\"\n\nvar msg = bus.InboundMessage{Channel: \"telegram\"}\n"
-		plain := "package probe\n\nimport \"github.com/elicify-ai/omnipus/pkg/bus\"\n\nvar msg = bus.InboundMessage{Channel: \"telegram\"}\n"
+		ownPkg := `package tools; var p = PeerRequest{}`
+		aliased := `package probe; import tt "github.com/elicify-ai/omnipus/pkg/tools"; var p = tt.PeerRequest{}`
+		foreign := `package probe; import "example.com/other/pkg/tools"; var p = tools.PeerRequest{}`
+		plain := `package probe; import "github.com/elicify-ai/omnipus/pkg/tools"; var p = tools.PeerRequest{}`
 
 		vOwn := scanProvenanceProducerViolations(t, root, [][2]string{{"<own-pkg>", ownPkg}})
 		require.True(t, namesFile(vOwn, "<own-pkg>"),
@@ -136,17 +87,6 @@ func TestProgramProvenance_ProducerGuard(t *testing.T) {
 		v := scanProvenanceProducerViolations(t, repoRootForGuard(), [][2]string{{"<broken>", broken}})
 		require.True(t, namesFile(v, "<broken>"),
 			"instrument: an unparseable file fails the guard naming it: %v", v)
-	})
-
-	t.Run("fail_closed_default", func(t *testing.T) {
-		// Oracle: the zero value is `unresolved` (spec I-2) and unresolved is
-		// never eligible (FR-010) — a producer that omits provenance is
-		// withheld, never permissive.
-		var zero Provenance
-		require.True(t, zero.IsUnresolved(), "the zero Provenance must be unresolved")
-		require.False(t, zero.Eligible(func(Origin) bool { return true }),
-			"unresolved must be ineligible even when every setting allows")
-		require.Empty(t, zero.Origins(), "unresolved carries no origins")
 	})
 
 	t.Run("carrier_inventory_is_enumerated_from_the_tree", func(t *testing.T) {
@@ -318,7 +258,10 @@ func namesFile(violations []string, label string) bool {
 // label. Parse errors are violations, not skips.
 func scanProvenanceProducerViolations(t *testing.T, root string, extraFiles [][2]string) []string {
 	t.Helper()
-	v := scanProvenanceProducerTargets(t, producerGuardTargets, root, extraFiles)
+	v := scanProvenanceProducerTargets(t, []struct {
+		Package string
+		Type    string
+	}{{"tools", "PeerRequest"}}, root, extraFiles)
 	listed := map[[2]string]bool{}
 	for _, row := range producerGuardTargets {
 		listed[[2]string{row.Package, row.Type}] = true

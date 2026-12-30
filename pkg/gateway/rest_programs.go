@@ -96,7 +96,7 @@ func (a *restAPI) programsHandler() http.HandlerFunc {
 	return a.withAuth(personOnly(a.HandlePrograms))
 }
 
-// HandlePrograms routes /api/v1/programs, /api/v1/programs/settings,
+// HandlePrograms routes /api/v1/programs,
 // /api/v1/programs/{id}, /api/v1/programs/{id}/credential and
 // /api/v1/programs/{id}/check.
 func (a *restAPI) HandlePrograms(w http.ResponseWriter, r *http.Request) {
@@ -112,12 +112,6 @@ func (a *restAPI) HandlePrograms(w http.ResponseWriter, r *http.Request) {
 		default:
 			jsonErr(w, http.StatusMethodNotAllowed, "method not allowed")
 		}
-	case rest == "settings":
-		if r.Method != http.MethodPut {
-			jsonErr(w, http.StatusMethodNotAllowed, "method not allowed")
-			return
-		}
-		a.putProgramSettings(w, r)
 	case len(parts) == 1:
 		switch r.Method {
 		case http.MethodPut:
@@ -269,7 +263,6 @@ func (a *restAPI) listPrograms(w http.ResponseWriter) {
 		jsonErr(w, http.StatusInternalServerError, "internal server error")
 		return
 	}
-	list.WebChatAllowed = cfg.Programs.WebChatAllowed
 	list.Revision = programsRevision(cfg)
 	jsonOK(w, list)
 }
@@ -534,36 +527,6 @@ func (a *restAPI) deleteProgram(w http.ResponseWriter, id string) {
 	svc.ForgetEntry(id)
 	a.auditProgram(auditProgramCustomChanged, audit.DecisionAllow, "", map[string]any{"program_id": id, "change": "deleted"})
 	w.WriteHeader(http.StatusNoContent)
-}
-
-func (a *restAPI) putProgramSettings(w http.ResponseWriter, r *http.Request) {
-	var req gen.ProgramSettingsUpdate
-	if !readProgramsBody(w, r, &req) {
-		return
-	}
-	err := a.safeUpdateProgramsConfigJSON(func(m map[string]any) error {
-		cur := a.agentLoop.GetConfig()
-		if req.Revision != programsRevision(cur) {
-			return &programsWriteError{status: http.StatusConflict,
-				message: "The program settings changed since this page was loaded. Check the current state before saving again."}
-		}
-		section := cur.Programs
-		section.WebChatAllowed = req.WebChatAllowed
-		return writeProgramsSection(m, section)
-	})
-	var werr *programsWriteError
-	switch {
-	case errors.As(err, &werr):
-		jsonErr(w, werr.status, werr.message)
-		return
-	case err != nil:
-		logsafeError("rest: save program settings", "error", err)
-		jsonErr(w, http.StatusInternalServerError, "could not save config")
-		return
-	}
-	a.auditProgram(auditProgramSettingChanged, audit.DecisionAllow, "", map[string]any{
-		"setting": "web_chat_allowed", "allowed": req.WebChatAllowed})
-	a.listPrograms(w)
 }
 
 func writeProgramServiceError(w http.ResponseWriter, err error) {
