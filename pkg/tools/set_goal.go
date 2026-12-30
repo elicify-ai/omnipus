@@ -738,7 +738,7 @@ func (sg *setGoalToolExecute) persistRecord() (*ToolResult, bool) {
 	if pw, ok := sg.access.(GoalRecordProvenanceWriter); ok {
 		// FR-041 / S-109: this turn writes the goal's instructions, so its
 		// provenance is recorded on the goal in the same write.
-		wErr = pw.WriteRecordWithProvenance(sg.sessionID, string(newJSON), provenanceStrings(ToolTurnProvenance(sg.ctx)))
+		wErr = pw.WriteRecordWithProvenance(sg.sessionID, string(newJSON), provenanceStrings(ToolJobOrigin(sg.ctx)))
 	} else {
 		wErr = sg.access.WriteRecord(sg.sessionID, string(newJSON))
 	}

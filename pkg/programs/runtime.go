@@ -12,9 +12,9 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/credentials"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 )
 
 // Run-time notices (spec "Messages"; value-free, FR-012, FR-024, FR-027).
@@ -45,7 +45,7 @@ type TurnRequest struct {
 	AgentID string
 	// Provenance is the turn's provenance (I-2); eligibility is decided from
 	// it against the current settings (FR-010).
-	Provenance bus.Provenance
+	Provenance joborigin.Value
 	// PrivateVariables are the names of the agent-private variables the same
 	// child receives. A program variable that is also one of them is set by
 	// neither (FR-024, S-30).
@@ -202,41 +202,24 @@ func knownTokens() []string {
 // any child.
 func RememberToken(v string) { rememberToken(v) }
 
-// allowedOrigin answers FR-010's per-origin setting: web and independent by
-// the web-chat setting (founder Q1 = A), a connector by its connection's
-// setting; an unknown connection is not allowed.
-func allowedOrigin(cfg *config.Config) func(bus.Origin) bool {
-	return func(o bus.Origin) bool {
-		if o == bus.OriginWeb || o == bus.OriginIndependent {
-			return cfg.Programs.WebChatAllowed
+// withheldNotice explains why this job cannot use connected programs.
+func withheldNotice(cfg *config.Config, origin joborigin.Value) string {
+	if origin == joborigin.Web {
+		if cfg.Programs.WebChatAllowed {
+			return ""
 		}
-		id, ok := bus.ConnectorID(o)
-		if !ok {
-			return false
-		}
-		inst, ok := cfg.Channels[id]
-		return ok && inst.ProgramsAllowed
+		return MsgWithheldWebChat
 	}
-}
-
-// withheldNotices names what withheld a provenance (FR-012).
-func withheldNotices(p bus.Provenance, allowed func(bus.Origin) bool) []string {
-	if p.IsUnresolved() {
-		return []string{MsgWithheldUnresolved}
-	}
-	var out []string
-	web := false
-	for _, o := range p.WithheldOrigins(allowed) {
-		if id, ok := bus.ConnectorID(o); ok {
-			out = append(out, fmt.Sprintf(msgWithheldConnection, id))
-			continue
+	if id, ok := origin.ConnectorID(); ok {
+		if inst, known := cfg.Channels[id]; known && inst.ProgramsAllowed {
+			return ""
 		}
-		if !web {
-			web = true
-			out = append(out, MsgWithheldWebChat)
-		}
+		return fmt.Sprintf(msgWithheldConnection, id)
 	}
-	return out
+	if origin == joborigin.Damaged {
+		return "Omnipus couldn't read who started this job, so this command ran without your logins. Start it again with a new message."
+	}
+	return MsgWithheldUnresolved
 }
 
 // switchedOn returns the agent's switched-on entries in catalog order.
@@ -285,9 +268,8 @@ func Resolve(cfg *config.Config, store TokenSource, storeErr error, req TurnRequ
 	if len(on) == 0 {
 		return out, nil
 	}
-	allowed := allowedOrigin(cfg)
-	if !req.Provenance.Eligible(allowed) {
-		out.Notices = withheldNotices(req.Provenance, allowed)
+	if note := withheldNotice(cfg, req.Provenance); note != "" {
+		out.Notices = []string{note}
 		return out, nil
 	}
 	if storeErr != nil {

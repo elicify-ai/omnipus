@@ -1850,7 +1850,7 @@ func (pe *PlanEngine) wakeOwner(p *plan.Plan, content, sourceKind string) {
 			// A plan wake adds no origin: the plan session's stored lineage,
 			// which for a plan-owned session is the plan's own provenance
 			// (I-2, planSessionProvenance); unresolved when it has none.
-			Provenance: pe.agentLoop.wakeProvenance(sessionID),
+			Provenance: storedProvenance(p.Provenance),
 		})
 		if err == nil {
 			return // delivered: the bus will route this into a real owner turn

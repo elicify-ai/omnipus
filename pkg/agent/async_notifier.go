@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/elicify-ai/omnipus/pkg/bus"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/programs"
 	"github.com/elicify-ai/omnipus/pkg/session"
@@ -87,7 +88,7 @@ type AsyncNotifyEvent struct {
 	// Provenance is the provenance of the turn that started the background
 	// work (I-2); Notify copies it onto the reconstructed inbound message so
 	// the continuation turn joins it. Zero value = unresolved.
-	Provenance bus.Provenance
+	Provenance joborigin.Value
 	// Content is the text to relay back into the conversation as a new turn.
 	// May be empty (e.g. a silent kill with nothing to report) — Notify does
 	// not treat empty Content as an error, only empty Channel/ChatID are

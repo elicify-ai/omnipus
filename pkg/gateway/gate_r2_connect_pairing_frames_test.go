@@ -22,7 +22,7 @@ import (
 // timeout frames the gateway forwarder delivers to the chat. (The exact-id
 // stopped frame after a chat Stop is pinned by the Retry ownership tests.)
 func TestPairingStop_ConnectFramesCarryTheExactConnectCall(t *testing.T) {
-	w := newWU6Fixture(t)
+	w := newWU6FixtureWithAutoOff(t, true)
 	seedWU5Membership(t, w.f1277.home)
 	const waInstance = "whatsapp.wu7"
 	const connectCallID = "wu7-connect-wa-exact"

@@ -890,6 +890,10 @@ func (rw *registerSharedToolsWire3) registerTaskAndPlanTools(agentID string, age
 		// Founder decision 2026-09-15: refuse assigning a task to an agent
 		// that cannot finish it (task_assignee_readiness.go).
 		taskCreate.SetAssigneeReadinessChecker(rw.rs.al.TaskAssigneeCannotFinish)
+		taskCreate.SetUnaskedReadinessChecker(rw.rs.al.UnaskedTaskAssigneeCannotFinish)
+		taskCreate.SetCallingTaskRunFn(func(ctx context.Context) (string, error) {
+			return rw.rs.al.taskRunOfSession(tools.ToolTranscriptSessionID(ctx))
+		})
 		// D2 rule 5 (FR-017/052, review r1 major M5): reject an all-check
 		// criteria create outright when the assignee's effective bash
 		// policy is deny or ask — structurally unsatisfiable, mirrors
@@ -935,6 +939,7 @@ func (rw *registerSharedToolsWire3) registerTaskAndPlanTools(agentID string, age
 		taskUpdate.SetPlanStore(rw.rs.al.GetPlanStore())
 		taskUpdate.SetPlanningConfigFn(func() config.PlanningConfig { return planningConfigOf(rw.rs.al) })
 		taskUpdate.SetAssigneeReadinessChecker(rw.rs.al.TaskAssigneeCannotFinish)
+		taskUpdate.SetUnaskedReadinessChecker(rw.rs.al.UnaskedTaskAssigneeCannotFinish)
 		// r17 TK-30: a trigger write reconciles the live scheduler under the
 		// task's coordination lock (reconciliation step 3).
 		taskUpdate.SetScheduleReconciler(rw.rs.al.ReconcileTaskScheduleLocked)
