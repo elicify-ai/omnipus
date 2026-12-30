@@ -1,0 +1,1 @@
+{"v":1,"job":"20261230T035435Z-7ffed6","team":"a","root":"/workspace/wt/a-2305-tests-destroy","cwd":"","argv":["go","test","-p","1","-tags","goolm,stdjson,s1seams","-count=3","-v","-run","^(TestShellAuto_(KnownRefusalShowsNoCard|DeletesInConnectedFolder|SeveralTargetsOneCard|NewFileOutside)|TestLock_MissingPathIsLoggedOnce)$","./pkg/tools"],"timeout_s":7200}

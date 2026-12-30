@@ -12,7 +12,7 @@
 // back off the implementation. Concretely that contract forces:
 //
 //	global allow × agent deny   → deny   (the agent's own ceiling survives)
-//	global allow × agent ask    → ask    (an agent-level ask still prompts)
+//	global allow × agent ask    → allow  (active God Mode lifts own Ask)
 //	global allow × agent allow  → allow
 //	global allow × agent absent → allow  (the global side alone decides)
 //
@@ -34,8 +34,7 @@ import (
 
 // TestResolveEffectivePolicy_GodMode_AgentCeilingSurvives is the key property:
 // with god mode ON, a tool the AGENT denies still resolves "deny". An agent-side
-// "ask" likewise still resolves "ask" — god mode removes global prompting, not
-// an agent's own.
+// "ask" resolves "allow" with God Mode in force (#2305 §1).
 func TestResolveEffectivePolicy_GodMode_AgentCeilingSurvives(t *testing.T) {
 	// The global side is deliberately hostile (a blanket deny wildcard) to prove
 	// god mode really does floor the GLOBAL layer at allow: without that floor,
@@ -43,7 +42,7 @@ func TestResolveEffectivePolicy_GodMode_AgentCeilingSurvives(t *testing.T) {
 	cfg := &ToolPolicyCfg{
 		Policies: map[string]config.ToolPolicy{
 			"system.exec": config.ToolPolicyDeny,  // agent deny  → deny
-			"fetch_url":   config.ToolPolicyAsk,   // agent ask   → ask
+			"fetch_url":   config.ToolPolicyAsk,   // agent ask   → allow
 			"read_file":   config.ToolPolicyAllow, // agent allow → allow
 		},
 		GlobalPolicies: map[string]config.ToolPolicy{"system.*": config.ToolPolicyDeny},
@@ -55,7 +54,7 @@ func TestResolveEffectivePolicy_GodMode_AgentCeilingSurvives(t *testing.T) {
 		why  string
 	}{
 		{"system.exec", "deny", "an agent's own deny is its tool ceiling; god mode must not lift it"},
-		{"fetch_url", "ask", "an agent-level ask still prompts under god mode"},
+		{"fetch_url", "allow", "active God Mode lifts an agent-level Ask"},
 		{"read_file", "allow", "agent allow × god-mode global allow is allow"},
 		{"anything.else", "allow", "no agent entry: the god-mode global allow alone decides"},
 	} {

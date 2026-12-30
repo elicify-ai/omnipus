@@ -208,7 +208,6 @@ func TestApprovalGrantStore_NilStoreNeverPanicsNeverAutoApproves(t *testing.T) {
 	}
 	s.Record("session-1", "agent-a", "exec", nil)              // must be a no-op, not a panic
 	s.InheritFrom("session-1", "parent", "session-1", "child") // must be a no-op, not a panic
-	s.ClearSession("session-1")                                // must be a no-op, not a panic
 	if s.IsAllowed("session-1", "agent-a", "exec", nil) {
 		t.Error("nil store must still report false after no-op writes")
 	}
@@ -222,38 +221,36 @@ func TestApprovalGrantStore_NilStoreNeverPanicsNeverAutoApproves(t *testing.T) {
 // allowances (they belong to the agent)"; Lifetime and scope, row End: an
 // allowance ends at its time, at a gateway stop or restart, when its agent is
 // deleted or when the permission it answers changes — a chat closing is none
-// of those): closing a chat ends nobody's allowance. KEPT: the fixture (two
-// agents, two sessions, the same three records) and cross-agent isolation.
-// The egress-token half of the same row is pinned in
-// approvalgrants_network_hosts_test.go.
+// of those): closing a chat ends nobody's allowance. The store's ClearSession
+// and its call were removed with #2305; "a chat close ends nothing" is shown
+// through AgentLoop.CloseSession in pkg/gateway
+// (TestApprovalGrantSurvival_Ava...). KEPT: the fixture (two agents, two
+// sessions, the same three records) and cross-agent isolation.
 func TestApprovalGrantStore_ClearSession_KeepsTheAgentAllowances(t *testing.T) {
 	s := NewApprovalGrantStore()
 	s.Record("session-1", "agent-a", "exec", nil)
 	s.Record("session-1", "agent-b", "read_file", nil)
 	s.Record("session-2", "agent-a", "exec", nil)
 
-	// INSTRUMENT: the reader sees all three before the close, so "still there
-	// after" is a statement about the close and not about an empty store.
+	// INSTRUMENT: the reader sees all three recorded allowances through their
+	// sessions; each allowance belongs to its agent.
 	if !s.IsAllowed("session-1", "agent-a", "exec", nil) ||
 		!s.IsAllowed("session-1", "agent-b", "read_file", nil) ||
 		!s.IsAllowed("session-2", "agent-a", "exec", nil) {
-		t.Fatal("instrument: the three recorded allowances must resolve before the close")
+		t.Fatal("instrument: the three recorded allowances must resolve")
 	}
-
-	s.ClearSession("session-1")
-
 	if !s.IsAllowed("session-1", "agent-a", "exec", nil) {
-		t.Error("C-26: ClearSession must NOT end agent-a's allowance (it belongs to the agent)")
+		t.Error("C-26: the allowance belongs to agent-a across sessions")
 	}
 	if !s.IsAllowed("session-1", "agent-b", "read_file", nil) {
-		t.Error("C-26: ClearSession must NOT end agent-b's allowance (it belongs to the agent)")
+		t.Error("C-26: the allowance belongs to agent-b across sessions")
 	}
 	if !s.IsAllowed("session-2", "agent-a", "exec", nil) {
-		t.Error("ClearSession must NOT touch an allowance reached through a different session")
+		t.Error("an allowance reached through a different session belongs to the same agent")
 	}
-	// Isolation survives the close: neither agent gained the other's tool.
+	// Isolation holds: neither agent gained the other's tool.
 	if s.IsAllowed("session-1", "agent-b", "exec", nil) || s.IsAllowed("session-1", "agent-a", "read_file", nil) {
-		t.Error("a chat close must not move an allowance between agents")
+		t.Error("an allowance must not move between agents")
 	}
 }
 
