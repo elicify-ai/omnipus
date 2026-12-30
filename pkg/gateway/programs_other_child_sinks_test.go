@@ -18,6 +18,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/audit"
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/omnpkg"
 	"github.com/elicify-ai/omnipus/pkg/programs"
 	"github.com/elicify-ai/omnipus/pkg/providers"
@@ -52,14 +53,8 @@ func TestProgramMasking_ActualOtherChildSinks(t *testing.T) {
 		// Value-free diagnostics for the observed count0 failure. Do not print
 		// tool results or tokens, change the expected22, or infer a cause from
 		// a later PASS. Preserve the real provider's observed trusted origins.
-		observedOrigins := x.provider.observedOrigins(x.dev)
-		origins := make([][]bus.Origin, 0, len(observedOrigins))
-		for _, provenance := range observedOrigins {
-			origins = append(origins, provenance.Origins())
-		}
-		t.Logf("S106 setup resolution: child_count_matches22=%t model_origins=%v unresolved_notice=%t web_off_notice=%t store_unavailable_notice=%t",
-			strings.TrimSpace(string(raw)) == "22", origins,
-			strings.Contains(started, programs.MsgWithheldUnresolved), strings.Contains(started, programs.MsgWithheldWebChat), strings.Contains(started, programs.MsgStoreUnavailable))
+		t.Logf("S106 setup resolution: child_count_matches22=%t model_origins=%v store_unavailable_notice=%t",
+			strings.TrimSpace(string(raw)) == "22", x.provider.observedOrigins(x.dev), strings.Contains(started, programs.MsgStoreUnavailable))
 		assert.Equal(t, "22", strings.TrimSpace(string(raw)), "21-byte S130 value plus printenv newline, not a configured response")
 		require.NoError(t, os.WriteFile(release, []byte("release"), 0600))
 		x.waitEnds(t, x.dev)
@@ -127,7 +122,7 @@ func pgOtherToolTurn(t *testing.T, x *programsSentinelFixture, call, tool string
 		wu5StopGW("S106 actual " + call + " response"),
 		wu5StopGW("S106 actual asynchronous continuation"),
 	})
-	require.NoError(t, x.bus.PublishInbound(context.Background(), bus.InboundMessage{Channel: "webchat", SessionID: x.dev, ChatID: x.dev, Content: "S106 real child campaign " + call, Provenance: bus.NewProvenance(bus.OriginWeb)}))
+	require.NoError(t, x.bus.PublishInbound(context.Background(), bus.InboundMessage{Channel: "webchat", SessionID: x.dev, ChatID: x.dev, Content: "S106 real child campaign " + call, Provenance: joborigin.Web}))
 	x.waitEnds(t, x.dev)
 	x.provider.waitFor(x.dev, 2, "actual "+tool+" model-consumed result", t)
 	result := x.provider.result(x.dev, call)

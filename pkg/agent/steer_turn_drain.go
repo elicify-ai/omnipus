@@ -90,7 +90,7 @@ func (al *AgentLoop) drainSteeredTurn(
 	}
 
 	for {
-		if al.steering == nil || al.steering.scopeEmpty(snapshot.SessionID) {
+		if (al.isStopping() && lastResult.status == TurnEndStatusAborted) || al.steering == nil || al.steering.scopeEmpty(snapshot.SessionID) {
 			return lastTS, lastResult, lastErr
 		}
 		var attempted steeredContinuationAttempt
@@ -191,6 +191,7 @@ func (al *AgentLoop) continueSteeredTurn(
 			ts.opts.InitialSteeringMessages = steeringMsgs
 			ts.opts.InitialSteeringCorrelationIDs = steeringCorrelationIDs
 			ts.opts.ConsumedInputOrigins = origins
+			ts.opts.InputOrigin.provenance = rec.Provenance
 			ts.opts.SkipInitialSteeringPoll = true
 			// A queued follow-up instruction delivered on this drain is a
 			// CONTINUATION of the session's existing conversation: for an
