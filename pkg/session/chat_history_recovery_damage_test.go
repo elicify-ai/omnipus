@@ -34,20 +34,23 @@ func TestChatHistoryRecovery_TornUnpublishedTailVersusFramedDamage(t *testing.T)
 		t.Run(name, func(t *testing.T) {
 			s, sid := newEffectsSession(t)
 			historyRows(t, s, sid, "base", 1)
+			settleChatPages(t, s, sid)
 			historyState(t, s, sid)
 			root := historyIndexDir(s, sid)
 			before := historyTree(t, root)
 			captured := map[string]historyFileFact{}
 			old := chatHistoryPublicationHook
+			plantedErr := errors.New("crash after actual derived mutation write")
 			chatHistoryPublicationHook = func(e chatHistoryPublicationEvent) error {
 				if e.SessionID == sid && e.Point == "mutation_written" {
 					captured = historyTree(t, root)
-					return errors.New("crash after actual derived mutation write")
+					return plantedErr
 				}
 				return nil
 			}
 			_, err := s.AppendTranscriptAddressed(sid, TranscriptEntry{ID: "durable-damage-fixture", Role: "user", Content: "saved", AgentID: "mia"})
 			require.NoError(t, err)
+			settleChatPagesExpect(t, s, sid, plantedErr)
 			chatHistoryPublicationHook = old
 			t.Cleanup(func() { chatHistoryPublicationHook = old })
 			require.NotEmpty(t, captured, "real writer must reach mutation_written")
@@ -205,21 +208,24 @@ func historyUnpublishedTailFixture(t *testing.T) (*UnifiedStore, string, string,
 	t.Helper()
 	s, sid := newEffectsSession(t)
 	historyRows(t, s, sid, "base", 1)
+	settleChatPages(t, s, sid)
 	historyState(t, s, sid)
 	root := historyIndexDir(s, sid)
 	before := historyTree(t, root)
 	captured := map[string]historyFileFact{}
 	old := chatHistoryPublicationHook
+	planted := errors.New("crash after actual derived mutation write")
 	t.Cleanup(func() { chatHistoryPublicationHook = old })
 	chatHistoryPublicationHook = func(e chatHistoryPublicationEvent) error {
 		if e.SessionID == sid && e.Point == "mutation_written" {
 			captured = historyTree(t, root)
-			return errors.New("crash after actual derived mutation write")
+			return planted
 		}
 		return nil
 	}
 	_, err := s.AppendTranscriptAddressed(sid, TranscriptEntry{ID: "durable-damage-fixture", Role: "user", Content: "saved", AgentID: "mia"})
 	require.NoError(t, err)
+	settleChatPagesExpect(t, s, sid, planted)
 	chatHistoryPublicationHook = old
 	var grown []string
 	for path, after := range captured {
@@ -295,6 +301,7 @@ func TestChatHistoryRecovery_EveryWriterByteCutIsRecoverable(t *testing.T) {
 func TestChatHistoryRecovery_PrivateModelRefAdvancesCoverageNotRows(t *testing.T) {
 	s, sid := newEffectsSession(t)
 	historyRows(t, s, sid, "base", 1)
+	settleChatPages(t, s, sid)
 	historyState(t, s, sid)
 	a, err := s.archiveStore(sid)
 	require.NoError(t, err)
@@ -312,6 +319,7 @@ func TestChatHistoryRecovery_PrivateModelRefAdvancesCoverageNotRows(t *testing.T
 func TestChatHistoryRecovery_AppendBeyondCapturedSuffixRemainsNextCut(t *testing.T) {
 	s, sid := newEffectsSession(t)
 	historyRows(t, s, sid, "base", 1)
+	settleChatPages(t, s, sid)
 	historyState(t, s, sid)
 	historyUnpublishedArchive(t, s, sid, 1)
 	opened, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
