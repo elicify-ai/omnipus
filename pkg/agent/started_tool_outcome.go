@@ -76,6 +76,15 @@ func (ex *agentLoopRunTurnToolsExecute) reserveStartedTool(tc providers.ToolCall
 	return o
 }
 
+// startedToolDisplayMetadata reads the immutable receipt; a pre-start refusal
+// may emit an event for display but has no admitted execution metadata.
+func (ex *agentLoopRunTurnToolsExecute) startedToolDisplayMetadata() (*time.Time, string) {
+	if ex.started == nil {
+		return nil, ""
+	}
+	return ex.started.call.StartedAt, ex.started.call.ActivityDescription
+}
+
 // markStartShown says that the live start of the call is out. A cancel that
 // was ready before left its end here, and it follows now.
 func (o *startedToolOutcome) markStartShown() {
@@ -191,7 +200,8 @@ func (o *startedToolOutcome) cancel() {
 			ToolCallID: call.ID, Tool: call.Tool, ChatID: o.ts.chatID,
 			SessionID: u9ToolExecSessionIDs(o.ts), Duration: duration,
 			IsError: true, Cancelled: true, ParentSpawnCallID: call.ParentToolCallID,
-			AgentID: o.ts.resolveActiveAgentID(),
+			AgentID:   o.ts.resolveActiveAgentID(),
+			StartedAt: call.StartedAt, ActivityDescription: call.ActivityDescription,
 		})
 	})
 }

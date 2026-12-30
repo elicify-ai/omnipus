@@ -1310,10 +1310,7 @@ func (ex *agentLoopRunTurnToolsExecute) announceCall(tc providers.ToolCall) {
 // browser, so it is never called with a lock held.
 func (ex *agentLoopRunTurnToolsExecute) announceStart(tc providers.ToolCall) {
 	toolExecSID := u9ToolExecSessionIDs(ex.rx.rr.rq.ri.rf.rt.ts)
-	var description string
-	if ex.started != nil {
-		description = ex.started.call.ActivityDescription
-	}
+	startedAt, description := ex.startedToolDisplayMetadata()
 	ex.rx.rr.rq.ri.rf.rt.al.emitEvent(
 		EventKindToolExecStart,
 		ex.rx.rr.rq.ri.rf.rt.ts.eventMeta("runTurn", "turn.tool.start"),
@@ -1327,6 +1324,7 @@ func (ex *agentLoopRunTurnToolsExecute) announceStart(tc providers.ToolCall) {
 			SessionID:           toolExecSID,
 			Tool:                ex.toolName,
 			Arguments:           cloneEventArguments(ex.recordArgs),
+			StartedAt:           startedAt,
 			ActivityDescription: description,
 			ParentSpawnCallID:   session.ToolCallID(ex.rx.rr.rq.ri.rf.rt.ts.parentSpawnCallID),
 			AgentID:             ex.rx.rr.rq.ri.rf.rt.ts.resolveActiveAgentID(), // Bug 1: runtime-current agent

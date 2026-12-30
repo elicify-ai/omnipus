@@ -232,6 +232,7 @@ func (h *WSHandler) hubToolExecStart(evt agent.Event) {
 		Tool:      p.Tool,
 		Params:    startArgs,
 	}
+	startF.StartedAt, startF.ActivityDescription = toolFrameDisplayMetadata(p.StartedAt, p.ActivityDescription)
 	if p.AgentID != "" {
 		aid := p.AgentID
 		startF.AgentId = &aid
@@ -295,6 +296,7 @@ func (h *WSHandler) hubToolExecEnd(evt agent.Event) {
 		Result:    liveResult,
 		Status:    status,
 	}
+	resultF.StartedAt, resultF.ActivityDescription = toolFrameDisplayMetadata(p.StartedAt, p.ActivityDescription)
 	if p.Duration != 0 {
 		dm := int(p.Duration.Milliseconds())
 		resultF.DurationMs = &dm
