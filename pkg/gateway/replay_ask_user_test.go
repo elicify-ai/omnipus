@@ -186,6 +186,7 @@ func TestReplay_PendingAskRecord_NotReplayed(t *testing.T) {
 func TestLoadTerminalAskRecord(t *testing.T) {
 	store, err := session.NewUnifiedStore(t.TempDir())
 	require.NoError(t, err)
+	closeStoreAtCleanup(t, store)
 	meta, err := store.NewSession(session.SessionTypeChat, "web", "mia")
 	require.NoError(t, err)
 	sid := meta.ID
