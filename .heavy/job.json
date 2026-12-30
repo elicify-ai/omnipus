@@ -1,0 +1,1 @@
+{"v":1,"job":"20261230T025704Z-ce25f0","team":"a","root":"/workspace/wt/a-2305-fix-4","cwd":"","argv":["bash","-c","set -e; test \"$GITHUB_ACTIONS\" = true; sha256sum pkg/sandbox/gitguard_push.go docs/security.md; df -h /tmp \"$PWD\"; CGO_ENABLED=0 go test -p 1 -tags goolm,stdjson,s1seams -count=1 -timeout 8m -v ./pkg/sandbox"],"timeout_s":7200}
