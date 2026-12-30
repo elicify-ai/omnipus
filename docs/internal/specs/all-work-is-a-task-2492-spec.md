@@ -152,3 +152,117 @@ R47 includes task cleanup. R48 settles one age in Settings for card, runs, sched
 **Order.** One removal coordinator for permitted REST, tool and age deletion, not three competing mutation paths. Under the same lock as start and artifact attachment, recheck scope, eligibility and surviving references. For whole-task removal persist a reservation on the card first; fence start, answer, edit and scheduling. For selected old runs reserve just eligible runs and artifacts, not the live recurring card. A new run cannot bind a reserved artifact until cleanup completes or resumes. Settle/remove the reserved dependencies and owned records; remove the card last for whole-task deletion. A restart finds reservations and continues idempotently; partial work is not reported as success. Publish a single authorized invalidation on committed removal (including after restart) and reconcile on reconnect. Keep unavailability distinct from an empty list. Exact active manual-deletion behavior is an open contract question (§14).
 
 **B4 test:** With chat reuse selected, race the next occurrence against old-run pruning in both orders and restart immediately after the reservation; expect no surviving run to lose its chat, the schedule to stay enabled, and the next occurrence to follow the approved chat-reuse rule. In the v5 reuse branch, assert that the chat ID is unchanged and only the eligible run rows were removed. Also force a start to win before whole-task reservation, an attachment attempt after reservation, and a crash at each cleanup boundary. Check ordinary chat retention separately, and repeat the two-window/reconnect invalidation case for REST, agent and age deletion. Plant a stale-reference check and a missing reservation; the corresponding race tests must fail.
+
+## 7. Agent tools, policies and field parity
+
+The fields and results below are specification shapes for review, not implemented wire names. Use verified task ID and calling context, enforce current permissions and field authority, and return a clear outcome for invalid, unavailable, stale or refused requests. A refusal must not partially apply the call or imply dispatch. Keep attachments and accepted input saved before delivery. Task identity does not grant access to chat history or artifacts. R06: the prompt and tool descriptions tell agents to use their own tools for work too small to hand over.
+
+| Tool | Input and result | Refusals / boundary |
+|---|---|---|
+| `create_task` | `prompt`, optional `title`, assignee and scoped editable fields below; `start` now/later. Returns task ID, saved card and a true draft/queued/running outcome (and run/chat identity when available). | Missing order, out-of-scope references/assignment, missing start-ready assignee or failed checked activation; no orphan on refused immediate agent start. Omitted title uses the same suggestion/fallback as form; no impersonation. |
+| `message_task` (new) | `task_id`, text and/or typed attachment references; optional `question_id` when answering and `interrupt` for a targeted redirect. Returns saved message identity, accepted/queued/delivered status or refusal; see §4 for answer receipt and later failure. | Unauthorized target/reference, stale generation/question, stop/delete fence, absent saved chat/copy/runtime or invalid input. No silent loss near settlement; no redirect of descendants. Writing to an eligible finished task continues in its existing chat; precise run-row and failed-work eligibility rules are open (§14). |
+| `get_task` | `task_id`, optional `fields`; authorized saved card, run and state, reason, progress, checkpoint/Git-copy disposition, unanswered question, delivery/refusal state, final result/evidence. Read only. | Unknown/inaccessible ID and storage trouble are not an empty success; no wake. |
+| `list_tasks` | Existing scoped filters where applicable. Put caller's own work first, including its earlier finished work from other chats; keep direct-child Activity separate. Return task IDs and state, including state read errors where applicable. | Unauthorized workspace, invalid filters, stale/missing record; do not broaden access to other tasks. Exact paging/defaults open (§14). |
+| `run_task` | `task_id`; authorized start through common path, with real queued/running or explicit refusal and run/chat identity where available. | Missing assignment, disallowed member start, dependency gate, already-active/duplicate run or missing activation. Do not start a second run for the same occurrence. |
+| `stop_task` (new) | `task_id`; stop the authorized task and its execution descendants, including queued work; report what stopped and any refusal. | Unauthorized or stale target; no false success on partial failure, no new reach for ordinary Stop or Stop All. |
+| `update_task` | `task_id` and sparse editable changes below; matching criteria revision for list update where permitted; returns saved task. | Noncreator definition edit, unauthorized reassign, stale criteria, read-only or removed field, current lifecycle denial. No arbitrary status/identity writes. |
+| `delete_task` | `task_id`; authorized reservation/cleanup (§6), committed result or explicit failure. | Unauthorized, reserved/conflicting state or failed cleanup; no success until committed. |
+| `set_goal`, `set_todos` | Existing separate permissions. `set_goal`: own goal prompt/definition and one criterion list; approved goal controls only. `set_todos`: scoped task or ordinary chat checklist and outcome context; return saved checklist/progress. | Another task's order cannot be edited by assignee through goal tools; no synthetic card or raw counters. Ownership/precondition failure refuses. |
+| `message_parent`, `goal_claim` | Existing upward message/claim surfaces: progress, question, done/evidence or blocked/waiting reason; report acceptance and delivery state. | No claim for another execution; no false delivery or verdict on a blank claim. Ordinary questions use §4; permission decisions do not. |
+| `list_jobs` | Existing scoped background-command reads; no task/helper rows. | Do not treat absence from this list as absence of task history; use `list_tasks`. |
+
+### All 12 previous `delegate` actions
+
+Source: `pkg/tools/delegate.go::Parameters`; minimum behavior from M3. Retain the action's scope and refusals rather than only changing its name.
+
+| Old action | New way and regression comparison |
+|---|---|
+| `run` | `create_task(start=now)`: authorized target, skill, own Git copy, initiating chat context and real accepted/queued/refused result. |
+| `status` | `get_task`: state/reason and delivery; distinguish historical record from live turn. |
+| `result` | `get_task`: terminal result even if automatic reporting did not arrive. |
+| `inbox` | Automatic saved delivery; inspect questions and undelivered results via `get_task`, find the task via `list_tasks`. |
+| `inbox_ack` | No manual acknowledgement. Advance receipt only after durable delivery; prove no drop or replay. |
+| `steer` | `message_task`: one target, structured input including attachments, accepted/refused even at terminal boundary. |
+| `respond` | `message_task(question_id=…)`: enforce exact question and sender, refuse old/duplicate answers and disclose failed wake. |
+| `stop_all` | `stop_task`: authorized task subtree, including queued work. Person's ordinary controls remain unchanged. |
+| `clear_goal` | `update_task(check=false)` for the specified task at the allowed lifecycle boundary; preserve history, use next safe point. Own chat goal uses `set_goal`. The active boundary is open. |
+| `resume` | `message_task`: eligible completed, stopped or failed prior work gets new input in its saved authorized chat; missing copy/runtime is visible. Failed eligibility and legacy helper continuation remain open. |
+| `redirect` | `message_task(interrupt=true)`: reject or interrupt only the targeted step, not the subtree. |
+| `peek` | `get_task`: checkpoint, progress, work state and Git-copy disposition without waking it. |
+
+### Saved and shipped tool policy map
+
+| Old catalog/policy name | New catalog/policy name(s) |
+|---|---|
+| `delegate` | Retire. Spread old restriction to `create_task`, `message_task`, `stop_task`; reconcile overlaps with retained paths (`get_task`, `list_tasks`, `update_task`) without weakening an effective action restriction. Exact collision/operation scope needs approval (§14). |
+| `create_plan`, `execute_plan`, `update_plan` | `create_workflow`, `execute_workflow`, `update_workflow` |
+| `get_plan`, `stop_plan`, `plan_correct` | `get_workflow`, `stop_workflow`, `workflow_correct` |
+| `create_task`, `run_task`, `update_task`, `delete_task`, `get_task`, `list_tasks`, `list_jobs`, `set_goal`, `set_todos`, `message_parent`, `goal_claim` | Same names; revised descriptions, supported fields and routing as above; do not relax an explicit policy. |
+
+Apply one-for-one workflow renames in shipped defaults, role/seed maps and any approved offline conversion of every explicit global and per-agent entry. For converging entries retain the stricter Allow/Ask/Deny setting, with no silent override or replacement of existing access rules; §14 calls out compatibility for independent actions. Keep absent per-agent overrides absent where equivalent. Verify actual registration, catalog visibility and generated provider tool specs with `pkg/gateway/central_builtin_registry.go::buildCentralBuiltinRegistry`, `pkg/config/defaults.go`, `pkg/coreagent/seed.go`, `pkg/coreagent/role_policies_adr090.go` and `pkg/tools/compositor.go::resolveEffectivePolicyWith`. Preserve the existing two-layer decision (**Two-layer tool-policy model: the reconciled global ceiling IS the default; remove the fail-closed per-agent backfill**). Keep package Export plan. Update shipped prompts/skills and document the rename for operator integrations and installed skills; do not claim installed third-party prose is automatically rewritten.
+
+### Field table — task
+
+“Same” means the agent path has the same permitted values, lifecycle and clear/reset meaning; it does not skip creator, assignment, provenance or policy validation. Candidate wire names are not authority to build on an open row.
+
+| Field | Person UI / API | Agent create | Agent update |
+|---|---|---|---|
+| Order (`prompt`) | Editable / create and sparse patch | Same | Same; definition authority |
+| `title` | Suggested/editable / create and patch | Same including omitted fallback | Same |
+| `agent_id` | Choose existing eligible agent / create and patch | Same including allowed unassigned draft | Same reassignment restrictions |
+| `workflow_id` | Choose / create and allowed patch | Same | Same within workflow limits |
+| `parent_task_id` | Choose, display link / create; post-create edit open | Same | Same if approved, else explicit immutable refusal |
+| Criteria list | Editable / create and allowed replacement | Same | `update_task`, matching revision; R41 open |
+| Criterion text | Editable / create and allowed replace | Same | Same |
+| Optional command | Editable / create and allowed replace | Same policy as person | Same; Check off runs no command |
+| Criterion ID and revision | Assigned by server; accepted version used as precondition | No identity override | Use valid target/revision; reject stale or fabricated ID |
+| `check` | Default on, editable on form / create and permitted patch | Same | Same permitted stage; live switch/clear boundary open |
+| `own_copy` / project | Choose on form / create | Same authorized launch option | Same before start if exposed; changing a bound copy open |
+| `skill` | Choose on form / create | Same preload on actual launch | Same if editable; live edit timing open |
+| `references` / files | Choose on form / scoped create | Same typed references | Same if editable; live edit timing open |
+| `notes` | Edit on form / create | Same | Same if editable; live edit timing open |
+| `todos` | Form and task checklist / create, patch or checklist action | Accept initial list in `create_task` | `set_todos` for task or chat; `update_task` only where edit contract permits |
+| To-do text / ordering | Editable / checklist list order | Same | Same |
+| To-do completion/state | Editable where form permits / saved list | Same | Same; progress derived from list |
+| `priority` | Current API field; form proposal R24 | Preserve if retained | Same |
+| `due` / clear | Current API field; form proposal R24 | Preserve if retained | Same including clear |
+| `tags` | Current API field; form proposal R24 | Preserve if retained | Same |
+| `max_attempts` / reset | Current API field; form proposal R24 | Preserve if retained | Same if retained; R65 retry semantics open |
+| `trigger` (one time/repeat/time zone) | Calendar only / create, change or clear | Same scheduled field | Same including disable/clear |
+| New chat for each run | Scheduled only (R25); choice/default pending R52 | Same if retained | Same for next occurrence if retained |
+| `ask_before_approval_steps` | #2488 create/patch; person can turn it off | Preserve #2488 including inherited true | May tighten; only person may turn off. Tool false on an enabled setting is atomic refusal; preserve explicit false where allowed. |
+| Manager / workflow `owner_agent_id` | Task manager R69 open; workflow owner already required | Existing workflow assignment; no task manager decision | Workflow validated reassignment; task manager R69 open |
+| Website login approval/references | R59 open; existing person-authorized approval | No approval grant; honor valid references only as existing policy allows | Same; reject grant/revoke as agent |
+| `blocked_by` | Dependencies existing; R30 open | Keep scoped authoring | Same with cycle validation; standalone disposition open |
+| `write_set` | Not shown (R26); workflow authoring data | Keep scoped workflow authoring | Same; no general grant |
+| `is_join` | Not shown (R26); workflow authoring data | Keep scoped workflow authoring | Same; no general grant |
+| `workspace_id` | Bound context, not a control / validated scope | Use validated scope | Scope assertion, not a move |
+| `status`, `cancel_reason` | Start/Stop/restart actions and existing Board stages; residual raw status open | No raw execution status; any editable stage must match | Same, use named execution actions |
+| `result`, `artifacts` | Evidence/outcome display; legacy writable API needs disposition | No arbitrary final settlement in create | Use authorized evidence/claim path; if editable metadata is kept, match it |
+| `on_board` | Computed / read only; after-start visibility R14 | Server derives from actor/start choice | Reject direct write |
+| `id`, `agent_name`, `owner`, `created_by` | Server identity/derived fields | Reject overrides | Reject overrides |
+| `created_at`, `updated_at`, `started_at`, `completed_at`, `last_activity_at` | Server storage/execution timestamps; existing raw API write disposition open | No raw writes | No raw execution writes; document any approved metadata exception |
+| `source_channel`, `source_chat_id`, provenance, initiating session, `session_id` | Trusted route/binding; only safe origin label shown | Reject direct write | Reject direct write |
+| `attempt_count`, `effective_max_attempts`, `judge_rounds`, `goal_max_rounds`, `assignee_warning`, `rollup` | Counters/projections; only named settings may set limits | Reject raw counters | Reject raw counters |
+| `description`, `action`, `stream`, `surface`, scratchpad/origin tags, normal `run_isolated`, `dod` | R29 open for first three; retire/rehome others per §§5, 8, no change to legacy Stop scope | Clearly refuse approved retired fields | Same |
+
+### Field table — workflow, chat goal, connection and login approval
+
+| Field | Person UI / API | Agent create | Agent update |
+|---|---|---|---|
+| Workflow `title` | Existing create/edit | `create_workflow` | `update_workflow` |
+| Workflow `objective` | Existing create/edit | Same | Same |
+| Workflow `description` | Existing separate workflow description; REST edit parity needs confirmation (§14) | Preserve current accepted shape pending reconciliation | Preserve permitted description; match confirmed API path |
+| Workflow `bounds` | Existing schema; edit fields and lifecycle gate to confirm | Same approved fields | Same approved fields and gate |
+| Workflow `rationale` | Authored metadata on create contract; person update open | Preserve planning input | Required only if person update approved |
+| Workflow `criteria` / `dod` | R37 open | Same if approved | Same if approved including revision/lifecycle |
+| Workflow `state` | Named Execute/Stop/Play; raw state mutation disposition open | No arbitrary in-flight/terminal state | Named actions under current gates; no arbitrary state override |
+| Workflow `workspace_id`, `id`, `owner`, `created_by`, timestamps | Validated scope and read-only identity | Bound scope; reject identity override | Protected |
+| Workflow `owner_session_id`, starting chat, source route, phase/reason/progress/counters | Derived from engine/authorized action | No direct write | No direct write; a verified start is not a provenance edit |
+| Chat goal `prompt` / `definition` | Person states intent in chat; direct edit path open | `set_goal` existing scope | Authorized goal operation only; direct amendment parity open |
+| Chat goal criteria text, command, obsolete `dod` and discriminators | One list (R33/R34); direct edit mechanics open | Same list in `set_goal` | Same authorized revision path if user can amend |
+| Chat goal identity, owner, source, route, state, time, counters, claim, verdict | Engine-owned; use named operations | No raw override | No raw override; preserve `goal_claim` gates |
+| Connection source/target, allowed edge; legacy `modes`/`depth` | Validated workspace edge; R07 removes mode controls, R08 open | Do not acquire own permissions; confirm authorized management path (§14) | Same; no self-grant |
+| Agent website login approval/revocation | Person only if R59 selects agent ownership | Explicit refusal | Explicit refusal |
+
+**RED proof:** `TestTaskEditableFieldAgentToolParity` and `TestWorkObjectAgentToolParity` compare the approved form/API field list with live tool registration, schemas and descriptions, then exercise create/edit/clear for every editable field or assert the justified refusal. Plant a missing field or unfenced approval update to prove the test trips. Verify explicit allow, ask, deny, absent override, merged policy, missing permission and retired names in actual tool discovery and invocation. No new tool is done while reachable only from a unit test.
