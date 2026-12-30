@@ -213,6 +213,13 @@ var retentionTrio = []struct{ undotted, dotted string }{
 // nothing after the dot) never match.
 var keyShape = regexp.MustCompile("`([a-z][a-z0-9_]*(?:\\.[a-z0-9_]+)+)`")
 
+// isHistoricalShellProxyKey recognizes the original C-7 row kept below the
+// dated removal correction. New or modified rows still enter the guard.
+func isHistoricalShellProxyKey(row, key string) bool {
+	const historicalRow = "| Egress proxy switch (`tools.exec.enable_proxy`) | Sandbox section | refused, \"not writable via this tool\" | Part of the same boundary: it controls how an agent's shell commands reach the network |"
+	return key == "tools.exec.enable_proxy" && strings.TrimSpace(row) == historicalRow
+}
+
 // specFieldTableKeys scans the WHOLE approved spec for field tables — every
 // Markdown table whose header row names a config-key column — and returns
 // the dotted keys their body rows carry (FR-101). Scanning the whole
@@ -239,7 +246,7 @@ func specFieldTableKeys(t *testing.T) []string {
 		before := len(inventory)
 		for _, line := range table[1:] {
 			for _, m := range keyShape.FindAllStringSubmatch(line, -1) {
-				if !seen[m[1]] {
+				if !seen[m[1]] && !isHistoricalShellProxyKey(line, m[1]) {
 					seen[m[1]] = true
 					inventory = append(inventory, m[1])
 				}
@@ -408,7 +415,9 @@ func c7Keys(t *testing.T) c7Tables {
 		// only — names never leak across rows.
 		lastNames, lastHead = nil, ""
 		for _, m := range keyShape.FindAllStringSubmatch(line, -1) {
-			add(m[1])
+			if !isHistoricalShellProxyKey(line, m[1]) {
+				add(m[1])
+			}
 		}
 		for _, m := range placeholderShape.FindAllStringSubmatch(line, -1) {
 			lastNames, lastHead = nil, m[1]
@@ -449,7 +458,7 @@ func c7Keys(t *testing.T) c7Tables {
 // of its first row, the Active transcriber, the Sandbox row's concrete keys
 // plus `sandbox.rate_limits.*` expanded over RateLimitConfig.yaml's two
 // writable leaves (max_agent_llm_calls_per_hour, max_agent_tool_calls_per_minute),
-// the egress proxy switch, and the CLI-runner row's three CLIs × {path,
+// and the CLI-runner row's three CLIs × {path,
 // preset_args}.
 var c7UserOnlyKeys = []string{
 	"context.mcp_result_cap",
@@ -471,7 +480,6 @@ var c7UserOnlyKeys = []string{
 	"sandbox.rate_limits.max_agent_tool_calls_per_minute",
 	"sandbox.god_mode",
 	"sandbox.tool_policies",
-	"tools.exec.enable_proxy",
 	"sandbox.third_party_agents.clis.codex.path",
 	"sandbox.third_party_agents.clis.codex.preset_args",
 	"sandbox.third_party_agents.clis.claude-code.path",
@@ -581,7 +589,8 @@ type wireframeRow struct {
 // wireframeMap is the 88-row control map, transcribed from design-notes §2
 // (counted there "2026-11-19, after #1919": Kept 40 · Moved (within
 // Settings) 29 · Moved out 8 · Merged into Save bar 3 · Removed 5 · Hidden
-// 3). The transcription is checked against those counts below, so a stale
+// 3), with row 40 since moved to Removed in #2305. The transcription is
+// checked against the updated counts below, so a stale
 // transcription fails loudly instead of under-covering the inventory.
 var wireframeMap = []wireframeRow{
 	{1, "Kept", "Default model card — Change (model + effort)", "value", []string{"agents.defaults.default_model"}, "spec C-6 writer table (PUT /providers/default-model); contracts DefaultModelUpdateRequest"},
@@ -623,7 +632,7 @@ var wireframeMap = []wireframeRow{
 	{37, "Kept", `"Always asks when set to Ask" list`, "value", []string{"sandbox.tool_policies"}, "the per-tool ask list is the config tool-policy ceiling"},
 	{38, "Moved out", "Skill trust (3 radios)", "out", nil, "Skills & Tools (S-Q8, founder 2026-11-19)"},
 	{39, "Moved out", "Tool Access — Global Policies grid", "out", nil, "Skills & Tools (R30)"},
-	{40, "Moved", "SSRF proxy switch + refresh", "value", []string{"tools.exec.enable_proxy"}, "spec-named"},
+	{40, "Removed", "Shell network proxy and refresh", "out", nil, "removed in #2305; no Settings value"},
 	{41, "Moved", "Prompt injection defense (3 radios)", "value", []string{"sandbox.prompt_injection_level"}, "spec-named"},
 	{42, "Moved", "Sandbox mode (3 radios)", "value", []string{"sandbox.mode"}, "spec-named"},
 	{43, "Moved", "Filesystem model (2 radios)", "value", []string{"sandbox.filesystem_model"}, "spec-named"},
@@ -700,7 +709,7 @@ func wireframeValueKeys(t *testing.T) []string {
 			}
 		}
 	}
-	want := map[string]int{"Kept": 40, "Moved": 29, "Moved out": 8, "Merged": 3, "Removed": 5, "Hidden": 3}
+	want := map[string]int{"Kept": 40, "Moved": 28, "Moved out": 8, "Merged": 3, "Removed": 6, "Hidden": 3}
 	for status, n := range want {
 		if statusCounts[status] != n {
 			t.Fatalf("BLOCKED (FR-101): the wireframe transcription drifted from the map's own counts: "+
@@ -930,13 +939,10 @@ func allGuardRows() []guardRow {
 		{"sandbox.rate_limits.max_agent_tool_calls_per_minute", float64(75), "not writable via this tool"},
 		{"sandbox.god_mode", true, "not writable via this tool"},
 		{"sandbox.tool_policies", map[string]any{}, "not writable via this tool"},
-		// The egress proxy switch ("Part of the same boundary: it controls
-		// how an agent's shell commands reach the network") and the
-		// CLI-runner row's placeholder expansion (`sandbox.third_party_agents.
+		// The CLI-runner row's placeholder expansion (`sandbox.third_party_agents.
 		// clis.<codex, claude-code, opencode>.path` / `.preset_args`: "They
 		// name the program the app starts for a worker; an agent that could
 		// change them could run any program outside its tool policy").
-		{"tools.exec.enable_proxy", true, "not writable via this tool"},
 		{"sandbox.third_party_agents.clis.codex.path", "/usr/bin/env", "not writable via this tool"},
 		{"sandbox.third_party_agents.clis.codex.preset_args", "--x", "not writable via this tool"},
 		{"sandbox.third_party_agents.clis.claude-code.path", "/usr/bin/env", "not writable via this tool"},
