@@ -20,7 +20,7 @@ func TestBrowserAttachFailureRetainsRequestOwnership(t *testing.T) {
 			t.Cleanup(func() { state.clearAttachment() })
 			epoch := state.beginAttach()
 			h := &BrowserWSHandler{}
-			h.handleAttach(wc, state, "viewer", "user", []byte(frame.data), nil, epoch)
+			h.handleAttach(wc, state, "viewer", []byte(frame.data), nil, epoch)
 			var result browserOutboundFrame
 			select {
 			case result = <-wc.sendCh:
@@ -49,7 +49,7 @@ func TestBrowserAttachFailureScopeEndsOnClear(t *testing.T) {
 	wc, state := newTabActionTestFixtures(t)
 	epoch := state.beginAttach()
 	h := &BrowserWSHandler{}
-	h.handleAttach(wc, state, "viewer", "user", []byte(`{`), nil, epoch)
+	h.handleAttach(wc, state, "viewer", []byte(`{`), nil, epoch)
 	request := state.attachmentRequest()
 	state.clearAttachment()
 	if request.ctx == nil || request.ctx.Err() == nil {
