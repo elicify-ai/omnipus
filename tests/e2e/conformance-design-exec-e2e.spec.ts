@@ -577,9 +577,9 @@ test('Conformance_bootsweep_E2E: kill -9 mid-task → restart → boot sweep rec
     expect(
       memberAfter.body.result ?? '',
       'bootsweep: reconciled member.result must contain the literal boot-reconciliation message ' +
-        '("interrupted: gateway restarted while task was running") — asserting exact content (not ' +
+        '("Omnipus restarted before this task was finished, so the task was stopped. Start it again to run it from the beginning.") — asserting exact content (not ' +
         'just status) so a differently-worded or coincidental failure cannot be mistaken for the sweep.',
-    ).toContain('interrupted: gateway restarted while task was running')
+    ).toContain('Omnipus restarted before this task was finished, so the task was stopped. Start it again to run it from the beginning.')
 
     // --- Assertion 2 (session-level): restart recovery -----------------
     // OpenAPI listSessions defaults to roots only. MAIN task runs are real

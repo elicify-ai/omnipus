@@ -318,7 +318,7 @@ func TestIntegration_ApprovalDenyNoHang(t *testing.T) {
 			ToolCallId:  "tc-integ-1",
 			TurnId:      "turn-integ-1",
 			Args:        map[string]any{"command": "rm -rf /"},
-			ExpiresInMs: 300000,
+			ExpiresInMs: new(300000),
 		},
 		generated.DoneFrame{Type: "done", SessionId: "int-appr"},
 	}
