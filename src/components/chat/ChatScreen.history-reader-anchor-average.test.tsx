@@ -1,4 +1,4 @@
-// Requirement 3 (CHECK round 4): while a person reads older messages and the
+// While a person reads older messages and the
 // average changes, the row they read stays where it is on the screen — at most
 // 1 px; pinned to the end, the list stays at the end. The changed row sits
 // ABOVE the rows the person reads, inside the drawn range, so its ResizeObserver
@@ -10,7 +10,7 @@
 // positions while everything in document space shifts. Every row has a distinct
 // height, none equal to the initial 80 px estimate or to their 112.6 px mean,
 // so every measured row gets a stored height and the estimate-equal boundary is
-// NOT part of this file (the C1 control covers it).
+// NOT part of this file.
 import { afterAll, afterEach, beforeEach, expect, it } from 'vitest'
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { QueryClientProvider } from '@tanstack/react-query'
