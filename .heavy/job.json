@@ -1,0 +1,1 @@
+{"v":1,"job":"20261230T072533Z-7f6bf5","team":"c","root":"/workspace/scratch/2487-check-20261230/draft","cwd":"","argv":["python3","-I","-u",".proof-2487-faults/collect.py","session-order","session-isolation-window","session-repair"],"timeout_s":3600}

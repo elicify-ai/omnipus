@@ -23,6 +23,7 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/logger"
+	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/elicify-ai/omnipus/pkg/steer"
 )
 
@@ -116,7 +117,8 @@ func (al *AgentLoop) finishExternalLiveView(ctx context.Context, ts *turnState, 
 		// No text was streamed: the done carries no message id, since no
 		// assistant row of this turn would match it.
 		if _, ok := ts.acquireExternalStreamer(al); !ok {
-			return nil
+			cutErr, _ := ts.confirmTurnSave()
+			return cutErr
 		}
 	}
 	ts.markLastStreamerTranscriptPersisted()
@@ -141,7 +143,7 @@ func (al *AgentLoop) finishExternalLiveView(ctx context.Context, ts *turnState, 
 // value bare or joined with the flush and streamer-finalize errors, which is
 // the shape removed here.
 func withoutSaveFailure(err, saveErr error) error {
-	if err == nil || saveErr == nil {
+	if err == nil || saveErr == nil || session.IsChatSaveRefused(saveErr) {
 		return err
 	}
 	if sameErrorValue(err, saveErr) {
@@ -215,7 +217,7 @@ func (al *AgentLoop) emitExternalErrorFrame(ts *turnState, stage string, llm LLM
 // slot; the turn's text rows are already saved. A Stop, a failure, or an end
 // with nothing queued keeps the immediate done.
 func (al *AgentLoop) deferExternalLiveDoneForResume(ts *turnState, sessionID string, runErr error) bool {
-	if (runErr != nil && !errors.Is(runErr, context.Canceled)) || ts.stopRequested.Load() ||
+	if session.IsChatSaveRefused(runErr) || (runErr != nil && !errors.Is(runErr, context.Canceled)) || ts.stopRequested.Load() ||
 		executionStopPending(ts.opts.executionDisposition) ||
 		al.steering == nil || al.steering.scopeEmpty(sessionID) {
 		return false
