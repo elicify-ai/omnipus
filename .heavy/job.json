@@ -1,0 +1,1 @@
+{"v":1,"job":"20261230T034954Z-5113dd","team":"a","root":"/workspace/wt/a-2305-tests-place","cwd":"","argv":["bash","-c","sha256sum pkg/agent/waiting_run_place_2305_test.go \u0026\u0026 CGO_ENABLED=0 go test -p 1 -tags goolm,stdjson,s1seams -count=3 -timeout 4m -v -run \"^TestWaitingRun_FreesPlaceAndQueuesAgain$\" ./pkg/agent"],"timeout_s":7200}
