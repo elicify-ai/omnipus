@@ -114,6 +114,7 @@ properties:
       query_removed, path_segment_removed, arg_removed,
       chat_history_not_chosen, version_history, link, special_file,
       too_large, unreadable, wrong_format, agent_not_in_bundle,
+      summary_too_large,
       member_unaccounted. A row about
       one item carries its ref.
     items:

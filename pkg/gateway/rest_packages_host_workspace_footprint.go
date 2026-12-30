@@ -139,6 +139,13 @@ func footprintFolder(a *restAPI, id string, _ deleteTargets, parts omnpkg.UndoPa
 	if err := footprintTopLevel(folder, partFilePrefix, parts, workspaceInstructionsFile, workspaceMediaDir, workspaceWorkDir); err != nil {
 		return fmt.Errorf("workspace folder: %w", err)
 	}
+	// Keep the full tree hash; only its part name is scoped so that a
+	// removed memory folder is own progress for this workspace alone.
+	const memoryFolder = partFilePrefix + ".omnipus"
+	if hash, ok := parts[memoryFolder]; ok {
+		delete(parts, memoryFolder)
+		parts[omnpkg.WorkspaceMemoryFolderPart(id)] = hash
+	}
 	if err := footprintWorkTree(filepath.Join(folder, workspaceWorkDir), id, parts); err != nil {
 		return fmt.Errorf("work folder: %w", err)
 	}
