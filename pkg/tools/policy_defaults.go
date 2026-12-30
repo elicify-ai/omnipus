@@ -30,11 +30,9 @@ var (
 //
 // The compositor consults the layer only when all of these hold:
 //   - neither the global nor the agent policy has an exact or wildcard entry
-//     for the tool, so every stored entry wins, a deny included; under God Mode
-//     the global layer always has an answer, so the layer is not reached,
-//     except for an always-ask tool, which never receives the floor (the
-//     only one, set_channel_outbound, is a builtin name, which the engine
-//     refuses from a tool source once the builtin registry is wired);
+//     for the tool, so every stored entry wins, a deny included;
+//   - God Mode is off; when it is on, only an agent's own deny still counts,
+//     and the default layer is never consulted;
 //   - the tool's name is one the registered tool source currently has
 //     registered (see SetToolSourceNames): never a builtin, an MCP server's
 //     tool or an unknown name.
