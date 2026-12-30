@@ -97,3 +97,19 @@ func readTogetherToolCalls(store *session.UnifiedStore, sid string) ([]session.T
 	}
 	return out, nil
 }
+
+func togetherCallIDs(calls []session.ToolCall) []string {
+	ids := make([]string, 0, len(calls))
+	for _, c := range calls {
+		ids = append(ids, string(c.ID))
+	}
+	return ids
+}
+
+func togetherStatuses(calls []session.ToolCall) []string {
+	out := make([]string, 0, len(calls))
+	for _, c := range calls {
+		out = append(out, c.Status)
+	}
+	return out
+}
