@@ -72,6 +72,8 @@ Deleting a workspace, including when you undo an import that created it, stops d
 
 Deleting a chat does not stop a development preview that was already published. There is no preview stop control in another chat. You can let the preview expire, quit Omnipus normally, or have the operator end the command on the computer running Omnipus. Deleting the workspace also stops its previews, but deletes the workspace’s files.
 
+If Omnipus crashes or is forcibly closed, the old preview link stops working, but the development command can keep running with no Omnipus time limit. It can keep the port until someone ends the command or the computer restarts. On the next start, Omnipus reports a chosen port as unavailable if something is already listening on it. If Omnipus is choosing the port, it skips occupied ports or reports that none are free. It does not publish a link to a program that was already listening when it checked.
+
 The link is handed out only if, at that moment, the command is still running, the turn was not stopped and the agent still exists. When the command was ended by a signal, the error names the signal. The error shows the output of this start only, also when two starts ran in the same folder.
 
 A few details behind the table:
