@@ -33,14 +33,19 @@ func (s *stepCall) refuse(text string, isError bool) {
 	s.refusal = &tools.ToolResult{ForLLM: text, IsError: isError}
 }
 
-// withOtherTools lets a browser tool ask for the permission of another tool, and
-// browser_steps run its steps.
+// withOtherTools lets a browser tool ask for the permission of another tool and
+// whether a person pressed Stop, and browser_steps run its steps.
 func (ex *agentLoopRunTurnToolsExecute) withOtherTools(ctx context.Context, tc providers.ToolCall) context.Context {
 	tool, ok := ex.rx.rr.rq.ri.rf.rt.ts.agent.Tools.Get(ex.toolName)
 	if !ok || tool.Category() != tools.CategoryBrowser {
 		return ctx
 	}
 	ctx = browser.WithToolPermission(ctx, ex.permissionInside)
+	ts := ex.rx.rr.rq.ri.rf.rt.ts
+	ctx = browser.WithStopRequested(ctx, func() bool {
+		ending, _ := ts.gracefulInterruptRequested()
+		return ending || ts.cancelFired.Load()
+	})
 	if ex.toolName == browser.StepsToolName {
 		r := &stepRunner{whole: ex, tc: tc}
 		ctx = browser.WithStepRunner(ctx, stepFuncs{check: r.CheckStep, run: r.RunStep, personWrote: r.PersonWrote})
@@ -118,7 +123,7 @@ func (r *stepRunner) RunStep(limit context.Context, tool string, args map[string
 	// The context of a step lives as long as the turn, like that of a single call:
 	// it ends early only when the time of the run is up.
 	rt := r.whole.rx.rr.rq.ri.rf.rt
-	ctx, cancel := context.WithCancelCause(rt.turnCtx)
+	ctx, cancel := context.WithCancelCause(browser.StepContext(rt.turnCtx, limit))
 	stop := context.AfterFunc(limit, func() { cancel(context.Cause(limit)) })
 	defer stop()
 

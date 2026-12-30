@@ -1,7 +1,7 @@
 title: BrowserAttachFrame
 description: >
   Client → server. Binds this browser-live WebSocket connection to a
-  workspace's browser and starts watching it for control-lock and tab-strip
+  workspace's browser and starts watching it for input and tab-strip
   bookkeeping (video is carried exclusively by WebRTC — see
   BrowserWebRTCStateFrame, ADR-061). Per ADR-075 a browser belongs to a
   WORKSPACE, not to an agent: one workspace, one Chrome, one profile
