@@ -118,6 +118,11 @@ test(
 
     // Notifications spec :1048,2234: check exact Normal ownership before reapplying the Verbose ancestry oracle.
     const expectNormal = async () => {
+      // #2313 AC-1: each generic call is disclosed from its own collapsed Step.
+      for (const index of [0, 1]) {
+        const step = assistants.nth(index).getByRole('button', { name: 'Step', exact: true })
+        if ((await step.getAttribute('aria-expanded')) !== 'true') await step.click()
+      }
       const rows = assistants.getByTestId('tool-call-compact-line')
       await expect(rows).toHaveCount(2, { timeout: 10_000 })
       await expect(rows).toHaveText(['Shell', 'List'])

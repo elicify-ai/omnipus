@@ -265,7 +265,18 @@ async function expectDomOrder(page: Page, a: Locator, b: Locator, message: strin
  * "all tool calls sink after all text" bug were still present, as long as
  * marker text and badges both eventually render).
  */
+async function discloseSteps(root: Locator): Promise<void> {
+  // #2313 AC-1: generic rows stay behind the collapsed Step until disclosed.
+  const steps = root.getByRole('button', { name: 'Step', exact: true })
+  const stepCount = await steps.count()
+  for (let i = 0; i < stepCount; i++) {
+    const step = steps.nth(i)
+    if ((await step.getAttribute('aria-expanded')) !== 'true') await step.click()
+  }
+}
+
 async function assertInterleavedOrder(page: Page, root: Locator, parts: Part[], phase: string, verbose = false): Promise<void> {
+  if (!verbose) await discloseSteps(root)
   const locators: Locator[] = []
   for (const part of parts) {
     const loc = partLocator(root, part, verbose)
