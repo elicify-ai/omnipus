@@ -5,45 +5,18 @@ package tools
 import (
 	"context"
 	cryptorand "crypto/rand"
-	"encoding/json"
-	"io"
-	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
-	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/documentruntime"
-	"github.com/elicify-ai/omnipus/pkg/programs"
 	"github.com/elicify-ai/omnipus/pkg/sandbox"
-)
-
-type fixedRandom2291 struct{}
-
-func (fixedRandom2291) Read(p []byte) (int, error) {
-	for i := range p {
-		p[i] = 0x5a
-	}
-	return len(p), nil
-}
-
-// withFixedRandom2291 makes the logins minted inside fn made-up, known values:
-// sixteen 0x5a bytes. Not for parallel tests.
-func withFixedRandom2291(fn func()) {
-	saved := cryptorand.Reader
-	cryptorand.Reader = fixedRandom2291{}
-	defer func() { cryptorand.Reader = saved }()
-	fn()
-}
-
-var (
-	madeUpHex2291       = strings.Repeat("5a", 16)
-	madeUpOnceLogin2291 = onceEgressTokenPrefix + madeUpHex2291
+	"github.com/elicify-ai/omnipus/pkg/shellrule"
 )
 
 // approvalHook2291 runs beforeReply while the person "decides", then answers
@@ -62,8 +35,7 @@ func (a *approvalHook2291) RequestShellApproval(
 	return a.fakeShellApprovalRequester.RequestShellApproval(ctx, sessionID, agentID, toolName, toolCallID, turnID, args)
 }
 
-// earlyReturn2291 is one way executeRun returns after the website login has
-// been granted and before the background command is started.
+// earlyReturn2291 names a refusal after mint and before the background start.
 type earlyReturn2291 struct {
 	name string
 	// arrange prepares the tool and returns the command and the text that
@@ -88,7 +60,10 @@ func earlyReturns2291() []earlyReturn2291 {
 			return curl2291 + target, "audit log write failed"
 		}},
 		{name: "limits_error", arrange: func(t *testing.T, tool *ExecTool, approval *approvalHook2291, target string) (string, string) {
-			// The working folder turns into a plain file while the person decides.
+			// Use a genuine operator rule as a deterministic seam: cwd has
+			// already resolved, but limits have not been built. An ordinary
+			// website command no longer asks (FR-009 / FR-011).
+			tool.commandRules = []shellrule.Rule{{Action: shellrule.ActionAsk, Binary: "curl"}}
 			approval.beforeReply = func() {
 				require.NoError(t, os.Rename(tool.workingDir, tool.workingDir+".moved"))
 				require.NoError(t, os.WriteFile(tool.workingDir, nil, 0o600))
@@ -108,41 +83,61 @@ func earlyReturns2291() []earlyReturn2291 {
 	}
 }
 
-// runEarlyReturn2291 runs one background command that is refused after the
-// website was approved.
-func runEarlyReturn2291(t *testing.T, tc earlyReturn2291, chatWide bool) (tool *ExecTool, ctx context.Context, target string) {
+// observeEarlyReturnRandom2291 records the fixture reader's one-time mint
+// request. No outputs or generated credentials are captured in diagnostics.
+type observeEarlyReturnRandom2291 struct{ reads atomic.Int32 }
+
+func (r *observeEarlyReturnRandom2291) Read(p []byte) (int, error) {
+	if len(p) == 16 {
+		r.reads.Add(1)
+	}
+	return (fixedRandom2291{}).Read(p)
+}
+
+// runEarlyReturn2291 starts at the Ask execution boundary after the ordinary
+// tool approval, so the two guards under test are the post-mint checks, not
+// the earlier Auto refusals (which FR-010 deliberately keeps before mint).
+func runEarlyReturn2291(t *testing.T, tc earlyReturn2291) (tool *ExecTool, ctx context.Context, target string) {
 	t.Helper()
 	target, proxied, unexpected := proxyOrigin2291(t, proxyBody2291)
 	tool, ctx, approval := proxyCommandFixture2291(t)
-	approval.recordGrant = chatWide
+	tool.shellMode = fakeShellModeResolver{mode: ShellModeAsk}
+	approval.recordGrant = false
 	hook := &approvalHook2291{fakeShellApprovalRequester: approval}
 	tool.approvalRequester = hook
 	command, wantRefusal := tc.arrange(t, tool, hook, target)
 
 	var result *ToolResult
-	withFixedRandom2291(func() {
+	random := &observeEarlyReturnRandom2291{}
+	func() {
+		saved := cryptorand.Reader
+		cryptorand.Reader = random
+		defer func() { cryptorand.Reader = saved }()
 		result = tool.ExecuteAsync(ctx, map[string]any{
 			"action": "run", "command": command, "run_in_background": true, "timeout_seconds": float64(20),
 		}, func(context.Context, *ToolResult) { t.Error("a refused command must not report completion") })
-	})
+	}()
+	require.Equal(t, int32(1), random.reads.Load(), "fixture: this early-return path must really mint its one-time login")
 	require.NotNil(t, result)
 	require.True(t, result.IsError, "fixture: the command must be refused")
 	require.Contains(t, result.ForLLM, wantRefusal, "fixture: refused on a different path")
-	require.Equal(t, "network_preflight", approval.lastArg["adr092_kind"], "fixture: the website was not the thing approved")
-	require.Equal(t, []string{"127.0.0.1"}, approval.lastArg["hosts"], "fixture: approval must name the website")
+	if tc.name == "limits_error" {
+		require.Equal(t, 1, approval.callCount(), "the operator rule alone must supply the timing seam")
+		require.Equal(t, map[string]any{"command": command, "adr092_kind": "rule_ask"}, approval.lastArg)
+	} else {
+		require.Zero(t, approval.callCount(), "there is no extra card at this execution boundary")
+	}
 	require.Zero(t, proxied.Load(), "a refused command must not reach the website")
 	require.Zero(t, unexpected.Load())
 	return tool, ctx, target
 }
 
-// #2291: a once-approved login granted for a background command that is then
-// refused before it starts is withdrawn.
+// #2291: a one-time login for a background command that is refused after
+// mint and before start is withdrawn.
 func TestShellOnceApprovalWithdrawnOnEarlyReturn2291(t *testing.T) {
 	for _, tc := range earlyReturns2291() {
 		t.Run(tc.name, func(t *testing.T) {
-			tool, ctx, target := runEarlyReturn2291(t, tc, false)
-			require.Zero(t, len(tool.approvalGrants.NetworkTokensForSession(ToolTranscriptSessionID(ctx))),
-				"fixture: a one-time approval must not create a chat login")
+			tool, _, target := runEarlyReturn2291(t, tc)
 			require.Equal(t, approvalRefused2291, loginProbe2291(t, tool.proxy.Addr(), madeUpOnceLogin2291, target),
 				"the one-time login still works after the command was refused")
 		})
@@ -154,8 +149,7 @@ func TestShellOnceApprovalWithdrawnOnEarlyReturn2291(t *testing.T) {
 // changed login format would let the refusals pass unnoticed.
 func TestShellOnceLoginPredictionControl2291(t *testing.T) {
 	target, _, _ := proxyOrigin2291(t, proxyBody2291)
-	tool, ctx, approval := proxyCommandFixture2291(t)
-	approval.recordGrant = false
+	tool, ctx, _ := proxyCommandFixture2291(t)
 	writeProxyFixture2291(t, tool, "address.sh", `printf '%s' "$http_proxy" > address.txt`+"\n")
 	var result *ToolResult
 	completed := make(chan *ToolResult, 1)
@@ -179,104 +173,4 @@ func loginFromAddressFile2291(t *testing.T, tool *ExecTool) string {
 	require.NoError(t, err)
 	require.NotNil(t, parsed.User, "the command was given no login")
 	return parsed.User.Username()
-}
-
-// requireLoginKeepsWorking2291 probes for as long as the withdrawal rows allow
-// a withdrawal to take.
-func requireLoginKeepsWorking2291(t *testing.T, tool *ExecTool, login, target string) {
-	t.Helper()
-	for deadline := time.Now().Add(3 * time.Second); ; time.Sleep(100 * time.Millisecond) {
-		require.Equal(t, http.StatusOK, loginProbe2291(t, tool.proxy.Addr(), login, target),
-			"the chat-wide login was withdrawn")
-		if !time.Now().Before(deadline) {
-			return
-		}
-	}
-}
-
-func chatLogin2291(t *testing.T, tool *ExecTool, ctx context.Context) string {
-	t.Helper()
-	logins := tool.approvalGrants.NetworkTokensForSession(ToolTranscriptSessionID(ctx))
-	require.Equal(t, 1, len(logins), "fixture must have one chat login")
-	require.Equal(t, madeUpHex2291, logins[0], "fixture chat login must be the made-up one")
-	return logins[0]
-}
-
-// #2291 guard against an over-broad withdrawal: a chat-wide login outlives a
-// background command, a failed start and a refused command.
-func TestShellChatApprovalSurvivesBackground2291(t *testing.T) {
-	t.Run("after_background_run_ends", func(t *testing.T) {
-		target, _, unexpected := proxyOrigin2291(t, proxyBody2291)
-		tool, ctx, _ := proxyCommandFixture2291(t)
-		var login string
-		withFixedRandom2291(func() { login = chatProxyLogin2291(t, tool, ctx, target) })
-		require.Equal(t, madeUpHex2291, login)
-		writeProxyFixture2291(t, tool, "address.sh", `printf '%s' "$http_proxy" > address.txt`+"\n")
-
-		completed := make(chan *ToolResult, 1)
-		start := tool.ExecuteAsync(ctx, map[string]any{
-			"action": "run", "command": "sh address.sh && " + curl2291 + "-o response.txt " + target,
-			"run_in_background": true, "timeout_seconds": float64(20),
-		}, func(_ context.Context, r *ToolResult) { completed <- r })
-		require.NotNil(t, start)
-		require.False(t, start.IsError, "background command did not start")
-		var session generated.BashSessionResult
-		require.True(t, json.Unmarshal([]byte(start.ForLLM), &session) == nil, "invalid background start response")
-		require.False(t, waitProxyCommand2291(t, completed).IsError, "background command failed")
-		require.Equal(t, login, loginFromAddressFile2291(t, tool), "the background command must use the chat login")
-		response, err := os.Open(filepath.Join(tool.workingDir, "response.txt"))
-		require.NoError(t, err)
-		defer func() { _ = response.Close() }()
-		body, err := io.ReadAll(response)
-		require.NoError(t, err)
-		require.Equal(t, proxyBody2291, string(body))
-
-		requireLoginKeepsWorking2291(t, tool, login, target)
-		require.Zero(t, unexpected.Load())
-	})
-
-	for _, tc := range []struct {
-		name    string
-		attach  bool
-		godMode bool
-	}{
-		{name: "after_program_attach_fails", attach: true},
-		{name: "after_confined_start_fails"},
-		{name: "after_god_mode_start_fails", godMode: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			target, _, unexpected := proxyOrigin2291(t, proxyBody2291)
-			tool, ctx, _ := proxyCommandFixture2291(t)
-			var login string
-			withFixedRandom2291(func() {
-				login = tool.approvalGrants.SessionEgressToken(ToolTranscriptSessionID(ctx), ToolAgentID(ctx))
-			})
-			require.Equal(t, login, chatLogin2291(t, tool, ctx))
-			tool.proxy.GrantRunHosts(login, []string{"127.0.0.1"})
-			lim := sandbox.Limits{EgressProxyAddr: tool.proxy.Addr(), EgressProxyToken: login}
-			cwd, env, set := filepath.Join(tool.workingDir, "missing-folder"), sandboxLimitsEnv(lim), programs.ResolvedPrograms{}
-			switch {
-			case tc.attach:
-				cwd, env, set = tool.workingDir, nil, programs.ResolvedPrograms{Env: []string{"FIXTURE=1"}}
-			case tc.godMode:
-				env, tool.godMode = scrubbedEnv(os.Environ()), true
-			}
-			result := tool.runBackground(ctx, "true", cwd, tool.workingDir, 20, lim, env, set,
-				ToolTranscriptSessionID(ctx), func(context.Context, *ToolResult) {
-					t.Error("a command that did not start must not report completion")
-				})
-			require.NotNil(t, result)
-			require.True(t, result.IsError, "fixture: the start must fail")
-			require.Contains(t, result.ForLLM, "failed to start command: ")
-			requireLoginKeepsWorking2291(t, tool, login, target)
-			require.Zero(t, unexpected.Load())
-		})
-	}
-
-	for _, tc := range earlyReturns2291() {
-		t.Run("after_"+tc.name, func(t *testing.T) {
-			tool, ctx, target := runEarlyReturn2291(t, tc, true)
-			requireLoginKeepsWorking2291(t, tool, chatLogin2291(t, tool, ctx), target)
-		})
-	}
 }

@@ -17,6 +17,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/credentials"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/programs"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	systools "github.com/elicify-ai/omnipus/pkg/sysagent/tools"
@@ -71,7 +72,7 @@ func newProgramsTurnFixtureOwned(t *testing.T, token string, configure func(*con
 	})
 	// Explicitly allow this fixture's web origin. Default-value behavior is a
 	// different row; neither a withheld origin nor an approval may explain RED.
-	cfg.Programs.WebChatAllowed = true
+
 	if configure != nil {
 		configure(cfg)
 	}
@@ -107,7 +108,7 @@ func newProgramsTurnFixtureOwned(t *testing.T, token string, configure func(*con
 func programsWebTurn(t *testing.T, f *wu5Fixture, sessionID, text string) {
 	t.Helper()
 	msg := bus.InboundMessage{Channel: "webchat", ChatID: sessionID, SessionID: sessionID, Content: text,
-		Provenance: bus.NewProvenance(bus.OriginWeb)}
+		Provenance: joborigin.Web}
 	_, _, err := f.al.processMessage(context.Background(), msg)
 	require.NoError(t, err)
 }
