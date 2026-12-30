@@ -45,6 +45,18 @@ properties:
       WS-frame-only, via SubTurnEndPayload), but it does carry a free-text
       "error" field describing why a failed call failed — see below.
     example: "success"
+  started_at:
+    type: string
+    format: date-time
+    description: RFC3339 timestamp of the recorded execution start. Omitted when unknown.
+  activity_description:
+    type: string
+    minLength: 1
+    maxLength: 80
+    pattern: "^[^\\r\\n\\x85]+$"
+    description: >-
+      Sanitized, single-line display text for this tool call, not an invocation
+      argument. Omitted when unavailable.
   duration_ms:
     type: integer
     format: int64
