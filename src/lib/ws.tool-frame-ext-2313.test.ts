@@ -9,7 +9,7 @@ class MockSocket {
 }
 
 const MockWebSocket = Object.assign(
-  vi.fn(function (_url: string) { return new MockSocket() }),
+  vi.fn<(url: string) => MockSocket>(function () { return new MockSocket() }),
   { OPEN: 1, CLOSED: 3 },
 )
 
