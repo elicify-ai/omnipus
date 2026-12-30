@@ -9,20 +9,20 @@ import (
 	"time"
 )
 
-func TestViewportDiagnosticPreservesInputAdmissionDeadline(t *testing.T) {
+func TestViewportDiagnosticPreservesTabAdmissionDeadline(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		lv := &LiveView{}
-		lv.mu.Lock()
-		state := lv.inputStateLocked()
-		lv.mu.Unlock()
-		state.gate <- struct{}{}
+		m, _, lv, _ := viewportContextFixture(t)
+		release, err := m.acquireLiveTabCommand(context.Background(), testSessionID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer release()
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		defer cancel()
-		_, err := lv.withViewportAdmission(ctx, context.Background(), func(context.Context) (bool, error) { t.Fatal("blocked admission ran work"); return false, nil }, nil)
-		if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "input admission") {
+		_, err = lv.withViewportAdmission(ctx, context.Background(), func(context.Context) (bool, error) { t.Fatal("blocked admission ran work"); return false, nil }, nil)
+		if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "tab admission") {
 			t.Fatalf("missing stage/deadline: %v", err)
 		}
-		<-state.gate
 	})
 }
 
