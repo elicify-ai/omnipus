@@ -110,7 +110,7 @@ func TestLetGoBehindDialog_NotConfirmed_TheBrowserStartsAgain(t *testing.T) {
 func TestLetGoBehindDialog_NotConfirmed_APersonTakesTheWheel(t *testing.T) {
 	open := func(t *testing.T, pages *a16Pages, html string) (*parityWheel, context.Context) {
 		t.Helper()
-		w := newParityWheel(t)
+		w := newControlParityWheel(t)
 		res := w.exec(t, w.regPerson, parityTurnPerson, "browser_navigate", map[string]any{"url": pages.serveAt(t, "/let-go", html)})
 		require.False(t, res.IsError, "got: %s", res.ForLLM)
 		return w, w.personTabCtx(t)
@@ -120,7 +120,7 @@ func TestLetGoBehindDialog_NotConfirmed_APersonTakesTheWheel(t *testing.T) {
 	t.Run("and stays on the page", func(t *testing.T) {
 		w, tab := open(t, a16PageServer(t), letGoHTML)
 		first, second := oweTwo(t, tab)
-		w.personTakeWheel(t)
+		w.personCaptureReady(t)
 		close(first.answered)
 		requireSeen(t, tab, "Control up, Shift up")
 		w.personClickAt(t, 300, 300)
@@ -134,7 +134,7 @@ func TestLetGoBehindDialog_NotConfirmed_APersonTakesTheWheel(t *testing.T) {
 		pages.serveAt(t, "/another", letGoHTML)
 		w, tab := open(t, pages, `<!doctype html><a href="/another" style="position:fixed;left:200px;top:200px;width:200px;height:200px">go</a>`+letGoScript)
 		first, second := oweTwo(t, tab)
-		w.personTakeWheel(t)
+		w.personCaptureReady(t)
 		w.personClickAt(t, 300, 300)
 		require.Eventually(t, func() bool {
 			var path string
