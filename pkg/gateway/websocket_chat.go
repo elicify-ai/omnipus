@@ -1065,10 +1065,6 @@ func (hcm *wsHandlerHandleChatMessage) persistUserMessage() bool {
 		appendErr := hcm.store.AppendTranscriptWithProvenance(hcm.sessionID, entry, hcm.wc.userID)
 		if appendErr != nil {
 			logsafeWarn("ws: could not record user message", "session_id", hcm.sessionID, "error", appendErr)
-			if hcm.firstMessage {
-				hcm.sendFirstMessageError(firstMessageAppendFailure(appendErr))
-				return true
-			}
 			// Every failed append is visible to the sender and never
 			// continues the turn (ADR-20260928 D1.4). The previous
 			// warn-and-continue for a non-first append is gone: without the
@@ -1132,18 +1128,23 @@ func (hcm *wsHandlerHandleChatMessage) acceptPersistedUserMessage(entry session.
 	hcm.publishUserMessage(entry)
 }
 
-// sendAppendFailureError reports a failed transcript append to the sender for
-// a message that is not an ID-bearing first send (ADR-20260928 D1.4: a failed
-// append is visible for EVERY message, and never continues the turn). Same
-// discipline as sendFirstMessageError: no filesystem details, and an unsaved
-// or uncertain append of a NEW chat's first message never names the session,
-// so nothing looks acknowledged; a message of an existing chat names it (C2).
-// The sender's deferred message_status "failed" tick still fires on top of
-// this frame through the ordinary rejection path.
+// sendAppendFailureError reports a failed append without acknowledging a new
+// chat or ending another message's turn. A confirmation refusal uses the
+// message-scoped path even for a first send: the normal first-send outcome
+// shows a retry state, not the storage instructions in the error message.
 func (hcm *wsHandlerHandleChatMessage) sendAppendFailureError(err error) {
 	message := "Could not save message"
-	if firstMessageAppendFailure(err) == "delivery_unknown" {
-		message = "Delivery not confirmed"
+	if session.IsChatSaveRefused(err) {
+		message = session.ChatSaveRefusedReply
+	} else {
+		kind := firstMessageAppendFailure(err)
+		if hcm.firstMessage {
+			hcm.sendFirstMessageError(kind)
+			return
+		}
+		if kind == "delivery_unknown" {
+			message = "Delivery not confirmed"
+		}
 	}
 	frame := generated.ErrorFrame{
 		Type:    string(generated.WsFrameTypeError),

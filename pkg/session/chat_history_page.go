@@ -171,11 +171,11 @@ func (us *UnifiedStore) ReadChatHistoryEntry(ctx context.Context, sessionID stri
 	p, err := us.readChatHistoryPage(ctx, sessionID, func(t *chatHistoryIndexTree, dir string, cp historyCheckpoint) (ChatHistoryPage, error) {
 		return historySelectEntry(t, dir, cp, position)
 	})
-	if err != nil {
+	if err != nil && (!IsChatSaveRefused(err) || len(p.Entries) != 1) {
 		return ChatHistoryEntry{}, err
 	}
 	if len(p.Entries) != 1 {
 		return ChatHistoryEntry{}, historyUnavailable("projection_error", ErrHistoryProjection)
 	}
-	return p.Entries[0], nil
+	return p.Entries[0], err
 }
