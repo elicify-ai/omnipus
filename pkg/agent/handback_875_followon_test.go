@@ -4,7 +4,7 @@
 
 // Issue #875 follow-on (test-only): the two rows the release coverage stops
 // short of. Release already proves that a hand-back keeps the unattended
-// mark — no approval request, no run (TestHandBackKeepsUnattended_875, the
+// mark — no second approval request, no execution (TestHandBackKeepsUnattended_875, the
 // #875 rider). Still missing as tests, per the issue's Done-when and the
 // 22 Dec follow-on note:
 //
@@ -20,8 +20,8 @@
 //     approval card, in the person's own chat.
 //
 // ORACLE (never the code): issue #875's Done-when sentences, quoted above;
-// the two tests it asks for are exactly these rows. Expected GREEN on
-// release: the fix is in, these rows close what the issue left open.
+// the two tests it asks for are exactly these rows. #2305 §10 updates the
+// finished task's setup: box on, a person's No on the first card.
 //
 // PLAN (elicify-test-writing step 1)
 //
@@ -66,43 +66,23 @@ import (
 // TestHandBackAuditReasonTaskRun_875 — issue #875 Done-when, first test:
 // an unattended run that delegates, then hits an Ask tool after the
 // hand-back, is refused immediately, with the unattended reason in the
-// audit. Expected GREEN on release.
+// audit. The task is Done before the system wake.
 func TestHandBackAuditReasonTaskRun_875(t *testing.T) {
 	auditDir := t.TempDir()
 	// The audited fixture installs the audit logger before the task
 	// goroutines start — a post-start assignment races with turn goroutines
 	// reading al.auditLogger — and the oracle below reads the chain's audit
 	// trail from auditDir.
-	f, _, parentID := newAtt2181HandBackTreeAudited(t, "handback-875-audit", auditDir)
-	// Positive control for correlation: an earlier refusal in this same
-	// session must exist, but must NOT be mistaken for the resumed turn's.
-	require.Eventually(t, func() bool {
-		records, err := readScheduledAuditRecords(filepath.Join(auditDir, "audit.jsonl"))
-		if err != nil {
-			return false
-		}
-		for _, rec := range records {
-			fields, ok := rec["fields"].(map[string]any)
-			if rec["event"] == audit.EventToolPolicyAskDenied && ok &&
-				fields["session_id"] == parentID && fields["turn_id"] == f.handback.initialTurnID &&
-				fields["tool_name"] == att2181AskTool && fields["reason"] == string(audit.AskDenyReasonTaskRun) {
-				return true
-			}
-		}
-		return false
-	}, 10*time.Second, 50*time.Millisecond, "issue #875 setup: earlier task refusal audit control missing")
-
-	// The hand-back: the parent's continuation turn runs from it and calls
-	// the ask-policy tool — the same drive the #875 rider row uses.
+	f, tk, parentID := newAtt2181HandBackTreeAudited(t, "handback-875-audit", auditDir)
+	// The fixture verifies the earlier, human No for this same session and
+	// the first turn. It cannot satisfy the system wake's audit oracle.
+	requireFinishedTaskHandBack2305(t, f, tk.ID)
 	f.att2181HandBack(t)
-
-	// "Refused immediately": no approval was ever raised (so nothing could
-	// time out either) and the ask-policy tool never executed.
-	require.Empty(t, f.approver.recorded(),
-		"issue #875: an unattended run's post-hand-back Ask call must be refused before any "+
-			"approval is raised — an approval was recorded instead")
+	requireFinishedTaskHandBack2305(t, f, tk.ID)
+	require.Len(t, f.approver.recorded(), 1,
+		"issue #875: the system wake must refuse before a second card is raised")
 	require.False(t, f.stub.wasCalled2181(),
-		"issue #875: the ask-policy tool must never execute in an unattended chain")
+		"issue #875: Bash must not execute after the initial No or the finished wake")
 
 	// THE ORACLE: the audit carries the unattended reason for the refused
 	// call — tool.policy.ask.denied naming the tool with the task-run
