@@ -1,0 +1,1112 @@
+package session
+
+import (
+	"bytes"
+	"context"
+	"encoding/binary"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/elicify-ai/omnipus/pkg/memory"
+	"github.com/elicify-ai/omnipus/pkg/providers"
+)
+
+// Shared setup for the crash-repair and kept-window tests of chat saving.
+
+func savingDay() time.Time {
+	return time.Date(2026, 2, 3, 10, 0, 0, 0, time.UTC)
+}
+
+// savingRestart closes the previous store when there is one and opens a fresh
+// store over the same directory, as a restart would.
+func savingRestart(t *testing.T, dir string, old *UnifiedStore) *UnifiedStore {
+	t.Helper()
+	if old != nil {
+		require.NoError(t, old.Close())
+	}
+	s, err := NewUnifiedStore(dir)
+	require.NoError(t, err)
+	s.stopStatsFlusher()
+	return s
+}
+
+func savingNewChat(t *testing.T, s *UnifiedStore) string {
+	t.Helper()
+	meta, err := s.NewSession(SessionTypeChat, "webchat", "mia")
+	require.NoError(t, err)
+	historyArchiveDay(t, s, meta.ID, "2026-02-03")
+	return meta.ID
+}
+
+func savingAppendModel(t *testing.T, s *UnifiedStore, sid string, msg providers.Message, membership string) ModelSlot {
+	t.Helper()
+	slot, _, err := s.AppendModelMessage(context.Background(), sid, ModelAppend{
+		Message: msg, ViewMembership: membership, Source: EntrySource{Kind: sourceKindForRole(msg.Role)}, AgentID: "mia",
+	})
+	require.NoError(t, err)
+	return slot
+}
+
+func savingPayloadRecord(t *testing.T, id, membership string, msg providers.Message, source EntrySource, ts time.Time) ArchiveRecord {
+	t.Helper()
+	mp, err := EncodeModelPayload(msg)
+	require.NoError(t, err)
+	return ArchiveRecord{
+		TranscriptEntry: TranscriptEntry{
+			ID: id, Role: msg.Role, Content: msg.Content, ViewMembership: membership, Timestamp: ts, AgentID: "mia",
+		},
+		ModelMessage: &mp,
+		Source:       &source,
+	}
+}
+
+// savingPlantRow appends one order record without going through the store's
+// public append, so a test can place a complete record for a line it then cuts.
+func savingPlantRow(t *testing.T, store *ArchiveDayStore, row ordinalRow) ordinalRow {
+	t.Helper()
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	out, err := store.appendOrdinalRowLocked(row)
+	require.NoError(t, err)
+	return out
+}
+
+func savingOrdinalCount(t *testing.T, store *ArchiveDayStore) int {
+	t.Helper()
+	n, err := store.OrdinalCount()
+	require.NoError(t, err)
+	return n
+}
+
+func savingSessionDir(s *UnifiedStore, sid string) string {
+	return filepath.Join(s.BaseDir(), sid)
+}
+
+func savingReadFile(t *testing.T, path string) []byte {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	require.NoError(t, err)
+	return b
+}
+
+// savingSplitLines returns the non-empty lines of a file, each without its
+// trailing newline.
+func savingSplitLines(data []byte) []string {
+	text := strings.TrimSuffix(string(data), "\n")
+	if text == "" {
+		return nil
+	}
+	return strings.Split(text, "\n")
+}
+
+// savingExpectedOffsets computes the byte offsets of newline-framed lines.
+func savingExpectedOffsets(lines []string) []int64 {
+	out := make([]int64, 0, len(lines))
+	var off int64
+	for _, line := range lines {
+		out = append(out, off)
+		off += int64(len(line)) + 1
+	}
+	return out
+}
+
+func savingReadOffsets(t *testing.T, path string) []int64 {
+	t.Helper()
+	data := savingReadFile(t, path)
+	require.Zero(t, len(data)%ordinalOffsetSize, "the offsets file must hold whole entries")
+	out := make([]int64, 0, len(data)/ordinalOffsetSize)
+	for off := 0; off < len(data); off += ordinalOffsetSize {
+		out = append(out, int64(binary.BigEndian.Uint64(data[off:off+ordinalOffsetSize])))
+	}
+	return out
+}
+
+// A crash can leave complete model lines on disk after the last published order
+// record. Reopening the chat must rebuild the missing order for those lines at
+// their original addresses and let the chat continue where it stopped.
+func TestReopenRebuildsOrderForSavedModelTail(t *testing.T) {
+	dir := t.TempDir()
+	ctx := context.Background()
+	s := savingRestart(t, dir, nil)
+	sid := savingNewChat(t, s)
+
+	seed0 := savingAppendModel(t, s, sid, userMsg("first question"), ViewMembershipBoth)
+	seed1 := savingAppendModel(t, s, sid, asstMsg("first answer"), ViewMembershipBoth)
+
+	archive, err := s.archiveStore(sid)
+	require.NoError(t, err)
+	ts := savingDay().Add(2 * time.Hour)
+	tsInput := savingDay().Add(time.Hour)
+
+	// Plain chat line: no model content, so it must never take an order place.
+	plainAddr, err := archive.Append(ArchiveRecord{TranscriptEntry: TranscriptEntry{
+		ID: "plain-line", Role: "user", Content: "plain chat line", ViewMembership: ViewMembershipChat, Timestamp: ts, AgentID: "mia",
+	}})
+	require.NoError(t, err)
+
+	// Saved input that was never placed into the model view: no order place yet.
+	inputRec := savingPayloadRecord(t, "saved-input", ViewMembershipChat, userMsg("saved input not yet placed"), EntrySource{Kind: "user"}, tsInput)
+	inputAddr, err := archive.Append(inputRec)
+	require.NoError(t, err)
+
+	// A tool-call settle effect: chat-only metadata, no model content.
+	_, err = archive.Append(ArchiveRecord{
+		TranscriptEntry: TranscriptEntry{ID: "settle-effect", Type: EntryTypeToolCallEffect, ViewMembership: ViewMembershipChat, Timestamp: ts, AgentID: "mia"},
+		ToolCallEffect: &ToolCallEffect{Settle: &ToolCallSettle{
+			Target: plainAddr, IfStatus: "pending",
+			ToolCall: ToolCall{ID: "call_plain", Tool: "web_search", Status: "success"},
+		}},
+	})
+	require.NoError(t, err)
+
+	userRec := savingPayloadRecord(t, "tail-user", ViewMembershipBoth, userMsg("next question"), EntrySource{Kind: "user"}, ts)
+	userAddr, err := archive.Append(userRec)
+	require.NoError(t, err)
+
+	_, err = archive.Append(ArchiveRecord{TranscriptEntry: TranscriptEntry{
+		ID: "plain-between", Role: "assistant", Content: "plain between model lines", ViewMembership: ViewMembershipChat, Timestamp: ts, AgentID: "mia",
+	}})
+	require.NoError(t, err)
+
+	assistantMessage := providers.Message{
+		Role: "assistant", Content: "calling a tool",
+		ToolCalls: []providers.ToolCall{{ID: "call_planted", Name: "web_search", Arguments: map[string]any{}}},
+	}
+	asstRec := savingPayloadRecord(t, "tail-assistant", ViewMembershipBoth, assistantMessage, EntrySource{Kind: "agent"}, ts)
+	asstAddr, err := archive.Append(asstRec)
+	require.NoError(t, err)
+
+	toolRec := savingPayloadRecord(t, "tail-tool", ViewMembershipModel, providers.Message{Role: "tool", ToolCallID: "call_planted", Content: "tool output"}, EntrySource{Kind: "tool"}, ts)
+	toolRec.ToolResultFor = &ToolResultFor{AssistantEntryID: asstRec.ID, ToolCallID: "call_planted"}
+	toolAddr, err := archive.Append(toolRec)
+	require.NoError(t, err)
+
+	refRec := ArchiveRecord{
+		TranscriptEntry: TranscriptEntry{ID: "tail-ref", Type: EntryTypeModelRef, ViewMembership: ViewMembershipModel, Timestamp: ts, AgentID: "mia"},
+		ModelRef:        &ModelRef{EntryID: inputAddr.EntryID, PartitionKey: inputAddr.PartitionKey, ByteOffset: inputAddr.ByteOffset},
+	}
+	refAddr, err := archive.Append(refRec)
+	require.NoError(t, err)
+
+	// A final plain line so the tail does not end on a model record.
+	_, err = archive.Append(ArchiveRecord{TranscriptEntry: TranscriptEntry{
+		ID: "plain-after", Role: "assistant", Content: "plain after", ViewMembership: ViewMembershipChat, Timestamp: ts, AgentID: "mia",
+	}})
+	require.NoError(t, err)
+
+	transcriptPath := filepath.Join(savingSessionDir(s, sid), archiveCurrentFile)
+	archiveBefore := savingReadFile(t, transcriptPath)
+	rowsBefore := savingReadFile(t, archive.ordinalRowsPath())
+	offsetsBefore := savingReadFile(t, archive.ordinalOffsetsPath())
+
+	s = savingRestart(t, dir, s)
+
+	view, err := s.WindowView(ctx, sid)
+	require.NoError(t, err)
+	require.Equal(t, 6, view.State.Count, "reopen must count every saved model entry in the tail")
+	if len(view.Live) != 6 {
+		t.Fatalf("reopen must rebuild order for the six saved model entries in the tail, got %d entries", len(view.Live))
+	}
+	wantRoles := []string{"user", "assistant", "user", "assistant", "tool", "user"}
+	wantContents := []string{"first question", "first answer", "next question", "calling a tool", "tool output", "saved input not yet placed"}
+	wantTurns := []int{1, 1, 2, 2, 2, 3}
+	wantAddrs := []ArchiveAddress{seed0.Addr, seed1.Addr, userAddr, asstAddr, toolAddr, refAddr}
+	wantTS := []int64{seed0.TS, seed1.TS, ts.Unix(), ts.Unix(), ts.Unix(), tsInput.Unix()}
+	for i := range wantRoles {
+		got := view.Live[i]
+		require.Equal(t, i, got.Ordinal, "entry %d keeps its order number", i)
+		require.Equal(t, wantRoles[i], got.Message.Role, "entry %d role", i)
+		require.Equal(t, wantContents[i], got.Message.Content, "entry %d content", i)
+		require.Equal(t, wantTurns[i], got.UserTurn, "entry %d turn counter", i)
+		require.Equal(t, wantAddrs[i], got.Addr, "entry %d keeps its original address", i)
+		require.Equal(t, wantTS[i], got.TS, "entry %d timestamp", i)
+	}
+	require.Equal(t, "call_planted", view.Live[3].Message.ToolCalls[0].ID, "the assistant entry keeps its issued call id")
+	require.Equal(t, "call_planted", view.Live[4].Message.ToolCallID, "the tool result keeps its call id")
+
+	archive, err = s.archiveStore(sid)
+	require.NoError(t, err)
+	require.Equal(t, 6, savingOrdinalCount(t, archive))
+	rows, err := archive.readOrdinalRows(0, 6)
+	require.NoError(t, err)
+	require.Len(t, rows, 6)
+	for i, row := range rows {
+		require.Equal(t, i, row.Ordinal)
+	}
+	require.Equal(t, seed0.Addr, rows[0].Slot)
+	require.Equal(t, seed1.Addr, rows[1].Slot)
+	require.Equal(t, userAddr, rows[2].Slot)
+	require.Equal(t, "user", rows[2].Role)
+	require.Nil(t, rows[2].Source)
+	require.Equal(t, asstAddr, rows[3].Slot)
+	require.Equal(t, "assistant", rows[3].Role)
+	require.Equal(t, []string{"call_planted"}, rows[3].CallIDs)
+	require.Equal(t, toolAddr, rows[4].Slot)
+	require.Equal(t, "tool", rows[4].Role)
+	require.Equal(t, "call_planted", rows[4].ToolCallID)
+	require.Equal(t, refAddr, rows[5].Slot, "a placement record keeps its own address as the slot")
+	require.NotNil(t, rows[5].Source)
+	require.Equal(t, inputAddr, *rows[5].Source, "the placement record keeps the exact source address")
+	require.Equal(t, "user", rows[5].Role)
+	require.Equal(t, tsInput.Unix(), rows[5].TS, "the placement record takes the source timestamp")
+	require.Equal(t, 3, rows[5].UserTurn)
+
+	rowsAfter := savingReadFile(t, archive.ordinalRowsPath())
+	require.True(t, bytes.HasPrefix(rowsAfter, rowsBefore), "existing order bytes must not be renumbered or rewritten")
+	require.Len(t, savingSplitLines(rowsAfter), 6)
+	offsetsAfter := savingReadFile(t, archive.ordinalOffsetsPath())
+	require.True(t, bytes.HasPrefix(offsetsAfter, offsetsBefore), "existing offsets must keep their values")
+	require.Equal(t, 6*ordinalOffsetSize, len(offsetsAfter))
+	require.Equal(t, archiveBefore, savingReadFile(t, transcriptPath), "rebuilding order must not change archive bytes")
+
+	// Opening a second time must change nothing.
+	rowsFixed := append([]byte(nil), rowsAfter...)
+	s = savingRestart(t, dir, s)
+	view2, err := s.WindowView(ctx, sid)
+	require.NoError(t, err)
+	require.Len(t, view2.Live, 6)
+	require.Equal(t, 6, view2.State.Count)
+	archive2, err := s.archiveStore(sid)
+	require.NoError(t, err)
+	require.Equal(t, rowsFixed, savingReadFile(t, archive2.ordinalRowsPath()), "second open must not duplicate the rebuilt order")
+
+	// Writing continues after the rebuilt tail.
+	next := savingAppendModel(t, s, sid, asstMsg("after repair"), ViewMembershipBoth)
+	require.Equal(t, 6, next.Ordinal)
+	view3, err := s.WindowView(ctx, sid)
+	require.NoError(t, err)
+	require.Equal(t, 7, view3.State.Count)
+	require.Len(t, view3.Live, 7)
+	require.Equal(t, "after repair", view3.Live[6].Message.Content)
+	require.Equal(t, 7, savingOrdinalCount(t, archive2))
+
+	s = savingRestart(t, dir, s)
+	view4, err := s.WindowView(ctx, sid)
+	require.NoError(t, err)
+	require.Equal(t, 7, view4.State.Count)
+	require.Len(t, view4.Live, 7)
+	archive4, err := s.archiveStore(sid)
+	require.NoError(t, err)
+	require.Equal(t, 7, savingOrdinalCount(t, archive4))
+	next2 := savingAppendModel(t, s, sid, userMsg("second after"), ViewMembershipBoth)
+	require.Equal(t, 7, next2.Ordinal)
+
+	// Planted fault in a copy of the saved bytes: swap the slots of two saved
+	// order records and confirm the same order check notices the change.
+	faultRoot := t.TempDir()
+	savingCopyTree(t, savingSessionDir(s, sid), filepath.Join(faultRoot, sid))
+	faultRowsPath := filepath.Join(faultRoot, sid, "ordinal_rows.log")
+	faultLines := savingSplitLines(savingReadFile(t, faultRowsPath))
+	require.Len(t, faultLines, 8)
+	decoded := make([]ordinalRow, len(faultLines))
+	for i, line := range faultLines {
+		require.NoError(t, json.Unmarshal([]byte(line), &decoded[i]))
+	}
+	decoded[1].Slot, decoded[2].Slot = decoded[2].Slot, decoded[1].Slot
+	var rewritten strings.Builder
+	for _, row := range decoded {
+		line, err := json.Marshal(row)
+		require.NoError(t, err)
+		rewritten.Write(line)
+		rewritten.WriteByte('\n')
+	}
+	require.NoError(t, os.WriteFile(faultRowsPath, []byte(rewritten.String()), 0o600))
+	faultStore := savingRestart(t, faultRoot, nil)
+	faultView, faultErr := faultStore.WindowView(ctx, sid)
+	wantContentsAll := append(append([]string(nil), wantContents...), "after repair", "second after")
+	if faultErr == nil {
+		gotContents := make([]string, len(faultView.Live))
+		for i := range faultView.Live {
+			gotContents[i] = faultView.Live[i].Message.Content
+		}
+		require.NotEqual(t, wantContentsAll, gotContents, "swapping two saved order slots in a copy must be noticed by the order check")
+	}
+	require.NoError(t, faultStore.Close())
+
+	require.NoError(t, s.Close())
+}
+
+// A crash can leave the last order record pointing at a model line that never
+// reached the disk. Reopening must remove only that trailing record, rebuild
+// the offsets and Count, keep the exclusions, and accept the next entry.
+func TestReopenDropsOrderWhoseModelLineIsMissing(t *testing.T) {
+	dir := t.TempDir()
+	ctx := context.Background()
+	s := savingRestart(t, dir, nil)
+	sid := savingNewChat(t, s)
+
+	q0 := savingAppendModel(t, s, sid, userMsg("q0"), ViewMembershipBoth)
+	a0 := savingAppendModel(t, s, sid, asstMsg("a0"), ViewMembershipBoth)
+	q1 := savingAppendModel(t, s, sid, userMsg("q1"), ViewMembershipBoth)
+	a1 := savingAppendModel(t, s, sid, asstMsg("a1"), ViewMembershipBoth)
+
+	v0, err := s.WindowView(ctx, sid)
+	require.NoError(t, err)
+	require.Len(t, v0.Live, 4)
+	after := v0.State.Clone()
+	after.Skip = 1
+	after.ClearFloor = 1
+	anchor := 0
+	after.AnchorLine = &anchor
+	require.NoError(t, s.CommitWindow(ctx, sid, v0.State, after))
+
+	savingAppendModel(t, s, sid, asstMsg("a2"), ViewMembershipBoth) // ordinal 4
+	require.NoError(t, s.RollbackWindow(ctx, sid, after))
+	v1, err := s.WindowView(ctx, sid)
+	require.NoError(t, err)
+	require.Equal(t, []memory.ArchiveSpan{{Start: 4, End: 5}}, v1.Excluded)
+
+	archive, err := s.archiveStore(sid)
+	require.NoError(t, err)
+	lostTS := savingDay().Add(3 * time.Hour)
+	lostRec := savingPayloadRecord(t, "msg_lost_line", ViewMembershipBoth, asstMsg("lost line"), EntrySource{Kind: "agent"}, lostTS)
+	lostAddr, err := archive.Append(lostRec)
+	require.NoError(t, err)
+	lostRow := savingPlantRow(t, archive, ordinalRow{Slot: lostAddr, Role: "assistant", TS: lostTS.Unix()})
+	require.Equal(t, 5, lostRow.Ordinal)
+
+	transcriptPath := filepath.Join(savingSessionDir(s, sid), archiveCurrentFile)
+	require.NoError(t, os.Truncate(transcriptPath, lostAddr.ByteOffset))
+	rowsBeforeRepair := savingReadFile(t, archive.ordinalRowsPath())
+	linesBefore := savingSplitLines(rowsBeforeRepair)
+	require.Len(t, linesBefore, 6)
+
+	s = savingRestart(t, dir, s)
+
+	view, err := s.WindowView(ctx, sid)
+	require.NoError(t, err, "a trailing order record whose line is gone must be removed, not fail the open")
+	require.Equal(t, 5, view.State.Count)
+	if len(view.Live) != 3 {
+		t.Fatalf("the surviving window must hold only its three listed entries, got %d", len(view.Live))
+	}
+	require.Equal(t, []int{1, 2, 3}, []int{view.Live[0].Ordinal, view.Live[1].Ordinal, view.Live[2].Ordinal})
+	require.Equal(t, []ArchiveAddress{a0.Addr, q1.Addr, a1.Addr}, []ArchiveAddress{view.Live[0].Addr, view.Live[1].Addr, view.Live[2].Addr})
+	require.Equal(t, []string{"a0", "q1", "a1"}, []string{view.Live[0].Message.Content, view.Live[1].Message.Content, view.Live[2].Message.Content})
+	require.NotNil(t, view.Anchor, "the saved user anchor must survive the repair")
+	require.Equal(t, 0, view.Anchor.Ordinal)
+	require.Equal(t, "q0", view.Anchor.Message.Content)
+	require.Equal(t, 1, view.State.Skip)
+	require.Equal(t, 1, view.State.ClearFloor)
+	require.Equal(t, []memory.ArchiveSpan{{Start: 4, End: 5}}, view.Excluded, "a valid exclusion must survive the repair")
+	require.Equal(t, 1, view.PriorUserTurns)
+	_ = q0
+
+	archive, err = s.archiveStore(sid)
+	require.NoError(t, err)
+	require.Equal(t, 5, savingOrdinalCount(t, archive))
+	rowsNow := savingSplitLines(savingReadFile(t, archive.ordinalRowsPath()))
+	require.Equal(t, linesBefore[:5], rowsNow, "only the trailing order record may be removed; surviving rows keep their bytes")
+	require.Equal(t, savingExpectedOffsets(linesBefore[:5]), savingReadOffsets(t, archive.ordinalOffsetsPath()), "offsets must be rebuilt from the surviving rows")
+
+	next := savingAppendModel(t, s, sid, asstMsg("after dropping"), ViewMembershipBoth)
+	require.Equal(t, 5, next.Ordinal, "the next entry reuses the removed trailing order number")
+	v3, err := s.WindowView(ctx, sid)
+	require.NoError(t, err)
+	require.Equal(t, 6, v3.State.Count)
+	require.Len(t, v3.Live, 4)
+	require.Equal(t, []int{1, 2, 3, 5}, []int{v3.Live[0].Ordinal, v3.Live[1].Ordinal, v3.Live[2].Ordinal, v3.Live[3].Ordinal})
+	require.Equal(t, []memory.ArchiveSpan{{Start: 4, End: 5}}, v3.Excluded)
+
+	s = savingRestart(t, dir, s)
+	v4, err := s.WindowView(ctx, sid)
+	require.NoError(t, err)
+	require.Equal(t, 6, v4.State.Count)
+	require.Len(t, v4.Live, 4)
+	archive4, err := s.archiveStore(sid)
+	require.NoError(t, err)
+	require.Equal(t, 6, savingOrdinalCount(t, archive4))
+	next2 := savingAppendModel(t, s, sid, userMsg("second after"), ViewMembershipBoth)
+	require.Equal(t, 6, next2.Ordinal)
+	require.NoError(t, s.Close())
+}
+
+// A crash can cut the last model line mid-way while its order record was
+// already published. Reopening must trim the cut bytes, remove the trailing
+// order record that no longer has a whole line, and continue.
+func TestReopenCutsCutOffFinalLineAndContinues(t *testing.T) {
+	dir := t.TempDir()
+	ctx := context.Background()
+	s := savingRestart(t, dir, nil)
+	sid := savingNewChat(t, s)
+
+	seed0 := savingAppendModel(t, s, sid, userMsg("q0"), ViewMembershipBoth)
+	seed1 := savingAppendModel(t, s, sid, asstMsg("a0"), ViewMembershipBoth)
+	archive, err := s.archiveStore(sid)
+	require.NoError(t, err)
+
+	ts := savingDay().Add(90 * time.Minute)
+	rec := savingPayloadRecord(t, "msg_cut_line", ViewMembershipBoth, asstMsg("cut final line"), EntrySource{Kind: "agent"}, ts)
+	addr, err := archive.Append(rec)
+	require.NoError(t, err)
+	row := savingPlantRow(t, archive, ordinalRow{Slot: addr, Role: "assistant", TS: ts.Unix()})
+	require.Equal(t, 2, row.Ordinal)
+
+	transcriptPath := filepath.Join(savingSessionDir(s, sid), archiveCurrentFile)
+	before := savingReadFile(t, transcriptPath)
+	size := int64(len(before))
+	require.Greater(t, size, addr.ByteOffset)
+	cut := addr.ByteOffset + (size-addr.ByteOffset)/2
+	require.NoError(t, os.Truncate(transcriptPath, cut))
+	validPrefix := append([]byte(nil), before[:addr.ByteOffset]...)
+	rowsBefore := savingReadFile(t, archive.ordinalRowsPath())
+	linesBefore := savingSplitLines(rowsBefore)
+	require.Len(t, linesBefore, 3)
+
+	s = savingRestart(t, dir, s)
+
+	view, err := s.WindowView(ctx, sid)
+	require.NoError(t, err, "a cut-off final line must be trimmed, not fail the open")
+	require.Equal(t, 2, view.State.Count)
+	if len(view.Live) != 2 {
+		t.Fatalf("the repaired window must keep its two complete entries, got %d", len(view.Live))
+	}
+	require.Equal(t, []int{0, 1}, []int{view.Live[0].Ordinal, view.Live[1].Ordinal})
+	require.Equal(t, []ArchiveAddress{seed0.Addr, seed1.Addr}, []ArchiveAddress{view.Live[0].Addr, view.Live[1].Addr})
+	require.Equal(t, []string{"q0", "a0"}, []string{view.Live[0].Message.Content, view.Live[1].Message.Content})
+
+	gotBytes := savingReadFile(t, transcriptPath)
+	require.Equal(t, validPrefix, gotBytes, "only the cut suffix may be trimmed")
+	require.Equal(t, byte('\n'), gotBytes[len(gotBytes)-1])
+
+	archive, err = s.archiveStore(sid)
+	require.NoError(t, err)
+	require.Equal(t, 2, savingOrdinalCount(t, archive))
+	require.Equal(t, linesBefore[:2], savingSplitLines(savingReadFile(t, archive.ordinalRowsPath())))
+	require.Equal(t, savingExpectedOffsets(linesBefore[:2]), savingReadOffsets(t, archive.ordinalOffsetsPath()))
+
+	next := savingAppendModel(t, s, sid, asstMsg("after cut"), ViewMembershipBoth)
+	require.Equal(t, 2, next.Ordinal)
+	view2, err := s.WindowView(ctx, sid)
+	require.NoError(t, err)
+	require.Equal(t, 3, view2.State.Count)
+	require.Len(t, view2.Live, 3)
+
+	s = savingRestart(t, dir, s)
+	view3, err := s.WindowView(ctx, sid)
+	require.NoError(t, err)
+	require.Equal(t, 3, view3.State.Count)
+	require.Len(t, view3.Live, 3)
+	archive3, err := s.archiveStore(sid)
+	require.NoError(t, err)
+	require.Equal(t, 3, savingOrdinalCount(t, archive3))
+	next2 := savingAppendModel(t, s, sid, userMsg("second after cut"), ViewMembershipBoth)
+	require.Equal(t, 3, next2.Ordinal)
+	require.NoError(t, s.Close())
+}
+
+// A power loss can zero-fill the end of the last model line after its order
+// record was published. Reopening must trim the zero-filled suffix, remove the
+// trailing order record for that line, and continue.
+func TestReopenCutsZeroFilledEndAndContinues(t *testing.T) {
+	dir := t.TempDir()
+	ctx := context.Background()
+	s := savingRestart(t, dir, nil)
+	sid := savingNewChat(t, s)
+
+	seed0 := savingAppendModel(t, s, sid, userMsg("q0"), ViewMembershipBoth)
+	seed1 := savingAppendModel(t, s, sid, asstMsg("a0"), ViewMembershipBoth)
+	archive, err := s.archiveStore(sid)
+	require.NoError(t, err)
+
+	ts := savingDay().Add(100 * time.Minute)
+	rec := savingPayloadRecord(t, "msg_zero_line", ViewMembershipBoth, asstMsg("zero filled line"), EntrySource{Kind: "agent"}, ts)
+	addr, err := archive.Append(rec)
+	require.NoError(t, err)
+	row := savingPlantRow(t, archive, ordinalRow{Slot: addr, Role: "assistant", TS: ts.Unix()})
+	require.Equal(t, 2, row.Ordinal)
+
+	transcriptPath := filepath.Join(savingSessionDir(s, sid), archiveCurrentFile)
+	before := savingReadFile(t, transcriptPath)
+	validPrefix := append([]byte(nil), before[:addr.ByteOffset]...)
+	zeros := make([]byte, int64(len(before))-addr.ByteOffset)
+	f, err := os.OpenFile(transcriptPath, os.O_WRONLY, 0)
+	require.NoError(t, err)
+	_, err = f.WriteAt(zeros, addr.ByteOffset)
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
+	rowsBefore := savingReadFile(t, archive.ordinalRowsPath())
+	linesBefore := savingSplitLines(rowsBefore)
+	require.Len(t, linesBefore, 3)
+
+	s = savingRestart(t, dir, s)
+
+	view, err := s.WindowView(ctx, sid)
+	require.NoError(t, err, "a zero-filled end must be trimmed, not fail the open")
+	require.Equal(t, 2, view.State.Count)
+	if len(view.Live) != 2 {
+		t.Fatalf("the repaired window must keep its two complete entries, got %d", len(view.Live))
+	}
+	require.Equal(t, []ArchiveAddress{seed0.Addr, seed1.Addr}, []ArchiveAddress{view.Live[0].Addr, view.Live[1].Addr})
+	require.Equal(t, []string{"q0", "a0"}, []string{view.Live[0].Message.Content, view.Live[1].Message.Content})
+
+	gotBytes := savingReadFile(t, transcriptPath)
+	require.Equal(t, validPrefix, gotBytes, "only the zero-filled suffix may be trimmed")
+	require.Equal(t, byte('\n'), gotBytes[len(gotBytes)-1])
+
+	archive, err = s.archiveStore(sid)
+	require.NoError(t, err)
+	require.Equal(t, 2, savingOrdinalCount(t, archive))
+	require.Equal(t, linesBefore[:2], savingSplitLines(savingReadFile(t, archive.ordinalRowsPath())))
+	require.Equal(t, savingExpectedOffsets(linesBefore[:2]), savingReadOffsets(t, archive.ordinalOffsetsPath()))
+
+	next := savingAppendModel(t, s, sid, asstMsg("after zeros"), ViewMembershipBoth)
+	require.Equal(t, 2, next.Ordinal)
+	view2, err := s.WindowView(ctx, sid)
+	require.NoError(t, err)
+	require.Equal(t, 3, view2.State.Count)
+	require.Len(t, view2.Live, 3)
+
+	s = savingRestart(t, dir, s)
+	view3, err := s.WindowView(ctx, sid)
+	require.NoError(t, err)
+	require.Equal(t, 3, view3.State.Count)
+	require.Len(t, view3.Live, 3)
+	archive3, err := s.archiveStore(sid)
+	require.NoError(t, err)
+	require.Equal(t, 3, savingOrdinalCount(t, archive3))
+	next2 := savingAppendModel(t, s, sid, userMsg("second after zeros"), ViewMembershipBoth)
+	require.Equal(t, 3, next2.Ordinal)
+	require.NoError(t, s.Close())
+}
+
+// Damage to a line with complete valid lines after it is interior damage: the
+// error must stay visible and nothing may be cut, because a valid later entry
+// still lives after the damaged bytes.
+func TestReopenKeepsErrorForDamagedLineBeforeGoodLines(t *testing.T) {
+	dir := t.TempDir()
+	ctx := context.Background()
+	s := savingRestart(t, dir, nil)
+	sid := savingNewChat(t, s)
+
+	s0 := savingAppendModel(t, s, sid, userMsg("q0"), ViewMembershipBoth)
+	s1 := savingAppendModel(t, s, sid, asstMsg("a0"), ViewMembershipBoth)
+	s2 := savingAppendModel(t, s, sid, userMsg("q1"), ViewMembershipBoth)
+	s3 := savingAppendModel(t, s, sid, asstMsg("a1"), ViewMembershipBoth)
+
+	transcriptPath := filepath.Join(savingSessionDir(s, sid), archiveCurrentFile)
+	corruptFrom := s2.Addr.ByteOffset
+	corruptTo := s3.Addr.ByteOffset - 1 // keep line 3's newline framing, corrupt only line 2's body
+	require.Greater(t, corruptTo, corruptFrom)
+	junk := bytes.Repeat([]byte("x"), int(corruptTo-corruptFrom))
+	f, err := os.OpenFile(transcriptPath, os.O_WRONLY, 0)
+	require.NoError(t, err)
+	_, err = f.WriteAt(junk, corruptFrom)
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
+
+	archive, err := s.archiveStore(sid)
+	require.NoError(t, err)
+	archiveBytes := savingReadFile(t, transcriptPath)
+	rowsBytes := savingReadFile(t, archive.ordinalRowsPath())
+	offsetsBytes := savingReadFile(t, archive.ordinalOffsetsPath())
+
+	s = savingRestart(t, dir, s)
+	archive, err = s.archiveStore(sid)
+	require.NoError(t, err)
+
+	_, err = s.WindowView(ctx, sid)
+	require.Error(t, err, "an interior damaged line must keep the existing visible error")
+
+	rec3, err := archive.ReadAt(s3.Addr)
+	require.NoError(t, err, "the valid later line must stay readable")
+	require.Equal(t, "a1", rec3.Content)
+
+	require.Equal(t, archiveBytes, savingReadFile(t, transcriptPath), "interior damage must not cut archive bytes")
+	require.Equal(t, rowsBytes, savingReadFile(t, archive.ordinalRowsPath()), "interior damage must not remove or rewrite order records")
+	require.Equal(t, offsetsBytes, savingReadFile(t, archive.ordinalOffsetsPath()))
+	require.Equal(t, 4, savingOrdinalCount(t, archive))
+
+	s = savingRestart(t, dir, s)
+	archive2, err := s.archiveStore(sid)
+	require.NoError(t, err)
+	_, err = s.WindowView(ctx, sid)
+	require.Error(t, err, "a second open must still surface the interior error")
+	require.Equal(t, archiveBytes, savingReadFile(t, transcriptPath))
+	require.Equal(t, rowsBytes, savingReadFile(t, archive2.ordinalRowsPath()))
+	require.Equal(t, offsetsBytes, savingReadFile(t, archive2.ordinalOffsetsPath()))
+
+	// Planted fault in a copy of the bytes: cut the archive before the damaged
+	// line. The same byte-preservation and later-line readability checks must
+	// notice the cut.
+	faultRoot := t.TempDir()
+	savingCopyTree(t, savingSessionDir(s, sid), filepath.Join(faultRoot, sid))
+	faultTranscript := filepath.Join(faultRoot, sid, archiveCurrentFile)
+	require.NoError(t, os.Truncate(faultTranscript, corruptFrom))
+	faultStore := savingRestart(t, faultRoot, nil)
+	faultArchive, err := faultStore.archiveStore(sid)
+	require.NoError(t, err)
+	_, faultReadErr := faultArchive.ReadAt(s3.Addr)
+	require.Error(t, faultReadErr, "the readability check must notice a valid later line cut away")
+	require.False(t, bytes.Equal(archiveBytes, savingReadFile(t, faultTranscript)), "the byte-preservation check must notice a cut")
+	require.NoError(t, faultStore.Close())
+
+	require.NoError(t, s.Close())
+	_ = s0
+	_ = s1
+}
+
+// An older saved window image with newer model entries on disk must be repaired
+// to the row count on reopen while keeping its non-zero floor, its exclusion,
+// its expiry notice, its anchor and its exact projection entries.
+func TestReopenRepairsOlderWindowImageKeepingExclusions(t *testing.T) {
+	dir := t.TempDir()
+	ctx := context.Background()
+	s := savingRestart(t, dir, nil)
+	sid := savingNewChat(t, s)
+
+	slots := make([]ModelSlot, 0, 8)
+	for _, msg := range []providers.Message{userMsg("q0"), asstMsg("a0"), userMsg("q1"), asstMsg("a1")} {
+		slots = append(slots, savingAppendModel(t, s, sid, msg, ViewMembershipBoth))
+	}
+
+	v0, err := s.WindowView(ctx, sid)
+	require.NoError(t, err)
+	require.Len(t, v0.Live, 4)
+	// Append a fifth entry and roll it back, so the saved window carries a valid
+	// exclusion span starting at ordinal 4.
+	savingAppendModel(t, s, sid, userMsg("q2"), ViewMembershipBoth)
+	require.NoError(t, s.RollbackWindow(ctx, sid, v0.State))
+
+	v1, err := s.WindowView(ctx, sid)
+	require.NoError(t, err)
+	require.Equal(t, []memory.ArchiveSpan{{Start: 4, End: 5}}, v1.Excluded)
+
+	pk1 := memory.ProjectionKey{ToolCallID: "call_one", ArchiveLine: 1}
+	pk2 := memory.ProjectionKey{ToolCallID: "call_two", ArchiveLine: 2}
+	wantEntries := memory.ProjectionSet{pk1: memory.ProjectionCapped, pk2: memory.ProjectionEmptied}
+	wantRunes := map[memory.ProjectionKey]int{pk1: 4321, pk2: 0}
+	wantAddr := map[memory.ProjectionKey]memory.RecordAddress{pk1: slots[1].Addr, pk2: slots[2].Addr}
+
+	older := v1.State.Clone()
+	older.Skip = 2
+	older.ClearFloor = 2
+	anchor := 0
+	older.AnchorLine = &anchor
+	older.RestoreExpiryNote = "earlier messages expired"
+	older.Projection = memory.ProjectionMeta{
+		Entries:        wantEntries.Clone(),
+		SourceRunes:    map[memory.ProjectionKey]int{pk1: 4321, pk2: 0},
+		TranscriptAddr: map[memory.ProjectionKey]memory.RecordAddress{pk1: slots[1].Addr, pk2: slots[2].Addr},
+	}
+	require.NoError(t, s.CommitWindow(ctx, sid, v1.State, older))
+
+	metaPath := filepath.Join(savingSessionDir(s, sid), archiveBackendMetaFile)
+	olderImage := savingReadFile(t, metaPath)
+	var saved archiveBackendMeta
+	require.NoError(t, json.Unmarshal(olderImage, &saved))
+	require.Equal(t, 5, saved.Count)
+	require.Equal(t, 2, saved.Skip)
+
+	// Newer model rows arrive after that older image was saved.
+	savingAppendModel(t, s, sid, asstMsg("a2"), ViewMembershipBoth) // ordinal 5
+	savingAppendModel(t, s, sid, userMsg("q3"), ViewMembershipBoth) // ordinal 6
+	savingAppendModel(t, s, sid, asstMsg("a3"), ViewMembershipBoth) // ordinal 7
+
+	archive, err := s.archiveStore(sid)
+	require.NoError(t, err)
+	require.Equal(t, 8, savingOrdinalCount(t, archive))
+	archiveBefore := savingReadFile(t, filepath.Join(savingSessionDir(s, sid), archiveCurrentFile))
+
+	// Put the older window image back, as a crash before the newer window saves
+	// would leave it.
+	require.NoError(t, os.WriteFile(metaPath, olderImage, 0o600))
+
+	s = savingRestart(t, dir, s)
+
+	view, err := s.WindowView(ctx, sid)
+	require.NoError(t, err)
+	require.Equal(t, 8, view.State.Count, "the window count must derive from the saved rows")
+	require.Equal(t, 2, view.State.Skip)
+	require.Equal(t, 2, view.State.ClearFloor, "the non-zero clear floor must survive")
+	require.NotNil(t, view.State.AnchorLine)
+	require.Equal(t, 0, *view.State.AnchorLine)
+	require.NotNil(t, view.Anchor)
+	require.Equal(t, 0, view.Anchor.Ordinal)
+	require.Equal(t, "q0", view.Anchor.Message.Content)
+	require.Equal(t, "earlier messages expired", view.ExpiryNote)
+	require.Equal(t, []memory.ArchiveSpan{{Start: 4, End: 5}}, view.Excluded)
+	require.Equal(t, wantEntries, view.State.Projection.Entries)
+	require.Equal(t, wantRunes, view.State.Projection.SourceRunes)
+	require.Equal(t, wantAddr, view.State.Projection.TranscriptAddr)
+
+	wantLiveOrdinals := []int{2, 3, 5, 6, 7}
+	if len(view.Live) != len(wantLiveOrdinals) {
+		t.Fatalf("the repaired window must hold the five live entries, got %d", len(view.Live))
+	}
+	wantLiveContents := []string{"q1", "a1", "a2", "q3", "a3"}
+	for i, ord := range wantLiveOrdinals {
+		require.Equal(t, ord, view.Live[i].Ordinal)
+		require.Equal(t, wantLiveContents[i], view.Live[i].Message.Content)
+	}
+	require.Equal(t, 1, view.PriorUserTurns)
+	turn, ok := view.TurnBefore(2)
+	require.True(t, ok)
+	require.Equal(t, 2, turn)
+
+	// The repaired count must be on disk now.
+	var repaired archiveBackendMeta
+	require.NoError(t, json.Unmarshal(savingReadFile(t, metaPath), &repaired))
+	require.Equal(t, 8, repaired.Count)
+	require.Equal(t, 2, repaired.Skip)
+	require.Equal(t, 2, repaired.ClearFloor)
+	require.Equal(t, "earlier messages expired", repaired.ExpiryNote)
+	require.Equal(t, archiveBefore, savingReadFile(t, filepath.Join(savingSessionDir(s, sid), archiveCurrentFile)))
+
+	// A second open returns the same repaired view.
+	s = savingRestart(t, dir, s)
+	view2, err := s.WindowView(ctx, sid)
+	require.NoError(t, err)
+	require.Equal(t, 8, view2.State.Count)
+	require.Equal(t, 2, view2.State.Skip)
+	require.Equal(t, 2, view2.State.ClearFloor)
+	require.Equal(t, []memory.ArchiveSpan{{Start: 4, End: 5}}, view2.Excluded)
+	require.Equal(t, wantEntries, view2.State.Projection.Entries)
+	require.Len(t, view2.Live, 5)
+
+	next := savingAppendModel(t, s, sid, userMsg("q4"), ViewMembershipBoth)
+	require.Equal(t, 8, next.Ordinal)
+	view3, err := s.WindowView(ctx, sid)
+	require.NoError(t, err)
+	require.Equal(t, 9, view3.State.Count)
+	require.Len(t, view3.Live, 6)
+	require.Equal(t, []memory.ArchiveSpan{{Start: 4, End: 5}}, view3.Excluded)
+	require.Equal(t, wantEntries, view3.State.Projection.Entries)
+	require.NoError(t, s.Close())
+}
+
+// When the derived page index is far behind the archive (beyond the bounded
+// catch-up limit) and the chat spans a midnight rollover, reopening and asking
+// for a page must rebuild the index and keep the exact page order, tool-call
+// effects, visibility and discarded-input labels, across repeated opens and
+// further writes.
+func TestReopenHealsPageIndexFarBehindWithEffectsAndDispositions(t *testing.T) {
+	root := t.TempDir()
+	ctx := context.Background()
+	s := savingRestart(t, root, nil)
+	meta, err := s.NewSession(SessionTypeChat, "webchat", "mia")
+	require.NoError(t, err)
+	sid := meta.ID
+	const dayEarly = "2026-02-03"
+	const dayNext = "2026-02-04"
+	historyArchiveDay(t, s, sid, dayEarly)
+	dayTime := time.Date(2026, 2, 3, 12, 0, 0, 0, time.UTC)
+
+	ownerAddr, err := s.AppendTranscriptAddressed(sid, TranscriptEntry{
+		ID: "owner", Type: EntryTypeToolCall, Role: "assistant", AgentID: "mia", Timestamp: dayTime,
+		ToolCalls: []ToolCall{{ID: "call", Tool: "read_file", Status: "pending", Result: map[string]any{"text": "original"}}},
+	})
+	require.NoError(t, err)
+	_, err = s.SettleToolCall(sid, ownerAddr, "pending", ToolCall{ID: "call", Tool: "read_file", Status: "success", Result: map[string]any{"text": "actual"}})
+	require.NoError(t, err)
+	_, err = s.SettleToolCall(sid, ownerAddr, "pending", ToolCall{ID: "call", Tool: "read_file", Status: "denied"})
+	require.NoError(t, err)
+	_, err = s.ProjectToolCalls(sid, []ToolCallProjectionEdit{{Target: ownerAddr, ToolCallID: "call", ContentState: "capped", Text: "short"}})
+	require.NoError(t, err)
+	emptiedAddr, err := s.ProjectToolCalls(sid, []ToolCallProjectionEdit{{Target: ownerAddr, ToolCallID: "call", ContentState: "emptied", Text: "gone"}})
+	require.NoError(t, err)
+	_, err = s.RetractToolCallEffects(sid, []ArchiveAddress{emptiedAddr})
+	require.NoError(t, err)
+
+	discardedAddr, err := s.AppendTranscriptAddressed(sid, TranscriptEntry{
+		ID: "discarded-1", Role: "user", Content: "not delivered", ClientMessageID: "client-1", AgentID: "mia", Timestamp: dayTime,
+	})
+	require.NoError(t, err)
+	require.NoError(t, s.RecordInputDiscarded(sid, "discarded-1", "client-1"))
+
+	archive, err := s.archiveStore(sid)
+	require.NoError(t, err)
+
+	// Hold the real per-chat history owner, as an in-flight page operation does,
+	// so every canonical write below lands without its derived page update.
+	owner := s.historyOwner(sid)
+	owner.mu.Lock()
+	lagAddrs := make([]ArchiveAddress, 0, 66)
+	lagIDs := make([]string, 0, 66)
+	for i := 0; i < 66; i++ {
+		if i == 33 {
+			historyArchiveDay(t, s, sid, dayNext)
+		}
+		id := fmt.Sprintf("lag-%03d", i)
+		ts := dayTime.Add(time.Duration(i) * time.Minute)
+		entry := TranscriptEntry{ID: id, Role: "user", Content: "lag message", AgentID: "mia", Timestamp: ts}
+		if i%2 == 1 {
+			entry.Role = "assistant"
+		}
+		if i == 21 {
+			entry = TranscriptEntry{
+				ID: id, Type: EntryTypeToolCall, Role: "assistant", AgentID: "mia", Timestamp: ts,
+				ToolCalls: []ToolCall{{ID: "call_lag", Tool: "read_file", Status: "pending", Result: map[string]any{"text": "lag original"}}},
+			}
+		}
+		addr, err := s.AppendTranscriptAddressed(sid, entry)
+		require.NoError(t, err)
+		lagAddrs = append(lagAddrs, addr)
+		lagIDs = append(lagIDs, id)
+		if i == 0 {
+			require.NoError(t, s.RecordInputDiscarded(sid, id, "client-lag"))
+		}
+		if i == 21 {
+			_, err = s.SettleToolCall(sid, addr, "pending", ToolCall{ID: "call_lag", Tool: "read_file", Status: "success", Result: map[string]any{"text": "lag actual"}})
+			require.NoError(t, err)
+			_, err = s.ProjectToolCalls(sid, []ToolCallProjectionEdit{{Target: addr, ToolCallID: "call_lag", ContentState: "capped", Text: "lag short"}})
+			require.NoError(t, err)
+		}
+	}
+
+	// A model-only entry must stay hidden from the chat page even while it is
+	// part of the unindexed canonical suffix.
+	hiddenPayload, err := EncodeModelPayload(asstMsg("model only hidden"))
+	require.NoError(t, err)
+	hiddenRec := ArchiveRecord{
+		TranscriptEntry: TranscriptEntry{ID: "hidden-model-1", Role: "assistant", Content: "model only hidden", ViewMembership: ViewMembershipModel, Timestamp: dayTime, AgentID: "mia"},
+		ModelMessage:    &hiddenPayload,
+		Source:          &EntrySource{Kind: "agent"},
+	}
+	_, err = archive.Append(hiddenRec)
+	require.NoError(t, err)
+	owner.mu.Unlock()
+
+	for i, a := range lagAddrs {
+		wantDay := dayEarly
+		if i >= 33 {
+			wantDay = dayNext
+		}
+		require.Equal(t, wantDay, a.PartitionKey, "lag entry %d partition key", i)
+	}
+	sessionDir := savingSessionDir(s, sid)
+	require.FileExists(t, filepath.Join(sessionDir, dayEarly+".jsonl"))
+	require.Equal(t, dayNext, strings.TrimSpace(string(savingReadFile(t, filepath.Join(sessionDir, transcriptDayMarkFile)))))
+
+	// Before opening, the index really is beyond the catch-up limit.
+	_, err = s.reconcileChatHistoryIndex(ctx, sid)
+	require.Error(t, err, "the fixture must exceed the bounded catch-up limit before reopening")
+
+	s = savingRestart(t, root, s)
+
+	page := historyRead(t, s, sid, historyOptions(100))
+	wantIDs := append([]string{"owner", "discarded-1"}, lagIDs...)
+	require.Equal(t, wantIDs, historyIDs(page), "page keeps exact order and hides the model-only entry")
+	require.NotContains(t, historyIDs(page), "hidden-model-1")
+
+	live, err := s.ReadTranscriptWithDispositions(sid)
+	require.NoError(t, err)
+	require.Len(t, live, len(wantIDs))
+	require.Len(t, page.Entries, len(live))
+	for i := range live {
+		require.Equal(t, live[i], page.Entries[i].Entry, "page entry %d (%s) must match the canonical projection", i, live[i].ID)
+	}
+
+	wantAddrs := append([]ArchiveAddress{ownerAddr, discardedAddr}, lagAddrs...)
+	for i := range wantAddrs {
+		require.Equal(t, historyExpectedPosition(sid, wantAddrs[i]), page.Entries[i].Position, "position of entry %d (%s)", i, wantIDs[i])
+	}
+
+	ownerEntry := page.Entries[0].Entry
+	require.Len(t, ownerEntry.ToolCalls, 1)
+	require.Equal(t, ToolCallID("call"), ownerEntry.ToolCalls[0].ID)
+	require.Equal(t, "success", ownerEntry.ToolCalls[0].Status)
+	require.Equal(t, "capped", ownerEntry.ToolCalls[0].ContentState)
+	require.Equal(t, "short", ownerEntry.ToolCalls[0].Result["text"])
+
+	discarded := page.Entries[1].Entry
+	require.NotNil(t, discarded.InputDisposition)
+	require.Equal(t, InputStateDiscarded, discarded.InputDisposition.State)
+	require.Equal(t, InputReasonStoppedBeforeDelivery, discarded.InputDisposition.Reason)
+	require.Equal(t, "client-1", discarded.InputDisposition.ClientMessageID)
+
+	lagZero := page.Entries[2].Entry
+	require.Equal(t, "lag-000", lagZero.ID)
+	require.NotNil(t, lagZero.InputDisposition, "a discarded label written while the index lagged must survive the rebuild")
+	require.Equal(t, InputStateDiscarded, lagZero.InputDisposition.State)
+	require.Equal(t, "client-lag", lagZero.InputDisposition.ClientMessageID)
+
+	lagTool := page.Entries[23].Entry
+	require.Equal(t, "lag-021", lagTool.ID)
+	require.Len(t, lagTool.ToolCalls, 1)
+	require.Equal(t, "success", lagTool.ToolCalls[0].Status)
+	require.Equal(t, "capped", lagTool.ToolCalls[0].ContentState)
+	require.Equal(t, "lag short", lagTool.ToolCalls[0].Result["text"])
+
+	afterAddr, err := s.AppendTranscriptAddressed(sid, TranscriptEntry{
+		ID: "after-heal", Role: "user", Content: "after heal", AgentID: "mia", Timestamp: dayTime.Add(time.Hour),
+	})
+	require.NoError(t, err)
+
+	s = savingRestart(t, root, s)
+	page2 := historyRead(t, s, sid, historyOptions(100))
+	wantAfter := append(append([]string(nil), wantIDs...), "after-heal")
+	require.Equal(t, wantAfter, historyIDs(page2))
+	live2, err := s.ReadTranscriptWithDispositions(sid)
+	require.NoError(t, err)
+	require.Len(t, page2.Entries, len(live2))
+	for i := range live2 {
+		require.Equal(t, live2[i], page2.Entries[i].Entry)
+	}
+	require.Equal(t, historyExpectedPosition(sid, afterAddr), page2.Entries[len(page2.Entries)-1].Position)
+
+	s = savingRestart(t, root, s)
+	page3 := historyRead(t, s, sid, historyOptions(100))
+	require.Equal(t, wantAfter, historyIDs(page3), "a second reopen must keep the healed page exact")
+	after2, err := s.AppendTranscriptAddressed(sid, TranscriptEntry{
+		ID: "after-heal-2", Role: "assistant", Content: "more after heal", AgentID: "mia", Timestamp: dayTime.Add(2 * time.Hour),
+	})
+	require.NoError(t, err)
+	page4 := historyRead(t, s, sid, historyOptions(100))
+	require.Equal(t, append(append([]string(nil), wantAfter...), "after-heal-2"), historyIDs(page4))
+	require.Equal(t, historyExpectedPosition(sid, after2), page4.Entries[len(page4.Entries)-1].Position)
+	require.NoError(t, s.Close())
+}
+
+func savingCopyTree(t *testing.T, src, dst string) {
+	t.Helper()
+	entries, err := os.ReadDir(src)
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(dst, 0o700))
+	for _, entry := range entries {
+		from := filepath.Join(src, entry.Name())
+		to := filepath.Join(dst, entry.Name())
+		if entry.IsDir() {
+			savingCopyTree(t, from, to)
+			continue
+		}
+		require.NoError(t, os.WriteFile(to, savingReadFile(t, from), 0o600))
+	}
+}
+
+// Repairing an older window image must write the new image to a temporary file
+// and keep the old image in place until that temporary file is confirmed. A
+// crash copy taken while the confirmation is held still holds the old image and
+// repairs itself on its own open.
+func TestOlderWindowImageStaysUntilItsReplacementIsConfirmed(t *testing.T) {
+	dir := t.TempDir()
+	ctx := context.Background()
+	s := savingRestart(t, dir, nil)
+	sid := savingNewChat(t, s)
+
+	slots := make([]ModelSlot, 0, 8)
+	for _, msg := range []providers.Message{userMsg("q0"), asstMsg("a0"), userMsg("q1"), asstMsg("a1")} {
+		slots = append(slots, savingAppendModel(t, s, sid, msg, ViewMembershipBoth))
+	}
+	v4, err := s.WindowView(ctx, sid)
+	require.NoError(t, err)
+	require.Len(t, v4.Live, 4)
+	start := v4.State.Clone()
+	start.Skip = 1
+	start.ClearFloor = 1
+	anchor := 0
+	start.AnchorLine = &anchor
+	require.NoError(t, s.CommitWindow(ctx, sid, v4.State, start))
+
+	savingAppendModel(t, s, sid, userMsg("q2"), ViewMembershipBoth) // ordinal 4
+	require.NoError(t, s.RollbackWindow(ctx, sid, start))
+
+	v5, err := s.WindowView(ctx, sid)
+	require.NoError(t, err)
+	require.Equal(t, []memory.ArchiveSpan{{Start: 4, End: 5}}, v5.Excluded)
+
+	pk := memory.ProjectionKey{ToolCallID: "call_kept", ArchiveLine: 1}
+	older := v5.State.Clone()
+	older.Skip = 2
+	older.ClearFloor = 2
+	older.RestoreExpiryNote = "kept window image"
+	older.Projection = memory.ProjectionMeta{
+		Entries:        memory.ProjectionSet{pk: memory.ProjectionCapped},
+		SourceRunes:    map[memory.ProjectionKey]int{pk: 555},
+		TranscriptAddr: map[memory.ProjectionKey]memory.RecordAddress{pk: slots[1].Addr},
+	}
+	require.NoError(t, s.CommitWindow(ctx, sid, v5.State, older))
+
+	metaPath := filepath.Join(savingSessionDir(s, sid), archiveBackendMetaFile)
+	olderImage := savingReadFile(t, metaPath)
+
+	savingAppendModel(t, s, sid, asstMsg("a2"), ViewMembershipBoth) // ordinal 5
+	savingAppendModel(t, s, sid, userMsg("q3"), ViewMembershipBoth) // ordinal 6
+	savingAppendModel(t, s, sid, asstMsg("a3"), ViewMembershipBoth) // ordinal 7
+	require.NoError(t, os.WriteFile(metaPath, olderImage, 0o600))
+
+	s = savingRestart(t, dir, s)
+	sessionDir := savingSessionDir(s, sid)
+	hold := newSavingSyncHold(func(name string) bool {
+		clean := filepath.Clean(name)
+		return filepath.Dir(clean) == filepath.Clean(sessionDir) && strings.HasPrefix(filepath.Base(clean), ".tmp-")
+	})
+	t.Cleanup(hold.shut)
+	s.SetSyncChatFileForTest(hold.hook)
+
+	type viewResult struct {
+		view WindowView
+		err  error
+	}
+	repaired := make(chan viewResult, 1)
+	go func() {
+		view, err := s.WindowView(ctx, sid)
+		repaired <- viewResult{view: view, err: err}
+	}()
+
+	select {
+	case <-hold.held:
+	case got := <-repaired:
+		require.NoError(t, got.err)
+		t.Fatalf("the window image was replaced without its replacement temporary file ever being confirmed; the confirmation seam was not reached")
+	case <-time.After(savingGuard):
+		t.Fatal("the replacement temporary file's confirmation was never reached")
+	}
+
+	// While the replacement is not confirmed, the active image is still the old
+	// valid image.
+	require.Equal(t, olderImage, savingReadFile(t, metaPath), "the old window image must stay in place until its replacement is confirmed")
+
+	// A crash copy taken at this moment still carries the old image and repairs
+	// itself when opened on its own.
+	copyRoot := t.TempDir()
+	savingCopyTree(t, sessionDir, filepath.Join(copyRoot, sid))
+	crashed, err := NewUnifiedStore(copyRoot)
+	require.NoError(t, err)
+	crashed.stopStatsFlusher()
+	crashView, err := crashed.WindowView(ctx, sid)
+	require.NoError(t, err)
+	require.Equal(t, 8, crashView.State.Count)
+	require.Equal(t, 2, crashView.State.Skip)
+	require.Equal(t, 2, crashView.State.ClearFloor)
+	require.Equal(t, "kept window image", crashView.ExpiryNote)
+	require.Equal(t, []memory.ArchiveSpan{{Start: 4, End: 5}}, crashView.Excluded)
+	require.Len(t, crashView.Live, 5)
+	require.NotNil(t, crashView.Anchor)
+	require.Equal(t, 0, crashView.Anchor.Ordinal)
+	require.Equal(t, memory.ProjectionCapped, crashView.State.Projection.Entries[pk])
+	require.Equal(t, 555, crashView.State.Projection.SourceRunes[pk])
+	require.Equal(t, slots[1].Addr, crashView.State.Projection.TranscriptAddr[pk])
+	require.NoError(t, crashed.Close())
+
+	close(hold.release)
+	select {
+	case got := <-repaired:
+		require.NoError(t, got.err)
+		require.Equal(t, 8, got.view.State.Count)
+		require.Equal(t, 2, got.view.State.Skip)
+		require.Equal(t, 2, got.view.State.ClearFloor)
+		require.Equal(t, "kept window image", got.view.ExpiryNote)
+		require.Equal(t, []memory.ArchiveSpan{{Start: 4, End: 5}}, got.view.Excluded)
+		require.Len(t, got.view.Live, 5)
+		require.Equal(t, memory.ProjectionCapped, got.view.State.Projection.Entries[pk])
+	case <-time.After(savingGuard):
+		t.Fatal("the window read did not finish after its replacement was confirmed and installed")
+	}
+
+	newImage := savingReadFile(t, metaPath)
+	require.NotEqual(t, olderImage, newImage, "the repaired window image must replace the old image after confirmation")
+	var saved archiveBackendMeta
+	require.NoError(t, json.Unmarshal(newImage, &saved))
+	require.Equal(t, 8, saved.Count)
+	require.Equal(t, 2, saved.Skip)
+	require.Equal(t, 2, saved.ClearFloor)
+	require.Equal(t, "kept window image", saved.ExpiryNote)
+	require.NoError(t, s.Close())
+}
