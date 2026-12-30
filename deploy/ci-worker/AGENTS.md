@@ -135,7 +135,9 @@ v0.1.0 epic, 2026-06-14; the third on 2026-07-26):
 1. **Stale-checkout false-RED.** A bare `git checkout -f <branch>` switches to the *local* branch, which `git fetch` does NOT fast-forward; `reset --hard <branch>` then resets to that stale local commit, silently testing yesterday's code. Symptom: pushed fixes "don't take" — the same tests keep failing across runs. **Fix in runci.sh**: `TARGET="$(git rev-parse --verify --quiet "origin/$REF^{commit}" || git rev-parse --verify --quiet "$REF^{commit}")"`; checkout/reset to that SHA. **Always confirm the `HEAD: <sha> <subject>` line near the top of the run matches the commit you pushed** before trusting the verdict.
 2. **Wrapper-exit-code false-GREEN.** `flyctl ssh console -C "…"` and a background-task `<status>completed exit 0</status>` report the **SSH wrapper's** exit code, NOT runci.sh's. A failing gate can still show "exit 0". **Always parse the output** for `GATE FAILURE(S)` / `REAL FAILURE` / `go-test -> exit 1` / the final `RESULT: …` line, never trust the task-completion exit code. Related: the SSH transport itself can drop mid-run (especially during the long e2e gate) even though the actual test process keeps running to completion on the remote worker — if the log goes stale with no final RESULT line, reconnect and check `ps aux | grep -E 'playwright test|omnipus-ci'` on the worker before assuming failure; do NOT `pkill -f` anything with a pattern that could match your own shell's command line (self-kill risk — use exact PIDs).
 
-3. **Missing-browser false-RED (e2e).** A Playwright browser-revision mismatch makes the
+3. **Missing-browser false-RED (e2e).** The worker image currently bakes in Playwright
+   1.66.1: Chromium 1260, Firefox 1589, and WebKit 2413 on Linux. Keep the Dockerfile
+   pin aligned with the exact Playwright version in the repo lockfile. A mismatch makes the
    ENTIRE e2e gate fail in a way that reads like a mass code regression. Symptom to
    recognise instantly: **every test fails in 4–6 ms, including all retries**, across
    specs that share nothing (fonts, providers, channel routing, whatsapp), with
@@ -143,7 +145,7 @@ v0.1.0 epic, 2026-06-14; the third on 2026-07-26):
    complete in 4 ms — that timing means no browser ever started. On 2026-07-26 this
    produced "48 failed" across 5 shards on a commit whose every other gate (gofmt,
    go-build, go-vet, golangci-lint, verify-contracts, typecheck, vitest, **go-test**) was
-   green. Cause: the image bakes a pinned GLOBAL playwright (`@playwright/test@1.49.0` →
+   green. Cause: the image then had a pinned GLOBAL playwright (`@playwright/test@1.49.0` →
    chromium 1148) and `_e2e_build` used bare `npx playwright install chromium`, which can
    resolve that global binary, install ITS revision, and exit 0 — leaving the revision the
    repo-local runner actually wants (1223) absent. **`|| return 1` cannot catch this:

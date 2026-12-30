@@ -152,7 +152,7 @@
     "@asyncapi/parser": "^3.6.0",
     "@axe-core/playwright": "^4.12.1",
     "@eslint/js": "10.0.1",
-    "@playwright/test": "^1.61.1",
+    "@playwright/test": "^1.66.1",
     "@redocly/cli": "^2.39.0",
     "@storybook/addon-a11y": "10.6.6",
     "@storybook/addon-vitest": "10.6.6",
