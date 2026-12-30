@@ -88,7 +88,7 @@ func TestParity_S023_6_UnattendedRun_BrowserLoginPolicies(t *testing.T) {
 	s023_6LoginPolicy(t, al, config.ToolPolicyAsk)
 	s023_6TaskRun(t, al, "s023-6a")
 	text := toolResultText(t, provider, "s023-6a")
-	require.Equal(t, "stub browser_login ran", text)
+	require.Equal(t, "[UNTRUSTED_CONTENT]\nstub browser_login ran\n[/UNTRUSTED_CONTENT]", text)
 	assert.NotContains(t, text, "nobody can answer an approval in this run",
 		"(a) box off: the old nobody-can-answer refusal must not reach the model; got: %s", text)
 	assert.NotContains(t, text, legacy6HeadlessRefusalSentence,
@@ -102,7 +102,7 @@ func TestParity_S023_6_UnattendedRun_BrowserLoginPolicies(t *testing.T) {
 	approverC := &autoRecordingApprover{approve: true}
 	al.SetToolApprover(approverC)
 	s023_6TaskRun(t, al, "s023-6c")
-	require.Equal(t, "stub browser_login ran", toolResultText(t, provider, "s023-6c"))
+	require.Equal(t, "[UNTRUSTED_CONTENT]\nstub browser_login ran\n[/UNTRUSTED_CONTENT]", toolResultText(t, provider, "s023-6c"))
 	assert.Equal(t, int32(2), stubs["browser_login"].calls.Load(),
 		"(c) the allow run loads on the same stub: one from (a), one from (c)")
 	assert.Empty(t, approverC.requests(), "(c) this run on allow never asks")
@@ -125,7 +125,7 @@ func TestParity_S023_6_UnattendedRun_BrowserLoginPolicies(t *testing.T) {
 	alB.SetToolApprover(approverB)
 	s023_6LoginPolicy(t, alB, config.ToolPolicyAsk)
 	s023_6TaskRun(t, alB, "s023-6b")
-	require.Equal(t, "stub browser_login ran", toolResultText(t, providerB, "s023-6b"))
+	require.Equal(t, "[UNTRUSTED_CONTENT]\nstub browser_login ran\n[/UNTRUSTED_CONTENT]", toolResultText(t, providerB, "s023-6b"))
 	assert.Equal(t, int32(1), stubsB["browser_login"].calls.Load(),
 		"(b) Auto-approve decides the ask itself in a box-off task run")
 	assert.Empty(t, approverB.requests(), "(b) nobody is asked with Auto-approve on")
@@ -155,7 +155,7 @@ func TestParity_S023_6_UnattendedRun_BrowserLoginPolicies(t *testing.T) {
 		req.answer <- true
 		waitForUnattendedRunEnd(t, al, id)
 		require.EqualValues(t, 1, stubs["browser_login"].calls.Load())
-		require.Equal(t, "stub browser_login ran", toolResultText(t, provider, loadID))
+		require.Equal(t, "[UNTRUSTED_CONTENT]\nstub browser_login ran\n[/UNTRUSTED_CONTENT]", toolResultText(t, provider, loadID))
 		require.Empty(t, answers.requests, "exactly one approval for this load")
 	})
 }
