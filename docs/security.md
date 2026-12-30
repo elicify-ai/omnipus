@@ -812,7 +812,8 @@ The audit log records browser action attempts, not proof that each action finish
 |---|---|---|
 | `browser_upload_file` | Files were attached, or refused | The files and the website |
 | `browser_download` | A download in an agent's tabs ended, was refused or broke off | The file, its size, the website and, if it failed, the reason |
-| `browser_recording` | A recording began or ended | Its folder, and the host of the page the tab showed at that moment (empty when there was none, or when a person was driving at the end) |
+| `browser_recording` | A recording began or ended | Its folder, and the host of the page the tab showed at that moment (empty when there was none) |
+| `browser_person_input` | A person used the browser through its panel, or tried to where people can only watch. Written once per connection, at the first thing that reached the browser, tab buttons and the address bar included, also when a later step then failed; and separately once per connection for the first refused try. Moving the mouse alone is not written | The person and the group of tabs of that first act; for a refused try the reason `watch_only`. Not what they did or typed, and not the page's address |
 | `browser_password_filled` | A password fill was sent; check the result if completion is unconfirmed | The website and the login's name |
 | `browser_login_saved`, `browser_login_loaded`, `browser_login_cleared`, `browser_login_deleted` | A saved sign-in was stored, loaded or deleted, or the browser was signed out | The website; the saved name except for Clear |
 | `task_login_approved`, `task_login_removed` | A change to a task added or removed an approval | The person who saved it, or the agent whose change ended the approval; the task, the website and the login's name |

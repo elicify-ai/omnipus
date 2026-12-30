@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -15,8 +16,10 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/session"
@@ -28,9 +31,9 @@ import (
 )
 
 type recapRuntimeCall struct {
-	messages       []providers.Message
-	options        map[string]any
-	deadline, time time.Time
+	messages []providers.Message
+	options  map[string]any
+	deadline time.Time
 }
 type recapRuntimeProvider struct {
 	mu     sync.Mutex
@@ -44,7 +47,7 @@ func (p *recapRuntimeProvider) Chat(ctx context.Context, m []providers.Message, 
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	dl, _ := ctx.Deadline()
-	p.calls = append(p.calls, recapRuntimeCall{m, o, dl, time.Now()})
+	p.calls = append(p.calls, recapRuntimeCall{m, o, dl})
 	if len(p.calls) <= p.resets {
 		return nil, errors.New("streaming read error: http2: response body closed")
 	}
@@ -270,29 +273,80 @@ func TestT_L4_S84_BootstrapUsesConfiguredIdleAge(t *testing.T) {
 	}
 }
 
+// Recap start records precede transcript loading and provider calls. Use the
+// record's clock directly rather than parsing a formatted timestamp or relying
+// on when the observer happened to receive it.
+type recapStartRecorder struct {
+	slog.Handler
+	mu     sync.Mutex
+	starts []time.Time
+}
+
+func (*recapStartRecorder) Enabled(context.Context, slog.Level) bool { return true }
+
+// The recorder ignores attributes and groups, so derived loggers must keep
+// using the same recorder rather than falling through to the discard handler.
+func (r *recapStartRecorder) WithAttrs([]slog.Attr) slog.Handler { return r }
+func (r *recapStartRecorder) WithGroup(string) slog.Handler      { return r }
+
+func (r *recapStartRecorder) Handle(ctx context.Context, record slog.Record) error {
+	if record.Message == "session_end: runRecap started" {
+		r.mu.Lock()
+		r.starts = append(r.starts, record.Time)
+		r.mu.Unlock()
+	}
+	return r.Handler.Handle(ctx, record)
+}
+
+type recapSpacingProvider struct {
+	recapRuntimeProvider
+	first sync.Once
+}
+
+func (p *recapSpacingProvider) Chat(ctx context.Context, m []providers.Message, d []providers.ToolDefinition, model string, o map[string]any) (*providers.LLMResponse, error) {
+	// The first model call can lag behind its recap start on a loaded machine.
+	p.first.Do(func() { time.Sleep(160 * time.Millisecond) })
+	return p.recapRuntimeProvider.Chat(ctx, m, d, model, o)
+}
+
 func TestT_L4_S79_S80_S83_BootstrapSpacing(t *testing.T) {
 	for _, source := range []string{"settings", "config-tool"} {
 		for _, gap := range []int{1, 20} {
 			t.Run(fmt.Sprintf("%s/gap=%d", source, gap), func(t *testing.T) {
-				values := map[string]any{}
-				if gap != 1 {
-					values["bootstrap_recap_min_spacing_seconds"] = gap
-				}
-				cfg, _ := recapRuntimeConfig(t, source, values)
-				p := &recapRuntimeProvider{}
-				al, first, ag, store := buildEffortRecapLoop(t, cfg, p)
-				rewriteRecapAge(t, store, first, 31*time.Minute)
-				second, err := store.NewSession(session.SessionTypeChat, "web", ag.ID)
-				require.NoError(t, err)
-				wu21ReaimStampWorkspace(t, store, second.ID)
-				require.NoError(t, store.AppendTranscriptStrict(second.ID, session.TranscriptEntry{Role: "user", Content: "second due", Timestamp: time.Now().Add(-31 * time.Minute).UTC()}))
-				ctx, cancel := context.WithTimeout(context.Background(), 65*time.Second)
-				defer cancel()
-				al.BootstrapRecapPass(ctx)
-				al.recapWG.Wait()
-				calls := p.snapshot()
-				require.Len(t, calls, 2, "positive control: both due recaps really start")
-				assert.GreaterOrEqual(t, calls[1].time.Sub(calls[0].time), time.Duration(gap)*time.Second-50*time.Millisecond, "spacing setting controls actual catch-up starts")
+				// Use one virtual clock for due ages, the scheduler, and both
+				// start records. The filesystem and recap pipeline stay real.
+				synctest.Test(t, func(t *testing.T) {
+					values := map[string]any{}
+					if gap != 1 {
+						values["bootstrap_recap_min_spacing_seconds"] = gap
+					}
+					cfg, path := recapRuntimeConfig(t, source, values)
+					p := &recapSpacingProvider{}
+					al, err := NewAgentLoop(cfg, bus.NewMessageBus(), p)
+					require.NoError(t, err)
+					// Close joins the shared store's writer before the bubble exits.
+					// Keep the store the loop owns; replacing it would orphan that writer.
+					defer al.Close()
+					store := al.sharedSessionStore
+					first, ag := seedEffortRecapSession(t, cfg, p, al, filepath.Dir(path), store)
+					rewriteRecapAge(t, store, first, 31*time.Minute)
+					second, err := store.NewSession(session.SessionTypeChat, "web", ag.ID)
+					require.NoError(t, err)
+					wu21ReaimStampWorkspace(t, store, second.ID)
+					require.NoError(t, store.AppendTranscriptStrict(second.ID, session.TranscriptEntry{Role: "user", Content: "second due", Timestamp: time.Now().Add(-31 * time.Minute).UTC()}))
+					starts := &recapStartRecorder{Handler: slog.DiscardHandler}
+					previous := slog.Default()
+					slog.SetDefault(slog.New(starts))
+					defer slog.SetDefault(previous)
+					// Stuck real file I/O can freeze this virtual deadline until the runner's 30-minute go test timeout.
+					ctx, cancel := context.WithTimeout(context.Background(), 65*time.Second)
+					defer cancel()
+					al.BootstrapRecapPass(ctx)
+					al.recapWG.Wait()
+					require.Len(t, p.snapshot(), 2, "positive control: both due recaps really call the model")
+					require.Len(t, starts.starts, 2, "record both actual recap starts")
+					assert.GreaterOrEqual(t, starts.starts[1].Sub(starts.starts[0]), time.Duration(gap)*time.Second-50*time.Millisecond, "spacing setting controls actual catch-up starts")
+				})
 			})
 		}
 	}
