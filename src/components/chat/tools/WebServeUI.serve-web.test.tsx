@@ -453,6 +453,46 @@ function expectDevStartWarmup(): void {
 }
 
 describe('serve_web startup outcomes in live and reloaded chat', () => {
+  it('strips internal prefixes from an older live result', () => {
+    const probes = previewProbeNetwork()
+    render(captured['serve_web']!({
+      args: DEV_ARGS,
+      result: 'web_serve: dev_servers: port 4321 is not available',
+      status: { type: 'complete' },
+      isError: true,
+    }) as React.ReactElement)
+    expectDevStartProblem('port 4321 is not available', 'Failed')
+    expect(probes()).toEqual([])
+  })
+
+  it('strips internal prefixes from an older saved failure', async () => {
+    const probes = previewProbeNetwork()
+    savedDevStart({ status: 'error', error: 'web_serve: dev_servers: port 4321 is not available' }, 'web_serve')
+    await renderChatScreen()
+    expectDevStartProblem('port 4321 is not available', 'Failed')
+    expect(probes()).toEqual([])
+  })
+
+  it('shows the same short message and command output live and after reload', async () => {
+    const probes = previewProbeNetwork()
+    const display = 'I stopped the development server because it didn’t answer in time.\n\nLast output:\nWaiting for the local server'
+    const agentText = 'web_serve: Check that the command listens on the PORT and HOST it is given.'
+    const live = render(captured['serve_web']!({
+      args: DEV_ARGS,
+      result: { display_text: display },
+      status: { type: 'complete' },
+      isError: true,
+    }) as React.ReactElement)
+    expect(screen.getByTestId('webserve-start-problem').textContent).toBe(display)
+    live.unmount()
+
+    savedDevStart({ status: 'error', result: { display_text: display }, error: agentText })
+    await renderChatScreen()
+    expect(screen.getByTestId('webserve-start-problem').textContent).toBe(display)
+    expect(screen.queryByText(/PORT and HOST|web_serve:/)).not.toBeInTheDocument()
+    expect(probes()).toEqual([])
+  })
+
   it.each(TERMINAL_STARTS)('shows a live $status start with its own text and no preview probe', ({ status, badge, text }) => {
     const probes = previewProbeNetwork()
     render(captured['serve_web']!({

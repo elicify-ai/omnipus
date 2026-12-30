@@ -28,7 +28,7 @@
  *   run_in_workspace (back-compat replay alias)
  */
 
-import { makeAssistantToolUI } from '@/lib/assistant-tool-status'
+import { makeAssistantToolUI, resolvedToolPartError } from '@/lib/assistant-tool-status'
 import { Globe, Terminal } from '@phosphor-icons/react'
 import { type ServeWorkspaceResult as ServeWorkspaceIframeResult, type RunInWorkspaceResult as RunInWorkspaceIframeResult } from '@/lib/api'
 import { hasPreviewShape } from '@/lib/preview-url'
@@ -142,20 +142,17 @@ function isWebServeResult(value: unknown): value is WebServeResult {
   )
 }
 
-/**
- * The text of a start that failed or was stopped, shown as it arrived:
- *   - live: the tool's own text is the result string;
- *   - reload: the saved call carries it as `error`, or as the `{ text }`
- *     envelope recorded for a string result.
- * Whitespace-only text counts as none.
+/** Prefer the same person-facing text in live and saved results. Older
+ * cards keep their original wording, minus the leading tool/registry names.
  */
 function startProblemText(error: string | undefined, result: unknown): string | undefined {
-  const candidates: unknown[] = [error, result]
-  if (result !== null && typeof result === 'object') {
-    candidates.push((result as Record<string, unknown>).text)
-  }
-  for (const candidate of candidates) {
-    if (typeof candidate === 'string' && candidate.trim() !== '') return candidate
+  const fields = result !== null && typeof result === 'object' ? result as Record<string, unknown> : undefined
+  const display = fields?.display_text
+  if (typeof display === 'string' && display.trim() !== '') return display
+  for (const candidate of [error, result, fields?.text]) {
+    if (typeof candidate !== 'string') continue
+    const text = candidate.replace(/^\s*(?:(?:web_serve|dev_servers):\s*)+/, '')
+    if (text.trim() !== '') return text
   }
   return undefined
 }
@@ -387,10 +384,11 @@ export function WebServeBlock({
 export function makeWebServeUI(toolName: string) {
   return makeAssistantToolUI<WebServeArgs, unknown>({
     toolName,
-    render: ({ args, result, status, isError }) => (
+    render: ({ args, result, status, isError, artifact }) => (
       <WebServeBlock
         args={args ?? {}}
         result={result}
+        error={resolvedToolPartError(artifact)}
         isRunning={status.type === 'running'}
         isError={isError}
         isCancelled={isCancelledStatus(status)}

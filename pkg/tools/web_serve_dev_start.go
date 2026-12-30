@@ -100,21 +100,21 @@ func devLogRoot(h *PathHandle) (root string, release func()) {
 // the middle part of an error text: it starts with a space and ends ready for
 // the closing sentence. It reads through log only, never through the log's
 // path, and log holds only this start's output.
-func devLogSince(log *sandbox.BackgroundLog) string {
+func devLogSince(log *sandbox.BackgroundLog) (agentText, lastOutput string) {
 	tail, ok := log.Tail(webServeDevLogTail)
 	if !ok && log.FolderInUse() {
 		return " Another dev server was running in the same folder, so this start's output was not kept. " +
-			"To see it, start again when the other one has ended. "
+			"To see it, start again when the other one has ended. ", ""
 	}
 	if !ok {
 		return " Its output could not be read back from " + webServeDevLogName + " in the served folder. " +
-			"If that is not an ordinary file, remove it. "
+			"If that is not an ordinary file, remove it. ", ""
 	}
 	out := strings.TrimSpace(strings.ToValidUTF8(string(tail), ""))
 	if out == "" {
-		return " It wrote no output. "
+		return " It wrote no output. ", ""
 	}
-	return " Its last output:\n" + out + "\n"
+	return " Its last output:\n" + out + "\n", out
 }
 
 // devOutput is one start's output for its error texts. The output is read
@@ -122,11 +122,12 @@ func devLogSince(log *sandbox.BackgroundLog) string {
 // its end and closes the log, which stays open until then because the program
 // writes to it.
 type devOutput struct {
-	mu       sync.Mutex
-	log      *sandbox.BackgroundLog
-	last     string
-	closed   bool
-	finished chan struct{} // closed by finish
+	mu         sync.Mutex
+	log        *sandbox.BackgroundLog
+	last       string
+	lastOutput string
+	closed     bool
+	finished   chan struct{} // closed by finish
 }
 
 func newDevOutput(log *sandbox.BackgroundLog) *devOutput {
@@ -134,11 +135,11 @@ func newDevOutput(log *sandbox.BackgroundLog) *devOutput {
 }
 
 // text is devLogSince of the output so far, or of all of it after finish.
-func (o *devOutput) text() string {
+func (o *devOutput) text() (agentText, lastOutput string) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	if o.closed {
-		return o.last
+		return o.last, o.lastOutput
 	}
 	return devLogSince(o.log)
 }
@@ -147,7 +148,7 @@ func (o *devOutput) text() string {
 // program has been collected.
 func (o *devOutput) finish() {
 	o.mu.Lock()
-	o.last = devLogSince(o.log)
+	o.last, o.lastOutput = devLogSince(o.log)
 	o.log.Close()
 	o.closed = true
 	o.mu.Unlock()
@@ -184,10 +185,13 @@ func (t *WebServeTool) awaitDevStart(ctx context.Context, s devStarted) *ToolRes
 	default:
 		stopErr := t.devReg.StopPreview(s.token)
 		s.awaitCollected(stopErr)
+		output, tail := s.out.text()
 		if stopErr != nil {
-			return devErrorResult(devStartTimeoutNotStoppedText(s.port, s.out.text(), stopErr))
+			return devErrorResult(devStartTimeoutNotStoppedText(s.port, output, stopErr),
+				devStopFailureMessage("The development server didn’t answer in time", stopErr), tail)
 		}
-		return devErrorResult(devStartTimeoutText(s.port, s.out.text()))
+		return devErrorResult(devStartTimeoutText(s.port, output),
+			"I stopped the development server because it didn’t answer in time.", tail)
 	}
 
 	// The port answers. One more look, in one step against the registry: the
@@ -217,7 +221,7 @@ func (t *WebServeTool) awaitDevStart(ctx context.Context, s devStarted) *ToolRes
 		return t.devEndedResult(s, "right after")
 	}
 	// The reservation was taken away: whoever did that stops the server.
-	return devRevokedResult(s.port, t.devReg.StopPreview(s.token))
+	return s.revokedResult(t.devReg.StopPreview(s.token))
 }
 
 // awaitCollected waits until the program has been collected and its output
@@ -243,30 +247,51 @@ func (t *WebServeTool) devEndedResult(s devStarted, when string) *ToolResult {
 	stopErr := t.devReg.StopPreview(s.token)
 	if !s.child.EndedByItself() {
 		// It ended because its reservation was taken away first.
-		return devRevokedResult(s.port, stopErr)
+		return s.revokedResult(stopErr)
 	}
-	text := devStartEndedText(when, s.port, devEndedHow(s.child), s.out.text())
+	output, tail := s.out.text()
+	how := devEndedHow(s.child)
 	if stopErr != nil {
-		text = devStartEndedNotStoppedText(when, s.port, devEndedHow(s.child), s.out.text(), stopErr)
+		return devErrorResult(devStartEndedNotStoppedText(when, s.port, how, output, stopErr),
+			devStopFailureMessage("The development command ended", stopErr), tail)
 	}
-	return devErrorResult(text)
+	return devErrorResult(devStartEndedText(when, s.port, how, output),
+		"The development command ended before I could open the preview.", tail)
 }
 
 func (t *WebServeTool) devTurnStoppedResult(s devStarted) *ToolResult {
-	if stopErr := t.devReg.StopPreview(s.token); stopErr != nil {
-		return devErrorResult(devStartStoppedNotStoppedText(s.port, stopErr))
-	}
-	return devErrorResult(devStartStoppedText)
-}
-
-func devRevokedResult(port int32, stopErr error) *ToolResult {
+	stopErr := t.devReg.StopPreview(s.token)
+	_, tail := s.out.text()
 	if stopErr != nil {
-		return devErrorResult(devStartUntrackedNotStoppedText(port, stopErr))
+		return devErrorResult(devStartStoppedNotStoppedText(s.port, stopErr),
+			devStopFailureMessage("I stopped the preview start", stopErr), tail)
 	}
-	return devErrorResult(devStartUntrackedText)
+	return devErrorResult(devStartStoppedText, "I stopped the preview before it was ready.", tail)
 }
 
-func devErrorResult(text string) *ToolResult { return &ToolResult{IsError: true, ForLLM: text} }
+func (s devStarted) revokedResult(stopErr error) *ToolResult {
+	_, tail := s.out.text()
+	if stopErr != nil {
+		return devErrorResult(devStartUntrackedNotStoppedText(s.port, stopErr),
+			devStopFailureMessage("I stopped the preview start", stopErr), tail)
+	}
+	return devErrorResult(devStartUntrackedText, "The preview was stopped before it was ready.", tail)
+}
+
+func devStopFailureMessage(outcome string, stopErr error) string {
+	if errors.Is(stopErr, sandbox.ErrDevServerStopPending) {
+		return outcome + ", but the server may still be running."
+	}
+	return outcome + ", but part of the server is still running."
+}
+
+func devErrorResult(agentText, sentence, output string) *ToolResult {
+	if output != "" {
+		sentence += "\n\nLast output:\n" + output
+	}
+	// Use ForUser on the card, not as a second message in chat.
+	return &ToolResult{IsError: true, ForLLM: agentText, ForUser: sentence, Silent: true}
+}
 
 // devEndedHow says how a collected program ended, for devStartEndedText: its
 // exit code, or the signal that ended it.
