@@ -148,16 +148,14 @@ func (m *BrowserManager) focusedTabSetLocked(home TabOwner, there func(TabOwner)
 		// failure this whole design exists to remove, surviving inside the fix
 		// for it.
 		//
-		// The mechanism was already right: resolveTabIndex could reach the
+		// The mechanism was already right: resolveTab could reach the
 		// operator's set, and browser_switch_tab could take it over. Only the
 		// DEFAULT was wrong, and a default that requires the model to know it
 		// must switch first is not a default a user can rely on.
 		//
 		// Deliberately narrow. It applies only when this session has nothing
 		// of its own, so an agent that has been browsing is never diverted
-		// mid-task, and it grants no new reach: the human-control lock still
-		// runs on the resolved owner, so an agent still stands down while a
-		// human is actually driving.
+		// mid-task.
 		if home != TabOwnerWorkspace() && !there(home) && there(TabOwnerWorkspace()) {
 			return TabOwnerWorkspace()
 		}
