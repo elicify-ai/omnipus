@@ -50,6 +50,7 @@ func TestIdleTimeout_FireSeam_TriggersCloseSession(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewUnifiedStore: %v", err)
 	}
+	closeLoopAndStoreAtCleanup(t, al)
 	al.sharedSessionStore = store
 
 	// Register a minimal agent.
@@ -206,6 +207,7 @@ func TestIdleTimeout_FireSeam_Idempotent(t *testing.T) {
 
 	store, _ := session.NewUnifiedStore(filepath.Join(home, "sessions"))
 	al.sharedSessionStore = store
+	closeLoopAndStoreAtCleanup(t, al)
 
 	const agentID = "idem-agent"
 	agentCfg := &config.AgentConfig{ID: agentID, Name: "Idem"}

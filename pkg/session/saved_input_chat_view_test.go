@@ -26,6 +26,7 @@ func TestSavedWakeInput_ChatViewHidesInputAndKeepsModelDelivery(t *testing.T) {
 				root := t.TempDir()
 				s, err := NewUnifiedStore(root)
 				require.NoError(t, err)
+				closeStoreAtCleanup(t, s)
 				meta, err := s.NewSession(SessionTypeChat, "webchat", "mia")
 				require.NoError(t, err)
 				sid := meta.ID
@@ -92,6 +93,7 @@ func TestSavedWakeInput_ChatViewHidesInputAndKeepsModelDelivery(t *testing.T) {
 
 				s, err = NewUnifiedStore(root)
 				require.NoError(t, err)
+				closeStoreAtCleanup(t, s)
 				view, err = s.ReadTranscriptView(sid)
 				require.NoError(t, err)
 				require.Equal(t, []string{"person", "event", "reply"}, viewIDs(view.Entries), "reload must preserve the same visible rows")

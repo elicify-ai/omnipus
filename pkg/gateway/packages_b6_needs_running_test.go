@@ -74,6 +74,7 @@ func TestB6BootWorkspaceAccessNeedsRunningGateway(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Log("oracle: CA110 + addendum 2cc3ed4: api nil refusal before any stage")
 			f := newB6NeedsRunningFixture(t)
+			b6NeedsRunningSettleSeedChats(t, f)
 			h := b6DeleteWorkspaceBootHost(t, f)
 			before := b6NeedsRunningSnapshot(t, f)
 			require.NotPanics(t, func() {
@@ -207,6 +208,19 @@ func newB6NeedsRunningFixture(t *testing.T) *b6NeedsRunningFixture {
 	b6NeedsRunningWrite(t, filepath.Join(home, "config.json"), raw)
 	f.manifest = []string{"workspace:" + f.id, "agent:mia", "agent:jim", "mailbox:" + mailboxCredKey("mia", f.id)}
 	return f
+}
+
+// b6NeedsRunningSettleSeedChats joins page publication already queued by the
+// fixture's seeded main chats before the test's first snapshot, the same step
+// b6SettleSeedChats does for the delete fixture.
+func b6NeedsRunningSettleSeedChats(t *testing.T, f *b6NeedsRunningFixture) {
+	t.Helper()
+	store := f.api.agentLoop.GetSessionStore()
+	for _, workspaceID := range []string{f.id, f.id + "-other"} {
+		id, err := session.MainSessionID(workspaceID, "mia")
+		require.NoError(t, err)
+		settleChatPages(t, store, id)
+	}
 }
 
 func b6NeedsRunningWrite(t *testing.T, path string, data []byte) {

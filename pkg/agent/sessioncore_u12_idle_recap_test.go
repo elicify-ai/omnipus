@@ -104,6 +104,7 @@ func TestSessionCoreU12_ExplicitSessionCloseDoesNotRecap(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewUnifiedStore: %v", err)
 	}
+	closeLoopAndStoreAtCleanup(t, al)
 	al.sharedSessionStore = store
 
 	// The two agents' homes are under <home>/agents/<id>; the WU-21 re-aim
