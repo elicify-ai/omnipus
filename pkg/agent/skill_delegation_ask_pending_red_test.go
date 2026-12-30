@@ -4,8 +4,8 @@ package agent
 
 // RED tests — Skills & Tools redesign (#1963, epic #1519 page F), Part M.
 // TestSkillPolicyResolution_DelegationAskPending is C-11 E5 (delegation's
-// requested_skill) for the four Dataset D1 rows whose outcome is ask_pending:
-// D1#3, D1#6, D1#9 and D1#10. Part L's E5 check (epCheckE5 in
+// requested_skill) for the two Dataset D1 rows whose outcome is ask_pending:
+// D1#3 and D1#6. Part L's E5 check (epCheckE5 in
 // skill_entry_points_one_outcome_red_test.go) takes the allow, deny and
 // not-granted rows; this file takes the rest of the table, on that file's world
 // (newEPWorld), rows (epRows) and card reader (epOpenChecks).
@@ -26,9 +26,8 @@ package agent
 //	  the root chat)".
 //	FR-066: "a skill whose outcome is `deny` or `ask_pending` MUST NOT be loaded,
 //	  injected, ... for that agent".
-//	Dataset D1 rows 3, 6, 9 and 10 (BDD S-19, S-30, S-31): the outcome is
-//	  ask_pending; the open check is the permission check for #3 and #10 and the
-//	  trust check for #6 and #9 (God Mode floors the global value, never trust).
+//	Dataset D1 rows 3 and 6: the open check is permission for #3 and trust
+//	  for #6. In #2305, active God Mode settles both in rows #9 and #10.
 //	Order of 2026-11-27: "Interactive: the card is raised in the ROOT chat and
 //	  the child gets no instructions before approval. Unattended chain: the
 //	  delegation is refused."
@@ -232,13 +231,15 @@ func epCheckE5AskInteractive(t *testing.T, row epRow) {
 	require.NotContains(t, w.allRequestText(), epSentinel, "E5 ask_pending (FR-066): the child gets no instructions before the person approves")
 }
 
-// epCheckE5AskUnattended: a task run delegates with requested_skill naming a skill
-// whose outcome for the child is ask_pending. A chain with no person never asks,
-// so the delegation is refused (order of 2026-11-27).
+// epCheckE5AskUnattended: a no-person turn outside a task run delegates with
+// requested_skill naming a skill whose outcome for the child is ask_pending.
+// A real checked task can wait; this separate no-person control cannot.
 func epCheckE5AskUnattended(t *testing.T, row epRow) {
 	t.Helper()
 	w := newEPWorld(t, row, epOptions{})
-	d := newEPDelegation(t, w, true)
+	d := newEPDelegation(t, w, false)
+	d.root = newTestSteeringSessionOwnedBy(t, w.al, testHarnessWorkspaceMembershipID, epAgent)
+	d.ctx = tools.WithAutoDenyAsk(d.ctx, true)
 
 	res, err := d.launch(w.slug)
 
@@ -324,20 +325,18 @@ func epInstrumentUnattendedChain(t *testing.T) {
 	require.True(t, rec.Unattended, "instrument: the child of the task root is recorded unattended")
 }
 
-// epInstrumentRows pins the table the rows run over: the four rows the order
-// names, in table order, two with the permission check open and two with the
-// trust check open.
+// epInstrumentRows pins the two rows in table order, with one of each open check.
 func epInstrumentRows(t *testing.T) {
 	t.Helper()
 	rows := epAskRows()
-	prefixes := []string{"D1#3 ", "D1#6 ", "D1#9 ", "D1#10 "}
-	require.Len(t, rows, len(prefixes), "the ask_pending rows of Dataset D1 are #3, #6, #9 and #10")
+	prefixes := []string{"D1#3 ", "D1#6 "}
+	require.Len(t, rows, len(prefixes), "the ask_pending rows are D1#3 and D1#6")
 	open := map[string]int{}
 	for i, row := range rows {
 		require.True(t, strings.HasPrefix(row.name, prefixes[i]), "row %d is %s, got %q", i, strings.TrimSpace(prefixes[i]), row.name)
 		open[row.openChecks()[0]]++
 	}
-	require.Equal(t, map[string]int{"permission": 2, "trust": 2}, open, "two permission rows (#3, #10) and two trust rows (#6, #9)")
+	require.Equal(t, map[string]int{"permission": 1, "trust": 1}, open, "one permission row (#3) and one trust row (#6)")
 }
 
 // TestSkillPolicyResolution_DelegationAskPending (pkg/agent: C-11 E5, the
@@ -347,10 +346,20 @@ func epInstrumentRows(t *testing.T) {
 // C-12 (decision table rows 2-4), FR-066, the Edge Cases entry for `delegate`
 // with `requested_skill` naming an Ask skill.
 func TestSkillPolicyResolution_DelegationAskPending(t *testing.T) {
-	t.Run("instrument: the rows are the four ask_pending rows of Dataset D1", epInstrumentRows)
+	t.Run("instrument: the rows are the two ask_pending rows", epInstrumentRows)
 	t.Run("instrument: the chat chain's child is attended, its load shows the instructions, the walk finds the chat", epInstrumentAttendedChain)
 	t.Run("instrument: the card of a child that calls Skill itself is found in the root chat", epInstrumentChildLoadRoute)
 	t.Run("instrument: the task chain launches an allowed skill and records its child unattended", epInstrumentUnattendedChain)
+	t.Run("allowed skill in a checked task", func(t *testing.T) { checkTaskSkillDelegation2305(t, epRows[0], true) })
+	t.Run("allowed skill when nobody can answer", func(t *testing.T) { checkNoPersonSkillDelegation2305(t, epRows[0], true) })
+	t.Run("skill approval during a checked task or when nobody can answer", func(t *testing.T) {
+		for _, row := range []epRow{epRows[2], epRows[5]} {
+			t.Run(row.name, func(t *testing.T) {
+				taskSkillAnswers2305(t, func(t *testing.T, yes bool) { checkTaskSkillDelegation2305(t, row, yes) })
+				t.Run("nobody can answer", func(t *testing.T) { checkNoPersonSkillDelegation2305(t, row, false) })
+			})
+		}
+	})
 
 	byMode := []struct {
 		name  string

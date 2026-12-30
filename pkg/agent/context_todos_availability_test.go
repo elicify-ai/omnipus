@@ -133,7 +133,6 @@ func todosGuidanceConfig(home, global string, override config.ToolPolicy, memory
 	cfg := config.DefaultConfig()
 	cfg.Agents.Defaults.DefaultModel = config.DefaultModel{Model: "test-model"}
 	cfg.Agents.Defaults.MaxTokens = 4096
-	cfg.Tools.Exec.EnableProxy = false
 	cfg.Sandbox.ToolPolicies["set_todos"] = global
 	ac := config.AgentConfig{
 		ID: "l1-ctx", Name: "L1 Ctx", Type: config.AgentTypeCustom,
