@@ -87,10 +87,10 @@ const SHELL_LIMIT_FIELD: SaveBarField = {
   password: true,
   restart: true,
 }
-// A NON-password change in the same section (prompt-guard is unprotected per C-4).
+// A non-password field on the shared Save bar (FR-026).
 const PLAIN_FIELD: SaveBarField = {
-  key: 'sandbox.allow_network_outbound',
-  label: 'Allow outbound network',
+  key: 'gateway.preview_enabled',
+  label: 'Preview server',
   value: false,
   kind: 'switch',
 }

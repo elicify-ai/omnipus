@@ -12,6 +12,8 @@
 
 ---
 
+**Correction 2026-12-28:** `ExecProxyStatusCard.tsx`, listed below as retained, and the setting it showed (`tools.exec.enable_proxy`) were removed: since `bash` replaced `exec`, no command used that proxy.
+
 ## 1. Context
 
 Following ADR-035's removal of the fictitious per-agent `SandboxProfile`, two more instances of the same underlying problem — capability fragmented across multiple overlapping tool identities, with inconsistent defaults between them — were identified in the same review:
