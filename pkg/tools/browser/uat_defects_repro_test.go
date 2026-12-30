@@ -125,7 +125,7 @@ func TestRepro_Defect2_SwitchAndClose_NoActiveSessionOrMismatch(t *testing.T) {
 
 	// Switch back to tab 0 via the real LLM-facing tool.
 	switchTool := &SwitchTabTool{res: newFixedResolver(mgr)}
-	switchRes := switchTool.Execute(context.Background(), map[string]any{"index": float64(0)})
+	switchRes := switchTool.Execute(context.Background(), map[string]any{"tab_id": testTabIDAt(mgr, testSessionID, 0)})
 	require.False(t, switchRes.IsError, "browser_switch_tab reported an error (possible 'no active session'): %s", switchRes.ForLLM)
 	switchOut := decodeToolJSON(t, switchRes)
 	t.Logf("browser_switch_tab(0) result: %+v", switchOut)
@@ -143,7 +143,7 @@ func TestRepro_Defect2_SwitchAndClose_NoActiveSessionOrMismatch(t *testing.T) {
 
 	// Close tab 1 (the non-active tab) via the real LLM-facing tool.
 	closeTool := &CloseTabTool{res: newFixedResolver(mgr)}
-	closeRes := closeTool.Execute(context.Background(), map[string]any{"index": float64(1)})
+	closeRes := closeTool.Execute(context.Background(), map[string]any{"tab_id": testTabIDAt(mgr, testSessionID, 1)})
 	require.False(t, closeRes.IsError, "browser_close_tab reported an error (possible 'no active session'): %s", closeRes.ForLLM)
 	closeOut := decodeToolJSON(t, closeRes)
 	t.Logf("browser_close_tab(1) result: %+v", closeOut)
@@ -166,7 +166,7 @@ func TestRepro_Defect2_CloseLastTab_ReplacementBehavior(t *testing.T) {
 	require.NoError(t, runTab(tab0Ctx, tabStep(chromedp.Navigate("about:blank"))))
 
 	closeTool := &CloseTabTool{res: newFixedResolver(mgr)}
-	res := closeTool.Execute(context.Background(), map[string]any{"index": float64(0)})
+	res := closeTool.Execute(context.Background(), map[string]any{"tab_id": testTabIDAt(mgr, testSessionID, 0)})
 	require.False(t, res.IsError, "browser_close_tab(last tab) errored: %s", res.ForLLM)
 	out := decodeToolJSON(t, res)
 	t.Logf("browser_close_tab(0) [last tab] result: %+v", out)
@@ -202,14 +202,13 @@ func TestRepro_Defect1And2_WithLiveViewerAttached(t *testing.T) {
 	var statusEvents []string
 	var tabsSnapshots [][]Tab
 
-	controlledByOther, err := mgr.Live().Attach(
+	err = mgr.Live().Attach(
 		testSessionID, "viewer-uat",
 		func(msg string) {
 			mu.Lock()
 			defer mu.Unlock()
 			statusEvents = append(statusEvents, msg)
 		},
-		nil,
 		func(tabs []Tab, activeIdx int) {
 			mu.Lock()
 			defer mu.Unlock()
@@ -220,11 +219,9 @@ func TestRepro_Defect1And2_WithLiveViewerAttached(t *testing.T) {
 		},
 	)
 	require.NoError(t, err)
-	require.False(t, controlledByOther)
 	defer mgr.Live().Detach(testSessionID, "viewer-uat")
 
-	// A plain (non-control-taking) viewer must NOT block the agent's own tab
-	// tools via controlledResult — only an explicit TakeControl would.
+	// An attached viewer must not block tab tools.
 	openTool := &OpenTabTool{res: newFixedResolver(mgr)}
 	openRes := openTool.Execute(context.Background(), map[string]any{})
 	require.False(t, openRes.IsError, "browser_open_tab errored with a live viewer attached: %s", openRes.ForLLM)
@@ -237,11 +234,11 @@ func TestRepro_Defect1And2_WithLiveViewerAttached(t *testing.T) {
 		tabStep(chromedp.Navigate("data:text/html,<title>TAB-ONE-MARKER</title>"))))
 
 	switchTool := &SwitchTabTool{res: newFixedResolver(mgr)}
-	switchRes := switchTool.Execute(context.Background(), map[string]any{"index": float64(0)})
+	switchRes := switchTool.Execute(context.Background(), map[string]any{"tab_id": testTabIDAt(mgr, testSessionID, 0)})
 	require.False(t, switchRes.IsError, "browser_switch_tab errored with a live viewer attached: %s", switchRes.ForLLM)
 
 	closeTool := &CloseTabTool{res: newFixedResolver(mgr)}
-	closeRes := closeTool.Execute(context.Background(), map[string]any{"index": float64(1)})
+	closeRes := closeTool.Execute(context.Background(), map[string]any{"tab_id": testTabIDAt(mgr, testSessionID, 1)})
 	require.False(t, closeRes.IsError, "browser_close_tab errored with a live viewer attached: %s", closeRes.ForLLM)
 
 	// Give the async onTabs/onStatus callbacks a moment to land.

@@ -28,13 +28,9 @@ package browser
 // never a skip.
 
 import (
-	"context"
-	"strconv"
-	"strings"
 	"testing"
 	"time"
 
-	"github.com/chromedp/chromedp"
 	"github.com/stretchr/testify/require"
 
 	"github.com/elicify-ai/omnipus/pkg/tools"
@@ -124,100 +120,6 @@ func TestParity_S012_3_TouchClick_MenuSawTouch(t *testing.T) {
 		"the click arrived as a touch event (spec S-012.3)")
 }
 
-// TestParity_S012_4_PersonWheel_LiftsTheView: phone view; a person takes the
-// wheel — the tab comes back to the normal width for them, a click of theirs
-// lands on its target, and after the hand-back the agent's view is the phone
-// width again (spec S-012.4). The row's "picture never blank" half is checked by
-// hand in the live view, not a tool-level assertion.
-//
-// ONE tab set: the agent browses the WORKSPACE set — the set the live panel
-// controls, the only one a person can take over. The registry is the
-// harness's person-side one (it resolves the workspace set); the VIEW is the
-// agent's TURN's (FR-012: turn-scoped), which is what the row moves.
-//
-// While the person drives, EVERY browser tool on the set defers with M-67 —
-// the deferral IS the spec's behaviour, asserted once below — so the width
-// is read from the PAGE's own record (#w, rewritten by /responsive on load
-// and on every resize) and the person's click goes through the live input
-// the panel uses, not through a tool (the tool read is deferred here).
-func TestParity_S012_4_PersonWheel_LiftsTheView(t *testing.T) {
-	w := newParityWheel(t)
-	srv := parityPages(t)
-
-	needParam(t, w.regAgent, "browser_navigate", "view", "FR-012/S-012.4")
-
-	// The agent sets the phone view on the workspace set under its turn.
-	res := w.exec(t, w.regPerson, parityTurnAgent, "browser_navigate",
-		map[string]any{"url": srv.MainURL("/responsive"), "view": map[string]any{"preset": "phone"}})
-	require.False(t, res.IsError, "the phone view navigation must succeed; got: %s", res.ForLLM)
-
-	// Premise (S-012.1's fact, restated): through the tools the turn's phone
-	// view is in force — 390.
-	require.InDelta(t, 390.0, parityInnerWidth(t, w, w.regPerson, parityTurnAgent), 1,
-		"the turn's phone view is in force before the wheel moves (spec S-012.4)")
-
-	// The person takes the wheel (the S-017 harness: live view attached,
-	// capture session, control as "person" on the operator's set).
-	w.personTakeWheel(t)
-
-	// The lift happens BEHIND the take (a person never waits), within 2 s;
-	// this polls the page's own record (the tool read deferred). The
-	// tab is the person's own — the operator set, reached the in-package way
-	// (the S-002.7 instrument, with the loud checks so a missing set fails
-	// with a message instead of a nil dereference).
-	w.mgr.mu.Lock()
-	opSID := w.mgr.OperatorSessionID()
-	opSet, opOK := w.mgr.sessions[opSID]
-	w.mgr.mu.Unlock()
-	require.True(t, opOK, "the person's tab set (%s) exists", opSID)
-	require.NotEmpty(t, opSet.tabs, "the person's tab set has a tab")
-	tabCtx := opSet.tabs[0].ctx
-	require.Eventually(t, func() bool {
-		return parityResponsiveWidth(t, tabCtx) != 390.0
-	}, 2*time.Second, 100*time.Millisecond,
-		"the person sees the normal width, not the phone preset (spec S-012.4)")
-
-	// And an agent's tool call on the set while the wheel is held defers:
-	// M-67, IsError false, the structural deferral the ledger reads.
-	res = w.exec(t, w.regPerson, parityTurnAgent, "browser_evaluate",
-		map[string]any{"js": "window.innerWidth"})
-	wantDeferred(t, res, "browser_evaluate", "a person is driving the browser")
-
-	// The person's click lands on its target — a LIVE panel input, the way
-	// the wheel is actually driven. The target is /clicks' always-visible
-	// #item: at the tab's natural width /responsive's menu button is
-	// display:none (its own media query), so that page keeps no clickable
-	// record target at the width the person sees. The TEST arranges the tab
-	// (chromedp through the tab's own context — the S-002.7 instrument), the
-	// PERSON clicks (live input).
-	_, err := chromedp.Run(tabCtx, chromedp.Navigate(srv.MainURL("/clicks")))
-	require.NoError(t, err,
-		"the test arranges the person's click target")
-	box, err := chromedp.Run(tabCtx,
-		chromedp.Evaluate[[]float64](`(() => { const r = document.getElementById('item').getBoundingClientRect();
-			return [r.x, r.y, r.width, r.height]; })()`))
-	require.NoError(t, err,
-		"the click target's box is readable")
-	w.personClickAt(t, box[0]+box[2]/2, box[1]+box[3]/2)
-	var clicks []browserpages.Record
-	require.Eventually(t, func() bool {
-		clicks = srv.Of("click")
-		return len(clicks) >= 1
-	}, 3*time.Second, 100*time.Millisecond, "the person's click's record arrives")
-	require.Equal(t, "item", clicks[len(clicks)-1].Str("id"),
-		"the person's click landed on its target (#item)")
-
-	// Hand-back: the wheel is released (the S-017 stand-down latch with it)
-	// and the agent's phone view is back on the shared tab.
-	sid := sessionKey(testKey, TabOwnerWorkspace())
-	w.mgr.Live().ReleaseControl(sid, "person")
-	w.mgr.Live().ReleaseAllStoodDown()
-	require.Eventually(t, func() bool {
-		return parityInnerWidth(t, w, w.regPerson, parityTurnAgent) == 390.0
-	}, 2*time.Second, 100*time.Millisecond,
-		"after the hand-back the phone width is back (spec S-012.4)")
-}
-
 // parityInnerWidth reads the tab's window.innerWidth through the tools under
 // the given TURN — the view is the turn's (FR-012), so the reading turn
 // decides the width seen.
@@ -226,19 +128,6 @@ func parityInnerWidth(t *testing.T, w *parityWheel, reg *tools.ToolRegistry, tur
 	res := w.exec(t, reg, turn, "browser_evaluate", map[string]any{"js": "window.innerWidth"})
 	require.False(t, res.IsError, "reading innerWidth must succeed; got: %s", res.ForLLM)
 	n, _ := decodeJSON(t, res.ForLLM)["result"].(float64)
-	return n
-}
-
-// parityResponsiveWidth reads the /responsive page's own width record: the
-// #w span the page rewrites on load and on every resize (tools defer
-// while the person drives, so the width comes from the page, not a tool).
-func parityResponsiveWidth(t *testing.T, tabCtx context.Context) float64 {
-	t.Helper()
-	width, err := chromedp.Run(tabCtx, chromedp.Text("#w", chromedp.NodeVisible))
-	require.NoError(t, err,
-		"the page's own width record is readable")
-	n, err := strconv.ParseFloat(strings.TrimSpace(width), 64)
-	require.NoError(t, err, "the page's width record is a number; got %q", width)
 	return n
 }
 

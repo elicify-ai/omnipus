@@ -681,15 +681,10 @@ func TestParity_S022_5_HookForbidsSendClick_StopsAtStep3WithReason(t *testing.T)
 }
 
 // ---------------------------------------------------------------------------
-// S-022.6 — alternate: step 2 of 5 is running; a person takes the wheel →
-// the run ends; the result lists what was done (FR-022: "If a person takes
-// the wheel, the run ends and says which steps were done").
-//
-// Planted mistake: the run continues after the wheel changed hands, or the
-// result does not say which steps were done.
+// S-022.6: a person acts during step 2 of 5; the run ends and lists completed steps.
 // ---------------------------------------------------------------------------
 
-func TestParity_S022_6_PersonTakesWheelDuringStep2_RunEndsAndLists(t *testing.T) {
+func TestParity_S022_6_PersonActsDuringStep2_RunEndsAndLists(t *testing.T) {
 	provider := testutil.NewScenario().
 		WithToolCalls([]providers.ToolCall{autoToolCall("s022-6-steps", "browser_steps",
 			parityS022StepsJSON(
@@ -712,25 +707,14 @@ func TestParity_S022_6_PersonTakesWheelDuringStep2_RunEndsAndLists(t *testing.T)
 			"browser_get_text": "allow",
 		})
 
-	// The forcing device: while step 2 runs, a person takes the wheel over the
-	// tab set this turn browses in. The stand-in computes that set from its
-	// own context (the same transcript session the engine's wheel check
-	// reads) and the browsing key the factory recorded.
+	// Record panel activity during step 2 in the same tab set as the run.
 	stubs["browser_click"].fn = func(ctx context.Context, _ map[string]any) *tools.ToolResult {
 		mgrs := al.BrowserManagers()
 		require.NotEmpty(t, mgrs, "the turn must have resolved its browser")
 		key := keyText()
 		require.NotEmpty(t, key, "the factory must have seen the turn's browsing key")
 		tabSet := key + "/session:" + tools.ToolTranscriptSessionID(ctx)
-		require.True(t, mgrs[0].Live().TakeControl(tabSet, "human-viewer"),
-			"the person must take the wheel")
-		deadline := time.Now().Add(5 * time.Second)
-		for time.Now().Before(deadline) {
-			if mgrs[0].Live().IsStoodDown(tabSet) {
-				break
-			}
-			time.Sleep(20 * time.Millisecond)
-		}
+		mgrs[0].PersonActedInTabs(tabSet)
 		return &tools.ToolResult{ForLLM: "browser_click done"}
 	}
 
@@ -743,8 +727,8 @@ func TestParity_S022_6_PersonTakesWheelDuringStep2_RunEndsAndLists(t *testing.T)
 	require.Contains(t, text, "2. browser_click: done", "got: %s", text)
 	require.Contains(t, text, "3. browser_type: not run", "got: %s", text)
 	require.Contains(t, text, "5. browser_get_text: not run", "got: %s", text)
-	require.Contains(t, text, "A person took the browser",
-		"the result says the run ended because a person took the wheel; got: %s", text)
+	require.Contains(t, text, "A person clicked or typed in the tab, so the steps after that were not run. Look at the page before you go on.",
+		"the result explains why later steps were not run; got: %s", text)
 }
 
 // ---------------------------------------------------------------------------

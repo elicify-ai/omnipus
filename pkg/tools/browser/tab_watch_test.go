@@ -327,7 +327,7 @@ func TestTabWatch_ListeningContextLivesAndDiesWithTheTab(t *testing.T) {
 	require.False(t, rec.ctxEnded(keeping))
 
 	closeResult := registry.ExecuteWithContext(testsBaseAgentCtx("tabwatch-ctx-3"),
-		"browser_close_tab", map[string]any{"index": float64(1)}, "", "", nil)
+		"browser_close_tab", map[string]any{"tab_id": testTabIDAt(mgr, testSessionID, 1)}, "", "", nil)
 	require.NotNil(t, closeResult)
 	require.False(t, closeResult.IsError, "closing the tab must work: %s", closeResult.ForLLM)
 
