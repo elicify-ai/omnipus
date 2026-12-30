@@ -204,7 +204,7 @@ func currentDocumentWatch(f *documentEventFixture) *liveDocumentWatch {
 
 func attachToEstablishedDocumentView(t *testing.T, f *documentEventFixture, viewer string) func() {
 	t.Helper()
-	_, err := f.reg.AttachContext(context.Background(), testSessionID, viewer, nil, nil, nil)
+	err := f.reg.AttachContext(context.Background(), testSessionID, viewer, nil, nil)
 	require.NoError(t, err)
 	detach := sync.OnceFunc(func() { f.reg.Detach(testSessionID, viewer) })
 	t.Cleanup(detach)
@@ -247,6 +247,7 @@ func TestLiveDocumentRetryAttachesAndFollowsPageAgain(t *testing.T) {
 			t.Run(fmt.Sprintf("%s/other_viewer=%t", exhaustedBy, viewerRemains), func(t *testing.T) {
 				synctest.Test(t, func(t *testing.T) {
 					f := newDocumentEventFixture(t)
+					f.mgr.cfg.LiveViewEnabled, f.mgr.cfg.TakeControlEnabled = true, true
 					establishDocumentAttachmentFixture(t, f)
 					detach := attachToEstablishedDocumentView(t, f, "departing")
 					if viewerRemains {
