@@ -18,11 +18,6 @@
 // pipe-read seam sees only a byte count.
 package testseam
 
-// Egress-token kinds reported to EgressTokenMinted.
-const (
-	// EgressTokenOnce is a single-use run token (tools.newOnceEgressToken).
-	EgressTokenOnce = "once"
-	// EgressTokenSession is a session-scoped token, minted the first time a
-	// session needs one (security.ApprovalGrantStore.SessionEgressToken).
-	EgressTokenSession = "session"
-)
+// EgressTokenOnce is the egress-token kind reported to EgressTokenMinted: a
+// single-use run token (tools.newOnceEgressToken).
+const EgressTokenOnce = "once"
