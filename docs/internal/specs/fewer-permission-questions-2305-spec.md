@@ -193,7 +193,7 @@ What doesn't work today, and what happens:
 
 | Command | Today, Auto on | Afterwards |
 |---|---|---|
-| Needs the internet, or could need it | Asks if Omnipus recognises the need; after "Approve Once" this one call may go online | Runs. Every command under Auto may reach outside addresses, for this one call only, whether or not its text shows the need. Internal addresses and listening for connections stay refused |
+| Needs the internet, or could need it | Asks if Omnipus recognises the need; after "Approve Once" this one call may go online | Runs. For this one call only, and whether or not its text shows the need, the local proxy lets through any public website on ports 80 and 443, plus the hosts the command names and the hosts on the address list of the operator on every port. Listening for connections stays refused |
 | Writes outside, full path, to something that already exists | Asks; after "Approve Once" this one path is open for this one call | Runs, with exactly that one path for this call |
 | Creates a file or folder outside, full path, without the lock | Asks; after a yes it works (**M** for a file) | Runs |
 | The same with the lock on Linux | Asks; after a yes the lock still refuses: "Permission denied" (**M** for a file) | Refused at once, no card; see "New files outside" |
