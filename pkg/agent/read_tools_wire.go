@@ -46,7 +46,7 @@ func (al *AgentLoop) taskReadExtras(t task.Task, g *goal.Goal) taskwire.TaskExtr
 			}
 		}
 		if !t.Scratchpad && !task.IsTerminal(t.Status) {
-			x.AssigneeWarning = al.TaskAssigneeCannotFinish(t.AgentID, judgedCriteria(t, g))
+			x.AssigneeWarning = al.TaskCannotBeFinished(&t, judgedCriteria(t, g))
 		}
 	}
 	if at, ok := al.taskLastActivity(t); ok {

@@ -458,6 +458,20 @@ function visibleCardFor(frame: ToolApprovalRequiredFrame) {
   return panel
 }
 
+async function waitForReplacementAnswers(frame: ToolApprovalRequiredFrame) {
+  // #2305 card placement, rule 8 addendum: a different card is not
+  // answerable for about one second, including after an answer or expiry.
+  const card = visibleCardFor(frame)
+  const approve = within(card).getByRole('button', { name: 'Approve Once' })
+  const deny = within(card).getByRole('button', { name: 'Deny' })
+  expect(approve).toBeDisabled()
+  expect(deny).toBeDisabled()
+  await waitFor(() => {
+    expect(approve).toBeEnabled()
+    expect(deny).toBeEnabled()
+  }, { timeout: 2_000 })
+}
+
 function replyToApproval(frame: ToolApprovalRequiredFrame, action: ToolApprovalActionRequest['action']) {
   const response: ToolApprovalResponse = { approval_id: frame.approval_id, action, status: 'ok' }
   net.respond('POST', `/api/v1/tool-approvals/${frame.approval_id}`, () => json(response))
@@ -489,6 +503,7 @@ describe('stage 1 — the inline card drains its chat\'s queued approvals (bundl
     await waitFor(() => expect(useToolApprovalStore.getState().queue.map((entry) => entry.approvalId)).toEqual([second.approval_id, elsewhere.approval_id]))
     // The next SAME-CHAT approval takes the card, in arrival order.
     expect(visibleCardFor(second)).toHaveTextContent('queue-second.txt')
+    await waitForReplacementAnswers(second)
     await user.click(within(visibleCardFor(second)).getByRole('button', { name: 'Deny' }))
     await waitFor(() => expect(useToolApprovalStore.getState().queue.map((entry) => entry.approvalId)).toEqual([elsewhere.approval_id]))
     // The other chat's approval is still pending — and it does NOT steal the
@@ -540,8 +555,7 @@ describe('stage 1 — the inline card expiry cannot approve a timed-out call (bu
     await emitFromGateway(socket, { type: 'tool_approval_resolved', approval_id: expiring.approval_id, state: 'denied_timeout', session_id: MAIN_ID })
     await waitFor(() => expect(useToolApprovalStore.getState().queue.map((entry) => entry.approvalId)).toEqual([next.approval_id]))
     expect(useToolApprovalStore.getState().resolvedIds).toContain(expiring.approval_id)
-    expect(within(visibleCardFor(next)).getByRole('button', { name: 'Approve Once' })).toBeEnabled()
-    expect(within(visibleCardFor(next)).getByRole('button', { name: 'Deny' })).toBeEnabled()
+    await waitForReplacementAnswers(next)
     expect(net.writes()).toEqual([])
     expect(router.state.location.pathname).toBe(MAIN_PATH)
     expect(useSessionStore.getState().activeSessionId).toBe(MAIN_ID)
