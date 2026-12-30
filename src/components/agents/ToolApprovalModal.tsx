@@ -16,17 +16,15 @@
 //   Approve this version…   → {action:"approve_version"} / "approve_version_allow_for"
 //   Deny                    → {action:"deny"}
 //   Cancel                  → {action:"cancel"}
-// No card offers a lasting allow: that exists only as stored policy. The five
-// exact-action tools and always-ask tools never get a time choice. After a
+// No card offers a lasting allow: that exists only as stored policy. The
+// exact-action tools never get a time choice. After a
 // timed choice the toast reports what the server stored (expires_at), never
 // what was asked.
 //
 // Grant scope (FR-024): for a shell (`bash`) command with time choices on
 // offer, a RadioGroup ("Allow this exact command" / "Allow commands starting
 // with <server-suggested prefix>") says what the time limit covers; the
-// selected scope is sent on timed actions only. A shell pre-flight card
-// (fs_preflight, network_preflight, blind_preflight) shows no RadioGroup and
-// sends no scope (P8 §5.3). The "prefix" option appears
+// selected scope is sent on timed actions only. The "prefix" option appears
 // only once the server supplied CommandSegmentInfo.suggested_prefix.
 // Per-segment display (FR-025/FR-027): when the frame carried segments, each
 // segment's command text is shown separately with its binary highlighted.
@@ -101,7 +99,6 @@ import { useSessionStore } from '@/store/session'
 import { forceLogout } from '@/lib/authLogout'
 import { humanizeToolName } from '@/lib/humanizeToolName'
 import { browserActivityLine } from '@/lib/browserActivityLine'
-import { isAlwaysAskTool, ONE_REQUEST_APPROVAL_NOTICE } from '@/lib/alwaysAskTools'
 import { queryClient } from '@/lib/queryClient'
 import { TOOL_APPROVAL_PREVIEWS } from './approvalPreviews/registry'
 import type { ToolApprovalPreviewContext } from './approvalPreviews/types'
@@ -109,7 +106,6 @@ import { highlightBinaryInText } from './approvalPreviews/BashApprovalPreview'
 import {
   ApprovalChoices,
   timedChoiceResult,
-  shellPreflightTimedResult,
   refusedAnswerMessage,
   refusedOnCardLine,
   versionApprovedResult,
@@ -117,102 +113,9 @@ import {
   type ApprovalChoice,
   type ApprovalDuration,
 } from './ApprovalCard'
-
-function useCountdown(expiresAt: number): { remainingMs: number; progressPct: number; totalMs: number } {
-  const [remainingMs, setRemainingMs] = useState(() => Math.max(0, expiresAt - Date.now()))
-  // Capture the total duration once so the progress bar doesn't jump
-  const [totalMs] = useState(() => Math.max(1, expiresAt - Date.now()))
-
-  useEffect(() => {
-    const tick = () => {
-      const left = Math.max(0, expiresAt - Date.now())
-      setRemainingMs(left)
-      return left
-    }
-    tick()
-    const interval = setInterval(() => {
-      if (tick() === 0) clearInterval(interval)
-    }, 500)
-    // Browsers throttle timers in a background tab to as little as once a
-    // minute, so the displayed countdown lags real time while the tab is
-    // hidden (UAT 2026-09-13 D-16 observed 52 s of countdown over 180 s of
-    // wall-clock). expiresAt is an absolute local timestamp, so one tick on
-    // return to the foreground snaps the display back to the truth.
-    const onVisible = () => {
-      if (document.visibilityState === 'visible') tick()
-    }
-    document.addEventListener('visibilitychange', onVisible)
-    return () => {
-      clearInterval(interval)
-      document.removeEventListener('visibilitychange', onVisible)
-    }
-  }, [expiresAt])
-
-  return {
-    remainingMs,
-    progressPct: totalMs > 0 ? ((totalMs - remainingMs) / totalMs) * 100 : 100,
-    totalMs,
-  }
-}
-
-// ── ADR-092 D7/D8 Auto pre-flight escalations, and the D3 rule-ask prompt ──
-// A tool call that hits an Auto-mode pre-flight escalation (D7 filesystem,
-// D8 network) carries the reason in its own args, not in a separate wire
-// field — pkg/tools/shell_permission_mode.go's requestPreflightApproval
-// sets args.adr092_kind ("fs_preflight" | "fs_preflight_blind" |
-// "network_preflight" | "blind_preflight") and args.note (a human-readable
-// sentence already built server-side). Without this, the card looked exactly
-// like an ordinary "ask"-policy bash approval, with no hint that Auto had
-// already tried and failed to clear the call itself.
-//
-// "blind_preflight" (P8 design §5) is the ONE card for a command whose files
-// and network addresses Omnipus could not read: its note (the visible
-// addresses and the port reach) is shown inside the "What approving does"
-// block, not in the banner. "fs_preflight_blind" is the file-only card used
-// when a running network allowance already covers the network part.
-//
-// The D3 "rule_ask" kind is a DIFFERENT thing — an ordinary operator
-// command-rule ask, not an Auto escalation (nothing tried and failed to
-// clear the call; an operator rule simply requires a human look at this
-// command). pkg/agent/loop_policy.go::ruleAskRequestArgs sets adr092_kind
-// "rule_ask" together with a note naming the matched rule (e.g. `matches an
-// operator rule that requires approval (binary="rm" arg_prefix="rm -rf")`)
-// whenever the call matched a genuine ask rule — so rule_ask DOES carry a
-// note, same as the escalation kinds, and describeEscalation shows it
-// through the same banner with its own, non-escalation headline below.
-const ESCALATION_HEADLINES: Record<string, string> = {
-  fs_preflight: 'This command wants to reach outside the workspace.',
-  fs_preflight_blind: 'Omnipus could not read which files this command uses.',
-  network_preflight: 'This command wants network access.',
-  blind_preflight: 'Omnipus could not read which files or network addresses this command uses.',
-  rule_ask: 'An operator command rule requires approval for this command.',
-}
-
-// P8 design §5.3: for these shell pre-flight kinds the gateway records a
-// time choice as a path or network allowance and ignores `scope`
-// (pkg/gateway/approval_offers.go::shellPreflightKinds), so the card offers
-// no exact-command/prefix choice and the answer carries no `scope`.
-const SHELL_PREFLIGHT_KINDS: ReadonlySet<string> = new Set(['fs_preflight', 'network_preflight', 'blind_preflight'])
-
-function describeEscalation(args: Record<string, unknown>): { kind: string; headline: string; detail: string } | null {
-  const kind = args.adr092_kind
-  const note = args.note
-  if (typeof kind !== 'string' || typeof note !== 'string' || note.length === 0) return null
-  return {
-    kind,
-    headline: ESCALATION_HEADLINES[kind] ?? 'This command needs more access than the sandbox currently grants.',
-    detail: note,
-  }
-}
-
-function formatCountdown(ms: number): string {
-  if (ms <= 0) return 'Expired'
-  const secs = Math.ceil(ms / 1000)
-  if (secs < 60) return `${secs}s`
-  const mins = Math.floor(secs / 60)
-  const remainSecs = secs % 60
-  return `${mins}m ${remainSecs}s`
-}
+import { approvalReachNotice, commandWarning } from './approvalFacts'
+import { useApprovalCardPause } from './useApprovalCardChange'
+import { useApprovalCountdown } from './useApprovalCountdown'
 
 interface ToolApprovalCardProps {
   approvalId: string
@@ -240,6 +143,8 @@ interface ToolApprovalCardProps {
   skillUnverifiedInstall?: boolean
   /** C-9: the skill this card loads or installs, for the result line. */
   skillName?: string
+  /** Another card stood here a moment ago: the answers are switched off. */
+  answersPaused: boolean
 }
 
 function ToolApprovalCard({
@@ -257,6 +162,7 @@ function ToolApprovalCard({
   allowDurations,
   skillUnverifiedInstall,
   skillName,
+  answersPaused,
 }: ToolApprovalCardProps) {
   const dequeue = useToolApprovalStore((s) => s.dequeue)
   const markResolved = useToolApprovalStore((s) => s.markResolved)
@@ -266,12 +172,10 @@ function ToolApprovalCard({
   const [submitting, setSubmitting] = useState(false)
   // F1 (#2051): the reason the server refused the last answer, shown on the card.
   const [refusedLine, setRefusedLine] = useState<string | undefined>(undefined)
-  const { remainingMs, progressPct } = useCountdown(expiresAt)
+  const { hasTimeLimit, hasExpired, timeLeft, progressPct } = useApprovalCountdown(expiresAt)
   // Default-focus target: the Deny button (the safe default). Focusing Deny
   // means a stray Enter on open denies rather than approves.
   const denyButtonRef = useRef<HTMLButtonElement>(null)
-
-  const hasExpired = remainingMs <= 0
 
   // ── ADR-092 D4: grant scope (exact vs. prefix) ────────────────────────────
   // Only a shell command has a meaningful "prefix" grant (a resolved
@@ -282,11 +186,6 @@ function ToolApprovalCard({
   // shell command too, and is the safer default (narrowest grant), so it is
   // selected on open regardless of whether a prefix suggestion exists.
   const isShellCommand = toolName === 'bash' && typeof args.command === 'string' && args.command.length > 0
-  // P8 §5.3: a shell pre-flight card's time choice is never a command grant;
-  // the shell records its path or network allowance when the command runs.
-  const isShellPreflight =
-    isShellCommand && typeof args.adr092_kind === 'string' && SHELL_PREFLIGHT_KINDS.has(args.adr092_kind)
-  const scopeChoiceApplies = isShellCommand && !isShellPreflight
   const [scope, setScope] = useState<NonNullable<ToolApprovalActionRequest['scope']>>('exact')
 
   // A prefix grant needs a server-suggested prefix to offer (FR-026's
@@ -354,7 +253,8 @@ function ToolApprovalCard({
   // waiting), so nothing is lost by dismissing early.
   const handleAction = useCallback(
     async (choice: ApprovalChoice, opts?: { dismissFirst?: boolean }) => {
-      if (submitting) return
+      // Closing the dialog is an answer too (Deny), so it waits like the buttons.
+      if (submitting || answersPaused) return
       setSubmitting(true)
       setRefusedLine(undefined)
       if (opts?.dismissFirst) dequeue(approvalId)
@@ -362,18 +262,14 @@ function ToolApprovalCard({
       const timed = action === 'allow_for' || action === 'approve_version_allow_for'
       try {
         // ADR-092 D4/FR-024: a bash card's time limit keeps its narrow scope;
-        // every other body, shell pre-flight cards included (P8 §5.3),
-        // carries only the action and, when timed, its duration.
+        // every other body carries only the action and, when timed, its duration.
         const resp = await submitToolApproval(approvalId, action, {
           ...(timed && duration ? { duration } : {}),
-          ...(timed && scopeChoiceApplies ? { scope } : {}),
+          ...(timed && isShellCommand ? { scope } : {}),
         })
         if (timed) {
           // C-24/C-26: report what the server stored, never what was asked.
-          addToast(
-            (isShellPreflight ? shellPreflightTimedResult(resp, resolvedAgentName) : undefined) ??
-              timedChoiceResult(resp, resolvedAgentName),
-          )
+          addToast(timedChoiceResult(resp, resolvedAgentName))
         } else {
           // C-24: a stored version approval says so; Approve Once never does.
           const approved = versionApprovedResult(resp, skillName)
@@ -425,7 +321,7 @@ function ToolApprovalCard({
         setSubmitting(false)
       }
     },
-    [approvalId, dequeue, markResolved, addToast, submitting, scopeChoiceApplies, isShellPreflight, scope, resolvedAgentName, skillName],
+    [approvalId, dequeue, markResolved, addToast, submitting, answersPaused, isShellCommand, scope, resolvedAgentName, skillName],
   )
 
   // Safe-default handler for Escape / overlay-click / X close. The Dialog
@@ -448,25 +344,20 @@ function ToolApprovalCard({
   const titleId = `tool-approval-title-${approvalId}`
   const descId = `tool-approval-desc-${approvalId}`
 
-  // C-24/C-26: the card offers exactly the server's choices. An always-ask
-  // tool answers one request (channels FR-038); exact-action tools
-  // (request_mount among them) never get a time choice.
-  const alwaysAsk = isAlwaysAskTool(toolName)
+  // C-24/C-26: the card offers exactly the server's choices. Exact-action
+  // tools (request_mount among them) never get a time choice.
   const offered = offeredActions
   const timeChoicesOffered = offered.includes('allow_for') || offered.includes('approve_version_allow_for')
+  const reachNotice = approvalReachNotice({
+    toolName, args, offeredActions, approvesVersion: skillUnverifiedInstall,
+  })
 
   const previewEntry = TOOL_APPROVAL_PREVIEWS[toolName]
   const replaceEntry = previewEntry?.mode === 'replace' ? previewEntry : undefined
   // The card shows only the entry's redacted copy (summary and raw dump alike).
   const shownArgs = previewEntry?.redactArgs ? previewEntry.redactArgs(args) : args
-  const escalation = replaceEntry ? null : describeEscalation(args)
-  // P8 §5.3: the combined card shows its note verbatim under "What approving
-  // does", so the raw dump leaves that one key out rather than repeat it.
-  const blindPreflight = escalation?.kind === 'blind_preflight'
-  const dumpedArgs = blindPreflight
-    ? Object.fromEntries(Object.entries(shownArgs).filter(([key]) => key !== 'note'))
-    : shownArgs
-  const argsJson = JSON.stringify(dumpedArgs, null, 2)
+  const escalation = replaceEntry ? null : commandWarning(args)
+  const argsJson = JSON.stringify(shownArgs, null, 2)
   const previewCtx: ToolApprovalPreviewContext = {
     toolName,
     args: shownArgs,
@@ -498,8 +389,13 @@ function ToolApprovalCard({
         aria-describedby={originLabel ? `${descId} ${descId}-origin` : descId}
         // Land focus on Deny (safe default) instead of Radix's first-focusable
         // heuristic (which would be the X close button).
+        // A card that replaced another one has its answers switched off, so
+        // the dialog itself takes the focus and its title is read out.
         onOpenAutoFocus={(e) => {
-          if (denyButtonRef.current) {
+          if (answersPaused) {
+            e.preventDefault()
+            if (e.currentTarget instanceof HTMLElement) e.currentTarget.focus()
+          } else if (denyButtonRef.current) {
             e.preventDefault()
             denyButtonRef.current.focus()
           }
@@ -592,39 +488,10 @@ function ToolApprovalCard({
                   <p className="text-[length:var(--type-body-compact-size)] font-semibold text-[var(--color-warning)]">
                     {escalation.headline}
                   </p>
-                  {!blindPreflight && (
-                    <p className="text-[length:var(--type-utility-xs-size)] text-[var(--color-warning)]/80">
-                      {escalation.detail}
-                    </p>
-                  )}
-                </div>
-              </div>
-            )}
-
-            {/* P8 §5.3 (founder Q3): one card, honest about what approving
-                does — files for this run only, the server's address/reach
-                note, and what a time choice remembers. Shown above the
-                buttons, not only in the raw arguments. */}
-            {escalation && blindPreflight && (
-              <div
-                data-testid="blind-preflight-effects"
-                className="space-y-[var(--space-1)] rounded-lg bg-[var(--color-surface-2)] px-[var(--space-2-5)] py-[var(--space-2)] text-[length:var(--type-utility-xs-size)] text-[var(--color-secondary)]"
-              >
-                <p className="font-semibold">What approving does</p>
-                <p>
-                  <span className="font-semibold">Files:</span> This run only. No file access is added; the
-                  sandbox and protected-file rules still apply.
-                </p>
-                <p>
-                  <span className="font-semibold">Network:</span> {escalation.detail}
-                </p>
-                {!hasExpired && timeChoicesOffered && (
-                  <p>
-                    <span className="font-semibold">Allow for</span> remembers only network access, for{' '}
-                    {resolvedAgentName}, in all its chats, until it ends. Commands Omnipus cannot read still
-                    ask each time.
+                  <p className="text-[length:var(--type-utility-xs-size)] text-[var(--color-warning)]/80">
+                    {escalation.detail}
                   </p>
-                )}
+                </div>
               </div>
             )}
 
@@ -698,15 +565,17 @@ function ToolApprovalCard({
           </div>
         )}
 
-        {/* Channels FR-038 / S-29: an always-ask tool's approval covers only this call. */}
-        {!hasExpired && alwaysAsk && (
-          <p className="px-[var(--space-3)] pb-[var(--space-2)] text-[length:var(--type-utility-xs-size)] text-[var(--color-secondary)]">
-            {ONE_REQUEST_APPROVAL_NOTICE}
+        {!hasExpired && reachNotice && (
+          <p
+            data-testid="tool-approval-reach"
+            className="px-[var(--space-3)] pb-[var(--space-2)] text-[length:var(--type-utility-xs-size)] text-[var(--color-secondary)]"
+          >
+            {reachNotice}
           </p>
         )}
 
-        {/* Countdown */}
-        <div className="px-[var(--space-3)] pb-[var(--space-2-5)]">
+        {/* Countdown, only for a request with a time limit */}
+        {hasTimeLimit && <div className="px-[var(--space-3)] pb-[var(--space-2-5)]">
           {hasExpired ? (
             <p className="text-[length:var(--type-utility-xs-size)] text-[var(--color-error)] flex items-center gap-[var(--space-1)]">
               <XCircle size={13} weight="fill" aria-hidden="true" />
@@ -717,7 +586,7 @@ function ToolApprovalCard({
               <div className="flex items-center justify-between mb-[var(--space-1)]">
                 <p className="text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)]">Expires in</p>
                 <p className="text-[length:var(--type-utility-xs-size)] font-mono text-[var(--color-secondary)]">
-                  {formatCountdown(remainingMs)}
+                  {timeLeft}
                 </p>
               </div>
               <Progress
@@ -726,18 +595,17 @@ function ToolApprovalCard({
               />
             </>
           )}
-        </div>
+        </div>}
 
         {/* ADR-092 D4/FR-024: what a bash card's time limit covers — only
             for a shell command with time choices on offer. "exact" is the
-            default; "prefix" appears only once the server suggested one.
-            A shell pre-flight card (file, network or combined) offers no
-            such choice (P8 §5.3). */}
-        {!hasExpired && timeChoicesOffered && scopeChoiceApplies && (
+            default; "prefix" appears only once the server suggested one. */}
+        {!hasExpired && timeChoicesOffered && isShellCommand && (
           <div className="px-[var(--space-3)] pb-[var(--space-2-5)]">
             <RadioGroup
               aria-label="What a time limit covers"
               value={scope}
+              disabled={answersPaused}
               onValueChange={(next) => setScope(next as NonNullable<ToolApprovalActionRequest['scope']>)}
               orientation="vertical"
             >
@@ -781,7 +649,7 @@ function ToolApprovalCard({
                   onceLabel={primaryLabel}
                   denyLabel={secondaryLabel}
                   installApproval={skillUnverifiedInstall}
-                  disabled={submitting}
+                  disabled={submitting || answersPaused}
                   denyRef={denyButtonRef}
                   onChoose={(choice) => void handleAction(choice)}
                 />
@@ -790,7 +658,7 @@ function ToolApprovalCard({
                     size="sm"
                     variant="ghost"
                     onClick={() => void handleAction({ action: 'cancel' })}
-                    disabled={submitting}
+                    disabled={submitting || answersPaused}
                     className="h-8 text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)] hover:text-[var(--color-secondary)] ml-auto"
                   >
                     <ProhibitInset size={14} aria-hidden="true" />
@@ -829,6 +697,7 @@ export function ToolApprovalModal() {
   // workspace and announced the rest in a cross-workspace banner.)
   const visible = queue
   const first = visible[0]
+  const answersPaused = useApprovalCardPause(first?.approvalId)
 
   if (!first) return null
 
@@ -849,6 +718,7 @@ export function ToolApprovalModal() {
       allowDurations={first.allowDurations}
       skillUnverifiedInstall={first.toolName === 'install_skill' && first.skill?.unverified === true}
       skillName={first.skill?.name}
+      answersPaused={answersPaused}
     />
   )
 }
