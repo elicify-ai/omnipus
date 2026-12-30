@@ -380,6 +380,9 @@ func (b *ChatHistoryIndexBuild) publish(ctx context.Context, retire func(generat
 	if !reflect.DeepEqual(source, b.source) {
 		return historyBuildFailure("source_changed", errors.New("canonical source changed during offline operation"))
 	}
+	if err = historyPageStillCurrent(ctx); err != nil {
+		return err
+	}
 	if b.summary.Action == "unchanged" {
 		return nil
 	}
@@ -399,7 +402,7 @@ func (b *ChatHistoryIndexBuild) publish(ctx context.Context, retire func(generat
 	if err = b.tree.walk(func(n historyNode) error { return t.set(n.Key, n.Value) }); err != nil {
 		return err
 	}
-	if err = historyWriteFormat(b.dir); err != nil {
+	if err = historyWriteFormat(ctx, b.dir); err != nil {
 		return err
 	}
 	if err = historyPublish(b.dir, t, &cp, "repair", 0); err != nil {
