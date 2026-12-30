@@ -170,6 +170,7 @@ func TestGitGuard_1979_WorkdirShell_ProjectCommandsAllowed(t *testing.T) {
 		{"quoted_project_folder", `git -C "client site" commit -m x`},
 		{"init_with_a_branch_name", "git init -b main new-with-branch"},
 		{"init_quiet", "git init -q new-quiet"},
+		{"cd_then_merge", "cd my-project && git merge worktree-child-session"},
 	})
 }
 
@@ -264,7 +265,7 @@ func TestGitGuard_1979_WorkdirShell_OtherRefusalsSayHow(t *testing.T) {
 		{"glob_bracket", "git -C my-project merge worktree-[c]hild-session"},
 		{"tilde", "git -C ~/my-project merge worktree-child-session"},
 		{"second_line", "git -C my-project merge worktree-child-session\ngit status"},
-		{"cd_then_merge", "cd my-project && git merge worktree-child-session"},
+		{"cd_then_merge_without_own_history", "cd notes && git merge worktree-child-session"},
 		{"separator_inside_quotes", `git -C my-project commit -m "fix; tidy"`},
 		{"config_hooks_path", "git -C my-project -c core.hooksPath=x commit -m x"},
 		{"config_hooks_path_quoted", `git -C my-project -c "core.hooksPath=x" commit -m x`},
