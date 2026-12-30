@@ -62,7 +62,6 @@ import (
 	"log/slog"
 	"os/exec"
 	"runtime"
-	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -530,6 +529,27 @@ func runOnCurrentThread(ctx context.Context, argv []string, env []string, lim Li
 		defer cancel()
 	}
 
+	// Bounded stdout/stderr capture. We use bytes.Buffer with manual length
+	// checks rather than io.LimitWriter because we want a clear truncation
+	// notice in the captured output rather than a silent cut.
+	// testseam.CaptureCap/CaptureWriter return their input unchanged outside
+	// the s1seams test build (#1960 S1, seam H44).
+	var stdoutBuf, stderrBuf cappedBuffer
+	stdoutBuf.cap = testseam.CaptureCap("stdout", outputCap)
+	stderrBuf.cap = testseam.CaptureCap("stderr", outputCap)
+	// Program attachment supplies environment and masking writers only. Prepare
+	// those fields on a value that has no executable, before creating the child.
+	prepared := &exec.Cmd{
+		Env:    mergeEnv(env, lim),
+		Stdout: testseam.CaptureWriter("stdout", &stdoutBuf),
+		Stderr: testseam.CaptureWriter("stderr", &stderrBuf),
+	}
+	if lim.Programs != nil {
+		if err := lim.Programs.AttachTo(prepared); err != nil {
+			return Result{}, fmt.Errorf("hardened_exec: attach program variables: %w", err)
+		}
+	}
+
 	// #nosec G204 -- argv is the sandboxed exec/dev-server tool's command-line,
 	// authorized upstream by the agent's explicit tool policy (Hard Constraint
 	// #6). This function is the hardened enforcement point itself: argv reaches
@@ -541,34 +561,14 @@ func runOnCurrentThread(ctx context.Context, argv []string, env []string, lim Li
 	if lim.WorkspaceDir != "" {
 		cmd.Dir = lim.WorkspaceDir
 	}
-	cmd.Env = mergeEnv(env, lim)
-
-	// Bounded stdout/stderr capture. We use bytes.Buffer with manual length
-	// checks rather than io.LimitWriter because we want a clear truncation
-	// notice in the captured output rather than a silent cut.
-	// testseam.CaptureCap/CaptureWriter return their input unchanged outside
-	// the s1seams test build (#1960 S1, seam H44).
-	var stdoutBuf, stderrBuf cappedBuffer
-	stdoutBuf.cap = testseam.CaptureCap("stdout", outputCap)
-	stderrBuf.cap = testseam.CaptureCap("stderr", outputCap)
-	cmd.Stdout = testseam.CaptureWriter("stdout", &stdoutBuf)
-	cmd.Stderr = testseam.CaptureWriter("stderr", &stderrBuf)
+	// The proxy credential-helper setting comes after the program's git settings.
+	cmd.Env = withoutChildCDPath(withProxyLoginNotStored(prepared.Env, lim))
+	cmd.Stdout, cmd.Stderr = prepared.Stdout, prepared.Stderr
 	// Stdin: bind to an empty in-memory reader so os/exec does not open
 	// /dev/null on our behalf. Landlock at the gateway level does not grant
 	// access to /dev, and an empty reader yields the same EOF semantics as
 	// /dev/null without traversing the device tree.
 	cmd.Stdin = bytes.NewReader(nil)
-	if lim.Programs != nil {
-		if err := lim.Programs.AttachTo(cmd); err != nil {
-			return Result{}, fmt.Errorf("hardened_exec: attach program variables: %w", err)
-		}
-	}
-	// After the program variables, which add their own git settings: the
-	// run's proxy login is not given to a credential helper to keep.
-	AddProxyLoginNotStored(cmd, lim)
-	// The environment is final here. Without CDPATH a relative cd starts in
-	// the working directory, the folder the git guard judged it from.
-	cmd.Env = slices.DeleteFunc(cmd.Env, func(kv string) bool { return strings.HasPrefix(kv, "CDPATH=") })
 
 	// Apply platform-specific hardening (Setpgid+Pdeathsig+prlimit on
 	// Linux, rlimit on darwin, Job Object on windows). Failure to apply
@@ -665,6 +665,19 @@ func runOnCurrentThread(ctx context.Context, argv []string, env []string, lim Li
 	}, nil
 }
 
+// withoutChildCDPath removes CDPATH after all child environment additions, so a
+// relative cd starts in the working directory the git guard checked.
+func withoutChildCDPath(env []string) []string {
+	kept := env[:0]
+	for _, entry := range env {
+		if !strings.HasPrefix(entry, "CDPATH=") {
+			kept = append(kept, entry)
+		}
+	}
+	clear(env[len(kept):])
+	return kept
+}
+
 // mergeEnv merges the gateway's (scrubbed) environment, the caller's env,
 // and platform-injected vars. Order: gateway env, caller env, injected
 // proxy/cache vars. POSIX exec(3) gives later entries precedence on
@@ -750,9 +763,8 @@ func withProxyLoginNotStored(env []string, lim Limits) []string {
 // environment cmd already has stays as it is, and it never starts cmd. A cmd
 // with no environment of its own (nil Env, which inherits the gateway's) is
 // left alone: appending would replace the whole inherited environment, and
-// such a child is not given the proxy login in the first place. Run calls it
-// for foreground commands; pkg/tools' background start calls it too, after
-// its own program variables.
+// such a child is not given the proxy login in the first place. The background
+// start in pkg/tools calls it after adding its own program variables.
 func AddProxyLoginNotStored(cmd *exec.Cmd, lim Limits) {
 	if lim.EgressProxyAddr == "" || lim.EgressProxyToken == "" || cmd.Env == nil {
 		return
