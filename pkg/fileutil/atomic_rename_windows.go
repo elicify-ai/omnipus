@@ -8,6 +8,7 @@ package fileutil
 
 import (
 	"fmt"
+	"os"
 
 	"golang.org/x/sys/windows"
 )
@@ -43,6 +44,6 @@ func renameReplacingDurable(tmpPath, path string) error {
 // process cannot obtain the writable directory handle FlushFileBuffers
 // requires, so there is no directory flush to attempt. The write-through
 // rename above is the durability step; its error is already returned.
-func syncParentDir(string) error {
+func syncParentDir(string, func(*os.File) error) error {
 	return nil
 }
