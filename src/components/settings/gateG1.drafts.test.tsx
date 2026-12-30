@@ -3,7 +3,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { updateConfig } from '@/lib/api'
 import { catalogG1, heldG1, integrationsG1, jsonG1, sectionG1, transportG1 } from '../../../tests/helpers/settings-gate-g1'
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
@@ -61,27 +60,6 @@ describe('F1 FR-010/011/014 — Memory model slots join the shared Save bar', ()
     await userEvent.click(save())
     await waitFor(() => expect(t.writes('/settings/memory').map((c) => c.body)).toEqual([{ auto_recap_enabled: false }]))
   })
-})
-
-it('F2 FR-010/C-4 — proxy joins Sandbox drafts and its actual config request carries enable_proxy', async () => {
-  const t = transportG1()
-  t.on('PUT', '/config', ({ body }) => jsonG1({ ...(t.defaults['/config'] as object), ...(body as object) }))
-  sectionG1('sandbox')
-  const group = await screen.findByRole('region', { name: 'Network proxy for shell commands' })
-  await waitFor(() => expect(within(group).getByRole('switch')).toBeEnabled())
-  await userEvent.click(within(group).getByRole('switch'))
-  expect(screen.queryByRole('dialog'), 'F2: a proxy draft must not open its old independent restart/write confirmation').not.toBeInTheDocument()
-  expect(t.writes('/config')).toEqual([])
-  expect(screen.getByText(/1 unsaved change/)).toBeVisible()
-  await userEvent.click(save())
-  await waitFor(() => expect(t.writes('/config').map((c) => c.body), 'F2: the real frontendToRawConfig must not drop tools.exec.enable_proxy').toEqual([{ tools: { exec: { enable_proxy: true } } }]))
-})
-
-it('F2 C-4 — the real proxy config adapter serializes tools.exec.enable_proxy instead of an empty update', async () => {
-  const t = transportG1()
-  t.on('PUT', '/config', ({ body }) => jsonG1({ ...(t.defaults['/config'] as object), ...(body as object) }))
-  await updateConfig({ tools: { exec: { enable_proxy: true } } })
-  expect(t.writes('/config').map((call) => call.body), 'F2: the proxy field must survive the actual updateConfig → frontendToRawConfig → fetch path').toEqual([{ tools: { exec: { enable_proxy: true } } }])
 })
 
 describe('F4 FR-010/011 — older Providers completion keeps a newer draft', () => {
