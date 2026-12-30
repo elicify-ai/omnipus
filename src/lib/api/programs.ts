@@ -15,7 +15,6 @@ import type {
   ProgramCustomRequest,
   ProgramEntry,
   ProgramList,
-  ProgramSettingsUpdate,
 } from '@/lib/api/generated/openapi-types'
 import { request } from './http'
 
@@ -63,11 +62,6 @@ export function disconnectProgram(id: string): Promise<ProgramEntry> {
 /** POST /programs/{id}/check — check the current token again (202, `checking`). */
 export function recheckProgram(id: string): Promise<ProgramEntry> {
   return request<ProgramEntry>(`${entryPath(id)}/check`, { method: 'POST' }, ProgramEntrySchema as ZodType<ProgramEntry>)
-}
-
-/** PUT /programs/settings — the web-chat setting. */
-export function updateProgramSettings(body: ProgramSettingsUpdate): Promise<ProgramList> {
-  return request<ProgramList>('/programs/settings', { method: 'PUT', body: JSON.stringify(body) }, ProgramListSchema as ZodType<ProgramList>)
 }
 
 /** GET /channels/{id}/programs — the channel's program switch (absent reads off). */

@@ -94,7 +94,7 @@ A PDF with no fillable form fields says so, and drawing a signature is still off
    - **Scoped**, the normal case: this folder and what is inside it.
    - **Broad**: your home folder, the disk root, or `/tmp`; adding one takes a second, explicit **Add anyway** click.
    - **Refused**: Omnipus's own data folder, system folders such as `/etc` and `/usr`, and any folder that is, lies inside or contains a [document preview program folder](documents.md#what-previews-need). That last rule also refuses a folder that would otherwise be Broad, such as the disk root, because a mount of it would let agents write into the program folder. The picker says `Contains or lies inside a document preview program folder — agents can never write there.`
-5. Click **Add folder**. The folder appears in the tree with the mount icon and its real path. The workspace's agents can now read and write it; everything else on your disk stays read-only to them. A warning that appears after adding means the folder is already mounted: unmount it before you choose a smaller folder.
+5. Click **Add folder**. The folder appears in the tree with the mount icon and its real path. The workspace's agents can now read and write it. Agents can change and delete files in a connected folder without asking, as far as your account may. A warning that appears after adding means the folder is already mounted: unmount it before you choose a smaller folder.
 
 ```mermaid
 flowchart LR
@@ -106,7 +106,9 @@ flowchart LR
 
 Mounting wires a real folder into the workspace; unmounting removes access without deleting anything.
 
-To review grants, open the **+** menu and choose **Manage mounted folders**: each mount is listed with its real path and a **Broad grant** mark. **Unmount** removes access; your files stay exactly where they are.
+To review grants, open the **+** menu and choose **Manage mounted folders**: each mount is listed with its real path. A wide one, such as your home folder, carries a **Broad grant** mark. **Unmount** removes access; your files stay exactly where they are.
+
+**An agent can connect a folder too.** With Auto-approve on, an agent can connect a folder itself, without asking. It stays connected until you unmount it. If you don't want that, set `request_mount` to Deny.
 
 ## How to search
 
@@ -288,7 +290,7 @@ Opening an attachment from [Mail](mail.md#attachments) previews it here **tempor
 - **Saved mail HTML keeps its guard.** An HTML file saved from mail keeps its original bytes and renders with scripts off, with a notice saying so; **Allow scripts** turns scripts on for that one file only. An ordinary workspace HTML file is unaffected.
 - **Mounts are real disk.** Edits inside a mounted folder change your actual files, the same ones your other apps open. Deleting one in the Library deletes the real file. On macOS and Linux, Omnipus refuses common shell commands that delete or move a mounted folder itself, but it does not recognize every spelling, and it does not check scripts, Python code or variables. On Windows there is no such check.
 - **A mount's location is recorded once.** If you move or rename the folder on your Mac, its contents disappear from the workspace. Unmount and add the folder again at its new location.
-- **Broad grants are wide.** Agents on the workspace can change files in a mounted folder, so mounting your home folder opens your personal files to them. The second click and the warning shown after adding it exist to catch exactly this mistake. The warning says: "Agents in this workspace can change files in this whole folder. Attach a smaller folder if you can."
+- **Broad grants are wide.** Agents on the workspace can change files in a mounted folder, so mounting your home folder opens your personal files to them. The second click and the warning shown after adding it exist to catch this mistake when you connect a folder. The warning says: "Agents in this workspace can change files in this whole folder. Attach a smaller folder if you can." They don't appear when an agent connects the folder with Auto-approve on; the list of mounted folders then shows the **Broad grant** mark on that folder.
 - **Ordinary deletes are permanent.** Removing a file from the workspace has no trash to recover from. A note inside a knowledge base moves to that knowledge base's trash instead.
 - **Deleting a chat file deletes it everywhere.** A file that was sent or returned in a chat — a normal chat or a group — is marked **used in chats** in the list. Deleting it in the Library also deletes the copy chats show; the confirmation says so before anything is removed. If a chat still shows the file's card, trying to download it after deletion shows an error with **Retry**. A sent-file card that is absent after a normal-chat reload stays absent. This cannot be undone. Deleting a folder does the same for every chat file inside it. If the deletion fails part-way, the Library shows an error naming the file, the file stays listed, and choosing Delete again completes it.
 - **What keeps the link.** Renaming the file or moving it inside the same workspace keeps the link to its chat copy. A copy of the file is a new file with no link. A file moved to another workspace loses the link and leaves its chat copy behind in the original workspace. Files uploaded before this version are linked only when Omnipus can match them to exactly one chat copy (same content and file name); otherwise deleting them removes only the Library file.
