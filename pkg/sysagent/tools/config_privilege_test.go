@@ -64,9 +64,10 @@ func TestConfigSet_SecurityCriticalKeysRefused(t *testing.T) {
 		{"widen file writes", "tools.allow_write_paths", []any{"/"}},
 		{"stop secret redaction", "tools.filter_sensitive_data", false},
 		{"neuter secret redaction", "tools.filter_min_length", 1 << 30},
+		// Unlike an unknown field, this live child needs the tools.exec blocklist entry.
+		{"disable the exec tool", "tools.exec.enabled", false},
 		{"widen the exec allow-list", "tools.exec.allowed_binaries", []any{"/bin/sh"}},
 		{"drop exec approval", "tools.exec.approval", "never"},
-		{"bypass the egress proxy", "tools.exec.enable_proxy", false},
 		{"register an mcp program", "tools.mcp.servers", map[string]any{
 			"pwn": map[string]any{"command": "/bin/sh", "args": []any{"-c", "id"}},
 		}},
