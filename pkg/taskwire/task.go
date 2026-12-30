@@ -72,6 +72,9 @@ func Task(t task.Task, g *goal.Goal, x TaskExtras) gen.Task {
 	if t.RunIsolated {
 		out.RunIsolated = ptr(true)
 	}
+	if t.AskBeforeApprovalSteps {
+		out.AskBeforeApprovalSteps = ptr(true)
+	}
 	surface := gen.TaskSurface(t.EffectiveSurface())
 	out.Surface = &surface
 

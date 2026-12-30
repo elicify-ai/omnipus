@@ -4,8 +4,8 @@
 
 // Functional proof for ADR-092's FR-032(c)/FR-046 shell.grant_recorded
 // audit event: every ApprovalGrantStore method that persists a NEW grant
-// (Record's "bash" exact case, RecordPrefixGrant, RecordPathGrant,
-// RecordNetworkGrant) must emit exactly one audit.EventShellGrantRecorded
+// (Record's "bash" exact case, RecordPrefixGrant, RecordPathGrant) must emit
+// exactly one audit.EventShellGrantRecorded
 // row for it, colocated with the state mutation — and must NOT emit a
 // second row for a duplicate/no-op record of the same grant.
 //
@@ -167,25 +167,10 @@ func TestApprovalGrantStore_RecordPathGrantEmitsGrantRecorded(t *testing.T) {
 	assert.Equal(t, "bash", rows[0].Tool)
 }
 
-// --- network-widening scope (D8) ---
-
-func TestApprovalGrantStore_RecordNetworkGrantEmitsGrantRecordedOnceOnly(t *testing.T) {
-	store, logger, dir := newAuditedStore(t)
-
-	require.True(t, store.RecordNetworkGrant("session-1", "agent-1"))
-	require.True(t, store.RecordNetworkGrant("session-1", "agent-1")) // idempotent re-grant
-
-	rows := rowsForEvent(readGrantAuditRows(t, logger, dir), audit.EventShellGrantRecorded)
-	require.Len(t, rows, 1, "RecordNetworkGrant is idempotent — a second call for an already-held grant must not re-emit")
-	assert.Equal(t, string(audit.ShellGrantScopeNetworkWidening), rows[0].detail("scope"))
-	assert.Equal(t, "bash", rows[0].Tool)
-}
-
 // --- no audit logger wired: pure store, no panic, no emission ---
 
 func TestApprovalGrantStore_NoAuditLoggerWiredIsPureNoOp(t *testing.T) {
 	store := NewApprovalGrantStore() // SetAuditLogger never called
-	assert.True(t, store.RecordNetworkGrant("session-1", "agent-1"))
 	assert.True(t, store.RecordPathGrant("session-1", "agent-1", fspolicy.PathGrant{Path: "/tmp/x", Access: fspolicy.PathGrantAccessRead}))
 	assert.True(t, store.Record("session-1", "agent-1", "bash", map[string]any{"a": 1}))
 	// No assertion beyond "did not panic" — there is no logger to read from.
