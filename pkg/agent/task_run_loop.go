@@ -623,14 +623,19 @@ func (te *TaskExecutor) adjudicateRunClaim(
 			// Issue #1306 (founder): the Judge must conclude, and the worker's
 			// result must survive it — the task's Result carries the verdict
 			// AND the evidence the worker claimed completion with.
+			rerunAdvice := " Re-run the task once the Judge is available."
+			if strings.HasPrefix(result.Reason, JudgeOutputTruncatedReasonPrefix) {
+				// The cutoff reason already says what to change; the Judge did answer.
+				rerunAdvice = ""
+			}
 			te.endTaskWithoutAttempt(t, taskSessionID, fmt.Sprintf(
-				"The Judge could not check this task's work after %d tries (%s). Re-run the task once the Judge is available.",
-				judgeTry, result.Reason)+"\n\n"+notVerifiedConclusion("the Judge was unavailable", "", evidence), run)
+				"The Judge could not check this task's work after %d tries (%s).%s",
+				judgeTry, judgeOperatorFix(result.Reason), rerunAdvice)+"\n\n"+notVerifiedConclusion("the Judge was unavailable", "", evidence), run)
 			return runStepEnded, "", ""
 		}
 		te.writeTaskReason(t, fmt.Sprintf(
 			"The Judge could not finish checking the worker's claim (%s). Trying again (try %d of %d).",
-			result.Reason, judgeTry+1, judgeUnavailableRetryBound))
+			judgeOperatorFix(result.Reason), judgeTry+1, judgeUnavailableRetryBound))
 	}
 
 	if !te.taskVerdictStillApplicable(t.ID) {
@@ -1148,15 +1153,7 @@ func reasonSuffix(text, fallback string) string {
 // judgeUnavailableNeedsOperator reports whether a Judge-unavailable reason is
 // one only an operator can clear — waiting and retrying cannot help.
 func judgeUnavailableNeedsOperator(reason string) bool {
-	for _, prefix := range []string{
-		JudgeMisconfiguredReasonPrefix,
-		JudgeOutputTruncatedReasonPrefix,
-	} {
-		if strings.HasPrefix(reason, prefix) {
-			return true
-		}
-	}
-	return false
+	return strings.HasPrefix(reason, JudgeMisconfiguredReasonPrefix)
 }
 
 // judgeOperatorFix strips the machine prefix and returns the plain fix text.

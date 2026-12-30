@@ -217,13 +217,37 @@ func TestJudgeMisconfigured_TaskResultKeepsTheWorkResult(t *testing.T) {
 
 func TestJudgeTruncatedVerdict_TaskResultKeepsTheWorkResult(t *testing.T) {
 	e7RecordJudgeBackoffWaits(t)
-	worker := newClaimingWorker(turnClaimMet("RESULT-1306-TRUNC wrote report.md"))
+	const evidence = "RESULT-1306-TRUNC wrote report.md"
+	worker := newClaimingWorker(turnClaimMet(evidence))
 	al, judgeInst := newGoalLoopTestLoop(t, worker, nil)
-	judgeInst.Provider = &fakeJudgeProvider{chatFn: func(int) (*providers.LLMResponse, error) {
+	judge := &fakeJudgeProvider{chatFn: func(int) (*providers.LLMResponse, error) {
 		return &providers.LLMResponse{Content: e7CutOffVerdict, FinishReason: "length"}, nil
 	}}
+	judgeInst.Provider = judge
+	// One provider call per Judge invocation: no same-turn continuation of the
+	// partial verdict. The real turn still classifies the length finish.
+	judgeInst.MaxIterations = 1
 	tk := newRunLoopTask(t, al, nil)
-	assertTaskConclusionKeepsResult(t, runTaskUntilTerminal(t, al, tk.ID, 1), "RESULT-1306-TRUNC wrote report.md")
+	final := runTaskUntilTerminal(t, al, tk.ID, 1)
+
+	if final.Status != task.StatusFailed || final.AttemptCount != 0 {
+		t.Errorf("status=%q attempts=%d, want failed with no task attempts used", final.Status, final.AttemptCount)
+	}
+	if got := judge.callCount(); got != 3 {
+		t.Errorf("Judge calls=%d, want exactly 3 after repeated verdict cut-offs", got)
+	}
+	const prefix = "The Judge could not check this task's work after 3 tries"
+	if !strings.HasPrefix(final.Result, prefix) {
+		t.Errorf("result=%q, want prefix %q", final.Result, prefix)
+	}
+	for _, want := range []string{"raise the Judge's max tokens or narrow the criteria", "Not verified", evidence} {
+		if !strings.Contains(final.Result, want) {
+			t.Errorf("result=%q, missing %q", final.Result, want)
+		}
+	}
+	if strings.Contains(final.Result, "judge_output_truncated") {
+		t.Errorf("result exposes the internal truncation code: %q", final.Result)
+	}
 }
 
 func TestJudgeNotRegistered_TaskResultKeepsTheWorkResult(t *testing.T) {
