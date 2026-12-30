@@ -61,8 +61,8 @@ func TestWebServeDevProxyPortSets(t *testing.T) {
 	}
 
 	t.Run("without_proxy", func(t *testing.T) {
-		omitted, renderErr := devServerKernelPolicy(authored)
-		require.NoError(t, renderErr, "no proxy argument")
+		omitted, renderErr := devServerKernelPolicy(authored, nil)
+		require.NoError(t, renderErr, "explicit nil proxy (devServerKernelPolicy)")
 		assertPreviewPortSets(t, baseline, previewPolicyPorts(t, omitted))
 		_, explicitNil, prepareErr := prepareDevServer(authored, nil)
 		require.NoError(t, prepareErr, "explicit nil proxy")
