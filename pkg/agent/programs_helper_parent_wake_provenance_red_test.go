@@ -35,6 +35,7 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/elicify-ai/omnipus/pkg/steer"
@@ -79,11 +80,11 @@ func programsParentWakeFixture(t *testing.T) (*wu5Fixture, string, string) {
 // launch run to count the program token and end with a final answer, and
 // dispatches it. The completion of that turn is the real "helper reports
 // back" handback that wakes the parent.
-func programsWakeLaunch(t *testing.T, f *wu5Fixture, parent, work, label string, lineage bus.Provenance) string {
+func programsWakeLaunch(t *testing.T, f *wu5Fixture, parent, work, label string, lineage joborigin.Value) string {
 	t.Helper()
 	origin := tools.NewTurnOrigin()
-	if len(lineage.Origins()) > 0 {
-		origin.AddProvenance(lineage)
+	if lineage != "" {
+		origin.SetProgramOrigin(lineage)
 	}
 	child, err := NewSteerLauncher(f.al).Launch(tools.WithTurnOrigin(context.Background(), origin), steer.LaunchRequest{
 		SteeringSessionID: parent, TargetAgentID: "dev",
@@ -145,7 +146,7 @@ func programsTakeParentWake(t *testing.T, f *wu5Fixture, parent string) bus.Inbo
 // scripted to steer the helper through the real delegate tool, and waits for
 // the steered helper's follow-up run. Returns the origins the woken parent
 // turn ran under (recorded at the real provider boundary).
-func programsParentSteer(t *testing.T, f *wu5Fixture, recorder *programsOriginProvider, parent, child, work, label string, wake bus.InboundMessage) []bus.Provenance {
+func programsParentSteer(t *testing.T, f *wu5Fixture, recorder *programsOriginProvider, parent, child, work, label string, wake bus.InboundMessage) []joborigin.Value {
 	t.Helper()
 	f.provider.setScript(child, []providers.LLMResponse{
 		wu5BashCall(label+"-count-2", fmt.Sprintf("printenv GH_TOKEN | wc -c > %q; printf 'WAKE_CHILD_RAN'", filepath.Join(work, label+"-count-2"))),
@@ -179,22 +180,22 @@ func programsParentSteer(t *testing.T, f *wu5Fixture, recorder *programsOriginPr
 func TestProgramsHelperParentWakeProvenance_WebHelperReportKeepsWebLineage(t *testing.T) {
 	f, parent, work := programsParentWakeFixture(t)
 	recorder := programsRecordOrigins(t, f, "dev")
-	child := programsWakeLaunch(t, f, parent, work, "s1a-web", bus.NewProvenance(bus.OriginWeb))
+	child := programsWakeLaunch(t, f, parent, work, "s1a-web", joborigin.Web)
 
 	count, _ := programsWakeCount(t, f, child, work, "s1a-web", "s1a-web-count-1")
 	require.Equal(t, "16", count, "instrument: the web-lineage helper's own launch run gets the token")
 
 	wake := programsTakeParentWake(t, f, parent)
-	require.Equal(t, bus.NewProvenance(bus.OriginWeb), wake.Provenance,
+	require.Equal(t, joborigin.Web, wake.Provenance,
 		"the child-to-parent wake carries the helper's saved origin, not unresolved")
 
 	turn := programsParentSteer(t, f, recorder, parent, child, work, "s1a-web", wake)
-	require.Equal(t, []string{"web"}, provenanceOrigins(turn[0]),
+	require.Equal(t, joborigin.Web, turn[0],
 		"the parent's woken turn runs under the helper's saved lineage, not unresolved")
 
 	after, err := f.al.GetSessionLifecycleStore().Load(child)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"web"}, after.Provenance,
+	assert.Equal(t, joborigin.Web, after.Provenance,
 		"the parent's follow-up steer keeps the helper's stored origin (its woken turn is not unresolved)")
 
 	count2, result := programsWakeCount(t, f, child, work, "s1a-web", "s1a-web-count-2")
@@ -205,32 +206,32 @@ func TestProgramsHelperParentWakeProvenance_WebHelperReportKeepsWebLineage(t *te
 // Control row A2: a helper whose saved origin is empty (launched by a turn
 // with no origin — the bug-data session-B shape) keeps the wake unresolved
 // and gets no token. Passes today and must keep passing: nothing widens.
-func TestProgramsHelperParentWakeProvenance_EmptyLineageStaysUnresolved(t *testing.T) {
+func TestProgramsHelperParentWakeProvenance_DamagedCopyStaysNonpermissive(t *testing.T) {
 	f, parent, work := programsParentWakeFixture(t)
 	recorder := programsRecordOrigins(t, f, "dev")
-	child := programsWakeLaunch(t, f, parent, work, "s1a-empty", bus.Provenance{})
+	child := programsWakeLaunch(t, f, parent, work, "s1a-empty", joborigin.Damaged)
 
 	rec, err := f.al.GetSessionLifecycleStore().Load(child)
 	require.NoError(t, err)
-	require.Empty(t, rec.Provenance, "instrument: the launch stored no origin (an unresolved launching turn)")
+	require.Equal(t, joborigin.Damaged, rec.Provenance, "instrument: the launch carries the damaged value, not web")
 
 	count, result := programsWakeCount(t, f, child, work, "s1a-empty", "s1a-empty-count-1")
 	require.Equal(t, "0", count, "instrument: the empty-lineage helper's own run gets no token")
-	require.Contains(t, result, programsUnresolvedNotice, "instrument: unresolved from row 1")
+	require.Contains(t, result, programsDamagedOriginNotice, "instrument: reports the damaged stored job origin")
 
 	wake := programsTakeParentWake(t, f, parent)
-	require.True(t, wake.Provenance.IsUnresolved(), "an empty lineage keeps the wake unresolved (fail closed)")
+	require.Equal(t, joborigin.Damaged, wake.Provenance, "the report carries the same nonpermissive origin")
 
 	turn := programsParentSteer(t, f, recorder, parent, child, work, "s1a-empty", wake)
-	require.True(t, turn[0].IsUnresolved(), "the woken turn over an empty lineage stays unresolved")
+	require.Equal(t, joborigin.Damaged, turn[0], "the woken turn cannot substitute web")
 
 	after, err := f.al.GetSessionLifecycleStore().Load(child)
 	require.NoError(t, err)
-	require.Empty(t, after.Provenance, "the steer of an unresolved parent turn adds nothing")
+	require.Equal(t, joborigin.Damaged, after.Provenance, "the steer does not replace the launch value")
 
 	count2, result2 := programsWakeCount(t, f, child, work, "s1a-empty", "s1a-empty-count-2")
 	assert.Equal(t, "0", count2, "fail closed: no saved origin, no program")
-	assert.Contains(t, result2, programsUnresolvedNotice)
+	assert.Contains(t, result2, programsDamagedOriginNotice)
 }
 
 // Control row A3: a connector helper (saved origin ["connector:telegram"],
@@ -243,23 +244,23 @@ func TestProgramsHelperParentWakeProvenance_EmptyLineageStaysUnresolved(t *testi
 func TestProgramsHelperParentWakeProvenance_ConnectorHelperKeepsConnectionNotice(t *testing.T) {
 	f, parent, work := programsParentWakeFixture(t)
 	recorder := programsRecordOrigins(t, f, "dev")
-	child := programsWakeLaunch(t, f, parent, work, "s1a-tg", bus.NewProvenance(bus.ConnectorOrigin("telegram")))
+	child := programsWakeLaunch(t, f, parent, work, "s1a-tg", joborigin.Connector("telegram"))
 
 	count, result := programsWakeCount(t, f, child, work, "s1a-tg", "s1a-tg-count-1")
 	require.Equal(t, "0", count, "instrument: the telegram-lineage helper's own run is withheld")
 	require.Contains(t, result, programsTelegramNotice, "instrument: withheld with the connection's own notice")
 
 	wake := programsTakeParentWake(t, f, parent)
-	require.Equal(t, bus.NewProvenance(bus.ConnectorOrigin("telegram")), wake.Provenance,
+	require.Equal(t, joborigin.Connector("telegram"), wake.Provenance,
 		"the child-to-parent wake carries the connector helper's saved origin")
 
 	turn := programsParentSteer(t, f, recorder, parent, child, work, "s1a-tg", wake)
-	require.Equal(t, []string{"connector:telegram"}, provenanceOrigins(turn[0]),
+	require.Equal(t, joborigin.Connector("telegram"), turn[0],
 		"the parent's woken turn runs under the connector helper's saved lineage")
 
 	after, err := f.al.GetSessionLifecycleStore().Load(child)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"connector:telegram"}, after.Provenance,
+	assert.Equal(t, joborigin.Connector("telegram"), after.Provenance,
 		"the follow-up steer keeps the connector helper's stored origin")
 
 	count2, result2 := programsWakeCount(t, f, child, work, "s1a-tg", "s1a-tg-count-2")
@@ -277,7 +278,7 @@ func TestProgramsHelperParentWakeProvenance_SenderPrefixMatchesNotifier(t *testi
 	require.NotNil(t, n, "the loop carries the real async notifier")
 	ev := tools.MessageParentWakeEvent{
 		Channel: "webchat", ChatID: parent, AgentID: "dev", TranscriptSessionID: parent,
-		Content: "PREFIX-CHECK", MessageID: "prefix-1", Provenance: bus.NewProvenance(bus.OriginWeb),
+		Content: "PREFIX-CHECK", MessageID: "prefix-1", Provenance: joborigin.Web,
 	}
 	require.NoError(t, n.WakeParentAlways(context.Background(), "handback", ev))
 	ev.MessageID = "prefix-2"

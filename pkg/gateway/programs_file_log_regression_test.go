@@ -15,6 +15,7 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/stretchr/testify/assert"
@@ -37,7 +38,7 @@ func TestProgramMasking_FileAndLogRegression(t *testing.T) {
 		require.True(t, bytes.Equal(raw, []byte("F4_FILE_CONTROL\n"+programsSinkSentinel+"\n")), "Given: actual file contains unchanged selected token; no transformed-secret promise claimed")
 		const call = "f4-read"
 		x.provider.setScript(x.dev, []providers.LLMResponse{{ToolCalls: []providers.ToolCall{{ID: call, Type: "function", Name: "read_file", Arguments: map[string]any{"path": file}}}}, wu5StopGW("F4 file result received")})
-		require.NoError(t, x.bus.PublishInbound(context.Background(), bus.InboundMessage{Channel: "webchat", SessionID: x.dev, ChatID: x.dev, Content: "Read the diagnostic file", Provenance: bus.NewProvenance(bus.OriginWeb)}))
+		require.NoError(t, x.bus.PublishInbound(context.Background(), bus.InboundMessage{Channel: "webchat", SessionID: x.dev, ChatID: x.dev, Content: "Read the diagnostic file", Provenance: joborigin.Web}))
 		x.waitEnds(t, x.dev)
 		read := x.provider.result(x.dev, call)
 		require.True(t, strings.Contains(read, "F4_FILE_CONTROL"), "instrument: real read_file result reached the model")

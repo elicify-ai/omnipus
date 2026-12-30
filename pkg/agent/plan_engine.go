@@ -48,6 +48,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/constants"
 	"github.com/elicify-ai/omnipus/pkg/coreagent"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/plan"
 	"github.com/elicify-ai/omnipus/pkg/session"
@@ -1830,7 +1831,7 @@ func (pe *PlanEngine) wakeOwner(p *plan.Plan, content, sourceKind string) {
 				"source_kind":    sourceKind,
 				"reason":         "no_chat_origin",
 			})
-		if err := pe.dispatchPlanTurn(p.ID, p.OwnerAgentID, sessionID, content, sourceKind, nil); err != nil {
+		if err := pe.dispatchPlanTurn(p.ID, p.OwnerAgentID, sessionID, content, sourceKind, p.Provenance, nil); err != nil {
 			logger.ErrorCF("plan_engine", "could not dispatch origin-less plan owner turn",
 				map[string]any{"plan_id": p.ID, "owner_agent_id": p.OwnerAgentID, "error": err.Error()})
 		}
@@ -1847,10 +1848,7 @@ func (pe *PlanEngine) wakeOwner(p *plan.Plan, content, sourceKind string) {
 			TranscriptSessionID: sessionID,
 			SourceKind:          sourceKind,
 			Content:             content,
-			// A plan wake adds no origin: the plan session's stored lineage,
-			// which for a plan-owned session is the plan's own provenance
-			// (I-2, planSessionProvenance); unresolved when it has none.
-			Provenance: pe.agentLoop.wakeProvenance(sessionID),
+			Provenance:          p.Provenance,
 		})
 		if err == nil {
 			return // delivered: the bus will route this into a real owner turn
@@ -1871,7 +1869,7 @@ func (pe *PlanEngine) wakeOwner(p *plan.Plan, content, sourceKind string) {
 	// one on the plan's own owner session — the outcome is then durable even
 	// though the requester's conversation never received it, and the ERROR
 	// above is the record that the chat delivery itself was lost.
-	if err := pe.dispatchPlanTurn(p.ID, p.OwnerAgentID, sessionID, content, sourceKind, nil); err != nil {
+	if err := pe.dispatchPlanTurn(p.ID, p.OwnerAgentID, sessionID, content, sourceKind, p.Provenance, nil); err != nil {
 		logger.ErrorCF("plan_engine", "plan owner wake could not be delivered OR dispatched directly",
 			map[string]any{"plan_id": p.ID, "owner_agent_id": p.OwnerAgentID, "source_kind": sourceKind, "error": err.Error()})
 	}
@@ -1936,7 +1934,7 @@ func (pe *PlanEngine) ownerAgentResolves(agentID string) bool {
 // dispatch a concurrent turn while the first is still running. wakeOwner's two
 // call sites below pass nil: owner (outcome) wakes are not part of that
 // invariant.
-func (pe *PlanEngine) dispatchPlanTurn(planID, agentID, sessionID, prompt, sourceKind string, onTurnSettled func()) error {
+func (pe *PlanEngine) dispatchPlanTurn(planID, agentID, sessionID, prompt, sourceKind string, origin joborigin.Value, onTurnSettled func()) error {
 	settled := func() {
 		if onTurnSettled != nil {
 			onTurnSettled()
@@ -1989,7 +1987,7 @@ func (pe *PlanEngine) dispatchPlanTurn(planID, agentID, sessionID, prompt, sourc
 		// Not derived from the engine's stop channel: the turn's cancellation
 		// authority is RequestCancelForSession against sessionID (the Stop
 		// fan-out). No deadline: plan turns have no time limit (issue #1306).
-		turnCtx := context.Background()
+		turnCtx := WithScheduledInputProvenance(context.Background(), origin)
 		// D-08/FR-057: every caller of dispatchPlanTurn (wakeOwner's two call
 		// sites, the plan supervisor's own wake) is the engine reacting to a
 		// plan-state transition on its own — never a person clicking anything

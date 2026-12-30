@@ -1,11 +1,14 @@
 package tools
 
 import (
+	"context"
 	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/elicify-ai/omnipus/pkg/sandbox"
+	"github.com/elicify-ai/omnipus/pkg/security"
 	fixture "github.com/elicify-ai/omnipus/tests/l1_red/protectedfixture"
 )
 
@@ -68,22 +71,39 @@ func TestWU23_CommandGuardUnconditionalInternalProtection(t *testing.T) {
 
 func TestWU23_NoSandboxReadOnlyDoesNotAutoRunProtectedOperands(t *testing.T) {
 	f := fixture.New(t)
+	sandbox.RegisterTurnPolicyBase(nil)
+	t.Cleanup(func() { sandbox.RegisterTurnPolicyBase(nil) })
+	requester := &fakeShellApprovalRequester{approve: true}
+	tool, err := NewExecTool(f.Work, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tool.shellMode = fakeShellModeResolver{mode: ShellModeAuto}
+	tool.approvalRequester = requester
+	tool.approvalGrants = security.NewApprovalGrantStore()
+	ctx := WithTurnID(WithTranscriptSessionID(WithAgentID(context.Background(), "self"), "session-1"), "turn-1")
 	t.Run("workspace_positive", func(t *testing.T) {
-		if !commandIsNoSandboxReadOnly("cat " + wu23Quote(filepath.Join(f.Work, "allowed.txt"))) {
-			t.Fatal("D6: ordinary workspace read remains on the no-sandbox read-only list")
+		perm, res := tool.enforceShellPermissionMode(ctx, "cat "+wu23Quote(filepath.Join(f.Work, "allowed.txt")))
+		if res != nil || perm == nil {
+			t.Fatalf("D6: ordinary workspace read did not run under Auto without the lock: %v", res)
+		}
+		if requester.callCount() != 0 {
+			t.Fatalf("D6: ordinary workspace read showed a card")
 		}
 	})
 	for _, rel := range append(fixture.ProtectedRelative(), "future-home-entry/not-yet-created.txt") {
 		for _, head := range []string{"cat", "ls", "head"} {
-			if commandIsNoSandboxReadOnly(head + " " + wu23Quote(filepath.Join(f.Home, filepath.FromSlash(rel)))) {
-				t.Errorf("D6: no-sandbox read-only list auto-runs %s of %s; want false", head, rel)
-			}
+			t.Run(head+" "+rel, func(t *testing.T) {
+				perm, res := tool.enforceShellPermissionMode(ctx, head+" "+wu23Quote(filepath.Join(f.Home, filepath.FromSlash(rel))))
+				if perm != nil || res == nil || !res.IsError {
+					t.Fatalf("D6: Auto without the lock did not refuse %s of %s (perm=%v res=%v)", head, rel, perm, res)
+				}
+				if requester.callCount() != 0 {
+					t.Fatalf("D6: %s of %s showed a card; want refusal with no card", head, rel)
+				}
+			})
 		}
 	}
-}
-
-func wu23Quote(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'"
 }
 
 func TestWU23_DefaultDenyNewHomeEntries(t *testing.T) {

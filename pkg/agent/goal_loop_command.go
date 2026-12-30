@@ -13,6 +13,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/commands"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/goal"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/elicify-ai/omnipus/pkg/task"
@@ -179,9 +180,7 @@ func (al *AgentLoop) applyGoalCommandPrompt(
 			newCondition := strings.TrimSpace(gl.args)
 			now := time.Now().UTC()
 			var superseded bool
-			// I-2/S-111: a restate changes the goal's definition, so the
-			// restating message's provenance is joined in the same write.
-			restatedBy := provenanceOrigins(gl.opts.InputOrigin.provenance)
+			restatedBy := gl.opts.InputOrigin.provenance
 			restated, err := resolveGoalRecordStore().Update(activeGoal.GoalID, goal.Write{
 				Provenance: &restatedBy,
 				Mutate: func(cur *goal.Goal) error {
@@ -226,7 +225,7 @@ func (al *AgentLoop) applyGoalCommandPrompt(
 			return true, true, formatCompileRejection(res.Rejection)
 		}
 		return true, true, gl.al.applyGoalMarkerRestate(gl.sessionID, gl.store, activeGoal, res.Goal,
-			provenanceOrigins(gl.opts.InputOrigin.provenance))
+			gl.opts.InputOrigin.provenance)
 	}
 
 	// No active goal: a fresh `/goal <intent>` supersedes any AskUserQuestion
@@ -325,7 +324,7 @@ func (gl *agentLoopApplyGoalCommandPrompt) activateMarkerGoal() (bool, bool, str
 	if len(dod) == 0 {
 		dod = newFloorDoD()
 	}
-	if err := gl.al.createAndActivateSessionGoalRecord(goalID, gl.sessionID, condition, compiled.Criteria, dod, maxRounds); err != nil {
+	if err := gl.al.createAndActivateSessionGoalRecord(goalID, gl.sessionID, condition, compiled.Criteria, dod, maxRounds, gl.opts.InputOrigin.provenance); err != nil {
 		logger.WarnCF("agent", "goal: failed to persist goal set",
 			map[string]any{"session_id": gl.sessionID, "goal_id": goalID, "error": err.Error()})
 		return true, true, "Could not start the goal loop (internal error persisting the goal record)."
@@ -423,7 +422,7 @@ func (al *AgentLoop) activateInstantGoal(
 	// write it now fails the activation outright rather than leaving a goal
 	// that only session meta believed in. Fresh generation = fresh budgets
 	// is structural: goal.New seeds every counter at 0.
-	if err := al.createAndActivateSessionGoalRecord(goalID, sessionID, intent, nil, newFloorDoD(), maxRounds); err != nil {
+	if err := al.createAndActivateSessionGoalRecord(goalID, sessionID, intent, nil, newFloorDoD(), maxRounds, opts.InputOrigin.provenance); err != nil {
 		return fmt.Errorf("goal: instant activation: %w", err)
 	}
 	al.emitGoalStatusFrame(sessionID, goalID, intent, 0, maxRounds, "", goalPillActive)
@@ -453,7 +452,7 @@ func (al *AgentLoop) activateInstantGoal(
 // which surfaces it to the user and does NOT continue the turn as if a goal
 // had started.
 func (al *AgentLoop) createAndActivateSessionGoalRecord(
-	goalID, sessionID, intent string, criteria, dod []task.AcceptanceCriterion, maxRounds int,
+	goalID, sessionID, intent string, criteria, dod []task.AcceptanceCriterion, maxRounds int, origin joborigin.Value,
 ) error {
 	if goalID == "" || sessionID == "" {
 		return fmt.Errorf("goal: activation requires both a goal id and a session id (goal_id=%q session_id=%q)", goalID, sessionID)
@@ -465,6 +464,7 @@ func (al *AgentLoop) createAndActivateSessionGoalRecord(
 		return fmt.Errorf("goal: could not build the durable goal record at activation: %w", gerr)
 	}
 	g.GoalID = goalID
+	g.Provenance = origin
 	gstore := resolveGoalRecordStore()
 	if cerr := gstore.Create(g); cerr != nil {
 		return fmt.Errorf("goal: could not create the durable goal record at activation: %w", cerr)
@@ -487,7 +487,7 @@ func (al *AgentLoop) createAndActivateSessionGoalRecord(
 // message) makes the record unresolved rather than being skipped.
 func (al *AgentLoop) applyGoalMarkerRestate(
 	sessionID string, store *session.UnifiedStore, rec *goal.Goal, compiled *CompiledGoal,
-	restatedBy []string,
+	restatedBy joborigin.Value,
 ) string {
 	condition := compiled.Prompt
 	if condition == "" {

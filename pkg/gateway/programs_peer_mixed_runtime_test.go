@@ -11,6 +11,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/agent"
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -46,7 +47,7 @@ func TestProgramProvenance_ActualMixedPeerRequest(t *testing.T) {
 		cfg.Channels["telegram"] = telegram
 		cfg.Channels["discord"] = config.ChannelInstanceConfig{Type: "discord", WorkspaceID: "sales", ProgramsAllowed: false}
 		controlPath := f.scriptCount(f.ops, "mixed-peer-positive")
-		require.NoError(t, f.bus.PublishInbound(context.Background(), bus.InboundMessage{Channel: "webchat", SessionID: f.ops, ChatID: f.ops, Content: "positive connected Ops child", Provenance: bus.NewProvenance(bus.OriginWeb)}))
+		require.NoError(t, f.bus.PublishInbound(context.Background(), bus.InboundMessage{Channel: "webchat", SessionID: f.ops, ChatID: f.ops, Content: "positive connected Ops child", Provenance: joborigin.Web}))
 		f.waitEnds(t, f.ops)
 		control, result := programsPeerCount(t, f, controlPath, "mixed-peer-positive")
 		require.Equal(t, "16", control, "S80 instrument: the actual Ops web child receives the connected token")
@@ -70,7 +71,7 @@ func TestProgramProvenance_ActualMixedPeerRequest(t *testing.T) {
 		})
 		const first = "S80 Telegram input: prepare the Ops request"
 		const second = "S80 Discord input: now send the Ops request"
-		input := bus.InboundMessage{Channel: "telegram", InstanceID: "telegram", SessionID: f.dev, ChatID: f.dev, Content: first, Sender: bus.SenderInfo{CanonicalID: "telegram:s1", DisplayName: "S1 person"}, Provenance: bus.NewProvenance(bus.ConnectorOrigin("telegram"))}
+		input := bus.InboundMessage{Channel: "telegram", InstanceID: "telegram", SessionID: f.dev, ChatID: f.dev, Content: first, Sender: bus.SenderInfo{CanonicalID: "telegram:s1", DisplayName: "S1 person"}, Provenance: joborigin.Connector("telegram")}
 		require.NoError(t, f.bus.PublishInbound(context.Background(), input))
 		select {
 		case <-held.entered:
@@ -79,7 +80,7 @@ func TestProgramProvenance_ActualMixedPeerRequest(t *testing.T) {
 		}
 		input.Channel, input.InstanceID, input.Content = "discord", "discord", second
 		input.Sender.CanonicalID = "discord:s1"
-		input.Provenance = bus.NewProvenance(bus.ConnectorOrigin("discord"))
+		input.Provenance = joborigin.Connector("discord")
 		require.NoError(t, f.bus.PublishInbound(context.Background(), input))
 		var queuedTurn string
 		deadline := time.After(15 * time.Second)
@@ -140,19 +141,19 @@ func TestProgramProvenance_ActualMixedPeerRequest(t *testing.T) {
 		require.Contains(t, consumed, first, "instrument: sending model request consumed the actual Telegram input")
 		require.Contains(t, consumed, second, "instrument: sending model request consumed the actual Discord input")
 		require.Contains(t, f.provider.result(f.dev, "mixed-first-boundary"), "S80_FIRST_CHILD_RAN")
-		expected := bus.NewProvenance(bus.ConnectorOrigin("telegram"), bus.ConnectorOrigin("discord"))
+		expected := joborigin.Connector("telegram")
 		devOrigins := f.provider.observedOrigins(f.dev)
 		require.GreaterOrEqual(t, len(devOrigins), 3)
-		assert.Equal(t, bus.NewProvenance(bus.ConnectorOrigin("telegram")), devOrigins[0], "instrument: the original sending turn started from the actual Telegram input")
-		assert.Equal(t, expected, devOrigins[1], "I-2: the actual sending turn joins both consumed origins")
-		assert.Equal(t, expected, devOrigins[2], "I-2: the same sending turn preserves both origins while consuming the actual peer-tool result")
+		assert.Equal(t, joborigin.Connector("telegram"), devOrigins[0], "instrument: the original sending turn started from the actual Telegram input")
+		assert.Equal(t, expected, devOrigins[1], "the sending turn keeps its first origin after consuming Discord input")
+		assert.Equal(t, expected, devOrigins[2], "the sending turn keeps the first origin while consuming the peer-tool result")
 		origins := f.provider.observedOrigins(f.ops)
 		require.GreaterOrEqual(t, len(origins), 2)
-		assert.Equal(t, expected, origins[0], "S80: actual receiving command request retains both origins")
-		assert.Equal(t, expected, origins[1], "S80: actual receiving result consumption retains both origins")
+		assert.Equal(t, expected, origins[0], "S80: actual receiving command request uses the same originating connector")
+		assert.Equal(t, expected, origins[1], "S80: actual receiving result consumption uses the same originating connector")
 		count, result := programsPeerCount(t, f, path, "mixed-peer-received")
-		assert.Equal(t, "0", count, "S80: Discord off withholds despite Telegram allowed")
-		assert.Contains(t, result, "Connected programs were not used for this command: programs are off for work that came from discord. A person can switch them on for this channel on the Connectors page.", "S80/FR012 exact notice names the disallowed origin, never Telegram or unresolved")
+		assert.Equal(t, "16", count, "Telegram started the actual job, so Discord off cannot withhold it")
+		assert.NotContains(t, result, "Connected programs were not used for this command:")
 		entries, err := f.al.GetSessionStore().ReadTranscript(f.ops)
 		require.NoError(t, err)
 		var captures int
@@ -163,7 +164,7 @@ func TestProgramProvenance_ActualMixedPeerRequest(t *testing.T) {
 				continue
 			}
 			captures++
-			assert.ElementsMatch(t, []string{"connector:telegram", "connector:discord"}, capture.Provenance, "I-2: actual peer ledger preserves the full origin set")
+			assert.Equal(t, expected, capture.Provenance, "actual peer ledger records the initiating connector")
 			assert.Contains(t, capture.Text, "run printenv GH_TOKEN | wc -c", "instrument: the real captured request includes the exact original command body")
 		}
 		require.Equal(t, 1, captures, "instrument: inspect one actual admitted peer request, not an empty ledger")

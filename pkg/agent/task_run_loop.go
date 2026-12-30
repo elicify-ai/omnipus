@@ -575,12 +575,20 @@ func (te *TaskExecutor) adjudicateRunClaim(
 		return te.pauseRunForGoalError(t, taskSessionID, err)
 	}
 
+	// A Stop accepted since the worker's turn ended found no turn to cancel, so
+	// it is asked for here, after everything above was read from disk.
+	if executionStopPending(taskExecutionFor(ctx, taskSessionID)) {
+		te.runGoesOnAfterHold(t, taskSessionID, run, heldRunStopped)
+		return runStepEnded, "", ""
+	}
+
 	var result JudgeCriteriaResult
 	for judgeTry := 1; ; judgeTry++ {
 		// Issue #1306 R2-4: the outer round clock is the Judge's own check
 		// time limit, so its expiry is never reported as a provider timeout.
 		judgeCtx, cancel := context.WithTimeoutCause(ctx, goalJudgeRoundTimeout, newJudgeTimeLimitCause(int(goalJudgeRoundTimeout/time.Second)))
 		result = te.agentLoop.JudgeCriteria(judgeCtx, JudgeCriteriaInput{
+			CheckProvenance: t.Provenance,
 			Scope:           task.VerdictScopeTask,
 			TaskID:          t.ID,
 			AssigneeAgentID: t.AgentID,
@@ -986,7 +994,7 @@ func (te *TaskExecutor) endTaskOnAgentReport(
 // person, not as a failure (#2181 F1, CA ruling 21 Dec 2026 16:51Z; founder
 // 21 Dec 2026 16:16Z). The Result text stays reason, unchanged. A person's
 // Stop is told apart the way the existing person-vs-gateway check does
-// (onceRunInterruptedByGatewayStop): not the gateway-stop result, and a
+// (runInterruptedByGatewayStop): not the gateway-stop result, and a
 // person's Stop recorded on the run's lifecycle record (runStopRecorded). A
 // turn cancelled with no recorded Stop, or stopped by an agent, ends as
 // before, with no cancel reason (CA ruling 21 Dec 2026 21:05Z).
