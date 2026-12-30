@@ -1,0 +1,192 @@
+# Instructions
+
+- Following Playwright test failed.
+- Explain why, be concise, respect Playwright best practices.
+- Provide a snippet of code with the fix, if possible.
+
+# Test info
+
+- Name: page-1-diagnostic-task.spec.ts >> row 18: a scheduled task waits for Yes in its notification chat, then ends Done
+- Location: tests/e2e/page-1-diagnostic-task.spec.ts:19:1
+
+# Error details
+
+```
+Test timeout of 120000ms exceeded.
+```
+
+# Page snapshot
+
+```yaml
+- generic [ref=e1]:
+  - generic [ref=e3]:
+    - link "Skip to content" [ref=e4] [cursor=pointer]:
+      - /url: "#main-content"
+    - generic [ref=e5]:
+      - main [ref=e8]:
+        - generic [ref=e9]:
+          - banner [ref=e10]:
+            - button "Show sidebar" [ref=e11]:
+              - img [ref=e12]
+            - button "Open panels menu" [ref=e16]:
+              - img [ref=e17]
+              - generic [ref=e19]: Scheduled approval fixture
+              - img [ref=e20]
+            - button "Open browser" [ref=e24]:
+              - img [ref=e25]
+            - generic [ref=e27]:
+              - status "Calendar approval worker - Main Session" [ref=e28]:
+                - generic "Calendar approval worker - Main Session" [ref=e29]
+              - button "Add participant" [ref=e30]:
+                - img [ref=e31]
+          - generic [ref=e35]:
+            - status [ref=e37]
+            - status [ref=e39]
+            - generic [ref=e42]:
+              - img "omnipus.ai mark" [ref=e43]
+              - generic [ref=e44]:
+                - heading "Welcome to omnipus.ai" [level=1] [ref=e45]:
+                  - text: Welcome to
+                  - generic [ref=e46]: omnipus.ai
+                - paragraph [ref=e47]: Your agent is ready. Start a conversation below.
+            - generic [ref=e52]:
+              - status [ref=e54]
+              - generic [ref=e55]:
+                - combobox "Model selector, deepseek/deepseek-v4.1-flash" [ref=e57]:
+                  - generic [ref=e59]: deepseek/deepseek-v4.1-flash
+                  - img [ref=e60]
+                - generic [ref=e62]:
+                  - 'button "Effort: Not set: Agent''s setting: Provider default" [ref=e63]': Provider default
+                  - status [ref=e64]
+                - button "Auto-approve for this chat" [pressed] [ref=e67]: Auto
+              - generic [ref=e69]:
+                - button "Add files or context" [ref=e70]:
+                  - img [ref=e71]
+                - button "Attach a file from the workspace library" [ref=e73]:
+                  - img [ref=e74]
+                - combobox "Message input" [active] [ref=e77]
+                - button "Send message" [disabled]:
+                  - img
+      - generic [ref=e79]:
+        - separator "Resize Tasks panel" [ref=e80]
+        - complementary "Tasks" [ref=e82]:
+          - generic [ref=e83]:
+            - generic [ref=e84]: Tasks
+            - button "Expand Tasks panel" [ref=e85]:
+              - img [ref=e86]
+            - button "Close Tasks" [ref=e88]:
+              - img [ref=e89]
+          - generic [ref=e92]:
+            - group "Plans filter" [ref=e93]:
+              - generic [ref=e95]:
+                - heading "Plans" [level=3] [ref=e96]:
+                  - button "Plans" [ref=e97]:
+                    - generic [ref=e98]: Plans
+                    - img [ref=e99]
+                - button "New Plan" [ref=e101]:
+                  - img [ref=e102]
+                  - text: New Plan
+            - generic [ref=e104]:
+              - generic [ref=e105]:
+                - heading "Team Task Backlog" [level=2] [ref=e107]
+                - radiogroup "Task view" [ref=e108]:
+                  - radio "Board" [checked] [ref=e109]:
+                    - img [ref=e110]
+                    - text: Board
+                  - radio "List" [ref=e112]:
+                    - img [ref=e113]
+                    - text: List
+                  - radio "Graph" [ref=e115]:
+                    - img [ref=e116]
+                    - text: Graph
+              - generic [ref=e118]:
+                - generic [ref=e119]:
+                  - 'button "Filter by agent (current: all agents)" [ref=e121]':
+                    - img [ref=e122]
+                    - generic [ref=e124]: Agent
+                    - img [ref=e125]
+                  - button "Filter by tags" [ref=e128]:
+                    - img [ref=e129]
+                    - generic [ref=e131]: Tags
+                    - img [ref=e132]
+                - button "New Task" [ref=e134]:
+                  - img [ref=e135]
+                  - text: New Task
+            - generic [ref=e138]:
+              - status [ref=e139]: Board needs more room — showing list
+              - table [ref=e143]:
+                - rowgroup [ref=e144]:
+                  - row "Pri column — sort and filter Title column — sort Status column — sort and filter Details Actions Tags column — filter Agent column — sort and filter Updated column — sort" [ref=e145]:
+                    - columnheader "Pri column — sort and filter" [ref=e146]:
+                      - button "Pri column — sort and filter" [ref=e147]:
+                        - text: Pri
+                        - img [ref=e148]
+                    - columnheader "Title column — sort" [ref=e150]:
+                      - button "Title column — sort" [ref=e151]:
+                        - text: Title
+                        - img [ref=e152]
+                    - columnheader "Status column — sort and filter" [ref=e154]:
+                      - button "Status column — sort and filter" [ref=e155]:
+                        - text: Status
+                        - img [ref=e156]
+                    - columnheader "Details" [ref=e158]:
+                      - generic [ref=e159]: Details
+                    - columnheader "Actions" [ref=e160]
+                    - columnheader "Tags column — filter" [ref=e161]:
+                      - button "Tags column — filter" [ref=e162]:
+                        - text: Tags
+                        - img [ref=e163]
+                    - columnheader "Agent column — sort and filter" [ref=e165]:
+                      - button "Agent column — sort and filter" [ref=e166]:
+                        - text: Agent
+                        - img [ref=e167]
+                    - columnheader "Updated column — sort" [ref=e169]:
+                      - button "Updated column — sort" [ref=e170]:
+                        - text: Updated ↓
+                        - img [ref=e171]
+                - rowgroup [ref=e173]:
+                  - row "No tasks to show" [ref=e174]:
+                    - cell "No tasks to show" [ref=e175]
+  - status [ref=e176]
+  - status [ref=e177]
+  - status [ref=e178]
+  - status [ref=e179]
+  - status [ref=e180]
+  - status [ref=e181]
+  - status [ref=e182]
+  - status [ref=e183]
+  - status [ref=e184]
+  - status [ref=e185]
+  - status [ref=e186]
+  - status [ref=e187]
+  - status [ref=e188]
+  - status [ref=e189]
+  - status [ref=e190]
+  - status [ref=e191]
+  - status [ref=e192]
+  - status [ref=e193]
+  - status [ref=e194]
+  - status [ref=e195]
+  - status [ref=e196]
+  - status [ref=e197]
+  - status [ref=e198]
+  - status [ref=e199]
+  - status [ref=e200]
+  - status [ref=e201]
+  - status [ref=e202]
+  - status [ref=e203]
+  - status [ref=e204]
+  - status [ref=e205]
+  - status [ref=e206]
+  - status [ref=e207]
+  - status [ref=e208]
+  - status [ref=e209]
+  - status [ref=e210]
+  - status [ref=e211]
+  - status [ref=e212]
+  - status [ref=e213]
+  - status [ref=e214]
+  - status [ref=e215]
+  - status [ref=e216]
+  - status [ref=e217]
+```
