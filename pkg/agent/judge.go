@@ -193,11 +193,7 @@ type JudgeCriteriaInput struct {
 	// scope-correlation exclusivity rule below — it is orthogonal enrichment,
 	// not a scope-correlating id.
 	WorkspaceID string
-	// CheckProvenance is the saved origin of the work under review that a
-	// machine check runs under (connected-programs FR-041): the goal path sets
-	// it to goalWakeProvenance, the same origin the goal's own woken turn gets.
-	// The zero value is unresolved, so a check with no confirmable origin
-	// keeps programs withheld. Task and plan checks do not set it yet.
+	// CheckProvenance is the origin of the saved instructions under review.
 	CheckProvenance joborigin.Value
 }
 

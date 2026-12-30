@@ -189,7 +189,7 @@ func (al *AgentLoop) admitRequest(ctx context.Context, a RequestAdmission) (requ
 		Text:              composeRequestText(requestID, a.SenderLabel, a.Content),
 		Held:              held,
 		SenderMessageID:   a.SenderMessageID,
-		Provenance:        provenanceOrigins(a.Provenance),
+		Provenance:        a.Provenance,
 	}
 	// Capture first: if the append below fails the capture is discarded; if it
 	// were written second, a request the model can see might be unanswerable.
@@ -273,7 +273,7 @@ func (al *AgentLoop) publishRequestWake(ctx context.Context, receiver addressing
 // publishCaptureWake is publishRequestWake for a stored capture: it also hands
 // the request's files to the turn (#1449 FR-019).
 func (al *AgentLoop) publishCaptureWake(ctx context.Context, c addressing.Capture, extra ...map[string]string) error {
-	msg := requestWakeMessage(c.Receiver, c.Sender, storedProvenance(c.Provenance), c.RequestID, c.ReceiverSessionID, c.Text, extra...)
+	msg := requestWakeMessage(c.Receiver, c.Sender, c.Provenance, c.RequestID, c.ReceiverSessionID, c.Text, extra...)
 	msg.Media = append([]string(nil), c.Media...)
 	return al.publishRequestWakeMessage(ctx, msg)
 }
@@ -779,7 +779,7 @@ func ownerWakeInbound(c addressing.Capture, ownerAgentID, workspaceID string, an
 		Metadata:      map[string]string{"agent_id": ownerAgentID, "workspace_id": workspaceID, ownerWakeMetadataKey: "1"},
 		// The request's recorded provenance (I-2: peer request row) continues
 		// into the owner's wake; an answer adds no origin of its own.
-		Provenance: storedProvenance(c.Provenance),
+		Provenance: c.Provenance,
 	}
 }
 

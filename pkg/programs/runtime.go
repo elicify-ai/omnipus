@@ -211,10 +211,12 @@ func withheldNotice(cfg *config.Config, origin joborigin.Value) string {
 		return MsgWithheldWebChat
 	}
 	if id, ok := origin.ConnectorID(); ok {
-		if inst, known := cfg.Channels[id]; known && inst.ProgramsAllowed {
-			return ""
+		if inst, known := cfg.Channels[id]; known {
+			if inst.ProgramsAllowed {
+				return ""
+			}
+			return fmt.Sprintf(msgWithheldConnection, id)
 		}
-		return fmt.Sprintf(msgWithheldConnection, id)
 	}
 	if origin == joborigin.Damaged {
 		return "Omnipus couldn't read who started this job, so this command ran without your logins. Start it again with a new message."

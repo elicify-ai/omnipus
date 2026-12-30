@@ -84,17 +84,11 @@ func WithScheduledJobContext(ctx context.Context, jobID, jobName string) context
 // scheduledInputProvenanceKey carries a fired schedule's input provenance.
 type scheduledInputProvenanceKey struct{}
 
-// WithScheduledInputProvenance records where a fired schedule's message came
-// from (connected-programs I-2, S-124), so ProcessScheduled can give its turn
-// that input origin. The cron fire path sets it only for a schedule whose
-// origin it knows: a workspace heartbeat, which a person configured, is
-// independent. Without it the scheduled input stays unresolved (fail closed).
+// WithScheduledInputProvenance carries the saved origin of a schedule or plan turn.
 func WithScheduledInputProvenance(ctx context.Context, p joborigin.Value) context.Context {
 	return context.WithValue(ctx, scheduledInputProvenanceKey{}, p)
 }
 
-// scheduledInputOrigin is the input origin WithScheduledInputProvenance put on
-// ctx; unresolved when none was set.
 func scheduledInputOrigin(ctx context.Context) inputOrigin {
 	p, _ := ctx.Value(scheduledInputProvenanceKey{}).(joborigin.Value)
 	return inputOrigin{provenance: p}

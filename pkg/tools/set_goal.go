@@ -36,6 +36,7 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/goal"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/logger"
 
 	"github.com/elicify-ai/omnipus/pkg/task"
@@ -236,13 +237,9 @@ type GoalRecordAccess interface {
 	WriteRecord(sessionID, recordJSON string) error
 }
 
-// GoalRecordProvenanceWriter is an optional GoalRecordAccess extension:
-// WriteRecordWithProvenance persists recordJSON like WriteRecord and, in the
-// same store write, records the writing turn's origins on the goal
-// (connected-programs I-2, FR-041, S-109). set_goal uses it when the wired
-// access provides it.
+// GoalRecordProvenanceWriter records the instruction writer as part of the goal write.
 type GoalRecordProvenanceWriter interface {
-	WriteRecordWithProvenance(sessionID, recordJSON string, origins []string) error
+	WriteRecordWithProvenance(sessionID, recordJSON string, origin joborigin.Value) error
 }
 
 // DiffFn computes a human-readable change summary between the session's
@@ -738,7 +735,7 @@ func (sg *setGoalToolExecute) persistRecord() (*ToolResult, bool) {
 	if pw, ok := sg.access.(GoalRecordProvenanceWriter); ok {
 		// FR-041 / S-109: this turn writes the goal's instructions, so its
 		// provenance is recorded on the goal in the same write.
-		wErr = pw.WriteRecordWithProvenance(sg.sessionID, string(newJSON), provenanceStrings(ToolJobOrigin(sg.ctx)))
+		wErr = pw.WriteRecordWithProvenance(sg.sessionID, string(newJSON), ToolJobOrigin(sg.ctx))
 	} else {
 		wErr = sg.access.WriteRecord(sg.sessionID, string(newJSON))
 	}

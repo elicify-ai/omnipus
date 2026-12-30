@@ -223,7 +223,7 @@ func ReconcileHeartbeatSchedules(
 			Enabled:     &enabled,
 			// I-2/S-111: a heartbeat is work a person configured with no
 			// starting message.
-			Provenance: []string{string(joborigin.Web)},
+			Provenance: joborigin.Web,
 		})
 		if err != nil {
 			recordErr(fmt.Errorf("heartbeat reconcile: add %s: %w", name, err))

@@ -1627,6 +1627,9 @@ func (pe *PlanEngine) applyIntentRecord(rec plan.IntentRecord) error {
 	// under-counting by the corrections lost in a crash window is strictly
 	// safer than fabricating rounds that never happened.
 	patch := clearSupervisionWakePatch(plan.Patch{})
+	if rec.Patch.Provenance != "" {
+		patch.Provenance = &rec.Patch.Provenance
+	}
 	if rec.Patch.ClearLastUnmetTerminalSignature {
 		empty := ""
 		patch.LastUnmetTerminalSignature = &empty

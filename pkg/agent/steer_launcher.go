@@ -1525,10 +1525,9 @@ func isMainTaskChildLaunch(req steer.LaunchRequest) bool {
 	return ok && req.Origin.Kind == steer.OriginKindTask && agent == req.TargetAgentID
 }
 
-// taskLaunchProvenance is the stored provenance a task-origin launch carries
-// from its task record (FR-041, S-77); nil (unresolved) for any other launch.
+// taskLaunchProvenance captures the task writer's origin at launch.
 func taskLaunchProvenance(req steer.LaunchRequest) joborigin.Value {
-	return storedProvenance(req.Provenance)
+	return req.Provenance.OrWeb()
 }
 
 // steeredLaunchProvenance is a steered child's starting lineage: its task

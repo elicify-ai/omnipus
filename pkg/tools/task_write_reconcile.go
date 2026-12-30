@@ -63,12 +63,6 @@ type TaskWriteRequest struct {
 	// scheduler is brought in line with the persisted trigger under the same
 	// lock hold, after the goal synchronisation (r17 TK-30).
 	ReconcileSchedule ScheduleReconciler
-	// Provenance is the writer's provenance (I-2): the agent turn's for a
-	// tool write; unresolved for a person's UI write, which must leave the
-	// task's stored provenance unchanged (R3-C1). The join itself travels in
-	// Patch.JoinProvenance, set by the agent tool when it changes the task's
-	// instructions, so it lands in the same store write.
-	Provenance joborigin.Value
 }
 
 // TaskWriteOutcome is the result of a reconciled write that landed.
@@ -117,7 +111,7 @@ func WriteTaskReconciled(store *task.Store, id string, req TaskWriteRequest) (Ta
 		out.GoalDefinitionErr = req.SyncGoalDefinition(out.Updated)
 	}
 	if req.Patch.Prompt != nil || req.Patch.Title != nil {
-		out.GoalPromptErr = SyncTaskGoalPrompt(GoalStoreForTasks(store), out.Updated, req.Patch.JoinProvenance)
+		out.GoalPromptErr = SyncTaskGoalPrompt(GoalStoreForTasks(store), out.Updated, req.Patch.Provenance)
 	}
 	// Steps 2 and 3 are independent: a goal failure never skips this one.
 	if req.ReconcileSchedule != nil {
@@ -130,11 +124,8 @@ func WriteTaskReconciled(store *task.Store, id string, req TaskWriteRequest) (Ta
 // first 4,000 characters of t's prompt, or t's title when the prompt is
 // empty. A task with no paired goal gets none (r17 TK-03).
 //
-// joinProvenance is the task write's Patch.JoinProvenance (I-2, S-111): an
-// agent's instruction edit joins its turn's origins into the goal in the same
-// goal write, because a running task session's goal wakes read the goal's
-// provenance, not the task record's. Nil (a person's edit) joins nothing.
-func SyncTaskGoalPrompt(gs *goal.Store, t *task.Task, joinProvenance *[]string) error {
+// The goal keeps the task instruction writer whenever the prompt is rewritten.
+func SyncTaskGoalPrompt(gs *goal.Store, t *task.Task, origin *joborigin.Value) error {
 	existing, err := gs.GetByOwner(generated.GoalOwnerKindTask, t.ID)
 	if err != nil {
 		if errors.Is(err, goal.ErrOwnerNotFound) {
@@ -146,7 +137,7 @@ func SyncTaskGoalPrompt(gs *goal.Store, t *task.Task, joinProvenance *[]string) 
 	if existing.Prompt == want {
 		return nil
 	}
-	if _, err := gs.Update(existing.GoalID, goal.Write{Provenance: joinProvenance, Mutate: func(g *goal.Goal) error {
+	if _, err := gs.Update(existing.GoalID, goal.Write{Provenance: origin, Mutate: func(g *goal.Goal) error {
 		g.Prompt = want
 		return nil
 	}}); err != nil {

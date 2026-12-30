@@ -437,7 +437,7 @@ func (a *restAPI) handleWorkspacePlanCreate(w http.ResponseWriter, r *http.Reque
 		OwnerAgentID:  req.OwnerAgentId,
 		// I-2/S-111: a plan a person creates is work with no starting
 		// message: independent (spec producer table). Never on the wire.
-		Provenance: []string{string(joborigin.Web)},
+		Provenance: joborigin.Web,
 	}
 	if req.Objective != nil {
 		p.Objective = *req.Objective
@@ -644,6 +644,10 @@ func (a *restAPI) handlePlanPut(w http.ResponseWriter, r *http.Request, id strin
 	}
 
 	patch := plan.Patch{}
+	if req.Title != nil || req.Objective != nil || req.Description != nil || req.OwnerAgentId != nil || req.Dod != nil || req.Bounds != nil {
+		writer := joborigin.Web
+		patch.Provenance = &writer
+	}
 	if req.Title != nil {
 		// Title whitespace trimming is enforced in plan.Store.Update itself
 		// (store.go's updateLocked, S2 UAT finding B) so every caller gets

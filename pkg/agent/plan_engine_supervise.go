@@ -784,6 +784,7 @@ func (pe *PlanEngine) runPlanJudgeRound(planID string, snapshot *plan.Plan, rele
 	claimText := buildPlanClaimText(tasks, superseded)
 
 	result := pe.judge.JudgeCriteria(ctx, JudgeCriteriaInput{
+		CheckProvenance: p.Provenance.OrWeb(),
 		Scope:           task.VerdictScopePlan,
 		PlanID:          p.ID,
 		AssigneeAgentID: p.OwnerAgentID,
@@ -1407,7 +1408,7 @@ func (pe *PlanEngine) wakeSupervisor(p *plan.Plan, content, sourceKind string, n
 	// no goroutine ever ran) or from the dispatched goroutine's own defer chain
 	// once the turn truly settles (success, error, or panic-recovered). Do NOT
 	// also call it here on the error branch — dispatchPlanTurn already did.
-	if dispatchErr := pe.dispatchPlanTurn(p.ID, planSupervisorAgentID, sessionID, content, sourceKind, releaseClaim); dispatchErr != nil {
+	if dispatchErr := pe.dispatchPlanTurn(p.ID, planSupervisorAgentID, sessionID, content, sourceKind, p.Provenance.OrWeb(), releaseClaim); dispatchErr != nil {
 		// FR-024 / §20: an undelivered supervision wake is RECORDED on the
 		// plan, not WARNed away — "parked" and "silently stuck" must be
 		// distinguishable from the record alone. Unlike a missing chat origin

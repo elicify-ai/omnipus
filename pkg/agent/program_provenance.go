@@ -5,6 +5,7 @@
 package agent
 
 import (
+	"context"
 	"errors"
 	"path/filepath"
 
@@ -12,15 +13,6 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/session"
 )
-
-func provenanceOrigins(v joborigin.Value) []string {
-	if v == "" {
-		return nil
-	}
-	return []string{string(v)}
-}
-
-func storedProvenance(origins []string) joborigin.Value { return joborigin.FromList(origins) }
 
 func (al *AgentLoop) wakeProvenance(sessionID string) joborigin.Value {
 	store := al.GetSessionLifecycleStore()
@@ -40,18 +32,24 @@ func (al *AgentLoop) wakeProvenance(sessionID string) joborigin.Value {
 	return rec.Provenance
 }
 
-func (al *AgentLoop) sessionInstructionOrigin(sessionID string) inputOrigin {
-	if p, ok := al.planOwningSession(sessionID); ok {
-		return inputOrigin{provenance: storedProvenance(p.Provenance).OrWeb()}
+// directWorkOrigin takes the captured plan origin or the task run's lifecycle copy.
+func (al *AgentLoop) directWorkOrigin(ctx context.Context, sessionID string) inputOrigin {
+	if origin := scheduledInputOrigin(ctx); origin.provenance != "" {
+		return origin
 	}
 	return inputOrigin{provenance: al.wakeProvenance(sessionID).OrWeb()}
 }
 
-func (al *AgentLoop) goalWakeProvenance(sessionID, goalID string) joborigin.Value {
-	if g, err := resolveGoalRecordStore().Get(goalID); err == nil && g != nil {
-		return storedProvenance(g.Provenance).OrWeb()
+func goalWakeProvenance(goalID string) joborigin.Value {
+	store := resolveGoalRecordStore()
+	g, err := store.Get(goalID)
+	if err != nil || g.Provenance == joborigin.Damaged {
+		logger.WarnCF("agent", "saved goal origin is unreadable", map[string]any{
+			"goal_id": goalID, "file": filepath.Join(store.Dir(), goalID+".json"),
+		})
+		return joborigin.Damaged
 	}
-	return al.wakeProvenance(sessionID).OrWeb()
+	return g.Provenance.OrWeb()
 }
 
 // setJobOrigin records the last origin under the admitted execution's claim.

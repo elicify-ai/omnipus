@@ -89,23 +89,17 @@ func SyncTaskGoalRecord(
 	dod []task.AcceptanceCriterion, dodProvided bool,
 	goalMaxRoundsFn func() int,
 ) error {
-	return SyncTaskGoalRecordJoining(gs, t, criteriaProvided, dod, dodProvided, goalMaxRoundsFn, nil)
+	return SyncTaskGoalRecordWithOrigin(gs, t, criteriaProvided, dod, dodProvided, goalMaxRoundsFn, &t.Provenance)
 }
 
-// SyncTaskGoalRecordJoining is SyncTaskGoalRecord for an agent's edit of the
-// task's criteria or DoD (I-2, S-111): joinProvenance is the task write's
-// Patch.JoinProvenance and lands on the paired goal in the same goal write
-// (on a legacy task's newly created goal it is the goal's first provenance),
-// because a running task session's goal wakes read the goal's provenance.
-// Nil (fresh creation, a person's edit) joins nothing; an empty set (an
-// unresolved turn) makes the goal unresolved.
-func SyncTaskGoalRecordJoining(
+// SyncTaskGoalRecordWithOrigin also records an instruction writer on the paired goal.
+func SyncTaskGoalRecordWithOrigin(
 	gs *goal.Store,
 	t *task.Task,
 	criteriaProvided bool,
 	dod []task.AcceptanceCriterion, dodProvided bool,
 	goalMaxRoundsFn func() int,
-	joinProvenance *[]string,
+	origin *joborigin.Value,
 ) error {
 	if !criteriaProvided && !dodProvided {
 		return nil
@@ -139,12 +133,12 @@ func SyncTaskGoalRecordJoining(
 		if nErr != nil {
 			return fmt.Errorf("build goal record: %w", nErr)
 		}
-		if joinProvenance != nil {
-			g.Provenance = append([]string(nil), *joinProvenance...)
+		if origin != nil {
+			g.Provenance = *origin
 		}
 		return gs.Create(g)
 	}
-	_, err = gs.Update(existing.GoalID, goal.Write{Provenance: joinProvenance, Mutate: func(g *goal.Goal) error {
+	_, err = gs.Update(existing.GoalID, goal.Write{Provenance: origin, Mutate: func(g *goal.Goal) error {
 		if criteriaProvided {
 			if sErr := g.SetCriteria(criteria, now); sErr != nil {
 				return sErr
@@ -1554,10 +1548,9 @@ func (tc *taskCreateToolExecute) buildTask() (*ToolResult, bool) {
 	// Initiator (an automatic start would re-authorize the creator in a
 	// workspace where it has no edge). The creator still reads status through
 	// CreatedByAgentID. The parent link is refused for the same reason.
+	tc.entity.Provenance = ToolJobOrigin(tc.ctx)
 	if !foreign {
 		tc.entity.OriginSessionID = strings.TrimSpace(ToolTranscriptSessionID(tc.ctx))
-		// FR-041 / S-77: the task carries the creating turn's provenance.
-		tc.entity.Provenance = provenanceStrings(ToolJobOrigin(tc.ctx))
 		tc.entity.OriginCallID = strings.TrimSpace(ToolCallID(tc.ctx))
 		if tc.t.initiatorFn != nil {
 			tc.entity.Initiator = tc.t.initiatorFn(tc.ctx)
@@ -2495,17 +2488,10 @@ func (tu *taskUpdateToolExecute) persistUpdate() (*ToolResult, bool) {
 	if tu.patch.Prompt != nil || tu.patch.Description != nil || tu.patch.Title != nil ||
 		tu.criteriaProvided || tu.dodProvided ||
 		tu.patch.Trigger != nil || tu.patch.AgentID != nil || tu.patch.MaxAttempts != nil {
-		// FR-041 / S-111: an agent change to the task's instructions —
-		// prompt, description, title, criteria, DoD, max_attempts (set or
-		// clear: the retry limit is in task.GroupDefinition), trigger (when
-		// it runs) or agent_id (who runs it) — joins its turn's provenance
-		// in the same write (an unresolved turn joins an empty set: fail
-		// closed). applyTriggerField, applyReassignment and applyRetryLimit
-		// set those patch fields only on an accepted change.
-		joined := provenanceStrings(ToolJobOrigin(tu.ctx))
-		tu.patch.JoinProvenance = &joined
+		writer := ToolJobOrigin(tu.ctx)
+		tu.patch.Provenance = &writer
 	}
-	req := TaskWriteRequest{Patch: tu.patch, Prior: tu.triggerSent || tu.patch.AgentID != nil, Provenance: ToolJobOrigin(tu.ctx)}
+	req := TaskWriteRequest{Patch: tu.patch, Prior: tu.triggerSent || tu.patch.AgentID != nil}
 	if tu.triggerSent {
 		// r17 TK-30: every update that carries a trigger reconciles the live
 		// scheduler under the same lock hold (step 3).
@@ -2516,8 +2502,8 @@ func (tu *taskUpdateToolExecute) persistUpdate() (*ToolResult, bool) {
 	}
 	if tu.criteriaProvided || tu.dodProvided {
 		req.SyncGoalDefinition = func(updated *task.Task) error {
-			return SyncTaskGoalRecordJoining(GoalStoreForTasks(tu.t.store), updated,
-				tu.criteriaProvided, tu.newDoD, tu.dodProvided, tu.t.goalMaxRoundsFn, tu.patch.JoinProvenance)
+			return SyncTaskGoalRecordWithOrigin(GoalStoreForTasks(tu.t.store), updated,
+				tu.criteriaProvided, tu.newDoD, tu.dodProvided, tu.t.goalMaxRoundsFn, tu.patch.Provenance)
 		}
 	}
 	out, wErr := WriteTaskReconciled(tu.t.store, tu.taskID, req)
@@ -2775,15 +2761,6 @@ func (t *TaskDeleteTool) Execute(ctx context.Context, args map[string]any) *Tool
 	// delete and a failure returned above, so reaching here means both the
 	// goal record and the task are gone.
 	return NewToolResult(fmt.Sprintf(`{"deleted":%q%s}`, taskID, taskResultWorkspaceField(existing.WorkspaceID)))
-}
-
-// provenanceStrings is the stored form of a provenance (its origin strings;
-// nil when unresolved).
-func provenanceStrings(p joborigin.Value) []string {
-	if p == "" {
-		return nil
-	}
-	return []string{string(p)}
 }
 
 // chatOriginCarry is the root person chat a helper's create_task or
