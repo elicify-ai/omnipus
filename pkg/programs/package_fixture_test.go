@@ -34,7 +34,6 @@ type programPackageTarget struct{}
 
 func (programPackageTarget) InstalledSkill(string) bool                { return false }
 func (programPackageTarget) KnownTool(string) bool                     { return false }
-func (programPackageTarget) AlwaysAskTool(string) bool                 { return false }
 func (programPackageTarget) ProviderConfigured(string) bool            { return false }
 func (programPackageTarget) GlobalMaxToolIterations() int              { return 40 }
 func (programPackageTarget) SeedToolPolicies(string) map[string]string { return map[string]string{} }

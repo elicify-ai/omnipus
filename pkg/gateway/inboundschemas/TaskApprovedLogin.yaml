@@ -1,7 +1,8 @@
 title: TaskApprovedLogin
 description: >
-  One website login a person approved for a task, so that an unattended run
-  of that task may type it (spec browser-agent-parity FR-051). It names
+  One website login a person approved for a task, so that a run of that task
+  that starts without a person may type it (spec browser-agent-parity
+  FR-051). It names
   exactly one stored version of the login: replacing or deleting that login
   ends the approval, and it never passes to the new version. Never carries a
   password.
