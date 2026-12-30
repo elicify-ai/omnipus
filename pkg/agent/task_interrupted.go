@@ -58,7 +58,10 @@ func isInterruptedTaskResult(result string) bool {
 }
 
 // abandonedRunResult closes a TaskRun the dead process had opened.
-const abandonedRunResult = "abandoned: gateway restarted mid-execution"
+const abandonedRunResult = "Omnipus restarted before this run was finished, so it was stopped."
+
+// earlierAbandonedRunResult still marks runs already saved with the older wording.
+const earlierAbandonedRunResult = "abandoned: gateway restarted mid-execution"
 
 // boundRunInterrupted distinguishes a retired run from a new binding: the
 // task's result can still describe the interruption after a new run is bound.
@@ -73,7 +76,7 @@ func (te *TaskExecutor) boundRunInterrupted(t *task.Task) (bool, error) {
 	for _, run := range runs {
 		if run.SessionID == t.SessionID {
 			return run.Status == task.StatusFailed &&
-				(run.Result == abandonedRunResult || isInterruptedTaskResult(run.Result)), nil
+				(run.Result == abandonedRunResult || run.Result == earlierAbandonedRunResult || isInterruptedTaskResult(run.Result)), nil
 		}
 	}
 	return false, nil

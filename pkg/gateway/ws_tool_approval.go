@@ -75,18 +75,14 @@ type approvalContext struct {
 
 // approvalChainFailure is why a walk up the ParentSessionID chain ended early.
 type approvalChainFailure struct {
-	sessionID string // the session the walk failed at
-	reason    string
-	err       error // nil when there is no underlying error
+	hops   int
+	reason string // fixed diagnostic from walkApprovalChain
 }
 
-// logAttrs are the log attributes of a failed walk from actingSessionID.
-func (f *approvalChainFailure) logAttrs(actingSessionID string) []any {
-	attrs := []any{"acting_session_id", actingSessionID, "failing_session_id", f.sessionID, "reason", f.reason}
-	if f.err != nil {
-		attrs = append(attrs, "error", f.err)
-	}
-	return attrs
+// logAttrs reports where and why the walk failed without exposing session
+// identifiers or storage error text.
+func (f *approvalChainFailure) logAttrs() []any {
+	return []any{"parent_hops", f.hops, "reason", f.reason}
 }
 
 // approvalCardContext says where the approval card of sessionID is shown, for
@@ -125,9 +121,9 @@ func (h *WSHandler) approvalSessionContext(sessionID string) approvalContext {
 	case out.TaskRun:
 		// The run chat was already found (#2181 B4 case (a)); only the
 		// workspace lookup above it failed.
-		slog.Error("ws: approval workspace could not be derived above the task run's chat", failure.logAttrs(sessionID)...)
+		slog.Error("ws: approval workspace could not be derived above the task run's chat", failure.logAttrs()...)
 	default:
-		slog.Error("ws: approval root chat could not be derived; the card is shown in the acting session's chat instead", failure.logAttrs(sessionID)...)
+		slog.Error("ws: approval root chat could not be derived; the card is shown in the acting session's chat instead", failure.logAttrs()...)
 	}
 	return out
 }
@@ -139,7 +135,7 @@ func (h *WSHandler) approvalSessionContext(sessionID string) approvalContext {
 func (h *WSHandler) sessionInTaskRun(sessionID string) bool {
 	out, failure := h.walkApprovalChain(sessionID)
 	if failure != nil && !out.TaskRun {
-		slog.Warn("ws: could not tell whether the session belongs to a task run; it is treated as an ordinary chat", failure.logAttrs(sessionID)...)
+		slog.Warn("ws: could not tell whether the session belongs to a task run; it is treated as an ordinary chat", failure.logAttrs()...)
 	}
 	return out.TaskRun
 }
@@ -157,27 +153,27 @@ func (h *WSHandler) walkApprovalChain(sessionID string) (approvalContext, *appro
 	runRoot := ""
 	// failed ends the walk early: the root is the run chat if it was already
 	// found, else the acting session.
-	failed := func(hopID, reason string, err error) (approvalContext, *approvalChainFailure) {
+	failed := func(hops int, reason string) (approvalContext, *approvalChainFailure) {
 		if runRoot != "" {
 			out.RootSessionID = runRoot
 		}
-		return out, &approvalChainFailure{sessionID: hopID, reason: reason, err: err}
+		return out, &approvalChainFailure{hops: hops, reason: reason}
 	}
 	seen := make(map[string]struct{}, 4)
 	sid := sessionID
 	workspaceKnown := false
 	for hop := 0; hop < approvalChainMaxHops && sid != ""; hop++ {
 		if _, dup := seen[sid]; dup {
-			return failed(sid, "parent chain has a cycle", nil)
+			return failed(hop, "parent chain has a cycle")
 		}
 		seen[sid] = struct{}{}
 		store := h.resolveSessionStore(sid)
 		if store == nil {
-			return failed(sid, "session not found in any store", nil)
+			return failed(hop, "session not found in any store")
 		}
 		meta, err := store.GetMeta(sid)
 		if err != nil || meta == nil {
-			return failed(sid, "session meta unreadable", err)
+			return failed(hop, "session meta unreadable")
 		}
 		if !workspaceKnown && meta.WorkspaceID != "" {
 			workspaceKnown = true
@@ -211,7 +207,7 @@ func (h *WSHandler) walkApprovalChain(sessionID string) (approvalContext, *appro
 		}
 		sid = meta.ParentSessionID
 	}
-	return failed(sid, "parent chain longer than the hop bound", nil)
+	return failed(approvalChainMaxHops, "parent chain longer than the hop bound")
 }
 
 // fitsWireLength reports whether s fits a contract maxLength as BOTH ends of
