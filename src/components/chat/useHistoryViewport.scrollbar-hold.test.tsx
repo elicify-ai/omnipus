@@ -96,6 +96,65 @@ it('never carries an earlier downward wheel turn into a held drag through a redr
   await shrinkUnderHeldThumb(reader)
 })
 
+async function redrawToEnd(reader: Reader) {
+  const end = reader.end
+  const start = end - growth
+  const index = Math.floor(start / rowHeight)
+  const offset = index * rowHeight - start
+  const last = reader.region.scrollHeight / rowHeight - 1
+  reader.expectPlace(index, start, 'fixture: the reader starts one growth step above the end', offset)
+  const before = reader.events()
+
+  // Two growing rows above the anchor move it by twice the growth. A row
+  // shrinking below it leaves only one growth step of extra total height (D8).
+  reader.grow(0)
+  reader.grow(1)
+  reader.shrinkAndClamp(last)
+  expect(reader.region.scrollTop, 'fixture: the browser has not clamped or moved the list').toBe(start)
+  await reader.redraw()
+  expect(reader.end, 'fixture: the new end grew by one step').toBe(end + growth)
+  reader.expectPlace(index, end + growth, 'the redraw preserves the same row and offset and just reaches the new end', offset)
+  expect(reader.events(), 'fixture: the app corrected the position before any scroll notification').toStrictEqual(before)
+  await reader.notifyScroll()
+  expect(reader.events(), 'fixture: only the correction notification arrived').toStrictEqual({ ...before, scroll: before.scroll + 1 })
+  reader.expectPlace(index, end + growth, 'handling the correction still preserves the reader’s place', offset)
+  return { index, offset }
+}
+
+it('keeps reading when only the chat moves during a thumb hold and release is two pixels above the press', async () => {
+  const reader = await open()
+  await move(reader, reader.end - growth)
+  stillReading(reader, 'fixture: history is paused before the thumb press')
+  await pointer(reader, 'pointerdown')
+  const { index, offset } = await redrawToEnd(reader)
+  stillReading(reader, 'the thumb is still held after the chat corrects its position')
+  const before = reader.events()
+  const correctedTop = reader.end
+  await pointer(reader, 'pointerup', pressY - 2)
+  expect(reader.events(), 'fixture: releasing the thumb does not move the list').toStrictEqual(before)
+  stillReading(reader, 'a two-pixel upward release without reader scrolling must not fetch latest')
+  reader.expectPlace(index, correctedTop, 'releasing without dragging keeps the same row and offset', offset)
+})
+
+it('keeps reading when a redraw reaches the end after a downward turn, then follows when the reader scrolls there', async () => {
+  const reader = await open()
+  await readingAtMiddle(reader)
+  await wheel(reader.region)
+  await move(reader, reader.end - growth)
+  stillReading(reader, 'fixture: the reader scrolled down, but stopped above the end')
+
+  await redrawToEnd(reader)
+  stillReading(reader, 'a correction at the end must not reuse the earlier downward turn to fetch latest')
+
+  const start = reader.end - growth
+  await move(reader, start)
+  await wheel(reader.region)
+  expect(reader.region.scrollTop, 'fixture: the new wheel turn has not yet moved the list').toBe(start)
+  stillReading(reader, 'a new downward turn alone above the end still does not fetch latest')
+  await move(reader, reader.end)
+  await expectFollow(reader, 'the reader’s own downward scroll to the same end fetches latest exactly once')
+})
+
 for (const { above, resumes } of [{ above: 2, resumes: true }, { above: 3, resumes: false }]) {
   it(resumes ? 'resumes on release two pixels above the press after dragging back to the end' :
     'keeps reading on release three pixels above the press even at the end', async () => {
