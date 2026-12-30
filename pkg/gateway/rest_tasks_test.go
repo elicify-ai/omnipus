@@ -523,7 +523,7 @@ func TestValidateTaskAgentID_EmptyAgentID_StillSkipsCheck(t *testing.T) {
 //	Given a task file with status="in_progress" that has an OPEN TaskRun,
 //	When reconcileStuckTasks() is called,
 //	Then the task is reset to failed AND its open run is closed to failed
-//	  with an "abandoned: gateway restarted mid-execution" result.
+//	  with an "Omnipus restarted before this run was finished, so it was stopped." result.
 //	Given a second in_progress task whose run is ALREADY closed (done),
 //	Then reconcile leaves that already-terminal run untouched (no double-close).
 func TestReconcileStuckTasks_ClosesOrphanedTaskRun(t *testing.T) {
@@ -567,7 +567,7 @@ func TestReconcileStuckTasks_ClosesOrphanedTaskRun(t *testing.T) {
 	assert.Equal(t, task.StatusFailed, runsA[0].Status,
 		"reconcile must close the orphaned open run to failed, not leave it in_progress forever")
 	assert.False(t, runsA[0].IsOpen(), "the orphaned run must no longer be open after reconcile")
-	assert.Equal(t, "abandoned: gateway restarted mid-execution", runsA[0].Result)
+	assert.Equal(t, "Omnipus restarted before this run was finished, so it was stopped.", runsA[0].Result)
 	require.NotNil(t, runsA[0].EndedAt, "a closed run must carry ended_at")
 
 	// Task B's run: already terminal before reconcile ran — untouched, not
