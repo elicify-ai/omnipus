@@ -76,8 +76,10 @@ properties:
     type: boolean
     description: >
       True when the assignee's effective `bash` policy for this command was
-      `deny`, or `ask` (which resolves to deny unattended) — criterion is
-      scored `unmet` (fail-closed, ADR D2 rule 2).
+      `deny`, or `ask` without Auto-approve or God Mode, because nobody can
+      answer a check. The check of a task with ask_before_approval_steps off
+      runs as under Auto-approve, also where the global switch is off. The
+      criterion is scored `unmet` (fail-closed, ADR D2 rule 2).
     example: false
   recorded_at:
     type: string

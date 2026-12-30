@@ -35,7 +35,8 @@ func TestUnavailableHistory_US16_CurrentApprovalSendAndEngineStop(t *testing.T) 
 	require.Equal(t, map[string]any{"path": historyUS16Filename, "content": historyUS16Proof}, approval.Args)
 	require.NotEmpty(t, approval.ApprovalId)
 	require.NotEmpty(t, approval.TurnId)
-	require.Positive(t, approval.ExpiresInMs)
+	require.NotNil(t, approval.ExpiresInMs, "ordinary chat approvals still expire")
+	require.Positive(t, *approval.ExpiresInMs)
 	received := 0
 	for _, raw := range admitted {
 		var envelope wsTypeOnly
