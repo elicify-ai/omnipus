@@ -1,6 +1,6 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 import { activityFocusTest as test, type Traffic } from './fixtures/chat-history-paging/harness';
-import { ACTIVITY_HELPERS } from './fixtures/parent-wake-provider';
+import { ACTIVITY_HELPERS, ACTIVITY_PARENT_PARTIAL, ACTIVITY_PARENT_SUFFIX } from './fixtures/parent-wake-provider';
 import { openSessionByDeepLink } from './fixtures/session-setup';
 
 // #2313, helper-plan-activity-2313-spec: close returns to the exact opening
@@ -169,3 +169,54 @@ for (const motion of ['no-preference', 'reduce'] as const) {
     });
   });
 }
+
+// Part 2 follow-up: a running helper opens Activity, but it is the parent
+// reply that must still be streaming when Escape closes the dialog.
+test('Escape closes Activity without stopping the active parent reply', async ({ page, activityChat }) => {
+  const { origin, sessionId, provider, observe } = activityChat;
+  const traffic = observe(page);
+  await openChat(page, sessionId, origin, traffic);
+  const releaseParent = provider.holdParentReply();
+  const from = traffic.frames.length;
+  await send(page, sessionId, first.prompt);
+  await started(traffic, sessionId, first.label, from);
+  await expect.poll(provider.requestedHelpers).toEqual([first.label]);
+
+  const parentTokens = () => traffic.frames.slice(from).flatMap((frame) =>
+    frame.type === 'token' && frame.session_id === sessionId ? [frame] : []);
+  await expect.poll(() => parentTokens().map((frame) => frame.content).join(''),
+    { message: 'only the held prefix has reached the parent chat' }).toBe(ACTIVITY_PARENT_PARTIAL);
+  const [{ turn_id: turnId, message_id: messageId }] = parentTokens();
+  if (!turnId || !messageId) throw new Error('Held parent token did not identify its turn and reply');
+  const parentDone = () => traffic.frames.slice(from).flatMap((frame) =>
+    frame.type === 'done' && frame.session_id === sessionId && frame.turn_id === turnId ? [frame] : []);
+  const parent = chat(page, sessionId);
+  const stop = parent.getByTestId('stop-btn');
+  const reply = parent.getByTestId('assistant-message').and(parent.locator(`[data-turn-id="${turnId}"]`))
+    .filter({ hasText: ACTIVITY_PARENT_PARTIAL });
+  await expect(reply.getByText(ACTIVITY_PARENT_PARTIAL, { exact: true })).toBeVisible();
+  await expect(stop).toBeVisible();
+  const { dialog } = await openWithKeyboard(page, pill(page, sessionId));
+  await expect(sheet(page).getByTestId('activity-section-running').getByText(first.label, { exact: true })).toBeVisible();
+  await expect(reply, 'the parent reply is still running with Activity open').toHaveAttribute('data-status', 'running');
+  expect(parentDone(), 'the held parent turn has not completed before Escape').toEqual([]);
+
+  const beforeEscape = traffic.cancels.length;
+  await escapeSheet(page, dialog);
+  await expect(stop, 'closing Activity leaves the parent Stop control available').toBeVisible();
+  await expect(reply, 'the same parent reply is still running before release').toHaveAttribute('data-status', 'running');
+  expect(parentDone(), 'the parent did not terminate on Escape').toEqual([]);
+  expect(traffic.cancels.slice(beforeEscape), 'Escape sent no cancel frame before release').toEqual([]);
+
+  releaseParent();
+  await expect.poll(() => parentDone().map((frame) => frame.message_id),
+    { message: 'the original parent turn completes with the original reply ID' }).toEqual([messageId]);
+  const final = ACTIVITY_PARENT_PARTIAL + ACTIVITY_PARENT_SUFFIX;
+  const originalReplyTokens = parentTokens().filter((frame) => frame.turn_id === turnId && frame.message_id === messageId);
+  expect(originalReplyTokens.map((frame) => frame.content).join(''), 'the final text streamed to the original reply ID').toBe(final);
+  await expect(reply.getByText(final, { exact: true }), 'the original parent reply displays the exact final text').toBeVisible();
+  await expect(reply).toHaveAttribute('data-status', 'complete');
+  await expect(stop).toBeHidden();
+  expect(traffic.cancels.slice(beforeEscape), 'Escape sent no cancel frame through parent completion').toEqual([]);
+  expect([...provider.failures(), ...traffic.failures]).toEqual([]);
+});

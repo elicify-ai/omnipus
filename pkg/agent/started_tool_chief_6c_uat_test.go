@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/elicify-ai/omnipus/pkg/agent/testutil"
 	"github.com/elicify-ai/omnipus/pkg/agentstore"
@@ -100,12 +101,15 @@ func Test6cUAT_ChiefC1_RealBashTurnPersistsRunningCommand(t *testing.T) {
 	release := make(chan struct{})
 	paused := &uat6cChiefPausedBash{Tool: realBash, entered: make(chan map[string]any, 1), release: release}
 	inst.Tools.RegisterReplacing(paused)
+	beforeTurn := time.Now()
 	sid, result, unblock := uat6cChiefStartTurn(t, al, release)
 	args := map[string]any{"command": command}
 	require.Equal(t, args, uat6cReceive(t, paused.entered, "real bash execution boundary"))
+	afterDispatch := time.Now()
 	want := session.ToolCall{ID: uat6cCall, Tool: "bash", Status: "running", Parameters: args}
-	require.Equal(t, []session.ToolCall{want}, toolCallsFor(t, al.GetSessionStore(), sid, uat6cCall), "C1: the genuine started record retains the command before bash returns")
 	_, source := uat6cOnlyToolSource(t, al.GetSessionStore(), sid)
+	want.StartedAt = uat6cStartWithin(t, source.ToolCalls, beforeTurn, afterDispatch)
+	require.Equal(t, []session.ToolCall{want}, toolCallsFor(t, al.GetSessionStore(), sid, uat6cCall), "C1: the genuine started record retains the command before bash returns")
 	require.Equal(t, []session.ToolCall{want}, source.ToolCalls, "C1: inspect the physical running source, not a later settlement")
 	t.Logf("C1 real-turn running bash Parameters=%v", source.ToolCalls[0].Parameters)
 	unblock()
@@ -171,8 +175,10 @@ func Test6cUAT_ChiefC2_RealAgentWriteRunningRecordUsesRedactedArguments(t *testi
 	caller, ok := al.GetRegistry().GetAgent("mia")
 	require.True(t, ok)
 	caller.StoreToolPolicy(&tools.ToolPolicyCfg{GlobalPolicies: map[string]config.ToolPolicy{"ToolSearch": "allow", "update_agent": "allow"}, Policies: map[string]config.ToolPolicy{"update_agent": "allow"}})
+	beforeTurn := time.Now()
 	sid, result, unblock := uat6cChiefStartTurn(t, al, release)
 	require.Equal(t, target.ID, uat6cReceive(t, publishing, "real update_agent publication"))
+	afterDispatch := time.Now()
 	stored, err := store.ReadState(target.ID)
 	require.NoError(t, err)
 	require.Equal(t, map[string]string{"TOKEN": uat6cChiefFakeSecret}, stored.Agent.Subagents.Executor.EnvOverrides, "instrument: actual update_agent execution saved the original fake value, not the display mask")
@@ -181,8 +187,9 @@ func Test6cUAT_ChiefC2_RealAgentWriteRunningRecordUsesRedactedArguments(t *testi
 	want := session.ToolCall{ID: uat6cCall, Tool: "update_agent", Status: "running", Parameters: map[string]any{
 		"id": target.ID, "revision": state.Revision, "env_overrides": map[string]any{"TOKEN": "[redacted]"},
 	}}
-	assert.Equal(t, []session.ToolCall{want}, toolCallsFor(t, al.GetSessionStore(), sid, uat6cCall), "C2: beginStartedTool uses the real admitted redacted argument copy")
 	_, source := uat6cOnlyToolSource(t, al.GetSessionStore(), sid)
+	want.StartedAt = uat6cStartWithin(t, source.ToolCalls, beforeTurn, afterDispatch)
+	assert.Equal(t, []session.ToolCall{want}, toolCallsFor(t, al.GetSessionStore(), sid, uat6cCall), "C2: beginStartedTool uses the real admitted redacted argument copy")
 	assert.Equal(t, []session.ToolCall{want}, source.ToolCalls, "C2: the physical running source never holds the execution secret")
 	uat6cChiefCheckTranscriptBytes(t, al.GetSessionStore(), sid, "running")
 	unblock()

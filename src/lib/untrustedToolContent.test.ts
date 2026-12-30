@@ -179,6 +179,11 @@ describe('a shortened preview replaces a whole-value placeholder in place', () =
     expect(displayShortenedToolText(preview)).toBe(`{"text":"${HIDDEN}`)
   })
 
+  it('removes an opening mark at the start of a formatted JSON text value', () => {
+    const preview = JSON.stringify({ text: '[UNTRUSTED_CONTENT]preview text' }, null, 2)
+    expect(displayShortenedToolText(preview)).toBe(JSON.stringify({ text: 'preview text' }, null, 2))
+  })
+
   it('leaves a placeholder as ordinary text after an opening mark is removed', () => {
     const preview = `{"text":"[UNTRUSTED_CONTENT]${PLACEHOLDER}"`
     expect(displayShortenedToolText(preview)).toBe(`{"text":"${PLACEHOLDER}"`)

@@ -5175,6 +5175,9 @@ components:
         nil-safety contract to prevent Object.keys(params) crash. Session-scoped
         (registered in SESSION_SCOPED_FRAME_TYPES); class (a) per the ADR-057
         W5 audit (FR-089) — genuinely child-turn-produced.
+        The optional started_at and activity_description fields are sent only on
+        connections with the WebSocket upgrade query parameter tool_frame_ext=1.
+        Legacy clients receive the original frame without these fields.
       type: object
       required:
       - type
@@ -5200,6 +5203,18 @@ components:
         call_id:
           type: string
           minLength: 1
+        started_at:
+          type: string
+          format: date-time
+          description: RFC3339 timestamp of the recorded execution start. Omitted when unknown.
+        activity_description:
+          type: string
+          minLength: 1
+          maxLength: 80
+          pattern: "^[^\\r\\n\u0085\u2028\u2029]+$"
+          description: >-
+            Sanitized, single-line display text for this tool call, not an invocation
+            argument. Omitted when unavailable.
         params:
           type: object
           additionalProperties: true
@@ -5744,6 +5759,11 @@ components:
         Server → client tool execution completed. Session-scoped
         (registered in SESSION_SCOPED_FRAME_TYPES); class (a) per the
         ADR-057 W5 audit (FR-089) — genuinely child-turn-produced.
+        The optional started_at and activity_description fields are sent only on
+        connections with the WebSocket upgrade query parameter tool_frame_ext=1.
+        Legacy clients receive the original frame without these fields. When known,
+        these fields are included in the result itself for reconnects that receive
+        the result without the start frame.
       type: object
       required:
       - type
@@ -5770,6 +5790,18 @@ components:
         call_id:
           type: string
           minLength: 1
+        started_at:
+          type: string
+          format: date-time
+          description: RFC3339 timestamp of the recorded execution start. Omitted when unknown.
+        activity_description:
+          type: string
+          minLength: 1
+          maxLength: 80
+          pattern: "^[^\\r\\n\u0085\u2028\u2029]+$"
+          description: >-
+            Sanitized, single-line display text for this tool call, not an invocation
+            argument. Omitted when unavailable.
         result:
           description: 'Tool return value. Any JSON type or null (null is the contract for error frames and cancelled calls
             with no admitted result). Sentinels TruncatedResult, MarshalErrorResult, and ToolResultRef are alternative shapes.
