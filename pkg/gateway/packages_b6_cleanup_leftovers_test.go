@@ -111,6 +111,7 @@ func TestB6DeleteWorkspaceLeftovers(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.stage, func(t *testing.T) {
 			f := newB6DeleteFixture(t, 1)
+			b6SettleSeedChats(t, f)
 			before := b6ControlSnapshot(t, f)
 			original := b6TargetSnapshot(t, f)
 			oldRemove := removeAllFn

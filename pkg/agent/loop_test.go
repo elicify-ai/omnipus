@@ -278,7 +278,10 @@ func TestProcessMessage_WebRenderingNoteWiring(t *testing.T) {
 			},
 		}
 		provider := &recordingProvider{}
-		al := mustNewAgentLoop(t, cfg, bus.NewMessageBus(), provider)
+		msgBus := bus.NewMessageBus()
+		al := mustNewAgentLoop(t, cfg, msgBus, provider)
+		t.Cleanup(msgBus.Close)
+		closeLoopAndStoreAtCleanup(t, al)
 		return al, provider
 	}
 
