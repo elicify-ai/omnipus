@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -121,7 +122,7 @@ func TestTaskRunApprovalHold2181_WaitingHelperCardSpendsNoTries(t *testing.T) {
 	require.True(t, ok)
 	inst.Provider = root
 
-	created := h.createTask(t, "")
+	created := h.createCheckedTask2305(t)
 	h.startBoard(t, created) // a person's Run now: B4 case (a), the card waits for the person
 	runSession := h.awaitTaskRunSession(t, created.Id)
 	entry := h.awaitOneAskApprovalFor(t, "write_file")
@@ -692,7 +693,7 @@ func startHeldRunWith(t *testing.T, leaf *l11263Provider, root *holdScriptRoot, 
 	inst, ok := h.api.agentLoop.GetRegistry().GetAgent(l11263Agent)
 	require.True(t, ok)
 	inst.Provider = root
-	created := h.createTask(t, "")
+	created := h.createCheckedTask2305(t)
 	h.startBoard(t, created)
 	runSession := h.awaitTaskRunSession(t, created.Id)
 	entry := h.awaitOneAskApprovalFor(t, "write_file")
@@ -756,13 +757,27 @@ func TestTaskRunApprovalHold2181_DenyEndsTheHold(t *testing.T) {
 	r.requireAnsweredRunEnds(t, "Deny")
 }
 
-func TestTaskRunApprovalHold2181_CardExpiryEndsTheHold(t *testing.T) {
-	r := startHeldRun(t, l11263Script(l11263Write()), &holdScriptRoot{awaitHelperOutcome: true})
-	r.requireQuiet(t, "before expiry")
-	// The card's own expiry: the registry's production timeout handler, the
-	// function its timer calls when the card's time runs out.
-	r.h.reg.fireTimeout(r.entry.ApprovalID)
-	r.requireAnsweredRunEnds(t, "card expiry")
+func TestTaskRunApprovalHold2181_CardHasNoExpiryAndNoEndsTheHold(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := startHeldRun(t, l11263Script(l11263Write()), &holdScriptRoot{awaitHelperOutcome: true})
+		r.requireQuiet(t, "before advancing the clock")
+		// #2305 §10: advance the actual registry timers past the usual ten
+		// minutes, without invoking the timeout handler or waiting in real time.
+		start := time.Now()
+		time.Sleep(11 * time.Minute)
+		require.Equal(t, 11*time.Minute, time.Since(start))
+		pending := r.h.reg.pendingApprovals()
+		require.Len(t, pending, 1)
+		require.Equal(t, r.entry.ApprovalID, pending[0].ApprovalID, "the same card still waits at eleven minutes")
+		r.requireQuiet(t, "after eleven minutes without an answer")
+		require.Equal(t, r.rootTurns, r.turns.n(), "no parent turn started while the card waited")
+		current, err := r.h.api.taskStore.Get(r.taskID)
+		require.NoError(t, err)
+		require.Equal(t, task.StatusInProgress, current.Status)
+		require.Zero(t, current.AttemptCount, "waiting consumed no attempt")
+		r.h.answerApproval(t, r.entry, ApprovalActionDeny)
+		r.requireAnsweredRunEnds(t, "No after eleven minutes")
+	})
 }
 
 // CA 16:27Z rule 4: the LATE order, pinned on purpose. The helper's answer
@@ -880,7 +895,7 @@ func TestTaskRunApprovalHold2181_HelperStartedMidHold_KeepsHolding(t *testing.T)
 	inst, ok := h.api.agentLoop.GetRegistry().GetAgent(l11263Agent)
 	require.True(t, ok)
 	inst.Provider = root
-	created := h.createTask(t, "")
+	created := h.createCheckedTask2305(t)
 	h.startBoard(t, created)
 	runSession := h.awaitTaskRunSession(t, created.Id)
 	cardA := h.awaitOneAskApprovalFor(t, "write_file")

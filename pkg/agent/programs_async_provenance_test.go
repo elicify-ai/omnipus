@@ -1,7 +1,6 @@
 package agent
 
-// Rev8 S108: actual background producer's carrier and actual system-message
-// continuation. No fabricated callback, no inferred model-text provenance.
+// Exercise the real background wake and the idle conversation's saved origin.
 import (
 	"context"
 	"encoding/json"
@@ -13,6 +12,7 @@ import (
 	"time"
 
 	"github.com/elicify-ai/omnipus/pkg/bus"
+	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/stretchr/testify/require"
 )
@@ -20,6 +20,9 @@ import (
 func TestProgramProvenance_ActualBackgroundHandoff(t *testing.T) {
 	t.Run("S108_background_completion_continues_a_telegram_turn", func(t *testing.T) {
 		f, sid, events := programsBackgroundFixture(t, "tok_valid_12345")
+		f.al.GetConfig().Channels = map[string]config.ChannelInstanceConfig{
+			"telegram": {Type: "telegram", WorkspaceID: "sales", ProgramsAllowed: false},
+		}
 		started := programsConnectorBash(t, f, sid, "s108-start", map[string]any{"command": "sleep 1; printf 'S108_CHILD_RAN'", "run_in_background": true})
 		require.NotEmpty(t, started.SessionID)
 		completion := programsCompletion(t, events, sid)
@@ -32,7 +35,7 @@ func TestProgramProvenance_ActualBackgroundHandoff(t *testing.T) {
 		}
 		require.Equal(t, "async:bash", wake.Sender.CanonicalID)
 		require.Equal(t, sid, wake.AsyncTranscriptSessionID)
-		require.Equal(t, bus.NewProvenance(bus.ConnectorOrigin("telegram")), wake.Provenance, "S108: the real background producer carries the original input origin, never web or empty")
+		require.Empty(t, wake.Provenance, "ordinary background notices carry no origin of their own")
 		work := filepath.Join(f.home, "workspaces", "sales", "work")
 		require.NoError(t, os.MkdirAll(work, 0700))
 		path := filepath.Join(work, "s108-continuation-count")

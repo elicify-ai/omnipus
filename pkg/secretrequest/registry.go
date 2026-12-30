@@ -21,6 +21,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/childenv"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/credentials"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/programs"
 	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/elicify-ai/omnipus/pkg/workspace"
@@ -42,12 +43,10 @@ type Record struct {
 	// ProgramName is the display name of a program card's program when the
 	// card was raised, for its continuation text (FR-051).
 	ProgramName string `json:"program_name,omitempty"`
-	// RaisedFromOrigin is the provenance of the turn that raised the card,
-	// as its origin strings; the continuation after submit resumes with it.
-	// Empty means unresolved (fail closed). Server-side only: never on Card.
-	RaisedFromOrigin []string `json:"raised_from_origin,omitempty"`
-	ModelNoteTold    bool     `json:"model_note_told,omitempty"`
-	ModelNoteOnly    bool     `json:"model_note_only,omitempty"` // aged out of card history, still owed to the model
+	// RaisedFromOrigin is the origin of the job that raised this request.
+	RaisedFromOrigin joborigin.Value `json:"raised_from_origin,omitempty"`
+	ModelNoteTold    bool            `json:"model_note_told,omitempty"`
+	ModelNoteOnly    bool            `json:"model_note_only,omitempty"` // aged out of card history, still owed to the model
 }
 
 // Options supplies live dependencies; reload never leaves a stale config or
@@ -60,8 +59,12 @@ type Options struct {
 	// boot reconciliation must not create credentials or a key just to sweep.
 	RecoveryCredentials func() (*credentials.Store, error)
 	Stopped             func(string) (bool, error)
-	Resume              func(Record) error
-	Audit               func(Record, string)
+	// StopChat names the chat whose stop mark is asked beside that of a card's
+	// own session: the root chat the card stands in or, for a card of a task's
+	// run that stands in another chat, the run's own chat. Nil means the root.
+	StopChat func(owner, root string) string
+	Resume   func(Record) error
+	Audit    func(Record, string)
 	// PublishProgram stores a program card's token through the Programs
 	// service, which commits it with the card receipt and starts the account
 	// check (FR-051). It returns the generation the commit created. When it
@@ -137,15 +140,13 @@ func (r *Registry) conflict(rec Record, text string) error {
 
 // Create is called only from the authenticated turn context, not from REST.
 // The server derives agent, account, workspace and root session itself.
-// raisedFrom is the raising turn's provenance as origin strings, stored as
-// Record.RaisedFromOrigin; none leaves the continuation unresolved.
-func (r *Registry) Create(ctx context.Context, sessionID, agentID, chatID, originLabel string, in Input, raisedFrom ...string) (Record, error) {
+func (r *Registry) Create(ctx context.Context, sessionID, agentID, chatID, originLabel string, in Input) (Record, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.createLocked(ctx, sessionID, agentID, chatID, originLabel, in, raisedFrom...)
+	return r.createLocked(ctx, sessionID, agentID, chatID, originLabel, in)
 }
 
-func (r *Registry) createLocked(ctx context.Context, sessionID, agentID, chatID, originLabel string, in Input, raisedFrom ...string) (Record, error) {
+func (r *Registry) createLocked(ctx context.Context, sessionID, agentID, chatID, originLabel string, in Input) (Record, error) {
 	if r.initErr != nil {
 		return Record{}, errors.New("secret requests are unavailable: saved state could not be read")
 	}
@@ -234,9 +235,7 @@ func (r *Registry) createLocked(ctx context.Context, sessionID, agentID, chatID,
 		RequestId: uuid.NewString(), SessionId: sessionID, ActingAgentId: agentID, ActingAgentName: name,
 		Purpose: in.Purpose, Fields: fields, Recipient: display, State: "pending", UpdatedAt: now,
 	}}
-	if len(raisedFrom) > 0 {
-		rec.RaisedFromOrigin = append([]string(nil), raisedFrom...)
-	}
+	rec.RaisedFromOrigin = in.JobOrigin
 	if in.Program != "" {
 		if entry, found, lerr := programs.Lookup(cfg, in.Program); lerr == nil && found {
 			rec.ProgramName = entry.DisplayName
@@ -482,7 +481,7 @@ func (r *Registry) checkRecipientLocked(rec Record) error {
 			return errors.New("session is stopped or unavailable")
 		}
 		if rec.Card.RootSessionId != nil {
-			stopped, err = r.opts.Stopped(*rec.Card.RootSessionId)
+			stopped, err = r.opts.Stopped(r.stopChat(rec))
 			if err != nil || stopped {
 				return errors.New("root session is stopped or unavailable")
 			}
@@ -493,6 +492,16 @@ func (r *Registry) checkRecipientLocked(rec Record) error {
 		return errors.New("secret recipient changed; request a new card")
 	}
 	return nil
+}
+
+// stopChat is the chat whose stop mark counts for rec beside that of its own
+// session. rec has a root session.
+func (r *Registry) stopChat(rec Record) string {
+	root := *rec.Card.RootSessionId
+	if r.opts.StopChat == nil || root == rec.Card.SessionId {
+		return root
+	}
+	return r.opts.StopChat(rec.Card.SessionId, root)
 }
 
 func (r *Registry) refuseLocked(rec Record, reason string) (Record, error) {
@@ -557,7 +566,6 @@ func cloneRecord(rec Record) Record {
 	cloned.Card.Fields = append([]gen.SecretRequestField{}, rec.Card.Fields...) // never null on the wire
 	cloned.Card.ReferenceNames = append([]string(nil), rec.Card.ReferenceNames...)
 	cloned.Card.Recipient.Lines = append([]string(nil), rec.Card.Recipient.Lines...)
-	cloned.RaisedFromOrigin = append([]string(nil), rec.RaisedFromOrigin...)
 	cloned.Recipients = append([]credentials.CardRecipient(nil), rec.Recipients...)
 	for i := range cloned.Recipients {
 		cloned.Recipients[i].Args = append([]string(nil), rec.Recipients[i].Args...)
