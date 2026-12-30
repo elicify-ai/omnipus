@@ -95,7 +95,7 @@ describe('FR-020 — each write ends in one of four outcomes', () => {
   })
 
   it('a 403 with no server message shows the default permission text under the setting and keeps the draft', async () => {
-    const save = vi.fn((_body: unknown) => toWriteResponse(async () => {
+    const save = vi.fn<(body: unknown) => Promise<WriteResponse>>(() => toWriteResponse(async () => {
       throw await ApiError.fromResponse(new Response(null, { status: 403 }))
     }))
     await renderSaveBarWith(save)
