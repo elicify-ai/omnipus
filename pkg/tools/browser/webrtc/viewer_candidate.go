@@ -15,6 +15,9 @@ type viewerPreparedCandidate struct {
 }
 
 func (s *Session) prepareViewerCandidate(ctx, parent context.Context, request *viewerRequestAdmission, prefix, viewerID, sdpOffer string, videoTrack, audioTrack *webrtc.TrackLocalStaticRTP, published *atomic.Pointer[ViewerHandle]) (_ *viewerPreparedCandidate, err error) {
+	if audioTrack == nil {
+		return nil, fmt.Errorf("webrtc: viewer %s: the session has no sound track", prefix)
+	}
 	pc, err := s.buildPeerConnection(s.apiViewer, true) // internet-facing leg: fixed socket + public candidates
 	if err != nil {
 		return nil, fmt.Errorf("webrtc: viewer %s: %w", prefix, err)
@@ -28,16 +31,12 @@ func (s *Session) prepareViewerCandidate(ctx, parent context.Context, request *v
 		senders = append(senders, sender)
 		go s.drainViewerRTCP(prefix, sender)
 	}
-	if audioTrack != nil {
-		if sender, addErr := pc.AddTrack(audioTrack); addErr != nil {
-			_ = pc.Close()
-			return nil, fmt.Errorf("webrtc: viewer %s: add audio track: %w", prefix, addErr)
-		} else {
-			senders = append(senders, sender)
-			go s.drainViewerRTCP(prefix, sender)
-		}
+	if sender, addErr := pc.AddTrack(audioTrack); addErr != nil {
+		_ = pc.Close()
+		return nil, fmt.Errorf("webrtc: viewer %s: add audio track: %w", prefix, addErr)
 	} else {
-		s.logf("%s no audio track yet, answering video-only", prefix)
+		senders = append(senders, sender)
+		go s.drainViewerRTCP(prefix, sender)
 	}
 
 	// pcHandle is minted HERE, before vc is ever published into s.viewers,
