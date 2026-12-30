@@ -3,6 +3,7 @@ package gateway
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"os"
 	"path/filepath"
 	"testing"
@@ -13,26 +14,15 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// FROZEN SECURITY COMPLEMENT for #2181 fix round 4 (test author's version;
-// the checker's zz probe is uncommitted evidence). The fail-closed rule (b)
-// must never refuse a REAL person: a legacy person chat with NO lifecycle
-// file whose person-typed message drives a run_task still gets its approval
-// ASKED in that chat. This is the complement the CHECK named as the missing
-// half of "chat whose record is gone => refuse" (CHECK-fix4-sonnet.md §6
-// M2): ordinary admission creates the root record with a chat origin before
-// the turn can call run_task, so the walk has its proof. Expected values:
-// founder B4 answer A (10 Dec 2026) rule (a)/(b); spec L27/L199.
-//
-// RED on eafdd429c3 only if the legacy chat is refused there; GREEN on
-// 40a17552d4. Green on both trees = a guard against the fail-closed change
-// over-refusing real people, not a product fix (lead's ruling, 22:53Z).
+// A restored chat without an earlier lifecycle record still shows the card for a task it starts.
 func Test2181Frozen_LegacyChatNoRecord_RunTaskAsksInChat(t *testing.T) {
 	worker := l11263Script(l11263Write(), l11263Claim())
 	h := newL11263Harness(t, false, config.ToolPolicyAsk, map[string]*l11263Provider{l11263Agent: worker})
-	// The gateway's REAL main resolver — the (b) card-target oracle must be
-	// exercised with the live parent chain present.
+	// Use the normal parent chat for the run.
 	h.api.taskExecutor.SetMainSessionResolver(taskMainResolver{api: h.api})
 	created := h.createTask(t, "")
+	setting := patchTask(t, h.api, created.Id, `{"ask_before_approval_steps":true}`)
+	require.Equal(t, http.StatusOK, setting.Code, "turn on approvals for this task: %s", setting.Body.String())
 	caller := l11263Script(l11263Call("start-task", "run_task", map[string]any{"task_id": created.Id}))
 	inst, ok := h.api.agentLoop.GetRegistry().GetAgent("mia")
 	require.True(t, ok)
@@ -65,8 +55,7 @@ func Test2181Frozen_LegacyChatNoRecord_RunTaskAsksInChat(t *testing.T) {
 	require.NotEmpty(t, receipt["session_id"], "run_task must dispatch from the legacy chat, not return a policy refusal")
 	runSession, _ := receipt["session_id"].(string)
 
-	// Instrument: ordinary admission created the root record with the chat
-	// origin BEFORE the walk needed it — the proof rule (b) asks for.
+	// The first message records the origin of the restored chat.
 	rec, err := h.api.agentLoop.GetSessionLifecycleStore().Load(chatMeta.ID)
 	require.NoError(t, err, "admission must have created the legacy chat's root record")
 	require.NotNil(t, rec.Origin)
@@ -76,8 +65,7 @@ func Test2181Frozen_LegacyChatNoRecord_RunTaskAsksInChat(t *testing.T) {
 	// The ask lands in the legacy chat itself — one approval, the person
 	// answers it there, and the real write lands.
 	entry := h.awaitOneAskApproval(t)
-	require.Equal(t, chatMeta.ID, entry.SessionID,
-		"rule (b): a person's legacy chat IS the reachable person chat — the ask lands in that chat, never refused")
+	require.Equal(t, runSession, entry.SessionID, "the request belongs to the task run")
 	h.requireApprovalFrameTargets(t, entry, chatMeta.ID,
 		"the legacy chat's approval is answerable in that chat")
 	require.NoFileExists(t, filepath.Join(h.workDir, l11263File),

@@ -387,6 +387,8 @@ async function ensureMutantOrigin(page: Page): Promise<MutantOrigin> {
     .not.toBe(shippedPolicy);
   expect(policies.wrongsource, `the repointed policy must name ${DEAD_ORIGIN}`).toContain(DEAD_ORIGIN);
   mutant = await startMutantOrigin(policies, ext.port);
+  // Wait for the signed-in workspace so leaving the app does not interrupt its startup.
+  await expect(page.getByTestId('workspace-top-bar'), 'the first page loads the signed-in workspace').toBeVisible();
   return mutant;
 }
 

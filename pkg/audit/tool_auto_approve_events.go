@@ -29,8 +29,8 @@ import "context"
 // that the Auto-approve toggle ran WITHOUT prompting a human: no
 // tool.policy.ask.* row exists for that call, so this is the only audit
 // trail an operator has for what Auto let through. A call that Auto instead
-// routed to a prompt (a genuine ask-rule match, a RUNS-IF condition that
-// failed, a destructive/unlabelled MCP tool, ...) keeps its existing
+// routed to a prompt (a genuine ask-rule match, a tool that destroys
+// something for good, a destructive MCP tool, ...) keeps its existing
 // tool.policy.ask.* event family and does NOT also emit this one.
 const EventToolAutoApproved = "tool.auto_approved"
 
@@ -38,19 +38,18 @@ const EventToolAutoApproved = "tool.auto_approved"
 //
 //   - tool is the tool name Auto ran (e.g. "read_file", "send_message").
 //   - class is the caller's AutoApproveClass verdict for this call, as a
-//     string (e.g. "runs", "runs_if_args") — pkg/audit intentionally has no
+//     string (e.g. "runs", "mcp_not_destructive") — pkg/audit intentionally has no
 //     dependency on pkg/tools' AutoApproveClass type, so the caller passes
 //     its already-stringified classifier result.
 //   - reason is a short, human-readable explanation of why THIS call
 //     qualified (SEC-17 explainability; also carried on Entry.PolicyRule so
 //     it is searchable the same way every other policy_rule value is).
 //     Optional — omitted from Details when empty.
-//   - paths is the set of filesystem paths (if any) the RUNS-IF check
-//     resolved and approved for this call (ADR-092 §5.2's J2 workspace
-//     rule) — e.g. a resolved read_file/write_file target. Optional —
-//     omitted from Details when empty. Never includes file CONTENTS or any
-//     other argument value: this event records what was approved and why,
-//     not the payload the tool then acted on.
+//   - paths is the set of filesystem paths the decision was about.
+//     Optional, omitted from Details when empty; the Auto table decides by
+//     tool and passes none. Never includes file CONTENTS or any other
+//     argument value: this event records what was approved and why, not the
+//     payload the tool then acted on.
 //   - kernelSandbox records whether a kernel sandbox (Landlock/Seatbelt) was
 //     enforcing for spawned children at the moment this call was
 //     auto-approved [2026-09-24, founder decision]: Auto no longer requires
