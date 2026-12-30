@@ -1,0 +1,1304 @@
+package agent
+
+// B6–B9 (#2486): exits, terminal receipts, sibling faults, saving guards and
+// browser_steps barriers. Expected values come from
+// docs/internal/specs/2486-tool-calls-together.md, sections "Exits and terminal
+// receipts" and "Saving", and BDD rows B6–B9. Real tools, real dispatch,
+// policy, receipts, transcript saving and replay; only the model answer and
+// the HTTP server outside the machine are scripted.
+
+import (
+	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/elicify-ai/omnipus/pkg/agent/testutil"
+	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/providers"
+	"github.com/elicify-ai/omnipus/pkg/session"
+	systools "github.com/elicify-ai/omnipus/pkg/sysagent/tools"
+	"github.com/elicify-ai/omnipus/pkg/testseam"
+	"github.com/elicify-ai/omnipus/pkg/tools"
+)
+
+// togetherPollStep is how often a test checks whether a captured event arrived.
+const togetherPollStep = 5 * time.Millisecond
+
+// ---------------------------------------------------------------------------
+// Event capture for exits (start, end, error and turn end in one ordered list)
+// ---------------------------------------------------------------------------
+
+type togetherExitEvent struct {
+	kind       EventKind
+	id         string
+	tool       string
+	result     string
+	isError    bool
+	cancelled  bool
+	errPayload ErrorPayload
+	turnStatus TurnEndStatus
+}
+
+type togetherExitCapture struct {
+	mu     sync.Mutex
+	events []togetherExitEvent
+	notify chan struct{}
+}
+
+func newTogetherExitCapture(t *testing.T, al *AgentLoop) *togetherExitCapture {
+	t.Helper()
+	c := &togetherExitCapture{notify: make(chan struct{}, 1)}
+	al.SetEventSyncTap(func(evt Event) {
+		var row togetherExitEvent
+		row.kind = evt.Kind
+		switch p := evt.Payload.(type) {
+		case ToolExecStartPayload:
+			row.id, row.tool = string(p.ToolCallID), p.Tool
+		case ToolExecEndPayload:
+			row.id, row.tool, row.result = string(p.ToolCallID), p.Tool, p.Result
+			row.isError, row.cancelled = p.IsError, p.Cancelled
+		case ErrorPayload:
+			row.errPayload = p
+		case TurnEndPayload:
+			row.turnStatus = p.Status
+		}
+		c.mu.Lock()
+		c.events = append(c.events, row)
+		c.mu.Unlock()
+		select {
+		case c.notify <- struct{}{}:
+		default:
+		}
+	})
+	t.Cleanup(func() { al.SetEventSyncTap(nil) })
+	return c
+}
+
+func (c *togetherExitCapture) snapshot() []togetherExitEvent {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]togetherExitEvent(nil), c.events...)
+}
+
+func (c *togetherExitCapture) waitFor(t *testing.T, what string, pred func(togetherExitEvent) bool, timeout time.Duration) togetherExitEvent {
+	t.Helper()
+	deadline := time.NewTimer(timeout)
+	defer deadline.Stop()
+	for {
+		for _, e := range c.snapshot() {
+			if pred(e) {
+				return e
+			}
+		}
+		select {
+		case <-c.notify:
+		case <-deadline.C:
+			t.Fatalf("timed out waiting for %s; events: %s", what, togetherExitEventsString(c.snapshot()))
+		}
+	}
+}
+
+func (c *togetherExitCapture) has(kind EventKind, id string) bool {
+	for _, e := range c.snapshot() {
+		if e.kind == kind && e.id == id {
+			return true
+		}
+	}
+	return false
+}
+
+func togetherExitIndex(events []togetherExitEvent, kind EventKind, id string) int {
+	for i, e := range events {
+		if e.kind == kind && e.id == id {
+			return i
+		}
+	}
+	return -1
+}
+
+func togetherExitCount(events []togetherExitEvent, kind EventKind, id string) int {
+	n := 0
+	for _, e := range events {
+		if e.kind == kind && e.id == id {
+			n++
+		}
+	}
+	return n
+}
+
+func togetherExitEventsString(events []togetherExitEvent) string {
+	parts := make([]string, 0, len(events))
+	for _, e := range events {
+		switch e.kind {
+		case EventKindToolExecStart:
+			parts = append(parts, "start:"+e.id)
+		case EventKindToolExecEnd:
+			parts = append(parts, "end:"+e.id)
+		case EventKindError:
+			parts = append(parts, "error:"+e.errPayload.Stage)
+		case EventKindTurnEnd:
+			parts = append(parts, "turn-end:"+string(e.turnStatus))
+		default:
+			parts = append(parts, e.kind.String())
+		}
+	}
+	return "[" + strings.Join(parts, ", ") + "]"
+}
+
+// ---------------------------------------------------------------------------
+// HTTP gate server and transcript blocker for these rows
+// ---------------------------------------------------------------------------
+
+// togetherFetchGateServer serves each path through the gate. A path listed in
+// ignoreCancel waits only for its release channel, so a hard cut cannot end
+// the body — that is the stuck body the exit rows need.
+func togetherFetchGateServer(t *testing.T, gate *togetherGate, markers map[string]string, ignoreCancel map[string]bool) *httptest.Server {
+	t.Helper()
+	mux := http.NewServeMux()
+	for path, marker := range markers {
+		p, m := path, marker
+		mux.HandleFunc(p, func(w http.ResponseWriter, r *http.Request) {
+			gate.arrive(p)
+			defer gate.leave(p)
+			if ignoreCancel[p] {
+				<-gate.release[p]
+			} else {
+				gate.holdContext(r.Context(), p)
+			}
+			if m == "" {
+				http.Error(w, "server error for "+p, http.StatusInternalServerError)
+				return
+			}
+			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+			_, _ = io.WriteString(w, m)
+		})
+	}
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+	return server
+}
+
+// togetherBlockTranscript replaces the session transcript file with a
+// directory so every write against it fails, preserving the real bytes by
+// rename and restoring them in cleanup. It works whether or not a transcript
+// file existed yet.
+func togetherBlockTranscript(t *testing.T, store *session.UnifiedStore, sid string) (string, func()) {
+	t.Helper()
+	path := filepath.Join(store.BaseDir(), sid, "transcript.jsonl")
+	backupDir := t.TempDir()
+	backup := filepath.Join(backupDir, "saved-transcript")
+	existed := true
+	if err := os.Rename(path, backup); err != nil {
+		existed = false
+	}
+	require.NoError(t, os.Mkdir(path, 0o700))
+	var once sync.Once
+	restore := func() {
+		once.Do(func() {
+			require.NoError(t, os.Rename(path, filepath.Join(backupDir, "blocked-directory")))
+			if existed {
+				require.NoError(t, os.Rename(backup, path))
+			}
+		})
+	}
+	t.Cleanup(restore)
+	return path, restore
+}
+
+func togetherWaitError(t *testing.T, c *togetherExitCapture, stage string, timeout time.Duration) ErrorPayload {
+	t.Helper()
+	e := c.waitFor(t, "visible save error with stage "+stage, func(ev togetherExitEvent) bool {
+		return ev.kind == EventKindError && ev.errPayload.Stage == stage
+	}, timeout)
+	return e.errPayload
+}
+
+func togetherSavedCallCounts(t *testing.T, store *session.UnifiedStore, sid string) map[string]int {
+	t.Helper()
+	calls, err := readTogetherToolCalls(store, sid)
+	require.NoError(t, err, "saved transcript must be readable")
+	counts := map[string]int{}
+	for _, c := range calls {
+		counts[string(c.ID)]++
+	}
+	return counts
+}
+
+func togetherSavedStatus(t *testing.T, store *session.UnifiedStore, sid, id string) (string, int) {
+	t.Helper()
+	calls, err := readTogetherToolCalls(store, sid)
+	require.NoError(t, err, "saved transcript must be readable")
+	var statuses []string
+	for _, c := range calls {
+		if string(c.ID) == id {
+			statuses = append(statuses, c.Status)
+		}
+	}
+	if len(statuses) == 0 {
+		return "", 0
+	}
+	return statuses[len(statuses)-1], len(statuses)
+}
+
+// ---------------------------------------------------------------------------
+// B6 — new message or polite Stop while two bodies meet (RED)
+// ---------------------------------------------------------------------------
+
+// TestToolCallsTogether_SteerAndPoliteStop covers B6: two admitted bodies
+// meet, a new message or polite Stop arrives, no new body starts, admitted
+// results settle, reserved-only slots close, steering resumes after
+// settlement, and Stop completes only after the last tool end.
+func TestToolCallsTogether_SteerAndPoliteStop(t *testing.T) {
+	t.Run("a new message skips reserved slots and resumes after settlement", func(t *testing.T) {
+		togetherSteerOrPoliteStop(t, false)
+	})
+	t.Run("a polite Stop closes reserved slots and ends after the last tool end", func(t *testing.T) {
+		togetherSteerOrPoliteStop(t, true)
+	})
+}
+
+func togetherSteerOrPoliteStop(t *testing.T, stop bool) {
+	stopTest := stop
+	if stopTest {
+		lateHardCut(t)
+	}
+	const (
+		callA     = "exit-b6-a"
+		callB     = "exit-b6-b"
+		callC     = "exit-b6-c"
+		pathA     = "/b6-a"
+		pathB     = "/b6-b"
+		markerA   = "B6-BODY-A-2486"
+		markerB   = "B6-BODY-B-2486"
+		steerText = "TOGETHER-B6-NEW-MESSAGE-2486"
+	)
+	gate := newTogetherGate(pathA, pathB)
+	t.Cleanup(gate.releaseAll)
+	server := togetherFetchGateServer(t, gate, map[string]string{pathA: markerA, pathB: markerB}, nil)
+
+	probe := newTogetherProbeTool("together_b6_ordered_2486", nil)
+	provider := testutil.NewScenario().WithToolCalls([]providers.ToolCall{
+		togetherFetchCall(callA, server.URL+pathA),
+		togetherFetchCall(callB, server.URL+pathB),
+		autoToolCall(callC, probe.Name(), `{}`),
+	}).WithText("turn done after the tools")
+	al := newRepeatStopLoop(t, provider)
+	registerTogetherFetchTool(t, al)
+	al.RegisterTool(probe)
+	allowToolsForAllAgents(t, al, "fetch_url", probe.Name())
+	evCap := newTogetherExitCapture(t, al)
+
+	turn := startTogetherTranscriptTurn(t, al, nil, nil)
+	entered, ok := waitTogetherPaths(gate, []string{pathA, pathB}, togetherOverlapWait)
+	if !ok {
+		gate.releaseAll()
+		turn.wait(togetherSettleWait)
+		require.Failf(t, "two bodies must meet before steering or Stop",
+			"expected fetch bodies %s and %s open at once at the HTTP server; bodies entered before the wait expired: %v (a serial turn never starts the second body while the first is held)",
+			pathA, pathB, entered)
+		return
+	}
+
+	if !stopTest {
+		require.NoError(t, al.Steer(providers.Message{Role: "user", Content: steerText}),
+			"enqueue the new message while both bodies are held")
+		gate.releaseOne(pathA)
+		gate.releaseOne(pathB)
+		require.True(t, turn.wait(togetherSettleWait), "the turn completes after the bodies settle and the message is handled")
+		require.NoError(t, turn.err, "steering resumes the turn without failing it")
+	} else {
+		require.True(t, pressStop(al), "Stop is accepted while both bodies are held")
+		select {
+		case <-turn.done:
+			t.Fatalf("the turn ended while both bodies were still held; Stop must complete only after the last tool end")
+		case <-time.After(togetherAbsenceWindow):
+		}
+		gate.releaseOne(pathA)
+		evCap.waitFor(t, "end of the first body", func(e togetherExitEvent) bool {
+			return e.kind == EventKindToolExecEnd && e.id == callA
+		}, togetherSettleWait)
+		select {
+		case <-turn.done:
+			t.Fatalf("the turn ended after the first body while the second body was still held")
+		case <-time.After(togetherAbsenceWindow):
+		}
+		require.False(t, evCap.has(EventKindToolExecEnd, callB), "the second held body has not ended yet")
+		gate.releaseOne(pathB)
+		require.True(t, turn.wait(togetherSettleWait), "the turn completes after the last body settles")
+	}
+
+	calls, _, _ := probe.snapshot()
+	assert.Zero(t, calls, "no new body starts after the new message or Stop: the ordered call behind the held bodies never enters its body")
+
+	events := evCap.snapshot()
+	endA := togetherExitIndex(events, EventKindToolExecEnd, callA)
+	endB := togetherExitIndex(events, EventKindToolExecEnd, callB)
+	require.GreaterOrEqual(t, endA, 0, "the first admitted body must settle with an end receipt; events: %s", togetherExitEventsString(events))
+	require.GreaterOrEqual(t, endB, 0, "the second admitted body must settle with an end receipt; events: %s", togetherExitEventsString(events))
+	assert.Less(t, endA, endB, "admitted bodies settle in reply order; events: %s", togetherExitEventsString(events))
+	endEventA := events[endA]
+	endEventB := events[endB]
+	assert.False(t, endEventA.isError, "the first body settled without error: %s", endEventA.result)
+	assert.False(t, endEventB.isError, "the second body settled without error: %s", endEventB.result)
+	assert.Contains(t, endEventA.result, markerA, "the first body's own result is kept")
+	assert.Contains(t, endEventB.result, markerB, "the second body's own result is kept")
+	turnEnd := togetherExitIndex(events, EventKindTurnEnd, "")
+	assert.Greater(t, turnEnd, endB, "the turn end comes after the last tool end; events: %s", togetherExitEventsString(events))
+
+	statusC, countC := togetherSavedStatus(t, turn.store, turn.sid, callC)
+	assert.Equal(t, 1, countC, "the reserved-only slot gets exactly one saved receipt")
+	if stopTest {
+		assert.Equal(t, "cancelled", statusC, "a reserved-only call closed by Stop gets a cancelled end, no body")
+		assert.Equal(t, 1, provider.CallCount(), "a stopped turn makes no further model request")
+	} else {
+		assert.Equal(t, "skipped", statusC, "a reserved-only call closed by a new message gets a skipped end, no body")
+		require.Equal(t, 2, provider.CallCount(), "the turn asks the model once more after settlement with the new message")
+		last := provider.LastMessages()
+		hasSteer, hasSkip, hasA, hasB := false, false, false, false
+		for _, m := range last {
+			if m.Role == "user" && strings.Contains(m.Content, steerText) {
+				hasSteer = true
+			}
+			if m.Role == "tool" {
+				switch m.ToolCallID {
+				case callC:
+					hasSkip = m.Content == "Skipped due to queued user message."
+				case callA:
+					hasA = strings.Contains(m.Content, markerA)
+				case callB:
+					hasB = strings.Contains(m.Content, markerB)
+				}
+			}
+		}
+		assert.True(t, hasSteer, "the new message reaches the model after settlement")
+		assert.True(t, hasSkip, "the model receives one protocol skip result for the reserved-only call")
+		assert.True(t, hasA, "the model sees the first settled result")
+		assert.True(t, hasB, "the model sees the second settled result")
+	}
+}
+
+// ---------------------------------------------------------------------------
+// B7 — hard cut, late result and failed claimed write (RED)
+// ---------------------------------------------------------------------------
+
+// TestToolCallsTogether_HardCutAndLateResult covers B7: settlement and the
+// hard cut race in both winner orders; one saved end per started ID in reply
+// order; no late output; Stop completes without waiting on a stuck body; a
+// failed claimed write gives a visible save error.
+func TestToolCallsTogether_HardCutAndLateResult(t *testing.T) {
+	t.Run("settlement wins before the hard cut", func(t *testing.T) {
+		togetherHardCutCase(t, true)
+	})
+	t.Run("hard cut wins while a body sticks", func(t *testing.T) {
+		togetherHardCutCase(t, false)
+	})
+	t.Run("a failed claimed end write ends Stop with a visible save error", togetherFailedClaimedEndWrite)
+}
+
+func togetherHardCutCase(t *testing.T, settleWins bool) {
+	oldHard, oldDetach := cancelHardAbortDelay, cancelDetachDelay
+	cancelDetachDelay = 200 * time.Millisecond
+	if settleWins {
+		cancelHardAbortDelay = 2 * time.Second
+	} else {
+		cancelHardAbortDelay = 150 * time.Millisecond
+	}
+	t.Cleanup(func() {
+		cancelHardAbortDelay, cancelDetachDelay = oldHard, oldDetach
+	})
+
+	const (
+		callA   = "exit-b7-a"
+		callB   = "exit-b7-b"
+		pathA   = "/b7-a"
+		pathB   = "/b7-b"
+		markerA = "B7-BODY-A-2486"
+		markerB = "B7-BODY-B-2486"
+	)
+	gate := newTogetherGate(pathA, pathB)
+	t.Cleanup(gate.releaseAll)
+	server := togetherFetchGateServer(t, gate, map[string]string{pathA: markerA, pathB: markerB},
+		map[string]bool{pathA: true, pathB: true})
+
+	provider := testutil.NewScenario().WithToolCalls([]providers.ToolCall{
+		togetherFetchCall(callA, server.URL+pathA),
+		togetherFetchCall(callB, server.URL+pathB),
+	}).WithText("late model answer that must not be requested")
+	al := newRepeatStopLoop(t, provider)
+	registerTogetherFetchTool(t, al)
+	evCap := newTogetherExitCapture(t, al)
+
+	turn := startTogetherTranscriptTurn(t, al, nil, nil)
+	entered, ok := waitTogetherPaths(gate, []string{pathA, pathB}, togetherOverlapWait)
+	if !ok {
+		gate.releaseAll()
+		turn.wait(togetherSettleWait)
+		require.Failf(t, "two bodies must meet before the hard cut",
+			"expected fetch bodies %s and %s open at once at the HTTP server; bodies entered before the wait expired: %v (a serial turn never starts the second body while the first is held)",
+			pathA, pathB, entered)
+		return
+	}
+	require.True(t, pressStop(al), "Stop is accepted while both bodies are held")
+
+	if settleWins {
+		gate.releaseOne(pathA)
+		gate.releaseOne(pathB)
+		require.True(t, turn.wait(togetherSettleWait), "both bodies settle inside the grace period and the turn ends")
+		events := evCap.snapshot()
+		endA := togetherExitIndex(events, EventKindToolExecEnd, callA)
+		endB := togetherExitIndex(events, EventKindToolExecEnd, callB)
+		require.GreaterOrEqual(t, endA, 0, "first body has one end: %s", togetherExitEventsString(events))
+		require.GreaterOrEqual(t, endB, 0, "second body has one end: %s", togetherExitEventsString(events))
+		assert.Less(t, endA, endB, "ends stay in reply order: %s", togetherExitEventsString(events))
+		assert.Equal(t, 1, togetherExitCount(events, EventKindToolExecEnd, callA), "one saved end for the first started ID")
+		assert.Equal(t, 1, togetherExitCount(events, EventKindToolExecEnd, callB), "one saved end for the second started ID")
+		assert.Equal(t, 1, provider.CallCount(), "no model request follows the stopped tool results")
+		assert.Equal(t, 1, togetherSavedCallCounts(t, turn.store, turn.sid)[callA], "saved transcript keeps one record per started ID")
+		assert.Equal(t, 1, togetherSavedCallCounts(t, turn.store, turn.sid)[callB], "saved transcript keeps one record per started ID")
+		return
+	}
+
+	// Hard cut wins: neither body is released; Stop must finish without them.
+	require.True(t, turn.wait(togetherSettleWait), "Stop completes after the hard cut without waiting for the two stuck bodies")
+	enteredNow, finishedNow, active, maxActive := gate.snapshot()
+	assert.Len(t, enteredNow, 2, "both bodies entered the HTTP server")
+	assert.Len(t, finishedNow, 0, "neither stuck body has returned")
+	assert.Equal(t, 2, active, "both stuck bodies are still open inside the HTTP server when Stop completes")
+	assert.Equal(t, 2, maxActive, "both bodies were open at once before the hard cut")
+	events := evCap.snapshot()
+	endA := togetherExitIndex(events, EventKindToolExecEnd, callA)
+	endB := togetherExitIndex(events, EventKindToolExecEnd, callB)
+	require.GreaterOrEqual(t, endA, 0, "the first started ID gets an end after the hard cut: %s", togetherExitEventsString(events))
+	require.GreaterOrEqual(t, endB, 0, "the second started ID gets an end after the hard cut: %s", togetherExitEventsString(events))
+	assert.Less(t, endA, endB, "unclaimed ends are written in reply order: %s", togetherExitEventsString(events))
+	assert.Equal(t, 1, togetherExitCount(events, EventKindToolExecEnd, callA), "exactly one end for the first ID")
+	assert.Equal(t, 1, togetherExitCount(events, EventKindToolExecEnd, callB), "exactly one end for the second ID")
+	assert.Equal(t, 1, provider.CallCount(), "no model request after the hard cut")
+	for _, id := range []string{callA, callB} {
+		status, n := togetherSavedStatus(t, turn.store, turn.sid, id)
+		assert.Equal(t, 1, n, "one saved end for %s", id)
+		assert.NotEqual(t, "running", status, "the saved end for %s is terminal", id)
+	}
+	beforeEvents := len(events)
+	path := filepath.Join(turn.store.BaseDir(), turn.sid, "transcript.jsonl")
+	beforeBytes, err := os.ReadFile(path)
+	require.NoError(t, err)
+
+	// Release the late bodies: their results must not publish or be saved.
+	gate.releaseAll()
+	for _, p := range []string{pathA, pathB} {
+		_, finished := waitTogetherFinishedPath(gate, p, togetherSettleWait)
+		require.True(t, finished, "cleanup: late body %s returned after release", p)
+	}
+	<-time.After(togetherAbsenceWindow)
+	afterBytes, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, string(beforeBytes), string(afterBytes), "a late body result must not change the saved transcript")
+	assert.Equal(t, beforeEvents, len(evCap.snapshot()), "a late body result must not publish an event")
+	assert.Equal(t, 1, provider.CallCount(), "a late body result must not request the model")
+}
+
+func togetherFailedClaimedEndWrite(t *testing.T) {
+	oldHard, oldDetach := cancelHardAbortDelay, cancelDetachDelay
+	cancelHardAbortDelay, cancelDetachDelay = 400*time.Millisecond, 200*time.Millisecond
+	t.Cleanup(func() { cancelHardAbortDelay, cancelDetachDelay = oldHard, oldDetach })
+
+	const (
+		callA   = "exit-b7-fail-a"
+		callB   = "exit-b7-fail-b"
+		pathA   = "/b7-fail-a"
+		pathB   = "/b7-fail-b"
+		markerA = "B7-CLAIM-A-2486"
+		markerB = "B7-CLAIM-B-2486"
+	)
+	gate := newTogetherGate(pathA, pathB)
+	t.Cleanup(gate.releaseAll)
+	server := togetherFetchGateServer(t, gate, map[string]string{pathA: markerA, pathB: markerB},
+		map[string]bool{pathA: true, pathB: true})
+
+	provider := testutil.NewScenario().WithToolCalls([]providers.ToolCall{
+		togetherFetchCall(callA, server.URL+pathA),
+		togetherFetchCall(callB, server.URL+pathB),
+	}).WithText("late model answer")
+	al := newRepeatStopLoop(t, provider)
+	registerTogetherFetchTool(t, al)
+	evCap := newTogetherExitCapture(t, al)
+
+	turn := startTogetherTranscriptTurn(t, al, nil, nil)
+	entered, ok := waitTogetherPaths(gate, []string{pathA, pathB}, togetherOverlapWait)
+	if !ok {
+		gate.releaseAll()
+		turn.wait(togetherSettleWait)
+		require.Failf(t, "two bodies must meet before the failed claimed write",
+			"expected fetch bodies %s and %s open at once at the HTTP server; bodies entered before the wait expired: %v",
+			pathA, pathB, entered)
+		return
+	}
+
+	path := filepath.Join(turn.store.BaseDir(), turn.sid, "transcript.jsonl")
+	beforeBytes, err := os.ReadFile(path)
+	require.NoError(t, err, "SETUP: both start receipts are written before the bodies entered")
+	_, restore := togetherBlockTranscript(t, turn.store, turn.sid)
+
+	require.True(t, pressStop(al), "Stop is accepted while both bodies are held")
+	gate.releaseOne(pathA)
+	_ = togetherWaitError(t, evCap, "session_save", togetherSettleWait)
+	require.True(t, turn.wait(togetherSettleWait), "Stop ends with the visible save error without waiting forever")
+	restore()
+
+	afterBytes, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, string(beforeBytes), string(afterBytes),
+		"the failed claimed end write leaves the saved prefix unchanged: no missing or duplicate end claim")
+	assert.Equal(t, 1, provider.CallCount(), "no model request after the failed claimed write")
+	events := evCap.snapshot()
+	assert.Equal(t, 0, togetherExitCount(events, EventKindToolExecEnd, callA),
+		"no fabricated end was published for the write that failed; events: %s", togetherExitEventsString(events))
+	gate.releaseAll()
+}
+
+// ---------------------------------------------------------------------------
+// B8 — exit-table outcomes: sibling faults (RED) and save/exit guards
+// ---------------------------------------------------------------------------
+
+type togetherBeforeAbortHook struct {
+	tool    string
+	argPart string
+	fired   chan struct{}
+	once    sync.Once
+}
+
+func (h *togetherBeforeAbortHook) BeforeTool(_ context.Context, call *ToolCallHookRequest) (*ToolCallHookRequest, HookDecision, error) {
+	if call.Tool == h.tool {
+		if u, _ := call.Arguments["url"].(string); strings.Contains(u, h.argPart) {
+			h.once.Do(func() { close(h.fired) })
+			return call, HookDecision{Action: HookActionAbortTurn, Reason: "together before-hook abort"}, nil
+		}
+	}
+	return call, HookDecision{Action: HookActionContinue}, nil
+}
+
+func (h *togetherBeforeAbortHook) AfterTool(_ context.Context, result *ToolResultHookResponse) (*ToolResultHookResponse, HookDecision, error) {
+	return result, HookDecision{Action: HookActionContinue}, nil
+}
+
+type togetherAfterAbortHook struct {
+	tool    string
+	argPart string
+	fired   chan struct{}
+	once    sync.Once
+}
+
+func (h *togetherAfterAbortHook) BeforeTool(_ context.Context, call *ToolCallHookRequest) (*ToolCallHookRequest, HookDecision, error) {
+	return call, HookDecision{Action: HookActionContinue}, nil
+}
+
+func (h *togetherAfterAbortHook) AfterTool(_ context.Context, result *ToolResultHookResponse) (*ToolResultHookResponse, HookDecision, error) {
+	if result.Tool == h.tool {
+		if u, _ := result.Arguments["url"].(string); strings.Contains(u, h.argPart) {
+			h.once.Do(func() { close(h.fired) })
+			return result, HookDecision{Action: HookActionAbortTurn, Reason: "together after-hook abort"}, nil
+		}
+	}
+	return result, HookDecision{Action: HookActionContinue}, nil
+}
+
+type togetherParkTool struct{ tools.BaseTool }
+
+func (p *togetherParkTool) Name() string           { return "together_park_2486" }
+func (p *togetherParkTool) Description() string    { return "park test tool for #2486 exit rows" }
+func (p *togetherParkTool) Scope() tools.ToolScope { return tools.ScopeGeneral }
+func (p *togetherParkTool) Parameters() map[string]any {
+	return map[string]any{"type": "object", "properties": map[string]any{}}
+}
+func (p *togetherParkTool) Execute(_ context.Context, _ map[string]any) *tools.ToolResult {
+	return &tools.ToolResult{ForLLM: "parked question for the person", ParksTurn: true}
+}
+
+// TestToolCallsTogether_ExitOutcomes covers B8.
+func TestToolCallsTogether_ExitOutcomes(t *testing.T) {
+	t.Run("sibling body error runs while the other body is held", togetherSiblingBodyError)
+	t.Run("sibling body panic runs while the other body is held", togetherSiblingBodyPanic)
+	t.Run("before-hook abort fires while the other body is held", togetherSiblingBeforeHookAbort)
+	t.Run("after-hook abort fires while the other body is held", togetherSiblingAfterHookAbort)
+	t.Run("full-window exit cancels the held sibling", togetherSiblingFullWindowExit)
+	t.Run("ordinary completion sends TurnEnd after the last tool end", togetherOrdinaryCompletionOrder)
+	t.Run("parked tool ends the turn after its end and starts no later call", togetherParkedCompletionOrder)
+	t.Run("failed start write shows a save error and still runs the call", togetherFailedStartWriteStillRuns)
+	t.Run("failed end write keeps the saved prefix unchanged", togetherFailedEndWriteKeepsPrefix)
+	t.Run("orphan start after restart reloads interrupted without rerun", togetherOrphanStartInterrupted)
+}
+
+func togetherSiblingBodyError(t *testing.T) {
+	const (
+		callA = "exit-b8-err-a"
+		callB = "exit-b8-err-b"
+		pathA = "/b8-err-a"
+		pathB = "/b8-err-b"
+	)
+	gate := newTogetherGate(pathA, pathB)
+	t.Cleanup(gate.releaseAll)
+	// A is held; B answers 500 so its body errors.
+	server := togetherFetchGateServer(t, gate, map[string]string{pathA: "B8-ERR-A-2486", pathB: ""}, nil)
+
+	provider := testutil.NewScenario().WithToolCalls([]providers.ToolCall{
+		togetherFetchCall(callA, server.URL+pathA),
+		togetherFetchCall(callB, server.URL+pathB),
+	}).WithText("turn done after the error")
+	al := newRepeatStopLoop(t, provider)
+	registerTogetherFetchTool(t, al)
+	evCap := newTogetherExitCapture(t, al)
+
+	turn := startTogetherTranscriptTurn(t, al, nil, nil)
+	entered, ok := waitTogetherPaths(gate, []string{pathA, pathB}, togetherOverlapWait)
+	if !ok {
+		gate.releaseAll()
+		turn.wait(togetherSettleWait)
+		require.Failf(t, "sibling bodies must meet before the error",
+			"expected fetch bodies %s and %s open at once; bodies entered before the wait expired: %v", pathA, pathB, entered)
+		return
+	}
+	evCap.waitFor(t, "the failing sibling's end", func(e togetherExitEvent) bool {
+		return e.kind == EventKindToolExecEnd && e.id == callB
+	}, togetherSettleWait)
+	assert.False(t, evCap.has(EventKindToolExecEnd, callA), "the held sibling is still open when the failing sibling settles")
+	endB, _ := togetherEndEventExit(evCap.snapshot(), callB)
+	assert.True(t, endB.isError, "the failing sibling ends as an error: %s", endB.result)
+	gate.releaseOne(pathA)
+	require.True(t, turn.wait(togetherSettleWait), "the independent held call still finishes after the sibling error")
+	require.NoError(t, turn.err)
+	events := evCap.snapshot()
+	endA := togetherExitIndex(events, EventKindToolExecEnd, callA)
+	require.GreaterOrEqual(t, endA, 0, "the held call has an end: %s", togetherExitEventsString(events))
+	assert.False(t, events[endA].isError, "the held call succeeds independently: %s", events[endA].result)
+	assert.Contains(t, events[endA].result, "B8-ERR-A-2486", "the held call keeps its own result")
+	assert.Equal(t, 2, provider.CallCount(), "independent calls continue to the model after the sibling error")
+}
+
+func togetherEndEventExit(events []togetherExitEvent, id string) (togetherExitEvent, bool) {
+	for _, e := range events {
+		if e.kind == EventKindToolExecEnd && e.id == id {
+			return e, true
+		}
+	}
+	return togetherExitEvent{}, false
+}
+
+func togetherSiblingBodyPanic(t *testing.T) {
+	const (
+		callA = "exit-b8-panic-a"
+		callB = "exit-b8-panic-b"
+		pathA = "/b8-panic-a"
+	)
+	gate := newTogetherGate(pathA)
+	t.Cleanup(gate.releaseAll)
+	server := togetherFetchGateServer(t, gate, map[string]string{pathA: "B8-PANIC-A-2486"}, nil)
+
+	provider := testutil.NewScenario().WithToolCalls([]providers.ToolCall{
+		togetherFetchCall(callA, server.URL+pathA),
+		autoToolCall(callB, "run_doctor", `{}`),
+	}).WithText("turn done after the panic")
+	al := newRepeatStopLoop(t, provider)
+	registerTogetherFetchTool(t, al)
+	al.RegisterTool(systools.NewDoctorRunTool(&systools.Deps{GetCfg: func() *config.Config {
+		panic("together B8 sibling body panic 2486")
+	}}))
+	allowToolsForAllAgents(t, al, "fetch_url", "run_doctor")
+	evCap := newTogetherExitCapture(t, al)
+
+	turn := startTogetherTranscriptTurn(t, al, nil, nil)
+	// Overlap proof: the panicking body runs and ends while the fetch body is
+	// still held open at the server.
+	entered := false
+	select {
+	case <-gate.enteredC:
+		entered = true
+	case <-time.After(togetherOverlapWait):
+	}
+	if !entered {
+		gate.releaseAll()
+		turn.wait(togetherSettleWait)
+		require.Failf(t, "panicking sibling must meet the held fetch body",
+			"expected the fetch body %s to be open while the panicking sibling %s runs; no fetch body entered within %s (a serial turn reaches the panic only after the held body finishes)",
+			pathA, callB, togetherOverlapWait)
+		return
+	}
+	deadline := time.Now().Add(togetherOverlapWait)
+	for !evCap.has(EventKindToolExecEnd, callB) && time.Now().Before(deadline) {
+		time.Sleep(togetherPollStep)
+	}
+	if !evCap.has(EventKindToolExecEnd, callB) {
+		gate.releaseAll()
+		turn.wait(togetherSettleWait)
+		require.Failf(t, "calls in one answer must run together",
+			"expected the panicking sibling %s to finish while the fetch body %s was still open at the server; events: %s (a serial turn reaches the panic only after the held body finishes)",
+			callB, pathA, togetherExitEventsString(evCap.snapshot()))
+		return
+	}
+	endB, _ := togetherEndEventExit(evCap.snapshot(), callB)
+	assert.True(t, endB.isError, "a body panic is caught and reported as one failed call: %s", endB.result)
+	assert.False(t, evCap.has(EventKindToolExecEnd, callA), "the held sibling is still open when the panic is caught")
+	gate.releaseOne(pathA)
+	require.True(t, turn.wait(togetherSettleWait), "the independent call still finishes after the sibling panic")
+	events := evCap.snapshot()
+	endA := togetherExitIndex(events, EventKindToolExecEnd, callA)
+	require.GreaterOrEqual(t, endA, 0, "the held call has an end: %s", togetherExitEventsString(events))
+	assert.Contains(t, events[endA].result, "B8-PANIC-A-2486", "the held call keeps its own result")
+	assert.Equal(t, 2, provider.CallCount(), "independent calls continue to the model after the sibling panic")
+}
+
+func togetherSiblingBeforeHookAbort(t *testing.T) {
+	const (
+		callA = "exit-b8-before-a"
+		callB = "exit-b8-before-b"
+		pathA = "/b8-before-a"
+		pathB = "/b8-before-b"
+	)
+	gate := newTogetherGate(pathA, pathB)
+	t.Cleanup(gate.releaseAll)
+	server := togetherFetchGateServer(t, gate, map[string]string{pathA: "B8-BEFORE-A-2486", pathB: "B8-BEFORE-B-2486"}, nil)
+
+	provider := testutil.NewScenario().WithToolCalls([]providers.ToolCall{
+		togetherFetchCall(callA, server.URL+pathA),
+		togetherFetchCall(callB, server.URL+pathB),
+	}).WithText("must not be requested after the abort")
+	al := newRepeatStopLoop(t, provider)
+	registerTogetherFetchTool(t, al)
+	evCap := newTogetherExitCapture(t, al)
+	hook := &togetherBeforeAbortHook{tool: "fetch_url", argPart: pathB, fired: make(chan struct{})}
+	require.NoError(t, al.MountHook(NamedHook("together-before-abort", hook)))
+
+	turn := startTogetherTranscriptTurn(t, al, nil, nil)
+	entered := false
+	select {
+	case <-gate.enteredC:
+		entered = true
+	case <-time.After(togetherOverlapWait):
+	}
+	if !entered {
+		gate.releaseAll()
+		turn.wait(togetherSettleWait)
+		require.Failf(t, "before-hook abort must meet the held fetch body",
+			"expected fetch body %s to be open while the later sibling's before-hook abort runs; no fetch body entered within %s (a serial turn runs the later call's hook only after the held body settles)",
+			pathA, togetherOverlapWait)
+		return
+	}
+	select {
+	case <-hook.fired:
+	case <-time.After(togetherOverlapWait):
+		gate.releaseAll()
+		turn.wait(togetherSettleWait)
+		require.Failf(t, "before-hook abort fired while the held body was open",
+			"expected the before-hook abort for %s to fire while the fetch body %s was held open; it did not fire within %s", callB, pathA, togetherOverlapWait)
+		return
+	}
+	assert.Equal(t, 0, gate.countEntered(pathB), "the refused position never enters its body")
+	gate.releaseOne(pathA)
+	require.True(t, turn.wait(togetherSettleWait), "the turn ends after the before-hook abort drains the entered call")
+	events := evCap.snapshot()
+	endA := togetherExitIndex(events, EventKindToolExecEnd, callA)
+	require.GreaterOrEqual(t, endA, 0, "the entered call settles before the abort publishes: %s", togetherExitEventsString(events))
+	assert.Contains(t, events[endA].result, "B8-BEFORE-A-2486", "the entered call settles with its own result")
+	assert.Equal(t, 1, provider.CallCount(), "no further model request after the before-hook abort")
+}
+
+func togetherSiblingAfterHookAbort(t *testing.T) {
+	const (
+		callB = "exit-b8-after-first"
+		callA = "exit-b8-after-second"
+		pathB = "/b8-after-first"
+		pathA = "/b8-after-second"
+	)
+	gate := newTogetherGate(pathB, pathA)
+	t.Cleanup(gate.releaseAll)
+	server := togetherFetchGateServer(t, gate, map[string]string{pathB: "B8-AFTER-FIRST-2486", pathA: "B8-AFTER-SECOND-2486"}, nil)
+
+	provider := testutil.NewScenario().WithToolCalls([]providers.ToolCall{
+		togetherFetchCall(callB, server.URL+pathB),
+		togetherFetchCall(callA, server.URL+pathA),
+	}).WithText("must not be requested after the abort")
+	al := newRepeatStopLoop(t, provider)
+	registerTogetherFetchTool(t, al)
+	evCap := newTogetherExitCapture(t, al)
+	hook := &togetherAfterAbortHook{tool: "fetch_url", argPart: pathB, fired: make(chan struct{})}
+	require.NoError(t, al.MountHook(NamedHook("together-after-abort", hook)))
+
+	turn := startTogetherTranscriptTurn(t, al, nil, nil)
+	entered, ok := waitTogetherPaths(gate, []string{pathB, pathA}, togetherOverlapWait)
+	if !ok {
+		gate.releaseAll()
+		turn.wait(togetherSettleWait)
+		require.Failf(t, "sibling bodies must meet before the after-hook abort",
+			"expected fetch bodies %s and %s open at once; bodies entered before the wait expired: %v", pathB, pathA, entered)
+		return
+	}
+	// The first reply slot finishes; its AfterTool abort fires while the
+	// second slot's body is still held open.
+	gate.releaseOne(pathB)
+	select {
+	case <-hook.fired:
+	case <-time.After(togetherOverlapWait):
+		gate.releaseAll()
+		turn.wait(togetherSettleWait)
+		require.Failf(t, "after-hook abort fired while the second body was open",
+			"expected the after-hook abort for the first call %s to fire while sibling %s was held open; it did not fire within %s", callB, pathA, togetherOverlapWait)
+		return
+	}
+	gate.releaseOne(pathA)
+	require.True(t, turn.wait(togetherSettleWait), "the turn ends after the after-hook abort cancels the sibling")
+	events := evCap.snapshot()
+	endB := togetherExitIndex(events, EventKindToolExecEnd, callB)
+	endA := togetherExitIndex(events, EventKindToolExecEnd, callA)
+	require.GreaterOrEqual(t, endB, 0, "the trigger call ends: %s", togetherExitEventsString(events))
+	require.GreaterOrEqual(t, endA, 0, "the cancelled sibling gets an end: %s", togetherExitEventsString(events))
+	assert.True(t, events[endB].isError, "the trigger is closed as failed/aborted: %s", events[endB].result)
+	assert.True(t, events[endA].cancelled || events[endA].isError,
+		"the unresolved sibling is cancelled rather than published as success: cancelled=%v error=%v result=%s",
+		events[endA].cancelled, events[endA].isError, events[endA].result)
+	assert.Equal(t, 1, provider.CallCount(), "no further model request after the after-hook abort")
+}
+
+func togetherSiblingFullWindowExit(t *testing.T) {
+	const (
+		callHuge = "exit-b8-huge"
+		callA    = "exit-b8-full-a"
+		pathHuge = "/b8-huge"
+		pathA    = "/b8-full-a"
+		markerA  = "B8-FULL-A-2486"
+	)
+	gate := newTogetherGate(pathHuge, pathA)
+	t.Cleanup(gate.releaseAll)
+
+	// A body that answers a successful status at the HTTP boundary but whose
+	// result is larger than the archive line bound: admitted result fails the
+	// full-window check path (contextWindowExit).
+	huge := strings.Repeat(`"`, 4_600_000)
+	mux := http.NewServeMux()
+	mux.HandleFunc(pathHuge, func(w http.ResponseWriter, r *http.Request) {
+		gate.arrive(pathHuge)
+		defer gate.leave(pathHuge)
+		gate.holdContext(r.Context(), pathHuge)
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		_, _ = io.WriteString(w, huge)
+	})
+	mux.HandleFunc(pathA, func(w http.ResponseWriter, r *http.Request) {
+		gate.arrive(pathA)
+		defer gate.leave(pathA)
+		gate.holdContext(r.Context(), pathA)
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		_, _ = io.WriteString(w, markerA)
+	})
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+
+	provider := testutil.NewScenario().WithToolCalls([]providers.ToolCall{
+		togetherFetchCall(callHuge, server.URL+pathHuge),
+		togetherFetchCall(callA, server.URL+pathA),
+	}).WithText("must not be requested after the full-window exit")
+	al := newRepeatStopLoop(t, provider)
+	bigFetch, err := tools.NewWebFetchToolWithConfig(9_000_000, "", "", 20_000_000, []string{"127.0.0.0/8"})
+	require.NoError(t, err)
+	al.RegisterTool(bigFetch)
+	allowToolsForAllAgents(t, al, "fetch_url")
+	evCap := newTogetherExitCapture(t, al)
+
+	turn := startTogetherTranscriptTurn(t, al, nil, nil)
+	entered, ok := waitTogetherPaths(gate, []string{pathHuge, pathA}, togetherOverlapWait)
+	if !ok {
+		gate.releaseAll()
+		turn.wait(togetherSettleWait)
+		require.Failf(t, "sibling bodies must meet before the full-window exit",
+			"expected fetch bodies %s and %s open at once; bodies entered before the wait expired: %v", pathHuge, pathA, entered)
+		return
+	}
+	// The first body returns the oversized result; its admission fails and the
+	// unresolved sibling must be cancelled without a new model request.
+	gate.releaseOne(pathHuge)
+	require.True(t, turn.wait(togetherSettleWait), "the full-window exit ends the turn")
+	events := evCap.snapshot()
+	endA := togetherExitIndex(events, EventKindToolExecEnd, callA)
+	require.GreaterOrEqual(t, endA, 0, "the cancelled sibling gets an end: %s", togetherExitEventsString(events))
+	assert.True(t, events[endA].cancelled || events[endA].isError,
+		"the unresolved sibling is cancelled: cancelled=%v error=%v result=%s",
+		events[endA].cancelled, events[endA].isError, events[endA].result)
+	turnEnd := togetherExitIndex(events, EventKindTurnEnd, "")
+	assert.Greater(t, turnEnd, endA, "the turn end comes after the cancelled sibling's end: %s", togetherExitEventsString(events))
+	assert.Equal(t, 1, provider.CallCount(), "no invented model admission after the full-window exit")
+	gate.releaseAll()
+}
+
+func togetherOrdinaryCompletionOrder(t *testing.T) {
+	const (
+		callA = "exit-b8-ordinary-a"
+		callB = "exit-b8-ordinary-b"
+	)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		if strings.HasSuffix(r.URL.Path, "-a") {
+			_, _ = io.WriteString(w, "B8-ORDINARY-A-2486")
+			return
+		}
+		_, _ = io.WriteString(w, "B8-ORDINARY-B-2486")
+	}))
+	t.Cleanup(server.Close)
+	provider := testutil.NewScenario().WithToolCalls([]providers.ToolCall{
+		togetherFetchCall(callA, server.URL+"/ordinary-a"),
+		togetherFetchCall(callB, server.URL+"/ordinary-b"),
+	}).WithText("ordinary answer")
+	al := newRepeatStopLoop(t, provider)
+	registerTogetherFetchTool(t, al)
+	evCap := newTogetherExitCapture(t, al)
+	turn := startTogetherTranscriptTurn(t, al, nil, nil)
+	require.True(t, turn.wait(togetherSettleWait), "the ordinary turn completes")
+	require.NoError(t, turn.err)
+	events := evCap.snapshot()
+	endA := togetherExitIndex(events, EventKindToolExecEnd, callA)
+	endB := togetherExitIndex(events, EventKindToolExecEnd, callB)
+	turnEnd := togetherExitIndex(events, EventKindTurnEnd, "")
+	require.GreaterOrEqual(t, endA, 0, "first tool ends: %s", togetherExitEventsString(events))
+	require.GreaterOrEqual(t, endB, 0, "second tool ends: %s", togetherExitEventsString(events))
+	assert.Less(t, endA, endB, "ends follow reply order: %s", togetherExitEventsString(events))
+	assert.Greater(t, turnEnd, endB, "TurnEnd comes after the last tool end: %s", togetherExitEventsString(events))
+	assert.Equal(t, TurnEndStatusCompleted, events[turnEnd].turnStatus, "ordinary completion is completed")
+}
+
+func togetherParkedCompletionOrder(t *testing.T) {
+	const callPark, callLater = "exit-b8-park", "exit-b8-after-park"
+	park := &togetherParkTool{}
+	probe := newTogetherProbeTool("together_b8_after_park_2486", nil)
+	provider := testutil.NewScenario().WithToolCalls([]providers.ToolCall{
+		autoToolCall(callPark, park.Name(), `{}`),
+		autoToolCall(callLater, probe.Name(), `{}`),
+	}).WithText("must not be requested after the park")
+	al := newRepeatStopLoop(t, provider)
+	al.RegisterTool(park)
+	al.RegisterTool(probe)
+	allowToolsForAllAgents(t, al, park.Name(), probe.Name())
+	evCap := newTogetherExitCapture(t, al)
+	turn := startTogetherTranscriptTurn(t, al, nil, nil)
+	require.True(t, turn.wait(togetherSettleWait), "the parked turn ends")
+	require.NoError(t, turn.err)
+	calls, _, _ := probe.snapshot()
+	assert.Zero(t, calls, "the call after the parked tool never starts")
+	events := evCap.snapshot()
+	endPark := togetherExitIndex(events, EventKindToolExecEnd, callPark)
+	turnEnd := togetherExitIndex(events, EventKindTurnEnd, "")
+	require.GreaterOrEqual(t, endPark, 0, "the parked call ends: %s", togetherExitEventsString(events))
+	assert.Greater(t, turnEnd, endPark, "TurnEnd comes after the parked call's end: %s", togetherExitEventsString(events))
+	assert.Equal(t, TurnEndStatusParked, events[turnEnd].turnStatus, "the turn ends parked")
+	assert.False(t, evCap.has(EventKindToolExecStart, callLater), "no start event for the call after the park")
+	assert.Equal(t, 1, provider.CallCount(), "no further model request on the parked turn")
+}
+
+func togetherFailedStartWriteStillRuns(t *testing.T) {
+	const (
+		callA  = "exit-b8-startfail-a"
+		marker = "B8-STARTFAIL-BODY-2486"
+	)
+	var hits atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		_, _ = io.WriteString(w, marker)
+	}))
+	t.Cleanup(server.Close)
+	provider := testutil.NewScenario().WithToolCalls([]providers.ToolCall{
+		togetherFetchCall(callA, server.URL+"/startfail"),
+	}).WithText("done")
+	al := newRepeatStopLoop(t, provider)
+	registerTogetherFetchTool(t, al)
+	evCap := newTogetherExitCapture(t, al)
+	turn := startTogetherTranscriptTurn(t, al, nil, func(tr *togetherTurn) {
+		var blockOnce sync.Once
+		restore := testseam.SetBeforeToolStart(func(id string) {
+			if id != callA {
+				return
+			}
+			blockOnce.Do(func() {
+				togetherBlockTranscript(t, tr.store, tr.sid)
+			})
+		})
+		t.Cleanup(restore)
+	})
+	require.True(t, turn.wait(togetherSettleWait), "the turn with a failed start write ends")
+	assert.Equal(t, int32(1), hits.Load(), "the call body still runs after its start write failed")
+	_ = togetherWaitError(t, evCap, "session_save", togetherSettleWait)
+}
+
+func togetherFailedEndWriteKeepsPrefix(t *testing.T) {
+	const (
+		callA  = "exit-b8-endfail-a"
+		pathA  = "/endfail-a"
+		marker = "B8-ENDFAIL-BODY-2486"
+	)
+	gate := newTogetherGate(pathA)
+	t.Cleanup(gate.releaseAll)
+	server := togetherFetchGateServer(t, gate, map[string]string{pathA: marker}, nil)
+	provider := testutil.NewScenario().WithToolCalls([]providers.ToolCall{
+		togetherFetchCall(callA, server.URL+pathA),
+	}).WithText("done")
+	al := newRepeatStopLoop(t, provider)
+	registerTogetherFetchTool(t, al)
+	evCap := newTogetherExitCapture(t, al)
+	turn := startTogetherTranscriptTurn(t, al, nil, nil)
+	entered, ok := waitTogetherPaths(gate, []string{pathA}, togetherSettleWait)
+	require.True(t, ok, "the body enters: %v", entered)
+
+	path := filepath.Join(turn.store.BaseDir(), turn.sid, "transcript.jsonl")
+	beforeBytes, err := os.ReadFile(path)
+	require.NoError(t, err, "SETUP: the start receipt is saved before the body entered")
+	status, n := togetherSavedStatus(t, turn.store, turn.sid, callA)
+	require.Equal(t, 1, n, "SETUP: one saved start receipt")
+	require.Equal(t, "running", status, "SETUP: the saved start is running")
+
+	_, restore := togetherBlockTranscript(t, turn.store, turn.sid)
+	gate.releaseOne(pathA)
+	require.True(t, turn.wait(togetherSettleWait), "the turn ends after the failed end write")
+	restore()
+
+	events := evCap.snapshot()
+	turnEnd := togetherExitIndex(events, EventKindTurnEnd, "")
+	require.GreaterOrEqual(t, turnEnd, 0, "the turn ends with a terminal receipt: %s", togetherExitEventsString(events))
+	assert.Equal(t, TurnEndStatusError, events[turnEnd].turnStatus,
+		"a failed end write ends the turn as failed, never as completed: %s", togetherExitEventsString(events))
+	visibleError := false
+	for _, ev := range events {
+		if ev.kind == EventKindError && strings.TrimSpace(ev.errPayload.Message) != "" {
+			visibleError = true
+		}
+	}
+	assert.True(t, visibleError, "the failed end write shows a visible error, not silent completion: %s", togetherExitEventsString(events))
+
+	afterBytes, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, string(beforeBytes), string(afterBytes), "the saved start is unchanged after the failed end write")
+	status, n = togetherSavedStatus(t, turn.store, turn.sid, callA)
+	assert.Equal(t, 1, n, "no second record was appended")
+	assert.Equal(t, "running", status, "the saved start stays without an end and is never claimed")
+}
+
+func togetherOrphanStartInterrupted(t *testing.T) {
+	f := newUAT6cTranscriptFixture(t)
+	f.begin(t)
+	beforeStatus, beforeN := togetherSavedStatus(t, f.store, f.sid, string(uat6cCall))
+	require.Equal(t, 1, beforeN, "SETUP: one saved start record")
+	require.Equal(t, "running", beforeStatus, "SETUP: the saved start is running")
+	f.reopen(t)
+
+	var notices []string
+	rec := &SteerBootRecovery{Sessions: f.store}
+	require.NoError(t, rec.interruptRunningToolCalls(f.sid, func(key, text string) {
+		notices = append(notices, key+": "+text)
+	}), "the real boot recovery call settles the orphan start")
+	assert.Empty(t, notices, "the boot interrupt succeeds without a notice")
+
+	status, n := togetherSavedStatus(t, f.store, f.sid, string(uat6cCall))
+	assert.Equal(t, 1, n, "the orphan start keeps exactly one call record")
+	assert.Equal(t, "interrupted", status, "after restart the saved start without an end reloads as interrupted")
+
+	// A second reload sees the same interrupted record; a second boot call has
+	// nothing left to settle and never reruns or duplicates the call.
+	f.reopen(t)
+	status, n = togetherSavedStatus(t, f.store, f.sid, string(uat6cCall))
+	assert.Equal(t, 1, n, "reload does not duplicate the call")
+	assert.Equal(t, "interrupted", status, "reload keeps the interrupted status")
+	rec = &SteerBootRecovery{Sessions: f.store}
+	require.NoError(t, rec.interruptRunningToolCalls(f.sid, func(key, text string) {
+		notices = append(notices, key+": "+text)
+	}))
+	assert.Empty(t, notices, "no second interrupt notice")
+	status, n = togetherSavedStatus(t, f.store, f.sid, string(uat6cCall))
+	assert.Equal(t, 1, n, "the tool is never rerun or written twice")
+	assert.Equal(t, "interrupted", status, "the terminal interrupted status stays")
+}
+
+// ---------------------------------------------------------------------------
+// B9 — browser_steps between lookups (guard)
+// ---------------------------------------------------------------------------
+
+// TestToolCallsTogether_BrowserStepsStayOrdered covers B9: browser_steps
+// between lookups runs alone, and a Stop or new input inside its steps keeps
+// one outer receipt and no crossed barrier.
+func TestToolCallsTogether_BrowserStepsStayOrdered(t *testing.T) {
+	t.Run("steps between lookups block the later lookup", togetherBrowserStepsBarrier)
+	t.Run("Stop inside steps keeps one outer receipt and blocks the later lookup", togetherBrowserStepsStopInside)
+}
+
+func togetherBrowserStepsBarrier(t *testing.T) {
+	const (
+		callBefore = "b9-before"
+		callSteps  = "b9-steps"
+		callAfter  = "b9-after"
+	)
+	gate := newTogetherGate("/b9-after")
+	t.Cleanup(gate.releaseAll)
+	b9mux := http.NewServeMux()
+	b9mux.HandleFunc("/b9-before", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		_, _ = io.WriteString(w, "B9-BEFORE-2486")
+	})
+	b9mux.HandleFunc("/b9-after", func(w http.ResponseWriter, r *http.Request) {
+		gate.arrive("/b9-after")
+		defer gate.leave("/b9-after")
+		gate.holdContext(r.Context(), "/b9-after")
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		_, _ = io.WriteString(w, "B9-AFTER-2486")
+	})
+	server := httptest.NewServer(b9mux)
+	t.Cleanup(server.Close)
+
+	provider := testutil.NewScenario().WithToolCalls([]providers.ToolCall{
+		togetherFetchCall(callBefore, server.URL+"/b9-before"),
+		autoToolCall(callSteps, "browser_steps", parityS022StepsJSON(
+			stepJSON("browser_navigate", `{"url":"https://shop.example"}`),
+			stepJSON("browser_click", `{"text":"Add"}`),
+		)),
+		togetherFetchCall(callAfter, server.URL+"/b9-after"),
+	}).WithText("done after steps")
+	al, _ := parityS022Loop(t, provider, true, false, nil)
+	fetchTool, err := tools.NewWebFetchToolWithConfig(50_000, "", "", 0, []string{"127.0.0.0/8"})
+	require.NoError(t, err)
+	al.RegisterTool(fetchTool)
+	stepsEntered := make(chan struct{})
+	stepsRelease := make(chan struct{})
+	var once sync.Once
+	releaseSteps := func() { once.Do(func() { close(stepsRelease) }) }
+	t.Cleanup(releaseSteps)
+	stubs := parityS022StubSteps(t, al, []string{"browser_navigate", "browser_click"}, map[string]string{
+		"browser_steps": "allow", "browser_navigate": "allow", "browser_click": "allow", "fetch_url": "allow",
+	})
+	var enteredOnce sync.Once
+	stubs["browser_navigate"].fn = func(ctx context.Context, _ map[string]any) *tools.ToolResult {
+		enteredOnce.Do(func() { close(stepsEntered) })
+		select {
+		case <-stepsRelease:
+		case <-ctx.Done():
+		}
+		return &tools.ToolResult{ForLLM: "browser_navigate done"}
+	}
+
+	evCap := newTogetherExitCapture(t, al)
+	done := make(chan error, 1)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		_, err := al.processDirectPrimaryForTest(ctx, "look up, then steps, then look up again", "together-b9-barrier")
+		done <- err
+	}()
+	select {
+	case <-stepsEntered:
+	case <-time.After(togetherSettleWait):
+		releaseSteps()
+		<-done
+		t.Fatalf("SETUP: the browser_steps call never entered its first step")
+	}
+	<-time.After(togetherAbsenceWindow)
+	assert.Equal(t, 0, gate.countEntered("/b9-after"),
+		"a lookup sent after browser_steps must not enter while steps are running (no crossed barrier)")
+	events := evCap.snapshot()
+	endBefore := togetherExitIndex(events, EventKindToolExecEnd, callBefore)
+	startSteps := togetherExitIndex(events, EventKindToolExecStart, callSteps)
+	require.GreaterOrEqual(t, endBefore, 0, "the earlier lookup ends: %s", togetherExitEventsString(events))
+	require.GreaterOrEqual(t, startSteps, 0, "browser_steps starts: %s", togetherExitEventsString(events))
+	assert.Less(t, endBefore, startSteps, "the earlier lookup settles before browser_steps starts: %s", togetherExitEventsString(events))
+	assert.Equal(t, 0, togetherExitCount(events, EventKindToolExecStart, callAfter), "the later lookup has not started")
+
+	releaseSteps()
+	enteredAfter, ok := waitTogetherPaths(gate, []string{"/b9-after"}, togetherSettleWait)
+	require.True(t, ok, "the later lookup enters its body after the steps are released: %v", enteredAfter)
+	gate.releaseOne("/b9-after")
+	select {
+	case err := <-done:
+		require.NoError(t, err, "the turn completes after the steps are released")
+	case <-time.After(togetherSettleWait):
+		t.Fatalf("the turn did not finish after the steps were released")
+	}
+	events = evCap.snapshot()
+	endSteps := togetherExitIndex(events, EventKindToolExecEnd, callSteps)
+	startAfter := togetherExitIndex(events, EventKindToolExecStart, callAfter)
+	require.GreaterOrEqual(t, endSteps, 0, "browser_steps has one outer end: %s", togetherExitEventsString(events))
+	require.GreaterOrEqual(t, startAfter, 0, "the later lookup starts after the steps: %s", togetherExitEventsString(events))
+	assert.Less(t, endSteps, startAfter, "the later lookup waits for the outer browser_steps outcome: %s", togetherExitEventsString(events))
+	assert.Equal(t, 1, togetherExitCount(events, EventKindToolExecStart, callSteps), "one outer start receipt for browser_steps")
+	assert.Equal(t, 1, togetherExitCount(events, EventKindToolExecEnd, callSteps), "one outer end receipt for browser_steps")
+}
+
+func togetherBrowserStepsStopInside(t *testing.T) {
+	lateHardCut(t)
+	const (
+		callBefore = "b9-stop-before"
+		callSteps  = "b9-stop-steps"
+		callAfter  = "b9-stop-after"
+	)
+	gate := newTogetherGate("/b9-stop-after")
+	t.Cleanup(gate.releaseAll)
+	b9mux := http.NewServeMux()
+	b9mux.HandleFunc("/b9-stop-before", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		_, _ = io.WriteString(w, "B9-STOP-BEFORE-2486")
+	})
+	b9mux.HandleFunc("/b9-stop-after", func(w http.ResponseWriter, r *http.Request) {
+		gate.arrive("/b9-stop-after")
+		defer gate.leave("/b9-stop-after")
+		gate.holdContext(r.Context(), "/b9-stop-after")
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		_, _ = io.WriteString(w, "B9-STOP-AFTER-2486")
+	})
+	server := httptest.NewServer(b9mux)
+	t.Cleanup(server.Close)
+
+	provider := testutil.NewScenario().WithToolCalls([]providers.ToolCall{
+		togetherFetchCall(callBefore, server.URL+"/b9-stop-before"),
+		autoToolCall(callSteps, "browser_steps", parityS022StepsJSON(
+			stepJSON("browser_navigate", `{"url":"https://shop.example"}`),
+			stepJSON("browser_click", `{"text":"Add"}`),
+		)),
+		togetherFetchCall(callAfter, server.URL+"/b9-stop-after"),
+	}).WithText("done")
+	al, _ := parityS022Loop(t, provider, true, false, nil)
+	fetchTool, err := tools.NewWebFetchToolWithConfig(50_000, "", "", 0, []string{"127.0.0.0/8"})
+	require.NoError(t, err)
+	al.RegisterTool(fetchTool)
+	stubs := parityS022StubSteps(t, al, []string{"browser_navigate", "browser_click"}, map[string]string{
+		"browser_steps": "allow", "browser_navigate": "allow", "browser_click": "allow", "fetch_url": "allow",
+	})
+	var accepted atomic.Bool
+	stubs["browser_navigate"].fn = func(ctx context.Context, _ map[string]any) *tools.ToolResult {
+		accepted.Store(pressStop(al))
+		return &tools.ToolResult{ForLLM: "browser_navigate done"}
+	}
+	evCap := newTogetherExitCapture(t, al)
+	done := make(chan error, 1)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		_, err := al.processDirectPrimaryForTest(ctx, "look up, stop inside steps", "together-b9-stop")
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		require.NoError(t, err, "the stopped turn ends cleanly")
+	case <-time.After(togetherSettleWait):
+		t.Fatalf("the stopped turn did not finish; accepted Stop=%v", accepted.Load())
+	}
+	require.True(t, accepted.Load(), "Stop inside the steps is accepted")
+	assert.Equal(t, int32(1), stubs["browser_navigate"].callCount(), "the running step ran once")
+	assert.Equal(t, int32(0), stubs["browser_click"].callCount(), "no later step starts after the Stop")
+	assert.Equal(t, 0, gate.countEntered("/b9-stop-after"), "a lookup after the stopped steps never enters")
+	events := evCap.snapshot()
+	assert.Equal(t, 1, togetherExitCount(events, EventKindToolExecStart, callSteps), "one outer start receipt for browser_steps")
+	assert.Equal(t, 1, togetherExitCount(events, EventKindToolExecEnd, callSteps), "one outer end receipt for browser_steps, not one per step; events: %s", togetherExitEventsString(events))
+	assert.Equal(t, 0, togetherExitCount(events, EventKindToolExecStart, callAfter), "the later lookup has no start receipt on the stopped turn")
+	assert.Equal(t, 1, provider.CallCount(), "no further model request after the Stop inside steps")
+}

@@ -36,6 +36,7 @@ Object.defineProperty(recipient, 'value', {get() {
 }
 
 func TestNewPage_R3_FormHandoverKeepsFilledAndUnreadableNote(t *testing.T) {
+	notices := captureHandoverNotices(t)
 	cfg := parityCfg(t)
 	cfg.LiveViewEnabled, cfg.TakeControlEnabled = true, true
 	reg := tools.NewToolRegistry()
@@ -63,8 +64,8 @@ func TestNewPage_R3_FormHandoverKeepsFilledAndUnreadableNote(t *testing.T) {
 		  recipient.form.hidden, document.querySelector('#person-check')?.textContent].join('|')`),
 		"one native input survived; the failed read, not a timer, revealed the human check")
 	require.False(t, res.IsError, "handover is not a failed tool call: %s", res.ForLLM)
-	require.True(t, mgr.Live().IsStoodDown(testSessionID), "the handover gives the person the browser")
-	require.Contains(t, res.ForLLM, "I stopped and handed the browser over.")
+	require.Equal(t, testTranscriptSessionID, receiveHandoverNotice(t, notices).ChatSessionID)
+	require.Contains(t, res.ForLLM, wantAskedToAnswerCheck)
 	require.Contains(t, res.ForLLM, "\nfield 1 (\"#recipient\"): filled", "handover does not undo the delivered input")
 	require.NotContains(t, res.ForLLM, "but it shows something else", "there is no readback to report")
 	require.Contains(t, res.ForLLM, "Field 1 "+newPageR3ReadFailureNote, "M-153 must survive handover")

@@ -32,6 +32,22 @@ for (const mode of ['normal-url', 'legacy-websocket-selector'] as const) {
       checkpoints.push({ label, state: { ...state } });
       console.log(`[input-smoke] ${mode}: ${label}`);
     };
+    // Let the picture catch up to the panel before sending any more input.
+    const awaitPictureSize = async (stage: string) => {
+      await expect.poll(() => browserLiveFrame(page).evaluate(frame => {
+        const video = frame.querySelector('video');
+        const box = frame.getBoundingClientRect();
+        const width = Math.round(box.width), height = Math.round(box.height);
+        const dpr = Math.min(3, Math.max(1, window.devicePixelRatio || 1));
+        const scale = Math.min(dpr, Math.sqrt(1280 * 720 / (width * height)));
+        const expectedWidth = Math.floor(width * scale / 12) * 12;
+        const expectedHeight = Math.floor(height * scale / 12) * 12;
+        if (video && width > 0 && height > 0 && video.videoWidth > 0 && video.videoHeight > 0 &&
+            Math.abs(video.videoWidth - expectedWidth) < 8 * scale &&
+            Math.abs(video.videoHeight - expectedHeight) < 8 * scale) return null;
+        return { width, height, dpr, expectedWidth, expectedHeight, videoWidth: video?.videoWidth, videoHeight: video?.videoHeight };
+      }), { message: `${stage}: the live picture never matched the panel size` }).toBeNull();
+    };
     const awaitInputReady = async () => {
       const panel = browserLivePanel(page);
       await expect(panel.getByRole('status').filter({ hasText: /Waiting for the current page|Pointer input is unavailable|Browser input is unavailable|Reconnecting video to restore browser input/ })).toHaveCount(0, { timeout: 15000 });
@@ -55,6 +71,7 @@ for (const mode of ['normal-url', 'legacy-websocket-selector'] as const) {
       const address = page.getByRole('textbox', { name: 'Address bar' });
       await address.fill(target.href); await address.press('Enter');
       await installPixels(page); await checkpoint('fixture-ready');
+      await awaitPictureSize('Before the first click');
       try {
         await awaitInputReady();
       } finally {
@@ -69,7 +86,7 @@ for (const mode of ['normal-url', 'legacy-websocket-selector'] as const) {
       }
       console.log(`[input-smoke] ${mode}: input-gate-ready`);
       const tabA = await page.locator('[data-testid^="browser-tab-"][aria-pressed="true"]').getAttribute('data-testid');
-      expect(tabA).toMatch(/^browser-tab-\d+$/);
+      expect(tabA).toMatch(/^browser-tab-t[1-9]\d*-[a-z2-7]{10}$/);
       await socketInput.start('click, Unicode, wheel and drag');
       for (let i = 0; i < 10; i++) {
         const start = performance.now();
@@ -113,6 +130,7 @@ for (const mode of ['normal-url', 'legacy-websocket-selector'] as const) {
       const before = await browserLiveVideo(page).evaluate(node => `${(node as HTMLVideoElement).videoWidth}x${(node as HTMLVideoElement).videoHeight}`);
       await page.setViewportSize({ width: 1100, height: 720 });
       await expect.poll(() => browserLiveVideo(page).evaluate(node => `${(node as HTMLVideoElement).videoWidth}x${(node as HTMLVideoElement).videoHeight}`)).not.toBe(before);
+      await awaitPictureSize('After making the window smaller');
       await checkpoint('resized');
       await socketInput.start('resized click and held key');
       await clickAt(.73, .68); state = { ...state, clicks: state.clicks + 1 }; await checkpoint('resized-click');
