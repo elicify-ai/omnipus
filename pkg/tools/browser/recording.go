@@ -417,6 +417,10 @@ func recordAction(ctx context.Context, call browserCall, result *tools.ToolResul
 	if rec == nil || result != nil && result.Deferred != nil { // nothing was done
 		return
 	}
+	left := call.scope.sid
+	if call.switchedSet != "" {
+		call.scope.sid = call.switchedSet
+	}
 	rec.mu.Lock()
 	rec.shown = call.scope.sid
 	full := rec.pictures >= maxRecordedPictures
@@ -444,6 +448,9 @@ func recordAction(ctx context.Context, call browserCall, result *tools.ToolResul
 	picture, missing := rec.pictureAfter(ctx, call.scope)
 	rec.mu.Lock()
 	if !rec.ended { // otherwise the end of the recording writes the row
+		if left != call.scope.sid {
+			rec.personLine(left)
+		}
 		rec.personLine(call.scope.sid)
 	}
 	rec.mu.Unlock()

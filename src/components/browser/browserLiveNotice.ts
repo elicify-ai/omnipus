@@ -28,7 +28,7 @@ export const NOT_CONNECTED_AFTER_MS = 15_000
  * nothing. */
 export const PICTURE_DIM_AFTER_MS = 2_000
 
-/** The drop message goes after this long, or at the next click or key. */
+/** The drop message goes after this long, on the next sent click, or on F6. */
 export const INPUTS_DROPPED_NOTICE_MS = 10_000
 
 export interface BrowserLiveNoticeInput { // not-wire-format: local view state, never serialized
