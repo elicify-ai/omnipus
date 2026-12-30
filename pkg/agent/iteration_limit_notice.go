@@ -28,7 +28,7 @@ func (ts *turnState) recordIterationLimitNotice(content string, messageBus *bus.
 		AgentID: ts.resolveActiveAgentID(), GoalID: ts.goalID,
 		ViewMembership: session.ViewMembershipChat,
 	}
-	if err := ts.transcriptStore.AppendTranscriptStrict(ts.transcriptSessionID, entry); err != nil {
+	if err := ts.appendOwnTurnTranscript(entry); err != nil {
 		return fmt.Errorf("iteration limit notice: persist system entry: %w", err)
 	}
 	ts.mu.RLock()
