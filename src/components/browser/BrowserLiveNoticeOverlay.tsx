@@ -34,10 +34,10 @@ export function BrowserLiveWaitingOverlay({
   )
 }
 
-export function BrowserLiveInputsDroppedNotice() {
+export function BrowserLiveInputsDroppedNotice({ message = BROWSER_LIVE_NOTICE_TEXT['inputs-dropped'] }: { message?: string }) {
   return (
     <div role="status" data-testid="browser-live-inputs-dropped" className="pointer-events-none absolute inset-x-0 bottom-0 z-40 [overflow-wrap:anywhere] bg-[color-mix(in_srgb,var(--color-primary)_80%,transparent)] px-[var(--space-3)] py-[var(--space-2)] text-[length:var(--type-utility-xs-size)] text-[color:var(--color-secondary)]">
-      {BROWSER_LIVE_NOTICE_TEXT['inputs-dropped']}
+      {message}
     </div>
   )
 }

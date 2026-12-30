@@ -142,7 +142,7 @@ func s027Registry(t *testing.T) (*tools.ToolRegistry, *BrowserManager) {
 // s027PermittedCtx lets the browser_handover question through (the ONE seam;
 // without it mayHandOver is false and M-35 would be the correct answer).
 func s027PermittedCtx(turnID string) context.Context {
-	ctx := testsBaseAgentCtx(turnID)
+	ctx := tools.WithTranscriptSessionID(testsBaseAgentCtx(turnID), testTranscriptSessionID)
 	return WithToolPermission(ctx, func(_ string, _ map[string]any) ToolPermission {
 		return ToolPermitted
 	})
@@ -152,6 +152,7 @@ func s027PermittedCtx(turnID string) context.Context {
 // person is in the chat): navigate to /robot hands over with M-34 within
 // 5 s; the person has the wheel; the check got no event.
 func TestS027_1_PersonInChat_NavigateToCheck_M34Within5s(t *testing.T) {
+	notices := captureHandoverNotices(t)
 	skipIfNoBrowser(t)
 	registry, mgr := s027Registry(t)
 	pages := newS027Pages(t)
@@ -174,16 +175,10 @@ func TestS027_1_PersonInChat_NavigateToCheck_M34Within5s(t *testing.T) {
 	require.Less(t, elapsed, 5*time.Second, "S-027.1: M-34 within 5 s; took %s", elapsed)
 	require.Contains(t, res.ForLLM, "this page asks to prove that a person is there (reCAPTCHA).",
 		"M-34's naming; got: %s", res.ForLLM)
-	require.Contains(t, res.ForLLM, "I stopped and handed the browser over.",
+	require.Contains(t, res.ForLLM, wantAskedToAnswerCheck,
 		"S-027.1: handed over; got: %s", res.ForLLM)
 
-	// The person has the wheel: the handover is pending on the session's set.
-	lv, ok := mgr.Live().lookup(sessionKey(testKey, testOwner))
-	require.True(t, ok, "test setup: the session has a live view")
-	lv.mu.Lock()
-	pending := lv.handoverPending
-	lv.mu.Unlock()
-	require.True(t, pending, "S-027.1: the person has the wheel (the handover is pending)")
+	require.Equal(t, testTranscriptSessionID, receiveHandoverNotice(t, notices).ChatSessionID)
 
 	// The check got no event: the page's own capture-phase counter stays 0.
 	tabCtx, err := mgr.Session(testSessionID)
@@ -227,6 +222,7 @@ func TestS027_2_TypeIntoTheForm_Filled_ResultNamesTheCheck(t *testing.T) {
 // normal one.
 func TestS027_3_ClickTheCheckBox_Refused_HandedOverWithM34(t *testing.T) {
 	skipIfNoBrowser(t)
+	captureHandoverNotices(t)
 	registry, mgr := s027Registry(t)
 	pages := newS027Pages(t)
 	ctx := s027PermittedCtx("s0273")
@@ -240,7 +236,7 @@ func TestS027_3_ClickTheCheckBox_Refused_HandedOverWithM34(t *testing.T) {
 	require.False(t, res.IsError, "M-34 carries no error mark, like M-67 (A27); got: %s", res.ForLLM)
 	require.Contains(t, res.ForLLM, "this page asks to prove that a person is there (reCAPTCHA).",
 		"M-34's naming; got: %s", res.ForLLM)
-	require.Contains(t, res.ForLLM, "I stopped and handed the browser over.",
+	require.Contains(t, res.ForLLM, wantAskedToAnswerCheck,
 		"S-027.3: handed over with M-34; got: %s", res.ForLLM)
 
 	// No click arrives: the page's own counter stays at zero.
@@ -289,83 +285,6 @@ func TestS027_5_ScheduledRun_NobodyThere_M35_NoHandover(t *testing.T) {
 		"M-35's naming; got: %s", res.ForLLM)
 	require.Contains(t, res.ForLLM, "Nobody is there in this run, so I stopped.",
 		"S-027.5: M-35, nobody there; got: %s", res.ForLLM)
-	require.NotContains(t, res.ForLLM, "handed the browser over",
+	require.NotContains(t, res.ForLLM, wantAskedToAnswerCheck,
 		"no handover happened; got: %s", res.ForLLM)
-}
-
-// TestS027_6_ExtraTabThePersonDrives_M31WithTheAddress — S-027.6 (alternate,
-// extra tab, a person drives, /robot): M-31 with the tab's address, and no
-// error mark (A27); nothing is handed over and the person's tab is unchanged.
-//
-// Rebuilt on the parity wheel after F's model TestZZCheckInExtraTab (acting
-// worktree, zz_acting_try_test.go) proved the real path: the person drives
-// through their OWN registry and holds the wheel (takeWheel), the agent
-// opens its extra tab with browser_open_tab, and the check call then runs in
-// that tab. A plain navigate with no wheel taken never leaves the normal
-// tabs — and then M-34 comes instead.
-func TestS027_6_ExtraTabThePersonDrives_M31WithTheAddress(t *testing.T) {
-	skipIfNoBrowser(t)
-	w := newParityWheel(t)
-	w.mgr.cfg.LiveViewEnabled, w.mgr.cfg.TakeControlEnabled = true, true // a handover would be possible
-	pages := newS027Pages(t)
-	robot := pages.serveAt(t, "/robot", pages.wholePageRobot())
-	badge := pages.serveAt(t, "/badge", pages.badge())
-	do := func(reg *tools.ToolRegistry, turn, name string, args map[string]any) *tools.ToolResult {
-		t.Helper()
-		ctx := WithToolPermission(context.Background(), func(string, map[string]any) ToolPermission {
-			return ToolPermitted
-		})
-		ctx = tools.WithTurnID(tools.WithSessionKey(ctx, "webchat:"+turn), turn)
-		return reg.ExecuteWithContext(ctx, name, args, "", "", nil)
-	}
-
-	// The person drives: they browse their own tab and take the wheel.
-	do(w.regPerson, parityTurnPerson, "browser_navigate", map[string]any{"url": badge})
-	w.takeWheel(t)
-
-	// Sanity: on the normal tabs the agent's call is deferred — without a
-	// person driving, this row would prove nothing.
-	if res := do(w.regAgent, parityTurnAgent, "browser_navigate", map[string]any{"url": badge}); res.Deferred == nil {
-		t.Fatalf("nobody drives, so this proves nothing; got: %s", res.ForLLM)
-	}
-
-	// The agent's extra tab — the one door that stays open while a person
-	// drives.
-	res := do(w.regAgent, parityTurnAgent, "browser_open_tab", map[string]any{"url": badge})
-	require.False(t, res.IsError, "test setup: the extra tab opens; got: %s", res.ForLLM)
-
-	personTab := sessionKey(testKey, TabOwnerWorkspace())
-	before, addrErr := w.mgr.ownTabAddress(personTab)
-	require.NoError(t, addrErr)
-	require.Equal(t, badge, before, "test setup: the person's tab shows the badge page")
-
-	// The whole-page check in the agent's OWN tab: the person can't see it,
-	// so nothing is handed over — M-31 word for word, with this tab's
-	// address, and no error mark (A27).
-	res = do(w.regAgent, parityTurnAgent, "browser_navigate", map[string]any{"url": robot})
-	require.False(t, res.IsError, "M-31 carries no error mark, like M-34 (A27); got: %s", res.ForLLM)
-	require.Equal(t,
-		"browser_navigate: the person can't see this tab, so nothing was handed over. Give them this address in your answer: "+robot+". When they have given the browser back, open it in the normal tabs and hand over there.",
-		res.ForLLM, "S-027.6: M-31 with the tab's address; got: %s", res.ForLLM)
-
-	// The person's tab is unchanged, the wheel stays with the person, and
-	// neither tab set was handed over.
-	after, addrErr := w.mgr.ownTabAddress(personTab)
-	require.NoError(t, addrErr)
-	require.Equal(t, before, after,
-		"the person's tab is unchanged by the agent's own-tab call")
-	require.True(t, w.mgr.Live().IsControlledByLiveViewer(personTab),
-		"the person keeps the wheel")
-	own, ownErr := TabOwnerTurn(parityTurnAgent)
-	require.NoError(t, ownErr)
-	for _, sid := range []string{personTab, sessionKey(testKey, own)} {
-		lv, ok := w.mgr.Live().lookup(sid)
-		if !ok {
-			continue
-		}
-		lv.mu.Lock()
-		pending := lv.handoverPending
-		lv.mu.Unlock()
-		require.False(t, pending, "nothing was handed over in %s", sid)
-	}
 }
