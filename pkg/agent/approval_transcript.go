@@ -35,6 +35,7 @@
 package agent
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"os"
@@ -316,7 +317,8 @@ func mutateToolCall(
 	}
 	post := rec.tc
 	mutate(&post)
-	if _, err := ts.transcriptStore.SettleToolCall(ts.transcriptSessionID, rec.addr, expectStatus, post); err != nil {
+	ctx := ts.toolChatWriteContext(context.Background(), ts.transcriptSessionID)
+	if _, err := ts.transcriptStore.SettleToolCallContext(ctx, ts.transcriptSessionID, rec.addr, expectStatus, post); err != nil {
 		transcriptWriteFailures.Add(1)
 		// FR-099: tell "the session is gone" from "the target record is gone".
 		if _, statErr := os.Stat(filepath.Join(ts.transcriptStore.BaseDir(), ts.transcriptSessionID)); errors.Is(statErr, os.ErrNotExist) {
