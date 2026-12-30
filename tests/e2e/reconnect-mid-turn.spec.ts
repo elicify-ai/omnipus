@@ -111,7 +111,7 @@ test.describe('reconnect mid-turn (ADR-082)', () => {
       assistantMessages(page).first().waitFor({ state: 'visible', timeout: 15_000 }).then(() => 'done' as const),
     ])
     if (stopOrDone === 'stop') {
-      await expect(stopButton(page)).toBeVisible()
+      // Stop was seen above; the answer may end at any moment after that.
       await expect(anyAssistantRow(page).first()).toBeVisible()
     } else {
       const doneRow = assistantMessages(page).first()
@@ -152,7 +152,7 @@ test.describe('reconnect mid-turn (ADR-082)', () => {
       assistantMessages(page2).first().waitFor({ state: 'visible', timeout: 15_000 }).then(() => 'done' as const),
     ])
     if (stopOrDone === 'stop') {
-      await expect(stopButton(page2)).toBeVisible()
+      // Stop was seen above; the answer may end at any moment after that.
       await expect(anyAssistantRow(page2).first()).toBeVisible()
     } else {
       const doneRow = assistantMessages(page2).first()
