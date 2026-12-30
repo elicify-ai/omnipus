@@ -11,7 +11,6 @@ import (
 	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/page"
 
-	"github.com/elicify-ai/omnipus/pkg/fspolicy"
 	"github.com/elicify-ai/omnipus/pkg/tools"
 )
 
@@ -152,10 +151,6 @@ func saveInWorkFolder(ctx context.Context, tool string, files fileAccess, name s
 	path, err = handle.RealPath()
 	if err != nil {
 		return "", tools.ErrorResult(tool + ": failed to resolve destination path: " + err.Error())
-	}
-	// A call that ran without a question may only write where it was allowed to.
-	if err := tools.RecheckAutoPin(ctx, tool, policy, path, fspolicy.PathGrantAccessWrite); err != nil {
-		return "", tools.PermissionDeniedResult(tool, err, err.Error())
 	}
 	if err := handle.WriteFile(data); err != nil {
 		return "", tools.ErrorResult(tool + ": failed to save: " + err.Error())

@@ -11,9 +11,9 @@ import (
 	"runtime"
 	"testing"
 
-	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/credentials"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/programs"
 	"github.com/stretchr/testify/require"
 )
@@ -36,7 +36,7 @@ func TestProgramGitEnv_RealExecBoundary(t *testing.T) {
 		_, err := store.CommitProgramCredential(programs.TokenReference("github"), "tok_valid_12345", nil)
 		require.NoError(t, err)
 		cfg := &config.Config{Agents: config.AgentsConfig{List: []config.AgentConfig{{ID: "dev", Programs: []string{"github"}}}}}
-		cfg.Programs.WebChatAllowed = true
+
 		bin := filepath.Join(home, "bin")
 		require.NoError(t, os.Mkdir(bin, 0700))
 		body := `#!/bin/sh
@@ -72,7 +72,7 @@ printf 'S88_GIT_EXECUTED'
 		tool, err := NewExecToolWithDeps(project, true, cfg, ExecToolDeps{Programs: source})
 		require.NoError(t, err)
 		origin := NewTurnOrigin()
-		origin.AddProvenance(bus.NewProvenance(bus.OriginWeb))
+		origin.SetProgramOrigin(joborigin.Web)
 		ctx := WithTurnOrigin(WithAgentID(context.Background(), "dev"), origin)
 		result := tool.Execute(ctx, map[string]any{"command": "git push"})
 		require.False(t, result.IsError, "real ExecTool composition/child boundary failed: %s", result.ContentForLLM())

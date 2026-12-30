@@ -24,7 +24,6 @@ const KEY_LABELS: Record<string, string> = {
   'sandbox.allowed_paths': 'Allowed folders',
   'sandbox.audit_log': 'Audit log',
   'sandbox.prompt_injection_level': 'Defense level',
-  'tools.exec.enable_proxy': 'Network proxy for shell commands',
   'tools.run_in_workspace.warmup_timeout_seconds': 'Workspace warm-up time limit',
   // N-3: the retention save records these (B1); labels as on Data & retention.
   'storage.retention.session_days': 'Keep chat history for',

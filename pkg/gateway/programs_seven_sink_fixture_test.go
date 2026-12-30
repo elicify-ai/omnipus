@@ -110,7 +110,7 @@ func newProgramsSentinelFixture(t *testing.T, god bool, configure ...func(*confi
 	cfg.Sandbox.AuditLog = true
 	cfg.Sandbox.GodMode = god
 	cfg.Tools.FilterSensitiveData = false
-	cfg.Programs.WebChatAllowed = true
+
 	for _, apply := range configure {
 		apply(cfg) // Test-only configuration, before constructing the real tools.
 	}

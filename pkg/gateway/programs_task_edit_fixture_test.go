@@ -17,6 +17,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/credentials"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	systools "github.com/elicify-ai/omnipus/pkg/sysagent/tools"
 	"github.com/elicify-ai/omnipus/pkg/task"
@@ -79,7 +80,7 @@ func programsAgentEditTask(t *testing.T, x *programsTaskFixture, id, call, promp
 		{ToolCalls: []providers.ToolCall{{ID: call, Type: "function", Name: "update_task", Arguments: map[string]any{"task_id": id, "prompt": prompt}}}},
 		wu5StopGW("task prompt edited"),
 	})
-	input := bus.InboundMessage{Channel: "telegram", InstanceID: "telegram", SessionID: x.dev, ChatID: x.dev, Content: "edit the task prompt for Ops", Sender: bus.SenderInfo{CanonicalID: "telegram:s1", DisplayName: "S1 person"}, Metadata: map[string]string{"workspace_id": "sales", "agent_id": "dev"}, Provenance: bus.NewProvenance(bus.ConnectorOrigin("telegram"))}
+	input := bus.InboundMessage{Channel: "telegram", InstanceID: "telegram", SessionID: x.dev, ChatID: x.dev, Content: "edit the task prompt for Ops", Sender: bus.SenderInfo{CanonicalID: "telegram:s1", DisplayName: "S1 person"}, Metadata: map[string]string{"workspace_id": "sales", "agent_id": "dev"}, Provenance: joborigin.Connector("telegram")}
 	require.NoError(t, x.bus.PublishInbound(context.Background(), input))
 	x.waitEnds(t, x.dev)
 	var result map[string]json.RawMessage
