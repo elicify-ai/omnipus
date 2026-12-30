@@ -94,7 +94,7 @@ func TestBrowserViewportBudgetClassification(t *testing.T) {
 			f.state.setDedicatedInput(true)
 			defer f.state.setDedicatedInput(false)
 			f.state.commands.running = true
-			f.handler.dispatchDedicatedControl(f.conn, f.state, "fixture-viewer", "user", []byte(tc.raw), tc.typ, f.cfg)
+			f.handler.dispatchDedicatedControl(f.conn, f.state, "fixture-viewer", []byte(tc.raw), tc.typ)
 			q := &f.state.commands
 			q.mu.Lock()
 			jobs := q.jobs
@@ -153,10 +153,10 @@ func TestBrowserViewportSupersessionValidatedClassification(t *testing.T) {
 		{"reload", "browser_input", `{"type":"browser_input","kind":"reload","input_epoch":0,"control_epoch":1}`, true, true},
 		{"stop", "browser_input", `{"type":"browser_input","kind":"stop_loading","input_epoch":0,"control_epoch":1}`, true, true},
 		{"release", "browser_control", `{"type":"browser_control","action":"release","input_epoch":0,"control_epoch":1}`, true, true},
-		{"tab switch", "browser_tab_action", `{"type":"browser_tab_action","action":"switch","index":0,"input_epoch":0,"control_epoch":1}`, true, true},
-		{"tab close", "browser_tab_action", `{"type":"browser_tab_action","action":"close","index":0,"input_epoch":0,"control_epoch":1}`, true, true},
+		{"tab switch", "browser_tab_action", `{"type":"browser_tab_action","action":"switch","tab_id":"fixture-tab","input_epoch":0,"control_epoch":1}`, true, true},
+		{"tab close", "browser_tab_action", `{"type":"browser_tab_action","action":"close","tab_id":"fixture-tab","input_epoch":0,"control_epoch":1}`, true, true},
 		{"tab new", "browser_tab_action", `{"type":"browser_tab_action","action":"open","input_epoch":0,"control_epoch":1}`, true, true},
-		{"take", "browser_control", `{"type":"browser_control","action":"take","input_epoch":0,"control_epoch":1}`, true, false},
+		{"retired action", "browser_control", `{"type":"browser_control","action":"take","input_epoch":0,"control_epoch":1}`, false, false},
 		{"gesture", "browser_input", `{"type":"browser_input","kind":"mouse_move","input_epoch":0,"control_epoch":1}`, false, false},
 		{"stale", "browser_viewport", `{"type":"browser_viewport","width":800,"height":600,"input_epoch":0,"control_epoch":0}`, false, false},
 	} {
@@ -165,7 +165,11 @@ func TestBrowserViewportSupersessionValidatedClassification(t *testing.T) {
 			f.state.setDedicatedInput(true)
 			defer f.state.setDedicatedInput(false)
 			f.state.commands.running = true
-			f.handler.dispatchDedicatedControl(f.conn, f.state, "fixture-viewer", "user", []byte(tc.raw), tc.typ, f.cfg)
+			raw := []byte(tc.raw)
+			if tc.typ == "browser_input" {
+				raw = inputWithTestTab2334(t, tc.raw, activeInputTabID2334(t, f.manager, "panel"))
+			}
+			f.handler.dispatchDedicatedControl(f.conn, f.state, "fixture-viewer", raw, tc.typ)
 			q := &f.state.commands
 			q.mu.Lock()
 			jobs := q.jobs
@@ -223,8 +227,8 @@ func TestBrowserViewportQueuedHandlerSupersessionDoesNotFailNewControl(t *testin
 			defer f.state.setDedicatedInput(false)
 			q := &f.state.commands
 			q.running = true
-			f.handler.dispatchDedicatedControl(f.conn, f.state, "fixture-viewer", "user", []byte(`{"type":"browser_viewport","width":800,"height":600,"input_epoch":0,"control_epoch":1}`), "browser_viewport", f.cfg)
-			f.handler.dispatchDedicatedControl(f.conn, f.state, "fixture-viewer", "user", []byte(`{"type":"browser_input","kind":"stop_loading","input_epoch":0,"control_epoch":2}`), "browser_input", f.cfg)
+			f.handler.dispatchDedicatedControl(f.conn, f.state, "fixture-viewer", []byte(`{"type":"browser_viewport","width":800,"height":600,"input_epoch":0,"control_epoch":1}`), "browser_viewport")
+			f.handler.dispatchDedicatedControl(f.conn, f.state, "fixture-viewer", inputWithTestTab2334(t, `{"type":"browser_input","kind":"stop_loading","input_epoch":0,"control_epoch":2}`, activeInputTabID2334(t, f.manager, "panel")), "browser_input")
 			q.mu.Lock()
 			if len(q.jobs) != 2 {
 				q.mu.Unlock()
