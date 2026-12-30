@@ -207,6 +207,18 @@ func healProofLeaveUniqueGap(t *testing.T, f *selfHealFixture, attempt int) {
 	t.Helper()
 	before := historyCheckpointOf(t, f.store, f.sid)
 	owner := f.store.historyOwner(f.sid)
+	oldPublication := chatHistoryPublicationHook
+	planted := errors.New("late proof fixture: live page publication unavailable")
+	chatHistoryPublicationHook = func(e chatHistoryPublicationEvent) error {
+		if e.SessionID == f.sid && e.Operation == "append" && e.Point == "canonical_synced" {
+			return planted
+		}
+		if oldPublication != nil {
+			return oldPublication(e)
+		}
+		return nil
+	}
+	t.Cleanup(func() { chatHistoryPublicationHook = oldPublication })
 	func() {
 		owner.mu.Lock()
 		defer owner.mu.Unlock()
@@ -217,5 +229,11 @@ func healProofLeaveUniqueGap(t *testing.T, f *selfHealFixture, attempt int) {
 			f.addresses = append(f.addresses, address)
 		}
 	}()
+	// The live page step that would publish the accepted suffix fails through
+	// the existing publication seam. Wait for that attempt to end, then let go:
+	// the 65 accepted rows really stay unindexed and the next reconcile faces
+	// the real >64 gap.
+	settleChatPagesExpect(t, f.store, f.sid, planted)
+	chatHistoryPublicationHook = oldPublication
 	require.Equal(t, before, historyCheckpointOf(t, f.store, f.sid), "all 65 real accepted records must still be unindexed")
 }

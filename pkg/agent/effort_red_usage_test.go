@@ -252,6 +252,7 @@ func TestT_U1_S88_FailedAttemptKeepsItsCount(t *testing.T) {
 	// cells the production stats writer produced.
 	store, err := session.NewUnifiedStore(filepath.Join(t.TempDir(), "sessions"))
 	require.NoError(t, err)
+	closeLoopAndStoreAtCleanup(t, nil, store)
 	meta, err := store.NewSession(session.SessionTypeChat, "web", testDefaultAgentID)
 	require.NoError(t, err)
 	for _, e := range pending {

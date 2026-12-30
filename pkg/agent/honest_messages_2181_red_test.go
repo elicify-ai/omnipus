@@ -1301,6 +1301,7 @@ func TestHonest2181_A6_InvalidEdgeSessionIsNoticedOnceAcrossBoots(t *testing.T) 
 	if uerr != nil {
 		t.Fatalf("NewUnifiedStore: %v", uerr)
 	}
+	closeLoopAndStoreAtCleanup(t, nil, unified)
 	steerer := newMetaSession(t, unified, session.SessionTypeChat, "")
 	imposter := newMetaSession(t, unified, session.SessionTypeChat, "")
 	child := newMetaSession(t, unified, session.SessionTypeDelegate, imposter)
@@ -1324,6 +1325,7 @@ func TestHonest2181_A6_InvalidEdgeSessionIsNoticedOnceAcrossBoots(t *testing.T) 
 		if err != nil {
 			t.Fatalf("reopen UnifiedStore: %v", err)
 		}
+		closeLoopAndStoreAtCleanup(t, nil, unified)
 		inbox := session.NewMessageInboxStore(inboxDir)
 		r := &SteerBootRecovery{
 			Lifecycle: lifecycle, Sessions: unified, Inbox: inbox,
