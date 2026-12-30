@@ -149,7 +149,7 @@ function network(initiallyImported: boolean, holdSave = false) {
       if (request.path === '/api/v1/activity') return json({ events: [] })
       if (request.path === '/api/v1/config') return json({})
       if (request.path === '/api/v1/performance') return json({ max_tool_iterations: 50 })
-      if (request.path === '/api/v1/programs') return json({ entries: [], web_chat_allowed: false, revision: '0'.repeat(64) })
+      if (request.path === '/api/v1/programs') return json({ entries: [], revision: '0'.repeat(64) })
       if (request.path === '/api/v1/workspaces') return json([WORKSPACE])
     }
     if (request.method === 'POST' && request.path === `${IMPORT_PATH}/undo`) {
