@@ -15,6 +15,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/goal"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/tools"
 	"github.com/stretchr/testify/assert"
@@ -25,20 +26,20 @@ import (
 // The embedded provider mutex guards both scripts and these observations.
 type programsGoalOriginProvider struct {
 	*wu5ScriptedProvider
-	origins []bus.Provenance
+	origins []joborigin.Value
 }
 
 func (p *programsGoalOriginProvider) Chat(ctx context.Context, messages []providers.Message, definitions []providers.ToolDefinition, model string, options map[string]any) (*providers.LLMResponse, error) {
 	p.mu.Lock()
-	p.origins = append(p.origins, tools.ToolTurnProvenance(ctx))
+	p.origins = append(p.origins, tools.ToolJobOrigin(ctx))
 	p.mu.Unlock()
 	return p.wu5ScriptedProvider.Chat(ctx, messages, definitions, model, options)
 }
 
-func (p *programsGoalOriginProvider) observed() []bus.Provenance {
+func (p *programsGoalOriginProvider) observed() []joborigin.Value {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return append([]bus.Provenance(nil), p.origins...)
+	return append([]joborigin.Value(nil), p.origins...)
 }
 
 func TestProgramProvenance_ActualGoalFollowup(t *testing.T) {
@@ -82,17 +83,17 @@ func TestProgramProvenance_ActualGoalFollowup(t *testing.T) {
 		creationOrigins := observer.observed()[beforeCreate:]
 		require.GreaterOrEqual(t, len(creationOrigins), 2)
 		for _, actual := range creationOrigins[:2] {
-			assert.Equal(t, bus.NewProvenance(bus.ConnectorOrigin("telegram")), actual, "S109 Given: actual goal creator and result-consumption turn are Telegram")
+			assert.Equal(t, joborigin.Connector("telegram"), actual, "S109 Given: actual goal creator and result-consumption turn are Telegram")
 		}
 		body, err := os.ReadFile(filepath.Join(store.Dir(), gid+".json"))
 		require.NoError(t, err)
 		var document map[string]json.RawMessage
 		require.NoError(t, json.Unmarshal(body, &document))
-		var storedOrigins []string
+		var storedOrigin string
 		if raw, present := document["provenance"]; present {
-			assert.NoError(t, json.Unmarshal(raw, &storedOrigins))
+			assert.NoError(t, json.Unmarshal(raw, &storedOrigin))
 		}
-		assert.ElementsMatch(t, []string{"connector:telegram"}, storedOrigins, "S109/I-2: the actual goal retains its creator origin, not a test-stamped root")
+		assert.Equal(t, "connector:telegram", storedOrigin, "actual goal JSON contains the creator's scalar origin")
 		// Control the clock edge only. Do not rewrite goal activity, routing or
 		// provenance, call a notifier directly, or replace the keeper/dispatcher.
 		quiet := time.Duration(f.al.GetConfig().Planning.EffectiveGoalReminderQuietSeconds()) * time.Second
@@ -106,7 +107,7 @@ func TestProgramProvenance_ActualGoalFollowup(t *testing.T) {
 		require.Equal(t, "system", wake.Channel)
 		require.Equal(t, goalLoopFollowUpSenderID, wake.Sender.CanonicalID, "instrument: keeper-generated wake, not an unrelated async message")
 		require.Equal(t, sid, wake.AsyncTranscriptSessionID)
-		assert.Equal(t, bus.NewProvenance(bus.ConnectorOrigin("telegram")), wake.Provenance, "S109/I-2: actual goal keeper/notifier preserves the Telegram goal origin")
+		assert.Equal(t, joborigin.Connector("telegram"), wake.Provenance, "S109/I-2: actual goal keeper/notifier preserves the Telegram goal origin")
 		path := filepath.Join(f.home, "workspaces", "sales", "work", "s109-followup-count")
 		command := fmt.Sprintf("printenv GH_TOKEN | wc -c > %q; printf 'S109_GOAL_CHILD_RAN'", path)
 		const childCall = "s109-followup-child"
@@ -124,8 +125,8 @@ func TestProgramProvenance_ActualGoalFollowup(t *testing.T) {
 		followupOrigins := observer.observed()[beforeFollowup:]
 		require.GreaterOrEqual(t, len(followupOrigins), 2)
 		for _, actual := range followupOrigins[:2] {
-			assert.Equal(t, bus.NewProvenance(bus.ConnectorOrigin("telegram")), actual, "S109/I-2: actual receiving follow-up model command/result context")
+			assert.Equal(t, joborigin.Connector("telegram"), actual, "S109/I-2: actual receiving follow-up model command/result context")
 		}
-		t.Logf("actual Telegram goal -> keeper -> notifier -> consumer child_ran=true count=%s saved_origins=%v wake_origins=%v", strings.TrimSpace(string(rawCount)), storedOrigins, wake.Provenance.Origins())
+		t.Logf("actual Telegram goal -> keeper -> notifier -> consumer child_ran=true count=%s saved_origins=%v wake_origins=%v", strings.TrimSpace(string(rawCount)), storedOrigin, wake.Provenance)
 	})
 }

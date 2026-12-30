@@ -18,6 +18,7 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/agent"
 	"github.com/elicify-ai/omnipus/pkg/bus"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/programs"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/tools"
@@ -49,7 +50,7 @@ func (x *programsSentinelFixture) startTurn(t *testing.T, call string, args map[
 		wu5StopGW("S48 actual command response received"),
 		wu5StopGW("S48 actual background continuation received"),
 	})
-	require.NoError(t, x.bus.PublishInbound(context.Background(), bus.InboundMessage{Channel: "webchat", SessionID: x.dev, ChatID: x.dev, Content: "S48 campaign: " + call, Provenance: bus.NewProvenance(bus.OriginWeb)}))
+	require.NoError(t, x.bus.PublishInbound(context.Background(), bus.InboundMessage{Channel: "webchat", SessionID: x.dev, ChatID: x.dev, Content: "S48 campaign: " + call, Provenance: joborigin.Web}))
 	x.waitEnds(t, x.dev)
 	x.provider.waitFor(x.dev, 2, "S48 actual registered bash result", t)
 	result := x.provider.result(x.dev, call)
@@ -58,9 +59,9 @@ func (x *programsSentinelFixture) startTurn(t *testing.T, call string, args map[
 	origins := x.provider.observedOrigins(x.dev)[before:]
 	require.Len(t, origins, 2, "instrument: this command's two actual model requests were observed")
 	connection := x.svc.Connection("github")
-	t.Logf("actual phase=%s connected=%t generation=%d command_unresolved=%t result_unresolved=%t notice_unresolved=%t notice_web_off=%t notice_store_unavailable=%t", call, connection.State == "connected", connection.Generation, origins[0].IsUnresolved(), origins[1].IsUnresolved(), strings.Contains(result, programs.MsgWithheldUnresolved), strings.Contains(result, programs.MsgWithheldWebChat), strings.Contains(result, programs.MsgStoreUnavailable))
+	t.Logf("actual phase=%s connected=%t generation=%d origins=%v store_unavailable=%t", call, connection.State == "connected", connection.Generation, origins, strings.Contains(result, programs.MsgStoreUnavailable))
 	for _, origin := range origins {
-		assert.Equal(t, []bus.Origin{bus.OriginWeb}, origin.Origins(), "S48/I-2: actual command and result requests inherit this web input, with no fabricated carrier")
+		assert.Equal(t, joborigin.Web, origin, "S48/I-2: actual command and result requests inherit this web input, with no fabricated carrier")
 	}
 	return result
 }

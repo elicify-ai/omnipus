@@ -119,7 +119,7 @@ func pgFakeGhSleep(pidFile string) (string, string) {
 }
 
 // pgProgramsList reads GET /programs and returns the entries (ProgramList is
-// { entries[], web_chat_allowed, revision } — rev 8 schema table). Decoded
+// { entries[], revision } — rev 8 schema table). Decoded
 // field-agnostically into maps: the generated carrier does not exist at RED.
 func pgProgramsList(t *testing.T, f *pgGateFixture) []map[string]any {
 	t.Helper()

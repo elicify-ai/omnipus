@@ -1,14 +1,12 @@
 package gateway
 
-// I2/FR041/S124: only a workspace heartbeat starts with known independent
-// origin. Other schedules without stored lineage stay unresolved. Real runner,
-// actual ProcessScheduled and paid-provider-edge observation, not fakeExecutor.
+// Probe real app job types with a missing stored origin, not a fake runner.
 import (
 	"context"
 	"testing"
 
-	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/cron"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/stretchr/testify/require"
 )
@@ -16,11 +14,11 @@ import (
 func TestProgramProvenance_ScheduleOriginRegression(t *testing.T) {
 	for _, row := range []struct {
 		name, kind string
-		want       bus.Provenance
+		want       joborigin.Value
 	}{
-		{"S124_workspace_heartbeat_is_independent", "heartbeat", bus.NewProvenance(bus.OriginIndependent)},
-		{"S124_other_schedule_with_no_lineage_is_unresolved", "task", bus.UnresolvedProvenance()},
-		{"S124_untyped_schedule_with_no_lineage_is_unresolved", "", bus.UnresolvedProvenance()},
+		{"S124_workspace_heartbeat_is_web", "heartbeat", joborigin.Web},
+		{"S124_other_schedule_without_saved_origin", "task", ""},
+		{"S124_untyped_schedule_without_saved_origin", "", ""},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			x := newProgramsTaskFixture(t)
@@ -42,14 +40,18 @@ func TestProgramProvenance_ScheduleOriginRegression(t *testing.T) {
 				return ok && registeredAgent != nil
 			}), x.bus, nil, x.al.GetConfig)
 			runner.home = x.home
-			job := &cron.CronJob{ID: row.name, Name: "heartbeat:sales:dev", AgentID: "dev", SessionID: expectedSID, SessionMode: mode, Payload: cron.CronPayload{Kind: row.kind, Message: "Run the scheduled test instruction"}}
+			var saved joborigin.Value
+			if row.kind == "heartbeat" {
+				saved = joborigin.Web // The app heartbeat writer stamps web at creation.
+			}
+			job := &cron.CronJob{Provenance: saved, ID: row.name, Name: "heartbeat:sales:dev", AgentID: "dev", SessionID: expectedSID, SessionMode: mode, Payload: cron.CronPayload{Kind: row.kind, Message: "Run the scheduled test instruction"}}
 			sid, err := runner.RunScheduled(context.Background(), job)
 			require.NoError(t, err)
 			require.Equal(t, expectedSID, sid, "instrument: actual scheduled runner admitted the intended real session")
 			x.waitEnds(t, sid)
 			observed := x.provider.observedOrigins(sid)[before:]
 			require.Len(t, observed, 1, "instrument: this actual schedule made one model request")
-			require.Equal(t, row.want, observed[0], "I2/S124: only the trusted workspace heartbeat can assert independent; other jobs do not inherit a permissive default")
+			require.Equal(t, row.want, observed[0], "the admitted schedule carries its stored origin without guessing an author")
 		})
 	}
 }

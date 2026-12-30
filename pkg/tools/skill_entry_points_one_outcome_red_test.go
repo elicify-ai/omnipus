@@ -54,16 +54,44 @@ import (
 // Approve Once".
 //
 //	D1#3  permission Ask, verified skill        -> settled
-//	D1#10 permission Ask, verified, God Mode on -> settled (the agent's own Ask survives God Mode)
+//	D1#10 permission Ask, verified, God Mode saved only -> settled
 //	D1#6  trust Ask open (unverified skill)     -> not settled (only a trust approval does)
-//	D1#9  trust Ask open under God Mode         -> not settled (the trust floor survives God Mode)
+//	D1#9  trust Ask with God Mode saved only    -> not settled
 var settledByAllowance = map[string]bool{"D1#3": true, "D1#10": true, "D1#6": false, "D1#9": false}
 
 // d1RowID is the dataset row a table entry transcribes ("D1#7").
 func d1RowID(row skillOutcomeInput) string { return strings.SplitN(row.name, " ", 2)[0] }
 
+// savedStateOutcome is the expected answer for a saved-state probe row. Dataset
+// rows D1#9 and D1#10 describe God Mode in force, which this package cannot
+// activate (#2305 §1 God Mode, §10 row for this test); the table's "allow" is
+// for the active case that pkg/agent tests in TestSkillFiles_FollowActiveGodMode.
+// With God Mode only saved, the specification keeps today's answer for both
+// rows: a question. An allowance settles D1#10 (the permission check), not
+// D1#9 (the trust check), as settledByAllowance states.
+func savedStateOutcome(row skillOutcomeInput) string {
+	switch d1RowID(row) {
+	case "D1#9", "D1#10":
+		return "ask_pending"
+	default:
+		return row.wantOutcome
+	}
+}
+
 // entryPointProbeRows are the Dataset D1 rows an entry point can be probed with
 // through real stored state: all but D1#13 (see the file header).
+// This package probes the saved state without a running agent turn. The
+// active D1#9 and D1#10 file/exec cases run in pkg/agent's real loop in
+// TestSkillFiles_FollowActiveGodMode, which owns the process activation.
+func entryPointProbeName(row skillOutcomeInput) string {
+	switch d1RowID(row) {
+	case "D1#9", "D1#10":
+		return "saved_only/" + d1RowID(row)
+	default:
+		return row.name
+	}
+}
+
 func entryPointProbeRows() []skillOutcomeInput {
 	var rows []skillOutcomeInput
 	for _, row := range d1ResolutionTable {
@@ -167,7 +195,7 @@ func TestSkillPolicyResolution_EveryEntryPointUsesTheOneOutcome(t *testing.T) {
 	// everything".
 	counts := map[string]int{}
 	for _, row := range entryPointProbeRows() {
-		counts[row.wantOutcome]++
+		counts[savedStateOutcome(row)]++
 	}
 	for _, outcome := range []string{"allow", "ask_pending", "deny"} {
 		require.NotZero(t, counts[outcome], "the probe rows must include %s rows, or the entry points could pass by refusing (or admitting) everything", outcome)
@@ -175,14 +203,15 @@ func TestSkillPolicyResolution_EveryEntryPointUsesTheOneOutcome(t *testing.T) {
 
 	t.Run("E6 file tools and the kernel grant: a skill's folder is loadable exactly when its outcome is allowed", func(t *testing.T) {
 		for _, row := range entryPointProbeRows() {
-			t.Run(row.name, func(t *testing.T) {
+			t.Run(entryPointProbeName(row), func(t *testing.T) {
 				h := seedProbeHome(t, agentID, row)
 				require.False(t, h.appGuard().readAll, "the agent has no edit_skill, so the editor read exception cannot admit the folder")
 
-				requireFolderState(t, h, row.wantOutcome == "allow",
+				outcome := savedStateOutcome(row)
+				requireFolderState(t, h, outcome == "allow",
 					"E6 (spec "+row.name+"): the folder is in the app guard set and the kernel grant list exactly when the outcome is allowed")
 
-				if row.wantOutcome == "ask_pending" {
+				if outcome == "ask_pending" {
 					settled, stated := settledByAllowance[d1RowID(row)]
 					require.True(t, stated, "%s is an ask_pending row: the test must state whether a timed allowance settles it (C-12)", d1RowID(row))
 					allowSkillForAgent(t, agentID, h.slug)
@@ -195,12 +224,13 @@ func TestSkillPolicyResolution_EveryEntryPointUsesTheOneOutcome(t *testing.T) {
 
 	t.Run("E7 helper execution: bash runs and reads a skill's files exactly when its folder is loadable", func(t *testing.T) {
 		for _, row := range entryPointProbeRows() {
-			t.Run(row.name, func(t *testing.T) {
+			t.Run(entryPointProbeName(row), func(t *testing.T) {
 				h := seedProbeHome(t, agentID, row)
-				requireHelperState(t, h, row.wantOutcome == "allow",
+				outcome := savedStateOutcome(row)
+				requireHelperState(t, h, outcome == "allow",
 					"E7 (spec "+row.name+"): the helper set is the E6 set, so bash follows the same outcome")
 
-				if row.wantOutcome == "ask_pending" {
+				if outcome == "ask_pending" {
 					settled, stated := settledByAllowance[d1RowID(row)]
 					require.True(t, stated, "%s is an ask_pending row: the test must state whether a timed allowance settles it (C-12)", d1RowID(row))
 					allowSkillForAgent(t, agentID, h.slug)

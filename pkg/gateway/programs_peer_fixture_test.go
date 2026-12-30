@@ -19,6 +19,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/coreagent"
 	"github.com/elicify-ai/omnipus/pkg/credentials"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/programs"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	systools "github.com/elicify-ai/omnipus/pkg/sysagent/tools"
@@ -29,13 +30,13 @@ import (
 
 type programsPeerProvider struct {
 	*wu5GatewayProvider
-	origins map[string][]bus.Provenance // Guarded by the embedded provider's mutex.
+	origins map[string][]joborigin.Value // Guarded by the embedded provider's mutex.
 }
 
 func (p *programsPeerProvider) Chat(ctx context.Context, messages []providers.Message, definitions []providers.ToolDefinition, model string, options map[string]any) (*providers.LLMResponse, error) {
 	sid := tools.ToolTranscriptSessionID(ctx)
 	p.mu.Lock()
-	p.origins[sid] = append(p.origins[sid], tools.ToolTurnProvenance(ctx))
+	p.origins[sid] = append(p.origins[sid], tools.ToolJobOrigin(ctx))
 	p.mu.Unlock()
 	return p.wu5GatewayProvider.Chat(ctx, messages, definitions, model, options)
 }
@@ -53,10 +54,10 @@ func (p *programsPeerProvider) result(sid, call string) string {
 	return ""
 }
 
-func (p *programsPeerProvider) observedOrigins(sid string) []bus.Provenance {
+func (p *programsPeerProvider) observedOrigins(sid string) []joborigin.Value {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return append([]bus.Provenance(nil), p.origins[sid]...)
+	return append([]joborigin.Value(nil), p.origins[sid]...)
 }
 
 type programsPeerFixture struct {
@@ -94,10 +95,10 @@ func newProgramsPeerFixture(t *testing.T) *programsPeerFixture {
 	for i := range cfg.Agents.List {
 		cfg.Agents.List[i].Tools.Builtin.Policies["bash"] = config.ToolPolicyAllow
 	}
-	cfg.Programs.WebChatAllowed = true
+
 	cfg.Channels = map[string]config.ChannelInstanceConfig{"telegram": {Type: "telegram", WorkspaceID: "sales", Identity: &config.ChannelIdentity{Kind: "agent", ID: "dev"}, ProgramsAllowed: false}}
 	require.NoError(t, workspace.SaveRecord(home, workspace.Workspace{ID: "sales", Name: "Sales", Status: "active", CoreTeam: []string{"dev", "ops"}}))
-	p := &programsPeerProvider{wu5GatewayProvider: newWU5GatewayProvider(), origins: map[string][]bus.Provenance{}}
+	p := &programsPeerProvider{wu5GatewayProvider: newWU5GatewayProvider(), origins: map[string][]joborigin.Value{}}
 	b := bus.NewMessageBus()
 	t.Cleanup(b.Close)
 	al := mustAgentLoop(t, cfg, b, p)
