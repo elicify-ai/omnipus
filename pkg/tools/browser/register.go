@@ -58,7 +58,7 @@ type ManagerResolver interface {
 //   - browser_switch_tab — make a tab active; tools + live view follow it (ADR-041)
 //   - browser_close_tab  — close a tab; never leaves zero tabs (ADR-041)
 //   - browser_open_tab   — open a NEW tab (does not reuse the current one) and optionally navigate it
-//   - browser_handover   — voluntarily hand the browser to the human operator (ADR-085 D7, BROWSER-FR-046)
+//   - browser_handover   — ask the person to do something in the browser (ADR-085 D7, BROWSER-FR-046)
 //   - browser_login      — keep, load, clear or delete the login of a website
 //   - browser_upload_file — attach files to the page
 //   - browser_steps      — run several browser tools in one call
@@ -143,20 +143,17 @@ func RegisterTools(
 	register(&SelectOptionTool{res: res})
 	register(&PressKeyTool{res: res})
 	register(&HoverTool{res: res})
-	// Read-only (FR-038): browser_snapshot takes neither the human-control
-	// gate nor the write lease, so it answers while a human is driving the tab.
+	// Read-only (FR-038): browser_snapshot doesn't take the write lease.
 	register(&SnapshotTool{res: res})
-	// Recovery verb (FR-035): browser_handle_dialog takes neither the
-	// human-control gate nor the write lease either, but for a different
+	// Recovery verb (FR-035): browser_handle_dialog doesn't take the
+	// write lease either, but for a different
 	// reason than the snapshot's. The snapshot is exempt because it only
-	// reads; this one is exempt because the fault it repairs is what holds
-	// both gates. The turn that raised the dialog is still blocked on CDP and
-	// still owns the lease, and a human staring at a wedged tab has no button
-	// — so gating this behind either one is a deadlock, not a safety
-	// property.
+	// reads; this one is exempt because the turn that raised the dialog is
+	// still blocked on CDP and still owns the lease — so gating this behind it
+	// is a deadlock, not a safety property.
 	register(&HandleDialogTool{res: res})
-	// browser_handover (ADR-085 D7, BROWSER-FR-046): voluntarily hand the
-	// browser to the human operator. Registered unconditionally, like every
+	// browser_handover (ADR-085 D7, BROWSER-FR-046): ask the person to do
+	// something in the browser. Registered unconditionally, like every
 	// other browser tool — its own FR-052 refusal (take-control disabled)
 	// is a runtime check inside HandoverTool.Execute, not a registration
 	// gate, matching browser_evaluate's executeEnabled pattern above: an
