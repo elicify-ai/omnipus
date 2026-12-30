@@ -15,35 +15,23 @@ package agent
 // that reached its end time already is not running, and the end time writes no entry). That derivation is the one place
 // this file reads between the lines of the spec; it is named so CHECK can rule on it.
 //
-// What is pinned, with the real loop, store and audit logger, and in K1 the real egress proxy as well (nothing is
-// mocked; the audit file is read back from disk):
+// What is pinned, with the real loop, store and audit logger (nothing is mocked; the audit file is read back from disk):
 //
-//   - K1 the sweep: when the clock reaches the end, SweepEndedAllowances (called by hand) and RunAllowanceExpirySweep
-//     (ticking by itself) write no audit line at all, neither approval.allowance_ended nor any other event, and looking
-//     the ended allowances up writes none either. The comparison is the file's line count before and after, so an end
-//     entry under a NEW event name is caught as well as one under approval.allowance_ended.
 //   - K2 the later change: a permission change that arrives once Mia's allowance has reached its end time (exactly at the
 //     end) and while Jim's is still running writes one approval.allowance_ended entry, for Jim only. One sub-test per kind
-//     of allowance and per phase (seven kinds, two phases), because every kind has its own end-time guard in the store
-//     (an ordinary tool, a skill, and the five bash kinds: exact command, command family, path, named address, any
-//     address).
+//     of allowance and per phase (five kinds, two phases), because every kind has its own end-time guard in the store
+//     (an ordinary tool, a skill, and the three bash kinds: exact command, command family, path). The network kinds and
+//     the K1 sweep cases were removed with #2305 (the stored internet permission, session token and sweep no longer
+//     exist).
 //
 // Controls (a clean "no entry" could otherwise be a blind reader or an allowance that never ended):
 //
 //   - the logger is wired to the loop AND to the store, the way production wires them (loop_construct.go hands the
-//     loop's logger to the store), and the store's own record entries must reach the reader, each stating the end time
-//     ("the record entry already states the end time");
-//   - every allowance is running one nanosecond before its end and ended at it (the lookups say so), and the sweep's
-//     real effect is seen (Mia's egress token is refused with 403, the status the sibling sweep tests use);
-//   - the same reader shows an approval.allowance_ended entry when a permission change ends a RUNNING allowance (K1's
-//     closing control; K2's "one nanosecond before" half writes two entries, Mia's and Jim's).
+//     loop's logger to the store);
+//   - every allowance is running one nanosecond before its end and ended at it (the lookups say so);
+//   - K2's "one nanosecond before" half writes two entries, Mia's and Jim's, showing the reader sees running endings.
 //
-// Failability: no baseline commit fails these tests. The store has guarded every kind with its end time since it landed
-// (c9f6fb09c), and the sweep (5d34cf6ba) arrived with no audit write, so there is nothing RED to run them against.
-// Probes in a scratch checkout (an entry written by the loop's sweep, an entry under another event name written by the
-// store's sweep, an entry written when a lookup finds an allowance past its end, the end-time guards removed, EndFor
-// reporting nothing, the store's record entry silenced) are recorded in the Part K pack; they are the author's probes,
-// not CHECK's mutation run. GREEN and mutation proof are deferred to CHECK.
+// Failability: no baseline commit fails these tests. GREEN and mutation proof are deferred to CHECK.
 // Limits: an entry written by a goroutine that outlives the sweep call and lands after the read would be missed (a
 // synchronous write is caught). The fields of an ending entry are not pinned here; the gateway tests pin them, in
 // pkg/gateway/timed_allowance_ends_on_permission_change_red_test.go (D17#10, through permissionChangeAudit: key, old,
@@ -56,7 +44,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -156,28 +143,6 @@ func endNoEntryKinds() []endNoEntryKind {
 				})
 			},
 		},
-		{
-			name: "bash named address", key: "bash", fragment: "k-host.example",
-			record: func(t *testing.T, s *security.ApprovalGrantStore, agent string, d time.Duration) {
-				t.Helper()
-				_, ok := s.RecordNetworkGrantFor(agent, []string{"k-host.example"}, d)
-				require.True(t, ok, "instrument: the store takes a timed answer for a named address")
-			},
-			running: func(s *security.ApprovalGrantStore, agent string) bool {
-				return slices.Contains(s.NetworkHostsFor(endNoEntrySession, agent), "k-host.example")
-			},
-		},
-		{
-			name: "bash any address", key: "bash", fragment: "",
-			record: func(t *testing.T, s *security.ApprovalGrantStore, agent string, d time.Duration) {
-				t.Helper()
-				_, ok := s.RecordNetworkGrantFor(agent, nil, d)
-				require.True(t, ok, "instrument: the store takes a timed answer for the usual ports to any address")
-			},
-			running: func(s *security.ApprovalGrantStore, agent string) bool {
-				return s.HasNetworkGrant(endNoEntrySession, agent)
-			},
-		},
 	}
 }
 
@@ -233,161 +198,8 @@ func describeEndNoEntryRows(rows []map[string]any) string {
 	return strings.Join(parts, "; ")
 }
 
-// requireRecordRowsStateTheEnd is the control that the store's record entries reach the reader and state the end time
-// (C-26 Audit: "`shell.grant_recorded` ... gains `duration` and `expires_at`" and "the record entry already states the
-// end time").
-func requireRecordRowsStateTheEnd(t *testing.T, rows []map[string]any, end time.Time) {
-	t.Helper()
-	recorded := endNoEntryRowsFor(rows, endNoEntryRecordEvent)
-	require.NotEmpty(t, recorded, "instrument: the store's record entries reach this reader (logger wired to the store)")
-	for _, row := range recorded {
-		details, _ := row["details"].(map[string]any)
-		text, _ := details["expires_at"].(string)
-		got, err := time.Parse(time.RFC3339, text)
-		require.NoError(t, err, "C-26 Audit: a timed record entry carries expires_at as a time; row %v", row)
-		assert.True(t, got.Equal(end), "C-26 Audit: the record entry states the end time %s, got %s", end, got)
-	}
-}
-
-// endNoEntrySweepRig is the real sweep rig (loop, egress proxy, upstream, injected clock; Mia holds a one-hour allowance
-// of the loopback address and her token is refused only after it ends) plus the audit wiring, with one more one-hour
-// allowance of every kind recorded for Mia AFTER the logger was wired, so each of their record entries is in the file.
-type endNoEntrySweepRig struct {
-	*sweepRig
-	rows func() []map[string]any
-}
-
-func newEndNoEntrySweepRig(t *testing.T) *endNoEntrySweepRig {
-	t.Helper()
-	rig := newSweepRig(t)
-	rows := wireEndNoEntryAudit(t, rig.al)
-	store := rig.al.ApprovalGrants()
-	for _, k := range endNoEntryKinds() {
-		k.record(t, store, "mia", time.Hour)
-		require.True(t, k.running(store, "mia"), "instrument: Mia's %s allowance runs once recorded", k.name)
-	}
-	return &endNoEntrySweepRig{sweepRig: rig, rows: rows}
-}
-
-// requireKindsRunning reads every one of Mia's allowances through the store's own lookups and requires them all to be
-// running (want true) or all ended (want false); when names the moment, for the failure message.
-func (r *endNoEntrySweepRig) requireKindsRunning(t *testing.T, want bool, when string) {
-	t.Helper()
-	store := r.al.ApprovalGrants()
-	for _, k := range endNoEntryKinds() {
-		require.Equal(t, want, k.running(store, "mia"), "instrument: Mia's %s allowance, %s", k.name, when)
-	}
-}
-
-// requireEndingEntryForRunningAllowance is K1's closing control: the same logger, store and reader DO show an
-// approval.allowance_ended entry when a permission change ends a running allowance, which is the contrast C-26 Audit
-// draws with the end time.
-func (r *endNoEntrySweepRig) requireEndingEntryForRunningAllowance(t *testing.T) {
-	t.Helper()
-	store := r.al.ApprovalGrants()
-	_, ok := store.RecordSkillAllowance("mia", "k-control-skill", 3*time.Hour)
-	require.True(t, ok, "instrument: a new three-hour skill allowance for the control")
-	require.NoError(t, r.al.EndAllowancesFor(context.Background(), r.al.auditLogger, PermissionChange{
-		Key: security.AllowanceSubjectSkillPrefix + "k-control-skill", Old: "ask", New: "deny", AgentIDs: []string{"mia"},
-	}))
-	ended := endNoEntryRowsFor(r.rows(), endNoEntryEndedEvent)
-	require.Len(t, ended, 1, "control: a permission change that ends a running allowance writes exactly one entry; rows: %s",
-		describeEndNoEntryRows(ended))
-	assert.Equal(t, "mia", ended[0]["agent_id"], "control: the entry names the agent")
-	assert.Contains(t, fmt.Sprint(ended[0]["subject"]), "k-control-skill", "control: the entry names the subject")
-}
-
-func TestTimedAllowance_SweepAtEndWritesNoAuditEntry(t *testing.T) {
-	t.Run("K1 SweepEndedAllowances at the end time writes no entry", func(t *testing.T) {
-		rig := newEndNoEntrySweepRig(t)
-		baseline := rig.rows()
-		requireRecordRowsStateTheEnd(t, baseline, rig.end)
-		require.Empty(t, endNoEntryRowsFor(baseline, endNoEntryEndedEvent), "instrument: no ending entry exists before anything ended")
-		rig.requireKindsRunning(t, true, "before the end")
-
-		rig.clock.advance(time.Hour - time.Nanosecond)
-		rig.al.SweepEndedAllowances()
-		rig.requireKindsRunning(t, true, "one nanosecond before the end")
-		beforeEnd := rig.rows()
-		require.Len(t, beforeEnd, len(baseline), "one nanosecond before the end the sweep writes nothing; new rows: %s",
-			describeEndNoEntryRows(beforeEnd[min(len(baseline), len(beforeEnd)):]))
-
-		rig.clock.advance(time.Nanosecond)
-		rig.al.SweepEndedAllowances()
-		afterSweep := rig.rows()
-		rig.requireKindsRunning(t, false, "at the end time")
-		afterLookups := rig.rows()
-		status, _ := rig.request(t, rig.miaToken)
-		require.Equal(t, http.StatusForbidden, status, "instrument: the sweep ran and refused Mia's token at the end time")
-
-		assert.Empty(t, endNoEntryRowsFor(afterSweep, endNoEntryEndedEvent),
-			"C-26 Audit: an allowance that reaches its end time writes no approval.allowance_ended entry")
-		assert.Len(t, afterSweep, len(baseline),
-			"C-26 Audit: the sweep at the end time writes no entry of any kind; new rows: %s",
-			describeEndNoEntryRows(afterSweep[min(len(baseline), len(afterSweep)):]))
-		assert.Len(t, afterLookups, len(baseline),
-			"C-26 Audit: looking an ended allowance up writes no entry either; new rows: %s",
-			describeEndNoEntryRows(afterLookups[min(len(baseline), len(afterLookups)):]))
-
-		rig.requireEndingEntryForRunningAllowance(t)
-	})
-
-	t.Run("K1 the running expiry sweep at the end time writes no entry", func(t *testing.T) {
-		rig := newEndNoEntrySweepRig(t)
-		baseline := rig.rows()
-		requireRecordRowsStateTheEnd(t, baseline, rig.end)
-		rig.requireKindsRunning(t, true, "before the end")
-
-		ctx, cancel := context.WithCancel(context.Background())
-		stopped := make(chan struct{})
-		go func() {
-			defer close(stopped)
-			rig.al.RunAllowanceExpirySweep(ctx)
-		}()
-		t.Cleanup(func() {
-			cancel()
-			<-stopped
-		})
-		rig.clock.advance(time.Hour)
-
-		// The sweep ticks on its own, so the effect is awaited by polling a real new connection; the deadline is ten
-		// times the one-second tick and a miss fails the test, as in the sibling sweep test.
-		deadline := time.Now().Add(10 * time.Second)
-		var status int
-		for {
-			status, _ = rig.request(t, rig.miaToken)
-			if status == http.StatusForbidden || time.Now().After(deadline) {
-				break
-			}
-			time.Sleep(100 * time.Millisecond)
-		}
-		require.Equal(t, http.StatusForbidden, status, "instrument: the running sweep refused Mia's token after the hour")
-		// Stop the sweep and wait for any tick in flight, so no write can land after the read below.
-		cancel()
-		select {
-		case <-stopped:
-		case <-time.After(5 * time.Second):
-			t.Fatal("RunAllowanceExpirySweep did not return after its context ended")
-		}
-		after := rig.rows()
-		rig.requireKindsRunning(t, false, "after the hour")
-		afterLookups := rig.rows()
-
-		assert.Empty(t, endNoEntryRowsFor(after, endNoEntryEndedEvent),
-			"C-26 Audit: an allowance that reaches its end time writes no approval.allowance_ended entry")
-		assert.Len(t, after, len(baseline),
-			"C-26 Audit: the running sweep writes no entry of any kind at the end time; new rows: %s",
-			describeEndNoEntryRows(after[min(len(baseline), len(after)):]))
-		assert.Len(t, afterLookups, len(baseline),
-			"C-26 Audit: looking an ended allowance up writes no entry either; new rows: %s",
-			describeEndNoEntryRows(afterLookups[min(len(baseline), len(afterLookups)):]))
-
-		rig.requireEndingEntryForRunningAllowance(t)
-	})
-}
-
 // newEndNoEntryLoop is a real loop with Mia and Jim, the injected allowance clock and the audit wiring, and no egress
-// proxy: nothing here mints an egress token, so a bash ending revokes none.
+// proxy: nothing here mints an egress token.
 func newEndNoEntryLoop(t *testing.T) (*AgentLoop, *allowanceTestClock, func() []map[string]any) {
 	t.Helper()
 	tmp := t.TempDir()

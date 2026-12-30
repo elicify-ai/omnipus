@@ -13,8 +13,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// #2291: a once-approved login given to a foreground command works while the
-// command runs and is withdrawn when the command finishes.
+// #2291: a one-time login given to a foreground command under Auto works
+// while the command runs and is withdrawn when the command finishes.
 func TestShellOnceApprovalWithdrawnAfterForegroundRun2291(t *testing.T) {
 	target, proxied, unexpected := proxyOrigin2291(t, proxyBody2291)
 	tool, ctx, approval := proxyCommandFixture2291(t)
@@ -71,7 +71,7 @@ func TestShellOnceApprovalWithdrawnAfterForegroundRun2291(t *testing.T) {
 	body, err := os.ReadFile(filepath.Join(tool.workingDir, "response.txt"))
 	require.NoError(t, err)
 	require.Equal(t, proxyBody2291, string(body), "the command's own request must have been let through")
-	require.Equal(t, 1, approval.callCount(), "expected one one-time approval")
+	require.Zero(t, approval.callCount(), "#2305 FR-009: no card under Auto")
 
 	require.Equal(t, approvalRefused2291, loginProbe2291(t, tool.proxy.Addr(), login, target),
 		"the one-time login still works after the command finished")
