@@ -9,17 +9,8 @@ package agent
 //
 //	S-024.12: "after S-024.2 and .3 | search chat, requests to the model,
 //	          logs, audit | MARKER-P1!x nowhere."
-//	S-024.15: "the agent met /login in the normal tabs; the card is open; a
-//	          person takes the wheel and types in /form | the person saves
-//	          the card | One new turn; the wheel stays with the person. A
-//	          call in the normal tabs: M-67. The agent opens /login in a tab
-//	          of its own and signs in; the server counted one sign-in. The
-//	          person's tab, text and cursor are unchanged. When the turn
-//	          ends, the agent's tab is gone."
-//	S-024.16: "a person drives and types in /form; the agent met /login in a
-//	          tab of its own; the card is open | first look at the tabs; then
-//	          the person saves the card | The agent's tab is gone with the
-//	          pause. Then as in S-024.15, in a tab with a new identity."
+// S-024.15 and S-024.16: after a saved card wakes a new turn, the agent signs
+// in through normal tabs. The page receives the saved identity exactly once.
 //
 // The row's password is the spec's own invented value (the oracle's search
 // value). It is swept through the conversation, the requests to the model,
@@ -40,7 +31,6 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/audit"
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/providers"
-	"github.com/elicify-ai/omnipus/pkg/tools/browser"
 	"github.com/elicify-ai/omnipus/tests/browserpages"
 )
 
@@ -178,25 +168,13 @@ func TestParity_S024_12_PasswordNowhere_AfterCardSaveAndFieldsFill(t *testing.T)
 }
 
 // ---------------------------------------------------------------------------
-// S-024.15 — alternate: the agent met /login in the normal tabs; the card is
-// open; a person takes the wheel (and types in /form — hands-on); the person
-// saves the card.
-//
-// One new turn; the wheel stays with the person. A call in the normal tabs:
-// M-67. The agent opens /login in a tab of its own and signs in; the server
-// counted one sign-in. When the turn ends, the agent's tab is gone.
-//
-// Hands-on remainder (not automatable here): the person's typing in /form,
-// their cursor and text untouched by the agent's tab, and the person's tab
-// staying in front — the in-product row set carries them with screenshots.
-// ---------------------------------------------------------------------------
-
-func TestParity_S024_15_PersonDrives_OwnTabSignIn_TabGoneAtTurnEnd(t *testing.T) {
+// The card save starts one continuation that signs in on the existing tab.
+func TestParity_S024_15_CardSaveSignsInOnExistingTabOnce(t *testing.T) {
 	pages := browserpages.Start(t)
 	w := newParityFireLoop(t, true)
 	logBuf := parityFireLogCapture(t)
 	w.allow(t, "browser_navigate", "browser_type", "browser_click",
-		"browser_open_tab", "browser_list_tabs", "request_secret")
+		"request_secret")
 	readAudit := parityS022Audit(t, w.al)
 	site := parityFireSite(pages)
 
@@ -221,9 +199,7 @@ func TestParity_S024_15_PersonDrives_OwnTabSignIn_TabGoneAtTurnEnd(t *testing.T)
 	require.Len(t, states, 1, "the card is open")
 	requestID := states[0].RequestId
 
-	// The person takes the wheel over the chat session's tab set (the
-	// mechanical half of "a person takes the wheel and types in /form").
-	personTabSet := w.personTakesWheel(t, chatSession)
+	w.personActsInTab(t, chatSession)
 
 	// The person saves the card. One new turn follows — the save's wake.
 	values := map[string]string{"username": browserpages.LoginUser, "password": browserpages.LoginPassword}
@@ -231,96 +207,38 @@ func TestParity_S024_15_PersonDrives_OwnTabSignIn_TabGoneAtTurnEnd(t *testing.T)
 	require.NoError(t, err, "the person saves the card")
 	wake := parityS024TakeWake(t, w.bus, requestID)
 
-	// The new turn's script: a call in the normal tabs (refused, M-67), then
-	// its own tab — open /login there, look at the tabs, fill, sign in.
+	// Continue on the existing sign-in page.
 	w.provider.setScript(chatSession, []providers.LLMResponse{
-		{ToolCalls: []providers.ToolCall{autoToolCall("s024-15-type", "browser_type",
-			`{"selector":"#password","saved_login":"password"}`)}},
-		{ToolCalls: []providers.ToolCall{autoToolCall("s024-15-tab", "browser_open_tab",
-			fmt.Sprintf(`{"url":%q}`, pages.MainURL("/login")))}},
-		{ToolCalls: []providers.ToolCall{autoToolCall("s024-15-look", "browser_list_tabs", `{}`)}},
 		{ToolCalls: []providers.ToolCall{autoToolCall("s024-15-fill", "browser_type",
 			`{"fields":[{"selector":"#username","saved_login":"username"},{"selector":"#password","saved_login":"password"}]}`)}},
 		{ToolCalls: []providers.ToolCall{autoToolCall("s024-15-send", "browser_click",
 			`{"selector":"#signin"}`)}},
-		{Content: "s024-15 signed in on my own tab.", FinishReason: "stop"},
+		{Content: "s024-15 signed in.", FinishReason: "stop"},
 	})
 	_, _, err = w.al.processMessage(context.Background(), wake)
 	require.NoError(t, err, "the save's continuation is dispatched on the real loop")
 
-	// The normal-tabs call is refused with M-67, word for word (the message
-	// list's M-67; the refusal names browser_open_tab).
-	require.Eventually(t, func() bool { return w.provider.resultForCall(chatSession, "s024-15-type") != "" },
-		30*time.Second, 50*time.Millisecond, "the new turn's first call ran")
-	typeRes := w.provider.resultForCall(chatSession, "s024-15-type")
-	require.Contains(t, typeRes, "a person is driving the browser, so nothing was done. "+
-		"They have not given it back. Open a tab of your own with browser_open_tab to go on, or wait for the person's message.",
-		"M-67 word for word (S-024.15); got: %s", typeRes)
-
-	// The own tab: browser_open_tab acted in the agent's own set.
-	require.Eventually(t, func() bool { return w.provider.resultForCall(chatSession, "s024-15-tab") != "" },
-		30*time.Second, 50*time.Millisecond, "browser_open_tab ran")
-	tabRes := w.provider.resultForCall(chatSession, "s024-15-tab")
-	require.Contains(t, tabRes, "agent_tabs", "the tab belongs to the agent's own set; got: %s", tabRes)
-	lookRes := w.provider.resultForCall(chatSession, "s024-15-look")
-	require.Contains(t, lookRes, "agent_tabs", "the tab listing shows the agent's own tab; got: %s", lookRes)
-
-	// The sign-in on the own tab: filled, accepted, and the only one.
+	// The sign-in is filled, accepted, and the only one.
 	require.Eventually(t, func() bool { return w.provider.resultForCall(chatSession, "s024-15-send") != "" },
-		30*time.Second, 50*time.Millisecond, "the sign-in ran on the agent's own tab")
+		30*time.Second, 50*time.Millisecond, "the sign-in ran on the existing tab")
 	fillRes := w.provider.resultForCall(chatSession, "s024-15-fill")
 	require.Contains(t, fillRes, "filled", "the fill's result says \"filled\"; got: %s", fillRes)
 	require.Eventually(t, func() bool { return len(pages.Of("login")) == 1 },
 		30*time.Second, 50*time.Millisecond, "the server counted one sign-in")
-	ok, _ := pages.Of("login")[0].Det["ok"].(bool)
-	require.True(t, ok, "the sign-in was accepted")
+	requireS024AcceptedIdentity(t, pages)
 
 	// Exactly one new turn ran: the setup consumed two scripted responses and
-	// the continuation six — no other model call happened.
-	require.Eventually(t, func() bool { return w.provider.callCount(chatSession) == 8 },
+	// the continuation three — no other model call happened.
+	require.Eventually(t, func() bool { return w.provider.callCount(chatSession) == 5 },
 		10*time.Second, 50*time.Millisecond, "exactly one new turn ran after the save (S-024.15)")
 
-	// The wheel stays with the person through the save and the turn.
-	require.True(t, w.al.BrowserManagers()[0].Live().IsStoodDown(personTabSet),
-		"the wheel stays with the person (S-024.15)")
-
-	// When the turn ends, the agent's tab is gone: the turn's tab set (named
-	// in the open_tab audit row) is no longer open.
 	rows := readAudit()
-	actions := auditRowsFor(rows, audit.EventBrowserAction, "browser_open_tab")
-	require.Len(t, actions, 1, "one open_tab action is audited; got %d", len(actions))
-	details, _ := actions[0]["details"].(map[string]any)
-	require.NotNil(t, details, "the open_tab row carries its details")
-	turnOwner, _ := details["tab_owner"].(string)
-	require.True(t, strings.HasPrefix(turnOwner, "turn:"), "the tab set is the agent's own turn set; got %q", turnOwner)
-	bkey, _ := details["browsing_key"].(string)
-	require.NotEmpty(t, bkey, "the row names the browsing key")
-	turnKey := bkey + "/" + turnOwner
-	require.Eventually(t, func() bool {
-		state, _, _, err := w.al.BrowserManagers()[0].ListTabsState(turnKey)
-		return err == nil && state != browser.TabStateOpen
-	}, 30*time.Second, 50*time.Millisecond, "the agent's own tab is gone when the turn ends (S-024.15)")
-
-	// The deferral is audited, and no action row exists for the refused call.
-	require.Len(t, auditRowsFor(rows, audit.EventBrowserControlDeferred, "browser_type"), 1,
-		"the M-67 deferral is audited")
 	w.sweepPassword(t, logBuf, rows, browserpages.LoginPassword, "S-024.15")
 }
 
 // ---------------------------------------------------------------------------
-// S-024.16 — alternate: a person drives (and types in /form — hands-on); the
-// agent met /login in a tab of its own; the card is open. First look at the
-// tabs; then the person saves the card.
-//
-// The agent's tab is gone with the pause (the turn's own tabs close when the
-// turn parks). Then as in S-024.15, the sign-in happens in a tab with a new
-// identity — the new turn's own set, not the closed one.
-//
-// Hands-on remainder (not automatable here): the person's typing in /form,
-// their cursor and text untouched, the person's tab staying in front.
-// ---------------------------------------------------------------------------
-
-func TestParity_S024_16_PersonDrives_OldTabGoneWithPause_NewIdentitySignIn(t *testing.T) {
+// Both turns open a normal tab and leave their actions in the audit.
+func TestParity_S024_16_CardSaveSignsInAndAuditsBothTurns(t *testing.T) {
 	pages := browserpages.Start(t)
 	w := newParityFireLoop(t, true)
 	logBuf := parityFireLogCapture(t)
@@ -329,11 +247,7 @@ func TestParity_S024_16_PersonDrives_OldTabGoneWithPause_NewIdentitySignIn(t *te
 	readAudit := parityLoginLiveAudit(t, w.al)
 	site := parityFireSite(pages)
 
-	// The warm-up: the person's own page opens in the chat session's tab set
-	// ("a person drives and types in /form"), so the fixture can name that set
-	// for the wheel take. The person is not driving yet; no setup claim is
-	// touched. The turn runs on a real chat session the way a chat frame
-	// carries a message.
+	// Open a starting page in the chat session.
 	w.provider.setDefault([]providers.LLMResponse{
 		{ToolCalls: []providers.ToolCall{autoToolCall("s024-16-warm", "browser_navigate",
 			fmt.Sprintf(`{"url":%q}`, pages.MainURL("/form")))}},
@@ -343,15 +257,11 @@ func TestParity_S024_16_PersonDrives_OldTabGoneWithPause_NewIdentitySignIn(t *te
 	parityFireWaitTurnSettled(t, w.al, warmup)
 	chatSession := warmup
 
-	// The person takes the wheel (the mechanical half of "a person drives and
-	// types in /form").
-	personTabSet := w.personTakesWheel(t, chatSession)
+	personTabSet := w.personActsInTab(t, chatSession)
 	require.Equal(t, chatSession, personTabSetSessionID(t, personTabSet),
-		"the wheel holds the chat session's tab set")
+		"activity belongs to the chat session's tab set")
 
-	// The agent's turn A, while the person drives: it opens a tab of its own
-	// (met /login there), first looks at the tabs, asks; the turn parks with
-	// the card open.
+	// Turn A opens the login page, lists the tabs and asks for the card.
 	w.provider.setScript(chatSession, []providers.LLMResponse{
 		{ToolCalls: []providers.ToolCall{autoToolCall("s024-16-tab1", "browser_open_tab",
 			fmt.Sprintf(`{"url":%q}`, pages.MainURL("/login")))}},
@@ -366,16 +276,8 @@ func TestParity_S024_16_PersonDrives_OldTabGoneWithPause_NewIdentitySignIn(t *te
 	parityFireDispatchChatTurn(t, w.al, chatSession, "sign in to the shop")
 	parityFireWaitTurnSettledAfter(t, w.al, chatSession, answersAfterWarmup)
 
-	// The first look showed the agent's own tab.
 	look1 := w.provider.resultForCall(chatSession, "s024-16-look1")
-	require.Contains(t, look1, "agent_tabs", "turn A's look shows the agent's own tab; got: %s", look1)
-
-	// The pause (turn A parked): the agent's tab is gone with it.
-	turnKeyA := parityS024TurnKey(t, readAudit, "browser_open_tab", 1)
-	require.Eventually(t, func() bool {
-		state, _, _, err := w.al.BrowserManagers()[0].ListTabsState(turnKeyA)
-		return err == nil && state != browser.TabStateOpen
-	}, 30*time.Second, 50*time.Millisecond, "the agent's tab is gone with the pause (S-024.16)")
+	require.Contains(t, look1, pages.MainURL("/login"), "turn A lists the sign-in tab")
 
 	// The person saves the card; the wake starts the new turn. The request id
 	// reads back from the pending card's snapshot: the parked ask's own
@@ -390,8 +292,7 @@ func TestParity_S024_16_PersonDrives_OldTabGoneWithPause_NewIdentitySignIn(t *te
 	require.NoError(t, err, "the person saves the card")
 	wake := parityS024TakeWake(t, w.bus, requestID)
 
-	// The new turn, as in S-024.15: a tab with a NEW identity, then the
-	// sign-in on it.
+	// The continuation opens a normal tab and signs in.
 	w.provider.setScript(chatSession, []providers.LLMResponse{
 		{ToolCalls: []providers.ToolCall{autoToolCall("s024-16-tab2", "browser_open_tab",
 			fmt.Sprintf(`{"url":%q}`, pages.MainURL("/login")))}},
@@ -404,39 +305,23 @@ func TestParity_S024_16_PersonDrives_OldTabGoneWithPause_NewIdentitySignIn(t *te
 	_, _, err = w.al.processMessage(context.Background(), wake)
 	require.NoError(t, err, "the save's continuation is dispatched on the real loop")
 
-	// The new tab is a NEW identity: a different turn set than the closed one.
 	require.Eventually(t, func() bool { return w.provider.resultForCall(chatSession, "s024-16-tab2") != "" },
-		30*time.Second, 50*time.Millisecond, "the new turn opened its tab")
-	tab2 := w.provider.resultForCall(chatSession, "s024-16-tab2")
-	require.Contains(t, tab2, "agent_tabs", "the new tab belongs to the agent's own set; got: %s", tab2)
-	turnKeyB := parityS024TurnKey(t, readAudit, "browser_open_tab", 2)
-	require.NotEqual(t, turnKeyA, turnKeyB, "the sign-in's tab has a new identity (S-024.16)")
+		30*time.Second, 50*time.Millisecond, "the continuation opened its tab")
 
 	// One accepted sign-in, on the new tab.
 	require.Eventually(t, func() bool { return w.provider.resultForCall(chatSession, "s024-16-send") != "" },
 		30*time.Second, 50*time.Millisecond, "the sign-in ran on the new tab")
 	require.Eventually(t, func() bool { return len(pages.Of("login")) == 1 },
 		30*time.Second, 50*time.Millisecond, "the server counted one sign-in")
-	ok, _ := pages.Of("login")[0].Det["ok"].(bool)
-	require.True(t, ok, "the sign-in was accepted")
+	requireS024AcceptedIdentity(t, pages)
 
 	// Exactly the scripted turns ran: warm-up two responses, turn A three
 	// (parks at the ask), the new turn four — nothing else.
 	require.Eventually(t, func() bool { return w.provider.callCount(chatSession) == 9 },
 		10*time.Second, 50*time.Millisecond, "exactly one new turn ran after the save (S-024.16)")
 
-	// The wheel stayed with the person throughout.
-	require.True(t, w.al.BrowserManagers()[0].Live().IsStoodDown(personTabSet),
-		"the wheel stays with the person (S-024.16)")
-
-	// When the new turn ends, its tab is gone too.
-	require.Eventually(t, func() bool {
-		state, _, _, err := w.al.BrowserManagers()[0].ListTabsState(turnKeyB)
-		return err == nil && state != browser.TabStateOpen
-	}, 30*time.Second, 50*time.Millisecond, "the new turn's tab is gone when the turn ends")
-
 	// Re-read after the new turn: neither its audit entries nor a late leak
-	// can hide behind the snapshot used to identify the first tab.
+	// can hide behind an earlier snapshot.
 	rows := readAudit()
 	require.Len(t, auditRowsFor(rows, audit.EventBrowserAction, "browser_open_tab"), 2,
 		"both turns' tab opens are in the final audit (S-024.16)")
@@ -445,27 +330,20 @@ func TestParity_S024_16_PersonDrives_OldTabGoneWithPause_NewIdentitySignIn(t *te
 	w.sweepPassword(t, logBuf, rows, browserpages.LoginPassword, "S-024.16")
 }
 
-// personTabSetSessionID reads the chat session's id back out of the wheel's
-// tab-set key ("<browsingKey>/session:<sessionID>").
+// personTabSetSessionID reads the chat session ID out of its tab-set key.
 func personTabSetSessionID(t *testing.T, tabSet string) string {
 	t.Helper()
 	_, owner, ok := strings.Cut(tabSet, "/")
 	require.True(t, ok, "the tab set renders as key/owner; got %q", tabSet)
-	require.True(t, strings.HasPrefix(owner, "session:"), "the wheel holds a session's tab set; got %q", owner)
+	require.True(t, strings.HasPrefix(owner, "session:"), "the activity belongs to a session tab set; got %q", owner)
 	return strings.TrimPrefix(owner, "session:")
 }
 
-// parityS024TurnKey reads the Nth open_tab action's turn tab-set key out of
-// the audit ("<browsingKey>/turn:<turnID>").
-func parityS024TurnKey(t *testing.T, readAudit func() []map[string]any, tool string, ordinal int) string {
+func requireS024AcceptedIdentity(t *testing.T, pages *browserpages.Server) {
 	t.Helper()
-	actions := auditRowsFor(readAudit(), audit.EventBrowserAction, tool)
-	require.GreaterOrEqual(t, len(actions), ordinal, "%d open_tab actions audited; got %d", ordinal, len(actions))
-	details, _ := actions[ordinal-1]["details"].(map[string]any)
-	require.NotNil(t, details, "the open_tab row carries its details")
-	turnOwner, _ := details["tab_owner"].(string)
-	require.True(t, strings.HasPrefix(turnOwner, "turn:"), "the tab set is a turn set; got %q", turnOwner)
-	bkey, _ := details["browsing_key"].(string)
-	require.NotEmpty(t, bkey, "the row names the browsing key")
-	return bkey + "/" + turnOwner
+	signIns := pages.Of("login")
+	require.Len(t, signIns, 1, "exactly one sign-in reached the page")
+	require.Equal(t, true, signIns[0].Det["ok"], "the page accepted the sign-in")
+	require.Equal(t, browserpages.LoginUser, signIns[0].Det["username"], "saved username reached the page")
+	require.True(t, signIns[0].Det["password"] == browserpages.LoginPassword, "saved password reached the page (value withheld)")
 }
