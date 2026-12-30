@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/elicify-ai/omnipus/pkg/agent"
 	"github.com/elicify-ai/omnipus/pkg/agent/runner"
 	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/session"
@@ -19,9 +20,9 @@ import (
 // durable inbox-append receipt, not merely terminal/no-active-turn. This is a
 // readiness barrier only: callers still count raw inbox messages, including
 // acknowledged ones, independently of this receipt.
-func opencode226R5WaitForParentDelivery(t *testing.T, api *restAPI, parent string, child steer.LaunchResult) {
+func opencode226R5WaitForParentDelivery(t *testing.T, al *agent.AgentLoop, parent string, child steer.LaunchResult) {
 	t.Helper()
-	store := api.agentLoop.GetSessionLifecycleStore()
+	store := al.GetSessionLifecycleStore()
 	require.Eventually(t, func() bool {
 		record, err := store.Load(child.SessionID)
 		if err != nil || record.FinalDelivery == nil {
@@ -116,7 +117,7 @@ func opencode226R5AssertDriverAnswerOnce(t *testing.T, tc opencode226R5DriverAns
 		}
 	})
 	t.Run("parent_handback", func(t *testing.T) {
-		opencode226R5WaitForParentDelivery(t, api, parent, child)
+		opencode226R5WaitForParentDelivery(t, api.agentLoop, parent, child)
 		entries, readErr := api.agentLoop.GetMessageInboxStore().Entries(parent)
 		require.NoError(t, readErr)
 		var handbacks []gen.SessionMessageHandback
