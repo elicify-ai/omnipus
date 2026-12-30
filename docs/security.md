@@ -338,7 +338,7 @@ What holds with the box on or off:
 - A **Deny**, for a tool or in a shell command rule, refuses the step. The task does not wait for you there. This is the way to forbid something to tasks as well.
 - A shell command that matches an `ask` command rule you wrote makes the task wait, unless you already allowed that command for a time.
 - A time choice you gave on an earlier card, such as **Allow for 1 hour**, counts in a task too.
-- A website login is a separate yes. A task that runs with nobody there asks before it uses a stored login you have not approved for it: *"If you approve, this task may use this website login now and in later runs of this task."*
+- A website login is a separate yes. A task that runs with nobody there asks before it uses a stored login you have not approved for it: *"If you approve, this task may use this website login now and in later runs of this task."* If the request closes while your approval is being saved, the message confirms the approval is saved for later runs, but the closed request does not resume.
 
 **A waiting task has no time limit.** The run stops at that step and shows an approval card, and a notification tells you. The card has no countdown. Nothing happens before your answer. After a **Deny** the call is refused and the agent is told. The run goes on if it can still do the work.
 

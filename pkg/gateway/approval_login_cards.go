@@ -24,6 +24,7 @@ import (
 const (
 	approvalLoginReplacedText = "This login was replaced or deleted after this request. Nothing was saved."
 	approvalLoginAgentText    = "This task got another agent after this request. Nothing was saved."
+	approvalLoginSavedText    = "The approval is saved for later runs of this task. This request was already closed."
 	// loginTaskAgentChanged ends the waiting call: a login belongs to the agent
 	// it was entered for.
 	loginTaskAgentChanged = "the task got another agent after this request"
@@ -77,9 +78,8 @@ func (a *restAPI) answerLoginCard(w http.ResponseWriter, r *http.Request, entry 
 	}
 	resolved, _ := a.approvalReg.resolveAnswer(id, ApprovalActionApprove, false, requestUsername(r), nil, 0)
 	if !resolved {
-		// The run ended between the check above and here. The approval is
-		// saved and counts for the task's next run.
-		jsonErr(w, http.StatusGone, "approval already resolved")
+		// The request closed while the task's approval was being saved.
+		jsonErr(w, http.StatusGone, approvalLoginSavedText)
 		return
 	}
 	jsonOK(w, gen.ToolApprovalResponse{
