@@ -552,6 +552,10 @@ func (a *restAPI) listSessions(w http.ResponseWriter, r *http.Request) {
 // client.
 func jsonSessionStorageError(w http.ResponseWriter, op, sessionID string, err error) {
 	slog.Error("rest: session storage failure", "op", op, "session_id", sessionID, "error", err)
+	if op == "deleted" && session.IsChatSaveRefused(err) {
+		jsonErr(w, http.StatusInternalServerError, "This chat can't be deleted right now because it couldn't be saved. Check disk space and permissions, restart Omnipus, then delete it again.")
+		return
+	}
 	jsonErr(w, http.StatusInternalServerError, fmt.Sprintf(
 		"This session could not be %s because session storage failed. "+
 			"Check disk space and permissions, then retry. Details are in the server log.", op))
