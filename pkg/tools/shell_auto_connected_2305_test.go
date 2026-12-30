@@ -164,7 +164,7 @@ func shellAutoCheckTargetCard2305(t *testing.T, n int) {
 	w := shellAutoWorld2305(t, false)
 	root := t.TempDir()
 	paths := make([]string, 0, n)
-		quoted := make([]string, 0, n)
+	quoted := make([]string, 0, n)
 	for i := range n {
 		path := filepath.Join(root, fmt.Sprintf("group-%d", i%2), fmt.Sprintf("file-%02d.txt", i))
 		shellAutoWrite2305(t, path, shellAutoPersonContent2305)
