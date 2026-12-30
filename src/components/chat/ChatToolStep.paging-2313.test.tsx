@@ -94,7 +94,11 @@ it('preserves the expanded, focused Normal Step when saved history prepends an a
     useChatStore.getState().enterHistoryReading(SID)
     await useChatStore.getState().loadOlderHistory(SID, SIZE)
   })
-  expect(read).toHaveBeenCalledTimes(2)
+  const requestedOlderPage = read.mock.calls.some(([input]) => {
+    const url = new URL(input, window.location.origin)
+    return url.pathname === `/api/v1/sessions/${SID}/messages` && url.searchParams.get('before') === pos(2)
+  })
+  expect(requestedOlderPage, 'the reader requested the page before the original boundary').toBe(true)
   const bucket = useChatStore.getState().sessionsById[SID]
   expect(bucket.history.olderBoundary, 'the real older page was committed').toBe(pos(1))
   expect([pos(1), pos(2)].map((position) => bucket.historySourceAliases?.[position]), 'both saved calls belong to the same reply').toEqual([REPLY, REPLY])
