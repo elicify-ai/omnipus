@@ -375,7 +375,13 @@ func (us *UnifiedStore) DeleteSession(sessionID string) error {
 	if err := validateSessionID(sessionID); err != nil {
 		return err
 	}
-	h := us.lockSession(sessionID)
+	owner := us.historyOwner(sessionID)
+	owner.mu.Lock()
+	defer owner.mu.Unlock()
+	h, drainErr := us.lockDrainedChat(sessionID)
+	if drainErr != nil {
+		return drainErr
+	}
 	defer h.Unlock()
 
 	dir := filepath.Join(us.baseDir, sessionID)
@@ -402,6 +408,7 @@ func (us *UnifiedStore) DeleteSession(sessionID string) error {
 	if err := os.RemoveAll(dir); err != nil {
 		return fmt.Errorf("unified_store: delete session %q: %w", sessionID, err)
 	}
+	us.DropKeptWindow(sessionID)
 	us.cacheMu.Lock()
 	delete(us.metaCache, sessionID)
 	delete(us.dirtyStats, sessionID) // step 5: drop the dirty-set entry too

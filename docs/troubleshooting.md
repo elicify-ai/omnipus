@@ -188,6 +188,12 @@ A billing or key error is never retried, because every attempt would be billed a
 
 If the agent reaches its tool-call limit before a final answer, chat keeps the narration and adds a separate limit notice that remains when you reopen the conversation. Closing the originating browser connection does not cancel the turn or redirect that notice to another conversation: terminal delivery retains the conversation's session ID. Conflicting tool names stop the turn with a notice that two tools have the same name, rather than silence; when one of them comes from a connected MCP server, the notice asks you to check the agent's tools and MCP servers.
 
+## A chat could not be saved
+
+If chat says to repair the storage and restart Omnipus, the drive did not confirm that chat's save. Repeated sends in the same chat will not retry the failed save. Check the drive holding Omnipus's data: make sure it is available, writable and has free space. After fixing the problem, restart Omnipus, reopen the chat, and check what is there before you send again. A tool can have acted even if its result was not saved.
+
+A reply that is still visible while it finishes is not by itself a save error. If Omnipus shuts down before the drive confirms the latest entries, the server log reports the save as **not confirmed**, rather than reporting a refusal. The latest unconfirmed entries might not be there when you reopen the chat.
+
 ## A helper finished but the open parent chat is blank
 
 Check the parent's current state first. Progress, checkpoints and shared artifacts do not start a parent reply. An intentionally stopped parent retains a helper's result until a legitimate continuation; a parent with an unanswered question card handles the report with your answer rather than starting a separate reply.
