@@ -232,7 +232,7 @@ func TestRun_ToolApprovalDeny(t *testing.T) {
 			ToolCallId:  "tc-1",
 			TurnId:      "turn-1",
 			Args:        map[string]any{"command": "ls"},
-			ExpiresInMs: 30000,
+			ExpiresInMs: new(30000),
 		},
 		generated.DoneFrame{Type: "done", SessionId: "sess-2"},
 	}
@@ -288,7 +288,7 @@ func TestRun_ToolApprovalApprove(t *testing.T) {
 			ToolCallId:  "tc-2",
 			TurnId:      "turn-2",
 			Args:        map[string]any{"command": "echo hi"},
-			ExpiresInMs: 30000,
+			ExpiresInMs: new(30000),
 		},
 		generated.TokenFrame{Type: "token", SessionId: "sess-3", Content: "hi"},
 		generated.DoneFrame{Type: "done", SessionId: "sess-3"},
@@ -688,7 +688,7 @@ func TestRun_ApprovalPostFailure(t *testing.T) {
 			ToolCallId:  "tc-fail",
 			TurnId:      "turn-fail",
 			Args:        map[string]any{"command": "rm -rf /"},
-			ExpiresInMs: 30000,
+			ExpiresInMs: new(30000),
 		},
 		// done frame is present in the script but should never be reached because
 		// Run exits on ErrApprovalFailed before the WS read resumes.
