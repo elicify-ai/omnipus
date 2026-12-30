@@ -89,15 +89,13 @@ var allStaticToolNames = []string{
 	// agents. Lands with the ceiling entry in pkg/config/defaults.go.
 	"preview_document",
 	"create_image",
-	// request_mount (ADR-063 FR-7.2): seeded "ask" everywhere — the whole
-	// point is that the operator approves each folder.
+	// request_mount (ADR-063 FR-7.2): seeded "ask" everywhere. Ask asks the
+	// operator for each folder while Auto-approve is off; Deny forbids it.
 	"request_mount",
 	// list_mounts (ADR-068 §4): the read-only counterpart to request_mount —
-	// it enumerates folders the operator has ALREADY approved and mutates
-	// nothing, so it is seeded "allow", not "ask". An "ask" here would
-	// re-introduce a human prompt for reading back a grant the human just
-	// made. This name MUST stay in this literal: validateOverrideKeys panics
-	// on an override key absent from it.
+	// it enumerates folders that are already connected and mutates nothing, so
+	// it is seeded "allow", not "ask". This name MUST stay in this literal:
+	// validateOverrideKeys panics on an override key absent from it.
 	"list_mounts",
 	"search_web", "fetch_url",
 	"send_message", "answer_request", "send_file",
@@ -355,7 +353,7 @@ var allStaticToolNames = []string{
 	"connect_channel", "connect_mailbox", "set_agent_permissions",
 	"read_conversation", "list_mailboxes",
 	// channels-spec-r8 FR-032: the dedicated outbound-list writer, implemented
-	// in pkg/sysagent/tools and always asking (FR-036).
+	// in pkg/sysagent/tools; ships Ask.
 	"set_channel_outbound",
 }
 
@@ -1027,9 +1025,8 @@ func NewCustomAgentToolsCfg() *config.AgentToolsCfg {
 				// ceiling raise does not remove the agent's Ask posture.
 				"environment_setup": ask,
 				"bash":              config.ToolPolicyDeny,
-				// Founder Q4 (2026-11-03): every chat-capable agent may change
-				// a connection's posting list, always with a fresh approval
-				// (channels-spec-r8 FR-036); workers are denied below.
+				// Every chat-capable agent may change a connection's posting
+				// list; it ships Ask, and workers are denied below.
 				"set_channel_outbound": ask,
 			}),
 		},

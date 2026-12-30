@@ -327,7 +327,7 @@ func TestRetry1261_MemberRetryKeepsDelegationBudget(t *testing.T) {
 	// delegation-control package's and unchanged): an approval-needing
 	// command under this member run asks in the plan's carried root person
 	// chat.
-	att := al.planMemberAttendance(retried.SessionID, p.ID)
+	att, _ := al.planMemberAttendance(retried.SessionID, p.ID)
 	require.False(t, att.Unattended, "D7 row 1: the plan's member run must have a reachable approval chat")
 	require.Equal(t, chat.ID, att.ApprovalSessionID,
 		"D7 row 1: the ask's destination is the plan's carried root person chat")

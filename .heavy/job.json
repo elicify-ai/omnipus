@@ -1,0 +1,1 @@
+{"v":1,"job":"20261230T175045Z-b40fec","team":"a","root":"/workspace/wt/a-2305-full-1435","cwd":"","argv":["go","test","-mod=readonly","-tags","goolm,stdjson,s1seams","-count=1","-p","1","-v","-run","^TestParity_S023_6_UnattendedRun_BrowserLoginPolicies$","./pkg/agent/"],"timeout_s":7200}
