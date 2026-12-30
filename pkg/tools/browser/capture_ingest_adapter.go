@@ -135,6 +135,7 @@ func (cs *CaptureSession) matchesIngestFrameLocked(epoch, generation uint64, tar
 // perform no transport calls. Direct cancellation closes the final admission
 // window instead of relying solely on an asynchronously scheduled AfterFunc.
 func (cs *CaptureSession) cancelIngestBindingLocked() {
+	cs.documentPictureFloor = nil
 	if cs.ingestOfferCancel != nil {
 		cs.ingestOfferCancel()
 	}
@@ -147,7 +148,16 @@ func (cs *CaptureSession) cancelIngestBindingLocked() {
 	cs.ingestBindingToken, cs.ingestOfferID = 0, 0
 }
 
+// replaceFrameLifetimeLocked runs with every new frame generation. The sound
+// follows when the generation is of another tab than the last one. A further
+// generation of the same tab says nothing new: the person may have left that
+// tab a moment ago, and its sound must not come back.
 func (cs *CaptureSession) replaceFrameLifetimeLocked() {
+	cs.documentPictureFloor = nil
+	if target := cs.frames.snapshot().Geometry.TargetID; target != cs.soundTarget {
+		cs.soundTarget = target
+		cs.showSoundOf(target)
+	}
 	if cs.ingestOfferCancel != nil {
 		cs.ingestOfferCancel()
 	}
