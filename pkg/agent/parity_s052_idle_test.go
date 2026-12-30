@@ -24,8 +24,7 @@ import (
 )
 
 func TestParity_S052_21_UnwatchedTabSurvivesIdleLimitUntilAnswer(t *testing.T) {
-	t.Run("normal tab", func(t *testing.T) { step52IdleAnswer(t, false) })
-	t.Run("own tab while a person drives", func(t *testing.T) { step52IdleAnswer(t, true) })
+	t.Run("normal tab", func(t *testing.T) { step52IdleAnswer(t) })
 }
 
 // step52StartIdle is step52Start with the unused-tab limit the row sets (2s).
@@ -43,18 +42,14 @@ func step52StartIdle(t *testing.T, idle time.Duration) *step52World {
 
 // step52IdleAnswer asks, lets the unused-tab sweep run across the 6s the row
 // waits, then the person answers. Nobody is watching the browser.
-func step52IdleAnswer(t *testing.T, ownTab bool) {
+func step52IdleAnswer(t *testing.T) {
 	t.Helper()
 	const code = "481516"
 	e := step52StartIdle(t, 2*time.Second)
 	sid := e.w.chatSession(t)
 	owner := step52Owner(t, e, sid)
-	if ownTab {
-		step52DriveThenOwnTab(t, e, sid)
-	} else {
-		e.w.provider.setScript(sid, step52IdleScript(e))
-		parityFireDispatchChatTurn(t, e.w.al, sid, "finish the sign-in on "+e.site)
-	}
+	e.w.provider.setScript(sid, step52IdleScript(e))
+	parityFireDispatchChatTurn(t, e.w.al, sid, "finish the sign-in on "+e.site)
 	card := step52WaitCard(t, e, sid)
 	require.Eventually(t, func() bool {
 		return len(e.w.al.BrowserManagers()) > 0
@@ -86,25 +81,4 @@ func step52IdleScript(e *step52World) []providers.LLMResponse {
 		{ToolCalls: []providers.ToolCall{autoToolCall("s052-21-verify", "browser_click", `{"selector":"#verify"}`)}},
 		{Content: "The code is in.", FinishReason: "stop"},
 	}
-}
-
-// step52DriveThenOwnTab opens the agent's own tab while a person drives.
-func step52DriveThenOwnTab(t *testing.T, e *step52World, sid string) {
-	t.Helper()
-	e.w.provider.setScript(sid, []providers.LLMResponse{
-		{ToolCalls: []providers.ToolCall{autoToolCall("s052-21-account", "browser_navigate",
-			fmt.Sprintf(`{"url":%q}`, e.pages.MainURL("/account")))}},
-		{Content: "The account page is open.", FinishReason: "stop"},
-	})
-	parityFireDispatchChatTurn(t, e.w.al, sid, "open the account page")
-	parityFireWaitTurnSettledAfter(t, e.w.al, sid, 0)
-	e.w.personTakesWheel(t, sid)
-	e.w.provider.setScript(sid, []providers.LLMResponse{
-		{ToolCalls: []providers.ToolCall{autoToolCall("s052-21-tab", "browser_open_tab",
-			fmt.Sprintf(`{"url":%q}`, e.pages.MainURL("/code")))}},
-		{ToolCalls: []providers.ToolCall{step52AskCode("s052-21-ask", "enter the code the website sent")}},
-		{ToolCalls: []providers.ToolCall{autoToolCall("s052-21-verify", "browser_click", `{"selector":"#verify"}`)}},
-		{Content: "The code is in.", FinishReason: "stop"},
-	})
-	step52OperatorMessage(t, e, sid, "open the code page in your own tab")
 }

@@ -135,11 +135,11 @@ func TestAudit_EveryWriteClassCallIsRecorded(t *testing.T) {
 		madeCalls++
 	}
 	for i := 0; i < 3; i++ {
-		require.False(t, switchTool.Execute(ctx, map[string]any{"index": float64(i)}).IsError)
+		require.False(t, switchTool.Execute(ctx, map[string]any{"tab_id": testTabIDAt(m, testSessionID, i)}).IsError)
 		madeCalls++
 	}
 	for i := 0; i < 3; i++ {
-		require.False(t, closeTool.Execute(ctx, map[string]any{"index": float64(0)}).IsError)
+		require.False(t, closeTool.Execute(ctx, map[string]any{"tab_id": testTabIDAt(m, testSessionID, 0)}).IsError)
 		madeCalls++
 	}
 	require.Equal(t, 10, madeCalls, "the harness itself must make exactly ten write-class calls")
@@ -201,69 +201,22 @@ func TestAudit_ReadOnlyCallsAreNotRecorded(t *testing.T) {
 	assert.Len(t, h.eventsNamed(t, audit.EventBrowserInstanceCreated), 1)
 }
 
-// TestAudit_WriteClassSetIsTheControlledResultSet is §14 rule 3, AMENDED by
-// ADR-085 R3-a/FR-035 into a THREE-way partition (action / capture / exempt),
-// no longer the original two-way "gated <=> audited" biconditional. It parses
-// this package's own source and asserts, per tool Execute body:
-//
-//	calls recordBrowserAction  <=>  is in writeClassBrowserTools (action class)
-//	calls controlledResult     <=>  is in writeClassBrowserTools ∪ captureBrowserTools (action ∪ capture)
-//
-// A source-level assertion rather than eleven live tool calls, because four of
-// the seven original write-class tools (navigate/click/type/evaluate) do real
-// CDP work after the emission and cannot be driven without a real Chrome. This
-// closes exactly the gap that would otherwise exist: a tool that is
-// control-gated but silently unaudited AS AN ACTION, or a tool that acts on
-// the page with neither gate at all.
-func TestAudit_WriteClassSetIsTheControlledResultSet(t *testing.T) {
-	gated, audited := executeBodyCallSites(t)
-
-	require.NotEmpty(t, gated, "the parse found no controlledResult call sites — the parse is broken")
-
-	// per-call-audited <=> action-class (FR-037).
-	declaredAction := make([]string, 0, len(writeClassBrowserTools))
+// The declared action class must agree with the actual lease and audit call sites.
+func TestAudit_WriteClassSetMatchesLeaseAndAuditCallSites(t *testing.T) {
+	leased, audited := executeBodyCallSites(t)
+	require.NotEmpty(t, leased, "the parse must find inter-agent lease call sites")
+	require.NotEmpty(t, audited, "the parse must find recordBrowserAction call sites")
+	declared := make([]string, 0, len(writeClassBrowserTools))
 	for name := range writeClassBrowserTools {
-		declaredAction = append(declaredAction, name)
+		declared = append(declared, name)
 	}
-	assert.ElementsMatch(t, declaredAction, toolNamesFor(t, audited),
-		"writeClassBrowserTools must list exactly the recordBrowserAction-calling (per-call-audited) "+
-			"tools — capture-class tools are gated but must NOT be audited per call (FR-037)")
-
-	// gated <=> action ∪ capture (FR-036/FR-038's three-way split).
-	declaredGated := make([]string, 0, len(writeClassBrowserTools)+len(captureBrowserTools))
-	declaredGated = append(declaredGated, declaredAction...)
-	for name := range captureBrowserTools {
-		declaredGated = append(declaredGated, name)
-	}
-	assert.ElementsMatch(t, declaredGated, toolNamesFor(t, gated),
-		"the controlledResult-gated set must be exactly action ∪ capture (writeClassBrowserTools ∪ "+
-			"captureBrowserTools) — a name missing here is a tool that acts on, or reads, a page a "+
-			"human may be driving with no deferral; a name present but undeclared is drift between "+
-			"the parse and audit.go's rosters")
-
-	// Every browser tool belongs to EXACTLY ONE of the three declared classes
-	// (action / capture / exempt). A NEW tool that belongs to none, or more
-	// than one, is a finding here rather than a silent default.
-	for _, tool := range BrowserBuiltinMetadata() {
-		name := tool.Name()
-		inAction := writeClassBrowserTools[name]
-		inCapture := captureBrowserTools[name]
-		inExempt := exemptBrowserTools[name]
-		memberships := 0
-		for _, in := range []bool{inAction, inCapture, inExempt} {
-			if in {
-				memberships++
-			}
-		}
-		assert.Equal(t, 1, memberships,
-			"%s is in action=%v capture=%v exempt=%v — every browser tool must be in EXACTLY ONE of "+
-				"the three classes, or its gate/audit treatment is undecided", name, inAction, inCapture, inExempt)
-	}
+	assert.ElementsMatch(t, declared, toolNamesFor(t, audited), "only write-class actions are audited per call")
+	assert.ElementsMatch(t, declared, toolNamesFor(t, leased), "write-class actions must take the inter-agent lease")
 }
 
 // executeBodyCallSites parses every non-test .go file in this package and
 // returns the receiver type names of the Execute methods that call
-// controlledResult, and those that call recordBrowserAction.
+// leaseWrite or leaseWriteWithin, and those that call recordBrowserAction.
 func executeBodyCallSites(t *testing.T) (gated, audited []string) {
 	t.Helper()
 	entries, err := os.ReadDir(".")
@@ -292,7 +245,7 @@ func executeBodyCallSites(t *testing.T) (gated, audited []string) {
 				}
 				switch f := call.Fun.(type) {
 				case *ast.Ident:
-					if f.Name == "controlledResult" {
+					if f.Name == "leaseWrite" || f.Name == "leaseWriteWithin" {
 						hasGate = true
 					}
 				case *ast.SelectorExpr:

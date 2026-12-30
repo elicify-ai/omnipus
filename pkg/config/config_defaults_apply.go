@@ -260,37 +260,6 @@ func (c *ExaConfig) APIKey() string {
 	return os.Getenv(c.APIKeyRef)
 }
 
-// defaultControlIdleReleaseSec is FR-031a's shipped default: 900 seconds
-// (15 minutes) of no proof of life before a held wheel is released back to
-// the agent. Applied whenever ControlIdleReleaseSec is unset (its Go zero
-// value) — see the field's own doc comment for why this differs from the
-// spec's literal "0 disables" wording.
-const defaultControlIdleReleaseSec = 900
-
-// EffectiveControlIdleReleaseSec resolves tools.browser.control_idle_release
-// into the seconds value FR-031a's idle sweeper should actually use:
-//
-//   - unset (0)  -> defaultControlIdleReleaseSec (900)
-//   - negative   -> 0, the "disable expiry" sentinel this accessor defines
-//     (see ControlIdleReleaseSec's doc comment for why 0 itself cannot serve
-//     that role)
-//   - positive   -> the configured value, unchanged (no ceiling — an
-//     operator who wants a longer hold window is not clamped)
-//
-// The caller (pkg/agent/loop.go's registerSharedTools, wave B123) treats a
-// returned 0 as "disabled" and anything > 0 as the window in seconds — the
-// same >0-means-active convention IdleTTLSec's own reader already uses.
-func (c BrowserToolConfig) EffectiveControlIdleReleaseSec() int {
-	switch {
-	case c.ControlIdleReleaseSec == 0:
-		return defaultControlIdleReleaseSec
-	case c.ControlIdleReleaseSec < 0:
-		return 0
-	default:
-		return c.ControlIdleReleaseSec
-	}
-}
-
 // EffectiveIdleCloseTTL resolves tools.browser.idle_close_ttl into the duration
 // pkg/tools/browser expects. Zero means "unset" — the browser package applies
 // its own default — and a negative value resolves the same way, because idle

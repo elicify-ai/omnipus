@@ -414,16 +414,14 @@ var _ = noteResults(func(ctx context.Context, scope turnScope) []resultNote {
 	if tab == nil {
 		tab = call.silentTab
 	}
-	if tab == nil || ctx.Err() != nil || missingPage(tab) != nil ||
-		personTookWheel(ctx, scope.mgr, scope.key, scope.owner) {
+	if tab == nil || ctx.Err() != nil || missingPage(tab) != nil {
 		return nil
 	}
 	if call.ledTab == nil {
 		return []resultNote{pageNotReadNote}
 	}
 	opened, err := readNewPage(ctx, scope.mgr, call.ledTab)
-	// Somebody may have taken the wheel, or stopped the agent, while the page was read.
-	if ctx.Err() != nil || personTookWheel(ctx, scope.mgr, scope.key, scope.owner) {
+	if ctx.Err() != nil { // somebody stopped the agent while the page was read
 		return nil
 	}
 	if err != nil {
@@ -431,8 +429,8 @@ var _ = noteResults(func(ctx context.Context, scope turnScope) []resultNote {
 			map[string]any{"tool": call.tool, "error": err.Error()})
 		return []resultNote{pageNotReadNote}
 	}
-	if call.scope.actions() != call.actions {
-		return []resultNote{pageNotReadNote} // another call has acted here, so this may be its page
+	if call.scope.actions() != call.actions || scope.mgr.personActedLast(scope.sid) {
+		return []resultNote{pageNotReadNote} // somebody else has acted here, so this may be their page
 	}
 	if opened == nil {
 		return nil
