@@ -237,6 +237,9 @@ func (al *AgentLoop) admitOrdinarySessionExecution(ctx context.Context, sessionI
 		return ordinaryExecutionPreparation{}, refuseOrdinaryIfStale(steer.ErrStaleGeneration)
 	}
 	d := newExecutionDisposition(claim)
+	if rec.SteeredBy != nil {
+		d.helperOrigin = &rec.Provenance
+	}
 	if err := al.admission.attachExecution(sessionID, d); err != nil {
 		return ordinaryExecutionPreparation{}, err
 	}

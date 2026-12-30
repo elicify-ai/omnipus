@@ -171,17 +171,22 @@ func (al *AgentLoop) WakeSession(ctx context.Context, recipientSessionID, reason
 	publishKind := reason
 	// Only an authenticated helper report supplies an origin of its own.
 	var provenance joborigin.Value
+	helperReport := false
 	if source, ok := ctx.Value(wakeSourceKey{}).(wakeSource); ok {
 		if source.publishKind != "" {
 			publishKind = source.publishKind
 		}
 		if source.childID != "" {
-			provenance = al.wakeProvenance(source.childID).OrWeb()
+			switch source.publishKind {
+			case "handback", "question", "blocker":
+				provenance = al.wakeProvenance(source.childID)
+				helperReport = true
+			}
 		}
 	}
 	err = al.asyncNotifier.WakeParentAlways(ctx, publishKind, tools.MessageParentWakeEvent{
 		Channel: channel, ChatID: chatID, AgentID: rec.AgentID, TranscriptSessionID: recipientSessionID,
-		Content: body, MessageID: outcomeID, Generation: rec.Generation, Provenance: provenance,
+		Content: body, MessageID: outcomeID, Generation: rec.Generation, Provenance: provenance, HelperReport: helperReport,
 	})
 	if err != nil {
 		return result, fmt.Errorf("wake session: publish: %w", err)

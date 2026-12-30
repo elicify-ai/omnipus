@@ -588,7 +588,7 @@ func (te *TaskExecutor) adjudicateRunClaim(
 		// time limit, so its expiry is never reported as a provider timeout.
 		judgeCtx, cancel := context.WithTimeoutCause(ctx, goalJudgeRoundTimeout, newJudgeTimeLimitCause(int(goalJudgeRoundTimeout/time.Second)))
 		result = te.agentLoop.JudgeCriteria(judgeCtx, JudgeCriteriaInput{
-			CheckProvenance: t.Provenance.OrWeb(),
+			CheckProvenance: t.Provenance,
 			Scope:           task.VerdictScopeTask,
 			TaskID:          t.ID,
 			AssigneeAgentID: t.AgentID,

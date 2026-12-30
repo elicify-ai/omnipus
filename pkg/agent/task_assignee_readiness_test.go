@@ -28,7 +28,6 @@ import (
 	"time"
 
 	generated "github.com/elicify-ai/omnipus/pkg/api/generated"
-	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/task"
 	"github.com/elicify-ai/omnipus/pkg/tools"
@@ -330,7 +329,7 @@ func TestTaskReadiness_CheckRunnerPolicyMatchesTheJudge(t *testing.T) {
 				t.Fatal(err)
 			}
 			requireCheckedAgentTask2305(t, stored)
-			_, _, nv := al.runMachineCheck(context.Background(), "native-agent", c, 1, tk.ID, "", bus.UnresolvedProvenance())
+			_, _, nv := al.runMachineCheck(context.Background(), "native-agent", c, 1, tk.ID, "", "")
 			judgeRefuses := nv == NonVerdictUnableToVerify
 			reported := al.TaskAssigneeCannotFinish("native-agent", []task.AcceptanceCriterion{c}) != ""
 

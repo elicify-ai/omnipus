@@ -1831,7 +1831,7 @@ func (pe *PlanEngine) wakeOwner(p *plan.Plan, content, sourceKind string) {
 				"source_kind":    sourceKind,
 				"reason":         "no_chat_origin",
 			})
-		if err := pe.dispatchPlanTurn(p.ID, p.OwnerAgentID, sessionID, content, sourceKind, p.Provenance.OrWeb(), nil); err != nil {
+		if err := pe.dispatchPlanTurn(p.ID, p.OwnerAgentID, sessionID, content, sourceKind, p.Provenance, nil); err != nil {
 			logger.ErrorCF("plan_engine", "could not dispatch origin-less plan owner turn",
 				map[string]any{"plan_id": p.ID, "owner_agent_id": p.OwnerAgentID, "error": err.Error()})
 		}
@@ -1848,7 +1848,7 @@ func (pe *PlanEngine) wakeOwner(p *plan.Plan, content, sourceKind string) {
 			TranscriptSessionID: sessionID,
 			SourceKind:          sourceKind,
 			Content:             content,
-			Provenance:          p.Provenance.OrWeb(),
+			Provenance:          p.Provenance,
 		})
 		if err == nil {
 			return // delivered: the bus will route this into a real owner turn
@@ -1869,7 +1869,7 @@ func (pe *PlanEngine) wakeOwner(p *plan.Plan, content, sourceKind string) {
 	// one on the plan's own owner session — the outcome is then durable even
 	// though the requester's conversation never received it, and the ERROR
 	// above is the record that the chat delivery itself was lost.
-	if err := pe.dispatchPlanTurn(p.ID, p.OwnerAgentID, sessionID, content, sourceKind, p.Provenance.OrWeb(), nil); err != nil {
+	if err := pe.dispatchPlanTurn(p.ID, p.OwnerAgentID, sessionID, content, sourceKind, p.Provenance, nil); err != nil {
 		logger.ErrorCF("plan_engine", "plan owner wake could not be delivered OR dispatched directly",
 			map[string]any{"plan_id": p.ID, "owner_agent_id": p.OwnerAgentID, "source_kind": sourceKind, "error": err.Error()})
 	}

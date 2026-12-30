@@ -1284,6 +1284,9 @@ func (al *AgentLoop) processSteeredSystemWakeOnce(ctx context.Context, msg bus.I
 		al.noteSecretIntoFinishedTaskChats(al.secretFinishedTaskCard(sessionID, secretID, msg.GatewayUserID), rec.AgentID)
 	}
 	ts.opts.InputOrigin = inboundInputOrigin(msg)
+	if rec.SteeredBy != nil && !ts.opts.InputOrigin.cardResume {
+		ts.opts.InputOrigin.provenance = rec.Provenance
+	}
 
 	// A wake is an ENTRY PATH, so it owes the same two checks
 	// steer_launcher.go::dispatchSteeredSessionWithReservation owes, in the

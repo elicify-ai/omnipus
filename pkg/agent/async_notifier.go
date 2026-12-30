@@ -85,10 +85,9 @@ type AsyncNotifyEvent struct {
 	// field to goalLoopFollowUpSenderID on the goal-loop's own dispatches
 	// (pkg/agent/goal_triggers.go's dispatchGoalAsyncFollowUp) is the fix.
 	SenderCanonicalID string
-	// Provenance is the provenance of the turn that started the background
-	// work (I-2); Notify copies it onto the reconstructed inbound message so
-	// the continuation turn joins it. Zero value = unresolved.
-	Provenance joborigin.Value
+	// Provenance is supplied only by a saved job or a helper report.
+	Provenance   joborigin.Value
+	HelperReport bool
 	// Content is the text to relay back into the conversation as a new turn.
 	// May be empty (e.g. a silent kill with nothing to report) — Notify does
 	// not treat empty Content as an error, only empty Channel/ChatID are
@@ -312,8 +311,9 @@ func (n *asyncNotifierImpl) Notify(ctx context.Context, event AsyncNotifyEvent) 
 		Channel: "system", Sender: bus.SenderInfo{CanonicalID: senderID},
 		ChatID: fmt.Sprintf("%s:%s", event.Channel, event.ChatID), Content: event.Content,
 		AsyncOriginAgentID: event.AgentID, AsyncTranscriptSessionID: event.TranscriptSessionID,
-		Metadata:   asyncNotifyMetadata(event),
-		Provenance: event.Provenance,
+		Metadata:     asyncNotifyMetadata(event),
+		Provenance:   event.Provenance,
+		HelperReport: event.HelperReport,
 	}
 	if n.loop == nil || n.loop.bus == nil {
 		return errors.New("async notifier: no message bus available")
@@ -547,10 +547,8 @@ func (n *asyncNotifierImpl) WakeParent(ctx context.Context, kind string, event t
 	}
 
 	return n.Notify(ctx, AsyncNotifyEvent{
-		// A child-to-parent wake carries the reporting helper's saved origin
-		// (its caller fills it from wakeProvenance); a zero value stays
-		// unresolved, so a missing lineage never gains program access (I-2).
 		Provenance:          event.Provenance,
+		HelperReport:        event.HelperReport,
 		Channel:             event.Channel,
 		ChatID:              event.ChatID,
 		AgentID:             event.AgentID,
@@ -578,10 +576,8 @@ func (n *asyncNotifierImpl) WakeParentAlways(ctx context.Context, kind string, e
 			event.Channel, event.ChatID)
 	}
 	return n.Notify(ctx, AsyncNotifyEvent{
-		// A child-to-parent wake carries the reporting helper's saved origin
-		// (its caller fills it from wakeProvenance); a zero value stays
-		// unresolved, so a missing lineage never gains program access (I-2).
 		Provenance:          event.Provenance,
+		HelperReport:        event.HelperReport,
 		Channel:             event.Channel,
 		ChatID:              event.ChatID,
 		AgentID:             event.AgentID,

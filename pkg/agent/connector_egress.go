@@ -70,6 +70,8 @@ type sessionErrorPublisher interface {
 	PublishSessionError(sessionID, message string)
 }
 
+const connectorReplyRefusalMetadataKey = "reply_refusal_note"
+
 // refuseMainConnectorDefaultSend refuses the default send of a main's connector
 // turn: nothing goes to the connector, the main's viewers see an error frame and
 // the agent is prompted once.
@@ -102,9 +104,7 @@ func (al *AgentLoop) refuseMainConnectorDefaultSend(ctx context.Context, channel
 		// owner-wake principal, which can start the next round of a finished
 		// chat but never continues a stopped one (security review
 		// OPSITE-connector_egress). Never UserInitiated, never OperatorPrompt.
-		Metadata: map[string]string{"agent_id": agentID, "reply_refusal_note": "1", ownerWakeMetadataKey: "1"},
-		// A server note has no origin of its own (I-2): unresolved.
-
+		Metadata: map[string]string{"agent_id": agentID, connectorReplyRefusalMetadataKey: "1", ownerWakeMetadataKey: "1"},
 	}); err != nil {
 		logger.WarnCF("agent", "could not prompt the agent to address its senders",
 			map[string]any{"session_id": sessionID, "error": err.Error()})

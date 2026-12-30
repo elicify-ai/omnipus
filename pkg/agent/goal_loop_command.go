@@ -180,7 +180,7 @@ func (al *AgentLoop) applyGoalCommandPrompt(
 			newCondition := strings.TrimSpace(gl.args)
 			now := time.Now().UTC()
 			var superseded bool
-			restatedBy := gl.opts.InputOrigin.provenance.OrWeb()
+			restatedBy := gl.opts.InputOrigin.provenance
 			restated, err := resolveGoalRecordStore().Update(activeGoal.GoalID, goal.Write{
 				Provenance: &restatedBy,
 				Mutate: func(cur *goal.Goal) error {
@@ -225,7 +225,7 @@ func (al *AgentLoop) applyGoalCommandPrompt(
 			return true, true, formatCompileRejection(res.Rejection)
 		}
 		return true, true, gl.al.applyGoalMarkerRestate(gl.sessionID, gl.store, activeGoal, res.Goal,
-			gl.opts.InputOrigin.provenance.OrWeb())
+			gl.opts.InputOrigin.provenance)
 	}
 
 	// No active goal: a fresh `/goal <intent>` supersedes any AskUserQuestion
@@ -324,7 +324,7 @@ func (gl *agentLoopApplyGoalCommandPrompt) activateMarkerGoal() (bool, bool, str
 	if len(dod) == 0 {
 		dod = newFloorDoD()
 	}
-	if err := gl.al.createAndActivateSessionGoalRecord(goalID, gl.sessionID, condition, compiled.Criteria, dod, maxRounds, gl.opts.InputOrigin.provenance.OrWeb()); err != nil {
+	if err := gl.al.createAndActivateSessionGoalRecord(goalID, gl.sessionID, condition, compiled.Criteria, dod, maxRounds, gl.opts.InputOrigin.provenance); err != nil {
 		logger.WarnCF("agent", "goal: failed to persist goal set",
 			map[string]any{"session_id": gl.sessionID, "goal_id": goalID, "error": err.Error()})
 		return true, true, "Could not start the goal loop (internal error persisting the goal record)."
@@ -422,7 +422,7 @@ func (al *AgentLoop) activateInstantGoal(
 	// write it now fails the activation outright rather than leaving a goal
 	// that only session meta believed in. Fresh generation = fresh budgets
 	// is structural: goal.New seeds every counter at 0.
-	if err := al.createAndActivateSessionGoalRecord(goalID, sessionID, intent, nil, newFloorDoD(), maxRounds, opts.InputOrigin.provenance.OrWeb()); err != nil {
+	if err := al.createAndActivateSessionGoalRecord(goalID, sessionID, intent, nil, newFloorDoD(), maxRounds, opts.InputOrigin.provenance); err != nil {
 		return fmt.Errorf("goal: instant activation: %w", err)
 	}
 	al.emitGoalStatusFrame(sessionID, goalID, intent, 0, maxRounds, "", goalPillActive)

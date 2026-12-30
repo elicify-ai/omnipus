@@ -171,7 +171,7 @@ func (r *scheduledRunner) RunScheduled(ctx context.Context, job *cron.CronJob) (
 	// EmitToolPolicyAskDenied) does NOT carry the schedule identity fields —
 	// EmitToolPolicyAskDenied has a fixed field set without them.
 	ctx2 = agent.WithScheduledJobContext(ctx2, job.ID, job.Name)
-	ctx2 = agent.WithScheduledInputProvenance(ctx2, job.Provenance.OrWeb())
+	ctx2 = agent.WithScheduledInputProvenance(ctx2, job.Provenance)
 
 	reply, runErr := r.exec.ProcessScheduled(ctx2, owner, sessionID, job.Payload.Message, "", "")
 	// M6: ProcessScheduled runs the turn with SendResponse:false,

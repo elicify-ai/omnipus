@@ -239,6 +239,7 @@ func (d *askUserResumeDispatcher) DispatchResume(set *askuser.PendingSet, resume
 		},
 		GatewayUserID: set.Owner,
 		Provenance:    set.JobOrigin,
+		CardResume:    true,
 	}
 	if set.AgentID != "" {
 		msg.Metadata = map[string]string{"agent_id": set.AgentID}

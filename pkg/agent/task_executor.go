@@ -401,7 +401,7 @@ func (te *TaskExecutor) mintTaskLifecycleRecordFor(sessionID string, t *task.Tas
 	}
 	rec := &session.LifecycleRecord{
 		SessionID:  sessionID,
-		Provenance: t.Provenance.OrWeb(),
+		Provenance: t.Provenance,
 		// Generation starts at 1 (LifecycleRecord.Generation's own doc
 		// comment, and what every other minter writes —
 		// steer_launcher.go's launchDirect and launchSteered both use 1).

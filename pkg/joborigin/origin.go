@@ -31,7 +31,7 @@ func (v Value) ConnectorID() (string, bool) {
 	return id, ok && id != ""
 }
 
-// OrWeb is for a notice without a last job, or work with no saved author.
+// OrWeb is for a notice without a last job.
 func (v Value) OrWeb() Value {
 	if v == "" {
 		return Web
@@ -45,8 +45,8 @@ func FromList(ids []string) Value {
 	var first Value
 	for _, id := range ids {
 		v := Value(id)
-		switch {
-		case v == Web || v == "independent":
+		switch v {
+		case Web, "independent":
 			first = Web
 		default:
 			if _, ok := v.ConnectorID(); !ok {
@@ -69,7 +69,12 @@ func (v *Value) UnmarshalJSON(data []byte) error {
 	}
 	var one string
 	if json.Unmarshal(data, &one) == nil {
-		*v = FromList([]string{one})
+		origin := Value(one)
+		if _, ok := origin.ConnectorID(); origin == Web || ok {
+			*v = origin
+		} else {
+			*v = Damaged
+		}
 		return nil
 	}
 	var old []string

@@ -105,6 +105,10 @@ type InboundMessage struct {
 	// WebPersonMessage is set by the web message producers, not by card
 	// answers or server wakes. Only a person's message can upgrade live work.
 	WebPersonMessage bool `json:"web_person_message,omitempty"`
+	// CardResume and HelperReport are set by server-side producers only.
+	// A captured origin, even an empty one, is not a notice's missing origin.
+	CardResume   bool `json:"card_resume,omitempty"`
+	HelperReport bool `json:"helper_report,omitempty"`
 	// AsyncTranscriptSessionID is the transcript-store session ID the
 	// originating turn was persisting to (turnState.transcriptSessionID). Set
 	// ONLY by AsyncNotifier.Notify (FIX 5d), mirroring AsyncOriginAgentID

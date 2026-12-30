@@ -29,10 +29,12 @@ type inputOrigin struct {
 	secretCardWriter secretCardWriter
 	// approval retains the ranked room-aware approval provenance alongside
 	// the channel provenance used by secret policy. Private, never wire data.
-	approval   approvalOrigin
-	provenance joborigin.Value
-	webPerson  bool
-	cardResume bool
+	approval     approvalOrigin
+	provenance   joborigin.Value
+	webPerson    bool
+	cardResume   bool
+	helperReport bool
+	ownerNotice  bool // non-human notice delivered on the ordinary owner-wake route
 }
 
 // inboundInputOrigin derives an input's origin from the inbound message. A
@@ -41,9 +43,12 @@ type inputOrigin struct {
 // request's owner wake carries the sending agent.
 func inboundInputOrigin(msg bus.InboundMessage) inputOrigin {
 	o := inputOrigin{
-		provenance:  msg.Provenance,
-		webPerson:   msg.WebPersonMessage,
-		cardResume:  inboundMetadata(msg, secretResumeMetadataKey) != "",
+		provenance:   msg.Provenance,
+		webPerson:    msg.WebPersonMessage,
+		cardResume:   msg.CardResume || inboundMetadata(msg, secretResumeMetadataKey) != "",
+		helperReport: msg.HelperReport,
+		ownerNotice: !msg.UserInitiated && msg.Metadata[ownerWakeMetadataKey] != "" && (msg.Metadata[connectorReplyRefusalMetadataKey] != "" ||
+			msg.Metadata[requestReminderMetadataKey] != "" || msg.Metadata[workspaceSetupOfferMetadataKey] != ""),
 		gatewayUser: strings.TrimSpace(msg.GatewayUserID),
 		channel:     msg.Channel,
 		chatID:      msg.ChatID,
@@ -87,14 +92,22 @@ func (o inputOrigin) recordInto(al *AgentLoop, origin *tools.TurnOrigin) {
 	}
 }
 
+func keepsLaunchOrigin(opts *processOptions) bool {
+	return opts.SteeredSessionID != "" || (opts.executionDisposition != nil && opts.executionDisposition.helperOrigin != nil)
+}
+
 // recordTurnInputs starts a job or continues the same admission from saved
 // inputs. A wake without its own origin uses the conversation's last job.
 func (al *AgentLoop) recordTurnInputs(ts *turnState) {
 	opts := &ts.opts
 	own, queued := opts.InputOrigin, opts.ConsumedInputOrigins
-	if own.provenance == "" && !own.cardResume {
+	if d := opts.executionDisposition; d != nil && d.helperOrigin != nil && !own.cardResume {
+		own.provenance = *d.helperOrigin
+	}
+	keepsLaunch := keepsLaunchOrigin(opts)
+	if own.provenance == "" && !own.cardResume && !own.helperReport && !keepsLaunch {
 		switch {
-		case opts.systemWake || (opts.executionDisposition != nil && len(queued) > 0):
+		case opts.systemWake || own.ownerNotice || (opts.executionDisposition != nil && len(queued) > 0):
 			own.provenance = al.wakeProvenance(ts.transcriptSessionID).OrWeb()
 		case opts.UserMessage == "" && len(queued) > 0:
 			own, queued = queued[0], queued[1:]
@@ -103,7 +116,7 @@ func (al *AgentLoop) recordTurnInputs(ts *turnState) {
 	own.recordInto(al, ts.origin)
 	for _, input := range queued {
 		input.recordInto(al, ts.origin)
-		if input.webPerson {
+		if input.webPerson && !keepsLaunch {
 			own.provenance = joborigin.Web
 		}
 	}
@@ -127,7 +140,7 @@ func (al *AgentLoop) recordConsumedInputOrigins(scope string, items []steeringQu
 		item.origin.recordInto(al, ts.origin)
 		web = web || item.origin.webPerson
 	}
-	if web && ts.origin.Provenance() != joborigin.Web {
+	if web && !keepsLaunchOrigin(&ts.opts) && ts.origin.Provenance() != joborigin.Web {
 		al.setJobOrigin(ts, joborigin.Web)
 	}
 }

@@ -19,9 +19,9 @@ import (
 
 // Run-time notices (spec "Messages"; value-free, FR-012, FR-024, FR-027).
 const (
-	MsgWithheldUnresolved = "Connected programs were not used for this command: where this work came from could not be confirmed."
-	MsgStoreUnavailable   = "Connected programs were not loaded for this command: the credential store is unavailable."
-	msgWithheldConnection = "Connected programs were not used for this command: programs are off for work that came from %s. " +
+	msgWithheldMissingConnection = "This command ran without your connected programs because the connection that started the job is no longer available."
+	MsgStoreUnavailable          = "Connected programs were not loaded for this command: the credential store is unavailable."
+	msgWithheldConnection        = "Connected programs were not used for this command: programs are off for work that came from %s. " +
 		"A person can switch them on for this channel on the Connectors page."
 	msgVariableConflict = "%s was not set for this command: two sources set it. A person can fix this in Settings → Programs."
 	msgGitHostConflict  = "The connected git login for %s was not used: two programs supply it. A person can fix this in Settings → Programs."
@@ -200,23 +200,24 @@ func knownTokens() []string {
 // any child.
 func RememberToken(v string) { rememberToken(v) }
 
-// withheldNotice explains why this job cannot use connected programs.
-func withheldNotice(cfg *config.Config, origin joborigin.Value) string {
-	if origin == joborigin.Web {
-		return ""
+// originEligibility applies only the job-origin gate, not the agent/program switches.
+func originEligibility(cfg *config.Config, origin joborigin.Value) (bool, string) {
+	switch origin {
+	case joborigin.Web:
+		return true, ""
+	case joborigin.Damaged:
+		return false, "Omnipus couldn't read who started this job, so this command ran without your logins. Start it again with a new message."
 	}
 	if id, ok := origin.ConnectorID(); ok {
 		if inst, known := cfg.Channels[id]; known {
 			if inst.ProgramsAllowed {
-				return ""
+				return true, ""
 			}
-			return fmt.Sprintf(msgWithheldConnection, id)
+			return false, fmt.Sprintf(msgWithheldConnection, id)
 		}
+		return false, msgWithheldMissingConnection
 	}
-	if origin == joborigin.Damaged {
-		return "Omnipus couldn't read who started this job, so this command ran without your logins. Start it again with a new message."
-	}
-	return MsgWithheldUnresolved
+	return false, "" // No origin supplied outside an admitted job; do not attach logins.
 }
 
 // switchedOn returns the agent's switched-on entries in catalog order.
@@ -265,8 +266,10 @@ func Resolve(cfg *config.Config, store TokenSource, storeErr error, req TurnRequ
 	if len(on) == 0 {
 		return out, nil
 	}
-	if note := withheldNotice(cfg, req.Provenance); note != "" {
-		out.Notices = []string{note}
+	if allowed, note := originEligibility(cfg, req.Provenance); !allowed {
+		if note != "" {
+			out.Notices = []string{note}
+		}
 		return out, nil
 	}
 	if storeErr != nil {

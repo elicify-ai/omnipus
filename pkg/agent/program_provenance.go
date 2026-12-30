@@ -34,10 +34,10 @@ func (al *AgentLoop) wakeProvenance(sessionID string) joborigin.Value {
 
 // directWorkOrigin takes the captured plan origin or the task run's lifecycle copy.
 func (al *AgentLoop) directWorkOrigin(ctx context.Context, sessionID string) inputOrigin {
-	if origin := scheduledInputOrigin(ctx); origin.provenance != "" {
-		return origin
+	if p, ok := ctx.Value(scheduledInputProvenanceKey{}).(joborigin.Value); ok {
+		return inputOrigin{provenance: p}
 	}
-	return inputOrigin{provenance: al.wakeProvenance(sessionID).OrWeb()}
+	return inputOrigin{provenance: al.wakeProvenance(sessionID)}
 }
 
 func goalWakeProvenance(goalID string) joborigin.Value {
@@ -49,7 +49,7 @@ func goalWakeProvenance(goalID string) joborigin.Value {
 		})
 		return joborigin.Damaged
 	}
-	return g.Provenance.OrWeb()
+	return g.Provenance
 }
 
 // setJobOrigin records the last origin under the admitted execution's claim.

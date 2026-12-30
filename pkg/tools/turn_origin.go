@@ -6,9 +6,10 @@ package tools
 
 import (
 	"context"
-	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"strings"
 	"sync"
+
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 )
 
 // TurnOrigin is the set of inputs a turn has consumed (omnipus-system-agent
@@ -83,8 +84,7 @@ func (o *TurnOrigin) Provenance() joborigin.Value {
 	return o.provenance
 }
 
-// ToolJobOrigin returns the provenance of the turn in ctx: unresolved
-// when the context carries no turn origin.
+// ToolJobOrigin returns the job origin, if there is an admitted turn.
 func ToolJobOrigin(ctx context.Context) joborigin.Value {
 	return ToolTurnOrigin(ctx).Provenance()
 }

@@ -124,7 +124,7 @@ func (te *TaskExecutor) runTask(
 	run = te.openRun(t.ID, occurrenceMs, kind, taskSessionID, te.captureRunRecipients(ctx, t, te.lifecycleInitiator(taskSessionID))...)
 	te.captureTaskOrigin(t, taskSessionID, kind, run)
 
-	taskCtx := WithScheduledInputProvenance(tools.WithAgentID(ctx, t.AgentID), t.Provenance.OrWeb())
+	taskCtx := WithScheduledInputProvenance(tools.WithAgentID(ctx, t.AgentID), t.Provenance)
 	if t.WorkspaceID != "" {
 		taskCtx = tools.WithWorkspaceID(taskCtx, t.WorkspaceID)
 	}
@@ -570,7 +570,7 @@ func (te *TaskExecutor) runTaskFromInProgress(
 	// started here is a manual run.
 	te.captureTaskOrigin(t, taskSessionID, task.RunKindManual, run)
 
-	taskCtx := WithScheduledInputProvenance(tools.WithAgentID(ctx, t.AgentID), t.Provenance.OrWeb())
+	taskCtx := WithScheduledInputProvenance(tools.WithAgentID(ctx, t.AgentID), t.Provenance)
 	if t.WorkspaceID != "" {
 		taskCtx = tools.WithWorkspaceID(taskCtx, t.WorkspaceID)
 	}

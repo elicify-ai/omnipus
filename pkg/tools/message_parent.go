@@ -87,10 +87,9 @@ type MessageParentWakeEvent struct {
 	Content             string
 	MessageID           string
 	Generation          int
-	// Provenance is the reporting helper's saved origin (its stored lineage),
-	// stamped on the parent's woken turn. Zero value = unresolved (I-2: a
-	// missing lineage never widens anything).
-	Provenance joborigin.Value
+	// Provenance is the reporting helper’s launch origin for an idle parent wake.
+	Provenance   joborigin.Value
+	HelperReport bool
 }
 
 // ContentEgressFilter redacts/filters untrusted child-authored text before

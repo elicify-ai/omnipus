@@ -141,8 +141,8 @@ func (al *AgentLoop) reconstructSteeredTurnWithRevival(rec *session.LifecycleRec
 		// without one it runs on its configured model.
 		continuesChat: true,
 	}
+	opts.InputOrigin.provenance = rec.Provenance
 	if wake == nil {
-		opts.InputOrigin.provenance = rec.Provenance
 		// A queued promotion consumes ALL wake content in arrival order. Take
 		// the current list (not the earlier Load snapshot) and clear it in a
 		// single durable mutation BEFORE the turn can start. If that write

@@ -462,7 +462,7 @@ func (l *SteerLauncher) launchOrdinaryRoot(
 		return steer.LaunchResult{}, err
 	}
 	skillPreload.recordLoaded(l.al, childID)
-	goalID, goalErr := l.createLaunchGoal(req, childID, title, req.TargetAgentID)
+	goalID, goalErr := l.createLaunchGoal(req, childID, title, req.TargetAgentID, req.Provenance)
 	if goalErr != nil {
 		rollback()
 		return steer.LaunchResult{}, goalErr
@@ -491,11 +491,8 @@ func (l *SteerLauncher) launchOrdinaryRoot(
 		WorkspaceID:    req.WorkspaceID,
 		AgentID:        req.TargetAgentID,
 		Origin:         &origin,
-		// FR-050: mode written once at creation. This launch has no turn
-		// provenance in scope: a task root is stamped from its task record
-		// (S-77); any other lineage root stores none (unresolved, fail
-		// closed); a standing conversation stores none by design.
-		Provenance:  taskLaunchProvenance(req),
+		// A root launch captures the saved instruction writer, if supplied.
+		Provenance:  req.Provenance,
 		InitiatedBy: cloneInitiatedBy(req.Initiator),
 		// Stamped from the target's resolved executor kind, not a
 		// report-only re-check: this record IS the session's identity for
@@ -679,8 +676,9 @@ func (l *SteerLauncher) launchSteered(
 				return nil, err
 			}
 			skillPreload.recordLoaded(l.al, childID)
+			jobOrigin := steeredLaunchProvenance(ctx, req)
 			var goalErr error
-			goalID, goalErr = l.createLaunchGoal(req, childID, title, parentAgentID)
+			goalID, goalErr = l.createLaunchGoal(req, childID, title, parentAgentID, jobOrigin)
 			if goalErr != nil {
 				_ = sessions.DeleteSession(childID)
 				return nil, goalErr
@@ -700,13 +698,10 @@ func (l *SteerLauncher) launchSteered(
 				AgentID:        req.TargetAgentID,
 				ParentAgentID:  parentAgentID,
 				Origin:         &origin,
-				// I-2: a steered child is lineage, stamped from the launching
-				// turn (unresolved when the launch carries no turn origin); a
-				// task run is stamped from its task record instead (S-77).
-				Provenance:  steeredLaunchProvenance(ctx, req),
-				SteeredBy:   steeredBy,
-				Unattended:  unattended,
-				InitiatedBy: cloneInitiatedBy(req.Initiator),
+				Provenance:     jobOrigin,
+				SteeredBy:      steeredBy,
+				Unattended:     unattended,
+				InitiatedBy:    cloneInitiatedBy(req.Initiator),
 				// Stamped from the target's resolved executor kind — the
 				// durable identity every 3P refusal and lifecycle projection
 				// reads, fixed for this child across reload, queued
@@ -811,6 +806,7 @@ func (l *SteerLauncher) createLaunchGoal(
 	childID string,
 	title string,
 	authorAgentID string,
+	jobOrigin joborigin.Value,
 ) (string, error) {
 	if req.Goal == nil {
 		return "", nil
@@ -839,6 +835,7 @@ func (l *SteerLauncher) createLaunchGoal(
 	if err != nil {
 		return "", fmt.Errorf("steer: launch: %w: goal: %w", steer.ErrStoreWrite, err)
 	}
+	g.Provenance = jobOrigin
 	store := resolveGoalRecordStore()
 	if err := store.Create(g); err != nil {
 		return "", fmt.Errorf("steer: launch: %w: create goal: %w", steer.ErrStoreWrite, err)
@@ -1525,16 +1522,11 @@ func isMainTaskChildLaunch(req steer.LaunchRequest) bool {
 	return ok && req.Origin.Kind == steer.OriginKindTask && agent == req.TargetAgentID
 }
 
-// taskLaunchProvenance captures the task writer's origin at launch.
-func taskLaunchProvenance(req steer.LaunchRequest) joborigin.Value {
-	return req.Provenance.OrWeb()
-}
-
 // steeredLaunchProvenance is a steered child's starting lineage: its task
 // record's provenance for a task run, otherwise the launching turn's.
 func steeredLaunchProvenance(ctx context.Context, req steer.LaunchRequest) joborigin.Value {
 	if req.Origin.Kind == steer.OriginKindTask {
-		return taskLaunchProvenance(req)
+		return req.Provenance
 	}
 	return tools.ToolJobOrigin(ctx)
 }
