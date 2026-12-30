@@ -1,0 +1,78 @@
+name: Chat tests, 50 repeats
+
+# Measurement only. Same install and same chat-test command as
+# "Vitest — components-chat" in pr.yml. One repeat is the whole
+# src/components/chat/ group, so the model-picker file runs with
+# the other chat tests, not on its own. Not a product change.
+on:
+  push:
+    branches:
+      - teamc/2496-picker-repeat-draft-20261230
+      - teamc/2496-picker-repeat-release-20261230
+
+permissions:
+  contents: read
+
+jobs:
+  setup:
+    name: Install dependencies
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+
+      - name: Install Node dependencies
+        run: npm ci
+
+      - name: Archive node_modules
+        run: tar -cf node_modules.tar node_modules
+
+      - name: Upload node_modules artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: node-modules-${{ github.run_id }}
+          path: node_modules.tar
+          retention-days: 1
+          overwrite: true
+
+  repeat:
+    name: Chat tests ${{ matrix.repeat }} of 50
+    needs: setup
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        repeat: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+
+      - name: Download node_modules artifact
+        uses: actions/download-artifact@v7
+        with:
+          name: node-modules-${{ github.run_id }}
+
+      - name: Extract node_modules
+        run: tar -xf node_modules.tar
+
+      - name: Name the commit and the picker test
+        run: |
+          echo "HEAD $(git rev-parse HEAD)"
+          echo "PARENT $(git rev-parse HEAD^)"
+          sha256sum src/components/chat/composer/ModelPicker.delivery-and-recovery.test.tsx
+
+      - name: Run the chat tests
+        run: npx vitest run --reporter=verbose src/components/chat/
