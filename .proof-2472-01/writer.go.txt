@@ -1,0 +1,53 @@
+package channels
+
+import (
+ "fmt"
+ "net/http"
+ "os"
+ "strconv"
+ "strings"
+ "sync/atomic"
+ "time"
+)
+
+var proof2472ID atomic.Uint64
+
+type proof2472Writer struct {
+ http.ResponseWriter
+ first time.Time
+ bytes int
+}
+
+func (w *proof2472Writer) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+func (w *proof2472Writer) WriteHeader(status int) {
+ if status >= 200 && w.first.IsZero() { w.first = time.Now() }
+ w.ResponseWriter.WriteHeader(status)
+}
+func (w *proof2472Writer) Write(p []byte) (int,error) {
+ if w.first.IsZero() { w.first = time.Now() }
+ n,err := w.ResponseWriter.Write(p)
+ w.bytes += n
+ return n,err
+}
+func (w *proof2472Writer) Flush() {
+ if w.first.IsZero() { w.first = time.Now() }
+ _ = http.NewResponseController(w.ResponseWriter).Flush()
+}
+
+func proof2472HTTP(next http.Handler) http.Handler {
+ return http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
+  p:=r.URL.Path
+  if os.Getenv("PROOF_2472_HTTP")!="1" || (r.Method!="GET" && p!="/api/v1/auth/login") || r.Header.Get("Upgrade")!="" || strings.Contains(r.Header.Get("Accept"),"text/event-stream") || strings.Contains(p,"/stream") {
+   next.ServeHTTP(w,r); return
+  }
+  start:=time.Now(); id:=proof2472ID.Add(1)
+  w.Header().Set("X-Proof-2472",strconv.FormatUint(id,10))
+  wrap:=&proof2472Writer{ResponseWriter:w}
+  defer func(){
+   end:=time.Now(); first:=wrap.first
+   if first.IsZero(){first=end}
+   fmt.Fprintf(os.Stdout,"PROOF2472_HTTP\t%d\t%d\t%d\t%d\t%d\n",id,start.UnixMicro(),first.UnixMicro(),end.UnixMicro(),wrap.bytes)
+  }()
+  next.ServeHTTP(wrap,r)
+ })
+}
