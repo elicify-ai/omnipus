@@ -24,13 +24,12 @@ type officeSecurityAuto struct{}
 
 type officeSecurityApproval struct{ kinds []string }
 
-// Only the independent no-kernel command approval may be accepted. A path
-// widening request is DENIED, so an absent/broken stored path grant cannot
-// be hidden by the UI edge granting a new one during the write control.
+// #2305 FR-009: the stand-in for the person refuses everything. No card is
+// expected for an ordinary Auto write, with or without a stored allowance.
 func (a *officeSecurityApproval) RequestShellApproval(_ context.Context, _, _, _, _, _ string, args map[string]any) (bool, string, time.Duration) {
 	kind, _ := args["adr092_kind"].(string)
 	a.kinds = append(a.kinds, kind)
-	return kind == "no_sandbox_ask", "path widening denied by fixture", 0 // denial carries no grant duration
+	return false, "refused by fixture", 0
 }
 
 func (officeSecurityAuto) ResolveShellMode(context.Context, string, string) tools.ShellMode {
@@ -119,10 +118,9 @@ func TestOfficeWriterExclusion_GatewaySeesOtherSessionGrant(t *testing.T) {
 	require.Empty(t, grants.PathGrantsFor("preview-session", "jim"), "preview caller must not borrow the writer's grant")
 	result := tool.Execute(ctx, map[string]any{"command": command, "timeout_seconds": 5})
 	require.False(t, result.IsError, "actual bash grant must permit the write: %s", result.ForLLM)
-	// The stored grant already contains this write, so §3.2 does not refuse
-	// it and no path-widening card is needed: the ONLY card across both
-	// executes is the independent no-kernel approval.
-	require.Equal(t, []string{"no_sandbox_ask"}, approver.kinds, "the positive write must not get a fresh path-widening approval")
+	// #2305 FR-009: no card at all across both executes, even with the
+	// stored allowance.
+	require.Empty(t, approver.kinds, "the positive write must show no card at all")
 	data, err := os.ReadFile(target)
 	require.NoError(t, err)
 	require.Equal(t, "approved authority wrote", string(data))

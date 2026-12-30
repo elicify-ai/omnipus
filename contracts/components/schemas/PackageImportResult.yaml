@@ -81,7 +81,6 @@ properties:
       mcp_binding_dropped: connector assignments are not imported;
       tool_policy_dropped: tool policies for tools this install does not
       have were left out;
-      tool_policy_tightened: an allow on an always-ask tool became ask;
       provider_not_configured: the agent's model provider is not set up
       here;
       field_not_carried: a legacy field was left out;
