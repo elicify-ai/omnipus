@@ -375,16 +375,23 @@ func (us *UnifiedStore) DeleteSession(sessionID string) error {
 	if err := validateSessionID(sessionID); err != nil {
 		return err
 	}
-	h := us.lockSession(sessionID)
-	defer h.Unlock()
-
 	dir := filepath.Join(us.baseDir, sessionID)
-	if _, err := os.Stat(dir); err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("unified_store: session %q not found", sessionID)
-		}
+	observed, err := os.Stat(dir)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("unified_store: stat session %q: %w", sessionID, err)
 	}
+	if err != nil {
+		return fmt.Errorf("unified_store: session %q not found", sessionID)
+	}
+	h, err := us.lockDrainedChat(sessionID, observed, false)
+	if errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("unified_store: session %q not found", sessionID)
+	}
+	if err != nil {
+		return err
+	}
+	defer h.unlock()
+
 	// ADR-057 U6 W24 (FR-064) — DeleteSession's stated ordered sequence,
 	// step 2 of 6 ("flush the session's dirty stats under that shard"),
 	// BEFORE the directory removal in step 3. This still holds sessionID's
@@ -402,6 +409,7 @@ func (us *UnifiedStore) DeleteSession(sessionID string) error {
 	if err := os.RemoveAll(dir); err != nil {
 		return fmt.Errorf("unified_store: delete session %q: %w", sessionID, err)
 	}
+	h.forget()
 	us.cacheMu.Lock()
 	delete(us.metaCache, sessionID)
 	delete(us.dirtyStats, sessionID) // step 5: drop the dirty-set entry too
