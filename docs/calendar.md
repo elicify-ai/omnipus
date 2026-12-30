@@ -51,7 +51,7 @@ You edit a series as a whole: you cannot change one occurrence alone or drag its
 
 ## How to let a scheduled task sign in to a website
 
-When a task runs by itself, nobody is there to answer a question. It may fill a stored website login only if you approved it for this task. A website where the browser is already signed in can still work without one.
+When a task runs by itself, nobody is there to answer a question. It may fill a stored website login only if you approved it for this task. You can approve it beforehand, as below, or when the task asks. A website where the browser is already signed in can still work without one.
 
 1. Store the login first: ask the agent in its chat to sign in to the website. It asks you with a [secure card](security.md#website-logins).
 2. Open the task's Calendar entry: in Week or Day, click a chip of the task. For a new event, pick the agent first. **Website logins**, directly below **Agent**, lists the logins of the chosen agent in this workspace, each with its website, name and user name. None is ticked at first.
@@ -69,7 +69,7 @@ To take an approval away, remove the tick and save. This blocks later attempts t
 | The list can't be refreshed, for example because the server does not answer | Stays. The list says **The logins can't be checked right now — this list may be out of date.** Select **Retry** before you change approvals |
 | The encrypted vault cannot be read | Does not hold until the vault can be read again. The entry shows an error with **Retry** instead of the list |
 
-Without approval, the task can't fill the stored login. The agent then normally reports that it can't go on, and the task ends **Failed**. Its **Result** shows the reason. Unless you switched it off, you get a notification that quotes the start of the agent's reason, or a short cause if it gave none. If the agent can finish the work without this login, the task can still end as done. Select the notification to open the run's chat, or the task if the run or its chat no longer exists.
+If a task reaches a stored login you have not approved for it, it waits and shows a card in its run's conversation: *"If you approve, this task may use this website login now and in later runs of this task."* The card says the same thing whether the task fills one login field or several fields in a form. Select **Approve** to let the task fill this login now and in later runs; to remove that approval, untick the login in the task’s Calendar entry and save. If you deny, the task can't fill the stored login. The agent then normally reports that it can't go on, and the task ends **Failed**. Its **Result** shows the reason. Unless you switched it off, you get a notification that quotes the start of the agent's reason, or a short cause if it gave none. If the agent can finish the work without this login, the task can still end as done. Select the notification to open the run's chat, or the task if the run or its chat no longer exists.
 
 ## What you see on the calendar
 
@@ -107,9 +107,11 @@ A scheduled task that finishes or fails notifies you and pops up by default. A m
   - If the task was deleted while its run was waiting, the run is dropped.
   - Each of these cases is recorded as a warning in the audit log, with the task and a short reason, such as `task_unreadable`, `dispatch_failed`, `agent_missing` or `task_deleted`. The full error is in the gateway log.
 - A fire that came due while the server was down is marked **missed** on the Calendar (in the occurrence's chip status), so the gap is visible instead of silent. One record per missed instant, at most the 20 most recent per task per boot; the run itself is never replayed. A one-time task's missed fire shows on the task's run history (the Calendar grid renders recurring schedules).
-- If the task was created in a chat app such as Telegram, Omnipus also sends one line to that chat for each day it recorded as missed. It tries this once, at the next start. Tasks created in the web chat get no message; look at the Calendar.
-- A one-time run that a restart interrupted runs again. If that run makes pictures with `create_image`, it may make them again, and your image provider may charge them again.
+- The notification centre also records the missed dates. If the task was created in a chat app such as Telegram, Omnipus also tries to send one line to that chat for each missed day, at the next start. A task created in the web chat gets no chat message.
+- **A scheduled task can wait for your approval.** A step that still asks makes the run wait, without a time limit, and a notification tells you. See [tasks](tasks.md#tasks-run-by-themselves).
+- If an interrupted one-time run starts again and makes pictures with `create_image`, it may make them again. Your image provider may charge for those pictures again.
 - A failed run does not stop the series. The next occurrence fires anyway; the failure is shown on its Week/Day chip.
+- If the previous occurrence is still running when the next one is due, also while it waits for your approval, the next one is skipped. Later occurrences stay planned.
 - The fastest repeat is once a minute.
 - Monthly on day 29, 30, or 31 lands on the last day of shorter months, so nothing is skipped in February.
 - Times hold their wall-clock position across daylight-saving changes. New rules use your browser's time zone.

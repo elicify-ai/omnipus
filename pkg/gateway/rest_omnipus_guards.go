@@ -13,7 +13,6 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/coreagent"
-	"github.com/elicify-ai/omnipus/pkg/tools"
 )
 
 // Machine-readable codes for the refusals below (ErrorResponse.code).
@@ -59,30 +58,6 @@ func refuseOmnipusPerAgentAsk(w http.ResponseWriter, agentID string, policies ma
 		return false
 	}
 	jsonErrCode(w, http.StatusUnprocessableEntity, coreagent.OmnipusPerAgentAskRefusal, codeOmnipusPerAgentAsk)
-	return true
-}
-
-// alwaysAskAllowRefusal is 400 with the always-ask text when policies (the
-// policy values a request would store, global or per agent) set an always-ask
-// tool to allow (channels-spec-r8 FR-037, T-10 rows 15-16), else nil. ask and
-// deny pass; for Omnipus the per-agent ask refusal (refuseOmnipusPerAgentAsk)
-// still applies after this check.
-func alwaysAskAllowRefusal[V ~string](policies map[string]V) *agentCreateRefusalError {
-	name, bad := tools.AlwaysAskAllowViolation(policies)
-	if !bad {
-		return nil
-	}
-	return &agentCreateRefusalError{Status: http.StatusBadRequest, Msg: tools.AlwaysAskAllowRefusal(name)}
-}
-
-// refuseAlwaysAskAllow writes alwaysAskAllowRefusal's answer, if any, and
-// reports whether it did.
-func refuseAlwaysAskAllow[V ~string](w http.ResponseWriter, policies map[string]V) bool {
-	refusal := alwaysAskAllowRefusal(policies)
-	if refusal == nil {
-		return false
-	}
-	refusal.write(w)
 	return true
 }
 
