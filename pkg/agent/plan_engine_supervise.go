@@ -717,14 +717,17 @@ func (pe *PlanEngine) beginPlanJudgeRound(p *plan.Plan, tasks []task.Task) {
 // session. Stop still finds the session through verifierUnitForPlan.
 func planJudgeRoundUnit(planID string) string { return "plan-judge-round:" + planID }
 
-func (pe *PlanEngine) finishPlanJudgeRound(planID string) {
+func (pe *PlanEngine) finishPlanJudgeRound(planID string, generation int) {
 	pe.planDecisionMu.Lock()
 	defer pe.planDecisionMu.Unlock()
 
-	// The outer claim still excludes successor rounds. Clear only this
-	// round's Judge pause, even after Stop or Play: restart preserves
-	// PausedReason and leaving this marker would block the next round.
-	pe.clearJudgeUnavailablePauseLocked(planID)
+	// Play clears any inherited Judge pause in its restart write. Before
+	// Play, a stopped round can still clean up its own pause.
+	if pe.planGeneration(planID) == generation {
+		pe.clearJudgeUnavailablePauseLocked(planID)
+	}
+	// The outer claim still excludes successors, even after Play. Both
+	// registry entries belong to this round and must be released if stale.
 	registry := pe.registry()
 	registry.Unregister(verifierUnitForPlan(planID))
 	registry.Unregister(planJudgeRoundUnit(planID))
@@ -734,7 +737,7 @@ func (pe *PlanEngine) finishPlanJudgeRound(planID string) {
 func (pe *PlanEngine) runPlanJudgeRound(planID string, generation int, snapshot *plan.Plan, release func()) {
 	defer pe.judgeWG.Done()
 	defer release()
-	defer pe.finishPlanJudgeRound(planID)
+	defer pe.finishPlanJudgeRound(planID, generation)
 
 	// Issue #1306 R2-4: the outer round clock is the Judge's own check time
 	// limit, so its expiry is never reported as a provider timeout.
@@ -821,14 +824,8 @@ func (pe *PlanEngine) runPlanJudgeRound(planID string, generation int, snapshot 
 		// Product-blocker fix (ADR-052 FR-011/012 x ADR-046 P1): the plan's
 		// own workspace (plan.go:264) — same rationale as task_executor.go's
 		// task-scope call. See JudgeCriteriaInput.WorkspaceID.
-		WorkspaceID: p.WorkspaceID,
-		// MERGE NOTE 2026-09-15 (release/v0.1.1 + library-improvements):
-		// integrate carried a silent-stall fix here — OnUnavailable/OnRecovered
-		// hooks on JudgeCriteriaInput that surfaced "waiting on the judge,
-		// retrying in …" as Plan.PausedReason. The founder ruled the judge
-		// comes from release (#683), whose JudgeCriteriaInput has no such
-		// hooks, so the wiring is dropped here. Re-apply as a follow-up on the
-		// release judge if the stall notice is still wanted.
+		WorkspaceID:    p.WorkspaceID,
+		planGeneration: &generation,
 	})
 
 	// FR-014 (US-6 acceptance 3, Test 7): JudgeCriteria runs OUTSIDE
@@ -842,17 +839,17 @@ func (pe *PlanEngine) runPlanJudgeRound(planID string, generation int, snapshot 
 	pe.applyJudgeRoundOutcomeFor(planID, generation, snapshot, claimText, result, false, terminalSig)
 }
 
-// noteJudgeUnavailable stamps Plan.PausedReason so an in-flight D7 backoff
-// is visible on the board instead of looking like ordinary "Judging". Prefix
-// is plan.PausedReasonJudgeUnavailable; the suffix names the cause and wait.
-// An owner-disabled pause is left untouched. Caller must NOT hold
-// planDecisionMu (the D7 retry loop in JudgeCriteria does not).
-func (pe *PlanEngine) noteJudgeUnavailable(planID, cause string, wait time.Duration) {
+// noteJudgeUnavailable makes a D7 wait visible without replacing another pause.
+// The verifier supplies its launch generation; the direct test seam omits it.
+func (pe *PlanEngine) noteJudgeUnavailable(planID, cause string, wait time.Duration, generation ...int) {
 	if pe == nil || planID == "" {
 		return
 	}
 	pe.planDecisionMu.Lock()
 	defer pe.planDecisionMu.Unlock()
+	if len(generation) != 0 && pe.planGeneration(planID) != generation[0] {
+		return
+	}
 	current, err := pe.planStore.Get(planID)
 	if err != nil {
 		return
@@ -870,25 +867,17 @@ func (pe *PlanEngine) noteJudgeUnavailable(planID, cause string, wait time.Durat
 	}
 }
 
-// clearJudgeUnavailablePause retracts a judge-unavailability pause from
-// planID, and ONLY that: a PausedReason set by anything else (owner_disabled)
-// is left exactly as it is. It is called from three places, all of which must
-// be individually sufficient — OnRecovered (the judge came back mid-round),
-// applyJudgeRoundOutcome's Unavailable branch (the round gave up and reverted
-// to dispatching), and finishPlanJudgeRound (every other exit path,
-// including ones that reach neither of the first two).
-//
-// Deliberately NOT gated on State==running: a round that ends after a Stop
-// must still retract its marker from the now-failed plan.
-func (pe *PlanEngine) clearJudgeUnavailablePause(planID string) {
+// clearJudgeUnavailablePauseFor retracts the wait when this generation retries.
+func (pe *PlanEngine) clearJudgeUnavailablePauseFor(planID string, generation int) {
 	pe.planDecisionMu.Lock()
 	defer pe.planDecisionMu.Unlock()
-	pe.clearJudgeUnavailablePauseLocked(planID)
+	if pe.planGeneration(planID) == generation {
+		pe.clearJudgeUnavailablePauseLocked(planID)
+	}
 }
 
-// clearJudgeUnavailablePauseLocked is clearJudgeUnavailablePause's body for
-// callers that ALREADY hold planDecisionMu (applyJudgeRoundOutcome).
-// planDecisionMu is a plain sync.Mutex — re-entering it would deadlock.
+// clearJudgeUnavailablePauseLocked clears only a Judge pause, including after
+// Stop. The caller holds planDecisionMu and has already checked round ownership.
 func (pe *PlanEngine) clearJudgeUnavailablePauseLocked(planID string) {
 	current, err := pe.planStore.Get(planID)
 	if err != nil {
