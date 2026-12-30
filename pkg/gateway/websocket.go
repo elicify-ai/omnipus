@@ -378,6 +378,7 @@ type wsConn struct {
 	closeOnce           sync.Once
 	inboundDropped      atomic.Int32 // inbound items dropped: schema validation failures + invalid/oversized media refs
 	userID              string       // username resolved at auth time; used for session_state scoping (FR-073)
+	toolFrameExt        bool         // set at upgrade before publishing this connection; immutable thereafter
 	historyStateMu      sync.Mutex
 	historyStateSession string
 	historyReadiness    *generated.SessionHistoryState
@@ -690,6 +691,10 @@ func (h *WSHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		defer hub.unregisterSocket(wc.signInID, sock)
 	}
 	wc.browser = wsHandshakeIsBrowser(r) && !wc.isCLIToken
+	// An absent, invalid or ambiguous opt-in leaves the authenticated socket in legacy mode.
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	toolFrameExt := query["tool_frame_ext"]
+	wc.toolFrameExt = err == nil && len(toolFrameExt) == 1 && toolFrameExt[0] == "1"
 
 	// server_capabilities is the first frame on every authenticated
 	// connection (#1428 step 2, spec 4.3.6, F-aa): enqueued before the

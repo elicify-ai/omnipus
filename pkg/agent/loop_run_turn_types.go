@@ -183,6 +183,8 @@ type agentLoopRunTurnResponse struct {
 	recordToolArgs []map[string]any
 	ret0           turnResult
 	ret1           error
+
+	activityDescriptions toolActivityDescriptions
 }
 
 // agentLoopRunTurnTools carries the shared state of runTurn across its stages.

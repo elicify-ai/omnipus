@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/gorilla/websocket"
 )
 
@@ -97,6 +98,7 @@ func (h *WSHandler) writePump(wc *wsConn, chatID string) {
 				}
 				continue
 			}
+			msg = wc.toolFrameBytes(msg)
 			if err := wc.conn.SetWriteDeadline(time.Now().Add(wsWriteWait)); err != nil {
 				slog.Debug("ws: SetWriteDeadline failed", "error", err)
 				return
@@ -109,6 +111,37 @@ func (h *WSHandler) writePump(wc *wsConn, chatID string) {
 			return
 		}
 	}
+}
+
+// toolFrameBytes selects the outgoing shape after dequeue, for both live
+// delivery and catch-up. Never modify msg: other sockets and the journal can
+// share its backing bytes.
+func (wc *wsConn) toolFrameBytes(msg []byte) []byte {
+	if wc.toolFrameExt {
+		return msg
+	}
+	var peek struct { // not-wire-format: a decode-only view of the gated fields.
+		Type                string          `json:"type"`
+		StartedAt           json.RawMessage `json:"started_at"`
+		ActivityDescription json.RawMessage `json:"activity_description"`
+	}
+	if err := json.Unmarshal(msg, &peek); err != nil || (peek.StartedAt == nil && peek.ActivityDescription == nil) {
+		return msg
+	}
+	if peek.Type != string(generated.WsFrameTypeToolCallStart) && peek.Type != string(generated.WsFrameTypeToolCallResult) {
+		return msg
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(msg, &fields); err != nil {
+		return msg
+	}
+	delete(fields, "started_at")
+	delete(fields, "activity_description")
+	out, err := json.Marshal(fields)
+	if err != nil {
+		return msg
+	}
+	return out
 }
 
 // wsPingMsg is a nil sentinel enqueued by pingPump to signal writePump to send a WebSocket ping.

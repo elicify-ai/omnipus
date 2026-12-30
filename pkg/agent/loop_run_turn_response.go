@@ -46,17 +46,25 @@ func (rr *agentLoopRunTurnResponse) callLLMWithRetries() agentLoopRunTurnRespons
 	cr := &agentLoopRunTurnResponseCallLLMWithRetries{rr: rr}
 
 	cr.rr.rq.ri.rf.callLLM = func(messagesForCall []providers.Message, toolDefsForCall []providers.ToolDefinition) (*providers.LLMResponse, error) {
+		cr.rr.activityDescriptions = toolActivityDescriptions{}
 		cr.rr.rq.secretCardDelivery.finalCandidate = false
 		cr.rr.rq.ri.rf.callMessages = messagesForCall
+		// Augment the final definitions (after filtering and BeforeLLM), then
+		// use the same request's ownership set on its response. Retries start
+		// from the unaugmented definitions, not from a prior wire copy.
+		advertised, added := advertiseActivityDescriptions(toolDefsForCall)
+		cr.rr.rq.ri.rf.providerToolDefs = advertised
+		checkpointErr := cr.rr.rq.checkpointRequest(true)
 		cr.rr.rq.ri.rf.providerToolDefs = toolDefsForCall
-		if err := cr.rr.rq.checkpointRequest(true); err != nil {
-			return nil, err
+		if checkpointErr != nil {
+			return nil, checkpointErr
 		}
 		// #1534: a new provider call starts with no pre-Stop text of its
 		// own; a streamed attempt records what it shows (stop_turn_end.go).
 		cr.rr.rq.ri.rf.rt.ts.setStopShown("", false)
-		resp, err := cr.rr.rq.ri.rf.rt.callProviderOnce(cr.rr.rq.ri.rf.callMessages, toolDefsForCall)
+		resp, err := cr.rr.rq.ri.rf.rt.callProviderOnce(cr.rr.rq.ri.rf.callMessages, advertised)
 		if err == nil {
+			cr.rr.activityDescriptions = stripActivityDescriptions(resp, added, cr.rr.rq.ri.cfg)
 			// #1537 FR-006: the model answered after an announced retry
 			// with no recovered note (fallback first call, outer retry).
 			cr.rr.rq.ri.rf.rt.noteProviderAnswered()
@@ -774,6 +782,9 @@ func (rr *agentLoopRunTurnResponse) handleProviderResponse() agentLoopRunTurnRes
 		switch decision.normalizedAction() {
 		case HookActionContinue, HookActionModify:
 			if llmResp != nil && llmResp.Response != nil {
+				// Attribute labels against the original calls before adopting
+				// the hook's response for history and dispatch.
+				rr.activityDescriptions = rr.activityDescriptions.afterHook(rr.rq.ri.rf.response, llmResp.Response)
 				rr.rq.ri.rf.response = llmResp.Response
 			}
 		case HookActionAbortTurn:
@@ -886,7 +897,7 @@ func (rr *agentLoopRunTurnResponse) recordToolCalls() error {
 		// r17 SR-3: the one redaction step. normalizedToolCalls keeps the
 		// real arguments for execution only; recordToolArgs is the copy
 		// every record, log, event and frame of this call carries.
-		call, recorded, refusal := admittedToolCall(rr.rq.ri.rf.rt.ts.agent.Tools, providers.NormalizeToolCall(tc))
+		call, recorded, refusal := admittedToolCall(rr.rq.ri.rf.rt.ts.agent.Tools, providers.NormalizeToolCall(tc), rr.rq.ri.cfg)
 		rr.normalizedToolCalls = append(rr.normalizedToolCalls, call)
 		rr.recordToolArgs = append(rr.recordToolArgs, recorded)
 		rr.argumentRefusals = append(rr.argumentRefusals, refusal)
