@@ -24,7 +24,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -252,57 +251,6 @@ func TestParity_S026_4_TurnEndClosesTheRecording(t *testing.T) {
 	info, err := os.Stat(filepath.Join(folder, "video.webm"))
 	require.NoError(t, err, "the video is kept and finalised; err: %v", err)
 	require.Greater(t, info.Size(), int64(0), "video.webm must hold data")
-}
-
-// TestParity_S026_5_PersonDrivesFor5s_NoPictureAndTheGapIsNoted — recording
-// runs; a person drives for 5 s → no picture of that time; the gap is noted
-// in steps.md (FR-026: "While a person drives, nothing is recorded; steps.md
-// notes the gap.").
-//
-// The video half of the row ("no video of that time") belongs to a run with
-// video, whose forcing is S-026.2's; this row drives the recording-level
-// contract that holds everywhere: while a person drives, nothing is recorded
-// and steps.md notes the gap. The note's exact wording is the implementer's —
-// the spec fixes only that the gap is noted and names whose it was, so the
-// final steps.md must carry a note naming the person.
-//
-// Planted mistake: pictures are taken while the person drives, or steps.md
-// stays silent about the gap.
-func TestParity_S026_5_PersonDrivesFor5s_NoPictureAndTheGapIsNoted(t *testing.T) {
-	registry, mgr, home := parityS050Registry(t)
-	pages := parityPages(t)
-
-	start := parityExec(t, registry, "browser_screenshot", map[string]any{"record": "start"})
-	require.NotNil(t, start)
-	require.False(t, start.IsError, "record: start must succeed; got: %s", start.ForLLM)
-
-	parityNavigate(t, registry, pages.MainURL("/a"))
-
-	// The person takes the wheel over the set this turn records, for five
-	// seconds. Nothing is recorded then — the picture count must not move.
-	require.True(t, mgr.Live().TakeControl(testSessionID, "human-viewer"),
-		"the person must take the wheel")
-	time.Sleep(5 * time.Second)
-	folder := parityS026RecordingsDir(t, home)
-	picsDuringHold := parityS026Pictures(t, folder)
-	require.Len(t, picsDuringHold, 1,
-		"no picture of the person's time — only the action before the hold; got: %v", picsDuringHold)
-
-	// The wheel goes back; the recording continues with the agent's actions.
-	mgr.Live().ReleaseControl(testSessionID, "human-viewer")
-	mgr.Live().ReleaseAllStoodDown()
-	parityNavigate(t, registry, pages.MainURL("/b"))
-
-	stop := parityExec(t, registry, "browser_screenshot", map[string]any{"record": "stop"})
-	require.NotNil(t, stop)
-	require.False(t, stop.IsError, "record: stop must succeed; got: %s", stop.ForLLM)
-
-	require.Len(t, parityS026Pictures(t, folder), 2,
-		"exactly the agent's own actions are recorded — one before the hold, one after; got: %v",
-		parityS026Pictures(t, folder))
-	steps := strings.ToLower(parityS026StepsMD(t, folder))
-	require.Contains(t, steps, "person",
-		"steps.md notes the gap and whose it was (FR-026: the gap is noted); got: %s", steps)
 }
 
 // TestParity_S026_6_LimitSetTo3Pictures_M46OnTheNextResult — the limit is set

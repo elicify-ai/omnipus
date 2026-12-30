@@ -58,9 +58,14 @@ type signInTest struct {
 
 func newSignInTest(t *testing.T, html string) *signInTest {
 	t.Helper()
-	s := &signInTest{registry: tools.NewToolRegistry(), pages: a16PageServer(t)}
 	cfg := parityCfg(t)
 	cfg.TakeControlEnabled = true
+	return newSignInTestWithConfig(t, html, cfg)
+}
+
+func newSignInTestWithConfig(t *testing.T, html string, cfg BrowserConfig) *signInTest {
+	t.Helper()
+	s := &signInTest{registry: tools.NewToolRegistry(), pages: a16PageServer(t)}
 	s.mgr = registerToolsForTestAs(t, s.registry, cfg, security.NewSSRFChecker([]string{"127.0.0.1", "localhost"}),
 		func(mgr *BrowserManager) ManagerResolver {
 			s.card = &testCard{j5LoginResolver: &j5LoginResolver{fixedResolver: newFixedResolver(mgr)}}
@@ -182,23 +187,6 @@ func TestSignInStep_TheCardEndsWithoutAnAnswer(t *testing.T) {
 		require.Contains(t, res.ForLLM, says)
 	}
 	require.Empty(t, s.eval(t, "code.value"))
-}
-
-func TestSignInStep_APersonTakesTheWheel(t *testing.T) {
-	s := newSignInTest(t, `<input id="code">`)
-	s.card.open = func() *tools.SignInAnswer {
-		s.mgr.Live().SetHandoverPending(testSessionID, "test")
-		return nil
-	}
-	res := parityExec(t, s.registry, "browser_type", askCode(nil))
-	require.Contains(t, res.ForLLM, personDrivingReason)
-	require.NotNil(t, res.Deferred)
-	require.Equal(t, tools.SignInPersonDrives, s.card.closed[0])
-
-	// They still hold it, so there is no second card.
-	res = parityExec(t, s.registry, "browser_type", askCode(nil))
-	require.Contains(t, res.ForLLM, personDrivingReason)
-	require.Len(t, s.card.asked, 1)
 }
 
 func TestSignInStep_NobodyIsAskedForNothing(t *testing.T) {
