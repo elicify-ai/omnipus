@@ -782,6 +782,8 @@ func (rr *agentLoopRunTurnResponse) handleProviderResponse() agentLoopRunTurnRes
 		switch decision.normalizedAction() {
 		case HookActionContinue, HookActionModify:
 			if llmResp != nil && llmResp.Response != nil {
+				// Attribute labels against the original calls before adopting
+				// the hook's response for history and dispatch.
 				rr.activityDescriptions = rr.activityDescriptions.afterHook(rr.rq.ri.rf.response, llmResp.Response)
 				rr.rq.ri.rf.response = llmResp.Response
 			}

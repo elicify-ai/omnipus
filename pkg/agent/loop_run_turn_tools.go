@@ -605,6 +605,7 @@ func (ex *agentLoopRunTurnToolsExecute) applyQuarantineAndHooks(tc providers.Too
 		switch decision.normalizedAction() {
 		case HookActionContinue, HookActionModify:
 			if toolReq != nil {
+				ex.retainActivityDescriptionAfterToolHook(toolReq)
 				ex.toolName = toolReq.Tool
 				ex.toolArgs = toolReq.Arguments
 				if refusal := ex.recordArgsAfterHook(); refusal != nil {

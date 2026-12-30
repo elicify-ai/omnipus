@@ -15,6 +15,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/providers"
+	"github.com/elicify-ai/omnipus/pkg/providers/common"
 )
 
 const (
@@ -134,14 +135,62 @@ func (d toolActivityDescriptions) forCall(resp *providers.LLMResponse, index int
 	return d.text[index]
 }
 
-// afterHook allows the ordinary response clone to retain its sidecar but does
-// not attach a label to a different batch of tool calls supplied by a hook.
+// afterHook carries labels only across uniquely identifiable, unchanged calls.
+// Hooks clone tool calls, so neither pointer identity nor position proves that
+// a call survived an insertion, deletion, or reorder.
 func (d toolActivityDescriptions) afterHook(before, after *providers.LLMResponse) toolActivityDescriptions {
-	if len(d.text) == 0 || d.response != before || !reflect.DeepEqual(cloneProviderToolCalls(before.ToolCalls), after.ToolCalls) {
-		return toolActivityDescriptions{}
+	var retained toolActivityDescriptions
+	if len(d.text) == 0 || d.response != before || before == nil || after == nil {
+		return retained
 	}
-	d.response = after
-	return d
+	oldPositions := uniqueToolCallPositions(before.ToolCalls)
+	for id, i := range uniqueToolCallPositions(after.ToolCalls) {
+		j, ok := oldPositions[id]
+		if !ok || j < 0 || i < 0 || d.text[j] == "" || !sameActivityToolCall(before.ToolCalls[j], after.ToolCalls[i]) {
+			continue
+		}
+		if retained.text == nil {
+			retained = toolActivityDescriptions{response: after, text: make(map[int]string)}
+		}
+		retained.text[i] = d.text[j]
+	}
+	return retained
+}
+
+func uniqueToolCallPositions(calls []providers.ToolCall) map[string]int {
+	positions := make(map[string]int, len(calls))
+	for i, call := range calls {
+		if call.ID == "" {
+			continue
+		}
+		if _, exists := positions[call.ID]; exists {
+			positions[call.ID] = -1
+		} else {
+			positions[call.ID] = i
+		}
+	}
+	return positions
+}
+
+func sameActivityToolCall(before, after providers.ToolCall) bool {
+	if !sameActivityArguments(before.Arguments, after.Arguments) {
+		return false
+	}
+	before.Arguments, after.Arguments = nil, nil
+	return reflect.DeepEqual(before, after)
+}
+
+func sameActivityArguments(before, after map[string]any) bool {
+	// Hook cloning maps an empty argument object to nil.
+	return (len(before) == 0 && len(after) == 0) || reflect.DeepEqual(before, after)
+}
+
+// retainActivityDescriptionAfterToolHook compares execution inputs, not the
+// record copy (whose redaction can hide a change).
+func (ex *agentLoopRunTurnToolsExecute) retainActivityDescriptionAfterToolHook(req *ToolCallHookRequest) {
+	if ex.activityDescription != "" && (ex.toolName != req.Tool || !sameActivityArguments(ex.toolArgs, req.Arguments)) {
+		ex.activityDescription = ""
+	}
 }
 
 // stripActivityDescriptions removes only the synthetic inputs advertised on
@@ -159,23 +208,8 @@ func stripActivityDescriptions(resp *providers.LLMResponse, added map[string]boo
 		if !added[name] {
 			continue
 		}
-		if call.Function != nil {
-			fn := *call.Function
-			call.Function = &fn
-		}
-		call = providers.NormalizeToolCall(call)
-		value, present := call.Arguments[activityDescriptionArg]
-		if present {
-			call.Arguments = maps.Clone(call.Arguments)
-			delete(call.Arguments, activityDescriptionArg)
-		}
-		raw, err := json.Marshal(call.Arguments)
-		if err != nil {
-			// Never leave the unsanitized raw payload as a second argument source.
-			raw = []byte("{}")
-		}
-		call.Function.Arguments = string(raw)
-		resp.ToolCalls[i] = call
+		clean, value := stripActivityDescriptionInput(call, name)
+		resp.ToolCalls[i] = clean
 		if text := sanitizeActivityDescription(value, cfg); text != "" {
 			if descriptions.text == nil {
 				descriptions.response = resp
@@ -185,6 +219,50 @@ func stripActivityDescriptions(resp *providers.LLMResponse, added map[string]boo
 		}
 	}
 	return descriptions
+}
+
+func stripActivityDescriptionInput(call providers.ToolCall, name string) (providers.ToolCall, any) {
+	// Inspect the raw representation even when a populated argument map would
+	// cause NormalizeToolCall to skip decoding it.
+	var rawArgs map[string]any
+	var rawErr error
+	if call.Function != nil && call.Function.Arguments != "" {
+		rawArgs, rawErr = common.DecodeToolCallArguments(json.RawMessage(call.Function.Arguments), name)
+	}
+	_, rawHasDescription := rawArgs[activityDescriptionArg]
+	_, mapHasDescription := call.Arguments[activityDescriptionArg]
+	if !rawHasDescription && !mapHasDescription && rawErr == nil {
+		return call, nil
+	}
+
+	// Preserve dispatch precedence: a nonempty map wins; only an empty map
+	// falls back to raw. Rebuild the raw payload from the cleaned map so it
+	// cannot reintroduce metadata or different inputs when the map empties.
+	// An undecodable raw payload cannot be proven free of synthetic input.
+	args := call.Arguments
+	if len(args) == 0 {
+		args = rawArgs
+	}
+	args = maps.Clone(args)
+	if args == nil {
+		args = make(map[string]any)
+	}
+	value := args[activityDescriptionArg]
+	delete(args, activityDescriptionArg)
+	raw, err := json.Marshal(args)
+	if err != nil {
+		raw = []byte("{}")
+	}
+	fn := providers.FunctionCall{Name: name}
+	if call.Function != nil {
+		fn = *call.Function
+		if fn.Name == "" {
+			fn.Name = name
+		}
+	}
+	fn.Arguments = string(raw)
+	call.Name, call.Arguments, call.Function = name, args, &fn
+	return call, value
 }
 
 func sanitizeActivityDescription(value any, cfg *config.Config) string {
