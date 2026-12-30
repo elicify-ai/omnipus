@@ -210,19 +210,14 @@ func readSameTabLoginByURL(t *testing.T, w *parityWheel, url string) sameTabLogi
 	return sameTabLoginObservation{}
 }
 
-// requireOtherSiteNeverSawLogin fails when any part of the login reached the
-// page — in the fields right now, or in the page's own input history, which
-// also catches a value that was typed and then removed.
-func requireOtherSiteNeverSawLogin(t *testing.T, got sameTabLoginObservation, username, password, when string) {
+// requireOtherSiteNeverSawLogin requires empty fields and no input events,
+// including events for partial input or input that was later cleared.
+func requireOtherSiteNeverSawLogin(t *testing.T, got sameTabLoginObservation, when string) {
 	t.Helper()
-	require.NotContains(t, got.Account, username, "%s: the other page holds no part of the saved username", when)
-	require.NotContains(t, got.Password, password, "%s: the other page holds no part of the saved password", when)
-	for i, seen := range got.Accounts {
-		require.NotContains(t, seen, username, "%s: the other page's input %d never held any part of the saved username", when, i)
-	}
-	for i, seen := range got.Passwords {
-		require.NotContains(t, seen, password, "%s: the other page's input %d never held any part of the saved password", when, i)
-	}
+	require.Empty(t, got.Account, "%s: the other page's account field must be empty", when)
+	require.Empty(t, got.Password, "%s: the other page's password field must be empty", when)
+	require.Len(t, got.Accounts, 0, "%s: the other page must record no account input events", when)
+	require.Len(t, got.Passwords, 0, "%s: the other page must record no password input events", when)
 }
 
 // #2305, case 2: a saved-login approval is open for page A and the person
@@ -287,11 +282,14 @@ func TestSavedLogin_Case2SwitchThenApproval_OtherPageStaysEmpty(t *testing.T) {
 		cancel()
 		<-done
 	}()
+	var approvalRef string
 	select {
 	case ask := <-card.opened:
 		require.Equal(t, "browser_type", ask.Tool, "the pending card belongs to the saved-login fill")
 		require.Equal(t, receipt.References[0], ask.Reference, "the pending card names the seeded login version")
 		require.Equal(t, pageA.url, ask.Site, "the pending card is for the original page's site")
+		require.NotEmpty(t, ask.Reference, "the approval reference must not match the card's unapproved zero value")
+		approvalRef = ask.Reference
 	case <-done:
 		t.Fatalf("expected the login approval card before the tool returned: %+v", result)
 	case <-ctx.Done():
@@ -303,7 +301,7 @@ func TestSavedLogin_Case2SwitchThenApproval_OtherPageStaysEmpty(t *testing.T) {
 	require.False(t, opened.IsError, "the person opens the other page: %s", opened.ForLLM)
 	other := readSameTabLogin(t, w.personTabCtx(t))
 	require.Equal(t, urlB, other.URL, "premise: the browser now shows the other page")
-	requireOtherSiteNeverSawLogin(t, other, username, password, "before the answer")
+	requireOtherSiteNeverSawLogin(t, other, "before the answer")
 
 	card.yes <- struct{}{}
 	select {
@@ -313,19 +311,25 @@ func TestSavedLogin_Case2SwitchThenApproval_OtherPageStaysEmpty(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("expected the call to end after the person approved the login")
 	}
+	// Receiving done synchronizes the callback's write to approved.
+	require.Equal(t, approvalRef, card.approved, "the callback must accept this exact approval request")
+	require.NoError(t, ctx.Err(), "the answered call must finish without cancellation or a deadline error")
 	require.NotNil(t, result, "the answered call must return a result")
 
 	first := readSameTabLoginByURL(t, w, urlB)
-	requireOtherSiteNeverSawLogin(t, first, username, password, "right after the answer")
-	// A late type lands in this window and the second read notices it.
+	requireOtherSiteNeverSawLogin(t, first, "immediately after the tool returned")
+	// Keep the second read to catch input that arrives after the call returns.
 	time.Sleep(10 * time.Second)
 	second := readSameTabLoginByURL(t, w, urlB)
-	requireOtherSiteNeverSawLogin(t, second, username, password, "ten seconds after the answer")
+	requireOtherSiteNeverSawLogin(t, second, "ten seconds after the immediate read")
 
 	if result.IsError {
-		// The allowed refusal: it says clearly that nothing was typed.
-		require.NotEmpty(t, result.ForLLM, "a refusal must say what it did not do: %+v", result)
-		t.Logf("the call refused, as it may: %s", result.ForLLM)
+		require.Contains(t, strings.ToLower(result.ForLLM), "nothing was typed", "the refusal must explain that it did not type")
+		original := readSameTabLoginByURL(t, w, urlA)
+		require.Empty(t, original.Account, "the refusal leaves the original account field empty")
+		require.Empty(t, original.Password, "the refusal leaves the original password field empty")
+		require.Len(t, original.Accounts, 0, "the refusal leaves no account input on the original page")
+		require.Len(t, original.Passwords, 0, "the refusal leaves no password input on the original page")
 	} else {
 		// The allowed fill: the original page got the login, exactly once.
 		original := readSameTabLoginByURL(t, w, urlA)
