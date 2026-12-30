@@ -394,6 +394,10 @@ func (s *ArchiveDayStore) readOrdinalRowsLocked(from, to int) ([]ordinalRow, err
 // appendOrdinalRowLocked publishes the next ordinal. row.Ordinal and
 // row.UserTurn are assigned here from the saved tail.
 func (s *ArchiveDayStore) appendOrdinalRowLocked(row ordinalRow) (ordinalRow, error) {
+	return s.stageOrdinalRowLocked(row, nil)
+}
+
+func (s *ArchiveDayStore) stageOrdinalRowLocked(row ordinalRow, batch *chatSaveBatch) (ordinalRow, error) {
 	last, n, ok, err := s.lastOrdinalRowLocked()
 	if err != nil {
 		return ordinalRow{}, err
@@ -425,11 +429,22 @@ func (s *ArchiveDayStore) appendOrdinalRowLocked(row ordinalRow) (ordinalRow, er
 	if err != nil {
 		return ordinalRow{}, fmt.Errorf("ordinal index: seek rows: %w", err)
 	}
+	if batch != nil {
+		batch.rows = true
+		batch.names = batch.names || off == 0
+	}
 	if _, wErr := rows.Write(append(line, '\n')); wErr != nil {
+		if batch != nil {
+			return ordinalRow{}, errors.Join(fmt.Errorf("ordinal index: write row %d: %w", n, wErr), rows.Truncate(off))
+		}
 		return ordinalRow{}, fmt.Errorf("ordinal index: write row %d: %w", n, wErr)
 	}
-	if sErr := rows.Sync(); sErr != nil {
-		return ordinalRow{}, fmt.Errorf("ordinal index: fsync rows: %w", sErr)
+	if batch == nil {
+		if sErr := rows.Sync(); sErr != nil {
+			return ordinalRow{}, fmt.Errorf("ordinal index: fsync rows: %w", sErr)
+		}
+	} else if closeErr := rows.Close(); closeErr != nil {
+		return ordinalRow{}, closeErr
 	}
 	offs, err := os.OpenFile(s.ordinalOffsetsPath(), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
@@ -455,33 +470,40 @@ func (r ArchiveRecord) holdsModelSlot() bool {
 }
 
 // AppendIndexed appends rec and, when it takes a model slot, publishes its
-// ordinal row. The archive append comes first: a crash before the row leaves a
-// retained-but-excluded record that no window can reach (never a published
-// slot without content). It returns the record address and, for a model slot,
-// its published row (nil otherwise).
+// ordinal row. The archive append comes first: a crash before the row leaves
+// a retained record for first-open repair. It returns the record address and,
+// for a model slot, its published row (nil otherwise).
 func (s *ArchiveDayStore) AppendIndexed(rec ArchiveRecord) (ArchiveAddress, *ordinalRow, error) {
-	addr, row, err := s.appendIndexed(rec)
+	addr, row, err := s.appendIndexed(rec, nil)
 	if addr.EntryID != "" && s.historyAccepted != nil {
 		s.historyAccepted(addr, rec)
 	}
 	return addr, row, err
 }
 
-func (s *ArchiveDayStore) appendIndexed(rec ArchiveRecord) (ArchiveAddress, *ordinalRow, error) {
+func (s *ArchiveDayStore) resolveOrdinalSource(rec ArchiveRecord) (*ArchiveRecord, error) {
 	var src *ArchiveRecord
 	if rec.ModelRef != nil {
 		ref, ok := rec.ReferenceAddress()
 		if !ok {
-			return ArchiveAddress{}, nil, errors.New("archive: model_ref without an address")
+			return nil, errors.New("archive: model_ref without an address")
 		}
 		resolved, err := s.ReadAt(ref)
 		if err != nil {
-			return ArchiveAddress{}, nil, fmt.Errorf("archive: resolve model_ref source: %w", err)
+			return nil, fmt.Errorf("archive: resolve model_ref source: %w", err)
 		}
 		if resolved.ModelMessage == nil {
-			return ArchiveAddress{}, nil, fmt.Errorf("archive: model_ref source %s carries no model payload", ref.EntryID)
+			return nil, fmt.Errorf("archive: model_ref source %s carries no model payload", ref.EntryID)
 		}
 		src = &resolved
+	}
+	return src, nil
+}
+
+func (s *ArchiveDayStore) appendIndexed(rec ArchiveRecord, batch *chatSaveBatch) (ArchiveAddress, *ordinalRow, error) {
+	src, err := s.resolveOrdinalSource(rec)
+	if err != nil {
+		return ArchiveAddress{}, nil, err
 	}
 	line, err := encodeArchiveLine(rec)
 	if err != nil {
@@ -491,13 +513,27 @@ func (s *ArchiveDayStore) appendIndexed(rec ArchiveRecord) (ArchiveAddress, *ord
 	// can never publish ordinals in an order that differs from archive order.
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	addr, err := s.appendLineLocked(rec.ID, line)
+	if batch != nil && rec.holdsModelSlot() && s.rowGap != nil {
+		return ArchiveAddress{}, nil, s.rowGap
+	}
+	addr, err := s.appendLineLocked(rec.ID, line, batch)
 	if err != nil {
 		return ArchiveAddress{}, nil, err
 	}
 	if !rec.holdsModelSlot() {
 		return addr, nil, nil
 	}
+	published, err := s.stageOrdinalRowLocked(rowForArchiveRecord(addr, rec, src), batch)
+	if err != nil {
+		if batch != nil {
+			s.rowGap = fmt.Errorf("archive: model order could not be published: %w", err)
+		}
+		return addr, nil, err
+	}
+	return addr, &published, nil
+}
+
+func rowForArchiveRecord(addr ArchiveAddress, rec ArchiveRecord, src *ArchiveRecord) ordinalRow {
 	row := ordinalRow{Slot: addr}
 	payload := rec.ModelMessage
 	ts := rec.Timestamp
@@ -517,9 +553,5 @@ func (s *ArchiveDayStore) appendIndexed(rec ArchiveRecord) (ArchiveAddress, *ord
 	if !ts.IsZero() {
 		row.TS = ts.Unix()
 	}
-	published, err := s.appendOrdinalRowLocked(row)
-	if err != nil {
-		return addr, nil, err
-	}
-	return addr, &published, nil
+	return row
 }

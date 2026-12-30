@@ -32,12 +32,17 @@ func SetDirSyncFaultForTest(f func(dir string) error) (restore func()) {
 // it, returning an open or sync error. On Windows there is no directory
 // handle to flush (see syncParentDir), so it does nothing there.
 func SyncDir(dir string) error {
+	return SyncDirWith(dir, (*os.File).Sync)
+}
+
+// SyncDirWith uses confirm on the opened directory where supported.
+func SyncDirWith(dir string, confirm func(*os.File) error) error {
 	if f := dirSyncFault.Load(); f != nil && *f != nil {
 		if err := (*f)(dir); err != nil {
 			return fmt.Errorf("fileutil: sync dir %q: %w", dir, err)
 		}
 	}
-	return syncParentDir(dir)
+	return syncParentDir(dir, confirm)
 }
 
 // WriteFileAtomicSyncDir writes data to path and returns an error when the
@@ -77,7 +82,13 @@ func SyncDir(dir string) error {
 //   - On Windows a rename fails while any handle is open on the destination.
 //     That error is returned.
 func WriteFileAtomicSyncDir(path string, data []byte, perm os.FileMode) error {
-	err := writeFileAtomicSyncDir(path, data, perm)
+	return WriteFileAtomicConfirmed(path, data, perm, (*os.File).Sync)
+}
+
+// WriteFileAtomicConfirmed uses confirm before replacing the target and then
+// on the parent directory where supported. A refused temp never replaces it.
+func WriteFileAtomicConfirmed(path string, data []byte, perm os.FileMode, confirm func(*os.File) error) error {
+	err := writeFileAtomicSyncDir(path, data, perm, confirm)
 	// Every outcome goes to the non-blocking disk observer (notifications
 	// spec §14.3, D73), exactly like WriteFileAtomic.
 	observeWrite(path, err)
@@ -85,7 +96,20 @@ func WriteFileAtomicSyncDir(path string, data []byte, perm os.FileMode) error {
 }
 
 // writeFileAtomicSyncDir is WriteFileAtomicSyncDir's body.
-func writeFileAtomicSyncDir(path string, data []byte, perm os.FileMode) error {
+// WriteFileAtomicUnconfirmed installs a complete file without claiming a disk
+// confirmation. Its caller must arrange confirmation of the file and name.
+func WriteFileAtomicUnconfirmed(path string, data []byte, perm os.FileMode) error {
+	err := writeFileAtomicSyncDir(path, data, perm, nil)
+	observeWrite(path, err)
+	return err
+}
+
+func writeFileAtomicSyncDir(path string, data []byte, perm os.FileMode, confirm func(*os.File) error) error {
+	if f := writeFault.Load(); confirm == nil && f != nil && *f != nil {
+		if err := (*f)(path, data); err != nil {
+			return fmt.Errorf("fileutil: write %q: %w", path, err)
+		}
+	}
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("fileutil: create directory %q: %w", dir, err)
@@ -113,8 +137,10 @@ func writeFileAtomicSyncDir(path string, data []byte, perm os.FileMode) error {
 	if _, err := tmpFile.Write(data); err != nil {
 		return fmt.Errorf("fileutil: write temp file: %w", err)
 	}
-	if err := tmpFile.Sync(); err != nil {
-		return fmt.Errorf("fileutil: sync temp file: %w", err)
+	if confirm != nil {
+		if err := confirm(tmpFile); err != nil {
+			return fmt.Errorf("fileutil: sync temp file: %w", err)
+		}
 	}
 	if err := tmpFile.Chmod(perm); err != nil {
 		return fmt.Errorf("fileutil: set permissions: %w", err)
@@ -123,10 +149,17 @@ func writeFileAtomicSyncDir(path string, data []byte, perm os.FileMode) error {
 		return fmt.Errorf("fileutil: close temp file: %w", err)
 	}
 
+	if confirm == nil {
+		if err := os.Rename(tmpPath, path); err != nil {
+			return err
+		}
+		cleanup = false
+		return nil
+	}
 	if err := renameReplacingDurable(tmpPath, path); err != nil {
 		return err
 	}
 	// The temp name is gone. A durability failure must not remove the target.
 	cleanup = false
-	return SyncDir(dir)
+	return SyncDirWith(dir, confirm)
 }
