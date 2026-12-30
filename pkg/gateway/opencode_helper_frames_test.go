@@ -138,6 +138,14 @@ func opencodeFix1895Collect(t *testing.T, viewer *wsConn, sessionID string) open
 
 func opencodeFix1895Finish(t *testing.T, al *agent.AgentLoop, child steer.LaunchResult, process net.Conn) {
 	t.Helper()
+	opencodeFix1895AwaitTerminal(t, al, child, process)
+	al.Close()
+}
+
+// opencodeFix1895AwaitTerminal asks the helper process to finish and waits
+// for the real terminal lifecycle record without closing the loop.
+func opencodeFix1895AwaitTerminal(t *testing.T, al *agent.AgentLoop, child steer.LaunchResult, process net.Conn) {
+	t.Helper()
 	if process != nil {
 		_, err := fmt.Fprintln(process, "finish")
 		require.NoError(t, err)
@@ -151,7 +159,6 @@ func opencodeFix1895Finish(t *testing.T, al *agent.AgentLoop, child steer.Launch
 			assert.True(collect, rec.Terminal(), "the real helper must finish before its frames are inspected; state=%s", rec.State)
 		}
 	}, 10*time.Second, 10*time.Millisecond)
-	al.Close()
 }
 
 // PIN instrument: a native helper really produces these ordinary frame types
