@@ -43,6 +43,7 @@ func TestLiveInputBackWorksWithoutReadyPicture(t *testing.T) {
 				}
 				return nil
 			})
+			lv.mgr.cfg.TakeControlEnabled = true
 			lv.viewers["viewer"] = struct{}{}
 			reg := &LiveViewRegistry{mgr: lv.mgr, views: map[string]*LiveView{lv.sessionID: lv}}
 			if scenario == "missing" {

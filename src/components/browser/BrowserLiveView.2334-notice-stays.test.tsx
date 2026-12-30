@@ -1,3 +1,4 @@
+import { firstBrowserTabs, tabId, tabOperand } from '../../../tests/browser-live-tab-operand'
 import { decodeBrowserInput } from '@/lib/browserInputCodec'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
@@ -48,12 +49,14 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllGlobals(); window.history.replaceState({}, '', '/') })
 const capture = 'a'.repeat(64)
 function health(socket: Socket, generation: number, marker?: number) {
-  socket.receive({ type: 'browser_video_health', session_id: 's1', state: marker === undefined ? 'transitioning' : 'recovered', capture_id: capture, capture_generation: generation, css_width: 1280, css_height: 720, ...(marker === undefined ? {} : { rtp_timestamp: marker }) })
+  socket.receive({ type: 'browser_video_health', session_id: 's1', state: marker === undefined ? 'transitioning' : 'recovered', ...tabOperand(tabId.a), capture_id: capture, capture_generation: generation, css_width: 1280, css_height: 720, ...(marker === undefined ? {} : { rtp_timestamp: marker }) })
 }
 async function connected() {
   render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={{ id: 'unchanged-media' } as MediaStream} />)
   const socket = Socket.instances[0]
   act(() => socket.onopen?.())
+  act(() => socket.receive({ type: 'browser_status', state: 'attached' }))
+  act(() => socket.receive(firstBrowserTabs()))
   const video = screen.getByTestId('browser-live-video') as HTMLVideoElement
   Object.defineProperty(video, 'videoWidth', { configurable: true, value: 1280 })
   Object.defineProperty(video, 'videoHeight', { configurable: true, value: 720 })
@@ -61,7 +64,7 @@ async function connected() {
   act(() => {
     health(socket, 1, 100)
     emitBrowserFrame(video, { rtpTimestamp: 100, expectedDisplayTime: performance.now() - 1 })
-    socket.receive({ type: 'browser_webrtc_state', available: true, has_audio: true })
+    socket.receive({ type: 'browser_webrtc_state', available: true })
   })
   await waitFor(() => expect(socket.frames.filter(f => f.type === 'browser_input_offer')).toHaveLength(1))
   act(() => socket.receive({ type: 'browser_input_answer', session_id: 's1', input_epoch: 1, offer_id: 1, control_epoch: 0, sdp: 'answer' }))
