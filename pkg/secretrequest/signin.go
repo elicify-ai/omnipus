@@ -48,11 +48,10 @@ const (
 	SignInStopped SignInEnd = "stopped"
 
 	// The ends a tool gives to Close: the page went on by itself or changed,
-	// its tab was closed, or a person took the wheel.
-	SignInMovedOn      SignInEnd = "moved_on"
-	SignInPageChanged  SignInEnd = "page_changed"
-	SignInTabClosed    SignInEnd = "tab_closed"
-	SignInPersonDrives SignInEnd = "person_drives"
+	// or its tab was closed.
+	SignInMovedOn     SignInEnd = "moved_on"
+	SignInPageChanged SignInEnd = "page_changed"
+	SignInTabClosed   SignInEnd = "tab_closed"
 	// Typing the code failed for another reason.
 	SignInNotTyped SignInEnd = "not_typed"
 
@@ -68,7 +67,7 @@ func signInState(end SignInEnd) string {
 	switch end {
 	case SignInAnswered, SignInMovedOn:
 		return "submitted"
-	case SignInCancelled, SignInPersonWrote, SignInPersonDrives:
+	case SignInCancelled, SignInPersonWrote:
 		return "cancelled"
 	case SignInExpired:
 		return "expired"
