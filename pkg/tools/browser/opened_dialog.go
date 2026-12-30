@@ -105,9 +105,10 @@ func (w dialogWatch) conclude(tool string, pressed bool, missing string, result 
 	return nil
 }
 
-// errHalfDone marks a result that is no error, although a dialog came before the
-// call had done everything. A run of steps stops there.
-var errHalfDone = errors.New("a dialog came before everything was done")
+// errHalfDone marks a result that is no error, although the call has not done
+// everything: a dialog came before that, or a person has to answer a check first. A
+// run of steps stops there.
+var errHalfDone = errors.New("the call ended before everything was done")
 
 // endedByDialog makes the result of a click or drag, marked when a dialog cut it
 // short.
