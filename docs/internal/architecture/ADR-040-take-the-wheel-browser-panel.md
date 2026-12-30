@@ -5,12 +5,16 @@
 - **Extends / supersedes:** [[ADR-038]] (live interactive browser panel) + [[ADR-039]] (user-initiated browsing + annotate). Same `feat/browser` branch, same `/api/v1/browser/ws` + `LiveView` engine + `BrowserLiveView`/`BrowserLivePanel`.
 - **Motivation:** the operator found the manual↔agent control UX confusing. It exposed **three verbs for one question** — *Take control*, *Release control*, *Hand to agent* — plus a small corner status pill. Research into how OpenAI's browser agents (Operator, now folded into ChatGPT Agent; and Codex's browser) handle this converged on a simpler model: **the agent drives by default; the human steps in for a moment when needed, then hands back** — control transfer is contextual/conversational, not a symmetric button pair.
 
+> **Amended 2026-12-29 (founder decision, #2334): nobody takes the wheel any more.** A person and the agent use the same tab at the same time. There is no control lock, no "Take over" button, and a person's click or key no longer pauses the agent. This replaces D2, the "Take over" step in D5, what D6 says about a person who drives or may only watch while the agent works, and the control lock wherever else this record mentions it. The rules that apply now are in [ADR-085, Browser control handover](ADR-085-browser-control-handover.md).
+
 ## Decisions
 
 ### D1 — Minimal header
 The panel header reduces to exactly: **✕ Close · 📌 Pin/unpin · ✎ Pen (annotate) · 🔗 always-visible URL/search bar**. Remove the `Take control` / `Release control` toggle and the `Hand to agent` button entirely (and their props `onHandToAgent`). "Pop out" stays as a utility affordance but is de-emphasised (small, right cluster) — it is NOT one of the four primary controls. The status **pill** is replaced by the whole-surface signal in D6.
 
 ### D2 — Implicit control model (the core change)
+_Replaced on 2026-12-29, see the note at the top._
+
 Control is **implicit and contextual**, not a persistent toggle. Three states, derived from two existing signals — the **live-view control lock** (already in `LiveView`/`browser_ws`) and the **chat store's `isStreaming`** for this panel's pinned `(sessionId, agentId)` (agent's turn in flight):
 
 | State | When | Page pointer behaviour | Affordance shown |
