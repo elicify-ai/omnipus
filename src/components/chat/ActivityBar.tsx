@@ -47,7 +47,7 @@
 // background-commands section, or to the retained failed command when none
 // are still running.
 
-import { useRef, useState, type MouseEvent, type ReactNode } from 'react'
+import { useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from 'react'
 import { ArrowsClockwise, CaretRight, ClockCounterClockwise } from '@phosphor-icons/react'
 import { ActivityAvatar } from './ActivityAvatar'
 import { AvatarStack } from '@/components/ui/avatar-stack'
@@ -56,6 +56,7 @@ import { Button } from '@/components/ui/button'
 import { IconButton } from '@/components/ui/icon-button'
 import { finishedObservedWithinRetention, useRunningActivity } from '@/hooks/useRunningActivity'
 import type { ActivityItem } from '@/hooks/useRunningActivity'
+import { workspaceEntryBlocksSend } from '@/lib/nav/workspaceEntry'
 import { statusDot } from '@/lib/toolStatusConfig'
 import { useAttachRefusalStore } from '@/store/attachRefusal'
 import { useChatStore } from '@/store/chat'
@@ -144,16 +145,34 @@ function ActivityPill({
   )
 }
 
-export function ActivityBar() {
-  const sessionId = useSessionStore((s) => s.activeSessionId)
-  const workspaceId = useWorkspacesStore((s) => s.activeWorkspaceId)
-  const refused = useAttachRefusalStore((s) => s.refusal !== null && s.refusal.sessionId === sessionId)
-  if (refused) return null
-  // Opening state belongs to this chat, not to the composer that hosts it.
-  return <ChatActivityBar key={JSON.stringify([workspaceId, sessionId])} sessionId={sessionId} />
+type ActivityBarProps = {
+  messageInputRef?: RefObject<HTMLTextAreaElement | null>
+  accessLost?: boolean
 }
 
-function ChatActivityBar({ sessionId }: { sessionId: string | null }) {
+type ActivityOpening = { button: HTMLButtonElement; closing: boolean }
+
+export function ActivityBar({ messageInputRef, accessLost = false }: ActivityBarProps = {}) {
+  const sessionId = useSessionStore((s) => s.activeSessionId)
+  const workspaceId = useWorkspacesStore((s) => s.activeWorkspaceId)
+  const workspaceEntryBlocked = useSessionStore((s) => workspaceEntryBlocksSend(s, workspaceId))
+  const refused = useAttachRefusalStore((s) => s.refusal !== null && s.refusal.sessionId === sessionId)
+  if (refused) return null
+  const accessBlocked = accessLost || workspaceEntryBlocked
+  // Opening state belongs to this chat, not to the composer that hosts it.
+  return <ChatActivityBar
+    key={JSON.stringify([workspaceId, sessionId, accessBlocked])}
+    sessionId={sessionId}
+    workspaceId={workspaceId}
+    accessLost={accessBlocked}
+    messageInputRef={messageInputRef}
+  />
+}
+
+function ChatActivityBar({ sessionId, workspaceId, accessLost, messageInputRef }: ActivityBarProps & {
+  sessionId: string | null
+  workspaceId: string | null
+}) {
   // The Agents NUMBER is runningChildren (isRunningAgentChild: kind 'agent'
   // and lifecycleState 'running'). The mount gate is wider: any open agent
   // span, including queued — a queued launch emits subagent_start then
@@ -164,7 +183,13 @@ function ChatActivityBar({ sessionId }: { sessionId: string | null }) {
   const [heldByPanel, setHeldByPanel] = useState<PillKind | null>(null)
   const [scrollRequest, setScrollRequest] = useState<{ section: 'commands'; nonce: number } | null>(null)
   const scrollNonce = useRef(0)
-  const opener = useRef<HTMLButtonElement | null>(null)
+  const [opening, setOpening] = useState<ActivityOpening | null>(null)
+  const currentOpening = useRef<ActivityOpening | null>(null)
+  useLayoutEffect(() => () => {
+    // Key changes and access loss unmount this chat's sheet. Its close event
+    // can arrive afterwards, even if the same chat has since been reselected.
+    currentOpening.current = null
+  }, [])
   const ownsForeground = useChatStore((s) => {
     if (!sessionId || sessionId === '__pending') return false
     const bucket = s.sessionsById[sessionId]
@@ -239,19 +264,53 @@ function ChatActivityBar({ sessionId }: { sessionId: string | null }) {
   const stackItems = runningChildItems.slice(0, MAX_STACK_AVATARS)
 
   function openActivity(event: MouseEvent<HTMLButtonElement>, pill: PillKind | null) {
-    if (!panelOpen) opener.current = event.currentTarget
+    if (!currentOpening.current || currentOpening.current.closing) {
+      const nextOpening = { button: event.currentTarget, closing: false }
+      currentOpening.current = nextOpening
+      setOpening(nextOpening)
+    }
     setHeldByPanel(pill)
     setScrollRequest(pill === 'commands' ? { section: 'commands', nonce: ++scrollNonce.current } : null)
     setPanelOpen(true)
   }
 
+  function changePanelOpen(open: boolean) {
+    if (!open && currentOpening.current) currentOpening.current.closing = true
+    setPanelOpen(open)
+  }
+
   function restoreOpener(event: Event) {
     event.preventDefault()
-    const button = opener.current
-    opener.current = null
-    // A different pill is not a focus target. The composer will handle the
-    // missing-opener case after the same-chat message-box integration lands.
-    if (sessionId && sessionId !== '__pending' && button?.isConnected) button.focus()
+    // Radix can deliver this after unmount, including after a newer opening.
+    if (!opening?.closing || currentOpening.current !== opening) return
+    currentOpening.current = null
+    const selection = useSessionStore.getState()
+    if (
+      !sessionId || sessionId === '__pending' || accessLost ||
+      selection.activeSessionId !== sessionId ||
+      useWorkspacesStore.getState().activeWorkspaceId !== workspaceId ||
+      useAttachRefusalStore.getState().refusal?.sessionId === sessionId ||
+      workspaceEntryBlocksSend(selection, workspaceId)
+    ) return
+
+    const { button } = opening
+    const owner = button.ownerDocument
+    const sheet = event.currentTarget
+    const focusIsUnclaimed = () => {
+      const active = owner.activeElement
+      return !active || active === owner.body || (sheet instanceof Node && sheet.contains(active))
+    }
+    if (!focusIsUnclaimed()) return
+
+    if (button.isConnected && !button.matches(':disabled') && button.getAttribute('aria-disabled') !== 'true') {
+      button.focus({ preventScroll: true })
+      if (!focusIsUnclaimed()) return
+    }
+    // Only the owning composer's live input is a fallback, never another pill.
+    const input = messageInputRef?.current
+    if (input?.isConnected && !input.matches(':disabled') && input.getAttribute('aria-disabled') !== 'true') {
+      input.focus({ preventScroll: true })
+    }
   }
 
   return (
@@ -306,7 +365,7 @@ function ChatActivityBar({ sessionId }: { sessionId: string | null }) {
       </div>}
       <ActivityPanel
         open={panelOpen}
-        onOpenChange={setPanelOpen}
+        onOpenChange={changePanelOpen}
         onCloseAutoFocus={restoreOpener}
         running={hideUnownedChatWork ? running.filter((item) => item.kind === 'task') : running}
         recentlyFinished={hideUnownedChatWork ? recentlyFinished.filter((item) => item.kind === 'judge') : recentlyFinished}
