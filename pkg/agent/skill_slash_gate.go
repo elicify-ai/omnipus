@@ -9,7 +9,9 @@ package agent
 // open trust check. Before the turn's first model call each skill /name
 // forced goes through the skill's own decision: Deny keeps its
 // instructions out; an open trust check raises the trust card first and
-// keeps them out unless the person approves this version.
+// keeps them out unless the person approves this version. While Auto-approve
+// is on or God Mode is in force there is no trust card: the skill loads, and
+// the version stays unapproved.
 
 import (
 	"context"
@@ -73,6 +75,9 @@ func (al *AgentLoop) slashSkillLoads(
 	case tools.SkillOutcomeAskPending:
 		if !d.TrustOpen {
 			return true // the person asking by name settles the permission check
+		}
+		if al.skillAsksSettled(ts.transcriptSessionID) {
+			return true
 		}
 		if ts.opts.AutoDenyAsk {
 			logger.InfoCF("agent", "/name skill: trust check open in a run nobody can answer; the skill is not loaded", fields)
