@@ -89,16 +89,17 @@ type dedicatedInputQueue struct {
 	inputLane
 	future         map[int]*inputLane // epochs whose command has not been applied
 	paused, closed bool
+	lost           bool // closing dropped an input that counts and didn't reach the browser
 
 	work     context.Context // lifetime of the current worker
 	stopWork context.CancelFunc
 	done     chan struct{}
 	wake     chan struct{}
 
-	ctx         context.Context // source of the inputs being dispatched
-	cancel      context.CancelFunc
-	rateRefused *inputRateRefusal
-	retired     context.Context // dropped source whose held input is not released yet
+	ctx     context.Context // source of the inputs being dispatched
+	cancel  context.CancelCauseFunc
+	outcome *inputOutcome
+	retired context.Context // dropped source whose held input is not released yet
 
 	frames               []queuedDedicatedInput
 	hover                *queuedDedicatedInput
@@ -110,6 +111,7 @@ type dedicatedInputQueue struct {
 	expiry               *time.Timer
 
 	drops   []inputReport // waiting inputs dropped while active still runs
+	unclear int           // epoch whose cut-off input the person was told to check, -1 without one
 	refused *inputReport  // refusal for too many at once, still open to merging
 	outbox  []inputReport
 	notices []inputDropNotice
@@ -144,7 +146,7 @@ func (q *dedicatedInputQueue) noteDropLocked(reason, detail string) {
 }
 
 func newDedicatedInputQueue(parent context.Context, peer, control int, sink func(context.Context, generated.BrowserInputFrame), fail func(string)) *dedicatedInputQueue {
-	q := &dedicatedInputQueue{parent: parent, peer: peer, control: control, inputLane: newInputLane(), future: make(map[int]*inputLane), sink: sink, fail: fail}
+	q := &dedicatedInputQueue{parent: parent, peer: peer, control: control, inputLane: newInputLane(), future: make(map[int]*inputLane), unclear: -1, sink: sink, fail: fail}
 	q.startLocked()
 	return q
 }
@@ -174,8 +176,8 @@ func (q *dedicatedInputQueue) startLocked() {
 // renewSourceLocked starts a source for the inputs that follow. All inputs of
 // one source see the same context: held input is recorded under it.
 func (q *dedicatedInputQueue) renewSourceLocked() {
-	q.rateRefused = &inputRateRefusal{}
-	q.ctx, q.cancel = context.WithCancel(context.WithValue(q.work, inputRateRefusalKey{}, q.rateRefused))
+	q.outcome = &inputOutcome{}
+	q.ctx, q.cancel = context.WithCancelCause(context.WithValue(q.work, inputOutcomeKey{}, q.outcome))
 }
 
 func (q *dedicatedInputQueue) run(work context.Context, done chan struct{}, wake <-chan struct{}) {
@@ -221,7 +223,8 @@ func (q *dedicatedInputQueue) dispatchNext(work context.Context) bool {
 		budget = InputLimit
 	}
 	q.active, q.activeDeadline = next, time.Now().Add(budget)
-	q.rateRefused.refused.Store(false)
+	q.outcome.refused.Store(false)
+	q.outcome.unclear.Store(false)
 	source, observer := q.ctx, q.observeQueue
 	q.armExpiryLocked()
 	q.mu.Unlock()
@@ -231,6 +234,8 @@ func (q *dedicatedInputQueue) dispatchNext(work context.Context) bool {
 		}
 		if source.Err() == nil {
 			q.sink(source, next.frame)
+		} else {
+			ReportInputCutOff(source, false)
 		}
 	}
 	q.mu.Lock()
@@ -264,17 +269,22 @@ func (q *dedicatedInputQueue) nextFrameLocked() int {
 }
 
 // endActiveLocked settles the input that has just ended, and then every drop
-// that had to wait for it. A control change has already retired an input of the
-// epoch before it: that one gets no report of its own.
+// that had to wait for it.
 func (q *dedicatedInputQueue) endActiveLocked() {
-	last, cutOff := q.active.lastReliableSeq, q.cutOff
+	active, cutOff := q.active.frame, q.cutOff
+	last := q.active.lastReliableSeq
 	q.active, q.activeDeadline, q.cutOff = nil, time.Time{}, false
 	if q.closed {
+		// The person is told only once: to check, when the browser may have this one.
+		q.lost = (q.lost || q.outcome.refused.Load() && CountsAsLostInput(active.Kind)) && !q.outcome.unclear.Load()
 		return
+	}
+	if last > 0 && q.paused {
+		q.settleCutOffLocked(*active.ControlEpoch, last, CountsAsLostInput(active.Kind))
 	}
 	if last > 0 && !q.paused {
 		switch {
-		case q.rateRefused.refused.Load() && !cutOff:
+		case q.outcome.refused.Load() && !cutOff:
 			q.refuseForRateLocked(last)
 		default:
 			q.reportLocked(inputReport{control: q.control, seq: last, finished: true})
@@ -284,6 +294,30 @@ func (q *dedicatedInputQueue) endActiveLocked() {
 		}
 	}
 	q.settleLocked()
+}
+
+// settleCutOffLocked settles an input that a control change cut off or met. One that didn't
+// reach the browser is lost, if it counts. When that isn't known, the person is told to
+// check, and nothing dropped with it is reported as lost besides. A report covers it in any
+// case, its own or that of a later input dropped with it: the panel gives up a connection
+// that leaves an input without one.
+func (q *dedicatedInputQueue) settleCutOffLocked(control, seq int, counts bool) {
+	unclear, refused := q.outcome.unclear.Load(), q.outcome.refused.Load()
+	dropped := false
+	for i := range q.drops {
+		if q.drops[i].control == control {
+			dropped = true
+			q.drops[i].lost = q.drops[i].lost && !unclear
+		}
+	}
+	if unclear {
+		q.unclear = control
+	}
+	if unclear || refused || dropped {
+		q.dropLocked(control, seq, counts && refused)
+		return
+	}
+	q.reportLocked(inputReport{control: control, seq: seq, finished: true})
 }
 
 // refuseForRateLocked counts an input refused for too many at once as dropped.
@@ -314,7 +348,7 @@ func (q *dedicatedInputQueue) settleLocked() {
 		return
 	}
 	q.renewSource = false
-	q.cancel()
+	q.cancel(nil)
 	// An earlier source still waiting for its release blocks all dispatch, so
 	// the one replaced here cannot have held anything.
 	if q.retired == nil {
@@ -445,7 +479,7 @@ func (q *dedicatedInputQueue) expireLocked(now time.Time) bool {
 		return false
 	case q.active != nil && !q.cutOff && !q.paused && !now.Before(q.activeDeadline):
 		q.cutOff = true
-		q.cancel()
+		q.cancel(nil)
 		q.dropWaitingLocked(inputDropExpired, now.Sub(q.active.enqueued))
 	case len(q.frames) > 0 && !now.Before(q.frames[0].enqueued.Add(InputLimit)):
 		q.dropWaitingLocked(inputDropExpired, now.Sub(q.frames[0].enqueued))
@@ -459,7 +493,7 @@ func (q *dedicatedInputQueue) expireLocked(now time.Time) bool {
 // running input has ended, because it would otherwise claim an end for it too.
 func (q *dedicatedInputQueue) dropWaitingLocked(reason string, waited time.Duration) {
 	for _, f := range q.frames {
-		q.dropLocked(*f.frame.ControlEpoch, f.lastReliableSeq)
+		q.dropLocked(*f.frame.ControlEpoch, f.lastReliableSeq, true)
 	}
 	q.frames, q.hover = nil, nil
 	q.held = make(map[string]bool)
@@ -473,15 +507,23 @@ func (q *dedicatedInputQueue) dropWaitingLocked(reason string, waited time.Durat
 	}
 }
 
+// CountsAsLostInput reports whether the person hears of an input that a control command
+// dropped. Letting go and moving the mouse are routine: the server lets go of
+// everything held before it applies the command.
+func CountsAsLostInput(kind string) bool {
+	return kind != "mouse_move" && kind != "mouse_up" && kind != "key_up"
+}
+
 // dropLocked keeps one report per control epoch, because each counts by itself.
-func (q *dedicatedInputQueue) dropLocked(control, seq int) {
+func (q *dedicatedInputQueue) dropLocked(control, seq int, lost bool) {
+	lost = lost && control != q.unclear
 	for i := range q.drops {
 		if q.drops[i].control == control {
-			q.drops[i].seq, q.drops[i].lost = max(q.drops[i].seq, seq), true
+			q.drops[i].seq, q.drops[i].lost = max(q.drops[i].seq, seq), q.drops[i].lost || lost
 			return
 		}
 	}
-	q.drops = append(q.drops, inputReport{control: control, seq: seq, lost: true})
+	q.drops = append(q.drops, inputReport{control: control, seq: seq, lost: lost})
 }
 
 // This timer also bounds hung sinks, independently of whether their
@@ -622,10 +664,10 @@ func (q *dedicatedInputQueue) enqueueReliableLocked(in queuedDedicatedInput) str
 		return "invalid reliable sequence"
 	}
 	if *f.ControlEpoch < q.control {
-		// Its command round is over and its numbering is gone with it. A running
-		// input belongs to a later epoch, so this report need not wait for it;
-		// a report of the same epoch that still waits takes this one in.
-		q.dropLateLocked(*f.ControlEpoch, *f.ReliableSeq)
+		// Its command round is over and its numbering is gone with it. Its report
+		// waits only while an input of the same round still runs or has a report
+		// that waits, and is then part of that one.
+		q.dropLateLocked(f)
 		return ""
 	}
 	lane, reason := q.laneLocked(*f.ControlEpoch)
@@ -669,13 +711,15 @@ func (q *dedicatedInputQueue) enqueueReliableLocked(in queuedDedicatedInput) str
 	return ""
 }
 
-func (q *dedicatedInputQueue) dropLateLocked(control, seq int) {
+func (q *dedicatedInputQueue) dropLateLocked(f generated.BrowserInputFrame) {
+	control, seq, lost := *f.ControlEpoch, *f.ReliableSeq, CountsAsLostInput(f.Kind)
 	q.noteDropLocked("control epoch is over", fmt.Sprintf("frame=%d queue=%d", control, q.control))
-	if slices.ContainsFunc(q.drops, func(r inputReport) bool { return r.control == control }) {
-		q.dropLocked(control, seq)
+	running := q.active != nil && *q.active.frame.ControlEpoch == control
+	if running || slices.ContainsFunc(q.drops, func(r inputReport) bool { return r.control == control }) {
+		q.dropLocked(control, seq, lost)
 		return
 	}
-	q.outbox = append(q.outbox, inputReport{control: control, seq: seq, lost: true})
+	q.outbox = append(q.outbox, inputReport{control: control, seq: seq, lost: lost && control != q.unclear})
 }
 
 // laneLocked returns the numbering for a control epoch that is current or still
@@ -730,8 +774,10 @@ func (q *dedicatedInputQueue) close() {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	q.closed = true
+	q.cancel(errInputCutOff) // before stopWork, or the source would take over its cause
 	q.stopWork()
-	q.cancel()
+	q.lost = q.lost || slices.ContainsFunc(q.frames, func(f queuedDedicatedInput) bool { return CountsAsLostInput(f.frame.Kind) }) ||
+		slices.ContainsFunc(q.drops, func(d inputReport) bool { return d.lost })
 	q.frames, q.hover = nil, nil
 	q.drops, q.refused, q.outbox = nil, nil, nil
 	q.stopExpiryLocked()
@@ -746,14 +792,14 @@ func (q *dedicatedInputQueue) pause(next int) (context.Context, <-chan struct{},
 		return nil, nil, errors.New("invalid control epoch")
 	}
 	q.paused = true
+	q.cancel(errInputCutOff) // before stopWork, as in close
 	q.stopWork()
-	q.cancel()
 	// The caller releases everything held before it applies the change.
 	q.retired, q.renewSource, q.hover = nil, false, nil
 	kept := make([]queuedDedicatedInput, 0, len(q.frames))
 	for _, f := range q.frames {
 		if *f.frame.ControlEpoch < next {
-			q.dropLocked(*f.frame.ControlEpoch, f.lastReliableSeq)
+			q.dropLocked(*f.frame.ControlEpoch, f.lastReliableSeq, CountsAsLostInput(f.frame.Kind))
 		} else {
 			kept = append(kept, f)
 		}
