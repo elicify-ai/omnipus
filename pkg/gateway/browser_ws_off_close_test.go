@@ -114,7 +114,7 @@ func TestBrowserWSCloseAnyway_ViewerRetired(t *testing.T) {
 	t.Parallel()
 	wc, client, _ := newBrowserOffWSPairManualStart(t)
 	fillBrowserOffQueue(wc)
-	onStatus, _, _ := browserAttachCallbacks(wc, context.Background(),
+	onStatus, _ := browserAttachCallbacks(wc, context.Background(),
 		"sess-close-anyway-retired", "viewer-close-anyway-retired")
 	runBounded(t, "the off status callback", func() { onStatus(offLastMessageNotice) })
 	requireReadClosed(t, client)
@@ -145,7 +145,7 @@ func TestBrowserWSCloseAnyway_ReplacedWhileWaiting(t *testing.T) {
 	fillBrowserOffQueue(wc)
 	base, cancel := context.WithCancel(context.Background())
 	scope := &signalledContext{Context: base, called: make(chan struct{})}
-	onStatus, _, _ := browserAttachCallbacks(wc, scope,
+	onStatus, _ := browserAttachCallbacks(wc, scope,
 		"sess-close-anyway-replaced", "viewer-close-anyway-replaced")
 	sent := make(chan struct{})
 	go func() {
@@ -223,13 +223,13 @@ func requireSilentSocketOpen(t *testing.T, wc *browserWSConn, client *websocket.
 	}
 }
 
-// TestBrowserWSCloseAnyway_WaitingMessagesAfterNotice_ViewerRetired protects the notice-then-close order for a retired viewer: a control message and a tab list waiting behind the notice must not go out between notice and close.
+// TestBrowserWSCloseAnyway_WaitingMessagesAfterNotice_ViewerRetired protects the notice-then-close order for a retired viewer: a tab list waiting behind the notice must not go out between notice and close.
 func TestBrowserWSCloseAnyway_WaitingMessagesAfterNotice_ViewerRetired(t *testing.T) {
 	t.Parallel()
 	wc, client, start := newBrowserOffWSPairManualStart(t)
 	scope := newOffOrderScope(2)
 	t.Cleanup(scope.release)
-	onStatus, onControl, onTabs := browserAttachCallbacks(wc, scope,
+	onStatus, onTabs := browserAttachCallbacks(wc, scope,
 		"sess-waiting-retired", "viewer-waiting-retired")
 	offDone := make(chan struct{})
 	go func() {
@@ -238,16 +238,14 @@ func TestBrowserWSCloseAnyway_WaitingMessagesAfterNotice_ViewerRetired(t *testin
 	}()
 	select {
 	case <-scope.held:
-		runBounded(t, "the waiting viewer messages", func() {
-			onControl(true)
+		runBounded(t, "the waiting viewer tab list", func() {
 			onTabs(nil, 0)
 		})
 		scope.release()
 		waitClosed(t, offDone, "off status callback")
 	case <-offDone:
 		scope.release()
-		runBounded(t, "the waiting viewer messages", func() {
-			onControl(true)
+		runBounded(t, "the waiting viewer tab list", func() {
 			onTabs(nil, 0)
 		})
 	case <-time.After(5 * time.Second):
@@ -258,7 +256,7 @@ func TestBrowserWSCloseAnyway_WaitingMessagesAfterNotice_ViewerRetired(t *testin
 	requireOffNoticeThenClose(t, client)
 }
 
-// TestBrowserWSCloseAnyway_WaitingMessagesAfterNotice_AttachRefused protects the notice-then-close order for a refused attach: a control message and a tab list waiting behind the notice must not go out between notice and close.
+// TestBrowserWSCloseAnyway_WaitingMessagesAfterNotice_AttachRefused protects the notice-then-close order for a refused attach: a tab list waiting behind the notice must not go out between notice and close.
 func TestBrowserWSCloseAnyway_WaitingMessagesAfterNotice_AttachRefused(t *testing.T) {
 	t.Parallel()
 	wc, client, start := newBrowserOffWSPairManualStart(t)
@@ -270,7 +268,7 @@ func TestBrowserWSCloseAnyway_WaitingMessagesAfterNotice_AttachRefused(t *testin
 		attachmentPending: true,
 	}
 	request := state.attachmentRequest()
-	_, onControl, onTabs := browserAttachCallbacks(wc, scope,
+	_, onTabs := browserAttachCallbacks(wc, scope,
 		"sess-waiting-refused", "viewer-waiting-refused")
 	offDone := make(chan struct{})
 	go func() {
@@ -280,16 +278,14 @@ func TestBrowserWSCloseAnyway_WaitingMessagesAfterNotice_AttachRefused(t *testin
 	}()
 	select {
 	case <-scope.held:
-		runBounded(t, "the waiting refused messages", func() {
-			onControl(true)
+		runBounded(t, "the waiting refused tab list", func() {
 			onTabs(nil, 0)
 		})
 		scope.release()
 		waitClosed(t, offDone, "off refusal")
 	case <-offDone:
 		scope.release()
-		runBounded(t, "the waiting refused messages", func() {
-			onControl(true)
+		runBounded(t, "the waiting refused tab list", func() {
 			onTabs(nil, 0)
 		})
 	case <-time.After(5 * time.Second):
@@ -305,12 +301,12 @@ func TestBrowserWSCloseAnyway_SourceCancelledDuringNoticeWriteStaysOpen(t *testi
 	t.Parallel()
 	wc, client, start := newBrowserOffWSPairManualStart(t)
 	source := &cancelAfterErrCalls{Context: context.Background(), after: 9}
-	onStatus, _, _ := browserAttachCallbacks(wc, source,
+	onStatus, _ := browserAttachCallbacks(wc, source,
 		"sess-source-cancelled", "viewer-source-cancelled")
 	runBounded(t, "the off status callback", func() { onStatus(offLastMessageNotice) })
-	_, successorControl, _ := browserAttachCallbacks(wc, context.Background(),
+	successorStatus, _ := browserAttachCallbacks(wc, context.Background(),
 		"sess-source-successor", "viewer-source-successor")
-	runBounded(t, "the successor control message", func() { successorControl(true) })
+	runBounded(t, "the successor status message", func() { successorStatus("successor is still connected") })
 	start()
 	frame := readBrowserFrame(t, client, 5*time.Second)
 	require.Equal(t, "browser_status", frame.Type)
@@ -319,10 +315,8 @@ func TestBrowserWSCloseAnyway_SourceCancelledDuringNoticeWriteStaysOpen(t *testi
 		"the off notice must be written before the source is cancelled")
 	next := readBrowserFrame(t, client, 5*time.Second)
 	require.Equal(t, "browser_status", next.Type)
-	require.Equal(t, "idle", next.State)
-	require.Empty(t, next.Message)
-	require.NotNil(t, next.ControlledByOther)
-	require.True(t, *next.ControlledByOther)
+	require.Equal(t, "error", next.State)
+	require.Equal(t, "successor is still connected", next.Message)
 	requireSocketStillOpen(t, wc, client,
 		"a source cancelled during the notice write must not close the successor's connection")
 }
