@@ -18,7 +18,7 @@ func (us *UnifiedStore) validateWorkspaceBindingLocked(meta *UnifiedMeta, target
 	}
 	// A fresh, unfiled session may receive its initial creation-time binding.
 	// Chat-only saved inputs count as use too, not just model placements.
-	archive, err := us.archiveStore(meta.ID)
+	archive, err := us.openArchiveForUse(meta.ID)
 	if err != nil {
 		return fmt.Errorf("check initial workspace binding: %w", err)
 	}

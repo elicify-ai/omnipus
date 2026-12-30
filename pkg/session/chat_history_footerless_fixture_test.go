@@ -31,17 +31,35 @@ func gate0SavedNodeTailFixture(t *testing.T, pending int) gate0SavedNodeTail {
 	t.Helper()
 	s, sid := newEffectsSession(t)
 	base := historyRows(t, s, sid, "base", 2)
+	// FR-001 publishes pages separately from canonical acceptance. Close the
+	// producer so its page queue is drained, then reopen with no pending page
+	// work before proving the published seed baseline.
+	root := s.BaseDir()
+	require.NoError(t, s.Close(), "fixture: close drains any queued page publication from the seed appends")
+	s, err := NewUnifiedStore(root)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = s.Close() })
 	page := historyRead(t, s, sid, historyOptions(100))
+	require.Len(t, page.Entries, len(base), "baseline page must contain both seed rows before indexing it")
 	for i, a := range base {
 		require.Equal(t, historyExpectedPosition(sid, a), page.Entries[i].Position)
 	}
-	dir := filepath.Join(s.BaseDir(), sid)
+	dir := filepath.Join(root, sid)
 	cp, err := historyLoadCheckpoint(context.Background(), dir, sid)
 	require.NoError(t, err)
 	path := filepath.Join(dir, ChatHistoryIndexDirectory, "generations", cp.File)
 	prefix, err := os.ReadFile(path)
 	require.NoError(t, err)
 	require.EqualValues(t, cp.MutationEnd, len(prefix))
+	seedBytes := int64(0)
+	for _, content := range partitionBytes(t, s, sid) {
+		seedBytes += int64(len(content))
+	}
+	indexedBytes := int64(0)
+	for _, end := range cp.ArchiveEnds {
+		indexedBytes += end
+	}
+	require.Equal(t, seedBytes, indexedBytes, "published baseline must cover the exact canonical seed bytes")
 	fixture := gate0SavedNodeTail{store: s, sid: sid, path: path, checkpoint: cp, prefix: prefix, addresses: base}
 	if pending > 0 {
 		written := min(pending, 64) // D1a unique canonical mutations, NOT tree-node count.
