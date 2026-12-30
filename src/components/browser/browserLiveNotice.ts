@@ -13,6 +13,8 @@ export const BROWSER_LIVE_NOTICE_TEXT: Record<BrowserLiveNotice, string> = {
 
 /** The input-state reason an updated server sends to a page that is older
  * than the server. The text is the reload message itself. */
+export const NEW_TAB_INPUT_DROPPED_TEXT = "The new tab wasn't on screen yet, so your last click or key wasn't carried out. Try again."
+
 export const RELOAD_REASON = BROWSER_LIVE_NOTICE_TEXT.reload
 
 /** Picture or input not working this long after the clock started: say so,

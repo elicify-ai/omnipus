@@ -1,8 +1,10 @@
+import { tabId, tabOperand } from '../../../tests/browser-live-tab-operand'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { BrowserLiveWsCallbacks } from '@/lib/browserLiveWs'
 import type { SubmitAnnotationParams } from '@/lib/browserAnnotate'
-import { confirmBrowserFrame, installBrowserFrameCallbacks } from './browserFrameTestUtils'
+import { confirmBrowserFrame } from '../../../tests/browser-live-picture-fixture'
+import { installBrowserFrameCallbacks } from './browserFrameTestUtils'
 
 const state = vi.hoisted(() => ({ callbacks: null as BrowserLiveWsCallbacks | null, submit: vi.fn<(_params: SubmitAnnotationParams) => Promise<void>>() }))
 vi.mock('@/lib/browserAnnotate', async importOriginal => ({
@@ -47,7 +49,7 @@ it.each([false, true])('keeps crop pixels and original CSS proof across asynchro
   fireEvent.pointerUp(container, { clientX: 340, clientY: 200, button: 0 })
   expect(drawImage).toHaveBeenCalledWith(video, 300, 160, 40, 40, 0, 0, 40, 40)
   expect(finishCrop).toBeTypeOf('function')
-  if (retire) act(() => state.callbacks?.onVideoHealth({ type: 'browser_video_health', session_id: 's1', state: 'transitioning', capture_id: 'capture-test', capture_generation: 2, css_width: 1280, css_height: 720 }))
+  if (retire) act(() => state.callbacks?.onVideoHealth({ type: 'browser_video_health', session_id: 's1', state: 'transitioning', ...tabOperand(tabId.a), capture_id: 'capture-test', capture_generation: 2, css_width: 1280, css_height: 720 }))
   await act(async () => finishCrop?.(new Blob(['png'], { type: 'image/png' })))
   fireEvent.change(screen.getByRole('textbox', { name: 'Annotation comment' }), { target: { value: 'Explain this' } })
   fireEvent.click(screen.getByRole('button', { name: /^send$/i }))
