@@ -50,7 +50,6 @@ import (
 	"time"
 
 	"github.com/elicify-ai/omnipus/pkg/api/generated"
-	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/fileutil"
 	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/plan"
@@ -1628,6 +1627,9 @@ func (pe *PlanEngine) applyIntentRecord(rec plan.IntentRecord) error {
 	// under-counting by the corrections lost in a crash window is strictly
 	// safer than fabricating rounds that never happened.
 	patch := clearSupervisionWakePatch(plan.Patch{})
+	if rec.Patch.Provenance != "" {
+		patch.Provenance = &rec.Patch.Provenance
+	}
 	if rec.Patch.ClearLastUnmetTerminalSignature {
 		empty := ""
 		patch.LastUnmetTerminalSignature = &empty
@@ -1705,7 +1707,7 @@ func (pe *PlanEngine) completeAbandonAtBoot(rec plan.IntentRecord) error {
 		FalsifiedAssumption: rec.Revision.FalsifiedAssumption,
 		Reason:              rec.Revision.Reason,
 		// A boot repair rebuilds the handover text only; no turn writes.
-		Provenance: bus.UnresolvedProvenance(),
+
 	}))
 
 	// failPlanLocked logs its own store failure and returns nothing, so the
