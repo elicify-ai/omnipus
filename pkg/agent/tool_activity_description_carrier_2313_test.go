@@ -102,7 +102,7 @@ func run2313ToolActivityCarrier(t *testing.T, description string, provided, owne
 	var starts []startSnapshot
 	al.SetEventSyncTap(func(event Event) {
 		if start, ok := event.Payload.(ToolExecStartPayload); ok && start.ToolCallID == callID {
-			raw, marshalErr := json.Marshal(start)
+			raw, marshalErr := json.Marshal(start) //nolint:musttag // Serialize the real internal event, including its untagged fields, to verify the emitted metadata.
 			start.Arguments = maps.Clone(start.Arguments)
 			mu.Lock()
 			defer mu.Unlock()

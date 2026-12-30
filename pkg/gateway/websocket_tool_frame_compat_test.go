@@ -71,8 +71,7 @@ func TestWebSocketToolFrameCompatibility(t *testing.T) {
 		conn     *websocket.Conn
 		extended bool
 	}
-	var sockets []socket
-	for _, tc := range []struct {
+	cases := []struct {
 		query    string
 		extended bool
 	}{
@@ -80,9 +79,14 @@ func TestWebSocketToolFrameCompatibility(t *testing.T) {
 		{"?tool_frame_ext=0", false},
 		{"?tool_frame_ext=1&tool_frame_ext=0", false},
 		{"?tool_frame_ext=1", true},
-	} {
+	}
+	sockets := make([]socket, 0, len(cases))
+	for _, tc := range cases {
 		dialer := websocket.Dialer{HandshakeTimeout: 5 * time.Second}
-		conn, _, err := dialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http")+"/api/v1/chat/ws"+tc.query, nil)
+		conn, resp, err := dialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http")+"/api/v1/chat/ws"+tc.query, nil)
+		if resp != nil && resp.Body != nil {
+			_ = resp.Body.Close()
+		}
 		require.NoError(t, err, "upgrade with query %q", tc.query)
 		t.Cleanup(func() { _ = conn.Close() })
 		require.NoError(t, conn.SetReadDeadline(time.Now().Add(busDeliveryTimeout)))
