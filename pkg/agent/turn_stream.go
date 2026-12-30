@@ -488,6 +488,9 @@ func (ts *turnState) finalizeStreamer(ctx context.Context) error {
 		// when the WS client disconnects mid-stream and every Update() call
 		// silently failed against a closed sendCh, leaving the streamer
 		// without any tokens to record.
+		if saver, ok := s.(streamerChatSaveBoundary); ok {
+			ts.bindStreamerChatSave(saver)
+		}
 		if err := s.Finalize(ctx, finalContent); err != nil {
 			// #1178 (amendment §4.1): the late write's error is returned to the
 			// caller — the turn loop decides the outcome from it. The WARN
