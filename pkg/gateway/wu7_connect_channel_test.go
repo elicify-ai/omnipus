@@ -3,7 +3,7 @@
 // Copyright (c) 2026 Omnipus contributors
 //
 // WU-7 RED tests (US-8 AS-1–AS-3, BDD-8.1–8.4, FR-021, K10/FR-081):
-// connect_channel exists and ships ask; a bad-credential one-call connect is
+// connect_channel asks with Auto-approve off; a bad-credential connect is
 // never reported "working"; a valid-credential connect whose target binding
 // is invalid saves nothing; and a chat-started WhatsApp pairing correlates
 // its whatsapp_pairing frame to the requesting chat (request_id + session_id)
